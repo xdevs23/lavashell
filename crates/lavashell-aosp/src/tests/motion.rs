@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::input::{Motion, MotionEvent, MouseAction, MousePosition, TouchPointer};
+use crate::input::{Motion, MotionEvent, MouseAction, MousePosition, TouchAction, TouchPointer};
 use lavashell_core::ui::PointerKind;
 use lavashell_core::units::Px;
+use lavashell_core::view::fixture::input_time_at_millis;
 use lavashell_platform::{Button, PressState};
 
 pub(super) fn finger(id: i32, x: f64, y: f64) -> TouchPointer {
@@ -10,6 +11,20 @@ pub(super) fn finger(id: i32, x: f64, y: f64) -> TouchPointer {
 
 pub(super) fn pen(id: i32, x: f64, y: f64) -> TouchPointer {
     pointer(id, PointerKind::Pen, x, y)
+}
+
+pub(super) fn down(millis: u64, pointer: TouchPointer) -> TouchAction {
+    TouchAction::Down {
+        time: input_time_at_millis(millis),
+        pointer,
+    }
+}
+
+pub(super) fn up(millis: u64, pointer: TouchPointer) -> TouchAction {
+    TouchAction::Up {
+        time: input_time_at_millis(millis),
+        pointer,
+    }
 }
 
 fn pointer(id: i32, kind: PointerKind, x: f64, y: f64) -> TouchPointer {

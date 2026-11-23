@@ -147,12 +147,13 @@ impl SeatSet {
         touch: &wl_touch::WlTouch,
         point: i32,
         at: Point,
+        time: InputTime,
     ) -> Option<(wl_seat::WlSeat, TouchSample)> {
         let devices = self.touch_devices(touch)?;
         if devices.touch_positions.insert(point, at).is_some() {
             log::debug!("touch point {point} went down again before it went up");
         }
-        let sample = TouchSample::finger(touch_id(&devices.seat, point), at);
+        let sample = TouchSample::finger(touch_id(&devices.seat, point), at, time);
         Some((devices.seat.clone(), sample))
     }
 
@@ -160,10 +161,11 @@ impl SeatSet {
         &mut self,
         touch: &wl_touch::WlTouch,
         point: i32,
+        time: InputTime,
     ) -> Option<DeviceEvent> {
         let devices = self.touch_devices(touch)?;
         let at = devices.touch_positions.remove(&point)?;
-        let sample = TouchSample::finger(touch_id(&devices.seat, point), at);
+        let sample = TouchSample::finger(touch_id(&devices.seat, point), at, time);
         Some(DeviceEvent::TouchUp(sample))
     }
 

@@ -16,7 +16,7 @@ impl TouchHandler for Translator {
         _: &QueueHandle<Self>,
         touch: &wl_touch::WlTouch,
         serial: u32,
-        _: u32,
+        millis: u32,
         surface: wl_surface::WlSurface,
         id: i32,
         position: (f64, f64),
@@ -25,7 +25,8 @@ impl TouchHandler for Translator {
             return;
         };
         let at = crate::logical::convert_to_point(position.0, position.1);
-        if let Some((seat, sample)) = self.devices.touch_down(touch, id, at) {
+        let time = input_time(millis);
+        if let Some((seat, sample)) = self.devices.touch_down(touch, id, at, time) {
             self.note_input_serial(seat, ProtocolSerial::new(serial));
             self.links
                 .report(DeviceEvent::TouchDown { surface, sample });
@@ -38,10 +39,10 @@ impl TouchHandler for Translator {
         _: &QueueHandle<Self>,
         touch: &wl_touch::WlTouch,
         _: u32,
-        _: u32,
+        millis: u32,
         id: i32,
     ) {
-        if let Some(up) = self.devices.touch_up(touch, id) {
+        if let Some(up) = self.devices.touch_up(touch, id, input_time(millis)) {
             self.links.report(up);
         }
     }
@@ -56,8 +57,7 @@ impl TouchHandler for Translator {
         position: (f64, f64),
     ) {
         let at = crate::logical::convert_to_point(position.0, position.1);
-        let time = InputTime(Duration::from_millis(u64::from(millis)));
-        if let Some(motion) = self.devices.touch_motion(touch, id, at, time) {
+        if let Some(motion) = self.devices.touch_motion(touch, id, at, input_time(millis)) {
             self.links.report(motion);
         }
     }
@@ -88,4 +88,8 @@ impl TouchHandler for Translator {
             self.links.report(cancelled);
         }
     }
+}
+
+fn input_time(millis: u32) -> InputTime {
+    InputTime(Duration::from_millis(u64::from(millis)))
 }

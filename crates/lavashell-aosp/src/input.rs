@@ -30,8 +30,14 @@ pub(crate) enum Motion {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TouchAction {
-    Down(TouchPointer),
-    Up(TouchPointer),
+    Down {
+        time: InputTime,
+        pointer: TouchPointer,
+    },
+    Up {
+        time: InputTime,
+        pointer: TouchPointer,
+    },
     Move {
         history: Vec<HistoricalPositions>,
         current: TouchPositions,
@@ -186,17 +192,18 @@ impl MotionTranslator {
 
 fn touch_events(seat: i64, action: TouchAction, shown: ShownSurface) -> Vec<DeviceEvent> {
     let id = |point| TouchId { seat, point };
-    let sample = |pointer: TouchPointer| TouchSample {
+    let sample = |pointer: TouchPointer, time| TouchSample {
         id: id(pointer.id),
         at: shown.point(pointer.x, pointer.y),
         kind: pointer.kind,
+        time,
     };
     match action {
-        TouchAction::Down(pointer) => vec![DeviceEvent::TouchDown {
+        TouchAction::Down { time, pointer } => vec![DeviceEvent::TouchDown {
             surface: shown.id,
-            sample: sample(pointer),
+            sample: sample(pointer, time),
         }],
-        TouchAction::Up(pointer) => vec![DeviceEvent::TouchUp(sample(pointer))],
+        TouchAction::Up { time, pointer } => vec![DeviceEvent::TouchUp(sample(pointer, time))],
         TouchAction::Move { history, current } => {
             vec![DeviceEvent::TouchMotion(touch_motion(
                 seat, history, current, shown,

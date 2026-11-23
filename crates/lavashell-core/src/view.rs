@@ -106,7 +106,7 @@ pub enum InputEvent {
     Press(Point),
     Release(Point),
     TouchDown(TouchSample),
-    TouchMove(TouchMove),
+    TouchMove(TouchSample),
     TouchUp(TouchSample),
     TouchCancel(TouchId),
     Scroll { at: Point, delta: Point },
@@ -121,15 +121,17 @@ pub struct TouchSample {
     pub id: TouchId,
     pub at: Point,
     pub kind: PointerKind,
+    pub time: InputTime,
 }
 
 impl TouchSample {
     #[must_use]
-    pub fn finger(id: TouchId, at: Point) -> Self {
+    pub fn finger(id: TouchId, at: Point, time: InputTime) -> Self {
         Self {
             id,
             at,
             kind: PointerKind::Finger,
+            time,
         }
     }
 }
@@ -137,13 +139,6 @@ impl TouchSample {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct InputTime(pub Duration);
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct TouchMove {
-    pub sample: TouchSample,
-    pub time: InputTime,
-}
 
 #[derive(Clone)]
 struct HitArea {

@@ -122,7 +122,7 @@ pub mod prelude {
     pub use crate::view::{
         BoundsMotion, Cursor, InputEvent, InputTime, Presence, PresenceParts, Proposal,
         ScaleOrigin, TextCaret, TextCluster, TextDropTarget, TextGeometry, TextMeasurer,
-        TextPasteTarget, TextSelectionSource, TouchMove, TouchSample, Transition, View,
+        TextPasteTarget, TextSelectionSource, TouchSample, Transition, View,
     };
     pub use crate::window::{
         Edge, Edges, ResizeEdge, WINDOW, WindowCapabilities, WindowControl, WindowHandle,

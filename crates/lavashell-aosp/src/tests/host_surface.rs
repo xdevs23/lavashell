@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::motion::{finger, hovering, mouse};
+use super::motion::{down, finger, hovering, mouse};
 use crate::host::{AospError, AospHost, AospReports, FrameTimeline, HostMessage, HostState};
-use crate::input::{MOUSE, MotionEvent, MouseAction, TouchAction};
+use crate::input::{MOUSE, MotionEvent, MouseAction};
 use crate::layout_size::LayoutSize;
 use crate::native_window::{NativeWindow, Presentation};
 use crate::output::{DISPLAY, HostDisplay, report_added};
@@ -16,6 +16,7 @@ use lavashell_core::preferences::{Appearance, TextScaling};
 use lavashell_core::prelude::{Density, DpExt, FrameTime, PixelScale, Point, PxExt, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{PointerKind, TouchId};
+use lavashell_core::view::fixture::input_time_at_millis;
 use lavashell_core::view::{Cursor, TouchSample};
 use lavashell_core::window::{Edges, WindowCapabilities, WindowState};
 use lavashell_platform::{
@@ -359,6 +360,7 @@ fn touched(x: f64, y: f64) -> TouchSample {
         id: TouchId { seat: 0, point: 0 },
         at: Point::new(x.dp(), y.dp()),
         kind: PointerKind::Finger,
+        time: input_time_at_millis(0),
     }
 }
 
@@ -531,7 +533,7 @@ fn a_surface_created_again_while_the_host_surface_lives_is_shown_again() -> Resu
 
 #[test]
 fn a_motion_produces_device_events_only_on_a_shown_surface() -> Result<(), TestError> {
-    let corner = || MotionEvent::touch(0, TouchAction::Down(finger(0, 0.0, 0.0)));
+    let corner = || MotionEvent::touch(0, down(0, finger(0, 0.0, 0.0)));
     let mut idle = displayed(display(Density::ONE))?;
     idle.created(window(&DisplaySurface::new(SIDE, SIDE)))?;
     idle.motion(corner())?;

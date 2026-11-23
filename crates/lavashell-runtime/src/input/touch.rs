@@ -2,7 +2,7 @@
 use super::{RoutedInput, input_without_pointer};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::TouchId;
-use lavashell_core::view::{InputEvent, TouchMove, TouchSample};
+use lavashell_core::view::{InputEvent, TouchSample};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -16,8 +16,8 @@ impl TouchPoints {
         input_without_pointer(surface, InputEvent::TouchDown(sample))
     }
 
-    pub(super) fn motion(&self, moved: TouchMove) -> Option<RoutedInput> {
-        let &surface = self.points.get(&moved.sample.id)?;
+    pub(super) fn motion(&self, moved: TouchSample) -> Option<RoutedInput> {
+        let &surface = self.points.get(&moved.id)?;
         Some(input_without_pointer(surface, InputEvent::TouchMove(moved)))
     }
 

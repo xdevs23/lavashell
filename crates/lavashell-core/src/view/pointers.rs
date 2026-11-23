@@ -58,6 +58,13 @@ impl PointerSample {
             Self::Touch(sample) => sample.kind,
         }
     }
+
+    pub(super) fn time(self) -> Option<InputTime> {
+        match self {
+            Self::Primary(_) => None,
+            Self::Touch(sample) => Some(sample.time),
+        }
+    }
 }
 
 impl View {
@@ -142,7 +149,7 @@ impl View {
         self.apply_outcome(outcome);
     }
 
-    pub(super) fn move_pointer(&mut self, sample: PointerSample, time: Option<InputTime>) {
+    pub(super) fn move_pointer(&mut self, sample: PointerSample) {
         let pointer = sample.pointer();
         if !pointer.hovers() && !self.routing.pointers.contains_key(&pointer) {
             return;
@@ -154,7 +161,7 @@ impl View {
         let state = self.routing.pointers.entry(pointer).or_default();
         self.redraw |= state.over() != hover.over;
         state.hover = Some(hover);
-        self.step_arena(pointer, Event::Move { sample, time });
+        self.step_arena(pointer, Event::Move(sample));
     }
 
     pub(super) fn hovered_window_region(&self) -> Option<WindowRegion> {

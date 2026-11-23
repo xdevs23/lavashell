@@ -4,9 +4,9 @@ use lavashell_core::geometry::Point;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::TouchId;
 use lavashell_core::units::DpExt;
-use lavashell_core::view::{InputEvent, TouchMove, TouchSample};
+use lavashell_core::view::{InputEvent, TouchSample};
 use lavashell_platform::{DeviceEvent, MovingTouch, TouchFrame, TouchMotion};
-use lavashell_test_fixtures::{input_time_at_millis, touch_move_at};
+use lavashell_test_fixtures::{input_time_at_millis, taken_at_millis};
 
 const WINDOW: SurfaceId = SurfaceId::numbered(0);
 const PANEL: SurfaceId = SurfaceId::numbered(1);
@@ -16,7 +16,7 @@ fn at(x: i32, y: i32) -> Point {
 }
 
 fn sample(seat: i64, point: i32, x: i32, y: i32) -> TouchSample {
-    TouchSample::finger(TouchId { seat, point }, at(x, y))
+    TouchSample::finger(TouchId { seat, point }, at(x, y), input_time_at_millis(0))
 }
 
 fn moving(sample: TouchSample) -> MovingTouch {
@@ -30,13 +30,13 @@ fn down(surface: SurfaceId, sample: TouchSample) -> DeviceEvent {
     DeviceEvent::TouchDown { surface, sample }
 }
 
-fn motion(moved: TouchMove) -> DeviceEvent {
+fn motion(moved: TouchSample) -> DeviceEvent {
     DeviceEvent::TouchMotion(TouchMotion {
-        touches: vec![moving(moved.sample)],
+        touches: vec![moving(moved)],
         earlier: Vec::new(),
         latest: TouchFrame {
             time: moved.time,
-            positions: vec![moved.sample.at],
+            positions: vec![moved.at],
         },
     })
 }
@@ -54,7 +54,7 @@ fn a_touch_point_moves_and_goes_up_on_the_surface_where_it_went_down() {
     let mut router = InputRouter::new(None);
     let (pressed, movement) = (
         sample(4, 3, 10, 20),
-        touch_move_at(sample(4, 3, 30, 40), 16),
+        taken_at_millis(sample(4, 3, 30, 40), 16),
     );
     let lifted = sample(4, 3, 35, 45);
     assert_eq!(
@@ -92,10 +92,10 @@ fn a_batched_touch_motion_moves_every_touch_through_each_position_in_the_order_t
         },
     });
     let movements = [
-        touch_move_at(sample(1, 2, 3, 3), 8),
-        touch_move_at(sample(1, 5, 8, 3), 8),
-        touch_move_at(sample(1, 2, 4, 3), 16),
-        touch_move_at(sample(1, 5, 7, 3), 16),
+        taken_at_millis(sample(1, 2, 3, 3), 8),
+        taken_at_millis(sample(1, 5, 8, 3), 8),
+        taken_at_millis(sample(1, 2, 4, 3), 16),
+        taken_at_millis(sample(1, 5, 7, 3), 16),
     ];
     let moves = movements.map(|movement| on(PANEL, InputEvent::TouchMove(movement)));
     assert_eq!(router.route(batched), moves);

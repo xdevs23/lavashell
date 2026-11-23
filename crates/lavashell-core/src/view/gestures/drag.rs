@@ -40,13 +40,12 @@ impl Recognizer for Drag {
     }
 
     fn run(&mut self, _: PointerSample, event: Event) -> Vec<Effect> {
-        let (sample, time, released) = match event {
-            Event::Press(sample) => (sample, None, false),
-            Event::Move { sample, time } => (sample, time, false),
-            Event::Release { sample, .. } => (sample, None, true),
+        let (sample, released) = match event {
+            Event::Press(sample) | Event::Move(sample) => (sample, false),
+            Event::Release { sample, .. } => (sample, true),
             Event::Peer => return Vec::new(),
         };
-        let at = sample.at();
+        let (at, time) = (sample.at(), sample.time());
         let phases: &[DragPhase] = match (self.at.replace(at).is_some(), released) {
             (false, false) => &[DragPhase::Started],
             (false, true) => &[DragPhase::Started, DragPhase::Ended],

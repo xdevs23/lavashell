@@ -4,7 +4,7 @@ use super::moving::Moving;
 use super::navigation::FocusDirection;
 use super::pointers::Pointer;
 use super::pointers::PointerSample;
-use super::{Hit, InputEvent, PaintedHit, TouchMove, View, WindowRegionHit};
+use super::{Hit, InputEvent, PaintedHit, View, WindowRegionHit};
 use crate::geometry::Point;
 use crate::input_method::TextAction;
 use crate::keyboard::{Key, Shortcut};
@@ -259,10 +259,8 @@ impl View {
                 }
                 self.redraw = true;
             }
-            InputEvent::Move(p) => self.move_pointer(PointerSample::Primary(p), None),
-            InputEvent::TouchMove(TouchMove { sample, time }) => {
-                self.move_pointer(PointerSample::Touch(sample), Some(time));
-            }
+            InputEvent::Move(p) => self.move_pointer(PointerSample::Primary(p)),
+            InputEvent::TouchMove(sample) => self.move_pointer(PointerSample::Touch(sample)),
             InputEvent::Press(p) => self.press(PointerSample::Primary(p)),
             InputEvent::TouchDown(sample) => self.press(PointerSample::Touch(sample)),
             InputEvent::Release(p) => self.release(PointerSample::Primary(p)),

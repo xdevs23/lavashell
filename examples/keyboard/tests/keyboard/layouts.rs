@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Play, platform, query, settled, shot, showing, touch_key};
 use icu_locale_core::langid;
-use lavashell::core::view::fixture::touch_move;
+use lavashell::core::view::fixture::{input_time_at_millis, touch_move};
 use lavashell::core::view::press_and_release_at;
 use lavashell::keyboard::{Layout, ShippedLayouts};
 use lavashell::prelude::*;
@@ -78,10 +78,20 @@ pub(super) fn layouts(play: &mut Play, shipped: &'static ShippedLayouts) {
         Ok(())
     });
     play.push(settled(), |view, _, _| {
-        touch_key(view, "Switch layout", InputEvent::TouchDown)
+        touch_key(
+            view,
+            "Switch layout",
+            InputEvent::TouchDown,
+            input_time_at_millis(0),
+        )
     });
     play.push(showing(CopyKey::KeyboardLayouts), |view, _, _| {
-        touch_key(view, "Switch layout", InputEvent::TouchUp)
+        touch_key(
+            view,
+            "Switch layout",
+            InputEvent::TouchUp,
+            input_time_at_millis(100),
+        )
     });
     play.check(Start::NEXT, layouts_menu(true));
     shot(play, settled(), "globe-list");
@@ -100,7 +110,7 @@ pub(super) fn layouts(play: &mut Play, shipped: &'static ShippedLayouts) {
 pub(super) fn further_letters(play: &mut Play, shipped: &'static ShippedLayouts) {
     let more_letters = || showing(CopyKey::MoreLetters);
     play.push(settled(), |view, _, _| {
-        touch_key(view, "a", InputEvent::TouchDown)
+        touch_key(view, "a", InputEvent::TouchDown, input_time_at_millis(0))
     });
     shot(play, more_letters(), "accents-deutsch-a");
     play.check(Start::NEXT, |view, _, _| {
@@ -112,7 +122,7 @@ pub(super) fn further_letters(play: &mut Play, shipped: &'static ShippedLayouts)
         Ok(())
     });
     play.push(Start::NEXT, |view, _, _| {
-        touch_key(view, "a", InputEvent::TouchUp)
+        touch_key(view, "a", InputEvent::TouchUp, input_time_at_millis(100))
     });
     play.check(Start::NEXT, query(format!("{QUERY}à")));
     play.push(Start::NEXT, |view, _, _| {
@@ -120,7 +130,7 @@ pub(super) fn further_letters(play: &mut Play, shipped: &'static ShippedLayouts)
     });
     play.push(Start::NEXT, press_globe);
     play.push(settled(), |view, _, _| {
-        touch_key(view, "c", InputEvent::TouchDown)
+        touch_key(view, "c", InputEvent::TouchDown, input_time_at_millis(0))
     });
     shot(play, more_letters(), "accents-portugues-c");
     play.push(Start::NEXT, |view, _, _| {
@@ -128,13 +138,17 @@ pub(super) fn further_letters(play: &mut Play, shipped: &'static ShippedLayouts)
         Ok(())
     });
     play.push(settled(), |view, _, _| {
-        touch_key(view, "e", InputEvent::TouchDown)
+        touch_key(view, "e", InputEvent::TouchDown, input_time_at_millis(0))
     });
     shot(play, more_letters(), "accents-portugues-e");
     play.push(Start::NEXT, |view, _, _| {
         let circumflex = node(view, &Role::MenuItem, "ê")?.bounds.center();
-        view.input(touch_move(finger(1, circumflex)));
-        view.input(InputEvent::TouchUp(finger(1, circumflex)));
+        view.input(touch_move(finger(input_time_at_millis(50), 1, circumflex)));
+        view.input(InputEvent::TouchUp(finger(
+            input_time_at_millis(100),
+            1,
+            circumflex,
+        )));
         Ok(())
     });
     play.check(Start::NEXT, query(format!("{QUERY}ê")));

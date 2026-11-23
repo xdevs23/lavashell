@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::motion::{finger, holding, hovering, mouse, pen, press, release};
+use super::motion::{down, finger, holding, hovering, mouse, pen, press, release, up};
 use crate::input::{
     HistoricalPositions, MOUSE, MotionEvent, MotionTranslator, MouseAction, PixelPosition,
     ShownSurface, TouchAction, TouchPointer, TouchPositions,
@@ -36,11 +36,12 @@ fn translate(recorded: Vec<MotionEvent>, density: Density) -> Vec<DeviceEvent> {
         .collect()
 }
 
-fn sample(seat: i64, point: i32, kind: PointerKind, at: Point) -> TouchSample {
+fn sample(seat: i64, point: i32, kind: PointerKind, at: Point, millis: u64) -> TouchSample {
     TouchSample {
         id: TouchId { seat, point },
         at,
         kind,
+        time: input_time_at_millis(millis),
     }
 }
 
@@ -51,8 +52,8 @@ fn on_screen(point: i32) -> TouchId {
     }
 }
 
-fn finger_at(point: i32, x: f64, y: f64) -> TouchSample {
-    sample(SCREEN, point, PointerKind::Finger, at(x, y))
+fn finger_at(point: i32, x: f64, y: f64, millis: u64) -> TouchSample {
+    sample(SCREEN, point, PointerKind::Finger, at(x, y), millis)
 }
 
 fn positions(millis: u64, pointers: Vec<TouchPointer>) -> TouchPositions {
@@ -138,24 +139,25 @@ fn button(button: Button, state: PressState, at: Point, serial: u64) -> DeviceEv
 }
 
 #[test]
-fn a_tap_goes_down_moves_and_goes_up_at_its_dp_position() -> Result<(), NumberError> {
+fn a_tap_goes_down_moves_and_goes_up_with_the_dp_position_and_time_of_each_event()
+-> Result<(), NumberError> {
     let current = positions(16, vec![finger(0, 24.0, 42.0)]);
     let recorded = vec![
-        MotionEvent::touch(SCREEN, TouchAction::Down(finger(0, 20.0, 40.0))),
+        MotionEvent::touch(SCREEN, down(4, finger(0, 20.0, 40.0))),
         MotionEvent::touch(SCREEN, move_to(current)),
-        MotionEvent::touch(SCREEN, TouchAction::Up(finger(0, 24.0, 42.0))),
+        MotionEvent::touch(SCREEN, up(20, finger(0, 24.0, 42.0))),
     ];
     let expected = [
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: finger_at(0, 10.0, 20.0),
+            sample: finger_at(0, 10.0, 20.0, 4),
         },
         moved(
             vec![moving(0, PointerKind::Finger)],
             Vec::new(),
             frame(16, &[(12.0, 21.0)]),
         ),
-        DeviceEvent::TouchUp(finger_at(0, 12.0, 21.0)),
+        DeviceEvent::TouchUp(finger_at(0, 12.0, 21.0, 20)),
     ];
     assert_eq!(
         translate(recorded, Density::from_ratio(2.0, 1.0)?),
@@ -168,20 +170,20 @@ fn a_tap_goes_down_moves_and_goes_up_at_its_dp_position() -> Result<(), NumberEr
 fn a_two_finger_gesture_lifts_the_first_finger_while_the_second_moves_on() {
     let current = positions(16, vec![finger(0, 12.0, 10.0), finger(1, 48.0, 10.0)]);
     let recorded = vec![
-        MotionEvent::touch(SCREEN, TouchAction::Down(finger(0, 10.0, 10.0))),
-        MotionEvent::touch(SCREEN, TouchAction::Down(finger(1, 50.0, 10.0))),
+        MotionEvent::touch(SCREEN, down(4, finger(0, 10.0, 10.0))),
+        MotionEvent::touch(SCREEN, down(4, finger(1, 50.0, 10.0))),
         MotionEvent::touch(SCREEN, move_to(current)),
-        MotionEvent::touch(SCREEN, TouchAction::Up(finger(0, 12.0, 10.0))),
-        MotionEvent::touch(SCREEN, TouchAction::Up(finger(1, 48.0, 10.0))),
+        MotionEvent::touch(SCREEN, up(20, finger(0, 12.0, 10.0))),
+        MotionEvent::touch(SCREEN, up(20, finger(1, 48.0, 10.0))),
     ];
     let expected = [
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: finger_at(0, 10.0, 10.0),
+            sample: finger_at(0, 10.0, 10.0, 4),
         },
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: finger_at(1, 50.0, 10.0),
+            sample: finger_at(1, 50.0, 10.0, 4),
         },
         moved(
             vec![
@@ -191,8 +193,8 @@ fn a_two_finger_gesture_lifts_the_first_finger_while_the_second_moves_on() {
             Vec::new(),
             frame(16, &[(12.0, 10.0), (48.0, 10.0)]),
         ),
-        DeviceEvent::TouchUp(finger_at(0, 12.0, 10.0)),
-        DeviceEvent::TouchUp(finger_at(1, 48.0, 10.0)),
+        DeviceEvent::TouchUp(finger_at(0, 12.0, 10.0, 20)),
+        DeviceEvent::TouchUp(finger_at(1, 48.0, 10.0, 20)),
     ];
     assert_eq!(translate(recorded, Density::ONE), expected);
 }
@@ -207,18 +209,18 @@ fn a_batched_move_reports_every_touch_at_each_time_oldest_first() {
         current: positions(16, vec![finger(0, 13.0, 12.0), finger(1, 47.0, 12.0)]),
     };
     let recorded = vec![
-        MotionEvent::touch(SCREEN, TouchAction::Down(finger(0, 10.0, 10.0))),
-        MotionEvent::touch(SCREEN, TouchAction::Down(finger(1, 50.0, 10.0))),
+        MotionEvent::touch(SCREEN, down(4, finger(0, 10.0, 10.0))),
+        MotionEvent::touch(SCREEN, down(4, finger(1, 50.0, 10.0))),
         MotionEvent::touch(SCREEN, batched),
     ];
     let expected = [
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: finger_at(0, 10.0, 10.0),
+            sample: finger_at(0, 10.0, 10.0, 4),
         },
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: finger_at(1, 50.0, 10.0),
+            sample: finger_at(1, 50.0, 10.0, 4),
         },
         moved(
             vec![
@@ -238,24 +240,24 @@ fn a_batched_move_reports_every_touch_at_each_time_oldest_first() {
 #[test]
 fn a_cancel_ends_every_finger_that_is_down_and_a_pointer_cancel_ends_one() {
     let recorded = vec![
-        MotionEvent::touch(SCREEN, TouchAction::Down(finger(0, 10.0, 10.0))),
-        MotionEvent::touch(SCREEN, TouchAction::Down(finger(1, 50.0, 10.0))),
-        MotionEvent::touch(SCREEN, TouchAction::Down(finger(2, 90.0, 10.0))),
+        MotionEvent::touch(SCREEN, down(4, finger(0, 10.0, 10.0))),
+        MotionEvent::touch(SCREEN, down(4, finger(1, 50.0, 10.0))),
+        MotionEvent::touch(SCREEN, down(4, finger(2, 90.0, 10.0))),
         MotionEvent::touch(SCREEN, TouchAction::Cancel(vec![2])),
         MotionEvent::touch(SCREEN, TouchAction::Cancel(vec![0, 1])),
     ];
     let expected = [
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: finger_at(0, 10.0, 10.0),
+            sample: finger_at(0, 10.0, 10.0, 4),
         },
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: finger_at(1, 50.0, 10.0),
+            sample: finger_at(1, 50.0, 10.0, 4),
         },
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: finger_at(2, 90.0, 10.0),
+            sample: finger_at(2, 90.0, 10.0, 4),
         },
         DeviceEvent::TouchCancel(on_screen(2)),
         DeviceEvent::TouchCancel(on_screen(0)),
@@ -268,18 +270,18 @@ fn a_cancel_ends_every_finger_that_is_down_and_a_pointer_cancel_ends_one() {
 fn each_pointer_of_a_gesture_has_the_kind_of_its_tool() {
     let current = positions(16, vec![finger(0, 12.0, 10.0), pen(1, 48.0, 10.0)]);
     let recorded = vec![
-        MotionEvent::touch(SCREEN, TouchAction::Down(finger(0, 10.0, 10.0))),
-        MotionEvent::touch(SCREEN, TouchAction::Down(pen(1, 50.0, 10.0))),
+        MotionEvent::touch(SCREEN, down(4, finger(0, 10.0, 10.0))),
+        MotionEvent::touch(SCREEN, down(4, pen(1, 50.0, 10.0))),
         MotionEvent::touch(SCREEN, move_to(current)),
     ];
     let expected = [
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: finger_at(0, 10.0, 10.0),
+            sample: finger_at(0, 10.0, 10.0, 4),
         },
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: sample(SCREEN, 1, PointerKind::Pen, at(50.0, 10.0)),
+            sample: sample(SCREEN, 1, PointerKind::Pen, at(50.0, 10.0), 4),
         },
         moved(
             vec![moving(0, PointerKind::Finger), moving(1, PointerKind::Pen)],
@@ -293,20 +295,20 @@ fn each_pointer_of_a_gesture_has_the_kind_of_its_tool() {
 #[test]
 fn two_devices_keep_apart_their_pointers_of_the_same_id() {
     let recorded = vec![
-        MotionEvent::touch(SCREEN, TouchAction::Down(finger(0, 10.0, 10.0))),
-        MotionEvent::touch(VIRTUAL_TABLET, TouchAction::Down(pen(0, 50.0, 50.0))),
-        MotionEvent::touch(SCREEN, TouchAction::Up(finger(0, 10.0, 10.0))),
+        MotionEvent::touch(SCREEN, down(4, finger(0, 10.0, 10.0))),
+        MotionEvent::touch(VIRTUAL_TABLET, down(4, pen(0, 50.0, 50.0))),
+        MotionEvent::touch(SCREEN, up(20, finger(0, 10.0, 10.0))),
     ];
     let expected = [
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: finger_at(0, 10.0, 10.0),
+            sample: finger_at(0, 10.0, 10.0, 4),
         },
         DeviceEvent::TouchDown {
             surface: SURFACE,
-            sample: sample(VIRTUAL_TABLET, 0, PointerKind::Pen, at(50.0, 50.0)),
+            sample: sample(VIRTUAL_TABLET, 0, PointerKind::Pen, at(50.0, 50.0), 4),
         },
-        DeviceEvent::TouchUp(finger_at(0, 10.0, 10.0)),
+        DeviceEvent::TouchUp(finger_at(0, 10.0, 10.0, 20)),
     ];
     assert_eq!(translate(recorded, Density::ONE), expected);
 }

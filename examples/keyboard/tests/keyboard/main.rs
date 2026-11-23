@@ -3,6 +3,7 @@
 mod layouts;
 mod placement;
 
+use lavashell::core::view::fixture::input_time_at_millis;
 use lavashell::keyboard::ShippedLayouts;
 use lavashell::prelude::*;
 use lavashell_example_recordings::Error;
@@ -48,9 +49,10 @@ fn touch_key(
     view: &mut View,
     name: &str,
     event: fn(TouchSample) -> InputEvent,
+    time: InputTime,
 ) -> Result<(), Error> {
     let at = key(view, name)?;
-    view.input(event(finger(1, at)));
+    view.input(event(finger(time, 1, at)));
     Ok(())
 }
 
@@ -185,7 +187,7 @@ fn typing(play: &mut Play) {
     shot(play, settled(), "rest");
     play.push(settled(), |view, _, _| {
         platform(view, |facts| facts.keyboard.key_preview = false);
-        touch_key(view, "y", InputEvent::TouchDown)
+        touch_key(view, "y", InputEvent::TouchDown, input_time_at_millis(0))
     });
     shot(play, settled(), "pressed");
     play.push(settled(), |view, _, _| {
@@ -198,11 +200,11 @@ fn typing(play: &mut Play) {
         Ok(())
     });
     play.push(settled(), |view, _, _| {
-        touch_key(view, "y", InputEvent::TouchDown)
+        touch_key(view, "y", InputEvent::TouchDown, input_time_at_millis(0))
     });
     shot(play, settled(), "preview");
     play.push(settled(), |view, _, _| {
-        touch_key(view, "y", InputEvent::TouchUp)
+        touch_key(view, "y", InputEvent::TouchUp, input_time_at_millis(100))
     });
     play.check(Start::NEXT, query(format!("{QUERY}y")));
     play.push(Start::NEXT, |view, _, _| {
@@ -313,7 +315,7 @@ fn arrow_keys(play: &mut Play) {
     });
     press_field(play);
     play.push(settled(), |view, _, _| {
-        touch_key(view, "q", InputEvent::TouchDown)?;
+        touch_key(view, "q", InputEvent::TouchDown, input_time_at_millis(0))?;
         view.input(InputEvent::TouchCancel(touch(1)));
         Ok(())
     });

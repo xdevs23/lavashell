@@ -65,7 +65,8 @@ fn scroll_of(event: &PlatformEvent) -> Option<(PointerDevice, Dp, Dp)> {
 }
 
 fn touch_sample(point: i32, x: f64) -> TouchSample {
-    TouchSample::finger(TouchId { seat: 1, point }, Point::new(x.dp(), 0.dp()))
+    let at = Point::new(x.dp(), 0.dp());
+    TouchSample::finger(TouchId { seat: 1, point }, at, input_time_at_millis(0))
 }
 
 fn touch_frame(millis: u64, xs: &[f64]) -> TouchFrame {
@@ -97,7 +98,7 @@ fn touch_moves(event: &PlatformEvent) -> Option<Vec<(i32, Dp, InputTime)>> {
     match event {
         PlatformEvent::Device(DeviceEvent::TouchMotion(motion)) => Some(
             (motion.moves())
-                .map(|moved| (moved.sample.id.point, moved.sample.at.x, moved.time))
+                .map(|moved| (moved.id.point, moved.at.x, moved.time))
                 .collect(),
         ),
         _ => None,

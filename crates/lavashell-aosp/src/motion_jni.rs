@@ -98,13 +98,17 @@ fn touch_action(
     pointers: &[Pointer<'_>],
     changed: &Pointer<'_>,
 ) -> Result<Option<TouchAction>, Error> {
+    let contact = || input_time(native.event_time()).map(|time| (time, touch_pointer(changed)));
+    let lifted = || contact().map(|(time, pointer)| TouchAction::Up { time, pointer });
     let action = match native.action() {
-        ActionCode::Down | ActionCode::PointerDown => TouchAction::Down(touch_pointer(changed)),
+        ActionCode::Down | ActionCode::PointerDown => {
+            contact().map(|(time, pointer)| TouchAction::Down { time, pointer })?
+        }
         ActionCode::PointerUp => match pointer_ending(env, native)? {
             PointerEnding::Canceled => TouchAction::Cancel(vec![changed.pointer_id()]),
-            PointerEnding::Lifted => TouchAction::Up(touch_pointer(changed)),
+            PointerEnding::Lifted => lifted()?,
         },
-        ActionCode::Up => TouchAction::Up(touch_pointer(changed)),
+        ActionCode::Up => lifted()?,
         ActionCode::Move => TouchAction::Move {
             history: touch_history(native)?,
             current: current_touch_positions(native, pointers)?,

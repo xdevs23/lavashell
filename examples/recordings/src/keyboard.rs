@@ -14,7 +14,7 @@ use lavashell_on_screen_keyboard::{
 };
 use lavashell_test_platform::{HostScript, RecordedFrame};
 use stage::{QUERY, finger, press_field_end, press_key};
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
 #[derive(Clone, Copy)]
 enum Take {
@@ -73,18 +73,19 @@ fn previews(steps: &mut Steps<Demo, Take, Error>) {
     let fingers = Fingers::default();
     let (preview, previews) = (Take::Sequence("preview"), Take::Sequence("previews"));
     let gestures = [
-        (preview, vec![Finger::Down(1, "y")]),
-        (preview, vec![Finger::Up(1)]),
-        (previews, vec![Finger::Down(1, "y")]),
-        (previews, vec![Finger::Up(1), Finger::Down(2, "u")]),
-        (previews, vec![Finger::Up(2)]),
+        (preview, 0, vec![Finger::Down(1, "y")]),
+        (preview, 100, vec![Finger::Up(1)]),
+        (previews, 200, vec![Finger::Down(1, "y")]),
+        (previews, 300, vec![Finger::Up(1), Finger::Down(2, "u")]),
+        (previews, 400, vec![Finger::Up(2)]),
     ];
-    for (take, moves) in gestures {
+    for (take, millis, moves) in gestures {
         let fingers = fingers.clone();
+        let time = InputTime(Duration::from_millis(millis));
         steps.push_at_rest_and_mark(take, move |view, _, _| {
             moves
                 .into_iter()
-                .try_for_each(|change| fingers.apply(view, change))
+                .try_for_each(|change| fingers.apply(view, change, time))
         });
     }
 }
@@ -99,16 +100,16 @@ enum Finger {
 struct Fingers(Rc<RefCell<BTreeMap<i32, Point>>>);
 
 impl Fingers {
-    fn apply(&self, view: &mut View, change: Finger) -> Result<(), Error> {
+    fn apply(&self, view: &mut View, change: Finger, time: InputTime) -> Result<(), Error> {
         match change {
             Finger::Down(point, key) => {
                 let at = stage::key(view, key)?;
                 let _not_down_before = self.0.borrow_mut().insert(point, at);
-                view.input(InputEvent::TouchDown(finger(point, at)));
+                view.input(InputEvent::TouchDown(finger(time, point, at)));
             }
             Finger::Up(point) => {
                 if let Some(at) = self.0.borrow_mut().remove(&point) {
-                    view.input(InputEvent::TouchUp(finger(point, at)));
+                    view.input(InputEvent::TouchUp(finger(time, point, at)));
                 }
             }
         }

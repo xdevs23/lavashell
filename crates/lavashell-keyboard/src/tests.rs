@@ -6,7 +6,7 @@ use lavashell_core::accessibility::AccessibleNode;
 use lavashell_core::prelude::*;
 use lavashell_test_fixtures::{
     DOUBLE_PRESS, FrameFailure, LONG_PRESS, REPEAT_DELAY, REPEAT_INTERVAL, WithoutFailures,
-    touch_move,
+    input_time_at_millis, touch_move,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -150,7 +150,7 @@ fn touch(point: i32) -> TouchId {
 }
 
 fn finger(point: i32, at: Point) -> TouchSample {
-    TouchSample::finger(touch(point), at)
+    TouchSample::finger(touch(point), at, input_time_at_millis(0))
 }
 
 fn near(a: Rect, b: Rect) -> bool {

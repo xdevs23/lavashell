@@ -4,7 +4,7 @@ use lavashell_core::geometry::Point;
 use lavashell_core::keyboard::KeyStroke;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{InputModifiers, PointerKind, TouchId};
-use lavashell_core::view::{Cursor, InputTime, TouchMove, TouchSample};
+use lavashell_core::view::{Cursor, InputTime, TouchSample};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PointerDevice(pub u64);
@@ -122,14 +122,12 @@ pub struct TouchFrame {
 }
 
 impl TouchMotion {
-    pub fn moves(&self) -> impl Iterator<Item = TouchMove> + '_ {
+    pub fn moves(&self) -> impl Iterator<Item = TouchSample> + '_ {
         (self.earlier.iter().chain([&self.latest])).flat_map(|frame| {
-            (self.touches.iter().zip(&frame.positions)).map(|(touch, &at)| TouchMove {
-                sample: TouchSample {
-                    id: touch.id,
-                    at,
-                    kind: touch.kind,
-                },
+            (self.touches.iter().zip(&frame.positions)).map(|(touch, &at)| TouchSample {
+                id: touch.id,
+                at,
+                kind: touch.kind,
                 time: frame.time,
             })
         })

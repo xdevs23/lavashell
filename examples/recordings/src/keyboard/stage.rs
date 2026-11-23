@@ -17,8 +17,8 @@ pub fn touch(point: i32) -> TouchId {
 }
 
 #[must_use]
-pub fn finger(point: i32, at: Point) -> TouchSample {
-    TouchSample::finger(touch(point), at)
+pub fn finger(time: InputTime, point: i32, at: Point) -> TouchSample {
+    TouchSample::finger(touch(point), at, time)
 }
 
 pub fn panel<'v>(view: &'v View, demo: &Demo) -> Result<&'v AccessibleNode, Error> {

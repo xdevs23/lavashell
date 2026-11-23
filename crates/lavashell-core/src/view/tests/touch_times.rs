@@ -2,7 +2,7 @@
 use super::*;
 use crate::geometry::Axis;
 use crate::ui::{DragInput, DragPhase, PointerInput, PointerPhase};
-use crate::view::fixture::{input_time_at_millis, touch_move_at};
+use crate::view::fixture::{input_time_at_millis, taken_at_millis};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -37,18 +37,16 @@ fn handlers(
 fn move_touch_along(view: &mut View, tag: &'static str) -> TestResult {
     let start = view.tagged_center(&tag)?;
     let end = start.offset(60.dp(), Dp::ZERO);
-    view.input(InputEvent::TouchDown(finger(1, start)));
-    view.input(InputEvent::TouchMove(touch_move_at(
-        finger(1, start.offset(30.dp(), Dp::ZERO)),
-        8,
-    )));
-    view.input(InputEvent::TouchMove(touch_move_at(finger(1, end), 16)));
-    view.input(InputEvent::TouchUp(finger(1, end)));
+    let middle = start.offset(30.dp(), Dp::ZERO);
+    view.input(InputEvent::TouchDown(taken_at_millis(finger(1, start), 4)));
+    view.input(InputEvent::TouchMove(taken_at_millis(finger(1, middle), 8)));
+    view.input(InputEvent::TouchMove(taken_at_millis(finger(1, end), 16)));
+    view.input(InputEvent::TouchUp(taken_at_millis(finger(1, end), 20)));
     Ok(())
 }
 
 #[test]
-fn a_drag_handler_receives_the_time_each_touch_position_was_taken() -> TestResult {
+fn a_touch_event_calls_a_drag_handler_with_the_time_of_each_touch_down_move_and_up() -> TestResult {
     let (mut scene, drags) = (Scene::default(), Received::default());
     let mut view = handlers(&mut scene, &drags, &Received::default())?;
     move_touch_along(&mut view, "dragged")?;
@@ -56,17 +54,18 @@ fn a_drag_handler_receives_the_time_each_touch_position_was_taken() -> TestResul
         .map(|input| (input.phase, input.time))
         .collect();
     let expected = [
-        (DragPhase::Started, None),
+        (DragPhase::Started, Some(input_time_at_millis(4))),
         (DragPhase::Moved, Some(input_time_at_millis(8))),
         (DragPhase::Moved, Some(input_time_at_millis(16))),
-        (DragPhase::Ended, None),
+        (DragPhase::Ended, Some(input_time_at_millis(20))),
     ];
     assert_eq!(received, expected);
     Ok(())
 }
 
 #[test]
-fn a_pointer_handler_receives_the_time_each_touch_position_was_taken() -> TestResult {
+fn a_touch_event_calls_a_pointer_handler_with_the_time_of_each_touch_down_move_and_up() -> TestResult
+{
     let (mut scene, pointers) = (Scene::default(), Received::default());
     let mut view = handlers(&mut scene, &Received::default(), &pointers)?;
     move_touch_along(&mut view, "followed")?;
@@ -74,10 +73,10 @@ fn a_pointer_handler_receives_the_time_each_touch_position_was_taken() -> TestRe
         .map(|input| (input.phase, input.time))
         .collect();
     let expected = [
-        (PointerPhase::Pressed, None),
+        (PointerPhase::Pressed, Some(input_time_at_millis(4))),
         (PointerPhase::Moved, Some(input_time_at_millis(8))),
         (PointerPhase::Moved, Some(input_time_at_millis(16))),
-        (PointerPhase::Released, None),
+        (PointerPhase::Released, Some(input_time_at_millis(20))),
     ];
     assert_eq!(received, expected);
     Ok(())

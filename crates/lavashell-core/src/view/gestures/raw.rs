@@ -39,14 +39,14 @@ impl Recognizer for Raw {
     }
 
     fn run(&mut self, _: PointerSample, event: Event) -> Vec<Effect> {
-        let (sample, phase, time) = match event {
-            Event::Press(sample) => (sample, PointerPhase::Pressed, None),
-            Event::Move { sample, time } => (sample, PointerPhase::Moved, time),
-            Event::Release { sample, .. } => (sample, PointerPhase::Released, None),
+        let (sample, phase) = match event {
+            Event::Press(sample) => (sample, PointerPhase::Pressed),
+            Event::Move(sample) => (sample, PointerPhase::Moved),
+            Event::Release { sample, .. } => (sample, PointerPhase::Released),
             Event::Peer => return Vec::new(),
         };
         self.at = Some(sample.at());
-        vec![self.send(phase, sample.at(), time)]
+        vec![self.send(phase, sample.at(), sample.time())]
     }
 
     fn cancel(&mut self) -> Vec<Effect> {
