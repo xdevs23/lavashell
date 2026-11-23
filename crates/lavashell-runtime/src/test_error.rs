@@ -3,7 +3,7 @@
 use crate::renderer_actor::{RendererError, RendererStopped};
 use crate::run::RunError;
 use crate::scene_pipeline::BuilderReport;
-use crate::test_host::{NoControl, StandIn};
+use crate::test_host::{NoControl, PresentingAtFrameTime, StandIn};
 use crate::test_renderer::TestBackend;
 use crate::view_actor::ViewError;
 use lavashell_actor::{Closed, JoinError, SpawnError};
@@ -68,6 +68,10 @@ pub(crate) enum TestError {
     RendererStart(#[from] SpawnError<RendererError<NoControl, TestBackend>>),
     #[error("the renderer failed")]
     RendererJoin(#[from] JoinError<RendererError<NoControl, TestBackend>>),
+    #[error("the renderer of a surface that presents at frame times could not start")]
+    PresentingRendererStart(#[from] SpawnError<RendererError<PresentingAtFrameTime, TestBackend>>),
+    #[error("the renderer of a surface that presents at frame times failed")]
+    PresentingRendererJoin(#[from] JoinError<RendererError<PresentingAtFrameTime, TestBackend>>),
     #[error("the renderer stopped")]
     RendererStopped(#[from] RendererStopped),
     #[error("a painter could not be created")]

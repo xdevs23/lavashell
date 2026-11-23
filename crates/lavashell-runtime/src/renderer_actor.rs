@@ -354,7 +354,8 @@ where
         let frame = PresentFrame {
             time,
             scaled_viewport,
-            present_at: None,
+            present_at: (self.state.control_mut(surface))
+                .and_then(|control| control.presentation_time(&time)),
             state: &built.state,
         };
         let drawn = (self.state.draw(surface, frame, &built.scene)).map_err(RendererError::Draw)?;

@@ -2,7 +2,7 @@
 use super::*;
 use crate::controls_actor::ControlsError;
 use crate::test_error::{TestError, TestResult};
-use crate::test_host::{NoControl, attachment, renderer_setup};
+use crate::test_host::{NoControl, PresentingAtFrameTime, attachment, renderer_setup};
 use crate::test_renderer::TestBackend;
 use lavashell_actor::{SystemClock, mailbox};
 use lavashell_core::geometry::{PixelScale, PixelSize, Size, Viewport};
@@ -313,5 +313,37 @@ fn a_renderer_stops_while_a_link_from_a_platform_exists() -> TestResult {
     renderer.stop()?;
     let detach = link.push(SurfaceAttachment::Detach(SurfaceId::numbered(0)));
     assert_eq!(detach, Err(Closed));
+    Ok(())
+}
+
+#[test]
+fn the_backend_presents_a_frame_at_the_time_its_surface_control_returns() -> TestResult {
+    let (outputs, _received) = mpsc::channel();
+    let observer = move |output: RendererOutput| outputs.send(output).map_err(|_unsent| Closed);
+    let mut renderer = Renderer::start(
+        TestBackend::default(),
+        renderer_setup(None),
+        Arc::new(SystemClock::start()),
+        CpuTiming::Skipped,
+        Box::new(observer),
+    )?;
+    let (presentations, requested) = mpsc::channel();
+    let surface = SurfaceId::numbered(1);
+    renderer.send(RendererInput::Surface(attachment(
+        surface,
+        PresentingAtFrameTime::new(presentations),
+    )))?;
+    let time = FrameTime {
+        presentation: Duration::from_millis(2033),
+        ..FrameTime::default()
+    };
+    renderer.send(RendererInput::Render {
+        surface,
+        time,
+        scaled_viewport: scaled(PixelScale::SQUARE),
+        built: empty_scene(),
+    })?;
+    assert_eq!(requested.recv()?, Some(time.presentation));
+    renderer.stop()?;
     Ok(())
 }

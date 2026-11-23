@@ -116,15 +116,15 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
         frame: PresentFrame<'_>,
         _: &SceneSnapshot,
     ) -> Result<Drawn, ControlsError<C::Error>> {
-        self.controls.attached_control(surface).map(|_| {
-            let _earlier_viewport = self.drawn.insert(surface, frame.scaled_viewport);
-            Drawn {
-                outcome: FrameOutcome::Shown,
-                stats: RenderStats::default(),
-                gpu: None,
-                output: None,
-                scene_generation: None,
-            }
+        let control = self.controls.attached_control(surface)?;
+        control.prepare(&frame).map_err(ControlsError::Control)?;
+        let _earlier_viewport = self.drawn.insert(surface, frame.scaled_viewport);
+        Ok(Drawn {
+            outcome: FrameOutcome::Shown,
+            stats: RenderStats::default(),
+            gpu: None,
+            output: None,
+            scene_generation: None,
         })
     }
 

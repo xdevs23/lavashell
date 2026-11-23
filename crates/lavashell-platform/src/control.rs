@@ -25,6 +25,10 @@ pub trait SurfaceControl {
 
     fn receive(&mut self, message: Self::Message);
 
+    fn presentation_time(&self, _frame: &FrameTime) -> Option<Duration> {
+        None
+    }
+
     fn prepare(&mut self, _frame: &PresentFrame) -> Result<(), Self::Error> {
         Ok(())
     }

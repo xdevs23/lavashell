@@ -24,8 +24,8 @@ use lavashell_core::units::{Density, Dp, DpExt};
 use lavashell_core::view::{InputEvent, TextMeasurer, View};
 use lavashell_platform::{
     Attach, Capability, Connection, HostFacts, OutputId, PainterSetup, Platform, PlatformEvent,
-    PlatformLinks, PlatformRequest, RendererSetup, SurfaceAlpha, SurfaceAttachment, SurfaceControl,
-    SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
+    PlatformLinks, PlatformRequest, PresentFrame, RendererSetup, SurfaceAlpha, SurfaceAttachment,
+    SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
 };
 use lavashell_renderer::{DamageMode, Fonts, FrameTiming};
 use lavashell_test_fixtures::{FrameFailure, RecordedScene, WithoutFailures};
@@ -34,6 +34,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::convert::{self, Infallible};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 pub(crate) struct NoControl;
 
@@ -42,6 +43,30 @@ impl SurfaceControl for NoControl {
     type Message = ();
 
     fn receive(&mut self, (): ()) {}
+}
+
+pub(crate) struct PresentingAtFrameTime(mpsc::Sender<Option<Duration>>);
+
+impl PresentingAtFrameTime {
+    pub(crate) fn new(presentations: mpsc::Sender<Option<Duration>>) -> Self {
+        Self(presentations)
+    }
+}
+
+impl SurfaceControl for PresentingAtFrameTime {
+    type Error = Infallible;
+    type Message = ();
+
+    fn receive(&mut self, (): ()) {}
+
+    fn presentation_time(&self, frame: &FrameTime) -> Option<Duration> {
+        Some(frame.presentation)
+    }
+
+    fn prepare(&mut self, frame: &PresentFrame) -> Result<(), Infallible> {
+        let _test_reads_the_presentation_time = self.0.send(frame.present_at);
+        Ok(())
+    }
 }
 
 pub(crate) fn attachment<C: SurfaceControl>(
