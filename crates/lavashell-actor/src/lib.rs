@@ -11,6 +11,7 @@ mod merge;
 mod outlet;
 mod pending;
 mod spawn;
+mod stepped_clock;
 #[cfg(test)]
 mod test_items;
 
@@ -25,3 +26,4 @@ pub use mailbox::{Closed, Intake, Receiver, Sender, Waker, mailbox};
 pub use merge::{Merge, MergeEffect};
 pub use outlet::Outlet;
 pub use spawn::{Handle, JoinError, SpawnError, spawn};
+pub use stepped_clock::SteppedClock;
