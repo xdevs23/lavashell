@@ -202,8 +202,6 @@ pub enum Error {
     SignalFrame(#[source] lavashell_vulkan::Error),
     #[error("cannot present a swapchain image")]
     Present(#[source] lavashell_vulkan::Error),
-    #[error("the Vulkan device does not support VK_GOOGLE_display_timing")]
-    NoDisplayTiming,
     #[error("the presentation time {0:?} is outside 1..=i64::MAX nanoseconds")]
     PresentationTimeRange(std::time::Duration),
     #[error("the surface requires an explicit timestamp on every frame after the first")]
@@ -303,8 +301,7 @@ impl NamesNextStep for Error {
             | Self::NoCompositeAlpha
             | Self::WaitAcquisition
             | Self::PresentationSemaphore
-            | Self::SubmitFrame
-            | Self::NoDisplayTiming => NextStep::UpdateGraphicsDriver,
+            | Self::SubmitFrame => NextStep::UpdateGraphicsDriver,
             Self::ForeignSize(_) => NextStep::ChangeTheStreamProducer,
             Self::ExtensionName(..)
             | Self::SkiaHandoff(_)

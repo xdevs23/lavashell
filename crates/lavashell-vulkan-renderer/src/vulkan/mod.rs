@@ -47,7 +47,7 @@ use painter_recipe::PainterRecipe;
 use skia_handoff::{SkiaContext, gpu_render_target};
 use skia_safe::Canvas;
 use skia_safe::gpu::{self, SyncCpu};
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 pub struct VulkanRenderer {
@@ -56,6 +56,7 @@ pub struct VulkanRenderer {
     painter_recipe: PainterRecipe,
     imported: external::Imports,
     transform: Option<vk::SurfaceTransformFlagsKHR>,
+    presentation_time_dropped: Once,
 }
 
 impl VulkanRenderer {
@@ -86,6 +87,7 @@ impl VulkanRenderer {
             painter_recipe,
             imported: external::Imports::default(),
             transform: backend.transform(),
+            presentation_time_dropped: Once::new(),
         })
     }
 
@@ -154,15 +156,29 @@ impl VulkanRenderer {
         time: Option<Duration>,
         draw: impl FnOnce(&Canvas) -> T,
     ) -> Result<DrawnFrame<T>, Error> {
-        let time = (time.map(|time| self.presentation_time(time))).transpose()?;
+        let time = self.presentation_time(time)?;
         self.draw_frame(target, size, time, draw)
     }
 
-    fn presentation_time(&self, time: Duration) -> Result<wsi::PresentationTime, Error> {
-        if !self.supports_presentation_time() {
-            return Err(Error::NoDisplayTiming);
+    fn presentation_time(
+        &self,
+        time: Option<Duration>,
+    ) -> Result<Option<wsi::PresentationTime>, Error> {
+        match time {
+            Some(time) if self.supports_presentation_time() => {
+                wsi::PresentationTime::new(time).map(Some)
+            }
+            Some(_) => {
+                self.presentation_time_dropped.call_once(|| {
+                    log::warn!(
+                        "the Vulkan device {} does not support VK_GOOGLE_display_timing, so it presents frames at once instead of at their presentation time",
+                        self.device_name
+                    );
+                });
+                Ok(None)
+            }
+            None => Ok(None),
         }
-        wsi::PresentationTime::new(time)
     }
 
     fn draw_frame<T>(

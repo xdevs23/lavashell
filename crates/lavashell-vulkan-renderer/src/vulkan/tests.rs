@@ -261,11 +261,10 @@ fn an_image_exported_by_another_device_is_drawn_without_a_copy() -> Result<(), T
 }
 
 #[test]
-fn explicit_times_need_a_device_with_display_timing() -> Result<(), TestError> {
+fn a_device_without_display_timing_presents_a_timed_frame_at_once() -> Result<(), TestError> {
     let gpu = VulkanRenderer::headless()?;
-    assert!(matches!(
-        gpu.presentation_time(Duration::from_nanos(1)),
-        Err(Error::NoDisplayTiming)
-    ));
+    assert!(!gpu.supports_presentation_time());
+    let requested = Some(Duration::from_nanos(1));
+    assert!(gpu.presentation_time(requested)?.is_none());
     Ok(())
 }
