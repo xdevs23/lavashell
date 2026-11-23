@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::motion::{finger, hovering, mouse};
-use crate::host::{AospError, AospHost, AospReports, HostMessage, HostState};
+use crate::host::{AospError, AospHost, AospReports, FrameTimeline, HostMessage, HostState};
 use crate::input::{MOUSE, MotionEvent, MouseAction, TouchAction};
 use crate::layout_size::LayoutSize;
 use crate::native_window::NativeWindow;
@@ -9,7 +9,9 @@ use crate::platform::{DisplaySurface, SIDE, TestError};
 use crate::settings::HostConfiguration;
 use crate::streams::AospStreams;
 use icu_locale_core::langid;
-use lavashell_actor::{Merge, MergeEffect, Receiver, Sender, SystemClock, mailbox};
+use lavashell_actor::{
+    Clock, Merge, MergeEffect, Receiver, Sender, SteppedClock, SystemClock, mailbox,
+};
 use lavashell_core::output::{MonitorInfo, OutputRequest};
 use lavashell_core::platform::{ColorScheme, LayoutDirection};
 use lavashell_core::preferences::{Appearance, TextScaling};
@@ -147,7 +149,10 @@ impl Host {
     }
 
     fn frame(&mut self) -> Result<(), AospError> {
-        self.handle(HostMessage::Frame)
+        self.handle(HostMessage::TimelineFrame {
+            clock: SteppedClock::default(),
+            at: REFRESH,
+        })
     }
 
     fn motion(&mut self, event: MotionEvent) -> Result<(), AospError> {
@@ -232,6 +237,15 @@ fn displayed(display: HostDisplay) -> Result<Host, TestError> {
     Ok(host)
 }
 
+fn timeline_host(start: Duration) -> Result<(AospHost, FrameTimeline), AospError> {
+    AospHost::with_frame_timeline(
+        display(Density::ONE),
+        configuration(ColorScheme::Light),
+        REDUCED_MOTION,
+        start,
+    )
+}
+
 fn configuration(color_scheme: ColorScheme) -> HostConfiguration {
     HostConfiguration {
         color_scheme,
@@ -259,8 +273,14 @@ fn settings(color_scheme: ColorScheme) -> [Sent; 4] {
     .map(Sent::Settings)
 }
 
-fn host_with(configuration: HostConfiguration) -> AospHost {
-    AospHost::new(display(Density::ONE), configuration, REDUCED_MOTION)
+fn host_with(configuration: HostConfiguration) -> Result<AospHost, AospError> {
+    let (host, _timeline) = AospHost::with_frame_timeline(
+        display(Density::ONE),
+        configuration,
+        REDUCED_MOTION,
+        REFRESH,
+    )?;
+    Ok(host)
 }
 
 fn served_without_requests(host: AospHost) -> Result<Vec<Sent>, TestError> {
@@ -542,9 +562,9 @@ fn a_destroy_or_a_release_of_another_surface_fails() -> Result<(), TestError> {
 
 #[test]
 fn a_run_inside_serve_reports_the_host_and_ends_with_its_requests() -> Result<(), TestError> {
-    let host = host_with(configuration(ColorScheme::Light));
+    let (host, timeline) = timeline_host(REFRESH)?;
     host.surface_created(window(&DisplaySurface::new(SIDE, SIDE)));
-    host.frame();
+    timeline.frame(2 * REFRESH);
     let (requests, received) = mailbox();
     requests.push(PlatformRequest::Surface(create(SURFACE)))?;
     drop(requests);
@@ -568,8 +588,38 @@ fn a_run_inside_serve_reports_the_host_and_ends_with_its_requests() -> Result<()
 }
 
 #[test]
+fn the_run_reads_a_frame_time_once_it_handles_that_frame() -> Result<(), TestError> {
+    let start = Duration::from_millis(2000);
+    let at = Duration::from_millis(2033);
+    let (host, timeline) = timeline_host(start)?;
+    timeline.frame(at);
+    let (requests, received) = mailbox();
+    drop(requests);
+    let (reports, _sent) = reports();
+    let times = host.serve(|link| {
+        let clock = link.frame_clock();
+        let before = clock.now();
+        let served = link.serve(PlatformLinks {
+            reports,
+            requests: received,
+        });
+        served.map(|()| (before, clock.now()))
+    })??;
+    assert_eq!(times, (start, at));
+    Ok(())
+}
+
+#[test]
+fn a_frame_timeline_cannot_start_at_zero() {
+    assert!(matches!(
+        timeline_host(Duration::ZERO),
+        Err(AospError::TimelineStartsAtZero)
+    ));
+}
+
+#[test]
 fn a_configuration_change_reaches_the_runtime_as_settings() -> Result<(), TestError> {
-    let host = host_with(configuration(ColorScheme::Light));
+    let host = host_with(configuration(ColorScheme::Light))?;
     host.configuration_changed(configuration(ColorScheme::Dark));
     let mut reported = added(SIDE);
     reported.extend(settings(ColorScheme::Light));
@@ -583,7 +633,7 @@ fn a_configuration_without_a_text_scaling_reports_every_other_setting() -> Resul
     let host = host_with(HostConfiguration {
         text_scaling: None,
         ..configuration(ColorScheme::Light)
-    });
+    })?;
     let mut reported = added(SIDE);
     reported.extend(
         settings(ColorScheme::Light)
@@ -597,7 +647,7 @@ fn a_configuration_without_a_text_scaling_reports_every_other_setting() -> Resul
 #[test]
 fn a_reduced_motion_change_during_a_run_reaches_the_runtime_with_the_color_scheme()
 -> Result<(), TestError> {
-    let host = host_with(configuration(ColorScheme::Dark));
+    let host = host_with(configuration(ColorScheme::Dark))?;
     host.reduced_motion_changed(!REDUCED_MOTION);
     let mut reported = added(SIDE);
     reported.extend(settings(ColorScheme::Dark));

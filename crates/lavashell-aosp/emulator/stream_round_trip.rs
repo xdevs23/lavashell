@@ -3,8 +3,8 @@ use crate::error::NativeMethodError;
 use crate::pane::{Pane, run_pane};
 use lavashell_actor::{Receiver, Sender, mailbox};
 use lavashell_aosp::{
-    AospHost, AospStreams, BufferSizes, HardwareBufferMemory, HostConfiguration, HostDisplay,
-    MotionEvent, NativeWindow, StreamFormat, SurfaceStream,
+    AospHost, AospStreams, BufferSizes, FrameTimeline, HardwareBufferMemory, HostConfiguration,
+    HostDisplay, MotionEvent, NativeWindow, StreamFormat, SurfaceStream,
 };
 use lavashell_core::prelude::*;
 use lavashell_renderer::{Latch, Painter, Stream, skia};
@@ -16,6 +16,7 @@ use rustix::io::Errno;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 pub struct StreamRoundTrip {
     run: Run,
@@ -41,8 +42,15 @@ impl StreamRoundTrip {
         let window = (target.reader.window()).map_err(NativeMethodError::CreateTarget)?;
         let (requested, panes) = mailbox();
         let size = Size::from_px(width.px(), height.px(), display.density);
-        let host = AospHost::new(display, configuration, reduced_motion);
-        let run = Run::start(host, size, panes, ended)?;
+        let started = Instant::now();
+        let (host, timeline) = AospHost::with_frame_timeline(
+            display,
+            configuration,
+            reduced_motion,
+            started.elapsed(),
+        )
+        .map_err(NativeMethodError::StartHost)?;
+        let run = Run::start(host, timeline, started, size, panes, ended)?;
         run.host.surface_created(NativeWindow::new(window));
         target.read_next_frame(|_| Ok(()))?;
         let (notify, arrived) = mpsc::channel();
@@ -161,7 +169,7 @@ impl StreamRoundTrip {
 
     fn show(&self, pane: Pane) {
         let _ended_run_fails_the_next_read = self.requested.push(pane);
-        self.run.host.frame();
+        self.run.timeline.frame(self.run.started.elapsed());
     }
 
     fn on_stream<T, F>(&self, task: F) -> Result<T, NativeMethodError>
@@ -246,6 +254,8 @@ enum TargetEvent {
 
 struct Run {
     host: AospHost,
+    timeline: FrameTimeline,
+    started: Instant,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -261,6 +271,8 @@ fn serve_pane(
 impl Run {
     fn start(
         host: AospHost,
+        timeline: FrameTimeline,
+        started: Instant,
         size: Size,
         requested: Receiver<Pane>,
         ended: mpsc::Sender<TargetEvent>,
@@ -274,6 +286,8 @@ impl Run {
             .map_err(NativeMethodError::SpawnRun)?;
         Ok(Self {
             host,
+            timeline,
+            started,
             thread: Some(thread),
         })
     }

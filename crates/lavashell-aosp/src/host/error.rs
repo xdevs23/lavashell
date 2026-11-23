@@ -31,6 +31,10 @@ pub enum AospError {
     WindowSize(#[source] Error),
     #[error("the layout size cannot fill the Surface")]
     FitLayout(#[source] NumberError),
+    #[error(
+        "the frame timeline starts at zero, which a swapchain reads as a frame without a presentation time"
+    )]
+    TimelineStartsAtZero,
     #[error("an AOSP host does not support the request {0:?}")]
     Unsupported(Box<PlatformRequest>),
 }

@@ -12,12 +12,13 @@ use crate::output::{HostDisplay, report_added, report_display};
 use crate::platform::AospBackend;
 use crate::settings::{HostConfiguration, ReportedSettings};
 use crate::streams::AospStreams;
-use lavashell_actor::{Closed, lock_ignoring_poison, lock_unpoisoned};
+use lavashell_actor::{Closed, SteppedClock, lock_ignoring_poison, lock_unpoisoned};
 use lavashell_core::units::Density;
 use lavashell_platform::{PlatformLinks, PlatformRequest, Reports, StreamTask};
 use lavashell_renderer::Painter;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 use surface::HostSurface;
 
 pub(crate) type AospReports = Reports<NativeWindow, AospBackend>;
@@ -27,7 +28,7 @@ pub(crate) enum HostMessage {
     SurfaceCreated(NativeWindow),
     SurfaceChanged,
     SurfaceDestroyed(mpsc::SyncSender<()>),
-    Frame,
+    TimelineFrame { clock: SteppedClock, at: Duration },
     Motion(MotionEvent),
     DisplayChanged(HostDisplay),
     ConfigurationChanged(HostConfiguration),
@@ -55,6 +56,10 @@ struct AwaitingRunEnd {
 }
 
 impl HostLink {
+    pub(crate) fn frame_clock(&self) -> SteppedClock {
+        self.channel.frame_clock.clone()
+    }
+
     pub(crate) fn serve(self, links: AospLinks) -> Result<(), AospError> {
         let Self { start, channel } = self;
         let HostStart {
@@ -135,7 +140,10 @@ impl HostState {
             }
             HostMessage::SurfaceChanged => surface.changed(reports)?,
             HostMessage::SurfaceDestroyed(retired) => surface.destroyed(retired, reports),
-            HostMessage::Frame => surface.frame(reports),
+            HostMessage::TimelineFrame { clock, at } => {
+                clock.advance_to(at);
+                surface.frame(reports);
+            }
             HostMessage::Motion(event) => {
                 (self.translator).report(event, surface.input_target(), reports);
             }
@@ -176,6 +184,7 @@ impl Drop for Served {
 
 struct Channel {
     sender: mpsc::Sender<HostMessage>,
+    frame_clock: SteppedClock,
     unserved: Mutex<Option<HostStart>>,
     awaiting_run_end: Mutex<Option<AwaitingRunEnd>>,
 }
@@ -187,25 +196,46 @@ pub struct AospHost(Arc<Channel>);
 #[error("the run that was started inside `AospHost::serve` has ended")]
 pub struct RunEnded;
 
+pub struct FrameTimeline {
+    clock: SteppedClock,
+    sender: mpsc::Sender<HostMessage>,
+}
+
+impl FrameTimeline {
+    pub fn frame(&self, at: Duration) {
+        let clock = self.clock.clone();
+        let _ended_run_reads_nothing = self.sender.send(HostMessage::TimelineFrame { clock, at });
+    }
+}
+
 impl AospHost {
-    #[must_use]
-    pub fn new(
+    pub fn with_frame_timeline(
         display: HostDisplay,
         configuration: HostConfiguration,
         reduced_motion: bool,
-    ) -> Self {
+        start: Duration,
+    ) -> Result<(Self, FrameTimeline), AospError> {
+        if start.is_zero() {
+            return Err(AospError::TimelineStartsAtZero);
+        }
         let (sender, messages) = mpsc::channel();
-        let start = HostStart {
-            messages,
-            display,
-            configuration,
-            reduced_motion,
+        let clock = SteppedClock::starting_at(start);
+        let timeline = FrameTimeline {
+            clock: clock.clone(),
+            sender: sender.clone(),
         };
-        Self(Arc::new(Channel {
+        let host = Self(Arc::new(Channel {
             sender,
-            unserved: Mutex::new(Some(start)),
+            frame_clock: clock,
+            unserved: Mutex::new(Some(HostStart {
+                messages,
+                display,
+                configuration,
+                reduced_motion,
+            })),
             awaiting_run_end: Mutex::new(None),
-        }))
+        }));
+        Ok((host, timeline))
     }
 
     pub fn serve<T>(self, run: impl FnOnce(HostLink) -> T) -> Result<T, AospError> {
@@ -230,10 +260,6 @@ impl AospHost {
         let (retired, waiter) = mpsc::sync_channel(1);
         self.send(HostMessage::SurfaceDestroyed(retired));
         let _retired_or_ended = waiter.recv();
-    }
-
-    pub fn frame(&self) {
-        self.send(HostMessage::Frame);
     }
 
     pub fn display_changed(&self, display: HostDisplay) {

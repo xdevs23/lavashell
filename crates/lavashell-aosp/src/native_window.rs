@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
 use crate::platform::ndk;
-use lavashell_core::prelude::PixelSize;
+use lavashell_core::prelude::{FrameTime, PixelSize};
 use lavashell_platform::SurfaceControl;
 use std::convert::Infallible;
+use std::time::Duration;
 
 #[derive(Clone)]
 pub struct NativeWindow {
@@ -31,5 +32,9 @@ impl SurfaceControl for NativeWindow {
 
     fn receive(&mut self, message: Infallible) {
         match message {}
+    }
+
+    fn presentation_time(&self, frame: &FrameTime) -> Option<Duration> {
+        Some(frame.presentation)
     }
 }

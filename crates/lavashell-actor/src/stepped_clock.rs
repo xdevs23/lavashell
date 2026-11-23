@@ -27,6 +27,14 @@ struct SteppedWaiter {
 }
 
 impl SteppedClock {
+    #[must_use]
+    pub fn starting_at(now: Duration) -> Self {
+        Self(Arc::new(Mutex::new(Steps {
+            now,
+            ..Steps::default()
+        })))
+    }
+
     pub fn advance_to(&self, time: Duration) {
         let mut steps = lock_ignoring_poison(&self.0);
         steps.now = steps.now.max(time);

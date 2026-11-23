@@ -23,6 +23,8 @@ pub enum NativeMethodError {
     SpawnRun(#[source] std::io::Error),
     #[error("cannot add the window of the pane to the app")]
     AddWindow(#[source] SetupError),
+    #[error("cannot set up the host of the run that draws into the target ImageReader")]
+    StartHost(#[source] AospError),
     #[error("the host cannot execute the run that draws into the target ImageReader")]
     Serve(#[source] AospError),
     #[error("the run drawing into the target ImageReader failed")]

@@ -36,7 +36,7 @@ pub use buffer_sizes::{BufferSizes, BufferSizesError};
 pub use error::Error;
 #[cfg(target_os = "android")]
 pub use hardware_buffer::{HardwareBufferMemory, PropertiesError};
-pub use host::{AospError, AospHost, HostLink, RunEnded};
+pub use host::{AospError, AospHost, FrameTimeline, HostLink, RunEnded};
 #[cfg(target_os = "android")]
 pub use host_jni::{configuration_of, display_of, reduced_motion_of};
 pub use input::{

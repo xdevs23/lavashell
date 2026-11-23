@@ -6,7 +6,6 @@ use crate::native_window::NativeWindow;
 use crate::output::DISPLAY;
 use crate::presentation::{AospBackend, AospPresentation};
 use crate::streams::AospStreams;
-use lavashell_actor::SystemClock;
 use lavashell_platform::{Capability, Connection, HostFacts, Platform};
 use lavashell_vulkan_renderer::{VulkanBackend, VulkanRenderer};
 use std::collections::BTreeSet;
@@ -26,6 +25,7 @@ impl Platform for Aosp {
         let backend: AospBackend = VulkanBackend::new(AospPresentation, |gpu: &VulkanRenderer| {
             HardwareBufferImporter::new(gpu).map(AospStreams::new)
         });
+        let clock = Arc::new(link.frame_clock());
         Ok(Connection {
             platform: Self { link },
             backend: Some(backend),
@@ -33,7 +33,7 @@ impl Platform for Aosp {
                 outputs: vec![DISPLAY],
                 reports_presentation: false,
             },
-            clock: Arc::new(SystemClock::start()),
+            clock,
         })
     }
 

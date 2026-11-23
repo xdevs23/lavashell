@@ -144,9 +144,7 @@ impl VulkanRenderer {
 
     #[must_use]
     pub fn supports_presentation_time(&self) -> bool {
-        self.context
-            .device()
-            .contains(ash::google::display_timing::NAME)
+        has_display_timing(self.context.device())
     }
 
     pub(crate) fn draw_timed_in<T>(
@@ -207,6 +205,10 @@ impl Drop for VulkanRenderer {
         let _context_returned_for_chaining = self.context.release_resources_and_abandon();
         self.imported.clear();
     }
+}
+
+fn has_display_timing(device: &Device) -> bool {
+    device.contains(ash::google::display_timing::NAME)
 }
 
 fn create_device(
