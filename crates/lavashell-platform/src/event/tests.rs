@@ -83,11 +83,11 @@ fn touch_motion(points: &[i32], earlier: Vec<TouchFrame>, latest: TouchFrame) ->
             kind: PointerKind::Finger,
         })
         .collect();
-    PlatformEvent::Device(DeviceEvent::TouchMotion(TouchMotion {
+    PlatformEvent::Device(DeviceEvent::TouchMotion(vec![TouchMotion {
         touches,
         earlier,
         latest,
-    }))
+    }]))
 }
 
 fn touch_up(point: i32) -> PlatformEvent {
@@ -96,8 +96,8 @@ fn touch_up(point: i32) -> PlatformEvent {
 
 fn touch_moves(event: &PlatformEvent) -> Option<Vec<(i32, Dp, InputTime)>> {
     match event {
-        PlatformEvent::Device(DeviceEvent::TouchMotion(motion)) => Some(
-            (motion.moves())
+        PlatformEvent::Device(DeviceEvent::TouchMotion(motions)) => Some(
+            (motions.iter().flat_map(TouchMotion::moves))
                 .map(|moved| (moved.id.point, moved.at.x, moved.time))
                 .collect(),
         ),
@@ -253,7 +253,7 @@ fn a_scroll_between_motions_keeps_both_motions_apart() -> Result<(), Closed> {
 }
 
 #[test]
-fn touch_motions_of_the_same_touches_merge_into_the_latest_motion_until_another_touch_event()
+fn touch_motions_merge_with_every_position_in_the_order_taken_until_another_touch_event()
 -> Result<(), Closed> {
     let events = [
         touch_motion(
@@ -261,7 +261,7 @@ fn touch_motions_of_the_same_touches_merge_into_the_latest_motion_until_another_
             vec![touch_frame(6, &[1.0, 5.0])],
             touch_frame(10, &[2.0, 6.0]),
         ),
-        touch_motion(&[3], Vec::new(), touch_frame(10, &[9.0])),
+        touch_motion(&[1], Vec::new(), touch_frame(12, &[9.0])),
         touch_motion(
             &[1, 2],
             vec![touch_frame(14, &[3.0, 7.0])],
@@ -274,12 +274,16 @@ fn touch_motions_of_the_same_touches_merge_into_the_latest_motion_until_another_
     let taken: Vec<_> = merged(events)?.iter().map(touch_moves).collect();
     let expected = [
         Some(vec![
+            (1, 1.dp(), at(6)),
+            (2, 5.dp(), at(6)),
+            (1, 2.dp(), at(10)),
+            (2, 6.dp(), at(10)),
+            (1, 9.dp(), at(12)),
             (1, 3.dp(), at(14)),
             (2, 7.dp(), at(14)),
             (1, 4.dp(), at(18)),
             (2, 8.dp(), at(18)),
         ]),
-        Some(vec![(3, 9.dp(), at(10))]),
         None,
         Some(vec![(2, 9.dp(), at(26))]),
     ];

@@ -205,9 +205,9 @@ fn touch_events(seat: i64, action: TouchAction, shown: ShownSurface) -> Vec<Devi
         }],
         TouchAction::Up { time, pointer } => vec![DeviceEvent::TouchUp(sample(pointer, time))],
         TouchAction::Move { history, current } => {
-            vec![DeviceEvent::TouchMotion(touch_motion(
+            vec![DeviceEvent::TouchMotion(vec![touch_motion(
                 seat, history, current, shown,
-            ))]
+            )])]
         }
         TouchAction::Cancel(points) => (points.into_iter())
             .map(|point| DeviceEvent::TouchCancel(id(point)))

@@ -97,7 +97,7 @@ pub enum DeviceEvent {
         surface: SurfaceId,
         sample: TouchSample,
     },
-    TouchMotion(TouchMotion),
+    TouchMotion(Vec<TouchMotion>),
     TouchUp(TouchSample),
     TouchCancel(TouchId),
 }
@@ -132,17 +132,13 @@ impl TouchMotion {
             })
         })
     }
-
-    fn touch_ids(&self) -> Vec<TouchId> {
-        self.touches.iter().map(|touch| touch.id).collect()
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum DeviceEventKey {
     PointerPosition(PointerDevice),
     Scroll(PointerDevice),
-    TouchPositions(Vec<TouchId>),
+    TouchPositions,
 }
 
 impl Merge for DeviceEvent {
@@ -158,9 +154,7 @@ impl Merge for DeviceEvent {
                 key: DeviceEventKey::Scroll(*pointer),
                 fenced: DeviceEventKey::PointerPosition(*pointer),
             },
-            Self::TouchMotion(motion) => {
-                MergeEffect::Overwrites(DeviceEventKey::TouchPositions(motion.touch_ids()))
-            }
+            Self::TouchMotion(_) => MergeEffect::Overwrites(DeviceEventKey::TouchPositions),
             _ => MergeEffect::Appends,
         }
     }
@@ -178,6 +172,7 @@ impl Merge for DeviceEvent {
                 *at = later_at;
                 *delta = delta.offset(later_delta.x, later_delta.y);
             }
+            (Self::TouchMotion(motions), Self::TouchMotion(later)) => motions.extend(later),
             (earlier, later) => *earlier = later,
         }
     }

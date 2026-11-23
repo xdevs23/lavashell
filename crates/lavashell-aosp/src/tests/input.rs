@@ -91,11 +91,11 @@ fn frame(millis: u64, positions: &[(f64, f64)]) -> TouchFrame {
 }
 
 fn moved(touches: Vec<MovingTouch>, earlier: Vec<TouchFrame>, latest: TouchFrame) -> DeviceEvent {
-    DeviceEvent::TouchMotion(TouchMotion {
+    DeviceEvent::TouchMotion(vec![TouchMotion {
         touches,
         earlier,
         latest,
-    })
+    }])
 }
 
 fn move_to(current: TouchPositions) -> TouchAction {

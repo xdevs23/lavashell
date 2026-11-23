@@ -8,7 +8,7 @@ use lavashell_core::ui::InputModifiers;
 use lavashell_core::view::InputEvent;
 use lavashell_platform::{
     Button, DeviceEvent, InputRequest, InputSerial, KeyboardDevice, PlatformRequest, PointerDevice,
-    PointerPress, PressState,
+    PointerPress, PressState, TouchMotion,
 };
 use std::collections::BTreeMap;
 use touch::TouchPoints;
@@ -179,7 +179,7 @@ impl InputRouter {
                 left
             }
             DeviceEvent::TouchDown { surface, sample } => vec![self.touches.down(surface, sample)],
-            DeviceEvent::TouchMotion(motion) => (motion.moves())
+            DeviceEvent::TouchMotion(motions) => (motions.iter().flat_map(TouchMotion::moves))
                 .filter_map(|moved| self.touches.motion(moved))
                 .collect(),
             DeviceEvent::TouchUp(sample) => self.touches.up(sample).into_iter().collect(),

@@ -182,14 +182,14 @@ impl SeatSet {
             id: touch_id(&devices.seat, point),
             kind: PointerKind::Finger,
         };
-        Some(DeviceEvent::TouchMotion(TouchMotion {
+        Some(DeviceEvent::TouchMotion(vec![TouchMotion {
             touches: vec![touch],
             earlier: Vec::new(),
             latest: TouchFrame {
                 time,
                 positions: vec![at],
             },
-        }))
+        }]))
     }
 
     pub(crate) fn cancel_touches(&mut self, touch: &wl_touch::WlTouch) -> Vec<DeviceEvent> {

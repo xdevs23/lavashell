@@ -31,14 +31,14 @@ fn down(surface: SurfaceId, sample: TouchSample) -> DeviceEvent {
 }
 
 fn motion(moved: TouchSample) -> DeviceEvent {
-    DeviceEvent::TouchMotion(TouchMotion {
+    DeviceEvent::TouchMotion(vec![TouchMotion {
         touches: vec![moving(moved)],
         earlier: Vec::new(),
         latest: TouchFrame {
             time: moved.time,
             positions: vec![moved.at],
         },
-    })
+    }])
 }
 
 fn on(surface: SurfaceId, input: InputEvent) -> RoutedInput {
@@ -71,13 +71,13 @@ fn a_touch_point_moves_and_goes_up_on_the_surface_where_it_went_down() {
 }
 
 #[test]
-fn a_batched_touch_motion_moves_every_touch_through_each_position_in_the_order_taken() {
+fn merged_touch_motions_move_every_touch_through_each_position_in_the_order_taken() {
     let mut router = InputRouter::new(None);
     let (first, second) = (sample(1, 2, 2, 2, 0), sample(1, 5, 9, 2, 0));
     for pressed in [first, second] {
         assert_eq!(router.route(down(PANEL, pressed)).len(), 1);
     }
-    let batched = DeviceEvent::TouchMotion(TouchMotion {
+    let both = TouchMotion {
         touches: vec![moving(first), moving(second)],
         earlier: vec![TouchFrame {
             time: input_time_at_millis(8),
@@ -87,15 +87,25 @@ fn a_batched_touch_motion_moves_every_touch_through_each_position_in_the_order_t
             time: input_time_at_millis(16),
             positions: vec![at(4, 3), at(7, 3)],
         },
-    });
+    };
+    let only_first = TouchMotion {
+        touches: vec![moving(first)],
+        earlier: Vec::new(),
+        latest: TouchFrame {
+            time: input_time_at_millis(24),
+            positions: vec![at(5, 3)],
+        },
+    };
+    let merged = DeviceEvent::TouchMotion(vec![both, only_first]);
     let movements = [
         sample(1, 2, 3, 3, 8),
         sample(1, 5, 8, 3, 8),
         sample(1, 2, 4, 3, 16),
         sample(1, 5, 7, 3, 16),
+        sample(1, 2, 5, 3, 24),
     ];
     let moves = movements.map(|movement| on(PANEL, InputEvent::TouchMove(movement)));
-    assert_eq!(router.route(batched), moves);
+    assert_eq!(router.route(merged), moves);
 }
 
 #[test]
