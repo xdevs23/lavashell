@@ -3,7 +3,7 @@ use super::surface_in_window::SurfaceInWindow;
 use super::{AospError, AospReports};
 use crate::input::ShownSurface;
 use crate::layout_size::LayoutSize;
-use crate::native_window::NativeWindow;
+use crate::native_window::{NativeWindow, Presentation};
 use crate::output::report_entered;
 use crate::platform::vulkan_window;
 use lavashell_core::prelude::PixelSize;
@@ -41,16 +41,18 @@ impl RuntimeSurface {
 pub(crate) struct HostSurface {
     surface: RuntimeSurface,
     window: Option<NativeWindow>,
+    presentation: Presentation,
     density: Density,
     layout_size: Option<LayoutSize>,
     destroying: Vec<mpsc::SyncSender<()>>,
 }
 
 impl HostSurface {
-    pub(crate) fn new(density: Density) -> Self {
+    pub(crate) fn new(density: Density, presentation: Presentation) -> Self {
         Self {
             surface: RuntimeSurface::Absent,
             window: None,
+            presentation,
             density,
             layout_size: None,
             destroying: Vec::new(),
@@ -193,7 +195,8 @@ impl HostSurface {
             return Ok(());
         };
         let size = window_size(window)?;
-        let attach = spec.attach(*surface, vulkan_window(window), window.clone());
+        let control = window.presenting(self.presentation);
+        let attach = spec.attach(*surface, vulkan_window(window), control);
         reports.attach(SurfaceAttachment::Attach(Box::new(attach)));
         let window = display_filling_window(&spec.role);
         let shown = SurfaceInWindow::show(

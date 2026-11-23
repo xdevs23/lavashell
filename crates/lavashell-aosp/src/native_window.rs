@@ -6,15 +6,41 @@ use lavashell_platform::SurfaceControl;
 use std::convert::Infallible;
 use std::time::Duration;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Presentation {
+    AtOnce,
+    AtFrameTime,
+}
+
+impl Presentation {
+    fn time(self, frame: &FrameTime) -> Option<Duration> {
+        match self {
+            Self::AtOnce => None,
+            Self::AtFrameTime => Some(frame.presentation),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct NativeWindow {
     pub(crate) window: ndk::native_window::NativeWindow,
+    presentation: Presentation,
 }
 
 impl NativeWindow {
     #[must_use]
     pub fn new(window: ndk::native_window::NativeWindow) -> Self {
-        Self { window }
+        Self {
+            window,
+            presentation: Presentation::AtOnce,
+        }
+    }
+
+    pub(crate) fn presenting(&self, presentation: Presentation) -> Self {
+        Self {
+            presentation,
+            ..self.clone()
+        }
     }
 
     pub fn size(&self) -> Result<PixelSize, Error> {
@@ -35,6 +61,6 @@ impl SurfaceControl for NativeWindow {
     }
 
     fn presentation_time(&self, frame: &FrameTime) -> Option<Duration> {
-        Some(frame.presentation)
+        self.presentation.time(frame)
     }
 }

@@ -7,6 +7,8 @@ mod aosp;
 mod buffer_importer;
 mod buffer_sampling;
 mod buffer_sizes;
+#[cfg(target_os = "android")]
+mod display_frames;
 mod error;
 mod fenced_image;
 #[cfg(target_os = "android")]
@@ -33,6 +35,8 @@ mod surface_stream;
 #[cfg(target_os = "android")]
 pub use aosp::Aosp;
 pub use buffer_sizes::{BufferSizes, BufferSizesError};
+#[cfg(target_os = "android")]
+pub use display_frames::DisplayFramesError;
 pub use error::Error;
 #[cfg(target_os = "android")]
 pub use hardware_buffer::{HardwareBufferMemory, PropertiesError};

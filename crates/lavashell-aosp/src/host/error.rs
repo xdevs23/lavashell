@@ -35,6 +35,9 @@ pub enum AospError {
         "the frame timeline starts at zero, which a swapchain reads as a frame without a presentation time"
     )]
     TimelineStartsAtZero,
+    #[cfg(target_os = "android")]
+    #[error("the host cannot draw at the display refresh")]
+    DisplayFrames(#[from] crate::display_frames::DisplayFramesError),
     #[error("an AOSP host does not support the request {0:?}")]
     Unsupported(Box<PlatformRequest>),
 }

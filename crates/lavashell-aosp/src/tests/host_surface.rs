@@ -3,19 +3,17 @@ use super::motion::{finger, hovering, mouse};
 use crate::host::{AospError, AospHost, AospReports, FrameTimeline, HostMessage, HostState};
 use crate::input::{MOUSE, MotionEvent, MouseAction, TouchAction};
 use crate::layout_size::LayoutSize;
-use crate::native_window::NativeWindow;
+use crate::native_window::{NativeWindow, Presentation};
 use crate::output::{DISPLAY, HostDisplay, report_added};
 use crate::platform::{DisplaySurface, SIDE, TestError};
 use crate::settings::HostConfiguration;
 use crate::streams::AospStreams;
 use icu_locale_core::langid;
-use lavashell_actor::{
-    Clock, Merge, MergeEffect, Receiver, Sender, SteppedClock, SystemClock, mailbox,
-};
+use lavashell_actor::{Merge, MergeEffect, Receiver, Sender, SteppedClock, SystemClock, mailbox};
 use lavashell_core::output::{MonitorInfo, OutputRequest};
 use lavashell_core::platform::{ColorScheme, LayoutDirection};
 use lavashell_core::preferences::{Appearance, TextScaling};
-use lavashell_core::prelude::{Density, DpExt, PixelScale, Point, PxExt, Size};
+use lavashell_core::prelude::{Density, DpExt, FrameTime, PixelScale, Point, PxExt, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{PointerKind, TouchId};
 use lavashell_core::view::{Cursor, TouchSample};
@@ -23,7 +21,8 @@ use lavashell_core::window::{Edges, WindowCapabilities, WindowState};
 use lavashell_platform::{
     DeviceEvent, InputRequest, OutputEvent, OutputId, PlatformEvent, PlatformLinks,
     PlatformRequest, Reports, Role, SettingsEvent, StreamTask, SurfaceAppearance,
-    SurfaceAttachment, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent, WindowRole,
+    SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
+    WindowRole,
 };
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -46,6 +45,7 @@ enum Sent {
     Device(DeviceEvent),
     DisplayReady(SurfaceId),
     Attach(SurfaceId),
+    Presenting(Option<Duration>),
     Detach(SurfaceId),
     Unexpected,
 }
@@ -99,7 +99,7 @@ impl Host {
         let (requests, received) = mailbox();
         report_added(display, &reports);
         Self {
-            state: HostState::new(display.density, REDUCED_MOTION),
+            state: HostState::new(display.density, Presentation::AtFrameTime, REDUCED_MOTION),
             requests,
             received,
             reports,
@@ -597,7 +597,7 @@ fn the_run_reads_a_frame_time_once_it_handles_that_frame() -> Result<(), TestErr
     drop(requests);
     let (reports, _sent) = reports();
     let times = host.serve(|link| {
-        let clock = link.frame_clock();
+        let clock = link.clock();
         let before = clock.now();
         let served = link.serve(PlatformLinks {
             reports,
@@ -656,5 +656,62 @@ fn a_reduced_motion_change_during_a_run_reaches_the_runtime_with_the_color_schem
         !REDUCED_MOTION,
     )));
     assert_eq!(served_without_requests(host)?, reported);
+    Ok(())
+}
+
+#[test]
+fn a_display_frame_makes_the_shown_surface_ready() -> Result<(), TestError> {
+    let mut host = shown()?;
+    host.handle(HostMessage::DisplayFrame)?;
+    assert_eq!(host.sent()?, [Sent::DisplayReady(SURFACE)]);
+    Ok(())
+}
+
+#[test]
+fn a_failure_sent_to_the_host_ends_its_messages() -> Result<(), TestError> {
+    let mut host = shown()?;
+    assert!(matches!(
+        host.handle(HostMessage::Failed(AospError::SecondWindow)),
+        Err(AospError::SecondWindow)
+    ));
+    Ok(())
+}
+
+fn presentation_of_the_attached_window(presentation: Presentation) -> Result<Vec<Sent>, TestError> {
+    let (mut reports, _sent) = reports();
+    let (attached, presentations) = mailbox();
+    let frame = FrameTime {
+        presentation: REFRESH,
+        ..FrameTime::default()
+    };
+    reports.renderer =
+        attached.outlet(
+            move |attachment: SurfaceAttachment<NativeWindow, _>| match attachment {
+                SurfaceAttachment::Attach(attach) => {
+                    Sent::Presenting(attach.control.presentation_time(&frame))
+                }
+                SurfaceAttachment::Control { message, .. } => match message {},
+                SurfaceAttachment::Detach(surface) => Sent::Detach(surface),
+            },
+        );
+    let (requests, received) = mailbox();
+    let mut state = HostState::new(Density::ONE, presentation, REDUCED_MOTION);
+    let window = window(&DisplaySurface::new(SIDE, SIDE));
+    let _requests_open = state.handle(HostMessage::SurfaceCreated(window), &received, &reports)?;
+    requests.push(PlatformRequest::Surface(create(SURFACE)))?;
+    let _requests_open = state.handle(HostMessage::Requests, &received, &reports)?;
+    Ok(presentations.take_arrived()?)
+}
+
+#[test]
+fn the_attached_window_presents_at_frame_times_only_on_a_frame_timeline() -> Result<(), TestError> {
+    assert_eq!(
+        presentation_of_the_attached_window(Presentation::AtFrameTime)?,
+        [Sent::Presenting(Some(REFRESH))]
+    );
+    assert_eq!(
+        presentation_of_the_attached_window(Presentation::AtOnce)?,
+        [Sent::Presenting(None)]
+    );
     Ok(())
 }

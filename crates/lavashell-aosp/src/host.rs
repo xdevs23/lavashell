@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod error;
+mod frame_times;
 pub(crate) mod surface;
 mod surface_in_window;
 
 pub use error::AospError;
 
+#[cfg(target_os = "android")]
+use crate::display_frames::DisplayFrames;
 use crate::input::{MotionEvent, MotionTranslator};
 use crate::layout_size::LayoutSize;
-use crate::native_window::NativeWindow;
+use crate::native_window::{NativeWindow, Presentation};
 use crate::output::{HostDisplay, report_added, report_display};
 use crate::platform::AospBackend;
 use crate::settings::{HostConfiguration, ReportedSettings};
 use crate::streams::AospStreams;
-use lavashell_actor::{Closed, SteppedClock, lock_ignoring_poison, lock_unpoisoned};
+use frame_times::FrameTimes;
+use lavashell_actor::{
+    Clock, Closed, SteppedClock, SystemClock, lock_ignoring_poison, lock_unpoisoned,
+};
 use lavashell_core::units::Density;
 use lavashell_platform::{PlatformLinks, PlatformRequest, Reports, StreamTask};
 use lavashell_renderer::Painter;
@@ -29,6 +35,8 @@ pub(crate) enum HostMessage {
     SurfaceChanged,
     SurfaceDestroyed(mpsc::SyncSender<()>),
     TimelineFrame { clock: SteppedClock, at: Duration },
+    DisplayFrame,
+    Failed(AospError),
     Motion(MotionEvent),
     DisplayChanged(HostDisplay),
     ConfigurationChanged(HostConfiguration),
@@ -56,8 +64,13 @@ struct AwaitingRunEnd {
 }
 
 impl HostLink {
-    pub(crate) fn frame_clock(&self) -> SteppedClock {
-        self.channel.frame_clock.clone()
+    pub(crate) fn clock(&self) -> Arc<dyn Clock> {
+        self.channel.frames.clock()
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn start_display_frames(&self) -> Result<Option<DisplayFrames>, AospError> {
+        self.channel.frames.start(&self.channel.sender)
     }
 
     pub(crate) fn serve(self, links: AospLinks) -> Result<(), AospError> {
@@ -69,7 +82,11 @@ impl HostLink {
             reduced_motion,
         } = start;
         let PlatformLinks { reports, requests } = links;
-        let mut state = HostState::new(display.density, reduced_motion);
+        let mut state = HostState::new(
+            display.density,
+            channel.frames.presentation(),
+            reduced_motion,
+        );
         report_added(display, &reports);
         state.settings.report_configuration(configuration, &reports);
         let wake = channel.sender.clone();
@@ -108,9 +125,9 @@ pub(crate) struct HostState {
 }
 
 impl HostState {
-    pub(crate) fn new(density: Density, reduced_motion: bool) -> Self {
+    pub(crate) fn new(density: Density, presentation: Presentation, reduced_motion: bool) -> Self {
         Self {
-            surface: HostSurface::new(density),
+            surface: HostSurface::new(density, presentation),
             translator: MotionTranslator::default(),
             settings: ReportedSettings::new(reduced_motion),
         }
@@ -144,6 +161,8 @@ impl HostState {
                 clock.advance_to(at);
                 surface.frame(reports);
             }
+            HostMessage::DisplayFrame => surface.frame(reports),
+            HostMessage::Failed(error) => return Err(error),
             HostMessage::Motion(event) => {
                 (self.translator).report(event, surface.input_target(), reports);
             }
@@ -184,7 +203,7 @@ impl Drop for Served {
 
 struct Channel {
     sender: mpsc::Sender<HostMessage>,
-    frame_clock: SteppedClock,
+    frames: FrameTimes,
     unserved: Mutex<Option<HostStart>>,
     awaiting_run_end: Mutex<Option<AwaitingRunEnd>>,
 }
@@ -209,6 +228,24 @@ impl FrameTimeline {
 }
 
 impl AospHost {
+    #[must_use]
+    pub fn new(
+        display: HostDisplay,
+        configuration: HostConfiguration,
+        reduced_motion: bool,
+    ) -> Self {
+        let (sender, messages) = mpsc::channel();
+        let frames = FrameTimes::Display(SystemClock::start());
+        Self::on_channel(
+            sender,
+            messages,
+            display,
+            configuration,
+            reduced_motion,
+            frames,
+        )
+    }
+
     pub fn with_frame_timeline(
         display: HostDisplay,
         configuration: HostConfiguration,
@@ -224,9 +261,29 @@ impl AospHost {
             clock: clock.clone(),
             sender: sender.clone(),
         };
-        let host = Self(Arc::new(Channel {
+        let frames = FrameTimes::Timeline(clock);
+        let host = Self::on_channel(
             sender,
-            frame_clock: clock,
+            messages,
+            display,
+            configuration,
+            reduced_motion,
+            frames,
+        );
+        Ok((host, timeline))
+    }
+
+    fn on_channel(
+        sender: mpsc::Sender<HostMessage>,
+        messages: mpsc::Receiver<HostMessage>,
+        display: HostDisplay,
+        configuration: HostConfiguration,
+        reduced_motion: bool,
+        frames: FrameTimes,
+    ) -> Self {
+        Self(Arc::new(Channel {
+            sender,
+            frames,
             unserved: Mutex::new(Some(HostStart {
                 messages,
                 display,
@@ -234,8 +291,7 @@ impl AospHost {
                 reduced_motion,
             })),
             awaiting_run_end: Mutex::new(None),
-        }));
-        Ok((host, timeline))
+        }))
     }
 
     pub fn serve<T>(self, run: impl FnOnce(HostLink) -> T) -> Result<T, AospError> {
