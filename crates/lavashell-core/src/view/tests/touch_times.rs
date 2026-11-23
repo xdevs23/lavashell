@@ -2,7 +2,7 @@
 use super::*;
 use crate::geometry::Axis;
 use crate::ui::{DragInput, DragPhase, PointerInput, PointerPhase};
-use crate::view::fixture::{input_time_at_millis, taken_at_millis};
+use crate::view::fixture::{finger_at_millis, input_time_at_millis};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -38,10 +38,10 @@ fn move_touch_along(view: &mut View, tag: &'static str) -> TestResult {
     let start = view.tagged_center(&tag)?;
     let end = start.offset(60.dp(), Dp::ZERO);
     let middle = start.offset(30.dp(), Dp::ZERO);
-    view.input(InputEvent::TouchDown(taken_at_millis(finger(1, start), 4)));
-    view.input(InputEvent::TouchMove(taken_at_millis(finger(1, middle), 8)));
-    view.input(InputEvent::TouchMove(taken_at_millis(finger(1, end), 16)));
-    view.input(InputEvent::TouchUp(taken_at_millis(finger(1, end), 20)));
+    view.input(InputEvent::TouchDown(finger_at_millis(touch(1), start, 4)));
+    view.input(InputEvent::TouchMove(finger_at_millis(touch(1), middle, 8)));
+    view.input(InputEvent::TouchMove(finger_at_millis(touch(1), end, 16)));
+    view.input(InputEvent::TouchUp(finger_at_millis(touch(1), end, 20)));
     Ok(())
 }
 

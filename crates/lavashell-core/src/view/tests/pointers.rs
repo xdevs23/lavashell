@@ -205,17 +205,9 @@ fn touch_points_of_two_seats_with_one_id_press_apart() -> TestResult {
     let (a, b) = (at(&view, "a")?, at(&view, "b")?);
     let other = TouchId { seat: 1, point: 0 };
     view.input(InputEvent::TouchDown(finger(0, a)));
-    view.input(InputEvent::TouchDown(TouchSample::finger(
-        other,
-        b,
-        input_time_at_millis(0),
-    )));
+    view.input(InputEvent::TouchDown(finger_at_millis(other, b, 0)));
     assert!(view.tagged_state(&"a")?.pointer.active && view.tagged_state(&"b")?.pointer.active);
-    view.input(InputEvent::TouchUp(TouchSample::finger(
-        other,
-        b,
-        input_time_at_millis(0),
-    )));
+    view.input(InputEvent::TouchUp(finger_at_millis(other, b, 0)));
     view.input(InputEvent::TouchUp(finger(0, a)));
     assert_eq!(
         *log.borrow(),

@@ -8,7 +8,7 @@ use lavashell_core::platform::KeyRepeat;
 use lavashell_core::surface::ConfigureToken;
 use lavashell_core::ui::{PointerKind, TouchId};
 use lavashell_core::units::{Density, Dp, DpExt, NumberError};
-use lavashell_core::view::fixture::input_time_at_millis;
+use lavashell_core::view::fixture::{finger_at_millis, input_time_at_millis};
 use lavashell_core::view::{InputTime, TouchSample};
 use std::time::Duration;
 
@@ -66,7 +66,7 @@ fn scroll_of(event: &PlatformEvent) -> Option<(PointerDevice, Dp, Dp)> {
 
 fn touch_sample(point: i32, x: f64) -> TouchSample {
     let at = Point::new(x.dp(), 0.dp());
-    TouchSample::finger(TouchId { seat: 1, point }, at, input_time_at_millis(0))
+    finger_at_millis(TouchId { seat: 1, point }, at, 0)
 }
 
 fn touch_frame(millis: u64, xs: &[f64]) -> TouchFrame {

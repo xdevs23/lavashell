@@ -11,7 +11,7 @@ use crate::shape::{Corners, Shape};
 use crate::test_error::{Exactly, Required, TestError, TestResult, WithoutFailures};
 use crate::ui::{Arrangement, Modifier, TextFieldOptions};
 use crate::units::{Density, DpExt, NumberError, Positive, SpExt};
-use fixture::{input_time_at_millis, touch_move};
+use fixture::{finger_at_millis, touch_move};
 use test_scene::{Scene, advance_with, advance_with_timing};
 use test_tags::Tagged;
 use test_text::repeated;
@@ -140,7 +140,7 @@ fn touch(point: i32) -> TouchId {
 }
 
 fn finger(point: i32, at: Point) -> TouchSample {
-    TouchSample::finger(touch(point), at, input_time_at_millis(0))
+    finger_at_millis(touch(point), at, 0)
 }
 
 fn counting_enter(count: State<u32>) -> impl FnMut(Shortcut) -> bool + 'static {
