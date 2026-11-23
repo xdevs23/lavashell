@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use lavashell_core::view::{ComponentError, CompositionError};
-use lavashell_test_fixtures::{failure_causes, finger_at_millis, touch_move};
+use lavashell_test_fixtures::{failure_causes, finger_at_millis};
 
 #[test]
 fn button_behavior_survives_caller_styling_and_respects_clip_and_disabled() -> Result<(), TestError>
@@ -131,7 +131,7 @@ fn a_slider_restores_its_value_from_before_a_drag_that_is_cancelled() -> Result<
     )));
     assert_close(value.get(), 0.25);
     render(&mut view, viewport, &mut HalfEmMetrics)?;
-    view.input(touch_move(finger_at_millis(
+    view.input(InputEvent::TouchMove(finger_at_millis(
         touch,
         Point::new(80.dp(), 10.dp()),
         0,
@@ -160,7 +160,7 @@ fn a_slider_restores_the_value_from_before_its_drags_when_the_last_running_drag_
         0,
     )));
     render(&mut view, viewport, &mut HalfEmMetrics)?;
-    view.input(touch_move(finger_at_millis(
+    view.input(InputEvent::TouchMove(finger_at_millis(
         first,
         Point::new(80.dp(), 10.dp()),
         0,
@@ -319,7 +319,7 @@ fn each_finger_on_a_scrollbar_drags_from_the_point_where_it_grabbed_the_thumb()
         0,
     )));
     render(&mut view, viewport, &mut HalfEmMetrics)?;
-    view.input(touch_move(finger_at_millis(
+    view.input(InputEvent::TouchMove(finger_at_millis(
         first,
         Point::new(55.dp(), 45.dp()),
         0,

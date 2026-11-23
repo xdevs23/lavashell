@@ -11,6 +11,6 @@ pub use lavashell_core::platform::fixture::{
     DOUBLE_PRESS, LONG_PRESS, REPEAT_DELAY, REPEAT_INTERVAL, facts,
 };
 pub use lavashell_core::scene::tree::show_all;
-pub use lavashell_core::view::fixture::{finger_at_millis, input_time_at_millis, touch_move};
+pub use lavashell_core::view::fixture::{finger_at_millis, input_time_at_millis};
 pub use scene::RecordedScene;
 pub use text::NoText;

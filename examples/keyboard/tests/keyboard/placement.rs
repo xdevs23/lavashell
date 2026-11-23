@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Play, near, set, settled, shot};
-use lavashell::core::view::fixture::{input_time_at_millis, touch_move};
+use lavashell::core::view::fixture::input_time_at_millis;
 use lavashell::keyboard::{Placement, Side};
 use lavashell::prelude::*;
 use lavashell_example_recordings::Error;
@@ -53,8 +53,8 @@ fn pinch_keys(play: &mut Play, first: &'static str, second: &'static str, by: Dp
         for input in [
             InputEvent::TouchDown(finger(input_time_at_millis(0), 1, start)),
             InputEvent::TouchDown(finger(input_time_at_millis(10), 2, end)),
-            touch_move(finger(input_time_at_millis(20), 2, halfway)),
-            touch_move(finger(input_time_at_millis(30), 2, moved)),
+            InputEvent::TouchMove(finger(input_time_at_millis(20), 2, halfway)),
+            InputEvent::TouchMove(finger(input_time_at_millis(30), 2, moved)),
             InputEvent::TouchUp(finger(input_time_at_millis(40), 2, moved)),
             InputEvent::TouchUp(finger(input_time_at_millis(50), 1, start)),
         ] {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Play, platform, query, settled, shot, showing, touch_key};
 use icu_locale_core::langid;
-use lavashell::core::view::fixture::{input_time_at_millis, touch_move};
+use lavashell::core::view::fixture::input_time_at_millis;
 use lavashell::core::view::press_and_release_at;
 use lavashell::keyboard::{Layout, ShippedLayouts};
 use lavashell::prelude::*;
@@ -143,7 +143,11 @@ pub(super) fn further_letters(play: &mut Play, shipped: &'static ShippedLayouts)
     shot(play, more_letters(), "accents-portugues-e");
     play.push(Start::NEXT, |view, _, _| {
         let circumflex = node(view, &Role::MenuItem, "ê")?.bounds.center();
-        view.input(touch_move(finger(input_time_at_millis(50), 1, circumflex)));
+        view.input(InputEvent::TouchMove(finger(
+            input_time_at_millis(50),
+            1,
+            circumflex,
+        )));
         view.input(InputEvent::TouchUp(finger(
             input_time_at_millis(100),
             1,
