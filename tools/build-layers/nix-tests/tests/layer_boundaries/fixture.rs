@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::manifests::{Dependency, MemberManifest, WorkspaceManifest};
-use lavashell_cargo_model::lock::CargoLock;
+use lavashell_cargo_model::lock::{CargoLock, LockReference, LockedPackage};
 use lavashell_enum_values::enum_with_values;
 use lavashell_nix_tests::evaluation::evaluate;
 use lavashell_nix_tests::fixture_error::FixtureError;
-use lavashell_nix_tests::repository::copy_repository;
-use lavashell_nix_tests::toml_files::edit_toml;
+use lavashell_nix_tests::repository::{copy_repository, projection_contract};
+use lavashell_nix_tests::toml_files::{edit_toml, read_toml};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -135,7 +135,6 @@ enum_with_values! {
     enum TreeKey {
         Directory,
         PackagesByRoute,
-        LocalCratesByPackage,
     }
 
     const ALL;
@@ -153,7 +152,6 @@ struct DerivationArguments<'arguments, Key> {
 struct Tree {
     directory: PathBuf,
     packages_by_route: PackagesByRoute,
-    local_crates_by_package: BTreeMap<Derivation, BTreeSet<String>>,
 }
 
 #[derive(Default)]
@@ -176,8 +174,8 @@ pub enum LayerTestError {
     MissingCrateWithEngine { name: String },
     #[error("the packaged crates do not build the local crate {name}")]
     NoPackageBuildsCrate { name: String },
-    #[error("the packaged crate {package:?} has no list of the local crates it builds")]
-    MissingLocalCrates { package: Derivation },
+    #[error("the projection contract does not list the packaged crate {package:?}")]
+    MissingFromContract { package: Derivation },
     #[error("{version} does not end in a patch number")]
     UnbumpableVersion { version: String },
     #[error("the workspace has no dependency {name} with a version")]
@@ -206,7 +204,7 @@ pub struct Base {
 impl Base {
     fn local_crates_of(&self, package: &Derivation) -> Result<&BTreeSet<String>, LayerTestError> {
         self.local_crates_by_package.get(package).ok_or_else(|| {
-            LayerTestError::MissingLocalCrates {
+            LayerTestError::MissingFromContract {
                 package: package.clone(),
             }
         })
@@ -386,8 +384,47 @@ fn evaluate_base() -> Result<Base, LayerTestError> {
         layers: fixture.layers(Variant::Plain, &all)?,
         reference,
         packages,
-        local_crates_by_package: tree.local_crates_by_package,
+        local_crates_by_package: read_local_crates_by_package(&fixture.root())?,
     })
+}
+
+fn read_local_crates_by_package(
+    root: &Path,
+) -> Result<BTreeMap<Derivation, BTreeSet<String>>, LayerTestError> {
+    let lock: CargoLock = read_toml(&root.join("Cargo.lock"))?;
+    projection_contract()?
+        .packaged_crates
+        .into_iter()
+        .map(|(package, directory)| {
+            let manifest: MemberManifest = read_toml(&root.join(directory).join("Cargo.toml"))?;
+            Ok((
+                Derivation::OfPackagedCrate(package),
+                local_crates_built_by(&lock, &manifest.package.name),
+            ))
+        })
+        .collect()
+}
+
+fn local_crates_built_by(lock: &CargoLock, package: &str) -> BTreeSet<String> {
+    let local: BTreeMap<&str, &LockedPackage> = lock
+        .local_packages()
+        .map(|locked| (locked.name.as_str(), locked))
+        .collect();
+    let mut built = BTreeSet::new();
+    let mut pending = vec![package];
+    while let Some(name) = pending.pop() {
+        if let Some(locked) = local.get(name)
+            && built.insert(name.to_owned())
+        {
+            pending.extend(
+                locked
+                    .dependencies
+                    .iter()
+                    .filter_map(LockReference::package_name),
+            );
+        }
+    }
+    built
 }
 
 pub fn base() -> Result<&'static Base, LayerTestError> {
