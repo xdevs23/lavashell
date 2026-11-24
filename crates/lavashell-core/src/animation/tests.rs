@@ -422,6 +422,23 @@ fn a_scale_animated_past_its_range_is_the_nearest_end() -> TestResult {
 }
 
 #[test]
+fn a_checked_value_animated_past_its_range_is_the_nearest_end() -> TestResult {
+    use crate::scene::FontWeight;
+    use crate::units::{Fraction, NonNegative, NonNegativeDp};
+    assert_eq!(
+        NonNegativeDp::ZERO.at(Finite::from(-5)),
+        NonNegativeDp::ZERO
+    );
+    assert_eq!(NonNegative::ZERO.at(Finite::from(-5)), NonNegative::ZERO);
+    assert_eq!(Fraction::ONE.at(Finite::from(1000)), Fraction::ONE);
+    assert_eq!(Fraction::ONE.at(Finite::from(-1000)), Fraction::ZERO);
+    let weight = FontWeight::NORMAL;
+    assert_eq!(weight.at(Finite::from(2000)), FontWeight::try_new(1000.0)?);
+    assert_eq!(weight.at(Finite::from(-3)), FontWeight::try_new(1.0)?);
+    Ok(())
+}
+
+#[test]
 fn a_part_that_appears_in_a_retargeted_motion_shows_its_faded_start_at_once() -> TestResult {
     use crate::effects::Glass;
     use crate::units::{NonNegative, NonNegativeDp};
