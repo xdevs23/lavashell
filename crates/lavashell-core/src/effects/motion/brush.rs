@@ -7,7 +7,7 @@ use crate::animation::{
 use crate::brush::Brush;
 use crate::color::ColorIn;
 use crate::geometry::Color;
-use crate::gradient::{ColorStop, Gradient, GradientKind};
+use crate::gradient::{ColorStop, Gradient, MOST_COORDINATES};
 use crate::units::{Dp, NumberError};
 use std::mem::discriminant;
 
@@ -20,7 +20,7 @@ composite_fields! {
 
 type StopVector = <Stop as Animatable>::Vector;
 
-type Coordinates = Vec<Vector<1>>;
+type Coordinates = Vector<MOST_COORDINATES>;
 
 fn matching_stop(index: usize, count: usize, target_count: usize) -> usize {
     if count <= 1 || target_count <= 1 {
@@ -28,16 +28,6 @@ fn matching_stop(index: usize, count: usize, target_count: usize) -> usize {
     }
     let target_steps = target_count - 1;
     (2 * index * (count - 1) + target_steps) / (2 * target_steps)
-}
-
-fn coordinates(kind: &GradientKind) -> Result<Coordinates, NumberError> {
-    let numbers = kind.coordinates().into_iter();
-    numbers.map(|number| Vector::try_new([number])).collect()
-}
-
-fn kind_at(kind: &GradientKind, coordinates: &Coordinates) -> GradientKind {
-    let numbers = coordinates.iter().map(|Vector([number])| number.get());
-    kind.with_coordinates(numbers).unwrap_or(*kind)
 }
 
 impl Interpolated<Brush> {
@@ -51,7 +41,7 @@ impl Interpolated<Brush> {
     fn geometry(&self) -> Result<Coordinates, NumberError> {
         match &self.value {
             Brush::Solid(_) => Ok(Coordinates::zero()),
-            Brush::Gradient(gradient) => coordinates(&gradient.kind),
+            Brush::Gradient(gradient) => Vector::try_new(gradient.kind.coordinates()),
         }
     }
 
@@ -101,7 +91,7 @@ impl Animatable for Interpolated<Brush> {
                 let stops = (self.stops().into_iter().enumerate())
                     .map(|(i, stop)| stop.at(entry(&stop_vectors, i)))
                     .map(|stop| ColorStop::new(stop.position, stop.color.color));
-                let kind = kind_at(&gradient.kind, &geometry);
+                let kind = gradient.kind.with_coordinates(geometry.get());
                 self.gradient(
                     &Gradient {
                         kind,
@@ -143,7 +133,7 @@ impl Animatable for Interpolated<Brush> {
             {
                 Trajectory {
                     end,
-                    ..current.map(|(_, geometry)| geometry.clone())
+                    ..current.map(|(_, geometry)| *geometry)
                 }
             }
             _ => Trajectory::at_rest(end),

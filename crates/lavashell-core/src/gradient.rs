@@ -54,67 +54,58 @@ pub enum GradientKind {
     },
 }
 
+pub(crate) const MOST_COORDINATES: usize = 6;
+
 impl GradientKind {
-    pub(crate) fn coordinates(&self) -> Vec<f64> {
-        let mut numbers = Vec::new();
-        let mut kind = *self;
-        kind.each_number_mut(|number| numbers.push(*number));
-        numbers
-    }
-
-    pub(crate) fn with_coordinates(&self, numbers: impl IntoIterator<Item = f64>) -> Option<Self> {
-        let mut numbers = numbers.into_iter();
-        let mut complete = true;
-        let mut kind = *self;
-        kind.each_number_mut(|number| match numbers.next() {
-            Some(replacement) => *number = replacement,
-            None => complete = false,
-        });
-        (complete && numbers.next().is_none()).then_some(kind)
-    }
-
-    fn each_number_mut(&mut self, mut visit: impl FnMut(&mut f64)) {
-        let visit = &mut visit;
-        match self {
-            Self::Linear { from, to } => {
-                visit_point(visit, from);
-                visit_point(visit, to);
-            }
-            Self::Radial { center, radius } => {
-                visit_point(visit, center);
-                visit_radius(visit, radius);
-            }
-            Self::Sweep { center, start, end } => {
-                visit_point(visit, center);
-                visit(start);
-                visit(end);
-            }
+    pub(crate) fn coordinates(&self) -> [f64; MOST_COORDINATES] {
+        let (x, y) = (|point: Point| point.x.get(), |point: Point| point.y.get());
+        match *self {
+            Self::Linear { from, to } => [x(from), y(from), x(to), y(to), 0.0, 0.0],
+            Self::Radial { center, radius } => [x(center), y(center), radius.get(), 0.0, 0.0, 0.0],
+            Self::Sweep { center, start, end } => [x(center), y(center), start, end, 0.0, 0.0],
             Self::Conical {
                 start,
                 start_radius,
                 end,
                 end_radius,
-            } => {
-                visit_point(visit, start);
-                visit_radius(visit, start_radius);
-                visit_point(visit, end);
-                visit_radius(visit, end_radius);
+            } => [
+                x(start),
+                y(start),
+                start_radius.get(),
+                x(end),
+                y(end),
+                end_radius.get(),
+            ],
+        }
+    }
+
+    pub(crate) fn with_coordinates(&self, numbers: [f64; MOST_COORDINATES]) -> Self {
+        let point = |x: f64, y: f64| Point::new(Dp::new(x), Dp::new(y));
+        let radius = |length: f64| Dp::new(length).max(Dp::ZERO);
+        match (self, numbers) {
+            (Self::Linear { .. }, [from_x, from_y, to_x, to_y, _, _]) => Self::Linear {
+                from: point(from_x, from_y),
+                to: point(to_x, to_y),
+            },
+            (Self::Radial { .. }, [x, y, length, _, _, _]) => Self::Radial {
+                center: point(x, y),
+                radius: radius(length),
+            },
+            (Self::Sweep { .. }, [x, y, start, end, _, _]) => Self::Sweep {
+                center: point(x, y),
+                start,
+                end,
+            },
+            (Self::Conical { .. }, [start_x, start_y, start_length, end_x, end_y, end_length]) => {
+                Self::Conical {
+                    start: point(start_x, start_y),
+                    start_radius: radius(start_length),
+                    end: point(end_x, end_y),
+                    end_radius: radius(end_length),
+                }
             }
         }
     }
-}
-
-fn visit_point(visit: &mut impl FnMut(&mut f64), point: &mut Point) {
-    let (mut x, mut y) = (point.x.get(), point.y.get());
-    visit(&mut x);
-    visit(&mut y);
-    *point = Point::new(Dp::new(x), Dp::new(y));
-}
-
-fn visit_radius(visit: &mut impl FnMut(&mut f64), radius: &mut Dp) {
-    let mut number = radius.get();
-    visit(&mut number);
-    *radius = Dp::new(number).max(Dp::ZERO);
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -198,19 +189,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn coordinates_of_another_count_place_no_gradient() {
+    fn a_radial_gradient_places_its_first_three_coordinates_with_a_radius_of_zero_or_more() {
         let kind = GradientKind::Radial {
             center: Point::new(Dp::ZERO, Dp::ZERO),
             radius: Dp::new(4.0),
         };
-        assert_eq!(kind.with_coordinates([1.0, 2.0]), None);
-        assert_eq!(kind.with_coordinates([1.0, 2.0, 3.0, 4.0]), None);
+        assert_eq!(kind.coordinates(), [0.0, 0.0, 4.0, 0.0, 0.0, 0.0]);
         assert_eq!(
-            kind.with_coordinates([1.0, 2.0, -3.0]),
-            Some(GradientKind::Radial {
+            kind.with_coordinates([1.0, 2.0, -3.0, 0.0, 0.0, 0.0]),
+            GradientKind::Radial {
                 center: Point::new(Dp::new(1.0), Dp::new(2.0)),
                 radius: Dp::ZERO,
-            })
+            }
         );
     }
 }
