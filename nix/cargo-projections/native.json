@@ -1336,6 +1336,7 @@
           "lavashell-effect-quality",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-store",
           "lavashell-test-fixtures",
           "log",
           "lru",
@@ -1355,6 +1356,7 @@
           "lavashell-error-chain",
           "lavashell-platform",
           "lavashell-renderer",
+          "lavashell-store",
           "lavashell-test-fixtures",
           "lavashell-vulkan",
           "log",
@@ -2873,7 +2875,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "f1616cf563b71cb090771f0f386acc09f3a556ad643d90ff99c2108b720fb2ec"
+      "registry": "f7ba4ab89a4c9f138eb796eb90939edc0e1d9ef5955c5fd1e9ad3c9d1af0f814"
     }
   }
 }

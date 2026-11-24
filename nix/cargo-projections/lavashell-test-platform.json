@@ -728,6 +728,7 @@
           "lavashell-effect-quality",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-store",
           "lavashell-test-fixtures",
           "log",
           "lru",
@@ -757,6 +758,10 @@
           "thiserror",
           "unicode-segmentation"
         ]
+      },
+      {
+        "name": "lavashell-store",
+        "version": "0.1.0"
       },
       {
         "name": "lavashell-test-fixtures",
@@ -1677,7 +1682,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "94c6de5c6cf61beedbe038b0f2189aca19da08b6ce0a7d2179d914c5afc63aa4"
+      "registry": "23620014a2e7c17e93d464d35a64c75fcc9372e7f86eb97be57173126fdd67ef"
     }
   }
 }

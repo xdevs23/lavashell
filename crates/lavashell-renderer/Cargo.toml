@@ -19,6 +19,7 @@ lavashell-effect-quality.workspace = true
 lavashell-core.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-enum-values.workspace = true
+lavashell-store.workspace = true
 skia-safe.workspace = true
 i_overlay.workspace = true
 inventory.workspace = true

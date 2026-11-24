@@ -133,28 +133,25 @@ impl Registrations {
         let mut registering_crates = Vec::new();
         let mut missing = Vec::new();
         for dependency in &listed {
-            let registering_parents: Vec<LocalCrate> = (workspace
-                .local_dependencies(&dependency.directory, &mut inputs)?
-                .into_iter())
-            .filter(LocalCrate::registers_itself)
-            .collect();
-            if dependency.registers_itself() {
-                if let Some(parent) = (registering_parents.iter())
-                    .find(|parent| !listed_names.contains(parent.name.as_str()))
-                {
+            let parents = workspace.local_dependencies(&dependency.directory, &mut inputs)?;
+            let extended = (parents.iter())
+                .filter(|parent| dependency.extends(parent))
+                .max_by_key(|parent| parent.name.len());
+            match (dependency.registers_itself(), extended) {
+                (true, Some(parent)) if !listed_names.contains(parent.name.as_str()) => {
                     return Err(RegistrationError::ParentNotListed {
                         child: dependency.name.clone(),
                         parent: parent.name.clone(),
                         manifest: manifest_of(crate_directory),
                     });
                 }
-                registering_crates.push(dependency.name.clone());
-            } else if let Some(extended) = registering_parents.first() {
-                missing.push(MissingRegistration {
+                (true, _) => registering_crates.push(dependency.name.clone()),
+                (false, Some(extended)) => missing.push(MissingRegistration {
                     dependent: dependency.name.clone(),
                     extended: extended.name.clone(),
                     register_file: dependency.register_file(),
-                });
+                }),
+                (false, None) => {}
             }
         }
         if !missing.is_empty() {
@@ -267,6 +264,10 @@ impl LocalCrate {
     fn registers_itself(&self) -> bool {
         self.register_file().is_file()
     }
+
+    fn extends(&self, parent: &LocalCrate) -> bool {
+        (self.name.strip_prefix(&parent.name)).is_some_and(|suffix| suffix.starts_with('-'))
+    }
 }
 
 impl Inputs {
@@ -295,8 +296,8 @@ impl fmt::Display for MissingRegistration {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "{dependent} uses {extended}, which registers itself, so {dependent} has to register \
-             too; add {} with `pub fn register(store: &mut Store)`",
+            "{dependent} uses {extended} and its name starts with `{extended}-`, so {dependent} \
+             has to register with {extended}; add {} with `pub fn register(store: &mut Store)`",
             self.register_file.display(),
             dependent = self.dependent,
             extended = self.extended,

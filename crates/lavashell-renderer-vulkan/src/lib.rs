@@ -3,6 +3,8 @@
 mod backend;
 mod color;
 mod error;
+pub mod register;
+mod renderer_implementation;
 mod state;
 mod stream;
 pub mod vulkan;

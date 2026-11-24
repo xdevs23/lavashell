@@ -96,27 +96,27 @@ fn a_listed_crate_that_registers_gets_a_register_call() -> Result<(), TestError>
 }
 
 #[test]
-fn every_listed_crate_that_uses_a_registering_crate_without_registering_is_named()
+fn every_listed_crate_whose_name_starts_with_a_used_crate_name_without_registering_appears_in_the_error()
 -> Result<(), TestError> {
     let root = workspace_with(&[
         TestCrate {
             name: TOP,
-            dependencies: &["settings", "first-source", "second-source"],
+            dependencies: &["renderer", "renderer-first", "renderer-second"],
             registers: false,
         },
         TestCrate {
-            name: "settings",
+            name: "renderer",
             dependencies: &[],
-            registers: true,
-        },
-        TestCrate {
-            name: "first-source",
-            dependencies: &["settings"],
             registers: false,
         },
         TestCrate {
-            name: "second-source",
-            dependencies: &["settings"],
+            name: "renderer-first",
+            dependencies: &["renderer"],
+            registers: false,
+        },
+        TestCrate {
+            name: "renderer-second",
+            dependencies: &["renderer"],
             registers: false,
         },
     ])?;
@@ -128,35 +128,110 @@ fn every_listed_crate_that_uses_a_registering_crate_without_registering_is_named
         .collect();
     assert_eq!(
         named,
-        [("first-source", "settings"), ("second-source", "settings")]
+        [
+            ("renderer-first", "renderer"),
+            ("renderer-second", "renderer")
+        ]
     );
     Ok(())
 }
 
 #[test]
-fn a_registering_crate_whose_registering_parent_is_not_listed_fails_naming_both()
+fn a_listed_crate_that_uses_a_registering_crate_under_another_name_does_not_have_to_register()
 -> Result<(), TestError> {
     let root = workspace_with(&[
         TestCrate {
             name: TOP,
-            dependencies: &["source"],
+            dependencies: &["renderer", "renderer-gpu", "renderers", "display"],
+            registers: false,
+        },
+        TestCrate {
+            name: "renderer",
+            dependencies: &[],
+            registers: false,
+        },
+        TestCrate {
+            name: "renderer-gpu",
+            dependencies: &["renderer"],
+            registers: true,
+        },
+        TestCrate {
+            name: "renderers",
+            dependencies: &["renderer"],
+            registers: false,
+        },
+        TestCrate {
+            name: "display",
+            dependencies: &["renderer-gpu"],
+            registers: false,
+        },
+    ])?;
+    assert_eq!(find_in(&root)?.registering_crates, ["renderer-gpu"]);
+    Ok(())
+}
+
+#[test]
+fn a_registering_crate_whose_extended_crate_is_not_listed_fails_and_shows_both()
+-> Result<(), TestError> {
+    let root = workspace_with(&[
+        TestCrate {
+            name: TOP,
+            dependencies: &["settings-source", "display"],
             registers: false,
         },
         TestCrate {
             name: "settings",
             dependencies: &[],
+            registers: false,
+        },
+        TestCrate {
+            name: "settings-source",
+            dependencies: &["settings"],
             registers: true,
         },
         TestCrate {
-            name: "source",
-            dependencies: &["settings"],
+            name: "display",
+            dependencies: &["settings-source"],
             registers: true,
         },
     ])?;
     assert!(matches!(
         find_in(&root),
         Err(RegistrationError::ParentNotListed { child, parent, .. })
-            if child == "source" && parent == "settings"
+            if child == "settings-source" && parent == "settings"
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_registering_crate_registers_with_the_longest_crate_name_that_its_name_starts_with()
+-> Result<(), TestError> {
+    let root = workspace_with(&[
+        TestCrate {
+            name: TOP,
+            dependencies: &["desktop", "desktop-settings-portal"],
+            registers: false,
+        },
+        TestCrate {
+            name: "desktop",
+            dependencies: &[],
+            registers: false,
+        },
+        TestCrate {
+            name: "desktop-settings",
+            dependencies: &["desktop"],
+            registers: true,
+        },
+        TestCrate {
+            name: "desktop-settings-portal",
+            dependencies: &["desktop", "desktop-settings"],
+            registers: true,
+        },
+    ])?;
+    assert!(matches!(
+        find_in(&root),
+        Err(RegistrationError::ParentNotListed { child, parent, .. })
+            if child == "desktop-settings-portal" && parent == "desktop-settings"
     ));
     Ok(())
 }

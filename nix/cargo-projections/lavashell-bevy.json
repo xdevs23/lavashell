@@ -2271,6 +2271,7 @@
           "lavashell-effect-quality",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-store",
           "lavashell-test-fixtures",
           "log",
           "lru",
@@ -2290,6 +2291,7 @@
           "lavashell-error-chain",
           "lavashell-platform",
           "lavashell-renderer",
+          "lavashell-store",
           "lavashell-test-fixtures",
           "lavashell-vulkan",
           "log",
@@ -2318,6 +2320,10 @@
           "thiserror 2.0.21",
           "unicode-segmentation"
         ]
+      },
+      {
+        "name": "lavashell-store",
+        "version": "0.1.0"
       },
       {
         "name": "lavashell-test-fixtures",

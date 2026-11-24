@@ -20,6 +20,7 @@ mod packet_cache;
 pub mod paint;
 mod plan;
 mod raster;
+mod renderer_implementations;
 mod repeated_leaves;
 mod resources;
 mod retention;
@@ -47,6 +48,10 @@ pub use paint::{
     SurfaceFrame, UnsampledFormat, outline_path, skpoint, skrect,
 };
 pub use raster::RasterMode;
+pub use renderer_implementations::{
+    Offscreen, RendererFailure, RendererFailureCause, RendererImplementation, StartedRenderer,
+    add_renderer, registered_renderers,
+};
 pub use scalar::{scalar, scalars};
 pub use scene_image::{SceneImage, SceneImageLease};
 pub use skia_safe as skia;

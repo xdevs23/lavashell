@@ -4,7 +4,7 @@ use crate::{CommitError, DrawError, Error, StartError, StateError};
 use lavashell_core::prelude::NumberError;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
-use lavashell_renderer::{DrawFailure, StreamRejection};
+use lavashell_renderer::{DrawFailure, RendererFailure, StreamRejection};
 use std::convert::Infallible;
 use std::num::TryFromIntError;
 
@@ -32,6 +32,8 @@ pub(crate) enum TestError {
     Packet(#[from] UnbalancedRestore),
     #[error(transparent)]
     Vulkan(#[from] lavashell_vulkan::Error),
+    #[error(transparent)]
+    RegisteredRenderer(#[from] RendererFailure),
     #[error("the stream frame is rejected: {0}")]
     Rejected(StreamRejection),
     #[error(transparent)]
