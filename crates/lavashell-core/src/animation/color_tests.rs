@@ -154,14 +154,15 @@ fn a_keyframe_tangent_keeps_its_direction_in_the_space_of_the_segment_end() -> T
     let oklab = |vector: Vector<4>| end.at(vector).color.to_oklab();
     let along = |time: Finite| oklab(start.position.add(&start.velocity.scale(time)));
     assert!(closes_with_step(2.0, |step| {
+        let step = Finite::from(step);
         let (ahead, behind) = (along(step), along(-step));
         let span = (2 * step).get();
-        ahead
+        Ok(ahead
             .into_iter()
             .zip(behind)
             .zip(tangent)
             .map(|((ahead, behind), tangent)| ((ahead - behind) / span - tangent).abs())
-            .fold(0.0, f64::max)
-    }));
+            .fold(0.0, f64::max))
+    })?);
     Ok(())
 }

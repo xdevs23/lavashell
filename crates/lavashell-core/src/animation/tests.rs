@@ -100,9 +100,10 @@ fn analytic_velocity_matches_the_derivative_in_all_damping_regimes() -> TestResu
         let position_at = |seconds: Finite| spring.sample(&x, &v, seconds).0.0[0].get();
         let (_position_is_not_compared, Vector([speed])) = spring.sample(&x, &v, time);
         let closes = closes_with_step(2.0, |step| {
+            let step = Finite::from(step);
             let slope = (position_at(time + step) - position_at(time - step)) / (2 * step).get();
-            (slope - speed.get()).abs()
-        });
+            Ok((slope - speed.get()).abs())
+        })?;
         assert!(closes, "{damping}");
     }
     Ok(())
@@ -367,15 +368,15 @@ fn exact_easing_is_available_and_continuous_tweens_arrive_without_acceleration()
     assert_f64_eq(exact.velocity().0[0].get(), 100.0);
     let smooth = host.animation(0.0_f64)?;
     smooth.animate_to_with_velocity(100.0, Vector::try_new([30.0])?, Tween::new(duration))?;
-    let acceleration = |before: Finite| {
-        arrival
-            .checked_sub(Duration::from_secs_f64(before.get()))
-            .map_or(f64::NAN, |at| {
-                host.advance(at);
-                smooth.velocity().0[0].get().abs() / before.get()
-            })
+    let acceleration = |before: Duration| {
+        host.advance(
+            arrival
+                .checked_sub(before)
+                .required("a time before the arrival")?,
+        );
+        Ok(smooth.velocity().0[0].get().abs() / before.as_secs_f64())
     };
-    assert!(closes_with_step(1.0, acceleration));
+    assert!(closes_with_step(1.0, acceleration)?);
     host.advance(arrival);
     assert_f64_eq(smooth.get(), 100.0);
     assert!(!smooth.is_running());
