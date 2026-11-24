@@ -2,6 +2,8 @@
 use super::*;
 use crate::test_error::TestError;
 use crate::{Error, HeadlessPresentation};
+use lavashell_core::color::Gamut;
+use lavashell_core::output::{HdrMetadata, OutputProfile, Precision};
 use lavashell_core::prelude::{
     Brush, Color, Density, Dp, DpExt, DrawCommand, FrameTime, PixelScale, Presented, Rect,
     ScaledViewport, SceneTree, Size, StreamId, StreamImage, Viewport,
@@ -108,6 +110,10 @@ impl StreamBackend for FailingStreams {
     }
 }
 
+impl RendererStreams for FailingStreams {
+    fn carry_over(&mut self, _: &mut Self) {}
+}
+
 fn setup() -> RendererSetup {
     RendererSetup {
         fonts: Fonts::new(),
@@ -120,7 +126,7 @@ fn setup() -> RendererSetup {
 fn state() -> Result<RendererState<RecordingControl>, TestError> {
     Ok(RendererState::new(
         &HeadlessPresentation::with_surfaces(),
-        setup(),
+        &setup(),
     )?)
 }
 
@@ -207,7 +213,7 @@ fn the_text_rendering_is_the_one_the_setup_of_the_painter_chose() -> Result<(), 
         ..setup()
     };
     let state =
-        RendererState::<RecordingControl>::new(&HeadlessPresentation::with_surfaces(), setup)?;
+        RendererState::<RecordingControl>::new(&HeadlessPresentation::with_surfaces(), &setup)?;
     assert_eq!(state.text_rendering(), rendering);
     Ok(())
 }
@@ -237,7 +243,7 @@ fn streams_surround_the_present_and_fail_with_the_drawn_frame() -> Result<(), Te
         events: Rc::clone(&events),
     };
     let presentation = HeadlessPresentation::with_surfaces();
-    let mut state = RendererState::with_streams(&presentation, setup(), None, |_| Ok(streams))?;
+    let mut state = RendererState::with_streams(&presentation, &setup(), None, |_| Ok(streams))?;
     attach_recording(&mut state, &events)?;
     let surface_state = SurfaceState::default();
     let frame = frame(1, &surface_state);
@@ -401,5 +407,48 @@ fn a_frame_at_a_non_square_scale_fills_exactly_the_scaled_buffer() -> Result<(),
         )?,
         SurfaceContents::Outdated
     );
+    Ok(())
+}
+
+#[test]
+fn a_reattachment_carries_every_setting_the_surface_had() -> Result<(), TestError> {
+    let events = Rc::default();
+    let mut state = state()?;
+    let output = OutputRequest::new(OutputProfile::Hdr10, Precision::Ten);
+    let metadata = HdrMetadata {
+        mastering_gamut: Gamut::Rec2020,
+        max_luminance: 1000.0,
+        min_luminance: 0.01,
+        max_content_light_level: 800.0,
+        max_frame_average_light_level: 400.0,
+    };
+    state.attach(Attach {
+        alpha: SurfaceAlpha::Transparent,
+        output,
+        hdr_metadata: Some(metadata),
+        ..attach(&events)
+    })?;
+    let outline = skia_safe::Path::rect(skia_safe::Rect::from_wh(4.0, 4.0), None);
+    state.set_outline(SURFACE, Some(outline.clone()))?;
+    let settings: Vec<_> = (state.into_reattachments().into_iter())
+        .map(|Reattach { attach, outline }| {
+            let Attach {
+                surface,
+                alpha,
+                output,
+                hdr_metadata,
+                ..
+            } = attach;
+            (surface, alpha, output, hdr_metadata, outline)
+        })
+        .collect();
+    let attached = (
+        SURFACE,
+        SurfaceAlpha::Transparent,
+        output,
+        Some(metadata),
+        Some(outline),
+    );
+    assert_eq!(settings, [attached]);
     Ok(())
 }

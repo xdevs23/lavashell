@@ -4,9 +4,9 @@ use lavashell_core::prelude::Presented;
 use lavashell_renderer::{FrameDevice, Painter, StreamBackend, StreamFrames};
 use std::convert::Infallible;
 
-pub trait RendererStreams: StreamBackend<Gpu = VulkanRenderer, Error: Send> + 'static {}
-
-impl<S: StreamBackend<Gpu = VulkanRenderer, Error: Send> + 'static> RendererStreams for S {}
+pub trait RendererStreams: StreamBackend<Gpu = VulkanRenderer, Error: Send> + 'static {
+    fn carry_over(&mut self, lost: &mut Self);
+}
 
 #[derive(Default)]
 pub struct NoStreams {
@@ -38,4 +38,8 @@ impl StreamBackend for NoStreams {
         };
         (draw(device), Ok(()))
     }
+}
+
+impl RendererStreams for NoStreams {
+    fn carry_over(&mut self, _: &mut Self) {}
 }

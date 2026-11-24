@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::TestPlatform;
-use lavashell_core::frame::RenderStats;
 use lavashell_core::geometry::{PixelSize, ScaledViewport};
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_core::units::NumberError;
 use lavashell_platform::{
-    Attach, Backend, Drawn, FrameOutcome, HeadlessRendererBackend, PresentFrame, RendererBackend,
-    RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Attach, Backend, Drawn, FrameOutcome, HeadlessRendererBackend, PresentFrame, Reattach,
+    RendererBackend, RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::Painter;
 use lavashell_renderer::skia::{self, Path};
@@ -42,8 +41,8 @@ impl RendererBackend for TestBackend {
     }
 
     fn start<C: SurfaceControl>(
-        self,
-        setup: RendererSetup,
+        &self,
+        setup: &RendererSetup,
     ) -> Result<TestRenderer<C>, lavashell_renderer::Error> {
         Ok(TestRenderer {
             painter: setup.painter_without_device()?,
@@ -73,7 +72,8 @@ pub(crate) enum TestRendererError<E> {
 }
 
 struct AttachedSurface<C> {
-    control: C,
+    attach: Attach<C, ()>,
+    outline: Option<Path>,
     drawn: Option<ScaledViewport>,
 }
 
@@ -105,26 +105,39 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
             return Err(TestRendererError::AttachedTwice(attach.surface));
         };
         let _attached_surface_is_not_needed = entry.insert(AttachedSurface {
-            control: attach.control,
+            attach,
+            outline: None,
             drawn: None,
         });
         Ok(())
     }
 
+    fn into_reattachments(self) -> Vec<Reattach<C, ()>> {
+        (self.surfaces.into_values())
+            .map(|attached| Reattach {
+                attach: attached.attach,
+                outline: attached.outline,
+            })
+            .collect()
+    }
+
+    fn carry_over_streams(&mut self, _: &mut Self) {}
+
     fn retire(&mut self, surface: SurfaceId) -> Option<C> {
-        (self.surfaces.remove(&surface)).map(|attached| attached.control)
+        (self.surfaces.remove(&surface)).map(|attached| attached.attach.control)
     }
 
     fn control_mut(&mut self, surface: SurfaceId) -> Option<&mut C> {
-        (self.surfaces.get_mut(&surface)).map(|attached| &mut attached.control)
+        (self.surfaces.get_mut(&surface)).map(|attached| &mut attached.attach.control)
     }
 
     fn set_outline(
         &mut self,
         surface: SurfaceId,
-        _: Option<Path>,
+        outline: Option<Path>,
     ) -> Result<(), TestRendererError<C::Error>> {
-        self.attached(surface).map(drop)
+        self.attached(surface)?.outline = outline;
+        Ok(())
     }
 
     fn run_on_streams(&mut self, task: StreamTask<()>) {
@@ -151,16 +164,11 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
     ) -> Result<Drawn, TestRendererError<C::Error>> {
         let mut canvas = create_blank_canvas(surface, frame.scaled_viewport)?;
         let attached = self.attached(surface)?;
-        (attached.control.painted(&frame, canvas.canvas())).map_err(TestRendererError::Painted)?;
-        attached.control.after_present(FrameOutcome::Shown);
+        let control = &mut attached.attach.control;
+        (control.painted(&frame, canvas.canvas())).map_err(TestRendererError::Painted)?;
+        control.after_present(FrameOutcome::Shown);
         attached.drawn = Some(frame.scaled_viewport);
-        Ok(Drawn {
-            outcome: FrameOutcome::Shown,
-            stats: RenderStats::default(),
-            gpu: None,
-            output: None,
-            scene_generation: None,
-        })
+        Ok(Drawn::unmeasured(FrameOutcome::Shown))
     }
 
     fn contents(
@@ -181,8 +189,12 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
         surface: SurfaceId,
         state: &SurfaceState,
     ) -> Result<(), TestRendererError<C::Error>> {
-        (self.attached(surface)?.control.commit_state(state))
+        (self.attached(surface)?.attach.control.commit_state(state))
             .map_err(TestRendererError::CommitState)
+    }
+
+    fn device_lost(&mut self) -> bool {
+        false
     }
 }
 

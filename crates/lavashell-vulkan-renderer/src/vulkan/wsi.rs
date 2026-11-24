@@ -126,6 +126,21 @@ impl SurfaceTarget {
         }
     }
 
+    #[must_use]
+    pub(crate) fn alpha(&self) -> SurfaceAlpha {
+        self.alpha
+    }
+
+    #[must_use]
+    pub(crate) fn output_request(&self) -> OutputRequest {
+        self.request
+    }
+
+    #[must_use]
+    pub(crate) fn metadata(&self) -> Option<HdrMetadata> {
+        self.metadata
+    }
+
     pub fn request_output(&mut self, request: OutputRequest) {
         if self.request != request {
             self.request = request;

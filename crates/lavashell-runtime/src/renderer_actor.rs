@@ -11,14 +11,14 @@ use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::surface::SurfaceId;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
-    Backend, Drawn, Platform, PresentFrame, RendererBackend, RendererSetup, StreamTask,
-    SurfaceAttachment, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Backend, Drawn, FrameOutcome, Platform, PresentFrame, Reattach, RendererBackend, RendererSetup,
+    StreamTask, SurfaceAttachment, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::skia::Path;
 use lavashell_renderer::text::TextRendering;
-use std::fmt;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
+use std::{fmt, mem};
 
 pub enum RendererInput<C: SurfaceControl, B: RendererBackend> {
     Surface(SurfaceAttachment<C, B::Surface>),
@@ -198,10 +198,13 @@ where
         let (inbox, receiver) = mailbox_on(clock.as_ref());
         let (rendering, started_rendering) = mpsc::sync_channel(1);
         let actor = spawn("renderer", receiver, move || {
-            let state = backend.start(setup).map_err(RendererError::Start)?;
+            let state = backend.start(&setup).map_err(RendererError::Start)?;
             let _spawner_may_have_left = rendering.send(state.text_rendering());
             Ok(RendererActor {
+                backend,
+                setup,
                 state,
+                shown_a_frame: false,
                 clock,
                 cpu_timing,
                 observer,
@@ -265,7 +268,10 @@ where
 }
 
 struct RendererActor<C: SurfaceControl, B: RendererBackend> {
+    backend: B,
+    setup: RendererSetup,
     state: StartedRenderer<C, B>,
+    shown_a_frame: bool,
     clock: Arc<dyn Clock>,
     cpu_timing: CpuTiming,
     observer: RendererObserver,
@@ -303,8 +309,9 @@ where
                 Some(RendererOutput::Committed(surface))
             }
             RendererInput::AdvanceScene(scaled_viewport) => {
-                (self.state.advance_scene(scaled_viewport, self.clock.now()))
-                    .map_err(RendererError::AdvanceScene)?;
+                let advanced = self.state.advance_scene(scaled_viewport, self.clock.now());
+                let _skipped_on_a_replaced_device =
+                    self.recover_lost_device(advanced, RendererError::AdvanceScene)?;
                 None
             }
             RendererInput::Stop => return Ok(Flow::Stop),
@@ -326,6 +333,9 @@ where
     ) -> Result<Option<RendererOutput>, RendererError<C, B>> {
         match attachment {
             SurfaceAttachment::Attach(attach) => {
+                if self.lost_after_a_shown_frame() {
+                    self.replace_device()?;
+                }
                 (self.state.attach(*attach)).map_err(RendererError::Attach)?;
                 Ok(None)
             }
@@ -358,7 +368,10 @@ where
                 .and_then(|control| control.presentation_time(&time)),
             state: &built.state,
         };
-        let drawn = (self.state.draw(surface, frame, &built.scene)).map_err(RendererError::Draw)?;
+        let drawn = self.state.draw(surface, frame, &built.scene);
+        let drawn = (self.recover_lost_device(drawn, RendererError::Draw)?)
+            .unwrap_or(Drawn::unmeasured(FrameOutcome::Stale));
+        self.shown_a_frame |= drawn.outcome == FrameOutcome::Shown;
         let cost = started.elapsed();
         let cpu_time = cpu_start.and_then(CpuStamp::elapsed);
         let contents =
@@ -373,6 +386,38 @@ where
             cost,
             cpu_time,
         })))
+    }
+
+    fn recover_lost_device<T, E>(
+        &mut self,
+        result: Result<T, E>,
+        fail: fn(E) -> RendererError<C, B>,
+    ) -> Result<Option<T>, RendererError<C, B>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(_failed_on_the_lost_device) if self.lost_after_a_shown_frame() => {
+                self.replace_device()?;
+                Ok(None)
+            }
+            Err(error) => Err(fail(error)),
+        }
+    }
+
+    fn lost_after_a_shown_frame(&mut self) -> bool {
+        self.shown_a_frame && self.state.device_lost()
+    }
+
+    fn replace_device(&mut self) -> Result<(), RendererError<C, B>> {
+        log::warn!("the GPU device was lost after a shown frame, and a new one replaces it");
+        let started = (self.backend.start(&self.setup)).map_err(RendererError::Start)?;
+        let mut lost = mem::replace(&mut self.state, started);
+        self.shown_a_frame = false;
+        self.state.carry_over_streams(&mut lost);
+        (lost.into_reattachments().into_iter()).try_for_each(|Reattach { attach, outline }| {
+            let surface = attach.surface;
+            (self.state.attach(attach)).map_err(RendererError::Attach)?;
+            (self.state.set_outline(surface, outline)).map_err(RendererError::Outline)
+        })
     }
 }
 

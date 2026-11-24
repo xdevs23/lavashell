@@ -2,7 +2,7 @@
 use super::*;
 use crate::renderer_actor::Rendered;
 use crate::scheduler::FrameKind;
-use lavashell_core::frame::{FrameTime, RenderStats};
+use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::view::View;
 use lavashell_platform::{Drawn, FrameOutcome, SurfaceContents, SurfaceEvent};
@@ -34,13 +34,7 @@ fn start_frame(views: &mut Views, kind: FrameKind, time: FrameTime) -> TestResul
 fn shown(views: &Views, time: FrameTime) -> Result<ViewInput, TestError> {
     let scaled_viewport = (views.actor.surfaces.records().open_scaled_viewport(WINDOW))
         .ok_or(TestError::Missing("the scaled viewport of the window"))?;
-    let drawn = Drawn {
-        outcome: FrameOutcome::Shown,
-        stats: RenderStats::default(),
-        gpu: None,
-        output: None,
-        scene_generation: None,
-    };
+    let drawn = Drawn::unmeasured(FrameOutcome::Shown);
     let rendered = Rendered {
         surface: WINDOW,
         time,

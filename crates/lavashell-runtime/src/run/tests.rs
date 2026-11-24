@@ -8,7 +8,7 @@ use crate::test_host::{
     Scenario, StandIn, StandInError, closed, empty_view, end_on_marker, host, run_scripted,
     run_scripted_on, run_unreachable, runtime_setup, surface_requests, window,
 };
-use crate::test_renderer::TestBackend;
+use crate::test_renderer::{TestBackend, TestRendererError};
 use lavashell_core::focus_grab::FocusGrab;
 use lavashell_core::frame::{FrameReport, FrameStage, FrameTime, PresentationFlags};
 use lavashell_core::geometry::{Size, Viewport};
@@ -199,7 +199,9 @@ fn a_renderer_that_fails_ends_the_run_with_its_failure() {
     assert!(matches!(
         run.outcome,
         Err(RunError::RunRenderer(JoinError::Failed(
-            RendererError::Draw(ControlsError::UnknownSurface(WINDOW))
+            RendererError::Draw(TestRendererError::Surface(ControlsError::UnknownSurface(
+                WINDOW
+            )))
         )))
     ));
 }
@@ -350,7 +352,8 @@ fn a_renderer_failure_takes_the_next_step_of_the_renderer_error_it_wraps() {
 fn a_renderer_that_fails_while_running_takes_the_next_step_of_the_error_it_wraps() {
     let unknown = ControlsError::UnknownSurface(WINDOW);
     let step = unknown.next_step();
-    let failed = RunError::<StandIn>::RunRenderer(JoinError::Failed(RendererError::Draw(unknown)));
+    let draw = RendererError::Draw(TestRendererError::Surface(unknown));
+    let failed = RunError::<StandIn>::RunRenderer(JoinError::Failed(draw));
     assert_eq!(failed.next_step(), step);
 }
 

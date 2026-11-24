@@ -16,8 +16,8 @@ use lavashell_core::prelude::{
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_effect_quality::FrameBudget;
 use lavashell_platform::{
-    Attach, Drawn, PresentFrame, RendererSetup, StreamTask, SurfaceContents, SurfaceControl,
-    SurfaceRenderer,
+    Attach, Drawn, PresentFrame, Reattach, RendererSetup, StreamTask, SurfaceContents,
+    SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::text::{Shaper, TextRendering};
 use lavashell_renderer::{DamageMode, FrameTiming, Painter, StreamBackend};
@@ -25,10 +25,12 @@ use present::FrameInputs;
 use scene_source::SceneImages;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::mem;
+use std::sync::Arc;
 use std::time::Duration;
 use targets::{AttachedSurface, PixelInputs};
 
-pub type SceneSetup = Box<dyn FnOnce() -> Box<dyn SceneSource> + Send>;
+pub type SceneSetup = Box<dyn Fn() -> Box<dyn SceneSource> + Send>;
 
 pub struct RendererState<C: SurfaceControl, S = NoStreams> {
     painter: Painter,
@@ -42,7 +44,7 @@ pub struct RendererState<C: SurfaceControl, S = NoStreams> {
 impl<C: SurfaceControl> RendererState<C> {
     pub fn new(
         backend: &impl PresentationBackend,
-        setup: RendererSetup,
+        setup: &RendererSetup,
     ) -> Result<Self, StateError> {
         Self::with_streams(backend, setup, None, |_| Ok(NoStreams::default()))
             .map_err(StartError::into_state)
@@ -52,8 +54,8 @@ impl<C: SurfaceControl> RendererState<C> {
 impl<C: SurfaceControl, S: StreamBackend<Gpu = VulkanRenderer>> RendererState<C, S> {
     pub fn with_streams(
         backend: &impl PresentationBackend,
-        setup: RendererSetup,
-        scene: Option<SceneSetup>,
+        setup: &RendererSetup,
+        scene: Option<&SceneSetup>,
         streams: impl FnOnce(&VulkanRenderer) -> Result<S, S::Error>,
     ) -> Result<Self, StartError<S::Error>> {
         let RendererSetup {
@@ -63,13 +65,13 @@ impl<C: SurfaceControl, S: StreamBackend<Gpu = VulkanRenderer>> RendererState<C,
             damage,
         } = setup;
         let gpu = VulkanRenderer::new(backend).map_err(StateError::CreateRenderer)?;
-        let mut painter = gpu.painter(&fonts).map_err(StateError::CreatePainter)?;
+        let mut painter = gpu.painter(fonts).map_err(StateError::CreatePainter)?;
         if let Some(configure) = configure {
             configure(&mut painter);
         }
-        if frame_timing == FrameTiming::Measured || painter.uses_quality_chooser() {
+        if *frame_timing == FrameTiming::Measured || painter.uses_quality_chooser() {
             let profiler = gpu.create_profiler().map_err(StateError::CreateProfiler)?;
-            painter.time_gpu(profiler, frame_timing);
+            painter.time_gpu(profiler, *frame_timing);
         }
         let streams = streams(&gpu).map_err(StartError::Streams)?;
         Ok(Self {
@@ -78,7 +80,7 @@ impl<C: SurfaceControl, S: StreamBackend<Gpu = VulkanRenderer>> RendererState<C,
             scene: scene.map(|make| SceneImages::new(make())),
             gpu,
             streams,
-            damage,
+            damage: *damage,
         })
     }
 
@@ -147,16 +149,27 @@ impl<C: SurfaceControl, S: RendererStreams> SurfaceRenderer<C, VulkanWindow, S>
         let Entry::Vacant(entry) = self.surfaces.entry(surface) else {
             return Err(StateError::AttachedTwice(surface));
         };
-        let mut target =
-            (self.gpu.surface_target(window, alpha)).map_err(StateError::CreateTarget)?;
+        let mut target = (self.gpu.surface_target(Arc::clone(&window), alpha))
+            .map_err(StateError::CreateTarget)?;
         target.request_output(output);
         if let Some(metadata) = hdr_metadata {
             target
                 .hdr_metadata(metadata)
                 .map_err(StateError::SetHdrMetadata)?;
         }
-        let _attached_surface_is_not_needed = entry.insert(AttachedSurface::new(target, control));
+        let _attached_surface_is_not_needed =
+            entry.insert(AttachedSurface::new(window, target, control));
         Ok(())
+    }
+
+    fn into_reattachments(mut self) -> Vec<Reattach<C, VulkanWindow>> {
+        (mem::take(&mut self.surfaces).into_iter())
+            .map(|(surface, attached)| attached.into_reattach(surface))
+            .collect()
+    }
+
+    fn carry_over_streams(&mut self, lost: &mut Self) {
+        self.streams.carry_over(&mut lost.streams);
     }
 
     fn retire(&mut self, surface: SurfaceId) -> Option<C> {
@@ -268,6 +281,10 @@ impl<C: SurfaceControl, S: RendererStreams> SurfaceRenderer<C, VulkanWindow, S>
     ) -> Result<(), CommitError<C::Error>> {
         let attached = attached_mut(&mut self.surfaces, surface)?;
         (attached.control.commit_state(state)).map_err(CommitError::Control)
+    }
+
+    fn device_lost(&mut self) -> bool {
+        self.gpu.device_lost()
     }
 }
 

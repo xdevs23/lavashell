@@ -38,7 +38,7 @@ pub use wsi::SurfaceTarget;
 #[cfg(test)]
 mod tests;
 
-use crate::Error;
+use crate::{ContextState, Error};
 use ash::vk;
 use lavashell_core::prelude::PixelSize;
 use lavashell_platform::SurfaceAlpha;
@@ -145,6 +145,16 @@ impl VulkanRenderer {
     #[must_use]
     pub fn supports_presentation_time(&self) -> bool {
         has_display_timing(self.context.device())
+    }
+
+    pub(crate) fn device_lost(&mut self) -> bool {
+        skia_handoff::context_state(&mut self.context) == ContextState::DeviceLost
+            || matches!(
+                self.context.device().wait_idle(),
+                Err(lavashell_vulkan::Error::WaitIdle(
+                    vk::Result::ERROR_DEVICE_LOST
+                ))
+            )
     }
 
     pub(crate) fn draw_timed_in<T>(

@@ -54,7 +54,7 @@ pub use surface::{
     Attach, PanelRole, Role, SurfaceAlpha, SurfaceAppearance, SurfaceEvent, SurfaceRequest,
     SurfaceSpec, WindowRole,
 };
-pub use surface_renderer::{Drawn, SurfaceContents, SurfaceRenderer};
+pub use surface_renderer::{Drawn, Reattach, SurfaceContents, SurfaceRenderer};
 pub use timing::TimingEvent;
 pub use watch::{Readiness, WatchEvent, WatchId, WatchRequest};
 pub use window_control::WindowControlRequest;

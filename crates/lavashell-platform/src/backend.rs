@@ -14,8 +14,8 @@ pub trait RendererBackend: Backend {
     fn shows_scene(&self) -> bool;
 
     fn start<C: SurfaceControl>(
-        self,
-        setup: RendererSetup,
+        &self,
+        setup: &RendererSetup,
     ) -> Result<Self::Renderer<C>, Self::StartError>;
 }
 
@@ -25,7 +25,7 @@ pub trait HeadlessRendererBackend: RendererBackend + Sized {
     fn create_surface() -> Self::Surface;
 }
 
-pub type PainterSetup = Box<dyn FnOnce(&mut Painter) + Send>;
+pub type PainterSetup = Box<dyn Fn(&mut Painter) + Send>;
 
 pub struct RendererSetup {
     pub fonts: Fonts,
@@ -35,9 +35,9 @@ pub struct RendererSetup {
 }
 
 impl RendererSetup {
-    pub fn painter_without_device(self) -> Result<Painter, lavashell_renderer::Error> {
+    pub fn painter_without_device(&self) -> Result<Painter, lavashell_renderer::Error> {
         let mut painter = Painter::without_device(&self.fonts)?;
-        if let Some(configure) = self.painter {
+        if let Some(configure) = &self.painter {
             configure(&mut painter);
         }
         Ok(painter)

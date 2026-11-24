@@ -140,10 +140,10 @@ impl App {
     }
 
     #[must_use]
-    pub fn configure_painter(mut self, setup: impl FnOnce(&mut Painter) + Send + 'static) -> Self {
+    pub fn configure_painter(mut self, setup: impl Fn(&mut Painter) + Send + 'static) -> Self {
         let previous = self.setup.renderer.painter.take();
         self.setup.renderer.painter = Some(Box::new(move |painter| {
-            if let Some(previous) = previous {
+            if let Some(previous) = &previous {
                 previous(painter);
             }
             setup(painter);

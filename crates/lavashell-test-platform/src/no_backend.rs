@@ -3,8 +3,8 @@ use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_platform::{
-    Attach, Backend, Drawn, HeadlessRendererBackend, PresentFrame, RendererBackend, RendererSetup,
-    StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Attach, Backend, Drawn, HeadlessRendererBackend, PresentFrame, Reattach, RendererBackend,
+    RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::skia::Path;
 use lavashell_renderer::text::TextRendering;
@@ -34,8 +34,8 @@ impl RendererBackend for NoBackend {
         match *self {}
     }
 
-    fn start<C: SurfaceControl>(self, _: RendererSetup) -> Result<Self, Infallible> {
-        match self {}
+    fn start<C: SurfaceControl>(&self, _: &RendererSetup) -> Result<Self, Infallible> {
+        match *self {}
     }
 }
 
@@ -49,6 +49,14 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for NoBackend {
     }
 
     fn attach(&mut self, _: Attach<C, ()>) -> Result<(), Infallible> {
+        match *self {}
+    }
+
+    fn into_reattachments(self) -> Vec<Reattach<C, ()>> {
+        match self {}
+    }
+
+    fn carry_over_streams(&mut self, _: &mut Self) {
         match *self {}
     }
 
@@ -90,6 +98,10 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for NoBackend {
     }
 
     fn commit_state(&mut self, _: SurfaceId, _: &SurfaceState) -> Result<(), Infallible> {
+        match *self {}
+    }
+
+    fn device_lost(&mut self) -> bool {
         match *self {}
     }
 }

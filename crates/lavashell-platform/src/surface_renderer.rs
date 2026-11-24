@@ -18,6 +18,10 @@ pub trait SurfaceRenderer<C: SurfaceControl, Surface, Streams> {
 
     fn attach(&mut self, attach: Attach<C, Surface>) -> Result<(), Self::Error>;
 
+    fn into_reattachments(self) -> Vec<Reattach<C, Surface>>;
+
+    fn carry_over_streams(&mut self, lost: &mut Self);
+
     fn retire(&mut self, surface: SurfaceId) -> Option<C>;
 
     fn control_mut(&mut self, surface: SurfaceId) -> Option<&mut C>;
@@ -53,6 +57,13 @@ pub trait SurfaceRenderer<C: SurfaceControl, Surface, Streams> {
         surface: SurfaceId,
         state: &SurfaceState,
     ) -> Result<(), Self::CommitError>;
+
+    fn device_lost(&mut self) -> bool;
+}
+
+pub struct Reattach<C, W> {
+    pub attach: Attach<C, W>,
+    pub outline: Option<Path>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -62,6 +73,19 @@ pub struct Drawn {
     pub gpu: Option<GpuFrameTime>,
     pub output: Option<OutputInfo>,
     pub scene_generation: Option<u64>,
+}
+
+impl Drawn {
+    #[must_use]
+    pub fn unmeasured(outcome: FrameOutcome) -> Self {
+        Self {
+            outcome,
+            stats: RenderStats::default(),
+            gpu: None,
+            output: None,
+            scene_generation: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

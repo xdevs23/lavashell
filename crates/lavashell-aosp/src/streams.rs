@@ -62,6 +62,13 @@ impl StreamBackend for AospStreams {
     }
 }
 
+#[cfg(target_os = "android")]
+impl lavashell_vulkan_renderer::RendererStreams for AospStreams {
+    fn carry_over(&mut self, lost: &mut Self) {
+        self.attached.append(&mut lost.attached);
+    }
+}
+
 fn find(
     attached: &mut BTreeMap<StreamId, Stream<SurfaceStream>>,
     id: StreamId,

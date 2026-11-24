@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::StateError;
-use crate::SurfaceTarget;
+use crate::{SurfaceTarget, VulkanWindow};
 use lavashell_core::prelude::{DamageTracker, PixelScale, PixelSize, Presented, Rect, Viewport};
 use lavashell_core::scene::tree::TreeId;
-use lavashell_platform::{FrameOutcome, SurfaceContents};
+use lavashell_core::surface::SurfaceId;
+use lavashell_platform::{Attach, FrameOutcome, Reattach, SurfaceContents};
 use lavashell_renderer::effect_registry::QualityChange;
 
 #[cfg(test)]
 mod tests;
 
 pub(super) struct AttachedSurface<C> {
+    pub window: VulkanWindow,
     pub target: SurfaceTarget,
     pub control: C,
     pub outline: Option<skia_safe::Path>,
@@ -17,12 +19,28 @@ pub(super) struct AttachedSurface<C> {
 }
 
 impl<C> AttachedSurface<C> {
-    pub fn new(target: SurfaceTarget, control: C) -> Self {
+    pub fn new(window: VulkanWindow, target: SurfaceTarget, control: C) -> Self {
         Self {
+            window,
             target,
             control,
             outline: None,
             damage: SurfaceDamage::default(),
+        }
+    }
+
+    pub fn into_reattach(self, surface: SurfaceId) -> Reattach<C, VulkanWindow> {
+        let attach = Attach {
+            surface,
+            alpha: self.target.alpha(),
+            output: self.target.output_request(),
+            hdr_metadata: self.target.metadata(),
+            window: self.window,
+            control: self.control,
+        };
+        Reattach {
+            attach,
+            outline: self.outline,
         }
     }
 

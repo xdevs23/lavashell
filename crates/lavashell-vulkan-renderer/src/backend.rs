@@ -9,7 +9,7 @@ use lavashell_vulkan::HeadlessWindow;
 use std::sync::Arc;
 
 type StreamSetup<S> =
-    Box<dyn FnOnce(&<S as StreamBackend>::Gpu) -> Result<S, <S as StreamBackend>::Error> + Send>;
+    Box<dyn Fn(&<S as StreamBackend>::Gpu) -> Result<S, <S as StreamBackend>::Error> + Send>;
 
 pub type VulkanWindow = Arc<dyn Window>;
 
@@ -22,7 +22,7 @@ pub struct VulkanBackend<P, S: StreamBackend = NoStreams> {
 impl<P, S: StreamBackend> VulkanBackend<P, S> {
     pub fn new(
         presentation: P,
-        streams: impl FnOnce(&S::Gpu) -> Result<S, S::Error> + Send + 'static,
+        streams: impl Fn(&S::Gpu) -> Result<S, S::Error> + Send + 'static,
     ) -> Self {
         Self {
             presentation,
@@ -88,10 +88,15 @@ impl<P: PresentationBackend + Send + 'static, S: RendererStreams> RendererBacken
     }
 
     fn start<C: SurfaceControl>(
-        self,
-        setup: RendererSetup,
+        &self,
+        setup: &RendererSetup,
     ) -> Result<RendererState<C, S>, StartError<S::Error>> {
-        RendererState::with_streams(&self.presentation, setup, self.scene, self.streams)
+        RendererState::with_streams(
+            &self.presentation,
+            setup,
+            self.scene.as_ref(),
+            &self.streams,
+        )
     }
 }
 
