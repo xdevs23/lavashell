@@ -31,6 +31,15 @@ fn assert_refused(check: &Output, report: &str) {
     assert!(errors.contains(report), "{errors}");
 }
 
+fn other_features_report(stub_layer: &StubLayer, target: &str, unit_below_use: &str) -> String {
+    format!(
+        "This build compiled the target {target} of {PLANNED_PACKAGE_ID} with the features \
+         [unplanned], which the stub layer recorded in {} built only with other features in this kind of build. \
+         {unit_below_use} Cargo compiled this unit in a full build.",
+        stub_layer.record.display()
+    )
+}
+
 fn other_hash_report(stub_layer: &StubLayer, unit_below_use: &str) -> String {
     format!(
         "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features [] \
@@ -91,12 +100,7 @@ fn a_build_compiling_a_planned_crate_with_other_features_fails() -> Result<(), F
         .output()?;
     assert_refused(
         &check,
-        &format!(
-            "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features \
-             [unplanned], which the stub layer recorded in {} built only with other features in this kind of build. \
-             This build no longer uses the unit of the stub layer. Cargo compiled this unit in a full build.",
-            stub_layer.record.display()
-        ),
+        &other_features_report(&stub_layer, "planned", UNIT_BELOW_NO_LONGER_USED),
     );
     Ok(())
 }
@@ -190,12 +194,7 @@ fn a_build_compiling_a_build_script_copy_of_a_planned_crate_with_other_features_
         .output()?;
     assert_refused(
         &check,
-        &format!(
-            "This build compiled the target build-script-build of {PLANNED_PACKAGE_ID} with the features \
-             [unplanned], which the stub layer recorded in {} built only with other features in this kind of build. \
-             {UNIT_BELOW_STILL_USED} Cargo compiled this unit in a full build.",
-            stub_layer.record.display()
-        ),
+        &other_features_report(&stub_layer, "build-script-build", UNIT_BELOW_STILL_USED),
     );
     Ok(())
 }
@@ -273,12 +272,7 @@ fn a_stub_layer_compiling_a_crate_below_with_other_features_fails() -> Result<()
         .output()?;
     assert_refused(
         &check,
-        &format!(
-            "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features \
-             [unplanned], which the stub layer recorded in {} built only with other features in this kind of build. \
-             This build no longer uses the unit of the stub layer. Cargo compiled this unit in a full build.",
-            stub_layer.record.display()
-        ),
+        &other_features_report(&stub_layer, "planned", UNIT_BELOW_NO_LONGER_USED),
     );
     Ok(())
 }
