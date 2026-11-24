@@ -19,10 +19,10 @@ use lavashell_core::prelude::PixelSize;
 use lavashell_platform::FrameOutcome;
 pub(crate) use lavashell_renderer::Sampling;
 use lavashell_renderer::{Fonts, Painter, UniformRange, skia};
-use lavashell_vulkan::{Instance, Window};
-use lavashell_vulkan_renderer::{
+use lavashell_renderer_vulkan::{
     Error as RendererError, HeadlessPresentation, VulkanBackend, VulkanWindow,
 };
+use lavashell_vulkan::{Instance, Window};
 use reader::Queue;
 pub(crate) use reader::{Buffer, Event as StreamEvent, Producer, Writing};
 pub(crate) use simulation::Simulation;

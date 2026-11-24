@@ -31,7 +31,7 @@ use crate::sctk;
 use crate::wayland_presentation::{WaylandBackend, WaylandPresentation};
 use lavashell_actor::SystemClock;
 use lavashell_platform::{Capability, HostFacts, Platform, PlatformLinks, Reports};
-use lavashell_vulkan_renderer::VulkanBackend;
+use lavashell_renderer_vulkan::VulkanBackend;
 use requests::{Requests, execute_arrived};
 use sctk::compositor::CompositorState;
 use sctk::data_device_manager::DataDeviceManagerState;

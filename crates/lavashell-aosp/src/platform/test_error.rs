@@ -6,7 +6,7 @@ use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::units::NumberError;
 use lavashell_renderer::Latch;
-use lavashell_vulkan_renderer::Error as RendererError;
+use lavashell_renderer_vulkan::Error as RendererError;
 use log::SetLoggerError;
 use std::num::TryFromIntError;
 

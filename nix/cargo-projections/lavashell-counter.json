@@ -1091,9 +1091,9 @@
           "lavashell-materials",
           "lavashell-platform",
           "lavashell-renderer",
+          "lavashell-renderer-vulkan",
           "lavashell-runtime",
           "lavashell-store",
-          "lavashell-vulkan-renderer",
           "lavashell-wayland",
           "thiserror 2.0.21"
         ]
@@ -1118,10 +1118,10 @@
           "lavashell-error-chain",
           "lavashell-platform",
           "lavashell-renderer",
+          "lavashell-renderer-vulkan",
           "lavashell-runtime",
           "lavashell-test-fixtures",
           "lavashell-vulkan",
-          "lavashell-vulkan-renderer",
           "log",
           "ndk",
           "ndk-sys",
@@ -1354,6 +1354,24 @@
         ]
       },
       {
+        "name": "lavashell-renderer-vulkan",
+        "version": "0.1.0",
+        "dependencies": [
+          "ash",
+          "lavashell-core",
+          "lavashell-effect-quality",
+          "lavashell-enum-values",
+          "lavashell-error-chain",
+          "lavashell-platform",
+          "lavashell-renderer",
+          "lavashell-test-fixtures",
+          "lavashell-vulkan",
+          "log",
+          "skia-safe",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
         "name": "lavashell-runtime",
         "version": "0.1.0",
         "dependencies": [
@@ -1402,24 +1420,6 @@
         ]
       },
       {
-        "name": "lavashell-vulkan-renderer",
-        "version": "0.1.0",
-        "dependencies": [
-          "ash",
-          "lavashell-core",
-          "lavashell-effect-quality",
-          "lavashell-enum-values",
-          "lavashell-error-chain",
-          "lavashell-platform",
-          "lavashell-renderer",
-          "lavashell-test-fixtures",
-          "lavashell-vulkan",
-          "log",
-          "skia-safe",
-          "thiserror 2.0.21"
-        ]
-      },
-      {
         "name": "lavashell-wayland",
         "version": "0.1.0",
         "dependencies": [
@@ -1436,9 +1436,9 @@
           "lavashell-error-chain",
           "lavashell-event-loop",
           "lavashell-platform",
+          "lavashell-renderer-vulkan",
           "lavashell-test-fixtures",
           "lavashell-vulkan",
-          "lavashell-vulkan-renderer",
           "log",
           "num-traits",
           "quote",
@@ -2882,7 +2882,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "065b8606d6286c6ead38c36bd88cf9d0c9046d3d941d1581c9e8b172a8684427"
+      "registry": "a1b967a2e5696ebf38d7d07f86ab741e0b3b9d8eb30091b7f8fc5275bb07da37"
     }
   }
 }

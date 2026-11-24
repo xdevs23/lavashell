@@ -7,8 +7,8 @@ use lavashell_core::prelude::PixelSize;
 use lavashell_renderer::{
     CompletionStatus, Sampling, StreamPixels, StreamRejection, UnsampledFormat, skia,
 };
-use lavashell_vulkan_renderer::Error as RendererError;
-use lavashell_vulkan_renderer::ForeignAlpha;
+use lavashell_renderer_vulkan::Error as RendererError;
+use lavashell_renderer_vulkan::ForeignAlpha;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 

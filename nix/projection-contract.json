@@ -6,7 +6,7 @@
   "frameworkRoot": "lavashell-core",
   "nativeDirectory": "examples/support",
   "layers": ["engine", "registry"],
-  "companions": ["lavashell-renderer", "lavashell-vulkan-renderer"],
+  "companions": ["lavashell-renderer", "lavashell-renderer-vulkan"],
   "packagedCrates": {
     "aosp-round-trip": "tools/aosp-round-trip",
     "wayland-input": "tools/wayland-input",

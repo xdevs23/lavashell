@@ -1147,9 +1147,9 @@
           "lavashell-materials",
           "lavashell-platform",
           "lavashell-renderer",
+          "lavashell-renderer-vulkan",
           "lavashell-runtime",
           "lavashell-store",
-          "lavashell-vulkan-renderer",
           "lavashell-wayland",
           "thiserror 2.0.21"
         ]
@@ -1174,10 +1174,10 @@
           "lavashell-error-chain",
           "lavashell-platform",
           "lavashell-renderer",
+          "lavashell-renderer-vulkan",
           "lavashell-runtime",
           "lavashell-test-fixtures",
           "lavashell-vulkan",
-          "lavashell-vulkan-renderer",
           "log",
           "ndk",
           "ndk-sys",
@@ -1458,6 +1458,24 @@
         ]
       },
       {
+        "name": "lavashell-renderer-vulkan",
+        "version": "0.1.0",
+        "dependencies": [
+          "ash",
+          "lavashell-core",
+          "lavashell-effect-quality",
+          "lavashell-enum-values",
+          "lavashell-error-chain",
+          "lavashell-platform",
+          "lavashell-renderer",
+          "lavashell-test-fixtures",
+          "lavashell-vulkan",
+          "log",
+          "skia-safe",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
         "name": "lavashell-runtime",
         "version": "0.1.0",
         "dependencies": [
@@ -1532,24 +1550,6 @@
         ]
       },
       {
-        "name": "lavashell-vulkan-renderer",
-        "version": "0.1.0",
-        "dependencies": [
-          "ash",
-          "lavashell-core",
-          "lavashell-effect-quality",
-          "lavashell-enum-values",
-          "lavashell-error-chain",
-          "lavashell-platform",
-          "lavashell-renderer",
-          "lavashell-test-fixtures",
-          "lavashell-vulkan",
-          "log",
-          "skia-safe",
-          "thiserror 2.0.21"
-        ]
-      },
-      {
         "name": "lavashell-wayland",
         "version": "0.1.0",
         "dependencies": [
@@ -1566,9 +1566,9 @@
           "lavashell-error-chain",
           "lavashell-event-loop",
           "lavashell-platform",
+          "lavashell-renderer-vulkan",
           "lavashell-test-fixtures",
           "lavashell-vulkan",
-          "lavashell-vulkan-renderer",
           "log",
           "num-traits",
           "quote",

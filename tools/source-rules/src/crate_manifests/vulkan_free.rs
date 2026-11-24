@@ -17,7 +17,7 @@ const VULKAN_FREE_CRATES: [(&str, VulkanFreeTargets); 4] = [
         VulkanFreeTargets::LibraryAndTests,
     ),
 ];
-const VULKAN_CRATES: [&str; 3] = ["ash", "lavashell-vulkan", "lavashell-vulkan-renderer"];
+const VULKAN_CRATES: [&str; 3] = ["ash", "lavashell-vulkan", "lavashell-renderer-vulkan"];
 
 #[derive(Clone, Copy)]
 enum VulkanFreeTargets {

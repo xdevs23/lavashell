@@ -7,7 +7,7 @@ use lavashell_core::prelude::StreamId;
 use lavashell_core::units::NumberError;
 use lavashell_error_chain::message_chain;
 use lavashell_renderer::{FenceCopyError, MultipleFailures};
-use lavashell_vulkan_renderer::Error as RendererError;
+use lavashell_renderer_vulkan::Error as RendererError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

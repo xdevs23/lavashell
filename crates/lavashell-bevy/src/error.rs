@@ -2,7 +2,7 @@
 use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
-use lavashell_vulkan_renderer::Error as RendererError;
+use lavashell_renderer_vulkan::Error as RendererError;
 use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]

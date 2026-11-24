@@ -7,7 +7,7 @@ use crate::platform::{
 };
 use lavashell_core::prelude::PixelSize;
 use lavashell_renderer::StreamRejection;
-use lavashell_vulkan_renderer::ForeignAlpha;
+use lavashell_renderer_vulkan::ForeignAlpha;
 use std::collections::BTreeSet;
 
 struct HardwareBufferDescription {

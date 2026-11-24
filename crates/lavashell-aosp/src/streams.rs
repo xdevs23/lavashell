@@ -42,7 +42,7 @@ impl AospStreams {
 
     #[cfg(target_os = "android")]
     #[must_use]
-    pub fn foreign_importer(&self) -> &lavashell_vulkan_renderer::ForeignImporter {
+    pub fn foreign_importer(&self) -> &lavashell_renderer_vulkan::ForeignImporter {
         &self.frames.importer().0
     }
 }
@@ -63,7 +63,7 @@ impl StreamBackend for AospStreams {
 }
 
 #[cfg(target_os = "android")]
-impl lavashell_vulkan_renderer::RendererStreams for AospStreams {
+impl lavashell_renderer_vulkan::RendererStreams for AospStreams {
     fn carry_over(&mut self, lost: &mut Self) {
         self.attached.append(&mut lost.attached);
     }

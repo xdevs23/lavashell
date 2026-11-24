@@ -12,7 +12,7 @@ members = [
     "crates/lavashell-keyboard",
     "crates/lavashell-vulkan",
     "crates/lavashell-renderer",
-    "crates/lavashell-vulkan-renderer",
+    "crates/lavashell-renderer-vulkan",
     "crates/lavashell-platform",
     "crates/lavashell-store",
     "crates/lavashell-desktop",
@@ -89,7 +89,7 @@ lavashell-enum-values = { path = "crates/lavashell-enum-values" }
 lavashell-components = { path = "crates/lavashell-components" }
 lavashell-vulkan = { path = "crates/lavashell-vulkan" }
 lavashell-renderer = { path = "crates/lavashell-renderer" }
-lavashell-vulkan-renderer = { path = "crates/lavashell-vulkan-renderer" }
+lavashell-renderer-vulkan = { path = "crates/lavashell-renderer-vulkan" }
 lavashell-platform = { path = "crates/lavashell-platform" }
 lavashell-store = { path = "crates/lavashell-store" }
 lavashell-desktop = { path = "crates/lavashell-desktop" }

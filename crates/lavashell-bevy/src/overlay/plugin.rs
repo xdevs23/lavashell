@@ -24,7 +24,7 @@ use lavashell_actor::Latest;
 use lavashell_core::prelude::PixelSize;
 use lavashell_error_chain::message_chain;
 use lavashell_renderer::{Fonts, Painter};
-use lavashell_vulkan_renderer::{BorrowedImage, EmbeddedVulkanRenderer, ReadySignal};
+use lavashell_renderer_vulkan::{BorrowedImage, EmbeddedVulkanRenderer, ReadySignal};
 use std::{cell::RefCell, sync::Arc, time::Instant};
 
 pub struct LavashellOverlayPlugin {
@@ -57,7 +57,7 @@ impl Command<Result<(), Error>> for InstallOverlay {
         // the device refuses an app with pipelined rendering.
         let device = unsafe { self.shared_device.open(world) }?;
         // SAFETY: `EmbeddedVulkanRenderer::new` needs the promise that the queue of the device is serialized, because
-        // no type of wgpu proves it. The embedded API of lavashell-vulkan-renderer has no safe constructor for a
+        // no type of wgpu proves it. The embedded API of lavashell-renderer-vulkan has no safe constructor for a
         // device created by a host. The queue supports graphics, because wgpu draws on it. The contract of
         // `LavashellOverlayPlugin::new` serializes the submissions of Bevy with every call of the renderer. The
         // renderer is called only in the overlay node and when it is dropped.
@@ -132,7 +132,7 @@ impl GpuOverlay {
     ) -> Result<(), Error> {
         let Self { gpu, painter, .. } = self;
         // SAFETY: `draw` needs promises about the state of an image of the host and about the order of the queue,
-        // because no type of wgpu proves them. The embedded API of lavashell-vulkan-renderer has no safe draw into a
+        // because no type of wgpu proves them. The embedded API of lavashell-renderer-vulkan has no safe draw into a
         // borrowed image. The image is the main texture of the view, which exists for the whole frame. The submission just
         // before signals the ready semaphore and leaves the image in COLOR_TARGET, the state declared by
         // `borrowed_image`. The next submission of wgpu runs after the draw on the same queue, as the contract of

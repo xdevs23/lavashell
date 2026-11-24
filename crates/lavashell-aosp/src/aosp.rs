@@ -7,7 +7,7 @@ use crate::output::DISPLAY;
 use crate::presentation::{AospBackend, AospPresentation};
 use crate::streams::AospStreams;
 use lavashell_platform::{Capability, Connection, HostFacts, Platform};
-use lavashell_vulkan_renderer::{VulkanBackend, VulkanRenderer};
+use lavashell_renderer_vulkan::{VulkanBackend, VulkanRenderer};
 use std::collections::BTreeSet;
 
 pub struct Aosp {

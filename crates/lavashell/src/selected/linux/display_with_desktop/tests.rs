@@ -3,7 +3,7 @@ use super::*;
 use lavashell_actor::{Outlet, SystemClock, mailbox};
 use lavashell_desktop::{DesktopService, ServiceWatch, plug_in};
 use lavashell_platform::{HostFacts, PlatformEvent, Reports, SurfaceControl};
-use lavashell_vulkan_renderer::HeadlessBackend;
+use lavashell_renderer_vulkan::HeadlessBackend;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::{future, panic};

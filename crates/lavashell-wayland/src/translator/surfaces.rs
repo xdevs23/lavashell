@@ -14,7 +14,7 @@ use lavashell_platform::{
     AccessibilityRequest, PanelRequest, PointerPress, Role, SurfaceAttachment, SurfaceEvent,
     SurfaceRequest, SurfaceSpec, WindowControlRequest,
 };
-use lavashell_vulkan_renderer::VulkanWindow;
+use lavashell_renderer_vulkan::VulkanWindow;
 use sctk::reexports::client::protocol::wl_seat::WlSeat;
 use sctk::reexports::client::protocol::wl_surface;
 use std::sync::Arc;

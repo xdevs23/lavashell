@@ -2202,10 +2202,10 @@
           "lavashell-core",
           "lavashell-error-chain",
           "lavashell-renderer",
+          "lavashell-renderer-vulkan",
           "lavashell-runtime",
           "lavashell-test-fixtures",
           "lavashell-vulkan",
-          "lavashell-vulkan-renderer",
           "log",
           "thiserror 2.0.21",
           "wgpu"
@@ -2280,6 +2280,24 @@
         ]
       },
       {
+        "name": "lavashell-renderer-vulkan",
+        "version": "0.1.0",
+        "dependencies": [
+          "ash",
+          "lavashell-core",
+          "lavashell-effect-quality",
+          "lavashell-enum-values",
+          "lavashell-error-chain",
+          "lavashell-platform",
+          "lavashell-renderer",
+          "lavashell-test-fixtures",
+          "lavashell-vulkan",
+          "log",
+          "skia-safe",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
         "name": "lavashell-runtime",
         "version": "0.1.0",
         "dependencies": [
@@ -2320,24 +2338,6 @@
           "lavashell-actor",
           "lavashell-error-chain",
           "log",
-          "thiserror 2.0.21"
-        ]
-      },
-      {
-        "name": "lavashell-vulkan-renderer",
-        "version": "0.1.0",
-        "dependencies": [
-          "ash",
-          "lavashell-core",
-          "lavashell-effect-quality",
-          "lavashell-enum-values",
-          "lavashell-error-chain",
-          "lavashell-platform",
-          "lavashell-renderer",
-          "lavashell-test-fixtures",
-          "lavashell-vulkan",
-          "log",
-          "skia-safe",
           "thiserror 2.0.21"
         ]
       },
