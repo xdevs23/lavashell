@@ -28,18 +28,18 @@ let
         (pkgs.lib.importTOML (root + "/Cargo.toml")).workspace;
   };
   testPackage = "lavashell-nix-tests";
-  clippy = import ./cargo-clippy.nix { inherit pkgs; };
-  artifactRecord = import ./cargo-artifact-record.nix { inherit pkgs; };
-  package =
-    attributes:
-    rustPlatform.buildRustPackage (
-      {
-        version = manifest.workspace.package.version;
-        inherit (cargoWorkspace) cargoDeps;
-        meta.license = pkgs.lib.licenses.gpl3Only;
-      }
-      // attributes
-    );
+  inherit
+    (import ./cargo-workspace-packages.nix {
+      inherit
+        pkgs
+        rustPlatform
+        root
+        cargoWorkspace
+        ;
+    })
+    package
+    check
+    ;
 in
 {
   tools = package {
@@ -52,34 +52,22 @@ in
     cargoRoot = workspace;
     buildAndTestSubdir = workspace;
   };
-  nixTests = package (
-    clippy [ "--workspace" ]
-    // {
-      pname = testPackage;
-      src = root;
-      cargoRoot = workspace;
-      buildAndTestSubdir = workspace;
-      cargoBuildFlags = [
-        "--package"
-        testPackage
-      ];
-      cargoTestFlags = [
-        "--package"
-        testPackage
-      ];
-      nativeBuildInputs = artifactRecord.nativeBuildInputs;
-      nativeCheckInputs = [ pkgs.nix ];
-      env.LAVASHELL_NIXPKGS = "${pkgs.path}";
-      preCheck = ''
-        export HOME="$TMPDIR" NIX_STORE_DIR="$TMPDIR/store" NIX_STATE_DIR="$TMPDIR/state" NIX_LOG_DIR="$TMPDIR/log"
-        nix-store --init
-      '';
-      dontCargoInstall = true;
-      installPhase = ''
-        runHook preInstall
-        touch "$out"
-        runHook postInstall
-      '';
-    }
-  );
+  nixTests = check {
+    pname = testPackage;
+    src = root;
+    cargoBuildFlags = [
+      "--package"
+      testPackage
+    ];
+    cargoTestFlags = [
+      "--package"
+      testPackage
+    ];
+    nativeCheckInputs = [ pkgs.nix ];
+    env.LAVASHELL_NIXPKGS = "${pkgs.path}";
+    preCheck = ''
+      export HOME="$TMPDIR" NIX_STORE_DIR="$TMPDIR/store" NIX_STATE_DIR="$TMPDIR/state" NIX_LOG_DIR="$TMPDIR/log"
+      nix-store --init
+    '';
+  };
 }
