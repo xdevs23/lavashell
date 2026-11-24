@@ -19,28 +19,34 @@ enum ViewChange {
     Text(String),
 }
 
+#[derive(Debug, PartialEq, thiserror::Error)]
+enum MessagePartReadError {
+    #[error(transparent)]
+    Frame(#[from] FrameReadError),
+    #[error(transparent)]
+    Fields(#[from] FieldsDecodeError),
+}
+
 #[derive(Debug, thiserror::Error)]
 enum TestError {
     #[error(transparent)]
     Write(#[from] FrameWriteError),
     #[error(transparent)]
-    Read(#[from] FrameReadError),
-    #[error(transparent)]
-    Decode(#[from] FieldsDecodeError),
+    Read(#[from] MessagePartReadError),
     #[error(transparent)]
     EncodeHeader(#[from] postcard::Error),
 }
 
 fn read_next(
     reader: &mut FrameReader<impl BufRead>,
-) -> Result<Option<MessagePart<ViewChange>>, TestError> {
+) -> Result<Option<MessagePart<ViewChange>>, MessagePartReadError> {
     Ok(reader
         .read_frame()?
         .map(MessagePart::try_from)
         .transpose()?)
 }
 
-fn read_stream(stream: impl BufRead) -> Result<Vec<MessagePart<ViewChange>>, TestError> {
+fn read_stream(stream: impl BufRead) -> Result<Vec<MessagePart<ViewChange>>, MessagePartReadError> {
     let mut reader = FrameReader::new(stream);
     std::iter::from_fn(|| read_next(&mut reader).transpose()).collect()
 }
@@ -61,10 +67,6 @@ fn scene_of_one_row() -> Vec<MessagePart<ViewChange>> {
         MessagePart::End,
         MessagePart::End,
     ]
-}
-
-fn fails_reading_with<T>(result: &Result<T, TestError>, kind: io::ErrorKind) -> bool {
-    matches!(result, Err(TestError::Read(FrameReadError::Read(error))) if error.kind() == kind)
 }
 
 fn one_byte_pieces(sent: &[u8], arrives_after: Interruption) -> Vec<Piece> {
@@ -99,10 +101,10 @@ fn a_frame_is_its_kind_then_its_payload_length_then_its_payload() -> Result<(), 
     writer.write_end()?;
     assert_eq!(written, stream);
     let mut reader = FrameReader::new(stream.as_slice());
-    assert_eq!(reader.read_frame()?, Some(Frame::Head(Fields(&[5]))));
-    assert_eq!(reader.read_frame()?, Some(Frame::Element(Fields(&[7]))));
-    assert_eq!(reader.read_frame()?, Some(Frame::End));
-    assert_eq!(reader.read_frame()?, None);
+    assert_eq!(reader.read_frame(), Ok(Some(Frame::Head(Fields(&[5])))));
+    assert_eq!(reader.read_frame(), Ok(Some(Frame::Element(Fields(&[7])))));
+    assert_eq!(reader.read_frame(), Ok(Some(Frame::End)));
+    assert_eq!(reader.read_frame(), Ok(None));
     Ok(())
 }
 
@@ -114,9 +116,10 @@ fn each_frame_returns_once_its_last_byte_arrives_and_a_pause_inside_a_frame_lose
     let pieces = one_byte_pieces(&sent, Interruption::Pause);
     let mut reader = FrameReader::new(PausingStream::new(&sent, &pieces));
     let reads_until_every_sent_byte_arrived = sent.len() + scene.len();
+    let paused = Err(FrameReadError::Read(io::ErrorKind::WouldBlock.into()).into());
     let received = (0..reads_until_every_sent_byte_arrived)
         .map(|_| read_next(&mut reader))
-        .filter(|read| !fails_reading_with(read, io::ErrorKind::WouldBlock))
+        .filter(|read| *read != paused)
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(received, scene.into_iter().map(Some).collect::<Vec<_>>());
     Ok(())
@@ -135,10 +138,10 @@ fn a_signal_during_a_read_loses_no_byte() -> Result<(), TestError> {
 fn a_stream_that_ends_inside_a_frame_fails() -> Result<(), TestError> {
     let frame = write_stream(&[MessagePart::Element(ViewChange::InsertGroup { id: 1 })])?;
     for end in 1..frame.len() {
-        assert!(fails_reading_with(
-            &read_stream(&frame[..end]),
-            io::ErrorKind::UnexpectedEof
-        ));
+        assert_eq!(
+            FrameReader::new(&frame[..end]).read_frame(),
+            Err(FrameReadError::Read(io::ErrorKind::UnexpectedEof.into()))
+        );
     }
     Ok(())
 }
@@ -208,10 +211,10 @@ fn a_frame_with_a_length_beyond_the_stream_fails_without_reserving_memory_for_it
         kind: FrameKind::Element,
         payload_length: usize::MAX,
     };
-    assert!(fails_reading_with(
-        &read_stream(header.encode(Vec::new())?.as_slice()),
-        io::ErrorKind::UnexpectedEof
-    ));
+    assert_eq!(
+        FrameReader::new(header.encode(Vec::new())?.as_slice()).read_frame(),
+        Err(FrameReadError::Read(io::ErrorKind::UnexpectedEof.into()))
+    );
     Ok(())
 }
 
