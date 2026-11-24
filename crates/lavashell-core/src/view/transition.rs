@@ -14,7 +14,7 @@ use crate::scene::Brush;
 use crate::scene::tree::Presence;
 use crate::shape::Corners;
 use crate::ui::{ModifierElement, Node, Ui};
-use crate::units::{Dp, NonNegativeDp};
+use crate::units::{Dp, Fraction, NonNegativeDp};
 pub(super) use changing::Changing;
 pub(super) use departure::Departure;
 pub(super) use registry::Transitions;
@@ -169,7 +169,7 @@ impl Composite for Visual {
 pub(super) struct VisualAppearance {
     pub background: ColorIn,
     pub corners: Corners,
-    pub opacity: f64,
+    pub opacity: Fraction,
     pub material: Option<Interpolated<ShapedMaterial>>,
     pub group_material: Option<Interpolated<Material>>,
     pub text: Option<TextBlend>,
@@ -179,7 +179,7 @@ composite_fields! {
     pub(super) struct VisualAppearanceParts {
         background: ColorIn,
         corners: Corners,
-        opacity: f64,
+        opacity: Fraction,
         material: Option<Interpolated<ShapedMaterial>>,
         group_material: Option<Interpolated<Material>>,
         text: Option<TextBlend>,
@@ -195,7 +195,7 @@ impl VisualAppearance {
         Self {
             background: Color::TRANSPARENT.interpolated(ColorInterpolation::default()),
             corners: Corners::default(),
-            opacity: 1.0,
+            opacity: Fraction::ONE,
             material: None,
             group_material: None,
             text: None,
@@ -221,7 +221,7 @@ impl Composite for VisualAppearance {
         Self {
             background: parts.background,
             corners: parts.corners,
-            opacity: parts.opacity.clamp(0.0, 1.0),
+            opacity: parts.opacity,
             material: parts.material,
             group_material: parts.group_material,
             text: parts.text,
@@ -381,7 +381,7 @@ impl View {
 struct FoundElements<'a> {
     background: Option<(usize, Color)>,
     clip: Option<(usize, Corners)>,
-    opacity: Option<(usize, f64)>,
+    opacity: Option<(usize, Fraction)>,
     material: Option<(usize, &'a ShapedMaterial)>,
     group: Option<(usize, (&'a Material, NonNegativeDp))>,
 }
@@ -398,7 +398,7 @@ impl<'a> FoundElements<'a> {
                 _ => None,
             }),
             opacity: first(elements, |e| match e {
-                ModifierElement::Opacity(alpha) => Some(alpha.get()),
+                ModifierElement::Opacity(alpha) => Some(*alpha),
                 _ => None,
             }),
             material: first(elements, |e| match e {
@@ -439,7 +439,7 @@ impl<'a> FoundElements<'a> {
                 .map_or(Color::TRANSPARENT, |(_, color)| color))
             .interpolated(interpolation),
             corners: self.clip.map(|(_, corners)| corners).unwrap_or_default(),
-            opacity: self.opacity.map_or(1.0, |(_, alpha)| alpha),
+            opacity: self.opacity.map_or(Fraction::ONE, |(_, alpha)| alpha),
             material: (self.material)
                 .map(|(_, material)| Interpolated::new(material.clone(), interpolation)),
             group_material: (self.group)

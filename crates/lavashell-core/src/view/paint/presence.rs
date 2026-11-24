@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::group::OpenGroup;
 use super::{Inherited, Source, Surfaces};
+use crate::animation::Vector;
 use crate::geometry::{Point, Rect};
 use crate::scene::Transform;
 use crate::scene::tree::{PresenceMap, PresenceVectors, Slot, TransformMotion};
@@ -87,7 +88,7 @@ impl View {
             }
             if changing.fades {
                 let alpha = playing.projected(end.presence.alpha(), |vector| {
-                    *PresenceVectors::of(VisualVectors::of(vector).presence).opacity
+                    Vector([*PresenceVectors::of(VisualVectors::of(vector).presence).opacity])
                 });
                 opacity = Slot::Motion(Box::new(alpha));
             }

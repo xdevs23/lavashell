@@ -296,8 +296,7 @@ impl<'a> ModifierPainter<'a> {
 
     fn opacity(&mut self, alpha: Fraction, step: usize) {
         let alpha = (self.animated(|v| v.steps.opacity, step))
-            .and_then(|v| Fraction::saturating(v.visual.appearance.opacity).ok())
-            .unwrap_or(alpha);
+            .map_or(alpha, |v| v.visual.appearance.opacity);
         opacity::paint(&mut self.view.painting.canvas, alpha, self.unwind);
     }
 }

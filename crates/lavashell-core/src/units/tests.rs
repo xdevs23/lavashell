@@ -253,12 +253,9 @@ fn a_scale_factor_is_only_made_within_its_range() {
 }
 
 #[test]
-fn a_saturating_fraction_is_the_nearest_value_within_its_range() -> TestResult {
-    assert_f64_eq(Fraction::saturating(-0.5)?.get(), 0.0);
-    assert_f64_eq(Fraction::saturating(0.25)?.get(), 0.25);
-    assert_f64_eq(Fraction::saturating(1.5)?.get(), 1.0);
-    for number in [f64::NAN, f64::INFINITY] {
-        assert_eq!(Fraction::saturating(number), Err(NumberError::NotFinite));
+fn a_clamped_fraction_is_the_nearest_value_within_its_range() -> TestResult {
+    for (number, nearest) in [(-0.5, 0.0), (0.25, 0.25), (1.5, 1.0)] {
+        assert_f64_eq(Fraction::clamped(Finite::try_new(number)?).get(), nearest);
     }
     Ok(())
 }

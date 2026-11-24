@@ -18,7 +18,7 @@ pub(super) struct PresenceFields {
 impl From<PresenceFields> for Presence {
     fn from(fields: PresenceFields) -> Self {
         Self {
-            opacity: fields.opacity.get(),
+            opacity: fields.opacity,
             offset: fields.offset.get(),
             scale: fields.scale,
             origin: fields.origin,

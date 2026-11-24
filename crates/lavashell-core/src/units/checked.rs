@@ -144,12 +144,10 @@ impl From<Finite> for FiniteDp {
 }
 
 impl Fraction {
+    pub const ONE: Self = Self(Finite::ONE);
+
     #[must_use]
     pub const fn clamped(number: Finite) -> Self {
         Self(number.clamp(Finite::ZERO, Finite::ONE))
-    }
-
-    pub fn saturating(value: f64) -> Result<Self, NumberError> {
-        Finite::try_new(value).map(Self::clamped)
     }
 }

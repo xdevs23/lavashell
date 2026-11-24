@@ -40,7 +40,7 @@ impl ScaleOrigin {
     serde(from = "encoding::PresenceFields")
 )]
 pub struct Presence {
-    opacity: f64,
+    opacity: Fraction,
     offset: Point,
     scale: ScaleFactor,
     origin: ScaleOrigin,
@@ -49,7 +49,7 @@ pub struct Presence {
 impl Default for Presence {
     fn default() -> Self {
         Self {
-            opacity: 1.0,
+            opacity: Fraction::ONE,
             offset: Point::default(),
             scale: ScaleFactor::ONE,
             origin: ScaleOrigin::CENTER,
@@ -61,14 +61,14 @@ impl Presence {
     #[must_use]
     pub fn fade() -> Self {
         Self {
-            opacity: 0.0,
+            opacity: Fraction::ZERO,
             ..Self::default()
         }
     }
 
     #[must_use]
     pub fn opacity(mut self, opacity: Fraction) -> Self {
-        self.opacity = opacity.get();
+        self.opacity = opacity;
         self
     }
 
@@ -91,13 +91,13 @@ impl Presence {
     }
 
     pub(crate) fn alpha(self) -> f64 {
-        self.opacity
+        self.opacity.get()
     }
 }
 
 composite_fields! {
     pub struct PresenceParts {
-        pub opacity: f64,
+        pub opacity: Fraction,
         pub scale: ScaleFactor,
         pub offset: Point,
     }
@@ -117,7 +117,7 @@ impl Composite for Presence {
 
     fn with_parts(&self, parts: PresenceParts) -> Self {
         Self {
-            opacity: parts.opacity.clamp(0.0, 1.0),
+            opacity: parts.opacity,
             offset: parts.offset,
             scale: parts.scale,
             origin: self.origin,
