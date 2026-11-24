@@ -3,11 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io, iter};
 
+use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
-use crate::{BuildScriptError, manifest_directory, output_directory, rerun_if_changed, write};
+use crate::{BuildScriptError, manifest_directory, output_directory, rerun_if_changed, write_code};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RegistrationError {
@@ -137,7 +138,7 @@ pub fn generate_registrations() -> Result<(), RegistrationError> {
         .0
         .iter()
         .try_for_each(|input| rerun_if_changed(input))?;
-    Ok(write(
+    Ok(write_code(
         output_directory()?.join("registrations.rs"),
         registrations.register_all(),
     )?)
@@ -188,7 +189,7 @@ impl Registrations {
         })
     }
 
-    fn register_all(&self) -> String {
+    fn register_all(&self) -> TokenStream {
         let calls = (self.registering_crates.iter()).map(|registering| {
             let name = format_ident!("{}", registering.name.replace('-', "_"));
             let gate = (registering.enabling_features.as_ref())
@@ -200,7 +201,6 @@ impl Registrations {
                 #(#calls)*
             }
         }
-        .to_string()
     }
 }
 

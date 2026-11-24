@@ -11,7 +11,7 @@ use std::{fs, io};
 use convert::{ConvertError, convert};
 use lavashell_build_script::{
     BuildScriptError, PackageVariable, constant_identifier, output_directory, rerun_if_changed,
-    run, write,
+    run, write, write_code,
 };
 use proc_macro2::{Literal, TokenStream};
 use quote::quote;
@@ -59,8 +59,7 @@ fn generate() -> Result<(), BuildError> {
         .iter()
         .map(|file| icon(file, &out))
         .collect::<Result<Vec<_>, _>>()?;
-    let code = quote! { #(#statics)* };
-    Ok(write(out.join("icons.rs"), code.to_string())?)
+    Ok(write_code(out.join("icons.rs"), quote! { #(#statics)* })?)
 }
 
 fn svg_files(directory: &Path) -> Result<Vec<PathBuf>, BuildError> {

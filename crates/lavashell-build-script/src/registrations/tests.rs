@@ -97,7 +97,10 @@ fn a_listed_crate_that_registers_gets_a_register_call() -> Result<(), TestError>
     ])?;
     let registrations = find_in(&root)?;
     assert_eq!(registering_names(&registrations), ["settings"]);
-    assert!((registrations.register_all()).contains("settings :: register :: register (store) ;"));
+    assert!(
+        (registrations.register_all().to_string())
+            .contains("settings :: register :: register (store) ;")
+    );
     Ok(())
 }
 
@@ -139,7 +142,7 @@ fn the_register_call_of_an_optional_crate_compiles_only_with_a_feature_that_enab
             ),
         ]),
     )?;
-    let register_all = find_in(&root)?.register_all();
+    let register_all = find_in(&root)?.register_all().to_string();
     assert!(register_all.contains(
         "# [cfg (any (feature = \"desktop\" , feature = \"handheld\"))] settings :: register"
     ));
