@@ -115,13 +115,13 @@ pub enum DrawError<C, S = Infallible> {
     StreamsOfShownFrame {
         drawn: Drawn,
         #[source]
-        streams: S,
+        streams: Box<S>,
     },
     #[error("the frame failed, and the frames of the streams drawn by it failed too: {streams}")]
     FrameAndStreams {
         #[source]
         frame: FrameError<C>,
-        streams: S,
+        streams: Box<S>,
     },
 }
 
@@ -138,8 +138,14 @@ impl<C, S> DrawError<C, S> {
     ) -> Result<Drawn, Self> {
         match (frame, streams) {
             (frame, Ok(())) => frame.map_err(Self::Frame),
-            (Ok(drawn), Err(streams)) => Err(Self::StreamsOfShownFrame { drawn, streams }),
-            (Err(frame), Err(streams)) => Err(Self::FrameAndStreams { frame, streams }),
+            (Ok(drawn), Err(streams)) => Err(Self::StreamsOfShownFrame {
+                drawn,
+                streams: Box::new(streams),
+            }),
+            (Err(frame), Err(streams)) => Err(Self::FrameAndStreams {
+                frame,
+                streams: Box::new(streams),
+            }),
         }
     }
 }

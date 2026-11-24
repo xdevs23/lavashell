@@ -263,8 +263,8 @@ fn streams_surround_the_present_and_fail_with_the_drawn_frame() -> Result<(), Te
                 outcome: FrameOutcome::Shown,
                 ..
             },
-            streams: Error::SkiaAbandoned,
-        })
+            streams,
+        }) if matches!(*streams, Error::SkiaAbandoned)
     ));
     assert_eq!(
         events.take(),
