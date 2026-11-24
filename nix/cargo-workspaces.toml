@@ -4,3 +4,4 @@ inherited-tables = ["package", "lints"]
 [directories]
 main = "."
 buildLayers = "tools/build-layers"
+hostingProtocolFuzz = "crates/lavashell-hosting-protocol/fuzz"

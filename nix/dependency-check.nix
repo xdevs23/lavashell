@@ -55,6 +55,18 @@ let
       ignoredAdvisories = [ ];
       licenses.unused-allowed-license = "allow";
     };
+    hostingProtocolFuzz = {
+      ignoredAdvisories = [ ];
+      licenses = {
+        unused-allowed-license = "allow";
+        exceptions = [
+          {
+            crate = "libfuzzer-sys";
+            allow = [ "NCSA" ];
+          }
+        ];
+      };
+    };
   };
   workspaces =
     assert lib.assertMsg (lib.attrNames auditPolicies == lib.attrNames cargoWorkspaces)

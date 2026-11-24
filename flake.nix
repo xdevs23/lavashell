@@ -84,6 +84,7 @@
             ]
             ++ (with pkgs; [
               clang
+              cargo-fuzz
               pkg-config
               fontconfig
               wayland
@@ -170,6 +171,10 @@
         // aospSkiaBuilds
         // {
           dependencies = dependencies.check;
+          hosting-protocol-fuzz = import ./nix/hosting-protocol-fuzz.nix {
+            inherit pkgs rustPlatform root;
+            cargoWorkspace = sources.cargoWorkspaces.hostingProtocolFuzz;
+          };
           refresh-cargo-projections = projectionRefresh;
           rustfmt = import ./nix/rustfmt-check.nix { inherit pkgs root rust; };
         };

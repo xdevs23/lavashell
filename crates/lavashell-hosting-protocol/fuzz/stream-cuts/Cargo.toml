@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[package]
+name = "lavashell-hosting-protocol-stream-cuts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lavashell-hosting-protocol.workspace = true
+arbitrary.workspace = true
+libfuzzer-sys.workspace = true
+
+[[bin]]
+name = "cut_any_bytes"
+path = "fuzz_targets/cut_any_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cut_written_frames"
+path = "fuzz_targets/cut_written_frames.rs"
+test = false
+doc = false
+bench = false
