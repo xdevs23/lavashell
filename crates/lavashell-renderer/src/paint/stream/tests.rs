@@ -49,7 +49,7 @@ fn a_bound_frame_draws_the_pixels_of_the_same_image_in_every_pane() -> Result<()
     let source = TestSurface::new(64, 32);
     let pixels = pattern(source)?;
     let image = Image::encoded(Vec::new(), 64, 32).with_backend_data(pixels.clone());
-    let frame = frame_of(StreamId::next(), 1, source);
+    let frame = frame_of(StreamId::default(), 1, source);
     let mut streams = StreamFrames::default();
     streams.bind(&frame, pixels.into(), IPoint::new(0, 0));
     let destination = Rect::new(8.dp(), 8.dp(), 48.dp(), 48.dp());
@@ -96,7 +96,7 @@ fn a_crop_draws_the_pixels_of_that_part_of_the_buffer_alone() -> Result<(), Test
     let part = buffer
         .make_subset(None, crop, skia_safe::image::RequiredProperties::default())
         .ok_or(TestError::Missing("cropped image"))?;
-    let frame = frame_of(StreamId::next(), 1, cropped);
+    let frame = frame_of(StreamId::default(), 1, cropped);
     let image = Image::encoded(Vec::new(), 32, 24).with_backend_data(part);
     let mut streams = StreamFrames::default();
     streams.bind(&frame, buffer.into(), IPoint::new(crop.left, crop.top));
@@ -123,7 +123,7 @@ fn a_crop_draws_the_pixels_of_that_part_of_the_buffer_alone() -> Result<(), Test
 fn a_frame_under_a_non_uniform_scale_fills_the_scaled_destination() -> Result<(), TestError> {
     let source = TestSurface::new(32, 32);
     let pixels = pattern(source)?;
-    let frame = frame_of(StreamId::next(), 1, source);
+    let frame = frame_of(StreamId::default(), 1, source);
     let mut streams = StreamFrames::default();
     streams.bind(&frame, pixels.into(), IPoint::new(0, 0));
     let commands = scene(|drawing| {
@@ -149,7 +149,7 @@ fn a_frame_under_a_non_uniform_scale_fills_the_scaled_destination() -> Result<()
 
 #[test]
 fn a_stream_without_a_bound_frame_draws_nothing_and_records_a_failure() -> Result<(), TestError> {
-    let frame = frame_of(StreamId::next(), 1, TestSurface::new(32, 32));
+    let frame = frame_of(StreamId::default(), 1, TestSurface::new(32, 32));
     let commands = scene(|drawing| {
         let destination = Rect::new(0.dp(), 0.dp(), 32.dp(), 32.dp());
         drawing.stream_image(&frame, destination, ImageFit::cover());
@@ -173,14 +173,14 @@ fn a_frame_of_another_generation_than_the_bound_one_draws_nothing_and_records_a_
 -> Result<(), TestError> {
     let source = TestSurface::new(32, 32);
     let pixels = pattern(source)?;
-    let stream = StreamId::next();
+    let stream = StreamId::default();
     let mut streams = StreamFrames::default();
     streams.bind(
-        &frame_of(stream, 1, source),
+        &frame_of(stream.clone(), 1, source),
         pixels.into(),
         IPoint::new(0, 0),
     );
-    let newer = frame_of(stream, 2, source);
+    let newer = frame_of(stream.clone(), 2, source);
     let commands = scene(|drawing| {
         let destination = Rect::new(0.dp(), 0.dp(), 32.dp(), 32.dp());
         drawing.stream_image(&newer, destination, ImageFit::cover());
@@ -188,7 +188,7 @@ fn a_frame_of_another_generation_than_the_bound_one_draws_nothing_and_records_a_
     let mut painter = Painter::without_device(&Fonts::new())?;
     assert!(transparent(&render(&mut painter, &commands, &streams)?));
     assert_eq!(painter.failures.count(DrawFailure::StreamStale), 1);
-    streams.retire(stream);
+    streams.retire(&stream);
     assert!(transparent(&render(&mut painter, &commands, &streams)?));
     assert_eq!(painter.failures.count(DrawFailure::StreamUnbound), 1);
     Ok(())
@@ -198,7 +198,7 @@ fn a_frame_of_another_generation_than_the_bound_one_draws_nothing_and_records_a_
 fn a_frame_in_a_leaf_is_drawn_on_every_paint_and_never_cached() -> Result<(), TestError> {
     let source = TestSurface::new(48, 48);
     let pixels = pattern(source)?;
-    let frame = frame_of(StreamId::next(), 1, source);
+    let frame = frame_of(StreamId::default(), 1, source);
     let mut streams = StreamFrames::default();
     streams.bind(&frame, pixels.into(), IPoint::new(0, 0));
     let destination = Rect::new(8.dp(), 8.dp(), 48.dp(), 48.dp());

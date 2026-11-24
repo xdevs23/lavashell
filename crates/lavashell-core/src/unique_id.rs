@@ -1,12 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct UniqueId(u64);
+#[derive(Clone)]
+pub struct UniqueId(Arc<()>);
 
 impl UniqueId {
-    pub fn next() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    #[must_use]
+    pub fn new() -> Self {
+        Self(Arc::new(()))
+    }
+
+    fn address(&self) -> *const () {
+        Arc::as_ptr(&self.0)
     }
 }
+
+impl Default for UniqueId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for UniqueId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("UniqueId").field(&self.address()).finish()
+    }
+}
+
+impl PartialEq for UniqueId {
+    fn eq(&self, other: &Self) -> bool {
+        self.address() == other.address()
+    }
+}
+
+impl Eq for UniqueId {}
+
+impl Hash for UniqueId {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.address().hash(state);
+    }
+}
+
+#[cfg(test)]
+mod tests;

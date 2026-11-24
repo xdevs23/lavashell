@@ -32,7 +32,7 @@ fn sends_the_surface_state_of_a_frame_before_its_frame_request_and_only_once()
     let control = client.control.as_mut().ok_or(LayerTestError::NoLayer)?;
     let token = ConfigureToken::default();
     control.receive(LayerConfigure {
-        token,
+        token: token.clone(),
         serial: ProtocolSerial::new(7),
     });
     let mut state = SurfaceState::default();
@@ -91,17 +91,18 @@ fn acknowledges_a_layer_configure_with_the_frame_that_contains_its_token() -> Re
     let layer = client.layer(top_bar(Size::ZERO)?, KeyboardMode::Off)?;
     assert_ne!(client.flush()?, []);
     let (message, event) = translate_configure(ProtocolSerial::new(9), 0, 30);
+    let token = message.token.clone();
     let configured = SurfaceEvent::Configured {
         width: None,
         height: Some(30.dp()),
-        token: Some(message.token),
+        token: Some(token.clone()),
         window: None,
     };
     assert_eq!(event, configured);
     let control = client.control.as_mut().ok_or(LayerTestError::NoLayer)?;
     control.receive(message);
     let mut state = SurfaceState::default();
-    state.apply(SurfaceChange::Configure(message.token));
+    state.apply(SurfaceChange::Configure(token));
     let frame = PresentFrame {
         time: FrameTime::default(),
         scaled_viewport: ScaledViewport {

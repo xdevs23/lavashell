@@ -265,10 +265,10 @@ fn a_tree_with_one_leaf_shows_it_and_applies_changes_of_that_leaf() -> TestResul
 }
 
 #[test]
-fn every_packet_gets_a_generation_larger_than_those_made_before_it() -> TestResult {
+fn every_live_packet_has_a_generation_of_its_own() -> TestResult {
     let first = packet()?;
     let second = packet()?;
-    assert!(second.generation() > first.generation());
+    assert_ne!(second.generation(), first.generation());
     Ok(())
 }
 

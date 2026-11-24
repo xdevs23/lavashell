@@ -34,7 +34,7 @@ fn needs_frame(records: &SurfaceRecords, surface: SurfaceId) -> bool {
 }
 
 fn close_and_retire(records: &mut SurfaceRecords, surface: SurfaceId) {
-    let destroy = records.handle(surface, SurfaceEvent::Closed);
+    let destroy = records.handle(surface, &SurfaceEvent::Closed);
     assert_eq!(destroy, Some(SurfaceRequest::Destroy(surface)));
     records.retire(surface);
 }
@@ -67,7 +67,7 @@ fn ids_count_up_and_a_closed_id_is_not_reused() -> TestResult {
 fn a_configure_sets_the_lengths_it_names_and_keeps_the_others() -> TestResult {
     let mut records = SurfaceRecords::new(PreferenceOverrides::default());
     let surface = open(&mut records)?;
-    assert_eq!(records.handle(surface, configure(Some(200.dp()))), None);
+    assert_eq!(records.handle(surface, &configure(Some(200.dp()))), None);
     let expected = Viewport::new(Size::new(200.dp(), 50.dp()), Density::ONE);
     assert_eq!(records.open_viewport(surface), Some(expected));
     Ok(())
@@ -79,7 +79,7 @@ fn a_configure_configures_a_waiting_surface_and_invalidates_its_view() -> TestRe
     let surface = open(&mut records)?;
     frame(&mut records, surface)?;
     assert!(!records.is_configured(surface));
-    assert_eq!(records.handle(surface, configure(None)), None);
+    assert_eq!(records.handle(surface, &configure(None)), None);
     assert!(records.is_configured(surface));
     assert!(needs_frame(&records, surface));
     Ok(())
@@ -92,7 +92,7 @@ fn a_density_change_sets_the_density_and_invalidates_the_view() -> TestResult {
     frame(&mut records, surface)?;
     let density = Density::from_ratio(2.0, 1.0)?;
     let changed = SurfaceEvent::DensityChanged(density);
-    assert_eq!(records.handle(surface, changed), None);
+    assert_eq!(records.handle(surface, &changed), None);
     let viewport = (records.open_viewport(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
     assert_eq!(viewport.density, density);
     assert!(needs_frame(&records, surface));
@@ -108,7 +108,7 @@ fn only_a_window_configure_hands_a_window_to_the_view() -> TestResult {
         reader.set(Some(ui.local(&WINDOW).as_ref().map(WindowHandle::state)));
     });
     let surface = records.open(view, Size::new(10.dp(), 10.dp()), Density::ONE, None)?;
-    assert_eq!(records.handle(surface, configure(None)), None);
+    assert_eq!(records.handle(surface, &configure(None)), None);
     frame(&mut records, surface)?;
     assert_eq!(read.get(), Some(None));
     let maximized = WindowState {
@@ -121,7 +121,7 @@ fn only_a_window_configure_hands_a_window_to_the_view() -> TestResult {
         token: None,
         window: Some(maximized),
     };
-    assert_eq!(records.handle(surface, configure), None);
+    assert_eq!(records.handle(surface, &configure), None);
     frame(&mut records, surface)?;
     assert_eq!(read.get(), Some(Some(maximized)));
     Ok(())
@@ -146,7 +146,7 @@ fn a_request_from_the_view_comes_out_once_with_the_surface_of_its_window() -> Te
         token: None,
         window: Some(offering),
     };
-    assert_eq!(records.handle(surface, configure), None);
+    assert_eq!(records.handle(surface, &configure), None);
     frame(&mut records, surface)?;
     assert_eq!(
         records.take_window_requests(),
@@ -175,9 +175,9 @@ fn a_window_handle_refuses_requests_once_the_compositor_closed_the_window() -> T
         token: None,
         window: Some(offering),
     };
-    assert_eq!(records.handle(surface, configure), None);
+    assert_eq!(records.handle(surface, &configure), None);
     frame(&mut records, surface)?;
-    assert!(records.handle(surface, SurfaceEvent::Closed).is_some());
+    assert!(records.handle(surface, &SurfaceEvent::Closed).is_some());
     let answer = (window.borrow().as_ref()).map(|window| window.request(WindowRequest::Minimize));
     assert_eq!(answer, Some(Err(WindowRequestRefusal::WindowClosed)));
     Ok(())
@@ -192,7 +192,7 @@ fn a_new_surface_has_square_pixels_until_a_scale_change_sets_its_scale() -> Test
     assert_eq!(square.scale, PixelScale::SQUARE);
     let wide = PixelScale::filling(square.viewport, PixelSize::new(160, 50))?;
     let changed = SurfaceEvent::ScaleChanged(wide);
-    assert_eq!(records.handle(surface, changed), None);
+    assert_eq!(records.handle(surface, &changed), None);
     let scale = (records.open_scaled_viewport(surface)).map(|scaled| scaled.scale);
     assert_eq!(scale, Some(wide));
     assert!(needs_frame(&records, surface));
@@ -204,9 +204,9 @@ fn a_close_asks_once_for_the_destruction_and_later_events_change_nothing() -> Te
     let mut records = SurfaceRecords::new(PreferenceOverrides::default());
     let surface = open(&mut records)?;
     let requests = [
-        records.handle(surface, SurfaceEvent::Closed),
-        records.handle(surface, SurfaceEvent::Closed),
-        records.handle(surface, configure(Some(300.dp()))),
+        records.handle(surface, &SurfaceEvent::Closed),
+        records.handle(surface, &SurfaceEvent::Closed),
+        records.handle(surface, &configure(Some(300.dp()))),
     ];
     let destroy = Some(SurfaceRequest::Destroy(surface));
     assert_eq!(requests, [destroy, None, None]);
@@ -226,7 +226,7 @@ fn the_view_shown_by_the_app_is_dropped_only_once_the_surface_retires() -> Resul
     });
     let surface = records.open(view, Size::new(10.dp(), 10.dp()), Density::ONE, None)?;
     assert_eq!(Rc::strong_count(&held), 2);
-    assert!(records.handle(surface, SurfaceEvent::Closed).is_some());
+    assert!(records.handle(surface, &SurfaceEvent::Closed).is_some());
     assert_eq!(Rc::strong_count(&held), 2);
     assert!(records.open_view(surface).is_none());
     records.retire(surface);
@@ -243,7 +243,7 @@ fn surfaces_opened_and_retired_many_times_free_their_records_and_get_new_ids() -
     for _ in 0..100 {
         let popup = open(&mut records)?;
         assert!(ids.insert(popup));
-        assert_eq!(records.handle(popup, configure(None)), None);
+        assert_eq!(records.handle(popup, &configure(None)), None);
         close_and_retire(&mut records, popup);
         assert_eq!(records.records.len(), 1);
     }
@@ -260,9 +260,9 @@ fn a_late_event_for_a_retired_surface_changes_nothing() -> TestResult {
     close_and_retire(&mut records, retired);
     let density = Density::from_ratio(2.0, 1.0)?;
     let late = [
-        records.handle(retired, SurfaceEvent::Closed),
-        records.handle(retired, configure(Some(300.dp()))),
-        records.handle(retired, SurfaceEvent::DensityChanged(density)),
+        records.handle(retired, &SurfaceEvent::Closed),
+        records.handle(retired, &configure(Some(300.dp()))),
+        records.handle(retired, &SurfaceEvent::DensityChanged(density)),
     ];
     records.retire(retired);
     assert_eq!(late, [None, None, None]);
@@ -288,7 +288,7 @@ fn only_a_closing_surface_retires() -> TestResult {
 fn an_unknown_surface_has_no_record() {
     let mut records = SurfaceRecords::new(PreferenceOverrides::default());
     assert_eq!(
-        records.handle(SurfaceId::numbered(3), SurfaceEvent::Closed),
+        records.handle(SurfaceId::numbered(3), &SurfaceEvent::Closed),
         None
     );
     assert!(records.view_mut(SurfaceId::numbered(3)).is_none());

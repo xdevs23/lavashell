@@ -44,9 +44,9 @@ fn a_rebind_or_retire_after_a_paint_leaves_the_reads_queued_by_that_paint_intact
     let mut gpu = VulkanRenderer::headless()?;
     let mut painter = gpu.painter(&Fonts::new())?;
     let mut streams = StreamFrames::default();
-    let stream = StreamId::next();
+    let stream = StreamId::default();
     let image = |generation| StreamImage {
-        stream,
+        stream: stream.clone(),
         generation,
         size: SURFACE.pixel_size(),
     };
@@ -58,7 +58,7 @@ fn a_rebind_or_retire_after_a_paint_leaves_the_reads_queued_by_that_paint_intact
     drop(red);
     assert_eq!(middle(&mut first)?, [255, 0, 0, 255]);
     let mut second = paint(&mut gpu, &mut painter, &streams, image(2))?;
-    streams.retire(stream);
+    streams.retire(&stream);
     drop(blue);
     assert_eq!(middle(&mut second)?, [0, 0, 255, 255]);
     let mut retired = paint(&mut gpu, &mut painter, &streams, image(2))?;

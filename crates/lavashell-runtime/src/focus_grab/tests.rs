@@ -52,7 +52,7 @@ impl Host {
             token: None,
             window: None,
         };
-        assert_eq!(surfaces.handle(surface, configure), None);
+        assert_eq!(surfaces.handle(surface, &configure), None);
         let mut panels = PanelRecords::default();
         panels.open(surface, panel);
         let mut grabs = FocusGrabs::new(&BTreeSet::from(Capability::ALL));
@@ -186,7 +186,7 @@ fn a_grab_makes_no_request_once_its_surface_closed() -> TestResult {
     let mut host = Host::new(grab(&State::new(true)))?;
     host.show(true, surface_size())?;
     assert_eq!(host.update(), [host.acquire()]);
-    let closed = host.surfaces.handle(host.surface, SurfaceEvent::Closed);
+    let closed = host.surfaces.handle(host.surface, &SurfaceEvent::Closed);
     assert_eq!(closed, Some(SurfaceRequest::Destroy(host.surface)));
     host.show(false, surface_size())?;
     assert_eq!(host.update(), []);

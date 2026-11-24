@@ -241,7 +241,7 @@ mod tests {
         let destination = Rect::new(10.dp(), 5.dp(), 60.dp(), 30.dp());
         let stream = DrawCommand::StreamImage {
             image: StreamImage {
-                stream: StreamId::next(),
+                stream: StreamId::default(),
                 generation: 1,
                 size: PixelSize::new(120, 60),
             },

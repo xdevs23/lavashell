@@ -42,7 +42,7 @@ pub(crate) struct LayerControl {
     configures: VecDeque<LayerConfigure>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct LayerConfigure {
     pub token: ConfigureToken,
     pub serial: ProtocolSerial,
@@ -76,7 +76,7 @@ impl LayerControl {
                 Some(LayerRequest::Layout(ProtocolLayout::new(*geometry)?))
             }
             SurfaceChange::Configure(token) => {
-                self.forget_until(*token).map(LayerRequest::AckConfigure)
+                self.forget_until(token).map(LayerRequest::AckConfigure)
             }
             SurfaceChange::InputRegion(_) | SurfaceChange::BlurRegion(_) => None,
         })
@@ -92,9 +92,9 @@ impl LayerControl {
         }
     }
 
-    fn forget_until(&mut self, token: ConfigureToken) -> Option<ProtocolSerial> {
-        while let Some(&oldest) = self.configures.front() {
-            if oldest.token == token {
+    fn forget_until(&mut self, token: &ConfigureToken) -> Option<ProtocolSerial> {
+        while let Some(oldest) = self.configures.front() {
+            if oldest.token == *token {
                 return Some(oldest.serial);
             }
             let _superseded_configure_is_not_acknowledged = self.configures.pop_front();
@@ -151,7 +151,12 @@ pub(crate) fn translate_configure(
     height: u32,
 ) -> (LayerConfigure, SurfaceEvent) {
     let token = ConfigureToken::default();
-    let event = configure_event(NonZero::new(width), NonZero::new(height), Some(token), None);
+    let event = configure_event(
+        NonZero::new(width),
+        NonZero::new(height),
+        Some(token.clone()),
+        None,
+    );
     (LayerConfigure { token, serial }, event)
 }
 

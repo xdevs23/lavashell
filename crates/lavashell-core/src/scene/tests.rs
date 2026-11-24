@@ -89,7 +89,7 @@ fn an_image_is_recorded_at_the_drawing_origin_with_its_frame_in_the_viewport() {
 #[test]
 fn a_stream_image_is_recorded_at_the_drawing_origin_with_its_frame_fitted_to_the_frame_size() {
     let image = StreamImage {
-        stream: StreamId::next(),
+        stream: StreamId::default(),
         generation: 7,
         size: PixelSize::new(256, 128),
     };
@@ -114,7 +114,7 @@ fn a_stream_image_is_recorded_at_the_drawing_origin_with_its_frame_fitted_to_the
         assert_eq!(
             commands,
             [DrawCommand::StreamImage {
-                image,
+                image: image.clone(),
                 destination,
                 frame
             }]

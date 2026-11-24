@@ -83,13 +83,13 @@ impl SurfaceDamage {
         inputs: &PixelInputs,
         contents: impl FnOnce() -> Result<SurfaceContents, E>,
     ) -> Result<Option<Rect>, E> {
-        let described = (inputs.lineage, inputs.scene_generation);
-        if self.described != Some(described)
+        let described = Some((inputs.lineage.clone(), inputs.scene_generation));
+        if self.described != described
             || inputs.quality == QualityChange::Changed
             || contents()? == SurfaceContents::Outdated
         {
             self.invalidate();
-            self.described = Some(described);
+            self.described = described;
         }
         Ok(self.tracker.damage(shown, viewport))
     }

@@ -234,7 +234,7 @@ fn a_read_fails_without_a_matching_offer_or_an_open_surface() -> TestResult {
     run.transfers
         .handle(ClipboardEvent::ReceiveStarted(id, refusal));
     assert!(matches!(*refused.borrow(), Some(Err(Error::Empty))));
-    let _destroy_request = run.records.handle(run.surface, SurfaceEvent::Closed);
+    let _destroy_request = run.records.handle(run.surface, &SurfaceEvent::Closed);
     let closed = run.read(&["image/png"]);
     assert!(matches!(
         *closed.borrow(),

@@ -7,8 +7,7 @@ use super::{
 use crate::error::FailureList;
 use crate::{Painter, Sampling, StreamFrames};
 use lavashell_core::prelude::{DrawCommand, Presented, StreamId, StreamImage};
-use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map, hash_map};
 use std::rc::Rc;
 
 struct Latched<I: ImportHandBack> {
@@ -39,7 +38,7 @@ struct CachedImport<I: ImportHandBack> {
 
 pub struct LatchedFrames<I: ImportHandBack> {
     frames: StreamFrames,
-    latched: BTreeMap<StreamId, Latched<I>>,
+    latched: HashMap<StreamId, Latched<I>>,
     imports: BTreeMap<<I::Frame as ProducedFrame>::BufferKey, CachedImport<I>>,
     importer: I,
     releases: ReleaseTracker<I, I::Frame>,
@@ -50,7 +49,7 @@ impl<I: ImportHandBack> LatchedFrames<I> {
     pub fn new(importer: I) -> Self {
         Self {
             frames: StreamFrames::default(),
-            latched: BTreeMap::new(),
+            latched: HashMap::new(),
             imports: BTreeMap::new(),
             importer,
             releases: ReleaseTracker::default(),
@@ -99,16 +98,16 @@ impl<I: ImportHandBack> LatchedFrames<I> {
         };
         let image = stream.next_image(&frame);
         let latched = Latched {
-            image,
+            image: image.clone(),
             frame,
             sampled,
             import: None,
         };
-        let (latched, released) = match self.latched.entry(stream.id) {
-            Entry::Vacant(slot) => (slot.insert(latched), Ok(())),
-            Entry::Occupied(mut slot) => {
+        let (latched, released) = match self.latched.entry(stream.id.clone()) {
+            hash_map::Entry::Vacant(slot) => (slot.insert(latched), Ok(())),
+            hash_map::Entry::Occupied(mut slot) => {
                 let previous = slot.insert(latched);
-                self.frames.retire(stream.id);
+                self.frames.retire(&stream.id);
                 let released = previous.release(&mut self.releases, &self.importer);
                 (slot.into_mut(), released)
             }
@@ -132,17 +131,15 @@ impl<I: ImportHandBack> LatchedFrames<I> {
         {
             return Ok(());
         }
-        let drawn: BTreeSet<_> = (tree.leaf_commands())
-            .filter_map(|command| match command {
-                DrawCommand::StreamImage { image, .. } => Some(image.stream),
-                _ => None,
-            })
-            .collect();
+        let drawn = (tree.leaf_commands()).filter_map(|command| match command {
+            DrawCommand::StreamImage { image, .. } => Some(&image.stream),
+            _ => None,
+        });
         let mut failures = FailureList::default();
         for stream in drawn {
             let pending = self
                 .latched
-                .get(&stream)
+                .get(stream)
                 .is_some_and(|latched| latched.import.is_none());
             if !pending {
                 continue;
@@ -155,15 +152,15 @@ impl<I: ImportHandBack> LatchedFrames<I> {
         failures.into_result()
     }
 
-    fn bind(&mut self, gpu: &mut I::Gpu, stream: StreamId) -> Result<(), I::Error> {
+    fn bind(&mut self, gpu: &mut I::Gpu, stream: &StreamId) -> Result<(), I::Error> {
         let importer = &self.importer;
-        let Some(latched) = self.latched.get_mut(&stream) else {
+        let Some(latched) = self.latched.get_mut(stream) else {
             return Ok(());
         };
         let frame = &latched.frame;
         let import = match self.imports.entry(frame.buffer_key()) {
-            Entry::Occupied(cached) => cached.get().import.clone(),
-            Entry::Vacant(slot) => {
+            btree_map::Entry::Occupied(cached) => cached.get().import.clone(),
+            btree_map::Entry::Vacant(slot) => {
                 let cached = CachedImport {
                     queue: frame.queue().clone(),
                     import: Rc::new(importer.import(&latched.sampled)?),
@@ -191,8 +188,8 @@ impl<I: ImportHandBack> LatchedFrames<I> {
         failures.into_result()
     }
 
-    fn unlatch(&mut self, stream: StreamId) -> Result<(), I::Error> {
-        let Some(latched) = self.latched.remove(&stream) else {
+    fn unlatch(&mut self, stream: &StreamId) -> Result<(), I::Error> {
+        let Some(latched) = self.latched.remove(stream) else {
             return Ok(());
         };
         self.frames.retire(stream);
@@ -204,7 +201,7 @@ impl<I: ImportHandBack> LatchedFrames<I> {
         self.latched.retain(|stream, latched| {
             let exists = latched.frame.queue().exists();
             if !exists {
-                self.frames.retire(*stream);
+                self.frames.retire(stream);
             }
             exists
         });

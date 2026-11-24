@@ -3,7 +3,7 @@ use crate::flag_set::flag_set;
 use crate::rebuilt::BuiltLike;
 use crate::unique_id::UniqueId;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashSet};
 use std::rc::{Rc, Weak};
 
 flag_set!(pub enum Phase in Dirty { Composition, Layout, Paint });
@@ -18,7 +18,7 @@ impl Phase {
 struct ScopeInner {
     epochs: Cell<[u64; Phase::ALL.len()]>,
     dirty: Cell<Dirty>,
-    dependencies: RefCell<BTreeSet<(Phase, UniqueId)>>,
+    dependencies: RefCell<HashSet<(Phase, UniqueId)>>,
 }
 
 #[derive(Clone, Default)]
@@ -167,7 +167,7 @@ impl<T> Clone for State<T> {
 impl<T> State<T> {
     pub fn new(value: T) -> Self {
         Self(Rc::new(SignalInner {
-            id: UniqueId::next(),
+            id: UniqueId::new(),
             value: RefCell::new(value),
             subscribers: RefCell::default(),
             observers: RefCell::new(Vec::new()),
@@ -272,8 +272,8 @@ impl<T> State<T> {
             None | Some(Tracker::Untracked) => {}
             Some(Tracker::Scope(tracking)) => {
                 if let Some(scope) = tracking.scope.upgrade() {
-                    let _already_followed_in_this_phase =
-                        (scope.dependencies.borrow_mut()).insert((tracking.phase, self.0.id));
+                    let _already_followed_in_this_phase = (scope.dependencies.borrow_mut())
+                        .insert((tracking.phase, self.0.id.clone()));
                 }
                 self.0.subscribers.borrow_mut().insert(tracking);
             }

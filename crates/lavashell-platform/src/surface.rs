@@ -8,7 +8,7 @@ use lavashell_core::surface::{ConfigureToken, SurfaceId};
 use lavashell_core::units::{Density, Dp};
 use lavashell_core::window::WindowState;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SurfaceEvent {
     Configured {
         width: Option<Dp>,

@@ -300,9 +300,9 @@ fn a_rebound_stream_frame_repaints_its_area_and_leaves_the_rest() -> Result<(), 
     let mut state = state()?;
     attach_recording(&mut state, &events)?;
     let surface_state = SurfaceState::default();
-    let stream = StreamId::next();
+    let stream = StreamId::default();
     let image = |generation| StreamImage {
-        stream,
+        stream: stream.clone(),
         generation,
         size: STREAM_FRAME.pixel_size(),
     };
@@ -347,7 +347,7 @@ fn a_rebound_stream_frame_repaints_its_area_and_leaves_the_rest() -> Result<(), 
     assert_eq!(drawn.outcome, FrameOutcome::Shown);
     assert_eq!(painted_pixel(&mut state, 16, 12)?, [0, 0, 255, 255]);
     assert_eq!(painted_pixel(&mut state, 2, 2)?, outside);
-    state.streams.frames_mut().retire(stream);
+    state.streams.frames_mut().retire(&stream);
     Ok(())
 }
 

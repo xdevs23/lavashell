@@ -17,7 +17,7 @@ pub enum PacketCaching {
     Disabled,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PacketCacheKey {
     pub surface: SurfaceId,
     pub leaf: NodeKey,
@@ -103,7 +103,7 @@ impl PacketCache {
     }
 
     fn repeated_fill(&mut self, key: PacketCacheKey, pixels: IRect, bytes: usize) -> Cached {
-        if self.repeated.repeats(key) {
+        if self.repeated.repeats(&key) {
             Cached::Fill { key, pixels, bytes }
         } else {
             Cached::No
@@ -135,8 +135,9 @@ impl PacketCache {
 
     fn remove_where(&mut self, remove: impl Fn(&PacketCacheKey) -> bool, held: &HeldImages) {
         let removed: Vec<PacketCacheKey> = (self.entries.iter())
-            .map(|(key, _)| *key)
+            .map(|(key, _)| key)
             .filter(|key| remove(key))
+            .cloned()
             .collect();
         for key in removed {
             if let Some(entry) = self.entries.pop(&key) {
@@ -164,14 +165,13 @@ impl PacketCache {
     fn make_room(
         &mut self,
         canvas: &Canvas,
-        key: PacketCacheKey,
+        key: &PacketCacheKey,
         bytes: usize,
         kept: u64,
         held: &HeldImages,
     ) {
-        let replaced = |old: &PacketCacheKey| {
-            old.surface == key.surface && old.leaf == key.leaf && *old != key
-        };
+        let replaced =
+            |old: &PacketCacheKey| old.surface == key.surface && old.leaf == key.leaf && old != key;
         self.remove_where(replaced, held);
         self.trim(bytes, kept, held, canvas);
     }
@@ -223,10 +223,10 @@ impl Painter {
                 self.paint_commands(canvas, leaf, extent, streams);
                 return;
             }
-            Cached::Fill { key, pixels, bytes } => (*key, *pixels, *bytes),
+            Cached::Fill { key, pixels, bytes } => (key.clone(), *pixels, *bytes),
         };
         self.paint_commands(canvas, leaf, extent, streams);
-        (self.packet_cache).make_room(canvas, key, bytes, pass, &self.resources.held);
+        (self.packet_cache).make_room(canvas, &key, bytes, pass, &self.resources.held);
         match canvas.snapshot_surface(Some(pixels)) {
             Some(image) => (self.packet_cache).insert(key, image, bytes, &self.resources.held),
             None => self.packet_cache.stats.uncached_leaves += 1,

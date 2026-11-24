@@ -47,7 +47,7 @@ impl ChangeSink for TestSink {
     type Error = TestSinkError;
 
     fn id(&self) -> SinkId {
-        self.id
+        self.id.clone()
     }
 
     fn change(&mut self, change: Change) -> Result<(), TestSinkError> {

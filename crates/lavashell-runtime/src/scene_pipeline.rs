@@ -199,7 +199,7 @@ impl ChangeSink for SceneSink<'_> {
     type Error = Closed;
 
     fn id(&self) -> SinkId {
-        self.state.id
+        self.state.id.clone()
     }
 
     fn change(&mut self, change: Change) -> Result<(), Closed> {

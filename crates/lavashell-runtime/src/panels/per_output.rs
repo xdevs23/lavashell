@@ -57,7 +57,7 @@ impl<P> PanelsPerOutput<P> {
     ) -> Vec<SurfaceRequest> {
         (self.groups.remove(&output).into_iter())
             .flat_map(|group| group.surfaces)
-            .filter_map(|surface| surfaces.handle(surface, SurfaceEvent::Closed))
+            .filter_map(|surface| surfaces.handle(surface, &SurfaceEvent::Closed))
             .collect()
     }
 }

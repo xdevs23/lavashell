@@ -177,7 +177,7 @@ fn a_layout_direction_from_the_host_replaces_the_supplied_one() -> TestResult {
 fn a_closed_surface_gets_no_settings() -> TestResult {
     let mut records = SurfaceRecords::new(PreferenceOverrides::default());
     let (surface, _reader) = open_reader(&mut records)?;
-    assert!(records.handle(surface, SurfaceEvent::Closed).is_some());
+    assert!(records.handle(surface, &SurfaceEvent::Closed).is_some());
     records.change_settings(SettingsEvent::KeyRepeat(None));
     let view = (records.view_mut(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
     assert_eq!(view.platform(), lavashell_test_fixtures::facts());

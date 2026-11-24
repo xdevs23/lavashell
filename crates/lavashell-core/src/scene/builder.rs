@@ -14,14 +14,8 @@ pub trait ChangeSink {
     fn restart(&mut self) -> Result<(), Self::Error>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SinkId(UniqueId);
-
-impl Default for SinkId {
-    fn default() -> Self {
-        Self(UniqueId::next())
-    }
-}
 
 pub struct SceneBuilder {
     id: SinkId,
@@ -61,7 +55,7 @@ impl ChangeSink for SceneBuilder {
     type Error = ApplyError;
 
     fn id(&self) -> SinkId {
-        self.id
+        self.id.clone()
     }
 
     fn change(&mut self, change: Change) -> Result<(), ApplyError> {

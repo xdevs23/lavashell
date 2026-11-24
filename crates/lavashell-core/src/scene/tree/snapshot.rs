@@ -21,7 +21,7 @@ impl SceneTree {
     #[must_use]
     pub fn snapshot(&self) -> SceneSnapshot {
         SceneSnapshot {
-            lineage: self.id,
+            lineage: self.id.clone(),
             namespaces: self.namespaces.clone(),
             moving: Arc::clone(&self.moving),
         }
@@ -36,7 +36,7 @@ impl SceneSnapshot {
 
     #[must_use]
     pub fn lineage(&self) -> TreeId {
-        self.lineage
+        self.lineage.clone()
     }
 
     #[must_use]

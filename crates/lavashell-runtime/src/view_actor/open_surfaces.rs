@@ -98,12 +98,12 @@ impl OpenSurfaces {
             },
             (event, _) => event,
         };
-        self.requests.extend(self.records.handle(id, event));
+        self.requests.extend(self.records.handle(id, &event));
     }
 
     pub(super) fn close_all(&mut self) {
         for &surface in self.view_surfaces.keys() {
-            let closed = self.records.handle(surface, SurfaceEvent::Closed);
+            let closed = self.records.handle(surface, &SurfaceEvent::Closed);
             self.requests.extend(closed);
         }
     }

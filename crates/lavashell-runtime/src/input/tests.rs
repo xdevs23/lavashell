@@ -407,7 +407,7 @@ fn a_delivered_input_reaches_an_open_view_and_its_pointer_takes_the_cursor_of_th
         pointer: TABLET,
     };
     assert!(cancel.deliver(&mut records).is_none());
-    assert!(records.handle(surface, SurfaceEvent::Closed).is_some());
+    assert!(records.handle(surface, &SurfaceEvent::Closed).is_some());
     let left = by(MOUSE, surface, InputEvent::Leave);
     assert!(left.deliver(&mut records).is_none());
     Ok(())
@@ -459,7 +459,7 @@ fn a_primary_press_in_a_drag_region_starts_a_move_once_the_window_offers_the_mov
             ..WindowState::default()
         }),
     };
-    assert!(records.handle(surface, movable).is_none());
+    assert!(records.handle(surface, &movable).is_none());
     let begin_move = WindowControlRequest::BeginMove {
         surface,
         press: PointerPress {
@@ -475,7 +475,7 @@ fn a_primary_press_in_a_drag_region_starts_a_move_once_the_window_offers_the_mov
     let outside = primary_press(MOUSE, surface, at(5, 8));
     assert!(sets_pointer_cursor(outside.deliver(&mut records)));
     assert_eq!(presses(), 2);
-    assert!(records.handle(surface, SurfaceEvent::Closed).is_some());
+    assert!(records.handle(surface, &SurfaceEvent::Closed).is_some());
     records.retire(surface);
     assert!(in_region().deliver(&mut records).is_none());
     Ok(())

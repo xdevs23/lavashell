@@ -21,7 +21,7 @@ pub struct Image {
 impl Image {
     pub fn encoded(bytes: impl Into<Arc<[u8]>>, width: u32, height: u32) -> Self {
         Self {
-            id: UniqueId::next(),
+            id: UniqueId::new(),
             width,
             height,
             encoded: bytes.into(),
@@ -42,7 +42,7 @@ impl Image {
 
     #[must_use]
     pub fn id(&self) -> UniqueId {
-        self.id
+        self.id.clone()
     }
 
     #[must_use]

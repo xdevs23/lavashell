@@ -11,8 +11,13 @@ pub(crate) struct RepeatedLeafFilter {
 }
 
 impl RepeatedLeafFilter {
-    pub fn repeats(&mut self, key: PacketCacheKey) -> bool {
-        self.previous.insert((key.surface, key.leaf), key) == Some(key)
+    pub fn repeats(&mut self, key: &PacketCacheKey) -> bool {
+        let place = (key.surface, key.leaf);
+        let repeated = self.previous.get(&place) == Some(key);
+        if !repeated {
+            let _earlier_key_of_the_leaf = self.previous.insert(place, key.clone());
+        }
+        repeated
     }
 
     pub fn retain_shown(&mut self, surface: SurfaceId, shown: &HashSet<NodeKey>) {

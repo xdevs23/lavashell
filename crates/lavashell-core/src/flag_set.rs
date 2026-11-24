@@ -3,7 +3,7 @@
 macro_rules! flag_set {
     (pub enum $flag:ident in $set:ident { $($variant:ident),+ $(,)? }) => {
         ::lavashell_enum_values::enum_with_values! {
-            #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+            #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
             pub enum $flag {
                 $($variant),+
             }

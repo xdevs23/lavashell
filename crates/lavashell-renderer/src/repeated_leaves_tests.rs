@@ -23,7 +23,7 @@ fn repeats(filter: &mut RepeatedLeafFilter, packet: &Packet, surface: u64, node:
         packet,
         &Matrix::new_identity(),
     );
-    filter.repeats(key)
+    filter.repeats(&key)
 }
 
 #[test]

@@ -104,7 +104,7 @@ impl SurfaceRecords {
         Ok(id)
     }
 
-    pub fn handle(&mut self, surface: SurfaceId, event: SurfaceEvent) -> Option<SurfaceRequest> {
+    pub fn handle(&mut self, surface: SurfaceId, event: &SurfaceEvent) -> Option<SurfaceRequest> {
         let record = self.open_record_mut(surface)?;
         match event {
             SurfaceEvent::Configured {
@@ -112,7 +112,7 @@ impl SurfaceRecords {
                 height,
                 window,
                 ..
-            } => record.configure(width, height, window),
+            } => record.configure(*width, *height, *window),
             SurfaceEvent::Closed => {
                 record.lifecycle = Lifecycle::Closing;
                 record.window_requests = None;
@@ -123,8 +123,8 @@ impl SurfaceRecords {
                 record.window_requests = None;
                 return Some(SurfaceRequest::DetachWindow(surface));
             }
-            SurfaceEvent::DensityChanged(density) => record.change_density(density),
-            SurfaceEvent::ScaleChanged(scale) => record.change_scale(scale),
+            SurfaceEvent::DensityChanged(density) => record.change_density(*density),
+            SurfaceEvent::ScaleChanged(scale) => record.change_scale(*scale),
         }
         None
     }

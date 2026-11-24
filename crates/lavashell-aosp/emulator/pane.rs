@@ -9,7 +9,7 @@ use lavashell_test_fixtures::facts;
 use std::cell::Cell;
 use std::rc::Rc;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Pane {
     Empty,
     Whole(StreamImage),

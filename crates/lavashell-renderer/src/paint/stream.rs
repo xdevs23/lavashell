@@ -7,13 +7,13 @@ use super::image::draw_framed;
 use crate::failure::DrawFailure;
 use lavashell_core::prelude::*;
 use skia_safe::{Canvas, IPoint, IRect};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
 #[derive(Default)]
 pub struct StreamFrames {
-    bound: BTreeMap<StreamId, BoundFrame>,
+    bound: HashMap<StreamId, BoundFrame>,
 }
 
 struct BoundFrame {
@@ -61,13 +61,13 @@ impl StreamFrames {
             pixels,
             origin,
         };
-        if let Some(replaced) = self.bound.insert(image.stream, frame) {
+        if let Some(replaced) = self.bound.insert(image.stream.clone(), frame) {
             replaced.pixels.release();
         }
     }
 
-    pub fn retire(&mut self, stream: StreamId) {
-        if let Some(retired) = self.bound.remove(&stream) {
+    pub fn retire(&mut self, stream: &StreamId) {
+        if let Some(retired) = self.bound.remove(stream) {
             retired.pixels.release();
         }
     }

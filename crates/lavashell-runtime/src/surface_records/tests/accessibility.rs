@@ -58,7 +58,7 @@ fn open_progress(records: &mut SurfaceRecords, progress: &State<f64>) -> TestRes
 fn open_configured(records: &mut SurfaceRecords, view: View) -> Result<SurfaceId, ViewError> {
     let size = Size::new(100.dp(), 20.dp());
     let surface = records.open(view, size, Density::ONE, Some("Window".into()))?;
-    assert_eq!(records.handle(surface, configure(None)), None);
+    assert_eq!(records.handle(surface, &configure(None)), None);
     Ok(surface)
 }
 
@@ -257,7 +257,7 @@ fn a_retired_surface_publishes_nothing() -> TestResult {
     let name = start_name();
     let surface = open_button(&mut records, &name, |_| Ok(()))?;
     let _first_activation_is_not_checked = activate_accessibility(&mut records, surface)?;
-    assert!(records.handle(surface, SurfaceEvent::Closed).is_some());
+    assert!(records.handle(surface, &SurfaceEvent::Closed).is_some());
     records.retire(surface);
     name.set("Stop".into());
     assert_eq!(records.publish_accessibility(surface)?, None);
@@ -289,7 +289,7 @@ fn the_window_focus_of_each_open_surface_follows_the_keyboards() -> TestResult {
         records.window_focus_requests(|surface| input.is_keyboard_focused(surface)),
         [window_focus(window, true), window_focus(panel, false)]
     );
-    assert!(records.handle(window, SurfaceEvent::Closed).is_some());
+    assert!(records.handle(window, &SurfaceEvent::Closed).is_some());
     assert_eq!(
         input.route(focus_on(Some(panel))),
         [routed_focus(window, false), routed_focus(panel, true)]

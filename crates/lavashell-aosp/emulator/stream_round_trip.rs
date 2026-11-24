@@ -113,9 +113,9 @@ impl StreamRoundTrip {
 
     pub fn latch(&mut self) -> Result<(), NativeMethodError> {
         loop {
-            let stream = self.stream;
+            let stream = self.stream.clone();
             let latched = move |streams: &mut AospStreams, painter: &Painter| {
-                latch_once(streams, painter, stream)
+                latch_once(streams, painter, &stream)
             };
             let (latch, producer_fence) = run_on_streams(&self.run.host, latched)?;
             match latch {
@@ -136,7 +136,7 @@ impl StreamRoundTrip {
     }
 
     pub fn render(&mut self) -> Result<skia::Color, NativeMethodError> {
-        let image = self.image.ok_or(NativeMethodError::NothingLatched)?;
+        let image = (self.image.clone()).ok_or(NativeMethodError::NothingLatched)?;
         self.show(Pane::Whole(image));
         let center = find_center(self.pane);
         self.target
@@ -144,7 +144,7 @@ impl StreamRoundTrip {
     }
 
     pub fn render_grouped(&mut self, opacity: f64) -> Result<[skia::Color; 2], NativeMethodError> {
-        let image = self.image.ok_or(NativeMethodError::NothingLatched)?;
+        let image = (self.image.clone()).ok_or(NativeMethodError::NothingLatched)?;
         let pane = self.pane;
         let middle = find_center(pane).x;
         let left = skia::IRect::new(pane.left, pane.top, middle, pane.bottom);
@@ -168,9 +168,9 @@ impl StreamRoundTrip {
         T: Send + 'static,
         F: FnOnce(&mut Stream<SurfaceStream>) -> Result<T, NativeMethodError> + Send + 'static,
     {
-        let stream = self.stream;
+        let stream = self.stream.clone();
         run_on_streams(&self.run.host, move |streams, _| {
-            task((streams.stream(stream)).map_err(NativeMethodError::FindStream)?)
+            task((streams.stream(&stream)).map_err(NativeMethodError::FindStream)?)
         })
     }
 }
@@ -211,7 +211,7 @@ fn attach_stream(
 fn latch_once(
     streams: &mut AospStreams,
     painter: &Painter,
-    stream: StreamId,
+    stream: &StreamId,
 ) -> Result<(Latch, Option<OwnedFd>), NativeMethodError> {
     let latch = (streams.latch(painter, stream)).map_err(NativeMethodError::Latch)?;
     let attached = (streams.stream(stream)).map_err(NativeMethodError::FindStream)?;

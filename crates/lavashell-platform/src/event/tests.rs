@@ -147,7 +147,7 @@ fn closed(surface: SurfaceId) -> PlatformEvent {
 fn configure_token(event: &PlatformEvent) -> Option<(SurfaceId, ConfigureToken)> {
     match event {
         PlatformEvent::Surface(surface, SurfaceEvent::Configured { token, .. }) => {
-            token.map(|token| (*surface, token))
+            token.as_ref().map(|token| (*surface, token.clone()))
         }
         _ => None,
     }
@@ -333,8 +333,8 @@ fn a_configure_replaces_the_waiting_configure_of_its_surface_only() -> Result<()
     let newest = ConfigureToken::default();
     let events = [
         configured(SURFACE, stale),
-        configured(OTHER, other),
-        configured(SURFACE, newest),
+        configured(OTHER, other.clone()),
+        configured(SURFACE, newest.clone()),
     ];
     let taken: Vec<_> = merged(events)?.iter().map(configure_token).collect();
     assert_eq!(taken, [Some((SURFACE, newest)), Some((OTHER, other))]);
@@ -346,9 +346,9 @@ fn a_configure_after_a_close_keeps_its_place() -> Result<(), Closed> {
     let before = ConfigureToken::default();
     let after = ConfigureToken::default();
     let events = [
-        configured(SURFACE, before),
+        configured(SURFACE, before.clone()),
         closed(SURFACE),
-        configured(SURFACE, after),
+        configured(SURFACE, after.clone()),
     ];
     let taken: Vec<_> = merged(events)?.iter().map(configure_token).collect();
     let expected = [Some((SURFACE, before)), None, Some((SURFACE, after))];

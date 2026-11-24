@@ -61,10 +61,10 @@ impl std::fmt::Display for SceneNodeId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TreeId(UniqueId);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PacketGeneration(UniqueId);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -118,7 +118,7 @@ impl TryFrom<PacketCommands> for Packet {
 impl Packet {
     pub fn new(commands: Arc<[DrawCommand]>) -> Result<Self, UnbalancedRestore> {
         Ok(Self {
-            generation: PacketGeneration(UniqueId::next()),
+            generation: PacketGeneration(UniqueId::new()),
             footprint: Footprint::analyze(&commands)?,
             commands,
         })
@@ -126,7 +126,7 @@ impl Packet {
 
     #[must_use]
     pub fn generation(&self) -> PacketGeneration {
-        self.generation
+        self.generation.clone()
     }
 
     #[must_use]
@@ -193,7 +193,7 @@ pub struct SceneTree {
 impl Default for SceneTree {
     fn default() -> Self {
         Self {
-            id: TreeId(UniqueId::next()),
+            id: TreeId(UniqueId::new()),
             namespaces: Namespaces(BTreeMap::from([(Self::ROOT, Namespace::default())])),
             next_namespace: Self::ROOT.0 + 1,
             placements: 0,

@@ -62,23 +62,23 @@ impl Display {
         SurfaceStream::new(sizes, format).map(|stream| self.streams.attach(stream))
     }
 
-    fn stream(&mut self, id: StreamId) -> Result<&mut Stream<SurfaceStream>, Error> {
+    fn stream(&mut self, id: &StreamId) -> Result<&mut Stream<SurfaceStream>, Error> {
         self.streams.stream(id)
     }
 
-    fn source(&mut self, id: StreamId) -> Result<&mut SurfaceStream, Error> {
+    fn source(&mut self, id: &StreamId) -> Result<&mut SurfaceStream, Error> {
         self.stream(id).map(Stream::source_mut)
     }
 
-    fn producer(&mut self, id: StreamId) -> Result<Producer, TestError> {
+    fn producer(&mut self, id: &StreamId) -> Result<Producer, TestError> {
         producer(self.source(id)?)
     }
 
-    fn latch(&mut self, id: StreamId) -> Result<Latch, Error> {
+    fn latch(&mut self, id: &StreamId) -> Result<Latch, Error> {
         self.streams.latch(&self.painter, id)
     }
 
-    fn latched(&mut self, id: StreamId) -> Result<StreamImage, TestError> {
+    fn latched(&mut self, id: &StreamId) -> Result<StreamImage, TestError> {
         match self.latch(id)? {
             Latch::Frame(image) => Ok(image),
             other => Err(TestError::NoNewFrame(other)),
@@ -115,8 +115,8 @@ impl Display {
         (self.streams).draw(&mut self.gpu, &mut self.painter, shown, draw_frame)
     }
 
-    fn render(&mut self, image: StreamImage) -> Result<FrameOutcome, TestError> {
-        let (frame, streams) = self.draw(&SceneTree::with_leaf(whole_surface(image))?);
+    fn render(&mut self, image: &StreamImage) -> Result<FrameOutcome, TestError> {
+        let (frame, streams) = self.draw(&SceneTree::with_leaf(whole_surface(image.clone()))?);
         let outcome = frame?;
         streams?;
         Ok(outcome)

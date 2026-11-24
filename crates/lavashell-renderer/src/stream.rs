@@ -12,7 +12,7 @@ use skia_safe::IPoint;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Latch {
     Frame(StreamImage),
     Unchanged,
@@ -143,7 +143,7 @@ impl<S: FrameSource> Stream<S> {
     #[must_use]
     pub fn new(source: S) -> Self {
         Self {
-            id: StreamId::next(),
+            id: StreamId::default(),
             source,
             latest: None,
         }
@@ -151,7 +151,7 @@ impl<S: FrameSource> Stream<S> {
 
     #[must_use]
     pub fn id(&self) -> StreamId {
-        self.id
+        self.id.clone()
     }
 
     #[must_use]
@@ -165,17 +165,17 @@ impl<S: FrameSource> Stream<S> {
 
     #[must_use]
     pub fn drawn_size(&self) -> Option<PixelSize> {
-        self.latest.map(|image| image.size)
+        self.latest.as_ref().map(|image| image.size)
     }
 
     fn next_image(&mut self, frame: &S::Frame) -> StreamImage {
-        let generation = self.latest.map_or(1, |image| image.generation + 1);
+        let generation = self.latest.as_ref().map_or(1, |image| image.generation + 1);
         let image = StreamImage {
-            stream: self.id,
+            stream: self.id.clone(),
             generation,
             size: frame.size(),
         };
-        self.latest = Some(image);
+        self.latest = Some(image.clone());
         image
     }
 }

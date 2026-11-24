@@ -2,17 +2,10 @@
 use crate::geometry::PixelSize;
 use crate::unique_id::UniqueId;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct StreamId(UniqueId);
 
-impl StreamId {
-    #[must_use]
-    pub fn next() -> Self {
-        Self(UniqueId::next())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StreamImage {
     pub stream: StreamId,
     pub generation: u64,

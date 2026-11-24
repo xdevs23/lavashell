@@ -52,14 +52,8 @@ pub enum SurfaceOutline {
     Rounded(RoundedRect),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ConfigureToken(UniqueId);
-
-impl Default for ConfigureToken {
-    fn default() -> Self {
-        Self(UniqueId::next())
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SurfaceField {

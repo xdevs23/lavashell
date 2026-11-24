@@ -5,7 +5,7 @@ use crate::reactive::{Derived, State};
 use crate::unique_id::UniqueId;
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -38,7 +38,7 @@ impl<T> Local<T> {
 impl<T: 'static> Local<T> {
     fn id(&'static self) -> KeyId {
         KeyId {
-            id: *self.id.get_or_init(UniqueId::next),
+            id: self.id.get_or_init(UniqueId::new).clone(),
             value: TypeId::of::<T>(),
         }
     }
@@ -56,7 +56,7 @@ impl<T: Clone + PartialEq + 'static> Local<T> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct KeyId {
     id: UniqueId,
     value: TypeId,
@@ -67,7 +67,7 @@ pub(crate) struct RootValues(Rc<RefCell<Roots>>);
 
 struct Roots {
     platform: State<PlatformFacts>,
-    values: BTreeMap<KeyId, Box<dyn Any>>,
+    values: HashMap<KeyId, Box<dyn Any>>,
 }
 
 #[derive(Clone)]
@@ -80,7 +80,7 @@ impl RootValues {
     pub(crate) fn new(platform: PlatformFacts) -> Self {
         Self(Rc::new(RefCell::new(Roots {
             platform: State::new(platform),
-            values: BTreeMap::new(),
+            values: HashMap::new(),
         })))
     }
 
@@ -155,17 +155,17 @@ impl LocalScope {
         }
     }
 
-    fn nearest(&self, key: KeyId) -> Option<&ProvidedValue> {
+    fn nearest(&self, key: &KeyId) -> Option<&ProvidedValue> {
         std::iter::successors(self.provided.as_deref(), |provided| {
             provided.outer.as_deref()
         })
-        .find(|provided| provided.key == key)
+        .find(|provided| provided.key == *key)
     }
 }
 
 pub(crate) struct LocalReader {
     scope: LocalScope,
-    resolved: RefCell<BTreeMap<KeyId, Box<dyn Any>>>,
+    resolved: RefCell<HashMap<KeyId, Box<dyn Any>>>,
 }
 
 impl LocalReader {
@@ -190,7 +190,7 @@ impl LocalReader {
         {
             return value.clone();
         }
-        let nearest = self.scope.nearest(id);
+        let nearest = self.scope.nearest(&id);
         let provided = nearest.and_then(|provided| provided.value.downcast_ref::<T>());
         let value = provided.map_or_else(|| self.scope.root.value(key).get(), T::clone);
         let _no_earlier_resolution = self
@@ -202,11 +202,11 @@ impl LocalReader {
 
     pub(crate) fn open<T: 'static>(&mut self, key: &'static Local<T>, value: T) -> SavedScope {
         let key = key.id();
-        let scope = self.scope.with(key, value);
+        let scope = self.scope.with(key.clone(), value);
         SavedScope {
-            key,
-            scope: std::mem::replace(&mut self.scope, scope),
             resolved: self.resolved.get_mut().remove(&key),
+            scope: std::mem::replace(&mut self.scope, scope),
+            key,
         }
     }
 

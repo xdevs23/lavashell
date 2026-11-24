@@ -76,7 +76,7 @@ impl Outputs {
         if let Some(lock) = &mut self.session_lock
             && let Some(surface) = lock.remove_output(output)
         {
-            closed.extend(records.handle(surface, SurfaceEvent::Closed));
+            closed.extend(records.handle(surface, &SurfaceEvent::Closed));
         }
         closed
     }

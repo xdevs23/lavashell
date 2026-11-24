@@ -20,7 +20,7 @@ fn a_packet_reads_back_with_its_commands_and_their_footprint() -> TestResult {
     let packet: Packet = read(&written)?;
     assert_eq!(packet.commands(), written.commands());
     assert_eq!(packet.footprint(), written.footprint());
-    assert!(packet.generation() > written.generation());
+    assert_ne!(packet.generation(), written.generation());
     Ok(())
 }
 
@@ -124,7 +124,7 @@ fn a_scene_with_an_image_or_a_stream_frame_is_not_written() -> TestResult {
     };
     let frame = DrawCommand::StreamImage {
         image: StreamImage {
-            stream: StreamId::next(),
+            stream: StreamId::default(),
             generation: 1,
             size: PixelSize::new(4, 4),
         },

@@ -73,7 +73,7 @@ impl<'a> Drawing<'a> {
         let destination = self.absolute(destination);
         let viewport = self.context.viewport.size;
         self.commands.push(DrawCommand::StreamImage {
-            image: *image,
+            image: image.clone(),
             destination,
             frame: fit.resolve(image.size, destination.size(), viewport),
         });

@@ -225,7 +225,7 @@ fn a_new_tree_is_shown_the_whole_scene_with_new_ids_and_generations() -> TestRes
     let new = leaves(&consumer.sink.tree);
     assert_eq!(new.len(), old.len());
     assert!(new.iter().all(|(id, generation)| {
-        (old.iter()).all(|(old_id, old_generation)| id > old_id && generation > old_generation)
+        (old.iter()).all(|(old_id, old_generation)| id > old_id && generation != old_generation)
     }));
     Ok(())
 }
