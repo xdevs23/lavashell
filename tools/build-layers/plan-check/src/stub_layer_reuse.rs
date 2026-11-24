@@ -57,7 +57,7 @@ impl StubLayerRecord {
         let (same_unit_below, other_features_below): (Vec<_>, Vec<_>) = same_target_below
             .iter()
             .copied()
-            .filter(|below| below.unit.equals_apart_from_features(&artifact.unit))
+            .filter(|below| below.unit.profile == artifact.unit.profile)
             .partition(|below| below.unit == artifact.unit);
         Some(
             match (

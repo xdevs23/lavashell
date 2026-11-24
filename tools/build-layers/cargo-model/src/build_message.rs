@@ -24,19 +24,6 @@ pub struct CompiledUnit {
     pub features: Vec<String>,
 }
 
-impl CompiledUnit {
-    #[must_use]
-    pub fn equals_apart_from_features(&self, other: &Self) -> bool {
-        let Self {
-            package_id,
-            target,
-            profile,
-            features: _allowed_to_differ,
-        } = self;
-        (package_id, target, profile) == (&other.package_id, &other.target, &other.profile)
-    }
-}
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct CompilerArtifact {
     #[serde(flatten)]
