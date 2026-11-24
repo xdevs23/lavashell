@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::geometry::{Insets, Point, Rect, Size};
+use crate::geometry::{FinitePoint, Insets, Point, Rect, Size};
 use crate::output::finest_step;
-use crate::scene::Affine;
+use crate::scene::{Affine, FontWeight};
 use crate::shape::{Corners, RoundedRect};
-use crate::units::{Dp, ScaleFactor};
+use crate::units::{Dp, Finite, FiniteDp, Fraction, NonNegative, NonNegativeDp, ScaleFactor};
 
 #[cfg(feature = "serde")]
 mod encoding;
@@ -18,10 +18,7 @@ pub trait VectorSpace: Clone + PartialEq + 'static {
     fn sub(&self, rhs: &Self) -> Self;
 
     #[must_use]
-    fn scale(&self, factor: f64) -> Self;
-
-    #[must_use]
-    fn saturating_scale(&self, factor: f64) -> Self;
+    fn scale(&self, factor: Finite) -> Self;
 
     fn max_abs(&self) -> f64;
 
@@ -37,19 +34,15 @@ impl<const N: usize> VectorSpace for Vector<N> {
     }
 
     fn add(&self, rhs: &Self) -> Self {
-        Self(std::array::from_fn(|i| self.0[i] + rhs.0[i]))
+        Self(std::array::from_fn(|i| saturated(self.0[i] + rhs.0[i])))
     }
 
     fn sub(&self, rhs: &Self) -> Self {
-        Self(std::array::from_fn(|i| self.0[i] - rhs.0[i]))
+        Self(std::array::from_fn(|i| saturated(self.0[i] - rhs.0[i])))
     }
 
-    fn scale(&self, factor: f64) -> Self {
-        Self(self.0.map(|v| v * factor))
-    }
-
-    fn saturating_scale(&self, factor: f64) -> Self {
-        Self(self.0.map(|v| (v * factor).clamp(-f64::MAX, f64::MAX)))
+    fn scale(&self, factor: Finite) -> Self {
+        Self(self.0.map(|v| saturated(v * factor.get())))
     }
 
     fn max_abs(&self) -> f64 {
@@ -58,6 +51,36 @@ impl<const N: usize> VectorSpace for Vector<N> {
 
     fn finite(&self) -> bool {
         self.0.iter().all(|v| v.is_finite())
+    }
+}
+
+fn saturated(number: f64) -> f64 {
+    number.clamp(-f64::MAX, f64::MAX)
+}
+
+impl VectorSpace for Finite {
+    fn zero() -> Self {
+        Self::ZERO
+    }
+
+    fn add(&self, rhs: &Self) -> Self {
+        *self + *rhs
+    }
+
+    fn sub(&self, rhs: &Self) -> Self {
+        *self - *rhs
+    }
+
+    fn scale(&self, factor: Finite) -> Self {
+        *self * factor
+    }
+
+    fn max_abs(&self) -> f64 {
+        self.get().abs()
+    }
+
+    fn finite(&self) -> bool {
+        true
     }
 }
 
@@ -74,12 +97,8 @@ impl<V: VectorSpace, const N: usize> VectorSpace for [V; N] {
         std::array::from_fn(|i| self[i].sub(&rhs[i]))
     }
 
-    fn scale(&self, factor: f64) -> Self {
+    fn scale(&self, factor: Finite) -> Self {
         std::array::from_fn(|i| self[i].scale(factor))
-    }
-
-    fn saturating_scale(&self, factor: f64) -> Self {
-        std::array::from_fn(|i| self[i].saturating_scale(factor))
     }
 
     fn max_abs(&self) -> f64 {
@@ -298,15 +317,58 @@ impl Composite for RoundedRect {
     }
 }
 
-impl Composite for ScaleFactor {
-    type Parts = f64;
+macro_rules! finite_value {
+    ($ty:ty, $step:ty, $from_vector:path) => {
+        impl Animatable for $ty {
+            type Vector = Finite;
+            fn vector(&self) -> Finite {
+                Finite::from(*self)
+            }
+            fn visible_step(pixel: Dp) -> f64 {
+                <$step as Animatable>::visible_step(pixel)
+            }
+            fn at(&self, vector: Finite) -> Self {
+                $from_vector(vector)
+            }
+        }
+    };
+}
 
-    fn parts(&self) -> f64 {
-        self.get().ln()
+finite_value!(FiniteDp, Dp, FiniteDp::from);
+
+finite_value!(NonNegativeDp, Dp, NonNegativeDp::clamped);
+
+finite_value!(NonNegative, f64, NonNegative::clamped);
+
+finite_value!(Fraction, f64, Fraction::clamped);
+
+finite_value!(FontWeight, f64, FontWeight::clamped);
+
+impl Composite for FinitePoint {
+    type Parts = [FiniteDp; 2];
+
+    fn parts(&self) -> [FiniteDp; 2] {
+        [self.x, self.y]
     }
 
-    fn with_parts(&self, log: f64) -> Self {
-        Self::saturating(log.exp()).unwrap_or(*self)
+    fn with_parts(&self, [x, y]: [FiniteDp; 2]) -> Self {
+        Self { x, y }
+    }
+}
+
+impl Animatable for ScaleFactor {
+    type Vector = Finite;
+
+    fn vector(&self) -> Finite {
+        self.log()
+    }
+
+    fn visible_step(pixel: Dp) -> f64 {
+        f64::visible_step(pixel)
+    }
+
+    fn at(&self, log: Finite) -> Self {
+        Self::from_log(log)
     }
 }
 
@@ -353,6 +415,22 @@ impl Animatable for f64 {
 
     fn at(&self, v: Self::Vector) -> Self {
         v.0[0]
+    }
+}
+
+impl Animatable for Finite {
+    type Vector = Finite;
+
+    fn vector(&self) -> Finite {
+        *self
+    }
+
+    fn visible_step(_pixel: Dp) -> f64 {
+        finest_step()
+    }
+
+    fn at(&self, vector: Finite) -> Self {
+        vector
     }
 }
 
@@ -419,15 +497,8 @@ impl<A: VectorSpace, B: VectorSpace> VectorSpace for (A, B) {
         (self.0.sub(&rhs.0), self.1.sub(&rhs.1))
     }
 
-    fn scale(&self, factor: f64) -> Self {
+    fn scale(&self, factor: Finite) -> Self {
         (self.0.scale(factor), self.1.scale(factor))
-    }
-
-    fn saturating_scale(&self, factor: f64) -> Self {
-        (
-            self.0.saturating_scale(factor),
-            self.1.saturating_scale(factor),
-        )
     }
 
     fn max_abs(&self) -> f64 {

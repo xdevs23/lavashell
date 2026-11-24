@@ -323,15 +323,15 @@ fn the_back_gesture_sets_the_crossing_progress_also_backwards_and_snaps_with_red
         let progress = &demo.back.progress;
         view.input(InputEvent::Press(at(0.0)));
         view.input(InputEvent::Move(at(0.6)));
-        assert!((progress.get() - 0.6).abs() < 0.01);
+        assert!((progress.get().get() - 0.6).abs() < 0.01);
         view.input(InputEvent::Move(at(0.3)));
-        assert!((progress.get() - 0.3).abs() < 0.01);
+        assert!((progress.get().get() - 0.3).abs() < 0.01);
         view.input(InputEvent::Release(at(0.3)));
         Ok(())
     });
     steps.check(Start::after(Duration::from_millis(100)), |_, _, demo| {
         let progress = &demo.back.progress;
-        assert!(progress.get() < 0.3 && progress.target() < 0.3);
+        assert!(progress.get().get() < 0.3 && progress.target().get() < 0.3);
         Ok(())
     });
     steps.push(Start::NEXT, |_, _, demo| {
@@ -342,9 +342,9 @@ fn the_back_gesture_sets_the_crossing_progress_also_backwards_and_snaps_with_red
         let progress = &demo.back.progress;
         view.input(InputEvent::Press(at(0.0)));
         view.input(InputEvent::Move(at(0.7)));
-        assert_eq!(progress.get().to_bits(), 0.0_f64.to_bits());
+        assert_eq!(progress.get().get().to_bits(), 0.0_f64.to_bits());
         view.input(InputEvent::Release(at(0.7)));
-        assert_eq!(progress.get().to_bits(), 1.0_f64.to_bits());
+        assert_eq!(progress.get().get().to_bits(), 1.0_f64.to_bits());
         Ok(())
     });
     steps.check(Start::NEXT, |_, _, demo| {
@@ -363,7 +363,7 @@ fn a_drag_over_the_covered_display_row_moves_the_display_page() -> Result<(), Er
         let start = control(view, Tag::DisplayRow)?.center();
         view.input(InputEvent::Press(start));
         view.input(InputEvent::Move(start.offset(stage.width * 0.5, Dp::ZERO)));
-        assert!(demo.back.progress.get() > 0.0);
+        assert!(demo.back.progress.get().get() > 0.0);
         Ok(())
     });
     play(steps, &demo).map(drop)
@@ -374,7 +374,7 @@ fn the_back_control_and_the_display_row_animate_the_crossing_both_ways() -> Resu
     let demo = Demo::new(false, ThemeChoice::System)?;
     let mut steps = Play::new(demo.clone());
     let crossing = |_: &View, _, demo: &Demo| {
-        let progress = demo.back.progress.get();
+        let progress = demo.back.progress.get().get();
         assert!(progress > 0.0 && progress < 1.0);
         Ok(())
     };
@@ -388,7 +388,7 @@ fn the_back_control_and_the_display_row_animate_the_crossing_both_ways() -> Resu
     });
     steps.check(Start::after(Duration::from_millis(100)), crossing);
     steps.check(Start::after(Duration::from_secs(2)), |_, _, demo| {
-        assert_eq!(demo.back.progress.get().to_bits(), 0.0_f64.to_bits());
+        assert_eq!(demo.back.progress.get().get().to_bits(), 0.0_f64.to_bits());
         Ok(())
     });
     play(steps, &demo).map(drop)

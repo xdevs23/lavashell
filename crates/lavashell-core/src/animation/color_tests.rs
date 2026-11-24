@@ -5,11 +5,13 @@ use crate::color::Color;
 use crate::color::samples::assert_shown_alike;
 use crate::float_asserts::closes_with_step;
 use crate::test_error::{TestError, TestResult};
+use crate::units::Finite;
 use std::time::Duration;
 
 #[test]
 fn colors_interpolate_premultiplied_without_transparent_fringe() {
-    let midpoint = Color::WHITE.at(Color::rgb(0x00ff_ffff).vector().scale(0.5));
+    let half = Finite::ONE / Finite::from(2);
+    let midpoint = Color::WHITE.at(Color::rgb(0x00ff_ffff).vector().scale(half));
     assert_eq!(
         midpoint.to_argb8(),
         Color::rgba(0x00ff_ffff, 128).to_argb8()
@@ -17,7 +19,7 @@ fn colors_interpolate_premultiplied_without_transparent_fringe() {
     let middle = Color::WHITE.at(Color::rgb(0x00ff_ffff)
         .vector()
         .add(&Color::rgb(0).vector())
-        .scale(0.5));
+        .scale(half));
     assert_eq!(middle.to_argb8(), Color::rgb(0x0063_6363).to_argb8());
 }
 
@@ -151,7 +153,11 @@ fn a_keyframe_tangent_keeps_its_direction_in_the_space_of_the_segment_end() -> T
     ])?;
     let (end, start) = frames.sample(Duration::ZERO);
     let oklab = |vector: Vector<4>| end.at(vector).color.to_oklab();
-    let along = |time: f64| oklab(start.position.add(&start.velocity.scale(time)));
+    let along = |time: f64| {
+        oklab(Vector(std::array::from_fn(|i| {
+            start.position.0[i] + start.velocity.0[i] * time
+        })))
+    };
     assert!(closes_with_step(2.0, |step| {
         let (ahead, behind) = (along(step), along(-step));
         ahead

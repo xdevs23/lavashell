@@ -18,6 +18,8 @@ pub enum Error {
     Timeline(#[source] KeyframesError),
     #[error("a motion of the demo cannot take its value")]
     Motion(#[source] AnimationError),
+    #[error("the drag of the back gesture has no finite share of the stage")]
+    Drag(#[source] NumberError),
 }
 
 impl ExampleError for Error {
@@ -28,7 +30,8 @@ impl ExampleError for Error {
             | Self::Contour(_)
             | Self::MorphSamples(_)
             | Self::Timeline(_)
-            | Self::Motion(_) => NextStep::ReportTheFailure.into(),
+            | Self::Motion(_)
+            | Self::Drag(_) => NextStep::ReportTheFailure.into(),
         }
     }
 }

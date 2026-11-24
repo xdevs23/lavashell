@@ -6,6 +6,7 @@ use crate::animation::Animation;
 use crate::color::samples::BLUE;
 use crate::scene::FontWeight;
 use crate::ui::Deferred;
+use crate::units::Finite;
 
 const WINDOW: Viewport = Viewport::new(WINDOW_SIZE, Density::ONE);
 const HEADER: Rect = Rect::new(Dp::new(0.0), Dp::new(0.0), Dp::new(200.0), Dp::new(40.0));
@@ -31,7 +32,7 @@ fn shared_with(ui: &mut Ui, tag: Tag, at: Rect, modifier: Modifier, inside: impl
 
 fn cross_views(
     ui: &mut Ui,
-    progress: &Animation<f64>,
+    progress: &Animation<Finite>,
     [page_at, list_at]: [Modifier; 2],
     page: impl FnOnce(&mut Ui),
     list: impl FnOnce(&mut Ui),
@@ -42,7 +43,7 @@ fn cross_views(
 }
 
 fn crossing_in(
-    progress: &Animation<f64>,
+    progress: &Animation<Finite>,
     [page_at, list_at]: [Modifier; 2],
     page: impl Fn(&mut Ui) + 'static,
     list: impl Fn(&mut Ui) + 'static,
@@ -55,14 +56,14 @@ fn crossing_in(
 }
 
 fn crossing(
-    progress: &Animation<f64>,
+    progress: &Animation<Finite>,
     page: impl Fn(&mut Ui) + 'static,
     list: impl Fn(&mut Ui) + 'static,
 ) -> View {
     crossing_in(progress, [Modifier::new(), Modifier::new()], page, list)
 }
 
-fn clipped_settings(progress: &Animation<f64>) -> View {
+fn clipped_settings(progress: &Animation<Finite>) -> View {
     let progress = progress.clone();
     View::new(crate::platform::fixture::facts(), move |ui| {
         ui.key("clipped", Modifier::new().clip_rect(CLIP, 0.dp()), |ui| {
@@ -81,25 +82,29 @@ fn settings_list(ui: &mut Ui) {
     shared_at(ui, ("list", "title"), ROW, |_| {});
 }
 
-fn settings(progress: &Animation<f64>) -> View {
+fn settings(progress: &Animation<Finite>) -> View {
     crossing(progress, settings_page, settings_list)
 }
 
 fn advance_at(
     view: &mut View,
-    progress: &Animation<f64>,
+    progress: &Animation<Finite>,
     at: f64,
     scene: &mut Scene,
 ) -> TestResult {
-    progress.snap(at)?;
+    progress.snap(Finite::try_new(at)?)?;
     advance_with(scene, view, WINDOW, &mut Metrics)
 }
 
-fn frame_at(view: &mut View, progress: &Animation<f64>, at: f64) -> TestResult {
+fn frame_at(view: &mut View, progress: &Animation<Finite>, at: f64) -> TestResult {
     advance_at(view, progress, at, &mut Scene::default())
 }
 
-fn painted_at(view: &mut View, progress: &Animation<f64>, at: f64) -> Result<Vec<Rect>, TestError> {
+fn painted_at(
+    view: &mut View,
+    progress: &Animation<Finite>,
+    at: f64,
+) -> Result<Vec<Rect>, TestError> {
     let mut scene = Scene::default();
     advance_at(view, progress, at, &mut scene)?;
     let fills = painted_fills(&scene.commands())?;
@@ -108,7 +113,7 @@ fn painted_at(view: &mut View, progress: &Animation<f64>, at: f64) -> Result<Vec
 
 #[test]
 fn a_shared_key_moves_between_both_views_also_backwards() -> TestResult {
-    let progress = Animation::new(0.0)?;
+    let progress = Animation::new(Finite::ZERO)?;
     let mut view = settings(&progress);
     let three_quarters = Rect::new(30.dp(), 75.dp(), 125.dp(), 25.dp());
     for (at, flown) in [(0.25, QUARTER), (0.75, three_quarters), (0.25, QUARTER)] {
@@ -121,7 +126,7 @@ fn a_shared_key_moves_between_both_views_also_backwards() -> TestResult {
 
 #[test]
 fn a_paired_element_is_painted_once_where_its_flight_puts_it() -> TestResult {
-    let progress = Animation::new(0.0)?;
+    let progress = Animation::new(Finite::ZERO)?;
     let mut view = settings(&progress);
     assert_eq!(painted_at(&mut view, &progress, 0.25)?, [SLIDER, QUARTER]);
     assert_eq!(
@@ -133,9 +138,10 @@ fn a_paired_element_is_painted_once_where_its_flight_puts_it() -> TestResult {
 
 #[test]
 fn views_moved_by_their_offsets_blend_the_rects_where_they_are_painted() -> TestResult {
-    let progress = Animation::new(0.0)?;
+    let progress = Animation::new(Finite::ZERO)?;
     let slid = |x_at: fn(f64) -> Dp| {
-        Modifier::new().offset(Deferred::<f64>::from(&progress).map(x_at), Dp::ZERO)
+        let x = Deferred::<Finite>::from(&progress).map(move |at| x_at(at.get()));
+        Modifier::new().offset(x, Dp::ZERO)
     };
     let offsets = [slid(|at| 200.dp() * at), slid(|at| 50.dp() * (at - 1.0))];
     let mut view = crossing_in(&progress, offsets, settings_page, settings_list);
@@ -147,7 +153,7 @@ fn views_moved_by_their_offsets_blend_the_rects_where_they_are_painted() -> Test
 
 #[test]
 fn a_flight_is_clipped_by_the_clip_of_the_node_around_both_views() -> TestResult {
-    let progress = Animation::new(0.0)?;
+    let progress = Animation::new(Finite::ZERO)?;
     let mut view = clipped_settings(&progress);
     let mut scene = Scene::default();
     advance_at(&mut view, &progress, 0.25, &mut scene)?;
@@ -170,7 +176,7 @@ fn scoped_at(ui: &mut Ui, tag: Tag, at: Rect) {
 
 #[test]
 fn a_reused_component_paints_its_paired_element_once_where_it_moves() -> TestResult {
-    let progress = Animation::new(0.0)?;
+    let progress = Animation::new(Finite::ZERO)?;
     let mut view = crossing(
         &progress,
         |ui| scoped_at(ui, ("page", "title"), HEADER),
@@ -186,7 +192,7 @@ fn a_reused_component_paints_its_paired_element_once_where_it_moves() -> TestRes
 
 #[test]
 fn at_progress_exactly_zero_or_one_each_element_is_at_its_own_bounds() -> TestResult {
-    let progress = Animation::new(0.0)?;
+    let progress = Animation::new(Finite::ZERO)?;
     let mut view = settings(&progress);
     for at in [0.0, 1.0] {
         assert_eq!(painted_at(&mut view, &progress, at)?, [HEADER, SLIDER, ROW]);
@@ -196,7 +202,7 @@ fn at_progress_exactly_zero_or_one_each_element_is_at_its_own_bounds() -> TestRe
 
 #[test]
 fn a_key_in_only_one_view_does_not_move() -> TestResult {
-    let progress = Animation::new(0.0)?;
+    let progress = Animation::new(Finite::ZERO)?;
     let mut view = settings(&progress);
     frame_at(&mut view, &progress, 0.4)?;
     assert_eq!(view.tagged_bounds(&("page", "slider"))?, SLIDER);
@@ -205,7 +211,7 @@ fn a_key_in_only_one_view_does_not_move() -> TestResult {
 
 #[test]
 fn a_hidden_shared_element_leaves_the_element_of_the_other_view_in_place() -> TestResult {
-    let progress = Animation::new(0.0)?;
+    let progress = Animation::new(Finite::ZERO)?;
     let mut view = crossing(&progress, settings_page, |ui| {
         let hidden = Modifier::new().shown_when(false);
         shared_with(ui, ("list", "title"), ROW, hidden, |_| {});
@@ -216,7 +222,7 @@ fn a_hidden_shared_element_leaves_the_element_of_the_other_view_in_place() -> Te
 
 #[test]
 fn a_nested_shared_element_moves_inside_the_element_around_it() -> TestResult {
-    let progress = Animation::new(0.0)?;
+    let progress = Animation::new(Finite::ZERO)?;
     let mut view = crossing(
         &progress,
         |ui| {
@@ -246,7 +252,7 @@ fn titled(ui: &mut Ui, tag: Tag, at: Rect, weight: FontWeight) {
 
 #[test]
 fn the_text_inside_a_paired_element_blends_its_weight_by_the_progress() -> TestResult {
-    let progress = Animation::new(0.0)?;
+    let progress = Animation::new(Finite::ZERO)?;
     let heavy = FontWeight::try_new(800.0)?;
     let mut view = crossing(
         &progress,
@@ -267,7 +273,7 @@ fn the_text_inside_a_paired_element_blends_its_weight_by_the_progress() -> TestR
 
 fn activations_at(
     view: &mut View,
-    progress: &Animation<f64>,
+    progress: &Animation<Finite>,
     at: f64,
     activations: &State<u32>,
 ) -> Result<u32, TestError> {
@@ -281,7 +287,7 @@ fn activations_at(
 
 #[test]
 fn a_press_on_a_paired_element_counts_only_outside_its_flight() -> TestResult {
-    let progress = Animation::new(0.0)?;
+    let progress = Animation::new(Finite::ZERO)?;
     let activations = State::new(0);
     let counted = activations.clone();
     let mut view = crossing(&progress, settings_page, move |ui| {

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::reactive::State;
 use crate::rebuilt::BuiltLike;
-use crate::units::Dp;
+use crate::units::{Dp, Finite};
 use std::{
     cell::{Cell, RefCell, RefMut},
     rc::{Rc, Weak},
@@ -302,7 +302,7 @@ impl<T: Animatable> Animation<T> {
     #[must_use]
     pub fn velocity(&self) -> T::Vector {
         let t = self.0.track.borrow();
-        t.trajectory.velocity.scale(t.timing.rate.get())
+        t.trajectory.velocity.scale(Finite::from(t.timing.rate))
     }
 
     #[must_use]
@@ -355,7 +355,7 @@ impl<T: Animatable> Animation<T> {
         t.trajectory = end_value.retarget(&t.end_value, t.trajectory.clone());
         t.end_value = end_value;
         if let Some(velocity) = velocity {
-            t.trajectory.velocity = velocity.scale(1.0 / t.timing.rate.get());
+            t.trajectory.velocity = velocity.scale(Finite::ONE / Finite::from(t.timing.rate));
         }
         let program = Program::Target {
             from: t.trajectory.position.clone(),

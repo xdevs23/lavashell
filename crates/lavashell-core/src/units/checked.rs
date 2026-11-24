@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::Dp;
+use super::{Dp, Finite};
 use std::num::TryFromIntError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -69,16 +69,25 @@ macro_rules! checked {
                 checked.get()
             }
         }
+        impl From<$name> for Finite {
+            fn from(checked: $name) -> Self {
+                Finite(checked.0)
+            }
+        }
     };
 }
 
 macro_rules! saturating {
-    ($($name:ident($value:ty)),*) => {$(
+    ($($name:ident($value:ty, $number:path)),*) => {$(
         impl $name {
+            #[must_use]
+            pub const fn clamped(number: Finite) -> Self {
+                Self(number.0.max(0.0))
+            }
             pub const fn saturating(value: $value) -> Result<Self, NumberError> {
-                match Self::try_new(value) {
-                    Err(NumberError::Negative) => Ok(Self::ZERO),
-                    checked => checked,
+                match Finite::try_new($number(value)) {
+                    Ok(number) => Ok(Self::clamped(number)),
+                    Err(error) => Err(error),
                 }
             }
         }
@@ -93,7 +102,7 @@ checked!(Fraction(f64), checked_fraction, plain, plain);
 
 checked!(FiniteDp(Dp), checked_finite, Dp::get, Dp::new);
 
-saturating!(NonNegative(f64), NonNegativeDp(Dp));
+saturating!(NonNegative(f64, plain), NonNegativeDp(Dp, Dp::get));
 
 impl NonNegativeDp {
     #[must_use]
@@ -119,7 +128,18 @@ impl FiniteDp {
     }
 }
 
+impl From<Finite> for FiniteDp {
+    fn from(length: Finite) -> Self {
+        Self(length.0)
+    }
+}
+
 impl Fraction {
+    #[must_use]
+    pub const fn clamped(number: Finite) -> Self {
+        Self(number.0.clamp(0.0, 1.0))
+    }
+
     pub fn saturating(value: f64) -> Result<Self, NumberError> {
         Self::try_new(value.clamp(0.0, 1.0))
     }

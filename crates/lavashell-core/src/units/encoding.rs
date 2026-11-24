@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    Density, Dp, FiniteDp, Fraction, NonNegative, NonNegativeDp, Positive, PositiveDp, ScaleFactor,
+    Density, Dp, Finite, FiniteDp, Fraction, NonNegative, NonNegativeDp, Positive, PositiveDp,
+    ScaleFactor,
 };
 use crate::encoding::checked_serde;
 
 checked_serde!(
+    Finite(f64),
     NonNegative(f64),
     NonNegativeDp(Dp),
     FiniteDp(Dp),

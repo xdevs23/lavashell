@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::animation::{Animatable, Trajectory, VectorSpace};
+use crate::units::Finite;
 
-pub(super) fn blend<T: Animatable>(from: &T, to: &T, progress: f64) -> T {
+pub(super) fn blend<T: Animatable>(from: &T, to: &T, progress: Finite) -> T {
     let end = to.spanning(from);
     let start = Trajectory::at_rest(from.vector());
     let Trajectory {
@@ -41,7 +42,8 @@ mod tests {
     fn a_quarter_of_the_progress_moves_the_text_weight_a_quarter_of_the_way() -> TestResult {
         let header = shown_as(title(FontWeight::try_new(800.0)?));
         let row = shown_as(title(FontWeight::NORMAL));
-        let text = blend(&header, &row, 0.25).text.required("text blend")?;
+        let quarter = Finite::try_new(0.25)?;
+        let text = blend(&header, &row, quarter).text.required("text blend")?;
         let style = text.applied_to(&title(FontWeight::NORMAL));
         assert_eq!(style.weight, FontWeight::try_new(700.0)?);
         Ok(())

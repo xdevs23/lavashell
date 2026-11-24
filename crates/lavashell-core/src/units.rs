@@ -3,10 +3,12 @@
 mod checked;
 #[cfg(feature = "serde")]
 mod encoding;
+mod finite;
 mod positive;
 mod refresh_rate;
 
 pub use checked::{FiniteDp, Fraction, NonNegative, NonNegativeDp, NumberError};
+pub use finite::Finite;
 pub use positive::{Positive, PositiveDp};
 pub use refresh_rate::RefreshRate;
 
@@ -395,8 +397,14 @@ impl ScaleFactor {
         }
     }
 
-    pub fn saturating(scale: f64) -> Result<Self, NumberError> {
-        Self::try_new(scale.clamp(*Self::RANGE.start(), *Self::RANGE.end()))
+    #[must_use]
+    pub fn log(self) -> Finite {
+        Finite(self.0.ln())
+    }
+
+    #[must_use]
+    pub fn from_log(log: Finite) -> Self {
+        Self(log.exp().0.clamp(*Self::RANGE.start(), *Self::RANGE.end()))
     }
 
     #[must_use]

@@ -5,6 +5,7 @@ use super::{
     VectorSpace,
 };
 use crate::numbers::duration_from_nanos;
+use crate::units::Finite;
 use std::time::Duration;
 
 #[cfg(feature = "serde")]
@@ -323,7 +324,7 @@ fn target<V: VectorSpace>(
         MotionSpec::Instant => (to.clone(), V::zero()),
         MotionSpec::Spring(spring) => {
             MotionScale::sampled([from, to, velocity], |[from, to, velocity]| {
-                let (offset, speed) = spring.sample(&from.sub(to), velocity, elapsed.as_secs_f64());
+                let (offset, speed) = spring.sample(&from.sub(to), velocity, Finite::from(elapsed));
                 (to.add(&offset), speed)
             })
         }
@@ -345,8 +346,8 @@ fn tweened<V: VectorSpace>(
     if time >= tween.duration {
         return (to.clone(), V::zero());
     }
-    let seconds = tween.duration.as_secs_f64();
-    let u = time.as_secs_f64() / seconds;
+    let seconds = Finite::from(tween.duration);
+    let u = Finite::from(time) / seconds;
     let (progress, slope) = tween.easing.sample(u);
     MotionScale::sampled([from, to, velocity], |[from, to, velocity]| {
         let delta = to.sub(from);
@@ -354,16 +355,16 @@ fn tweened<V: VectorSpace>(
             (
                 velocity
                     .scale(seconds)
-                    .sub(&delta.scale(tween.easing.sample(0.0).1)),
-                delta.scale(-tween.easing.sample(1.0).1),
+                    .sub(&delta.scale(tween.easing.sample(Finite::ZERO).1)),
+                delta.scale(-tween.easing.sample(Finite::ONE).1),
             )
         } else {
             (V::zero(), V::zero())
         };
-        let h0 = u - 6.0 * u.powi(3) + 8.0 * u.powi(4) - 3.0 * u.powi(5);
-        let h1 = -4.0 * u.powi(3) + 7.0 * u.powi(4) - 3.0 * u.powi(5);
-        let d0 = 1.0 - 18.0 * u * u + 32.0 * u.powi(3) - 15.0 * u.powi(4);
-        let d1 = -12.0 * u * u + 28.0 * u.powi(3) - 15.0 * u.powi(4);
+        let h0 = u - 6 * u.powi(3) + 8 * u.powi(4) - 3 * u.powi(5);
+        let h1 = -4 * u.powi(3) + 7 * u.powi(4) - 3 * u.powi(5);
+        let d0 = 1 - 18 * u * u + 32 * u.powi(3) - 15 * u.powi(4);
+        let d1 = -12 * u * u + 28 * u.powi(3) - 15 * u.powi(4);
         let p = from
             .add(&delta.scale(progress))
             .add(&v0.scale(h0))
@@ -372,7 +373,7 @@ fn tweened<V: VectorSpace>(
             .scale(slope)
             .add(&v0.scale(d0))
             .add(&v1.scale(d1))
-            .scale(1.0 / seconds);
+            .scale(Finite::ONE / seconds);
         (p, v)
     })
 }
@@ -406,7 +407,7 @@ fn keyframes<T: Animatable>(
     let (frame, sampled) = frames.sample(at);
     let velocity = match ended {
         Some(_) => T::Vector::zero(),
-        None if reverse => sampled.velocity.scale(-1.0),
+        None if reverse => sampled.velocity.scale(-Finite::ONE),
         None => sampled.velocity,
     };
     Sample {

@@ -8,6 +8,7 @@ use crate::animation::Animation;
 use crate::geometry::{Point, Rect};
 use crate::rebuilt::BuiltLike;
 use crate::ui::{Identity, SharedKey, ViewId};
+use crate::units::Finite;
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,13 +16,13 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct Crossing {
     pub from: ViewId,
     pub to: ViewId,
-    pub progress: Animation<f64>,
+    pub progress: Animation<Finite>,
 }
 
 impl Crossing {
-    fn progress_in_flight(&self) -> Option<f64> {
+    fn progress_in_flight(&self) -> Option<Finite> {
         let progress = self.progress.get();
-        (!matches!(progress, 0.0 | 1.0)).then_some(progress)
+        (progress != Finite::ZERO && progress != Finite::ONE).then_some(progress)
     }
 }
 
@@ -49,7 +50,7 @@ pub(super) enum Crossed {
 pub(super) struct Flight {
     pub pair: Pair,
     pub outer: Option<Pair>,
-    pub progress: f64,
+    pub progress: Finite,
 }
 
 #[derive(Default)]
@@ -101,7 +102,7 @@ impl View {
         shared
     }
 
-    fn add_flights(&self, crossings: &mut Crossings, pairs: &[Pair], progress: f64) {
+    fn add_flights(&self, crossings: &mut Crossings, pairs: &[Pair], progress: Finite) {
         let paired: BTreeSet<usize> = pairs.iter().map(|pair| pair.to).collect();
         let arounds = (pairs.iter()).filter_map(|&pair| Some((pair, self.around(pair)?)));
         for (pair, around) in arounds {
@@ -121,7 +122,7 @@ impl View {
         }
     }
 
-    fn blended(&self, pair: Pair, progress: f64) -> VisualAppearance {
+    fn blended(&self, pair: Pair, progress: Finite) -> VisualAppearance {
         let from = VisualAppearance::of(&self.nodes[pair.from]);
         let to = VisualAppearance::of(&self.nodes[pair.to]);
         flight::blend(&from, &to, progress)

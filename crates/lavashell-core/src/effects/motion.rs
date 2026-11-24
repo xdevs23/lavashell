@@ -3,9 +3,9 @@ use super::{Backdrop, Glass, Material, Shadow, ShapedMaterial, Stroke};
 use crate::animation::{Composite, Fading, composite_fields};
 use crate::brush::Brush;
 use crate::color::{ColorIn, ColorInterpolation};
-use crate::geometry::{Color, FinitePoint, Point};
+use crate::geometry::{Color, FinitePoint};
 use crate::shape::Corners;
-use crate::units::{Dp, FiniteDp, NonNegative, NonNegativeDp};
+use crate::units::{FiniteDp, NonNegative, NonNegativeDp};
 
 mod brush;
 #[cfg(test)]
@@ -61,7 +61,7 @@ impl Composite for Material {
 composite_fields! {
     pub struct StrokeParts {
         color: ColorIn,
-        width: Dp,
+        width: NonNegativeDp,
     }
 }
 
@@ -71,14 +71,14 @@ impl Composite for Interpolated<Stroke> {
     fn parts(&self) -> StrokeParts {
         StrokeParts {
             color: self.in_space(self.value.color),
-            width: self.value.width.get(),
+            width: self.value.width,
         }
     }
 
     fn with_parts(&self, parts: StrokeParts) -> Self {
         self.with_value(Stroke {
             color: parts.color.color,
-            width: NonNegativeDp::saturating(parts.width).unwrap_or(self.value.width),
+            width: parts.width,
             ..self.value
         })
     }
@@ -88,7 +88,7 @@ impl Fading for Interpolated<Stroke> {
     fn faded(&self) -> Self {
         self.with_parts(StrokeParts {
             color: self.in_space(transparent(self.value.color)),
-            width: Dp::ZERO,
+            width: NonNegativeDp::ZERO,
         })
     }
 }
@@ -96,9 +96,9 @@ impl Fading for Interpolated<Stroke> {
 composite_fields! {
     pub struct ShadowParts {
         color: ColorIn,
-        offset: Point,
-        blur: Dp,
-        spread: Dp,
+        offset: FinitePoint,
+        blur: NonNegativeDp,
+        spread: FiniteDp,
     }
 }
 
@@ -109,20 +109,19 @@ impl Composite for Interpolated<Shadow> {
         let shadow = &self.value;
         ShadowParts {
             color: self.in_space(shadow.color),
-            offset: shadow.offset.get(),
-            blur: shadow.blur.get(),
-            spread: shadow.spread.get(),
+            offset: shadow.offset,
+            blur: shadow.blur,
+            spread: shadow.spread,
         }
     }
 
     fn with_parts(&self, parts: ShadowParts) -> Self {
-        let shadow = &self.value;
         self.with_value(Shadow {
             color: parts.color.color,
-            offset: FinitePoint::try_new(parts.offset).unwrap_or(shadow.offset),
-            blur: NonNegativeDp::saturating(parts.blur).unwrap_or(shadow.blur),
-            spread: FiniteDp::try_new(parts.spread).unwrap_or(shadow.spread),
-            inset: shadow.inset,
+            offset: parts.offset,
+            blur: parts.blur,
+            spread: parts.spread,
+            inset: self.value.inset,
         })
     }
 }
@@ -138,9 +137,9 @@ impl Fading for Interpolated<Shadow> {
 
 composite_fields! {
     pub struct GlassParts {
-        refraction: Dp,
-        dispersion: Dp,
-        rim: f64,
+        refraction: NonNegativeDp,
+        dispersion: NonNegativeDp,
+        rim: NonNegative,
     }
 }
 
@@ -149,17 +148,17 @@ impl Composite for Glass {
 
     fn parts(&self) -> GlassParts {
         GlassParts {
-            refraction: self.refraction.get(),
-            dispersion: self.dispersion.get(),
-            rim: self.rim.get(),
+            refraction: self.refraction,
+            dispersion: self.dispersion,
+            rim: self.rim,
         }
     }
 
     fn with_parts(&self, parts: GlassParts) -> Self {
         Self {
-            refraction: NonNegativeDp::saturating(parts.refraction).unwrap_or(self.refraction),
-            dispersion: NonNegativeDp::saturating(parts.dispersion).unwrap_or(self.dispersion),
-            rim: NonNegative::saturating(parts.rim).unwrap_or(self.rim),
+            refraction: parts.refraction,
+            dispersion: parts.dispersion,
+            rim: parts.rim,
         }
     }
 }
@@ -167,31 +166,28 @@ impl Composite for Glass {
 impl Fading for Glass {
     fn faded(&self) -> Self {
         self.with_parts(GlassParts {
-            refraction: Dp::ZERO,
-            dispersion: Dp::ZERO,
-            rim: 0.0,
+            refraction: NonNegativeDp::ZERO,
+            dispersion: NonNegativeDp::ZERO,
+            rim: NonNegative::ZERO,
         })
     }
 }
 
 impl Composite for Backdrop {
-    type Parts = (Dp, Option<Glass>);
+    type Parts = (NonNegativeDp, Option<Glass>);
 
-    fn parts(&self) -> (Dp, Option<Glass>) {
-        (self.blur.get(), self.glass)
+    fn parts(&self) -> (NonNegativeDp, Option<Glass>) {
+        (self.blur, self.glass)
     }
 
-    fn with_parts(&self, (blur, glass): (Dp, Option<Glass>)) -> Self {
-        Self {
-            blur: NonNegativeDp::saturating(blur).unwrap_or(self.blur),
-            glass,
-        }
+    fn with_parts(&self, (blur, glass): (NonNegativeDp, Option<Glass>)) -> Self {
+        Self { blur, glass }
     }
 }
 
 impl Fading for Backdrop {
     fn faded(&self) -> Self {
-        self.with_parts((Dp::ZERO, self.glass.as_ref().map(Fading::faded)))
+        self.with_parts((NonNegativeDp::ZERO, self.glass.as_ref().map(Fading::faded)))
     }
 }
 

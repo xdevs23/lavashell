@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::motion_scale::MotionScale;
 use super::{Animatable, Easing, Trajectory, VectorSpace};
+use crate::units::Finite;
 use std::time::Duration;
 
 #[derive(Clone, PartialEq)]
@@ -126,8 +127,8 @@ impl<T: Animatable> Keyframes<T> {
                 Trajectory::at_rest(self.last().vector()),
             );
         };
-        let seconds = after.at.saturating_sub(before.at).as_secs_f64();
-        let along = elapsed.saturating_sub(before.at).as_secs_f64() / seconds;
+        let seconds = Finite::from(after.at.saturating_sub(before.at));
+        let along = Finite::from(elapsed.saturating_sub(before.at)) / seconds;
         let start = Trajectory {
             velocity: before.tangent.clone().unwrap_or_else(T::Vector::zero),
             ..Trajectory::at_rest(before.value.vector())
@@ -150,13 +151,13 @@ impl<T: Animatable> Keyframes<T> {
                     let (smooth, smooth_slope) = Easing::Smooth.sample(along);
                     let p = from
                         .add(&delta.scale(smooth))
-                        .add(&v0.scale(along * (1.0 - along).powi(2)))
-                        .add(&v1.scale(along * along * (along - 1.0)));
+                        .add(&v0.scale(along * (1 - along).powi(2)))
+                        .add(&v1.scale(along * along * (along - 1)));
                     let v = delta
                         .scale(smooth_slope)
-                        .add(&v0.scale(1.0 - 4.0 * along + 3.0 * along * along))
-                        .add(&v1.scale(3.0 * along * along - 2.0 * along))
-                        .scale(1.0 / seconds);
+                        .add(&v0.scale(1 - 4 * along + 3 * along * along))
+                        .add(&v1.scale(3 * along * along - 2 * along))
+                        .scale(Finite::ONE / seconds);
                     (p, v)
                 } else {
                     let (progress, slope) = before.easing.sample(along);

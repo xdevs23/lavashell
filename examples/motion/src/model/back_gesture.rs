@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::Error;
 use lavashell::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -8,15 +9,15 @@ pub enum Page {
 }
 
 impl Page {
-    fn progress(self) -> f64 {
+    fn progress(self) -> Finite {
         match self {
-            Self::Display => 0.0,
-            Self::Settings => 1.0,
+            Self::Display => Finite::ZERO,
+            Self::Settings => Finite::ONE,
         }
     }
 
-    fn nearest(progress: f64) -> Self {
-        if progress < 0.5 {
+    fn nearest(progress: Finite) -> Self {
+        if progress.get() < 0.5 {
             Self::Display
         } else {
             Self::Settings
@@ -42,12 +43,12 @@ impl BackMotion {
 #[derive(Clone, Copy, Default)]
 struct Grab {
     x: Dp,
-    progress: f64,
+    progress: Finite,
 }
 
 #[derive(Clone)]
 pub struct BackGesture {
-    pub progress: Animation<f64>,
+    pub progress: Animation<Finite>,
     page: State<Page>,
     grab: State<Grab>,
 }
@@ -70,7 +71,7 @@ impl BackGesture {
         self.land(page, motion.landing())
     }
 
-    pub fn drag(&self, drag: DragInput, motion: BackMotion) -> Result<(), AnimationError> {
+    pub fn drag(&self, drag: DragInput, motion: BackMotion) -> Result<(), Error> {
         match drag.phase {
             DragPhase::Started => {
                 let progress = self.progress.get();
@@ -81,18 +82,23 @@ impl BackGesture {
                 Ok(())
             }
             DragPhase::Moved => match motion {
-                BackMotion::FollowsFinger { .. } => self.progress.snap(self.dragged(drag)),
+                BackMotion::FollowsFinger { .. } => {
+                    (self.progress.snap(self.dragged(drag)?)).map_err(Error::Motion)
+                }
                 BackMotion::Jumps => Ok(()),
             },
-            DragPhase::Ended => self.go_to(Page::nearest(self.dragged(drag)), motion),
-            DragPhase::Cancelled => self.go_to(self.page.get(), motion),
+            DragPhase::Ended => {
+                (self.go_to(Page::nearest(self.dragged(drag)?), motion)).map_err(Error::Motion)
+            }
+            DragPhase::Cancelled => self.go_to(self.page.get(), motion).map_err(Error::Motion),
         }
     }
 
-    fn dragged(&self, drag: DragInput) -> f64 {
+    fn dragged(&self, drag: DragInput) -> Result<Finite, Error> {
         let grab = self.grab.get();
-        let share = (drag.position.x - grab.x) / drag.size.width;
-        (grab.progress + share).clamp(0.0, 1.0)
+        let moved = (drag.position.x - grab.x) / drag.size.width;
+        let share = Finite::try_new(moved).map_err(Error::Drag)?;
+        Ok((grab.progress + share).clamp(Finite::ZERO, Finite::ONE))
     }
 
     fn land(&self, page: Page, landing: MotionSpec) -> Result<(), AnimationError> {

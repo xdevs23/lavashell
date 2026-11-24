@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::VectorSpace;
+use crate::units::Finite;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct MotionScale {
-    factor: f64,
+    factor: Finite,
 }
 
 impl MotionScale {
@@ -19,7 +20,7 @@ impl MotionScale {
     }
 
     pub(super) fn restored<V: VectorSpace>(self, vector: &V) -> V {
-        vector.saturating_scale(1.0 / self.factor)
+        vector.scale(Finite::ONE / self.factor)
     }
 
     pub(super) fn sampled<V: VectorSpace, const N: usize>(
@@ -33,11 +34,10 @@ impl MotionScale {
     }
 }
 
-fn unit_factor(largest: f64) -> f64 {
-    if largest.is_normal() {
-        1.0 / f64::from_bits(largest.to_bits() & f64::INFINITY.to_bits())
-    } else {
-        1.0
+fn unit_factor(largest: f64) -> Finite {
+    match Finite::try_new(largest) {
+        Ok(finite) if largest.is_normal() => Finite::ONE / finite.power_of_two_floor(),
+        _ => Finite::ONE,
     }
 }
 

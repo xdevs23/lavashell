@@ -6,7 +6,7 @@ use crate::{
     output::finest_step,
     reactive::{Phase, Scope},
     test_error::{Required, TestError, TestResult},
-    units::{Dp, DpExt},
+    units::{Dp, DpExt, Finite},
 };
 use std::time::Duration;
 
@@ -97,11 +97,14 @@ fn analytic_velocity_matches_the_derivative_in_all_damping_regimes() -> TestResu
         let x = Vector([120.0]);
         let v = Vector([-37.0]);
         let time = 0.087;
-        let (_position_is_not_compared, speed) = spring.sample(&x, &v, time);
+        let position_at = |seconds: f64| {
+            Finite::try_new(seconds).map(|seconds| spring.sample(&x, &v, seconds).0.0[0])
+        };
+        let (_position_is_not_compared, speed) = spring.sample(&x, &v, Finite::try_new(time)?);
         let closes = closes_with_step(2.0, |step| {
-            let (before, _speed_before_is_not_compared) = spring.sample(&x, &v, time - step);
-            let (after, _speed_after_is_not_compared) = spring.sample(&x, &v, time + step);
-            ((after.0[0] - before.0[0]) / (2.0 * step) - speed.0[0]).abs()
+            let slope = position_at(time + step)
+                .and_then(|after| Ok((after - position_at(time - step)?) / (2.0 * step)));
+            slope.map_or(f64::NAN, |slope| (slope - speed.0[0]).abs())
         });
         assert!(closes, "{damping}");
     }
@@ -109,24 +112,14 @@ fn analytic_velocity_matches_the_derivative_in_all_damping_regimes() -> TestResu
 }
 
 #[test]
-fn bezier_inversion_matches_known_curve_and_handles_flat_tangents() -> TestResult {
+fn bezier_inversion_matches_known_curve() -> TestResult {
     let identity = Easing::cubic_bezier(0.0, 0.0, 1.0, 1.0)?;
     for i in 0..=1000 {
-        let x = f64::from(i) / 1000.0;
+        let x = Finite::try_new(f64::from(i) / 1000.0)?;
         assert!(
-            (identity.sample(x).0 - x).abs() <= finest_step() / 2.0,
-            "{x}"
+            (identity.sample(x).0.get() - x.get()).abs() <= finest_step() / 2.0,
+            "{x:?}"
         );
-    }
-    for curve in [
-        Easing::EASE,
-        Easing::cubic_bezier(0.16, 1.0, 0.3, 1.0)?,
-        Easing::Smooth,
-    ] {
-        for i in 1..1000 {
-            let (value, slope) = curve.sample(f64::from(i) / 1000.0);
-            assert!(value.is_finite() && slope.is_finite());
-        }
     }
     assert!(Easing::cubic_bezier(-1.0, 0.0, 1.0, 1.0).is_err());
     Ok(())
@@ -424,10 +417,9 @@ fn a_scale_animated_past_its_range_is_the_nearest_end() -> TestResult {
         ScaleFactor::try_new(*range.end())?,
     );
     for scale in [smallest, largest] {
-        for (overshoot, end) in [(-1000.0, smallest), (1000.0, largest)] {
-            assert_eq!(scale.with_parts(scale.parts() + overshoot), end);
+        for (overshoot, end) in [(-1000, smallest), (1000, largest)] {
+            assert_eq!(scale.at(scale.vector() + overshoot), end);
         }
-        assert_eq!(scale.with_parts(f64::NAN), scale);
     }
     Ok(())
 }

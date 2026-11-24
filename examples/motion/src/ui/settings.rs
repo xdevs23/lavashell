@@ -100,8 +100,9 @@ pub(super) fn settings(ui: &mut Ui, demo: &Demo, width: Dp, reduced: bool) {
     });
 }
 
-fn slid(progress: &Animation<f64>, x_at: impl Fn(f64) -> Dp + 'static) -> Modifier {
-    Modifier::new().offset(Deferred::<f64>::from(progress).map(x_at), Dp::ZERO)
+fn slid(progress: &Animation<Finite>, x_at: impl Fn(f64) -> Dp + 'static) -> Modifier {
+    let x = Deferred::<Finite>::from(progress).map(move |at| x_at(at.get()));
+    Modifier::new().offset(x, Dp::ZERO)
 }
 
 fn settings_list(ui: &mut Ui, demo: &Demo, motion: BackMotion, open: bool, colors: &Palette) {

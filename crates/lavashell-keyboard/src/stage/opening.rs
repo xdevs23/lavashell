@@ -43,7 +43,13 @@ impl Animatable for Opening {
 
     fn retarget(&self, previous: &Self, current: Trajectory<Vector<1>>) -> Trajectory<Vector<1>> {
         let velocity = if previous.panel > Dp::ZERO {
-            current.velocity.scale(self.panel / previous.panel)
+            let ratio = (self.panel / previous.panel).min(f64::MAX);
+            Vector(
+                current
+                    .velocity
+                    .0
+                    .map(|speed| (speed * ratio).clamp(-f64::MAX, f64::MAX)),
+            )
         } else {
             Vector::zero()
         };
@@ -73,6 +79,24 @@ mod tests {
         assert_eq!(carried.position, Vector([100.0]));
         assert_eq!(carried.velocity, Vector([200.0]));
         assert_eq!(carried.end, Vector([0.0]));
+    }
+
+    #[test]
+    fn a_speed_carried_from_a_panel_of_almost_no_height_saturates() {
+        let (tiny, high) = (
+            Opening::new(1.0, f64::MIN_POSITIVE.dp()),
+            Opening::new(1.0, 400.dp()),
+        );
+        let carried = |speed: f64| {
+            let moving = Trajectory {
+                position: Vector([0.0]),
+                velocity: Vector([speed]),
+                end: tiny.vector(),
+            };
+            high.retarget(&tiny, moving).velocity
+        };
+        assert_eq!(carried(0.0), Vector([0.0]));
+        assert_eq!(carried(1.0), Vector([f64::MAX]));
     }
 
     #[test]

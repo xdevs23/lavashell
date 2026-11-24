@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_error::TestResult;
+use crate::units::Finite;
 use std::time::Duration;
 
 #[test]
@@ -41,7 +42,7 @@ fn springs_follow_a_runge_kutta_reference_on_both_sides_of_critical_damping() ->
             let (value, speed) = spring.sample(
                 &Vector([start]),
                 &Vector([start_velocity]),
-                f64::from(i) * step,
+                Finite::try_new(f64::from(i) * step)?,
             );
             assert!(
                 (value.0[0] - expected_position).abs() <= rounding,

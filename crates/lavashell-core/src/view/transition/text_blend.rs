@@ -14,7 +14,7 @@ pub(in crate::view) struct TextBlend {
 composite_fields! {
     pub(in crate::view) struct TextBlendParts {
         color: ColorIn,
-        weight: f64,
+        weight: FontWeight,
         letter_spacing: f64,
     }
 }
@@ -44,7 +44,7 @@ impl Composite for TextBlend {
     fn parts(&self) -> TextBlendParts {
         TextBlendParts {
             color: self.color,
-            weight: self.weight.get(),
+            weight: self.weight,
             letter_spacing: self.letter_spacing.get(),
         }
     }
@@ -52,7 +52,7 @@ impl Composite for TextBlend {
     fn with_parts(&self, parts: TextBlendParts) -> Self {
         Self {
             color: parts.color,
-            weight: FontWeight::saturating(parts.weight).unwrap_or(self.weight),
+            weight: parts.weight,
             letter_spacing: Em::new(parts.letter_spacing),
         }
     }

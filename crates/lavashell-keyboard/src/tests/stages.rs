@@ -238,7 +238,7 @@ fn the_content_of_an_island_shows_again_once_the_glass_is_back_but_one_pixel()
     let pixel = 1.dp();
     let start = Vector([300.0]);
     let rest = Vector([0.0]);
-    let left = |time: Duration| spring.sample(&start, &rest, time.as_secs_f64()).0.0[0];
+    let left = |time: Duration| spring.sample(&start, &rest, Finite::from(time)).0.0[0];
     let time = look::hide_time(300.dp(), pixel)?;
     assert!(left(time) <= pixel.get(), "back but one pixel");
     assert!(

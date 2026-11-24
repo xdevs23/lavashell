@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Animatable, Trajectory, VectorSpace};
-use crate::units::Dp;
+use crate::units::{Dp, Finite};
 
 impl<V: VectorSpace> VectorSpace for Vec<V> {
     fn zero() -> Self {
@@ -21,12 +21,8 @@ impl<V: VectorSpace> VectorSpace for Vec<V> {
             .collect()
     }
 
-    fn scale(&self, factor: f64) -> Self {
+    fn scale(&self, factor: Finite) -> Self {
         self.iter().map(|v| v.scale(factor)).collect()
-    }
-
-    fn saturating_scale(&self, factor: f64) -> Self {
-        self.iter().map(|v| v.saturating_scale(factor)).collect()
     }
 
     fn max_abs(&self) -> f64 {

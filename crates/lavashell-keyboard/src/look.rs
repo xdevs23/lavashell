@@ -442,7 +442,7 @@ pub(crate) fn hide_time(distance: Dp, pixel: Dp) -> Result<Duration, AnimationEr
     let start = Vector([distance.get()]);
     let covered = |time: Duration| {
         let (left, _velocity_does_not_decide) =
-            spring.sample(&start, &Vector([0.0]), time.as_secs_f64());
+            spring.sample(&start, &Vector([0.0]), Finite::from(time));
         left.0[0] <= pixel.get()
     };
     spring.first_time(covered).ok_or(AnimationError::Value)

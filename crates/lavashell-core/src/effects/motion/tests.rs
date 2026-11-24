@@ -5,9 +5,10 @@ use crate::brush::Brush;
 use crate::color::HuePath;
 use crate::color::samples::{BLUE, GREEN, VIOLET, assert_halfway_from_blue_to_violet};
 use crate::float_asserts::assert_f64_eq;
+use crate::geometry::Point;
 use crate::gradient::{ColorStop, Gradient, GradientKind};
 use crate::test_error::{Required, TestError, TestResult};
-use crate::units::{DpExt, NumberError};
+use crate::units::{Dp, DpExt, NumberError};
 use std::time::Duration;
 
 fn linear_second() -> Tween {
@@ -91,6 +92,17 @@ fn a_material_moves_every_part_together_with_its_colors_in_oklch() -> TestResult
     );
     assert_f64_eq(end.border.required("border")?.width.get().get(), 4.0);
     assert_eq!(end.shadows.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_shadow_offset_across_the_whole_range_is_halfway_at_half_the_time() -> TestResult {
+    let shadowed = |x: f64| -> Result<Material, NumberError> {
+        let offset = Point::new(Dp::new(x), Dp::ZERO);
+        Ok(Material::new(BLUE).shadow(Shadow::new(BLUE, Dp::ZERO, offset)?))
+    };
+    let [middle] = motion(shadowed(-1e308)?, shadowed(1e308)?, [500])?;
+    assert_f64_eq(middle.shadows[0].offset.get().x.get(), 0.0);
     Ok(())
 }
 

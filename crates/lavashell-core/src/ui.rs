@@ -46,7 +46,7 @@ use crate::protected_text::ProtectedInput;
 use crate::reactive::State;
 use crate::scene::{DrawContext, Drawing, Icon, TEXT_STYLE, TextStyle};
 use crate::style::{INTERACTION_STYLE, InteractionStyle};
-use crate::units::Dp;
+use crate::units::{Dp, Finite};
 use crate::view::{ComponentError, ComponentFailure, CompositionError, Crossing, NodeName};
 use std::cell::RefCell;
 use std::hash::Hash;
@@ -261,7 +261,7 @@ impl Ui {
         view
     }
 
-    pub fn crossing(&mut self, from: ViewId, to: ViewId, progress: &Animation<f64>) {
+    pub fn crossing(&mut self, from: ViewId, to: ViewId, progress: &Animation<Finite>) {
         let progress = progress.clone();
         let crossing = Crossing { from, to, progress };
         self.nodes[self.parent].crossings.push(crossing);

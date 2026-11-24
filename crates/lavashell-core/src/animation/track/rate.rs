@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Animation;
 use crate::animation::Animatable;
+use crate::units::Finite;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PlaybackRateError {
@@ -16,24 +17,28 @@ pub enum PlaybackRateError {
     derive(serde::Serialize, serde::Deserialize),
     serde(try_from = "f64", into = "f64")
 )]
-pub struct PlaybackRate(f64);
+pub struct PlaybackRate(Finite);
 
 impl PlaybackRate {
-    pub const ONE: Self = Self(1.0);
+    pub const ONE: Self = Self(Finite::ONE);
 
     pub const fn try_new(rate: f64) -> Result<Self, PlaybackRateError> {
-        if !rate.is_finite() {
-            Err(PlaybackRateError::NotFinite)
-        } else if rate <= 0.0 {
-            Err(PlaybackRateError::NotPositive)
-        } else {
-            Ok(Self(rate))
+        match Finite::try_new(rate) {
+            Err(_) => Err(PlaybackRateError::NotFinite),
+            Ok(_) if rate <= 0.0 => Err(PlaybackRateError::NotPositive),
+            Ok(finite) => Ok(Self(finite)),
         }
     }
 
     #[must_use]
     pub const fn get(self) -> f64 {
-        self.0
+        self.0.get()
+    }
+}
+
+impl From<PlaybackRate> for Finite {
+    fn from(rate: PlaybackRate) -> Self {
+        rate.0
     }
 }
 

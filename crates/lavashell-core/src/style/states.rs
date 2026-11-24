@@ -196,7 +196,7 @@ composite_fields! {
         material: Option<Interpolated<ShapedMaterial>>,
         content: Option<ContentColor>,
         scale: ScaleFactor,
-        opacity: f64,
+        opacity: Fraction,
     }
 }
 
@@ -210,7 +210,7 @@ impl Composite for AnimatedAppearance {
             material: self.material.clone(),
             content: self.content,
             scale: self.scale,
-            opacity: self.opacity.get(),
+            opacity: self.opacity,
         }
     }
 
@@ -229,7 +229,7 @@ impl Composite for AnimatedAppearance {
             material: parts.material,
             content: parts.content,
             scale: parts.scale,
-            opacity: Fraction::saturating(parts.opacity).unwrap_or(self.opacity),
+            opacity: parts.opacity,
         }
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::VectorSpace;
 use super::motion_scale::MotionScale;
+use crate::units::Finite;
 use std::time::Duration;
 
 const TICK: Duration = Duration::from_nanos(1);
@@ -12,8 +13,8 @@ const TICK: Duration = Duration::from_nanos(1);
     serde(try_from = "SpringParts")
 )]
 pub struct Spring {
-    frequency: f64,
-    damping: f64,
+    frequency: Finite,
+    damping: Finite,
 }
 
 #[cfg(feature = "serde")]
@@ -70,25 +71,34 @@ impl Spring {
     }
 
     const fn checked(frequency: f64, damping: f64) -> Result<Self, SpringError> {
-        let frequency_positive = frequency.is_finite() && frequency > 0.0;
-        let damping_positive = damping.is_finite() && damping > 0.0;
-        if frequency_positive && damping_positive && (frequency * damping).is_finite() {
-            Ok(Self { frequency, damping })
-        } else {
-            Err(SpringError::OutOfRange)
+        match (Finite::try_new(frequency), Finite::try_new(damping)) {
+            (Ok(finite_frequency), Ok(finite_damping))
+                if frequency > 0.0 && damping > 0.0 && (frequency * damping).is_finite() =>
+            {
+                Ok(Self {
+                    frequency: finite_frequency,
+                    damping: finite_damping,
+                })
+            }
+            _ => Err(SpringError::OutOfRange),
         }
     }
 
     #[must_use]
-    pub fn sample<V: VectorSpace>(&self, displacement: &V, velocity: &V, seconds: f64) -> (V, V) {
+    pub fn sample<V: VectorSpace>(
+        &self,
+        displacement: &V,
+        velocity: &V,
+        seconds: Finite,
+    ) -> (V, V) {
         MotionScale::sampled([displacement, velocity], |[displacement, velocity]| {
             self.motion(displacement, velocity, seconds)
         })
     }
 
-    fn motion<V: VectorSpace>(&self, displacement: &V, velocity: &V, seconds: f64) -> (V, V) {
-        let t = seconds.max(0.0);
-        if self.damping < 1.0 {
+    fn motion<V: VectorSpace>(&self, displacement: &V, velocity: &V, seconds: Finite) -> (V, V) {
+        let t = seconds.max(Finite::ZERO);
+        if self.damping < Finite::ONE {
             self.underdamped(displacement, velocity, t)
         } else {
             self.overdamped(displacement, velocity, t)
@@ -100,15 +110,17 @@ impl Spring {
     }
 
     fn extent<V: VectorSpace>(&self, position: &V, speed: &V) -> f64 {
-        position.max_abs().hypot(speed.max_abs() / self.frequency)
+        position
+            .max_abs()
+            .hypot(speed.max_abs() / self.frequency.get())
     }
 
-    fn underdamped<V: VectorSpace>(&self, displacement: &V, velocity: &V, t: f64) -> (V, V) {
-        let damped_frequency = self.frequency * (1.0 - self.damping * self.damping).sqrt();
+    fn underdamped<V: VectorSpace>(&self, displacement: &V, velocity: &V, t: Finite) -> (V, V) {
+        let damped_frequency = self.frequency * (1 - self.damping * self.damping).sqrt();
         let decay_rate = self.damping * self.frequency;
         let sine_weight = velocity
             .add(&displacement.scale(decay_rate))
-            .scale(1.0 / damped_frequency);
+            .scale(Finite::ONE / damped_frequency);
         let (sin, cos) = (damped_frequency * t).sin_cos();
         let decay = (-decay_rate * t).exp();
         let oscillation = displacement.scale(cos).add(&sine_weight.scale(sin));
@@ -119,8 +131,8 @@ impl Spring {
         (oscillation.scale(decay), speed.scale(decay))
     }
 
-    fn overdamped<V: VectorSpace>(&self, displacement: &V, velocity: &V, t: f64) -> (V, V) {
-        let root = (self.damping - 1.0).sqrt() * (self.damping + 1.0).sqrt();
+    fn overdamped<V: VectorSpace>(&self, displacement: &V, velocity: &V, t: Finite) -> (V, V) {
+        let root = (self.damping - 1).sqrt() * (self.damping + 1).sqrt();
         let slow_rate = self.frequency / (self.damping + root);
         let fast_rate = self.frequency * (self.damping + root);
         let drive = velocity.add(&displacement.scale(slow_rate));
@@ -145,7 +157,7 @@ impl Spring {
         let displacement = scale.reduced(from).sub(&scale.reduced(to));
         let velocity = scale.reduced(velocity);
         self.first_time(|time| {
-            let (position, speed) = self.motion(&displacement, &velocity, time.as_secs_f64());
+            let (position, speed) = self.motion(&displacement, &velocity, Finite::from(time));
             self.settled(&scale.restored(&position), &scale.restored(&speed), step)
         })
     }
@@ -154,7 +166,8 @@ impl Spring {
         if done(Duration::ZERO) {
             return Some(Duration::ZERO);
         }
-        let period = Duration::try_from_secs_f64(std::f64::consts::TAU / self.frequency).ok()?;
+        let period =
+            Duration::try_from_secs_f64(std::f64::consts::TAU / self.frequency.get()).ok()?;
         let (mut moving, mut resting) = (Duration::ZERO, period.max(TICK));
         while !done(resting) {
             moving = resting;
@@ -175,8 +188,12 @@ impl Spring {
     }
 }
 
-fn saturation(x: f64) -> f64 {
-    if x == 0.0 { 1.0 } else { -(-x).exp_m1() / x }
+fn saturation(x: Finite) -> Finite {
+    if x == Finite::ZERO {
+        Finite::ONE
+    } else {
+        -(-x).exp_m1() / x
+    }
 }
 
 #[macro_export]
@@ -196,8 +213,8 @@ mod tests {
     #[test]
     fn unit_mass_with_stiffness_100_and_damping_20_is_critically_damped() -> TestResult {
         let spring = Spring::physical(1.0, 100.0, 20.0)?;
-        assert_f64_eq(spring.frequency, 100.0_f64.sqrt());
-        assert_f64_eq(spring.damping, 1.0);
+        assert_f64_eq(spring.frequency.get(), 100.0_f64.sqrt());
+        assert_f64_eq(spring.damping.get(), 1.0);
         Ok(())
     }
 
@@ -227,7 +244,7 @@ mod tests {
         let spring = Spring::new(Duration::from_millis(400), 0.5)?;
         let still = Vector([0.0]);
         let settled = |displacement: &Vector<1>, time: Duration| {
-            let (position, speed) = spring.sample(displacement, &still, time.as_secs_f64());
+            let (position, speed) = spring.sample(displacement, &still, Finite::from(time));
             spring.settled(&position, &speed, 1.0)
         };
         let near = Vector([100.0]);
@@ -259,7 +276,7 @@ mod tests {
     fn a_motion_without_displacement_and_velocity_is_done_at_once() -> TestResult {
         let spring = Spring::new(Duration::from_millis(400), 1.0)?;
         let still = Vector([0.0]);
-        let (position, speed) = spring.sample(&still, &still, 0.0);
+        let (position, speed) = spring.sample(&still, &still, Finite::ZERO);
         assert_eq!((position, speed), (still, still));
         assert!(spring.settled(&position, &speed, 0.0));
         assert_eq!(
@@ -277,7 +294,7 @@ mod tests {
             .rest(&far, &still, &still, 1.0)
             .required("rest time")?;
         assert!(rest > Duration::ZERO);
-        let (position, speed) = spring.sample(&far, &still, 0.1);
+        let (position, speed) = spring.sample(&far, &still, Finite::try_new(0.1)?);
         assert!(position.0[0].abs() < f64::MAX, "{position:?}");
         assert!(speed.0[0] < 0.0 && speed.0[0].is_finite(), "{speed:?}");
         Ok(())
@@ -291,7 +308,7 @@ mod tests {
             .rest(&still, &still, &pushed, 1.0)
             .required("rest time")?;
         assert!(rest > Duration::ZERO);
-        let (position, speed) = spring.sample(&still, &pushed, rest.as_secs_f64());
+        let (position, speed) = spring.sample(&still, &pushed, Finite::from(rest));
         assert!(spring.settled(&position, &speed, 1.0));
         Ok(())
     }
@@ -299,9 +316,10 @@ mod tests {
     #[test]
     fn overdamped_motion_approaches_critical_motion_as_the_damping_approaches_critical()
     -> TestResult {
+        let time = Finite::try_new(0.3)?;
         let motion = |damping: f64| -> Result<_, SpringError> {
             let spring = Spring::new(Duration::from_millis(400), damping)?;
-            Ok(spring.sample(&Vector([100.0]), &Vector([-40.0]), 0.3))
+            Ok(spring.sample(&Vector([100.0]), &Vector([-40.0]), time))
         };
         let (critical, critical_speed) = motion(1.0)?;
         let gaps =
@@ -323,10 +341,19 @@ mod tests {
     #[test]
     fn a_heavily_overdamped_motion_follows_its_slow_decay() -> TestResult {
         let spring = Spring::new(Duration::from_millis(400), 1000.0)?;
-        let root = (spring.damping - 1.0).sqrt() * (spring.damping + 1.0).sqrt();
-        let slow_rate = spring.frequency / (spring.damping + root);
-        let (position, speed) = spring.sample(&Vector([1.0]), &Vector([0.0]), 2.0);
+        let damping = spring.damping.get();
+        let root = (damping - 1.0).sqrt() * (damping + 1.0).sqrt();
+        let slow_rate = spring.frequency.get() / (damping + root);
+        let (position, speed) = spring.sample(&Vector([1.0]), &Vector([0.0]), Finite::from(2));
         assert_f64_eq(speed.0[0] / position.0[0], -slow_rate);
+        Ok(())
+    }
+
+    #[test]
+    fn an_overdamped_motion_whose_fast_rate_overflows_starts_where_it_is() -> TestResult {
+        let spring = Spring::checked(1e308, 1.5)?;
+        let (position, speed) = spring.sample(&Vector([1.0]), &Vector([0.0]), Finite::ZERO);
+        assert_eq!((position, speed), (Vector([1.0]), Vector([0.0])));
         Ok(())
     }
 }

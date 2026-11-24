@@ -167,7 +167,12 @@ impl Space {
         }
         let reach = f64::EPSILON.cbrt() * current.position.max_abs().max(1.0);
         let step = reach / speed;
-        let at = |time: f64| convert(current.position.add(&current.velocity.scale(time)));
+        let moved = |time: f64| {
+            Vector(std::array::from_fn(|i| {
+                current.position.0[i] + current.velocity.0[i] * time
+            }))
+        };
+        let at = |time: f64| convert(moved(time));
         let (ahead, behind) = (at(step), at(-step));
         let span = 2.0 * step;
         let mut change: [f64; 4] = std::array::from_fn(|i| (ahead[i] - behind[i]) / span);

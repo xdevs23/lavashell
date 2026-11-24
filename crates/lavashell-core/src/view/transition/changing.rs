@@ -38,9 +38,9 @@ impl Changing {
                 &presence_velocity.offset.0,
             )
             || changes(
-                &presence_from.scale.0,
-                &presence_to.scale.0,
-                &presence_velocity.scale.0,
+                &[presence_from.scale.get()],
+                &[presence_to.scale.get()],
+                &[presence_velocity.scale.get()],
             );
         let fades = changes(
             &presence_from.opacity.0,
