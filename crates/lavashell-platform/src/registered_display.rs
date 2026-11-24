@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::registered_backend::erase_controls_in;
 use crate::{
     AnyControl, Capability, Connection, NativeDisplay, Platform, PlatformLinks, RegisteredBackend,
-    Reports, SurfaceAttachment, SurfaceControl,
 };
-use lavashell_actor::Outlet;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_renderer::{SharedRendererImplementation, first_registered_renderer};
@@ -95,39 +94,6 @@ impl<P: Platform<Backend = RegisteredBackend, Error: NamesNextStep + Sync>> Eras
             requests,
         };
         Platform::serve(*self, links).map_err(ErasedFailure::of)
-    }
-}
-
-fn erase_controls_in<C: SurfaceControl>(
-    Reports {
-        view,
-        scheduler,
-        renderer,
-        streams,
-        clock,
-    }: Reports<AnyControl, RegisteredBackend>,
-) -> Reports<C, RegisteredBackend> {
-    Reports {
-        view,
-        scheduler,
-        renderer: Outlet::new(move |attachment| renderer.push(erase_control(attachment))),
-        streams,
-        clock,
-    }
-}
-
-fn erase_control<C: SurfaceControl, W>(
-    attachment: SurfaceAttachment<C, W>,
-) -> SurfaceAttachment<AnyControl, W> {
-    match attachment {
-        SurfaceAttachment::Attach(attach) => {
-            SurfaceAttachment::Attach(Box::new(attach.map_control(AnyControl::new)))
-        }
-        SurfaceAttachment::Control { surface, message } => SurfaceAttachment::Control {
-            surface,
-            message: Box::new(message),
-        },
-        SurfaceAttachment::Detach(surface) => SurfaceAttachment::Detach(surface),
     }
 }
 

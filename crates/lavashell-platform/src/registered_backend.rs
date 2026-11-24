@@ -13,11 +13,15 @@ use lavashell_renderer::RendererFailure;
 use lavashell_renderer::skia::{Canvas, Path};
 use lavashell_renderer::text::TextRendering;
 use std::any::Any;
+use std::convert;
 use std::marker::PhantomData;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+mod erased_attachments;
 mod erased_renderer;
+
+pub(crate) use erased_attachments::erase_controls_in;
 
 trait NativeWindowRenderer:
     SurfaceRenderer<
@@ -222,30 +226,52 @@ impl<C: SurfaceControl> SurfaceRenderer<C, Arc<dyn NativeWindow>, ()> for Regist
 
 pub struct AnyControl(Box<dyn ErasedControl>);
 
+pub struct QueuedMessage;
+
 impl AnyControl {
-    pub(crate) fn new<C: SurfaceControl>(control: C) -> Self {
-        Self(Box::new(Erased(control)))
+    fn with_messages<C: SurfaceControl>(control: C) -> (Self, mpsc::Sender<C::Message>) {
+        let (sender, messages) = mpsc::channel();
+        (Self(Box::new(Erased { control, messages })), sender)
     }
 
-    fn into_inner<C: 'static>(self) -> Option<C> {
-        self.0
-            .into_any()
-            .downcast()
-            .ok()
-            .map(|erased: Box<Erased<C>>| erased.0)
+    fn new<C: SurfaceControl>(control: C) -> Self {
+        let keep: fn(Self) -> Self = convert::identity;
+        let erase: fn(C) -> Self = |control| Self::with_messages(control).0;
+        passed_through_or(keep, erase)(control)
     }
 
-    fn downcast_mut<C: 'static>(&mut self) -> Option<&mut C> {
-        (self.0.as_any_mut().downcast_mut()).map(|Erased(control)| control)
+    fn into_inner<C: SurfaceControl>(self) -> Option<C> {
+        let keep: fn(Self) -> Option<Self> = Some;
+        let unwrap: fn(Self) -> Option<C> = |control| {
+            let erased: Box<Erased<C>> = control.0.into_any().downcast().ok()?;
+            Some(erased.control)
+        };
+        passed_through_or(keep, unwrap)(self)
     }
+
+    fn downcast_mut<C: SurfaceControl>(&mut self) -> Option<&mut C> {
+        let keep: for<'a> fn(&'a mut Self) -> Option<&'a mut Self> = |control| Some(control);
+        let unwrap: for<'a> fn(&'a mut Self) -> Option<&'a mut C> = |control| {
+            let erased: &mut Erased<C> = control.0.as_any_mut().downcast_mut()?;
+            Some(&mut erased.control)
+        };
+        passed_through_or(keep, unwrap)(self)
+    }
+}
+
+fn passed_through_or<F: Copy + 'static>(passing_through: impl Any, erasing: F) -> F {
+    (&passing_through as &dyn Any)
+        .downcast_ref()
+        .copied()
+        .unwrap_or(erasing)
 }
 
 impl SurfaceControl for AnyControl {
     type Error = RendererFailure;
-    type Message = Box<dyn Any + Send>;
+    type Message = QueuedMessage;
 
-    fn receive(&mut self, message: Box<dyn Any + Send>) {
-        self.0.receive(message);
+    fn receive(&mut self, queued: QueuedMessage) {
+        self.0.receive(queued);
     }
 
     fn presentation_time(&self, frame: &FrameTime) -> Option<Duration> {
@@ -273,13 +299,16 @@ impl SurfaceControl for AnyControl {
     }
 }
 
-trait ErasedControl: SurfaceControl<Error = RendererFailure, Message = Box<dyn Any + Send>> {
+trait ErasedControl: SurfaceControl<Error = RendererFailure, Message = QueuedMessage> {
     fn as_any_mut(&mut self) -> &mut dyn Any;
 
     fn into_any(self: Box<Self>) -> Box<dyn Any>;
 }
 
-struct Erased<C>(C);
+struct Erased<C: SurfaceControl> {
+    control: C,
+    messages: mpsc::Receiver<C::Message>,
+}
 
 impl<C: SurfaceControl> ErasedControl for Erased<C> {
     fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -293,36 +322,40 @@ impl<C: SurfaceControl> ErasedControl for Erased<C> {
 
 impl<C: SurfaceControl> SurfaceControl for Erased<C> {
     type Error = RendererFailure;
-    type Message = Box<dyn Any + Send>;
+    type Message = QueuedMessage;
 
-    fn receive(&mut self, message: Box<dyn Any + Send>) {
-        if let Ok(message) = message.downcast::<C::Message>() {
-            self.0.receive(*message);
+    fn receive(&mut self, QueuedMessage: QueuedMessage) {
+        for message in self.messages.try_iter() {
+            self.control.receive(message);
         }
     }
 
     fn presentation_time(&self, frame: &FrameTime) -> Option<Duration> {
-        self.0.presentation_time(frame)
+        self.control.presentation_time(frame)
     }
 
     fn prepare(&mut self, frame: &PresentFrame) -> Result<(), RendererFailure> {
-        self.0.prepare(frame).map_err(RendererFailure::of)
+        self.control.prepare(frame).map_err(RendererFailure::of)
     }
 
     fn before_present(&mut self, frame: &PresentFrame) {
-        self.0.before_present(frame);
+        self.control.before_present(frame);
     }
 
     fn painted(&mut self, frame: &PresentFrame, canvas: &Canvas) -> Result<(), RendererFailure> {
-        self.0.painted(frame, canvas).map_err(RendererFailure::of)
+        self.control
+            .painted(frame, canvas)
+            .map_err(RendererFailure::of)
     }
 
     fn after_present(&mut self, outcome: FrameOutcome) {
-        self.0.after_present(outcome);
+        self.control.after_present(outcome);
     }
 
     fn commit_state(&mut self, state: &SurfaceState) -> Result<(), RendererFailure> {
-        self.0.commit_state(state).map_err(RendererFailure::of)
+        self.control
+            .commit_state(state)
+            .map_err(RendererFailure::of)
     }
 }
 

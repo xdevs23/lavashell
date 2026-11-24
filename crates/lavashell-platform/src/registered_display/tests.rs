@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::{HostFacts, NativeWindow};
-use lavashell_actor::{Closed, SystemClock, mailbox};
+use crate::{HostFacts, NativeWindow, Reports, SurfaceAttachment, SurfaceControl};
+use lavashell_actor::{Closed, Outlet, SystemClock, mailbox};
 use lavashell_core::surface::SurfaceId;
 use lavashell_renderer::{RendererFailure, RendererImplementation, add_renderer};
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
@@ -54,7 +54,7 @@ impl SurfaceControl for NumberControl {
     fn receive(&mut self, _: u32) {}
 }
 
-const SENT_NUMBER: u32 = 3;
+const DETACHED_SURFACE: SurfaceId = SurfaceId::numbered(1);
 
 fn connection<P: Platform<Backend = RegisteredBackend>>(platform: P) -> Connection<P> {
     Connection {
@@ -96,9 +96,9 @@ impl Platform for RendererAskingDisplay {
     }
 }
 
-struct MessagingDisplay;
+struct ReportingDisplay;
 
-impl Platform for MessagingDisplay {
+impl Platform for ReportingDisplay {
     type Setup = SharedRendererImplementation<NativeDisplay>;
     type Error = ServingStopped;
     type Backend = RegisteredBackend;
@@ -116,10 +116,9 @@ impl Platform for MessagingDisplay {
         self,
         links: PlatformLinks<NumberControl, RegisteredBackend>,
     ) -> Result<(), ServingStopped> {
-        links.reports.attach(SurfaceAttachment::Control {
-            surface: SurfaceId::numbered(1),
-            message: SENT_NUMBER,
-        });
+        links
+            .reports
+            .attach(SurfaceAttachment::Detach(DETACHED_SURFACE));
         Err(ServingStopped)
     }
 }
@@ -166,7 +165,7 @@ fn a_store_without_a_display_fails_to_connect() {
 #[test]
 fn the_display_fails_to_connect_without_a_renderer_for_native_displays() {
     let mut registered = Store::default();
-    add_display::<MessagingDisplay>(&mut registered);
+    add_display::<ReportingDisplay>(&mut registered);
 
     assert!(matches!(
         RegisteredDisplay::connect(registered),
@@ -193,9 +192,10 @@ fn the_display_connects_with_the_renderer_that_the_store_contains() {
 }
 
 #[test]
-fn the_display_serves_its_capabilities_messages_and_error() -> Result<(), RegisteredDisplayError> {
+fn the_registered_display_returns_the_capabilities_reports_and_error_of_the_display()
+-> Result<(), RegisteredDisplayError> {
     let mut registered = store_with_renderer();
-    add_display::<MessagingDisplay>(&mut registered);
+    add_display::<ReportingDisplay>(&mut registered);
     let Connection { platform, .. } = RegisteredDisplay::connect(registered)?;
     let (links, attachments) = links();
 
@@ -208,10 +208,9 @@ fn the_display_serves_its_capabilities_messages_and_error() -> Result<(), Regist
         served.as_ref().map(NamesNextStep::next_step),
         Some(NextStep::StartInDesktopSession)
     );
-    let message = match attachments.recv() {
-        Ok(SurfaceAttachment::Control { message, .. }) => message.downcast::<u32>().ok(),
-        _ => None,
-    };
-    assert_eq!(message.as_deref(), Some(&SENT_NUMBER));
+    assert!(matches!(
+        attachments.recv(),
+        Ok(SurfaceAttachment::Detach(DETACHED_SURFACE))
+    ));
     Ok(())
 }

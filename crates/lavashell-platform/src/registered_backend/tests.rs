@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::SurfaceAlpha;
+use crate::{Reports, SurfaceAlpha, SurfaceAttachment};
+use lavashell_actor::{Closed, Outlet, SystemClock};
 use lavashell_core::frame::RenderStats;
 use lavashell_core::output::OutputRequest;
 use lavashell_core::prelude::{FrameTime, PixelScale, Viewport};
@@ -13,6 +14,7 @@ use raw_window_handle::{
 };
 use std::collections::BTreeMap;
 use std::convert::Infallible;
+use std::sync::mpsc::{self, SendError};
 
 struct UnreachableWindow;
 
@@ -222,7 +224,7 @@ impl RendererBackend for ControlsOnlyBackend {
     }
 }
 
-fn started() -> Result<RegisteredRenderer<CountingControl>, RendererFailure> {
+fn started<C: SurfaceControl>() -> Result<RegisteredRenderer<C>, RendererFailure> {
     let setup = RendererSetup {
         fonts: Fonts::new(),
         painter: None,
@@ -299,15 +301,45 @@ fn a_failed_control_returns_its_next_step_through_the_renderer() -> Result<(), R
 }
 
 #[test]
-fn a_message_for_an_erased_control_reaches_the_control() {
-    let mut control = AnyControl::new(CountingControl { received: 0 });
+fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control()
+-> Result<(), RendererFailure> {
+    let surface = SurfaceId::numbered(1);
+    let (attached, attachments) = mpsc::channel();
+    let reports = erase_controls_in::<CountingControl>(Reports {
+        view: Outlet::new(|_| Ok(())),
+        scheduler: Outlet::new(|_| Ok(())),
+        renderer: Outlet::new(move |attachment| {
+            (attached.send(attachment)).map_err(|SendError(_unreceived)| Closed)
+        }),
+        streams: Outlet::new(|_| Ok(())),
+        clock: Arc::new(SystemClock::start()),
+    });
+    let mut renderer = started::<AnyControl>()?;
 
-    control.receive(Box::new(3_u32));
+    reports.attach(SurfaceAttachment::Attach(Box::new(attach(surface))));
+    reports.attach(SurfaceAttachment::Control {
+        surface,
+        message: 3,
+    });
+    reports.attach(SurfaceAttachment::Detach(surface));
+    drop(reports);
+    let mut retired = None;
+    for attachment in attachments {
+        match attachment {
+            SurfaceAttachment::Attach(attach) => renderer.attach(*attach)?,
+            SurfaceAttachment::Control { surface, message } => {
+                if let Some(control) = renderer.control_mut(surface) {
+                    control.receive(message);
+                }
+            }
+            SurfaceAttachment::Detach(surface) => retired = renderer.retire(surface),
+        }
+    }
 
-    assert_eq!(
-        (control.into_inner::<CountingControl>()).map(|control| control.received),
-        Some(3)
-    );
+    let erased_once = (retired.map(|AnyControl(erased)| erased.into_any()))
+        .and_then(|erased| erased.downcast::<Erased<CountingControl>>().ok());
+    assert_eq!(erased_once.map(|erased| erased.control.received), Some(3));
+    Ok(())
 }
 
 #[test]
