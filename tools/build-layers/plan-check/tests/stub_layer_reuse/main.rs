@@ -23,7 +23,7 @@ const BUILD_OVERRIDE_SETTINGS: &str =
     "[opt-level = 0, debug = 0, debug-assertions = true, overflow-checks = true, test = false]";
 const FULL_BUILD: &[BuildKind] = &[BuildKind::Full];
 const CHECK_ONLY_BUILD: &[BuildKind] = &[BuildKind::CheckOnly];
-const FULL_AND_CHECK_ONLY_BUILDS: &[BuildKind] = &BuildKind::ALL;
+const EVERY_BUILD_KIND: &[BuildKind] = &BuildKind::ALL;
 
 fn assert_refused(check: &Output, report: &str) {
     let errors = String::from_utf8_lossy(&check.stderr);
@@ -43,7 +43,7 @@ fn other_hash_report(stub_layer: &StubLayer, unit_below_use: &str) -> String {
 }
 
 fn assert_text_line_refused(line_number: fn(usize) -> usize) -> Result<(), FixtureError> {
-    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build(EVERY_BUILD_KIND)?;
     let recorded = fs::read_to_string(&stub_layer.record)?;
     let mut lines: Vec<&str> = recorded.lines().collect();
     let line = line_number(lines.len());
@@ -74,19 +74,18 @@ fn a_record_line_amid_cargo_messages_that_is_not_one_fails_the_check() -> Result
 
 #[test]
 fn a_build_reusing_the_planned_third_party_units_passes() -> Result<(), FixtureError> {
-    let _check: Output = successful_output(
-        &mut StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?.check_build_above(
+    let _check: Output =
+        successful_output(&mut StubLayer::build(EVERY_BUILD_KIND)?.check_build_above(
             "reusing",
             STUB_LAYER_SETTING,
             FULL_BUILD,
-        )?,
-    )?;
+        )?)?;
     Ok(())
 }
 
 #[test]
 fn a_build_compiling_a_planned_crate_with_other_features_fails() -> Result<(), FixtureError> {
-    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build(EVERY_BUILD_KIND)?;
     let check = stub_layer
         .check_build_above("recompiling", STUB_LAYER_SETTING, FULL_BUILD)?
         .output()?;
@@ -105,7 +104,7 @@ fn a_build_compiling_a_planned_crate_with_other_features_fails() -> Result<(), F
 #[test]
 fn a_build_compiling_a_planned_crate_under_an_unplanned_profile_fails() -> Result<(), FixtureError>
 {
-    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build(EVERY_BUILD_KIND)?;
     let check = stub_layer
         .check_build_above("building", STUB_LAYER_SETTING, FULL_BUILD)?
         .output()?;
@@ -124,7 +123,7 @@ fn a_build_compiling_a_planned_crate_under_an_unplanned_profile_fails() -> Resul
 
 #[test]
 fn a_build_compiling_a_planned_unit_again_fails() -> Result<(), FixtureError> {
-    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build(EVERY_BUILD_KIND)?;
     let check = stub_layer
         .check_build_above("reusing", "changed", FULL_BUILD)?
         .output()?;
@@ -143,7 +142,7 @@ fn a_build_compiling_a_planned_unit_again_fails() -> Result<(), FixtureError> {
 #[test]
 fn a_build_resolving_the_dependencies_of_a_planned_unit_differently_fails()
 -> Result<(), FixtureError> {
-    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build(EVERY_BUILD_KIND)?;
     let check = stub_layer
         .check_build_above("widening", STUB_LAYER_SETTING, FULL_BUILD)?
         .output()?;
@@ -157,7 +156,7 @@ fn a_build_resolving_the_dependencies_of_a_planned_unit_differently_fails()
 #[test]
 fn a_build_compiling_a_planned_crate_for_the_host_too_fails_without_naming_one_cause()
 -> Result<(), FixtureError> {
-    let stub_layer = StubLayer::build_with(TargetFlag::HostTuple, FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build_with(TargetFlag::HostTuple, EVERY_BUILD_KIND)?;
     let check = stub_layer
         .check_build_above("doubling", STUB_LAYER_SETTING, FULL_BUILD)?
         .output()?;
@@ -171,7 +170,7 @@ fn a_build_compiling_a_planned_crate_for_the_host_too_fails_without_naming_one_c
 #[test]
 fn a_build_compiling_a_planned_crate_only_for_the_host_fails_without_naming_one_cause()
 -> Result<(), FixtureError> {
-    let stub_layer = StubLayer::build_with(TargetFlag::HostTuple, FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build_with(TargetFlag::HostTuple, EVERY_BUILD_KIND)?;
     let check = stub_layer
         .check_build_above("building", STUB_LAYER_SETTING, FULL_BUILD)?
         .output()?;
@@ -185,7 +184,7 @@ fn a_build_compiling_a_planned_crate_only_for_the_host_fails_without_naming_one_
 #[test]
 fn a_build_compiling_a_build_script_copy_of_a_planned_crate_with_other_features_fails()
 -> Result<(), FixtureError> {
-    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build(EVERY_BUILD_KIND)?;
     let check = stub_layer
         .check_build_above("extending", STUB_LAYER_SETTING, FULL_BUILD)?
         .output()?;
@@ -204,9 +203,9 @@ fn a_build_compiling_a_build_script_copy_of_a_planned_crate_with_other_features_
 #[test]
 fn the_check_reports_a_planned_unit_compiled_again_in_both_builds_once() -> Result<(), FixtureError>
 {
-    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build(EVERY_BUILD_KIND)?;
     let check = stub_layer
-        .check_build_above("reusing", "changed", FULL_AND_CHECK_ONLY_BUILDS)?
+        .check_build_above("reusing", "changed", EVERY_BUILD_KIND)?
         .output()?;
     assert_refused(
         &check,
@@ -251,7 +250,7 @@ fn a_check_only_build_of_a_unit_the_stub_layer_built_only_fully_fails_as_unplann
 fn a_stub_layer_compiling_a_planned_crate_under_an_unplanned_profile_passes()
 -> Result<(), FixtureError> {
     let _check: Output = successful_output(
-        &mut StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?.check_build_of_kind_above(
+        &mut StubLayer::build(EVERY_BUILD_KIND)?.check_build_of_kind_above(
             CheckedBuild::StubLayer,
             "building",
             STUB_LAYER_SETTING,
@@ -263,7 +262,7 @@ fn a_stub_layer_compiling_a_planned_crate_under_an_unplanned_profile_passes()
 
 #[test]
 fn a_stub_layer_compiling_a_crate_below_with_other_features_fails() -> Result<(), FixtureError> {
-    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build(EVERY_BUILD_KIND)?;
     let check = stub_layer
         .check_build_of_kind_above(
             CheckedBuild::StubLayer,
@@ -288,7 +287,7 @@ fn a_stub_layer_compiling_a_crate_below_with_other_features_fails() -> Result<()
 fn a_stub_layer_adding_a_build_dependency_copy_of_a_crate_below_with_other_features_passes()
 -> Result<(), FixtureError> {
     let _check: Output = successful_output(
-        &mut StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?.check_build_of_kind_above(
+        &mut StubLayer::build(EVERY_BUILD_KIND)?.check_build_of_kind_above(
             CheckedBuild::StubLayer,
             "extending",
             STUB_LAYER_SETTING,
@@ -301,7 +300,7 @@ fn a_stub_layer_adding_a_build_dependency_copy_of_a_crate_below_with_other_featu
 #[test]
 fn a_stub_layer_adding_a_host_copy_of_a_crate_below_passes() -> Result<(), FixtureError> {
     let _check: Output = successful_output(
-        &mut StubLayer::build_with(TargetFlag::HostTuple, FULL_AND_CHECK_ONLY_BUILDS)?
+        &mut StubLayer::build_with(TargetFlag::HostTuple, EVERY_BUILD_KIND)?
             .check_build_of_kind_above(
                 CheckedBuild::StubLayer,
                 "doubling",
@@ -315,7 +314,7 @@ fn a_stub_layer_adding_a_host_copy_of_a_crate_below_passes() -> Result<(), Fixtu
 #[test]
 fn a_stub_layer_compiling_a_crate_below_only_for_the_host_fails_without_naming_one_cause()
 -> Result<(), FixtureError> {
-    let stub_layer = StubLayer::build_with(TargetFlag::HostTuple, FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build_with(TargetFlag::HostTuple, EVERY_BUILD_KIND)?;
     let check = stub_layer
         .check_build_of_kind_above(
             CheckedBuild::StubLayer,
@@ -348,7 +347,7 @@ fn a_stub_layer_checking_a_unit_the_stub_layer_below_built_only_fully_passes()
 #[test]
 fn a_stub_layer_resolving_the_dependencies_of_a_unit_below_differently_fails()
 -> Result<(), FixtureError> {
-    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let stub_layer = StubLayer::build(EVERY_BUILD_KIND)?;
     let check = stub_layer
         .check_build_of_kind_above(
             CheckedBuild::StubLayer,
