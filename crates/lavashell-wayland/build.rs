@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::{fs, io};
 
 use lavashell_build_script::{
-    BuildScriptError, PackageVariable, output_directory, rerun_if_changed, run, write,
+    BuildScriptError, PackageVariable, output_directory, rerun_if_changed, run, write_code,
 };
 use quote::quote;
 use thiserror::Error;
@@ -48,12 +48,12 @@ fn generate() -> Result<(), BuildError> {
         .to_str()
         .ok_or_else(|| BuildError::PathNotUtf8(protocol.clone()))?;
     let out = output_directory()?;
-    write(
+    write_code(
         out.join("focus_grab_interfaces.rs"),
-        quote! { wayland_scanner::generate_interfaces!(#path); }.to_string(),
+        quote! { wayland_scanner::generate_interfaces!(#path); },
     )?;
-    Ok(write(
+    Ok(write_code(
         out.join("focus_grab_client.rs"),
-        quote! { wayland_scanner::generate_client_code!(#path); }.to_string(),
+        quote! { wayland_scanner::generate_client_code!(#path); },
     )?)
 }
