@@ -3,6 +3,7 @@ use lavashell_cargo_model::build_message::{
     ArtifactProfile, BuildKind, CargoRun, CompiledUnit, CompilerArtifact,
 };
 use lavashell_cargo_model::package_id::PackageId;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -144,7 +145,7 @@ pub enum UnitBelowUse {
     NoLongerUsed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecompileCause<'records> {
     UnplannedTarget,
     UnplannedProfile {
@@ -178,6 +179,46 @@ impl RecompileCause<'_> {
             Self::UnplannedProfile { .. } => 3,
             Self::UnplannedTarget => 4,
         }
+    }
+}
+
+impl Ord for RecompileCause<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.distance_to_unit_below()
+            .cmp(&other.distance_to_unit_below())
+            .then_with(|| match (self, other) {
+                (
+                    Self::OtherFeatures {
+                        use_of_unit_below: left,
+                    },
+                    Self::OtherFeatures {
+                        use_of_unit_below: right,
+                    },
+                )
+                | (
+                    Self::OtherHash {
+                        use_of_unit_below: left,
+                    },
+                    Self::OtherHash {
+                        use_of_unit_below: right,
+                    },
+                ) => left.cmp(right),
+                (
+                    Self::UnplannedProfile {
+                        profiles_below: left,
+                    },
+                    Self::UnplannedProfile {
+                        profiles_below: right,
+                    },
+                ) => left.cmp(right),
+                _ => Ordering::Equal,
+            })
+    }
+}
+
+impl PartialOrd for RecompileCause<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -229,5 +270,7 @@ fn find_refused_recompile<'records>(
                     cause,
                 })
         })
-        .min_by_key(|recompiled| recompiled.cause.distance_to_unit_below())
+        .min_by(|left, right| {
+            (&left.cause, left.stub_layer_record).cmp(&(&right.cause, right.stub_layer_record))
+        })
 }
