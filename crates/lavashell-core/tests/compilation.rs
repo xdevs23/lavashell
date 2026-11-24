@@ -49,6 +49,9 @@ enum CargoMessage {
         target: Target,
         message: Diagnostic,
     },
+    CompilerArtifact {
+        target: Target,
+    },
     #[serde(other)]
     Other,
 }
@@ -145,6 +148,32 @@ fn fixture_manifest(fixtures: &BTreeMap<&str, Outcome>) -> Result<String, Fixtur
     Ok(toml::to_string(&manifest)?)
 }
 
+fn observed_outcomes<'name>(
+    cargo_messages: &[u8],
+    fixtures: impl Iterator<Item = &'name str>,
+) -> Result<BTreeMap<&'name str, Outcome>, serde_json::Error> {
+    let mut error_codes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut compiled = BTreeSet::new();
+    for message in serde_json::Deserializer::from_slice(cargo_messages).into_iter() {
+        match message? {
+            CargoMessage::CompilerMessage { target, message } if message.level == Level::Error => {
+                error_codes
+                    .entry(target.name)
+                    .or_default()
+                    .extend(message.code.map(|code| code.code));
+            }
+            CargoMessage::CompilerArtifact { target } => compiled.extend([target.name]),
+            CargoMessage::CompilerMessage { .. } | CargoMessage::Other => {}
+        }
+    }
+    Ok(fixtures
+        .filter_map(|name| match error_codes.remove(name) {
+            Some(codes) => Some((name, Outcome::Fails(codes))),
+            None => compiled.contains(name).then_some((name, Outcome::Compiles)),
+        })
+        .collect())
+}
+
 #[test]
 fn each_fixture_compiles_or_fails_with_its_error_code() -> Result<(), FixtureError> {
     let expected = expected_outcomes();
@@ -156,33 +185,42 @@ fn each_fixture_compiles_or_fails_with_its_error_code() -> Result<(), FixtureErr
         project.join("Cargo.lock"),
     )?;
     let output = Command::new(env!("CARGO"))
-        .args(["check", "--bins", "--message-format=json", "--target-dir"])
+        .args([
+            "check",
+            "--bins",
+            "--keep-going",
+            "--message-format=json",
+            "--target-dir",
+        ])
         .arg(project.join("target"))
         .current_dir(&project)
         .output()?;
-    let mut error_codes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for message in serde_json::Deserializer::from_slice(&output.stdout).into_iter() {
-        if let CargoMessage::CompilerMessage { target, message } = message?
-            && message.level == Level::Error
-        {
-            error_codes
-                .entry(target.name)
-                .or_default()
-                .extend(message.code.map(|code| code.code));
-        }
-    }
-    let observed: BTreeMap<_, _> = expected
-        .keys()
-        .map(|&name| match error_codes.remove(name) {
-            Some(codes) => (name, Outcome::Fails(codes)),
-            None => (name, Outcome::Compiles),
-        })
-        .collect();
     assert_eq!(
-        observed,
+        observed_outcomes(&output.stdout, expected.keys().copied())?,
         expected,
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_fixture_without_a_message_of_cargo_has_no_outcome() -> Result<(), FixtureError> {
+    let messages = [
+        r#"{"reason":"compiler-message","target":{"name":"fails"},"message":{"level":"error","code":{"code":"E0308"}}}"#,
+        r#"{"reason":"compiler-artifact","target":{"name":"compiles"}}"#,
+        r#"{"reason":"build-finished","success":false}"#,
+    ]
+    .join("\n");
+    assert_eq!(
+        observed_outcomes(
+            messages.as_bytes(),
+            ["compiles", "fails", "unchecked"].into_iter()
+        )?,
+        BTreeMap::from([
+            ("compiles", Outcome::Compiles),
+            ("fails", fails_with("E0308")),
+        ])
     );
     Ok(())
 }
