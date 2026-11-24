@@ -26,6 +26,7 @@ fn assert_unchanged(current: &Layers, layers: &[Derivation]) -> Result<(), Layer
 }
 
 fn assert_changed(current: &Layers, layers: &[Derivation]) -> Result<(), LayerTestError> {
+    assert!(!layers.is_empty(), "no layer is expected to change");
     let base = &base()?.layers;
     for layer in layers {
         assert_ne!(
@@ -92,15 +93,9 @@ fn an_edit_of_the_test_platform_source_changes_only_the_packages_built_on_it()
             .join("crates/lavashell-test-platform/src/lib.rs"),
     )?;
     let current = fixture.all_layers()?;
-    let packages = &base()?.packages;
-    let recordings = packages.crate_with_engine("recordings")?;
-    let built_on_it = [
-        packages.registry_only_crate("test-platform")?.clone(),
-        recordings.framework.clone(),
-        recordings.package.clone(),
-    ];
-    assert_unchanged(&current, &base()?.all_except(&built_on_it))?;
-    assert_changed(&current, &built_on_it)
+    let packages = base()?.packages_by_dependency_on("lavashell-test-platform")?;
+    assert_unchanged(&current, &base()?.all_except(&packages.depending))?;
+    assert_changed(&current, &packages.depending)
 }
 
 #[test]
@@ -109,12 +104,12 @@ fn an_edit_of_the_framework_source_leaves_the_registry_the_engine_and_the_unifie
     let fixture = Fixture::new()?;
     append_newline(&fixture.root().join("crates/lavashell-core/src/lib.rs"))?;
     let current = fixture.all_layers()?;
-    let registry_only = base()?.registry_only_by_dependency_on("lavashell-core")?;
+    let packages = base()?.packages_by_dependency_on("lavashell-core")?;
     assert_unchanged(&current, &[Derivation::Layer(LayerDerivation::Registry)])?;
     assert_unchanged(&current, &base()?.engines())?;
     assert_unchanged(&current, &base()?.unified_layers())?;
-    assert_unchanged(&current, &registry_only.independent)?;
-    assert_changed(&current, &registry_only.depending)?;
+    assert_unchanged(&current, &packages.independent)?;
+    assert_changed(&current, &packages.depending)?;
     assert_changed(
         &current,
         &[
@@ -148,7 +143,7 @@ fn an_edit_of_the_error_chain_changes_the_packages_on_the_framework_and_those_bu
             .join("crates/lavashell-error-chain/src/lib.rs"),
     )?;
     let current = fixture.all_layers()?;
-    let registry_only = base()?.registry_only_by_dependency_on("lavashell-error-chain")?;
+    let packages = base()?.packages_by_dependency_on("lavashell-error-chain")?;
     assert_unchanged(
         &current,
         &[
@@ -156,8 +151,8 @@ fn an_edit_of_the_error_chain_changes_the_packages_on_the_framework_and_those_bu
             Derivation::Layer(LayerDerivation::Engine),
         ],
     )?;
-    assert_unchanged(&current, &registry_only.independent)?;
-    assert_changed(&current, &registry_only.depending)?;
+    assert_unchanged(&current, &packages.independent)?;
+    assert_changed(&current, &packages.depending)?;
     assert_changed(&current, &base()?.packages.built_on_framework())
 }
 

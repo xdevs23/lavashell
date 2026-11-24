@@ -87,13 +87,20 @@ impl PackagesByRoute {
             .collect()
     }
 
-    pub fn registry_only_crate(&self, name: &str) -> Result<&Derivation, LayerTestError> {
-        self.registry_only
+    fn derivations_building_local_crates(
+        &self,
+    ) -> impl Iterator<Item = (&Derivation, Vec<&Derivation>)> {
+        let registry_only = self
+            .registry_only
             .iter()
-            .find(|package| is_package_named(package, name))
-            .ok_or_else(|| LayerTestError::MissingRegistryOnlyCrate {
-                name: name.to_owned(),
-            })
+            .map(|package| (package, vec![package]));
+        let with_engine = self.framework_with_engine.iter().map(|with_engine| {
+            (
+                &with_engine.package,
+                vec![&with_engine.framework, &with_engine.package],
+            )
+        });
+        registry_only.chain(with_engine)
     }
 
     pub fn crate_with_engine(&self, name: &str) -> Result<&CrateWithEngine, LayerTestError> {
@@ -145,7 +152,7 @@ struct Tree {
 }
 
 #[derive(Default)]
-pub struct RegistryOnlyByDependency {
+pub struct PackagesByDependency {
     pub depending: Vec<Derivation>,
     pub independent: Vec<Derivation>,
 }
@@ -160,8 +167,6 @@ pub enum LayerTestError {
     Base(Arc<LayerTestError>),
     #[error("the reference directory {directory} is outside the repository")]
     ReferenceOutside { directory: PathBuf },
-    #[error("{name} is not a packaged crate on the route with only a registry layer")]
-    MissingRegistryOnlyCrate { name: String },
     #[error("{name} is not a packaged crate on the route with an engine layer")]
     MissingCrateWithEngine { name: String },
     #[error("the packaged crate {package:?} has no list of the local crates it builds")]
@@ -200,18 +205,18 @@ impl Base {
         })
     }
 
-    pub fn registry_only_by_dependency_on(
+    pub fn packages_by_dependency_on(
         &self,
         crate_name: &str,
-    ) -> Result<RegistryOnlyByDependency, LayerTestError> {
-        let mut by_dependency = RegistryOnlyByDependency::default();
-        for package in &self.packages.registry_only {
+    ) -> Result<PackagesByDependency, LayerTestError> {
+        let mut by_dependency = PackagesByDependency::default();
+        for (package, derivations) in self.packages.derivations_building_local_crates() {
             let side = if self.local_crates_of(package)?.contains(crate_name) {
                 &mut by_dependency.depending
             } else {
                 &mut by_dependency.independent
             };
-            side.push(package.clone());
+            side.extend(derivations.into_iter().cloned());
         }
         Ok(by_dependency)
     }
