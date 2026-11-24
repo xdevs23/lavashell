@@ -15,7 +15,7 @@ const PLANNED_PACKAGE_ID: &str =
     "registry+https://github.com/rust-lang/crates.io-index#planned@0.1.0";
 const BUILD_SETTING: &str = "PLANNED_BUILD_SETTING";
 const STUB_LAYER_SETTING: &str = "stub layer";
-const BUILD_HOOK_LINE: &str = "Executing cargoBuildHook\n";
+const BUILD_HOOK_LINE: &str = "Executing cargoBuildHook";
 const FULL_BUILD: &[BuildKind] = &[BuildKind::Full];
 const CHECK_ONLY_BUILD: &[BuildKind] = &[BuildKind::CheckOnly];
 const FULL_AND_CHECK_ONLY_BUILDS: &[BuildKind] = &BuildKind::ALL;
@@ -132,7 +132,7 @@ impl Workspace {
         build_kinds: &[BuildKind],
         record: &str,
     ) -> Result<PathBuf, FixtureError> {
-        let mut messages = BUILD_HOOK_LINE.as_bytes().to_vec();
+        let mut messages = Vec::new();
         for build_kind in build_kinds {
             let output = successful_output(
                 Command::new(env!("CARGO"))
@@ -208,6 +208,36 @@ fn assert_refused(check: &Output, report: &str) {
     let errors = String::from_utf8_lossy(&check.stderr);
     assert!(!check.status.success(), "{errors}");
     assert!(errors.contains(report), "{errors}");
+}
+
+fn assert_text_line_refused(line_number: fn(usize) -> usize) -> Result<(), FixtureError> {
+    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let recorded = fs::read_to_string(&stub_layer.record)?;
+    let mut lines: Vec<&str> = recorded.lines().collect();
+    let line = line_number(lines.len());
+    lines.insert(line - 1, BUILD_HOOK_LINE);
+    fs::write(&stub_layer.record, lines.join("\n"))?;
+    let check = stub_layer
+        .check_build_above("reusing", STUB_LAYER_SETTING, FULL_BUILD)?
+        .output()?;
+    assert_refused(
+        &check,
+        &format!(
+            "line {line} of {} is not a cargo message",
+            stub_layer.record.display()
+        ),
+    );
+    Ok(())
+}
+
+#[test]
+fn a_first_record_line_that_is_not_a_cargo_message_fails_the_check() -> Result<(), FixtureError> {
+    assert_text_line_refused(|_| 1)
+}
+
+#[test]
+fn a_record_line_amid_cargo_messages_that_is_not_one_fails_the_check() -> Result<(), FixtureError> {
+    assert_text_line_refused(|count| count / 2 + 1)
 }
 
 #[test]

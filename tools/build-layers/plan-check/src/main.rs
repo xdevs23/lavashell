@@ -70,13 +70,15 @@ fn open(path: &Path) -> Result<BufReader<File>, Error> {
 fn read_build_record(path: &Path) -> Result<Vec<CompilerArtifact>, Error> {
     open(path)?
         .lines()
-        .map(|line| {
+        .zip(1..)
+        .map(|(line, number)| {
             let line = line.map_err(|source| Error::ReadLine {
                 path: path.to_owned(),
                 source,
             })?;
-            compiler_artifact(&line).map_err(|source| Error::Read {
+            compiler_artifact(&line).map_err(|source| Error::RecordLine {
                 path: path.to_owned(),
+                line: number,
                 source,
             })
         })
@@ -85,10 +87,8 @@ fn read_build_record(path: &Path) -> Result<Vec<CompilerArtifact>, Error> {
 }
 
 fn compiler_artifact(line: &str) -> Result<Option<CompilerArtifact>, serde_json::Error> {
-    match serde_json::from_str(line) {
-        Ok(BuildMessage::CompilerArtifact(artifact)) => Ok(Some(*artifact)),
-        Ok(BuildMessage::Other) => Ok(None),
-        Err(text_line) if text_line.is_syntax() || text_line.is_eof() => Ok(None),
-        Err(error) => Err(error),
-    }
+    Ok(match serde_json::from_str(line)? {
+        BuildMessage::CompilerArtifact(artifact) => Some(*artifact),
+        BuildMessage::Other => None,
+    })
 }

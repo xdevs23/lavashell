@@ -3,7 +3,7 @@ recordCargoArtifacts() {
     local record="$1" cargoOutputFd cargoOutputPid
     shift
     exec {cargoOutputFd}> >(jq --null-input --raw-input --raw-output --unbuffered '
-        def cargoMessage: (fromjson? | objects) // null;
+        def cargoMessage: (fromjson? | objects | select(.reason | type == "string")) // null;
         def writeToBuildLog: "\(.)\n" | stderr | empty;
         (label $buildFinished
             | inputs

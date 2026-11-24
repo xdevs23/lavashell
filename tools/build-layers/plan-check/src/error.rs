@@ -12,16 +12,17 @@ pub enum Error {
         source: std::io::Error,
     },
     #[error("{path} cannot be read: {source}")]
-    Read {
-        path: PathBuf,
-        #[source]
-        source: serde_json::Error,
-    },
-    #[error("{path} cannot be read: {source}")]
     ReadLine {
         path: PathBuf,
         #[source]
         source: std::io::Error,
+    },
+    #[error("line {line} of {path} is not a cargo message: {source}")]
+    RecordLine {
+        path: PathBuf,
+        line: usize,
+        #[source]
+        source: serde_json::Error,
     },
     #[error(transparent)]
     StubLayerRecord(#[from] StubLayerRecordError),
@@ -38,8 +39,8 @@ impl Error {
     pub fn next_step(&self) -> NextStep {
         match self {
             Self::Open { .. }
-            | Self::Read { .. }
             | Self::ReadLine { .. }
+            | Self::RecordLine { .. }
             | Self::StubLayerRecord(_) => NextStep::ReportDefect,
         }
     }
