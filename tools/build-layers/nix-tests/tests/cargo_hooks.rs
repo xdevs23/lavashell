@@ -85,7 +85,7 @@ enum CargoOutcome {
     FailsWith(u8),
 }
 
-enum ArtifactLog {
+enum ArtifactRecord {
     Writable,
     Full,
 }
@@ -143,11 +143,11 @@ impl HookDirectory {
     fn command(
         &self,
         cargo: &CargoOutcome,
-        log: &ArtifactLog,
+        record: &ArtifactRecord,
         phases: &Phases,
         run: &[&str],
     ) -> Result<Command, FixtureError> {
-        if let ArtifactLog::Full = log {
+        if let ArtifactRecord::Full = record {
             symlink("/dev/full", self.record())?;
         }
         let status = match cargo {
@@ -189,7 +189,7 @@ fn exports_install_bins_and_the_build_log_survive() -> Result<(), FixtureError> 
     let directory = HookDirectory::new()?;
     let output = successful_output(&mut directory.command(
         &CargoOutcome::Succeeds,
-        &ArtifactLog::Writable,
+        &ArtifactRecord::Writable,
         &directory.phases.package,
         BUILD,
     )?)?;
@@ -209,11 +209,12 @@ fn exports_install_bins_and_the_build_log_survive() -> Result<(), FixtureError> 
 }
 
 #[test]
-fn each_recorded_cargo_run_appends_the_messages_it_prints_to_the_log() -> Result<(), FixtureError> {
+fn each_recorded_cargo_run_appends_the_messages_it_prints_to_the_record() -> Result<(), FixtureError>
+{
     let directory = HookDirectory::new()?;
     let _output = successful_output(&mut directory.command(
         &CargoOutcome::Succeeds,
-        &ArtifactLog::Writable,
+        &ArtifactRecord::Writable,
         &directory.phases.stub_layer,
         BUILD_TEST_AND_LINT,
     )?)?;
@@ -234,7 +235,7 @@ fn the_build_log_keeps_progress_and_test_output_but_no_cargo_message() -> Result
     let directory = HookDirectory::new()?;
     let log = build_log(&successful_output(&mut directory.command(
         &CargoOutcome::Succeeds,
-        &ArtifactLog::Writable,
+        &ArtifactRecord::Writable,
         &directory.phases.stub_layer,
         BUILD_TEST_AND_LINT,
     )?)?);
@@ -255,7 +256,7 @@ fn cargo_failure_is_propagated_before_install() -> Result<(), FixtureError> {
     let output = directory
         .command(
             &CargoOutcome::FailsWith(42),
-            &ArtifactLog::Writable,
+            &ArtifactRecord::Writable,
             &directory.phases.package,
             BUILD,
         )?
@@ -278,7 +279,7 @@ fn record_write_failure_is_propagated_before_install() -> Result<(), FixtureErro
     let output = directory
         .command(
             &CargoOutcome::Succeeds,
-            &ArtifactLog::Full,
+            &ArtifactRecord::Full,
             &directory.phases.package,
             BUILD,
         )?
