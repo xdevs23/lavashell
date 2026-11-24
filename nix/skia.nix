@@ -126,7 +126,8 @@ let
       externals,
       buildInputs ? [ ],
       environment ? { },
-    }:
+      compiled ? true,
+    }@arguments:
     assert lockChecked;
     let
       externalsDirectory = pkgs.linkFarm "skia-externals" (
@@ -137,93 +138,104 @@ let
           variable: value: "\nprintf 'export ${variable}=%q\\n' ${lib.escapeShellArg value}"
         ) environment
       );
-      installEnvironment = ''
-        defines=$(
-          for target in ${lib.escapeShellArgs definingTargets}; do
-            gn desc . "$target" defines --format=json
-          done | jq -rs '[.[][].defines[]] | unique | map("-D" + .) | join(" ")'
-        )
-        mkdir -p "$out/nix-support"
-        {
-          printf 'export SKIA_SOURCE_DIR=%q\n' ${source}
-          printf 'export SKIA_BUILD_DEFINES=%q\n' "$defines"${exports}
-        } > "$out/nix-support/skia-environment"
-        {
-          printf '. %q\n' "$out/nix-support/skia-environment"
-          printf 'export SKIA_LIBRARY_SEARCH_PATH=%q\n' "$out/lib"
-        } > "$out/nix-support/setup-hook"'';
-    in
-    pkgs.clangStdenv.mkDerivation (finalAttrs: {
-      inherit name buildInputs;
-      __structuredAttrs = true;
-      src = source;
-      postUnpack = ''
-        ln -s ${externalsDirectory} "$sourceRoot/third_party/externals"
-      '';
-      nativeBuildInputs = [
-        pkgs.gn
-        pkgs.ninja
-        pkgs.python3
-        pkgs.jq
-      ];
-      gnFlags = lib.mapAttrsToList (name: value: "${name}=${builtins.toJSON value}") (
-        commonGnArguments // featureGnArguments // platformGnArguments
-      );
-      ninjaFlags = libraries;
-      licenseFiles = {
-        LICENSE = "${source}/LICENSE";
-      }
-      // lib.concatMapAttrs (
-        name: external:
-        lib.genAttrs' external.licenses (
-          file: lib.nameValuePair "${name}/${file}" "${external.source}/${file}"
-        )
-      ) externals;
-      enableParallelBuilding = true;
-      installPhase = ''
-        runHook preInstall
-        for library in ${lib.escapeShellArgs libraries}; do
-          install -Dm444 "lib$library.a" "$out/lib/lib$library.a"
-        done
-        ${installEnvironment}
-        for file in "''${!licenseFiles[@]}"; do
-          install -Dm444 "''${licenseFiles[$file]}" "$out/share/licenses/skia/$file"
-        done
-        runHook postInstall
-      '';
-      passthru = rec {
-        activate = pkgs.writeText "${name}-activate" (
-          import ./skia-activate.nix {
-            inherit name;
-            skia = finalAttrs.finalPackage;
-            inherit (builtins) storeDir;
+      librariesBuild =
+        if compiled then
+          {
+            ninjaFlags = libraries;
+            enableParallelBuilding = true;
           }
-        );
-        shellHook = ". ${activate} || exit 1";
-        installLicenses = directory: ''
-          mkdir -p "$(dirname ${directory})"
-          cp -r --no-preserve=mode ${finalAttrs.finalPackage}/share/licenses/skia ${directory}
+        else
+          {
+            buildPhase = ''
+              runHook preBuild
+              for library in ${lib.escapeShellArgs libraries}; do
+                ar rc "lib$library.a"
+              done
+              runHook postBuild
+            '';
+          };
+    in
+    pkgs.clangStdenv.mkDerivation (
+      finalAttrs:
+      librariesBuild
+      // {
+        inherit name buildInputs;
+        __structuredAttrs = true;
+        src = source;
+        postUnpack = ''
+          ln -s ${externalsDirectory} "$sourceRoot/third_party/externals"
         '';
-        withEmptyLibraries = finalAttrs.finalPackage.overrideAttrs (compiled: {
-          name = "${name}-empty-libraries";
-          nativeBuildInputs = lib.remove pkgs.ninja compiled.nativeBuildInputs;
-          dontBuild = true;
-          installPhase = ''
-            runHook preInstall
-            mkdir -p "$out/lib"
-            for library in ${lib.escapeShellArgs libraries}; do
-              ar rc "$out/lib/lib$library.a"
-            done
-            ${installEnvironment}
-            runHook postInstall
+        nativeBuildInputs = [
+          pkgs.gn
+          pkgs.ninja
+          pkgs.python3
+          pkgs.jq
+        ];
+        gnFlags = lib.mapAttrsToList (name: value: "${name}=${builtins.toJSON value}") (
+          commonGnArguments // featureGnArguments // platformGnArguments
+        );
+        licenseFiles = {
+          LICENSE = "${source}/LICENSE";
+        }
+        // lib.concatMapAttrs (
+          name: external:
+          lib.genAttrs' external.licenses (
+            file: lib.nameValuePair "${name}/${file}" "${external.source}/${file}"
+          )
+        ) externals;
+        installPhase = ''
+          runHook preInstall
+          for library in ${lib.escapeShellArgs libraries}; do
+            install -Dm444 "lib$library.a" "$out/lib/lib$library.a"
+          done
+          defines=$(
+            for target in ${lib.escapeShellArgs definingTargets}; do
+              gn desc . "$target" defines --format=json
+            done | jq -rs '[.[][].defines[]] | unique | map("-D" + .) | join(" ")'
+          )
+          mkdir -p "$out/nix-support"
+          {
+            printf 'export SKIA_SOURCE_DIR=%q\n' ${source}
+            printf 'export SKIA_BUILD_DEFINES=%q\n' "$defines"${exports}
+          } > "$out/nix-support/skia-environment"
+          {
+            printf '. %q\n' "$out/nix-support/skia-environment"
+            printf 'export SKIA_LIBRARY_SEARCH_PATH=%q\n' "$out/lib"
+          } > "$out/nix-support/setup-hook"
+          for file in "''${!licenseFiles[@]}"; do
+            install -Dm444 "''${licenseFiles[$file]}" "$out/share/licenses/skia/$file"
+          done
+          runHook postInstall
+        '';
+        passthru = rec {
+          activate = pkgs.writeText "${name}-activate" (
+            import ./skia-activate.nix {
+              inherit name;
+              skia = finalAttrs.finalPackage;
+              inherit (builtins) storeDir;
+            }
+          );
+          shellHook = ". ${activate} || exit 1";
+          installLicenses = directory: ''
+            mkdir -p "$(dirname ${directory})"
+            cp -r --no-preserve=mode ${finalAttrs.finalPackage}/share/licenses/skia ${directory}
           '';
-        });
-      };
-      meta.license = [
-        lib.licenses.bsd3
-        lib.licenses.gpl3Only
-      ];
-    });
+        }
+        // lib.optionalAttrs compiled {
+          withEmptyLibraries = build (
+            arguments
+            // {
+              name = "${name}-empty-libraries";
+              compiled = false;
+            }
+          );
+        };
+        meta.license = [
+          lib.licenses.bsd3
+          lib.licenses.gpl3Only
+        ];
+      }
+    );
   skiaCpuBySystem.x86_64-linux = "x64";
   system = pkgs.stdenv.hostPlatform.system;
 in

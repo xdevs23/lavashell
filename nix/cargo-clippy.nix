@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
-{ pkgs }:
+{ pkgs, ... }@scope:
 let
   inherit (pkgs) lib;
-  buildScope = import ./cargo-build-scope.nix { inherit pkgs; };
+  buildScope = import ./cargo-build-scope.nix scope;
   artifactRecord = import ./cargo-artifact-record.nix { inherit pkgs; };
   denyLintsLeftAtWarn = "--deny warnings";
 in

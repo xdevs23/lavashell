@@ -28,6 +28,7 @@ let
     ;
   inherit (pkgs) lib;
   types = import ./types.nix;
+  artifactRecord = import ./cargo-artifact-record.nix { inherit pkgs; };
   targets = import ./aosp-targets.nix;
   targetWithRole =
     role:
@@ -70,9 +71,11 @@ let
     ANDROID_HOME = sdkRoot;
     ANDROID_NDK_HOME = ndkRoot;
   };
-  packageTools = [
+  cargoTools = [
     pkgs.clang
     pkgs.pkg-config
+  ];
+  packagingTools = [
     pkgs.zip
     pkgs.jdk17
     pkgs.kotlin
@@ -113,27 +116,30 @@ let
   '';
   crossBuild =
     {
-      pname,
       target,
-      skiaBuild,
-      buildPhase,
-      installPhase,
-    }:
-    rustPlatform.buildRustPackage {
-      inherit pname buildPhase installPhase;
-      inherit (sources) version;
-      inherit (sources.sourceAndCargoDeps roundTripWorkspace) src cargoDeps;
-      nativeBuildInputs = packageTools;
-      buildInputs = [ skiaBuild ];
-      env = buildEnvironment target;
-      doCheck = false;
-      dontFixup = true;
-      meta.license = lib.licenses.gpl3Only;
-    };
+      skiaBuilds ? skia,
+      nativeBuildInputs ? [ ],
+      ...
+    }@package:
+    rustPlatform.buildRustPackage (
+      removeAttrs package [
+        "target"
+        "skiaBuilds"
+      ]
+      // {
+        inherit (sources) version;
+        inherit (sources.sourceAndCargoDeps roundTripWorkspace) src cargoDeps;
+        nativeBuildInputs = cargoTools ++ nativeBuildInputs;
+        buildInputs = [ skiaBuilds.${target} ];
+        env = buildEnvironment target;
+        doCheck = false;
+        dontFixup = true;
+        meta.license = lib.licenses.gpl3Only;
+      }
+    );
   deviceLibrary = crossBuild {
     pname = "lavashell-aosp-library";
     target = deviceTarget;
-    skiaBuild = skia.${deviceTarget};
     buildPhase = ''
       runHook preBuild
       cargo build --frozen --target ${deviceTarget} -p lavashell-aosp
@@ -148,7 +154,7 @@ let
   roundTrip = crossBuild {
     pname = "lavashell-surface-stream-round-trip";
     target = emulatorTarget;
-    skiaBuild = skia.${emulatorTarget};
+    nativeBuildInputs = packagingTools;
     buildPhase = ''
       runHook preBuild
       cargo build --frozen --target ${emulatorTarget} -p lavashell-aosp \
@@ -196,20 +202,30 @@ let
   };
   clippy =
     target:
-    crossBuild {
-      pname = "lavashell-aosp-clippy-${target}";
-      inherit target;
-      skiaBuild = skia.${target}.withEmptyLibraries;
-      buildPhase = ''
-        runHook preBuild
-        cargo clippy --frozen --target ${target} -p lavashell -p lavashell-aosp --all-targets \
-          -- --deny warnings
-        runHook postBuild
-      '';
-      installPhase = ''
-        touch "$out"
-      '';
-    };
+    let
+      lintPackages = import ./cargo-clippy.nix {
+        inherit pkgs;
+        rustcTarget = target;
+      };
+    in
+    crossBuild (
+      lintPackages [
+        "--package"
+        "lavashell"
+        "--package"
+        "lavashell-aosp"
+      ]
+      // {
+        pname = "lavashell-aosp-clippy-${target}";
+        inherit target;
+        skiaBuilds = lib.mapAttrs (_: build: build.withEmptyLibraries) skia;
+        nativeBuildInputs = artifactRecord.nativeBuildInputs;
+        dontBuild = true;
+        installPhase = ''
+          touch "$out"
+        '';
+      }
+    );
   roundTripRunner = pkgs.writeShellApplication {
     name = "surface-stream-round-trip";
     runtimeInputs = [ pkgs.jdk17 ];
@@ -247,7 +263,8 @@ in
         sdk
         pkgs.nixfmt
       ]
-      ++ packageTools;
+      ++ cargoTools
+      ++ packagingTools;
       shellHook = skia.${deviceTarget}.shellHook;
     }
     // lib.mapAttrs' (
