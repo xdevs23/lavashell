@@ -14,6 +14,7 @@ use lavashell_core::units::{Dp, Px, RefreshRate, Sp};
 
 const REFERENCES_PER_LOCALE: usize = 2;
 const TYPED_VALUE: &JNIStr = jni_str!("android/util/TypedValue");
+// https://api.github.com/repos/aosp-mirror/platform_frameworks_base/git/blobs/9087a9a48a750a9e431faf97e9521d0e30437f93
 const FONT_SCALE_CONVERTER_TABLE_SIZES: [jfloat; 9] =
     [8.0, 10.0, 12.0, 14.0, 18.0, 20.0, 24.0, 30.0, 100.0];
 
