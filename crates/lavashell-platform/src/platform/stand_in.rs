@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Connection, HostFacts, Platform, PlatformLinks, Reports};
-use crate::{Backend, SurfaceControl};
-use lavashell_actor::{Outlet, SystemClock, mailbox};
+use crate::{Backend, SurfaceAttachment, SurfaceControl};
+use lavashell_actor::{Closed, Outlet, SystemClock, mailbox};
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, SendError};
 
 impl<P: Platform> Connection<P> {
     #[must_use]
@@ -33,5 +34,15 @@ impl<C: SurfaceControl, B: Backend> PlatformLinks<C, B> {
             },
             requests,
         }
+    }
+
+    #[must_use]
+    pub fn forwarding_attachments() -> (Self, Receiver<SurfaceAttachment<C, B::Surface>>) {
+        let (forwarded, attachments) = mpsc::channel();
+        let mut links = Self::discarding_reports();
+        links.reports.renderer = Outlet::new(move |attachment| {
+            (forwarded.send(attachment)).map_err(|SendError(_unreceived)| Closed)
+        });
+        (links, attachments)
     }
 }

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::{NativeWindow, SurfaceAttachment, SurfaceControl};
-use lavashell_actor::{Closed, Outlet};
+use crate::{SurfaceAttachment, SurfaceControl};
 use lavashell_core::surface::SurfaceId;
 use lavashell_renderer::{RendererFailure, RendererImplementation, add_renderer};
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, SendError};
 
 #[derive(Debug, thiserror::Error)]
 #[error("the stand-in renderer fails for every display")]
@@ -117,20 +115,6 @@ fn store_with_renderer() -> Store {
     registered
 }
 
-type ErasedAttachment = SurfaceAttachment<AnyControl, Arc<dyn NativeWindow>>;
-
-fn links() -> (
-    PlatformLinks<AnyControl, RegisteredBackend>,
-    Receiver<ErasedAttachment>,
-) {
-    let (attached, attachments) = mpsc::channel();
-    let mut links = PlatformLinks::discarding_reports();
-    links.reports.renderer = Outlet::new(move |attachment| {
-        (attached.send(attachment)).map_err(|SendError(_unreceived)| Closed)
-    });
-    (links, attachments)
-}
-
 #[test]
 fn a_store_without_a_display_fails_to_connect() {
     assert!(matches!(
@@ -209,7 +193,7 @@ fn the_registered_display_returns_the_capabilities_reports_and_error_of_the_disp
     let mut registered = store_with_renderer();
     add_display::<ReportingDisplay>(&mut registered);
     let Connection { platform, .. } = RegisteredDisplay::connect(registered)?;
-    let (links, attachments) = links();
+    let (links, attachments) = PlatformLinks::forwarding_attachments();
 
     let capabilities = Platform::capabilities(&platform);
     let served = platform.serve(links).err();

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::{PlatformLinks, SurfaceAlpha, SurfaceAttachment};
-use lavashell_actor::{Closed, Outlet};
 use lavashell_core::frame::RenderStats;
 use lavashell_core::output::OutputRequest;
 use lavashell_core::prelude::{FrameTime, PixelScale, Viewport};
@@ -14,7 +13,6 @@ use raw_window_handle::{
 };
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use std::sync::mpsc::{self, SendError};
 
 struct UnreachableWindow;
 
@@ -304,12 +302,8 @@ fn a_failed_control_returns_its_next_step_through_the_renderer() -> Result<(), R
 fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control()
 -> Result<(), RendererFailure> {
     let surface = SurfaceId::numbered(1);
-    let (attached, attachments) = mpsc::channel();
-    let mut reports = PlatformLinks::discarding_reports().reports;
-    reports.renderer = Outlet::new(move |attachment| {
-        (attached.send(attachment)).map_err(|SendError(_unreceived)| Closed)
-    });
-    let reports = erase_controls_in::<CountingControl>(reports);
+    let (links, attachments) = PlatformLinks::forwarding_attachments();
+    let reports = erase_controls_in::<CountingControl>(links.reports);
     let mut renderer = started::<AnyControl>()?;
 
     reports.attach(SurfaceAttachment::Attach(Box::new(attach(surface))));
@@ -341,12 +335,8 @@ fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control()
 #[test]
 fn a_message_of_a_display_for_a_surface_without_a_control_reaches_the_renderer() {
     let surface = SurfaceId::numbered(1);
-    let (forwarded, attachments) = mpsc::channel();
-    let mut reports = PlatformLinks::discarding_reports().reports;
-    reports.renderer = Outlet::new(move |attachment| {
-        (forwarded.send(attachment)).map_err(|SendError(_unreceived)| Closed)
-    });
-    let reports = erase_controls_in::<CountingControl>(reports);
+    let (links, attachments) = PlatformLinks::forwarding_attachments();
+    let reports = erase_controls_in::<CountingControl>(links.reports);
 
     reports.attach(SurfaceAttachment::Control {
         surface,
