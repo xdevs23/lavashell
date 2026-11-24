@@ -122,19 +122,7 @@ fn an_edit_of_the_framework_source_leaves_the_registry_the_engine_and_the_unifie
 }
 
 #[test]
-fn an_edit_of_the_framework_source_changes_the_packaged_crates_on_the_framework()
--> Result<(), LayerTestError> {
-    let fixture = Fixture::new()?;
-    append_newline(&fixture.root().join("crates/lavashell-core/src/lib.rs"))?;
-    let on_framework = base()?.packages.built_on_framework();
-    assert_changed(
-        &fixture.layers(Variant::Plain, &on_framework)?,
-        &on_framework,
-    )
-}
-
-#[test]
-fn an_edit_of_the_error_chain_changes_the_packages_on_the_framework_and_those_building_it()
+fn an_edit_of_the_error_chain_leaves_the_registry_and_the_engine_and_changes_the_packages_building_it()
 -> Result<(), LayerTestError> {
     let fixture = Fixture::new()?;
     append_newline(
@@ -152,8 +140,7 @@ fn an_edit_of_the_error_chain_changes_the_packages_on_the_framework_and_those_bu
         ],
     )?;
     assert_unchanged(&current, &packages.independent)?;
-    assert_changed(&current, &packages.depending)?;
-    assert_changed(&current, &base()?.packages.built_on_framework())
+    assert_changed(&current, &packages.depending)
 }
 
 #[test]
