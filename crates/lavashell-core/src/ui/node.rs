@@ -5,6 +5,7 @@ use crate::animation::AnimationError;
 use crate::geometry::{Axis, Color, Point, Size};
 use crate::input_method::TextHints;
 use crate::keyboard::Shortcut;
+use crate::platform::LayoutDirection;
 use crate::preferences::TextScaling;
 use crate::protected_text::ProtectedInput;
 use crate::reactive::State;
@@ -276,6 +277,7 @@ pub struct Node {
     pub modifier: Vec<ModifierElement>,
     pub gap: Dp,
     pub align: Align,
+    pub layout_direction: LayoutDirection,
     pub flow: Flow,
     pub(crate) invalid_weight: Option<NumberError>,
     pub visual_scale: Positive,
@@ -322,7 +324,12 @@ impl Node {
         (self.component.as_ref()).is_some_and(|component| component.scope.is_dirty())
     }
 
-    pub(crate) fn new(id: NodeId, kind: NodeKind, interaction: InteractionStyle) -> Self {
+    pub(crate) fn new(
+        id: NodeId,
+        kind: NodeKind,
+        interaction: InteractionStyle,
+        layout_direction: LayoutDirection,
+    ) -> Self {
         Self {
             id,
             kind,
@@ -330,6 +337,7 @@ impl Node {
             modifier: Vec::new(),
             gap: Dp::ZERO,
             align: Align::Start,
+            layout_direction,
             flow: Flow::In(None),
             invalid_weight: None,
             visual_scale: crate::constant!(Positive::try_new(1.0)),

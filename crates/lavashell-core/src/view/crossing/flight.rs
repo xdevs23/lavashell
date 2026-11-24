@@ -16,6 +16,7 @@ pub(super) fn blend<T: Animatable>(from: &T, to: &T, progress: f64) -> T {
 mod tests {
     use super::*;
     use crate::color::samples::BLUE;
+    use crate::platform::LayoutDirection;
     use crate::scene::{FontWeight, TextStyle};
     use crate::style::InteractionStyle;
     use crate::test_error::{Required, TestResult};
@@ -31,7 +32,9 @@ mod tests {
 
     fn shown_as(style: TextStyle<Dp>) -> VisualAppearance {
         let kind = NodeKind::Text("Display".into(), style);
-        VisualAppearance::of(&Node::new(NodeId::ROOT, kind, InteractionStyle::default()))
+        let interaction = InteractionStyle::default();
+        let node = Node::new(NodeId::ROOT, kind, interaction, LayoutDirection::default());
+        VisualAppearance::of(&node)
     }
 
     #[test]

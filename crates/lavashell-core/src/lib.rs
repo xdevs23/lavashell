@@ -85,7 +85,7 @@ pub mod prelude {
     pub use crate::keyboard::{Key, Shortcut};
     pub use crate::local::Local;
     pub use crate::output::{HdrMetadata, OutputInfo, OutputProfile, OutputRequest, Precision};
-    pub use crate::platform::{ColorScheme, KeyboardPreferences, PlatformFacts};
+    pub use crate::platform::{ColorScheme, KeyboardPreferences, LayoutDirection, PlatformFacts};
     pub use crate::preferences::{
         CONTRAST, ContrastPreference, PreferenceOverrides, PreferenceSource, PreferenceValues,
         REDUCED_MOTION, REDUCED_TRANSPARENCY, TEXT_SCALING, TextScaling,

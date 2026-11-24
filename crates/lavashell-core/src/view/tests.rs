@@ -199,6 +199,9 @@ mod visual_scale;
 #[path = "tests/locals.rs"]
 mod locals;
 
+#[path = "tests/layout_direction.rs"]
+mod layout_direction;
+
 #[path = "tests/state_scroll.rs"]
 mod state_scroll;
 

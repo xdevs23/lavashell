@@ -20,6 +20,7 @@ pub struct PlatformFacts {
     pub password_mask: char,
     pub keyboard: KeyboardPreferences,
     pub locales: Vec<LanguageIdentifier>,
+    pub layout_direction: LayoutDirection,
 }
 
 const DEFAULT_LONG_PRESS: Duration = Duration::from_millis(300);
@@ -45,6 +46,7 @@ impl Default for PlatformFacts {
                 key_preview: true,
             },
             locales: Vec::new(),
+            layout_direction: LayoutDirection::default(),
         }
     }
 }
@@ -92,6 +94,23 @@ impl ColorScheme {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum LayoutDirection {
+    #[default]
+    LeftToRight,
+    RightToLeft,
+}
+
+impl LayoutDirection {
+    pub(crate) fn left_from_start(self, start: Dp, width: Dp, room: Dp) -> Dp {
+        match self {
+            Self::LeftToRight => start,
+            Self::RightToLeft => room - start - width,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyboardPreferences {
     pub automatic_capitals: bool,
@@ -109,6 +128,8 @@ pub static KEYBOARD_PREFERENCES: Local<KeyboardPreferences> =
     Local::platform(|platform| platform.keyboard);
 pub static LOCALES: Local<Vec<LanguageIdentifier>> =
     Local::platform(|platform| platform.locales.clone());
+pub static LAYOUT_DIRECTION: Local<LayoutDirection> =
+    Local::platform(|platform| platform.layout_direction);
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;

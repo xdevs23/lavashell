@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::geometry::{Axis, Point, Size};
+use crate::platform::LayoutDirection;
 use crate::ui::{Align, Arrangement};
 use crate::units::Dp;
 
@@ -10,6 +11,7 @@ pub(super) fn place_in_flow(
     align: Align,
     gap: Dp,
     arrangement: Arrangement,
+    direction: LayoutDirection,
 ) -> Vec<Point> {
     let vertical = matches!(
         arrangement,
@@ -20,6 +22,11 @@ pub(super) fn place_in_flow(
     );
     let overlay = arrangement == Arrangement::Overlay;
     let length = |size: Size| if vertical { size.height } else { size.width };
+    let room = if vertical || overlay {
+        actual.width
+    } else {
+        (actual.width).max(flow_length(sizes, in_flow, Axis::Horizontal, gap))
+    };
     let mut cursor = Dp::ZERO;
     let mut placements = Vec::new();
     for (size, flow) in sizes.iter().zip(in_flow) {
@@ -37,7 +44,7 @@ pub(super) fn place_in_flow(
             Align::Center => extra / 2.0,
             Align::End => extra,
         };
-        placements.push(if overlay {
+        let from_start = if overlay {
             Point::default()
         } else if vertical {
             Point {
@@ -49,6 +56,10 @@ pub(super) fn place_in_flow(
                 x: cursor,
                 y: cross,
             }
+        };
+        placements.push(Point {
+            x: direction.left_from_start(from_start.x, size.width, room),
+            ..from_start
         });
         cursor += length(*size);
         cursor += gap;

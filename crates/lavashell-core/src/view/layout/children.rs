@@ -75,8 +75,10 @@ impl<T: TextMeasurer> Measuring<'_, T> {
             axis.with_length(content, axis.length(content).min(axis.span(c).proposed()))
         });
         let actual = c.constrain(extent);
-        let align = self.nodes[index].align;
-        let placements = place_in_flow(&sizes, &in_flow, actual, align, gap, arrangement);
+        let node = &self.nodes[index];
+        let (align, direction) = (node.align, node.layout_direction);
+        let placements =
+            place_in_flow(&sizes, &in_flow, actual, align, gap, arrangement, direction);
         self.layout[index].children = placements;
         actual
     }

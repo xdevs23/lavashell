@@ -40,7 +40,7 @@ use crate::geometry::{Size, VIEWPORT, Viewport};
 use crate::input_method::TextSender;
 use crate::keyboard::Shortcut;
 use crate::local::{Local, LocalReader};
-use crate::platform::PASSWORD_MASK;
+use crate::platform::{LAYOUT_DIRECTION, PASSWORD_MASK};
 use crate::preferences::TEXT_SCALING;
 use crate::protected_text::ProtectedInput;
 use crate::reactive::State;
@@ -97,12 +97,14 @@ impl Ui {
             motion,
             text_sender,
         } = handles;
+        let root = Node::new(
+            NodeId::ROOT,
+            NodeKind::Container(Arrangement::Overlay),
+            InteractionStyle::default(),
+            locals.read(&LAYOUT_DIRECTION),
+        );
         Self {
-            nodes: vec![Node::new(
-                NodeId::ROOT,
-                NodeKind::Container(Arrangement::Overlay),
-                InteractionStyle::default(),
-            )],
+            nodes: vec![root],
             parent: 0,
             memory,
             locals,
@@ -199,7 +201,8 @@ impl Ui {
     }
 
     fn node(&mut self, id: NodeId, kind: NodeKind, modifier: Modifier) -> Node {
-        let mut node = Node::new(id, kind, self.local(&INTERACTION_STYLE));
+        let interaction = self.local(&INTERACTION_STYLE);
+        let mut node = Node::new(id, kind, interaction, self.local(&LAYOUT_DIRECTION));
         if let Err(error) = modifier.apply(&mut node, self) {
             self.fail(error);
         }

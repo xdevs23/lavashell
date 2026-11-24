@@ -16,6 +16,7 @@ impl Node {
             modifier,
             gap,
             align,
+            layout_direction,
             flow,
             invalid_weight,
             visual_scale,
@@ -54,6 +55,7 @@ impl Node {
             && modifier.is_built_like(&earlier.modifier)
             && *gap == earlier.gap
             && *align == earlier.align
+            && *layout_direction == earlier.layout_direction
             && *flow == earlier.flow
             && *invalid_weight == earlier.invalid_weight
             && *visual_scale == earlier.visual_scale
