@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::VectorSpace;
 use super::motion_scale::MotionScale;
-use crate::units::Finite;
+use crate::units::{Finite, NonNegative, NumberError, Positive};
 use std::time::Duration;
 
 const TICK: Duration = Duration::from_nanos(1);
@@ -13,8 +13,43 @@ const TICK: Duration = Duration::from_nanos(1);
     serde(try_from = "SpringParts")
 )]
 pub struct Spring {
-    frequency: Finite,
-    damping: Finite,
+    frequency: NonNegative,
+    damping: Positive,
+    #[cfg_attr(feature = "serde", serde(skip_serializing))]
+    regime: Regime,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Regime {
+    Under {
+        one_minus_square: NonNegative,
+    },
+    Over {
+        minus_one: NonNegative,
+        plus_one: NonNegative,
+    },
+}
+
+impl Regime {
+    const fn of(damping: f64) -> Result<Self, NumberError> {
+        if damping < 1.0 {
+            match NonNegative::try_new(1.0 - damping * damping) {
+                Ok(one_minus_square) => Ok(Self::Under { one_minus_square }),
+                Err(error) => Err(error),
+            }
+        } else {
+            match (
+                NonNegative::try_new(damping - 1.0),
+                NonNegative::try_new(damping + 1.0),
+            ) {
+                (Ok(minus_one), Ok(plus_one)) => Ok(Self::Over {
+                    minus_one,
+                    plus_one,
+                }),
+                (Err(error), _) | (_, Err(error)) => Err(error),
+            }
+        }
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -71,13 +106,18 @@ impl Spring {
     }
 
     const fn checked(frequency: f64, damping: f64) -> Result<Self, SpringError> {
-        match (Finite::try_new(frequency), Finite::try_new(damping)) {
-            (Ok(finite_frequency), Ok(finite_damping))
-                if frequency > 0.0 && damping > 0.0 && (frequency * damping).is_finite() =>
+        match (
+            NonNegative::try_new(frequency),
+            Positive::try_new(damping),
+            Regime::of(damping),
+        ) {
+            (Ok(checked_frequency), Ok(checked_damping), Ok(regime))
+                if frequency > 0.0 && (frequency * damping).is_finite() =>
             {
                 Ok(Self {
-                    frequency: finite_frequency,
-                    damping: finite_damping,
+                    frequency: checked_frequency,
+                    damping: checked_damping,
+                    regime,
                 })
             }
             _ => Err(SpringError::OutOfRange),
@@ -97,11 +137,20 @@ impl Spring {
     }
 
     fn motion<V: VectorSpace>(&self, displacement: &V, velocity: &V, seconds: Finite) -> (V, V) {
-        let t = seconds.max(Finite::ZERO);
-        if self.damping < Finite::ONE {
-            self.underdamped(displacement, velocity, t)
-        } else {
-            self.overdamped(displacement, velocity, t)
+        let t = NonNegative::clamped(seconds);
+        match self.regime {
+            Regime::Under { one_minus_square } => {
+                self.underdamped(displacement, velocity, t, one_minus_square.sqrt())
+            }
+            Regime::Over {
+                minus_one,
+                plus_one,
+            } => self.overdamped(
+                displacement,
+                velocity,
+                t,
+                minus_one.sqrt() * plus_one.sqrt(),
+            ),
         }
     }
 
@@ -113,28 +162,41 @@ impl Spring {
         (position.max_abs().get()).hypot(speed.max_abs().get() / self.frequency.get())
     }
 
-    fn underdamped<V: VectorSpace>(&self, displacement: &V, velocity: &V, t: Finite) -> (V, V) {
-        let damped_frequency = self.frequency * (1 - self.damping * self.damping).sqrt();
-        let decay_rate = self.damping * self.frequency;
-        let sine_weight = velocity
-            .add(&displacement.scale(decay_rate))
-            .scale(Finite::ONE / damped_frequency);
-        let (sin, cos) = (damped_frequency * t).sin_cos();
-        let decay = (-decay_rate * t).exp();
-        let oscillation = displacement.scale(cos).add(&sine_weight.scale(sin));
-        let speed = sine_weight
-            .scale(damped_frequency * cos)
-            .sub(&displacement.scale(damped_frequency * sin))
+    fn underdamped<V: VectorSpace>(
+        &self,
+        displacement: &V,
+        velocity: &V,
+        t: NonNegative,
+        damped_share: NonNegative,
+    ) -> (V, V) {
+        let damped_frequency = self.frequency * damped_share;
+        let decay_rate = Finite::from(self.damping) * Finite::from(self.frequency);
+        let drive = velocity.add(&displacement.scale(decay_rate));
+        let turn = damped_frequency * t;
+        let (sin, cos) = Finite::from(turn).sin_cos();
+        let decay = (-decay_rate * Finite::from(t)).exp();
+        let oscillation =
+            (displacement.scale(cos)).add(&drive.scale(Finite::from(t) * cardinal_sine(turn, sin)));
+        let speed = drive
+            .scale(cos)
+            .sub(&displacement.scale(Finite::from(damped_frequency) * sin))
             .sub(&oscillation.scale(decay_rate));
         (oscillation.scale(decay), speed.scale(decay))
     }
 
-    fn overdamped<V: VectorSpace>(&self, displacement: &V, velocity: &V, t: Finite) -> (V, V) {
-        let root = (self.damping - 1).sqrt() * (self.damping + 1).sqrt();
-        let slow_rate = self.frequency / (self.damping + root);
-        let fast_rate = self.frequency * (self.damping + root);
+    fn overdamped<V: VectorSpace>(
+        &self,
+        displacement: &V,
+        velocity: &V,
+        t: NonNegative,
+        root: NonNegative,
+    ) -> (V, V) {
+        let sum = self.damping + root;
+        let frequency = Finite::from(self.frequency);
+        let (slow_rate, fast_rate) = (frequency / sum, frequency * Finite::from(sum));
         let drive = velocity.add(&displacement.scale(slow_rate));
-        let spread = (fast_rate - slow_rate) * t;
+        let spread = crate::constant!(NonNegative::try_new(2.0)) * self.frequency * root * t;
+        let t = Finite::from(t);
         let position = displacement
             .add(&drive.scale(t * saturation(spread)))
             .scale((-slow_rate * t).exp());
@@ -186,12 +248,14 @@ impl Spring {
     }
 }
 
-fn saturation(x: Finite) -> Finite {
-    if x == Finite::ZERO {
-        Finite::ONE
-    } else {
-        -(-x).exp_m1() / x
-    }
+fn cardinal_sine(turn: NonNegative, sine: Finite) -> Finite {
+    turn.positive().map_or(Finite::ONE, |turn| sine / turn)
+}
+
+fn saturation(spread: NonNegative) -> Finite {
+    (spread.positive()).map_or(Finite::ONE, |spread| {
+        -(-Finite::from(spread)).exp_m1() / spread
+    })
 }
 
 #[macro_export]

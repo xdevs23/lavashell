@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::VectorSpace;
-use crate::units::Finite;
+use crate::units::{Finite, Positive};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct MotionScale {
-    factor: Finite,
+    unit: Positive,
 }
 
 impl MotionScale {
     pub(super) fn of<V: VectorSpace>(vectors: &[&V]) -> Self {
         let largest = vectors.iter().fold(Finite::ZERO, |a, v| a.max(v.max_abs()));
         Self {
-            factor: unit_factor(largest),
+            unit: power_of_two_floor(largest),
         }
     }
 
     pub(super) fn reduced<V: VectorSpace>(self, vector: &V) -> V {
-        vector.scale(self.factor)
+        vector.scale(Finite::ONE / self.unit)
     }
 
     pub(super) fn restored<V: VectorSpace>(self, vector: &V) -> V {
-        vector.scale(Finite::ONE / self.factor)
+        vector.scale(Finite::from(self.unit))
     }
 
     pub(super) fn sampled<V: VectorSpace, const N: usize>(
@@ -34,11 +34,11 @@ impl MotionScale {
     }
 }
 
-fn unit_factor(largest: Finite) -> Finite {
-    if largest.get().is_normal() {
-        Finite::ONE / largest.power_of_two_floor()
-    } else {
-        Finite::ONE
+fn power_of_two_floor(largest: Finite) -> Positive {
+    let floor = f64::from_bits(largest.get().to_bits() & f64::INFINITY.to_bits());
+    match Positive::try_new(floor) {
+        Ok(floor) => floor,
+        Err(_zero_below_the_normal_range) => Positive::ONE,
     }
 }
 

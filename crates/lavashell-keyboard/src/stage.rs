@@ -99,7 +99,7 @@ struct PanelMotion {
 impl PanelMotion {
     fn on(clock: &Motion, pixel_share: &State<f64>) -> Result<Self, AnimationError> {
         let (open, rest, fade) = (
-            clock.animation(Opening::new(0.0, Dp::ZERO))?,
+            clock.animation(Opening::new(0.0, NonNegativeDp::ZERO))?,
             clock.animation(Dp::ZERO)?,
             clock.animation(0.0)?,
         );
@@ -201,6 +201,7 @@ impl Keyboard {
             Stage::Hidden => (0.0, look::hide_spring()),
             _ => (1.0, look::show_spring()),
         };
+        let panel = NonNegativeDp::try_new(panel).map_err(AnimationError::Value)?;
         motion.open.animate_to(Opening::new(share, panel), spring)?;
         if stage.fused() {
             motion.fade.snap(0.0)?;

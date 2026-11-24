@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::motion_scale::MotionScale;
 use super::{Animatable, Easing, FiniteValue, Trajectory, VectorSpace};
-use crate::units::{Finite, NumberError};
+use crate::units::{Finite, NumberError, Positive};
 use std::time::Duration;
 
 #[derive(Clone, PartialEq)]
@@ -69,6 +69,7 @@ struct Frame<T: Animatable> {
 struct Segment<T: Animatable> {
     starts: Duration,
     ends: Duration,
+    seconds: Positive,
     frame: T,
     from: T::Vector,
     tangent: T::Vector,
@@ -90,17 +91,12 @@ impl<T: Animatable> Keyframes<T> {
             last,
             segments: Vec::new(),
         };
-        if !keyframes.first.keyframe.at.is_zero()
-            || keyframes
-                .pairs()
-                .any(|(a, b)| a.keyframe.at >= b.keyframe.at)
-        {
+        if !keyframes.first.keyframe.at.is_zero() {
             return Err(KeyframesError::Times);
         }
         keyframes.segments = (keyframes.pairs())
             .map(|(before, after)| Segment::between(before, &after.keyframe))
-            .collect::<Result<_, _>>()
-            .map_err(KeyframesError::NotFinite)?;
+            .collect::<Result<_, _>>()?;
         Ok(keyframes)
     }
 
@@ -195,11 +191,14 @@ impl<T: Animatable> Frame<T> {
 }
 
 impl<T: Animatable> Segment<T> {
-    fn between(before: &Frame<T>, after: &Keyframe<T>) -> Result<Self, NumberError> {
+    fn between(before: &Frame<T>, after: &Keyframe<T>) -> Result<Self, KeyframesError> {
         let Frame {
             keyframe: before,
             vector,
         } = before;
+        let seconds = (after.at.checked_sub(before.at))
+            .and_then(|length| Positive::try_from(length).ok())
+            .ok_or(KeyframesError::Times)?;
         let start = Trajectory {
             velocity: before.tangent.clone().unwrap_or_else(T::Vector::zero),
             ..Trajectory::at_rest(vector.clone())
@@ -209,10 +208,11 @@ impl<T: Animatable> Segment<T> {
             position: from,
             velocity: tangent,
             end,
-        } = frame.retarget(&before.value, start)?;
+        } = (frame.retarget(&before.value, start)).map_err(KeyframesError::NotFinite)?;
         Ok(Self {
             starts: before.at,
             ends: after.at,
+            seconds,
             frame,
             from,
             tangent,
@@ -232,6 +232,7 @@ impl<T: Animatable> Segment<T> {
         Segment {
             starts: self.starts,
             ends: self.ends,
+            seconds: self.seconds,
             frame: end.at(position(&self.end)),
             from: position(&self.from),
             tangent: direction(&self.from, &self.tangent),
@@ -243,15 +244,15 @@ impl<T: Animatable> Segment<T> {
     }
 
     fn sample(&self, elapsed: Duration) -> (T, Trajectory<T::Vector>) {
-        let seconds = Finite::from(self.ends.saturating_sub(self.starts));
+        let seconds = self.seconds;
         let along = Finite::from(elapsed.saturating_sub(self.starts)) / seconds;
         let vectors = [&self.from, &self.end, &self.tangent, &self.end_tangent];
         let (position, velocity) =
             MotionScale::sampled(vectors, |[from, end, tangent, end_tangent]| {
                 let delta = end.sub(from);
                 if self.hermite {
-                    let v0 = tangent.scale(seconds);
-                    let v1 = end_tangent.scale(seconds);
+                    let v0 = tangent.scale(Finite::from(seconds));
+                    let v1 = end_tangent.scale(Finite::from(seconds));
                     let (smooth, smooth_slope) = Easing::Smooth.sample(along);
                     let p = from
                         .add(&delta.scale(smooth))

@@ -2,7 +2,7 @@
 use super::{Color, DEGREES_PER_TURN, Gamut};
 use crate::animation::{Animatable, Trajectory, Vector, VectorSpace};
 use crate::output::finest_step;
-use crate::units::{Dp, Finite, NumberError};
+use crate::units::{Dp, Finite, NumberError, Positive};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -165,10 +165,9 @@ impl Space {
         convert: &impl Fn(Vector<4>) -> [f64; 4],
         position: [f64; 4],
     ) -> Result<[f64; 4], NumberError> {
-        let speed = current.velocity.max_abs();
-        if speed == Finite::ZERO {
+        let Ok(speed) = Positive::try_new(current.velocity.max_abs().get()) else {
             return Ok([0.0; 4]);
-        }
+        };
         let reach =
             Finite::try_new(f64::EPSILON.cbrt())? * current.position.max_abs().max(Finite::ONE);
         let step = reach / speed;

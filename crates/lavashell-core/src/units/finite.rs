@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::NumberError;
+use super::{NonNegative, NumberError, Positive};
 use std::ops::{Add, Div, Mul, Neg, Sub};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
-pub struct Finite(pub(super) f64);
+pub struct Finite(f64);
 
 impl Finite {
     pub const ZERO: Self = Self(0.0);
@@ -43,15 +43,8 @@ impl Finite {
     }
 
     #[must_use]
-    pub const fn midpoint(self, other: Self) -> Self {
-        Self(f64::midpoint(self.0, other.0))
-    }
-
-    #[must_use]
-    pub const fn power_of_two_floor(self) -> Self {
-        Self(f64::from_bits(
-            self.0.to_bits() & f64::NEG_INFINITY.to_bits(),
-        ))
+    pub fn round(self) -> Self {
+        Self(self.0.round())
     }
 
     #[must_use]
@@ -67,11 +60,6 @@ impl Finite {
     #[must_use]
     pub fn powi(self, exponent: i32) -> Self {
         Self::saturated(self.0.powi(exponent))
-    }
-
-    #[must_use]
-    pub fn sqrt(self) -> Self {
-        Self(self.0.max(0.0).sqrt())
     }
 
     #[must_use]
@@ -106,12 +94,18 @@ macro_rules! saturating {
 
 saturating!(Add add, Sub sub, Mul mul);
 
-impl Div for Finite {
+impl Div<Positive> for Finite {
     type Output = Self;
 
-    fn div(self, divisor: Self) -> Self {
-        let away_from_zero = divisor.0.abs().max(f64::from_bits(1)).copysign(divisor.0);
-        Self::saturated(self.0 / away_from_zero)
+    fn div(self, divisor: Positive) -> Self {
+        Self::saturated(self.0 / divisor.get())
+    }
+}
+
+impl NonNegative {
+    #[must_use]
+    pub fn sqrt(self) -> Self {
+        Self::clamped(Finite(Finite::from(self).0.sqrt()))
     }
 }
 
@@ -158,12 +152,10 @@ mod tests {
     }
 
     #[test]
-    fn a_division_by_zero_saturates_and_zero_by_zero_is_zero() -> TestResult {
-        let three = Finite::from(3);
-        assert_f64_eq((three / Finite::ZERO).get(), f64::MAX);
-        assert_f64_eq((-three / Finite::ZERO).get(), -f64::MAX);
-        assert_f64_eq((Finite::ZERO / Finite::ZERO).get(), 0.0);
-        assert_f64_eq((three / Finite::try_new(1e-320)?).get(), f64::MAX);
+    fn a_division_by_the_smallest_positive_number_saturates() -> TestResult {
+        let (three, smallest) = (Finite::from(3), Positive::try_new(1e-320)?);
+        assert_f64_eq((three / smallest).get(), f64::MAX);
+        assert_f64_eq((-three / smallest).get(), -f64::MAX);
         Ok(())
     }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Dp, Finite};
+use super::{Dp, Finite, Positive};
 use std::num::TryFromIntError;
+use std::ops::Mul;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NumberError {
@@ -16,28 +17,16 @@ pub enum NumberError {
     Count(#[source] TryFromIntError),
 }
 
-const fn checked_non_negative(number: f64) -> Result<f64, NumberError> {
-    if !number.is_finite() {
-        Err(NumberError::NotFinite)
-    } else if number < 0.0 {
+const fn checked_non_negative(number: Finite) -> Result<Finite, NumberError> {
+    if number.get() < 0.0 {
         Err(NumberError::Negative)
     } else {
         Ok(number)
     }
 }
 
-const fn checked_finite(number: f64) -> Result<f64, NumberError> {
-    if number.is_finite() {
-        Ok(number)
-    } else {
-        Err(NumberError::NotFinite)
-    }
-}
-
-const fn checked_fraction(number: f64) -> Result<f64, NumberError> {
-    if !number.is_finite() {
-        Err(NumberError::NotFinite)
-    } else if number < 0.0 || number > 1.0 {
+const fn checked_fraction(number: Finite) -> Result<Finite, NumberError> {
+    if number.get() < 0.0 || number.get() > 1.0 {
         Err(NumberError::OutOfRange)
     } else {
         Ok(number)
@@ -49,19 +38,24 @@ const fn plain(number: f64) -> f64 {
 }
 
 macro_rules! checked {
-    ($name:ident($value:ty), $check:path, $number:path, $from_number:path) => {
+    ($name:ident($value:ty), $number:path, $from_number:path $(, $check:path)?) => {
         #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
-        pub struct $name(f64);
+        pub struct $name(Finite);
         impl $name {
-            pub const ZERO: Self = Self(0.0);
+            pub const ZERO: Self = Self(Finite::ZERO);
             pub const fn try_new(value: $value) -> Result<Self, NumberError> {
-                match $check($number(value)) {
-                    Ok(number) => Ok(Self(number)),
-                    Err(error) => Err(error),
-                }
+                let number = match Finite::try_new($number(value)) {
+                    Ok(number) => number,
+                    Err(error) => return Err(error),
+                };
+                $(let number = match $check(number) {
+                    Ok(number) => number,
+                    Err(error) => return Err(error),
+                };)?
+                Ok(Self(number))
             }
             pub const fn get(self) -> $value {
-                $from_number(self.0)
+                $from_number(self.0.get())
             }
         }
         impl From<$name> for $value {
@@ -71,7 +65,7 @@ macro_rules! checked {
         }
         impl From<$name> for Finite {
             fn from(checked: $name) -> Self {
-                Finite(checked.0)
+                checked.0
             }
         }
     };
@@ -82,7 +76,7 @@ macro_rules! saturating {
         impl $name {
             #[must_use]
             pub const fn clamped(number: Finite) -> Self {
-                Self(number.0.max(0.0))
+                Self(number.max(Finite::ZERO))
             }
             pub const fn saturating(value: $value) -> Result<Self, NumberError> {
                 match Finite::try_new($number(value)) {
@@ -94,20 +88,35 @@ macro_rules! saturating {
     )*};
 }
 
-checked!(NonNegative(f64), checked_non_negative, plain, plain);
+checked!(NonNegative(f64), plain, plain, checked_non_negative);
 
-checked!(NonNegativeDp(Dp), checked_non_negative, Dp::get, Dp::new);
+checked!(NonNegativeDp(Dp), Dp::get, Dp::new, checked_non_negative);
 
-checked!(Fraction(f64), checked_fraction, plain, plain);
+checked!(Fraction(f64), plain, plain, checked_fraction);
 
-checked!(FiniteDp(Dp), checked_finite, Dp::get, Dp::new);
+checked!(FiniteDp(Dp), Dp::get, Dp::new);
 
 saturating!(NonNegative(f64, plain), NonNegativeDp(Dp, Dp::get));
+
+impl NonNegative {
+    #[must_use]
+    pub fn positive(self) -> Option<Positive> {
+        Positive::try_new(self.get()).ok()
+    }
+}
+
+impl Mul for NonNegative {
+    type Output = Self;
+
+    fn mul(self, factor: Self) -> Self {
+        Self(self.0 * factor.0)
+    }
+}
 
 impl NonNegativeDp {
     #[must_use]
     pub fn halved(self, times: u8) -> Self {
-        Self(self.0 * 0.5_f64.powi(i32::from(times)))
+        Self(self.0 * crate::constant!(Finite::try_new(0.5)).powi(i32::from(times)))
     }
 
     #[must_use]
@@ -130,17 +139,17 @@ impl FiniteDp {
 
 impl From<Finite> for FiniteDp {
     fn from(length: Finite) -> Self {
-        Self(length.0)
+        Self(length)
     }
 }
 
 impl Fraction {
     #[must_use]
     pub const fn clamped(number: Finite) -> Self {
-        Self(number.0.clamp(0.0, 1.0))
+        Self(number.clamp(Finite::ZERO, Finite::ONE))
     }
 
     pub fn saturating(value: f64) -> Result<Self, NumberError> {
-        Self::try_new(value.clamp(0.0, 1.0))
+        Finite::try_new(value).map(Self::clamped)
     }
 }

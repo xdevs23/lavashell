@@ -256,8 +256,10 @@ fn a_scale_factor_is_only_made_within_its_range() {
 fn a_saturating_fraction_is_the_nearest_value_within_its_range() -> TestResult {
     assert_f64_eq(Fraction::saturating(-0.5)?.get(), 0.0);
     assert_f64_eq(Fraction::saturating(0.25)?.get(), 0.25);
-    assert_f64_eq(Fraction::saturating(f64::INFINITY)?.get(), 1.0);
-    assert_eq!(Fraction::saturating(f64::NAN), Err(NumberError::NotFinite));
+    assert_f64_eq(Fraction::saturating(1.5)?.get(), 1.0);
+    for number in [f64::NAN, f64::INFINITY] {
+        assert_eq!(Fraction::saturating(number), Err(NumberError::NotFinite));
+    }
     Ok(())
 }
 

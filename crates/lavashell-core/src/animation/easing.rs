@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::units::Finite;
+use crate::units::{Finite, Positive};
+
+const CHORD_SLOPE: Finite = Finite::ONE;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -117,10 +119,10 @@ impl CubicBezier {
     fn slope(self, t: Finite) -> Finite {
         let x = unit_cubic_derivatives(t, self.x1, self.x2);
         let y = unit_cubic_derivatives(t, self.y1, self.y2);
-        let (dx, dy) = (x.into_iter().zip(y).rev()).fold((x[2], y[2]), |lower, (dx, dy)| {
-            if dx == Finite::ZERO { lower } else { (dx, dy) }
-        });
-        dy / dx
+        let rising = |dx: Finite, dy: Finite| if dx < Finite::ZERO { -dy } else { dy };
+        (x.into_iter().zip(y))
+            .find_map(|(dx, dy)| Some(rising(dx, dy) / Positive::try_new(dx.abs().get()).ok()?))
+            .unwrap_or(CHORD_SLOPE)
     }
 }
 
@@ -154,7 +156,7 @@ fn parameter_at(x1: Finite, x2: Finite, x: Finite) -> Finite {
     }
     let (mut low, mut high) = (Finite::ZERO, Finite::ONE);
     loop {
-        let midpoint = low.midpoint(high);
+        let midpoint = (low + high) * crate::constant!(Finite::try_new(0.5));
         if midpoint <= low || midpoint >= high {
             return high;
         }

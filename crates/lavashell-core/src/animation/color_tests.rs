@@ -10,7 +10,7 @@ use std::time::Duration;
 
 #[test]
 fn colors_interpolate_premultiplied_without_transparent_fringe() -> TestResult {
-    let half = Finite::ONE / Finite::from(2);
+    let half = Finite::try_new(0.5)?;
     let cyan = Color::rgb(0x00ff_ffff).vector()?;
     let midpoint = Color::WHITE.at(cyan.scale(half));
     assert_eq!(

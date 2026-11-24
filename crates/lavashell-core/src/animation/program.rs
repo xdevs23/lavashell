@@ -5,7 +5,7 @@ use super::{
     VectorSpace,
 };
 use crate::numbers::duration_from_nanos;
-use crate::units::{Finite, NumberError};
+use crate::units::{Finite, NumberError, Positive};
 use std::time::Duration;
 
 #[cfg(feature = "serde")]
@@ -333,10 +333,10 @@ fn tweened<V: VectorSpace>(
     if elapsed < tween.delay {
         return (from.clone(), V::zero());
     }
-    if time >= tween.duration {
-        return (to.clone(), V::zero());
-    }
-    let seconds = Finite::from(tween.duration);
+    let seconds = match Positive::try_from(tween.duration) {
+        Ok(seconds) if time < tween.duration => seconds,
+        _at_the_end => return (to.clone(), V::zero()),
+    };
     let u = Finite::from(time) / seconds;
     let (progress, slope) = tween.easing.sample(u);
     MotionScale::sampled([from, to, velocity], |[from, to, velocity]| {
@@ -344,7 +344,7 @@ fn tweened<V: VectorSpace>(
         let (v0, v1) = if tween.preserve_velocity {
             (
                 velocity
-                    .scale(seconds)
+                    .scale(Finite::from(seconds))
                     .sub(&delta.scale(tween.easing.sample(Finite::ZERO).1)),
                 delta.scale(-tween.easing.sample(Finite::ONE).1),
             )
