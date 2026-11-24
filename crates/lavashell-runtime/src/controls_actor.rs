@@ -190,9 +190,7 @@ impl<C: SurfaceControl> Actor for ControlsActor<C> {
                 None
             }
             ControlsInput::Control { surface, message } => {
-                if let Ok(control) = self.controls.attached_control(surface) {
-                    control.receive(message);
-                }
+                self.controls.attached_control(surface)?.receive(message);
                 None
             }
             ControlsInput::Detach(surface) => {

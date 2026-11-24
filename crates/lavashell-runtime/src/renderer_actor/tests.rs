@@ -258,6 +258,7 @@ fn the_renderer_reports_the_text_rendering_set_up_for_its_painter() -> TestResul
 #[test]
 fn a_detached_surface_is_reported_after_the_inputs_sent_before_it() -> TestResult {
     let (mut renderer, outputs) = start(None)?;
+    renderer.send(attach(3))?;
     renderer.send(control(3))?;
     renderer.send(detach(3))?;
     assert!(matches!(
@@ -310,6 +311,19 @@ fn a_failed_commit_ends_the_renderer_and_stop_returns_the_failure() -> TestResul
         Err(JoinError::Failed(RendererError::CommitState(
             ControlsError::UnknownSurface(surface)
         ))) if surface == SurfaceId::numbered(2)
+    ));
+    assert!(outputs.recv().is_err());
+    Ok(())
+}
+
+#[test]
+fn a_message_to_the_control_of_a_surface_without_one_ends_the_renderer_with_a_failure() -> TestResult
+{
+    let (mut renderer, outputs) = start(None)?;
+    renderer.send(control(3))?;
+    assert!(matches!(
+        renderer.stop(),
+        Err(JoinError::Failed(RendererError::UnknownSurface(SURFACE_3)))
     ));
     assert!(outputs.recv().is_err());
     Ok(())

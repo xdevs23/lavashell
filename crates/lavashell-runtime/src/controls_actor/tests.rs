@@ -107,3 +107,21 @@ fn a_state_committed_to_a_surface_without_a_control_ends_the_controls_with_a_fai
     assert_eq!(outputs.try_iter().count(), 0);
     Ok(())
 }
+
+#[test]
+fn a_message_to_the_control_of_a_surface_without_one_ends_the_controls_with_a_failure()
+-> Result<(), TestError> {
+    let (mut controls, outputs) = start()?;
+    controls
+        .attachments::<()>()
+        .push(SurfaceAttachment::Control {
+            surface: SURFACE,
+            message: 7,
+        })?;
+    assert!(matches!(
+        controls.stop(),
+        Err(JoinError::Failed(ControlsError::UnknownSurface(SURFACE)))
+    ));
+    assert_eq!(outputs.try_iter().count(), 0);
+    Ok(())
+}

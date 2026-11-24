@@ -128,6 +128,10 @@ pub enum RendererError<C: SurfaceControl, B: RendererBackend> {
     CommitState(#[source] SurfaceCommitError<C, B>),
     #[error("the scene source could not advance")]
     AdvanceScene(#[source] SurfaceError<C, B>),
+    #[error(
+        "the platform sent a control message for the surface {0:?}, which does not have a control attached"
+    )]
+    UnknownSurface(SurfaceId),
 }
 
 impl<C: SurfaceControl, B: RendererBackend> fmt::Debug for RendererError<C, B> {
@@ -140,6 +144,7 @@ impl<C: SurfaceControl, B: RendererBackend> fmt::Debug for RendererError<C, B> {
             Self::ReadContents(error) => ("ReadContents", error),
             Self::CommitState(error) => ("CommitState", error),
             Self::AdvanceScene(error) => ("AdvanceScene", error),
+            Self::UnknownSurface(surface) => ("UnknownSurface", surface),
         };
         formatter.debug_tuple(name).field(source).finish()
     }
@@ -161,6 +166,7 @@ where
             | Self::AdvanceScene(error) => error.next_step(),
             Self::Draw(error) => error.next_step(),
             Self::CommitState(error) => error.next_step(),
+            Self::UnknownSurface(_) => NextStep::ReportTheFailure,
         }
     }
 }
@@ -340,9 +346,9 @@ where
                 Ok(None)
             }
             SurfaceAttachment::Control { surface, message } => {
-                if let Some(control) = self.state.control_mut(surface) {
-                    control.receive(message);
-                }
+                let control = (self.state.control_mut(surface))
+                    .ok_or(RendererError::UnknownSurface(surface))?;
+                control.receive(message);
                 Ok(None)
             }
             SurfaceAttachment::Detach(surface) => {

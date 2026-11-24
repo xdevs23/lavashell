@@ -22,7 +22,7 @@ pub(crate) fn erase_controls_in<C: SurfaceControl>(
         scheduler,
         renderer: Outlet::new(move |attachment| {
             let erased = erase_control(&mut lock_ignoring_poison(&message_senders), attachment);
-            erased.map_or(Ok(()), |erased| renderer.push(erased))
+            renderer.push(erased)
         }),
         streams,
         clock,
@@ -32,7 +32,7 @@ pub(crate) fn erase_controls_in<C: SurfaceControl>(
 fn erase_control<C: SurfaceControl, W>(
     message_senders: &mut BTreeMap<SurfaceId, Sender<C::Message>>,
     attachment: SurfaceAttachment<C, W>,
-) -> Option<SurfaceAttachment<AnyControl, W>> {
+) -> SurfaceAttachment<AnyControl, W> {
     match attachment {
         SurfaceAttachment::Attach(attach) => {
             let surface = attach.surface;
@@ -41,19 +41,20 @@ fn erase_control<C: SurfaceControl, W>(
                 drop(message_senders.insert(surface, sender));
                 control
             });
-            Some(SurfaceAttachment::Attach(Box::new(attach)))
+            SurfaceAttachment::Attach(Box::new(attach))
         }
         SurfaceAttachment::Control { surface, message } => {
-            let queued =
-                (message_senders.get(&surface)).is_some_and(|sender| sender.send(message).is_ok());
-            queued.then_some(SurfaceAttachment::Control {
+            if let Some(sender) = message_senders.get(&surface) {
+                let _renderer_reports_the_surface_whose_control_is_gone = sender.send(message);
+            }
+            SurfaceAttachment::Control {
                 surface,
                 message: QueuedMessage,
-            })
+            }
         }
         SurfaceAttachment::Detach(surface) => {
             drop(message_senders.remove(&surface));
-            Some(SurfaceAttachment::Detach(surface))
+            SurfaceAttachment::Detach(surface)
         }
     }
 }

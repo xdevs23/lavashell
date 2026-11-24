@@ -339,6 +339,28 @@ fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control()
 }
 
 #[test]
+fn a_message_of_a_display_for_a_surface_without_a_control_reaches_the_renderer() {
+    let surface = SurfaceId::numbered(1);
+    let (forwarded, attachments) = mpsc::channel();
+    let mut reports = PlatformLinks::discarding_reports().reports;
+    reports.renderer = Outlet::new(move |attachment| {
+        (forwarded.send(attachment)).map_err(|SendError(_unreceived)| Closed)
+    });
+    let reports = erase_controls_in::<CountingControl>(reports);
+
+    reports.attach(SurfaceAttachment::Control {
+        surface,
+        message: 3,
+    });
+    drop(reports);
+
+    assert!(matches!(
+        attachments.iter().collect::<Vec<_>>().as_slice(),
+        [SurfaceAttachment::Control { surface: reached, .. }] if *reached == surface
+    ));
+}
+
+#[test]
 fn every_hook_of_an_erased_control_reaches_the_control() -> Result<(), RasterSurfaceMissing> {
     let state = SurfaceState::default();
     let frame = PresentFrame {
