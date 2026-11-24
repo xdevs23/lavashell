@@ -2,7 +2,7 @@
 use super::*;
 use crate::geometry::{Axis, Color, Viewport};
 use crate::local::Local;
-use crate::platform::PASSWORD_MASK;
+use crate::platform::{LayoutDirection, PASSWORD_MASK};
 use crate::preferences::{TEXT_SCALING, TextScaling};
 use crate::scene::{Brush, DrawCommand};
 use std::cell::{Cell, RefCell};
@@ -15,11 +15,14 @@ static INK: Local<Color> = Local::new(|| Color::WHITE);
 const WINDOW: Viewport = Viewport::new(Size::new(Dp::new(300.0), Dp::new(100.0)), Density::ONE);
 
 fn texts(scene: &Scene) -> Vec<String> {
-    (scene.commands().into_iter())
-        .filter_map(|command| match command {
-            DrawCommand::Text { text, .. } => Some(text),
-            _ => None,
-        })
+    (scene.drawn_texts().into_iter())
+        .map(|(text, _)| text)
+        .collect()
+}
+
+fn text_layout_directions(scene: &Scene) -> Vec<LayoutDirection> {
+    (scene.drawn_texts().into_iter())
+        .map(|(_, style)| style.layout_direction)
         .collect()
 }
 
@@ -146,6 +149,29 @@ fn a_retained_field_paints_again_when_the_caret_width_of_the_platform_changes() 
         ..crate::platform::fixture::facts()
     });
     assert!(view.needs_visual_frame());
+    Ok(())
+}
+
+#[test]
+fn text_follows_the_layout_direction_from_the_platform_during_a_run() -> TestResult {
+    let mut view = View::new(crate::platform::fixture::facts(), |ui| {
+        ui.text("text", Modifier::new());
+    });
+    let mut scene = Scene::default();
+    advance_with(&mut scene, &mut view, WINDOW, &mut Metrics)?;
+    assert_eq!(
+        text_layout_directions(&scene),
+        [LayoutDirection::LeftToRight]
+    );
+    view.provide_platform(PlatformFacts {
+        layout_direction: LayoutDirection::RightToLeft,
+        ..crate::platform::fixture::facts()
+    });
+    advance_with(&mut scene, &mut view, WINDOW, &mut Metrics)?;
+    assert_eq!(
+        text_layout_directions(&scene),
+        [LayoutDirection::RightToLeft]
+    );
     Ok(())
 }
 

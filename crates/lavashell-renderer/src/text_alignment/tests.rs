@@ -32,14 +32,15 @@ fn pixels(
 }
 
 #[test]
-fn neutral_alignment_preserves_the_backend_paragraph_defaults() {
+fn a_start_aligned_left_to_right_style_aligns_left_in_the_native_direction() {
     let native = ParagraphStyle::new();
     let mut configured = ParagraphStyle::new();
     apply(
+        "",
         &TextStyle::new("sans-serif", 14.sp(), Color::WHITE).resolve_unscaled(),
         &mut configured,
     );
-    assert_eq!(configured.text_align(), native.text_align());
+    assert_eq!(configured.text_align(), TextAlign::Left);
     assert_eq!(configured.text_direction(), native.text_direction());
 }
 
@@ -81,7 +82,7 @@ fn logical_start_follows_rtl_direction_and_reverses_without_stale_cache() -> Res
     let text = "אבג 123";
     let ltr = painter.shaper.geometry(text, &style, 296.dp());
     let before = pixels(&mut painter, &style, text)?;
-    style.direction = ParagraphDirection::RightToLeft;
+    style.layout_direction = LayoutDirection::RightToLeft;
     let rtl = painter.shaper.geometry(text, &style, 296.dp());
     let bounds = rtl.selection(0..text.len());
     let right = bounds.iter().map(|r| r.x + r.width).fold(Dp::ZERO, Dp::max);
@@ -97,8 +98,29 @@ fn logical_start_follows_rtl_direction_and_reverses_without_stale_cache() -> Res
             < 2.dp()
     );
     assert_eq!(rtl.size, ltr.size);
-    style.direction = ParagraphDirection::LeftToRight;
+    style.layout_direction = LayoutDirection::LeftToRight;
     style.alignment = TextAlignment::Start;
     assert_eq!(pixels(&mut painter, &style, text)?, before);
+    Ok(())
+}
+
+#[test]
+fn latin_text_in_a_right_to_left_layout_ends_with_its_punctuation_and_aligns_right()
+-> Result<(), TestError> {
+    let mut painter = new_painter()?;
+    let mut style = probe_style_at(16.sp());
+    style.layout_direction = LayoutDirection::RightToLeft;
+    let text = "Hello!";
+    let geometry = painter.shaper.geometry(text, &style, 296.dp());
+    let left_edge = |range: std::ops::Range<usize>| {
+        (geometry.selection(range).iter())
+            .map(|r| r.x)
+            .fold(Dp::MAX, Dp::min)
+    };
+    assert!(left_edge(5..6) > left_edge(0..1));
+    let right = (geometry.selection(0..text.len()).iter())
+        .map(|r| r.x + r.width)
+        .fold(Dp::ZERO, Dp::max);
+    assert!((right - 296.dp()).abs() < 2.dp());
     Ok(())
 }

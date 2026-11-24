@@ -136,6 +136,7 @@ ash = { version = "=0.38.0", default-features = false, features = ["linked", "st
 futures-lite = "=2.6.1"
 i_overlay = "=9.1.0"
 icu_locale_core = { version = "=2.3.0", features = ["alloc"] }
+icu_properties = "=2.3.0"
 ignore = "=0.4.34"
 inventory = "=0.3.25"
 jni = "=0.22.4"

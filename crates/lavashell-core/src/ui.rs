@@ -177,7 +177,11 @@ impl Ui {
     }
 
     pub(crate) fn resolve_text_style(&self, style: TextStyle) -> TextStyle<Dp> {
-        style.resolve(&self.local(&TEXT_SCALING))
+        let placed = TextStyle {
+            layout_direction: self.local(&LAYOUT_DIRECTION),
+            ..style
+        };
+        placed.resolve(&self.local(&TEXT_SCALING))
     }
 
     pub fn state<T: 'static>(&mut self, key: impl Hash, init: impl FnOnce() -> T) -> State<T> {

@@ -3,6 +3,7 @@ use crate::effects::{Backdrop, BlendMode, Shadow, SourceFilter, Stroke};
 use crate::geometry::{Color, PixelScale, PixelSize, Point, Rect, ScaledViewport, Size, Viewport};
 use crate::image::{Image, ImageFit, StreamImage};
 use crate::local::Local;
+use crate::platform::LayoutDirection;
 use crate::preferences::TextScaling;
 use crate::shape::{Corners, Radius, Shape};
 use crate::units::{Density, Dp, Em, NonNegativeDp, NumberError, Sp};
@@ -32,6 +33,8 @@ mod material;
 
 pub(crate) use material::MaterialCommands;
 
+mod paragraph_direction;
+
 mod builder;
 #[cfg(test)]
 mod builder_tests;
@@ -57,22 +60,30 @@ pub enum TextAlignment {
     End,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum ParagraphDirection {
-    #[default]
-    LeftToRight,
-    RightToLeft,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HorizontalAlignment {
+    Left,
+    Center,
+    Right,
 }
 
 impl TextAlignment {
-    pub(crate) fn share_of_widening_on_the_left(self, direction: ParagraphDirection) -> f64 {
+    #[must_use]
+    pub fn horizontal(self, direction: LayoutDirection) -> HorizontalAlignment {
         match (self, direction) {
-            (Self::Start, ParagraphDirection::LeftToRight)
-            | (Self::End, ParagraphDirection::RightToLeft) => 0.0,
-            (Self::Center, _) => 0.5,
-            (Self::Start, ParagraphDirection::RightToLeft)
-            | (Self::End, ParagraphDirection::LeftToRight) => 1.0,
+            (Self::Start, LayoutDirection::LeftToRight)
+            | (Self::End, LayoutDirection::RightToLeft) => HorizontalAlignment::Left,
+            (Self::Center, _) => HorizontalAlignment::Center,
+            (Self::Start, LayoutDirection::RightToLeft)
+            | (Self::End, LayoutDirection::LeftToRight) => HorizontalAlignment::Right,
+        }
+    }
+
+    pub(crate) fn share_of_widening_on_the_left(self, direction: LayoutDirection) -> f64 {
+        match self.horizontal(direction) {
+            HorizontalAlignment::Left => 0.0,
+            HorizontalAlignment::Center => 0.5,
+            HorizontalAlignment::Right => 1.0,
         }
     }
 }
@@ -112,7 +123,7 @@ pub struct TextStyle<S: FontSize = Sp> {
     pub letter_spacing: Em,
     pub line_height: Option<LineHeight<S>>,
     pub alignment: TextAlignment,
-    pub direction: ParagraphDirection,
+    pub layout_direction: LayoutDirection,
     #[cfg_attr(
         feature = "serde",
         serde(deserialize_with = "crate::encoding::sequence")
@@ -144,7 +155,7 @@ impl TextStyle {
             letter_spacing: Em::ZERO,
             line_height: None,
             alignment: TextAlignment::Start,
-            direction: ParagraphDirection::LeftToRight,
+            layout_direction: LayoutDirection::default(),
             spans: Vec::new(),
         }
     }
@@ -190,7 +201,7 @@ impl TextStyle {
             max_lines: self.max_lines,
             letter_spacing: self.letter_spacing,
             alignment: self.alignment,
-            direction: self.direction,
+            layout_direction: self.layout_direction,
             spans: self.spans,
         }
     }

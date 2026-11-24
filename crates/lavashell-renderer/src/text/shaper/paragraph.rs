@@ -78,7 +78,7 @@ impl<'t> ParagraphInput<'t> {
             .hash(&mut key);
         style.spans.hash(&mut key);
         style.alignment.hash(&mut key);
-        style.direction.hash(&mut key);
+        style.layout_direction.hash(&mut key);
         width.get().to_bits().hash(&mut key);
         rendering.hash(&mut key);
         Ok(Self {
@@ -215,7 +215,7 @@ pub(super) fn build(
     }
     let mut ps = ParagraphStyle::new();
     rendering.apply(&mut ts, &mut ps);
-    crate::text_alignment::apply(style, &mut ps);
+    crate::text_alignment::apply(text, style, &mut ps);
     let _paragraph_style_returned_for_chaining =
         ps.set_text_style(&ts).set_max_lines(style.max_lines);
     if let Some(ellipsis) = ellipsis(style) {

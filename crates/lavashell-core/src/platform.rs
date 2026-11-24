@@ -94,12 +94,16 @@ impl ColorScheme {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum LayoutDirection {
-    #[default]
-    LeftToRight,
-    RightToLeft,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub enum LayoutDirection {
+        #[default]
+        LeftToRight,
+        RightToLeft,
+    }
+
+    pub const ALL;
 }
 
 impl LayoutDirection {

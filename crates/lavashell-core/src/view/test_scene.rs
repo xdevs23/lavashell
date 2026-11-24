@@ -5,8 +5,11 @@ use crate::geometry::Viewport;
 use crate::scene::tree::{
     ApplyError, Change, GroupValues, NamespaceId, NodeKey, PaintVisitor, PlacedLeaf, SceneSnapshot,
 };
-use crate::scene::{Affine, ChangeSink, DrawCommand, SaveStackChange, SceneBuilder, SinkId};
+use crate::scene::{
+    Affine, ChangeSink, DrawCommand, SaveStackChange, SceneBuilder, SinkId, TextStyle,
+};
 use crate::test_error::{Required, TestError, WithoutFailures};
+use crate::units::Dp;
 use crate::view::{TextMeasurer, View};
 use std::time::Duration;
 
@@ -80,6 +83,15 @@ impl Scene {
 
     pub fn commands(&self) -> Vec<DrawCommand> {
         self.snapshot().at(self.now).commands()
+    }
+
+    pub fn drawn_texts(&self) -> Vec<(String, TextStyle<Dp>)> {
+        (self.commands().into_iter())
+            .filter_map(|command| match command {
+                DrawCommand::Text { text, style, .. } => Some((text, style)),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn leaf_commands(&self) -> Vec<DrawCommand> {

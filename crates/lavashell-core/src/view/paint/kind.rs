@@ -185,6 +185,6 @@ fn rect_keeping_lines(
     }
     let growth = text.measure(value, blended, Dp::INFINITY).width / laid_out_width;
     let added = (rect.width * growth - rect.width).max(Dp::ZERO);
-    let left = added * (blended.alignment).share_of_widening_on_the_left(blended.direction);
+    let left = added * (blended.alignment).share_of_widening_on_the_left(blended.layout_direction);
     Rect::new(rect.x - left, rect.y, rect.width + added, rect.height)
 }

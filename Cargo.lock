@@ -2797,6 +2797,7 @@ name = "lavashell-core"
 version = "0.1.0"
 dependencies = [
  "icu_locale_core",
+ "icu_properties",
  "lavashell-enum-values",
  "lavashell-error-chain",
  "num-traits",

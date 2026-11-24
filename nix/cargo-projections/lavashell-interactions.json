@@ -1207,6 +1207,7 @@
         "version": "0.1.0",
         "dependencies": [
           "icu_locale_core",
+          "icu_properties",
           "lavashell-enum-values",
           "lavashell-error-chain",
           "num-traits",
@@ -2961,7 +2962,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "engine": "5387e94b45dbdee0fde21e83605897c0ed522b2b8aa31469bc0fd2633ec9be95"
+      "engine": "ea201ffddf3725b18a63e097c3d9ce6e4ad83bb87f9cb3043d0712178abed07c"
     }
   },
   "engineLock": {
@@ -3245,6 +3246,7 @@
         "dependencies": [
           "clap",
           "icu_locale_core",
+          "icu_properties",
           "libc",
           "linux-raw-sys",
           "litemap",
@@ -3602,6 +3604,14 @@
         "features": [
           "alloc",
           "zerovec"
+        ]
+      },
+      "icu_properties": {
+        "version": "=2.3.0",
+        "default-features": false,
+        "features": [
+          "compiled_data",
+          "default"
         ]
       },
       "libc": {
