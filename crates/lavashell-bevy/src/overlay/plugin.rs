@@ -57,9 +57,9 @@ impl Command<Result<(), Error>> for InstallOverlay {
         // the device refuses an app with pipelined rendering.
         let device = unsafe { self.shared_device.open(world) }?;
         // SAFETY: `EmbeddedVulkanRenderer::new` needs the promise that the queue of the device is serialized, because
-        // no type of wgpu proves it. The embedded API of lavashell-renderer-vulkan has no safe constructor for a
-        // device created by a host. The queue supports graphics, because wgpu draws on it. The contract of
-        // `LavashellOverlayPlugin::new` serializes the submissions of Bevy with every call of the renderer. The
+        // wgpu's types do not prove it. The embedded API of lavashell-renderer-vulkan does not offer a safe constructor
+        // for a device created by a host. The queue supports graphics, because wgpu draws on it. The contract for
+        // `LavashellOverlayPlugin::new` serializes the submissions from Bevy with every call to the renderer. The
         // renderer is called only in the overlay node and when it is dropped.
         let gpu =
             unsafe { EmbeddedVulkanRenderer::new(&device) }.map_err(Error::OverlayRenderer)?;
@@ -132,10 +132,10 @@ impl GpuOverlay {
     ) -> Result<(), Error> {
         let Self { gpu, painter, .. } = self;
         // SAFETY: `draw` needs promises about the state of an image of the host and about the order of the queue,
-        // because no type of wgpu proves them. The embedded API of lavashell-renderer-vulkan has no safe draw into a
-        // borrowed image. The image is the main texture of the view, which exists for the whole frame. The submission just
-        // before signals the ready semaphore and leaves the image in COLOR_TARGET, the state declared by
-        // `borrowed_image`. The next submission of wgpu runs after the draw on the same queue, as the contract of
+        // because wgpu's types do not prove them. The embedded API of lavashell-renderer-vulkan does not offer a safe
+        // draw into a borrowed image. The image is the main texture of the view, which exists for the whole frame. The
+        // submission just before signals the ready semaphore and sets the image to COLOR_TARGET, the state declared by
+        // `borrowed_image`. The next submission from wgpu runs after the draw on the same queue, as the contract for
         // `LavashellOverlayPlugin::new` requires. Skia returns the image in the layout that the tracker of wgpu
         // expects.
         unsafe {
