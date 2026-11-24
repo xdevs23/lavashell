@@ -77,7 +77,7 @@ let
     pkgs.jdk17
     pkgs.kotlin
   ];
-  environment = targetEnvironment deviceTarget // toolchainEnvironment // assets.environment;
+  buildEnvironment = target: targetEnvironment target // toolchainEnvironment // assets.environment;
   buildTools = "${sdkRoot}/build-tools/${buildToolsVersion}";
   aospJar = "${sdkRoot}/platforms/android-${platform}/android.jar";
   abi = targets.${emulatorTarget}.abi;
@@ -125,7 +125,7 @@ let
       inherit (sources.sourceAndCargoDeps roundTripWorkspace) src cargoDeps;
       nativeBuildInputs = packageTools;
       buildInputs = [ skiaBuild ];
-      env = targetEnvironment target // toolchainEnvironment;
+      env = buildEnvironment target;
       doCheck = false;
       dontFixup = true;
       meta.license = lib.licenses.gpl3Only;
@@ -240,7 +240,7 @@ in
     meta.lavashellHost = types.hosts.aosp;
   };
   shell = pkgs.mkShell (
-    environment
+    buildEnvironment deviceTarget
     // {
       packages = [
         rust
