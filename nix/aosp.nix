@@ -115,6 +115,7 @@ let
     {
       pname,
       target,
+      skiaBuild,
       buildPhase,
       installPhase,
     }:
@@ -123,7 +124,7 @@ let
       inherit (sources) version;
       inherit (sources.sourceAndCargoDeps roundTripWorkspace) src cargoDeps;
       nativeBuildInputs = packageTools;
-      buildInputs = [ skia.${target} ];
+      buildInputs = [ skiaBuild ];
       env = targetEnvironment target // toolchainEnvironment;
       doCheck = false;
       dontFixup = true;
@@ -132,6 +133,7 @@ let
   deviceLibrary = crossBuild {
     pname = "lavashell-aosp-library";
     target = deviceTarget;
+    skiaBuild = skia.${deviceTarget};
     buildPhase = ''
       runHook preBuild
       cargo build --frozen --target ${deviceTarget} -p lavashell-aosp
@@ -146,6 +148,7 @@ let
   roundTrip = crossBuild {
     pname = "lavashell-surface-stream-round-trip";
     target = emulatorTarget;
+    skiaBuild = skia.${emulatorTarget};
     buildPhase = ''
       runHook preBuild
       cargo build --frozen --target ${emulatorTarget} -p lavashell-aosp \
@@ -191,6 +194,22 @@ let
       runHook postInstall
     '';
   };
+  clippy =
+    target:
+    crossBuild {
+      pname = "lavashell-aosp-clippy-${target}";
+      inherit target;
+      skiaBuild = skia.${target}.withEmptyLibraries;
+      buildPhase = ''
+        runHook preBuild
+        cargo clippy --frozen --target ${target} -p lavashell -p lavashell-aosp --all-targets \
+          -- --deny warnings
+        runHook postBuild
+      '';
+      installPhase = ''
+        touch "$out"
+      '';
+    };
   roundTripRunner = pkgs.writeShellApplication {
     name = "surface-stream-round-trip";
     runtimeInputs = [ pkgs.jdk17 ];
@@ -211,6 +230,9 @@ in
     aosp-library = deviceLibrary;
     surface-stream-round-trip = roundTrip;
   };
+  checks = lib.mapAttrs' (
+    target: _: lib.nameValuePair "aosp-clippy-${target}" (clippy target)
+  ) targets;
   apps.surface-stream-round-trip = {
     type = "app";
     program = lib.getExe roundTripRunner;

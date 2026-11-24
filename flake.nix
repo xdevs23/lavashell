@@ -168,6 +168,7 @@
       checks.${system} =
         examples.checks
         // aosp.packages
+        // aosp.checks
         // aospSkiaBuilds
         // {
           dependencies = dependencies.check;

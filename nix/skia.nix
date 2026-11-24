@@ -137,6 +137,21 @@ let
           variable: value: "\nprintf 'export ${variable}=%q\\n' ${lib.escapeShellArg value}"
         ) environment
       );
+      installEnvironment = ''
+        defines=$(
+          for target in ${lib.escapeShellArgs definingTargets}; do
+            gn desc . "$target" defines --format=json
+          done | jq -rs '[.[][].defines[]] | unique | map("-D" + .) | join(" ")'
+        )
+        mkdir -p "$out/nix-support"
+        {
+          printf 'export SKIA_SOURCE_DIR=%q\n' ${source}
+          printf 'export SKIA_BUILD_DEFINES=%q\n' "$defines"${exports}
+        } > "$out/nix-support/skia-environment"
+        {
+          printf '. %q\n' "$out/nix-support/skia-environment"
+          printf 'export SKIA_LIBRARY_SEARCH_PATH=%q\n' "$out/lib"
+        } > "$out/nix-support/setup-hook"'';
     in
     pkgs.clangStdenv.mkDerivation (finalAttrs: {
       inherit name buildInputs;
@@ -170,20 +185,7 @@ let
         for library in ${lib.escapeShellArgs libraries}; do
           install -Dm444 "lib$library.a" "$out/lib/lib$library.a"
         done
-        defines=$(
-          for target in ${lib.escapeShellArgs definingTargets}; do
-            gn desc . "$target" defines --format=json
-          done | jq -rs '[.[][].defines[]] | unique | map("-D" + .) | join(" ")'
-        )
-        mkdir -p "$out/nix-support"
-        {
-          printf 'export SKIA_SOURCE_DIR=%q\n' ${source}
-          printf 'export SKIA_BUILD_DEFINES=%q\n' "$defines"${exports}
-        } > "$out/nix-support/skia-environment"
-        {
-          printf '. %q\n' "$out/nix-support/skia-environment"
-          printf 'export SKIA_LIBRARY_SEARCH_PATH=%q\n' "$out/lib"
-        } > "$out/nix-support/setup-hook"
+        ${installEnvironment}
         for file in "''${!licenseFiles[@]}"; do
           install -Dm444 "''${licenseFiles[$file]}" "$out/share/licenses/skia/$file"
         done
@@ -202,6 +204,20 @@ let
           mkdir -p "$(dirname ${directory})"
           cp -r --no-preserve=mode ${finalAttrs.finalPackage}/share/licenses/skia ${directory}
         '';
+        withEmptyLibraries = finalAttrs.finalPackage.overrideAttrs (compiled: {
+          name = "${name}-empty-libraries";
+          nativeBuildInputs = lib.remove pkgs.ninja compiled.nativeBuildInputs;
+          dontBuild = true;
+          installPhase = ''
+            runHook preInstall
+            mkdir -p "$out/lib"
+            for library in ${lib.escapeShellArgs libraries}; do
+              ar rc "$out/lib/lib$library.a"
+            done
+            ${installEnvironment}
+            runHook postInstall
+          '';
+        });
       };
       meta.license = [
         lib.licenses.bsd3
