@@ -174,6 +174,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
+dependencies = [
+ "derive_arbitrary",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1746,6 +1755,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "derive_arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
+]
+
+[[package]]
 name = "derive_more"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3139,6 +3159,17 @@ dependencies = [
  "lavashell-core",
  "lavashell-example-copy-keys",
  "lavashell-lucide",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lavashell-hosting-protocol"
+version = "0.1.0"
+dependencies = [
+ "arbitrary",
+ "lavashell-enum-values",
+ "postcard",
  "serde",
  "thiserror 2.0.21",
 ]

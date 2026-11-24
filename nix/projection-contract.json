@@ -15,6 +15,7 @@
     "repository-hooks": "tools/repository-hooks",
     "bevy": "crates/lavashell-bevy",
     "test-platform": "crates/lavashell-test-platform",
+    "hosting-protocol": "crates/lavashell-hosting-protocol",
     "recordings": "examples/recordings"
   },
   "libraryLayers": ["recordings"],

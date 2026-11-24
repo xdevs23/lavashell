@@ -17,6 +17,7 @@ members = [
     "crates/lavashell-renderer-vulkan",
     "crates/lavashell-platform",
     "crates/lavashell-store",
+    "crates/lavashell-hosting-protocol",
     "crates/lavashell-desktop",
     "crates/lavashell-desktop-portal",
     "crates/lavashell-desktop-settings",
@@ -96,6 +97,7 @@ lavashell-renderer = { path = "crates/lavashell-renderer" }
 lavashell-renderer-vulkan = { path = "crates/lavashell-renderer-vulkan" }
 lavashell-platform = { path = "crates/lavashell-platform" }
 lavashell-store = { path = "crates/lavashell-store" }
+lavashell-hosting-protocol = { path = "crates/lavashell-hosting-protocol" }
 lavashell-desktop = { path = "crates/lavashell-desktop" }
 lavashell-desktop-portal = { path = "crates/lavashell-desktop-portal" }
 lavashell-desktop-settings = { path = "crates/lavashell-desktop-settings" }
@@ -129,6 +131,7 @@ lavashell-source-rules = { path = "tools/source-rules" }
 accesskit = "=0.25.1"
 accesskit_consumer = "=0.39.1"
 accesskit_unix = "=0.24.0"
+arbitrary = { version = "=1.5.0", features = ["derive"] }
 async-channel = "=2.5.0"
 atspi-common = { version = "=0.13.0", default-features = false, features = ["zbus"] }
 bevy = { version = "=0.17.3", default-features = false }
