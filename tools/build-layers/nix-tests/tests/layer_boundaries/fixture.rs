@@ -174,6 +174,8 @@ pub enum LayerTestError {
     ReferenceOutside { directory: PathBuf },
     #[error("{name} is not a packaged crate on the route with an engine layer")]
     MissingCrateWithEngine { name: String },
+    #[error("the packaged crates do not build the local crate {name}")]
+    NoPackageBuildsCrate { name: String },
     #[error("the packaged crate {package:?} has no list of the local crates it builds")]
     MissingLocalCrates { package: Derivation },
     #[error("{version} does not end in a patch number")]
@@ -210,7 +212,7 @@ impl Base {
         })
     }
 
-    pub fn packages_by_dependency_on(
+    pub fn split_packages_by_dependency_on(
         &self,
         crate_name: &str,
     ) -> Result<PackagesByDependency, LayerTestError> {
@@ -226,6 +228,11 @@ impl Base {
                 &mut by_dependency.independent
             };
             side.extend(derivations.into_iter().cloned());
+        }
+        if by_dependency.depending.is_empty() {
+            return Err(LayerTestError::NoPackageBuildsCrate {
+                name: crate_name.to_owned(),
+            });
         }
         Ok(by_dependency)
     }
