@@ -167,7 +167,7 @@ where
 
 pub struct Renderer<C, B>
 where
-    C: SurfaceControl + Send + 'static,
+    C: SurfaceControl,
     B: RendererBackend,
 {
     running: Option<Running<C, B>>,
@@ -176,7 +176,7 @@ where
 
 struct Running<C, B>
 where
-    C: SurfaceControl + Send + 'static,
+    C: SurfaceControl,
     B: RendererBackend,
 {
     inbox: Sender<RendererInput<C, B>>,
@@ -185,7 +185,7 @@ where
 
 impl<C, B> Renderer<C, B>
 where
-    C: SurfaceControl + Send + 'static,
+    C: SurfaceControl,
     B: RendererBackend,
 {
     pub fn start(
@@ -259,7 +259,7 @@ where
 
 impl<C, B> Drop for Renderer<C, B>
 where
-    C: SurfaceControl + Send + 'static,
+    C: SurfaceControl,
     B: RendererBackend,
 {
     fn drop(&mut self) {
@@ -279,7 +279,7 @@ struct RendererActor<C: SurfaceControl, B: RendererBackend> {
 
 impl<C, B> Actor for RendererActor<C, B>
 where
-    C: SurfaceControl + Send + 'static,
+    C: SurfaceControl,
     B: RendererBackend,
 {
     type Input = RendererInput<C, B>;

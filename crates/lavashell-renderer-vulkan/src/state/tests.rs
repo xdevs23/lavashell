@@ -19,10 +19,9 @@ use lavashell_renderer::{Fonts, FrameDevice, StreamFrames};
 use lavashell_test_fixtures::show_all;
 use lavashell_vulkan::HeadlessWindow;
 use skia_safe::IPoint;
-use std::cell::RefCell;
 use std::convert::Infallible;
-use std::rc::Rc;
-use std::sync::Arc;
+use std::mem;
+use std::sync::{Arc, Mutex, PoisonError};
 
 const SURFACE_1: SurfaceId = SurfaceId::numbered(1);
 
@@ -47,8 +46,21 @@ enum Event {
     CommitState(SurfaceState),
 }
 
+#[derive(Clone, Default)]
+struct RecordedEvents(Arc<Mutex<Vec<Event>>>);
+
+impl RecordedEvents {
+    fn push(&self, event: Event) {
+        (self.0.lock().unwrap_or_else(PoisonError::into_inner)).push(event);
+    }
+
+    fn take(&self) -> Vec<Event> {
+        mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
 struct RecordingControl {
-    events: Rc<RefCell<Vec<Event>>>,
+    events: RecordedEvents,
 }
 
 impl SurfaceControl for RecordingControl {
@@ -61,31 +73,27 @@ impl SurfaceControl for RecordingControl {
 
     fn prepare(&mut self, frame: &PresentFrame) -> Result<(), Infallible> {
         self.events
-            .borrow_mut()
             .push(Event::Prepare(frame.scaled_viewport.viewport));
         Ok(())
     }
 
     fn before_present(&mut self, frame: &PresentFrame) {
         self.events
-            .borrow_mut()
             .push(Event::BeforePresent(frame.scaled_viewport.viewport));
     }
 
     fn after_present(&mut self, outcome: FrameOutcome) {
-        self.events.borrow_mut().push(Event::AfterPresent(outcome));
+        self.events.push(Event::AfterPresent(outcome));
     }
 
     fn commit_state(&mut self, state: &SurfaceState) -> Result<(), Infallible> {
-        self.events
-            .borrow_mut()
-            .push(Event::CommitState(state.clone()));
+        self.events.push(Event::CommitState(state.clone()));
         Ok(())
     }
 }
 
 struct FailingStreams {
-    events: Rc<RefCell<Vec<Event>>>,
+    events: RecordedEvents,
 }
 
 impl StreamBackend for FailingStreams {
@@ -99,13 +107,13 @@ impl StreamBackend for FailingStreams {
         _: Presented<'_>,
         draw: impl FnOnce(FrameDevice<'_, Self::Gpu>) -> T,
     ) -> (T, Result<(), Error>) {
-        self.events.borrow_mut().push(Event::ImportStreams);
+        self.events.push(Event::ImportStreams);
         let drawn = draw(FrameDevice {
             gpu,
             painter,
             streams: &StreamFrames::default(),
         });
-        self.events.borrow_mut().push(Event::ReleaseStreams);
+        self.events.push(Event::ReleaseStreams);
         (drawn, Err(Error::SkiaAbandoned))
     }
 }
@@ -130,7 +138,7 @@ fn state() -> Result<RendererState<RecordingControl>, TestError> {
     )?)
 }
 
-fn attach(events: &Rc<RefCell<Vec<Event>>>) -> Attach<RecordingControl, VulkanWindow> {
+fn attach(events: &RecordedEvents) -> Attach<RecordingControl, VulkanWindow> {
     Attach {
         surface: SURFACE,
         window: Arc::new(HeadlessWindow),
@@ -138,14 +146,14 @@ fn attach(events: &Rc<RefCell<Vec<Event>>>) -> Attach<RecordingControl, VulkanWi
         output: OutputRequest::default(),
         hdr_metadata: None,
         control: RecordingControl {
-            events: Rc::clone(events),
+            events: events.clone(),
         },
     }
 }
 
 fn attach_recording<S: RendererStreams>(
     state: &mut RendererState<RecordingControl, S>,
-    events: &Rc<RefCell<Vec<Event>>>,
+    events: &RecordedEvents,
 ) -> Result<(), TestError> {
     state.attach(attach(events))?;
     Ok(())
@@ -176,7 +184,7 @@ pub(super) fn scene() -> Result<SceneSnapshot, TestError> {
 
 #[test]
 fn each_shown_draw_prepares_requests_and_reports_its_present_in_order() -> Result<(), TestError> {
-    let events = Rc::default();
+    let events = RecordedEvents::default();
     let mut state = state()?;
     attach_recording(&mut state, &events)?;
     let snapshot = scene()?;
@@ -220,7 +228,7 @@ fn the_text_rendering_is_the_one_the_setup_of_the_painter_chose() -> Result<(), 
 
 #[test]
 fn a_surface_attaches_once_and_draws_no_more_once_retired() -> Result<(), TestError> {
-    let events = Rc::default();
+    let events = RecordedEvents::default();
     let mut state = state()?;
     attach_recording(&mut state, &events)?;
     let twice = state.attach(attach(&events));
@@ -238,9 +246,9 @@ fn a_surface_attaches_once_and_draws_no_more_once_retired() -> Result<(), TestEr
 
 #[test]
 fn streams_surround_the_present_and_fail_with_the_drawn_frame() -> Result<(), TestError> {
-    let events = Rc::default();
+    let events = RecordedEvents::default();
     let streams = FailingStreams {
-        events: Rc::clone(&events),
+        events: events.clone(),
     };
     let presentation = HeadlessPresentation::with_surfaces();
     let mut state = RendererState::with_streams(&presentation, &setup(), None, |_| Ok(streams))?;
@@ -296,7 +304,7 @@ fn painted_pixel<S>(
 
 #[test]
 fn a_rebound_stream_frame_repaints_its_area_and_leaves_the_rest() -> Result<(), TestError> {
-    let events = Rc::default();
+    let events = RecordedEvents::default();
     let mut state = state()?;
     attach_recording(&mut state, &events)?;
     let surface_state = SurfaceState::default();
@@ -353,7 +361,7 @@ fn a_rebound_stream_frame_repaints_its_area_and_leaves_the_rest() -> Result<(), 
 
 #[test]
 fn a_committed_state_goes_to_the_control_of_its_surface_without_a_draw() -> Result<(), TestError> {
-    let events = Rc::default();
+    let events = RecordedEvents::default();
     let mut state = state()?;
     attach_recording(&mut state, &events)?;
     let mut committed = SurfaceState::default();
@@ -370,7 +378,7 @@ fn a_committed_state_goes_to_the_control_of_its_surface_without_a_draw() -> Resu
 
 #[test]
 fn a_frame_at_a_non_square_scale_fills_exactly_the_scaled_buffer() -> Result<(), TestError> {
-    let events = Rc::default();
+    let events = RecordedEvents::default();
     let mut state = state()?;
     attach_recording(&mut state, &events)?;
     let surface_state = SurfaceState::default();
@@ -412,7 +420,7 @@ fn a_frame_at_a_non_square_scale_fills_exactly_the_scaled_buffer() -> Result<(),
 
 #[test]
 fn a_reattachment_carries_every_setting_the_surface_had() -> Result<(), TestError> {
-    let events = Rc::default();
+    let events = RecordedEvents::default();
     let mut state = state()?;
     let output = OutputRequest::new(OutputProfile::Hdr10, Precision::Ten);
     let metadata = HdrMetadata {

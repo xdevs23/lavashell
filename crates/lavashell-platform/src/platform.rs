@@ -12,7 +12,7 @@ pub trait Platform: Sized + Send + 'static {
     type Setup;
     type Error: std::error::Error + Send + 'static;
     type Backend: RendererBackend;
-    type Control: SurfaceControl + Send + 'static;
+    type Control: SurfaceControl;
 
     fn connect(setup: Self::Setup) -> Result<Connection<Self>, Self::Error>;
 

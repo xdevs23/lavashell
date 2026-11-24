@@ -69,12 +69,12 @@ impl<E: NamesNextStep> NamesNextStep for ControlsError<E> {
 pub type PlatformControlsError<P> =
     ControlsError<<<P as Platform>::Control as SurfaceControl>::Error>;
 
-pub(crate) struct SurfaceControls<C: SurfaceControl + Send + 'static> {
+pub(crate) struct SurfaceControls<C: SurfaceControl> {
     inputs: Sender<ControlsInput<C>>,
     actor: Option<Handle<ControlsActor<C>>>,
 }
 
-impl<C: SurfaceControl + Send + 'static> SurfaceControls<C> {
+impl<C: SurfaceControl> SurfaceControls<C> {
     pub(crate) fn start(
         clock: &dyn Clock,
         observer: ControlsObserver,
@@ -123,7 +123,7 @@ impl<C: SurfaceControl + Send + 'static> SurfaceControls<C> {
     }
 }
 
-impl<C: SurfaceControl + Send + 'static> Drop for SurfaceControls<C> {
+impl<C: SurfaceControl> Drop for SurfaceControls<C> {
     fn drop(&mut self) {
         log_failure_to_stop(self.stop());
     }
@@ -179,7 +179,7 @@ struct ControlsActor<C> {
     observer: ControlsObserver,
 }
 
-impl<C: SurfaceControl + Send + 'static> Actor for ControlsActor<C> {
+impl<C: SurfaceControl> Actor for ControlsActor<C> {
     type Input = ControlsInput<C>;
     type Error = ControlsError<C::Error>;
 

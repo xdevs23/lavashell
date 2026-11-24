@@ -20,7 +20,7 @@ pub enum FrameOutcome {
     Stale,
 }
 
-pub trait SurfaceControl: 'static {
+pub trait SurfaceControl: Send + 'static {
     type Error: std::error::Error + NamesNextStep + Send + Sync + 'static;
     type Message: Send;
 
