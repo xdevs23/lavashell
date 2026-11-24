@@ -29,6 +29,10 @@ let
     )).examples;
   inherit (tree) reference;
   types = import (/. + input.nix + "/types.nix");
+  workspaceCrates = import (/. + input.nix + "/workspace-crates.nix") {
+    inherit (original) lib;
+    inherit root;
+  };
   packagedCrates = original.lib.filterAttrs (
     _: package: package.directory != reference.directory
   ) tree.packagedCrates;
@@ -55,6 +59,9 @@ original.lib.getAttrs input.keys (
     packagesByRoute = namesByRoute // {
       ${types.layerRoutes.frameworkWithEngine} = cratesWithEngine;
     };
+    localCratesByPackage = builtins.mapAttrs (
+      _: package: workspaceCrates.packageNames package.directory
+    ) packagedCrates;
   }
   // builtins.mapAttrs (_: package: package.drvPath) packagedCrates
   // original.lib.mergeAttrsList (

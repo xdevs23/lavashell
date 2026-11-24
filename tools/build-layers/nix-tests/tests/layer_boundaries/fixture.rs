@@ -8,7 +8,7 @@ use lavashell_nix_tests::repository::copy_repository;
 use lavashell_nix_tests::toml_files::edit_toml;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use tempfile::TempDir;
@@ -123,6 +123,7 @@ enum_with_values! {
     enum TreeKey {
         Directory,
         PackagesByRoute,
+        LocalCratesByPackage,
     }
 
     const ALL;
@@ -140,6 +141,13 @@ struct DerivationArguments<'arguments, Key> {
 struct Tree {
     directory: PathBuf,
     packages_by_route: PackagesByRoute,
+    local_crates_by_package: BTreeMap<Derivation, BTreeSet<String>>,
+}
+
+#[derive(Default)]
+pub struct RegistryOnlyByDependency {
+    pub depending: Vec<Derivation>,
+    pub independent: Vec<Derivation>,
 }
 
 pub type Layers = BTreeMap<Derivation, String>;
@@ -156,6 +164,8 @@ pub enum LayerTestError {
     MissingRegistryOnlyCrate { name: String },
     #[error("{name} is not a packaged crate on the route with an engine layer")]
     MissingCrateWithEngine { name: String },
+    #[error("the packaged crate {package:?} has no list of the local crates it builds")]
+    MissingLocalCrates { package: Derivation },
     #[error("{version} does not end in a patch number")]
     UnbumpableVersion { version: String },
     #[error("the workspace has no dependency {name} with a version")]
@@ -178,9 +188,34 @@ pub struct Base {
     pub layers: Layers,
     pub reference: PathBuf,
     pub packages: PackagesByRoute,
+    local_crates_by_package: BTreeMap<Derivation, BTreeSet<String>>,
 }
 
 impl Base {
+    fn local_crates_of(&self, package: &Derivation) -> Result<&BTreeSet<String>, LayerTestError> {
+        self.local_crates_by_package.get(package).ok_or_else(|| {
+            LayerTestError::MissingLocalCrates {
+                package: package.clone(),
+            }
+        })
+    }
+
+    pub fn registry_only_by_dependency_on(
+        &self,
+        crate_name: &str,
+    ) -> Result<RegistryOnlyByDependency, LayerTestError> {
+        let mut by_dependency = RegistryOnlyByDependency::default();
+        for package in &self.packages.registry_only {
+            let side = if self.local_crates_of(package)?.contains(crate_name) {
+                &mut by_dependency.depending
+            } else {
+                &mut by_dependency.independent
+            };
+            side.push(package.clone());
+        }
+        Ok(by_dependency)
+    }
+
     pub fn all(&self) -> Vec<Derivation> {
         self.all_except(&[])
     }
@@ -326,6 +361,7 @@ fn evaluate_base() -> Result<Base, LayerTestError> {
         layers: fixture.layers(Variant::Plain, &all)?,
         reference,
         packages,
+        local_crates_by_package: tree.local_crates_by_package,
     })
 }
 
