@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::look::Heights;
 
 fn styled(style: KeyboardStyle) -> Result<Host, TestError> {
     let mut host = Host::styled(style)?;
@@ -47,7 +48,7 @@ fn without_a_style_the_keyboard_follows_the_color_scheme_of_the_platform() -> Re
         night.is_some() && night != day,
         "the styles paint different ink"
     );
-    let mut host = Host::on(settings()?, lavashell_test_fixtures::facts())?;
+    let mut host = Host::on(settings(), lavashell_test_fixtures::facts())?;
     host.start(TextHints::default(), "")?;
     assert_eq!(ink(&host.scene), night);
     host.platform(|facts| facts.color_scheme = ColorScheme::Light);
@@ -66,9 +67,20 @@ fn styles_made_from_the_same_palette_are_equal() {
 }
 
 #[test]
-fn a_style_makes_its_looks_again_only_for_another_height_of_the_keys() {
+fn a_style_builds_new_looks_only_for_another_height_of_the_keys_or_the_panel() {
     let style = KeyboardStyle::night();
-    let first = style.looks(76.dp());
-    assert!(Rc::ptr_eq(&first, &style.clone().looks(76.dp())));
-    assert!(!Rc::ptr_eq(&first, &style.looks(90.dp())));
+    let heights = |key: Dp, panel: Dp| Heights { key, panel };
+    let first = style.looks(heights(76.dp(), PANEL.get()));
+    assert!(Rc::ptr_eq(
+        &first,
+        &style.clone().looks(heights(76.dp(), PANEL.get()))
+    ));
+    assert!(!Rc::ptr_eq(
+        &first,
+        &style.looks(heights(90.dp(), PANEL.get()))
+    ));
+    assert!(!Rc::ptr_eq(
+        &first,
+        &style.looks(heights(76.dp(), 400.dp()))
+    ));
 }

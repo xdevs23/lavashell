@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::board::{Key, Page};
+pub(crate) use crate::layouts::Shift;
+use crate::layouts::{Key, Page};
 use lavashell_core::prelude::{Capitalization, FieldText, TextSession};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Shift {
-    Off,
-    Once,
-    Locked,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ShiftChoice {
@@ -31,7 +25,7 @@ pub(crate) fn resolve(
 ) -> Shift {
     match choice {
         Some(choice) if choice.shift != Shift::Off || choice.text == session.text => choice.shift,
-        _ if automatic && capital_starts(session) => Shift::Once,
+        _ if automatic && capital_starts(session) => Shift::Automatic,
         _ => Shift::Off,
     }
 }
@@ -86,8 +80,8 @@ enum TapCount {
 fn tapped(shift: Shift, taps: TapCount) -> Shift {
     match (shift, taps) {
         (_, TapCount::Double) => Shift::Locked,
-        (Shift::Off, TapCount::Single) => Shift::Once,
-        (Shift::Once | Shift::Locked, TapCount::Single) => Shift::Off,
+        (Shift::Off, TapCount::Single) => Shift::Manual,
+        (Shift::Automatic | Shift::Manual | Shift::Locked, TapCount::Single) => Shift::Off,
     }
 }
 

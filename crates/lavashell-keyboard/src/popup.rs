@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::board::{Grid, KeyAt, at_both_ends};
 use crate::keyboard::Snapshot;
-use crate::layouts::Layout;
+use crate::layouts::{Layout, Output, Typed};
 use crate::press::PressSerial;
 use lavashell_core::prelude::{Dp, Point, Rect, Size};
 use std::iter::successors;
@@ -17,7 +17,7 @@ const ABOVE: Dp = Dp::new(8.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Offer {
-    FurtherLetters(char),
+    MoreKeys(Typed),
     Layouts,
 }
 
@@ -40,7 +40,7 @@ impl Popup {
             at,
             open: Open::Held { press, offer },
             chosen: match offer {
-                Offer::FurtherLetters(_) => Some(0),
+                Offer::MoreKeys(_) => Some(0),
                 Offer::Layouts => None,
             },
         }
@@ -63,16 +63,16 @@ impl Popup {
 }
 
 pub(crate) enum Entries {
-    FurtherLetters(FurtherLetters),
+    MoreKeys(MoreKeys),
     Layouts(Vec<&'static Layout>),
 }
 
 impl Entries {
     pub fn of(popup: &Popup, snapshot: &Snapshot) -> Option<Self> {
         match popup.offer() {
-            Offer::FurtherLetters(letter) => {
-                let letters = snapshot.further_letters(letter);
-                (!letters.is_empty()).then_some(Self::FurtherLetters(letters))
+            Offer::MoreKeys(typed) => {
+                let keys = snapshot.more_keys(typed);
+                (!keys.is_empty()).then_some(Self::MoreKeys(keys))
             }
             Offer::Layouts => Some(Self::Layouts(snapshot.layouts.clone())),
         }
@@ -80,41 +80,41 @@ impl Entries {
 
     pub fn len(&self) -> usize {
         match self {
-            Self::FurtherLetters(letters) => letters.len(),
+            Self::MoreKeys(keys) => keys.len(),
             Self::Layouts(layouts) => layouts.len(),
         }
     }
 }
 
-pub(crate) struct FurtherLetters {
-    letters: Vec<char>,
+pub(crate) struct MoreKeys {
+    outputs: Vec<Output>,
 }
 
-impl FurtherLetters {
-    pub fn new(listed: impl IntoIterator<Item = char>) -> Self {
-        let mut letters = Vec::new();
-        for letter in listed {
-            if !letters.contains(&letter) {
-                letters.push(letter);
+impl MoreKeys {
+    pub fn new(listed: impl IntoIterator<Item = Output>) -> Self {
+        let mut outputs: Vec<Output> = Vec::new();
+        for output in listed {
+            if !outputs.iter().any(|kept| kept.text == output.text) {
+                outputs.push(output);
             }
         }
-        Self { letters }
+        Self { outputs }
     }
 
     fn count(&self) -> f64 {
-        self.letters.iter().map(|_| 1.0).sum()
+        self.outputs.iter().map(|_| 1.0).sum()
     }
 
-    pub fn get(&self, index: usize) -> Option<char> {
-        self.letters.get(index).copied()
+    pub fn get(&self, index: usize) -> Option<Output> {
+        self.outputs.get(index).copied()
     }
 
     pub fn len(&self) -> usize {
-        self.letters.len()
+        self.outputs.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.letters.is_empty()
+        self.outputs.is_empty()
     }
 }
 
@@ -148,7 +148,7 @@ struct Strip {
 }
 
 impl Strip {
-    fn new(letters: &FurtherLetters, panel: Dp) -> Self {
+    fn new(letters: &MoreKeys, panel: Dp) -> Self {
         let count = letters.count();
         let rows = if strip_width(count, ENTRY_WIDTH) > panel {
             Rows::Two
@@ -205,7 +205,7 @@ impl Placed {
         let entries = Entries::of(popup, snapshot)?;
         let key = grid.rect(&snapshot.board, popup.at);
         let (form, first, inside, padding) = match &entries {
-            Entries::FurtherLetters(letters) => {
+            Entries::MoreKeys(letters) => {
                 let strip = Strip::new(letters, grid.panel_width());
                 let first = Rect::new(STRIP_PADDING, STRIP_PADDING, strip.letter_width, key.height);
                 let inside = strip.letters(letters.len(), key.height);

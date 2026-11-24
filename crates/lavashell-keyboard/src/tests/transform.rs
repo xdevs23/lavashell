@@ -5,7 +5,7 @@ type Points = [Point; 2];
 type Find = Result<Points, TestError>;
 
 fn pressed(find: impl Fn(&View) -> Find) -> Result<(Host, Points), TestError> {
-    let host = Host::new(settings()?)?;
+    let host = Host::new(settings())?;
     host.pass_transforms();
     touched(host, find)
 }
@@ -117,7 +117,7 @@ fn two_fingers_on_keys_that_stay_within_the_slop_type_both_keys_and_pass_no_tran
 #[test]
 fn two_fingers_on_keys_that_come_together_type_both_keys_while_no_transform_action_is_set()
 -> Result<(), TestError> {
-    let (mut host, [first, second]) = touched(Host::new(settings()?)?, on_keys("d", "k"))?;
+    let (mut host, [first, second]) = touched(Host::new(settings())?, on_keys("d", "k"))?;
     let closer = Point::new(second.x - 20.dp(), second.y);
     slide(&mut host, &[closer]);
     lift(&mut host, [first, closer])?;

@@ -3,9 +3,9 @@ mod area;
 mod key;
 mod overlay;
 
-use crate::board::{FUSE_DISTANCE, GAP, Grid, KeyAt, PADDING, row_numbers};
+use crate::board::{FUSE_DISTANCE, FUSED_ROWS, GAP, Grid, KeyAt, PADDING, row_numbers};
 use crate::keyboard::{Keyboard, Snapshot};
-use crate::look::{self, Font, Look, Surface};
+use crate::look::{self, Font, Heights, Look, Surface};
 use crate::popup::Popup;
 use crate::stage::{self, MotionPreference, Opening, Stage};
 use crate::style::KEYBOARD_STYLE;
@@ -178,8 +178,12 @@ fn compose<K: Hash>(ui: &mut Ui, keyboard: &Keyboard, entrance: &Entrance<K>, ar
     if stage == Stage::Hidden && !sinking {
         return;
     }
-    let key_height = Grid::key_height_in(panel.height);
-    let looks = ui.local(&KEYBOARD_STYLE).looks(key_height);
+    let shown_rows = (snapshot.as_ref()).map_or(FUSED_ROWS, |snapshot| snapshot.board.row_count());
+    let key_height = Grid::key_height_in(panel.height, shown_rows);
+    let looks = ui.local(&KEYBOARD_STYLE).looks(Heights {
+        key: key_height,
+        panel: panel.height,
+    });
     let look = looks.get(if ui.local(&REDUCED_TRANSPARENCY) {
         Surface::Opaque
     } else {
@@ -191,7 +195,7 @@ fn compose<K: Hash>(ui: &mut Ui, keyboard: &Keyboard, entrance: &Entrance<K>, ar
             keyboard,
             snapshot,
             look,
-            grid: Grid::new(panel, area.screen, snapshot.board.columns, key_height),
+            grid: Grid::new(panel, area.screen, key_height),
             family,
         });
         let open = scene.as_ref().filter(|_| stage == Stage::Open);
@@ -207,7 +211,7 @@ fn compose<K: Hash>(ui: &mut Ui, keyboard: &Keyboard, entrance: &Entrance<K>, ar
             glass(ui, look, &area, entrance, panel_surface, |ui| match open {
                 Some(scene) => rows(ui, scene),
                 None if stage.fused() || sinking => {
-                    fused(ui, look, panel.width, key_height);
+                    fused(ui, look, panel.width, key_height, shown_rows);
                 }
                 None => {}
             });
@@ -313,7 +317,7 @@ fn rows(ui: &mut Ui, scene: &Scene) {
     );
 }
 
-fn fused(ui: &mut Ui, look: &Look, width: Dp, height: Dp) {
+fn fused(ui: &mut Ui, look: &Look, width: Dp, height: Dp, rows: f64) {
     let corners = look::pill(height);
     ui.key(
         "fused",
@@ -323,7 +327,7 @@ fn fused(ui: &mut Ui, look: &Look, width: Dp, height: Dp) {
                 Axis::Vertical,
                 Modifier::new().gap(GAP).insets(PADDING),
                 |ui| {
-                    for _ in row_numbers() {
+                    for _ in row_numbers(rows) {
                         let width = (width - PADDING.left - PADDING.right).max(Dp::ZERO);
                         ui.spacer(
                             width,

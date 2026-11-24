@@ -2,8 +2,8 @@
 mod root;
 mod snapshot;
 
-use crate::board::{Board, Key, KeyAt, Page};
-use crate::layouts::{self, Layout};
+use crate::board::{Board, KeyAt};
+use crate::layouts::{self, Key, Layout, Page};
 use crate::placement::Placement;
 use crate::platform_typing_settings::PlatformTypingSettings;
 use crate::popup::Popup;
@@ -292,7 +292,7 @@ impl Keyboard {
             &session,
             platform.preferences.automatic_capitals,
         );
-        let board = Board::new(layout, page, &layouts);
+        let board = Board::new(layout, page, shift, &layouts);
         Some(Snapshot {
             view,
             session,
@@ -322,12 +322,15 @@ impl Keyboard {
         };
         let session = &snapshot.session;
         self.close_double_tap_window();
-        let (character, before) = (snapshot.character(key), snapshot.typing());
-        let after = before.after_release(key, character.as_deref());
-        let chosen = before.chosen_shift(key, character.as_deref());
+        let (character, before) = (key.typed_text(), snapshot.typing());
+        let after = before.after_release(key, character);
+        let chosen = before.chosen_shift(key, character);
         match key {
             Key::Typed(typed) => {
-                self.send(&snapshot.view, TextCommand::Commit(snapshot.typed(typed)));
+                self.send(
+                    &snapshot.view,
+                    TextCommand::Commit(typed.output.text.into()),
+                );
             }
             Key::Space => self.send(&snapshot.view, TextCommand::Commit(" ".into())),
             Key::Delete => self.send(&snapshot.view, TextCommand::DeleteBackward),

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{ComposingView, Highlight};
-use crate::board::{Board, Key, Page, Typed};
-use crate::layouts::Layout;
+use crate::board::{Board, KeyAt};
+use crate::layouts::{Key, Layout, Output, Page, Typed};
 use crate::platform_typing_settings::PlatformTypingSettings;
-use crate::popup::{FurtherLetters, Popup};
+use crate::popup::{MoreKeys, Popup};
 use crate::press::{PressSerial, Preview};
 use crate::settings::KeyboardSettings;
 use crate::shift::{Shift, TypingState};
@@ -27,18 +27,6 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    pub fn cased(&self, letter: char) -> char {
-        cased(letter, self.shift, self.page)
-    }
-
-    pub fn character(&self, key: Key) -> Option<String> {
-        self.character_on(key, self.typing())
-    }
-
-    pub fn typed(&self, typed: Typed) -> String {
-        self.typed_on(typed, self.typing())
-    }
-
     pub fn typing(&self) -> TypingState {
         TypingState {
             shift: self.shift,
@@ -47,52 +35,29 @@ impl Snapshot {
         }
     }
 
-    fn typed_on(&self, typed: Typed, typing: TypingState) -> String {
-        match typed {
-            Typed::Char(letter) => cased(letter, typing.shift, typing.page).to_string(),
-            Typed::Currency => self.layout.currency().symbol().to_string(),
-        }
+    pub fn key_in(&self, page: Page, at: KeyAt) -> Option<Key> {
+        Board::new(self.layout, page, self.shift, &self.layouts).key(at)
     }
 
-    fn character_on(&self, key: Key, typing: TypingState) -> Option<String> {
-        match key {
-            Key::Typed(typed) => Some(self.typed_on(typed, typing)),
-            _ => None,
-        }
-    }
-
-    pub fn character_after(&self, before: &[Key], key: Key) -> Option<String> {
+    pub fn character_after(&self, before: &[Key], at: KeyAt) -> Option<String> {
         let typing = (before.iter()).fold(self.typing(), |typing, &held| {
-            typing.after_release(held, self.character_on(held, typing).as_deref())
+            typing.after_release(held, held.typed_text())
         });
-        self.character_on(key, typing)
+        let key = Board::new(self.layout, self.page, typing.shift, &self.layouts).key(at)?;
+        key.typed_text().map(str::to_owned)
     }
 
     pub fn popup_held_by(&self, serial: PressSerial) -> Option<&Popup> {
         (self.popup.as_ref()).filter(|popup| popup.held_by(serial))
     }
 
-    pub fn listed_letters(&self, letter: char) -> impl Iterator<Item = char> + '_ {
-        let layouts = std::iter::once(self.layout).chain(self.layouts.iter().copied());
-        layouts
+    pub fn more_keys(&self, typed: Typed) -> MoreKeys {
+        let others = (self.layouts.iter())
             .filter(|_| self.page == Page::Letters)
-            .filter_map(move |layout| layout.further_letters_of(letter))
-            .flat_map(str::chars)
-            .filter(|listed| !self.layout.has_key(*listed))
-    }
-
-    pub fn further_letters(&self, letter: char) -> FurtherLetters {
-        FurtherLetters::new(self.listed_letters(letter))
-    }
-}
-
-fn cased(letter: char, shift: Shift, page: Page) -> char {
-    if page != Page::Letters || shift == Shift::Off {
-        return letter;
-    }
-    let mut capital = letter.to_uppercase();
-    match (capital.next(), capital.next()) {
-        (Some(capital), None) => capital,
-        _ => letter,
+            .flat_map(move |layout| layout.variants_of(typed.output.text, self.shift));
+        let listed = (typed.more.iter().chain(others))
+            .copied()
+            .filter(|listed: &Output| !self.layout.has_key(listed.text, self.shift));
+        MoreKeys::new(listed)
     }
 }

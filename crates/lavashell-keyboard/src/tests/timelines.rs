@@ -4,16 +4,16 @@ use crate::look;
 use crate::press::LINGER;
 use icu_locale_core::langid;
 
-fn previews(host: &mut Host, time: Duration) -> Result<Vec<Dp>, TestError> {
+fn preview_heights(host: &mut Host, time: Duration) -> Result<Vec<Dp>, TestError> {
     host.at(time)?;
-    let found = unions(&host.scene, 2);
+    let found = previews(&host.scene);
     Ok(found.iter().map(|bounds| bounds.height).collect())
 }
 
 #[test]
 fn a_preview_opens_with_the_press_is_open_after_the_lift_then_shrinks_to_the_key()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "")?;
     let key = node(&host.view, &Role::Button, "y")?.bounds;
     let full = key.height + look::BUBBLE_HEIGHT;
@@ -26,19 +26,19 @@ fn a_preview_opens_with_the_press_is_open_after_the_lift_then_shrinks_to_the_key
         .input(InputEvent::TouchDown(finger(1, key.center())));
     assert!(
         near_length(
-            previews(&mut host, start)?[0],
+            preview_heights(&mut host, start)?[0],
             full * look::PREVIEW_OPENED_FROM.get()
         ),
         "it opens from its smaller scale"
     );
-    let opening = previews(&mut host, start + opening_duration / 2)?[0];
+    let opening = preview_heights(&mut host, start + opening_duration / 2)?[0];
     assert!(
         opening > half_opened && opening < full,
         "it decelerates: {opening:?}"
     );
     let opened = start + opening_duration;
-    assert!(near_length(previews(&mut host, opened)?[0], full));
-    let bounds = unions(&host.scene, 2)[0];
+    assert!(near_length(preview_heights(&mut host, opened)?[0], full));
+    let bounds = previews(&host.scene)[0];
     assert!(
         near_length(bounds.y + bounds.height, key.y + key.height),
         "it grows out of its key"
@@ -49,24 +49,30 @@ fn a_preview_opens_with_the_press_is_open_after_the_lift_then_shrinks_to_the_key
         .input(InputEvent::TouchUp(finger(1, key.center())));
     let close_begins = lift + LINGER;
     assert!(
-        near_length(previews(&mut host, just_before(close_begins)?)?[0], full),
+        near_length(
+            preview_heights(&mut host, just_before(close_begins)?)?[0],
+            full
+        ),
         "it is still open after the lift"
     );
-    assert!(near_length(previews(&mut host, close_begins)?[0], full));
-    let closing = previews(&mut host, close_begins + closing_duration / 2)?[0];
+    assert!(near_length(
+        preview_heights(&mut host, close_begins)?[0],
+        full
+    ));
+    let closing = preview_heights(&mut host, close_begins + closing_duration / 2)?[0];
     assert!(
         closing > half_closed && closing < full,
         "it accelerates: {closing:?}"
     );
-    let bounds = unions(&host.scene, 2)[0];
+    let bounds = previews(&host.scene)[0];
     assert!(
         near_length(bounds.y + bounds.height, key.y + key.height),
         "it shrinks toward its key"
     );
     let close_ends = close_begins + closing_duration;
-    assert!(previews(&mut host, just_before(close_ends)?)?[0] < half_closed);
+    assert!(preview_heights(&mut host, just_before(close_ends)?)?[0] < half_closed);
     assert!(
-        previews(&mut host, close_ends)?.is_empty(),
+        preview_heights(&mut host, close_ends)?.is_empty(),
         "it disappears once it has closed"
     );
     Ok(())
@@ -75,7 +81,7 @@ fn a_preview_opens_with_the_press_is_open_after_the_lift_then_shrinks_to_the_key
 #[test]
 fn a_preview_removed_in_the_first_frame_after_its_release_closes_with_the_closing_motion()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "")?;
     let key = node(&host.view, &Role::Button, "y")?.bounds;
     let full = key.height + look::BUBBLE_HEIGHT;
@@ -90,19 +96,25 @@ fn a_preview_removed_in_the_first_frame_after_its_release_closes_with_the_closin
     host.view
         .input(InputEvent::TouchUp(finger(1, key.center())));
     let close_begins = opened + LINGER;
-    assert!(near_length(previews(&mut host, close_begins)?[0], full));
-    let closing = previews(&mut host, close_begins + closing_duration / 2)?[0];
+    assert!(near_length(
+        preview_heights(&mut host, close_begins)?[0],
+        full
+    ));
+    let closing = preview_heights(&mut host, close_begins + closing_duration / 2)?[0];
     assert!(
         closing > half_closed && closing < full,
         "it accelerates: {closing:?}"
     );
-    assert_eq!(previews(&mut host, close_begins + closing_duration)?, []);
+    assert_eq!(
+        preview_heights(&mut host, close_begins + closing_duration)?,
+        []
+    );
     Ok(())
 }
 
 #[test]
 fn each_preview_runs_independently_and_a_later_one_shows_on_top() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "")?;
     let (y, u) = (key(&host.view, "y")?, key(&host.view, "u")?);
     let start = host.time;
@@ -115,7 +127,7 @@ fn each_preview_runs_independently_and_a_later_one_shows_on_top() -> Result<(), 
     host.view.input(InputEvent::TouchDown(finger(2, u)));
     let y_close_begins = lift + LINGER;
     host.at(y_close_begins)?;
-    let painted = unions(&host.scene, 2);
+    let painted = previews(&host.scene);
     assert_eq!(painted.len(), 2);
     assert!(
         painted[0].x < painted[1].x,
@@ -123,12 +135,12 @@ fn each_preview_runs_independently_and_a_later_one_shows_on_top() -> Result<(), 
     );
     let y_close_ends = y_close_begins + look::preview_closing().duration;
     assert_eq!(
-        previews(&mut host, just_before(y_close_ends)?)?.len(),
+        preview_heights(&mut host, just_before(y_close_ends)?)?.len(),
         2,
         "y is shown until it has closed"
     );
     let u_opened = u_pressed + look::preview_opening().duration;
-    let remaining = previews(&mut host, y_close_ends.max(u_opened))?;
+    let remaining = preview_heights(&mut host, y_close_ends.max(u_opened))?;
     assert_eq!(remaining.len(), 1);
     assert!(near_length(
         remaining[0],
@@ -139,7 +151,7 @@ fn each_preview_runs_independently_and_a_later_one_shows_on_top() -> Result<(), 
 
 #[test]
 fn under_reduced_motion_a_preview_opens_and_closes_without_scaling() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.view.provide(&REDUCED_MOTION, true);
     host.start(TextHints::default(), "")?;
     let key = node(&host.view, &Role::Button, "y")?.bounds;
@@ -147,20 +159,20 @@ fn under_reduced_motion_a_preview_opens_and_closes_without_scaling() -> Result<(
     let start = host.time;
     host.view
         .input(InputEvent::TouchDown(finger(1, key.center())));
-    assert!(near_length(previews(&mut host, start)?[0], full));
+    assert!(near_length(preview_heights(&mut host, start)?[0], full));
     host.view
         .input(InputEvent::TouchUp(finger(1, key.center())));
     assert!(near_length(
-        previews(&mut host, just_before(start + LINGER)?)?[0],
+        preview_heights(&mut host, just_before(start + LINGER)?)?[0],
         full
     ));
-    assert_eq!(previews(&mut host, start + LINGER)?, []);
+    assert_eq!(preview_heights(&mut host, start + LINGER)?, []);
     Ok(())
 }
 
 #[test]
 fn a_held_delete_key_repeats_until_it_is_released_or_cancelled() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "")?;
     let delete = key(&host.view, "Delete")?;
     let count = |host: &Host| host.sent().len();
@@ -194,15 +206,16 @@ fn a_held_delete_key_repeats_until_it_is_released_or_cancelled() -> Result<(), T
 
 #[test]
 fn a_long_press_offers_more_letters_and_sliding_chooses_one() -> Result<(), TestError> {
-    let portuguese = &shipped()?.portuguese;
-    let chosen = (portuguese.further_letters_of('e'))
-        .and_then(|letters| letters.chars().nth(1))
-        .ok_or(TestError::FewFurtherLetters {
-            letter: 'e',
+    let portuguese = ShippedLayouts::PT_QWERTY;
+    let chosen = (portuguese.typed_letters(Shift::Off))
+        .find(|typed| typed.output.text == "e")
+        .and_then(|typed| typed.more.get(1))
+        .ok_or(TestError::FewMoreKeys {
+            text: "e",
             count: 2,
         })?
-        .to_string();
-    let (config, facts) = offering(vec![portuguese])?;
+        .label;
+    let (config, facts) = offering(vec![portuguese]);
     let mut host = Host::on(config, facts)?;
     host.start(TextHints::default(), "")?;
     let e = key(&host.view, "e")?;
@@ -214,15 +227,15 @@ fn a_long_press_offers_more_letters_and_sliding_chooses_one() -> Result<(), Test
     assert!(has(&host.view, &Role::Menu, "More letters"));
     host.at(start + millis(400))?;
     assert!(
-        unions(&host.scene, 2).is_empty(),
+        previews(&host.scene).is_empty(),
         "the popup replaces the preview"
     );
-    let second = node(&host.view, &Role::MenuItem, &chosen)?.bounds.center();
+    let second = node(&host.view, &Role::MenuItem, chosen)?.bounds.center();
     host.view.input(InputEvent::TouchMove(finger(1, second)));
     host.view.input(InputEvent::TouchUp(finger(1, second)));
     host.frame()?;
     assert!(!has(&host.view, &Role::Menu, "More letters"));
-    assert_eq!(host.sent(), [Host::commit(&chosen)]);
+    assert_eq!(host.sent(), [Host::commit(chosen)]);
     Ok(())
 }
 
@@ -230,23 +243,23 @@ fn a_long_press_offers_more_letters_and_sliding_chooses_one() -> Result<(), Test
 fn a_long_press_on_the_globe_lists_the_layouts_to_choose_by_sliding_or_by_a_tap()
 -> Result<(), TestError> {
     let (config, facts) = offering(vec![
-        &shipped()?.english,
-        &shipped()?.german,
-        &shipped()?.portuguese,
-    ])?;
+        ShippedLayouts::EN_QWERTY,
+        ShippedLayouts::DE_QWERTZ,
+        ShippedLayouts::PT_QWERTY,
+    ]);
     let mut host = Host::on(config, facts)?;
     host.start(TextHints::default(), "")?;
     let globe = key(&host.view, "Switch layout")?;
     host.view.input(InputEvent::TouchDown(finger(1, globe)));
     host.at(host.time + LONG_PRESS)?;
-    let portuguese = node(&host.view, &Role::MenuItem, shipped()?.portuguese.name())?
+    let portuguese = node(&host.view, &Role::MenuItem, ShippedLayouts::PT_QWERTY.name)?
         .bounds
         .center();
     host.view
         .input(InputEvent::TouchMove(finger(1, portuguese)));
     host.view.input(InputEvent::TouchUp(finger(1, portuguese)));
     host.frame()?;
-    assert_eq!(host.layout.get().id(), shipped()?.portuguese.id());
+    assert_eq!(host.layout.get().id, ShippedLayouts::PT_QWERTY.id);
     assert!(!has(&host.view, &Role::Menu, "Keyboard layouts"));
     host.view.input(InputEvent::TouchDown(finger(1, globe)));
     host.at(host.time + LONG_PRESS)?;
@@ -256,15 +269,15 @@ fn a_long_press_on_the_globe_lists_the_layouts_to_choose_by_sliding_or_by_a_tap(
         has(&host.view, &Role::Menu, "Keyboard layouts"),
         "the list is open for a tap"
     );
-    let current = node(&host.view, &Role::MenuItem, shipped()?.portuguese.name())?;
+    let current = node(&host.view, &Role::MenuItem, ShippedLayouts::PT_QWERTY.name)?;
     assert_eq!(current.state.semantics.checked, Some(Checked::True));
-    let deutsch = node(&host.view, &Role::MenuItem, shipped()?.german.name())?
+    let deutsch = node(&host.view, &Role::MenuItem, ShippedLayouts::DE_QWERTZ.name)?
         .bounds
         .center();
     host.view.input(InputEvent::Press(deutsch));
     host.view.input(InputEvent::Release(deutsch));
     host.frame()?;
-    assert_eq!(host.layout.get().id(), shipped()?.german.id());
+    assert_eq!(host.layout.get().id, ShippedLayouts::DE_QWERTZ.id);
     assert!(!has(&host.view, &Role::Menu, "Keyboard layouts"));
     assert_eq!(host.sent(), []);
     Ok(())
@@ -272,10 +285,10 @@ fn a_long_press_on_the_globe_lists_the_layouts_to_choose_by_sliding_or_by_a_tap(
 
 fn open_list() -> Result<Host, TestError> {
     let (config, facts) = offering(vec![
-        &shipped()?.english,
-        &shipped()?.german,
-        &shipped()?.portuguese,
-    ])?;
+        ShippedLayouts::EN_QWERTY,
+        ShippedLayouts::DE_QWERTZ,
+        ShippedLayouts::PT_QWERTY,
+    ]);
     let mut host = Host::on(config, facts)?;
     host.start(TextHints::default(), "")?;
     let globe = key(&host.view, "Switch layout")?;
@@ -289,7 +302,7 @@ fn open_list() -> Result<Host, TestError> {
 #[test]
 fn a_tap_on_a_layout_chooses_it_only_when_it_ends_on_that_layout() -> Result<(), TestError> {
     let mut host = open_list()?;
-    let deutsch = node(&host.view, &Role::MenuItem, shipped()?.german.name())?
+    let deutsch = node(&host.view, &Role::MenuItem, ShippedLayouts::DE_QWERTZ.name)?
         .bounds
         .center();
     let above = Point::new(deutsch.x, 10.dp());
@@ -297,7 +310,7 @@ fn a_tap_on_a_layout_chooses_it_only_when_it_ends_on_that_layout() -> Result<(),
     host.view.input(InputEvent::Move(above));
     host.view.input(InputEvent::Release(above));
     host.frame()?;
-    assert_eq!(host.layout.get().id(), shipped()?.english.id());
+    assert_eq!(host.layout.get().id, ShippedLayouts::EN_QWERTY.id);
     assert!(has(&host.view, &Role::Menu, "Keyboard layouts"));
     Ok(())
 }
@@ -305,19 +318,27 @@ fn a_tap_on_a_layout_chooses_it_only_when_it_ends_on_that_layout() -> Result<(),
 #[test]
 fn the_open_list_of_layouts_follows_the_languages_of_the_user() -> Result<(), TestError> {
     let mut host = open_list()?;
-    let shipped = shipped()?;
-    host.settings
-        .update(|settings| settings.layouts = vec![&shipped.english, &shipped.french]);
+    host.settings.update(|settings| {
+        settings.layouts = vec![ShippedLayouts::EN_QWERTY, ShippedLayouts::FR_AZERTY];
+    });
     host.platform(|facts| facts.locales = vec![langid!("en"), langid!("fr")]);
     host.frame()?;
-    assert!(has(&host.view, &Role::MenuItem, shipped.french.name()));
-    assert!(!has(&host.view, &Role::MenuItem, shipped.german.name()));
+    assert!(has(
+        &host.view,
+        &Role::MenuItem,
+        ShippedLayouts::FR_AZERTY.name
+    ));
+    assert!(!has(
+        &host.view,
+        &Role::MenuItem,
+        ShippedLayouts::DE_QWERTZ.name
+    ));
     Ok(())
 }
 
 #[test]
 fn a_finger_that_slides_off_the_letters_of_a_long_press_types_none() -> Result<(), TestError> {
-    let (config, facts) = offering(vec![&shipped()?.portuguese])?;
+    let (config, facts) = offering(vec![ShippedLayouts::PT_QWERTY]);
     let mut host = Host::on(config, facts)?;
     host.start(TextHints::default(), "")?;
     let e = key(&host.view, "e")?;

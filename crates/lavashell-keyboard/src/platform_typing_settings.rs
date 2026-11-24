@@ -5,6 +5,7 @@ use lavashell_core::platform::{
     LONG_PRESS,
 };
 use lavashell_core::prelude::Ui;
+use lavashell_keyboard_layout::canonical_locale;
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,7 +24,11 @@ impl PlatformTypingSettings {
             double_press: ui.local(&DOUBLE_PRESS),
             key_repeat: ui.local(&KEY_REPEAT),
             preferences: ui.local(&KEYBOARD_PREFERENCES),
-            locales: ui.local(&LOCALES),
+            locales: ui
+                .local(&LOCALES)
+                .into_iter()
+                .map(canonical_locale)
+                .collect(),
         }
     }
 }

@@ -3163,8 +3163,10 @@ name = "lavashell-keyboard"
 version = "0.1.0"
 dependencies = [
  "icu_locale_core",
+ "lavashell-build-script",
  "lavashell-core",
- "lavashell-enum-values",
+ "lavashell-keyboard-layout",
+ "lavashell-keyboard-layout-generator",
  "lavashell-test-fixtures",
  "thiserror 2.0.21",
 ]

@@ -17,7 +17,7 @@ fn empty() -> TextSession {
 
 #[test]
 fn the_glass_grows_first_then_the_rows_show_fused_then_the_keys_split() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.session.set(Some(empty()));
     host.frame()?;
     run_until(&mut host.view, &mut host.scene, |_, scene| {
@@ -41,7 +41,7 @@ fn the_glass_grows_first_then_the_rows_show_fused_then_the_keys_split() -> Resul
 
 #[test]
 fn the_keys_fuse_into_rows_before_the_panel_sinks() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "")?;
     let rest = node(&host.view, &Role::Group, "Keyboard")?.bounds;
     host.session.set(None);
@@ -67,7 +67,7 @@ fn the_keys_fuse_into_rows_before_the_panel_sinks() -> Result<(), TestError> {
 
 #[test]
 fn under_reduced_motion_the_keyboard_shows_and_hides_whole_at_once() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.view.provide(&REDUCED_MOTION, true);
     host.session.set(Some(empty()));
     host.frame()?;
@@ -92,11 +92,11 @@ pub(super) fn with_taskbar(placement: State<Placement>) -> Result<Taskbar, TestE
         session: field.clone(),
         sink: Rc::new(|_| {}),
     };
-    let settings = State::new(settings()?);
+    let settings = State::new(settings());
     let keyboard = Keyboard::new(
         target,
         &settings,
-        State::new(&shipped()?.english),
+        State::new(ShippedLayouts::EN_QWERTY),
         placement,
     )?;
     let composed = keyboard.clone();
@@ -153,12 +153,12 @@ fn a_composition_gets_the_height_of_a_hidden_keyboard_from_an_island_in_its_firs
         session: State::new(None),
         sink: Rc::new(|_| {}),
     };
-    let settings = State::new(settings()?);
+    let settings = State::new(settings());
     let placement = State::new(Placement::FullWidth);
     let keyboard = Keyboard::new(
         target,
         &settings,
-        State::new(&shipped()?.english),
+        State::new(ShippedLayouts::EN_QWERTY),
         placement,
     )?;
     let (read, closed) = (Rc::new(Cell::new(Dp::ZERO)), 76.dp());

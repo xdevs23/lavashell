@@ -1,178 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::currency::Currency;
-use super::layout::{Layout, LayoutError, LayoutSpec};
-use icu_locale_core::subtags::language;
-use std::sync::OnceLock;
+use super::Layout;
 
 #[derive(Debug)]
-pub struct ShippedLayouts {
-    pub english: Layout,
-    pub german: Layout,
-    pub french: Layout,
-    pub portuguese: Layout,
-}
+pub struct ShippedLayouts;
 
-static SHIPPED: OnceLock<Result<ShippedLayouts, LayoutError>> = OnceLock::new();
+include!(concat!(env!("OUT_DIR"), "/layouts.rs"));
 
 impl ShippedLayouts {
-    pub fn load() -> Result<&'static Self, LayoutError> {
-        (SHIPPED.get_or_init(Self::build))
-            .as_ref()
-            .map_err(|error| *error)
-    }
-
-    fn build() -> Result<Self, LayoutError> {
-        Ok(Self {
-            english: Layout::new(ENGLISH)?,
-            german: Layout::new(GERMAN)?,
-            french: Layout::new(FRENCH)?,
-            portuguese: Layout::new(PORTUGUESE)?,
-        })
-    }
-
     #[must_use]
-    pub fn all(&self) -> [&Layout; 4] {
-        [&self.english, &self.german, &self.french, &self.portuguese]
-    }
-
-    #[must_use]
-    pub fn find(&self, id: &str) -> Option<&Layout> {
-        self.all().into_iter().find(|layout| layout.id() == id)
+    pub fn find(id: &str) -> Option<&'static Layout> {
+        Self::ALL.iter().copied().find(|layout| layout.id == id)
     }
 }
-
-const ENGLISH: LayoutSpec = LayoutSpec {
-    id: "en-qwerty",
-    language: language!("en"),
-    name: "English",
-    arrangement: "QWERTY",
-    rows: ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
-    further_letters: &[
-        ('a', "àáâäå"),
-        ('c', "ç"),
-        ('e', "éèêë"),
-        ('i', "íïî"),
-        ('n', "ñ"),
-        ('o', "óöôø"),
-        ('u', "úüû"),
-    ],
-    currency: Currency::DOLLAR,
-};
-
-const GERMAN: LayoutSpec = LayoutSpec {
-    id: "de-qwertz",
-    language: language!("de"),
-    name: "Deutsch",
-    arrangement: "QWERTZ",
-    rows: ["qwertzuiopü", "asdfghjklöä", "yxcvbnm"],
-    further_letters: &[
-        ('a', "äàâ"),
-        ('c', "ç"),
-        ('e', "éèê"),
-        ('o', "ö"),
-        ('s', "ß"),
-        ('u', "ü"),
-    ],
-    currency: Currency::EURO,
-};
-
-const FRENCH: LayoutSpec = LayoutSpec {
-    id: "fr-azerty",
-    language: language!("fr"),
-    name: "Français",
-    arrangement: "AZERTY",
-    rows: ["azertyuiop", "qsdfghjklm", "wxcvbn'"],
-    further_letters: &[
-        ('a', "àâæ"),
-        ('c', "ç"),
-        ('e', "éèêë"),
-        ('i', "îï"),
-        ('o', "ôœ"),
-        ('u', "ûùü"),
-        ('y', "ÿ"),
-    ],
-    currency: Currency::EURO,
-};
-
-const PORTUGUESE: LayoutSpec = LayoutSpec {
-    id: "pt-qwerty",
-    language: language!("pt"),
-    name: "Português",
-    arrangement: "QWERTY",
-    rows: ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
-    further_letters: &[
-        ('a', "ãâáà"),
-        ('c', "ç"),
-        ('e', "êé"),
-        ('i', "í"),
-        ('o', "ôóõ"),
-        ('u', "úü"),
-    ],
-    currency: Currency::EURO,
-};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layouts::Shift;
 
     #[test]
-    fn the_shipped_layouts_are_built_once() -> Result<(), LayoutError> {
-        assert!(std::ptr::eq(
-            ShippedLayouts::load()?,
-            ShippedLayouts::load()?
-        ));
-        Ok(())
-    }
-
-    #[test]
-    fn no_two_layouts_share_an_id() -> Result<(), LayoutError> {
-        let layouts = ShippedLayouts::load()?.all();
+    fn two_layouts_do_not_share_an_id() {
+        let layouts = ShippedLayouts::ALL;
         for (position, layout) in layouts.iter().enumerate() {
             assert!(
                 layouts[position + 1..].iter().all(|other| layout != other),
                 "{} is shipped once",
-                layout.id()
+                layout.id
             );
         }
-        Ok(())
     }
 
     #[test]
-    fn each_layout_is_found_by_its_id_and_offers_further_letters_on_keys_of_the_layout()
-    -> Result<(), LayoutError> {
-        let shipped = ShippedLayouts::load()?;
-        for layout in shipped.all() {
-            assert_eq!(shipped.find(layout.id()), Some(layout));
-            let rows = layout.rows();
-            let mut letters: Vec<char> = rows.iter().flat_map(|row| row.chars()).collect();
-            let count = letters.len();
-            letters.sort_unstable();
-            letters.dedup();
-            assert_eq!(letters.len(), count, "{} has each letter once", layout.id());
-            for (base, further) in layout.spec.further_letters {
+    fn the_ids_saved_before_the_layouts_came_from_latinime_still_find_the_layouts_for_those_ids() {
+        for id in ["en-qwerty", "de-qwertz", "fr-azerty", "pt-qwerty"] {
+            assert_eq!(ShippedLayouts::find(id).map(|layout| layout.id), Some(id));
+        }
+        assert_eq!(ShippedLayouts::find("xx-unknown"), None);
+    }
+
+    #[test]
+    fn every_layout_types_each_letter_with_one_key_and_lists_other_texts_on_it() {
+        for layout in ShippedLayouts::ALL {
+            let mut texts: Vec<&str> = (layout.typed_letters(Shift::Off))
+                .map(|typed| typed.output.text)
+                .collect();
+            let count = texts.len();
+            texts.sort_unstable();
+            texts.dedup();
+            assert_eq!(texts.len(), count, "{} has each letter once", layout.id);
+            for typed in layout.typed_letters(Shift::Off) {
                 assert!(
-                    letters.contains(base),
-                    "{} has a key for {base}",
-                    layout.id()
+                    (typed.more.iter()).all(|more| more.text != typed.output.text),
+                    "{} types {} with its key itself",
+                    layout.id,
+                    typed.output.text
                 );
-                assert!(
-                    !further.contains(*base),
-                    "{base} is typed by its key itself"
-                );
-                let mut listed: Vec<char> = further.chars().collect();
-                listed.sort_unstable();
-                listed.dedup();
-                assert_eq!(
-                    listed.len(),
-                    further.chars().count(),
-                    "{base} lists each once"
-                );
-                assert_eq!(further.to_lowercase(), *further, "{base} lists lower case");
-                assert_eq!(layout.further_letters_of(*base), Some(*further));
             }
         }
-        assert_eq!(shipped.find("xx-unknown"), None);
-        assert_eq!(shipped.english.further_letters_of('q'), None);
-        Ok(())
     }
 }

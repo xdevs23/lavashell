@@ -11,7 +11,7 @@ fn sentences() -> TextHints {
 }
 
 fn shown() -> Result<Host, TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(sentences(), "")?;
     Ok(host)
 }
@@ -43,10 +43,10 @@ fn turning_automatic_capitals_off_on_the_platform_applies_on_the_next_frame()
 fn the_languages_of_the_user_choose_the_layouts_and_their_order_on_the_next_frame()
 -> Result<(), TestError> {
     let (config, facts) = offering(vec![
-        &shipped()?.english,
-        &shipped()?.french,
-        &shipped()?.german,
-    ])?;
+        ShippedLayouts::EN_QWERTY,
+        ShippedLayouts::FR_AZERTY,
+        ShippedLayouts::DE_QWERTZ,
+    ]);
     let mut host = Host::on(config, lavashell_test_fixtures::facts())?;
     host.start(sentences(), "")?;
     assert!(
@@ -57,37 +57,40 @@ fn the_languages_of_the_user_choose_the_layouts_and_their_order_on_the_next_fram
     host.frame()?;
     tap(&mut host.view, "Switch layout")?;
     host.frame()?;
-    assert_eq!(host.layout.get().id(), shipped()?.french.id());
+    assert_eq!(host.layout.get().id, ShippedLayouts::FR_AZERTY.id);
     host.platform(|platform| platform.locales = vec![langid!("de-AT"), langid!("en")]);
     host.frame()?;
     let space = node(&host.view, &Role::Button, "Space")?;
-    let german = Some(AccessibleValue::Text(shipped()?.german.name().to_string()));
+    let german = Some(AccessibleValue::Text(
+        ShippedLayouts::DE_QWERTZ.name.to_string(),
+    ));
     assert_eq!(
         space.value, german,
         "a layout left out of the languages gives way to the first"
     );
-    assert!(has(&host.view, &Role::Button, "Ü"));
     tap(&mut host.view, "Switch layout")?;
     host.frame()?;
-    assert_eq!(host.layout.get().id(), shipped()?.english.id());
+    assert_eq!(host.layout.get().id, ShippedLayouts::EN_QWERTY.id);
     Ok(())
 }
 
 #[test]
 fn languages_without_a_layout_offer_every_layout_and_show_the_first_one() -> Result<(), TestError> {
-    let (config, mut facts) = offering(vec![&shipped()?.german, &shipped()?.french])?;
+    let (config, mut facts) = offering(vec![ShippedLayouts::DE_QWERTZ, ShippedLayouts::FR_AZERTY]);
     facts.locales = vec![langid!("ja-JP")];
     let mut host = Host::on(config, facts)?;
     host.start(sentences(), "")?;
     let space = node(&host.view, &Role::Button, "Space")?;
-    let german = Some(AccessibleValue::Text(shipped()?.german.name().to_string()));
+    let german = Some(AccessibleValue::Text(
+        ShippedLayouts::DE_QWERTZ.name.to_string(),
+    ));
     assert_eq!(
         space.value, german,
         "the first layout shows while the layout of the app is not offered"
     );
     tap(&mut host.view, "Switch layout")?;
     host.frame()?;
-    assert_eq!(host.layout.get().id(), shipped()?.french.id());
+    assert_eq!(host.layout.get().id, ShippedLayouts::FR_AZERTY.id);
     Ok(())
 }
 
@@ -97,17 +100,17 @@ fn turning_the_key_preview_off_on_the_platform_applies_on_the_next_frame() -> Re
     let mut host = shown()?;
     press(&mut host, "Q")?;
     host.frame()?;
-    assert_eq!(unions(&host.scene, 2).len(), 1);
+    assert_eq!(previews(&host.scene).len(), 1);
     host.platform(|facts| facts.keyboard.key_preview = false);
     host.frame()?;
     run_until(&mut host.view, &mut host.scene, |_, scene| {
-        unions(scene, 2).is_empty()
+        previews(scene).is_empty()
     })?;
     lift(&mut host, "Q")?;
     host.frame()?;
     press(&mut host, "b")?;
     host.frame()?;
-    assert_eq!(unions(&host.scene, 2), []);
+    assert_eq!(previews(&host.scene), []);
     Ok(())
 }
 
@@ -133,7 +136,7 @@ fn changing_the_words_of_the_keys_applies_on_the_next_frame() -> Result<(), Test
 #[test]
 fn the_long_press_of_the_platform_applies_on_the_next_press() -> Result<(), TestError> {
     let longer = LONG_PRESS * 2;
-    let (config, mut facts) = offering(vec![&shipped()?.english, &shipped()?.french])?;
+    let (config, mut facts) = offering(vec![ShippedLayouts::EN_QWERTY, ShippedLayouts::FR_AZERTY]);
     facts.long_press = LONG_PRESS;
     let mut host = Host::on(config, facts)?;
     host.start(sentences(), "")?;

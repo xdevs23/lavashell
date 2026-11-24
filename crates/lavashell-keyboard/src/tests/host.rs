@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn a_host_receives_every_edit_and_the_action_of_its_field() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     assert!(!host.keyboard.shown());
     assert!(!has(&host.view, &Role::Group, "Keyboard"));
     let search = TextHints {
@@ -33,7 +33,7 @@ fn a_host_receives_every_edit_and_the_action_of_its_field() -> Result<(), TestEr
 
 #[test]
 fn a_field_without_an_action_gets_an_enter_key() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "")?;
     tap(&mut host.view, "Enter")?;
     assert_eq!(host.sent(), [TextCommand::Key(Key::Enter)]);
@@ -43,7 +43,7 @@ fn a_field_without_an_action_gets_an_enter_key() -> Result<(), TestError> {
 #[test]
 fn the_keyboard_follows_the_session_of_the_host_and_is_as_tall_as_its_panel()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     let height = |host: &Host| host.view.bounds_of(&"keyboard").map(|bounds| bounds.height);
     assert_eq!(height(&host), Some(Dp::ZERO));
     host.start(TextHints::default(), "")?;
@@ -78,7 +78,7 @@ fn work(view: &View) -> [u64; 4] {
 #[test]
 fn the_content_above_ends_at_the_glass_in_every_frame_while_the_panel_rises_and_sinks()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     let empty = FieldText::BeforeCursor("".into());
     host.session
         .set(Some(session(SessionId(1), TextHints::default(), empty)));
@@ -118,12 +118,12 @@ fn a_keyboard_shown_in_one_view_rises_from_below_when_it_is_composed_in_another(
         session: field.clone(),
         sink: Rc::new(|_| {}),
     };
-    let settings = State::new(settings()?);
+    let settings = State::new(settings());
     let placement = State::new(Placement::FullWidth);
     let keyboard = Keyboard::new(
         target,
         &settings,
-        State::new(&shipped()?.english),
+        State::new(ShippedLayouts::EN_QWERTY),
         placement,
     )?;
     let docked = |keyboard: &Keyboard| {
@@ -162,7 +162,7 @@ fn a_keyboard_shown_in_one_view_rises_from_below_when_it_is_composed_in_another(
 
 #[test]
 fn the_height_of_the_keyboard_is_the_height_of_its_panel_as_it_moves() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     let laid_out = |host: &Host| -> Result<Dp, TestError> {
         Ok(composed_bounds(&host.view, "keyboard")?.height)
     };
@@ -212,12 +212,12 @@ fn a_keyboard_that_is_no_longer_composed_takes_no_height() -> Result<(), TestErr
         session: field.clone(),
         sink: Rc::new(|_| {}),
     };
-    let settings = State::new(settings()?);
+    let settings = State::new(settings());
     let placement = State::new(Placement::FullWidth);
     let keyboard = Keyboard::new(
         target,
         &settings,
-        State::new(&shipped()?.english),
+        State::new(ShippedLayouts::EN_QWERTY),
         placement,
     )?;
     let (composed, shown) = (State::new(true), keyboard.clone());
@@ -242,7 +242,7 @@ fn a_keyboard_that_is_no_longer_composed_takes_no_height() -> Result<(), TestErr
 #[test]
 fn a_keyboard_hidden_by_its_key_shows_for_no_session_until_the_field_is_pressed_again()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     assert_eq!(host.keyboard.session(), None);
     host.start(TextHints::default(), "")?;
     assert!(host.keyboard.session().is_some());

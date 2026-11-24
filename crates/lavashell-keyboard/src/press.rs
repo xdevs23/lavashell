@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::board::{Grid, Key, KeyAt, Typed};
+use crate::board::{Grid, KeyAt};
 use crate::keyboard::{ComposingView, Keyboard};
+use crate::layouts::{Key, Page, Typed};
 use crate::popup::{Entries, Offer, Open, Placed, Popup};
 use lavashell_core::platform::KeyRepeat;
 use lavashell_core::prelude::{
@@ -25,6 +26,8 @@ struct Press {
     serial: PressSerial,
     pointer: PointerId,
     key: Key,
+    page: Page,
+    at: KeyAt,
     session: SessionId,
     view: ComposingView,
     timer: Option<Timer>,
@@ -121,8 +124,8 @@ impl Keyboard {
             Key::Delete => {
                 (platform.key_repeat).map(|repeat| self.repeat(&snapshot.view, session, repeat))
             }
-            Key::Typed(Typed::Char(letter)) if snapshot.listed_letters(letter).next().is_some() => {
-                Some(long_press(Offer::FurtherLetters(letter)))
+            Key::Typed(typed) if !snapshot.more_keys(typed).is_empty() => {
+                Some(long_press(Offer::MoreKeys(typed)))
             }
             Key::Globe => Some(long_press(Offer::Layouts)),
             _ => None,
@@ -130,7 +133,7 @@ impl Keyboard {
         let before: Vec<Key> = (self.presses().held.borrow().iter())
             .map(|press| press.key)
             .collect();
-        if let Some(label) = snapshot.character_after(&before, key) {
+        if let Some(label) = snapshot.character_after(&before, at) {
             let preview = Preview {
                 serial,
                 label,
@@ -147,6 +150,8 @@ impl Keyboard {
             serial,
             pointer,
             key,
+            page: snapshot.page,
+            at,
             session,
             view: snapshot.view.clone(),
             timer,
@@ -241,8 +246,10 @@ impl Keyboard {
             return;
         };
         let Some(popup) = snapshot.popup_held_by(press.serial).cloned() else {
-            if !press.key.acts_on_press() {
-                self.act(press.key);
+            if let Some(key) = snapshot.key_in(press.page, press.at)
+                && !key.acts_on_press()
+            {
+                self.act(key);
             }
             return;
         };
@@ -255,7 +262,7 @@ impl Keyboard {
                 };
                 self.set_popup(&snapshot, Some(left));
             }
-            (None, Offer::FurtherLetters(_)) => self.set_popup(&snapshot, None),
+            (None, Offer::MoreKeys(_)) => self.set_popup(&snapshot, None),
         }
     }
 
@@ -274,9 +281,9 @@ impl Keyboard {
         };
         self.set_popup(&snapshot, None);
         match Entries::of(popup, &snapshot) {
-            Some(Entries::FurtherLetters(letters)) => {
-                if let Some(letter) = letters.get(index) {
-                    self.act(Key::char(letter));
+            Some(Entries::MoreKeys(keys)) => {
+                if let Some(output) = keys.get(index) {
+                    self.act(Key::Typed(Typed::of(output)));
                 }
             }
             Some(Entries::Layouts(layouts)) => {

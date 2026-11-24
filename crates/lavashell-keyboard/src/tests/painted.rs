@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::board::PADDING;
-use crate::look::Surface;
+use crate::look::{Heights, Surface};
 
 pub(super) fn fused_rows(scene: &Scene) -> Vec<Rect> {
     let width = SCREEN.width - PADDING.left - PADDING.right;
@@ -22,6 +22,21 @@ pub(super) fn unions(scene: &Scene, members: usize) -> Vec<Rect> {
             shape: Shape::Union(union),
             ..
         } if union.members().len() == members => Some(union.bounds()),
+        _ => None,
+    })
+}
+
+pub(super) fn previews(scene: &Scene) -> Vec<Rect> {
+    painted(scene, &|command| match command {
+        DrawCommand::Fill {
+            shape: Shape::Union(union),
+            ..
+        } => {
+            let tallest = (union.members().iter())
+                .map(|member| member.bounds().height)
+                .fold(Dp::ZERO, Dp::max);
+            (union.bounds().height > tallest).then(|| union.bounds())
+        }
         _ => None,
     })
 }
@@ -52,7 +67,10 @@ pub(super) fn backdrops(scene: &Scene) -> Vec<Rect> {
 
 pub(super) fn rings(scene: &Scene) -> Vec<Rect> {
     let accent = KeyboardStyle::night()
-        .looks(KEY_HEIGHT)
+        .looks(Heights {
+            key: KEY_HEIGHT,
+            panel: PANEL.get(),
+        })
         .get(Surface::Glass)
         .accent;
     painted(scene, &|command| match command {

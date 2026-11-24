@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::board::CHARACTER;
+use crate::layouts::{Key as Cap, Output, Page, Percent, Shift, Slot, Typed};
 use crate::*;
 use icu_locale_core::LanguageIdentifier;
 use icu_locale_core::subtags::language;
 use lavashell_core::accessibility::AccessibleNode;
 use lavashell_core::prelude::*;
+use lavashell_keyboard_layout::{Letters, Rows};
 use lavashell_test_fixtures::{
     DOUBLE_PRESS, FrameFailure, LONG_PRESS, REPEAT_DELAY, REPEAT_INTERVAL, WithoutFailures,
     finger_at_millis,
 };
 use std::cell::{Cell, RefCell};
+use std::iter::once;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -18,8 +22,6 @@ enum TestError {
     Failed(#[from] FrameFailure),
     #[error("an animation cannot take a value")]
     Animation(#[from] AnimationError),
-    #[error("a layout of the test does not fit the keys")]
-    Layout(#[from] LayoutError),
     #[error("a length used by the test is not valid")]
     Number(#[from] NumberError),
     #[error("the view exports no {role:?} named {name}")]
@@ -32,8 +34,8 @@ enum TestError {
     NoSession,
     #[error("the test moved the clock before its start")]
     BeforeStart,
-    #[error("the layout offers fewer than {count} further letters for {letter}")]
-    FewFurtherLetters { letter: char, count: usize },
+    #[error("the layout offers fewer than {count} more keys on {text}")]
+    FewMoreKeys { text: &'static str, count: usize },
 }
 
 mod accessibility;
@@ -52,7 +54,7 @@ mod transform;
 mod typing;
 
 use host_view::Host;
-use painted::{backdrops, fused_rows, leaves, painted, rings, texts, unions};
+use painted::{backdrops, fused_rows, leaves, painted, previews, rings, texts, unions};
 
 static BLANK: Icon = Icon {
     grid: Size::new(Dp::new(24.0), Dp::new(24.0)),
@@ -104,34 +106,125 @@ const PANEL: NonNegativeDp = constant!(NonNegativeDp::try_new(Dp::new(350.0)));
 
 const KEY_HEIGHT: Dp = Dp::new(76.0);
 
-fn shipped() -> Result<&'static ShippedLayouts, TestError> {
-    Ok(ShippedLayouts::load()?)
-}
-
-fn settings() -> Result<KeyboardSettings, TestError> {
-    Ok(KeyboardSettings {
-        layouts: vec![&shipped()?.english],
-        text: words(),
-        icons: ICONS,
-        panel_height: PANEL,
+fn outputs(texts: &str) -> impl Iterator<Item = Output> + '_ {
+    texts.char_indices().map(|(at, letter)| {
+        let text: &'static str = texts[at..at + letter.len_utf8()].to_owned().leak();
+        Output { label: text, text }
     })
 }
 
-fn offering(layouts: Vec<&'static Layout>) -> Result<(KeyboardSettings, PlatformFacts), TestError> {
+fn static_layout(
+    id: &'static str,
+    rows: [&'static str; 3],
+    more_keys: &'static [(&'static str, &'static str)],
+    hints: &'static [(&'static str, &'static str)],
+) -> &'static Layout {
+    let slot = |key: Cap, span: Percent| Slot {
+        key: Some(key),
+        span,
+    };
+    let wide = Percent::from_percent(15);
+    let page = |cased: fn(&str) -> String| -> Rows {
+        let more_of = |text: &str| -> &'static [Output] {
+            (more_keys.iter())
+                .find(|(letter, _)| cased(letter) == text)
+                .map_or(&[], |(_, more)| {
+                    outputs(&cased(more)).collect::<Vec<_>>().leak()
+                })
+        };
+        let hint_of = |text: &str| {
+            (hints.iter())
+                .find(|(letter, _)| cased(letter) == text)
+                .map(|(_, hint)| *hint)
+        };
+        let typed = |output: Output| {
+            let more = more_of(output.text);
+            slot(
+                Cap::Typed(Typed {
+                    hint: hint_of(output.text),
+                    more,
+                    variants: more,
+                    ..Typed::of(output)
+                }),
+                CHARACTER,
+            )
+        };
+        let [top, middle, bottom] =
+            rows.map(|row| outputs(&cased(row)).map(typed).collect::<Vec<_>>());
+        let shifts = (once(slot(Cap::Shift, wide)).chain(bottom))
+            .chain(once(slot(Cap::Delete, wide)))
+            .collect();
+        let space = vec![
+            slot(Cap::Hide, CHARACTER),
+            slot(Cap::Page(Page::Symbols), wide),
+            slot(Cap::Globe, CHARACTER),
+            slot(Cap::Space, Percent::from_percent(50)),
+            slot(Cap::Action, wide),
+        ];
+        let rows: Vec<&'static [Slot]> = [top, middle, shifts, space]
+            .into_iter()
+            .map(|row| -> &'static [Slot] { row.leak() })
+            .collect();
+        rows.leak()
+    };
+    let unshifted = page(str::to_owned);
+    let shifted = page(str::to_uppercase);
+    let own_symbol = Cap::Typed(Typed::of(Output {
+        label: id,
+        text: id,
+    }));
+    let symbols: Rows = vec![
+        [
+            slot(Cap::Page(Page::Letters), wide),
+            slot(own_symbol, wide),
+            slot(Cap::Space, Percent::from_percent(55)),
+            slot(Cap::Action, wide),
+        ]
+        .to_vec()
+        .leak() as &'static [Slot],
+    ]
+    .leak();
+    Box::leak(Box::new(Layout {
+        id,
+        language: language!("xx"),
+        region: None,
+        name: id,
+        arrangement: id,
+        letters: Letters {
+            off: unshifted,
+            automatic: shifted,
+            manual: shifted,
+            locked: shifted,
+        },
+        symbols,
+        more_symbols: symbols,
+    }))
+}
+
+fn settings() -> KeyboardSettings {
+    KeyboardSettings {
+        layouts: vec![ShippedLayouts::EN_QWERTY],
+        text: words(),
+        icons: ICONS,
+        panel_height: PANEL,
+    }
+}
+
+fn offering(layouts: Vec<&'static Layout>) -> (KeyboardSettings, PlatformFacts) {
     let locales = layouts
         .iter()
-        .map(|layout| LanguageIdentifier::from(layout.language()));
+        .map(|layout| LanguageIdentifier::from(layout.language));
     let facts = PlatformFacts {
         locales: locales.collect(),
         ..lavashell_test_fixtures::facts()
     };
-    Ok((
+    (
         KeyboardSettings {
             layouts,
-            ..settings()?
+            ..settings()
         },
         facts,
-    ))
+    )
 }
 
 struct HalfEmPerByteMetrics;
@@ -338,12 +431,12 @@ struct Fixture {
 
 impl Fixture {
     fn new(hints: TextHints) -> Result<Self, TestError> {
-        Self::with(hints, settings()?)
+        Self::with(hints, settings())
     }
 
     fn with(hints: TextHints, settings: KeyboardSettings) -> Result<Self, TestError> {
         let text = State::new(String::new());
-        let (settings, layout) = (State::new(settings), State::new(&shipped()?.english));
+        let (settings, layout) = (State::new(settings), State::new(ShippedLayouts::EN_QWERTY));
         let placement = State::new(Placement::FullWidth);
         let keyboard = Keyboard::new(Target::View, &settings, layout, placement)?;
         let secret = ProtectedText::new();

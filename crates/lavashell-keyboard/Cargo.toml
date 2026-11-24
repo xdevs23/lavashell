@@ -3,7 +3,7 @@
 name = "lavashell-keyboard"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "GPL-3.0-only AND Apache-2.0"
 publish = false
 
 [lints]
@@ -12,7 +12,12 @@ workspace = true
 [dependencies]
 icu_locale_core.workspace = true
 lavashell-core.workspace = true
-lavashell-enum-values.workspace = true
+lavashell-keyboard-layout.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+lavashell-build-script.workspace = true
+lavashell-keyboard-layout-generator.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

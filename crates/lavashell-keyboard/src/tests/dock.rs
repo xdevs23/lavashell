@@ -73,7 +73,7 @@ fn searching() -> TextHints {
 #[test]
 fn a_docked_panel_rests_in_its_corner_above_the_margin_with_four_rounded_corners()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.placement.set(docked(Side::Left, 640.dp())?);
     host.start(TextHints::default(), "")?;
     assert!(near(panel(&host)?, docked_panel(MARGIN, 640.dp())));
@@ -95,7 +95,7 @@ fn a_docked_panel_rests_in_its_corner_above_the_margin_with_four_rounded_corners
 
 #[test]
 fn a_panel_docked_on_the_right_ends_a_margin_before_the_right_edge() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.placement.set(docked(Side::Right, 640.dp())?);
     host.start(TextHints::default(), "")?;
     let x = SCREEN.width - MARGIN - 640.dp();
@@ -105,7 +105,7 @@ fn a_panel_docked_on_the_right_ends_a_margin_before_the_right_edge() -> Result<(
 
 #[test]
 fn a_dock_wider_than_the_screen_takes_the_width_between_both_margins() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.placement.set(docked(Side::Right, 2000.dp())?);
     host.start(TextHints::default(), "")?;
     let width = SCREEN.width - MARGIN * 2.0;
@@ -117,14 +117,17 @@ fn a_dock_wider_than_the_screen_takes_the_width_between_both_margins() -> Result
 fn a_panel_too_narrow_for_its_padding_and_gaps_gives_its_keys_no_negative_width() {
     let panel = Rect::new(Dp::ZERO, Dp::ZERO, 20.dp(), PANEL.get());
     let screen = Rect::from_size(SCREEN);
-    let grid = Grid::new(panel, screen, 20.0, KEY_HEIGHT);
-    assert!(grid.width(1.0) >= Dp::ZERO && grid.width(2.0) >= Dp::ZERO);
+    let grid = Grid::new(panel, screen, KEY_HEIGHT);
+    assert!(
+        grid.width(Percent::from_percent(1)) >= Dp::ZERO
+            && grid.width(Percent::from_percent(2)) >= Dp::ZERO
+    );
 }
 
 #[test]
 fn the_open_panel_moves_to_a_new_placement_on_the_show_spring_with_the_content_above()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "")?;
     let full = panel(&host)?;
     let corners = glass_corners(&host.scene);
@@ -165,7 +168,7 @@ fn the_open_panel_moves_to_a_new_placement_on_the_show_spring_with_the_content_a
 #[test]
 fn a_docked_panel_covers_the_margin_below_it_and_the_cover_moves_with_the_panel()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.placement.set(docked(Side::Left, 640.dp())?);
     host.start(TextHints::default(), "")?;
     assert_eq!(host.keyboard.covered(), PANEL.get() + MARGIN);
@@ -185,7 +188,7 @@ fn a_docked_panel_covers_the_margin_below_it_and_the_cover_moves_with_the_panel(
 #[test]
 fn a_placement_set_while_the_panel_rises_or_sinks_moves_it_without_a_jump() -> Result<(), TestError>
 {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.placement.set(docked(Side::Left, 640.dp())?);
     let empty = FieldText::BeforeCursor("".into());
     host.session
@@ -254,7 +257,7 @@ fn the_action_key_shows_its_icon_alone_where_its_word_does_not_fit() -> Result<(
             search: &MARK,
             ..ICONS
         },
-        ..settings()?
+        ..settings()
     };
     let mut host = Host::new(marked)?;
     host.start(searching(), "")?;

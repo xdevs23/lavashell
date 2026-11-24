@@ -150,15 +150,18 @@ pub struct Demo {
 
 impl Demo {
     pub fn new(theme: ThemeChoice) -> Result<Self, Error> {
-        let shipped = ShippedLayouts::load()?;
         let settings = State::new(KeyboardSettings {
-            layouts: vec![&shipped.english, &shipped.german, &shipped.portuguese],
+            layouts: vec![
+                ShippedLayouts::EN_QWERTY,
+                ShippedLayouts::DE_QWERTZ,
+                ShippedLayouts::PT_QWERTY,
+            ],
             text: words(),
             icons: keyboard_icons()?,
             panel_height: PANEL_HEIGHT,
         });
         let (layout, placement) = (
-            State::new(&shipped.english),
+            State::new(ShippedLayouts::EN_QWERTY),
             State::new(Placement::FullWidth),
         );
         let keyboard = Keyboard::new(Target::View, &settings, layout.clone(), placement.clone())

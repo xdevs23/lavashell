@@ -122,18 +122,18 @@ fn a_held_delete_key_stops_repeating_once_another_key_is_pressed() -> Result<(),
 #[test]
 fn a_key_held_past_the_long_press_after_another_key_was_pressed_types_itself()
 -> Result<(), TestError> {
-    let (config, facts) = offering(vec![&shipped()?.english, &shipped()?.german])?;
+    let (config, facts) = offering(vec![ShippedLayouts::EN_QWERTY, ShippedLayouts::DE_QWERTZ]);
     let mut host = Host::on(config, facts)?;
     host.start(TextHints::default(), "")?;
-    let (a, r) = (key(&host.view, "a")?, key(&host.view, "r")?);
+    let (a, f) = (key(&host.view, "a")?, key(&host.view, "f")?);
     host.view.input(InputEvent::TouchDown(finger(1, a)));
-    host.view.input(InputEvent::TouchDown(finger(2, r)));
+    host.view.input(InputEvent::TouchDown(finger(2, f)));
     host.at(host.time + LONG_PRESS * 2)?;
     assert!(!has(&host.view, &Role::Menu, "More letters"));
-    host.view.input(InputEvent::TouchUp(finger(2, r)));
+    host.view.input(InputEvent::TouchUp(finger(2, f)));
     host.view.input(InputEvent::TouchUp(finger(1, a)));
     host.frame()?;
-    assert_eq!(host.sent(), [Host::commit("a"), Host::commit("r")]);
+    assert_eq!(host.sent(), [Host::commit("a"), Host::commit("f")]);
     Ok(())
 }
 
@@ -179,7 +179,10 @@ fn arrow_keys_show_and_move_a_focus_ring_and_enter_types_the_key_in_it() -> Resu
 
 #[test]
 fn a_keyboard_composed_in_a_new_view_types_into_the_field_of_that_view() -> Result<(), TestError> {
-    let (settings, layout) = (State::new(settings()?), State::new(&shipped()?.english));
+    let (settings, layout) = (
+        State::new(settings()),
+        State::new(ShippedLayouts::EN_QWERTY),
+    );
     let placement = State::new(Placement::FullWidth);
     let keyboard = Keyboard::new(Target::View, &settings, layout, placement)?;
     let view = |text: &State<String>| -> Result<(View, Scene), TestError> {
@@ -222,7 +225,7 @@ fn a_keyboard_composed_in_a_new_view_types_into_the_field_of_that_view() -> Resu
 
 #[test]
 fn a_held_key_ends_without_effect_when_another_field_gains_focus() -> Result<(), TestError> {
-    let (config, facts) = offering(vec![&shipped()?.english, &shipped()?.french])?;
+    let (config, facts) = offering(vec![ShippedLayouts::EN_QWERTY, ShippedLayouts::FR_AZERTY]);
     let mut host = Host::on(config, facts)?;
     let held = LONG_PRESS.max(REPEAT_DELAY) + REPEAT_INTERVAL;
     for name in ["Delete", "e"] {

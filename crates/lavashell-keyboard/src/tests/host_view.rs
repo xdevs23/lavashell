@@ -24,7 +24,7 @@ impl Host {
     }
 
     pub(super) fn styled(style: KeyboardStyle) -> Result<Self, TestError> {
-        Self::composed(settings()?, Some(style), lavashell_test_fixtures::facts())
+        Self::composed(settings(), Some(style), lavashell_test_fixtures::facts())
     }
 
     fn composed(
@@ -38,7 +38,7 @@ impl Host {
             session: session.clone(),
             sink: Rc::new(move |command| receiver.borrow_mut().push(command)),
         };
-        let (settings, layout) = (State::new(settings), State::new(&shipped()?.english));
+        let (settings, layout) = (State::new(settings), State::new(ShippedLayouts::EN_QWERTY));
         let placement = State::new(Placement::FullWidth);
         let keyboard = Keyboard::new(target, &settings, layout.clone(), placement.clone())?;
         let composed = keyboard.clone();

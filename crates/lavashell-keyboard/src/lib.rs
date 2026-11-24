@@ -17,7 +17,7 @@ mod style;
 
 pub use compose::UiKeyboard;
 pub use keyboard::{Keyboard, Target, TextSink};
-pub use layouts::{Currency, Layout, LayoutError, LayoutSpec, ShippedLayouts};
+pub use layouts::{Layout, ShippedLayouts};
 pub use placement::{Dock, Placement, Side};
 pub use settings::{KeyboardIcons, KeyboardSettings, KeyboardText};
 pub use stage::IslandReturn;

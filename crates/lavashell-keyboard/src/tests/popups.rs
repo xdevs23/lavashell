@@ -6,17 +6,13 @@ use lavashell_core::numbers::count_f64;
 
 const NINE: &str = "àâæäáãåāą";
 
-fn nine_under_a() -> Result<&'static Layout, TestError> {
-    let layout = Layout::new(LayoutSpec {
-        id: "xx-nine",
-        language: language!("xx"),
-        name: "Nine",
-        arrangement: "AZERTY",
-        rows: ["azertyuiop", "qsdfghjklm", "wxcvbn'"],
-        further_letters: &[('a', NINE)],
-        currency: Currency::EURO,
-    });
-    Ok(Box::leak(Box::new(layout?)))
+fn nine_under_a() -> &'static Layout {
+    static_layout(
+        "xx-nine",
+        ["azertyuiop", "qsdfghjklm", "wxcvbn'"],
+        &[("a", NINE)],
+        &[],
+    )
 }
 
 fn one_row(letters: f64, letter: Dp) -> Dp {
@@ -24,7 +20,7 @@ fn one_row(letters: f64, letter: Dp) -> Dp {
 }
 
 fn host_at(placement: Placement, layouts: Vec<&'static Layout>) -> Result<Host, TestError> {
-    let (settings, facts) = offering(layouts)?;
+    let (settings, facts) = offering(layouts);
     let mut host = Host::on(settings, facts)?;
     host.placement.set(placement);
     host.start(TextHints::default(), "")?;
@@ -49,7 +45,7 @@ fn letters(host: &Host) -> Result<Vec<Rect>, TestError> {
 
 #[test]
 fn a_strip_that_fits_the_panel_shows_its_letters_in_one_row() -> Result<(), TestError> {
-    let mut host = host_at(Placement::FullWidth, vec![nine_under_a()?])?;
+    let mut host = host_at(Placement::FullWidth, vec![nine_under_a()])?;
     long_press(&mut host, "a")?;
     let panel = bounds(&host, &Role::Group, "Keyboard")?;
     assert!(one_row(count_f64(NINE.chars().count())?, ENTRY_WIDTH) <= panel.width);
@@ -70,7 +66,7 @@ fn a_strip_that_fits_the_panel_shows_its_letters_in_one_row() -> Result<(), Test
 #[test]
 fn a_strip_wider_than_a_dock_wraps_into_two_rows_from_the_top_of_the_screen()
 -> Result<(), TestError> {
-    let mut host = host_at(docked(Side::Right, 640.dp())?, vec![nine_under_a()?])?;
+    let mut host = host_at(docked(Side::Right, 640.dp())?, vec![nine_under_a()])?;
     long_press(&mut host, "a")?;
     let panel = bounds(&host, &Role::Group, "Keyboard")?;
     assert!(one_row(count_f64(NINE.chars().count())?, ENTRY_WIDTH) > panel.width);
@@ -98,7 +94,7 @@ fn a_strip_wider_than_a_dock_wraps_into_two_rows_from_the_top_of_the_screen()
 
 #[test]
 fn letters_narrow_where_two_rows_are_wider_than_the_dock() -> Result<(), TestError> {
-    let mut host = host_at(docked(Side::Left, 400.dp())?, vec![nine_under_a()?])?;
+    let mut host = host_at(docked(Side::Left, 400.dp())?, vec![nine_under_a()])?;
     long_press(&mut host, "a")?;
     let panel = bounds(&host, &Role::Group, "Keyboard")?;
     let columns = count_f64(NINE.chars().count().div_ceil(2))?;
@@ -115,7 +111,7 @@ fn letters_narrow_where_two_rows_are_wider_than_the_dock() -> Result<(), TestErr
 
 #[test]
 fn a_finger_slid_to_the_upper_row_types_the_letter_there() -> Result<(), TestError> {
-    let mut host = host_at(docked(Side::Right, 640.dp())?, vec![nine_under_a()?])?;
+    let mut host = host_at(docked(Side::Right, 640.dp())?, vec![nine_under_a()])?;
     long_press(&mut host, "a")?;
     let upper = bounds(&host, &Role::MenuItem, "ã")?.center();
     host.view.input(InputEvent::TouchMove(finger(1, upper)));
@@ -126,12 +122,18 @@ fn a_finger_slid_to_the_upper_row_types_the_letter_there() -> Result<(), TestErr
 
 #[test]
 fn the_list_of_layouts_starts_on_the_screen_above_a_dock() -> Result<(), TestError> {
-    let mut host = host_at(docked(Side::Left, 640.dp())?, shipped()?.all().to_vec())?;
+    let layouts = [
+        ShippedLayouts::EN_QWERTY,
+        ShippedLayouts::DE_QWERTZ,
+        ShippedLayouts::FR_AZERTY,
+        ShippedLayouts::PT_QWERTY,
+    ];
+    let mut host = host_at(docked(Side::Left, 640.dp())?, layouts.to_vec())?;
     long_press(&mut host, "Switch layout")?;
     let list = bounds(&host, &Role::Menu, "Keyboard layouts")?;
     assert!(near_length(list.y, Dp::ZERO), "{list:?}");
-    for layout in shipped()?.all() {
-        let entry = bounds(&host, &Role::MenuItem, layout.name())?;
+    for layout in layouts {
+        let entry = bounds(&host, &Role::MenuItem, layout.name)?;
         assert!(
             entry.y + entry.height <= list.y + list.height,
             "{entry:?} inside {list:?}"
@@ -143,7 +145,7 @@ fn the_list_of_layouts_starts_on_the_screen_above_a_dock() -> Result<(), TestErr
 #[test]
 fn a_finger_sliding_in_a_popup_beside_another_finger_types_its_letter_and_passes_no_transform()
 -> Result<(), TestError> {
-    let mut host = host_at(Placement::FullWidth, vec![nine_under_a()?])?;
+    let mut host = host_at(Placement::FullWidth, vec![nine_under_a()])?;
     host.pass_transforms();
     let panel = node(&host.view, &Role::Group, "Keyboard")?.bounds;
     let resting = Point::new(panel.x + 2.dp(), panel.y + panel.height / 2.0);

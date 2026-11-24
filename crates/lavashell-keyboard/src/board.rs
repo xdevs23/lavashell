@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::layouts::{Currency, Layout};
+use crate::layouts::{Key, Layout, Page, Percent, Shift, Slot};
 use lavashell_core::prelude::{Dp, Insets, Key as KeyCode, Point, Rect};
-use lavashell_enum_values::enum_with_values;
 use std::iter::repeat_n;
 
 pub(crate) const GAP: Dp = Dp::new(8.0);
@@ -15,60 +14,13 @@ pub(crate) const PADDING: Insets = Insets {
     left: Dp::new(12.0),
 };
 
-pub(crate) const ROWS: f64 = 4.0;
+pub(crate) const FUSED_ROWS: f64 = 4.0;
 
-pub(crate) fn row_numbers() -> impl Iterator<Item = f64> {
-    (0_u32..).map(f64::from).take_while(|row| *row < ROWS)
+pub(crate) fn row_numbers(count: f64) -> impl Iterator<Item = f64> {
+    (0_u32..).map(f64::from).take_while(move |row| *row < count)
 }
 
-enum_with_values! {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(crate) enum Page {
-        Letters,
-        Symbols,
-        MoreSymbols,
-    }
-
-    pub(crate) const ALL;
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Typed {
-    Char(char),
-    Currency,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Key {
-    Typed(Typed),
-    Shift,
-    Delete,
-    Page(Page),
-    Globe,
-    Hide,
-    Space,
-    Action,
-}
-
-impl Key {
-    pub fn char(letter: char) -> Self {
-        Self::Typed(Typed::Char(letter))
-    }
-
-    pub fn currency() -> Self {
-        Self::Typed(Typed::Currency)
-    }
-
-    pub fn acts_on_press(self) -> bool {
-        matches!(self, Self::Delete)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Slot {
-    pub key: Option<Key>,
-    pub span: f64,
-}
+pub(crate) const CHARACTER: Percent = Percent::from_percent(10);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct KeyAt {
@@ -78,98 +30,27 @@ pub(crate) struct KeyAt {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Board {
-    pub columns: f64,
     pub rows: Vec<Vec<Slot>>,
 }
 
-const SYMBOLS: [&str; 2] = ["1234567890", "*\"':;!?"];
-
-const SYMBOLS_MIDDLE: [&str; 2] = ["@#", "_&-+()/"];
-
-const MORE_SYMBOLS: [&str; 3] = ["~`|•√π÷×¶∆", "^°={}\\%", "©®™✓[]§"];
-
-pub(crate) const CHARACTER: f64 = 2.0;
-
-const HIDE: f64 = 2.0;
-
-const PAGE: f64 = 3.0;
-const ACTION: f64 = 3.0;
-
-const BESIDE_SPACE_BAR: f64 = HIDE + PAGE + CHARACTER + CHARACTER + ACTION;
-
-pub(crate) const MIN_TOP_ROW: f64 = ((BESIDE_SPACE_BAR + 1.0) / CHARACTER).ceil();
-
 impl Board {
-    pub fn new(layout: &Layout, page: Page, layouts: &[&Layout]) -> Self {
+    pub fn new(layout: &Layout, page: Page, shift: Shift, layouts: &[&Layout]) -> Self {
         let globe = layouts.len() > 1;
-        match page {
-            Page::Letters => Self::page(
-                layout.rows().map(characters),
-                Key::Shift,
-                Page::Symbols,
-                globe.then_some(Key::Globe),
-            ),
-            Page::Symbols => {
-                let [top, bottom] = SYMBOLS.map(characters);
-                let [before, after] = SYMBOLS_MIDDLE.map(characters);
-                let middle = (before.into_iter().chain([Key::currency()]).chain(after)).collect();
-                let edge = Key::Page(Page::MoreSymbols);
-                Self::page(
-                    [top, middle, bottom],
-                    edge,
-                    Page::Letters,
-                    Some(Key::char(',')),
-                )
-            }
-            Page::MoreSymbols => {
-                let [top, rest, bottom] = MORE_SYMBOLS.map(characters);
-                let room = top.len() - rest.len();
-                let others = (Currency::OFFERED.into_iter())
-                    .filter(|other| *other != layout.currency())
-                    .filter_map(|other| other.symbol().chars().next())
-                    .take(room)
-                    .map(Key::char);
-                let middle = others.chain(rest).collect();
-                let edge = Key::Page(Page::Symbols);
-                Self::page(
-                    [top, middle, bottom],
-                    edge,
-                    Page::Letters,
-                    Some(Key::char(',')),
-                )
-            }
+        Self {
+            rows: (layout.rows(page, shift).iter())
+                .map(|row| {
+                    if globe {
+                        row.to_vec()
+                    } else {
+                        without_globe(row)
+                    }
+                })
+                .collect(),
         }
     }
 
-    fn page(rows: [Vec<Key>; 3], edge: Key, page: Page, third: Option<Key>) -> Self {
-        let [top, middle, bottom] = rows.map(|keys| {
-            (keys.into_iter())
-                .map(|key| slot(key, CHARACTER))
-                .collect::<Vec<_>>()
-        });
-        let columns = spans(&top);
-        let side = each_side(columns, &middle);
-        let spacer = (side > 0.0).then_some(Slot {
-            key: None,
-            span: side,
-        });
-        let edges = each_side(columns, &bottom);
-        let beside = [slot(Key::Hide, HIDE), slot(Key::Page(page), PAGE)]
-            .into_iter()
-            .chain(third.map(|key| slot(key, CHARACTER)));
-        let after = [slot(Key::char('.'), CHARACTER), slot(Key::Action, ACTION)];
-        let fixed: f64 = (beside.clone().chain(after)).map(|slot| slot.span).sum();
-        let space = columns - fixed;
-        let rows = vec![
-            top,
-            (spacer.into_iter()).chain(middle).chain(spacer).collect(),
-            std::iter::once(slot(edge, edges))
-                .chain(bottom)
-                .chain([slot(Key::Delete, edges)])
-                .collect(),
-            (beside.chain([slot(Key::Space, space)]).chain(after)).collect(),
-        ];
-        Self { columns, rows }
+    pub fn row_count(&self) -> f64 {
+        self.rows.iter().map(|_| 1.0).sum()
     }
 
     pub fn key(&self, at: KeyAt) -> Option<Key> {
@@ -183,19 +64,18 @@ impl Board {
         })
     }
 
-    fn start(&self, at: KeyAt) -> f64 {
+    fn start(&self, at: KeyAt) -> Percent {
         spans(&self.rows[at.row][..at.slot])
     }
 
-    fn middle(&self, at: KeyAt) -> f64 {
-        2.0 * self.start(at) + self.rows[at.row][at.slot].span
+    fn middle(&self, at: KeyAt) -> Percent {
+        self.start(at) + self.start(at) + self.rows[at.row][at.slot].span
     }
 
-    fn nearest_in(&self, row: usize, middle: f64) -> Option<KeyAt> {
-        let distance = |at: KeyAt| (self.middle(at) - middle).abs();
+    fn nearest_in(&self, row: usize, middle: Percent) -> Option<KeyAt> {
         (self.keys())
             .filter(|(at, _)| at.row == row)
-            .min_by(|(first, _), (second, _)| distance(*first).total_cmp(&distance(*second)))
+            .min_by_key(|(at, _)| (self.middle(*at) - middle).abs())
             .map(|(at, _)| at)
     }
 
@@ -218,43 +98,42 @@ impl Board {
     }
 }
 
-fn spans(slots: &[Slot]) -> f64 {
+fn spans(slots: &[Slot]) -> Percent {
     slots.iter().map(|slot| slot.span).sum()
 }
 
-fn each_side(columns: f64, slots: &[Slot]) -> f64 {
-    ((columns - spans(slots)) / 2.0).floor()
+fn without_globe(row: &[Slot]) -> Vec<Slot> {
+    let globe = |slot: &&Slot| slot.key == Some(Key::Globe);
+    let freed: Percent = row.iter().filter(globe).map(|slot| slot.span).sum();
+    (row.iter())
+        .filter(|slot| !globe(slot))
+        .map(|slot| match slot.key {
+            Some(Key::Space) => Slot {
+                span: slot.span + freed,
+                ..*slot
+            },
+            _ => *slot,
+        })
+        .collect()
 }
 
 pub(crate) fn at_both_ends(length: Dp) -> Dp {
     length * 2.0
 }
 
-fn characters(row: &str) -> Vec<Key> {
-    row.chars().map(Key::char).collect()
-}
-
-fn slot(key: Key, span: f64) -> Slot {
-    Slot {
-        key: Some(key),
-        span,
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Grid {
-    column: Dp,
+    row: Dp,
     key_height: Dp,
     panel: Rect,
     screen: Rect,
 }
 
 impl Grid {
-    pub fn new(panel: Rect, screen: Rect, columns: f64, key_height: Dp) -> Self {
+    pub fn new(panel: Rect, screen: Rect, key_height: Dp) -> Self {
         let inner = panel.width - PADDING.left - PADDING.right;
-        let gaps = GAP * (columns - 1.0);
         Self {
-            column: ((inner - gaps) / columns).max(Dp::ZERO),
+            row: (inner + GAP).max(Dp::ZERO),
             key_height,
             panel,
             screen,
@@ -274,28 +153,28 @@ impl Grid {
         self.panel.width
     }
 
-    pub fn panel_height(key_height: Dp) -> Dp {
-        key_height * ROWS + GAP * (ROWS - 1.0) + PADDING.top + PADDING.bottom
-    }
-
-    pub fn key_height_in(panel_height: Dp) -> Dp {
-        let rows = panel_height - GAP * (ROWS - 1.0) - PADDING.top - PADDING.bottom;
-        rows.max(Dp::ZERO) / ROWS
+    pub fn key_height_in(panel_height: Dp, rows: f64) -> Dp {
+        let keys = panel_height - GAP * (rows - 1.0) - PADDING.top - PADDING.bottom;
+        keys.max(Dp::ZERO) / rows
     }
 
     pub fn key_height(&self) -> Dp {
         self.key_height
     }
 
-    pub fn width(&self, span: f64) -> Dp {
-        self.column * span + GAP * (span - 1.0)
+    fn length(&self, share: Percent) -> Dp {
+        self.row * share.share_of_whole()
+    }
+
+    pub fn width(&self, span: Percent) -> Dp {
+        (self.length(span) - GAP).max(Dp::ZERO)
     }
 
     pub fn rect(&self, board: &Board, at: KeyAt) -> Rect {
         let origin = Point::new(self.panel.x + PADDING.left, self.panel.y + PADDING.top);
         let above: Dp = repeat_n(self.key_height + GAP, at.row).sum();
         Rect::new(
-            origin.x + (self.column + GAP) * board.start(at),
+            origin.x + self.length(board.start(at)),
             origin.y + above,
             self.width(board.rows[at.row][at.slot].span),
             self.key_height,
@@ -306,85 +185,81 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layouts::{Layout, LayoutError, LayoutSpec, ShippedLayouts};
     use icu_locale_core::subtags::language;
     use lavashell_core::numbers::count_f64;
+    use lavashell_keyboard_layout::Letters;
 
-    fn abc(rows: [&'static str; 3]) -> LayoutSpec {
-        LayoutSpec {
-            id: "xx-abc",
-            language: language!("xx"),
-            name: "X",
-            arrangement: "ABC",
-            rows,
-            further_letters: &[],
-            currency: Currency::DOLLAR,
+    const fn slot(key: Key, percent: i32) -> Slot {
+        Slot {
+            key: Some(key),
+            span: Percent::from_percent(percent),
         }
     }
 
+    const BOTTOM_ROW: &[&[Slot]] = &[&[
+        slot(Key::Hide, 10),
+        slot(Key::Page(Page::Symbols), 15),
+        slot(Key::Globe, 10),
+        slot(Key::Space, 50),
+        slot(Key::Action, 15),
+    ]];
+
+    const SPACE_ROW: Layout = Layout {
+        id: "xx-space",
+        language: language!("xx"),
+        region: None,
+        name: "xx",
+        arrangement: "xx",
+        letters: Letters {
+            off: BOTTOM_ROW,
+            automatic: BOTTOM_ROW,
+            manual: BOTTOM_ROW,
+            locked: BOTTOM_ROW,
+        },
+        symbols: BOTTOM_ROW,
+        more_symbols: BOTTOM_ROW,
+    };
+
     #[test]
-    fn every_row_of_every_page_fills_the_columns_of_its_top_row() -> Result<(), LayoutError> {
-        let layouts = ShippedLayouts::load()?.all();
-        for layout in layouts {
-            for configured in [&layouts[..1], &layouts[..]] {
-                for page in Page::ALL {
-                    let board = Board::new(layout, page, configured);
-                    for row in &board.rows {
-                        let gap = (spans(row) - board.columns).abs();
-                        assert!(
-                            gap <= board.columns * f64::EPSILON,
-                            "{} {page:?}",
-                            layout.id()
-                        );
-                    }
-                }
-            }
-        }
-        Ok(())
+    fn the_space_bar_replaces_the_globe_key_when_there_is_a_single_layout() {
+        let row = |configured: &[&Layout]| {
+            let board = Board::new(&SPACE_ROW, Page::Letters, Shift::Off, configured);
+            board.rows.concat()
+        };
+        let span_of = |slots: &[Slot], wanted: Key| {
+            (slots.iter())
+                .find(|slot| slot.key == Some(wanted))
+                .map(|slot| slot.span)
+        };
+        let (alone, switching) = (row(&[&SPACE_ROW]), row(&[&SPACE_ROW, &SPACE_ROW]));
+        assert_eq!(span_of(&alone, Key::Globe), None);
+        assert_eq!(span_of(&switching, Key::Globe), Some(CHARACTER));
+        assert_eq!(
+            span_of(&alone, Key::Space),
+            span_of(&switching, Key::Space).map(|space| space + CHARACTER)
+        );
+        assert_eq!(spans(&alone), spans(&switching));
     }
 
     #[test]
-    fn every_page_has_the_rows_of_the_panel() -> Result<(), LayoutError> {
-        for layout in ShippedLayouts::load()?.all() {
-            for page in Page::ALL {
-                let board = Board::new(layout, page, &[]);
-                assert_eq!(
-                    count_f64(board.rows.len()),
-                    Ok(ROWS),
-                    "{} {page:?}",
-                    layout.id()
-                );
-            }
-        }
-        Ok(())
+    fn ten_letters_and_the_gaps_between_them_fill_a_docked_panel() {
+        let panel = Rect::new(Dp::ZERO, Dp::ZERO, Dp::new(400.0), Dp::new(300.0));
+        let grid = Grid::new(panel, panel, Dp::new(60.0));
+        let row = grid.width(CHARACTER) * 10.0 + GAP * 9.0;
+        let inner = panel.width - PADDING.left - PADDING.right;
+        assert!((row - inner).abs() < Dp::new(0.001), "{row:?} of {inner:?}");
     }
 
     #[test]
-    fn the_row_numbers_count_the_rows_of_the_panel() {
-        assert_eq!(count_f64(row_numbers().count()), Ok(ROWS));
-    }
-
-    #[test]
-    fn a_top_row_of_the_fewest_letters_leaves_the_space_bar_a_column() -> Result<(), LayoutError> {
-        let narrow = Layout::new(abc(["abcdefg", "hijklm", "nop"]))?;
-        assert_eq!(count_f64(narrow.rows()[0].chars().count()), Ok(MIN_TOP_ROW));
-        for page in Page::ALL {
-            let board = Board::new(&narrow, page, &[&narrow, &narrow]);
-            let space = (board.rows.iter().flatten())
-                .find(|slot| slot.key == Some(Key::Space))
-                .map(|slot| slot.span);
-            assert!(space >= Some(1.0), "{page:?}");
-        }
-        let too_short = Layout::new(abc(["abcdef", "ghijk", "lmn"]));
-        assert!(too_short.is_err());
-        Ok(())
+    fn the_row_numbers_count_the_rows_asked_for() {
+        assert_eq!(count_f64(row_numbers(FUSED_ROWS).count()), Ok(FUSED_ROWS));
     }
 
     #[test]
     fn the_height_of_a_key_is_what_the_panel_leaves_after_its_padding_and_gaps() {
         let key_height = Dp::new(76.0);
-        let panel = Grid::panel_height(key_height);
-        assert_eq!(Grid::key_height_in(panel), key_height);
-        assert_eq!(Grid::key_height_in(Dp::ZERO), Dp::ZERO);
+        let panel = key_height * 4.0 + GAP * 3.0 + PADDING.top + PADDING.bottom;
+        assert_eq!(Grid::key_height_in(panel, 4.0), key_height);
+        assert_eq!(Grid::key_height_in(Dp::ZERO, 4.0), Dp::ZERO);
     }
 }

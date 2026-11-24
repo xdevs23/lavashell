@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::look::{DAY, Look, NIGHT, Palette, Surface};
-use lavashell_core::prelude::{Color, ColorScheme, Dp, Local};
+use crate::look::{DAY, Heights, Look, NIGHT, Palette, Surface};
+use lavashell_core::prelude::{Color, ColorScheme, Local};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -12,7 +12,7 @@ pub struct KeyboardStyle {
 
 #[derive(Debug)]
 pub(crate) struct Looks {
-    key_height: Dp,
+    heights: Heights,
     glass: Look,
     opaque: Look,
 }
@@ -64,15 +64,15 @@ impl KeyboardStyle {
         }
     }
 
-    pub(crate) fn looks(&self, key_height: Dp) -> Rc<Looks> {
+    pub(crate) fn looks(&self, heights: Heights) -> Rc<Looks> {
         let mut cached = self.looks.borrow_mut();
         match cached.as_ref() {
-            Some(looks) if looks.key_height == key_height => Rc::clone(looks),
+            Some(looks) if looks.heights == heights => Rc::clone(looks),
             _ => {
                 let looks = Rc::new(Looks {
-                    key_height,
-                    glass: Look::new(&self.palette, key_height, Surface::Glass),
-                    opaque: Look::new(&self.palette, key_height, Surface::Opaque),
+                    heights,
+                    glass: Look::new(&self.palette, heights, Surface::Glass),
+                    opaque: Look::new(&self.palette, heights, Surface::Opaque),
                 });
                 *cached = Some(Rc::clone(&looks));
                 looks

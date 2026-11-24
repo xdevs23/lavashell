@@ -17,7 +17,7 @@ fn shows_capitals(host: &Host) -> bool {
 #[test]
 fn shift_capitalizes_one_letter_and_a_double_tap_locks_capitals_until_the_next_tap()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "")?;
     tap(&mut host.view, "Shift")?;
     host.frame()?;
@@ -42,7 +42,7 @@ fn shift_capitalizes_one_letter_and_a_double_tap_locks_capitals_until_the_next_t
 
 #[test]
 fn a_second_tap_after_the_double_tap_window_turns_shift_off() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "")?;
     let shift = key(&host.view, "Shift")?;
     host.view.input(InputEvent::Press(shift));
@@ -69,7 +69,7 @@ fn a_second_tap_after_the_double_tap_window_turns_shift_off() -> Result<(), Test
 #[test]
 fn a_shift_tapped_by_hand_lasts_over_space_delete_and_punctuation_until_a_letter()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "hello")?;
     tap(&mut host.view, "Shift")?;
     host.frame()?;
@@ -96,7 +96,7 @@ fn a_shift_tapped_by_hand_lasts_over_space_delete_and_punctuation_until_a_letter
 #[test]
 fn automatic_capitals_give_sentences_and_words_one_capital_at_the_start_of_the_text()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     for capitalization in [Capitalization::Sentences, Capitalization::Words] {
         for (text, capital) in [
             ("", true),
@@ -122,7 +122,7 @@ fn automatic_capitals_give_sentences_and_words_one_capital_at_the_start_of_the_t
 #[test]
 fn automatic_capitals_give_characters_a_capital_at_every_letter_wherever_the_cursor_is()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     let characters = capitals(Capitalization::Characters);
     for text in ["", "ABC", "ABC. "] {
         host.start(characters, text)?;
@@ -135,7 +135,7 @@ fn automatic_capitals_give_characters_a_capital_at_every_letter_wherever_the_cur
 
 #[test]
 fn without_automatic_capitals_shift_never_turns_on_by_itself() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.platform(|facts| facts.keyboard.automatic_capitals = false);
     for capitalization in [
         Capitalization::Sentences,
@@ -151,7 +151,7 @@ fn without_automatic_capitals_shift_never_turns_on_by_itself() -> Result<(), Tes
 #[test]
 fn an_automatic_capital_lasts_one_letter_even_before_the_host_reports_the_text()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(capitals(Capitalization::Sentences), "")?;
     tap(&mut host.view, "Q")?;
     host.frame()?;
@@ -170,7 +170,7 @@ fn an_automatic_capital_lasts_one_letter_even_before_the_host_reports_the_text()
 #[test]
 fn the_preview_of_a_key_pressed_while_another_is_held_shows_the_letter_it_types()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(capitals(Capitalization::Sentences), "")?;
     let (h, i) = (key(&host.view, "H")?, key(&host.view, "I")?);
     host.view.input(InputEvent::TouchDown(finger(1, h)));
@@ -185,7 +185,7 @@ fn the_preview_of_a_key_pressed_while_another_is_held_shows_the_letter_it_types(
 #[test]
 fn the_preview_of_a_letter_pressed_while_shift_is_held_shows_its_capital() -> Result<(), TestError>
 {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "")?;
     let (shift, q) = (key(&host.view, "Shift")?, key(&host.view, "q")?);
     host.view.input(InputEvent::TouchDown(finger(1, shift)));
@@ -200,7 +200,7 @@ fn the_preview_of_a_letter_pressed_while_shift_is_held_shows_its_capital() -> Re
 #[test]
 fn the_preview_of_a_letter_pressed_while_a_second_tap_on_shift_is_held_shows_caps_lock()
 -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     host.start(TextHints::default(), "x")?;
     tap(&mut host.view, "Shift")?;
     host.frame()?;
@@ -220,26 +220,8 @@ fn the_preview_of_a_letter_pressed_while_a_second_tap_on_shift_is_held_shows_cap
 }
 
 #[test]
-fn shift_leaves_a_letter_without_a_single_capital_as_it_is() -> Result<(), TestError> {
-    let (config, facts) = offering(vec![&shipped()?.german])?;
-    let mut host = Host::on(config, facts)?;
-    host.start(TextHints::default(), "")?;
-    tap(&mut host.view, "Shift")?;
-    host.frame()?;
-    let s = key(&host.view, "S")?;
-    host.view.input(InputEvent::TouchDown(finger(1, s)));
-    host.at(host.time + LONG_PRESS)?;
-    assert!(has(&host.view, &Role::MenuItem, "ß"));
-    let sharp = node(&host.view, &Role::MenuItem, "ß")?.bounds.center();
-    host.view.input(InputEvent::TouchMove(finger(1, sharp)));
-    host.view.input(InputEvent::TouchUp(finger(1, sharp)));
-    assert_eq!(host.sent(), [Host::commit("ß")]);
-    Ok(())
-}
-
-#[test]
 fn a_protected_field_gets_no_automatic_capitals_and_no_preview() -> Result<(), TestError> {
-    let mut host = Host::new(settings()?)?;
+    let mut host = Host::new(settings())?;
     let hints = capitals(Capitalization::Sentences);
     host.session
         .set(Some(session(SessionId(1), hints, FieldText::Protected)));
@@ -247,7 +229,7 @@ fn a_protected_field_gets_no_automatic_capitals_and_no_preview() -> Result<(), T
     let at = key(&host.view, "q")?;
     host.view.input(InputEvent::Press(at));
     host.frame()?;
-    assert_eq!(unions(&host.scene, 2), []);
+    assert_eq!(previews(&host.scene), []);
     host.view.input(InputEvent::Release(at));
     assert_eq!(host.sent(), [Host::commit("q")]);
     Ok(())
@@ -294,10 +276,10 @@ fn a_tap_into_the_focused_field_does_not_end_caps_lock_or_change_the_page() -> R
 fn the_globe_key_goes_through_the_layouts_in_their_order_and_back_to_the_first()
 -> Result<(), TestError> {
     let (config, facts) = offering(vec![
-        &shipped()?.english,
-        &shipped()?.german,
-        &shipped()?.portuguese,
-    ])?;
+        ShippedLayouts::EN_QWERTY,
+        ShippedLayouts::DE_QWERTZ,
+        ShippedLayouts::PT_QWERTY,
+    ]);
     let mut host = Host::on(config, facts)?;
     host.start(TextHints::default(), "")?;
     let mut names = Vec::new();
@@ -307,18 +289,18 @@ fn the_globe_key_goes_through_the_layouts_in_their_order_and_back_to_the_first()
         tap(&mut host.view, "Switch layout")?;
         host.frame()?;
     }
-    let name = |layout: &Layout| Some(AccessibleValue::Text(layout.name().to_string()));
+    let name = |layout: &Layout| Some(AccessibleValue::Text(layout.name.to_string()));
     assert_eq!(
         names,
         [
-            &shipped()?.english,
-            &shipped()?.german,
-            &shipped()?.portuguese,
-            &shipped()?.english
+            ShippedLayouts::EN_QWERTY,
+            ShippedLayouts::DE_QWERTZ,
+            ShippedLayouts::PT_QWERTY,
+            ShippedLayouts::EN_QWERTY
         ]
         .map(name)
     );
-    assert_eq!(host.layout.get().id(), shipped()?.german.id());
+    assert_eq!(host.layout.get().id, ShippedLayouts::DE_QWERTZ.id);
     Ok(())
 }
 

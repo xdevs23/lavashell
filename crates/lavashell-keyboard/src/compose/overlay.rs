@@ -2,7 +2,7 @@
 use super::{Scene, centered, on_press, space};
 use crate::board::{FUSE_DISTANCE, at_both_ends};
 use crate::keyboard::Keyboard;
-use crate::layouts::Layout;
+use crate::layouts::{Layout, Output};
 use crate::look::{
     self, ARRANGEMENT, BUBBLE_CORNERS, BUBBLE_HEIGHT, BUBBLE_OVERHANG, CHECK_ICON, ENTRY_CORNERS,
     ENTRY_PADDING, HEADING_INDENT, KEY_CORNERS, LAYOUT_NAME, LETTER, LIST_CORNERS, LIST_HEADING,
@@ -85,7 +85,7 @@ pub(super) fn popup(ui: &mut Ui, scene: &Scene) {
     let frame = placed.frame;
     let text = &snapshot.settings.text;
     let (name, corners) = match placed.entries {
-        Entries::FurtherLetters(_) => (text.more_letters.clone(), POPUP_CORNERS),
+        Entries::MoreKeys(_) => (text.more_letters.clone(), POPUP_CORNERS),
         Entries::Layouts(_) => (text.layouts.clone(), LIST_CORNERS),
     };
     let modifier = on_press(scene.keyboard, Keyboard::type_held)
@@ -129,10 +129,10 @@ fn entry(ui: &mut Ui, scene: &Scene, placed: &Placed, chosen: Option<usize>, ind
         .offset(rect.x - placed.frame.x, rect.y - placed.frame.y)
         .size(rect.width, rect.height);
     match &placed.entries {
-        Entries::FurtherLetters(letters) => {
-            if let Some(letter) = letters.get(index) {
+        Entries::MoreKeys(keys) => {
+            if let Some(output) = keys.get(index) {
                 let fill = chosen_fill.unwrap_or(scene.look.entry);
-                further_letter_entry(ui, scene, position, fill, letter, index);
+                more_key_entry(ui, scene, position, fill, output, index);
             }
         }
         Entries::Layouts(layouts) => {
@@ -151,20 +151,19 @@ fn entry_content(modifier: Modifier, semantics: Semantics) -> Modifier {
         .semantics(semantics)
 }
 
-fn further_letter_entry(
+fn more_key_entry(
     ui: &mut Ui,
     scene: &Scene,
     position: Modifier,
     fill: Color,
-    letter: char,
+    output: Output,
     index: usize,
 ) {
     let picker = scene.keyboard.clone();
-    let letter = scene.snapshot.cased(letter).to_string();
     let style = scene.text(&LETTER, scene.look.ink);
     let semantics = Semantics {
         role: Some(Role::MenuItem),
-        name: Some(letter.clone()),
+        name: Some(output.label.to_owned()),
         ..Semantics::default()
     };
     let modifier = position
@@ -174,7 +173,7 @@ fn further_letter_entry(
             Ok(())
         });
     centered(ui, entry_content(modifier, semantics), |ui| {
-        ui.text(letter, Modifier::new().text_style(style));
+        ui.text(output.label, Modifier::new().text_style(style));
     });
 }
 
@@ -191,7 +190,7 @@ fn layout_entry(
     let current = layout == scene.snapshot.layout;
     let mut semantics = Semantics {
         role: Some(Role::MenuItem),
-        name: Some(layout.name().to_string()),
+        name: Some(layout.name.to_string()),
         ..Semantics::default()
     };
     semantics.state.checked = Some(if current {
@@ -213,11 +212,11 @@ fn layout_entry(
         row.then(entry_content(modifier, semantics)),
         |ui| {
             ui.text(
-                layout.name(),
+                layout.name,
                 Modifier::new().text_style(scene.text(&LAYOUT_NAME, look.ink)),
             );
             ui.text(
-                layout.arrangement(),
+                layout.arrangement,
                 Modifier::new().text_style(scene.text(&ARRANGEMENT, look.muted)),
             );
             space(ui);

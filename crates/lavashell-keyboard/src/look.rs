@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::board::Grid;
 use lavashell_core::prelude::*;
 use std::time::Duration;
 
@@ -43,6 +42,13 @@ pub(crate) const PAGE_KEY: Font = Font {
     size: Sp::new(21.0),
     weight: FontWeight::SEMI_BOLD,
 };
+
+pub(crate) const HINT: Font = Font {
+    size: Sp::new(13.0),
+    weight: FontWeight::MEDIUM,
+};
+
+pub(crate) const HINT_INSET: Dp = Dp::new(6.0);
 
 pub(crate) const SPACE_BAR: Font = Font {
     size: Sp::new(15.0),
@@ -214,10 +220,10 @@ pub(crate) struct Look {
 }
 
 impl Look {
-    pub fn new(palette: &Palette, key_height: Dp, surface: Surface) -> Self {
+    pub fn new(palette: &Palette, heights: Heights, surface: Surface) -> Self {
         let surfaces = Surfaces {
             palette,
-            key_height,
+            heights,
             glass: surface == Surface::Glass,
         };
         let key = |fill: Color| surfaces.key(fill.into());
@@ -226,7 +232,8 @@ impl Look {
             muted: palette.muted,
             accent: palette.accent,
             panel: surfaces.panel(),
-            keys: surfaces.key(surfaces.fill(vertical(palette.key, key_height), palette.solid_key)),
+            keys: surfaces
+                .key(surfaces.fill(vertical(palette.key, heights.key), palette.solid_key)),
             letter: tinted(None, palette.pressed, None),
             function: tinted(
                 Some(surfaces.key(surfaces.fill(palette.function.into(), palette.solid_function))),
@@ -295,9 +302,15 @@ const POPUP_SHADOW: Shadow = constant!(shadow(17.0, 14.0));
 const PANEL_BLUR: Backdrop = constant!(Backdrop::blur(Dp::new(18.0)));
 const POPUP_BLUR: Backdrop = constant!(Backdrop::blur(Dp::new(20.0)));
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Heights {
+    pub key: Dp,
+    pub panel: Dp,
+}
+
 struct Surfaces<'a> {
     palette: &'a Palette,
-    key_height: Dp,
+    heights: Heights,
     glass: bool,
 }
 
@@ -319,7 +332,7 @@ impl Surfaces<'_> {
 
     fn panel(&self) -> Material {
         let palette = self.palette;
-        let height = Grid::panel_height(self.key_height);
+        let height = self.heights.panel;
         let panel = Material::new(self.fill(vertical(palette.panel, height), palette.solid_panel))
             .border(edge(palette.panel_edge))
             .shadow(colored(PANEL_SHADOW, palette.panel_shadow));
@@ -334,7 +347,7 @@ impl Surfaces<'_> {
         let accent = self.palette.accent;
         let [lightness, chroma, hue] = accent.to_oklch();
         let lighter = Color::oklch(lightness + 0.03, chroma, hue);
-        Material::new(vertical([lighter, accent], self.key_height))
+        Material::new(vertical([lighter, accent], self.heights.key))
             .border(edge(WHITE.with_alpha(0.3)))
             .shadow(colored(ACTION_SHADOW, accent.with_alpha(0.25)))
     }
@@ -347,7 +360,7 @@ impl Surfaces<'_> {
 
     fn preview(&self) -> Material {
         let palette = self.palette;
-        let height = self.key_height + BUBBLE_HEIGHT;
+        let height = self.heights.key + BUBBLE_HEIGHT;
         Material::new(vertical(palette.preview, height))
             .border(edge(palette.preview_edge))
             .shadow(colored(PREVIEW_SHADOW, palette.preview_shadow))

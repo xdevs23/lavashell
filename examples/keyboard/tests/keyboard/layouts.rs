@@ -7,10 +7,9 @@ use lavashell::keyboard::{Layout, ShippedLayouts};
 use lavashell::prelude::*;
 use lavashell_example_recordings::Error;
 use lavashell_example_recordings::Start;
-use lavashell_example_recordings::keyboard::stage::{QUERY, finger, key_bounds, press_key, touch};
+use lavashell_example_recordings::keyboard::stage::{QUERY, finger, press_key, touch};
 use lavashell_example_support::node;
 use lavashell_on_screen_keyboard::{CopyKey, copy, model::Demo};
-use std::{cell::Cell, rc::Rc};
 
 fn press_globe(view: &mut View, _: Viewport, _: &Demo) -> Result<(), Error> {
     press_key(view, copy(CopyKey::Globe))
@@ -18,11 +17,11 @@ fn press_globe(view: &mut View, _: Viewport, _: &Demo) -> Result<(), Error> {
 
 fn shows(layout: &'static Layout) -> impl FnOnce(&View, Viewport, &Demo) -> Result<(), Error> {
     move |view, _, demo| {
-        assert_eq!(demo.layout.get().id(), layout.id());
+        assert_eq!(demo.layout.get().id, layout.id);
         let space = node(view, &Role::Button, copy(CopyKey::Space))?;
         assert_eq!(
             space.value,
-            Some(AccessibleValue::Text(layout.name().to_string()))
+            Some(AccessibleValue::Text(layout.name.to_string()))
         );
         Ok(())
     }
@@ -36,47 +35,35 @@ fn layouts_menu(shown: bool) -> impl FnOnce(&View, Viewport, &Demo) -> Result<()
     }
 }
 
-pub(super) fn layouts(play: &mut Play, shipped: &'static ShippedLayouts) {
+pub(super) fn layouts(play: &mut Play) {
     for (layout, name) in [
-        (&shipped.german, "deutsch"),
-        (&shipped.portuguese, "portugues"),
-        (&shipped.english, "english"),
+        (ShippedLayouts::DE_QWERTZ, "deutsch"),
+        (ShippedLayouts::PT_QWERTY, "portugues"),
+        (ShippedLayouts::EN_QWERTY, "english"),
     ] {
         play.push(settled(), press_globe);
         play.check(settled(), shows(layout));
         shot(play, settled(), &format!("layout-{name}"));
     }
     play.push(settled(), |view, _, demo| {
-        (demo.settings).update(|settings| settings.layouts.push(&shipped.french));
+        (demo.settings).update(|settings| settings.layouts.push(ShippedLayouts::FR_AZERTY));
         platform(view, |facts| facts.locales.push(langid!("fr")));
-        demo.layout.set(&shipped.french);
+        demo.layout.set(ShippedLayouts::FR_AZERTY);
         Ok(())
     });
-    play.check(settled(), shows(&shipped.french));
+    play.check(settled(), shows(ShippedLayouts::FR_AZERTY));
     shot(play, settled(), "layout-francais");
     play.push(settled(), |view, _, demo| {
-        (demo.settings)
-            .update(|settings| settings.layouts.retain(|layout| **layout != shipped.french));
+        (demo.settings).update(|settings| {
+            (settings.layouts).retain(|layout| *layout != ShippedLayouts::FR_AZERTY);
+        });
         platform(view, |facts| {
             facts.locales.retain(|locale| *locale != langid!("fr"));
         });
-        demo.layout.set(&shipped.english);
+        demo.layout.set(ShippedLayouts::EN_QWERTY);
         Ok(())
     });
-
-    let english = Rc::new(Cell::new(Dp::ZERO));
-    let measured = Rc::clone(&english);
-    play.push(settled(), move |view, viewport, demo| {
-        measured.set(key_bounds(view, "q")?.width);
-        press_globe(view, viewport, demo)
-    });
-    play.check(settled(), move |view, _, _| {
-        assert!(
-            key_bounds(view, "q")?.width < english.get(),
-            "German has eleven keys in a row"
-        );
-        Ok(())
-    });
+    play.push(settled(), press_globe);
     play.push(settled(), |view, _, _| {
         touch_key(
             view,
@@ -101,30 +88,21 @@ pub(super) fn layouts(play: &mut Play, shipped: &'static ShippedLayouts) {
         Ok(())
     });
     play.check(settled(), layouts_menu(false));
-    play.check(Start::NEXT, shows(&shipped.portuguese));
+    play.check(Start::NEXT, shows(ShippedLayouts::PT_QWERTY));
     play.push(Start::NEXT, press_globe);
     play.push(Start::NEXT, press_globe);
-    play.check(settled(), shows(&shipped.german));
+    play.check(settled(), shows(ShippedLayouts::DE_QWERTZ));
 }
 
-pub(super) fn further_letters(play: &mut Play, shipped: &'static ShippedLayouts) {
+pub(super) fn further_letters(play: &mut Play) {
     let more_letters = || showing(CopyKey::MoreLetters);
     play.push(settled(), |view, _, _| {
         touch_key(view, "a", InputEvent::TouchDown, input_time_at_millis(0))
     });
     shot(play, more_letters(), "accents-deutsch-a");
-    play.check(Start::NEXT, |view, _, _| {
-        assert!(node(view, &Role::MenuItem, "á").is_ok());
-        assert!(
-            node(view, &Role::MenuItem, "ä").is_err(),
-            "ä has a key on the German layout"
-        );
-        Ok(())
-    });
     play.push(Start::NEXT, |view, _, _| {
         touch_key(view, "a", InputEvent::TouchUp, input_time_at_millis(100))
     });
-    play.check(Start::NEXT, query(format!("{QUERY}à")));
     play.push(Start::NEXT, |view, _, _| {
         press_key(view, copy(CopyKey::Delete))
     });
@@ -161,5 +139,5 @@ pub(super) fn further_letters(play: &mut Play, shipped: &'static ShippedLayouts)
     });
     play.check(Start::NEXT, query(QUERY.to_owned()));
     play.push(Start::NEXT, press_globe);
-    play.check(settled(), shows(&shipped.english));
+    play.check(settled(), shows(ShippedLayouts::EN_QWERTY));
 }

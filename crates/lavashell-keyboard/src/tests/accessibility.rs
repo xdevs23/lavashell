@@ -13,11 +13,11 @@ fn every_key_is_a_named_button_that_activates_without_taking_focus() -> Result<(
     let keys: Vec<_> = (fixture.view.accessibility().nodes.values())
         .filter(|node| node.role == Role::Button)
         .collect();
-    for letter in shipped()?.english.rows().concat().chars() {
-        let name = letter.to_string();
+    for typed in ShippedLayouts::EN_QWERTY.typed_letters(Shift::Off) {
+        let name = typed.output.label;
         assert!(
-            keys.iter().any(|key| key.name == Some(name.clone())),
-            "a key for {letter}"
+            keys.iter().any(|key| key.name.as_deref() == Some(name)),
+            "a key for {name}"
         );
     }
     for key in &keys {
@@ -49,7 +49,9 @@ fn every_key_is_a_named_button_that_activates_without_taking_focus() -> Result<(
     let space = node(&fixture.view, &Role::Button, "Space")?;
     assert_eq!(
         space.value,
-        Some(AccessibleValue::Text(shipped()?.english.name().to_string()))
+        Some(AccessibleValue::Text(
+            ShippedLayouts::EN_QWERTY.name.to_string()
+        ))
     );
     assert_eq!(
         space.live,
@@ -86,7 +88,7 @@ fn shift_is_checked_for_one_letter_and_mixed_under_caps_lock() -> Result<(), Tes
 
 #[test]
 fn the_letters_of_a_long_press_are_a_menu_whose_items_activate() -> Result<(), TestError> {
-    let (config, facts) = offering(vec![&shipped()?.english, &shipped()?.french])?;
+    let (config, facts) = offering(vec![ShippedLayouts::EN_QWERTY, ShippedLayouts::FR_AZERTY]);
     let mut host = Host::on(config, facts)?;
     host.start(TextHints::default(), "")?;
     let e = key(&host.view, "e")?;
@@ -95,13 +97,16 @@ fn the_letters_of_a_long_press_are_a_menu_whose_items_activate() -> Result<(), T
     let items = (host.view.accessibility().nodes.values())
         .filter(|node| node.role == Role::MenuItem)
         .count();
-    assert_eq!(
-        Some(items),
-        shipped()?
-            .french
-            .further_letters_of('e')
-            .map(|letters| letters.chars().count())
-    );
+    let english = (ShippedLayouts::EN_QWERTY.typed_letters(Shift::Off))
+        .find(|typed| typed.output.text == "e")
+        .map_or(&[][..], |typed| typed.more);
+    let mut offered: Vec<&str> = (english.iter())
+        .chain(ShippedLayouts::FR_AZERTY.variants_of("e", Shift::Off))
+        .map(|output| output.text)
+        .collect();
+    offered.sort_unstable();
+    offered.dedup();
+    assert_eq!(items, offered.len());
     let item = node(&host.view, &Role::MenuItem, "ê")?.id;
     let request = ActionRequest {
         target: item,

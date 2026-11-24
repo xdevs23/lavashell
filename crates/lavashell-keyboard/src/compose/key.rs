@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Scene, centered};
-use crate::board::{CHARACTER, GAP, Key, KeyAt, Page, at_both_ends};
+use super::{Scene, centered, space};
+use crate::board::{CHARACTER, GAP, KeyAt, at_both_ends};
 use crate::keyboard::Snapshot;
+use crate::layouts::{Key, Page};
 use crate::look::{
-    self, ACTION_GAP, ACTION_ICON, ACTION_KEY, FACE_MARGIN, KEY_CORNERS, KEY_ICON, LETTER,
-    PAGE_KEY, RING, SPACE_BAR,
+    self, ACTION_GAP, ACTION_ICON, ACTION_KEY, FACE_MARGIN, HINT, HINT_INSET, KEY_CORNERS,
+    KEY_ICON, LETTER, PAGE_KEY, RING, SPACE_BAR,
 };
 use crate::shift::Shift;
 use lavashell_core::prelude::*;
@@ -74,7 +75,7 @@ fn styles(scene: &Scene, key: Key) -> StateStyles {
         Key::Typed(_) => look.letter.clone(),
         Key::Shift => match scene.snapshot.shift {
             Shift::Off => look.function.clone(),
-            Shift::Once => look.shifted.clone(),
+            Shift::Automatic | Shift::Manual => look.shifted.clone(),
             Shift::Locked => look.caps.clone(),
         },
         Key::Action if action(scene.snapshot).tonal => look.tonal.clone(),
@@ -100,11 +101,16 @@ fn face(ui: &mut Ui, scene: &Scene, key: Key, room: Dp) {
     match key {
         Key::Typed(typed) => {
             let style = scene.text(&LETTER, look.ink);
-            ui.text(snapshot.typed(typed), Modifier::new().text_style(style));
+            ui.text(typed.output.label, Modifier::new().text_style(style));
+            if let Some(hint) = typed.hint {
+                hint_face(ui, scene, hint, room);
+            }
         }
         Key::Shift => match snapshot.shift {
             Shift::Off => key_icon(ui, look.ink, icons.shift, IconStyle::Outlined),
-            Shift::Once => key_icon(ui, look.ink, icons.shift, IconStyle::Filled),
+            Shift::Automatic | Shift::Manual => {
+                key_icon(ui, look.ink, icons.shift, IconStyle::Filled);
+            }
             Shift::Locked => key_icon(ui, look.ink, icons.caps_lock, IconStyle::Filled),
         },
         Key::Delete => key_icon(ui, look.ink, icons.delete, IconStyle::Outlined),
@@ -123,10 +129,25 @@ fn face(ui: &mut Ui, scene: &Scene, key: Key, room: Dp) {
         }
         Key::Space => {
             let style = scene.text(&SPACE_BAR, look.muted);
-            ui.text(snapshot.layout.name(), Modifier::new().text_style(style));
+            ui.text(snapshot.layout.name, Modifier::new().text_style(style));
         }
         Key::Action => action_face(ui, scene, room),
     }
+}
+
+fn hint_face(ui: &mut Ui, scene: &Scene, hint: &str, room: Dp) {
+    let style = scene.text(&HINT, scene.look.muted);
+    ui.layout(
+        Axis::Horizontal,
+        Modifier::new()
+            .out_of_flow()
+            .offset(Dp::ZERO, HINT_INSET)
+            .width(room),
+        |ui| {
+            space(ui);
+            ui.text(hint, Modifier::new().text_style(style));
+        },
+    );
 }
 
 fn action_face(ui: &mut Ui, scene: &Scene, room: Dp) {
@@ -166,7 +187,7 @@ fn semantics(scene: &Scene, key: Key) -> Semantics {
     let snapshot = scene.snapshot;
     let text = &snapshot.settings.text;
     let name = match key {
-        Key::Typed(typed) => snapshot.typed(typed),
+        Key::Typed(typed) => typed.output.label.to_owned(),
         Key::Shift => text.shift.clone(),
         Key::Delete => text.delete.clone(),
         Key::Globe => text.globe.clone(),
@@ -187,12 +208,12 @@ fn semantics(scene: &Scene, key: Key) -> Semantics {
         Key::Shift => {
             semantics.state.checked = Some(match snapshot.shift {
                 Shift::Off => Checked::False,
-                Shift::Once => Checked::True,
+                Shift::Automatic | Shift::Manual => Checked::True,
                 Shift::Locked => Checked::Mixed,
             });
         }
         Key::Space => {
-            semantics.value = Some(AccessibleValue::Text(snapshot.layout.name().to_string()));
+            semantics.value = Some(AccessibleValue::Text(snapshot.layout.name.to_string()));
             semantics.live = LiveRegion::Polite;
         }
         _ => {}

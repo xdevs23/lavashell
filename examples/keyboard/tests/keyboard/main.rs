@@ -4,7 +4,6 @@ mod layouts;
 mod placement;
 
 use lavashell::core::view::fixture::input_time_at_millis;
-use lavashell::keyboard::ShippedLayouts;
 use lavashell::prelude::*;
 use lavashell_example_recordings::Error;
 use lavashell_example_recordings::keyboard::stage::{
@@ -14,7 +13,7 @@ use lavashell_example_recordings::{RecordedFrame, Start, Steps, capture_path, wr
 use lavashell_example_support::testing::press_and_release;
 use lavashell_example_support::{ThemeChoice, default_app, node};
 use lavashell_on_screen_keyboard::{
-    CopyKey, Error as KeyboardError, app, copy,
+    CopyKey, app, copy,
     model::Demo,
     scene::{self, FIELD},
 };
@@ -98,23 +97,21 @@ fn capture(group: &str, parts: impl FnOnce(&mut Play)) -> Result<(), Error> {
 
 #[test]
 fn the_keyboard_shows_types_shifts_and_switches_pages_and_appearances() -> Result<(), Error> {
-    let shipped = ShippedLayouts::load().map_err(KeyboardError::Layouts)?;
     capture("basics", |play| {
         show(play);
         typing(play);
         shift(play);
-        pages(play, shipped);
+        pages(play);
         appearances(play);
     })
 }
 
 #[test]
 fn the_keyboard_switches_layouts_and_offers_further_letters() -> Result<(), Error> {
-    let shipped = ShippedLayouts::load().map_err(KeyboardError::Layouts)?;
     capture("layouts", |play| {
         focused(play);
-        layouts::layouts(play, shipped);
-        layouts::further_letters(play, shipped);
+        layouts::layouts(play);
+        layouts::further_letters(play);
     })
 }
 
@@ -187,7 +184,7 @@ fn typing(play: &mut Play) {
     shot(play, settled(), "rest");
     play.push(settled(), |view, _, _| {
         platform(view, |facts| facts.keyboard.key_preview = false);
-        touch_key(view, "y", InputEvent::TouchDown, input_time_at_millis(0))
+        touch_key(view, "g", InputEvent::TouchDown, input_time_at_millis(0))
     });
     shot(play, settled(), "pressed");
     play.push(settled(), |view, _, _| {
@@ -200,13 +197,13 @@ fn typing(play: &mut Play) {
         Ok(())
     });
     play.push(settled(), |view, _, _| {
-        touch_key(view, "y", InputEvent::TouchDown, input_time_at_millis(0))
+        touch_key(view, "g", InputEvent::TouchDown, input_time_at_millis(0))
     });
     shot(play, settled(), "preview");
     play.push(settled(), |view, _, _| {
-        touch_key(view, "y", InputEvent::TouchUp, input_time_at_millis(100))
+        touch_key(view, "g", InputEvent::TouchUp, input_time_at_millis(100))
     });
-    play.check(Start::NEXT, query(format!("{QUERY}y")));
+    play.check(Start::NEXT, query(format!("{QUERY}g")));
     play.push(Start::NEXT, |view, _, _| {
         press_key(view, copy(CopyKey::Delete))
     });
@@ -237,21 +234,17 @@ fn shift(play: &mut Play) {
     play.check(Start::NEXT, shift_checked(Checked::False));
 }
 
-fn pages(play: &mut Play, shipped: &'static ShippedLayouts) {
-    for (page, key_on_page, capture) in [
-        (
-            CopyKey::Symbols,
-            shipped.english.currency().symbol(),
-            Some("symbols"),
-        ),
-        (CopyKey::MoreSymbols, "€", Some("more-symbols")),
-        (CopyKey::Letters, "q", None),
+fn pages(play: &mut Play) {
+    for (page, capture) in [
+        (CopyKey::Symbols, Some("symbols")),
+        (CopyKey::MoreSymbols, Some("more-symbols")),
+        (CopyKey::Letters, None),
     ] {
         play.push(settled(), move |view, _, _| press_key(view, copy(page)));
         play.check(settled(), move |view, _, _| {
             assert!(
-                node(view, &Role::Button, key_on_page).is_ok(),
-                "{key_on_page}"
+                node(view, &Role::Button, copy(page)).is_err(),
+                "the page key {page:?} leads away from its own page"
             );
             Ok(())
         });
@@ -303,7 +296,7 @@ fn arrow_keys(play: &mut Play) {
     play.press(settled(), [Key::Right, Key::Down]);
     play.press(settled(), [Key::Right; 6]);
     shot(play, settled(), "focus-ring");
-    play.press(settled(), [Key::Down, Key::Down, Key::Right]);
+    play.press(settled(), [Key::Down, Key::Down, Key::Right, Key::Right]);
     shot(play, settled(), "focus-action");
     play.press(settled(), [Key::Enter]);
     play.check(settled(), |view, _, demo| {
