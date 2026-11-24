@@ -47,10 +47,10 @@ impl Error {
     }
 }
 
-impl From<RecompileCause> for NextStep {
-    fn from(cause: RecompileCause) -> Self {
+impl From<&RecompileCause<'_>> for NextStep {
+    fn from(cause: &RecompileCause<'_>) -> Self {
         match cause {
-            RecompileCause::UnplannedProfile | RecompileCause::OtherFeatures { .. } => {
+            RecompileCause::UnplannedProfile { .. } | RecompileCause::OtherFeatures { .. } => {
                 Self::PlanUnitInStubLayer
             }
             RecompileCause::OtherHash { .. } => Self::ComparePlatformAndDependencies,

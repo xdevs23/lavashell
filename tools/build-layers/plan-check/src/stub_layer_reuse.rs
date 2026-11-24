@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_cargo_model::build_message::{BuildKind, CompiledUnit, CompilerArtifact};
+use lavashell_cargo_model::build_message::{
+    ArtifactProfile, BuildKind, CompiledUnit, CompilerArtifact,
+};
 use lavashell_cargo_model::package_id::PackageId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -37,7 +39,7 @@ impl StubLayerRecord {
         &self,
         artifact: &CompilerArtifact,
         outputs_of_build: &BuildOutputs,
-    ) -> Option<RecompileCause> {
+    ) -> Option<RecompileCause<'_>> {
         let artifacts_below = self.third_party_artifacts.get(&artifact.unit.package_id)?;
         if artifacts_below
             .iter()
@@ -45,12 +47,17 @@ impl StubLayerRecord {
         {
             return Some(RecompileCause::PlannedUnitRebuilt);
         }
-        let (same_unit_below, other_features_below): (Vec<_>, Vec<_>) = artifacts_below
+        let same_target_below: Vec<&CompilerArtifact> = artifacts_below
             .iter()
             .filter(|below| {
                 below.build_kind() == artifact.build_kind()
-                    && below.unit.equals_apart_from_features(&artifact.unit)
+                    && below.unit.target == artifact.unit.target
             })
+            .collect();
+        let (same_unit_below, other_features_below): (Vec<_>, Vec<_>) = same_target_below
+            .iter()
+            .copied()
+            .filter(|below| below.unit.equals_apart_from_features(&artifact.unit))
             .partition(|below| below.unit == artifact.unit);
         Some(
             match (
@@ -59,7 +66,12 @@ impl StubLayerRecord {
             ) {
                 (Some(unit_below), _) => RecompileCause::OtherHash { unit_below },
                 (None, Some(unit_below)) => RecompileCause::OtherFeatures { unit_below },
-                (None, None) => RecompileCause::UnplannedProfile,
+                (None, None) => RecompileCause::UnplannedProfile {
+                    profiles_below: same_target_below
+                        .iter()
+                        .map(|below| &below.unit.profile)
+                        .collect(),
+                },
             },
         )
     }
@@ -101,7 +113,7 @@ pub enum CheckedBuild {
 }
 
 impl CheckedBuild {
-    fn refuses(self, cause: RecompileCause) -> bool {
+    fn refuses(self, cause: &RecompileCause) -> bool {
         match self {
             Self::StubLayer => !cause.adds_unit(),
             Self::Consumer => true,
@@ -115,31 +127,37 @@ pub enum UnitBelowUse {
     NoLongerUsed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RecompileCause {
-    UnplannedProfile,
-    OtherFeatures { unit_below: UnitBelowUse },
-    OtherHash { unit_below: UnitBelowUse },
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RecompileCause<'records> {
+    UnplannedProfile {
+        profiles_below: BTreeSet<&'records ArtifactProfile>,
+    },
+    OtherFeatures {
+        unit_below: UnitBelowUse,
+    },
+    OtherHash {
+        unit_below: UnitBelowUse,
+    },
     PlannedUnitRebuilt,
 }
 
-impl RecompileCause {
-    fn adds_unit(self) -> bool {
+impl RecompileCause<'_> {
+    fn adds_unit(&self) -> bool {
         match self {
-            Self::UnplannedProfile => true,
+            Self::UnplannedProfile { .. } => true,
             Self::OtherFeatures { unit_below } | Self::OtherHash { unit_below } => {
-                unit_below == UnitBelowUse::StillUsed
+                *unit_below == UnitBelowUse::StillUsed
             }
             Self::PlannedUnitRebuilt => false,
         }
     }
 
-    fn distance_to_unit_below(self) -> u8 {
+    fn distance_to_unit_below(&self) -> u8 {
         match self {
             Self::PlannedUnitRebuilt => 0,
             Self::OtherHash { .. } => 1,
             Self::OtherFeatures { .. } => 2,
-            Self::UnplannedProfile => 3,
+            Self::UnplannedProfile { .. } => 3,
         }
     }
 }
@@ -148,7 +166,7 @@ impl RecompileCause {
 pub struct RecompiledUnit<'records> {
     pub unit: &'records CompiledUnit,
     pub stub_layer_record: &'records Path,
-    pub cause: RecompileCause,
+    pub cause: RecompileCause<'records>,
 }
 
 #[must_use]
@@ -186,7 +204,7 @@ fn recompile_of<'records>(
         .filter_map(|layer| {
             layer
                 .recompile_cause(artifact, outputs_of_build)
-                .filter(|cause| checked_build.refuses(*cause))
+                .filter(|cause| checked_build.refuses(cause))
                 .map(|cause| RecompiledUnit {
                     unit: &artifact.unit,
                     stub_layer_record: &layer.path,

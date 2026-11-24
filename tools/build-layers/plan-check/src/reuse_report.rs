@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::NextStep;
-use lavashell_cargo_model::build_message::BuildKind;
+use lavashell_cargo_model::build_message::{ArtifactProfile, BuildKind};
+use lavashell_cargo_model::unit_graph::{DebugInfo, RuntimeChecks};
 use lavashell_plan_check::stub_layer_reuse::{RecompileCause, RecompiledUnit, UnitBelowUse};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -31,6 +32,46 @@ fn unit_below_use_sentence(unit_below: UnitBelowUse) -> &'static str {
     }
 }
 
+struct ProfileSettings<'profile>(&'profile ArtifactProfile);
+
+impl fmt::Display for ProfileSettings<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ArtifactProfile {
+            opt_level,
+            debuginfo,
+            runtime_checks:
+                RuntimeChecks {
+                    debug_assertions,
+                    overflow_checks,
+                },
+            test,
+        } = self.0;
+        write!(formatter, "[opt-level = {opt_level}")?;
+        match debuginfo {
+            Some(DebugInfo::Level(level)) => write!(formatter, ", debug = {level}"),
+            Some(DebugInfo::Named(name)) => write!(formatter, ", debug = \"{name}\""),
+            None => Ok(()),
+        }?;
+        write!(
+            formatter,
+            ", debug-assertions = {debug_assertions}, overflow-checks = {overflow_checks}, test = {test}]"
+        )
+    }
+}
+
+struct ProfileSettingsList<'list, 'records>(&'list BTreeSet<&'records ArtifactProfile>);
+
+impl fmt::Display for ProfileSettingsList<'_, '_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let settings: Vec<String> = self
+            .0
+            .iter()
+            .map(|profile| ProfileSettings(profile).to_string())
+            .collect();
+        formatter.write_str(&settings.join(", "))
+    }
+}
+
 impl fmt::Display for RecompileReport<'_, '_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let RecompiledUnit {
@@ -43,10 +84,21 @@ impl fmt::Display for RecompileReport<'_, '_> {
         let features = unit.features.join(", ");
         let record = stub_layer_record.display();
         match cause {
-            RecompileCause::UnplannedProfile => write!(
+            RecompileCause::UnplannedProfile { profiles_below } if profiles_below.is_empty() => {
+                write!(
+                    formatter,
+                    "This build compiled the target {target} of {package} with the features [{features}] \
+                     under the profile settings {}. The stub layer recorded in {record} never built that target in this kind of build.",
+                    ProfileSettings(&unit.profile)
+                )
+            }
+            RecompileCause::UnplannedProfile { profiles_below } => write!(
                 formatter,
-                "This build compiled the target {target} of {package} with the features [{features}] under a profile. \
-                 The stub layer recorded in {record} never built that target under that profile in this kind of build."
+                "This build compiled the target {target} of {package} with the features [{features}] \
+                 under the profile settings {}. The stub layer recorded in {record} built that target in this kind of build \
+                 only under the profile settings {}.",
+                ProfileSettings(&unit.profile),
+                ProfileSettingsList(profiles_below)
             ),
             RecompileCause::OtherFeatures { unit_below } => write!(
                 formatter,
@@ -72,7 +124,7 @@ impl fmt::Display for RecompileReport<'_, '_> {
             formatter,
             "{} {}",
             build_kinds_sentence(self.build_kinds),
-            NextStep::from(*cause)
+            NextStep::from(cause)
         )
     }
 }

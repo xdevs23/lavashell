@@ -19,6 +19,10 @@ const BUILD_HOOK_LINE: &str = "Executing cargoBuildHook";
 const UNIT_BELOW_STILL_USED: &str =
     "This build still uses the unit of the stub layer next to this one.";
 const UNIT_BELOW_NO_LONGER_USED: &str = "This build no longer uses the unit of the stub layer.";
+const DEV_SETTINGS: &str =
+    "[opt-level = 0, debug = 2, debug-assertions = true, overflow-checks = true, test = false]";
+const BUILD_OVERRIDE_SETTINGS: &str =
+    "[opt-level = 0, debug = 0, debug-assertions = true, overflow-checks = true, test = false]";
 const FULL_BUILD: &[BuildKind] = &[BuildKind::Full];
 const CHECK_ONLY_BUILD: &[BuildKind] = &[BuildKind::CheckOnly];
 const FULL_AND_CHECK_ONLY_BUILDS: &[BuildKind] = &BuildKind::ALL;
@@ -359,8 +363,9 @@ fn a_build_compiling_a_planned_crate_under_an_unplanned_profile_fails() -> Resul
         &check,
         &format!(
             "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features [] \
-             under a profile. The stub layer recorded in {} never built that target under that profile \
-             in this kind of build. Cargo compiled this unit in a full build.",
+             under the profile settings {BUILD_OVERRIDE_SETTINGS}. The stub layer recorded in {} built that target \
+             in this kind of build only under the profile settings {DEV_SETTINGS}. \
+             Cargo compiled this unit in a full build.",
             stub_layer.record.display()
         ),
     );
@@ -484,7 +489,7 @@ fn a_check_only_build_of_a_unit_the_stub_layer_built_only_fully_fails_as_unplann
         &check,
         &format!(
             "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features [] \
-             under a profile. The stub layer recorded in {} never built that target under that profile \
+             under the profile settings {DEV_SETTINGS}. The stub layer recorded in {} never built that target \
              in this kind of build. Cargo compiled this unit in a check-only build.",
             stub_layer.record.display()
         ),
