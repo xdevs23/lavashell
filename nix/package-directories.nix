@@ -8,10 +8,14 @@ let
     && builtins.pathExists (root + "/examples/${name}/Cargo.toml")
     && builtins.pathExists (root + "/examples/${name}/src/main.rs")
   ) (builtins.readDir (root + "/examples"));
-  examples = lib.mapAttrs (name: _: root + "/examples/${name}") runnable;
-  packaged = lib.mapAttrs (_: directory: root + "/${directory}") contract.packagedCrates;
+  relative = rec {
+    examples = lib.mapAttrs (name: _: "examples/${name}") runnable;
+    packaged = contract.packagedCrates;
+    all = lib.attrsets.unionOfDisjoint examples packaged;
+  };
+  absolute = lib.mapAttrs (_: lib.mapAttrs (_: directory: root + "/${directory}")) relative;
 in
 {
-  inherit examples packaged;
-  all = lib.attrsets.unionOfDisjoint examples packaged;
+  inherit relative;
+  inherit (absolute) examples packaged all;
 }

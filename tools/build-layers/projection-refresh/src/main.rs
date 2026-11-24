@@ -20,11 +20,12 @@ use crate::stage::publish_staged_refresh;
 use clap::Parser;
 use lavashell_cargo_model::contract::ProjectionContract;
 use lavashell_command_output::nix::NixEvaluator;
-use std::fs;
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const CONTRACT: &str = "nix/projection-contract.json";
+const PACKAGE_DIRECTORIES: &str = "nix/refresh-package-directories.nix";
 
 #[derive(Parser)]
 struct Arguments {
@@ -42,34 +43,26 @@ fn main() -> ExitCode {
     }
 }
 
-fn example_directories(root: &Path) -> Result<Vec<String>, Error> {
-    let examples = root.join("examples");
-    let entries = fs::read_dir(&examples).map_err(|source| Error::ListDirectory {
-        path: examples.clone(),
-        source,
-    })?;
-    let mut directories = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| Error::ListDirectory {
-            path: examples.clone(),
-            source,
-        })?;
-        if entry.path().join("src/main.rs").is_file() {
-            directories.push(format!("examples/{}", entry.file_name().to_string_lossy()));
-        }
-    }
-    directories.sort();
-    Ok(directories)
+#[derive(Serialize)]
+struct PackageDirectoryArguments<'arguments> {
+    root: &'arguments Path,
+}
+
+fn package_directories(nix: &NixEvaluator, root: &Path) -> Result<Vec<String>, Error> {
+    Ok(nix.evaluate(
+        &root.join(PACKAGE_DIRECTORIES),
+        &PackageDirectoryArguments { root },
+    )?)
 }
 
 fn package_entries(
+    nix: &NixEvaluator,
     root: &Path,
     contract: &ProjectionContract,
     selected: &[String],
 ) -> Result<Vec<PackageEntry>, Error> {
-    let entries = example_directories(root)?
+    let entries = package_directories(nix, root)?
         .into_iter()
-        .chain(contract.packaged_crates.values().cloned())
         .map(|directory| {
             package_name(&root.join(&directory)).map(|package| PackageEntry { directory, package })
         })
@@ -101,8 +94,8 @@ fn run(packages: &[String]) -> Result<(), Error> {
         return Err(Error::NotRepositoryRoot { directory: root });
     }
     let contract: ProjectionContract = read_json(&root.join(CONTRACT))?;
-    let entries = package_entries(&root, &contract, packages)?;
     let nix = NixEvaluator::from_environment()?;
+    let entries = package_entries(&nix, &root, &contract, packages)?;
     let cargo = Cargo {
         target: contract.target.clone(),
         profile: contract.profile.clone(),

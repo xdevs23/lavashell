@@ -12,7 +12,6 @@ pub struct ProjectionContract {
     pub engine_root: String,
     pub native_directory: String,
     pub layers: Vec<Layer>,
-    pub packaged_crates: BTreeMap<String, String>,
     pub source_files: SourceFiles,
     pub stub: StubLayout,
 }
