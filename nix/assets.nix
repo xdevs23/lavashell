@@ -36,9 +36,26 @@ rec {
     url = "https://registry.npmjs.org/lucide-static/-/lucide-static-1.56.0.tgz";
     hash = "sha256-RF+BW52TOushmSHo3NZbfn1f/wDzWlz3Hr623GM0a0k=";
   };
+  latinime = pkgs.fetchgit {
+    name = "latinime-afe0d5c";
+    url = "https://android.googlesource.com/platform/packages/inputmethods/LatinIME";
+    rev = "afe0d5c261c3a0c88b38894981a7b332da93e7dd";
+    sparseCheckout = [
+      "java/res/values"
+      "java/res/xml"
+      "tools/make-keyboard-text/res"
+    ];
+    hash = "sha256-Tbri4Lqp8ge2I9woIsUjzYSziRVd4ojSJrwOvcTqKf8=";
+  };
+  unicodeNameAliases = pkgs.fetchurl {
+    url = "https://www.unicode.org/Public/18.0.0/ucd/NameAliases.txt";
+    hash = "sha256-PVz15GiQGwgM2ZrfIjAGG3SAg3Bf5jPbQ6yLc+x6E9o=";
+  };
   environment = {
     LAVASHELL_EXAMPLE_NODE_MODULES = "${nodeModules}/node_modules";
+    LAVASHELL_LATINIME = "${latinime}";
     LAVASHELL_LUCIDE = "${lucide}";
+    LAVASHELL_UNICODE_NAME_ALIASES = "${unicodeNameAliases}";
   };
   testEnvironment = {
     LAVASHELL_TEST_FONT = "${pkgs.noto-fonts}/share/fonts/noto/NotoSans.ttf";

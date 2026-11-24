@@ -16,6 +16,9 @@ let
       inherit buildInputs installLicenses nativeCheckInputs;
     };
   requirements = lib.mapAttrs (_: requirement) {
+    lavashell-keyboard.installLicenses = ''
+      install -Dm444 -t "$out/share/licenses/latinime" ${assets.latinime}/NOTICE
+    '';
     lavashell-lucide.installLicenses = ''
       install -Dm444 -t "$out/share/licenses/lucide-static" ${assets.lucide}/LICENSE
     '';
