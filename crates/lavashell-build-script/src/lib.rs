@@ -8,9 +8,11 @@ use std::{env, fs, io};
 
 use lavashell_error_chain::message_chain;
 
+mod code;
 mod identifiers;
 mod registrations;
 
+pub use code::write_code;
 pub use identifiers::constant_identifier;
 pub use registrations::{RegistrationError, generate_registrations};
 
