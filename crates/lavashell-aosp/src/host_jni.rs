@@ -2,18 +2,19 @@
 use crate::Error;
 use crate::error::ensure_no_exception;
 use crate::output::{DisplayReading, HostDisplay};
-use crate::settings::{ConfigurationReading, HostConfiguration};
+use crate::settings::{ConfigurationReading, HostConfiguration, MotionPreference};
 use jni::objects::{JObject, JString};
 use jni::signature::MethodSignature;
 use jni::strings::JNIStr;
 use jni::sys::{jboolean, jfloat, jint};
 use jni::{Env, JValue, JValueOwned, jni_sig, jni_str};
+use lavashell_core::platform::LayoutDirection;
 use lavashell_core::units::{Dp, Px, RefreshRate, Sp};
 
 const REFERENCES_PER_LOCALE: usize = 2;
 const TYPED_VALUE: &JNIStr = jni_str!("android/util/TypedValue");
-// The sizes at which FontScaleConverterFactory of AOSP defines its font scale tables, checked on 2026-11-23.
-const FONT_SCALE_TABLE_SIZES: [jfloat; 9] = [8.0, 10.0, 12.0, 14.0, 18.0, 20.0, 24.0, 30.0, 100.0];
+const FONT_SCALE_CONVERTER_TABLE_SIZES: [jfloat; 9] =
+    [8.0, 10.0, 12.0, 14.0, 18.0, 20.0, 24.0, 30.0, 100.0];
 
 pub fn display_of(env: &mut Env<'_>, context: &JObject<'_>) -> Result<HostDisplay, Error> {
     ensure_no_exception(env)?;
@@ -29,7 +30,7 @@ pub fn configuration_of(
     Ok(HostConfiguration::from(reading))
 }
 
-pub fn reduced_motion_of(env: &mut Env<'_>) -> Result<bool, Error> {
+pub fn motion_preference_of(env: &mut Env<'_>) -> Result<MotionPreference, Error> {
     ensure_no_exception(env)?;
     let animators_enabled = env
         .call_static_method(
@@ -40,7 +41,11 @@ pub fn reduced_motion_of(env: &mut Env<'_>) -> Result<bool, Error> {
         )
         .and_then(JValueOwned::z)
         .map_err(Error::ReadReducedMotion)?;
-    Ok(!animators_enabled)
+    Ok(if animators_enabled {
+        MotionPreference::Full
+    } else {
+        MotionPreference::Reduced
+    })
 }
 
 fn read_display(env: &mut Env<'_>, context: &JObject<'_>) -> jni::errors::Result<DisplayReading> {
@@ -139,7 +144,7 @@ fn read_configuration(
         night_mode_active: bool_of(env, &configuration, jni_str!("isNightModeActive"))?,
         language_tags: language_tags(env, &configuration)?,
         text_sizes: text_sizes(env, &metrics)?,
-        right_to_left: is_right_to_left(env, &configuration)?,
+        layout_direction: layout_direction_of(env, &configuration)?,
     })
 }
 
@@ -163,7 +168,7 @@ fn text_sizes(env: &mut Env<'_>, metrics: &JObject<'_>) -> jni::errors::Result<V
     let sp = static_int_of(env, TYPED_VALUE, jni_str!("COMPLEX_UNIT_SP"))?;
     let dip = static_int_of(env, TYPED_VALUE, jni_str!("COMPLEX_UNIT_DIP"))?;
     let pixels_per_dp = applied_dimension(env, metrics, dip, 1.0)?;
-    (FONT_SCALE_TABLE_SIZES.into_iter())
+    (FONT_SCALE_CONVERTER_TABLE_SIZES.into_iter())
         .map(|size| {
             let pixels = applied_dimension(env, metrics, sp, size)?;
             let scaled = Dp::new(f64::from(pixels / pixels_per_dp));
@@ -192,14 +197,21 @@ fn applied_dimension(
     .and_then(JValueOwned::f)
 }
 
-fn is_right_to_left(env: &mut Env<'_>, configuration: &JObject<'_>) -> jni::errors::Result<bool> {
+fn layout_direction_of(
+    env: &mut Env<'_>,
+    configuration: &JObject<'_>,
+) -> jni::errors::Result<LayoutDirection> {
     let direction = int_of(env, configuration, jni_str!("getLayoutDirection"))?;
     let right_to_left = static_int_of(
         env,
         jni_str!("android/view/View"),
         jni_str!("LAYOUT_DIRECTION_RTL"),
     )?;
-    Ok(direction == right_to_left)
+    Ok(if direction == right_to_left {
+        LayoutDirection::RightToLeft
+    } else {
+        LayoutDirection::LeftToRight
+    })
 }
 
 fn static_int_of(env: &mut Env<'_>, class: &JNIStr, field: &JNIStr) -> jni::errors::Result<jint> {

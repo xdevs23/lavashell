@@ -42,7 +42,7 @@ pub use error::Error;
 pub use hardware_buffer::{HardwareBufferMemory, PropertiesError};
 pub use host::{AospError, AospHost, FrameTimeline, HostLink, RunEnded, WatchError};
 #[cfg(target_os = "android")]
-pub use host_jni::{configuration_of, display_of, reduced_motion_of};
+pub use host_jni::{configuration_of, display_of, motion_preference_of};
 pub use input::{
     HistoricalPositions, MotionEvent, PixelPosition, TouchAction, TouchPointer, TouchPositions,
 };
@@ -53,7 +53,7 @@ pub use native_window::NativeWindow;
 pub use output::HostDisplay;
 #[cfg(target_os = "android")]
 pub use presentation::AospPresentation;
-pub use settings::HostConfiguration;
+pub use settings::{HostConfiguration, MotionPreference};
 pub use streams::AospStreams;
 #[cfg(target_os = "android")]
 pub use surface_jni::{surface_of_window, window_of_surface};

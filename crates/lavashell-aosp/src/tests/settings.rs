@@ -16,7 +16,7 @@ fn reading() -> ConfigurationReading {
         night_mode_active: false,
         language_tags: Vec::new(),
         text_sizes: unscaled_sizes(),
-        right_to_left: false,
+        layout_direction: LayoutDirection::LeftToRight,
     }
 }
 
@@ -51,11 +51,11 @@ fn a_configuration_reading_without_the_night_mode_is_light() {
 }
 
 #[test]
-fn a_configuration_reading_maps_the_text_sizes_and_right_to_left() {
+fn a_configuration_reading_maps_the_text_sizes_and_keeps_the_layout_direction() {
     let doubled_up_to_large = vec![(12.sp(), 24.dp()), (30.sp(), 38.dp()), (100.sp(), 100.dp())];
     let reading = ConfigurationReading {
         text_sizes: doubled_up_to_large.clone(),
-        right_to_left: true,
+        layout_direction: LayoutDirection::RightToLeft,
         ..reading()
     };
     let configuration = HostConfiguration {

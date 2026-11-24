@@ -4,7 +4,7 @@ use crate::pane::{Pane, run_pane};
 use lavashell_actor::{Receiver, Sender, mailbox};
 use lavashell_aosp::{
     AospHost, AospStreams, BufferSizes, HardwareBufferMemory, HostConfiguration, HostDisplay,
-    MotionEvent, NativeWindow, StreamFormat, SurfaceStream,
+    MotionEvent, MotionPreference, NativeWindow, StreamFormat, SurfaceStream,
 };
 use lavashell_core::prelude::*;
 use lavashell_renderer::{Latch, Painter, Stream, skia};
@@ -34,14 +34,14 @@ impl StreamRoundTrip {
         format: StreamFormat,
         display: HostDisplay,
         configuration: HostConfiguration,
-        reduced_motion: bool,
+        motion_preference: MotionPreference,
     ) -> Result<Self, NativeMethodError> {
         let (width, height) = sizes.default_lengths();
         let (mut target, ended) = TargetReader::new(width, height)?;
         let window = (target.reader.window()).map_err(NativeMethodError::CreateTarget)?;
         let (requested, panes) = mailbox();
         let size = Size::from_px(width.px(), height.px(), display.density);
-        let host = AospHost::new(display, configuration, reduced_motion);
+        let host = AospHost::new(display, configuration, motion_preference);
         let run = Run::start(host, size, panes, ended)?;
         run.host.surface_created(NativeWindow::new(window));
         target.read_next_frame(|_| Ok(()))?;

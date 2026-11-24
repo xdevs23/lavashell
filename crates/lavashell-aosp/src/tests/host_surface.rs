@@ -6,7 +6,7 @@ use crate::layout_size::LayoutSize;
 use crate::native_window::{NativeWindow, Presentation};
 use crate::output::{DISPLAY, HostDisplay, report_added};
 use crate::platform::{DisplaySurface, SIDE, TestError};
-use crate::settings::HostConfiguration;
+use crate::settings::{HostConfiguration, MotionPreference};
 use crate::streams::AospStreams;
 use icu_locale_core::langid;
 use lavashell_actor::{Merge, MergeEffect, Receiver, Sender, SteppedClock, SystemClock, mailbox};
@@ -37,7 +37,7 @@ const SURFACE_2: SurfaceId = SurfaceId::numbered(2);
 const SURFACE: SurfaceId = SurfaceId::numbered(1);
 
 const REFRESH: Duration = Duration::from_millis(16);
-const REDUCED_MOTION: bool = true;
+const MOTION_PREFERENCE: MotionPreference = MotionPreference::Reduced;
 
 #[derive(Debug, PartialEq)]
 enum Sent {
@@ -111,7 +111,7 @@ impl Host {
             state: HostState::new(
                 display.density,
                 Presentation::AtFrameTime,
-                REDUCED_MOTION,
+                MOTION_PREFERENCE,
                 move || {
                     let _ended_test_reads_nothing = sender.push(Sent::WatchesEnded);
                 },
@@ -265,7 +265,7 @@ fn timeline_host(start: Duration) -> Result<(AospHost, FrameTimeline), AospError
     AospHost::with_frame_timeline(
         display(Density::ONE),
         configuration(ColorScheme::Light),
-        REDUCED_MOTION,
+        MOTION_PREFERENCE,
         start,
     )
 }
@@ -289,7 +289,7 @@ fn appearance(color_scheme: ColorScheme, reduced_motion: bool) -> SettingsEvent 
 
 fn settings(color_scheme: ColorScheme) -> [Sent; 4] {
     [
-        appearance(color_scheme, REDUCED_MOTION),
+        appearance(color_scheme, true),
         SettingsEvent::Locales(vec![langid!("en")]),
         SettingsEvent::TextScaling(TextScaling::default()),
         SettingsEvent::LayoutDirection(LayoutDirection::RightToLeft),
@@ -301,7 +301,7 @@ fn host_with(configuration: HostConfiguration) -> Result<AospHost, AospError> {
     let (host, _timeline) = AospHost::with_frame_timeline(
         display(Density::ONE),
         configuration,
-        REDUCED_MOTION,
+        MOTION_PREFERENCE,
         REFRESH,
     )?;
     Ok(host)
@@ -708,16 +708,13 @@ fn a_configuration_without_a_text_scaling_reports_every_other_setting() -> Resul
 }
 
 #[test]
-fn a_reduced_motion_change_during_a_run_reaches_the_runtime_with_the_color_scheme()
+fn a_motion_preference_change_during_a_run_reaches_the_runtime_with_the_color_scheme()
 -> Result<(), TestError> {
     let host = host_with(configuration(ColorScheme::Dark))?;
-    host.reduced_motion_changed(!REDUCED_MOTION);
+    host.motion_preference_changed(MotionPreference::Full);
     let mut reported = added(SIDE);
     reported.extend(settings(ColorScheme::Dark));
-    reported.push(Sent::Settings(appearance(
-        ColorScheme::Dark,
-        !REDUCED_MOTION,
-    )));
+    reported.push(Sent::Settings(appearance(ColorScheme::Dark, false)));
     assert_eq!(served_without_requests(host)?, reported);
     Ok(())
 }
@@ -758,7 +755,7 @@ fn presentation_of_the_attached_window(presentation: Presentation) -> Result<Vec
             },
         );
     let (requests, received) = mailbox();
-    let mut state = HostState::new(Density::ONE, presentation, REDUCED_MOTION, || {});
+    let mut state = HostState::new(Density::ONE, presentation, MOTION_PREFERENCE, || {});
     let window = window(&DisplaySurface::new(SIDE, SIDE));
     let _requests_open = state.handle(HostMessage::SurfaceCreated(window), &received, &reports)?;
     requests.push(PlatformRequest::Surface(create(SURFACE)))?;

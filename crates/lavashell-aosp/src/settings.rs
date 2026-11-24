@@ -18,7 +18,19 @@ pub(crate) struct ConfigurationReading {
     pub(crate) night_mode_active: bool,
     pub(crate) language_tags: Vec<String>,
     pub(crate) text_sizes: Vec<(Sp, Dp)>,
-    pub(crate) right_to_left: bool,
+    pub(crate) layout_direction: LayoutDirection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MotionPreference {
+    Full,
+    Reduced,
+}
+
+impl MotionPreference {
+    fn is_reduced(self) -> bool {
+        self == Self::Reduced
+    }
 }
 
 impl From<ConfigurationReading> for HostConfiguration {
@@ -32,11 +44,6 @@ impl From<ConfigurationReading> for HostConfiguration {
             .filter_map(|tag| tag.parse::<Locale>().ok())
             .map(|locale| locale.id)
             .collect();
-        let layout_direction = if reading.right_to_left {
-            LayoutDirection::RightToLeft
-        } else {
-            LayoutDirection::LeftToRight
-        };
         let text_scaling = TextScaling::table(reading.text_sizes.iter().copied());
         if text_scaling.is_none() {
             log::warn!(
@@ -49,7 +56,7 @@ impl From<ConfigurationReading> for HostConfiguration {
             color_scheme,
             locales,
             text_scaling,
-            layout_direction,
+            layout_direction: reading.layout_direction,
         }
     }
 }
@@ -59,10 +66,10 @@ pub(crate) struct ReportedSettings {
 }
 
 impl ReportedSettings {
-    pub(crate) fn new(reduced_motion: bool) -> Self {
+    pub(crate) fn new(motion_preference: MotionPreference) -> Self {
         Self {
             appearance: Appearance {
-                reduced_motion: Some(reduced_motion),
+                reduced_motion: Some(motion_preference.is_reduced()),
                 ..Appearance::default()
             },
         }
@@ -87,9 +94,13 @@ impl ReportedSettings {
         ));
     }
 
-    pub(crate) fn report_reduced_motion(&mut self, reduced_motion: bool, reports: &AospReports) {
+    pub(crate) fn report_motion_preference(
+        &mut self,
+        motion_preference: MotionPreference,
+        reports: &AospReports,
+    ) {
         let appearance = Appearance {
-            reduced_motion: Some(reduced_motion),
+            reduced_motion: Some(motion_preference.is_reduced()),
             ..self.appearance
         };
         self.report_appearance(appearance, reports);
