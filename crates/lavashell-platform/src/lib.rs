@@ -50,9 +50,7 @@ pub use output::{OutputEvent, OutputId};
 pub use panel::{KeyboardMode, PanelRequest};
 pub use platform::{Connection, HostFacts, Platform, PlatformLinks, Reports, SurfaceAttachment};
 pub use registered_backend::{AnyControl, RegisteredBackend, RegisteredRenderer};
-pub use registered_display::{
-    DisplayFailure, RegisteredDisplay, RegisteredDisplayError, add_display,
-};
+pub use registered_display::{RegisteredDisplay, RegisteredDisplayError, add_display};
 pub use request::PlatformRequest;
 pub use session_lock::{SessionLockEvent, SessionLockRequest};
 pub use settings::SettingsEvent;

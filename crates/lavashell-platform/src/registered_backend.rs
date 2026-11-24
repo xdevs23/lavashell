@@ -8,9 +8,10 @@ use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
+use lavashell_error_chain::erased_failure::ErasedCause;
+use lavashell_renderer::RendererFailure;
 use lavashell_renderer::skia::{Canvas, Path};
 use lavashell_renderer::text::TextRendering;
-use lavashell_renderer::{RendererCause, RendererFailure};
 use std::any::Any;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -76,14 +77,14 @@ pub struct RegisteredBackend {
 impl RegisteredBackend {
     pub fn new<B, W>(backend: B, window: W) -> Self
     where
-        B: RendererBackend<StartError: RendererCause>,
+        B: RendererBackend<StartError: ErasedCause>,
         B::Renderer<AnyControl>: SurfaceRenderer<
                 AnyControl,
                 B::Surface,
                 B::Streams,
-                Error: RendererCause,
-                DrawError: RendererCause,
-                CommitError: RendererCause,
+                Error: ErasedCause,
+                DrawError: ErasedCause,
+                CommitError: ErasedCause,
             >,
         W: Fn(Arc<dyn NativeWindow>) -> B::Surface + Clone + Send + 'static,
     {

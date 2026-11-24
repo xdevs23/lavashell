@@ -6,9 +6,10 @@ use crate::{
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
+use lavashell_error_chain::erased_failure::ErasedCause;
+use lavashell_renderer::RendererFailure;
 use lavashell_renderer::skia::Path;
 use lavashell_renderer::text::TextRendering;
-use lavashell_renderer::{RendererCause, RendererFailure};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,9 +37,9 @@ where
             AnyControl,
             B::Surface,
             B::Streams,
-            Error: RendererCause,
-            DrawError: RendererCause,
-            CommitError: RendererCause,
+            Error: ErasedCause,
+            DrawError: ErasedCause,
+            CommitError: ErasedCause,
         >,
     W: Fn(Arc<dyn NativeWindow>) -> B::Surface,
 {

@@ -1,44 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_store::Store;
-use std::error::Error;
-use std::fmt;
 use std::sync::Arc;
 
-pub trait RendererCause: Error + NamesNextStep + Send + Sync + 'static {}
-
-impl<E: Error + NamesNextStep + Send + Sync + 'static> RendererCause for E {}
-
-#[derive(Debug)]
-pub struct RendererFailure {
-    cause: Box<dyn RendererCause>,
-}
-
-impl RendererFailure {
-    pub fn of(cause: impl RendererCause) -> Self {
-        Self {
-            cause: Box::new(cause),
-        }
-    }
-}
-
-impl fmt::Display for RendererFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.cause, formatter)
-    }
-}
-
-impl Error for RendererFailure {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        self.cause.source()
-    }
-}
-
-impl NamesNextStep for RendererFailure {
-    fn next_step(&self) -> NextStep {
-        self.cause.next_step()
-    }
-}
+pub type RendererFailure = ErasedFailure;
 
 pub trait RendererTarget: 'static {
     type Renderer;

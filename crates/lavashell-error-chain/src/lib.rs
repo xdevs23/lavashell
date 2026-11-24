@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::fmt;
 
+pub mod erased_failure;
 pub mod next_step;
 
 pub fn message_chain(error: impl Error) -> String {

@@ -4,47 +4,11 @@ use crate::{
     Reports, SurfaceAttachment, SurfaceControl,
 };
 use lavashell_actor::Outlet;
+use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_renderer::{SharedRendererImplementation, first_registered_renderer};
 use lavashell_store::Store;
 use std::collections::BTreeSet;
-use std::error::Error;
-use std::fmt;
-
-trait DisplayCause: Error + NamesNextStep + Send + Sync + 'static {}
-
-impl<E: Error + NamesNextStep + Send + Sync + 'static> DisplayCause for E {}
-
-#[derive(Debug)]
-pub struct DisplayFailure {
-    cause: Box<dyn DisplayCause>,
-}
-
-impl DisplayFailure {
-    fn of(cause: impl DisplayCause) -> Self {
-        Self {
-            cause: Box::new(cause),
-        }
-    }
-}
-
-impl fmt::Display for DisplayFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.cause, formatter)
-    }
-}
-
-impl Error for DisplayFailure {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        self.cause.source()
-    }
-}
-
-impl NamesNextStep for DisplayFailure {
-    fn next_step(&self) -> NextStep {
-        self.cause.next_step()
-    }
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum RegisteredDisplayError {
@@ -53,9 +17,9 @@ pub enum RegisteredDisplayError {
     #[error("the store does not contain a renderer for native displays")]
     NoRendererRegistered,
     #[error(transparent)]
-    Connect(DisplayFailure),
+    Connect(ErasedFailure),
     #[error(transparent)]
-    Serve(DisplayFailure),
+    Serve(ErasedFailure),
 }
 
 impl NamesNextStep for RegisteredDisplayError {
@@ -69,7 +33,7 @@ impl NamesNextStep for RegisteredDisplayError {
 
 type ConnectDisplay = fn(
     SharedRendererImplementation<NativeDisplay>,
-) -> Result<Connection<RegisteredDisplay>, DisplayFailure>;
+) -> Result<Connection<RegisteredDisplay>, ErasedFailure>;
 
 #[derive(Default)]
 struct DisplayLayer {
@@ -89,7 +53,7 @@ where
 
 fn connect_erased<P>(
     renderer: SharedRendererImplementation<NativeDisplay>,
-) -> Result<Connection<RegisteredDisplay>, DisplayFailure>
+) -> Result<Connection<RegisteredDisplay>, ErasedFailure>
 where
     P: Platform<
             Setup = SharedRendererImplementation<NativeDisplay>,
@@ -98,7 +62,7 @@ where
         >,
 {
     Ok(P::connect(renderer)
-        .map_err(DisplayFailure::of)?
+        .map_err(ErasedFailure::of)?
         .map_platform(|display| RegisteredDisplay {
             display: Box::new(display),
         }))
@@ -114,7 +78,7 @@ trait ErasedDisplay: Send {
     fn serve(
         self: Box<Self>,
         links: PlatformLinks<AnyControl, RegisteredBackend>,
-    ) -> Result<(), DisplayFailure>;
+    ) -> Result<(), ErasedFailure>;
 }
 
 impl<P: Platform<Backend = RegisteredBackend, Error: NamesNextStep + Sync>> ErasedDisplay for P {
@@ -125,12 +89,12 @@ impl<P: Platform<Backend = RegisteredBackend, Error: NamesNextStep + Sync>> Eras
     fn serve(
         self: Box<Self>,
         PlatformLinks { reports, requests }: PlatformLinks<AnyControl, RegisteredBackend>,
-    ) -> Result<(), DisplayFailure> {
+    ) -> Result<(), ErasedFailure> {
         let links = PlatformLinks {
             reports: erase_controls_in(reports),
             requests,
         };
-        Platform::serve(*self, links).map_err(DisplayFailure::of)
+        Platform::serve(*self, links).map_err(ErasedFailure::of)
     }
 }
 
