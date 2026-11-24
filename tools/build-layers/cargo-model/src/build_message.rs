@@ -8,8 +8,21 @@ use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(from = "String")]
+pub enum OptLevel {
+    Level(u8),
+    Named(String),
+}
+
+impl From<String> for OptLevel {
+    fn from(text: String) -> Self {
+        text.parse().map_or(Self::Named(text), Self::Level)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub struct ArtifactProfile {
-    pub opt_level: String,
+    pub opt_level: OptLevel,
     pub debuginfo: Option<DebugInfo>,
     #[serde(flatten)]
     pub runtime_checks: RuntimeChecks,

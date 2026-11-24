@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::NextStep;
-use lavashell_cargo_model::build_message::{ArtifactProfile, BuildKind, CompiledUnit};
+use lavashell_cargo_model::build_message::{ArtifactProfile, BuildKind, CompiledUnit, OptLevel};
 use lavashell_cargo_model::unit_graph::{DebugInfo, RuntimeChecks};
 use lavashell_plan_check::stub_layer_reuse::{RecompileCause, RecompiledUnit, UnitBelowUse};
 use std::collections::BTreeSet;
@@ -46,7 +46,10 @@ impl fmt::Display for ProfileSettings<'_> {
                 },
             test,
         } = self.0;
-        write!(formatter, "[opt-level = {opt_level}")?;
+        match opt_level {
+            OptLevel::Level(level) => write!(formatter, "[opt-level = {level}"),
+            OptLevel::Named(name) => write!(formatter, "[opt-level = \"{name}\""),
+        }?;
         match debuginfo {
             Some(DebugInfo::Level(level)) => write!(formatter, ", debug = {level}"),
             Some(DebugInfo::Named(name)) => write!(formatter, ", debug = \"{name}\""),
@@ -144,3 +147,6 @@ impl fmt::Display for RecompileReport<'_, '_> {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;
