@@ -1136,6 +1136,7 @@
         "dependencies": [
           "build-rs",
           "lavashell-error-chain",
+          "proc-macro2",
           "quote",
           "serde",
           "tempfile",
@@ -2884,7 +2885,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "167c481a9da60f6678da1ebc36da90a512d808e6d52cd7ef3c2a2bb7be774739"
+      "registry": "858e4ef6780b0e689012096885f5493f106496a02c68729445a8fd9581046911"
     }
   }
 }

@@ -1186,6 +1186,7 @@
         "dependencies": [
           "build-rs",
           "lavashell-error-chain",
+          "proc-macro2",
           "quote",
           "serde",
           "tempfile",

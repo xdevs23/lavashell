@@ -10,9 +10,10 @@ use std::{fs, io};
 
 use convert::{ConvertError, convert};
 use lavashell_build_script::{
-    BuildScriptError, PackageVariable, output_directory, rerun_if_changed, run, write,
+    BuildScriptError, PackageVariable, constant_identifier, output_directory, rerun_if_changed,
+    run, write,
 };
-use proc_macro2::{Ident, Literal, TokenStream, TokenTree};
+use proc_macro2::{Literal, TokenStream};
 use quote::quote;
 use thiserror::Error;
 
@@ -97,10 +98,8 @@ fn icon(file: &Path, out: &Path) -> Result<TokenStream, BuildError> {
     })?;
     let data = format!("{stem}.bin");
     write(out.join(&data), encoded)?;
-    let name = identifier(&stem.replace('-', "_").to_uppercase()).ok_or_else(|| {
-        BuildError::IconIdentifier {
-            file: file.to_path_buf(),
-        }
+    let name = constant_identifier(stem).ok_or_else(|| BuildError::IconIdentifier {
+        file: file.to_path_buf(),
     })?;
     let data = Literal::string(&format!("/{data}"));
     let stem = Literal::string(stem);
@@ -108,12 +107,4 @@ fn icon(file: &Path, out: &Path) -> Result<TokenStream, BuildError> {
         pub static #name: EncodedIcon =
             EncodedIcon(LazyLock::new(|| icon(#stem, include_bytes!(concat!(env!("OUT_DIR"), #data)))));
     })
-}
-
-fn identifier(name: &str) -> Option<Ident> {
-    let mut tokens = name.parse::<TokenStream>().ok()?.into_iter();
-    match (tokens.next(), tokens.next()) {
-        (Some(TokenTree::Ident(ident)), None) => Some(ident),
-        _ => None,
-    }
 }

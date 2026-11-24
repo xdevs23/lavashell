@@ -8,8 +8,10 @@ use std::{env, fs, io};
 
 use lavashell_error_chain::message_chain;
 
+mod identifiers;
 mod registrations;
 
+pub use identifiers::constant_identifier;
 pub use registrations::{RegistrationError, generate_registrations};
 
 #[derive(Debug, thiserror::Error)]
