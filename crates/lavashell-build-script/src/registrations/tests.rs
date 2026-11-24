@@ -70,6 +70,12 @@ fn find_in(root: &TempDir) -> Result<Registrations, RegistrationError> {
     Registrations::find(&root.path().join(TOP))
 }
 
+fn registering_names(registrations: &Registrations) -> Vec<&str> {
+    (registrations.registering_crates.iter())
+        .map(|registering| registering.name.as_str())
+        .collect()
+}
+
 #[test]
 fn a_listed_crate_that_registers_gets_a_register_call() -> Result<(), TestError> {
     let root = workspace_with(&[
@@ -90,8 +96,54 @@ fn a_listed_crate_that_registers_gets_a_register_call() -> Result<(), TestError>
         },
     ])?;
     let registrations = find_in(&root)?;
-    assert_eq!(registrations.registering_crates, ["settings"]);
+    assert_eq!(registering_names(&registrations), ["settings"]);
     assert!((registrations.register_all()).contains("settings :: register :: register (store) ;"));
+    Ok(())
+}
+
+#[test]
+fn the_register_call_of_an_optional_crate_compiles_only_with_a_feature_that_enables_it()
+-> Result<(), TestError> {
+    let root = workspace_with(&[
+        TestCrate {
+            name: TOP,
+            dependencies: &[],
+            registers: false,
+        },
+        TestCrate {
+            name: "settings",
+            dependencies: &[],
+            registers: true,
+        },
+        TestCrate {
+            name: "fonts",
+            dependencies: &[],
+            registers: true,
+        },
+    ])?;
+    let optional = || nested_table([("workspace", true.into()), ("optional", true.into())]);
+    write_manifest(
+        &root.path().join(TOP),
+        &table([
+            (
+                "dependencies",
+                nested_table([("settings", optional()), ("fonts", optional())]),
+            ),
+            (
+                "features",
+                nested_table([
+                    ("desktop", Value::from(vec!["dep:settings"])),
+                    ("handheld", Value::from(vec!["settings/touch"])),
+                    ("tablet", Value::from(vec!["settings?/touch"])),
+                ]),
+            ),
+        ]),
+    )?;
+    let register_all = find_in(&root)?.register_all();
+    assert!(register_all.contains(
+        "# [cfg (any (feature = \"desktop\" , feature = \"handheld\"))] settings :: register"
+    ));
+    assert!(register_all.contains("# [cfg (any (feature = \"fonts\"))] fonts :: register"));
     Ok(())
 }
 
@@ -166,7 +218,7 @@ fn a_listed_crate_that_uses_a_registering_crate_under_another_name_does_not_have
             registers: false,
         },
     ])?;
-    assert_eq!(find_in(&root)?.registering_crates, ["renderer-gpu"]);
+    assert_eq!(registering_names(&find_in(&root)?), ["renderer-gpu"]);
     Ok(())
 }
 

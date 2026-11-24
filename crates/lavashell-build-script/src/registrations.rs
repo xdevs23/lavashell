@@ -74,6 +74,18 @@ struct Manifest {
     own: DependencyTable,
     #[serde(default)]
     target: BTreeMap<String, DependencyTable>,
+    #[serde(default)]
+    features: BTreeMap<String, Vec<FeatureEntry>>,
+}
+
+// https://doc.rust-lang.org/cargo/reference/features.html#dependency-features
+#[derive(Deserialize)]
+#[serde(from = "String")]
+enum FeatureEntry {
+    Dependency(String),
+    DependencyFeature(String),
+    WeakDependencyFeature,
+    Feature,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +100,8 @@ enum DependencyRequest {
         path: Option<PathBuf>,
         #[serde(default)]
         workspace: bool,
+        #[serde(default)]
+        optional: bool,
     },
     Version(IgnoredAny),
 }
@@ -100,13 +114,19 @@ struct Workspace {
 struct LocalCrate {
     name: String,
     directory: PathBuf,
+    optional: bool,
+}
+
+struct RegisteringCrate {
+    name: String,
+    enabling_features: Option<BTreeSet<String>>,
 }
 
 #[derive(Default)]
 struct Inputs(BTreeSet<PathBuf>);
 
 struct Registrations {
-    registering_crates: Vec<String>,
+    registering_crates: Vec<RegisteringCrate>,
     inputs: Inputs,
 }
 
@@ -127,7 +147,8 @@ impl Registrations {
     fn find(crate_directory: &Path) -> Result<Self, RegistrationError> {
         let mut inputs = Inputs::default();
         let workspace = Workspace::find_above(crate_directory, &mut inputs)?;
-        let listed = workspace.local_dependencies(crate_directory, &mut inputs)?;
+        let manifest: Manifest = inputs.read_manifest(&manifest_of(crate_directory))?;
+        let listed = workspace.local_crates(crate_directory, &manifest, &mut inputs)?;
         let listed_names: BTreeSet<&str> =
             listed.iter().map(|listed| listed.name.as_str()).collect();
         let mut registering_crates = Vec::new();
@@ -145,7 +166,11 @@ impl Registrations {
                         manifest: manifest_of(crate_directory),
                     });
                 }
-                (true, _) => registering_crates.push(dependency.name.clone()),
+                (true, _) => registering_crates.push(RegisteringCrate {
+                    name: dependency.name.clone(),
+                    enabling_features: (dependency.optional)
+                        .then(|| manifest.features_enabling(&dependency.name)),
+                }),
                 (false, Some(extended)) => missing.push(MissingRegistration {
                     dependent: dependency.name.clone(),
                     extended: extended.name.clone(),
@@ -164,11 +189,15 @@ impl Registrations {
     }
 
     fn register_all(&self) -> String {
-        let crates = (self.registering_crates.iter())
-            .map(|name| format_ident!("{}", name.replace('-', "_")));
+        let calls = (self.registering_crates.iter()).map(|registering| {
+            let name = format_ident!("{}", registering.name.replace('-', "_"));
+            let gate = (registering.enabling_features.as_ref())
+                .map(|features| quote! { #[cfg(any(#(feature = #features),*))] });
+            quote! { #gate #name::register::register(store); }
+        });
         quote! {
             fn register_all(store: &mut lavashell_store::Store) {
-                #(#crates::register::register(store);)*
+                #(#calls)*
             }
         }
         .to_string()
@@ -201,6 +230,15 @@ impl Workspace {
         inputs: &mut Inputs,
     ) -> Result<Vec<LocalCrate>, RegistrationError> {
         let manifest: Manifest = inputs.read_manifest(&manifest_of(dependent_directory))?;
+        self.local_crates(dependent_directory, &manifest, inputs)
+    }
+
+    fn local_crates(
+        &self,
+        dependent_directory: &Path,
+        manifest: &Manifest,
+        inputs: &mut Inputs,
+    ) -> Result<Vec<LocalCrate>, RegistrationError> {
         let mut local = Vec::new();
         for (name, request) in manifest.dependencies() {
             if let Some(directory) = self.locate(dependent_directory, name, request)? {
@@ -208,6 +246,7 @@ impl Workspace {
                 local.push(LocalCrate {
                     name: name.to_owned(),
                     directory,
+                    optional: request.is_optional(),
                 });
             }
         }
@@ -245,6 +284,40 @@ impl Manifest {
             .map(|(name, request)| (name.as_str(), request))
             .collect()
     }
+
+    // https://doc.rust-lang.org/cargo/reference/features.html#optional-dependencies
+    fn features_enabling(&self, dependency: &str) -> BTreeSet<String> {
+        let enabled_explicitly = (self.features.values().flatten())
+            .any(|entry| matches!(entry, FeatureEntry::Dependency(name) if name == dependency));
+        let implicit = (!enabled_explicitly).then(|| dependency.to_owned());
+        (self.features.iter())
+            .filter(|(_, entries)| entries.iter().any(|entry| entry.enables(dependency)))
+            .map(|(feature, _)| feature.clone())
+            .chain(implicit)
+            .collect()
+    }
+}
+
+impl From<String> for FeatureEntry {
+    fn from(entry: String) -> Self {
+        if let Some(dependency) = entry.strip_prefix("dep:") {
+            return Self::Dependency(dependency.to_owned());
+        }
+        match entry
+            .split_once('/')
+            .map(|(dependency, _feature)| dependency)
+        {
+            Some(dependency) if dependency.ends_with('?') => Self::WeakDependencyFeature,
+            Some(dependency) => Self::DependencyFeature(dependency.to_owned()),
+            None => Self::Feature,
+        }
+    }
+}
+
+impl FeatureEntry {
+    fn enables(&self, dependency: &str) -> bool {
+        matches!(self, Self::Dependency(name) | Self::DependencyFeature(name) if name == dependency)
+    }
 }
 
 impl DependencyRequest {
@@ -253,6 +326,10 @@ impl DependencyRequest {
             Self::Detailed { path, .. } => path.as_deref(),
             Self::Version(_) => None,
         }
+    }
+
+    fn is_optional(&self) -> bool {
+        matches!(self, Self::Detailed { optional: true, .. })
     }
 }
 
