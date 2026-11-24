@@ -73,7 +73,8 @@ impl fmt::Display for NextStep {
             ),
             Self::ComparePlatformAndDependencies => write!(
                 formatter,
-                "Compare the platform and the dependencies of this unit in the cargo unit graphs of this build and of the stub layer. \
+                "Compare the platform that Cargo builds this unit for and the dependencies that it uses, \
+                 in the unit graphs that Cargo records for this build and for the stub layer. \
                  When the platform differs: {} When the dependencies differ: {}",
                 Self::PlanUnitInStubLayer,
                 Self::BuildOnStubLayerResolvingLikePackage

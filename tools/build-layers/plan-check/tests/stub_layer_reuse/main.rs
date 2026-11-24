@@ -16,8 +16,9 @@ const PLANNED_PACKAGE_ID: &str =
     "registry+https://github.com/rust-lang/crates.io-index#planned@0.1.0";
 const BUILD_HOOK_LINE: &str = "Executing cargoBuildHook";
 const UNIT_BELOW_STILL_USED: &str =
-    "This build still uses the unit of the stub layer next to this one.";
-const UNIT_BELOW_NO_LONGER_USED: &str = "This build no longer uses the unit of the stub layer.";
+    "This build still uses the unit that the stub layer next to this one built.";
+const UNIT_BELOW_NO_LONGER_USED: &str =
+    "This build no longer uses the unit that the stub layer built.";
 const DEV_SETTINGS: &str =
     "[opt-level = 0, debug = 2, debug-assertions = true, overflow-checks = true, test = false]";
 const BUILD_OVERRIDE_SETTINGS: &str =
@@ -50,7 +51,7 @@ fn other_hash_report(stub_layer: &StubLayer, unit_below_use: &str) -> String {
     format!(
         "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features [] \
          under another hash than the unit with the same profile and features that the stub layer recorded in {} \
-         built in this kind of build. {unit_below_use} The build records name no platform for a unit, so the plan \
+         built in this kind of build. {unit_below_use} The build records do not contain a platform for each unit, so the plan \
          check cannot tell whether this build needs the target for a platform that the stub layer did not build it \
          for, or the dependencies used by the target resolved differently. Cargo compiled this unit in a full build.",
         stub_layer.record.display()

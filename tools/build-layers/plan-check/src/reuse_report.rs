@@ -26,9 +26,11 @@ fn build_kinds_sentence(build_kinds: &BTreeSet<BuildKind>) -> &'static str {
 fn unit_below_use_sentence(use_of_unit_below: UnitBelowUse) -> &'static str {
     match use_of_unit_below {
         UnitBelowUse::StillUsed => {
-            "This build still uses the unit of the stub layer next to this one."
+            "This build still uses the unit that the stub layer next to this one built."
         }
-        UnitBelowUse::NoLongerUsed => "This build no longer uses the unit of the stub layer.",
+        UnitBelowUse::NoLongerUsed => {
+            "This build no longer uses the unit that the stub layer built."
+        }
     }
 }
 
@@ -129,7 +131,7 @@ impl fmt::Display for RecompileReport<'_, '_> {
                 formatter,
                 "This build compiled the target {target} of {package} with the features [{features}] \
                  under another hash than the unit with the same profile and features that the stub layer recorded in {record} built in this kind of build. {} \
-                 The build records name no platform for a unit, so the plan check cannot tell whether this build needs the target \
+                 The build records do not contain a platform for each unit, so the plan check cannot tell whether this build needs the target \
                  for a platform that the stub layer did not build it for, or the dependencies used by the target resolved differently.",
                 unit_below_use_sentence(*use_of_unit_below)
             ),
