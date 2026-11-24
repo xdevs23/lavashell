@@ -4,11 +4,12 @@
 mod fixture;
 mod workspace;
 
-use fixture::{FixtureError, STUB_LAYER_SETTING, StubLayer, TargetFlag};
+use fixture::{FixtureError, STUB_LAYER_SETTING, StubLayer, TargetFlag, Workspace};
 use lavashell_cargo_model::build_message::BuildKind;
 use lavashell_command_output::json::successful_output;
 use lavashell_plan_check::stub_layer_reuse::CheckedBuild;
 use std::fs;
+use std::path::Path;
 use std::process::Output;
 
 const PLANNED_PACKAGE_ID: &str =
@@ -31,12 +32,17 @@ fn assert_refused(check: &Output, report: &str) {
     assert!(errors.contains(report), "{errors}");
 }
 
-fn other_features_report(stub_layer: &StubLayer, target: &str, unit_below_use: &str) -> String {
+fn other_features_report(
+    stub_layer_record: &Path,
+    target: &str,
+    features: &str,
+    unit_below_use: &str,
+) -> String {
     format!(
         "This build compiled the target {target} of {PLANNED_PACKAGE_ID} with the features \
-         [unplanned], which the stub layer recorded in {} built only with other features in this kind of build. \
+         [{features}], which the stub layer recorded in {} built only with other features in this kind of build. \
          {unit_below_use} Cargo compiled this unit in a full build.",
-        stub_layer.record.display()
+        stub_layer_record.display()
     )
 }
 
@@ -100,7 +106,12 @@ fn a_build_compiling_a_planned_crate_with_other_features_fails() -> Result<(), F
         .output()?;
     assert_refused(
         &check,
-        &other_features_report(&stub_layer, "planned", UNIT_BELOW_NO_LONGER_USED),
+        &other_features_report(
+            &stub_layer.record,
+            "planned",
+            "unplanned",
+            UNIT_BELOW_NO_LONGER_USED,
+        ),
     );
     Ok(())
 }
@@ -194,7 +205,12 @@ fn a_build_compiling_a_build_script_copy_of_a_planned_crate_with_other_features_
         .output()?;
     assert_refused(
         &check,
-        &other_features_report(&stub_layer, "build-script-build", UNIT_BELOW_STILL_USED),
+        &other_features_report(
+            &stub_layer.record,
+            "build-script-build",
+            "unplanned",
+            UNIT_BELOW_STILL_USED,
+        ),
     );
     Ok(())
 }
@@ -272,7 +288,12 @@ fn a_stub_layer_compiling_a_crate_below_with_other_features_fails() -> Result<()
         .output()?;
     assert_refused(
         &check,
-        &other_features_report(&stub_layer, "planned", UNIT_BELOW_NO_LONGER_USED),
+        &other_features_report(
+            &stub_layer.record,
+            "planned",
+            "unplanned",
+            UNIT_BELOW_NO_LONGER_USED,
+        ),
     );
     Ok(())
 }
@@ -293,7 +314,12 @@ fn a_stub_layer_replacing_a_unit_below_in_one_cargo_run_fails_although_an_earlie
         .output()?;
     assert_refused(
         &check,
-        &other_features_report(&stub_layer, "planned", UNIT_BELOW_NO_LONGER_USED),
+        &other_features_report(
+            &stub_layer.record,
+            "planned",
+            "unplanned",
+            UNIT_BELOW_NO_LONGER_USED,
+        ),
     );
     Ok(())
 }
@@ -374,6 +400,70 @@ fn a_stub_layer_resolving_the_dependencies_of_a_unit_below_differently_fails()
     assert_refused(
         &check,
         &other_hash_report(&stub_layer, UNIT_BELOW_NO_LONGER_USED),
+    );
+    Ok(())
+}
+
+#[test]
+fn a_stub_layer_adding_a_copy_that_one_stub_layer_below_allows_fails_when_another_refuses_it()
+-> Result<(), FixtureError> {
+    let workspace = Workspace::new(TargetFlag::HostTuple)?;
+    let planning = workspace.record_builds(
+        &["planning"],
+        STUB_LAYER_SETTING,
+        EVERY_BUILD_KIND,
+        "planning.jsonl",
+    )?;
+    let recompiling = workspace.record_builds(
+        &["recompiling"],
+        STUB_LAYER_SETTING,
+        EVERY_BUILD_KIND,
+        "recompiling.jsonl",
+    )?;
+    let check = workspace
+        .check_build_above(
+            &[&planning, &recompiling],
+            CheckedBuild::StubLayer,
+            &["doubling"],
+            STUB_LAYER_SETTING,
+            FULL_BUILD,
+        )?
+        .output()?;
+    assert_refused(
+        &check,
+        &other_features_report(&recompiling, "planned", "", UNIT_BELOW_NO_LONGER_USED),
+    );
+    Ok(())
+}
+
+#[test]
+fn a_unit_that_two_stub_layers_refuse_is_reported_with_the_cause_closest_to_the_unit_below()
+-> Result<(), FixtureError> {
+    let workspace = Workspace::new(TargetFlag::Absent)?;
+    let building = workspace.record_builds(
+        &["building"],
+        STUB_LAYER_SETTING,
+        EVERY_BUILD_KIND,
+        "building.jsonl",
+    )?;
+    let planning = workspace.record_builds(
+        &["planning"],
+        STUB_LAYER_SETTING,
+        EVERY_BUILD_KIND,
+        "planning.jsonl",
+    )?;
+    let check = workspace
+        .check_build_above(
+            &[&building, &planning],
+            CheckedBuild::Consumer,
+            &["recompiling"],
+            STUB_LAYER_SETTING,
+            FULL_BUILD,
+        )?
+        .output()?;
+    assert_refused(
+        &check,
+        &other_features_report(&planning, "planned", "unplanned", UNIT_BELOW_NO_LONGER_USED),
     );
     Ok(())
 }
