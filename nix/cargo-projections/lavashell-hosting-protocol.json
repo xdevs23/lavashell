@@ -60,9 +60,9 @@
       },
       {
         "name": "postcard",
-        "version": "1.1.3",
+        "version": "1.2.0",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "6764c3b5dd454e283a30e6dfe78e9b31096d9e32036b5d1eaac7a6119ccb9a24",
+        "checksum": "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca",
         "dependencies": [
           "cobs",
           "embedded-io 0.4.0",
@@ -159,7 +159,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "92f01f655164611bb6dd895944fa274bf70529593019c0fee11f06072f4b1670"
+      "registry": "9c5a0e70b270749d6cf70093e124c40278b9a4843ba32a041f20bd3abdce80dc"
     }
   }
 }
