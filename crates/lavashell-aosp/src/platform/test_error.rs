@@ -46,4 +46,8 @@ pub(crate) enum TestError {
     SignalFence(#[source] std::io::Error),
     #[error("cannot read which file a fence refers to")]
     FenceInode(#[source] std::io::Error),
+    #[error("cannot create the pipe whose end a test watches")]
+    CreatePipe(#[source] rustix::io::Errno),
+    #[error("cannot write into the pipe whose end a test watches")]
+    WritePipe(#[source] rustix::io::Errno),
 }

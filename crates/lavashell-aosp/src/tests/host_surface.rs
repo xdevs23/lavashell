@@ -22,13 +22,14 @@ use lavashell_platform::{
     DeviceEvent, InputRequest, OutputEvent, OutputId, PlatformEvent, PlatformLinks,
     PlatformRequest, Reports, Role, SettingsEvent, StreamTask, SurfaceAppearance,
     SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
-    WindowRole,
+    WatchEvent, WatchRequest, WindowRole,
 };
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 mod host_display;
 mod layout_size;
+mod watches;
 
 const SURFACE_2: SurfaceId = SurfaceId::numbered(2);
 
@@ -43,6 +44,8 @@ enum Sent {
     Output(OutputEvent),
     Settings(SettingsEvent),
     Device(DeviceEvent),
+    Watch(WatchEvent),
+    WatchesEnded,
     DisplayReady(SurfaceId),
     Attach(SurfaceId),
     Presenting(Option<Duration>),
@@ -60,12 +63,17 @@ impl Merge for Sent {
 
 fn reports() -> (AospReports, Receiver<Sent>) {
     let (sender, sent) = mailbox();
-    let reports = Reports {
+    (reports_sent_to(&sender), sent)
+}
+
+fn reports_sent_to(sender: &Sender<Sent>) -> AospReports {
+    Reports {
         view: sender.outlet(|event: PlatformEvent| match event {
             PlatformEvent::Surface(surface, event) => Sent::Surface(surface, event),
             PlatformEvent::Output(event) => Sent::Output(event),
             PlatformEvent::Settings(event) => Sent::Settings(event),
             PlatformEvent::Device(event) => Sent::Device(event),
+            PlatformEvent::Watch(event) => Sent::Watch(event),
             _ => Sent::Unexpected,
         }),
         scheduler: sender.outlet(|event: TimingEvent| match event {
@@ -81,8 +89,7 @@ fn reports() -> (AospReports, Receiver<Sent>) {
         ),
         streams: sender.outlet(|_: StreamTask<AospStreams>| Sent::Unexpected),
         clock: Arc::new(SystemClock::start()),
-    };
-    (reports, sent)
+    }
 }
 
 struct Host {
@@ -95,11 +102,19 @@ struct Host {
 
 impl Host {
     fn new(display: HostDisplay) -> Self {
-        let (reports, sent) = reports();
+        let (sender, sent) = mailbox();
+        let reports = reports_sent_to(&sender);
         let (requests, received) = mailbox();
         report_added(display, &reports);
         Self {
-            state: HostState::new(display.density, Presentation::AtFrameTime, REDUCED_MOTION),
+            state: HostState::new(
+                display.density,
+                Presentation::AtFrameTime,
+                REDUCED_MOTION,
+                move || {
+                    let _ended_test_reads_nothing = sender.push(Sent::WatchesEnded);
+                },
+            ),
             requests,
             received,
             reports,
@@ -109,6 +124,10 @@ impl Host {
 
     fn sent(&self) -> Result<Vec<Sent>, TestError> {
         Ok(self.sent.take_arrived()?)
+    }
+
+    fn next_sent(&self) -> Result<Vec<Sent>, TestError> {
+        Ok(self.sent.take()?)
     }
 
     fn handle(&mut self, message: HostMessage) -> Result<(), AospError> {
@@ -124,6 +143,10 @@ impl Host {
 
     fn execute(&mut self, request: SurfaceRequest) -> Result<(), AospError> {
         self.request(PlatformRequest::Surface(request))
+    }
+
+    fn watch(&mut self, request: WatchRequest) -> Result<(), AospError> {
+        self.request(PlatformRequest::Watch(request))
     }
 
     fn created(&mut self, window: NativeWindow) -> Result<(), AospError> {
@@ -695,7 +718,7 @@ fn presentation_of_the_attached_window(presentation: Presentation) -> Result<Vec
             },
         );
     let (requests, received) = mailbox();
-    let mut state = HostState::new(Density::ONE, presentation, REDUCED_MOTION);
+    let mut state = HostState::new(Density::ONE, presentation, REDUCED_MOTION, || {});
     let window = window(&DisplaySurface::new(SIDE, SIDE));
     let _requests_open = state.handle(HostMessage::SurfaceCreated(window), &received, &reports)?;
     requests.push(PlatformRequest::Surface(create(SURFACE)))?;

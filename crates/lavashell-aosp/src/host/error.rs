@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::WatchError;
 use crate::error::Error;
 use lavashell_actor::LockPoisoned;
 use lavashell_core::surface::SurfaceId;
@@ -40,4 +41,6 @@ pub enum AospError {
     DisplayFrames(#[from] crate::display_frames::DisplayFramesError),
     #[error("an AOSP host does not support the request {0:?}")]
     Unsupported(Box<PlatformRequest>),
+    #[error("cannot serve the watch requests")]
+    Watch(#[from] WatchError),
 }

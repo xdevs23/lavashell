@@ -3,8 +3,10 @@ mod error;
 mod frame_times;
 pub(crate) mod surface;
 mod surface_in_window;
+mod watches;
 
 pub use error::AospError;
+pub use watches::WatchError;
 
 #[cfg(target_os = "android")]
 use crate::display_frames::DisplayFrames;
@@ -20,12 +22,13 @@ use lavashell_actor::{
     Clock, Closed, SteppedClock, SystemClock, lock_ignoring_poison, lock_unpoisoned,
 };
 use lavashell_core::units::Density;
-use lavashell_platform::{PlatformLinks, PlatformRequest, Reports, StreamTask};
+use lavashell_platform::{InputRequest, PlatformLinks, PlatformRequest, Reports, StreamTask};
 use lavashell_renderer::Painter;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use surface::HostSurface;
+use watches::HostWatches;
 
 pub(crate) type AospReports = Reports<NativeWindow, AospBackend>;
 pub(crate) type AospLinks = PlatformLinks<NativeWindow, AospBackend>;
@@ -44,6 +47,7 @@ pub(crate) enum HostMessage {
     LayoutSize(Option<LayoutSize>),
     Requests,
     Streams(StreamTask<AospStreams>),
+    WatchesEnded,
 }
 
 struct HostStart {
@@ -82,10 +86,14 @@ impl HostLink {
             reduced_motion,
         } = start;
         let PlatformLinks { reports, requests } = links;
+        let poller_ended = channel.sender.clone();
         let mut state = HostState::new(
             display.density,
             channel.frames.presentation(),
             reduced_motion,
+            move || {
+                let _ended_run_reads_nothing = poller_ended.send(HostMessage::WatchesEnded);
+            },
         );
         report_added(display, &reports);
         state.settings.report_configuration(configuration, &reports);
@@ -120,14 +128,21 @@ fn execute_messages(
 
 pub(crate) struct HostState {
     pub(crate) surface: HostSurface,
+    watches: HostWatches,
     translator: MotionTranslator,
     settings: ReportedSettings,
 }
 
 impl HostState {
-    pub(crate) fn new(density: Density, presentation: Presentation, reduced_motion: bool) -> Self {
+    pub(crate) fn new(
+        density: Density,
+        presentation: Presentation,
+        reduced_motion: bool,
+        watches_ended: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         Self {
             surface: HostSurface::new(density, presentation),
+            watches: HostWatches::new(watches_ended),
             translator: MotionTranslator::default(),
             settings: ReportedSettings::new(reduced_motion),
         }
@@ -141,17 +156,7 @@ impl HostState {
     ) -> Result<ControlFlow<()>, AospError> {
         let surface = &mut self.surface;
         match message {
-            HostMessage::Requests => loop {
-                match requests.take_arrived() {
-                    Ok(arrived) if arrived.is_empty() => break,
-                    Ok(arrived) => {
-                        for request in arrived {
-                            surface.execute(request, reports)?;
-                        }
-                    }
-                    Err(Closed) => return Ok(ControlFlow::Break(())),
-                }
-            },
+            HostMessage::Requests => return self.execute_arrived(requests, reports),
             HostMessage::SurfaceCreated(window) => {
                 surface.created(window, reports)?;
             }
@@ -178,8 +183,40 @@ impl HostState {
                 (self.settings).report_reduced_motion(reduced_motion, reports);
             }
             HostMessage::Streams(task) => reports.run_on_streams(task),
+            HostMessage::WatchesEnded => self.watches.join_ended_poller()?,
         }
         Ok(ControlFlow::Continue(()))
+    }
+
+    fn execute_arrived(
+        &mut self,
+        requests: &lavashell_actor::Receiver<PlatformRequest>,
+        reports: &AospReports,
+    ) -> Result<ControlFlow<()>, AospError> {
+        loop {
+            match requests.take_arrived() {
+                Ok(arrived) if arrived.is_empty() => return Ok(ControlFlow::Continue(())),
+                Ok(arrived) => {
+                    for request in arrived {
+                        self.execute(request, reports)?;
+                    }
+                }
+                Err(Closed) => return Ok(ControlFlow::Break(())),
+            }
+        }
+    }
+
+    fn execute(
+        &mut self,
+        request: PlatformRequest,
+        reports: &AospReports,
+    ) -> Result<(), AospError> {
+        match request {
+            PlatformRequest::Surface(request) => self.surface.execute(request, reports),
+            PlatformRequest::Watch(request) => Ok(self.watches.execute(request, reports)?),
+            PlatformRequest::Input(InputRequest::SetCursor(..)) => Ok(()),
+            unsupported => Err(AospError::Unsupported(Box::new(unsupported))),
+        }
     }
 }
 

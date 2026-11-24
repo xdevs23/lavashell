@@ -11,8 +11,7 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::Density;
 use lavashell_core::window::{Edges, WindowState};
 use lavashell_platform::{
-    InputRequest, PlatformRequest, Role, SurfaceAttachment, SurfaceEvent, SurfaceRequest,
-    SurfaceSpec, TimingEvent,
+    Role, SurfaceAttachment, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
 };
 use std::sync::mpsc;
 
@@ -61,14 +60,9 @@ impl HostSurface {
 
     pub(crate) fn execute(
         &mut self,
-        request: PlatformRequest,
+        request: SurfaceRequest,
         reports: &AospReports,
     ) -> Result<(), AospError> {
-        let request = match request {
-            PlatformRequest::Surface(request) => request,
-            PlatformRequest::Input(InputRequest::SetCursor(..)) => return Ok(()),
-            unsupported => return Err(AospError::Unsupported(Box::new(unsupported))),
-        };
         match request {
             SurfaceRequest::Create { surface, spec } => {
                 if let Some(open) = self.surface.id() {

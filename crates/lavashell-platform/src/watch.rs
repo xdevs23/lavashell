@@ -18,6 +18,14 @@ pub enum WatchRequest {
     Unwatch(WatchId),
 }
 
+impl Merge for WatchRequest {
+    type Key = ();
+
+    fn effect(&self) -> MergeEffect<()> {
+        MergeEffect::Appends
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WatchEvent {
     Ready(WatchId),

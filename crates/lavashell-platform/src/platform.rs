@@ -47,6 +47,18 @@ pub struct Reports<C: SurfaceControl, B: Backend> {
     pub clock: Arc<dyn Clock>,
 }
 
+impl<C: SurfaceControl, B: Backend> Clone for Reports<C, B> {
+    fn clone(&self) -> Self {
+        Self {
+            view: self.view.clone(),
+            scheduler: self.scheduler.clone(),
+            renderer: self.renderer.clone(),
+            streams: self.streams.clone(),
+            clock: Arc::clone(&self.clock),
+        }
+    }
+}
+
 impl<C: SurfaceControl, B: Backend> Reports<C, B> {
     pub fn report(&self, event: impl Into<PlatformEvent>) {
         let _stopped_view_ends_the_run = self.view.push(event.into());
