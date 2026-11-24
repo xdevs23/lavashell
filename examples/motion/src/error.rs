@@ -18,7 +18,7 @@ pub enum Error {
     Timeline(#[source] KeyframesError),
     #[error("a motion of the demo cannot take its value")]
     Motion(#[source] AnimationError),
-    #[error("the drag of the back gesture has no finite share of the stage")]
+    #[error("the back gesture could not turn the drag into a finite share across the stage")]
     Drag(#[source] NumberError),
 }
 

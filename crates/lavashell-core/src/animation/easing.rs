@@ -198,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn the_inverted_x_curve_reaches_x_at_the_parameter_and_not_one_float_before() -> TestResult {
+    fn the_inverted_x_curve_returns_the_parameter_for_x_and_not_one_float_before() -> TestResult {
         for (x1, x2) in [(0.0, 0.0), (0.25, 0.25), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
             let [x1, x2] = [Finite::try_new(x1)?, Finite::try_new(x2)?];
             for step in 1..1000 {
@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tangent_without_x_and_y_takes_the_slope_around_it() -> TestResult {
+    fn a_tangent_without_x_and_y_uses_the_slope_around_it() -> TestResult {
         for curve in [
             cubic_bezier!(0.0, 0.0, 1.0, 1.0),
             cubic_bezier!(1.0, 1.0, 0.0, 0.0),
@@ -228,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn the_slope_of_a_curve_with_the_largest_controls_saturates() -> TestResult {
+    fn the_slope_with_the_largest_controls_saturates() -> TestResult {
         let curve = Easing::cubic_bezier(0.5, f64::MAX, 0.5, f64::MAX)?;
         assert_f64_eq(curve.sample(Finite::try_new(0.5)?).1.get(), f64::MAX);
         Ok(())

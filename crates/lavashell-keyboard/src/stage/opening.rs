@@ -82,7 +82,7 @@ mod tests {
     }
 
     #[test]
-    fn a_speed_carried_from_a_panel_of_almost_no_height_saturates() {
+    fn a_speed_carried_from_a_panel_of_almost_zero_height_saturates() {
         let (tiny, high) = (
             Opening::new(1.0, f64::MIN_POSITIVE.dp()),
             Opening::new(1.0, 400.dp()),
