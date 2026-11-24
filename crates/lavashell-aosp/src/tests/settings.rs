@@ -51,7 +51,7 @@ fn a_configuration_reading_without_the_night_mode_is_light() {
 }
 
 #[test]
-fn a_configuration_reading_maps_the_text_sizes_and_keeps_the_layout_direction() {
+fn a_configuration_reading_maps_the_text_sizes_and_sets_the_layout_direction() {
     let doubled_up_to_large = vec![(12.sp(), 24.dp()), (30.sp(), 38.dp()), (100.sp(), 100.dp())];
     let reading = ConfigurationReading {
         text_sizes: doubled_up_to_large.clone(),

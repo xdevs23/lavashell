@@ -708,7 +708,7 @@ fn a_configuration_without_a_text_scaling_reports_every_other_setting() -> Resul
 }
 
 #[test]
-fn a_motion_preference_change_during_a_run_reaches_the_runtime_with_the_color_scheme()
+fn a_motion_preference_change_during_a_run_sends_settings_with_the_color_scheme()
 -> Result<(), TestError> {
     let host = host_with(configuration(ColorScheme::Dark))?;
     host.motion_preference_changed(MotionPreference::Full);
