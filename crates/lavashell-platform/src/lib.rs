@@ -34,6 +34,8 @@ pub use clipboard::{
     ClipboardEvent, ClipboardRequest, FormatId, ReceiveId, ReceiveRefusal, SelectionId,
     SelectionRefusal,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use control::NoControl;
 pub use control::{FrameOutcome, PresentFrame, SurfaceControl};
 pub use drag::{
     DragDevice, DragReceiveRefusal, DragRefusal, DragSourceEvent, DragSourceId, DragSourceRequest,

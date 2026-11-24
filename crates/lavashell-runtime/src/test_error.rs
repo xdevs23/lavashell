@@ -3,13 +3,14 @@
 use crate::renderer_actor::{RendererError, RendererStopped};
 use crate::run::RunError;
 use crate::scene_pipeline::BuilderReport;
-use crate::test_host::{NoControl, PresentingAtFrameTime, StandIn};
+use crate::test_host::{PresentingAtFrameTime, StandIn};
 use crate::test_renderer::TestBackend;
 use crate::view_actor::ViewError;
 use lavashell_actor::{Closed, JoinError, SpawnError};
 use lavashell_core::transfer::TransferError;
 use lavashell_core::units::NumberError;
 use lavashell_core::view::FrameError;
+use lavashell_platform::NoControl;
 use lavashell_test_fixtures::FrameFailure;
 use rustix::io::Errno;
 use std::io;

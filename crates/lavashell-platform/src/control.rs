@@ -46,3 +46,8 @@ pub trait SurfaceControl: Send + 'static {
         Ok(())
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+mod stand_in;
+#[cfg(any(test, feature = "test-support"))]
+pub use stand_in::NoControl;

@@ -2,14 +2,14 @@
 use super::*;
 use crate::controls_actor::ControlsError;
 use crate::test_error::{TestError, TestResult};
-use crate::test_host::{NoControl, PresentingAtFrameTime, attachment, renderer_setup};
+use crate::test_host::{PresentingAtFrameTime, attachment, renderer_setup};
 use crate::test_renderer::{DeviceLoss, TestBackend, TestRendererError};
 use lavashell_actor::{SystemClock, mailbox};
 use lavashell_core::geometry::{PixelScale, PixelSize, Size, Viewport};
 use lavashell_core::scene::tree::SceneTree;
 use lavashell_core::surface::SurfaceState;
 use lavashell_core::units::{Density, DpExt};
-use lavashell_platform::PainterSetup;
+use lavashell_platform::{NoControl, PainterSetup};
 use lavashell_renderer::Painter;
 use lavashell_renderer::text::{Hinting, TextAntialiasing, TextDestination};
 use std::sync::mpsc;

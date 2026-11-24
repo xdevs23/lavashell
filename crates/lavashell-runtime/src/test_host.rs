@@ -23,9 +23,9 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::{Density, Dp, DpExt};
 use lavashell_core::view::{InputEvent, TextMeasurer, View};
 use lavashell_platform::{
-    Attach, Capability, Connection, HostFacts, OutputId, PainterSetup, Platform, PlatformEvent,
-    PlatformLinks, PlatformRequest, PresentFrame, RendererSetup, SurfaceAlpha, SurfaceAttachment,
-    SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
+    Attach, Capability, Connection, HostFacts, NoControl, OutputId, PainterSetup, Platform,
+    PlatformEvent, PlatformLinks, PlatformRequest, PresentFrame, RendererSetup, SurfaceAlpha,
+    SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
 };
 use lavashell_renderer::{DamageMode, Fonts, FrameTiming};
 use lavashell_test_fixtures::{FrameFailure, RecordedScene, WithoutFailures};
@@ -35,15 +35,6 @@ use std::convert::{self, Infallible};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
-
-pub(crate) struct NoControl;
-
-impl SurfaceControl for NoControl {
-    type Error = Infallible;
-    type Message = ();
-
-    fn receive(&mut self, (): ()) {}
-}
 
 pub(crate) struct PresentingAtFrameTime(mpsc::Sender<Option<Duration>>);
 
