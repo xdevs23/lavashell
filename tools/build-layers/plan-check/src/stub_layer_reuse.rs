@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 
 pub struct StubLayerRecord {
     path: PathBuf,
-    third_party_units: BTreeMap<PackageId, BTreeMap<CompiledUnit, BTreeSet<BuildKind>>>,
-    third_party_outputs: BTreeSet<PathBuf>,
+    third_party_artifacts: BTreeMap<PackageId, Vec<CompilerArtifact>>,
 }
 
 impl StubLayerRecord {
@@ -15,48 +14,77 @@ impl StubLayerRecord {
         path: PathBuf,
         artifacts: impl IntoIterator<Item = CompilerArtifact>,
     ) -> Result<Self, StubLayerRecordError> {
-        let mut third_party_units =
-            BTreeMap::<PackageId, BTreeMap<CompiledUnit, BTreeSet<BuildKind>>>::new();
-        let mut third_party_outputs = BTreeSet::new();
+        let mut third_party_artifacts = BTreeMap::<PackageId, Vec<CompilerArtifact>>::new();
         for artifact in artifacts
             .into_iter()
             .filter(|artifact| artifact.unit.package_id.is_external())
         {
-            third_party_outputs.extend(artifact.output_names());
-            let build_kind = artifact.build_kind();
-            let _first_build_of_its_kind: bool = third_party_units
+            third_party_artifacts
                 .entry(artifact.unit.package_id.clone())
                 .or_default()
-                .entry(artifact.unit)
-                .or_default()
-                .insert(build_kind);
+                .push(artifact);
         }
-        if third_party_units.is_empty() {
+        if third_party_artifacts.is_empty() {
             return Err(StubLayerRecordError { path });
         }
         Ok(Self {
             path,
-            third_party_units,
-            third_party_outputs,
+            third_party_artifacts,
         })
     }
 
-    fn wrote_outputs(&self, artifact: &CompilerArtifact) -> bool {
-        artifact
-            .output_names()
-            .any(|name| self.third_party_outputs.contains(&name))
+    fn recompile_cause(
+        &self,
+        artifact: &CompilerArtifact,
+        outputs_of_build: &BuildOutputs,
+    ) -> Option<RecompileCause> {
+        let artifacts_below = self.third_party_artifacts.get(&artifact.unit.package_id)?;
+        if artifacts_below
+            .iter()
+            .any(|below| wrote_an_output_of(below, artifact))
+        {
+            return Some(RecompileCause::PlannedUnitRebuilt);
+        }
+        let (same_unit_below, other_features_below): (Vec<_>, Vec<_>) = artifacts_below
+            .iter()
+            .filter(|below| {
+                below.build_kind() == artifact.build_kind()
+                    && below.unit.equals_apart_from_features(&artifact.unit)
+            })
+            .partition(|below| below.unit == artifact.unit);
+        Some(
+            match (
+                outputs_of_build.use_of(&same_unit_below),
+                outputs_of_build.use_of(&other_features_below),
+            ) {
+                (Some(unit_below), _) => RecompileCause::OtherHash { unit_below },
+                (None, Some(unit_below)) => RecompileCause::OtherFeatures { unit_below },
+                (None, None) => RecompileCause::UnplannedProfile,
+            },
+        )
     }
+}
 
-    fn built_unit(&self, artifact: &CompilerArtifact) -> bool {
-        self.third_party_units
-            .get(&artifact.unit.package_id)
-            .and_then(|units| units.get(&artifact.unit))
-            .is_some_and(|build_kinds| build_kinds.contains(&artifact.build_kind()))
-    }
+fn wrote_an_output_of(below: &CompilerArtifact, artifact: &CompilerArtifact) -> bool {
+    below
+        .output_names()
+        .any(|name| artifact.output_names().any(|output| output == name))
+}
 
-    fn built_package(&self, artifact: &CompilerArtifact) -> bool {
-        self.third_party_units
-            .contains_key(&artifact.unit.package_id)
+struct BuildOutputs(BTreeSet<PathBuf>);
+
+impl BuildOutputs {
+    fn use_of(&self, artifacts_below: &[&CompilerArtifact]) -> Option<UnitBelowUse> {
+        if artifacts_below.is_empty() {
+            None
+        } else if artifacts_below
+            .iter()
+            .all(|below| below.output_names().any(|name| self.0.contains(&name)))
+        {
+            Some(UnitBelowUse::StillUsed)
+        } else {
+            Some(UnitBelowUse::NoLongerUsed)
+        }
     }
 }
 
@@ -72,11 +100,48 @@ pub enum CheckedBuild {
     Consumer,
 }
 
+impl CheckedBuild {
+    fn refuses(self, cause: RecompileCause) -> bool {
+        match self {
+            Self::StubLayer => !cause.adds_unit(),
+            Self::Consumer => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UnitBelowUse {
+    StillUsed,
+    NoLongerUsed,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RecompileCause {
-    UnplannedVariant,
-    DependenciesResolvedDifferently,
+    UnplannedProfile,
+    OtherFeatures { unit_below: UnitBelowUse },
+    OtherHash { unit_below: UnitBelowUse },
     PlannedUnitRebuilt,
+}
+
+impl RecompileCause {
+    fn adds_unit(self) -> bool {
+        match self {
+            Self::UnplannedProfile => true,
+            Self::OtherFeatures { unit_below } | Self::OtherHash { unit_below } => {
+                unit_below == UnitBelowUse::StillUsed
+            }
+            Self::PlannedUnitRebuilt => false,
+        }
+    }
+
+    fn distance_to_unit_below(self) -> u8 {
+        match self {
+            Self::PlannedUnitRebuilt => 0,
+            Self::OtherHash { .. } => 1,
+            Self::OtherFeatures { .. } => 2,
+            Self::UnplannedProfile => 3,
+        }
+    }
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -92,9 +157,15 @@ pub fn recompiled_units<'records>(
     stub_layers: &'records [StubLayerRecord],
     checked_build: CheckedBuild,
 ) -> BTreeMap<RecompiledUnit<'records>, BTreeSet<BuildKind>> {
+    let outputs_of_build = BuildOutputs(
+        build
+            .iter()
+            .flat_map(CompilerArtifact::output_names)
+            .collect(),
+    );
     let mut recompiled = BTreeMap::<RecompiledUnit<'records>, BTreeSet<BuildKind>>::new();
     for artifact in build.iter().filter(|artifact| !artifact.fresh) {
-        if let Some(unit) = recompile_of(artifact, stub_layers, checked_build) {
+        if let Some(unit) = recompile_of(artifact, &outputs_of_build, stub_layers, checked_build) {
             let _first_of_its_kind: bool = recompiled
                 .entry(unit)
                 .or_default()
@@ -106,35 +177,21 @@ pub fn recompiled_units<'records>(
 
 fn recompile_of<'records>(
     artifact: &'records CompilerArtifact,
+    outputs_of_build: &BuildOutputs,
     stub_layers: &'records [StubLayerRecord],
     checked_build: CheckedBuild,
 ) -> Option<RecompiledUnit<'records>> {
-    let find_stub_layer = |cause, built: fn(&StubLayerRecord, &CompilerArtifact) -> bool| {
-        stub_layers
-            .iter()
-            .find(|layer| built(layer, artifact))
-            .map(|layer| (layer, cause))
-    };
-    let (stub_layer, cause) = find_stub_layer(
-        RecompileCause::PlannedUnitRebuilt,
-        StubLayerRecord::wrote_outputs,
-    )
-    .or_else(|| {
-        find_stub_layer(
-            RecompileCause::DependenciesResolvedDifferently,
-            StubLayerRecord::built_unit,
-        )
-    })
-    .or_else(|| match checked_build {
-        CheckedBuild::StubLayer => None,
-        CheckedBuild::Consumer => find_stub_layer(
-            RecompileCause::UnplannedVariant,
-            StubLayerRecord::built_package,
-        ),
-    })?;
-    Some(RecompiledUnit {
-        unit: &artifact.unit,
-        stub_layer_record: &stub_layer.path,
-        cause,
-    })
+    stub_layers
+        .iter()
+        .filter_map(|layer| {
+            layer
+                .recompile_cause(artifact, outputs_of_build)
+                .filter(|cause| checked_build.refuses(*cause))
+                .map(|cause| RecompiledUnit {
+                    unit: &artifact.unit,
+                    stub_layer_record: &layer.path,
+                    cause,
+                })
+        })
+        .min_by_key(|recompiled| recompiled.cause.distance_to_unit_below())
 }

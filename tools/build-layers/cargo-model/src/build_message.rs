@@ -2,6 +2,7 @@
 // https://doc.rust-lang.org/cargo/reference/external-tools.html#json-messages
 use crate::package_id::PackageId;
 use crate::unit_graph::{DebugInfo, RuntimeChecks, TargetIdentity};
+use lavashell_enum_values::enum_with_values;
 use serde::Deserialize;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -23,6 +24,19 @@ pub struct CompiledUnit {
     pub features: Vec<String>,
 }
 
+impl CompiledUnit {
+    #[must_use]
+    pub fn equals_apart_from_features(&self, other: &Self) -> bool {
+        let Self {
+            package_id,
+            target,
+            profile,
+            features: _allowed_to_differ,
+        } = self;
+        (package_id, target, profile) == (&other.package_id, &other.target, &other.profile)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct CompilerArtifact {
     #[serde(flatten)]
@@ -31,10 +45,14 @@ pub struct CompilerArtifact {
     pub fresh: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum BuildKind {
-    Full,
-    CheckOnly,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum BuildKind {
+        Full,
+        CheckOnly,
+    }
+
+    pub const ALL;
 }
 
 impl CompilerArtifact {

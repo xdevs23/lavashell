@@ -31,6 +31,7 @@ pub enum Error {
 pub enum NextStep {
     PlanUnitInStubLayer,
     BuildOnStubLayerResolvingLikePackage,
+    ComparePlatformAndDependencies,
     BuildLikeStubLayer,
     ReportDefect,
 }
@@ -49,10 +50,10 @@ impl Error {
 impl From<RecompileCause> for NextStep {
     fn from(cause: RecompileCause) -> Self {
         match cause {
-            RecompileCause::UnplannedVariant => Self::PlanUnitInStubLayer,
-            RecompileCause::DependenciesResolvedDifferently => {
-                Self::BuildOnStubLayerResolvingLikePackage
+            RecompileCause::UnplannedProfile | RecompileCause::OtherFeatures { .. } => {
+                Self::PlanUnitInStubLayer
             }
+            RecompileCause::OtherHash { .. } => Self::ComparePlatformAndDependencies,
             RecompileCause::PlannedUnitRebuilt => Self::BuildLikeStubLayer,
         }
     }
@@ -69,6 +70,13 @@ impl fmt::Display for NextStep {
                 "This package does not share the dependency resolution of the stub layer. \
                  Build it above a stub layer that resolves its dependencies like it does, \
                  such as a registry layer of its own, or change the route that puts it on this stub layer.",
+            ),
+            Self::ComparePlatformAndDependencies => write!(
+                formatter,
+                "Compare the platform and the dependencies of this unit in the cargo unit graphs of this build and of the stub layer. \
+                 When the platform differs: {} When the dependencies differ: {}",
+                Self::PlanUnitInStubLayer,
+                Self::BuildOnStubLayerResolvingLikePackage
             ),
             Self::BuildLikeStubLayer => formatter.write_str(
                 "Give this build the environment, flags and build-script inputs that the stub layer built with, \

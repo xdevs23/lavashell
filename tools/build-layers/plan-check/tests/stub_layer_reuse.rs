@@ -16,13 +16,16 @@ const PLANNED_PACKAGE_ID: &str =
 const BUILD_SETTING: &str = "PLANNED_BUILD_SETTING";
 const STUB_LAYER_SETTING: &str = "stub layer";
 const BUILD_HOOK_LINE: &str = "Executing cargoBuildHook";
+const UNIT_BELOW_STILL_USED: &str =
+    "This build still uses the unit of the stub layer next to this one.";
+const UNIT_BELOW_NO_LONGER_USED: &str = "This build no longer uses the unit of the stub layer.";
 const FULL_BUILD: &[BuildKind] = &[BuildKind::Full];
 const CHECK_ONLY_BUILD: &[BuildKind] = &[BuildKind::CheckOnly];
 const FULL_AND_CHECK_ONLY_BUILDS: &[BuildKind] = &BuildKind::ALL;
 const WORKSPACE: &[(&str, &str)] = &[
     (
         "Cargo.toml",
-        "[workspace]\nmembers = [\"planning\", \"reusing\", \"recompiling\", \"widening\"]\nresolver = \"3\"\n",
+        "[workspace]\nmembers = [\"planning\", \"reusing\", \"recompiling\", \"widening\", \"building\", \"extending\", \"doubling\"]\nresolver = \"3\"\n",
     ),
     (
         ".cargo/config.toml",
@@ -93,6 +96,35 @@ const WORKSPACE: &[(&str, &str)] = &[
         ),
     ),
     ("widening/src/lib.rs", ""),
+    (
+        "building/Cargo.toml",
+        concat!(
+            "[package]\nname = \"building\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            "[build-dependencies]\nplanned = \"0.1.0\"\n",
+        ),
+    ),
+    ("building/build.rs", "fn main() {}\n"),
+    ("building/src/lib.rs", ""),
+    (
+        "extending/Cargo.toml",
+        concat!(
+            "[package]\nname = \"extending\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            "[dependencies]\nplanned = \"0.1.0\"\n",
+            "[build-dependencies]\nplanned = { version = \"0.1.0\", features = [\"unplanned\"] }\n",
+        ),
+    ),
+    ("extending/build.rs", "fn main() {}\n"),
+    ("extending/src/lib.rs", ""),
+    (
+        "doubling/Cargo.toml",
+        concat!(
+            "[package]\nname = \"doubling\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            "[dependencies]\nplanned = \"0.1.0\"\n",
+            "[build-dependencies]\nplanned = \"0.1.0\"\n",
+        ),
+    ),
+    ("doubling/build.rs", "fn main() {}\n"),
+    ("doubling/src/lib.rs", ""),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -106,6 +138,21 @@ enum FixtureError {
 }
 
 struct Workspace(TempDir);
+
+#[derive(Clone, Copy)]
+enum TargetFlag {
+    Absent,
+    HostTuple,
+}
+
+impl TargetFlag {
+    fn arguments(self) -> &'static [&'static str] {
+        match self {
+            Self::Absent => &[],
+            Self::HostTuple => &["--target", "host-tuple"],
+        }
+    }
+}
 
 fn cargo_subcommand(build_kind: BuildKind) -> &'static str {
     match build_kind {
@@ -129,6 +176,7 @@ impl Workspace {
         &self,
         package: &str,
         build_setting: &str,
+        target_flag: TargetFlag,
         build_kinds: &[BuildKind],
         record: &str,
     ) -> Result<PathBuf, FixtureError> {
@@ -139,7 +187,9 @@ impl Workspace {
                     .arg(cargo_subcommand(*build_kind))
                     .args(["--offline", "--message-format=json-render-diagnostics"])
                     .args(["--package", package])
+                    .args(target_flag.arguments())
                     .current_dir(self.0.path())
+                    .env_remove("CARGO_BUILD_TARGET")
                     .env("CARGO_TARGET_DIR", self.0.path().join("target"))
                     .env(BUILD_SETTING, build_setting),
             )?;
@@ -153,19 +203,32 @@ impl Workspace {
 
 struct StubLayer {
     workspace: Workspace,
+    target_flag: TargetFlag,
     record: PathBuf,
 }
 
 impl StubLayer {
     fn build(build_kinds: &[BuildKind]) -> Result<Self, FixtureError> {
+        Self::build_with(TargetFlag::Absent, build_kinds)
+    }
+
+    fn build_with(
+        target_flag: TargetFlag,
+        build_kinds: &[BuildKind],
+    ) -> Result<Self, FixtureError> {
         let workspace = Workspace::new()?;
         let record = workspace.record_builds(
             STUB_LAYER_PACKAGE,
             STUB_LAYER_SETTING,
+            target_flag,
             build_kinds,
             "stub-layer.jsonl",
         )?;
-        Ok(Self { workspace, record })
+        Ok(Self {
+            workspace,
+            target_flag,
+            record,
+        })
     }
 
     fn check_build_above(
@@ -184,9 +247,13 @@ impl StubLayer {
         build_setting: &str,
         build_kinds: &[BuildKind],
     ) -> Result<Command, FixtureError> {
-        let build_record =
-            self.workspace
-                .record_builds(package, build_setting, build_kinds, "build.jsonl")?;
+        let build_record = self.workspace.record_builds(
+            package,
+            build_setting,
+            self.target_flag,
+            build_kinds,
+            "build.jsonl",
+        )?;
         let mut command = Command::new(env!("CARGO_BIN_EXE_lavashell-plan-check"));
         let _command: &mut Command = command
             .arg("--build")
@@ -208,6 +275,17 @@ fn assert_refused(check: &Output, report: &str) {
     let errors = String::from_utf8_lossy(&check.stderr);
     assert!(!check.status.success(), "{errors}");
     assert!(errors.contains(report), "{errors}");
+}
+
+fn other_hash_report(stub_layer: &StubLayer, unit_below_use: &str) -> String {
+    format!(
+        "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features [] \
+         under another hash than the unit with the same profile and features that the stub layer recorded in {} \
+         built in this kind of build. {unit_below_use} The build records name no platform for a unit, so the plan \
+         check cannot tell whether this build needs the target for a platform that the stub layer did not build it \
+         for, or the dependencies used by the target resolved differently. Cargo compiled this unit in a full build.",
+        stub_layer.record.display()
+    )
 }
 
 fn assert_text_line_refused(line_number: fn(usize) -> usize) -> Result<(), FixtureError> {
@@ -253,7 +331,7 @@ fn a_build_reusing_the_planned_third_party_units_passes() -> Result<(), FixtureE
 }
 
 #[test]
-fn a_build_compiling_an_unplanned_variant_of_a_planned_crate_fails() -> Result<(), FixtureError> {
+fn a_build_compiling_a_planned_crate_with_other_features_fails() -> Result<(), FixtureError> {
     let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
     let check = stub_layer
         .check_build_above("recompiling", STUB_LAYER_SETTING, FULL_BUILD)?
@@ -262,8 +340,27 @@ fn a_build_compiling_an_unplanned_variant_of_a_planned_crate_fails() -> Result<(
         &check,
         &format!(
             "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features \
-             [unplanned], which the stub layer recorded in {} never built with these features in this kind of build. \
-             Cargo compiled this unit in a full build.",
+             [unplanned], which the stub layer recorded in {} built only with other features in this kind of build. \
+             This build no longer uses the unit of the stub layer. Cargo compiled this unit in a full build.",
+            stub_layer.record.display()
+        ),
+    );
+    Ok(())
+}
+
+#[test]
+fn a_build_compiling_a_planned_crate_under_an_unplanned_profile_fails() -> Result<(), FixtureError>
+{
+    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let check = stub_layer
+        .check_build_above("building", STUB_LAYER_SETTING, FULL_BUILD)?
+        .output()?;
+    assert_refused(
+        &check,
+        &format!(
+            "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features [] \
+             under a profile. The stub layer recorded in {} never built that target under that profile \
+             in this kind of build. Cargo compiled this unit in a full build.",
             stub_layer.record.display()
         ),
     );
@@ -297,10 +394,52 @@ fn a_build_resolving_the_dependencies_of_a_planned_unit_differently_fails()
         .output()?;
     assert_refused(
         &check,
+        &other_hash_report(&stub_layer, UNIT_BELOW_NO_LONGER_USED),
+    );
+    Ok(())
+}
+
+#[test]
+fn a_build_compiling_a_planned_crate_for_the_host_too_fails_without_naming_one_cause()
+-> Result<(), FixtureError> {
+    let stub_layer = StubLayer::build_with(TargetFlag::HostTuple, FULL_AND_CHECK_ONLY_BUILDS)?;
+    let check = stub_layer
+        .check_build_above("doubling", STUB_LAYER_SETTING, FULL_BUILD)?
+        .output()?;
+    assert_refused(
+        &check,
+        &other_hash_report(&stub_layer, UNIT_BELOW_STILL_USED),
+    );
+    Ok(())
+}
+
+#[test]
+fn a_build_compiling_a_planned_crate_only_for_the_host_fails_without_naming_one_cause()
+-> Result<(), FixtureError> {
+    let stub_layer = StubLayer::build_with(TargetFlag::HostTuple, FULL_AND_CHECK_ONLY_BUILDS)?;
+    let check = stub_layer
+        .check_build_above("building", STUB_LAYER_SETTING, FULL_BUILD)?
+        .output()?;
+    assert_refused(
+        &check,
+        &other_hash_report(&stub_layer, UNIT_BELOW_NO_LONGER_USED),
+    );
+    Ok(())
+}
+
+#[test]
+fn a_build_compiling_a_build_script_copy_of_a_planned_crate_with_other_features_fails()
+-> Result<(), FixtureError> {
+    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let check = stub_layer
+        .check_build_above("extending", STUB_LAYER_SETTING, FULL_BUILD)?
+        .output()?;
+    assert_refused(
+        &check,
         &format!(
-            "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features [] \
-             under another hash than the stub layer recorded in {}, because the dependencies used by \
-             the target resolved differently. Cargo compiled this unit in a full build.",
+            "This build compiled the target build-script-build of {PLANNED_PACKAGE_ID} with the features \
+             [unplanned], which the stub layer recorded in {} built only with other features in this kind of build. \
+             {UNIT_BELOW_STILL_USED} Cargo compiled this unit in a full build.",
             stub_layer.record.display()
         ),
     );
@@ -344,9 +483,9 @@ fn a_check_only_build_of_a_unit_the_stub_layer_built_only_fully_fails_as_unplann
     assert_refused(
         &check,
         &format!(
-            "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features [], \
-             which the stub layer recorded in {} never built with these features in this kind of build. \
-             Cargo compiled this unit in a check-only build.",
+            "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features [] \
+             under a profile. The stub layer recorded in {} never built that target under that profile \
+             in this kind of build. Cargo compiled this unit in a check-only build.",
             stub_layer.record.display()
         ),
     );
@@ -354,14 +493,98 @@ fn a_check_only_build_of_a_unit_the_stub_layer_built_only_fully_fails_as_unplann
 }
 
 #[test]
-fn a_stub_layer_compiling_a_variant_the_stub_layer_below_never_built_passes()
+fn a_stub_layer_compiling_a_planned_crate_under_an_unplanned_profile_passes()
 -> Result<(), FixtureError> {
     let _check: Output = successful_output(
         &mut StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?.check_build_of_kind_above(
             CheckedBuild::StubLayer,
+            "building",
+            STUB_LAYER_SETTING,
+            FULL_BUILD,
+        )?,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_stub_layer_compiling_a_crate_below_with_other_features_fails() -> Result<(), FixtureError> {
+    let stub_layer = StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?;
+    let check = stub_layer
+        .check_build_of_kind_above(
+            CheckedBuild::StubLayer,
             "recompiling",
             STUB_LAYER_SETTING,
             FULL_BUILD,
+        )?
+        .output()?;
+    assert_refused(
+        &check,
+        &format!(
+            "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features \
+             [unplanned], which the stub layer recorded in {} built only with other features in this kind of build. \
+             This build no longer uses the unit of the stub layer. Cargo compiled this unit in a full build.",
+            stub_layer.record.display()
+        ),
+    );
+    Ok(())
+}
+
+#[test]
+fn a_stub_layer_adding_a_build_dependency_copy_of_a_crate_below_with_other_features_passes()
+-> Result<(), FixtureError> {
+    let _check: Output = successful_output(
+        &mut StubLayer::build(FULL_AND_CHECK_ONLY_BUILDS)?.check_build_of_kind_above(
+            CheckedBuild::StubLayer,
+            "extending",
+            STUB_LAYER_SETTING,
+            FULL_BUILD,
+        )?,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_stub_layer_adding_a_host_copy_of_a_crate_below_passes() -> Result<(), FixtureError> {
+    let _check: Output = successful_output(
+        &mut StubLayer::build_with(TargetFlag::HostTuple, FULL_AND_CHECK_ONLY_BUILDS)?
+            .check_build_of_kind_above(
+                CheckedBuild::StubLayer,
+                "doubling",
+                STUB_LAYER_SETTING,
+                FULL_BUILD,
+            )?,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_stub_layer_compiling_a_crate_below_only_for_the_host_fails_without_naming_one_cause()
+-> Result<(), FixtureError> {
+    let stub_layer = StubLayer::build_with(TargetFlag::HostTuple, FULL_AND_CHECK_ONLY_BUILDS)?;
+    let check = stub_layer
+        .check_build_of_kind_above(
+            CheckedBuild::StubLayer,
+            "building",
+            STUB_LAYER_SETTING,
+            FULL_BUILD,
+        )?
+        .output()?;
+    assert_refused(
+        &check,
+        &other_hash_report(&stub_layer, UNIT_BELOW_NO_LONGER_USED),
+    );
+    Ok(())
+}
+
+#[test]
+fn a_stub_layer_checking_a_unit_the_stub_layer_below_built_only_fully_passes()
+-> Result<(), FixtureError> {
+    let _check: Output = successful_output(
+        &mut StubLayer::build(FULL_BUILD)?.check_build_of_kind_above(
+            CheckedBuild::StubLayer,
+            "reusing",
+            STUB_LAYER_SETTING,
+            CHECK_ONLY_BUILD,
         )?,
     )?;
     Ok(())
@@ -381,12 +604,7 @@ fn a_stub_layer_resolving_the_dependencies_of_a_unit_below_differently_fails()
         .output()?;
     assert_refused(
         &check,
-        &format!(
-            "This build compiled the target planned of {PLANNED_PACKAGE_ID} with the features [] \
-             under another hash than the stub layer recorded in {}, because the dependencies used by \
-             the target resolved differently. Cargo compiled this unit in a full build.",
-            stub_layer.record.display()
-        ),
+        &other_hash_report(&stub_layer, UNIT_BELOW_NO_LONGER_USED),
     );
     Ok(())
 }
