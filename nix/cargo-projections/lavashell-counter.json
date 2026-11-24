@@ -1581,6 +1581,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-renderer",
+          "lavashell-store",
           "raw-window-handle",
           "thiserror 2.0.21"
         ]
@@ -3178,7 +3179,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "5c42bd4333c635637055cf5554ee700b3f9c8f16e55ee8eb5a56d17e2a29423e"
+      "registry": "8c034122ad44c560354a843c16be9429d8a56abbee25fae529c00e5b8236dc6b"
     }
   }
 }

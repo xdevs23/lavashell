@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::{Reports, SurfaceAlpha, SurfaceAttachment};
-use lavashell_actor::{Closed, Outlet, SystemClock};
+use crate::{PlatformLinks, SurfaceAlpha, SurfaceAttachment};
+use lavashell_actor::{Closed, Outlet};
 use lavashell_core::frame::RenderStats;
 use lavashell_core::output::OutputRequest;
 use lavashell_core::prelude::{FrameTime, PixelScale, Viewport};
@@ -305,15 +305,11 @@ fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control()
 -> Result<(), RendererFailure> {
     let surface = SurfaceId::numbered(1);
     let (attached, attachments) = mpsc::channel();
-    let reports = erase_controls_in::<CountingControl>(Reports {
-        view: Outlet::new(|_| Ok(())),
-        scheduler: Outlet::new(|_| Ok(())),
-        renderer: Outlet::new(move |attachment| {
-            (attached.send(attachment)).map_err(|SendError(_unreceived)| Closed)
-        }),
-        streams: Outlet::new(|_| Ok(())),
-        clock: Arc::new(SystemClock::start()),
+    let mut reports = PlatformLinks::discarding_reports().reports;
+    reports.renderer = Outlet::new(move |attachment| {
+        (attached.send(attachment)).map_err(|SendError(_unreceived)| Closed)
     });
+    let reports = erase_controls_in::<CountingControl>(reports);
     let mut renderer = started::<AnyControl>()?;
 
     reports.attach(SurfaceAttachment::Attach(Box::new(attach(surface))));

@@ -54,4 +54,6 @@ impl<D: Platform<Setup = Store>> Platform for DisplayWithDesktop<D> {
 }
 
 #[cfg(test)]
+mod stand_in_display;
+#[cfg(test)]
 mod tests;

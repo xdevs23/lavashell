@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::{HostFacts, NativeWindow, Reports, SurfaceAttachment, SurfaceControl};
-use lavashell_actor::{Closed, Outlet, SystemClock, mailbox};
+use crate::{NativeWindow, SurfaceAttachment, SurfaceControl};
+use lavashell_actor::{Closed, Outlet};
 use lavashell_core::surface::SurfaceId;
 use lavashell_renderer::{RendererFailure, RendererImplementation, add_renderer};
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
@@ -10,20 +10,20 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SendError};
 
 #[derive(Debug, thiserror::Error)]
-#[error("the stand-in renderer refuses every display")]
-struct RendererRefused;
+#[error("the stand-in renderer fails for every display")]
+struct NoRendererForDisplay;
 
-impl NamesNextStep for RendererRefused {
+impl NamesNextStep for NoRendererForDisplay {
     fn next_step(&self) -> NextStep {
         NextStep::UpdateGraphicsDriver
     }
 }
 
-struct RefusingRenderer;
+struct FailingRenderer;
 
-impl RendererImplementation<NativeDisplay> for RefusingRenderer {
+impl RendererImplementation<NativeDisplay> for FailingRenderer {
     fn renderer_for(&self, _: NativeDisplay) -> Result<RegisteredBackend, RendererFailure> {
-        Err(RendererFailure::of(RendererRefused))
+        Err(RendererFailure::of(NoRendererForDisplay))
     }
 }
 
@@ -56,18 +56,6 @@ impl SurfaceControl for NumberControl {
 
 const DETACHED_SURFACE: SurfaceId = SurfaceId::numbered(1);
 
-fn connection<P: Platform<Backend = RegisteredBackend>>(platform: P) -> Connection<P> {
-    Connection {
-        platform,
-        backend: None,
-        host: HostFacts {
-            outputs: Vec::new(),
-            reports_presentation: false,
-        },
-        clock: Arc::new(SystemClock::start()),
-    }
-}
-
 struct RendererAskingDisplay;
 
 impl Platform for RendererAskingDisplay {
@@ -80,7 +68,7 @@ impl Platform for RendererAskingDisplay {
         let backend = renderer.renderer_for(NativeDisplay::new(DisplayWithoutHandle))?;
         Ok(Connection {
             backend: Some(backend),
-            ..connection(Self)
+            ..Connection::without_outputs(Self)
         })
     }
 
@@ -105,7 +93,7 @@ impl Platform for ReportingDisplay {
     type Control = NumberControl;
 
     fn connect(_: Self::Setup) -> Result<Connection<Self>, ServingStopped> {
-        Ok(connection(Self))
+        Ok(Connection::without_outputs(Self))
     }
 
     fn capabilities(&self) -> BTreeSet<Capability> {
@@ -125,7 +113,7 @@ impl Platform for ReportingDisplay {
 
 fn store_with_renderer() -> Store {
     let mut registered = Store::default();
-    add_renderer(&mut registered, Arc::new(RefusingRenderer));
+    add_renderer(&mut registered, Arc::new(FailingRenderer));
     registered
 }
 
@@ -136,21 +124,10 @@ fn links() -> (
     Receiver<ErasedAttachment>,
 ) {
     let (attached, attachments) = mpsc::channel();
-    let (_requests, requests) = mailbox();
-    let links = PlatformLinks {
-        reports: Reports {
-            view: Outlet::new(|_| Ok(())),
-            scheduler: Outlet::new(|_| Ok(())),
-            renderer: Outlet::new(move |attachment| {
-                attached
-                    .send(attachment)
-                    .map_err(|SendError(_unreceived)| Closed)
-            }),
-            streams: Outlet::new(|_| Ok(())),
-            clock: Arc::new(SystemClock::start()),
-        },
-        requests,
-    };
+    let mut links = PlatformLinks::discarding_reports();
+    links.reports.renderer = Outlet::new(move |attachment| {
+        (attached.send(attachment)).map_err(|SendError(_unreceived)| Closed)
+    });
     (links, attachments)
 }
 
@@ -178,16 +155,51 @@ fn the_display_connects_with_the_renderer_that_the_store_contains() {
     let mut registered = store_with_renderer();
     add_display::<RendererAskingDisplay>(&mut registered);
 
-    let refusal = RegisteredDisplay::connect(registered).err();
+    let failure = RegisteredDisplay::connect(registered).err();
 
-    assert!(matches!(refusal, Some(RegisteredDisplayError::Connect(_))));
+    assert!(matches!(failure, Some(RegisteredDisplayError::Connect(_))));
     assert_eq!(
-        refusal.as_ref().map(ToString::to_string).as_deref(),
-        Some("the stand-in renderer refuses every display")
+        failure.as_ref().map(ToString::to_string).as_deref(),
+        Some(
+            "every registered display fails to connect: the stand-in renderer fails for every display"
+        )
     );
     assert_eq!(
-        refusal.as_ref().map(NamesNextStep::next_step),
+        failure.as_ref().map(NamesNextStep::next_step),
         Some(NextStep::UpdateGraphicsDriver)
+    );
+}
+
+#[test]
+fn a_display_that_fails_to_connect_leaves_the_next_registered_display_to_connect()
+-> Result<(), RegisteredDisplayError> {
+    let mut registered = store_with_renderer();
+    add_display::<RendererAskingDisplay>(&mut registered);
+    add_display::<ReportingDisplay>(&mut registered);
+
+    let Connection { platform, .. } = RegisteredDisplay::connect(registered)?;
+
+    assert_eq!(
+        Platform::capabilities(&platform),
+        BTreeSet::from([Capability::Clipboard])
+    );
+    Ok(())
+}
+
+#[test]
+fn the_error_names_the_failure_of_every_registered_display_in_order() {
+    let mut registered = store_with_renderer();
+    add_display::<RendererAskingDisplay>(&mut registered);
+    add_display::<RendererAskingDisplay>(&mut registered);
+
+    let failure = RegisteredDisplay::connect(registered).err();
+
+    assert_eq!(
+        failure.as_ref().map(ToString::to_string).as_deref(),
+        Some(
+            "every registered display fails to connect: the stand-in renderer fails for every \
+             display; after that, the stand-in renderer fails for every display"
+        )
     );
 }
 

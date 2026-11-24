@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_actor::{Outlet, SystemClock, mailbox};
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{
-    Capability, Connection, HostFacts, Platform, PlatformLinks, Reports, SurfaceControl,
-};
+use lavashell_platform::{Capability, Connection, Platform, PlatformLinks, SurfaceControl};
 use lavashell_renderer_vulkan::HeadlessBackend;
 use lavashell_store::Store;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
-use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
 #[error("the stand-in display fails")]
@@ -40,15 +36,7 @@ impl Platform for StandInDisplay {
     type Control = NoControl;
 
     fn connect(_: Store) -> Result<Connection<Self>, DisplayFailed> {
-        Ok(Connection {
-            platform: Self { served: Ok(()) },
-            backend: None,
-            host: HostFacts {
-                outputs: Vec::new(),
-                reports_presentation: false,
-            },
-            clock: Arc::new(SystemClock::start()),
-        })
+        Ok(Connection::without_outputs(Self { served: Ok(()) }))
     }
 
     fn capabilities(&self) -> BTreeSet<Capability> {
@@ -57,19 +45,5 @@ impl Platform for StandInDisplay {
 
     fn serve(self, _links: PlatformLinks<NoControl, HeadlessBackend>) -> Result<(), DisplayFailed> {
         self.served
-    }
-}
-
-pub fn links() -> PlatformLinks<NoControl, HeadlessBackend> {
-    let (_requests, requests) = mailbox();
-    PlatformLinks {
-        reports: Reports {
-            view: Outlet::new(|_| Ok(())),
-            scheduler: Outlet::new(|_| Ok(())),
-            renderer: Outlet::new(|_| Ok(())),
-            streams: Outlet::new(|_| Ok(())),
-            clock: Arc::new(SystemClock::start()),
-        },
-        requests,
     }
 }

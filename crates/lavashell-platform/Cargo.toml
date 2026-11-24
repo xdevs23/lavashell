@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 accesskit.workspace = true
 icu_locale_core.workspace = true

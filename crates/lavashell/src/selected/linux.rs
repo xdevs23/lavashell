@@ -3,10 +3,6 @@ use crate::RunError;
 use lavashell_runtime::App;
 use lavashell_store::Store;
 
-#[cfg(all(test, feature = "desktop"))]
-#[path = "linux/stand_in_display.rs"]
-mod stand_in_display;
-
 type Display = lavashell_platform::RegisteredDisplay;
 
 #[cfg_attr(feature = "desktop", path = "linux/desktop.rs")]

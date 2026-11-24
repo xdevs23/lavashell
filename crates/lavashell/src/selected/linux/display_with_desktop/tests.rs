@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::stand_in_display::{DisplayFailed, StandInDisplay};
 use super::*;
-use crate::selected::stand_in_display::{DisplayFailed, StandInDisplay, links};
 use lavashell_actor::Outlet;
 use lavashell_desktop::{DesktopService, ServiceWatch, plug_in};
 use lavashell_platform::PlatformEvent;
@@ -15,7 +15,7 @@ fn serve_returns_the_error_that_the_display_returns() {
         services: DesktopServices::set_up(&Store::default()),
     };
     assert!(matches!(
-        failing.serve(links()),
+        failing.serve(PlatformLinks::discarding_reports()),
         Err(DisplayWithDesktopError::Display(DisplayFailed))
     ));
 }
@@ -38,7 +38,7 @@ fn a_store_without_the_desktop_layer_connects_and_serves_the_display()
 -> Result<(), DisplayWithDesktopError<DisplayFailed>> {
     let Connection { platform, .. } =
         DisplayWithDesktop::<StandInDisplay>::connect(Store::default())?;
-    platform.serve(links())
+    platform.serve(PlatformLinks::discarding_reports())
 }
 
 struct WatchesForever;
@@ -63,7 +63,7 @@ fn connect_and_serve_with(
     let mut registered = Store::default();
     plug_in(&mut registered, construct);
     let Connection { platform, .. } = DisplayWithDesktop::<StandInDisplay>::connect(registered)?;
-    platform.serve(links())
+    platform.serve(PlatformLinks::discarding_reports())
 }
 
 #[test]

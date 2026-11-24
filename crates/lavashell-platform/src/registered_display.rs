@@ -3,11 +3,13 @@ use crate::registered_backend::erase_controls_in;
 use crate::{
     AnyControl, Capability, Connection, NativeDisplay, Platform, PlatformLinks, RegisteredBackend,
 };
+use lavashell_error_chain::InOrder;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_renderer::{SharedRendererImplementation, first_registered_renderer};
 use lavashell_store::Store;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RegisteredDisplayError {
@@ -15,8 +17,8 @@ pub enum RegisteredDisplayError {
     NoDisplayRegistered,
     #[error("the store does not contain a renderer for native displays")]
     NoRendererRegistered,
-    #[error(transparent)]
-    Connect(ErasedFailure),
+    #[error("every registered display fails to connect: {}", InOrder(.0))]
+    Connect(Vec<ErasedFailure>),
     #[error(transparent)]
     Serve(ErasedFailure),
 }
@@ -25,7 +27,10 @@ impl NamesNextStep for RegisteredDisplayError {
     fn next_step(&self) -> NextStep {
         match self {
             Self::NoDisplayRegistered | Self::NoRendererRegistered => NextStep::ReportTheFailure,
-            Self::Connect(failure) | Self::Serve(failure) => failure.next_step(),
+            Self::Connect(failures) => {
+                (failures.last()).map_or(NextStep::ReportTheFailure, NamesNextStep::next_step)
+            }
+            Self::Serve(failure) => failure.next_step(),
         }
     }
 }
@@ -39,32 +44,34 @@ struct DisplayLayer {
     displays: Vec<ConnectDisplay>,
 }
 
-pub fn add_display<P>(store: &mut Store)
-where
-    P: Platform<
-            Setup = SharedRendererImplementation<NativeDisplay>,
-            Backend = RegisteredBackend,
-            Error: NamesNextStep + Sync,
-        >,
+pub trait RegistrableDisplay:
+    Platform<
+        Setup = SharedRendererImplementation<NativeDisplay>,
+        Backend = RegisteredBackend,
+        Error: NamesNextStep + Sync,
+    >
 {
-    store.layer(|layer: &mut DisplayLayer| layer.displays.push(connect_erased::<P>));
 }
 
-fn connect_erased<P>(
-    renderer: SharedRendererImplementation<NativeDisplay>,
-) -> Result<Connection<RegisteredDisplay>, ErasedFailure>
-where
+impl<P> RegistrableDisplay for P where
     P: Platform<
             Setup = SharedRendererImplementation<NativeDisplay>,
             Backend = RegisteredBackend,
             Error: NamesNextStep + Sync,
-        >,
+        >
 {
-    Ok(P::connect(renderer)
-        .map_err(ErasedFailure::of)?
-        .map_platform(|display| RegisteredDisplay {
-            display: Box::new(display),
-        }))
+}
+
+pub fn add_display<P: RegistrableDisplay>(store: &mut Store) {
+    store.layer(|layer: &mut DisplayLayer| {
+        layer.displays.push(|renderer| {
+            Ok(P::connect(renderer)
+                .map_err(ErasedFailure::of)?
+                .map_platform(|display| RegisteredDisplay {
+                    display: Box::new(display),
+                }))
+        });
+    });
 }
 
 pub struct RegisteredDisplay {
@@ -80,7 +87,7 @@ trait ErasedDisplay: Send {
     ) -> Result<(), ErasedFailure>;
 }
 
-impl<P: Platform<Backend = RegisteredBackend, Error: NamesNextStep + Sync>> ErasedDisplay for P {
+impl<P: RegistrableDisplay> ErasedDisplay for P {
     fn capabilities(&self) -> BTreeSet<Capability> {
         Platform::capabilities(self)
     }
@@ -104,12 +111,18 @@ impl Platform for RegisteredDisplay {
     type Control = AnyControl;
 
     fn connect(registered: Store) -> Result<Connection<Self>, RegisteredDisplayError> {
-        let connect = (registered.get::<DisplayLayer>())
-            .and_then(|layer| layer.displays.first().copied())
+        let layer = (registered.get::<DisplayLayer>())
             .ok_or(RegisteredDisplayError::NoDisplayRegistered)?;
         let renderer = first_registered_renderer::<NativeDisplay>(&registered)
             .ok_or(RegisteredDisplayError::NoRendererRegistered)?;
-        connect(renderer).map_err(RegisteredDisplayError::Connect)
+        let mut failures = Vec::new();
+        for connect in &layer.displays {
+            match connect(Arc::clone(&renderer)) {
+                Ok(connection) => return Ok(connection),
+                Err(failure) => failures.push(failure),
+            }
+        }
+        Err(RegisteredDisplayError::Connect(failures))
     }
 
     fn capabilities(&self) -> BTreeSet<Capability> {
