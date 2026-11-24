@@ -139,6 +139,16 @@ pub struct PreferenceValues {
     pub contrast: ContrastPreference,
 }
 
+impl PreferenceValues {
+    #[must_use]
+    pub fn with_text_scaling(&self, text_scaling: TextScaling) -> Self {
+        Self {
+            text_scaling,
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Appearance {
     pub reduced_motion: Option<bool>,

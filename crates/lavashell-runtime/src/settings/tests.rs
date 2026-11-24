@@ -3,7 +3,7 @@ use super::*;
 use crate::preference_reader::PreferenceReader;
 use crate::surface_records::SurfaceRecords;
 use crate::surface_records::test_error::SurfaceRecordsTestError;
-use crate::test_error::TestResult;
+use crate::test_error::{TestError, TestResult};
 use crate::view_actor::ViewError;
 use icu_locale_core::langid;
 use lavashell_core::geometry::Size;
@@ -103,6 +103,22 @@ fn an_appearance_leaves_the_preferences_it_does_not_carry_as_they_were() -> Test
 }
 
 #[test]
+fn a_text_scaling_from_the_host_changes_open_views_and_leaves_the_appearance_alone() -> TestResult {
+    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let reader = open_reader(&mut records)?;
+    records.change_settings(SettingsEvent::Appearance(Appearance {
+        reduced_motion: Some(true),
+        ..Appearance::default()
+    }));
+    let doubled = TextScaling::linear(2.0).ok_or(TestError::Missing("a valid text scaling"))?;
+    records.change_settings(SettingsEvent::TextScaling(doubled));
+    let actual = read(&mut records, &reader)?;
+    assert_eq!(actual.text_scaling.to_dp(12.sp()), 24.dp());
+    assert!(actual.reduced_motion);
+    Ok(())
+}
+
+#[test]
 fn host_facts_replace_the_supplied_ones_while_the_host_has_them() -> TestResult {
     let mut records = SurfaceRecords::new(PreferenceOverrides::default());
     let (surface, _reader) = open_reader(&mut records)?;
@@ -136,6 +152,23 @@ fn languages_reported_by_the_host_replace_the_supplied_ones_unless_empty() -> Te
     assert_eq!(
         platform(&records, surface)?.locales,
         lavashell_test_fixtures::facts().locales
+    );
+    Ok(())
+}
+
+#[test]
+fn a_layout_direction_from_the_host_replaces_the_supplied_one() -> TestResult {
+    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let (surface, _reader) = open_reader(&mut records)?;
+    records.change_settings(SettingsEvent::LayoutDirection(LayoutDirection::RightToLeft));
+    assert_eq!(
+        platform(&records, surface)?.layout_direction,
+        LayoutDirection::RightToLeft
+    );
+    let (new, _reader) = open_reader(&mut records)?;
+    assert_eq!(
+        platform(&records, new)?.layout_direction,
+        LayoutDirection::RightToLeft
     );
     Ok(())
 }

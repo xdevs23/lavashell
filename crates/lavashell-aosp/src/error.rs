@@ -104,6 +104,9 @@ pub enum Error {
     #[cfg(target_os = "android")]
     #[error("cannot read the configuration used by the Context")]
     ReadConfiguration(#[source] jni::errors::Error),
+    #[cfg(target_os = "android")]
+    #[error("cannot read whether animators are enabled")]
+    ReadReducedMotion(#[source] jni::errors::Error),
     #[error("{}", in_order(.0))]
     Several(Vec<Error>),
 }

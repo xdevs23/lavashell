@@ -10,7 +10,7 @@ use crate::layout_size::LayoutSize;
 use crate::native_window::NativeWindow;
 use crate::output::{HostDisplay, report_added, report_display};
 use crate::platform::AospBackend;
-use crate::settings::{HostConfiguration, report_configuration};
+use crate::settings::{HostConfiguration, ReportedSettings};
 use crate::streams::AospStreams;
 use lavashell_actor::{Closed, lock_ignoring_poison, lock_unpoisoned};
 use lavashell_core::units::Density;
@@ -31,6 +31,7 @@ pub(crate) enum HostMessage {
     Motion(MotionEvent),
     DisplayChanged(HostDisplay),
     ConfigurationChanged(HostConfiguration),
+    ReducedMotionChanged(bool),
     LayoutSize(Option<LayoutSize>),
     Requests,
     Streams(StreamTask<AospStreams>),
@@ -40,6 +41,7 @@ struct HostStart {
     messages: mpsc::Receiver<HostMessage>,
     display: HostDisplay,
     configuration: HostConfiguration,
+    reduced_motion: bool,
 }
 
 pub struct HostLink {
@@ -59,15 +61,16 @@ impl HostLink {
             messages,
             display,
             configuration,
+            reduced_motion,
         } = start;
         let PlatformLinks { reports, requests } = links;
+        let mut state = HostState::new(display.density, reduced_motion);
         report_added(display, &reports);
-        report_configuration(configuration, &reports);
+        state.settings.report_configuration(configuration, &reports);
         let wake = channel.sender.clone();
         requests.on_arrival(move || {
             let _ended_platform_reads_nothing = wake.send(HostMessage::Requests);
         });
-        let mut state = HostState::new(display.density);
         let served = execute_messages(&messages, &requests, &reports, &mut state);
         let awaiting = AwaitingRunEnd {
             messages,
@@ -96,13 +99,15 @@ fn execute_messages(
 pub(crate) struct HostState {
     pub(crate) surface: HostSurface,
     translator: MotionTranslator,
+    settings: ReportedSettings,
 }
 
 impl HostState {
-    pub(crate) fn new(density: Density) -> Self {
+    pub(crate) fn new(density: Density, reduced_motion: bool) -> Self {
         Self {
             surface: HostSurface::new(density),
             translator: MotionTranslator::default(),
+            settings: ReportedSettings::new(reduced_motion),
         }
     }
 
@@ -140,7 +145,10 @@ impl HostState {
             }
             HostMessage::LayoutSize(size) => surface.change_layout_size(size, reports)?,
             HostMessage::ConfigurationChanged(configuration) => {
-                report_configuration(configuration, reports);
+                (self.settings).report_configuration(configuration, reports);
+            }
+            HostMessage::ReducedMotionChanged(reduced_motion) => {
+                (self.settings).report_reduced_motion(reduced_motion, reports);
             }
             HostMessage::Streams(task) => reports.run_on_streams(task),
         }
@@ -181,12 +189,17 @@ pub struct RunEnded;
 
 impl AospHost {
     #[must_use]
-    pub fn new(display: HostDisplay, configuration: HostConfiguration) -> Self {
+    pub fn new(
+        display: HostDisplay,
+        configuration: HostConfiguration,
+        reduced_motion: bool,
+    ) -> Self {
         let (sender, messages) = mpsc::channel();
         let start = HostStart {
             messages,
             display,
             configuration,
+            reduced_motion,
         };
         Self(Arc::new(Channel {
             sender,
@@ -233,6 +246,10 @@ impl AospHost {
 
     pub fn configuration_changed(&self, configuration: HostConfiguration) {
         self.send(HostMessage::ConfigurationChanged(configuration));
+    }
+
+    pub fn reduced_motion_changed(&self, reduced_motion: bool) {
+        self.send(HostMessage::ReducedMotionChanged(reduced_motion));
     }
 
     pub fn motion(&self, event: MotionEvent) {

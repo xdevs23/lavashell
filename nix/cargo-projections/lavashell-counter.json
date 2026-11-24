@@ -2822,9 +2822,9 @@
       },
       {
         "name": "zerovec-derive",
-        "version": "0.11.7",
+        "version": "0.11.6",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a",
+        "checksum": "34df6fc39dbd26ddc9c10e6a2984476e13acce22e64e4487636ef494369225da",
         "dependencies": [
           "proc-macro2",
           "quote",
@@ -2882,7 +2882,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "1a670126dda715702c63d6399f59e687085844e4642234a25a0dec5bee4ef751"
+      "registry": "065b8606d6286c6ead38c36bd88cf9d0c9046d3d941d1581c9e8b172a8684427"
     }
   }
 }

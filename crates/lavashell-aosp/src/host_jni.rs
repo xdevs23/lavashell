@@ -8,9 +8,12 @@ use jni::signature::MethodSignature;
 use jni::strings::JNIStr;
 use jni::sys::{jboolean, jfloat, jint};
 use jni::{Env, JValue, JValueOwned, jni_sig, jni_str};
-use lavashell_core::units::{Px, RefreshRate};
+use lavashell_core::units::{Dp, Px, RefreshRate, Sp};
 
 const REFERENCES_PER_LOCALE: usize = 2;
+const TYPED_VALUE: &JNIStr = jni_str!("android/util/TypedValue");
+// The sizes at which FontScaleConverterFactory of AOSP defines its font scale tables, checked on 2026-11-23.
+const FONT_SCALE_TABLE_SIZES: [jfloat; 9] = [8.0, 10.0, 12.0, 14.0, 18.0, 20.0, 24.0, 30.0, 100.0];
 
 pub fn display_of(env: &mut Env<'_>, context: &JObject<'_>) -> Result<HostDisplay, Error> {
     ensure_no_exception(env)?;
@@ -26,17 +29,26 @@ pub fn configuration_of(
     Ok(HostConfiguration::from(reading))
 }
 
+pub fn reduced_motion_of(env: &mut Env<'_>) -> Result<bool, Error> {
+    ensure_no_exception(env)?;
+    let animators_enabled = env
+        .call_static_method(
+            jni_str!("android/animation/ValueAnimator"),
+            jni_str!("areAnimatorsEnabled"),
+            jni_sig!("()Z"),
+            &[],
+        )
+        .and_then(JValueOwned::z)
+        .map_err(Error::ReadReducedMotion)?;
+    Ok(!animators_enabled)
+}
+
 fn read_display(env: &mut Env<'_>, context: &JObject<'_>) -> jni::errors::Result<DisplayReading> {
     let bounds = maximum_window_bounds(env, context)?;
     let width = int_of(env, &bounds, jni_str!("width"))?;
     let height = int_of(env, &bounds, jni_str!("height"))?;
     let resources = resources_of(env, context)?;
-    let metrics = object_of(
-        env,
-        &resources,
-        jni_str!("getDisplayMetrics"),
-        jni_sig!("()Landroid/util/DisplayMetrics;"),
-    )?;
+    let metrics = display_metrics_of(env, &resources)?;
     let density_dpi = env
         .get_field(&metrics, jni_str!("densityDpi"), jni_sig!("I"))
         .and_then(JValueOwned::i)?;
@@ -122,21 +134,88 @@ fn read_configuration(
         jni_str!("getConfiguration"),
         jni_sig!("()Landroid/content/res/Configuration;"),
     )?;
-    let night_mode_active = bool_of(env, &configuration, jni_str!("isNightModeActive"))?;
+    let metrics = display_metrics_of(env, &resources)?;
+    Ok(ConfigurationReading {
+        night_mode_active: bool_of(env, &configuration, jni_str!("isNightModeActive"))?,
+        language_tags: language_tags(env, &configuration)?,
+        text_sizes: text_sizes(env, &metrics)?,
+        right_to_left: is_right_to_left(env, &configuration)?,
+    })
+}
+
+fn language_tags(
+    env: &mut Env<'_>,
+    configuration: &JObject<'_>,
+) -> jni::errors::Result<Vec<String>> {
     let list = object_of(
         env,
-        &configuration,
+        configuration,
         jni_str!("getLocales"),
         jni_sig!("()Landroid/os/LocaleList;"),
     )?;
     let count = int_of(env, &list, jni_str!("size"))?;
-    let language_tags = (0..count)
+    (0..count)
         .map(|index| language_tag(env, &list, index))
-        .collect::<jni::errors::Result<_>>()?;
-    Ok(ConfigurationReading {
-        night_mode_active,
-        language_tags,
-    })
+        .collect()
+}
+
+fn text_sizes(env: &mut Env<'_>, metrics: &JObject<'_>) -> jni::errors::Result<Vec<(Sp, Dp)>> {
+    let sp = static_int_of(env, TYPED_VALUE, jni_str!("COMPLEX_UNIT_SP"))?;
+    let dip = static_int_of(env, TYPED_VALUE, jni_str!("COMPLEX_UNIT_DIP"))?;
+    let pixels_per_dp = applied_dimension(env, metrics, dip, 1.0)?;
+    (FONT_SCALE_TABLE_SIZES.into_iter())
+        .map(|size| {
+            let pixels = applied_dimension(env, metrics, sp, size)?;
+            let scaled = Dp::new(f64::from(pixels / pixels_per_dp));
+            Ok((Sp::new(f64::from(size)), scaled))
+        })
+        .collect()
+}
+
+fn applied_dimension(
+    env: &mut Env<'_>,
+    metrics: &JObject<'_>,
+    unit: jint,
+    value: jfloat,
+) -> jni::errors::Result<jfloat> {
+    let arguments = [
+        JValue::Int(unit),
+        JValue::Float(value),
+        JValue::Object(metrics),
+    ];
+    env.call_static_method(
+        TYPED_VALUE,
+        jni_str!("applyDimension"),
+        jni_sig!("(IFLandroid/util/DisplayMetrics;)F"),
+        &arguments,
+    )
+    .and_then(JValueOwned::f)
+}
+
+fn is_right_to_left(env: &mut Env<'_>, configuration: &JObject<'_>) -> jni::errors::Result<bool> {
+    let direction = int_of(env, configuration, jni_str!("getLayoutDirection"))?;
+    let right_to_left = static_int_of(
+        env,
+        jni_str!("android/view/View"),
+        jni_str!("LAYOUT_DIRECTION_RTL"),
+    )?;
+    Ok(direction == right_to_left)
+}
+
+fn static_int_of(env: &mut Env<'_>, class: &JNIStr, field: &JNIStr) -> jni::errors::Result<jint> {
+    (env.get_static_field(class, field, jni_sig!("I"))).and_then(JValueOwned::i)
+}
+
+fn display_metrics_of<'local>(
+    env: &mut Env<'local>,
+    resources: &JObject<'_>,
+) -> jni::errors::Result<JObject<'local>> {
+    object_of(
+        env,
+        resources,
+        jni_str!("getDisplayMetrics"),
+        jni_sig!("()Landroid/util/DisplayMetrics;"),
+    )
 }
 
 fn resources_of<'local>(

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use icu_locale_core::LanguageIdentifier;
-use lavashell_core::platform::{ColorScheme, KeyRepeat, PlatformFacts};
+use lavashell_core::platform::{ColorScheme, KeyRepeat, LayoutDirection, PlatformFacts};
 use lavashell_core::preferences::{PreferenceOverrides, PreferenceSource};
 use lavashell_core::view::View;
 use lavashell_platform::SettingsEvent;
@@ -15,6 +15,7 @@ struct HostFacts {
     key_repeat: HostRepeat,
     color_scheme: Option<ColorScheme>,
     locales: Vec<LanguageIdentifier>,
+    layout_direction: Option<LayoutDirection>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -45,6 +46,13 @@ impl HostSettings {
                 self.facts.key_repeat = HostRepeat::Reported(repeat);
             }
             SettingsEvent::Locales(locales) => self.facts.locales = locales,
+            SettingsEvent::TextScaling(text_scaling) => {
+                let system = self.preferences.system().with_text_scaling(text_scaling);
+                self.preferences.set_system(system);
+            }
+            SettingsEvent::LayoutDirection(direction) => {
+                self.facts.layout_direction = Some(direction);
+            }
         }
     }
 
@@ -68,6 +76,9 @@ impl HostFacts {
         }
         if !self.locales.is_empty() {
             facts.locales.clone_from(&self.locales);
+        }
+        if let Some(direction) = self.layout_direction {
+            facts.layout_direction = direction;
         }
         facts
     }

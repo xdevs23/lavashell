@@ -34,13 +34,15 @@ impl StreamRoundTrip {
         format: StreamFormat,
         display: HostDisplay,
         configuration: HostConfiguration,
+        reduced_motion: bool,
     ) -> Result<Self, NativeMethodError> {
         let (width, height) = sizes.default_lengths();
         let (mut target, ended) = TargetReader::new(width, height)?;
         let window = (target.reader.window()).map_err(NativeMethodError::CreateTarget)?;
         let (requested, panes) = mailbox();
         let size = Size::from_px(width.px(), height.px(), display.density);
-        let run = Run::start(AospHost::new(display, configuration), size, panes, ended)?;
+        let host = AospHost::new(display, configuration, reduced_motion);
+        let run = Run::start(host, size, panes, ended)?;
         run.host.surface_created(NativeWindow::new(window));
         target.read_next_frame(|_| Ok(()))?;
         let (notify, arrived) = mpsc::channel();

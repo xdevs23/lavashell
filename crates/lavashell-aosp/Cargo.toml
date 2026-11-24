@@ -20,6 +20,7 @@ lavashell-platform.workspace = true
 lavashell-renderer.workspace = true
 lavashell-vulkan-renderer.workspace = true
 lavashell-vulkan.workspace = true
+log.workspace = true
 ndk.workspace = true
 ndk-sys.workspace = true
 num-traits.workspace = true

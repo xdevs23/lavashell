@@ -9,7 +9,8 @@ use ::jni::objects::{JIntArray, JLongArray, JObject, JPrimitiveArray, TypeArray}
 use ::jni::sys::{jboolean, jfloat, jint, jlong};
 use ::jni::{Env, EnvUnowned, JValue, jni_mangle, jni_sig, jni_str};
 use lavashell_aosp::{
-    BufferSizes, StreamFormat, configuration_of, display_of, motion_event_of, surface_of_window,
+    BufferSizes, StreamFormat, configuration_of, display_of, motion_event_of, reduced_motion_of,
+    surface_of_window,
 };
 use lavashell_core::prelude::PixelSize;
 use lavashell_error_chain::message_chain;
@@ -40,8 +41,11 @@ native_methods! {
             let display = display_of(env, &context).map_err(NativeMethodError::ReadDisplay)?;
             let configuration =
                 configuration_of(env, &context).map_err(NativeMethodError::ReadConfiguration)?;
+            let reduced_motion =
+                reduced_motion_of(env).map_err(NativeMethodError::ReadReducedMotion)?;
             let format = to_stream_format(format)?;
-            let round_trip = StreamRoundTrip::new(sizes, format, display, configuration)?;
+            let round_trip =
+                StreamRoundTrip::new(sizes, format, display, configuration, reduced_motion)?;
             with_round_trips(|round_trips| round_trips.insert(round_trip))
         })
     }

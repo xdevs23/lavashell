@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use icu_locale_core::LanguageIdentifier;
 use lavashell_actor::{Merge, MergeEffect};
-use lavashell_core::platform::KeyRepeat;
-use lavashell_core::preferences::Appearance;
+use lavashell_core::platform::{KeyRepeat, LayoutDirection};
+use lavashell_core::preferences::{Appearance, TextScaling};
 use std::mem::{self, Discriminant};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -10,6 +10,8 @@ pub enum SettingsEvent {
     Appearance(Appearance),
     KeyRepeat(Option<KeyRepeat>),
     Locales(Vec<LanguageIdentifier>),
+    TextScaling(TextScaling),
+    LayoutDirection(LayoutDirection),
 }
 
 impl Merge for SettingsEvent {

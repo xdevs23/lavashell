@@ -11,8 +11,8 @@ use crate::streams::AospStreams;
 use icu_locale_core::langid;
 use lavashell_actor::{Merge, MergeEffect, Receiver, Sender, SystemClock, mailbox};
 use lavashell_core::output::{MonitorInfo, OutputRequest};
-use lavashell_core::platform::ColorScheme;
-use lavashell_core::preferences::Appearance;
+use lavashell_core::platform::{ColorScheme, LayoutDirection};
+use lavashell_core::preferences::{Appearance, TextScaling};
 use lavashell_core::prelude::{Density, DpExt, PixelScale, Point, PxExt, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{PointerKind, TouchId};
@@ -34,6 +34,7 @@ const SURFACE_2: SurfaceId = SurfaceId::numbered(2);
 const SURFACE: SurfaceId = SurfaceId::numbered(1);
 
 const REFRESH: Duration = Duration::from_millis(16);
+const REDUCED_MOTION: bool = true;
 
 #[derive(Debug, PartialEq)]
 enum Sent {
@@ -96,7 +97,7 @@ impl Host {
         let (requests, received) = mailbox();
         report_added(display, &reports);
         Self {
-            state: HostState::new(display.density),
+            state: HostState::new(display.density, REDUCED_MOTION),
             requests,
             received,
             reports,
@@ -235,18 +236,44 @@ fn configuration(color_scheme: ColorScheme) -> HostConfiguration {
     HostConfiguration {
         color_scheme,
         locales: vec![langid!("en")],
+        text_scaling: Some(TextScaling::default()),
+        layout_direction: LayoutDirection::RightToLeft,
     }
 }
 
-fn settings(color_scheme: ColorScheme) -> [Sent; 2] {
-    let appearance = Appearance {
+fn appearance(color_scheme: ColorScheme, reduced_motion: bool) -> SettingsEvent {
+    SettingsEvent::Appearance(Appearance {
+        reduced_motion: Some(reduced_motion),
         color_scheme: Some(color_scheme),
         ..Appearance::default()
-    };
+    })
+}
+
+fn settings(color_scheme: ColorScheme) -> [Sent; 4] {
     [
-        Sent::Settings(SettingsEvent::Appearance(appearance)),
-        Sent::Settings(SettingsEvent::Locales(vec![langid!("en")])),
+        appearance(color_scheme, REDUCED_MOTION),
+        SettingsEvent::Locales(vec![langid!("en")]),
+        SettingsEvent::TextScaling(TextScaling::default()),
+        SettingsEvent::LayoutDirection(LayoutDirection::RightToLeft),
     ]
+    .map(Sent::Settings)
+}
+
+fn host_with(configuration: HostConfiguration) -> AospHost {
+    AospHost::new(display(Density::ONE), configuration, REDUCED_MOTION)
+}
+
+fn served_without_requests(host: AospHost) -> Result<Vec<Sent>, TestError> {
+    let (requests, received) = mailbox();
+    drop(requests);
+    let (reports, sent) = reports();
+    host.serve(|link| {
+        link.serve(PlatformLinks {
+            reports,
+            requests: received,
+        })
+    })??;
+    Ok(sent.take_arrived()?)
 }
 
 fn configured(surface: SurfaceId, width: i32, height: i32) -> Sent {
@@ -515,7 +542,7 @@ fn a_destroy_or_a_release_of_another_surface_fails() -> Result<(), TestError> {
 
 #[test]
 fn a_run_inside_serve_reports_the_host_and_ends_with_its_requests() -> Result<(), TestError> {
-    let host = AospHost::new(display(Density::ONE), configuration(ColorScheme::Light));
+    let host = host_with(configuration(ColorScheme::Light));
     host.surface_created(window(&DisplaySurface::new(SIDE, SIDE)));
     host.frame();
     let (requests, received) = mailbox();
@@ -542,20 +569,42 @@ fn a_run_inside_serve_reports_the_host_and_ends_with_its_requests() -> Result<()
 
 #[test]
 fn a_configuration_change_reaches_the_runtime_as_settings() -> Result<(), TestError> {
-    let host = AospHost::new(display(Density::ONE), configuration(ColorScheme::Light));
+    let host = host_with(configuration(ColorScheme::Light));
     host.configuration_changed(configuration(ColorScheme::Dark));
-    let (requests, received) = mailbox();
-    drop(requests);
-    let (reports, sent) = reports();
-    host.serve(|link| {
-        link.serve(PlatformLinks {
-            reports,
-            requests: received,
-        })
-    })??;
     let mut reported = added(SIDE);
     reported.extend(settings(ColorScheme::Light));
     reported.extend(settings(ColorScheme::Dark));
-    assert_eq!(sent.take_arrived()?, reported);
+    assert_eq!(served_without_requests(host)?, reported);
+    Ok(())
+}
+
+#[test]
+fn a_configuration_without_a_text_scaling_reports_every_other_setting() -> Result<(), TestError> {
+    let host = host_with(HostConfiguration {
+        text_scaling: None,
+        ..configuration(ColorScheme::Light)
+    });
+    let mut reported = added(SIDE);
+    reported.extend(
+        settings(ColorScheme::Light)
+            .into_iter()
+            .filter(|sent| !matches!(sent, Sent::Settings(SettingsEvent::TextScaling(_)))),
+    );
+    assert_eq!(served_without_requests(host)?, reported);
+    Ok(())
+}
+
+#[test]
+fn a_reduced_motion_change_during_a_run_reaches_the_runtime_with_the_color_scheme()
+-> Result<(), TestError> {
+    let host = host_with(configuration(ColorScheme::Dark));
+    host.reduced_motion_changed(!REDUCED_MOTION);
+    let mut reported = added(SIDE);
+    reported.extend(settings(ColorScheme::Dark));
+    reported.push(Sent::Settings(appearance(
+        ColorScheme::Dark,
+        !REDUCED_MOTION,
+    )));
+    assert_eq!(served_without_requests(host)?, reported);
     Ok(())
 }

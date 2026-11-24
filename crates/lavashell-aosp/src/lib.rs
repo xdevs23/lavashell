@@ -38,7 +38,7 @@ pub use error::Error;
 pub use hardware_buffer::{HardwareBufferMemory, PropertiesError};
 pub use host::{AospError, AospHost, HostLink, RunEnded};
 #[cfg(target_os = "android")]
-pub use host_jni::{configuration_of, display_of};
+pub use host_jni::{configuration_of, display_of, reduced_motion_of};
 pub use input::{
     HistoricalPositions, MotionEvent, PixelPosition, TouchAction, TouchPointer, TouchPositions,
 };
