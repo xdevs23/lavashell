@@ -2258,6 +2258,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-renderer",
+          "raw-window-handle",
           "thiserror 2.0.21"
         ]
       },
@@ -2295,6 +2296,7 @@
           "lavashell-test-fixtures",
           "lavashell-vulkan",
           "log",
+          "raw-window-handle",
           "skia-safe",
           "thiserror 2.0.21"
         ]
@@ -2344,6 +2346,7 @@
           "lavashell-actor",
           "lavashell-error-chain",
           "log",
+          "raw-window-handle",
           "thiserror 2.0.21"
         ]
       },

@@ -2,6 +2,7 @@
 use crate::SwapchainProperty;
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use raw_window_handle::HandleError;
 use std::ffi::{CStr, FromBytesUntilNulError};
 use std::num::TryFromIntError;
 use std::str::Utf8Error;
@@ -111,6 +112,12 @@ pub enum Error {
     QueryResults(#[source] vk::Result),
     #[error("the native window is already destroyed")]
     DestroyedWindow,
+    #[error("cannot read the handle of the native display or window")]
+    NativeHandle(#[source] HandleError),
+    #[error(
+        "the native display or window returns a handle that the surface extension does not accept"
+    )]
+    UnsupportedNativeHandle,
     #[error("cannot create a surface")]
     CreateSurface(#[source] vk::Result),
     #[error("cannot query whether the surface presents")]
@@ -188,6 +195,9 @@ impl NamesNextStep for Error {
             | Self::TimestampPeriod(_)
             | Self::SurfacePresentation
             | Self::SwapchainRequest(_) => NextStep::UpdateGraphicsDriver,
+            Self::UnsupportedNativeHandle | Self::NativeHandle(HandleError::NotSupported) => {
+                NextStep::UseSupportingPlatform
+            }
             Self::QueueFamily(_)
             | Self::UnknownImageState
             | Self::TargetLayout(_)
@@ -199,6 +209,7 @@ impl NamesNextStep for Error {
             | Self::ExportedMemoryMismatch
             | Self::TimestampDuration(_)
             | Self::DestroyedWindow
+            | Self::NativeHandle(_)
             | Self::PresentTime(_) => NextStep::ReportTheFailure,
         }
     }

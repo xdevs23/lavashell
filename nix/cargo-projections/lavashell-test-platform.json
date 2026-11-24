@@ -715,6 +715,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-renderer",
+          "raw-window-handle",
           "thiserror"
         ]
       },
@@ -1028,6 +1029,12 @@
         "version": "6.0.0",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+      },
+      {
+        "name": "raw-window-handle",
+        "version": "0.6.2",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
       },
       {
         "name": "regex",
@@ -1682,7 +1689,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "23620014a2e7c17e93d464d35a64c75fcc9372e7f86eb97be57173126fdd67ef"
+      "registry": "fa266432f042b8edf34e8813f52adcfa8489ee29565c1507b04554536cbd3eb5"
     }
   }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::prelude::{FrameTime, ScaledViewport};
 use lavashell_core::surface::SurfaceState;
+use lavashell_error_chain::next_step::NamesNextStep;
 use lavashell_renderer::skia::Canvas;
 use std::time::Duration;
 
@@ -19,8 +20,8 @@ pub enum FrameOutcome {
     Stale,
 }
 
-pub trait SurfaceControl {
-    type Error: std::error::Error + Send + 'static;
+pub trait SurfaceControl: 'static {
+    type Error: std::error::Error + NamesNextStep + Send + Sync + 'static;
     type Message: Send;
 
     fn receive(&mut self, message: Self::Message);

@@ -10,7 +10,7 @@ mod protocol_serial;
 #[cfg(test)]
 mod test_error;
 mod translator;
-mod wayland_presentation;
+mod wayland_display;
 
 use smithay_client_toolkit as sctk;
 

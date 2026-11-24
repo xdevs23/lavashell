@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#![forbid(unsafe_code)]
 
 mod accessibility;
 mod backend;
@@ -10,9 +9,11 @@ mod drag;
 mod event;
 mod focus_grab;
 mod input;
+mod native_window;
 mod output;
 mod panel;
 mod platform;
+mod registered_backend;
 mod request;
 mod session_lock;
 mod settings;
@@ -43,9 +44,11 @@ pub use input::{
     Button, DeviceEvent, InputRequest, InputSerial, KeyAction, KeyboardDevice, MovingTouch,
     PointerDevice, PointerPress, PressState, TouchFrame, TouchMotion,
 };
+pub use native_window::{NativeDisplay, NativeWindow};
 pub use output::{OutputEvent, OutputId};
 pub use panel::{KeyboardMode, PanelRequest};
 pub use platform::{Connection, HostFacts, Platform, PlatformLinks, Reports, SurfaceAttachment};
+pub use registered_backend::{AnyControl, RegisteredBackend, RegisteredRenderer};
 pub use request::PlatformRequest;
 pub use session_lock::{SessionLockEvent, SessionLockRequest};
 pub use settings::SettingsEvent;

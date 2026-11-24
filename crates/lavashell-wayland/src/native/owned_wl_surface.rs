@@ -1,20 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::sctk;
-use crate::wayland_presentation::wayland_functions;
-use ash::vk;
-use lavashell_vulkan::{Instance, Window};
+use crate::wayland_display::WaylandDisplay;
+use lavashell_platform::NativeWindow;
+use raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WaylandWindowHandle,
+    WindowHandle,
+};
 use sctk::reexports::client::Proxy;
 use sctk::reexports::client::backend::Backend;
 use sctk::reexports::client::protocol::wl_surface::WlSurface;
+use std::ptr::NonNull;
 
 pub(crate) struct OwnedWlSurface {
     surface: WlSurface,
-    backend: Backend,
+    display: WaylandDisplay,
 }
 
 impl OwnedWlSurface {
     pub(crate) fn new(surface: WlSurface, backend: Backend) -> Self {
-        Self { surface, backend }
+        Self {
+            surface,
+            display: WaylandDisplay::new(backend),
+        }
     }
 
     pub(crate) fn wl(&self) -> &WlSurface {
@@ -22,32 +29,27 @@ impl OwnedWlSurface {
     }
 }
 
-// SAFETY: A `Surface` destroys the handle that `create_surface` returns and cannot check it, so the trait is unsafe.
-// `create_surface` creates a new surface of `instance` for the `wl_surface`, and only the `Surface` that receives the
-// surface destroys it. Only the drop of this value destroys the `wl_surface`, and the `wl_display` is connected as long
-// as the backend exists, so both exist as long as this value does.
-unsafe impl Window for OwnedWlSurface {
-    fn create_surface(
-        &self,
-        instance: &Instance,
-    ) -> Result<vk::SurfaceKHR, lavashell_vulkan::Error> {
-        let functions = wayland_functions(instance)?;
-        let proxy = self.surface.id().as_ptr();
-        if proxy.is_null() {
-            return Err(lavashell_vulkan::Error::DestroyedWindow);
-        }
-        let info = vk::WaylandSurfaceCreateInfoKHR::default()
-            .display(self.backend.display_ptr().cast())
-            .surface(proxy.cast());
-        // SAFETY: ash 0.38 has no safe form of vkCreateWaylandSurfaceKHR, and the maintained crates cannot make a
-        // surface from a `wl_surface` safely. The instance has the extension enabled, as `wayland_functions` checked.
-        // The display pointer is the live `wl_display` of the backend, and the proxy pointer is non-null, so the
-        // `wl_surface` is not destroyed yet. The `Surface` contains an `Arc` of this value, so both outlive the
-        // Vulkan surface.
-        unsafe { functions.create_wayland_surface(&info, None) }
-            .map_err(lavashell_vulkan::Error::CreateSurface)
+impl HasDisplayHandle for OwnedWlSurface {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        self.display.display_handle()
     }
 }
+
+impl HasWindowHandle for OwnedWlSurface {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let proxy =
+            NonNull::new(self.surface.id().as_ptr().cast()).ok_or(HandleError::Unavailable)?;
+        // SAFETY: raw-window-handle has no safe way to make a handle from a pointer. The proxy pointer is non-null, so
+        // the `wl_surface` is not destroyed yet. Only dropping this value destroys it, and the handle borrows this
+        // value.
+        Ok(unsafe { WindowHandle::borrow_raw(WaylandWindowHandle::new(proxy).into()) })
+    }
+}
+
+// SAFETY: A renderer keeps the raw `wl_surface` and `wl_display` of the handles past their borrow, so the trait is
+// unsafe. Only dropping this value destroys the `wl_surface`, and this value stores the display whose backend is
+// connected as long as it exists, so both are valid for the whole life of this value.
+unsafe impl NativeWindow for OwnedWlSurface {}
 
 impl Drop for OwnedWlSurface {
     fn drop(&mut self) {

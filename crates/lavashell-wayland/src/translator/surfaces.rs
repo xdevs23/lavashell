@@ -11,10 +11,9 @@ use crate::sctk;
 use crate::{Error, LayerError, WindowControlError};
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{
-    AccessibilityRequest, PanelRequest, PointerPress, Role, SurfaceAttachment, SurfaceEvent,
-    SurfaceRequest, SurfaceSpec, WindowControlRequest,
+    AccessibilityRequest, NativeWindow, PanelRequest, PointerPress, Role, SurfaceAttachment,
+    SurfaceEvent, SurfaceRequest, SurfaceSpec, WindowControlRequest,
 };
-use lavashell_renderer_vulkan::VulkanWindow;
 use sctk::reexports::client::protocol::wl_seat::WlSeat;
 use sctk::reexports::client::protocol::wl_surface;
 use std::sync::Arc;
@@ -145,8 +144,8 @@ impl Translator {
             return Ok(());
         };
         let control = self.surface_control(surface, &wl, &extensions, &spec.role, role_control);
-        let vulkan_window: VulkanWindow = window.clone();
-        let attach = spec.attach(surface, vulkan_window, control);
+        let native_window: Arc<dyn NativeWindow> = window.clone();
+        let attach = spec.attach(surface, native_window, control);
         let accessibility = Bridge::new(surface, self.view.clone());
         let native = Surface::new(window, extensions, role, accessibility);
         self.surfaces.insert(surface, native);

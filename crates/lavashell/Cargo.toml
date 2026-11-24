@@ -16,7 +16,6 @@ desktop = [
     "dep:lavashell-desktop-settings",
     "dep:lavashell-desktop-settings-freedesktop",
     "dep:lavashell-platform",
-    "dep:lavashell-store",
     "dep:thiserror",
 ]
 
@@ -37,7 +36,7 @@ lavashell-desktop = { workspace = true, optional = true }
 lavashell-desktop-settings = { workspace = true, optional = true }
 lavashell-desktop-settings-freedesktop = { workspace = true, optional = true }
 lavashell-platform = { workspace = true, optional = true }
-lavashell-store = { workspace = true, optional = true }
+lavashell-store.workspace = true
 lavashell-wayland.workspace = true
 thiserror = { workspace = true, optional = true }
 

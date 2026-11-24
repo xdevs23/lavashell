@@ -1,17 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 
-enum WindowTarget {}
+struct Window;
+
+impl RendererTarget for Window {
+    type Renderer = ();
+}
+
+struct Printer;
+
+impl RendererTarget for Printer {
+    type Renderer = ();
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("the test device is lost")]
 struct DeviceLost;
 
 #[derive(Debug, thiserror::Error)]
-#[error("the test renderer does not start")]
-struct StartRefused(#[source] DeviceLost);
+#[error("the test renderer does not draw on the window")]
+struct WindowRefused(#[source] DeviceLost);
 
-impl NamesNextStep for StartRefused {
+impl NamesNextStep for WindowRefused {
     fn next_step(&self) -> NextStep {
         NextStep::UpdateGraphicsDriver
     }
@@ -19,37 +29,43 @@ impl NamesNextStep for StartRefused {
 
 struct RefusingRenderer;
 
-impl RendererImplementation<Offscreen> for RefusingRenderer {
-    fn start(&self, _: Offscreen) -> Result<Box<dyn StartedRenderer>, RendererFailure> {
-        Err(RendererFailure::Start(RendererFailureCause::of(
-            &StartRefused(DeviceLost),
-        )))
+impl RendererImplementation<Window> for RefusingRenderer {
+    fn renderer_for(&self, _: Window) -> Result<(), RendererFailure> {
+        Err(RendererFailure::of(WindowRefused(DeviceLost)))
+    }
+}
+
+struct AcceptingRenderer;
+
+impl RendererImplementation<Window> for AcceptingRenderer {
+    fn renderer_for(&self, _: Window) -> Result<(), RendererFailure> {
+        Ok(())
     }
 }
 
 #[test]
-fn a_renderer_is_offered_only_for_the_target_it_registered_for() {
+fn the_first_renderer_registered_for_a_target_is_chosen_for_it() {
     let mut store = Store::default();
     add_renderer(&mut store, Box::new(RefusingRenderer));
-    add_renderer(&mut store, Box::new(RefusingRenderer));
+    add_renderer(&mut store, Box::new(AcceptingRenderer));
 
-    assert_eq!(registered_renderers::<Offscreen>(&store).count(), 2);
-    assert_eq!(registered_renderers::<WindowTarget>(&store).count(), 0);
+    let chosen = first_registered_renderer::<Window>(&store);
+
+    assert!(chosen.is_some_and(|renderer| renderer.renderer_for(Window).is_err()));
+    assert!(first_registered_renderer::<Printer>(&store).is_none());
 }
 
 #[test]
-fn a_failed_start_carries_every_cause_and_the_next_step_of_the_renderer() {
-    let failure = RefusingRenderer.start(Offscreen).err();
+fn a_refusal_keeps_the_cause_of_the_renderer_and_its_next_step() {
+    let failure = RefusingRenderer.renderer_for(Window).err();
 
-    assert!(matches!(failure, Some(RendererFailure::Start(_))));
     assert_eq!(
         failure.as_ref().map(NamesNextStep::next_step),
         Some(NextStep::UpdateGraphicsDriver)
     );
     assert_eq!(
-        failure.map(message_chain).as_deref(),
-        Some(
-            "the renderer cannot start: the test renderer does not start: the test device is lost"
-        )
+        failure.as_ref().map(ToString::to_string).as_deref(),
+        Some("the test renderer does not draw on the window")
     );
+    assert!((failure.as_ref().and_then(Error::source)).is_some_and(<dyn Error>::is::<DeviceLost>));
 }

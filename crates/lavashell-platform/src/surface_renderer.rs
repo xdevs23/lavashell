@@ -18,9 +18,13 @@ pub trait SurfaceRenderer<C: SurfaceControl, Surface, Streams> {
 
     fn attach(&mut self, attach: Attach<C, Surface>) -> Result<(), Self::Error>;
 
-    fn into_reattachments(self) -> Vec<Reattach<C, Surface>>;
+    fn into_reattachments(self) -> Vec<Reattach<C, Surface>>
+    where
+        Self: Sized;
 
-    fn carry_over_streams(&mut self, lost: &mut Self);
+    fn carry_over_streams(&mut self, lost: &mut Self)
+    where
+        Self: Sized;
 
     fn retire(&mut self, surface: SurfaceId) -> Option<C>;
 

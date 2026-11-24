@@ -1332,6 +1332,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-renderer",
+          "raw-window-handle",
           "thiserror 2.0.21"
         ]
       },
@@ -1369,6 +1370,7 @@
           "lavashell-test-fixtures",
           "lavashell-vulkan",
           "log",
+          "raw-window-handle",
           "skia-safe",
           "thiserror 2.0.21"
         ]
@@ -1418,6 +1420,7 @@
           "lavashell-actor",
           "lavashell-error-chain",
           "log",
+          "raw-window-handle",
           "thiserror 2.0.21"
         ]
       },
@@ -1427,7 +1430,6 @@
         "dependencies": [
           "accesskit",
           "accesskit_unix",
-          "ash",
           "async-channel",
           "atspi-common",
           "futures-lite",
@@ -1438,12 +1440,13 @@
           "lavashell-error-chain",
           "lavashell-event-loop",
           "lavashell-platform",
-          "lavashell-renderer-vulkan",
+          "lavashell-renderer",
+          "lavashell-store",
           "lavashell-test-fixtures",
-          "lavashell-vulkan",
           "log",
           "num-traits",
           "quote",
+          "raw-window-handle",
           "rustix",
           "serde",
           "smithay-client-toolkit",
@@ -1821,6 +1824,12 @@
         "version": "6.0.0",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+      },
+      {
+        "name": "raw-window-handle",
+        "version": "0.6.2",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
       },
       {
         "name": "regex",
@@ -2884,7 +2893,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "4e216dcfed35540b8790fc41e93122fdba075b346bdbf15efe417b9d84ace8f3"
+      "registry": "925ca196de413cbd8a86c49e2ff842786110eb7c437a6bf2dd50e909bf727f6b"
     }
   }
 }

@@ -28,10 +28,13 @@ use crate::native::{
     Control, Grabs, PresentationFeedbackSource, SurfaceProtocols, advertised_outputs,
 };
 use crate::sctk;
-use crate::wayland_presentation::{WaylandBackend, WaylandPresentation};
+use crate::wayland_display::WaylandDisplay;
 use lavashell_actor::SystemClock;
-use lavashell_platform::{Capability, HostFacts, Platform, PlatformLinks, Reports};
-use lavashell_renderer_vulkan::VulkanBackend;
+use lavashell_platform::{
+    Capability, HostFacts, NativeDisplay, Platform, PlatformLinks, RegisteredBackend, Reports,
+};
+use lavashell_renderer::first_registered_renderer;
+use lavashell_store::Store;
 use requests::{Requests, execute_arrived};
 use sctk::compositor::CompositorState;
 use sctk::data_device_manager::DataDeviceManagerState;
@@ -44,8 +47,8 @@ use sctk::shm::Shm;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-type WaylandReports = Reports<Control, WaylandBackend>;
-type WaylandLinks = PlatformLinks<Control, WaylandBackend>;
+type WaylandReports = Reports<Control, RegisteredBackend>;
+type WaylandLinks = PlatformLinks<Control, RegisteredBackend>;
 
 pub struct Wayland {
     connection: Connection,
@@ -60,12 +63,12 @@ pub struct Wayland {
 }
 
 impl Platform for Wayland {
-    type Setup = ();
+    type Setup = Store;
     type Error = Error;
-    type Backend = WaylandBackend;
+    type Backend = RegisteredBackend;
     type Control = Control;
 
-    fn connect((): ()) -> Result<lavashell_platform::Connection<Self>, Error> {
+    fn connect(registered: Store) -> Result<lavashell_platform::Connection<Self>, Error> {
         let connection = Connection::connect_to_env().map_err(ConnectionError::Connect)?;
         let (globals, queue) =
             registry_queue_init::<Translator>(&connection).map_err(ConnectionError::ReadGlobals)?;
@@ -75,8 +78,11 @@ impl Platform for Wayland {
             outputs: advertised_outputs(&globals),
             reports_presentation: presentation.is_some(),
         };
-        let backend =
-            VulkanBackend::without_streams(WaylandPresentation::new(connection.backend()));
+        let display = NativeDisplay::new(WaylandDisplay::new(connection.backend()));
+        let backend = (first_registered_renderer::<NativeDisplay>(&registered))
+            .ok_or(ConnectionError::NoRendererRegistered)?
+            .renderer_for(display)
+            .map_err(ConnectionError::PrepareRenderer)?;
         let wayland = Self {
             protocols: SurfaceProtocols::bind(&globals, &qh),
             focus_grabs: Grabs::bind(&globals, &qh),

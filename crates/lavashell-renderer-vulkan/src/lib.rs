@@ -3,11 +3,12 @@
 mod backend;
 mod color;
 mod error;
+mod native_display;
 pub mod register;
-mod renderer_implementation;
 mod state;
 mod stream;
 pub mod vulkan;
+mod wayland_presentation;
 
 pub use backend::{HeadlessBackend, VulkanBackend, VulkanWindow};
 pub use error::{ContextState, Error};

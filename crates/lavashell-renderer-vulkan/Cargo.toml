@@ -21,6 +21,7 @@ lavashell-vulkan.workspace = true
 skia-safe = { workspace = true, features = ["vulkan"] }
 ash.workspace = true
 log.workspace = true
+raw-window-handle.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

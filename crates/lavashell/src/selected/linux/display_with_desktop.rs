@@ -27,23 +27,24 @@ impl<E: NamesNextStep> NamesNextStep for DisplayWithDesktopError<E> {
     }
 }
 
-impl<D: Platform<Setup = ()>> Platform for DisplayWithDesktop<D> {
+impl<D: Platform<Setup = Store>> Platform for DisplayWithDesktop<D> {
     type Setup = Store;
     type Error = DisplayWithDesktopError<D::Error>;
     type Backend = D::Backend;
     type Control = D::Control;
 
     fn connect(registered: Store) -> Result<Connection<Self>, Self::Error> {
+        let services = DesktopServices::set_up(&registered);
         let Connection {
             platform,
             backend,
             host,
             clock,
-        } = D::connect(()).map_err(DisplayWithDesktopError::Display)?;
+        } = D::connect(registered).map_err(DisplayWithDesktopError::Display)?;
         Ok(Connection {
             platform: Self {
                 display: platform,
-                services: DesktopServices::set_up(&registered),
+                services,
             },
             backend,
             host,

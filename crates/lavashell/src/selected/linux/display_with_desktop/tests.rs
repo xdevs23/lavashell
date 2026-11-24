@@ -32,12 +32,12 @@ struct StandInDisplay {
 }
 
 impl Platform for StandInDisplay {
-    type Setup = ();
+    type Setup = Store;
     type Error = DisplayFailed;
     type Backend = HeadlessBackend;
     type Control = NoControl;
 
-    fn connect((): ()) -> Result<Connection<Self>, DisplayFailed> {
+    fn connect(_registered: Store) -> Result<Connection<Self>, DisplayFailed> {
         Ok(Connection {
             platform: Self { served: Ok(()) },
             backend: None,

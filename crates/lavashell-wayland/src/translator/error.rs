@@ -3,6 +3,7 @@ use crate::error::next_step_after;
 use crate::sctk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_event_loop::EventLoopFailure;
+use lavashell_renderer::RendererFailure;
 use sctk::reexports::client::ConnectError;
 use sctk::reexports::client::backend::WaylandError;
 use sctk::reexports::client::globals::{BindError, GlobalError};
@@ -19,6 +20,10 @@ pub enum ConnectionError {
     BindShm(#[source] BindError),
     #[error("wl_compositor could not be bound")]
     BindCompositor(#[source] BindError),
+    #[error("no renderer is registered for the display")]
+    NoRendererRegistered,
+    #[error("the registered renderer cannot draw on the display")]
+    PrepareRenderer(#[source] RendererFailure),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -38,8 +43,11 @@ impl NamesNextStep for ConnectionError {
             Self::ReadGlobals(GlobalError::Backend(error)) | Self::Flush(error) => {
                 next_step_after(error)
             }
-            Self::ReadGlobals(GlobalError::InvalidId(_)) => NextStep::ReportTheFailure,
+            Self::ReadGlobals(GlobalError::InvalidId(_)) | Self::NoRendererRegistered => {
+                NextStep::ReportTheFailure
+            }
             Self::BindShm(_) | Self::BindCompositor(_) => NextStep::UseSupportingPlatform,
+            Self::PrepareRenderer(error) => error.next_step(),
         }
     }
 }

@@ -88,6 +88,41 @@ pub struct Attach<C, W> {
     pub control: C,
 }
 
+impl<C, W> Attach<C, W> {
+    pub fn map_control<D>(self, control: impl FnOnce(C) -> D) -> Attach<D, W> {
+        Attach {
+            surface: self.surface,
+            window: self.window,
+            alpha: self.alpha,
+            output: self.output,
+            hdr_metadata: self.hdr_metadata,
+            control: control(self.control),
+        }
+    }
+
+    pub fn try_map_control<D>(self, control: impl FnOnce(C) -> Option<D>) -> Option<Attach<D, W>> {
+        Some(Attach {
+            surface: self.surface,
+            window: self.window,
+            alpha: self.alpha,
+            output: self.output,
+            hdr_metadata: self.hdr_metadata,
+            control: control(self.control)?,
+        })
+    }
+
+    pub fn map_window<V>(self, window: impl FnOnce(W) -> V) -> Attach<C, V> {
+        Attach {
+            surface: self.surface,
+            window: window(self.window),
+            alpha: self.alpha,
+            output: self.output,
+            hdr_metadata: self.hdr_metadata,
+            control: self.control,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SurfaceAlpha {
     Opaque,

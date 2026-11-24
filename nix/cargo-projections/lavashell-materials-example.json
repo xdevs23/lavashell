@@ -1436,6 +1436,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-renderer",
+          "raw-window-handle",
           "thiserror 2.0.21"
         ]
       },
@@ -1473,6 +1474,7 @@
           "lavashell-test-fixtures",
           "lavashell-vulkan",
           "log",
+          "raw-window-handle",
           "skia-safe",
           "thiserror 2.0.21"
         ]
@@ -1548,6 +1550,7 @@
           "lavashell-actor",
           "lavashell-error-chain",
           "log",
+          "raw-window-handle",
           "thiserror 2.0.21"
         ]
       },
@@ -1557,7 +1560,6 @@
         "dependencies": [
           "accesskit",
           "accesskit_unix",
-          "ash",
           "async-channel",
           "atspi-common",
           "futures-lite",
@@ -1568,12 +1570,13 @@
           "lavashell-error-chain",
           "lavashell-event-loop",
           "lavashell-platform",
-          "lavashell-renderer-vulkan",
+          "lavashell-renderer",
+          "lavashell-store",
           "lavashell-test-fixtures",
-          "lavashell-vulkan",
           "log",
           "num-traits",
           "quote",
+          "raw-window-handle",
           "rustix",
           "serde",
           "smithay-client-toolkit",
@@ -2001,6 +2004,12 @@
         "version": "0.10.1",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+      },
+      {
+        "name": "raw-window-handle",
+        "version": "0.6.2",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
       },
       {
         "name": "regex",
