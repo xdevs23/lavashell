@@ -41,7 +41,7 @@ pub fn motion_preference_of(env: &mut Env<'_>) -> Result<MotionPreference, Error
             &[],
         )
         .and_then(JValueOwned::z)
-        .map_err(Error::ReadReducedMotion)?;
+        .map_err(Error::ReadMotionPreference)?;
     Ok(if animators_enabled {
         MotionPreference::Full
     } else {

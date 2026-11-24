@@ -42,7 +42,7 @@ native_methods! {
             let configuration =
                 configuration_of(env, &context).map_err(NativeMethodError::ReadConfiguration)?;
             let motion_preference =
-                motion_preference_of(env).map_err(NativeMethodError::ReadReducedMotion)?;
+                motion_preference_of(env).map_err(NativeMethodError::ReadMotionPreference)?;
             let format = to_stream_format(format)?;
             let round_trip =
                 StreamRoundTrip::new(sizes, format, display, configuration, motion_preference)?;

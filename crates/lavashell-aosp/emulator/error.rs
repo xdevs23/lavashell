@@ -73,8 +73,8 @@ pub enum NativeMethodError {
     ReadDisplay(#[source] lavashell_aosp::Error),
     #[error("cannot read the configuration used by the activity")]
     ReadConfiguration(#[source] lavashell_aosp::Error),
-    #[error("cannot read whether the activity runs with reduced motion")]
-    ReadReducedMotion(#[source] lavashell_aosp::Error),
+    #[error("cannot read the motion preference set on the device")]
+    ReadMotionPreference(#[source] lavashell_aosp::Error),
     #[error("the handle of a new round trip exceeds the range of a 64-bit JNI long")]
     TooManyRoundTrips(#[source] TryFromIntError),
     #[error("cannot create the object or array returned to the activity")]
