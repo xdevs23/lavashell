@@ -37,3 +37,6 @@ impl NamesNextStep for ErasedFailure {
         self.cause.next_step()
     }
 }
+
+#[cfg(test)]
+mod tests;
