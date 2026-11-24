@@ -10,6 +10,8 @@ members = [
     "crates/lavashell-components",
     "crates/lavashell-materials",
     "crates/lavashell-keyboard",
+    "crates/lavashell-keyboard-layout",
+    "crates/lavashell-keyboard-layout-generator",
     "crates/lavashell-vulkan",
     "crates/lavashell-renderer",
     "crates/lavashell-renderer-vulkan",
@@ -80,6 +82,8 @@ missing_panics_doc = "allow"
 [workspace.dependencies]
 lavashell-materials = { path = "crates/lavashell-materials" }
 lavashell-keyboard = { path = "crates/lavashell-keyboard" }
+lavashell-keyboard-layout = { path = "crates/lavashell-keyboard-layout" }
+lavashell-keyboard-layout-generator = { path = "crates/lavashell-keyboard-layout-generator" }
 lavashell-actor = { path = "crates/lavashell-actor" }
 lavashell-effect-quality = { path = "crates/lavashell-effect-quality" }
 lavashell-core = { path = "crates/lavashell-core" }
@@ -135,8 +139,13 @@ csv = "=1.4.0"
 ash = { version = "=0.38.0", default-features = false, features = ["linked", "std"] }
 futures-lite = "=2.6.1"
 i_overlay = "=9.1.0"
+icu_casemap = "=2.3.0"
+icu_experimental = "=0.6.0"
+icu_locale = "=2.3.0"
 icu_locale_core = { version = "=2.3.0", features = ["alloc"] }
+icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 icu_properties = "=2.3.0"
+icu_provider = "=2.3.1"
 ignore = "=0.4.34"
 inventory = "=0.3.25"
 jni = "=0.22.4"
@@ -158,6 +167,7 @@ quote = "=1.0.47"
 rand = "=0.10.3"
 raw-window-handle = { version = "=0.6.2", features = ["std"] }
 regex = "=1.13.1"
+roxmltree = "=0.21.1"
 rustix = "=1.1.6"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
@@ -183,6 +193,7 @@ wgpu = { version = "=26.0.1", default-features = false }
 usvg = { version = "=0.48.1", default-features = false }
 wayland-backend = { version = "=0.3.17", features = ["client_system"] }
 wayland-scanner = "=0.31.11"
+winnow = "=1.0.4"
 x509-cert = { version = "=0.3.0", default-features = false, features = ["std"] }
 xdg = "=3.0.0"
 xkbcommon = { version = "=0.8.0", default-features = false }

@@ -1049,9 +1049,9 @@
       },
       {
         "name": "yoke",
-        "version": "0.8.3",
+        "version": "0.8.4",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "709fe23a0424b6a435d82152b1bd3fdfb0833487d5fa90d05d42762a9891fef5",
+        "checksum": "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3",
         "dependencies": [
           "stable_deref_trait",
           "yoke-derive",
@@ -1104,9 +1104,9 @@
       },
       {
         "name": "zerovec",
-        "version": "0.11.8",
+        "version": "0.11.9",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "bb0464e17806c1d976d5cba29399c7f08e516e279e2ba493f63123b5fca67dd8",
+        "checksum": "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40",
         "dependencies": [
           "yoke",
           "zerofrom",
@@ -1115,9 +1115,9 @@
       },
       {
         "name": "zerovec-derive",
-        "version": "0.11.6",
+        "version": "0.11.7",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "34df6fc39dbd26ddc9c10e6a2984476e13acce22e64e4487636ef494369225da",
+        "checksum": "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a",
         "dependencies": [
           "proc-macro2",
           "quote",
@@ -1140,7 +1140,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "89f6814f62de1fdc9faa9d3cce89d3b16a656e347ac8e42a45366dc964a8d1b9"
+      "registry": "83b8d1cef62aac74ae973833d87acd3e66af9f12ea3370cc37ca610f5ed2bd7c"
     }
   }
 }
