@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::NextStep;
-use lavashell_cargo_model::build_message::{ArtifactProfile, BuildKind};
+use lavashell_cargo_model::build_message::{ArtifactProfile, BuildKind, CompiledUnit};
 use lavashell_cargo_model::unit_graph::{DebugInfo, RuntimeChecks};
 use lavashell_plan_check::stub_layer_reuse::{RecompileCause, RecompiledUnit, UnitBelowUse};
 use std::collections::BTreeSet;
@@ -72,6 +72,26 @@ impl fmt::Display for ProfileSettingsList<'_, '_> {
     }
 }
 
+struct UnitCompiledUnderProfile<'unit>(&'unit CompiledUnit);
+
+impl fmt::Display for UnitCompiledUnderProfile<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let CompiledUnit {
+            package_id,
+            target,
+            profile,
+            features,
+        } = self.0;
+        write!(
+            formatter,
+            "This build compiled the target {} of {package_id} with the features [{}] under the profile settings {}.",
+            target.name,
+            features.join(", "),
+            ProfileSettings(profile)
+        )
+    }
+}
+
 impl fmt::Display for RecompileReport<'_, '_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let RecompiledUnit {
@@ -84,20 +104,16 @@ impl fmt::Display for RecompileReport<'_, '_> {
         let features = unit.features.join(", ");
         let record = stub_layer_record.display();
         match cause {
-            RecompileCause::UnplannedProfile { profiles_below } if profiles_below.is_empty() => {
-                write!(
-                    formatter,
-                    "This build compiled the target {target} of {package} with the features [{features}] \
-                     under the profile settings {}. The stub layer recorded in {record} never built that target in this kind of build.",
-                    ProfileSettings(&unit.profile)
-                )
-            }
+            RecompileCause::UnplannedTarget => write!(
+                formatter,
+                "{} The stub layer recorded in {record} never built that target in this kind of build.",
+                UnitCompiledUnderProfile(unit)
+            ),
             RecompileCause::UnplannedProfile { profiles_below } => write!(
                 formatter,
-                "This build compiled the target {target} of {package} with the features [{features}] \
-                 under the profile settings {}. The stub layer recorded in {record} built that target in this kind of build \
+                "{} The stub layer recorded in {record} built that target in this kind of build \
                  only under the profile settings {}.",
-                ProfileSettings(&unit.profile),
+                UnitCompiledUnderProfile(unit),
                 ProfileSettingsList(profiles_below)
             ),
             RecompileCause::OtherFeatures { use_of_unit_below } => write!(

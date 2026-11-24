@@ -50,9 +50,9 @@ impl Error {
 impl From<&RecompileCause<'_>> for NextStep {
     fn from(cause: &RecompileCause<'_>) -> Self {
         match cause {
-            RecompileCause::UnplannedProfile { .. } | RecompileCause::OtherFeatures { .. } => {
-                Self::PlanUnitInStubLayer
-            }
+            RecompileCause::UnplannedTarget
+            | RecompileCause::UnplannedProfile { .. }
+            | RecompileCause::OtherFeatures { .. } => Self::PlanUnitInStubLayer,
             RecompileCause::OtherHash { .. } => Self::ComparePlatformAndDependencies,
             RecompileCause::PlannedUnitRebuilt => Self::BuildLikeStubLayer,
         }

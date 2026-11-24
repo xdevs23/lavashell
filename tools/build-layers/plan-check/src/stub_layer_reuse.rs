@@ -54,6 +54,9 @@ impl StubLayerRecord {
                     && below.unit.target == artifact.unit.target
             })
             .collect();
+        if same_target_below.is_empty() {
+            return Some(RecompileCause::UnplannedTarget);
+        }
         let (same_unit_below, other_features_below): (Vec<_>, Vec<_>) = same_target_below
             .iter()
             .copied()
@@ -143,6 +146,7 @@ pub enum UnitBelowUse {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RecompileCause<'records> {
+    UnplannedTarget,
     UnplannedProfile {
         profiles_below: BTreeSet<&'records ArtifactProfile>,
     },
@@ -158,7 +162,7 @@ pub enum RecompileCause<'records> {
 impl RecompileCause<'_> {
     fn adds_unit(&self) -> bool {
         match self {
-            Self::UnplannedProfile { .. } => true,
+            Self::UnplannedTarget | Self::UnplannedProfile { .. } => true,
             Self::OtherFeatures { use_of_unit_below } | Self::OtherHash { use_of_unit_below } => {
                 *use_of_unit_below == UnitBelowUse::StillUsed
             }
@@ -172,6 +176,7 @@ impl RecompileCause<'_> {
             Self::OtherHash { .. } => 1,
             Self::OtherFeatures { .. } => 2,
             Self::UnplannedProfile { .. } => 3,
+            Self::UnplannedTarget => 4,
         }
     }
 }
