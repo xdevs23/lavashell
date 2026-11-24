@@ -1617,6 +1617,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-renderer",
+          "lavashell-store",
           "raw-window-handle",
           "thiserror 2.0.21"
         ]
@@ -1726,6 +1727,7 @@
           "lavashell-event-loop",
           "lavashell-platform",
           "lavashell-renderer",
+          "lavashell-store",
           "lavashell-test-fixtures",
           "log",
           "num-traits",

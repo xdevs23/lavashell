@@ -10,7 +10,6 @@ use std::{future, panic};
 fn serve_returns_the_error_that_the_display_returns() {
     let failing = DisplayWithDesktop {
         display: StandInDisplay {
-            setup: Store::default(),
             served: Err(DisplayFailed),
         },
         services: DesktopServices::set_up(&Store::default()),
@@ -38,7 +37,7 @@ fn the_error_names_the_same_next_step_as_the_error_it_wraps() {
 fn a_store_without_the_desktop_layer_connects_and_serves_the_display()
 -> Result<(), DisplayWithDesktopError<DisplayFailed>> {
     let Connection { platform, .. } =
-        DisplayWithDesktop::<StandInDisplay<Store>>::connect(Store::default())?;
+        DisplayWithDesktop::<StandInDisplay>::connect(Store::default())?;
     platform.serve(links())
 }
 
@@ -63,8 +62,7 @@ fn connect_and_serve_with(
 ) -> Result<(), DisplayWithDesktopError<DisplayFailed>> {
     let mut registered = Store::default();
     plug_in(&mut registered, construct);
-    let Connection { platform, .. } =
-        DisplayWithDesktop::<StandInDisplay<Store>>::connect(registered)?;
+    let Connection { platform, .. } = DisplayWithDesktop::<StandInDisplay>::connect(registered)?;
     platform.serve(links())
 }
 

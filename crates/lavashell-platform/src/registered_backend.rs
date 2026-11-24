@@ -12,7 +12,6 @@ use lavashell_renderer::skia::{Canvas, Path};
 use lavashell_renderer::text::TextRendering;
 use lavashell_renderer::{RendererCause, RendererFailure};
 use std::any::Any;
-use std::convert::Infallible;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::Duration;
@@ -223,7 +222,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, Arc<dyn NativeWindow>, ()> for Regist
 pub struct AnyControl(Box<dyn ErasedControl>);
 
 impl AnyControl {
-    fn new<C: SurfaceControl>(control: C) -> Self {
+    pub(crate) fn new<C: SurfaceControl>(control: C) -> Self {
         Self(Box::new(Erased(control)))
     }
 
@@ -242,10 +241,10 @@ impl AnyControl {
 
 impl SurfaceControl for AnyControl {
     type Error = RendererFailure;
-    type Message = Infallible;
+    type Message = Box<dyn Any + Send>;
 
-    fn receive(&mut self, message: Infallible) {
-        match message {}
+    fn receive(&mut self, message: Box<dyn Any + Send>) {
+        self.0.receive(message);
     }
 
     fn presentation_time(&self, frame: &FrameTime) -> Option<Duration> {
@@ -273,7 +272,7 @@ impl SurfaceControl for AnyControl {
     }
 }
 
-trait ErasedControl: SurfaceControl<Error = RendererFailure, Message = Infallible> {
+trait ErasedControl: SurfaceControl<Error = RendererFailure, Message = Box<dyn Any + Send>> {
     fn as_any_mut(&mut self) -> &mut dyn Any;
 
     fn into_any(self: Box<Self>) -> Box<dyn Any>;
@@ -293,10 +292,12 @@ impl<C: SurfaceControl> ErasedControl for Erased<C> {
 
 impl<C: SurfaceControl> SurfaceControl for Erased<C> {
     type Error = RendererFailure;
-    type Message = Infallible;
+    type Message = Box<dyn Any + Send>;
 
-    fn receive(&mut self, message: Infallible) {
-        match message {}
+    fn receive(&mut self, message: Box<dyn Any + Send>) {
+        if let Ok(message) = message.downcast::<C::Message>() {
+            self.0.receive(*message);
+        }
     }
 
     fn presentation_time(&self, frame: &FrameTime) -> Option<Duration> {

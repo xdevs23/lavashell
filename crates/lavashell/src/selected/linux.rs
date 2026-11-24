@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-pub use lavashell_wayland as wayland;
-
 use crate::RunError;
 use lavashell_runtime::App;
 use lavashell_store::Store;
 
-#[path = "linux/display_with_renderer.rs"]
-mod display_with_renderer;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 #[path = "linux/stand_in_display.rs"]
 mod stand_in_display;
 
-type Display = display_with_renderer::DisplayWithRenderer<lavashell_wayland::Wayland>;
+type Display = lavashell_platform::RegisteredDisplay;
 
 #[cfg_attr(feature = "desktop", path = "linux/desktop.rs")]
 #[cfg_attr(not(feature = "desktop"), path = "linux/display_only.rs")]

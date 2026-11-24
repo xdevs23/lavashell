@@ -7,6 +7,7 @@ mod focus_grab;
 mod logical;
 mod native;
 mod protocol_serial;
+pub mod register;
 #[cfg(test)]
 mod test_error;
 mod translator;

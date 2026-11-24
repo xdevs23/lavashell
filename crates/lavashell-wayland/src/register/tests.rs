@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use lavashell_platform::{Platform, RegisteredDisplay, RegisteredDisplayError};
+
+#[test]
+fn the_registered_display_asks_the_store_for_a_renderer_for_native_displays() {
+    let mut store = Store::default();
+    register(&mut store);
+
+    assert!(matches!(
+        RegisteredDisplay::connect(store),
+        Err(RegisteredDisplayError::NoRendererRegistered)
+    ));
+}

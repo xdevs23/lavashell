@@ -5,6 +5,7 @@ use lavashell_platform::{
     Capability, Connection, HostFacts, Platform, PlatformLinks, Reports, SurfaceControl,
 };
 use lavashell_renderer_vulkan::HeadlessBackend;
+use lavashell_store::Store;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -28,23 +29,19 @@ impl SurfaceControl for NoControl {
     fn receive(&mut self, (): ()) {}
 }
 
-pub struct StandInDisplay<Setup> {
-    pub setup: Setup,
+pub struct StandInDisplay {
     pub served: Result<(), DisplayFailed>,
 }
 
-impl<Setup: Send + 'static> Platform for StandInDisplay<Setup> {
-    type Setup = Setup;
+impl Platform for StandInDisplay {
+    type Setup = Store;
     type Error = DisplayFailed;
     type Backend = HeadlessBackend;
     type Control = NoControl;
 
-    fn connect(setup: Setup) -> Result<Connection<Self>, DisplayFailed> {
+    fn connect(_: Store) -> Result<Connection<Self>, DisplayFailed> {
         Ok(Connection {
-            platform: Self {
-                setup,
-                served: Ok(()),
-            },
+            platform: Self { served: Ok(()) },
             backend: None,
             host: HostFacts {
                 outputs: Vec::new(),

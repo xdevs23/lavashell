@@ -2258,6 +2258,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-renderer",
+          "lavashell-store",
           "raw-window-handle",
           "thiserror 2.0.21"
         ]

@@ -12,6 +12,7 @@ use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 
 struct UnreachableWindow;
 
@@ -295,6 +296,18 @@ fn a_failed_control_returns_its_next_step_through_the_renderer() -> Result<(), R
         Some("the test buffer is lost")
     );
     Ok(())
+}
+
+#[test]
+fn a_message_for_an_erased_control_reaches_the_control() {
+    let mut control = AnyControl::new(CountingControl { received: 0 });
+
+    control.receive(Box::new(3_u32));
+
+    assert_eq!(
+        (control.into_inner::<CountingControl>()).map(|control| control.received),
+        Some(3)
+    );
 }
 
 #[test]
