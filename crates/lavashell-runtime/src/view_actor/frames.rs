@@ -92,6 +92,11 @@ impl ViewSurface {
         }
     }
 
+    pub(super) fn forget_window(&mut self) {
+        self.last_frame = None;
+        self.shape.forget_key();
+    }
+
     pub(super) fn needs_visual_frame(&self, view: &View) -> bool {
         view.needs_visual_frame() || self.shape.needs_frame()
     }
@@ -161,7 +166,7 @@ impl<P: Platform> ViewActor<P> {
             let Some((kind, timing)) = started.remove(&id) else {
                 continue;
             };
-            if !self.surfaces.records().is_open(id) {
+            if !self.surfaces.records().is_configured(id) {
                 continue;
             }
             match kind {

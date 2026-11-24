@@ -19,11 +19,11 @@ use std::sync::mpsc;
 enum RuntimeSurface {
     #[default]
     Absent,
-    Requested {
+    Open {
         surface: SurfaceId,
         spec: Box<SurfaceSpec>,
+        shown: Option<SurfaceInWindow>,
     },
-    Shown(SurfaceInWindow),
     Closing(SurfaceId),
 }
 
@@ -31,8 +31,27 @@ impl RuntimeSurface {
     fn id(&self) -> Option<SurfaceId> {
         match self {
             Self::Absent => None,
-            Self::Requested { surface, .. } | Self::Closing(surface) => Some(*surface),
-            Self::Shown(shown) => Some(shown.id()),
+            Self::Open { surface, .. } | Self::Closing(surface) => Some(*surface),
+        }
+    }
+
+    fn released(&mut self) {
+        if let Self::Closing(_) = self {
+            *self = Self::Absent;
+        }
+    }
+
+    fn shown(&self) -> Option<&SurfaceInWindow> {
+        match self {
+            Self::Open { shown, .. } => shown.as_ref(),
+            Self::Absent | Self::Closing(_) => None,
+        }
+    }
+
+    fn shown_mut(&mut self) -> Option<&mut SurfaceInWindow> {
+        match self {
+            Self::Open { shown, .. } => shown.as_mut(),
+            Self::Absent | Self::Closing(_) => None,
         }
     }
 }
@@ -71,7 +90,11 @@ impl HostSurface {
                         requested: surface,
                     });
                 }
-                self.surface = RuntimeSurface::Requested { surface, spec };
+                self.surface = RuntimeSurface::Open {
+                    surface,
+                    spec,
+                    shown: None,
+                };
                 self.show(reports)
             }
             SurfaceRequest::Destroy(surface) => {
@@ -80,9 +103,14 @@ impl HostSurface {
                 reports.attach(SurfaceAttachment::Detach(surface));
                 Ok(())
             }
+            SurfaceRequest::DetachWindow(surface) => {
+                self.require_open(surface)?;
+                reports.attach(SurfaceAttachment::Detach(surface));
+                Ok(())
+            }
             SurfaceRequest::Release(surface) => {
                 self.require_open(surface)?;
-                self.surface = RuntimeSurface::Absent;
+                self.surface.released();
                 for retired in self.destroying.drain(..) {
                     let _retiring_caller_may_have_left = retired.send(());
                 }
@@ -104,7 +132,7 @@ impl HostSurface {
     }
 
     pub(crate) fn changed(&mut self, reports: &AospReports) -> Result<(), AospError> {
-        if let (RuntimeSurface::Shown(shown), Some(window)) = (&mut self.surface, &self.window) {
+        if let (Some(shown), Some(window)) = (self.surface.shown_mut(), &self.window) {
             shown.resize(
                 window_size(window)?,
                 self.density,
@@ -124,7 +152,7 @@ impl HostSurface {
             return Ok(());
         }
         self.density = density;
-        if let RuntimeSurface::Shown(shown) = &mut self.surface {
+        if let Some(shown) = self.surface.shown_mut() {
             shown.change_density(density, self.layout_size, reports)?;
         }
         Ok(())
@@ -136,7 +164,7 @@ impl HostSurface {
         reports: &AospReports,
     ) -> Result<(), AospError> {
         self.layout_size = layout_size;
-        if let RuntimeSurface::Shown(shown) = &mut self.surface {
+        if let Some(shown) = self.surface.shown_mut() {
             shown.lay_out(self.density, layout_size, reports)?;
         }
         Ok(())
@@ -144,31 +172,31 @@ impl HostSurface {
 
     pub(crate) fn destroyed(&mut self, retired: mpsc::SyncSender<()>, reports: &AospReports) {
         drop(self.window.take());
-        match &self.surface {
-            RuntimeSurface::Shown(shown) => {
-                let surface = shown.id();
-                reports.report((surface, SurfaceEvent::Closed));
-                self.surface = RuntimeSurface::Closing(surface);
+        match &mut self.surface {
+            RuntimeSurface::Open {
+                surface,
+                shown: shown @ Some(_),
+                ..
+            } => {
+                *shown = None;
+                reports.report((*surface, SurfaceEvent::WindowLost));
                 self.destroying.push(retired);
             }
             RuntimeSurface::Closing(_) => self.destroying.push(retired),
-            RuntimeSurface::Absent | RuntimeSurface::Requested { .. } => {
+            RuntimeSurface::Absent | RuntimeSurface::Open { shown: None, .. } => {
                 let _retiring_caller_may_have_left = retired.send(());
             }
         }
     }
 
     pub(crate) fn frame(&self, reports: &AospReports) {
-        if let RuntimeSurface::Shown(shown) = &self.surface {
+        if let Some(shown) = self.surface.shown() {
             reports.time(TimingEvent::DisplayReady(shown.id()));
         }
     }
 
     pub(crate) fn input_target(&self) -> Option<ShownSurface> {
-        let RuntimeSurface::Shown(shown) = &self.surface else {
-            return None;
-        };
-        shown.input_target()
+        self.surface.shown()?.input_target()
     }
 
     pub(crate) fn into_destroying(self) -> Vec<mpsc::SyncSender<()>> {
@@ -183,8 +211,14 @@ impl HostSurface {
     }
 
     fn show(&mut self, reports: &AospReports) -> Result<(), AospError> {
-        let (RuntimeSurface::Requested { surface, spec }, Some(window)) =
-            (&self.surface, &self.window)
+        let (
+            RuntimeSurface::Open {
+                surface,
+                spec,
+                shown: shown @ None,
+            },
+            Some(window),
+        ) = (&mut self.surface, &self.window)
         else {
             return Ok(());
         };
@@ -193,7 +227,7 @@ impl HostSurface {
         let attach = spec.attach(*surface, vulkan_window(window), control);
         reports.attach(SurfaceAttachment::Attach(Box::new(attach)));
         let window = display_filling_window(&spec.role);
-        let shown = SurfaceInWindow::show(
+        let in_window = SurfaceInWindow::show(
             *surface,
             size,
             window,
@@ -201,8 +235,8 @@ impl HostSurface {
             self.layout_size,
             reports,
         )?;
-        report_entered(shown.id(), reports);
-        self.surface = RuntimeSurface::Shown(shown);
+        report_entered(*surface, reports);
+        *shown = Some(in_window);
         Ok(())
     }
 }

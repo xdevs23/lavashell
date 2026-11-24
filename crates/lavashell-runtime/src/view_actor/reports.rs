@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::ViewActor;
 use crate::controls_actor::ControlsOutput;
+use crate::lifecycle::Lifecycle;
 use crate::renderer_actor::RendererOutput;
 use crate::scene_pipeline::BuilderReport;
 use crate::scheduler::{SchedulerInput, SchedulerOutput};
@@ -67,7 +68,7 @@ impl<P: Platform> ViewActor<P> {
     pub(super) fn commit_built_states(&mut self) -> Result<(), ViewError> {
         for (id, built) in self.pacing.take_state_commits() {
             let requests = self.surfaces.panel_requests(id, &built.state);
-            if let Some(surface) = self.surfaces.open_view_surface(id) {
+            if let Some(surface) = self.surfaces.configured_view_surface(id) {
                 surface.start_commit(requests);
                 self.actors.commit_state(id, built)?;
             }
@@ -85,12 +86,14 @@ impl<P: Platform> ViewActor<P> {
     }
 
     fn retired(&mut self, id: SurfaceId) -> Result<(), ViewError> {
+        let Some(lifecycle) = self.surfaces.records().lifecycle(id) else {
+            return Ok(());
+        };
         self.request(PlatformRequest::Surface(SurfaceRequest::Release(id)))?;
-        self.actors
-            .scene
-            .retire(id)
-            .map_err(|Closed| ViewError::Stopped(Stopped::Scene))?;
-        self.surfaces.records_mut().retire(id);
+        if lifecycle == Lifecycle::Closing {
+            (self.actors.scene.retire(id)).map_err(|Closed| ViewError::Stopped(Stopped::Scene))?;
+            self.surfaces.records_mut().retire(id);
+        }
         Ok(())
     }
 }

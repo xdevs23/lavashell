@@ -17,6 +17,7 @@ pub enum SurfaceEvent {
         window: Option<WindowState>,
     },
     Closed,
+    WindowLost,
     DensityChanged(Density),
     ScaleChanged(PixelScale),
 }
@@ -36,7 +37,7 @@ impl Merge for SurfaceEvent {
             Self::Configured { .. } => MergeEffect::Overwrites(SurfaceEventKey::Configuration),
             Self::DensityChanged(_) => MergeEffect::Overwrites(SurfaceEventKey::Density),
             Self::ScaleChanged(_) => MergeEffect::Overwrites(SurfaceEventKey::Scale),
-            Self::Closed => MergeEffect::Appends,
+            Self::Closed | Self::WindowLost => MergeEffect::Appends,
         }
     }
 }
@@ -48,6 +49,7 @@ pub enum SurfaceRequest {
         spec: Box<SurfaceSpec>,
     },
     Destroy(SurfaceId),
+    DetachWindow(SurfaceId),
     Release(SurfaceId),
 }
 

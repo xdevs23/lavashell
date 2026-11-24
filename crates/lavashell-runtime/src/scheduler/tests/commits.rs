@@ -47,3 +47,30 @@ fn a_state_change_waits_for_the_compose_that_a_stale_frame_starts() -> TestResul
     assert!(script.at(4, shown(redrawn, ms(1))).is_empty());
     Ok(())
 }
+
+#[test]
+fn a_lost_window_holds_commits_back_until_the_next_window_draws_the_state() -> TestResult {
+    let mut script = Script::opened(Redraw::OnChange);
+    let shown_before = script.drawn_at(0, wants(ViewState::Changed, None))?;
+    assert!(script.at(1, shown(shown_before, ms(1))).is_empty());
+    assert!(script.at(2, SchedulerInput::WindowLost(WINDOW)).is_empty());
+    assert!(script.at(3, state_changed()).is_empty());
+    assert!(
+        script
+            .at(4, wants(ViewState::Unconfigured, None))
+            .is_empty()
+    );
+    let drawn = script.drawn_at(5, wants(ViewState::Changed, None))?;
+    assert!(script.at(6, shown(drawn, ms(1))).is_empty());
+    Ok(())
+}
+
+#[test]
+fn an_unchanged_view_is_drawn_again_in_the_next_window() -> TestResult {
+    let mut script = Script::opened(Redraw::OnChange);
+    let drawn_before = script.drawn_at(0, wants(ViewState::Changed, None))?;
+    assert!(script.at(1, shown(drawn_before, ms(1))).is_empty());
+    assert!(script.at(2, SchedulerInput::WindowLost(WINDOW)).is_empty());
+    let _drawn_again = script.render_at(3, wants(ViewState::Unchanged, None))?;
+    Ok(())
+}

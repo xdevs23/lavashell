@@ -21,6 +21,7 @@ enum Stage {
     Unrendered {
         next_refresh: Option<Duration>,
     },
+    Windowless,
 }
 
 #[derive(Debug, Default)]
@@ -62,7 +63,8 @@ impl Pacing {
             | Stage::Composing { .. }
             | Stage::Drawing { .. }
             | Stage::Shown
-            | Stage::Unrendered { .. } => {
+            | Stage::Unrendered { .. }
+            | Stage::Windowless => {
                 self.undrawn = true;
                 None
             }
@@ -71,6 +73,14 @@ impl Pacing {
 
     pub fn state_changed(&mut self) {
         self.uncommitted = true;
+    }
+
+    pub fn lose_window(&mut self) {
+        self.stage = Stage::Windowless;
+        self.wanted = None;
+        self.undrawn = true;
+        self.uncommitted = true;
+        self.committing = false;
     }
 
     pub fn committed(&mut self) {
@@ -111,7 +121,8 @@ impl Pacing {
             | Stage::Composing { .. }
             | Stage::Drawing { .. }
             | Stage::Shown
-            | Stage::Unrendered { .. } => {
+            | Stage::Unrendered { .. }
+            | Stage::Windowless => {
                 return None;
             }
         };
@@ -156,7 +167,10 @@ impl Pacing {
                     display_ready: true,
                 };
             }
-            Stage::Ready | Stage::Composing { .. } | Stage::Unrendered { .. } => {}
+            Stage::Ready
+            | Stage::Composing { .. }
+            | Stage::Unrendered { .. }
+            | Stage::Windowless => {}
         }
         self.start_wanted(redraw, now)
     }
@@ -186,7 +200,11 @@ impl Pacing {
         let change = self.next_change.map(|change| self.clock.start_for(change));
         let refresh = match self.stage {
             Stage::Unrendered { next_refresh } => next_refresh,
-            Stage::Ready | Stage::Composing { .. } | Stage::Drawing { .. } | Stage::Shown => None,
+            Stage::Ready
+            | Stage::Composing { .. }
+            | Stage::Drawing { .. }
+            | Stage::Shown
+            | Stage::Windowless => None,
         };
         [self.deadline, change, refresh]
             .into_iter()
@@ -197,7 +215,7 @@ impl Pacing {
 
     fn start_wanted(&mut self, redraw: Redraw, now: Duration) -> Option<(FrameKind, FrameTime)> {
         let redraw = match self.stage {
-            Stage::Ready => redraw,
+            Stage::Ready | Stage::Windowless => redraw,
             Stage::Unrendered { .. } if self.uncommitted => return None,
             Stage::Unrendered {
                 next_refresh: Some(next_refresh),

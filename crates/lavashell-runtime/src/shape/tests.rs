@@ -98,3 +98,23 @@ fn passthrough_clips_without_input_and_input_only_takes_input_without_clipping()
     let input_only = shape.input_only();
     assert!(!input_only.clips_paint() && input_only.accepts_input());
 }
+
+#[test]
+fn a_shape_that_forgot_its_key_reports_its_regions_again_at_the_same_size()
+-> Result<(), PointsError> {
+    let square = Rect::new(0.dp(), 0.dp(), 2.dp(), 2.dp());
+    let shape = WindowShape::rounded_rect(move |_| Some((square, 0.dp())));
+    let size = Size::new(4.dp(), 4.dp());
+    let outlines = std::cell::Cell::new(0);
+    let cells = |_: &SurfaceOutline| {
+        outlines.set(outlines.get() + 1);
+        Ok::<_, PointsError>(vec![square])
+    };
+    let mut surface = SurfaceShape::new(Some(shape));
+    let first = surface.update(size, Density::ONE, cells)?;
+    surface.forget_key();
+    let again = surface.update(size, Density::ONE, cells)?;
+    assert_eq!(first, again);
+    assert_eq!(outlines.get(), 2);
+    Ok(())
+}

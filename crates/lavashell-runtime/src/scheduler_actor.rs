@@ -104,6 +104,7 @@ impl Merge for SchedulerItem {
             | SchedulerInput::Committed(_)
             | SchedulerInput::Rendered { .. }
             | SchedulerInput::Unrendered { .. }
+            | SchedulerInput::WindowLost(_)
             | SchedulerInput::Closed(_) => MergeEffect::Appends,
         }
     }

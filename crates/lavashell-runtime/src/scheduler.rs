@@ -64,6 +64,7 @@ pub enum SchedulerInput {
         surface: SurfaceId,
         refresh: Option<Duration>,
     },
+    WindowLost(SurfaceId),
     Closed(SurfaceId),
 }
 
@@ -162,6 +163,12 @@ impl FrameScheduler {
                 }
                 None
             }
+            SchedulerInput::WindowLost(surface) => {
+                if let Some(pacing) = self.surfaces.get_mut(&surface) {
+                    pacing.lose_window();
+                }
+                None
+            }
             SchedulerInput::Closed(surface) => {
                 let _dropped_pacing = self.surfaces.remove(&surface);
                 None
@@ -253,6 +260,7 @@ impl SchedulerInput {
             | Self::Rendered { surface, .. }
             | Self::Unrendered { surface, .. }
             | Self::OutputRefresh { surface, .. }
+            | Self::WindowLost(surface)
             | Self::Closed(surface) => Some(surface),
             Self::Timing(_) => None,
         }

@@ -133,6 +133,88 @@ fn release_after_detach(backend: Option<TestBackend>) -> TestResult {
     Ok(())
 }
 
+fn window_lost(surface: SurfaceId) -> PlatformEvent {
+    PlatformEvent::Surface(surface, SurfaceEvent::WindowLost)
+}
+
+#[test]
+fn a_surface_whose_window_was_lost_shows_the_same_view_in_the_next_window() -> TestResult {
+    let mut setup = runtime_setup(vec![window("window")]);
+    let viewed = Rc::new(RefCell::new(Vec::new()));
+    let views = Rc::clone(&viewed);
+    setup.observers.view = Some(Box::new(move |_, _, viewport: Viewport, _: &View| {
+        views.borrow_mut().push(viewport.size);
+    }));
+    let next = Size::new(120.dp(), 120.dp());
+    let seen = Rc::clone(&viewed);
+    setup
+        .run_end
+        .exit_when(move || seen.borrow().contains(&next));
+    let run = run_scripted(host([]), Capability::ALL, setup, move |mut wire| {
+        wire.attach(WINDOW)?;
+        wire.event(configured(WINDOW, Size::new(100.dp(), 100.dp())))?;
+        wire.event(window_lost(WINDOW))?;
+        wire.await_surface_request(&SurfaceRequest::DetachWindow(WINDOW))?;
+        wire.detach(WINDOW)?;
+        wire.await_surface_request(&SurfaceRequest::Release(WINDOW))?;
+        wire.attach(WINDOW)?;
+        wire.event(configured(WINDOW, next))?;
+        wire.finish()
+    });
+    let requests = run.requests()?;
+    assert!(matches!(
+        surface_requests(&requests).as_slice(),
+        [
+            SurfaceRequest::Create {
+                surface: WINDOW,
+                ..
+            },
+            SurfaceRequest::DetachWindow(WINDOW),
+            SurfaceRequest::Release(WINDOW),
+            ..
+        ]
+    ));
+    let releases = (surface_requests(&requests).iter())
+        .filter(|request| matches!(request, SurfaceRequest::Release(_)))
+        .count();
+    assert_eq!(releases, 1);
+    assert_eq!(viewed.borrow().last(), Some(&next));
+    Ok(())
+}
+
+#[test]
+fn a_surface_closed_while_its_window_is_lost_is_released_once() -> TestResult {
+    let mut setup = runtime_setup(vec![window("window")]);
+    setup.panels_per_output = Some(PanelsPerOutput::new(|_| Vec::new()));
+    end_on_marker(&mut setup);
+    let run = run_scripted(host([]), Capability::ALL, setup, |mut wire| {
+        wire.attach(WINDOW)?;
+        wire.event(window_lost(WINDOW))?;
+        wire.await_surface_request(&SurfaceRequest::DetachWindow(WINDOW))?;
+        wire.event(closed(WINDOW))?;
+        wire.await_surface_request(&SurfaceRequest::Destroy(WINDOW))?;
+        wire.detach(WINDOW)?;
+        wire.detach(WINDOW)?;
+        wire.await_surface_request(&SurfaceRequest::Release(WINDOW))?;
+        wire.end_marker()?;
+        wire.finish()
+    });
+    let requests = run.requests()?;
+    assert!(matches!(
+        surface_requests(&requests).as_slice(),
+        [
+            SurfaceRequest::Create {
+                surface: WINDOW,
+                ..
+            },
+            SurfaceRequest::DetachWindow(WINDOW),
+            SurfaceRequest::Destroy(WINDOW),
+            SurfaceRequest::Release(WINDOW)
+        ]
+    ));
+    Ok(())
+}
+
 #[test]
 fn an_error_of_the_platform_after_the_run_ended_is_returned() {
     let setup = runtime_setup(vec![window("window")]);

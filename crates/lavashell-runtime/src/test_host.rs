@@ -137,7 +137,9 @@ pub(crate) fn created(requests: &[PlatformRequest]) -> Vec<(SurfaceId, SurfaceSp
     (surface_requests(requests).into_iter())
         .filter_map(|request| match request {
             SurfaceRequest::Create { surface, spec, .. } => Some((surface, *spec)),
-            SurfaceRequest::Destroy(_) | SurfaceRequest::Release(_) => None,
+            SurfaceRequest::Destroy(_)
+            | SurfaceRequest::DetachWindow(_)
+            | SurfaceRequest::Release(_) => None,
         })
         .collect()
 }

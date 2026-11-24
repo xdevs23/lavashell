@@ -107,8 +107,10 @@ impl<P: Platform> ViewActor<P> {
 
     pub(super) fn execute_surface_requests(&mut self) -> Result<(), ViewError> {
         for request in self.surfaces.take_requests() {
-            if let SurfaceRequest::Destroy(id) = request {
-                self.forget_surface(id)?;
+            match request {
+                SurfaceRequest::Destroy(id) => self.forget_surface(id)?,
+                SurfaceRequest::DetachWindow(id) => self.forget_window(id),
+                SurfaceRequest::Create { .. } | SurfaceRequest::Release(_) => {}
             }
             self.request(PlatformRequest::Surface(request))?;
         }
@@ -117,16 +119,26 @@ impl<P: Platform> ViewActor<P> {
 
     fn forget_surface(&mut self, id: SurfaceId) -> Result<(), ViewError> {
         self.schedule(SchedulerInput::Closed(id));
-        self.pacing.forget(id);
+        self.forget_window_state(id);
         self.transfers
             .forget_surface(id, self.surfaces.records_mut());
-        self.outputs.forget_surface(id);
-        self.input.forget_surface(id);
         if let Some(request) = self.surfaces.forget(id) {
             self.request(PlatformRequest::FocusGrab(request))?;
         }
         self.action_queue.forget_surface(id);
         Ok(())
+    }
+
+    fn forget_window(&mut self, id: SurfaceId) {
+        self.schedule(SchedulerInput::WindowLost(id));
+        self.forget_window_state(id);
+        self.surfaces.forget_window(id);
+    }
+
+    fn forget_window_state(&mut self, id: SurfaceId) {
+        self.pacing.forget(id);
+        self.outputs.forget_surface(id);
+        self.input.forget_surface(id);
     }
 
     pub(super) fn update_lock(&mut self) -> Result<(), ViewError> {

@@ -118,6 +118,11 @@ impl SurfaceRecords {
                 record.window_requests = None;
                 return Some(SurfaceRequest::Destroy(surface));
             }
+            SurfaceEvent::WindowLost => {
+                record.lifecycle = Lifecycle::Waiting;
+                record.window_requests = None;
+                return Some(SurfaceRequest::DetachWindow(surface));
+            }
             SurfaceEvent::DensityChanged(density) => record.change_density(density),
             SurfaceEvent::ScaleChanged(scale) => record.change_scale(scale),
         }
@@ -137,6 +142,10 @@ impl SurfaceRecords {
         {
             drop(record.remove());
         }
+    }
+
+    pub(crate) fn lifecycle(&self, surface: SurfaceId) -> Option<Lifecycle> {
+        (self.records.get(&surface)).map(|record| record.lifecycle)
     }
 
     #[must_use]

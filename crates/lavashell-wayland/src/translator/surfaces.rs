@@ -36,6 +36,10 @@ impl Translator {
                 self.links.attach(SurfaceAttachment::Detach(surface));
                 Ok(())
             }
+            SurfaceRequest::DetachWindow(surface) => {
+                self.links.attach(SurfaceAttachment::Detach(surface));
+                Ok(())
+            }
             SurfaceRequest::Release(surface) => {
                 drop(self.surfaces.release(surface));
                 Ok(())

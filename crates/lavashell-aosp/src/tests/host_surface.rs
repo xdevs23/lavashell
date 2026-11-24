@@ -441,22 +441,60 @@ fn a_destroy_returns_at_once_while_no_surface_is_shown() -> Result<(), TestError
 }
 
 #[test]
-fn a_destroy_of_a_shown_surface_closes_it_and_returns_after_its_release() -> Result<(), TestError> {
+fn destroying_a_shown_surface_reports_the_lost_window_and_returns_after_the_release()
+-> Result<(), TestError> {
     let mut unreleased = shown()?;
     let waiter = unreleased.destroyed()?;
-    unreleased.execute(SurfaceRequest::Destroy(SURFACE))?;
+    unreleased.execute(SurfaceRequest::DetachWindow(SURFACE))?;
     assert!(!unreleased.destroy_returned(&waiter));
 
     let mut host = shown()?;
     let waiter = host.destroyed()?;
     host.frame()?;
-    host.execute(SurfaceRequest::Destroy(SURFACE))?;
+    host.execute(SurfaceRequest::DetachWindow(SURFACE))?;
     host.execute(SurfaceRequest::Release(SURFACE))?;
-    let closed = [
-        Sent::Surface(SURFACE, SurfaceEvent::Closed),
+    let lost = [
+        Sent::Surface(SURFACE, SurfaceEvent::WindowLost),
         Sent::Detach(SURFACE),
     ];
-    assert_eq!(host.sent()?, closed);
+    assert_eq!(host.sent()?, lost);
+    assert!(host.destroy_returned(&waiter));
+    Ok(())
+}
+
+#[test]
+fn a_window_created_after_destroying_the_surface_shows_the_same_surface_again()
+-> Result<(), TestError> {
+    let mut host = shown()?;
+    let _returned_after_the_release = host.destroyed()?;
+    host.execute(SurfaceRequest::DetachWindow(SURFACE))?;
+    host.execute(SurfaceRequest::Release(SURFACE))?;
+    host.created(window(&DisplaySurface::new(SIDE, SIDE)))?;
+    let mut sent = vec![
+        Sent::Surface(SURFACE, SurfaceEvent::WindowLost),
+        Sent::Detach(SURFACE),
+    ];
+    let square = laid_out(SURFACE, PixelScale::SQUARE, SIDE, SIDE);
+    sent.extend(showing(SURFACE, Density::ONE, square));
+    assert_eq!(host.sent()?, sent);
+    Ok(())
+}
+
+#[test]
+fn a_surface_closed_while_its_window_is_lost_ends_with_the_release() -> Result<(), TestError> {
+    let mut host = shown()?;
+    let waiter = host.destroyed()?;
+    host.execute(SurfaceRequest::DetachWindow(SURFACE))?;
+    host.execute(SurfaceRequest::Destroy(SURFACE))?;
+    host.execute(SurfaceRequest::Release(SURFACE))?;
+    let second = host.execute(SurfaceRequest::Release(SURFACE));
+    assert!(matches!(
+        second,
+        Err(AospError::UnknownSurface {
+            requested: SURFACE,
+            open: None
+        })
+    ));
     assert!(host.destroy_returned(&waiter));
     Ok(())
 }

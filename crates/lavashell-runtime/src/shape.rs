@@ -121,6 +121,10 @@ impl SurfaceShape {
         ])
     }
 
+    pub fn forget_key(&mut self) {
+        self.key = None;
+    }
+
     #[must_use]
     pub fn needs_frame(&self) -> bool {
         self.scope.is_dirty()

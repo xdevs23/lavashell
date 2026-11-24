@@ -122,6 +122,12 @@ impl OpenSurfaces {
         self.focus_grabs.forget(id)
     }
 
+    pub(super) fn forget_window(&mut self, id: SurfaceId) {
+        if let Some(surface) = self.view_surfaces.get_mut(&id) {
+            surface.forget_window();
+        }
+    }
+
     pub(super) fn focus_grab_requests(&mut self) -> Vec<FocusGrabRequest> {
         self.focus_grabs.update(&self.panels, &self.records)
     }
@@ -193,9 +199,9 @@ impl OpenSurfaces {
         Some((surface, view))
     }
 
-    pub(super) fn open_view_surface(&mut self, id: SurfaceId) -> Option<&mut ViewSurface> {
-        let open = self.records.is_open(id);
-        self.view_surfaces.get_mut(&id).filter(|_| open)
+    pub(super) fn configured_view_surface(&mut self, id: SurfaceId) -> Option<&mut ViewSurface> {
+        let configured = self.records.is_configured(id);
+        self.view_surfaces.get_mut(&id).filter(|_| configured)
     }
 
     pub(super) fn panel_geometry_change(&self, id: SurfaceId) -> Option<SurfaceChange> {
@@ -272,7 +278,7 @@ impl OpenSurfaces {
         time: FrameTime,
         outcome: FrameOutcome,
     ) -> Option<FrameStart> {
-        let surface = self.open_view_surface(id)?;
+        let surface = self.configured_view_surface(id)?;
         let (start, panel) = surface.finish_drawing(scaled_viewport, contents, time)?;
         let content = surface.panel_content(scaled_viewport.viewport.size);
         if outcome == FrameOutcome::Shown
