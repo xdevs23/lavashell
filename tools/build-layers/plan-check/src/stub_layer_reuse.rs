@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_cargo_model::build_message::{
-    ArtifactProfile, BuildKind, CompiledUnit, CompilerArtifact,
+    ArtifactProfile, BuildKind, CargoRun, CompiledUnit, CompilerArtifact,
 };
 use lavashell_cargo_model::package_id::PackageId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,7 +38,7 @@ impl StubLayerRecord {
     fn find_recompile_cause(
         &self,
         artifact: &CompilerArtifact,
-        outputs_of_build: &BuildOutputs,
+        outputs_of_run: &RunOutputs,
     ) -> Option<RecompileCause<'_>> {
         let artifacts_below = self.third_party_artifacts.get(&artifact.unit.package_id)?;
         if artifacts_below
@@ -61,8 +61,8 @@ impl StubLayerRecord {
             .partition(|below| below.unit == artifact.unit);
         Some(
             match (
-                outputs_of_build.find_use_of_units_below(&same_unit_below),
-                outputs_of_build.find_use_of_units_below(&other_features_below),
+                outputs_of_run.find_use_of_units_below(&same_unit_below),
+                outputs_of_run.find_use_of_units_below(&other_features_below),
             ) {
                 (Some(use_of_unit_below), _) => RecompileCause::OtherHash { use_of_unit_below },
                 (None, Some(use_of_unit_below)) => {
@@ -85,9 +85,18 @@ fn wrote_an_output_of(below: &CompilerArtifact, artifact: &CompilerArtifact) -> 
         .any(|name| artifact.output_names().any(|output| output == name))
 }
 
-struct BuildOutputs(BTreeSet<PathBuf>);
+struct RunOutputs(BTreeSet<PathBuf>);
 
-impl BuildOutputs {
+impl RunOutputs {
+    fn of(run: &CargoRun) -> Self {
+        Self(
+            run.artifacts
+                .iter()
+                .flat_map(CompilerArtifact::output_names)
+                .collect(),
+        )
+    }
+
     fn find_use_of_units_below(
         &self,
         artifacts_below: &[&CompilerArtifact],
@@ -176,25 +185,22 @@ pub struct RecompiledUnit<'records> {
 
 #[must_use]
 pub fn recompiled_units<'records>(
-    build: &'records [CompilerArtifact],
+    build: &'records [CargoRun],
     stub_layers: &'records [StubLayerRecord],
     checked_build: CheckedBuild,
 ) -> BTreeMap<RecompiledUnit<'records>, BTreeSet<BuildKind>> {
-    let outputs_of_build = BuildOutputs(
-        build
-            .iter()
-            .flat_map(CompilerArtifact::output_names)
-            .collect(),
-    );
     let mut recompiled = BTreeMap::<RecompiledUnit<'records>, BTreeSet<BuildKind>>::new();
-    for artifact in build.iter().filter(|artifact| !artifact.fresh) {
-        if let Some(unit) =
-            find_refused_recompile(artifact, &outputs_of_build, stub_layers, checked_build)
-        {
-            let _first_of_its_kind: bool = recompiled
-                .entry(unit)
-                .or_default()
-                .insert(artifact.build_kind());
+    for run in build {
+        let outputs_of_run = RunOutputs::of(run);
+        for artifact in run.artifacts.iter().filter(|artifact| !artifact.fresh) {
+            if let Some(unit) =
+                find_refused_recompile(artifact, &outputs_of_run, stub_layers, checked_build)
+            {
+                let _first_of_its_kind: bool = recompiled
+                    .entry(unit)
+                    .or_default()
+                    .insert(artifact.build_kind());
+            }
         }
     }
     recompiled
@@ -202,7 +208,7 @@ pub fn recompiled_units<'records>(
 
 fn find_refused_recompile<'records>(
     artifact: &'records CompilerArtifact,
-    outputs_of_build: &BuildOutputs,
+    outputs_of_run: &RunOutputs,
     stub_layers: &'records [StubLayerRecord],
     checked_build: CheckedBuild,
 ) -> Option<RecompiledUnit<'records>> {
@@ -210,7 +216,7 @@ fn find_refused_recompile<'records>(
         .iter()
         .filter_map(|layer| {
             layer
-                .find_recompile_cause(artifact, outputs_of_build)
+                .find_recompile_cause(artifact, outputs_of_run)
                 .filter(|cause| checked_build.refuses(cause))
                 .map(|cause| RecompiledUnit {
                     unit: &artifact.unit,

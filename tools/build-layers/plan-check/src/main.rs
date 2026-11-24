@@ -6,7 +6,7 @@ mod reuse_report;
 
 use clap::Parser;
 use error::Error;
-use lavashell_cargo_model::build_message::{BuildMessage, CompilerArtifact};
+use lavashell_cargo_model::build_message::{BuildMessage, CargoRun, split_into_cargo_runs};
 use lavashell_plan_check::stub_layer_reuse::{CheckedBuild, StubLayerRecord, recompiled_units};
 use reuse_report::RecompileReport;
 use std::fs::File;
@@ -39,7 +39,9 @@ fn check_stub_layer_reuse(arguments: &Arguments) -> Result<ExitCode, Error> {
         .map(|path| {
             Ok(StubLayerRecord::new(
                 path.clone(),
-                read_build_record(path)?,
+                read_build_record(path)?
+                    .into_iter()
+                    .flat_map(|run| run.artifacts),
             )?)
         })
         .collect::<Result<Vec<_>, Error>>()?;
@@ -67,8 +69,8 @@ fn open(path: &Path) -> Result<BufReader<File>, Error> {
         })
 }
 
-fn read_build_record(path: &Path) -> Result<Vec<CompilerArtifact>, Error> {
-    open(path)?
+fn read_build_record(path: &Path) -> Result<Vec<CargoRun>, Error> {
+    let messages = open(path)?
         .lines()
         .zip(1..)
         .map(|(line, number)| {
@@ -76,19 +78,12 @@ fn read_build_record(path: &Path) -> Result<Vec<CompilerArtifact>, Error> {
                 path: path.to_owned(),
                 source,
             })?;
-            compiler_artifact(&line).map_err(|source| Error::RecordLine {
+            serde_json::from_str::<BuildMessage>(&line).map_err(|source| Error::RecordLine {
                 path: path.to_owned(),
                 line: number,
                 source,
             })
         })
-        .filter_map(Result::transpose)
-        .collect()
-}
-
-fn compiler_artifact(line: &str) -> Result<Option<CompilerArtifact>, serde_json::Error> {
-    Ok(match serde_json::from_str(line)? {
-        BuildMessage::CompilerArtifact(artifact) => Some(*artifact),
-        BuildMessage::Other => None,
-    })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(split_into_cargo_runs(messages))
 }

@@ -87,6 +87,27 @@ fn file_name_with_directory(file: &Path) -> PathBuf {
 #[serde(tag = "reason", rename_all = "kebab-case")]
 pub enum BuildMessage {
     CompilerArtifact(Box<CompilerArtifact>),
+    BuildFinished,
     #[serde(other)]
     Other,
+}
+
+#[derive(Debug, Default)]
+pub struct CargoRun {
+    pub artifacts: Vec<CompilerArtifact>,
+}
+
+#[must_use]
+pub fn split_into_cargo_runs(messages: impl IntoIterator<Item = BuildMessage>) -> Vec<CargoRun> {
+    let mut finished = Vec::new();
+    let mut running = CargoRun::default();
+    for message in messages {
+        match message {
+            BuildMessage::CompilerArtifact(artifact) => running.artifacts.push(*artifact),
+            BuildMessage::BuildFinished => finished.push(std::mem::take(&mut running)),
+            BuildMessage::Other => {}
+        }
+    }
+    finished.push(running);
+    finished
 }

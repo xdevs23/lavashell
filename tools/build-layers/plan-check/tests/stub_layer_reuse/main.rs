@@ -278,6 +278,27 @@ fn a_stub_layer_compiling_a_crate_below_with_other_features_fails() -> Result<()
 }
 
 #[test]
+fn a_stub_layer_replacing_a_unit_below_in_one_cargo_run_fails_although_an_earlier_run_reuses_it()
+-> Result<(), FixtureError> {
+    let stub_layer = StubLayer::build(EVERY_BUILD_KIND)?;
+    let check = stub_layer
+        .workspace
+        .check_build_above(
+            &[&stub_layer.record],
+            CheckedBuild::StubLayer,
+            &["reusing", "recompiling"],
+            STUB_LAYER_SETTING,
+            FULL_BUILD,
+        )?
+        .output()?;
+    assert_refused(
+        &check,
+        &other_features_report(&stub_layer, "planned", UNIT_BELOW_NO_LONGER_USED),
+    );
+    Ok(())
+}
+
+#[test]
 fn a_stub_layer_adding_a_build_dependency_copy_of_a_crate_below_with_other_features_passes()
 -> Result<(), FixtureError> {
     let _check: Output = successful_output(
