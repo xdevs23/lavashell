@@ -35,7 +35,7 @@ impl StubLayerRecord {
         })
     }
 
-    fn recompile_cause(
+    fn find_recompile_cause(
         &self,
         artifact: &CompilerArtifact,
         outputs_of_build: &BuildOutputs,
@@ -61,11 +61,13 @@ impl StubLayerRecord {
             .partition(|below| below.unit == artifact.unit);
         Some(
             match (
-                outputs_of_build.use_of(&same_unit_below),
-                outputs_of_build.use_of(&other_features_below),
+                outputs_of_build.find_use_of_units_below(&same_unit_below),
+                outputs_of_build.find_use_of_units_below(&other_features_below),
             ) {
-                (Some(unit_below), _) => RecompileCause::OtherHash { unit_below },
-                (None, Some(unit_below)) => RecompileCause::OtherFeatures { unit_below },
+                (Some(use_of_unit_below), _) => RecompileCause::OtherHash { use_of_unit_below },
+                (None, Some(use_of_unit_below)) => {
+                    RecompileCause::OtherFeatures { use_of_unit_below }
+                }
                 (None, None) => RecompileCause::UnplannedProfile {
                     profiles_below: same_target_below
                         .iter()
@@ -86,7 +88,10 @@ fn wrote_an_output_of(below: &CompilerArtifact, artifact: &CompilerArtifact) -> 
 struct BuildOutputs(BTreeSet<PathBuf>);
 
 impl BuildOutputs {
-    fn use_of(&self, artifacts_below: &[&CompilerArtifact]) -> Option<UnitBelowUse> {
+    fn find_use_of_units_below(
+        &self,
+        artifacts_below: &[&CompilerArtifact],
+    ) -> Option<UnitBelowUse> {
         if artifacts_below.is_empty() {
             None
         } else if artifacts_below
@@ -133,10 +138,10 @@ pub enum RecompileCause<'records> {
         profiles_below: BTreeSet<&'records ArtifactProfile>,
     },
     OtherFeatures {
-        unit_below: UnitBelowUse,
+        use_of_unit_below: UnitBelowUse,
     },
     OtherHash {
-        unit_below: UnitBelowUse,
+        use_of_unit_below: UnitBelowUse,
     },
     PlannedUnitRebuilt,
 }
@@ -145,8 +150,8 @@ impl RecompileCause<'_> {
     fn adds_unit(&self) -> bool {
         match self {
             Self::UnplannedProfile { .. } => true,
-            Self::OtherFeatures { unit_below } | Self::OtherHash { unit_below } => {
-                *unit_below == UnitBelowUse::StillUsed
+            Self::OtherFeatures { use_of_unit_below } | Self::OtherHash { use_of_unit_below } => {
+                *use_of_unit_below == UnitBelowUse::StillUsed
             }
             Self::PlannedUnitRebuilt => false,
         }
@@ -183,7 +188,9 @@ pub fn recompiled_units<'records>(
     );
     let mut recompiled = BTreeMap::<RecompiledUnit<'records>, BTreeSet<BuildKind>>::new();
     for artifact in build.iter().filter(|artifact| !artifact.fresh) {
-        if let Some(unit) = recompile_of(artifact, &outputs_of_build, stub_layers, checked_build) {
+        if let Some(unit) =
+            find_refused_recompile(artifact, &outputs_of_build, stub_layers, checked_build)
+        {
             let _first_of_its_kind: bool = recompiled
                 .entry(unit)
                 .or_default()
@@ -193,7 +200,7 @@ pub fn recompiled_units<'records>(
     recompiled
 }
 
-fn recompile_of<'records>(
+fn find_refused_recompile<'records>(
     artifact: &'records CompilerArtifact,
     outputs_of_build: &BuildOutputs,
     stub_layers: &'records [StubLayerRecord],
@@ -203,7 +210,7 @@ fn recompile_of<'records>(
         .iter()
         .filter_map(|layer| {
             layer
-                .recompile_cause(artifact, outputs_of_build)
+                .find_recompile_cause(artifact, outputs_of_build)
                 .filter(|cause| checked_build.refuses(cause))
                 .map(|cause| RecompiledUnit {
                     unit: &artifact.unit,
