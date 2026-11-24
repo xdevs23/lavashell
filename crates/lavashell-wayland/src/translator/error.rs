@@ -20,9 +20,7 @@ pub enum ConnectionError {
     BindShm(#[source] BindError),
     #[error("wl_compositor could not be bound")]
     BindCompositor(#[source] BindError),
-    #[error("no renderer is registered for the display")]
-    NoRendererRegistered,
-    #[error("the registered renderer cannot draw on the display")]
+    #[error("the renderer cannot draw on the display")]
     PrepareRenderer(#[source] RendererFailure),
 }
 
@@ -43,9 +41,7 @@ impl NamesNextStep for ConnectionError {
             Self::ReadGlobals(GlobalError::Backend(error)) | Self::Flush(error) => {
                 next_step_after(error)
             }
-            Self::ReadGlobals(GlobalError::InvalidId(_)) | Self::NoRendererRegistered => {
-                NextStep::ReportTheFailure
-            }
+            Self::ReadGlobals(GlobalError::InvalidId(_)) => NextStep::ReportTheFailure,
             Self::BindShm(_) | Self::BindCompositor(_) => NextStep::UseSupportingPlatform,
             Self::PrepareRenderer(error) => error.next_step(),
         }

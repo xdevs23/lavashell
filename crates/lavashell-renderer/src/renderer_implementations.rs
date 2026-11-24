@@ -3,6 +3,7 @@ use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_store::Store;
 use std::error::Error;
 use std::fmt;
+use std::sync::Arc;
 
 pub trait RendererCause: Error + NamesNextStep + Send + Sync + 'static {}
 
@@ -43,12 +44,14 @@ pub trait RendererTarget: 'static {
     type Renderer;
 }
 
-pub trait RendererImplementation<Target: RendererTarget>: Send {
+pub trait RendererImplementation<Target: RendererTarget>: Send + Sync {
     fn renderer_for(&self, target: Target) -> Result<Target::Renderer, RendererFailure>;
 }
 
+pub type SharedRendererImplementation<Target> = Arc<dyn RendererImplementation<Target>>;
+
 struct RendererLayer<Target: RendererTarget> {
-    implementations: Vec<Box<dyn RendererImplementation<Target>>>,
+    implementations: Vec<SharedRendererImplementation<Target>>,
 }
 
 impl<Target: RendererTarget> Default for RendererLayer<Target> {
@@ -61,16 +64,17 @@ impl<Target: RendererTarget> Default for RendererLayer<Target> {
 
 pub fn add_renderer<Target: RendererTarget>(
     store: &mut Store,
-    implementation: Box<dyn RendererImplementation<Target>>,
+    implementation: SharedRendererImplementation<Target>,
 ) {
     store.layer(|layer: &mut RendererLayer<Target>| layer.implementations.push(implementation));
 }
 
+#[must_use]
 pub fn first_registered_renderer<Target: RendererTarget>(
     store: &Store,
-) -> Option<&dyn RendererImplementation<Target>> {
+) -> Option<SharedRendererImplementation<Target>> {
     let layer = store.get::<RendererLayer<Target>>()?;
-    layer.implementations.first().map(Box::as_ref)
+    layer.implementations.first().cloned()
 }
 
 #[cfg(test)]

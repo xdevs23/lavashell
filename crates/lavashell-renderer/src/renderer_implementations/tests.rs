@@ -46,8 +46,8 @@ impl RendererImplementation<Window> for AcceptingRenderer {
 #[test]
 fn the_first_renderer_registered_for_a_target_is_chosen_for_it() {
     let mut store = Store::default();
-    add_renderer(&mut store, Box::new(RefusingRenderer));
-    add_renderer(&mut store, Box::new(AcceptingRenderer));
+    add_renderer(&mut store, Arc::new(RefusingRenderer));
+    add_renderer(&mut store, Arc::new(AcceptingRenderer));
 
     let chosen = first_registered_renderer::<Window>(&store);
 

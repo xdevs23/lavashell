@@ -33,8 +33,7 @@ use lavashell_actor::SystemClock;
 use lavashell_platform::{
     Capability, HostFacts, NativeDisplay, Platform, PlatformLinks, RegisteredBackend, Reports,
 };
-use lavashell_renderer::first_registered_renderer;
-use lavashell_store::Store;
+use lavashell_renderer::SharedRendererImplementation;
 use requests::{Requests, execute_arrived};
 use sctk::compositor::CompositorState;
 use sctk::data_device_manager::DataDeviceManagerState;
@@ -63,12 +62,12 @@ pub struct Wayland {
 }
 
 impl Platform for Wayland {
-    type Setup = Store;
+    type Setup = SharedRendererImplementation<NativeDisplay>;
     type Error = Error;
     type Backend = RegisteredBackend;
     type Control = Control;
 
-    fn connect(registered: Store) -> Result<lavashell_platform::Connection<Self>, Error> {
+    fn connect(renderer: Self::Setup) -> Result<lavashell_platform::Connection<Self>, Error> {
         let connection = Connection::connect_to_env().map_err(ConnectionError::Connect)?;
         let (globals, queue) =
             registry_queue_init::<Translator>(&connection).map_err(ConnectionError::ReadGlobals)?;
@@ -79,8 +78,7 @@ impl Platform for Wayland {
             reports_presentation: presentation.is_some(),
         };
         let display = NativeDisplay::new(WaylandDisplay::new(connection.backend()));
-        let backend = (first_registered_renderer::<NativeDisplay>(&registered))
-            .ok_or(ConnectionError::NoRendererRegistered)?
+        let backend = renderer
             .renderer_for(display)
             .map_err(ConnectionError::PrepareRenderer)?;
         let wayland = Self {

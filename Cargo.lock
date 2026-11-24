@@ -3504,7 +3504,6 @@ dependencies = [
  "lavashell-event-loop",
  "lavashell-platform",
  "lavashell-renderer",
- "lavashell-store",
  "lavashell-test-fixtures",
  "log",
  "num-traits",

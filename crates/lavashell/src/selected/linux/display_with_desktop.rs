@@ -35,21 +35,9 @@ impl<D: Platform<Setup = Store>> Platform for DisplayWithDesktop<D> {
 
     fn connect(registered: Store) -> Result<Connection<Self>, Self::Error> {
         let services = DesktopServices::set_up(&registered);
-        let Connection {
-            platform,
-            backend,
-            host,
-            clock,
-        } = D::connect(registered).map_err(DisplayWithDesktopError::Display)?;
-        Ok(Connection {
-            platform: Self {
-                display: platform,
-                services,
-            },
-            backend,
-            host,
-            clock,
-        })
+        Ok(D::connect(registered)
+            .map_err(DisplayWithDesktopError::Display)?
+            .map_platform(|display| Self { display, services }))
     }
 
     fn capabilities(&self) -> BTreeSet<Capability> {

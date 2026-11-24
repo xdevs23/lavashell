@@ -28,6 +28,21 @@ pub struct Connection<P: Platform> {
     pub clock: Arc<dyn Clock>,
 }
 
+impl<P: Platform> Connection<P> {
+    #[must_use]
+    pub fn map_platform<Q: Platform<Backend = P::Backend>>(
+        self,
+        wrap: impl FnOnce(P) -> Q,
+    ) -> Connection<Q> {
+        Connection {
+            platform: wrap(self.platform),
+            backend: self.backend,
+            host: self.host,
+            clock: self.clock,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostFacts {
     pub outputs: Vec<OutputId>,

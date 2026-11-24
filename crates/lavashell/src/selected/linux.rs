@@ -5,6 +5,14 @@ use crate::RunError;
 use lavashell_runtime::App;
 use lavashell_store::Store;
 
+#[path = "linux/display_with_renderer.rs"]
+mod display_with_renderer;
+#[cfg(test)]
+#[path = "linux/stand_in_display.rs"]
+mod stand_in_display;
+
+type Display = display_with_renderer::DisplayWithRenderer<lavashell_wayland::Wayland>;
+
 #[cfg_attr(feature = "desktop", path = "linux/desktop.rs")]
 #[cfg_attr(not(feature = "desktop"), path = "linux/display_only.rs")]
 mod platform;

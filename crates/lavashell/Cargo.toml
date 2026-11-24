@@ -15,8 +15,6 @@ desktop = [
     "dep:lavashell-desktop",
     "dep:lavashell-desktop-settings",
     "dep:lavashell-desktop-settings-freedesktop",
-    "dep:lavashell-platform",
-    "dep:thiserror",
 ]
 
 [dependencies]
@@ -35,10 +33,10 @@ lavashell-materials.workspace = true
 lavashell-desktop = { workspace = true, optional = true }
 lavashell-desktop-settings = { workspace = true, optional = true }
 lavashell-desktop-settings-freedesktop = { workspace = true, optional = true }
-lavashell-platform = { workspace = true, optional = true }
+lavashell-platform.workspace = true
 lavashell-store.workspace = true
 lavashell-wayland.workspace = true
-thiserror = { workspace = true, optional = true }
+thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 lavashell-actor.workspace = true
