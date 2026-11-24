@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_core::prelude::{Animatable, Dp, Trajectory, Vector, VectorSpace};
+use lavashell_core::prelude::{
+    Animatable, Dp, Finite, NumberError, Trajectory, Vector, VectorSpace,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Opening {
@@ -24,7 +26,7 @@ impl Opening {
 impl Animatable for Opening {
     type Vector = Vector<1>;
 
-    fn vector(&self) -> Vector<1> {
+    fn vector(&self) -> Result<Vector<1>, NumberError> {
         self.height().vector()
     }
 
@@ -41,24 +43,23 @@ impl Animatable for Opening {
         Self::new(share, self.panel)
     }
 
-    fn retarget(&self, previous: &Self, current: Trajectory<Vector<1>>) -> Trajectory<Vector<1>> {
+    fn retarget(
+        &self,
+        previous: &Self,
+        current: Trajectory<Vector<1>>,
+    ) -> Result<Trajectory<Vector<1>>, NumberError> {
         let velocity = if previous.panel > Dp::ZERO {
-            let ratio = (self.panel / previous.panel).min(f64::MAX);
-            Vector(
-                current
-                    .velocity
-                    .0
-                    .map(|speed| (speed * ratio).clamp(-f64::MAX, f64::MAX)),
-            )
+            let panel = |opening: &Self| Finite::try_new(opening.panel.get());
+            current.velocity.scale(panel(self)? / panel(previous)?)
         } else {
             Vector::zero()
         };
         let share = previous.at(current.position).share;
-        Trajectory {
-            position: Self::new(share, self.panel).vector(),
+        Ok(Trajectory {
+            position: Self::new(share, self.panel).vector()?,
             velocity,
-            end: self.vector(),
-        }
+            end: self.vector()?,
+        })
     }
 }
 
@@ -68,48 +69,52 @@ mod tests {
     use lavashell_core::prelude::DpExt;
 
     #[test]
-    fn an_opening_keeps_its_share_and_the_speed_of_its_share_on_a_panel_of_another_height() {
+    fn an_opening_keeps_its_share_and_the_speed_of_its_share_on_a_panel_of_another_height()
+    -> Result<(), NumberError> {
         let (low, high) = (Opening::new(1.0, 200.dp()), Opening::new(0.0, 400.dp()));
         let moving = Trajectory {
-            position: Vector([50.0]),
-            velocity: Vector([100.0]),
-            end: low.vector(),
+            position: Vector::try_new([50.0])?,
+            velocity: Vector::try_new([100.0])?,
+            end: low.vector()?,
         };
-        let carried = high.retarget(&low, moving);
-        assert_eq!(carried.position, Vector([100.0]));
-        assert_eq!(carried.velocity, Vector([200.0]));
-        assert_eq!(carried.end, Vector([0.0]));
+        let carried = high.retarget(&low, moving)?;
+        assert_eq!(carried.position, Vector::try_new([100.0])?);
+        assert_eq!(carried.velocity, Vector::try_new([200.0])?);
+        assert_eq!(carried.end, Vector::try_new([0.0])?);
+        Ok(())
     }
 
     #[test]
-    fn a_speed_carried_from_a_panel_of_almost_zero_height_saturates() {
+    fn a_speed_carried_from_a_panel_of_almost_zero_height_saturates() -> Result<(), NumberError> {
         let (tiny, high) = (
             Opening::new(1.0, f64::MIN_POSITIVE.dp()),
             Opening::new(1.0, 400.dp()),
         );
         let carried = |speed: f64| {
             let moving = Trajectory {
-                position: Vector([0.0]),
-                velocity: Vector([speed]),
-                end: tiny.vector(),
+                position: Vector::try_new([0.0])?,
+                velocity: Vector::try_new([speed])?,
+                end: tiny.vector()?,
             };
-            high.retarget(&tiny, moving).velocity
+            high.retarget(&tiny, moving).map(|carried| carried.velocity)
         };
-        assert_eq!(carried(0.0), Vector([0.0]));
-        assert_eq!(carried(1.0), Vector([f64::MAX]));
+        assert_eq!(carried(0.0)?, Vector::try_new([0.0])?);
+        assert_eq!(carried(1.0)?, Vector::try_new([f64::MAX])?);
+        Ok(())
     }
 
     #[test]
-    fn a_panel_without_height_is_at_the_share_of_its_end() {
+    fn a_panel_without_height_is_at_the_share_of_its_end() -> Result<(), NumberError> {
         let shown = Opening::new(1.0, Dp::ZERO);
-        assert_eq!(shown.at(Vector([0.0])), shown);
+        assert_eq!(shown.at(Vector::try_new([0.0])?), shown);
         let halfway = Trajectory {
-            position: Vector([150.0]),
-            velocity: Vector([300.0]),
-            end: Vector([0.0]),
+            position: Vector::try_new([150.0])?,
+            velocity: Vector::try_new([300.0])?,
+            end: Vector::try_new([0.0])?,
         };
-        let carried = shown.retarget(&Opening::new(0.0, 300.dp()), halfway);
-        assert_eq!(carried.velocity, Vector([0.0]));
+        let carried = shown.retarget(&Opening::new(0.0, 300.dp()), halfway)?;
+        assert_eq!(carried.velocity, Vector::try_new([0.0])?);
         assert_eq!(carried.position, carried.end);
+        Ok(())
     }
 }

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::animation::{Animatable, VectorSpace};
+use crate::animation::{Animatable, FiniteValue};
+use crate::units::NumberError;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AnimationError {
     #[error("an animation value must be finite")]
-    Value,
-    #[error("an animation velocity must be finite")]
-    Velocity,
+    Value(#[source] NumberError),
+    #[error("the motion toward an animation value must be finite")]
+    Motion(#[source] NumberError),
 }
 
 impl NamesNextStep for AnimationError {
@@ -16,10 +17,6 @@ impl NamesNextStep for AnimationError {
     }
 }
 
-pub(crate) fn finite<T: Animatable>(value: &T) -> Result<(), AnimationError> {
-    if value.vector().finite() {
-        Ok(())
-    } else {
-        Err(AnimationError::Value)
-    }
+pub(crate) fn finite<T: Animatable>(value: T) -> Result<FiniteValue<T>, AnimationError> {
+    FiniteValue::new(value).map_err(AnimationError::Value)
 }

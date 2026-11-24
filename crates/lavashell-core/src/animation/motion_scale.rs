@@ -9,7 +9,7 @@ pub(super) struct MotionScale {
 
 impl MotionScale {
     pub(super) fn of<V: VectorSpace>(vectors: &[&V]) -> Self {
-        let largest = vectors.iter().fold(0.0_f64, |a, v| a.max(v.max_abs()));
+        let largest = vectors.iter().fold(Finite::ZERO, |a, v| a.max(v.max_abs()));
         Self {
             factor: unit_factor(largest),
         }
@@ -34,37 +34,45 @@ impl MotionScale {
     }
 }
 
-fn unit_factor(largest: f64) -> Finite {
-    match Finite::try_new(largest) {
-        Ok(finite) if largest.is_normal() => Finite::ONE / finite.power_of_two_floor(),
-        _ => Finite::ONE,
+fn unit_factor(largest: Finite) -> Finite {
+    if largest.get().is_normal() {
+        Finite::ONE / largest.power_of_two_floor()
+    } else {
+        Finite::ONE
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animation::Vector;
-    use crate::float_asserts::assert_f64_eq;
+    use crate::animation::{Vector, VectorSpace};
+    use crate::float_asserts::assert_f64s_eq;
+    use crate::test_error::TestResult;
 
     #[test]
-    fn the_largest_component_is_brought_between_one_and_two() {
+    fn the_largest_component_is_brought_between_one_and_two() -> TestResult {
         for largest in [3.0, 0.75, f64::MAX, f64::MIN_POSITIVE, 1.0] {
-            let scale = MotionScale::of(&[&Vector([largest]), &Vector([-largest / 2.0])]);
-            let reduced = scale.reduced(&Vector([largest])).0[0];
-            assert!((1.0..2.0).contains(&reduced), "{largest} became {reduced}");
-            assert_eq!(scale.restored(&Vector([reduced])), Vector([largest]));
+            let [vector, half] = [[largest], [-largest / 2.0]].map(Vector::try_new);
+            let (vector, half) = (vector?, half?);
+            let scale = MotionScale::of(&[&vector, &half]);
+            let reduced = scale.reduced(&vector);
+            let [component] = reduced.get();
+            assert!(
+                (1.0..2.0).contains(&component),
+                "{largest} became {component}"
+            );
+            assert_eq!(scale.restored(&reduced), vector);
         }
-        let still = MotionScale::of(&[&Vector([0.0])]);
-        assert_eq!(still.reduced(&Vector([0.0])), Vector([0.0]));
+        let still = Vector::<1>::zero();
+        assert_eq!(MotionScale::of(&[&still]).reduced(&still), still);
+        Ok(())
     }
 
     #[test]
-    fn a_restored_component_beyond_the_range_saturates() {
-        let scale = MotionScale::of(&[&Vector([f64::MAX])]);
-        let restored = scale.restored(&Vector([4.0, -4.0, 1.0]));
-        assert_f64_eq(restored.0[0], f64::MAX);
-        assert_f64_eq(restored.0[1], -f64::MAX);
-        assert_f64_eq(restored.0[2], 2.0_f64.powi(1023));
+    fn a_restored_component_beyond_the_range_saturates() -> TestResult {
+        let scale = MotionScale::of(&[&Vector::try_new([f64::MAX])?]);
+        let restored = scale.restored(&Vector::try_new([4.0, -4.0, 1.0])?);
+        assert_f64s_eq(&restored.get(), &[f64::MAX, -f64::MAX, 2.0_f64.powi(1023)]);
+        Ok(())
     }
 }

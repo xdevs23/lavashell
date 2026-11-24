@@ -9,18 +9,17 @@ use crate::units::Finite;
 use std::time::Duration;
 
 #[test]
-fn colors_interpolate_premultiplied_without_transparent_fringe() {
+fn colors_interpolate_premultiplied_without_transparent_fringe() -> TestResult {
     let half = Finite::ONE / Finite::from(2);
-    let midpoint = Color::WHITE.at(Color::rgb(0x00ff_ffff).vector().scale(half));
+    let cyan = Color::rgb(0x00ff_ffff).vector()?;
+    let midpoint = Color::WHITE.at(cyan.scale(half));
     assert_eq!(
         midpoint.to_argb8(),
         Color::rgba(0x00ff_ffff, 128).to_argb8()
     );
-    let middle = Color::WHITE.at(Color::rgb(0x00ff_ffff)
-        .vector()
-        .add(&Color::rgb(0).vector())
-        .scale(half));
+    let middle = Color::WHITE.at(cyan.add(&Color::rgb(0).vector()?).scale(half));
     assert_eq!(middle.to_argb8(), Color::rgb(0x0063_6363).to_argb8());
+    Ok(())
 }
 
 #[test]
@@ -145,7 +144,7 @@ fn a_keyframe_tangent_keeps_its_direction_in_the_space_of_the_segment_end() -> T
             ms(0),
             Color::rgb(0x00ff_0000).interpolated(ColorInterpolation::Oklab),
         )
-        .tangent(Vector(tangent)),
+        .tangent(Vector::try_new(tangent)?),
         Keyframe::new(
             ms(1000),
             Color::rgb(0x0000_00ff).interpolated(ColorInterpolation::Oklch(HuePath::Shorter)),
@@ -153,18 +152,15 @@ fn a_keyframe_tangent_keeps_its_direction_in_the_space_of_the_segment_end() -> T
     ])?;
     let (end, start) = frames.sample(Duration::ZERO);
     let oklab = |vector: Vector<4>| end.at(vector).color.to_oklab();
-    let along = |time: f64| {
-        oklab(Vector(std::array::from_fn(|i| {
-            start.position.0[i] + start.velocity.0[i] * time
-        })))
-    };
+    let along = |time: Finite| oklab(start.position.add(&start.velocity.scale(time)));
     assert!(closes_with_step(2.0, |step| {
         let (ahead, behind) = (along(step), along(-step));
+        let span = (2 * step).get();
         ahead
             .into_iter()
             .zip(behind)
             .zip(tangent)
-            .map(|((ahead, behind), tangent)| ((ahead - behind) / (2.0 * step) - tangent).abs())
+            .map(|((ahead, behind), tangent)| ((ahead - behind) / span - tangent).abs())
             .fold(0.0, f64::max)
     }));
     Ok(())

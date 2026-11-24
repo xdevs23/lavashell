@@ -40,16 +40,16 @@ fn springs_follow_a_runge_kutta_reference_on_both_sides_of_critical_damping() ->
         let rounding = f64::from(RATE) * f64::EPSILON * peak;
         for (i, (expected_position, expected_speed)) in (1..=RATE).zip(reference) {
             let (value, speed) = spring.sample(
-                &Vector([start]),
-                &Vector([start_velocity]),
+                &Vector::try_new([start])?,
+                &Vector::try_new([start_velocity])?,
                 Finite::try_new(f64::from(i) * step)?,
             );
             assert!(
-                (value.0[0] - expected_position).abs() <= rounding,
+                (value.0[0].get() - expected_position).abs() <= rounding,
                 "position at damping {damping}"
             );
             assert!(
-                (speed.0[0] - expected_speed).abs() <= rounding * frequency,
+                (speed.0[0].get() - expected_speed).abs() <= rounding * frequency,
                 "velocity at damping {damping}"
             );
         }

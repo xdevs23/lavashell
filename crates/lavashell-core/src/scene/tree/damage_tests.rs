@@ -105,9 +105,9 @@ fn a_slot_motion_damages_its_subtree_while_it_moves() -> TestResult {
         opacity: Slot::Motion(Box::new(Playing::new(
             1.0,
             Program::target(
-                Vector([0.0]),
-                Vector([1.0]),
-                Vector([0.0]),
+                Vector::try_new([0.0])?,
+                Vector::try_new([1.0])?,
+                Vector::try_new([0.0])?,
                 MotionSpec::Tween(Tween::new(Duration::from_millis(100))),
                 f64::visible_step(VIEWPORT.pixel()),
             )?,

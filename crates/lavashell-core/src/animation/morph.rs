@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Animatable, Trajectory, Vector, VectorSpace};
+use super::{Animatable, Trajectory, Vector, entry};
 use crate::geometry::{ContourPoint, Point};
 use crate::numbers::count_f64;
 use crate::shape::{PointsError, Polygon, Shape, check_points};
@@ -27,8 +27,11 @@ impl Closure {
 impl<P: ContourPoint> Animatable for Contour<P> {
     type Vector = Vec<Vector<2>>;
 
-    fn vector(&self) -> Self::Vector {
-        self.0.iter().map(|p| Vector(p.coordinates())).collect()
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
+        self.0
+            .iter()
+            .map(|p| Vector::try_new(p.coordinates()))
+            .collect()
     }
 
     fn visible_step(pixel: Dp) -> f64 {
@@ -36,10 +39,9 @@ impl<P: ContourPoint> Animatable for Contour<P> {
     }
 
     fn at(&self, v: Self::Vector) -> Self {
-        let sample = |index: usize| v.get(index).copied().unwrap_or_else(Vector::zero);
         Self(
             (0..self.0.len())
-                .map(|index| P::from_coordinates(sample(index).0))
+                .map(|index| P::from_coordinates(entry(&v, index).get()))
                 .collect(),
         )
     }
@@ -48,15 +50,13 @@ impl<P: ContourPoint> Animatable for Contour<P> {
         &self,
         previous: &Self,
         current: Trajectory<Self::Vector>,
-    ) -> Trajectory<Self::Vector> {
-        if previous.0.len() == self.0.len() {
-            Trajectory {
-                end: self.vector(),
-                ..current
-            }
+    ) -> Result<Trajectory<Self::Vector>, NumberError> {
+        let end = self.vector()?;
+        Ok(if previous.0.len() == self.0.len() {
+            Trajectory { end, ..current }
         } else {
-            Trajectory::at_rest(self.vector())
-        }
+            Trajectory::at_rest(end)
+        })
     }
 }
 

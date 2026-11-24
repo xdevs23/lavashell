@@ -325,7 +325,9 @@ mod tests {
         scroll.scroll_by(Dp::new(f64::MAX));
         assert_eq!(
             scroll.publish(viewport, content, Dp::ZERO),
-            Err(ScrollError::Smooth(AnimationError::Value))
+            Err(ScrollError::Smooth(AnimationError::Value(
+                NumberError::NotFinite
+            )))
         );
         assert_eq!(scroll.publish(viewport, content, Dp::ZERO), Ok(()));
         Ok(())

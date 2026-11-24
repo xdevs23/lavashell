@@ -8,7 +8,7 @@ use crate::brush::Brush;
 use crate::color::ColorIn;
 use crate::geometry::Color;
 use crate::gradient::{ColorStop, Gradient, GradientKind};
-use crate::units::Dp;
+use crate::units::{Dp, NumberError};
 use std::mem::discriminant;
 
 composite_fields! {
@@ -30,13 +30,13 @@ fn matching_stop(index: usize, count: usize, target_count: usize) -> usize {
     (2 * index * (count - 1) + target_steps) / (2 * target_steps)
 }
 
-fn coordinates(kind: &GradientKind) -> Coordinates {
+fn coordinates(kind: &GradientKind) -> Result<Coordinates, NumberError> {
     let numbers = kind.coordinates().into_iter();
-    numbers.map(|number| Vector([number])).collect()
+    numbers.map(|number| Vector::try_new([number])).collect()
 }
 
 fn kind_at(kind: &GradientKind, coordinates: &Coordinates) -> GradientKind {
-    let numbers = coordinates.iter().map(|Vector([number])| *number);
+    let numbers = coordinates.iter().map(|Vector([number])| number.get());
     kind.with_coordinates(numbers).unwrap_or(*kind)
 }
 
@@ -48,9 +48,9 @@ impl Interpolated<Brush> {
         }
     }
 
-    fn geometry(&self) -> Coordinates {
+    fn geometry(&self) -> Result<Coordinates, NumberError> {
         match &self.value {
-            Brush::Solid(_) => Coordinates::zero(),
+            Brush::Solid(_) => Ok(Coordinates::zero()),
             Brush::Gradient(gradient) => coordinates(&gradient.kind),
         }
     }
@@ -75,11 +75,14 @@ impl Interpolated<Brush> {
 impl Animatable for Interpolated<Brush> {
     type Vector = (Vec<StopVector>, Coordinates);
 
-    fn vector(&self) -> Self::Vector {
-        (
-            self.stops().iter().map(Stop::vector).collect(),
-            self.geometry(),
-        )
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
+        Ok((
+            self.stops()
+                .iter()
+                .map(Stop::vector)
+                .collect::<Result<_, _>>()?,
+            self.geometry()?,
+        ))
     }
 
     fn visible_step(pixel: Dp) -> f64 {
@@ -114,26 +117,26 @@ impl Animatable for Interpolated<Brush> {
         &self,
         previous: &Self,
         current: Trajectory<Self::Vector>,
-    ) -> Trajectory<Self::Vector> {
+    ) -> Result<Trajectory<Self::Vector>, NumberError> {
         let (stops, before) = (self.stops(), previous.stops());
         let from_solid = matches!(previous.value, Brush::Solid(_));
         let each: Trajectory<Vec<StopVector>> = (stops.iter().enumerate())
             .map(|(i, stop)| {
                 let k = matching_stop(i, before.len(), stops.len());
                 let Some(previous) = before.get(k) else {
-                    return Trajectory::at_rest(stop.vector());
+                    return Ok(Trajectory::at_rest(stop.vector()?));
                 };
                 let mut trajectory = current.map(|(stop_vectors, _)| entry(stop_vectors, k));
                 if from_solid {
                     let (position, _color_keeps_its_position) = &mut trajectory.position;
-                    *position = stop.position.vector();
+                    *position = stop.position.vector()?;
                     let (velocity, _color_keeps_its_velocity) = &mut trajectory.velocity;
                     *velocity = Vector::zero();
                 }
                 stop.retarget(previous, trajectory)
             })
-            .collect();
-        let end = self.geometry();
+            .collect::<Result<_, _>>()?;
+        let end = self.geometry()?;
         let geometry = match (&self.value, &previous.value) {
             (Brush::Gradient(a), Brush::Gradient(b))
                 if discriminant(&a.kind) == discriminant(&b.kind) =>
@@ -145,11 +148,11 @@ impl Animatable for Interpolated<Brush> {
             }
             _ => Trajectory::at_rest(end),
         };
-        Trajectory {
+        Ok(Trajectory {
             position: (each.position, geometry.position),
             velocity: (each.velocity, geometry.velocity),
             end: (each.end, geometry.end),
-        }
+        })
     }
 
     fn spanning(&self, previous: &Self) -> Self {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::group::Unwind;
 use super::{Playback, Surfaces, material, opacity};
-use crate::animation::{Animatable, Animation, Playing, Vector};
+use crate::animation::{Animation, Playing, Vector};
 use crate::effects::{Material, ShapedMaterial};
 use crate::geometry::{Point, Rect};
 use crate::scene::tree::{Slot, TransformMotion};
@@ -229,8 +229,7 @@ impl<'a> ModifierPainter<'a> {
     }
 
     fn animated_offset(&mut self, animation: &Animation<Point>, step: usize) {
-        let translation =
-            |vector: &Vector<2>| Affine::translate(Point::default().at(*vector)).vector();
+        let translation = |vector: &Vector<2>| Affine::translating(*vector);
         let slot = self.view.animated_slot(
             animation,
             self.input.offsets,

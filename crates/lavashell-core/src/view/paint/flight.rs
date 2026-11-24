@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::detached::OpenDetached;
+use crate::animation::AnimationError;
 use crate::scene::Transform;
 use crate::ui::NodeId;
 use crate::view::View;
@@ -36,7 +37,13 @@ impl View {
 
     pub(super) fn paint_flights_around(&mut self, around: usize, inner: Transform) {
         let flights = self.crossings.take_flights_around(around);
-        let flown = self.flown_rects(&flights);
+        let flown = match self.flown_rects(&flights) {
+            Ok(flown) => flown,
+            Err(error) => {
+                (self.failures).fail_paint(around, AnimationError::Motion(error));
+                return;
+            }
+        };
         let into_around = self.routing.moving.at_rest(inner).inverse();
         for (flight, rect) in flights.values().zip(flown.into_values()) {
             let (from, to) = (flight.pair.from, flight.pair.to);

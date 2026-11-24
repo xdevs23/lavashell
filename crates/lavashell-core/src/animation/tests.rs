@@ -6,7 +6,7 @@ use crate::{
     output::finest_step,
     reactive::{Phase, Scope},
     test_error::{Required, TestError, TestResult},
-    units::{Dp, DpExt, Finite},
+    units::{Dp, DpExt, Finite, NumberError},
 };
 use std::time::Duration;
 
@@ -21,11 +21,11 @@ fn absolute_spring_sampling_is_independent_of_frame_rate_and_skipped_frames() ->
         let run = |times: &[u64]| -> Result<(f64, f64), TestError> {
             let motion = Motion::default();
             let a = motion.animation(0.0_f64)?;
-            a.animate_to_with_velocity(720.0, Vector([93.0]), spring)?;
+            a.animate_to_with_velocity(720.0, Vector::try_new([93.0])?, spring)?;
             for time in times {
                 motion.advance(ms(*time));
             }
-            Ok((a.get(), a.velocity().0[0]))
+            Ok((a.get(), a.velocity().0[0].get()))
         };
         let fixed = run(&(0..=720).step_by(8).collect::<Vec<_>>())?;
         let jittered = run(&[0, 7, 14, 31, 36, 72, 90, 101, 440, 443, 598, 720])?;
@@ -76,11 +76,11 @@ fn spring_and_tween_retarget_without_position_or_velocity_discontinuity() -> Tes
         a.animate_to(100.0, spec)?;
         motion.advance(ms(120));
         let value = a.get();
-        let velocity = a.velocity().0[0];
+        let velocity = a.velocity().0[0].get();
         a.animate_to(-80.0, spec)?;
         motion.advance(ms(120));
         assert_f64_eq(a.get(), value);
-        assert_f64_eq(a.velocity().0[0], velocity);
+        assert_f64_eq(a.velocity().0[0].get(), velocity);
         motion.advance(ms(121));
         assert!(a.get().is_finite());
         motion.advance(ms(10_000));
@@ -94,17 +94,14 @@ fn spring_and_tween_retarget_without_position_or_velocity_discontinuity() -> Tes
 fn analytic_velocity_matches_the_derivative_in_all_damping_regimes() -> TestResult {
     for damping in [0.2, 0.9, 1.0, 1.00001, 2.0, 20.0] {
         let spring = Spring::new(ms(400), damping)?;
-        let x = Vector([120.0]);
-        let v = Vector([-37.0]);
-        let time = 0.087;
-        let position_at = |seconds: f64| {
-            Finite::try_new(seconds).map(|seconds| spring.sample(&x, &v, seconds).0.0[0])
-        };
-        let (_position_is_not_compared, speed) = spring.sample(&x, &v, Finite::try_new(time)?);
+        let x = Vector::try_new([120.0])?;
+        let v = Vector::try_new([-37.0])?;
+        let time = Finite::try_new(0.087)?;
+        let position_at = |seconds: Finite| spring.sample(&x, &v, seconds).0.0[0].get();
+        let (_position_is_not_compared, Vector([speed])) = spring.sample(&x, &v, time);
         let closes = closes_with_step(2.0, |step| {
-            let slope = position_at(time + step)
-                .and_then(|after| Ok((after - position_at(time - step)?) / (2.0 * step)));
-            slope.map_or(f64::NAN, |slope| (slope - speed.0[0]).abs())
+            let slope = (position_at(time + step) - position_at(time - step)) / (2 * step).get();
+            (slope - speed.get()).abs()
         });
         assert!(closes, "{damping}");
     }
@@ -233,11 +230,11 @@ fn playback_status_invalidates_its_consumer_even_without_a_value_change() -> Tes
 #[test]
 fn hermite_keyframes_preserve_explicit_tangents_at_internal_boundaries() -> TestResult {
     let frames: Keyframes<f64> = Keyframes::new([
-        Keyframe::new(ms(0), 0.0).tangent(Vector([0.0])),
-        Keyframe::new(ms(1000), 100.0).tangent(Vector([20.0])),
-        Keyframe::new(ms(2000), 150.0).tangent(Vector([0.0])),
+        Keyframe::new(ms(0), 0.0).tangent(Vector::try_new([0.0])?),
+        Keyframe::new(ms(1000), 100.0).tangent(Vector::try_new([20.0])?),
+        Keyframe::new(ms(2000), 150.0).tangent(Vector::try_new([0.0])?),
     ])?;
-    let velocity = |nanos: u64| frames.sample(Duration::from_nanos(nanos)).1.velocity.0[0];
+    let velocity = |nanos: u64| frames.sample(Duration::from_nanos(nanos)).1.velocity.0[0].get();
     assert_f64_eq(velocity(1_000_000_000), 20.0);
     let (before, after) = (velocity(999_999_999), velocity(1_000_000_001));
     let within = (velocity(999_999_998) - before).abs() + (velocity(1_000_000_002) - after).abs();
@@ -274,7 +271,7 @@ fn tween_delay_zero_duration_and_cancel_have_defined_endpoints() -> TestResult {
     a.animate_to(100.0, Spring::new(ms(450), 0.85)?)?;
     motion.advance(ms(80));
     let value = a.get();
-    a.stop();
+    a.stop()?;
     motion.advance(ms(1000));
     assert_f64_eq(a.get(), value);
     assert!(!a.is_running());
@@ -288,10 +285,10 @@ fn playback_rate_preserves_position_pause_and_world_velocity() -> TestResult {
     a.play(frames()?, Playback::default());
     motion.advance(ms(250));
     let position = a.get();
-    let speed = a.velocity().0[0];
+    let speed = a.velocity().0[0].get();
     a.playback_rate(2.0)?;
     assert_f64_eq(a.get(), position);
-    assert_f64_eq(a.velocity().0[0], 2.0 * speed);
+    assert_f64_eq(a.velocity().0[0].get(), 2.0 * speed);
     motion.advance(ms(375));
     assert_f64_eq(a.get(), 50.0);
     a.pause();
@@ -301,8 +298,8 @@ fn playback_rate_preserves_position_pause_and_world_velocity() -> TestResult {
     a.resume();
     motion.advance(ms(1400));
     assert_f64_eq(a.get(), 84.375);
-    a.animate_to_with_velocity(0.0, Vector([37.0]), Spring::new(ms(450), 0.85)?)?;
-    assert_f64_eq(a.velocity().0[0], 37.0);
+    a.animate_to_with_velocity(0.0, Vector::try_new([37.0])?, Spring::new(ms(450), 0.85)?)?;
+    assert_f64_eq(a.velocity().0[0].get(), 37.0);
     assert!(a.playback_rate(f64::NAN).is_err());
     Ok(())
 }
@@ -367,15 +364,15 @@ fn exact_easing_is_available_and_continuous_tweens_arrive_without_acceleration()
     )?;
     host.advance(started);
     assert_f64_eq(exact.get(), 25.0);
-    assert_f64_eq(exact.velocity().0[0], 100.0);
+    assert_f64_eq(exact.velocity().0[0].get(), 100.0);
     let smooth = host.animation(0.0_f64)?;
-    smooth.animate_to_with_velocity(100.0, Vector([30.0]), Tween::new(duration))?;
-    let acceleration = |before: f64| {
+    smooth.animate_to_with_velocity(100.0, Vector::try_new([30.0])?, Tween::new(duration))?;
+    let acceleration = |before: Finite| {
         arrival
-            .checked_sub(Duration::from_secs_f64(before))
+            .checked_sub(Duration::from_secs_f64(before.get()))
             .map_or(f64::NAN, |at| {
                 host.advance(at);
-                smooth.velocity().0[0].abs() / before
+                smooth.velocity().0[0].get().abs() / before.get()
             })
     };
     assert!(closes_with_step(1.0, acceleration));
@@ -418,7 +415,7 @@ fn a_scale_animated_past_its_range_is_the_nearest_end() -> TestResult {
     );
     for scale in [smallest, largest] {
         for (overshoot, end) in [(-1000, smallest), (1000, largest)] {
-            assert_eq!(scale.at(scale.vector() + overshoot), end);
+            assert_eq!(scale.at(scale.vector()? + overshoot), end);
         }
     }
     Ok(())
@@ -443,22 +440,17 @@ fn a_part_that_appears_in_a_retargeted_motion_shows_its_faded_start_at_once() ->
 
 #[test]
 fn a_value_or_a_velocity_that_is_not_finite_is_refused() -> TestResult {
-    assert_eq!(Animation::new(f64::NAN).err(), Some(AnimationError::Value));
+    let not_finite = Err(AnimationError::Value(NumberError::NotFinite));
+    assert_eq!(Animation::new(f64::NAN).err(), not_finite.err());
     assert_eq!(
         Motion::default().animation(f64::INFINITY).err(),
-        Some(AnimationError::Value)
+        not_finite.err()
     );
     let a = Animation::new(0.0_f64)?;
     let spec = MotionSpec::from(Tween::new(ms(100)));
-    assert_eq!(
-        a.animate_to(f64::INFINITY, spec),
-        Err(AnimationError::Value)
-    );
-    assert_eq!(
-        a.animate_to_with_velocity(1.0, Vector([f64::NAN]), spec),
-        Err(AnimationError::Velocity)
-    );
-    assert_eq!(a.snap(f64::NAN), Err(AnimationError::Value));
+    assert_eq!(a.animate_to(f64::INFINITY, spec), not_finite);
+    assert_eq!(Vector::try_new([f64::NAN]), Err(NumberError::NotFinite));
+    assert_eq!(a.snap(f64::NAN), not_finite);
     assert_f64_eq(a.target(), 0.0);
     assert!(a.is_finished());
     Ok(())

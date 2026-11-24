@@ -3,6 +3,7 @@ use super::*;
 use crate::animation::{AnimationError, MotionSpec, Tween};
 use crate::geometry::{Color, Viewport};
 use crate::ui::ModifierValue;
+use crate::units::NumberError;
 use crate::view::CompositionError;
 
 const WINDOW: Viewport = Viewport::new(Size::new(Dp::new(100.0), Dp::new(100.0)), Density::ONE);
@@ -84,7 +85,7 @@ fn an_animation_target_that_is_not_finite_fails_the_composition() -> TestResult 
     assert_eq!(
         next_failures(&mut view)?,
         [ComponentError::Composition(CompositionError::Animation(
-            AnimationError::Value
+            AnimationError::Value(NumberError::NotFinite)
         ))]
     );
     Ok(())
@@ -100,7 +101,9 @@ fn a_clip_that_its_transition_cannot_take_fails_its_composition() -> TestResult 
     });
     assert_eq!(
         next_failures(&mut view)?,
-        [ComponentError::Paint(AnimationError::Value)]
+        [ComponentError::Paint(AnimationError::Value(
+            NumberError::NotFinite
+        ))]
     );
     Ok(())
 }

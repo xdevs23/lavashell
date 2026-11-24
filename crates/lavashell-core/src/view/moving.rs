@@ -184,9 +184,9 @@ mod tests {
     fn input_maps_to_where_a_group_was_painted_while_its_slot_rotates() -> TestResult {
         let turn = Affine::rotate(std::f64::consts::FRAC_PI_2);
         let program = Program::Target {
-            from: Affine::IDENTITY.vector(),
-            to: turn.vector(),
-            velocity: Vector([0.0; 6]),
+            from: Affine::IDENTITY.vector()?,
+            to: turn.vector()?,
+            velocity: Vector::try_new([0.0; 6])?,
             spec: MotionSpec::Tween(Tween::new(Duration::from_millis(100))),
             step: Affine::visible_step(Viewport::default().pixel()),
         };

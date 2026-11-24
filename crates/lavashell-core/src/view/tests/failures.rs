@@ -4,6 +4,7 @@ use crate::animation::{AnimationError, Tween};
 use crate::geometry::{Axis, Color};
 use crate::scroll::{ScrollError, ScrollState};
 use crate::ui::NodeRef;
+use crate::units::NumberError;
 use std::time::Duration;
 
 fn next_failures(
@@ -318,7 +319,7 @@ fn an_animation_that_cannot_paint_fails_the_component_around_its_node() -> TestR
             });
         });
     });
-    let cause = ComponentError::Paint(AnimationError::Value);
+    let cause = ComponentError::Paint(AnimationError::Value(NumberError::NotFinite));
     assert_eq!(
         next_failures(&mut view, &mut scene)?,
         [failed("radar", cause)]
@@ -343,7 +344,7 @@ fn the_nodes_of_a_failed_component_leave_without_their_exit() -> TestResult {
             });
         });
     });
-    let cause = ComponentError::Paint(AnimationError::Value);
+    let cause = ComponentError::Paint(AnimationError::Value(NumberError::NotFinite));
     assert_eq!(
         next_failures(&mut view, &mut scene)?,
         [failed("radar", cause)]

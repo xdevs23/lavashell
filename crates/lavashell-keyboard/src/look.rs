@@ -439,13 +439,13 @@ pub(crate) fn hide_spring() -> Spring {
 
 pub(crate) fn hide_time(distance: Dp, pixel: Dp) -> Result<Duration, AnimationError> {
     let spring = hide_spring();
-    let start = Vector([distance.get()]);
+    let start = Vector::try_new([distance.get()]).map_err(AnimationError::Value)?;
     let covered = |time: Duration| {
-        let (left, _velocity_does_not_decide) =
-            spring.sample(&start, &Vector([0.0]), Finite::from(time));
-        left.0[0] <= pixel.get()
+        let (Vector([left]), _velocity_does_not_decide) =
+            spring.sample(&start, &Vector::zero(), Finite::from(time));
+        left.get() <= pixel.get()
     };
-    spring.first_time(covered).ok_or(AnimationError::Value)
+    (spring.first_time(covered)).ok_or(AnimationError::Value(NumberError::OutOfRange))
 }
 
 pub(crate) fn pill(height: Dp) -> Dp {

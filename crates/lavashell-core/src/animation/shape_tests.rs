@@ -42,13 +42,13 @@ fn a_motion_toward_a_contour_of_another_sample_count_rests_on_it() -> TestResult
     let previous = Contour::resample(&line, Closure::Open, 3)?;
     let target = Contour::resample(&line, Closure::Open, 5)?;
     let moving = Trajectory {
-        position: previous.vector(),
-        velocity: previous.vector(),
-        end: previous.vector(),
+        position: previous.vector()?,
+        velocity: previous.vector()?,
+        end: previous.vector()?,
     };
-    let retargeted = target.retarget(&previous, moving);
-    assert_eq!(retargeted.position, target.vector());
-    assert_eq!(retargeted.end, target.vector());
+    let retargeted = target.retarget(&previous, moving)?;
+    assert_eq!(retargeted.position, target.vector()?);
+    assert_eq!(retargeted.end, target.vector()?);
     assert_eq!(retargeted.velocity, Vec::<Vector<2>>::zero());
     Ok(())
 }

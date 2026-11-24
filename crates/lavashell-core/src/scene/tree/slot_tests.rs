@@ -2,7 +2,7 @@
 use super::*;
 use crate::animation::{
     Animatable, Animation, Direction, Easing, Keyframe, Keyframes, Motion, MotionError, MotionSpec,
-    Playback, Playing, Program, Repeat, Spring, Timing, Tween, Vector,
+    Playback, Playing, Program, Repeat, Spring, Timing, Tween, Vector, VectorSpace,
 };
 use crate::float_asserts::same_f64;
 use crate::geometry::{Axis, Point, Viewport};
@@ -22,9 +22,10 @@ fn from_start(end: f64, program: Program<f64>) -> Result<Slot<f64>, MotionError>
     Ok(Slot::Motion(Box::new(playing_from_start(end, program)?)))
 }
 
-fn target_program(to: f64, velocity: f64, spec: MotionSpec) -> Result<Program<f64>, MotionError> {
+fn target_program(to: f64, velocity: f64, spec: MotionSpec) -> Result<Program<f64>, TestError> {
     let step = f64::visible_step(Viewport::default().pixel());
-    Program::target(Vector([0.0]), Vector([to]), Vector([velocity]), spec, step)
+    let [to, velocity] = [[to], [velocity]].map(Vector::try_new);
+    Ok(Program::target(Vector::zero(), to?, velocity?, spec, step)?)
 }
 
 fn assert_same_samples(motion: &Motion, animation: &Animation<f64>, slot: &Slot<f64>) {
@@ -62,7 +63,7 @@ fn a_tween_in_a_slot_equals_the_samples_of_the_animation() -> TestResult {
 fn a_spring_with_a_starting_velocity_in_a_slot_equals_the_samples_of_the_animation() -> TestResult {
     let (motion, animation) = started()?;
     let spring = Spring::new(Duration::from_millis(400), 0.6)?;
-    animation.animate_to_with_velocity(2.0, Vector([-3.0]), spring)?;
+    animation.animate_to_with_velocity(2.0, Vector::try_new([-3.0])?, spring)?;
     let program = target_program(2.0, -3.0, MotionSpec::Spring(spring))?;
     assert_same_samples(&motion, &animation, &from_start(2.0, program)?);
     Ok(())
@@ -74,7 +75,7 @@ fn keyframes_played_back_in_a_slot_equal_the_samples_of_the_animation() -> TestR
     let frames = Keyframes::new([
         Keyframe::new(Duration::ZERO, 0.0_f64),
         Keyframe::new(Duration::from_millis(200), 1.0).easing(Easing::Linear),
-        Keyframe::new(Duration::from_millis(500), 0.25).tangent(Vector([2.0])),
+        Keyframe::new(Duration::from_millis(500), 0.25).tangent(Vector::try_new([2.0])?),
     ])?;
     let playback = Playback {
         repeat: Repeat::Count(3),

@@ -20,7 +20,7 @@ fn a_motion_reads_back_as_written() -> TestResult {
     let frames = Keyframes::new([
         Keyframe::new(Duration::ZERO, 0.0_f64),
         Keyframe::new(Duration::from_millis(300), 1.0).easing(Easing::EASE),
-        Keyframe::new(Duration::from_millis(500), 0.25).tangent(Vector([2.0])),
+        Keyframe::new(Duration::from_millis(500), 0.25).tangent(Vector::try_new([2.0])?),
     ])?;
     let playback = Playback {
         repeat: Repeat::Count(2),
@@ -43,25 +43,11 @@ fn a_timing_with_a_rate_of_zero_is_not_read() -> TestResult {
 }
 
 #[test]
-fn a_target_with_a_vector_that_is_not_finite_is_not_read() -> TestResult {
-    let program: Program<f64> = Program::Target {
-        from: Vector([f64::NAN]),
-        to: Vector([1.0]),
-        velocity: Vector([0.0]),
-        spec: MotionSpec::Instant,
-        step: STEP,
-    };
-    let bytes = postcard::to_allocvec(&program)?;
-    assert!(postcard::from_bytes::<Program<f64>>(&bytes).is_err());
-    Ok(())
-}
-
-#[test]
 fn a_motion_with_an_end_that_is_not_finite_is_not_read() -> TestResult {
     let program = Program::<f64>::target(
-        Vector([0.0]),
-        Vector([1.0]),
-        Vector([0.0]),
+        Vector::try_new([0.0])?,
+        Vector::try_new([1.0])?,
+        Vector::try_new([0.0])?,
         MotionSpec::Instant,
         STEP,
     )?;

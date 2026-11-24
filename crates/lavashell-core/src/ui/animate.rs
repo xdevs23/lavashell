@@ -22,7 +22,7 @@ impl Ui {
         spec: impl Into<MotionSpec>,
     ) -> Result<Animation<T>, AnimationError> {
         let spec = spec.into();
-        finite(&gone)?;
+        let _gone_is_finite = finite(gone.clone())?;
         let animation = self.animate_from(key, gone.clone(), shown, spec)?;
         let leaving = animation.clone();
         let exit = move || leaving.animate_to(gone.clone(), spec);

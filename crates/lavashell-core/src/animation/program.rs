@@ -5,7 +5,7 @@ use super::{
     VectorSpace,
 };
 use crate::numbers::duration_from_nanos;
-use crate::units::Finite;
+use crate::units::{Finite, NumberError};
 use std::time::Duration;
 
 #[cfg(feature = "serde")]
@@ -13,12 +13,10 @@ mod encoding;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum MotionError {
-    #[error("the vectors of a motion toward a target must be finite")]
-    Vectors,
     #[error("the visible step of a motion toward a target must be finite and greater than zero")]
     Step,
     #[error("the end value of a motion must be finite")]
-    End,
+    End(#[source] NumberError),
 }
 
 #[derive(Clone, PartialEq)]
@@ -133,9 +131,7 @@ pub struct Playing<T: Animatable> {
 
 impl<T: Animatable> Playing<T> {
     pub fn new(end: T, program: Program<T>, timing: Timing) -> Result<Self, MotionError> {
-        if !end.vector().finite() {
-            return Err(MotionError::End);
-        }
+        let _end_is_finite: T::Vector = end.vector().map_err(MotionError::End)?;
         Ok(Self::scheduled(end, Scheduled::new(program), timing))
     }
 
@@ -218,9 +214,6 @@ impl<T: Animatable> Program<T> {
         spec: MotionSpec,
         step: f64,
     ) -> Result<Self, MotionError> {
-        if !(from.finite() && to.finite() && velocity.finite()) {
-            return Err(MotionError::Vectors);
-        }
         if !(step.is_finite() && step > 0.0) {
             return Err(MotionError::Step);
         }
@@ -303,10 +296,7 @@ impl<T: Animatable> Program<T> {
                 step: *step,
             },
             Self::Frames { frames, playback } => Program::Frames {
-                frames: frames.mapped(
-                    |value| end.at(position(&value.vector())),
-                    |value, tangent| direction(&value.vector(), tangent),
-                ),
+                frames: frames.mapped(end, position, direction),
                 playback: *playback,
             },
         }

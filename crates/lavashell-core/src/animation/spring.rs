@@ -110,9 +110,7 @@ impl Spring {
     }
 
     fn extent<V: VectorSpace>(&self, position: &V, speed: &V) -> f64 {
-        position
-            .max_abs()
-            .hypot(speed.max_abs() / self.frequency.get())
+        (position.max_abs().get()).hypot(speed.max_abs().get() / self.frequency.get())
     }
 
     fn underdamped<V: VectorSpace>(&self, displacement: &V, velocity: &V, t: Finite) -> (V, V) {
@@ -242,19 +240,19 @@ mod tests {
     #[test]
     fn a_motion_rests_from_the_first_nanosecond_at_which_it_lies_within_the_step() -> TestResult {
         let spring = Spring::new(Duration::from_millis(400), 0.5)?;
-        let still = Vector([0.0]);
+        let still = Vector::try_new([0.0])?;
         let settled = |displacement: &Vector<1>, time: Duration| {
             let (position, speed) = spring.sample(displacement, &still, Finite::from(time));
             spring.settled(&position, &speed, 1.0)
         };
-        let near = Vector([100.0]);
+        let near = Vector::try_new([100.0])?;
         let rest = spring
             .rest(&near, &still, &still, 1.0)
             .required("rest time")?;
         assert!(settled(&near, rest));
         let before = rest.checked_sub(TICK).required("time before the rest")?;
         assert!(!settled(&near, before));
-        let far = Vector([10_000.0]);
+        let far = Vector::try_new([10_000.0])?;
         let far_rest = spring
             .rest(&far, &still, &still, 1.0)
             .required("rest time")?;
@@ -275,7 +273,7 @@ mod tests {
     #[test]
     fn a_motion_without_displacement_and_velocity_is_done_at_once() -> TestResult {
         let spring = Spring::new(Duration::from_millis(400), 1.0)?;
-        let still = Vector([0.0]);
+        let still = Vector::try_new([0.0])?;
         let (position, speed) = spring.sample(&still, &still, Finite::ZERO);
         assert_eq!((position, speed), (still, still));
         assert!(spring.settled(&position, &speed, 0.0));
@@ -289,21 +287,21 @@ mod tests {
     #[test]
     fn a_motion_from_the_largest_distance_moves_before_it_rests() -> TestResult {
         let spring = Spring::new(Duration::from_millis(400), 0.5)?;
-        let (far, still) = (Vector([f64::MAX]), Vector([0.0]));
+        let (far, still) = (Vector::try_new([f64::MAX])?, Vector::try_new([0.0])?);
         let rest = spring
             .rest(&far, &still, &still, 1.0)
             .required("rest time")?;
         assert!(rest > Duration::ZERO);
         let (position, speed) = spring.sample(&far, &still, Finite::try_new(0.1)?);
-        assert!(position.0[0].abs() < f64::MAX, "{position:?}");
-        assert!(speed.0[0] < 0.0 && speed.0[0].is_finite(), "{speed:?}");
+        assert!(position.0[0].get().abs() < f64::MAX, "{position:?}");
+        assert!(speed.0[0].get() < 0.0, "{speed:?}");
         Ok(())
     }
 
     #[test]
     fn a_motion_started_by_velocity_alone_settles() -> TestResult {
         let spring = Spring::new(Duration::from_millis(400), 1.0)?;
-        let (still, pushed) = (Vector([0.0]), Vector([300.0]));
+        let (still, pushed) = (Vector::try_new([0.0])?, Vector::try_new([300.0])?);
         let rest = spring
             .rest(&still, &still, &pushed, 1.0)
             .required("rest time")?;
@@ -317,20 +315,20 @@ mod tests {
     fn overdamped_motion_approaches_critical_motion_as_the_damping_approaches_critical()
     -> TestResult {
         let time = Finite::try_new(0.3)?;
+        let (start, push) = (Vector::try_new([100.0])?, Vector::try_new([-40.0])?);
         let motion = |damping: f64| -> Result<_, SpringError> {
             let spring = Spring::new(Duration::from_millis(400), damping)?;
-            Ok(spring.sample(&Vector([100.0]), &Vector([-40.0]), time))
+            Ok(spring.sample(&start, &push, time))
         };
         let (critical, critical_speed) = motion(1.0)?;
-        let gaps =
-            [1e-6, 1e-9, 1e-12]
-                .into_iter()
-                .map(|excess| {
-                    let (position, speed) = motion(1.0 + excess)?;
-                    Ok((position.0[0] - critical.0[0]).abs()
-                        + (speed.0[0] - critical_speed.0[0]).abs())
-                })
-                .collect::<Result<Vec<f64>, SpringError>>()?;
+        let gaps = [1e-6, 1e-9, 1e-12]
+            .into_iter()
+            .map(|excess| {
+                let (position, speed) = motion(1.0 + excess)?;
+                Ok((position.0[0].get() - critical.0[0].get()).abs()
+                    + (speed.0[0].get() - critical_speed.0[0].get()).abs())
+            })
+            .collect::<Result<Vec<f64>, SpringError>>()?;
         assert!(
             gaps.is_sorted_by(|wider, narrower| narrower < wider),
             "{gaps:?}"
@@ -344,16 +342,27 @@ mod tests {
         let damping = spring.damping.get();
         let root = (damping - 1.0).sqrt() * (damping + 1.0).sqrt();
         let slow_rate = spring.frequency.get() / (damping + root);
-        let (position, speed) = spring.sample(&Vector([1.0]), &Vector([0.0]), Finite::from(2));
-        assert_f64_eq(speed.0[0] / position.0[0], -slow_rate);
+        let (position, speed) = spring.sample(
+            &Vector::try_new([1.0])?,
+            &Vector::try_new([0.0])?,
+            Finite::from(2),
+        );
+        assert_f64_eq(speed.0[0].get() / position.0[0].get(), -slow_rate);
         Ok(())
     }
 
     #[test]
     fn an_overdamped_motion_whose_fast_rate_overflows_starts_where_it_is() -> TestResult {
         let spring = Spring::checked(1e308, 1.5)?;
-        let (position, speed) = spring.sample(&Vector([1.0]), &Vector([0.0]), Finite::ZERO);
-        assert_eq!((position, speed), (Vector([1.0]), Vector([0.0])));
+        let (position, speed) = spring.sample(
+            &Vector::try_new([1.0])?,
+            &Vector::try_new([0.0])?,
+            Finite::ZERO,
+        );
+        assert_eq!(
+            (position, speed),
+            (Vector::try_new([1.0])?, Vector::try_new([0.0])?)
+        );
         Ok(())
     }
 }

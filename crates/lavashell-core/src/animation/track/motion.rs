@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    Advanced, Animatable, Animation, AnimationError, Cell, Duration, Program, Rc, RefCell,
-    Scheduled, TimerState, Weak,
+    Advanced, Animatable, Animation, AnimationError, Cell, Duration, FiniteValue, Program, Rc,
+    RefCell, Scheduled, TimerState, Weak,
 };
 use crate::geometry::Viewport;
 use crate::units::Dp;
@@ -164,7 +164,7 @@ impl Motion {
 }
 
 impl<T: Animatable> Animation<T> {
-    pub(super) fn skip_to(&self, target: T, program: Program<T>) {
+    pub(super) fn skip_to(&self, target: FiniteValue<T>, program: Program<T>) {
         self.rest_at(target);
         let Some(owner) = self.0.owner.borrow().upgrade() else {
             return;

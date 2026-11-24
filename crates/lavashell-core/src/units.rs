@@ -398,11 +398,6 @@ impl ScaleFactor {
     }
 
     #[must_use]
-    pub fn log(self) -> Finite {
-        Finite(self.0.ln())
-    }
-
-    #[must_use]
     pub fn from_log(log: Finite) -> Self {
         Self(log.exp().0.clamp(*Self::RANGE.start(), *Self::RANGE.end()))
     }

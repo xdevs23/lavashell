@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::motion_scale::MotionScale;
-use super::{Animatable, Easing, Trajectory, VectorSpace};
-use crate::units::Finite;
+use super::{Animatable, Easing, FiniteValue, Trajectory, VectorSpace};
+use crate::units::{Finite, NumberError};
 use std::time::Duration;
 
 #[derive(Clone, PartialEq)]
@@ -47,105 +47,209 @@ impl<T: Animatable> Keyframe<T> {
 pub enum KeyframesError {
     #[error("keyframes need at least two strictly increasing times, beginning at zero")]
     Times,
-    #[error("keyframe values and tangents must be finite")]
-    NotFinite,
+    #[error("keyframe values and the motion between them must be finite")]
+    NotFinite(#[source] NumberError),
 }
 
 #[derive(Clone, PartialEq)]
 pub struct Keyframes<T: Animatable> {
-    first: Keyframe<T>,
-    middle: Vec<Keyframe<T>>,
-    last: Keyframe<T>,
+    first: Frame<T>,
+    middle: Vec<Frame<T>>,
+    last: Frame<T>,
+    segments: Vec<Segment<T>>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Frame<T: Animatable> {
+    keyframe: Keyframe<T>,
+    vector: T::Vector,
+}
+
+#[derive(Clone, PartialEq)]
+struct Segment<T: Animatable> {
+    starts: Duration,
+    ends: Duration,
+    frame: T,
+    from: T::Vector,
+    tangent: T::Vector,
+    end: T::Vector,
+    end_tangent: T::Vector,
+    hermite: bool,
+    easing: Easing,
 }
 
 impl<T: Animatable> Keyframes<T> {
     pub fn new(frames: impl IntoIterator<Item = Keyframe<T>>) -> Result<Self, KeyframesError> {
-        let mut frames = frames.into_iter();
-        let first = frames.next().ok_or(KeyframesError::Times)?;
-        let mut middle: Vec<_> = frames.collect();
+        let mut frames = frames.into_iter().map(Frame::new);
+        let first = frames.next().ok_or(KeyframesError::Times)??;
+        let mut middle: Vec<_> = frames.collect::<Result<_, _>>()?;
         let last = middle.pop().ok_or(KeyframesError::Times)?;
-        let keyframes = Self {
+        let mut keyframes = Self {
             first,
             middle,
             last,
+            segments: Vec::new(),
         };
-        if !keyframes.first.at.is_zero() || keyframes.segments().any(|(a, b)| a.at >= b.at) {
+        if !keyframes.first.keyframe.at.is_zero()
+            || keyframes
+                .pairs()
+                .any(|(a, b)| a.keyframe.at >= b.keyframe.at)
+        {
             return Err(KeyframesError::Times);
         }
-        if (keyframes.frames())
-            .any(|f| !f.value.vector().finite() || f.tangent.as_ref().is_some_and(|v| !v.finite()))
-        {
-            return Err(KeyframesError::NotFinite);
-        }
+        keyframes.segments = (keyframes.pairs())
+            .map(|(before, after)| Segment::between(before, &after.keyframe))
+            .collect::<Result<_, _>>()
+            .map_err(KeyframesError::NotFinite)?;
         Ok(keyframes)
     }
 
-    fn frames(&self) -> impl Iterator<Item = &Keyframe<T>> {
+    fn frames(&self) -> impl Iterator<Item = &Frame<T>> {
         std::iter::once(&self.first)
             .chain(&self.middle)
             .chain(std::iter::once(&self.last))
     }
 
-    fn segments(&self) -> impl Iterator<Item = (&Keyframe<T>, &Keyframe<T>)> {
+    fn pairs(&self) -> impl Iterator<Item = (&Frame<T>, &Frame<T>)> {
         self.frames().zip(self.frames().skip(1))
     }
 
     pub fn duration(&self) -> Duration {
-        self.last.at
+        self.last.keyframe.at
     }
 
     pub fn first(&self) -> &T {
-        &self.first.value
+        &self.first.keyframe.value
     }
 
     pub fn last(&self) -> &T {
-        &self.last.value
+        &self.last.keyframe.value
+    }
+
+    pub(crate) fn finite_first(&self) -> FiniteValue<T> {
+        self.first.finite()
+    }
+
+    pub(crate) fn finite_last(&self) -> FiniteValue<T> {
+        self.last.finite()
     }
 
     pub(crate) fn mapped<U: Animatable>(
         &self,
-        value: impl Fn(&T) -> U,
-        tangent: impl Fn(&T, &T::Vector) -> U::Vector,
+        end: &U,
+        position: impl Fn(&T::Vector) -> U::Vector,
+        direction: impl Fn(&T::Vector, &T::Vector) -> U::Vector,
     ) -> Keyframes<U> {
-        let map = |frame: &Keyframe<T>| Keyframe {
-            at: frame.at,
-            value: value(&frame.value),
-            easing: frame.easing,
-            tangent: (frame.tangent.as_ref()).map(|vector| tangent(&frame.value, vector)),
-        };
+        let frame = |frame: &Frame<T>| frame.mapped(end, &position, &direction);
         Keyframes {
-            first: map(&self.first),
-            middle: self.middle.iter().map(map).collect(),
-            last: map(&self.last),
+            first: frame(&self.first),
+            middle: self.middle.iter().map(frame).collect(),
+            last: frame(&self.last),
+            segments: (self.segments.iter())
+                .map(|segment| segment.mapped(end, &position, &direction))
+                .collect(),
         }
     }
 
     pub fn sample(&self, elapsed: Duration) -> (T, Trajectory<T::Vector>) {
-        let Some((before, after)) = self.segments().find(|(_, after)| elapsed < after.at) else {
-            return (
-                self.last().clone(),
-                Trajectory::at_rest(self.last().vector()),
-            );
-        };
-        let seconds = Finite::from(after.at.saturating_sub(before.at));
-        let along = Finite::from(elapsed.saturating_sub(before.at)) / seconds;
+        if let Some(segment) = self.segments.iter().find(|segment| elapsed < segment.ends) {
+            segment.sample(elapsed)
+        } else {
+            let rest = self.finite_last();
+            (rest.value, Trajectory::at_rest(rest.vector))
+        }
+    }
+}
+
+impl<T: Animatable> Frame<T> {
+    fn new(keyframe: Keyframe<T>) -> Result<Self, KeyframesError> {
+        let vector = keyframe.value.vector().map_err(KeyframesError::NotFinite)?;
+        Ok(Self { keyframe, vector })
+    }
+
+    fn finite(&self) -> FiniteValue<T> {
+        FiniteValue {
+            value: self.keyframe.value.clone(),
+            vector: self.vector.clone(),
+        }
+    }
+
+    fn mapped<U: Animatable>(
+        &self,
+        end: &U,
+        position: impl Fn(&T::Vector) -> U::Vector,
+        direction: impl Fn(&T::Vector, &T::Vector) -> U::Vector,
+    ) -> Frame<U> {
+        let vector = position(&self.vector);
+        Frame {
+            keyframe: Keyframe {
+                at: self.keyframe.at,
+                value: end.at(vector.clone()),
+                easing: self.keyframe.easing,
+                tangent: (self.keyframe.tangent.as_ref())
+                    .map(|tangent| direction(&self.vector, tangent)),
+            },
+            vector,
+        }
+    }
+}
+
+impl<T: Animatable> Segment<T> {
+    fn between(before: &Frame<T>, after: &Keyframe<T>) -> Result<Self, NumberError> {
+        let Frame {
+            keyframe: before,
+            vector,
+        } = before;
         let start = Trajectory {
             velocity: before.tangent.clone().unwrap_or_else(T::Vector::zero),
-            ..Trajectory::at_rest(before.value.vector())
+            ..Trajectory::at_rest(vector.clone())
         };
         let frame = after.value.spanning(&before.value);
         let Trajectory {
             position: from,
             velocity: tangent,
             end,
-        } = frame.retarget(&before.value, start);
-        let hermite = before.tangent.is_some() || after.tangent.is_some();
-        let end_tangent = after.tangent.clone().unwrap_or_else(T::Vector::zero);
-        let vectors = [&from, &end, &tangent, &end_tangent];
+        } = frame.retarget(&before.value, start)?;
+        Ok(Self {
+            starts: before.at,
+            ends: after.at,
+            frame,
+            from,
+            tangent,
+            end,
+            end_tangent: after.tangent.clone().unwrap_or_else(T::Vector::zero),
+            hermite: before.tangent.is_some() || after.tangent.is_some(),
+            easing: before.easing,
+        })
+    }
+
+    fn mapped<U: Animatable>(
+        &self,
+        end: &U,
+        position: impl Fn(&T::Vector) -> U::Vector,
+        direction: impl Fn(&T::Vector, &T::Vector) -> U::Vector,
+    ) -> Segment<U> {
+        Segment {
+            starts: self.starts,
+            ends: self.ends,
+            frame: end.at(position(&self.end)),
+            from: position(&self.from),
+            tangent: direction(&self.from, &self.tangent),
+            end: position(&self.end),
+            end_tangent: direction(&self.end, &self.end_tangent),
+            hermite: self.hermite,
+            easing: self.easing,
+        }
+    }
+
+    fn sample(&self, elapsed: Duration) -> (T, Trajectory<T::Vector>) {
+        let seconds = Finite::from(self.ends.saturating_sub(self.starts));
+        let along = Finite::from(elapsed.saturating_sub(self.starts)) / seconds;
+        let vectors = [&self.from, &self.end, &self.tangent, &self.end_tangent];
         let (position, velocity) =
             MotionScale::sampled(vectors, |[from, end, tangent, end_tangent]| {
                 let delta = end.sub(from);
-                if hermite {
+                if self.hermite {
                     let v0 = tangent.scale(seconds);
                     let v1 = end_tangent.scale(seconds);
                     let (smooth, smooth_slope) = Easing::Smooth.sample(along);
@@ -160,7 +264,7 @@ impl<T: Animatable> Keyframes<T> {
                         .scale(Finite::ONE / seconds);
                     (p, v)
                 } else {
-                    let (progress, slope) = before.easing.sample(along);
+                    let (progress, slope) = self.easing.sample(along);
                     (
                         from.add(&delta.scale(progress)),
                         delta.scale(slope / seconds),
@@ -170,9 +274,9 @@ impl<T: Animatable> Keyframes<T> {
         let trajectory = Trajectory {
             position,
             velocity,
-            end,
+            end: self.end.clone(),
         };
-        (frame, trajectory)
+        (self.frame.clone(), trajectory)
     }
 }
 
@@ -217,7 +321,7 @@ where
     T::Vector: serde::Serialize,
 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.frames())
+        serializer.collect_seq(self.frames().map(|frame| &frame.keyframe))
     }
 }
 

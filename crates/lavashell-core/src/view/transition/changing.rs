@@ -3,6 +3,7 @@ use super::{Visual, VisualVectors};
 use crate::animation::{Animatable, Program, Vector, VectorSpace};
 use crate::geometry::{Point, Rect};
 use crate::scene::tree::{Presence, PresenceVectors};
+use crate::units::Finite;
 
 #[derive(Clone, Copy)]
 pub(in crate::view) struct Changing {
@@ -22,30 +23,30 @@ impl Changing {
         let [from, to, velocity] = [from, to, velocity].map(VisualVectors::of);
         let [presence_from, presence_to, presence_velocity] =
             [from.presence, to.presence, velocity.presence].map(PresenceVectors::of);
-        let changes = |from: &[f64], to: &[f64], velocity: &[f64]| {
-            from != to || velocity.iter().any(|v| *v != 0.0)
+        let rect = |part: fn(&Vector<4>) -> [Finite; 2]| {
+            changes(
+                &Vector(part(from.rect)),
+                &Vector(part(to.rect)),
+                &Vector(part(velocity.rect)),
+            )
         };
-        let rect = |part: fn(&Vector<4>) -> [f64; 2]| {
-            changes(&part(from.rect), &part(to.rect), &part(velocity.rect))
-        };
-        let reshapes = rect(Rect::vector_size)
-            || from.appearance != to.appearance
-            || velocity.appearance.max_abs() != 0.0;
+        let reshapes =
+            rect(Rect::vector_size) || changes(from.appearance, to.appearance, velocity.appearance);
         let moves = rect(Rect::vector_position)
             || changes(
-                &presence_from.offset.0,
-                &presence_to.offset.0,
-                &presence_velocity.offset.0,
+                presence_from.offset,
+                presence_to.offset,
+                presence_velocity.offset,
             )
             || changes(
-                &[presence_from.scale.get()],
-                &[presence_to.scale.get()],
-                &[presence_velocity.scale.get()],
+                presence_from.scale,
+                presence_to.scale,
+                presence_velocity.scale,
             );
         let fades = changes(
-            &presence_from.opacity.0,
-            &presence_to.opacity.0,
-            &presence_velocity.opacity.0,
+            presence_from.opacity,
+            presence_to.opacity,
+            presence_velocity.opacity,
         );
         Some(Self {
             moves,
@@ -53,6 +54,10 @@ impl Changing {
             reshapes,
         })
     }
+}
+
+fn changes<V: VectorSpace>(from: &V, to: &V, velocity: &V) -> bool {
+    from != to || velocity.max_abs() != Finite::ZERO
 }
 
 impl VisualVectors<'_> {

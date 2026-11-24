@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::program::{Sample, Scheduled};
 use super::{
-    Animatable, Direction, Keyframes, MotionSpec, Playback, Playing, Program, Repeat, Timing,
-    Trajectory, VectorSpace,
+    Animatable, Direction, FiniteValue, Keyframes, MotionSpec, Playback, Playing, Program, Repeat,
+    Timing, Trajectory, VectorSpace,
 };
 use crate::reactive::State;
 use crate::rebuilt::BuiltLike;
@@ -14,7 +14,7 @@ use std::{
 };
 
 struct Track<T: Animatable> {
-    target: T,
+    target: FiniteValue<T>,
     end_value: T,
     trajectory: Trajectory<T::Vector>,
     program: Option<Scheduled<T>>,
@@ -64,7 +64,7 @@ impl<T: Animatable> Track<T> {
 
     fn value(&self) -> T {
         if self.finished {
-            self.target.clone()
+            self.target.value.clone()
         } else {
             self.end_value.at(self.trajectory.position.clone())
         }
@@ -87,15 +87,15 @@ impl<T: Animatable> Track<T> {
         let scheduled = self.program.clone()?;
         let end = match scheduled.program() {
             Program::Target { .. } => self.end_value.clone(),
-            Program::Frames { .. } => self.target.clone(),
+            Program::Frames { .. } => self.target.value.clone(),
         };
         Some(Playing::scheduled(end, scheduled, self.timing))
     }
 
-    fn resting(value: T, now: Duration, rate: PlaybackRate) -> Self {
+    fn resting(value: FiniteValue<T>, now: Duration, rate: PlaybackRate) -> Self {
         Self {
-            trajectory: Trajectory::at_rest(value.vector()),
-            end_value: value.clone(),
+            trajectory: Trajectory::at_rest(value.vector.clone()),
+            end_value: value.value.clone(),
             target: value,
             program: None,
             timing: Timing {
@@ -109,7 +109,7 @@ impl<T: Animatable> Track<T> {
         }
     }
 
-    fn rest(&mut self, value: T) {
+    fn rest(&mut self, value: FiniteValue<T>) {
         *self = Self::resting(value, self.now, self.timing.rate);
     }
 
@@ -269,9 +269,9 @@ impl<T: Animatable> BuiltLike for Animation<T> {
 
 impl<T: Animatable> Animation<T> {
     pub fn new(value: T) -> Result<Self, AnimationError> {
-        finite(&value)?;
+        let value = finite(value)?;
         Ok(Self(Rc::new(Inner {
-            value: State::new(value.clone()),
+            value: State::new(value.value.clone()),
             status: State::new(Status::Finished),
             revision: State::new(0),
             playing: RefCell::default(),
@@ -296,7 +296,7 @@ impl<T: Animatable> Animation<T> {
 
     #[must_use]
     pub fn target(&self) -> T {
-        self.0.track.borrow().target.clone()
+        self.0.track.borrow().target.value.clone()
     }
 
     #[must_use]
@@ -316,9 +316,7 @@ impl<T: Animatable> Animation<T> {
     }
 
     pub fn animate_to(&self, target: T, spec: impl Into<MotionSpec>) -> Result<(), AnimationError> {
-        finite(&target)?;
-        self.retarget(target, spec.into(), None);
-        Ok(())
+        self.retarget(finite(target)?, spec.into(), None)
     }
 
     pub fn animate_to_with_velocity(
@@ -327,32 +325,33 @@ impl<T: Animatable> Animation<T> {
         velocity: T::Vector,
         spec: impl Into<MotionSpec>,
     ) -> Result<(), AnimationError> {
-        finite(&target)?;
-        if !velocity.finite() {
-            return Err(AnimationError::Velocity);
-        }
-        self.retarget(target, spec.into(), Some(velocity));
-        Ok(())
+        self.retarget(finite(target)?, spec.into(), Some(velocity))
     }
 
-    fn retarget(&self, target: T, spec: MotionSpec, velocity: Option<T::Vector>) {
+    fn retarget(
+        &self,
+        target: FiniteValue<T>,
+        spec: MotionSpec,
+        velocity: Option<T::Vector>,
+    ) -> Result<(), AnimationError> {
         self.0.synchronize();
         if spec.is_instant() {
             self.rest_at(target);
-            return;
+            return Ok(());
         }
         let mut t = self.0.track.borrow_mut();
         let same_program = match t.program.as_ref().map(Scheduled::program) {
             Some(Program::Target { spec: old, .. }) => *old == spec,
             _ => false,
         };
-        if target == t.target && velocity.is_none() && (same_program || t.finished) {
-            return;
+        if target.value == t.target.value && velocity.is_none() && (same_program || t.finished) {
+            return Ok(());
         }
         t.sample();
         t.settle();
-        let end_value = target.spanning(&t.end_value);
-        t.trajectory = end_value.retarget(&t.end_value, t.trajectory.clone());
+        let end_value = target.value.spanning(&t.end_value);
+        t.trajectory = (end_value.retarget(&t.end_value, t.trajectory.clone()))
+            .map_err(AnimationError::Motion)?;
         t.end_value = end_value;
         if let Some(velocity) = velocity {
             t.trajectory.velocity = velocity.scale(Finite::ONE / Finite::from(t.timing.rate));
@@ -367,7 +366,7 @@ impl<T: Animatable> Animation<T> {
         if self.0.reduced() {
             drop(t);
             self.skip_to(target, program);
-            return;
+            return Ok(());
         }
         t.run(program);
         t.target = target;
@@ -379,6 +378,7 @@ impl<T: Animatable> Animation<T> {
         }
         self.0.publish(t);
         self.0.revise();
+        Ok(())
     }
 
     pub fn play(&self, frames: Keyframes<T>, playback: Playback) {
@@ -386,11 +386,10 @@ impl<T: Animatable> Animation<T> {
         let final_reverse = playback.direction == Direction::Alternate
             && matches!(playback.repeat, Repeat::Count(count) if count > 0 && count % 2 == 0);
         let target = if final_reverse {
-            frames.first()
+            frames.finite_first()
         } else {
-            frames.last()
-        }
-        .clone();
+            frames.finite_last()
+        };
         let program = Program::Frames { frames, playback };
         if self.0.reduced() {
             self.skip_to(target, program);
@@ -405,27 +404,26 @@ impl<T: Animatable> Animation<T> {
     }
 
     pub fn snap(&self, value: T) -> Result<(), AnimationError> {
-        finite(&value)?;
-        self.rest_at(value);
+        self.rest_at(finite(value)?);
         Ok(())
     }
 
-    fn rest_at(&self, value: T) {
+    fn rest_at(&self, value: FiniteValue<T>) {
         let mut track = self.0.track.borrow_mut();
-        let unchanged = track.finished && track.value() == value;
+        let unchanged = track.finished && track.value() == value.value;
         track.rest(value.clone());
         drop(track);
         self.0.publish_status();
-        self.0.value.set_if_changed(value);
+        self.0.value.set_if_changed(value.value);
         if !unchanged {
             self.0.revise();
         }
     }
 
-    pub fn stop(&self) {
+    pub fn stop(&self) -> Result<(), AnimationError> {
         self.0.synchronize();
-        let value = self.get();
-        self.rest_at(value);
+        self.rest_at(finite(self.get())?);
+        Ok(())
     }
 }
 

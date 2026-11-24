@@ -43,7 +43,7 @@ fn motions(changes: &[Change]) -> usize {
 }
 
 #[test]
-fn the_parts_of_the_vector_of_a_visual_are_the_vectors_of_its_parts() {
+fn the_parts_of_the_vector_of_a_visual_are_the_vectors_of_its_parts() -> TestResult {
     use crate::color::ColorInterpolation;
     use crate::units::Fraction;
     use crate::view::transition::{Visual, VisualAppearance, VisualVectors};
@@ -62,14 +62,15 @@ fn the_parts_of_the_vector_of_a_visual_are_the_vectors_of_its_parts() {
             text: None,
         },
     };
-    let vector = visual.vector();
+    let vector = visual.vector()?;
     let parts = VisualVectors::of(&vector);
-    assert_f64s_eq(&parts.rect.0, &[1.0, 2.0, 3.0, 4.0]);
+    assert_f64s_eq(&parts.rect.get(), &[1.0, 2.0, 3.0, 4.0]);
     let presence = PresenceVectors::of(parts.presence);
-    assert_f64s_eq(&presence.opacity.0, &[0.25]);
+    assert_f64s_eq(&presence.opacity.get(), &[0.25]);
     assert_f64s_eq(&[presence.scale.get()], &[2.0_f64.ln()]);
-    assert_f64s_eq(&presence.offset.0, &[5.0, 6.0]);
-    assert_eq!(*parts.appearance, visual.appearance.vector());
+    assert_f64s_eq(&presence.offset.get(), &[5.0, 6.0]);
+    assert_eq!(*parts.appearance, visual.appearance.vector()?);
+    Ok(())
 }
 
 fn sliding_card(activations: &State<u32>) -> View {

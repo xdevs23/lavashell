@@ -27,9 +27,9 @@ fn a_packet_reads_back_with_its_commands_and_their_footprint() -> TestResult {
 #[test]
 fn changes_read_back_one_at_a_time_as_the_same_changes() -> TestResult {
     let program = Program::target(
-        Vector([0.0]),
-        Vector([40.0]),
-        Vector([0.0]),
+        Vector::try_new([0.0])?,
+        Vector::try_new([40.0])?,
+        Vector::try_new([0.0])?,
         MotionSpec::Instant,
         0.01,
     )?;
@@ -87,9 +87,9 @@ fn changes_read_back_one_at_a_time_as_the_same_changes() -> TestResult {
 #[test]
 fn a_boxed_motion_is_written_as_its_variant_and_motion() -> TestResult {
     let program = Program::target(
-        Vector([0.0]),
-        Vector([1.0]),
-        Vector([0.0]),
+        Vector::try_new([0.0])?,
+        Vector::try_new([1.0])?,
+        Vector::try_new([0.0])?,
         MotionSpec::Instant,
         0.01,
     )?;

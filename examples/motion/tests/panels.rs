@@ -15,6 +15,8 @@ enum Error {
     Example(#[from] lavashell_example_support::Error),
     #[error(transparent)]
     Recording(#[from] lavashell_example_recordings::Error),
+    #[error(transparent)]
+    Number(#[from] NumberError),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -93,9 +95,9 @@ fn retarget(play: &mut Play, demo: &Demo) {
     );
     play.check(Start::NEXT, move |view, _, demo| {
         let offset = control(view, Tag::Card)?
-            .vector()
-            .sub(&before.get().vector());
-        assert!(offset.max_abs() < 0.001);
+            .vector()?
+            .sub(&before.get().vector()?);
+        assert!(offset.max_abs().get() < 0.001);
         assert!(demo.expanded.get());
         Ok(())
     });

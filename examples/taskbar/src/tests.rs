@@ -30,6 +30,8 @@ enum TestError {
     Recording(#[from] lavashell_example_recordings::Error),
     #[error("cannot find the test binary, beside which the captures are written")]
     TestBinary(#[source] std::io::Error),
+    #[error(transparent)]
+    Number(#[from] lavashell::prelude::NumberError),
 }
 
 #[derive(Default)]
@@ -108,10 +110,13 @@ fn the_islands_trip_dock_and_morph_and_return_to_rest() -> Result<(), TestError>
     play.steps.check(Start::at_rest(), move |view, _, _| {
         for (which, bounds) in ISLANDS.into_iter().zip(rest.rest.get()) {
             let offset = island(view, which)?
-                .vector()
-                .sub(&bounds.vector())
+                .vector()?
+                .sub(&bounds.vector()?)
                 .max_abs();
-            assert!(offset < snapped.get(), "{which:?} returns to its place");
+            assert!(
+                offset.get() < snapped.get(),
+                "{which:?} returns to its place"
+            );
         }
         Ok(())
     });

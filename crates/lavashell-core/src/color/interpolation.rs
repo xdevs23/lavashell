@@ -2,7 +2,7 @@
 use super::{Color, DEGREES_PER_TURN, Gamut};
 use crate::animation::{Animatable, Trajectory, Vector, VectorSpace};
 use crate::output::finest_step;
-use crate::units::Dp;
+use crate::units::{Dp, Finite, NumberError};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -134,13 +134,17 @@ impl Space {
         color.with_alpha(alpha)
     }
 
-    fn converted(self, from: Self, current: Trajectory<Vector<4>>) -> Trajectory<Vector<4>> {
+    fn converted(
+        self,
+        from: Self,
+        current: Trajectory<Vector<4>>,
+    ) -> Result<Trajectory<Vector<4>>, NumberError> {
         if self == from {
-            return current;
+            return Ok(current);
         }
-        let convert = |Vector(channels): Vector<4>| self.channels(from.color(channels));
+        let convert = |vector: Vector<4>| self.channels(from.color(vector.get()));
         let (position, end) = (convert(current.position), convert(current.end));
-        let velocity = self.converted_velocity(&current, &convert, position);
+        let velocity = self.converted_velocity(&current, &convert, position)?;
         let (position, end) = if self == Self::Oklch {
             let (position, end) =
                 HuePath::Shorter.ends(OklchChannels(position), OklchChannels(end));
@@ -148,11 +152,11 @@ impl Space {
         } else {
             (position, end)
         };
-        Trajectory {
-            position: Vector(position),
-            velocity: Vector(velocity),
-            end: Vector(end),
-        }
+        Ok(Trajectory {
+            position: Vector::try_new(position)?,
+            velocity: Vector::try_new(velocity)?,
+            end: Vector::try_new(end)?,
+        })
     }
 
     fn converted_velocity(
@@ -160,21 +164,17 @@ impl Space {
         current: &Trajectory<Vector<4>>,
         convert: &impl Fn(Vector<4>) -> [f64; 4],
         position: [f64; 4],
-    ) -> [f64; 4] {
+    ) -> Result<[f64; 4], NumberError> {
         let speed = current.velocity.max_abs();
-        if speed == 0.0 {
-            return [0.0; 4];
+        if speed == Finite::ZERO {
+            return Ok([0.0; 4]);
         }
-        let reach = f64::EPSILON.cbrt() * current.position.max_abs().max(1.0);
+        let reach =
+            Finite::try_new(f64::EPSILON.cbrt())? * current.position.max_abs().max(Finite::ONE);
         let step = reach / speed;
-        let moved = |time: f64| {
-            Vector(std::array::from_fn(|i| {
-                current.position.0[i] + current.velocity.0[i] * time
-            }))
-        };
-        let at = |time: f64| convert(moved(time));
+        let at = |time: Finite| convert(current.position.add(&current.velocity.scale(time)));
         let (ahead, behind) = (at(step), at(-step));
-        let span = 2.0 * step;
+        let span = (2 * step).get();
         let mut change: [f64; 4] = std::array::from_fn(|i| (ahead[i] - behind[i]) / span);
         if self == Self::Oklch {
             change[2] = if OklchChannels(position).has_hue() {
@@ -183,7 +183,7 @@ impl Space {
                 0.0
             };
         }
-        change
+        Ok(change)
     }
 }
 
@@ -257,8 +257,8 @@ impl From<ColorIn> for Color {
 impl Animatable for ColorIn {
     type Vector = Vector<4>;
 
-    fn vector(&self) -> Self::Vector {
-        Vector(self.interpolation.space().channels(self.color))
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
+        Vector::try_new(self.interpolation.space().channels(self.color))
     }
 
     fn visible_step(_pixel: Dp) -> f64 {
@@ -266,7 +266,7 @@ impl Animatable for ColorIn {
     }
 
     fn at(&self, vector: Self::Vector) -> Self {
-        let color = self.interpolation.space().color(vector.0);
+        let color = self.interpolation.space().color(vector.get());
         color.interpolated(self.interpolation)
     }
 
@@ -274,25 +274,26 @@ impl Animatable for ColorIn {
         &self,
         previous: &Self,
         current: Trajectory<Self::Vector>,
-    ) -> Trajectory<Self::Vector> {
+    ) -> Result<Trajectory<Self::Vector>, NumberError> {
         let space = self.interpolation.space();
-        let current = space.converted(previous.interpolation.space(), current);
+        let current = space.converted(previous.interpolation.space(), current)?;
         if self.color == previous.color {
-            return current;
+            return Ok(current);
         }
-        let (position, end) = self.interpolation.ends(current.position.0, self.vector().0);
-        Trajectory {
-            position: Vector(position),
-            end: Vector(end),
+        let (position, end) =
+            (self.interpolation).ends(current.position.get(), self.vector()?.get());
+        Ok(Trajectory {
+            position: Vector::try_new(position)?,
+            end: Vector::try_new(end)?,
             ..current
-        }
+        })
     }
 }
 
 impl Animatable for Color {
     type Vector = Vector<4>;
 
-    fn vector(&self) -> Self::Vector {
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
         ColorIn::from(*self).vector()
     }
 
@@ -308,7 +309,7 @@ impl Animatable for Color {
         &self,
         previous: &Self,
         current: Trajectory<Self::Vector>,
-    ) -> Trajectory<Self::Vector> {
+    ) -> Result<Trajectory<Self::Vector>, NumberError> {
         ColorIn::from(*self).retarget(&ColorIn::from(*previous), current)
     }
 }

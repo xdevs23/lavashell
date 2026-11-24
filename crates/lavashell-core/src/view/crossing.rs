@@ -4,11 +4,11 @@ mod flight;
 use super::View;
 use super::layout::Visibility;
 use super::transition::VisualAppearance;
-use crate::animation::Animation;
+use crate::animation::{Animation, AnimationError};
 use crate::geometry::{Point, Rect};
 use crate::rebuilt::BuiltLike;
 use crate::ui::{Identity, SharedKey, ViewId};
-use crate::units::Finite;
+use crate::units::{Finite, NumberError};
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -79,15 +79,27 @@ impl Crossings {
 type SharedInViews = BTreeMap<ViewId, BTreeMap<SharedKey, usize>>;
 
 impl View {
-    pub(super) fn crossings_in_flight(&self) -> Crossings {
-        let shared = LazyCell::new(|| self.shown_shared_nodes());
+    pub(super) fn crossings_in_flight(&mut self) -> Crossings {
         let mut crossings = Crossings::default();
-        for crossing in self.nodes.iter().flat_map(|node| &node.crossings) {
-            if let Some(progress) = crossing.progress_in_flight() {
-                self.add_flights(&mut crossings, &pairs_of(&shared, crossing), progress);
-            }
+        let failed = self.add_crossings_in_flight(&mut crossings);
+        for (declared_at, error) in failed {
+            (self.failures).fail_paint(declared_at, AnimationError::Motion(error));
         }
         crossings
+    }
+
+    fn add_crossings_in_flight(&self, crossings: &mut Crossings) -> Vec<(usize, NumberError)> {
+        let shared = LazyCell::new(|| self.shown_shared_nodes());
+        let declared = (self.nodes.iter().enumerate())
+            .flat_map(|(index, node)| node.crossings.iter().map(move |crossing| (index, crossing)));
+        declared
+            .filter_map(|(declared_at, crossing)| {
+                let progress = crossing.progress_in_flight()?;
+                let pairs = pairs_of(&shared, crossing);
+                let added = self.add_flights(crossings, &pairs, progress);
+                added.err().map(|error| (declared_at, error))
+            })
+            .collect()
     }
 
     fn shown_shared_nodes(&self) -> SharedInViews {
@@ -102,13 +114,19 @@ impl View {
         shared
     }
 
-    fn add_flights(&self, crossings: &mut Crossings, pairs: &[Pair], progress: Finite) {
+    fn add_flights(
+        &self,
+        crossings: &mut Crossings,
+        pairs: &[Pair],
+        progress: Finite,
+    ) -> Result<(), NumberError> {
         let paired: BTreeSet<usize> = pairs.iter().map(|pair| pair.to).collect();
         let arounds = (pairs.iter()).filter_map(|&pair| Some((pair, self.around(pair)?)));
         for (pair, around) in arounds {
-            let flown = Crossed::Flown(self.blended(pair, progress));
+            let flown = Crossed::Flown(self.blended(pair, progress)?);
             let inside = (self.matched_descendants(pair, &paired).into_iter())
-                .map(|inside| (inside.to, Crossed::Blended(self.blended(inside, progress))));
+                .map(|inside| Ok((inside.to, Crossed::Blended(self.blended(inside, progress)?))))
+                .collect::<Result<Vec<_>, NumberError>>()?;
             (crossings.crossed).extend([(pair.from, Crossed::Omitted), (pair.to, flown)]);
             crossings.crossed.extend(inside);
             let outer = self.outer_of(pair, pairs);
@@ -120,9 +138,10 @@ impl View {
             let flights = crossings.flights_around.entry(around).or_default();
             let _none_as_each_pair_has_its_own_target = flights.insert(pair.to, flight);
         }
+        Ok(())
     }
 
-    fn blended(&self, pair: Pair, progress: Finite) -> VisualAppearance {
+    fn blended(&self, pair: Pair, progress: Finite) -> Result<VisualAppearance, NumberError> {
         let from = VisualAppearance::of(&self.nodes[pair.from]);
         let to = VisualAppearance::of(&self.nodes[pair.to]);
         flight::blend(&from, &to, progress)
@@ -152,7 +171,10 @@ impl View {
         (self.parents.ancestry(pair.to).any(|node| node == outer.to)).then_some(*outer)
     }
 
-    pub(super) fn flown_rects(&self, flights: &BTreeMap<usize, Flight>) -> BTreeMap<usize, Rect> {
+    pub(super) fn flown_rects(
+        &self,
+        flights: &BTreeMap<usize, Flight>,
+    ) -> Result<BTreeMap<usize, Rect>, NumberError> {
         let mut flown = BTreeMap::new();
         for flight in flights.values() {
             let start = (flight.outer)
@@ -168,10 +190,10 @@ impl View {
             let (pair, outer) = (flight.pair, flight.outer);
             let from = inside(pair.from, outer.map(|outer| outer.from));
             let to = inside(pair.to, outer.map(|outer| outer.to));
-            let rect = flight::blend(&from, &to, flight.progress).translated(start);
+            let rect = flight::blend(&from, &to, flight.progress)?.translated(start);
             let _none_as_each_pair_has_its_own_target = flown.insert(pair.to, rect);
         }
-        flown
+        Ok(flown)
     }
 }
 

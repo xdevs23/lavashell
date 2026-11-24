@@ -9,7 +9,7 @@ impl<T: Animatable> Animation<T> {
         target: T,
         spec: impl Into<MotionSpec>,
     ) -> Result<(), AnimationError> {
-        finite(&target)?;
+        let target = finite(target)?;
         self.0.synchronize();
         let mut t = self.0.track.borrow_mut();
         let running = (t.program.as_ref().map(Scheduled::program)).filter(|_| !t.finished);
@@ -22,18 +22,19 @@ impl<T: Animatable> Animation<T> {
         }) = running
         else {
             drop(t);
-            return self.animate_to(target, spec);
+            return self.retarget(target, spec.into(), None);
         };
-        let shift = target.vector().sub(&t.target.vector());
+        let shift = target.vector.sub(&t.target.vector);
+        let end = to.add(&shift);
         let shifted = Program::Target {
             from: from.add(&shift),
-            to: to.add(&shift),
+            to: end.clone(),
             velocity: velocity.clone(),
             spec: *running_spec,
             step: *step,
         };
+        t.end_value = t.end_value.at(end);
         t.run(shifted);
-        t.end_value = t.end_value.at(t.end_value.vector().add(&shift));
         t.target = target;
         t.sample();
         self.0.publish(t);

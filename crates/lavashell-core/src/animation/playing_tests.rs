@@ -5,8 +5,8 @@ use crate::float_asserts::{assert_f64_eq, same_f64};
 use crate::geometry::{Point, Viewport};
 use crate::reactive::{Phase, Scope};
 use crate::scene::Affine;
-use crate::test_error::{Required, TestResult};
-use crate::units::{Dp, DpExt};
+use crate::test_error::{Required, TestError, TestResult};
+use crate::units::{DpExt, Finite, NumberError};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ fn a_running_animation_comes_to_rest_at_the_time_its_clock_reports() -> TestResu
     ];
     for spec in specs {
         let (motion, animation) = started(0.0_f64)?;
-        animation.animate_to_with_velocity(40.0, Vector([-90.0]), spec)?;
+        animation.animate_to_with_velocity(40.0, Vector::try_new([-90.0])?, spec)?;
         let rest = motion.next_rest().required("rest time")?;
         motion.advance(rest.saturating_sub(Duration::from_nanos(1)));
         assert!(animation.is_running(), "{spec:?}");
@@ -141,10 +141,7 @@ fn the_clock_tells_read_motions_from_motions_that_only_come_to_rest() -> TestRes
 
 #[test]
 fn a_motion_mapped_into_a_translation_moves_with_the_animation() -> TestResult {
-    let translation = |vector: &Vector<2>| {
-        let [x, y] = vector.0.map(Dp::new);
-        Affine::translate(Point::new(x, y)).vector()
-    };
+    let translation = |vector: &Vector<2>| Affine::translating(*vector);
     let check = |motion: &Motion, animation: &Animation<Point>| -> TestResult {
         let mapped = animation
             .playing()
@@ -164,7 +161,7 @@ fn a_motion_mapped_into_a_translation_moves_with_the_animation() -> TestResult {
     let spring = Spring::new(Duration::from_millis(400), 0.5)?;
     animation.animate_to_with_velocity(
         Point::new(30.dp(), -12.dp()),
-        Vector([5.0, 60.0]),
+        Vector::try_new([5.0, 60.0])?,
         spring,
     )?;
     check(&motion, &animation)?;
@@ -172,7 +169,7 @@ fn a_motion_mapped_into_a_translation_moves_with_the_animation() -> TestResult {
     let frames = Keyframes::new([
         Keyframe::new(Duration::ZERO, Point::new(0.dp(), 0.dp())),
         Keyframe::new(Duration::from_millis(300), Point::new(10.dp(), 4.dp()))
-            .tangent(Vector([20.0, -8.0])),
+            .tangent(Vector::try_new([20.0, -8.0])?),
         Keyframe::new(Duration::from_millis(600), Point::new(-6.dp(), 9.dp())),
     ])?;
     animation.play(frames, Playback::default());
@@ -187,45 +184,45 @@ fn pixel_step() -> f64 {
 }
 
 #[test]
-fn a_target_needs_finite_vectors_and_a_step_greater_than_zero() {
-    let target = |from: f64, step: f64| {
+fn a_target_needs_a_step_greater_than_zero() {
+    let target = |step: f64| {
         Program::<f64>::target(
-            Vector([from]),
-            Vector([1.0]),
-            Vector([0.0]),
+            Vector::zero(),
+            Vector([Finite::ONE]),
+            Vector::zero(),
             MotionSpec::Instant,
             step,
         )
         .err()
     };
-    for from in [f64::NAN, f64::INFINITY] {
-        assert_eq!(target(from, pixel_step()), Some(MotionError::Vectors));
-    }
     for step in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        assert_eq!(target(0.0, step), Some(MotionError::Step));
+        assert_eq!(target(step), Some(MotionError::Step));
     }
-    assert_eq!(target(0.0, pixel_step()), None);
+    assert_eq!(target(pixel_step()), None);
 }
 
 #[test]
 fn a_motion_needs_a_finite_end() -> TestResult {
     let program = Program::target(
-        Vector([0.0]),
-        Vector([1.0]),
-        Vector([0.0]),
+        Vector::try_new([0.0])?,
+        Vector::try_new([1.0])?,
+        Vector::try_new([0.0])?,
         MotionSpec::Instant,
         pixel_step(),
     )?;
     let playing = Playing::new(f64::NAN, program, FROM_ZERO);
-    assert_eq!(playing.err(), Some(MotionError::End));
+    assert_eq!(
+        playing.err(),
+        Some(MotionError::End(NumberError::NotFinite))
+    );
     Ok(())
 }
 
-fn across_the_range(spec: MotionSpec) -> Result<Scheduled<f64>, MotionError> {
+fn across_the_range(spec: MotionSpec) -> Result<Scheduled<f64>, TestError> {
     let program = Program::target(
-        Vector([-f64::MAX]),
-        Vector([f64::MAX]),
-        Vector([0.0]),
+        Vector::try_new([-f64::MAX])?,
+        Vector::try_new([f64::MAX])?,
+        Vector::try_new([0.0])?,
         spec,
         pixel_step(),
     )?;
@@ -236,11 +233,11 @@ fn across_the_range(spec: MotionSpec) -> Result<Scheduled<f64>, MotionError> {
 fn a_tween_across_the_whole_range_passes_zero_halfway() -> TestResult {
     let tween = across_the_range(Tween::new(Duration::from_millis(100)).into())?;
     let at = |millis| tween.sample(Duration::from_millis(millis)).trajectory;
-    let [early, halfway, late] = [25, 50, 75].map(|millis| at(millis).position.0[0]);
+    let [early, halfway, late] = [25, 50, 75].map(|millis| at(millis).position.0[0].get());
     assert!(halfway.abs() <= f64::MAX * f64::EPSILON, "{halfway}");
     assert!(-f64::MAX < early && early < halfway, "{early}");
     assert!(halfway < late && late < f64::MAX, "{late}");
-    assert_eq!(at(50).velocity, Vector([f64::MAX]));
+    assert_eq!(at(50).velocity, Vector::try_new([f64::MAX])?);
     Ok(())
 }
 
@@ -253,6 +250,7 @@ fn a_spring_across_the_whole_range_keeps_moving_toward_its_end() -> TestResult {
             .trajectory
             .position
             .0[0]
+            .get()
     };
     let (early, late) = (at(50), at(100));
     assert!(
@@ -272,8 +270,8 @@ fn a_keyframe_segment_across_the_whole_range_passes_zero_halfway() -> TestResult
     ])?;
     let (frame, trajectory) = frames.sample(Duration::from_millis(50));
     assert_f64_eq(frame, f64::MAX);
-    let position = trajectory.position.0[0];
+    let position = trajectory.position.0[0].get();
     assert!(position.abs() <= f64::MAX * f64::EPSILON, "{position}");
-    assert_eq!(trajectory.velocity, Vector([f64::MAX]));
+    assert_eq!(trajectory.velocity, Vector::try_new([f64::MAX])?);
     Ok(())
 }

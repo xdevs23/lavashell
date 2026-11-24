@@ -198,16 +198,19 @@ fn central_difference_error() -> f64 {
 }
 
 #[test]
-fn the_velocity_of_a_color_follows_the_conversion_to_another_space() {
+fn the_velocity_of_a_color_follows_the_conversion_to_another_space() -> TestResult {
     let (lightness, chroma, turns) = (0.6, 0.1, 0.25);
     let (lightness_rate, chroma_rate, turns_rate) = (0.2, 0.01, 0.1);
-    let at = |lightness, chroma, turns, alpha| Vector([lightness, chroma, turns, alpha]);
+    let at = |lightness, chroma, turns, alpha| Vector::try_new([lightness, chroma, turns, alpha]);
     let current = Trajectory {
-        position: at(lightness, chroma, turns, 1.0),
-        velocity: at(lightness_rate, chroma_rate, turns_rate, 0.0),
-        end: at(lightness, chroma, turns, 1.0),
+        position: at(lightness, chroma, turns, 1.0)?,
+        velocity: at(lightness_rate, chroma_rate, turns_rate, 0.0)?,
+        end: at(lightness, chroma, turns, 1.0)?,
     };
-    let velocity = Space::Oklab.converted(Space::Oklch, current).velocity.0;
+    let velocity = Space::Oklab
+        .converted(Space::Oklch, current)?
+        .velocity
+        .get();
     let (angle, angle_rate) = (
         turns * std::f64::consts::TAU,
         turns_rate * std::f64::consts::TAU,
@@ -223,27 +226,33 @@ fn the_velocity_of_a_color_follows_the_conversion_to_another_space() {
             "{converted} != {expected}"
         );
     }
+    Ok(())
 }
 
 #[test]
-fn a_grey_oklab_motion_has_the_cubic_slope_in_linear_rgb() {
+fn a_grey_oklab_motion_has_the_cubic_slope_in_linear_rgb() -> TestResult {
     let current = Trajectory {
-        position: Vector([0.5, 0.0, 0.0, 1.0]),
-        velocity: Vector([0.1, 0.0, 0.0, 0.0]),
-        end: Vector([0.5, 0.0, 0.0, 1.0]),
+        position: Vector::try_new([0.5, 0.0, 0.0, 1.0])?,
+        velocity: Vector::try_new([0.1, 0.0, 0.0, 0.0])?,
+        end: Vector::try_new([0.5, 0.0, 0.0, 1.0])?,
     };
-    let velocity = Space::LinearRgb.converted(Space::Oklab, current).velocity.0;
+    let velocity = Space::LinearRgb
+        .converted(Space::Oklab, current)?
+        .velocity
+        .get();
     for channel in &velocity[..3] {
         assert!(
             (channel - 3.0 * 0.5_f64.powi(2) * 0.1).abs() <= central_difference_error(),
             "{channel}"
         );
     }
+    Ok(())
 }
 
 #[test]
-fn a_color_at_rest_has_no_velocity_in_another_space() {
-    let at_rest = Trajectory::at_rest(Vector([0.5, 0.1, 0.3, 1.0]));
-    let velocity = Space::LinearRgb.converted(Space::Oklch, at_rest).velocity;
-    assert_eq!(velocity, Vector([0.0; 4]));
+fn a_color_at_rest_has_no_velocity_in_another_space() -> TestResult {
+    let at_rest = Trajectory::at_rest(Vector::try_new([0.5, 0.1, 0.3, 1.0])?);
+    let velocity = Space::LinearRgb.converted(Space::Oklch, at_rest)?.velocity;
+    assert_eq!(velocity, Vector::zero());
+    Ok(())
 }

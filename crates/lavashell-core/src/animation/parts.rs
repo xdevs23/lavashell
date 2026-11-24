@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Animatable, Trajectory, VectorSpace};
-use crate::units::{Dp, Finite};
+use crate::units::{Dp, Finite, NumberError};
 
 impl<V: VectorSpace> VectorSpace for Vec<V> {
     fn zero() -> Self {
@@ -25,12 +25,8 @@ impl<V: VectorSpace> VectorSpace for Vec<V> {
         self.iter().map(|v| v.scale(factor)).collect()
     }
 
-    fn max_abs(&self) -> f64 {
-        self.iter().fold(0.0_f64, |a, v| a.max(v.max_abs()))
-    }
-
-    fn finite(&self) -> bool {
-        self.iter().all(VectorSpace::finite)
+    fn max_abs(&self) -> Finite {
+        self.iter().fold(Finite::ZERO, |a, v| a.max(v.max_abs()))
     }
 }
 
@@ -46,14 +42,14 @@ fn retarget_each<T: Fading>(
     parts: &[T],
     previous: &[T],
     current: &Trajectory<Vec<T::Vector>>,
-) -> Trajectory<Vec<T::Vector>> {
+) -> Result<Trajectory<Vec<T::Vector>>, NumberError> {
     (parts.iter().enumerate())
         .map(|(i, part)| match previous.get(i) {
             Some(previous) => part.retarget(previous, current.map(|v| entry(v, i))),
-            None => Trajectory {
-                end: part.vector(),
-                ..Trajectory::at_rest(part.faded().vector())
-            },
+            None => Ok(Trajectory {
+                end: part.vector()?,
+                ..Trajectory::at_rest(part.faded().vector()?)
+            }),
         })
         .collect()
 }
@@ -61,7 +57,7 @@ fn retarget_each<T: Fading>(
 impl<T: Fading> Animatable for Vec<T> {
     type Vector = Vec<T::Vector>;
 
-    fn vector(&self) -> Self::Vector {
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
         self.iter().map(Animatable::vector).collect()
     }
 
@@ -80,7 +76,7 @@ impl<T: Fading> Animatable for Vec<T> {
         &self,
         previous: &Self,
         current: Trajectory<Self::Vector>,
-    ) -> Trajectory<Self::Vector> {
+    ) -> Result<Trajectory<Self::Vector>, NumberError> {
         retarget_each(self, previous, &current)
     }
 
@@ -100,7 +96,7 @@ impl<T: Fading> Animatable for Vec<T> {
 impl<T: Fading> Animatable for Option<T> {
     type Vector = Vec<T::Vector>;
 
-    fn vector(&self) -> Self::Vector {
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
         self.iter().map(Animatable::vector).collect()
     }
 
@@ -116,7 +112,7 @@ impl<T: Fading> Animatable for Option<T> {
         &self,
         previous: &Self,
         current: Trajectory<Self::Vector>,
-    ) -> Trajectory<Self::Vector> {
+    ) -> Result<Trajectory<Self::Vector>, NumberError> {
         retarget_each(self.as_slice(), previous.as_slice(), &current)
     }
 

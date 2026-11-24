@@ -39,4 +39,4 @@ pub use track::{
     Animation, AnimationError, BindError, Bindable, Motion, PlaybackRate, PlaybackRateError, Timer,
 };
 pub use value::{Animatable, Composite, Trajectory, Vector, VectorSpace};
-pub(crate) use value::{composite_fields, nested};
+pub(crate) use value::{FiniteValue, composite_fields, nested};

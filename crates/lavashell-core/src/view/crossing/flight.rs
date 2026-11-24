@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::animation::{Animatable, Trajectory, VectorSpace};
-use crate::units::Finite;
+use crate::units::{Finite, NumberError};
 
-pub(super) fn blend<T: Animatable>(from: &T, to: &T, progress: Finite) -> T {
+pub(super) fn blend<T: Animatable>(from: &T, to: &T, progress: Finite) -> Result<T, NumberError> {
     let end = to.spanning(from);
-    let start = Trajectory::at_rest(from.vector());
+    let start = Trajectory::at_rest(from.vector()?);
     let Trajectory {
         position,
         end: target,
         ..
-    } = end.retarget(from, start);
-    end.at(position.add(&target.sub(&position).scale(progress)))
+    } = end.retarget(from, start)?;
+    Ok(end.at(position.add(&target.sub(&position).scale(progress))))
 }
 
 #[cfg(test)]
@@ -43,7 +43,7 @@ mod tests {
         let header = shown_as(title(FontWeight::try_new(800.0)?));
         let row = shown_as(title(FontWeight::NORMAL));
         let quarter = Finite::try_new(0.25)?;
-        let text = blend(&header, &row, quarter).text.required("text blend")?;
+        let text = blend(&header, &row, quarter)?.text.required("text blend")?;
         let style = text.applied_to(&title(FontWeight::NORMAL));
         assert_eq!(style.weight, FontWeight::try_new(700.0)?);
         Ok(())

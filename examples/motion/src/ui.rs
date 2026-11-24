@@ -359,7 +359,7 @@ fn spring(ui: &mut Ui, demo: &Demo, width: Dp, layout: Layout) {
             Color::rgba(0x00ff_ffff, 160),
         );
         drawing.text(
-            format!("{:+.2}", d.spring.velocity().0[0]),
+            format!("{:+.2}", d.spring.velocity().0[0].get()),
             Rect::new(26.dp(), height - 27.dp(), 200.dp(), 22.dp()),
             body(colors.muted).size(12.sp()),
         );

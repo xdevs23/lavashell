@@ -3,7 +3,9 @@ use crate::geometry::{FinitePoint, Insets, Point, Rect, Size};
 use crate::output::finest_step;
 use crate::scene::{Affine, FontWeight};
 use crate::shape::{Corners, RoundedRect};
-use crate::units::{Dp, Finite, FiniteDp, Fraction, NonNegative, NonNegativeDp, ScaleFactor};
+use crate::units::{
+    Dp, Finite, FiniteDp, Fraction, NonNegative, NonNegativeDp, NumberError, ScaleFactor,
+};
 
 #[cfg(feature = "serde")]
 mod encoding;
@@ -20,42 +22,57 @@ pub trait VectorSpace: Clone + PartialEq + 'static {
     #[must_use]
     fn scale(&self, factor: Finite) -> Self;
 
-    fn max_abs(&self) -> f64;
-
-    fn finite(&self) -> bool;
+    fn max_abs(&self) -> Finite;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Vector<const N: usize>(pub [f64; N]);
+pub struct Vector<const N: usize>(pub [Finite; N]);
 
-impl<const N: usize> VectorSpace for Vector<N> {
-    fn zero() -> Self {
-        Self([0.0; N])
+impl<const N: usize> Vector<N> {
+    pub fn try_new(components: [f64; N]) -> Result<Self, NumberError> {
+        checked_array(|i| Finite::try_new(components[i]), || Finite::ZERO).map(Self)
     }
 
-    fn add(&self, rhs: &Self) -> Self {
-        Self(std::array::from_fn(|i| saturated(self.0[i] + rhs.0[i])))
-    }
-
-    fn sub(&self, rhs: &Self) -> Self {
-        Self(std::array::from_fn(|i| saturated(self.0[i] - rhs.0[i])))
-    }
-
-    fn scale(&self, factor: Finite) -> Self {
-        Self(self.0.map(|v| saturated(v * factor.get())))
-    }
-
-    fn max_abs(&self) -> f64 {
-        self.0.iter().fold(0.0_f64, |a, b| a.max(b.abs()))
-    }
-
-    fn finite(&self) -> bool {
-        self.0.iter().all(|v| v.is_finite())
+    #[must_use]
+    pub fn get(self) -> [f64; N] {
+        self.0.map(Finite::get)
     }
 }
 
-fn saturated(number: f64) -> f64 {
-    number.clamp(-f64::MAX, f64::MAX)
+fn checked_array<U, const N: usize>(
+    mut each: impl FnMut(usize) -> Result<U, NumberError>,
+    discarded: impl Fn() -> U,
+) -> Result<[U; N], NumberError> {
+    let mut failure = None;
+    let array = std::array::from_fn(|i| {
+        each(i).unwrap_or_else(|error| {
+            failure = Some(error);
+            discarded()
+        })
+    });
+    failure.map_or(Ok(array), Err)
+}
+
+impl<const N: usize> VectorSpace for Vector<N> {
+    fn zero() -> Self {
+        Self([Finite::ZERO; N])
+    }
+
+    fn add(&self, rhs: &Self) -> Self {
+        Self(std::array::from_fn(|i| self.0[i] + rhs.0[i]))
+    }
+
+    fn sub(&self, rhs: &Self) -> Self {
+        Self(std::array::from_fn(|i| self.0[i] - rhs.0[i]))
+    }
+
+    fn scale(&self, factor: Finite) -> Self {
+        Self(self.0.map(|v| v * factor))
+    }
+
+    fn max_abs(&self) -> Finite {
+        self.0.iter().fold(Finite::ZERO, |a, b| a.max(b.abs()))
+    }
 }
 
 impl VectorSpace for Finite {
@@ -75,12 +92,8 @@ impl VectorSpace for Finite {
         *self * factor
     }
 
-    fn max_abs(&self) -> f64 {
-        self.get().abs()
-    }
-
-    fn finite(&self) -> bool {
-        true
+    fn max_abs(&self) -> Finite {
+        self.abs()
     }
 }
 
@@ -101,12 +114,8 @@ impl<V: VectorSpace, const N: usize> VectorSpace for [V; N] {
         std::array::from_fn(|i| self[i].scale(factor))
     }
 
-    fn max_abs(&self) -> f64 {
-        self.iter().fold(0.0_f64, |a, b| a.max(b.max_abs()))
-    }
-
-    fn finite(&self) -> bool {
-        self.iter().all(VectorSpace::finite)
+    fn max_abs(&self) -> Finite {
+        self.iter().fold(Finite::ZERO, |a, b| a.max(b.max_abs()))
     }
 }
 
@@ -124,6 +133,21 @@ impl<V: VectorSpace> Trajectory<V> {
             velocity: V::zero(),
             position,
         }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) struct FiniteValue<T: Animatable> {
+    pub value: T,
+    pub vector: T::Vector,
+}
+
+impl<T: Animatable> FiniteValue<T> {
+    pub(crate) fn new(value: T) -> Result<Self, NumberError> {
+        Ok(Self {
+            vector: value.vector()?,
+            value,
+        })
     }
 }
 
@@ -161,7 +185,7 @@ impl<V> Trajectory<V> {
 pub trait Animatable: Clone + PartialEq + 'static {
     type Vector: VectorSpace;
 
-    fn vector(&self) -> Self::Vector;
+    fn vector(&self) -> Result<Self::Vector, NumberError>;
 
     fn visible_step(pixel: Dp) -> f64;
 
@@ -172,11 +196,11 @@ pub trait Animatable: Clone + PartialEq + 'static {
         &self,
         _previous: &Self,
         current: Trajectory<Self::Vector>,
-    ) -> Trajectory<Self::Vector> {
-        Trajectory {
-            end: self.vector(),
+    ) -> Result<Trajectory<Self::Vector>, NumberError> {
+        Ok(Trajectory {
+            end: self.vector()?,
             ..current
-        }
+        })
     }
 
     #[must_use]
@@ -197,7 +221,7 @@ pub trait Composite: Clone + PartialEq + 'static {
 impl<T: Composite> Animatable for T {
     type Vector = <T::Parts as Animatable>::Vector;
 
-    fn vector(&self) -> Self::Vector {
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
         self.parts().vector()
     }
 
@@ -213,7 +237,7 @@ impl<T: Composite> Animatable for T {
         &self,
         previous: &Self,
         current: Trajectory<Self::Vector>,
-    ) -> Trajectory<Self::Vector> {
+    ) -> Result<Trajectory<Self::Vector>, NumberError> {
         self.parts().retarget(&previous.parts(), current)
     }
 
@@ -226,10 +250,12 @@ macro_rules! value {
     ($ty:ty, $n:expr, $($field:ident),+) => {
         impl Animatable for $ty {
             type Vector = Vector<$n>;
-            fn vector(&self) -> Self::Vector { Vector([$(self.$field.get()),+]) }
+            fn vector(&self) -> Result<Self::Vector, NumberError> {
+                Vector::try_new([$(self.$field.get()),+])
+            }
             fn visible_step(pixel: Dp) -> f64 { Dp::visible_step(pixel) }
             fn at(&self, v: Self::Vector) -> Self {
-                let [$($field),+] = v.0;
+                let [$($field),+] = v.get();
                 Self { $($field: Dp::new($field)),+ }
             }
         }
@@ -282,11 +308,11 @@ value!(Size, 2, width, height);
 value!(Rect, 4, x, y, width, height);
 
 impl Rect {
-    pub(crate) fn vector_position(vector: &Vector<4>) -> [f64; 2] {
+    pub(crate) fn vector_position(vector: &Vector<4>) -> [Finite; 2] {
         [vector.0[0], vector.0[1]]
     }
 
-    pub(crate) fn vector_size(vector: &Vector<4>) -> [f64; 2] {
+    pub(crate) fn vector_size(vector: &Vector<4>) -> [Finite; 2] {
         [vector.0[2], vector.0[3]]
     }
 }
@@ -321,8 +347,8 @@ macro_rules! finite_value {
     ($ty:ty, $step:ty, $from_vector:path) => {
         impl Animatable for $ty {
             type Vector = Finite;
-            fn vector(&self) -> Finite {
-                Finite::from(*self)
+            fn vector(&self) -> Result<Finite, NumberError> {
+                Ok(Finite::from(*self))
             }
             fn visible_step(pixel: Dp) -> f64 {
                 <$step as Animatable>::visible_step(pixel)
@@ -359,8 +385,8 @@ impl Composite for FinitePoint {
 impl Animatable for ScaleFactor {
     type Vector = Finite;
 
-    fn vector(&self) -> Finite {
-        self.log()
+    fn vector(&self) -> Result<Finite, NumberError> {
+        Finite::try_new(self.get().ln())
     }
 
     fn visible_step(pixel: Dp) -> f64 {
@@ -375,7 +401,7 @@ impl Animatable for ScaleFactor {
 impl Animatable for Affine {
     type Vector = Vector<6>;
 
-    fn vector(&self) -> Self::Vector {
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
         let Self {
             xx,
             xy,
@@ -383,7 +409,7 @@ impl Animatable for Affine {
             yy,
             translation,
         } = *self;
-        Vector([xx, xy, yx, yy, translation.x.get(), translation.y.get()])
+        Vector::try_new([xx, xy, yx, yy, translation.x.get(), translation.y.get()])
     }
 
     fn visible_step(pixel: Dp) -> f64 {
@@ -391,7 +417,7 @@ impl Animatable for Affine {
     }
 
     fn at(&self, v: Self::Vector) -> Self {
-        let [xx, xy, yx, yy, tx, ty] = v.0;
+        let [xx, xy, yx, yy, tx, ty] = v.get();
         Self {
             xx,
             xy,
@@ -402,27 +428,33 @@ impl Animatable for Affine {
     }
 }
 
+impl Affine {
+    pub(crate) fn translating(Vector([x, y]): Vector<2>) -> Vector<6> {
+        Vector([Finite::ONE, Finite::ZERO, Finite::ZERO, Finite::ONE, x, y])
+    }
+}
+
 impl Animatable for f64 {
     type Vector = Vector<1>;
 
-    fn vector(&self) -> Self::Vector {
-        Vector([*self])
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
+        Vector::try_new([*self])
     }
 
     fn visible_step(_pixel: Dp) -> f64 {
         finest_step()
     }
 
-    fn at(&self, v: Self::Vector) -> Self {
-        v.0[0]
+    fn at(&self, Vector([v]): Self::Vector) -> Self {
+        v.get()
     }
 }
 
 impl Animatable for Finite {
     type Vector = Finite;
 
-    fn vector(&self) -> Finite {
-        *self
+    fn vector(&self) -> Result<Finite, NumberError> {
+        Ok(*self)
     }
 
     fn visible_step(_pixel: Dp) -> f64 {
@@ -437,7 +469,7 @@ impl Animatable for Finite {
 impl Animatable for Dp {
     type Vector = Vector<1>;
 
-    fn vector(&self) -> Self::Vector {
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
         self.get().vector()
     }
 
@@ -445,16 +477,16 @@ impl Animatable for Dp {
         pixel.get() * finest_step()
     }
 
-    fn at(&self, v: Self::Vector) -> Self {
-        Dp::new(v.0[0])
+    fn at(&self, Vector([v]): Self::Vector) -> Self {
+        Dp::new(v.get())
     }
 }
 
 impl<T: Animatable, const N: usize> Animatable for [T; N] {
     type Vector = [T::Vector; N];
 
-    fn vector(&self) -> Self::Vector {
-        std::array::from_fn(|i| self[i].vector())
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
+        checked_array(|i| self[i].vector(), T::Vector::zero)
     }
 
     fn visible_step(pixel: Dp) -> f64 {
@@ -469,14 +501,16 @@ impl<T: Animatable, const N: usize> Animatable for [T; N] {
         &self,
         previous: &Self,
         current: Trajectory<Self::Vector>,
-    ) -> Trajectory<Self::Vector> {
-        let parts: [_; N] =
-            std::array::from_fn(|i| self[i].retarget(&previous[i], current.map(|v| v[i].clone())));
-        Trajectory {
+    ) -> Result<Trajectory<Self::Vector>, NumberError> {
+        let parts: [_; N] = checked_array(
+            |i| self[i].retarget(&previous[i], current.map(|v| v[i].clone())),
+            || Trajectory::at_rest(T::Vector::zero()),
+        )?;
+        Ok(Trajectory {
             position: std::array::from_fn(|i| parts[i].position.clone()),
             velocity: std::array::from_fn(|i| parts[i].velocity.clone()),
             end: std::array::from_fn(|i| parts[i].end.clone()),
-        }
+        })
     }
 
     fn spanning(&self, previous: &Self) -> Self {
@@ -501,20 +535,16 @@ impl<A: VectorSpace, B: VectorSpace> VectorSpace for (A, B) {
         (self.0.scale(factor), self.1.scale(factor))
     }
 
-    fn max_abs(&self) -> f64 {
+    fn max_abs(&self) -> Finite {
         self.0.max_abs().max(self.1.max_abs())
-    }
-
-    fn finite(&self) -> bool {
-        self.0.finite() && self.1.finite()
     }
 }
 
 impl<A: Animatable, B: Animatable> Animatable for (A, B) {
     type Vector = (A::Vector, B::Vector);
 
-    fn vector(&self) -> Self::Vector {
-        (self.0.vector(), self.1.vector())
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
+        Ok((self.0.vector()?, self.1.vector()?))
     }
 
     fn visible_step(pixel: Dp) -> f64 {
@@ -529,14 +559,14 @@ impl<A: Animatable, B: Animatable> Animatable for (A, B) {
         &self,
         previous: &Self,
         current: Trajectory<Self::Vector>,
-    ) -> Trajectory<Self::Vector> {
-        let a = self.0.retarget(&previous.0, current.map(|v| v.0.clone()));
-        let b = self.1.retarget(&previous.1, current.map(|v| v.1.clone()));
-        Trajectory {
+    ) -> Result<Trajectory<Self::Vector>, NumberError> {
+        let a = self.0.retarget(&previous.0, current.map(|v| v.0.clone()))?;
+        let b = self.1.retarget(&previous.1, current.map(|v| v.1.clone()))?;
+        Ok(Trajectory {
             position: (a.position, b.position),
             velocity: (a.velocity, b.velocity),
             end: (a.end, b.end),
-        }
+        })
     }
 
     fn spanning(&self, previous: &Self) -> Self {
