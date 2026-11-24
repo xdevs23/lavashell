@@ -65,6 +65,17 @@ pub struct CrateWithEngine {
     pub package: Derivation,
 }
 
+impl CrateWithEngine {
+    fn built_on_framework(&self) -> [&Derivation; 2] {
+        [&self.framework, &self.package]
+    }
+}
+
+struct DerivationsOfPackage<'route> {
+    package: &'route Derivation,
+    derivations: Vec<&'route Derivation>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PackagesByRoute {
@@ -79,27 +90,21 @@ impl PackagesByRoute {
             .flat_map(|with_engine| [&with_engine.engine, &with_engine.unified])
     }
 
-    pub fn built_on_framework(&self) -> Vec<Derivation> {
-        self.framework_with_engine
-            .iter()
-            .flat_map(|with_engine| [&with_engine.framework, &with_engine.package])
-            .cloned()
-            .collect()
-    }
-
-    fn derivations_building_local_crates(
-        &self,
-    ) -> impl Iterator<Item = (&Derivation, Vec<&Derivation>)> {
+    fn derivations_of_packages(&self) -> impl Iterator<Item = DerivationsOfPackage<'_>> {
         let registry_only = self
             .registry_only
             .iter()
-            .map(|package| (package, vec![package]));
-        let with_engine = self.framework_with_engine.iter().map(|with_engine| {
-            (
-                &with_engine.package,
-                vec![&with_engine.framework, &with_engine.package],
-            )
-        });
+            .map(|package| DerivationsOfPackage {
+                package,
+                derivations: vec![package],
+            });
+        let with_engine =
+            self.framework_with_engine
+                .iter()
+                .map(|with_engine| DerivationsOfPackage {
+                    package: &with_engine.package,
+                    derivations: with_engine.built_on_framework().to_vec(),
+                });
         registry_only.chain(with_engine)
     }
 
@@ -210,7 +215,11 @@ impl Base {
         crate_name: &str,
     ) -> Result<PackagesByDependency, LayerTestError> {
         let mut by_dependency = PackagesByDependency::default();
-        for (package, derivations) in self.packages.derivations_building_local_crates() {
+        for DerivationsOfPackage {
+            package,
+            derivations,
+        } in self.packages.derivations_of_packages()
+        {
             let side = if self.local_crates_of(package)?.contains(crate_name) {
                 &mut by_dependency.depending
             } else {
@@ -358,9 +367,13 @@ fn evaluate_base() -> Result<Base, LayerTestError> {
     let packages = tree.packages_by_route;
     let all: Vec<_> = (LayerDerivation::ALL.into_iter())
         .map(Derivation::Layer)
-        .chain(packages.registry_only.iter().cloned())
         .chain(packages.dependency_layers().cloned())
-        .chain(packages.built_on_framework())
+        .chain(
+            packages
+                .derivations_of_packages()
+                .flat_map(|of_package| of_package.derivations)
+                .cloned(),
+        )
         .collect();
     Ok(Base {
         layers: fixture.layers(Variant::Plain, &all)?,
