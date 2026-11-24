@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use ndk::looper::{ForeignLooper, LooperError, Poll, ThreadLooper};
+use ndk::looper::{FdEvent, LooperError, Poll, ThreadLooper};
+use rustix::event::{EventfdFlags, eventfd};
+use rustix::io::Errno;
 use std::ffi::c_void;
 use std::ops::ControlFlow;
+use std::os::fd::{AsFd, OwnedFd};
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr::{self, NonNull};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DisplayFramesError {
+    #[error("cannot create the event that stops the thread that requests display frames")]
+    CreateStopEvent(#[source] Errno),
     #[error("cannot start the thread that requests display frames")]
     StartThread(#[source] std::io::Error),
     #[error("the thread that requests display frames has no Choreographer")]
@@ -18,10 +23,11 @@ pub enum DisplayFramesError {
 }
 
 pub(crate) struct DisplayFrames {
-    looper: ForeignLooper,
-    stop: mpsc::Sender<()>,
+    stop: Arc<OwnedFd>,
     thread: Option<JoinHandle<()>>,
 }
+
+const STOP_REQUESTED: i32 = 0;
 
 type FrameCallback = Box<dyn Fn() -> ControlFlow<()> + Send>;
 
@@ -35,20 +41,21 @@ impl DisplayFrames {
         on_frame: impl Fn() -> ControlFlow<()> + Send + 'static,
         on_failure: impl FnOnce(DisplayFramesError) + Send + 'static,
     ) -> Result<Self, DisplayFramesError> {
-        let (prepared, looper) = mpsc::sync_channel(1);
-        let (stop, stopped) = mpsc::channel();
+        let stop = Arc::new(
+            eventfd(0, EventfdFlags::CLOEXEC).map_err(DisplayFramesError::CreateStopEvent)?,
+        );
+        let (prepared, started) = mpsc::sync_channel(1);
         let on_frame: FrameCallback = Box::new(on_frame);
+        let stop_requests = Arc::clone(&stop);
         let thread = (thread::Builder::new().name("display frames".to_owned()))
             .spawn(move || {
-                if let Err(error) = request_frames(on_frame, &prepared, &stopped) {
+                if let Err(error) = request_frames(on_frame, &stop_requests, &prepared) {
                     on_failure(DisplayFramesError::Poll(error));
                 }
             })
             .map_err(DisplayFramesError::StartThread)?;
-        let looper =
-            (looper.recv()).map_err(|mpsc::RecvError| DisplayFramesError::NoChoreographer)?;
+        (started.recv()).map_err(|mpsc::RecvError| DisplayFramesError::NoChoreographer)?;
         Ok(Self {
-            looper,
             stop,
             thread: Some(thread),
         })
@@ -57,8 +64,7 @@ impl DisplayFrames {
 
 impl Drop for DisplayFrames {
     fn drop(&mut self) {
-        let _ended_thread_reads_nothing = self.stop.send(());
-        self.looper.wake();
+        let _fresh_counter_takes_the_stop = rustix::io::write(&self.stop, &1_u64.to_ne_bytes());
         if let Some(thread) = self.thread.take() {
             let _panicked_thread_requests_no_more_frames = thread.join();
         }
@@ -67,8 +73,8 @@ impl Drop for DisplayFrames {
 
 fn request_frames(
     on_frame: FrameCallback,
-    prepared: &mpsc::SyncSender<ForeignLooper>,
-    stopped: &mpsc::Receiver<()>,
+    stop_requests: &OwnedFd,
+    prepared: &mpsc::SyncSender<()>,
 ) -> Result<(), LooperError> {
     let looper = ThreadLooper::prepare();
     // SAFETY: Native code calls `AChoreographer_getInstance` to get the Choreographer on a thread, and ndk-sys 0.6.0
@@ -81,11 +87,20 @@ fn request_frames(
         choreographer,
         on_frame,
     };
-    let _starter_waits_for_the_looper = prepared.send(looper.as_foreign().clone());
+    let _starter_waits_for_the_choreographer = prepared.send(());
+    (looper.as_foreign()).add_fd(
+        stop_requests.as_fd(),
+        STOP_REQUESTED,
+        FdEvent::INPUT,
+        ptr::null_mut(),
+    )?;
     requests.post();
     loop {
-        let woken = matches!(looper.poll_once()?, Poll::Wake);
-        if woken && stopped.try_recv() != Err(mpsc::TryRecvError::Empty) {
+        if let Poll::Event {
+            ident: STOP_REQUESTED,
+            ..
+        } = looper.poll_once()?
+        {
             return Ok(());
         }
     }
