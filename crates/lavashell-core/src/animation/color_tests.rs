@@ -4,6 +4,7 @@ use super::*;
 use crate::color::Color;
 use crate::color::samples::assert_shown_alike;
 use crate::float_asserts::closes_with_step;
+use crate::preferences::MotionPreference;
 use crate::test_error::{TestError, TestResult};
 use crate::units::Finite;
 use std::time::Duration;
@@ -71,7 +72,7 @@ fn a_settled_color_is_its_target_as_given_in_the_same_model_and_channels() -> Te
     let reduced = settled(&|a, motion| {
         a.animate_to(target, physics)?;
         motion.advance(ms(16));
-        motion.reduced_motion(true);
+        motion.set_preference(MotionPreference::Reduced);
         motion.advance(ms(32));
         Ok(())
     })?;

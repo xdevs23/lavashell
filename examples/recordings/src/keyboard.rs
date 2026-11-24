@@ -60,7 +60,7 @@ fn steps(demo: &Demo) -> Steps<Demo, Take, Error> {
         press_key(view, copy(CopyKey::Back))
     });
     steps.push_at_rest_and_mark(Take::Still("reduced-motion-before"), |view, _, _| {
-        view.provide(&REDUCED_MOTION, true);
+        view.provide(&MOTION, MotionPreference::Reduced);
         Ok(())
     });
     steps.push_at_rest_and_mark(Take::Still("reduced-motion-after"), move |view, _, _| {

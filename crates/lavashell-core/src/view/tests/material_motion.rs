@@ -5,7 +5,7 @@ use crate::color::HuePath;
 use crate::color::samples::{BLUE, VIOLET, assert_halfway_from_blue_to_violet};
 use crate::float_asserts::assert_f64_eq;
 use crate::geometry::Color;
-use crate::preferences::REDUCED_MOTION;
+use crate::preferences::{MOTION, MotionPreference};
 use crate::scene::{Brush, DrawCommand, Transform};
 use crate::shape::RoundedRect;
 use crate::style::{InteractionAppearance, StateStyles};
@@ -99,7 +99,7 @@ fn reduced_motion_changes_the_material_of_a_transition_at_once() -> TestResult {
     let wide = State::new(false);
     let mut scene = Scene::default();
     let mut view = resizing_view(&wide);
-    view.provide(&REDUCED_MOTION, true);
+    view.provide(&MOTION, MotionPreference::Reduced);
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;
     wide.set(true);
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;
@@ -353,7 +353,7 @@ fn reduced_motion_changes_the_material_of_a_state_at_once() -> TestResult {
         mut scene,
         ..
     } = styled_view(&State::new(false))?;
-    view.provide(&REDUCED_MOTION, true);
+    view.provide(&MOTION, MotionPreference::Reduced);
     view.input(InputEvent::Move(CENTER));
     view.input(InputEvent::Press(CENTER));
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;

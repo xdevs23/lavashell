@@ -5,7 +5,8 @@ mod opening;
 use crate::keyboard::Keyboard;
 use crate::look;
 use lavashell_core::prelude::{
-    Animation, AnimationError, Derived, Dp, Motion, NonNegativeDp, Spring, State, Tween, Ui,
+    Animation, AnimationError, Derived, Dp, Motion, MotionPreference, NonNegativeDp, Spring, State,
+    Tween, Ui,
 };
 pub(crate) use opening::Opening;
 use std::cell::RefCell;
@@ -19,12 +20,6 @@ pub(crate) fn fuse_tween() -> Tween {
 
 pub(crate) fn interpolated(closed: Dp, rest: Dp, open: f64) -> Dp {
     closed + (rest - closed) * open
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MotionPreference {
-    Full,
-    Reduced,
 }
 
 #[derive(Clone, Copy, Debug)]

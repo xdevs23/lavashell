@@ -123,9 +123,17 @@ pub enum ContrastPreference {
     More,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum MotionPreference {
+    #[default]
+    Full,
+    Reduced,
+}
+
 pub static TEXT_SCALING: Local<TextScaling> = Local::new(TextScaling::default);
 
-pub static REDUCED_MOTION: Local<bool> = Local::new(|| false);
+pub static MOTION: Local<MotionPreference> = Local::new(MotionPreference::default);
 
 pub static REDUCED_TRANSPARENCY: Local<bool> = Local::new(|| false);
 pub static CONTRAST: Local<ContrastPreference> = Local::new(ContrastPreference::default);
@@ -134,7 +142,7 @@ pub static CONTRAST: Local<ContrastPreference> = Local::new(ContrastPreference::
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PreferenceValues {
     pub text_scaling: TextScaling,
-    pub reduced_motion: bool,
+    pub motion: MotionPreference,
     pub reduced_transparency: bool,
     pub contrast: ContrastPreference,
 }
@@ -151,7 +159,7 @@ impl PreferenceValues {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Appearance {
-    pub reduced_motion: Option<bool>,
+    pub motion: Option<MotionPreference>,
     pub contrast: Option<ContrastPreference>,
     pub color_scheme: Option<ColorScheme>,
 }
@@ -160,7 +168,7 @@ impl Appearance {
     #[must_use]
     pub fn applied_to(self, system: &PreferenceValues) -> PreferenceValues {
         PreferenceValues {
-            reduced_motion: self.reduced_motion.unwrap_or(system.reduced_motion),
+            motion: self.motion.unwrap_or(system.motion),
             contrast: self.contrast.unwrap_or(system.contrast),
             ..system.clone()
         }
@@ -170,7 +178,7 @@ impl Appearance {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PreferenceOverrides {
     pub text_scaling: Option<TextScaling>,
-    pub reduced_motion: Option<bool>,
+    pub motion: Option<MotionPreference>,
     pub reduced_transparency: Option<bool>,
     pub contrast: Option<ContrastPreference>,
 }
@@ -182,7 +190,7 @@ impl PreferenceOverrides {
                 .text_scaling
                 .clone()
                 .unwrap_or_else(|| system.text_scaling.clone()),
-            reduced_motion: self.reduced_motion.unwrap_or(system.reduced_motion),
+            motion: self.motion.unwrap_or(system.motion),
             reduced_transparency: self
                 .reduced_transparency
                 .unwrap_or(system.reduced_transparency),

@@ -4,7 +4,7 @@ use super::*;
 use crate::animation::{Easing, Tween};
 use crate::float_asserts::assert_f64s_eq;
 use crate::geometry::{Axis, Color};
-use crate::preferences::REDUCED_MOTION;
+use crate::preferences::{MOTION, MotionPreference};
 use crate::scene::DrawCommand;
 use crate::style::{InteractionAppearance, StateStyles};
 use crate::units::Fraction;
@@ -378,7 +378,7 @@ fn reduced_motion_ends_an_exit_at_once() -> TestResult {
             );
         }
     });
-    view.provide(&REDUCED_MOTION, true);
+    view.provide(&MOTION, MotionPreference::Reduced);
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;
     assert_eq!(fills(&scene, PIECE)?.len(), 1);
     shown.set(false);

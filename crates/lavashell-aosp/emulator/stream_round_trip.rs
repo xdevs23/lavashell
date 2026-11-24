@@ -4,7 +4,7 @@ use crate::pane::{Pane, run_pane};
 use lavashell_actor::{Receiver, Sender, mailbox};
 use lavashell_aosp::{
     AospHost, AospStreams, BufferSizes, HardwareBufferMemory, HostConfiguration, HostDisplay,
-    MotionEvent, MotionPreference, NativeWindow, StreamFormat, SurfaceStream,
+    MotionEvent, NativeWindow, StreamFormat, SurfaceStream,
 };
 use lavashell_core::prelude::*;
 use lavashell_renderer::{Latch, Painter, Stream, skia};

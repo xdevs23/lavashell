@@ -5,7 +5,7 @@ use crate::color::HuePath;
 use crate::color::samples::{BLUE, VIOLET, assert_halfway_from_blue_to_violet};
 use crate::float_asserts::{assert_f64_eq, assert_f64s_eq};
 use crate::geometry::{Axis, Color};
-use crate::preferences::REDUCED_MOTION;
+use crate::preferences::{MOTION, MotionPreference};
 use crate::scene::{Brush, DrawCommand, Icon, IconPath, Segment, Transform};
 use crate::style::{BorderStyle, InteractionAppearance, InteractionState, StateStyles};
 use crate::ui::IconOptions;
@@ -254,7 +254,7 @@ fn the_content_color_reaches_down_to_the_next_node_that_sets_its_own() -> TestRe
 #[test]
 fn reduced_motion_changes_the_content_color_and_the_scale_at_once() -> TestResult {
     let (mut view, mut scene) = button_view(StateStyles::new(pressed).motion(linear()))?;
-    view.provide(&REDUCED_MOTION, true);
+    view.provide(&MOTION, MotionPreference::Reduced);
     view.input(InputEvent::Move(CENTER));
     view.input(InputEvent::Press(CENTER));
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;

@@ -85,7 +85,7 @@ impl View {
     }
 
     fn sync_motion(&mut self, viewport: Viewport) {
-        self.follow_reduced_motion();
+        self.follow_motion_preference();
         self.motion.set_device_pixel(viewport.pixel());
     }
 

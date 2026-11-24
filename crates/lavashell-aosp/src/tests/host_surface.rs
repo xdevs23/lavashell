@@ -6,13 +6,13 @@ use crate::layout_size::LayoutSize;
 use crate::native_window::{NativeWindow, Presentation};
 use crate::output::{DISPLAY, HostDisplay, report_added};
 use crate::platform::{DisplaySurface, SIDE, TestError};
-use crate::settings::{HostConfiguration, MotionPreference};
+use crate::settings::HostConfiguration;
 use crate::streams::AospStreams;
 use icu_locale_core::langid;
 use lavashell_actor::{Merge, MergeEffect, Receiver, Sender, SteppedClock, SystemClock, mailbox};
 use lavashell_core::output::{MonitorInfo, OutputRequest};
 use lavashell_core::platform::{ColorScheme, LayoutDirection};
-use lavashell_core::preferences::{Appearance, TextScaling};
+use lavashell_core::preferences::{Appearance, MotionPreference, TextScaling};
 use lavashell_core::prelude::{Density, DpExt, FrameTime, PixelScale, Point, PxExt, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{PointerKind, TouchId};
@@ -279,9 +279,9 @@ fn configuration(color_scheme: ColorScheme) -> HostConfiguration {
     }
 }
 
-fn appearance(color_scheme: ColorScheme, reduced_motion: bool) -> SettingsEvent {
+fn appearance(color_scheme: ColorScheme, motion: MotionPreference) -> SettingsEvent {
     SettingsEvent::Appearance(Appearance {
-        reduced_motion: Some(reduced_motion),
+        motion: Some(motion),
         color_scheme: Some(color_scheme),
         ..Appearance::default()
     })
@@ -289,7 +289,7 @@ fn appearance(color_scheme: ColorScheme, reduced_motion: bool) -> SettingsEvent 
 
 fn settings(color_scheme: ColorScheme) -> [Sent; 4] {
     [
-        appearance(color_scheme, true),
+        appearance(color_scheme, MOTION_PREFERENCE),
         SettingsEvent::Locales(vec![langid!("en")]),
         SettingsEvent::TextScaling(TextScaling::default()),
         SettingsEvent::LayoutDirection(LayoutDirection::RightToLeft),
@@ -714,7 +714,10 @@ fn a_motion_preference_change_during_a_run_reaches_the_runtime_with_the_color_sc
     host.motion_preference_changed(MotionPreference::Full);
     let mut reported = added(SIDE);
     reported.extend(settings(ColorScheme::Dark));
-    reported.push(Sent::Settings(appearance(ColorScheme::Dark, false)));
+    reported.push(Sent::Settings(appearance(
+        ColorScheme::Dark,
+        MotionPreference::Full,
+    )));
     assert_eq!(served_without_requests(host)?, reported);
     Ok(())
 }

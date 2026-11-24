@@ -23,34 +23,40 @@ impl TextMeasurer for Measure {
 #[test]
 fn overrides_survive_system_changes_and_equal_values_do_not_notify() -> TestResult {
     let compositions = Rc::new(Cell::new(0));
-    let reduced = Rc::new(Cell::new(false));
-    let (count, seen) = (compositions.clone(), reduced.clone());
+    let motion = Rc::new(Cell::new(MotionPreference::Full));
+    let (count, seen) = (compositions.clone(), motion.clone());
     let mut scene = Scene::default();
     let mut view = View::new(crate::platform::fixture::facts(), move |ui| {
         let (count, seen) = (count.clone(), seen.clone());
         ui.scoped("reader", Modifier::new(), move |ui| {
             count.set(count.get() + 1);
-            seen.set(ui.local(&REDUCED_MOTION));
+            seen.set(ui.local(&MOTION));
         });
     });
     let mut source = PreferenceSource::default();
     source.set_overrides(PreferenceOverrides {
-        reduced_motion: Some(false),
+        motion: Some(MotionPreference::Full),
         ..Default::default()
     });
     view.provide_preferences(&source.values());
     advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
     source.set_system(PreferenceValues {
-        reduced_motion: true,
+        motion: MotionPreference::Reduced,
         ..Default::default()
     });
     view.provide_preferences(&source.values());
     advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
-    assert_eq!((compositions.get(), reduced.get()), (1, false));
+    assert_eq!(
+        (compositions.get(), motion.get()),
+        (1, MotionPreference::Full)
+    );
     source.set_overrides(PreferenceOverrides::default());
     view.provide_preferences(&source.values());
     advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
-    assert_eq!((compositions.get(), reduced.get()), (2, true));
+    assert_eq!(
+        (compositions.get(), motion.get()),
+        (2, MotionPreference::Reduced)
+    );
     Ok(())
 }
 
@@ -204,7 +210,7 @@ fn reduced_motion_at_the_root_ends_a_running_motion_and_makes_later_changes_inst
     animation.animate_to(1.0, Tween::new(Duration::from_secs(10)))?;
     advance_with_timing(&mut scene, &mut view, WINDOW, &mut Measure, at(1000))?;
     assert!(animation.is_running());
-    view.provide(&REDUCED_MOTION, true);
+    view.provide(&MOTION, MotionPreference::Reduced);
     advance_with_timing(&mut scene, &mut view, WINDOW, &mut Measure, at(1000))?;
     assert_f64_eq(animation.get(), 1.0);
     assert!(!animation.is_running());

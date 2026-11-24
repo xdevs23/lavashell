@@ -2,7 +2,7 @@
 use lavashell_core::geometry::Viewport;
 use lavashell_core::platform::PlatformFacts;
 use lavashell_core::preferences::{
-    CONTRAST, PreferenceValues, REDUCED_MOTION, REDUCED_TRANSPARENCY, TEXT_SCALING,
+    CONTRAST, MOTION, PreferenceValues, REDUCED_TRANSPARENCY, TEXT_SCALING,
 };
 use lavashell_core::view::View;
 use lavashell_test_fixtures::{FrameFailure, NoText, RecordedScene, WithoutFailures};
@@ -19,7 +19,7 @@ impl PreferenceReader {
         let view = View::new(platform, move |ui| {
             *record.borrow_mut() = PreferenceValues {
                 text_scaling: ui.local(&TEXT_SCALING),
-                reduced_motion: ui.local(&REDUCED_MOTION),
+                motion: ui.local(&MOTION),
                 reduced_transparency: ui.local(&REDUCED_TRANSPARENCY),
                 contrast: ui.local(&CONTRAST),
             };

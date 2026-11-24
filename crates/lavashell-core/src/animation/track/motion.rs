@@ -4,6 +4,7 @@ use super::{
     RefCell, Scheduled, TimerState, Weak,
 };
 use crate::geometry::Viewport;
+use crate::preferences::MotionPreference;
 use crate::units::Dp;
 
 pub(super) struct Registry {
@@ -11,7 +12,7 @@ pub(super) struct Registry {
     pub(super) timers: RefCell<Vec<Weak<TimerState>>>,
     pub(super) advances: Cell<u64>,
     pub(super) now: Cell<Duration>,
-    pub(super) reduced: Cell<bool>,
+    pub(super) preference: Cell<MotionPreference>,
     pub(super) source: RefCell<Option<Rc<dyn Fn() -> Duration>>>,
     pub(super) pixel: Cell<Dp>,
     skipped_rest: Cell<Option<Duration>>,
@@ -24,7 +25,7 @@ impl Default for Registry {
             timers: RefCell::default(),
             advances: Cell::default(),
             now: Cell::default(),
-            reduced: Cell::default(),
+            preference: Cell::default(),
             source: RefCell::default(),
             pixel: Cell::new(default_pixel()),
             skipped_rest: Cell::default(),
@@ -88,7 +89,7 @@ impl Motion {
         }
         let inner: Rc<dyn Advanced> = animation.0.clone();
         inner.remeasure(self.0.pixel.get());
-        inner.advance(self.0.now.get(), self.0.reduced.get());
+        inner.advance(self.0.now.get(), self.0.preference.get());
         self.0.tracks.borrow_mut().push(Rc::downgrade(&inner));
         *animation.0.owner.borrow_mut() = Rc::downgrade(&self.0);
         animation.0.revise();
@@ -103,7 +104,7 @@ impl Motion {
         self.0.now.set(time.max(self.0.now.get()));
         self.0.tracks.borrow_mut().retain(|weak| {
             if let Some(track) = weak.upgrade() {
-                track.advance(self.0.now.get(), self.0.reduced.get());
+                track.advance(self.0.now.get(), self.0.preference.get());
                 true
             } else {
                 false
@@ -147,8 +148,8 @@ impl Motion {
         }
     }
 
-    pub(crate) fn reduced_motion(&self, enabled: bool) {
-        self.0.reduced.set(enabled);
+    pub(crate) fn set_preference(&self, preference: MotionPreference) {
+        self.0.preference.set(preference);
         self.advance_tracks(self.0.now.get());
     }
 

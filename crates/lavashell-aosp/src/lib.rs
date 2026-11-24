@@ -53,7 +53,7 @@ pub use native_window::NativeWindow;
 pub use output::HostDisplay;
 #[cfg(target_os = "android")]
 pub use presentation::AospPresentation;
-pub use settings::{HostConfiguration, MotionPreference};
+pub use settings::HostConfiguration;
 pub use streams::AospStreams;
 #[cfg(target_os = "android")]
 pub use surface_jni::{surface_of_window, window_of_surface};

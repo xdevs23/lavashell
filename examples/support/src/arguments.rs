@@ -44,7 +44,9 @@ impl ExampleArguments {
         let preferences = self.inherited.preferences;
         PreferenceOverrides {
             text_scaling: self.inherited.text_scale.clone(),
-            reduced_motion: preferences.reduced_motion.then_some(true),
+            motion: preferences
+                .reduced_motion
+                .then_some(MotionPreference::Reduced),
             reduced_transparency: preferences.reduced_transparency.then_some(true),
             contrast: preferences
                 .high_contrast

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::View;
 use crate::local::Local;
-use crate::preferences::{
-    CONTRAST, PreferenceValues, REDUCED_MOTION, REDUCED_TRANSPARENCY, TEXT_SCALING,
-};
+use crate::preferences::{CONTRAST, MOTION, PreferenceValues, REDUCED_TRANSPARENCY, TEXT_SCALING};
 use crate::window::{WINDOW, WindowHandle};
 
 impl View {
@@ -13,7 +11,7 @@ impl View {
 
     pub fn provide_preferences(&self, values: &PreferenceValues) {
         self.provide(&TEXT_SCALING, values.text_scaling.clone());
-        self.provide(&REDUCED_MOTION, values.reduced_motion);
+        self.provide(&MOTION, values.motion);
         self.provide(&REDUCED_TRANSPARENCY, values.reduced_transparency);
         self.provide(&CONTRAST, values.contrast);
     }

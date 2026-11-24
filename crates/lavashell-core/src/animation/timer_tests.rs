@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::tests::ms;
 use super::*;
+use crate::preferences::MotionPreference;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -109,7 +110,7 @@ fn reduced_motion_does_not_change_the_deadline_of_a_timer() {
     let log = Rc::default();
     let timer = logging(&motion, &log, "linger");
     timer.start(ms(70));
-    motion.reduced_motion(true);
+    motion.set_preference(MotionPreference::Reduced);
     motion.advance(ms(69));
     assert!(log.borrow().is_empty());
     motion.advance(ms(70));

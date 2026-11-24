@@ -2,7 +2,7 @@
 use crate::host::AospReports;
 use icu_locale_core::{LanguageIdentifier, Locale};
 use lavashell_core::platform::{ColorScheme, LayoutDirection};
-use lavashell_core::preferences::{Appearance, TextScaling};
+use lavashell_core::preferences::{Appearance, MotionPreference, TextScaling};
 use lavashell_core::units::{Dp, Sp};
 use lavashell_platform::SettingsEvent;
 
@@ -19,18 +19,6 @@ pub(crate) struct ConfigurationReading {
     pub(crate) language_tags: Vec<String>,
     pub(crate) text_sizes: Vec<(Sp, Dp)>,
     pub(crate) layout_direction: LayoutDirection,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MotionPreference {
-    Full,
-    Reduced,
-}
-
-impl MotionPreference {
-    fn is_reduced(self) -> bool {
-        self == Self::Reduced
-    }
 }
 
 impl From<ConfigurationReading> for HostConfiguration {
@@ -69,7 +57,7 @@ impl ReportedSettings {
     pub(crate) fn new(motion_preference: MotionPreference) -> Self {
         Self {
             appearance: Appearance {
-                reduced_motion: Some(motion_preference.is_reduced()),
+                motion: Some(motion_preference),
                 ..Appearance::default()
             },
         }
@@ -100,7 +88,7 @@ impl ReportedSettings {
         reports: &AospReports,
     ) {
         let appearance = Appearance {
-            reduced_motion: Some(motion_preference.is_reduced()),
+            motion: Some(motion_preference),
             ..self.appearance
         };
         self.report_appearance(appearance, reports);

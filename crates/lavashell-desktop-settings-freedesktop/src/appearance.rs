@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::platform::ColorScheme;
-use lavashell_core::preferences::{Appearance, ContrastPreference};
+use lavashell_core::preferences::{Appearance, ContrastPreference, MotionPreference};
 use lavashell_desktop_portal::{PortalError, SettingValue, WatchedNamespace, watch_namespace};
 use lavashell_desktop_settings::{
     DesktopSetting, DesktopSettingSource, ServiceWatch, SettingsReporter,
@@ -12,7 +12,7 @@ use std::sync::Arc;
 const NAMESPACE: &str = "org.freedesktop.appearance";
 
 const UNSET_APPEARANCE: Appearance = Appearance {
-    reduced_motion: Some(false),
+    motion: Some(MotionPreference::Full),
     contrast: Some(ContrastPreference::NoPreference),
     color_scheme: None,
 };
@@ -46,7 +46,11 @@ impl PortalKey {
     fn read(self, value: Option<u32>, appearance: Appearance) -> Appearance {
         match self {
             Self::ReducedMotion => Appearance {
-                reduced_motion: Some(value == Some(1)),
+                motion: Some(if value == Some(1) {
+                    MotionPreference::Reduced
+                } else {
+                    MotionPreference::Full
+                }),
                 ..appearance
             },
             Self::Contrast => Appearance {

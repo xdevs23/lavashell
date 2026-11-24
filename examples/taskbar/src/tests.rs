@@ -121,7 +121,7 @@ fn the_islands_trip_dock_and_morph_and_return_to_rest() -> Result<(), TestError>
         Ok(())
     });
     play.steps.push(Start::at_rest(), |view, _, taskbar| {
-        view.provide(&REDUCED_MOTION, true);
+        view.provide(&MOTION, MotionPreference::Reduced);
         Ok(Cue::Dock(true).apply(taskbar, view)?)
     });
     play.steps.check(Start::NEXT, move |view, _, _| {
@@ -362,7 +362,7 @@ fn reduced_motion_keeps_each_cue_on_screen_as_long_as_its_motion_takes() -> Resu
     let taskbar = Taskbar::new(ThemeChoice::System)?;
     let mut steps = Steps::<_, (), TestError>::new(taskbar.clone());
     steps.push(Start::at_rest(), |view, _, _| {
-        view.provide(&REDUCED_MOTION, true);
+        view.provide(&MOTION, MotionPreference::Reduced);
         Ok(())
     });
     let mut start = Start::NEXT;

@@ -17,10 +17,10 @@ fn appearance_of(setting: PortalKey, preference: u32) -> Appearance {
 
 #[test]
 fn portal_preferences_map_to_the_appearance() {
-    for (preference, reduced_motion) in [(1, true), (0, false)] {
+    for (preference, motion) in [(1, MotionPreference::Reduced), (0, MotionPreference::Full)] {
         assert_eq!(
-            appearance_of(PortalKey::ReducedMotion, preference).reduced_motion,
-            Some(reduced_motion)
+            appearance_of(PortalKey::ReducedMotion, preference).motion,
+            Some(motion)
         );
     }
     assert_eq!(
@@ -85,9 +85,12 @@ fn signal(
     Ok(())
 }
 
-fn build_appearance_setting(reduced_motion: bool, contrast: ContrastPreference) -> DesktopSetting {
+fn build_appearance_setting(
+    motion: MotionPreference,
+    contrast: ContrastPreference,
+) -> DesktopSetting {
     DesktopSetting::Appearance(Appearance {
-        reduced_motion: Some(reduced_motion),
+        motion: Some(motion),
         contrast: Some(contrast),
         color_scheme: None,
     })
@@ -139,26 +142,26 @@ fn child() -> Result<(), TestError> {
     dispatch_until(&mut loop_, &mut updates, 1)?;
     assert_eq!(
         updates.events[0],
-        build_appearance_setting(false, ContrastPreference::More)
+        build_appearance_setting(MotionPreference::Full, ContrastPreference::More)
     );
     signal(&service, NAMESPACE, "reduced-motion", 1)?;
     dispatch_until(&mut loop_, &mut updates, 2)?;
     assert_eq!(
         updates.events[1],
-        build_appearance_setting(true, ContrastPreference::More)
+        build_appearance_setting(MotionPreference::Reduced, ContrastPreference::More)
     );
     signal(&service, NAMESPACE, "contrast", 42)?;
     dispatch_until(&mut loop_, &mut updates, 3)?;
     assert_eq!(
         updates.events[2],
-        build_appearance_setting(true, ContrastPreference::NoPreference)
+        build_appearance_setting(MotionPreference::Reduced, ContrastPreference::NoPreference)
     );
     signal(&service, "other.namespace", "contrast", 1)?;
     signal(&service, NAMESPACE, "reduced-motion", 0)?;
     dispatch_until(&mut loop_, &mut updates, 4)?;
     assert_eq!(
         updates.events[3],
-        build_appearance_setting(false, ContrastPreference::NoPreference)
+        build_appearance_setting(MotionPreference::Full, ContrastPreference::NoPreference)
     );
     loop_.handle().remove(watch);
     loop_.handle().remove(receipt);

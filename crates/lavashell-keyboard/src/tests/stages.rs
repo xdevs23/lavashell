@@ -68,7 +68,7 @@ fn the_keys_fuse_into_rows_before_the_panel_sinks() -> Result<(), TestError> {
 #[test]
 fn under_reduced_motion_the_keyboard_shows_and_hides_whole_at_once() -> Result<(), TestError> {
     let mut host = Host::new(settings())?;
-    host.view.provide(&REDUCED_MOTION, true);
+    host.view.provide(&MOTION, MotionPreference::Reduced);
     host.session.set(Some(empty()));
     host.frame()?;
     assert_eq!(node(&host.view, &Role::Group, "Keyboard")?.bounds, panel());

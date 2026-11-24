@@ -3,7 +3,7 @@ use super::material_group::inside_clip;
 use super::material_motion::{PaintedFill, linear, painted_fills};
 use super::*;
 use crate::geometry::{Axis, Color};
-use crate::preferences::REDUCED_MOTION;
+use crate::preferences::{MOTION, MotionPreference};
 use crate::scene::DrawCommand;
 use crate::shape::{RoundedRect, UnionMember};
 use std::{cell::Cell, rc::Rc};
@@ -431,7 +431,7 @@ fn reduced_motion_settles_a_reflow_at_once() -> TestResult {
         mut scene,
         ..
     } = island_view(&wide)?;
-    view.provide(&REDUCED_MOTION, true);
+    view.provide(&MOTION, MotionPreference::Reduced);
     wide.set(true);
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;
     assert_eq!(

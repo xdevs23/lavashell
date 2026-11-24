@@ -2,13 +2,14 @@
 use crate::Error;
 use crate::error::ensure_no_exception;
 use crate::output::{DisplayReading, HostDisplay};
-use crate::settings::{ConfigurationReading, HostConfiguration, MotionPreference};
+use crate::settings::{ConfigurationReading, HostConfiguration};
 use jni::objects::{JObject, JString};
 use jni::signature::MethodSignature;
 use jni::strings::JNIStr;
 use jni::sys::{jboolean, jfloat, jint};
 use jni::{Env, JValue, JValueOwned, jni_sig, jni_str};
 use lavashell_core::platform::LayoutDirection;
+use lavashell_core::preferences::MotionPreference;
 use lavashell_core::units::{Dp, Px, RefreshRate, Sp};
 
 const REFERENCES_PER_LOCALE: usize = 2;

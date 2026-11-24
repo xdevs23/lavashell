@@ -6,7 +6,7 @@ use crate::color::samples::{BLUE, VIOLET, assert_halfway_from_blue_to_violet};
 use crate::color::{ColorInterpolation, HuePath};
 use crate::float_asserts::{assert_f64_eq, assert_f64s_eq};
 use crate::geometry::{Axis, Color};
-use crate::preferences::REDUCED_MOTION;
+use crate::preferences::{MOTION, MotionPreference};
 use crate::scene::{Affine, Brush, DrawCommand};
 
 fn group_view(
@@ -193,7 +193,7 @@ fn a_group_without_a_transition_changes_its_material_at_once() -> TestResult {
 fn reduced_motion_changes_a_group_material_at_once() -> TestResult {
     let violet = State::new(false);
     let (mut view, mut scene) = group_view(&violet, Some(&Transition::new(linear())), tinted)?;
-    view.provide(&REDUCED_MOTION, true);
+    view.provide(&MOTION, MotionPreference::Reduced);
     violet.set(true);
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;
     assert_eq!(group_color(&scene)?.to_argb8(), VIOLET.to_argb8());

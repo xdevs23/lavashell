@@ -7,7 +7,7 @@ use crate::board::{FUSE_DISTANCE, FUSED_ROWS, GAP, Grid, KeyAt, PADDING, row_num
 use crate::keyboard::{Keyboard, Snapshot};
 use crate::look::{self, Font, Heights, Look, Surface};
 use crate::popup::Popup;
-use crate::stage::{self, MotionPreference, Opening, Stage};
+use crate::stage::{self, Opening, Stage};
 use crate::style::KEYBOARD_STYLE;
 use area::Area;
 use lavashell_core::prelude::*;
@@ -164,7 +164,7 @@ fn compose<K: Hash>(ui: &mut Ui, keyboard: &Keyboard, entrance: &Entrance<K>, ar
     let pixel_share = ui.viewport().pixel() / panel.height;
     let advanced = keyboard.advance_stage(
         snapshot.is_some(),
-        motion_preference(ui),
+        ui.local(&MOTION),
         panel.height,
         pixel_share,
     );
@@ -221,14 +221,6 @@ fn compose<K: Hash>(ui: &mut Ui, keyboard: &Keyboard, entrance: &Entrance<K>, ar
             }
         });
     });
-}
-
-fn motion_preference(ui: &Ui) -> MotionPreference {
-    if ui.local(&REDUCED_MOTION) {
-        MotionPreference::Reduced
-    } else {
-        MotionPreference::Full
-    }
 }
 
 fn surface_taking_transforms(keyboard: &Keyboard, snapshot: Option<&Snapshot>) -> Modifier {

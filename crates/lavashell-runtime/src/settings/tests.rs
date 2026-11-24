@@ -7,7 +7,9 @@ use crate::test_error::{TestError, TestResult};
 use crate::view_actor::ViewError;
 use icu_locale_core::langid;
 use lavashell_core::geometry::Size;
-use lavashell_core::preferences::{Appearance, ContrastPreference, PreferenceValues, TextScaling};
+use lavashell_core::preferences::{
+    Appearance, ContrastPreference, MotionPreference, PreferenceValues, TextScaling,
+};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::{Density, DpExt, SpExt};
 use lavashell_platform::SurfaceEvent;
@@ -45,12 +47,12 @@ fn color_scheme(color_scheme: Option<ColorScheme>) -> SettingsEvent {
 fn a_new_view_gets_the_overrides_in_place_of_the_preferences_of_the_host() -> TestResult {
     let mut records = SurfaceRecords::new(PreferenceOverrides {
         text_scaling: TextScaling::linear(1.5),
-        reduced_motion: Some(false),
+        motion: Some(MotionPreference::Full),
         reduced_transparency: Some(true),
         contrast: Some(ContrastPreference::More),
     });
     records.change_settings(SettingsEvent::Appearance(Appearance {
-        reduced_motion: Some(true),
+        motion: Some(MotionPreference::Reduced),
         ..Appearance::default()
     }));
     let reader = open_reader(&mut records)?;
@@ -60,7 +62,7 @@ fn a_new_view_gets_the_overrides_in_place_of_the_preferences_of_the_host() -> Te
     );
     let actual = read(&mut records, &reader)?;
     assert_eq!(actual.text_scaling.to_dp(12.sp()), 18.dp());
-    assert!(!actual.reduced_motion);
+    assert_eq!(actual.motion, MotionPreference::Full);
     assert!(actual.reduced_transparency);
     assert_eq!(actual.contrast, ContrastPreference::More);
     Ok(())
@@ -69,18 +71,18 @@ fn a_new_view_gets_the_overrides_in_place_of_the_preferences_of_the_host() -> Te
 #[test]
 fn an_appearance_reaches_every_open_view_and_leaves_the_overrides_in_place() -> TestResult {
     let mut records = SurfaceRecords::new(PreferenceOverrides {
-        reduced_motion: Some(false),
+        motion: Some(MotionPreference::Full),
         ..PreferenceOverrides::default()
     });
     let readers = [open_reader(&mut records)?, open_reader(&mut records)?];
     records.change_settings(SettingsEvent::Appearance(Appearance {
-        reduced_motion: Some(true),
+        motion: Some(MotionPreference::Reduced),
         contrast: Some(ContrastPreference::More),
         color_scheme: None,
     }));
     for reader in &readers {
         let actual = read(&mut records, reader)?;
-        assert!(!actual.reduced_motion);
+        assert_eq!(actual.motion, MotionPreference::Full);
         assert_eq!(actual.contrast, ContrastPreference::More);
     }
     Ok(())
@@ -91,13 +93,13 @@ fn an_appearance_leaves_the_preferences_it_does_not_carry_as_they_were() -> Test
     let mut records = SurfaceRecords::new(PreferenceOverrides::default());
     let reader = open_reader(&mut records)?;
     records.change_settings(SettingsEvent::Appearance(Appearance {
-        reduced_motion: Some(true),
+        motion: Some(MotionPreference::Reduced),
         contrast: Some(ContrastPreference::More),
         color_scheme: None,
     }));
     records.change_settings(color_scheme(Some(ColorScheme::Dark)));
     let actual = read(&mut records, &reader)?;
-    assert!(actual.reduced_motion);
+    assert_eq!(actual.motion, MotionPreference::Reduced);
     assert_eq!(actual.contrast, ContrastPreference::More);
     Ok(())
 }
@@ -107,14 +109,14 @@ fn a_text_scaling_from_the_host_changes_open_views_and_leaves_the_appearance_alo
     let mut records = SurfaceRecords::new(PreferenceOverrides::default());
     let reader = open_reader(&mut records)?;
     records.change_settings(SettingsEvent::Appearance(Appearance {
-        reduced_motion: Some(true),
+        motion: Some(MotionPreference::Reduced),
         ..Appearance::default()
     }));
     let doubled = TextScaling::linear(2.0).ok_or(TestError::Missing("a valid text scaling"))?;
     records.change_settings(SettingsEvent::TextScaling(doubled));
     let actual = read(&mut records, &reader)?;
     assert_eq!(actual.text_scaling.to_dp(12.sp()), 24.dp());
-    assert!(actual.reduced_motion);
+    assert_eq!(actual.motion, MotionPreference::Reduced);
     Ok(())
 }
 

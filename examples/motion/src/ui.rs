@@ -46,7 +46,7 @@ pub fn compose(ui: &mut Ui, demo: &Demo) {
     if let Err(error) = ui.motion().bind(&demo.timeline) {
         ui.fail(error);
     }
-    let preference_reduced = ui.local(&REDUCED_MOTION);
+    let preference_reduced = ui.local(&MOTION) == MotionPreference::Reduced;
     let reduced = demo.reduced.get() || preference_reduced;
     let panels_per_row = 2.0;
     let width = (ui.viewport().size.width - PADDING * 2.0 - GAP) / panels_per_row;

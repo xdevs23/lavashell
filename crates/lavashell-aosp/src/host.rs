@@ -15,12 +15,13 @@ use crate::layout_size::LayoutSize;
 use crate::native_window::{NativeWindow, Presentation};
 use crate::output::{HostDisplay, report_added, report_display};
 use crate::platform::AospBackend;
-use crate::settings::{HostConfiguration, MotionPreference, ReportedSettings};
+use crate::settings::{HostConfiguration, ReportedSettings};
 use crate::streams::AospStreams;
 use frame_times::FrameTimes;
 use lavashell_actor::{
     Clock, Closed, SteppedClock, SystemClock, lock_ignoring_poison, lock_unpoisoned,
 };
+use lavashell_core::preferences::MotionPreference;
 use lavashell_core::units::Density;
 use lavashell_platform::{InputRequest, PlatformLinks, PlatformRequest, Reports, StreamTask};
 use lavashell_renderer::Painter;

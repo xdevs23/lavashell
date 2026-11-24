@@ -152,7 +152,7 @@ fn each_preview_runs_independently_and_a_later_one_shows_on_top() -> Result<(), 
 #[test]
 fn under_reduced_motion_a_preview_opens_and_closes_without_scaling() -> Result<(), TestError> {
     let mut host = Host::new(settings())?;
-    host.view.provide(&REDUCED_MOTION, true);
+    host.view.provide(&MOTION, MotionPreference::Reduced);
     host.start(TextHints::default(), "")?;
     let key = node(&host.view, &Role::Button, "y")?.bounds;
     let full = key.height + look::BUBBLE_HEIGHT;

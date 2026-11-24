@@ -265,7 +265,7 @@ fn reduced_motion(play: &mut Play) {
     play.push(Start::NEXT, |view, _, demo| {
         demo.set_reduced(false).map_err(MotionError::Motion)?;
         demo.restart().map_err(MotionError::Motion)?;
-        view.provide(&REDUCED_MOTION, true);
+        view.provide(&MOTION, MotionPreference::Reduced);
         Ok(())
     });
     play.check(Start::after(Duration::from_millis(100)), |view, _, _| {

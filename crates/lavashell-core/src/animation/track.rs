@@ -4,6 +4,7 @@ use super::{
     Animatable, Direction, FiniteValue, Keyframes, MotionSpec, Playback, Playing, Program, Repeat,
     Timing, Trajectory, VectorSpace,
 };
+use crate::preferences::MotionPreference;
 use crate::reactive::State;
 use crate::rebuilt::BuiltLike;
 use crate::units::{Dp, Finite, Positive};
@@ -182,13 +183,13 @@ impl<T: Animatable> Inner<T> {
         };
         let source = owner.source.borrow().clone();
         if let Some(source) = source {
-            self.advance(source(), owner.reduced.get());
+            self.advance(source(), owner.preference.get());
         }
     }
 
-    fn reduced(&self) -> bool {
+    fn motion_preference(&self) -> MotionPreference {
         let owner = self.owner.borrow().upgrade();
-        owner.is_some_and(|owner| owner.reduced.get())
+        owner.map_or_else(MotionPreference::default, |owner| owner.preference.get())
     }
 
     fn pixel(&self) -> Dp {
@@ -198,7 +199,7 @@ impl<T: Animatable> Inner<T> {
 }
 
 trait Advanced {
-    fn advance(&self, time: Duration, reduced: bool);
+    fn advance(&self, time: Duration, preference: MotionPreference);
 
     fn active(&self) -> bool;
 
@@ -210,11 +211,11 @@ trait Advanced {
 }
 
 impl<T: Animatable> Advanced for Inner<T> {
-    fn advance(&self, time: Duration, reduced: bool) {
+    fn advance(&self, time: Duration, preference: MotionPreference) {
         let mut track = self.track.borrow_mut();
         track.now = time.max(track.now);
         let finished = track.finished;
-        if reduced && track.program.is_some() {
+        if preference == MotionPreference::Reduced && track.program.is_some() {
             let target = track.target.clone();
             track.rest(target);
         } else {
@@ -363,7 +364,7 @@ impl<T: Animatable> Animation<T> {
             spec,
             step: T::visible_step(self.0.pixel()),
         };
-        if self.0.reduced() {
+        if self.0.motion_preference() == MotionPreference::Reduced {
             drop(t);
             self.skip_to(target, program);
             return Ok(());
@@ -391,7 +392,7 @@ impl<T: Animatable> Animation<T> {
             frames.finite_last()
         };
         let program = Program::Frames { frames, playback };
-        if self.0.reduced() {
+        if self.0.motion_preference() == MotionPreference::Reduced {
             self.skip_to(target, program);
             return;
         }

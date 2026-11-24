@@ -3,7 +3,7 @@ use super::*;
 use crate::animation::Tween;
 use crate::float_asserts::assert_f64_eq;
 use crate::geometry::{Axis, Color};
-use crate::preferences::REDUCED_MOTION;
+use crate::preferences::{MOTION, MotionPreference};
 use crate::scene::DrawCommand;
 use crate::style::{InteractionAppearance, StateStyles};
 use crate::units::NonNegativeDp;
@@ -285,7 +285,7 @@ fn retained_control_animates_interruptions_and_reduced_motion_without_recomposit
     advance(&mut scene, &mut view, SMALL_WINDOW_SIZE, 100)?;
     assert!(tint(&view, "button")?.alpha() > halfway);
     assert_eq!(view.stats().root_compositions, compositions);
-    view.provide(&REDUCED_MOTION, true);
+    view.provide(&MOTION, MotionPreference::Reduced);
     advance(&mut scene, &mut view, SMALL_WINDOW_SIZE, 100)?;
     assert_f64_eq(tint(&view, "button")?.alpha(), 1.0);
     view.input(InputEvent::Release(Point::new(20.dp(), 20.dp())));
