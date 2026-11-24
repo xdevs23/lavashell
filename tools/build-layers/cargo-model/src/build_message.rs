@@ -3,6 +3,7 @@
 use crate::package_id::PackageId;
 use crate::unit_graph::{DebugInfo, RuntimeChecks, TargetIdentity};
 use serde::Deserialize;
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -30,11 +31,30 @@ pub struct CompilerArtifact {
     pub fresh: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BuildKind {
+    Full,
+    CheckOnly,
+}
+
 impl CompilerArtifact {
     pub fn output_names(&self) -> impl Iterator<Item = PathBuf> {
         self.filenames
             .iter()
             .map(|file| file_name_with_directory(file))
+    }
+
+    #[must_use]
+    pub fn build_kind(&self) -> BuildKind {
+        if self
+            .filenames
+            .iter()
+            .all(|file| file.extension() == Some(OsStr::new("rmeta")))
+        {
+            BuildKind::CheckOnly
+        } else {
+            BuildKind::Full
+        }
     }
 }
 

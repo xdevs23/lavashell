@@ -7,9 +7,7 @@ mod reuse_report;
 use clap::Parser;
 use error::Error;
 use lavashell_cargo_model::build_message::{BuildMessage, CompilerArtifact};
-use lavashell_plan_check::stub_layer_reuse::{
-    CheckedBuild, RecompiledUnit, StubLayerRecord, recompiled_units,
-};
+use lavashell_plan_check::stub_layer_reuse::{CheckedBuild, StubLayerRecord, recompiled_units};
 use reuse_report::RecompileReport;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -45,10 +43,9 @@ fn check_stub_layer_reuse(arguments: &Arguments) -> Result<ExitCode, Error> {
             )?)
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    let recompiled: Vec<RecompiledUnit<'_>> =
-        recompiled_units(&build, &stub_layers, arguments.checked_build).collect();
-    for unit in &recompiled {
-        eprintln!("{}", RecompileReport(unit));
+    let recompiled = recompiled_units(&build, &stub_layers, arguments.checked_build);
+    for (unit, build_kinds) in &recompiled {
+        eprintln!("{}", RecompileReport { unit, build_kinds });
     }
     if recompiled.is_empty() {
         println!(
