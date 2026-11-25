@@ -46,6 +46,7 @@ mod test_renderer;
 mod transfer_pipe;
 pub mod view_actions;
 mod view_actor;
+pub mod view_messages;
 pub mod watches;
 pub mod window;
 mod window_control;

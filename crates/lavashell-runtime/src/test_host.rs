@@ -9,6 +9,7 @@ use crate::surface_records::SurfaceRecords;
 use crate::test_error::TestError;
 use crate::test_renderer::TestBackend;
 use crate::view_actions::ActionQueue;
+use crate::view_messages::ViewMessages;
 use crate::watches::Watches;
 use crate::window::Window;
 use lavashell_actor::{Closed, SystemClock};
@@ -96,6 +97,7 @@ pub(crate) fn runtime_setup(surfaces: Vec<SurfaceSetup>) -> RuntimeSetup {
         observers: Observers::default(),
         clipboard: ClipboardTransfers::new(&watches),
         action_queue: ActionQueue::new(&watches),
+        messages: ViewMessages::default(),
         drags: Drags::new(&watches),
         watches,
     }

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::renderer_actor::Rendered;
-use crate::scheduler::FrameKind;
+use crate::scheduler::{FrameKind, ViewState};
 use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::Viewport;
+use lavashell_core::reactive::State;
 use lavashell_core::view::View;
 use lavashell_platform::{Drawn, FrameOutcome, SurfaceContents, SurfaceEvent};
 use std::cell::RefCell;
@@ -69,4 +70,60 @@ fn a_frame_resized_while_it_is_drawn_is_viewed_at_the_size_it_was_composed_at() 
     views.actor.handle(rendered)?;
     assert_eq!(viewed.take(), [composed]);
     Ok(())
+}
+
+fn window_showing(number: &State<u32>) -> SurfaceSetup {
+    let shown = number.clone();
+    let view = View::new(lavashell_test_fixtures::facts(), move |_| shown.track());
+    SurfaceSetup::Window(
+        Window::new("window", "test.app").size(100.dp(), 100.dp()),
+        view,
+    )
+}
+
+fn composed(setup: RuntimeSetup) -> Result<Views, TestError> {
+    let mut views = Views::start(setup, Capability::ALL, host([]))?;
+    views.play([configured(Size::new(100.dp(), 100.dp()))])?;
+    start_frame(&mut views, FrameKind::Compose, FrameTime::default())?;
+    Ok(views)
+}
+
+fn wanted_view_state(views: &Views) -> Result<ViewState, TestError> {
+    let Some(SchedulerInput::Wants { view, .. }) = views.actor.surfaces.wanted_frame(WINDOW, false)
+    else {
+        return Err(TestError::Missing("the frame the window wants"));
+    };
+    Ok(view)
+}
+
+#[test]
+fn a_message_whose_handler_sets_state_a_view_reads_marks_the_view_changed() -> TestResult {
+    let number = State::new(0_u32);
+    let mut setup = runtime_setup(vec![window_showing(&number)]);
+    let sender = (setup.messages).add(move |message: u32| number.set(message));
+    let mut views = composed(setup)?;
+    assert_eq!(wanted_view_state(&views)?, ViewState::Unchanged);
+    assert_eq!(sender.send(7), Ok(()));
+    views.actor.handle(ViewInput::Messages)?;
+    assert_eq!(wanted_view_state(&views)?, ViewState::Changed);
+    Ok(())
+}
+
+#[test]
+fn a_message_whose_handler_changes_nothing_a_view_reads_leaves_the_view_unchanged() -> TestResult {
+    let number = State::new(0_u32);
+    let mut setup = runtime_setup(vec![window_showing(&number)]);
+    let sender = (setup.messages).add(|_: u32| {});
+    let mut views = composed(setup)?;
+    assert_eq!(sender.send(7), Ok(()));
+    views.actor.handle(ViewInput::Messages)?;
+    assert_eq!(wanted_view_state(&views)?, ViewState::Unchanged);
+    Ok(())
+}
+
+#[test]
+fn views_whose_app_only_takes_messages_are_redrawn_on_change() {
+    let mut setup = runtime_setup(vec![window("window")]);
+    let _sender_is_not_used_here = (setup.messages).add(|_: u32| {});
+    assert_eq!(choose_redraw(&setup, false), Redraw::OnChange);
 }

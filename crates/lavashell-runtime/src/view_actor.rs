@@ -27,6 +27,7 @@ use crate::scene_pipeline::BuilderReport;
 use crate::scheduler::{Redraw, SchedulerInput, SchedulerOutput};
 use crate::session_lock::LockConfiguration;
 use crate::view_actions::ActionQueue;
+use crate::view_messages::ViewMessages;
 use crate::window_requests::to_window_control_request;
 use actors::{ActorSetup, ActorStops, Actors, AttachedSurfaces};
 use lavashell_actor::{Clock, Closed, Merge, MergeEffect, Outlet, Sender};
@@ -49,6 +50,7 @@ pub(crate) enum ViewInput {
     Renderer(RendererOutput),
     Controls(ControlsOutput),
     Builder(BuilderReport),
+    Messages,
     Stopped(Stopped),
 }
 
@@ -57,6 +59,7 @@ pub(crate) enum ViewKey {
     Platform(<PlatformEvent as Merge>::Key),
     SceneWake,
     SchedulerWake,
+    Messages,
 }
 
 impl Merge for ViewInput {
@@ -71,6 +74,7 @@ impl Merge for ViewInput {
             Self::Renderer(RendererOutput::SceneWake(_)) => {
                 MergeEffect::Overwrites(ViewKey::SceneWake)
             }
+            Self::Messages => MergeEffect::Overwrites(ViewKey::Messages),
             Self::Scheduler(_)
             | Self::Renderer(_)
             | Self::Controls(_)
@@ -140,6 +144,7 @@ pub(crate) struct ViewActor<P: Platform> {
     accessibility: bool,
     transfers: Transfers,
     action_queue: ActionQueue,
+    messages: ViewMessages,
     observers: Observers,
     run_end: RunEnd,
     pacing: FramePacing,
@@ -165,6 +170,10 @@ impl<P: Platform> ViewActor<P> {
             host,
             clock,
         } = connected;
+        let redraw = choose_redraw(
+            &setup,
+            (backend.as_ref()).is_some_and(RendererBackend::shows_scene),
+        );
         let RuntimeSetup {
             surfaces,
             panels_per_output,
@@ -177,14 +186,9 @@ impl<P: Platform> ViewActor<P> {
             watches,
             clipboard,
             action_queue,
+            messages,
             drags,
         } = setup;
-        let shows_scene = (backend.as_ref()).is_some_and(RendererBackend::shows_scene);
-        let redraw = if observers.tick.is_some() || observers.frame.is_some() || shows_scene {
-            Redraw::Continuous
-        } else {
-            Redraw::OnChange
-        };
         let fonts = renderer_setup.fonts.clone();
         let actor_setup = ActorSetup {
             backend,
@@ -193,6 +197,7 @@ impl<P: Platform> ViewActor<P> {
             cpu_timing: observers.cpu_timing(),
         };
         let (actors, text_rendering) = Actors::start(actor_setup, &clock, inbox)?;
+        messages.wake_on_arrival(&inbox.outlet(|()| ViewInput::Messages));
         let shaper =
             Shaper::with_rendering(&fonts, text_rendering).map_err(RunError::CreateShaper)?;
         let mut actor = Self {
@@ -205,6 +210,7 @@ impl<P: Platform> ViewActor<P> {
             accessibility: offered.contains(&Capability::Accessibility),
             transfers: Transfers::new(clipboard, drags, watches, &action_queue, offered),
             action_queue,
+            messages,
             observers,
             run_end,
             pacing: FramePacing::default(),
@@ -339,6 +345,10 @@ impl<P: Platform> ViewActor<P> {
                 self.scene_report(report);
                 Ok(())
             }
+            ViewInput::Messages => {
+                self.messages.deliver();
+                Ok(())
+            }
             ViewInput::Stopped(stopped) => Err(stopped.into()),
         }
     }
@@ -369,6 +379,15 @@ impl<P: Platform> ViewActor<P> {
             self.open_lock_surface(output)?;
         }
         Ok(())
+    }
+}
+
+fn choose_redraw(setup: &RuntimeSetup, shows_scene: bool) -> Redraw {
+    let observers = &setup.observers;
+    if observers.tick.is_some() || observers.frame.is_some() || shows_scene {
+        Redraw::Continuous
+    } else {
+        Redraw::OnChange
     }
 }
 

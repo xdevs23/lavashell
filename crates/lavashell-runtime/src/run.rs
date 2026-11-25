@@ -14,6 +14,7 @@ use crate::run_end::RunEnd;
 use crate::session_lock::LockConfiguration;
 use crate::view_actions::ActionQueue;
 use crate::view_actor::{Connected, StopNotice, Stopped, ViewActor, ViewError};
+use crate::view_messages::ViewMessages;
 use crate::watches::Watches;
 use crate::window::Window;
 use crate::{logging, registry, scene_pipeline};
@@ -53,6 +54,7 @@ pub(crate) struct RuntimeSetup {
     pub watches: Watches,
     pub clipboard: ClipboardTransfers,
     pub action_queue: ActionQueue,
+    pub messages: ViewMessages,
     pub drags: Drags,
 }
 

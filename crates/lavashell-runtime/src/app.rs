@@ -8,6 +8,7 @@ use crate::run::{RuntimeSetup, SurfaceSetup};
 use crate::run_end::RunEnd;
 use crate::session_lock::{LockConfiguration, SessionLock};
 use crate::view_actions::{ActionQueue, ViewActions};
+use crate::view_messages::{MessageSender, ViewMessages};
 use crate::watches::Watches;
 use crate::window::Window;
 use lavashell_core::frame::{FrameReport, FrameTime};
@@ -68,6 +69,14 @@ impl App {
     #[must_use]
     pub fn view_actions(&self) -> ViewActions {
         self.setup.action_queue.view_actions()
+    }
+
+    #[must_use]
+    pub fn on_message<M: Send + 'static>(
+        &mut self,
+        handler: impl FnMut(M) + 'static,
+    ) -> MessageSender<M> {
+        self.setup.messages.add(handler)
     }
 
     #[must_use]
@@ -171,6 +180,7 @@ impl App {
             observers: Observers::default(),
             clipboard: ClipboardTransfers::new(&watches),
             action_queue: ActionQueue::new(&watches),
+            messages: ViewMessages::default(),
             drags: Drags::new(&watches),
             watches,
         };

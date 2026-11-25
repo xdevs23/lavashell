@@ -19,6 +19,7 @@ use lavashell_platform::{
 use rustix::event::{EventfdFlags, eventfd};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::thread;
 
 const SURFACE_0: SurfaceId = SurfaceId::numbered(0);
 const SURFACE_1: SurfaceId = SurfaceId::numbered(1);
@@ -299,6 +300,23 @@ fn a_watch_of_the_app_is_requested_from_the_platform_and_a_ready_report_runs_it(
         request,
         PlatformRequest::Watch(WatchRequest::Watch(id, _, Readiness::Readable)) if *id == watch
     )));
+    Ok(())
+}
+
+#[test]
+fn a_message_sent_from_another_thread_runs_the_handler_on_the_thread_the_views_run_on() -> TestResult
+{
+    let mut setup = runtime_setup(vec![window("window")]);
+    let handled = Rc::new(Cell::new(None));
+    let seen = Rc::clone(&handled);
+    let sender = (setup.messages).add(move |message: u32| {
+        seen.set(Some((message, thread::current().id())));
+    });
+    let mut views = Views::start(setup, Capability::ALL, host([]))?;
+    let sent = thread::scope(|scope| scope.spawn(move || sender.send(7)).join());
+    assert!(matches!(sent, Ok(Ok(()))));
+    let _requests_the_window_sends_are_not_checked_here = views.run([closed(WINDOW)])?;
+    assert_eq!(handled.get(), Some((7, thread::current().id())));
     Ok(())
 }
 
