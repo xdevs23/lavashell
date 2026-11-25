@@ -33,8 +33,8 @@ pub enum NativeMethodError {
     RunEnded(#[source] RunEnded),
     #[error("the stream used in the round trip is not attached to the renderer")]
     FindStream(#[source] lavashell_aosp::Error),
-    #[error("cannot detach the stream from the renderer")]
-    Detach(#[source] lavashell_aosp::Error),
+    #[error("the stream used in the round trip was not attached when the round trip detached it")]
+    DetachUnattached,
     #[error("cannot resize the stream")]
     Resize(#[source] lavashell_aosp::Error),
     #[error("cannot hand the Surface of the stream to the activity")]

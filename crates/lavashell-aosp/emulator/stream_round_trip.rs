@@ -75,7 +75,9 @@ impl StreamRoundTrip {
     pub fn detach(&self) -> Result<(), NativeMethodError> {
         let stream = self.stream.clone();
         run_on_streams(&self.run.host, move |streams, _| {
-            (streams.detach(&stream)).map_err(NativeMethodError::Detach)
+            (streams.detach(&stream))
+                .map(drop)
+                .ok_or(NativeMethodError::DetachUnattached)
         })
     }
 

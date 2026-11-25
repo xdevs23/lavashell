@@ -79,7 +79,7 @@ fn a_resized_stream_shows_the_old_surface_until_the_new_one_delivers() -> Result
 }
 
 #[test]
-fn a_removed_buffer_or_a_dropped_stream_drops_its_imports_and_its_frame() -> Result<(), TestError> {
+fn a_removed_buffer_or_a_detached_stream_drops_its_imports_and_frame() -> Result<(), TestError> {
     let mut renderer = Display::new()?;
     let stream = renderer.create_stream(surface_sizes()?, StreamFormat::Rgba8888)?;
     let producer = renderer.producer(&stream)?;
@@ -107,7 +107,8 @@ fn a_removed_buffer_or_a_dropped_stream_drops_its_imports_and_its_frame() -> Res
     assert_eq!(producer.events(), [Event::ImportDropped(2)]);
 
     producer.clear_events();
-    renderer.streams.detach(&stream)?;
+    let detached = renderer.streams.detach(&stream);
+    assert!(detached.is_some());
     assert_eq!(
         producer.events(),
         [
@@ -115,17 +116,16 @@ fn a_removed_buffer_or_a_dropped_stream_drops_its_imports_and_its_frame() -> Res
                 id: 1,
                 fenced: true
             },
-            Event::ReaderDeleted,
             Event::ImportDropped(1),
         ]
     );
-    let unbound = StreamImage {
-        stream: StreamId::default(),
-        generation: 1,
-        size: SURFACE_SIZE,
-    };
-    assert_eq!(renderer.render(&unbound)?, FrameOutcome::Shown);
+    producer.clear_events();
+    drop(detached);
+    assert_eq!(producer.events(), [Event::ReaderDeleted]);
+    producer.clear_events();
+    assert_eq!(renderer.render(&image)?, FrameOutcome::Shown);
     assert_eq!(renderer.pixel(MIDDLE, MIDDLE)?, [0; 4]);
+    assert_eq!(producer.events(), []);
     Ok(())
 }
 

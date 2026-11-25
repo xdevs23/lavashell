@@ -32,6 +32,7 @@ impl<I: ImportHandBack> Latched<I> {
 }
 
 struct CachedImport<I: ImportHandBack> {
+    stream: StreamId,
     queue: <I::Frame as ProducedFrame>::Queue,
     import: Rc<I::Import>,
 }
@@ -42,6 +43,7 @@ pub struct LatchedFrames<I: ImportHandBack> {
     imports: BTreeMap<<I::Frame as ProducedFrame>::BufferKey, CachedImport<I>>,
     importer: I,
     releases: ReleaseTracker<I, I::Frame>,
+    detach_failures: FailureList<I::Error>,
 }
 
 impl<I: ImportHandBack> LatchedFrames<I> {
@@ -53,6 +55,7 @@ impl<I: ImportHandBack> LatchedFrames<I> {
             imports: BTreeMap::new(),
             importer,
             releases: ReleaseTracker::default(),
+            detach_failures: FailureList::default(),
         }
     }
 
@@ -117,14 +120,10 @@ impl<I: ImportHandBack> LatchedFrames<I> {
         Ok(Latch::Frame(image))
     }
 
-    pub fn detach<S>(&mut self, stream: Stream<S>) -> Result<(), I::Error>
-    where
-        S: FrameSource<Frame = I::Frame>,
-    {
-        let released = self.unlatch(&stream.id);
-        drop(stream);
-        self.prune();
-        released
+    pub fn detach(&mut self, stream: &StreamId) {
+        let released = self.unlatch(stream);
+        self.detach_failures.add(released);
+        self.imports.retain(|_, cached| cached.stream != *stream);
     }
 
     fn import(
@@ -172,6 +171,7 @@ impl<I: ImportHandBack> LatchedFrames<I> {
             btree_map::Entry::Occupied(cached) => cached.get().import.clone(),
             btree_map::Entry::Vacant(slot) => {
                 let cached = CachedImport {
+                    stream: stream.clone(),
                     queue: frame.queue().clone(),
                     import: Rc::new(importer.import(&latched.sampled)?),
                 };
@@ -230,6 +230,7 @@ impl<I: ImportHandBack> StreamBackend for LatchedFrames<I> {
         draw: impl FnOnce(FrameDevice<'_, Self::Gpu>) -> T,
     ) -> (T, Result<(), I::Error>) {
         let mut failures = FailureList::default();
+        failures.add(std::mem::take(&mut self.detach_failures).into_result());
         failures.add(self.import(gpu, painter, tree));
         let drawn = draw(FrameDevice {
             gpu,

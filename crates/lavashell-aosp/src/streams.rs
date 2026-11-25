@@ -27,9 +27,8 @@ impl AospStreams {
         id
     }
 
-    pub fn detach(&mut self, id: &StreamId) -> Result<(), Error> {
-        let stream = (self.attached.remove(id)).ok_or_else(|| Error::FindStream(id.clone()))?;
-        self.frames.detach(stream)
+    pub fn detach(&mut self, id: &StreamId) -> Option<Stream<SurfaceStream>> {
+        (self.attached.remove(id)).inspect(|_| self.frames.detach(id))
     }
 
     pub fn stream(&mut self, id: &StreamId) -> Result<&mut Stream<SurfaceStream>, Error> {
