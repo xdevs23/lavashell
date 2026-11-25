@@ -7,6 +7,7 @@ use crate::test_host::{PresentingAtFrameTime, StandIn};
 use crate::test_renderer::TestBackend;
 use crate::view_actor::ViewError;
 use lavashell_actor::{Closed, JoinError, SpawnError};
+use lavashell_core::animation::PlaybackRateError;
 use lavashell_core::transfer::TransferError;
 use lavashell_core::units::NumberError;
 use lavashell_core::view::FrameError;
@@ -27,6 +28,8 @@ pub(crate) enum TestError {
     FrameFailure(#[from] FrameFailure),
     #[error("a number is not valid")]
     Number(#[from] NumberError),
+    #[error("a playback rate is not valid")]
+    PlaybackRate(#[from] PlaybackRateError),
     #[error("a mailbox of the test closed")]
     Closed(#[from] Closed),
     #[error("the run failed")]

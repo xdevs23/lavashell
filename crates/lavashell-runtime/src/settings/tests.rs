@@ -6,6 +6,7 @@ use crate::surface_records::test_error::SurfaceRecordsTestError;
 use crate::test_error::{TestError, TestResult};
 use crate::view_actor::ViewError;
 use icu_locale_core::langid;
+use lavashell_core::animation::PlaybackRate;
 use lavashell_core::geometry::Size;
 use lavashell_core::preferences::{
     Appearance, ContrastPreference, MotionPreference, PreferenceValues, TextScaling,
@@ -13,6 +14,7 @@ use lavashell_core::preferences::{
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::{Density, DpExt, SpExt};
 use lavashell_platform::SurfaceEvent;
+use std::time::Duration;
 
 fn open_reader(records: &mut SurfaceRecords) -> Result<(SurfaceId, PreferenceReader), ViewError> {
     let (view, reader) = PreferenceReader::view(lavashell_test_fixtures::facts());
@@ -172,6 +174,39 @@ fn a_layout_direction_from_the_host_replaces_the_supplied_one() -> TestResult {
         platform(&records, new)?.layout_direction,
         LayoutDirection::RightToLeft
     );
+    Ok(())
+}
+
+#[test]
+fn gestures_animation_speed_and_system_palettes_from_the_host_replace_the_supplied_ones()
+-> TestResult {
+    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let (surface, _reader) = open_reader(&mut records)?;
+    let gestures = GestureThresholds {
+        slop: 6.dp(),
+        long_press: Duration::from_millis(400),
+        double_press: Duration::from_millis(250),
+    };
+    let speed = AnimationSpeed::Rate(PlaybackRate::try_new(2.0)?);
+    records.change_settings(SettingsEvent::Gestures(gestures));
+    records.change_settings(SettingsEvent::AnimationSpeed(speed));
+    records.change_settings(SettingsEvent::SystemPalettes(
+        lavashell_test_fixtures::system_palettes(),
+    ));
+    let (new, _reader) = open_reader(&mut records)?;
+    for view in [surface, new] {
+        assert_eq!(
+            platform(&records, view)?,
+            PlatformFacts {
+                slop: Some(gestures.slop),
+                long_press: gestures.long_press,
+                double_press: gestures.double_press,
+                animation_speed: speed,
+                system_palettes: Some(lavashell_test_fixtures::system_palettes()),
+                ..lavashell_test_fixtures::facts()
+            }
+        );
+    }
     Ok(())
 }
 

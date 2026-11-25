@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use icu_locale_core::LanguageIdentifier;
-use lavashell_core::platform::{ColorScheme, KeyRepeat, LayoutDirection, PlatformFacts};
+use lavashell_core::platform::{
+    AnimationSpeed, ColorScheme, GestureThresholds, KeyRepeat, LayoutDirection, PlatformFacts,
+    SystemPalettes,
+};
 use lavashell_core::preferences::{PreferenceOverrides, PreferenceSource};
 use lavashell_core::view::View;
 use lavashell_platform::SettingsEvent;
+use std::sync::Arc;
 
 pub(crate) struct HostSettings {
     preferences: PreferenceSource,
@@ -16,6 +20,9 @@ struct HostFacts {
     color_scheme: Option<ColorScheme>,
     locales: Vec<LanguageIdentifier>,
     layout_direction: Option<LayoutDirection>,
+    gestures: Option<GestureThresholds>,
+    animation_speed: Option<AnimationSpeed>,
+    system_palettes: Option<Arc<SystemPalettes>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -53,6 +60,11 @@ impl HostSettings {
             SettingsEvent::LayoutDirection(direction) => {
                 self.facts.layout_direction = Some(direction);
             }
+            SettingsEvent::Gestures(gestures) => self.facts.gestures = Some(gestures),
+            SettingsEvent::AnimationSpeed(speed) => self.facts.animation_speed = Some(speed),
+            SettingsEvent::SystemPalettes(palettes) => {
+                self.facts.system_palettes = Some(palettes);
+            }
         }
     }
 
@@ -79,6 +91,17 @@ impl HostFacts {
         }
         if let Some(direction) = self.layout_direction {
             facts.layout_direction = direction;
+        }
+        if let Some(gestures) = self.gestures {
+            facts.slop = Some(gestures.slop);
+            facts.long_press = gestures.long_press;
+            facts.double_press = gestures.double_press;
+        }
+        if let Some(speed) = self.animation_speed {
+            facts.animation_speed = speed;
+        }
+        if let Some(palettes) = &self.system_palettes {
+            facts.system_palettes = Some(Arc::clone(palettes));
         }
         facts
     }
