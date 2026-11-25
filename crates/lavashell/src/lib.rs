@@ -43,6 +43,7 @@ pub mod prelude {
     pub use lavashell_runtime::session_lock::SessionLock;
     pub use lavashell_runtime::shape::WindowShape;
     pub use lavashell_runtime::view_actions::ViewActions;
+    pub use lavashell_runtime::view_messages::{Error as MessageError, MessageSender};
     pub use lavashell_runtime::watches::Error as WatchError;
     pub use lavashell_runtime::window::Window;
 }
