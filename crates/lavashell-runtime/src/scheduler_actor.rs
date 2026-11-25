@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::failures::log_failure_to_stop;
-use crate::scheduler::{FrameScheduler, Redraw, SchedulerInput, SchedulerOutput};
+use crate::scheduler::{FrameScheduler, RedrawPolicy, SchedulerInput, SchedulerOutput};
 use lavashell_actor::{
     Actor, Clock, Closed, Flow, Handle, Merge, MergeEffect, Outlet, Sender, mailbox_on, spawn,
 };
@@ -40,7 +40,7 @@ struct SchedulerActor {
 
 impl SchedulerThread {
     pub fn start(
-        redraw: Redraw,
+        redraw: RedrawPolicy,
         clock: Arc<dyn Clock>,
         observer: SchedulerObserver,
     ) -> Result<Self, Error> {

@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use lavashell_core::frame::{FrameDueTimes, FrameIntervalIsZero};
+
+#[derive(Debug, thiserror::Error)]
+enum AppTimedError {
+    #[error(transparent)]
+    Missing(#[from] MissingOutput),
+    #[error(transparent)]
+    DueTimes(#[from] FrameIntervalIsZero),
+}
+
+type AppTimedResult = Result<(), AppTimedError>;
+
+fn frames_due(interval: u64, next_due: u64) -> Result<SchedulerInput, FrameIntervalIsZero> {
+    let due_times = FrameDueTimes::new(ms(interval), ms(next_due))?;
+    Ok(SchedulerInput::Timing(TimingEvent::FramesDue {
+        surface: WINDOW,
+        due_times,
+    }))
+}
+
+fn drawn_at_10(redraw: RedrawPolicy) -> Result<(Script, FrameTime), AppTimedError> {
+    let mut script = Script::opened_with(redraw);
+    assert!(script.at(0, frames_due(10, 10)?).is_empty());
+    assert!(script.at(10, wants(ViewState::Changed, None)).is_empty());
+    let first = script.drawn_at(10, display_ready())?;
+    Ok((script, first))
+}
+
+fn idle_after_a_frame_at_10(redraw: RedrawPolicy) -> Result<Script, AppTimedError> {
+    let (mut script, first) = drawn_at_10(redraw)?;
+    assert!(script.at(10, wants(ViewState::Unchanged, None)).is_empty());
+    assert!(script.at(11, shown(first, ms(1))).is_empty());
+    assert_eq!(
+        script.demands,
+        [FrameDemand::Idle, FrameDemand::Wanted, FrameDemand::Idle]
+    );
+    Ok(script)
+}
+
+fn on_change() -> RedrawPolicy {
+    RedrawPolicy {
+        display_timed: Redraw::OnChange,
+        app_timed: Redraw::OnChange,
+    }
+}
+
+#[test]
+fn an_app_timed_surface_draws_an_unchanged_view_only_after_a_change_despite_frame_observers()
+-> AppTimedResult {
+    let mut script = idle_after_a_frame_at_10(RedrawPolicy {
+        display_timed: Redraw::Continuous,
+        app_timed: Redraw::OnChange,
+    })?;
+    assert!(script.at(20, display_ready()).is_empty());
+    assert!(script.at(30, wants(ViewState::Changed, None)).is_empty());
+    let second = script.compose_at(30, display_ready())?;
+    assert_eq!(second.presentation, ms(30));
+    Ok(())
+}
+
+#[test]
+fn an_app_timed_surface_draws_at_most_once_per_interval_and_presents_only_at_due_times()
+-> AppTimedResult {
+    let mut script = Script::opened(Redraw::OnChange);
+    assert!(script.at(0, frames_due(10, 100)?).is_empty());
+    assert!(script.at(95, wants(ViewState::Changed, None)).is_empty());
+    let first = script.drawn_at(100, display_ready())?;
+    assert_eq!(first.presentation, ms(100));
+    assert_eq!(first.refresh, Some(ms(10)));
+    assert!(script.at(100, wants(ViewState::Changed, None)).is_empty());
+    assert!(script.at(103, shown(first, ms(3))).is_empty());
+    assert!(script.at(105, display_ready()).is_empty());
+    let second = script.compose_at(112, display_ready())?;
+    assert_eq!(second.presentation, ms(110));
+    Ok(())
+}
+
+#[test]
+fn an_app_timed_surface_is_idle_once_it_has_nothing_to_draw_and_wanted_after_a_change()
+-> AppTimedResult {
+    let mut script = idle_after_a_frame_at_10(on_change())?;
+    assert!(script.at(15, wants(ViewState::Changed, None)).is_empty());
+    assert_eq!(
+        script.demands,
+        [
+            FrameDemand::Idle,
+            FrameDemand::Wanted,
+            FrameDemand::Idle,
+            FrameDemand::Wanted
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_idle_app_timed_surface_starts_its_next_frame_at_the_next_display_ready() -> AppTimedResult {
+    let mut script = idle_after_a_frame_at_10(on_change())?;
+    assert!(script.at(20, display_ready()).is_empty());
+    assert!(script.at(20, wants(ViewState::Changed, None)).is_empty());
+    let second = script.compose_at(50, display_ready())?;
+    assert_eq!(second.presentation, ms(50));
+    Ok(())
+}
+
+#[test]
+fn an_app_timed_surface_stays_wanted_while_the_scene_moves() -> AppTimedResult {
+    let (mut script, first) = drawn_at_10(on_change())?;
+    assert!(script.at(10, published(Some(ms(40)))).is_empty());
+    assert!(script.at(10, wants(ViewState::Unchanged, None)).is_empty());
+    assert!(script.at(11, shown(first, ms(1))).is_empty());
+    assert_eq!(script.demands.last(), Some(&FrameDemand::Wanted));
+    Ok(())
+}
+
+#[test]
+fn an_app_timed_surface_stays_wanted_until_the_deadline_of_its_view() -> AppTimedResult {
+    let (mut script, first) = drawn_at_10(on_change())?;
+    assert!(
+        script
+            .at(10, wants(ViewState::Unchanged, Some(ms(40))))
+            .is_empty()
+    );
+    assert!(script.at(11, shown(first, ms(1))).is_empty());
+    assert_eq!(script.demands.last(), Some(&FrameDemand::Wanted));
+    Ok(())
+}
+
+#[test]
+fn an_app_timed_surface_is_idle_without_a_window_and_wanted_once_it_draws() -> AppTimedResult {
+    let (mut script, _first) = drawn_at_10(on_change())?;
+    assert!(script.at(11, SchedulerInput::WindowLost(WINDOW)).is_empty());
+    let _second = script.compose_at(20, wants(ViewState::Changed, None))?;
+    assert_eq!(
+        script.demands,
+        [
+            FrameDemand::Idle,
+            FrameDemand::Wanted,
+            FrameDemand::Idle,
+            FrameDemand::Wanted
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_surface_the_display_times_does_not_report_a_frame_demand() -> TestResult {
+    let mut script = Script::opened(Redraw::OnChange);
+    let first = script.drawn_at(0, wants(ViewState::Changed, None))?;
+    assert!(script.at(1, shown(first, ms(1))).is_empty());
+    assert!(script.at(1, wants(ViewState::Unchanged, None)).is_empty());
+    assert_eq!(script.demands, []);
+    Ok(())
+}

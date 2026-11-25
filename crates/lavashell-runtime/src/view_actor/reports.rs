@@ -45,7 +45,7 @@ impl<P: Platform> ViewActor<P> {
         Ok(())
     }
 
-    pub(super) fn scheduler_output(&mut self, output: SchedulerOutput) {
+    pub(super) fn scheduler_output(&mut self, output: SchedulerOutput) -> Result<(), ViewError> {
         match output {
             SchedulerOutput::Frame {
                 surface,
@@ -62,7 +62,13 @@ impl<P: Platform> ViewActor<P> {
                 }
             }
             SchedulerOutput::WakeAt(wake) => self.pacing.set_scheduler_wake(wake),
+            SchedulerOutput::FrameDemand { surface, demand } => {
+                if self.surfaces.records().is_open(surface) {
+                    return self.request(PlatformRequest::FrameDemand(surface, demand));
+                }
+            }
         }
+        Ok(())
     }
 
     pub(super) fn commit_built_states(&mut self) -> Result<(), ViewError> {

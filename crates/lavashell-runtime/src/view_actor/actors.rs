@@ -5,7 +5,7 @@ use crate::cpu_time::CpuTiming;
 use crate::renderer_actor::{PlatformRendererError, Renderer, RendererInput, RendererStopped};
 use crate::run::RunError;
 use crate::scene_pipeline::{self, ScenePipeline};
-use crate::scheduler::Redraw;
+use crate::scheduler::RedrawPolicy;
 use crate::scheduler_actor::{self, SchedulerThread};
 use crate::surface_slots::BuiltSurface;
 use lavashell_actor::{Clock, Closed, JoinError, Outlet, Sender};
@@ -35,7 +35,7 @@ pub(crate) struct ActorStops<P: Platform> {
 pub(super) struct ActorSetup<P: Platform> {
     pub(super) backend: Option<P::Backend>,
     pub(super) renderer: RendererSetup,
-    pub(super) redraw: Redraw,
+    pub(super) redraw: RedrawPolicy,
     pub(super) cpu_timing: CpuTiming,
 }
 

@@ -24,7 +24,7 @@ use crate::renderer_actor::{RendererOutput, RendererStopped};
 use crate::run::{RunError, RuntimeSetup, SurfaceSetup};
 use crate::run_end::RunEnd;
 use crate::scene_pipeline::BuilderReport;
-use crate::scheduler::{Redraw, SchedulerInput, SchedulerOutput};
+use crate::scheduler::{Redraw, RedrawPolicy, SchedulerInput, SchedulerOutput};
 use crate::session_lock::LockConfiguration;
 use crate::view_actions::ActionQueue;
 use crate::view_messages::ViewMessages;
@@ -335,10 +335,7 @@ impl<P: Platform> ViewActor<P> {
     fn handle(&mut self, input: ViewInput) -> Result<(), ViewError> {
         match input {
             ViewInput::Platform(event) => self.platform_event(event),
-            ViewInput::Scheduler(output) => {
-                self.scheduler_output(output);
-                Ok(())
-            }
+            ViewInput::Scheduler(output) => self.scheduler_output(output),
             ViewInput::Renderer(output) => self.renderer_output(output),
             ViewInput::Controls(output) => self.controls_output(output),
             ViewInput::Builder(report) => {
@@ -382,12 +379,21 @@ impl<P: Platform> ViewActor<P> {
     }
 }
 
-fn choose_redraw(setup: &RuntimeSetup, shows_scene: bool) -> Redraw {
+fn choose_redraw(setup: &RuntimeSetup, shows_scene: bool) -> RedrawPolicy {
     let observers = &setup.observers;
-    if observers.tick.is_some() || observers.frame.is_some() || shows_scene {
+    let scene = if shows_scene {
         Redraw::Continuous
     } else {
         Redraw::OnChange
+    };
+    let display_timed = if observers.tick.is_some() || observers.frame.is_some() {
+        Redraw::Continuous
+    } else {
+        scene
+    };
+    RedrawPolicy {
+        display_timed,
+        app_timed: scene,
     }
 }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_core::frame::{FrameReport, FrameStage, FrameTime};
+use lavashell_core::frame::{FrameDemand, FrameReport, FrameStage, FrameTime, FrameTimer};
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{FrameOutcome, TimingEvent};
 use pacing::Pacing;
@@ -29,6 +29,21 @@ pub enum ViewState {
 pub enum Redraw {
     Continuous,
     OnChange,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RedrawPolicy {
+    pub display_timed: Redraw,
+    pub app_timed: Redraw,
+}
+
+impl RedrawPolicy {
+    const fn redraw_for(self, timer: FrameTimer) -> Redraw {
+        match timer {
+            FrameTimer::Display => self.display_timed,
+            FrameTimer::App => self.app_timed,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -78,18 +93,22 @@ pub enum SchedulerOutput {
     CommitState(SurfaceId),
     Report(Box<FrameReport>),
     WakeAt(Option<Duration>),
+    FrameDemand {
+        surface: SurfaceId,
+        demand: FrameDemand,
+    },
 }
 
 #[derive(Debug)]
 pub(crate) struct FrameScheduler {
-    redraw: Redraw,
+    redraw: RedrawPolicy,
     surfaces: BTreeMap<SurfaceId, Pacing>,
     announced_wake: Option<Duration>,
 }
 
 impl FrameScheduler {
     #[must_use]
-    pub const fn new(redraw: Redraw) -> Self {
+    pub const fn new(redraw: RedrawPolicy) -> Self {
         Self {
             redraw,
             surfaces: BTreeMap::new(),
@@ -186,6 +205,12 @@ impl FrameScheduler {
         {
             out.push(SchedulerOutput::CommitState(surface));
         }
+        let redraw = self.redraw;
+        for (&surface, pacing) in &mut self.surfaces {
+            if let Some(demand) = pacing.announce_demand(redraw, now) {
+                out.push(SchedulerOutput::FrameDemand { surface, demand });
+            }
+        }
         let wake = self.next_wake(now);
         if mem::replace(&mut self.announced_wake, wake) != wake {
             out.push(SchedulerOutput::WakeAt(wake));
@@ -242,6 +267,11 @@ impl FrameScheduler {
                     flags: None,
                     submission: None,
                 })));
+            }
+            TimingEvent::FramesDue { surface, due_times } => {
+                if let Some(pacing) = self.surfaces.get_mut(&surface) {
+                    pacing.set_frame_due_times(due_times);
+                }
             }
         }
         None

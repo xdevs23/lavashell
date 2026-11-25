@@ -2,7 +2,7 @@
 use super::*;
 use crate::renderer_actor::Rendered;
 use crate::scheduler::{FrameKind, ViewState};
-use lavashell_core::frame::FrameTime;
+use lavashell_core::frame::{FrameDemand, FrameTime};
 use lavashell_core::geometry::Viewport;
 use lavashell_core::reactive::State;
 use lavashell_core::view::View;
@@ -125,5 +125,58 @@ fn a_message_whose_handler_changes_nothing_a_view_reads_leaves_the_view_unchange
 fn views_whose_app_only_takes_messages_are_redrawn_on_change() {
     let mut setup = runtime_setup(vec![window("window")]);
     let _sender_is_not_used_here = (setup.messages).add(|_: u32| {});
-    assert_eq!(choose_redraw(&setup, false), Redraw::OnChange);
+    let on_change = RedrawPolicy {
+        display_timed: Redraw::OnChange,
+        app_timed: Redraw::OnChange,
+    };
+    assert_eq!(choose_redraw(&setup, false), on_change);
+}
+
+#[test]
+fn a_frame_observer_redraws_continuously_only_the_surfaces_whose_frames_the_display_times() {
+    let mut setup = runtime_setup(vec![window("window")]);
+    setup.observers.frame = Some(Box::new(|_| {}));
+    let redraw = RedrawPolicy {
+        display_timed: Redraw::Continuous,
+        app_timed: Redraw::OnChange,
+    };
+    assert_eq!(choose_redraw(&setup, false), redraw);
+}
+
+#[test]
+fn a_shown_scene_redraws_every_surface_continuously() {
+    let setup = runtime_setup(vec![window("window")]);
+    let redraw = RedrawPolicy {
+        display_timed: Redraw::Continuous,
+        app_timed: Redraw::Continuous,
+    };
+    assert_eq!(choose_redraw(&setup, true), redraw);
+}
+
+fn idle_demanded(views: &mut Views) -> Result<Vec<PlatformRequest>, TestError> {
+    let demand = SchedulerOutput::FrameDemand {
+        surface: WINDOW,
+        demand: FrameDemand::Idle,
+    };
+    views.actor.handle(ViewInput::Scheduler(demand))?;
+    Ok(views.requests.take_arrived()?)
+}
+
+#[test]
+fn the_runtime_requests_a_frame_demand_for_a_surface_from_the_platform() -> TestResult {
+    let mut views = views_of(vec![window("window")], Capability::ALL)?;
+    let _opening_requests = views.requests.take_arrived()?;
+    assert!(matches!(
+        idle_demanded(&mut views)?.as_slice(),
+        [PlatformRequest::FrameDemand(WINDOW, FrameDemand::Idle)]
+    ));
+    Ok(())
+}
+
+#[test]
+fn the_runtime_does_not_request_a_frame_demand_for_a_surface_it_closes() -> TestResult {
+    let mut views = views_of(vec![window("window")], Capability::ALL)?;
+    let _opening_and_closing_requests = views.step([closed(WINDOW)])?;
+    assert!(idle_demanded(&mut views)?.is_empty());
+    Ok(())
 }

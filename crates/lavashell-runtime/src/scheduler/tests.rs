@@ -17,13 +17,22 @@ fn ms(millis: u64) -> Duration {
 struct Script {
     scheduler: FrameScheduler,
     wakes: Vec<Option<Duration>>,
+    demands: Vec<FrameDemand>,
 }
 
 impl Script {
     fn opened(redraw: Redraw) -> Self {
+        Self::opened_with(RedrawPolicy {
+            display_timed: redraw,
+            app_timed: redraw,
+        })
+    }
+
+    fn opened_with(redraw: RedrawPolicy) -> Self {
         let mut script = Self {
             scheduler: FrameScheduler::new(redraw),
             wakes: Vec::new(),
+            demands: Vec::new(),
         };
         assert!(script.at(0, SchedulerInput::Opened(WINDOW)).is_empty());
         script
@@ -37,9 +46,17 @@ impl Script {
                 self.wakes.push(wake);
                 false
             }
+            SchedulerOutput::FrameDemand {
+                surface: WINDOW,
+                demand,
+            } => {
+                self.demands.push(demand);
+                false
+            }
             SchedulerOutput::Frame { .. }
             | SchedulerOutput::CommitState(_)
-            | SchedulerOutput::Report(_) => true,
+            | SchedulerOutput::Report(_)
+            | SchedulerOutput::FrameDemand { .. } => true,
         });
         out
     }
@@ -456,6 +473,7 @@ fn a_closed_surface_ignores_later_reports() {
     assert_eq!(script.next_wake_at(1), None);
 }
 
+mod app_timed;
 mod commits;
 mod unrendered;
 mod wakes;

@@ -144,6 +144,29 @@ fn a_window_focus_replaces_the_waiting_focus_of_its_surface_only() -> Result<(),
     Ok(())
 }
 
+fn frame_demand(request: &PlatformRequest) -> Option<(SurfaceId, FrameDemand)> {
+    match request {
+        PlatformRequest::FrameDemand(surface, demand) => Some((*surface, *demand)),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_frame_demand_replaces_the_waiting_demand_for_the_same_surface_only() -> Result<(), Closed> {
+    let requests = [
+        PlatformRequest::FrameDemand(SURFACE, FrameDemand::Wanted),
+        PlatformRequest::FrameDemand(OTHER, FrameDemand::Wanted),
+        PlatformRequest::FrameDemand(SURFACE, FrameDemand::Idle),
+    ];
+    let taken: Vec<_> = merged(requests)?.iter().map(frame_demand).collect();
+    let expected = [
+        Some((SURFACE, FrameDemand::Idle)),
+        Some((OTHER, FrameDemand::Wanted)),
+    ];
+    assert_eq!(taken, expected);
+    Ok(())
+}
+
 #[test]
 fn every_other_request_builds_on_in_order() -> Result<(), Closed> {
     let requests = [

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::scheduler::{FrameKind, ViewState};
+use crate::scheduler::{FrameKind, Redraw, ViewState};
 use crate::test_error::TestError;
 use lavashell_actor::{SystemClock, mailbox};
 use lavashell_core::frame::FrameTime;
@@ -9,6 +9,11 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 const WINDOW: SurfaceId = SurfaceId::numbered(1);
+
+const ON_CHANGE: RedrawPolicy = RedrawPolicy {
+    display_timed: Redraw::OnChange,
+    app_timed: Redraw::OnChange,
+};
 
 fn wants(view: ViewState, deadline: Option<Duration>) -> SchedulerInput {
     SchedulerInput::Wants {
@@ -72,7 +77,7 @@ fn the_observer_receives_the_started_frame_and_the_wake_time() -> Result<(), Tes
     let observer: SchedulerObserver =
         Box::new(move |output| seen.send(output).map_err(|_unsent| Closed));
     let clock = Arc::new(SystemClock::start());
-    let mut thread = SchedulerThread::start(Redraw::OnChange, clock, observer)?;
+    let mut thread = SchedulerThread::start(ON_CHANGE, clock, observer)?;
     thread.send(SchedulerInput::Opened(WINDOW))?;
     thread.send(wants(ViewState::Changed, Some(Duration::MAX)))?;
     assert!(matches!(
@@ -97,7 +102,7 @@ fn a_stop_follows_the_outputs_of_the_inputs_sent_before() -> Result<(), TestErro
     let observer: SchedulerObserver =
         Box::new(move |output| seen.send(output).map_err(|_unsent| Closed));
     let clock = Arc::new(SystemClock::start());
-    let mut thread = SchedulerThread::start(Redraw::OnChange, clock, observer)?;
+    let mut thread = SchedulerThread::start(ON_CHANGE, clock, observer)?;
     thread.send(SchedulerInput::Opened(WINDOW))?;
     let discarded = TimingEvent::Discarded {
         surface: WINDOW,

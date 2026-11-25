@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{FrameKind, FrameSequence, Redraw, ViewState};
+use super::{FrameKind, FrameSequence, Redraw, RedrawPolicy, ViewState};
 use lavashell_core::frame::{
-    FrameClock, FrameMetrics, FrameTime, PresentationTracker, PresentedFrame,
+    FrameClock, FrameDemand, FrameDueTimes, FrameMetrics, FrameTime, FrameTimer,
+    PresentationTracker, PresentedFrame,
 };
 use lavashell_platform::FrameOutcome;
 use std::time::Duration;
@@ -24,6 +25,12 @@ enum Stage {
     Windowless,
 }
 
+enum NextFrame {
+    Start(FrameKind),
+    Later,
+    Nothing,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Pacing {
     clock: FrameClock,
@@ -35,6 +42,7 @@ pub(super) struct Pacing {
     undrawn: bool,
     uncommitted: bool,
     committing: bool,
+    announced_demand: Option<FrameDemand>,
 }
 
 impl Pacing {
@@ -42,7 +50,7 @@ impl Pacing {
         &mut self,
         view: ViewState,
         deadline: Option<Duration>,
-        redraw: Redraw,
+        redraw: RedrawPolicy,
         now: Duration,
     ) -> Option<(FrameKind, FrameTime)> {
         self.deadline = deadline;
@@ -104,12 +112,30 @@ impl Pacing {
         self.clock.set_output_refresh(refresh);
     }
 
+    pub fn set_frame_due_times(&mut self, due_times: FrameDueTimes) {
+        self.clock.set_frame_due_times(due_times);
+    }
+
+    pub fn announce_demand(&mut self, redraw: RedrawPolicy, now: Duration) -> Option<FrameDemand> {
+        let FrameTimer::App = self.clock.timer() else {
+            return None;
+        };
+        let demand = match self.next_frame(redraw, now) {
+            NextFrame::Start(_) | NextFrame::Later => FrameDemand::Wanted,
+            NextFrame::Nothing => {
+                self.wait_for_app_frame();
+                FrameDemand::Idle
+            }
+        };
+        (self.announced_demand.replace(demand) != Some(demand)).then_some(demand)
+    }
+
     pub fn rendered(
         &mut self,
         frame: FrameTime,
         outcome: FrameOutcome,
         cost: Duration,
-        redraw: Redraw,
+        redraw: RedrawPolicy,
         now: Duration,
     ) -> Option<(FrameKind, FrameTime)> {
         let display_ready = match self.stage {
@@ -156,7 +182,7 @@ impl Pacing {
 
     pub fn display_ready(
         &mut self,
-        redraw: Redraw,
+        redraw: RedrawPolicy,
         now: Duration,
     ) -> Option<(FrameKind, FrameTime)> {
         match self.stage {
@@ -213,20 +239,41 @@ impl Pacing {
             .min()
     }
 
-    fn start_wanted(&mut self, redraw: Redraw, now: Duration) -> Option<(FrameKind, FrameTime)> {
-        let redraw = match self.stage {
-            Stage::Ready | Stage::Windowless => redraw,
-            Stage::Unrendered { .. } if self.uncommitted => return None,
+    fn start_wanted(
+        &mut self,
+        redraw: RedrawPolicy,
+        now: Duration,
+    ) -> Option<(FrameKind, FrameTime)> {
+        match self.next_frame(redraw, now) {
+            NextFrame::Start(kind) => Some(self.start(kind, now)),
+            NextFrame::Later | NextFrame::Nothing => None,
+        }
+    }
+
+    fn next_frame(&self, redraw: RedrawPolicy, now: Duration) -> NextFrame {
+        let surface_redraw = redraw.redraw_for(self.clock.timer());
+        let (redraw, free) = match self.stage {
+            Stage::Composing { .. } | Stage::Drawing { .. } => return NextFrame::Later,
+            Stage::Shown => (surface_redraw, false),
+            Stage::Ready | Stage::Windowless => (surface_redraw, true),
+            Stage::Unrendered { next_refresh: None } => (Redraw::OnChange, !self.uncommitted),
             Stage::Unrendered {
                 next_refresh: Some(next_refresh),
-            } if next_refresh <= now => redraw,
-            Stage::Unrendered { next_refresh: None } => Redraw::OnChange,
-            Stage::Unrendered { .. }
-            | Stage::Composing { .. }
-            | Stage::Drawing { .. }
-            | Stage::Shown => return None,
+            } => (surface_redraw, !self.uncommitted && next_refresh <= now),
         };
-        let kind = match (self.wanted?, redraw) {
+        let Some(view) = self.wanted else {
+            return NextFrame::Nothing;
+        };
+        match self.kind_wanted(view, redraw, now) {
+            Some(kind) if free && self.clock.is_due(now) => NextFrame::Start(kind),
+            Some(_) => NextFrame::Later,
+            None if self.wake(now).is_some() => NextFrame::Later,
+            None => NextFrame::Nothing,
+        }
+    }
+
+    fn kind_wanted(&self, view: ViewState, redraw: Redraw, now: Duration) -> Option<FrameKind> {
+        match (view, redraw) {
             (ViewState::Unconfigured, _) => None,
             (ViewState::Changed, _) | (ViewState::Unchanged, Redraw::Continuous) => {
                 Some(FrameKind::Compose)
@@ -234,8 +281,13 @@ impl Pacing {
             (ViewState::Unchanged, Redraw::OnChange) => {
                 (self.undrawn || self.moving(now)).then_some(FrameKind::Render)
             }
-        };
-        kind.map(|kind| self.start(kind, now))
+        }
+    }
+
+    fn wait_for_app_frame(&mut self) {
+        if let Stage::Ready = self.stage {
+            self.stage = Stage::Shown;
+        }
     }
 
     fn start(&mut self, kind: FrameKind, now: Duration) -> (FrameKind, FrameTime) {

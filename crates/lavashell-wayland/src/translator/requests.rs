@@ -86,6 +86,7 @@ impl Translator {
                 self.execute_accessibility(request);
                 Ok(())
             }
+            PlatformRequest::FrameDemand(_surface_paced_by_frame_callbacks, _demand) => Ok(()),
         }
     }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_actor::{Merge, MergeEffect};
-use lavashell_core::frame::{FrameTime, PresentationFlags};
+use lavashell_core::frame::{FrameDueTimes, FrameTime, PresentationFlags};
 use lavashell_core::surface::SurfaceId;
 use std::time::Duration;
 
@@ -18,6 +18,10 @@ pub enum TimingEvent {
         surface: SurfaceId,
         frame: FrameTime,
     },
+    FramesDue {
+        surface: SurfaceId,
+        due_times: FrameDueTimes,
+    },
 }
 
 impl Merge for TimingEvent {
@@ -26,7 +30,9 @@ impl Merge for TimingEvent {
     fn effect(&self) -> MergeEffect<SurfaceId> {
         match *self {
             Self::DisplayReady(surface) => MergeEffect::Overwrites(surface),
-            Self::Presented { .. } | Self::Discarded { .. } => MergeEffect::Appends,
+            Self::Presented { .. } | Self::Discarded { .. } | Self::FramesDue { .. } => {
+                MergeEffect::Appends
+            }
         }
     }
 }

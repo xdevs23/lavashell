@@ -6,6 +6,7 @@ use crate::{
     WindowControlRequest,
 };
 use lavashell_actor::{Merge, MergeEffect};
+use lavashell_core::frame::FrameDemand;
 use lavashell_core::surface::SurfaceId;
 
 #[derive(Debug)]
@@ -21,6 +22,7 @@ pub enum PlatformRequest {
     Lock(SessionLockRequest),
     FocusGrab(FocusGrabRequest),
     Accessibility(AccessibilityRequest),
+    FrameDemand(SurfaceId, FrameDemand),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -28,6 +30,7 @@ pub enum RequestKey {
     Cursor(PointerDevice),
     PanelKeyboard(SurfaceId),
     Accessibility(AccessibilityRequestKey),
+    FrameDemand(SurfaceId),
 }
 
 impl Merge for PlatformRequest {
@@ -38,6 +41,9 @@ impl Merge for PlatformRequest {
             Self::Input(request) => request.effect().map(RequestKey::Cursor),
             Self::Panel(request) => request.effect().map(RequestKey::PanelKeyboard),
             Self::Accessibility(request) => request.effect().map(RequestKey::Accessibility),
+            Self::FrameDemand(surface, _) => {
+                MergeEffect::Overwrites(RequestKey::FrameDemand(*surface))
+            }
             Self::Surface(_)
             | Self::WindowControl(_)
             | Self::Watch(_)
