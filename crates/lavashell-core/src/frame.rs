@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::numbers::duration_from_nanos;
+use display_timing::DisplayCadence;
 use std::time::Duration;
 
+mod app_timing;
+mod display_timing;
+mod grid;
 mod metrics;
 mod report;
 
+pub use app_timing::{FrameDemand, FrameDueTimes, FrameIntervalIsZero};
 pub use metrics::{FrameMetrics, PresentationTracker, PresentedFrame};
 pub use report::{
     FrameReport, FrameStage, GpuFrameTime, PresentationFlag, PresentationFlags, RenderStats,
@@ -21,85 +25,130 @@ pub struct FrameTime {
     pub sequence: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameTimer {
+    Display,
+    App,
+}
+
+#[derive(Debug)]
+enum FrameCadence {
+    Display(DisplayCadence),
+    App(FrameDueTimes),
+}
+
+impl Default for FrameCadence {
+    fn default() -> Self {
+        Self::Display(DisplayCadence::default())
+    }
+}
+
+impl FrameCadence {
+    fn timer(&self) -> FrameTimer {
+        match self {
+            Self::Display(_) => FrameTimer::Display,
+            Self::App(_) => FrameTimer::App,
+        }
+    }
+
+    fn refresh(&self) -> Option<Duration> {
+        match self {
+            Self::Display(display) => display.refresh(),
+            Self::App(due_times) => Some(due_times.interval()),
+        }
+    }
+
+    fn may_start(&self, now: Duration, last_frame_target: Option<Duration>) -> bool {
+        match self {
+            Self::Display(_) => true,
+            Self::App(due_times) => due_times.may_start(now, last_frame_target),
+        }
+    }
+
+    fn predict(&self, now: Duration) -> Duration {
+        match self {
+            Self::Display(display) => display.predict(now),
+            Self::App(due_times) => due_times.predict(now),
+        }
+    }
+
+    fn start_for(&self, presentation: Duration, last_frame_target: Option<Duration>) -> Duration {
+        match self {
+            Self::Display(display) => display.start_for(presentation),
+            Self::App(due_times) => due_times.start_for(presentation, last_frame_target),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct FrameClock {
-    refresh: Option<Duration>,
-    last_presented: Option<Duration>,
-    render_cost: Duration,
-    presentation_delay: Duration,
-    last_sample: Duration,
+    cadence: FrameCadence,
+    last_sample: Option<Duration>,
     sequence: u64,
 }
 
 impl FrameClock {
     pub fn set_output_refresh(&mut self, interval: Option<Duration>) {
-        self.refresh = interval.filter(|interval| !interval.is_zero());
+        self.update_display(|display| display.set_output_refresh(interval));
     }
 
     pub fn record_presentation(&mut self, time: Duration, refresh: Option<Duration>) {
-        if self.last_presented.is_some_and(|last| time <= last) {
-            return;
-        }
-        self.set_output_refresh(refresh);
-        self.last_presented = Some(time);
+        self.update_display(|display| display.record_presentation(time, refresh));
     }
 
     pub fn set_render_cost(&mut self, cost: Duration) {
-        self.render_cost = cost;
+        self.update_display(|display| display.set_render_cost(cost));
     }
 
     pub fn set_presentation_delay(&mut self, delay: Duration) {
-        self.presentation_delay = delay;
+        self.update_display(|display| display.set_presentation_delay(delay));
+    }
+
+    pub fn set_frame_due_times(&mut self, due_times: FrameDueTimes) {
+        self.cadence = FrameCadence::App(due_times);
+    }
+
+    #[must_use]
+    pub fn timer(&self) -> FrameTimer {
+        self.cadence.timer()
+    }
+
+    #[must_use]
+    pub fn is_due(&self, now: Duration) -> bool {
+        self.cadence.may_start(now, self.last_sample)
     }
 
     pub fn sample(&mut self, now: Duration) -> FrameTime {
         let target = self.predict(now);
-        let delta = target.saturating_sub(self.last_sample);
-        self.last_sample = target;
+        let delta = (self.last_sample).map_or(target, |last| target.saturating_sub(last));
+        self.last_sample = Some(target);
         self.sequence += 1;
         FrameTime {
             now,
             presentation: target,
             delta,
-            refresh: self.refresh,
+            refresh: self.cadence.refresh(),
             sequence: self.sequence,
         }
     }
 
     #[must_use]
     pub fn predict(&self, now: Duration) -> Duration {
-        let target = match (self.last_presented, self.refresh) {
-            (Some(last_presented), Some(interval)) => {
-                let rendered = now + self.render_cost;
-                let elapsed_refreshes =
-                    rendered.saturating_sub(last_presented).as_nanos() / interval.as_nanos();
-                let next_refresh =
-                    last_presented.as_nanos() + interval.as_nanos() * (elapsed_refreshes + 1);
-                duration_from_nanos(next_refresh)
-            }
-            _ => now + self.presentation_delay,
-        };
-        target.max(self.last_sample)
+        let target = self.cadence.predict(now);
+        (self.last_sample).map_or(target, |last| target.max(last))
     }
 
     #[must_use]
     pub fn start_for(&self, presentation: Duration) -> Duration {
-        if self.last_sample >= presentation {
+        if (self.last_sample).is_some_and(|last| last >= presentation) {
             return Duration::ZERO;
         }
-        match (self.last_presented, self.refresh) {
-            (Some(last_presented), Some(interval)) => {
-                let since_presented = presentation.saturating_sub(last_presented).as_nanos();
-                let refreshes = since_presented
-                    .div_ceil(interval.as_nanos())
-                    .saturating_sub(1);
-                if refreshes == 0 {
-                    return Duration::ZERO;
-                }
-                let refresh_start = last_presented.as_nanos() + interval.as_nanos() * refreshes;
-                duration_from_nanos(refresh_start).saturating_sub(self.render_cost)
-            }
-            _ => presentation.saturating_sub(self.presentation_delay),
+        self.cadence.start_for(presentation, self.last_sample)
+    }
+
+    fn update_display(&mut self, update: impl FnOnce(&mut DisplayCadence)) {
+        if let FrameCadence::Display(display) = &mut self.cadence {
+            update(display);
         }
     }
 }
@@ -221,6 +270,82 @@ mod tests {
         assert_eq!(
             clock.sample(Duration::from_millis(500)).presentation,
             Duration::from_secs(1)
+        );
+    }
+
+    fn app_timed(interval: u64, next_due: u64) -> Result<FrameClock, FrameIntervalIsZero> {
+        let mut clock = FrameClock::default();
+        clock.set_output_refresh(Some(Duration::from_millis(16)));
+        clock.set_frame_due_times(FrameDueTimes::new(
+            Duration::from_millis(interval),
+            Duration::from_millis(next_due),
+        )?);
+        Ok(clock)
+    }
+
+    #[test]
+    fn an_app_timed_frame_presents_at_the_last_due_time_and_uses_the_interval_set_by_the_app()
+    -> Result<(), FrameIntervalIsZero> {
+        let mut clock = app_timed(10, 100)?;
+        let frame = clock.sample(Duration::from_millis(124));
+        assert_eq!(frame.presentation, Duration::from_millis(120));
+        assert_eq!(frame.refresh, Some(Duration::from_millis(10)));
+        Ok(())
+    }
+
+    #[test]
+    fn an_app_timed_clock_is_due_once_per_interval_from_the_first_due_time()
+    -> Result<(), FrameIntervalIsZero> {
+        let mut clock = app_timed(10, 100)?;
+        assert!(!clock.is_due(Duration::from_millis(99)));
+        assert!(clock.is_due(Duration::from_millis(100)));
+        let _first_frame_is_not_checked = clock.sample(Duration::from_millis(103));
+        assert!(!clock.is_due(Duration::from_millis(109)));
+        assert!(clock.is_due(Duration::from_millis(110)));
+        Ok(())
+    }
+
+    #[test]
+    fn an_app_timed_frame_for_a_presentation_starts_at_the_first_due_time_not_before_it()
+    -> Result<(), FrameIntervalIsZero> {
+        let mut clock = app_timed(10, 100)?;
+        assert_eq!(
+            clock.start_for(Duration::from_millis(125)),
+            Duration::from_millis(130)
+        );
+        let _first_frame_is_not_checked = clock.sample(Duration::from_millis(100));
+        assert_eq!(
+            clock.start_for(Duration::from_millis(101)),
+            Duration::from_millis(110)
+        );
+        assert_eq!(
+            clock.predict(Duration::from_millis(105)),
+            Duration::from_millis(100)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_clock_timed_again_waits_for_the_new_due_time_after_its_last_frame()
+    -> Result<(), FrameIntervalIsZero> {
+        let mut clock = app_timed(10, 100)?;
+        let _first_frame_is_not_checked = clock.sample(Duration::from_millis(100));
+        clock.set_frame_due_times(FrameDueTimes::new(
+            Duration::from_millis(10),
+            Duration::from_millis(150),
+        )?);
+        assert!(!clock.is_due(Duration::from_millis(149)));
+        assert!(clock.is_due(Duration::from_millis(150)));
+        let frame = clock.sample(Duration::from_millis(150));
+        assert_eq!(frame.presentation, Duration::from_millis(150));
+        Ok(())
+    }
+
+    #[test]
+    fn frames_cannot_be_timed_without_an_interval() {
+        assert_eq!(
+            FrameDueTimes::new(Duration::ZERO, Duration::from_millis(100)),
+            Err(FrameIntervalIsZero)
         );
     }
 }
