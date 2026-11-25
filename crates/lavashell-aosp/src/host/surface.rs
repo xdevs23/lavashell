@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::host_window::HostWindow;
 use super::surface_in_window::SurfaceInWindow;
 use super::{AospError, AospReports};
 use crate::input::ShownSurface;
@@ -6,6 +7,7 @@ use crate::layout_size::LayoutSize;
 use crate::native_window::{NativeWindow, Presentation};
 use crate::output::report_entered;
 use crate::platform::vulkan_window;
+use lavashell_core::frame::FrameDemand;
 use lavashell_core::prelude::PixelSize;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::Density;
@@ -23,6 +25,7 @@ enum RuntimeSurface {
         surface: SurfaceId,
         spec: Box<SurfaceSpec>,
         shown: Option<SurfaceInWindow>,
+        demand: Option<FrameDemand>,
     },
     Closing(SurfaceId),
 }
@@ -38,6 +41,19 @@ impl RuntimeSurface {
     fn released(&mut self) {
         if let Self::Closing(_) = self {
             *self = Self::Absent;
+        }
+    }
+
+    fn demand(&self) -> Option<FrameDemand> {
+        match self {
+            Self::Open { demand, .. } => *demand,
+            Self::Absent | Self::Closing(_) => None,
+        }
+    }
+
+    fn record_demand(&mut self, demand: FrameDemand) {
+        if let Self::Open { demand: last, .. } = self {
+            *last = Some(demand);
         }
     }
 
@@ -58,7 +74,7 @@ impl RuntimeSurface {
 
 pub(crate) struct HostSurface {
     surface: RuntimeSurface,
-    window: Option<NativeWindow>,
+    window: Option<HostWindow>,
     presentation: Presentation,
     density: Density,
     layout_size: Option<LayoutSize>,
@@ -94,6 +110,7 @@ impl HostSurface {
                     surface,
                     spec,
                     shown: None,
+                    demand: None,
                 };
                 self.show(reports)
             }
@@ -121,11 +138,14 @@ impl HostSurface {
 
     pub(crate) fn created(
         &mut self,
-        window: NativeWindow,
+        window: HostWindow,
         reports: &AospReports,
     ) -> Result<(), AospError> {
         if self.window.is_some() {
             return Err(AospError::SecondWindow);
+        }
+        if let Some(demand) = self.surface.demand() {
+            window.report_demand(demand);
         }
         self.window = Some(window);
         self.show(reports)
@@ -134,7 +154,7 @@ impl HostSurface {
     pub(crate) fn changed(&mut self, reports: &AospReports) -> Result<(), AospError> {
         if let (Some(shown), Some(window)) = (self.surface.shown_mut(), &self.window) {
             shown.resize(
-                window_size(window)?,
+                window_size(&window.native)?,
                 self.density,
                 self.layout_size,
                 reports,
@@ -195,6 +215,19 @@ impl HostSurface {
         }
     }
 
+    pub(crate) fn report_frame_demand(
+        &mut self,
+        surface: SurfaceId,
+        demand: FrameDemand,
+    ) -> Result<(), AospError> {
+        self.require_open(surface)?;
+        self.surface.record_demand(demand);
+        if let Some(window) = &self.window {
+            window.report_demand(demand);
+        }
+        Ok(())
+    }
+
     pub(crate) fn input_target(&self) -> Option<ShownSurface> {
         self.surface.shown()?.input_target()
     }
@@ -216,15 +249,17 @@ impl HostSurface {
                 surface,
                 spec,
                 shown: shown @ None,
+                ..
             },
-            Some(window),
+            Some(host_window),
         ) = (&mut self.surface, &self.window)
         else {
             return Ok(());
         };
-        let size = window_size(window)?;
-        let control = window.presenting(self.presentation);
-        let attach = spec.attach(*surface, vulkan_window(window), control);
+        let native = &host_window.native;
+        let size = window_size(native)?;
+        let control = native.presenting(self.presentation);
+        let attach = spec.attach(*surface, vulkan_window(native), control);
         reports.attach(SurfaceAttachment::Attach(Box::new(attach)));
         let window = display_filling_window(&spec.role);
         let in_window = SurfaceInWindow::show(
@@ -236,6 +271,12 @@ impl HostSurface {
             reports,
         )?;
         report_entered(*surface, reports);
+        if let Some(due_times) = host_window.due_times() {
+            reports.time(TimingEvent::FramesDue {
+                surface: *surface,
+                due_times,
+            });
+        }
         *shown = Some(in_window);
         Ok(())
     }

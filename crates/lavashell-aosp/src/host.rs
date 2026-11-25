@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod error;
 mod frame_times;
+pub(crate) mod host_window;
 pub(crate) mod surface;
 mod surface_in_window;
 mod watches;
@@ -18,9 +19,11 @@ use crate::platform::AospBackend;
 use crate::settings::{HostConfiguration, ReportedSettings};
 use crate::streams::AospStreams;
 use frame_times::FrameTimes;
+use host_window::HostWindow;
 use lavashell_actor::{
     Clock, Closed, SteppedClock, SystemClock, lock_ignoring_poison, lock_unpoisoned,
 };
+use lavashell_core::frame::{FrameDemand, FrameDueTimes};
 use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::units::Density;
 use lavashell_platform::{InputRequest, PlatformLinks, PlatformRequest, Reports, StreamTask};
@@ -35,7 +38,7 @@ pub(crate) type AospReports = Reports<NativeWindow, AospBackend>;
 pub(crate) type AospLinks = PlatformLinks<NativeWindow, AospBackend>;
 
 pub(crate) enum HostMessage {
-    SurfaceCreated(NativeWindow),
+    SurfaceCreated(HostWindow),
     SurfaceChanged,
     SurfaceDestroyed(mpsc::SyncSender<()>),
     TimelineFrame { clock: SteppedClock, at: Duration },
@@ -212,6 +215,9 @@ impl HostState {
             PlatformRequest::Surface(request) => self.surface.execute(request, reports),
             PlatformRequest::Watch(request) => Ok(self.watches.execute(request, reports)?),
             PlatformRequest::Input(InputRequest::SetCursor(..)) => Ok(()),
+            PlatformRequest::FrameDemand(surface, demand) => {
+                self.surface.report_frame_demand(surface, demand)
+            }
             unsupported => Err(AospError::Unsupported(Box::new(unsupported))),
         }
     }
@@ -339,6 +345,17 @@ impl AospHost {
     }
 
     pub fn surface_created(&self, window: NativeWindow) {
+        let window = HostWindow::display_timed(window);
+        self.send(HostMessage::SurfaceCreated(window));
+    }
+
+    pub fn app_timed_surface_created(
+        &self,
+        window: NativeWindow,
+        due_times: FrameDueTimes,
+        on_frame_demand: impl Fn(FrameDemand) + Send + 'static,
+    ) {
+        let window = HostWindow::app_timed(window, due_times, on_frame_demand);
         self.send(HostMessage::SurfaceCreated(window));
     }
 

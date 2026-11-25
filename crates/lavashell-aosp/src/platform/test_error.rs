@@ -2,6 +2,7 @@
 use crate::host::AospError;
 use crate::{BufferSizesError, Error};
 use lavashell_actor::Closed;
+use lavashell_core::frame::FrameIntervalIsZero;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::units::NumberError;
@@ -28,6 +29,8 @@ pub(crate) enum TestError {
     Packet(#[from] UnbalancedRestore),
     #[error("a number used by a test is not a valid value")]
     Number(#[from] NumberError),
+    #[error("a test set a frame timing with a zero interval")]
+    DueTimes(#[from] FrameIntervalIsZero),
     #[error("cannot install the logger that records the warnings of a test")]
     InstallLogger(#[source] &'static SetLoggerError),
     #[error("the latch found no new frame, but {0:?}")]

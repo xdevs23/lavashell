@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::motion::{down, finger, hovering, mouse};
+use crate::host::host_window::HostWindow;
 use crate::host::{AospError, AospHost, AospReports, FrameTimeline, HostMessage, HostState};
 use crate::input::{MOUSE, MotionEvent, MouseAction};
 use crate::layout_size::LayoutSize;
@@ -11,6 +12,7 @@ use crate::streams::AospStreams;
 use icu_locale_core::langid;
 use lavashell_actor::{Merge, MergeEffect, Receiver, Sender, SteppedClock, SystemClock, mailbox};
 use lavashell_core::animation::PlaybackRate;
+use lavashell_core::frame::FrameDueTimes;
 use lavashell_core::output::{MonitorInfo, OutputRequest};
 use lavashell_core::platform::fixture::system_palettes;
 use lavashell_core::platform::{AnimationSpeed, ColorScheme, GestureThresholds, LayoutDirection};
@@ -30,6 +32,7 @@ use lavashell_platform::{
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+mod frame_timing;
 mod host_display;
 mod layout_size;
 mod watches;
@@ -55,6 +58,7 @@ enum Sent {
     Watch(WatchEvent),
     WatchesEnded,
     DisplayReady(SurfaceId),
+    FramesDue(SurfaceId, FrameDueTimes),
     Attach(SurfaceId),
     Presenting(Option<Duration>),
     Detach(SurfaceId),
@@ -86,6 +90,7 @@ fn reports_sent_to(sender: &Sender<Sent>) -> AospReports {
         }),
         scheduler: sender.outlet(|event: TimingEvent| match event {
             TimingEvent::DisplayReady(surface) => Sent::DisplayReady(surface),
+            TimingEvent::FramesDue { surface, due_times } => Sent::FramesDue(surface, due_times),
             _ => Sent::Unexpected,
         }),
         renderer: sender.outlet(
@@ -153,6 +158,7 @@ impl Host {
     }
 
     fn created(&mut self, window: NativeWindow) -> Result<(), AospError> {
+        let window = HostWindow::display_timed(window);
         self.handle(HostMessage::SurfaceCreated(window))
     }
 
@@ -322,8 +328,14 @@ fn host_with(configuration: HostConfiguration) -> Result<AospHost, AospError> {
     Ok(host)
 }
 
-fn served_without_requests(host: AospHost) -> Result<Vec<Sent>, TestError> {
+fn served(
+    host: AospHost,
+    requested: impl IntoIterator<Item = PlatformRequest>,
+) -> Result<Vec<Sent>, TestError> {
     let (requests, received) = mailbox();
+    for request in requested {
+        requests.push(request)?;
+    }
     drop(requests);
     let (reports, sent) = reports();
     host.serve(|link| {
@@ -700,7 +712,7 @@ fn a_configuration_change_reaches_the_runtime_as_settings() -> Result<(), TestEr
     host.configuration_changed(configuration(ColorScheme::Dark));
     let mut reported = started(settings(ColorScheme::Light));
     reported.extend(settings(ColorScheme::Dark));
-    assert_eq!(served_without_requests(host)?, reported);
+    assert_eq!(served(host, [])?, reported);
     Ok(())
 }
 
@@ -715,7 +727,7 @@ fn a_configuration_without_a_text_scaling_reports_every_other_setting() -> Resul
             .into_iter()
             .filter(|sent| !matches!(sent, Sent::Settings(SettingsEvent::TextScaling(_)))),
     );
-    assert_eq!(served_without_requests(host)?, reported);
+    assert_eq!(served(host, [])?, reported);
     Ok(())
 }
 
@@ -730,7 +742,7 @@ fn a_configuration_without_gestures_reports_every_other_setting() -> Result<(), 
             .into_iter()
             .filter(|sent| !matches!(sent, Sent::Settings(SettingsEvent::Gestures(_)))),
     );
-    assert_eq!(served_without_requests(host)?, reported);
+    assert_eq!(served(host, [])?, reported);
     Ok(())
 }
 
@@ -748,7 +760,7 @@ fn an_animation_speed_change_during_a_run_sends_the_speed_and_the_motion_with_th
         ]
         .map(Sent::Settings),
     );
-    assert_eq!(served_without_requests(host)?, reported);
+    assert_eq!(served(host, [])?, reported);
     Ok(())
 }
 
@@ -789,7 +801,7 @@ fn presentation_of_the_attached_window(presentation: Presentation) -> Result<Vec
         );
     let (requests, received) = mailbox();
     let mut state = HostState::new(Density::ONE, presentation, || {});
-    let window = window(&DisplaySurface::new(SIDE, SIDE));
+    let window = HostWindow::display_timed(window(&DisplaySurface::new(SIDE, SIDE)));
     let _requests_open = state.handle(HostMessage::SurfaceCreated(window), &received, &reports)?;
     requests.push(PlatformRequest::Surface(create(SURFACE)))?;
     let _requests_open = state.handle(HostMessage::Requests, &received, &reports)?;
