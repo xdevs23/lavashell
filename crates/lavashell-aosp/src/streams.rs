@@ -27,7 +27,6 @@ impl AospStreams {
         id
     }
 
-    #[cfg(test)]
     pub fn detach(&mut self, id: &StreamId) -> Option<Stream<SurfaceStream>> {
         self.attached.remove(id)
     }
