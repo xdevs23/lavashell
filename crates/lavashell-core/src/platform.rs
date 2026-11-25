@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::animation::PlaybackRate;
 use crate::geometry::Color;
 use crate::local::Local;
 use crate::units::{Dp, Sp};
 use icu_locale_core::LanguageIdentifier;
 use lavashell_enum_values::enum_with_values;
+use std::sync::Arc;
 use std::time::Duration;
+
+mod animation_speed;
+mod system_palettes;
+
+pub use animation_speed::AnimationSpeed;
+pub use system_palettes::{SystemPalette, SystemPalettes};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlatformFacts {
@@ -21,6 +29,8 @@ pub struct PlatformFacts {
     pub keyboard: KeyboardPreferences,
     pub locales: Vec<LanguageIdentifier>,
     pub layout_direction: LayoutDirection,
+    pub animation_speed: AnimationSpeed,
+    pub system_palettes: Option<Arc<SystemPalettes>>,
 }
 
 const DEFAULT_LONG_PRESS: Duration = Duration::from_millis(300);
@@ -47,6 +57,8 @@ impl Default for PlatformFacts {
             },
             locales: Vec::new(),
             layout_direction: LayoutDirection::default(),
+            animation_speed: AnimationSpeed::Rate(PlaybackRate::ONE),
+            system_palettes: None,
         }
     }
 }
@@ -72,6 +84,13 @@ impl KeyRepeat {
     pub fn interval(self) -> Duration {
         self.interval
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GestureThresholds {
+    pub slop: Dp,
+    pub long_press: Duration,
+    pub double_press: Duration,
 }
 
 enum_with_values! {
@@ -134,6 +153,10 @@ pub static LOCALES: Local<Vec<LanguageIdentifier>> =
     Local::platform(|platform| platform.locales.clone());
 pub static LAYOUT_DIRECTION: Local<LayoutDirection> =
     Local::platform(|platform| platform.layout_direction);
+pub static ANIMATION_SPEED: Local<AnimationSpeed> =
+    Local::platform(|platform| platform.animation_speed);
+pub static SYSTEM_PALETTES: Local<Option<Arc<SystemPalettes>>> =
+    Local::platform(|platform| platform.system_palettes.clone());
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
