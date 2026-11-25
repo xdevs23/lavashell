@@ -4,6 +4,7 @@ mod input;
 mod motion;
 mod settings;
 mod stream_tests;
+mod system_colors;
 
 use crate::platform::TestError;
 use log::SetLoggerError;

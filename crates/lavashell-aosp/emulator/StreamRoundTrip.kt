@@ -75,9 +75,12 @@ internal class StreamRoundTrip(context: Context, sizes: BufferSizes, format: Str
 
     private external fun reportMotion(handle: Long, event: MotionEvent): Boolean
 
-    private companion object {
+    companion object {
         init {
             System.loadLibrary("surface_stream_round_trip")
         }
+
+        @JvmStatic
+        external fun readHostSettings(context: Context): HostSettings
     }
 }

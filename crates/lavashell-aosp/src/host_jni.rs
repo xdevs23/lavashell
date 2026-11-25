@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
 use crate::error::ensure_no_exception;
+use crate::gestures::GestureReading;
 use crate::output::{DisplayReading, HostDisplay};
 use crate::settings::{ConfigurationReading, HostConfiguration};
+use crate::system_colors::SystemColorsReading;
 use jni::objects::{JObject, JString};
 use jni::signature::MethodSignature;
 use jni::strings::JNIStr;
 use jni::sys::{jboolean, jfloat, jint};
 use jni::{Env, JValue, JValueOwned, jni_sig, jni_str};
-use lavashell_core::platform::LayoutDirection;
-use lavashell_core::preferences::MotionPreference;
+use lavashell_core::platform::{AnimationSpeed, LayoutDirection};
 use lavashell_core::units::{Dp, Px, RefreshRate, Sp};
 
 const REFERENCES_PER_LOCALE: usize = 2;
 const TYPED_VALUE: &JNIStr = jni_str!("android/util/TypedValue");
+const VIEW_CONFIGURATION: &JNIStr = jni_str!("android/view/ViewConfiguration");
 // https://api.github.com/repos/aosp-mirror/platform_frameworks_base/git/blobs/9087a9a48a750a9e431faf97e9521d0e30437f93
 const FONT_SCALE_CONVERTER_TABLE_SIZES: [jfloat; 9] =
     [8.0, 10.0, 12.0, 14.0, 18.0, 20.0, 24.0, 30.0, 100.0];
@@ -32,22 +34,19 @@ pub fn configuration_of(
     Ok(HostConfiguration::from(reading))
 }
 
-pub fn motion_preference_of(env: &mut Env<'_>) -> Result<MotionPreference, Error> {
+pub fn animation_speed_of(env: &mut Env<'_>) -> Result<AnimationSpeed, Error> {
     ensure_no_exception(env)?;
-    let animators_enabled = env
+    let scale = env
         .call_static_method(
             jni_str!("android/animation/ValueAnimator"),
-            jni_str!("areAnimatorsEnabled"),
-            jni_sig!("()Z"),
+            jni_str!("getDurationScale"),
+            jni_sig!("()F"),
             &[],
         )
-        .and_then(JValueOwned::z)
-        .map_err(Error::ReadMotionPreference)?;
-    Ok(if animators_enabled {
-        MotionPreference::Full
-    } else {
-        MotionPreference::Reduced
-    })
+        .and_then(JValueOwned::f)
+        .map_err(Error::ReadAnimatorDurationScale)?;
+    AnimationSpeed::from_duration_scale(f64::from(scale))
+        .map_err(|source| Error::ConvertAnimatorDurationScale { scale, source })
 }
 
 fn read_display(env: &mut Env<'_>, context: &JObject<'_>) -> jni::errors::Result<DisplayReading> {
@@ -142,12 +141,58 @@ fn read_configuration(
         jni_sig!("()Landroid/content/res/Configuration;"),
     )?;
     let metrics = display_metrics_of(env, &resources)?;
+    let pixels_per_dp = pixels_per_dp_of(env, &metrics)?;
     Ok(ConfigurationReading {
         night_mode_active: bool_of(env, &configuration, jni_str!("isNightModeActive"))?,
         language_tags: language_tags(env, &configuration)?,
-        text_sizes: text_sizes(env, &metrics)?,
+        text_sizes: text_sizes(env, &metrics, pixels_per_dp)?,
         layout_direction: layout_direction_of(env, &configuration)?,
+        gestures: gesture_reading(env, context, pixels_per_dp)?,
+        system_colors: SystemColorsReading::read(|resource| color_int_of(env, context, resource))?,
     })
+}
+
+fn gesture_reading(
+    env: &mut Env<'_>,
+    context: &JObject<'_>,
+    pixels_per_dp: jfloat,
+) -> jni::errors::Result<GestureReading> {
+    let view_configuration = env
+        .call_static_method(
+            VIEW_CONFIGURATION,
+            jni_str!("get"),
+            jni_sig!("(Landroid/content/Context;)Landroid/view/ViewConfiguration;"),
+            &[JValue::Object(context)],
+        )?
+        .l()?;
+    let slop_pixels = int_of(env, &view_configuration, jni_str!("getScaledTouchSlop"))?;
+    Ok(GestureReading {
+        slop: Dp::new(f64::from(slop_pixels) / f64::from(pixels_per_dp)),
+        long_press_milliseconds: static_method_int_of(
+            env,
+            VIEW_CONFIGURATION,
+            jni_str!("getLongPressTimeout"),
+        )?,
+        double_tap_milliseconds: static_method_int_of(
+            env,
+            VIEW_CONFIGURATION,
+            jni_str!("getDoubleTapTimeout"),
+        )?,
+    })
+}
+
+fn color_int_of(
+    env: &mut Env<'_>,
+    context: &JObject<'_>,
+    resource: jint,
+) -> jni::errors::Result<jint> {
+    (env.call_method(
+        context,
+        jni_str!("getColor"),
+        jni_sig!("(I)I"),
+        &[JValue::Int(resource)],
+    ))
+    .and_then(JValueOwned::i)
 }
 
 fn language_tags(
@@ -166,10 +211,17 @@ fn language_tags(
         .collect()
 }
 
-fn text_sizes(env: &mut Env<'_>, metrics: &JObject<'_>) -> jni::errors::Result<Vec<(Sp, Dp)>> {
-    let sp = static_int_of(env, TYPED_VALUE, jni_str!("COMPLEX_UNIT_SP"))?;
+fn pixels_per_dp_of(env: &mut Env<'_>, metrics: &JObject<'_>) -> jni::errors::Result<jfloat> {
     let dip = static_int_of(env, TYPED_VALUE, jni_str!("COMPLEX_UNIT_DIP"))?;
-    let pixels_per_dp = applied_dimension(env, metrics, dip, 1.0)?;
+    applied_dimension(env, metrics, dip, 1.0)
+}
+
+fn text_sizes(
+    env: &mut Env<'_>,
+    metrics: &JObject<'_>,
+    pixels_per_dp: jfloat,
+) -> jni::errors::Result<Vec<(Sp, Dp)>> {
+    let sp = static_int_of(env, TYPED_VALUE, jni_str!("COMPLEX_UNIT_SP"))?;
     (FONT_SCALE_CONVERTER_TABLE_SIZES.into_iter())
         .map(|size| {
             let pixels = applied_dimension(env, metrics, sp, size)?;
@@ -218,6 +270,14 @@ fn layout_direction_of(
 
 fn static_int_of(env: &mut Env<'_>, class: &JNIStr, field: &JNIStr) -> jni::errors::Result<jint> {
     (env.get_static_field(class, field, jni_sig!("I"))).and_then(JValueOwned::i)
+}
+
+fn static_method_int_of(
+    env: &mut Env<'_>,
+    class: &JNIStr,
+    method: &JNIStr,
+) -> jni::errors::Result<jint> {
+    (env.call_static_method(class, method, jni_sig!("()I"), &[])).and_then(JValueOwned::i)
 }
 
 fn display_metrics_of<'local>(

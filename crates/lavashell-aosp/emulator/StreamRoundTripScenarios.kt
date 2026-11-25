@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.lavashell.surfacestream
 
+import android.R
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.ColorSpace
@@ -11,6 +12,8 @@ import android.hardware.display.VirtualDisplay
 import android.media.Image
 import android.media.ImageReader
 import android.media.ImageWriter
+import android.provider.Settings
+import android.view.ViewConfiguration
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import kotlin.math.abs
@@ -39,6 +42,7 @@ internal class StreamRoundTripScenarios(
         checkSolidColorRenderer()
         checkYuvStream()
         checkMotion()
+        checkHostSettings()
     }
 
     private fun recordReaderFormats() = listOf(
@@ -210,6 +214,24 @@ internal class StreamRoundTripScenarios(
         }
     }
 
+    private fun checkHostSettings() {
+        val scale = Settings.Global.getFloat(
+            activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, UNSET_ANIMATOR_DURATION_SCALE,
+        )
+        val expected = HostSettings(
+            slopDp = ViewConfiguration.get(activity).scaledTouchSlop.toDouble() / metrics.density.toDouble(),
+            longPressMillis = ViewConfiguration.getLongPressTimeout().toLong(),
+            doubleTapMillis = ViewConfiguration.getDoubleTapTimeout().toLong(),
+            playbackRate = 1.0 / scale.toDouble(),
+            sampledColors = SAMPLED_SYSTEM_COLORS.map(activity::getColor),
+        )
+        val read = StreamRoundTrip.readHostSettings(activity)
+        report.add(
+            Step.HostSettingsReading,
+            StepResult(verdictOf(read == expected), HostSettingsEvidence(expected, read)),
+        )
+    }
+
     private fun fillYuvImage(image: Image, codes: List<Int>) {
         image.planes.zip(codes).forEachIndexed { index, (plane, code) ->
             val subsampling = if (index == LUMA_PLANE) NO_SUBSAMPLING else CHROMA_SUBSAMPLING
@@ -272,6 +294,16 @@ internal class StreamRoundTripScenarios(
         const val NO_SUBSAMPLING = 1
 
         const val CHROMA_SUBSAMPLING = 2
+
+        const val UNSET_ANIMATOR_DURATION_SCALE = 1f
+
+        val SAMPLED_SYSTEM_COLORS = listOf(
+            R.color.system_accent1_500,
+            R.color.system_accent2_10,
+            R.color.system_accent3_1000,
+            R.color.system_neutral1_0,
+            R.color.system_neutral2_600,
+        )
     }
 }
 

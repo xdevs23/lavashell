@@ -10,10 +10,12 @@ use crate::settings::HostConfiguration;
 use crate::streams::AospStreams;
 use icu_locale_core::langid;
 use lavashell_actor::{Merge, MergeEffect, Receiver, Sender, SteppedClock, SystemClock, mailbox};
+use lavashell_core::animation::PlaybackRate;
 use lavashell_core::output::{MonitorInfo, OutputRequest};
-use lavashell_core::platform::{ColorScheme, LayoutDirection};
+use lavashell_core::platform::fixture::system_palettes;
+use lavashell_core::platform::{AnimationSpeed, ColorScheme, GestureThresholds, LayoutDirection};
 use lavashell_core::preferences::{Appearance, MotionPreference, TextScaling};
-use lavashell_core::prelude::{Density, DpExt, FrameTime, PixelScale, Point, PxExt, Size};
+use lavashell_core::prelude::{Density, Dp, DpExt, FrameTime, PixelScale, Point, PxExt, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{PointerKind, TouchId};
 use lavashell_core::view::fixture::input_time_at_millis;
@@ -37,7 +39,12 @@ const SURFACE_2: SurfaceId = SurfaceId::numbered(2);
 const SURFACE: SurfaceId = SurfaceId::numbered(1);
 
 const REFRESH: Duration = Duration::from_millis(16);
-const MOTION_PREFERENCE: MotionPreference = MotionPreference::Reduced;
+const ANIMATION_SPEED: AnimationSpeed = AnimationSpeed::Off;
+const GESTURES: GestureThresholds = GestureThresholds {
+    slop: Dp::new(8.0),
+    long_press: Duration::from_millis(400),
+    double_press: Duration::from_millis(300),
+};
 
 #[derive(Debug, PartialEq)]
 enum Sent {
@@ -108,14 +115,9 @@ impl Host {
         let (requests, received) = mailbox();
         report_added(display, &reports);
         Self {
-            state: HostState::new(
-                display.density,
-                Presentation::AtFrameTime,
-                MOTION_PREFERENCE,
-                move || {
-                    let _ended_test_reads_nothing = sender.push(Sent::WatchesEnded);
-                },
-            ),
+            state: HostState::new(display.density, Presentation::AtFrameTime, move || {
+                let _ended_test_reads_nothing = sender.push(Sent::WatchesEnded);
+            }),
             requests,
             received,
             reports,
@@ -265,7 +267,7 @@ fn timeline_host(start: Duration) -> Result<(AospHost, FrameTimeline), AospError
     AospHost::with_frame_timeline(
         display(Density::ONE),
         configuration(ColorScheme::Light),
-        MOTION_PREFERENCE,
+        ANIMATION_SPEED,
         start,
     )
 }
@@ -276,6 +278,8 @@ fn configuration(color_scheme: ColorScheme) -> HostConfiguration {
         locales: vec![langid!("en")],
         text_scaling: Some(TextScaling::default()),
         layout_direction: LayoutDirection::RightToLeft,
+        gestures: Some(GESTURES),
+        system_palettes: system_palettes(),
     }
 }
 
@@ -287,21 +291,32 @@ fn appearance(color_scheme: ColorScheme, motion: MotionPreference) -> SettingsEv
     })
 }
 
-fn settings(color_scheme: ColorScheme) -> [Sent; 4] {
+fn settings(color_scheme: ColorScheme) -> [Sent; 6] {
     [
-        appearance(color_scheme, MOTION_PREFERENCE),
+        appearance(color_scheme, MotionPreference::Reduced),
         SettingsEvent::Locales(vec![langid!("en")]),
         SettingsEvent::TextScaling(TextScaling::default()),
         SettingsEvent::LayoutDirection(LayoutDirection::RightToLeft),
+        SettingsEvent::Gestures(GESTURES),
+        SettingsEvent::SystemPalettes(system_palettes()),
     ]
     .map(Sent::Settings)
+}
+
+fn started(configured: impl IntoIterator<Item = Sent>) -> Vec<Sent> {
+    let mut reported = added(SIDE);
+    reported.extend(configured);
+    reported.push(Sent::Settings(SettingsEvent::AnimationSpeed(
+        ANIMATION_SPEED,
+    )));
+    reported
 }
 
 fn host_with(configuration: HostConfiguration) -> Result<AospHost, AospError> {
     let (host, _timeline) = AospHost::with_frame_timeline(
         display(Density::ONE),
         configuration,
-        MOTION_PREFERENCE,
+        ANIMATION_SPEED,
         REFRESH,
     )?;
     Ok(host)
@@ -638,8 +653,7 @@ fn a_run_inside_serve_reports_the_host_and_ends_with_its_requests() -> Result<()
             requests: received,
         })
     })??;
-    let mut reported = added(SIDE);
-    reported.extend(settings(ColorScheme::Light));
+    let mut reported = started(settings(ColorScheme::Light));
     let square = laid_out(SURFACE, PixelScale::SQUARE, SIDE, SIDE);
     reported.extend(showing(SURFACE, Density::ONE, square));
     assert_eq!(sent.take_arrived()?, reported);
@@ -684,8 +698,7 @@ fn a_frame_timeline_cannot_start_at_zero() {
 fn a_configuration_change_reaches_the_runtime_as_settings() -> Result<(), TestError> {
     let host = host_with(configuration(ColorScheme::Light))?;
     host.configuration_changed(configuration(ColorScheme::Dark));
-    let mut reported = added(SIDE);
-    reported.extend(settings(ColorScheme::Light));
+    let mut reported = started(settings(ColorScheme::Light));
     reported.extend(settings(ColorScheme::Dark));
     assert_eq!(served_without_requests(host)?, reported);
     Ok(())
@@ -697,8 +710,7 @@ fn a_configuration_without_a_text_scaling_reports_every_other_setting() -> Resul
         text_scaling: None,
         ..configuration(ColorScheme::Light)
     })?;
-    let mut reported = added(SIDE);
-    reported.extend(
+    let reported = started(
         settings(ColorScheme::Light)
             .into_iter()
             .filter(|sent| !matches!(sent, Sent::Settings(SettingsEvent::TextScaling(_)))),
@@ -708,16 +720,34 @@ fn a_configuration_without_a_text_scaling_reports_every_other_setting() -> Resul
 }
 
 #[test]
-fn a_motion_preference_change_during_a_run_sends_settings_with_the_color_scheme()
+fn a_configuration_without_gestures_reports_every_other_setting() -> Result<(), TestError> {
+    let host = host_with(HostConfiguration {
+        gestures: None,
+        ..configuration(ColorScheme::Light)
+    })?;
+    let reported = started(
+        settings(ColorScheme::Light)
+            .into_iter()
+            .filter(|sent| !matches!(sent, Sent::Settings(SettingsEvent::Gestures(_)))),
+    );
+    assert_eq!(served_without_requests(host)?, reported);
+    Ok(())
+}
+
+#[test]
+fn an_animation_speed_change_during_a_run_sends_the_speed_and_the_motion_with_the_color_scheme()
 -> Result<(), TestError> {
     let host = host_with(configuration(ColorScheme::Dark))?;
-    host.motion_preference_changed(MotionPreference::Full);
-    let mut reported = added(SIDE);
-    reported.extend(settings(ColorScheme::Dark));
-    reported.push(Sent::Settings(appearance(
-        ColorScheme::Dark,
-        MotionPreference::Full,
-    )));
+    let speed = AnimationSpeed::Rate(PlaybackRate::ONE);
+    host.animation_speed_changed(speed);
+    let mut reported = started(settings(ColorScheme::Dark));
+    reported.extend(
+        [
+            appearance(ColorScheme::Dark, MotionPreference::Full),
+            SettingsEvent::AnimationSpeed(speed),
+        ]
+        .map(Sent::Settings),
+    );
     assert_eq!(served_without_requests(host)?, reported);
     Ok(())
 }
@@ -758,7 +788,7 @@ fn presentation_of_the_attached_window(presentation: Presentation) -> Result<Vec
             },
         );
     let (requests, received) = mailbox();
-    let mut state = HostState::new(Density::ONE, presentation, MOTION_PREFERENCE, || {});
+    let mut state = HostState::new(Density::ONE, presentation, || {});
     let window = window(&DisplaySurface::new(SIDE, SIDE));
     let _requests_open = state.handle(HostMessage::SurfaceCreated(window), &received, &reports)?;
     requests.push(PlatformRequest::Surface(create(SURFACE)))?;

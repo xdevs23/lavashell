@@ -16,6 +16,7 @@ internal enum class Step(val id: String) {
     UnlatchedGpuFrames("unlatched-gpu-frames"),
     YuvStream("yuv-stream"),
     Motion("motion"),
+    HostSettingsReading("host-settings-reading"),
 }
 
 internal sealed class Verdict(val matches: Boolean?) {

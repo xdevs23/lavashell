@@ -6,6 +6,7 @@ use lavashell_aosp::{
     AospHost, AospStreams, BufferSizes, HardwareBufferMemory, HostConfiguration, HostDisplay,
     MotionEvent, NativeWindow, StreamFormat, SurfaceStream,
 };
+use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::prelude::*;
 use lavashell_renderer::{Latch, Painter, Stream, skia};
 use lavashell_renderer_vulkan::{ForeignAlpha, ForeignFormat, ForeignImporter, ForeignMemory};
@@ -34,14 +35,14 @@ impl StreamRoundTrip {
         format: StreamFormat,
         display: HostDisplay,
         configuration: HostConfiguration,
-        motion_preference: MotionPreference,
+        animation_speed: AnimationSpeed,
     ) -> Result<Self, NativeMethodError> {
         let (width, height) = sizes.default_lengths();
         let (mut target, ended) = TargetReader::new(width, height)?;
         let window = (target.reader.window()).map_err(NativeMethodError::CreateTarget)?;
         let (requested, panes) = mailbox();
         let size = Size::from_px(width.px(), height.px(), display.density);
-        let host = AospHost::new(display, configuration, motion_preference);
+        let host = AospHost::new(display, configuration, animation_speed);
         let run = Run::start(host, size, panes, ended)?;
         run.host.surface_created(NativeWindow::new(window));
         target.read_next_frame(|_| Ok(()))?;

@@ -21,7 +21,7 @@ use frame_times::FrameTimes;
 use lavashell_actor::{
     Clock, Closed, SteppedClock, SystemClock, lock_ignoring_poison, lock_unpoisoned,
 };
-use lavashell_core::preferences::MotionPreference;
+use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::units::Density;
 use lavashell_platform::{InputRequest, PlatformLinks, PlatformRequest, Reports, StreamTask};
 use lavashell_renderer::Painter;
@@ -44,7 +44,7 @@ pub(crate) enum HostMessage {
     Motion(MotionEvent),
     DisplayChanged(HostDisplay),
     ConfigurationChanged(HostConfiguration),
-    MotionPreferenceChanged(MotionPreference),
+    AnimationSpeedChanged(AnimationSpeed),
     LayoutSize(Option<LayoutSize>),
     Requests,
     Streams(StreamTask<AospStreams>),
@@ -55,7 +55,7 @@ struct HostStart {
     messages: mpsc::Receiver<HostMessage>,
     display: HostDisplay,
     configuration: HostConfiguration,
-    motion_preference: MotionPreference,
+    animation_speed: AnimationSpeed,
 }
 
 pub struct HostLink {
@@ -84,20 +84,17 @@ impl HostLink {
             messages,
             display,
             configuration,
-            motion_preference,
+            animation_speed,
         } = start;
         let PlatformLinks { reports, requests } = links;
         let poller_ended = channel.sender.clone();
-        let mut state = HostState::new(
-            display.density,
-            channel.frames.presentation(),
-            motion_preference,
-            move || {
-                let _ended_run_reads_nothing = poller_ended.send(HostMessage::WatchesEnded);
-            },
-        );
+        let mut state = HostState::new(display.density, channel.frames.presentation(), move || {
+            let _ended_run_reads_nothing = poller_ended.send(HostMessage::WatchesEnded);
+        });
         report_added(display, &reports);
-        state.settings.report_configuration(configuration, &reports);
+        state
+            .settings
+            .report_start(configuration, animation_speed, &reports);
         let wake = channel.sender.clone();
         requests.on_arrival(move || {
             let _ended_platform_reads_nothing = wake.send(HostMessage::Requests);
@@ -138,14 +135,13 @@ impl HostState {
     pub(crate) fn new(
         density: Density,
         presentation: Presentation,
-        motion_preference: MotionPreference,
         watches_ended: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         Self {
             surface: HostSurface::new(density, presentation),
             watches: HostWatches::new(watches_ended),
             translator: MotionTranslator::default(),
-            settings: ReportedSettings::new(motion_preference),
+            settings: ReportedSettings::default(),
         }
     }
 
@@ -180,8 +176,8 @@ impl HostState {
             HostMessage::ConfigurationChanged(configuration) => {
                 (self.settings).report_configuration(configuration, reports);
             }
-            HostMessage::MotionPreferenceChanged(motion_preference) => {
-                (self.settings).report_motion_preference(motion_preference, reports);
+            HostMessage::AnimationSpeedChanged(animation_speed) => {
+                (self.settings).report_animation_speed(animation_speed, reports);
             }
             HostMessage::Streams(task) => reports.run_on_streams(task),
             HostMessage::WatchesEnded => self.watches.join_ended_poller()?,
@@ -270,7 +266,7 @@ impl AospHost {
     pub fn new(
         display: HostDisplay,
         configuration: HostConfiguration,
-        motion_preference: MotionPreference,
+        animation_speed: AnimationSpeed,
     ) -> Self {
         let (sender, messages) = mpsc::channel();
         let frames = FrameTimes::Display(SystemClock::start());
@@ -279,7 +275,7 @@ impl AospHost {
             messages,
             display,
             configuration,
-            motion_preference,
+            animation_speed,
             frames,
         )
     }
@@ -287,7 +283,7 @@ impl AospHost {
     pub fn with_frame_timeline(
         display: HostDisplay,
         configuration: HostConfiguration,
-        motion_preference: MotionPreference,
+        animation_speed: AnimationSpeed,
         start: Duration,
     ) -> Result<(Self, FrameTimeline), AospError> {
         if start.is_zero() {
@@ -305,7 +301,7 @@ impl AospHost {
             messages,
             display,
             configuration,
-            motion_preference,
+            animation_speed,
             frames,
         );
         Ok((host, timeline))
@@ -316,7 +312,7 @@ impl AospHost {
         messages: mpsc::Receiver<HostMessage>,
         display: HostDisplay,
         configuration: HostConfiguration,
-        motion_preference: MotionPreference,
+        animation_speed: AnimationSpeed,
         frames: FrameTimes,
     ) -> Self {
         Self(Arc::new(Channel {
@@ -326,7 +322,7 @@ impl AospHost {
                 messages,
                 display,
                 configuration,
-                motion_preference,
+                animation_speed,
             })),
             awaiting_run_end: Mutex::new(None),
         }))
@@ -368,8 +364,8 @@ impl AospHost {
         self.send(HostMessage::ConfigurationChanged(configuration));
     }
 
-    pub fn motion_preference_changed(&self, motion_preference: MotionPreference) {
-        self.send(HostMessage::MotionPreferenceChanged(motion_preference));
+    pub fn animation_speed_changed(&self, animation_speed: AnimationSpeed) {
+        self.send(HostMessage::AnimationSpeedChanged(animation_speed));
     }
 
     pub fn motion(&self, event: MotionEvent) {

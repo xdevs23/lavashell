@@ -11,6 +11,7 @@ mod buffer_sizes;
 mod display_frames;
 mod error;
 mod fenced_image;
+mod gestures;
 #[cfg(target_os = "android")]
 mod hardware_buffer;
 mod host;
@@ -31,6 +32,7 @@ mod streams;
 #[cfg(target_os = "android")]
 mod surface_jni;
 mod surface_stream;
+mod system_colors;
 
 #[cfg(target_os = "android")]
 pub use aosp::Aosp;
@@ -42,7 +44,7 @@ pub use error::Error;
 pub use hardware_buffer::{HardwareBufferMemory, PropertiesError};
 pub use host::{AospError, AospHost, FrameTimeline, HostLink, RunEnded, WatchError};
 #[cfg(target_os = "android")]
-pub use host_jni::{configuration_of, display_of, motion_preference_of};
+pub use host_jni::{animation_speed_of, configuration_of, display_of};
 pub use input::{
     HistoricalPositions, MotionEvent, PixelPosition, TouchAction, TouchPointer, TouchPositions,
 };

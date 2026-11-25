@@ -1,11 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::system_colors::system_colors;
 use super::warnings;
+use crate::gestures::GestureReading;
 use crate::platform::TestError;
 use crate::settings::{ConfigurationReading, HostConfiguration};
 use icu_locale_core::langid;
-use lavashell_core::platform::{ColorScheme, LayoutDirection};
+use lavashell_core::platform::fixture::system_palettes;
+use lavashell_core::platform::{ColorScheme, GestureThresholds, LayoutDirection};
 use lavashell_core::preferences::TextScaling;
 use lavashell_core::units::{Dp, DpExt, Sp, SpExt};
+use std::time::Duration;
+
+fn gesture_reading() -> GestureReading {
+    GestureReading {
+        slop: 8.dp(),
+        long_press_milliseconds: 400,
+        double_tap_milliseconds: 300,
+    }
+}
+
+fn gestures() -> GestureThresholds {
+    GestureThresholds {
+        slop: 8.dp(),
+        long_press: Duration::from_millis(400),
+        double_press: Duration::from_millis(300),
+    }
+}
 
 fn unscaled_sizes() -> Vec<(Sp, Dp)> {
     vec![(12.sp(), 12.dp()), (30.sp(), 30.dp())]
@@ -17,6 +37,8 @@ fn reading() -> ConfigurationReading {
         language_tags: Vec::new(),
         text_sizes: unscaled_sizes(),
         layout_direction: LayoutDirection::LeftToRight,
+        gestures: gesture_reading(),
+        system_colors: system_colors(),
     }
 }
 
@@ -26,6 +48,8 @@ fn configuration() -> HostConfiguration {
         locales: Vec::new(),
         text_scaling: TextScaling::table(unscaled_sizes()),
         layout_direction: LayoutDirection::LeftToRight,
+        gestures: Some(gestures()),
+        system_palettes: system_palettes(),
     }
 }
 
@@ -74,6 +98,30 @@ fn text_sizes_that_form_no_scaling_return_no_text_scaling_and_a_warning() -> Res
     };
     let warned = warnings(|| {
         assert_eq!(HostConfiguration::from(reading).text_scaling, None);
+        Ok(())
+    })?;
+    assert_eq!(warned.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_configuration_reading_keeps_the_gestures_and_fills_each_system_palette_from_its_aosp_palette()
+{
+    assert_eq!(HostConfiguration::from(reading()), configuration());
+}
+
+#[test]
+fn a_gesture_reading_with_a_negative_timeout_returns_no_gestures_and_a_warning()
+-> Result<(), TestError> {
+    let reading = ConfigurationReading {
+        gestures: GestureReading {
+            double_tap_milliseconds: -1,
+            ..gesture_reading()
+        },
+        ..reading()
+    };
+    let warned = warnings(|| {
+        assert_eq!(HostConfiguration::from(reading).gestures, None);
         Ok(())
     })?;
     assert_eq!(warned.len(), 1);

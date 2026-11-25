@@ -9,15 +9,17 @@ use ::jni::objects::{JIntArray, JLongArray, JObject, JPrimitiveArray, TypeArray}
 use ::jni::sys::{jboolean, jfloat, jint, jlong};
 use ::jni::{Env, EnvUnowned, JValue, jni_mangle, jni_sig, jni_str};
 use lavashell_aosp::{
-    BufferSizes, StreamFormat, configuration_of, display_of, motion_event_of, motion_preference_of,
+    BufferSizes, StreamFormat, animation_speed_of, configuration_of, display_of, motion_event_of,
     surface_of_window,
 };
+use lavashell_core::platform::{AnimationSpeed, GestureThresholds, SystemPalettes};
 use lavashell_core::prelude::PixelSize;
 use lavashell_error_chain::message_chain;
 use lavashell_renderer::skia;
 use lavashell_renderer_vulkan::ForeignFormat;
 use ndk::hardware_buffer::{HardwareBuffer, HardwareBufferRef};
 use ndk::media::image_reader::ImageFormat;
+use std::time::Duration;
 
 macro_rules! native_methods {
     ($($method:item)*) => {
@@ -41,12 +43,27 @@ native_methods! {
             let display = display_of(env, &context).map_err(NativeMethodError::ReadDisplay)?;
             let configuration =
                 configuration_of(env, &context).map_err(NativeMethodError::ReadConfiguration)?;
-            let motion_preference =
-                motion_preference_of(env).map_err(NativeMethodError::ReadMotionPreference)?;
+            let animation_speed =
+                animation_speed_of(env).map_err(NativeMethodError::ReadAnimationSpeed)?;
             let format = to_stream_format(format)?;
             let round_trip =
-                StreamRoundTrip::new(sizes, format, display, configuration, motion_preference)?;
+                StreamRoundTrip::new(sizes, format, display, configuration, animation_speed)?;
             with_round_trips(|round_trips| round_trips.insert(round_trip))
+        })
+    }
+
+    pub fn read_host_settings<'local>(
+        env: EnvUnowned<'local>,
+        _: JObject<'local>,
+        context: JObject<'local>,
+    ) -> JObject<'local> {
+        export(env, |env| {
+            let configuration =
+                configuration_of(env, &context).map_err(NativeMethodError::ReadConfiguration)?;
+            let animation_speed =
+                animation_speed_of(env).map_err(NativeMethodError::ReadAnimationSpeed)?;
+            let gestures = (configuration.gestures).ok_or(NativeMethodError::UnusableGestures)?;
+            new_host_settings_object(env, gestures, animation_speed, &configuration.system_palettes)
         })
     }
 
@@ -258,6 +275,41 @@ fn new_conversion_object<'local>(
     let class = jni_str!("org/lavashell/surfacestream/YcbcrConversion");
     (env.new_object(class, jni_sig!("([IILjava/lang/String;)V"), &arguments))
         .map_err(NativeMethodError::ReturnToActivity)
+}
+
+fn new_host_settings_object<'local>(
+    env: &mut Env<'local>,
+    gestures: GestureThresholds,
+    animation_speed: AnimationSpeed,
+    palettes: &SystemPalettes,
+) -> Result<JObject<'local>, NativeMethodError> {
+    let playback_rate = match animation_speed {
+        AnimationSpeed::Off => f64::INFINITY,
+        AnimationSpeed::Rate(rate) => rate.get(),
+    };
+    let sampled_colors = [
+        palettes.primary.shade_500,
+        palettes.secondary.shade_10,
+        palettes.tertiary.shade_1000,
+        palettes.neutral.shade_0,
+        palettes.neutral_variant.shade_600,
+    ]
+    .map(|color| jint::from_be_bytes(color.to_argb8().to_be_bytes()));
+    let sampled_colors = to_jni_array(env, &sampled_colors)?;
+    let arguments = [
+        JValue::Double(gestures.slop.get()),
+        JValue::Long(to_milliseconds(gestures.long_press)?),
+        JValue::Long(to_milliseconds(gestures.double_press)?),
+        JValue::Double(playback_rate),
+        JValue::Object(&sampled_colors),
+    ];
+    let class = jni_str!("org/lavashell/surfacestream/HostSettings");
+    (env.new_object(class, jni_sig!("(DJJD[I)V"), &arguments))
+        .map_err(NativeMethodError::ReturnToActivity)
+}
+
+fn to_milliseconds(duration: Duration) -> Result<jlong, NativeMethodError> {
+    jlong::try_from(duration.as_millis()).map_err(NativeMethodError::MillisecondsBeyondLong)
 }
 
 fn acquire_hardware_buffer(
