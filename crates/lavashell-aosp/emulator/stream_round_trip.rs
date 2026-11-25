@@ -29,6 +29,17 @@ pub struct StreamRoundTrip {
     image: Option<StreamImage>,
 }
 
+pub struct DetachedRender {
+    pub shown: skia::Color,
+    pub found_by_second_detach: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Detachment {
+    Detached,
+    NotAttached,
+}
+
 impl StreamRoundTrip {
     pub fn new(
         sizes: BufferSizes,
@@ -69,15 +80,6 @@ impl StreamRoundTrip {
     pub fn resize(&self, sizes: BufferSizes) -> Result<(), NativeMethodError> {
         self.on_stream(move |stream| {
             (stream.source_mut().resize(sizes)).map_err(NativeMethodError::Resize)
-        })
-    }
-
-    pub fn detach(&self) -> Result<(), NativeMethodError> {
-        let stream = self.stream.clone();
-        run_on_streams(&self.run.host, move |streams, _| {
-            (streams.detach(&stream))
-                .map(drop)
-                .ok_or(NativeMethodError::DetachUnattached)
         })
     }
 
@@ -167,6 +169,34 @@ impl StreamRoundTrip {
         let (left, right) = (find_center(left), find_center(right));
         self.target
             .read_next_frame(|frame| Ok([read_pixel(frame, left)?, read_pixel(frame, right)?]))
+    }
+
+    pub fn detach_and_render(&mut self) -> Result<DetachedRender, NativeMethodError> {
+        if self.detach_stream()? == Detachment::NotAttached {
+            return Err(NativeMethodError::DetachUnattached);
+        }
+        self.clear_pane()?;
+        let shown = self.render()?;
+        let found_by_second_detach = self.detach_stream()? == Detachment::Detached;
+        Ok(DetachedRender {
+            shown,
+            found_by_second_detach,
+        })
+    }
+
+    fn detach_stream(&self) -> Result<Detachment, NativeMethodError> {
+        let stream = self.stream.clone();
+        run_on_streams(&self.run.host, move |streams, _| {
+            Ok((streams.detach(&stream))
+                .map_or(Detachment::NotAttached, |_dropped_with_its_reader| {
+                    Detachment::Detached
+                }))
+        })
+    }
+
+    fn clear_pane(&mut self) -> Result<(), NativeMethodError> {
+        self.show(Pane::Empty);
+        self.target.read_next_frame(|_| Ok(()))
     }
 
     fn show(&self, pane: Pane) {

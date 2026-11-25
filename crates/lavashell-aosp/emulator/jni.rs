@@ -2,7 +2,7 @@
 
 use crate::error::NativeMethodError;
 use crate::round_trips::with_round_trips;
-use crate::stream_round_trip::StreamRoundTrip;
+use crate::stream_round_trip::{DetachedRender, StreamRoundTrip};
 use crate::ycbcr::Conversion;
 use ::jni::errors::ThrowRuntimeExAndDefault;
 use ::jni::objects::{JIntArray, JLongArray, JObject, JPrimitiveArray, TypeArray};
@@ -142,8 +142,15 @@ native_methods! {
         });
     }
 
-    pub fn detach<'local>(env: EnvUnowned<'local>, _: JObject<'local>, handle: jlong) {
-        export(env, |_| with_round_trip(handle, |round_trip| round_trip.detach()));
+    pub fn detach_and_render<'local>(
+        env: EnvUnowned<'local>,
+        _: JObject<'local>,
+        handle: jlong,
+    ) -> JObject<'local> {
+        export(env, |env| {
+            let detached = with_round_trip(handle, StreamRoundTrip::detach_and_render)?;
+            new_detached_render_object(env, &detached)
+        })
     }
 
     pub fn destroy<'local>(env: EnvUnowned<'local>, _: JObject<'local>, handle: jlong) -> jlong {
@@ -278,6 +285,19 @@ fn new_conversion_object<'local>(
     ];
     let class = jni_str!("org/lavashell/surfacestream/YcbcrConversion");
     (env.new_object(class, jni_sig!("([IILjava/lang/String;)V"), &arguments))
+        .map_err(NativeMethodError::ReturnToActivity)
+}
+
+fn new_detached_render_object<'local>(
+    env: &mut Env<'local>,
+    detached: &DetachedRender,
+) -> Result<JObject<'local>, NativeMethodError> {
+    let arguments = [
+        JValue::Int(to_color_int(detached.shown)),
+        JValue::Bool(detached.found_by_second_detach),
+    ];
+    let class = jni_str!("org/lavashell/surfacestream/DetachedRender");
+    (env.new_object(class, jni_sig!("(IZ)V"), &arguments))
         .map_err(NativeMethodError::ReturnToActivity)
 }
 

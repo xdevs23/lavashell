@@ -143,15 +143,12 @@ internal class StreamRoundTripScenarios(
             val latched = ColorDisplay.show(activity, main, roundTrip.surface(), Color.RED).use {
                 latchColorChange(roundTrip, NOTHING_SHOWN, Color.RED)
             }
-            roundTrip.detach()
-            val (outside, inside) = roundTrip.renderGrouped(FADED_OPACITY)
-            val matches = latched.verdict == Verdict.Matched && outside == Color.BLACK && inside == Color.BLACK
+            val detached = roundTrip.detachAndRender()
+            val matches = latched.verdict == Verdict.Matched && detached.shown == NOTHING_SHOWN &&
+                !detached.foundBySecondDetach
             report.add(
                 Step.DetachedStream,
-                StepResult(
-                    verdictOf(matches),
-                    latched.evidence.copy(extra = ColorExtra.Detached(outside, inside)),
-                ),
+                StepResult(verdictOf(matches), latched.evidence.copy(extra = ColorExtra.Detached(detached))),
             )
         }
     }

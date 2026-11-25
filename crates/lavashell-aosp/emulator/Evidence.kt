@@ -18,6 +18,10 @@ internal data class StreamState(val drawnSize: PixelSize?, val wakes: Long) {
     fun toFields() = mapOf("drawnSize" to drawnSize?.let { listOf(it.width, it.height) }, "wakes" to wakes)
 }
 
+internal data class DetachedRender(val shown: Int, val foundBySecondDetach: Boolean) {
+    fun toFields() = mapOf("shownAfterDetach" to shown.toHexColor(), "foundBySecondDetach" to foundBySecondDetach)
+}
+
 internal data class RunFailure(val failure: Throwable) : Evidence {
     override fun toJson() = JSONObject(mapOf("failure" to failure.toString()))
 }
@@ -63,11 +67,8 @@ internal sealed class ColorExtra {
         override fun toFields() = mapOf("outside" to outside.toHexColor(), "inside" to inside.toHexColor())
     }
 
-    data class Detached(val outside: Int, val inside: Int) : ColorExtra() {
-        override fun toFields() = mapOf(
-            "outsideAfterDetach" to outside.toHexColor(),
-            "insideAfterDetach" to inside.toHexColor(),
-        )
+    data class Detached(val render: DetachedRender) : ColorExtra() {
+        override fun toFields() = render.toFields()
     }
 
     data class Yuv(val buffer: BufferDescription, val conversion: YcbcrConversion) : ColorExtra() {

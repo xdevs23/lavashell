@@ -27,7 +27,7 @@ internal class StreamRoundTrip(context: Context, sizes: BufferSizes, format: Str
         handle, sizes.default.width, sizes.default.height, sizes.max.width, sizes.max.height,
     )
 
-    fun detach(): Unit = detach(handle)
+    fun detachAndRender(): DetachedRender = detachAndRender(handle)
 
     fun encodeYcbcr(buffer: HardwareBuffer, color: Int): YcbcrConversion = encodeYcbcr(handle, buffer, color)
 
@@ -71,7 +71,7 @@ internal class StreamRoundTrip(context: Context, sizes: BufferSizes, format: Str
 
     private external fun resize(handle: Long, width: Int, height: Int, maxWidth: Int, maxHeight: Int)
 
-    private external fun detach(handle: Long)
+    private external fun detachAndRender(handle: Long): DetachedRender
 
     private external fun destroy(handle: Long): Long
 
