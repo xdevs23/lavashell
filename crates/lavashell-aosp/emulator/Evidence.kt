@@ -63,6 +63,13 @@ internal sealed class ColorExtra {
         override fun toFields() = mapOf("outside" to outside.toHexColor(), "inside" to inside.toHexColor())
     }
 
+    data class Detached(val outside: Int, val inside: Int) : ColorExtra() {
+        override fun toFields() = mapOf(
+            "outsideAfterDetach" to outside.toHexColor(),
+            "insideAfterDetach" to inside.toHexColor(),
+        )
+    }
+
     data class Yuv(val buffer: BufferDescription, val conversion: YcbcrConversion) : ColorExtra() {
         override fun toFields() = mapOf("buffer" to buffer.toJson(), "conversion" to conversion.toJson())
     }

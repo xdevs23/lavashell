@@ -142,6 +142,10 @@ native_methods! {
         });
     }
 
+    pub fn detach<'local>(env: EnvUnowned<'local>, _: JObject<'local>, handle: jlong) {
+        export(env, |_| with_round_trip(handle, |round_trip| round_trip.detach()));
+    }
+
     pub fn destroy<'local>(env: EnvUnowned<'local>, _: JObject<'local>, handle: jlong) -> jlong {
         export(env, |_| {
             let round_trip = with_round_trips(|round_trips| round_trips.take(handle))?;

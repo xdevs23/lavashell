@@ -38,6 +38,7 @@ internal class StreamRoundTripScenarios(
         recordReaderFormats()
         checkVirtualDisplay()
         checkGroupedStream()
+        checkDetachedStream()
         checkPrivateStream()
         checkSolidColorRenderer()
         checkYuvStream()
@@ -134,6 +135,24 @@ internal class StreamRoundTripScenarios(
                     StepResult(verdictOf(matches), latched.evidence.copy(extra = ColorExtra.Grouped(outside, inside))),
                 )
             }
+        }
+    }
+
+    private fun checkDetachedStream() {
+        openRoundTrip(BufferSizes(displaySize, displaySize), StreamFormat.Rgba8888).use { roundTrip ->
+            val latched = ColorDisplay.show(activity, main, roundTrip.surface(), Color.RED).use {
+                latchColorChange(roundTrip, NOTHING_SHOWN, Color.RED)
+            }
+            roundTrip.detach()
+            val (outside, inside) = roundTrip.renderGrouped(FADED_OPACITY)
+            val matches = latched.verdict == Verdict.Matched && outside == Color.BLACK && inside == Color.BLACK
+            report.add(
+                Step.DetachedStream,
+                StepResult(
+                    verdictOf(matches),
+                    latched.evidence.copy(extra = ColorExtra.Detached(outside, inside)),
+                ),
+            )
         }
     }
 

@@ -12,6 +12,7 @@ internal enum class Step(val id: String) {
     NewSurfaceAfterResize("new-surface-after-resize"),
     UnlatchedVirtualDisplay("unlatched-virtual-display"),
     GroupedStream("grouped-stream"),
+    DetachedStream("detached-stream"),
     PrivateStream("private-stream"),
     UnlatchedGpuFrames("unlatched-gpu-frames"),
     YuvStream("yuv-stream"),
