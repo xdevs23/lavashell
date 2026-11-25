@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod animator_scale;
 mod host_surface;
 mod input;
 mod motion;

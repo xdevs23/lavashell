@@ -107,8 +107,8 @@ pub enum Error {
     #[error("cannot read the configuration used by the Context")]
     ReadConfiguration(#[source] jni::errors::Error),
     #[cfg(target_os = "android")]
-    #[error("cannot read the animator duration scale")]
-    ReadAnimatorDurationScale(#[source] jni::errors::Error),
+    #[error("cannot read the animator duration scale setting or whether animators are enabled")]
+    ReadAnimatorScale(#[source] jni::errors::Error),
     #[cfg(target_os = "android")]
     #[error("the animator duration scale {scale} gives no animation speed")]
     ConvertAnimatorDurationScale {

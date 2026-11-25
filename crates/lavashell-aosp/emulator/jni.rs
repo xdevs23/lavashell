@@ -44,7 +44,7 @@ native_methods! {
             let configuration =
                 configuration_of(env, &context).map_err(NativeMethodError::ReadConfiguration)?;
             let animation_speed =
-                animation_speed_of(env).map_err(NativeMethodError::ReadAnimationSpeed)?;
+                animation_speed_of(env, &context).map_err(NativeMethodError::ReadAnimationSpeed)?;
             let format = to_stream_format(format)?;
             let round_trip =
                 StreamRoundTrip::new(sizes, format, display, configuration, animation_speed)?;
@@ -61,7 +61,7 @@ native_methods! {
             let configuration =
                 configuration_of(env, &context).map_err(NativeMethodError::ReadConfiguration)?;
             let animation_speed =
-                animation_speed_of(env).map_err(NativeMethodError::ReadAnimationSpeed)?;
+                animation_speed_of(env, &context).map_err(NativeMethodError::ReadAnimationSpeed)?;
             let gestures = (configuration.gestures).ok_or(NativeMethodError::UnusableGestures)?;
             new_host_settings_object(env, gestures, animation_speed, &configuration.system_palettes)
         })

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
+use crate::animator_scale::AnimatorScaleReading;
 use crate::error::ensure_no_exception;
 use crate::gestures::GestureReading;
 use crate::output::{DisplayReading, HostDisplay};
@@ -16,6 +17,10 @@ use lavashell_core::units::{Dp, Px, RefreshRate, Sp};
 const REFERENCES_PER_LOCALE: usize = 2;
 const TYPED_VALUE: &JNIStr = jni_str!("android/util/TypedValue");
 const VIEW_CONFIGURATION: &JNIStr = jni_str!("android/view/ViewConfiguration");
+const GLOBAL_SETTINGS: &JNIStr = jni_str!("android/provider/Settings$Global");
+const VALUE_ANIMATOR: &JNIStr = jni_str!("android/animation/ValueAnimator");
+// https://api.github.com/repos/aosp-mirror/platform_frameworks_base/git/blobs/1dbb6099f7504ed20d4715ecdc16d6bb86c97989
+const UNSET_ANIMATOR_DURATION_SCALE: jfloat = 1.0;
 // https://api.github.com/repos/aosp-mirror/platform_frameworks_base/git/blobs/9087a9a48a750a9e431faf97e9521d0e30437f93
 const FONT_SCALE_CONVERTER_TABLE_SIZES: [jfloat; 9] =
     [8.0, 10.0, 12.0, 14.0, 18.0, 20.0, 24.0, 30.0, 100.0];
@@ -34,19 +39,66 @@ pub fn configuration_of(
     Ok(HostConfiguration::from(reading))
 }
 
-pub fn animation_speed_of(env: &mut Env<'_>) -> Result<AnimationSpeed, Error> {
+pub fn animation_speed_of(
+    env: &mut Env<'_>,
+    context: &JObject<'_>,
+) -> Result<AnimationSpeed, Error> {
     ensure_no_exception(env)?;
-    let scale = env
-        .call_static_method(
-            jni_str!("android/animation/ValueAnimator"),
-            jni_str!("getDurationScale"),
-            jni_sig!("()F"),
-            &[],
-        )
-        .and_then(JValueOwned::f)
-        .map_err(Error::ReadAnimatorDurationScale)?;
-    AnimationSpeed::from_duration_scale(f64::from(scale))
-        .map_err(|source| Error::ConvertAnimatorDurationScale { scale, source })
+    let reading = read_animator_scale(env, context).map_err(Error::ReadAnimatorScale)?;
+    reading
+        .animation_speed()
+        .map_err(|source| Error::ConvertAnimatorDurationScale {
+            scale: reading.duration_scale_setting,
+            source,
+        })
+}
+
+fn read_animator_scale(
+    env: &mut Env<'_>,
+    context: &JObject<'_>,
+) -> jni::errors::Result<AnimatorScaleReading> {
+    Ok(AnimatorScaleReading {
+        animators_enabled: env
+            .call_static_method(
+                VALUE_ANIMATOR,
+                jni_str!("areAnimatorsEnabled"),
+                jni_sig!("()Z"),
+                &[],
+            )
+            .and_then(JValueOwned::z)?,
+        duration_scale_setting: animator_duration_scale_setting_of(env, context)?,
+    })
+}
+
+fn animator_duration_scale_setting_of(
+    env: &mut Env<'_>,
+    context: &JObject<'_>,
+) -> jni::errors::Result<jfloat> {
+    let resolver = object_of(
+        env,
+        context,
+        jni_str!("getContentResolver"),
+        jni_sig!("()Landroid/content/ContentResolver;"),
+    )?;
+    let name = env
+        .get_static_field(
+            GLOBAL_SETTINGS,
+            jni_str!("ANIMATOR_DURATION_SCALE"),
+            jni_sig!("Ljava/lang/String;"),
+        )?
+        .l()?;
+    let arguments = [
+        JValue::Object(&resolver),
+        JValue::Object(&name),
+        JValue::Float(UNSET_ANIMATOR_DURATION_SCALE),
+    ];
+    env.call_static_method(
+        GLOBAL_SETTINGS,
+        jni_str!("getFloat"),
+        jni_sig!("(Landroid/content/ContentResolver;Ljava/lang/String;F)F"),
+        &arguments,
+    )
+    .and_then(JValueOwned::f)
 }
 
 fn read_display(env: &mut Env<'_>, context: &JObject<'_>) -> jni::errors::Result<DisplayReading> {

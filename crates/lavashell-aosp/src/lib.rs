@@ -2,6 +2,7 @@
 
 #![cfg(any(target_os = "android", test))]
 
+mod animator_scale;
 #[cfg(target_os = "android")]
 mod aosp;
 mod buffer_importer;
