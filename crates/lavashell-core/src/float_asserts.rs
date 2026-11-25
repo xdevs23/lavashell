@@ -32,12 +32,20 @@ const STEPS: [Duration; 3] = [
     Duration::from_micros(100),
 ];
 
-pub(crate) fn closes_with_step(
+pub(crate) fn require_closing_with_step(
     order: f64,
     gap: impl FnMut(Duration) -> Result<f64, TestError>,
-) -> Result<bool, TestError> {
+) -> Result<(), TestError> {
     let gaps = STEPS.into_iter().map(gap).collect::<Result<Vec<_>, _>>()?;
-    Ok(STEPS.windows(2).zip(gaps.windows(2)).all(|(steps, gaps)| {
+    let closes = STEPS.windows(2).zip(gaps.windows(2)).all(|(steps, gaps)| {
         gaps[1] <= gaps[0] * steps[1].div_duration_f64(steps[0]).powf(order / 2.0)
-    }))
+    });
+    if closes {
+        Ok(())
+    } else {
+        Err(TestError::GapStaysOpen { order, gaps })
+    }
 }
+
+#[cfg(test)]
+mod tests;

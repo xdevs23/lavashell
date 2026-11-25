@@ -3,7 +3,7 @@ use super::tests::ms;
 use super::*;
 use crate::color::Color;
 use crate::color::samples::assert_shown_alike;
-use crate::float_asserts::closes_with_step;
+use crate::float_asserts::require_closing_with_step;
 use crate::preferences::MotionPreference;
 use crate::test_error::{TestError, TestResult};
 use crate::units::Finite;
@@ -154,7 +154,7 @@ fn a_keyframe_tangent_keeps_its_direction_in_the_space_of_the_segment_end() -> T
     let (end, start) = frames.sample(Duration::ZERO);
     let oklab = |vector: Vector<4>| end.at(vector).color.to_oklab();
     let along = |time: Finite| oklab(start.position.add(&start.velocity.scale(time)));
-    assert!(closes_with_step(2.0, |step| {
+    require_closing_with_step(2.0, |step| {
         let step = Finite::from(step);
         let (ahead, behind) = (along(step), along(-step));
         let span = (2 * step).get();
@@ -164,6 +164,5 @@ fn a_keyframe_tangent_keeps_its_direction_in_the_space_of_the_segment_end() -> T
             .zip(tangent)
             .map(|((ahead, behind), tangent)| ((ahead - behind) / span - tangent).abs())
             .fold(0.0, f64::max))
-    })?);
-    Ok(())
+    })
 }

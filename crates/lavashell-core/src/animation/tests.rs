@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::{
-    float_asserts::{assert_f64_eq, closes_with_step},
+    float_asserts::{assert_f64_eq, require_closing_with_step},
     geometry::*,
     output::finest_step,
     reactive::{Phase, Scope},
@@ -99,12 +99,15 @@ fn analytic_velocity_matches_the_derivative_in_all_damping_regimes() -> TestResu
         let time = Finite::try_new(0.087)?;
         let position_at = |seconds: Finite| spring.sample(&x, &v, seconds).0.0[0].get();
         let (_position_is_not_compared, Vector([speed])) = spring.sample(&x, &v, time);
-        let closes = closes_with_step(2.0, |step| {
+        require_closing_with_step(2.0, |step| {
             let step = Finite::from(step);
             let slope = (position_at(time + step) - position_at(time - step)) / (2 * step).get();
             Ok((slope - speed.get()).abs())
+        })
+        .map_err(|failure| TestError::SpringDamping {
+            damping,
+            source: Box::new(failure),
         })?;
-        assert!(closes, "{damping}");
     }
     Ok(())
 }
@@ -376,7 +379,7 @@ fn exact_easing_is_available_and_continuous_tweens_arrive_without_acceleration()
         );
         Ok(smooth.velocity().0[0].get().abs() / before.as_secs_f64())
     };
-    assert!(closes_with_step(1.0, acceleration)?);
+    require_closing_with_step(1.0, acceleration)?;
     host.advance(arrival);
     assert_f64_eq(smooth.get(), 100.0);
     assert!(!smooth.is_running());

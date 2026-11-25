@@ -71,6 +71,13 @@ pub(crate) enum TestError {
         expected: usize,
         found: usize,
     },
+    #[error("the gaps {gaps:?} do not close with order {order} as the step shrinks")]
+    GapStaysOpen { order: f64, gaps: Vec<f64> },
+    #[error("the spring with the damping {damping} fails its check")]
+    SpringDamping {
+        damping: f64,
+        source: Box<TestError>,
+    },
     #[error("no component failed in a frame where the test needs a failure")]
     NothingFailed,
     #[error("a component failed with another error than the test needs")]
