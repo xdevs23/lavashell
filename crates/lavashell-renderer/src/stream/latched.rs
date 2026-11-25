@@ -117,6 +117,16 @@ impl<I: ImportHandBack> LatchedFrames<I> {
         Ok(Latch::Frame(image))
     }
 
+    pub fn detach<S>(&mut self, stream: Stream<S>) -> Result<(), I::Error>
+    where
+        S: FrameSource<Frame = I::Frame>,
+    {
+        let released = self.unlatch(&stream.id);
+        drop(stream);
+        self.prune();
+        released
+    }
+
     fn import(
         &mut self,
         gpu: &mut I::Gpu,

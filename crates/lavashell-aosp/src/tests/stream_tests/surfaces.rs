@@ -107,7 +107,18 @@ fn a_removed_buffer_or_a_dropped_stream_drops_its_imports_and_its_frame() -> Res
     assert_eq!(producer.events(), [Event::ImportDropped(2)]);
 
     producer.clear_events();
-    assert!(renderer.streams.detach(&stream).is_some());
+    renderer.streams.detach(&stream)?;
+    assert_eq!(
+        producer.events(),
+        [
+            Event::Released {
+                id: 1,
+                fenced: true
+            },
+            Event::ReaderDeleted,
+            Event::ImportDropped(1),
+        ]
+    );
     let unbound = StreamImage {
         stream: StreamId::default(),
         generation: 1,
@@ -115,17 +126,6 @@ fn a_removed_buffer_or_a_dropped_stream_drops_its_imports_and_its_frame() -> Res
     };
     assert_eq!(renderer.render(&unbound)?, FrameOutcome::Shown);
     assert_eq!(renderer.pixel(MIDDLE, MIDDLE)?, [0; 4]);
-    assert_eq!(
-        producer.events(),
-        [
-            Event::ReaderDeleted,
-            Event::Released {
-                id: 1,
-                fenced: false
-            },
-            Event::ImportDropped(1),
-        ]
-    );
     Ok(())
 }
 
