@@ -19,6 +19,7 @@ mod host;
 #[cfg(target_os = "android")]
 mod host_jni;
 mod input;
+mod layout_direction;
 mod layout_size;
 #[cfg(target_os = "android")]
 mod motion_jni;

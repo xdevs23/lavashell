@@ -277,7 +277,7 @@ fn configuration(color_scheme: ColorScheme) -> HostConfiguration {
         color_scheme,
         locales: vec![langid!("en")],
         text_scaling: Some(TextScaling::default()),
-        layout_direction: LayoutDirection::RightToLeft,
+        layout_direction: Some(LayoutDirection::RightToLeft),
         gestures: Some(GESTURES),
         system_palettes: system_palettes(),
     }

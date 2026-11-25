@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::gestures::GestureReading;
 use crate::host::AospReports;
+use crate::layout_direction::LayoutDirectionReading;
 use crate::system_colors::SystemColorsReading;
 use icu_locale_core::{LanguageIdentifier, Locale};
 use lavashell_core::platform::{
@@ -16,7 +17,7 @@ pub struct HostConfiguration {
     pub color_scheme: ColorScheme,
     pub locales: Vec<LanguageIdentifier>,
     pub text_scaling: Option<TextScaling>,
-    pub layout_direction: LayoutDirection,
+    pub layout_direction: Option<LayoutDirection>,
     pub gestures: Option<GestureThresholds>,
     pub system_palettes: Arc<SystemPalettes>,
 }
@@ -25,7 +26,7 @@ pub(crate) struct ConfigurationReading {
     pub(crate) night_mode_active: bool,
     pub(crate) language_tags: Vec<String>,
     pub(crate) text_sizes: Vec<(Sp, Dp)>,
-    pub(crate) layout_direction: LayoutDirection,
+    pub(crate) layout_direction: LayoutDirectionReading,
     pub(crate) gestures: GestureReading,
     pub(crate) system_colors: SystemColorsReading,
 }
@@ -36,6 +37,8 @@ enum UnusableReading {
     TextSizes(Vec<(Sp, Dp)>),
     #[error("AOSP reported the gesture values {0:?}, which give no gesture thresholds")]
     Gestures(GestureReading),
+    #[error("AOSP reported the layout direction values {0:?}, which give no layout direction")]
+    LayoutDirection(LayoutDirectionReading),
 }
 
 impl From<ConfigurationReading> for HostConfiguration {
@@ -56,11 +59,15 @@ impl From<ConfigurationReading> for HostConfiguration {
         let gestures = usable(
             (reading.gestures.thresholds()).ok_or(UnusableReading::Gestures(reading.gestures)),
         );
+        let layout_direction = usable(
+            (reading.layout_direction.layout_direction())
+                .ok_or(UnusableReading::LayoutDirection(reading.layout_direction)),
+        );
         Self {
             color_scheme,
             locales,
             text_scaling,
-            layout_direction: reading.layout_direction,
+            layout_direction,
             gestures,
             system_palettes: Arc::new(SystemPalettes::from(reading.system_colors)),
         }
@@ -106,9 +113,9 @@ impl ReportedSettings {
         if let Some(text_scaling) = configuration.text_scaling {
             reports.report(SettingsEvent::TextScaling(text_scaling));
         }
-        reports.report(SettingsEvent::LayoutDirection(
-            configuration.layout_direction,
-        ));
+        if let Some(layout_direction) = configuration.layout_direction {
+            reports.report(SettingsEvent::LayoutDirection(layout_direction));
+        }
         if let Some(gestures) = configuration.gestures {
             reports.report(SettingsEvent::Gestures(gestures));
         }

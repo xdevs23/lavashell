@@ -2,6 +2,7 @@
 use super::system_colors::system_colors;
 use super::warnings;
 use crate::gestures::GestureReading;
+use crate::layout_direction::LayoutDirectionReading;
 use crate::platform::TestError;
 use crate::settings::{ConfigurationReading, HostConfiguration};
 use icu_locale_core::langid;
@@ -27,6 +28,17 @@ fn gestures() -> GestureThresholds {
     }
 }
 
+const LEFT_TO_RIGHT: i32 = 0;
+const RIGHT_TO_LEFT: i32 = 1;
+
+fn layout_direction_reading(direction: i32) -> LayoutDirectionReading {
+    LayoutDirectionReading {
+        direction,
+        left_to_right: LEFT_TO_RIGHT,
+        right_to_left: RIGHT_TO_LEFT,
+    }
+}
+
 fn unscaled_sizes() -> Vec<(Sp, Dp)> {
     vec![(12.sp(), 12.dp()), (30.sp(), 30.dp())]
 }
@@ -36,7 +48,7 @@ fn reading() -> ConfigurationReading {
         night_mode_active: false,
         language_tags: Vec::new(),
         text_sizes: unscaled_sizes(),
-        layout_direction: LayoutDirection::LeftToRight,
+        layout_direction: layout_direction_reading(LEFT_TO_RIGHT),
         gestures: gesture_reading(),
         system_colors: system_colors(),
     }
@@ -47,7 +59,7 @@ fn configuration() -> HostConfiguration {
         color_scheme: ColorScheme::Light,
         locales: Vec::new(),
         text_scaling: TextScaling::table(unscaled_sizes()),
-        layout_direction: LayoutDirection::LeftToRight,
+        layout_direction: Some(LayoutDirection::LeftToRight),
         gestures: Some(gestures()),
         system_palettes: system_palettes(),
     }
@@ -79,12 +91,12 @@ fn a_configuration_reading_maps_the_text_sizes_and_sets_the_layout_direction() {
     let doubled_up_to_large = vec![(12.sp(), 24.dp()), (30.sp(), 38.dp()), (100.sp(), 100.dp())];
     let reading = ConfigurationReading {
         text_sizes: doubled_up_to_large.clone(),
-        layout_direction: LayoutDirection::RightToLeft,
+        layout_direction: layout_direction_reading(RIGHT_TO_LEFT),
         ..reading()
     };
     let configuration = HostConfiguration {
         text_scaling: TextScaling::table(doubled_up_to_large),
-        layout_direction: LayoutDirection::RightToLeft,
+        layout_direction: Some(LayoutDirection::RightToLeft),
         ..configuration()
     };
     assert_eq!(HostConfiguration::from(reading), configuration);
@@ -122,6 +134,21 @@ fn a_gesture_reading_with_a_negative_timeout_returns_no_gestures_and_a_warning()
     };
     let warned = warnings(|| {
         assert_eq!(HostConfiguration::from(reading).gestures, None);
+        Ok(())
+    })?;
+    assert_eq!(warned.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_layout_direction_that_is_neither_published_direction_returns_no_direction_and_a_warning()
+-> Result<(), TestError> {
+    let reading = ConfigurationReading {
+        layout_direction: layout_direction_reading(RIGHT_TO_LEFT + 1),
+        ..reading()
+    };
+    let warned = warnings(|| {
+        assert_eq!(HostConfiguration::from(reading).layout_direction, None);
         Ok(())
     })?;
     assert_eq!(warned.len(), 1);

@@ -3,6 +3,7 @@ use crate::Error;
 use crate::animator_scale::AnimatorScaleReading;
 use crate::error::ensure_no_exception;
 use crate::gestures::GestureReading;
+use crate::layout_direction::LayoutDirectionReading;
 use crate::output::{DisplayReading, HostDisplay};
 use crate::settings::{ConfigurationReading, HostConfiguration};
 use crate::system_colors::SystemColorsReading;
@@ -11,11 +12,12 @@ use jni::signature::MethodSignature;
 use jni::strings::JNIStr;
 use jni::sys::{jboolean, jfloat, jint};
 use jni::{Env, JValue, JValueOwned, jni_sig, jni_str};
-use lavashell_core::platform::{AnimationSpeed, LayoutDirection};
+use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::units::{Dp, Px, RefreshRate, Sp};
 
 const REFERENCES_PER_LOCALE: usize = 2;
 const TYPED_VALUE: &JNIStr = jni_str!("android/util/TypedValue");
+const VIEW: &JNIStr = jni_str!("android/view/View");
 const VIEW_CONFIGURATION: &JNIStr = jni_str!("android/view/ViewConfiguration");
 const GLOBAL_SETTINGS: &JNIStr = jni_str!("android/provider/Settings$Global");
 const VALUE_ANIMATOR: &JNIStr = jni_str!("android/animation/ValueAnimator");
@@ -198,7 +200,7 @@ fn read_configuration(
         night_mode_active: bool_of(env, &configuration, jni_str!("isNightModeActive"))?,
         language_tags: language_tags(env, &configuration)?,
         text_sizes: text_sizes(env, &metrics, pixels_per_dp)?,
-        layout_direction: layout_direction_of(env, &configuration)?,
+        layout_direction: layout_direction_reading(env, &configuration)?,
         gestures: gesture_reading(env, context, pixels_per_dp)?,
         system_colors: SystemColorsReading::read(|resource| color_int_of(env, context, resource))?,
     })
@@ -303,20 +305,14 @@ fn applied_dimension(
     .and_then(JValueOwned::f)
 }
 
-fn layout_direction_of(
+fn layout_direction_reading(
     env: &mut Env<'_>,
     configuration: &JObject<'_>,
-) -> jni::errors::Result<LayoutDirection> {
-    let direction = int_of(env, configuration, jni_str!("getLayoutDirection"))?;
-    let right_to_left = static_int_of(
-        env,
-        jni_str!("android/view/View"),
-        jni_str!("LAYOUT_DIRECTION_RTL"),
-    )?;
-    Ok(if direction == right_to_left {
-        LayoutDirection::RightToLeft
-    } else {
-        LayoutDirection::LeftToRight
+) -> jni::errors::Result<LayoutDirectionReading> {
+    Ok(LayoutDirectionReading {
+        direction: int_of(env, configuration, jni_str!("getLayoutDirection"))?,
+        left_to_right: static_int_of(env, VIEW, jni_str!("LAYOUT_DIRECTION_LTR"))?,
+        right_to_left: static_int_of(env, VIEW, jni_str!("LAYOUT_DIRECTION_RTL"))?,
     })
 }
 
