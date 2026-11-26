@@ -20,7 +20,7 @@ pub use error::{Error, reject_failures};
 pub use frame_log::{FrameLog, run, run_observed};
 pub use lavashell_lucide as lucide;
 pub use next_steps::{ExampleError, ExampleStep};
-pub use palette::{TEAL_PALETTE, TealPalette};
+pub use palette::{TEAL_PALETTE, TealPalette, body_text, provide_teal_styles};
 pub use report::{exit_code, report, report_failure};
 pub use samples::{HARBOR_LIGHTS, SampleTrack, UNDERTOW};
 pub use theme::{Theme, ThemeChoice, ThemeSwitchColors};

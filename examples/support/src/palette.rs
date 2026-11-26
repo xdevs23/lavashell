@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::{BODY, Theme};
 use lavashell::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,10 +44,44 @@ impl TealPalette {
     pub fn of(scheme: ColorScheme) -> Self {
         scheme.select(Self::DARK, Self::LIGHT)
     }
+
+    #[must_use]
+    pub fn tooltip_style(&self) -> TooltipStyle {
+        TooltipStyle {
+            text: body_text(self.text).size(12.sp()),
+            background: self.sidebar,
+            border: BorderStyle {
+                color: self.line,
+                width: constant!(NonNegativeDp::try_new(Dp::new(1.0))),
+                radius: 6.dp(),
+            },
+            padding: Insets::xy(10.dp(), 7.dp()),
+            gap: 8.dp(),
+        }
+    }
 }
 
 pub static TEAL_PALETTE: Local<TealPalette> =
     Local::platform(|platform| TealPalette::of(platform.color_scheme));
+
+#[must_use]
+pub fn body_text(color: Color) -> TextStyle {
+    TextStyle::new(BODY, 14.sp(), color)
+}
+
+pub fn provide_teal_styles(
+    ui: &mut Ui,
+    theme: &Theme,
+    interaction_style: fn(&TealPalette) -> InteractionStyle,
+    children: impl FnOnce(&mut Ui),
+) {
+    theme.provide(ui, &TEAL_PALETTE, TealPalette::of, |ui| {
+        let colors = ui.local(&TEAL_PALETTE);
+        ui.provide(&TEXT_STYLE, body_text(colors.text), |ui| {
+            ui.provide(&INTERACTION_STYLE, interaction_style(&colors), children);
+        });
+    });
+}
 
 #[cfg(test)]
 mod tests;

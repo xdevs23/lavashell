@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::catalog::{Album, AlbumId, Cover};
-use crate::theme::{body, title};
+use crate::theme::title;
 use lavashell::prelude::*;
+use lavashell_example_support::body_text;
 
 const COVER_INK: Color = Color::rgb(0x00f6_f0df);
 
@@ -141,7 +142,7 @@ fn cover_text(d: &mut Drawing<'_>, album: &Album) {
     d.text(
         album.artist.to_uppercase(),
         Rect::new(width * 0.08, height * 0.86, width * 0.84, height * 0.07),
-        body(COVER_INK)
+        body_text(COVER_INK)
             .size(Sp::new(height_in_dp * 0.037).min(9.sp()))
             .letter_spacing(0.24.em()),
     );

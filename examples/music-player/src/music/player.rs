@@ -7,9 +7,9 @@ use super::{
     screen::Screen,
     tag::Tag,
 };
-use crate::theme::scope;
+use crate::theme::interaction_style;
 use lavashell::prelude::*;
-use lavashell_example_support::{Layout, TEAL_PALETTE, Theme};
+use lavashell_example_support::{Layout, TEAL_PALETTE, Theme, provide_teal_styles};
 use std::time::Duration;
 
 pub const PLAYER_HEIGHT: Dp = Dp::new(104.0);
@@ -184,7 +184,9 @@ pub fn panel(ui: &mut Ui, model: &State<Model>, theme: &Theme, icons: Icons) {
         icons,
         layout: Layout::Regular,
     };
-    scope(ui, theme, |ui| player(ui, model, screen));
+    provide_teal_styles(ui, theme, interaction_style, |ui| {
+        player(ui, model, screen);
+    });
 }
 
 pub(super) fn duration(time: Duration) -> String {

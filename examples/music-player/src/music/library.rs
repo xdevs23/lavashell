@@ -10,12 +10,16 @@ use super::{
     tag::Tag,
     tracks::track_list,
 };
-use crate::theme::{scope, title};
+use crate::theme::{interaction_style, title};
 use lavashell::prelude::*;
-use lavashell_example_support::{Breakpoint, Layout, TEAL_PALETTE, Theme, ThemeSwitchColors};
+use lavashell_example_support::{
+    Breakpoint, Layout, TEAL_PALETTE, Theme, ThemeSwitchColors, provide_teal_styles,
+};
 
 pub fn music(ui: &mut Ui, model: &State<Model>, theme: &Theme, icons: Icons) {
-    scope(ui, theme, |ui| music_content(ui, model, theme, icons));
+    provide_teal_styles(ui, theme, interaction_style, |ui| {
+        music_content(ui, model, theme, icons);
+    });
 }
 
 fn music_content(ui: &mut Ui, model: &State<Model>, theme: &Theme, icons: Icons) {
