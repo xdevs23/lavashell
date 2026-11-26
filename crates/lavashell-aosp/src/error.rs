@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #[cfg(target_os = "android")]
+use crate::animator_scale::UnusableDurationScale;
+#[cfg(target_os = "android")]
 use crate::motion_jni::MalformedMotion;
 use crate::platform::ndk::media_error::MediaError;
 use crate::platform::{PropertiesError, ReleaseError};
-#[cfg(target_os = "android")]
-use lavashell_core::animation::PlaybackRateError;
 use lavashell_core::prelude::StreamId;
 use lavashell_core::units::NumberError;
 use lavashell_error_chain::message_chain;
@@ -110,12 +110,8 @@ pub enum Error {
     #[error("cannot read the animator duration scale setting or whether animators are enabled")]
     ReadAnimatorScale(#[source] jni::errors::Error),
     #[cfg(target_os = "android")]
-    #[error("the animator duration scale {scale} gives no animation speed")]
-    ConvertAnimatorDurationScale {
-        scale: f32,
-        #[source]
-        source: PlaybackRateError,
-    },
+    #[error(transparent)]
+    ConvertAnimatorDurationScale(UnusableDurationScale),
     #[error("{}", in_order(.0))]
     Several(Vec<Error>),
 }

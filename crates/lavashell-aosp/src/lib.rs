@@ -36,6 +36,7 @@ mod surface_jni;
 mod surface_stream;
 mod system_colors;
 
+pub use animator_scale::UnusableDurationScale;
 #[cfg(target_os = "android")]
 pub use aosp::Aosp;
 pub use buffer_sizes::{BufferSizes, BufferSizesError};

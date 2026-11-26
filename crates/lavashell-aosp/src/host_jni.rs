@@ -49,10 +49,7 @@ pub fn animation_speed_of(
     let reading = read_animator_scale(env, context).map_err(Error::ReadAnimatorScale)?;
     reading
         .animation_speed()
-        .map_err(|source| Error::ConvertAnimatorDurationScale {
-            scale: reading.duration_scale_setting,
-            source,
-        })
+        .map_err(Error::ConvertAnimatorDurationScale)
 }
 
 fn read_animator_scale(
