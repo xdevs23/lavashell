@@ -4,7 +4,7 @@ use lavashell_core::output::MonitorInfo;
 use lavashell_core::reactive::State;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::View;
-use lavashell_platform::{OutputId, SurfaceEvent, SurfaceRequest};
+use lavashell_platform::{OutputId, SurfaceRequest};
 use std::collections::BTreeMap;
 
 type Factory<P> = Box<dyn FnMut(State<MonitorInfo>) -> Vec<(P, View)>>;
@@ -57,7 +57,7 @@ impl<P> PanelsPerOutput<P> {
     ) -> Vec<SurfaceRequest> {
         (self.groups.remove(&output).into_iter())
             .flat_map(|group| group.surfaces)
-            .filter_map(|surface| surfaces.handle(surface, &SurfaceEvent::Closed))
+            .filter_map(|surface| surfaces.close(surface))
             .collect()
     }
 }

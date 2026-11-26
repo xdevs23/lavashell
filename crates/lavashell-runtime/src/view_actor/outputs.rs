@@ -7,9 +7,7 @@ use crate::surface_records::SurfaceRecords;
 use lavashell_core::output::MonitorInfo;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::View;
-use lavashell_platform::{
-    HostFacts, OutputEvent, OutputId, SessionLockEvent, SurfaceEvent, SurfaceRequest,
-};
+use lavashell_platform::{HostFacts, OutputEvent, OutputId, SessionLockEvent, SurfaceRequest};
 use std::time::Duration;
 
 pub(super) struct Outputs {
@@ -76,7 +74,7 @@ impl Outputs {
         if let Some(lock) = &mut self.session_lock
             && let Some(surface) = lock.remove_output(output)
         {
-            closed.extend(records.handle(surface, &SurfaceEvent::Closed));
+            closed.extend(records.close(surface));
         }
         closed
     }
