@@ -39,7 +39,6 @@ pub mod prelude {
     pub use lavashell_core::prelude::*;
     pub use lavashell_renderer::{Fonts, Painter};
     pub use lavashell_renderer_vulkan::VulkanRenderer;
-    pub use lavashell_runtime::App;
     pub use lavashell_runtime::clipboard::{Clipboard, Error as ClipboardError};
     pub use lavashell_runtime::drag::Error as DragError;
     pub use lavashell_runtime::drag::{DragGesture, DragRequest, DropEvent};
@@ -53,4 +52,5 @@ pub mod prelude {
     pub use lavashell_runtime::view_messages::{Error as MessageError, MessageSender};
     pub use lavashell_runtime::watches::Error as WatchError;
     pub use lavashell_runtime::window::Window;
+    pub use lavashell_runtime::{App, OutputId};
 }

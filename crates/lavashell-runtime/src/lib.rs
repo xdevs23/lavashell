@@ -55,7 +55,7 @@ mod window_requests;
 
 pub use app::{App, SetupError};
 pub use controls_actor::ControlsError;
-pub use lavashell_platform::Capability;
+pub use lavashell_platform::{Capability, OutputId, WindowPlacement};
 pub use panels::{KeyboardPolicy, PanelOptions};
 pub use renderer_actor::RendererError;
 pub use run::{RunError, run, run_with_backend};

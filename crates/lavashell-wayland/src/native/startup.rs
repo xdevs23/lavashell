@@ -5,10 +5,10 @@ use super::{NativeRole, SurfaceProtocols};
 use crate::bind::{bind_global, bind_optional};
 use crate::logical::to_protocol_size;
 use crate::sctk;
-use crate::translator::Translator;
+use crate::translator::{PlacedWindow, Translator};
 use lavashell_platform::{Capability, WindowRole};
 use sctk::reexports::client::globals::GlobalList;
-use sctk::reexports::client::protocol::wl_surface;
+use sctk::reexports::client::protocol::{wl_output, wl_surface};
 use sctk::reexports::client::{Proxy, QueueHandle};
 use sctk::reexports::protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 use sctk::shell::WaylandSurface;
@@ -43,6 +43,7 @@ impl SurfaceProtocols {
         &self,
         wl: &wl_surface::WlSurface,
         window: &WindowRole,
+        placed: &PlacedWindow<wl_output::WlOutput>,
         qh: &QueueHandle<Translator>,
     ) -> Result<(NativeRole, RoleControl), WindowError> {
         let xdg = self.xdg.as_ref().ok_or(WindowError::NoXdgShell)?;
@@ -60,8 +61,9 @@ impl SurfaceProtocols {
             })
             .transpose()?;
         native.set_min_size(min_size);
-        if window.fullscreen {
-            native.set_fullscreen(None);
+        match placed {
+            PlacedWindow::Windowed => {}
+            PlacedWindow::Fullscreen(output) => native.set_fullscreen(output.as_ref()),
         }
         native.commit();
         Ok((

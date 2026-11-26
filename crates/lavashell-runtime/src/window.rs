@@ -6,7 +6,9 @@ use lavashell_core::geometry::Size;
 use lavashell_core::output::{HdrMetadata, OutputRequest};
 use lavashell_core::units::{Dp, NonNegativeDp, NumberError, PositiveDp};
 use lavashell_core::view::{Proposal, TextMeasurer, View};
-use lavashell_platform::{Role, SurfaceAppearance, SurfaceSpec, WindowRole};
+use lavashell_platform::{
+    OutputId, Role, SurfaceAppearance, SurfaceSpec, WindowPlacement, WindowRole,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OpeningSize {
@@ -39,7 +41,7 @@ pub struct Window {
     pub size: Option<Size>,
     pub app_id: String,
     pub min_size: Option<Size>,
-    pub fullscreen: bool,
+    pub placement: WindowPlacement,
     pub opening_size: OpeningSize,
 }
 
@@ -60,7 +62,7 @@ impl Window {
             size: None,
             app_id: app_id.into(),
             min_size: None,
-            fullscreen: false,
+            placement: WindowPlacement::Windowed,
             opening_size: Self::DEFAULT_OPENING_SIZE,
         }
     }
@@ -109,7 +111,19 @@ impl Window {
 
     #[must_use]
     pub fn fullscreen(mut self, enabled: bool) -> Self {
-        self.fullscreen = enabled;
+        self.placement = if enabled {
+            WindowPlacement::Fullscreen { output: None }
+        } else {
+            WindowPlacement::Windowed
+        };
+        self
+    }
+
+    #[must_use]
+    pub fn fullscreen_on(mut self, output: OutputId) -> Self {
+        self.placement = WindowPlacement::Fullscreen {
+            output: Some(output),
+        };
         self
     }
 
@@ -140,7 +154,7 @@ impl Window {
                 title: self.title.clone(),
                 app_id: self.app_id.clone(),
                 min_size: self.min_size,
-                fullscreen: self.fullscreen,
+                placement: self.placement,
                 draws_decorations: self.shape.is_some(),
             }),
         })

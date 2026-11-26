@@ -117,7 +117,7 @@ fn the_spec_carries_every_setting_of_the_window() -> Result<(), surface_records:
     let window = Window::new("Title", "org.example.Title")
         .size(400.dp(), 300.dp())
         .min_size(200.dp(), 100.dp())
-        .fullscreen(true)
+        .fullscreen_on(OutputId(1))
         .background_blur(true)
         .transparent(true)
         .hdr_metadata(metadata)
@@ -134,10 +134,34 @@ fn the_spec_carries_every_setting_of_the_window() -> Result<(), surface_records:
             title: "Title".into(),
             app_id: "org.example.Title".into(),
             min_size: Some(Size::new(200.dp(), 100.dp())),
-            fullscreen: true,
+            placement: WindowPlacement::Fullscreen {
+                output: Some(OutputId(1)),
+            },
             draws_decorations: false,
         }),
     };
     assert_eq!(window.spec(&mut spacer_view(), &mut NoText)?, expected);
     Ok(())
+}
+
+#[test]
+fn a_window_opens_windowed_until_it_asks_for_fullscreen_anywhere_or_on_one_output() {
+    let window = Window::new("Title", "org.example.Title");
+    assert_eq!(window.placement, WindowPlacement::Windowed);
+    let anywhere = window.clone().fullscreen(true);
+    assert_eq!(
+        anywhere.placement,
+        WindowPlacement::Fullscreen { output: None }
+    );
+    let on_output = anywhere.fullscreen_on(OutputId(2));
+    assert_eq!(
+        on_output.placement,
+        WindowPlacement::Fullscreen {
+            output: Some(OutputId(2))
+        }
+    );
+    assert_eq!(
+        on_output.fullscreen(false).placement,
+        WindowPlacement::Windowed
+    );
 }

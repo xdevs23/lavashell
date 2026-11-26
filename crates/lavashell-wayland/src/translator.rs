@@ -20,6 +20,7 @@ mod touch;
 pub use error::ConnectionError;
 pub use error::EventLoopError;
 pub(crate) use links::ViewLink;
+pub(crate) use placed_role::PlacedWindow;
 pub(crate) use state::Translator;
 
 use crate::Error;

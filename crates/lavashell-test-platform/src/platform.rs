@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::sync::{Arc, mpsc};
 
-const OUTPUT: OutputId = OutputId(0);
+pub(crate) const OUTPUT: OutputId = OutputId(0);
 
 pub struct ScriptedHost {
     pub(crate) script: HostScript,

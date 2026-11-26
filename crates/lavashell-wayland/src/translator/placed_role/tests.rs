@@ -32,19 +32,55 @@ fn panel_on(output: Option<OutputId>) -> Result<PanelRole, TestError> {
     })
 }
 
-#[test]
-fn a_window_is_placed_without_an_output() {
-    let window = WindowRole {
+fn window_placed(placement: WindowPlacement) -> WindowRole {
+    WindowRole {
         title: "window".to_owned(),
         app_id: "test.app".to_owned(),
         min_size: None,
-        fullscreen: false,
+        placement,
         draws_decorations: true,
-    };
-    let role = Role::Window(window.clone());
+    }
+}
+
+#[test]
+fn a_windowed_window_is_placed_without_an_output() {
+    let window = window_placed(WindowPlacement::Windowed);
+    assert_eq!(
+        PlacedRole::place(&Role::Window(window.clone()), find_known),
+        Ok(PlacedRole::Window(&window, PlacedWindow::Windowed))
+    );
+}
+
+#[test]
+fn a_fullscreen_window_is_placed_on_its_known_output_or_on_none_it_names() {
+    let on_known = window_placed(WindowPlacement::Fullscreen {
+        output: Some(KNOWN),
+    });
+    let anywhere = window_placed(WindowPlacement::Fullscreen { output: None });
+    assert_eq!(
+        PlacedRole::place(&Role::Window(on_known.clone()), find_known),
+        Ok(PlacedRole::Window(
+            &on_known,
+            PlacedWindow::Fullscreen(Some(KNOWN_OUTPUT))
+        ))
+    );
+    assert_eq!(
+        PlacedRole::place(&Role::Window(anywhere.clone()), find_known),
+        Ok(PlacedRole::Window(
+            &anywhere,
+            PlacedWindow::Fullscreen(None)
+        ))
+    );
+}
+
+#[test]
+fn a_fullscreen_window_on_an_unknown_output_is_refused_as_an_unknown_output() {
+    let role = Role::Window(window_placed(WindowPlacement::Fullscreen {
+        output: Some(UNKNOWN),
+    }));
     assert_eq!(
         PlacedRole::place(&role, find_known),
-        Ok(PlacedRole::Window(&window))
+        Err(CreateRefusal::UnknownOutput(UNKNOWN))
     );
 }
 

@@ -27,7 +27,7 @@ use lavashell_platform::{
     CreateRefusal, DeviceEvent, InputRequest, OutputEvent, OutputId, PlatformEvent, PlatformLinks,
     PlatformRequest, Reports, Role, SettingsEvent, StreamTask, SurfaceAppearance,
     SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
-    WatchEvent, WatchRequest, WindowRole,
+    WatchEvent, WatchRequest, WindowPlacement, WindowRole,
 };
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -206,7 +206,7 @@ fn create(surface: SurfaceId) -> SurfaceRequest {
             title: "app".to_owned(),
             app_id: "test.app".to_owned(),
             min_size: None,
-            fullscreen: false,
+            placement: WindowPlacement::Windowed,
             draws_decorations: false,
         }),
     )

@@ -66,7 +66,7 @@ pub use settings::SettingsEvent;
 pub use streams::StreamTask;
 pub use surface::{
     Attach, CreateRefusal, PanelRole, Role, SurfaceAlpha, SurfaceAppearance, SurfaceEvent,
-    SurfaceRequest, SurfaceSpec, WindowRole,
+    SurfaceRequest, SurfaceSpec, WindowPlacement, WindowRole,
 };
 pub use surface_renderer::{Drawn, Reattach, SurfaceRenderer};
 pub use timing::TimingEvent;

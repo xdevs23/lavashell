@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::capture::{CaptureMode, ShownFrame};
 use crate::host_renderer::host_color_space;
+use crate::platform::OUTPUT;
 use crate::{Error, FrameCapture};
 use lavashell_actor::Sender;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::Density;
 use lavashell_core::window::{WindowCapabilities, WindowState};
 use lavashell_platform::{
-    HeadlessRendererBackend, Reports, Role, SurfaceAttachment, SurfaceEvent, SurfaceSpec,
-    WindowControlRequest,
+    CreateRefusal, HeadlessRendererBackend, PlatformEvent, Reports, Role, SurfaceAttachment,
+    SurfaceEvent, SurfaceSpec, WindowControlRequest, WindowPlacement,
 };
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -61,6 +62,10 @@ impl<B: HeadlessRendererBackend> Windows<B> {
         surface: SurfaceId,
         spec: SurfaceSpec,
     ) {
+        if let Err(refusal) = known_output(&spec.role) {
+            reports.report(PlatformEvent::CreateRefused(surface, refusal));
+            return;
+        }
         let control = FrameCapture::new(
             surface,
             host_color_space(spec.appearance.output.profile),
@@ -158,12 +163,19 @@ impl<B: HeadlessRendererBackend> Windows<B> {
     }
 }
 
+fn known_output(role: &Role) -> Result<(), CreateRefusal> {
+    match role.output() {
+        Some(output) if output != OUTPUT => Err(CreateRefusal::UnknownOutput(output)),
+        Some(_) | None => Ok(()),
+    }
+}
+
 fn opened_window_state(role: &Role) -> Option<WindowState> {
     let Role::Window(window) = role else {
         return None;
     };
     Some(WindowState {
-        fullscreen: window.fullscreen,
+        fullscreen: matches!(window.placement, WindowPlacement::Fullscreen { .. }),
         capabilities: WindowCapabilities::all(),
         ..WindowState::default()
     })

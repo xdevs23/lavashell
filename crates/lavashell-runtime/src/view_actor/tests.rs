@@ -17,7 +17,7 @@ use lavashell_core::units::{Density, DpExt};
 use lavashell_core::view::View;
 use lavashell_platform::{
     OutputId, Readiness, Role, SettingsEvent, SurfaceAppearance, SurfaceRequest, SurfaceSpec,
-    WatchEvent, WatchId, WatchRequest, WindowRole,
+    WatchEvent, WatchId, WatchRequest, WindowPlacement, WindowRole,
 };
 use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
 use rustix::event::{EventfdFlags, eventfd};
@@ -136,7 +136,7 @@ fn a_window_is_requested_as_its_description_says() -> TestResult {
                 title: "player".to_owned(),
                 app_id: "test.app".to_owned(),
                 min_size: Some(Size::new(200.dp(), 100.dp())),
-                fullscreen: true,
+                placement: WindowPlacement::Fullscreen { output: None },
                 draws_decorations: false,
             }),
         }),

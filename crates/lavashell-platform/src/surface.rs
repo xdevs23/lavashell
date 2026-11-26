@@ -152,13 +152,40 @@ pub enum Role {
     Lock { output: OutputId },
 }
 
+impl Role {
+    #[must_use]
+    pub fn output(&self) -> Option<OutputId> {
+        match self {
+            Self::Window(window) => window.placement.output(),
+            Self::Panel(panel) => panel.output,
+            Self::Lock { output } => Some(*output),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowRole {
     pub title: String,
     pub app_id: String,
     pub min_size: Option<Size>,
-    pub fullscreen: bool,
+    pub placement: WindowPlacement,
     pub draws_decorations: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowPlacement {
+    Windowed,
+    Fullscreen { output: Option<OutputId> },
+}
+
+impl WindowPlacement {
+    #[must_use]
+    pub fn output(self) -> Option<OutputId> {
+        match self {
+            Self::Windowed => None,
+            Self::Fullscreen { output } => output,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
