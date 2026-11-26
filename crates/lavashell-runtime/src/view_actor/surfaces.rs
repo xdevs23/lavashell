@@ -106,15 +106,21 @@ impl<P: Platform> ViewActor<P> {
     }
 
     pub(super) fn execute_surface_requests(&mut self) -> Result<(), ViewError> {
-        for request in self.surfaces.take_requests() {
-            match request {
-                SurfaceRequest::Destroy(id) => self.forget_surface(id)?,
-                SurfaceRequest::DetachWindow(id) => self.forget_window(id),
-                SurfaceRequest::Create { .. } | SurfaceRequest::Release(_) => {}
-            }
-            self.request(PlatformRequest::Surface(request))?;
+        (self.surfaces.take_requests())
+            .into_iter()
+            .try_for_each(|request| self.execute_surface_request(request))
+    }
+
+    pub(super) fn execute_surface_request(
+        &mut self,
+        request: SurfaceRequest,
+    ) -> Result<(), ViewError> {
+        match request {
+            SurfaceRequest::Destroy(id) => self.forget_surface(id)?,
+            SurfaceRequest::DetachWindow(id) => self.forget_window(id),
+            SurfaceRequest::Create { .. } | SurfaceRequest::Release(_) => {}
         }
-        Ok(())
+        self.request(PlatformRequest::Surface(request))
     }
 
     fn forget_surface(&mut self, id: SurfaceId) -> Result<(), ViewError> {

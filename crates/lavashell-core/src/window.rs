@@ -90,17 +90,24 @@ pub enum WindowRequest {
     Minimize,
     SetFullscreen(bool),
     ShowMenu(Point),
+    Close,
 }
 
 impl WindowRequest {
     #[must_use]
-    pub const fn required_control(self) -> WindowControl {
+    pub const fn required_control(self) -> Option<WindowControl> {
         match self {
-            Self::SetMaximized(_) => WindowControl::Maximize,
-            Self::Minimize => WindowControl::Minimize,
-            Self::SetFullscreen(_) => WindowControl::Fullscreen,
-            Self::ShowMenu(_) => WindowControl::WindowMenu,
+            Self::SetMaximized(_) => Some(WindowControl::Maximize),
+            Self::Minimize => Some(WindowControl::Minimize),
+            Self::SetFullscreen(_) => Some(WindowControl::Fullscreen),
+            Self::ShowMenu(_) => Some(WindowControl::WindowMenu),
+            Self::Close => None,
         }
+    }
+
+    #[must_use]
+    pub fn control_missing_from(self, capabilities: WindowCapabilities) -> Option<WindowControl> {
+        (self.required_control()).filter(|&control| !capabilities.contains(control))
     }
 }
 
@@ -147,11 +154,12 @@ impl WindowHandle {
     }
 
     pub fn request(&self, request: WindowRequest) -> Result<(), WindowRequestRefusal> {
-        let control = request.required_control();
-        if !self.offers(control) {
+        if let Some(control) = request.control_missing_from(self.state.capabilities) {
             return Err(WindowRequestRefusal::NotOffered(control));
         }
-        let requests = (self.requests.upgrade()).ok_or(WindowRequestRefusal::WindowClosed)?;
+        let requests = (self.requests.upgrade())
+            .filter(|requests| !requests.borrow().contains(&WindowRequest::Close))
+            .ok_or(WindowRequestRefusal::WindowClosed)?;
         requests.borrow_mut().push(request);
         Ok(())
     }

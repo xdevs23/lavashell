@@ -11,7 +11,7 @@ const PRESS: PointerPress = PointerPress {
 };
 
 #[test]
-fn each_request_names_its_window_and_the_menu_opens_from_the_last_press() {
+fn each_control_request_names_its_window_and_the_menu_opens_from_the_last_press() {
     let at = Point::new(212.dp(), 23.dp());
     let requests = [
         WindowRequest::SetMaximized(true),
@@ -19,7 +19,7 @@ fn each_request_names_its_window_and_the_menu_opens_from_the_last_press() {
         WindowRequest::SetFullscreen(false),
         WindowRequest::ShowMenu(at),
     ]
-    .map(|request| to_window_control_request(WINDOW, request, Some(PRESS)));
+    .map(|request| route_window_request(WINDOW, request, Some(PRESS)));
     let expected = [
         WindowControlRequest::SetMaximized {
             surface: WINDOW,
@@ -36,12 +36,12 @@ fn each_request_names_its_window_and_the_menu_opens_from_the_last_press() {
             at,
         },
     ]
-    .map(Some);
+    .map(|control| Some(WindowRequestRoute::Platform(control)));
     assert_eq!(requests, expected);
 }
 
 #[test]
 fn the_menu_does_not_open_without_a_press_on_the_window() {
     let menu = WindowRequest::ShowMenu(Point::new(1.dp(), 1.dp()));
-    assert_eq!(to_window_control_request(WINDOW, menu, None), None);
+    assert_eq!(route_window_request(WINDOW, menu, None), None);
 }

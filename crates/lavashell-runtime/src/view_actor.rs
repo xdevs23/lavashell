@@ -28,7 +28,7 @@ use crate::scheduler::{Redraw, RedrawPolicy, SchedulerInput, SchedulerOutput};
 use crate::session_lock::LockConfiguration;
 use crate::view_actions::ActionQueue;
 use crate::view_messages::ViewMessages;
-use crate::window_requests::to_window_control_request;
+use crate::window_requests::{WindowRequestRoute, route_window_request};
 use actors::{ActorSetup, ActorStops, Actors, AttachedSurfaces};
 use lavashell_actor::{Clock, Closed, Merge, MergeEffect, Outlet, Sender};
 use lavashell_platform::{
@@ -320,16 +320,24 @@ impl<P: Platform> ViewActor<P> {
         for request in self.surfaces.focus_grab_requests() {
             self.request(PlatformRequest::FocusGrab(request))?;
         }
-        self.send_window_requests()
+        self.carry_out_window_requests()
     }
 
-    fn send_window_requests(&self) -> Result<(), ViewError> {
-        let requests = self.surfaces.records().take_window_requests();
-        (requests.into_iter())
-            .filter_map(|(surface, request)| {
-                to_window_control_request(surface, request, self.input.last_press(surface))
-            })
-            .try_for_each(|control| self.request(PlatformRequest::WindowControl(control)))
+    fn carry_out_window_requests(&mut self) -> Result<(), ViewError> {
+        for (surface, request) in self.surfaces.records().take_window_requests() {
+            match route_window_request(surface, request, self.input.last_press(surface)) {
+                Some(WindowRequestRoute::Platform(control)) => {
+                    self.request(PlatformRequest::WindowControl(control))?;
+                }
+                Some(WindowRequestRoute::CloseSurface) => {
+                    if let Some(destroy) = self.surfaces.close(surface) {
+                        self.execute_surface_request(destroy)?;
+                    }
+                }
+                None => {}
+            }
+        }
+        Ok(())
     }
 
     fn handle(&mut self, input: ViewInput) -> Result<(), ViewError> {

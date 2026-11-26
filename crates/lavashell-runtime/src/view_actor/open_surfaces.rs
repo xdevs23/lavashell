@@ -101,11 +101,13 @@ impl OpenSurfaces {
         self.requests.extend(self.records.handle(id, &event));
     }
 
+    pub(super) fn close(&mut self, id: SurfaceId) -> Option<SurfaceRequest> {
+        self.records.close(id)
+    }
+
     pub(super) fn close_all(&mut self) {
-        for &surface in self.view_surfaces.keys() {
-            let closed = self.records.handle(surface, &SurfaceEvent::Closed);
-            self.requests.extend(closed);
-        }
+        let closed = (self.view_surfaces.keys()).filter_map(|&surface| self.records.close(surface));
+        self.requests.extend(closed);
     }
 
     pub(super) fn queue_requests(&mut self, requests: impl IntoIterator<Item = SurfaceRequest>) {

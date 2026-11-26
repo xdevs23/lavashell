@@ -48,7 +48,7 @@ impl WindowButton {
         }
     }
 
-    const fn is_shown_in(self, state: WindowState) -> bool {
+    fn is_shown_in(self, state: WindowState) -> bool {
         let fits_state = match self {
             Self::Minimize => true,
             Self::Maximize => !state.maximized,
@@ -56,9 +56,9 @@ impl WindowButton {
             Self::EnterFullscreen => !state.fullscreen,
             Self::LeaveFullscreen => state.fullscreen,
         };
-        let offered = state
-            .capabilities
-            .contains(self.request().required_control());
+        let offered = (self.request())
+            .control_missing_from(state.capabilities)
+            .is_none();
         fits_state && offered
     }
 }

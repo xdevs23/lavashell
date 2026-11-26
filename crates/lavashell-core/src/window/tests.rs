@@ -57,6 +57,32 @@ fn a_handle_sends_only_requests_for_the_controls_the_compositor_offers() {
 }
 
 #[test]
+fn a_handle_sends_a_close_while_the_compositor_offers_no_control() {
+    let queue = WindowRequestQueue::default();
+    let window = queue.handle(WindowState::default());
+    assert_eq!(window.request(WindowRequest::Close), Ok(()));
+    assert_eq!(queue.take(), [WindowRequest::Close]);
+}
+
+#[test]
+fn a_handle_refuses_requests_once_it_sent_a_close() {
+    let queue = WindowRequestQueue::default();
+    let window = queue.handle(WindowState {
+        capabilities: WindowCapabilities::new([WindowControl::Maximize]),
+        ..WindowState::default()
+    });
+    let answers = [
+        WindowRequest::Close,
+        WindowRequest::SetMaximized(true),
+        WindowRequest::Close,
+    ]
+    .map(|request| window.request(request));
+    let closed = Err(WindowRequestRefusal::WindowClosed);
+    assert_eq!(answers, [Ok(()), closed, closed]);
+    assert_eq!(queue.take(), [WindowRequest::Close]);
+}
+
+#[test]
 fn a_handle_refuses_requests_once_its_window_closed() {
     let queue = WindowRequestQueue::default();
     let window = queue.handle(WindowState {

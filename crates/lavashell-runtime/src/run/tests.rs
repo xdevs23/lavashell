@@ -3,7 +3,7 @@ use super::*;
 use crate::controls_actor::ControlsError;
 use crate::panels::KeyboardPolicy;
 use crate::renderer_actor::RendererError;
-use crate::test_error::TestResult;
+use crate::test_error::{TestError, TestResult};
 use crate::test_host::{
     Scenario, StandIn, StandInError, closed, empty_view, end_on_marker, host, run_scripted,
     run_scripted_on, run_unreachable, runtime_setup, surface_requests, window,
@@ -14,6 +14,9 @@ use lavashell_core::frame::{FrameReport, FrameStage, FrameTime, PresentationFlag
 use lavashell_core::geometry::{Size, Viewport};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::DpExt;
+use lavashell_core::window::{
+    WindowCapabilities, WindowControl, WindowRequest, WindowRequestRefusal, WindowState,
+};
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
     FocusGrabRequest, OutputEvent, OutputId, PlatformEvent, PlatformRequest, SurfaceEvent,
@@ -93,6 +96,80 @@ fn a_run_ends_once_its_last_surface_closed_and_the_platform_returned() -> TestRe
         ]
     ));
     Ok(())
+}
+
+#[test]
+fn a_run_ends_once_the_view_shown_in_the_last_window_asked_to_close_it() -> TestResult {
+    let asked = run_window_whose_view_asks(WindowCapabilities::default(), [WindowRequest::Close])?;
+    assert_eq!(asked.answers, [Ok(())]);
+    assert_closed_by_the_runtime_alone(&asked.requests);
+    Ok(())
+}
+
+#[test]
+fn a_window_control_asked_for_after_a_close_does_not_reach_the_platform() -> TestResult {
+    let offered = WindowCapabilities::new([WindowControl::Minimize]);
+    let asked =
+        run_window_whose_view_asks(offered, [WindowRequest::Close, WindowRequest::Minimize])?;
+    assert_closed_by_the_runtime_alone(&asked.requests);
+    Ok(())
+}
+
+struct AskedWindow {
+    answers: Vec<Result<(), WindowRequestRefusal>>,
+    requests: Vec<PlatformRequest>,
+}
+
+fn run_window_whose_view_asks<const N: usize>(
+    offered: WindowCapabilities,
+    asked: [WindowRequest; N],
+) -> Result<AskedWindow, TestError> {
+    let answers = Rc::new(RefCell::new(Vec::new()));
+    let answered = Rc::clone(&answers);
+    let view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        if let Some(window) = ui.local(&lavashell_core::window::WINDOW) {
+            answered
+                .borrow_mut()
+                .extend(asked.map(|request| window.request(request)));
+        }
+    });
+    let window = Window::new("window", "test.app").size(100.dp(), 100.dp());
+    let setup = runtime_setup(vec![SurfaceSetup::Window(window, view)]);
+    let run = run_scripted(host([]), Capability::ALL, setup, move |wire| {
+        wire.attach(WINDOW)?;
+        wire.event(PlatformEvent::Surface(
+            WINDOW,
+            SurfaceEvent::Configured {
+                width: None,
+                height: None,
+                token: None,
+                window: Some(WindowState {
+                    capabilities: offered,
+                    ..WindowState::default()
+                }),
+            },
+        ))?;
+        wire.finish()
+    });
+    let requests = run.requests()?;
+    Ok(AskedWindow {
+        answers: answers.take(),
+        requests,
+    })
+}
+
+fn assert_closed_by_the_runtime_alone(requests: &[PlatformRequest]) {
+    assert!(!(requests.iter()).any(|request| matches!(request, PlatformRequest::WindowControl(_))));
+    assert!(matches!(
+        surface_requests(requests).as_slice(),
+        [
+            SurfaceRequest::Create {
+                surface: WINDOW,
+                ..
+            },
+            SurfaceRequest::Destroy(WINDOW)
+        ]
+    ));
 }
 
 #[test]

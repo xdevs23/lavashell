@@ -113,11 +113,7 @@ impl SurfaceRecords {
                 window,
                 ..
             } => record.configure(*width, *height, *window),
-            SurfaceEvent::Closed => {
-                record.lifecycle = Lifecycle::Closing;
-                record.window_requests = None;
-                return Some(SurfaceRequest::Destroy(surface));
-            }
+            SurfaceEvent::Closed => return self.close(surface),
             SurfaceEvent::WindowLost => {
                 record.lifecycle = Lifecycle::Waiting;
                 record.window_requests = None;
@@ -127,6 +123,13 @@ impl SurfaceRecords {
             SurfaceEvent::ScaleChanged(scale) => record.change_scale(*scale),
         }
         None
+    }
+
+    pub fn close(&mut self, surface: SurfaceId) -> Option<SurfaceRequest> {
+        let record = self.open_record_mut(surface)?;
+        record.lifecycle = Lifecycle::Closing;
+        record.window_requests = None;
+        Some(SurfaceRequest::Destroy(surface))
     }
 
     pub fn change_settings(&mut self, event: SettingsEvent) {
