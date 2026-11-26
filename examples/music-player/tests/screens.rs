@@ -259,8 +259,17 @@ fn panel_reaches_the_library() -> Result<(), Error> {
 fn compact() -> Result<(), Error> {
     let model = State::new(music::Model::default());
     let mut play = Play::new(model.clone());
+    let window = Size::new(900.dp(), 850.dp());
+    play.check(Start::at_rest(), move |view, _, _| {
+        let avatar = control(view, Tag::Avatar)?;
+        assert!(
+            avatar.x + avatar.width <= window.width,
+            "the header ends inside the window: {avatar:?}"
+        );
+        Ok(())
+    });
     play.mark(Start::at_rest(), capture("music-compact"));
-    record(play, library(&model, Size::new(900.dp(), 850.dp()))?)
+    record(play, library(&model, window)?)
 }
 
 fn scrolled(shaping: Shaping) -> Result<(), Error> {

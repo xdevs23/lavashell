@@ -39,7 +39,7 @@ fn music_content(ui: &mut Ui, model: &State<Model>, theme: &Theme, icons: Icons)
             ui.row(Modifier::new().weight(1.0).fill_max_width(), |ui| {
                 sidebar(ui, model, screen);
                 ui.column(Modifier::new().weight(1.0).fill_max_height(), |ui| {
-                    header(ui, model, theme, icons);
+                    header(ui, model, theme, screen);
                     ui.scroll(
                         Axis::Vertical,
                         Modifier::new()
@@ -190,7 +190,7 @@ fn sidebar(ui: &mut Ui, model: &State<Model>, screen: Screen) {
     );
 }
 
-fn header(ui: &mut Ui, model: &State<Model>, theme: &Theme, icons: Icons) {
+fn header(ui: &mut Ui, model: &State<Model>, theme: &Theme, screen: Screen) {
     let colors = ui.local(&TEAL_PALETTE);
     ui.row(
         Modifier::new()
@@ -203,13 +203,13 @@ fn header(ui: &mut Ui, model: &State<Model>, theme: &Theme, icons: Icons) {
                 Modifier::new()
                     .gap(12.dp())
                     .align_items(Align::Center)
-                    .width(340.dp())
+                    .width(screen.layout.choose(260.dp(), 340.dp()))
                     .clip(8.dp())
                     .background(colors.card)
                     .padding_xy(14.dp(), 10.dp()),
                 |ui| {
                     ui.icon(
-                        icons.search,
+                        screen.icons.search,
                         IconOptions {
                             size: Some(18.dp()),
                             ..IconOptions::default()
@@ -249,23 +249,27 @@ fn header(ui: &mut Ui, model: &State<Model>, theme: &Theme, icons: Icons) {
                     .background(colors.active)
                     .padding_xy(10.dp(), 5.dp()),
             );
-            ui.canvas(Size::new(32.dp(), 32.dp()), Modifier::new(), |d| {
-                d.circle(
-                    Point::new(16.dp(), 16.dp()),
-                    16.dp(),
-                    Color::rgb(0x00de_c49c),
-                );
-                d.circle(
-                    Point::new(16.dp(), 12.dp()),
-                    5.dp(),
-                    Color::rgb(0x0066_5346),
-                );
-                d.circle(
-                    Point::new(16.dp(), 29.dp()),
-                    11.dp(),
-                    Color::rgb(0x0066_5346),
-                );
-            });
+            ui.canvas(
+                Size::new(32.dp(), 32.dp()),
+                Modifier::new().tag(Tag::Avatar),
+                |d| {
+                    d.circle(
+                        Point::new(16.dp(), 16.dp()),
+                        16.dp(),
+                        Color::rgb(0x00de_c49c),
+                    );
+                    d.circle(
+                        Point::new(16.dp(), 12.dp()),
+                        5.dp(),
+                        Color::rgb(0x0066_5346),
+                    );
+                    d.circle(
+                        Point::new(16.dp(), 29.dp()),
+                        11.dp(),
+                        Color::rgb(0x0066_5346),
+                    );
+                },
+            );
         },
     );
     line(ui);

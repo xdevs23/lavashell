@@ -15,6 +15,7 @@ pub enum Tag {
     Repeat,
     Seek,
     Volume,
+    Avatar,
     Navigation(CopyKey),
     Track(TrackId),
 }
