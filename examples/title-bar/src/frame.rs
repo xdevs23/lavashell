@@ -11,30 +11,14 @@ pub(crate) fn compose(ui: &mut Ui, state: WindowState, content: impl FnOnce(&mut
     } else {
         Edges::default()
     };
-    ui.column(Modifier::new().fill_max_width().fill_max_height(), |ui| {
-        compose_resize_row(
-            ui,
-            [ResizeEdge::TopLeft, ResizeEdge::Top, ResizeEdge::TopRight],
-            resizable,
-        );
-        ui.row(Modifier::new().fill_max_width().weight(1.0), |ui| {
-            compose_resize_handle(ui, ResizeEdge::Left, resizable);
-            let rounded = Modifier::new()
-                .fill_max_height()
-                .weight(1.0)
-                .clip(rounded_corners(free));
-            ui.column(rounded, content);
-            compose_resize_handle(ui, ResizeEdge::Right, resizable);
-        });
-        compose_resize_row(
-            ui,
-            [
-                ResizeEdge::BottomLeft,
-                ResizeEdge::Bottom,
-                ResizeEdge::BottomRight,
-            ],
-            resizable,
-        );
+    let filling = Modifier::new().fill_max_width().fill_max_height();
+    let bands = resize_bands(resizable);
+    let frame = filling
+        .clone()
+        .insets(bands)
+        .window_region(WindowRegion::Frame);
+    ui.column(frame, |ui| {
+        ui.column(filling.clip(rounded_corners(free)), content);
     });
 }
 
@@ -49,68 +33,34 @@ fn free_edges(state: WindowState) -> Edges {
         .collect()
 }
 
+fn resize_bands(resizable: Edges) -> Insets {
+    let band = |edge| {
+        if resizable.contains(edge) {
+            RESIZE_MARGIN
+        } else {
+            Dp::ZERO
+        }
+    };
+    Insets {
+        top: band(Edge::Top),
+        right: band(Edge::Right),
+        bottom: band(Edge::Bottom),
+        left: band(Edge::Left),
+    }
+}
+
 fn rounded_corners(free: Edges) -> Corners {
-    let radius = |corner| {
-        if lies_on(corner, free) {
+    let radius = |vertical, horizontal| {
+        if free.contains(vertical) && free.contains(horizontal) {
             CORNER_RADIUS
         } else {
             Dp::ZERO
         }
     };
     Corners::new(
-        radius(ResizeEdge::TopLeft),
-        radius(ResizeEdge::TopRight),
-        radius(ResizeEdge::BottomRight),
-        radius(ResizeEdge::BottomLeft),
+        radius(Edge::Top, Edge::Left),
+        radius(Edge::Top, Edge::Right),
+        radius(Edge::Bottom, Edge::Right),
+        radius(Edge::Bottom, Edge::Left),
     )
-}
-
-fn compose_resize_row(ui: &mut Ui, edges: [ResizeEdge; 3], resizable: Edges) {
-    ui.row(Modifier::new().fill_max_width(), |ui| {
-        for edge in edges {
-            compose_resize_handle(ui, edge, resizable);
-        }
-    });
-}
-
-fn compose_resize_handle(ui: &mut Ui, edge: ResizeEdge, resizable: Edges) {
-    let margin = |side: Option<Edge>| match side {
-        Some(side) if resizable.contains(side) => RESIZE_MARGIN,
-        _ => Dp::ZERO,
-    };
-    let (vertical, horizontal) = (vertical_side(edge), horizontal_side(edge));
-    let stretch = match (vertical, horizontal) {
-        (Some(_), None) => Modifier::new().weight(1.0),
-        (None, Some(_)) => Modifier::new().fill_max_height(),
-        _ => Modifier::new(),
-    };
-    let handle = if lies_on(edge, resizable) {
-        stretch.window_region(WindowRegion::Resize(edge))
-    } else {
-        stretch
-    };
-    ui.spacer(margin(horizontal), margin(vertical), handle);
-}
-
-fn lies_on(edge: ResizeEdge, edges: Edges) -> bool {
-    [vertical_side(edge), horizontal_side(edge)]
-        .into_iter()
-        .flatten()
-        .all(|side| edges.contains(side))
-}
-
-const fn vertical_side(edge: ResizeEdge) -> Option<Edge> {
-    match edge {
-        ResizeEdge::TopLeft | ResizeEdge::Top | ResizeEdge::TopRight => Some(Edge::Top),
-        ResizeEdge::BottomLeft | ResizeEdge::Bottom | ResizeEdge::BottomRight => Some(Edge::Bottom),
-        ResizeEdge::Left | ResizeEdge::Right => None,
-    }
-}
-
-const fn horizontal_side(edge: ResizeEdge) -> Option<Edge> {
-    match edge {
-        ResizeEdge::TopLeft | ResizeEdge::Left | ResizeEdge::BottomLeft => Some(Edge::Left),
-        ResizeEdge::TopRight | ResizeEdge::Right | ResizeEdge::BottomRight => Some(Edge::Right),
-        ResizeEdge::Top | ResizeEdge::Bottom => None,
-    }
 }

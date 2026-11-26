@@ -147,22 +147,37 @@ impl View {
     }
 
     pub(super) fn input_enabled_nodes(&self) -> BTreeSet<NodeId> {
+        self.within_modal(self.enabled_nodes())
+    }
+
+    fn enabled_nodes(&self) -> BTreeSet<NodeId> {
         let disabled = self.disabled_nodes();
-        let modal = self.modal_nodes();
         (self.nodes.iter())
             .map(|node| node.id)
             .filter(|id| !disabled.contains(id))
-            .filter(|id| modal.as_ref().is_none_or(|nodes| nodes.contains(id)))
             .collect()
     }
 
+    fn within_modal(&self, nodes: BTreeSet<NodeId>) -> BTreeSet<NodeId> {
+        match self.modal_nodes() {
+            Some(modal) => nodes.intersection(&modal).copied().collect(),
+            None => nodes,
+        }
+    }
+
     pub(super) fn filter_input_hits(&mut self) {
-        let enabled = self.input_enabled_nodes();
+        let enabled = self.enabled_nodes();
+        let within_modal = self.within_modal(enabled.clone());
         self.routing.hits.clear();
         self.routing.window_regions.clear();
         let shown = self.routing.painted_hits.iter().filter(|hit| {
             let area = hit.area();
-            enabled.contains(&hit.id())
+            let reachable = if hit.shut_off_by_modal() {
+                &within_modal
+            } else {
+                &enabled
+            };
+            reachable.contains(&hit.id())
                 && area.clips.iter().all(|clip| {
                     let clip_rect = clip.shape.rect();
                     area.rect.intersection(clip_rect).is_some()
@@ -175,9 +190,15 @@ impl View {
         for hit in shown {
             match hit {
                 PaintedHit::Input(hit) => self.routing.hits.push(hit.clone()),
-                PaintedHit::WindowRegion { area, region, .. } => {
+                PaintedHit::WindowRegion {
+                    area,
+                    content,
+                    region,
+                    ..
+                } => {
                     self.routing.window_regions.push(WindowRegionHit {
                         area: area.clone(),
+                        content: *content,
                         region: *region,
                         input_hits_below: self.routing.hits.len(),
                     });

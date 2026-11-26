@@ -403,7 +403,7 @@ impl View {
     fn register_hit(&mut self, index: usize, clips: &[HitClip]) {
         let node = &self.nodes[index];
         if node.modal {
-            self.routing.painted_hits.clear();
+            self.routing.shut_off_hits_below_modal();
         }
         let rect = self.layout[index].rect;
         if node.enabled && (node.handles_input() || node.modal) {
@@ -414,7 +414,13 @@ impl View {
         }
         if let Some(region) = node.window_region {
             let (id, area) = (node.id, self.hit_area(rect, clips));
-            (self.routing.painted_hits).push(PaintedHit::WindowRegion { id, area, region });
+            let content = self.layout[index].content_box();
+            (self.routing.painted_hits).push(PaintedHit::WindowRegion {
+                id,
+                area,
+                content,
+                region,
+            });
         }
     }
 

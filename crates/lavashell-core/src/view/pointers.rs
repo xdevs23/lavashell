@@ -4,7 +4,7 @@ use super::input::InputRouting;
 use super::{Hit, InputTime, TouchSample, View, gestures};
 use crate::geometry::Point;
 use crate::ui::{NodeId, PointerId, PointerKind};
-use crate::window::{WindowControl, WindowRegion};
+use crate::window::{WindowGrab, WindowState};
 
 #[derive(Default)]
 pub(super) struct Pointer {
@@ -164,8 +164,8 @@ impl View {
         self.step_arena(pointer, Event::Move(sample));
     }
 
-    pub(super) fn hovered_window_region(&self) -> Option<WindowRegion> {
-        self.window_region_at(self.routing.primary()?.hover?.at)
+    pub(super) fn hovered_window_grab(&self) -> Option<WindowGrab> {
+        self.window_grab_at(self.routing.primary()?.hover?.at)
     }
 
     pub(super) fn release(&mut self, sample: PointerSample) {
@@ -205,17 +205,15 @@ impl InputRouting {
             .rev()
             .find(|hit| hit.contains(at, &self.moving))
     }
-    pub(super) fn window_region_at(
-        &self,
-        at: Point,
-        offers: impl Fn(WindowControl) -> bool,
-    ) -> Option<WindowRegion> {
-        let topmost = (self.window_regions.iter().rev())
-            .filter(|hit| offers(hit.region.required_control()))
-            .find(|hit| hit.area.contains(at, &self.moving))?;
+    pub(super) fn window_grab_at(&self, at: Point, window: WindowState) -> Option<WindowGrab> {
+        let (topmost, grab) = (self.window_regions.iter().rev()).find_map(|hit| {
+            let painted = hit.area.painted_point_at(at, &self.moving)?;
+            let grab = hit.region.grab_at(painted, hit.content, window)?;
+            Some((hit, grab))
+        })?;
         let covered = (self.hits.iter().skip(topmost.input_hits_below))
             .any(|hit| hit.contains(at, &self.moving));
-        (!covered).then_some(topmost.region)
+        (!covered).then_some(grab)
     }
     fn arena(&mut self, pointer: PointerId) -> Option<&mut Arena> {
         self.pointers.get_mut(&pointer)?.arena.as_mut()

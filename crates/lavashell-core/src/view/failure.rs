@@ -9,6 +9,7 @@ use crate::animation::AnimationError;
 use crate::reactive::{Phase, Scope};
 use crate::ui::{Node, NodeId};
 use crate::view::component::{collect_descendants, index_of};
+use crate::window::WindowRegion;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Failed {
@@ -246,6 +247,11 @@ fn check(nodes: &[Node], parents: &Parents) -> Result<Graph, LayoutError> {
     let mut present = BTreeSet::new();
     if let Some(repeated) = nodes.iter().find(|node| !present.insert(node.id)) {
         return Err(LayoutError::DuplicateKey(NodeName::of(repeated)));
+    }
+    let mut frames = (nodes.iter()).filter(|node| node.window_region == Some(WindowRegion::Frame));
+    if let (Some(first), Some(second)) = (frames.next(), frames.next()) {
+        let (first, second) = (NodeName::of(first), NodeName::of(second));
+        return Err(LayoutError::DuplicateWindowFrame { first, second });
     }
     Graph::new(nodes, parents)
 }

@@ -52,6 +52,8 @@ pub enum LayoutError {
     UnsetNodeRef(NodeValue),
     #[error("one NodeRef is set on {first} and on {second}")]
     DuplicateNodeRef { first: NodeName, second: NodeName },
+    #[error("the window frame region is set on {first} and on {second}: a view has one frame")]
+    DuplicateWindowFrame { first: NodeName, second: NodeName },
     #[error(
         "{0}: a size or a condition cannot read the size of the same node, of a node around that \
          node or of a node inside it"
@@ -121,7 +123,8 @@ impl LayoutError {
     pub(super) fn nodes(&self) -> Vec<NodeId> {
         match self {
             Self::UnsetNodeRef(value) => vec![value.node.id],
-            Self::DuplicateNodeRef { first, second } => vec![first.id, second.id],
+            Self::DuplicateNodeRef { first, second }
+            | Self::DuplicateWindowFrame { first, second } => vec![first.id, second.id],
             Self::RelativeSizeRead(read)
             | Self::WeightedReadOrder(read)
             | Self::HideableChildRead(read) => read.nodes().to_vec(),

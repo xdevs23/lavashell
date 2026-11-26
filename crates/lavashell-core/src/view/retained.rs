@@ -401,7 +401,7 @@ impl View {
         };
         let moved = painting.moved(placed);
         if painting.modal {
-            self.routing.painted_hits.clear();
+            self.routing.shut_off_hits_below_modal();
         }
         let around = self.routing.moving.current;
         self.routing.moving.place(&painting.moving, moved);
@@ -426,9 +426,15 @@ impl View {
                     input: hit.input.map(|target| target.mapped(moved)),
                     ..hit.clone()
                 }),
-                PaintedHit::WindowRegion { id, region, .. } => PaintedHit::WindowRegion {
+                PaintedHit::WindowRegion {
+                    id,
+                    content,
+                    region,
+                    ..
+                } => PaintedHit::WindowRegion {
                     id: *id,
                     area,
+                    content: moved.rect(*content),
                     region: *region,
                 },
             });

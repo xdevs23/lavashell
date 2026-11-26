@@ -56,9 +56,7 @@ impl WindowButton {
             Self::EnterFullscreen => !state.fullscreen,
             Self::LeaveFullscreen => state.fullscreen,
         };
-        let offered = (self.request())
-            .control_missing_from(state.capabilities)
-            .is_none();
+        let offered = (self.request()).control_missing_from(state).is_none();
         fits_state && offered
     }
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::geometry::Point;
+use crate::geometry::{Point, Rect};
 use crate::local::Local;
 use crate::view::Cursor;
 use lavashell_enum_values::enum_with_values;
@@ -43,6 +43,10 @@ impl WindowState {
     pub fn floating(self) -> bool {
         !self.maximized && !self.fullscreen && self.tiled.is_empty()
     }
+
+    pub(crate) const fn offers(self, control: WindowControl) -> bool {
+        self.capabilities.contains(control)
+    }
 }
 
 enum_with_values! {
@@ -62,25 +66,86 @@ enum_with_values! {
     pub const ALL;
 }
 
+impl ResizeEdge {
+    fn edges(self) -> Edges {
+        let edges: &[Edge] = match self {
+            Self::Top => &[Edge::Top],
+            Self::TopRight => &[Edge::Top, Edge::Right],
+            Self::Right => &[Edge::Right],
+            Self::BottomRight => &[Edge::Bottom, Edge::Right],
+            Self::Bottom => &[Edge::Bottom],
+            Self::BottomLeft => &[Edge::Bottom, Edge::Left],
+            Self::Left => &[Edge::Left],
+            Self::TopLeft => &[Edge::Top, Edge::Left],
+        };
+        edges.iter().copied().collect()
+    }
+
+    fn along(edges: Edges) -> Option<Self> {
+        Self::ALL.into_iter().find(|edge| edge.edges() == edges)
+    }
+}
+
+impl Edges {
+    fn beyond(area: Rect, at: Point) -> Self {
+        let end = area.bottom_right();
+        let beyond = [
+            (Edge::Top, at.y < area.y),
+            (Edge::Right, at.x >= end.x),
+            (Edge::Bottom, at.y >= end.y),
+            (Edge::Left, at.x < area.x),
+        ];
+        (beyond.into_iter())
+            .filter_map(|(edge, beyond)| beyond.then_some(edge))
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowRegion {
     Drag,
-    Resize(ResizeEdge),
+    Frame,
 }
 
 impl WindowRegion {
-    #[must_use]
-    pub const fn required_control(self) -> WindowControl {
+    pub(crate) const fn shut_off_by_modal(self) -> bool {
         match self {
-            Self::Drag => WindowControl::Move,
+            Self::Drag => true,
+            Self::Frame => false,
+        }
+    }
+
+    pub(crate) fn grab_at(
+        self,
+        at: Point,
+        content: Rect,
+        window: WindowState,
+    ) -> Option<WindowGrab> {
+        match self {
+            Self::Drag => Some(WindowGrab::Move),
+            Self::Frame => ResizeEdge::along(Edges::beyond(content, at)).map(WindowGrab::Resize),
+        }
+        .filter(|grab| window.offers(grab.required_control()))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowGrab {
+    Move,
+    Resize(ResizeEdge),
+}
+
+impl WindowGrab {
+    const fn required_control(self) -> WindowControl {
+        match self {
+            Self::Move => WindowControl::Move,
             Self::Resize(_) => WindowControl::Resize,
         }
     }
 
-    #[must_use]
-    pub const fn cursor(self) -> Option<Cursor> {
+    pub(crate) const fn cursor(self) -> Option<Cursor> {
         match self {
-            Self::Drag => None,
+            Self::Move => None,
             Self::Resize(edge) => Some(Cursor::Resize(edge)),
         }
     }
@@ -108,8 +173,8 @@ impl WindowRequest {
     }
 
     #[must_use]
-    pub fn control_missing_from(self, capabilities: WindowCapabilities) -> Option<WindowControl> {
-        (self.required_control()).filter(|&control| !capabilities.contains(control))
+    pub fn control_missing_from(self, window: WindowState) -> Option<WindowControl> {
+        (self.required_control()).filter(|&control| !window.offers(control))
     }
 }
 
@@ -151,12 +216,8 @@ impl WindowHandle {
         self.state
     }
 
-    pub(crate) fn offers(&self, control: WindowControl) -> bool {
-        self.state.capabilities.contains(control)
-    }
-
     pub fn request(&self, request: WindowRequest) -> Result<(), WindowRequestRefusal> {
-        if let Some(control) = request.control_missing_from(self.state.capabilities) {
+        if let Some(control) = request.control_missing_from(self.state) {
             return Err(WindowRequestRefusal::NotOffered(control));
         }
         let requests = (self.requests.upgrade())

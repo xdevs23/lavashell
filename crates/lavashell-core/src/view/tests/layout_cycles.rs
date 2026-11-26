@@ -4,6 +4,7 @@ use crate::geometry::{Axis, Color, Viewport};
 use crate::scene::DrawCommand;
 use crate::scroll::ScrollState;
 use crate::ui::{NodeRef, Overflow};
+use crate::window::WindowRegion;
 
 #[test]
 fn an_offset_places_a_menu_under_the_bounds_of_a_button() -> TestResult {
@@ -159,6 +160,21 @@ fn a_reference_is_set_on_one_node() -> TestResult {
         return Err(error.into());
     };
     assert_eq!((tag(&first), tag(&second)), (Some("a"), Some("b")));
+    Ok(())
+}
+
+#[test]
+fn a_view_has_one_window_frame() -> TestResult {
+    let error = first_frame_error(|ui| {
+        let frame = || Modifier::new().window_region(WindowRegion::Frame);
+        ui.layout(Axis::Vertical, frame().tag("outer"), |ui| {
+            ui.spacer(10.dp(), 10.dp(), frame().tag("inner"));
+        });
+    })?;
+    let ComponentError::Layout(LayoutError::DuplicateWindowFrame { first, second }) = error else {
+        return Err(error.into());
+    };
+    assert_eq!((tag(&first), tag(&second)), (Some("outer"), Some("inner")));
     Ok(())
 }
 

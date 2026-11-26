@@ -141,11 +141,13 @@ fn the_test_platform_records_the_move_started_by_a_press_in_a_drag_region() -> T
 }
 
 #[test]
-fn the_test_platform_records_the_resize_started_by_a_press_in_a_resize_region() -> TestResult {
-    let edge = ResizeEdge::BottomRight;
-    let app = app(move |ui| {
-        let whole_window = Modifier::new().window_region(WindowRegion::Resize(edge));
-        ui.spacer(100.dp(), 100.dp(), whole_window);
+fn the_test_platform_records_the_resize_started_by_a_press_in_the_window_frame_margin() -> TestResult
+{
+    let app = app(|ui| {
+        let frame = Modifier::new()
+            .padding(30.dp())
+            .window_region(WindowRegion::Frame);
+        ui.spacer(100.dp(), 100.dp(), frame);
     })?;
     let script = pressing(Button::Primary, Point::new(21.dp(), 23.dp()));
     let (ran, frames) =
@@ -154,7 +156,7 @@ fn the_test_platform_records_the_resize_started_by_a_press_in_a_resize_region() 
     let begin_resize = WindowControlRequest::BeginResize {
         surface: SURFACE,
         press: PRESS,
-        edge,
+        edge: ResizeEdge::TopLeft,
     };
     assert_eq!(frames?.window_requests(), [begin_resize]);
     Ok(())

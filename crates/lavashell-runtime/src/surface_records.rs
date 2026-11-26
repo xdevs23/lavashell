@@ -14,7 +14,7 @@ use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::surface::{SurfaceId, SurfaceIds};
 use lavashell_core::units::{Density, Dp};
 use lavashell_core::view::{Proposal, TextMeasurer, View};
-use lavashell_core::window::{WindowRegion, WindowRequest, WindowRequestQueue, WindowState};
+use lavashell_core::window::{WindowGrab, WindowRequest, WindowRequestQueue, WindowState};
 use lavashell_platform::{SettingsEvent, SurfaceEvent, SurfaceRequest};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -184,8 +184,8 @@ impl SurfaceRecords {
         (self.records.get(&surface)).is_some_and(|record| record.lifecycle.is_configured())
     }
 
-    pub(crate) fn window_region_at(&self, surface: SurfaceId, at: Point) -> Option<WindowRegion> {
-        self.open_record(surface)?.view.window_region_at(at)
+    pub(crate) fn window_grab_at(&self, surface: SurfaceId, at: Point) -> Option<WindowGrab> {
+        self.open_record(surface)?.view.window_grab_at(at)
     }
 
     pub(crate) fn take_window_requests(&self) -> Vec<(SurfaceId, WindowRequest)> {

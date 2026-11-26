@@ -277,8 +277,21 @@ impl Rect {
     }
 
     #[must_use]
+    pub fn bottom_right(self) -> Point {
+        Point::new(self.x + self.width, self.y + self.height)
+    }
+
+    #[must_use]
     pub fn contains(self, p: Point) -> bool {
-        p.x >= self.x && p.y >= self.y && p.x < self.x + self.width && p.y < self.y + self.height
+        let end = self.bottom_right();
+        p.x >= self.x && p.y >= self.y && p.x < end.x && p.y < end.y
+    }
+
+    #[must_use]
+    pub fn inside_or_centered_in(self, outer: Self) -> Self {
+        let (x, width) = span_inside_or_centered((self.x, self.width), (outer.x, outer.width));
+        let (y, height) = span_inside_or_centered((self.y, self.height), (outer.y, outer.height));
+        Self::new(x, y, width, height)
     }
 
     #[must_use]
@@ -289,6 +302,18 @@ impl Rect {
             (self.width - i.horizontal()).max(Dp::ZERO),
             (self.height - i.vertical()).max(Dp::ZERO),
         )
+    }
+}
+
+fn span_inside_or_centered(
+    (start, length): (Dp, Dp),
+    (outer_start, outer_length): (Dp, Dp),
+) -> (Dp, Dp) {
+    let inside = start >= outer_start && start + length <= outer_start + outer_length;
+    if inside {
+        (start, length)
+    } else {
+        (outer_start + outer_length / 2.0, Dp::ZERO)
     }
 }
 

@@ -292,15 +292,14 @@ fn a_paste_without_an_edited_field_reaches_the_view() -> TestResult {
 }
 
 fn requests_of_a_press_dragged_across(
-    region: WindowRegion,
+    whole_window: Modifier,
     offered: WindowControl,
 ) -> Result<(Vec<PlatformRequest>, bool), TestError> {
     let gestured = Rc::new(Cell::new(false));
     let seen = Rc::clone(&gestured);
     let size = Size::new(100.dp(), 100.dp());
     let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
-        let whole_window = Modifier::new().window_region(region);
-        ui.spacer(size.width, size.height, whole_window);
+        ui.spacer(size.width, size.height, whole_window.clone());
     });
     let viewport = Viewport::new(size, Density::ONE);
     (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
@@ -334,8 +333,9 @@ fn requests_of_a_press_dragged_across(
 
 #[test]
 fn a_press_that_begins_a_window_move_starts_no_drag_gesture() -> TestResult {
+    let drag_region = Modifier::new().window_region(WindowRegion::Drag);
     let (requests, gestured) =
-        requests_of_a_press_dragged_across(WindowRegion::Drag, WindowControl::Move)?;
+        requests_of_a_press_dragged_across(drag_region, WindowControl::Move)?;
     assert!(requests.iter().any(begins_move));
     assert!(!gestured);
     Ok(())
@@ -343,10 +343,11 @@ fn a_press_that_begins_a_window_move_starts_no_drag_gesture() -> TestResult {
 
 #[test]
 fn a_press_that_begins_a_window_resize_starts_no_drag_gesture() -> TestResult {
-    let edge = ResizeEdge::BottomRight;
-    let (requests, gestured) =
-        requests_of_a_press_dragged_across(WindowRegion::Resize(edge), WindowControl::Resize)?;
-    assert!(requests.iter().any(|request| begins_resize(request, edge)));
+    let frame = Modifier::new()
+        .padding(20.dp())
+        .window_region(WindowRegion::Frame);
+    let (requests, gestured) = requests_of_a_press_dragged_across(frame, WindowControl::Resize)?;
+    assert!((requests.iter()).any(|request| begins_resize(request, ResizeEdge::TopLeft)));
     assert!(!gestured);
     Ok(())
 }

@@ -79,7 +79,7 @@ use crate::ui::{
     Gestures, InputModifiers, Memory, Node, NodeId, PointerKind, TouchId, Ui, ViewTag,
 };
 use crate::units::{Density, Dp};
-use crate::window::{ResizeEdge, WINDOW, WindowRegion};
+use crate::window::{ResizeEdge, WINDOW, WindowGrab, WindowRegion};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -148,9 +148,15 @@ struct HitArea {
 }
 
 impl HitArea {
+    fn painted_point_at(&self, p: Point, moving: &Moving) -> Option<Point> {
+        let painted = moving.painted(self.group, p);
+        let within = self.rect.contains(painted)
+            && (self.clips.iter()).all(|clip| clip.shape.contains(moving.painted(clip.group, p)));
+        within.then_some(painted)
+    }
+
     fn contains(&self, p: Point, moving: &Moving) -> bool {
-        self.rect.contains(moving.painted(self.group, p))
-            && (self.clips.iter()).all(|clip| clip.shape.contains(moving.painted(clip.group, p)))
+        self.painted_point_at(p, moving).is_some()
     }
 }
 
@@ -189,6 +195,7 @@ enum PaintedHit {
     WindowRegion {
         id: NodeId,
         area: HitArea,
+        content: Rect,
         region: WindowRegion,
     },
 }
@@ -207,10 +214,18 @@ impl PaintedHit {
             Self::WindowRegion { area, .. } => area,
         }
     }
+
+    const fn shut_off_by_modal(&self) -> bool {
+        match self {
+            Self::Input(_) => true,
+            Self::WindowRegion { region, .. } => region.shut_off_by_modal(),
+        }
+    }
 }
 
 struct WindowRegionHit {
     area: HitArea,
+    content: Rect,
     region: WindowRegion,
     input_hits_below: usize,
 }
@@ -406,9 +421,9 @@ impl View {
     }
 
     #[must_use]
-    pub fn window_region_at(&self, at: Point) -> Option<WindowRegion> {
+    pub fn window_grab_at(&self, at: Point) -> Option<WindowGrab> {
         let window = self.root_values.value(&WINDOW).get()?;
-        (self.routing).window_region_at(at, |control| window.offers(control))
+        self.routing.window_grab_at(at, window.state())
     }
 
     #[must_use]
@@ -418,7 +433,7 @@ impl View {
 
     #[must_use]
     pub fn cursor(&self) -> Cursor {
-        if let Some(cursor) = self.hovered_window_region().and_then(WindowRegion::cursor) {
+        if let Some(cursor) = self.hovered_window_grab().and_then(WindowGrab::cursor) {
             return cursor;
         }
         let pointed =

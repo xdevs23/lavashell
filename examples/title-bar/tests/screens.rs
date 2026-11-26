@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
-use lavashell::core::window::WindowRequestQueue;
+use lavashell::core::window::{WindowGrab, WindowRequestQueue};
 use lavashell::prelude::*;
 use lavashell_example_recordings::{Start, Steps, at_rest, capture_path, write_first_frames};
 use lavashell_example_support::testing::{control, press_and_release};
@@ -117,7 +117,7 @@ fn near(edge: ResizeEdge, size: Size) -> Point {
 
 fn resize_edges(view: &View, size: Size) -> Vec<ResizeEdge> {
     (ResizeEdge::ALL.into_iter())
-        .filter(|&edge| view.window_region_at(near(edge, size)) == Some(WindowRegion::Resize(edge)))
+        .filter(|&edge| view.window_grab_at(near(edge, size)) == Some(WindowGrab::Resize(edge)))
         .collect()
 }
 
@@ -218,11 +218,8 @@ fn the_title_bar_drags_the_window_except_under_its_buttons() -> Result<(), Error
     play.check(Start::at_rest(), |view, _, _| {
         let bar = control(view, Tag::TitleBar)?;
         let button = control(view, WindowButton::Minimize)?;
-        assert_eq!(
-            view.window_region_at(bar.center()),
-            Some(WindowRegion::Drag)
-        );
-        assert_eq!(view.window_region_at(button.center()), None);
+        assert_eq!(view.window_grab_at(bar.center()), Some(WindowGrab::Move));
+        assert_eq!(view.window_grab_at(button.center()), None);
         Ok(())
     });
     record(&fixture, play)

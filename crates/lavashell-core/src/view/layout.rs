@@ -50,6 +50,11 @@ impl Layout {
     pub fn content_start(&self) -> Point {
         self.starts.last().copied().unwrap_or_default()
     }
+
+    pub fn content_box(&self) -> Rect {
+        let content = Rect::from_size(self.innermost_layer()).translated(self.content_start());
+        (content.translated(self.rect.origin())).inside_or_centered_in(self.rect)
+    }
 }
 
 pub(super) fn shown_children<'a>(
