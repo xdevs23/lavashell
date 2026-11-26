@@ -15,6 +15,10 @@ use std::rc::Rc;
 
 pub(crate) struct HardwareBufferImporter(pub(crate) ForeignImporter);
 
+pub(crate) trait ReleaseFences {
+    fn copy_release_fence(&self, fence: &OwnedFd) -> std::io::Result<OwnedFd>;
+}
+
 impl HardwareBufferImporter {
     pub fn new(gpu: &VulkanRenderer) -> Result<Self, Error> {
         let importer = HardwareBufferMemory::importer(gpu).map_err(Error::Importer)?;
@@ -32,6 +36,10 @@ impl Completions for HardwareBufferImporter {
 
     fn status(&self, completion: &Completion) -> Result<CompletionStatus, Error> {
         completion.status().map_err(Error::CompletionStatus)
+    }
+
+    fn copy_release_fence(&self, fence: &OwnedFd) -> Result<OwnedFd, Error> {
+        (self.0.copy_release_fence(fence)).map_err(Error::CopyReleaseFence)
     }
 }
 

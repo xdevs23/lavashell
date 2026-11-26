@@ -3,6 +3,7 @@
 use super::image::{HardwareBuffer, HardwareBufferFormat};
 use super::reader::{Event, Log, signalled_fence};
 use super::{Gpu, VulkanRenderer};
+use crate::buffer_importer::ReleaseFences;
 use lavashell_core::prelude::PixelSize;
 use lavashell_renderer::{
     CompletionStatus, Sampling, StreamPixels, StreamRejection, UnsampledFormat, skia,
@@ -90,7 +91,18 @@ impl ForeignImporter {
     pub(super) fn new(gpu: &Rc<Gpu>) -> Self {
         Self { gpu: gpu.clone() }
     }
+}
 
+impl ReleaseFences for ForeignImporter {
+    fn copy_release_fence(&self, fence: &OwnedFd) -> std::io::Result<OwnedFd> {
+        if self.gpu.fails_fence_copy.replace(false) {
+            return Err(std::io::Error::from(rustix::io::Errno::MFILE));
+        }
+        fence.try_clone()
+    }
+}
+
+impl ForeignImporter {
     pub fn sampling(
         &self,
         memory: HardwareBufferMemory,

@@ -8,7 +8,7 @@ use crate::platform::{PropertiesError, ReleaseError};
 use lavashell_core::prelude::StreamId;
 use lavashell_core::units::NumberError;
 use lavashell_error_chain::message_chain;
-use lavashell_renderer::{FenceCopyError, MultipleFailures};
+use lavashell_renderer::MultipleFailures;
 use lavashell_renderer_vulkan::Error as RendererError;
 
 #[derive(Debug, thiserror::Error)]
@@ -49,8 +49,8 @@ pub enum Error {
     WrapImport(#[source] RendererError),
     #[error("cannot hand the frames of streams back to their producers")]
     HandBack(#[source] ReleaseError),
-    #[error(transparent)]
-    CopyReleaseFence(#[from] FenceCopyError),
+    #[error("cannot copy the release fence for a frame from a stream")]
+    CopyReleaseFence(#[source] std::io::Error),
     #[error("cannot submit the completion of the GPU work that reads the frames of streams")]
     SubmitCompletion(#[source] RendererError),
     #[error("cannot read the completion of the GPU work that reads the frames of streams")]

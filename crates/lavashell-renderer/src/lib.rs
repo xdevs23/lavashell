@@ -56,9 +56,9 @@ pub use scalar::{scalar, scalars};
 pub use scene_image::{SceneImage, SceneImageLease};
 pub use skia_safe as skia;
 pub use stream::{
-    BufferQueue, CompletionStatus, Completions, FenceCopyError, FrameDevice, FrameImporter,
-    FrameSampler, FrameSource, ImportHandBack, Latch, LatchAccess, LatchedFrames, ProducedFrame,
-    Sampling, Stream, StreamBackend, Taken,
+    BufferQueue, CompletionStatus, Completions, FrameDevice, FrameImporter, FrameSampler,
+    FrameSource, ImportHandBack, Latch, LatchAccess, LatchedFrames, ProducedFrame, Sampling,
+    Stream, StreamBackend, Taken,
 };
 
 #[cfg(test)]

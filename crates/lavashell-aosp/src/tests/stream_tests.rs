@@ -5,7 +5,9 @@ mod surfaces;
 
 use super::warnings;
 use crate::buffer_importer::HardwareBufferImporter;
-use crate::platform::{Gpu, Producer, SIDE, SURFACE_SIZE, Simulation, TestError, VulkanRenderer};
+use crate::platform::{
+    Buffer, Gpu, Producer, SIDE, SURFACE_SIZE, Simulation, TestError, VulkanRenderer,
+};
 use crate::streams::AospStreams;
 use crate::surface_stream::{StreamFormat, SurfaceStream};
 use crate::{BufferSizes, BufferSizesError, Error};
@@ -24,6 +26,12 @@ const MIDDLE: i32 = SIDE / 2;
 
 fn surface_sizes() -> Result<BufferSizes, BufferSizesError> {
     BufferSizes::new(SURFACE_SIZE, SURFACE_SIZE)
+}
+
+struct ShownStream {
+    stream: StreamId,
+    producer: Producer,
+    image: StreamImage,
 }
 
 struct Display {
@@ -83,6 +91,20 @@ impl Display {
             Latch::Frame(image) => Ok(image),
             other => Err(TestError::NoNewFrame(other)),
         }
+    }
+
+    fn show_red_frame(&mut self) -> Result<ShownStream, TestError> {
+        let stream = self.create_stream(surface_sizes()?, StreamFormat::Rgba8888)?;
+        let producer = self.producer(&stream)?;
+        producer.queue(Buffer::new(1, SURFACE_SIZE, skia::Color::RED));
+        let image = self.latched(&stream)?;
+        assert_eq!(self.render(&image)?, FrameOutcome::Shown);
+        producer.clear_events();
+        Ok(ShownStream {
+            stream,
+            producer,
+            image,
+        })
     }
 
     fn draw(&mut self, tree: &SceneTree) -> (Result<FrameOutcome, TestError>, Result<(), Error>) {

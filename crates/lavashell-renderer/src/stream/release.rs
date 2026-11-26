@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{CompletionStatus, Completions, FenceCopyError, ProducedFrame};
+use super::{CompletionStatus, Completions, ProducedFrame};
 use crate::error::FailureList;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
@@ -71,7 +71,9 @@ impl<C: Completions, F: ProducedFrame> ReleaseTracker<C, F> {
 
     pub fn release(&mut self, completions: &C, frame: F) -> Result<(), C::Error> {
         let copied = match &self.after {
-            ReleaseAfter::Fence(fence) => fence.as_ref().map(OwnedFd::try_clone).transpose(),
+            ReleaseAfter::Fence(fence) => (fence.as_ref())
+                .map(|fence| completions.copy_release_fence(fence))
+                .transpose(),
             ReleaseAfter::Work(work) => {
                 let work = work.clone();
                 self.hold(Some(frame), work);
@@ -85,7 +87,7 @@ impl<C: Completions, F: ProducedFrame> ReleaseTracker<C, F> {
             }
             Err(error) => {
                 let mut failures = FailureList::default();
-                failures.push(C::Error::from(FenceCopyError(error)));
+                failures.push(error);
                 let work = submitted_work(completions, &mut failures);
                 self.hold(Some(frame), work);
                 failures.into_result()

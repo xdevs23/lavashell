@@ -68,11 +68,13 @@ pub enum CompletionStatus {
 
 pub trait Completions {
     type Completion;
-    type Error: std::error::Error + MultipleFailures + From<FenceCopyError> + 'static;
+    type Error: std::error::Error + MultipleFailures + 'static;
 
     fn completion(&self) -> Result<Self::Completion, Self::Error>;
 
     fn status(&self, completion: &Self::Completion) -> Result<CompletionStatus, Self::Error>;
+
+    fn copy_release_fence(&self, fence: &OwnedFd) -> Result<OwnedFd, Self::Error>;
 }
 
 pub enum Sampling<S> {
@@ -128,10 +130,6 @@ pub trait StreamBackend {
         draw: impl FnOnce(FrameDevice<'_, Self::Gpu>) -> T,
     ) -> (T, Result<(), Self::Error>);
 }
-
-#[derive(Debug, thiserror::Error)]
-#[error("cannot copy the release fence for a frame from a stream")]
-pub struct FenceCopyError(#[source] std::io::Error);
 
 pub struct Stream<S> {
     id: StreamId,

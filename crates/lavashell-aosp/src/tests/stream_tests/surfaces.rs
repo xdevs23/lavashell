@@ -79,7 +79,7 @@ fn a_resized_stream_shows_the_old_surface_until_the_new_one_delivers() -> Result
 }
 
 #[test]
-fn a_removed_buffer_or_a_detached_stream_drops_its_imports_and_frame() -> Result<(), TestError> {
+fn a_removed_buffer_drops_its_import() -> Result<(), TestError> {
     let mut renderer = Display::new()?;
     let stream = renderer.create_stream(surface_sizes()?, StreamFormat::Rgba8888)?;
     let producer = renderer.producer(&stream)?;
@@ -105,8 +105,19 @@ fn a_removed_buffer_or_a_detached_stream_drops_its_imports_and_frame() -> Result
     producer.remove(Buffer::new(2, SURFACE_SIZE, skia::Color::BLUE));
     assert_eq!(renderer.latch(&stream)?, Latch::Unchanged);
     assert_eq!(producer.events(), [Event::ImportDropped(2)]);
+    Ok(())
+}
 
-    producer.clear_events();
+#[test]
+fn a_detach_returns_the_frame_with_the_fence_and_drops_its_image_and_imports_before_any_draw()
+-> Result<(), TestError> {
+    let mut renderer = Display::new()?;
+    let ShownStream {
+        stream,
+        producer,
+        image,
+    } = renderer.show_red_frame()?;
+
     let detached = renderer.streams.detach(&stream);
     assert!(detached.is_some());
     assert_eq!(
@@ -120,12 +131,11 @@ fn a_removed_buffer_or_a_detached_stream_drops_its_imports_and_frame() -> Result
         ]
     );
     producer.clear_events();
-    drop(detached);
-    assert_eq!(producer.events(), [Event::ReaderDeleted]);
-    producer.clear_events();
     assert_eq!(renderer.render(&image)?, FrameOutcome::Shown);
     assert_eq!(renderer.pixel(MIDDLE, MIDDLE)?, [0; 4]);
     assert_eq!(producer.events(), []);
+    drop(detached);
+    assert_eq!(producer.events(), [Event::ReaderDeleted]);
     Ok(())
 }
 

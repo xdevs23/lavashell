@@ -149,6 +149,48 @@ fn a_frame_drawn_without_a_release_fence_returns_once_the_gpu_finished() -> Resu
 }
 
 #[test]
+fn a_detach_whose_release_fence_cannot_be_copied_fails_the_next_draw_and_returns_the_frame_later()
+-> Result<(), TestError> {
+    let mut renderer = Display::new()?;
+    let ShownStream {
+        stream,
+        producer,
+        image,
+    } = renderer.show_red_frame()?;
+    let device = renderer.device();
+    device.fails_fence_copy.set(true);
+    device.busy.set(true);
+
+    let detached = renderer.streams.detach(&stream);
+    assert!(detached.is_some());
+    assert_eq!(producer.events(), [Event::ImportDropped(1)]);
+    let tree = SceneTree::with_leaf(whole_surface(image))?;
+    assert!(matches!(
+        renderer.draw(&tree),
+        (Ok(FrameOutcome::Shown), Err(Error::CopyReleaseFence(_)))
+    ));
+    assert_eq!(renderer.pixel(MIDDLE, MIDDLE)?, [0; 4]);
+    assert_eq!(producer.events(), [Event::ImportDropped(1)]);
+
+    renderer.device().busy.set(false);
+    assert!(matches!(
+        renderer.draw(&tree),
+        (Ok(FrameOutcome::Shown), Ok(()))
+    ));
+    assert_eq!(
+        producer.events(),
+        [
+            Event::ImportDropped(1),
+            Event::Released {
+                id: 1,
+                fenced: false
+            },
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_frame_drawn_when_no_fence_can_be_submitted_returns_at_teardown() -> Result<(), TestError> {
     let mut renderer = Display::new()?;
     let stream = renderer.create_stream(surface_sizes()?, StreamFormat::Rgba8888)?;

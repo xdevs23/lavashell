@@ -36,6 +36,7 @@ pub(crate) struct Gpu {
     pub lost: Cell<bool>,
     pub fails_release: Cell<bool>,
     pub fails_completion: Cell<bool>,
+    pub fails_fence_copy: Cell<bool>,
     pub busy: Cell<bool>,
     pub sampler_ycbcr_conversion: Cell<bool>,
     pub pending: Cell<bool>,
