@@ -3508,6 +3508,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-title-bar"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "lavashell",
+ "lavashell-example-copy-keys",
+ "lavashell-example-recordings",
+ "lavashell-example-support",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lavashell-vulkan"
 version = "0.1.0"
 dependencies = [

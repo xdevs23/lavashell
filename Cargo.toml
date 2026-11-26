@@ -41,6 +41,7 @@ members = [
     "examples/materials",
     "examples/interactions",
     "examples/keyboard",
+    "examples/title-bar",
     "tools/wayland-input",
     "tools/aosp-round-trip",
     "tools/native-harness",
@@ -121,6 +122,7 @@ lavashell-taskbar = { path = "examples/taskbar" }
 lavashell-materials-example = { path = "examples/materials" }
 lavashell-interactions = { path = "examples/interactions" }
 lavashell-on-screen-keyboard = { path = "examples/keyboard" }
+lavashell-title-bar = { path = "examples/title-bar" }
 lavashell-wayland-input = { path = "tools/wayland-input" }
 lavashell-aosp-round-trip = { path = "tools/aosp-round-trip" }
 lavashell-native-harness = { path = "tools/native-harness" }
