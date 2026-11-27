@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::export::ExportableImage;
 use crate::image_memory::{Allocation, ImageMemory, Sharing};
+use crate::memory_type::find_memory_type;
 use crate::{Device, Error, ExtensionSet, OpaqueFdExport};
 use ash::vk;
 use std::ffi::CStr;
@@ -305,18 +306,8 @@ fn image_info(extent: vk::Extent2D, usage: vk::ImageUsageFlags) -> vk::ImageCrea
 }
 
 fn device_local(device: &Device, requirements: &vk::MemoryRequirements) -> Result<u32, Error> {
-    let properties = device.physical_device().memory_properties();
-    let types = properties.memory_types_as_slice();
-    (0_u32..)
-        .zip(types)
-        .find(|(index, memory)| {
-            requirements.memory_type_bits & (1 << index) != 0
-                && memory
-                    .property_flags
-                    .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
-        })
-        .map(|(index, _)| index)
-        .ok_or(Error::NoMemoryType)
+    let local = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+    find_memory_type(device, requirements.memory_type_bits, local).ok_or(Error::NoMemoryType)
 }
 
 fn check_support(

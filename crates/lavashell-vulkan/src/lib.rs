@@ -10,6 +10,7 @@ mod headless;
 mod image;
 mod image_memory;
 mod instance;
+mod memory_type;
 mod ownership;
 mod physical;
 mod submission;
