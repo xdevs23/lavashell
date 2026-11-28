@@ -47,6 +47,9 @@ lavashell-platform = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 lavashell-aosp.workspace = true
+lavashell-draw-fonts.workspace = true
+lavashell-draw-fonts-aosp.workspace = true
+lavashell-store.workspace = true
 
 [build-dependencies]
 lavashell-build-script.workspace = true

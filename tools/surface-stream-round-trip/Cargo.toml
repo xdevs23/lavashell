@@ -21,6 +21,7 @@ thiserror.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni.workspace = true
+lavashell.workspace = true
 lavashell-actor.workspace = true
 lavashell-aosp.workspace = true
 lavashell-core.workspace = true

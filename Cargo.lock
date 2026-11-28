@@ -3576,6 +3576,7 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "jni",
+ "lavashell",
  "lavashell-actor",
  "lavashell-aosp",
  "lavashell-core",

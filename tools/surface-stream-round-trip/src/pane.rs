@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::NativeMethodError;
 use lavashell_actor::{Closed, Merge, MergeEffect, Receiver};
-use lavashell_aosp::{Aosp, HostLink};
+use lavashell_aosp::HostLink;
 use lavashell_core::prelude::*;
 use lavashell_runtime::App;
 use lavashell_runtime::window::Window;
@@ -48,7 +48,7 @@ pub fn run_pane(
         .size(size.width, size.height);
     (app.window(window, move |ui| compose(ui, &shown, size)))
         .map_err(NativeMethodError::AddWindow)?;
-    (lavashell_runtime::run::<Aosp>(app, link)).map_err(NativeMethodError::Run)
+    lavashell::run(app, link).map_err(NativeMethodError::Run)
 }
 
 fn compose(ui: &mut Ui, shown: &State<Pane>, size: Size) {
