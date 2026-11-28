@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::DrawError;
+use crate::scalar::{UnitInterval, narrow_f64_to_f32, require_finite};
+use half::f16;
+use std::ops::{Add, AddAssign, Mul};
+
+mod interpolation;
+mod output;
+mod primaries;
+
+pub(crate) use interpolation::interpolate_colors;
+pub use interpolation::{HuePath, InterpolationSpace};
+pub use output::{
+    HDR_REFERENCE_WHITE_NITS, OutputColorSpace, OutputEncoding, OutputFormat, PixelBuffer,
+    PixelStorage, Rgb10A2Pixel, SCRGB_WORKING_SCALE, TransferFunction,
+};
+pub use primaries::{ColorPrimaries, GamutMatrix};
+
+// https://www.itu.int/rec/R-REC-BT.2020
+pub const REC2020_LUMA: [f64; 3] = [0.2627, 0.6780, 0.0593];
+
+const WORKING_RANGE: f64 = f16::MAX.to_f64_const();
+const UNPREMULTIPLIED_ALPHA_FLOOR: f64 = 1e-7;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LinearRec2020 {
+    r: f64,
+    g: f64,
+    b: f64,
+}
+
+impl LinearRec2020 {
+    pub const BLACK: Self = Self {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+    };
+
+    pub fn new(r: f64, g: f64, b: f64) -> Result<Self, DrawError> {
+        require_finite([r, g, b])?;
+        match [r, g, b]
+            .into_iter()
+            .find(|channel| channel.abs() > WORKING_RANGE)
+        {
+            Some(value) => Err(DrawError::OutsideWorkingRange { value }),
+            None => Ok(Self { r, g, b }),
+        }
+    }
+
+    const fn from_channels([r, g, b]: [f64; 3]) -> Self {
+        Self { r, g, b }
+    }
+
+    #[must_use]
+    pub const fn channels(self) -> [f64; 3] {
+        [self.r, self.g, self.b]
+    }
+
+    fn from_srgb_encoded(encoded: [f64; 3]) -> Self {
+        Self::from_channels(
+            ColorPrimaries::Srgb
+                .to_primaries(ColorPrimaries::Rec2020)
+                .mul_vec(encoded.map(srgb_to_linear)),
+        )
+    }
+
+    fn to_srgb_linear(self) -> [f64; 3] {
+        ColorPrimaries::Rec2020
+            .to_primaries(ColorPrimaries::Srgb)
+            .mul_vec(self.channels())
+    }
+
+    #[must_use]
+    pub fn from_oklch(color: OklchColor) -> Self {
+        Self::from_oklab(color.to_oklab())
+    }
+
+    fn from_oklab(lab: [f64; 3]) -> Self {
+        Self::from_channels(
+            ColorPrimaries::Srgb
+                .to_primaries(ColorPrimaries::Rec2020)
+                .mul_vec(oklab_to_linear_srgb(lab)),
+        )
+    }
+
+    #[must_use]
+    pub fn to_oklab(self) -> [f64; 3] {
+        linear_srgb_to_oklab(self.to_srgb_linear())
+    }
+
+    #[must_use]
+    pub fn to_oklch(self) -> OklchColor {
+        let [lightness, axis_a, axis_b] = self.to_oklab();
+        OklchColor {
+            l: lightness,
+            c: libm::hypot(axis_a, axis_b),
+            h: libm::atan2(axis_b, axis_a).to_degrees().rem_euclid(360.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OklchColor {
+    l: f64,
+    c: f64,
+    h: f64,
+}
+
+impl OklchColor {
+    pub fn new(l: f64, c: f64, h: f64) -> Result<Self, DrawError> {
+        require_finite([l, h])?;
+        if !c.is_finite() || c < 0.0 {
+            return Err(DrawError::NotNonNegative(c));
+        }
+        Ok(Self { l, c, h })
+    }
+
+    #[must_use]
+    pub const fn lightness(self) -> f64 {
+        self.l
+    }
+
+    #[must_use]
+    pub const fn chroma(self) -> f64 {
+        self.c
+    }
+
+    #[must_use]
+    pub const fn hue_degrees(self) -> f64 {
+        self.h
+    }
+
+    #[must_use]
+    pub fn to_oklab(self) -> [f64; 3] {
+        let radians = self.h.to_radians();
+        [
+            self.l,
+            self.c * libm::cos(radians),
+            self.c * libm::sin(radians),
+        ]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorkingColor {
+    rgb: LinearRec2020,
+    alpha: UnitInterval,
+}
+
+impl WorkingColor {
+    pub const TRANSPARENT: Self = Self {
+        rgb: LinearRec2020::BLACK,
+        alpha: UnitInterval::ZERO,
+    };
+
+    #[must_use]
+    pub const fn new(rgb: LinearRec2020, alpha: UnitInterval) -> Self {
+        Self { rgb, alpha }
+    }
+
+    #[must_use]
+    pub fn from_srgb_u8(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self {
+            rgb: LinearRec2020::from_srgb_encoded(
+                [r, g, b].map(|channel| UnitInterval::from_byte(channel).get()),
+            ),
+            alpha: UnitInterval::from_byte(a),
+        }
+    }
+
+    #[must_use]
+    pub const fn rgb(self) -> LinearRec2020 {
+        self.rgb
+    }
+
+    #[must_use]
+    pub const fn alpha(self) -> UnitInterval {
+        self.alpha
+    }
+
+    #[must_use]
+    pub fn to_premultiplied(self) -> WorkingPixel {
+        let alpha = self.alpha.get();
+        let [r, g, b] = self.rgb.channels().map(|channel| channel * alpha);
+        WorkingPixel { r, g, b, a: alpha }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WorkingPixel {
+    r: f64,
+    g: f64,
+    b: f64,
+    a: f64,
+}
+
+impl WorkingPixel {
+    pub const TRANSPARENT: Self = Self {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    };
+
+    pub fn new(channels: [f64; 4]) -> Result<Self, DrawError> {
+        require_finite(channels)?;
+        Ok(Self::from_channels(channels))
+    }
+
+    pub(crate) const fn from_channels([r, g, b, a]: [f64; 4]) -> Self {
+        Self { r, g, b, a }
+    }
+
+    #[must_use]
+    pub const fn channels(self) -> [f64; 4] {
+        [self.r, self.g, self.b, self.a]
+    }
+
+    #[must_use]
+    pub const fn color_channels(self) -> [f64; 3] {
+        [self.r, self.g, self.b]
+    }
+
+    #[must_use]
+    pub const fn alpha(self) -> f64 {
+        self.a
+    }
+
+    pub(crate) fn unpremultiplied(self) -> [f64; 3] {
+        let alpha = self.a.clamp(0.0, 1.0);
+        if alpha > UNPREMULTIPLIED_ALPHA_FLOOR {
+            self.color_channels().map(|channel| channel / alpha)
+        } else {
+            [0.0; 3]
+        }
+    }
+
+    pub(crate) fn premultiplied(straight: [f64; 3], alpha: f64) -> Self {
+        let [r, g, b] = straight.map(|channel| channel * alpha);
+        Self { r, g, b, a: alpha }
+    }
+
+    #[must_use]
+    pub fn lerp(self, other: Self, fraction: f64) -> Self {
+        self + (other + self * -1.0) * fraction
+    }
+
+    pub fn quantize_f16(self) -> Result<Self, DrawError> {
+        Ok(Self::from_f16_bits(self.to_f16_bits()?))
+    }
+
+    pub fn to_f16_bits(self) -> Result<[u16; 4], DrawError> {
+        let channels = self.channels();
+        require_finite(channels)?;
+        let mut bits = [0; 4];
+        for (bit, value) in bits.iter_mut().zip(channels) {
+            let half = f16::from_f64(value);
+            if half.is_infinite() {
+                return Err(DrawError::HalfFloatOverflow { value });
+            }
+            *bit = half.to_bits();
+        }
+        Ok(bits)
+    }
+
+    #[must_use]
+    pub fn from_f16_bits(bits: [u16; 4]) -> Self {
+        Self::from_channels(bits.map(|bit| f16::from_bits(bit).to_f64()))
+    }
+
+    pub fn to_f32_array(self) -> Result<[f32; 4], DrawError> {
+        let [r, g, b, a] = self.channels();
+        Ok([
+            narrow_f64_to_f32(r)?,
+            narrow_f64_to_f32(g)?,
+            narrow_f64_to_f32(b)?,
+            narrow_f64_to_f32(a)?,
+        ])
+    }
+}
+
+impl Add for WorkingPixel {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            r: self.r + other.r,
+            g: self.g + other.g,
+            b: self.b + other.b,
+            a: self.a + other.a,
+        }
+    }
+}
+
+impl AddAssign for WorkingPixel {
+    fn add_assign(&mut self, other: Self) {
+        *self = *self + other;
+    }
+}
+
+impl Mul<f64> for WorkingPixel {
+    type Output = Self;
+
+    fn mul(self, factor: f64) -> Self {
+        Self::from_channels(self.channels().map(|channel| channel * factor))
+    }
+}
+
+// https://www.w3.org/TR/css-color-4/#color-conversion-code
+pub(crate) fn srgb_to_linear(encoded: f64) -> f64 {
+    if encoded <= 0.04045 {
+        encoded / 12.92
+    } else {
+        libm::pow((encoded + 0.055) / 1.055, 2.4)
+    }
+}
+
+// https://www.w3.org/TR/css-color-4/#color-conversion-code
+pub(crate) fn linear_to_srgb(linear: f64) -> f64 {
+    if linear <= 0.003_130_8 {
+        linear * 12.92
+    } else {
+        1.055 * libm::pow(linear, 1.0 / 2.4) - 0.055
+    }
+}
+
+// https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
+fn linear_srgb_to_oklab(rgb: [f64; 3]) -> [f64; 3] {
+    let l = 0.412_221_470_8 * rgb[0] + 0.536_332_536_3 * rgb[1] + 0.051_445_992_9 * rgb[2];
+    let m = 0.211_903_498_2 * rgb[0] + 0.680_699_545_1 * rgb[1] + 0.107_396_956_6 * rgb[2];
+    let s = 0.088_302_461_9 * rgb[0] + 0.281_718_837_6 * rgb[1] + 0.629_978_700_5 * rgb[2];
+    let [l, m, s] = [l, m, s].map(libm::cbrt);
+    [
+        0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
+        1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
+        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
+    ]
+}
+
+// https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
+fn oklab_to_linear_srgb(lab: [f64; 3]) -> [f64; 3] {
+    let l = lab[0] + 0.396_337_777_4 * lab[1] + 0.215_803_757_3 * lab[2];
+    let m = lab[0] - 0.105_561_345_8 * lab[1] - 0.063_854_172_8 * lab[2];
+    let s = lab[0] - 0.089_484_177_5 * lab[1] - 1.291_485_548_0 * lab[2];
+    let [l, m, s] = [l, m, s].map(|value| value * value * value);
+    [
+        4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s,
+        -1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s,
+        -0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701_0 * s,
+    ]
+}

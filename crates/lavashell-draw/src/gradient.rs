@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::DrawError;
+use crate::color::{InterpolationSpace, WorkingColor, WorkingPixel, interpolate_colors};
+use crate::geometry::VectorPoint;
+use crate::scalar::{FiniteScalar, NonNegativeScalar, PositiveScalar, UnitInterval};
+use std::f64::consts::TAU;
+use std::iter;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GradientExtend {
+    Clamp,
+    Repeat,
+    Mirror,
+    Decal,
+}
+
+impl GradientExtend {
+    fn apply(self, t: f64) -> Option<f64> {
+        match self {
+            Self::Clamp => Some(t.clamp(0.0, 1.0)),
+            Self::Repeat => Some(t.rem_euclid(1.0)),
+            Self::Mirror => {
+                let folded = t.rem_euclid(2.0);
+                Some(if folded <= 1.0 { folded } else { 2.0 - folded })
+            }
+            Self::Decal => (0.0..=1.0).contains(&t).then_some(t),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SweepDirection {
+    Clockwise,
+    Counterclockwise,
+}
+
+impl SweepDirection {
+    fn turned(self, from: f64, to: f64) -> f64 {
+        match self {
+            Self::Clockwise => (to - from).rem_euclid(TAU),
+            Self::Counterclockwise => (from - to).rem_euclid(TAU),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GradientStop {
+    position: UnitInterval,
+    color: WorkingColor,
+}
+
+impl GradientStop {
+    #[must_use]
+    pub const fn new(position: UnitInterval, color: WorkingColor) -> Self {
+        Self { position, color }
+    }
+
+    #[must_use]
+    pub const fn position(self) -> UnitInterval {
+        self.position
+    }
+
+    #[must_use]
+    pub const fn color(self) -> WorkingColor {
+        self.color
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GradientStops {
+    first: GradientStop,
+    rest: Vec<GradientStop>,
+}
+
+impl GradientStops {
+    pub fn new(first: GradientStop, rest: Vec<GradientStop>) -> Result<Self, DrawError> {
+        let stops = Self { first, rest };
+        let positions: Vec<UnitInterval> = stops.iter().map(GradientStop::position).collect();
+        if positions.windows(2).any(|pair| pair[1] < pair[0]) {
+            return Err(DrawError::UnsortedGradientStops);
+        }
+        Ok(stops)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = GradientStop> + '_ {
+        iter::once(self.first).chain(self.rest.iter().copied())
+    }
+
+    fn around(&self, t: f64) -> (GradientStop, Option<GradientStop>) {
+        let passed = self.rest.partition_point(|stop| stop.position.get() <= t);
+        let (before, after) = self.rest.split_at(passed);
+        (
+            *before.last().unwrap_or(&self.first),
+            after.first().copied(),
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GradientKind {
+    Linear {
+        start: VectorPoint,
+        end: VectorPoint,
+    },
+    Radial {
+        center: VectorPoint,
+        radius: PositiveScalar,
+    },
+    Sweep {
+        center: VectorPoint,
+        start_angle: FiniteScalar,
+        span: PositiveScalar,
+        direction: SweepDirection,
+    },
+    TwoPointConical {
+        start_center: VectorPoint,
+        start_radius: NonNegativeScalar,
+        end_center: VectorPoint,
+        end_radius: NonNegativeScalar,
+    },
+}
+
+impl GradientKind {
+    fn check(self) -> Result<Self, DrawError> {
+        match self {
+            Self::Linear { start, end } => {
+                let (dx, dy) = (end.x() - start.x(), end.y() - start.y());
+                let squared_length = dx * dx + dy * dy;
+                if squared_length.is_normal() {
+                    Ok(self)
+                } else {
+                    Err(DrawError::CoincidentLinearGradientEnds)
+                }
+            }
+            Self::TwoPointConical {
+                start_center,
+                start_radius,
+                end_center,
+                end_radius,
+            } if start_center == end_center && start_radius == end_radius => {
+                Err(DrawError::IdenticalConicalGradientCircles)
+            }
+            Self::Radial { .. } | Self::Sweep { .. } | Self::TwoPointConical { .. } => Ok(self),
+        }
+    }
+
+    fn parameter_at(self, x: f64, y: f64) -> Option<f64> {
+        match self {
+            Self::Linear { start, end } => {
+                let (dx, dy) = (end.x() - start.x(), end.y() - start.y());
+                Some(((x - start.x()) * dx + (y - start.y()) * dy) / (dx * dx + dy * dy))
+            }
+            Self::Radial { center, radius } => {
+                Some(libm::hypot(x - center.x(), y - center.y()) / radius.get())
+            }
+            Self::Sweep {
+                center,
+                start_angle,
+                span,
+                direction,
+            } => {
+                let angle = libm::atan2(y - center.y(), x - center.x());
+                Some(direction.turned(start_angle.get(), angle) / span.get())
+            }
+            Self::TwoPointConical {
+                start_center,
+                start_radius,
+                end_center,
+                end_radius,
+            } => conical_parameter(
+                (x - start_center.x(), y - start_center.y()),
+                (
+                    end_center.x() - start_center.x(),
+                    end_center.y() - start_center.y(),
+                ),
+                start_radius.get(),
+                end_radius.get() - start_radius.get(),
+            ),
+        }
+    }
+}
+
+fn conical_parameter(
+    (px, py): (f64, f64),
+    (dx, dy): (f64, f64),
+    start_radius: f64,
+    radius_change: f64,
+) -> Option<f64> {
+    let a = dx * dx + dy * dy - radius_change * radius_change;
+    let b = -2.0 * (px * dx + py * dy + start_radius * radius_change);
+    let c = px * px + py * py - start_radius * start_radius;
+    let drawn = |t: f64| start_radius + t * radius_change >= 0.0;
+    if a == 0.0 {
+        return (b != 0.0).then(|| -c / b).filter(|&t| drawn(t));
+    }
+    let discriminant = b * b - 4.0 * a * c;
+    if discriminant < 0.0 {
+        return None;
+    }
+    let q = -0.5 * (b + libm::copysign(libm::sqrt(discriminant), b));
+    let roots = [q / a, if q == 0.0 { q / a } else { c / q }];
+    let (high, low) = (roots[0].max(roots[1]), roots[0].min(roots[1]));
+    [high, low].into_iter().find(|&t| drawn(t))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GradientSpec {
+    kind: GradientKind,
+    stops: GradientStops,
+    extend: GradientExtend,
+    interpolation: InterpolationSpace,
+}
+
+impl GradientSpec {
+    pub fn new(
+        kind: GradientKind,
+        stops: GradientStops,
+        extend: GradientExtend,
+        interpolation: InterpolationSpace,
+    ) -> Result<Self, DrawError> {
+        Ok(Self {
+            kind: kind.check()?,
+            stops,
+            extend,
+            interpolation,
+        })
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> GradientKind {
+        self.kind
+    }
+
+    #[must_use]
+    pub const fn stops(&self) -> &GradientStops {
+        &self.stops
+    }
+
+    #[must_use]
+    pub const fn extend(&self) -> GradientExtend {
+        self.extend
+    }
+
+    #[must_use]
+    pub const fn interpolation(&self) -> InterpolationSpace {
+        self.interpolation
+    }
+
+    #[must_use]
+    pub fn evaluate_at(&self, x: f64, y: f64) -> WorkingPixel {
+        self.kind
+            .parameter_at(x, y)
+            .and_then(|t| self.extend.apply(t))
+            .map_or(WorkingPixel::TRANSPARENT, |t| self.color_at(t))
+    }
+
+    fn color_at(&self, t: f64) -> WorkingPixel {
+        match self.stops.around(t) {
+            (before, Some(next)) => interpolate_colors(
+                before.color,
+                next.color,
+                (t - before.position.get()) / (next.position.get() - before.position.get()),
+                self.interpolation,
+            ),
+            (only, None) => only.color.to_premultiplied(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

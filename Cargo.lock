@@ -3093,6 +3093,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-draw"
+version = "0.1.0"
+dependencies = [
+ "half",
+ "lavashell-enum-values",
+ "lavashell-error-chain",
+ "lavashell-store",
+ "libm",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lavashell-effect-quality"
 version = "0.1.0"
 dependencies = [
