@@ -23,6 +23,7 @@ mod offered_device;
 mod ownership;
 mod physical;
 mod pipeline;
+mod pipeline_cache;
 mod render_pass;
 mod shader;
 mod submission;
@@ -67,6 +68,7 @@ pub use pipeline::{
     Blend, BlendEquation, BlendFactor, BlendOp, GraphicsPipeline, GraphicsPipelineSpec,
     PipelineError, PipelineLayout, PushConstantRange,
 };
+pub use pipeline_cache::{OfferedPipelineCache, PipelineCache};
 pub use render_pass::{
     AttachmentLayout, AttachmentLoad, ColorAttachment, Framebuffer, PassError, RenderPass,
 };

@@ -2,8 +2,8 @@
 use crate::error::next_step_after;
 use crate::shader::ShaderBinding;
 use crate::{
-    ColorFormat, DescriptorKind, DescriptorSetLayout, Device, DeviceFeature, Error, RenderPass,
-    ShaderModule, ShaderStage, ShaderStages,
+    ColorFormat, DescriptorKind, DescriptorSetLayout, Device, DeviceFeature, Error, PipelineCache,
+    RenderPass, ShaderModule, ShaderStage, ShaderStages,
 };
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -60,6 +60,7 @@ pub struct Blend {
 
 #[derive(Clone, Copy)]
 pub struct GraphicsPipelineSpec<'a> {
+    pub cache: &'a PipelineCache,
     pub vertex: &'a ShaderModule,
     pub fragment: &'a ShaderModule,
     pub blend: Option<Blend>,
@@ -264,6 +265,7 @@ impl GraphicsPipeline {
         device.require_same_device(&layout.device)?;
         device.require_same_device(spec.vertex.device())?;
         device.require_same_device(spec.fragment.device())?;
+        device.require_same_device(spec.cache.device())?;
         require_interface(layout, spec.vertex, spec.fragment)?;
         let blend = spec
             .blend
@@ -304,14 +306,15 @@ impl GraphicsPipeline {
             .layout(layout.handle())
             .render_pass(render_pass.handle())
             .subpass(0);
-        let cache = vk::PipelineCache::null();
         // SAFETY: ash 0.38 offers vkCreateGraphicsPipelines only as an unsafe function. The render pass, the layout and
         // both shader modules belong to the device. The modules have validated SPIR-V of the vertex and the fragment
         // stage. Every binding and push constant that they use is in the layout for their stage. The vertex shader
         // reads no vertex input, and the fragment shader reads only locations that the vertex shader writes. The blend
         // state reads a second source only where the device enabled dual-source blending, and it blends only into a
-        // format that the device blends into. Every structure that `info` points to exists through the call.
-        let created = unsafe { device.ash().create_graphics_pipelines(cache, &[info], None) };
+        // format that the device blends into. The pipeline cache belongs to the device and is borrowed through the call.
+        // Every structure that `info` points to exists through the call.
+        let created =
+            unsafe { (device.ash()).create_graphics_pipelines(spec.cache.handle(), &[info], None) };
         let pipelines = created.map_err(|(_none_created, result)| PipelineError::Create(result))?;
         let handle = pipelines
             .first()

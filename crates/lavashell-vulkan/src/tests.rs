@@ -74,7 +74,7 @@ fn device_with(extensions: &[&'static std::ffi::CStr]) -> Result<Arc<Device>, Te
 
 fn instance() -> Result<Arc<Instance>, TestError> {
     Ok(Instance::create(&InstanceRequest {
-        api_version: vk::API_VERSION_1_1,
+        api_version: vk::API_VERSION_1_2,
         extensions: &[],
     })?)
 }
@@ -115,6 +115,16 @@ fn a_physical_device_describes_itself() -> Result<(), TestError> {
     );
     assert_ne!(physical.device_uuid()?, [0; vk::UUID_SIZE]);
     assert!(physical.memory_properties().memory_type_count > 0);
+    Ok(())
+}
+
+#[test]
+fn a_physical_device_names_the_driver_that_runs_it() -> Result<(), TestError> {
+    let device = device()?;
+    assert_ne!(
+        device.physical_device().driver_id()?,
+        vk::DriverId::default()
+    );
     Ok(())
 }
 

@@ -55,6 +55,7 @@ pub(super) struct Fixture {
     pub(super) device: Arc<Device>,
     pub(super) image: Arc<Image>,
     pub(super) pass: Arc<RenderPass>,
+    pub(super) cache: Arc<PipelineCache>,
     framebuffer: Arc<Framebuffer>,
     module: naga::Module,
 }
@@ -69,6 +70,7 @@ pub(super) fn fixture() -> Result<Fixture, TestError> {
     let framebuffer = Framebuffer::new(&pass, &ImageView::new(&image)?)?;
     let module = naga::front::wgsl::parse_str(SHADER).map_err(TestError::ParseShader)?;
     Ok(Fixture {
+        cache: PipelineCache::new(&device, None)?,
         device,
         image,
         pass,
@@ -144,6 +146,7 @@ impl Fixture {
         let vertex = self.shader(ShaderStage::Vertex, "top_half")?;
         let fragment = self.shader(ShaderStage::Fragment, fragment)?;
         let spec = GraphicsPipelineSpec {
+            cache: &self.cache,
             vertex: &vertex,
             fragment: &fragment,
             blend: None,

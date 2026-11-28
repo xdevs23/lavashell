@@ -85,6 +85,18 @@ impl<'i> PhysicalDevice<'i> {
         Ok(id.device_uuid)
     }
 
+    #[must_use]
+    pub fn pipeline_cache_uuid(&self) -> [u8; vk::UUID_SIZE] {
+        self.properties().pipeline_cache_uuid
+    }
+
+    pub fn driver_id(&self) -> Result<vk::DriverId, Error> {
+        self.require_version(vk::API_VERSION_1_2)?;
+        let mut driver = vk::PhysicalDeviceDriverProperties::default();
+        self.read_properties(&mut vk::PhysicalDeviceProperties2::default().push_next(&mut driver))?;
+        Ok(driver.driver_id)
+    }
+
     fn read_properties(&self, properties: &mut vk::PhysicalDeviceProperties2) -> Result<(), Error> {
         self.require_version(vk::API_VERSION_1_1)?;
         // SAFETY: ash 0.38 offers vkGetPhysicalDeviceProperties2 only as an unsafe function. The handle belongs to the

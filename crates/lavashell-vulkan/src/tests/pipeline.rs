@@ -2,6 +2,7 @@
 use super::render_pass::{Fixture, fixture, fragment_only, mask_range};
 use super::*;
 use crate::pipeline::require_descriptor_limits;
+use crate::pipeline_cache::written_for;
 use std::num::NonZeroU32;
 
 const DUAL_SOURCE_SHADER: &str = "
@@ -40,6 +41,7 @@ fn create(
     blend: Option<Blend>,
 ) -> Result<Arc<GraphicsPipeline>, Error> {
     let spec = GraphicsPipelineSpec {
+        cache: &fixture.cache,
         vertex,
         fragment,
         blend,
@@ -338,4 +340,33 @@ fn a_pipeline_layout_fails_for_more_descriptors_of_a_kind_than_a_stage_allows() 
             maximum: 0,
         })
     ));
+}
+
+#[test]
+fn a_pipeline_cache_reads_back_bytes_that_a_new_cache_of_the_device_starts_from()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let _built_into_the_cache = fixture.masked()?;
+    let bytes = fixture.cache.bytes()?;
+    let properties = fixture.device.physical_device().properties();
+    assert!(written_for(&bytes, &properties));
+    let restored = PipelineCache::new(&fixture.device, Some(&bytes))?;
+    assert!(written_for(&restored.bytes()?, &properties));
+    Ok(())
+}
+
+#[test]
+fn pipeline_cache_bytes_of_another_device_or_cut_short_do_not_count_as_written_for_this_one()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let bytes = fixture.cache.bytes()?;
+    let properties = fixture.device.physical_device().properties();
+    let mut other_device = bytes.clone();
+    if let Some(uuid_byte) = other_device.get_mut(16) {
+        *uuid_byte = !*uuid_byte;
+    }
+    assert!(!written_for(&other_device, &properties));
+    assert!(!written_for(&bytes[..20], &properties));
+    let _starts_empty = PipelineCache::new(&fixture.device, Some(&other_device))?;
+    Ok(())
 }

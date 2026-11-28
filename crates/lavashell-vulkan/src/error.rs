@@ -53,6 +53,10 @@ pub enum Error {
     WaitFence(#[source] vk::Result),
     #[error("cannot create a semaphore")]
     CreateSemaphore(#[source] vk::Result),
+    #[error("cannot create a pipeline cache")]
+    CreatePipelineCache(#[source] vk::Result),
+    #[error("cannot read the bytes of a pipeline cache")]
+    PipelineCacheData(#[source] vk::Result),
     #[error("cannot export a sync fd of a semaphore")]
     ExportSemaphore(#[source] vk::Result),
     #[error("cannot submit to the queue")]
@@ -210,6 +214,8 @@ impl NamesNextStep for Error {
             | Self::FenceStatus(result)
             | Self::WaitFence(result)
             | Self::CreateSemaphore(result)
+            | Self::CreatePipelineCache(result)
+            | Self::PipelineCacheData(result)
             | Self::ExportSemaphore(result)
             | Self::Submit(result)
             | Self::CreateCommandPool(result)
