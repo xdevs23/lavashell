@@ -15,7 +15,7 @@ pub const HASH: CommentMarkers = CommentMarkers {
     open: "#",
     close: "",
 };
-const SLASHES: CommentMarkers = CommentMarkers {
+pub const SLASHES: CommentMarkers = CommentMarkers {
     open: "//",
     close: "",
 };

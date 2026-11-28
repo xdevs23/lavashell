@@ -25,6 +25,7 @@ mod renderer_test_fixtures;
 mod repository_files;
 mod rules;
 mod safety_comments;
+mod shader_comments;
 #[cfg(test)]
 mod tests;
 

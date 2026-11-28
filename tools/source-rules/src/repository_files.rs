@@ -15,6 +15,7 @@ enum FileMatch {
 #[derive(Clone, Copy)]
 enum KnownKind {
     Source(&'static Language),
+    Shader,
     Patch,
     PatternList,
     Document,
@@ -48,6 +49,7 @@ static FILE_KINDS: &[(FileMatch, KnownKind)] = &[
     (FileMatch::Extension("rs"), KnownKind::Source(&RUST)),
     (FileMatch::Extension("sksl"), KnownKind::Source(&SKSL)),
     (FileMatch::Extension("toml"), KnownKind::Source(&TOML)),
+    (FileMatch::Extension("wgsl"), KnownKind::Shader),
     (FileMatch::Extension("xml"), KnownKind::Source(&XML)),
 ];
 
@@ -72,13 +74,20 @@ fn known_kind(path: &Path) -> Option<KnownKind> {
 pub fn language_of_path(path: &Path) -> Option<&'static Language> {
     match known_kind(path)? {
         KnownKind::Source(language) => Some(language),
-        KnownKind::Patch | KnownKind::PatternList | KnownKind::Document | KnownKind::Data => None,
+        KnownKind::Shader
+        | KnownKind::Patch
+        | KnownKind::PatternList
+        | KnownKind::Document
+        | KnownKind::Data => None,
     }
 }
 
 pub enum FileKind {
     Source {
         language: &'static Language,
+        text: String,
+    },
+    Shader {
         text: String,
     },
     Patch {
@@ -110,6 +119,9 @@ fn kind_of(path: &Path) -> Result<Option<FileKind>, Error> {
     Ok(Some(match kind {
         KnownKind::Source(language) => FileKind::Source {
             language,
+            text: read_text(path)?,
+        },
+        KnownKind::Shader => FileKind::Shader {
             text: read_text(path)?,
         },
         KnownKind::Patch => FileKind::Patch {

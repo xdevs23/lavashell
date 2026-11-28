@@ -408,3 +408,33 @@ fn comments_in_ignore_and_attribute_files_are_reported_except_the_license_header
     );
     Ok(())
 }
+
+#[test]
+fn shader_comments_follow_nested_blocks_and_leave_attributes_and_address_spaces_alone()
+-> Result<(), Failure> {
+    let shader = concat!(
+        "// SPDX-License-Identifier: GPL-3.0-only\n",
+        "@group(0) @binding(1) var<storage, read> words: array<vec4<u32>>;\n",
+        "/* outer /* inner */ still outer */ const a: u32 = 1u;\n",
+        "// https://www.w3.org/TR/WGSL/#comments\n",
+        "@fragment fn shade() -> @location(0) vec4<f32> { return vec4<f32>(1.0); } // why\n",
+        "/* open\n",
+        "*/ const b: u32 = 2u;\n",
+    );
+    let found = comment_lines(&[("shade.wgsl", shader)])?;
+    let lines = |rows: &[usize]| {
+        (rows.iter())
+            .map(|row| ("shade.wgsl".to_owned(), Some(*row)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found, lines(&[3, 5, 6]));
+    Ok(())
+}
+
+#[test]
+fn a_shader_whose_license_header_is_not_on_the_first_line_is_reported() -> Result<(), Failure> {
+    let shader = "const a: u32 = 1u;\n// SPDX-License-Identifier: GPL-3.0-only\n";
+    let found = comment_lines(&[("late.wgsl", shader)])?;
+    assert_eq!(found, vec![("late.wgsl".to_owned(), Some(2))]);
+    Ok(())
+}

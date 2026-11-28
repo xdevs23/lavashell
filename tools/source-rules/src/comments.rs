@@ -2,9 +2,10 @@
 use crate::error::Error;
 use crate::findings::{Finding, Report, Rule};
 use crate::grammar::{Grammar, Grammars, source_of};
-use crate::languages::{CommentMarkers, HASH, Language};
+use crate::languages::{CommentMarkers, HASH, Language, SLASHES};
 use crate::patch::patched_files;
 use crate::repository_files::{FileKind, RepositoryFile};
+use crate::shader_comments::shader_comments;
 use std::collections::BTreeSet;
 use std::path::Path;
 use tree_sitter::{Node, Point};
@@ -98,6 +99,17 @@ fn pattern_list_comment_lines(text: &str) -> Vec<usize> {
         .collect()
 }
 
+fn shader_comment_lines(text: &str) -> Vec<usize> {
+    shader_comments(text)
+        .into_iter()
+        .filter(|comment| {
+            let license_header = comment.row == 0 && declares_spdx_license(comment.text, SLASHES);
+            !license_header && !is_link(comment.text, SLASHES)
+        })
+        .map(|comment| comment.row + 1)
+        .collect()
+}
+
 fn patch_comment_lines(
     grammars: &mut Grammars,
     path: &Path,
@@ -131,6 +143,7 @@ pub fn comment_report(files: &[RepositoryFile]) -> Result<Report, Error> {
                 source_comment_lines(grammars.of(language)?, &file.path, text)?
             }
             Some(FileKind::Patch { text }) => patch_comment_lines(&mut grammars, &file.path, text)?,
+            Some(FileKind::Shader { text }) => shader_comment_lines(text),
             Some(FileKind::PatternList { text }) => pattern_list_comment_lines(text),
             Some(FileKind::Document | FileKind::Data) | None => continue,
         };
