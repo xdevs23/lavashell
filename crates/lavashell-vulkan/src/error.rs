@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    BufferError, CopyError, DescriptorError, DeviceFeature, PassError, PipelineError, ShaderError,
-    SwapchainProperty, ViewError,
+    BufferError, CopyError, DescriptorError, DeviceFeature, ImageState, PassError, PipelineError,
+    ShaderError, SwapchainProperty, ViewError,
 };
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -178,6 +178,19 @@ pub enum Error {
     UnknownSwapchainImage(u32),
     #[error("the recording leaves the swapchain image in {0:?} instead of the presentation layout")]
     NotPresentable(vk::ImageLayout),
+    #[error("a recording tracks one render target, and this one already tracks a render target")]
+    SecondRenderTarget,
+    #[error(
+        "the recording draws into a render target, so only a submission with that target may run it"
+    )]
+    RenderTargetNotSubmitted,
+    #[error("the recording did not track the render target it is submitted with")]
+    RenderTargetNotTracked,
+    #[error("the recording leaves the image in {state:?} instead of the resting state {resting:?}")]
+    NotResting {
+        state: ImageState,
+        resting: ImageState,
+    },
     #[error("the present time does not fit the nanoseconds of `VK_GOOGLE_display_timing`")]
     PresentTime(#[source] TryFromIntError),
     #[error("cannot present a swapchain image")]
@@ -263,6 +276,10 @@ impl NamesNextStep for Error {
             | Self::ForeignRelease
             | Self::ReleasedImage
             | Self::NotPresentable(_)
+            | Self::SecondRenderTarget
+            | Self::RenderTargetNotSubmitted
+            | Self::RenderTargetNotTracked
+            | Self::NotResting { .. }
             | Self::ExternalFormatUsage(_)
             | Self::TimestampDuration(_)
             | Self::DestroyedWindow

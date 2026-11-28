@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
     Commands, Device, Error, ExportableImage, Image, ImageDescription, ImageState, QueueFamily,
-    Recording, Status, Submitted,
+    Recording, RenderTarget, Status, Submitted,
 };
 use ash::vk;
 use std::sync::{Arc, Weak};
@@ -88,6 +88,15 @@ impl HeldImage {
             submitted: recording.finish()?.submit()?,
             image: self.release.image,
         })
+    }
+
+    pub fn submit_as_render_target(
+        self,
+        mut recording: Recording,
+    ) -> Result<(Submitted, RenderTarget), Error> {
+        recording.hand_over(&self.image, RELEASED)?;
+        let recorded = recording.finish()?;
+        recorded.submit_as_new_render_target(&self.image, RELEASED, Some(self.release))
     }
 }
 

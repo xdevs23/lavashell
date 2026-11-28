@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod copy;
 mod pass;
+mod render_target;
 mod transition;
 
 use crate::buffer::BufferHold;
@@ -8,7 +9,10 @@ use crate::sync::Fence;
 use crate::{Buffer, Device, Error, Image, KeepAlive, Status, Submission};
 use ash::vk;
 pub use copy::{CopyError, CopyExtent};
+use lavashell_store::SurfaceKey;
 pub use pass::RenderPassRecording;
+pub use render_target::RenderTarget;
+use render_target::TrackedRenderTarget;
 use std::sync::Arc;
 use transition::{Access, Tracked};
 pub use transition::{ImageState, QueueFamily};
@@ -28,6 +32,7 @@ pub struct Recording {
     images: TrackedImages,
     buffers: Vec<Arc<Buffer>>,
     kept_alive: Vec<KeepAlive>,
+    render_target: Option<TrackedRenderTarget>,
 }
 
 #[derive(Default)]
@@ -38,6 +43,7 @@ struct TrackedImages {
 pub struct Recorded {
     commands: Commands,
     resources: Box<UsedResources>,
+    render_target: Option<SurfaceKey>,
 }
 
 #[derive(Default)]
@@ -97,6 +103,7 @@ impl Commands {
             images: TrackedImages::default(),
             buffers: Vec::new(),
             kept_alive: Vec::new(),
+            render_target: None,
         })
     }
 
@@ -189,7 +196,8 @@ impl Recording {
         Ok(())
     }
 
-    pub fn finish(self) -> Result<Recorded, Error> {
+    pub fn finish(mut self) -> Result<Recorded, Error> {
+        let render_target = self.rest_render_target()?;
         let device = self.commands.device().ash();
         // SAFETY: ash 0.38 offers vkEndCommandBuffer only as an unsafe function. The buffer is recording, and only
         // `self` uses its pool.
@@ -203,6 +211,7 @@ impl Recording {
         Ok(Recorded {
             commands: self.commands,
             resources: Box::new(resources),
+            render_target,
         })
     }
 
@@ -214,7 +223,7 @@ impl Recording {
         self.commands.device()
     }
 
-    fn track(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
+    pub(crate) fn track(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
         if image.is_released() {
             return Err(Error::ReleasedImage);
         }
@@ -253,6 +262,9 @@ impl TrackedImages {
 
 impl Recorded {
     pub fn submit(self) -> Result<Submitted, Error> {
+        if self.render_target.is_some() {
+            return Err(Error::RenderTargetNotSubmitted);
+        }
         // SAFETY: The batch does not wait for a semaphore or signal one.
         unsafe { self.submit_batch(&[], &[], &[]) }
     }

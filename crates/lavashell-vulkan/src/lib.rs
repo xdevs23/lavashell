@@ -39,7 +39,7 @@ pub use buffer::{Buffer, BufferDescription, BufferError, BufferMemoryKind, Buffe
 pub use color_format::ColorFormat;
 pub use commands::{
     Commands, CopyError, CopyExtent, ImageState, QueueFamily, Recorded, Recording,
-    RenderPassRecording, Submitted,
+    RenderPassRecording, RenderTarget, Submitted,
 };
 pub use descriptor::{
     DescriptorBinding, DescriptorError, DescriptorKind, DescriptorPool, DescriptorSet,

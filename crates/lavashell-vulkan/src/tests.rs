@@ -10,6 +10,7 @@ mod descriptor;
 mod foreign_memory;
 mod pipeline;
 mod render_pass;
+mod render_target;
 mod swapchain;
 
 const EXTERNAL: [&std::ffi::CStr; 2] = [
