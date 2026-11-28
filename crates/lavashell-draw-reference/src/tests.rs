@@ -36,9 +36,9 @@ fn output_of(frame: CompletedFrame) -> Result<PixelBuffer, ReferenceTestFailure>
         ReadbackPixels::Output(output) | ReadbackPixels::WorkingAndOutput { output, .. } => {
             Ok(output)
         }
-        ReadbackPixels::None => Err(ReferenceTestFailure::MissingPixels(
-            ReadbackRequest::OutputPixels,
-        )),
+        ReadbackPixels::None | ReadbackPixels::Working(_) => Err(
+            ReferenceTestFailure::MissingPixels(ReadbackRequest::OutputPixels),
+        ),
     }
 }
 

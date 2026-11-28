@@ -60,6 +60,7 @@ impl HostTarget {
     pub fn readback(&self, request: ReadbackRequest) -> ReadbackPixels {
         match request {
             ReadbackRequest::None => ReadbackPixels::None,
+            ReadbackRequest::WorkingPixels => ReadbackPixels::Working(self.working.clone()),
             ReadbackRequest::OutputPixels => ReadbackPixels::Output(self.output.clone()),
             ReadbackRequest::WorkingAndOutputPixels => ReadbackPixels::WorkingAndOutput {
                 working: self.working.clone(),

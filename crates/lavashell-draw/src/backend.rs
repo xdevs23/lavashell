@@ -12,6 +12,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReadbackRequest {
     None,
+    WorkingPixels,
     OutputPixels,
     WorkingAndOutputPixels,
 }
@@ -35,6 +36,7 @@ pub struct FrameMetrics {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReadbackPixels {
     None,
+    Working(WorkingImage),
     Output(PixelBuffer),
     WorkingAndOutput {
         working: WorkingImage,
