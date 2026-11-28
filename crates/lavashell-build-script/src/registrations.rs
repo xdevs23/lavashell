@@ -90,6 +90,15 @@ struct MissingRegistrations<'a>(&'a [MissingRegistration]);
 struct DependencyTable {
     #[serde(default)]
     dependencies: BTreeMap<String, DependencyRequest>,
+    #[serde(default, rename = "dev-dependencies")]
+    dev_dependencies: BTreeMap<String, DependencyRequest>,
+}
+
+// https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#development-dependencies
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DependencyKind {
+    Normal,
+    Development,
 }
 
 #[derive(Deserialize)]
@@ -145,6 +154,7 @@ struct RegisteringCrate {
     name: String,
     enabling_features: Option<BTreeSet<String>>,
     enabling_targets: Option<Vec<TokenStream>>,
+    kind: DependencyKind,
 }
 
 #[derive(Default)]
@@ -173,7 +183,12 @@ impl Registrations {
         let mut inputs = Inputs::default();
         let workspace = Workspace::find_above(crate_directory, &mut inputs)?;
         let manifest: Manifest = inputs.read_manifest(&manifest_of(crate_directory))?;
-        let listed = workspace.local_crates(crate_directory, &manifest, &mut inputs)?;
+        let listed = workspace.local_crates(
+            crate_directory,
+            &manifest,
+            DependencyKind::Development,
+            &mut inputs,
+        )?;
         let mut registering_crates = Vec::new();
         let mut missing = Vec::new();
         for dependency in &listed {
@@ -197,6 +212,7 @@ impl Registrations {
                         .then(|| manifest.features_enabling(&dependency.name)),
                     enabling_targets: manifest
                         .targets_enabling(&dependency.name, &manifest_of(crate_directory))?,
+                    kind: manifest.kind_of(&dependency.name),
                 }),
                 (false, Some(extended)) => missing.push(MissingRegistration {
                     dependent: dependency.name.clone(),
@@ -222,7 +238,9 @@ impl Registrations {
                 .map(|features| quote! { #[cfg(any(#(feature = #features),*))] });
             let target_gate = (registering.enabling_targets.as_ref())
                 .map(|targets| quote! { #[cfg(any(#(#targets),*))] });
-            quote! { #feature_gate #target_gate #name::register::register(store); }
+            let test_gate =
+                (registering.kind == DependencyKind::Development).then(|| quote! { #[cfg(test)] });
+            quote! { #test_gate #feature_gate #target_gate #name::register::register(store); }
         });
         quote! {
             fn register_all(store: &mut lavashell_store::Store) {
@@ -258,17 +276,23 @@ impl Workspace {
         inputs: &mut Inputs,
     ) -> Result<Vec<LocalCrate>, RegistrationError> {
         let manifest: Manifest = inputs.read_manifest(&manifest_of(dependent_directory))?;
-        self.local_crates(dependent_directory, &manifest, inputs)
+        self.local_crates(
+            dependent_directory,
+            &manifest,
+            DependencyKind::Normal,
+            inputs,
+        )
     }
 
     fn local_crates(
         &self,
         dependent_directory: &Path,
         manifest: &Manifest,
+        kind: DependencyKind,
         inputs: &mut Inputs,
     ) -> Result<Vec<LocalCrate>, RegistrationError> {
         let mut local = Vec::new();
-        for (name, request) in manifest.dependencies() {
+        for (name, request) in manifest.dependencies(kind) {
             if let Some(directory) = self.locate(dependent_directory, name, request)? {
                 inputs.0.extend([directory.join("src")]);
                 local.push(LocalCrate {
@@ -305,12 +329,35 @@ impl Workspace {
     }
 }
 
+impl DependencyTable {
+    fn listed(&self, kind: DependencyKind) -> impl Iterator<Item = (&String, &DependencyRequest)> {
+        let development = (kind == DependencyKind::Development).then_some(&self.dev_dependencies);
+        (self.dependencies.iter()).chain(development.into_iter().flatten())
+    }
+
+    fn lists(&self, dependency: &str, kind: DependencyKind) -> bool {
+        self.listed(kind).any(|(name, _)| name == dependency)
+    }
+}
+
 impl Manifest {
-    fn dependencies(&self) -> BTreeMap<&str, &DependencyRequest> {
-        (iter::once(&self.own).chain(self.target.values()))
-            .flat_map(|table| table.dependencies.iter())
+    fn tables(&self) -> impl Iterator<Item = &DependencyTable> {
+        iter::once(&self.own).chain(self.target.values())
+    }
+
+    fn dependencies(&self, kind: DependencyKind) -> BTreeMap<&str, &DependencyRequest> {
+        (self.tables())
+            .flat_map(|table| table.listed(kind))
             .map(|(name, request)| (name.as_str(), request))
             .collect()
+    }
+
+    fn kind_of(&self, dependency: &str) -> DependencyKind {
+        if (self.tables()).any(|table| table.lists(dependency, DependencyKind::Normal)) {
+            DependencyKind::Normal
+        } else {
+            DependencyKind::Development
+        }
     }
 
     // https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#platform-specific-dependencies
@@ -319,7 +366,7 @@ impl Manifest {
         dependency: &str,
         manifest: &Path,
     ) -> Result<Option<Vec<TokenStream>>, RegistrationError> {
-        (self.targets_listing(dependency))
+        (self.targets_listing(dependency, self.kind_of(dependency)))
             .map(|targets| {
                 (targets.into_iter())
                     .map(|target| cfg_predicate(target, dependency, manifest))
@@ -328,17 +375,21 @@ impl Manifest {
             .transpose()
     }
 
-    fn targets_listing(&self, dependency: &str) -> Option<BTreeSet<&str>> {
-        (!self.own.dependencies.contains_key(dependency)).then(|| {
+    fn targets_listing(&self, dependency: &str, kind: DependencyKind) -> Option<BTreeSet<&str>> {
+        (!self.own.lists(dependency, kind)).then(|| {
             (self.target.iter())
-                .filter(|(_, table)| table.dependencies.contains_key(dependency))
+                .filter(|(_, table)| table.lists(dependency, kind))
                 .map(|(target, _)| target.as_str())
                 .collect()
         })
     }
 
     fn lists_wherever(&self, parent: &str, child: &str) -> bool {
-        match (self.targets_listing(parent), self.targets_listing(child)) {
+        let kind = self.kind_of(child);
+        match (
+            self.targets_listing(parent, kind),
+            self.targets_listing(child, kind),
+        ) {
             (None, _) => true,
             (Some(_), None) => false,
             (Some(parent), Some(child)) => child.is_subset(&parent),

@@ -204,6 +204,30 @@ fn the_call_that_registers_a_crate_listed_only_for_targets_compiles_only_for_tho
 }
 
 #[test]
+fn the_call_that_registers_a_crate_listed_only_for_tests_compiles_only_into_tests()
+-> Result<(), TestError> {
+    let root = workspace_with_fonts_for_targets([])?;
+    let listing = |name| nested_table([(name, nested_table([("workspace", true.into())]))]);
+    write_manifest(
+        &root.path().join(TOP),
+        &table([
+            ("dependencies", listing("fonts")),
+            (
+                "target",
+                nested_table([(
+                    "cfg(unix)",
+                    nested_table([("dev-dependencies", listing("desktop-fonts"))]),
+                )]),
+            ),
+        ]),
+    )?;
+    let register_all = find_in(&root)?.register_all().to_string();
+    assert!(register_all.contains("# [cfg (test)] # [cfg (any (unix))] desktop_fonts :: register"));
+    assert!(register_all.contains("(store) ; fonts :: register"));
+    Ok(())
+}
+
+#[test]
 fn a_registering_crate_listed_for_a_target_triple_fails_without_a_cfg_expression()
 -> Result<(), TestError> {
     let root =
