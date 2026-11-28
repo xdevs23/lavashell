@@ -80,13 +80,19 @@ fn bound_families(
 ) -> Result<Vec<(FamilyBinding, CString)>, FontconfigError> {
     let bound = substitute_in_list(fontconfig, name)?;
     let unbound = substitute_in_list(fontconfig, UNBOUND_NAME)?;
-    let in_list =
-        tell_entries_of_every_name(bound.in_list, unbound.in_list).map(|entry| match entry {
-            ListEntry::BoundByName(family) => place_family(BindingPlace::InList, family),
-            ListEntry::AddedToEveryName(family) => {
-                place_family(BindingPlace::BeforeEveryList, family)
-            }
-        });
+    let in_list = tell_entries_of_every_name(bound.in_list, unbound.in_list).scan(
+        BindingPlace::BeforeEveryList,
+        |place, entry| {
+            let family = match entry {
+                ListEntry::BoundByName(family) => {
+                    *place = BindingPlace::InList;
+                    family
+                }
+                ListEntry::AddedToEveryName(family) => family,
+            };
+            Some(place_family(*place, family))
+        },
+    );
     let after_list = tell_entries_of_every_name(bound.after_list, unbound.after_list).scan(
         BindingPlace::AfterList,
         |place, entry| {

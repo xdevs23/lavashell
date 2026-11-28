@@ -271,6 +271,27 @@ fn a_family_prepended_to_every_list_draws_for_every_name_and_list() -> Result<()
 }
 
 #[test]
+fn a_family_every_name_gets_after_it_in_the_list_draws_after_the_requested_family()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let fonts = registered_font_set();
+        let appended = first_drawn_face(&fonts, &["Appended Sans"]);
+        let bound_sans = first_drawn_face(&fonts, &["Bound Sans"]);
+        assert_ne!(appended, bound_sans);
+        assert_eq!(
+            first_drawn_face(&fonts, &["Bound Sans", "Unbound Sans"]),
+            bound_sans
+        );
+        assert_eq!(
+            first_drawn_face(&fonts, &["Unbound Sans", "Bound Sans"]),
+            appended
+        );
+        return Ok(());
+    }
+    run_with_configuration("appending-in-list.xml")
+}
+
+#[test]
 fn a_strong_family_appended_to_every_list_draws_before_a_weakly_bound_family()
 -> Result<(), TestError> {
     if child_test::running_as_child() {
