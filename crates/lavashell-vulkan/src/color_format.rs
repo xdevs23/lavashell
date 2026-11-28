@@ -14,6 +14,7 @@ enum_with_values! {
         A2R10G10B10UnormPack32,
         R16G16B16A16Unorm,
         R16G16B16A16Sfloat,
+        R32G32B32A32Sfloat,
     }
 
     pub(crate) const ALL;
@@ -35,6 +36,7 @@ impl ColorFormat {
             Self::A2R10G10B10UnormPack32 => vk::Format::A2R10G10B10_UNORM_PACK32,
             Self::R16G16B16A16Unorm => vk::Format::R16G16B16A16_UNORM,
             Self::R16G16B16A16Sfloat => vk::Format::R16G16B16A16_SFLOAT,
+            Self::R32G32B32A32Sfloat => vk::Format::R32G32B32A32_SFLOAT,
         }
     }
 
@@ -48,6 +50,7 @@ impl ColorFormat {
             | Self::A2B10G10R10UnormPack32
             | Self::A2R10G10B10UnormPack32 => 4,
             Self::R16G16B16A16Unorm | Self::R16G16B16A16Sfloat => 8,
+            Self::R32G32B32A32Sfloat => 16,
         }
     }
 }
