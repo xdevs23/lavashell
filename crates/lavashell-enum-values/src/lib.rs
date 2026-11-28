@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+mod flag_set;
+
 #[macro_export]
 macro_rules! enum_with_values {
     (

@@ -9,7 +9,6 @@ mod compile_time;
 pub mod effects;
 #[cfg(feature = "serde")]
 pub mod encoding;
-mod flag_set;
 pub mod focus_grab;
 pub mod frame;
 pub mod geometry;

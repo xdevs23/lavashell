@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{FrameMetrics, FrameTime};
-use crate::flag_set::flag_set;
 use crate::surface::SurfaceId;
 use crate::view::ViewStats;
+use lavashell_enum_values::flag_set;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

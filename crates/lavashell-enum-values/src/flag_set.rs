@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[macro_export]
 macro_rules! flag_set {
     (pub enum $flag:ident in $set:ident { $($variant:ident),+ $(,)? }) => {
-        ::lavashell_enum_values::enum_with_values! {
+        $crate::enum_with_values! {
             #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
             pub enum $flag {
                 $($variant),+
@@ -49,6 +50,16 @@ macro_rules! flag_set {
             }
 
             #[must_use]
+            pub const fn union(self, other: Self) -> Self {
+                Self(self.0 | other.0)
+            }
+
+            #[must_use]
+            pub const fn intersection(self, other: Self) -> Self {
+                Self(self.0 & other.0)
+            }
+
+            #[must_use]
             pub const fn is_empty(self) -> bool {
                 self.0 == 0
             }
@@ -73,7 +84,7 @@ macro_rules! flag_set {
         }
     };
     (pub enum $flag:ident in $set:ident { $($variant:ident => $named:ident),+ $(,)? }) => {
-        $crate::flag_set::flag_set!(pub enum $flag in $set { $($variant),+ });
+        $crate::flag_set!(pub enum $flag in $set { $($variant),+ });
 
         impl $set {
             $(
@@ -85,8 +96,6 @@ macro_rules! flag_set {
         }
     };
 }
-
-pub(crate) use flag_set;
 
 #[cfg(test)]
 mod tests;
