@@ -42,6 +42,8 @@ pub trait SurfaceControl: Send + 'static {
 
     fn after_present(&mut self, _outcome: FrameOutcome) {}
 
+    fn measured(&mut self, _render_cpu: Option<Duration>) {}
+
     fn commit_state(&mut self, _state: &SurfaceState) -> Result<(), Self::Error> {
         Ok(())
     }

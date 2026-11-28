@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Stopped, ViewError, ViewInput, observer};
 use crate::controls_actor::{PlatformControlsError, SurfaceControls};
-use crate::cpu_time::CpuTiming;
 use crate::renderer_actor::{PlatformRendererError, Renderer, RendererInput, RendererStopped};
 use crate::run::RunError;
 use crate::scene_pipeline::{self, ScenePipeline};
@@ -36,7 +35,6 @@ pub(super) struct ActorSetup<P: Platform> {
     pub(super) backend: Option<P::Backend>,
     pub(super) renderer: RendererSetup,
     pub(super) redraw: RedrawPolicy,
-    pub(super) cpu_timing: CpuTiming,
 }
 
 impl<P: Platform> Actors<P> {
@@ -49,7 +47,6 @@ impl<P: Platform> Actors<P> {
             backend,
             renderer: renderer_setup,
             redraw,
-            cpu_timing,
         } = setup;
         let builder = observer(inbox, ViewInput::Builder, Stopped::Scene);
         let scene = ScenePipeline::start(builder, clock.as_ref()).map_err(ViewError::from)?;
@@ -58,9 +55,8 @@ impl<P: Platform> Actors<P> {
             .map_err(ViewError::from)?;
         let (attached, text_rendering) = if let Some(backend) = backend {
             let outputs = observer(inbox, ViewInput::Renderer, Stopped::Renderer);
-            let renderer =
-                Renderer::start(backend, renderer_setup, clock.clone(), cpu_timing, outputs)
-                    .map_err(RunError::StartRenderer)?;
+            let renderer = Renderer::start(backend, renderer_setup, clock.clone(), outputs)
+                .map_err(RunError::StartRenderer)?;
             let text_rendering = renderer.text_rendering();
             (AttachedSurfaces::Rendered(renderer), text_rendering)
         } else {

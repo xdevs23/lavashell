@@ -55,6 +55,7 @@ mod window_requests;
 
 pub use app::{App, SetupError};
 pub use controls_actor::ControlsError;
+pub use cpu_time::CpuStamp;
 pub use lavashell_platform::Capability;
 pub use panels::{KeyboardPolicy, PanelOptions};
 pub use renderer_actor::RendererError;

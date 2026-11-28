@@ -198,7 +198,6 @@ impl<P: Platform> ViewActor<P> {
             backend,
             renderer: renderer_setup,
             redraw,
-            cpu_timing: observers.cpu_timing(),
         };
         let (actors, text_rendering) = Actors::start(actor_setup, &clock, inbox)?;
         messages.wake_on_arrival(&inbox.outlet(|()| ViewInput::Messages));

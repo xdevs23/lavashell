@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::cpu_time::{CpuStamp, CpuTiming};
+use crate::cpu_time::CpuStamp;
 use crate::failures::log_failure_to_stop;
 use crate::surface_slots::BuiltSurface;
 use lavashell_actor::{
@@ -198,7 +198,6 @@ where
         backend: B,
         setup: RendererSetup,
         clock: Arc<dyn Clock>,
-        cpu_timing: CpuTiming,
         observer: RendererObserver,
     ) -> Result<Self, SpawnError<RendererError<C, B>>> {
         let (inbox, receiver) = mailbox_on(clock.as_ref());
@@ -212,7 +211,6 @@ where
                 state,
                 shown_a_frame: false,
                 clock,
-                cpu_timing,
                 observer,
             })
         })?;
@@ -279,7 +277,6 @@ struct RendererActor<C: SurfaceControl, B: RendererBackend> {
     state: StartedRenderer<C, B>,
     shown_a_frame: bool,
     clock: Arc<dyn Clock>,
-    cpu_timing: CpuTiming,
     observer: RendererObserver,
 }
 
@@ -366,7 +363,7 @@ where
         built: &BuiltSurface,
     ) -> Result<RendererOutput, RendererError<C, B>> {
         let started = Instant::now();
-        let cpu_start = self.cpu_timing.stamp();
+        let cpu_start = CpuStamp::now();
         let frame = PresentFrame {
             time,
             scaled_viewport,
@@ -380,6 +377,9 @@ where
         self.shown_a_frame |= drawn.outcome == FrameOutcome::Shown;
         let cost = started.elapsed();
         let cpu_time = cpu_start.and_then(CpuStamp::elapsed);
+        if let Some(control) = self.state.control_mut(surface) {
+            control.measured(cpu_time);
+        }
         let contents =
             (self.state.contents(surface, scaled_viewport)).map_err(RendererError::ReadContents)?;
         Ok(RendererOutput::Rendered(Box::new(Rendered {

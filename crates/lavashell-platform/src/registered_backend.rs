@@ -294,6 +294,10 @@ impl SurfaceControl for AnyControl {
         self.0.after_present(outcome);
     }
 
+    fn measured(&mut self, render_cpu: Option<Duration>) {
+        self.0.measured(render_cpu);
+    }
+
     fn commit_state(&mut self, state: &SurfaceState) -> Result<(), RendererFailure> {
         self.0.commit_state(state)
     }
@@ -350,6 +354,10 @@ impl<C: SurfaceControl> SurfaceControl for Erased<C> {
 
     fn after_present(&mut self, outcome: FrameOutcome) {
         self.control.after_present(outcome);
+    }
+
+    fn measured(&mut self, render_cpu: Option<Duration>) {
+        self.control.measured(render_cpu);
     }
 
     fn commit_state(&mut self, state: &SurfaceState) -> Result<(), RendererFailure> {

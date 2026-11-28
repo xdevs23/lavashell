@@ -18,7 +18,7 @@ impl CpuTiming {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CpuStamp(Duration);
+pub struct CpuStamp(Duration);
 
 impl CpuStamp {
     #[must_use]

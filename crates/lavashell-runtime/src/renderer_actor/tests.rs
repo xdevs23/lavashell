@@ -45,7 +45,7 @@ fn start_on(
     let setup = renderer_setup(painter);
     let clock = Arc::new(SystemClock::start());
     let observer = Box::new(observer);
-    let renderer = Renderer::start(backend, setup, clock, CpuTiming::Skipped, observer)?;
+    let renderer = Renderer::start(backend, setup, clock, observer)?;
     Ok((renderer, received))
 }
 
@@ -356,7 +356,6 @@ fn the_backend_presents_a_frame_at_the_time_its_surface_control_returns() -> Tes
         TestBackend::default(),
         renderer_setup(None),
         Arc::new(SystemClock::start()),
-        CpuTiming::Skipped,
         Box::new(observer),
     )?;
     let (presentations, requested) = mpsc::channel();
