@@ -50,7 +50,14 @@ impl Views {
             host,
             clock: Arc::clone(&clock),
         };
-        let actor = ViewActor::<StandIn>::start(setup, &offered, connected, sender, &inbox)?;
+        let actor = ViewActor::<StandIn>::start(
+            setup,
+            SystemFonts::default(),
+            &offered,
+            connected,
+            sender,
+            &inbox,
+        )?;
         Ok(Self {
             actor,
             inbox,

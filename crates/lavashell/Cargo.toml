@@ -34,6 +34,8 @@ lavashell-materials.workspace = true
 lavashell-desktop = { workspace = true, optional = true }
 lavashell-desktop-settings = { workspace = true, optional = true }
 lavashell-desktop-settings-freedesktop = { workspace = true, optional = true }
+lavashell-draw-fonts.workspace = true
+lavashell-draw-fonts-fontconfig.workspace = true
 lavashell-platform.workspace = true
 lavashell-store.workspace = true
 lavashell-wayland.workspace = true

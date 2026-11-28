@@ -55,26 +55,37 @@ pub fn size_window(window: Window, size: Option<Size>) -> Window {
 }
 
 pub fn default_app() -> Result<App, Error> {
-    Ok(App::new().fonts(fonts()?))
+    let files = font_files()?;
+    Ok(App::new().fonts(move |fonts| register_fonts(fonts, files)))
 }
 
 pub const FONT_DIRECTORY: &str = "LAVASHELL_EXAMPLE_NODE_MODULES";
 
 pub fn fonts() -> Result<Fonts, Error> {
+    register_fonts(Fonts::new(lavashell::system_fonts()), font_files()?).map_err(Error::Fonts)
+}
+
+fn font_files() -> Result<Vec<(&'static str, PathBuf)>, Error> {
     let dependencies = std::env::var_os(FONT_DIRECTORY)
         .map(PathBuf::from)
         .ok_or(Error::FontDirectory)?;
-    [
+    Ok([
         (BODY, "dm-sans"),
         (DISPLAY, "manrope"),
         (MONO, "jetbrains-mono"),
     ]
-    .into_iter()
-    .try_fold(Fonts::new(), |fonts, (alias, family)| {
+    .map(|(alias, family)| {
         let file = format!("@fontsource-variable/{family}/files/{family}-latin-wght-normal.woff2");
-        fonts.file(alias, dependencies.join(file))
+        (alias, dependencies.join(file))
     })
-    .map_err(Error::Fonts)
+    .to_vec())
+}
+
+fn register_fonts(
+    fonts: Fonts,
+    files: Vec<(&'static str, PathBuf)>,
+) -> Result<Fonts, lavashell::renderer::Error> {
+    (files.into_iter()).try_fold(fonts, |fonts, (alias, file)| fonts.file(alias, file))
 }
 
 #[cfg(test)]

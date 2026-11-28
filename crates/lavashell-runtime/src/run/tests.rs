@@ -72,7 +72,7 @@ fn a_panel_on_a_platform_without_panels_ends_the_run_before_the_platform_serves(
 fn an_app_without_a_surface_fails_before_the_platform_connects() {
     let app = App::new().facts(lavashell_test_fixtures::facts());
     assert!(matches!(
-        run::<StandIn>(app, Scenario::Unreachable),
+        run::<StandIn>(app, SystemFonts::default(), Scenario::Unreachable),
         Err(RunError::NoSurfaces)
     ));
 }
@@ -381,7 +381,7 @@ fn the_backend_that_the_app_configures_is_the_one_the_renderer_starts() -> TestR
         }),
         log,
     };
-    run_with_backend::<StandIn>(app, scenario, |_unconfigured| {
+    run_with_backend::<StandIn>(app, SystemFonts::default(), scenario, |_unconfigured| {
         TestBackend::noticing_start(start_notice)
     })?;
     assert_eq!(starts.try_iter().count(), 1);

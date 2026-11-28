@@ -12,6 +12,11 @@ pub use lavashell_renderer as renderer;
 pub use lavashell_renderer_vulkan as renderer_vulkan;
 pub use lavashell_runtime::{Capability, RunError as PlatformRunError, SetupError};
 
+#[cfg(any(target_os = "android", target_os = "linux"))]
+mod registered;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub use registered::system_fonts;
+
 #[cfg_attr(target_os = "android", path = "selected/aosp.rs")]
 #[cfg_attr(target_os = "linux", path = "selected/linux.rs")]
 #[cfg_attr(

@@ -76,8 +76,9 @@ fn key_a() -> DeviceEvent {
 #[test]
 fn an_empty_script_closes_the_windows_and_ends_the_run() -> TestResult {
     let app = app(|_| {})?;
-    let (ran, frames) =
-        HostScript::new(Density::ONE).serve(|host| run::<TestPlatformWithoutDrawing>(app, host));
+    let (ran, frames) = HostScript::new(Density::ONE).serve(|host| {
+        run::<TestPlatformWithoutDrawing>(app, lavashell_renderer::SystemFonts::default(), host)
+    });
     ran?;
     assert!(frames?.frames().is_empty());
     Ok(())
@@ -94,8 +95,9 @@ fn a_scripted_key_reaches_the_window_that_has_the_keyboard_focus() -> TestResult
     let script = HostScript::new(Density::ONE)
         .focus_keyboard(KEYBOARD, APP_ID)
         .report(key_a());
-    let (ran, _frames_without_a_recording) =
-        script.serve(|host| run::<TestPlatformWithoutDrawing>(app, host));
+    let (ran, _frames_without_a_recording) = script.serve(|host| {
+        run::<TestPlatformWithoutDrawing>(app, lavashell_renderer::SystemFonts::default(), host)
+    });
     ran?;
     assert_eq!(*keys.borrow(), [(KEY_A, KeyAction::Pressed)]);
     Ok(())
@@ -115,7 +117,9 @@ fn the_exit_predicate_of_an_app_ends_the_run_before_the_steps_left() -> TestResu
         .focus_keyboard(KEYBOARD, APP_ID)
         .report(key_a())
         .record_until_rest(SIXTY_HERTZ);
-    let (ran, frames) = script.serve(|host| run::<TestPlatformWithoutDrawing>(app, host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatformWithoutDrawing>(app, lavashell_renderer::SystemFonts::default(), host)
+    });
     ran?;
     assert!(frames?.frames().is_empty());
     Ok(())
@@ -127,7 +131,9 @@ fn the_exit_time_of_an_app_ends_the_run_on_the_virtual_clock() -> TestResult {
     let script = HostScript::new(Density::ONE)
         .play_until(Duration::from_secs(3600))
         .record_until_rest(SIXTY_HERTZ);
-    let (ran, frames) = script.serve(|host| run::<TestPlatformWithoutDrawing>(app, host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatformWithoutDrawing>(app, lavashell_renderer::SystemFonts::default(), host)
+    });
     ran?;
     assert!(frames?.frames().is_empty());
     Ok(())
@@ -137,7 +143,9 @@ fn the_exit_time_of_an_app_ends_the_run_on_the_virtual_clock() -> TestResult {
 fn the_frames_of_a_window_are_found_by_its_app_id() -> TestResult {
     let app = app(|_| {})?;
     let script = HostScript::new(Density::ONE).record_until_rest(SIXTY_HERTZ);
-    let (ran, frames) = script.serve(|host| run::<TestPlatformWithoutDrawing>(app, host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatformWithoutDrawing>(app, lavashell_renderer::SystemFonts::default(), host)
+    });
     ran?;
     let frames = frames?;
     assert_eq!(frames.of_window(APP_ID).count(), 1);
@@ -158,7 +166,9 @@ fn growing_bar() -> Result<App, SetupError> {
 }
 
 fn recorded_times(script: HostScript, app: App) -> Result<Vec<Duration>, TestError> {
-    let (ran, frames) = script.serve(|host| run::<TestPlatformWithoutDrawing>(app, host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatformWithoutDrawing>(app, lavashell_renderer::SystemFonts::default(), host)
+    });
     ran?;
     Ok((frames?.frames().iter())
         .map(|frame| frame.time.presentation)
@@ -176,7 +186,9 @@ fn observed_times(
         seen.borrow_mut().push(timing.presentation);
         observe(surface, view);
     });
-    let (ran, frames) = script.serve(|host| run::<TestPlatformWithoutDrawing>(app, host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatformWithoutDrawing>(app, lavashell_renderer::SystemFonts::default(), host)
+    });
     ran?;
     let _frames_recorded_by_the_script = frames?;
     Ok(times.take())
@@ -197,8 +209,9 @@ fn a_recording_repeats_at_each_interval_until_the_motion_rests() -> TestResult {
 fn an_app_that_needs_a_missing_capability_fails_before_the_run_starts() {
     let mut app = App::new().facts(lavashell_test_fixtures::facts());
     app.layer(LayerSurface::new("bar"), |_| {});
-    let (ran, frames) =
-        HostScript::new(Density::ONE).serve(|host| run::<TestPlatformWithoutDrawing>(app, host));
+    let (ran, frames) = HostScript::new(Density::ONE).serve(|host| {
+        run::<TestPlatformWithoutDrawing>(app, lavashell_renderer::SystemFonts::default(), host)
+    });
     assert!(matches!(
         ran,
         Err(RunError::Unsupported(missing)) if missing == BTreeSet::from([Capability::Panels])
@@ -219,8 +232,9 @@ fn a_request_that_the_test_platform_cannot_carry_out_fails_the_run() -> TestResu
             *dispatched.borrow_mut() = actions.dispatch_when_readable(source, surface, |_| {});
         }
     });
-    let (ran, _frames_before_the_failure) =
-        HostScript::new(Density::ONE).serve(|host| run::<TestPlatformWithoutDrawing>(app, host));
+    let (ran, _frames_before_the_failure) = HostScript::new(Density::ONE).serve(|host| {
+        run::<TestPlatformWithoutDrawing>(app, lavashell_renderer::SystemFonts::default(), host)
+    });
     watched.replace(Ok(()))?;
     assert!(matches!(
         ran,

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::RunError;
+use crate::registered::registered_store;
+use lavashell_draw_fonts::SystemFonts;
 use lavashell_runtime::App;
-use lavashell_store::Store;
 
 type Display = lavashell_platform::RegisteredDisplay;
 
@@ -11,10 +12,8 @@ mod platform;
 
 pub use platform::Platform;
 
-include!(concat!(env!("OUT_DIR"), "/registrations.rs"));
-
 pub fn run(app: App) -> Result<(), RunError> {
-    let mut store = Store::default();
-    register_all(&mut store);
-    lavashell_runtime::run::<Platform>(app, store)
+    let store = registered_store();
+    let system_fonts = SystemFonts::registered_in(&store);
+    lavashell_runtime::run::<Platform>(app, system_fonts, store)
 }

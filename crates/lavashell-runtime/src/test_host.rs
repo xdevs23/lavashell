@@ -3,6 +3,7 @@
 use crate::clipboard::ClipboardTransfers;
 use crate::drag::Drags;
 use crate::observers::Observers;
+use crate::renderer_choices::RendererChoices;
 use crate::run::{RunError, RuntimeSetup, SurfaceSetup, drive};
 use crate::run_end::RunEnd;
 use crate::surface_records::SurfaceRecords;
@@ -28,7 +29,7 @@ use lavashell_platform::{
     PlatformEvent, PlatformLinks, PlatformRequest, PresentFrame, RendererSetup, SurfaceAlpha,
     SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
 };
-use lavashell_renderer::{DamageMode, Fonts, FrameTiming};
+use lavashell_renderer::{DamageMode, Fonts, FrameTiming, SystemFonts};
 use lavashell_test_fixtures::{FrameFailure, RecordedScene, WithoutFailures};
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
@@ -77,7 +78,7 @@ pub(crate) fn attachment<C: SurfaceControl>(
 
 pub(crate) fn renderer_setup(painter: Option<PainterSetup>) -> RendererSetup {
     RendererSetup {
-        fonts: Fonts::new(),
+        fonts: Fonts::new(lavashell_renderer::SystemFonts::default()),
         painter,
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
@@ -90,7 +91,7 @@ pub(crate) fn runtime_setup(surfaces: Vec<SurfaceSetup>) -> RuntimeSetup {
         surfaces,
         panels_per_output: None,
         session_lock: None,
-        renderer: renderer_setup(None),
+        renderer: RendererChoices::new(),
         run_end: RunEnd::default(),
         preference_overrides: PreferenceOverrides::default(),
         input_filter: None,
@@ -414,11 +415,16 @@ pub(crate) fn run_scripted_on(
         log,
     };
     Run {
-        outcome: drive::<StandIn>(setup, scenario, convert::identity),
+        outcome: drive::<StandIn>(setup, SystemFonts::default(), scenario, convert::identity),
         requests,
     }
 }
 
 pub(crate) fn run_unreachable(setup: RuntimeSetup) -> Outcome {
-    drive::<StandIn>(setup, Scenario::Unreachable, convert::identity)
+    drive::<StandIn>(
+        setup,
+        SystemFonts::default(),
+        Scenario::Unreachable,
+        convert::identity,
+    )
 }

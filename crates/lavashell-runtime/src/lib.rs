@@ -24,6 +24,7 @@ pub mod pipe_transfers;
 mod preference_reader;
 mod registry;
 mod renderer_actor;
+mod renderer_choices;
 mod run;
 mod run_end;
 mod scene_item;

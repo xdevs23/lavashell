@@ -35,6 +35,7 @@ use lavashell_platform::{
     Capability, HostFacts, Platform, PlatformEvent, PlatformRequest, RendererBackend, Reports,
     SessionLockRequest,
 };
+use lavashell_renderer::SystemFonts;
 use lavashell_renderer::text::Shaper;
 use open_surfaces::OpenSurfaces;
 use outputs::Outputs;
@@ -160,6 +161,7 @@ pub(crate) struct Connected<P: Platform> {
 impl<P: Platform> ViewActor<P> {
     pub(crate) fn start(
         setup: RuntimeSetup,
+        system_fonts: SystemFonts,
         offered: &BTreeSet<Capability>,
         connected: Connected<P>,
         requests: Sender<PlatformRequest>,
@@ -178,7 +180,7 @@ impl<P: Platform> ViewActor<P> {
             surfaces,
             panels_per_output,
             session_lock,
-            renderer: renderer_setup,
+            renderer: renderer_choices,
             run_end,
             preference_overrides,
             input_filter,
@@ -189,6 +191,8 @@ impl<P: Platform> ViewActor<P> {
             messages,
             drags,
         } = setup;
+        let renderer_setup =
+            (renderer_choices.into_setup(system_fonts)).map_err(RunError::RegisterFonts)?;
         let fonts = renderer_setup.fonts.clone();
         let actor_setup = ActorSetup {
             backend,

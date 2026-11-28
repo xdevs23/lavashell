@@ -54,7 +54,9 @@ fn size_and_middle(frame: &RecordedFrame) -> Option<(ISize, [u8; 4])> {
 fn a_recording_contains_the_pixels_of_the_frame_shown_by_each_window() -> TestResult {
     let app = app(|ui| ui.spacer(100.dp(), 100.dp(), Modifier::new().background(BLUE)))?;
     let script = HostScript::new(Density::ONE).record_until_rest(SIXTY_HERTZ);
-    let (ran, frames) = script.serve(|host| run::<RecordingPlatform>(app, host));
+    let (ran, frames) = script.serve(|host| {
+        run::<RecordingPlatform>(app, lavashell::renderer::SystemFonts::default(), host)
+    });
     ran?;
     let near_blue = |pixel: [u8; 4]| {
         (pixel.into_iter().zip([0x30, 0x60, 0x90, 0xff]))
@@ -71,7 +73,9 @@ fn a_recording_contains_the_pixels_of_the_frame_shown_by_each_window() -> TestRe
 fn a_default_pace_records_one_frame_at_the_end_decoded_at_the_painted_size() -> TestResult {
     let app = app(|_| {})?;
     let script = HostScript::new(Density::ONE).record_paced(PacedLinks::default());
-    let (ran, frames) = script.serve(|host| run::<RecordingPlatform>(app, host));
+    let (ran, frames) = script.serve(|host| {
+        run::<RecordingPlatform>(app, lavashell::renderer::SystemFonts::default(), host)
+    });
     ran?;
     let sizes: Vec<_> = (frames?.frames().iter())
         .map(|frame| size_and_middle(frame).map(|(size, _)| size))

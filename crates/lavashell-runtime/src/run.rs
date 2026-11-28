@@ -10,6 +10,7 @@ use crate::layer_surface::LayerSurface;
 use crate::observers::Observers;
 use crate::panels::PanelsPerOutput;
 use crate::renderer_actor::PlatformRendererError;
+use crate::renderer_choices::RendererChoices;
 use crate::run_end::RunEnd;
 use crate::session_lock::LockConfiguration;
 use crate::view_actions::ActionQueue;
@@ -23,7 +24,8 @@ use lavashell_core::platform::PlatformFacts;
 use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::view::View;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{Capability, Platform, PlatformLinks, RendererSetup};
+use lavashell_platform::{Capability, Platform, PlatformLinks};
+use lavashell_renderer::SystemFonts;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
@@ -46,7 +48,7 @@ pub(crate) struct RuntimeSetup {
     pub surfaces: Vec<SurfaceSetup>,
     pub panels_per_output: Option<PanelsPerOutput<LayerSurface>>,
     pub session_lock: Option<LockConfiguration>,
-    pub renderer: RendererSetup,
+    pub renderer: RendererChoices,
     pub run_end: RunEnd,
     pub preference_overrides: PreferenceOverrides,
     pub input_filter: Option<InputFilter>,
@@ -102,6 +104,8 @@ pub enum RunError<P: Platform> {
     RunControls(#[source] JoinError<PlatformControlsError<P>>),
     #[error("the painter that sets up how text is shaped without a renderer could not be created")]
     CreatePainter(#[source] lavashell_renderer::Error),
+    #[error("the fonts of the app could not be registered")]
+    RegisterFonts(#[source] lavashell_renderer::Error),
     #[error("the shaper that measures text for the views could not be created")]
     CreateShaper(#[source] lavashell_renderer::Error),
     #[error("the choreographer or the scene builder failed")]
@@ -123,6 +127,7 @@ impl<P: Platform> fmt::Debug for RunError<P> {
             Self::StartControls(error) => ("StartControls", Some(error)),
             Self::RunControls(error) => ("RunControls", Some(error)),
             Self::CreatePainter(error) => ("CreatePainter", Some(error)),
+            Self::RegisterFonts(error) => ("RegisterFonts", Some(error)),
             Self::CreateShaper(error) => ("CreateShaper", Some(error)),
             Self::SceneFailed(error) => ("SceneFailed", Some(error)),
             Self::View(error) => ("View", Some(error)),
@@ -152,7 +157,9 @@ where
             | Self::RunRenderer(JoinError::Failed(error)) => error.next_step(),
             Self::StartControls(SpawnError::Start(error))
             | Self::RunControls(JoinError::Failed(error)) => error.next_step(),
-            Self::CreatePainter(error) | Self::CreateShaper(error) => error.next_step(),
+            Self::CreatePainter(error) | Self::RegisterFonts(error) | Self::CreateShaper(error) => {
+                error.next_step()
+            }
             Self::SceneFailed(error) => error.next_step(),
             Self::View(error) => error.next_step(),
             Self::NoSurfaces
@@ -165,12 +172,17 @@ where
     }
 }
 
-pub fn run<P: Platform>(app: App, platform_setup: P::Setup) -> Result<(), RunError<P>> {
-    run_with_backend::<P>(app, platform_setup, convert::identity)
+pub fn run<P: Platform>(
+    app: App,
+    system_fonts: SystemFonts,
+    platform_setup: P::Setup,
+) -> Result<(), RunError<P>> {
+    run_with_backend::<P>(app, system_fonts, platform_setup, convert::identity)
 }
 
 pub fn run_with_backend<P: Platform>(
     app: App,
+    system_fonts: SystemFonts,
     platform_setup: P::Setup,
     configure_backend: impl FnOnce(P::Backend) -> P::Backend,
 ) -> Result<(), RunError<P>> {
@@ -179,11 +191,12 @@ pub fn run_with_backend<P: Platform>(
     if !setup.has_surfaces() {
         return Err(RunError::NoSurfaces);
     }
-    drive::<P>(setup, platform_setup, configure_backend)
+    drive::<P>(setup, system_fonts, platform_setup, configure_backend)
 }
 
 pub(crate) fn drive<P: Platform>(
     setup: RuntimeSetup,
+    system_fonts: SystemFonts,
     platform_setup: P::Setup,
     configure_backend: impl FnOnce(P::Backend) -> P::Backend,
 ) -> Result<(), RunError<P>> {
@@ -203,7 +216,8 @@ pub(crate) fn drive<P: Platform>(
         host: connection.host,
         clock: Arc::clone(&clock),
     };
-    let mut view = ViewActor::<P>::start(setup, &offered, connected, requests, &inbox)?;
+    let mut view =
+        ViewActor::<P>::start(setup, system_fonts, &offered, connected, requests, &inbox)?;
     let reports = view.reports(&inbox).map_err(ViewError::from)?;
     let links = PlatformLinks {
         reports,

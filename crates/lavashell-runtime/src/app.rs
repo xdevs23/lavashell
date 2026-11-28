@@ -4,6 +4,7 @@ use crate::drag::{DragGesture, DragRequest, Drags, DropEvent};
 use crate::layer_surface::LayerSurface;
 use crate::observers::{HostKey, KeyboardFocus, Observers};
 use crate::panels::PanelsPerOutput;
+use crate::renderer_choices::RendererChoices;
 use crate::run::{RuntimeSetup, SurfaceSetup};
 use crate::run_end::RunEnd;
 use crate::session_lock::{LockConfiguration, SessionLock};
@@ -21,7 +22,6 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{DragEvent, DropAcceptance};
 use lavashell_core::ui::Ui;
 use lavashell_core::view::{ComponentFailure, InputEvent, View};
-use lavashell_platform::RendererSetup;
 use lavashell_renderer::{DamageMode, Fonts, FrameTiming, Painter};
 use std::time::Duration;
 
@@ -163,12 +163,7 @@ impl App {
     #[must_use]
     pub fn new() -> Self {
         let watches = Watches::default();
-        let renderer = RendererSetup {
-            fonts: Fonts::default(),
-            painter: None,
-            frame_timing: FrameTiming::Off,
-            damage: DamageMode::Tracked,
-        };
+        let renderer = RendererChoices::new();
         let setup = RuntimeSetup {
             surfaces: Vec::new(),
             panels_per_output: None,
@@ -198,8 +193,11 @@ impl App {
     }
 
     #[must_use]
-    pub fn fonts(mut self, fonts: Fonts) -> Self {
-        self.setup.renderer.fonts = fonts;
+    pub fn fonts(
+        mut self,
+        register: impl FnOnce(Fonts) -> Result<Fonts, lavashell_renderer::Error> + Send + 'static,
+    ) -> Self {
+        self.setup.renderer.register_fonts = Box::new(register);
         self
     }
 
