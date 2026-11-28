@@ -123,13 +123,15 @@ fn registered_font_set() -> FontSet {
 }
 
 fn first_drawn_face(fonts: &FontSet, families: &[&str]) -> Option<FaceId> {
-    drawn_faces(fonts, families).first().copied()
-}
-
-fn drawn_faces(fonts: &FontSet, families: &[&str]) -> Vec<FaceId> {
     let Lookup { found, failures } = fonts.fallback(families, FaceStyle::default());
     assert_eq!(failures.len(), 0);
-    found.iter().map(FontInstance::id).collect()
+    found.first().map(FontInstance::id)
+}
+
+fn face_drawing(fonts: &FontSet, character: char, families: &[&str]) -> Option<FaceId> {
+    let Lookup { found, failures } = fonts.face_for(character, families, FaceStyle::default());
+    assert_eq!(failures.len(), 0);
+    found.as_ref().map(FontInstance::id)
 }
 
 #[test]
@@ -285,15 +287,14 @@ fn a_family_every_list_gets_keeps_the_family_a_name_binds_behind_it_for_characte
     if child_test::running_as_child() {
         let fonts = registered_font_set();
         let prepended = first_drawn_face(&fonts, &["Prepended Sans"]);
-        let Lookup { found, failures } =
-            fonts.face_for(CYRILLIC, &["Bound Sans"], FaceStyle::default());
-        assert_eq!(failures.len(), 0);
-        let cyrillic_face = found.as_ref().map(FontInstance::id);
-        assert_ne!(cyrillic_face, prepended);
-        let drawn = drawn_faces(&fonts, &["Bound Sans"]);
-        assert_eq!(drawn.len(), 2);
-        assert_eq!(drawn.first().copied(), prepended);
-        assert_eq!(drawn.last().copied(), cyrillic_face);
+        assert_eq!(face_drawing(&fonts, 'a', &["Bound Sans"]), prepended);
+        let bound_cyrillic = face_drawing(&fonts, CYRILLIC, &["Bound Sans"]);
+        assert_ne!(bound_cyrillic, None);
+        assert_ne!(bound_cyrillic, prepended);
+        assert_ne!(
+            bound_cyrillic,
+            face_drawing(&fonts, CYRILLIC, &["Prepended Sans"])
+        );
         return Ok(());
     }
     run_with_latin_only_font("prepending.xml")
@@ -328,10 +329,7 @@ fn a_strong_family_appended_to_every_list_draws_before_a_weakly_bound_family()
         let appended = first_drawn_face(&fonts, &["Appended Sans"]);
         let bound_sans = first_drawn_face(&fonts, &["Bound Sans"]);
         assert_ne!(appended, bound_sans);
-        let drawn = drawn_faces(&fonts, &["Weak Alias"]);
-        assert_eq!(drawn.len(), 2);
-        assert_eq!(drawn.first().copied(), appended);
-        assert_eq!(drawn.last().copied(), bound_sans);
+        assert_eq!(first_drawn_face(&fonts, &["Weak Alias"]), appended);
         assert_eq!(first_drawn_face(&fonts, &["Unbound Sans"]), appended);
         assert_eq!(
             first_drawn_face(&fonts, &["Unbound Sans", "Bound Sans"]),

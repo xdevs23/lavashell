@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::set::ChainedFamily;
 use lavashell_store::Store;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -31,7 +32,7 @@ enum TestError {
 
 #[derive(Default)]
 struct ListedFaces {
-    families: BTreeMap<&'static str, FamilyFaces>,
+    families: BTreeMap<&'static str, Vec<FamilyFaces>>,
     covering: Vec<FaceFile>,
     fallback_queries: AtomicUsize,
 }
@@ -40,7 +41,7 @@ struct FailingSource;
 
 impl FontSource for ListedFaces {
     fn family_faces(&self, family: &str) -> Result<Vec<FamilyFaces>, QueryFailure> {
-        Ok(self.families.get(family).cloned().into_iter().collect())
+        Ok(self.families.get(family).cloned().unwrap_or_default())
     }
 
     fn fallback_faces(&self, _: char, _: Option<&str>) -> Result<Vec<FaceFile>, QueryFailure> {
@@ -222,7 +223,7 @@ fn a_face_keeps_the_axis_settings_its_file_lists() -> Result<(), TestError> {
         })
         .collect();
     let source = ListedFaces {
-        families: BTreeMap::from([("probe", listed(files))]),
+        families: BTreeMap::from([("probe", vec![listed(files)])]),
         ..ListedFaces::default()
     };
     let fonts = FontSet::new(BTreeMap::new(), system_fonts(source));
@@ -251,7 +252,7 @@ fn a_face_its_file_lists_as_italic_answers_italic_requests_and_not_upright_ones(
         })
         .collect();
     let source = ListedFaces {
-        families: BTreeMap::from([("probe", listed(files))]),
+        families: BTreeMap::from([("probe", vec![listed(files)])]),
         ..ListedFaces::default()
     };
     let fonts = FontSet::new(BTreeMap::new(), system_fonts(source));
@@ -275,11 +276,11 @@ fn a_face_its_file_lists_as_italic_answers_italic_requests_and_not_upright_ones(
 }
 
 #[test]
-fn fallback_returns_the_named_families_in_order_then_the_default_family() -> Result<(), TestError> {
+fn fallback_draws_the_named_families_in_order_then_the_default_family() -> Result<(), TestError> {
     let source = ListedFaces {
         families: BTreeMap::from([(
             GenericFamily::SansSerif.name(),
-            listed(face_files(VARIABLE_FONT)?),
+            vec![listed(face_files(VARIABLE_FONT)?)],
         )]),
         ..ListedFaces::default()
     };
@@ -287,20 +288,37 @@ fn fallback_returns_the_named_families_in_order_then_the_default_family() -> Res
     let fonts = FontSet::new(registered, system_fonts(source));
     let fallback = fonts.fallback(&["missing", "probe"], weighing(FaceWeight::new(600.0)));
     let weights: Vec<_> = fallback.found.iter().map(FontInstance::weight).collect();
-    assert_eq!(weights, [FaceWeight::BOLD, FaceWeight::new(600.0)]);
+    assert_eq!(weights, [FaceWeight::BOLD]);
+    assert!(matches!(
+        fonts.fallback_chain(&["missing", "probe"]).found.as_slice(),
+        [ChainedFamily::Registered(_), ChainedFamily::Listed(_)]
+    ));
     assert_eq!(fonts.family("missing").found.map(|_| ()), None);
     let fallback = fonts.fallback(&["sans-serif", "probe"], weighing(FaceWeight::BOLD));
-    assert_eq!(fallback.found.len(), 2);
     let bold = AxisSetting {
         axis: AxisTag::WEIGHT,
         value: FaceWeight::BOLD.value(),
     };
-    assert!(fallback.found[0].location().contains(&bold));
+    assert!((fallback.found.first()).is_some_and(|first| first.location().contains(&bold)));
     Ok(())
 }
 
 #[test]
-fn fallback_returns_strong_families_then_weak_ones_each_by_place_then_the_default_family()
+fn a_family_two_names_bind_is_chained_once() -> Result<(), TestError> {
+    let source = ListedFaces {
+        families: BTreeMap::from([
+            ("first", vec![listed(face_files(VARIABLE_FONT)?)]),
+            ("second", vec![listed(face_files(VARIABLE_FONT)?)]),
+        ]),
+        ..ListedFaces::default()
+    };
+    let fonts = FontSet::new(BTreeMap::new(), system_fonts(source));
+    assert_eq!(fonts.fallback_chain(&["first", "second"]).found.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn fallback_chains_strong_families_then_weak_ones_each_by_place_then_the_default_family()
 -> Result<(), TestError> {
     let tiers = [
         (
@@ -367,7 +385,7 @@ fn fallback_returns_strong_families_then_weak_ones_each_by_place_then_the_defaul
                 binding: FamilyBinding { strength, place },
                 ..listed(files)
             };
-            Ok((name, faces))
+            Ok((name, vec![faces]))
         })
         .collect::<Result<_, TestError>>()?;
     let source = ListedFaces {
@@ -380,11 +398,48 @@ fn fallback_returns_strong_families_then_weak_ones_each_by_place_then_the_defaul
     )]);
     let fonts = FontSet::new(registered, system_fonts(source));
     let requested: Vec<_> = tiers.iter().rev().map(|&(name, ..)| name).collect();
-    let fallback = fonts.fallback(&requested, weighing(FaceWeight::new(600.0)));
-    let weights: Vec<_> = fallback.found.iter().map(FontInstance::weight).collect();
-    let tier_weights = tiers.iter().map(|&(_, weight, ..)| FaceWeight::new(weight));
-    let expected: Vec<_> = tier_weights.chain([FaceWeight::BOLD]).collect();
-    assert_eq!(weights, expected);
+    let chain = fonts.fallback_chain(&requested).found;
+    let bindings: Vec<_> = chain.iter().map(ChainedFamily::binding).collect();
+    let tier_bindings =
+        (tiers.iter()).map(|&(_, _, strength, place)| FamilyBinding { strength, place });
+    let expected: Vec<_> = tier_bindings.chain([FamilyBinding::default()]).collect();
+    assert_eq!(bindings, expected);
+    Ok(())
+}
+
+#[test]
+fn a_character_the_first_family_maps_reads_no_family_behind_it() -> Result<(), TestError> {
+    let missing = |file: &str| {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(file);
+        listed(vec![FaceFile::new(path, 0)])
+    };
+    let weakly_bound = FamilyFaces {
+        binding: FamilyBinding {
+            strength: BindingStrength::Weak,
+            place: BindingPlace::InList,
+        },
+        ..missing("missing-weakly-bound.ttf")
+    };
+    let source = ListedFaces {
+        families: BTreeMap::from([
+            (
+                "bound",
+                vec![listed(face_files(VARIABLE_FONT)?), weakly_bound],
+            ),
+            (
+                GenericFamily::SansSerif.name(),
+                vec![missing("missing-default.ttf")],
+            ),
+        ]),
+        ..ListedFaces::default()
+    };
+    let fonts = FontSet::new(BTreeMap::new(), system_fonts(source));
+    let mapped = fonts.face_for('a', &["bound"], FaceStyle::default());
+    assert!(mapped.found.is_some());
+    assert_eq!(mapped.failures.len(), 0);
+    let unmapped = fonts.face_for(NO_FONT_MAPS, &["bound"], FaceStyle::default());
+    assert!(unmapped.found.is_none());
+    assert_eq!(unmapped.failures.len(), 2);
     Ok(())
 }
 
@@ -456,7 +511,7 @@ fn a_listed_family_that_maps_the_character_answers_before_the_sources() -> Resul
 fn a_family_no_source_lists_is_absent_and_a_face_file_that_is_no_font_is_reported() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let source = ListedFaces {
-        families: BTreeMap::from([("manifest", listed(vec![FaceFile::new(manifest, 0)]))]),
+        families: BTreeMap::from([("manifest", vec![listed(vec![FaceFile::new(manifest, 0)])])]),
         ..ListedFaces::default()
     };
     let fonts = FontSet::new(BTreeMap::new(), system_fonts(source));

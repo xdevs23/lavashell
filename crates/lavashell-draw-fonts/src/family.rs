@@ -32,10 +32,6 @@ impl FontFamily {
         self.binding
     }
 
-    pub(crate) fn face_ids(&self) -> Vec<FaceId> {
-        self.faces.iter().map(|accepted| accepted.id).collect()
-    }
-
     #[must_use]
     pub fn fixed_weights(&self, slope: Slope) -> Vec<FaceWeight> {
         (self.faces.iter())
