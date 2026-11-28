@@ -103,7 +103,7 @@ impl Buffer {
             .size(description.size.get())
             .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
-        // SAFETY: ash 0.38 offers vkCreateBuffer only as an unsafe function. The device lives as long as its `Arc`.
+        // SAFETY: ash 0.38 offers vkCreateBuffer only as an unsafe function. The device exists as long as its `Arc`.
         // The size is above zero, because it is a `NonZeroU64`. The usage has at least one flag, because the
         // description lists at least one use.
         let raw =
@@ -147,7 +147,7 @@ impl Buffer {
         self.with_idle_range(offset, bytes.len(), |start| {
             // SAFETY: The mapped memory is reachable only through a raw pointer. `with_idle_range` checked that the
             // bytes from `start` on lie inside the mapping, which stays valid as long as the buffer. No pending
-            // submission uses the buffer, and the locked mapping keeps new submissions and other host accesses out
+            // submission uses the buffer, and the lock on the mapping blocks new submissions and other host accesses
             // until the copy ends. The source is host memory outside the mapping.
             unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), start, bytes.len()) };
         })
@@ -158,7 +158,7 @@ impl Buffer {
             let mut bytes = vec![0; length];
             // SAFETY: The mapped memory is reachable only through a raw pointer. `with_idle_range` checked that
             // `length` bytes from `start` on lie inside the mapping, which stays valid as long as the buffer. No
-            // pending submission uses the buffer, and the locked mapping keeps new submissions and host writes out
+            // pending submission uses the buffer, and the lock on the mapping blocks new submissions and host writes
             // until the copy ends. The destination is a new vector of `length` bytes outside the mapping.
             unsafe { std::ptr::copy_nonoverlapping(start, bytes.as_mut_ptr(), length) };
             bytes
@@ -254,7 +254,7 @@ impl BufferMemory {
         let info = vk::MemoryAllocateInfo::default()
             .allocation_size(requirements.size)
             .memory_type_index(memory_type);
-        // SAFETY: ash 0.38 offers vkAllocateMemory only as an unsafe function. The device lives as long as its `Arc`.
+        // SAFETY: ash 0.38 offers vkAllocateMemory only as an unsafe function. The device exists as long as its `Arc`.
         // The memory type is one that the requirements of the buffer allow, and the size is the one they name.
         let raw =
             unsafe { device.ash().allocate_memory(&info, None) }.map_err(BufferError::Allocate)?;

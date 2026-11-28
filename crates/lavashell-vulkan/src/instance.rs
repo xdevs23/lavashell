@@ -27,8 +27,8 @@ pub struct Instance {
 impl Instance {
     pub fn available_extensions() -> Result<Extensions, Error> {
         let entry = ash::Entry::linked();
-        // SAFETY: ash 0.38 has no safe form of vkEnumerateInstanceExtensionProperties. The linked entry is loaded
-        // for the whole program, and no layer name is passed, so no pointer has to outlive the call.
+        // SAFETY: ash 0.38 offers vkEnumerateInstanceExtensionProperties only as an unsafe function. The linked entry
+        // is loaded for the whole program, and no layer name is passed, so no pointer has to outlive the call.
         let properties = unsafe { entry.enumerate_instance_extension_properties(None) };
         properties
             .map(Extensions::new)
@@ -47,8 +47,9 @@ impl Instance {
         let info = vk::InstanceCreateInfo::default()
             .application_info(&application)
             .enabled_extension_names(&names);
-        // SAFETY: ash 0.38 has no safe form of vkCreateInstance. `info`, the application info and the names pointed to
-        // by `info` live through the call. `require` above found every name among the offered extensions.
+        // SAFETY: ash 0.38 offers vkCreateInstance only as an unsafe function. `info`, the application info and the
+        // names pointed to by `info` exist through the call. `require` above found every name among the offered
+        // extensions.
         let instance =
             unsafe { entry.create_instance(&info, None) }.map_err(Error::CreateInstance)?;
         Ok(Arc::new(Self {
@@ -72,8 +73,8 @@ impl Instance {
     }
 
     pub fn physical_devices(self: &Arc<Self>) -> Result<Vec<PhysicalDevice<'_>>, Error> {
-        // SAFETY: ash 0.38 has no safe form of vkEnumeratePhysicalDevices. Its one condition, a live instance,
-        // is met while `self` is borrowed.
+        // SAFETY: ash 0.38 offers vkEnumeratePhysicalDevices only as an unsafe function. Its one condition, a live
+        // instance, is met while `self` is borrowed.
         let handles = unsafe { self.ash().enumerate_physical_devices() };
         let handles = handles.map_err(Error::PhysicalDevices)?;
         Ok(handles
@@ -112,8 +113,9 @@ impl ExtensionSet for Instance {
 impl Drop for Instance {
     fn drop(&mut self) {
         if let Ownership::Owned(handle) = &self.handle {
-            // SAFETY: ash 0.38 has no safe form of vkDestroyInstance. The instance was created here. Every device and
-            // surface made from the instance has an `Arc` of the instance, so none of them is left when it drops.
+            // SAFETY: ash 0.38 offers vkDestroyInstance only as an unsafe function. The instance was created here.
+            // Every device and surface made from the instance has an `Arc` of the instance, so none of them is left
+            // when it drops.
             unsafe { handle.destroy_instance(None) };
         }
     }

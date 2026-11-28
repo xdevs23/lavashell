@@ -98,8 +98,8 @@ impl GpuTimer {
         let info = vk::QueryPoolCreateInfo::default()
             .query_type(vk::QueryType::TIMESTAMP)
             .query_count(Timestamp::COUNT);
-        // SAFETY: ash 0.38 has no safe form of vkCreateQueryPool. The device is live through its `Arc`, and the
-        // create info has no chain.
+        // SAFETY: ash 0.38 offers vkCreateQueryPool only as an unsafe function. The device is live through its `Arc`,
+        // and the create info has no chain.
         let handle = unsafe { device.ash().create_query_pool(&info, None) }
             .map_err(Error::CreateQueryPool)?;
         let pool = QueryPool {
@@ -145,8 +145,8 @@ impl StoppedTimer {
         let mut results = [0_u64; Timestamp::COUNT as usize];
         let device = self.queries.pool.device.ash();
         let flags = vk::QueryResultFlags::TYPE_64;
-        // SAFETY: ash 0.38 has no safe form of vkGetQueryPoolResults. Both queries belong to the live pool, `results`
-        // has room for one 64-bit result for each, and the submissions that write them are complete.
+        // SAFETY: ash 0.38 offers vkGetQueryPoolResults only as an unsafe function. Both queries belong to the live
+        // pool, `results` has room for one 64-bit result for each, and the submissions that write them are complete.
         unsafe {
             device.get_query_pool_results(
                 self.queries.pool.handle,
@@ -173,8 +173,8 @@ impl StoppedTimer {
 impl TimestampQueries {
     fn reset(&self, recording: &Recording) {
         let device = recording.device().ash();
-        // SAFETY: ash 0.38 has no safe form of vkCmdResetQueryPool. The command buffer is recording. The pool belongs
-        // to the device of the buffer, contains both queries and outlives the submissions of the buffer.
+        // SAFETY: ash 0.38 offers vkCmdResetQueryPool only as an unsafe function. The command buffer is recording. The
+        // pool belongs to the device of the buffer, contains both queries and outlives the submissions of the buffer.
         unsafe {
             device.cmd_reset_query_pool(
                 recording.buffer(),
@@ -188,9 +188,9 @@ impl TimestampQueries {
     fn write(&self, recording: &Recording, timestamp: Timestamp) {
         let device = recording.device().ash();
         let stage = vk::PipelineStageFlags::BOTTOM_OF_PIPE;
-        // SAFETY: ash 0.38 has no safe form of vkCmdWriteTimestamp. The command buffer is recording. The queue family
-        // supports timestamps, as `new` checked. The start commands reset the query, and they run before the stop
-        // commands.
+        // SAFETY: ash 0.38 offers vkCmdWriteTimestamp only as an unsafe function. The command buffer is recording. The
+        // queue family supports timestamps, as `new` checked. The start commands reset the query, and they run before
+        // the stop commands.
         unsafe {
             device.cmd_write_timestamp(
                 recording.buffer(),
@@ -208,8 +208,8 @@ impl TimestampQueries {
 
 impl Drop for QueryPool {
     fn drop(&mut self) {
-        // SAFETY: ash 0.38 has no safe form of vkDestroyQueryPool. The pool belongs to the live device. The
-        // `TimestampQueries` that contain the pool drop after the submissions that use the pool, and a submission
+        // SAFETY: ash 0.38 offers vkDestroyQueryPool only as an unsafe function. The pool belongs to the live device.
+        // The `TimestampQueries` that contain the pool drop after the submissions that use the pool, and a submission
         // waits for its work to complete when it drops.
         unsafe { self.device.ash().destroy_query_pool(self.handle, None) };
     }

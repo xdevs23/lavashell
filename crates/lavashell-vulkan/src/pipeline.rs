@@ -188,7 +188,7 @@ impl PipelineLayout {
         let info = vk::PipelineLayoutCreateInfo::default()
             .set_layouts(&handles)
             .push_constant_ranges(&ranges);
-        // SAFETY: ash 0.38 offers vkCreatePipelineLayout only as an unsafe function. The device lives as long as its
+        // SAFETY: ash 0.38 offers vkCreatePipelineLayout only as an unsafe function. The device exists as long as its
         // `Arc`, and the set layouts belong to it. Every push constant range has a size above zero, is aligned to 4
         // bytes and ends inside the limit of the device. No two ranges share a stage. The set layouts and their
         // descriptors stay inside the limits of the device.
@@ -310,7 +310,7 @@ impl GraphicsPipeline {
         // stage. Every binding and push constant that they use is in the layout for their stage. The vertex shader
         // reads no vertex input, and the fragment shader reads only locations that the vertex shader writes. The blend
         // state reads a second source only where the device enabled dual-source blending, and it blends only into a
-        // format that the device blends into. Every structure that `info` points to lives through the call.
+        // format that the device blends into. Every structure that `info` points to exists through the call.
         let created = unsafe { device.ash().create_graphics_pipelines(cache, &[info], None) };
         let pipelines = created.map_err(|(_none_created, result)| PipelineError::Create(result))?;
         let handle = pipelines

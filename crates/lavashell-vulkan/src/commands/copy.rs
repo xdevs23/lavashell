@@ -111,8 +111,8 @@ impl Recording {
         // SAFETY: ash 0.38 offers vkCmdCopyImage only as an unsafe function. The command buffer is recording outside a
         // render pass. Both images belong to its device, because the recording tracks only images of its device. They
         // are two images of one format, with the transfer usage that the copy needs, in the layouts that the access
-        // step above brought them to, and the copied extent fits in both. The recording keeps both images alive until
-        // its submission completes.
+        // step above brought them to, and the copied extent fits in both. The recording has an `Arc` of both images
+        // until its submission completes.
         unsafe {
             device.cmd_copy_image(
                 self.commands.buffer,
@@ -145,9 +145,9 @@ impl Recording {
         let device = self.commands.device().ash();
         let commands = self.commands.buffer;
         // SAFETY: ash 0.38 offers vkCmdCopyImageToBuffer only as an unsafe function. The command buffer is recording
-        // outside a render pass. The image and the buffer belong to its device. The image has the transfer source
-        // usage and is in the layout that the access step above brought it to. The buffer has the transfer destination
-        // use and room for every byte of the image. The recording keeps both alive until its submission completes.
+        // outside a render pass. The image and the buffer belong to its device. The image has the transfer source usage
+        // and is in the layout that the access step above brought it to. The buffer has the transfer destination use
+        // and room for every byte of the image. The recording has an `Arc` of both until its submission completes.
         unsafe {
             device.cmd_copy_image_to_buffer(
                 commands,

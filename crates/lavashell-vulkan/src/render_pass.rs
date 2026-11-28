@@ -178,9 +178,9 @@ impl RenderPass {
             .attachments(std::slice::from_ref(&description))
             .subpasses(std::slice::from_ref(&subpass))
             .dependencies(&dependencies);
-        // SAFETY: ash 0.38 offers vkCreateRenderPass only as an unsafe function. The device lives as long as its
+        // SAFETY: ash 0.38 offers vkCreateRenderPass only as an unsafe function. The device exists as long as its
         // `Arc`. The one attachment has a format that the device renders into, and it starts and ends in layouts that
-        // an image can be in. The one subpass writes it as a color attachment. Every array that `info` points to lives
+        // an image can be in. The one subpass writes it as a color attachment. Every array that `info` points to exists
         // through the call.
         let handle =
             unsafe { device.ash().create_render_pass(&info, None) }.map_err(PassError::Create)?;

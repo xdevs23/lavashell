@@ -16,8 +16,8 @@ pub(crate) struct Fence {
 
 impl Fence {
     pub(crate) fn new(device: &Arc<Device>) -> Result<Self, Error> {
-        // SAFETY: ash 0.38 has no safe form of vkCreateFence. The device is live through its `Arc`, and the create
-        // info has no chain.
+        // SAFETY: ash 0.38 offers vkCreateFence only as an unsafe function. The device is live through its `Arc`, and
+        // the create info has no chain.
         let handle = unsafe {
             device
                 .ash()
@@ -34,8 +34,8 @@ impl Fence {
     }
 
     pub(crate) fn status(&self) -> Result<Status, Error> {
-        // SAFETY: ash 0.38 has no safe form of vkGetFenceStatus. The fence was created on the device, of which this
-        // fence has an `Arc`.
+        // SAFETY: ash 0.38 offers vkGetFenceStatus only as an unsafe function. The fence was created on the device, of
+        // which this fence has an `Arc`.
         let signaled = unsafe { self.device.ash().get_fence_status(self.handle) };
         if signaled.map_err(Error::FenceStatus)? {
             Ok(Status::Complete)
@@ -45,9 +45,9 @@ impl Fence {
     }
 
     pub(crate) fn wait(&self) -> Result<(), Error> {
-        // SAFETY: ash 0.38 has no safe form of vkWaitForFences. The fence was created on the device, of which this
-        // fence has an `Arc`. `u64::MAX` nanoseconds is the longest timeout Vulkan can express, so the wait ends only
-        // when the fence signals or the device is lost.
+        // SAFETY: ash 0.38 offers vkWaitForFences only as an unsafe function. The fence was created on the device, of
+        // which this fence has an `Arc`. `u64::MAX` nanoseconds is the longest timeout Vulkan can express, so the wait
+        // ends only when the fence signals or the device is lost.
         unsafe {
             self.device
                 .ash()
@@ -59,10 +59,10 @@ impl Fence {
 
 impl Drop for Fence {
     fn drop(&mut self) {
-        // SAFETY: ash 0.38 has no safe form of vkDestroyFence. The fence was created on the live device. A fence is
-        // signaled only by a `Submission` or by a swapchain acquisition or presentation. A `Submission` waits for its
-        // fence before the fence drops, and a swapchain drops a fence after it signaled or after the call that took
-        // it failed.
+        // SAFETY: ash 0.38 offers vkDestroyFence only as an unsafe function. The fence was created on the live device.
+        // A fence is signaled only by a `Submission` or by a swapchain acquisition or presentation. A `Submission`
+        // waits for its fence before the fence drops, and a swapchain drops a fence after it signaled or after the call
+        // that took it failed.
         unsafe { self.device.ash().destroy_fence(self.handle, None) };
     }
 }
@@ -94,10 +94,10 @@ impl Semaphore {
 
 impl Drop for Semaphore {
     fn drop(&mut self) {
-        // SAFETY: ash 0.38 has no safe form of vkDestroySemaphore. The semaphore was created on the live device. The
-        // swapchain acquisition and presentation and `Device::wait_semaphore` hold an `Arc` of the semaphore until
-        // their fence signals, and code that hands the handle to a queue keeps an `Arc` until that work completes. So
-        // no wait or signal of the semaphore is pending.
+        // SAFETY: ash 0.38 offers vkDestroySemaphore only as an unsafe function. The semaphore was created on the live
+        // device. The swapchain acquisition and presentation and `Device::wait_semaphore` have an `Arc` of the
+        // semaphore until their fence signals, and code that hands the handle to a queue has an `Arc` until that work
+        // completes. So no wait or signal of the semaphore is pending.
         unsafe { self.device.ash().destroy_semaphore(self.handle, None) };
     }
 }
@@ -129,15 +129,15 @@ impl SyncFdSemaphore {
 
 impl Drop for SyncFdSemaphore {
     fn drop(&mut self) {
-        // SAFETY: ash 0.38 has no safe form of vkDestroySemaphore. The semaphore was created on the live device. The
-        // `Submission` that contains the semaphore waits for its fence before the semaphore drops, and the queue
-        // signals that fence after the semaphore.
+        // SAFETY: ash 0.38 offers vkDestroySemaphore only as an unsafe function. The semaphore was created on the live
+        // device. The `Submission` that contains the semaphore waits for its fence before the semaphore drops, and the
+        // queue signals that fence after the semaphore.
         unsafe { self.device.ash().destroy_semaphore(self.handle, None) };
     }
 }
 
 fn create(device: &Device, info: &vk::SemaphoreCreateInfo) -> Result<vk::Semaphore, Error> {
-    // SAFETY: ash 0.38 has no safe form of vkCreateSemaphore. The device is live while it is borrowed, and the chain
-    // of `info` was built from typed structures of extensions the callers required.
+    // SAFETY: ash 0.38 offers vkCreateSemaphore only as an unsafe function. The device is live while it is borrowed,
+    // and the chain of `info` was built from typed structures of extensions the callers required.
     unsafe { device.ash().create_semaphore(info, None) }.map_err(Error::CreateSemaphore)
 }

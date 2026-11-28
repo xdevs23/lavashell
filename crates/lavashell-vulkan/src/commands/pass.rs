@@ -50,9 +50,9 @@ impl Recording {
         let commands = self.commands.buffer;
         // SAFETY: ash 0.38 offers vkCmdBeginRenderPass only as an unsafe function. The command buffer is recording
         // outside a render pass. The pass and the framebuffer belong to its device, and the framebuffer was made for
-        // the pass. The access step above brought the image of the framebuffer into the initial layout of the pass.
-        // A clear value exists exactly where the pass clears. The recording keeps the framebuffer, and through it the
-        // pass and the image, alive.
+        // the pass. The access step above brought the image of the framebuffer into the initial layout of the pass. A
+        // clear value exists exactly where the pass clears. The recording has an `Arc` of the framebuffer, which has an
+        // `Arc` of the pass and of the view of the image.
         unsafe { device.cmd_begin_render_pass(commands, &begin, vk::SubpassContents::INLINE) };
         // SAFETY: ash 0.38 offers vkCmdSetViewport only as an unsafe function. The command buffer is inside the render
         // pass begun above, and the viewport covers the framebuffer.
@@ -110,7 +110,7 @@ impl RenderPassRecording<'_> {
         let bind_point = vk::PipelineBindPoint::GRAPHICS;
         // SAFETY: ash 0.38 offers vkCmdBindPipeline only as an unsafe function. The command buffer is inside a render
         // pass of the device of the pipeline. The render pass of the pipeline has the one attachment format of this
-        // pass, so the two passes are compatible. The recording keeps the pipeline alive.
+        // pass, so the two passes are compatible. The recording has an `Arc` of the pipeline.
         unsafe {
             (self.device()).cmd_bind_pipeline(self.commands.buffer, bind_point, pipeline.handle());
         };
@@ -159,8 +159,8 @@ impl RenderPassRecording<'_> {
         // SAFETY: ash 0.38 offers vkCmdBindDescriptorSets only as an unsafe function. The command buffer is recording.
         // The sets come from the set layouts of the bound pipeline, in their order from set 0, and every binding of
         // each set was written. Every sampled image is in the layout that its set names, and earlier writes to it are
-        // ordered before the pass. The recording keeps the sets, and through them their resources, alive, and while
-        // it has them no set can be written.
+        // ordered before the pass. The recording has an `Arc` of each set, each set has an `Arc` of each of its
+        // resources, and no set can be written while such an `Arc` exists.
         unsafe {
             (self.device()).cmd_bind_descriptor_sets(
                 self.commands.buffer,

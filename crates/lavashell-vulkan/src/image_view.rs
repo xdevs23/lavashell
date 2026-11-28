@@ -81,7 +81,7 @@ impl Sampler {
             .address_mode_u(clamp)
             .address_mode_v(clamp)
             .address_mode_w(clamp);
-        // SAFETY: ash 0.38 offers vkCreateSampler only as an unsafe function. The device lives as long as its `Arc`.
+        // SAFETY: ash 0.38 offers vkCreateSampler only as an unsafe function. The device exists as long as its `Arc`.
         // The sampler uses no anisotropy, no comparison and no conversion, so it needs no device feature.
         let handle = unsafe { device.ash().create_sampler(&info, None) }
             .map_err(ViewError::CreateSampler)?;

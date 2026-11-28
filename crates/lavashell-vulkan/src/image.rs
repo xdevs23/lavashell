@@ -102,10 +102,10 @@ impl Image {
             info = info.push_next(&mut external_memory);
         }
         let handle = backing.image_chain(info, |info| {
-            // SAFETY: ash 0.38 has no safe form of vkCreateImage. The device is live through its `Arc`. For a known
-            // format, `check_support` found the format, usage, extent and handle type of `info` supported. An
-            // external format is chained by imported memory, and the contract of `ImageMemory` requires one that
-            // the driver reported for that memory. The chain of `info` lives through the call.
+            // SAFETY: ash 0.38 offers vkCreateImage only as an unsafe function. The device is live through its `Arc`.
+            // For a known format, `check_support` found the format, usage, extent and handle type of `info` supported.
+            // An external format is chained by imported memory, and the contract of `ImageMemory` requires one that the
+            // driver reported for that memory. The chain of `info` exists through the call.
             unsafe { device.ash().create_image(info, None) }.map_err(Error::CreateImage)
         })?;
         let image = ImageHandle {
@@ -113,9 +113,9 @@ impl Image {
             raw: handle,
         };
         let memory = Memory::allocate(&image, backing)?;
-        // SAFETY: ash 0.38 has no safe form of vkBindImageMemory. The image and the memory belong to the live
-        // device. The image has no memory bound yet. The memory is a dedicated allocation for the image that fits the
-        // memory requirements of the image.
+        // SAFETY: ash 0.38 offers vkBindImageMemory only as an unsafe function. The image and the memory belong to the
+        // live device. The image has no memory bound yet. The memory is a dedicated allocation for the image that fits
+        // the memory requirements of the image.
         unsafe { device.ash().bind_image_memory(handle, memory.handle, 0) }
             .map_err(Error::BindMemory)?;
         Ok(Self {
@@ -181,8 +181,8 @@ impl Image {
 
 impl Drop for ImageHandle {
     fn drop(&mut self) {
-        // SAFETY: ash 0.38 has no safe form of vkDestroyImage. The image belongs to the live device. Commands that
-        // use the image have an `Arc` of the `Image` until their submission completes.
+        // SAFETY: ash 0.38 offers vkDestroyImage only as an unsafe function. The image belongs to the live device.
+        // Commands that use the image have an `Arc` of the `Image` until their submission completes.
         unsafe { self.device.ash().destroy_image(self.raw, None) };
     }
 }
@@ -190,7 +190,8 @@ impl Drop for ImageHandle {
 impl Memory {
     fn allocate(image: &ImageHandle, backing: &impl ImageMemory) -> Result<Self, Error> {
         let device = &image.device;
-        // SAFETY: ash 0.38 has no safe form of vkGetImageMemoryRequirements. The image belongs to the live device.
+        // SAFETY: ash 0.38 offers vkGetImageMemoryRequirements only as an unsafe function. The image belongs to the
+        // live device.
         let requirements = unsafe { device.ash().get_image_memory_requirements(image.raw) };
         let allocation = backing.allocation(device, &requirements)?;
         let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image.raw);
@@ -199,11 +200,11 @@ impl Memory {
             .memory_type_index(allocation.memory_type)
             .push_next(&mut dedicated);
         let handle = backing.memory_chain(info, |info| {
-            // SAFETY: ash 0.38 has no safe form of vkAllocateMemory. The allocation is dedicated to the live image
-            // and fits the memory requirements of the image. An imported file descriptor contains an allocation of
-            // this size and type, as recorded in its `OpaqueFdExport`. Other imported memory has the size and the
-            // memory type that its `ImageMemory::allocation` returned, which the contract of that trait binds to
-            // the allocation.
+            // SAFETY: ash 0.38 offers vkAllocateMemory only as an unsafe function. The allocation is dedicated to the
+            // live image and fits the memory requirements of the image. An imported file descriptor contains an
+            // allocation of this size and type, as recorded in its `OpaqueFdExport`. Other imported memory has the size
+            // and the memory type that its `ImageMemory::allocation` returned, which the contract of that trait binds
+            // to the allocation.
             unsafe { device.ash().allocate_memory(info, None) }.map_err(Error::AllocateMemory)
         })?;
         Ok(Self {
@@ -216,9 +217,9 @@ impl Memory {
 
 impl Drop for Memory {
     fn drop(&mut self) {
-        // SAFETY: ash 0.38 has no safe form of vkFreeMemory. The memory belongs to the live device. The image bound to
-        // the memory is destroyed first, because `Image` declares `handle` before `memory` and Rust drops fields in
-        // that order. Nothing else uses the memory.
+        // SAFETY: ash 0.38 offers vkFreeMemory only as an unsafe function. The memory belongs to the live device. The
+        // image bound to the memory is destroyed first, because `Image` declares `handle` before `memory` and Rust
+        // drops fields in that order. Nothing else uses the memory.
         unsafe { self.device.ash().free_memory(self.handle, None) };
     }
 }
@@ -365,9 +366,9 @@ fn check_support(
     let mut external = vk::ExternalImageFormatProperties::default();
     let mut properties = vk::ImageFormatProperties2::default().push_next(&mut external);
     let instance = physical.instance().ash();
-    // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceImageFormatProperties2. The physical device belongs
-    // to the live instance. The version check above confirmed Vulkan 1.1, which the call needs. Both chains contain
-    // Vulkan 1.1 structures that live through the call.
+    // SAFETY: ash 0.38 offers vkGetPhysicalDeviceImageFormatProperties2 only as an unsafe function. The physical device
+    // belongs to the live instance. The version check above confirmed Vulkan 1.1, which the call needs. Both chains
+    // contain Vulkan 1.1 structures that exist through the call.
     unsafe {
         instance.get_physical_device_image_format_properties2(
             physical.handle(),

@@ -12,8 +12,8 @@ unsafe impl Window for HeadlessWindow {
         instance.require(&[ash::ext::headless_surface::NAME])?;
         let functions = ash::ext::headless_surface::Instance::new(instance.entry(), instance.ash());
         let info = vk::HeadlessSurfaceCreateInfoEXT::default();
-        // SAFETY: ash 0.38 has no safe form of vkCreateHeadlessSurfaceEXT. The instance is alive and has the extension
-        // enabled, as `require` checked, and `info` lives through the call.
+        // SAFETY: ash 0.38 offers vkCreateHeadlessSurfaceEXT only as an unsafe function. The instance is alive and has
+        // the extension enabled, as `require` checked, and `info` exists through the call.
         unsafe { functions.create_headless_surface(&info, None) }.map_err(Error::CreateSurface)
     }
 }

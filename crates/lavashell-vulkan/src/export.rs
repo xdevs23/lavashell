@@ -37,7 +37,7 @@ impl ExportableImage {
         let info = vk::MemoryGetFdInfoKHR::default()
             .memory(self.image.memory())
             .handle_type(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
-        // SAFETY: ash 0.38 has no safe form of vkGetMemoryFdKHR. The device enables the extension, which
+        // SAFETY: ash 0.38 offers vkGetMemoryFdKHR only as an unsafe function. The device enables the extension, which
         // `Image::exportable` required, and the memory is live and was allocated exportable as an opaque fd.
         let raw = unsafe { functions.get_memory_fd(&info) }.map_err(Error::ExportMemory)?;
         // SAFETY: `raw` comes from the export above, and an opaque fd export hands its descriptor to the caller alone.

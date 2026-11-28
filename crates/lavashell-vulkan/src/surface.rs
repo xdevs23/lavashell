@@ -52,9 +52,9 @@ impl Surface {
     pub fn presentation(&self, device: &Device) -> Result<Presentation, Error> {
         let physical = self.physical_handle_of(device)?;
         let family = device.queue_family();
-        // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceSurfaceSupportKHR. The physical device and the
-        // surface belong to the same live instance, which `physical_handle_of` checked. `family` is the queue family
-        // of the device.
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceSurfaceSupportKHR only as an unsafe function. The physical device
+        // and the surface belong to the same live instance, which `physical_handle_of` checked. `family` is the queue
+        // family of the device.
         let supported = unsafe {
             self.functions
                 .get_physical_device_surface_support(physical, family, self.handle)
@@ -68,8 +68,8 @@ impl Surface {
 
     pub fn capabilities(&self, device: &Device) -> Result<vk::SurfaceCapabilitiesKHR, Error> {
         let physical = self.physical_handle_of(device)?;
-        // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceSurfaceCapabilitiesKHR. The physical device and
-        // the surface belong to the same live instance, which `physical_handle_of` checked.
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceSurfaceCapabilitiesKHR only as an unsafe function. The physical
+        // device and the surface belong to the same live instance, which `physical_handle_of` checked.
         unsafe {
             self.functions
                 .get_physical_device_surface_capabilities(physical, self.handle)
@@ -79,8 +79,8 @@ impl Surface {
 
     pub fn formats(&self, device: &Device) -> Result<Vec<vk::SurfaceFormatKHR>, Error> {
         let physical = self.physical_handle_of(device)?;
-        // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceSurfaceFormatsKHR. The physical device and the
-        // surface belong to the same live instance, which `physical_handle_of` checked.
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceSurfaceFormatsKHR only as an unsafe function. The physical device
+        // and the surface belong to the same live instance, which `physical_handle_of` checked.
         unsafe {
             self.functions
                 .get_physical_device_surface_formats(physical, self.handle)
@@ -90,8 +90,8 @@ impl Surface {
 
     pub fn present_modes(&self, device: &Device) -> Result<Vec<vk::PresentModeKHR>, Error> {
         let physical = self.physical_handle_of(device)?;
-        // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceSurfacePresentModesKHR. The physical device and
-        // the surface belong to the same live instance, which `physical_handle_of` checked.
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceSurfacePresentModesKHR only as an unsafe function. The physical
+        // device and the surface belong to the same live instance, which `physical_handle_of` checked.
         unsafe {
             self.functions
                 .get_physical_device_surface_present_modes(physical, self.handle)
@@ -110,9 +110,9 @@ impl Surface {
 
 impl Drop for Surface {
     fn drop(&mut self) {
-        // SAFETY: ash 0.38 has no safe form of vkDestroySurfaceKHR. The surface belongs to the instance of which this
-        // surface has an `Arc`. Every swapchain created for the surface has an `Arc` of the surface, so no swapchain
-        // is left.
+        // SAFETY: ash 0.38 offers vkDestroySurfaceKHR only as an unsafe function. The surface belongs to the instance
+        // of which this surface has an `Arc`. Every swapchain created for the surface has an `Arc` of the surface, so
+        // no swapchain is left.
         unsafe { self.functions.destroy_surface(self.handle, None) };
     }
 }

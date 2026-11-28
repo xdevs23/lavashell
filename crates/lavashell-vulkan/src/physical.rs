@@ -51,8 +51,8 @@ impl<'i> PhysicalDevice<'i> {
     }
 
     pub(crate) fn optimal_tiling_features(&self, format: vk::Format) -> vk::FormatFeatureFlags {
-        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceFormatProperties only as an unsafe function. The handle belongs
-        // to the instance, which lives while it is borrowed.
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceFormatProperties only as an unsafe function. The handle belongs to
+        // the instance, which exists while it is borrowed.
         let properties = unsafe {
             (self.instance.ash()).get_physical_device_format_properties(self.handle, format)
         };
@@ -60,8 +60,8 @@ impl<'i> PhysicalDevice<'i> {
     }
 
     pub fn properties(&self) -> vk::PhysicalDeviceProperties {
-        // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceProperties. The handle belongs to the instance,
-        // which is live while it is borrowed.
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceProperties only as an unsafe function. The handle belongs to the
+        // instance, which is live while it is borrowed.
         unsafe {
             self.instance
                 .ash()
@@ -86,9 +86,9 @@ impl<'i> PhysicalDevice<'i> {
 
     fn read_properties(&self, properties: &mut vk::PhysicalDeviceProperties2) -> Result<(), Error> {
         self.require_version(vk::API_VERSION_1_1)?;
-        // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceProperties2. The handle belongs to the borrowed,
-        // live instance. The version check above confirmed Vulkan 1.1, which the call needs. The callers chain only
-        // structures of the Vulkan versions that they checked.
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceProperties2 only as an unsafe function. The handle belongs to the
+        // borrowed, live instance. The version check above confirmed Vulkan 1.1, which the call needs. The callers
+        // chain only structures of the Vulkan versions that they checked.
         unsafe {
             self.instance
                 .ash()
@@ -104,9 +104,9 @@ impl<'i> PhysicalDevice<'i> {
         let mut features = vk::PhysicalDeviceFeatures2::default()
             .push_next(&mut ycbcr)
             .push_next(&mut maintenance);
-        // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceFeatures2. The handle belongs to the borrowed,
-        // live instance. The version check above confirmed Vulkan 1.1, which the call and its chain need. A driver
-        // that does not offer the swapchain maintenance extension leaves its structure untouched, which reads as
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceFeatures2 only as an unsafe function. The handle belongs to the
+        // borrowed, live instance. The version check above confirmed Vulkan 1.1, which the call and its chain need. A
+        // driver that does not offer the swapchain maintenance extension leaves its structure untouched, which reads as
         // false.
         unsafe {
             self.instance
@@ -123,8 +123,8 @@ impl<'i> PhysicalDevice<'i> {
     }
 
     pub fn extensions(&self) -> Result<Extensions, Error> {
-        // SAFETY: ash 0.38 has no safe form of vkEnumerateDeviceExtensionProperties. The handle belongs to the
-        // borrowed, live instance, and no layer name is passed.
+        // SAFETY: ash 0.38 offers vkEnumerateDeviceExtensionProperties only as an unsafe function. The handle belongs
+        // to the borrowed, live instance, and no layer name is passed.
         let properties = unsafe {
             self.instance
                 .ash()
@@ -137,13 +137,13 @@ impl<'i> PhysicalDevice<'i> {
 
     #[must_use]
     pub fn queue_families(&self) -> Vec<vk::QueueFamilyProperties> {
-        // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceQueueFamilyProperties. The handle belongs
-        // to the instance, which is live while it is borrowed.
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceQueueFamilyProperties only as an unsafe function. The handle
+        // belongs to the instance, which is live while it is borrowed.
         unsafe { (self.instance.ash()).get_physical_device_queue_family_properties(self.handle) }
     }
 
     pub fn memory_properties(&self) -> vk::PhysicalDeviceMemoryProperties {
-        // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceMemoryProperties. The handle belongs to
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceMemoryProperties only as an unsafe function. The handle belongs to
         // the instance, which is live while it is borrowed.
         unsafe {
             self.instance
@@ -160,9 +160,10 @@ impl<'i> PhysicalDevice<'i> {
         }
         let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
         let mut properties = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget);
-        // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceMemoryProperties2. The handle belongs to the
-        // borrowed, live instance. The version check above confirmed Vulkan 1.1, which the call needs. The device
-        // offers `VK_EXT_memory_budget`, which defines the structure in the chain. The chain lives through the call.
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceMemoryProperties2 only as an unsafe function. The handle belongs
+        // to the borrowed, live instance. The version check above confirmed Vulkan 1.1, which the call needs. The
+        // device offers `VK_EXT_memory_budget`, which defines the structure in the chain. The chain exists through the
+        // call.
         unsafe {
             self.instance
                 .ash()

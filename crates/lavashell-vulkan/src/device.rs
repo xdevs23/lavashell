@@ -76,13 +76,13 @@ impl Device {
             info = info.push_next(&mut maintenance);
         }
         let instance = physical.instance();
-        // SAFETY: ash 0.38 has no safe form of vkCreateDevice. The physical device belongs to the live instance, the
-        // checks above found the queue family, the extensions and the features of `info` on it, and `info` with its
-        // chain lives through the call.
+        // SAFETY: ash 0.38 offers vkCreateDevice only as an unsafe function. The physical device belongs to the live
+        // instance, the checks above found the queue family, the extensions and the features of `info` on it, and
+        // `info` with its chain exists through the call.
         let device = unsafe { instance.ash().create_device(physical.handle(), &info, None) };
         let device = device.map_err(Error::CreateDevice)?;
-        // SAFETY: ash 0.38 has no safe form of vkGetDeviceQueue. The device was just created with one queue of this
-        // family, which is index 0.
+        // SAFETY: ash 0.38 offers vkGetDeviceQueue only as an unsafe function. The device was just created with one
+        // queue of this family, which is index 0.
         let queue = unsafe { device.get_device_queue(request.queue_family, 0) };
         Ok(Arc::new(Self {
             handle: Ownership::Owned(device),
@@ -155,8 +155,8 @@ impl Device {
     }
 
     pub fn wait_idle(&self) -> Result<(), Error> {
-        // SAFETY: ash 0.38 has no safe form of vkDeviceWaitIdle. The call needs every queue of the device synchronized
-        // externally. The device has one queue, and the lock in `with_queue` synchronizes it.
+        // SAFETY: ash 0.38 offers vkDeviceWaitIdle only as an unsafe function. The call needs every queue of the device
+        // synchronized externally. The device has one queue, and the lock in `with_queue` synchronizes it.
         self.with_queue(|_| unsafe { self.ash().device_wait_idle() })
             .map_err(Error::WaitIdle)
     }
@@ -200,9 +200,9 @@ impl Drop for Device {
         if let Err(error) = self.wait_idle() {
             log::error!("the Vulkan device is destroyed without finishing its work: {error}");
         }
-        // SAFETY: ash 0.38 has no safe form of vkDestroyDevice. The device was created here. Every object made from the
-        // device has an `Arc` of the device, so no such object is left when the device drops. The wait above either
-        // finished all work on the queue or found the device lost, and a lost device runs no more work.
+        // SAFETY: ash 0.38 offers vkDestroyDevice only as an unsafe function. The device was created here. Every object
+        // made from the device has an `Arc` of the device, so no such object is left when the device drops. The wait
+        // above either finished all work on the queue or found the device lost, and a lost device runs no more work.
         unsafe { handle.destroy_device(None) };
     }
 }

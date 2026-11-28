@@ -36,9 +36,9 @@ impl Sharing {
 
 /// # Safety
 /// Where `sharing` returns [`Sharing::Import`], the structure that `memory_chain` chains must import one live
-/// allocation of that handle type, and `allocation` must return the size of that allocation and a memory type that
-/// the driver reports for it. Where the image is created with [`ImageFormat::External`], `image_chain` must chain the
-/// external format that the driver reports for the allocation. Every chained structure must live through the call that
+/// allocation of that handle type, and `allocation` must return the size of that allocation and a memory type that the
+/// driver reports for it. Where the image is created with [`ImageFormat::External`], `image_chain` must chain the
+/// external format that the driver reports for the allocation. Every chained structure must exist through the call that
 /// receives the chain.
 pub unsafe trait ImageMemory {
     fn sharing(&self) -> Sharing;

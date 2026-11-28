@@ -135,7 +135,7 @@ impl DescriptorSetLayout {
             })
             .collect::<Vec<_>>();
         let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
-        // SAFETY: ash 0.38 offers vkCreateDescriptorSetLayout only as an unsafe function. The device lives as long as
+        // SAFETY: ash 0.38 offers vkCreateDescriptorSetLayout only as an unsafe function. The device exists as long as
         // its `Arc`. Each binding number appears once, and each binding has one descriptor and no immutable sampler.
         let handle = unsafe { device.ash().create_descriptor_set_layout(&info, None) }
             .map_err(DescriptorError::CreateLayout)?;
@@ -192,7 +192,7 @@ impl DescriptorPool {
             .max_sets(sets.get())
             .pool_sizes(&sizes);
         let device = &layout.device;
-        // SAFETY: ash 0.38 offers vkCreateDescriptorPool only as an unsafe function. The device lives as long as the
+        // SAFETY: ash 0.38 offers vkCreateDescriptorPool only as an unsafe function. The device exists as long as the
         // `Arc` of the layout. The pool has room for `sets` sets, which is above zero, with every binding of the layout
         // once per set.
         let handle = unsafe { device.ash().create_descriptor_pool(&info, None) }
@@ -210,7 +210,7 @@ impl DescriptorPool {
                 .descriptor_pool(pool)
                 .set_layouts(&layouts);
             // SAFETY: ash 0.38 offers vkAllocateDescriptorSets only as an unsafe function. The pool and its layout
-            // belong to the device. The lock around the pool keeps every other allocation and free from it out.
+            // belong to the device. The lock around the pool blocks every other allocation and free from it.
             unsafe { self.layout.device.ash().allocate_descriptor_sets(&info) }
         });
         let handle = (sets.map_err(DescriptorError::Allocate)?.first().copied())
@@ -348,8 +348,8 @@ impl Drop for DescriptorSet {
         let freed = self.pool.with_pool(|pool| {
             // SAFETY: ash 0.38 offers vkFreeDescriptorSets only as an unsafe function. The set was allocated from this
             // pool, which was created with FREE_DESCRIPTOR_SET. Recordings that bind the set have an `Arc` of it until
-            // their submissions complete, so no pending command uses it. The lock around the pool keeps every other
-            // allocation and free from it out.
+            // their submissions complete, so no pending command uses it. The lock around the pool blocks every other
+            // allocation and free from it.
             unsafe { (self.pool.layout.device.ash()).free_descriptor_sets(pool, &[self.handle]) }
         });
         if let Err(error) = freed {

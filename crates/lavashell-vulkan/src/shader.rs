@@ -138,7 +138,7 @@ impl ShaderModule {
             return Err(Error::FeatureNotEnabled(feature));
         }
         let info = vk::ShaderModuleCreateInfo::default().code(&shader.words);
-        // SAFETY: ash 0.38 offers vkCreateShaderModule only as an unsafe function. The device lives as long as its
+        // SAFETY: ash 0.38 offers vkCreateShaderModule only as an unsafe function. The device exists as long as its
         // `Arc` and offers Vulkan 1.1, which accepts SPIR-V 1.3. naga wrote the words as SPIR-V 1.3 from a module that
         // passed every validation of naga. The device enabled each feature that the module needs.
         let handle = unsafe { device.ash().create_shader_module(&info, None) }
@@ -176,8 +176,8 @@ impl ShaderModule {
 
 impl Drop for ShaderModule {
     fn drop(&mut self) {
-        // SAFETY: ash 0.38 offers vkDestroyShaderModule only as an unsafe function. The module belongs to the device.
-        // Pipelines keep what they need of a module, so its destruction does not affect them.
+        // SAFETY: ash 0.38 offers vkDestroyShaderModule only as an unsafe function. The module belongs to the device. A
+        // pipeline needs a module only while it is created, so the destruction of the module does not affect it.
         unsafe { self.device.ash().destroy_shader_module(self.handle, None) };
     }
 }

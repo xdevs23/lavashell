@@ -75,9 +75,9 @@ impl Device {
         let info = vk::SemaphoreGetFdInfoKHR::default()
             .semaphore(signals[0])
             .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD);
-        // SAFETY: ash 0.38 has no safe form of vkGetSemaphoreFdKHR. The device has the extension enabled, as
-        // `SyncFdSemaphore::new` required. The semaphore was created exportable as a sync fd. A sync fd export needs a
-        // pending signal operation, and `submission` contains it.
+        // SAFETY: ash 0.38 offers vkGetSemaphoreFdKHR only as an unsafe function. The device has the extension enabled,
+        // as `SyncFdSemaphore::new` required. The semaphore was created exportable as a sync fd. A sync fd export needs
+        // a pending signal operation, and `submission` contains it.
         let raw = unsafe { functions.get_semaphore_fd(&info) }.map_err(Error::ExportSemaphore)?;
         // SAFETY: `raw` comes from the export above, and a sync fd export hands its descriptor to the caller alone.
         let fence = unsafe { exported_fd(raw) };
@@ -102,11 +102,11 @@ impl Device {
     }
 
     fn submit(&self, info: &vk::SubmitInfo, fence: &Fence) -> Result<(), Error> {
-        // SAFETY: ash 0.38 has no safe form of vkQueueSubmit. The lock in `with_queue` synchronizes the queue. The
-        // fence is unsignaled and unused. The batch has no command buffers. A semaphore signaled by the batch exists
-        // in the `Submission` until the fence signals. A semaphore waited for by the batch belongs to this device and
-        // has a signal pending, as `wait_semaphore` requires of its caller, and the `Submission` of `wait_semaphore`
-        // holds it until the fence signals.
+        // SAFETY: ash 0.38 offers vkQueueSubmit only as an unsafe function. The lock in `with_queue` synchronizes the
+        // queue. The fence is unsignaled and unused. The batch has no command buffers. A semaphore signaled by the
+        // batch exists in the `Submission` until the fence signals. A semaphore waited for by the batch belongs to this
+        // device and has a signal pending, as `wait_semaphore` requires of its caller, and the `Submission` of
+        // `wait_semaphore` has an `Arc` of it until the fence signals.
         self.with_queue(|queue| unsafe {
             self.ash()
                 .queue_submit(queue, std::slice::from_ref(info), fence.handle())

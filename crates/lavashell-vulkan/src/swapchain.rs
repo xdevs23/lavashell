@@ -98,9 +98,9 @@ impl Swapchain {
             .info(surface.handle())
             .old_swapchain(old.map_or(vk::SwapchainKHR::null(), |old| old.handle));
         let functions = ash::khr::swapchain::Device::new(device.instance().ash(), device.ash());
-        // SAFETY: ash 0.38 has no safe form of vkCreateSwapchainKHR. The device has the extension enabled, as
-        // `require` checked. The surface and the old swapchain belong to the instance of the device. The queue family
-        // of the device can present to the surface. `check` found the request supported by the surface.
+        // SAFETY: ash 0.38 offers vkCreateSwapchainKHR only as an unsafe function. The device has the extension
+        // enabled, as `require` checked. The surface and the old swapchain belong to the instance of the device. The
+        // queue family of the device can present to the surface. `check` found the request supported by the surface.
         let handle =
             unsafe { functions.create_swapchain(&info, None) }.map_err(Error::CreateSwapchain)?;
         let mut swapchain = Self {
@@ -112,8 +112,8 @@ impl Swapchain {
             device: device.clone(),
             surface: surface.clone(),
         };
-        // SAFETY: ash 0.38 has no safe form of vkGetSwapchainImagesKHR. The swapchain was just created on the live
-        // device.
+        // SAFETY: ash 0.38 offers vkGetSwapchainImagesKHR only as an unsafe function. The swapchain was just created on
+        // the live device.
         let images = unsafe { swapchain.functions.get_swapchain_images(handle) };
         swapchain.images = images.map_err(Error::SwapchainImages)?;
         Ok(swapchain)
@@ -136,10 +136,10 @@ impl Swapchain {
         self.device.require_same_device(semaphore.device())?;
         self.release_completed()?;
         let fence = Fence::new(&self.device)?;
-        // SAFETY: ash 0.38 has no safe form of vkAcquireNextImageKHR. The swapchain is live and borrowed exclusively.
-        // The semaphore and the fence belong to the device of the swapchain. The caller guarantees that the semaphore
-        // is unsignaled, and the fence is new. The timeout is zero so that an acquire never blocks the calling
-        // thread.
+        // SAFETY: ash 0.38 offers vkAcquireNextImageKHR only as an unsafe function. The swapchain is live and borrowed
+        // exclusively. The semaphore and the fence belong to the device of the swapchain. The caller guarantees that
+        // the semaphore is unsignaled, and the fence is new. The timeout is zero so that an acquire never blocks the
+        // calling thread.
         let acquired = unsafe {
             (self.functions).acquire_next_image(self.handle, 0, semaphore.handle(), fence.handle())
         };
@@ -195,8 +195,8 @@ impl Swapchain {
         if let Some(timing) = &mut timing {
             info = info.push_next(timing);
         }
-        // SAFETY: ash 0.38 has no safe form of vkQueuePresentKHR. The lock in `with_queue` synchronizes the queue. The
-        // swapchain is borrowed exclusively. The semaphore belongs to the device of the swapchain, as
+        // SAFETY: ash 0.38 offers vkQueuePresentKHR only as an unsafe function. The lock in `with_queue` synchronizes
+        // the queue. The swapchain is borrowed exclusively. The semaphore belongs to the device of the swapchain, as
         // `require_same_device` checked. The fence is new, and the device has the swapchain maintenance feature
         // enabled, as `new` checked. The present time is chained only when the device has the display timing extension
         // enabled. The caller guarantees that the image is acquired and that the semaphore has a pending signal.
@@ -253,8 +253,8 @@ impl Swapchain {
             .min_luminance(display.min_luminance)
             .max_content_light_level(display.max_content_light_level)
             .max_frame_average_light_level(display.max_frame_average_light_level);
-        // SAFETY: ash 0.38 has no safe form of vkSetHdrMetadataEXT. The swapchain belongs to the live device, which
-        // has the extension enabled, as `require` checked.
+        // SAFETY: ash 0.38 offers vkSetHdrMetadataEXT only as an unsafe function. The swapchain belongs to the live
+        // device, which has the extension enabled, as `require` checked.
         unsafe { functions.set_hdr_metadata(&[self.handle], &[metadata]) };
         Ok(())
     }
@@ -269,10 +269,10 @@ impl Drop for Swapchain {
                 );
             }
         }
-        // SAFETY: ash 0.38 has no safe form of vkDestroySwapchainKHR. The fence of every acquisition and presentation
-        // signaled, so the presentation engine no longer uses the images or the semaphores of the swapchain, and the
-        // callers of `acquire` completed the work that uses the images. The surface and the device outlive the
-        // swapchain, because the swapchain contains an `Arc` of each.
+        // SAFETY: ash 0.38 offers vkDestroySwapchainKHR only as an unsafe function. The fence of every acquisition and
+        // presentation signaled, so the presentation engine no longer uses the images or the semaphores of the
+        // swapchain, and the callers of `acquire` completed the work that uses the images. The surface and the device
+        // outlive the swapchain, because the swapchain contains an `Arc` of each.
         unsafe { self.functions.destroy_swapchain(self.handle, None) };
     }
 }
