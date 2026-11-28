@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+pub mod child_test;
 mod frames;
 mod scene;
 pub mod test_bus;
