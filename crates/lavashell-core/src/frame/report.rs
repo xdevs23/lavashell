@@ -29,7 +29,8 @@ pub struct FrameReport {
 #[derive(Clone, Copy, Debug)]
 pub struct Submission {
     pub render_cost: Duration,
-    pub cpu_time: Duration,
+    pub view_cpu_time: Duration,
+    pub render_cpu_time: Duration,
     pub view: ViewStats,
     pub render: RenderStats,
     pub scene: Option<u64>,

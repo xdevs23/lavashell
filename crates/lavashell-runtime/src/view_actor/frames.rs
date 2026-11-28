@@ -412,7 +412,8 @@ impl<P: Platform> ViewActor<P> {
                 flags: None,
                 submission: Some(Submission {
                     render_cost: start.wall.elapsed(),
-                    cpu_time: view_cpu + render_cpu,
+                    view_cpu_time: view_cpu,
+                    render_cpu_time: render_cpu,
                     view: view.stats(),
                     render: drawn.stats,
                     scene: drawn.scene_generation,
