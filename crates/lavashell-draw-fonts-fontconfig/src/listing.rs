@@ -8,6 +8,10 @@ use lavashell_draw_fonts_fontconfig_substitution::read_substituted_families;
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
 
+// https://www.w3.org/TR/xml/#charsets
+const LIST_END: &CStr = c"\x01\x02";
+const UNBOUND_NAME: &CStr = c"\x01\x03";
+
 pub(crate) struct FontconfigFonts;
 
 impl FontSource for FontconfigFonts {
@@ -59,14 +63,28 @@ fn bound_families(
     name: &CStr,
     generic: bool,
 ) -> Result<Vec<CString>, FontconfigError> {
-    let mut substituted = read_substituted_families(family_pattern(fontconfig, name)?)?;
-    substituted.retain(|family| family.as_c_str() != name);
-    let unnamed = read_substituted_families(Pattern::new(fontconfig)?)?;
-    Ok(if generic || substituted != unnamed {
-        substituted
-    } else {
-        Vec::new()
-    })
+    let bound = families_before_list_end(fontconfig, name)?;
+    if generic {
+        return Ok(bound);
+    }
+    let unbound = families_before_list_end(fontconfig, UNBOUND_NAME)?;
+    Ok(bound
+        .into_iter()
+        .filter(|family| !unbound.contains(family))
+        .collect())
+}
+
+fn families_before_list_end(
+    fontconfig: &Fontconfig,
+    name: &CStr,
+) -> Result<Vec<CString>, FontconfigError> {
+    let mut requested = family_pattern(fontconfig, name)?;
+    requested.add_string(FC_FAMILY, LIST_END)?;
+    Ok(read_substituted_families(requested)?
+        .into_iter()
+        .take_while(|family| family.as_c_str() != LIST_END)
+        .filter(|family| family.as_c_str() != name)
+        .collect())
 }
 
 fn installed_faces(

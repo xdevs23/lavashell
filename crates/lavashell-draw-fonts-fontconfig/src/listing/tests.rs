@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use lavashell_draw_fonts::{FontError, FontFace};
+use lavashell_draw_fonts::{
+    FaceId, FaceStyle, FontError, FontFace, FontInstance, FontSet, Lookup, SystemFonts,
+};
+use lavashell_store::Store;
 use lavashell_test_fixtures::child_test::{self, ChildTestError};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -66,7 +70,7 @@ fn a_configured_alias_lists_the_family_it_binds_and_an_unbound_name_stays_absent
         assert!(FontconfigFonts.family_faces("Unbound Sans")?.is_none());
         return Ok(());
     }
-    run_with_alias_configuration()
+    run_with_configuration("aliases.xml")
 }
 
 #[test]
@@ -85,12 +89,80 @@ fn an_alias_bound_to_exactly_the_default_family_lists_its_faces_and_an_unbound_n
         assert!(FontconfigFonts.family_faces("Unbound Sans")?.is_none());
         return Ok(());
     }
-    run_with_alias_configuration()
+    run_with_configuration("aliases.xml")
 }
 
-fn run_with_alias_configuration() -> Result<(), TestError> {
+#[test]
+fn an_alias_of_sans_serif_that_the_appended_sans_serif_of_every_list_hides_draws_before_serif()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let fonts = registered_font_set();
+        let sans_serif = first_drawn_face(&fonts, &["Unnamed Default Sans"]);
+        assert_ne!(first_drawn_face(&fonts, &["serif"]), sans_serif);
+        assert_eq!(
+            first_drawn_face(&fonts, &["Sans-Serif Alias", "serif"]),
+            sans_serif
+        );
+        return Ok(());
+    }
+    run_with_configuration("aliases.xml")
+}
+
+fn registered_font_set() -> FontSet {
+    let mut store = Store::default();
+    crate::register::register(&mut store);
+    FontSet::new(BTreeMap::new(), SystemFonts::registered_in(&store))
+}
+
+fn first_drawn_face(fonts: &FontSet, families: &[&str]) -> Option<FaceId> {
+    let Lookup { found, failures } = fonts.fallback(families, FaceStyle::default());
+    assert_eq!(failures.len(), 0);
+    found.first().map(FontInstance::id)
+}
+
+#[test]
+fn an_alias_bound_only_at_the_end_of_the_list_stays_absent() -> Result<(), TestError> {
+    if child_test::running_as_child() {
+        assert!(FontconfigFonts.family_faces("Defaulting Sans")?.is_none());
+        return Ok(());
+    }
+    run_with_configuration("aliases.xml")
+}
+
+#[test]
+fn a_generic_family_without_installed_faces_does_not_draw_the_family_appended_after_the_list()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let fonts = registered_font_set();
+        assert_eq!(
+            first_drawn_face(&fonts, &["cursive", "Bound Sans"]),
+            first_drawn_face(&fonts, &["Bound Sans"])
+        );
+        return Ok(());
+    }
+    run_with_configuration("aliases.xml")
+}
+
+#[test]
+fn a_family_prepended_to_every_list_neither_binds_an_unknown_name_nor_stands_for_an_alias()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let prepended = files_of("Prepended Sans")?;
+        assert_ne!(prepended, []);
+        assert!(FontconfigFonts.family_faces("Unbound Sans")?.is_none());
+        let aliased = files_of("Aliased Sans")?;
+        assert_eq!(aliased, files_of("Bound Sans")?);
+        assert_ne!(aliased, prepended);
+        return Ok(());
+    }
+    run_with_configuration("prepending.xml")
+}
+
+fn run_with_configuration(file: &str) -> Result<(), TestError> {
     let fonts = linked_static_fonts()?;
-    let configuration = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/listing/tests/aliases.xml");
+    let configuration = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/listing/tests")
+        .join(file);
     child_test::run_in_child(|command| {
         let _configured_command = command
             .current_dir(fonts.path())
