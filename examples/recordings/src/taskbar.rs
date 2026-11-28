@@ -1,29 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::Error;
-use crate::{FrameInterval, Recording, Steps, write_capture};
+use crate::{Error, FrameInterval, Recording, RenderCpuTimes, Steps, write_capture};
 use lavashell::prelude::*;
 use lavashell_example_support::{ThemeChoice, default_app};
 use lavashell_taskbar::{app, model::Taskbar, script::CUES};
 use lavashell_test_platform::{HostScript, RecordedFrame};
 
-pub fn record(recording: &Recording, size: Option<Size>, theme: ThemeChoice) -> Result<(), Error> {
-    for (index, (_, frame)) in record_cues(recording.interval, size, theme)?
-        .into_iter()
-        .enumerate()
-    {
+pub fn record(
+    recording: &Recording,
+    size: Option<Size>,
+    theme: ThemeChoice,
+) -> Result<RenderCpuTimes, Error> {
+    let (frames, render_cpu_times) = record_cues(recording.interval, size, theme)?;
+    for (index, (_, frame)) in frames.into_iter().enumerate() {
         write_capture(
             recording.directory.join(format!("{index:04}.png")),
             &frame.png,
         )?;
     }
-    Ok(())
+    Ok(render_cpu_times)
 }
 
 fn record_cues(
     interval: FrameInterval,
     size: Option<Size>,
     theme: ThemeChoice,
-) -> Result<Vec<(usize, RecordedFrame)>, Error> {
+) -> Result<(Vec<(usize, RecordedFrame)>, RenderCpuTimes), Error> {
     let taskbar = Taskbar::new(theme)?;
     let mut steps = Steps::new(taskbar.clone());
     for (index, cue) in CUES.into_iter().enumerate() {

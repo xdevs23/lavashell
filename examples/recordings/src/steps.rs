@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::Error;
 use crate::frame_recorder::record;
+use crate::{Error, RenderCpuTimes};
 use lavashell::core::frame::FrameTime;
 use lavashell::core::surface::SurfaceId;
 use lavashell::prelude::*;
@@ -146,10 +146,15 @@ impl<C: 'static, L: Clone + 'static, E: From<Error> + 'static> Steps<C, L, E> {
 
     pub fn play(self, app: App, density: Density) -> Result<Vec<(L, RecordedFrame)>, E> {
         let script = HostScript::new(density).record_paced(self.links.clone());
-        self.record(app, script)
+        let (frames, _render_cpu_times_printed_only_by_recordings) = self.record(app, script)?;
+        Ok(frames)
     }
 
-    pub fn record(self, app: App, script: HostScript) -> Result<Vec<(L, RecordedFrame)>, E> {
+    pub fn record(
+        self,
+        app: App,
+        script: HostScript,
+    ) -> Result<(Vec<(L, RecordedFrame)>, RenderCpuTimes), E> {
         let playing = Rc::new(RefCell::new(self.into_playing()));
         let actions = app.view_actions();
         let (observed, ending) = (Rc::clone(&playing), Rc::clone(&playing));
@@ -159,7 +164,7 @@ impl<C: 'static, L: Clone + 'static, E: From<Error> + 'static> Steps<C, L, E> {
                 observe(&observed, &actions, shown, viewport, view);
             })
             .exit_when(move || matches!(ending.borrow().phase, Phase::Failed(_)));
-        let frames = record(app, script)?.into_frames();
+        let (frames, render_cpu_times) = record(app, script)?;
         let mut played = playing.borrow_mut();
         let unplayed = match mem::replace(&mut played.phase, Phase::Ready) {
             Phase::Ready | Phase::Ran => played.waiting.len(),
@@ -169,7 +174,10 @@ impl<C: 'static, L: Clone + 'static, E: From<Error> + 'static> Steps<C, L, E> {
         if unplayed > 0 {
             return Err(Error::UnplayedSteps(unplayed).into());
         }
-        Ok(label(frames, &played.started))
+        Ok((
+            label(frames.into_frames(), &played.started),
+            render_cpu_times,
+        ))
     }
 }
 

@@ -35,7 +35,7 @@ fn directory() -> PathBuf {
 fn a_screenshot_writes_the_last_frame_of_the_window_as_png() -> Result<(), TestError> {
     let _absent_before_the_first_run = std::fs::remove_dir_all(directory());
     let path = directory().join("window.png");
-    write_screenshot(app()?, APP_ID, &path)?;
+    let _render_cpu_times_not_checked_here = write_screenshot(app()?, APP_ID, &path)?;
     let file = BufReader::new(File::open(&path).map_err(TestError::Open)?);
     let decoded = png::Decoder::new(file)
         .read_info()

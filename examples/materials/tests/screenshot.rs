@@ -15,7 +15,8 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 fn a_screenshot_settles_without_a_second_frame_at_the_same_virtual_time() -> Result<(), Error> {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("materials-screenshot.png");
     let demo = Demo::new(Run::Screenshot, ThemeChoice::System)?;
-    write_screenshot(app(default_app()?, &demo, None, false)?, APP_ID, &path)?;
+    let _render_cpu_times_not_checked_here =
+        write_screenshot(app(default_app()?, &demo, None, false)?, APP_ID, &path)?;
     assert!(std::fs::read(&path).is_ok_and(|png| png.starts_with(PNG_SIGNATURE)));
     Ok(())
 }

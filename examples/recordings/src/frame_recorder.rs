@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Error, RecordingPlatform};
+use crate::{Error, RecordingPlatform, RenderCpuTimes};
 use lavashell::prelude::App;
 use lavashell_example_support::{FrameLog, reject_failures};
 use lavashell_test_platform::{HostScript, RecordedFrames, ScriptedHost};
 use std::{cell::RefCell, rc::Rc};
 
-pub(crate) fn record(app: App, script: HostScript) -> Result<RecordedFrames, Error> {
-    serve(script, |host| {
+pub(crate) fn record(
+    app: App,
+    script: HostScript,
+) -> Result<(RecordedFrames, RenderCpuTimes), Error> {
+    let (app, log) = FrameLog::start(app);
+    let gpu_timing = log.frame_timing();
+    let frames = serve(script, |host| {
         reject_component_failures(app, |app| {
-            let (app, log) = FrameLog::start(app);
             on_recording_platform(app, host)?;
             Ok(log.write()?)
         })
-    })
-}
-
-pub(crate) fn record_unlogged(app: App, script: HostScript) -> Result<RecordedFrames, Error> {
-    serve(script, |host| {
-        reject_component_failures(app, |app| on_recording_platform(app, host))
-    })
+    })?;
+    let render_cpu_times = RenderCpuTimes::of(frames.frames(), gpu_timing);
+    Ok((frames, render_cpu_times))
 }
 
 fn serve(

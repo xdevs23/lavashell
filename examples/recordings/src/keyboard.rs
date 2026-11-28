@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 pub mod stage;
 
-use crate::Error;
-use crate::{Recording, Steps, write_capture};
+use crate::{Error, Recording, RenderCpuTimes, Steps, write_capture};
 use lavashell::core::view::press_and_release_at;
 use lavashell::keyboard::{Placement, Side};
 use lavashell::prelude::*;
@@ -23,12 +22,14 @@ enum Take {
     Unrecorded,
 }
 
-pub fn record(recording: &Recording, theme: ThemeChoice) -> Result<(), Error> {
+pub fn record(recording: &Recording, theme: ThemeChoice) -> Result<RenderCpuTimes, Error> {
     let demo = Demo::new(theme)?;
     let steps = steps(&demo);
     let script = HostScript::new(scene::density()).record_until_rest(recording.interval);
     let app = app(default_app()?, &demo, scene::screen(), false)?;
-    write(recording, steps.record(app, script)?)
+    let (frames, render_cpu_times) = steps.record(app, script)?;
+    write(recording, frames)?;
+    Ok(render_cpu_times)
 }
 
 fn steps(demo: &Demo) -> Steps<Demo, Take, Error> {

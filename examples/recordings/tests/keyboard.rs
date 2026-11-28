@@ -21,7 +21,8 @@ fn a_recording_writes_numbered_sequences_and_stills() -> Result<(), TestError> {
         directory,
         interval: constant!(FrameInterval::per_second(1)),
     };
-    lavashell_example_recordings::keyboard::record(&recording, ThemeChoice::Dark)?;
+    let _render_cpu_times_not_checked_here =
+        lavashell_example_recordings::keyboard::record(&recording, ThemeChoice::Dark)?;
     let listed = std::fs::read_dir(&recording.directory).map_err(TestError::List)?;
     let written: Vec<PathBuf> = (listed.map(|entry| entry.map(|entry| entry.path())))
         .collect::<Result<_, _>>()

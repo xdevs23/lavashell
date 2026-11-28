@@ -39,14 +39,12 @@ impl FrameLog {
     }
 
     fn observed(app: App, mut observer: Option<Box<dyn FnMut(FrameReport)>>) -> (App, Self) {
-        let path = std::env::var_os("LAVASHELL_FRAME_LOG");
-        let reports = Rc::new(RefCell::new(Vec::new()));
-        let log = path.is_some().then(|| reports.clone());
-        let app = if log.is_some() {
-            app.frame_timing(FrameTiming::Measured)
-        } else {
-            app
+        let frame_log = Self {
+            path: std::env::var_os("LAVASHELL_FRAME_LOG"),
+            reports: Rc::default(),
         };
+        let app = app.frame_timing(frame_log.frame_timing());
+        let log = (frame_log.path.is_some()).then(|| frame_log.reports.clone());
         let app = if observer.is_some() || log.is_some() {
             app.frame_observer(move |report| {
                 if let Some(observer) = &mut observer {
@@ -59,7 +57,15 @@ impl FrameLog {
         } else {
             app
         };
-        (app, Self { path, reports })
+        (app, frame_log)
+    }
+
+    #[must_use]
+    pub fn frame_timing(&self) -> FrameTiming {
+        match self.path {
+            Some(_) => FrameTiming::Measured,
+            None => FrameTiming::Off,
+        }
     }
 
     pub fn write(self) -> Result<(), Error> {
