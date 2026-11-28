@@ -19,6 +19,21 @@ pub enum HuePath {
     Decreasing,
 }
 
+impl InterpolationSpace {
+    #[must_use]
+    pub fn coordinates_of(self, color: LinearRec2020) -> [f64; 3] {
+        match self {
+            Self::LinearRec2020 => color.channels(),
+            Self::Srgb => color.to_srgb_linear().map(linear_to_srgb),
+            Self::Oklab => color.to_oklab(),
+            Self::Oklch(_) => {
+                let OklchColor { l, c, h } = color.to_oklch();
+                [l, c, h]
+            }
+        }
+    }
+}
+
 impl HuePath {
     fn turn(self, from: f64, to: f64) -> f64 {
         let difference = to - from;
@@ -48,19 +63,20 @@ pub(crate) fn interpolate_colors(
             .lerp(WorkingPixel::premultiplied(to, end_alpha), fraction)
             .unpremultiplied()
     };
+    let mixed_coordinates = || {
+        premultiplied_mix(
+            space.coordinates_of(start.rgb),
+            space.coordinates_of(end.rgb),
+        )
+    };
     let rgb = match space {
         InterpolationSpace::LinearRec2020 => {
             return start
                 .to_premultiplied()
                 .lerp(end.to_premultiplied(), fraction);
         }
-        InterpolationSpace::Srgb => {
-            let encode = |color: WorkingColor| color.rgb.to_srgb_linear().map(linear_to_srgb);
-            LinearRec2020::from_srgb_encoded(premultiplied_mix(encode(start), encode(end)))
-        }
-        InterpolationSpace::Oklab => {
-            LinearRec2020::from_oklab(premultiplied_mix(start.rgb.to_oklab(), end.rgb.to_oklab()))
-        }
+        InterpolationSpace::Srgb => LinearRec2020::from_srgb_encoded(mixed_coordinates()),
+        InterpolationSpace::Oklab => LinearRec2020::from_oklab(mixed_coordinates()),
         InterpolationSpace::Oklch(path) => {
             let (from, to) = (start.rgb.to_oklch(), end.rgb.to_oklch());
             let [lightness, chroma, _hue_is_interpolated_on_its_path] =

@@ -45,6 +45,11 @@ pub struct GamutMatrix([[f64; 3]; 3]);
 
 impl GamutMatrix {
     #[must_use]
+    pub const fn rows(self) -> [[f64; 3]; 3] {
+        self.0
+    }
+
+    #[must_use]
     pub fn mul_vec(self, v: [f64; 3]) -> [f64; 3] {
         self.0
             .map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
