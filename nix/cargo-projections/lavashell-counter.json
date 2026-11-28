@@ -1857,6 +1857,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-platform-native-window",
+          "lavashell-store",
           "log",
           "naga",
           "raw-window-handle",
@@ -3508,7 +3509,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "4682ee635e6a8a0191c0395a1e38ac70acbb348181fc5ee8336b3d52294cf00b"
+      "registry": "8de117805b30cff155276f4e92895da0eb8bb05052829ffdb9837c81192e13ad"
     }
   }
 }

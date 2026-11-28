@@ -1977,6 +1977,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-platform-native-window",
+          "lavashell-store",
           "log",
           "naga",
           "raw-window-handle",

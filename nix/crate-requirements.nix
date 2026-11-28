@@ -9,13 +9,20 @@ let
   requirement =
     {
       buildInputs ? [ ],
+      checkEnvironment ? { },
       installLicenses ? "",
       nativeCheckInputs ? [ ],
     }:
     {
-      inherit buildInputs installLicenses nativeCheckInputs;
+      inherit
+        buildInputs
+        checkEnvironment
+        installLicenses
+        nativeCheckInputs
+        ;
     };
   requirements = lib.mapAttrs (_: requirement) {
+    lavashell-draw-vulkan.checkEnvironment = assets.validationEnvironment;
     lavashell-keyboard.installLicenses = ''
       install -Dm444 -t "$out/share/licenses/latinime" ${assets.latinime}/NOTICE
     '';
@@ -39,4 +46,7 @@ in
   inherit requirementsOf;
   buildInputsOf =
     crateNames: lib.concatMap (requirement: requirement.buildInputs) (requirementsOf crateNames);
+  checkEnvironmentOf =
+    crateNames:
+    lib.mergeAttrsList (map (requirement: requirement.checkEnvironment) (requirementsOf crateNames));
 }

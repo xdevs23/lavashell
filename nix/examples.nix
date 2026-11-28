@@ -34,6 +34,7 @@ let
   inherit (import ./crate-requirements.nix { inherit pkgs skia assets; })
     requirementsOf
     buildInputsOf
+    checkEnvironmentOf
     ;
   layerTools = import ./build-layers.nix {
     inherit pkgs root rustPlatform;
@@ -127,6 +128,13 @@ let
       // {
         pname = "lavashell-${name}";
         buildInputs = rustPackageDefaults.buildInputs ++ buildInputsOf dependencies;
+        preCheck =
+          rustPackageDefaults.preCheck
+          + lib.concatStrings (
+            lib.mapAttrsToList (name: value: "export ${lib.toShellVar name value}\n") (
+              checkEnvironmentOf testPackages
+            )
+          );
         nativeCheckInputs =
           rustPackageDefaults.nativeCheckInputs
           ++ lib.concatMap (requirement: requirement.nativeCheckInputs) (requirementsOf testPackages);

@@ -191,7 +191,7 @@
         };
         validation = shell {
           packages = nativeTestTools;
-          environment.VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
+          environment.VK_LAYER_PATH = assets.vulkanLayerPath;
         };
       };
       formatter.${system} = pkgs.nixfmt-tree;

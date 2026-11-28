@@ -62,6 +62,12 @@ rec {
     LAVASHELL_TEST_STATIC_FONTS = lib.concatStringsSep ":" staticNotoSansFaces;
     VK_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
   };
+  vulkanLayerPath = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
+  validationEnvironment = {
+    VK_LAYER_PATH = vulkanLayerPath;
+    VK_INSTANCE_LAYERS = "VK_LAYER_KHRONOS_validation";
+    VK_LAYER_ENABLES = "VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT";
+  };
   waylandEnvironment = {
     LAVASHELL_HYPRLAND_PROTOCOLS = "${pkgs.hyprland-protocols}";
     LAVASHELL_XKB_CONFIG_ROOT = "${pkgs.xkeyboard-config}/share/X11/xkb";
