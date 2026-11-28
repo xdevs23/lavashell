@@ -17,6 +17,7 @@ lavashell-draw-fonts-fontconfig.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-platform.workspace = true
 lavashell-renderer.workspace = true
+lavashell-runtime.workspace = true
 lavashell-store.workspace = true
 thiserror.workspace = true
 
@@ -24,5 +25,4 @@ thiserror.workspace = true
 lavashell-build-script.workspace = true
 
 [dev-dependencies]
-lavashell-runtime.workspace = true
 lavashell-test-fixtures.workspace = true

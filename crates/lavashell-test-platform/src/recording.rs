@@ -3,6 +3,7 @@ use lavashell_core::frame::FrameTime;
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::WindowControlRequest;
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 pub struct RecordedFrames {
     frames: Vec<RecordedFrame>,
@@ -15,6 +16,20 @@ pub struct RecordedFrame {
     pub surface: SurfaceId,
     pub time: FrameTime,
     pub png: Vec<u8>,
+    pub render_cpu: RenderCpuTime,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenderCpuTime {
+    pub total: Duration,
+    pub readback: Duration,
+}
+
+impl RenderCpuTime {
+    #[must_use]
+    pub fn without_readback(self) -> Duration {
+        self.total.saturating_sub(self.readback)
+    }
 }
 
 impl RecordedFrames {

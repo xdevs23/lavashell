@@ -31,7 +31,7 @@ pub use no_backend::NoBackend;
 pub use pace::{LatestPace, Pace, PacedLinks};
 pub use platform::{ScriptedHost, TestPlatform};
 pub use record_requests::RecordRequests;
-pub use recording::{RecordedFrame, RecordedFrames};
+pub use recording::{RecordedFrame, RecordedFrames, RenderCpuTime};
 pub use registered::system_fonts;
 pub use rest::is_at_rest;
 pub use script::HostScript;

@@ -26,6 +26,16 @@ pub enum Error {
         #[source]
         source: lavashell_renderer::Error,
     },
+    #[error(
+        "cannot read the CPU clock of the render thread around the readback of surface {}",
+        surface.get()
+    )]
+    ReadReadbackCpuClock { surface: SurfaceId },
+    #[error(
+        "cannot read the CPU clock of the render thread for the frame shown by surface {}",
+        surface.get()
+    )]
+    ReadRenderCpuClock { surface: SurfaceId },
     #[error("cannot encode the frame shown by surface {} as PNG", surface.get())]
     EncodeFrame {
         surface: SurfaceId,
@@ -43,7 +53,9 @@ impl NamesNextStep for Error {
             | Self::Press { .. }
             | Self::NoWindow { .. }
             | Self::NotAWindow { .. }
-            | Self::NoRest { .. } => NextStep::ReportTheFailure,
+            | Self::NoRest { .. }
+            | Self::ReadReadbackCpuClock { .. }
+            | Self::ReadRenderCpuClock { .. } => NextStep::ReportTheFailure,
         }
     }
 }

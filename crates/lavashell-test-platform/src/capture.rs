@@ -1,18 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Error, RecordedFrame};
+use crate::{Error, RecordedFrame, RenderCpuTime};
 use lavashell_actor::{Merge, MergeEffect, Sender};
 use lavashell_core::frame::FrameTime;
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{FrameOutcome, PresentFrame, SurfaceControl};
 use lavashell_renderer::Pixels;
 use lavashell_renderer::skia::Canvas;
+use lavashell_runtime::CpuStamp;
 use std::cell::OnceCell;
+use std::time::Duration;
 
 pub struct FrameCapture {
     surface: SurfaceId,
     mode: CaptureMode,
     shown: Sender<ShownFrame>,
-    painted: Option<ShownFrame>,
+    painted: Option<PaintedFrame>,
+    presented: Option<PaintedFrame>,
+}
+
+struct PaintedFrame {
+    time: FrameTime,
+    pixels: Option<Pixels>,
+    readback_cpu: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +35,8 @@ pub(crate) struct ShownFrame {
     pub(crate) time: FrameTime,
     pub(crate) pixels: Option<Pixels>,
     pub(crate) png: OnceCell<Vec<u8>>,
+    pub(crate) render_cpu: Option<Duration>,
+    pub(crate) readback_cpu: Duration,
 }
 
 impl FrameCapture {
@@ -35,6 +46,7 @@ impl FrameCapture {
             mode,
             shown,
             painted: None,
+            presented: None,
         }
     }
 }
@@ -56,6 +68,10 @@ impl ShownFrame {
             surface,
             time: self.time,
             png: png.clone(),
+            render_cpu: RenderCpuTime {
+                total: (self.render_cpu).ok_or(Error::ReadRenderCpuClock { surface })?,
+                readback: self.readback_cpu,
+            },
         }))
     }
 }
@@ -82,20 +98,33 @@ impl SurfaceControl for FrameCapture {
 
     fn painted(&mut self, frame: &PresentFrame, canvas: &Canvas) -> Result<(), Error> {
         let surface = self.surface;
+        let readback = CpuStamp::now();
         let pixels = (self.mode.read_pixels_if_wanted(canvas))
             .map_err(|source| Error::ReadFrame { surface, source })?;
-        self.painted = Some(ShownFrame {
-            surface,
+        let readback_cpu = (readback.and_then(CpuStamp::elapsed))
+            .ok_or(Error::ReadReadbackCpuClock { surface })?;
+        self.painted = Some(PaintedFrame {
             time: frame.time,
             pixels,
-            png: OnceCell::new(),
+            readback_cpu,
         });
         Ok(())
     }
 
     fn after_present(&mut self, outcome: FrameOutcome) {
-        if let (FrameOutcome::Shown, Some(frame)) = (outcome, self.painted.take()) {
-            let _script_gone_after_the_run = self.shown.push(frame);
+        self.presented = (self.painted.take()).filter(|_| outcome == FrameOutcome::Shown);
+    }
+
+    fn measured(&mut self, render_cpu: Option<Duration>) {
+        if let Some(frame) = self.presented.take() {
+            let _script_gone_after_the_run = self.shown.push(ShownFrame {
+                surface: self.surface,
+                time: frame.time,
+                pixels: frame.pixels,
+                png: OnceCell::new(),
+                render_cpu,
+                readback_cpu: frame.readback_cpu,
+            });
         }
     }
 }
