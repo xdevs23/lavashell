@@ -75,6 +75,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+
+[[package]]
 name = "android-activity"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1285,6 +1291,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "brotli-decompressor"
+version = "6.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "664148598c930650998ef56df301329ffe7b4cdb02d49b2a3fca3bcaf2185bcb"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "bstr"
 version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2072,6 +2087,24 @@ name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
+name = "font-types"
+version = "0.12.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
+name = "fontconfig"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d0e1eb4148faaf675053b7299bc5b4c041c8c0c724cf77844d6be8dd0ac5b9d"
+dependencies = [
+ "yeslogic-fontconfig-sys",
+]
 
 [[package]]
 name = "foreign-types"
@@ -2904,6 +2937,9 @@ dependencies = [
  "lavashell-desktop",
  "lavashell-desktop-settings",
  "lavashell-desktop-settings-freedesktop",
+ "lavashell-draw-fonts",
+ "lavashell-draw-fonts-aosp",
+ "lavashell-draw-fonts-fontconfig",
  "lavashell-effect-quality",
  "lavashell-enum-values",
  "lavashell-error-chain",
@@ -2934,12 +2970,15 @@ dependencies = [
  "jni",
  "lavashell-actor",
  "lavashell-core",
+ "lavashell-draw-fonts",
+ "lavashell-draw-fonts-aosp",
  "lavashell-enum-values",
  "lavashell-error-chain",
  "lavashell-platform",
  "lavashell-renderer",
  "lavashell-renderer-vulkan",
  "lavashell-runtime",
+ "lavashell-store",
  "lavashell-test-fixtures",
  "lavashell-vulkan",
  "log",
@@ -3105,6 +3144,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-draw-fonts"
+version = "0.1.0"
+dependencies = [
+ "lavashell-enum-values",
+ "lavashell-store",
+ "skrifa",
+ "thiserror 2.0.21",
+ "wuff",
+]
+
+[[package]]
+name = "lavashell-draw-fonts-aosp"
+version = "0.1.0"
+dependencies = [
+ "lavashell-draw-fonts",
+ "lavashell-store",
+ "roxmltree",
+]
+
+[[package]]
+name = "lavashell-draw-fonts-fontconfig"
+version = "0.1.0"
+dependencies = [
+ "fontconfig",
+ "lavashell-draw-fonts",
+ "lavashell-store",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lavashell-draw-reference"
 version = "0.1.0"
 dependencies = [
@@ -3158,11 +3227,14 @@ dependencies = [
  "clap",
  "lavashell",
  "lavashell-core",
+ "lavashell-draw-fonts",
+ "lavashell-draw-fonts-fontconfig",
  "lavashell-example-support",
  "lavashell-materials-example",
  "lavashell-music-player",
  "lavashell-on-screen-keyboard",
  "lavashell-runtime",
+ "lavashell-store",
  "lavashell-taskbar",
  "lavashell-test-fixtures",
  "lavashell-test-platform",
@@ -3390,6 +3462,8 @@ dependencies = [
  "i_overlay",
  "inventory",
  "lavashell-core",
+ "lavashell-draw-fonts",
+ "lavashell-draw-fonts-fontconfig",
  "lavashell-effect-quality",
  "lavashell-enum-values",
  "lavashell-error-chain",
@@ -4409,6 +4483,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
+name = "read-fonts"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
+dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
+ "font-types",
+ "once_cell",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
 name = "rectangle-pack"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4712,6 +4800,19 @@ source = "git+https://github.com/xquant23/rust-skia_rust-skia?rev=b4de2889f3a3df
 dependencies = [
  "bitflags",
  "skia-bindings",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.50.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe"
+dependencies = [
+ "bytemuck",
+ "once_cell",
+ "read-fonts",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -5968,6 +6069,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wuff"
+version = "0.2.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6a992b57b3d1ee972b2e3fd9225e44793104d49818836dd812d5459187712dd"
+dependencies = [
+ "brotli-decompressor",
+ "bytes",
+ "flate2",
+]
+
+[[package]]
 name = "x509-cert"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6009,6 +6121,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "yeslogic-fontconfig-sys"
+version = "6.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2232035104db97d8ded0e24a20d6ba61a0f904e5830d437f411d9a499336224"
+dependencies = [
+ "dlib",
+ "once_cell",
+ "pkg-config",
 ]
 
 [[package]]

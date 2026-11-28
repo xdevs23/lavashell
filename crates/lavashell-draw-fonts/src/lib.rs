@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#![forbid(unsafe_code)]
+
+mod axis;
+mod error;
+mod face;
+mod family;
+mod generic;
+mod matching;
+mod set;
+mod source;
+mod web_font;
+
+pub use axis::{AxisSetting, AxisTag};
+pub use error::{FontError, FontSourceError, QueryFailure};
+pub use face::{FaceFile, FaceId, FontFace, FontInstance};
+pub use family::FontFamily;
+pub use generic::{GenericFamily, UnknownGenericFamily};
+pub use matching::{FaceStyle, FaceWeight, Slope};
+pub use set::{FontSet, Lookup};
+pub use source::{FamilyFaces, FontSource, SystemFonts, add_source};
+pub use web_font::WebFontFormat;
+
+#[cfg(test)]
+mod tests;

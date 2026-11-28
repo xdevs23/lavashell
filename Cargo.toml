@@ -15,6 +15,9 @@ members = [
     "crates/lavashell-vulkan",
     "crates/lavashell-draw",
     "crates/lavashell-draw-reference",
+    "crates/lavashell-draw-fonts",
+    "crates/lavashell-draw-fonts-aosp",
+    "crates/lavashell-draw-fonts-fontconfig",
     "crates/lavashell-renderer",
     "crates/lavashell-renderer-vulkan",
     "crates/lavashell-platform",
@@ -98,6 +101,9 @@ lavashell-components = { path = "crates/lavashell-components" }
 lavashell-vulkan = { path = "crates/lavashell-vulkan" }
 lavashell-draw = { path = "crates/lavashell-draw" }
 lavashell-draw-reference = { path = "crates/lavashell-draw-reference" }
+lavashell-draw-fonts = { path = "crates/lavashell-draw-fonts" }
+lavashell-draw-fonts-aosp = { path = "crates/lavashell-draw-fonts-aosp" }
+lavashell-draw-fonts-fontconfig = { path = "crates/lavashell-draw-fonts-fontconfig" }
 lavashell-renderer = { path = "crates/lavashell-renderer" }
 lavashell-renderer-vulkan = { path = "crates/lavashell-renderer-vulkan" }
 lavashell-platform = { path = "crates/lavashell-platform" }
@@ -146,6 +152,7 @@ calloop = "=0.14.4"
 clap = { version = "=4.6.7", features = ["derive"] }
 csv = "=1.4.0"
 ash = { version = "=0.38.0", default-features = false, features = ["linked", "std"] }
+fontconfig = "=0.11.0"
 futures-lite = "=2.6.1"
 half = "=2.7.1"
 i_overlay = "=9.1.0"
@@ -183,6 +190,7 @@ roxmltree = "=0.21.1"
 rustix = "=1.1.6"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
+skrifa = "=0.50.0"
 spdx = "=0.13.6"
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
@@ -206,6 +214,7 @@ usvg = { version = "=0.48.1", default-features = false }
 wayland-backend = { version = "=0.3.17", features = ["client_system"] }
 wayland-scanner = "=0.31.11"
 winnow = "=1.0.4"
+wuff = "=0.2.10"
 x509-cert = { version = "=0.3.0", default-features = false, features = ["std"] }
 xdg = "=3.0.0"
 xkbcommon = { version = "=0.8.0", default-features = false }
