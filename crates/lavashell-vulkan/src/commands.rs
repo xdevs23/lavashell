@@ -42,7 +42,7 @@ pub struct Recorded {
 
 #[derive(Default)]
 struct UsedResources {
-    _images: Vec<Arc<Image>>,
+    images: TrackedImages,
     buffers: Vec<Arc<Buffer>>,
     _kept_alive: Vec<KeepAlive>,
     _holds: Vec<BufferHold>,
@@ -195,9 +195,7 @@ impl Recording {
         // `self` uses its pool.
         unsafe { device.end_command_buffer(self.commands.buffer) }.map_err(Error::EndCommands)?;
         let resources = UsedResources {
-            _images: (self.images.images.into_iter())
-                .map(|(image, _)| image)
-                .collect(),
+            images: self.images,
             buffers: self.buffers,
             _kept_alive: self.kept_alive,
             _holds: Vec::new(),
@@ -254,7 +252,26 @@ impl TrackedImages {
 }
 
 impl Recorded {
-    pub fn submit(mut self) -> Result<Submitted, Error> {
+    pub fn submit(self) -> Result<Submitted, Error> {
+        // SAFETY: The batch does not wait for a semaphore or signal one.
+        unsafe { self.submit_batch(&[], &[], &[]) }
+    }
+
+    pub(crate) fn final_state(&self, image: &Arc<Image>) -> Option<ImageState> {
+        let tracked = self.resources.images.state(image).ok()?;
+        Some(tracked.state)
+    }
+
+    /// # Safety
+    /// Each semaphore in `waits` has a pending signal, and only this batch waits on it. Each semaphore in `signals` is
+    /// unsignaled and does not have a pending operation. Every semaphore lives until the returned submission
+    /// completes.
+    pub(crate) unsafe fn submit_batch(
+        mut self,
+        waits: &[vk::Semaphore],
+        stages: &[vk::PipelineStageFlags],
+        signals: &[vk::Semaphore],
+    ) -> Result<Submitted, Error> {
         let used = std::mem::take(&mut *self.resources);
         let holds = used.buffers.iter().cloned().map(BufferHold::new).collect();
         *self.resources = UsedResources {
@@ -264,11 +281,15 @@ impl Recorded {
         let device = self.commands.device();
         let fence = Fence::new(device)?;
         let buffers = [self.commands.buffer];
-        let info = vk::SubmitInfo::default().command_buffers(&buffers);
-        // SAFETY: ash 0.38 offers vkQueueSubmit only as an unsafe function. `with_queue` synchronizes the access to the
-        // queue. The fence is new and unsignaled, and the commands were recorded completely on this device. The
-        // returned `Submitted` has references to the pool and to the images used by the commands, and it waits for the
-        // fence before it is dropped.
+        let info = vk::SubmitInfo::default()
+            .wait_semaphores(waits)
+            .wait_dst_stage_mask(stages)
+            .command_buffers(&buffers)
+            .signal_semaphores(signals);
+        // SAFETY: `with_queue` synchronizes the access to the queue. The fence is new and unsignaled, and the commands
+        // were recorded completely on this device. The caller guarantees the states of the semaphores. The returned
+        // `Submitted` has references to the pool and to the images used by the commands, and it waits for the fence
+        // before it is dropped. ash 0.38 offers vkQueueSubmit only as an unsafe function.
         let submitted = device.with_queue(|queue| unsafe {
             device.ash().queue_submit(queue, &[info], fence.handle())
         });

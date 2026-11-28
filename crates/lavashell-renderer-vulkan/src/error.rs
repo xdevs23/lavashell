@@ -162,6 +162,8 @@ pub enum Error {
     CreateSwapchain(#[source] lavashell_vulkan::Error),
     #[error("cannot create a semaphore of the swapchain")]
     CreateSemaphore(#[source] lavashell_vulkan::Error),
+    #[error("cannot wait for an earlier frame of the swapchain")]
+    WaitFrame(#[source] lavashell_vulkan::Error),
     #[error("the HDR mastering metadata is invalid")]
     InvalidHdrMetadata,
     #[error("the HDR mastering metadata lies beyond the range of a Vulkan float")]
@@ -170,8 +172,6 @@ pub enum Error {
     SetHdrMetadata(#[source] lavashell_vulkan::Error),
     #[error("the surface target belongs to another renderer")]
     ForeignTarget,
-    #[error("cannot wait for the previous frame of a swapchain slot")]
-    WaitFrame(#[source] lavashell_vulkan::Error),
     #[error("cannot acquire a swapchain image")]
     Acquire(#[source] lavashell_vulkan::Error),
     #[error("the swapchain extent is too large for Skia")]
@@ -200,8 +200,6 @@ pub enum Error {
     PresentationSemaphore,
     #[error("Skia cannot submit the frame")]
     SubmitFrame,
-    #[error("cannot submit a signal that a frame has completed")]
-    SignalFrame(#[source] lavashell_vulkan::Error),
     #[error("cannot present a swapchain image")]
     Present(#[source] lavashell_vulkan::Error),
     #[error("the presentation time {0:?} is outside 1..=i64::MAX nanoseconds")]
@@ -270,10 +268,9 @@ impl NamesNextStep for Error {
             | Self::QuerySurfaceFormats(error)
             | Self::CreateSwapchain(error)
             | Self::CreateSemaphore(error)
-            | Self::SetHdrMetadata(error)
             | Self::WaitFrame(error)
+            | Self::SetHdrMetadata(error)
             | Self::Acquire(error)
-            | Self::SignalFrame(error)
             | Self::Present(error) => error.next_step(),
             Self::HdrMetadataRange(failure) | Self::OutputColorFilter(failure) => {
                 failure.next_step()

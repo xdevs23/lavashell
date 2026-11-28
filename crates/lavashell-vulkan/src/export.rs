@@ -9,13 +9,22 @@ use std::sync::Arc;
 pub struct ExportableImage {
     image: Arc<Image>,
     description: ImageDescription,
+    memory: vk::DeviceMemory,
+    allocation: Allocation,
 }
 
 impl ExportableImage {
-    pub(crate) fn new(image: Image, description: ImageDescription) -> Self {
+    pub(crate) fn new(
+        image: Image,
+        description: ImageDescription,
+        memory: vk::DeviceMemory,
+        allocation: Allocation,
+    ) -> Self {
         Self {
             image: Arc::new(image),
             description,
+            memory,
+            allocation,
         }
     }
 
@@ -34,7 +43,7 @@ impl ExportableImage {
         let functions =
             ash::khr::external_memory_fd::Device::new(device.instance().ash(), device.ash());
         let info = vk::MemoryGetFdInfoKHR::default()
-            .memory(self.image.memory())
+            .memory(self.memory)
             .handle_type(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
         // SAFETY: ash 0.38 offers vkGetMemoryFdKHR only as an unsafe function. The device enables the extension, which
         // `Image::exportable` required, and the memory is live and was allocated exportable as an opaque fd.
@@ -44,7 +53,7 @@ impl ExportableImage {
         Ok(OpaqueFdExport::new(
             fd,
             self.description,
-            self.image.allocation(),
+            self.allocation,
             device.physical_device().device_uuid()?,
         ))
     }

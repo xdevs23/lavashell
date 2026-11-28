@@ -5,13 +5,13 @@ use super::{
 };
 use crate::Error;
 use crate::vulkan::skia_handoff::{
-    SkiaImage, backend_semaphore, context_state, gpu_render_target, image_info,
+    SkiaImage, context_state, draw_acquired, gpu_render_target, image_info,
 };
 use ash::vk;
 use lavashell_core::prelude::{OutputProfile, PixelSize};
 use lavashell_renderer::scalar;
-use lavashell_vulkan::{Acquisition, Fit, Presented, Semaphore};
-use skia_safe::gpu::{self, DirectContext, FlushInfo, SurfaceOrigin, vk as skvk};
+use lavashell_vulkan::{AcquiredImage, Acquisition, Fit, Presented};
+use skia_safe::gpu::{self, DirectContext, SurfaceOrigin, vk as skvk};
 use skia_safe::{Canvas, Surface};
 
 impl SurfaceTarget {
@@ -61,74 +61,46 @@ impl SurfaceTarget {
         presentation_time: Option<PresentationTime>,
         draw: impl FnOnce(&Canvas) -> T,
     ) -> Result<DrawnFrame<T>, Error> {
-        let slot = chain.next_slot;
-        if let Some(frame) = &chain.slots[slot].frame {
-            frame.wait().map_err(Error::WaitFrame)?;
-        }
-        // SAFETY: the swapchain API of lavashell-vulkan has no safe acquisition, because only the caller can track the
-        // state of the semaphore and of the work that uses the image. The semaphore of the slot has no signal or wait
-        // pending. An acquisition that returned no image signaled nothing. The last image acquired with this
-        // semaphore was waited for by the Skia flush of its frame. The completion of that frame, stored in the slot,
-        // was submitted after the flush and has completed. A frame that failed in between made the chain stale, so
-        // the chain and its slots were replaced. The chain declares its slots before its swapchain, so every frame
-        // that uses an acquired image completes before the swapchain drops.
-        let acquired = unsafe { chain.swapchain.acquire(&chain.slots[slot].acquire) }
-            .map_err(Error::Acquire)?;
-        let (index, acquired_fit) = match acquired {
-            Acquisition::Image { index, fit } => (index, fit),
+        chain.wait_for_frame_slot()?;
+        let acquired = match chain.swapchain.acquire().map_err(Error::Acquire)? {
+            Acquisition::Image(acquired) => acquired,
             Acquisition::NotReady => return Ok(DrawnFrame::Skipped(SkippedFrame::ImageNotReady)),
             Acquisition::OutOfDate => {
                 self.stale = true;
                 return Ok(DrawnFrame::Skipped(SkippedFrame::ChainOutOfDate));
             }
         };
-        let image = usize::try_from(index).map_err(Error::SwapchainImageIndex)?;
+        let acquired_fit = acquired.fit();
+        let image = usize::try_from(acquired.index()).map_err(Error::SwapchainImageIndex)?;
         let extent = skia_extent(chain.swapchain.request().extent)?;
-        let mut surface = self.image_surface(chain, image, extent, context)?;
-        // SAFETY: skia-safe has no safe way to hand over a semaphore, because Skia stores the raw handle without a
-        // lifetime. The slot owns the semaphore, and the completion of this frame uses it until the fence of that
-        // completion signals. That fence follows the wait.
-        let acquisition = unsafe { backend_semaphore(chain.slots[slot].acquire.handle()) }?;
-        if !surface.wait(&[acquisition], false) {
-            return Err(Error::WaitAcquisition);
-        }
-        let working = working_surface(&mut chain.working, context, extent)?;
-        let painted = draw(working.canvas());
-        let mut output = skia_safe::Paint::default();
-        let output = (output
-            .set_blend_mode(skia_safe::BlendMode::Src)
-            .set_dither(true))
-        .set_color_filter(output_color_filter(chain.info.profile)?);
-        working.draw(
-            surface.canvas(),
-            (0, 0),
-            skia_safe::SamplingOptions::default(),
-            Some(&*output),
-        );
-        submit(
-            context,
-            &mut surface,
-            &chain.finished[image],
-            self.device.queue_family(),
-        )?;
+        let mut surface = self.image_surface(chain, &acquired, image, extent, context)?;
+        let profile = chain.info.profile;
+        let working = &mut chain.working;
+        let (painted, finished) =
+            draw_acquired(context, acquired, &mut surface, |context, target| {
+                let working = working_surface(working, context, extent)?;
+                let painted = draw(working.canvas());
+                let mut output = skia_safe::Paint::default();
+                let output = (output
+                    .set_blend_mode(skia_safe::BlendMode::Src)
+                    .set_dither(true))
+                .set_color_filter(output_color_filter(profile)?);
+                working.draw(
+                    target,
+                    (0, 0),
+                    skia_safe::SamplingOptions::default(),
+                    Some(&*output),
+                );
+                Ok(painted)
+            })?;
         drop(surface);
-        let acquire = chain.slots[slot].acquire.clone();
-        chain.slots[slot].frame = Some(
-            (self.device.signal())
-                .map_err(Error::SignalFrame)?
-                .holding(acquire),
-        );
         chain.layouts[image] = skvk::ImageLayout::PRESENT_SRC_KHR;
-        chain.next_slot = (chain.next_slot + 1) % chain.slots.len();
         self.presentation = self.presentation.after_submission(presentation_time);
         let time = presentation_time.map(PresentationTime::time);
-        // SAFETY: the swapchain API of lavashell-vulkan has no safe presentation, because only the caller can track the
-        // acquisition and the semaphore. Image `index` was acquired above and is presented once. The flush above
-        // submitted the signal of the semaphore of the image after the writes to the image. Only this presentation
-        // waits on that signal. A later frame signals the semaphore again only after it acquires the image anew, and
-        // the presentation engine returns the image for a new acquisition only after this wait is consumed.
-        let presented = unsafe { chain.swapchain.present(index, &chain.finished[image], time) };
-        let outcome = match presented.map_err(Error::Present)? {
+        let (presented, completion) =
+            (chain.swapchain.present(finished, time)).map_err(Error::Present)?;
+        chain.frames.push_back(completion);
+        let outcome = match presented {
             Presented::Shown(fit) => {
                 let suboptimal = acquired_fit == Fit::Suboptimal || fit == Fit::Suboptimal;
                 self.stale = suboptimal && self.transform.is_none();
@@ -145,12 +117,13 @@ impl SurfaceTarget {
     fn image_surface(
         &self,
         chain: &Chain,
+        acquired: &AcquiredImage,
         image: usize,
         extent: (i32, i32),
         context: &mut DirectContext,
     ) -> Result<Surface, Error> {
         let skia = SkiaImage {
-            image: chain.swapchain.images()[image],
+            image: acquired.image().handle(),
             layout: chain.layouts[image],
             format: chain.format.skia(),
             usage: chain.swapchain.request().usage,
@@ -174,34 +147,6 @@ impl SurfaceTarget {
         )
         .ok_or_else(|| Error::WrapSwapchainImage(context_state(context)))
     }
-}
-
-fn submit(
-    context: &mut DirectContext,
-    surface: &mut Surface,
-    finished: &Semaphore,
-    queue_family: u32,
-) -> Result<(), Error> {
-    // SAFETY: skia-safe has no safe way to hand over a semaphore, because Skia stores the raw handle without a
-    // lifetime. The chain owns the semaphore of the image. It drops the semaphore after its slots, whose frames wait
-    // for this flush, and the swapchain uses the semaphore until the presentation that waits on it finishes.
-    let finished = unsafe { backend_semaphore(finished.handle()) }?;
-    let mut signals = [finished];
-    let mut flush = FlushInfo::default();
-    // SAFETY: skia-safe declares the signal list unsafe, because Skia reads it through a raw pointer. `signals`
-    // outlives the flush below, which is the only use of the list.
-    let flush = unsafe { flush.set_signal_semaphores(&mut signals) };
-    let state =
-        skvk::mutable_texture_states::new_vulkan(skvk::ImageLayout::PRESENT_SRC_KHR, queue_family);
-    if context.flush_surface_with_texture_state(surface, flush, Some(&state))
-        != gpu::SemaphoresSubmitted::Yes
-    {
-        return Err(Error::PresentationSemaphore);
-    }
-    if !context.submit(None) {
-        return Err(Error::SubmitFrame);
-    }
-    Ok(())
 }
 
 fn skia_extent(extent: vk::Extent2D) -> Result<(i32, i32), Error> {

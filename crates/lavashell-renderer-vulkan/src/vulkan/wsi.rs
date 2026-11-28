@@ -7,11 +7,12 @@ use lavashell_core::prelude::{HdrMetadata, OutputInfo, OutputProfile, OutputRequ
 use lavashell_platform::{FrameOutcome, SurfaceAlpha, SurfaceContents};
 use lavashell_renderer::{DrawFailure, scalars};
 use lavashell_vulkan::{
-    Chromaticity, Device, ExtensionSet, MasteringDisplay, Semaphore, Submission, Swapchain,
-    SwapchainRequest, Window,
+    Chromaticity, Device, ExtensionSet, MasteringDisplay, Submission, Swapchain, SwapchainRequest,
+    Window,
 };
 use skia_safe::Surface;
 use skia_safe::gpu::vk as skvk;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 mod draw;
@@ -44,16 +45,10 @@ impl SkippedFrame {
     }
 }
 
-struct Slot {
-    acquire: Arc<Semaphore>,
-    frame: Option<Submission>,
-}
-
 struct Chain {
-    slots: Vec<Slot>,
-    finished: Vec<Arc<Semaphore>>,
     swapchain: Swapchain,
-    next_slot: usize,
+    frames: VecDeque<Arc<Submission>>,
+    depth: usize,
     layouts: Vec<skvk::ImageLayout>,
     format: SkiaFormat,
     requested_size: PixelSize,
@@ -112,7 +107,7 @@ impl SurfaceTarget {
 
     #[must_use]
     pub fn frames_in_flight(&self) -> Option<usize> {
-        self.chain.as_ref().map(|chain| chain.slots.len())
+        self.chain.as_ref().map(|chain| chain.depth)
     }
 
     pub fn contents(&self, size: PixelSize) -> Result<SurfaceContents, Error> {
@@ -192,22 +187,9 @@ impl SurfaceTarget {
                 .map_err(Error::SetHdrMetadata)?;
         }
         let images = swapchain.images().len();
-        let semaphores = || {
-            (0..images)
-                .map(|_| Semaphore::new(&self.device))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(Error::CreateSemaphore)
-        };
-        let slots = (semaphores()?.into_iter())
-            .map(|acquire| Slot {
-                acquire,
-                frame: None,
-            })
-            .collect();
         Ok(Chain {
-            finished: semaphores()?,
-            slots,
-            next_slot: 0,
+            frames: VecDeque::new(),
+            depth: images,
             layouts: vec![skvk::ImageLayout::UNDEFINED; images],
             format: selected.format,
             requested_size: size,
@@ -215,6 +197,17 @@ impl SurfaceTarget {
             working: None,
             swapchain,
         })
+    }
+}
+
+impl Chain {
+    fn wait_for_frame_slot(&mut self) -> Result<(), Error> {
+        while self.frames.len() >= self.depth
+            && let Some(oldest) = self.frames.pop_front()
+        {
+            oldest.wait().map_err(Error::WaitFrame)?;
+        }
+        Ok(())
     }
 }
 

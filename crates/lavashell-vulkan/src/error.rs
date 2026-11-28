@@ -174,6 +174,10 @@ pub enum Error {
     SwapchainImages(#[source] vk::Result),
     #[error("cannot acquire a swapchain image")]
     Acquire(#[source] vk::Result),
+    #[error("the presentation engine returned image {0}, which the swapchain does not have")]
+    UnknownSwapchainImage(u32),
+    #[error("the recording leaves the swapchain image in {0:?} instead of the presentation layout")]
+    NotPresentable(vk::ImageLayout),
     #[error("the present time does not fit the nanoseconds of `VK_GOOGLE_display_timing`")]
     PresentTime(#[source] TryFromIntError),
     #[error("cannot present a swapchain image")]
@@ -241,7 +245,8 @@ impl NamesNextStep for Error {
             | Self::NoTimestamps
             | Self::TimestampPeriod(_)
             | Self::SurfacePresentation
-            | Self::SwapchainRequest(_) => NextStep::UpdateGraphicsDriver,
+            | Self::SwapchainRequest(_)
+            | Self::UnknownSwapchainImage(_) => NextStep::UpdateGraphicsDriver,
             Self::UnsupportedNativeHandle | Self::NativeHandle(HandleError::NotSupported) => {
                 NextStep::UseSupportingPlatform
             }
@@ -257,6 +262,7 @@ impl NamesNextStep for Error {
             | Self::ExportedMemoryMismatch
             | Self::ForeignRelease
             | Self::ReleasedImage
+            | Self::NotPresentable(_)
             | Self::ExternalFormatUsage(_)
             | Self::TimestampDuration(_)
             | Self::DestroyedWindow

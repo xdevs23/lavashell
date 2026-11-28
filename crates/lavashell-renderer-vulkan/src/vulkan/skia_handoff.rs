@@ -4,7 +4,9 @@ use crate::{ContextState, Error};
 use ash::vk::{self, Handle};
 use lavashell_enum_values::enum_with_values;
 use lavashell_renderer::RasterMode;
-use lavashell_vulkan::{Device, DeviceFeature, Image, ImageState, Recording};
+use lavashell_vulkan::{
+    AcquiredImage, Device, DeviceFeature, FinishedDrawing, Image, ImageState, Recording,
+};
 use skia_safe::gpu::{self, DirectContext, SurfaceOrigin, vk as skvk};
 use skia_safe::{ColorSpace, ColorType, ImageInfo, Surface};
 use std::ffi::{CStr, c_void};
@@ -414,6 +416,64 @@ pub(super) unsafe fn backend_semaphore(
     // SAFETY: skia-safe declares the wrapper unsafe because the wrapper contains the semaphore without a lifetime. By
     // the contract of this function, the semaphore exists as long as Skia uses it.
     Ok(unsafe { gpu::backend_semaphores::make_vk(handle) })
+}
+
+pub(super) fn draw_acquired<T>(
+    context: &mut DirectContext,
+    image: AcquiredImage,
+    surface: &mut Surface,
+    draw: impl FnOnce(&mut DirectContext, &skia_safe::Canvas) -> Result<T, Error>,
+) -> Result<(T, FinishedDrawing), Error> {
+    // SAFETY: The acquired image owns the semaphore. It drops after `surface.wait`, and its drop waits for the queue
+    // when it was not presented. A presented image goes to the swapchain, which holds the semaphore until the frame
+    // completes. Skia stores the raw handle without a lifetime, so skia-safe does not have a safe way to take it.
+    let acquisition = unsafe { backend_semaphore(image.ready_semaphore()) }?;
+    if !surface.wait(&[acquisition], false) {
+        return Err(Error::WaitAcquisition);
+    }
+    let drawn = draw(context, surface.canvas())
+        .and_then(|drawn| flush_for_presentation(context, surface, &image).map(|()| drawn));
+    match drawn {
+        // SAFETY: The surface waited on the ready semaphore above. The flush submitted the signal of the finished
+        // semaphore after that wait and after the writes to the image. It left the image in `PRESENT_SRC_KHR` on the
+        // device queue family. Only the presentation of this image waits on the signal. lavashell-vulkan cannot see
+        // the submissions of Skia, so it takes their order as a promise.
+        Ok(drawn) => Ok((drawn, unsafe { FinishedDrawing::new(image) })),
+        Err(error) => {
+            if let Err(unsubmitted) = submit_recorded(context) {
+                log::error!("Skia cannot submit the work on an unpresented image: {unsubmitted}");
+            }
+            Err(error)
+        }
+    }
+}
+
+fn flush_for_presentation(
+    context: &mut DirectContext,
+    surface: &mut Surface,
+    image: &AcquiredImage,
+) -> Result<(), Error> {
+    // SAFETY: The acquired image owns the semaphore. A presented image goes to the swapchain, which holds the
+    // semaphore until its presentation finishes. An image dropped before its presentation waits for the queue. Skia
+    // stores the raw handle without a lifetime, so skia-safe does not have a safe way to take it.
+    let signal = unsafe { backend_semaphore(image.finished_semaphore()) }?;
+    let mut signals = [signal];
+    let mut flush = gpu::FlushInfo::default();
+    // SAFETY: `signals` outlives the flush below, which is the only use of the list. Skia reads the list through a raw
+    // pointer, so skia-safe declares the signal list unsafe.
+    let flush = unsafe { flush.set_signal_semaphores(&mut signals) };
+    let queue_family = image.image().device().queue_family();
+    let state =
+        skvk::mutable_texture_states::new_vulkan(skvk::ImageLayout::PRESENT_SRC_KHR, queue_family);
+    if context.flush_surface_with_texture_state(surface, flush, Some(&state))
+        != gpu::SemaphoresSubmitted::Yes
+    {
+        return Err(Error::PresentationSemaphore);
+    }
+    if !context.submit(None) {
+        return Err(Error::SubmitFrame);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

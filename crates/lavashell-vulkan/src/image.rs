@@ -2,6 +2,7 @@
 use crate::export::ExportableImage;
 use crate::image_memory::{Allocation, ImageMemory, Sharing};
 use crate::memory_type::find_memory_type;
+use crate::swapchain::SwapchainHandle;
 use crate::{Device, Error, ExtensionSet, OpaqueFdExport};
 use ash::vk;
 use std::ffi::CStr;
@@ -27,12 +28,23 @@ struct DeviceLocal;
 struct Exported;
 
 pub struct Image {
-    handle: ImageHandle,
-    memory: Memory,
+    raw: vk::Image,
+    device: Arc<Device>,
+    _owner: Owner,
     format: ImageFormat,
     extent: vk::Extent2D,
     usage: vk::ImageUsageFlags,
     released: AtomicBool,
+}
+
+enum Owner {
+    Allocation {
+        _handle: ImageHandle,
+        _memory: Memory,
+    },
+    Swapchain {
+        _handle: Arc<SwapchainHandle>,
+    },
 }
 
 struct ImageHandle {
@@ -55,8 +67,19 @@ impl Image {
         device: &Arc<Device>,
         description: &ImageDescription,
     ) -> Result<ExportableImage, Error> {
-        let image = Self::create_described(device, description, &Exported)?;
-        Ok(ExportableImage::new(image, *description))
+        let (image, memory, allocation) = Self::allocate(
+            device,
+            ImageFormat::Known(description.format),
+            description.extent,
+            description.usage,
+            &Exported,
+        )?;
+        Ok(ExportableImage::new(
+            image,
+            *description,
+            memory,
+            allocation,
+        ))
     }
 
     pub fn import(device: &Arc<Device>, export: &OpaqueFdExport) -> Result<Arc<Self>, Error> {
@@ -88,6 +111,36 @@ impl Image {
         usage: vk::ImageUsageFlags,
         backing: &impl ImageMemory,
     ) -> Result<Self, Error> {
+        Self::allocate(device, format, extent, usage, backing).map(|(image, ..)| image)
+    }
+
+    pub(crate) fn of_swapchain(
+        owner: &Arc<SwapchainHandle>,
+        raw: vk::Image,
+        format: vk::Format,
+        extent: vk::Extent2D,
+        usage: vk::ImageUsageFlags,
+    ) -> Self {
+        Self {
+            raw,
+            device: owner.device().clone(),
+            _owner: Owner::Swapchain {
+                _handle: owner.clone(),
+            },
+            format: ImageFormat::Known(format),
+            extent,
+            usage,
+            released: AtomicBool::new(false),
+        }
+    }
+
+    fn allocate(
+        device: &Arc<Device>,
+        format: ImageFormat,
+        extent: vk::Extent2D,
+        usage: vk::ImageUsageFlags,
+        backing: &impl ImageMemory,
+    ) -> Result<(Self, vk::DeviceMemory, Allocation), Error> {
         device.require(backing.required_extensions())?;
         let sharing = backing.sharing();
         let mut info = image_info(extent, usage);
@@ -120,24 +173,30 @@ impl Image {
         // the memory requirements of the image.
         unsafe { device.ash().bind_image_memory(handle, memory.handle, 0) }
             .map_err(Error::BindMemory)?;
-        Ok(Self {
-            handle: image,
-            memory,
+        let (memory_handle, allocation) = (memory.handle, memory.allocation);
+        let image = Self {
+            raw: handle,
+            device: device.clone(),
+            _owner: Owner::Allocation {
+                _handle: image,
+                _memory: memory,
+            },
             format,
             extent,
             usage,
             released: AtomicBool::new(false),
-        })
+        };
+        Ok((image, memory_handle, allocation))
     }
 
     #[must_use]
     pub fn handle(&self) -> vk::Image {
-        self.handle.raw
+        self.raw
     }
 
     #[must_use]
     pub fn device(&self) -> &Arc<Device> {
-        &self.handle.device
+        &self.device
     }
 
     #[must_use]
@@ -166,14 +225,6 @@ impl Image {
 
     pub(crate) fn set_released(&self, released: bool) {
         self.released.store(released, Ordering::Relaxed);
-    }
-
-    pub(crate) fn allocation(&self) -> Allocation {
-        self.memory.allocation
-    }
-
-    pub(crate) fn memory(&self) -> vk::DeviceMemory {
-        self.memory.handle
     }
 
     pub(crate) fn subresource_layers() -> vk::ImageSubresourceLayers {
@@ -231,8 +282,8 @@ impl Memory {
 impl Drop for Memory {
     fn drop(&mut self) {
         // SAFETY: ash 0.38 offers vkFreeMemory only as an unsafe function. The memory belongs to the live device. The
-        // image bound to the memory is destroyed first, because `Image` declares `handle` before `memory` and Rust
-        // drops fields in that order. Nothing else uses the memory.
+        // image bound to the memory is destroyed first, because `Owner::Allocation` declares the image handle before
+        // the memory and Rust drops fields in that order. Nothing else uses the memory.
         unsafe { self.device.ash().free_memory(self.handle, None) };
     }
 }

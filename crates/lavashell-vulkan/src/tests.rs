@@ -10,6 +10,7 @@ mod descriptor;
 mod foreign_memory;
 mod pipeline;
 mod render_pass;
+mod swapchain;
 
 const EXTERNAL: [&std::ffi::CStr; 2] = [
     ash::khr::external_memory_fd::NAME,
@@ -44,6 +45,10 @@ enum TestError {
     Accepted,
     #[error("an extent of a test is zero")]
     Extent(#[source] TryFromIntError),
+    #[error("the headless surface offers no format")]
+    NoSurfaceFormat,
+    #[error("the headless swapchain does not offer an image")]
+    NoSwapchainImage,
     #[error("the number of memory heaps does not fit the size of a list")]
     HeapCount(#[source] TryFromIntError),
 }
@@ -162,11 +167,9 @@ fn a_cleared_image_is_released_imported_by_another_device_and_returned() -> Resu
     let producer = device()?;
     let consumer = device()?;
     let exportable = Image::exportable(&producer, &description())?;
-    let allocation = exportable.image().allocation();
     let release = released_red(exportable)?;
     assert_eq!(release.description(), description());
     let imported = ImportedImage::new(&consumer, &release)?;
-    assert_eq!(imported.image().allocation(), allocation);
     let mut recording = Commands::new(&consumer)?.record()?;
     let held = recording.acquire(&imported, release)?;
     let sampled = ImageState::new(

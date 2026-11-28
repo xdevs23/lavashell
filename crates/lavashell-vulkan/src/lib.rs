@@ -74,8 +74,8 @@ pub use shader::{ShaderError, ShaderModule, ShaderStage, ShaderStages, Validated
 pub use submission::{Submission, SyncFdSignal};
 pub use surface::{Presentation, Surface, Window};
 pub use swapchain::{
-    Acquisition, Chromaticity, Fit, MasteringDisplay, Presented, Swapchain, SwapchainProperty,
-    SwapchainRequest,
+    AcquiredImage, Acquisition, Chromaticity, FinishedDrawing, Fit, MasteringDisplay, Presented,
+    Swapchain, SwapchainProperty, SwapchainRequest,
 };
 pub use sync::{Semaphore, Status};
 pub use timer::{GpuTimer, Reading, RunningTimer, StoppedTimer};
