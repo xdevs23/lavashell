@@ -33,6 +33,10 @@ fn variance_added_by_level(level: u32) -> f64 {
     (downsample_variance() + upsample_variance()) * libm::pow(4.0, f64::from(level))
 }
 
+fn smallest_residual_variance(levels: u32) -> f64 {
+    variance_added_by_level(levels)
+}
+
 fn halvings_to_one_pixel(extent: PixelExtent) -> u32 {
     let mut size = extent.width().max(extent.height());
     let mut halvings = 0;
@@ -62,7 +66,10 @@ impl BlurPyramidPlan {
         let mut downsample_levels = 0;
         let mut pyramid_variance = 0.0;
         while downsample_levels < halvings_to_one_pixel(extent)
-            && pyramid_variance + variance_added_by_level(downsample_levels) <= variance
+            && pyramid_variance
+                + variance_added_by_level(downsample_levels)
+                + smallest_residual_variance(downsample_levels + 1)
+                <= variance
         {
             pyramid_variance += variance_added_by_level(downsample_levels);
             downsample_levels += 1;
