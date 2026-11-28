@@ -11,7 +11,7 @@ mod edge;
 mod outline;
 mod polynomial;
 
-pub use edge::{BranchSide, EllipseBranch, OutlineEdge};
+pub use edge::{BranchSide, EdgeLine, EllipseBranch, OutlineEdge};
 pub use outline::{ConvexOutline, OutlinePiece};
 
 #[derive(Clone, Debug)]

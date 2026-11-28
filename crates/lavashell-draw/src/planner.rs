@@ -3,24 +3,26 @@ use crate::DrawError;
 use crate::blend::BlendMode;
 use crate::blur::{BlurEdgeMode, BlurPyramidPlan};
 use crate::color::WorkingColor;
-use crate::geometry::{PixelExtent, PixelRect};
+use crate::geometry::{AffineTransform, PixelExtent, PixelRect};
 use crate::primitive::{LoweringScope, PathCache, PrimitiveOp};
 use crate::scalar::UnitInterval;
 use crate::scene::{
-    BackdropBlur, CommandKind, DrawnArea, FrameSceneRef, Group, RetainedLeaf, SceneCommands,
-    SceneItem, SceneScope,
+    BackdropBlur, CommandKind, DrawnArea, FrameSceneRef, Group, LeafId, RetainedLeaf,
+    SceneCommands, SceneItem, SceneScope,
 };
 use crate::shape::{ClipStack, RoundedRectShape, ShapeArena, ShapeId};
 use std::ops::Range;
 
+mod damage;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WorkingTargetId(u32);
+pub struct WorkingTargetId(usize);
 
 impl WorkingTargetId {
     pub const ROOT: Self = Self(0);
 
     #[must_use]
-    pub const fn nesting_depth(self) -> u32 {
+    pub const fn slot(self) -> usize {
         self.0
     }
 
@@ -45,6 +47,36 @@ impl PlannedBatch {
     #[must_use]
     pub const fn bounds(&self) -> PixelRect {
         self.bounds
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlannedLeaf {
+    id: LeafId,
+    ops: Range<usize>,
+    placement: AffineTransform,
+    clip: Option<ClipStack>,
+}
+
+impl PlannedLeaf {
+    #[must_use]
+    pub const fn id(&self) -> LeafId {
+        self.id
+    }
+
+    #[must_use]
+    pub fn ops(&self) -> Range<usize> {
+        self.ops.clone()
+    }
+
+    #[must_use]
+    pub const fn placement(&self) -> AffineTransform {
+        self.placement
+    }
+
+    #[must_use]
+    pub const fn clip(&self) -> Option<ClipStack> {
+        self.clip
     }
 }
 
@@ -187,7 +219,7 @@ pub struct PlannerMetrics {
     pub primitive_count: usize,
     pub culled_count: usize,
     pub folded_groups: usize,
-    pub offscreen_targets: u32,
+    pub offscreen_targets: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -197,6 +229,7 @@ pub struct ExecutionPlan {
     passes: Vec<PassKind>,
     batches: Vec<PlannedBatch>,
     ops: Vec<PrimitiveOp>,
+    leaves: Vec<PlannedLeaf>,
     shapes: ShapeArena,
     culled_count: usize,
     folded_groups: usize,
@@ -211,6 +244,7 @@ impl ExecutionPlan {
             passes: Vec::new(),
             batches: Vec::new(),
             ops: Vec::new(),
+            leaves: Vec::new(),
             shapes: ShapeArena::default(),
             culled_count: 0,
             folded_groups: 0,
@@ -223,6 +257,7 @@ impl ExecutionPlan {
         self.passes.clear();
         self.batches.clear();
         self.ops.clear();
+        self.leaves.clear();
         self.shapes.clear();
         self.culled_count = 0;
         self.folded_groups = 0;
@@ -254,8 +289,30 @@ impl ExecutionPlan {
     }
 
     #[must_use]
+    pub fn ops(&self) -> &[PrimitiveOp] {
+        &self.ops
+    }
+
+    #[must_use]
+    pub fn leaves(&self) -> &[PlannedLeaf] {
+        &self.leaves
+    }
+
+    #[must_use]
     pub const fn shapes(&self) -> &ShapeArena {
         &self.shapes
+    }
+
+    #[must_use]
+    pub fn offscreen_target_count(&self) -> usize {
+        (self.passes.iter())
+            .map(|pass| pass.deepest_target().slot())
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn check_target_extent(&self, target: PixelExtent) -> Result<(), DrawError> {
+        self.extent.require_target(target)
     }
 
     #[must_use]
@@ -266,10 +323,7 @@ impl ExecutionPlan {
             primitive_count: self.ops.len(),
             culled_count: self.culled_count,
             folded_groups: self.folded_groups,
-            offscreen_targets: (self.passes.iter())
-                .map(|pass| pass.deepest_target().nesting_depth())
-                .max()
-                .unwrap_or(0),
+            offscreen_targets: self.offscreen_target_count(),
         }
     }
 }
@@ -307,11 +361,12 @@ impl FramePlanner {
         scene: FrameSceneRef<'_>,
         plan: &mut ExecutionPlan,
     ) -> Result<(), DrawError> {
-        let Some(damage) = scene.scissor() else {
+        let Some(requested) = scene.scissor() else {
             return Ok(());
         };
-        plan.scissor = Some(damage);
         let commands = scene.commands();
+        let damage = damage::damage_closed_under_blurs(commands, requested, scene.extent())?;
+        plan.scissor = Some(damage);
         let mut planning = Planning {
             plan,
             lowered_children: &mut self.lowered_children,
@@ -320,13 +375,14 @@ impl FramePlanner {
         };
         let mut root = OpenPass {
             target: WorkingTargetId::ROOT,
-            scissor: planning.target_scissor(damage, 0.0, commands)?,
+            damage,
+            scissor: damage,
             clear: Some(scene.clear_color()),
             first_batch: 0,
+            first_pass: 0,
         };
         planning.emit(commands, LoweringScope::ROOT, &mut root)?;
-        planning.flush(&mut root);
-        Ok(())
+        planning.close(&mut root)
     }
 }
 
@@ -338,9 +394,11 @@ enum GroupChildren {
 
 struct OpenPass {
     target: WorkingTargetId,
+    damage: PixelRect,
     scissor: PixelRect,
     clear: Option<WorkingColor>,
     first_batch: usize,
+    first_pass: usize,
 }
 
 impl OpenPass {
@@ -446,7 +504,15 @@ impl Planning<'_> {
             .visible_within(scope.clip)
             .is_some_and(|visible| area.meets(visible))
         {
-            self.emit(leaf.commands(), scope, pass)
+            let first = self.plan.ops.len();
+            self.emit(leaf.commands(), scope, pass)?;
+            self.plan.leaves.push(PlannedLeaf {
+                id: leaf.id(),
+                ops: first..self.plan.ops.len(),
+                placement: scope.transform,
+                clip: scope.clip,
+            });
+            Ok(())
         } else {
             self.plan.culled_count += 1;
             Ok(())
@@ -510,15 +576,14 @@ impl Planning<'_> {
             .map(|sigma| BlurPyramidPlan::plan(sigma, BlurEdgeMode::Decal, self.plan.extent))
             .transpose()
             .map_err(DrawError::lowering(CommandKind::Group))?;
+        let read_reach = blur.map_or(0.0, BlurPyramidPlan::reach);
         let mut offscreen = OpenPass {
             target: pass.target.nested(),
-            scissor: self.target_scissor(
-                written,
-                blur.map_or(0.0, BlurPyramidPlan::reach),
-                children,
-            )?,
+            damage: written.grown_within(read_reach, self.plan.extent)?,
+            scissor: self.target_scissor(written, read_reach, children)?,
             clear: Some(WorkingColor::TRANSPARENT),
             first_batch: self.plan.batches.len(),
+            first_pass: self.plan.passes.len(),
         };
         if form == GroupChildren::LoweredPrimitives {
             self.push_lowered_children(&offscreen, |op| op);
@@ -532,7 +597,7 @@ impl Planning<'_> {
                 &mut offscreen,
             )?;
         }
-        self.flush(&mut offscreen);
+        self.close(&mut offscreen)?;
         pass.first_batch = offscreen.first_batch;
         self.plan
             .passes
@@ -633,6 +698,28 @@ impl Planning<'_> {
                 ops: end - 1..end,
             }),
         }
+    }
+
+    fn close(&mut self, pass: &mut OpenPass) -> Result<(), DrawError> {
+        self.flush(pass);
+        let mut later_reach = 0.0;
+        for at in (pass.first_pass..self.plan.passes.len()).rev() {
+            let PassKind::BackdropBlur(backdrop) = &mut self.plan.passes[at] else {
+                continue;
+            };
+            if backdrop.target != pass.target {
+                continue;
+            }
+            let needed = pass.damage.grown_within(later_reach, self.plan.extent)?;
+            later_reach += backdrop.plan.reach();
+            if let Some(written) = backdrop.written.intersect(needed) {
+                backdrop.written = written.covered_pixels();
+            } else {
+                let _outside_every_needed_pixel = self.plan.passes.remove(at);
+                self.plan.culled_count += 1;
+            }
+        }
+        Ok(())
     }
 
     fn flush(&mut self, pass: &mut OpenPass) {

@@ -215,17 +215,35 @@ impl PathShape {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShapeId(usize);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct ClipStack {
     bounds: PixelRect,
     first: usize,
     end: usize,
 }
 
+impl PartialEq for ClipStack {
+    fn eq(&self, other: &Self) -> bool {
+        (self.first, self.end) == (other.first, other.end)
+    }
+}
+
+impl Eq for ClipStack {}
+
+impl std::hash::Hash for ClipStack {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (self.first, self.end).hash(state);
+    }
+}
+
 impl ClipStack {
     #[must_use]
     pub const fn bounds(&self) -> PixelRect {
         self.bounds
+    }
+
+    pub fn shape_ids(self) -> impl ExactSizeIterator<Item = ShapeId> {
+        (self.first..self.end).map(ShapeId)
     }
 }
 

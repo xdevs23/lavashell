@@ -9,7 +9,7 @@ mod output;
 mod primaries;
 
 pub(crate) use interpolation::interpolate_colors;
-pub use interpolation::{HuePath, InterpolationSpace};
+pub use interpolation::{ACHROMATIC_CHROMA, HuePath, InterpolationSpace};
 pub use output::{
     HDR_REFERENCE_WHITE_NITS, OutputColorSpace, OutputEncoding, OutputFormat, PixelBuffer,
     PixelStorage, Rgb10A2Pixel, SCRGB_WORKING_SCALE, TransferFunction,
@@ -20,7 +20,7 @@ pub use primaries::{ColorPrimaries, GamutMatrix};
 pub const REC2020_LUMA: [f64; 3] = [0.2627, 0.6780, 0.0593];
 
 const WORKING_RANGE: f64 = f16::MAX.to_f64_const();
-const UNPREMULTIPLIED_ALPHA_FLOOR: f64 = 1e-7;
+pub const UNPREMULTIPLIED_ALPHA_FLOOR: f64 = 1e-7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LinearRec2020 {
@@ -325,27 +325,46 @@ pub(crate) fn linear_to_srgb(linear: f64) -> f64 {
 }
 
 // https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
-fn linear_srgb_to_oklab(rgb: [f64; 3]) -> [f64; 3] {
-    let l = 0.412_221_470_8 * rgb[0] + 0.536_332_536_3 * rgb[1] + 0.051_445_992_9 * rgb[2];
-    let m = 0.211_903_498_2 * rgb[0] + 0.680_699_545_1 * rgb[1] + 0.107_396_956_6 * rgb[2];
-    let s = 0.088_302_461_9 * rgb[0] + 0.281_718_837_6 * rgb[1] + 0.629_978_700_5 * rgb[2];
-    let [l, m, s] = [l, m, s].map(libm::cbrt);
-    [
-        0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
-        1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
-        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
-    ]
-}
+pub const OKLAB_LMS_FROM_LINEAR_SRGB: [[f64; 3]; 3] = [
+    [0.412_221_470_8, 0.536_332_536_3, 0.051_445_992_9],
+    [0.211_903_498_2, 0.680_699_545_1, 0.107_396_956_6],
+    [0.088_302_461_9, 0.281_718_837_6, 0.629_978_700_5],
+];
 
 // https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
+pub const OKLAB_FROM_LMS_ROOTS: [[f64; 3]; 3] = [
+    [0.210_454_255_3, 0.793_617_785_0, -0.004_072_046_8],
+    [1.977_998_495_1, -2.428_592_205_0, 0.450_593_709_9],
+    [0.025_904_037_1, 0.782_771_766_2, -0.808_675_766_0],
+];
+
+// https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
+pub const OKLAB_LMS_ROOTS_FROM_OKLAB: [[f64; 3]; 3] = [
+    [1.0, 0.396_337_777_4, 0.215_803_757_3],
+    [1.0, -0.105_561_345_8, -0.063_854_172_8],
+    [1.0, -0.089_484_177_5, -1.291_485_548_0],
+];
+
+// https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
+pub const LINEAR_SRGB_FROM_OKLAB_LMS: [[f64; 3]; 3] = [
+    [4.076_741_662_1, -3.307_711_591_3, 0.230_969_929_2],
+    [-1.268_438_004_6, 2.609_757_401_1, -0.341_319_396_5],
+    [-0.004_196_086_3, -0.703_418_614_7, 1.707_614_701_0],
+];
+
+fn apply(matrix: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
+    matrix.map(|[a, b, c]| a * vector[0] + b * vector[1] + c * vector[2])
+}
+
+fn linear_srgb_to_oklab(rgb: [f64; 3]) -> [f64; 3] {
+    let lms = apply(OKLAB_LMS_FROM_LINEAR_SRGB, rgb);
+    apply(OKLAB_FROM_LMS_ROOTS, lms.map(libm::cbrt))
+}
+
 fn oklab_to_linear_srgb(lab: [f64; 3]) -> [f64; 3] {
-    let l = lab[0] + 0.396_337_777_4 * lab[1] + 0.215_803_757_3 * lab[2];
-    let m = lab[0] - 0.105_561_345_8 * lab[1] - 0.063_854_172_8 * lab[2];
-    let s = lab[0] - 0.089_484_177_5 * lab[1] - 1.291_485_548_0 * lab[2];
-    let [l, m, s] = [l, m, s].map(|value| value * value * value);
-    [
-        4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s,
-        -1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s,
-        -0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701_0 * s,
-    ]
+    let roots = apply(OKLAB_LMS_ROOTS_FROM_OKLAB, lab);
+    apply(
+        LINEAR_SRGB_FROM_OKLAB_LMS,
+        roots.map(|value| value * value * value),
+    )
 }

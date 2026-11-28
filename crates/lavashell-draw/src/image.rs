@@ -29,7 +29,7 @@ impl WorkingImage {
     }
 
     fn index(&self, x: u32, y: u32) -> usize {
-        (y as usize) * (self.extent.width() as usize) + (x as usize)
+        self.extent.pixel_index(x, y)
     }
 
     #[must_use]

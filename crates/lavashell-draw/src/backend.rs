@@ -44,6 +44,24 @@ pub enum ReadbackPixels {
     },
 }
 
+impl ReadbackPixels {
+    #[must_use]
+    pub const fn working(&self) -> Option<&WorkingImage> {
+        match self {
+            Self::Working(working) | Self::WorkingAndOutput { working, .. } => Some(working),
+            Self::None | Self::Output(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn output(&self) -> Option<&PixelBuffer> {
+        match self {
+            Self::Output(output) | Self::WorkingAndOutput { output, .. } => Some(output),
+            Self::None | Self::Working(_) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CompletedFrame {
     pub metrics: FrameMetrics,

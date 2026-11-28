@@ -61,6 +61,31 @@ impl PixelExtent {
     }
 
     #[must_use]
+    pub const fn pixel_range(self) -> PixelRange {
+        PixelRange {
+            columns: 0..self.width,
+            rows: 0..self.height,
+        }
+    }
+
+    pub fn require_target(self, target: Self) -> Result<(), DrawError> {
+        if self == target {
+            Ok(())
+        } else {
+            Err(DrawError::TargetExtentMismatch { plan: self, target })
+        }
+    }
+
+    #[must_use]
+    pub const fn pixel_index(self, x: u32, y: u32) -> usize {
+        (y as usize) * (self.width as usize) + (x as usize)
+    }
+
+    pub fn pixels(self) -> impl Iterator<Item = (u32, u32)> {
+        (0..self.height).flat_map(move |y| (0..self.width).map(move |x| (x, y)))
+    }
+
+    #[must_use]
     pub const fn height(self) -> u32 {
         self.height
     }
@@ -84,6 +109,12 @@ pub struct PixelRange {
 }
 
 impl PixelRange {
+    #[must_use]
+    pub fn pixel_count(&self) -> usize {
+        let count = |range: &std::ops::Range<u32>| range.len();
+        count(&self.columns) * count(&self.rows)
+    }
+
     pub fn pixels(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         (self.rows.clone()).flat_map(|y| self.columns.clone().map(move |x| (x, y)))
     }

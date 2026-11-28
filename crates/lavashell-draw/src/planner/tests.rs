@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    CompositePass, ExecutionPlan, FramePlanner, PassKind, PlannerMetrics, WorkingTargetId,
+    BackdropBlurPass, CompositePass, ExecutionPlan, FramePlanner, PassKind, PlannerMetrics,
+    WorkingTargetId,
 };
 use crate::DrawError;
 use crate::blend::BlendMode;
@@ -226,6 +227,8 @@ fn clip_stack_keeps_every_clip_that_its_bounds_do_not_draw_exactly() -> Result<(
     let turned_inner = RoundedRectShape::new(inner, turn)?;
     let clip = op.clip().ok_or(PlanTestFailure::UnexpectedPasses)?;
     assert_eq!(plan.shapes().clip_shapes(clip), [turned_inner]);
+    let shapes: Vec<_> = clip.shape_ids().map(|id| plan.shapes().shape(id)).collect();
+    assert_eq!(shapes, [&turned_inner]);
     assert_eq!(
         Some(clip.bounds()),
         outer.rect.intersect(turned_inner.bounds())
@@ -361,5 +364,193 @@ fn failed_plan_into_leaves_an_empty_plan() -> Result<(), DrawError> {
             .is_err()
     );
     assert_eq!(plan, ExecutionPlan::empty(extent));
+    Ok(())
+}
+
+fn backdrops(plan: &ExecutionPlan) -> Vec<BackdropBlurPass> {
+    (plan.passes().iter())
+        .filter_map(|pass| match pass {
+            PassKind::BackdropBlur(backdrop) => Some(backdrop.clone()),
+            PassKind::Geometry(_) | PassKind::CompositeTarget(_) => None,
+        })
+        .collect()
+}
+
+fn blur_of(region: RoundedRect, sigma: f64) -> Result<BackdropBlur, DrawError> {
+    Ok(BackdropBlur {
+        region,
+        sigma: PositiveScalar::new(sigma)?,
+        edge_mode: BlurEdgeMode::Clamp,
+        tint: None,
+    })
+}
+
+fn reach_of(sigma: f64, extent: PixelExtent) -> Result<f64, DrawError> {
+    let sigma = PositiveScalar::new(sigma)?;
+    Ok(BlurPyramidPlan::plan(sigma, BlurEdgeMode::Clamp, extent)?.reach())
+}
+
+fn root_scissor(plan: &ExecutionPlan) -> Result<PixelRect, PlanTestFailure> {
+    match plan.passes() {
+        [PassKind::Geometry(root), ..] if root.target() == WorkingTargetId::ROOT => {
+            Ok(root.scissor())
+        }
+        _ => Err(PlanTestFailure::UnexpectedPasses),
+    }
+}
+
+fn plan_with_backdrops(
+    extent: PixelExtent,
+    damage: PixelRect,
+    regions: &[RoundedRect],
+    sigma: f64,
+) -> Result<ExecutionPlan, DrawError> {
+    let blurs = (regions.iter())
+        .map(|region| blur_of(*region, sigma))
+        .collect::<Result<Vec<_>, _>>()?;
+    let everywhere = sharp(0.0, 0.0, 400.0, 400.0)?;
+    plan_of(extent, Some(damage), |leaf| {
+        leaf.fill_rounded_rect(everywhere, red());
+        for blur in blurs {
+            leaf.backdrop_blur(blur);
+        }
+    })
+}
+
+#[test]
+fn a_backdrop_in_a_group_writes_only_the_group_area_grown_by_the_reach_of_the_backdrops_after_it()
+-> Result<(), PlanTestFailure> {
+    let extent = PixelExtent::new(400, 400)?;
+    let area = sharp(150.0, 150.0, 250.0, 250.0)?;
+    let everywhere = sharp(0.0, 0.0, 400.0, 400.0)?;
+    let (first_sigma, last_sigma) = (3.0, 5.0);
+    let (first, last) = (
+        blur_of(everywhere, first_sigma)?,
+        blur_of(everywhere, last_sigma)?,
+    );
+    let half = Group::with_opacity(UnitInterval::new(0.5)?);
+    let plan = plan_of(extent, None, |leaf| {
+        leaf.clipped(area, |clipped| {
+            clipped.grouped(half, |grouped| {
+                grouped.fill_rounded_rect(everywhere, red());
+                grouped.backdrop_blur(first);
+                grouped.backdrop_blur(last);
+            });
+        });
+    })?;
+    let [first, last] = backdrops(&plan)
+        .try_into()
+        .map_err(|_others| PlanTestFailure::UnexpectedPasses)?;
+    assert_eq!(last.written(), area.rect);
+    assert_eq!(
+        first.written(),
+        area.rect
+            .grown_within(reach_of(last_sigma, extent)?, extent)?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_damage_near_a_backdrop_grows_over_every_pixel_the_backdrop_writes_or_reads()
+-> Result<(), PlanTestFailure> {
+    let extent = PixelExtent::new(400, 400)?;
+    let region = sharp(100.0, 100.0, 300.0, 300.0)?;
+    let damage = rect(90.0, 90.0, 110.0, 110.0)?;
+    let sigma = 3.0;
+    let plan = plan_with_backdrops(extent, damage, &[region], sigma)?;
+    let read = region.rect.grown_within(reach_of(sigma, extent)?, extent)?;
+    assert_eq!(plan.scissor(), Some(damage.union(read)));
+    assert_eq!(Some(root_scissor(&plan)?), plan.scissor());
+    Ok(())
+}
+
+#[test]
+fn a_damage_grows_through_a_chain_of_backdrops_until_it_no_longer_changes()
+-> Result<(), PlanTestFailure> {
+    let extent = PixelExtent::new(400, 400)?;
+    let near = sharp(100.0, 100.0, 200.0, 200.0)?;
+    let next_to_near = sharp(202.0, 100.0, 300.0, 200.0)?;
+    let damage = rect(120.0, 120.0, 130.0, 130.0)?;
+    let sigma = 3.0;
+    let plan = plan_with_backdrops(extent, damage, &[next_to_near, near], sigma)?;
+    let reach = reach_of(sigma, extent)?;
+    let both = (near.rect.grown_within(reach, extent)?)
+        .union(next_to_near.rect.grown_within(reach, extent)?);
+    assert_eq!(plan.scissor(), Some(both));
+    Ok(())
+}
+
+#[test]
+fn a_damage_beyond_the_reach_of_every_blur_stays_as_requested() -> Result<(), PlanTestFailure> {
+    let extent = PixelExtent::new(400, 400)?;
+    let region = sharp(200.0, 200.0, 300.0, 300.0)?;
+    let damage = rect(10.0, 10.0, 20.0, 20.0)?;
+    let plan = plan_with_backdrops(extent, damage, &[region], 3.0)?;
+    assert_eq!(plan.scissor(), Some(damage));
+    assert_eq!(root_scissor(&plan)?, damage);
+    assert_eq!(backdrops(&plan), []);
+    Ok(())
+}
+
+#[test]
+fn a_plan_records_each_drawn_retained_leaf_with_its_ops_and_placement()
+-> Result<(), PlanTestFailure> {
+    let extent = PixelExtent::new(100, 100)?;
+    let mut session = FrameSession::default();
+    let leaf = session.record_retained(|leaf| {
+        if let (Ok(first), Ok(second)) = (sharp(0.0, 0.0, 10.0, 10.0), sharp(20.0, 0.0, 30.0, 10.0))
+        {
+            leaf.fill_rounded_rect(first, red());
+            leaf.fill_rounded_rect(second, red());
+        }
+    })?;
+    let placement = AffineTransform::translation(40.0, 30.0)?;
+    let mut draft = session.begin(extent);
+    draft.draw(|frame| {
+        if let Ok(before) = sharp(0.0, 0.0, 5.0, 5.0) {
+            frame.fill_rounded_rect(before, red());
+        }
+        frame.transformed(placement, |placed| placed.place_retained(&leaf));
+    });
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let [planned] = plan.leaves() else {
+        return Err(PlanTestFailure::UnexpectedPasses);
+    };
+    assert_eq!(planned.id(), leaf.id());
+    assert_eq!(planned.ops(), 1..3);
+    assert_eq!(planned.placement(), placement);
+    assert_eq!(planned.clip(), None);
+    Ok(())
+}
+
+#[test]
+fn a_frame_clears_its_damage_to_its_clear_color_before_it_redraws_it() -> Result<(), PlanTestFailure>
+{
+    let extent = PixelExtent::new(32, 32)?;
+    let damage = rect(4.0, 4.0, 20.0, 12.0)?;
+    let background = WorkingColor::from_srgb_u8(30, 90, 200, 255);
+    let card = sharp(0.0, 0.0, 32.0, 32.0)?;
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent);
+    draft.clear(background);
+    draft.set_damage(damage);
+    draft.draw(|leaf| leaf.fill_rounded_rect(card, red()));
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let [PassKind::Geometry(root)] = plan.passes() else {
+        return Err(PlanTestFailure::UnexpectedPasses);
+    };
+    assert_eq!((root.clear(), root.scissor()), (Some(background), damage));
+    Ok(())
+}
+
+#[test]
+fn a_plan_refuses_a_target_of_another_extent() -> Result<(), DrawError> {
+    let plan = ExecutionPlan::empty(PixelExtent::new(20, 10)?);
+    let other = PixelExtent::new(10, 20)?;
+    plan.check_target_extent(plan.extent())?;
+    assert!(matches!(
+        plan.check_target_extent(other),
+        Err(DrawError::TargetExtentMismatch { target, .. }) if target == other
+    ));
     Ok(())
 }

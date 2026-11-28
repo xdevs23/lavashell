@@ -64,26 +64,45 @@ impl EllipseBranch {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct EdgeLine {
+    x: f64,
+    y: f64,
+    dx_dy: f64,
+}
+
+impl EdgeLine {
+    #[must_use]
+    pub const fn point(self) -> (f64, f64) {
+        (self.x, self.y)
+    }
+
+    #[must_use]
+    pub const fn dx_dy(self) -> f64 {
+        self.dx_dy
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 pub enum OutlineEdge {
-    Line { x: f64, y: f64, dx_dy: f64 },
+    Line(EdgeLine),
     Ellipse(EllipseBranch),
 }
 
 impl OutlineEdge {
     pub(super) const fn vertical(x: f64) -> Self {
-        Self::Line {
+        Self::Line(EdgeLine {
             x,
             y: 0.0,
             dx_dy: 0.0,
-        }
+        })
     }
 
     pub(super) fn through(start: (f64, f64), end: (f64, f64)) -> Self {
-        Self::Line {
+        Self::Line(EdgeLine {
             x: start.0,
             y: start.1,
             dx_dy: (end.0 - start.0) / (end.1 - start.1),
-        }
+        })
     }
 
     pub(super) fn of_segment(segment: FlatSegment) -> Self {
@@ -93,7 +112,7 @@ impl OutlineEdge {
 
     pub(super) fn x_at(self, at: f64) -> f64 {
         match self {
-            Self::Line { x, y, dx_dy } => x + (at - y) * dx_dy,
+            Self::Line(EdgeLine { x, y, dx_dy }) => x + (at - y) * dx_dy,
             Self::Ellipse(branch) => {
                 let offset = branch.offset_at(at);
                 branch.center_x
@@ -105,7 +124,7 @@ impl OutlineEdge {
 
     pub(super) fn integral(self, from: f64, to: f64) -> f64 {
         match self {
-            Self::Line { .. } => (to - from) * self.x_at(f64::midpoint(from, to)),
+            Self::Line(_) => (to - from) * self.x_at(f64::midpoint(from, to)),
             Self::Ellipse(branch) => {
                 let (start, end) = (from - branch.center_y, to - branch.center_y);
                 branch.center_x * (to - from)
@@ -119,7 +138,7 @@ impl OutlineEdge {
 
     fn as_curve(self, origin: f64) -> (Polynomial, Option<Polynomial>) {
         match self {
-            Self::Line { x, y, dx_dy } => {
+            Self::Line(EdgeLine { x, y, dx_dy }) => {
                 (Polynomial::linear(x + (origin - y) * dx_dy, dx_dy), None)
             }
             Self::Ellipse(branch) => {

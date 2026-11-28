@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{LinearRec2020, OklchColor, WorkingColor, WorkingPixel, linear_to_srgb};
 
-const ACHROMATIC_CHROMA: f64 = 1e-5;
+pub const ACHROMATIC_CHROMA: f64 = 1e-5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InterpolationSpace {
@@ -17,6 +17,18 @@ pub enum HuePath {
     Longer,
     Increasing,
     Decreasing,
+}
+
+impl InterpolationSpace {
+    pub const ALL: [Self; 7] = [
+        Self::LinearRec2020,
+        Self::Srgb,
+        Self::Oklab,
+        Self::Oklch(HuePath::Shorter),
+        Self::Oklch(HuePath::Longer),
+        Self::Oklch(HuePath::Increasing),
+        Self::Oklch(HuePath::Decreasing),
+    ];
 }
 
 impl InterpolationSpace {

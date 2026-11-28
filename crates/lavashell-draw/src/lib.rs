@@ -30,13 +30,15 @@ pub use backend::{
 pub use blend::BlendMode;
 pub use blur::{BlurEdgeMode, BlurPyramidPlan, BlurredRegion, blur_region};
 pub use color::{
-    ColorPrimaries, GamutMatrix, HDR_REFERENCE_WHITE_NITS, HuePath, InterpolationSpace,
-    LinearRec2020, OklchColor, OutputColorSpace, OutputEncoding, OutputFormat, PixelBuffer,
-    PixelStorage, REC2020_LUMA, Rgb10A2Pixel, SCRGB_WORKING_SCALE, TransferFunction, WorkingColor,
-    WorkingPixel,
+    ACHROMATIC_CHROMA, ColorPrimaries, GamutMatrix, HDR_REFERENCE_WHITE_NITS, HuePath,
+    InterpolationSpace, LINEAR_SRGB_FROM_OKLAB_LMS, LinearRec2020, OKLAB_FROM_LMS_ROOTS,
+    OKLAB_LMS_FROM_LINEAR_SRGB, OKLAB_LMS_ROOTS_FROM_OKLAB, OklchColor, OutputColorSpace,
+    OutputEncoding, OutputFormat, PixelBuffer, PixelStorage, REC2020_LUMA, Rgb10A2Pixel,
+    SCRGB_WORKING_SCALE, TransferFunction, UNPREMULTIPLIED_ALPHA_FLOOR, WorkingColor, WorkingPixel,
 };
 pub use coverage::{
-    BranchSide, ConvexOutline, CoverageRow, EllipseBranch, OutlineEdge, OutlinePiece, PixelCoverage,
+    BranchSide, ConvexOutline, CoverageRow, EdgeLine, EllipseBranch, OutlineEdge, OutlinePiece,
+    PixelCoverage,
 };
 pub use error::DrawError;
 pub use geometry::{
@@ -53,7 +55,7 @@ pub use path::{
 };
 pub use planner::{
     BackdropBlurPass, CompositePass, ExecutionPlan, FramePlanner, GeometryPass, PassKind,
-    PlannedBatch, PlannerMetrics, WorkingTargetId,
+    PlannedBatch, PlannedLeaf, PlannerMetrics, WorkingTargetId,
 };
 pub use primitive::{LoweringScope, PathCache, PrimitiveOp, PrimitiveShape};
 pub use scalar::{
