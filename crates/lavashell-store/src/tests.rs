@@ -3,6 +3,7 @@
 use crate::contender::RankedContenders;
 use crate::{
     ContenderLayer, ContenderRank, ProbeFailure, ProbeOutcome, Selected, SelectionError, Store,
+    SurfaceKey,
 };
 
 #[derive(Default)]
@@ -219,4 +220,16 @@ fn a_contender_layer_nobody_registered_selects_nothing() {
         outcome,
         Err(SelectionError::NoneAvailable { failures: vec![] })
     );
+}
+
+#[test]
+fn every_surface_key_differs_from_the_keys_issued_before_it() {
+    let issued = [
+        SurfaceKey::unique(),
+        SurfaceKey::unique(),
+        SurfaceKey::unique(),
+    ];
+    assert_ne!(issued[0], issued[1]);
+    assert_ne!(issued[1], issued[2]);
+    assert_ne!(issued[0], issued[2]);
 }

@@ -2,11 +2,13 @@
 #![forbid(unsafe_code)]
 
 mod contender;
+mod surface_key;
 
 pub use contender::{
     ContenderLayer, ContenderRank, ProbeFailure, ProbeOutcome, Selected, SelectionError,
 };
 use std::any::Any;
+pub use surface_key::SurfaceKey;
 
 #[derive(Default)]
 pub struct Store {
