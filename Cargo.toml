@@ -50,6 +50,7 @@ members = [
     "examples/title-bar",
     "tools/wayland-input",
     "tools/aosp-round-trip",
+    "tools/surface-stream-round-trip",
     "tools/native-harness",
     "tools/output-capture",
     "tools/process-scope",
@@ -137,6 +138,7 @@ lavashell-on-screen-keyboard = { path = "examples/keyboard" }
 lavashell-title-bar = { path = "examples/title-bar" }
 lavashell-wayland-input = { path = "tools/wayland-input" }
 lavashell-aosp-round-trip = { path = "tools/aosp-round-trip" }
+lavashell-surface-stream-round-trip = { path = "tools/surface-stream-round-trip" }
 lavashell-native-harness = { path = "tools/native-harness" }
 lavashell-output-capture = { path = "tools/output-capture" }
 lavashell-process-scope = { path = "tools/process-scope" }

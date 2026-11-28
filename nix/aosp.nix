@@ -95,7 +95,7 @@ let
     "third_party/gwt_license.txt"
     "third_party/threetenbp_license.txt"
   ];
-  roundTripWorkspace = sources.nativeDirectory;
+  roundTripWorkspace = sources.packageDirectories.packaged.emulator-pane;
   instrumentation = {
     package = "org.lavashell.surfacestream";
     runner = "StreamRoundTripRunner";
@@ -157,11 +157,10 @@ let
     nativeBuildInputs = packagingTools;
     buildPhase = ''
       runHook preBuild
-      cargo build --frozen --target ${emulatorTarget} -p lavashell-aosp \
-        --example surface-stream-round-trip
+      cargo build --frozen --target ${emulatorTarget} -p lavashell-surface-stream-round-trip
       mkdir -p aosp-classes aosp-dex
       kotlinc -Werror -no-jdk -no-reflect -classpath ${aospJar} \
-        -d aosp-classes crates/lavashell-aosp/emulator/*.kt
+        -d aosp-classes tools/surface-stream-round-trip/src/*.kt
       ${buildTools}/d8 --lib ${aospJar} \
         --min-api ${toString nativeApi} --output aosp-dex \
         aosp-classes/${lib.replaceStrings [ "." ] [ "/" ] instrumentation.package}/*.class ${kotlinStdlib}
@@ -170,7 +169,7 @@ let
     installPhase = ''
       runHook preInstall
       mkdir -p "$out/share/aosp" apk/lib/${abi}
-      cp target/${emulatorTarget}/debug/examples/libsurface_stream_round_trip.so apk/lib/${abi}/
+      cp target/${emulatorTarget}/debug/libsurface_stream_round_trip.so apk/lib/${abi}/
       ${buildTools}/aapt2 link -I ${aospJar} \
         --manifest ${manifest} \
         --min-sdk-version ${toString nativeApi} --target-sdk-version ${targetSdk} -o apk/unaligned.apk
@@ -191,7 +190,7 @@ let
       install -Dm444 ${
         notices {
           directory = roundTripWorkspace;
-          member = root + "/crates/lavashell-aosp";
+          member = root + "/tools/surface-stream-round-trip";
           target = emulatorTarget;
         }
       } "$out/share/licenses/lavashell/rust-crates.txt"
@@ -214,6 +213,8 @@ let
         "lavashell"
         "--package"
         "lavashell-aosp"
+        "--package"
+        "lavashell-surface-stream-round-trip"
       ]
       // {
         pname = "lavashell-aosp-clippy-${target}";

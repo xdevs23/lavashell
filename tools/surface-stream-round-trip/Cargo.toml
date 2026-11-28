@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[package]
+name = "lavashell-surface-stream-round-trip"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+name = "surface_stream_round_trip"
+crate-type = ["cdylib"]
+
+[dependencies]
+ash = { workspace = true, features = ["debug"] }
+lavashell-enum-values.workspace = true
+num-traits.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+lavashell-actor.workspace = true
+lavashell-aosp.workspace = true
+lavashell-core.workspace = true
+lavashell-error-chain.workspace = true
+lavashell-renderer.workspace = true
+lavashell-renderer-vulkan.workspace = true
+lavashell-runtime.workspace = true
+lavashell-test-fixtures.workspace = true
+ndk.workspace = true
+rustix = { workspace = true, features = ["event"] }

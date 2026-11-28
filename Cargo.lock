@@ -2970,16 +2970,10 @@ dependencies = [
  "jni",
  "lavashell-actor",
  "lavashell-core",
- "lavashell-draw-fonts",
- "lavashell-draw-fonts-aosp",
- "lavashell-enum-values",
  "lavashell-error-chain",
  "lavashell-platform",
  "lavashell-renderer",
  "lavashell-renderer-vulkan",
- "lavashell-runtime",
- "lavashell-store",
- "lavashell-test-fixtures",
  "lavashell-vulkan",
  "log",
  "ndk",
@@ -3574,6 +3568,27 @@ name = "lavashell-store"
 version = "0.1.0"
 dependencies = [
  "lavashell-error-chain",
+]
+
+[[package]]
+name = "lavashell-surface-stream-round-trip"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "jni",
+ "lavashell-actor",
+ "lavashell-aosp",
+ "lavashell-core",
+ "lavashell-enum-values",
+ "lavashell-error-chain",
+ "lavashell-renderer",
+ "lavashell-renderer-vulkan",
+ "lavashell-runtime",
+ "lavashell-test-fixtures",
+ "ndk",
+ "num-traits",
+ "rustix",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
