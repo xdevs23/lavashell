@@ -76,25 +76,31 @@ impl FontSet {
     }
 
     pub fn fallback(&self, families: &[&str], style: FaceStyle) -> Lookup<Vec<FontInstance>> {
+        let Lookup { found, failures } = self.fallback_families(families);
+        let found = (found.iter())
+            .filter_map(|family| family.instance(style))
+            .collect();
+        Lookup { found, failures }
+    }
+
+    pub fn fallback_families(&self, families: &[&str]) -> Lookup<Vec<Arc<FontFamily>>> {
         let mut failures = Vec::new();
-        let mut instance_of = |name| {
+        let mut family_of = |name| {
             let Lookup {
                 found,
                 failures: failed,
             } = self.family(name);
             failures.extend(failed);
-            found.and_then(|family| Some((family.binding(), family.instance(style)?)))
+            found
         };
         let mut requested: Vec<_> = (requested_once(families).into_iter())
-            .filter_map(&mut instance_of)
+            .filter_map(&mut family_of)
             .collect();
-        requested.sort_by_key(|(binding, _)| binding.fallback_rank());
+        requested.sort_by_key(|family| family.binding().fallback_rank());
         let appended_default = (!families.contains(&DEFAULT_FAMILY.name()))
-            .then(|| instance_of(DEFAULT_FAMILY.name()))
+            .then(|| family_of(DEFAULT_FAMILY.name()))
             .flatten();
-        let found = (requested.into_iter().chain(appended_default))
-            .map(|(_, instance)| instance)
-            .collect();
+        let found = requested.into_iter().chain(appended_default).collect();
         Lookup { found, failures }
     }
 
