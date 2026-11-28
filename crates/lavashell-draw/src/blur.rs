@@ -133,6 +133,32 @@ impl BlurPyramidPlan {
         KERNEL_REACH_SIGMAS * self.sigma.get() + 4.0 * self.coarsest_pixel()
     }
 
+    pub fn read_region(
+        self,
+        written: &PixelRange,
+        extent: PixelExtent,
+    ) -> Result<PixelRange, DrawError> {
+        let edge = |position: u32| f64::from(position);
+        let read = PixelRect::from_edges(
+            edge(written.columns.start),
+            edge(written.rows.start),
+            edge(written.columns.end),
+            edge(written.rows.end),
+        )?
+        .grown(self.reach())?
+        .pixel_range(extent)
+        .ok_or(DrawError::GeometryOverflow)?;
+        let alignment = self.coarsest_pixel();
+        let aligned = |start: u32| {
+            whole_number_at_or_below(libm::floor(edge(start) / alignment) * alignment, start)
+                .ok_or(DrawError::GeometryOverflow)
+        };
+        Ok(PixelRange {
+            columns: aligned(read.columns.start)?..read.columns.end,
+            rows: aligned(read.rows.start)?..read.rows.end,
+        })
+    }
+
     #[must_use]
     pub fn residual_kernel(self) -> Vec<f64> {
         gaussian_kernel(self.residual_sigma, self.residual_radius)
@@ -204,32 +230,13 @@ pub fn blur_region(
     plan: BlurPyramidPlan,
     written: &PixelRange,
 ) -> Result<BlurredRegion, DrawError> {
-    let edge = |position: u32| f64::from(position);
-    let read = PixelRect::from_edges(
-        edge(written.columns.start),
-        edge(written.rows.start),
-        edge(written.columns.end),
-        edge(written.rows.end),
-    )?
-    .grown(plan.reach())?
-    .pixel_range(image.extent())
-    .ok_or(DrawError::GeometryOverflow)?;
-    let alignment = plan.coarsest_pixel();
-    let aligned = |start: u32| {
-        whole_number_at_or_below(libm::floor(edge(start) / alignment) * alignment, start)
-            .ok_or(DrawError::GeometryOverflow)
-    };
-    let origin = (aligned(read.columns.start)?, aligned(read.rows.start)?);
-    let read = PixelRange {
-        columns: origin.0..read.columns.end,
-        rows: origin.1..read.rows.end,
-    };
+    let read = plan.read_region(written, image.extent())?;
     let read_extent = PixelExtent::new(
         read.columns.end - read.columns.start,
         read.rows.end - read.rows.start,
     )?;
     Ok(BlurredRegion {
-        origin,
+        origin: (read.columns.start, read.rows.start),
         image: blur_pyramid(&image.copy_of(&read, read_extent), plan)?,
     })
 }
