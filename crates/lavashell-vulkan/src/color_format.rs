@@ -41,7 +41,8 @@ impl ColorFormat {
     }
 
     // https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#formats-compatibility
-    pub(crate) const fn texel_bytes(self) -> u32 {
+    #[must_use]
+    pub const fn texel_bytes(self) -> u32 {
         match self {
             Self::R8G8B8A8Unorm
             | Self::R8G8B8A8Srgb

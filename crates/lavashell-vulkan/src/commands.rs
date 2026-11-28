@@ -8,7 +8,7 @@ use crate::buffer::BufferHold;
 use crate::sync::Fence;
 use crate::{Buffer, Device, Error, Image, KeepAlive, Status, Submission};
 use ash::vk;
-pub use copy::{CopyError, CopyExtent};
+pub use copy::{CopyError, CopyExtent, CopyRegion};
 use lavashell_store::SurfaceKey;
 pub use pass::RenderPassRecording;
 pub use render_target::RenderTarget;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::copy::image;
+use super::copy::{image, whole};
 use super::*;
 use std::num::NonZeroU64;
 
@@ -79,7 +79,7 @@ fn a_host_access_fails_while_a_pending_submission_uses_the_buffer() -> Result<()
     let buffer = readback_buffer(&device, 64)?;
     let mut recording = Commands::new(&device)?.record()?;
     recording.discard(&image, vk::ImageLayout::GENERAL)?;
-    recording.copy_image_to_buffer(&image, &buffer)?;
+    recording.copy_image_to_buffer(&image, &buffer, whole()?)?;
     let submitted = recording.finish()?.submit()?;
     assert!(matches!(buffer.write(0, &[1]), Err(BufferError::InUse)));
     assert!(matches!(buffer.read(0, 1), Err(BufferError::InUse)));
@@ -99,17 +99,14 @@ fn a_readback_fails_into_a_buffer_without_room_for_the_image() -> Result<(), Tes
     let buffer = readback_buffer(&device, 16)?;
     let mut recording = Commands::new(&device)?.record()?;
     recording.discard(&image, vk::ImageLayout::GENERAL)?;
-    let copied = recording.copy_image_to_buffer(&image, &buffer);
+    let copied = recording.copy_image_to_buffer(&image, &buffer, whole()?);
     assert!(matches!(
         copied,
         Err(Error::Copy(CopyError::BufferSize {
-            extent: vk::Extent2D {
-                width: 4,
-                height: 4
-            },
+            extent,
             texel_bytes: 4,
             size,
-        })) if size.get() == 16
+        })) if size.get() == 16 && CopyRegion::at_origin(extent) == whole()?
     ));
     Ok(())
 }
@@ -124,7 +121,7 @@ fn a_readback_fails_from_an_image_outside_the_color_formats() -> Result<(), Test
     )?;
     let buffer = readback_buffer(&device, 64)?;
     let mut recording = Commands::new(&device)?.record()?;
-    let copied = recording.copy_image_to_buffer(&image, &buffer);
+    let copied = recording.copy_image_to_buffer(&image, &buffer, whole()?);
     assert!(matches!(
         copied,
         Err(Error::Copy(CopyError::UnreadableFormat(
@@ -145,7 +142,7 @@ fn a_readback_fails_into_a_buffer_without_the_transfer_destination_use() -> Resu
     let uses = BufferUses::new([BufferUse::Storage]);
     let buffer = host_buffer(&device, 64, uses, BufferMemoryKind::HostReadback)?;
     let mut recording = Commands::new(&device)?.record()?;
-    let copied = recording.copy_image_to_buffer(&image, &buffer);
+    let copied = recording.copy_image_to_buffer(&image, &buffer, whole()?);
     assert!(matches!(
         copied,
         Err(Error::Buffer(BufferError::Use {

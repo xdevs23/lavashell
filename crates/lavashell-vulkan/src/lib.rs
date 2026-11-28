@@ -38,7 +38,7 @@ mod tests;
 pub use buffer::{Buffer, BufferDescription, BufferError, BufferMemoryKind, BufferUse, BufferUses};
 pub use color_format::ColorFormat;
 pub use commands::{
-    Commands, CopyError, CopyExtent, ImageState, QueueFamily, Recorded, Recording,
+    Commands, CopyError, CopyExtent, CopyRegion, ImageState, QueueFamily, Recorded, Recording,
     RenderPassRecording, RenderTarget, Submitted,
 };
 pub use descriptor::{

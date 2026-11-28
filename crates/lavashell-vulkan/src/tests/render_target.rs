@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::buffer::host_buffer;
-use super::copy::{GREEN, RED, clear_value, image};
+use super::copy::{GREEN, RED, clear_value, image, whole};
 use super::*;
 
 const TRANSFER: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
@@ -21,7 +21,7 @@ fn read_back_target(target: &mut RenderTarget) -> Result<Vec<u8>, TestError> {
     let buffer = host_buffer(&device, 64, uses, BufferMemoryKind::HostReadback)?;
     let mut recording = Commands::new(&device)?.record()?;
     recording.track_render_target(target)?;
-    recording.copy_image_to_buffer(target.image(), &buffer)?;
+    recording.copy_image_to_buffer(target.image(), &buffer, whole()?)?;
     let _commands: Commands = (recording.finish()?)
         .submit_with_render_target(target)?
         .reclaim()?;
