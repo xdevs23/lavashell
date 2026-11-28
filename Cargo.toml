@@ -18,6 +18,7 @@ members = [
     "crates/lavashell-draw-fonts",
     "crates/lavashell-draw-fonts-aosp",
     "crates/lavashell-draw-fonts-fontconfig",
+    "crates/lavashell-draw-fonts-fontconfig-substitution",
     "crates/lavashell-renderer",
     "crates/lavashell-renderer-vulkan",
     "crates/lavashell-platform",
@@ -104,6 +105,7 @@ lavashell-draw-reference = { path = "crates/lavashell-draw-reference" }
 lavashell-draw-fonts = { path = "crates/lavashell-draw-fonts" }
 lavashell-draw-fonts-aosp = { path = "crates/lavashell-draw-fonts-aosp" }
 lavashell-draw-fonts-fontconfig = { path = "crates/lavashell-draw-fonts-fontconfig" }
+lavashell-draw-fonts-fontconfig-substitution = { path = "crates/lavashell-draw-fonts-fontconfig-substitution" }
 lavashell-renderer = { path = "crates/lavashell-renderer" }
 lavashell-renderer-vulkan = { path = "crates/lavashell-renderer-vulkan" }
 lavashell-platform = { path = "crates/lavashell-platform" }
@@ -218,6 +220,7 @@ wuff = "=0.2.10"
 x509-cert = { version = "=0.3.0", default-features = false, features = ["std"] }
 xdg = "=3.0.0"
 xkbcommon = { version = "=0.8.0", default-features = false }
+yeslogic-fontconfig-sys = "=6.0.2"
 zbus = { version = "=5.19.0", default-features = false }
 zeroize = "=1.9.1"
 

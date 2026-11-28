@@ -3174,6 +3174,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-draw-fonts-fontconfig-substitution"
+version = "0.1.0"
+dependencies = [
+ "fontconfig",
+ "yeslogic-fontconfig-sys",
+]
+
+[[package]]
 name = "lavashell-draw-reference"
 version = "0.1.0"
 dependencies = [
