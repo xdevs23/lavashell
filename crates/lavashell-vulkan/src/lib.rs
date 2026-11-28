@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod buffer;
+mod color_format;
 mod commands;
 mod device;
 mod error;
@@ -24,6 +26,7 @@ mod timer;
 #[cfg(test)]
 mod tests;
 
+pub use buffer::{Buffer, BufferDescription, BufferError, BufferMemoryKind, BufferUse, BufferUses};
 pub use commands::{
     Commands, CopyError, CopyExtent, ImageState, QueueFamily, Recorded, Recording, Submitted,
 };

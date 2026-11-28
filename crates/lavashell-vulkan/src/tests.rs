@@ -4,6 +4,7 @@ use ash::vk;
 use std::num::TryFromIntError;
 use std::sync::Arc;
 
+mod buffer;
 mod copy;
 
 const EXTERNAL: [&std::ffi::CStr; 2] = [
@@ -21,6 +22,10 @@ enum TestError {
     NoGraphicsQueueFamily,
     #[error("the index of the graphics queue family does not fit 32 bits")]
     QueueFamilyIndex(#[source] TryFromIntError),
+    #[error(transparent)]
+    Buffer(#[from] BufferError),
+    #[error("the size of a test buffer is zero")]
+    BufferSize(#[source] TryFromIntError),
     #[error("an extent of a test is zero")]
     Extent(#[source] TryFromIntError),
     #[error("the number of memory heaps does not fit the size of a list")]

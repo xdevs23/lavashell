@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::buffer::host_buffer;
 use super::*;
 use std::num::NonZeroU32;
 
@@ -93,5 +94,52 @@ fn a_copy_fails_from_an_image_without_the_transfer_source_usage() -> Result<(), 
             usage: vk::ImageUsageFlags::TRANSFER_DST,
         })
     ));
+    Ok(())
+}
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+
+fn clear_value(color: [u8; 4]) -> vk::ClearColorValue {
+    vk::ClearColorValue {
+        float32: color.map(|channel| f32::from(channel) / 255.0),
+    }
+}
+
+fn read_back(mut recording: Recording, image: &Arc<Image>) -> Result<Vec<u8>, TestError> {
+    let device = recording.device().clone();
+    let uses = BufferUses::new([BufferUse::TransferDestination]);
+    let buffer = host_buffer(&device, 64, uses, BufferMemoryKind::HostReadback)?;
+    recording.copy_image_to_buffer(image, &buffer)?;
+    let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
+    Ok(buffer.read(0, 64)?)
+}
+
+#[test]
+fn a_readback_returns_the_color_of_the_last_clear_in_the_same_layout() -> Result<(), TestError> {
+    let device = device()?;
+    let image = image(&device, vk::Format::R8G8B8A8_UNORM, TRANSFER)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.discard(&image, vk::ImageLayout::GENERAL)?;
+    recording.clear(&image, clear_value(RED))?;
+    recording.clear(&image, clear_value(GREEN))?;
+    assert_eq!(read_back(recording, &image)?, GREEN.repeat(16));
+    Ok(())
+}
+
+#[test]
+fn a_copy_carries_the_copied_extent_of_the_source_into_the_destination() -> Result<(), TestError> {
+    let device = device()?;
+    let format = vk::Format::R8G8B8A8_UNORM;
+    let source = image(&device, format, TRANSFER)?;
+    let destination = image(&device, format, TRANSFER)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.discard(&source, vk::ImageLayout::GENERAL)?;
+    recording.discard(&destination, vk::ImageLayout::GENERAL)?;
+    recording.clear(&source, clear_value(RED))?;
+    recording.clear(&destination, clear_value(GREEN))?;
+    recording.copy_image(&source, &destination, extent(2, 4)?)?;
+    let row = [RED, RED, GREEN, GREEN].concat();
+    assert_eq!(read_back(recording, &destination)?, row.repeat(4));
     Ok(())
 }

@@ -2,8 +2,9 @@
 mod copy;
 mod transition;
 
+use crate::buffer::BufferHold;
 use crate::sync::Fence;
-use crate::{Device, Error, Image, Status, Submission};
+use crate::{Buffer, Device, Error, Image, Status, Submission};
 use ash::vk;
 pub use copy::{CopyError, CopyExtent};
 use std::sync::Arc;
@@ -23,6 +24,7 @@ struct CommandPool {
 pub struct Recording {
     commands: Commands,
     images: TrackedImages,
+    buffers: Vec<Arc<Buffer>>,
 }
 
 #[derive(Default)]
@@ -32,7 +34,14 @@ struct TrackedImages {
 
 pub struct Recorded {
     commands: Commands,
+    resources: Box<UsedResources>,
+}
+
+#[derive(Default)]
+struct UsedResources {
     _images: Vec<Arc<Image>>,
+    buffers: Vec<Arc<Buffer>>,
+    _holds: Vec<BufferHold>,
 }
 
 pub struct Submitted {
@@ -82,6 +91,7 @@ impl Commands {
         Ok(Recording {
             commands: self,
             images: TrackedImages::default(),
+            buffers: Vec::new(),
         })
     }
 
@@ -177,11 +187,16 @@ impl Recording {
         // SAFETY: ash 0.38 has no safe form of vkEndCommandBuffer. The buffer is recording, and only `self` uses its
         // pool.
         unsafe { device.end_command_buffer(self.commands.buffer) }.map_err(Error::EndCommands)?;
-        Ok(Recorded {
-            commands: self.commands,
+        let resources = UsedResources {
             _images: (self.images.images.into_iter())
                 .map(|(image, _)| image)
                 .collect(),
+            buffers: self.buffers,
+            _holds: Vec::new(),
+        };
+        Ok(Recorded {
+            commands: self.commands,
+            resources: Box::new(resources),
         })
     }
 
@@ -217,7 +232,13 @@ impl TrackedImages {
 }
 
 impl Recorded {
-    pub fn submit(self) -> Result<Submitted, Error> {
+    pub fn submit(mut self) -> Result<Submitted, Error> {
+        let used = std::mem::take(&mut *self.resources);
+        let holds = used.buffers.iter().cloned().map(BufferHold::new).collect();
+        *self.resources = UsedResources {
+            _holds: holds,
+            ..used
+        };
         let device = self.commands.device();
         let fence = Fence::new(device)?;
         let buffers = [self.commands.buffer];

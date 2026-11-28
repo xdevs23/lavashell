@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{CopyError, SwapchainProperty};
+use crate::{BufferError, CopyError, SwapchainProperty};
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use raw_window_handle::HandleError;
@@ -79,6 +79,8 @@ pub enum Error {
     },
     #[error(transparent)]
     Copy(#[from] CopyError),
+    #[error(transparent)]
+    Buffer(#[from] BufferError),
     #[error("the object belongs to another device")]
     ForeignObject,
     #[error("the device cannot create the image")]
@@ -189,6 +191,7 @@ impl NamesNextStep for Error {
             | Self::Present(result) => next_step_after(*result),
             Self::DuplicateDescriptor(_) => NextStep::FreeSystemResources,
             Self::Copy(error) => error.next_step(),
+            Self::Buffer(error) => error.next_step(),
             Self::DeviceName(_)
             | Self::DeviceNameEncoding(_)
             | Self::ApiVersion { .. }
@@ -224,7 +227,7 @@ impl NamesNextStep for Error {
     }
 }
 
-fn next_step_after(result: vk::Result) -> NextStep {
+pub(crate) fn next_step_after(result: vk::Result) -> NextStep {
     match result {
         vk::Result::ERROR_OUT_OF_HOST_MEMORY | vk::Result::ERROR_TOO_MANY_OBJECTS => {
             NextStep::FreeSystemResources
