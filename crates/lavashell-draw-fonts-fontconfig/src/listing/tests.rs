@@ -139,12 +139,96 @@ fn a_weakly_bound_alias_draws_after_the_strongly_requested_families_and_before_t
 }
 
 #[test]
-fn an_alias_bound_only_at_the_end_of_the_list_stays_absent() -> Result<(), TestError> {
+fn an_alias_bound_only_at_the_end_of_the_list_draws_after_the_next_requested_family_and_before_the_default_family()
+-> Result<(), TestError> {
     if child_test::running_as_child() {
-        assert!(FontconfigFonts.family_faces("Defaulting Sans")?.is_none());
+        let fonts = registered_font_set();
+        let bound_sans = first_drawn_face(&fonts, &["Bound Sans"]);
+        let default_sans = first_drawn_face(&fonts, &["Unnamed Default Sans"]);
+        assert_ne!(bound_sans, default_sans);
+        assert_eq!(
+            first_drawn_face(&fonts, &["Defaulting Sans", "Unnamed Default Sans"]),
+            default_sans
+        );
+        assert_eq!(first_drawn_face(&fonts, &["Defaulting Sans"]), bound_sans);
         return Ok(());
     }
     run_with_configuration("aliases.xml")
+}
+
+#[test]
+fn a_weak_alias_appended_after_the_family_every_list_gets_draws_the_default_family()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let fonts = registered_font_set();
+        let default_sans = first_drawn_face(&fonts, &["Unnamed Default Sans"]);
+        assert_ne!(first_drawn_face(&fonts, &["Bound Sans"]), default_sans);
+        assert_eq!(
+            first_drawn_face(&fonts, &["Late Defaulting Sans"]),
+            default_sans
+        );
+        return Ok(());
+    }
+    run_with_configuration("aliases.xml")
+}
+
+#[test]
+fn a_strong_alias_appended_after_the_list_draws_before_a_weak_alias_in_the_list()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let fonts = registered_font_set();
+        let bound_sans = first_drawn_face(&fonts, &["Bound Sans"]);
+        assert_ne!(
+            first_drawn_face(&fonts, &["Weak Default Alias"]),
+            bound_sans
+        );
+        assert_eq!(
+            first_drawn_face(&fonts, &["Weak Default Alias", "Strong Defaulting Sans"]),
+            bound_sans
+        );
+        return Ok(());
+    }
+    run_with_configuration("aliases.xml")
+}
+
+#[test]
+fn a_family_an_alias_appends_strongly_binds_although_every_list_gets_it_weakly()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let fonts = registered_font_set();
+        let default_sans = first_drawn_face(&fonts, &["Unnamed Default Sans"]);
+        assert_ne!(first_drawn_face(&fonts, &["sans-serif"]), default_sans);
+        assert_eq!(
+            first_drawn_face(&fonts, &["Strong Defaulting Sans"]),
+            default_sans
+        );
+        return Ok(());
+    }
+    run_with_configuration("strongly-defaulting.xml")
+}
+
+#[test]
+fn an_installed_family_whose_configuration_prefers_another_family_draws_the_preferred_family()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let preferred = files_of("Preferred Sans")?;
+        assert_ne!(preferred, []);
+        assert_eq!(files_of("Installed Sans")?, preferred);
+        return Ok(());
+    }
+    run_with_configuration("preferring.xml")
+}
+
+#[test]
+fn an_installed_family_whose_configuration_weakly_prefers_another_family_draws_its_own_faces()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let installed = files_of("Installed Sans")?;
+        assert_ne!(installed, []);
+        assert_ne!(installed, files_of("Preferred Sans")?);
+        return Ok(());
+    }
+    run_with_configuration("weakly-preferring.xml")
 }
 
 #[test]

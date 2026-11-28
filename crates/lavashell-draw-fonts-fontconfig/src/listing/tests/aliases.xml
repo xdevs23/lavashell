@@ -46,6 +46,18 @@
             <family>Bound Sans</family>
         </default>
     </alias>
+    <alias>
+        <family>Weak Default Alias</family>
+        <accept>
+            <family>Unnamed Default Sans</family>
+        </accept>
+    </alias>
+    <alias binding="strong">
+        <family>Strong Defaulting Sans</family>
+        <default>
+            <family>Bound Sans</family>
+        </default>
+    </alias>
     <match target="pattern">
         <test qual="all" name="family" compare="not_eq">
             <string>sans-serif</string>
@@ -57,6 +69,12 @@
             <string>sans-serif</string>
         </edit>
     </match>
+    <alias binding="same">
+        <family>Late Defaulting Sans</family>
+        <default>
+            <family>Bound Sans</family>
+        </default>
+    </alias>
     <alias binding="same">
         <family>sans-serif</family>
         <prefer>

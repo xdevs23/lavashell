@@ -14,6 +14,7 @@ pub enum ValueBinding {
     Weak,
 }
 
+#[derive(PartialEq, Eq)]
 pub struct SubstitutedFamily {
     pub name: CString,
     pub binding: ValueBinding,

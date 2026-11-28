@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+    <dir prefix="cwd">.</dir>
+    <match target="scan">
+        <edit name="family" mode="assign_replace">
+            <string>Preferred Sans</string>
+        </edit>
+    </match>
+    <match target="scan">
+        <test name="weight" compare="more_eq">
+            <const>bold</const>
+        </test>
+        <edit name="family" mode="assign_replace">
+            <string>Installed Sans</string>
+        </edit>
+    </match>
+    <alias binding="same">
+        <family>Installed Sans</family>
+        <prefer>
+            <family>Preferred Sans</family>
+        </prefer>
+    </alias>
+</fontconfig>

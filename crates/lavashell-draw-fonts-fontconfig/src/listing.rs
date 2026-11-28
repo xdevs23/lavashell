@@ -4,7 +4,8 @@ use fontconfig::{
     Pattern, UnicodeCoverage, list_fonts,
 };
 use lavashell_draw_fonts::{
-    FaceFile, FamilyBinding, FamilyFaces, FontSource, GenericFamily, QueryFailure,
+    BindingPlace, BindingStrength, FaceFile, FamilyBinding, FamilyFaces, FontSource, GenericFamily,
+    QueryFailure,
 };
 use lavashell_draw_fonts_fontconfig_substitution::{
     SubstitutedFamily, ValueBinding, read_substituted_families,
@@ -45,13 +46,7 @@ fn find_family_faces(
     name: &CStr,
     generic: bool,
 ) -> Result<Option<FamilyFaces>, FontconfigError> {
-    let installed = installed_faces(fontconfig, name)?;
-    if !installed.is_empty() {
-        return Ok(Some(bound_faces(installed, FamilyBinding::Strong)));
-    }
-    let mut bound: Vec<_> = (bound_families(fontconfig, name, generic)?.into_iter())
-        .map(|family| (family_binding(family.binding), family.name))
-        .collect();
+    let mut bound = bound_families(fontconfig, name, generic)?;
     bound.sort_by_key(|(binding, _)| binding.fallback_rank());
     for (binding, family) in bound {
         let faces = installed_faces(fontconfig, &family)?;
@@ -62,11 +57,16 @@ fn find_family_faces(
     Ok(None)
 }
 
-fn family_binding(binding: ValueBinding) -> FamilyBinding {
+fn binding_strength(binding: ValueBinding) -> BindingStrength {
     match binding {
-        ValueBinding::Strong => FamilyBinding::Strong,
-        ValueBinding::Weak => FamilyBinding::Weak,
+        ValueBinding::Strong => BindingStrength::Strong,
+        ValueBinding::Weak => BindingStrength::Weak,
     }
+}
+
+fn place_family(place: BindingPlace, family: SubstitutedFamily) -> (FamilyBinding, CString) {
+    let strength = binding_strength(family.binding);
+    (FamilyBinding { strength, place }, family.name)
 }
 
 fn bound_faces(files: Vec<FaceFile>, binding: FamilyBinding) -> FamilyFaces {
@@ -81,29 +81,75 @@ fn bound_families(
     fontconfig: &Fontconfig,
     name: &CStr,
     generic: bool,
-) -> Result<Vec<SubstitutedFamily>, FontconfigError> {
-    let bound = families_before_list_end(fontconfig, name)?;
-    if generic {
-        return Ok(bound);
-    }
-    let unbound = families_before_list_end(fontconfig, UNBOUND_NAME)?;
-    Ok(bound
-        .into_iter()
-        .filter(|family| !unbound.iter().any(|other| other.name == family.name))
-        .collect())
+) -> Result<Vec<(FamilyBinding, CString)>, FontconfigError> {
+    let bound = substitute_in_list(fontconfig, name)?;
+    let unbound = substitute_in_list(fontconfig, UNBOUND_NAME)?;
+    let added_in_list = if generic { Vec::new() } else { unbound.in_list };
+    let in_list = tell_entries_of_every_name(bound.in_list, added_in_list)
+        .filter_map(ListEntry::bound_by_name)
+        .map(|family| place_family(BindingPlace::InList, family));
+    let mut after_list = tell_entries_of_every_name(bound.after_list, unbound.after_list);
+    let before_every_name: Vec<_> = (after_list.by_ref())
+        .map_while(ListEntry::bound_by_name)
+        .collect();
+    let strong_after_every_name = (after_list.filter_map(ListEntry::bound_by_name))
+        .filter(|family| family.binding == ValueBinding::Strong);
+    let after_list = (before_every_name.into_iter())
+        .chain(strong_after_every_name)
+        .map(|family| place_family(BindingPlace::AfterList, family));
+    Ok(in_list.chain(after_list).collect())
 }
 
-fn families_before_list_end(
+enum ListEntry {
+    BoundByName(SubstitutedFamily),
+    AddedToEveryName,
+}
+
+impl ListEntry {
+    fn bound_by_name(self) -> Option<SubstitutedFamily> {
+        match self {
+            Self::BoundByName(family) => Some(family),
+            Self::AddedToEveryName => None,
+        }
+    }
+}
+
+fn tell_entries_of_every_name(
+    families: Vec<SubstitutedFamily>,
+    mut added_to_every_name: Vec<SubstitutedFamily>,
+) -> impl Iterator<Item = ListEntry> {
+    families.into_iter().map(move |family| {
+        match added_to_every_name
+            .iter()
+            .position(|added| *added == family)
+        {
+            Some(added) => {
+                let _each_added_entry_matches_once = added_to_every_name.swap_remove(added);
+                ListEntry::AddedToEveryName
+            }
+            None => ListEntry::BoundByName(family),
+        }
+    })
+}
+
+struct SubstitutedList {
+    in_list: Vec<SubstitutedFamily>,
+    after_list: Vec<SubstitutedFamily>,
+}
+
+fn substitute_in_list(
     fontconfig: &Fontconfig,
     name: &CStr,
-) -> Result<Vec<SubstitutedFamily>, FontconfigError> {
+) -> Result<SubstitutedList, FontconfigError> {
     let mut requested = family_pattern(fontconfig, name)?;
     requested.add_string(FC_FAMILY, LIST_END)?;
-    Ok(read_substituted_families(requested)?
-        .into_iter()
-        .take_while(|family| family.name.as_c_str() != LIST_END)
-        .filter(|family| family.name.as_c_str() != name)
-        .collect())
+    let mut families = read_substituted_families(requested)?.into_iter();
+    Ok(SubstitutedList {
+        in_list: (families.by_ref())
+            .take_while(|family| family.name.as_c_str() != LIST_END)
+            .collect(),
+        after_list: families.collect(),
+    })
 }
 
 fn installed_faces(
