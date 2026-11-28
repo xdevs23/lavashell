@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{Error, ExtensionSet, Extensions, Instance};
 use ash::vk;
+use lavashell_enum_values::flag_set;
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -9,10 +10,20 @@ pub struct PhysicalDevice<'i> {
     handle: vk::PhysicalDevice,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Features {
-    pub sampler_ycbcr_conversion: bool,
-    pub swapchain_maintenance1: bool,
+flag_set!(
+    pub enum DeviceFeature in Features {
+        SamplerYcbcrConversion,
+        SwapchainMaintenance,
+    }
+);
+
+impl DeviceFeature {
+    pub(crate) fn missing(self) -> Error {
+        match self {
+            Self::SamplerYcbcrConversion => Error::MissingYcbcrConversion,
+            Self::SwapchainMaintenance => Error::MissingSwapchainMaintenance,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -91,10 +102,11 @@ impl<'i> PhysicalDevice<'i> {
                 .ash()
                 .get_physical_device_features2(self.handle, &mut features);
         }
-        Ok(Features {
-            sampler_ycbcr_conversion: ycbcr.sampler_ycbcr_conversion == vk::TRUE,
-            swapchain_maintenance1: maintenance.swapchain_maintenance1 == vk::TRUE,
-        })
+        let offered = |feature: &DeviceFeature| match feature {
+            DeviceFeature::SamplerYcbcrConversion => ycbcr.sampler_ycbcr_conversion,
+            DeviceFeature::SwapchainMaintenance => maintenance.swapchain_maintenance1,
+        } == vk::TRUE;
+        Ok(DeviceFeature::ALL.into_iter().filter(offered).collect())
     }
 
     pub fn extensions(&self) -> Result<Extensions, Error> {

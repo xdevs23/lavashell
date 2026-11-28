@@ -2,7 +2,9 @@
 use super::PresentationBackend;
 use crate::Error;
 use ash::vk;
-use lavashell_vulkan::{ExtensionSet, Extensions, Instance, PhysicalDevice, Swapchain};
+use lavashell_vulkan::{
+    DeviceFeature, ExtensionSet, Extensions, Instance, PhysicalDevice, Swapchain,
+};
 use std::sync::Arc;
 
 pub(super) struct PickedDevice<'i> {
@@ -65,7 +67,7 @@ fn candidate<'i>(
     if backend.surface_extension().is_some() {
         let features = physical.features().map_err(Error::PhysicalDevice)?;
         let swapchain = extensions.require(&Swapchain::device_extensions());
-        if swapchain.is_err() || !features.swapchain_maintenance1 {
+        if swapchain.is_err() || !features.contains(DeviceFeature::SwapchainMaintenance) {
             return Ok(None);
         }
     }

@@ -32,7 +32,7 @@ pub use image::{Image, ImageDescription, ImageFormat};
 pub use image_memory::{Allocation, ImageMemory, Sharing};
 pub use instance::{HostInstance, Instance, InstanceRequest};
 pub use ownership::KeepAlive;
-pub use physical::{Features, HeapBudget, PhysicalDevice};
+pub use physical::{DeviceFeature, Features, HeapBudget, PhysicalDevice};
 pub use submission::{Submission, SyncFdSignal};
 pub use surface::{Presentation, Surface, Window};
 pub use swapchain::{

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::ownership::{KeepAlive, Ownership};
-use crate::{Error, ExtensionSet, Features, HostInstance, Instance, PhysicalDevice};
+use crate::{DeviceFeature, Error, ExtensionSet, Features, HostInstance, Instance, PhysicalDevice};
 use ash::vk;
 use lavashell_actor::lock_ignoring_poison;
 use std::ffi::CStr;
@@ -60,10 +60,16 @@ impl Device {
         let mut info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
             .enabled_extension_names(&names);
-        if request.features.sampler_ycbcr_conversion {
+        if request
+            .features
+            .contains(DeviceFeature::SamplerYcbcrConversion)
+        {
             info = info.push_next(&mut ycbcr);
         }
-        if request.features.swapchain_maintenance1 {
+        if request
+            .features
+            .contains(DeviceFeature::SwapchainMaintenance)
+        {
             info = info.push_next(&mut maintenance);
         }
         let instance = physical.instance();
@@ -167,17 +173,14 @@ impl Device {
 }
 
 fn require_features(physical: &PhysicalDevice<'_>, wanted: Features) -> Result<(), Error> {
-    if wanted == Features::default() {
+    if wanted.is_empty() {
         return Ok(());
     }
     let offered = physical.features()?;
-    if wanted.sampler_ycbcr_conversion && !offered.sampler_ycbcr_conversion {
-        return Err(Error::MissingYcbcrConversion);
+    match wanted.iter().find(|feature| !offered.contains(*feature)) {
+        Some(missing) => Err(missing.missing()),
+        None => Ok(()),
     }
-    if wanted.swapchain_maintenance1 && !offered.swapchain_maintenance1 {
-        return Err(Error::MissingSwapchainMaintenance);
-    }
-    Ok(())
 }
 
 impl ExtensionSet for Device {

@@ -42,7 +42,9 @@ use crate::{ContextState, Error};
 use ash::vk;
 use lavashell_core::prelude::PixelSize;
 use lavashell_platform::SurfaceAlpha;
-use lavashell_vulkan::{Device, DeviceRequest, ExtensionSet, Features, Instance, InstanceRequest};
+use lavashell_vulkan::{
+    Device, DeviceFeature, DeviceRequest, ExtensionSet, Features, Instance, InstanceRequest,
+};
 use painter_recipe::PainterRecipe;
 use skia_handoff::{SkiaContext, gpu_render_target};
 use skia_safe::Canvas;
@@ -232,14 +234,16 @@ fn create_device(
         .collect::<Vec<_>>();
     let wanted = backend.features();
     let offered = (picked.physical.features()).map_err(Error::PhysicalDevice)?;
+    let maintenance = backend
+        .surface_extension()
+        .map(|_| DeviceFeature::SwapchainMaintenance);
+    let presented = Features::new(maintenance);
     let request = DeviceRequest {
         queue_family: picked.family,
         extensions: &extensions,
-        features: Features {
-            sampler_ycbcr_conversion: wanted.sampler_ycbcr_conversion
-                && offered.sampler_ycbcr_conversion,
-            swapchain_maintenance1: backend.surface_extension().is_some(),
-        },
+        features: (wanted.without(DeviceFeature::SwapchainMaintenance))
+            .intersection(offered)
+            .union(presented),
     };
     Device::create(picked.physical, &request).map_err(Error::Device)
 }

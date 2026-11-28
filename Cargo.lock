@@ -3528,6 +3528,7 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "lavashell-actor",
+ "lavashell-enum-values",
  "lavashell-error-chain",
  "log",
  "raw-window-handle",

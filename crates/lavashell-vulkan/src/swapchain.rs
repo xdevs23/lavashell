@@ -2,7 +2,7 @@
 mod request;
 
 use crate::sync::Fence;
-use crate::{Device, Error, ExtensionSet, Presentation, Semaphore, Status, Surface};
+use crate::{Device, DeviceFeature, Error, ExtensionSet, Presentation, Semaphore, Status, Surface};
 use ash::vk;
 pub use request::{SwapchainProperty, SwapchainRequest};
 use std::ffi::CStr;
@@ -77,7 +77,7 @@ impl Swapchain {
         old: Option<&Self>,
     ) -> Result<Self, Error> {
         device.require(&Self::device_extensions())?;
-        if !device.features().swapchain_maintenance1 {
+        if !(device.features()).contains(DeviceFeature::SwapchainMaintenance) {
             return Err(Error::MissingSwapchainMaintenance);
         }
         if surface.presentation(device)? == Presentation::Unsupported {

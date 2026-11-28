@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 ash = { workspace = true, features = ["debug"] }
 lavashell-actor.workspace = true
+lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
 log.workspace = true
 raw-window-handle.workspace = true

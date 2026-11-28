@@ -12,7 +12,7 @@ use ash::vk;
 use lavashell_core::prelude::PixelSize;
 use lavashell_renderer::{Sampling, StreamImportHandle, StreamPixels, StreamRejection};
 use lavashell_vulkan::{
-    Allocation, Device, ExtensionSet, Image, ImageFormat, ImageMemory, Sharing,
+    Allocation, Device, DeviceFeature, ExtensionSet, Image, ImageFormat, ImageMemory, Sharing,
 };
 use skia_safe::gpu::{self, SurfaceOrigin, vk as skvk};
 use skia_safe::{AlphaType, ColorSpace, ColorType};
@@ -234,7 +234,8 @@ impl ForeignImporter {
     pub fn sampling<M: ForeignMemory>(&self, memory: M) -> Sampling<SampledMemory<M>> {
         let description = memory.description();
         let foreign = &description.format;
-        let ycbcr_conversion = self.device.features().sampler_ycbcr_conversion;
+        let ycbcr_conversion =
+            (self.device.features()).contains(DeviceFeature::SamplerYcbcrConversion);
         let format = match import_format(foreign, ycbcr_conversion) {
             Ok(format) => format,
             Err(rejection) => return Sampling::Rejected(rejection),

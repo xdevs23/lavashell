@@ -4,7 +4,7 @@ use crate::{ContextState, Error};
 use ash::vk::{self, Handle};
 use lavashell_enum_values::enum_with_values;
 use lavashell_renderer::RasterMode;
-use lavashell_vulkan::Device;
+use lavashell_vulkan::{Device, DeviceFeature};
 use skia_safe::gpu::{self, DirectContext, SurfaceOrigin, vk as skvk};
 use skia_safe::{ColorSpace, ColorType, ImageInfo, Surface};
 use std::ffi::{CStr, c_void};
@@ -38,7 +38,9 @@ impl<'a> SkiaDevice<'a> {
         let instance = device.instance();
         let ycbcr_conversion = match ycbcr_conversion {
             YcbcrConversion::Off => false,
-            YcbcrConversion::AsEnabledOnDevice => device.features().sampler_ycbcr_conversion,
+            YcbcrConversion::AsEnabledOnDevice => {
+                (device.features()).contains(DeviceFeature::SamplerYcbcrConversion)
+            }
         };
         // SAFETY: The handle only moves into the returned value, and `direct_context` is the one function that reads
         // it. The contract of `direct_context` is the contract of `queue_handle`: the submissions of the Skia context
