@@ -129,6 +129,22 @@ fn a_physical_device_names_the_driver_that_runs_it() -> Result<(), TestError> {
 }
 
 #[test]
+fn an_instance_finds_a_physical_device_by_its_driver_and_lists_the_drivers_it_found_otherwise()
+-> Result<(), TestError> {
+    let instance = instance()?;
+    let (physical, _family) = graphics_device(&instance)?;
+    let driver = physical.driver_id()?;
+    let found = instance.physical_device_with_driver(driver)?;
+    assert_eq!(found.driver_id()?, driver);
+    let unknown = vk::DriverId::from_raw(i32::MAX);
+    assert!(matches!(
+        instance.physical_device_with_driver(unknown),
+        Err(Error::MissingDriver { wanted, found }) if wanted == unknown && found.contains(&driver)
+    ));
+    Ok(())
+}
+
+#[test]
 fn a_device_without_a_requested_extension_is_refused() {
     let created = device_with(&[c"VK_LAVASHELL_absent"]);
     assert!(matches!(

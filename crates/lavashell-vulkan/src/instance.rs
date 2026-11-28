@@ -83,6 +83,19 @@ impl Instance {
             .collect())
     }
 
+    pub fn physical_device_with_driver(
+        self: &Arc<Self>,
+        wanted: vk::DriverId,
+    ) -> Result<PhysicalDevice<'_>, Error> {
+        let devices = self.physical_devices()?;
+        let found = (devices.iter())
+            .map(PhysicalDevice::driver_id)
+            .collect::<Result<Vec<_>, _>>()?;
+        (devices.into_iter().zip(&found))
+            .find_map(|(device, driver)| (*driver == wanted).then_some(device))
+            .ok_or(Error::MissingDriver { wanted, found })
+    }
+
     #[must_use]
     pub fn ash(&self) -> &ash::Instance {
         self.handle.handle()

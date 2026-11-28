@@ -19,6 +19,11 @@ pub enum Error {
     CreateInstance(#[source] vk::Result),
     #[error("cannot list the physical devices")]
     PhysicalDevices(#[source] vk::Result),
+    #[error("no physical device runs on the driver {wanted:?}, only on {found:?}")]
+    MissingDriver {
+        wanted: vk::DriverId,
+        found: Vec<vk::DriverId>,
+    },
     #[error("cannot list the extensions of the physical device")]
     DeviceExtensions(#[source] vk::Result),
     #[error("the name of the physical device is not terminated")]
@@ -253,6 +258,7 @@ impl NamesNextStep for Error {
             Self::DeviceName(_)
             | Self::DeviceNameEncoding(_)
             | Self::ApiVersion { .. }
+            | Self::MissingDriver { .. }
             | Self::MissingExtension(_)
             | Self::MissingYcbcrConversion
             | Self::MissingSwapchainMaintenance
