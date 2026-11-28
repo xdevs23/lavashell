@@ -77,8 +77,8 @@ pub enum Error {
     ImportScene(#[source] lavashell_vulkan::Error),
     #[error("cannot acquire a scene image from the producer that made it")]
     AcquireScene(#[source] lavashell_vulkan::Error),
-    #[error("the scene image is imported again before the renderer handed it back")]
-    SceneInUse,
+    #[error("the scene image was handed back to its producer before the import")]
+    SceneHandedBack,
     #[error("Skia cannot wrap an imported scene image")]
     WrapScene,
     #[error(
@@ -310,7 +310,7 @@ impl NamesNextStep for Error {
             | Self::SkiaHandoff(_)
             | Self::SceneFormat(_)
             | Self::SceneSize(_)
-            | Self::SceneInUse
+            | Self::SceneHandedBack
             | Self::SceneMailboxFull
             | Self::StaleScene { .. }
             | Self::EmbeddedFormat(_)

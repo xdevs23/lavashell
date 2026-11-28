@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use lavashell_actor::{Latest, Publication, lock_ignoring_poison};
 use lavashell_renderer_vulkan::ExternalImage;
 use lavashell_renderer_vulkan::vulkan::SceneLease;
+use lavashell_vulkan::ExternalRelease;
 use std::{
     sync::{
         Arc, Mutex,
@@ -29,19 +30,17 @@ impl CompletedFrame {
     }
 }
 
-pub(super) struct Lease {
-    _return: ReturnTarget,
-    _image: Arc<lavashell_vulkan::Image>,
+pub(super) struct Lease(ReturnTarget);
+
+impl SceneLease for Lease {
+    fn hand_back(&self, release: ExternalRelease) {
+        locked(&self.0.0.returned, |returned| *returned = Some(release));
+    }
 }
 
-impl SceneLease for Lease {}
-
 impl Lease {
-    pub fn new(target: ReturnTarget, image: Arc<lavashell_vulkan::Image>) -> Arc<Self> {
-        Arc::new(Self {
-            _return: target,
-            _image: image,
-        })
+    pub fn new(target: ReturnTarget) -> Arc<Self> {
+        Arc::new(Self(target))
     }
 }
 
@@ -70,19 +69,29 @@ pub(super) enum TargetPhase {
     Exported,
 }
 
-pub(super) struct TargetState(Mutex<TargetPhase>);
+pub(super) struct TargetState {
+    phase: Mutex<TargetPhase>,
+    returned: Mutex<Option<ExternalRelease>>,
+}
 
 impl TargetState {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self(Mutex::new(TargetPhase::Free)))
+        Arc::new(Self {
+            phase: Mutex::new(TargetPhase::Free),
+            returned: Mutex::new(None),
+        })
     }
 
     pub fn get(&self) -> TargetPhase {
-        locked(&self.0, |phase| *phase)
+        locked(&self.phase, |phase| *phase)
     }
 
     pub fn set(&self, phase: TargetPhase) {
-        locked(&self.0, |current| *current = phase);
+        locked(&self.phase, |current| *current = phase);
+    }
+
+    pub fn take_returned(&self) -> Option<ExternalRelease> {
+        locked(&self.returned, Option::take)
     }
 }
 

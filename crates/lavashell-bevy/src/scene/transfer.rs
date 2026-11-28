@@ -4,18 +4,16 @@ use crate::Error;
 use ash::vk;
 use lavashell_renderer_vulkan::vulkan::{PendingRelease, SceneLease};
 use lavashell_vulkan::{
-    Commands, ExportableImage, Image, ImageState, QueueFamily, Recorded, Recording, Status,
-    Submitted,
+    Commands, ExportableImage, ExternalRelease, Image, ImageState, QueueFamily, Recorded,
+    Recording, Status, Submitted,
 };
 use std::sync::Arc;
-
-const RELEASED: ImageState = ImageState::new(vk::ImageLayout::GENERAL, QueueFamily::External);
 
 const COPIED_OUT: ImageState =
     ImageState::new(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, QueueFamily::Device);
 
 pub(super) fn release(
-    image: &ExportableImage,
+    image: ExportableImage,
     commands: Commands,
     lease: Arc<dyn SceneLease>,
 ) -> Result<PendingRelease, Error> {
@@ -56,28 +54,26 @@ impl Transfer {
     }
 
     pub fn initialize(self) -> Result<Self, Error> {
-        self.submit(Error::InitializeScene, |recording, image| {
+        let (transfer, ()) = self.submit(Error::InitializeScene, |recording, image| {
             recording.discard(image, vk::ImageLayout::TRANSFER_DST_OPTIMAL)?;
             recording.clear(image, vk::ClearColorValue::default())
-        })
+        })?;
+        Ok(transfer)
     }
 
-    pub fn acquire(self) -> Result<Self, Error> {
+    pub fn reacquire(self, release: ExternalRelease) -> Result<(Self, ExportableImage), Error> {
         self.submit(Error::AcquireScene, |recording, image| {
-            // SAFETY: The state of an image returned by the consumer is a promise of the consumer. lavashell-vulkan
-            // cannot check that promise, because its recording API cannot read the state of an image. The ring selects
-            // a released target again only after the consumer has dropped its last lease. The consumer drops that lease
-            // only after its own release of the image in `RELEASED` is complete.
-            unsafe { recording.assume(image, RELEASED) }?;
-            recording.transition(image, COPIED_OUT)
+            let returned = recording.reacquire(release)?;
+            recording.transition(image, COPIED_OUT)?;
+            Ok(returned)
         })
     }
 
-    fn submit(
+    fn submit<T>(
         self,
         failed: fn(lavashell_vulkan::Error) -> Error,
-        record: impl FnOnce(&mut Recording, &Arc<Image>) -> Result<(), lavashell_vulkan::Error>,
-    ) -> Result<Self, Error> {
+        record: impl FnOnce(&mut Recording, &Arc<Image>) -> Result<T, lavashell_vulkan::Error>,
+    ) -> Result<(Self, T), Error> {
         let commands = match self.state {
             TransferState::Idle(commands) => commands,
             TransferState::Submitted(submitted) => {
@@ -88,15 +84,16 @@ impl Transfer {
             }
         };
         let mut recording = commands.record().map_err(failed)?;
-        record(&mut recording, &self.image).map_err(failed)?;
+        let recorded = record(&mut recording, &self.image).map_err(failed)?;
         let submitted = recording
             .finish()
             .and_then(Recorded::submit)
             .map_err(failed)?;
-        Ok(Self {
+        let transfer = Self {
             image: self.image,
             state: TransferState::Submitted(submitted),
-        })
+        };
+        Ok((transfer, recorded))
     }
 }
 

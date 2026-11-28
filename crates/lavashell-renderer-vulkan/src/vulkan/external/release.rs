@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{ExternalImage, RELEASED, SceneLease};
+use super::{ExternalImage, SceneLease};
 use crate::Error;
-use lavashell_vulkan::{Commands, ExportableImage, Recorded, Recording, Status, Submitted};
+use lavashell_vulkan::{Commands, ExportableImage, PendingExternalRelease, Recording, Status};
 use std::sync::Arc;
 
 pub struct PendingRelease {
-    submitted: Submitted,
-    image: ExportableImage,
+    release: PendingExternalRelease,
     lease: Arc<dyn SceneLease>,
 }
 
@@ -23,37 +22,25 @@ pub enum ReleaseProgress {
 
 impl PendingRelease {
     pub fn submit(
-        mut recording: Recording,
-        image: &ExportableImage,
+        recording: Recording,
+        image: ExportableImage,
         lease: Arc<dyn SceneLease>,
     ) -> Result<Self, Error> {
-        recording
-            .transition(image.image(), RELEASED)
-            .map_err(Error::ExportScene)?;
-        let submitted = recording
-            .finish()
-            .and_then(Recorded::submit)
-            .map_err(Error::ExportScene)?;
-        Ok(Self {
-            submitted,
-            image: image.clone(),
-            lease,
-        })
+        let release = (image.release(recording)).map_err(Error::ExportScene)?;
+        Ok(Self { release, lease })
     }
 
     pub fn poll(self) -> Result<ReleaseProgress, Error> {
-        match self.submitted.status().map_err(Error::ExportScene)? {
+        match self.release.status().map_err(Error::ExportScene)? {
             Status::Pending => Ok(ReleaseProgress::Pending(self)),
             Status::Complete => self.wait().map(ReleaseProgress::Complete),
         }
     }
 
     pub fn wait(self) -> Result<CompletedRelease, Error> {
-        let commands = self.submitted.reclaim().map_err(Error::ExportScene)?;
-        let owner = Arc::downgrade(self.image.image());
+        let (release, commands) = self.release.finish().map_err(Error::ExportScene)?;
         let image = ExternalImage {
-            export: self.image.export().map_err(Error::ExportScene)?,
-            owner,
+            release: Some(release),
             lease: self.lease,
         };
         Ok(CompletedRelease { image, commands })

@@ -8,6 +8,7 @@ mod device;
 mod error;
 mod export;
 mod extensions;
+mod external_release;
 mod fd;
 mod feature_requests;
 mod foreign_memory;
@@ -48,6 +49,7 @@ pub use device::{Device, DeviceRequest, HostDevice};
 pub use error::Error;
 pub use export::{ExportableImage, OpaqueFdExport};
 pub use extensions::{ExtensionSet, Extensions};
+pub use external_release::{ExternalRelease, HeldImage, ImportedImage, PendingExternalRelease};
 pub use feature_requests::{DeviceFeatureRequests, RequestableFeature};
 pub use foreign_memory::{
     ForeignFormat, ForeignHandle, ForeignMemory, ForeignMemoryDescription, ForeignSampling,

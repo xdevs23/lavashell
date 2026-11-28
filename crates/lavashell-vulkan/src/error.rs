@@ -122,6 +122,10 @@ pub enum Error {
     DifferentDevice,
     #[error("the exported memory does not contain the image")]
     ExportedMemoryMismatch,
+    #[error("the release belongs to an image other than the imported one")]
+    ForeignRelease,
+    #[error("the image is released to another device")]
+    ReleasedImage,
     #[error("the foreign memory does not report a Vulkan format")]
     ForeignWithoutFormat,
     #[error("the foreign memory does not report an external format")]
@@ -251,6 +255,8 @@ impl NamesNextStep for Error {
             | Self::ImageExtent
             | Self::DifferentDevice
             | Self::ExportedMemoryMismatch
+            | Self::ForeignRelease
+            | Self::ReleasedImage
             | Self::ExternalFormatUsage(_)
             | Self::TimestampDuration(_)
             | Self::DestroyedWindow

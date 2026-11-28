@@ -4,7 +4,7 @@ use crate::{ContextState, Error};
 use ash::vk::{self, Handle};
 use lavashell_enum_values::enum_with_values;
 use lavashell_renderer::RasterMode;
-use lavashell_vulkan::{Device, DeviceFeature};
+use lavashell_vulkan::{Device, DeviceFeature, Image, ImageState, Recording};
 use skia_safe::gpu::{self, DirectContext, SurfaceOrigin, vk as skvk};
 use skia_safe::{ColorSpace, ColorType, ImageInfo, Surface};
 use std::ffi::{CStr, c_void};
@@ -222,6 +222,19 @@ pub(super) fn set_texture_states<'a>(
     }
     submit_recorded(context)?;
     if accepted { Ok(()) } else { Err(refused) }
+}
+
+/// # Safety
+/// The work that Skia submitted last leaves `image` in `state` on the device queue. That work makes every write to the
+/// image available.
+pub(super) unsafe fn assume_skia_state(
+    recording: &mut Recording,
+    image: &Arc<Image>,
+    state: ImageState,
+) -> Result<(), lavashell_vulkan::Error> {
+    // SAFETY: The caller guarantees that the work submitted before leaves the image in `state` on this queue. Skia
+    // tracks the image layout apart from lavashell-vulkan, so `assume` declares that layout.
+    unsafe { recording.assume(image, state) }
 }
 
 pub(super) fn context_state(context: &mut DirectContext) -> ContextState {

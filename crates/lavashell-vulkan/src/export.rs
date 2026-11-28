@@ -6,7 +6,6 @@ use ash::vk;
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
-#[derive(Clone)]
 pub struct ExportableImage {
     image: Arc<Image>,
     description: ImageDescription,

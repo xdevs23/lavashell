@@ -217,8 +217,22 @@ impl Recording {
     }
 
     fn track(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
+        if image.is_released() {
+            return Err(Error::ReleasedImage);
+        }
+        self.take_over(image, state)
+    }
+
+    pub(crate) fn take_over(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
         self.commands.device().require_same_device(image.device())?;
+        image.set_released(false);
         self.images.set(image, Tracked::settled(state));
+        Ok(())
+    }
+
+    pub(crate) fn hand_over(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
+        self.transition(image, state)?;
+        image.set_released(true);
         Ok(())
     }
 }

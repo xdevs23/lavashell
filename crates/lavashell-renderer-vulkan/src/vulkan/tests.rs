@@ -11,12 +11,13 @@ use lavashell_renderer::{
     Collected, CompletionStatus, Fonts, GpuSampleTimer, SampleKind, SampleTag,
 };
 use lavashell_vulkan::{
-    Commands, DeviceFeatureRequests, HostImage, Image, ImageDescription, ImageState,
-    PhysicalDevice, Presentation, QueueFamily, Recording, RequestableFeature, Semaphore,
+    Commands, DeviceFeatureRequests, ExportableImage, ExternalRelease, HostImage, Image,
+    ImageDescription, ImageState, PhysicalDevice, Presentation, QueueFamily, Recording,
+    RequestableFeature, Semaphore,
 };
 use skia_safe::ColorType;
 use skia_safe::gpu::{SurfaceOrigin, vk as skvk};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 const SURFACE: TestSurface = TestSurface::new(8, 8);
@@ -47,9 +48,28 @@ pub(super) fn description(format: vk::Format) -> ImageDescription {
     }
 }
 
-pub(super) struct TestLease;
+#[derive(Default)]
+pub(super) struct TestLease(Mutex<Option<ExternalRelease>>);
 
-impl SceneLease for TestLease {}
+impl SceneLease for TestLease {
+    fn hand_back(&self, release: ExternalRelease) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(release);
+    }
+}
+
+impl TestLease {
+    pub fn handed_back(&self) -> Option<ExternalRelease> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    pub fn returned(&self, producer: &Arc<Device>) -> Result<ExportableImage, TestError> {
+        let release = (self.handed_back()).ok_or(TestError::Missing("handed back scene image"))?;
+        let mut recording = Commands::new(producer)?.record()?;
+        let image = recording.reacquire(release)?;
+        drop(recording.finish()?.submit()?.reclaim()?);
+        Ok(image)
+    }
+}
 
 pub(super) fn cleared_red(image: &Arc<Image>) -> Result<Recording, TestError> {
     let mut recording = Commands::new(image.device())?.record()?;
@@ -316,8 +336,11 @@ fn an_image_exported_by_another_device_is_drawn_without_a_copy() -> Result<(), T
         producer.context.device(),
         &description(vk::Format::R8G8B8A8_SRGB),
     )?;
-    let external =
-        ExternalImage::release(cleared_red(source.image())?, &source, Arc::new(TestLease))?;
+    let external = ExternalImage::release(
+        cleared_red(source.image())?,
+        source,
+        Arc::new(TestLease::default()),
+    )?;
     let pending = consumer.import_scene(external, 1, Duration::ZERO)?;
     assert_eq!(pending.completion.status()?, CompletionStatus::Complete);
     let mut painter = consumer.painter(&Fonts::new(lavashell_renderer::SystemFonts::default()))?;

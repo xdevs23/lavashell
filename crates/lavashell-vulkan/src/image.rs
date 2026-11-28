@@ -7,6 +7,7 @@ use ash::vk;
 use std::ffi::CStr;
 use std::os::fd::{AsRawFd, IntoRawFd};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageDescription {
@@ -31,6 +32,7 @@ pub struct Image {
     format: ImageFormat,
     extent: vk::Extent2D,
     usage: vk::ImageUsageFlags,
+    released: AtomicBool,
 }
 
 struct ImageHandle {
@@ -124,6 +126,7 @@ impl Image {
             format,
             extent,
             usage,
+            released: AtomicBool::new(false),
         })
     }
 
@@ -155,6 +158,14 @@ impl Image {
                 usage: self.usage,
             })
         }
+    }
+
+    pub(crate) fn is_released(&self) -> bool {
+        self.released.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_released(&self, released: bool) {
+        self.released.store(released, Ordering::Relaxed);
     }
 
     pub(crate) fn allocation(&self) -> Allocation {

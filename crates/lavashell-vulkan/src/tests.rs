@@ -144,39 +144,89 @@ fn a_device_enables_the_requested_features_that_the_physical_device_supports()
     Ok(())
 }
 
-#[test]
-fn a_cleared_image_is_released_and_imported_by_another_device() -> Result<(), TestError> {
-    let producer = device()?;
-    let consumer = device()?;
-    let exportable = Image::exportable(&producer, &description())?;
-    let image = exportable.image();
-    let mut recording = Commands::new(&producer)?.record()?;
-    recording.discard(image, vk::ImageLayout::TRANSFER_DST_OPTIMAL)?;
+fn released_red(exportable: ExportableImage) -> Result<ExternalRelease, TestError> {
+    let image = exportable.image().clone();
+    let mut recording = Commands::new(image.device())?.record()?;
+    recording.discard(&image, vk::ImageLayout::TRANSFER_DST_OPTIMAL)?;
     let red = vk::ClearColorValue {
         float32: [1.0, 0.0, 0.0, 1.0],
     };
-    recording.clear(image, red)?;
-    let released = ImageState::new(vk::ImageLayout::GENERAL, QueueFamily::External);
-    recording.transition(image, released)?;
-    let commands = recording.finish()?.submit()?.reclaim()?;
-    assert!(Arc::ptr_eq(commands.device(), &producer));
-    let export = exportable.export()?;
-    assert_eq!(export.description(), description());
-    assert_eq!(export.allocation(), image.allocation());
-    let imported = Image::import(&consumer, &export.try_clone()?)?;
-    assert_eq!(imported.allocation(), export.allocation());
+    recording.clear(&image, red)?;
+    let (release, commands) = exportable.release(recording)?.finish()?;
+    assert!(Arc::ptr_eq(commands.device(), image.device()));
+    Ok(release)
+}
+
+#[test]
+fn a_cleared_image_is_released_imported_by_another_device_and_returned() -> Result<(), TestError> {
+    let producer = device()?;
+    let consumer = device()?;
+    let exportable = Image::exportable(&producer, &description())?;
+    let allocation = exportable.image().allocation();
+    let release = released_red(exportable)?;
+    assert_eq!(release.description(), description());
+    let imported = ImportedImage::new(&consumer, &release)?;
+    assert_eq!(imported.image().allocation(), allocation);
     let mut recording = Commands::new(&consumer)?.record()?;
-    // SAFETY: no check can confirm the state of an image released by another device. The release recorded on
-    // `producer` above is complete: it moved the image in GENERAL to the external queue family and made its writes
-    // available.
-    unsafe { recording.assume(&imported, released) }?;
+    let held = recording.acquire(&imported, release)?;
     let sampled = ImageState::new(
         vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         QueueFamily::Device,
     );
-    recording.transition(&imported, sampled)?;
-    let commands = recording.finish()?.submit()?.reclaim()?;
+    recording.transition(held.image(), sampled)?;
+    let (returned, commands) = held.release(recording)?.finish()?;
     assert!(Arc::ptr_eq(commands.device(), &consumer));
+    let mut recording = Commands::new(&producer)?.record()?;
+    let exportable = recording.reacquire(returned)?;
+    recording.transition(exportable.image(), sampled)?;
+    let commands = recording.finish()?.submit()?.reclaim()?;
+    assert!(Arc::ptr_eq(commands.device(), &producer));
+    released_red(exportable).map(drop)
+}
+
+#[test]
+fn a_released_image_is_not_recorded_on_until_it_returns() -> Result<(), TestError> {
+    let producer = device()?;
+    let exportable = Image::exportable(&producer, &description())?;
+    let image = exportable.image().clone();
+    let release = released_red(exportable)?;
+    let mut recording = Commands::new(&producer)?.record()?;
+    assert!(matches!(
+        recording.discard(&image, vk::ImageLayout::GENERAL),
+        Err(Error::ReleasedImage)
+    ));
+    let _returned_to_the_producer = recording.reacquire(release)?;
+    recording.discard(&image, vk::ImageLayout::GENERAL)?;
+    Ok(())
+}
+
+#[test]
+fn an_imported_image_is_not_recorded_on_before_its_release_is_acquired() -> Result<(), TestError> {
+    let producer = device()?;
+    let consumer = device()?;
+    let release = released_red(Image::exportable(&producer, &description())?)?;
+    let imported = ImportedImage::new(&consumer, &release)?;
+    let mut recording = Commands::new(&consumer)?.record()?;
+    assert!(matches!(
+        recording.discard(imported.image(), vk::ImageLayout::GENERAL),
+        Err(Error::ReleasedImage)
+    ));
+    let held = recording.acquire(&imported, release)?;
+    recording.discard(held.image(), vk::ImageLayout::GENERAL)?;
+    Ok(())
+}
+
+#[test]
+fn a_release_of_another_image_is_not_acquired() -> Result<(), TestError> {
+    let producer = device()?;
+    let consumer = device()?;
+    let released = || released_red(Image::exportable(&producer, &description())?);
+    let imported = ImportedImage::new(&consumer, &released()?)?;
+    let mut recording = Commands::new(&consumer)?.record()?;
+    assert!(matches!(
+        recording.acquire(&imported, released()?),
+        Err(Error::ForeignRelease)
+    ));
     Ok(())
 }
 

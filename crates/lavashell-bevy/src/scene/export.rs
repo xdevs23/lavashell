@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
     CompletedFrame, SCENE_FORMAT, SCENE_USAGE, SceneBridge,
-    bridge::{Lease, ReturnTarget},
+    bridge::{Lease, ReturnTarget, TargetState},
     producer::{ScenePublication, SceneSize, Selection, Targets},
     transfer::{self, Transfer},
 };
@@ -25,14 +25,13 @@ use std::{collections::BTreeMap, sync::Arc, time::Instant};
 type TargetId = bevy::asset::AssetId<bevy::image::Image>;
 
 struct Slot {
-    image: ExportableImage,
     setup: Transfer,
     texture: Option<Texture>,
     release: Release,
 }
 
 enum Release {
-    Ready(Commands),
+    Ready(Commands, ExportableImage),
     Pending(PendingExport),
     Released(Commands),
 }
@@ -87,34 +86,48 @@ impl Slot {
         let commands = || Commands::new(device).map_err(Error::TransferCommands);
         Ok(Self {
             setup: Transfer::new(image.image().clone(), commands()?).initialize()?,
-            release: Release::Ready(commands()?),
+            release: Release::Ready(commands()?, image),
             texture: None,
-            image,
         })
     }
 
-    fn install(self, device: &RenderDevice, choice: Choice) -> Result<Self, Error> {
+    fn reclaim(self, choice: Choice, target: &TargetState) -> Result<Option<Self>, Error> {
+        let Release::Released(commands) = self.release else {
+            return Ok(Some(self));
+        };
+        if choice == Choice::Unselected {
+            return Ok(Some(Self {
+                release: Release::Released(commands),
+                ..self
+            }));
+        }
+        let Some(returned) = target.take_returned() else {
+            return Ok(None);
+        };
+        let (setup, image) = self.setup.reacquire(returned)?;
+        Ok(Some(Self {
+            setup,
+            texture: self.texture,
+            release: Release::Ready(commands, image),
+        }))
+    }
+
+    fn install(self, device: &RenderDevice) -> Result<Self, Error> {
         let Self {
-            image,
             setup,
             mut texture,
             release,
         } = self;
-        if texture.is_none() && setup.status()? == Status::Complete {
+        if texture.is_none()
+            && setup.status()? == Status::Complete
+            && let Release::Ready(_, image) = &release
+        {
             // SAFETY: The texture is created only after the setup that cleared the image is complete, as the status
             // check above confirms. The contents of the image are therefore initialized.
-            let wrapped =
-                unsafe { wrap_external_image(device, &image, SCENE_FORMAT, SCENE_USAGE) }?;
+            let wrapped = unsafe { wrap_external_image(device, image, SCENE_FORMAT, SCENE_USAGE) }?;
             texture = Some(wrapped);
         }
-        let (setup, release) = match release {
-            Release::Released(commands) if choice == Choice::Selected => {
-                (setup.acquire()?, Release::Ready(commands))
-            }
-            release => (setup, release),
-        };
         Ok(Self {
-            image,
             setup,
             texture,
             release,
@@ -122,12 +135,11 @@ impl Slot {
     }
 
     fn release(self, returned: ReturnTarget, scene: CapturedScene) -> Result<Self, Error> {
-        let Release::Ready(commands) = self.release else {
+        let Release::Ready(commands, image) = self.release else {
             return Err(Error::PendingTransfer);
         };
         returned.exported();
-        let lease = Lease::new(returned, self.image.image().clone());
-        let release = transfer::release(&self.image, commands, lease)?;
+        let release = transfer::release(image, commands, Lease::new(returned))?;
         Ok(Self {
             release: Release::Pending(PendingExport { release, scene }),
             ..self
@@ -242,9 +254,13 @@ pub(super) fn install(
     let mut waiting = targets.current.iter().chain(&targets.retired);
     let outcome: Result<(), Error> = waiting.by_ref().try_for_each(|target| {
         let id = target.image.id();
-        let slot = (previous.remove(&id)).map_or_else(|| Slot::open(export, target.size), Ok)?;
         let choice = Choice::from(selected == Some(id));
-        installed.extend([(id, slot.install(device, choice)?)]);
+        let kept = match previous.remove(&id) {
+            Some(slot) => slot.reclaim(choice, &target.state)?,
+            None => None,
+        };
+        let slot = kept.map_or_else(|| Slot::open(export, target.size), Ok)?;
+        installed.extend([(id, slot.install(device)?)]);
         Ok(())
     });
     installed.extend(waiting.filter_map(|target| {
