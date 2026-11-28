@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod copy;
+mod pass;
 mod transition;
 
 use crate::buffer::BufferHold;
 use crate::sync::Fence;
-use crate::{Buffer, Device, Error, Image, Status, Submission};
+use crate::{Buffer, Device, Error, Image, KeepAlive, Status, Submission};
 use ash::vk;
 pub use copy::{CopyError, CopyExtent};
+pub use pass::RenderPassRecording;
 use std::sync::Arc;
 use transition::{Access, Tracked};
 pub use transition::{ImageState, QueueFamily};
@@ -25,6 +27,7 @@ pub struct Recording {
     commands: Commands,
     images: TrackedImages,
     buffers: Vec<Arc<Buffer>>,
+    kept_alive: Vec<KeepAlive>,
 }
 
 #[derive(Default)]
@@ -41,6 +44,7 @@ pub struct Recorded {
 struct UsedResources {
     _images: Vec<Arc<Image>>,
     buffers: Vec<Arc<Buffer>>,
+    _kept_alive: Vec<KeepAlive>,
     _holds: Vec<BufferHold>,
 }
 
@@ -92,6 +96,7 @@ impl Commands {
             commands: self,
             images: TrackedImages::default(),
             buffers: Vec::new(),
+            kept_alive: Vec::new(),
         })
     }
 
@@ -192,6 +197,7 @@ impl Recording {
                 .map(|(image, _)| image)
                 .collect(),
             buffers: self.buffers,
+            _kept_alive: self.kept_alive,
             _holds: Vec::new(),
         };
         Ok(Recorded {

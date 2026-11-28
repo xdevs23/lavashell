@@ -5,7 +5,7 @@ use lavashell_enum_values::enum_with_values;
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(crate) enum ColorFormat {
+    pub enum ColorFormat {
         R8G8B8A8Unorm,
         R8G8B8A8Srgb,
         B8G8R8A8Unorm,
@@ -16,7 +16,7 @@ enum_with_values! {
         R16G16B16A16Sfloat,
     }
 
-    const ALL;
+    pub const ALL;
 }
 
 impl ColorFormat {
@@ -24,7 +24,8 @@ impl ColorFormat {
         (Self::ALL.into_iter()).find(|color| ImageFormat::Known(color.format()) == format)
     }
 
-    const fn format(self) -> vk::Format {
+    #[must_use]
+    pub const fn format(self) -> vk::Format {
         match self {
             Self::R8G8B8A8Unorm => vk::Format::R8G8B8A8_UNORM,
             Self::R8G8B8A8Srgb => vk::Format::R8G8B8A8_SRGB,

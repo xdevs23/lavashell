@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::render_pass::{Fixture, fixture, fragment_only, mask_range};
+use super::*;
+use crate::pipeline::require_descriptor_limits;
+use std::num::NonZeroU32;
+
+const DUAL_SOURCE_SHADER: &str = "
+enable dual_source_blending;
+
+struct Output {
+    @location(0) @blend_src(0) color: vec4<f32>,
+    @location(0) @blend_src(1) coverage: vec4<f32>,
+}
+
+@fragment
+fn dual() -> Output {
+    return Output(vec4<f32>(1.0), vec4<f32>(1.0));
+}
+";
+
+fn masked_layout(fixture: &Fixture) -> Result<Arc<PipelineLayout>, TestError> {
+    let set_layouts = vec![fixture.storage_layout()?];
+    Ok(PipelineLayout::new(
+        &fixture.device,
+        set_layouts,
+        vec![mask_range()?],
+    )?)
+}
+
+fn create(
+    fixture: &Fixture,
+    layout: &Arc<PipelineLayout>,
+    vertex: &ShaderModule,
+    fragment: &ShaderModule,
+    blend: Option<Blend>,
+) -> Result<Arc<GraphicsPipeline>, Error> {
+    let spec = GraphicsPipelineSpec {
+        vertex,
+        fragment,
+        blend,
+    };
+    GraphicsPipeline::new(&fixture.pass, layout, spec)
+}
+
+fn refused_with(
+    fixture: &Fixture,
+    layout: &Arc<PipelineLayout>,
+    vertex: &str,
+    fragment: &str,
+) -> Result<Error, TestError> {
+    let vertex = fixture.shader(ShaderStage::Vertex, vertex)?;
+    let fragment = fixture.shader(ShaderStage::Fragment, fragment)?;
+    let created = create(fixture, layout, &vertex, &fragment, None);
+    created.err().ok_or(TestError::Accepted)
+}
+
+fn one(stage: ShaderStage, count: u32) -> Result<PushConstantRange, TestError> {
+    let size = NonZeroU32::try_from(16).map_err(TestError::PushConstantSize)?;
+    Ok(PushConstantRange {
+        stages: ShaderStages::new([stage]),
+        offset: count * 16,
+        size,
+    })
+}
+
+#[test]
+fn a_shader_fails_to_compile_without_an_entry_point_of_that_name_and_stage() -> Result<(), TestError>
+{
+    let fixture = fixture()?;
+    let compiled = fixture.shader(ShaderStage::Vertex, "masked");
+    assert!(matches!(
+        compiled,
+        Err(TestError::Shader(ShaderError::EntryPoint {
+            stage: ShaderStage::Vertex,
+            name,
+        })) if name == "masked"
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_shader_fails_to_compile_with_a_uniform_buffer() -> Result<(), TestError> {
+    let compiled = fixture()?.shader(ShaderStage::Fragment, "uniform_tint");
+    assert!(matches!(
+        compiled,
+        Err(TestError::Shader(ShaderError::Resource {
+            set: 1,
+            binding: 0
+        }))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_shader_module_fails_for_dual_source_output_on_a_device_without_the_feature()
+-> Result<(), TestError> {
+    let module =
+        naga::front::wgsl::parse_str(DUAL_SOURCE_SHADER).map_err(TestError::ParseShader)?;
+    let words = ValidatedShaderWords::compile(&module, ShaderStage::Fragment, "dual")?;
+    let created = ShaderModule::new(&device()?, &words);
+    assert!(matches!(
+        created,
+        Err(Error::FeatureNotEnabled(DeviceFeature::DualSourceBlending))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_fails_with_a_fragment_shader_in_the_place_of_the_vertex_shader()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let fragment = fixture.shader(ShaderStage::Fragment, "masked")?;
+    let created = create(
+        &fixture,
+        &masked_layout(&fixture)?,
+        &fragment,
+        &fragment,
+        None,
+    );
+    assert!(matches!(
+        created,
+        Err(Error::Pipeline(PipelineError::Stage {
+            expected: ShaderStage::Vertex,
+            actual: ShaderStage::Fragment,
+        }))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_fails_for_a_binding_that_the_layout_lacks() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let layout = PipelineLayout::new(&fixture.device, Vec::new(), vec![mask_range()?])?;
+    let refused = refused_with(&fixture, &layout, "top_half", "masked")?;
+    assert!(matches!(
+        refused,
+        Error::Pipeline(PipelineError::Binding {
+            stage: ShaderStage::Fragment,
+            set: 0,
+            binding: 0,
+            kind: DescriptorKind::StorageBuffer,
+        })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_fails_for_a_binding_that_the_layout_declares_for_another_stage()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let binding = DescriptorBinding {
+        binding: 0,
+        kind: DescriptorKind::StorageBuffer,
+        stages: ShaderStages::new([ShaderStage::Vertex]),
+    };
+    let set_layout = DescriptorSetLayout::new(&fixture.device, &[binding])?;
+    let layout = PipelineLayout::new(&fixture.device, vec![set_layout], vec![mask_range()?])?;
+    let refused = refused_with(&fixture, &layout, "top_half", "masked")?;
+    assert!(matches!(
+        refused,
+        Error::Pipeline(PipelineError::Binding {
+            stage: ShaderStage::Fragment,
+            ..
+        })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_fails_for_push_constants_outside_every_range_of_the_stage() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let layout = PipelineLayout::new(&fixture.device, vec![fixture.storage_layout()?], Vec::new())?;
+    let refused = refused_with(&fixture, &layout, "top_half", "masked")?;
+    assert!(matches!(
+        refused,
+        Error::Pipeline(PipelineError::PushConstants {
+            stage: ShaderStage::Fragment,
+            size: 16,
+        })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_fails_for_a_vertex_shader_that_reads_input_locations() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let refused = refused_with(&fixture, &masked_layout(&fixture)?, "with_input", "masked")?;
+    assert!(matches!(
+        refused,
+        Error::Pipeline(PipelineError::VertexInput(0))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_fails_for_a_fragment_input_that_the_vertex_shader_does_not_write()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let layout = PipelineLayout::new(&fixture.device, Vec::new(), Vec::new())?;
+    let refused = refused_with(&fixture, &layout, "top_half", "with_varying")?;
+    assert!(matches!(
+        refused,
+        Error::Pipeline(PipelineError::FragmentInput(1))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_fails_to_blend_a_second_source_on_a_device_without_the_feature()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let vertex = fixture.shader(ShaderStage::Vertex, "top_half")?;
+    let fragment = fixture.shader(ShaderStage::Fragment, "masked")?;
+    let equation = BlendEquation {
+        source: BlendFactor::One,
+        destination: BlendFactor::OneMinusSecondSourceColor,
+        op: BlendOp::Add,
+    };
+    let blend = Blend {
+        color: equation,
+        alpha: equation,
+    };
+    let created = create(
+        &fixture,
+        &masked_layout(&fixture)?,
+        &vertex,
+        &fragment,
+        Some(blend),
+    );
+    assert!(matches!(
+        created,
+        Err(Error::FeatureNotEnabled(DeviceFeature::DualSourceBlending))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_layout_fails_for_a_push_constant_range_off_the_4_byte_alignment()
+-> Result<(), TestError> {
+    let device = device()?;
+    let range = PushConstantRange {
+        offset: 2,
+        ..mask_range()?
+    };
+    let created = PipelineLayout::new(&device, Vec::new(), vec![range]);
+    assert!(matches!(
+        created,
+        Err(Error::Pipeline(PipelineError::PushConstantRange {
+            offset: 2,
+            ..
+        }))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_layout_fails_for_two_push_constant_ranges_of_one_stage() -> Result<(), TestError> {
+    let device = device()?;
+    let ranges = vec![
+        one(ShaderStage::Fragment, 0)?,
+        one(ShaderStage::Fragment, 1)?,
+    ];
+    let created = PipelineLayout::new(&device, Vec::new(), ranges);
+    assert!(matches!(
+        created,
+        Err(Error::Pipeline(PipelineError::SharedPushConstantStage(
+            ShaderStage::Fragment
+        )))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_layout_fails_for_more_set_layouts_than_the_device_binds() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let maximum = fixture
+        .device
+        .physical_device()
+        .properties()
+        .limits
+        .max_bound_descriptor_sets;
+    let empty = DescriptorSetLayout::new(&fixture.device, &[])?;
+    let layouts = (0..=maximum).map(|_| empty.clone()).collect::<Vec<_>>();
+    let count = layouts.len();
+    let created = PipelineLayout::new(&fixture.device, layouts, Vec::new());
+    assert!(matches!(
+        created,
+        Err(Error::Pipeline(PipelineError::SetCount { count: refused, maximum: limit }))
+            if refused == count && limit == maximum
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_layout_fails_for_more_descriptors_of_a_kind_than_a_layout_allows() {
+    let bindings = [(DescriptorKind::Sampler, fragment_only())];
+    let limits = vk::PhysicalDeviceLimits::default();
+    assert!(matches!(
+        require_descriptor_limits(&bindings, &limits),
+        Err(PipelineError::LayoutDescriptors {
+            kind: DescriptorKind::Sampler,
+            count: 1,
+            maximum: 0,
+        })
+    ));
+}
+
+#[test]
+fn a_pipeline_layout_fails_for_more_descriptors_of_a_kind_than_a_stage_allows() {
+    let bindings = [(DescriptorKind::Sampler, fragment_only())];
+    let limits = vk::PhysicalDeviceLimits {
+        max_descriptor_set_samplers: 1,
+        ..vk::PhysicalDeviceLimits::default()
+    };
+    assert!(matches!(
+        require_descriptor_limits(&bindings, &limits),
+        Err(PipelineError::StageDescriptors {
+            stage: ShaderStage::Fragment,
+            kind: DescriptorKind::Sampler,
+            count: 1,
+            maximum: 0,
+        })
+    ));
+}

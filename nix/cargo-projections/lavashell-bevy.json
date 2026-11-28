@@ -2348,8 +2348,10 @@
         "dependencies": [
           "ash",
           "lavashell-actor",
+          "lavashell-enum-values",
           "lavashell-error-chain",
           "log",
+          "naga",
           "raw-window-handle",
           "thiserror 2.0.21"
         ]

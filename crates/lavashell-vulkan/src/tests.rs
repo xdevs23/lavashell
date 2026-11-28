@@ -6,6 +6,9 @@ use std::sync::Arc;
 
 mod buffer;
 mod copy;
+mod descriptor;
+mod pipeline;
+mod render_pass;
 
 const EXTERNAL: [&std::ffi::CStr; 2] = [
     ash::khr::external_memory_fd::NAME,
@@ -26,6 +29,18 @@ enum TestError {
     Buffer(#[from] BufferError),
     #[error("the size of a test buffer is zero")]
     BufferSize(#[source] TryFromIntError),
+    #[error(transparent)]
+    View(#[from] ViewError),
+    #[error(transparent)]
+    Shader(#[from] ShaderError),
+    #[error(transparent)]
+    Descriptor(#[from] DescriptorError),
+    #[error("the push constant size of a test is zero")]
+    PushConstantSize(#[source] TryFromIntError),
+    #[error("the test shader is not WGSL")]
+    ParseShader(#[source] naga::front::wgsl::ParseError),
+    #[error("the operation succeeded where the test expects a refusal")]
+    Accepted,
     #[error("an extent of a test is zero")]
     Extent(#[source] TryFromIntError),
     #[error("the number of memory heaps does not fit the size of a list")]

@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::buffer::host_buffer;
+use super::copy::{GREEN, RED, clear_value, image, read_back};
+use super::*;
+use std::num::NonZeroU32;
+
+const SHADER: &str = "
+struct Color { value: vec4<f32> }
+struct Constants { mask: vec4<f32> }
+@group(0) @binding(0) var<storage, read> color: Color;
+@group(0) @binding(1) var picture: texture_2d<f32>;
+@group(0) @binding(2) var linear: sampler;
+@group(1) @binding(0) var<uniform> tint: vec4<f32>;
+var<push_constant> constants: Constants;
+
+@vertex
+fn top_half(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    var corners = array<vec2<f32>, 6>(
+        vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 0.0),
+        vec2(1.0, -1.0), vec2(1.0, 0.0), vec2(-1.0, 0.0),
+    );
+    return vec4<f32>(corners[index], 0.0, 1.0);
+}
+
+@vertex
+fn with_input(@location(0) position: vec4<f32>) -> @builtin(position) vec4<f32> {
+    return position;
+}
+
+@fragment
+fn masked() -> @location(0) vec4<f32> {
+    return color.value * constants.mask;
+}
+
+@fragment
+fn sampled() -> @location(0) vec4<f32> {
+    return textureSample(picture, linear, vec2(0.5, 0.5));
+}
+
+@fragment
+fn with_varying(@location(1) shade: vec4<f32>) -> @location(0) vec4<f32> {
+    return shade;
+}
+
+@fragment
+fn uniform_tint() -> @location(0) vec4<f32> {
+    return tint;
+}
+";
+
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+
+pub(super) struct Fixture {
+    pub(super) device: Arc<Device>,
+    pub(super) image: Arc<Image>,
+    pub(super) pass: Arc<RenderPass>,
+    framebuffer: Arc<Framebuffer>,
+    module: naga::Module,
+}
+
+pub(super) fn fixture() -> Result<Fixture, TestError> {
+    let device = device()?;
+    let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT
+        | vk::ImageUsageFlags::TRANSFER_SRC
+        | vk::ImageUsageFlags::SAMPLED;
+    let image = image(&device, FORMAT, usage)?;
+    let pass = render_pass(&device, ColorFormat::R8G8B8A8Unorm)?;
+    let framebuffer = Framebuffer::new(&pass, &ImageView::new(&image)?)?;
+    let module = naga::front::wgsl::parse_str(SHADER).map_err(TestError::ParseShader)?;
+    Ok(Fixture {
+        device,
+        image,
+        pass,
+        framebuffer,
+        module,
+    })
+}
+
+pub(super) fn render_pass(
+    device: &Arc<Device>,
+    format: ColorFormat,
+) -> Result<Arc<RenderPass>, Error> {
+    let attachment = ColorAttachment {
+        format,
+        load: AttachmentLoad::Clear([0.0, 1.0, 0.0, 1.0]),
+        final_layout: AttachmentLayout::TransferSource,
+    };
+    RenderPass::new(device, attachment)
+}
+
+pub(super) fn fragment_only() -> ShaderStages {
+    ShaderStages::new([ShaderStage::Fragment])
+}
+
+pub(super) fn mask_range() -> Result<PushConstantRange, TestError> {
+    let size = NonZeroU32::try_from(16).map_err(TestError::PushConstantSize)?;
+    Ok(PushConstantRange {
+        stages: fragment_only(),
+        offset: 0,
+        size,
+    })
+}
+
+fn bytes_of(values: [f32; 4]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_ne_bytes())
+        .collect()
+}
+
+impl Fixture {
+    pub(super) fn shader(
+        &self,
+        stage: ShaderStage,
+        entry_point: &str,
+    ) -> Result<ShaderModule, TestError> {
+        let words = ValidatedShaderWords::compile(&self.module, stage, entry_point)?;
+        Ok(ShaderModule::new(&self.device, &words)?)
+    }
+
+    pub(super) fn set_layout(
+        &self,
+        bindings: &[(u32, DescriptorKind)],
+    ) -> Result<Arc<DescriptorSetLayout>, TestError> {
+        let bindings = (bindings.iter())
+            .map(|&(binding, kind)| DescriptorBinding {
+                binding,
+                kind,
+                stages: fragment_only(),
+            })
+            .collect::<Vec<_>>();
+        Ok(DescriptorSetLayout::new(&self.device, &bindings)?)
+    }
+
+    pub(super) fn pipeline(
+        &self,
+        pass: &Arc<RenderPass>,
+        set_layouts: Vec<Arc<DescriptorSetLayout>>,
+        push_constants: Vec<PushConstantRange>,
+        fragment: &str,
+    ) -> Result<Arc<GraphicsPipeline>, TestError> {
+        let layout = PipelineLayout::new(&self.device, set_layouts, push_constants)?;
+        let vertex = self.shader(ShaderStage::Vertex, "top_half")?;
+        let fragment = self.shader(ShaderStage::Fragment, fragment)?;
+        let spec = GraphicsPipelineSpec {
+            vertex: &vertex,
+            fragment: &fragment,
+            blend: None,
+        };
+        Ok(GraphicsPipeline::new(pass, &layout, spec)?)
+    }
+
+    pub(super) fn storage_layout(&self) -> Result<Arc<DescriptorSetLayout>, TestError> {
+        self.set_layout(&[(0, DescriptorKind::StorageBuffer)])
+    }
+
+    pub(super) fn masked(
+        &self,
+    ) -> Result<(Arc<GraphicsPipeline>, Arc<DescriptorSetLayout>), TestError> {
+        let layout = self.storage_layout()?;
+        let pipeline = self.pipeline(
+            &self.pass,
+            vec![layout.clone()],
+            vec![mask_range()?],
+            "masked",
+        )?;
+        Ok((pipeline, layout))
+    }
+
+    pub(super) fn yellow_set(
+        &self,
+        layout: &Arc<DescriptorSetLayout>,
+    ) -> Result<Arc<DescriptorSet>, TestError> {
+        let uses = BufferUses::new([BufferUse::Storage]);
+        let yellow = host_buffer(&self.device, 16, uses, BufferMemoryKind::HostUpload)?;
+        yellow.write(0, &bytes_of([1.0, 1.0, 0.0, 1.0]))?;
+        let mut set = DescriptorPool::new(layout, NonZeroU32::MIN)?.allocate()?;
+        set.write_storage_buffer(0, &yellow)?;
+        Ok(Arc::new(set))
+    }
+
+    fn sampling(&self) -> Result<(Arc<GraphicsPipeline>, Arc<DescriptorSetLayout>), TestError> {
+        let layout = self.set_layout(&[
+            (1, DescriptorKind::SampledImage),
+            (2, DescriptorKind::Sampler),
+        ])?;
+        let pipeline = self.pipeline(&self.pass, vec![layout.clone()], Vec::new(), "sampled")?;
+        Ok((pipeline, layout))
+    }
+
+    fn sampled_set(
+        &self,
+        layout: &Arc<DescriptorSetLayout>,
+        picture: &Arc<Image>,
+        sampled: SampledLayout,
+    ) -> Result<Arc<DescriptorSet>, TestError> {
+        let mut set = DescriptorPool::new(layout, NonZeroU32::MIN)?.allocate()?;
+        set.write_sampled_image(1, &ImageView::new(picture)?, sampled)?;
+        set.write_sampler(2, &Sampler::linear_clamp(&self.device)?)?;
+        Ok(Arc::new(set))
+    }
+
+    fn picture(&self) -> Result<Arc<Image>, TestError> {
+        let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
+        image(&self.device, FORMAT, usage)
+    }
+
+    pub(super) fn refusal(
+        &self,
+        prepare: impl FnOnce(&mut Recording) -> Result<(), Error>,
+        record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
+    ) -> Result<Error, TestError> {
+        let mut recording = Commands::new(&self.device)?.record()?;
+        recording.discard(&self.image, vk::ImageLayout::GENERAL)?;
+        prepare(&mut recording)?;
+        let recorded = recording.record_render_pass(&self.framebuffer, record);
+        recorded.err().ok_or(TestError::Accepted)
+    }
+
+    fn sampled_refusal(
+        &self,
+        picture: &Arc<Image>,
+        sampled: SampledLayout,
+        prepare: impl FnOnce(&mut Recording) -> Result<(), Error>,
+    ) -> Result<Error, TestError> {
+        let (pipeline, layout) = self.sampling()?;
+        let set = self.sampled_set(&layout, picture, sampled)?;
+        self.refusal(prepare, |drawing| {
+            drawing.bind_pipeline(&pipeline)?;
+            drawing.bind_descriptor_sets(&[&set])
+        })
+    }
+}
+
+#[test]
+fn a_pass_draws_the_top_half_inside_its_scissor_with_the_pushed_mask() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (pipeline, layout) = fixture.masked()?;
+    let set = fixture.yellow_set(&layout)?;
+    let mut recording = Commands::new(&fixture.device)?.record()?;
+    recording.discard(&fixture.image, vk::ImageLayout::GENERAL)?;
+    let left_half = vk::Rect2D::default().extent(vk::Extent2D {
+        width: 2,
+        height: 4,
+    });
+    recording.record_render_pass(&fixture.framebuffer, |drawing| {
+        drawing.set_scissor(left_half)?;
+        drawing.bind_pipeline(&pipeline)?;
+        drawing.bind_descriptor_sets(&[&set])?;
+        let red_only = bytes_of([1.0, 0.0, 1.0, 1.0]);
+        drawing.push_constants(ShaderStage::Fragment, &red_only)?;
+        drawing.draw(6, 1, 0)
+    })?;
+    let top_row = [RED, RED, GREEN, GREEN].concat();
+    let expected = [top_row.repeat(2), GREEN.repeat(8)].concat();
+    assert_eq!(read_back(recording, &fixture.image)?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_pass_samples_an_image_that_a_clear_wrote_before_a_barrier() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let picture = fixture.picture()?;
+    let (pipeline, layout) = fixture.sampling()?;
+    let set = fixture.sampled_set(&layout, &picture, SampledLayout::ShaderReadOnly)?;
+    let mut recording = Commands::new(&fixture.device)?.record()?;
+    recording.discard(&fixture.image, vk::ImageLayout::GENERAL)?;
+    recording.discard(&picture, vk::ImageLayout::GENERAL)?;
+    recording.clear(&picture, clear_value(BLUE))?;
+    let readable = ImageState::new(
+        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        QueueFamily::Device,
+    );
+    recording.transition(&picture, readable)?;
+    recording.record_render_pass(&fixture.framebuffer, |drawing| {
+        drawing.bind_pipeline(&pipeline)?;
+        drawing.bind_descriptor_sets(&[&set])?;
+        drawing.draw(6, 1, 0)
+    })?;
+    let expected = [BLUE.repeat(8), GREEN.repeat(8)].concat();
+    assert_eq!(read_back(recording, &fixture.image)?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_draw_fails_before_the_render_pass_binds_a_pipeline() -> Result<(), TestError> {
+    let refused = fixture()?.refusal(|_| Ok(()), |drawing| drawing.draw(3, 1, 0))?;
+    assert!(matches!(refused, Error::Pass(PassError::WithoutPipeline)));
+    Ok(())
+}
+
+#[test]
+fn a_draw_fails_before_the_render_pass_binds_the_sets_of_the_pipeline() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (pipeline, _set_layout_in_the_pipeline) = fixture.masked()?;
+    let refused = fixture.refusal(
+        |_| Ok(()),
+        |drawing| {
+            drawing.bind_pipeline(&pipeline)?;
+            drawing.push_constants(ShaderStage::Fragment, &[0; 16])?;
+            drawing.draw(3, 1, 0)
+        },
+    )?;
+    assert!(matches!(refused, Error::Pass(PassError::SetsUnbound)));
+    Ok(())
+}
+
+#[test]
+fn a_draw_fails_before_the_render_pass_pushes_every_push_constant_range() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (pipeline, layout) = fixture.masked()?;
+    let set = fixture.yellow_set(&layout)?;
+    let refused = fixture.refusal(
+        |_| Ok(()),
+        |drawing| {
+            drawing.bind_pipeline(&pipeline)?;
+            drawing.bind_descriptor_sets(&[&set])?;
+            drawing.draw(3, 1, 0)
+        },
+    )?;
+    assert!(matches!(
+        refused,
+        Error::Pass(PassError::PushConstantsMissing(missing)) if missing == fragment_only()
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_push_fails_for_a_stage_without_a_push_constant_range() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (pipeline, _set_layout_in_the_pipeline) = fixture.masked()?;
+    let refused = fixture.refusal(
+        |_| Ok(()),
+        |drawing| {
+            drawing.bind_pipeline(&pipeline)?;
+            drawing.push_constants(ShaderStage::Vertex, &[0; 16])
+        },
+    )?;
+    assert!(matches!(
+        refused,
+        Error::Pass(PassError::PushConstantStage(ShaderStage::Vertex))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_push_fails_for_bytes_that_do_not_fill_the_range() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (pipeline, _set_layout_in_the_pipeline) = fixture.masked()?;
+    let refused = fixture.refusal(
+        |_| Ok(()),
+        |drawing| {
+            drawing.bind_pipeline(&pipeline)?;
+            drawing.push_constants(ShaderStage::Fragment, &[0; 8])
+        },
+    )?;
+    assert!(matches!(
+        refused,
+        Error::Pass(PassError::PushConstantLength { expected, actual: 8 }) if expected.get() == 16
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_scissor_fails_at_a_negative_offset() -> Result<(), TestError> {
+    let scissor = vk::Rect2D::default().offset(vk::Offset2D { x: -1, y: 0 });
+    let refused = fixture()?.refusal(|_| Ok(()), |drawing| drawing.set_scissor(scissor))?;
+    assert!(matches!(refused, Error::Pass(PassError::Scissor(rect)) if rect == scissor));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_fails_to_bind_in_a_pass_of_another_format() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let other = render_pass(&fixture.device, ColorFormat::B8G8R8A8Unorm)?;
+    let pipeline = fixture.pipeline(
+        &other,
+        vec![fixture.storage_layout()?],
+        vec![mask_range()?],
+        "masked",
+    )?;
+    let refused = fixture.refusal(|_| Ok(()), |drawing| drawing.bind_pipeline(&pipeline))?;
+    assert!(matches!(
+        refused,
+        Error::Pass(PassError::PipelineFormat {
+            pipeline: ColorFormat::B8G8R8A8Unorm,
+            pass: ColorFormat::R8G8B8A8Unorm,
+        })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_set_binding_fails_without_a_set_for_every_set_layout() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (pipeline, _set_layout_in_the_pipeline) = fixture.masked()?;
+    let refused = fixture.refusal(
+        |_| Ok(()),
+        |drawing| {
+            drawing.bind_pipeline(&pipeline)?;
+            drawing.bind_descriptor_sets(&[])
+        },
+    )?;
+    assert!(matches!(
+        refused,
+        Error::Pass(PassError::SetCount {
+            sets: 0,
+            layouts: 1
+        })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_set_binding_fails_for_a_set_of_another_set_layout() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (pipeline, _set_layout_in_the_pipeline) = fixture.masked()?;
+    let set = fixture.yellow_set(&fixture.storage_layout()?)?;
+    let refused = fixture.refusal(
+        |_| Ok(()),
+        |drawing| {
+            drawing.bind_pipeline(&pipeline)?;
+            drawing.bind_descriptor_sets(&[&set])
+        },
+    )?;
+    assert!(matches!(refused, Error::Pass(PassError::SetLayout(0))));
+    Ok(())
+}
+
+#[test]
+fn a_set_binding_fails_for_a_set_with_an_unwritten_binding() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (pipeline, layout) = fixture.masked()?;
+    let set = Arc::new(DescriptorPool::new(&layout, NonZeroU32::MIN)?.allocate()?);
+    let refused = fixture.refusal(
+        |_| Ok(()),
+        |drawing| {
+            drawing.bind_pipeline(&pipeline)?;
+            drawing.bind_descriptor_sets(&[&set])
+        },
+    )?;
+    assert!(matches!(
+        refused,
+        Error::Pass(PassError::UnwrittenBinding { set: 0, binding: 0 })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_set_binding_fails_for_a_set_that_samples_the_framebuffer_image() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let refused = fixture.sampled_refusal(&fixture.image, SampledLayout::General, |_| Ok(()))?;
+    assert!(matches!(
+        refused,
+        Error::Pass(PassError::SampledAttachment { set: 0, binding: 1 })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_set_binding_fails_for_an_image_in_another_layout_than_the_set_names() -> Result<(), TestError>
+{
+    let fixture = fixture()?;
+    let picture = fixture.picture()?;
+    let refused =
+        fixture.sampled_refusal(&picture, SampledLayout::ShaderReadOnly, |recording| {
+            recording.discard(&picture, vk::ImageLayout::GENERAL)
+        })?;
+    let general = ImageState::new(vk::ImageLayout::GENERAL, QueueFamily::Device);
+    assert!(matches!(
+        refused,
+        Error::Pass(PassError::SampledLayout {
+            set: 0,
+            binding: 1,
+            expected: SampledLayout::ShaderReadOnly,
+            actual,
+        }) if actual == general
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_set_binding_fails_for_an_image_written_without_a_barrier_before_the_pass()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let picture = fixture.picture()?;
+    let refused = fixture.sampled_refusal(&picture, SampledLayout::General, |recording| {
+        recording.discard(&picture, vk::ImageLayout::GENERAL)?;
+        recording.clear(&picture, clear_value(BLUE))
+    })?;
+    assert!(matches!(
+        refused,
+        Error::Pass(PassError::SampledWrite { set: 0, binding: 1 })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_framebuffer_fails_for_a_view_of_another_format_than_the_pass() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
+    let other = image(&fixture.device, vk::Format::B8G8R8A8_UNORM, usage)?;
+    let created = Framebuffer::new(&fixture.pass, &ImageView::new(&other)?);
+    assert!(matches!(
+        created,
+        Err(Error::Pass(PassError::ViewFormat {
+            pass: ColorFormat::R8G8B8A8Unorm,
+            view: vk::Format::B8G8R8A8_UNORM,
+        }))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_framebuffer_fails_for_an_image_without_the_color_attachment_usage() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let other = image(&fixture.device, FORMAT, vk::ImageUsageFlags::SAMPLED)?;
+    let created = Framebuffer::new(&fixture.pass, &ImageView::new(&other)?);
+    assert!(matches!(
+        created,
+        Err(Error::ImageUsage {
+            required: vk::ImageUsageFlags::COLOR_ATTACHMENT,
+            usage: vk::ImageUsageFlags::SAMPLED,
+        })
+    ));
+    Ok(())
+}

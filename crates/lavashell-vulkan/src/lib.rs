@@ -3,6 +3,7 @@
 mod buffer;
 mod color_format;
 mod commands;
+mod descriptor;
 mod device;
 mod error;
 mod export;
@@ -12,11 +13,15 @@ mod feature_requests;
 mod headless;
 mod image;
 mod image_memory;
+mod image_view;
 mod instance;
 mod memory_type;
 mod offered_device;
 mod ownership;
 mod physical;
+mod pipeline;
+mod render_pass;
+mod shader;
 mod submission;
 mod surface;
 mod swapchain;
@@ -27,8 +32,14 @@ mod timer;
 mod tests;
 
 pub use buffer::{Buffer, BufferDescription, BufferError, BufferMemoryKind, BufferUse, BufferUses};
+pub use color_format::ColorFormat;
 pub use commands::{
-    Commands, CopyError, CopyExtent, ImageState, QueueFamily, Recorded, Recording, Submitted,
+    Commands, CopyError, CopyExtent, ImageState, QueueFamily, Recorded, Recording,
+    RenderPassRecording, Submitted,
+};
+pub use descriptor::{
+    DescriptorBinding, DescriptorError, DescriptorKind, DescriptorPool, DescriptorSet,
+    DescriptorSetLayout, SampledLayout,
 };
 pub use device::{Device, DeviceRequest, HostDevice};
 pub use error::Error;
@@ -38,10 +49,19 @@ pub use feature_requests::{DeviceFeatureRequests, RequestableFeature};
 pub use headless::HeadlessWindow;
 pub use image::{Image, ImageDescription, ImageFormat};
 pub use image_memory::{Allocation, ImageMemory, Sharing};
+pub use image_view::{ImageView, Sampler, ViewError};
 pub use instance::{HostInstance, Instance, InstanceRequest};
 pub use offered_device::OfferedDevice;
 pub use ownership::KeepAlive;
 pub use physical::{DeviceFeature, Features, HeapBudget, PhysicalDevice};
+pub use pipeline::{
+    Blend, BlendEquation, BlendFactor, BlendOp, GraphicsPipeline, GraphicsPipelineSpec,
+    PipelineError, PipelineLayout, PushConstantRange,
+};
+pub use render_pass::{
+    AttachmentLayout, AttachmentLoad, ColorAttachment, Framebuffer, PassError, RenderPass,
+};
+pub use shader::{ShaderError, ShaderModule, ShaderStage, ShaderStages, ValidatedShaderWords};
 pub use submission::{Submission, SyncFdSignal};
 pub use surface::{Presentation, Surface, Window};
 pub use swapchain::{

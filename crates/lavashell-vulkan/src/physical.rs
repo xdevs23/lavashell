@@ -50,6 +50,15 @@ impl<'i> PhysicalDevice<'i> {
         self.instance
     }
 
+    pub(crate) fn optimal_tiling_features(&self, format: vk::Format) -> vk::FormatFeatureFlags {
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceFormatProperties only as an unsafe function. The handle belongs
+        // to the instance, which lives while it is borrowed.
+        let properties = unsafe {
+            (self.instance.ash()).get_physical_device_format_properties(self.handle, format)
+        };
+        properties.optimal_tiling_features
+    }
+
     pub fn properties(&self) -> vk::PhysicalDeviceProperties {
         // SAFETY: ash 0.38 has no safe form of vkGetPhysicalDeviceProperties. The handle belongs to the instance,
         // which is live while it is borrowed.

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{BufferError, CopyError, SwapchainProperty};
+use crate::{
+    BufferError, CopyError, DescriptorError, DeviceFeature, PassError, PipelineError, ShaderError,
+    SwapchainProperty, ViewError,
+};
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use raw_window_handle::HandleError;
@@ -81,6 +84,18 @@ pub enum Error {
     Copy(#[from] CopyError),
     #[error(transparent)]
     Buffer(#[from] BufferError),
+    #[error(transparent)]
+    View(#[from] ViewError),
+    #[error(transparent)]
+    Pass(#[from] PassError),
+    #[error(transparent)]
+    Shader(#[from] ShaderError),
+    #[error(transparent)]
+    Descriptor(#[from] DescriptorError),
+    #[error(transparent)]
+    Pipeline(#[from] PipelineError),
+    #[error("the operation needs {0:?}, which the device has not enabled")]
+    FeatureNotEnabled(DeviceFeature),
     #[error("the object belongs to another device")]
     ForeignObject,
     #[error("the device cannot create the image")]
@@ -192,6 +207,11 @@ impl NamesNextStep for Error {
             Self::DuplicateDescriptor(_) => NextStep::FreeSystemResources,
             Self::Copy(error) => error.next_step(),
             Self::Buffer(error) => error.next_step(),
+            Self::View(error) => error.next_step(),
+            Self::Pass(error) => error.next_step(),
+            Self::Shader(error) => error.next_step(),
+            Self::Descriptor(error) => error.next_step(),
+            Self::Pipeline(error) => error.next_step(),
             Self::DeviceName(_)
             | Self::DeviceNameEncoding(_)
             | Self::ApiVersion { .. }
@@ -216,6 +236,7 @@ impl NamesNextStep for Error {
             | Self::ExternalTransition
             | Self::ForeignObject
             | Self::ImageUsage { .. }
+            | Self::FeatureNotEnabled(_)
             | Self::ImageExtent
             | Self::DifferentDevice
             | Self::ExportedMemoryMismatch
