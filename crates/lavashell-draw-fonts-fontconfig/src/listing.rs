@@ -19,9 +19,9 @@ const UNBOUND_NAME: &CStr = c"\x01\x03";
 pub(crate) struct FontconfigFonts;
 
 impl FontSource for FontconfigFonts {
-    fn family_faces(&self, family: &str) -> Result<Option<FamilyFaces>, QueryFailure> {
+    fn family_faces(&self, family: &str) -> Result<Vec<FamilyFaces>, QueryFailure> {
         let Ok(name) = CString::new(family) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let fontconfig = Fontconfig::new().ok_or(QueryFailure::Unavailable)?;
         find_family_faces(&fontconfig, &name).map_err(|error| query_failure(&error))
@@ -42,16 +42,17 @@ impl FontSource for FontconfigFonts {
 fn find_family_faces(
     fontconfig: &Fontconfig,
     name: &CStr,
-) -> Result<Option<FamilyFaces>, FontconfigError> {
+) -> Result<Vec<FamilyFaces>, FontconfigError> {
     let mut bound = bound_families(fontconfig, name)?;
     bound.sort_by_key(|(binding, _)| binding.fallback_rank());
+    let mut installed = Vec::new();
     for (binding, family) in bound {
         let faces = installed_faces(fontconfig, &family)?;
         if !faces.is_empty() {
-            return Ok(Some(bound_faces(faces, binding)));
+            installed.push(bound_faces(faces, binding));
         }
     }
-    Ok(None)
+    Ok(installed)
 }
 
 fn binding_strength(binding: ValueBinding) -> BindingStrength {

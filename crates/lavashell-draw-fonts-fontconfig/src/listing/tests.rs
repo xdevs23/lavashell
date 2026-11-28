@@ -11,6 +11,9 @@ use tempfile::TempDir;
 
 const NO_FONT_MAPS: char = '\u{10FFFD}';
 const STATIC_FONTS: &str = "LAVASHELL_TEST_STATIC_FONTS";
+const WEB_FONT_PACKAGES: &str = "LAVASHELL_EXAMPLE_NODE_MODULES";
+const LATIN_ONLY_FONT: &str = "@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2";
+const CYRILLIC: char = '\u{416}';
 
 #[derive(Debug, thiserror::Error)]
 enum TestError {
@@ -35,6 +38,8 @@ enum TestError {
 fn files_of(family: &str) -> Result<Vec<FaceFile>, TestError> {
     Ok(FontconfigFonts
         .family_faces(family)?
+        .into_iter()
+        .next()
         .map(|faces| faces.files)
         .unwrap_or_default())
 }
@@ -51,7 +56,7 @@ fn the_sans_serif_family_of_the_configuration_has_faces_that_decode() -> Result<
 
 #[test]
 fn a_name_that_is_not_text_is_not_listed() -> Result<(), TestError> {
-    assert!(FontconfigFonts.family_faces("sans\0serif")?.is_none());
+    assert!(FontconfigFonts.family_faces("sans\0serif")?.is_empty());
     Ok(())
 }
 
@@ -118,9 +123,13 @@ fn registered_font_set() -> FontSet {
 }
 
 fn first_drawn_face(fonts: &FontSet, families: &[&str]) -> Option<FaceId> {
+    drawn_faces(fonts, families).first().copied()
+}
+
+fn drawn_faces(fonts: &FontSet, families: &[&str]) -> Vec<FaceId> {
     let Lookup { found, failures } = fonts.fallback(families, FaceStyle::default());
     assert_eq!(failures.len(), 0);
-    found.first().map(FontInstance::id)
+    found.iter().map(FontInstance::id).collect()
 }
 
 #[test]
@@ -267,7 +276,27 @@ fn a_family_prepended_to_every_list_draws_for_every_name_and_list() -> Result<()
         );
         return Ok(());
     }
-    run_with_configuration("prepending.xml")
+    run_with_latin_only_font("prepending.xml")
+}
+
+#[test]
+fn a_family_every_list_gets_keeps_the_family_a_name_binds_behind_it_for_characters_it_lacks()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let fonts = registered_font_set();
+        let prepended = first_drawn_face(&fonts, &["Prepended Sans"]);
+        let Lookup { found, failures } =
+            fonts.face_for(CYRILLIC, &["Bound Sans"], FaceStyle::default());
+        assert_eq!(failures.len(), 0);
+        let cyrillic_face = found.as_ref().map(FontInstance::id);
+        assert_ne!(cyrillic_face, prepended);
+        let drawn = drawn_faces(&fonts, &["Bound Sans"]);
+        assert_eq!(drawn.len(), 2);
+        assert_eq!(drawn.first().copied(), prepended);
+        assert_eq!(drawn.last().copied(), cyrillic_face);
+        return Ok(());
+    }
+    run_with_latin_only_font("prepending.xml")
 }
 
 #[test]
@@ -299,7 +328,10 @@ fn a_strong_family_appended_to_every_list_draws_before_a_weakly_bound_family()
         let appended = first_drawn_face(&fonts, &["Appended Sans"]);
         let bound_sans = first_drawn_face(&fonts, &["Bound Sans"]);
         assert_ne!(appended, bound_sans);
-        assert_eq!(first_drawn_face(&fonts, &["Weak Alias"]), appended);
+        let drawn = drawn_faces(&fonts, &["Weak Alias"]);
+        assert_eq!(drawn.len(), 2);
+        assert_eq!(drawn.first().copied(), appended);
+        assert_eq!(drawn.last().copied(), bound_sans);
         assert_eq!(first_drawn_face(&fonts, &["Unbound Sans"]), appended);
         assert_eq!(
             first_drawn_face(&fonts, &["Unbound Sans", "Bound Sans"]),
@@ -311,7 +343,21 @@ fn a_strong_family_appended_to_every_list_draws_before_a_weakly_bound_family()
 }
 
 fn run_with_configuration(file: &str) -> Result<(), TestError> {
-    let fonts = linked_static_fonts()?;
+    run_with_fonts(file, static_fonts()?)
+}
+
+fn run_with_latin_only_font(file: &str) -> Result<(), TestError> {
+    let packages =
+        std::env::var_os(WEB_FONT_PACKAGES).ok_or(TestError::UnsetVariable(WEB_FONT_PACKAGES))?;
+    let latin_only = PathBuf::from(packages).join(LATIN_ONLY_FONT);
+    run_with_fonts(
+        file,
+        static_fonts()?.into_iter().chain([latin_only]).collect(),
+    )
+}
+
+fn run_with_fonts(file: &str, fonts: Vec<PathBuf>) -> Result<(), TestError> {
+    let fonts = linked_fonts(fonts)?;
     let configuration = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/listing/tests")
         .join(file);
@@ -323,10 +369,14 @@ fn run_with_configuration(file: &str) -> Result<(), TestError> {
     Ok(())
 }
 
-fn linked_static_fonts() -> Result<TempDir, TestError> {
+fn static_fonts() -> Result<Vec<PathBuf>, TestError> {
     let paths = std::env::var_os(STATIC_FONTS).ok_or(TestError::UnsetVariable(STATIC_FONTS))?;
+    Ok(std::env::split_paths(&paths).collect())
+}
+
+fn linked_fonts(paths: Vec<PathBuf>) -> Result<TempDir, TestError> {
     let directory = tempfile::tempdir()?;
-    for path in std::env::split_paths(&paths) {
+    for path in paths {
         let name = (path.file_name()).ok_or_else(|| TestError::NoFileName(path.clone()))?;
         std::os::unix::fs::symlink(&path, directory.path().join(name))?;
     }

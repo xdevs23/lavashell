@@ -38,7 +38,7 @@ fn weighing(name: &str, weight: f32) -> FaceFile {
 }
 
 fn files_of(list: &FontList, family: &str) -> Result<Vec<FaceFile>, QueryFailure> {
-    Ok((list.family_faces(family)?)
+    Ok((list.family_faces(family)?.into_iter().next())
         .map(|faces| faces.files)
         .unwrap_or_default())
 }
@@ -59,8 +59,8 @@ fn a_named_family_lists_its_faces_with_their_axis_settings_and_style_once_each_i
 #[test]
 fn an_alias_lists_the_faces_of_the_family_it_names_with_its_weight() -> Result<(), QueryFailure> {
     let list = list_from(&["fonts.xml"]);
-    let sans = list.family_faces("sans-serif")?;
-    let thin = list.family_faces("sans-serif-thin")?;
+    let sans = list.family_faces("sans-serif")?.into_iter().next();
+    let thin = list.family_faces("sans-serif-thin")?.into_iter().next();
     assert_eq!(files_of(&list, "plain")?, files_of(&list, "sans-serif")?);
     assert_eq!(
         thin.as_ref().map(|faces| &faces.files),
@@ -78,7 +78,7 @@ fn an_alias_lists_the_faces_of_the_family_it_names_with_its_weight() -> Result<(
 fn a_family_list_lists_the_faces_of_all_its_families_and_reports_a_font_with_a_broken_index()
 -> Result<(), QueryFailure> {
     let list = list_from(&["fonts.xml"]);
-    let wide = list.family_faces("wide")?;
+    let wide = list.family_faces("wide")?.into_iter().next();
     let fixture = fixture("fonts.xml");
     assert_eq!(
         wide.as_ref().map(|faces| faces.files.as_slice()),
@@ -116,8 +116,8 @@ fn fallback_faces_follow_the_unnamed_families_in_order_and_their_language()
 #[test]
 fn unnamed_and_unknown_families_are_not_listed_by_name() -> Result<(), QueryFailure> {
     let list = list_from(&["fonts.xml"]);
-    assert!(list.family_faces("und-Zsye")?.is_none());
-    assert!(list.family_faces("Family Listed Nowhere")?.is_none());
+    assert_eq!(list.family_faces("und-Zsye")?.len(), 0);
+    assert_eq!(list.family_faces("Family Listed Nowhere")?.len(), 0);
     Ok(())
 }
 
@@ -126,7 +126,7 @@ fn a_phone_without_a_font_list_does_not_list_a_family() -> Result<(), QueryFailu
     assert!(
         list_from(&["absent.xml"])
             .family_faces("sans-serif")?
-            .is_none()
+            .is_empty()
     );
     Ok(())
 }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::error::FontSourceError;
+use crate::error::{FontSourceError, QueryFailure};
 use crate::face::{FaceFile, FaceId, FontFace, FontInstance};
 use crate::family::{AcceptedFace, FontFamily};
 use crate::generic::GenericFamily;
 use crate::matching::FaceStyle;
-use crate::source::{FamilyBinding, SystemFonts};
+use crate::source::{FamilyBinding, FamilyFaces, SystemFonts};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,7 +24,7 @@ pub struct Lookup<T> {
 
 #[derive(Default)]
 struct Lookups {
-    loaded_system_families: BTreeMap<String, Option<Arc<FontFamily>>>,
+    loaded_system_families: BTreeMap<String, Vec<Arc<FontFamily>>>,
     faces_by_character: BTreeMap<char, Option<AcceptedFace>>,
     face_ids: BTreeMap<FaceFile, FaceId>,
     next_face: u32,
@@ -58,15 +58,23 @@ impl FontSet {
     }
 
     pub fn family(&self, name: &str) -> Lookup<Option<Arc<FontFamily>>> {
+        let Lookup { found, failures } = self.families(name);
+        Lookup {
+            found: found.into_iter().next(),
+            failures,
+        }
+    }
+
+    pub fn families(&self, name: &str) -> Lookup<Vec<Arc<FontFamily>>> {
         if let Some(family) = self.registered.get(name) {
-            return Lookup::found(Some(Arc::clone(family)));
+            return Lookup::found(vec![Arc::clone(family)]);
         }
         if let Some(loaded) =
             self.with_lookups(|lookups| lookups.loaded_system_families.get(name).cloned())
         {
             return Lookup::found(loaded);
         }
-        let Lookup { found, failures } = self.find_system_family(name);
+        let Lookup { found, failures } = self.find_system_families(name);
         let found = self.with_lookups(|lookups| {
             (lookups.loaded_system_families.entry(name.to_owned()))
                 .or_insert(found)
@@ -83,24 +91,29 @@ impl FontSet {
         Lookup { found, failures }
     }
 
-    pub fn fallback_families(&self, families: &[&str]) -> Lookup<Vec<Arc<FontFamily>>> {
+    fn fallback_families(&self, families: &[&str]) -> Lookup<Vec<Arc<FontFamily>>> {
         let mut failures = Vec::new();
-        let mut family_of = |name| {
+        let mut families_of = |name| {
             let Lookup {
                 found,
                 failures: failed,
-            } = self.family(name);
+            } = self.families(name);
             failures.extend(failed);
             found
         };
         let mut requested: Vec<_> = (requested_once(families).into_iter())
-            .filter_map(&mut family_of)
+            .flat_map(&mut families_of)
             .collect();
         requested.sort_by_key(|family| family.binding().fallback_rank());
-        let appended_default = (!families.contains(&DEFAULT_FAMILY.name()))
-            .then(|| family_of(DEFAULT_FAMILY.name()))
-            .flatten();
-        let found = requested.into_iter().chain(appended_default).collect();
+        let appended_default = if families.contains(&DEFAULT_FAMILY.name()) {
+            Vec::new()
+        } else {
+            families_of(DEFAULT_FAMILY.name())
+        };
+        let mut listed = BTreeSet::new();
+        let found = (requested.into_iter().chain(appended_default))
+            .filter(|family| listed.insert(family.face_ids()))
+            .collect();
         Lookup { found, failures }
     }
 
@@ -128,39 +141,46 @@ impl FontSet {
         }
     }
 
-    fn find_system_family(&self, name: &str) -> Lookup<Option<Arc<FontFamily>>> {
+    fn find_system_families(&self, name: &str) -> Lookup<Vec<Arc<FontFamily>>> {
         let mut failures = Vec::new();
-        let unlisted = |cause| FontSourceError::ListFamilyFaces {
-            family: name.to_owned(),
-            cause,
-        };
         for source in self.sources.sources() {
             match source.family_faces(name) {
-                Ok(Some(listed)) => {
-                    failures.extend(listed.unusable.into_iter().map(unlisted));
-                    let mut accepted = Vec::new();
-                    for read in listed.files.iter().filter_map(|file| self.accept(file)) {
-                        match read {
-                            Ok(face) => accepted.push(face),
-                            Err(failure) => failures.push(failure),
-                        }
-                    }
-                    if !accepted.is_empty() {
-                        let family = FontFamily::new(accepted, listed.weight, listed.binding);
+                Ok(listed) => {
+                    let families: Vec<_> = (listed.into_iter())
+                        .filter_map(|listed| self.accept_family(name, listed, &mut failures))
+                        .collect();
+                    if !families.is_empty() {
                         return Lookup {
-                            found: Some(Arc::new(family)),
+                            found: families,
                             failures,
                         };
                     }
                 }
-                Ok(None) => {}
-                Err(cause) => failures.push(unlisted(cause)),
+                Err(cause) => failures.push(unlisted(name, cause)),
             }
         }
         Lookup {
-            found: None,
+            found: Vec::new(),
             failures,
         }
+    }
+
+    fn accept_family(
+        &self,
+        name: &str,
+        listed: FamilyFaces,
+        failures: &mut Vec<FontSourceError>,
+    ) -> Option<Arc<FontFamily>> {
+        failures.extend((listed.unusable.into_iter()).map(|cause| unlisted(name, cause)));
+        let mut accepted = Vec::new();
+        for read in listed.files.iter().filter_map(|file| self.accept(file)) {
+            match read {
+                Ok(face) => accepted.push(face),
+                Err(failure) => failures.push(failure),
+            }
+        }
+        (!accepted.is_empty())
+            .then(|| Arc::new(FontFamily::new(accepted, listed.weight, listed.binding)))
     }
 
     fn face_covering(&self, character: char) -> Lookup<Option<AcceptedFace>> {
@@ -232,6 +252,13 @@ impl<T> Lookup<T> {
             found,
             failures: Vec::new(),
         }
+    }
+}
+
+fn unlisted(name: &str, cause: QueryFailure) -> FontSourceError {
+    FontSourceError::ListFamilyFaces {
+        family: name.to_owned(),
+        cause,
     }
 }
 

@@ -39,8 +39,8 @@ struct ListedFaces {
 struct FailingSource;
 
 impl FontSource for ListedFaces {
-    fn family_faces(&self, family: &str) -> Result<Option<FamilyFaces>, QueryFailure> {
-        Ok(self.families.get(family).cloned())
+    fn family_faces(&self, family: &str) -> Result<Vec<FamilyFaces>, QueryFailure> {
+        Ok(self.families.get(family).cloned().into_iter().collect())
     }
 
     fn fallback_faces(&self, _: char, _: Option<&str>) -> Result<Vec<FaceFile>, QueryFailure> {
@@ -50,7 +50,7 @@ impl FontSource for ListedFaces {
 }
 
 impl FontSource for FailingSource {
-    fn family_faces(&self, _: &str) -> Result<Option<FamilyFaces>, QueryFailure> {
+    fn family_faces(&self, _: &str) -> Result<Vec<FamilyFaces>, QueryFailure> {
         Err(QueryFailure::Unavailable)
     }
 
@@ -354,10 +354,18 @@ fn fallback_returns_strong_families_then_weak_ones_each_by_place_then_the_defaul
     ];
     let families = (tiers.iter())
         .map(|&(name, weight, strength, place)| {
+            let files = (face_files(VARIABLE_FONT)?.into_iter())
+                .map(|file| FaceFile {
+                    settings: vec![AxisSetting {
+                        axis: AxisTag::WEIGHT,
+                        value: weight,
+                    }],
+                    ..file
+                })
+                .collect();
             let faces = FamilyFaces {
-                weight: Some(FaceWeight::new(weight)),
                 binding: FamilyBinding { strength, place },
-                ..listed(face_files(VARIABLE_FONT)?)
+                ..listed(files)
             };
             Ok((name, faces))
         })

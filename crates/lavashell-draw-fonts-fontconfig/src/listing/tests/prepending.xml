@@ -5,7 +5,7 @@
     <dir prefix="cwd">.</dir>
     <match target="scan">
         <edit name="family" mode="assign_replace">
-            <string>Prepended Sans</string>
+            <string>Covering Sans</string>
         </edit>
     </match>
     <match target="scan">
@@ -14,6 +14,14 @@
         </test>
         <edit name="family" mode="assign_replace">
             <string>Bound Sans</string>
+        </edit>
+    </match>
+    <match target="scan">
+        <test name="file" compare="contains">
+            <string>dm-sans</string>
+        </test>
+        <edit name="family" mode="assign_replace">
+            <string>Prepended Sans</string>
         </edit>
     </match>
     <alias binding="same">

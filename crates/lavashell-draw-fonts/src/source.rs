@@ -8,7 +8,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub trait FontSource: Send + Sync {
-    fn family_faces(&self, family: &str) -> Result<Option<FamilyFaces>, QueryFailure>;
+    fn family_faces(&self, family: &str) -> Result<Vec<FamilyFaces>, QueryFailure>;
 
     fn fallback_faces(
         &self,

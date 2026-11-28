@@ -72,14 +72,14 @@ impl FontList {
 }
 
 impl FontSource for FontList {
-    fn family_faces(&self, family: &str) -> Result<Option<FamilyFaces>, QueryFailure> {
+    fn family_faces(&self, family: &str) -> Result<Vec<FamilyFaces>, QueryFailure> {
         let table = self.table()?;
         let alias = table.aliases.iter().find(|alias| alias.name == family);
         let target = alias.map_or(family, |alias| alias.to.as_str());
         let Some(listed) =
             (table.families.iter()).find(|listed| listed.name.as_deref() == Some(target))
         else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let mut faces = FamilyFaces {
             weight: alias.and_then(|alias| alias.weight),
@@ -92,7 +92,7 @@ impl FontSource for FontList {
                 Err(unusable) => faces.unusable.push(unusable.clone()),
             }
         }
-        Ok(Some(faces))
+        Ok(vec![faces])
     }
 
     fn fallback_faces(
