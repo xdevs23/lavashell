@@ -18,7 +18,9 @@ pub use family::FontFamily;
 pub use generic::{GenericFamily, UnknownGenericFamily};
 pub use matching::{FaceStyle, FaceWeight, Slope};
 pub use set::{FontSet, Lookup};
-pub use source::{FamilyBinding, FamilyFaces, FontSource, SystemFonts, add_source};
+pub use source::{
+    BindingPlace, BindingStrength, FamilyBinding, FamilyFaces, FontSource, SystemFonts, add_source,
+};
 pub use web_font::WebFontFormat;
 
 #[cfg(test)]

@@ -42,7 +42,7 @@ impl FontSet {
                     .collect();
                 (
                     name,
-                    Arc::new(FontFamily::new(faces, None, FamilyBinding::Strong)),
+                    Arc::new(FontFamily::new(faces, None, FamilyBinding::default())),
                 )
             })
             .collect();

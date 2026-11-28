@@ -18,18 +18,46 @@ pub trait FontSource: Send + Sync {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FamilyBinding {
+pub struct FamilyBinding {
+    pub strength: BindingStrength,
+    pub place: BindingPlace,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BindingStrength {
     #[default]
     Strong,
     Weak,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BindingPlace {
+    #[default]
+    InList,
+    AfterList,
+}
+
 impl FamilyBinding {
     #[must_use]
-    pub const fn fallback_rank(self) -> u8 {
+    pub const fn fallback_rank(self) -> (u8, u8) {
+        (self.strength.fallback_rank(), self.place.fallback_rank())
+    }
+}
+
+impl BindingStrength {
+    const fn fallback_rank(self) -> u8 {
         match self {
             Self::Strong => 0,
             Self::Weak => 1,
+        }
+    }
+}
+
+impl BindingPlace {
+    const fn fallback_rank(self) -> u8 {
+        match self {
+            Self::InList => 0,
+            Self::AfterList => 1,
         }
     }
 }
