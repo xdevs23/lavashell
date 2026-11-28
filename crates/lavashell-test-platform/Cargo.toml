@@ -12,10 +12,16 @@ workspace = true
 [dependencies]
 lavashell-actor.workspace = true
 lavashell-core.workspace = true
+lavashell-draw-fonts.workspace = true
+lavashell-draw-fonts-fontconfig.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-platform.workspace = true
 lavashell-renderer.workspace = true
+lavashell-store.workspace = true
 thiserror.workspace = true
+
+[build-dependencies]
+lavashell-build-script.workspace = true
 
 [dev-dependencies]
 lavashell-runtime.workspace = true

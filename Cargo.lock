@@ -3620,11 +3620,15 @@ name = "lavashell-test-platform"
 version = "0.1.0"
 dependencies = [
  "lavashell-actor",
+ "lavashell-build-script",
  "lavashell-core",
+ "lavashell-draw-fonts",
+ "lavashell-draw-fonts-fontconfig",
  "lavashell-error-chain",
  "lavashell-platform",
  "lavashell-renderer",
  "lavashell-runtime",
+ "lavashell-store",
  "lavashell-test-fixtures",
  "thiserror 2.0.21",
 ]

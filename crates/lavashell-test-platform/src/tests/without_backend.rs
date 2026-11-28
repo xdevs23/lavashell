@@ -25,9 +25,8 @@ fn a_window_lays_out_at_exactly_the_requested_size_without_drawing_a_frame() -> 
         seen.borrow_mut().push(view.bounds_of(&FILLING_SPACER));
     });
     let script = HostScript::new(FOUR_THIRDS).record_until_rest(SIXTY_HERTZ);
-    let (ran, frames) = script.serve(|host| {
-        run::<TestPlatform<NoBackend>>(app, lavashell_renderer::SystemFonts::default(), host)
-    });
+    let (ran, frames) =
+        script.serve(|host| run::<TestPlatform<NoBackend>>(app, crate::system_fonts(), host));
     ran?;
     assert_eq!(*bounds.borrow(), [Some(Rect::from_size(size))]);
     assert!(frames?.frames().is_empty());

@@ -31,7 +31,7 @@ fn serve(
 }
 
 fn on_recording_platform(app: App, host: ScriptedHost) -> Result<(), Error> {
-    lavashell_runtime::run::<RecordingPlatform>(app, lavashell::system_fonts(), host)
+    lavashell_runtime::run::<RecordingPlatform>(app, lavashell_test_platform::system_fonts(), host)
         .map_err(Error::Record)
 }
 
