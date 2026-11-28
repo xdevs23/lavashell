@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{REFERENCE_BACKEND_NAME, ReferenceBackend, ReferencePrecision};
+use crate::{REFERENCE_BACKEND_NAME, ReferenceBackend, ReferencePrecision, WriteCounts};
 use lavashell_draw::{
     AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, CompletedFrame,
-    CornerRadii, CornerRadius, DrawError, FillRule, FrameDraft, FramePlanner, FrameSession,
-    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group, HostTarget,
-    HuePath, InterpolationSpace, OutputColorSpace, Paint, PathCommand, PathContour, PathData,
-    PixelBuffer, PixelExtent, PixelRect, PositiveScalar, ReadbackPixels, ReadbackRequest,
+    CornerRadii, CornerRadius, DrawError, ExecutionPlan, FillRule, FrameDraft, FramePlanner,
+    FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group,
+    HostTarget, HuePath, InterpolationSpace, OutputColorSpace, Paint, PathCommand, PathContour,
+    PathData, PixelBuffer, PixelExtent, PixelRect, PositiveScalar, ReadbackPixels, ReadbackRequest,
     RoundedRect, RoundedShadow, ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
     WorkingImage, register_backend, select_backend,
 };
@@ -314,20 +314,21 @@ fn partial_repaint_matches_full_repaint_inside_fractional_damage_under_blurs_tra
             draft.set_damage(damage);
         }
         let plan = planner.plan(draft.finish_borrowed())?;
-        output_of(backend.execute_plan(target, &plan, ReadbackRequest::OutputPixels)?)
+        let drawn = backend.execute_plan(target, &plan, ReadbackRequest::OutputPixels)?;
+        Ok::<_, ReferenceTestFailure>((plan.scissor(), output_of(drawn)?))
     };
     let mut full_backend = ReferenceBackend::new(ReferencePrecision::ExactF64);
     let mut full_target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-    let full = frame(&mut full_backend, &mut full_target, 90, None)?;
+    let (_whole_frame, full) = frame(&mut full_backend, &mut full_target, 90, None)?;
     let mut partial_backend = ReferenceBackend::new(ReferencePrecision::ExactF64);
     let mut partial_target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-    let before = frame(&mut partial_backend, &mut partial_target, 200, None)?;
-    let partial = frame(&mut partial_backend, &mut partial_target, 90, Some(damage))?;
+    let (_whole_frame, before) = frame(&mut partial_backend, &mut partial_target, 200, None)?;
+    let (redrawn, partial) = frame(&mut partial_backend, &mut partial_target, 90, Some(damage))?;
     let (full_root, partial_root) = (root_image(&full_backend)?, root_image(&partial_backend)?);
     let mut changed = 0_usize;
     for y in 0..extent.height() {
         for x in 0..extent.width() {
-            let inside = damage.overlaps(PixelRect::pixel(x, y));
+            let inside = redrawn.is_some_and(|redrawn| redrawn.overlaps(PixelRect::pixel(x, y)));
             let expected = if inside { &full } else { &before };
             assert_eq!(
                 partial.pixel_rgba8(x, y)?,
@@ -347,6 +348,93 @@ fn partial_repaint_matches_full_repaint_inside_fractional_damage_under_blurs_tra
     assert!(
         changed > 100,
         "the two frames differ in only {changed} damaged pixels"
+    );
+    Ok(())
+}
+
+fn record_translucent_cards_and_a_far_backdrop(
+    draft: &mut FrameDraft<'_>,
+) -> Result<(), DrawError> {
+    let inside = rounded([14.0, 12.0, 26.0, 18.0], CornerRadii::uniform(2.0)?)?;
+    let beside = rounded([30.0, 10.0, 40.0, 20.0], CornerRadii::ZERO)?;
+    let far = BackdropBlur {
+        region: rounded([46.0, 46.0, 56.0, 56.0], CornerRadii::ZERO)?,
+        sigma: PositiveScalar::new(2.0)?,
+        edge_mode: BlurEdgeMode::Clamp,
+        tint: None,
+    };
+    let translucent = Paint::solid(WorkingColor::from_srgb_u8(240, 40, 40, 128));
+    draft.draw(|leaf| {
+        leaf.fill_rounded_rect(inside, translucent.clone());
+        leaf.fill_rounded_rect(beside, translucent);
+        leaf.backdrop_blur(far);
+    });
+    Ok(())
+}
+
+#[test]
+fn a_frame_keeps_the_pixels_outside_its_damage_and_repaints_the_pixels_inside_like_a_full_frame()
+-> Result<(), ReferenceTestFailure> {
+    let extent = PixelExtent::new(56, 56)?;
+    let damage = rect(10.0, 8.0, 30.0, 24.0)?;
+    let mut session = FrameSession::default();
+    let mut planner = FramePlanner::default();
+    let mut draft = session.begin(extent);
+    draft.clear(WorkingColor::from_srgb_u8(30, 90, 200, 255));
+    let held = planner.plan(draft.finish_borrowed())?;
+    let mut draft = session.begin(extent);
+    record_translucent_cards_and_a_far_backdrop(&mut draft)?;
+    let full = planner.plan(draft.finish_borrowed())?;
+    let mut draft = session.begin(extent);
+    record_translucent_cards_and_a_far_backdrop(&mut draft)?;
+    draft.set_damage(damage);
+    let partial = planner.plan(draft.finish_borrowed())?;
+    let drawn = |plans: &[&ExecutionPlan]| {
+        let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
+        for plan in plans {
+            let mut backend = ReferenceBackend::new(ReferencePrecision::ExactF64);
+            let _drawn_frame = backend.execute_plan(&mut target, plan, ReadbackRequest::None)?;
+        }
+        Ok::<_, DrawError>(target.working().clone())
+    };
+    let (before, full, partial_image) = (
+        drawn(&[&held])?,
+        drawn(&[&held, &full])?,
+        drawn(&[&held, &partial])?,
+    );
+    assert_eq!(partial.scissor(), Some(damage));
+    for (x, y) in extent.pixels() {
+        let inside = damage.overlaps(PixelRect::pixel(x, y));
+        let expected = if inside { &full } else { &before };
+        assert_eq!(
+            partial_image.pixel(x, y),
+            expected.pixel(x, y),
+            "({x}, {y}) inside={inside}"
+        );
+    }
+    assert_ne!(full.pixel(35, 15), before.pixel(35, 15));
+    Ok(())
+}
+
+#[test]
+fn write_counts_add_one_write_per_op_over_the_clear_of_the_pass() -> Result<(), DrawError> {
+    let extent = PixelExtent::new(20, 10)?;
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent);
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(200, 40, 40, 128));
+    let (left, right) = (
+        RoundedRect::sharp(rect(0.0, 0.0, 12.0, 10.0)?),
+        RoundedRect::sharp(rect(8.0, 0.0, 20.0, 10.0)?),
+    );
+    draft.draw(|leaf| {
+        leaf.fill_rounded_rect(left, paint.clone());
+        leaf.fill_rounded_rect(right, paint);
+    });
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let counts = WriteCounts::of(&plan)?;
+    assert_eq!(
+        [counts.at(2, 5), counts.at(10, 5), counts.at(16, 5)],
+        [2, 3, 2]
     );
     Ok(())
 }

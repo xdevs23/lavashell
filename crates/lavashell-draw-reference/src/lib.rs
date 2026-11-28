@@ -4,6 +4,7 @@
 pub mod register;
 
 mod painter;
+mod write_counts;
 
 #[cfg(test)]
 mod tests;
@@ -12,11 +13,13 @@ use lavashell_draw::{
     BlurEdgeMode, BlurPyramidPlan, CanvasBackend, CompletedFrame, DrawError, ExecutionPlan,
     FrameMetrics, FrameSceneRef, HostTarget, LoweringScope, PassKind, PathCache, PixelExtent,
     PixelRect, PrimitiveOp, ReadbackRequest, RoundedRectShape, SceneCommands, SceneItem,
-    SceneScope, ShapeArena, WorkingImage, WorkingTargetId,
+    SceneScope, ShapeArena, WorkingImage,
 };
 use lavashell_store::SurfaceKey;
 use painter::{Backdrop, GroupComposite, Painter};
 use std::time::Instant;
+
+pub use write_counts::WriteCounts;
 
 pub const REFERENCE_BACKEND_NAME: &str = "reference-cpu";
 
@@ -58,11 +61,12 @@ impl ReferenceBackend {
         readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError> {
         let start = Instant::now();
-        let extent = check_extent(scene.extent(), target)?;
+        scene.extent().require_target(target.extent())?;
+        let extent = scene.extent();
         self.prepare_targets(extent, 1);
         let root = &mut self.targets[0];
-        let full = PixelRect::from_extent(extent);
-        self.painter.fill(root, full, scene.clear_color())?;
+        self.painter
+            .fill(root, PixelRect::from_extent(extent), scene.clear_color())?;
         let mut walk = DirectWalk {
             painter: self.painter,
             extent,
@@ -93,7 +97,7 @@ impl ReferenceBackend {
         let shapes = plan.shapes();
         match pass {
             PassKind::Geometry(geometry) => {
-                let image = &mut self.targets[depth(geometry.target())];
+                let image = &mut self.targets[geometry.target().slot()];
                 if let Some(clear) = geometry.clear() {
                     self.painter.fill(image, geometry.scissor(), clear)?;
                 }
@@ -106,7 +110,7 @@ impl ReferenceBackend {
                 Ok(())
             }
             PassKind::BackdropBlur(blur) => self.painter.blur_backdrop(
-                &mut self.targets[depth(blur.target())],
+                &mut self.targets[blur.target().slot()],
                 Backdrop {
                     region: shapes.shape(blur.region()),
                     clip: blur.clip(),
@@ -117,9 +121,9 @@ impl ReferenceBackend {
                 shapes,
             ),
             PassKind::CompositeTarget(composite) => {
-                let (shallower, deeper) = self.targets.split_at_mut(depth(composite.source()));
+                let (shallower, deeper) = self.targets.split_at_mut(composite.source().slot());
                 self.painter.composite(
-                    &mut shallower[depth(composite.destination())],
+                    &mut shallower[composite.destination().slot()],
                     &deeper[0],
                     GroupComposite {
                         opacity: composite.opacity(),
@@ -147,8 +151,8 @@ impl CanvasBackend<HostTarget> for ReferenceBackend {
         readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError> {
         let start = Instant::now();
-        let extent = check_extent(plan.extent(), target)?;
-        self.prepare_targets(extent, plan.metrics().offscreen_targets as usize + 1);
+        plan.check_target_extent(target.extent())?;
+        self.prepare_targets(plan.extent(), plan.offscreen_target_count() + 1);
         let mut counts = FrameCounts {
             passes: plan.passes().len(),
             draw_calls: 0,
@@ -258,21 +262,6 @@ impl DirectWalk {
             }
         }
         Ok(())
-    }
-}
-
-fn depth(target: WorkingTargetId) -> usize {
-    target.nesting_depth() as usize
-}
-
-fn check_extent(planned: PixelExtent, target: &HostTarget) -> Result<PixelExtent, DrawError> {
-    if planned == target.extent() {
-        Ok(planned)
-    } else {
-        Err(DrawError::TargetExtentMismatch {
-            plan: planned,
-            target: target.extent(),
-        })
     }
 }
 

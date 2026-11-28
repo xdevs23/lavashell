@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lavashell_draw::{DrawError, ExecutionPlan, PassKind, PixelExtent, PixelRange, PixelRect};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WriteCounts {
+    extent: PixelExtent,
+    targets: Vec<Vec<u32>>,
+}
+
+impl WriteCounts {
+    pub fn of(plan: &ExecutionPlan) -> Result<Self, DrawError> {
+        let extent = plan.extent();
+        let pixels = extent.pixel_range().pixel_count();
+        let mut counts = Self {
+            extent,
+            targets: vec![vec![0; pixels]; plan.offscreen_target_count() + 1],
+        };
+        for pass in plan.passes() {
+            counts.count_pass(pass, plan)?;
+        }
+        Ok(counts)
+    }
+
+    #[must_use]
+    pub fn at(&self, x: u32, y: u32) -> u32 {
+        self.targets[0][self.extent.pixel_index(x, y)]
+    }
+
+    fn count_pass(&mut self, pass: &PassKind, plan: &ExecutionPlan) -> Result<(), DrawError> {
+        let extent = self.extent;
+        match pass {
+            PassKind::Geometry(geometry) => {
+                let target = geometry.target().slot();
+                if geometry.clear().is_some() {
+                    self.update(target, geometry.scissor(), |_| 1);
+                }
+                let drawn = (plan.batches_of(geometry).iter())
+                    .flat_map(|batch| plan.ops_of(batch))
+                    .filter_map(|op| op.visible_bounds()?.intersect(geometry.scissor()));
+                for rect in drawn {
+                    self.update(target, rect, |count| count + 1);
+                }
+            }
+            PassKind::BackdropBlur(backdrop) => {
+                if let Some(written) = backdrop.written().pixel_range(extent) {
+                    let target = backdrop.target().slot();
+                    let read = backdrop.plan().read_region(&written, extent)?;
+                    let most = self.most_within(target, &read);
+                    self.update(target, backdrop.written(), |_| most + 1);
+                }
+            }
+            PassKind::CompositeTarget(composite) => {
+                if let Some(bounds) = composite.bounds().pixel_range(extent) {
+                    let (source, destination) =
+                        (composite.source().slot(), composite.destination().slot());
+                    let blurred = (composite.blur())
+                        .map(|plan| plan.read_region(&bounds, extent))
+                        .transpose()?
+                        .map(|read| self.most_within(source, &read));
+                    for (x, y) in bounds.pixels() {
+                        let at = extent.pixel_index(x, y);
+                        let read = blurred.unwrap_or(self.targets[source][at]);
+                        self.targets[destination][at] += read + 1;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn update(&mut self, target: usize, rect: PixelRect, count: impl Fn(u32) -> u32) {
+        let Some(range) = rect.pixel_range(self.extent) else {
+            return;
+        };
+        for (x, y) in range.pixels() {
+            let at = self.extent.pixel_index(x, y);
+            self.targets[target][at] = count(self.targets[target][at]);
+        }
+    }
+
+    fn most_within(&self, target: usize, range: &PixelRange) -> u32 {
+        (range.pixels())
+            .map(|(x, y)| self.targets[target][self.extent.pixel_index(x, y)])
+            .max()
+            .unwrap_or(0)
+    }
+}
