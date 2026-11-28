@@ -48,7 +48,7 @@ impl Display {
 
     fn on(simulation: Simulation) -> Result<Self, TestError> {
         let gpu = VulkanRenderer::new()?;
-        let painter = gpu.painter(&Fonts::new(lavashell_renderer::SystemFonts::default()))?;
+        let painter = gpu.painter(&Fonts::new(crate::tests::registered::system_fonts()))?;
         let streams = HardwareBufferImporter::new(&gpu).map(AospStreams::new)?;
         Ok(Self {
             gpu,

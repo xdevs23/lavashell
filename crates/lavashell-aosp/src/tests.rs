@@ -3,6 +3,7 @@ mod animator_scale;
 mod host_surface;
 mod input;
 mod motion;
+mod registered;
 mod settings;
 mod stream_tests;
 mod system_colors;

@@ -28,6 +28,12 @@
         ]
       },
       {
+        "name": "adler2",
+        "version": "2.0.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+      },
+      {
         "name": "aho-corasick",
         "version": "1.1.5",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -35,6 +41,12 @@
         "dependencies": [
           "memchr"
         ]
+      },
+      {
+        "name": "alloc-no-stdlib",
+        "version": "3.0.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
       },
       {
         "name": "android-activity",
@@ -1139,6 +1151,15 @@
         ]
       },
       {
+        "name": "brotli-decompressor",
+        "version": "6.4.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "664148598c930650998ef56df301329ffe7b4cdb02d49b2a3fca3bcaf2185bcb",
+        "dependencies": [
+          "alloc-no-stdlib"
+        ]
+      },
+      {
         "name": "bumpalo",
         "version": "3.20.3",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1364,6 +1385,15 @@
         ]
       },
       {
+        "name": "crc32fast",
+        "version": "1.5.5",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "2b929dd2a135771f40afabd1073f85eed59c800b7c61901e5c254270497dad64",
+        "dependencies": [
+          "cfg-if"
+        ]
+      },
+      {
         "name": "critical-section",
         "version": "1.2.0",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1467,6 +1497,15 @@
         "version": "1.1.0",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "e90a5dd66beeca277ae954f8055b02a712792b6b6b43f2bc2f92b0b7d8291614"
+      },
+      {
+        "name": "dlib",
+        "version": "0.5.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "ab8ecd87370524b461f8557c119c405552c396ed91fc0a8eec68679eab26f94a",
+        "dependencies": [
+          "libloading"
+        ]
       },
       {
         "name": "document-features",
@@ -1655,6 +1694,17 @@
         "checksum": "1d674e81391d1e1ab681a28d99df07927c6d4aa5b027d7da16ba32d1d21ecd99"
       },
       {
+        "name": "flate2",
+        "version": "1.1.11",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4",
+        "dependencies": [
+          "crc32fast",
+          "miniz_oxide",
+          "zlib-rs"
+        ]
+      },
+      {
         "name": "foldhash",
         "version": "0.1.5",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1665,6 +1715,24 @@
         "version": "0.2.0",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+      },
+      {
+        "name": "font-types",
+        "version": "0.12.7",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d",
+        "dependencies": [
+          "bytemuck"
+        ]
+      },
+      {
+        "name": "fontconfig",
+        "version": "0.11.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "0d0e1eb4148faaf675053b7299bc5b4c041c8c0c724cf77844d6be8dd0ac5b9d",
+        "dependencies": [
+          "yeslogic-fontconfig-sys"
+        ]
       },
       {
         "name": "foreign-types",
@@ -2230,6 +2298,38 @@
         ]
       },
       {
+        "name": "lavashell-draw-fonts",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-enum-values",
+          "lavashell-store",
+          "skrifa",
+          "thiserror 2.0.21",
+          "wuff"
+        ]
+      },
+      {
+        "name": "lavashell-draw-fonts-fontconfig",
+        "version": "0.1.0",
+        "dependencies": [
+          "fontconfig",
+          "lavashell-draw-fonts",
+          "lavashell-draw-fonts-fontconfig-substitution",
+          "lavashell-store",
+          "lavashell-test-fixtures",
+          "tempfile",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-draw-fonts-fontconfig-substitution",
+        "version": "0.1.0",
+        "dependencies": [
+          "fontconfig",
+          "yeslogic-fontconfig-sys"
+        ]
+      },
+      {
         "name": "lavashell-effect-quality",
         "version": "0.1.0",
         "dependencies": [
@@ -2270,6 +2370,8 @@
           "i_overlay",
           "inventory",
           "lavashell-core",
+          "lavashell-draw-fonts",
+          "lavashell-draw-fonts-fontconfig",
           "lavashell-effect-quality",
           "lavashell-enum-values",
           "lavashell-error-chain",
@@ -2479,6 +2581,16 @@
         "version": "0.2.1",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+      },
+      {
+        "name": "miniz_oxide",
+        "version": "0.9.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c",
+        "dependencies": [
+          "adler2",
+          "simd-adler32"
+        ]
       },
       {
         "name": "moxcms",
@@ -2991,6 +3103,20 @@
         "checksum": "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
       },
       {
+        "name": "read-fonts",
+        "version": "0.47.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897",
+        "dependencies": [
+          "bytemuck",
+          "foldhash 0.2.0",
+          "font-types",
+          "once_cell",
+          "smallvec",
+          "yoke"
+        ]
+      },
+      {
         "name": "rectangle-pack",
         "version": "0.4.2",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3215,6 +3341,12 @@
         ]
       },
       {
+        "name": "simd-adler32",
+        "version": "0.3.10",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+      },
+      {
         "name": "simd_cesu8",
         "version": "1.2.0",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3251,6 +3383,19 @@
         "dependencies": [
           "bitflags",
           "skia-bindings"
+        ]
+      },
+      {
+        "name": "skrifa",
+        "version": "0.50.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe",
+        "dependencies": [
+          "bytemuck",
+          "once_cell",
+          "read-fonts",
+          "smallvec",
+          "yoke"
         ]
       },
       {
@@ -4108,6 +4253,28 @@
         "checksum": "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
       },
       {
+        "name": "wuff",
+        "version": "0.2.10",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "f6a992b57b3d1ee972b2e3fd9225e44793104d49818836dd812d5459187712dd",
+        "dependencies": [
+          "brotli-decompressor",
+          "bytes",
+          "flate2"
+        ]
+      },
+      {
+        "name": "yeslogic-fontconfig-sys",
+        "version": "6.0.2",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "b2232035104db97d8ded0e24a20d6ba61a0f904e5830d437f411d9a499336224",
+        "dependencies": [
+          "dlib",
+          "once_cell",
+          "pkg-config"
+        ]
+      },
+      {
         "name": "yoke",
         "version": "0.8.4",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4280,6 +4447,12 @@
           "quote",
           "syn 3.0.6"
         ]
+      },
+      {
+        "name": "zlib-rs",
+        "version": "0.6.8",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
       },
       {
         "name": "zmij",
