@@ -16,7 +16,7 @@ enum_with_values! {
         R16G16B16A16Sfloat,
     }
 
-    pub const ALL;
+    pub(crate) const ALL;
 }
 
 impl ColorFormat {

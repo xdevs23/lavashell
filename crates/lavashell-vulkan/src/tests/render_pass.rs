@@ -159,13 +159,23 @@ impl Fixture {
         &self,
     ) -> Result<(Arc<GraphicsPipeline>, Arc<DescriptorSetLayout>), TestError> {
         let layout = self.storage_layout()?;
-        let pipeline = self.pipeline(
+        Ok((self.masked_with(&layout)?, layout))
+    }
+
+    fn masked_pipeline(&self) -> Result<Arc<GraphicsPipeline>, TestError> {
+        self.masked_with(&self.storage_layout()?)
+    }
+
+    fn masked_with(
+        &self,
+        layout: &Arc<DescriptorSetLayout>,
+    ) -> Result<Arc<GraphicsPipeline>, TestError> {
+        self.pipeline(
             &self.pass,
             vec![layout.clone()],
             vec![mask_range()?],
             "masked",
-        )?;
-        Ok((pipeline, layout))
+        )
     }
 
     pub(super) fn yellow_set(
@@ -293,7 +303,7 @@ fn a_draw_fails_before_the_render_pass_binds_a_pipeline() -> Result<(), TestErro
 #[test]
 fn a_draw_fails_before_the_render_pass_binds_the_sets_of_the_pipeline() -> Result<(), TestError> {
     let fixture = fixture()?;
-    let (pipeline, _set_layout_in_the_pipeline) = fixture.masked()?;
+    let pipeline = fixture.masked_pipeline()?;
     let refused = fixture.refusal(
         |_| Ok(()),
         |drawing| {
@@ -329,7 +339,7 @@ fn a_draw_fails_before_the_render_pass_pushes_every_push_constant_range() -> Res
 #[test]
 fn a_push_fails_for_a_stage_without_a_push_constant_range() -> Result<(), TestError> {
     let fixture = fixture()?;
-    let (pipeline, _set_layout_in_the_pipeline) = fixture.masked()?;
+    let pipeline = fixture.masked_pipeline()?;
     let refused = fixture.refusal(
         |_| Ok(()),
         |drawing| {
@@ -347,7 +357,7 @@ fn a_push_fails_for_a_stage_without_a_push_constant_range() -> Result<(), TestEr
 #[test]
 fn a_push_fails_for_bytes_that_do_not_fill_the_range() -> Result<(), TestError> {
     let fixture = fixture()?;
-    let (pipeline, _set_layout_in_the_pipeline) = fixture.masked()?;
+    let pipeline = fixture.masked_pipeline()?;
     let refused = fixture.refusal(
         |_| Ok(()),
         |drawing| {
@@ -394,7 +404,7 @@ fn a_pipeline_fails_to_bind_in_a_pass_of_another_format() -> Result<(), TestErro
 #[test]
 fn a_set_binding_fails_without_a_set_for_every_set_layout() -> Result<(), TestError> {
     let fixture = fixture()?;
-    let (pipeline, _set_layout_in_the_pipeline) = fixture.masked()?;
+    let pipeline = fixture.masked_pipeline()?;
     let refused = fixture.refusal(
         |_| Ok(()),
         |drawing| {
@@ -415,7 +425,7 @@ fn a_set_binding_fails_without_a_set_for_every_set_layout() -> Result<(), TestEr
 #[test]
 fn a_set_binding_fails_for_a_set_of_another_set_layout() -> Result<(), TestError> {
     let fixture = fixture()?;
-    let (pipeline, _set_layout_in_the_pipeline) = fixture.masked()?;
+    let pipeline = fixture.masked_pipeline()?;
     let set = fixture.yellow_set(&fixture.storage_layout()?)?;
     let refused = fixture.refusal(
         |_| Ok(()),

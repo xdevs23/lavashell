@@ -300,7 +300,7 @@ mod tests {
         assert!(first.is_empty() && second.is_empty());
         assert_eq!(read_again.unordered, Unordered::Reads);
         let general = state(vk::ImageLayout::GENERAL, QueueFamily::Device);
-        let (moved, _tracked_after_the_write) =
+        let (moved, _state_after_the_write_is_not_under_test) =
             barriers(read_again, general, Some(Access::Write), FAMILY)?;
         assert_eq!(moved.len(), 1);
         Ok(())

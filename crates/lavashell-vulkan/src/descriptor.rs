@@ -17,7 +17,7 @@ enum_with_values! {
         Sampler,
     }
 
-    pub const ALL;
+    pub(crate) const ALL;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
