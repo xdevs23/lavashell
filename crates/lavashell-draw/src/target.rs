@@ -4,9 +4,11 @@ use crate::backend::{ReadbackPixels, ReadbackRequest};
 use crate::color::{OutputColorSpace, OutputEncoding, PixelBuffer, WorkingPixel};
 use crate::geometry::{PixelExtent, PixelRange};
 use crate::image::WorkingImage;
+use lavashell_store::SurfaceKey;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct HostTarget {
+    key: SurfaceKey,
     encoding: OutputEncoding,
     working: WorkingImage,
     output: PixelBuffer,
@@ -18,11 +20,17 @@ impl HostTarget {
     pub fn new(extent: PixelExtent, space: OutputColorSpace) -> Self {
         let encoding = OutputEncoding::new(space);
         Self {
+            key: SurfaceKey::unique(),
             encoding,
             working: WorkingImage::transparent(extent),
             output: encoding.blank_buffer(extent),
             staged: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub const fn key(&self) -> SurfaceKey {
+        self.key
     }
 
     #[must_use]

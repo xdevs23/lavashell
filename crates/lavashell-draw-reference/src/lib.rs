@@ -14,6 +14,7 @@ use lavashell_draw::{
     PixelRect, PrimitiveOp, ReadbackRequest, RoundedRectShape, SceneCommands, SceneItem,
     SceneScope, ShapeArena, WorkingImage, WorkingTargetId,
 };
+use lavashell_store::SurfaceKey;
 use painter::{Backdrop, GroupComposite, Painter};
 use std::time::Instant;
 
@@ -162,6 +163,8 @@ impl CanvasBackend<HostTarget> for ReferenceBackend {
         store_damage(target, &self.targets[0], plan.scissor())?;
         Ok(completed(start, &counts, target, readback))
     }
+
+    fn retire(&mut self, _surface_state_lives_in_the_target: SurfaceKey) {}
 }
 
 struct DirectWalk {

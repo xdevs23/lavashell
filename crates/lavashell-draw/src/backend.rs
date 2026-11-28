@@ -4,7 +4,7 @@ use crate::color::PixelBuffer;
 use crate::image::WorkingImage;
 use crate::planner::ExecutionPlan;
 use lavashell_store::{
-    ContenderLayer, ContenderRank, ProbeOutcome, Selected, SelectionError, Store,
+    ContenderLayer, ContenderRank, ProbeOutcome, Selected, SelectionError, Store, SurfaceKey,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -59,6 +59,8 @@ pub trait CanvasBackend<Target>: Send {
         plan: &ExecutionPlan,
         readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError>;
+
+    fn retire(&mut self, surface: SurfaceKey);
 }
 
 pub type BackendFactory<Target> =
