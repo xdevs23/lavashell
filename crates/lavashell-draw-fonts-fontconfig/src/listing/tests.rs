@@ -121,6 +121,24 @@ fn first_drawn_face(fonts: &FontSet, families: &[&str]) -> Option<FaceId> {
 }
 
 #[test]
+fn a_weakly_bound_alias_draws_after_the_strongly_requested_families_and_before_the_default_family()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let fonts = registered_font_set();
+        let bound_sans = first_drawn_face(&fonts, &["Bound Sans"]);
+        let default_sans = first_drawn_face(&fonts, &["Unnamed Default Sans"]);
+        assert_ne!(bound_sans, default_sans);
+        assert_eq!(
+            first_drawn_face(&fonts, &["Weak Alias", "Unnamed Default Sans"]),
+            default_sans
+        );
+        assert_eq!(first_drawn_face(&fonts, &["Weak Alias"]), bound_sans);
+        return Ok(());
+    }
+    run_with_configuration("aliases.xml")
+}
+
+#[test]
 fn an_alias_bound_only_at_the_end_of_the_list_stays_absent() -> Result<(), TestError> {
     if child_test::running_as_child() {
         assert!(FontconfigFonts.family_faces("Defaulting Sans")?.is_none());

@@ -3,8 +3,12 @@ use fontconfig::{
     CharSet, FC_FAMILY, FC_FILE, FC_INDEX, FC_LANG, Fontconfig, FontconfigError, ObjectSet,
     Pattern, UnicodeCoverage, list_fonts,
 };
-use lavashell_draw_fonts::{FaceFile, FamilyFaces, FontSource, GenericFamily, QueryFailure};
-use lavashell_draw_fonts_fontconfig_substitution::read_substituted_families;
+use lavashell_draw_fonts::{
+    FaceFile, FamilyBinding, FamilyFaces, FontSource, GenericFamily, QueryFailure,
+};
+use lavashell_draw_fonts_fontconfig_substitution::{
+    SubstitutedFamily, ValueBinding, read_substituted_families,
+};
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
 
@@ -20,12 +24,8 @@ impl FontSource for FontconfigFonts {
             return Ok(None);
         };
         let fontconfig = Fontconfig::new().ok_or(QueryFailure::Unavailable)?;
-        let files = find_family_faces(&fontconfig, &name, family.parse::<GenericFamily>().is_ok())
-            .map_err(|error| query_failure(&error))?;
-        Ok((!files.is_empty()).then(|| FamilyFaces {
-            files,
-            ..FamilyFaces::default()
-        }))
+        find_family_faces(&fontconfig, &name, family.parse::<GenericFamily>().is_ok())
+            .map_err(|error| query_failure(&error))
     }
 
     fn fallback_faces(
@@ -44,25 +44,44 @@ fn find_family_faces(
     fontconfig: &Fontconfig,
     name: &CStr,
     generic: bool,
-) -> Result<Vec<FaceFile>, FontconfigError> {
+) -> Result<Option<FamilyFaces>, FontconfigError> {
     let installed = installed_faces(fontconfig, name)?;
     if !installed.is_empty() {
-        return Ok(installed);
+        return Ok(Some(bound_faces(installed, FamilyBinding::Strong)));
     }
-    for family in bound_families(fontconfig, name, generic)? {
+    let mut bound: Vec<_> = (bound_families(fontconfig, name, generic)?.into_iter())
+        .map(|family| (family_binding(family.binding), family.name))
+        .collect();
+    bound.sort_by_key(|(binding, _)| binding.fallback_rank());
+    for (binding, family) in bound {
         let faces = installed_faces(fontconfig, &family)?;
         if !faces.is_empty() {
-            return Ok(faces);
+            return Ok(Some(bound_faces(faces, binding)));
         }
     }
-    Ok(Vec::new())
+    Ok(None)
+}
+
+fn family_binding(binding: ValueBinding) -> FamilyBinding {
+    match binding {
+        ValueBinding::Strong => FamilyBinding::Strong,
+        ValueBinding::Weak => FamilyBinding::Weak,
+    }
+}
+
+fn bound_faces(files: Vec<FaceFile>, binding: FamilyBinding) -> FamilyFaces {
+    FamilyFaces {
+        files,
+        binding,
+        ..FamilyFaces::default()
+    }
 }
 
 fn bound_families(
     fontconfig: &Fontconfig,
     name: &CStr,
     generic: bool,
-) -> Result<Vec<CString>, FontconfigError> {
+) -> Result<Vec<SubstitutedFamily>, FontconfigError> {
     let bound = families_before_list_end(fontconfig, name)?;
     if generic {
         return Ok(bound);
@@ -70,20 +89,20 @@ fn bound_families(
     let unbound = families_before_list_end(fontconfig, UNBOUND_NAME)?;
     Ok(bound
         .into_iter()
-        .filter(|family| !unbound.contains(family))
+        .filter(|family| !unbound.iter().any(|other| other.name == family.name))
         .collect())
 }
 
 fn families_before_list_end(
     fontconfig: &Fontconfig,
     name: &CStr,
-) -> Result<Vec<CString>, FontconfigError> {
+) -> Result<Vec<SubstitutedFamily>, FontconfigError> {
     let mut requested = family_pattern(fontconfig, name)?;
     requested.add_string(FC_FAMILY, LIST_END)?;
     Ok(read_substituted_families(requested)?
         .into_iter()
-        .take_while(|family| family.as_c_str() != LIST_END)
-        .filter(|family| family.as_c_str() != name)
+        .take_while(|family| family.name.as_c_str() != LIST_END)
+        .filter(|family| family.name.as_c_str() != name)
         .collect())
 }
 

@@ -34,6 +34,12 @@
             <family>sans-serif</family>
         </accept>
     </alias>
+    <alias>
+        <family>Weak Alias</family>
+        <accept>
+            <family>Bound Sans</family>
+        </accept>
+    </alias>
     <alias binding="same">
         <family>Defaulting Sans</family>
         <default>
