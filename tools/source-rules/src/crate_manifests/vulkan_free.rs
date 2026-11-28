@@ -8,13 +8,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const LOCKFILE: &str = "Cargo.lock";
-const VULKAN_FREE_CRATES: [(&str, VulkanFreeTargets); 5] = [
+const VULKAN_FREE_CRATES: [(&str, VulkanFreeTargets); 7] = [
     ("lavashell-core", VulkanFreeTargets::Library),
     ("lavashell-platform", VulkanFreeTargets::Library),
     ("lavashell-wayland", VulkanFreeTargets::Library),
     ("lavashell-runtime", VulkanFreeTargets::LibraryAndTests),
     (
         "lavashell-test-platform",
+        VulkanFreeTargets::LibraryAndTests,
+    ),
+    ("lavashell-draw", VulkanFreeTargets::LibraryAndTests),
+    (
+        "lavashell-draw-reference",
         VulkanFreeTargets::LibraryAndTests,
     ),
 ];
