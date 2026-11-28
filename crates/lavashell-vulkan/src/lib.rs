@@ -3,6 +3,7 @@
 mod buffer;
 mod color_format;
 mod commands;
+mod debug_messenger;
 mod descriptor;
 mod device;
 mod error;
@@ -42,6 +43,7 @@ pub use commands::{
     Commands, CopyError, CopyExtent, CopyRegion, ImageState, QueueFamily, Recorded, Recording,
     RenderPassRecording, RenderTarget, Submitted,
 };
+pub use debug_messenger::DebugMessenger;
 pub use descriptor::{
     DescriptorBinding, DescriptorError, DescriptorKind, DescriptorPool, DescriptorSet,
     DescriptorSetLayout, SampledLayout,

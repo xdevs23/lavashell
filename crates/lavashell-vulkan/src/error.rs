@@ -58,6 +58,8 @@ pub enum Error {
     WaitFence(#[source] vk::Result),
     #[error("cannot create a semaphore")]
     CreateSemaphore(#[source] vk::Result),
+    #[error("cannot create a debug messenger")]
+    CreateDebugMessenger(#[source] vk::Result),
     #[error("cannot create a pipeline cache")]
     CreatePipelineCache(#[source] vk::Result),
     #[error("cannot read the bytes of a pipeline cache")]
@@ -220,6 +222,7 @@ impl NamesNextStep for Error {
             | Self::WaitFence(result)
             | Self::CreateSemaphore(result)
             | Self::CreatePipelineCache(result)
+            | Self::CreateDebugMessenger(result)
             | Self::PipelineCacheData(result)
             | Self::ExportSemaphore(result)
             | Self::Submit(result)

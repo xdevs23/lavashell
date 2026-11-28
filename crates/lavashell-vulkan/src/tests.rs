@@ -322,3 +322,26 @@ fn a_device_reports_a_budget_per_heap_only_with_the_budget_extension() -> Result
     );
     Ok(())
 }
+
+#[test]
+fn a_debug_messenger_records_every_error_message_of_its_instance() -> Result<(), TestError> {
+    let instance = Instance::create(&InstanceRequest {
+        api_version: vk::API_VERSION_1_2,
+        extensions: &[ash::ext::debug_utils::NAME],
+    })?;
+    let messenger = DebugMessenger::new(&instance)?;
+    assert_eq!(messenger.errors(), Vec::<String>::new());
+    let utils = ash::ext::debug_utils::Instance::new(instance.entry(), instance.ash());
+    let data = vk::DebugUtilsMessengerCallbackDataEXT::default().message(c"a planted error");
+    // SAFETY: ash 0.38 offers vkSubmitDebugUtilsMessageEXT only as an unsafe function. The instance enabled
+    // `VK_EXT_debug_utils`, and the callback data with its message exists through the call.
+    unsafe {
+        utils.submit_debug_utils_message(
+            vk::DebugUtilsMessageSeverityFlagsEXT::ERROR,
+            vk::DebugUtilsMessageTypeFlagsEXT::VALIDATION,
+            &data,
+        );
+    }
+    assert_eq!(messenger.errors(), vec!["a planted error".to_owned()]);
+    Ok(())
+}
