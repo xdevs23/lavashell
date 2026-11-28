@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::{SurfaceAttachment, SurfaceControl};
+use crate::{NativeDisplay, SurfaceAttachment, SurfaceControl};
 use lavashell_core::surface::SurfaceId;
-use lavashell_renderer::{RendererFailure, RendererImplementation, add_renderer};
+use lavashell_renderer::{
+    RegisteredRenderers, RendererFailure, RendererImplementation, add_renderer,
+};
+use lavashell_store::{ContenderRank, ProbeOutcome, Selected, SelectionError};
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
 use std::convert::Infallible;
-use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
 #[error("the stand-in renderer fails for every display")]
@@ -20,8 +22,12 @@ impl NamesNextStep for NoRendererForDisplay {
 struct FailingRenderer;
 
 impl RendererImplementation<NativeDisplay> for FailingRenderer {
-    fn renderer_for(&self, _: NativeDisplay) -> Result<RegisteredBackend, RendererFailure> {
-        Err(RendererFailure::of(NoRendererForDisplay))
+    fn renderer_for(
+        &self,
+        _: &NativeDisplay,
+        _: &Store,
+    ) -> ProbeOutcome<RegisteredBackend, RendererFailure> {
+        ProbeOutcome::Failed(RendererFailure::of(NoRendererForDisplay))
     }
 }
 
@@ -57,13 +63,15 @@ const DETACHED_SURFACE: SurfaceId = SurfaceId::numbered(1);
 struct RendererAskingDisplay;
 
 impl Platform for RendererAskingDisplay {
-    type Setup = SharedRendererImplementation<NativeDisplay>;
-    type Error = RendererFailure;
+    type Setup = Arc<Store>;
+    type Error = SelectionError<RendererFailure>;
     type Backend = RegisteredBackend;
     type Control = NumberControl;
 
-    fn connect(renderer: Self::Setup) -> Result<Connection<Self>, RendererFailure> {
-        let backend = renderer.renderer_for(NativeDisplay::new(DisplayWithoutHandle))?;
+    fn connect(registered: Arc<Store>) -> Result<Connection<Self>, Self::Error> {
+        let display = NativeDisplay::new(DisplayWithoutHandle);
+        let Selected { value: backend, .. } =
+            RegisteredRenderers::registered_in(&registered).select_for(&display, &registered)?;
         Ok(Connection {
             backend: Some(backend),
             ..Connection::without_outputs(Self)
@@ -74,10 +82,7 @@ impl Platform for RendererAskingDisplay {
         BTreeSet::new()
     }
 
-    fn serve(
-        self,
-        _: PlatformLinks<NumberControl, RegisteredBackend>,
-    ) -> Result<(), RendererFailure> {
+    fn serve(self, _: PlatformLinks<NumberControl, RegisteredBackend>) -> Result<(), Self::Error> {
         Ok(())
     }
 }
@@ -85,7 +90,7 @@ impl Platform for RendererAskingDisplay {
 struct ReportingDisplay;
 
 impl Platform for ReportingDisplay {
-    type Setup = SharedRendererImplementation<NativeDisplay>;
+    type Setup = Arc<Store>;
     type Error = ServingStopped;
     type Backend = RegisteredBackend;
     type Control = NumberControl;
@@ -111,7 +116,12 @@ impl Platform for ReportingDisplay {
 
 fn store_with_renderer() -> Store {
     let mut registered = Store::default();
-    add_renderer(&mut registered, Arc::new(FailingRenderer));
+    add_renderer(
+        &mut registered,
+        "failing",
+        ContenderRank::Standard,
+        Arc::new(FailingRenderer),
+    );
     registered
 }
 
@@ -124,14 +134,20 @@ fn a_store_without_a_display_fails_to_connect() {
 }
 
 #[test]
-fn the_display_fails_to_connect_without_a_renderer_for_native_displays() {
+fn a_display_selecting_from_a_store_without_renderers_fails_to_connect() {
     let mut registered = Store::default();
-    add_display::<ReportingDisplay>(&mut registered);
+    add_display::<RendererAskingDisplay>(&mut registered);
 
-    assert!(matches!(
-        RegisteredDisplay::connect(registered),
-        Err(RegisteredDisplayError::NoRendererRegistered)
-    ));
+    let failure = RegisteredDisplay::connect(registered).err();
+
+    assert_eq!(
+        failure.as_ref().map(ToString::to_string).as_deref(),
+        Some("every registered display fails to connect: nothing registered is ready")
+    );
+    assert_eq!(
+        failure.as_ref().map(NamesNextStep::next_step),
+        Some(NextStep::UseSupportingPlatform)
+    );
 }
 
 #[test]
@@ -145,7 +161,8 @@ fn the_display_connects_with_the_renderer_that_the_store_contains() {
     assert_eq!(
         failure.as_ref().map(ToString::to_string).as_deref(),
         Some(
-            "every registered display fails to connect: the stand-in renderer fails for every display"
+            "every registered display fails to connect: nothing registered is ready: failing \
+             fails: the stand-in renderer fails for every display"
         )
     );
     assert_eq!(
@@ -181,8 +198,9 @@ fn the_error_names_the_failure_of_every_registered_display_in_order() {
     assert_eq!(
         failure.as_ref().map(ToString::to_string).as_deref(),
         Some(
-            "every registered display fails to connect: the stand-in renderer fails for every \
-             display; after that, the stand-in renderer fails for every display"
+            "every registered display fails to connect: nothing registered is ready: failing \
+             fails: the stand-in renderer fails for every display; after that, nothing \
+             registered is ready: failing fails: the stand-in renderer fails for every display"
         )
     );
 }

@@ -30,10 +30,12 @@ use crate::native::{
 use crate::sctk;
 use crate::wayland_display::WaylandDisplay;
 use lavashell_actor::SystemClock;
+use lavashell_error_chain::message_chain;
 use lavashell_platform::{
     Capability, HostFacts, NativeDisplay, Platform, PlatformLinks, RegisteredBackend, Reports,
 };
-use lavashell_renderer::SharedRendererImplementation;
+use lavashell_renderer::RegisteredRenderers;
+use lavashell_store::{Selected, Store};
 use requests::{Requests, execute_arrived};
 use sctk::compositor::CompositorState;
 use sctk::data_device_manager::DataDeviceManagerState;
@@ -62,12 +64,12 @@ pub struct Wayland {
 }
 
 impl Platform for Wayland {
-    type Setup = SharedRendererImplementation<NativeDisplay>;
+    type Setup = Arc<Store>;
     type Error = Error;
     type Backend = RegisteredBackend;
     type Control = Control;
 
-    fn connect(renderer: Self::Setup) -> Result<lavashell_platform::Connection<Self>, Error> {
+    fn connect(registered: Arc<Store>) -> Result<lavashell_platform::Connection<Self>, Error> {
         let connection = Connection::connect_to_env().map_err(ConnectionError::Connect)?;
         let (globals, queue) =
             registry_queue_init::<Translator>(&connection).map_err(ConnectionError::ReadGlobals)?;
@@ -78,9 +80,19 @@ impl Platform for Wayland {
             reports_presentation: presentation.is_some(),
         };
         let display = NativeDisplay::new(WaylandDisplay::new(connection.backend()));
-        let backend = renderer
-            .renderer_for(display)
+        let Selected {
+            name,
+            value: backend,
+            passed_over,
+        } = RegisteredRenderers::registered_in(&registered)
+            .select_for(&display, &registered)
             .map_err(ConnectionError::PrepareRenderer)?;
+        for failure in &passed_over {
+            log::warn!(
+                "{name} draws on the display in place of a renderer that fails: {}",
+                message_chain(failure)
+            );
+        }
         let wayland = Self {
             protocols: SurfaceProtocols::bind(&globals, &qh),
             focus_grabs: Grabs::bind(&globals, &qh),

@@ -4,6 +4,7 @@ use crate::sctk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_event_loop::EventLoopFailure;
 use lavashell_renderer::RendererFailure;
+use lavashell_store::SelectionError;
 use sctk::reexports::client::ConnectError;
 use sctk::reexports::client::backend::WaylandError;
 use sctk::reexports::client::globals::{BindError, GlobalError};
@@ -20,8 +21,8 @@ pub enum ConnectionError {
     BindShm(#[source] BindError),
     #[error("wl_compositor could not be bound")]
     BindCompositor(#[source] BindError),
-    #[error("the renderer cannot draw on the display")]
-    PrepareRenderer(#[source] RendererFailure),
+    #[error("the registered renderers cannot draw on the display")]
+    PrepareRenderer(#[source] SelectionError<RendererFailure>),
 }
 
 #[derive(Debug, thiserror::Error)]

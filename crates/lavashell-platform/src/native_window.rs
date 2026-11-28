@@ -2,6 +2,7 @@
 use crate::RegisteredBackend;
 use lavashell_renderer::RendererTarget;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle};
+use std::sync::Arc;
 
 /// # Safety
 ///
@@ -9,11 +10,12 @@ use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowH
 /// for the whole life of the value, not only while a handle borrows it.
 pub unsafe trait NativeWindow: HasDisplayHandle + HasWindowHandle + Send + Sync {}
 
-pub struct NativeDisplay(Box<dyn HasDisplayHandle + Send + Sync>);
+#[derive(Clone)]
+pub struct NativeDisplay(Arc<dyn HasDisplayHandle + Send + Sync>);
 
 impl NativeDisplay {
     pub fn new(display: impl HasDisplayHandle + Send + Sync + 'static) -> Self {
-        Self(Box::new(display))
+        Self(Arc::new(display))
     }
 }
 

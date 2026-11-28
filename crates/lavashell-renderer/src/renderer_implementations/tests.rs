@@ -6,13 +6,7 @@ use std::error::Error;
 struct Window;
 
 impl RendererTarget for Window {
-    type Renderer = ();
-}
-
-struct Printer;
-
-impl RendererTarget for Printer {
-    type Renderer = ();
+    type Renderer = &'static str;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -29,45 +23,76 @@ impl NamesNextStep for WindowRefused {
     }
 }
 
-struct RefusingRenderer;
+struct LostDeviceRenderer;
 
-impl RendererImplementation<Window> for RefusingRenderer {
-    fn renderer_for(&self, _: Window) -> Result<(), RendererFailure> {
-        Err(RendererFailure::of(WindowRefused(DeviceLost)))
+impl RendererImplementation<Window> for LostDeviceRenderer {
+    fn renderer_for(&self, _: &Window, _: &Store) -> ProbeOutcome<&'static str, RendererFailure> {
+        ProbeOutcome::Failed(RendererFailure::of(WindowRefused(DeviceLost)))
     }
 }
 
-struct AcceptingRenderer;
+struct WindowRenderer;
 
-impl RendererImplementation<Window> for AcceptingRenderer {
-    fn renderer_for(&self, _: Window) -> Result<(), RendererFailure> {
-        Ok(())
+impl RendererImplementation<Window> for WindowRenderer {
+    fn renderer_for(&self, _: &Window, _: &Store) -> ProbeOutcome<&'static str, RendererFailure> {
+        ProbeOutcome::Ready("drawn by the window renderer")
     }
 }
 
 #[test]
-fn the_first_renderer_registered_for_a_target_is_chosen_for_it() {
-    let mut store = Store::default();
-    add_renderer(&mut store, Arc::new(RefusingRenderer));
-    add_renderer(&mut store, Arc::new(AcceptingRenderer));
+fn select_for_passes_over_a_failing_renderer_to_the_next_ready_one() {
+    let mut registered = Store::default();
+    add_renderer::<Window>(
+        &mut registered,
+        "window",
+        ContenderRank::Fallback,
+        Arc::new(WindowRenderer),
+    );
+    add_renderer::<Window>(
+        &mut registered,
+        "lost",
+        ContenderRank::Preferred,
+        Arc::new(LostDeviceRenderer),
+    );
 
-    let chosen = first_registered_renderer::<Window>(&store);
+    let selected =
+        RegisteredRenderers::<Window>::registered_in(&registered).select_for(&Window, &registered);
 
-    assert!(chosen.is_some_and(|renderer| renderer.renderer_for(Window).is_err()));
-    assert!(first_registered_renderer::<Printer>(&store).is_none());
+    assert!(matches!(
+        selected,
+        Ok(Selected { name: "window", value: "drawn by the window renderer", passed_over })
+            if passed_over.iter().map(|failure| failure.name).eq(["lost"])
+    ));
 }
 
 #[test]
-fn a_refusal_keeps_the_cause_of_the_renderer_and_its_next_step() {
-    let failure = RefusingRenderer.renderer_for(Window).err();
+fn a_failing_renderer_keeps_its_cause_and_its_next_step() {
+    let mut registered = Store::default();
+    add_renderer::<Window>(
+        &mut registered,
+        "lost",
+        ContenderRank::Standard,
+        Arc::new(LostDeviceRenderer),
+    );
+
+    let refusal = RegisteredRenderers::<Window>::registered_in(&registered)
+        .select_for(&Window, &registered)
+        .err();
+    let failure = match &refusal {
+        Some(SelectionError::NoneAvailable { failures }) => failures.first(),
+        _ => None,
+    };
 
     assert_eq!(
-        failure.as_ref().map(NamesNextStep::next_step),
+        refusal.as_ref().map(NamesNextStep::next_step),
         Some(NextStep::UpdateGraphicsDriver)
     );
     assert_eq!(
-        failure.as_ref().map(ToString::to_string).as_deref(),
+        failure.map(|failure| failure.error.to_string()).as_deref(),
         Some("the test renderer does not draw on the window")
     );
-    assert!((failure.as_ref().and_then(Error::source)).is_some_and(<dyn Error>::is::<DeviceLost>));
+    assert!(
+        (failure.and_then(|failure| failure.error.source()))
+            .is_some_and(<dyn Error>::is::<DeviceLost>)
+    );
 }
