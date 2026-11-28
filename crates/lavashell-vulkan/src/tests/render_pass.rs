@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::buffer::host_buffer;
-use super::copy::{GREEN, RED, clear_value, image, read_back};
+use super::copy::{GREEN, RED, clear_value, image, read_back, unorm};
 use super::*;
 use std::num::NonZeroU32;
 
@@ -83,7 +83,7 @@ pub(super) fn render_pass(
 ) -> Result<Arc<RenderPass>, Error> {
     let attachment = ColorAttachment {
         format,
-        load: AttachmentLoad::Clear([0.0, 1.0, 0.0, 1.0]),
+        load: AttachmentLoad::Clear,
         final_layout: AttachmentLayout::TransferSource,
     };
     RenderPass::new(device, attachment)
@@ -224,7 +224,8 @@ impl Fixture {
         let mut recording = Commands::new(&self.device)?.record()?;
         recording.discard(&self.image, vk::ImageLayout::GENERAL)?;
         prepare(&mut recording)?;
-        let recorded = recording.record_render_pass(&self.framebuffer, record);
+        let recorded =
+            recording.record_cleared_render_pass(&self.framebuffer, unorm(GREEN), record);
         recorded.err().ok_or(TestError::Accepted)
     }
 
@@ -254,7 +255,7 @@ fn a_pass_draws_the_top_half_inside_its_scissor_with_the_pushed_mask() -> Result
         width: 2,
         height: 4,
     });
-    recording.record_render_pass(&fixture.framebuffer, |drawing| {
+    recording.record_cleared_render_pass(&fixture.framebuffer, unorm(GREEN), |drawing| {
         drawing.set_scissor(left_half)?;
         drawing.bind_pipeline(&pipeline)?;
         drawing.bind_descriptor_sets(&[&set])?;
@@ -283,13 +284,70 @@ fn a_pass_samples_an_image_that_a_clear_wrote_before_a_barrier() -> Result<(), T
         QueueFamily::Device,
     );
     recording.transition(&picture, readable)?;
-    recording.record_render_pass(&fixture.framebuffer, |drawing| {
+    recording.record_cleared_render_pass(&fixture.framebuffer, unorm(GREEN), |drawing| {
         drawing.bind_pipeline(&pipeline)?;
         drawing.bind_descriptor_sets(&[&set])?;
         drawing.draw(6, 1, 0)
     })?;
     let expected = [BLUE.repeat(8), GREEN.repeat(8)].concat();
     assert_eq!(read_back(recording, &fixture.image)?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_pass_clears_a_rectangle_of_its_attachment_to_another_color() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let mut recording = Commands::new(&fixture.device)?.record()?;
+    recording.discard(&fixture.image, vk::ImageLayout::GENERAL)?;
+    let right_half = vk::Rect2D {
+        offset: vk::Offset2D { x: 2, y: 0 },
+        extent: vk::Extent2D {
+            width: 2,
+            height: 4,
+        },
+    };
+    recording.record_cleared_render_pass(&fixture.framebuffer, unorm(GREEN), |drawing| {
+        drawing.clear_attachment(unorm(BLUE), right_half)
+    })?;
+    let row = [GREEN, GREEN, BLUE, BLUE].concat();
+    assert_eq!(read_back(recording, &fixture.image)?, row.repeat(4));
+    Ok(())
+}
+
+#[test]
+fn a_pass_refuses_to_clear_a_rectangle_outside_its_framebuffer() -> Result<(), TestError> {
+    let reaching_out = vk::Rect2D {
+        offset: vk::Offset2D { x: 3, y: 0 },
+        extent: vk::Extent2D {
+            width: 2,
+            height: 4,
+        },
+    };
+    let refused = fixture()?.refusal(
+        |_| Ok(()),
+        |drawing| drawing.clear_attachment(unorm(BLUE), reaching_out),
+    )?;
+    assert!(matches!(
+        refused,
+        Error::Pass(PassError::ClearRect(rect)) if rect == reaching_out
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pass_that_clears_its_attachment_does_not_start_without_a_clear_color() -> Result<(), TestError>
+{
+    let fixture = fixture()?;
+    let mut recording = Commands::new(&fixture.device)?.record()?;
+    recording.discard(&fixture.image, vk::ImageLayout::GENERAL)?;
+    let started = recording.record_render_pass(&fixture.framebuffer, |_| Ok(()));
+    assert!(matches!(
+        started,
+        Err(Error::Pass(PassError::ClearColor {
+            load: AttachmentLoad::Clear,
+            color: None
+        }))
+    ));
     Ok(())
 }
 

@@ -30,6 +30,24 @@ impl Recording {
         framebuffer: &Arc<Framebuffer>,
         record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        self.record_pass(framebuffer, None, record)
+    }
+
+    pub fn record_cleared_render_pass(
+        &mut self,
+        framebuffer: &Arc<Framebuffer>,
+        color: [f32; 4],
+        record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.record_pass(framebuffer, Some(color), record)
+    }
+
+    fn record_pass(
+        &mut self,
+        framebuffer: &Arc<Framebuffer>,
+        clear: Option<[f32; 4]>,
+        record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let pass = framebuffer.render_pass();
         self.commands.device().require_same_device(pass.device())?;
         let image = framebuffer.view().image();
@@ -37,9 +55,9 @@ impl Recording {
             vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
             QueueFamily::Device,
         );
-        self.access(image, drawn, Some(Access::Write))?;
         let attachment = pass.attachment();
-        let clear_values = attachment.load.clear_values();
+        let clear_values = attachment.load.clear_values(clear)?;
+        self.access(image, drawn, Some(Access::Write))?;
         let whole = vk::Rect2D::default().extent(framebuffer.extent());
         let begin = vk::RenderPassBeginInfo::default()
             .render_pass(pass.handle())
@@ -91,6 +109,26 @@ impl RenderPassRecording<'_> {
         // pass. The check above shows that the scissor starts at offsets of zero or more and ends inside the range of
         // `i32`.
         unsafe { (self.device()).cmd_set_scissor(self.commands.buffer, 0, &[scissor]) };
+        Ok(())
+    }
+
+    pub fn clear_attachment(&mut self, color: [f32; 4], rect: vk::Rect2D) -> Result<(), Error> {
+        if !fits_inside(rect, self.framebuffer.extent()) {
+            return Err(PassError::ClearRect(rect).into());
+        }
+        let attachment = vk::ClearAttachment::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .color_attachment(0)
+            .clear_value(vk::ClearValue {
+                color: vk::ClearColorValue { float32: color },
+            });
+        let rect = vk::ClearRect::default().rect(rect).layer_count(1);
+        // SAFETY: ash 0.38 offers vkCmdClearAttachments only as an unsafe function. The command buffer is inside a
+        // render pass whose one subpass has the color attachment 0. The check above shows that the rectangle lies
+        // inside the framebuffer, which is the render area, and the framebuffer has one layer.
+        unsafe {
+            (self.device()).cmd_clear_attachments(self.commands.buffer, &[attachment], &[rect]);
+        };
         Ok(())
     }
 
@@ -279,6 +317,18 @@ impl RenderPassRecording<'_> {
     fn device(&self) -> &ash::Device {
         self.commands.device().ash()
     }
+}
+
+fn fits_inside(rect: vk::Rect2D, extent: vk::Extent2D) -> bool {
+    let axes = [
+        (rect.offset.x, rect.extent.width, extent.width),
+        (rect.offset.y, rect.extent.height, extent.height),
+    ];
+    axes.into_iter().all(|(offset, length, room)| {
+        length > 0
+            && u32::try_from(offset)
+                .is_ok_and(|start| u64::from(start) + u64::from(length) <= u64::from(room))
+    })
 }
 
 fn fits_offsets(scissor: vk::Rect2D) -> bool {

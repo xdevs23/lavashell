@@ -100,9 +100,13 @@ fn a_copy_fails_from_an_image_without_the_transfer_source_usage() -> Result<(), 
 pub(super) const RED: [u8; 4] = [255, 0, 0, 255];
 pub(super) const GREEN: [u8; 4] = [0, 255, 0, 255];
 
+pub(super) fn unorm(color: [u8; 4]) -> [f32; 4] {
+    color.map(|channel| f32::from(channel) / 255.0)
+}
+
 pub(super) fn clear_value(color: [u8; 4]) -> vk::ClearColorValue {
     vk::ClearColorValue {
-        float32: color.map(|channel| f32::from(channel) / 255.0),
+        float32: unorm(color),
     }
 }
 

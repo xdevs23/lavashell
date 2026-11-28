@@ -8,9 +8,9 @@ use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::num::{NonZeroU32, TryFromIntError};
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachmentLoad {
-    Clear([f32; 4]),
+    Clear,
     Load,
     DontCare,
 }
@@ -23,7 +23,7 @@ pub enum AttachmentLayout {
     General,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColorAttachment {
     pub format: ColorFormat,
     pub load: AttachmentLoad,
@@ -44,6 +44,15 @@ pub enum PassError {
     CreateFramebuffer(#[source] vk::Result),
     #[error("the scissor {0:?} starts at a negative offset or ends beyond 2147483647 pixels")]
     Scissor(vk::Rect2D),
+    #[error(
+        "the render pass starts its attachment with {load:?}, which does not match the clear color {color:?}"
+    )]
+    ClearColor {
+        load: AttachmentLoad,
+        color: Option<[f32; 4]>,
+    },
+    #[error("the cleared rectangle {0:?} reaches outside the framebuffer")]
+    ClearRect(vk::Rect2D),
     #[error("the operation needs a bound pipeline, but the render pass has not bound one yet")]
     WithoutPipeline,
     #[error("the pipeline draws into {pipeline:?}, but the render pass into {pass:?}")]
@@ -103,18 +112,22 @@ pub struct Framebuffer {
 impl AttachmentLoad {
     const fn operation(self) -> vk::AttachmentLoadOp {
         match self {
-            Self::Clear(_) => vk::AttachmentLoadOp::CLEAR,
+            Self::Clear => vk::AttachmentLoadOp::CLEAR,
             Self::Load => vk::AttachmentLoadOp::LOAD,
             Self::DontCare => vk::AttachmentLoadOp::DONT_CARE,
         }
     }
 
-    pub(crate) fn clear_values(self) -> Vec<vk::ClearValue> {
-        match self {
-            Self::Clear(float32) => vec![vk::ClearValue {
+    pub(crate) fn clear_values(
+        self,
+        color: Option<[f32; 4]>,
+    ) -> Result<Vec<vk::ClearValue>, PassError> {
+        match (self, color) {
+            (Self::Clear, Some(float32)) => Ok(vec![vk::ClearValue {
                 color: vk::ClearColorValue { float32 },
-            }],
-            Self::Load | Self::DontCare => Vec::new(),
+            }]),
+            (Self::Load | Self::DontCare, None) => Ok(Vec::new()),
+            (load, color) => Err(PassError::ClearColor { load, color }),
         }
     }
 }
@@ -295,6 +308,8 @@ impl NamesNextStep for PassError {
             Self::ViewFormat { .. }
             | Self::FramebufferExtent(_)
             | Self::Scissor(_)
+            | Self::ClearColor { .. }
+            | Self::ClearRect(_)
             | Self::WithoutPipeline
             | Self::PipelineFormat { .. }
             | Self::SetCount { .. }
