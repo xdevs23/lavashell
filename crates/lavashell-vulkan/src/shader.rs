@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::ffi::{CString, NulError};
 use std::sync::Arc;
 
-flag_set!(pub enum ShaderStage in ShaderStages { Vertex, Fragment });
+flag_set!(pub enum ShaderStage in ShaderStages { Vertex, Fragment } pub(crate) const ALL;);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ShaderError {

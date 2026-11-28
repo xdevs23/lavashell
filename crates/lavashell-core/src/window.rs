@@ -14,6 +14,7 @@ flag_set!(
         Bottom => bottom,
         Left => left,
     }
+    pub const ALL;
 );
 
 flag_set!(
@@ -25,6 +26,7 @@ flag_set!(
         Move => move_,
         Resize => resize,
     }
+    pub const ALL;
 );
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

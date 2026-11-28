@@ -2,14 +2,17 @@
 
 #[macro_export]
 macro_rules! flag_set {
-    (pub enum $flag:ident in $set:ident { $($variant:ident),+ $(,)? }) => {
+    (
+        $visibility:vis enum $flag:ident in $set:ident { $($variant:ident),+ $(,)? }
+        $values_visibility:vis const ALL;
+    ) => {
         $crate::enum_with_values! {
             #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-            pub enum $flag {
+            $visibility enum $flag {
                 $($variant),+
             }
 
-            pub const ALL;
+            $values_visibility const ALL;
         }
 
         impl $flag {
@@ -21,7 +24,7 @@ macro_rules! flag_set {
         const _: () = assert!($flag::ALL.len() <= u8::BITS as usize);
 
         #[derive(Clone, Copy, Default, PartialEq, Eq)]
-        pub struct $set(u8);
+        $visibility struct $set(u8);
 
         impl $set {
             #[must_use]
@@ -83,8 +86,14 @@ macro_rules! flag_set {
             }
         }
     };
-    (pub enum $flag:ident in $set:ident { $($variant:ident => $named:ident),+ $(,)? }) => {
-        $crate::flag_set!(pub enum $flag in $set { $($variant),+ });
+    (
+        $visibility:vis enum $flag:ident in $set:ident { $($variant:ident => $named:ident),+ $(,)? }
+        $values_visibility:vis const ALL;
+    ) => {
+        $crate::flag_set!(
+            $visibility enum $flag in $set { $($variant),+ }
+            $values_visibility const ALL;
+        );
 
         impl $set {
             $(

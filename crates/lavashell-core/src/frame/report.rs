@@ -44,6 +44,7 @@ flag_set!(
         HardwareCompletion,
         ZeroCopy,
     }
+    pub(crate) const ALL;
 );
 
 #[derive(Clone, Copy, Debug, Default)]

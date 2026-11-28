@@ -10,7 +10,7 @@ use std::num::{NonZeroU64, TryFromIntError};
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 
-flag_set!(pub enum BufferUse in BufferUses { TransferSource, TransferDestination, Storage });
+flag_set!(pub enum BufferUse in BufferUses { TransferSource, TransferDestination, Storage } const ALL;);
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]

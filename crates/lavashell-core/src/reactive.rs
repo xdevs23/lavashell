@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::rc::{Rc, Weak};
 
-flag_set!(pub enum Phase in Dirty { Composition, Layout, Paint });
+flag_set!(pub enum Phase in Dirty { Composition, Layout, Paint } pub(crate) const ALL;);
 
 impl Phase {
     fn index(self) -> usize {

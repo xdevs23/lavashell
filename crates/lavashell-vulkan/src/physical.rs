@@ -16,6 +16,7 @@ flag_set!(
         SwapchainMaintenance,
         DualSourceBlending,
     }
+    pub(crate) const ALL;
 );
 
 impl DeviceFeature {

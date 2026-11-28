@@ -39,7 +39,7 @@ fn a_full_list_of_an_enum_declared_inside_a_macro_is_reported() -> Result<(), Fa
         "    pub enum Edge { #[default] Top, Bottom = 4 }\n",
         "    pub const ALL;\n",
         "}\n",
-        "flag_set!(pub enum Phase in Dirty { Layout => layout, Paint => paint });\n",
+        "flag_set!(pub enum Phase in Dirty { Layout => layout, Paint => paint } pub const ALL;);\n",
         "capabilities! { pub enum Capability { Panels => \"panels\", Clipboard => \"clipboard\" } }\n",
         "const EDGES: [Edge; 2] = [Edge::Top, Edge::Bottom];\n",
         "const PHASES: [Phase; 2] = [Phase::Paint, Phase::Layout];\n",

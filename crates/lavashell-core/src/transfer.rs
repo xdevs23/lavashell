@@ -143,7 +143,7 @@ pub struct ReceivedData {
     pub bytes: Vec<u8>,
 }
 
-flag_set!(pub enum DragAction in DragActions { Copy, Move });
+flag_set!(pub enum DragAction in DragActions { Copy, Move } pub const ALL;);
 
 impl DragActions {
     #[must_use]

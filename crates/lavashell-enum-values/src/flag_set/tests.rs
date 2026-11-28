@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-crate::flag_set!(pub enum Light in Lights { Red, Green, Blue });
+crate::flag_set!(pub enum Light in Lights { Red, Green, Blue } const ALL;);
 
 #[test]
 fn the_set_of_all_flags_lists_each_in_declaration_order_and_the_default_set_is_empty() {
