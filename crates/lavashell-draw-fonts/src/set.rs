@@ -4,7 +4,7 @@ use crate::face::{FaceFile, FaceId, FontFace, FontInstance};
 use crate::family::{AcceptedFace, FontFamily};
 use crate::generic::GenericFamily;
 use crate::matching::FaceStyle;
-use crate::source::SystemFonts;
+use crate::source::{FamilyBinding, SystemFonts};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -40,7 +40,10 @@ impl FontSet {
                     .zip(&mut ids)
                     .map(|(face, id)| AcceptedFace { id, face })
                     .collect();
-                (name, Arc::new(FontFamily::new(faces, None)))
+                (
+                    name,
+                    Arc::new(FontFamily::new(faces, None, FamilyBinding::Strong)),
+                )
             })
             .collect();
         let next_face = ids.next().map_or(0, |FaceId(next)| next);
@@ -73,15 +76,26 @@ impl FontSet {
     }
 
     pub fn fallback(&self, families: &[&str], style: FaceStyle) -> Lookup<Vec<FontInstance>> {
-        let mut fallback = Lookup::found(Vec::new());
-        for name in in_fallback_order(families) {
-            let Lookup { found, failures } = self.family(name);
-            fallback.failures.extend(failures);
-            fallback
-                .found
-                .extend(found.and_then(|family| family.instance(style)));
-        }
-        fallback
+        let mut failures = Vec::new();
+        let mut instance_of = |name| {
+            let Lookup {
+                found,
+                failures: failed,
+            } = self.family(name);
+            failures.extend(failed);
+            found.and_then(|family| Some((family.binding(), family.instance(style)?)))
+        };
+        let mut requested: Vec<_> = (requested_once(families).into_iter())
+            .filter_map(&mut instance_of)
+            .collect();
+        requested.sort_by_key(|(binding, _)| binding.fallback_rank());
+        let appended_default = (!families.contains(&DEFAULT_FAMILY.name()))
+            .then(|| instance_of(DEFAULT_FAMILY.name()))
+            .flatten();
+        let found = (requested.into_iter().chain(appended_default))
+            .map(|(_, instance)| instance)
+            .collect();
+        Lookup { found, failures }
     }
 
     pub fn face_for(
@@ -126,7 +140,7 @@ impl FontSet {
                         }
                     }
                     if !accepted.is_empty() {
-                        let family = FontFamily::new(accepted, listed.weight);
+                        let family = FontFamily::new(accepted, listed.weight, listed.binding);
                         return Lookup {
                             found: Some(Arc::new(family)),
                             failures,
@@ -215,10 +229,9 @@ impl<T> Lookup<T> {
     }
 }
 
-fn in_fallback_order<'n>(families: &[&'n str]) -> Vec<&'n str> {
+fn requested_once<'n>(families: &[&'n str]) -> Vec<&'n str> {
     let mut named = BTreeSet::new();
     (families.iter().copied())
-        .chain([DEFAULT_FAMILY.name()])
         .filter(|name| named.insert(*name))
         .collect()
 }

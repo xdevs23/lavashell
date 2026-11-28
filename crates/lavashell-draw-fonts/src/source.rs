@@ -17,10 +17,28 @@ pub trait FontSource: Send + Sync {
     ) -> Result<Vec<FaceFile>, QueryFailure>;
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FamilyBinding {
+    #[default]
+    Strong,
+    Weak,
+}
+
+impl FamilyBinding {
+    #[must_use]
+    pub const fn fallback_rank(self) -> u8 {
+        match self {
+            Self::Strong => 0,
+            Self::Weak => 1,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct FamilyFaces {
     pub files: Vec<FaceFile>,
     pub weight: Option<FaceWeight>,
+    pub binding: FamilyBinding,
     pub unusable: Vec<QueryFailure>,
 }
 

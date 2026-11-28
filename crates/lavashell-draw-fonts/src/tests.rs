@@ -32,6 +32,7 @@ enum TestError {
 #[derive(Default)]
 struct ListedFaces {
     family: Option<(&'static str, Vec<FaceFile>)>,
+    binding: FamilyBinding,
     covering: Vec<FaceFile>,
     fallback_queries: AtomicUsize,
 }
@@ -44,6 +45,7 @@ impl FontSource for ListedFaces {
             .filter(|(name, _)| *name == family)
             .map(|(_, files)| FamilyFaces {
                 files: files.clone(),
+                binding: self.binding,
                 ..FamilyFaces::default()
             }))
     }
@@ -291,6 +293,31 @@ fn fallback_returns_the_named_families_in_order_then_the_default_family() -> Res
         value: FaceWeight::BOLD.value(),
     };
     assert!(fallback.found[0].location().contains(&bold));
+    Ok(())
+}
+
+#[test]
+fn fallback_returns_weakly_bound_families_after_the_strongly_bound_ones_and_before_the_default_family()
+-> Result<(), TestError> {
+    let source = ListedFaces {
+        family: Some(("weak", face_files(VARIABLE_FONT)?)),
+        binding: FamilyBinding::Weak,
+        ..ListedFaces::default()
+    };
+    let registered = BTreeMap::from([
+        ("probe".to_owned(), read_faces(STATIC_FONTS)?),
+        (
+            GenericFamily::SansSerif.name().to_owned(),
+            read_faces(STATIC_FONTS)?,
+        ),
+    ]);
+    let fonts = FontSet::new(registered, system_fonts(source));
+    let fallback = fonts.fallback(&["weak", "probe"], weighing(FaceWeight::new(600.0)));
+    let weights: Vec<_> = fallback.found.iter().map(FontInstance::weight).collect();
+    assert_eq!(
+        weights,
+        [FaceWeight::BOLD, FaceWeight::new(600.0), FaceWeight::BOLD]
+    );
     Ok(())
 }
 

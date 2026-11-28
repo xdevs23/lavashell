@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::face::{FaceId, FontFace, FontInstance};
 use crate::matching::{FaceStyle, FaceWeight, Slope};
+use crate::source::FamilyBinding;
 
 #[derive(Clone)]
 pub(crate) struct AcceptedFace {
@@ -11,11 +12,24 @@ pub(crate) struct AcceptedFace {
 pub struct FontFamily {
     faces: Vec<AcceptedFace>,
     weight: Option<FaceWeight>,
+    binding: FamilyBinding,
 }
 
 impl FontFamily {
-    pub(crate) fn new(faces: Vec<AcceptedFace>, weight: Option<FaceWeight>) -> Self {
-        Self { faces, weight }
+    pub(crate) fn new(
+        faces: Vec<AcceptedFace>,
+        weight: Option<FaceWeight>,
+        binding: FamilyBinding,
+    ) -> Self {
+        Self {
+            faces,
+            weight,
+            binding,
+        }
+    }
+
+    pub(crate) fn binding(&self) -> FamilyBinding {
+        self.binding
     }
 
     #[must_use]
