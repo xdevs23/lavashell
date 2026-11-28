@@ -33,6 +33,9 @@ pub enum CrateRule {
         through: String,
         table: DependencyTable,
     },
+    DrawProviderBelowTop {
+        provider: String,
+    },
 }
 
 impl fmt::Display for CrateRule {
@@ -100,6 +103,10 @@ impl fmt::Display for CrateRule {
             } => write!(
                 formatter,
                 "remove the dev-dependency {through}, which adds {vulkan} to the tests of a crate whose tests build without Vulkan",
+            ),
+            Self::DrawProviderBelowTop { provider } => write!(
+                formatter,
+                "move the dependency {provider} to the crate that composes the app, or to the dev-dependencies, because only that crate chooses the providers",
             ),
         }
     }

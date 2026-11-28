@@ -12,6 +12,7 @@ use std::str::FromStr;
 
 mod cargo_workspaces;
 mod crate_rule;
+mod draw_providers;
 mod vulkan_free;
 
 pub use crate_rule::CrateRule;
@@ -364,6 +365,7 @@ fn workspace_report(
         }));
     }
     findings.extend(vulkan_free::vulkan_findings(directory, &members)?);
+    findings.extend(draw_providers::draw_provider_findings(&members));
     Ok(Report {
         findings,
         checked: workspace.members.len() + 1,
