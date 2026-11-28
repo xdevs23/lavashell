@@ -528,7 +528,7 @@ fn long_private_runs_clip_transient_tiles_on_the_original_sampling_grid() -> Res
 fn the_smallest_private_width_is_shaped_from_the_value_outside_the_shared_caches()
 -> Result<(), TestError> {
     let mut painter = new_painter()?;
-    let mut reference = Shaper::new(crate::test_font::test_font()?.load()?, Failures::default());
+    let mut reference = Shaper::new(&crate::test_font::test_font()?, Failures::default())?;
     let style = TextStyle {
         max_lines: Some(1),
         ..probe_style()
@@ -568,7 +568,7 @@ fn field_beside_text(secret: &ProtectedText) -> View {
 fn private_text_with_a_line_height_measures_and_places_carets_like_plain_text()
 -> Result<(), TestError> {
     let mut painter = new_painter()?;
-    let mut reference = Shaper::new(crate::test_font::test_font()?.load()?, Failures::default());
+    let mut reference = Shaper::new(&crate::test_font::test_font()?, Failures::default())?;
     let plain = probe_style_before_scaling();
     let style = (plain.clone().line_height(plain.size * 1.5)?).resolve_unscaled();
     let value = "Open the app";
@@ -591,7 +591,7 @@ fn private_text_with_a_line_height_measures_and_places_carets_like_plain_text()
 fn private_intrinsic_measurement_does_not_expand_a_row_or_displace_its_sibling()
 -> Result<(), TestError> {
     let mut painter = new_painter()?;
-    let mut reference = Shaper::new(crate::test_font::test_font()?.load()?, Failures::default());
+    let mut reference = Shaper::new(&crate::test_font::test_font()?, Failures::default())?;
     let style = TextStyle {
         max_lines: Some(1),
         ..probe_style()

@@ -224,7 +224,7 @@ impl RendererBackend for ControlsOnlyBackend {
 
 fn started<C: SurfaceControl>() -> Result<RegisteredRenderer<C>, RendererFailure> {
     let setup = RendererSetup {
-        fonts: Fonts::new(),
+        fonts: Fonts::new(lavashell_renderer::SystemFonts::default()),
         painter: None,
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,

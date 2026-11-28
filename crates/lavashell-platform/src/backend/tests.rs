@@ -11,7 +11,7 @@ fn a_painter_without_a_device_shapes_text_as_its_setup_says()
         antialiasing: TextAntialiasing::Aliased,
     };
     let setup = RendererSetup {
-        fonts: Fonts::new(),
+        fonts: Fonts::new(lavashell_renderer::SystemFonts::default()),
         painter: Some(Box::new(move |painter: &mut Painter| {
             painter.set_text_rendering(rendering, TextDestination::default());
         })),

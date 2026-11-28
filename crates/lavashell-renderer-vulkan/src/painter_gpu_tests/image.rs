@@ -9,7 +9,7 @@ use skia_safe::EncodedImageFormat;
 #[test]
 fn jpeg_and_png_pixels_survive_vulkan_upload() -> Result<(), TestError> {
     let mut gpu = VulkanRenderer::headless()?;
-    let mut painter = gpu.painter(&Fonts::new())?;
+    let mut painter = gpu.painter(&Fonts::new(lavashell_renderer::SystemFonts::default()))?;
     for format in [EncodedImageFormat::JPEG, EncodedImageFormat::PNG] {
         let commands = scene(encoded(format)?)?;
         let mut surface = gpu.offscreen(IMAGE.pixel_size())?;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::test_error::TestError;
 use crate::test_surfaces::{TestSurface, encoded_pixels};
-use crate::{Fonts, Painter, decode_image};
+use crate::{Painter, decode_image};
 use lavashell_core::prelude::*;
 use skia_safe::{AlphaType, ColorSpace, ColorType, EncodedImageFormat, ImageInfo};
 
@@ -34,7 +34,7 @@ pub fn scene(bytes: Vec<u8>) -> Result<Vec<DrawCommand>, TestError> {
             canvas.image(&image, IMAGE.bounds(), ImageFit::Stretch);
         });
     });
-    let mut painter = Painter::without_device(&Fonts::new())?;
+    let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
     let viewport = Viewport::new(IMAGE.size(), Density::ONE);
     crate::test_scenes::framed_commands(&mut view, viewport, &mut painter)
 }

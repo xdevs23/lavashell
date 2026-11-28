@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::Painter;
 use crate::test_error::TestError;
 use crate::test_surfaces::{ChannelRounding, EFFECT_STRIPES, EFFECT_SURFACE, linear_float_pixel};
-use crate::{Fonts, Painter};
 use lavashell_core::prelude::*;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::{
@@ -72,7 +72,7 @@ pub fn faded(
 }
 
 pub fn assert_first_frame_blur(surface: &mut Surface) -> Result<(), TestError> {
-    let mut painter = Painter::without_device(&Fonts::new())?;
+    let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
     for background_alpha in [1.0, 0.25] {
         for alpha in [0.1, 0.5, 0.9, 1.0] {
             let _canvas_returned_for_chaining =
@@ -142,7 +142,8 @@ pub fn assert_nested_groups<S: DerefMut<Target = Surface>, E: From<TestError>>(
             DrawCommand::Restore,
         ];
         let tree = faded(commands, alpha, child)?;
-        let mut painter = Painter::without_device(&Fonts::new()).map_err(TestError::from)?;
+        let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())
+            .map_err(TestError::from)?;
         crate::test_scenes::paint(&mut painter, surface.canvas(), &tree, Density::ONE)
             .map_err(TestError::from)?;
         Ok(surface)

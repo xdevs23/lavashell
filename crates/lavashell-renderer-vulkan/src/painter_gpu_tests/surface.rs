@@ -211,7 +211,10 @@ fn a_partial_repaint_on_the_gpu_stores_the_pixels_of_a_full_redraw() -> Result<(
             )?,
         ),
     ];
-    assert_partial_repaints_match(&Fonts::new(), &cases)
+    assert_partial_repaints_match(
+        &Fonts::new(lavashell_renderer::SystemFonts::default()),
+        &cases,
+    )
 }
 
 #[test]
@@ -226,7 +229,10 @@ fn a_partial_repaint_on_the_gpu_stores_the_exact_color_of_a_cut_fill() -> Result
             single(vec![fill(CUT, BETWEEN_STEPS), fill(OUTSIDE, BRIGHT)])?,
         ),
     ];
-    assert_partial_repaints_match(&Fonts::new(), &cases)
+    assert_partial_repaints_match(
+        &Fonts::new(lavashell_renderer::SystemFonts::default()),
+        &cases,
+    )
 }
 
 #[test]
@@ -298,7 +304,10 @@ fn a_partial_repaint_on_the_gpu_stores_the_edges_of_clipped_fills() -> Result<()
             grouped(group(1.0, Some(rounded)), vec![union()?])?,
         ),
     ];
-    assert_partial_repaints_match(&Fonts::new(), &cases)
+    assert_partial_repaints_match(
+        &Fonts::new(lavashell_renderer::SystemFonts::default()),
+        &cases,
+    )
 }
 
 #[test]
@@ -321,7 +330,7 @@ fn a_partial_repaint_on_the_gpu_stores_the_pixels_of_clipped_text() -> Result<()
 #[test]
 fn a_fill_under_a_rounded_clip_on_the_gpu_paints_only_the_clip_pixels() -> Result<(), TestError> {
     let cases: [&[RoundedRect]; 2] = [&[clip(DOT, 2.dp())], &uneven()];
-    let fonts = Fonts::new();
+    let fonts = Fonts::new(lavashell_renderer::SystemFonts::default());
     let mut gpu = VulkanRenderer::headless()?;
     let size = SURFACE.pixel_size();
     let clear = paint(

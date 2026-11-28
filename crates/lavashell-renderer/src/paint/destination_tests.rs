@@ -6,7 +6,7 @@ use crate::test_error::TestError;
 use crate::test_scenes::{TEST_SURFACE, insert};
 use crate::test_surfaces::{ChannelRounding, EFFECT_STRIPES, EFFECT_SURFACE, linear_float_pixel};
 use crate::test_variants::only_variant;
-use crate::{Fonts, Painter, StreamFrames, SurfaceFrame};
+use crate::{Painter, StreamFrames, SurfaceFrame};
 use lavashell_core::prelude::*;
 use lavashell_core::retained::Extent;
 use lavashell_core::retained::UnbalancedRestore;
@@ -69,7 +69,7 @@ fn blur_backdrop(canvas: &Canvas, command: &DrawCommand) -> Result<(), DrawFailu
 }
 
 fn new_painter() -> Result<Painter, TestError> {
-    let mut painter = Painter::without_device(&Fonts::new())?;
+    let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
     let id = EffectId(0x1234);
     painter.effect_registry_mut().register_effect(
         id,

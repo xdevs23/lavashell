@@ -26,6 +26,9 @@ pub enum DrawFailure {
     TileSize,
     SubpixelText,
     NumberRange,
+    SystemFonts,
+    NoFamily,
+    RenderFontFace,
 }
 
 impl NamesNextStep for DrawFailure {
@@ -42,7 +45,12 @@ impl NamesNextStep for DrawFailure {
             ) => NextStep::ChangeTheStreamProducer,
             Self::GpuTimestamp => NextStep::UpdateGraphicsDriver,
             Self::SubpixelText => NextStep::FreeSystemResources,
-            Self::ColorSpace | Self::TileSize | Self::ShaderRejected => NextStep::ReportTheFailure,
+            Self::ColorSpace
+            | Self::TileSize
+            | Self::ShaderRejected
+            | Self::SystemFonts
+            | Self::NoFamily
+            | Self::RenderFontFace => NextStep::ReportTheFailure,
             Self::SurfaceRead
             | Self::LensWithoutSurface
             | Self::UnbalancedRestore
@@ -128,6 +136,18 @@ impl fmt::Display for DrawFailure {
             Self::ShaderRejected => {
                 "Skia rejects a shader that the renderer builds, so the renderer leaves out the \
                  draw that needs it, or draws it without the shader"
+            }
+            Self::SystemFonts => {
+                "the renderer cannot list the system fonts, so it draws text only in the fonts \
+                 the app registers"
+            }
+            Self::NoFamily => {
+                "none of the font families listed for a text has a face, so the renderer cannot \
+                 draw its glyphs"
+            }
+            Self::RenderFontFace => {
+                "the renderer cannot draw a system font face, so it leaves the face out of the \
+                 text"
             }
         };
         f.write_str(message)

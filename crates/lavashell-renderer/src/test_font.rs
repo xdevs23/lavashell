@@ -9,12 +9,25 @@ pub const PROBE_FAMILY: &str = "probe";
 const PROBE_SIZE: Sp = Sp::new(13.0);
 
 pub fn test_font() -> Result<crate::Fonts, TestError> {
-    Ok(crate::Fonts::new().file(PROBE_FAMILY, required_variable(TEST_FONT)?)?)
+    Ok(no_system_fonts().file(PROBE_FAMILY, required_variable(TEST_FONT)?)?)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[must_use]
+pub fn system_fonts() -> crate::Fonts {
+    let mut store = lavashell_store::Store::default();
+    lavashell_draw_fonts_fontconfig::register::register(&mut store);
+    crate::Fonts::new(crate::SystemFonts::registered_in(&store))
+}
+
+#[must_use]
+pub fn no_system_fonts() -> crate::Fonts {
+    crate::Fonts::new(crate::SystemFonts::default())
 }
 
 pub fn static_test_faces() -> Result<crate::Fonts, TestError> {
     let paths = required_variable(STATIC_TEST_FONTS)?;
-    Ok(crate::Fonts::new().files(PROBE_FAMILY, std::env::split_paths(&paths))?)
+    Ok(no_system_fonts().files(PROBE_FAMILY, std::env::split_paths(&paths))?)
 }
 
 #[must_use]

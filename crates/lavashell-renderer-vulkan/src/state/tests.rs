@@ -124,7 +124,7 @@ impl RendererStreams for FailingStreams {
 
 fn setup() -> RendererSetup {
     RendererSetup {
-        fonts: Fonts::new(),
+        fonts: Fonts::new(lavashell_renderer::SystemFonts::default()),
         painter: None,
         frame_timing: lavashell_renderer::FrameTiming::Off,
         damage: DamageMode::Tracked,

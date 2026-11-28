@@ -2,10 +2,10 @@
 use super::opacity_checks::{
     assert_first_frame_blur, assert_nested_groups, commands, faded, pixel,
 };
+use crate::Painter;
 use crate::failure::DrawFailure;
 use crate::test_error::TestError;
 use crate::test_surfaces::EFFECT_SURFACE;
-use crate::{Fonts, Painter};
 use lavashell_core::prelude::*;
 
 #[test]
@@ -62,7 +62,7 @@ fn assert_independent_reader(retained: bool) -> Result<(), TestError> {
             }
         }
     }
-    let mut painter = Painter::without_device(&Fonts::new())?;
+    let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
     painter.replace_effect_registry(EffectRegistry::empty());
     let id = EffectId(0x1234);
     painter.effect_registry_mut().register_effect(

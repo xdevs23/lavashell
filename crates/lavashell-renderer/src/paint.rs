@@ -94,7 +94,6 @@ impl Painter {
         let room = crate::field::FieldRoom::new(range)?;
         let failures = Failures::default();
         let resources = crate::resources::PaintResources::new(&room, failures.clone())?;
-        let loaded_fonts = registry.load()?;
         Ok(Self {
             blend_space: crate::BlendSpace::default(),
             effect_registry: crate::effect_registry::EffectRegistry::new(&room)?,
@@ -104,7 +103,7 @@ impl Painter {
             gpu_timing: None,
             frame: 0,
             opacity: opacity::Opacity::new()?,
-            shaper: Shaper::new(loaded_fonts, failures.clone()),
+            shaper: Shaper::new(registry, failures.clone())?,
             failures,
             paint_configuration: configuration::Configuration::default(),
             text_rasterizers: crate::text::Rasterizers::new()?,
@@ -447,7 +446,7 @@ mod text_tests {
 
     #[test]
     fn shaped_carets_use_graphemes_and_keep_both_sides_of_soft_wraps() -> Result<(), TestError> {
-        let mut shaper = Shaper::new(crate::Fonts::new().load()?, Failures::default());
+        let mut shaper = Shaper::new(&crate::test_font::system_fonts(), Failures::default())?;
         let mut style = TextStyle::new("sans-serif", 20.sp(), Color::WHITE).resolve_unscaled();
         style.max_lines = None;
         let value = "e\u{301} 🙂 words that wrap onto several rows";

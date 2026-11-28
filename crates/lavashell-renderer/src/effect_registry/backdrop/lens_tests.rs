@@ -9,7 +9,7 @@ use crate::field::test_shapes::{Distance, ellipse, union};
 use crate::resources::PaintResources;
 use crate::test_error::TestError;
 use crate::test_surfaces::{EFFECT_SURFACE, Pixels, pixels};
-use crate::{FieldRoom, Fonts, Painter, UniformRange};
+use crate::{FieldRoom, Painter, UniformRange};
 
 const PAST_REQUIRED_COLUMNS: u16 = 16384 / 16 + 1;
 
@@ -104,7 +104,7 @@ fn assert_refracts_only_inside(
     shapes: impl IntoIterator<Item = Shape>,
     destination: Destination,
 ) -> Result<(), TestError> {
-    let mut painter = Painter::without_device(&Fonts::new())?;
+    let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
     for shape in shapes {
         let plain = glass_pixels(&mut painter, &shape, 0.dp(), destination)?;
         let glass = glass_pixels(&mut painter, &shape, 9.dp(), destination)?;

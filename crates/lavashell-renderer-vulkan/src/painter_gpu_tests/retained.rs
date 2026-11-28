@@ -12,7 +12,7 @@ fn a_stable_leaf_without_cache_room_neither_fills_nor_widens_the_damage() -> Res
     let first = card(Rect::new(0.dp(), 0.dp(), 40.dp(), 40.dp()))?;
     let second = card(Rect::new(100.dp(), 0.dp(), 40.dp(), 40.dp()))?;
     let mut gpu = VulkanRenderer::headless()?;
-    let mut painter = gpu.painter(&Fonts::new())?;
+    let mut painter = gpu.painter(&Fonts::new(lavashell_renderer::SystemFonts::default()))?;
     let frames = damage_frames(full_damage_then_cuts(), || {
         Ok(vec![first.clone(), second.clone()])
     })?;

@@ -35,7 +35,7 @@ fn thousands_of_tiny_tiles_render_correctly_across_upload_batches() -> Result<()
     }
     let mut gpu = VulkanRenderer::headless()?;
     let mut painter = gpu
-        .painter(&Fonts::new())?
+        .painter(&Fonts::new(lavashell_renderer::SystemFonts::default()))?
         .with_raster_mode(RasterMode::Tiles);
     let mut surface = gpu.offscreen(SURFACE.pixel_size())?;
     let limit = surface.image_info().compute_min_byte_size();

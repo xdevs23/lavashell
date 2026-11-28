@@ -347,7 +347,7 @@ fn render(
     paint: impl FnOnce(&mut Drawing<'_>),
 ) -> Result<Pixels<[f32; 4]>, TestError> {
     let mut s = EFFECT_SURFACE.raster()?;
-    let painter = crate::Painter::without_device(&crate::Fonts::new())?;
+    let painter = crate::Painter::without_device(&crate::test_font::no_system_fonts())?;
     draw_with(&mut painter.with_raster_mode(mode), &mut s, paint)?;
     Ok(linear_pixels(&mut s))
 }
@@ -422,7 +422,7 @@ fn a_border_that_path_operations_give_up_on_draws_from_the_field() -> Result<(),
         Affine::scale(16.0, 16.0).translated(EFFECT_SURFACE.center()),
     )];
     commands.push(DrawCommand::Stroke { shape, stroke });
-    let mut painter = crate::Painter::without_device(&crate::Fonts::new())?;
+    let mut painter = crate::Painter::without_device(&crate::test_font::no_system_fonts())?;
     painter.paint_as_leaf(surface.canvas(), &commands, Density::ONE)?;
     let mut rim: u16 = 0;
     for ((x, y), &[.., alpha]) in linear_pixels(&mut surface).positioned()? {

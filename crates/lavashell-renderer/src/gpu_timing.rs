@@ -260,7 +260,6 @@ impl Painter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Fonts;
     use crate::test_error::TestError;
     use lavashell_core::scene::tree::SceneTree;
     use lavashell_effect_quality::{DrawId, EffectId, VariantId};
@@ -395,7 +394,7 @@ mod tests {
             timing.frames.keys().collect::<Vec<_>>(),
             [&SurfaceId::numbered(2)]
         );
-        let mut painter = Painter::without_device(&Fonts::new())?;
+        let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
         painter.gpu_timing = Some(timing);
         assert_eq!(
             painter.take_gpu_frame_time(SurfaceId::numbered(2)),

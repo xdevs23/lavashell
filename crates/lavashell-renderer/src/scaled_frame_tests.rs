@@ -2,7 +2,7 @@
 use crate::test_error::TestError;
 use crate::test_scenes::{TEST_SURFACE, leaves, paint_damage};
 use crate::test_surfaces::{Pixels, WIDE_SURFACE, pixels, surface};
-use crate::{Error, Fonts, Painter, StreamFrames, SurfaceFrame, outline_path};
+use crate::{Error, Painter, StreamFrames, SurfaceFrame, outline_path};
 use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::Packet;
 use lavashell_core::surface::SurfaceOutline;
@@ -30,7 +30,9 @@ fn marked(marks: &[Rect], color: Color) -> Result<SceneSnapshot, TestError> {
 }
 
 fn painter() -> Result<Painter, TestError> {
-    Ok(Painter::without_device(&Fonts::new())?)
+    Ok(Painter::without_device(
+        &crate::test_font::no_system_fonts(),
+    )?)
 }
 
 fn paint_wide(

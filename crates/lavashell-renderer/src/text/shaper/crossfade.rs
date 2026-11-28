@@ -54,7 +54,7 @@ impl WeightRendering {
 impl Shaper {
     pub(crate) fn renderings_showing_weight(&mut self, style: &TextStyle<Dp>) -> WeightRendering {
         let face_weights = self.loaded_fonts.static_face_weights(&style.family);
-        WeightRendering::between(face_weights, style.weight)
+        WeightRendering::between(&face_weights, style.weight)
     }
 }
 
@@ -108,8 +108,10 @@ mod tests {
     #[test]
     fn a_weight_between_two_named_weights_on_a_font_with_a_weight_axis_shows_one_face()
     -> Result<(), TestError> {
-        let fonts = crate::test_font::test_font()?.load()?;
-        let mut shaper = Shaper::new(fonts, crate::failure::Failures::default());
+        let mut shaper = Shaper::new(
+            &crate::test_font::test_font()?,
+            crate::failure::Failures::default(),
+        )?;
         let style = probe_style_before_scaling()
             .size(16.sp())
             .weight(weight(550.0)?)

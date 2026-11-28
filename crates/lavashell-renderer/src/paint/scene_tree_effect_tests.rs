@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::scene_tree_tests::{SURFACE, leaf, shapes};
+use crate::Painter;
 use crate::effect_registry::{
     DrawTarget, EffectBackend, EffectRegistry, EffectRequest, QualityChange,
 };
 use crate::test_error::TestError;
 use crate::test_scenes::insert;
 use crate::test_variants::only_variant;
-use crate::{Fonts, Painter};
 use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::*;
 use lavashell_core::surface::{PerSurface, SurfaceId};
@@ -47,7 +47,7 @@ impl PerSurface for Recorded {
 fn effects_in_leaves_are_planned_and_rendered_under_the_key_of_their_leaf() -> Result<(), TestError>
 {
     let (planned, rendered) = (Recorded::default(), Recorded::default());
-    let mut painter = Painter::without_device(&Fonts::new())?;
+    let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
     painter.replace_effect_registry(EffectRegistry::empty());
     painter.effect_registry_mut().register_effect(
         EffectId(907),

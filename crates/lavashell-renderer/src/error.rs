@@ -2,7 +2,6 @@
 use crate::failure::DrawFailure;
 use crate::fonts::RegisteredFont;
 use lavashell_core::prelude::NumberError;
-use lavashell_core::scene::FontWeight;
 use lavashell_effect_quality::EffectId;
 use lavashell_error_chain::InOrder;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -23,15 +22,16 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
-    #[error("cannot decode the {font}")]
-    DecodeFont { font: RegisteredFont },
-    #[error("cannot read the variation axes of the {font}")]
-    ReadFontAxes { font: RegisteredFont },
-    #[error("cannot instantiate the {font} at weight {}", .weight.get())]
-    InstantiateFont {
+    #[error("the {font} does not contain a font face")]
+    ReadFontFace {
         font: RegisteredFont,
-        weight: FontWeight,
+        #[source]
+        source: Box<lavashell_draw_fonts::FontError>,
     },
+    #[error("the renderer cannot draw the {font}")]
+    RenderFontFace { font: RegisteredFont },
+    #[error("the renderer is built without a font decoder, so it cannot draw any font")]
+    NoFontDecoder,
     #[error("a font is registered twice under the alias {0}")]
     DuplicateFontAlias(String),
     #[error("the font alias {alias} is registered with an empty list of font files")]
@@ -158,11 +158,10 @@ pub enum Error {
 impl NamesNextStep for Error {
     fn next_step(&self) -> NextStep {
         match self {
-            Self::ReadFont { .. }
-            | Self::DecodeFont { .. }
-            | Self::ReadFontAxes { .. }
-            | Self::InstantiateFont { .. } => NextStep::ReplaceTheFontFile,
-            Self::NoUniformRoom { .. } | Self::UniformRangeSize(_) => {
+            Self::ReadFont { .. } | Self::ReadFontFace { .. } | Self::RenderFontFace { .. } => {
+                NextStep::ReplaceTheFontFile
+            }
+            Self::NoFontDecoder | Self::NoUniformRoom { .. } | Self::UniformRangeSize(_) => {
                 NextStep::UseSupportingPlatform
             }
             Self::SubpixelTile | Self::RasterSurface | Self::PngSurface => NextStep::FreeGpuMemory,

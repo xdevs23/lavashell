@@ -18,6 +18,7 @@ test-support = ["dep:lavashell-test-fixtures"]
 lavashell-effect-quality.workspace = true
 lavashell-core.workspace = true
 lavashell-error-chain.workspace = true
+lavashell-draw-fonts.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-store.workspace = true
 skia-safe.workspace = true
@@ -31,3 +32,7 @@ lavashell-test-fixtures = { workspace = true, optional = true }
 
 [dev-dependencies]
 lavashell-test-fixtures.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+lavashell-draw-fonts-fontconfig.workspace = true
+lavashell-store.workspace = true

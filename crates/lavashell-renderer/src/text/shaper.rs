@@ -28,8 +28,9 @@ pub struct Shaper {
 }
 
 impl Shaper {
-    pub(crate) fn new(loaded_fonts: LoadedFonts, failures: Failures) -> Self {
-        Self {
+    pub(crate) fn new(registry: &crate::Fonts, failures: Failures) -> Result<Self, crate::Error> {
+        let loaded_fonts = registry.load(failures.clone())?;
+        Ok(Self {
             fonts: loaded_fonts.collection(),
             private_fonts: loaded_fonts.uncached_collection(),
             source_fonts: sources::Sources::new(&loaded_fonts),
@@ -38,14 +39,14 @@ impl Shaper {
             paragraphs: TextCache::default(),
             text_configuration: State::new(Configuration::default()),
             failures,
-        }
+        })
     }
 
     pub fn with_rendering(
         registry: &crate::Fonts,
         rendering: TextRendering,
     ) -> Result<Self, crate::Error> {
-        let shaper = Self::new(registry.load()?, Failures::default());
+        let shaper = Self::new(registry, Failures::default())?;
         shaper.text_configuration.set(Configuration {
             rendering,
             destination: TextDestination::default(),
@@ -97,7 +98,7 @@ impl Shaper {
     pub(crate) fn cached(&mut self, input: ParagraphInput<'_>) -> &mut CachedParagraph {
         input.cached(
             &mut self.paragraphs,
-            &self.loaded_fonts,
+            &mut self.loaded_fonts,
             &mut self.coordinate_fonts,
         )
     }
@@ -148,7 +149,7 @@ impl Shaper {
     ) -> Result<Paragraph, DrawFailure> {
         let layout = paragraph::Layout::new(style, width)?;
         let fonts = paragraph::ParagraphFonts {
-            loaded_fonts: &self.loaded_fonts,
+            loaded_fonts: &mut self.loaded_fonts,
             named_weights: self.private_fonts.clone(),
             coordinates: &mut self.coordinate_fonts,
         };

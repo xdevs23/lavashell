@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::test_error::TestError;
 use crate::test_images::{IMAGE, assert_color, encoded, scene};
-use crate::{Fonts, Painter, decode_image, encoded_image, raster_png};
+use crate::{Painter, decode_image, encoded_image, raster_png};
 use lavashell_core::prelude::*;
 use skia_safe::EncodedImageFormat;
 use std::time::Duration;
@@ -13,7 +13,11 @@ fn jpeg_and_png_pixels_survive_the_canvas_and_raster_export_path() -> Result<(),
         let bytes = encoded(format)?;
         assert_color(&bytes, format)?;
         let tree = SceneTree::with_leaf(scene(bytes)?)?;
-        let png = raster_png(tree.at(Duration::ZERO), (width, height), &Fonts::new())?;
+        let png = raster_png(
+            tree.at(Duration::ZERO),
+            (width, height),
+            &crate::test_font::no_system_fonts(),
+        )?;
         assert_color(&png, format)?;
     }
     Ok(())
@@ -27,7 +31,7 @@ fn decoded_cpu_asset_is_shared_with_the_painter_without_a_second_decode() -> Res
         .ok_or(TestError::Missing("Skia image in the decoded image"))?;
     assert!(!decoded.is_texture_backed());
     let identity = decoded.unique_id();
-    let mut painter = Painter::without_device(&Fonts::new())?;
+    let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
     let mut surface = skia_safe::surfaces::raster_n32_premul(IMAGE.dimensions())
         .ok_or(TestError::RasterSurface)?;
     painter.paint_as_leaf(

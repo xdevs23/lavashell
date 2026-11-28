@@ -184,7 +184,7 @@ fn lcd_requires_an_opaque_target_and_survives_the_tiled_backend() -> Result<(), 
 
 #[test]
 fn cached_rgba_tiles_preserve_an_opaque_colored_background() -> Result<(), TestError> {
-    let mut painter = crate::Painter::without_device(&crate::Fonts::new())?
+    let mut painter = crate::Painter::without_device(&crate::test_font::no_system_fonts())?
         .with_raster_mode(crate::raster::RasterMode::Tiles);
     let info = skia_safe::ImageInfo::new(
         (20, 20),

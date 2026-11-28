@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::Painter;
 use crate::test_error::TestError;
 use crate::test_surfaces::{
     EFFECT_STRIPES, EFFECT_SURFACE, Pixels, linear_float_pixel, linear_float_pixels,
 };
-use crate::{Fonts, Painter};
 use lavashell_core::prelude::*;
 use skia_safe::{AlphaType, Surface};
 
@@ -24,7 +24,11 @@ pub fn linear_pixels(surface: &mut Surface) -> Pixels<[f32; 4]> {
 }
 
 pub fn draw(surface: &mut Surface, paint: impl FnOnce(&mut Drawing<'_>)) -> Result<(), TestError> {
-    draw_with(&mut Painter::without_device(&Fonts::new())?, surface, paint)
+    draw_with(
+        &mut Painter::without_device(&crate::test_font::no_system_fonts())?,
+        surface,
+        paint,
+    )
 }
 
 pub fn draw_with(

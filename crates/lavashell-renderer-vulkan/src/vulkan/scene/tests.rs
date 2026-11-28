@@ -19,7 +19,7 @@ fn a_scene_image_is_painted_only_on_a_canvas_of_the_renderer_that_imported_it()
 -> Result<(), TestError> {
     let mut importer = VulkanRenderer::headless()?;
     let mut other = VulkanRenderer::headless()?;
-    let mut painter = importer.painter(&Fonts::new())?;
+    let mut painter = importer.painter(&Fonts::new(lavashell_renderer::SystemFonts::default()))?;
     let mut produced = importer.offscreen(SURFACE.pixel_size())?;
     let pending = importer.submit_scene(&mut produced, 1, Duration::ZERO)?;
     let scene = &pending.scene.content;
@@ -57,7 +57,7 @@ fn a_scene_image_fills_a_target_drawn_at_a_wide_scale() -> Result<(), TestError>
     let scale = PixelScale::filling(viewport, WIDE_SURFACE.pixel_size())?;
     let size = scale.buffer_size(viewport)?;
     let mut gpu = VulkanRenderer::headless()?;
-    let mut painter = gpu.painter(&Fonts::new())?;
+    let mut painter = gpu.painter(&Fonts::new(lavashell_renderer::SystemFonts::default()))?;
     let mut produced = gpu.offscreen(size)?;
     let _canvas_returned_for_chaining = produced.canvas().clear(skia_safe::Color::BLUE);
     let pending = gpu.submit_scene(&mut produced, 1, Duration::ZERO)?;

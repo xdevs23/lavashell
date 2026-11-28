@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::Painter;
 use crate::effect_checks::{draw, linear_pixels, stripes};
 use crate::test_error::TestError;
 use crate::test_surfaces::EFFECT_SURFACE;
-use crate::{Fonts, Painter};
 use lavashell_core::prelude::*;
 
 pub(crate) fn tangle() -> Result<Shape, TestError> {
@@ -51,7 +51,7 @@ fn a_tangled_contour_draws_its_fill_and_its_glass() -> Result<(), TestError> {
             command,
             DrawCommand::Restore,
         ]);
-        let mut painter = Painter::without_device(&Fonts::new())?;
+        let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
         painter.paint_as_leaf(drawn.canvas(), &commands, Density::ONE)?;
         let (drawn, expected) = (linear_pixels(&mut drawn), linear_pixels(&mut expected));
         let radius = |position| EFFECT_SURFACE.pixel_distance_from_center(position);

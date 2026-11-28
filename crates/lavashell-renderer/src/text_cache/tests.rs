@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::TextCache;
+use crate::Painter;
 use crate::float_asserts::assert_f32_eq;
 use crate::scalar::scalar;
 use crate::test_error::TestError;
 use crate::test_scenes::TEST_SURFACE;
-use crate::{Fonts, Painter};
 use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::SceneTree;
 use lavashell_core::surface::SurfaceId;
@@ -52,7 +52,7 @@ fn paint(
 
 #[test]
 fn text_measured_after_a_paint_leaves_its_paragraphs_in_the_cache() -> Result<(), TestError> {
-    let mut painter = Painter::without_device(&Fonts::new())?;
+    let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
     let style = TextStyle::new("sans-serif", 14.sp(), Color::WHITE).resolve_unscaled();
     let rect = Rect::new(0.dp(), 0.dp(), 200.dp(), 40.dp());
     let label_key = painter
@@ -84,7 +84,7 @@ fn text_measured_after_a_paint_leaves_its_paragraphs_in_the_cache() -> Result<()
 
 #[test]
 fn text_measured_after_three_surfaces_paint_keeps_the_first_paragraph() -> Result<(), TestError> {
-    let mut painter = Painter::without_device(&Fonts::new())?;
+    let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
     let style = TextStyle::new("sans-serif", 14.sp(), Color::WHITE).resolve_unscaled();
     let rect = Rect::new(0.dp(), 0.dp(), 200.dp(), 40.dp());
     let label_key = painter

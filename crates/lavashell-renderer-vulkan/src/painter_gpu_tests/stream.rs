@@ -42,7 +42,7 @@ fn middle(target: &mut Surface) -> Result<[u8; 4], TestError> {
 fn a_rebind_or_retire_after_a_paint_leaves_the_reads_queued_by_that_paint_intact()
 -> Result<(), TestError> {
     let mut gpu = VulkanRenderer::headless()?;
-    let mut painter = gpu.painter(&Fonts::new())?;
+    let mut painter = gpu.painter(&Fonts::new(lavashell_renderer::SystemFonts::default()))?;
     let mut streams = StreamFrames::default();
     let stream = StreamId::default();
     let image = |generation| StreamImage {

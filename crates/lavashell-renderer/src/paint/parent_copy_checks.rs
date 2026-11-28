@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::Painter;
 use crate::test_error::TestError;
 use crate::test_surfaces::{EFFECT_STRIPES, EFFECT_SURFACE, Pixels, channel_differences, pixels};
-use crate::{Fonts, Painter};
 use lavashell_core::prelude::*;
 use skia_safe::Surface;
 
@@ -36,7 +36,7 @@ fn effect_layer(bounds: Rect, blend: BlendMode, blur: NonNegativeDp) -> DrawComm
 
 fn painted(surface: &mut Surface, commands: &[DrawCommand]) -> Result<Pixels<[u8; 4]>, TestError> {
     let _canvas_returned_for_chaining = surface.canvas().clear(skia_safe::Color::TRANSPARENT);
-    let mut painter = Painter::without_device(&Fonts::new())?;
+    let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
     painter.paint_as_leaf(surface.canvas(), commands, Density::ONE)?;
     Ok(pixels(surface))
 }

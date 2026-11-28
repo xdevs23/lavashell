@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::coordinate_fonts::CoordinateFonts;
 use crate::failure::DrawFailure;
-use crate::fonts::{LoadedFonts, has_weight_axis, skia_weight, with_weight_arguments};
+use crate::fonts::{LoadedFonts, skia_weight, with_location_arguments};
 use crate::paint::solid;
 use crate::scalar::{scalar, scalars};
 use crate::text_cache::{CachedParagraph, ParagraphSource, TextCache};
@@ -95,7 +95,7 @@ impl<'t> ParagraphInput<'t> {
     pub(super) fn cached<'c>(
         self,
         paragraphs: &'c mut TextCache,
-        loaded_fonts: &LoadedFonts,
+        loaded_fonts: &mut LoadedFonts,
         coordinates: &mut CoordinateFonts,
     ) -> &'c mut CachedParagraph {
         let make = || {
@@ -139,28 +139,30 @@ pub(super) fn ellipsis(style: &TextStyle<Dp>) -> Option<&'static str> {
 
 fn set_weight(
     text_style: &mut SkTextStyle,
-    fonts: &mut FontCollection,
-    families: &[&str],
+    fonts: &mut LoadedFonts,
+    family: &str,
+    text: &str,
     weight: FontWeight,
     slant: Slant,
 ) {
     let whole = skia_weight(weight);
-    let font_style = FontStyle::new(whole, Width::NORMAL, slant);
-    let _style_returned_for_chaining = text_style.set_font_style(font_style);
-    let faces = fonts.find_typefaces(families, font_style);
-    if (faces.first())
-        .is_some_and(|face| has_weight_axis(face) && face.font_style().weight() != whole)
-    {
-        with_weight_arguments(whole, |arguments| {
+    let chosen = fonts.chosen_faces(family, text, weight, slant);
+    if !chosen.families.is_empty() {
+        let _style_returned_for_chaining = text_style.set_font_families(&chosen.families);
+    }
+    let _style_returned_for_chaining =
+        text_style.set_font_style(FontStyle::new(whole, Width::NORMAL, slant));
+    if chosen.location.is_empty() {
+        text_style.set_font_arguments(None);
+    } else {
+        with_location_arguments(&chosen.location, |arguments| {
             text_style.set_font_arguments(arguments);
         });
-    } else {
-        text_style.set_font_arguments(None);
     }
 }
 
 pub(super) struct ParagraphFonts<'f> {
-    pub loaded_fonts: &'f LoadedFonts,
+    pub loaded_fonts: &'f mut LoadedFonts,
     pub named_weights: FontCollection,
     pub coordinates: &'f mut CoordinateFonts,
 }
@@ -193,16 +195,14 @@ pub(super) fn build(
     layout: &Layout,
 ) -> Paragraph {
     let mut ts = SkTextStyle::new();
-    let families = fonts.loaded_fonts.families(&style.family);
     let _style_returned_for_chaining = ts
         .set_font_size(layout.size)
-        .set_foreground_paint(&layout.foreground)
-        .set_font_families(&families);
-    let named_weights = &mut fonts.named_weights;
+        .set_foreground_paint(&layout.foreground);
     set_weight(
         &mut ts,
-        named_weights,
-        &families,
+        fonts.loaded_fonts,
+        &style.family,
+        text,
         style.weight,
         Slant::Upright,
     );
@@ -245,7 +245,6 @@ fn span_styles(
     style: &TextStyle<Dp>,
     paragraph_style: &SkTextStyle,
 ) -> Vec<StyledSpan> {
-    let families = fonts.loaded_fonts.families(&style.family);
     let mut styles = Vec::new();
     let mut cursor = 0;
     for span in &style.spans {
@@ -258,11 +257,6 @@ fn span_styles(
             continue;
         }
         let mut inline = paragraph_style.clone();
-        let span_families = (span.family.as_ref()).map_or_else(
-            || families.clone(),
-            |family| fonts.loaded_fonts.families(family),
-        );
-        let _style_returned_for_chaining = inline.set_font_families(&span_families);
         let slant = if span.italic {
             Slant::Italic
         } else {
@@ -271,8 +265,9 @@ fn span_styles(
         let weight = span.weight.unwrap_or(style.weight);
         set_weight(
             &mut inline,
-            &mut fonts.named_weights,
-            &span_families,
+            fonts.loaded_fonts,
+            span.family.as_deref().unwrap_or(&style.family),
+            &text[span.range.clone()],
             weight,
             slant,
         );
@@ -324,15 +319,16 @@ mod tests {
     -> Result<(), TestError> {
         const TEXT: &str = "abc";
         let glyphs = f32::from(u16::try_from(TEXT.chars().count())?);
-        let fonts = crate::Fonts::new().load()?;
+        let mut fonts =
+            crate::test_font::system_fonts().load(crate::failure::Failures::default())?;
         let mut coordinates = CoordinateFonts::default();
         let mut width = |size: Sp, spacing: Em| -> Result<f32, TestError> {
             let style = TextStyle::new("sans-serif", size, Color::WHITE)
                 .letter_spacing(spacing)
                 .resolve_unscaled();
             let paragraph_fonts = ParagraphFonts {
-                loaded_fonts: &fonts,
                 named_weights: fonts.collection(),
+                loaded_fonts: &mut fonts,
                 coordinates: &mut coordinates,
             };
             let layout = Layout::new(&style, 1000.dp())?;
@@ -361,12 +357,12 @@ mod tests {
     #[test]
     fn a_weight_between_two_named_weights_renders_between_them_on_a_font_with_a_weight_axis()
     -> Result<(), TestError> {
-        let fonts = crate::test_font::test_font()?.load()?;
+        let mut fonts = crate::test_font::test_font()?.load(crate::failure::Failures::default())?;
         let mut coordinates = CoordinateFonts::default();
         let mut width = |weight: f64| -> Result<f32, TestError> {
             let paragraph_fonts = ParagraphFonts {
-                loaded_fonts: &fonts,
                 named_weights: fonts.collection(),
+                loaded_fonts: &mut fonts,
                 coordinates: &mut coordinates,
             };
             Ok(probe_paragraph(paragraph_fonts, weight)?.max_intrinsic_width())
@@ -379,11 +375,11 @@ mod tests {
     #[test]
     fn a_weight_between_two_named_weights_leaves_no_font_in_the_shared_collection()
     -> Result<(), TestError> {
-        let fonts = crate::test_font::test_font()?.load()?;
+        let mut fonts = crate::test_font::test_font()?.load(crate::failure::Failures::default())?;
         let mut shared = fonts.collection();
         let paragraph_fonts = ParagraphFonts {
-            loaded_fonts: &fonts,
             named_weights: shared.clone(),
+            loaded_fonts: &mut fonts,
             coordinates: &mut CoordinateFonts::default(),
         };
         let painted = painted_face_ids(&probe_paragraph(paragraph_fonts, 550.0)?);
@@ -391,15 +387,18 @@ mod tests {
         let weight = FontWeight::try_new(550.0)?;
         set_weight(
             &mut coordinate,
-            &mut shared,
-            &[PROBE_FAMILY],
+            &mut fonts,
+            PROBE_FAMILY,
+            "Weight",
             weight,
             Slant::Upright,
         );
         let arguments = coordinate.font_arguments();
         assert!(arguments.is_some());
+        let font_families = coordinate.font_families();
+        let families: Vec<&str> = font_families.iter().collect();
         let shared_faces = shared.find_typefaces_with_font_arguments(
-            &[PROBE_FAMILY],
+            &families,
             coordinate.font_style(),
             arguments,
         );
@@ -411,12 +410,12 @@ mod tests {
     #[test]
     fn paragraphs_at_one_weight_between_two_named_weights_paint_with_one_font()
     -> Result<(), TestError> {
-        let fonts = crate::test_font::test_font()?.load()?;
+        let mut fonts = crate::test_font::test_font()?.load(crate::failure::Failures::default())?;
         let mut coordinates = CoordinateFonts::default();
         let mut painted = || -> Result<Vec<u32>, TestError> {
             let paragraph_fonts = ParagraphFonts {
-                loaded_fonts: &fonts,
                 named_weights: fonts.collection(),
+                loaded_fonts: &mut fonts,
                 coordinates: &mut coordinates,
             };
             Ok(painted_face_ids(&probe_paragraph(paragraph_fonts, 550.0)?))
@@ -428,32 +427,33 @@ mod tests {
     }
 
     #[test]
-    fn a_named_weight_on_a_font_with_a_weight_axis_paints_the_face_of_the_shared_collection()
+    fn named_weights_on_a_font_with_a_weight_axis_paint_its_face_at_their_locations()
     -> Result<(), TestError> {
-        let fonts = crate::test_font::test_font()?.load()?;
-        let mut shared = fonts.collection();
+        let mut fonts = crate::test_font::test_font()?.load(crate::failure::Failures::default())?;
         let mut named = SkTextStyle::new();
         let weight = FontWeight::try_new(500.0)?;
         set_weight(
             &mut named,
-            &mut shared,
-            &[PROBE_FAMILY],
+            &mut fonts,
+            PROBE_FAMILY,
+            "Weight",
             weight,
             Slant::Upright,
         );
-        assert!(named.font_arguments().is_none());
-        let paragraph_fonts = ParagraphFonts {
-            loaded_fonts: &fonts,
-            named_weights: shared.clone(),
-            coordinates: &mut CoordinateFonts::default(),
+        assert!(named.font_arguments().is_some());
+        let mut coordinates = CoordinateFonts::default();
+        let mut painted = |weight| -> Result<Vec<u32>, TestError> {
+            let paragraph_fonts = ParagraphFonts {
+                named_weights: fonts.collection(),
+                loaded_fonts: &mut fonts,
+                coordinates: &mut coordinates,
+            };
+            Ok(painted_face_ids(&probe_paragraph(paragraph_fonts, weight)?))
         };
-        let painted = painted_face_ids(&probe_paragraph(paragraph_fonts, 500.0)?);
-        let shared_faces: Vec<u32> = (shared
-            .find_typefaces(&[PROBE_FAMILY], named.font_style())
-            .iter())
-        .map(skia_safe::Typeface::unique_id)
-        .collect();
-        assert_eq!(painted, shared_faces);
+        let medium = painted(500.0)?;
+        let bold = painted(700.0)?;
+        assert_eq!((medium.len(), bold.len()), (1, 1));
+        assert_ne!(medium, bold);
         Ok(())
     }
 }

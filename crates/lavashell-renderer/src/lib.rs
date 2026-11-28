@@ -42,6 +42,7 @@ pub use fonts::{FontOrigin, Fonts, RegisteredFont};
 pub use gpu_timing::{Collected, FrameTiming, GpuSample, GpuSampleTimer, SampleKind, SampleTag};
 pub use image::{Pixels, decode_image, encoded_image, png_export_info, raster_png};
 pub use input_region::{InputSizeError, input_cells};
+pub use lavashell_draw_fonts::SystemFonts;
 pub use packet_cache::PacketCaching;
 pub use paint::{
     OutlineError, Painter, StreamFrames, StreamImportHandle, StreamPixels, StreamRejection,

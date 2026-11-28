@@ -247,7 +247,7 @@ fn an_image_exported_by_another_device_is_drawn_without_a_copy() -> Result<(), T
         ExternalImage::release(cleared_red(source.image())?, &source, Arc::new(TestLease))?;
     let pending = consumer.import_scene(external, 1, Duration::ZERO)?;
     assert_eq!(pending.completion.status()?, CompletionStatus::Complete);
-    let mut painter = consumer.painter(&Fonts::new())?;
+    let mut painter = consumer.painter(&Fonts::new(lavashell_renderer::SystemFonts::default()))?;
     let mut surface = consumer.offscreen(SURFACE.pixel_size())?;
     paint_scene_image(
         &mut painter,
