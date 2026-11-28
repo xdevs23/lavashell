@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+const TAU: f32 = 6.283185307179586;
+
+struct Parameter {
+    drawn: bool,
+    t: f32,
+};
+
+fn rem_euclid(value: f32, modulus: f32) -> f32 {
+    return value - modulus * floor(value / modulus);
+}
+
+fn conical_parameter(p: vec2<f32>, d: vec2<f32>, start_radius: f32, radius_change: f32) -> Parameter {
+    let a = dot(d, d) - radius_change * radius_change;
+    let b = -2.0 * (dot(p, d) + start_radius * radius_change);
+    let c = dot(p, p) - start_radius * start_radius;
+    if (a == 0.0) {
+        let t = -c / b;
+        return Parameter(b != 0.0 && start_radius + t * radius_change >= 0.0, t);
+    }
+    let discriminant = b * b - 4.0 * a * c;
+    if (discriminant < 0.0) {
+        return Parameter(false, 0.0);
+    }
+    let root = sqrt(discriminant);
+    let q = -0.5 * (b + select(-root, root, b >= 0.0));
+    var other = q / a;
+    if (q != 0.0) {
+        other = c / q;
+    }
+    let high = max(q / a, other);
+    let low = min(q / a, other);
+    if (start_radius + high * radius_change >= 0.0) {
+        return Parameter(true, high);
+    }
+    return Parameter(start_radius + low * radius_change >= 0.0, low);
+}
+
+fn gradient_parameter(kind: u32, a: vec4<f32>, b: vec4<f32>, at: vec2<f32>) -> Parameter {
+    switch kind {
+        case GRADIENT_LINEAR: {
+            let d = a.zw - a.xy;
+            return Parameter(true, dot(at - a.xy, d) / dot(d, d));
+        }
+        case GRADIENT_RADIAL: {
+            return Parameter(true, length(at - a.xy) / a.z);
+        }
+        case GRADIENT_SWEEP: {
+            let angle = precise_atan2(at.y - a.y, at.x - a.x);
+            var turned = rem_euclid(a.z - angle, TAU);
+            if (bitcast<u32>(b.x) == SWEEP_CLOCKWISE) {
+                turned = rem_euclid(angle - a.z, TAU);
+            }
+            return Parameter(true, turned / a.w);
+        }
+        default: {
+            return conical_parameter(at - a.xy, b.xy - a.xy, a.z, b.z - a.z);
+        }
+    }
+}
+
+fn apply_extend(extend: u32, t: f32) -> Parameter {
+    switch extend {
+        case EXTEND_CLAMP: {
+            return Parameter(true, clamp(t, 0.0, 1.0));
+        }
+        case EXTEND_REPEAT: {
+            return Parameter(true, rem_euclid(t, 1.0));
+        }
+        case EXTEND_MIRROR: {
+            let folded = rem_euclid(t, 2.0);
+            return Parameter(true, select(2.0 - folded, folded, folded <= 1.0));
+        }
+        default: {
+            return Parameter(t >= 0.0 && t <= 1.0, t);
+        }
+    }
+}
+
+// https://www.w3.org/TR/css-color-4/#color-conversion-code
+fn srgb_to_linear(encoded: f32) -> f32 {
+    if (encoded <= 0.04045) {
+        return encoded / 12.92;
+    }
+    return pow((encoded + 0.055) / 1.055, 2.4);
+}
+
+// https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
+fn oklab_to_linear_srgb(lab: vec3<f32>) -> vec3<f32> {
+    let roots = rows_times(OKLAB_LMS_ROOTS_FROM_OKLAB, lab);
+    return rows_times(LINEAR_SRGB_FROM_OKLAB_LMS, roots * roots * roots);
+}
+
+fn rows_times(rows: array<vec3<f32>, 3>, column: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(rows[0], column), dot(rows[1], column), dot(rows[2], column));
+}
+
+fn srgb_primaries_to_rec2020(rgb: vec3<f32>) -> vec3<f32> {
+    return rows_times(REC2020_FROM_SRGB, rgb);
+}
+
+fn hue_turn(path: u32, earlier: f32, later: f32) -> f32 {
+    let difference = later - earlier;
+    switch path {
+        case HUE_SHORTER: {
+            if (difference > 180.0) {
+                return difference - 360.0;
+            }
+            if (difference < -180.0) {
+                return difference + 360.0;
+            }
+        }
+        case HUE_LONGER: {
+            if (0.0 < difference && difference < 180.0) {
+                return difference - 360.0;
+            }
+            if (-180.0 < difference && difference <= 0.0) {
+                return difference + 360.0;
+            }
+        }
+        case HUE_INCREASING: {
+            if (difference < 0.0) {
+                return difference + 360.0;
+            }
+        }
+        default: {
+            if (difference > 0.0) {
+                return difference - 360.0;
+            }
+        }
+    }
+    return difference;
+}
+
+fn interpolate_hue(earlier: vec3<f32>, later: vec3<f32>, fraction: f32, path: u32) -> f32 {
+    let earlier_achromatic = earlier.y < ACHROMATIC_CHROMA;
+    let later_achromatic = later.y < ACHROMATIC_CHROMA;
+    if (earlier_achromatic && later_achromatic) {
+        return 0.0;
+    }
+    if (earlier_achromatic) {
+        return later.z;
+    }
+    if (later_achromatic) {
+        return earlier.z;
+    }
+    let start = rem_euclid(earlier.z, 360.0);
+    let end = rem_euclid(later.z, 360.0);
+    return rem_euclid(start + hue_turn(path, start, end) * fraction, 360.0);
+}
+
+fn unpremultiplied(pixel: vec4<f32>) -> vec3<f32> {
+    let alpha = clamp(pixel.a, 0.0, 1.0);
+    if (alpha > UNPREMULTIPLIED_ALPHA_FLOOR) {
+        return pixel.rgb / alpha;
+    }
+    return vec3<f32>(0.0);
+}
+
+fn interpolate_colors(start: u32, end: u32, fraction_in: f32, space: u32, path: u32) -> vec4<f32> {
+    let fraction = clamp(fraction_in, 0.0, 1.0);
+    let earlier = paint_at(start);
+    let later = paint_at(end);
+    if (space == SPACE_LINEAR_REC2020) {
+        let premultiplied_from = paint_at(start + 1u);
+        return premultiplied_from + (paint_at(end + 1u) - premultiplied_from) * fraction;
+    }
+    let alpha = earlier.w + (later.w - earlier.w) * fraction;
+    let premultiplied_from = vec4<f32>(earlier.xyz * earlier.w, earlier.w);
+    let premultiplied_to = vec4<f32>(later.xyz * later.w, later.w);
+    let mixed = unpremultiplied(premultiplied_from + (premultiplied_to - premultiplied_from) * fraction);
+    var rgb: vec3<f32>;
+    switch space {
+        case SPACE_SRGB: {
+            rgb = srgb_primaries_to_rec2020(vec3<f32>(srgb_to_linear(mixed.x), srgb_to_linear(mixed.y), srgb_to_linear(mixed.z)));
+        }
+        case SPACE_OKLAB: {
+            rgb = srgb_primaries_to_rec2020(oklab_to_linear_srgb(mixed));
+        }
+        default: {
+            let hue = precise_sin_cos_degrees(interpolate_hue(earlier.xyz, later.xyz, fraction, path));
+            rgb = srgb_primaries_to_rec2020(oklab_to_linear_srgb(vec3<f32>(mixed.x, mixed.y * hue.y, mixed.y * hue.x)));
+        }
+    }
+    return vec4<f32>(rgb * alpha, alpha);
+}
+
+fn evaluate_gradient(record: u32, at: vec2<f32>) -> vec4<f32> {
+    let header = paint_words[record];
+    let stops = paint_words[record + 1u];
+    let raw = gradient_parameter(header.x, paint_at(record + 2u), paint_at(record + 3u), at);
+    let extended = apply_extend(header.y, raw.t);
+    if (!raw.drawn || !extended.drawn) {
+        return vec4<f32>(0.0);
+    }
+    let t = extended.t;
+    var before = 0u;
+    for (var index = 1u; index < stops.y; index++) {
+        if (paint_at(stops.x + STOP_SIZE * index + 2u).x <= t) {
+            before = index;
+        }
+    }
+    let start = stops.x + STOP_SIZE * before;
+    if (before + 1u >= stops.y) {
+        return paint_at(start + 1u);
+    }
+    let end = start + STOP_SIZE;
+    let earlier = paint_at(start + 2u).x;
+    let fraction = (t - earlier) / (paint_at(end + 2u).x - earlier);
+    return interpolate_colors(start, end, fraction, header.z, header.w);
+}

@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::BACKEND_NAME;
+use crate::programs::ShaderProgram;
+use lavashell_draw::{DrawError, ReadbackRequest};
+use lavashell_error_chain::erased_failure::ErasedFailure;
+use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_vulkan::ImageFormat;
+use std::num::TryFromIntError;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendStep {
+    CreatePipelines,
+    CreateSurfaceImages,
+    UploadFrameData,
+    BindFrameData,
+    RecordFrame,
+    SubmitFrame,
+    WaitForFrame,
+    ReadBackPixels,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountedValue {
+    FrameDataWords,
+    BufferBytes,
+    DescriptorSets,
+    InstanceCount,
+    RecordEntries,
+    BlurLevels,
+    PixelCoordinate,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum VulkanDrawError {
+    #[error("a Vulkan call failed in the backend step {step:?}")]
+    Vulkan {
+        step: BackendStep,
+        #[source]
+        source: lavashell_vulkan::Error,
+    },
+    #[error("the {program:?} program does not parse as WGSL")]
+    ParseProgram {
+        program: ShaderProgram,
+        #[source]
+        source: Box<naga::front::wgsl::ParseError>,
+    },
+    #[error(
+        "Vulkan could not create a shader module for the {entry_point} entry point of the {program:?} program"
+    )]
+    CompileProgram {
+        program: ShaderProgram,
+        entry_point: &'static str,
+        #[source]
+        source: lavashell_vulkan::Error,
+    },
+    #[error("{value:?} is outside the integer range Vulkan uses")]
+    OutOfRange {
+        value: CountedValue,
+        #[source]
+        source: TryFromIntError,
+    },
+    #[error("the frame blurs, but its surface does not have blur scratch images")]
+    BlurWithoutScratch,
+    #[error("{value:?} is larger than the backend can count")]
+    TooLarge { value: CountedValue },
+    #[error(
+        "the render target has the format {format:?}, but the backend draws into 16-bit float RGBA"
+    )]
+    RenderTargetFormat { format: ImageFormat },
+    #[error(
+        "a render target does not have an output image, so the backend cannot read back {request:?}"
+    )]
+    NoOutputImage { request: ReadbackRequest },
+    #[error("the shader constant {name} is outside the range of a 32-bit float")]
+    ShaderConstant {
+        name: &'static str,
+        #[source]
+        source: DrawError,
+    },
+}
+
+impl VulkanDrawError {
+    pub(crate) fn at<E: Into<lavashell_vulkan::Error>>(step: BackendStep) -> impl Fn(E) -> Self {
+        move |source| Self::Vulkan {
+            step,
+            source: source.into(),
+        }
+    }
+
+    pub(crate) fn range(value: CountedValue) -> impl Fn(TryFromIntError) -> Self {
+        move |source| Self::OutOfRange { value, source }
+    }
+}
+
+impl NamesNextStep for VulkanDrawError {
+    fn next_step(&self) -> NextStep {
+        match self {
+            Self::Vulkan { source, .. } | Self::CompileProgram { source, .. } => source.next_step(),
+            Self::ParseProgram { .. }
+            | Self::OutOfRange { .. }
+            | Self::TooLarge { .. }
+            | Self::BlurWithoutScratch
+            | Self::RenderTargetFormat { .. }
+            | Self::NoOutputImage { .. }
+            | Self::ShaderConstant { .. } => NextStep::ReportTheFailure,
+        }
+    }
+}
+
+impl From<VulkanDrawError> for DrawError {
+    fn from(failure: VulkanDrawError) -> Self {
+        Self::BackendFailed {
+            backend: BACKEND_NAME,
+            failure: ErasedFailure::of(failure),
+        }
+    }
+}

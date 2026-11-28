@@ -3192,6 +3192,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-draw-vulkan"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "bytemuck",
+ "lavashell-draw",
+ "lavashell-draw-reference",
+ "lavashell-enum-values",
+ "lavashell-error-chain",
+ "lavashell-store",
+ "lavashell-vulkan",
+ "naga",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lavashell-effect-quality"
 version = "0.1.0"
 dependencies = [
