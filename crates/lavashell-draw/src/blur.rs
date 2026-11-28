@@ -4,6 +4,7 @@ use crate::color::WorkingPixel;
 use crate::geometry::{PixelExtent, PixelRange, PixelRect};
 use crate::image::WorkingImage;
 use crate::scalar::{PositiveScalar, whole_number_at_or_below};
+use lavashell_enum_values::enum_with_values;
 
 const DOWNSAMPLE_TAPS: [(i8, f64); 4] = [(-1, 0.125), (0, 0.375), (1, 0.375), (2, 0.125)];
 const DOWNSAMPLE_CENTER: f64 = 0.5;
@@ -12,10 +13,14 @@ const UPSAMPLE_NEAR_DISTANCE: f64 = 0.5;
 const UPSAMPLE_FAR_DISTANCE: f64 = 1.5;
 const KERNEL_REACH_SIGMAS: f64 = 3.5;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BlurEdgeMode {
-    Decal,
-    Clamp,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum BlurEdgeMode {
+        Decal,
+        Clamp,
+    }
+
+    pub const ALL;
 }
 
 fn downsample_variance() -> f64 {

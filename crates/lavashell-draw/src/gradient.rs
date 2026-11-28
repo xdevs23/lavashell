@@ -33,10 +33,14 @@ impl GradientExtend {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SweepDirection {
-    Clockwise,
-    Counterclockwise,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum SweepDirection {
+        Clockwise,
+        Counterclockwise,
+    }
+
+    pub const ALL;
 }
 
 impl SweepDirection {

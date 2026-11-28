@@ -6,6 +6,7 @@ use crate::geometry::{
 };
 use crate::scalar::PositiveScalar;
 use crate::shape::RoundedRectShape;
+use lavashell_enum_values::enum_with_values;
 use std::f64::consts::{PI, SQRT_2, TAU};
 
 pub const SHADOW_REACH_SIGMAS: f64 = 4.5;
@@ -22,10 +23,14 @@ const GAUSS_LEGENDRE_8: [(f64, f64); 8] = [
     (0.960_289_856_497_536_3, 0.101_228_536_290_376_3),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ShadowInterior {
-    Drawn,
-    Cut,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum ShadowInterior {
+        Drawn,
+        Cut,
+    }
+
+    pub const ALL;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

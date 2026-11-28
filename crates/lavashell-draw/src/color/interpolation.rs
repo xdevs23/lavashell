@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{LinearRec2020, OklchColor, WorkingColor, WorkingPixel, linear_to_srgb};
+use lavashell_enum_values::enum_with_values;
 
 pub const ACHROMATIC_CHROMA: f64 = 1e-5;
 
@@ -11,12 +12,16 @@ pub enum InterpolationSpace {
     Oklch(HuePath),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum HuePath {
-    Shorter,
-    Longer,
-    Increasing,
-    Decreasing,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum HuePath {
+        Shorter,
+        Longer,
+        Increasing,
+        Decreasing,
+    }
+
+    pub const ALL;
 }
 
 impl InterpolationSpace {
