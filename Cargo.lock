@@ -3169,7 +3169,10 @@ version = "0.1.0"
 dependencies = [
  "fontconfig",
  "lavashell-draw-fonts",
+ "lavashell-draw-fonts-fontconfig-substitution",
  "lavashell-store",
+ "lavashell-test-fixtures",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

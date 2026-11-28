@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[package]
+name = "lavashell-draw-fonts-fontconfig"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+fontconfig.workspace = true
+lavashell-draw-fonts.workspace = true
+lavashell-draw-fonts-fontconfig-substitution.workspace = true
+lavashell-store.workspace = true
+
+[dev-dependencies]
+lavashell-test-fixtures.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
