@@ -9,7 +9,8 @@ use lavashell_aosp::{
 use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::prelude::*;
 use lavashell_renderer::{Latch, Painter, Stream, skia};
-use lavashell_renderer_vulkan::{ForeignAlpha, ForeignFormat, ForeignImporter, ForeignMemory};
+use lavashell_renderer_vulkan::{ForeignAlpha, ForeignImporter};
+use lavashell_vulkan::{ForeignFormat, ForeignMemory};
 use ndk::hardware_buffer::{HardwareBuffer, HardwareBufferRef, HardwareBufferUsage};
 use ndk::media::image_reader::{AcquireResult, Image, ImageFormat, ImageReader};
 use rustix::event::{PollFd, PollFlags, poll};

@@ -10,6 +10,7 @@ mod export;
 mod extensions;
 mod fd;
 mod feature_requests;
+mod foreign_memory;
 mod headless;
 mod image;
 mod image_memory;
@@ -47,9 +48,12 @@ pub use error::Error;
 pub use export::{ExportableImage, OpaqueFdExport};
 pub use extensions::{ExtensionSet, Extensions};
 pub use feature_requests::{DeviceFeatureRequests, RequestableFeature};
+pub use foreign_memory::{
+    ForeignFormat, ForeignHandle, ForeignMemory, ForeignMemoryDescription, ForeignSampling,
+    ImportableForeign,
+};
 pub use headless::HeadlessWindow;
 pub use image::{Image, ImageDescription, ImageFormat};
-pub use image_memory::{Allocation, ImageMemory, Sharing};
 pub use image_view::{ImageView, Sampler, ViewError};
 pub use instance::{HostInstance, Instance, InstanceRequest};
 pub use offered_device::OfferedDevice;

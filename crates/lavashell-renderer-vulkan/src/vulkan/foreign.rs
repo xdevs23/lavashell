@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::buffer_format::{ForeignFormat, ImportFormat, import_format};
+use super::buffer_format::{ImportFormat, import_format};
 use super::completion::finish_completed;
 use super::deferred_release::{DeferredRelease, ReleaseQueue};
 use super::skia_handoff::{SkiaImage, backend_texture, set_texture_states};
@@ -12,12 +12,11 @@ use ash::vk;
 use lavashell_core::prelude::PixelSize;
 use lavashell_renderer::{Sampling, StreamImportHandle, StreamPixels, StreamRejection};
 use lavashell_vulkan::{
-    Allocation, Device, DeviceFeature, ExtensionSet, Image, ImageFormat, ImageMemory, Sharing,
+    Device, DeviceFeature, ExtensionSet, ForeignMemory, Image, ImportableForeign,
 };
 use skia_safe::gpu::{self, SurfaceOrigin, vk as skvk};
 use skia_safe::{AlphaType, ColorSpace, ColorType};
 use std::ffi::CStr;
-use std::num::{NonZeroU32, NonZeroU64};
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,100 +30,15 @@ pub enum ForeignAlpha {
     Undefined,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct ForeignMemoryDescription {
-    pub handle_type: vk::ExternalMemoryHandleTypeFlags,
-    pub allocation_size: vk::DeviceSize,
-    pub memory_type_bits: u32,
-    pub size: PixelSize,
-    pub alpha: ForeignAlpha,
-    pub format: ForeignFormat,
-}
-
-/// # Safety
-/// The structure chained by `memory_chain` imports one live allocation of the handle type in `description`. The
-/// other fields of `description` describe that allocation as the driver reports it. Every chained structure lives
-/// through the call that receives the chain.
-pub unsafe trait ForeignMemory {
-    const EXTENSIONS: &'static [&'static CStr];
-
-    fn description(&self) -> &ForeignMemoryDescription;
-
-    fn memory_chain(
-        &self,
-        info: vk::MemoryAllocateInfo<'_>,
-        allocate: impl FnOnce(
-            &vk::MemoryAllocateInfo<'_>,
-        ) -> Result<vk::DeviceMemory, lavashell_vulkan::Error>,
-    ) -> Result<vk::DeviceMemory, lavashell_vulkan::Error>;
+pub trait ForeignBuffer: ForeignMemory {
+    fn alpha(&self) -> ForeignAlpha;
 }
 
 pub struct SampledMemory<M> {
     memory: M,
     alpha: ForeignAlpha,
     format: ImportFormat,
-    memory_types: NonZeroU32,
-}
-
-struct VulkanMemory<'a, M>(&'a SampledMemory<M>);
-
-// SAFETY: The Vulkan crate cannot check memory of a platform that it does not know, so its import trait is unsafe.
-// The memory chain, the handle type and the allocation size come from `M`, whose `ForeignMemory` contract guarantees
-// them. `allocation` returns the lowest memory type in the bits described by `M`, which `sampling` found not to be
-// empty. `image_chain` chains the external format described by `M` exactly where `format` returns
-// `ImageFormat::External`.
-unsafe impl<M: ForeignMemory> ImageMemory for VulkanMemory<'_, M> {
-    fn sharing(&self) -> Sharing {
-        Sharing::Import(self.0.memory.description().handle_type)
-    }
-
-    fn required_extensions(&self) -> &'static [&'static CStr] {
-        M::EXTENSIONS
-    }
-
-    fn allocation(
-        &self,
-        _device: &Device,
-        _requirements: &vk::MemoryRequirements,
-    ) -> Result<Allocation, lavashell_vulkan::Error> {
-        let sampled = self.0;
-        Ok(Allocation {
-            size: sampled.memory.description().allocation_size,
-            memory_type: sampled.memory_types.trailing_zeros(),
-        })
-    }
-
-    fn memory_chain(
-        &self,
-        info: vk::MemoryAllocateInfo<'_>,
-        allocate: impl FnOnce(
-            &vk::MemoryAllocateInfo<'_>,
-        ) -> Result<vk::DeviceMemory, lavashell_vulkan::Error>,
-    ) -> Result<vk::DeviceMemory, lavashell_vulkan::Error> {
-        self.0.memory.memory_chain(info, allocate)
-    }
-
-    fn image_chain(
-        &self,
-        info: vk::ImageCreateInfo<'_>,
-        create: impl FnOnce(&vk::ImageCreateInfo<'_>) -> Result<vk::Image, lavashell_vulkan::Error>,
-    ) -> Result<vk::Image, lavashell_vulkan::Error> {
-        match self.format() {
-            ImageFormat::Known(_) => create(&info),
-            ImageFormat::External => {
-                let format = self.0.memory.description().format.external_format;
-                let mut external = vk::ExternalFormatANDROID::default()
-                    .external_format(format.map_or(0, NonZeroU64::get));
-                create(&info.push_next(&mut external))
-            }
-        }
-    }
-}
-
-impl<M: ForeignMemory> VulkanMemory<'_, M> {
-    fn format(&self) -> ImageFormat {
-        self.0.memory.description().format.image_format()
-    }
+    importable: ImportableForeign,
 }
 
 pub struct ForeignImport {
@@ -231,28 +145,27 @@ impl ForeignImporter {
     }
 
     #[must_use]
-    pub fn sampling<M: ForeignMemory>(&self, memory: M) -> Sampling<SampledMemory<M>> {
-        let description = memory.description();
-        let foreign = &description.format;
+    pub fn sampling<M: ForeignBuffer>(&self, memory: M) -> Sampling<SampledMemory<M>> {
+        let foreign = &memory.description().format;
         let ycbcr_conversion =
             (self.device.features()).contains(DeviceFeature::SamplerYcbcrConversion);
         let format = match import_format(foreign, ycbcr_conversion) {
             Ok(format) => format,
             Err(rejection) => return Sampling::Rejected(rejection),
         };
-        let Some(memory_types) = NonZeroU32::new(description.memory_type_bits) else {
+        let Ok(importable) = memory.description().importable(format.sampling()) else {
             return Sampling::Rejected(StreamRejection::UnusableBuffer);
         };
         let alpha = if foreign.components.a == vk::ComponentSwizzle::ONE {
             ForeignAlpha::Undefined
         } else {
-            description.alpha
+            memory.alpha()
         };
         Sampling::Sampled(SampledMemory {
             memory,
             alpha,
             format,
-            memory_types,
+            importable,
         })
     }
 
@@ -260,20 +173,15 @@ impl ForeignImporter {
         &self,
         sampled: &SampledMemory<M>,
     ) -> Result<ForeignImport, Error> {
-        let size = sampled.memory.description().size;
+        let description = sampled.memory.description();
+        let size = PixelSize::new(description.extent.width, description.extent.height);
         let (width, height) = size.signed().ok_or(Error::ForeignSize(size))?;
         let format = sampled.format;
-        let extent = vk::Extent2D {
-            width: size.width,
-            height: size.height,
-        };
-        let memory = VulkanMemory(sampled);
-        let image = Image::import_memory(
+        let image = Image::import_foreign(
             &self.device,
-            memory.format(),
-            extent,
+            &sampled.memory,
+            &sampled.importable,
             format.usage(),
-            &memory,
         )
         .map_err(Error::ImportForeign)?;
         let skia = SkiaImage {

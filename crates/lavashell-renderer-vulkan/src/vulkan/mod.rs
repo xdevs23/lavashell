@@ -17,15 +17,13 @@ mod skia_handoff;
 mod timestamps;
 mod wsi;
 
-pub use buffer_format::ForeignFormat;
 pub use completion::Completion;
 pub use embedded::{BorrowedImage, EmbeddedVulkanRenderer, ReadySignal};
 pub use external::{CompletedRelease, ExternalImage, PendingRelease, ReleaseProgress, SceneLease};
 pub use foreign::{
-    FOREIGN_IMPORT_EXTENSIONS, ForeignAlpha, ForeignImport, ForeignImporter, ForeignMemory,
-    ForeignMemoryDescription, SampledMemory,
+    FOREIGN_IMPORT_EXTENSIONS, ForeignAlpha, ForeignBuffer, ForeignImport, ForeignImporter,
+    SampledMemory,
 };
-pub use lavashell_vulkan::{ImageDescription, OpaqueFdExport, Status, Window};
 pub use offscreen::OffscreenSurface;
 pub use presentation::{HeadlessPresentation, PresentationBackend};
 pub use scene::{PendingScene, SceneCompletion, SceneSource};
@@ -43,7 +41,7 @@ use ash::vk;
 use lavashell_core::prelude::PixelSize;
 use lavashell_platform::SurfaceAlpha;
 use lavashell_vulkan::{
-    Device, DeviceFeature, DeviceRequest, ExtensionSet, Features, Instance, InstanceRequest,
+    Device, DeviceFeature, DeviceRequest, ExtensionSet, Features, Instance, InstanceRequest, Window,
 };
 use painter_recipe::PainterRecipe;
 use skia_handoff::{SkiaContext, gpu_render_target};

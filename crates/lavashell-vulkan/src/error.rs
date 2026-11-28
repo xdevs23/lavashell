@@ -122,6 +122,14 @@ pub enum Error {
     DifferentDevice,
     #[error("the exported memory does not contain the image")]
     ExportedMemoryMismatch,
+    #[error("the foreign memory does not report a Vulkan format")]
+    ForeignWithoutFormat,
+    #[error("the foreign memory does not report an external format")]
+    ForeignWithoutExternalFormat,
+    #[error("the foreign memory does not report a memory type")]
+    ForeignWithoutMemoryType,
+    #[error("an image in an external format supports only sampling, not {0:?}")]
+    ExternalFormatUsage(vk::ImageUsageFlags),
     #[error("the queue family of the device records no timestamps")]
     NoTimestamps,
     #[error("cannot create a query pool")]
@@ -205,6 +213,9 @@ impl NamesNextStep for Error {
             | Self::Acquire(result)
             | Self::Present(result) => next_step_after(*result),
             Self::DuplicateDescriptor(_) => NextStep::FreeSystemResources,
+            Self::ForeignWithoutFormat
+            | Self::ForeignWithoutExternalFormat
+            | Self::ForeignWithoutMemoryType => NextStep::ChangeTheStreamProducer,
             Self::Copy(error) => error.next_step(),
             Self::Buffer(error) => error.next_step(),
             Self::View(error) => error.next_step(),
@@ -240,6 +251,7 @@ impl NamesNextStep for Error {
             | Self::ImageExtent
             | Self::DifferentDevice
             | Self::ExportedMemoryMismatch
+            | Self::ExternalFormatUsage(_)
             | Self::TimestampDuration(_)
             | Self::DestroyedWindow
             | Self::NativeHandle(_)

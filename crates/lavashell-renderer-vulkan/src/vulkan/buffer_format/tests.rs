@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_error::TestError;
+use std::num::NonZeroU64;
 
 const SAMPLED: vk::FormatFeatureFlags = vk::FormatFeatureFlags::SAMPLED_IMAGE;
 
@@ -21,8 +22,8 @@ fn foreign_format(
 }
 
 fn external(format: &ForeignFormat) -> Result<skvk::YcbcrConversionInfo, TestError> {
-    assert_eq!(format.image_format(), ImageFormat::External);
     let import = import_format(format, true).map_err(TestError::Rejected)?;
+    assert_eq!(import.sampling(), ForeignSampling::ExternalFormat);
     assert_eq!(import.skia_format(), skvk::Format::UNDEFINED);
     assert_eq!(import.usage(), vk::ImageUsageFlags::SAMPLED);
     import
@@ -34,13 +35,10 @@ fn external(format: &ForeignFormat) -> Result<skvk::YcbcrConversionInfo, TestErr
 fn memory_of_the_rgba_format_imports_without_a_conversion_on_every_device() -> Result<(), TestError>
 {
     let rgba = foreign_format(vk::Format::R8G8B8A8_UNORM, 1, SAMPLED);
-    assert_eq!(
-        rgba.image_format(),
-        ImageFormat::Known(vk::Format::R8G8B8A8_UNORM)
-    );
     let transfer = vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST;
     for ycbcr_conversion in [true, false] {
         let format = import_format(&rgba, ycbcr_conversion).map_err(TestError::Rejected)?;
+        assert_eq!(format.sampling(), ForeignSampling::ReportedFormat);
         assert_eq!(format.skia_format(), skvk::Format::R8G8B8A8_UNORM);
         assert_eq!(format.usage(), vk::ImageUsageFlags::SAMPLED | transfer);
         assert!(format.conversion().is_none());

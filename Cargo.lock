@@ -3598,6 +3598,7 @@ dependencies = [
  "lavashell-renderer-vulkan",
  "lavashell-runtime",
  "lavashell-test-fixtures",
+ "lavashell-vulkan",
  "ndk",
  "num-traits",
  "rustix",

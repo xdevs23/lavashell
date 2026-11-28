@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Device, Error, Image, ImageFormat};
+use crate::{Device, Error};
 use ash::vk;
 use std::ffi::CStr;
-use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Allocation {
+pub(crate) struct Allocation {
     pub size: vk::DeviceSize,
     pub memory_type: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sharing {
+pub(crate) enum Sharing {
     Private,
     Export(vk::ExternalMemoryHandleTypeFlags),
     Import(vk::ExternalMemoryHandleTypeFlags),
@@ -35,12 +34,11 @@ impl Sharing {
 }
 
 /// # Safety
-/// Where `sharing` returns [`Sharing::Import`], the structure that `memory_chain` chains must import one live
-/// allocation of that handle type, and `allocation` must return the size of that allocation and a memory type that the
-/// driver reports for it. Where the image is created with [`ImageFormat::External`], `image_chain` must chain the
-/// external format that the driver reports for the allocation. Every chained structure must exist through the call that
-/// receives the chain.
-pub unsafe trait ImageMemory {
+/// For [`Sharing::Import`], the structure chained by `memory_chain` imports one live allocation of that handle type.
+/// `allocation` returns the size of that allocation and a memory type that the driver reports for it. For an image in
+/// an external format, `image_chain` chains the external format that the driver reports for the allocation. Every
+/// chained structure lives through the call that receives the chain.
+pub(crate) unsafe trait ImageMemory {
     fn sharing(&self) -> Sharing;
 
     fn required_extensions(&self) -> &'static [&'static CStr];
@@ -48,7 +46,7 @@ pub unsafe trait ImageMemory {
     fn allocation(
         &self,
         device: &Device,
-        requirements: &vk::MemoryRequirements,
+        requirements: impl FnOnce() -> vk::MemoryRequirements,
     ) -> Result<Allocation, Error>;
 
     fn memory_chain(
@@ -63,17 +61,5 @@ pub unsafe trait ImageMemory {
         create: impl FnOnce(&vk::ImageCreateInfo<'_>) -> Result<vk::Image, Error>,
     ) -> Result<vk::Image, Error> {
         create(&info)
-    }
-}
-
-impl Image {
-    pub fn import_memory(
-        device: &Arc<Device>,
-        format: ImageFormat,
-        extent: vk::Extent2D,
-        usage: vk::ImageUsageFlags,
-        memory: &impl ImageMemory,
-    ) -> Result<Arc<Self>, Error> {
-        Self::create(device, format, extent, usage, memory).map(Arc::new)
     }
 }

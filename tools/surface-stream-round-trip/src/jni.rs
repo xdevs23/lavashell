@@ -16,7 +16,7 @@ use lavashell_core::platform::{AnimationSpeed, GestureThresholds, SystemPalettes
 use lavashell_core::prelude::PixelSize;
 use lavashell_error_chain::message_chain;
 use lavashell_renderer::skia;
-use lavashell_renderer_vulkan::ForeignFormat;
+use lavashell_vulkan::ForeignFormat;
 use ndk::hardware_buffer::{HardwareBuffer, HardwareBufferRef};
 use ndk::media::image_reader::ImageFormat;
 use std::time::Duration;

@@ -2,31 +2,8 @@
 use super::SkiaFormat;
 use ash::vk;
 use lavashell_renderer::{StreamRejection, UnsampledFormat};
-use lavashell_vulkan::ImageFormat;
+use lavashell_vulkan::{ForeignFormat, ForeignSampling};
 use skia_safe::gpu::vk as skvk;
-use std::num::NonZeroU64;
-
-#[derive(Clone, Copy, Debug)]
-pub struct ForeignFormat {
-    pub format: vk::Format,
-    pub external_format: Option<NonZeroU64>,
-    pub features: vk::FormatFeatureFlags,
-    pub components: vk::ComponentMapping,
-    pub model: vk::SamplerYcbcrModelConversion,
-    pub range: vk::SamplerYcbcrRange,
-    pub chroma_offsets: [vk::ChromaLocation; 2],
-}
-
-impl ForeignFormat {
-    #[must_use]
-    pub fn image_format(&self) -> ImageFormat {
-        if self.format == SkiaFormat::Rgba8.vulkan() {
-            ImageFormat::Known(self.format)
-        } else {
-            ImageFormat::External
-        }
-    }
-}
 
 const RGBA_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::SAMPLED.as_raw()
@@ -51,6 +28,13 @@ impl ImportFormat {
         }
     }
 
+    pub fn sampling(self) -> ForeignSampling {
+        match self {
+            Self::Rgba => ForeignSampling::ReportedFormat,
+            Self::External(_) => ForeignSampling::ExternalFormat,
+        }
+    }
+
     pub fn usage(self) -> vk::ImageUsageFlags {
         match self {
             Self::Rgba => RGBA_USAGE,
@@ -70,7 +54,7 @@ pub(super) fn import_format(
     format: &ForeignFormat,
     ycbcr_conversion: bool,
 ) -> Result<ImportFormat, StreamRejection> {
-    if let ImageFormat::Known(_) = format.image_format() {
+    if format.format == SkiaFormat::Rgba8.vulkan() {
         return Ok(ImportFormat::Rgba);
     }
     if !ycbcr_conversion {

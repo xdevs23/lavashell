@@ -17,9 +17,9 @@ pub use state::{
 };
 pub use stream::{NoStreams, RendererStreams};
 pub use vulkan::{
-    BorrowedImage, Completion, EmbeddedVulkanRenderer, ExternalImage, ForeignAlpha, ForeignFormat,
-    ForeignImport, ForeignImporter, ForeignMemory, ForeignMemoryDescription, HeadlessPresentation,
-    PresentationBackend, ReadySignal, SampledMemory, SurfaceTarget, VulkanRenderer,
+    BorrowedImage, Completion, EmbeddedVulkanRenderer, ExternalImage, ForeignAlpha, ForeignBuffer,
+    ForeignImport, ForeignImporter, HeadlessPresentation, PresentationBackend, ReadySignal,
+    SampledMemory, SurfaceTarget, VulkanRenderer,
 };
 
 #[cfg(test)]

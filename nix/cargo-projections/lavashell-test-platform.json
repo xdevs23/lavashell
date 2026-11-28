@@ -863,10 +863,18 @@
           "lavashell-core",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-platform-native-window",
           "lavashell-renderer",
           "lavashell-store",
           "raw-window-handle",
           "thiserror"
+        ]
+      },
+      {
+        "name": "lavashell-platform-native-window",
+        "version": "0.1.0",
+        "dependencies": [
+          "raw-window-handle"
         ]
       },
       {
@@ -1925,7 +1933,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "e44c266aab20ab3ad79cf686ec50506b742c45819d5a29476f3eb8cfc0fc3071"
+      "registry": "f6439b0df6b8e6283f3400e65a503735474a745c300b6fd0b01e6390332e40d0"
     }
   }
 }

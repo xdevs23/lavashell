@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::vulkan::{HeadlessPresentation, PresentationBackend, Window};
+use crate::vulkan::{HeadlessPresentation, PresentationBackend};
 use crate::{NoStreams, RendererState, RendererStreams, SceneSetup, StartError};
 use lavashell_platform::{
     Backend, HeadlessRendererBackend, RendererBackend, RendererSetup, SurfaceControl,
 };
 use lavashell_renderer::StreamBackend;
-use lavashell_vulkan::HeadlessWindow;
+use lavashell_vulkan::{HeadlessWindow, Window};
 use std::sync::Arc;
 
 type StreamSetup<S> =

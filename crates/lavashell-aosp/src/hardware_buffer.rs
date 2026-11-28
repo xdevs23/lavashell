@@ -4,11 +4,10 @@ use ash::android::external_memory_android_hardware_buffer as hardware_buffer;
 use ash::vk;
 use lavashell_core::prelude::PixelSize;
 use lavashell_renderer_vulkan::Error as RendererError;
-use lavashell_renderer_vulkan::{
-    ForeignAlpha, ForeignFormat, ForeignImporter, ForeignMemory, ForeignMemoryDescription,
-    VulkanRenderer,
+use lavashell_renderer_vulkan::{ForeignAlpha, ForeignBuffer, ForeignImporter, VulkanRenderer};
+use lavashell_vulkan::{
+    Device, ExtensionSet, ForeignFormat, ForeignHandle, ForeignMemory, ForeignMemoryDescription,
 };
-use lavashell_vulkan::{Device, ExtensionSet};
 use ndk::hardware_buffer::{HardwareBuffer, HardwareBufferRef};
 use std::ffi::CStr;
 use std::num::NonZeroU64;
@@ -32,6 +31,7 @@ struct Properties {
 pub struct HardwareBufferMemory {
     buffer: HardwareBufferRef,
     description: ForeignMemoryDescription,
+    alpha: ForeignAlpha,
 }
 
 impl HardwareBufferMemory {
@@ -49,13 +49,16 @@ impl HardwareBufferMemory {
             Ok(properties) => Ok(Some(Self {
                 buffer: buffer.acquire(),
                 description: ForeignMemoryDescription {
-                    handle_type: vk::ExternalMemoryHandleTypeFlags::ANDROID_HARDWARE_BUFFER_ANDROID,
+                    handle: ForeignHandle::HardwareBuffer,
                     allocation_size: properties.allocation_size,
                     memory_type_bits: properties.memory_type_bits,
-                    size,
-                    alpha,
+                    extent: vk::Extent2D {
+                        width: size.width,
+                        height: size.height,
+                    },
                     format: properties.format,
                 },
+                alpha,
             })),
             Err(PropertiesError::Unimportable) => Ok(None),
             Err(error) => Err(error),
@@ -106,11 +109,10 @@ fn foreign_format(format: &vk::AndroidHardwareBufferFormatPropertiesANDROID<'_>)
     }
 }
 
-// SAFETY: The renderer cannot check memory of a platform that it does not know, so its trait for foreign memory is
-// unsafe. `memory_chain` chains the import of the buffer referenced by this value, so the buffer is live through the
-// allocation, and the described handle type is the one of hardware buffers. The described allocation size, memory
-// type bits and format are returned for the buffer by the Vulkan call that reads its properties. The described size
-// is the size that AOSP describes for the buffer, which the driver imports at that size.
+// SAFETY: `memory_chain` chains the import of the buffer referenced by this value. The buffer is live through the
+// allocation. The described handle is the hardware buffer handle. The Vulkan call that reads the buffer properties
+// returned the described allocation size, memory type bits and format. The described extent is the buffer size that
+// AOSP reports, and the driver imports the buffer at that size.
 unsafe impl ForeignMemory for HardwareBufferMemory {
     const EXTENSIONS: &'static [&'static CStr] = &[hardware_buffer::NAME];
 
@@ -128,5 +130,11 @@ unsafe impl ForeignMemory for HardwareBufferMemory {
         let mut import = vk::ImportAndroidHardwareBufferInfoANDROID::default()
             .buffer(self.buffer.as_ptr().cast());
         allocate(&info.push_next(&mut import))
+    }
+}
+
+impl ForeignBuffer for HardwareBufferMemory {
+    fn alpha(&self) -> ForeignAlpha {
+        self.alpha
     }
 }

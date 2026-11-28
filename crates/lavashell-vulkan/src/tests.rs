@@ -7,6 +7,7 @@ use std::sync::Arc;
 mod buffer;
 mod copy;
 mod descriptor;
+mod foreign_memory;
 mod pipeline;
 mod render_pass;
 

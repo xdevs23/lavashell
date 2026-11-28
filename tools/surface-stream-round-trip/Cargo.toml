@@ -30,5 +30,6 @@ lavashell-renderer.workspace = true
 lavashell-renderer-vulkan.workspace = true
 lavashell-runtime.workspace = true
 lavashell-test-fixtures.workspace = true
+lavashell-vulkan.workspace = true
 ndk.workspace = true
 rustix = { workspace = true, features = ["event"] }

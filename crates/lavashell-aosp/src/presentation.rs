@@ -5,9 +5,10 @@ use crate::streams::AospStreams;
 use ash::khr::android_surface;
 use ash::vk;
 use lavashell_renderer_vulkan::vulkan::FOREIGN_IMPORT_EXTENSIONS;
-use lavashell_renderer_vulkan::{ForeignMemory, PresentationBackend, VulkanBackend, VulkanWindow};
+use lavashell_renderer_vulkan::{PresentationBackend, VulkanBackend, VulkanWindow};
 use lavashell_vulkan::{
-    DeviceFeatureRequests, ExtensionSet, Instance, PhysicalDevice, RequestableFeature, Window,
+    DeviceFeatureRequests, ExtensionSet, ForeignMemory, Instance, PhysicalDevice,
+    RequestableFeature, Window,
 };
 use std::ffi::CStr;
 use std::sync::Arc;

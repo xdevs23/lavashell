@@ -190,10 +190,12 @@ impl Drop for ImageHandle {
 impl Memory {
     fn allocate(image: &ImageHandle, backing: &impl ImageMemory) -> Result<Self, Error> {
         let device = &image.device;
-        // SAFETY: ash 0.38 offers vkGetImageMemoryRequirements only as an unsafe function. The image belongs to the
-        // live device.
-        let requirements = unsafe { device.ash().get_image_memory_requirements(image.raw) };
-        let allocation = backing.allocation(device, &requirements)?;
+        let requirements = || {
+            // SAFETY: The image belongs to the live device. ash 0.38 offers vkGetImageMemoryRequirements only as an
+            // unsafe function.
+            unsafe { device.ash().get_image_memory_requirements(image.raw) }
+        };
+        let allocation = backing.allocation(device, requirements)?;
         let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image.raw);
         let info = vk::MemoryAllocateInfo::default()
             .allocation_size(allocation.size)
@@ -237,11 +239,12 @@ unsafe impl ImageMemory for DeviceLocal {
     fn allocation(
         &self,
         device: &Device,
-        requirements: &vk::MemoryRequirements,
+        requirements: impl FnOnce() -> vk::MemoryRequirements,
     ) -> Result<Allocation, Error> {
+        let requirements = requirements();
         Ok(Allocation {
             size: requirements.size,
-            memory_type: device_local(device, requirements)?,
+            memory_type: device_local(device, &requirements)?,
         })
     }
 
@@ -267,7 +270,7 @@ unsafe impl ImageMemory for Exported {
     fn allocation(
         &self,
         device: &Device,
-        requirements: &vk::MemoryRequirements,
+        requirements: impl FnOnce() -> vk::MemoryRequirements,
     ) -> Result<Allocation, Error> {
         DeviceLocal.allocation(device, requirements)
     }
@@ -297,9 +300,10 @@ unsafe impl ImageMemory for OpaqueFdExport {
     fn allocation(
         &self,
         _device: &Device,
-        requirements: &vk::MemoryRequirements,
+        requirements: impl FnOnce() -> vk::MemoryRequirements,
     ) -> Result<Allocation, Error> {
         let allocation = self.allocation();
+        let requirements = requirements();
         let type_allowed = (requirements.memory_type_bits)
             .checked_shr(allocation.memory_type)
             .is_some_and(|bits| bits & 1 == 1);

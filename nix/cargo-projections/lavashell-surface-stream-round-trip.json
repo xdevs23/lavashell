@@ -1658,6 +1658,7 @@
           "lavashell-renderer-vulkan",
           "lavashell-runtime",
           "lavashell-test-fixtures",
+          "lavashell-vulkan",
           "ndk",
           "num-traits",
           "rustix",
@@ -3244,7 +3245,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "7856185b58fac6fadc436f2a9c5d02d842bb697dc9884db9d677438438a3965f"
+      "registry": "f9da07101cf806b568dc11997b53d1acb3313105cc57517b21e89fd4c449eaf2"
     }
   }
 }
