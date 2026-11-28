@@ -96,6 +96,11 @@ impl ValidatedShaderWords {
         stage: ShaderStage,
         entry_point: &str,
     ) -> Result<Self, ShaderError> {
+        let mut module = module.clone();
+        module
+            .entry_points
+            .retain(|entry| entry.name == entry_point && entry.stage == stage.naga());
+        let module = &module;
         let capabilities = Capabilities::PUSH_CONSTANT | Capabilities::DUAL_SOURCE_BLENDING;
         let info = Validator::new(ValidationFlags::all(), capabilities)
             .validate(module)

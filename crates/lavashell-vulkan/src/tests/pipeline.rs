@@ -16,6 +16,11 @@ struct Output {
 fn dual() -> Output {
     return Output(vec4<f32>(1.0), vec4<f32>(1.0));
 }
+
+@fragment
+fn dual_again() -> Output {
+    return Output(vec4<f32>(0.5), vec4<f32>(1.0));
+}
 ";
 
 fn masked_layout(fixture: &Fixture) -> Result<Arc<PipelineLayout>, TestError> {
@@ -102,6 +107,18 @@ fn a_shader_module_fails_for_dual_source_output_on_a_device_without_the_feature(
         created,
         Err(Error::FeatureNotEnabled(DeviceFeature::DualSourceBlending))
     ));
+    Ok(())
+}
+
+#[test]
+fn a_shader_compiles_from_a_program_with_two_entry_points_of_dual_source_output()
+-> Result<(), TestError> {
+    let module =
+        naga::front::wgsl::parse_str(DUAL_SOURCE_SHADER).map_err(TestError::ParseShader)?;
+    for entry_point in ["dual", "dual_again"] {
+        let _validated_words_are_the_result =
+            ValidatedShaderWords::compile(&module, ShaderStage::Fragment, entry_point)?;
+    }
     Ok(())
 }
 
