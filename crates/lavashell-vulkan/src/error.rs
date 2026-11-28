@@ -34,6 +34,8 @@ pub enum Error {
         "the device lacks the swapchain maintenance feature that reports finished presentations"
     )]
     MissingSwapchainMaintenance,
+    #[error("the device does not support dual-source blending")]
+    MissingDualSrcBlend,
     #[error("the device has no queue family {0}")]
     QueueFamily(u32),
     #[error("cannot create the logical device")]
@@ -187,6 +189,7 @@ impl NamesNextStep for Error {
             | Self::MissingExtension(_)
             | Self::MissingYcbcrConversion
             | Self::MissingSwapchainMaintenance
+            | Self::MissingDualSrcBlend
             | Self::NoCommandBuffer
             | Self::DeviceCannotShare
             | Self::NoMemoryType

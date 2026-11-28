@@ -232,7 +232,6 @@ fn create_device(
         .chain(presentation::device_extensions(backend))
         .filter(|name| picked.extensions.contains(name))
         .collect::<Vec<_>>();
-    let wanted = backend.features();
     let offered = (picked.physical.features()).map_err(Error::PhysicalDevice)?;
     let maintenance = backend
         .surface_extension()
@@ -241,9 +240,7 @@ fn create_device(
     let request = DeviceRequest {
         queue_family: picked.family,
         extensions: &extensions,
-        features: (wanted.without(DeviceFeature::SwapchainMaintenance))
-            .intersection(offered)
-            .union(presented),
+        features: (backend.feature_requests().supported_by(offered)).union(presented),
     };
     Device::create(picked.physical, &request).map_err(Error::Device)
 }

@@ -57,9 +57,12 @@ impl Device {
             .sampler_ycbcr_conversion(true);
         let mut maintenance = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default()
             .swapchain_maintenance1(true);
+        let dual_source = request.features.contains(DeviceFeature::DualSourceBlending);
+        let core = vk::PhysicalDeviceFeatures::default().dual_src_blend(dual_source);
         let mut info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
-            .enabled_extension_names(&names);
+            .enabled_extension_names(&names)
+            .enabled_features(&core);
         if request
             .features
             .contains(DeviceFeature::SamplerYcbcrConversion)

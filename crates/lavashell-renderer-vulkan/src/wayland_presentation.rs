@@ -3,7 +3,9 @@ use crate::vulkan::{PresentationBackend, Window};
 use ash::khr::wayland_surface;
 use ash::vk;
 use lavashell_platform::{NativeDisplay, NativeWindow};
-use lavashell_vulkan::{Error, ExtensionSet, Features, Instance, PhysicalDevice, Presentation};
+use lavashell_vulkan::{
+    DeviceFeatureRequests, Error, ExtensionSet, Instance, PhysicalDevice, Presentation,
+};
 use raw_window_handle::{HandleError, HasDisplayHandle, RawDisplayHandle, RawWindowHandle};
 use std::ffi::{CStr, c_void};
 use std::ptr::NonNull;
@@ -11,11 +13,18 @@ use std::sync::Arc;
 
 pub(crate) struct WaylandPresentation {
     display: NativeDisplay,
+    feature_requests: DeviceFeatureRequests,
 }
 
 impl WaylandPresentation {
-    pub(crate) fn new(display: NativeDisplay) -> Result<Self, Error> {
-        wayland_display(&display).map(|_display_read_again_by_each_query| Self { display })
+    pub(crate) fn new(
+        display: NativeDisplay,
+        feature_requests: DeviceFeatureRequests,
+    ) -> Result<Self, Error> {
+        wayland_display(&display).map(|_display_read_again_by_each_query| Self {
+            display,
+            feature_requests,
+        })
     }
 }
 
@@ -24,8 +33,8 @@ impl PresentationBackend for WaylandPresentation {
         Some(wayland_surface::NAME)
     }
 
-    fn features(&self) -> Features {
-        Features::default()
+    fn feature_requests(&self) -> DeviceFeatureRequests {
+        self.feature_requests
     }
 
     fn supports(&self, physical: &PhysicalDevice<'_>, family: u32) -> Result<Presentation, Error> {

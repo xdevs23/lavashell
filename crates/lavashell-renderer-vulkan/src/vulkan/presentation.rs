@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use ash::vk;
-use lavashell_vulkan::{Features, PhysicalDevice, Surface, Swapchain};
+use lavashell_vulkan::{DeviceFeatureRequests, PhysicalDevice, Surface, Swapchain};
 use std::ffi::CStr;
 
 const OPTIONAL_SWAPCHAIN_EXTENSIONS: [&CStr; 2] = [
@@ -15,7 +15,7 @@ pub trait PresentationBackend {
         Vec::new()
     }
 
-    fn features(&self) -> Features;
+    fn feature_requests(&self) -> DeviceFeatureRequests;
 
     fn supports(
         &self,
@@ -51,8 +51,8 @@ impl PresentationBackend for HeadlessPresentation {
         self.surface_extension
     }
 
-    fn features(&self) -> Features {
-        Features::default()
+    fn feature_requests(&self) -> DeviceFeatureRequests {
+        DeviceFeatureRequests::default()
     }
 
     fn supports(

@@ -10,7 +10,10 @@ use lavashell_renderer::test_surfaces::{EFFECT_SURFACE, TestSurface, encoded_pix
 use lavashell_renderer::{
     Collected, CompletionStatus, Fonts, GpuSampleTimer, SampleKind, SampleTag,
 };
-use lavashell_vulkan::{Commands, Image, ImageDescription, Recording};
+use lavashell_vulkan::{
+    Commands, DeviceFeatureRequests, Image, ImageDescription, PhysicalDevice, Presentation,
+    Recording, RequestableFeature,
+};
 use skia_safe::ColorType;
 use skia_safe::gpu::{SurfaceOrigin, vk as skvk};
 use std::sync::Arc;
@@ -266,5 +269,46 @@ fn a_device_without_display_timing_presents_a_timed_frame_at_once() -> Result<()
     assert!(!gpu.supports_presentation_time());
     let requested = Some(Duration::from_nanos(1));
     assert!(gpu.presentation_time(requested)?.is_none());
+    Ok(())
+}
+
+struct RequestingPresentation(DeviceFeatureRequests);
+
+impl PresentationBackend for RequestingPresentation {
+    fn surface_extension(&self) -> Option<&'static std::ffi::CStr> {
+        None
+    }
+
+    fn feature_requests(&self) -> DeviceFeatureRequests {
+        self.0
+    }
+
+    fn supports(
+        &self,
+        _: &PhysicalDevice<'_>,
+        _: u32,
+    ) -> Result<Presentation, lavashell_vulkan::Error> {
+        Ok(Presentation::Supported)
+    }
+
+    fn transform(&self) -> Option<vk::SurfaceTransformFlagsKHR> {
+        None
+    }
+}
+
+#[test]
+fn the_presenter_creates_its_device_with_the_requested_features_that_the_device_supports()
+-> Result<(), TestError> {
+    let instance = Instance::create(&InstanceRequest {
+        api_version: vk::API_VERSION_1_1,
+        extensions: &[],
+    })
+    .map_err(Error::Instance)?;
+    let mut requests = DeviceFeatureRequests::default();
+    requests.request(RequestableFeature::DualSourceBlending);
+    let device = create_device(&instance, &RequestingPresentation(requests))?;
+    let offered = (device.physical_device().features()).map_err(Error::PhysicalDevice)?;
+    let dual_source = Features::new([DeviceFeature::DualSourceBlending]);
+    assert_eq!(device.features(), dual_source.intersection(offered));
     Ok(())
 }

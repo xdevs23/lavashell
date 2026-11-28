@@ -4,7 +4,7 @@ use crate::{VulkanBackend, VulkanWindow};
 use lavashell_platform::{NativeDisplay, RegisteredBackend};
 use lavashell_renderer::{RendererFailure, RendererImplementation};
 use lavashell_store::{ProbeOutcome, Store};
-use lavashell_vulkan::Error;
+use lavashell_vulkan::{DeviceFeatureRequests, Error};
 use raw_window_handle::HandleError;
 use std::sync::Arc;
 
@@ -14,9 +14,10 @@ impl RendererImplementation<NativeDisplay> for NativeDisplayRenderer {
     fn renderer_for(
         &self,
         display: &NativeDisplay,
-        _: &Store,
+        registered: &Store,
     ) -> ProbeOutcome<RegisteredBackend, RendererFailure> {
-        match WaylandPresentation::new(display.clone()) {
+        let requests = registered.get::<DeviceFeatureRequests>().copied();
+        match WaylandPresentation::new(display.clone(), requests.unwrap_or_default()) {
             Ok(presentation) => ProbeOutcome::Ready(RegisteredBackend::new(
                 VulkanBackend::without_streams(presentation),
                 |window| -> VulkanWindow { Arc::new(WaylandWindow::new(window)) },

@@ -6,7 +6,9 @@ use ash::khr::android_surface;
 use ash::vk;
 use lavashell_renderer_vulkan::vulkan::FOREIGN_IMPORT_EXTENSIONS;
 use lavashell_renderer_vulkan::{ForeignMemory, PresentationBackend, VulkanBackend, VulkanWindow};
-use lavashell_vulkan::{DeviceFeature, ExtensionSet, Features, Instance, PhysicalDevice, Window};
+use lavashell_vulkan::{
+    DeviceFeatureRequests, ExtensionSet, Instance, PhysicalDevice, RequestableFeature, Window,
+};
 use std::ffi::CStr;
 use std::sync::Arc;
 
@@ -27,8 +29,10 @@ impl PresentationBackend for AospPresentation {
         .concat()
     }
 
-    fn features(&self) -> Features {
-        Features::new([DeviceFeature::SamplerYcbcrConversion])
+    fn feature_requests(&self) -> DeviceFeatureRequests {
+        let mut requests = DeviceFeatureRequests::default();
+        requests.request(RequestableFeature::SamplerYcbcrConversion);
+        requests
     }
 
     fn supports(

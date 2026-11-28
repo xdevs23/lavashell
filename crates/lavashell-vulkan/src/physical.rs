@@ -14,6 +14,7 @@ flag_set!(
     pub enum DeviceFeature in Features {
         SamplerYcbcrConversion,
         SwapchainMaintenance,
+        DualSourceBlending,
     }
 );
 
@@ -22,6 +23,7 @@ impl DeviceFeature {
         match self {
             Self::SamplerYcbcrConversion => Error::MissingYcbcrConversion,
             Self::SwapchainMaintenance => Error::MissingSwapchainMaintenance,
+            Self::DualSourceBlending => Error::MissingDualSrcBlend,
         }
     }
 }
@@ -102,9 +104,11 @@ impl<'i> PhysicalDevice<'i> {
                 .ash()
                 .get_physical_device_features2(self.handle, &mut features);
         }
+        let core = features.features;
         let offered = |feature: &DeviceFeature| match feature {
             DeviceFeature::SamplerYcbcrConversion => ycbcr.sampler_ycbcr_conversion,
             DeviceFeature::SwapchainMaintenance => maintenance.swapchain_maintenance1,
+            DeviceFeature::DualSourceBlending => core.dual_src_blend,
         } == vk::TRUE;
         Ok(DeviceFeature::ALL.into_iter().filter(offered).collect())
     }

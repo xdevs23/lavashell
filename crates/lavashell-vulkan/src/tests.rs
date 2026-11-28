@@ -28,10 +28,27 @@ fn device() -> Result<Arc<Device>, TestError> {
 }
 
 fn device_with(extensions: &[&'static std::ffi::CStr]) -> Result<Arc<Device>, TestError> {
-    let instance = Instance::create(&InstanceRequest {
+    let instance = instance()?;
+    let (physical, queue_family) = graphics_device(&instance)?;
+    let device = Device::create(
+        physical,
+        &DeviceRequest {
+            queue_family,
+            extensions,
+            features: Features::default(),
+        },
+    )?;
+    Ok(device)
+}
+
+fn instance() -> Result<Arc<Instance>, TestError> {
+    Ok(Instance::create(&InstanceRequest {
         api_version: vk::API_VERSION_1_1,
         extensions: &[],
-    })?;
+    })?)
+}
+
+fn graphics_device(instance: &Arc<Instance>) -> Result<(PhysicalDevice<'_>, u32), TestError> {
     let physical = instance
         .physical_devices()?
         .into_iter()
@@ -40,15 +57,8 @@ fn device_with(extensions: &[&'static std::ffi::CStr]) -> Result<Arc<Device>, Te
     let family = (physical.queue_families().iter())
         .position(|family| family.queue_flags.contains(vk::QueueFlags::GRAPHICS))
         .ok_or(TestError::NoGraphicsQueueFamily)?;
-    let device = Device::create(
-        physical,
-        &DeviceRequest {
-            queue_family: u32::try_from(family).map_err(TestError::QueueFamilyIndex)?,
-            extensions,
-            features: Features::default(),
-        },
-    )?;
-    Ok(device)
+    let family = u32::try_from(family).map_err(TestError::QueueFamilyIndex)?;
+    Ok((physical, family))
 }
 
 fn description() -> ImageDescription {
@@ -84,6 +94,29 @@ fn a_device_without_a_requested_extension_is_refused() {
         created,
         Err(TestError::Vulkan(Error::MissingExtension(name))) if name == c"VK_LAVASHELL_absent"
     ));
+}
+
+#[test]
+fn a_device_enables_the_requested_features_that_the_physical_device_supports()
+-> Result<(), TestError> {
+    let instance = instance()?;
+    let (physical, queue_family) = graphics_device(&instance)?;
+    let offered = physical.features()?;
+    let without_ycbcr = offered.without(DeviceFeature::SamplerYcbcrConversion);
+    let mut requests = DeviceFeatureRequests::default();
+    requests.request(RequestableFeature::DualSourceBlending);
+    requests.request(RequestableFeature::SamplerYcbcrConversion);
+    let device = Device::create(
+        physical,
+        &DeviceRequest {
+            queue_family,
+            extensions: &[],
+            features: requests.supported_by(without_ycbcr),
+        },
+    )?;
+    let dual_source = Features::new([DeviceFeature::DualSourceBlending]);
+    assert_eq!(device.features(), dual_source.intersection(offered));
+    Ok(())
 }
 
 #[test]
