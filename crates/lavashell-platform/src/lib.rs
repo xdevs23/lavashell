@@ -47,7 +47,7 @@ pub use input::{
     Button, DeviceEvent, InputRequest, InputSerial, KeyAction, KeyboardDevice, MovingTouch,
     PointerDevice, PointerPress, PressState, TouchFrame, TouchMotion,
 };
-pub use native_window::{NativeDisplay, NativeWindow};
+pub use native_window::NativeDisplay;
 pub use output::{OutputEvent, OutputId};
 pub use panel::{KeyboardMode, PanelRequest};
 pub use platform::{Connection, HostFacts, Platform, PlatformLinks, Reports, SurfaceAttachment};

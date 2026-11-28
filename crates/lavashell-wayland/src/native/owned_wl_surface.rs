@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::sctk;
 use crate::wayland_display::WaylandDisplay;
-use lavashell_platform::NativeWindow;
+use lavashell_platform_native_window::NativeWindow;
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WaylandWindowHandle,
     WindowHandle,

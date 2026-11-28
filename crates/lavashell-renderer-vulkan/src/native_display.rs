@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::wayland_presentation::{WaylandPresentation, WaylandWindow};
+use crate::wayland_presentation::WaylandPresentation;
 use crate::{VulkanBackend, VulkanWindow};
 use lavashell_platform::{NativeDisplay, RegisteredBackend};
 use lavashell_renderer::{RendererFailure, RendererImplementation};
 use lavashell_store::{ProbeOutcome, Store};
-use lavashell_vulkan::{DeviceFeatureRequests, Error};
+use lavashell_vulkan::{DeviceFeatureRequests, Error, WaylandWindow};
 use raw_window_handle::HandleError;
 use std::sync::Arc;
 

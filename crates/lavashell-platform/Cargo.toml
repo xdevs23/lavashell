@@ -19,6 +19,7 @@ lavashell-actor.workspace = true
 lavashell-core.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
+lavashell-platform-native-window.workspace = true
 lavashell-renderer.workspace = true
 lavashell-store.workspace = true
 raw-window-handle.workspace = true

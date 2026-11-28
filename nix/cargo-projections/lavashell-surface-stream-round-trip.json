@@ -1558,10 +1558,18 @@
           "lavashell-core",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-platform-native-window",
           "lavashell-renderer",
           "lavashell-store",
           "raw-window-handle",
           "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-platform-native-window",
+        "version": "0.1.0",
+        "dependencies": [
+          "raw-window-handle"
         ]
       },
       {
@@ -1675,6 +1683,7 @@
           "lavashell-actor",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-platform-native-window",
           "log",
           "naga",
           "raw-window-handle",
@@ -1697,6 +1706,7 @@
           "lavashell-error-chain",
           "lavashell-event-loop",
           "lavashell-platform",
+          "lavashell-platform-native-window",
           "lavashell-renderer",
           "lavashell-store",
           "lavashell-test-fixtures",
@@ -3234,7 +3244,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "0f17d61a4d29427cf5ccc13583c832ff37d529093b5f69c94ab61cfda9bd82f0"
+      "registry": "7856185b58fac6fadc436f2a9c5d02d842bb697dc9884db9d677438438a3965f"
     }
   }
 }

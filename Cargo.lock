@@ -3445,10 +3445,18 @@ dependencies = [
  "lavashell-core",
  "lavashell-enum-values",
  "lavashell-error-chain",
+ "lavashell-platform-native-window",
  "lavashell-renderer",
  "lavashell-store",
  "raw-window-handle",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lavashell-platform-native-window"
+version = "0.1.0"
+dependencies = [
+ "raw-window-handle",
 ]
 
 [[package]]
@@ -3657,6 +3665,7 @@ dependencies = [
  "lavashell-actor",
  "lavashell-enum-values",
  "lavashell-error-chain",
+ "lavashell-platform-native-window",
  "log",
  "naga",
  "raw-window-handle",
@@ -3679,6 +3688,7 @@ dependencies = [
  "lavashell-error-chain",
  "lavashell-event-loop",
  "lavashell-platform",
+ "lavashell-platform-native-window",
  "lavashell-renderer",
  "lavashell-store",
  "lavashell-test-fixtures",

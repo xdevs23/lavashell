@@ -15,6 +15,7 @@ lavashell-core.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-event-loop.workspace = true
 lavashell-platform.workspace = true
+lavashell-platform-native-window.workspace = true
 lavashell-renderer.workspace = true
 lavashell-store.workspace = true
 raw-window-handle.workspace = true

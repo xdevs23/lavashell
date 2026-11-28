@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    AnyControl, Attach, Drawn, NativeWindow, PresentFrame, Reattach, RendererBackend, StreamTask,
+    AnyControl, Attach, Drawn, PresentFrame, Reattach, RendererBackend, StreamTask,
     SurfaceContents, SurfaceRenderer,
 };
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_error_chain::erased_failure::ErasedCause;
+use lavashell_platform_native_window::NativeWindow;
 use lavashell_renderer::RendererFailure;
 use lavashell_renderer::skia::Path;
 use lavashell_renderer::text::TextRendering;

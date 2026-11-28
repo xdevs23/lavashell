@@ -22,6 +22,7 @@ members = [
     "crates/lavashell-renderer",
     "crates/lavashell-renderer-vulkan",
     "crates/lavashell-platform",
+    "crates/lavashell-platform-native-window",
     "crates/lavashell-store",
     "crates/lavashell-hosting-protocol",
     "crates/lavashell-desktop",
@@ -110,6 +111,7 @@ lavashell-draw-fonts-fontconfig-substitution = { path = "crates/lavashell-draw-f
 lavashell-renderer = { path = "crates/lavashell-renderer" }
 lavashell-renderer-vulkan = { path = "crates/lavashell-renderer-vulkan" }
 lavashell-platform = { path = "crates/lavashell-platform" }
+lavashell-platform-native-window = { path = "crates/lavashell-platform-native-window" }
 lavashell-store = { path = "crates/lavashell-store" }
 lavashell-hosting-protocol = { path = "crates/lavashell-hosting-protocol" }
 lavashell-desktop = { path = "crates/lavashell-desktop" }

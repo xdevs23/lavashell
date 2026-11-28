@@ -11,9 +11,10 @@ use crate::sctk;
 use crate::{Error, LayerError, WindowControlError};
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{
-    AccessibilityRequest, NativeWindow, PanelRequest, PointerPress, Role, SurfaceAttachment,
-    SurfaceEvent, SurfaceRequest, SurfaceSpec, WindowControlRequest,
+    AccessibilityRequest, PanelRequest, PointerPress, Role, SurfaceAttachment, SurfaceEvent,
+    SurfaceRequest, SurfaceSpec, WindowControlRequest,
 };
+use lavashell_platform_native_window::NativeWindow;
 use sctk::reexports::client::protocol::wl_seat::WlSeat;
 use sctk::reexports::client::protocol::wl_surface;
 use std::sync::Arc;

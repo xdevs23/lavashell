@@ -27,6 +27,7 @@ mod surface;
 mod swapchain;
 mod sync;
 mod timer;
+mod wayland;
 
 #[cfg(test)]
 mod tests;
@@ -70,3 +71,4 @@ pub use swapchain::{
 };
 pub use sync::{Semaphore, Status};
 pub use timer::{GpuTimer, Reading, RunningTimer, StoppedTimer};
+pub use wayland::{WaylandDisplay, WaylandWindow};
