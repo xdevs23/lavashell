@@ -28,6 +28,9 @@ struct Exported;
 pub struct Image {
     handle: ImageHandle,
     memory: Memory,
+    format: ImageFormat,
+    extent: vk::Extent2D,
+    usage: vk::ImageUsageFlags,
 }
 
 struct ImageHandle {
@@ -118,6 +121,9 @@ impl Image {
         Ok(Self {
             handle: image,
             memory,
+            format,
+            extent,
+            usage,
         })
     }
 
@@ -131,12 +137,38 @@ impl Image {
         &self.handle.device
     }
 
+    #[must_use]
+    pub fn format(&self) -> ImageFormat {
+        self.format
+    }
+
+    pub fn extent(&self) -> vk::Extent2D {
+        self.extent
+    }
+
+    pub(crate) fn require_usage(&self, required: vk::ImageUsageFlags) -> Result<(), Error> {
+        if self.usage.contains(required) {
+            Ok(())
+        } else {
+            Err(Error::ImageUsage {
+                required,
+                usage: self.usage,
+            })
+        }
+    }
+
     pub(crate) fn allocation(&self) -> Allocation {
         self.memory.allocation
     }
 
     pub(crate) fn memory(&self) -> vk::DeviceMemory {
         self.memory.handle
+    }
+
+    pub(crate) fn subresource_layers() -> vk::ImageSubresourceLayers {
+        vk::ImageSubresourceLayers::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .layer_count(1)
     }
 
     pub(crate) fn subresources() -> vk::ImageSubresourceRange {

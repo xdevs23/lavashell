@@ -4,6 +4,8 @@ use ash::vk;
 use std::num::TryFromIntError;
 use std::sync::Arc;
 
+mod copy;
+
 const EXTERNAL: [&std::ffi::CStr; 2] = [
     ash::khr::external_memory_fd::NAME,
     ash::khr::external_semaphore_fd::NAME,
@@ -19,6 +21,8 @@ enum TestError {
     NoGraphicsQueueFamily,
     #[error("the index of the graphics queue family does not fit 32 bits")]
     QueueFamilyIndex(#[source] TryFromIntError),
+    #[error("an extent of a test is zero")]
+    Extent(#[source] TryFromIntError),
     #[error("the number of memory heaps does not fit the size of a list")]
     HeapCount(#[source] TryFromIntError),
 }
@@ -168,16 +172,6 @@ fn a_recording_refuses_images_it_knows_nothing_about() -> Result<(), TestError> 
     assert!(matches!(
         recording.transition(&image, sampled),
         Err(Error::UnknownImageState)
-    ));
-    recording.discard(&image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)?;
-    let red = vk::ClearColorValue {
-        float32: [1.0, 0.0, 0.0, 1.0],
-    };
-    assert!(matches!(
-        recording.clear(&image, red),
-        Err(Error::ClearLayout(
-            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
-        ))
     ));
     let foreign = Image::new(&other, &description())?;
     assert!(matches!(

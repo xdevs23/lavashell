@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::SwapchainProperty;
+use crate::{CopyError, SwapchainProperty};
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use raw_window_handle::HandleError;
@@ -72,8 +72,13 @@ pub enum Error {
     TargetLayout(vk::ImageLayout),
     #[error("an image outside the queue cannot change its layout")]
     ExternalTransition,
-    #[error("an image in {0:?} cannot be cleared")]
-    ClearLayout(vk::ImageLayout),
+    #[error("the operation needs an image with {required:?}, but the image has {usage:?}")]
+    ImageUsage {
+        required: vk::ImageUsageFlags,
+        usage: vk::ImageUsageFlags,
+    },
+    #[error(transparent)]
+    Copy(#[from] CopyError),
     #[error("the object belongs to another device")]
     ForeignObject,
     #[error("the device cannot create the image")]
@@ -183,6 +188,7 @@ impl NamesNextStep for Error {
             | Self::Acquire(result)
             | Self::Present(result) => next_step_after(*result),
             Self::DuplicateDescriptor(_) => NextStep::FreeSystemResources,
+            Self::Copy(error) => error.next_step(),
             Self::DeviceName(_)
             | Self::DeviceNameEncoding(_)
             | Self::ApiVersion { .. }
@@ -205,8 +211,8 @@ impl NamesNextStep for Error {
             | Self::UnknownImageState
             | Self::TargetLayout(_)
             | Self::ExternalTransition
-            | Self::ClearLayout(_)
             | Self::ForeignObject
+            | Self::ImageUsage { .. }
             | Self::ImageExtent
             | Self::DifferentDevice
             | Self::ExportedMemoryMismatch

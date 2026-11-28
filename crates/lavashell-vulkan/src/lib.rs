@@ -24,7 +24,9 @@ mod timer;
 #[cfg(test)]
 mod tests;
 
-pub use commands::{Commands, ImageState, QueueFamily, Recorded, Recording, Submitted};
+pub use commands::{
+    Commands, CopyError, CopyExtent, ImageState, QueueFamily, Recorded, Recording, Submitted,
+};
 pub use device::{Device, DeviceRequest, HostDevice};
 pub use error::Error;
 pub use export::{ExportableImage, OpaqueFdExport};

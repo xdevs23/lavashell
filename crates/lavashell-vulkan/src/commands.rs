@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod copy;
 mod transition;
 
 use crate::sync::Fence;
 use crate::{Device, Error, Image, Status, Submission};
 use ash::vk;
+pub use copy::{CopyError, CopyExtent};
 use std::sync::Arc;
+use transition::{Access, Tracked};
 pub use transition::{ImageState, QueueFamily};
 
 pub struct Commands {
@@ -19,7 +22,12 @@ struct CommandPool {
 
 pub struct Recording {
     commands: Commands,
-    images: Vec<(Arc<Image>, ImageState)>,
+    images: TrackedImages,
+}
+
+#[derive(Default)]
+struct TrackedImages {
+    images: Vec<(Arc<Image>, Tracked)>,
 }
 
 pub struct Recorded {
@@ -73,7 +81,7 @@ impl Commands {
             .map_err(Error::BeginCommands)?;
         Ok(Recording {
             commands: self,
-            images: Vec::new(),
+            images: TrackedImages::default(),
         })
     }
 
@@ -107,9 +115,33 @@ impl Recording {
     }
 
     pub fn transition(&mut self, image: &Arc<Image>, to: ImageState) -> Result<(), Error> {
-        let from = self.state(image)?;
+        self.access(image, to, None)
+    }
+
+    pub fn clear(&mut self, image: &Arc<Image>, color: vk::ClearColorValue) -> Result<(), Error> {
+        let to = transition::transfer_destination(self.images.state(image)?.state);
+        self.access(image, to, Some(Access::Write))?;
+        let device = self.commands.device().ash();
+        let buffer = self.commands.buffer;
+        let ranges = [Image::subresources()];
+        // SAFETY: ash 0.38 has no safe form of vkCmdClearColorImage. The buffer is recording. The image belongs to the
+        // device of the buffer, exists as long as these commands, and is in a layout that allows a clear.
+        unsafe {
+            device.cmd_clear_color_image(buffer, image.handle(), to.layout, &color, &ranges);
+        }
+        Ok(())
+    }
+
+    fn access(
+        &mut self,
+        image: &Arc<Image>,
+        to: ImageState,
+        access: Option<Access>,
+    ) -> Result<(), Error> {
+        let from = self.images.state(image)?;
         let family = self.commands.device().queue_family();
-        let barriers = transition::barriers(from, to, family)?
+        let (barriers, accessed) = transition::barriers(from, to, access, family)?;
+        let barriers = barriers
             .into_iter()
             .map(|barrier| {
                 barrier
@@ -136,27 +168,7 @@ impl Recording {
                 );
             };
         }
-        self.set_state(image, to);
-        Ok(())
-    }
-
-    pub fn clear(&mut self, image: &Arc<Image>, color: vk::ClearColorValue) -> Result<(), Error> {
-        let state = self.state(image)?;
-        let writable = [
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            vk::ImageLayout::GENERAL,
-        ];
-        if state.family != QueueFamily::Device || !writable.contains(&state.layout) {
-            return Err(Error::ClearLayout(state.layout));
-        }
-        let device = self.commands.device().ash();
-        let buffer = self.commands.buffer;
-        let ranges = [Image::subresources()];
-        // SAFETY: ash 0.38 has no safe form of vkCmdClearColorImage. The buffer is recording. The image belongs to the
-        // device of the buffer, exists as long as these commands, and is in a layout that allows a clear.
-        unsafe {
-            device.cmd_clear_color_image(buffer, image.handle(), state.layout, &color, &ranges);
-        }
+        self.images.set(image, accessed);
         Ok(())
     }
 
@@ -167,7 +179,9 @@ impl Recording {
         unsafe { device.end_command_buffer(self.commands.buffer) }.map_err(Error::EndCommands)?;
         Ok(Recorded {
             commands: self.commands,
-            _images: self.images.into_iter().map(|(image, _)| image).collect(),
+            _images: (self.images.images.into_iter())
+                .map(|(image, _)| image)
+                .collect(),
         })
     }
 
@@ -181,28 +195,23 @@ impl Recording {
 
     fn track(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
         self.commands.device().require_same_device(image.device())?;
-        self.set_state(image, state);
+        self.images.set(image, Tracked::settled(state));
         Ok(())
     }
+}
 
-    fn state(&self, image: &Arc<Image>) -> Result<ImageState, Error> {
-        let known = self
-            .images
-            .iter()
-            .find(|(known, _)| Arc::ptr_eq(known, image));
+impl TrackedImages {
+    fn state(&self, image: &Arc<Image>) -> Result<Tracked, Error> {
+        let known = (self.images.iter()).find(|(known, _)| Arc::ptr_eq(known, image));
         known
-            .map(|(_, state)| *state)
+            .map(|(_, tracked)| *tracked)
             .ok_or(Error::UnknownImageState)
     }
 
-    fn set_state(&mut self, image: &Arc<Image>, state: ImageState) {
-        match self
-            .images
-            .iter_mut()
-            .find(|(known, _)| Arc::ptr_eq(known, image))
-        {
-            Some((_, known)) => *known = state,
-            None => self.images.push((image.clone(), state)),
+    fn set(&mut self, image: &Arc<Image>, tracked: Tracked) {
+        match (self.images.iter_mut()).find(|(known, _)| Arc::ptr_eq(known, image)) {
+            Some((_, known)) => *known = tracked,
+            None => self.images.push((image.clone(), tracked)),
         }
     }
 }
