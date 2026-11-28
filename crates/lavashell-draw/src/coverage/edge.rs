@@ -3,13 +3,14 @@ use super::polynomial::Polynomial;
 use crate::path::FlatSegment;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Side {
+pub enum BranchSide {
     Left,
     Right,
 }
 
-impl Side {
-    const fn sign(self) -> f64 {
+impl BranchSide {
+    #[must_use]
+    pub const fn sign(self) -> f64 {
         match self {
             Self::Left => -1.0,
             Self::Right => 1.0,
@@ -18,16 +19,41 @@ impl Side {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct EllipseBranch {
+pub struct EllipseBranch {
     pub(super) center_x: f64,
     pub(super) center_y: f64,
     pub(super) slope: f64,
     pub(super) width: f64,
     pub(super) reach: f64,
-    pub(super) side: Side,
+    pub(super) side: BranchSide,
 }
 
 impl EllipseBranch {
+    #[must_use]
+    pub const fn center(self) -> (f64, f64) {
+        (self.center_x, self.center_y)
+    }
+
+    #[must_use]
+    pub const fn slope(self) -> f64 {
+        self.slope
+    }
+
+    #[must_use]
+    pub const fn width(self) -> f64 {
+        self.width
+    }
+
+    #[must_use]
+    pub const fn reach(self) -> f64 {
+        self.reach
+    }
+
+    #[must_use]
+    pub const fn side(self) -> BranchSide {
+        self.side
+    }
+
     fn offset_at(self, y: f64) -> f64 {
         (y - self.center_y).clamp(-self.reach, self.reach)
     }
@@ -38,12 +64,12 @@ impl EllipseBranch {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Edge {
+pub enum OutlineEdge {
     Line { x: f64, y: f64, dx_dy: f64 },
     Ellipse(EllipseBranch),
 }
 
-impl Edge {
+impl OutlineEdge {
     pub(super) const fn vertical(x: f64) -> Self {
         Self::Line {
             x,

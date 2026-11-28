@@ -4,7 +4,6 @@ use crate::path::{FillRule, FlatSegment};
 use crate::primitive::{PrimitiveOp, PrimitiveShape};
 use crate::shadow::{ShadowInterior, ShadowParameters};
 use crate::shape::{ClipStack, RoundedRectShape, ShapeArena};
-use edge::Edge;
 use std::iter;
 use std::sync::Arc;
 
@@ -12,7 +11,8 @@ mod edge;
 mod outline;
 mod polynomial;
 
-pub(crate) use outline::ConvexOutline;
+pub use edge::{BranchSide, EllipseBranch, OutlineEdge};
+pub use outline::{ConvexOutline, OutlinePiece};
 
 #[derive(Clone, Debug)]
 enum CoverageRule {
@@ -116,7 +116,7 @@ impl PixelCoverage {
 struct PathStrip {
     top: f64,
     bottom: f64,
-    inside: Vec<(Edge, Edge)>,
+    inside: Vec<(OutlineEdge, OutlineEdge)>,
 }
 
 pub struct CoverageRow<'coverage> {
@@ -261,7 +261,7 @@ fn path_strips(
         bottom,
     };
     let events = strip_events(domain, clips.iter(), path_events);
-    let mut crossings: Vec<(f64, i32, Edge)> = Vec::new();
+    let mut crossings: Vec<(f64, i32, OutlineEdge)> = Vec::new();
     events
         .windows(2)
         .map(|strip| {
@@ -271,7 +271,7 @@ fn path_strips(
             crossings.extend(active.iter().filter_map(|segment| {
                 let (low, high) = segment.y_range();
                 (low <= middle && middle < high).then(|| {
-                    let edge = Edge::of_segment(*segment);
+                    let edge = OutlineEdge::of_segment(*segment);
                     (edge.x_at(middle), segment.winding(), edge)
                 })
             }));
@@ -311,19 +311,19 @@ fn strip_events<'outline>(
 }
 
 fn push_window<'outline>(
-    edges: &mut Vec<Edge>,
+    edges: &mut Vec<OutlineEdge>,
     domain: Domain,
     regions: impl Iterator<Item = &'outline ConvexOutline>,
     middle: f64,
-    interval: Option<(Edge, Edge)>,
+    interval: Option<(OutlineEdge, OutlineEdge)>,
 ) -> Option<usize> {
     let spans = regions
         .map(|region| region.span_at(middle))
-        .collect::<Option<Vec<(Edge, Edge)>>>()?;
-    let spans: Vec<(Edge, Edge)> = (interval.into_iter())
+        .collect::<Option<Vec<(OutlineEdge, OutlineEdge)>>>()?;
+    let spans: Vec<(OutlineEdge, OutlineEdge)> = (interval.into_iter())
         .chain(iter::once((
-            Edge::vertical(domain.left),
-            Edge::vertical(domain.right),
+            OutlineEdge::vertical(domain.left),
+            OutlineEdge::vertical(domain.right),
         )))
         .chain(spans)
         .collect();
@@ -332,7 +332,7 @@ fn push_window<'outline>(
     Some(spans.len())
 }
 
-fn area_between(edges: &[Edge], lefts: usize, from: f64, to: f64) -> f64 {
+fn area_between(edges: &[OutlineEdge], lefts: usize, from: f64, to: f64) -> f64 {
     let (left_edges, right_edges) = edges.split_at(lefts);
     let mut events = vec![from, to];
     for (index, edge) in edges.iter().enumerate() {
@@ -347,7 +347,8 @@ fn area_between(edges: &[Edge], lefts: usize, from: f64, to: f64) -> f64 {
         .filter_map(|window| {
             let (top, bottom) = (window[0], window[1]);
             let middle = f64::midpoint(top, bottom);
-            let by_position = |a: &&Edge, b: &&Edge| a.x_at(middle).total_cmp(&b.x_at(middle));
+            let by_position =
+                |a: &&OutlineEdge, b: &&OutlineEdge| a.x_at(middle).total_cmp(&b.x_at(middle));
             let left = left_edges.iter().max_by(by_position)?;
             let right = right_edges.iter().min_by(by_position)?;
             (right.x_at(middle) > left.x_at(middle))

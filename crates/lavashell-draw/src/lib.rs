@@ -35,7 +35,9 @@ pub use color::{
     PixelStorage, REC2020_LUMA, Rgb10A2Pixel, SCRGB_WORKING_SCALE, TransferFunction, WorkingColor,
     WorkingPixel,
 };
-pub use coverage::{CoverageRow, PixelCoverage};
+pub use coverage::{
+    BranchSide, ConvexOutline, CoverageRow, EllipseBranch, OutlineEdge, OutlinePiece, PixelCoverage,
+};
 pub use error::DrawError;
 pub use geometry::{
     AffineTransform, CornerRadii, CornerRadius, EllipseRadii, LARGEST_FRAMEBUFFER_PX,
