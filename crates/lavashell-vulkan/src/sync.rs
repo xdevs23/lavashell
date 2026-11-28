@@ -94,10 +94,10 @@ impl Semaphore {
 
 impl Drop for Semaphore {
     fn drop(&mut self) {
-        // SAFETY: ash 0.38 offers vkDestroySemaphore only as an unsafe function. The semaphore was created on the live
-        // device. The swapchain acquisition and presentation and `Device::wait_semaphore` have an `Arc` of the
-        // semaphore until their fence signals, and code that hands the handle to a queue has an `Arc` until that work
-        // completes. So no wait or signal of the semaphore is pending.
+        // SAFETY: The semaphore was created on the live device. The swapchain acquisition and presentation have an `Arc`
+        // to the semaphore until their fence signals. Code that gives the handle to a queue has an `Arc` until that
+        // work completes. So the semaphore does not have a pending wait or signal. ash 0.38 offers vkDestroySemaphore
+        // only as an unsafe function.
         unsafe { self.device.ash().destroy_semaphore(self.handle, None) };
     }
 }

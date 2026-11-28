@@ -18,7 +18,7 @@ mod timestamps;
 mod wsi;
 
 pub use completion::Completion;
-pub use embedded::{BorrowedImage, EmbeddedVulkanRenderer, ReadySignal};
+pub use embedded::EmbeddedVulkanRenderer;
 pub use external::{CompletedRelease, ExternalImage, PendingRelease, ReleaseProgress, SceneLease};
 pub use foreign::{
     FOREIGN_IMPORT_EXTENSIONS, ForeignAlpha, ForeignBuffer, ForeignImport, ForeignImporter,

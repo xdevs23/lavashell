@@ -9,27 +9,12 @@ use super::{cache_budget, mask_coverage};
 use crate::Error;
 use ash::vk;
 use lavashell_core::prelude::PixelSize;
-use lavashell_vulkan::{Device, Semaphore, Submission};
+use lavashell_vulkan::{
+    Device, HostImage, ImageDescription, ImageState, QueueFamily, Semaphore, Submission,
+};
 use skia_safe::gpu::{self, SurfaceOrigin, vk as skvk};
 use skia_safe::{Canvas, Surface};
 use std::sync::Arc;
-
-#[derive(Clone, Copy)]
-pub struct BorrowedImage {
-    pub image: vk::Image,
-    pub size: PixelSize,
-    pub format: vk::Format,
-    pub usage: vk::ImageUsageFlags,
-    pub layout: vk::ImageLayout,
-    pub return_layout: vk::ImageLayout,
-    pub ready: ReadySignal,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReadySignal {
-    Signaled,
-    Unsignaled,
-}
 
 const DRAWN_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()
@@ -42,30 +27,24 @@ struct CheckedImage {
     size: (i32, i32),
 }
 
-impl BorrowedImage {
-    pub fn check(&self) -> Result<(), Error> {
-        let _drawable_image = self.checked()?;
-        Ok(())
+fn checked(image: vk::Image, description: ImageDescription) -> Result<CheckedImage, Error> {
+    if image == vk::Image::null() {
+        return Err(Error::EmbeddedImageHandle);
     }
+    if !description.usage.contains(DRAWN_USAGE) {
+        return Err(Error::EmbeddedImageUsage(description.usage));
+    }
+    let format =
+        SkiaFormat::of(description.format).ok_or(Error::EmbeddedFormat(description.format))?;
+    let pixels = pixel_size(description);
+    let size = (pixels.signed())
+        .filter(|&(width, height)| width > 0 && height > 0)
+        .ok_or(Error::EmbeddedImageSize(pixels))?;
+    Ok(CheckedImage { format, size })
+}
 
-    fn checked(&self) -> Result<CheckedImage, Error> {
-        if self.image == vk::Image::null() {
-            return Err(Error::EmbeddedImageHandle);
-        }
-        if !self.usage.contains(DRAWN_USAGE) {
-            return Err(Error::EmbeddedImageUsage(self.usage));
-        }
-        let format = SkiaFormat::of(self.format).ok_or(Error::EmbeddedFormat(self.format))?;
-        let size = self
-            .skia_size()
-            .ok_or(Error::EmbeddedImageSize(self.size))?;
-        Ok(CheckedImage { format, size })
-    }
-
-    fn skia_size(&self) -> Option<(i32, i32)> {
-        let (width, height) = self.size.signed()?;
-        (width > 0 && height > 0).then_some((width, height))
-    }
+fn pixel_size(description: ImageDescription) -> PixelSize {
+    PixelSize::new(description.extent.width, description.extent.height)
 }
 
 pub struct EmbeddedVulkanRenderer {
@@ -117,41 +96,35 @@ impl EmbeddedVulkanRenderer {
     }
 
     #[must_use]
-    pub fn ready_semaphore(&self) -> vk::Semaphore {
-        self.ready.handle()
+    pub fn ready_semaphore(&self) -> Arc<Semaphore> {
+        self.ready.clone()
     }
 
-    /// # Safety
-    /// The image must belong to the host device given to `new`, be owned exclusively by its queue family, have one
-    /// sample, one mip level and one layer, and exist until the submissions of this draw finish. Earlier host writes
-    /// must be submitted on the same queue with a memory dependency that makes them visible to color attachment reads
-    /// and writes. `layout` must be the layout recorded for the image by the resource tracker of the host. Later host
-    /// reads must depend on these writes and start in `return_layout`.
-    /// With `ReadySignal::Signaled`, the ready semaphore must have a pending signal that nothing else waits on.
-    /// The queue contract of `new` applies to the whole call.
-    /// When the draw fails before Skia submits, the renderer still waits on that signal in a submission of its own.
-    pub unsafe fn draw<T>(
+    pub fn check(image: vk::Image, description: ImageDescription) -> Result<(), Error> {
+        checked(image, description).map(drop)
+    }
+
+    pub fn draw<T>(
         &mut self,
-        target: BorrowedImage,
+        target: HostImage,
         draw: impl FnOnce(&Canvas) -> T,
     ) -> Result<T, Error> {
-        let (return_layout, mut surface, backend) =
-            self.prepare(target)
-                .map_err(|failure| match self.consume_ready(target.ready) {
+        let (mut surface, backend, state) = match self.waiting_surface(&target) {
+            Ok(prepared) => prepared,
+            Err(failure) => {
+                return Err(match self.consume_ready(target.into_ready()) {
                     Ok(()) => failure,
                     Err(stuck) => Error::Several(vec![failure, stuck]),
-                })?;
+                });
+            }
+        };
         let drawn = draw(surface.canvas());
-        let state = skvk::mutable_texture_states::new_vulkan(
-            return_layout,
-            self.context.device().queue_family(),
-        );
         let context = &mut *self.context;
         context.flush_surface(&mut surface);
         let handed_back = context.set_backend_render_target_state(&backend, &state);
         let submitted = context.submit(None);
         if !handed_back {
-            return Err(Error::EmbeddedReturnLayout(target.return_layout));
+            return Err(Error::EmbeddedReturnLayout(target.exit().layout));
         }
         if !submitted {
             return Err(Error::EmbeddedSubmit);
@@ -159,33 +132,36 @@ impl EmbeddedVulkanRenderer {
         Ok(drawn)
     }
 
-    fn prepare(
-        &mut self,
-        target: BorrowedImage,
-    ) -> Result<(skvk::ImageLayout, Surface, gpu::BackendRenderTarget), Error> {
-        cache_budget::refresh(&mut self.context)?;
-        let return_layout =
-            skia_layout(target.return_layout).ok_or(Error::EmbeddedLayout(target.return_layout))?;
-        let (surface, backend) = self.waiting_surface(target)?;
-        Ok((return_layout, surface, backend))
-    }
-
     fn waiting_surface(
         &mut self,
-        target: BorrowedImage,
-    ) -> Result<(Surface, gpu::BackendRenderTarget), Error> {
-        let CheckedImage { format, size } = target.checked()?;
-        let layout = skia_layout(target.layout).ok_or(Error::EmbeddedLayout(target.layout))?;
+        target: &HostImage,
+    ) -> Result<(Surface, gpu::BackendRenderTarget, gpu::MutableTextureState), Error> {
+        cache_budget::refresh(&mut self.context)?;
+        let device = self.context.device();
+        let current = target
+            .ready()
+            .is_none_or(|ready| Arc::ptr_eq(ready, &self.ready));
+        if !Arc::ptr_eq(target.device(), device) || !current {
+            return Err(Error::ForeignHostObject);
+        }
+        let exit = target.exit();
+        let state = skvk::mutable_texture_states::new_vulkan(
+            skia_layout(exit.layout).ok_or(Error::EmbeddedLayout(exit.layout))?,
+            self.family_index(exit),
+        );
+        let description = target.description();
+        let CheckedImage { format, size } = checked(target.handle(), description)?;
+        let entry = target.entry();
         let image = SkiaImage {
-            image: target.image,
-            layout,
+            image: target.handle(),
+            layout: skia_layout(entry.layout).ok_or(Error::EmbeddedLayout(entry.layout))?,
             format: format.skia(),
-            usage: target.usage,
-            queue_family: self.context.device().queue_family(),
+            usage: description.usage,
+            queue_family: self.family_index(entry),
             conversion: None,
         };
-        // SAFETY: Skia receives the host image without a lifetime. By the contract of `draw`, the only caller, the
-        // image exists until the submissions of the draw finish.
+        // SAFETY: By the contract of `HostImage::new`, the image exists until the submissions that use it finish. Skia
+        // receives the host image without a lifetime.
         let info = unsafe { image_info(&image) }?;
         let backend = gpu::backend_render_targets::make_vk(size, &info);
         let context = &mut *self.context;
@@ -198,33 +174,41 @@ impl EmbeddedVulkanRenderer {
             None,
         )
         .ok_or_else(|| Error::WrapHostImage {
-            format: target.format,
-            usage: target.usage,
-            size: target.size,
+            format: description.format,
+            usage: description.usage,
+            size: pixel_size(description),
             context: context_state(context),
         })?;
-        if target.ready == ReadySignal::Signaled {
-            // SAFETY: skia-safe accepts a semaphore only as a handle without a lifetime. The renderer owns the
-            // semaphore. Dropping the renderer waits for the queue before the semaphore is destroyed, so the
-            // semaphore outlives the submissions of the draw.
+        if target.ready().is_some() {
+            // SAFETY: The renderer holds the semaphore, as the check above confirmed. Dropping the renderer waits for
+            // the queue before the semaphore is destroyed, so the semaphore outlives the submissions of the draw.
+            // skia-safe accepts a semaphore only as a handle without a lifetime.
             let semaphore = unsafe { backend_semaphore(self.ready.handle()) }?;
             if !surface.wait(&[semaphore], false) {
                 return Err(Error::WaitSemaphore);
             }
         }
-        Ok((surface, backend))
+        Ok((surface, backend, state))
     }
 
-    fn consume_ready(&mut self, ready: ReadySignal) -> Result<(), Error> {
-        if ready == ReadySignal::Unsignaled {
-            return Ok(());
+    fn family_index(&self, state: ImageState) -> u32 {
+        match state.family {
+            QueueFamily::Device => self.context.device().queue_family(),
+            QueueFamily::External => vk::QUEUE_FAMILY_EXTERNAL,
         }
-        // SAFETY: lavashell-vulkan cannot check whether the semaphore has a pending signal, because only the host
-        // signals it. By the contract of `draw`, the semaphore has a pending signal that nothing else waits on. The
-        // draw failed before Skia waited on the semaphore, and the host does not use the queue during this call.
-        let consumed = unsafe { self.context.device().wait_semaphore(&self.ready) }
-            .map_err(Error::ConsumeReadySignal)?;
-        self.consumed = Some(consumed);
+    }
+
+    fn consume_ready(&mut self, ready: Option<Arc<Semaphore>>) -> Result<(), Error> {
+        let Some(ready) = ready else {
+            return Ok(());
+        };
+        let device = self.context.device();
+        let consumed = device.signal().map_err(Error::ConsumeReadySignal)?;
+        let current = Arc::ptr_eq(&ready, &self.ready);
+        self.consumed = Some(consumed.holding(ready));
+        if current {
+            self.ready = Semaphore::new(device).map_err(Error::ReadySemaphore)?;
+        }
         Ok(())
     }
 }

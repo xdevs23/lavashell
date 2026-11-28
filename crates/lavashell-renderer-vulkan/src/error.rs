@@ -142,6 +142,8 @@ pub enum Error {
     ConsumeReadySignal(#[source] lavashell_vulkan::Error),
     #[error("Skia cannot submit the frame that the embedded renderer draws")]
     EmbeddedSubmit,
+    #[error("the host image or its ready semaphore belongs to another embedded renderer")]
+    ForeignHostObject,
     #[error("cannot create a Vulkan surface for the window")]
     CreateSurface(#[source] lavashell_vulkan::Error),
     #[error("cannot ask whether the graphics queue can present to the Vulkan surface")]
@@ -296,6 +298,7 @@ impl NamesNextStep for Error {
             | Self::HostApiVersion(_)
             | Self::WaitSemaphore
             | Self::EmbeddedSubmit
+            | Self::ForeignHostObject
             | Self::SurfacePresentation
             | Self::NoSurfaceFormat
             | Self::NoCompositeAlpha

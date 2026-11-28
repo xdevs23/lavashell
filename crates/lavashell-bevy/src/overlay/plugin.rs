@@ -21,10 +21,10 @@ use bevy::{
     },
 };
 use lavashell_actor::Latest;
-use lavashell_core::prelude::PixelSize;
 use lavashell_error_chain::message_chain;
 use lavashell_renderer::{Fonts, Painter};
-use lavashell_renderer_vulkan::{BorrowedImage, EmbeddedVulkanRenderer, ReadySignal};
+use lavashell_renderer_vulkan::EmbeddedVulkanRenderer;
+use lavashell_vulkan::{Device, HostImage, ImageDescription, ImageState, QueueFamily, Semaphore};
 use std::{cell::RefCell, sync::Arc, time::Instant};
 
 pub struct LavashellOverlayPlugin {
@@ -67,6 +67,7 @@ impl Command<Result<(), Error>> for InstallOverlay {
         world.insert_non_send_resource(RefCell::new(GpuOverlay {
             painter,
             gpu,
+            device,
             records: self.records,
         }));
         Ok(())
@@ -107,10 +108,22 @@ impl Plugin for LavashellOverlayPlugin {
     }
 }
 
+const COLOR_TARGET: ImageState = ImageState::new(
+    vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+    QueueFamily::Device,
+);
+
 struct GpuOverlay {
     painter: Painter,
     gpu: EmbeddedVulkanRenderer,
+    device: Arc<Device>,
     records: Arc<Latest<OverlayOutcome>>,
+}
+
+struct OverlayTarget {
+    image: vk::Image,
+    description: ImageDescription,
+    ready: Arc<Semaphore>,
 }
 
 impl GpuOverlay {
@@ -118,36 +131,47 @@ impl GpuOverlay {
         &self,
         texture: &wgpu::Texture,
         queue: &RenderQueue,
-    ) -> Result<BorrowedImage, Error> {
-        let image = borrowed_image(texture)?;
-        signal_on_queue(queue, self.gpu.ready_semaphore())?;
-        Ok(image)
+    ) -> Result<OverlayTarget, Error> {
+        let target = overlay_target(texture, self.gpu.ready_semaphore())?;
+        signal_on_queue(queue, target.ready.handle())?;
+        Ok(target)
     }
 
     fn draw(
         &mut self,
-        image: BorrowedImage,
+        target: OverlayTarget,
         frame: &ExtractedOverlay,
         sent: SentFrame,
     ) -> Result<(), Error> {
-        let Self { gpu, painter, .. } = self;
-        // SAFETY: `draw` needs promises about the state of an image of the host and about the order of the queue,
-        // because wgpu's types do not prove them. The embedded API of lavashell-renderer-vulkan does not offer a safe
-        // draw into a borrowed image. The image is the main texture of the view, which exists for the whole frame. The
-        // submission just before signals the ready semaphore and sets the image to COLOR_TARGET, the state declared by
-        // `borrowed_image`. The next submission from wgpu runs after the draw on the same queue, as the contract for
-        // `LavashellOverlayPlugin::new` requires. Skia returns the image in the layout that the tracker of wgpu
-        // expects.
-        unsafe {
-            gpu.draw(image, |canvas| {
-                painter.paint_scene(
-                    canvas,
-                    frame.surface,
-                    frame.built.scene.at(sent.presentation),
-                    sent.density,
-                )
-            })
-        }
+        let Self {
+            gpu,
+            painter,
+            device,
+            ..
+        } = self;
+        // SAFETY: The image is the main texture of the view, which exists for the whole frame. The submission just
+        // before signals the ready semaphore and sets the image to COLOR_TARGET, the state in `COLOR_TARGET`. The next
+        // submission from wgpu runs after the draw on the same queue, as the contract for `LavashellOverlayPlugin::new`
+        // requires. Skia returns the image in the layout that the tracker of wgpu expects. wgpu's types do not prove
+        // the state of a host image or the order of the queue.
+        let image = unsafe {
+            HostImage::new(
+                device,
+                target.image,
+                target.description,
+                COLOR_TARGET,
+                COLOR_TARGET,
+                Some(target.ready),
+            )
+        };
+        gpu.draw(image, |canvas| {
+            painter.paint_scene(
+                canvas,
+                frame.surface,
+                frame.built.scene.at(sent.presentation),
+                sent.density,
+            )
+        })
         .map_err(Error::OverlayDraw)?
         .map_err(Error::OverlayPaint)
     }
@@ -242,16 +266,20 @@ fn transition_texture(
     );
 }
 
-fn borrowed_image(texture: &wgpu::Texture) -> Result<BorrowedImage, Error> {
-    let image = BorrowedImage {
-        image: image_of(texture)?,
-        size: PixelSize::new(texture.width(), texture.height()),
+fn overlay_target(texture: &wgpu::Texture, ready: Arc<Semaphore>) -> Result<OverlayTarget, Error> {
+    let image = image_of(texture)?;
+    let description = ImageDescription {
         format: vulkan_format(texture.format())?,
+        extent: vk::Extent2D {
+            width: texture.width(),
+            height: texture.height(),
+        },
         usage: vulkan_usage(texture.usage())?,
-        layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-        return_layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-        ready: ReadySignal::Signaled,
     };
-    image.check().map_err(Error::OverlayTarget)?;
-    Ok(image)
+    EmbeddedVulkanRenderer::check(image, description).map_err(Error::OverlayTarget)?;
+    Ok(OverlayTarget {
+        image,
+        description,
+        ready,
+    })
 }

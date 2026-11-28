@@ -11,8 +11,8 @@ use lavashell_renderer::{
     Collected, CompletionStatus, Fonts, GpuSampleTimer, SampleKind, SampleTag,
 };
 use lavashell_vulkan::{
-    Commands, DeviceFeatureRequests, Image, ImageDescription, PhysicalDevice, Presentation,
-    Recording, RequestableFeature,
+    Commands, DeviceFeatureRequests, HostImage, Image, ImageDescription, ImageState,
+    PhysicalDevice, Presentation, QueueFamily, Recording, RequestableFeature, Semaphore,
 };
 use skia_safe::ColorType;
 use skia_safe::gpu::{SurfaceOrigin, vk as skvk};
@@ -139,33 +139,45 @@ fn an_offscreen_surface_outlives_its_renderer() -> Result<(), TestError> {
     Ok(())
 }
 
-#[test]
-fn an_embedded_renderer_paints_into_an_image_of_the_host() -> Result<(), TestError> {
-    let mut host = VulkanRenderer::headless()?;
-    let target = Image::new(
-        host.context.device(),
-        &description(vk::Format::R8G8B8A8_UNORM),
-    )?;
-    // SAFETY: the embedded renderer exists to draw into images of a host device, and only the host can promise that
-    // nothing else submits to its queue. This thread is the only one that submits to the queue of the host renderer.
-    let mut embedded = unsafe { EmbeddedVulkanRenderer::new(host.context.device()) }?;
-    let image = BorrowedImage {
-        image: target.handle(),
-        size: SURFACE.pixel_size(),
-        format: vk::Format::R8G8B8A8_UNORM,
-        usage: USAGE,
-        layout: vk::ImageLayout::UNDEFINED,
-        return_layout: vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-        ready: ReadySignal::Unsignaled,
-    };
-    image.check()?;
-    let paint = |canvas: &Canvas| fill(canvas, RED);
-    // SAFETY: drawing into a host image cannot be checked by the embedded renderer, because only the host knows the
-    // image and its layout. `target`, created on the host device in `UNDEFINED` layout, outlives the embedded
-    // renderer. Dropping the embedded renderer waits until the draw is complete.
-    let filled = unsafe { embedded.draw(image, paint) }?;
-    filled?;
-    drop(embedded);
+const HOST_ENTRY: ImageState = ImageState::new(vk::ImageLayout::UNDEFINED, QueueFamily::Device);
+
+const HOST_EXIT: ImageState =
+    ImageState::new(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, QueueFamily::Device);
+
+fn host_image(
+    target: &Image,
+    description: ImageDescription,
+    ready: Option<Arc<Semaphore>>,
+) -> HostImage {
+    // SAFETY: Only the host knows its image and the layout of the image. `target` was created with `description` on the
+    // host device in `UNDEFINED` layout, and it outlives the embedded renderer. Dropping the embedded renderer waits
+    // until the draw is complete. Nothing else waits on a given ready semaphore.
+    unsafe {
+        HostImage::new(
+            target.device(),
+            target.handle(),
+            description,
+            HOST_ENTRY,
+            HOST_EXIT,
+            ready,
+        )
+    }
+}
+
+fn signaled(semaphore: Arc<Semaphore>) -> Result<Arc<Semaphore>, TestError> {
+    let device = semaphore.device();
+    let signals = [semaphore.handle()];
+    let info = vk::SubmitInfo::default().signal_semaphores(&signals);
+    // SAFETY: This thread is the only one that submits to the queue of the host renderer.
+    let queue = unsafe { device.queue_handle() };
+    // SAFETY: The semaphore is unsignaled and does not have a pending operation. The embedded renderer waits on the signal or
+    // holds the semaphore until the queue passes the signal.
+    unsafe { device.ash().queue_submit(queue, &[info], vk::Fence::null()) }
+        .map_err(TestError::SignalReady)?;
+    Ok(semaphore)
+}
+
+fn assert_painted_red(host: &mut VulkanRenderer, target: &Image) -> Result<(), TestError> {
     let painted = skia_handoff::SkiaImage {
         image: target.handle(),
         layout: skvk::ImageLayout::TRANSFER_SRC_OPTIMAL,
@@ -194,44 +206,105 @@ fn an_embedded_renderer_paints_into_an_image_of_the_host() -> Result<(), TestErr
     assert_red(png.as_bytes())
 }
 
+fn embedded(host: &VulkanRenderer) -> Result<EmbeddedVulkanRenderer, TestError> {
+    // SAFETY: the embedded renderer exists to draw into images of a host device, and only the host can promise that
+    // nothing else submits to its queue. This thread is the only one that submits to the queue of the host renderer.
+    Ok(unsafe { EmbeddedVulkanRenderer::new(host.context.device()) }?)
+}
+
 #[test]
-fn a_borrowed_image_is_checked_for_what_skia_needs_to_draw_into_it() {
-    let drawable = BorrowedImage {
-        image: vk::Image::from_raw(1),
-        size: SURFACE.pixel_size(),
-        format: vk::Format::R8G8B8A8_UNORM,
-        usage: USAGE,
-        layout: vk::ImageLayout::UNDEFINED,
-        return_layout: vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-        ready: ReadySignal::Unsignaled,
+fn an_embedded_renderer_paints_into_an_image_of_the_host() -> Result<(), TestError> {
+    let mut host = VulkanRenderer::headless()?;
+    let drawn = description(vk::Format::R8G8B8A8_UNORM);
+    let target = Image::new(host.context.device(), &drawn)?;
+    let mut embedded = embedded(&host)?;
+    let image = host_image(&target, drawn, None);
+    EmbeddedVulkanRenderer::check(image.handle(), image.description())?;
+    embedded.draw(image, |canvas: &Canvas| fill(canvas, RED))??;
+    drop(embedded);
+    assert_painted_red(&mut host, &target)
+}
+
+#[test]
+fn a_failed_signaled_draw_hands_out_a_new_ready_semaphore_for_the_next_draw()
+-> Result<(), TestError> {
+    let mut host = VulkanRenderer::headless()?;
+    let drawn = description(vk::Format::R8G8B8A8_UNORM);
+    let sampled = ImageDescription {
+        usage: vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::COLOR_ATTACHMENT,
+        ..drawn
     };
-    assert!(drawable.check().is_ok());
-    let null = BorrowedImage {
-        image: vk::Image::null(),
-        ..drawable
-    };
-    assert!(matches!(null.check(), Err(Error::EmbeddedImageHandle)));
-    let sampled = BorrowedImage {
+    let unusable = Image::new(host.context.device(), &sampled)?;
+    let target = Image::new(host.context.device(), &drawn)?;
+    let mut embedded = embedded(&host)?;
+    let failed = embedded.ready_semaphore();
+    let image = host_image(&unusable, sampled, Some(signaled(failed.clone())?));
+    assert!(matches!(
+        embedded.draw(image, |canvas: &Canvas| fill(canvas, RED)),
+        Err(Error::EmbeddedImageUsage(_))
+    ));
+    let ready = embedded.ready_semaphore();
+    assert!(!Arc::ptr_eq(&failed, &ready));
+    let image = host_image(&target, drawn, Some(signaled(ready)?));
+    embedded.draw(image, |canvas: &Canvas| fill(canvas, RED))??;
+    drop(embedded);
+    assert_painted_red(&mut host, &target)
+}
+
+#[test]
+fn a_stale_ready_semaphore_is_refused() -> Result<(), TestError> {
+    let host = VulkanRenderer::headless()?;
+    let drawn = description(vk::Format::R8G8B8A8_UNORM);
+    let target = Image::new(host.context.device(), &drawn)?;
+    let mut embedded = embedded(&host)?;
+    let stale = Semaphore::new(host.context.device())?;
+    let image = host_image(&target, drawn, Some(signaled(stale)?));
+    assert!(matches!(
+        embedded.draw(image, |canvas: &Canvas| fill(canvas, RED)),
+        Err(Error::ForeignHostObject)
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_host_image_is_checked_for_what_skia_needs_to_draw_into_it() {
+    let drawable = description(vk::Format::R8G8B8A8_UNORM);
+    let image = vk::Image::from_raw(1);
+    assert!(EmbeddedVulkanRenderer::check(image, drawable).is_ok());
+    assert!(matches!(
+        EmbeddedVulkanRenderer::check(vk::Image::null(), drawable),
+        Err(Error::EmbeddedImageHandle)
+    ));
+    let sampled = ImageDescription {
         usage: vk::ImageUsageFlags::SAMPLED,
         ..drawable
     };
-    assert!(matches!(sampled.check(), Err(Error::EmbeddedImageUsage(_))));
-    let depth = BorrowedImage {
+    assert!(matches!(
+        EmbeddedVulkanRenderer::check(image, sampled),
+        Err(Error::EmbeddedImageUsage(_))
+    ));
+    let depth = ImageDescription {
         format: vk::Format::D32_SFLOAT,
         ..drawable
     };
-    assert!(matches!(depth.check(), Err(Error::EmbeddedFormat(_))));
-    let valid = SURFACE.pixel_size();
-    for size in [
-        PixelSize { width: 0, ..valid },
-        PixelSize { height: 0, ..valid },
-        PixelSize {
+    assert!(matches!(
+        EmbeddedVulkanRenderer::check(image, depth),
+        Err(Error::EmbeddedFormat(_))
+    ));
+    let valid = drawable.extent;
+    for extent in [
+        vk::Extent2D { width: 0, ..valid },
+        vk::Extent2D { height: 0, ..valid },
+        vk::Extent2D {
             width: u32::MAX,
             ..valid
         },
     ] {
-        let image = BorrowedImage { size, ..drawable };
-        assert!(matches!(image.check(), Err(Error::EmbeddedImageSize(_))));
+        let image_size = ImageDescription { extent, ..drawable };
+        assert!(matches!(
+            EmbeddedVulkanRenderer::check(image, image_size),
+            Err(Error::EmbeddedImageSize(_))
+        ));
     }
 }
 

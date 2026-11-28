@@ -12,6 +12,7 @@ mod fd;
 mod feature_requests;
 mod foreign_memory;
 mod headless;
+mod host_image;
 mod image;
 mod image_memory;
 mod image_view;
@@ -53,6 +54,7 @@ pub use foreign_memory::{
     ImportableForeign,
 };
 pub use headless::HeadlessWindow;
+pub use host_image::HostImage;
 pub use image::{Image, ImageDescription, ImageFormat};
 pub use image_view::{ImageView, Sampler, ViewError};
 pub use instance::{HostInstance, Instance, InstanceRequest};

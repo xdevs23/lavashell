@@ -242,15 +242,3 @@ fn a_device_reports_a_budget_per_heap_only_with_the_budget_extension() -> Result
     );
     Ok(())
 }
-
-#[test]
-fn a_semaphore_of_another_device_is_not_waited_for() -> Result<(), TestError> {
-    let device = device()?;
-    let other = self::device()?;
-    let foreign = Semaphore::new(&other)?;
-    // SAFETY: the semaphore belongs to another device. The call fails before it submits anything, so no signal is
-    // consumed.
-    let waited = unsafe { device.wait_semaphore(&foreign) };
-    assert!(matches!(waited, Err(Error::ForeignObject)));
-    Ok(())
-}

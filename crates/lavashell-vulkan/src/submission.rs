@@ -84,29 +84,10 @@ impl Device {
         Ok(SyncFdSignal { submission, fence })
     }
 
-    /// # Safety
-    /// A signal of `semaphore` must be pending or complete, and no other wait may consume it.
-    pub unsafe fn wait_semaphore(
-        self: &Arc<Self>,
-        semaphore: &Arc<Semaphore>,
-    ) -> Result<Submission, Error> {
-        self.require_same_device(semaphore.device())?;
-        let fence = Fence::new(self)?;
-        let waits = [semaphore.handle()];
-        let stages = [vk::PipelineStageFlags::ALL_COMMANDS];
-        let info = vk::SubmitInfo::default()
-            .wait_semaphores(&waits)
-            .wait_dst_stage_mask(&stages);
-        self.submit(&info, &fence)?;
-        Ok(Submission::new(fence).holding(semaphore.clone()))
-    }
-
     fn submit(&self, info: &vk::SubmitInfo, fence: &Fence) -> Result<(), Error> {
-        // SAFETY: ash 0.38 offers vkQueueSubmit only as an unsafe function. The lock in `with_queue` synchronizes the
-        // queue. The fence is unsignaled and unused. The batch has no command buffers. A semaphore signaled by the
-        // batch exists in the `Submission` until the fence signals. A semaphore waited for by the batch belongs to this
-        // device and has a signal pending, as `wait_semaphore` requires of its caller, and the `Submission` of
-        // `wait_semaphore` has an `Arc` of it until the fence signals.
+        // SAFETY: The lock in `with_queue` synchronizes the queue. The fence is unsignaled and unused. The batch does
+        // not have command buffers, and it does not wait for a semaphore. A semaphore signaled by the batch exists in
+        // the `Submission` until the fence signals. ash 0.38 offers vkQueueSubmit only as an unsafe function.
         self.with_queue(|queue| unsafe {
             self.ash()
                 .queue_submit(queue, std::slice::from_ref(info), fence.handle())

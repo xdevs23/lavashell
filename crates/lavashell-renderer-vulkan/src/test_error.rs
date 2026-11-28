@@ -40,6 +40,8 @@ pub(crate) enum TestError {
     Integer(#[from] TryFromIntError),
     #[error("Skia cannot allocate a raster surface")]
     RasterSurface,
+    #[error("cannot signal the ready semaphore of a test")]
+    SignalReady(#[source] ash::vk::Result),
     #[error("the result does not contain {0}")]
     Missing(&'static str),
     #[error("the result is not {0}")]
