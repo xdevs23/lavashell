@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+mod contender;
+
+pub use contender::{
+    ContenderRank, ProbeFailure, ProbeOutcome, RankedContenders, Selected, SelectionError,
+};
 use std::any::Any;
 
 #[derive(Default)]
 pub struct Store {
-    layers: Vec<Box<dyn Any + Send>>,
+    layers: Vec<Box<dyn Any + Send + Sync>>,
 }
 
 impl Store {
-    pub fn layer<L: Default + Send + 'static>(&mut self, add: impl FnOnce(&mut L)) {
+    pub fn layer<L: Default + Send + Sync + 'static>(&mut self, add: impl FnOnce(&mut L)) {
         if let Some(layer) = self
             .layers
             .iter_mut()

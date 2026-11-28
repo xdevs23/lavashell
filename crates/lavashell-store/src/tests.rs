@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::Store;
+use crate::{
+    ContenderRank, ProbeFailure, ProbeOutcome, RankedContenders, Selected, SelectionError, Store,
+};
 
 #[derive(Default)]
 struct Names(Vec<&'static str>);
@@ -36,4 +38,153 @@ fn two_layers_do_not_see_each_other() {
         Some(["only"].as_slice())
     );
     assert_eq!(store.get::<Counter>().map(|counter| counter.0), Some(1));
+}
+
+type ScriptedOutcome = ProbeOutcome<u32, &'static str>;
+
+fn contenders_scripted(
+    scripts: &[(&'static str, ContenderRank, ScriptedOutcome)],
+) -> RankedContenders<ScriptedOutcome> {
+    let mut contenders = RankedContenders::default();
+    for &(name, rank, outcome) in scripts {
+        contenders.push(name, rank, outcome);
+    }
+    contenders
+}
+
+fn names_in_probe_order(registered: &[(&'static str, ContenderRank)]) -> Vec<&'static str> {
+    let mut contenders = RankedContenders::default();
+    for &(name, rank) in registered {
+        contenders.push(name, rank, name);
+    }
+    let mut probed = Vec::new();
+    let outcome = contenders.select::<(), ()>(|&name| {
+        probed.push(name);
+        ProbeOutcome::Unavailable
+    });
+    assert_eq!(
+        outcome,
+        Err(SelectionError::NoneAvailable { failures: vec![] })
+    );
+    probed
+}
+
+#[test]
+fn select_probes_contenders_by_rank_then_name_whatever_the_registration_order() {
+    let registered = [
+        ("reference", ContenderRank::Fallback),
+        ("second", ContenderRank::Preferred),
+        ("first", ContenderRank::Preferred),
+        ("plain", ContenderRank::Standard),
+    ];
+    let mut reversed = registered;
+    reversed.reverse();
+
+    let expected = ["first", "second", "plain", "reference"];
+    assert_eq!(names_in_probe_order(&registered), expected);
+    assert_eq!(names_in_probe_order(&reversed), expected);
+}
+
+#[test]
+fn select_returns_the_first_ready_contender_in_rank_order_with_the_failures_passed_over() {
+    let contenders = contenders_scripted(&[
+        ("reference", ContenderRank::Fallback, ProbeOutcome::Ready(1)),
+        (
+            "lost",
+            ContenderRank::Preferred,
+            ProbeOutcome::Failed("device lost"),
+        ),
+        (
+            "absent",
+            ContenderRank::Preferred,
+            ProbeOutcome::Unavailable,
+        ),
+        ("plain", ContenderRank::Standard, ProbeOutcome::Ready(4)),
+    ]);
+    let mut probed = Vec::new();
+
+    let selected = contenders.select(|&outcome| {
+        probed.push(outcome);
+        outcome
+    });
+
+    assert_eq!(
+        selected,
+        Ok(Selected {
+            name: "plain",
+            value: 4,
+            passed_over: vec![ProbeFailure {
+                name: "lost",
+                error: "device lost",
+            }],
+        })
+    );
+    assert_eq!(
+        probed,
+        [
+            ProbeOutcome::Unavailable,
+            ProbeOutcome::Failed("device lost"),
+            ProbeOutcome::Ready(4),
+        ]
+    );
+}
+
+#[test]
+fn select_reports_every_failure_in_rank_order_and_no_unavailable_contender() {
+    let contenders = contenders_scripted(&[
+        (
+            "lost",
+            ContenderRank::Fallback,
+            ProbeOutcome::Failed("device lost"),
+        ),
+        (
+            "absent",
+            ContenderRank::Preferred,
+            ProbeOutcome::Unavailable,
+        ),
+        (
+            "denied",
+            ContenderRank::Standard,
+            ProbeOutcome::Failed("permission denied"),
+        ),
+    ]);
+
+    let outcome = contenders.select(|&outcome| outcome);
+
+    assert_eq!(
+        outcome,
+        Err(SelectionError::NoneAvailable {
+            failures: vec![
+                ProbeFailure {
+                    name: "denied",
+                    error: "permission denied",
+                },
+                ProbeFailure {
+                    name: "lost",
+                    error: "device lost",
+                },
+            ],
+        })
+    );
+}
+
+#[test]
+fn select_fails_for_a_name_registered_twice_before_probing() {
+    let contenders = contenders_scripted(&[
+        ("twice", ContenderRank::Preferred, ProbeOutcome::Ready(1)),
+        ("other", ContenderRank::Standard, ProbeOutcome::Ready(2)),
+        ("twice", ContenderRank::Fallback, ProbeOutcome::Ready(3)),
+    ]);
+    let mut probed = Vec::new();
+
+    let outcome = contenders.select(|&outcome| {
+        probed.push(outcome);
+        outcome
+    });
+
+    assert_eq!(
+        outcome,
+        Err(SelectionError::NameRegisteredTwice { name: "twice" })
+    );
+    assert_eq!(probed, Vec::<ScriptedOutcome>::new());
 }

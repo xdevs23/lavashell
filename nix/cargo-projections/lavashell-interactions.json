@@ -1685,7 +1685,10 @@
       },
       {
         "name": "lavashell-store",
-        "version": "0.1.0"
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-error-chain"
+        ]
       },
       {
         "name": "lavashell-test-fixtures",

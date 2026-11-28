@@ -3469,6 +3469,9 @@ dependencies = [
 [[package]]
 name = "lavashell-store"
 version = "0.1.0"
+dependencies = [
+ "lavashell-error-chain",
+]
 
 [[package]]
 name = "lavashell-taskbar"

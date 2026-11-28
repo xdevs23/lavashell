@@ -1640,7 +1640,10 @@
       },
       {
         "name": "lavashell-store",
-        "version": "0.1.0"
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-error-chain"
+        ]
       },
       {
         "name": "lavashell-test-fixtures",
@@ -3170,7 +3173,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "3c3c0b8aa2793f050ad4f8a2c18d7ffaba6aa3aa6f41a52c3167e1acdfc081b1"
+      "registry": "7ef85213cd58fbec6f70868be2b3f6f6dd7abcd0627fd022d241c398822c07ad"
     }
   }
 }
