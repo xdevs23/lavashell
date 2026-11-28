@@ -50,31 +50,26 @@ fn the_sans_serif_family_of_the_configuration_has_faces_that_decode() -> Result<
 }
 
 #[test]
-fn a_family_that_is_neither_installed_nor_generic_is_not_listed() -> Result<(), TestError> {
-    assert!(
-        FontconfigFonts
-            .family_faces("Family Installed Nowhere")?
-            .is_none()
-    );
+fn a_name_that_is_not_text_is_not_listed() -> Result<(), TestError> {
     assert!(FontconfigFonts.family_faces("sans\0serif")?.is_none());
     Ok(())
 }
 
 #[test]
-fn a_configured_alias_lists_the_family_it_binds_and_an_unbound_name_stays_absent()
+fn a_configured_alias_lists_the_family_it_binds_and_an_unbound_name_lists_the_default_family()
 -> Result<(), TestError> {
     if child_test::running_as_child() {
         let bound = files_of("Bound Sans")?;
         assert_ne!(bound, []);
         assert_eq!(files_of("Aliased Sans")?, bound);
-        assert!(FontconfigFonts.family_faces("Unbound Sans")?.is_none());
+        assert_eq!(files_of("Unbound Sans")?, files_of("Unnamed Default Sans")?);
         return Ok(());
     }
     run_with_configuration("aliases.xml")
 }
 
 #[test]
-fn an_alias_bound_to_exactly_the_default_family_lists_its_faces_and_an_unbound_name_stays_absent()
+fn an_alias_bound_to_exactly_the_default_family_draws_before_the_next_requested_family_and_an_unbound_name_after_it()
 -> Result<(), TestError> {
     if child_test::running_as_child() {
         let fontconfig = Fontconfig::new().ok_or(TestError::Start)?;
@@ -83,10 +78,18 @@ fn an_alias_bound_to_exactly_the_default_family_lists_its_faces_and_an_unbound_n
             unnamed.font_match()?.get_string(FC_FAMILY)?,
             "Unnamed Default Sans"
         );
-        let default_faces = files_of("Unnamed Default Sans")?;
-        assert_ne!(default_faces, []);
-        assert_eq!(files_of("Default Alias Sans")?, default_faces);
-        assert!(FontconfigFonts.family_faces("Unbound Sans")?.is_none());
+        let fonts = registered_font_set();
+        let bound_sans = first_drawn_face(&fonts, &["Bound Sans"]);
+        let default_sans = first_drawn_face(&fonts, &["Unnamed Default Sans"]);
+        assert_ne!(bound_sans, default_sans);
+        assert_eq!(
+            first_drawn_face(&fonts, &["Default Alias Sans", "Bound Sans"]),
+            default_sans
+        );
+        assert_eq!(
+            first_drawn_face(&fonts, &["Unbound Sans", "Bound Sans"]),
+            bound_sans
+        );
         return Ok(());
     }
     run_with_configuration("aliases.xml")
@@ -151,6 +154,10 @@ fn an_alias_bound_only_at_the_end_of_the_list_draws_after_the_next_requested_fam
             default_sans
         );
         assert_eq!(first_drawn_face(&fonts, &["Defaulting Sans"]), bound_sans);
+        assert_eq!(
+            first_drawn_face(&fonts, &["Unbound Sans", "Defaulting Sans"]),
+            bound_sans
+        );
         return Ok(());
     }
     run_with_configuration("aliases.xml")
@@ -246,18 +253,40 @@ fn a_generic_family_without_installed_faces_does_not_draw_the_family_appended_af
 }
 
 #[test]
-fn a_family_prepended_to_every_list_neither_binds_an_unknown_name_nor_stands_for_an_alias()
--> Result<(), TestError> {
+fn a_family_prepended_to_every_list_draws_for_every_name_and_list() -> Result<(), TestError> {
     if child_test::running_as_child() {
-        let prepended = files_of("Prepended Sans")?;
-        assert_ne!(prepended, []);
-        assert!(FontconfigFonts.family_faces("Unbound Sans")?.is_none());
-        let aliased = files_of("Aliased Sans")?;
-        assert_eq!(aliased, files_of("Bound Sans")?);
-        assert_ne!(aliased, prepended);
+        let fonts = registered_font_set();
+        let prepended = first_drawn_face(&fonts, &["Prepended Sans"]);
+        assert_ne!(prepended, None);
+        for name in ["Aliased Sans", "Bound Sans", "Unbound Sans", "sans-serif"] {
+            assert_eq!(first_drawn_face(&fonts, &[name]), prepended);
+        }
+        assert_eq!(
+            first_drawn_face(&fonts, &["Unbound Sans", "Bound Sans"]),
+            prepended
+        );
         return Ok(());
     }
     run_with_configuration("prepending.xml")
+}
+
+#[test]
+fn a_strong_family_appended_to_every_list_draws_before_a_weakly_bound_family()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        let fonts = registered_font_set();
+        let appended = first_drawn_face(&fonts, &["Appended Sans"]);
+        let bound_sans = first_drawn_face(&fonts, &["Bound Sans"]);
+        assert_ne!(appended, bound_sans);
+        assert_eq!(first_drawn_face(&fonts, &["Weak Alias"]), appended);
+        assert_eq!(first_drawn_face(&fonts, &["Unbound Sans"]), appended);
+        assert_eq!(
+            first_drawn_face(&fonts, &["Unbound Sans", "Bound Sans"]),
+            bound_sans
+        );
+        return Ok(());
+    }
+    run_with_configuration("strongly-appending.xml")
 }
 
 fn run_with_configuration(file: &str) -> Result<(), TestError> {

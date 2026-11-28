@@ -4,8 +4,7 @@ use fontconfig::{
     Pattern, UnicodeCoverage, list_fonts,
 };
 use lavashell_draw_fonts::{
-    BindingPlace, BindingStrength, FaceFile, FamilyBinding, FamilyFaces, FontSource, GenericFamily,
-    QueryFailure,
+    BindingPlace, BindingStrength, FaceFile, FamilyBinding, FamilyFaces, FontSource, QueryFailure,
 };
 use lavashell_draw_fonts_fontconfig_substitution::{
     SubstitutedFamily, ValueBinding, read_substituted_families,
@@ -25,8 +24,7 @@ impl FontSource for FontconfigFonts {
             return Ok(None);
         };
         let fontconfig = Fontconfig::new().ok_or(QueryFailure::Unavailable)?;
-        find_family_faces(&fontconfig, &name, family.parse::<GenericFamily>().is_ok())
-            .map_err(|error| query_failure(&error))
+        find_family_faces(&fontconfig, &name).map_err(|error| query_failure(&error))
     }
 
     fn fallback_faces(
@@ -44,9 +42,8 @@ impl FontSource for FontconfigFonts {
 fn find_family_faces(
     fontconfig: &Fontconfig,
     name: &CStr,
-    generic: bool,
 ) -> Result<Option<FamilyFaces>, FontconfigError> {
-    let mut bound = bound_families(fontconfig, name, generic)?;
+    let mut bound = bound_families(fontconfig, name)?;
     bound.sort_by_key(|(binding, _)| binding.fallback_rank());
     for (binding, family) in bound {
         let faces = installed_faces(fontconfig, &family)?;
@@ -80,38 +77,35 @@ fn bound_faces(files: Vec<FaceFile>, binding: FamilyBinding) -> FamilyFaces {
 fn bound_families(
     fontconfig: &Fontconfig,
     name: &CStr,
-    generic: bool,
 ) -> Result<Vec<(FamilyBinding, CString)>, FontconfigError> {
     let bound = substitute_in_list(fontconfig, name)?;
     let unbound = substitute_in_list(fontconfig, UNBOUND_NAME)?;
-    let added_in_list = if generic { Vec::new() } else { unbound.in_list };
-    let in_list = tell_entries_of_every_name(bound.in_list, added_in_list)
-        .filter_map(ListEntry::bound_by_name)
-        .map(|family| place_family(BindingPlace::InList, family));
-    let mut after_list = tell_entries_of_every_name(bound.after_list, unbound.after_list);
-    let before_every_name: Vec<_> = (after_list.by_ref())
-        .map_while(ListEntry::bound_by_name)
-        .collect();
-    let strong_after_every_name = (after_list.filter_map(ListEntry::bound_by_name))
-        .filter(|family| family.binding == ValueBinding::Strong);
-    let after_list = (before_every_name.into_iter())
-        .chain(strong_after_every_name)
-        .map(|family| place_family(BindingPlace::AfterList, family));
+    let in_list =
+        tell_entries_of_every_name(bound.in_list, unbound.in_list).map(|entry| match entry {
+            ListEntry::BoundByName(family) => place_family(BindingPlace::InList, family),
+            ListEntry::AddedToEveryName(family) => {
+                place_family(BindingPlace::BeforeEveryList, family)
+            }
+        });
+    let after_list = tell_entries_of_every_name(bound.after_list, unbound.after_list).scan(
+        BindingPlace::AfterList,
+        |place, entry| {
+            let family = match entry {
+                ListEntry::BoundByName(family) => family,
+                ListEntry::AddedToEveryName(family) => {
+                    *place = BindingPlace::AtEndOfEveryList;
+                    family
+                }
+            };
+            Some(place_family(*place, family))
+        },
+    );
     Ok(in_list.chain(after_list).collect())
 }
 
 enum ListEntry {
     BoundByName(SubstitutedFamily),
-    AddedToEveryName,
-}
-
-impl ListEntry {
-    fn bound_by_name(self) -> Option<SubstitutedFamily> {
-        match self {
-            Self::BoundByName(family) => Some(family),
-            Self::AddedToEveryName => None,
-        }
-    }
+    AddedToEveryName(SubstitutedFamily),
 }
 
 fn tell_entries_of_every_name(
@@ -125,7 +119,7 @@ fn tell_entries_of_every_name(
         {
             Some(added) => {
                 let _each_added_entry_matches_once = added_to_every_name.swap_remove(added);
-                ListEntry::AddedToEveryName
+                ListEntry::AddedToEveryName(family)
             }
             None => ListEntry::BoundByName(family),
         }
