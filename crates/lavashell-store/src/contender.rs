@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::Store;
 use lavashell_error_chain::InOrder;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::cmp::{Ordering, Reverse};
@@ -114,7 +115,7 @@ struct Contender<T> {
 }
 
 #[derive(Clone)]
-pub struct RankedContenders<T> {
+pub(crate) struct RankedContenders<T> {
     contenders: Vec<Contender<T>>,
 }
 
@@ -170,5 +171,35 @@ impl<T> RankedContenders<T> {
             }
         }
         Err(SelectionError::NoneAvailable { failures })
+    }
+}
+
+pub struct ContenderLayer<T> {
+    contenders: RankedContenders<T>,
+}
+
+impl<T> Default for ContenderLayer<T> {
+    fn default() -> Self {
+        Self {
+            contenders: RankedContenders::default(),
+        }
+    }
+}
+
+impl<T: Send + Sync + 'static> ContenderLayer<T> {
+    pub fn register(store: &mut Store, name: &'static str, rank: ContenderRank, value: T) {
+        store.layer(|layer: &mut Self| layer.contenders.push(name, rank, value));
+    }
+
+    pub fn select_from<V, E>(
+        store: &Store,
+        probe: impl FnMut(&T) -> ProbeOutcome<V, E>,
+    ) -> Result<Selected<V, E>, SelectionError<E>> {
+        match store.get::<Self>() {
+            Some(layer) => layer.contenders.select(probe),
+            None => Err(SelectionError::NoneAvailable {
+                failures: Vec::new(),
+            }),
+        }
     }
 }

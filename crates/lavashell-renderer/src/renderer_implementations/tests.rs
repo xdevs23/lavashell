@@ -40,7 +40,7 @@ impl RendererImplementation<Window> for WindowRenderer {
 }
 
 #[test]
-fn select_for_passes_over_a_failing_renderer_to_the_next_ready_one() {
+fn select_renderer_passes_over_a_failing_renderer_to_the_next_ready_one() {
     let mut registered = Store::default();
     add_renderer::<Window>(
         &mut registered,
@@ -55,8 +55,7 @@ fn select_for_passes_over_a_failing_renderer_to_the_next_ready_one() {
         Arc::new(LostDeviceRenderer),
     );
 
-    let selected =
-        RegisteredRenderers::<Window>::registered_in(&registered).select_for(&Window, &registered);
+    let selected = select_renderer(&Window, &registered);
 
     assert!(matches!(
         selected,
@@ -75,9 +74,7 @@ fn a_failing_renderer_keeps_its_cause_and_its_next_step() {
         Arc::new(LostDeviceRenderer),
     );
 
-    let refusal = RegisteredRenderers::<Window>::registered_in(&registered)
-        .select_for(&Window, &registered)
-        .err();
+    let refusal = select_renderer(&Window, &registered).err();
     let failure = match &refusal {
         Some(SelectionError::NoneAvailable { failures }) => failures.first(),
         _ => None,

@@ -34,7 +34,7 @@ use lavashell_error_chain::message_chain;
 use lavashell_platform::{
     Capability, HostFacts, NativeDisplay, Platform, PlatformLinks, RegisteredBackend, Reports,
 };
-use lavashell_renderer::RegisteredRenderers;
+use lavashell_renderer::select_renderer;
 use lavashell_store::{Selected, Store};
 use requests::{Requests, execute_arrived};
 use sctk::compositor::CompositorState;
@@ -84,9 +84,7 @@ impl Platform for Wayland {
             name,
             value: backend,
             passed_over,
-        } = RegisteredRenderers::registered_in(&registered)
-            .select_for(&display, &registered)
-            .map_err(ConnectionError::PrepareRenderer)?;
+        } = select_renderer(&display, &registered).map_err(ConnectionError::PrepareRenderer)?;
         for failure in &passed_over {
             log::warn!(
                 "{name} draws on the display in place of a renderer that fails: {}",

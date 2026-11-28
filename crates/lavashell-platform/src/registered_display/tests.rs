@@ -2,9 +2,7 @@
 use super::*;
 use crate::{NativeDisplay, SurfaceAttachment, SurfaceControl};
 use lavashell_core::surface::SurfaceId;
-use lavashell_renderer::{
-    RegisteredRenderers, RendererFailure, RendererImplementation, add_renderer,
-};
+use lavashell_renderer::{RendererFailure, RendererImplementation, add_renderer, select_renderer};
 use lavashell_store::{ContenderRank, ProbeOutcome, Selected, SelectionError};
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
 use std::convert::Infallible;
@@ -70,8 +68,7 @@ impl Platform for RendererAskingDisplay {
 
     fn connect(registered: Arc<Store>) -> Result<Connection<Self>, Self::Error> {
         let display = NativeDisplay::new(DisplayWithoutHandle);
-        let Selected { value: backend, .. } =
-            RegisteredRenderers::registered_in(&registered).select_for(&display, &registered)?;
+        let Selected { value: backend, .. } = select_renderer(&display, &registered)?;
         Ok(Connection {
             backend: Some(backend),
             ..Connection::without_outputs(Self)

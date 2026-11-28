@@ -4,7 +4,7 @@
 mod contender;
 
 pub use contender::{
-    ContenderRank, ProbeFailure, ProbeOutcome, RankedContenders, Selected, SelectionError,
+    ContenderLayer, ContenderRank, ProbeFailure, ProbeOutcome, Selected, SelectionError,
 };
 use std::any::Any;
 

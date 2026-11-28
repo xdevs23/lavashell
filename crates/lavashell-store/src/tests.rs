@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::contender::RankedContenders;
 use crate::{
-    ContenderRank, ProbeFailure, ProbeOutcome, RankedContenders, Selected, SelectionError, Store,
+    ContenderLayer, ContenderRank, ProbeFailure, ProbeOutcome, Selected, SelectionError, Store,
 };
 
 #[derive(Default)]
@@ -187,4 +188,35 @@ fn select_fails_for_a_name_registered_twice_before_probing() {
         Err(SelectionError::NameRegisteredTwice { name: "twice" })
     );
     assert_eq!(probed, Vec::<ScriptedOutcome>::new());
+}
+
+#[test]
+fn a_contender_layer_selects_from_what_was_registered_in_the_store() {
+    let mut store = Store::default();
+    ContenderLayer::register(&mut store, "plain", ContenderRank::Standard, 4_u32);
+    ContenderLayer::register(&mut store, "preferred", ContenderRank::Preferred, 7_u32);
+
+    let selected =
+        ContenderLayer::select_from(&store, |&value: &u32| ProbeOutcome::<u32, ()>::Ready(value));
+
+    assert_eq!(
+        selected,
+        Ok(Selected {
+            name: "preferred",
+            value: 7,
+            passed_over: vec![],
+        })
+    );
+}
+
+#[test]
+fn a_contender_layer_nobody_registered_selects_nothing() {
+    let outcome = ContenderLayer::<u32>::select_from(&Store::default(), |&value| {
+        ProbeOutcome::<u32, ()>::Ready(value)
+    });
+
+    assert_eq!(
+        outcome,
+        Err(SelectionError::NoneAvailable { failures: vec![] })
+    );
 }

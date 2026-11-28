@@ -49,8 +49,8 @@ pub use paint::{
 };
 pub use raster::RasterMode;
 pub use renderer_implementations::{
-    RegisteredRenderers, RendererFailure, RendererImplementation, RendererTarget,
-    SharedRendererImplementation, add_renderer,
+    RendererFailure, RendererImplementation, RendererTarget, SharedRendererImplementation,
+    add_renderer, select_renderer,
 };
 pub use scalar::{scalar, scalars};
 pub use scene_image::{SceneImage, SceneImageLease};
