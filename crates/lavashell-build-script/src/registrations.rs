@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io, iter};
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use quote::{format_ident, quote};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -43,14 +43,37 @@ pub enum RegistrationError {
     #[error("{}", MissingRegistrations(.missing))]
     RegistrationMissing { missing: Vec<MissingRegistration> },
     #[error(
-        "{child} registers with {parent}, but {} does not list {parent}, so nothing runs what \
-         {child} registers; add {parent} to the dependencies in that manifest",
+        "{child} registers with {parent}, but {} does not list {parent} for every target it lists \
+         {child} for, so nothing runs what {child} registers there. List {parent} for those \
+         targets too",
         .manifest.display()
     )]
     ParentNotListed {
         child: String,
         parent: String,
         manifest: PathBuf,
+    },
+    #[error(
+        "{} lists {dependency} for the target {target}, which is not a cfg(..) expression, so \
+         the build cannot tell on which targets to register it. List it under a cfg(..) target \
+         instead",
+        .manifest.display()
+    )]
+    TargetWithoutCfg {
+        manifest: PathBuf,
+        dependency: String,
+        target: String,
+    },
+    #[error(
+        "{} lists {dependency} for the target {target}, whose cfg expression is not valid Rust. \
+         Fix the expression",
+        .manifest.display()
+    )]
+    ParseTargetCfg {
+        manifest: PathBuf,
+        dependency: String,
+        target: String,
+        source: proc_macro2::LexError,
     },
 }
 
@@ -121,6 +144,7 @@ struct LocalCrate {
 struct RegisteringCrate {
     name: String,
     enabling_features: Option<BTreeSet<String>>,
+    enabling_targets: Option<Vec<TokenStream>>,
 }
 
 #[derive(Default)]
@@ -150,8 +174,6 @@ impl Registrations {
         let workspace = Workspace::find_above(crate_directory, &mut inputs)?;
         let manifest: Manifest = inputs.read_manifest(&manifest_of(crate_directory))?;
         let listed = workspace.local_crates(crate_directory, &manifest, &mut inputs)?;
-        let listed_names: BTreeSet<&str> =
-            listed.iter().map(|listed| listed.name.as_str()).collect();
         let mut registering_crates = Vec::new();
         let mut missing = Vec::new();
         for dependency in &listed {
@@ -160,7 +182,9 @@ impl Registrations {
                 .filter(|parent| dependency.extends(parent))
                 .max_by_key(|parent| parent.name.len());
             match (dependency.registers_itself(), extended) {
-                (true, Some(parent)) if !listed_names.contains(parent.name.as_str()) => {
+                (true, Some(parent))
+                    if !manifest.lists_wherever(&parent.name, &dependency.name) =>
+                {
                     return Err(RegistrationError::ParentNotListed {
                         child: dependency.name.clone(),
                         parent: parent.name.clone(),
@@ -171,6 +195,8 @@ impl Registrations {
                     name: dependency.name.clone(),
                     enabling_features: (dependency.optional)
                         .then(|| manifest.features_enabling(&dependency.name)),
+                    enabling_targets: manifest
+                        .targets_enabling(&dependency.name, &manifest_of(crate_directory))?,
                 }),
                 (false, Some(extended)) => missing.push(MissingRegistration {
                     dependent: dependency.name.clone(),
@@ -192,9 +218,11 @@ impl Registrations {
     fn register_all(&self) -> TokenStream {
         let calls = (self.registering_crates.iter()).map(|registering| {
             let name = format_ident!("{}", registering.name.replace('-', "_"));
-            let gate = (registering.enabling_features.as_ref())
+            let feature_gate = (registering.enabling_features.as_ref())
                 .map(|features| quote! { #[cfg(any(#(feature = #features),*))] });
-            quote! { #gate #name::register::register(store); }
+            let target_gate = (registering.enabling_targets.as_ref())
+                .map(|targets| quote! { #[cfg(any(#(#targets),*))] });
+            quote! { #feature_gate #target_gate #name::register::register(store); }
         });
         quote! {
             fn register_all(store: &mut lavashell_store::Store) {
@@ -285,6 +313,38 @@ impl Manifest {
             .collect()
     }
 
+    // https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#platform-specific-dependencies
+    fn targets_enabling(
+        &self,
+        dependency: &str,
+        manifest: &Path,
+    ) -> Result<Option<Vec<TokenStream>>, RegistrationError> {
+        (self.targets_listing(dependency))
+            .map(|targets| {
+                (targets.into_iter())
+                    .map(|target| cfg_predicate(target, dependency, manifest))
+                    .collect()
+            })
+            .transpose()
+    }
+
+    fn targets_listing(&self, dependency: &str) -> Option<BTreeSet<&str>> {
+        (!self.own.dependencies.contains_key(dependency)).then(|| {
+            (self.target.iter())
+                .filter(|(_, table)| table.dependencies.contains_key(dependency))
+                .map(|(target, _)| target.as_str())
+                .collect()
+        })
+    }
+
+    fn lists_wherever(&self, parent: &str, child: &str) -> bool {
+        match (self.targets_listing(parent), self.targets_listing(child)) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(parent), Some(child)) => child.is_subset(&parent),
+        }
+    }
+
     // https://doc.rust-lang.org/cargo/reference/features.html#optional-dependencies
     fn features_enabling(&self, dependency: &str) -> BTreeSet<String> {
         let enabled_explicitly = (self.features.values().flatten())
@@ -362,6 +422,32 @@ impl Inputs {
             manifest: manifest.to_owned(),
             source,
         })
+    }
+}
+
+fn cfg_predicate(
+    target: &str,
+    dependency: &str,
+    manifest: &Path,
+) -> Result<TokenStream, RegistrationError> {
+    let tokens: TokenStream =
+        (target.parse()).map_err(|source| RegistrationError::ParseTargetCfg {
+            manifest: manifest.to_owned(),
+            dependency: dependency.to_owned(),
+            target: target.to_owned(),
+            source,
+        })?;
+    match tokens.into_iter().collect::<Vec<_>>().as_slice() {
+        [TokenTree::Ident(cfg), TokenTree::Group(predicate)]
+            if cfg == "cfg" && predicate.delimiter() == Delimiter::Parenthesis =>
+        {
+            Ok(predicate.stream())
+        }
+        _ => Err(RegistrationError::TargetWithoutCfg {
+            manifest: manifest.to_owned(),
+            dependency: dependency.to_owned(),
+            target: target.to_owned(),
+        }),
     }
 }
 

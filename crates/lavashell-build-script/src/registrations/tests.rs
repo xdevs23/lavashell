@@ -150,6 +150,154 @@ fn the_register_call_of_an_optional_crate_compiles_only_with_a_feature_that_enab
     Ok(())
 }
 
+fn workspace_with_fonts_for_targets(
+    targets: impl IntoIterator<Item = (&'static str, &'static [&'static str])>,
+) -> io::Result<TempDir> {
+    let registering = |name| TestCrate {
+        name,
+        dependencies: &[],
+        registers: true,
+    };
+    let root = workspace_with(&[
+        TestCrate {
+            name: TOP,
+            dependencies: &[],
+            registers: false,
+        },
+        registering("fonts"),
+        registering("phone-fonts"),
+        registering("desktop-fonts"),
+    ])?;
+    let listing = |names: &[&'static str]| {
+        nested_table((names.iter()).map(|&name| (name, nested_table([("workspace", true.into())]))))
+    };
+    let targets = (targets.into_iter())
+        .map(|(target, names)| (target, nested_table([("dependencies", listing(names))])));
+    write_manifest(
+        &root.path().join(TOP),
+        &table([
+            ("dependencies", listing(&["fonts"])),
+            ("target", nested_table(targets)),
+        ]),
+    )?;
+    Ok(root)
+}
+
+#[test]
+fn the_call_that_registers_a_crate_listed_only_for_targets_compiles_only_for_those_targets()
+-> Result<(), TestError> {
+    let root = workspace_with_fonts_for_targets([
+        (
+            "cfg(target_os = \"android\")",
+            &["fonts", "phone-fonts"][..],
+        ),
+        ("cfg(unix)", &["desktop-fonts", "phone-fonts"][..]),
+    ])?;
+    let register_all = find_in(&root)?.register_all().to_string();
+    assert!(register_all.contains("# [cfg (any (unix))] desktop_fonts :: register"));
+    assert!(register_all.contains("(store) ; fonts :: register"));
+    assert!(
+        register_all
+            .contains("# [cfg (any (target_os = \"android\" , unix))] phone_fonts :: register")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_registering_crate_listed_for_a_target_triple_fails_without_a_cfg_expression()
+-> Result<(), TestError> {
+    let root =
+        workspace_with_fonts_for_targets([("x86_64-unknown-linux-gnu", &["phone-fonts"][..])])?;
+    assert!(matches!(
+        find_in(&root),
+        Err(RegistrationError::TargetWithoutCfg { dependency, target, .. })
+            if dependency == "phone-fonts" && target == "x86_64-unknown-linux-gnu"
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_target_key_that_is_not_valid_rust_fails_to_parse() -> Result<(), TestError> {
+    let root = workspace_with_fonts_for_targets([("cfg(unix", &["phone-fonts"][..])])?;
+    assert!(matches!(
+        find_in(&root),
+        Err(RegistrationError::ParseTargetCfg { dependency, .. }) if dependency == "phone-fonts"
+    ));
+    Ok(())
+}
+
+#[test]
+fn the_call_that_registers_an_optional_crate_listed_for_a_target_needs_its_feature_and_target()
+-> Result<(), TestError> {
+    let root = workspace_with_fonts_for_targets([])?;
+    let optional = nested_table([("workspace", true.into()), ("optional", true.into())]);
+    write_manifest(
+        &root.path().join(TOP),
+        &table([
+            (
+                "target",
+                nested_table([(
+                    "cfg(unix)",
+                    nested_table([("dependencies", nested_table([("desktop-fonts", optional)]))]),
+                )]),
+            ),
+            (
+                "features",
+                nested_table([("desktop", Value::from(vec!["dep:desktop-fonts"]))]),
+            ),
+        ]),
+    )?;
+    let register_all = find_in(&root)?.register_all().to_string();
+    assert!(register_all.contains(
+        "# [cfg (any (feature = \"desktop\"))] # [cfg (any (unix))] desktop_fonts :: register"
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_child_listed_for_a_target_its_parent_is_not_listed_for_fails() -> Result<(), TestError> {
+    let root = workspace_with(&[
+        TestCrate {
+            name: TOP,
+            dependencies: &[],
+            registers: false,
+        },
+        TestCrate {
+            name: "fonts",
+            dependencies: &[],
+            registers: true,
+        },
+        TestCrate {
+            name: "fonts-phone",
+            dependencies: &["fonts"],
+            registers: true,
+        },
+    ])?;
+    let listing = |name: &str| {
+        nested_table([(
+            "dependencies",
+            nested_table([(name, nested_table([("workspace", true.into())]))]),
+        )])
+    };
+    let listing_phone_fonts_where_fonts_is_missing = table([(
+        "target",
+        nested_table([
+            ("cfg(unix)", listing("fonts")),
+            ("cfg(target_os = \"android\")", listing("fonts-phone")),
+        ]),
+    )]);
+    write_manifest(
+        &root.path().join(TOP),
+        &listing_phone_fonts_where_fonts_is_missing,
+    )?;
+    assert!(matches!(
+        find_in(&root),
+        Err(RegistrationError::ParentNotListed { child, parent, .. })
+            if child == "fonts-phone" && parent == "fonts"
+    ));
+    Ok(())
+}
+
 #[test]
 fn every_listed_crate_whose_name_starts_with_a_used_crate_name_without_registering_appears_in_the_error()
 -> Result<(), TestError> {
