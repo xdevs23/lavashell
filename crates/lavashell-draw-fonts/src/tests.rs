@@ -300,34 +300,70 @@ fn fallback_returns_the_named_families_in_order_then_the_default_family() -> Res
 }
 
 #[test]
-fn fallback_returns_strong_families_then_weak_ones_each_in_the_list_before_after_it_then_the_default_family()
+fn fallback_returns_strong_families_then_weak_ones_each_by_place_then_the_default_family()
 -> Result<(), TestError> {
-    let bound_at = |weight, strength, place| -> Result<FamilyFaces, TestError> {
-        Ok(FamilyFaces {
-            weight: Some(FaceWeight::new(weight)),
-            binding: FamilyBinding { strength, place },
-            ..listed(face_files(VARIABLE_FONT)?)
+    let tiers = [
+        (
+            "strong before",
+            100.0,
+            BindingStrength::Strong,
+            BindingPlace::BeforeEveryList,
+        ),
+        (
+            "strong in",
+            200.0,
+            BindingStrength::Strong,
+            BindingPlace::InList,
+        ),
+        (
+            "strong after",
+            300.0,
+            BindingStrength::Strong,
+            BindingPlace::AfterList,
+        ),
+        (
+            "strong at end",
+            400.0,
+            BindingStrength::Strong,
+            BindingPlace::AtEndOfEveryList,
+        ),
+        (
+            "weak before",
+            500.0,
+            BindingStrength::Weak,
+            BindingPlace::BeforeEveryList,
+        ),
+        (
+            "weak in",
+            600.0,
+            BindingStrength::Weak,
+            BindingPlace::InList,
+        ),
+        (
+            "weak after",
+            700.0,
+            BindingStrength::Weak,
+            BindingPlace::AfterList,
+        ),
+        (
+            "weak at end",
+            800.0,
+            BindingStrength::Weak,
+            BindingPlace::AtEndOfEveryList,
+        ),
+    ];
+    let families = (tiers.iter())
+        .map(|&(name, weight, strength, place)| {
+            let faces = FamilyFaces {
+                weight: Some(FaceWeight::new(weight)),
+                binding: FamilyBinding { strength, place },
+                ..listed(face_files(VARIABLE_FONT)?)
+            };
+            Ok((name, faces))
         })
-    };
+        .collect::<Result<_, TestError>>()?;
     let source = ListedFaces {
-        families: BTreeMap::from([
-            (
-                "strong",
-                bound_at(100.0, BindingStrength::Strong, BindingPlace::InList)?,
-            ),
-            (
-                "strong after",
-                bound_at(200.0, BindingStrength::Strong, BindingPlace::AfterList)?,
-            ),
-            (
-                "weak",
-                bound_at(300.0, BindingStrength::Weak, BindingPlace::InList)?,
-            ),
-            (
-                "weak after",
-                bound_at(400.0, BindingStrength::Weak, BindingPlace::AfterList)?,
-            ),
-        ]),
+        families,
         ..ListedFaces::default()
     };
     let registered = BTreeMap::from([(
@@ -335,21 +371,12 @@ fn fallback_returns_strong_families_then_weak_ones_each_in_the_list_before_after
         read_faces(STATIC_FONTS)?,
     )]);
     let fonts = FontSet::new(registered, system_fonts(source));
-    let fallback = fonts.fallback(
-        &["weak after", "weak", "strong after", "strong"],
-        weighing(FaceWeight::new(600.0)),
-    );
+    let requested: Vec<_> = tiers.iter().rev().map(|&(name, ..)| name).collect();
+    let fallback = fonts.fallback(&requested, weighing(FaceWeight::new(600.0)));
     let weights: Vec<_> = fallback.found.iter().map(FontInstance::weight).collect();
-    assert_eq!(
-        weights,
-        [
-            FaceWeight::new(100.0),
-            FaceWeight::new(200.0),
-            FaceWeight::new(300.0),
-            FaceWeight::new(400.0),
-            FaceWeight::BOLD
-        ]
-    );
+    let tier_weights = tiers.iter().map(|&(_, weight, ..)| FaceWeight::new(weight));
+    let expected: Vec<_> = tier_weights.chain([FaceWeight::BOLD]).collect();
+    assert_eq!(weights, expected);
     Ok(())
 }
 

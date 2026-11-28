@@ -32,9 +32,11 @@ pub enum BindingStrength {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BindingPlace {
+    BeforeEveryList,
     #[default]
     InList,
     AfterList,
+    AtEndOfEveryList,
 }
 
 impl FamilyBinding {
@@ -56,8 +58,10 @@ impl BindingStrength {
 impl BindingPlace {
     const fn fallback_rank(self) -> u8 {
         match self {
-            Self::InList => 0,
-            Self::AfterList => 1,
+            Self::BeforeEveryList => 0,
+            Self::InList => 1,
+            Self::AfterList => 2,
+            Self::AtEndOfEveryList => 3,
         }
     }
 }
