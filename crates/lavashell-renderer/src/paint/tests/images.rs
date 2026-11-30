@@ -3,7 +3,8 @@ use super::*;
 use crate::DrawFailure;
 use crate::test_surfaces::TestSurface;
 use lavashell_draw::{
-    ImageBrush, ImageHandle, ImageSampling, ImageSource, WorkingColor, WorkingImage,
+    ImageBrush, ImageHandle, ImageId, ImageSampling, ImageSource, LARGEST_FRAMEBUFFER_PX,
+    WorkingColor, WorkingImage,
 };
 use lavashell_draw_image::{EncodedImage, LargestImage, encode_png};
 
@@ -11,6 +12,7 @@ const SIDE: u32 = 72;
 const BLUE: [u8; 3] = [48, 96, 144];
 
 struct EncodedPattern {
+    png: Arc<[u8]>,
     image: Image,
     decoded: WorkingImage,
 }
@@ -26,17 +28,19 @@ fn pattern(width: u32, height: u32) -> Result<EncodedPattern, TestError> {
             )
         })
         .collect::<Result<Vec<_>, TestError>>()?;
-    let png = encode_png(
+    let png: Arc<[u8]> = encode_png(
         &WorkingImage::from_pixels(PixelExtent::new(width, height)?, pixels)?,
         OutputColorSpace::SrgbRgba8,
-    )?;
+    )?
+    .into();
     let encoded = EncodedImage::read(&png)?;
     let largest = LargestImage {
         side: width.max(height),
     };
     Ok(EncodedPattern {
         decoded: encoded.decode(encoded.size(), largest)?,
-        image: Image::encoded(png, width, height),
+        image: Image::encoded(Arc::clone(&png), width, height),
+        png,
     })
 }
 
@@ -154,7 +158,7 @@ fn a_frame_or_an_image_without_area_draws_nothing() -> Result<(), TestError> {
     let flat = ImageFrame::new(0.dp(), 0.dp(), 0.dp(), 48.dp());
     let drawn = screen_showing(&pattern.image, destination, ImageFit::Frame(flat))?;
     assert_opaque_inside(&drawn, None);
-    let unmeasured = Image::encoded(pattern.image.data().clone(), 0, 0);
+    let unmeasured = Image::encoded(pattern.png, 0, 0);
     let drawn = screen_showing(&unmeasured, destination, ImageFit::cover())?;
     assert_opaque_inside(&drawn, None);
     Ok(())
@@ -163,7 +167,7 @@ fn a_frame_or_an_image_without_area_draws_nothing() -> Result<(), TestError> {
 #[test]
 fn an_image_that_declares_another_size_than_its_header_is_left_out() -> Result<(), TestError> {
     let pattern = pattern(70, 50)?;
-    let declared = Image::encoded(pattern.image.data().clone(), 35, 25);
+    let declared = Image::encoded(pattern.png, 35, 25);
     let screen = screen_showing(&declared, rect(3.0, 5.0, 64.0, 64.0), ImageFit::cover())?;
     assert_eq!(screen.painter.recorded_failures(DrawFailure::ImageSize), 1);
     assert_opaque_inside(&screen, None);
@@ -207,5 +211,143 @@ fn a_detached_stream_records_that_it_is_unbound_and_draws_nothing() -> Result<()
         1
     );
     assert_opaque_inside(&screen, None);
+    Ok(())
+}
+
+const TRANSLUCENT_SQUARE: [[u8; 4]; 4] = [
+    [48, 96, 144, 255],
+    [200, 40, 30, 128],
+    [20, 90, 220, 1],
+    [255, 255, 255, 0],
+];
+
+fn working_colour([red, green, blue, alpha]: [u8; 4]) -> WorkingPixel {
+    WorkingColor::from_srgb_u8(red, green, blue, alpha).to_premultiplied()
+}
+
+fn pixel_image(
+    pixels: &[[u8; 4]],
+    size: PixelSize,
+    format: PixelFormat,
+) -> Result<Image, TestError> {
+    Ok(Image::from_pixels(pixels.as_flattened(), size, format)?)
+}
+
+#[test]
+fn translucent_pixels_draw_the_working_colours_of_their_srgb_values() -> Result<(), TestError> {
+    let image = pixel_image(
+        &TRANSLUCENT_SQUARE,
+        TestSurface::new(2, 2).pixel_size(),
+        PixelFormat::StraightSrgbRgba8,
+    )?;
+    let drawn = screen_showing(&image, rect(8.0, 8.0, 48.0, 48.0), ImageFit::Stretch)?;
+    let expected = WorkingImage::from_pixels(
+        PixelExtent::new(2, 2)?,
+        TRANSLUCENT_SQUARE.map(working_colour).to_vec(),
+    )?;
+    let texels = [(0, 0), (1, 0), (0, 1), (1, 1)];
+    let inside_each_texel = [(10, 10), (53, 10), (10, 53), (53, 53)];
+    for ((column, row), (x, y)) in texels.into_iter().zip(inside_each_texel) {
+        assert_near(drawn.pixel(x, y), expected.pixel(column, row));
+    }
+    let by_hand = drawn_by_hand(ImageBrush {
+        image: decoded_source(expected, ImageSampling::Linear)?,
+        source: PixelRect::from_origin_size(0.0, 0.0, 2.0, 2.0)?,
+        destination: PixelRect::from_origin_size(8.0, 8.0, 48.0, 48.0)?,
+    })?;
+    assert_eq!(drawn.pixels(), by_hand.working().pixels());
+    Ok(())
+}
+
+#[test]
+fn pixels_whose_bytes_start_like_a_png_file_draw_as_pixels() -> Result<(), TestError> {
+    let signature = [[0x89, b'P', b'N', b'G'], [b'\r', b'\n', 0x1a, b'\n']];
+    let image = pixel_image(
+        &signature,
+        TestSurface::new(2, 1).pixel_size(),
+        PixelFormat::StraightSrgbRgba8,
+    )?;
+    let drawn = screen_showing(&image, rect(0.0, 0.0, 72.0, 36.0), ImageFit::Stretch)?;
+    assert_eq!(
+        drawn
+            .painter
+            .recorded_failures(DrawFailure::ImageUndecodable),
+        0
+    );
+    assert_near(drawn.pixel(2, 18), working_colour(signature[0]));
+    assert_near(drawn.pixel(69, 18), working_colour(signature[1]));
+    Ok(())
+}
+
+#[test]
+fn premultiplied_pixels_draw_like_the_straight_pixels_they_were_multiplied_from()
+-> Result<(), TestError> {
+    let third_of_full = 85;
+    let size = TestSurface::new(2, 1).pixel_size();
+    let shown = |pixels: &[[u8; 4]], format| {
+        screen_showing(
+            &pixel_image(pixels, size, format)?,
+            rect(4.0, 4.0, 64.0, 32.0),
+            ImageFit::Stretch,
+        )
+    };
+    let premultiplied = shown(
+        &[[10, 20, 85, third_of_full], [0, 0, 0, 0]],
+        PixelFormat::PremultipliedSrgbRgba8,
+    )?;
+    let straight = shown(
+        &[[30, 60, 255, third_of_full], [0, 0, 0, 0]],
+        PixelFormat::StraightSrgbRgba8,
+    )?;
+    assert_eq!(premultiplied.pixels(), straight.pixels());
+    Ok(())
+}
+
+#[test]
+fn pixels_wider_than_the_largest_image_are_left_out_as_too_many_pixels() -> Result<(), TestError> {
+    let width = u16::try_from(LARGEST_FRAMEBUFFER_PX + 1)?;
+    let pixels = vec![[255; 4]; usize::from(width)];
+    let image = pixel_image(
+        &pixels,
+        TestSurface::new(width, 1).pixel_size(),
+        PixelFormat::StraightSrgbRgba8,
+    )?;
+    let screen = screen_showing(&image, rect(8.0, 8.0, 48.0, 48.0), ImageFit::Stretch)?;
+    assert_eq!(
+        screen.painter.recorded_failures(DrawFailure::ImagePixels),
+        1
+    );
+    assert_opaque_inside(&screen, None);
+    Ok(())
+}
+
+#[test]
+fn a_pixel_image_keeps_its_decoded_pixels_across_frames_that_draw_it() -> Result<(), TestError> {
+    let image = pixel_image(
+        &TRANSLUCENT_SQUARE,
+        TestSurface::new(2, 2).pixel_size(),
+        PixelFormat::StraightSrgbRgba8,
+    )?;
+    let size = Size::new(Dp::new(f64::from(SIDE)), Dp::new(f64::from(SIDE)));
+    let commands = drawn_commands(size, |drawing| {
+        drawing.image(&image, rect(8.0, 8.0, 48.0, 48.0), ImageFit::Stretch);
+    });
+    let scene = tree([leaf(1, None, commands)?])?;
+    let mut screen = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
+    let mut decoded_in_each_frame = Vec::<ImageId>::new();
+    for _ in 0..3 {
+        screen.paint_all(&scene)?;
+        let decoded = screen
+            .painter
+            .images
+            .handle_of(&image)
+            .map_err(|error| error.failure())?;
+        decoded_in_each_frame.push(decoded.id());
+    }
+    assert!(
+        decoded_in_each_frame
+            .windows(2)
+            .all(|pair| pair[0] == pair[1])
+    );
     Ok(())
 }

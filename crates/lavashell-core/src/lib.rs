@@ -74,7 +74,8 @@ pub mod prelude {
     };
     pub use crate::gradient::{ColorStop, Gradient, GradientKind, TileMode};
     pub use crate::image::{
-        Anchor, Image, ImageFit, ImageFrame, ImagePlacement, StreamId, StreamImage,
+        Anchor, Image, ImageFit, ImageFrame, ImagePlacement, PixelFormat, PixelImageError,
+        StreamId, StreamImage,
     };
     pub use crate::input_method::{
         Capitalization, FieldPresses, FieldText, SessionId, TextAction, TextCommand, TextHints,

@@ -2,7 +2,7 @@
 
 use crate::{DrawFailure, Error, FramePlanError, InputCellsError, OutlineError};
 use lavashell_core::animation::{AnimationError, SpringError};
-use lavashell_core::prelude::NumberError;
+use lavashell_core::prelude::{NumberError, PixelImageError};
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::shape::PointsError;
@@ -38,6 +38,8 @@ pub enum TestError {
     Outline(#[from] OutlineError),
     #[error(transparent)]
     Number(#[from] NumberError),
+    #[error(transparent)]
+    PixelImage(#[from] PixelImageError),
     #[error(transparent)]
     Animation(#[from] AnimationError),
     #[error(transparent)]
