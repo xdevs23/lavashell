@@ -2,10 +2,11 @@
 use super::*;
 use crate::observers::{HostKey, KeyboardFocus};
 use crate::test_host::{FIELD_VIEWPORT, field_view, focus_field};
-use lavashell_core::geometry::{Point, Viewport};
+use lavashell_core::geometry::{Axis, Point, Viewport};
 use lavashell_core::keyboard::{Key, KeyStroke, Shortcut};
+use lavashell_core::platform::GestureThresholds;
 use lavashell_core::prelude::Modifier;
-use lavashell_core::ui::InputModifiers;
+use lavashell_core::ui::{DragInput, DragPhase, InputModifiers};
 use lavashell_core::units::Density;
 use lavashell_core::view::{InputEvent, View};
 use lavashell_core::window::{
@@ -349,5 +350,42 @@ fn a_press_that_begins_a_window_resize_starts_no_drag_gesture() -> TestResult {
     let (requests, gestured) = requests_of_a_press_dragged_across(frame, WindowControl::Resize)?;
     assert!((requests.iter()).any(|request| begins_resize(request, ResizeEdge::TopLeft)));
     assert!(!gestured);
+    Ok(())
+}
+
+#[test]
+fn an_input_sent_after_a_change_of_the_slop_is_handled_with_the_changed_slop() -> TestResult {
+    let drags = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&drags);
+    let size = Size::new(100.dp(), 100.dp());
+    let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        let recorded = Rc::clone(&recorded);
+        let record = move |input: DragInput| {
+            recorded.borrow_mut().push((input.phase, input.position.x));
+        };
+        let draggable_or_pressed = (Modifier::new().on_drag(Axis::Horizontal, record))
+            .on_activate(|_activation_is_not_tested| {});
+        ui.spacer(size.width, size.height, draggable_or_pressed);
+    });
+    let viewport = Viewport::new(size, Density::ONE);
+    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    let window = Window::new("window", "test.app").size(size.width, size.height);
+    let mut views = views_of(vec![SurfaceSetup::Window(window, view)], Capability::ALL)?;
+    let gestures = GestureThresholds {
+        slop: 20.dp(),
+        long_press: Duration::from_millis(500),
+        double_press: Duration::from_millis(300),
+    };
+    let beyond_the_supplied_slop_only = Point::new(25.dp(), 10.dp());
+    let beyond_the_changed_slop = Point::new(40.dp(), 10.dp());
+    views.play([
+        PlatformEvent::Settings(SettingsEvent::Gestures(gestures)),
+        pointer_enters(WINDOW),
+        press_primary(Point::new(10.dp(), 10.dp())),
+        pointer_moves(beyond_the_supplied_slop_only),
+        pointer_moves(beyond_the_changed_slop),
+    ])?;
+    let started = (DragPhase::Started, beyond_the_changed_slop.x);
+    assert_eq!(*drags.borrow(), [started]);
     Ok(())
 }

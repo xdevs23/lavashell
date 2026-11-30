@@ -20,7 +20,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
             PlatformEvent::Surface(id, event) => self.surface_event(id, event)?,
             PlatformEvent::Output(event) => self.output_event(event)?,
             PlatformEvent::Device(event) => self.device_event(event)?,
-            PlatformEvent::Settings(event) => self.surfaces.records_mut().change_settings(event),
+            PlatformEvent::Settings(event) => self.surfaces.records_mut().change_setting(event),
             PlatformEvent::Watch(event) => self.transfers.watches.handle(event),
             PlatformEvent::Clipboard(event) => self.transfers.clipboard.handle(event),
             PlatformEvent::DragTarget(event) => {

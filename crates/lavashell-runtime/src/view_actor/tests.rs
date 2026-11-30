@@ -8,16 +8,20 @@ use crate::test_renderer::TestBackend;
 use crate::watches::AfterReady;
 use crate::window::Window;
 use lavashell_actor::{Receiver, SystemClock, mailbox};
-use lavashell_core::geometry::Size;
+use lavashell_core::geometry::{Size, Viewport};
+use lavashell_core::local::Local;
 use lavashell_core::output::OutputRequest;
+use lavashell_core::platform::{AnimationSpeed, LayoutDirection, PlatformFacts};
 use lavashell_core::surface::SurfaceId;
-use lavashell_core::units::DpExt;
+use lavashell_core::units::{Density, DpExt};
+use lavashell_core::view::View;
 use lavashell_platform::{
-    Readiness, Role, SurfaceAppearance, SurfaceRequest, SurfaceSpec, WatchEvent, WatchId,
-    WatchRequest, WindowRole,
+    Readiness, Role, SettingsEvent, SurfaceAppearance, SurfaceRequest, SurfaceSpec, WatchEvent,
+    WatchId, WatchRequest, WindowRole,
 };
+use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
 use rustix::event::{EventfdFlags, eventfd};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::thread;
 
@@ -68,9 +72,8 @@ impl Views {
     }
 
     fn play(&mut self, events: impl IntoIterator<Item = PlatformEvent>) -> Result<(), TestError> {
-        for event in events {
-            self.actor.handle(ViewInput::Platform(event))?;
-        }
+        let batch = events.into_iter().map(ViewInput::Platform).collect();
+        self.actor.handle_batch(batch)?;
         self.actor.turn()?;
         Ok(())
     }
@@ -186,6 +189,44 @@ fn a_close_of_a_surface_that_is_unknown_changes_nothing() -> TestResult {
         }]
     ));
     assert!(!views.actor.finished());
+    Ok(())
+}
+
+thread_local! {
+    static LAYOUTS_AND_SPEEDS_SEEN: RefCell<Vec<(LayoutDirection, AnimationSpeed)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+static LAYOUT_AND_SPEED: Local<(LayoutDirection, AnimationSpeed)> =
+    Local::platform(record_layout_and_speed);
+
+fn record_layout_and_speed(facts: &PlatformFacts) -> (LayoutDirection, AnimationSpeed) {
+    let seen = (facts.layout_direction, facts.animation_speed);
+    LAYOUTS_AND_SPEEDS_SEEN.with_borrow_mut(|layouts_and_speeds| layouts_and_speeds.push(seen));
+    seen
+}
+
+#[test]
+fn the_settings_of_one_batch_reach_an_open_view_together() -> TestResult {
+    let size = Size::new(100.dp(), 100.dp());
+    let supplied = lavashell_test_fixtures::facts();
+    let initial = (supplied.layout_direction, supplied.animation_speed);
+    let mut view = View::new(supplied, |ui| {
+        let _read_to_follow_the_platform = ui.local(&LAYOUT_AND_SPEED);
+    });
+    let viewport = Viewport::new(size, Density::ONE);
+    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    let window = Window::new("window", "test.app").size(size.width, size.height);
+    let mut views = views_of(vec![SurfaceSetup::Window(window, view)], Capability::ALL)?;
+    let settings = [
+        SettingsEvent::LayoutDirection(LayoutDirection::RightToLeft),
+        SettingsEvent::AnimationSpeed(AnimationSpeed::Off),
+    ];
+    views.play(settings.map(PlatformEvent::Settings))?;
+    assert_eq!(
+        LAYOUTS_AND_SPEEDS_SEEN.take(),
+        [initial, (LayoutDirection::RightToLeft, AnimationSpeed::Off)]
+    );
     Ok(())
 }
 

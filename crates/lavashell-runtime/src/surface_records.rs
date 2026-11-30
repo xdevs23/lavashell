@@ -132,8 +132,11 @@ impl SurfaceRecords {
         Some(SurfaceRequest::Destroy(surface))
     }
 
-    pub fn change_settings(&mut self, event: SettingsEvent) {
+    pub fn change_setting(&mut self, event: SettingsEvent) {
         self.settings.change(event);
+    }
+
+    pub fn provide_settings(&self) {
         let open = (self.records.values()).filter(|record| record.lifecycle.is_open());
         self.settings
             .provide(open.map(|record| (&record.view, &record.supplied)));

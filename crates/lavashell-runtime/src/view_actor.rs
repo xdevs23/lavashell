@@ -236,11 +236,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 self.request(PlatformRequest::Watch(request))?;
             }
             match inputs.take_until(self.take_deadline())? {
-                Arrival::Items(items) => {
-                    for input in items {
-                        self.handle(input)?;
-                    }
-                }
+                Arrival::Items(items) => self.handle_batch(items)?,
                 Arrival::DeadlinePassed => {}
                 Arrival::SendersGone => return Err(ViewError::Stopped(Stopped::Platform)),
             }
@@ -280,14 +276,10 @@ impl<P: RenderedPlatform> ViewActor<P> {
             let Arrival::Items(items) = inputs.take_until(None)? else {
                 return Err(ViewError::Stopped(part));
             };
-            let mut stopped = false;
-            for input in items {
-                match input {
-                    ViewInput::Stopped(ended) if ended == part => stopped = true,
-                    input => self.handle(input)?,
-                }
-            }
-            if stopped {
+            let (stops_of_part, items): (Vec<_>, Vec<_>) = (items.into_iter())
+                .partition(|input| matches!(input, ViewInput::Stopped(ended) if *ended == part));
+            self.handle_batch(items)?;
+            if !stops_of_part.is_empty() {
                 return Ok(());
             }
         }
@@ -339,6 +331,19 @@ impl<P: RenderedPlatform> ViewActor<P> {
         Ok(())
     }
 
+    fn handle_batch(&mut self, inputs: Vec<ViewInput>) -> Result<(), ViewError> {
+        let mut inputs = inputs.into_iter().peekable();
+        while let Some(input) = inputs.next() {
+            let ends_run_of_settings =
+                changes_settings(&input) && !inputs.peek().is_some_and(changes_settings);
+            self.handle(input)?;
+            if ends_run_of_settings {
+                self.surfaces.records().provide_settings();
+            }
+        }
+        Ok(())
+    }
+
     fn handle(&mut self, input: ViewInput) -> Result<(), ViewError> {
         match input {
             ViewInput::Platform(event) => self.platform_event(event),
@@ -384,6 +389,10 @@ impl<P: RenderedPlatform> ViewActor<P> {
         }
         Ok(())
     }
+}
+
+fn changes_settings(input: &ViewInput) -> bool {
+    matches!(input, ViewInput::Platform(PlatformEvent::Settings(_)))
 }
 
 fn choose_redraw(setup: &RuntimeSetup, shows_scene: bool) -> RedrawPolicy {
