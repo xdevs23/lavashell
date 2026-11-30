@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[package]
+name = "lavashell-draw-glass"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.lavashell]
+kind = "program"
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+lavashell-draw.workspace = true
+lavashell-store.workspace = true
+libm.workspace = true
