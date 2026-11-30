@@ -15,7 +15,9 @@ pub trait PresentationBackend {
         Vec::new()
     }
 
-    fn feature_requests(&self) -> DeviceFeatureRequests;
+    fn feature_requests(&self) -> DeviceFeatureRequests {
+        DeviceFeatureRequests::default()
+    }
 
     fn supports(
         &self,
@@ -49,10 +51,6 @@ impl HeadlessPresentation {
 impl PresentationBackend for HeadlessPresentation {
     fn surface_extension(&self) -> Option<&'static CStr> {
         self.surface_extension
-    }
-
-    fn feature_requests(&self) -> DeviceFeatureRequests {
-        DeviceFeatureRequests::default()
     }
 
     fn supports(

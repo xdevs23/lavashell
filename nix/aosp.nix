@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 {
   toolchain,
-  skia,
   root,
   buildLayers,
   aospRoundTrip,
@@ -60,7 +59,6 @@ let
     {
       "CARGO_TARGET_${variable}_LINKER" = clang;
       "CC_${suffix}" = clang;
-      "CXX_${suffix}" = "${clang}++";
       "AR_${suffix}" = "${llvmRoot}/bin/llvm-ar";
       "CARGO_TARGET_${variable}_RUSTFLAGS" = lib.concatStringsSep " " [
         "-C link-arg=-Wl,-z,max-page-size=${toString pageSize}"
@@ -71,10 +69,7 @@ let
     ANDROID_HOME = sdkRoot;
     ANDROID_NDK_HOME = ndkRoot;
   };
-  cargoTools = [
-    pkgs.clang
-    pkgs.pkg-config
-  ];
+  cargoTools = [ pkgs.pkg-config ];
   packagingTools = [
     pkgs.zip
     pkgs.jdk17
@@ -117,20 +112,15 @@ let
   crossBuild =
     {
       target,
-      skiaBuilds ? skia,
       nativeBuildInputs ? [ ],
       ...
     }@package:
     rustPlatform.buildRustPackage (
-      removeAttrs package [
-        "target"
-        "skiaBuilds"
-      ]
+      removeAttrs package [ "target" ]
       // {
         inherit (sources) version;
         inherit (sources.sourceAndCargoDeps roundTripWorkspace) src cargoDeps;
         nativeBuildInputs = cargoTools ++ nativeBuildInputs;
-        buildInputs = [ skiaBuilds.${target} ];
         env = buildEnvironment target;
         doCheck = false;
         dontFixup = true;
@@ -194,7 +184,6 @@ let
           target = emulatorTarget;
         }
       } "$out/share/licenses/lavashell/rust-crates.txt"
-      ${skia.${emulatorTarget}.installLicenses ''"$out/share/licenses/skia"''}
       install -Dm444 -t "$out/share/licenses/kotlin-stdlib" ${lib.escapeShellArgs kotlinStdlibLicenses}
       runHook postInstall
     '';
@@ -219,7 +208,6 @@ let
       // {
         pname = "lavashell-aosp-clippy-${target}";
         inherit target;
-        skiaBuilds = lib.mapAttrs (_: build: build.withEmptyLibraries) skia;
         nativeBuildInputs = artifactRecord.nativeBuildInputs;
         dontBuild = true;
         installPhase = ''
@@ -266,14 +254,6 @@ in
       ]
       ++ cargoTools
       ++ packagingTools;
-      shellHook = skia.${deviceTarget}.shellHook;
     }
-    // lib.mapAttrs' (
-      buildTarget: build:
-      let
-        variable = lib.toUpper (underscored buildTarget);
-      in
-      lib.nameValuePair "LAVASHELL_SKIA_ACTIVATE_${variable}" build.activate
-    ) skia
   );
 }

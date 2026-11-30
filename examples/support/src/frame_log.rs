@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
+use lavashell::core::frame::PresentationFlag;
+use lavashell::prelude::*;
 use lavashell::renderer::FrameTiming;
-use lavashell::{core::frame::PresentationFlag, prelude::*};
 use serde::Serialize;
 use std::{
     cell::RefCell,
@@ -29,7 +30,7 @@ fn on_platform(app: App) -> Result<(), Error> {
 
 pub struct FrameLog {
     path: Option<OsString>,
-    reports: Rc<RefCell<Vec<FrameReport>>>,
+    rows: Rc<RefCell<Vec<FrameRow>>>,
 }
 
 impl FrameLog {
@@ -41,17 +42,17 @@ impl FrameLog {
     fn observed(app: App, mut observer: Option<Box<dyn FnMut(FrameReport)>>) -> (App, Self) {
         let frame_log = Self {
             path: std::env::var_os("LAVASHELL_FRAME_LOG"),
-            reports: Rc::default(),
+            rows: Rc::default(),
         };
         let app = app.frame_timing(frame_log.frame_timing());
-        let log = (frame_log.path.is_some()).then(|| frame_log.reports.clone());
+        let log = (frame_log.path.is_some()).then(|| frame_log.rows.clone());
         let app = if observer.is_some() || log.is_some() {
             app.frame_observer(move |report| {
+                if let Some(log) = &log {
+                    log.borrow_mut().push(FrameRow::from(&report));
+                }
                 if let Some(observer) = &mut observer {
                     observer(report);
-                }
-                if let Some(log) = &log {
-                    log.borrow_mut().push(report);
                 }
             })
         } else {
@@ -70,17 +71,16 @@ impl FrameLog {
 
     pub fn write(self) -> Result<(), Error> {
         match self.path {
-            Some(path) => write_frame_reports(&path, &self.reports.borrow()),
+            Some(path) => write_frame_rows(&path, &self.rows.borrow()),
             None => Ok(()),
         }
     }
 }
 
-fn write_frame_reports(path: &OsStr, reports: &[FrameReport]) -> Result<(), Error> {
+fn write_frame_rows(path: &OsStr, rows: &[FrameRow]) -> Result<(), Error> {
     let mut file = csv::Writer::from_path(path).map_err(Error::CreateFrameLog)?;
-    for report in reports {
-        file.serialize(FrameRow::from(report))
-            .map_err(Error::WriteFrameReport)?;
+    for row in rows {
+        file.serialize(row).map_err(Error::WriteFrameReport)?;
     }
     file.flush().map_err(Error::FlushFrameLog)
 }
@@ -102,9 +102,9 @@ struct FrameRow {
     animation_delta_ns: Option<u128>,
     display_delta_ns: Option<u128>,
     animation_error_ns: Option<i128>,
-    render_ns: Option<u128>,
     view_cpu_ns: Option<u128>,
     render_cpu_ns: Option<u128>,
+    cpu_clock_failed: Option<u8>,
     root_compositions: Option<u64>,
     component_compositions: Option<u64>,
     painted_components: Option<u64>,
@@ -117,6 +117,7 @@ struct FrameRow {
     skipped_leaves: Option<u64>,
     cache_bytes: Option<usize>,
     damaged_pixels: Option<u64>,
+    draw_failures: Option<u64>,
     scene_generation: Option<u64>,
     gpu_sequence: Option<u64>,
     gpu_ns: Option<u128>,
@@ -126,10 +127,12 @@ impl From<&FrameReport> for FrameRow {
     fn from(report: &FrameReport) -> Self {
         let has = |flag| report.flags.map(|flags| u8::from(flags.contains(flag)));
         let metrics = report.metrics;
-        let submission = report.submission;
+        let submission = report.submission.as_ref();
         let view = submission.map(|s| s.view);
         let render = submission.map(|s| s.render);
         let gpu = submission.and_then(|s| s.gpu);
+        let view_cpu = submission.map(|s| s.view_cpu_time);
+        let render_cpu = submission.map(|s| s.render_cpu_time);
         Self {
             surface: report.surface.get(),
             sequence: report.timing.sequence,
@@ -146,9 +149,10 @@ impl From<&FrameReport> for FrameRow {
             animation_delta_ns: metrics.map(|m| m.animation_step.as_nanos()),
             display_delta_ns: metrics.map(|m| m.display_step.as_nanos()),
             animation_error_ns: metrics.map(|m| m.animation_error_ns),
-            render_ns: submission.map(|s| s.render_cost.as_nanos()),
-            view_cpu_ns: submission.map(|s| s.view_cpu_time.as_nanos()),
-            render_cpu_ns: submission.map(|s| s.render_cpu_time.as_nanos()),
+            view_cpu_ns: view_cpu.and_then(Result::ok).map(|time| time.as_nanos()),
+            render_cpu_ns: render_cpu.and_then(Result::ok).map(|time| time.as_nanos()),
+            cpu_clock_failed: submission
+                .map(|s| u8::from(s.view_cpu_time.is_err() || s.render_cpu_time.is_err())),
             root_compositions: view.map(|v| v.root_compositions),
             component_compositions: view.map(|v| v.component_compositions),
             painted_components: view.map(|v| v.painted_components),
@@ -161,9 +165,13 @@ impl From<&FrameReport> for FrameRow {
             skipped_leaves: render.map(|r| r.skipped_leaves),
             cache_bytes: render.map(|r| r.cache_bytes),
             damaged_pixels: render.map(|r| r.damaged_pixels),
+            draw_failures: submission.map(|s| s.draw_failures.total()),
             scene_generation: submission.and_then(|s| s.scene),
             gpu_sequence: gpu.map(|gpu| gpu.sequence),
             gpu_ns: gpu.map(|gpu| gpu.elapsed.as_nanos()),
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

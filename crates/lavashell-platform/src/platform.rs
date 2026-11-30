@@ -14,7 +14,7 @@ mod stand_in;
 pub trait Platform: Sized + Send + 'static {
     type Setup;
     type Error: std::error::Error + Send + 'static;
-    type Backend: RendererBackend;
+    type Backend: Backend;
     type Control: SurfaceControl;
 
     fn connect(setup: Self::Setup) -> Result<Connection<Self>, Self::Error>;
@@ -23,6 +23,13 @@ pub trait Platform: Sized + Send + 'static {
 
     fn serve(self, links: PlatformLinks<Self::Control, Self::Backend>) -> Result<(), Self::Error>;
 }
+
+pub trait RenderedPlatform:
+    Platform<Backend: RendererBackend<<Self as Platform>::Control>>
+{
+}
+
+impl<P> RenderedPlatform for P where P: Platform<Backend: RendererBackend<<P as Platform>::Control>> {}
 
 pub struct Connection<P: Platform> {
     pub platform: P,

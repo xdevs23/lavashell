@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::NativeMethodError;
-use crate::pane::{Pane, run_pane};
+use crate::pane::{Pane, pane_app};
 use lavashell_actor::{Receiver, Sender, mailbox};
 use lavashell_aosp::{
     AospHost, AospStreams, BufferSizes, HardwareBufferMemory, HostConfiguration, HostDisplay,
@@ -8,8 +8,9 @@ use lavashell_aosp::{
 };
 use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::prelude::*;
-use lavashell_renderer::{Latch, Painter, Stream, skia};
-use lavashell_renderer_vulkan::{ForeignAlpha, ForeignImporter};
+use lavashell_draw::ExternalAlpha;
+use lavashell_renderer::{DrawFailure, DrawFailures, Latch, Painter, Stream};
+use lavashell_renderer_vulkan::ForeignImporter;
 use lavashell_vulkan::{ForeignFormat, ForeignMemory};
 use ndk::hardware_buffer::{HardwareBuffer, HardwareBufferRef, HardwareBufferUsage};
 use ndk::media::image_reader::{AcquireResult, Image, ImageFormat, ImageReader};
@@ -23,15 +24,59 @@ pub struct StreamRoundTrip {
     run: Run,
     target: TargetReader,
     stream: StreamId,
-    pane: skia::IRect,
-    requested: Sender<Pane>,
+    pane: PaneLengths,
     arrived: mpsc::Receiver<()>,
     wakes: u32,
     image: Option<StreamImage>,
 }
 
+#[derive(Clone, Copy)]
+struct PaneLengths {
+    width: i32,
+    height: i32,
+}
+
+impl PaneLengths {
+    const fn middle_column(self) -> i32 {
+        self.width / 2
+    }
+
+    const fn center(self) -> TargetPixel {
+        TargetPixel {
+            x: self.middle_column(),
+            y: self.height / 2,
+        }
+    }
+
+    const fn centers_of_halves(self) -> [TargetPixel; 2] {
+        let middle = self.middle_column();
+        let y = self.height / 2;
+        [
+            TargetPixel { x: middle / 2, y },
+            TargetPixel {
+                x: middle + (self.width - middle) / 2,
+                y,
+            },
+        ]
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TargetPixel {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Copy)]
+pub struct ShownColor {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+    pub alpha: u8,
+}
+
 pub struct DetachedRender {
-    pub shown: skia::Color,
+    pub shown: ShownColor,
     pub found_by_second_detach: bool,
 }
 
@@ -50,14 +95,16 @@ impl StreamRoundTrip {
         animation_speed: AnimationSpeed,
     ) -> Result<Self, NativeMethodError> {
         let (width, height) = sizes.default_lengths();
-        let (mut target, ended) = TargetReader::new(width, height)?;
+        let (target, target_events) = TargetReader::new(width, height)?;
         let window = (target.reader.window()).map_err(NativeMethodError::CreateTarget)?;
-        let (requested, panes) = mailbox();
         let size = Size::from_px(width.px(), height.px(), display.density);
         let host = AospHost::new(display, configuration, animation_speed);
-        let run = Run::start(host, size, panes, ended)?;
+        let run = Run::start(host, size, target_events)?;
         run.host.surface_created(NativeWindow::new(window));
-        target.read_next_frame(|_| Ok(()))?;
+        run.show(Pane::Empty);
+        target
+            .read_shown_pane(|_| Ok(()))?
+            .into_read_leaving_out_only(&[])?;
         let (notify, arrived) = mpsc::channel();
         let stream = run_on_streams(&run.host, move |streams, _| {
             (attach_stream(streams, sizes, format, notify)).map_err(NativeMethodError::SetUp)
@@ -66,8 +113,7 @@ impl StreamRoundTrip {
             run,
             target,
             stream,
-            pane: skia::IRect::from_wh(width, height),
-            requested,
+            pane: PaneLengths { width, height },
             arrived,
             wakes: 0,
             image: None,
@@ -148,28 +194,29 @@ impl StreamRoundTrip {
         }
     }
 
-    pub fn render(&mut self) -> Result<skia::Color, NativeMethodError> {
-        let image = (self.image.clone()).ok_or(NativeMethodError::NothingLatched)?;
-        self.show(Pane::Whole(image));
-        let center = find_center(self.pane);
-        self.target
-            .read_next_frame(|frame| read_pixel(frame, center))
+    pub fn render(&mut self) -> Result<ShownColor, NativeMethodError> {
+        self.render_whole()?.into_read_leaving_out_only(&[])
     }
 
-    pub fn render_grouped(&mut self, opacity: f64) -> Result<[skia::Color; 2], NativeMethodError> {
+    fn render_whole(&mut self) -> Result<ShownPane<ShownColor>, NativeMethodError> {
         let image = (self.image.clone()).ok_or(NativeMethodError::NothingLatched)?;
-        let pane = self.pane;
-        let middle = find_center(pane).x;
-        let left = skia::IRect::new(pane.left, pane.top, middle, pane.bottom);
-        let right = skia::IRect::new(middle, pane.top, pane.right, pane.bottom);
+        self.show(Pane::Whole(image));
+        let center = self.pane.center();
+        self.target
+            .read_shown_pane(|frame| read_pixel(frame, center))
+    }
+
+    pub fn render_grouped(&mut self, opacity: f64) -> Result<[ShownColor; 2], NativeMethodError> {
+        let image = (self.image.clone()).ok_or(NativeMethodError::NothingLatched)?;
         self.show(Pane::Grouped {
             image,
             opacity,
-            shift: left.width().px(),
+            shift: self.pane.middle_column().px(),
         });
-        let (left, right) = (find_center(left), find_center(right));
+        let [left, right] = self.pane.centers_of_halves();
         self.target
-            .read_next_frame(|frame| Ok([read_pixel(frame, left)?, read_pixel(frame, right)?]))
+            .read_shown_pane(|frame| Ok([read_pixel(frame, left)?, read_pixel(frame, right)?]))?
+            .into_read_leaving_out_only(&[])
     }
 
     pub fn detach_and_render(&mut self) -> Result<DetachedRender, NativeMethodError> {
@@ -177,7 +224,8 @@ impl StreamRoundTrip {
             return Err(NativeMethodError::DetachUnattached);
         }
         self.clear_pane()?;
-        let shown = self.render()?;
+        let shown =
+            (self.render_whole()?).into_read_leaving_out_only(&[DrawFailure::StreamUnbound])?;
         let found_by_second_detach = self.detach_stream()? == Detachment::Detached;
         Ok(DetachedRender {
             shown,
@@ -197,11 +245,11 @@ impl StreamRoundTrip {
 
     fn clear_pane(&mut self) -> Result<(), NativeMethodError> {
         self.show(Pane::Empty);
-        self.target.read_next_frame(|_| Ok(()))
+        (self.target.read_shown_pane(|_| Ok(()))?).into_read_leaving_out_only(&[])
     }
 
     fn show(&self, pane: Pane) {
-        let _ended_run_fails_the_next_read = self.requested.push(pane);
+        self.run.show(pane);
     }
 
     fn on_stream<T, F>(&self, task: F) -> Result<T, NativeMethodError>
@@ -230,7 +278,7 @@ fn read_format(
 ) -> Result<ForeignFormat, NativeMethodError> {
     let description = buffer.describe();
     let size = PixelSize::new(description.width, description.height);
-    let memory = HardwareBufferMemory::read(importer, buffer, size, ForeignAlpha::Premultiplied)
+    let memory = HardwareBufferMemory::read(importer, buffer, size, ExternalAlpha::Premultiplied)
         .map_err(NativeMethodError::BufferFormat)?
         .ok_or(NativeMethodError::UnimportableBuffer)?;
     Ok(memory.description().format)
@@ -280,50 +328,84 @@ impl SentBuffer {
 unsafe impl Send for SentBuffer {}
 
 enum TargetEvent {
-    Presented,
+    PaneShown(DrawFailures),
     RunEnded(Result<(), NativeMethodError>),
 }
 
 struct Run {
     host: AospHost,
-    thread: Option<JoinHandle<()>>,
+    serving: Option<Serving>,
+}
+
+struct Serving {
+    requested: Sender<Pane>,
+    thread: JoinHandle<()>,
 }
 
 fn serve_pane(
     host: AospHost,
     size: Size,
     requested: Receiver<Pane>,
+    events: mpsc::Sender<TargetEvent>,
 ) -> Result<(), NativeMethodError> {
-    host.serve(|link| run_pane(size, requested, link))
-        .map_err(NativeMethodError::Serve)?
+    let delivered = move |left_out| {
+        let _closed_target_awaits_no_pane = events.send(TargetEvent::PaneShown(left_out));
+    };
+    host.serve(|link| {
+        let app = pane_app(size, requested, delivered).map_err(NativeMethodError::AddWindow)?;
+        lavashell::run(app, link).map_err(NativeMethodError::Run)
+    })
+    .map_err(NativeMethodError::Serve)?
 }
 
 impl Run {
     fn start(
         host: AospHost,
         size: Size,
-        requested: Receiver<Pane>,
-        ended: mpsc::Sender<TargetEvent>,
+        target_events: mpsc::Sender<TargetEvent>,
     ) -> Result<Self, NativeMethodError> {
+        let (requested, panes) = mailbox();
         let served = host.clone();
         let thread = (thread::Builder::new().name("round trip".to_owned()))
             .spawn(move || {
-                let outcome = serve_pane(served, size, requested);
-                let _round_trip_left = ended.send(TargetEvent::RunEnded(outcome));
+                let outcome = serve_pane(served, size, panes, target_events.clone());
+                let _round_trip_left = target_events.send(TargetEvent::RunEnded(outcome));
             })
             .map_err(NativeMethodError::SpawnRun)?;
         Ok(Self {
             host,
-            thread: Some(thread),
+            serving: Some(Serving { requested, thread }),
         })
+    }
+
+    fn show(&self, pane: Pane) {
+        if let Some(serving) = &self.serving {
+            let _ended_run_fails_the_next_read = serving.requested.push(pane);
+        }
     }
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
         self.host.surface_destroyed();
-        if let Some(thread) = self.thread.take() {
+        if let Some(Serving { requested, thread }) = self.serving.take() {
+            drop(requested);
             let _panic_fails_the_test_without_a_result = thread.join();
+        }
+    }
+}
+
+struct ShownPane<T> {
+    read: T,
+    left_out: DrawFailures,
+}
+
+impl<T> ShownPane<T> {
+    fn into_read_leaving_out_only(self, expected: &[DrawFailure]) -> Result<T, NativeMethodError> {
+        if (self.left_out.iter()).all(|(failure, _)| expected.contains(&failure)) {
+            Ok(self.read)
+        } else {
+            Err(NativeMethodError::PaneDrawsLeftOut(self.left_out))
         }
     }
 }
@@ -339,42 +421,39 @@ impl TargetReader {
         height: i32,
     ) -> Result<(Self, mpsc::Sender<TargetEvent>), NativeMethodError> {
         let usage = HardwareBufferUsage::CPU_READ_OFTEN | HardwareBufferUsage::GPU_COLOR_OUTPUT;
-        let acquired_frames = 1;
-        let mut reader = ImageReader::new_with_usage(
+        let held_while_skipping_to_the_latest = 2;
+        let reader = ImageReader::new_with_usage(
             width,
             height,
             ImageFormat::RGBA_8888,
             usage,
-            acquired_frames,
+            held_while_skipping_to_the_latest,
         )
         .map_err(NativeMethodError::CreateTarget)?;
-        let (ended, events) = mpsc::channel();
-        let presented = ended.clone();
-        reader
-            .set_image_listener(Box::new(move |_| {
-                let _closed_target_awaits_no_frames = presented.send(TargetEvent::Presented);
-            }))
-            .map_err(NativeMethodError::CreateTarget)?;
-        Ok((Self { reader, events }, ended))
+        let (target_events, events) = mpsc::channel();
+        Ok((Self { reader, events }, target_events))
     }
 
-    fn read_next_frame<T>(
-        &mut self,
+    fn read_shown_pane<T>(
+        &self,
         read: impl FnOnce(&Image) -> Result<T, NativeMethodError>,
-    ) -> Result<T, NativeMethodError> {
-        match (self.events.recv()).map_err(NativeMethodError::AwaitNotification)? {
-            TargetEvent::Presented => {}
+    ) -> Result<ShownPane<T>, NativeMethodError> {
+        let left_out = match (self.events.recv()).map_err(NativeMethodError::AwaitNotification)? {
+            TargetEvent::PaneShown(left_out) => left_out,
             TargetEvent::RunEnded(outcome) => {
                 outcome?;
                 return Err(NativeMethodError::RunEndedEarly);
             }
-        }
-        match (self.reader.acquire_next_image()).map_err(NativeMethodError::ReadTarget)? {
-            AcquireResult::Image(frame) => read(&frame),
-            AcquireResult::NoBufferAvailable | AcquireResult::MaxImagesAcquired => {
-                Err(NativeMethodError::NoTargetFrame)
-            }
-        }
+        };
+        let acquired =
+            (self.reader.acquire_latest_image()).map_err(NativeMethodError::ReadTarget)?;
+        let AcquireResult::Image(frame) = acquired else {
+            return Err(NativeMethodError::NoTargetFrame);
+        };
+        Ok(ShownPane {
+            read: read(&frame)?,
+            left_out,
+        })
     }
 
     fn finish(self) -> Result<(), NativeMethodError> {
@@ -400,19 +479,23 @@ fn wait_until_signalled(fence: BorrowedFd<'_>) -> Result<(), NativeMethodError> 
     }
 }
 
-fn find_center(area: skia::IRect) -> skia::IPoint {
-    skia::IPoint::new(area.left + area.width() / 2, area.top + area.height() / 2)
-}
-
-fn read_pixel(frame: &Image, at: skia::IPoint) -> Result<skia::Color, NativeMethodError> {
+fn read_pixel(frame: &Image, at: TargetPixel) -> Result<ShownColor, NativeMethodError> {
     let row = (frame.plane_row_stride(0)).map_err(NativeMethodError::ReadTarget)?;
     let step = (frame.plane_pixel_stride(0)).map_err(NativeMethodError::ReadTarget)?;
     let data = frame.plane_data(0).map_err(NativeMethodError::ReadTarget)?;
     let [Ok(x), Ok(y), Ok(row), Ok(step)] = [at.x, at.y, row, step].map(usize::try_from) else {
         return Err(NativeMethodError::PixelOutside(at));
     };
-    let Some(&[red, green, blue, alpha, ..]) = data.get(y * row + x * step..) else {
+    let start = (y.checked_mul(row))
+        .and_then(|row_start| row_start.checked_add(x.checked_mul(step)?))
+        .ok_or(NativeMethodError::PixelOutside(at))?;
+    let Some(&[red, green, blue, alpha, ..]) = data.get(start..) else {
         return Err(NativeMethodError::PixelOutside(at));
     };
-    Ok(skia::Color::from_argb(alpha, red, green, blue))
+    Ok(ShownColor {
+        red,
+        green,
+        blue,
+        alpha,
+    })
 }

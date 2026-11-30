@@ -4,6 +4,7 @@ mod outlines;
 
 use crate::Error;
 pub use back_gesture::{BackGesture, BackMotion, Page};
+use lavashell::core::frame::ThreadCpuClockError;
 use lavashell::prelude::*;
 use lavashell_example_support::{Theme, ThemeChoice, icon, lucide};
 pub use outlines::Shape;
@@ -48,7 +49,7 @@ pub struct Demo {
     pub timeline: Animation<f64>,
     pub paused: State<bool>,
     pub time: State<FrameTime>,
-    pub render_cost: State<Duration>,
+    pub render_cpu_time: State<Result<Duration, ThreadCpuClockError>>,
     pub back: BackGesture,
     pub icons: HeaderIcons,
     pub theme: Theme,
@@ -90,7 +91,7 @@ impl Demo {
             timeline: Animation::new(0.0).map_err(Error::Motion)?,
             paused: State::new(false),
             time: State::new(FrameTime::default()),
-            render_cost: State::new(Duration::ZERO),
+            render_cpu_time: State::new(Ok(Duration::ZERO)),
             back: BackGesture::new().map_err(Error::Motion)?,
             icons: HeaderIcons::decode()?,
             theme: Theme::new(theme)?,

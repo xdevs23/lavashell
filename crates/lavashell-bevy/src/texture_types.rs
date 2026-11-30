@@ -10,6 +10,52 @@ struct UsageMapping {
     image: vk::ImageUsageFlags,
 }
 
+struct FormatMapping {
+    texture: wgpu::TextureFormat,
+    image: vk::Format,
+    color_space: vk::ColorSpaceKHR,
+}
+
+const fn format(
+    texture: wgpu::TextureFormat,
+    image: vk::Format,
+    color_space: vk::ColorSpaceKHR,
+) -> FormatMapping {
+    FormatMapping {
+        texture,
+        image,
+        color_space,
+    }
+}
+
+static FORMAT_MAPPINGS: [FormatMapping; 5] = [
+    format(
+        wgpu::TextureFormat::Rgba8Unorm,
+        vk::Format::R8G8B8A8_UNORM,
+        vk::ColorSpaceKHR::SRGB_NONLINEAR,
+    ),
+    format(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        vk::Format::R8G8B8A8_SRGB,
+        vk::ColorSpaceKHR::SRGB_NONLINEAR,
+    ),
+    format(
+        wgpu::TextureFormat::Bgra8Unorm,
+        vk::Format::B8G8R8A8_UNORM,
+        vk::ColorSpaceKHR::SRGB_NONLINEAR,
+    ),
+    format(
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+        vk::Format::B8G8R8A8_SRGB,
+        vk::ColorSpaceKHR::SRGB_NONLINEAR,
+    ),
+    format(
+        wgpu::TextureFormat::Rgba16Float,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT,
+    ),
+];
+
 static USAGE_MAPPINGS: [UsageMapping; 5] = [
     UsageMapping {
         texture: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -51,14 +97,17 @@ pub(crate) fn image_description(
 }
 
 pub(crate) fn vulkan_format(format: wgpu::TextureFormat) -> Result<vk::Format, Error> {
-    match format {
-        wgpu::TextureFormat::Rgba8Unorm => Ok(vk::Format::R8G8B8A8_UNORM),
-        wgpu::TextureFormat::Rgba8UnormSrgb => Ok(vk::Format::R8G8B8A8_SRGB),
-        wgpu::TextureFormat::Bgra8Unorm => Ok(vk::Format::B8G8R8A8_UNORM),
-        wgpu::TextureFormat::Bgra8UnormSrgb => Ok(vk::Format::B8G8R8A8_SRGB),
-        wgpu::TextureFormat::Rgba16Float => Ok(vk::Format::R16G16B16A16_SFLOAT),
-        other => Err(Error::TextureFormat(other)),
-    }
+    format_mapping(format).map(|mapping| mapping.image)
+}
+
+pub(crate) fn color_space(format: wgpu::TextureFormat) -> Result<vk::ColorSpaceKHR, Error> {
+    format_mapping(format).map(|mapping| mapping.color_space)
+}
+
+fn format_mapping(format: wgpu::TextureFormat) -> Result<&'static FormatMapping, Error> {
+    (FORMAT_MAPPINGS.iter())
+        .find(|mapping| mapping.texture == format)
+        .ok_or(Error::TextureFormat(format))
 }
 
 pub(crate) fn vulkan_usage(usage: wgpu::TextureUsages) -> Result<vk::ImageUsageFlags, Error> {

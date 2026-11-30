@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::failure::FailedDraw;
-use crate::{DrawFailure, Error, InputSizeError, OutlineError, SkslDiagnostic};
+use crate::{DrawFailure, Error, FramePlanError, InputCellsError, OutlineError};
+use lavashell_core::animation::{AnimationError, SpringError};
 use lavashell_core::prelude::NumberError;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
@@ -9,6 +9,7 @@ use lavashell_core::shape::PointsError;
 use lavashell_test_fixtures::FrameFailure;
 use log::SetLoggerError;
 use std::array::TryFromSliceError;
+use std::convert::Infallible;
 use std::num::TryFromIntError;
 
 #[derive(Debug, thiserror::Error)]
@@ -16,11 +17,9 @@ pub enum TestError {
     #[error(transparent)]
     Renderer(#[from] Error),
     #[error(transparent)]
-    Draw(#[from] FailedDraw),
+    FramePlan(#[from] FramePlanError<Infallible>),
     #[error(transparent)]
     DrawFailure(#[from] DrawFailure),
-    #[error(transparent)]
-    Sksl(#[from] SkslDiagnostic),
     #[error(transparent)]
     Scene(#[from] ApplyError),
     #[error(transparent)]
@@ -30,17 +29,23 @@ pub enum TestError {
     #[error(transparent)]
     Points(#[from] PointsError),
     #[error(transparent)]
+    Drawing(#[from] lavashell_draw::DrawError),
+    #[error(transparent)]
+    ImageFile(#[from] lavashell_draw_image::ImageFileError),
+    #[error(transparent)]
+    InputCells(#[from] InputCellsError),
+    #[error(transparent)]
     Outline(#[from] OutlineError),
     #[error(transparent)]
-    InputSize(#[from] InputSizeError),
-    #[error(transparent)]
     Number(#[from] NumberError),
+    #[error(transparent)]
+    Animation(#[from] AnimationError),
+    #[error(transparent)]
+    Spring(#[from] SpringError),
     #[error("a number does not fit its integer type")]
     Integer(#[from] TryFromIntError),
     #[error("a texel does not have the bytes of a float")]
     Texel(#[from] TryFromSliceError),
-    #[error("Skia cannot allocate a raster surface")]
-    RasterSurface,
     #[error("the scale {0} is no density")]
     NoDensity(f64),
     #[error("a union needs at least one member")]

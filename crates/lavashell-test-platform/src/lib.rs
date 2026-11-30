@@ -6,6 +6,7 @@ mod clock;
 mod error;
 mod frame_interval;
 mod host_input;
+mod host_renderer;
 mod linux_key_code;
 mod no_backend;
 mod pace;
@@ -18,8 +19,6 @@ mod screen;
 mod script;
 mod session;
 #[cfg(test)]
-mod test_renderer;
-#[cfg(test)]
 mod tests;
 mod windows;
 
@@ -27,6 +26,7 @@ pub use capture::FrameCapture;
 pub use error::Error;
 pub use frame_interval::{FrameInterval, FrameRateError};
 pub use host_input::HostInput;
+pub use host_renderer::{HostBackend, HostRenderer, HostRendererError, HostStartError};
 pub use no_backend::NoBackend;
 pub use pace::{LatestPace, Pace, PacedLinks};
 pub use platform::{ScriptedHost, TestPlatform};

@@ -23,12 +23,13 @@ fn triangle(x: Dp, y: Dp) -> Result<UnionMember, PointsError> {
 }
 
 #[test]
-fn radii_larger_than_half_the_shorter_side_are_drawn_as_a_stadium() {
+fn radii_larger_than_half_the_shorter_side_are_drawn_as_a_stadium() -> TestResult {
     let shape = RoundedRect::new(
         Rect::new(0.dp(), 0.dp(), 100.dp(), 40.dp()),
         Corners::all(80.dp()),
     );
-    assert_eq!(shape.fitted_corners(), Corners::all(20.dp()));
+    assert_eq!(shape.fitted_corners()?, Corners::all(20.dp()));
+    Ok(())
 }
 
 #[test]
@@ -65,14 +66,14 @@ fn rounded_outline_follows_the_boundary_clockwise() -> TestResult {
         .sum();
     assert!(doubled_area > 0.0);
     let squares: f64 = shape
-        .fitted_corners()
+        .fitted_corners()?
         .to_array()
         .iter()
         .map(|r| r.get() * r.get())
         .sum();
     let area = r.width.get() * r.height.get() - (1.0 - std::f64::consts::FRAC_PI_4) * squares;
     let missing = area - doubled_area / 2.0;
-    let radii: f64 = shape.fitted_corners().to_array().map(Dp::get).iter().sum();
+    let radii: f64 = shape.fitted_corners()?.to_array().map(Dp::get).iter().sum();
     let bound = pixel.get() / 2.0 * FRAC_PI_2 * radii;
     assert!((0.0..=bound).contains(&missing), "{missing}");
     Ok(())
@@ -239,23 +240,33 @@ fn a_union_without_holes_fills_the_holes_of_its_members() -> TestResult {
 }
 
 #[test]
-fn infinite_corners_draw_a_pill() {
+fn infinite_corners_draw_a_pill() -> TestResult {
     let pill = RoundedRect::new(
         Rect::new(0.dp(), 0.dp(), 200.dp(), 40.dp()),
         Corners::all(Dp::INFINITY),
     );
-    assert_eq!(pill.fitted_corners(), Corners::all(20.dp()));
+    assert_eq!(pill.fitted_corners()?, Corners::all(20.dp()));
     assert!(!pill.contains(Point::new(3.dp(), 3.dp())));
     assert!(pill.contains(Point::new(100.dp(), 3.dp())));
+    Ok(())
 }
 
 #[test]
-fn negative_infinite_corners_and_corners_that_are_no_number_draw_square_corners() {
+fn negative_infinite_corners_draw_square_corners() -> TestResult {
     let rect = Rect::new(0.dp(), 0.dp(), 200.dp(), 40.dp());
-    for radius in [-Dp::INFINITY, Dp::new(f64::NAN)] {
-        let square = RoundedRect::new(rect, Corners::all(radius));
-        assert_eq!(square.fitted_corners(), Corners::all(Dp::ZERO));
-    }
+    let square = RoundedRect::new(rect, Corners::all(-Dp::INFINITY));
+    assert_eq!(square.fitted_corners()?, Corners::all(Dp::ZERO));
+    Ok(())
+}
+
+#[test]
+fn corners_that_are_no_number_are_refused() {
+    let rect = Rect::new(0.dp(), 0.dp(), 200.dp(), 40.dp());
+    let corners = Corners::new(4.dp(), Dp::new(f64::NAN), 4.dp(), 4.dp());
+    assert!(matches!(
+        RoundedRect::new(rect, corners).fitted_corners(),
+        Err(NumberError::NotFinite)
+    ));
 }
 
 #[test]

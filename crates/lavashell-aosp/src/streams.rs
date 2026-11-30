@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::buffer_importer::HardwareBufferImporter;
 use crate::error::Error;
-use crate::platform::VulkanRenderer;
+use crate::platform::{ForeignImport, VulkanRenderer};
 use crate::surface_stream::SurfaceStream;
 use lavashell_core::prelude::{Presented, StreamId};
 use lavashell_renderer::{FrameDevice, Latch, LatchedFrames, Painter, Stream, StreamBackend};
@@ -48,6 +48,7 @@ impl AospStreams {
 
 impl StreamBackend for AospStreams {
     type Gpu = VulkanRenderer;
+    type Import = ForeignImport;
     type Error = Error;
 
     fn draw<T>(
@@ -55,7 +56,7 @@ impl StreamBackend for AospStreams {
         gpu: &mut VulkanRenderer,
         painter: &mut Painter,
         tree: Presented<'_>,
-        draw: impl FnOnce(FrameDevice<'_, VulkanRenderer>) -> T,
+        draw: impl FnOnce(FrameDevice<'_, VulkanRenderer, ForeignImport>) -> T,
     ) -> (T, Result<(), Error>) {
         self.frames.draw(gpu, painter, tree, draw)
     }
@@ -63,8 +64,14 @@ impl StreamBackend for AospStreams {
 
 #[cfg(target_os = "android")]
 impl lavashell_renderer_vulkan::RendererStreams for AospStreams {
-    fn carry_over(&mut self, lost: &mut Self) {
-        self.attached.extend(lost.attached.drain());
+    type Carried = HashMap<StreamId, Stream<SurfaceStream>>;
+
+    fn take_streams(&mut self) -> HashMap<StreamId, Stream<SurfaceStream>> {
+        std::mem::take(&mut self.attached)
+    }
+
+    fn adopt_streams(&mut self, carried: HashMap<StreamId, Stream<SurfaceStream>>) {
+        self.attached.extend(carried);
     }
 }
 

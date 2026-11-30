@@ -2,8 +2,7 @@
 use bevy::prelude::*;
 use lavashell_actor::{Latest, Publication, lock_ignoring_poison};
 use lavashell_renderer_vulkan::ExternalImage;
-use lavashell_renderer_vulkan::vulkan::SceneLease;
-use lavashell_vulkan::ExternalRelease;
+use lavashell_vulkan::{ExternalRelease, ReleaseLender};
 use std::{
     sync::{
         Arc, Mutex,
@@ -32,8 +31,8 @@ impl CompletedFrame {
 
 pub(super) struct Lease(ReturnTarget);
 
-impl SceneLease for Lease {
-    fn hand_back(&self, release: ExternalRelease) {
+impl ReleaseLender for Lease {
+    fn take_back(&self, release: ExternalRelease) {
         locked(&self.0.0.returned, |returned| *returned = Some(release));
     }
 }

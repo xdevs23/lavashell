@@ -33,6 +33,10 @@
     "library": "src/lib.rs",
     "buildScript": "build.rs",
     "mainSource": "fn main() {}",
-    "librarySource": ""
+    "librarySource": "",
+    "activations": {
+      "build": "lavashell-build-run-activations",
+      "test": "lavashell-test-run-activations"
+    }
   }
 }

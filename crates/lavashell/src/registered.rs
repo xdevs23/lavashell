@@ -14,3 +14,6 @@ pub(crate) fn registered_store() -> Store {
 pub fn system_fonts() -> SystemFonts {
     SystemFonts::registered_in(&registered_store())
 }
+
+#[cfg(test)]
+mod tests;

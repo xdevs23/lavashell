@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{DrawTarget, EffectRegistry, EffectRequest, ShapePainter, SurfaceAccess};
-use crate::gpu_timing::{GpuSample, SampleKind, SampleOutcome, SampleTag};
-use crate::{Painter, destination::Destination};
+use super::DrawTarget;
+use crate::Painter;
+use crate::gpu_timing::TimedEffect;
 use lavashell_core::scene::tree::{NodeKey, Presented};
 use lavashell_core::scene::{Affine, DrawCommand};
 use lavashell_core::surface::{PerSurface, SurfaceId};
+use lavashell_draw::TimingLabel;
 use lavashell_effect_quality::{
-    Choice, DrawId, DrawTimeKey, DrawTimes, EffectDraw, EffectId, FrameBudget, OfferedVariant,
-    QualityChooser, VariantId, VariantOption,
+    Choice, DrawId, DrawTimeKey, DrawTimes, EffectDraw, FrameBudget, QualityChooser, VariantId,
+    VariantOption,
 };
-use skia_safe::Canvas;
 use std::collections::BTreeMap;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct EffectInput {
-    pub scene_generation: u64,
-    pub(crate) cache_allowed: bool,
-}
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QualityChange {
@@ -24,9 +19,16 @@ pub enum QualityChange {
     Changed,
 }
 
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct PlannedEffects {
+    pub(crate) choices: BTreeMap<DrawId, Choice>,
+    pub(crate) labels: BTreeMap<DrawId, TimingLabel>,
+    pub(crate) first_draws: BTreeMap<DrawId, Vec<(VariantId, TimingLabel)>>,
+}
+
 #[derive(Default)]
 struct SurfaceState {
-    choices: BTreeMap<DrawId, Choice>,
+    effects: PlannedEffects,
     frames_waited: BTreeMap<DrawId, u64>,
     planned: bool,
     timed: bool,
@@ -35,7 +37,6 @@ struct SurfaceState {
 #[derive(Clone, Copy)]
 struct PlannedFrame {
     budget: FrameBudget,
-    scene_generation: u64,
     dp_to_output: Affine,
 }
 
@@ -44,26 +45,24 @@ pub(crate) struct EffectPlanner {
     chooser: Option<Box<dyn QualityChooser>>,
     draw_times: DrawTimes,
     surfaces: BTreeMap<SurfaceId, SurfaceState>,
-    inputs: BTreeMap<DrawId, EffectInput>,
-    blank_copy: Option<skia_safe::Surface>,
 }
 
 impl EffectPlanner {
-    pub(crate) fn retire_gpu_resources(&mut self) {
-        self.blank_copy = None;
-    }
-
-    pub(super) fn record_draw_time(&mut self, sample: GpuSample) {
-        let surface = sample.tag.surface;
-        if !self.surfaces.contains_key(&surface) {
+    pub(crate) fn record_effect_time(&mut self, effect: TimedEffect, elapsed: Duration) {
+        if !self.surfaces.contains_key(&effect.key().draw.surface) {
             return;
         }
-        match sample.tag.kind {
-            SampleKind::Effect(key) => self.draw_times.record(key, sample.elapsed),
-            SampleKind::FirstEffectDraw(key) => {
-                (self.draw_times).record_first_measurement(key, sample.elapsed);
-            }
-            SampleKind::Frame => {}
+        match effect {
+            TimedEffect::Chosen(key) => self.draw_times.record(key, elapsed),
+            TimedEffect::FirstDraw(key) => self.draw_times.record_first_measurement(key, elapsed),
+        }
+    }
+}
+
+impl EffectPlanner {
+    pub(crate) fn mark_unmeasurable(&mut self, keys: impl IntoIterator<Item = DrawTimeKey>) {
+        for key in keys {
+            self.draw_times.mark_unmeasurable(key);
         }
     }
 }
@@ -78,55 +77,35 @@ impl PerSurface for EffectPlanner {
     }
 }
 
-fn draw_target(canvas: &Canvas) -> DrawTarget {
-    DrawTarget {
-        pixels_per_dp: f64::from(canvas.local_to_device_as_3x3().max_scale()),
-    }
-}
-
 struct Planning {
     frame: PlannedFrame,
-    cacheable: bool,
     draws: Vec<EffectDraw>,
-    inputs: Vec<(DrawId, EffectInput)>,
 }
 
 impl Planning {
-    fn new(frame: PlannedFrame) -> Self {
+    const fn new(frame: PlannedFrame) -> Self {
         Self {
             frame,
-            cacheable: true,
             draws: Vec::new(),
-            inputs: Vec::new(),
         }
+    }
+}
+
+impl EffectPlanner {
+    #[must_use]
+    pub(crate) fn planned(&self, surface: SurfaceId) -> Option<&PlannedEffects> {
+        (self.chooser.as_ref())
+            .and(self.surfaces.get(&surface))
+            .map(|state| &state.effects)
     }
 }
 
 impl Painter {
-    pub(crate) fn forget_transient_effect_inputs(&mut self, surface: SurfaceId) {
-        self.effect_registry.forget_surface(surface);
-        for input in self.effect_planner.inputs.values_mut() {
-            input.cache_allowed = false;
-        }
-    }
-
-    pub(crate) fn invalidate_effect_snapshots(&mut self) {
-        for input in self.effect_planner.inputs.values_mut() {
-            input.cache_allowed = false;
-        }
-        for surface in self.effect_planner.surfaces.keys() {
-            self.effect_registry.forget_surface(*surface);
-        }
-    }
-
-    pub fn effect_registry_mut(&mut self) -> &mut EffectRegistry {
-        &mut self.effect_registry
-    }
-
     pub fn effect_quality(&mut self, chooser: impl QualityChooser + 'static) {
         self.effect_planner.chooser = Some(Box::new(chooser));
     }
 
+    #[must_use]
     pub fn uses_quality_chooser(&self) -> bool {
         self.effect_planner.chooser.is_some()
     }
@@ -135,27 +114,14 @@ impl Painter {
         &mut self,
         tree: Presented<'_>,
         budget: FrameBudget,
-        frame: u64,
-        scene_generation: u64,
         dp_to_output: Affine,
     ) -> QualityChange {
-        self.frame = frame;
-        let failures = &self.failures;
-        let samples = (self.gpu_timing.as_mut())
-            .map(|timing| timing.collect(failures))
-            .unwrap_or_default();
-        for sample in samples {
-            self.effect_planner.record_draw_time(sample);
-        }
-        self.effect_planner.inputs.clear();
-        self.effect_planner.blank_copy = None;
         if self.effect_planner.chooser.is_none() {
             (self.effect_planner.surfaces).retain(|kept, _| *kept != budget.surface);
             return QualityChange::Unchanged;
         }
         let planned = PlannedFrame {
             budget,
-            scene_generation,
             dp_to_output,
         };
         self.choose_effects(tree, Planning::new(planned))
@@ -172,7 +138,6 @@ impl Painter {
             );
         }
         let (budget, draws) = (planning.frame.budget, planning.draws);
-        self.effect_planner.inputs = planning.inputs.into_iter().collect();
         let Some(chooser) = self.effect_planner.chooser.as_mut() else {
             return QualityChange::Unchanged;
         };
@@ -192,14 +157,50 @@ impl Painter {
         (state.frames_waited).retain(|id, _| choices.contains_key(id));
         state.timed = (plan.settled_time())
             .is_none_or(|time| budget.gpu_time.is_none_or(|gpu_time| time < gpu_time));
-        (self.effect_planner.draw_times).retain_chosen(budget.surface, &plan);
-        let changed = state.planned && state.choices != choices;
-        state.choices = choices;
+        let draw_times = &mut self.effect_planner.draw_times;
+        draw_times.retain_chosen(budget.surface, &plan);
+        let chosen: Vec<DrawTimeKey> = (choices.iter())
+            .filter(|_| state.timed)
+            .filter_map(|(draw, choice)| match choice {
+                Choice::Draw(variant) => Some(DrawTimeKey {
+                    draw: *draw,
+                    variant: *variant,
+                }),
+                Choice::Wait => None,
+            })
+            .collect();
+        let first_draws = if state.timed {
+            unmeasured_variants(&draws, &choices, draw_times)
+        } else {
+            Vec::new()
+        };
+        for key in &first_draws {
+            draw_times.await_first_measurement(*key);
+        }
+        let timed = (chosen.into_iter().map(TimedEffect::Chosen))
+            .chain(first_draws.into_iter().map(TimedEffect::FirstDraw));
+        let mut planned = PlannedEffects {
+            choices,
+            ..PlannedEffects::default()
+        };
+        for (effect, label) in self.gpu_timing.label_effects(budget.surface, timed) {
+            match effect {
+                TimedEffect::Chosen(key) => {
+                    let _one_choice_per_draw = planned.labels.insert(key.draw, label);
+                }
+                TimedEffect::FirstDraw(key) => {
+                    let first_draws = planned.first_draws.entry(key.draw).or_default();
+                    first_draws.push((key.variant, label));
+                }
+            }
+        }
+        let changed = state.planned && state.effects != planned;
+        state.effects = planned;
         state.planned = true;
         if !changed {
             return QualityChange::Unchanged;
         }
-        self.clear_packet_cache();
+        self.packet_cache.forget_surface(budget.surface);
         QualityChange::Changed
     }
 
@@ -222,13 +223,6 @@ impl Painter {
                     effect,
                 };
                 ordinal += 1;
-                planning.inputs.push((
-                    id,
-                    EffectInput {
-                        scene_generation: planning.frame.scene_generation,
-                        cache_allowed: planning.cacheable && self.uses_quality_chooser(),
-                    },
-                ));
                 let draw_times = &self.effect_planner.draw_times;
                 let options = (self
                     .effect_registry
@@ -251,151 +245,32 @@ impl Painter {
                     options,
                 });
             }
-            planning.cacheable &= !command.is_transient();
         }
-    }
-
-    pub(crate) fn render_effect(
-        &mut self,
-        canvas: &Canvas,
-        command: &DrawCommand,
-        destination: Destination,
-        surface: SurfaceId,
-        leaf: NodeKey,
-        ordinal: u64,
-    ) {
-        let Some(effect) = self.effect_registry.identify(command) else {
-            return;
-        };
-        let id = DrawId {
-            surface,
-            leaf,
-            ordinal,
-            effect,
-        };
-        let supported = self
-            .effect_registry
-            .variants(effect, command, draw_target(canvas));
-        let state = self.effect_planner.surfaces.get(&surface);
-        let variant = match state.and_then(|state| state.choices.get(&id)).copied() {
-            Some(Choice::Wait) => return,
-            Some(Choice::Draw(variant)) if is_offered(&supported, variant) => variant,
-            _ => match OfferedVariant::most_preferred(&supported) {
-                Some(best) => best.variant,
-                None => return,
-            },
-        };
-        let timed = state.is_some_and(|state| state.timed) && self.uses_quality_chooser();
-        if timed {
-            self.measure_first_draws(canvas, effect, id, command, &supported);
-        }
-        let input = self.effect_planner.inputs.get(&id).cloned();
-        let request = EffectRequest {
-            surface,
-            id,
-            variant,
-            command,
-            input: input.as_ref(),
-            access: SurfaceAccess::new(destination, input.as_ref()),
-            painter: ShapePainter::new(&self.resources, &self.failures),
-        };
-        let registry = &mut self.effect_registry;
-        let mut render = || registry.render(effect, canvas, &request);
-        let timing = (self.gpu_timing.as_mut()).filter(|_| timed);
-        let timed_context = timing.zip(canvas.direct_context());
-        let tag = SampleTag {
-            kind: SampleKind::Effect(DrawTimeKey { draw: id, variant }),
-            surface,
-            frame: self.frame,
-        };
-        match timed_context {
-            Some((timing, mut context)) => {
-                match timing.time(&mut context, tag, &mut render, &self.failures) {
-                    SampleOutcome::Recorded | SampleOutcome::Lost => {}
-                }
-            }
-            None => render(),
-        }
-    }
-
-    fn measure_first_draws(
-        &mut self,
-        canvas: &Canvas,
-        effect: EffectId,
-        id: DrawId,
-        command: &DrawCommand,
-        variants: &[OfferedVariant],
-    ) {
-        let surface = id.surface;
-        let draw_times = &mut self.effect_planner.draw_times;
-        let unmeasured = (variants.iter())
-            .map(|offered| DrawTimeKey {
-                draw: id,
-                variant: offered.variant,
-            })
-            .filter(|key| draw_times.needs_first_measurement(*key))
-            .collect::<Vec<_>>();
-        if unmeasured.is_empty() {
-            return;
-        }
-        let Some(timing) = self.gpu_timing.as_mut() else {
-            return;
-        };
-        let Some(mut context) = canvas.direct_context() else {
-            return;
-        };
-        let Some(copy) = blank_copy(&mut self.effect_planner.blank_copy, canvas) else {
-            return;
-        };
-        let blank = copy.canvas();
-        let saved = blank.save();
-        if let Some(clip) = canvas.device_clip_bounds() {
-            let _canvas_returned_for_chaining = blank.clip_irect(clip, None);
-        }
-        let _canvas_returned_for_chaining = blank.set_matrix(&canvas.local_to_device());
-        for key in unmeasured {
-            let _canvas_returned_for_chaining = blank.clear(skia_safe::Color::TRANSPARENT);
-            let request = EffectRequest {
-                surface,
-                id,
-                variant: key.variant,
-                command,
-                input: None,
-                access: SurfaceAccess::Current,
-                painter: ShapePainter::new(&self.resources, &self.failures),
-            };
-            let tag = SampleTag {
-                kind: SampleKind::FirstEffectDraw(key),
-                surface,
-                frame: self.frame,
-            };
-            let registry = &mut self.effect_registry;
-            let mut render = || registry.render(effect, blank, &request);
-            match timing.time(&mut context, tag, &mut render, &self.failures) {
-                SampleOutcome::Recorded => draw_times.await_first_measurement(key),
-                SampleOutcome::Lost => draw_times.mark_unmeasurable(key),
-            }
-        }
-        let _canvas_returned_for_chaining = blank.restore_to_count(saved);
     }
 }
 
-fn is_offered(offered: &[OfferedVariant], variant: VariantId) -> bool {
-    offered.iter().any(|offered| offered.variant == variant)
-}
-
-fn blank_copy<'a>(
-    slot: &'a mut Option<skia_safe::Surface>,
-    canvas: &Canvas,
-) -> Option<&'a mut skia_safe::Surface> {
-    let info = canvas.image_info();
-    if slot.as_ref().is_none_or(|copy| copy.image_info() != info) {
-        *slot = canvas.new_surface(&info, None);
-    }
-    slot.as_mut()
+fn unmeasured_variants(
+    draws: &[EffectDraw],
+    choices: &BTreeMap<DrawId, Choice>,
+    draw_times: &DrawTimes,
+) -> Vec<DrawTimeKey> {
+    (draws.iter())
+        .filter_map(|draw| match choices.get(&draw.id) {
+            Some(Choice::Draw(chosen)) => Some((draw, *chosen)),
+            Some(Choice::Wait) | None => None,
+        })
+        .flat_map(|(draw, chosen)| {
+            (draw.options.iter())
+                .map(|option| option.offered.variant)
+                .filter(move |variant| *variant != chosen)
+                .map(move |variant| DrawTimeKey {
+                    draw: draw.id,
+                    variant,
+                })
+        })
+        .filter(|key| draw_times.lacks_first_measurement(*key))
+        .collect()
 }
 
 #[cfg(test)]
 mod draw_time_tests;
-#[cfg(test)]
-mod storage_tests;

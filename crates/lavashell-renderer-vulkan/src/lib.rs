@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#![forbid(unsafe_code)]
 
 mod backend;
 mod color;
@@ -11,18 +12,18 @@ pub mod vulkan;
 mod wayland_presentation;
 
 pub use backend::{HeadlessBackend, VulkanBackend, VulkanWindow};
-pub use error::{ContextState, Error};
+pub use error::Error;
 pub use state::{
     CommitError, DrawError, FrameError, RendererState, SceneSetup, StartError, StateError,
 };
 pub use stream::{NoStreams, RendererStreams};
 pub use vulkan::{
-    Completion, EmbeddedVulkanRenderer, ExternalImage, ForeignAlpha, ForeignBuffer, ForeignImport,
+    Completion, EmbeddedVulkanRenderer, ExternalImage, ForeignBuffer, ForeignImport,
     ForeignImporter, HeadlessPresentation, PresentationBackend, SampledMemory, SurfaceTarget,
     VulkanRenderer,
 };
 
 #[cfg(test)]
-mod painter_gpu_tests;
-#[cfg(test)]
 mod test_error;
+#[cfg(test)]
+mod test_foreign;

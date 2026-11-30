@@ -9,40 +9,39 @@ use crate::scheduler_actor::{self, SchedulerThread};
 use crate::surface_slots::BuiltSurface;
 use lavashell_actor::{Clock, Closed, JoinError, Outlet, Sender};
 use lavashell_core::surface::SurfaceId;
-use lavashell_platform::{Platform, RendererSetup, Reports};
-use lavashell_renderer::text::TextRendering;
+use lavashell_platform::{RenderedPlatform, RendererSetup, Reports};
 use std::sync::Arc;
 
-pub(super) struct Actors<P: Platform> {
+pub(super) struct Actors<P: RenderedPlatform> {
     pub(super) scene: ScenePipeline,
     pub(super) attached: AttachedSurfaces<P>,
     pub(super) scheduler: SchedulerThread,
 }
 
-pub(super) enum AttachedSurfaces<P: Platform> {
+pub(super) enum AttachedSurfaces<P: RenderedPlatform> {
     Rendered(Renderer<P::Control, P::Backend>),
     Unrendered(SurfaceControls<P::Control>),
 }
 
-pub(crate) struct ActorStops<P: Platform> {
+pub(crate) struct ActorStops<P: RenderedPlatform> {
     pub(crate) renderer: Result<(), JoinError<PlatformRendererError<P>>>,
     pub(crate) controls: Result<(), JoinError<PlatformControlsError<P>>>,
     pub(crate) scheduler: Result<(), scheduler_actor::Error>,
     pub(crate) scene: Result<(), Arc<scene_pipeline::Error>>,
 }
 
-pub(super) struct ActorSetup<P: Platform> {
+pub(super) struct ActorSetup<P: RenderedPlatform> {
     pub(super) backend: Option<P::Backend>,
     pub(super) renderer: RendererSetup,
     pub(super) redraw: RedrawPolicy,
 }
 
-impl<P: Platform> Actors<P> {
+impl<P: RenderedPlatform> Actors<P> {
     pub(super) fn start(
         setup: ActorSetup<P>,
         clock: &Arc<dyn Clock>,
         inbox: &Sender<ViewInput>,
-    ) -> Result<(Self, TextRendering), RunError<P>> {
+    ) -> Result<Self, RunError<P>> {
         let ActorSetup {
             backend,
             renderer: renderer_setup,
@@ -53,27 +52,22 @@ impl<P: Platform> Actors<P> {
         let scheduler_outputs = observer(inbox, ViewInput::Scheduler, Stopped::Scheduler);
         let scheduler = SchedulerThread::start(redraw, clock.clone(), scheduler_outputs)
             .map_err(ViewError::from)?;
-        let (attached, text_rendering) = if let Some(backend) = backend {
+        let attached = if let Some(backend) = backend {
             let outputs = observer(inbox, ViewInput::Renderer, Stopped::Renderer);
             let renderer = Renderer::start(backend, renderer_setup, clock.clone(), outputs)
                 .map_err(RunError::StartRenderer)?;
-            let text_rendering = renderer.text_rendering();
-            (AttachedSurfaces::Rendered(renderer), text_rendering)
+            AttachedSurfaces::Rendered(renderer)
         } else {
-            let text_rendering = (renderer_setup.painter_without_device())
-                .map_err(RunError::CreatePainter)?
-                .text_rendering();
             let outputs = observer(inbox, ViewInput::Controls, Stopped::Controls);
             let controls =
                 SurfaceControls::start(clock.as_ref(), outputs).map_err(RunError::StartControls)?;
-            (AttachedSurfaces::Unrendered(controls), text_rendering)
+            AttachedSurfaces::Unrendered(controls)
         };
-        let actors = Self {
+        Ok(Self {
             scene,
             attached,
             scheduler,
-        };
-        Ok((actors, text_rendering))
+        })
     }
 
     pub(super) fn reports(

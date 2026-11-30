@@ -56,11 +56,12 @@ fn slow_draws_stop_counting_once_newer_samples_fill_the_window() {
 #[test]
 fn the_first_measurement_stands_in_until_drawn_samples_recur() {
     let mut times = DrawTimes::default();
-    assert!(times.needs_first_measurement(key(1, 1)));
+    assert!(times.lacks_first_measurement(key(1, 1)));
     times.await_first_measurement(key(1, 1));
-    assert!(!times.needs_first_measurement(key(1, 1)));
+    assert!(times.lacks_first_measurement(key(1, 1)));
     assert_eq!(times.gpu_time(key(1, 1)).expected(), None);
     times.record_first_measurement(key(1, 1), Duration::from_millis(6));
+    assert!(!times.lacks_first_measurement(key(1, 1)));
     record(&mut times, key(1, 1), &[2]);
     assert_eq!(
         times.gpu_time(key(1, 1)).expected(),
@@ -79,7 +80,7 @@ fn the_first_measurement_stands_in_until_drawn_samples_recur() {
 fn an_unmeasurable_draw_waits_for_its_drawn_samples() {
     let mut times = DrawTimes::default();
     times.mark_unmeasurable(key(1, 1));
-    assert!(!times.needs_first_measurement(key(1, 1)));
+    assert!(!times.lacks_first_measurement(key(1, 1)));
     times.record_first_measurement(key(1, 1), Duration::from_millis(6));
     assert_eq!(times.gpu_time(key(1, 1)).expected(), None);
     record(&mut times, key(1, 1), &[2, 2]);

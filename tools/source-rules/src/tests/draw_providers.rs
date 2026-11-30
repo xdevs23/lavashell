@@ -8,6 +8,9 @@ use crate::findings::Rule;
 const WORKSPACE: &str = r#"
 [workspace]
 members = [
+    "crates/lavashell-draw",
+    "crates/lavashell-draw-backend",
+    "crates/lavashell-draw-lens",
     "crates/lavashell-draw-fonts",
     "crates/lavashell-draw-fonts-system",
     "crates/lavashell-draw-fonts-substitution",
@@ -16,6 +19,9 @@ members = [
 ]
 
 [workspace.dependencies]
+lavashell-draw = { path = "crates/lavashell-draw" }
+lavashell-draw-backend = { path = "crates/lavashell-draw-backend" }
+lavashell-draw-lens = { path = "crates/lavashell-draw-lens" }
 lavashell-draw-fonts = { path = "crates/lavashell-draw-fonts" }
 lavashell-draw-fonts-system = { path = "crates/lavashell-draw-fonts-system" }
 lavashell-draw-fonts-substitution = { path = "crates/lavashell-draw-fonts-substitution" }
@@ -31,6 +37,14 @@ name = "app"
 version = "0.1.0"
 
 [[package]]
+name = "lavashell-draw"
+version = "0.1.0"
+
+[[package]]
+name = "lavashell-draw-backend"
+version = "0.1.0"
+
+[[package]]
 name = "lavashell-draw-fonts"
 version = "0.1.0"
 
@@ -43,11 +57,17 @@ name = "lavashell-draw-fonts-system"
 version = "0.1.0"
 
 [[package]]
+name = "lavashell-draw-lens"
+version = "0.1.0"
+
+[[package]]
 name = "middle"
 version = "0.1.0"
 "#;
 
 const PROVIDER: &str = "lavashell-draw-fonts-system.workspace = true\n";
+
+const DRAW_CHILD: &str = "[dependencies]\nlavashell-draw.workspace = true\n";
 
 fn manifest(name: &str, tables: &str) -> String {
     format!(
@@ -64,12 +84,29 @@ fn findings(middle: &str) -> Result<Vec<(String, Rule)>, Failure> {
         "[dependencies]\nlavashell-draw-fonts.workspace = true\n",
     );
     let substitution = manifest("lavashell-draw-fonts-substitution", "");
+    let draw = manifest("lavashell-draw", "");
+    let backend = manifest("lavashell-draw-backend", DRAW_CHILD);
+    let lens = manifest(
+        "lavashell-draw-lens",
+        &format!("{DRAW_CHILD}\n[package.metadata.lavashell]\nkind = \"program\"\n"),
+    );
     let middle = manifest("middle", middle);
     let app = manifest("app", &app_tables);
     Ok(findings_of(
         &[
             ("Cargo.toml", WORKSPACE),
             ("Cargo.lock", LOCKFILE),
+            ("crates/lavashell-draw/Cargo.toml", &draw),
+            ("crates/lavashell-draw-backend/Cargo.toml", &backend),
+            (
+                "crates/lavashell-draw-backend/src/register.rs",
+                "pub fn register(store: &mut Store) {\n    register_backend(store);\n    register_program(store);\n}\n",
+            ),
+            ("crates/lavashell-draw-lens/Cargo.toml", &lens),
+            (
+                "crates/lavashell-draw-lens/src/register.rs",
+                "pub fn register(store: &mut Store) {\n    register_program(store);\n}\n",
+            ),
             ("crates/lavashell-draw-fonts/Cargo.toml", &draw_fonts),
             ("crates/lavashell-draw-fonts-system/Cargo.toml", &provider),
             ("crates/lavashell-draw-fonts-system/src/register.rs", ""),
@@ -113,6 +150,29 @@ fn a_crate_below_the_top_crate_passes_with_a_crate_named_like_a_provider_that_re
 -> Result<(), Failure> {
     assert_eq!(
         findings("[dependencies]\nlavashell-draw-fonts-substitution.workspace = true\n")?,
+        []
+    );
+    Ok(())
+}
+
+#[test]
+fn a_crate_below_the_top_crate_fails_with_a_draw_backend_in_its_dependencies() -> Result<(), Failure>
+{
+    let rule = Rule::Crate(CrateRule::DrawProviderBelowTop {
+        provider: "lavashell-draw-backend".to_owned(),
+    });
+    assert_eq!(
+        findings("[dependencies]\nlavashell-draw-backend.workspace = true\n")?,
+        [("crates/middle/Cargo.toml".to_owned(), rule)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_crate_below_the_top_crate_passes_with_a_program_crate_in_its_dependencies()
+-> Result<(), Failure> {
+    assert_eq!(
+        findings("[dependencies]\nlavashell-draw-lens.workspace = true\n")?,
         []
     );
     Ok(())

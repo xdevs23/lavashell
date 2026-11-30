@@ -6,21 +6,11 @@
   sources,
   assets,
 }:
-let
-  skia =
-    (import ./skia.nix {
-      inherit pkgs;
-      cargoLock = root + "/Cargo.lock";
-      workspaces = [ root ];
-    }).linux;
-in
 {
-  inherit skia;
   examples = import ./examples.nix {
     inherit
       pkgs
       root
-      skia
       rustPlatform
       sources
       assets

@@ -2,6 +2,7 @@
 
 use crate::clipboard::ClipboardTransfers;
 use crate::drag::Drags;
+use crate::frame_report::FrameReport;
 use crate::observers::Observers;
 use crate::renderer_choices::RendererChoices;
 use crate::run::{RunError, RuntimeSetup, SurfaceSetup, drive};
@@ -14,7 +15,7 @@ use crate::view_messages::ViewMessages;
 use crate::watches::Watches;
 use crate::window::Window;
 use lavashell_actor::{Closed, SystemClock};
-use lavashell_core::frame::{FrameReport, FrameTime};
+use lavashell_core::frame::{FrameTime, ThreadCpuClockError};
 use lavashell_core::geometry::{Point, Size, Viewport};
 use lavashell_core::output::OutputRequest;
 use lavashell_core::preferences::PreferenceOverrides;
@@ -62,6 +63,25 @@ impl SurfaceControl for PresentingAtFrameTime {
     }
 }
 
+pub(crate) struct MeasuringRenderCpu(mpsc::Sender<Result<Duration, ThreadCpuClockError>>);
+
+impl MeasuringRenderCpu {
+    pub(crate) fn new(measurements: mpsc::Sender<Result<Duration, ThreadCpuClockError>>) -> Self {
+        Self(measurements)
+    }
+}
+
+impl SurfaceControl for MeasuringRenderCpu {
+    type Error = Infallible;
+    type Message = ();
+
+    fn receive(&mut self, (): ()) {}
+
+    fn measured(&mut self, render_cpu: Result<Duration, ThreadCpuClockError>) {
+        let _test_reads_the_measurement = self.0.send(render_cpu);
+    }
+}
+
 pub(crate) fn attachment<C: SurfaceControl>(
     surface: SurfaceId,
     control: C,
@@ -79,9 +99,11 @@ pub(crate) fn attachment<C: SurfaceControl>(
 pub(crate) fn renderer_setup(painter: Option<PainterSetup>) -> RendererSetup {
     RendererSetup {
         fonts: Fonts::new(lavashell_renderer::SystemFonts::default()),
+        text: RendererChoices::new().text,
         painter,
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
+        pipeline_cache: None,
     }
 }
 
@@ -91,7 +113,10 @@ pub(crate) fn runtime_setup(surfaces: Vec<SurfaceSetup>) -> RuntimeSetup {
         surfaces,
         panels_per_output: None,
         session_lock: None,
-        renderer: RendererChoices::new(),
+        renderer: RendererChoices {
+            pipeline_cache: None,
+            ..RendererChoices::new()
+        },
         run_end: RunEnd::default(),
         preference_overrides: PreferenceOverrides::default(),
         input_filter: None,

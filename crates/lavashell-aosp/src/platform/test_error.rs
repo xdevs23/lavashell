@@ -6,9 +6,12 @@ use lavashell_core::frame::FrameIntervalIsZero;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::units::NumberError;
-use lavashell_renderer::Latch;
+use lavashell_draw::DrawError;
+use lavashell_renderer::{FramePlanError, Latch};
 use lavashell_renderer_vulkan::Error as RendererError;
+use lavashell_store::SelectionError;
 use log::SetLoggerError;
+use std::convert::Infallible;
 use std::num::TryFromIntError;
 
 #[derive(Debug, thiserror::Error)]
@@ -17,6 +20,20 @@ pub(crate) enum TestError {
     Adapter(#[from] Error),
     #[error("the simulated renderer failed")]
     Renderer(#[from] RendererError),
+    #[error("the simulated device is lost")]
+    LostDevice(#[source] lavashell_vulkan::Error),
+    #[error("no drawing backend registered for the simulated surface could start")]
+    SelectDrawBackend(#[source] SelectionError<DrawError>),
+    #[error("the simulated surface has no valid extent")]
+    SurfaceExtent(#[source] DrawError),
+    #[error("a frame of the simulated surface could not be planned")]
+    PlanFrame(#[source] FramePlanError<Infallible>),
+    #[error("a frame of the simulated surface could not be drawn")]
+    DrawFrame(#[source] DrawError),
+    #[error("the process has used up its image ids")]
+    ImageIds,
+    #[error("a pixel of the simulated surface could not be read")]
+    ReadPixel(#[source] DrawError),
     #[error("the painter of a test failed")]
     Painter(#[from] lavashell_renderer::Error),
     #[error("the platform of the AOSP host failed")]
@@ -39,8 +56,6 @@ pub(crate) enum TestError {
     NegativeLength(#[from] TryFromIntError),
     #[error("the sizes of a test are not valid buffer sizes")]
     BufferSizes(#[from] BufferSizesError),
-    #[error("the pixel {x}, {y} lies outside the simulated surface")]
-    PixelOutside { x: i32, y: i32 },
     #[error("the native window belongs to a display or to a deleted reader")]
     NotAReaderWindow,
     #[error("the producer is not writing the buffer {0}")]

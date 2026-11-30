@@ -91,6 +91,7 @@ impl<B: HeadlessRendererBackend> Session<B> {
             Step::PlayUntil(time) => self.play_until(time).map(drop),
             Step::RecordUntilRest(every) => self.record_until_rest(every),
             Step::RecordPaced(links) => self.record_paced(&links),
+            Step::ExpectRunEnd => self.expect_run_end(),
         }
     }
 
@@ -162,6 +163,13 @@ impl<B: HeadlessRendererBackend> Session<B> {
                 return Ok(());
             }
         }
+    }
+
+    fn expect_run_end(&mut self) -> Result<(), Stop> {
+        self.settle()?;
+        Err(Error::RunNotEnded {
+            time: self.clock.now(),
+        })?
     }
 
     fn close(&mut self) -> Result<(), Stop> {

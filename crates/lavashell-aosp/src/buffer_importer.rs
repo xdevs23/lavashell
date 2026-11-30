@@ -7,8 +7,9 @@ use crate::platform::{
     VulkanRenderer,
 };
 use crate::surface_stream::QueuedFrame;
+use lavashell_draw::ExternalColor;
 use lavashell_renderer::{
-    CompletionStatus, Completions, FrameImporter, FrameSampler, ImportHandBack, StreamPixels,
+    CompletionStatus, Completions, FrameImporter, FrameSampler, ImportHandBack,
 };
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
@@ -60,23 +61,19 @@ impl FrameImporter for HardwareBufferImporter {
         self.0.import(sampled).map_err(Error::ImportBuffer)
     }
 
-    fn acquire(
-        &self,
-        gpu: &mut VulkanRenderer,
-        import: &Rc<ForeignImport>,
-    ) -> Result<StreamPixels, Error> {
-        self.0.acquire(gpu, import).map_err(Error::WrapImport)
+    fn color(&self, import: &ForeignImport) -> ExternalColor {
+        import.color()
     }
 }
 
 impl ImportHandBack for HardwareBufferImporter {
     fn release(
         &mut self,
-        gpu: &mut VulkanRenderer,
+        _: &mut VulkanRenderer,
         imports: &[Rc<ForeignImport>],
     ) -> Result<Option<OwnedFd>, Error> {
         let imports = imports.iter().map(Rc::as_ref);
-        self.0.release(gpu, imports).map_err(Error::HandBack)
+        self.0.release(imports).map_err(Error::HandBack)
     }
 
     fn poll(&mut self) -> Result<(), Error> {

@@ -7,7 +7,7 @@ fn a_frame_is_imported_when_a_render_draws_it_and_returned_after_it() -> Result<
     let mut renderer = Display::new()?;
     let stream = renderer.create_stream(surface_sizes()?, StreamFormat::Rgba8888)?;
     let producer = renderer.producer(&stream)?;
-    producer.queue(Buffer::new(1, SURFACE_SIZE, skia::Color::RED));
+    producer.queue(Buffer::new(1, SURFACE_SIZE, RED));
     let first = renderer.latched(&stream)?;
     assert_eq!(
         (first.size, renderer.stream(&stream)?.drawn_size()),
@@ -22,12 +22,13 @@ fn a_frame_is_imported_when_a_render_draws_it_and_returned_after_it() -> Result<
         Event::Imported(1),
         Event::Acquired(1),
         Event::HandedBack(1),
+        Event::Acquired(1),
         Event::HandedBack(1),
     ];
     assert_eq!(producer.events(), read);
 
     producer.clear_events();
-    producer.queue(Buffer::new(2, SURFACE_SIZE, skia::Color::BLUE));
+    producer.queue(Buffer::new(2, SURFACE_SIZE, BLUE));
     let second = renderer.latched(&stream)?;
     assert_eq!(second.generation, first.generation + 1);
     assert_eq!(
@@ -43,7 +44,7 @@ fn a_frame_is_imported_when_a_render_draws_it_and_returned_after_it() -> Result<
         assert_eq!(renderer.render(&first)?, FrameOutcome::Shown);
         Ok(())
     })?;
-    assert_eq!(renderer.pixel(MIDDLE, MIDDLE)?, [0; 4]);
+    assert_eq!(renderer.pixel(MIDDLE, MIDDLE)?, TRANSPARENT);
     assert_eq!(logged.len(), 1);
     Ok(())
 }
@@ -53,13 +54,13 @@ fn a_frame_waits_in_the_stream_until_its_producer_has_written_it() -> Result<(),
     let mut renderer = Display::new()?;
     let stream = renderer.create_stream(surface_sizes()?, StreamFormat::Rgba8888)?;
     let producer = renderer.producer(&stream)?;
-    producer.queue(Buffer::new(1, SURFACE_SIZE, skia::Color::RED));
+    producer.queue(Buffer::new(1, SURFACE_SIZE, RED));
     let shown = renderer.latched(&stream)?;
     assert_eq!(renderer.render(&shown)?, FrameOutcome::Shown);
     producer.clear_events();
 
     for id in [2, 3] {
-        let mut drawing = Buffer::new(id, SURFACE_SIZE, skia::Color::BLUE);
+        let mut drawing = Buffer::new(id, SURFACE_SIZE, BLUE);
         drawing.writing = Writing::Pending;
         producer.queue(drawing);
         assert_eq!(renderer.latch(&stream)?, Latch::Unchanged);
@@ -78,11 +79,13 @@ fn a_frame_waits_in_the_stream_until_its_producer_has_written_it() -> Result<(),
     assert_eq!(
         producer.events(),
         [
+            Event::Acquired(1),
             Event::HandedBack(1),
             Event::Released {
                 id: 2,
                 fenced: true
             },
+            Event::Acquired(1),
             Event::HandedBack(1),
             Event::Released {
                 id: 1,
@@ -101,17 +104,20 @@ fn a_frame_imported_by_a_pending_render_is_drawn_by_the_next_render() -> Result<
     let mut renderer = Display::new()?;
     let stream = renderer.create_stream(surface_sizes()?, StreamFormat::Rgba8888)?;
     let producer = renderer.producer(&stream)?;
-    producer.queue(Buffer::new(1, SURFACE_SIZE, skia::Color::RED));
+    producer.queue(Buffer::new(1, SURFACE_SIZE, RED));
     let image = renderer.latched(&stream)?;
     renderer.device().pending.set(true);
     assert_eq!(renderer.render(&image)?, FrameOutcome::Pending);
-    let imported = [Event::Imported(1), Event::Acquired(1), Event::HandedBack(1)];
+    let imported = [Event::Imported(1), Event::HandedBack(1)];
     assert_eq!(producer.events(), imported);
 
     producer.clear_events();
     assert_eq!(renderer.render(&image)?, FrameOutcome::Shown);
     assert_eq!(renderer.pixel(MIDDLE, MIDDLE)?, RED);
-    assert_eq!(producer.events(), [Event::HandedBack(1)]);
+    assert_eq!(
+        producer.events(),
+        [Event::Acquired(1), Event::HandedBack(1)]
+    );
     Ok(())
 }
 
@@ -120,17 +126,17 @@ fn an_undrawn_stream_returns_its_frames_with_their_own_fences() -> Result<(), Te
     let mut renderer = Display::new()?;
     let stream = renderer.create_stream(surface_sizes()?, StreamFormat::Private)?;
     let producer = renderer.producer(&stream)?;
-    producer.queue(Buffer::new(1, SURFACE_SIZE, skia::Color::RED));
+    producer.queue(Buffer::new(1, SURFACE_SIZE, RED));
     assert!(matches!(renderer.latch(&stream)?, Latch::Frame(_)));
-    producer.queue(Buffer::new(2, SURFACE_SIZE, skia::Color::RED));
-    producer.queue(Buffer::new(3, SURFACE_SIZE, skia::Color::RED));
+    producer.queue(Buffer::new(2, SURFACE_SIZE, RED));
+    producer.queue(Buffer::new(3, SURFACE_SIZE, RED));
     let newest = renderer.latched(&stream)?;
     assert_eq!(renderer.latch(&stream)?, Latch::Unchanged);
-    let mut unfenced = Buffer::new(4, SURFACE_SIZE, skia::Color::RED);
+    let mut unfenced = Buffer::new(4, SURFACE_SIZE, RED);
     unfenced.writing = Writing::Unfenced;
     producer.queue(unfenced);
     assert!(renderer.latched(&stream)?.generation > newest.generation);
-    producer.queue(Buffer::new(5, SURFACE_SIZE, skia::Color::RED));
+    producer.queue(Buffer::new(5, SURFACE_SIZE, RED));
     assert!(matches!(renderer.latch(&stream)?, Latch::Frame(_)));
     assert_eq!(
         producer.events(),
@@ -162,14 +168,14 @@ fn a_frame_latched_over_an_older_frame_returns_with_a_fence_of_its_own() -> Resu
     let mut renderer = Display::new()?;
     let stream = renderer.create_stream(surface_sizes()?, StreamFormat::Rgba8888)?;
     let producer = renderer.producer(&stream)?;
-    producer.queue(Buffer::new(1, SURFACE_SIZE, skia::Color::RED));
+    producer.queue(Buffer::new(1, SURFACE_SIZE, RED));
     let first = renderer.latched(&stream)?;
     assert_eq!(renderer.render(&first)?, FrameOutcome::Shown);
-    producer.queue(Buffer::new(2, SURFACE_SIZE, skia::Color::GREEN));
-    producer.queue(Buffer::new(3, SURFACE_SIZE, skia::Color::BLUE));
+    producer.queue(Buffer::new(2, SURFACE_SIZE, GREEN));
+    producer.queue(Buffer::new(3, SURFACE_SIZE, BLUE));
     let third = renderer.latched(&stream)?;
     assert_eq!(renderer.render(&third)?, FrameOutcome::Shown);
-    producer.queue(Buffer::new(4, SURFACE_SIZE, skia::Color::RED));
+    producer.queue(Buffer::new(4, SURFACE_SIZE, RED));
     assert!(matches!(renderer.latch(&stream)?, Latch::Frame(_)));
     assert_eq!(producer.broken_fences()?, []);
     Ok(())

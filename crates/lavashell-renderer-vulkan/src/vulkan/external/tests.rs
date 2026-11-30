@@ -11,13 +11,13 @@ fn imported(gpu: &VulkanRenderer) -> usize {
 
 fn settle(gpu: &mut VulkanRenderer) -> Result<(), TestError> {
     gpu.poll_scene_imports()?;
-    gpu.context.device().wait_idle()?;
+    gpu.device().wait_idle()?;
     gpu.poll_scene_imports()?;
     Ok(())
 }
 
 fn released(source: ExportableImage, lease: &Arc<TestLease>) -> Result<ExternalImage, TestError> {
-    let recording = cleared_red(source.image())?;
+    let recording = cleared_red(&source)?;
     Ok(ExternalImage::release(recording, source, lease.clone())?)
 }
 
@@ -26,7 +26,7 @@ fn an_image_is_imported_once_while_its_producer_keeps_it() -> Result<(), TestErr
     let producer = VulkanRenderer::headless()?;
     let mut consumer = VulkanRenderer::headless()?;
     let format = vk::Format::R8G8B8A8_SRGB;
-    let mut source = Image::exportable(producer.context.device(), &description(format))?;
+    let mut source = Image::exportable(producer.device(), &description(format))?;
     for generation in 1..=2 {
         let lease = Arc::new(TestLease::default());
         let pending =
@@ -35,7 +35,7 @@ fn an_image_is_imported_once_while_its_producer_keeps_it() -> Result<(), TestErr
         settle(&mut consumer)?;
         assert_eq!(Arc::strong_count(&lease), 1);
         assert_eq!(imported(&consumer), 1);
-        source = lease.returned(producer.context.device())?;
+        source = lease.returned(producer.device())?;
     }
     Ok(())
 }
@@ -46,7 +46,7 @@ fn an_image_is_dropped_once_its_producer_dropped_it_and_no_scene_reads_it() -> R
     let producer = VulkanRenderer::headless()?;
     let mut consumer = VulkanRenderer::headless()?;
     let format = vk::Format::R8G8B8A8_SRGB;
-    let source = Image::exportable(producer.context.device(), &description(format))?;
+    let source = Image::exportable(producer.device(), &description(format))?;
     let lease = Arc::new(TestLease::default());
     let pending = consumer.import_scene(released(source, &lease)?, 1, Duration::ZERO)?;
     drop(pending);
@@ -63,13 +63,13 @@ fn a_polled_release_is_complete_once_its_queue_is_idle_and_imports() -> Result<(
     let producer = VulkanRenderer::headless()?;
     let mut consumer = VulkanRenderer::headless()?;
     let format = vk::Format::R8G8B8A8_SRGB;
-    let source = Image::exportable(producer.context.device(), &description(format))?;
+    let source = Image::exportable(producer.device(), &description(format))?;
     let pending = PendingRelease::submit(
-        cleared_red(source.image())?,
+        cleared_red(&source)?,
         source,
         Arc::new(TestLease::default()),
     )?;
-    producer.context.device().wait_idle()?;
+    producer.device().wait_idle()?;
     let ReleaseProgress::Complete(completed) = pending.poll()? else {
         return Err(TestError::Missing("completed release"));
     };
@@ -84,14 +84,14 @@ fn an_image_returns_to_its_producer_only_after_no_scene_reads_it() -> Result<(),
     let producer = VulkanRenderer::headless()?;
     let mut consumer = VulkanRenderer::headless()?;
     let format = vk::Format::R8G8B8A8_SRGB;
-    let source = Image::exportable(producer.context.device(), &description(format))?;
+    let source = Image::exportable(producer.device(), &description(format))?;
     let lease = Arc::new(TestLease::default());
     let pending = consumer.import_scene(released(source, &lease)?, 1, Duration::ZERO)?;
     settle(&mut consumer)?;
     assert!(lease.handed_back().is_none());
     drop(pending);
     settle(&mut consumer)?;
-    let source = lease.returned(producer.context.device())?;
+    let source = lease.returned(producer.device())?;
     assert!(
         consumer
             .import_scene(released(source, &lease)?, 2, Duration::ZERO)
@@ -104,10 +104,25 @@ fn an_image_returns_to_its_producer_only_after_no_scene_reads_it() -> Result<(),
 fn an_unread_image_returns_to_its_producer() -> Result<(), TestError> {
     let producer = VulkanRenderer::headless()?;
     let format = vk::Format::R8G8B8A8_SRGB;
-    let source = Image::exportable(producer.context.device(), &description(format))?;
+    let source = Image::exportable(producer.device(), &description(format))?;
     let lease = Arc::new(TestLease::default());
     drop(released(source, &lease)?);
-    let source = lease.returned(producer.context.device())?;
+    let source = lease.returned(producer.device())?;
     assert!(released(source, &lease).is_ok());
+    Ok(())
+}
+
+#[test]
+fn an_imported_image_goes_back_to_its_producer_once() -> Result<(), TestError> {
+    let producer = VulkanRenderer::headless()?;
+    let mut consumer = VulkanRenderer::headless()?;
+    let format = vk::Format::R8G8B8A8_SRGB;
+    let source = Image::exportable(producer.device(), &description(format))?;
+    let lease = Arc::new(TestLease::default());
+    let pending = consumer.import_scene(released(source, &lease)?, 1, Duration::ZERO)?;
+    drop(pending);
+    settle(&mut consumer)?;
+    settle(&mut consumer)?;
+    assert_eq!(lease.handed_back_count(), 1);
     Ok(())
 }

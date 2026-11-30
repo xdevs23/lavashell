@@ -40,7 +40,7 @@ pub enum Error {
     #[error("the cut text changed before the move ended and stays")]
     CutTextChanged,
     #[error("cannot read the size of the image")]
-    ReadImage(#[source] lavashell::renderer::Error),
+    ReadImage(#[source] lavashell_draw_image::ImageFileError),
     #[error("cannot find the executable of the example")]
     CurrentExecutable(#[source] io::Error),
     #[error("cannot start the shaped window")]

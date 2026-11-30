@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::vulkan::VulkanRenderer;
+use crate::vulkan::{ForeignImport, VulkanRenderer};
 use lavashell_core::prelude::Presented;
 use lavashell_renderer::{FrameDevice, Painter, StreamBackend, StreamFrames};
 use std::convert::Infallible;
 
-pub trait RendererStreams: StreamBackend<Gpu = VulkanRenderer, Error: Send> + 'static {
-    fn carry_over(&mut self, lost: &mut Self);
+pub trait RendererStreams:
+    StreamBackend<Gpu = VulkanRenderer, Import = ForeignImport, Error: Send> + 'static
+{
+    type Carried;
+
+    fn take_streams(&mut self) -> Self::Carried;
+
+    fn adopt_streams(&mut self, carried: Self::Carried);
 }
 
 #[derive(Default)]
@@ -13,15 +19,9 @@ pub struct NoStreams {
     frames: StreamFrames,
 }
 
-#[cfg(test)]
-impl NoStreams {
-    pub(crate) fn frames_mut(&mut self) -> &mut StreamFrames {
-        &mut self.frames
-    }
-}
-
 impl StreamBackend for NoStreams {
     type Gpu = VulkanRenderer;
+    type Import = ForeignImport;
     type Error = Infallible;
 
     fn draw<T>(
@@ -29,17 +29,22 @@ impl StreamBackend for NoStreams {
         gpu: &mut Self::Gpu,
         painter: &mut Painter,
         _: Presented<'_>,
-        draw: impl FnOnce(FrameDevice<'_, Self::Gpu>) -> T,
+        draw: impl FnOnce(FrameDevice<'_, Self::Gpu, Self::Import>) -> T,
     ) -> (T, Result<(), Infallible>) {
         let device = FrameDevice {
             gpu,
             painter,
             streams: &self.frames,
+            imports: Vec::new(),
         };
         (draw(device), Ok(()))
     }
 }
 
 impl RendererStreams for NoStreams {
-    fn carry_over(&mut self, _: &mut Self) {}
+    type Carried = ();
+
+    fn take_streams(&mut self) {}
+
+    fn adopt_streams(&mut self, (): ()) {}
 }

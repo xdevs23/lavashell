@@ -136,6 +136,24 @@ struct MemberPackage {
     name: String,
     version: Option<Inheritable>,
     edition: Option<Inheritable>,
+    #[serde(default)]
+    metadata: PackageMetadata,
+}
+
+#[derive(Default, Deserialize)]
+struct PackageMetadata {
+    lavashell: Option<LavashellMetadata>,
+}
+
+#[derive(Deserialize)]
+struct LavashellMetadata {
+    kind: CrateKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum CrateKind {
+    Program,
 }
 
 #[derive(Deserialize)]

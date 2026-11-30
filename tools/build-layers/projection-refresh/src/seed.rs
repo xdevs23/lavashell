@@ -16,6 +16,7 @@ pub struct SeedWorkspace {
     pub lock: String,
     pub crates: Vec<SeedCrate>,
     pub selected_packages: Vec<String>,
+    pub tested_by_layer_above: Vec<String>,
     pub seed_hash: SeedHash,
 }
 

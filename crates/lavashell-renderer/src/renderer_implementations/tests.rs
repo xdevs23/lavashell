@@ -26,7 +26,11 @@ impl NamesNextStep for WindowRefused {
 struct LostDeviceRenderer;
 
 impl RendererImplementation<Window> for LostDeviceRenderer {
-    fn renderer_for(&self, _: &Window, _: &Store) -> ProbeOutcome<&'static str, RendererFailure> {
+    fn renderer_for(
+        &self,
+        _: &Window,
+        _: &Arc<Store>,
+    ) -> ProbeOutcome<&'static str, RendererFailure> {
         ProbeOutcome::Failed(RendererFailure::of(WindowRefused(DeviceLost)))
     }
 }
@@ -34,7 +38,11 @@ impl RendererImplementation<Window> for LostDeviceRenderer {
 struct WindowRenderer;
 
 impl RendererImplementation<Window> for WindowRenderer {
-    fn renderer_for(&self, _: &Window, _: &Store) -> ProbeOutcome<&'static str, RendererFailure> {
+    fn renderer_for(
+        &self,
+        _: &Window,
+        _: &Arc<Store>,
+    ) -> ProbeOutcome<&'static str, RendererFailure> {
         ProbeOutcome::Ready("drawn by the window renderer")
     }
 }
@@ -55,7 +63,7 @@ fn select_renderer_passes_over_a_failing_renderer_to_the_next_ready_one() {
         Arc::new(LostDeviceRenderer),
     );
 
-    let selected = select_renderer(&Window, &registered);
+    let selected = select_renderer(&Window, &Arc::new(registered));
 
     assert!(matches!(
         selected,
@@ -74,7 +82,7 @@ fn a_failing_renderer_keeps_its_cause_and_its_next_step() {
         Arc::new(LostDeviceRenderer),
     );
 
-    let refusal = select_renderer(&Window, &registered).err();
+    let refusal = select_renderer(&Window, &Arc::new(registered)).err();
     let failure = match &refusal {
         Some(SelectionError::NoneAvailable { failures }) => failures.first(),
         _ => None,

@@ -78,6 +78,17 @@ impl Corners<Radius> {
             .then(|| self.map(|radius| radius.x))
     }
 
+    pub fn drawn_in(self, rect: Rect) -> Result<Self, NumberError> {
+        let lengths = self
+            .to_array()
+            .into_iter()
+            .flat_map(|radius| [radius.x, radius.y]);
+        if lengths.into_iter().any(|length| length.get().is_nan()) {
+            return Err(NumberError::NotFinite);
+        }
+        Ok(self.fitted(rect))
+    }
+
     #[must_use]
     pub fn fitted(self, rect: Rect) -> Self {
         let half = (
@@ -187,9 +198,9 @@ impl RoundedRect {
         Self { rect, corners }
     }
 
-    #[must_use]
-    pub fn fitted_corners(&self) -> Corners {
-        self.drawn().corners().map(|radius| radius.x)
+    pub fn fitted_corners(&self) -> Result<Corners, NumberError> {
+        (Corners::<Radius>::from(self.corners).drawn_in(self.rect))
+            .map(|corners| corners.map(|radius| radius.x))
     }
 
     #[must_use]

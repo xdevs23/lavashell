@@ -7,47 +7,32 @@ mod tests;
 
 use super::completion::finish_completed;
 use super::deferred_release::{DeferredRelease, ReleaseQueue};
-use super::skia_handoff::{assume_skia_state, set_texture_states, submit_recorded};
 use super::{CompletedScene, Completion, PendingScene, SceneCompletion, VulkanRenderer};
 use crate::Error;
-use allocation::{ACQUIRED, Allocation};
-use lavashell_renderer::{FailureList, SceneImage, SceneImageLease};
+use allocation::Allocation;
+pub(crate) use allocation::SCENE_COLOR;
+use lavashell_renderer::FailureList;
 use lavashell_vulkan::{
-    ExportableImage, ExternalRelease, HeldImage, Image, PendingExternalRelease, Recording, Status,
-    Submitted,
+    BoundExternalImage, ExportableImage, ExternalRelease, HeldImage, Image, LentRelease,
+    PendingReturn, Recording, ReleaseLender, Status, Submitted,
 };
 pub use release::{CompletedRelease, PendingRelease, ReleaseProgress};
-use skia_safe::gpu::{self, SurfaceOrigin, vk as skvk};
-use skia_safe::{AlphaType, ColorSpace, ColorType};
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-pub trait SceneLease: Send + Sync {
-    fn hand_back(&self, release: ExternalRelease);
-}
-
 pub struct ExternalImage {
-    release: Option<ExternalRelease>,
-    lease: Arc<dyn SceneLease>,
+    lent: LentRelease,
 }
 
 impl ExternalImage {
     pub fn release(
         recording: Recording,
         image: ExportableImage,
-        lease: Arc<dyn SceneLease>,
+        lender: Arc<dyn ReleaseLender>,
     ) -> Result<Self, Error> {
-        let completed = PendingRelease::submit(recording, image, lease)?.wait()?;
+        let completed = PendingRelease::submit(recording, image, lender)?.wait()?;
         Ok(completed.image)
-    }
-}
-
-impl Drop for ExternalImage {
-    fn drop(&mut self) {
-        if let Some(release) = self.release.take() {
-            self.lease.hand_back(release);
-        }
     }
 }
 
@@ -57,7 +42,8 @@ pub(super) struct Imports {
     queued: ReleaseQueue<Leased>,
     released: Vec<Released>,
     evicted: Vec<Evicted>,
-    kept_until_idle: Vec<KeptUntilIdle>,
+    unreleased: Vec<Leased>,
+    kept_until_idle: Vec<Rc<Allocation>>,
 }
 
 struct Imported {
@@ -67,7 +53,6 @@ struct Imported {
 
 pub(super) struct Leased {
     allocation: Rc<Allocation>,
-    source: Arc<dyn SceneLease>,
     acquired: Submitted,
     held: HeldImage,
 }
@@ -75,8 +60,7 @@ pub(super) struct Leased {
 struct Released {
     allocation: Rc<Allocation>,
     acquired: Submitted,
-    handed_back: PendingExternalRelease,
-    source: Arc<dyn SceneLease>,
+    handed_back: PendingReturn,
 }
 
 impl Released {
@@ -91,10 +75,8 @@ impl Released {
 
     fn reclaim(self) -> Result<(), Error> {
         let acquired = self.acquired.reclaim().map_err(Error::ReleaseSceneStatus)?;
-        let (release, handed_back) =
-            (self.handed_back.finish()).map_err(Error::ReleaseSceneStatus)?;
+        let handed_back = (self.handed_back.finish()).map_err(Error::ReleaseSceneStatus)?;
         self.allocation.returned([acquired, handed_back]);
-        self.source.hand_back(release);
         Ok(())
     }
 }
@@ -110,29 +92,12 @@ impl Evicted {
     }
 }
 
-enum KeptUntilIdle {
-    HandBack(Leased),
-    Release(Rc<Allocation>, Submitted),
-    Eviction(Rc<Allocation>),
-}
-
-impl KeptUntilIdle {
-    fn release(self) {
-        match self {
-            Self::HandBack(leased) => drop(leased),
-            Self::Release(allocation, acquired) => drop((allocation, acquired)),
-            Self::Eviction(allocation) => drop(allocation),
-        }
-    }
-}
-
 impl Imports {
     pub fn clear(&mut self) {
         self.released.clear();
         self.evicted.clear();
-        self.kept_until_idle
-            .drain(..)
-            .for_each(KeptUntilIdle::release);
+        self.unreleased.clear();
+        self.kept_until_idle.clear();
         self.allocations.clear();
     }
 
@@ -157,12 +122,22 @@ impl Imports {
     }
 }
 
+pub struct SceneImage {
+    bound: BoundExternalImage,
+    _shown_until_dropped: Lease,
+}
+
+impl SceneImage {
+    #[must_use]
+    pub const fn bound(&self) -> &BoundExternalImage {
+        &self.bound
+    }
+}
+
 pub(super) struct Lease {
     leased: Option<Leased>,
     hand_back: DeferredRelease<Leased>,
 }
-
-impl SceneImageLease for Lease {}
 
 impl Drop for Lease {
     fn drop(&mut self) {
@@ -183,46 +158,31 @@ impl VulkanRenderer {
     }
 
     fn hand_back(&mut self, queued: Vec<Leased>) -> Result<(), Error> {
-        if queued.is_empty() {
-            return Ok(());
-        }
-        let general = skvk::mutable_texture_states::new_vulkan(
-            skvk::ImageLayout::GENERAL,
-            self.context.device().queue_family(),
-        );
-        let textures = queued.iter().map(|leased| &leased.allocation.texture);
-        let moved =
-            set_texture_states(&mut self.context, textures, &general, Error::HandBackScenes);
         let imports = &mut self.imported;
-        if let Err(error) = moved {
-            let failed = queued.into_iter().map(KeptUntilIdle::HandBack);
-            imports.kept_until_idle.extend(failed);
-            return Err(error);
-        }
         let mut failures = FailureList::default();
+        let unreleased = std::mem::take(&mut imports.unreleased);
         for Leased {
             allocation,
-            source,
             acquired,
             held,
-        } in queued
+        } in unreleased.into_iter().chain(queued)
         {
-            let handed_back = allocation.recording().and_then(|mut recording| {
-                // SAFETY: `set_backend_texture_state` succeeded for every queued image. The flush above submitted the
-                // move into GENERAL on this queue before this recording. Only Skia tracks that layout.
-                unsafe { assume_skia_state(&mut recording, held.image(), ACQUIRED) }?;
-                held.release(recording)
-            });
+            let handed_back = match allocation.recording() {
+                Ok(recording) => held.release(recording),
+                Err(error) => Err((Box::new(held), error)),
+            };
             match handed_back {
                 Ok(handed_back) => imports.released.push(Released {
                     allocation,
                     acquired,
                     handed_back,
-                    source,
                 }),
-                Err(error) => {
-                    let failed = KeptUntilIdle::Release(allocation, acquired);
-                    imports.kept_until_idle.push(failed);
+                Err((held, error)) => {
+                    imports.unreleased.push(Leased {
+                        allocation,
+                        acquired,
+                        held: *held,
+                    });
                     failures.push(Error::ReleaseScene(error));
                 }
             }
@@ -241,12 +201,8 @@ impl VulkanRenderer {
         if dropped.is_empty() {
             return Ok(());
         }
-        let purged =
-            (self.context).purge_unlocked_resources(gpu::PurgeResourceOptions::AllResources);
         let allocations = dropped.into_iter().map(|imported| imported.allocation);
-        match submit_recorded(purged)
-            .and_then(|()| Completion::after_submitted(self.context.device()))
-        {
+        match Completion::after_submitted(&self.device) {
             Ok(completion) => {
                 imports.evicted.push(Evicted {
                     completion,
@@ -255,8 +211,7 @@ impl VulkanRenderer {
                 Ok(())
             }
             Err(error) => {
-                let failed = allocations.map(KeptUntilIdle::Eviction);
-                imports.kept_until_idle.extend(failed);
+                imports.kept_until_idle.extend(allocations);
                 Err(error)
             }
         }
@@ -264,37 +219,30 @@ impl VulkanRenderer {
 
     pub fn import_scene(
         &mut self,
-        mut external: ExternalImage,
+        external: ExternalImage,
         generation: u64,
         produced_at: Duration,
     ) -> Result<PendingScene, Error> {
         self.poll_scene_imports()?;
-        let release = external.release.take().ok_or(Error::SceneHandedBack)?;
-        let allocation = self.imported_allocation(&release)?;
-        let (acquired, held) = allocation.acquire(release)?;
-        let image = gpu::images::borrow_texture_from(
-            &mut self.context,
-            &allocation.texture,
-            SurfaceOrigin::TopLeft,
-            ColorType::SRGBA8888,
-            AlphaType::Opaque,
-            ColorSpace::new_srgb_linear(),
-        );
+        let allocation = self.imported_allocation(external.lent.release())?;
+        let (acquired, held) = allocation.acquire(external.lent)?;
+        let bound = allocation.bound(&held);
         let lease = Lease {
             leased: Some(Leased {
                 allocation,
-                source: external.lease.clone(),
                 acquired,
                 held,
             }),
             hand_back: self.imported.queued.create_handle(),
         };
-        let image = image.ok_or(Error::WrapScene)?;
         Ok(PendingScene {
             scene: CompletedScene {
                 generation,
                 produced_at,
-                content: SceneImage::new(&self.context, image, Some(Box::new(lease))),
+                content: SceneImage {
+                    bound,
+                    _shown_until_dropped: lease,
+                },
             },
             completion: SceneCompletion::already_written(),
         })
@@ -308,7 +256,7 @@ impl VulkanRenderer {
         if let Some(imported) = existing {
             return Ok(imported.allocation.clone());
         }
-        let allocation = Rc::new(Allocation::import(self.context.device(), release)?);
+        let allocation = Rc::new(Allocation::import(&self.device, release)?);
         imports.allocations.push(Imported {
             owner,
             allocation: allocation.clone(),

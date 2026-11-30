@@ -22,8 +22,6 @@ pub fn min_text_width(
 }
 
 pub trait TextMeasurer {
-    fn observe_rendering(&mut self) {}
-
     fn measure(&mut self, text: &str, style: &TextStyle<Dp>, max_width: Dp) -> Size;
 
     fn line_height(&mut self, style: &TextStyle<Dp>) -> Dp {

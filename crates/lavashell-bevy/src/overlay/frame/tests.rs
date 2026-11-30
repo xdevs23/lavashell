@@ -14,7 +14,6 @@ use lavashell_core::view::View;
 use lavashell_runtime::scheduler::FrameSequence;
 use lavashell_test_fixtures::NoText;
 use std::sync::Arc;
-use std::time::Duration;
 
 fn square() -> View {
     View::new(lavashell_test_fixtures::facts(), |ui| {
@@ -22,9 +21,12 @@ fn square() -> View {
     })
 }
 
+fn viewport() -> Viewport {
+    Viewport::new(Size::new(100.dp(), 100.dp()), Density::ONE)
+}
+
 fn show_frame(overlay: &mut OverlayFrame, view: &mut View) -> Result<(), ShowFrameError> {
-    let viewport = Viewport::new(Size::new(100.dp(), 100.dp()), Density::ONE);
-    overlay.show_frame_at(view, viewport, &mut NoText, FrameTime::default())
+    overlay.show_frame_at(view, viewport(), &mut NoText, FrameTime::default())
 }
 
 #[test]
@@ -36,8 +38,8 @@ fn a_built_scene_is_painted_with_the_number_of_its_own_frame() -> Result<(), Tes
     overlay.scene.stop()?;
     let unbuilt = SentFrame {
         sequence: 4,
-        density: Density::ONE,
-        presentation: Duration::ZERO,
+        viewport: viewport(),
+        timing: FrameTime::default(),
     };
     let _no_frame_before = overlay.sent.insert(FrameSequence(1), unbuilt);
     let extracted = overlay.extracted();

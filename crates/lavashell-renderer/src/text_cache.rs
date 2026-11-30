@@ -1,93 +1,71 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::raster::ink_bounds;
-use crate::retention::{Frames, Retained};
-use crate::text::{Glyphs, TextRendering};
-use lavashell_core::scene::TextStyle;
-use lavashell_core::surface::SurfaceId;
-use lavashell_core::units::Dp;
-use skia_safe::{Rect, textlayout::Paragraph};
+use lavashell_core::prelude::*;
+use lavashell_draw::FrameCache;
+use lavashell_draw_text::Paragraph;
 
 #[derive(Default)]
 pub(crate) struct TextCache {
-    paragraphs: Retained<u64, CachedParagraph>,
-    frames: Frames,
-    built: u64,
+    paragraphs: FrameCache<ParagraphKey, Option<Paragraph>>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct ParagraphKey {
+    text: String,
+    family: String,
+    size: u64,
+    weight: FontWeight,
+    max_lines: Option<usize>,
+    letter_spacing: u64,
+    line_height: Option<u64>,
+    alignment: TextAlignment,
+    layout_direction: LayoutDirection,
+    spans: Vec<TextSpan>,
+    width: u64,
 }
 
 impl TextCache {
-    pub fn begin_paint(&mut self, surface: SurfaceId) {
-        self.frames.begin(surface);
-        self.paragraphs.retain_recent(&self.frames);
+    pub fn start_frame(&mut self) {
+        self.paragraphs.start_frame();
     }
 
-    pub fn forget_surface(&mut self, surface: SurfaceId) {
-        self.frames.forget(surface);
-    }
-
-    pub fn clear(&mut self) {
-        self.paragraphs = Retained::default();
-        self.frames = Frames::default();
-    }
-
-    pub fn get(
+    pub fn paragraph(
         &mut self,
-        key: u64,
-        is_wanted: impl FnOnce(&ParagraphSource) -> bool,
-        build: impl FnOnce() -> (ParagraphSource, Paragraph),
-    ) -> &mut CachedParagraph {
-        let built_count = &mut self.built;
-        let fits = |cached: &CachedParagraph| is_wanted(&cached.source);
+        key: ParagraphKey,
+        lay_out: impl FnOnce() -> Option<Paragraph>,
+    ) -> Option<&Paragraph> {
         self.paragraphs
-            .get_fitting_or_make(key, &self.frames, fits, || {
-                let (source, paragraph) = build();
-                *built_count += 1;
-                CachedParagraph {
-                    key: *built_count,
-                    source,
-                    shaped: ShapedParagraph::new(paragraph),
-                }
-            })
+            .get_or_insert_with(key, |_| lay_out())
+            .as_ref()
     }
 }
 
-pub(crate) struct ParagraphSource {
-    pub text: String,
-    pub style: TextStyle<Dp>,
-    pub width: Dp,
-    pub rendering: TextRendering,
-}
-
-pub(crate) struct CachedParagraph {
-    pub key: u64,
-    source: ParagraphSource,
-    pub shaped: ShapedParagraph,
-}
-
-pub(crate) struct ShapedParagraph {
-    pub paragraph: Paragraph,
-    glyphs: Option<Glyphs>,
-    ink: Option<Rect>,
-}
-
-impl ShapedParagraph {
-    pub fn new(paragraph: Paragraph) -> Self {
+impl ParagraphKey {
+    pub fn new(text: &str, style: &TextStyle<Dp>, width: Dp) -> Self {
+        let TextStyle {
+            size,
+            color: _color_leaves_the_layout_unchanged,
+            family,
+            weight,
+            max_lines,
+            letter_spacing,
+            line_height,
+            alignment,
+            layout_direction,
+            spans,
+        } = style;
         Self {
-            paragraph,
-            glyphs: None,
-            ink: None,
+            text: text.to_owned(),
+            family: family.clone(),
+            size: size.get().to_bits(),
+            weight: *weight,
+            max_lines: *max_lines,
+            letter_spacing: letter_spacing.get().to_bits(),
+            line_height: line_height.map(|height| height.get().get().to_bits()),
+            alignment: *alignment,
+            layout_direction: *layout_direction,
+            spans: spans.clone(),
+            width: width.get().to_bits(),
         }
-    }
-
-    pub fn glyphs(&mut self) -> Glyphs {
-        *self
-            .glyphs
-            .get_or_insert_with(|| Glyphs::of(&mut self.paragraph))
-    }
-
-    pub fn ink(&mut self) -> Rect {
-        *self
-            .ink
-            .get_or_insert_with(|| ink_bounds(&mut self.paragraph))
     }
 }
 

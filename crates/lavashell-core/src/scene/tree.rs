@@ -95,7 +95,7 @@ pub struct Packet {
     )]
     commands: Arc<[DrawCommand]>,
     #[cfg_attr(feature = "serde", serde(skip))]
-    footprint: Footprint,
+    footprint: Arc<Footprint>,
 }
 
 #[cfg(feature = "serde")]
@@ -119,7 +119,7 @@ impl Packet {
     pub fn new(commands: Arc<[DrawCommand]>) -> Result<Self, UnbalancedRestore> {
         Ok(Self {
             generation: PacketGeneration(UniqueId::new()),
-            footprint: Footprint::analyze(&commands)?,
+            footprint: Arc::new(Footprint::analyze(&commands)?),
             commands,
         })
     }

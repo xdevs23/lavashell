@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{FrameMetrics, FrameTime};
-use crate::surface::SurfaceId;
-use crate::view::ViewStats;
 use lavashell_enum_values::flag_set;
 use std::time::Duration;
 
@@ -12,29 +9,6 @@ pub enum FrameStage {
     Submitted,
     Presented,
     Discarded,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct FrameReport {
-    pub surface: SurfaceId,
-    pub timing: FrameTime,
-    pub stage: FrameStage,
-    pub observed: Duration,
-    pub presentation_time: Option<Duration>,
-    pub metrics: Option<FrameMetrics>,
-    pub flags: Option<PresentationFlags>,
-    pub submission: Option<Submission>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Submission {
-    pub render_cost: Duration,
-    pub view_cpu_time: Duration,
-    pub render_cpu_time: Duration,
-    pub view: ViewStats,
-    pub render: RenderStats,
-    pub scene: Option<u64>,
-    pub gpu: Option<GpuFrameTime>,
 }
 
 flag_set!(

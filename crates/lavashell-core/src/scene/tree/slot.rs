@@ -2,7 +2,7 @@
 use super::{Namespaces, NodeKey, Presence, PresenceMap, SceneTree};
 use crate::animation::{Animatable, Playing};
 use crate::geometry::{Axis, Point};
-use crate::scene::Affine;
+use crate::scene::{Affine, fade_of_opacity};
 use crate::shape::RoundedRect;
 use crate::units::Dp;
 use std::collections::BTreeSet;
@@ -223,6 +223,13 @@ pub struct GroupValues {
     pub transform: Affine,
     pub opacity: f64,
     pub clip: Option<RoundedRect>,
+}
+
+impl GroupValues {
+    #[must_use]
+    pub fn fade(self) -> Option<f64> {
+        fade_of_opacity(self.opacity)
+    }
 }
 
 impl Default for GroupValues {

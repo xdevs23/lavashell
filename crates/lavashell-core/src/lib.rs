@@ -66,8 +66,7 @@ pub mod prelude {
         SourceFilter, SourceFilterId, Stroke,
     };
     pub use crate::frame::{
-        FrameClock, FrameMetrics, FrameReport, FrameStage, FrameTime, PresentationTracker,
-        PresentedFrame,
+        FrameClock, FrameMetrics, FrameStage, FrameTime, PresentationTracker, PresentedFrame,
     };
     pub use crate::geometry::{
         Axis, Color, Constraints, ContourPoint, FinitePoint, Insets, Length, PixelScale, PixelSize,

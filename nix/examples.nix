@@ -2,7 +2,6 @@
 {
   pkgs,
   root,
-  skia,
   rustPlatform,
   sources,
   assets,
@@ -31,11 +30,7 @@ let
     inherit pkgs assets;
     inherit (sources) version;
   };
-  inherit (import ./crate-requirements.nix { inherit pkgs skia assets; })
-    requirementsOf
-    buildInputsOf
-    checkEnvironmentOf
-    ;
+  crateRequirements = import ./crate-requirements.nix { inherit pkgs assets; };
   layerTools = import ./build-layers.nix {
     inherit pkgs root rustPlatform;
     cargoWorkspace = sources.cargoWorkspaces.buildLayers;
@@ -49,8 +44,8 @@ let
       rustPlatform
       sources
       rustPackageDefaults
-      buildInputsOf
       buildLayers
+      crateRequirements
       ;
   };
   inherit (sources) nativeDirectory;
@@ -72,7 +67,7 @@ let
       engine = if withEngine then artifacts.engine directory else null;
       unified =
         if withEngine then artifacts.unified directory { inherit registry engine; } tested else null;
-      requirements = requirementsOf dependencies;
+      requirements = crateRequirements.requirementsOf dependencies;
       routed =
         {
           ${types.layerRoutes.registryOnly} = artifacts.registry directory;
@@ -125,19 +120,9 @@ let
       // artifacts.lint testPackages
       // artifacts.enableFeatures featuresEnabledByDependents
       // import ./vendored-source.nix sourceAndCargoDeps
+      // crateRequirements.checkConfigurationOf rustPackageDefaults testPackages
       // {
         pname = "lavashell-${name}";
-        buildInputs = rustPackageDefaults.buildInputs ++ buildInputsOf dependencies;
-        preCheck =
-          rustPackageDefaults.preCheck
-          + lib.concatStrings (
-            lib.mapAttrsToList (name: value: "export ${lib.toShellVar name value}\n") (
-              checkEnvironmentOf testPackages
-            )
-          );
-        nativeCheckInputs =
-          rustPackageDefaults.nativeCheckInputs
-          ++ lib.concatMap (requirement: requirement.nativeCheckInputs) (requirementsOf testPackages);
         cargoBuildFlags =
           artifacts.flags selectedPackages
           ++ [ "--frozen" ]
@@ -153,7 +138,7 @@ let
           ''
           + lib.concatMapStrings (requirement: requirement.installLicenses) requirements
           + lib.concatMapStrings (check: check.script) stubLayerReuseChecks;
-        preBuild = rustPackageDefaults.preBuild + artifactLayers.restore restoredLayers;
+        preBuild = artifactLayers.restore restoredLayers;
         passthru = {
           inherit
             directory
@@ -203,20 +188,13 @@ in
   }) packages;
   checks =
     let
-      toolPython = pkgs.python3.withPackages (python: [
-        python.mypy
-        python.psutil
-        python.tomli-w
-        python.types-psutil
-      ]);
-      withoutDefaultFeatures = import ./without-default-features.nix {
+      crateCargoCheck = import ./crate-cargo-check.nix {
         inherit
           pkgs
           rustPlatform
           root
           sources
           rustPackageDefaults
-          skia
           ;
       };
     in
@@ -224,20 +202,12 @@ in
     // {
       inherit registry framework examples;
       nix-tests = layerTools.nixTests;
-      effect-removal = withoutDefaultFeatures {
-        pname = "lavashell-effect-removal";
-        crate = "lavashell-renderer";
-        subcommand = "run";
-        arguments = [
-          "--example"
-          "independence-probe"
-        ];
-      };
-      desktop-removal = withoutDefaultFeatures {
+      desktop-removal = crateCargoCheck {
         pname = "lavashell-desktop-removal";
         crate = "lavashell";
         subcommand = "clippy";
         arguments = [
+          "--no-default-features"
           "--"
           "--deny"
           "warnings"
@@ -247,8 +217,6 @@ in
         pkgs.runCommand "lavashell-source-limits"
           {
             nativeBuildInputs = [
-              toolPython
-              pkgs.ruff
               rustPlatform.rust.cargo
               packagedCrates.source-rules
             ];
@@ -256,26 +224,6 @@ in
           ''
             cd ${root}
             lavashell-source-rules
-            ruff check --no-cache --config tools/ruff.toml nix
-            mypy --config-file tools/mypy.toml --cache-dir=/dev/null nix/*.py
-            touch "$out"
-          '';
-      python-tests =
-        pkgs.runCommand "lavashell-python-tests"
-          {
-            nativeBuildInputs = [
-              toolPython
-              pkgs.nix
-            ];
-            env = {
-              PYTHONDONTWRITEBYTECODE = "1";
-              LAVASHELL_NIXPKGS = "${pkgs.path}";
-            };
-          }
-          ''
-            export HOME="$TMPDIR" NIX_STORE_DIR="$TMPDIR/store" NIX_STATE_DIR="$TMPDIR/state" NIX_LOG_DIR="$TMPDIR/log"
-            cd ${root}
-            python3 -m unittest discover -s nix -p 'test_*.py'
             touch "$out"
           '';
     };

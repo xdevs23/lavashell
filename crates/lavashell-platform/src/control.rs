@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use lavashell_core::frame::ThreadCpuClockError;
 use lavashell_core::prelude::{FrameTime, ScaledViewport};
 use lavashell_core::surface::SurfaceState;
+use lavashell_draw::{ReadbackPixels, ReadbackRequest};
 use lavashell_error_chain::next_step::NamesNextStep;
-use lavashell_renderer::skia::Canvas;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug)]
@@ -36,13 +37,21 @@ pub trait SurfaceControl: Send + 'static {
 
     fn before_present(&mut self, _frame: &PresentFrame) {}
 
-    fn painted(&mut self, _frame: &PresentFrame, _canvas: &Canvas) -> Result<(), Self::Error> {
+    fn readback(&self) -> ReadbackRequest {
+        ReadbackRequest::None
+    }
+
+    fn painted(
+        &mut self,
+        _frame: &PresentFrame,
+        _pixels: &ReadbackPixels,
+    ) -> Result<(), Self::Error> {
         Ok(())
     }
 
     fn after_present(&mut self, _outcome: FrameOutcome) {}
 
-    fn measured(&mut self, _render_cpu: Option<Duration>) {}
+    fn measured(&mut self, _render_cpu: Result<Duration, ThreadCpuClockError>) {}
 
     fn commit_state(&mut self, _state: &SurfaceState) -> Result<(), Self::Error> {
         Ok(())

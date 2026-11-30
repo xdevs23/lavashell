@@ -1,60 +1,73 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::buffer_format::{ImportFormat, import_format};
+use super::buffer_format::ImportFormat;
 use super::completion::finish_completed;
 use super::deferred_release::{DeferredRelease, ReleaseQueue};
-use super::skia_handoff::{SkiaImage, backend_texture, set_texture_states};
 use super::{Completion, VulkanRenderer};
 use crate::Error;
 use ash::ext::queue_family_foreign;
 use ash::khr::external_semaphore_fd;
 use ash::vk;
-use lavashell_core::prelude::PixelSize;
-use lavashell_renderer::{Sampling, StreamImportHandle, StreamPixels, StreamRejection};
+use lavashell_draw::{ExternalAlpha, ExternalColor, SampledTransfer};
+use lavashell_error_chain::message_chain;
+use lavashell_renderer::{Sampling, StreamRejection};
 use lavashell_vulkan::{
-    Device, DeviceFeature, ExtensionSet, ForeignMemory, Image, ImportableForeign,
+    BoundExternalImage, Commands, Device, DeviceFeature, ExtensionSet, ExternalSampler,
+    ExternalSampling, ForeignMemory, Image, ImageView, ImportableForeign, Recorded, ResidentImage,
 };
-use skia_safe::gpu::{self, SurfaceOrigin, vk as skvk};
-use skia_safe::{AlphaType, ColorSpace, ColorType};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::ffi::CStr;
 use std::os::fd::OwnedFd;
-use std::rc::Rc;
 use std::sync::Arc;
+
+const SAMPLED_LAYOUT: vk::ImageLayout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
 
 pub const FOREIGN_IMPORT_EXTENSIONS: [&CStr; 2] =
     [external_semaphore_fd::NAME, queue_family_foreign::NAME];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ForeignAlpha {
-    Premultiplied,
-    Undefined,
-}
-
 pub trait ForeignBuffer: ForeignMemory {
-    fn alpha(&self) -> ForeignAlpha;
+    fn alpha(&self) -> ExternalAlpha;
 }
 
 pub struct SampledMemory<M> {
     memory: M,
-    alpha: ForeignAlpha,
+    alpha: ExternalAlpha,
     format: ImportFormat,
     importable: ImportableForeign,
 }
 
 pub struct ForeignImport {
-    texture: gpu::BackendTexture,
-    alpha: ForeignAlpha,
-    image: Option<Arc<Image>>,
+    alpha: ExternalAlpha,
+    resident: Arc<ResidentImage>,
+    view: Arc<ImageView>,
+    sampler: Arc<ExternalSampler>,
     retired: DeferredRelease<Arc<Image>>,
 }
 
-impl StreamImportHandle for ForeignImport {}
+impl ForeignImport {
+    #[must_use]
+    pub const fn color(&self) -> ExternalColor {
+        ExternalColor {
+            alpha: self.alpha,
+            transfer: SampledTransfer::Srgb,
+        }
+    }
+
+    #[must_use]
+    pub fn bound(&self) -> BoundExternalImage {
+        BoundExternalImage::new(
+            Arc::clone(&self.resident),
+            Arc::clone(&self.view),
+            Arc::clone(&self.sampler),
+        )
+    }
+}
 
 impl Drop for ForeignImport {
     fn drop(&mut self) {
-        if let Some(image) = self.image.take()
-            && let Err(unpolled) = self.retired.defer(image)
-        {
+        if let Err(unpolled) = self.retired.defer(Arc::clone(self.resident.image())) {
             drop_after_idle(vec![unpolled]);
         }
     }
@@ -75,14 +88,25 @@ struct InFlight {
 }
 
 impl InFlight {
-    fn finish(self) {
+    fn finish(self, idle: &mut Vec<Commands>) {
         drop(self.images);
+        match self.completion.reclaim() {
+            Ok(Some(commands)) => idle.push(commands),
+            Ok(None) => {}
+            Err(failure) => log::warn!(
+                "the renderer cannot take back the commands that handed foreign images back, so it \
+                 records the next hand-back in new commands; the cause: {}",
+                message_chain(&failure)
+            ),
+        }
     }
 }
 
 pub struct ForeignImporter {
     device: Arc<Device>,
+    samplers: RefCell<BTreeMap<ExternalSampling, Arc<ExternalSampler>>>,
     in_flight: Vec<InFlight>,
+    idle_commands: Vec<Commands>,
     retired: ReleaseQueue<Arc<Image>>,
 }
 
@@ -93,46 +117,16 @@ impl Drop for ForeignImporter {
 }
 
 impl VulkanRenderer {
-    fn wrap_foreign_texture(&mut self, import: &ForeignImport) -> Option<skia_safe::Image> {
-        let (color, alpha) = match import.alpha {
-            ForeignAlpha::Premultiplied => (ColorType::RGBA8888, AlphaType::Premul),
-            ForeignAlpha::Undefined => (ColorType::RGB888x, AlphaType::Opaque),
-        };
-        gpu::images::borrow_texture_from(
-            &mut self.context,
-            &import.texture,
-            SurfaceOrigin::TopLeft,
-            color,
-            alpha,
-            ColorSpace::new_srgb(),
-        )
-    }
-
-    fn release_foreign_textures<'a>(
-        &mut self,
-        imports: impl IntoIterator<Item = &'a ForeignImport>,
-    ) -> Result<(), Error> {
-        let foreign = skvk::mutable_texture_states::new_vulkan(
-            skvk::ImageLayout::UNDEFINED,
-            vk::QUEUE_FAMILY_FOREIGN_EXT,
-        );
-        let textures = imports.into_iter().map(|import| &import.texture);
-        set_texture_states(
-            &mut self.context,
-            textures,
-            &foreign,
-            Error::HandBackForeign,
-        )
-    }
-
     pub fn foreign_importer<M: ForeignMemory>(&self) -> Result<ForeignImporter, Error> {
-        let device = self.context.device();
+        let device = &self.device;
         (device.require(&FOREIGN_IMPORT_EXTENSIONS))
             .and_then(|()| device.require(M::EXTENSIONS))
             .map_err(Error::ForeignExtensions)?;
         Ok(ForeignImporter {
             device: device.clone(),
+            samplers: RefCell::default(),
             in_flight: Vec::new(),
+            idle_commands: Vec::new(),
             retired: ReleaseQueue::default(),
         })
     }
@@ -147,9 +141,8 @@ impl ForeignImporter {
     #[must_use]
     pub fn sampling<M: ForeignBuffer>(&self, memory: M) -> Sampling<SampledMemory<M>> {
         let foreign = &memory.description().format;
-        let ycbcr_conversion =
-            (self.device.features()).contains(DeviceFeature::SamplerYcbcrConversion);
-        let format = match import_format(foreign, ycbcr_conversion) {
+        let converts = (self.device.features()).contains(DeviceFeature::SamplerYcbcrConversion);
+        let format = match ImportFormat::of(foreign, converts) {
             Ok(format) => format,
             Err(rejection) => return Sampling::Rejected(rejection),
         };
@@ -157,7 +150,7 @@ impl ForeignImporter {
             return Sampling::Rejected(StreamRejection::UnusableBuffer);
         };
         let alpha = if foreign.components.a == vk::ComponentSwizzle::ONE {
-            ForeignAlpha::Undefined
+            ExternalAlpha::Undefined
         } else {
             memory.alpha()
         };
@@ -173,59 +166,61 @@ impl ForeignImporter {
         &self,
         sampled: &SampledMemory<M>,
     ) -> Result<ForeignImport, Error> {
-        let description = sampled.memory.description();
-        let size = PixelSize::new(description.extent.width, description.extent.height);
-        let (width, height) = size.signed().ok_or(Error::ForeignSize(size))?;
         let format = sampled.format;
-        let image = Image::import_foreign(
+        let resident = ResidentImage::import_foreign(
             &self.device,
             &sampled.memory,
             &sampled.importable,
             format.usage(),
+            SAMPLED_LAYOUT,
         )
         .map_err(Error::ImportForeign)?;
-        let skia = SkiaImage {
-            image: image.handle(),
-            layout: skvk::ImageLayout::UNDEFINED,
-            format: format.skia_format(),
-            usage: format.usage(),
-            queue_family: vk::QUEUE_FAMILY_FOREIGN_EXT,
-            conversion: format.conversion(),
-        };
-        // SAFETY: Skia receives the image without a lifetime. The import has a reference to the image, and every Skia
-        // image made from the import by `acquire` has a reference to the import. Once the import is dropped, the
-        // image moves to `retired`. The image is destroyed after the GPU has finished the work submitted before the
-        // next poll, or after the device is idle when nothing polls anymore.
-        let texture = unsafe { backend_texture(&skia, (width, height), "foreign memory") }?;
+        let external_sampler =
+            self.sampler(format.external_sampling(&sampled.memory.description().format))?;
+        let view = external_sampler
+            .view(resident.image())
+            .map_err(|error| Error::SampleForeign(error.into()))?;
         Ok(ForeignImport {
-            texture,
             alpha: sampled.alpha,
-            image: Some(image),
+            resident: Arc::new(resident),
+            view,
+            sampler: external_sampler,
             retired: self.retired.create_handle(),
         })
     }
 
-    pub fn acquire(
-        &self,
-        gpu: &mut VulkanRenderer,
-        import: &Rc<ForeignImport>,
-    ) -> Result<StreamPixels, Error> {
-        let image = gpu.wrap_foreign_texture(import).ok_or(Error::WrapForeign)?;
-        Ok(StreamPixels::imported(image, import.clone()))
+    fn sampler(&self, sampling: ExternalSampling) -> Result<Arc<ExternalSampler>, Error> {
+        match self.samplers.borrow_mut().entry(sampling) {
+            Entry::Occupied(known) => Ok(Arc::clone(known.get())),
+            Entry::Vacant(missing) => {
+                let sampler =
+                    ExternalSampler::new(&self.device, sampling).map_err(Error::SampleForeign)?;
+                Ok(Arc::clone(missing.insert(sampler)))
+            }
+        }
     }
 
     pub fn release<'a>(
         &mut self,
-        gpu: &mut VulkanRenderer,
         imports: impl IntoIterator<Item = &'a ForeignImport>,
     ) -> Result<Option<OwnedFd>, Error> {
-        gpu.release_foreign_textures(imports)?;
-        let signal = (self.device.signal_sync_fd()).map_err(Error::SignalRelease)?;
+        let commands = match self.idle_commands.pop() {
+            Some(idle) => Ok(idle),
+            None => Commands::new(&self.device),
+        };
+        let mut recording =
+            (commands.and_then(Commands::record)).map_err(Error::HandBackForeign)?;
+        for import in imports {
+            (recording.hand_back_to_foreign(&import.resident)).map_err(Error::HandBackForeign)?;
+        }
+        let (submitted, fence) = (recording.finish())
+            .and_then(Recorded::submit_signaling_sync_fd)
+            .map_err(Error::SignalRelease)?;
         self.in_flight.push(InFlight {
-            completion: Completion::of_submission(signal.submission),
+            completion: Completion::of_commands(submitted),
             images: self.retired.take_deferred(),
         });
-        Ok(signal.fence)
+        Ok(fence)
     }
 
     pub fn completion(&self) -> Result<Completion, Error> {
@@ -233,10 +228,11 @@ impl ForeignImporter {
     }
 
     pub fn poll(&mut self) -> Result<(), Error> {
+        let idle = &mut self.idle_commands;
         finish_completed(
             &mut self.in_flight,
             |in_flight| &in_flight.completion,
-            InFlight::finish,
+            |in_flight| in_flight.finish(idle),
         )?;
         let retired = self.retired.take_deferred();
         if !retired.is_empty() {
@@ -249,3 +245,6 @@ impl ForeignImporter {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

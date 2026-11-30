@@ -47,6 +47,19 @@ rec {
     ];
     hash = "sha256-Tbri4Lqp8ge2I9woIsUjzYSziRVd4ojSJrwOvcTqKf8=";
   };
+  colorGlyphFont = pkgs.fetchurl {
+    name = "Nabla.ttf";
+    url = "https://raw.githubusercontent.com/google/fonts/5026800714d07231937d92eb4cceabf06e05d74e/ofl/nabla/Nabla%5BEDPT,EHLT%5D.ttf";
+    hash = "sha256-5FzsYOsgmbS0/+6OvgBdHTBgdxBx7eHK7usS43osAK4=";
+  };
+  hebrewTestFont = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/noto-monthly-release-2026.09.01/fonts/NotoSansHebrew/unhinted/ttf/NotoSansHebrew-Regular.ttf";
+    hash = "sha256-BCcvVgDQ7IFtMdDfc7I6qNNQHqNZ6+gg2jHBH/zwCFM=";
+  };
+  emojiTestFont = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/googlefonts/noto-emoji/aac7ccaa4d1dea4543453b96f7d6fc47066a57ff/fonts/NotoEmoji-Regular.ttf";
+    hash = "sha256-QV3GKQN4V0E1tkyAjcZAwd91MZcykMSXDFH964ScsMU=";
+  };
   unicodeNameAliases = pkgs.fetchurl {
     url = "https://www.unicode.org/Public/18.0.0/ucd/NameAliases.txt";
     hash = "sha256-PVz15GiQGwgM2ZrfIjAGG3SAg3Bf5jPbQ6yLc+x6E9o=";
@@ -58,7 +71,10 @@ rec {
     LAVASHELL_UNICODE_NAME_ALIASES = "${unicodeNameAliases}";
   };
   testEnvironment = {
+    LAVASHELL_TEST_COLOR_GLYPH_FONT = "${colorGlyphFont}";
+    LAVASHELL_TEST_EMOJI_FONT = "${emojiTestFont}";
     LAVASHELL_TEST_FONT = "${pkgs.noto-fonts}/share/fonts/noto/NotoSans.ttf";
+    LAVASHELL_TEST_HEBREW_FONT = "${hebrewTestFont}";
     LAVASHELL_TEST_STATIC_FONTS = lib.concatStringsSep ":" staticNotoSansFaces;
     VK_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
   };

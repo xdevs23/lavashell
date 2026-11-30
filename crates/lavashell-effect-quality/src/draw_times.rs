@@ -91,9 +91,12 @@ impl DrawTimes {
     }
 
     #[must_use]
-    pub fn needs_first_measurement(&self, key: DrawTimeKey) -> bool {
+    pub fn lacks_first_measurement(&self, key: DrawTimeKey) -> bool {
         let estimate = self.variants.get(&key).map(|times| times.estimate);
-        matches!(estimate, None | Some(Estimate::Unmeasured))
+        matches!(
+            estimate,
+            None | Some(Estimate::Unmeasured | Estimate::Pending)
+        )
     }
 
     pub fn await_first_measurement(&mut self, key: DrawTimeKey) {

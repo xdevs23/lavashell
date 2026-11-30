@@ -24,6 +24,9 @@ lavashell-core.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-components.workspace = true
+lavashell-draw.workspace = true
+lavashell-draw-glass.workspace = true
+lavashell-draw-vulkan.workspace = true
 lavashell-keyboard.workspace = true
 lavashell-renderer.workspace = true
 lavashell-renderer-vulkan.workspace = true
@@ -40,6 +43,9 @@ lavashell-platform.workspace = true
 lavashell-store.workspace = true
 lavashell-wayland.workspace = true
 thiserror = { workspace = true, optional = true }
+
+[dev-dependencies]
+lavashell-renderer = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 lavashell-actor.workspace = true

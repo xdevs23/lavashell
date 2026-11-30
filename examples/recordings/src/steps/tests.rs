@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use lavashell_draw::OutputColorSpace;
 use lavashell_test_platform::RenderCpuTime;
 use std::cell::Cell;
 
@@ -16,6 +17,7 @@ fn presented(surface: u64, sequence: u64, milliseconds: u64) -> RecordedFrame {
         surface: SurfaceId::numbered(surface),
         time: timing(sequence, milliseconds),
         png: Vec::new(),
+        color_space: OutputColorSpace::SrgbRgba8,
         render_cpu: RenderCpuTime {
             total: Duration::ZERO,
             readback: Duration::ZERO,

@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use lavashell::renderer::text::{Shaper, TextRendering};
+use lavashell::renderer::text::Shaper;
 
 #[test]
 fn dependency_fonts_decode_and_resolve_variable_weights() -> Result<(), Error> {
-    let mut shaper =
-        Shaper::with_rendering(&fonts()?, TextRendering::default()).map_err(Error::Shaper)?;
+    let mut shaper = Shaper::new(&fonts()?).map_err(Error::Shaper)?;
+    let mut text = shaper.opening();
     for alias in [BODY, DISPLAY, MONO] {
         let style = TextStyle::new(alias, 32.sp(), Color::WHITE);
         let bold = style.clone().weight(FontWeight::BOLD).resolve_unscaled();
         let style = style.resolve_unscaled();
-        let normal = shaper.measure("Variable typography", &style, 1024.dp());
-        let bold = shaper.measure("Variable typography", &bold, 1024.dp());
+        let normal = text.measure("Variable typography", &style, 1024.dp());
+        let bold = text.measure("Variable typography", &bold, 1024.dp());
         assert!(normal.width > Dp::ZERO && normal.height > Dp::ZERO);
         if alias == MONO {
             assert_eq!(
-                shaper.measure("iiii", &style, 1024.dp()).width,
-                shaper.measure("WWWW", &style, 1024.dp()).width
+                text.measure("iiii", &style, 1024.dp()).width,
+                text.measure("WWWW", &style, 1024.dp()).width
             );
             assert_eq!(
                 normal.width, bold.width,

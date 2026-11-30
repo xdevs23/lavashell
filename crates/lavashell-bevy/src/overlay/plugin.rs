@@ -3,7 +3,7 @@
 use super::extract::{ExtractedOverlay, OverlayCamera, extract_overlay, prepare_overlay_targets};
 use super::frame::{SentFrame, StartOverlayScene};
 use crate::Error;
-use crate::texture_types::{vulkan_format, vulkan_usage};
+use crate::texture_types::{color_space, image_description};
 use crate::timings::{OverlayOutcome, OverlayTiming};
 use crate::vulkan_host::{SharedDeviceRequest, image_of, signal_on_queue};
 use ash::vk;
@@ -21,15 +21,31 @@ use bevy::{
     },
 };
 use lavashell_actor::Latest;
+use lavashell_core::prelude::{PixelScale, PixelSize, ScaledViewport};
+use lavashell_draw::{ReadbackRequest, ThreadCpuClockError, ThreadCpuStamp};
 use lavashell_error_chain::message_chain;
-use lavashell_renderer::{Fonts, Painter};
+use lavashell_renderer::text::TextConfiguration;
+use lavashell_renderer::{
+    DamageMode, Fonts, FrameRequest, Painter, StreamFrames, SurfaceContents, SurfacePaint,
+};
 use lavashell_renderer_vulkan::EmbeddedVulkanRenderer;
-use lavashell_vulkan::{Device, HostImage, ImageDescription, ImageState, QueueFamily, Semaphore};
-use std::{cell::RefCell, sync::Arc, time::Instant};
+use lavashell_store::Store;
+use lavashell_vulkan::{
+    Device, HostImage, HostOwnedImage, ImageDescription, ImageState, QueueFamily, Semaphore,
+    SignaledSemaphore,
+};
+use std::{cell::RefCell, convert::Infallible, sync::Arc, time::Duration};
 
 pub struct LavashellOverlayPlugin {
-    fonts: Fonts,
+    painting: OverlayPainting,
     records: Arc<Latest<OverlayOutcome>>,
+}
+
+#[derive(Clone)]
+struct OverlayPainting {
+    registered: Arc<Store>,
+    fonts: Fonts,
+    text: TextConfiguration,
 }
 
 impl LavashellOverlayPlugin {
@@ -38,13 +54,25 @@ impl LavashellOverlayPlugin {
     /// thread. The render schedule must order every submission to that queue before or after the
     /// overlay node, for the lifetime of the app, including shutdown.
     #[must_use]
-    pub unsafe fn new(fonts: Fonts, records: Arc<Latest<OverlayOutcome>>) -> Self {
-        Self { fonts, records }
+    pub unsafe fn new(
+        registered: Arc<Store>,
+        fonts: Fonts,
+        text: TextConfiguration,
+        records: Arc<Latest<OverlayOutcome>>,
+    ) -> Self {
+        Self {
+            painting: OverlayPainting {
+                registered,
+                fonts,
+                text,
+            },
+            records,
+        }
     }
 }
 
 struct InstallOverlay {
-    fonts: Fonts,
+    painting: OverlayPainting,
     records: Arc<Latest<OverlayOutcome>>,
     shared_device: SharedDeviceRequest,
 }
@@ -56,18 +84,23 @@ impl Command<Result<(), Error>> for InstallOverlay {
         // forbids submissions from other threads and orders the submissions of Bevy with the overlay node. Opening
         // the device refuses an app with pipelined rendering.
         let device = unsafe { self.shared_device.open(world) }?;
-        // SAFETY: `EmbeddedVulkanRenderer::new` needs the promise that the queue of the device is serialized, because
-        // wgpu's types do not prove it. The embedded API of lavashell-renderer-vulkan does not offer a safe constructor
-        // for a device created by a host. The queue supports graphics, because wgpu draws on it. The contract for
-        // `LavashellOverlayPlugin::new` serializes the submissions from Bevy with every call to the renderer. The
-        // renderer is called only in the overlay node and when it is dropped.
+        let OverlayPainting {
+            registered,
+            fonts,
+            text,
+        } = &self.painting;
         let gpu =
-            unsafe { EmbeddedVulkanRenderer::new(&device) }.map_err(Error::OverlayRenderer)?;
-        let painter = gpu.painter(&self.fonts).map_err(Error::OverlayPainter)?;
+            EmbeddedVulkanRenderer::new(&device, registered).map_err(Error::OverlayRenderer)?;
+        let painter = Painter::new(registered, fonts, *text).map_err(Error::OverlayPainter)?;
+        let ready = Semaphore::new(&device).map_err(Error::OverlayReadySemaphore)?;
         world.insert_non_send_resource(RefCell::new(GpuOverlay {
             painter,
+            paint: SurfacePaint::new(DamageMode::Whole, None),
+            streams: StreamFrames::default(),
             gpu,
             device,
+            ready,
+            hosted: Vec::new(),
             records: self.records,
         }));
         Ok(())
@@ -98,7 +131,7 @@ impl Plugin for LavashellOverlayPlugin {
 
     fn finish(&self, app: &mut App) {
         let install = InstallOverlay {
-            fonts: self.fonts.clone(),
+            painting: self.painting.clone(),
             records: Arc::clone(&self.records),
             shared_device: SharedDeviceRequest::of(app),
         };
@@ -115,65 +148,78 @@ const COLOR_TARGET: ImageState = ImageState::new(
 
 struct GpuOverlay {
     painter: Painter,
+    paint: SurfacePaint,
+    streams: StreamFrames,
     gpu: EmbeddedVulkanRenderer,
     device: Arc<Device>,
+    ready: Arc<Semaphore>,
+    hosted: Vec<HostOwnedImage>,
     records: Arc<Latest<OverlayOutcome>>,
 }
 
-struct OverlayTarget {
-    image: vk::Image,
-    description: ImageDescription,
-    ready: Arc<Semaphore>,
-}
-
 impl GpuOverlay {
-    fn resolve_and_signal(
-        &self,
-        texture: &wgpu::Texture,
-        queue: &RenderQueue,
-    ) -> Result<OverlayTarget, Error> {
-        let target = overlay_target(texture, self.gpu.ready_semaphore())?;
-        signal_on_queue(queue, target.ready.handle())?;
-        Ok(target)
-    }
-
     fn draw(
         &mut self,
-        target: OverlayTarget,
+        view: &ViewTarget,
+        queue: &RenderQueue,
+        flush_host: impl FnOnce(),
         frame: &ExtractedOverlay,
         sent: SentFrame,
-    ) -> Result<(), Error> {
+    ) -> Result<OverlayTiming, Error> {
         let Self {
-            gpu,
             painter,
+            paint,
+            streams,
+            gpu,
             device,
+            ready,
+            hosted,
             ..
         } = self;
-        // SAFETY: The image is the main texture of the view, which exists for the whole frame. The submission just
-        // before signals the ready semaphore and sets the image to COLOR_TARGET, the state in `COLOR_TARGET`. The next
-        // submission from wgpu runs after the draw on the same queue, as the contract for `LavashellOverlayPlugin::new`
-        // requires. Skia returns the image in the layout that the tracker of wgpu expects. wgpu's types do not prove
-        // the state of a host image or the order of the queue.
-        let image = unsafe {
-            HostImage::new(
-                device,
-                target.image,
-                target.description,
-                COLOR_TARGET,
-                COLOR_TARGET,
-                Some(target.ready),
-            )
+        let texture = view.main_texture();
+        let color_space = color_space(texture.format())?;
+        forget_textures_left_behind(hosted, gpu, view)?;
+        let hosted = hosted_image(hosted, device, texture)?;
+        signal_on_queue(queue, ready.handle())?;
+        let host_started = ThreadCpuStamp::now();
+        flush_host();
+        let host_flush = cpu_time_since(host_started);
+        // SAFETY: Only wgpu knows when its submissions signal, and a signal added to the queue of wgpu has no type, so
+        // the pending signal is a promise and has no safe form. `signal_on_queue` added the semaphore to the next
+        // submission of wgpu, and `flush_host` made that submission on the shared queue. Only this overlay has the
+        // semaphore. The draw of the previous frame waited on it in a submission before that signal, or the
+        // `SignaledSemaphore` of that frame consumed the signal when it dropped.
+        let ready = unsafe { SignaledSemaphore::assume(Arc::clone(ready)) };
+        // SAFETY: wgpu's types do not prove the state of a texture or the order of the queue, so the host states are a
+        // promise and have no safe form. `flush_host` moved the texture to `COLOR_TARGET` in the tracker of wgpu and
+        // submitted those commands before the signal of `ready`, which makes their writes visible to the commands that
+        // wait on it. The overlay node moves the texture on from `COLOR_TARGET` after this draw, in a later submission
+        // on the same queue, as the contract of `LavashellOverlayPlugin::new` requires.
+        let image = unsafe { HostImage::new(hosted, COLOR_TARGET, COLOR_TARGET, ready) };
+        let started = ThreadCpuStamp::now();
+        let extent = PixelSize::new(texture.width(), texture.height());
+        let scale = PixelScale::filling(sent.viewport, extent).map_err(Error::OverlayScale)?;
+        let request = FrameRequest {
+            surface: frame.surface,
+            scaled_viewport: ScaledViewport {
+                viewport: sent.viewport,
+                scale,
+            },
+            time: sent.timing,
+            snapshot: &frame.built.scene,
+            scene: None,
+            streams,
         };
-        gpu.draw(image, |canvas| {
-            painter.paint_scene(
-                canvas,
-                frame.surface,
-                frame.built.scene.at(sent.presentation),
-                sent.density,
-            )
+        let replaced_by_the_host = || Ok::<_, Infallible>(SurfaceContents::Outdated);
+        let plan = (painter.plan_frame(paint, request, replaced_by_the_host))
+            .map_err(Error::OverlayPlan)?;
+        let completed = (gpu.draw(image, color_space, plan, ReadbackRequest::None))
+            .map_err(Error::OverlayDraw)?;
+        Ok(OverlayTiming {
+            submit: cpu_time_since(started),
+            host_flush,
+            drawn: completed.metrics,
         })
-        .map_err(Error::OverlayDraw)?
-        .map_err(Error::OverlayPaint)
     }
 
     fn report(&self, sequence: u64, result: Result<OverlayTiming, Error>) {
@@ -215,21 +261,8 @@ impl ViewNode for OverlayNode {
         let mut overlay = overlay.borrow_mut();
         let texture = target.main_texture();
         let queue = world.resource::<RenderQueue>();
-        let image = match overlay.resolve_and_signal(texture, queue) {
-            Ok(image) => image,
-            Err(error) => {
-                overlay.report(sent.sequence, Err(error));
-                return Ok(());
-            }
-        };
-        let host_started = Instant::now();
-        flush_host_commands(context, texture, queue);
-        let host_flush = host_started.elapsed();
-        let started = Instant::now();
-        let drawn = overlay.draw(image, frame, sent).map(|()| OverlayTiming {
-            submit: started.elapsed(),
-            host_flush,
-        });
+        let flush_host = || flush_host_commands(context, texture, queue);
+        let drawn = overlay.draw(target, queue, flush_host, frame, sent);
         overlay.report(sent.sequence, drawn);
         transition_texture(context, texture, wgpu::TextureUses::RESOURCE);
         Ok(())
@@ -266,20 +299,58 @@ fn transition_texture(
     );
 }
 
-fn overlay_target(texture: &wgpu::Texture, ready: Arc<Semaphore>) -> Result<OverlayTarget, Error> {
-    let image = image_of(texture)?;
-    let description = ImageDescription {
-        format: vulkan_format(texture.format())?,
-        extent: vk::Extent2D {
-            width: texture.width(),
-            height: texture.height(),
-        },
-        usage: vulkan_usage(texture.usage())?,
+fn forget_textures_left_behind(
+    hosted: &mut Vec<HostOwnedImage>,
+    gpu: &mut EmbeddedVulkanRenderer,
+    view: &ViewTarget,
+) -> Result<(), Error> {
+    let held = [view.main_texture(), view.main_texture_other()].map(|texture| image_of(texture));
+    let held = held.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let left_behind = hosted.extract_if(.., |image| !held.contains(&image.handle()));
+    if left_behind.count() > 0 {
+        gpu.forget_host_images();
+    }
+    Ok(())
+}
+
+fn hosted_image<'hosted>(
+    hosted: &'hosted mut Vec<HostOwnedImage>,
+    device: &Arc<Device>,
+    texture: &wgpu::Texture,
+) -> Result<&'hosted HostOwnedImage, Error> {
+    let handle = image_of(texture)?;
+    if let Some(index) = (hosted.iter()).position(|image| image.handle() == handle) {
+        return Ok(&hosted[index]);
+    }
+    let description = overlay_description(texture)?;
+    // SAFETY: lavashell-vulkan cannot check an image that it did not create, so wrapping the image of a wgpu texture has
+    // no safe form. `image_of` returned the image of a texture of the wgpu device that `device` borrows, and wgpu
+    // creates its images with exclusive sharing. `overlay_description` read the format, extent and usage from the
+    // texture and refused every texture with more than one sample, mip level or layer. The clone of the texture in the
+    // keep-alive keeps the image alive.
+    let image =
+        unsafe { HostOwnedImage::new(device, handle, description, Arc::new(texture.clone())) };
+    hosted.push(image);
+    Ok(&hosted[hosted.len() - 1])
+}
+
+fn overlay_description(texture: &wgpu::Texture) -> Result<ImageDescription, Error> {
+    let single = texture.dimension() == wgpu::TextureDimension::D2
+        && texture.sample_count() == 1
+        && texture.mip_level_count() == 1
+        && texture.depth_or_array_layers() == 1;
+    if !single {
+        return Err(Error::OverlayTextureShape);
+    }
+    let extent = vk::Extent2D {
+        width: texture.width(),
+        height: texture.height(),
     };
-    EmbeddedVulkanRenderer::check(image, description).map_err(Error::OverlayTarget)?;
-    Ok(OverlayTarget {
-        image,
-        description,
-        ready,
-    })
+    image_description(texture.format(), texture.usage(), extent)
+}
+
+fn cpu_time_since(
+    start: Result<ThreadCpuStamp, ThreadCpuClockError>,
+) -> Result<Duration, ThreadCpuClockError> {
+    Ok(start?.until(ThreadCpuStamp::now()?))
 }

@@ -3,11 +3,12 @@
 use crate::renderer_actor::{RendererError, RendererStopped};
 use crate::run::RunError;
 use crate::scene_pipeline::BuilderReport;
-use crate::test_host::{PresentingAtFrameTime, StandIn};
+use crate::test_host::{MeasuringRenderCpu, PresentingAtFrameTime, StandIn};
 use crate::test_renderer::TestBackend;
 use crate::view_actor::ViewError;
 use lavashell_actor::{Closed, JoinError, SpawnError};
 use lavashell_core::animation::PlaybackRateError;
+use lavashell_core::frame::ThreadCpuClockError;
 use lavashell_core::transfer::TransferError;
 use lavashell_core::units::NumberError;
 use lavashell_core::view::FrameError;
@@ -66,6 +67,8 @@ pub(crate) enum TestError {
     SessionLock(#[from] crate::session_lock::Error),
     #[error("a transfer through a pipe failed")]
     PipeTransfer(#[from] crate::pipe_transfers::Error),
+    #[error(transparent)]
+    Scheduler(#[from] crate::scheduler::tests::MissingOutput),
     #[error("the scheduler could not start or stop")]
     SchedulerActor(#[from] crate::scheduler_actor::Error),
     #[error("the renderer could not start")]
@@ -76,6 +79,10 @@ pub(crate) enum TestError {
     PresentingRendererStart(#[from] SpawnError<RendererError<PresentingAtFrameTime, TestBackend>>),
     #[error("the renderer of a surface that presents at frame times failed")]
     PresentingRendererJoin(#[from] JoinError<RendererError<PresentingAtFrameTime, TestBackend>>),
+    #[error("the renderer of a surface that measures its render CPU could not start")]
+    MeasuringRendererStart(#[from] SpawnError<RendererError<MeasuringRenderCpu, TestBackend>>),
+    #[error("the renderer of a surface that measures its render CPU failed")]
+    MeasuringRendererJoin(#[from] JoinError<RendererError<MeasuringRenderCpu, TestBackend>>),
     #[error("the renderer stopped")]
     RendererStopped(#[from] RendererStopped),
     #[error("a painter could not be created")]
@@ -91,3 +98,9 @@ pub(crate) enum TestError {
 }
 
 pub(crate) type TestResult<T = ()> = Result<T, TestError>;
+
+pub(crate) fn negative_cpu_time() -> TestResult<ThreadCpuClockError> {
+    let negative = (u32::try_from(-1_i64).err())
+        .ok_or(TestError::Missing("the error of a negative CPU time"))?;
+    Ok(ThreadCpuClockError::from(negative))
+}

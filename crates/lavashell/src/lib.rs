@@ -10,6 +10,7 @@ pub use lavashell_keyboard as keyboard;
 pub use lavashell_materials as materials;
 pub use lavashell_renderer as renderer;
 pub use lavashell_renderer_vulkan as renderer_vulkan;
+pub use lavashell_runtime::frame_report;
 pub use lavashell_runtime::{Capability, RunError as PlatformRunError, SetupError};
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -42,6 +43,7 @@ pub mod prelude {
     pub use lavashell_runtime::clipboard::{Clipboard, Error as ClipboardError};
     pub use lavashell_runtime::drag::Error as DragError;
     pub use lavashell_runtime::drag::{DragGesture, DragRequest, DropEvent};
+    pub use lavashell_runtime::frame_report::FrameReport;
     pub use lavashell_runtime::layer_surface::LayerSurface;
     pub use lavashell_runtime::observers::{HostKey, KeyAction, KeyboardFocus};
     pub use lavashell_runtime::pipe_transfers::Error as PipeTransferError;

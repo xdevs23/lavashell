@@ -142,15 +142,21 @@ impl<'p> PaintVisitor<'p> for Pass<'_> {
     fn leaf(&mut self, leaf: PlacedLeaf<'p>) {
         let footprint = leaf.packet.footprint();
         let in_root = |extent: Extent| extent.mapped(leaf.world).outset(self.pixel);
-        let output = (footprint.output)
-            .zip(self.scope.visible)
-            .and_then(|(painted, visible)| in_root(painted).within(visible));
-        let backdrop = (footprint.backdrop).and_then(|read| in_root(read).within(self.viewport));
-        self.readers.extend(output.zip(backdrop));
+        let visible = |extent: Extent| {
+            (self.scope.visible).and_then(|visible| in_root(extent).within(visible))
+        };
+        let output = footprint.output.and_then(visible);
+        let reading = (footprint.backdrop).and_then(|backdrop| {
+            Some((
+                visible(backdrop.drawn)?,
+                in_root(backdrop.read).within(self.viewport)?,
+            ))
+        });
+        self.readers.extend(reading);
         let painted = PaintedNode::Leaf {
             generation: leaf.packet.generation(),
             output,
-            backdrop,
+            backdrop: reading.map(|(_, read)| read),
         };
         let changed = self.changed(leaf.key, &painted);
         self.visit(leaf.key, painted, changed);

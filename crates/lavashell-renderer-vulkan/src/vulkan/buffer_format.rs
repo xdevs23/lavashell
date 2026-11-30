@@ -1,139 +1,101 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::SkiaFormat;
 use ash::vk;
 use lavashell_renderer::{StreamRejection, UnsampledFormat};
-use lavashell_vulkan::{ForeignFormat, ForeignSampling};
-use skia_safe::gpu::vk as skvk;
+use lavashell_vulkan::{ExternalSampling, ForeignFormat, ForeignSampling};
 
-const RGBA_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+pub(crate) const RGBA_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::SAMPLED.as_raw()
         | vk::ImageUsageFlags::TRANSFER_SRC.as_raw()
         | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
 );
 
-pub(super) const NEEDS_YCBCR_CONVERSION: StreamRejection =
-    StreamRejection::BufferFormat(UnsampledFormat::NeedsYcbcrConversion);
+const CHROMA_SAMPLES: vk::FormatFeatureFlags = vk::FormatFeatureFlags::from_raw(
+    vk::FormatFeatureFlags::MIDPOINT_CHROMA_SAMPLES.as_raw()
+        | vk::FormatFeatureFlags::COSITED_CHROMA_SAMPLES.as_raw(),
+);
+
+fn names_defined_conversion_values(foreign: &ForeignFormat) -> bool {
+    use vk::ChromaLocation as Chroma;
+    use vk::ComponentSwizzle as Swizzle;
+    use vk::SamplerYcbcrModelConversion as Model;
+    use vk::SamplerYcbcrRange as Range;
+    let vk::ComponentMapping { r, g, b, a } = foreign.components;
+    matches!(
+        foreign.model,
+        Model::RGB_IDENTITY
+            | Model::YCBCR_IDENTITY
+            | Model::YCBCR_709
+            | Model::YCBCR_601
+            | Model::YCBCR_2020
+    ) && matches!(foreign.range, Range::ITU_FULL | Range::ITU_NARROW)
+        && (foreign.chroma_offsets.iter())
+            .all(|offset| matches!(*offset, Chroma::COSITED_EVEN | Chroma::MIDPOINT))
+        && [r, g, b, a].iter().all(|swizzle| {
+            matches!(
+                *swizzle,
+                Swizzle::IDENTITY
+                    | Swizzle::ZERO
+                    | Swizzle::ONE
+                    | Swizzle::R
+                    | Swizzle::G
+                    | Swizzle::B
+                    | Swizzle::A
+            )
+        })
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum ImportFormat {
     Rgba,
-    External(skvk::YcbcrConversionInfo),
+    Ycbcr(ForeignSampling),
 }
 
 impl ImportFormat {
-    pub fn skia_format(self) -> skvk::Format {
-        match self {
-            Self::Rgba => SkiaFormat::Rgba8.skia(),
-            Self::External(_) => skvk::Format::UNDEFINED,
+    pub fn of(foreign: &ForeignFormat, converts: bool) -> Result<Self, StreamRejection> {
+        if foreign.format == vk::Format::R8G8B8A8_UNORM {
+            return Ok(Self::Rgba);
+        }
+        if !converts {
+            return Err(StreamRejection::BufferFormat(
+                UnsampledFormat::NeedsYcbcrConversion,
+            ));
+        }
+        let sampling = match foreign.external_format {
+            Some(_) => ForeignSampling::ExternalFormat,
+            None if foreign.format != vk::Format::UNDEFINED
+                && foreign.features.intersects(CHROMA_SAMPLES) =>
+            {
+                ForeignSampling::ReportedFormat
+            }
+            None => return Err(StreamRejection::UnusableBuffer),
+        };
+        if names_defined_conversion_values(foreign) {
+            Ok(Self::Ycbcr(sampling))
+        } else {
+            Err(StreamRejection::UnusableBuffer)
         }
     }
 
     pub fn sampling(self) -> ForeignSampling {
         match self {
             Self::Rgba => ForeignSampling::ReportedFormat,
-            Self::External(_) => ForeignSampling::ExternalFormat,
+            Self::Ycbcr(sampling) => sampling,
+        }
+    }
+
+    pub fn external_sampling(self, foreign: &ForeignFormat) -> ExternalSampling {
+        match self {
+            Self::Rgba => ExternalSampling::Rgba,
+            Self::Ycbcr(sampling) => ExternalSampling::Converted(foreign.conversion(sampling)),
         }
     }
 
     pub fn usage(self) -> vk::ImageUsageFlags {
         match self {
             Self::Rgba => RGBA_USAGE,
-            Self::External(_) => vk::ImageUsageFlags::SAMPLED,
+            Self::Ycbcr(_) => vk::ImageUsageFlags::SAMPLED,
         }
     }
-
-    pub fn conversion(self) -> Option<skvk::YcbcrConversionInfo> {
-        match self {
-            Self::Rgba => None,
-            Self::External(conversion) => Some(conversion),
-        }
-    }
-}
-
-pub(super) fn import_format(
-    format: &ForeignFormat,
-    ycbcr_conversion: bool,
-) -> Result<ImportFormat, StreamRejection> {
-    if format.format == SkiaFormat::Rgba8.vulkan() {
-        return Ok(ImportFormat::Rgba);
-    }
-    if !ycbcr_conversion {
-        return Err(NEEDS_YCBCR_CONVERSION);
-    }
-    let conversion = skia_conversion(format).ok_or(StreamRejection::UnusableBuffer)?;
-    Ok(ImportFormat::External(conversion))
-}
-
-fn skia_conversion(format: &ForeignFormat) -> Option<skvk::YcbcrConversionInfo> {
-    let external_format = format.external_format?;
-    let linear = vk::FormatFeatureFlags::SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER;
-    let chroma_filter = if format.features.contains(linear) {
-        skvk::Filter::LINEAR
-    } else {
-        skvk::Filter::NEAREST
-    };
-    let components = format.components;
-    let [x_chroma_offset, y_chroma_offset] = format.chroma_offsets;
-    Some(skvk::YcbcrConversionInfo::new_with_external_format(
-        external_format.get(),
-        skia_model(format.model)?,
-        skia_range(format.range)?,
-        skia_chroma_location(x_chroma_offset)?,
-        skia_chroma_location(y_chroma_offset)?,
-        chroma_filter,
-        vk::FALSE,
-        skvk::ComponentMapping {
-            r: skia_swizzle(components.r)?,
-            g: skia_swizzle(components.g)?,
-            b: skia_swizzle(components.b)?,
-            a: skia_swizzle(components.a)?,
-        },
-        format.features.as_raw(),
-    ))
-}
-
-fn skia_model(model: vk::SamplerYcbcrModelConversion) -> Option<skvk::SamplerYcbcrModelConversion> {
-    use skvk::SamplerYcbcrModelConversion as Skia;
-    use vk::SamplerYcbcrModelConversion as Vulkan;
-    Some(match model {
-        Vulkan::RGB_IDENTITY => Skia::RGB_IDENTITY,
-        Vulkan::YCBCR_IDENTITY => Skia::YCBCR_IDENTITY,
-        Vulkan::YCBCR_709 => Skia::YCBCR_709,
-        Vulkan::YCBCR_601 => Skia::YCBCR_601,
-        Vulkan::YCBCR_2020 => Skia::YCBCR_2020,
-        _ => return None,
-    })
-}
-
-fn skia_range(range: vk::SamplerYcbcrRange) -> Option<skvk::SamplerYcbcrRange> {
-    match range {
-        vk::SamplerYcbcrRange::ITU_FULL => Some(skvk::SamplerYcbcrRange::ITU_FULL),
-        vk::SamplerYcbcrRange::ITU_NARROW => Some(skvk::SamplerYcbcrRange::ITU_NARROW),
-        _ => None,
-    }
-}
-
-fn skia_chroma_location(location: vk::ChromaLocation) -> Option<skvk::ChromaLocation> {
-    match location {
-        vk::ChromaLocation::COSITED_EVEN => Some(skvk::ChromaLocation::COSITED_EVEN),
-        vk::ChromaLocation::MIDPOINT => Some(skvk::ChromaLocation::MIDPOINT),
-        _ => None,
-    }
-}
-
-fn skia_swizzle(swizzle: vk::ComponentSwizzle) -> Option<skvk::ComponentSwizzle> {
-    use skvk::ComponentSwizzle as Skia;
-    use vk::ComponentSwizzle as Vulkan;
-    Some(match swizzle {
-        Vulkan::IDENTITY => Skia::VK_COMPONENT_SWIZZLE_IDENTITY,
-        Vulkan::ZERO => Skia::VK_COMPONENT_SWIZZLE_ZERO,
-        Vulkan::ONE => Skia::VK_COMPONENT_SWIZZLE_ONE,
-        Vulkan::R => Skia::VK_COMPONENT_SWIZZLE_R,
-        Vulkan::G => Skia::VK_COMPONENT_SWIZZLE_G,
-        Vulkan::B => Skia::VK_COMPONENT_SWIZZLE_B,
-        Vulkan::A => Skia::VK_COMPONENT_SWIZZLE_A,
-        _ => return None,
-    })
 }
 
 #[cfg(test)]

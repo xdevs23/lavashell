@@ -223,8 +223,16 @@ impl<T: Composite> Animatable for T {
     }
 }
 
+fn coordinate(value: f64) -> Dp {
+    Dp::new(value)
+}
+
+fn extent(value: f64) -> Dp {
+    Dp::new(value).max(Dp::ZERO)
+}
+
 macro_rules! value {
-    ($ty:ty, $n:expr, $($field:ident),+) => {
+    ($ty:ty, $n:expr, $($field:ident: $drawn:path),+) => {
         impl Animatable for $ty {
             type Vector = Vector<$n>;
             fn vector(&self) -> Result<Self::Vector, NumberError> {
@@ -233,7 +241,7 @@ macro_rules! value {
             fn visible_step(pixel: Dp) -> f64 { Dp::visible_step(pixel) }
             fn at(&self, v: Self::Vector) -> Self {
                 let [$($field),+] = v.get();
-                Self { $($field: Dp::new($field)),+ }
+                Self { $($field: $drawn($field)),+ }
             }
         }
     };
@@ -278,11 +286,11 @@ macro_rules! composite_fields {
 
 pub(crate) use {composite_fields, nested};
 
-value!(Point, 2, x, y);
+value!(Point, 2, x: coordinate, y: coordinate);
 
-value!(Size, 2, width, height);
+value!(Size, 2, width: extent, height: extent);
 
-value!(Rect, 4, x, y, width, height);
+value!(Rect, 4, x: coordinate, y: coordinate, width: extent, height: extent);
 
 impl Rect {
     pub(crate) fn vector_position(vector: &Vector<4>) -> [Finite; 2] {
@@ -294,7 +302,7 @@ impl Rect {
     }
 }
 
-value!(Insets, 4, top, right, bottom, left);
+value!(Insets, 4, top: coordinate, right: coordinate, bottom: coordinate, left: coordinate);
 
 impl Composite for Corners {
     type Parts = [Dp; 4];

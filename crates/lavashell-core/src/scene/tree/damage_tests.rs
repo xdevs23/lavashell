@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::show_all;
-use super::test_changes::{fill, fill_content, insert};
+use super::test_changes::{fill, fill_content, insert, white_fill};
 use super::*;
 use crate::animation::{Animatable, MotionSpec, Playing, Program, Timing, Tween, Vector};
 use crate::effects::{Backdrop, blur_reach};
@@ -236,5 +236,30 @@ fn a_change_under_a_backdrop_damages_the_reader_and_what_it_reads() -> TestResul
     let width = (60.dp() + 2.dp() * blur_reach(finest_step()) + VIEWPORT.pixel()).ceil();
     let damage = Rect::new(0.dp(), 0.dp(), width, 61.dp());
     assert_eq!(tree.damage(Duration::ZERO), Some(damage));
+    Ok(())
+}
+
+#[test]
+fn a_change_away_from_where_a_reader_draws_its_backdrop_leaves_what_it_reads_alone() -> TestResult {
+    let viewport = Rect::from_size(VIEWPORT.size);
+    let wallpaper = white_fill(viewport);
+    let blur = DrawCommand::Backdrop {
+        shape: Rect::new(150.dp(), 0.dp(), 30.dp(), 30.dp()).into(),
+        effect: Backdrop::blur(2.dp())?,
+    };
+    let reader = Node::Leaf(Content::Packet(Packet::new(Arc::from([wallpaper, blur]))?));
+    let before = Rect::new(0.dp(), 70.dp(), 24.dp(), 20.dp());
+    let mut tree = presented([
+        insert(1, None, 0, reader),
+        insert(2, None, 1, fill(before)?),
+    ])?;
+    let after = Rect::new(0.dp(), 80.dp(), 24.dp(), 20.dp());
+    let moved = Change::SetContent {
+        id: SceneNodeId(2),
+        content: fill_content(after)?,
+    };
+    tree.apply([moved])?;
+    let painted = before.union(after).outset(VIEWPORT.pixel());
+    assert_eq!(tree.damage(Duration::ZERO), painted.intersection(viewport));
     Ok(())
 }

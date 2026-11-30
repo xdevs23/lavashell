@@ -157,20 +157,34 @@ let
     lib.filter (crate: !(builtins.elem crate.manifest.package.name nativeNames)) (
       localCrates directory
     );
+  stubLibrary = {
+    path = contract.stub.library;
+    main = false;
+  };
+  stubPackage = name: script: {
+    inherit name;
+    inherit (contract.stub) version;
+    inherit (workspace.workspace.package) edition;
+    autobins = false;
+    build = if script == null then false else script;
+  };
+  stubTargets =
+    script:
+    [ stubLibrary ]
+    ++ lib.optional (script != null) {
+      path = script;
+      main = true;
+    };
   engineStub =
-    metadata: rootName: crate:
+    crate:
     let
       retained = withoutNative crate.manifest;
-      rootCrate = retained.package.name == rootName;
-      own = buildScript crate;
-      script =
-        if own != null then
-          own
-        else if rootCrate && metadata.features ? build-dependencies then
-          contract.stub.buildScript
-        else
-          null;
-      base =
+      script = buildScript crate;
+    in
+    crate
+    // {
+      stubTargets = stubTargets script;
+      manifest =
         lib.filterAttrs (
           name: _:
           builtins.elem name (
@@ -182,13 +196,7 @@ let
           )
         ) retained
         // {
-          package = {
-            name = retained.package.name;
-            inherit (contract.stub) version;
-            inherit (workspace.workspace.package) edition;
-            autobins = false;
-            build = if script == null then false else script;
-          };
+          package = stubPackage retained.package.name script;
           lib = {
             path = contract.stub.library;
           }
@@ -196,42 +204,34 @@ let
             proc-macro = true;
           };
         };
+    };
+  activationMembers =
+    metadata: run:
+    let
+      name = contract.stub.activations.${run};
+      activations = metadata.features.${run} or { };
+      script = if activations ? build-dependencies then contract.stub.buildScript else null;
     in
-    crate
-    // {
-      stubTargets = [
-        {
+    lib.optional (activations != { }) {
+      key = "${toString root}/${name}";
+      stubTargets = stubTargets script;
+      manifest = activations // {
+        package = stubPackage name script;
+        lib = {
           path = contract.stub.library;
-          main = false;
-        }
-      ]
-      ++ lib.optional (script != null) {
-        path = script;
-        main = true;
+        };
       };
-      manifest =
-        if rootCrate then
-          lib.foldl' (
-            manifest: kind:
-            manifest
-            // {
-              ${kind} = (manifest.${kind} or { }) // metadata.features.${kind};
-            }
-          ) base (lib.attrNames metadata.features)
-        else
-          base;
     };
   engineSeedProject =
     directory:
     let
       metadata = metadataFor directory;
       rootName = packageName directory;
-      crates = map (engineStub metadata rootName) (engineCrates directory);
-    in
-    if metadata == null then
-      throw "Run nix run .#refresh-cargo-projections for ${rootName}"
-    else
-      projectCrates rootName crates (
+      stubs = map engineStub (engineCrates directory);
+      buildActivations = activationMembers metadata types.layerRuns.build;
+      testActivations = activationMembers metadata types.layerRuns.test;
+      crates = stubs ++ buildActivations ++ testActivations;
+      projected = projectCrates rootName crates (
         lock.engine (
           metadata.engineLock
           // {
@@ -241,6 +241,17 @@ let
           }
         ) (crateNames crates)
       );
+    in
+    if metadata == null then
+      throw "Run nix run .#refresh-cargo-projections for ${rootName}"
+    else
+      projected
+      // {
+        selectedPackages = projected.selectedPackages ++ crateNames buildActivations;
+        testedByLayerAbove =
+          lib.intersectLists (crateNames stubs) packageTests.testedCrates.${rootName}
+          ++ crateNames testActivations;
+      };
   plan = projectedWorkspace: {
     manifest = toml.manifest projectedWorkspace.manifest;
     lock = builtins.readFile projectedWorkspace.lockFile;
@@ -254,19 +265,19 @@ let
     directory:
     toString directory == toString nativeDirectory
     || layerRouteOf directory == types.layerRoutes.registryOnly;
-  testedByLayerAbove =
-    directory: layer:
-    lib.optionals (
-      layer == types.layers.registry && buildsOnOwnRegistryLayer directory
-    ) packageTests.testedCrates.${packageName directory};
+  registrySeedProject =
+    directory:
+    project directory
+    // {
+      testedByLayerAbove =
+        lib.optionals (buildsOnOwnRegistryLayer directory)
+          packageTests.testedCrates.${packageName directory};
+    };
   seedProject =
     directory: layer:
     let
       projected =
-        (if layer == types.layers.engine then engineSeedProject directory else project directory)
-        // {
-          testedByLayerAbove = testedByLayerAbove directory layer;
-        };
+        if layer == types.layers.engine then engineSeedProject directory else registrySeedProject directory;
       seed = plan projected // {
         inherit (projected) testedByLayerAbove;
       };

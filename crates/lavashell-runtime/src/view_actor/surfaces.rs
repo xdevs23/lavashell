@@ -13,13 +13,13 @@ use lavashell_core::output::OutputRequest;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::View;
 use lavashell_platform::{
-    OutputId, PanelRole, Platform, PlatformRequest, Role, SessionLockRequest, SurfaceAppearance,
-    SurfaceRequest, SurfaceSpec,
+    OutputId, PanelRole, PlatformRequest, RenderedPlatform, Role, SessionLockRequest,
+    SurfaceAppearance, SurfaceRequest, SurfaceSpec,
 };
 
-impl<P: Platform> ViewActor<P> {
+impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn open_window(&mut self, window: Window, mut view: View) -> Result<(), ViewError> {
-        let spec = window.spec(&mut view, &mut self.shaper)?;
+        let spec = window.spec(&mut view, &mut self.shaper.opening())?;
         let opening = Opening {
             shape: window.shape,
             accessible_name: Some(window.title),
@@ -35,7 +35,7 @@ impl<P: Platform> ViewActor<P> {
         mut view: View,
         output: Option<OutputId>,
     ) -> Result<SurfaceId, ViewError> {
-        let panel = Panel::new(options.panel, &mut view, &mut self.shaper)?;
+        let panel = Panel::new(options.panel, &mut view, &mut self.shaper.opening())?;
         let geometry = panel.geometry();
         let spec = SurfaceSpec {
             size: opening_size(geometry),
@@ -96,6 +96,7 @@ impl<P: Platform> ViewActor<P> {
         let clock = self.clock.clone();
         view.motion().time_source(move || clock.now());
         let id = self.surfaces.open(view, spec.size, opening)?;
+        self.shaper.opened(id);
         self.action_queue.open_surface(id);
         self.schedule(SchedulerInput::Opened(id));
         self.request(PlatformRequest::Surface(SurfaceRequest::Create {
@@ -132,6 +133,7 @@ impl<P: Platform> ViewActor<P> {
             self.request(PlatformRequest::FocusGrab(request))?;
         }
         self.action_queue.forget_surface(id);
+        self.shaper.forget_surface(id);
         Ok(())
     }
 

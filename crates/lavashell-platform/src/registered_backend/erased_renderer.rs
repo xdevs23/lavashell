@@ -6,23 +6,22 @@ use crate::{
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
+use lavashell_draw::PathData;
 use lavashell_error_chain::erased_failure::ErasedCause;
 use lavashell_platform_native_window::NativeWindow;
 use lavashell_renderer::RendererFailure;
-use lavashell_renderer::skia::Path;
-use lavashell_renderer::text::TextRendering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(super) struct ErasedRenderer<B: RendererBackend, W> {
-    renderer: B::Renderer<AnyControl>,
+pub(super) struct ErasedRenderer<B: RendererBackend<AnyControl>, W> {
+    renderer: B::Renderer,
     window: W,
     native_windows: BTreeMap<SurfaceId, Arc<dyn NativeWindow>>,
 }
 
-impl<B: RendererBackend, W> ErasedRenderer<B, W> {
-    pub(super) fn new(renderer: B::Renderer<AnyControl>, window: W) -> Self {
+impl<B: RendererBackend<AnyControl>, W> ErasedRenderer<B, W> {
+    pub(super) fn new(renderer: B::Renderer, window: W) -> Self {
         Self {
             renderer,
             window,
@@ -33,24 +32,22 @@ impl<B: RendererBackend, W> ErasedRenderer<B, W> {
 
 impl<B, W> SurfaceRenderer<AnyControl, Arc<dyn NativeWindow>, ()> for ErasedRenderer<B, W>
 where
-    B: RendererBackend,
-    B::Renderer<AnyControl>: SurfaceRenderer<
+    B: RendererBackend<AnyControl>,
+    B::Renderer: SurfaceRenderer<
             AnyControl,
             B::Surface,
             B::Streams,
             Error: ErasedCause,
             DrawError: ErasedCause,
             CommitError: ErasedCause,
+            CarriedStreams = (),
         >,
     W: Fn(Arc<dyn NativeWindow>) -> B::Surface,
 {
     type Error = RendererFailure;
     type DrawError = RendererFailure;
     type CommitError = RendererFailure;
-
-    fn text_rendering(&self) -> TextRendering {
-        self.renderer.text_rendering()
-    }
+    type CarriedStreams = ();
 
     fn attach(
         &mut self,
@@ -74,8 +71,12 @@ where
             .collect()
     }
 
-    fn carry_over_streams(&mut self, lost: &mut Self) {
-        self.renderer.carry_over_streams(&mut lost.renderer);
+    fn take_streams(&mut self) {
+        self.renderer.take_streams();
+    }
+
+    fn adopt_streams(&mut self, streams: ()) {
+        self.renderer.adopt_streams(streams);
     }
 
     fn retire(&mut self, surface: SurfaceId) -> Option<AnyControl> {
@@ -90,7 +91,7 @@ where
     fn set_outline(
         &mut self,
         surface: SurfaceId,
-        outline: Option<Path>,
+        outline: Option<PathData>,
     ) -> Result<(), RendererFailure> {
         self.renderer
             .set_outline(surface, outline)

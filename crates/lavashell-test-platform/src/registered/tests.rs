@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use lavashell_draw_fonts::{FaceStyle, FontSet};
+use lavashell_renderer::RecordedProgram;
 use std::collections::BTreeMap;
+
+#[test]
+fn the_store_registers_every_program_the_renderer_records() {
+    assert_eq!(RecordedProgram::unregistered_in(&registered_store()), []);
+}
 
 #[test]
 fn text_in_the_default_family_resolves_to_a_face_through_the_registered_provider() {

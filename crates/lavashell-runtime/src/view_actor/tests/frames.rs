@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::frame_report::FrameReport;
 use crate::renderer_actor::Rendered;
 use crate::scheduler::{FrameKind, ViewState};
-use lavashell_core::frame::{FrameDemand, FrameTime};
+use crate::test_error::negative_cpu_time;
+use lavashell_core::frame::{FrameDemand, FrameTime, ThreadCpuClockError};
 use lavashell_core::geometry::Viewport;
 use lavashell_core::reactive::State;
 use lavashell_core::view::View;
 use lavashell_platform::{Drawn, FrameOutcome, SurfaceContents, SurfaceEvent};
+use lavashell_renderer::{DrawFailure, DrawFailures};
 use std::cell::RefCell;
 
 fn configured(size: Size) -> PlatformEvent {
@@ -32,10 +35,27 @@ fn start_frame(views: &mut Views, kind: FrameKind, time: FrameTime) -> TestResul
     Ok(())
 }
 
-fn shown(views: &Views, time: FrameTime) -> Result<ViewInput, TestError> {
+fn shown(
+    views: &Views,
+    time: FrameTime,
+    cpu_time: Result<Duration, ThreadCpuClockError>,
+) -> Result<ViewInput, TestError> {
+    rendered(
+        views,
+        time,
+        cpu_time,
+        Drawn::unmeasured(FrameOutcome::Shown),
+    )
+}
+
+fn rendered(
+    views: &Views,
+    time: FrameTime,
+    cpu_time: Result<Duration, ThreadCpuClockError>,
+    drawn: Drawn,
+) -> Result<ViewInput, TestError> {
     let scaled_viewport = (views.actor.surfaces.records().open_scaled_viewport(WINDOW))
         .ok_or(TestError::Missing("the scaled viewport of the window"))?;
-    let drawn = Drawn::unmeasured(FrameOutcome::Shown);
     let rendered = Rendered {
         surface: WINDOW,
         time,
@@ -43,8 +63,7 @@ fn shown(views: &Views, time: FrameTime) -> Result<ViewInput, TestError> {
         drawn,
         contents: SurfaceContents::Current,
         next_change: None,
-        cost: Duration::ZERO,
-        cpu_time: None,
+        cpu_time,
     };
     Ok(ViewInput::Renderer(RendererOutput::Rendered(Box::new(
         rendered,
@@ -66,9 +85,68 @@ fn a_frame_resized_while_it_is_drawn_is_viewed_at_the_size_it_was_composed_at() 
     start_frame(&mut views, FrameKind::Compose, time)?;
     start_frame(&mut views, FrameKind::Render, time)?;
     views.play([configured(Size::new(200.dp(), 100.dp()))])?;
-    let rendered = shown(&views, time)?;
+    let rendered = shown(&views, time, Ok(Duration::ZERO))?;
     views.actor.handle(rendered)?;
     assert_eq!(viewed.take(), [composed]);
+    Ok(())
+}
+
+#[test]
+fn a_frame_report_carries_the_failure_of_the_render_cpu_clock_beside_the_view_cpu_time()
+-> TestResult {
+    let mut setup = runtime_setup(vec![window("window")]);
+    let reported = Rc::new(RefCell::new(Vec::new()));
+    let reports = Rc::clone(&reported);
+    setup.observers.frame_report = Some(Box::new(move |report: FrameReport| {
+        reports
+            .borrow_mut()
+            .extend(report.submission.map(|submission| {
+                (
+                    submission.view_cpu_time.map(|_measured| ()),
+                    submission.render_cpu_time,
+                )
+            }));
+    }));
+    let mut views = Views::start(setup, Capability::ALL, host([]))?;
+    views.play([configured(Size::new(100.dp(), 100.dp()))])?;
+    let time = FrameTime::default();
+    start_frame(&mut views, FrameKind::Compose, time)?;
+    start_frame(&mut views, FrameKind::Render, time)?;
+    let clock_failure = negative_cpu_time()?;
+    let rendered = shown(&views, time, Err(clock_failure))?;
+    views.actor.handle(rendered)?;
+    assert_eq!(reported.take(), [(Ok(()), Err(clock_failure))]);
+    Ok(())
+}
+
+#[test]
+fn a_frame_report_counts_each_kind_of_draw_the_renderer_left_out_of_the_frame() -> TestResult {
+    let mut setup = runtime_setup(vec![window("window")]);
+    let reported = Rc::new(RefCell::new(Vec::new()));
+    let reports = Rc::clone(&reported);
+    setup.observers.frame_report = Some(Box::new(move |report: FrameReport| {
+        (reports.borrow_mut()).extend(report.submission.map(|submission| submission.draw_failures));
+    }));
+    let mut views = Views::start(setup, Capability::ALL, host([]))?;
+    views.play([configured(Size::new(100.dp(), 100.dp()))])?;
+    let time = FrameTime::default();
+    start_frame(&mut views, FrameKind::Compose, time)?;
+    start_frame(&mut views, FrameKind::Render, time)?;
+    let refused: DrawFailures = [
+        DrawFailure::NumberRange,
+        DrawFailure::NumberRange,
+        DrawFailure::TextShaping,
+    ]
+    .into_iter()
+    .collect();
+    let drawn = Drawn {
+        draw_failures: refused.clone(),
+        ..Drawn::unmeasured(FrameOutcome::Shown)
+    };
+    views
+        .actor
+        .handle(rendered(&views, time, Ok(Duration::ZERO), drawn)?)?;
+    assert_eq!(reported.take(), [refused]);
     Ok(())
 }
 

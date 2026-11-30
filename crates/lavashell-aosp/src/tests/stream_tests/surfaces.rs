@@ -29,7 +29,7 @@ fn a_resized_stream_shows_the_old_surface_until_the_new_one_delivers() -> Result
     let stream = renderer.create_stream(surface_sizes()?, StreamFormat::Rgba8888)?;
     let earlier = renderer.producer(&stream)?;
     let earlier_window = renderer.source(&stream)?.native_window().clone();
-    earlier.queue(Buffer::new(1, SURFACE_SIZE, skia::Color::RED));
+    earlier.queue(Buffer::new(1, SURFACE_SIZE, RED));
     assert!(matches!(renderer.latch(&stream)?, Latch::Frame(_)));
     renderer.source(&stream)?.resize(smaller()?)?;
     let resized = renderer.producer(&stream)?;
@@ -38,7 +38,7 @@ fn a_resized_stream_shows_the_old_surface_until_the_new_one_delivers() -> Result
         (SURFACE_SIZE, SMALLER_DEFAULT)
     );
 
-    earlier.queue(Buffer::new(2, SURFACE_SIZE, skia::Color::RED));
+    earlier.queue(Buffer::new(2, SURFACE_SIZE, RED));
     let shown = renderer.latched(&stream)?;
     assert_eq!(
         (shown.size, renderer.stream(&stream)?.drawn_size()),
@@ -47,7 +47,7 @@ fn a_resized_stream_shows_the_old_surface_until_the_new_one_delivers() -> Result
     assert_eq!(renderer.render(&shown)?, FrameOutcome::Shown);
     assert_eq!(renderer.pixel(MIDDLE, MIDDLE)?, RED);
 
-    resized.queue(Buffer::new(10, SMALLER_DEFAULT, skia::Color::BLUE));
+    resized.queue(Buffer::new(10, SMALLER_DEFAULT, BLUE));
     renderer.source(&stream)?.release_window(&earlier_window);
     drop(earlier_window);
     let delivered = renderer.latched(&stream)?;
@@ -84,12 +84,12 @@ fn a_removed_buffer_drops_its_import() -> Result<(), TestError> {
     let stream = renderer.create_stream(surface_sizes()?, StreamFormat::Rgba8888)?;
     let producer = renderer.producer(&stream)?;
     for id in [1, 2] {
-        producer.queue(Buffer::new(id, SURFACE_SIZE, skia::Color::RED));
+        producer.queue(Buffer::new(id, SURFACE_SIZE, RED));
         let image = renderer.latched(&stream)?;
         assert_eq!(renderer.render(&image)?, FrameOutcome::Shown);
     }
     producer.clear_events();
-    producer.queue(Buffer::new(1, SURFACE_SIZE, skia::Color::RED));
+    producer.queue(Buffer::new(1, SURFACE_SIZE, RED));
     let image = renderer.latched(&stream)?;
     assert_eq!(renderer.render(&image)?, FrameOutcome::Shown);
     let reused = [
@@ -102,7 +102,7 @@ fn a_removed_buffer_drops_its_import() -> Result<(), TestError> {
     ];
     assert_eq!(producer.events(), reused);
     producer.clear_events();
-    producer.remove(Buffer::new(2, SURFACE_SIZE, skia::Color::BLUE));
+    producer.remove(Buffer::new(2, SURFACE_SIZE, BLUE));
     assert_eq!(renderer.latch(&stream)?, Latch::Unchanged);
     assert_eq!(producer.events(), [Event::ImportDropped(2)]);
     Ok(())
@@ -132,7 +132,7 @@ fn a_detach_returns_the_frame_with_the_fence_and_drops_its_image_and_imports_bef
     );
     producer.clear_events();
     assert_eq!(renderer.render(&image)?, FrameOutcome::Shown);
-    assert_eq!(renderer.pixel(MIDDLE, MIDDLE)?, [0; 4]);
+    assert_eq!(renderer.pixel(MIDDLE, MIDDLE)?, TRANSPARENT);
     assert_eq!(producer.events(), []);
     drop(detached);
     assert_eq!(producer.events(), [Event::ReaderDeleted]);
@@ -148,10 +148,10 @@ fn every_surface_of_a_stream_wakes_the_host_and_a_crop_sets_drawn_size() -> Resu
     let earlier = renderer.producer(&stream)?;
     renderer.source(&stream)?.resize(surface_sizes()?)?;
     let resized = renderer.producer(&stream)?;
-    let mut cropped = Buffer::new(1, SURFACE_SIZE, skia::Color::RED);
+    let mut cropped = Buffer::new(1, SURFACE_SIZE, RED);
     let (left, top, right) = (SIDE / 8, SIDE / 4, SIDE * 3 / 4);
     cropped.crop = Some((left, top, right, SIDE + top));
-    earlier.queue(Buffer::new(2, SURFACE_SIZE, skia::Color::RED));
+    earlier.queue(Buffer::new(2, SURFACE_SIZE, RED));
     resized.queue(cropped);
     assert_eq!(runs(&woken), 2);
     let image = renderer.latched(&stream)?;
@@ -173,8 +173,8 @@ fn a_second_wake_replaces_the_first_on_every_surface_of_a_stream() -> Result<(),
     let resized = producer(&stream)?;
     let (second, second_wake) = counting_wake();
     stream.on_frame(second_wake);
-    earlier.queue(Buffer::new(1, SURFACE_SIZE, skia::Color::RED));
-    resized.queue(Buffer::new(2, SURFACE_SIZE, skia::Color::RED));
+    earlier.queue(Buffer::new(1, SURFACE_SIZE, RED));
+    resized.queue(Buffer::new(2, SURFACE_SIZE, RED));
     assert_eq!((runs(&first), runs(&second)), (0, 2));
     Ok(())
 }

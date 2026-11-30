@@ -181,8 +181,10 @@ fn status(ui: &mut Ui, demo: &Demo) {
                 || copy(CopyKey::Variable).into(),
                 |r| format!("{:.0} Hz", 1.0 / r.as_secs_f64()),
             );
+            let render_cpu_time = (d.render_cpu_time.get())
+                .map_or_else(|error| error.to_string(), |time| format!("{time:.2?}"));
             drawing.text(
-                format!("{}  {:.2?}", copy(CopyKey::FrameTime), d.render_cost.get()),
+                format!("{}  {render_cpu_time}", copy(CopyKey::FrameTime)),
                 Rect::new(0.dp(), 0.dp(), 240.dp(), 26.dp()),
                 body(colors.muted).size(12.sp()),
             );

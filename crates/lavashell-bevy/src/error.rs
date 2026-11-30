@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::id_counter::IdsExhausted;
+use lavashell_core::prelude::NumberError;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
+use lavashell_renderer::FramePlanError;
 use lavashell_renderer_vulkan::Error as RendererError;
+use std::convert::Infallible;
 use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
@@ -22,13 +25,19 @@ pub enum Error {
     #[error("the overlay renderer cannot start on the device of Bevy")]
     OverlayRenderer(#[source] RendererError),
     #[error("the overlay painter cannot start")]
-    OverlayPainter(#[source] RendererError),
-    #[error("the overlay cannot draw into the image of the camera")]
-    OverlayTarget(#[source] RendererError),
+    OverlayPainter(#[source] lavashell_renderer::Error),
+    #[error("cannot create the semaphore that orders the frame of Bevy before the overlay")]
+    OverlayReadySemaphore(#[source] lavashell_vulkan::Error),
+    #[error(
+        "the overlay draws only into a two-dimensional texture with one sample, one mip level and one layer"
+    )]
+    OverlayTextureShape,
+    #[error("the viewport of the overlay does not scale onto the image of the camera")]
+    OverlayScale(#[source] NumberError),
+    #[error("the overlay cannot plan its frame")]
+    OverlayPlan(#[source] FramePlanError<Infallible>),
     #[error("the overlay cannot draw")]
     OverlayDraw(#[source] RendererError),
-    #[error("the overlay cannot paint its scene")]
-    OverlayPaint(#[source] lavashell_renderer::Error),
     #[error("the choreographer or the scene builder of the overlay cannot start")]
     StartScene(#[source] lavashell_runtime::scene_pipeline::Error),
     #[error("the surface of the overlay could not get an id")]

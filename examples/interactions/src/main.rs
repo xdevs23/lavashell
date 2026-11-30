@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 mod copy;
+mod encoded_image;
 mod error;
 mod model;
 mod palette;

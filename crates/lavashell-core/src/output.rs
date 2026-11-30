@@ -31,7 +31,8 @@ enum_with_values! {
 }
 
 impl Precision {
-    const fn significand_bits(self) -> u8 {
+    #[must_use]
+    pub const fn significand_bits(self) -> u8 {
         match self {
             Self::Eight => 8,
             Self::Ten => 10,

@@ -6,15 +6,15 @@ use crate::platform::{
     ForeignImporter, HardwareBufferMemory, PropertiesError, SampledMemory, Sampling,
 };
 use lavashell_core::prelude::PixelSize;
+use lavashell_draw::ExternalAlpha;
 use lavashell_renderer::StreamRejection;
-use lavashell_renderer_vulkan::ForeignAlpha;
 use std::collections::BTreeSet;
 
 struct HardwareBufferDescription {
     size: PixelSize,
     layers: u32,
     usage: BTreeSet<BufferFlag>,
-    alpha: ForeignAlpha,
+    alpha: ExternalAlpha,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -49,9 +49,9 @@ impl HardwareBufferDescription {
                 .map(|(_, flag)| flag)
                 .collect(),
             alpha: if description.format == HardwareBufferFormat::R8G8B8X8_UNORM {
-                ForeignAlpha::Undefined
+                ExternalAlpha::Undefined
             } else {
-                ForeignAlpha::Premultiplied
+                ExternalAlpha::Premultiplied
             },
         }
     }

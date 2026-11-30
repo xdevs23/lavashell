@@ -137,17 +137,17 @@ fn write(recording: &Recording, frames: Vec<(Take, RecordedFrame)>) -> Result<()
                     .directory
                     .join(name)
                     .join(format!("{index:03}.png"));
-                write_capture(path, &frame.png)?;
+                write_capture(path, &frame)?;
                 *index += 1;
             }
             Take::Still(name) => {
-                let _earlier_frame = stills.insert(name, frame.png);
+                let _earlier_frame = stills.insert(name, frame);
             }
             Take::Unrecorded => {}
         }
     }
-    for (name, png) in stills {
-        write_capture(recording.directory.join(format!("{name}.png")), &png)?;
+    for (name, frame) in stills {
+        write_capture(recording.directory.join(format!("{name}.png")), &frame)?;
     }
     Ok(())
 }

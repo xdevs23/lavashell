@@ -2,6 +2,7 @@
 use crate::{
     Error,
     copy::{CopyKey, copy},
+    encoded_image::encoded_image,
     model::{ClipboardOffer, Demo, Receipt},
     palette::PALETTE,
     samples::{self, Source},
@@ -9,7 +10,6 @@ use crate::{
     ui,
 };
 use lavashell::prelude::*;
-use lavashell::renderer::encoded_image;
 use lavashell_example_support::{ExampleError, report};
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 

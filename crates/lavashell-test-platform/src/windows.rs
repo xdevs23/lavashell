@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::capture::{CaptureMode, ShownFrame};
+use crate::host_renderer::host_color_space;
 use crate::{Error, FrameCapture};
 use lavashell_actor::Sender;
 use lavashell_core::surface::SurfaceId;
@@ -60,7 +61,12 @@ impl<B: HeadlessRendererBackend> Windows<B> {
         surface: SurfaceId,
         spec: SurfaceSpec,
     ) {
-        let control = FrameCapture::new(surface, self.capture, self.shown_by_controls.clone());
+        let control = FrameCapture::new(
+            surface,
+            host_color_space(spec.appearance.output.profile),
+            self.capture,
+            self.shown_by_controls.clone(),
+        );
         let attach = spec.attach(surface, B::create_surface(), control);
         reports.attach(SurfaceAttachment::Attach(Box::new(attach)));
         reports.report((surface, SurfaceEvent::DensityChanged(self.density)));

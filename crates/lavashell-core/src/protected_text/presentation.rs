@@ -23,6 +23,15 @@ impl PrivateText {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn of(value: &str, mask: char) -> Self {
+        let secret = SecretText {
+            text: zeroize::Zeroizing::new(value.to_owned()),
+        };
+        Self::snapshot(&secret, mask)
+    }
+
     pub fn expose<R>(&self, read: impl FnOnce(&str) -> R) -> R {
         self.secret.expose(read)
     }

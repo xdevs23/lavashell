@@ -4,14 +4,14 @@ use crate::controls_actor::{ControlsError, SurfaceControlTable};
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
+use lavashell_draw::PathData;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
     Attach, Backend, Drawn, FrameOutcome, PresentFrame, Reattach, RendererBackend, RendererSetup,
     StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::Painter;
-use lavashell_renderer::skia::Path;
-use lavashell_renderer::text::TextRendering;
+use lavashell_store::Store;
 use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -47,21 +47,20 @@ impl TestBackend {
 impl Backend for TestBackend {
     type Surface = ();
     type Streams = ();
-}
-
-impl RendererBackend for TestBackend {
-    type Renderer<C: SurfaceControl> = TestRenderer<C>;
-    type StartError = lavashell_renderer::Error;
 
     fn shows_scene(&self) -> bool {
         false
     }
+}
 
-    fn start<C: SurfaceControl>(
-        &self,
-        setup: &RendererSetup,
-    ) -> Result<TestRenderer<C>, lavashell_renderer::Error> {
-        let painter = setup.painter_without_device()?;
+impl<C: SurfaceControl> RendererBackend<C> for TestBackend {
+    type Renderer = TestRenderer<C>;
+    type StartError = lavashell_renderer::Error;
+
+    fn start(&self, setup: &RendererSetup) -> Result<TestRenderer<C>, lavashell_renderer::Error> {
+        let mut registered = Store::default();
+        lavashell_renderer::register::register(&mut registered);
+        let painter = setup.painter(&registered)?;
         if let Some(notice) = &self.start_notice {
             let _test_gone = notice.send(());
         }
@@ -115,10 +114,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
     type Error = TestRendererError<C::Error>;
     type DrawError = TestRendererError<C::Error>;
     type CommitError = ControlsError<C::Error>;
-
-    fn text_rendering(&self) -> TextRendering {
-        self.painter.text_rendering()
-    }
+    type CarriedStreams = ();
 
     fn attach(&mut self, attach: Attach<C, ()>) -> Result<(), TestRendererError<C::Error>> {
         let Attach {
@@ -162,7 +158,9 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
             .collect()
     }
 
-    fn carry_over_streams(&mut self, _: &mut Self) {}
+    fn take_streams(&mut self) {}
+
+    fn adopt_streams(&mut self, (): ()) {}
 
     fn retire(&mut self, surface: SurfaceId) -> Option<C> {
         let _last_drawn_viewport = self.drawn.remove(&surface);
@@ -177,7 +175,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
     fn set_outline(
         &mut self,
         surface: SurfaceId,
-        outline: Option<Path>,
+        outline: Option<PathData>,
     ) -> Result<(), TestRendererError<C::Error>> {
         let _surface_is_attached = self.controls.attached_control(surface)?;
         if let Some(appearance) = self.appearances.get_mut(&surface) {

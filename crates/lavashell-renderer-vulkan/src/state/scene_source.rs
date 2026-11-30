@@ -1,14 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::StateError;
-use crate::vulkan::{CompletedScene, SceneCompletion, SceneMailbox, SceneSource, VulkanRenderer};
+use crate::vulkan::{
+    CompletedScene, SCENE_COLOR, SceneCompletion, SceneImage, SceneMailbox, SceneSource,
+    VulkanRenderer,
+};
 use lavashell_core::prelude::ScaledViewport;
-use lavashell_renderer::SceneImage;
+use lavashell_draw::ExternalImageId;
+use lavashell_renderer::SceneFrame;
 use std::sync::Arc;
 use std::time::Duration;
 
 pub(super) struct SceneImages {
     source: Box<dyn SceneSource>,
     mailbox: Option<SceneMailbox<SceneImage, SceneCompletion>>,
+    image: ExternalImageId,
+}
+
+pub(super) struct ShownScene {
+    pub image: ExternalImageId,
+    pub scene: Arc<CompletedScene<SceneImage>>,
+}
+
+impl ShownScene {
+    pub fn frame(&self) -> SceneFrame {
+        SceneFrame {
+            image: self.image,
+            generation: self.scene.generation,
+            color: SCENE_COLOR,
+        }
+    }
 }
 
 impl SceneImages {
@@ -16,7 +36,16 @@ impl SceneImages {
         Self {
             source,
             mailbox: None,
+            image: ExternalImageId::unique(),
         }
+    }
+
+    pub fn shown(&self) -> Option<ShownScene> {
+        let scene = self.mailbox.as_ref()?.latest()?;
+        Some(ShownScene {
+            image: self.image,
+            scene,
+        })
     }
 
     pub fn wake(&self) -> Option<Duration> {
@@ -53,9 +82,5 @@ impl SceneImages {
             (mailbox.poll(SceneCompletion::status)).map_err(StateError::SceneCompletion)?;
         }
         Ok(())
-    }
-
-    pub fn latest(&self) -> Option<Arc<CompletedScene<SceneImage>>> {
-        self.mailbox.as_ref().and_then(SceneMailbox::latest)
     }
 }

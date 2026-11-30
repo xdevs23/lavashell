@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::fenced_image::{AcquiredImage, WriteProgress, acquire_next};
 use crate::platform::ndk::hardware_buffer::{HardwareBufferRef, HardwareBufferUsage};
-use crate::platform::ndk::media::image_reader::{AcquireResult, ImageFormat, ImageReader};
+use crate::platform::ndk::media::image_reader::{
+    AcquireResult, CropRect, ImageFormat, ImageReader,
+};
 use crate::platform::ndk::native_window::NativeWindow;
 use crate::{BufferSizes, Error};
 use lavashell_actor::Latest;
 use lavashell_core::prelude::PixelSize;
+use lavashell_draw::PixelRange;
 use lavashell_renderer::{
-    BufferQueue, FrameSource, LatchAccess, ProducedFrame, StreamRejection, Taken, skia,
+    BufferQueue, FrameSource, LatchAccess, ProducedFrame, StreamRejection, Taken,
 };
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::rc::{Rc, Weak};
@@ -251,10 +254,8 @@ impl Reader {
         let description = buffer.describe();
         let size = PixelSize::new(description.width, description.height);
         let bounds = match size.signed() {
-            Some((width, height))
-                if size.width <= self.max.width && size.height <= self.max.height =>
-            {
-                skia::IRect::from_wh(width, height)
+            Some(bounds) if size.width <= self.max.width && size.height <= self.max.height => {
+                bounds
             }
             _ => {
                 acquired.return_after(None);
@@ -262,30 +263,37 @@ impl Reader {
             }
         };
         let crop = acquired.crop_rect().map_err(Error::FrameCrop)?;
-        let crop = skia::IRect::new(crop.left, crop.top, crop.right, crop.bottom);
-        let Some(crop) = skia::IRect::intersect(&crop, &bounds) else {
+        let Some(crop) = visible_crop(&crop, bounds) else {
             acquired.return_after(None);
             return Ok(Taken::Rejected(StreamRejection::CropOutside));
         };
-        let length = |pixels: i32| u32::try_from(pixels).map_err(Error::CropLength);
-        let cropped = PixelSize::new(length(crop.width())?, length(crop.height())?);
         Ok(Taken::Frame(QueuedFrame {
             id: BufferId(buffer.id().map_err(Error::BufferId)?),
             buffer: buffer.acquire(),
-            origin: skia::IPoint::new(crop.left, crop.top),
-            size: cropped,
+            crop,
             reader: ReaderToken(Rc::downgrade(&self.alive_marker)),
             image: acquired,
         }))
     }
 }
 
+fn visible_crop(crop: &CropRect, (width, height): (i32, i32)) -> Option<PixelRange> {
+    let visible = |start: i32, end: i32, length: i32| {
+        let start = u32::try_from(start.max(0)).ok()?;
+        let end = u32::try_from(end.min(length)).ok()?;
+        (start < end).then_some(start..end)
+    };
+    Some(PixelRange {
+        columns: visible(crop.left, crop.right, width)?,
+        rows: visible(crop.top, crop.bottom, height)?,
+    })
+}
+
 pub struct QueuedFrame {
     image: AcquiredImage,
     pub(crate) buffer: HardwareBufferRef,
+    pub(crate) crop: PixelRange,
     id: BufferId,
-    origin: skia::IPoint,
-    size: PixelSize,
     reader: ReaderToken,
 }
 
@@ -301,12 +309,8 @@ impl ProducedFrame for QueuedFrame {
         &self.reader
     }
 
-    fn origin(&self) -> skia::IPoint {
-        self.origin
-    }
-
-    fn size(&self) -> PixelSize {
-        self.size
+    fn crop(&self) -> PixelRange {
+        self.crop.clone()
     }
 
     fn release(self, after: Option<OwnedFd>) {

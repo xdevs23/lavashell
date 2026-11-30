@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use crate::DrawFailure;
+use crate::test_surfaces::TestSurface;
+use lavashell_draw::{
+    ImageBrush, ImageHandle, ImageSampling, ImageSource, WorkingColor, WorkingImage,
+};
+use lavashell_draw_image::{EncodedImage, LargestImage, encode_png};
+
+const SIDE: u32 = 72;
+const BLUE: [u8; 3] = [48, 96, 144];
+
+struct EncodedPattern {
+    image: Image,
+    decoded: WorkingImage,
+}
+
+fn pattern(width: u32, height: u32) -> Result<EncodedPattern, TestError> {
+    let pixels = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let channel = |position: u32, side: u32| u8::try_from(position * 255 / side);
+            Ok(
+                WorkingColor::from_srgb_u8(channel(x, width)?, channel(y, height)?, 90, 255)
+                    .to_premultiplied(),
+            )
+        })
+        .collect::<Result<Vec<_>, TestError>>()?;
+    let png = encode_png(
+        &WorkingImage::from_pixels(PixelExtent::new(width, height)?, pixels)?,
+        OutputColorSpace::SrgbRgba8,
+    )?;
+    let encoded = EncodedImage::read(&png)?;
+    let largest = LargestImage {
+        side: width.max(height),
+    };
+    Ok(EncodedPattern {
+        decoded: encoded.decode(encoded.size(), largest)?,
+        image: Image::encoded(png, width, height),
+    })
+}
+
+fn screen_showing(image: &Image, destination: Rect, fit: ImageFit) -> Result<Screen, TestError> {
+    Screen::new(SIDE, SIDE, Affine::IDENTITY)?
+        .drawn(|drawing| drawing.image(image, destination, fit))
+}
+
+fn decoded_source(
+    decoded: WorkingImage,
+    sampling: ImageSampling,
+) -> Result<ImageSource, TestError> {
+    let image = ImageHandle::new(Arc::new(decoded)).ok_or(TestError::Missing("image id"))?;
+    Ok(ImageSource::Decoded { image, sampling })
+}
+
+fn drawn_by_hand(brush: ImageBrush) -> Result<HostTarget, TestError> {
+    let extent = PixelExtent::new(SIDE, SIDE)?;
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent);
+    draft.draw(|leaf| leaf.draw_image(brush));
+    let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
+    let _completed_frame_is_not_needed =
+        ReferenceBackend::with_programs(ReferencePrecision::ExactF64, ProgramLayer::default())
+            .evaluate_direct_oracle(&mut target, draft.finish_borrowed(), ReadbackRequest::None)?;
+    Ok(target)
+}
+
+fn assert_opaque_inside(screen: &Screen, drawn: Option<Rect>) {
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let center = Point::new(Dp::new(f64::from(x) + 0.5), Dp::new(f64::from(y) + 0.5));
+            let inside = drawn.is_some_and(|drawn| drawn.contains(center));
+            let alpha = screen.pixel(x, y).alpha();
+            assert_eq!(alpha, if inside { 1.0 } else { 0.0 }, "({x}, {y})");
+        }
+    }
+}
+
+#[test]
+fn a_png_draws_its_colour_where_it_is_stretched() -> Result<(), TestError> {
+    let [red, green, blue] = BLUE;
+    let colour = WorkingColor::from_srgb_u8(red, green, blue, 255).to_premultiplied();
+    let pixels = WorkingImage::from_pixels(PixelExtent::new(8, 8)?, vec![colour; 64])?;
+    let png = encode_png(&pixels, OutputColorSpace::SrgbRgba8)?;
+    let image = Image::encoded(png, 8, 8);
+    let screen = screen_showing(&image, rect(0.0, 0.0, 72.0, 72.0), ImageFit::Stretch)?;
+    assert_near(
+        screen.pixel(36, 36),
+        premultiplied(Color::rgb(0x0030_6090), 1.0)?,
+    );
+    Ok(())
+}
+
+#[test]
+fn cover_draws_the_pixels_of_a_centered_crop_computed_by_hand() -> Result<(), TestError> {
+    let pattern = pattern(70, 50)?;
+    let destination = rect(3.0, 5.0, 64.0, 64.0);
+    let covered = screen_showing(&pattern.image, destination, ImageFit::cover())?;
+    let by_hand = drawn_by_hand(ImageBrush {
+        image: decoded_source(pattern.decoded, ImageSampling::Linear)?,
+        source: PixelRect::from_origin_size(10.0, 0.0, 50.0, 50.0)?,
+        destination: PixelRect::from_origin_size(3.0, 5.0, 64.0, 64.0)?,
+    })?;
+    assert_eq!(covered.pixels(), by_hand.working().pixels());
+    Ok(())
+}
+
+#[test]
+fn an_image_shrunk_on_screen_is_sampled_from_its_mipmaps() -> Result<(), TestError> {
+    let pattern = pattern(70, 50)?;
+    let shrunk = screen_showing(
+        &pattern.image,
+        rect(4.0, 4.0, 14.0, 10.0),
+        ImageFit::Stretch,
+    )?;
+    let by_hand = drawn_by_hand(ImageBrush {
+        image: decoded_source(pattern.decoded, ImageSampling::Mipmapped)?,
+        source: PixelRect::from_origin_size(0.0, 0.0, 70.0, 50.0)?,
+        destination: PixelRect::from_origin_size(4.0, 4.0, 14.0, 10.0)?,
+    })?;
+    assert_eq!(shrunk.pixels(), by_hand.working().pixels());
+    Ok(())
+}
+
+#[test]
+fn contain_leaves_the_rest_of_the_box_empty() -> Result<(), TestError> {
+    let pattern = pattern(64, 32)?;
+    let contained = screen_showing(
+        &pattern.image,
+        rect(4.0, 4.0, 64.0, 64.0),
+        ImageFit::contain(),
+    )?;
+    assert_opaque_inside(&contained, Some(rect(4.0, 20.0, 64.0, 32.0)));
+    Ok(())
+}
+
+#[test]
+fn a_frame_draws_only_inside_the_box() -> Result<(), TestError> {
+    let pattern = pattern(70, 50)?;
+    let destination = rect(16.0, 16.0, 32.0, 32.0);
+    let zoomed = ImageFrame::new((-50).pct(), (-50).pct(), 200.pct(), 200.pct());
+    let drawn = screen_showing(&pattern.image, destination, ImageFit::Frame(zoomed))?;
+    assert_opaque_inside(&drawn, Some(destination));
+    let small = ImageFrame::new(8.dp(), 4.dp(), 16.dp(), 12.dp());
+    let drawn = screen_showing(&pattern.image, destination, ImageFit::Frame(small))?;
+    assert_opaque_inside(&drawn, Some(rect(24.0, 20.0, 16.0, 12.0)));
+    Ok(())
+}
+
+#[test]
+fn a_frame_or_an_image_without_area_draws_nothing() -> Result<(), TestError> {
+    let pattern = pattern(70, 50)?;
+    let destination = rect(8.0, 8.0, 48.0, 48.0);
+    let flat = ImageFrame::new(0.dp(), 0.dp(), 0.dp(), 48.dp());
+    let drawn = screen_showing(&pattern.image, destination, ImageFit::Frame(flat))?;
+    assert_opaque_inside(&drawn, None);
+    let unmeasured = Image::encoded(pattern.image.data().clone(), 0, 0);
+    let drawn = screen_showing(&unmeasured, destination, ImageFit::cover())?;
+    assert_opaque_inside(&drawn, None);
+    Ok(())
+}
+
+#[test]
+fn an_image_that_declares_another_size_than_its_header_is_left_out() -> Result<(), TestError> {
+    let pattern = pattern(70, 50)?;
+    let declared = Image::encoded(pattern.image.data().clone(), 35, 25);
+    let screen = screen_showing(&declared, rect(3.0, 5.0, 64.0, 64.0), ImageFit::cover())?;
+    assert_eq!(screen.painter.recorded_failures(DrawFailure::ImageSize), 1);
+    assert_opaque_inside(&screen, None);
+    Ok(())
+}
+
+#[test]
+fn an_image_cropped_between_pixels_on_a_cached_card_is_the_image_drawn_directly()
+-> Result<(), TestError> {
+    let pattern = pattern(70, 50)?;
+    let fit = ImageFit::Cover(ImagePlacement::at(Anchor::Top).offset(0.vw(), 10.vh()));
+    let size = Size::new(Dp::new(f64::from(SIDE)), Dp::new(f64::from(SIDE)));
+    let card = drawn_commands(size, |drawing| {
+        drawing.fill(Rect::from_size(size), Color::rgb(0x0018_2030));
+        drawing.image(&pattern.image, rect(8.0, 8.0, 48.0, 48.0), fit);
+    });
+    let scene = tree([leaf(1, None, card)?])?;
+    let mut direct = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
+    direct.paint_all(&scene)?;
+    let mut cached = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
+    for _ in 0..3 {
+        cached.paint_all(&scene)?;
+    }
+    assert!(cached.painter.render_stats().cache_hits > 0);
+    assert_eq!(cached.pixels(), direct.pixels());
+    Ok(())
+}
+
+#[test]
+fn a_detached_stream_records_that_it_is_unbound_and_draws_nothing() -> Result<(), TestError> {
+    let detached = StreamImage {
+        stream: StreamId::default(),
+        generation: 1,
+        size: TestSurface::new(8, 8).pixel_size(),
+    };
+    let screen = Screen::new(SIDE, SIDE, Affine::IDENTITY)?.drawn(|drawing| {
+        drawing.stream_image(&detached, rect(8.0, 8.0, 48.0, 48.0), ImageFit::cover());
+    })?;
+    assert_eq!(
+        screen.painter.recorded_failures(DrawFailure::StreamUnbound),
+        1
+    );
+    assert_opaque_inside(&screen, None);
+    Ok(())
+}

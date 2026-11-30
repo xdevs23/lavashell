@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 build-rs.workspace = true
+lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
 proc-macro2.workspace = true
 quote.workspace = true

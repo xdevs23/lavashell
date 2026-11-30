@@ -2,7 +2,7 @@
 use super::*;
 use crate::controls_actor::ControlsError;
 use crate::test_error::{TestError, TestResult};
-use crate::test_host::{PresentingAtFrameTime, attachment, renderer_setup};
+use crate::test_host::{MeasuringRenderCpu, PresentingAtFrameTime, attachment, renderer_setup};
 use crate::test_renderer::{DeviceLoss, TestBackend, TestRendererError};
 use lavashell_actor::{SystemClock, mailbox};
 use lavashell_core::geometry::{PixelScale, PixelSize, Size, Viewport};
@@ -11,7 +11,6 @@ use lavashell_core::surface::SurfaceState;
 use lavashell_core::units::{Density, DpExt};
 use lavashell_platform::{NoControl, PainterSetup};
 use lavashell_renderer::Painter;
-use lavashell_renderer::text::{Hinting, TextAntialiasing, TextDestination};
 use std::sync::mpsc;
 
 const SURFACE_3: SurfaceId = SurfaceId::numbered(3);
@@ -241,21 +240,6 @@ fn the_scene_deadline_is_reported_only_when_an_input_changes_it() {
 }
 
 #[test]
-fn the_renderer_reports_the_text_rendering_set_up_for_its_painter() -> TestResult {
-    let rendering = TextRendering {
-        hinting: Hinting::None,
-        fractional_positioning: true,
-        antialiasing: TextAntialiasing::Aliased,
-    };
-    let (mut renderer, _outputs) = start(Some(Box::new(move |painter: &mut Painter| {
-        painter.set_text_rendering(rendering, TextDestination::default());
-    })))?;
-    assert_eq!(renderer.text_rendering(), rendering);
-    renderer.stop()?;
-    Ok(())
-}
-
-#[test]
 fn a_detached_surface_is_reported_after_the_inputs_sent_before_it() -> TestResult {
     let (mut renderer, outputs) = start(None)?;
     renderer.send(attach(3))?;
@@ -375,6 +359,54 @@ fn the_backend_presents_a_frame_at_the_time_its_surface_control_returns() -> Tes
         built: empty_scene(),
     })?;
     assert_eq!(requested.recv()?, Some(time.presentation));
+    renderer.stop()?;
+    Ok(())
+}
+
+fn rendered_cpu_time(
+    outputs: &mpsc::Receiver<RendererOutput>,
+) -> Result<Result<Duration, ThreadCpuClockError>, TestError> {
+    match outputs.recv()? {
+        RendererOutput::Rendered(frame) => Ok(frame.cpu_time),
+        RendererOutput::Committed(_)
+        | RendererOutput::Retired(_)
+        | RendererOutput::SceneWake(_) => Err(TestError::Missing("rendered frame")),
+    }
+}
+
+#[test]
+fn every_rendered_frame_carries_the_render_cpu_time_its_pacing_reads() -> TestResult {
+    let (mut renderer, outputs) = start(None)?;
+    renderer.send(attach(1))?;
+    renderer.send(render(1, 1))?;
+    assert!(rendered_cpu_time(&outputs)?.is_ok());
+    renderer.stop()?;
+    Ok(())
+}
+
+#[test]
+fn a_surface_control_that_measures_gets_the_render_cpu_of_its_frame() -> TestResult {
+    let (outputs, _received) = mpsc::channel();
+    let observer = move |output: RendererOutput| outputs.send(output).map_err(|_unsent| Closed);
+    let mut renderer = Renderer::start(
+        TestBackend::default(),
+        renderer_setup(None),
+        Arc::new(SystemClock::start()),
+        Box::new(observer),
+    )?;
+    let (measurements, measured) = mpsc::channel();
+    let surface = SurfaceId::numbered(1);
+    renderer.send(RendererInput::Surface(attachment(
+        surface,
+        MeasuringRenderCpu::new(measurements),
+    )))?;
+    renderer.send(RendererInput::Render {
+        surface,
+        time: FrameTime::default(),
+        scaled_viewport: scaled(PixelScale::SQUARE),
+        built: empty_scene(),
+    })?;
+    assert!(measured.recv()?.is_ok());
     renderer.stop()?;
     Ok(())
 }

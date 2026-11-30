@@ -2,12 +2,11 @@
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
+use lavashell_draw::PathData;
 use lavashell_platform::{
     Attach, Backend, Drawn, HeadlessRendererBackend, PresentFrame, Reattach, RendererBackend,
     RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
-use lavashell_renderer::skia::Path;
-use lavashell_renderer::text::TextRendering;
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -24,17 +23,17 @@ impl HeadlessRendererBackend for NoBackend {
 impl Backend for NoBackend {
     type Surface = ();
     type Streams = ();
-}
-
-impl RendererBackend for NoBackend {
-    type Renderer<C: SurfaceControl> = Self;
-    type StartError = Infallible;
 
     fn shows_scene(&self) -> bool {
         match *self {}
     }
+}
 
-    fn start<C: SurfaceControl>(&self, _: &RendererSetup) -> Result<Self, Infallible> {
+impl<C: SurfaceControl> RendererBackend<C> for NoBackend {
+    type Renderer = Self;
+    type StartError = Infallible;
+
+    fn start(&self, _: &RendererSetup) -> Result<Self, Infallible> {
         match *self {}
     }
 }
@@ -43,10 +42,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for NoBackend {
     type Error = Infallible;
     type DrawError = Infallible;
     type CommitError = Infallible;
-
-    fn text_rendering(&self) -> TextRendering {
-        match *self {}
-    }
+    type CarriedStreams = ();
 
     fn attach(&mut self, _: Attach<C, ()>) -> Result<(), Infallible> {
         match *self {}
@@ -56,7 +52,11 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for NoBackend {
         match self {}
     }
 
-    fn carry_over_streams(&mut self, _: &mut Self) {
+    fn take_streams(&mut self) {
+        match *self {}
+    }
+
+    fn adopt_streams(&mut self, (): ()) {
         match *self {}
     }
 
@@ -68,7 +68,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for NoBackend {
         match *self {}
     }
 
-    fn set_outline(&mut self, _: SurfaceId, _: Option<Path>) -> Result<(), Infallible> {
+    fn set_outline(&mut self, _: SurfaceId, _: Option<PathData>) -> Result<(), Infallible> {
         match *self {}
     }
 

@@ -16,17 +16,23 @@ pub(crate) use importer::{
 };
 use lavashell_actor::lock_ignoring_poison;
 use lavashell_core::prelude::PixelSize;
-use lavashell_platform::FrameOutcome;
+use lavashell_draw::{
+    CanvasBackend, ExternalPixels, HostTarget, ImageHandle, OutputColorSpace, PixelExtent,
+    ReadbackRequest, select_backend,
+};
+use lavashell_platform::{FrameOutcome, SurfaceContents};
 pub(crate) use lavashell_renderer::Sampling;
-use lavashell_renderer::{Fonts, Painter, UniformRange, skia};
+use lavashell_renderer::{BoundImport, DamageMode, FrameRequest, Painter, SurfacePaint};
 use lavashell_renderer_vulkan::{
     Error as RendererError, HeadlessPresentation, VulkanBackend, VulkanWindow,
 };
+use lavashell_store::Store;
 use lavashell_vulkan::{Instance, Window};
 use reader::Queue;
 pub(crate) use reader::{Buffer, Event as StreamEvent, Producer, Writing};
 pub(crate) use simulation::Simulation;
 use std::cell::{Cell, RefCell};
+use std::convert::Infallible;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 pub(crate) use test_error::TestError;
@@ -43,9 +49,11 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    fn reachable(&self) -> Result<(), RendererError> {
+    fn reachable(&self) -> Result<(), lavashell_vulkan::Error> {
         if self.lost.get() {
-            return Err(RendererError::SkiaAbandoned);
+            return Err(lavashell_vulkan::Error::WaitIdle(
+                vk::Result::ERROR_DEVICE_LOST,
+            ));
         }
         Ok(())
     }
@@ -151,69 +159,58 @@ pub(crate) type AospBackend = VulkanBackend<HeadlessPresentation, crate::AospStr
 
 pub struct VulkanRenderer {
     gpu: Rc<Gpu>,
-    uniform_range: UniformRange,
-    frame: skia::Surface,
-    pixels: Vec<u8>,
+    backend: Box<dyn CanvasBackend<HostTarget>>,
+    paint: SurfacePaint,
+    frame: HostTarget,
 }
 
 impl VulkanRenderer {
-    pub fn new() -> Result<Self, RendererError> {
-        let frame = skia::surfaces::raster(&frame_info(), None, None)
-            .ok_or(RendererError::OffscreenSurface(SURFACE_SIZE))?;
+    pub(crate) fn new(registered: &Store) -> Result<Self, TestError> {
+        let selected =
+            select_backend::<dyn CanvasBackend<HostTarget>>(registered, &Store::default())
+                .map_err(TestError::SelectDrawBackend)?;
+        let extent =
+            PixelExtent::new(SIDE_LENGTH, SIDE_LENGTH).map_err(TestError::SurfaceExtent)?;
         Ok(Self {
             gpu: GPU.with_borrow(Rc::clone),
-            uniform_range: UniformRange::VULKAN_REQUIRED,
-            frame,
-            pixels: Vec::new(),
+            backend: selected.value,
+            paint: SurfacePaint::new(DamageMode::Whole, None),
+            frame: HostTarget::new(extent, OutputColorSpace::SrgbRgba8),
         })
     }
 
-    pub fn painter(&self, fonts: &Fonts) -> Result<Painter, lavashell_renderer::Error> {
-        Painter::new(fonts, self.uniform_range)
-    }
-
     pub fn foreign_importer(&self) -> Result<ForeignImporter, RendererError> {
-        self.gpu.reachable()?;
+        (self.gpu.reachable()).map_err(RendererError::ForeignExtensions)?;
         Ok(ForeignImporter::new(&self.gpu))
     }
 
-    pub fn present(
+    pub(crate) fn present(
         &mut self,
-        draw: impl FnOnce(&skia::Canvas),
-    ) -> Result<FrameOutcome, RendererError> {
-        self.gpu.reachable()?;
+        painter: &mut Painter,
+        request: FrameRequest<'_>,
+        imports: &[BoundImport<ForeignImport>],
+    ) -> Result<FrameOutcome, TestError> {
+        self.gpu.reachable().map_err(TestError::LostDevice)?;
         if self.gpu.pending.replace(false) {
             return Ok(FrameOutcome::Pending);
         }
-        draw(self.frame.canvas().clear(skia::Color::TRANSPARENT));
-        let info = frame_info();
-        let mut pixels = vec![0; info.compute_min_byte_size()];
-        assert!(
-            self.frame
-                .read_pixels(&info, &mut pixels, info.min_row_bytes(), (0, 0))
-        );
-        self.pixels = pixels;
+        let external = self.frame.external_mut();
+        *external = ExternalPixels::default();
+        for bound in imports {
+            let pixels = ImageHandle::new(bound.import.acquire()).ok_or(TestError::ImageIds)?;
+            external.bind(bound.image, pixels);
+        }
+        let kept_pixels = || Ok::<_, Infallible>(SurfaceContents::Current);
+        let plan = (painter.plan_frame(&mut self.paint, request, kept_pixels))
+            .map_err(TestError::PlanFrame)?;
+        let drawn = (self.backend).execute_plan(&mut self.frame, plan, ReadbackRequest::None);
+        let _simulated_frames_take_no_gpu_time = drawn
+            .inspect_err(|_| self.paint.invalidate())
+            .map_err(TestError::DrawFrame)?;
         Ok(FrameOutcome::Shown)
     }
 
-    pub(crate) fn pixel(&self, x: i32, y: i32) -> Result<[u8; 4], TestError> {
-        let (rgba, partial) = self.pixels.as_chunks::<4>();
-        assert!(partial.is_empty(), "the pixels contain whole RGBA pixels");
-        let (0..SIDE, 0..SIDE) = (x, y) else {
-            return Err(TestError::PixelOutside { x, y });
-        };
-        (usize::try_from(y * SIDE + x).ok())
-            .and_then(|index| rgba.get(index))
-            .copied()
-            .ok_or(TestError::PixelOutside { x, y })
+    pub(crate) fn pixel(&self, x: u32, y: u32) -> Result<[u8; 4], TestError> {
+        (self.frame.output().pixel_rgba8(x, y)).map_err(TestError::ReadPixel)
     }
-}
-
-fn frame_info() -> skia::ImageInfo {
-    skia::ImageInfo::new(
-        (SIDE, SIDE),
-        skia::ColorType::RGBA8888,
-        skia::AlphaType::Premul,
-        skia::ColorSpace::new_srgb(),
-    )
 }

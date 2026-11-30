@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_core::frame::{FrameDemand, FrameReport, FrameStage, FrameTime, FrameTimer};
+use crate::frame_report::FrameReport;
+use lavashell_core::frame::{FrameDemand, FrameStage, FrameTime, FrameTimer, ThreadCpuClockError};
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{FrameOutcome, TimingEvent};
 use pacing::Pacing;
@@ -69,7 +70,7 @@ pub enum SchedulerInput {
         surface: SurfaceId,
         frame: FrameTime,
         outcome: FrameOutcome,
-        cost: Duration,
+        cost: Result<Duration, ThreadCpuClockError>,
     },
     Unrendered {
         surface: SurfaceId,
@@ -298,4 +299,4 @@ impl SchedulerInput {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

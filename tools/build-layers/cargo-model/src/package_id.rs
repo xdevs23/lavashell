@@ -97,7 +97,7 @@ mod tests {
                 true,
             ),
             (
-                "git+https://github.com/rust-skia/skia-bindings?rev=abc#0.82.0",
+                "git+https://github.com/ash-rs/ash?rev=abc#0.38.0",
                 SourceKind::Git(GitReference::Rev("abc".to_owned())),
                 true,
             ),
@@ -159,14 +159,14 @@ mod tests {
     fn reads_the_name_and_version() {
         let named =
             package_id("registry+https://github.com/rust-lang/crates.io-index#anstream@1.0.0");
-        let unnamed = package_id("git+https://github.com/rust-skia/skia-bindings?rev=abc#0.82.0");
+        let unnamed = package_id("git+https://github.com/ash-rs/ash?rev=abc#0.38.0");
         assert_eq!(
             (named.name(), named.version()),
             (Some("anstream"), Some("1.0.0"))
         );
         assert_eq!(
             (unnamed.name(), unnamed.version()),
-            (Some("skia-bindings"), Some("0.82.0"))
+            (Some("ash"), Some("0.38.0"))
         );
     }
 }

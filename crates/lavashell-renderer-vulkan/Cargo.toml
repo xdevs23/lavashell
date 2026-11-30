@@ -12,18 +12,24 @@ workspace = true
 [dependencies]
 lavashell-effect-quality.workspace = true
 lavashell-core.workspace = true
+lavashell-draw.workspace = true
 lavashell-error-chain.workspace = true
+lavashell-ids.workspace = true
 lavashell-platform.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-renderer.workspace = true
 lavashell-store.workspace = true
 lavashell-vulkan.workspace = true
-skia-safe = { workspace = true, features = ["vulkan"] }
 ash.workspace = true
 log.workspace = true
 raw-window-handle.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+lavashell-draw-image.workspace = true
+lavashell-draw-reference.workspace = true
+lavashell-draw-vulkan.workspace = true
 lavashell-renderer = { workspace = true, features = ["test-support"] }
 lavashell-test-fixtures.workspace = true
+lavashell-vulkan = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

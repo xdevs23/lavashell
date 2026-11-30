@@ -4,7 +4,7 @@ use crate::{CommitError, DrawError, Error, StartError, StateError};
 use lavashell_core::prelude::NumberError;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
-use lavashell_renderer::{DrawFailure, StreamRejection};
+use lavashell_renderer::DrawFailure;
 use std::convert::Infallible;
 use std::num::TryFromIntError;
 
@@ -15,6 +15,8 @@ pub(crate) enum TestError {
     #[error(transparent)]
     Renderer(#[from] lavashell_renderer::Error),
     #[error(transparent)]
+    SelectBackend(#[from] lavashell_store::SelectionError<lavashell_draw::DrawError>),
+    #[error(transparent)]
     RendererTest(#[from] lavashell_renderer::test_error::TestError),
     #[error(transparent)]
     State(#[from] StateError),
@@ -22,6 +24,8 @@ pub(crate) enum TestError {
     StateDraw(#[from] DrawError<Infallible>),
     #[error(transparent)]
     StartWithStreams(#[from] StartError<Error>),
+    #[error(transparent)]
+    StreamsDraw(#[from] DrawError<Infallible, Error>),
     #[error(transparent)]
     StateCommit(#[from] CommitError<Infallible>),
     #[error(transparent)]
@@ -32,18 +36,24 @@ pub(crate) enum TestError {
     Packet(#[from] UnbalancedRestore),
     #[error(transparent)]
     Vulkan(#[from] lavashell_vulkan::Error),
-    #[error("the stream frame is rejected: {0}")]
-    Rejected(StreamRejection),
+    #[error(transparent)]
+    Draw(#[from] lavashell_draw::DrawError),
+    #[error(transparent)]
+    ImageFile(#[from] lavashell_draw_image::ImageFileError),
+    #[error(transparent)]
+    Buffer(#[from] lavashell_vulkan::BufferError),
     #[error(transparent)]
     Number(#[from] NumberError),
     #[error("a number does not fit in the integer type")]
     Integer(#[from] TryFromIntError),
-    #[error("Skia cannot allocate a raster surface")]
-    RasterSurface,
-    #[error("cannot signal the ready semaphore of a test")]
-    SignalReady(#[source] ash::vk::Result),
     #[error("the result does not contain {0}")]
     Missing(&'static str),
-    #[error("the result is not {0}")]
-    Unexpected(&'static str),
+    #[error(transparent)]
+    PlanReference(#[from] lavashell_renderer::FramePlanError<Infallible>),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    PipelineCacheFile(#[from] lavashell_platform::PipelineCacheFileError),
+    #[error("the importer rejected a test buffer: {0}")]
+    Rejected(lavashell_renderer::StreamRejection),
 }

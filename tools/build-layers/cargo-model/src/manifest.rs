@@ -7,10 +7,30 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeatureActivation {
+    pub package: String,
     pub version: ExactVersion,
     #[serde(rename = "default-features")]
     pub default_features: FixedFlag<false>,
     pub features: Vec<String>,
+}
+
+impl FeatureActivation {
+    #[must_use]
+    pub fn dependency_key(&self) -> String {
+        let version: String = self
+            .version
+            .0
+            .chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        format!("{}-{version}", self.package)
+    }
 }
 
 pub type FeatureActivations = BTreeMap<DependencyKind, BTreeMap<String, FeatureActivation>>;

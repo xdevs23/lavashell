@@ -20,10 +20,15 @@ members = [
     "crates/lavashell-draw-fonts-aosp",
     "crates/lavashell-draw-fonts-fontconfig",
     "crates/lavashell-draw-fonts-fontconfig-substitution",
+    "crates/lavashell-draw-glass",
+    "crates/lavashell-draw-image",
+    "crates/lavashell-draw-text",
     "crates/lavashell-renderer",
     "crates/lavashell-renderer-vulkan",
     "crates/lavashell-platform",
     "crates/lavashell-platform-native-window",
+    "crates/lavashell-ids",
+    "crates/lavashell-thread-cpu-clock",
     "crates/lavashell-store",
     "crates/lavashell-hosting-protocol",
     "crates/lavashell-desktop",
@@ -110,10 +115,15 @@ lavashell-draw-fonts = { path = "crates/lavashell-draw-fonts" }
 lavashell-draw-fonts-aosp = { path = "crates/lavashell-draw-fonts-aosp" }
 lavashell-draw-fonts-fontconfig = { path = "crates/lavashell-draw-fonts-fontconfig" }
 lavashell-draw-fonts-fontconfig-substitution = { path = "crates/lavashell-draw-fonts-fontconfig-substitution" }
+lavashell-draw-glass = { path = "crates/lavashell-draw-glass" }
+lavashell-draw-image = { path = "crates/lavashell-draw-image" }
+lavashell-draw-text = { path = "crates/lavashell-draw-text" }
 lavashell-renderer = { path = "crates/lavashell-renderer" }
 lavashell-renderer-vulkan = { path = "crates/lavashell-renderer-vulkan" }
 lavashell-platform = { path = "crates/lavashell-platform" }
 lavashell-platform-native-window = { path = "crates/lavashell-platform-native-window" }
+lavashell-ids = { path = "crates/lavashell-ids" }
+lavashell-thread-cpu-clock = { path = "crates/lavashell-thread-cpu-clock" }
 lavashell-store = { path = "crates/lavashell-store" }
 lavashell-hosting-protocol = { path = "crates/lavashell-hosting-protocol" }
 lavashell-desktop = { path = "crates/lavashell-desktop" }
@@ -164,6 +174,7 @@ ash = { version = "=0.38.0", default-features = false, features = ["linked", "st
 fontconfig = "=0.11.0"
 futures-lite = "=2.6.1"
 half = "=2.7.1"
+harfrust = "=0.16.1"
 i_overlay = "=9.1.0"
 icu_casemap = "=2.3.0"
 icu_experimental = "=0.6.0"
@@ -172,9 +183,11 @@ icu_locale_core = { version = "=2.3.0", features = ["alloc"] }
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 icu_properties = "=2.3.0"
 icu_provider = "=2.3.1"
+icu_segmenter = "=2.3.0"
 ignore = "=0.4.34"
 inventory = "=0.3.25"
 jni = "=0.22.4"
+kurbo = "=0.13.1"
 naga = { version = "=26.0.0", default-features = false }
 nix = { version = "=0.31.3", default-features = false }
 ndk = { version = "=0.9.0", default-features = false, features = ["media", "nativewindow", "api-level-31"] }
@@ -182,7 +195,8 @@ ndk-sys = "=0.6.0"
 libm = "=0.2.16"
 log = { version = "=0.4.34", features = ["std"] }
 env_logger = { version = "=0.11.11", default-features = false }
-lru = "=0.19.0"
+kamadak-exif = "=0.6.2"
+moxcms = { version = "=0.8.1", features = ["extended_range"] }
 smithay-client-toolkit = "=0.21.1"
 syn = { version = "=3.0.6", features = ["full", "visit"] }
 sys-locale = "=0.3.2"
@@ -196,6 +210,7 @@ rand = "=0.10.3"
 raw-window-handle = { version = "=0.6.2", features = ["std"] }
 regex = "=1.13.1"
 roxmltree = "=0.21.1"
+rspirv = "=0.13.0"
 rustix = "=1.1.6"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
@@ -207,7 +222,6 @@ toml = "=1.1.6"
 tree-sitter = "=0.27.1"
 tree-sitter-bash = "=0.25.1"
 tree-sitter-cpp = "=0.23.4"
-tree-sitter-glsl = "=0.2.0"
 tree-sitter-kotlin-ng = "=1.1.0"
 tree-sitter-language = "=0.1.9"
 tree-sitter-nix = "=0.3.0"
@@ -215,6 +229,7 @@ tree-sitter-python = "=0.25.0"
 tree-sitter-rust = "=0.24.2"
 tree-sitter-toml-ng = "=0.7.0"
 tree-sitter-xml = "=0.7.0"
+unicode-bidi = "=0.3.18"
 unicode-segmentation = "=1.13.3"
 unidiff = { version = "=0.4.1", default-features = false }
 url = "=2.5.8"
@@ -230,19 +245,7 @@ xkbcommon = { version = "=0.8.0", default-features = false }
 yeslogic-fontconfig-sys = "=6.0.2"
 zbus = { version = "=5.19.0", default-features = false }
 zeroize = "=1.9.1"
-
-[workspace.dependencies.skia-safe]
-version = "=0.153.3"
-default-features = false
-features = ["embed-icudtl", "ganesh", "jpeg", "no-compile", "pdf", "textlayout"]
-
-[patch.crates-io.skia-safe]
-git = "https://github.com/xquant23/rust-skia_rust-skia"
-rev = "b4de2889f3a3df03cef44e80f32413a91b36ccd0"
-
-[patch.crates-io.skia-bindings]
-git = "https://github.com/xquant23/rust-skia_rust-skia"
-rev = "b4de2889f3a3df03cef44e80f32413a91b36ccd0"
+zune-jpeg = "=0.5.5"
 
 [profile.dev]
 debug = 1

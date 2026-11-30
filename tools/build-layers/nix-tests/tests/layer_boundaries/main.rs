@@ -221,13 +221,22 @@ fn an_edit_of_the_nix_tests_reaches_the_layers_once_a_tool_depends_on_them()
 }
 
 #[test]
-fn a_registry_update_of_gui_crates_makes_the_projections_stale_and_leaves_the_engine()
+fn a_registry_update_of_gui_crates_leaves_the_engine_and_the_native_packages_without_them()
 -> Result<(), LayerTestError> {
     let fixture = Fixture::new()?;
     fixture.bump_workspace_dependency("zbus")?;
-    let engines = base()?.engines();
-    assert_eq!(fixture.stale_layers()?, base()?.all_except(&engines));
-    assert_unchanged(&fixture.layers(Variant::Plain, &engines)?, &engines)
+    let built_of_native = base()?.packages_built_of_native_crates()?;
+    let native_without_gui_crates = (base()?.split_packages_by_dependency_on("zbus")?)
+        .independent
+        .into_iter()
+        .filter(|package| built_of_native.contains(package));
+    let current: Vec<Derivation> = base()?
+        .engines()
+        .into_iter()
+        .chain(native_without_gui_crates)
+        .collect();
+    assert_eq!(fixture.stale_layers()?, base()?.all_except(&current));
+    assert_unchanged(&fixture.layers(Variant::Plain, &current)?, &current)
 }
 
 #[test]

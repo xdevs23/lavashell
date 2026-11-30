@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::open_surfaces::OpenSurfaces;
 use super::{ViewActor, send_request};
-use crate::cpu_time::CpuStamp;
+
+use crate::frame_report::{FrameReport, Submission};
 use crate::panels::{PanelContent, PanelRequests};
 use crate::renderer_actor::{Rendered, RendererInput};
 use crate::scene_pipeline::{FrameStatus, SceneSink};
@@ -11,20 +12,19 @@ use crate::shape_geometry::ShapeGeometry;
 use crate::view_actions::ActionBatch;
 use crate::view_actor::{Stopped, ViewError};
 use lavashell_actor::Closed;
-use lavashell_core::frame::{FrameReport, FrameStage, FrameTime, Submission};
+use lavashell_core::frame::{FrameStage, FrameTime, ThreadCpuClockError, ThreadCpuStamp};
 use lavashell_core::geometry::{ScaledViewport, Size, Viewport};
 use lavashell_core::output::OutputInfo;
 use lavashell_core::surface::{SurfaceChange, SurfaceId};
 use lavashell_core::view::{Failures, FrameError, View};
 use lavashell_platform::{
-    Drawn, FrameOutcome, PanelRequest, Platform, PlatformRequest, SurfaceContents,
+    Drawn, FrameOutcome, PanelRequest, PlatformRequest, RenderedPlatform, SurfaceContents,
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Clone, Copy)]
 pub(super) struct FrameStart {
-    wall: Instant,
-    view_cpu: Option<Duration>,
+    view_cpu: Option<Result<Duration, ThreadCpuClockError>>,
     timing: FrameTime,
     scaled_viewport: ScaledViewport,
 }
@@ -151,7 +151,7 @@ impl ViewSurface {
     }
 }
 
-impl<P: Platform> ViewActor<P> {
+impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn render(&mut self) -> Result<(), ViewError> {
         self.execute_surface_requests()?;
         self.commit_built_states()?;
@@ -220,8 +220,7 @@ impl<P: Platform> ViewActor<P> {
         timing: FrameTime,
         actions: &mut ActionBatch,
     ) -> Result<(), ViewError> {
-        let wall = Instant::now();
-        let cpu = self.observers.cpu_timing().stamp();
+        let cpu = self.observers.start_reported_cpu_time();
         let change = self.compose_view(id, timing, actions)?;
         self.update_panel_after_compose(id, change)?;
         let shape_changes = self.update_shape(id)?;
@@ -230,8 +229,7 @@ impl<P: Platform> ViewActor<P> {
         let status = send_surface_state(sink, &self.surfaces, id, shape_changes)?;
         let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
         surface.frame = FrameProgress::Composed(FrameStart {
-            wall,
-            view_cpu: cpu.and_then(CpuStamp::elapsed),
+            view_cpu: cpu.map(|stamp| stamp.and_then(ThreadCpuStamp::elapsed)),
             timing,
             scaled_viewport,
         });
@@ -251,10 +249,11 @@ impl<P: Platform> ViewActor<P> {
         timing: FrameTime,
         actions: &mut ActionBatch,
     ) -> Result<ViewChange, ViewError> {
+        self.shaper.start_frame(id);
         let (view, viewport) = self.surfaces.open_view(id)?;
         let mut failed = |failures| self.observers.report_failures(id, failures);
         let mut frame = |view: &mut View, sink: &mut SceneSink<'_>| {
-            view.frame_into_at(viewport, &mut self.shaper, timing, sink)
+            view.frame_into_at(viewport, &mut self.shaper.surface(id), timing, sink)
         };
         let mut change = if view.needs_visual_frame() {
             ViewChange::Changed
@@ -286,7 +285,8 @@ impl<P: Platform> ViewActor<P> {
         change: ViewChange,
     ) -> Result<(), ViewError> {
         if change == ViewChange::Changed {
-            self.surfaces.measure_panel(id, &mut self.shaper)?;
+            self.surfaces
+                .measure_panel(id, &mut self.shaper.surface(id))?;
         }
         if let Some(keyboard) = self.surfaces.update_panel(id) {
             let request = PanelRequest::SetKeyboard(id, keyboard);
@@ -330,8 +330,7 @@ impl<P: Platform> ViewActor<P> {
         let start = match surface.frame {
             FrameProgress::Composed(composed) => composed,
             FrameProgress::Idle | FrameProgress::Drawing { .. } => FrameStart {
-                wall: Instant::now(),
-                view_cpu: Some(Duration::ZERO),
+                view_cpu: Some(Ok(Duration::ZERO)),
                 timing,
                 scaled_viewport,
             },
@@ -346,7 +345,7 @@ impl<P: Platform> ViewActor<P> {
         Ok(())
     }
 
-    pub(super) fn rendered(&mut self, rendered: &Rendered) {
+    pub(super) fn rendered(&mut self, rendered: Rendered) {
         let Rendered {
             surface: id,
             time,
@@ -354,9 +353,8 @@ impl<P: Platform> ViewActor<P> {
             drawn,
             contents,
             next_change,
-            cost,
             cpu_time,
-        } = *rendered;
+        } = rendered;
         let outcome = drawn.outcome;
         let finished = (self.surfaces).rendered(id, scaled_viewport, contents, time, outcome);
         if let Some(start) = finished {
@@ -370,7 +368,7 @@ impl<P: Platform> ViewActor<P> {
             surface: id,
             frame: time,
             outcome,
-            cost,
+            cost: cpu_time,
         });
     }
 
@@ -379,7 +377,7 @@ impl<P: Platform> ViewActor<P> {
         id: SurfaceId,
         drawn: Drawn,
         start: FrameStart,
-        render_cpu: Option<Duration>,
+        render_cpu: Result<Duration, ThreadCpuClockError>,
     ) {
         let Some((surface, view)) = self.surfaces.open_surface_and_view(id) else {
             return;
@@ -400,7 +398,6 @@ impl<P: Platform> ViewActor<P> {
         view.record_presentation(start.timing.presentation);
         if let Some(observer) = &mut self.observers.frame_report
             && let Some(view_cpu) = start.view_cpu
-            && let Some(render_cpu) = render_cpu
         {
             observer(FrameReport {
                 surface: id,
@@ -411,11 +408,11 @@ impl<P: Platform> ViewActor<P> {
                 metrics: None,
                 flags: None,
                 submission: Some(Submission {
-                    render_cost: start.wall.elapsed(),
                     view_cpu_time: view_cpu,
                     render_cpu_time: render_cpu,
                     view: view.stats(),
                     render: drawn.stats,
+                    draw_failures: drawn.draw_failures,
                     scene: drawn.scene_generation,
                     gpu: drawn.gpu,
                 }),

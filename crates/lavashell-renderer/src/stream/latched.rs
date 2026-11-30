@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::release::ReleaseTracker;
 use super::{
-    BufferQueue, FrameDevice, FrameSource, ImportHandBack, Latch, LatchAccess, ProducedFrame,
-    Stream, StreamBackend, Taken,
+    BoundImport, BufferQueue, FrameDevice, FrameSource, ImportHandBack, Latch, LatchAccess,
+    ProducedFrame, Stream, StreamBackend, Taken,
 };
 use crate::error::FailureList;
 use crate::{Painter, Sampling, StreamFrames};
@@ -14,7 +14,7 @@ struct Latched<I: ImportHandBack> {
     image: StreamImage,
     frame: I::Frame,
     sampled: I::Sampled,
-    import: Option<Rc<I::Import>>,
+    import: Option<BoundImport<I::Import>>,
 }
 
 impl<I: ImportHandBack> Latched<I> {
@@ -126,12 +126,7 @@ impl<I: ImportHandBack> LatchedFrames<I> {
         self.imports.retain(|_, cached| cached.stream != *stream);
     }
 
-    fn import(
-        &mut self,
-        gpu: &mut I::Gpu,
-        painter: &Painter,
-        tree: Presented<'_>,
-    ) -> Result<(), I::Error> {
+    fn import(&mut self, painter: &Painter, tree: Presented<'_>) -> Result<(), I::Error> {
         self.prune();
         if self
             .latched
@@ -153,7 +148,7 @@ impl<I: ImportHandBack> LatchedFrames<I> {
             if !pending {
                 continue;
             }
-            if let Err(cause) = self.bind(gpu, stream) {
+            if let Err(cause) = self.bind(stream) {
                 failures.add(self.unlatch(stream));
                 painter.reject_stream_import(&cause);
             }
@@ -161,7 +156,7 @@ impl<I: ImportHandBack> LatchedFrames<I> {
         failures.into_result()
     }
 
-    fn bind(&mut self, gpu: &mut I::Gpu, stream: &StreamId) -> Result<(), I::Error> {
+    fn bind(&mut self, stream: &StreamId) -> Result<(), I::Error> {
         let importer = &self.importer;
         let Some(latched) = self.latched.get_mut(stream) else {
             return Ok(());
@@ -178,15 +173,15 @@ impl<I: ImportHandBack> LatchedFrames<I> {
                 slot.insert(cached).import.clone()
             }
         };
-        let pixels = importer.acquire(gpu, &import)?;
-        self.frames.bind(&latched.image, pixels, frame.origin());
-        latched.import = Some(import);
+        let color = importer.color(&import);
+        let image = self.frames.bind(&latched.image, frame.crop(), color);
+        latched.import = Some(BoundImport { image, import });
         Ok(())
     }
 
     fn release(&mut self, gpu: &mut I::Gpu) -> Result<(), I::Error> {
         let imports = (self.latched.values())
-            .filter_map(|latched| latched.import.clone())
+            .filter_map(|latched| Some(Rc::clone(&latched.import.as_ref()?.import)))
             .collect::<Vec<_>>();
         let mut failures = FailureList::default();
         if !imports.is_empty() {
@@ -220,6 +215,7 @@ impl<I: ImportHandBack> LatchedFrames<I> {
 
 impl<I: ImportHandBack> StreamBackend for LatchedFrames<I> {
     type Gpu = I::Gpu;
+    type Import = I::Import;
     type Error = I::Error;
 
     fn draw<T>(
@@ -227,15 +223,19 @@ impl<I: ImportHandBack> StreamBackend for LatchedFrames<I> {
         gpu: &mut Self::Gpu,
         painter: &mut Painter,
         tree: Presented<'_>,
-        draw: impl FnOnce(FrameDevice<'_, Self::Gpu>) -> T,
+        draw: impl FnOnce(FrameDevice<'_, Self::Gpu, Self::Import>) -> T,
     ) -> (T, Result<(), I::Error>) {
         let mut failures = FailureList::default();
         failures.add(std::mem::take(&mut self.detach_failures).into_result());
-        failures.add(self.import(gpu, painter, tree));
+        failures.add(self.import(painter, tree));
+        let imports = (self.latched.values())
+            .filter_map(|latched| Some(latched.import.as_ref()?.shared()))
+            .collect();
         let drawn = draw(FrameDevice {
             gpu,
             painter,
             streams: &self.frames,
+            imports,
         });
         failures.add(self.release(gpu));
         (drawn, failures.into_result())

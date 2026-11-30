@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::effect_registry::QualityChange;
+use crate::{DamageMode, Error, Painter, StreamFrames, SurfaceFrame};
+use lavashell_core::frame::FrameTime;
+use lavashell_core::prelude::{
+    Color, DamageTracker, NumberError, PixelScale, Presented, Rect, ScaledViewport, SceneSnapshot,
+    Viewport,
+};
+use lavashell_core::scene::tree::TreeId;
+use lavashell_core::surface::SurfaceId;
+use lavashell_draw::{
+    DrawError, ExecutionPlan, ExternalColor, ExternalImageId, PathData, PixelExtent,
+};
+use lavashell_effect_quality::FrameBudget;
+use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use std::sync::Arc;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceContents {
+    Current,
+    Outdated,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneFrame {
+    pub image: ExternalImageId,
+    pub generation: u64,
+    pub color: ExternalColor,
+}
+
+#[derive(Clone, Copy)]
+pub struct FrameRequest<'a> {
+    pub surface: SurfaceId,
+    pub scaled_viewport: ScaledViewport,
+    pub time: FrameTime,
+    pub snapshot: &'a SceneSnapshot,
+    pub scene: Option<SceneFrame>,
+    pub streams: &'a StreamFrames,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum FramePlanError<E> {
+    #[error("no buffer of whole pixels covers the size of a surface")]
+    BufferSize(#[source] NumberError),
+    #[error("the pixel size of a surface is no extent a backend draws")]
+    Extent(#[source] DrawError),
+    #[error("the contents of a drawn surface could not be checked")]
+    ReadContents(#[source] E),
+    #[error("a frame could not be painted")]
+    Paint(#[source] Error),
+}
+
+impl<E: NamesNextStep> NamesNextStep for FramePlanError<E> {
+    fn next_step(&self) -> NextStep {
+        match self {
+            Self::BufferSize(_) | Self::Extent(_) => NextStep::ReportTheFailure,
+            Self::ReadContents(error) => error.next_step(),
+            Self::Paint(error) => error.next_step(),
+        }
+    }
+}
+
+pub struct SurfacePaint {
+    mode: DamageMode,
+    damage: SurfaceDamage,
+    outline: Option<Arc<PathData>>,
+    plan: Option<ExecutionPlan>,
+}
+
+impl SurfacePaint {
+    #[must_use]
+    pub fn new(mode: DamageMode, outline: Option<PathData>) -> Self {
+        Self {
+            mode,
+            damage: SurfaceDamage::default(),
+            outline: outline.map(Arc::new),
+            plan: None,
+        }
+    }
+
+    pub fn set_outline(&mut self, outline: Option<PathData>) {
+        self.outline = outline.map(Arc::new);
+        self.damage.invalidate();
+    }
+
+    #[must_use]
+    pub fn into_outline(self) -> Option<PathData> {
+        self.outline.map(Arc::unwrap_or_clone)
+    }
+
+    pub fn invalidate(&mut self) {
+        self.damage.invalidate();
+    }
+}
+
+impl Painter {
+    pub fn plan_frame<'paint, E>(
+        &mut self,
+        paint: &'paint mut SurfacePaint,
+        request: FrameRequest<'_>,
+        contents: impl FnOnce() -> Result<SurfaceContents, E>,
+    ) -> Result<&'paint ExecutionPlan, FramePlanError<E>> {
+        let FrameRequest {
+            surface,
+            scaled_viewport,
+            time,
+            snapshot,
+            scene,
+            streams,
+        } = request;
+        let physical = (scaled_viewport.buffer_size()).map_err(FramePlanError::BufferSize)?;
+        let extent =
+            PixelExtent::new(physical.width, physical.height).map_err(FramePlanError::Extent)?;
+        let shown = snapshot.at(time.presentation);
+        let dp_to_output = scaled_viewport.dp_to_output();
+        let scene_generation = scene.map(|scene| scene.generation);
+        let budget = FrameBudget {
+            surface,
+            gpu_time: time.refresh,
+        };
+        let quality = self.plan_scene_effects(shown, budget, dp_to_output);
+        paint.damage.draw_at(scaled_viewport.scale);
+        let viewport = scaled_viewport.viewport;
+        let damage = match paint.mode {
+            DamageMode::Whole => Some(Rect::from_size(viewport.size)),
+            DamageMode::Tracked => {
+                let inputs = PixelInputs {
+                    lineage: snapshot.lineage(),
+                    scene_generation,
+                    quality,
+                };
+                (paint.damage.area(shown, viewport, &inputs, contents))
+                    .map_err(FramePlanError::ReadContents)?
+            }
+        };
+        let plan = paint
+            .plan
+            .get_or_insert_with(|| ExecutionPlan::empty(extent));
+        let frame = SurfaceFrame {
+            surface,
+            tree: shown,
+            extent,
+            dp_to_output,
+            damage,
+            clear: Color::TRANSPARENT,
+            outline: paint.outline.as_ref(),
+            scene,
+            streams,
+            sequence: time.sequence,
+        };
+        (self.paint_surface(frame, plan))
+            .inspect_err(|_| paint.damage.invalidate())
+            .map_err(FramePlanError::Paint)?;
+        Ok(plan)
+    }
+}
+
+struct PixelInputs {
+    lineage: TreeId,
+    scene_generation: Option<u64>,
+    quality: QualityChange,
+}
+
+#[derive(Default)]
+struct SurfaceDamage {
+    tracker: DamageTracker,
+    described: Option<(TreeId, Option<u64>)>,
+    scale: Option<PixelScale>,
+}
+
+impl SurfaceDamage {
+    fn area<E>(
+        &mut self,
+        shown: Presented<'_>,
+        viewport: Viewport,
+        inputs: &PixelInputs,
+        contents: impl FnOnce() -> Result<SurfaceContents, E>,
+    ) -> Result<Option<Rect>, E> {
+        let described = Some((inputs.lineage.clone(), inputs.scene_generation));
+        if self.described != described
+            || inputs.quality == QualityChange::Changed
+            || contents()? == SurfaceContents::Outdated
+        {
+            self.invalidate();
+            self.described = described;
+        }
+        Ok(self.tracker.damage(shown, viewport))
+    }
+
+    fn draw_at(&mut self, scale: PixelScale) {
+        if self.scale != Some(scale) {
+            self.invalidate();
+            self.scale = Some(scale);
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.tracker.invalidate();
+        self.described = None;
+    }
+}

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::{PlatformLinks, SurfaceAlpha, SurfaceAttachment};
-use lavashell_core::frame::RenderStats;
 use lavashell_core::output::OutputRequest;
 use lavashell_core::prelude::{FrameTime, PixelScale, Viewport};
 use lavashell_enum_values::enum_with_values;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_renderer::skia;
+use lavashell_renderer::test_surfaces::grayscale_text;
 use lavashell_renderer::{DamageMode, Fonts, FrameTiming};
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
@@ -42,16 +41,16 @@ impl NamesNextStep for BufferLost {
     }
 }
 
-struct CountingControl {
-    received: u32,
+struct ForwardingControl {
+    received: mpsc::Sender<u32>,
 }
 
-impl SurfaceControl for CountingControl {
+impl SurfaceControl for ForwardingControl {
     type Error = BufferLost;
     type Message = u32;
 
     fn receive(&mut self, message: u32) {
-        self.received += message;
+        let _a_finished_test_reads_nothing = self.received.send(message);
     }
 
     fn commit_state(&mut self, _: &SurfaceState) -> Result<(), BufferLost> {
@@ -59,16 +58,11 @@ impl SurfaceControl for CountingControl {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("skia cannot allocate the raster surface of the test")]
-struct RasterSurfaceMissing;
-
 enum_with_values! {
     #[derive(Debug, PartialEq)]
     enum Hook {
         Prepare,
         BeforePresent,
-        Painted,
         AfterPresent,
         CommitState,
     }
@@ -77,8 +71,14 @@ enum_with_values! {
 }
 
 struct RecordingControl {
-    reached: Vec<Hook>,
+    reached: mpsc::Sender<Hook>,
     presented_at: Duration,
+}
+
+impl RecordingControl {
+    fn reach(&self, hook: Hook) {
+        let _a_finished_test_reads_nothing = self.reached.send(hook);
+    }
 }
 
 impl SurfaceControl for RecordingControl {
@@ -94,25 +94,20 @@ impl SurfaceControl for RecordingControl {
     }
 
     fn prepare(&mut self, _: &PresentFrame) -> Result<(), BufferLost> {
-        self.reached.push(Hook::Prepare);
+        self.reach(Hook::Prepare);
         Ok(())
     }
 
     fn before_present(&mut self, _: &PresentFrame) {
-        self.reached.push(Hook::BeforePresent);
-    }
-
-    fn painted(&mut self, _: &PresentFrame, _: &Canvas) -> Result<(), BufferLost> {
-        self.reached.push(Hook::Painted);
-        Ok(())
+        self.reach(Hook::BeforePresent);
     }
 
     fn after_present(&mut self, _: FrameOutcome) {
-        self.reached.push(Hook::AfterPresent);
+        self.reach(Hook::AfterPresent);
     }
 
     fn commit_state(&mut self, _: &SurfaceState) -> Result<(), BufferLost> {
-        self.reached.push(Hook::CommitState);
+        self.reach(Hook::CommitState);
         Ok(())
     }
 }
@@ -125,10 +120,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, Arc<dyn NativeWindow>, ()> for Contro
     type Error = BufferLost;
     type DrawError = BufferLost;
     type CommitError = C::Error;
-
-    fn text_rendering(&self) -> TextRendering {
-        TextRendering::default()
-    }
+    type CarriedStreams = ();
 
     fn attach(&mut self, attach: Attach<C, Arc<dyn NativeWindow>>) -> Result<(), BufferLost> {
         let _replaced_attach_is_not_needed = self.attached.insert(attach.surface, attach);
@@ -144,7 +136,9 @@ impl<C: SurfaceControl> SurfaceRenderer<C, Arc<dyn NativeWindow>, ()> for Contro
             .collect()
     }
 
-    fn carry_over_streams(&mut self, _: &mut Self) {}
+    fn take_streams(&mut self) {}
+
+    fn adopt_streams(&mut self, (): ()) {}
 
     fn retire(&mut self, surface: SurfaceId) -> Option<C> {
         (self.attached.remove(&surface)).map(|attach| attach.control)
@@ -154,7 +148,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, Arc<dyn NativeWindow>, ()> for Contro
         (self.attached.get_mut(&surface)).map(|attach| &mut attach.control)
     }
 
-    fn set_outline(&mut self, _: SurfaceId, _: Option<Path>) -> Result<(), BufferLost> {
+    fn set_outline(&mut self, _: SurfaceId, _: Option<PathData>) -> Result<(), BufferLost> {
         Ok(())
     }
 
@@ -174,13 +168,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, Arc<dyn NativeWindow>, ()> for Contro
         _: PresentFrame<'_>,
         _: &SceneSnapshot,
     ) -> Result<Drawn, BufferLost> {
-        Ok(Drawn {
-            outcome: FrameOutcome::Shown,
-            stats: RenderStats::default(),
-            gpu: None,
-            output: None,
-            scene_generation: None,
-        })
+        Ok(Drawn::unmeasured(FrameOutcome::Shown))
     }
 
     fn contents(&self, _: SurfaceId, _: ScaledViewport) -> Result<SurfaceContents, BufferLost> {
@@ -202,86 +190,86 @@ struct ControlsOnlyBackend;
 impl Backend for ControlsOnlyBackend {
     type Surface = Arc<dyn NativeWindow>;
     type Streams = ();
-}
-
-impl RendererBackend for ControlsOnlyBackend {
-    type Renderer<C: SurfaceControl> = ControlsOnlyRenderer<C>;
-    type StartError = BufferLost;
 
     fn shows_scene(&self) -> bool {
         false
     }
+}
 
-    fn start<C: SurfaceControl>(
-        &self,
-        _: &RendererSetup,
-    ) -> Result<ControlsOnlyRenderer<C>, BufferLost> {
+impl<C: SurfaceControl> RendererBackend<C> for ControlsOnlyBackend {
+    type Renderer = ControlsOnlyRenderer<C>;
+    type StartError = BufferLost;
+
+    fn start(&self, _: &RendererSetup) -> Result<ControlsOnlyRenderer<C>, BufferLost> {
         Ok(ControlsOnlyRenderer {
             attached: BTreeMap::new(),
         })
     }
 }
 
-fn started<C: SurfaceControl>() -> Result<RegisteredRenderer<C>, RendererFailure> {
+fn started() -> Result<RegisteredRenderer, RendererFailure> {
     let setup = RendererSetup {
         fonts: Fonts::new(lavashell_renderer::SystemFonts::default()),
+        text: grayscale_text(),
         painter: None,
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
+        pipeline_cache: None,
     };
     RegisteredBackend::new(ControlsOnlyBackend, |window| window).start(&setup)
 }
 
-fn attach(surface: SurfaceId) -> Attach<CountingControl, Arc<dyn NativeWindow>> {
+fn attach(
+    surface: SurfaceId,
+    received: mpsc::Sender<u32>,
+) -> Attach<ForwardingControl, Arc<dyn NativeWindow>> {
     Attach {
         surface,
         window: Arc::new(UnreachableWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
         hdr_metadata: None,
-        control: CountingControl { received: 0 },
+        control: ForwardingControl { received },
     }
 }
 
-#[test]
-fn the_control_of_an_attached_surface_comes_back_as_its_own_type() -> Result<(), RendererFailure> {
-    let surface = SurfaceId::numbered(1);
-    let mut renderer = started()?;
-    renderer.attach(attach(surface))?;
-
-    if let Some(control) = renderer.control_mut(surface) {
-        control.receive(3);
-    }
-
-    assert_eq!(
-        renderer.retire(surface).map(|control| control.received),
-        Some(3)
-    );
-    Ok(())
+fn attach_erased(
+    surface: SurfaceId,
+    received: mpsc::Sender<u32>,
+    message: u32,
+) -> Attach<AnyControl, Arc<dyn NativeWindow>> {
+    attach(surface, received).map_control(|control| {
+        let (control, messages) = AnyControl::with_messages(control);
+        let _the_control_holds_the_receiver = messages.send(message);
+        control
+    })
 }
 
 #[test]
 fn a_lost_renderer_hands_back_each_surface_with_its_control() -> Result<(), RendererFailure> {
     let surface = SurfaceId::numbered(1);
+    let (received, delivered) = mpsc::channel();
     let mut renderer = started()?;
-    renderer.attach(attach(surface))?;
-    if let Some(control) = renderer.control_mut(surface) {
-        control.receive(3);
-    }
+    renderer.attach(attach_erased(surface, received, 3))?;
 
     let reattached: Vec<_> = (renderer.into_reattachments().into_iter())
-        .map(|Reattach { attach, .. }| (attach.surface, attach.control.received))
+        .map(|Reattach { mut attach, .. }| {
+            attach.control.receive(QueuedMessage);
+            attach.surface
+        })
         .collect();
 
-    assert_eq!(reattached, [(surface, 3)]);
+    assert_eq!(reattached, [surface]);
+    assert_eq!(delivered.try_iter().collect::<Vec<_>>(), [3]);
     Ok(())
 }
 
 #[test]
 fn a_failed_control_returns_its_next_step_through_the_renderer() -> Result<(), RendererFailure> {
     let surface = SurfaceId::numbered(1);
+    let (received, _delivered) = mpsc::channel();
     let mut renderer = started()?;
-    renderer.attach(attach(surface))?;
+    renderer.attach(attach_erased(surface, received, 3))?;
 
     let failure = renderer
         .commit_state(surface, &SurfaceState::default())
@@ -302,11 +290,14 @@ fn a_failed_control_returns_its_next_step_through_the_renderer() -> Result<(), R
 fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control()
 -> Result<(), RendererFailure> {
     let surface = SurfaceId::numbered(1);
+    let (received, delivered) = mpsc::channel();
     let (links, attachments) = PlatformLinks::forwarding_attachments();
-    let reports = erase_controls_in::<CountingControl>(links.reports);
-    let mut renderer = started::<AnyControl>()?;
+    let reports = erase_controls_in::<ForwardingControl>(links.reports);
+    let mut renderer = started()?;
 
-    reports.attach(SurfaceAttachment::Attach(Box::new(attach(surface))));
+    reports.attach(SurfaceAttachment::Attach(Box::new(attach(
+        surface, received,
+    ))));
     reports.attach(SurfaceAttachment::Control {
         surface,
         message: 3,
@@ -326,9 +317,8 @@ fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control()
         }
     }
 
-    let erased_once = (retired.map(|AnyControl(erased)| erased.into_any()))
-        .and_then(|erased| erased.downcast::<Erased<CountingControl>>().ok());
-    assert_eq!(erased_once.map(|erased| erased.control.received), Some(3));
+    assert!(retired.is_some());
+    assert_eq!(delivered.try_iter().collect::<Vec<_>>(), [3]);
     Ok(())
 }
 
@@ -336,7 +326,7 @@ fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control()
 fn a_message_of_a_display_for_a_surface_without_a_control_reaches_the_renderer() {
     let surface = SurfaceId::numbered(1);
     let (links, attachments) = PlatformLinks::forwarding_attachments();
-    let reports = erase_controls_in::<CountingControl>(links.reports);
+    let reports = erase_controls_in::<ForwardingControl>(links.reports);
 
     reports.attach(SurfaceAttachment::Control {
         surface,
@@ -351,7 +341,7 @@ fn a_message_of_a_display_for_a_surface_without_a_control_reaches_the_renderer()
 }
 
 #[test]
-fn every_hook_of_an_erased_control_reaches_the_control() -> Result<(), RasterSurfaceMissing> {
+fn every_hook_of_an_erased_control_reaches_the_control() {
     let state = SurfaceState::default();
     let frame = PresentFrame {
         time: FrameTime::default(),
@@ -362,10 +352,10 @@ fn every_hook_of_an_erased_control_reaches_the_control() -> Result<(), RasterSur
         present_at: None,
         state: &state,
     };
-    let mut raster = skia::surfaces::raster_n32_premul((1, 1)).ok_or(RasterSurfaceMissing)?;
     let presented_at = Duration::from_millis(16);
-    let mut control = AnyControl::new(RecordingControl {
-        reached: Vec::new(),
+    let (reached, hooks) = mpsc::channel();
+    let (mut control, _no_messages) = AnyControl::with_messages(RecordingControl {
+        reached,
         presented_at,
     });
 
@@ -376,7 +366,6 @@ fn every_hook_of_an_erased_control_reaches_the_control() -> Result<(), RasterSur
             control.before_present(&frame);
             Ok(())
         }
-        Hook::Painted => control.painted(&frame, raster.canvas()),
         Hook::AfterPresent => {
             control.after_present(FrameOutcome::Shown);
             Ok(())
@@ -386,9 +375,5 @@ fn every_hook_of_an_erased_control_reaches_the_control() -> Result<(), RasterSur
 
     assert_eq!(presentation_time, Some(presented_at));
     assert!(called.iter().all(Result::is_ok));
-    assert_eq!(
-        (control.into_inner::<RecordingControl>()).map(|control| control.reached),
-        Some(Vec::from(Hook::ALL))
-    );
-    Ok(())
+    assert_eq!(hooks.try_iter().collect::<Vec<_>>(), Hook::ALL);
 }

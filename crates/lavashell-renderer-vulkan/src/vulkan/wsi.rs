@@ -1,25 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::SkiaFormat;
 use crate::Error;
 use ash::vk;
 use lavashell_core::color;
 use lavashell_core::prelude::{HdrMetadata, OutputInfo, OutputProfile, OutputRequest, PixelSize};
+use lavashell_draw::{DrawError, narrow_f64_to_f32};
+use lavashell_ids::SurfaceKey;
 use lavashell_platform::{FrameOutcome, SurfaceAlpha, SurfaceContents};
-use lavashell_renderer::{DrawFailure, scalars};
 use lavashell_vulkan::{
     Chromaticity, Device, ExtensionSet, MasteringDisplay, Submission, Swapchain, SwapchainRequest,
     Window,
 };
-use skia_safe::Surface;
-use skia_safe::gpu::vk as skvk;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 mod draw;
 mod extent;
-#[cfg(test)]
-mod painted;
 pub(super) mod present;
+
+pub use draw::PresentingBackend;
 
 use present::PresentationPolicy;
 pub(super) use present::PresentationTime;
@@ -46,14 +44,12 @@ impl SkippedFrame {
 }
 
 struct Chain {
+    key: SurfaceKey,
     swapchain: Swapchain,
     frames: VecDeque<Arc<Submission>>,
     depth: usize,
-    layouts: Vec<skvk::ImageLayout>,
-    format: SkiaFormat,
     requested_size: PixelSize,
     info: OutputInfo,
-    working: Option<Surface>,
 }
 
 pub struct SurfaceTarget {
@@ -106,14 +102,18 @@ impl SurfaceTarget {
     }
 
     #[must_use]
+    pub fn drawn_key(&self) -> Option<SurfaceKey> {
+        self.chain.as_ref().map(|chain| chain.key)
+    }
+
+    #[must_use]
     pub fn frames_in_flight(&self) -> Option<usize> {
         self.chain.as_ref().map(|chain| chain.depth)
     }
 
     pub fn contents(&self, size: PixelSize) -> Result<SurfaceContents, Error> {
-        let drawn_at_size = !self.stale
-            && (self.chain.as_ref())
-                .is_some_and(|chain| chain.requested_size == size && chain.working.is_some());
+        let drawn_at_size =
+            !self.stale && (self.chain.as_ref()).is_some_and(|chain| chain.requested_size == size);
         if drawn_at_size && self.extent_change()? == extent::ExtentChange::Kept {
             Ok(SurfaceContents::Current)
         } else {
@@ -152,16 +152,21 @@ impl SurfaceTarget {
         Ok(())
     }
 
-    fn create_chain(&self, size: PixelSize, old: Option<Chain>) -> Result<Chain, Error> {
+    fn create_chain(
+        &self,
+        backend: &PresentingBackend,
+        size: PixelSize,
+        old: Option<Chain>,
+    ) -> Result<Chain, Error> {
         let capabilities =
             (self.surface.capabilities(&self.device)).map_err(Error::QuerySurfaceCapabilities)?;
         let formats = (self.surface.formats(&self.device)).map_err(Error::QuerySurfaceFormats)?;
         let selected =
-            crate::color::select(&formats, self.request).ok_or(Error::NoSurfaceFormat)?;
+            crate::color::select(&formats, backend, self.request).ok_or(Error::NoSurfaceFormat)?;
         let request = SwapchainRequest {
             min_image_count: image_count(&capabilities),
             format: vk::SurfaceFormatKHR {
-                format: selected.format.vulkan(),
+                format: selected.format,
                 color_space: selected.color_space,
             },
             extent: extent(&capabilities, size),
@@ -188,13 +193,11 @@ impl SurfaceTarget {
         }
         let images = swapchain.images().len();
         Ok(Chain {
+            key: SurfaceKey::unique(),
             frames: VecDeque::new(),
             depth: images,
-            layouts: vec![skvk::ImageLayout::UNDEFINED; images],
-            format: selected.format,
             requested_size: size,
             info: selected.info,
-            working: None,
             swapchain,
         })
     }
@@ -251,29 +254,23 @@ fn composite_alpha(
         .find(|alpha| capabilities.supported_composite_alpha.contains(*alpha))
 }
 
-fn mastering_display(metadata: HdrMetadata) -> Result<MasteringDisplay, DrawFailure> {
-    let xy = |color::Chromaticity { x, y }| scalars([x, y]).map(|[x, y]| Chromaticity { x, y });
+fn mastering_display(metadata: HdrMetadata) -> Result<MasteringDisplay, DrawError> {
+    let xy = |color::Chromaticity { x, y }| -> Result<Chromaticity, DrawError> {
+        Ok(Chromaticity {
+            x: narrow_f64_to_f32(x)?,
+            y: narrow_f64_to_f32(y)?,
+        })
+    };
     let primaries = metadata.mastering_gamut.primaries();
-    let [
-        max_luminance,
-        min_luminance,
-        max_content_light_level,
-        max_frame_average_light_level,
-    ] = scalars([
-        metadata.max_luminance,
-        metadata.min_luminance,
-        metadata.max_content_light_level,
-        metadata.max_frame_average_light_level,
-    ])?;
     Ok(MasteringDisplay {
         red: xy(primaries.red)?,
         green: xy(primaries.green)?,
         blue: xy(primaries.blue)?,
         white: xy(primaries.white)?,
-        max_luminance,
-        min_luminance,
-        max_content_light_level,
-        max_frame_average_light_level,
+        max_luminance: narrow_f64_to_f32(metadata.max_luminance)?,
+        min_luminance: narrow_f64_to_f32(metadata.min_luminance)?,
+        max_content_light_level: narrow_f64_to_f32(metadata.max_content_light_level)?,
+        max_frame_average_light_level: narrow_f64_to_f32(metadata.max_frame_average_light_level)?,
     })
 }
 

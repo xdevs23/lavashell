@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::scene_source::ShownScene;
 use super::targets::AttachedSurface;
-use super::{Drawn, FrameError};
-use crate::vulkan::{CompletedScene, DrawnFrame, VulkanRenderer};
-use lavashell_core::prelude::{PixelSize, Presented, Rect};
+use super::{Drawn, FrameError, StateError};
+use crate::vulkan::{DrawnFrame, ForeignImport, PresentingBackend, VulkanRenderer};
+use lavashell_core::prelude::SceneSnapshot;
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{FrameOutcome, PresentFrame, SurfaceControl};
-use lavashell_renderer::{FrameDevice, SceneImage, SurfaceFrame};
+use lavashell_renderer::{FrameDevice, FrameRequest};
 
 #[derive(Clone, Copy)]
 pub(super) struct FrameInputs<'a> {
     pub surface: SurfaceId,
     pub frame: PresentFrame<'a>,
-    pub shown: Presented<'a>,
-    pub physical: PixelSize,
-    pub damage: Option<Rect>,
-    pub scene: Option<&'a CompletedScene<SceneImage>>,
+    pub snapshot: &'a SceneSnapshot,
+    pub scene: Option<&'a ShownScene>,
 }
 
 impl<C: SurfaceControl> AttachedSurface<C> {
@@ -24,63 +23,88 @@ impl<C: SurfaceControl> AttachedSurface<C> {
 
     pub(super) fn present(
         &mut self,
-        device: FrameDevice<'_, VulkanRenderer>,
+        device: FrameDevice<'_, VulkanRenderer, ForeignImport>,
+        backend: &mut PresentingBackend,
         inputs: FrameInputs<'_>,
     ) -> Result<Drawn, FrameError<C::Error>> {
         let FrameDevice {
             gpu,
             painter,
             streams,
+            imports,
         } = device;
         let FrameInputs {
             surface,
             frame,
-            shown,
-            physical,
-            damage,
+            snapshot,
             scene,
         } = inputs;
-        let paint_frame = |canvas: &skia_safe::Canvas| -> Result<(), FrameError<C::Error>> {
-            self.control.before_present(&frame);
-            painter
-                .paint_timed_surface(
-                    canvas,
-                    SurfaceFrame {
-                        surface,
-                        tree: shown,
-                        dp_to_output: frame.scaled_viewport.dp_to_output(),
-                        damage,
-                        clear: skia_safe::Color::TRANSPARENT,
-                        scene: scene.map(|scene| &scene.content),
-                        shape: self.outline.as_ref(),
-                        streams,
-                    },
-                    frame.time.sequence,
-                )
-                .map_err(FrameError::Paint)?;
-            (self.control)
-                .painted(&frame, canvas)
-                .map_err(FrameError::Control)
+        let physical = (frame.scaled_viewport.buffer_size()).map_err(StateError::BufferSize)?;
+        let bound: Vec<_> = (imports.iter())
+            .map(|bound| (bound.image, bound.import.bound()))
+            .chain(scene.map(|shown| (shown.image, shown.scene.content.bound().clone())))
+            .collect();
+        let scene = scene.map(ShownScene::frame);
+        let request = FrameRequest {
+            surface,
+            scaled_viewport: frame.scaled_viewport,
+            time: frame.time,
+            snapshot,
+            scene,
+            streams,
         };
-        let outcome = gpu
-            .draw_timed_in(&mut self.target, physical, frame.present_at, paint_frame)
-            .map_err(FrameError::Draw)
-            .and_then(|drawn| match drawn {
-                DrawnFrame::Skipped(skipped) => Ok(skipped.outcome()),
-                DrawnFrame::Drawn { outcome, painted } => painted.map(|()| outcome),
-            })
-            .inspect_err(|_| self.damage.invalidate())?;
-        self.control.after_present(outcome);
-        self.damage.forget_unless_shown(outcome);
+        let Self {
+            target,
+            control,
+            paint,
+            ..
+        } = self;
+        let drawn = (painter.plan_frame(paint, request, || target.contents(physical)))
+            .map_err(FrameError::Plan)
+            .and_then(|plan| {
+                let readback = control.readback();
+                let drawn = gpu.draw_in(
+                    target,
+                    backend,
+                    physical,
+                    frame.present_at,
+                    |backend, target| {
+                        for (id, image) in bound {
+                            target.bind_external(id, image);
+                        }
+                        control.before_present(&frame);
+                        backend.execute_plan(target, plan, readback)
+                    },
+                );
+                drawn.map_err(FrameError::Draw)
+            });
+        let outcome = (drawn.and_then(|drawn| match drawn {
+            DrawnFrame::Skipped(skipped) => Ok(skipped.outcome()),
+            DrawnFrame::Drawn { outcome, painted } => {
+                painter.record_gpu_timings(surface, &painted.timings);
+                (control.painted(&frame, &painted.readback))
+                    .map(|()| outcome)
+                    .map_err(FrameError::Control)
+            }
+        }))
+        .inspect_err(|_| paint.invalidate());
+        let draw_failures = painter.take_draw_failures();
+        let outcome = outcome?;
+        control.after_present(outcome);
+        if outcome != FrameOutcome::Shown {
+            paint.invalidate();
+        }
         let gpu_time = (outcome == FrameOutcome::Shown)
             .then(|| painter.take_gpu_frame_time(surface))
             .flatten();
         Ok(Drawn {
             outcome,
             stats: painter.render_stats(),
+            draw_failures,
             gpu: gpu_time,
-            output: self.target.output(),
-            scene_generation: scene.map(|scene| scene.generation),
+            output: target.output(),
+            scene_generation: (scene.filter(|_| outcome == FrameOutcome::Shown))
+                .map(|shown| shown.generation),
         })
     }
 }

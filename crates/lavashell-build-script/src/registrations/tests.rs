@@ -228,6 +228,40 @@ fn the_call_that_registers_a_crate_listed_only_for_tests_compiles_only_into_test
 }
 
 #[test]
+fn the_call_that_registers_a_crate_listed_for_targets_and_for_tests_compiles_for_both()
+-> Result<(), TestError> {
+    let root = workspace_with_fonts_for_targets([])?;
+    let listing = |name| nested_table([(name, nested_table([("workspace", true.into())]))]);
+    write_manifest(
+        &root.path().join(TOP),
+        &table([
+            ("dependencies", listing("fonts")),
+            (
+                "target",
+                nested_table([
+                    (
+                        "cfg(target_os = \"android\")",
+                        nested_table([("dependencies", listing("desktop-fonts"))]),
+                    ),
+                    (
+                        "cfg(unix)",
+                        nested_table([("dev-dependencies", listing("desktop-fonts"))]),
+                    ),
+                ]),
+            ),
+        ]),
+    )?;
+    let register_all = find_in(&root)?.register_all().to_string();
+    assert!(
+        register_all.contains(
+            "# [cfg (any (any (target_os = \"android\") , all (test , any (unix))))] desktop_fonts :: register"
+        ),
+        "{register_all}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_registering_crate_listed_for_a_target_triple_fails_without_a_cfg_expression()
 -> Result<(), TestError> {
     let root =
@@ -338,12 +372,17 @@ fn every_listed_crate_whose_name_starts_with_a_used_crate_name_without_registeri
         },
         TestCrate {
             name: "renderer-first",
-            dependencies: &["renderer"],
+            dependencies: &["renderer", STORE_CRATE],
             registers: false,
         },
         TestCrate {
             name: "renderer-second",
-            dependencies: &["renderer"],
+            dependencies: &["renderer", STORE_CRATE],
+            registers: false,
+        },
+        TestCrate {
+            name: STORE_CRATE,
+            dependencies: &[],
             registers: false,
         },
     ])?;
@@ -360,6 +399,35 @@ fn every_listed_crate_whose_name_starts_with_a_used_crate_name_without_registeri
             ("renderer-second", "renderer")
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn a_listed_crate_whose_name_starts_with_a_used_crate_name_but_that_does_not_use_the_store_does_not_have_to_register()
+-> Result<(), TestError> {
+    let root = workspace_with(&[
+        TestCrate {
+            name: TOP,
+            dependencies: &["renderer", "renderer-image"],
+            registers: false,
+        },
+        TestCrate {
+            name: "renderer",
+            dependencies: &[],
+            registers: false,
+        },
+        TestCrate {
+            name: "renderer-image",
+            dependencies: &["renderer"],
+            registers: false,
+        },
+        TestCrate {
+            name: STORE_CRATE,
+            dependencies: &[],
+            registers: false,
+        },
+    ])?;
+    assert_eq!(registering_names(&find_in(&root)?), Vec::<&str>::new());
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::stream_round_trip::TargetPixel;
 use lavashell_aosp::{Aosp, AospError, BufferSizesError, PropertiesError, RunEnded};
-use lavashell_renderer::{StreamRejection, skia};
+use lavashell_renderer::{DrawFailures, StreamRejection};
 use lavashell_runtime::{RunError, SetupError};
 use ndk::media_error::MediaError;
 use std::cell::BorrowMutError;
@@ -51,12 +52,16 @@ pub enum NativeMethodError {
     AwaitNotification(#[source] RecvError),
     #[error("no frame has been latched from the stream")]
     NothingLatched,
-    #[error("the target ImageReader announced a frame but has none")]
+    #[error(
+        "the target ImageReader has no frame after the frame showing the requested pane was submitted"
+    )]
     NoTargetFrame,
+    #[error("the frame showing the requested pane left out draws: {0:?}")]
+    PaneDrawsLeftOut(DrawFailures),
     #[error("cannot read the frame presented to the target ImageReader")]
     ReadTarget(#[source] MediaError),
     #[error("the pixel at {0:?} lies outside the frame presented to the target ImageReader")]
-    PixelOutside(skia::IPoint),
+    PixelOutside(TargetPixel),
     #[error("cannot read the format that Vulkan reports for the buffer")]
     BufferFormat(#[source] PropertiesError),
     #[error("the Vulkan driver cannot import the buffer read for its format")]

@@ -6,7 +6,7 @@ use lavashell_test_platform::{HostScript, PacedLinks, RecordedFrame};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub fn write_capture(path: impl AsRef<Path>, png: &[u8]) -> Result<(), Error> {
+pub fn write_capture(path: impl AsRef<Path>, frame: &RecordedFrame) -> Result<(), Error> {
     let path = path.as_ref();
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|source| Error::CreateDirectory {
@@ -14,7 +14,7 @@ pub fn write_capture(path: impl AsRef<Path>, png: &[u8]) -> Result<(), Error> {
             source,
         })?;
     }
-    std::fs::write(path, png).map_err(|source| Error::WriteCapture {
+    std::fs::write(path, &frame.png).map_err(|source| Error::WriteCapture {
         path: path.to_owned(),
         source,
     })
@@ -31,14 +31,14 @@ pub fn write_screenshot(app: App, app_id: &str, path: &Path) -> Result<RenderCpu
     let frame = (frames.of_window(app_id).last()).ok_or_else(|| Error::NothingShown {
         app_id: app_id.to_owned(),
     })?;
-    write_capture(path, &frame.png)?;
+    write_capture(path, frame)?;
     Ok(render_cpu_times)
 }
 
 pub fn write_first_frames(frames: Vec<(PathBuf, RecordedFrame)>) -> Result<(), Error> {
     let mut first = BTreeMap::new();
     for (path, frame) in frames {
-        let _first_frame_kept = first.entry(path).or_insert(frame.png);
+        let _first_frame_kept = first.entry(path).or_insert(frame);
     }
-    (first.into_iter()).try_for_each(|(path, png)| write_capture(path, &png))
+    (first.into_iter()).try_for_each(|(path, frame)| write_capture(path, &frame))
 }

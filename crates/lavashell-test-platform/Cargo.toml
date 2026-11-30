@@ -12,8 +12,12 @@ workspace = true
 [dependencies]
 lavashell-actor.workspace = true
 lavashell-core.workspace = true
+lavashell-draw.workspace = true
 lavashell-draw-fonts.workspace = true
 lavashell-draw-fonts-fontconfig.workspace = true
+lavashell-draw-glass.workspace = true
+lavashell-draw-image.workspace = true
+lavashell-draw-reference.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-platform.workspace = true
 lavashell-renderer.workspace = true
@@ -25,4 +29,5 @@ thiserror.workspace = true
 lavashell-build-script.workspace = true
 
 [dev-dependencies]
+lavashell-renderer = { workspace = true, features = ["test-support"] }
 lavashell-test-fixtures.workspace = true

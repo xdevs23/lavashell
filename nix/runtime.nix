@@ -3,10 +3,8 @@
 {
   libraries = with pkgs; [
     fontconfig
-    freetype
     wayland
     libxkbcommon
     vulkan-loader
   ];
-  environment.LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
 }

@@ -2,7 +2,7 @@
 use super::{FrameKind, FrameSequence, Redraw, RedrawPolicy, ViewState};
 use lavashell_core::frame::{
     FrameClock, FrameDemand, FrameDueTimes, FrameMetrics, FrameTime, FrameTimer,
-    PresentationTracker, PresentedFrame,
+    PresentationTracker, PresentedFrame, ThreadCpuClockError,
 };
 use lavashell_platform::FrameOutcome;
 use std::time::Duration;
@@ -134,7 +134,7 @@ impl Pacing {
         &mut self,
         frame: FrameTime,
         outcome: FrameOutcome,
-        cost: Duration,
+        cost: Result<Duration, ThreadCpuClockError>,
         redraw: RedrawPolicy,
         now: Duration,
     ) -> Option<(FrameKind, FrameTime)> {
@@ -154,7 +154,9 @@ impl Pacing {
         };
         match outcome {
             FrameOutcome::Shown => {
-                self.clock.set_render_cost(cost);
+                if let Ok(cost) = cost {
+                    self.clock.set_render_cost(cost);
+                }
                 self.stage = if display_ready {
                     Stage::Ready
                 } else {

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::test_error::{self, negative_cpu_time};
 use lavashell_core::frame::PresentationFlags;
 
 const WINDOW: SurfaceId = SurfaceId::numbered(1);
 
 #[derive(Debug, thiserror::Error)]
 #[error("the scheduler did not return the expected output")]
-struct MissingOutput;
+pub(crate) struct MissingOutput;
 
 type TestResult = Result<(), MissingOutput>;
 
@@ -107,8 +108,9 @@ impl Script {
         millis: u64,
         input: SchedulerInput,
     ) -> Result<FrameReport, MissingOutput> {
-        match self.at(millis, input).as_slice() {
-            [SchedulerOutput::Report(report)] => Ok(**report),
+        let mut outputs = self.at(millis, input).into_iter();
+        match (outputs.next(), outputs.next()) {
+            (Some(SchedulerOutput::Report(report)), None) => Ok(*report),
             _ => Err(MissingOutput),
         }
     }
@@ -145,7 +147,7 @@ fn rendered(frame: FrameTime, outcome: FrameOutcome, cost: Duration) -> Schedule
         surface: WINDOW,
         frame,
         outcome,
-        cost,
+        cost: Ok(cost),
     }
 }
 
@@ -297,6 +299,31 @@ fn the_render_cost_is_the_reported_cost() -> TestResult {
     assert!(script.at(165, display_ready()).is_empty());
     let second = script.compose_at(165, wants(ViewState::Changed, None))?;
     assert_eq!(second.presentation, ms(170));
+    Ok(())
+}
+
+#[test]
+fn a_frame_whose_cpu_clock_failed_keeps_the_render_cost_measured_before_it()
+-> test_error::TestResult {
+    let mut script = Script::opened(Redraw::OnChange);
+    let first = script.drawn_at(100, wants(ViewState::Changed, None))?;
+    assert!(script.at(104, shown(first, ms(23))).is_empty());
+    let _first_report_is_not_checked =
+        script.report_at(110, presented(first, Some(ms(110)), Some(ms(10))))?;
+    assert!(script.at(117, display_ready()).is_empty());
+    let second = script.drawn_at(117, wants(ViewState::Changed, None))?;
+    let unread = SchedulerInput::Rendered {
+        surface: WINDOW,
+        frame: second,
+        outcome: FrameOutcome::Shown,
+        cost: Err(negative_cpu_time()?),
+    };
+    assert!(script.at(120, unread).is_empty());
+    let _second_report_is_not_checked =
+        script.report_at(140, presented(second, Some(ms(140)), Some(ms(10))))?;
+    assert!(script.at(141, display_ready()).is_empty());
+    let third = script.compose_at(141, wants(ViewState::Changed, None))?;
+    assert_eq!(third.presentation, ms(170));
     Ok(())
 }
 

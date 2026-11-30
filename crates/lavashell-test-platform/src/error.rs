@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use lavashell_core::frame::ThreadCpuClockError;
 use lavashell_core::keyboard::Key;
 use lavashell_core::surface::SurfaceId;
+use lavashell_draw_image::ImageFileError;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::PlatformRequest;
 use std::sync::mpsc;
@@ -20,42 +22,47 @@ pub enum Error {
     NotAWindow { surface: SurfaceId },
     #[error("frames keep arriving at {time:?} on the virtual clock, so the run never finishes")]
     NoRest { time: Duration },
-    #[error("cannot read the pixels of the frame painted by surface {}", surface.get())]
-    ReadFrame {
-        surface: SurfaceId,
-        #[source]
-        source: lavashell_renderer::Error,
-    },
+    #[error("the run rests at {time:?} on the virtual clock without ending on its own")]
+    RunNotEnded { time: Duration },
     #[error(
         "cannot read the CPU clock of the render thread around the readback of surface {}",
         surface.get()
     )]
-    ReadReadbackCpuClock { surface: SurfaceId },
+    ReadReadbackCpuClock {
+        surface: SurfaceId,
+        #[source]
+        source: ThreadCpuClockError,
+    },
     #[error(
         "cannot read the CPU clock of the render thread for the frame shown by surface {}",
         surface.get()
     )]
-    ReadRenderCpuClock { surface: SurfaceId },
-    #[error("cannot encode the frame shown by surface {} as PNG", surface.get())]
+    ReadRenderCpuClock {
+        surface: SurfaceId,
+        #[source]
+        source: ThreadCpuClockError,
+    },
+    #[error("cannot encode the frame shown by surface {} as a PNG", surface.get())]
     EncodeFrame {
         surface: SurfaceId,
         #[source]
-        source: lavashell_renderer::Error,
+        source: ImageFileError,
     },
 }
 
 impl NamesNextStep for Error {
     fn next_step(&self) -> NextStep {
         match self {
-            Self::ReadFrame { source, .. } | Self::EncodeFrame { source, .. } => source.next_step(),
             Self::NotServed(_)
             | Self::Unsupported(_)
             | Self::Press { .. }
             | Self::NoWindow { .. }
             | Self::NotAWindow { .. }
             | Self::NoRest { .. }
+            | Self::RunNotEnded { .. }
             | Self::ReadReadbackCpuClock { .. }
-            | Self::ReadRenderCpuClock { .. } => NextStep::ReportTheFailure,
+            | Self::ReadRenderCpuClock { .. }
+            | Self::EncodeFrame { .. } => NextStep::ReportTheFailure,
         }
     }
 }

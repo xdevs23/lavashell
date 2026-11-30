@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::controls_actor::ControlsError;
+use crate::frame_report::FrameReport;
 use crate::panels::KeyboardPolicy;
 use crate::renderer_actor::RendererError;
 use crate::test_error::{TestError, TestResult};
@@ -10,7 +11,7 @@ use crate::test_host::{
 };
 use crate::test_renderer::{TestBackend, TestRendererError};
 use lavashell_core::focus_grab::FocusGrab;
-use lavashell_core::frame::{FrameReport, FrameStage, FrameTime, PresentationFlags};
+use lavashell_core::frame::{FrameStage, FrameTime, PresentationFlags};
 use lavashell_core::geometry::{Size, Viewport};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::DpExt;
@@ -493,14 +494,14 @@ fn a_run_error_passes_up_the_next_step_of_the_platform_or_the_renderer_error_it_
     let platform = StandInError::Failed;
     let step = platform.next_step();
     assert_eq!(RunError::<StandIn>::Platform(platform).next_step(), step);
-    let shaper = lavashell_renderer::Error::SubpixelTileSize;
+    let shaper = lavashell_renderer::Error::DuplicateFontAlias("sans".to_owned());
     let step = shaper.next_step();
     assert_eq!(RunError::<StandIn>::CreateShaper(shaper).next_step(), step);
 }
 
 #[test]
 fn a_renderer_failure_takes_the_next_step_of_the_renderer_error_it_wraps() {
-    let painter = lavashell_renderer::Error::SubpixelTileSize;
+    let painter = lavashell_renderer::Error::DuplicateFontAlias("sans".to_owned());
     let step = painter.next_step();
     let failed =
         RunError::<StandIn>::StartRenderer(SpawnError::Start(RendererError::Start(painter)));

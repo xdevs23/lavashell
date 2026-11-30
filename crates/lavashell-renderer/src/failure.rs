@@ -1,67 +1,62 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::Error;
 use crate::paint::StreamRejection;
+use crate::{Error, Painter};
 use lavashell_error_chain::message_chain;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use std::{cell::RefCell, collections::BTreeMap, fmt, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, fmt, num::NonZeroU64, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DrawFailure {
-    Allocation,
-    SurfaceRead,
-    LensWithoutSurface,
-    UnbalancedRestore,
     ImageSize,
     ImageUndecodable,
     ImagePixels,
+    ImageIds,
     StreamUnbound,
     StreamStale,
     StreamRejected(StreamRejection),
-    ShaderRejected,
-    GpuTimestamp,
-    ColorSpace,
-    SingularTransform,
-    OutlineLength,
-    TileSize,
-    SubpixelText,
     NumberRange,
+    Drawing(DrawingFailure),
+    GradientWithoutStops,
     SystemFonts,
     NoFamily,
-    RenderFontFace,
+    MisplacedTextSpan,
+    TextTooLong,
+    TextShaping,
+    FaceIds,
+    ColorGlyph,
+    UnregisteredSourceFilter,
+    UnofferedEffectVariant,
 }
 
 impl NamesNextStep for DrawFailure {
     fn next_step(&self) -> NextStep {
         match self {
-            Self::Allocation | Self::StreamRejected(StreamRejection::ImportFailed) => {
-                NextStep::FreeGpuMemory
-            }
+            Self::StreamRejected(StreamRejection::ImportFailed) => NextStep::FreeGpuMemory,
+            Self::Drawing(failure) => failure.next_step(),
             Self::StreamRejected(
                 StreamRejection::TooLarge
                 | StreamRejection::UnusableBuffer
                 | StreamRejection::BufferFormat(_)
                 | StreamRejection::CropOutside,
             ) => NextStep::ChangeTheStreamProducer,
-            Self::GpuTimestamp => NextStep::UpdateGraphicsDriver,
-            Self::SubpixelText => NextStep::FreeSystemResources,
-            Self::ColorSpace
-            | Self::TileSize
-            | Self::ShaderRejected
-            | Self::SystemFonts
+            Self::SystemFonts
             | Self::NoFamily
-            | Self::RenderFontFace => NextStep::ReportTheFailure,
-            Self::SurfaceRead
-            | Self::LensWithoutSurface
-            | Self::UnbalancedRestore
-            | Self::ImageSize
+            | Self::TextShaping
+            | Self::ColorGlyph
+            | Self::ImageIds
+            | Self::FaceIds
+            | Self::UnregisteredSourceFilter
+            | Self::UnofferedEffectVariant => NextStep::ReportTheFailure,
+            Self::ImageSize
             | Self::ImageUndecodable
             | Self::ImagePixels
             | Self::StreamUnbound
             | Self::StreamStale
-            | Self::SingularTransform
-            | Self::OutlineLength
-            | Self::NumberRange => NextStep::ChangeTheScene,
+            | Self::NumberRange
+            | Self::GradientWithoutStops
+            | Self::MisplacedTextSpan
+            | Self::TextTooLong => NextStep::ChangeTheScene,
         }
     }
 }
@@ -69,32 +64,21 @@ impl NamesNextStep for DrawFailure {
 impl fmt::Display for DrawFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
-            Self::Allocation => {
-                "cannot allocate an offscreen texture, so the renderer leaves out shapes that need one"
-            }
-            Self::SurfaceRead => {
-                "cannot read the surface below glass, so the renderer leaves out the glass"
-            }
-            Self::LensWithoutSurface => {
-                "glass on a union or a long contour cannot read the surface inside an \
-                 opacity group, a content filter or encoded-sRGB blending, or under rotation \
-                 or skew, so it blurs and tints without its lens"
-            }
-            Self::UnbalancedRestore => {
-                "a command list restores more often than it saves, so the renderer leaves out the \
-                 leaf or ignores the extra restore"
-            }
             Self::ImageSize => {
                 "an image declares another size than its decoded pixels, so the renderer leaves out \
                  the image"
             }
             Self::ImageUndecodable => {
-                "an image has encoded bytes that Skia cannot decode, so the renderer leaves out the \
-                 image"
+                "an image has encoded bytes that the renderer cannot decode, so the renderer leaves \
+                 out the image"
             }
             Self::ImagePixels => {
-                "an image has more pixels than the largest image that the GPU supports, so the \
+                "an image has more pixels than the largest image the renderer draws, so the \
                  renderer does not decode it and leaves it out"
+            }
+            Self::ImageIds => {
+                "the process has used up its image ids, so the renderer leaves out each image it \
+                 has not decoded yet"
             }
             Self::StreamUnbound => {
                 "the program paints a stream image without a frame bound for the stream that the \
@@ -105,37 +89,13 @@ impl fmt::Display for DrawFailure {
                  the renderer leaves out the image"
             }
             Self::StreamRejected(rejection) => return fmt::Display::fmt(&rejection, f),
-            Self::GpuTimestamp => {
-                "cannot write or read a GPU timestamp, so the renderer does not measure the GPU time \
-                 spent on a frame or an effect"
-            }
-            Self::ColorSpace => {
-                "Skia cannot build the working color space, so the renderer paints retained layers \
-                 again on every frame instead of caching them"
-            }
-            Self::SingularTransform => {
-                "a transform that scales glass to almost nothing cannot be inverted, so the renderer \
-                 leaves out the glass"
-            }
-            Self::OutlineLength => {
-                "a contour has more segments than a shader float counts exactly, so the renderer \
-                 leaves out the contour"
-            }
-            Self::TileSize => {
-                "a raster tile is empty or has more bytes than the GPU context's resource cache \
-                 allows, so the renderer leaves out the shape that needs it"
-            }
-            Self::SubpixelText => {
-                "subpixel text cannot be rasterized as subpixel coverage, so the renderer draws it \
-                 with the ordinary text rendering"
-            }
+            Self::Drawing(failure) => return fmt::Display::fmt(&failure, f),
             Self::NumberRange => {
                 "a length, a color or another number of a draw lies beyond the range of the \
-                 floats that Skia and the GPU use, so the renderer leaves out the draw"
+                 floats that the GPU uses, so the renderer leaves out the draw"
             }
-            Self::ShaderRejected => {
-                "Skia rejects a shader that the renderer builds, so the renderer leaves out the \
-                 draw that needs it, or draws it without the shader"
+            Self::GradientWithoutStops => {
+                "a gradient has no colour stops, so the renderer leaves out the draw it fills"
             }
             Self::SystemFonts => {
                 "the renderer cannot list the system fonts, so it draws text only in the fonts \
@@ -145,9 +105,31 @@ impl fmt::Display for DrawFailure {
                 "none of the font families listed for a text has a face, so the renderer cannot \
                  draw its glyphs"
             }
-            Self::RenderFontFace => {
-                "the renderer cannot draw a system font face, so it leaves the face out of the \
-                 text"
+            Self::MisplacedTextSpan => {
+                "a text span is empty, reaches beyond its text, splits a character or overlaps an \
+                 earlier span, so the renderer shows its part of the text in the style of the text"
+            }
+            Self::TextTooLong => {
+                "a text is longer than the shaper can address, so the renderer leaves out the text"
+            }
+            Self::FaceIds => {
+                "the process has used up its font face ids, so the renderer leaves out each text \
+                 in a face it has not loaded yet"
+            }
+            Self::TextShaping => {
+                "a text cannot be shaped with its font, so the renderer leaves out the text"
+            }
+            Self::ColorGlyph => {
+                "a color glyph of a font cannot be painted from its color table, so the renderer \
+                 leaves out the text"
+            }
+            Self::UnregisteredSourceFilter => {
+                "a layer names a source filter that no program registered, so the renderer leaves \
+                 out the layer"
+            }
+            Self::UnofferedEffectVariant => {
+                "an effect is asked to draw a variant that it does not offer for the draw, so the \
+                 renderer leaves out the draw"
             }
         };
         f.write_str(message)
@@ -156,71 +138,69 @@ impl fmt::Display for DrawFailure {
 
 impl std::error::Error for DrawFailure {}
 
-#[derive(Debug)]
-pub struct FailedDraw {
-    failure: DrawFailure,
-    cause: Option<Rc<Error>>,
-}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DrawFailures(BTreeMap<DrawFailure, NonZeroU64>);
 
-impl FailedDraw {
-    pub(crate) fn caused(failure: DrawFailure, cause: Rc<Error>) -> Self {
-        Self {
-            failure,
-            cause: Some(cause),
-        }
+impl DrawFailures {
+    #[must_use]
+    pub fn count(&self, failure: DrawFailure) -> u64 {
+        self.0.get(&failure).map_or(0, |count| count.get())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (DrawFailure, NonZeroU64)> + '_ {
+        self.0.iter().map(|(failure, count)| (*failure, *count))
     }
 
     #[must_use]
-    pub fn failure(&self) -> DrawFailure {
-        self.failure
+    pub fn total(&self) -> u64 {
+        (self.0.values()).fold(0, |total, count| total.saturating_add(count.get()))
+    }
+
+    fn add(&mut self, failure: DrawFailure) {
+        let _earlier_count = (self.0)
+            .entry(failure)
+            .and_modify(|count| *count = count.saturating_add(1))
+            .or_insert(NonZeroU64::MIN);
     }
 }
 
-impl fmt::Display for FailedDraw {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.failure, f)
-    }
-}
-
-impl std::error::Error for FailedDraw {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.cause
-            .as_deref()
-            .map(|cause| cause as &(dyn std::error::Error + 'static))
-    }
-}
-
-impl From<DrawFailure> for FailedDraw {
-    fn from(failure: DrawFailure) -> Self {
-        Self {
-            failure,
-            cause: None,
+impl FromIterator<DrawFailure> for DrawFailures {
+    fn from_iter<I: IntoIterator<Item = DrawFailure>>(failures: I) -> Self {
+        let mut counted = Self::default();
+        for failure in failures {
+            counted.add(failure);
         }
+        counted
     }
+}
+
+#[derive(Default)]
+struct RecordedFailures {
+    since_start: BTreeMap<DrawFailure, u64>,
+    unreported: DrawFailures,
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Failures(Rc<RefCell<BTreeMap<DrawFailure, u64>>>);
+pub(crate) struct Failures(Rc<RefCell<RecordedFailures>>);
 
 impl Failures {
-    pub fn record(&self, failed: impl Into<FailedDraw>) {
-        let FailedDraw { failure, cause } = failed.into();
-        self.log(
-            failure,
-            cause
-                .as_deref()
-                .map(|cause| cause as &(dyn std::error::Error + 'static)),
-        );
+    pub fn record(&self, failure: DrawFailure) {
+        self.log(failure, None);
     }
 
     pub fn record_caused(&self, failure: DrawFailure, cause: &(dyn std::error::Error + 'static)) {
         self.log(failure, Some(cause));
     }
 
+    pub fn take_unreported(&self) -> DrawFailures {
+        std::mem::take(&mut self.0.borrow_mut().unreported)
+    }
+
     fn log(&self, failure: DrawFailure, cause: Option<&(dyn std::error::Error + 'static)>) {
-        let Some(count) = self.count_logged(failure) else {
+        let count = self.tally(failure);
+        if !count.is_power_of_two() {
             return;
-        };
+        }
         let next_step = (cause.and_then(<dyn std::error::Error>::downcast_ref::<Error>))
             .map_or(failure.next_step(), Error::next_step);
         let cause = fmt::from_fn(|f| match cause {
@@ -233,20 +213,34 @@ impl Failures {
         );
     }
 
-    fn count_logged(&self, failure: DrawFailure) -> Option<u64> {
-        let mut counts = self.0.borrow_mut();
-        let count = counts.entry(failure).or_default();
+    fn tally(&self, failure: DrawFailure) -> u64 {
+        let mut recorded = self.0.borrow_mut();
+        recorded.unreported.add(failure);
+        let count = recorded.since_start.entry(failure).or_default();
         *count += 1;
-        count.is_power_of_two().then_some(*count)
+        *count
+    }
+}
+
+impl Painter {
+    pub fn take_draw_failures(&self) -> DrawFailures {
+        self.failures.take_unreported()
     }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl Failures {
     pub(crate) fn count(&self, failure: DrawFailure) -> u64 {
-        self.0.borrow().get(&failure).copied().unwrap_or_default()
+        (self.0.borrow().since_start)
+            .get(&failure)
+            .copied()
+            .unwrap_or_default()
     }
 }
+
+mod drawing;
+
+pub use drawing::DrawingFailure;
 
 #[cfg(test)]
 mod tests;

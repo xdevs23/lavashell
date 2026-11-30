@@ -1,31 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::cpu_time::CpuStamp;
 use crate::failures::log_failure_to_stop;
 use crate::surface_slots::BuiltSurface;
 use lavashell_actor::{
     Actor, Clock, Closed, Flow, Handle, JoinError, Merge, MergeEffect, Outlet, Sender, SpawnError,
     mailbox_on, spawn,
 };
-use lavashell_core::frame::FrameTime;
+use lavashell_core::frame::{FrameTime, ThreadCpuClockError, ThreadCpuStamp};
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::surface::SurfaceId;
+use lavashell_draw::PathData;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
     Backend, Drawn, FrameOutcome, Platform, PresentFrame, Reattach, RendererBackend, RendererSetup,
     StreamTask, SurfaceAttachment, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
-use lavashell_renderer::skia::Path;
-use lavashell_renderer::text::TextRendering;
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{fmt, mem};
 
-pub enum RendererInput<C: SurfaceControl, B: RendererBackend> {
+pub enum RendererInput<C: SurfaceControl, B: RendererBackend<C>> {
     Surface(SurfaceAttachment<C, B::Surface>),
     Streams(StreamTask<B::Streams>),
     Outline {
         surface: SurfaceId,
-        outline: Option<Path>,
+        outline: Option<PathData>,
     },
     Render {
         surface: SurfaceId,
@@ -48,7 +46,7 @@ pub enum RendererKey {
     AdvanceScene,
 }
 
-impl<C: SurfaceControl, B: RendererBackend> Merge for RendererInput<C, B> {
+impl<C: SurfaceControl, B: RendererBackend<C>> Merge for RendererInput<C, B> {
     type Key = RendererKey;
 
     fn effect(&self) -> MergeEffect<RendererKey> {
@@ -79,14 +77,13 @@ pub struct Rendered {
     pub drawn: Drawn,
     pub contents: SurfaceContents,
     pub next_change: Option<Duration>,
-    pub cost: Duration,
-    pub cpu_time: Option<Duration>,
+    pub cpu_time: Result<Duration, ThreadCpuClockError>,
 }
 
 pub type PlatformRendererError<P> =
     RendererError<<P as Platform>::Control, <P as Platform>::Backend>;
 
-type StartedRenderer<C, B> = <B as RendererBackend>::Renderer<C>;
+type StartedRenderer<C, B> = <B as RendererBackend<C>>::Renderer;
 
 type SurfaceError<C, B> = <StartedRenderer<C, B> as SurfaceRenderer<
     C,
@@ -113,7 +110,7 @@ pub type RendererObserver = Box<dyn FnMut(RendererOutput) -> Result<(), Closed> 
 pub struct RendererStopped;
 
 #[derive(thiserror::Error)]
-pub enum RendererError<C: SurfaceControl, B: RendererBackend> {
+pub enum RendererError<C: SurfaceControl, B: RendererBackend<C>> {
     #[error("the renderer could not start")]
     Start(#[source] B::StartError),
     #[error("a surface could not be attached")]
@@ -134,7 +131,7 @@ pub enum RendererError<C: SurfaceControl, B: RendererBackend> {
     UnknownSurface(SurfaceId),
 }
 
-impl<C: SurfaceControl, B: RendererBackend> fmt::Debug for RendererError<C, B> {
+impl<C: SurfaceControl, B: RendererBackend<C>> fmt::Debug for RendererError<C, B> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (name, source): (&str, &dyn fmt::Debug) = match self {
             Self::Start(error) => ("Start", error),
@@ -150,7 +147,7 @@ impl<C: SurfaceControl, B: RendererBackend> fmt::Debug for RendererError<C, B> {
     }
 }
 
-impl<C: SurfaceControl, B: RendererBackend> NamesNextStep for RendererError<C, B>
+impl<C: SurfaceControl, B: RendererBackend<C>> NamesNextStep for RendererError<C, B>
 where
     B::StartError: NamesNextStep,
     SurfaceError<C, B>: NamesNextStep,
@@ -174,16 +171,15 @@ where
 pub struct Renderer<C, B>
 where
     C: SurfaceControl,
-    B: RendererBackend,
+    B: RendererBackend<C>,
 {
     running: Option<Running<C, B>>,
-    text_rendering: TextRendering,
 }
 
 struct Running<C, B>
 where
     C: SurfaceControl,
-    B: RendererBackend,
+    B: RendererBackend<C>,
 {
     inbox: Sender<RendererInput<C, B>>,
     actor: Handle<RendererActor<C, B>>,
@@ -192,7 +188,7 @@ where
 impl<C, B> Renderer<C, B>
 where
     C: SurfaceControl,
-    B: RendererBackend,
+    B: RendererBackend<C>,
 {
     pub fn start(
         backend: B,
@@ -201,10 +197,10 @@ where
         observer: RendererObserver,
     ) -> Result<Self, SpawnError<RendererError<C, B>>> {
         let (inbox, receiver) = mailbox_on(clock.as_ref());
-        let (rendering, started_rendering) = mpsc::sync_channel(1);
+        let (started, started_backend) = mpsc::sync_channel(1);
         let actor = spawn("renderer", receiver, move || {
             let state = backend.start(&setup).map_err(RendererError::Start)?;
-            let _spawner_may_have_left = rendering.send(state.text_rendering());
+            let _spawner_may_have_left = started.send(());
             Ok(RendererActor {
                 backend,
                 setup,
@@ -214,18 +210,12 @@ where
                 observer,
             })
         })?;
-        let text_rendering = started_rendering
+        started_backend
             .recv()
             .map_err(|mpsc::RecvError| SpawnError::Panicked)?;
         Ok(Self {
             running: Some(Running { inbox, actor }),
-            text_rendering,
         })
-    }
-
-    #[must_use]
-    pub fn text_rendering(&self) -> TextRendering {
-        self.text_rendering
     }
 
     pub(crate) fn attachments(
@@ -264,14 +254,14 @@ where
 impl<C, B> Drop for Renderer<C, B>
 where
     C: SurfaceControl,
-    B: RendererBackend,
+    B: RendererBackend<C>,
 {
     fn drop(&mut self) {
         log_failure_to_stop(self.stop());
     }
 }
 
-struct RendererActor<C: SurfaceControl, B: RendererBackend> {
+struct RendererActor<C: SurfaceControl, B: RendererBackend<C>> {
     backend: B,
     setup: RendererSetup,
     state: StartedRenderer<C, B>,
@@ -283,7 +273,7 @@ struct RendererActor<C: SurfaceControl, B: RendererBackend> {
 impl<C, B> Actor for RendererActor<C, B>
 where
     C: SurfaceControl,
-    B: RendererBackend,
+    B: RendererBackend<C>,
 {
     type Input = RendererInput<C, B>;
     type Error = RendererError<C, B>;
@@ -328,7 +318,7 @@ where
 impl<C, B> RendererActor<C, B>
 where
     C: SurfaceControl,
-    B: RendererBackend,
+    B: RendererBackend<C>,
 {
     fn attachment(
         &mut self,
@@ -362,8 +352,7 @@ where
         scaled_viewport: ScaledViewport,
         built: &BuiltSurface,
     ) -> Result<RendererOutput, RendererError<C, B>> {
-        let started = Instant::now();
-        let cpu_start = CpuStamp::now();
+        let cpu_start = ThreadCpuStamp::now();
         let frame = PresentFrame {
             time,
             scaled_viewport,
@@ -375,8 +364,7 @@ where
         let drawn = (self.recover_lost_device(drawn, RendererError::Draw)?)
             .unwrap_or(Drawn::unmeasured(FrameOutcome::Stale));
         self.shown_a_frame |= drawn.outcome == FrameOutcome::Shown;
-        let cost = started.elapsed();
-        let cpu_time = cpu_start.and_then(CpuStamp::elapsed);
+        let cpu_time = cpu_start.and_then(ThreadCpuStamp::elapsed);
         if let Some(control) = self.state.control_mut(surface) {
             control.measured(cpu_time);
         }
@@ -389,7 +377,6 @@ where
             drawn,
             contents,
             next_change: built.scene.next_change(time.presentation),
-            cost,
             cpu_time,
         })))
     }
@@ -418,7 +405,7 @@ where
         let started = (self.backend.start(&self.setup)).map_err(RendererError::Start)?;
         let mut lost = mem::replace(&mut self.state, started);
         self.shown_a_frame = false;
-        self.state.carry_over_streams(&mut lost);
+        self.state.adopt_streams(lost.take_streams());
         (lost.into_reattachments().into_iter()).try_for_each(|Reattach { attach, outline }| {
             let surface = attach.surface;
             (self.state.attach(attach)).map_err(RendererError::Attach)?;

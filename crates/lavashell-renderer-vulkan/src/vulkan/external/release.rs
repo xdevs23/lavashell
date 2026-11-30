@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{ExternalImage, SceneLease};
+use super::ExternalImage;
 use crate::Error;
-use lavashell_vulkan::{Commands, ExportableImage, PendingExternalRelease, Recording, Status};
+use lavashell_vulkan::{
+    Commands, ExportableImage, LentRelease, PendingExternalRelease, Recording, ReleaseLender,
+    Status,
+};
 use std::sync::Arc;
 
 pub struct PendingRelease {
     release: PendingExternalRelease,
-    lease: Arc<dyn SceneLease>,
+    lender: Arc<dyn ReleaseLender>,
 }
 
 pub struct CompletedRelease {
@@ -24,10 +27,10 @@ impl PendingRelease {
     pub fn submit(
         recording: Recording,
         image: ExportableImage,
-        lease: Arc<dyn SceneLease>,
+        lender: Arc<dyn ReleaseLender>,
     ) -> Result<Self, Error> {
         let release = (image.release(recording)).map_err(Error::ExportScene)?;
-        Ok(Self { release, lease })
+        Ok(Self { release, lender })
     }
 
     pub fn poll(self) -> Result<ReleaseProgress, Error> {
@@ -40,8 +43,7 @@ impl PendingRelease {
     pub fn wait(self) -> Result<CompletedRelease, Error> {
         let (release, commands) = self.release.finish().map_err(Error::ExportScene)?;
         let image = ExternalImage {
-            release: Some(release),
-            lease: self.lease,
+            lent: LentRelease::new(release, self.lender),
         };
         Ok(CompletedRelease { image, commands })
     }

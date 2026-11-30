@@ -334,7 +334,6 @@
           "tree-sitter",
           "tree-sitter-bash",
           "tree-sitter-cpp",
-          "tree-sitter-glsl",
           "tree-sitter-kotlin-ng",
           "tree-sitter-language",
           "tree-sitter-nix",
@@ -702,16 +701,6 @@
         ]
       },
       {
-        "name": "tree-sitter-glsl",
-        "version": "0.2.0",
-        "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "df0ee57cbf4c2b35d3a7f17a01bf33c0ef2e85987cb85e516ac8c6904c4e62ac",
-        "dependencies": [
-          "cc",
-          "tree-sitter-language"
-        ]
-      },
-      {
         "name": "tree-sitter-kotlin-ng",
         "version": "1.1.0",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -943,7 +932,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "d4b7f4e5e5485eef448deed86f1791dfdef971d51175c396342f4f5c896fae38"
+      "registry": "33725cbdec04b2c65bb9236c41dfa066bc661eb75868b175870e46801b69c876"
     }
   }
 }

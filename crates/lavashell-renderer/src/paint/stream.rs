@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(test)]
-mod tests;
-
 use super::Painter;
-use super::image::draw_framed;
 use crate::failure::DrawFailure;
 use lavashell_core::prelude::*;
-use skia_safe::{Canvas, IPoint, IRect};
+use lavashell_draw::{ExternalColor, ExternalImageId, PixelRange};
 use std::collections::HashMap;
 use std::fmt;
-use std::rc::Rc;
 
 #[derive(Default)]
 pub struct StreamFrames {
@@ -17,91 +12,64 @@ pub struct StreamFrames {
 }
 
 struct BoundFrame {
+    image: BoundStreamImage,
     generation: u64,
-    pixels: StreamPixels,
-    origin: IPoint,
 }
 
-pub trait StreamImportHandle {}
-
-pub struct StreamPixels {
-    image: skia_safe::Image,
-    import: Option<Rc<dyn StreamImportHandle>>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BoundStreamImage {
+    pub(crate) image: ExternalImageId,
+    pub(crate) crop: PixelRange,
+    pub(crate) color: ExternalColor,
 }
 
-impl StreamPixels {
-    #[must_use]
-    pub fn imported(image: skia_safe::Image, import: Rc<dyn StreamImportHandle>) -> Self {
-        Self {
-            image,
-            import: Some(import),
-        }
-    }
-
-    fn release(self) {
-        let Self { image, import } = self;
-        drop(image);
-        drop(import);
-    }
-}
-
-impl From<skia_safe::Image> for StreamPixels {
-    fn from(image: skia_safe::Image) -> Self {
-        Self {
-            image,
-            import: None,
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum MissingStreamFrame {
+    #[error("no frame is bound for the stream")]
+    Unbound,
+    #[error("the bound frame of the stream is another frame than the image shows")]
+    Stale,
 }
 
 impl StreamFrames {
-    pub fn bind(&mut self, image: &StreamImage, pixels: StreamPixels, origin: IPoint) {
+    pub fn bind(
+        &mut self,
+        image: &StreamImage,
+        crop: PixelRange,
+        color: ExternalColor,
+    ) -> ExternalImageId {
+        let external = (self.bound.get(&image.stream))
+            .map_or_else(ExternalImageId::unique, |bound| bound.image.image);
         let frame = BoundFrame {
+            image: BoundStreamImage {
+                image: external,
+                crop,
+                color,
+            },
             generation: image.generation,
-            pixels,
-            origin,
         };
-        if let Some(replaced) = self.bound.insert(image.stream.clone(), frame) {
-            replaced.pixels.release();
-        }
+        let _replaced_frame = self.bound.insert(image.stream.clone(), frame);
+        external
+    }
+
+    pub(crate) fn image_of(
+        &self,
+        image: &StreamImage,
+    ) -> Result<&BoundStreamImage, MissingStreamFrame> {
+        let bound = (self.bound.get(&image.stream)).ok_or(MissingStreamFrame::Unbound)?;
+        (bound.generation == image.generation)
+            .then_some(&bound.image)
+            .ok_or(MissingStreamFrame::Stale)
     }
 
     pub fn retire(&mut self, stream: &StreamId) {
-        if let Some(retired) = self.bound.remove(stream) {
-            retired.pixels.release();
-        }
-    }
-
-    pub(super) fn draw(
-        &self,
-        canvas: &Canvas,
-        image: &StreamImage,
-        destination: Rect,
-        frame: Rect,
-    ) -> Result<(), DrawFailure> {
-        let bound = (self.bound.get(&image.stream)).ok_or(DrawFailure::StreamUnbound)?;
-        if bound.generation != image.generation {
-            return Err(DrawFailure::StreamStale);
-        }
-        let (width, height) = image.size.signed().ok_or(DrawFailure::ImageSize)?;
-        let crop = IRect::from_xywh(bound.origin.x, bound.origin.y, width, height);
-        draw_framed(canvas, &bound.pixels.image, crop, destination, frame)
+        let _retired_frame = self.bound.remove(stream);
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum UnsampledFormat {
     NeedsYcbcrConversion,
-}
-
-impl fmt::Display for UnsampledFormat {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NeedsYcbcrConversion => f.write_str(
-                "the format needs a YCbCr conversion, which the device does not support",
-            ),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -115,33 +83,31 @@ pub enum StreamRejection {
 
 impl fmt::Display for StreamRejection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let released =
-            "so it is released without being drawn and the stream still shows the previous frame";
-        match self {
-            Self::TooLarge => write!(
-                f,
-                "a stream frame is larger than the maximum size set for the stream, {released}"
-            ),
-            Self::UnusableBuffer => write!(
-                f,
+        f.write_str(match self {
+            Self::TooLarge => {
+                "a stream frame is larger than the maximum size set for the stream, so it is \
+                 released without being drawn and the stream still shows the previous frame"
+            }
+            Self::UnusableBuffer => {
                 "a stream frame has a buffer with several layers, a complete mipmap chain, \
                  protected content or without GPU sampled usage, or a buffer that the driver \
-                 cannot describe, {released}"
-            ),
-            Self::BufferFormat(reason) => write!(
-                f,
-                "a stream frame has a buffer format not sampled by the Vulkan device, {released}; \
-                 {reason}"
-            ),
-            Self::CropOutside => write!(
-                f,
-                "a stream frame has a crop outside its buffer, {released}"
-            ),
-            Self::ImportFailed => f.write_str(
-                "a stream frame failed to import into Vulkan or Skia, so the renderer releases it \
-                 without drawing it, and the stream draws nothing until the next frame",
-            ),
-        }
+                 cannot describe, so it is released without being drawn and the stream still \
+                 shows the previous frame"
+            }
+            Self::BufferFormat(UnsampledFormat::NeedsYcbcrConversion) => {
+                "a stream frame has a buffer format that needs a YCbCr conversion, which the GPU \
+                 does not support, so it is released without being drawn and the stream still \
+                 shows the previous frame"
+            }
+            Self::CropOutside => {
+                "a stream frame has a crop outside its buffer, so it is released without being \
+                 drawn and the stream still shows the previous frame"
+            }
+            Self::ImportFailed => {
+                "a stream frame failed to import into the GPU, so the renderer releases it \
+                 without drawing it, and the stream draws nothing until the next frame"
+            }
+        })
     }
 }
 
@@ -155,3 +121,6 @@ impl Painter {
         self.failures.record_caused(failure, cause);
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -14,7 +14,7 @@ impl RoundedRect {
             top_right,
             bottom_right,
             bottom_left,
-        } = self.fitted_corners();
+        } = self.fitted_corners()?;
         let arcs = [
             (Point::new(left + top_left, top + top_left), top_left, PI),
             (

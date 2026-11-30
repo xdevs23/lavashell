@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::cpu_time::CpuTiming;
 use crate::failures::log_failure;
+use crate::frame_report::FrameReport;
 use crate::view_actor::ComposedFrame;
-use lavashell_core::frame::{FrameReport, FrameTime};
+use lavashell_core::frame::{FrameTime, ThreadCpuClockError, ThreadCpuStamp};
 use lavashell_core::geometry::Viewport;
 use lavashell_core::output::OutputInfo;
 use lavashell_core::surface::SurfaceId;
@@ -39,11 +39,12 @@ pub struct Observers {
 }
 
 impl Observers {
-    pub(crate) fn cpu_timing(&self) -> CpuTiming {
-        match self.frame_report {
-            Some(_) => CpuTiming::Measured,
-            None => CpuTiming::Skipped,
-        }
+    pub(crate) fn start_reported_cpu_time(
+        &self,
+    ) -> Option<Result<ThreadCpuStamp, ThreadCpuClockError>> {
+        self.frame_report
+            .as_ref()
+            .map(|_observer| ThreadCpuStamp::now())
     }
 
     pub(crate) fn observe_view(&mut self, surface: SurfaceId, frame: ComposedFrame, view: &View) {

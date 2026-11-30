@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::frame::FrameTime;
 use lavashell_core::surface::SurfaceId;
+use lavashell_draw::OutputColorSpace;
 use lavashell_platform::WindowControlRequest;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -16,6 +17,7 @@ pub struct RecordedFrame {
     pub surface: SurfaceId,
     pub time: FrameTime,
     pub png: Vec<u8>,
+    pub color_space: OutputColorSpace,
     pub render_cpu: RenderCpuTime,
 }
 

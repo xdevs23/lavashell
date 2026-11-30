@@ -15,12 +15,10 @@ pub(crate) struct FaceShare {
 }
 
 impl FaceShare {
-    pub fn faded_style(&self, style: &TextStyle<Dp>) -> TextStyle<Dp> {
+    pub fn opaque_style(&self, style: &TextStyle<Dp>) -> TextStyle<Dp> {
         TextStyle {
             weight: self.weight,
-            color: style
-                .color
-                .with_alpha(style.color.alpha() * self.share_of_coverage),
+            color: style.color.with_alpha(1.0),
             ..style.clone()
         }
     }
@@ -52,8 +50,11 @@ impl WeightRendering {
 }
 
 impl Shaper {
-    pub(crate) fn renderings_showing_weight(&mut self, style: &TextStyle<Dp>) -> WeightRendering {
-        let face_weights = self.loaded_fonts.static_face_weights(&style.family);
+    pub(in crate::text) fn rendering_showing_weight(
+        &self,
+        style: &TextStyle<Dp>,
+    ) -> WeightRendering {
+        let face_weights = self.fonts.static_face_weights(&style.family);
         WeightRendering::between(&face_weights, style.weight)
     }
 }
@@ -62,7 +63,6 @@ impl Shaper {
 mod tests {
     use super::*;
     use crate::test_error::TestError;
-    use crate::test_font::probe_style_before_scaling;
 
     fn weight(value: f64) -> Result<FontWeight, TestError> {
         Ok(FontWeight::try_new(value)?)
@@ -103,40 +103,5 @@ mod tests {
             WeightRendering::between(&[], FontWeight::NORMAL),
             WeightRendering::OneFace
         );
-    }
-
-    #[test]
-    fn a_weight_between_two_named_weights_on_a_font_with_a_weight_axis_shows_one_face()
-    -> Result<(), TestError> {
-        let mut shaper = Shaper::new(
-            &crate::test_font::test_font()?,
-            crate::failure::Failures::default(),
-        )?;
-        let style = probe_style_before_scaling()
-            .size(16.sp())
-            .weight(weight(550.0)?)
-            .resolve_unscaled();
-        assert_eq!(
-            shaper.renderings_showing_weight(&style),
-            WeightRendering::OneFace
-        );
-        assert_eq!(
-            shaper.renderings_showing_weight(&style),
-            WeightRendering::OneFace
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_faded_face_shows_its_share_of_the_coverage_in_the_alpha_of_the_text_color() {
-        let face = FaceShare {
-            weight: FontWeight::BOLD,
-            share_of_coverage: 0.25,
-        };
-        let style =
-            TextStyle::new("sans-serif", 16.sp(), Color::WHITE.with_alpha(0.8)).resolve_unscaled();
-        let faded = face.faded_style(&style);
-        assert_eq!(faded.weight, FontWeight::BOLD);
-        assert_eq!(faded.color, Color::WHITE.with_alpha(0.2));
     }
 }

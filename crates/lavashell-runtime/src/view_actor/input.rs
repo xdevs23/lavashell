@@ -6,7 +6,7 @@ use crate::observers::{HostKey, KeyboardFocus};
 use crate::view_actor::ViewError;
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{
-    DeviceEvent, KeyAction, KeyboardDevice, Platform, PlatformRequest, PressState,
+    DeviceEvent, KeyAction, KeyboardDevice, PlatformRequest, PressState, RenderedPlatform,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,7 +15,7 @@ enum InteractiveWindowControl {
     NotBegun,
 }
 
-impl<P: Platform> ViewActor<P> {
+impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn device_event(&mut self, event: DeviceEvent) -> Result<(), ViewError> {
         match event {
             DeviceEvent::PointerEnter { surface, .. } => self.pointer_event(event, Some(surface)),

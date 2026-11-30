@@ -1,27 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_error::TestError;
-use crate::{Error, HeadlessPresentation};
+use crate::{Error, ForeignImport, HeadlessPresentation};
 use lavashell_core::color::Gamut;
 use lavashell_core::output::{HdrMetadata, OutputProfile, Precision};
 use lavashell_core::prelude::{
     Brush, Color, Density, Dp, DpExt, DrawCommand, FrameTime, PixelScale, Presented, Rect,
-    ScaledViewport, SceneTree, Size, StreamId, StreamImage, Viewport,
+    ScaledViewport, SceneTree, Size, Viewport,
 };
-use lavashell_core::retained::UnbalancedRestore;
-use lavashell_core::scene::tree::{Change, Content, Node, Packet, SceneNodeId};
 use lavashell_core::surface::SurfaceChange;
+use lavashell_draw::{ReadbackPixels, ReadbackRequest, WorkingImage, WorkingPixel};
 use lavashell_platform::{FrameOutcome, SurfaceAlpha};
-use lavashell_renderer::test_scenes::insert;
-use lavashell_renderer::test_surfaces::{TestSurface, WIDE_SURFACE};
-use lavashell_renderer::text::{Hinting, TextAntialiasing, TextDestination};
+use lavashell_renderer::test_surfaces::grayscale_text;
 use lavashell_renderer::{Fonts, FrameDevice, StreamFrames};
-use lavashell_test_fixtures::show_all;
 use lavashell_vulkan::HeadlessWindow;
-use skia_safe::IPoint;
 use std::convert::Infallible;
 use std::mem;
 use std::sync::{Arc, Mutex, PoisonError};
+
+mod draw_failures;
+mod foreign_streams;
+mod pipeline_cache;
+mod png_export;
+mod scale;
+mod scene_image;
+
+const WORKING_STEP_PER_WRITE: f64 = 1.0 / 1024.0;
+
+const CLEAR_AND_FILL_WRITES: f64 = 2.0;
 
 const SURFACE_1: SurfaceId = SurfaceId::numbered(1);
 
@@ -30,6 +36,8 @@ const SURFACE: SurfaceId = SurfaceId::numbered(0);
 const WIDTH: u32 = 40;
 
 const HEIGHT: u32 = 30;
+
+const WHITE_SQUARE_SIDE: u32 = 10;
 
 pub(super) fn viewport() -> Viewport {
     let size = Size::new(Dp::new(f64::from(WIDTH)), Dp::new(f64::from(HEIGHT)));
@@ -92,12 +100,36 @@ impl SurfaceControl for RecordingControl {
     }
 }
 
+#[derive(Default)]
+struct WorkingCapture {
+    working: Option<WorkingImage>,
+}
+
+impl SurfaceControl for WorkingCapture {
+    type Error = Infallible;
+    type Message = Infallible;
+
+    fn receive(&mut self, message: Infallible) {
+        match message {}
+    }
+
+    fn readback(&self) -> ReadbackRequest {
+        ReadbackRequest::WorkingPixels
+    }
+
+    fn painted(&mut self, _: &PresentFrame, pixels: &ReadbackPixels) -> Result<(), Infallible> {
+        self.working = pixels.working().cloned();
+        Ok(())
+    }
+}
+
 struct FailingStreams {
     events: RecordedEvents,
 }
 
 impl StreamBackend for FailingStreams {
     type Gpu = VulkanRenderer;
+    type Import = ForeignImport;
     type Error = Error;
 
     fn draw<T>(
@@ -105,35 +137,51 @@ impl StreamBackend for FailingStreams {
         gpu: &mut Self::Gpu,
         painter: &mut Painter,
         _: Presented<'_>,
-        draw: impl FnOnce(FrameDevice<'_, Self::Gpu>) -> T,
+        draw: impl FnOnce(FrameDevice<'_, Self::Gpu, Self::Import>) -> T,
     ) -> (T, Result<(), Error>) {
         self.events.push(Event::ImportStreams);
         let drawn = draw(FrameDevice {
             gpu,
             painter,
             streams: &StreamFrames::default(),
+            imports: Vec::new(),
         });
         self.events.push(Event::ReleaseStreams);
-        (drawn, Err(Error::SkiaAbandoned))
+        let device_lost = lavashell_vulkan::Error::Submit(ash::vk::Result::ERROR_DEVICE_LOST);
+        (drawn, Err(Error::SignalRelease(device_lost)))
     }
 }
 
 impl RendererStreams for FailingStreams {
-    fn carry_over(&mut self, _: &mut Self) {}
+    type Carried = ();
+
+    fn take_streams(&mut self) {}
+
+    fn adopt_streams(&mut self, (): ()) {}
 }
 
 fn setup() -> RendererSetup {
     RendererSetup {
         fonts: Fonts::new(lavashell_renderer::SystemFonts::default()),
+        text: grayscale_text(),
         painter: None,
         frame_timing: lavashell_renderer::FrameTiming::Off,
         damage: DamageMode::Tracked,
+        pipeline_cache: None,
     }
+}
+
+fn registered() -> Store {
+    let mut registered = Store::default();
+    lavashell_renderer::register::register(&mut registered);
+    lavashell_draw_vulkan::register::register(&mut registered);
+    registered
 }
 
 fn state() -> Result<RendererState<RecordingControl>, TestError> {
     Ok(RendererState::new(
         &HeadlessPresentation::with_surfaces(),
+        &registered(),
         &setup(),
     )?)
 }
@@ -175,11 +223,30 @@ fn frame(sequence: u64, state: &SurfaceState) -> PresentFrame<'_> {
 }
 
 pub(super) fn scene() -> Result<SceneSnapshot, TestError> {
+    let side = Dp::new(f64::from(WHITE_SQUARE_SIDE));
     let fill = DrawCommand::Fill {
-        shape: Rect::new(0.dp(), 0.dp(), 10.dp(), 10.dp()).into(),
+        shape: Rect::new(0.dp(), 0.dp(), side, side).into(),
         brush: Brush::Solid(Color::WHITE),
     };
     Ok(SceneTree::with_leaf([fill])?.snapshot())
+}
+
+fn pixels_unlike(
+    working: &WorkingImage,
+    expected: WorkingPixel,
+    inside: impl Fn(u32, u32) -> bool,
+) -> Vec<(u32, u32)> {
+    (working.extent().pixels())
+        .filter(|&(x, y)| inside(x, y))
+        .filter(|&(x, y)| {
+            (working.pixel(x, y).channels().into_iter())
+                .zip(expected.channels())
+                .any(|(drawn, expected)| {
+                    (drawn - expected).abs()
+                        > WORKING_STEP_PER_WRITE * CLEAR_AND_FILL_WRITES * expected.abs().max(1.0)
+                })
+        })
+        .collect()
 }
 
 #[test]
@@ -208,25 +275,6 @@ fn each_shown_draw_prepares_requests_and_reports_its_present_in_order() -> Resul
 }
 
 #[test]
-fn the_text_rendering_is_the_one_the_setup_of_the_painter_chose() -> Result<(), TestError> {
-    let rendering = TextRendering {
-        hinting: Hinting::None,
-        fractional_positioning: true,
-        antialiasing: TextAntialiasing::Aliased,
-    };
-    let setup = RendererSetup {
-        painter: Some(Box::new(move |painter: &mut Painter| {
-            painter.set_text_rendering(rendering, TextDestination::default());
-        })),
-        ..setup()
-    };
-    let state =
-        RendererState::<RecordingControl>::new(&HeadlessPresentation::with_surfaces(), &setup)?;
-    assert_eq!(state.text_rendering(), rendering);
-    Ok(())
-}
-
-#[test]
 fn a_surface_attaches_once_and_draws_no_more_once_retired() -> Result<(), TestError> {
     let events = RecordedEvents::default();
     let mut state = state()?;
@@ -251,7 +299,10 @@ fn streams_surround_the_present_and_fail_with_the_drawn_frame() -> Result<(), Te
         events: events.clone(),
     };
     let presentation = HeadlessPresentation::with_surfaces();
-    let mut state = RendererState::with_streams(&presentation, &setup(), None, |_| Ok(streams))?;
+    let mut state =
+        RendererState::with_streams(&presentation, &registered(), &setup(), None, |_| {
+            Ok(streams)
+        })?;
     attach_recording(&mut state, &events)?;
     let surface_state = SurfaceState::default();
     let frame = frame(1, &surface_state);
@@ -259,12 +310,9 @@ fn streams_surround_the_present_and_fail_with_the_drawn_frame() -> Result<(), Te
     assert!(matches!(
         drawn,
         Err(DrawError::StreamsOfShownFrame {
-            drawn: Drawn {
-                outcome: FrameOutcome::Shown,
-                ..
-            },
+            drawn,
             streams,
-        }) if matches!(*streams, Error::SkiaAbandoned)
+        }) if drawn.outcome == FrameOutcome::Shown && matches!(*streams, Error::SignalRelease(_))
     ));
     assert_eq!(
         events.take(),
@@ -276,86 +324,6 @@ fn streams_surround_the_present_and_fail_with_the_drawn_frame() -> Result<(), Te
             Event::ReleaseStreams,
         ]
     );
-    Ok(())
-}
-
-const STREAM_FRAME: TestSurface = TestSurface::new(16, 12);
-
-const STREAM_AREA: Rect = Rect::new(Dp::new(8.0), Dp::new(6.0), Dp::new(16.0), Dp::new(12.0));
-
-fn stream_packet(image: StreamImage) -> Result<Packet, UnbalancedRestore> {
-    let stream = DrawCommand::StreamImage {
-        image,
-        destination: STREAM_AREA,
-        frame: Rect::from_size(STREAM_AREA.size()),
-    };
-    Packet::new([stream].into())
-}
-
-fn painted_pixel<S>(
-    state: &mut RendererState<RecordingControl, S>,
-    x: u16,
-    y: u16,
-) -> Result<[u8; 4], TestError> {
-    let attached = (state.surfaces.get_mut(&SURFACE)).ok_or(TestError::Missing("surface"))?;
-    let pixels = (attached.target.painted_pixels()).ok_or(TestError::Missing("painted image"))?;
-    Ok(pixels.at(x, y))
-}
-
-#[test]
-fn a_rebound_stream_frame_repaints_its_area_and_leaves_the_rest() -> Result<(), TestError> {
-    let events = RecordedEvents::default();
-    let mut state = state()?;
-    attach_recording(&mut state, &events)?;
-    let surface_state = SurfaceState::default();
-    let stream = StreamId::default();
-    let image = |generation| StreamImage {
-        stream: stream.clone(),
-        generation,
-        size: STREAM_FRAME.pixel_size(),
-    };
-    let background = DrawCommand::Fill {
-        shape: Rect::from_size(viewport().size).into(),
-        brush: Brush::Solid(Color::WHITE),
-    };
-    let mut tree = SceneTree::default();
-    let changes = [
-        insert(
-            1,
-            None,
-            0,
-            Node::Leaf(Content::Packet(Packet::new([background].into())?)),
-        ),
-        insert(
-            2,
-            None,
-            1,
-            Node::Leaf(Content::Packet(stream_packet(image(1))?)),
-        ),
-    ];
-    show_all(&mut tree, changes)?;
-    let mut red = state.gpu.offscreen(STREAM_FRAME.pixel_size())?;
-    let _canvas_returned_for_chaining = red.canvas().clear(skia_safe::Color::RED);
-    (state.streams.frames_mut()).bind(&image(1), red.image_snapshot().into(), IPoint::new(0, 0));
-    let drawn = state.draw(SURFACE, frame(1, &surface_state), &tree.snapshot())?;
-    assert_eq!(drawn.outcome, FrameOutcome::Shown);
-    assert_eq!(painted_pixel(&mut state, 16, 12)?, [255, 0, 0, 255]);
-    let outside = painted_pixel(&mut state, 2, 2)?;
-    let mut blue = state.gpu.offscreen(STREAM_FRAME.pixel_size())?;
-    let _canvas_returned_for_chaining = blue.canvas().clear(skia_safe::Color::BLUE);
-    (state.streams.frames_mut()).bind(&image(2), blue.image_snapshot().into(), IPoint::new(0, 0));
-    tree.apply_change(
-        SceneTree::ROOT,
-        Change::SetContent {
-            id: SceneNodeId(2),
-            content: Content::Packet(stream_packet(image(2))?),
-        },
-    )?;
-    let drawn = state.draw(SURFACE, frame(2, &surface_state), &tree.snapshot())?;
-    assert_eq!(drawn.outcome, FrameOutcome::Shown);
-    assert_eq!(painted_pixel(&mut state, 16, 12)?, [0, 0, 255, 255]);
-    assert_eq!(painted_pixel(&mut state, 2, 2)?, outside);
-    state.streams.frames_mut().retire(&stream);
     Ok(())
 }
 
@@ -377,48 +345,6 @@ fn a_committed_state_goes_to_the_control_of_its_surface_without_a_draw() -> Resu
 }
 
 #[test]
-fn a_frame_at_a_non_square_scale_fills_exactly_the_scaled_buffer() -> Result<(), TestError> {
-    let events = RecordedEvents::default();
-    let mut state = state()?;
-    attach_recording(&mut state, &events)?;
-    let surface_state = SurfaceState::default();
-    let square = frame(1, &surface_state);
-    let wide = ScaledViewport {
-        scale: PixelScale::filling(square.scaled_viewport.viewport, WIDE_SURFACE.pixel_size())?,
-        ..square.scaled_viewport
-    };
-    let background = DrawCommand::Fill {
-        shape: Rect::from_size(wide.viewport.size).into(),
-        brush: Brush::Solid(Color::WHITE),
-    };
-    let snapshot = SceneTree::with_leaf([background])?.snapshot();
-    let wide_frame = PresentFrame {
-        scaled_viewport: wide,
-        ..square
-    };
-    assert_eq!(
-        state.draw(SURFACE, wide_frame, &snapshot)?.outcome,
-        FrameOutcome::Shown
-    );
-    let attached = (state.surfaces.get_mut(&SURFACE)).ok_or(TestError::Missing("surface"))?;
-    let pixels = (attached.target.painted_pixels()).ok_or(TestError::Missing("painted image"))?;
-    assert_eq!(pixels.rows()?.map(<[_]>::len).collect::<Vec<_>>(), [64; 30]);
-    assert!(pixels.iter().all(|&pixel| pixel == [255; 4]));
-    assert_eq!(state.contents(SURFACE, wide)?, SurfaceContents::Current);
-    assert_eq!(
-        state.contents(
-            SURFACE,
-            ScaledViewport {
-                scale: PixelScale::SQUARE,
-                ..wide
-            }
-        )?,
-        SurfaceContents::Outdated
-    );
-    Ok(())
-}
-
-#[test]
 fn a_reattachment_carries_every_setting_the_surface_had() -> Result<(), TestError> {
     let events = RecordedEvents::default();
     let mut state = state()?;
@@ -436,10 +362,8 @@ fn a_reattachment_carries_every_setting_the_surface_had() -> Result<(), TestErro
         hdr_metadata: Some(metadata),
         ..attach(&events)
     })?;
-    let outline = skia_safe::Path::rect(skia_safe::Rect::from_wh(4.0, 4.0), None);
-    state.set_outline(SURFACE, Some(outline.clone()))?;
     let settings: Vec<_> = (state.into_reattachments().into_iter())
-        .map(|Reattach { attach, outline }| {
+        .map(|Reattach { attach, .. }| {
             let Attach {
                 surface,
                 alpha,
@@ -447,16 +371,10 @@ fn a_reattachment_carries_every_setting_the_surface_had() -> Result<(), TestErro
                 hdr_metadata,
                 ..
             } = attach;
-            (surface, alpha, output, hdr_metadata, outline)
+            (surface, alpha, output, hdr_metadata)
         })
         .collect();
-    let attached = (
-        SURFACE,
-        SurfaceAlpha::Transparent,
-        output,
-        Some(metadata),
-        Some(outline),
-    );
+    let attached = (SURFACE, SurfaceAlpha::Transparent, output, Some(metadata));
     assert_eq!(settings, [attached]);
     Ok(())
 }

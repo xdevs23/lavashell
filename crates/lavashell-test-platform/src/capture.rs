@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{Error, RecordedFrame, RenderCpuTime};
 use lavashell_actor::{Merge, MergeEffect, Sender};
-use lavashell_core::frame::FrameTime;
+use lavashell_core::frame::{FrameTime, ThreadCpuClockError, ThreadCpuStamp};
 use lavashell_core::surface::SurfaceId;
+use lavashell_draw::{OutputColorSpace, ReadbackPixels, ReadbackRequest, WorkingImage};
+use lavashell_draw_image::encode_png;
 use lavashell_platform::{FrameOutcome, PresentFrame, SurfaceControl};
-use lavashell_renderer::Pixels;
-use lavashell_renderer::skia::Canvas;
-use lavashell_runtime::CpuStamp;
-use std::cell::OnceCell;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub struct FrameCapture {
     surface: SurfaceId,
+    color_space: OutputColorSpace,
     mode: CaptureMode,
     shown: Sender<ShownFrame>,
     painted: Option<PaintedFrame>,
@@ -20,7 +20,7 @@ pub struct FrameCapture {
 
 struct PaintedFrame {
     time: FrameTime,
-    pixels: Option<Pixels>,
+    pixels: Option<Arc<WorkingImage>>,
     readback_cpu: Duration,
 }
 
@@ -32,17 +32,23 @@ pub enum CaptureMode {
 
 pub(crate) struct ShownFrame {
     pub(crate) surface: SurfaceId,
+    pub(crate) color_space: OutputColorSpace,
     pub(crate) time: FrameTime,
-    pub(crate) pixels: Option<Pixels>,
-    pub(crate) png: OnceCell<Vec<u8>>,
-    pub(crate) render_cpu: Option<Duration>,
+    pub(crate) pixels: Option<Arc<WorkingImage>>,
+    pub(crate) render_cpu: Result<Duration, ThreadCpuClockError>,
     pub(crate) readback_cpu: Duration,
 }
 
 impl FrameCapture {
-    pub(crate) fn new(surface: SurfaceId, mode: CaptureMode, shown: Sender<ShownFrame>) -> Self {
+    pub(crate) fn new(
+        surface: SurfaceId,
+        color_space: OutputColorSpace,
+        mode: CaptureMode,
+        shown: Sender<ShownFrame>,
+    ) -> Self {
         Self {
             surface,
+            color_space,
             mode,
             shown,
             painted: None,
@@ -57,19 +63,16 @@ impl ShownFrame {
             return Ok(None);
         };
         let surface = self.surface;
-        let png = if let Some(png) = self.png.get() {
-            png
-        } else {
-            let encoded =
-                (pixels.png()).map_err(|source| Error::EncodeFrame { surface, source })?;
-            self.png.get_or_init(|| encoded)
-        };
+        let png = encode_png(pixels, self.color_space)
+            .map_err(|source| Error::EncodeFrame { surface, source })?;
         Ok(Some(RecordedFrame {
             surface,
             time: self.time,
-            png: png.clone(),
+            png,
+            color_space: self.color_space,
             render_cpu: RenderCpuTime {
-                total: (self.render_cpu).ok_or(Error::ReadRenderCpuClock { surface })?,
+                total: (self.render_cpu)
+                    .map_err(|source| Error::ReadRenderCpuClock { surface, source })?,
                 readback: self.readback_cpu,
             },
         }))
@@ -77,13 +80,10 @@ impl ShownFrame {
 }
 
 impl CaptureMode {
-    fn read_pixels_if_wanted(
-        self,
-        canvas: &Canvas,
-    ) -> Result<Option<Pixels>, lavashell_renderer::Error> {
+    const fn readback(self) -> ReadbackRequest {
         match self {
-            Self::WithoutPixels => Ok(None),
-            Self::WithPixels => Pixels::read(canvas).map(Some),
+            Self::WithoutPixels => ReadbackRequest::None,
+            Self::WithPixels => ReadbackRequest::WorkingPixels,
         }
     }
 }
@@ -96,13 +96,16 @@ impl SurfaceControl for FrameCapture {
         self.mode = mode;
     }
 
-    fn painted(&mut self, frame: &PresentFrame, canvas: &Canvas) -> Result<(), Error> {
+    fn readback(&self) -> ReadbackRequest {
+        self.mode.readback()
+    }
+
+    fn painted(&mut self, frame: &PresentFrame, pixels: &ReadbackPixels) -> Result<(), Error> {
         let surface = self.surface;
-        let readback = CpuStamp::now();
-        let pixels = (self.mode.read_pixels_if_wanted(canvas))
-            .map_err(|source| Error::ReadFrame { surface, source })?;
-        let readback_cpu = (readback.and_then(CpuStamp::elapsed))
-            .ok_or(Error::ReadReadbackCpuClock { surface })?;
+        let readback = ThreadCpuStamp::now();
+        let pixels = pixels.working().cloned().map(Arc::new);
+        let readback_cpu = (readback.and_then(ThreadCpuStamp::elapsed))
+            .map_err(|source| Error::ReadReadbackCpuClock { surface, source })?;
         self.painted = Some(PaintedFrame {
             time: frame.time,
             pixels,
@@ -115,13 +118,13 @@ impl SurfaceControl for FrameCapture {
         self.presented = (self.painted.take()).filter(|_| outcome == FrameOutcome::Shown);
     }
 
-    fn measured(&mut self, render_cpu: Option<Duration>) {
+    fn measured(&mut self, render_cpu: Result<Duration, ThreadCpuClockError>) {
         if let Some(frame) = self.presented.take() {
             let _script_gone_after_the_run = self.shown.push(ShownFrame {
                 surface: self.surface,
+                color_space: self.color_space,
                 time: frame.time,
                 pixels: frame.pixels,
-                png: OnceCell::new(),
                 render_cpu,
                 readback_cpu: frame.readback_cpu,
             });

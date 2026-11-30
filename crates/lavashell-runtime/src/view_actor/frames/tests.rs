@@ -3,7 +3,6 @@ use super::*;
 use crate::test_error::TestResult;
 use lavashell_core::geometry::{PixelScale, PixelSize, Size};
 use lavashell_core::units::{Density, Dp, DpExt};
-use std::time::Instant;
 
 #[test]
 fn contents_drawn_at_one_scale_are_outdated_at_another_scale_of_the_same_buffer() -> TestResult {
@@ -40,7 +39,6 @@ fn a_composed_frame_goes_with_the_first_state_commit_after_it_and_no_later_one()
     };
     let mut surface = ViewSurface::new(None, 0);
     surface.frame = FrameProgress::Composed(FrameStart {
-        wall: Instant::now(),
         view_cpu: None,
         timing,
         scaled_viewport,

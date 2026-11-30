@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::test_renderer::TestPlatformWithoutDrawing;
-use crate::{Error, FrameInterval, HostScript, NoBackend, TestPlatform};
+use crate::{Error, FrameInterval, HostBackend, HostScript, NoBackend, TestPlatform};
 use lavashell_core::keyboard::KeyStroke;
 use lavashell_core::prelude::{Color, Density, DpExt, Easing, Modifier, Size, Tween, Ui, constant};
 use lavashell_core::surface::SurfaceId;
@@ -10,13 +9,15 @@ use lavashell_platform::{
 };
 use lavashell_runtime::layer_surface::LayerSurface;
 use lavashell_runtime::window::Window;
-use lavashell_runtime::{App, RunError, SetupError, run, watches};
+use lavashell_runtime::{App, RunError, SetupError, run, view_messages, watches};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 use std::time::Duration;
 
+mod draw_failures;
+mod expected_run_end;
 mod paced;
 mod window_requests;
 mod without_backend;
@@ -32,7 +33,7 @@ enum TestError {
     #[error(transparent)]
     Setup(#[from] SetupError),
     #[error(transparent)]
-    Run(#[from] RunError<TestPlatformWithoutDrawing>),
+    Run(#[from] RunError<TestPlatform<HostBackend>>),
     #[error(transparent)]
     RunWithoutBackend(#[from] RunError<TestPlatform<NoBackend>>),
     #[error(transparent)]
@@ -41,6 +42,8 @@ enum TestError {
     Pipe(#[from] std::io::Error),
     #[error("cannot watch the pipe")]
     Watch(#[from] watches::Error),
+    #[error(transparent)]
+    SendMessage(#[from] view_messages::Error),
 }
 
 type TestResult = Result<(), TestError>;
@@ -77,7 +80,7 @@ fn key_a() -> DeviceEvent {
 fn an_empty_script_closes_the_windows_and_ends_the_run() -> TestResult {
     let app = app(|_| {})?;
     let (ran, frames) = HostScript::new(Density::ONE)
-        .serve(|host| run::<TestPlatformWithoutDrawing>(app, crate::system_fonts(), host));
+        .serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
     assert!(frames?.frames().is_empty());
     Ok(())
@@ -95,7 +98,7 @@ fn a_scripted_key_reaches_the_window_that_has_the_keyboard_focus() -> TestResult
         .focus_keyboard(KEYBOARD, APP_ID)
         .report(key_a());
     let (ran, _frames_without_a_recording) =
-        script.serve(|host| run::<TestPlatformWithoutDrawing>(app, crate::system_fonts(), host));
+        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
     assert_eq!(*keys.borrow(), [(KEY_A, KeyAction::Pressed)]);
     Ok(())
@@ -116,7 +119,7 @@ fn the_exit_predicate_of_an_app_ends_the_run_before_the_steps_left() -> TestResu
         .report(key_a())
         .record_until_rest(SIXTY_HERTZ);
     let (ran, frames) =
-        script.serve(|host| run::<TestPlatformWithoutDrawing>(app, crate::system_fonts(), host));
+        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
     assert!(frames?.frames().is_empty());
     Ok(())
@@ -129,7 +132,7 @@ fn the_exit_time_of_an_app_ends_the_run_on_the_virtual_clock() -> TestResult {
         .play_until(Duration::from_secs(3600))
         .record_until_rest(SIXTY_HERTZ);
     let (ran, frames) =
-        script.serve(|host| run::<TestPlatformWithoutDrawing>(app, crate::system_fonts(), host));
+        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
     assert!(frames?.frames().is_empty());
     Ok(())
@@ -140,7 +143,7 @@ fn the_frames_of_a_window_are_found_by_its_app_id() -> TestResult {
     let app = app(|_| {})?;
     let script = HostScript::new(Density::ONE).record_until_rest(SIXTY_HERTZ);
     let (ran, frames) =
-        script.serve(|host| run::<TestPlatformWithoutDrawing>(app, crate::system_fonts(), host));
+        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
     let frames = frames?;
     assert_eq!(frames.of_window(APP_ID).count(), 1);
@@ -162,7 +165,7 @@ fn growing_bar() -> Result<App, SetupError> {
 
 fn recorded_times(script: HostScript, app: App) -> Result<Vec<Duration>, TestError> {
     let (ran, frames) =
-        script.serve(|host| run::<TestPlatformWithoutDrawing>(app, crate::system_fonts(), host));
+        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
     Ok((frames?.frames().iter())
         .map(|frame| frame.time.presentation)
@@ -181,7 +184,7 @@ fn observed_times(
         observe(surface, view);
     });
     let (ran, frames) =
-        script.serve(|host| run::<TestPlatformWithoutDrawing>(app, crate::system_fonts(), host));
+        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
     let _frames_recorded_by_the_script = frames?;
     Ok(times.take())
@@ -203,7 +206,7 @@ fn an_app_that_needs_a_missing_capability_fails_before_the_run_starts() {
     let mut app = App::new().facts(lavashell_test_fixtures::facts());
     app.layer(LayerSurface::new("bar"), |_| {});
     let (ran, frames) = HostScript::new(Density::ONE)
-        .serve(|host| run::<TestPlatformWithoutDrawing>(app, crate::system_fonts(), host));
+        .serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     assert!(matches!(
         ran,
         Err(RunError::Unsupported(missing)) if missing == BTreeSet::from([Capability::Panels])
@@ -225,7 +228,7 @@ fn a_request_that_the_test_platform_cannot_carry_out_fails_the_run() -> TestResu
         }
     });
     let (ran, _frames_before_the_failure) = HostScript::new(Density::ONE)
-        .serve(|host| run::<TestPlatformWithoutDrawing>(app, crate::system_fonts(), host));
+        .serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     watched.replace(Ok(()))?;
     assert!(matches!(
         ran,

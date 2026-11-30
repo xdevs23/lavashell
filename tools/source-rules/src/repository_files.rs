@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::Error;
 use crate::findings::{Finding, Report, Rule};
-use crate::languages::{BASH, CPP, KOTLIN, Language, NIX, PYTHON, RUST, SKSL, TOML, XML};
+use crate::languages::{BASH, CPP, KOTLIN, Language, NIX, PYTHON, RUST, TOML, XML};
 use ignore::WalkBuilder;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,7 @@ static FILE_KINDS: &[(FileMatch, KnownKind)] = &[
     (FileMatch::Extension("tsv"), KnownKind::Data),
     (FileMatch::Extension("lock"), KnownKind::Data),
     (FileMatch::Extension("png"), KnownKind::Data),
+    (FileMatch::Extension("jpg"), KnownKind::Data),
     (FileMatch::Extension("pdf"), KnownKind::Data),
     (FileMatch::Extension("patch"), KnownKind::Patch),
     (FileMatch::Extension("sh"), KnownKind::Source(&BASH)),
@@ -47,7 +48,6 @@ static FILE_KINDS: &[(FileMatch, KnownKind)] = &[
     (FileMatch::Extension("py"), KnownKind::Source(&PYTHON)),
     (FileMatch::Extension("pyi"), KnownKind::Source(&PYTHON)),
     (FileMatch::Extension("rs"), KnownKind::Source(&RUST)),
-    (FileMatch::Extension("sksl"), KnownKind::Source(&SKSL)),
     (FileMatch::Extension("toml"), KnownKind::Source(&TOML)),
     (FileMatch::Extension("wgsl"), KnownKind::Shader),
     (FileMatch::Extension("xml"), KnownKind::Source(&XML)),

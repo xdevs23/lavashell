@@ -1,69 +1,68 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::super::skia_handoff::{SkiaImage, backend_texture};
 use crate::Error;
 use ash::vk;
+use lavashell_draw::{ExternalAlpha, ExternalColor, SampledTransfer};
 use lavashell_vulkan::{
-    Commands, Device, ExternalRelease, HeldImage, ImageState, ImportedImage, QueueFamily,
-    Recording, Submitted,
+    BoundExternalImage, Commands, Device, ExternalRelease, ExternalSampler, ExternalSampling,
+    HeldImage, ImageView, ImportedImage, LentRelease, Recorded, Recording, Submitted,
 };
-use skia_safe::gpu::{self, vk as skvk};
 use std::cell::RefCell;
 use std::sync::Arc;
 
-pub(super) const ACQUIRED: ImageState =
-    ImageState::new(vk::ImageLayout::GENERAL, QueueFamily::Device);
+const SCENE_FORMAT: vk::Format = vk::Format::R8G8B8A8_SRGB;
+
+pub(crate) const SCENE_COLOR: ExternalColor = ExternalColor {
+    alpha: ExternalAlpha::Undefined,
+    transfer: SampledTransfer::Linear,
+};
 
 pub(super) struct Allocation {
-    pub texture: gpu::BackendTexture,
     image: ImportedImage,
+    view: Arc<ImageView>,
+    sampler: Arc<ExternalSampler>,
     spare: RefCell<Vec<Commands>>,
 }
 
 impl Allocation {
     pub fn import(device: &Arc<Device>, release: &ExternalRelease) -> Result<Self, Error> {
         let description = release.description();
-        if description.format != vk::Format::R8G8B8A8_SRGB {
+        if description.format != SCENE_FORMAT {
             return Err(Error::SceneFormat(description.format));
         }
-        let extent = description.extent;
-        let (Ok(width), Ok(height)) = (i32::try_from(extent.width), i32::try_from(extent.height))
-        else {
-            return Err(Error::SceneSize(extent));
-        };
         let image = ImportedImage::new(device, release).map_err(Error::ImportScene)?;
-        let skia = SkiaImage {
-            image: image.image().handle(),
-            layout: skvk::ImageLayout::GENERAL,
-            format: skvk::Format::R8G8B8A8_SRGB,
-            usage: description.usage,
-            queue_family: device.queue_family(),
-            conversion: None,
-        };
-        // SAFETY: Skia receives the image handle without a lifetime. The allocation has a reference to the image.
-        // Skia reads the image only while a lease has a reference to the allocation. An allocation is dropped only
-        // after the GPU work submitted before the drop is complete and after its texture is purged from the Skia
-        // cache.
-        let texture = unsafe { backend_texture(&skia, (width, height), "external scene") }?;
+        let sampler =
+            ExternalSampler::new(device, ExternalSampling::Rgba).map_err(Error::ImportScene)?;
+        let view =
+            (sampler.view(image.image())).map_err(|error| Error::ImportScene(error.into()))?;
         Ok(Self {
-            texture,
             image,
+            view,
+            sampler,
             spare: RefCell::new(Vec::new()),
         })
     }
 
-    pub fn acquire(&self, release: ExternalRelease) -> Result<(Submitted, HeldImage), Error> {
+    pub fn acquire(&self, lent: LentRelease) -> Result<(Submitted, HeldImage), Error> {
         let mut recording = self.recording().map_err(Error::AcquireScene)?;
-        let held = (recording.acquire(&self.image, release)).map_err(Error::AcquireScene)?;
-        let submitted = (recording.transition(held.image(), ACQUIRED))
-            .and_then(|()| recording.finish()?.submit())
+        let held = (recording.acquire(&self.image, lent, vk::ImageLayout::GENERAL))
             .map_err(Error::AcquireScene)?;
+        let submitted =
+            (recording.finish().and_then(Recorded::submit)).map_err(Error::AcquireScene)?;
         Ok((submitted, held))
+    }
+
+    pub fn bound(&self, held: &HeldImage) -> BoundExternalImage {
+        BoundExternalImage::new(
+            Arc::clone(held.resident()),
+            Arc::clone(&self.view),
+            Arc::clone(&self.sampler),
+        )
     }
 
     pub fn recording(&self) -> Result<Recording, lavashell_vulkan::Error> {
         let spare = self.spare.borrow_mut().pop();
         spare
-            .map_or_else(|| Commands::new(self.image.image().device()), Ok)
+            .map_or_else(|| Commands::new(self.image.device()), Ok)
             .and_then(Commands::record)
     }
 

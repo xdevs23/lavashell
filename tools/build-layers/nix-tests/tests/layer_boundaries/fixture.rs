@@ -172,7 +172,7 @@ pub enum LayerTestError {
     ReferenceOutside { directory: PathBuf },
     #[error("{name} is not a packaged crate on the route with an engine layer")]
     MissingCrateWithEngine { name: String },
-    #[error("the packaged crates do not build the local crate {name}")]
+    #[error("the packaged crates do not build the crate {name}")]
     NoPackageBuildsCrate { name: String },
     #[error("the projection contract does not list the packaged crate {package:?}")]
     MissingFromContract { package: Derivation },
@@ -198,16 +198,17 @@ pub struct Base {
     pub layers: Layers,
     pub reference: PathBuf,
     pub packages: PackagesByRoute,
-    local_crates_by_package: BTreeMap<Derivation, BTreeSet<String>>,
+    crates_by_package: BTreeMap<Derivation, BTreeSet<String>>,
+    native_crates: BTreeSet<String>,
 }
 
 impl Base {
-    fn local_crates_of(&self, package: &Derivation) -> Result<&BTreeSet<String>, LayerTestError> {
-        self.local_crates_by_package.get(package).ok_or_else(|| {
-            LayerTestError::MissingFromContract {
+    fn crates_of(&self, package: &Derivation) -> Result<&BTreeSet<String>, LayerTestError> {
+        self.crates_by_package
+            .get(package)
+            .ok_or_else(|| LayerTestError::MissingFromContract {
                 package: package.clone(),
-            }
-        })
+            })
     }
 
     pub fn split_packages_by_dependency_on(
@@ -220,7 +221,7 @@ impl Base {
             derivations,
         } in self.packages.derivations_of_packages()
         {
-            let side = if self.local_crates_of(package)?.contains(crate_name) {
+            let side = if self.crates_of(package)?.contains(crate_name) {
                 &mut by_dependency.depending
             } else {
                 &mut by_dependency.independent
@@ -233,6 +234,20 @@ impl Base {
             });
         }
         Ok(by_dependency)
+    }
+
+    pub fn packages_built_of_native_crates(&self) -> Result<Vec<Derivation>, LayerTestError> {
+        let mut built_of_native = Vec::new();
+        for DerivationsOfPackage {
+            package,
+            derivations,
+        } in self.packages.derivations_of_packages()
+        {
+            if self.crates_of(package)?.is_subset(&self.native_crates) {
+                built_of_native.extend(derivations.into_iter().cloned());
+            }
+        }
+        Ok(built_of_native)
     }
 
     pub fn all(&self) -> Vec<Derivation> {
@@ -384,11 +399,21 @@ fn evaluate_base() -> Result<Base, LayerTestError> {
         layers: fixture.layers(Variant::Plain, &all)?,
         reference,
         packages,
-        local_crates_by_package: read_local_crates_by_package(&fixture.root())?,
+        crates_by_package: read_crates_by_package(&fixture.root())?,
+        native_crates: read_native_crates(&fixture.root())?,
     })
 }
 
-fn read_local_crates_by_package(
+fn crates_built_by_member(
+    root: &Path,
+    lock: &CargoLock,
+    directory: &str,
+) -> Result<BTreeSet<String>, LayerTestError> {
+    let manifest: MemberManifest = read_toml(&root.join(directory).join("Cargo.toml"))?;
+    Ok(crates_built_by(lock, &manifest.package.name))
+}
+
+fn read_crates_by_package(
     root: &Path,
 ) -> Result<BTreeMap<Derivation, BTreeSet<String>>, LayerTestError> {
     let lock: CargoLock = read_toml(&root.join("Cargo.lock"))?;
@@ -396,35 +421,56 @@ fn read_local_crates_by_package(
         .packaged_crates
         .into_iter()
         .map(|(package, directory)| {
-            let manifest: MemberManifest = read_toml(&root.join(directory).join("Cargo.toml"))?;
             Ok((
                 Derivation::OfPackagedCrate(package),
-                local_crates_built_by(&lock, &manifest.package.name),
+                crates_built_by_member(root, &lock, &directory)?,
             ))
         })
         .collect()
 }
 
-fn local_crates_built_by(lock: &CargoLock, package: &str) -> BTreeSet<String> {
-    let local: BTreeMap<&str, &LockedPackage> = lock
-        .local_packages()
-        .map(|locked| (locked.name.as_str(), locked))
-        .collect();
-    let mut built = BTreeSet::new();
-    let mut pending = vec![package];
-    while let Some(name) = pending.pop() {
-        if let Some(locked) = local.get(name)
-            && built.insert(name.to_owned())
-        {
-            pending.extend(
-                locked
-                    .dependencies
+fn read_native_crates(root: &Path) -> Result<BTreeSet<String>, LayerTestError> {
+    let lock: CargoLock = read_toml(&root.join("Cargo.lock"))?;
+    crates_built_by_member(root, &lock, &projection_contract()?.native_directory)
+}
+
+fn crates_built_by(lock: &CargoLock, package: &str) -> BTreeSet<String> {
+    let mut by_name: BTreeMap<&str, Vec<&LockedPackage>> = BTreeMap::new();
+    for locked in &lock.package {
+        by_name.entry(&locked.name).or_default().push(locked);
+    }
+    let resolve = |reference: &LockReference| -> Vec<&LockedPackage> {
+        let LockReference::Read(id) = reference else {
+            return Vec::new();
+        };
+        by_name
+            .get(id.name.as_str())
+            .map_or_else(Vec::new, |candidates| {
+                candidates
                     .iter()
-                    .filter_map(LockReference::package_name),
-            );
+                    .filter(|locked| {
+                        id.version
+                            .as_ref()
+                            .is_none_or(|version| *version == locked.version)
+                    })
+                    .copied()
+                    .collect()
+            })
+    };
+    let mut reached: BTreeSet<(&str, &str)> = BTreeSet::new();
+    let mut pending: Vec<&LockedPackage> = lock
+        .local_packages()
+        .filter(|locked| locked.name == package)
+        .collect();
+    while let Some(locked) = pending.pop() {
+        if reached.insert((&locked.name, &locked.version)) {
+            pending.extend(locked.dependencies.iter().flat_map(resolve));
         }
     }
-    built
+    reached
+        .into_iter()
+        .map(|(name, _)| name.to_owned())
+        .collect()
 }
 
 pub fn base() -> Result<&'static Base, LayerTestError> {

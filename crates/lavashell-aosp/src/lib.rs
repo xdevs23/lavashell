@@ -38,7 +38,7 @@ mod system_colors;
 
 pub use animator_scale::UnusableDurationScale;
 #[cfg(target_os = "android")]
-pub use aosp::Aosp;
+pub use aosp::{Aosp, AospSetup};
 pub use buffer_sizes::{BufferSizes, BufferSizesError};
 #[cfg(target_os = "android")]
 pub use display_frames::DisplayFramesError;

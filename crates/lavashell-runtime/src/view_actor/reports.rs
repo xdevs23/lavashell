@@ -8,9 +8,9 @@ use crate::scheduler::{SchedulerInput, SchedulerOutput};
 use crate::view_actor::{Stopped, ViewError};
 use lavashell_actor::Closed;
 use lavashell_core::surface::SurfaceId;
-use lavashell_platform::{Platform, PlatformRequest, SurfaceRequest};
+use lavashell_platform::{PlatformRequest, RenderedPlatform, SurfaceRequest};
 
-impl<P: Platform> ViewActor<P> {
+impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn scene_report(&mut self, report: BuilderReport) {
         match report {
             BuilderReport::Built { surface, sequence } => {
@@ -29,7 +29,7 @@ impl<P: Platform> ViewActor<P> {
 
     pub(super) fn renderer_output(&mut self, output: RendererOutput) -> Result<(), ViewError> {
         match output {
-            RendererOutput::Rendered(rendered) => self.rendered(&rendered),
+            RendererOutput::Rendered(rendered) => self.rendered(*rendered),
             RendererOutput::Committed(id) => self.committed(id),
             RendererOutput::Retired(id) => self.retired(id)?,
             RendererOutput::SceneWake(deadline) => self.pacing.set_scene_deadline(deadline),

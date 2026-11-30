@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::clipboard::{Clipboard, ClipboardTransfers};
 use crate::drag::{DragGesture, DragRequest, Drags, DropEvent};
+use crate::frame_report::FrameReport;
 use crate::layer_surface::LayerSurface;
 use crate::observers::{HostKey, KeyboardFocus, Observers};
 use crate::panels::PanelsPerOutput;
@@ -12,7 +13,7 @@ use crate::view_actions::{ActionQueue, ViewActions};
 use crate::view_messages::{MessageSender, ViewMessages};
 use crate::watches::Watches;
 use crate::window::Window;
-use lavashell_core::frame::{FrameReport, FrameTime};
+use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::output::{MonitorInfo, OutputInfo};
 use lavashell_core::platform::PlatformFacts;

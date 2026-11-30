@@ -90,7 +90,11 @@ impl Animatable for Interpolated<Brush> {
             Brush::Gradient(gradient) => {
                 let stops = (self.stops().into_iter().enumerate())
                     .map(|(i, stop)| stop.at(entry(&stop_vectors, i)))
-                    .map(|stop| ColorStop::new(stop.position, stop.color.color));
+                    .scan(0.0, |reached: &mut f64, stop| {
+                        let position = stop.position.clamp(*reached, 1.0);
+                        *reached = position.max(*reached);
+                        Some(ColorStop::new(position, stop.color.color))
+                    });
                 let kind = gradient.kind.with_coordinates(geometry.get());
                 self.gradient(
                     &Gradient {

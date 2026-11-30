@@ -25,6 +25,7 @@ lavashell.workspace = true
 lavashell-actor.workspace = true
 lavashell-aosp.workspace = true
 lavashell-core.workspace = true
+lavashell-draw.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-renderer.workspace = true
 lavashell-renderer-vulkan.workspace = true
@@ -33,3 +34,13 @@ lavashell-test-fixtures.workspace = true
 lavashell-vulkan.workspace = true
 ndk.workspace = true
 rustix = { workspace = true, features = ["event"] }
+
+[dev-dependencies]
+lavashell-actor.workspace = true
+lavashell-core.workspace = true
+lavashell-renderer.workspace = true
+lavashell-runtime.workspace = true
+lavashell-test-fixtures.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+lavashell-test-platform.workspace = true

@@ -20,6 +20,7 @@ pub(crate) enum Step {
     PlayUntil(Duration),
     RecordUntilRest(FrameInterval),
     RecordPaced(PacedLinks),
+    ExpectRunEnd,
 }
 
 impl HostScript {
@@ -61,6 +62,12 @@ impl HostScript {
     #[must_use]
     pub fn record_paced(mut self, links: PacedLinks) -> Self {
         self.steps.push(Step::RecordPaced(links));
+        self
+    }
+
+    #[must_use]
+    pub fn expect_run_end(mut self) -> Self {
+        self.steps.push(Step::ExpectRunEnd);
         self
     }
 

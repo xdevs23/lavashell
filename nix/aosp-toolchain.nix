@@ -78,7 +78,6 @@ in
     rustPlatform
     sdk
     sdkRoot
-    ndkPath
     ndkRoot
     emulatorSdk
     ;

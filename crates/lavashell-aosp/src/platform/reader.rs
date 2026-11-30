@@ -6,7 +6,6 @@ use super::image::{
 use super::ndk::media_error::MediaError;
 use super::{NativeWindow, TestError};
 use lavashell_core::prelude::PixelSize;
-use lavashell_renderer::skia;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -41,7 +40,7 @@ pub(crate) struct Buffer {
     pub usage: HardwareBufferUsage,
     pub crop: Option<(i32, i32, i32, i32)>,
     pub format: HardwareBufferFormat,
-    pub color: skia::Color,
+    pub every_texel_rgba: [u8; 4],
     pub writing: Writing,
     pub undescribable: bool,
     pub fails_import: bool,
@@ -49,7 +48,7 @@ pub(crate) struct Buffer {
 }
 
 impl Buffer {
-    pub fn new(id: u64, size: PixelSize, color: skia::Color) -> Self {
+    pub fn new(id: u64, size: PixelSize, every_texel_rgba: [u8; 4]) -> Self {
         Self {
             id,
             size,
@@ -57,7 +56,7 @@ impl Buffer {
             usage: HardwareBufferUsage::GPU_SAMPLED_IMAGE,
             crop: None,
             format: HardwareBufferFormat::R8G8B8A8_UNORM,
-            color,
+            every_texel_rgba,
             writing: Writing::Finished,
             undescribable: false,
             fails_import: false,

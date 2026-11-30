@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::test_error::TestError;
-use crate::test_scenes::{TEST_SURFACE, leaves};
+use crate::test_scenes::leaves;
 use crate::test_surfaces::TestSurface;
-use crate::{Painter, StreamFrames, SurfaceFrame};
 use lavashell_core::prelude::*;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::Packet;
 use std::sync::Arc;
-use std::time::Duration;
 
 pub const SURFACE: TestSurface = TestSurface::new(240, 120);
 
@@ -19,31 +17,6 @@ pub fn packet(
     let context = DrawContext::new(Viewport::new(rect.size(), Density::ONE));
     paint(&mut Drawing::new(&mut commands, rect, &context));
     Packet::new(Arc::from(commands))
-}
-
-pub fn repainted_pixels_on(
-    target: &mut skia_safe::Surface,
-    painter: &mut Painter,
-    shape: Option<&skia_safe::Path>,
-    frames: impl IntoIterator<Item = (SceneSnapshot, Rect)>,
-) -> Result<Vec<u64>, TestError> {
-    (frames.into_iter())
-        .map(|(tree, damage)| -> Result<u64, TestError> {
-            let before = painter.render_stats().damaged_pixels;
-            let frame = SurfaceFrame {
-                surface: TEST_SURFACE,
-                tree: tree.at(Duration::ZERO),
-                dp_to_output: Affine::IDENTITY,
-                damage: Some(damage),
-                clear: skia_safe::Color::TRANSPARENT,
-                scene: None,
-                shape,
-                streams: &StreamFrames::default(),
-            };
-            painter.paint_surface(target.canvas(), frame)?;
-            Ok(painter.render_stats().damaged_pixels - before)
-        })
-        .collect()
 }
 
 pub fn damage_frames(

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use lavashell_cargo_model::dependency_kind::DependencyKind;
 use lavashell_cargo_model::package_id::PackageId;
 use lavashell_cargo_model::unit_graph::UnitIndexError;
 use lavashell_command_output::json::CommandError;
@@ -63,8 +64,11 @@ pub enum Error {
     Plan(#[from] PlanError),
     #[error("Cargo reported the invalid unit index {}", .0.index)]
     UnitIndex(#[from] UnitIndexError),
-    #[error("the feature context of {package} is ambiguous")]
-    AmbiguousFeatureContext { package: Box<PackageId> },
+    #[error("Cargo built {package} twice for the {kind} table of an engine activation member")]
+    PackageActivatedTwice {
+        package: Box<PackageId>,
+        kind: DependencyKind,
+    },
     #[error("the package id {package} names no package and version")]
     UnnamedPackage { package: Box<PackageId> },
     #[error("the shared features of {package} did not change in the last round")]
@@ -108,7 +112,7 @@ impl Error {
             Self::Cargo(CommandError::Failed { .. }) => NextStep::FixCargo,
             Self::Nix(NixError::Command(CommandError::Failed { .. })) => NextStep::FixNix,
             Self::UnitIndex(_)
-            | Self::AmbiguousFeatureContext { .. }
+            | Self::PackageActivatedTwice { .. }
             | Self::SharedFeaturesUnchanged { .. } => NextStep::CheckManifests,
             Self::UnknownPackages { .. } => NextStep::ChooseKnownPackages,
             Self::PublishProjection { .. } => NextStep::RefreshTheRest,

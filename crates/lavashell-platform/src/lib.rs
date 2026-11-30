@@ -12,6 +12,7 @@ mod input;
 mod native_window;
 mod output;
 mod panel;
+mod pipeline_cache_file;
 mod platform;
 mod registered_backend;
 mod registered_display;
@@ -47,10 +48,14 @@ pub use input::{
     Button, DeviceEvent, InputRequest, InputSerial, KeyAction, KeyboardDevice, MovingTouch,
     PointerDevice, PointerPress, PressState, TouchFrame, TouchMotion,
 };
+pub use lavashell_renderer::SurfaceContents;
 pub use native_window::NativeDisplay;
 pub use output::{OutputEvent, OutputId};
 pub use panel::{KeyboardMode, PanelRequest};
-pub use platform::{Connection, HostFacts, Platform, PlatformLinks, Reports, SurfaceAttachment};
+pub use pipeline_cache_file::{PipelineCacheFile, PipelineCacheFileError};
+pub use platform::{
+    Connection, HostFacts, Platform, PlatformLinks, RenderedPlatform, Reports, SurfaceAttachment,
+};
 pub use registered_backend::{AnyControl, RegisteredBackend, RegisteredRenderer};
 pub use registered_display::{
     RegisteredDisplay, RegisteredDisplayError, RegistrableDisplay, add_display,
@@ -63,7 +68,7 @@ pub use surface::{
     Attach, PanelRole, Role, SurfaceAlpha, SurfaceAppearance, SurfaceEvent, SurfaceRequest,
     SurfaceSpec, WindowRole,
 };
-pub use surface_renderer::{Drawn, Reattach, SurfaceContents, SurfaceRenderer};
+pub use surface_renderer::{Drawn, Reattach, SurfaceRenderer};
 pub use timing::TimingEvent;
 pub use watch::{Readiness, WatchEvent, WatchId, WatchRequest};
 pub use window_control::WindowControlRequest;

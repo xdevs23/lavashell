@@ -4,7 +4,7 @@ use crate::{Error, fonts};
 use lavashell::core::ui::{NodeTag, ViewTag};
 use lavashell::core::view::press_and_release_at;
 use lavashell::prelude::*;
-use lavashell::renderer::text::{Shaper, TextRendering};
+use lavashell::renderer::text::Shaper;
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone)]
@@ -12,12 +12,12 @@ pub struct Shaping(Rc<RefCell<Shaper>>);
 
 impl Shaping {
     pub fn new() -> Result<Self, Error> {
-        let shaper = Shaper::with_rendering(&fonts()?, TextRendering::default());
+        let shaper = Shaper::new(&fonts()?);
         Ok(Self(Rc::new(RefCell::new(shaper.map_err(Error::Shaper)?))))
     }
 
     pub fn scene(&self, view: &mut View, viewport: Viewport) -> Result<SceneSnapshot, Error> {
-        let probed = view.probe_scene(viewport, &mut *self.0.borrow_mut());
+        let probed = view.probe_scene(viewport, &mut self.0.borrow_mut().opening());
         let (scene, failures) = probed.map_err(Error::Frame)?;
         reject_failures(failures)?;
         Ok(scene)

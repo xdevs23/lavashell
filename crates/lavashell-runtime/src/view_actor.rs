@@ -32,7 +32,7 @@ use crate::window_requests::{WindowRequestRoute, route_window_request};
 use actors::{ActorSetup, ActorStops, Actors, AttachedSurfaces};
 use lavashell_actor::{Clock, Closed, Merge, MergeEffect, Outlet, Sender};
 use lavashell_platform::{
-    Capability, HostFacts, Platform, PlatformEvent, PlatformRequest, RendererBackend, Reports,
+    Backend, Capability, HostFacts, PlatformEvent, PlatformRequest, RenderedPlatform, Reports,
     SessionLockRequest,
 };
 use lavashell_renderer::SystemFonts;
@@ -135,7 +135,7 @@ impl<T> ActorOutlet<T> {
     }
 }
 
-pub(crate) struct ViewActor<P: Platform> {
+pub(crate) struct ViewActor<P: RenderedPlatform> {
     surfaces: OpenSurfaces,
     outputs: Outputs,
     actors: Actors<P>,
@@ -152,13 +152,13 @@ pub(crate) struct ViewActor<P: Platform> {
     clock: Arc<dyn Clock>,
 }
 
-pub(crate) struct Connected<P: Platform> {
+pub(crate) struct Connected<P: RenderedPlatform> {
     pub(crate) backend: Option<P::Backend>,
     pub(crate) host: HostFacts,
     pub(crate) clock: Arc<dyn Clock>,
 }
 
-impl<P: Platform> ViewActor<P> {
+impl<P: RenderedPlatform> ViewActor<P> {
     pub(crate) fn start(
         setup: RuntimeSetup,
         system_fonts: SystemFonts,
@@ -172,10 +172,7 @@ impl<P: Platform> ViewActor<P> {
             host,
             clock,
         } = connected;
-        let redraw = choose_redraw(
-            &setup,
-            (backend.as_ref()).is_some_and(RendererBackend::shows_scene),
-        );
+        let redraw = choose_redraw(&setup, (backend.as_ref()).is_some_and(Backend::shows_scene));
         let RuntimeSetup {
             surfaces,
             panels_per_output,
@@ -199,10 +196,9 @@ impl<P: Platform> ViewActor<P> {
             renderer: renderer_setup,
             redraw,
         };
-        let (actors, text_rendering) = Actors::start(actor_setup, &clock, inbox)?;
+        let actors = Actors::start(actor_setup, &clock, inbox)?;
         messages.wake_on_arrival(&inbox.outlet(|()| ViewInput::Messages));
-        let shaper =
-            Shaper::with_rendering(&fonts, text_rendering).map_err(RunError::CreateShaper)?;
+        let shaper = Shaper::new(&fonts).map_err(RunError::CreateShaper)?;
         let mut actor = Self {
             surfaces: OpenSurfaces::new(preference_overrides, offered),
             outputs: Outputs::new(host, panels_per_output),

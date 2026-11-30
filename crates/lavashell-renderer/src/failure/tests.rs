@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{DrawFailure, FailedDraw, Failures};
+use super::{DrawFailure, Failures};
 use crate::error::Error;
 use crate::test_error::TestError;
-use lavashell_core::prelude::NumberError;
+use lavashell_draw::DrawError;
+use lavashell_effect_quality::EffectId;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use std::{cell::RefCell, rc::Rc, sync::OnceLock};
-
-impl FailedDraw {
-    pub(crate) fn cause(&self) -> Option<&Error> {
-        self.cause.as_deref()
-    }
-}
+use std::{cell::RefCell, sync::OnceLock};
 
 thread_local! {
     static RECORDS: RefCell<Vec<(log::Level, String)>> = const { RefCell::new(Vec::new()) };
@@ -73,8 +68,8 @@ fn a_failure_is_logged_as_a_warning_whenever_its_count_doubles() -> Result<(), T
 
 #[test]
 fn a_logged_cause_names_every_source_below_it() -> Result<(), TestError> {
-    let source = NumberError::Negative;
-    let cause = Error::TexelCount(source);
+    let source = DrawError::NotFinite(f64::NAN);
+    let cause = Error::Plan(DrawError::NotFinite(f64::NAN));
     let records = recorded(|| Failures::default().record_caused(DrawFailure::ImageSize, &cause))?;
     let [(_level_not_under_test, message)] = records.as_slice() else {
         return Err(TestError::Unexpected("one log record"));
@@ -84,29 +79,17 @@ fn a_logged_cause_names_every_source_below_it() -> Result<(), TestError> {
 }
 
 #[test]
-fn a_failed_draw_is_logged_with_its_cause() -> Result<(), TestError> {
-    let source = NumberError::Negative;
-    let cause = Rc::new(Error::TexelCount(source));
-    let failed = FailedDraw::caused(DrawFailure::ImageSize, Rc::clone(&cause));
-    let failures = Failures::default();
-    let records = recorded(|| failures.record(failed))?;
-    let [(_level_not_under_test, message)] = records.as_slice() else {
-        return Err(TestError::Unexpected("one log record"));
-    };
-    assert!(message.contains(&format!("{cause}: {source}")));
-    assert_eq!(failures.count(DrawFailure::ImageSize), 1);
-    Ok(())
-}
-
-#[test]
 fn a_logged_failure_ends_on_the_next_step_of_its_renderer_cause_or_else_its_own()
 -> Result<(), TestError> {
     let failures = Failures::default();
     let other_cause = std::io::Error::other("unreadable");
     let records = recorded(|| {
-        failures.record(DrawFailure::GpuTimestamp);
-        failures.record_caused(DrawFailure::SubpixelText, &Error::SubpixelTileSize);
-        failures.record_caused(DrawFailure::Allocation, &other_cause);
+        failures.record(DrawFailure::StreamStale);
+        failures.record_caused(
+            DrawFailure::NumberRange,
+            &Error::DuplicateEffect(EffectId(1)),
+        );
+        failures.record_caused(DrawFailure::ImageIds, &other_cause);
     })?;
     let [
         (_level_outside_this_test, uncaused),
@@ -118,15 +101,18 @@ fn a_logged_failure_ends_on_the_next_step_of_its_renderer_cause_or_else_its_own(
     };
     let ends_on = |message: &str, step: NextStep| message.ends_with(&format!(". {step}"));
     assert!(
-        ends_on(uncaused, DrawFailure::GpuTimestamp.next_step()),
+        ends_on(uncaused, DrawFailure::StreamStale.next_step()),
         "{uncaused}"
     );
     assert!(
-        ends_on(renderer_caused, Error::SubpixelTileSize.next_step()),
+        ends_on(
+            renderer_caused,
+            Error::DuplicateEffect(EffectId(1)).next_step()
+        ),
         "{renderer_caused}"
     );
     assert!(
-        ends_on(other_caused, DrawFailure::Allocation.next_step()),
+        ends_on(other_caused, DrawFailure::ImageIds.next_step()),
         "{other_caused}"
     );
     Ok(())

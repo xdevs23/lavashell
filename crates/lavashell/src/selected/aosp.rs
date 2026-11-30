@@ -2,12 +2,17 @@
 pub use lavashell_aosp as aosp;
 
 use crate::RunError;
-use crate::registered::system_fonts;
-use lavashell_aosp::HostLink;
+use crate::registered::registered_store;
+use lavashell_aosp::{AospSetup, HostLink};
+use lavashell_draw_fonts::SystemFonts;
 use lavashell_runtime::App;
+use std::sync::Arc;
 
 pub type Platform = lavashell_aosp::Aosp;
 
 pub fn run(app: App, link: HostLink) -> Result<(), RunError> {
-    lavashell_runtime::run::<Platform>(app, system_fonts(), link)
+    let store = registered_store();
+    let system_fonts = SystemFonts::registered_in(&store);
+    let registered = Arc::new(store);
+    lavashell_runtime::run::<Platform>(app, system_fonts, AospSetup { link, registered })
 }

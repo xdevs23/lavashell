@@ -5,10 +5,14 @@ use std::collections::BTreeMap;
 
 include!(concat!(env!("OUT_DIR"), "/registrations.rs"));
 
-pub(crate) fn system_fonts() -> SystemFonts {
+pub(crate) fn registered_store() -> Store {
     let mut store = Store::default();
     register_all(&mut store);
-    SystemFonts::registered_in(&store)
+    store
+}
+
+fn system_fonts() -> SystemFonts {
+    SystemFonts::registered_in(&registered_store())
 }
 
 #[test]

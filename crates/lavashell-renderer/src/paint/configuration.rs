@@ -36,7 +36,6 @@ impl PerSurface for Configuration {
 impl crate::Painter {
     pub(crate) fn invalidate_paint_configuration(&mut self) {
         self.clear_packet_cache();
-        self.invalidate_effect_snapshots();
         self.paint_configuration.invalidate();
     }
 }

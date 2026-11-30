@@ -13,8 +13,6 @@ let
       original
       // {
         fontconfig = renamed original.fontconfig;
-        freetype = renamed original.freetype;
-        clang = renamed original.clang;
       }
     else
       original;

@@ -27,9 +27,9 @@ fn run() -> Result<(), Error> {
     let demo = Demo::new(arguments.autoplay, arguments.example.theme())?;
 
     let state = demo.clone();
-    let show_render_cost = move |report: FrameReport| {
+    let show_render_cpu_time = move |report: FrameReport| {
         if let Some(submission) = report.submission {
-            state.render_cost.set(submission.render_cost);
+            state.render_cpu_time.set(submission.render_cpu_time);
         }
     };
 
@@ -43,6 +43,6 @@ fn run() -> Result<(), Error> {
     )?;
     Ok(lavashell_example_support::run_observed(
         app,
-        show_render_cost,
+        show_render_cpu_time,
     )?)
 }

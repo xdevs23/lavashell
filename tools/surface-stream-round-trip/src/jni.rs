@@ -2,7 +2,7 @@
 
 use crate::error::NativeMethodError;
 use crate::round_trips::with_round_trips;
-use crate::stream_round_trip::{DetachedRender, StreamRoundTrip};
+use crate::stream_round_trip::{DetachedRender, ShownColor, StreamRoundTrip};
 use crate::ycbcr::Conversion;
 use ::jni::errors::ThrowRuntimeExAndDefault;
 use ::jni::objects::{JIntArray, JLongArray, JObject, JPrimitiveArray, TypeArray};
@@ -15,7 +15,6 @@ use lavashell_aosp::{
 use lavashell_core::platform::{AnimationSpeed, GestureThresholds, SystemPalettes};
 use lavashell_core::prelude::PixelSize;
 use lavashell_error_chain::message_chain;
-use lavashell_renderer::skia;
 use lavashell_vulkan::ForeignFormat;
 use ndk::hardware_buffer::{HardwareBuffer, HardwareBufferRef};
 use ndk::media::image_reader::ImageFormat;
@@ -101,10 +100,10 @@ native_methods! {
         opacity: jfloat,
     ) -> JIntArray<'local> {
         export(env, |env| {
-            let pixels = with_round_trip(handle, |round_trip| {
+            let shown = with_round_trip(handle, |round_trip| {
                 round_trip.render_grouped(f64::from(opacity))
             })?;
-            to_jni_array(env, &pixels.map(to_color_int))
+            to_jni_array(env, &shown.map(to_color_int))
         })
     }
 
@@ -253,8 +252,8 @@ fn to_stream_format(id: jint) -> Result<StreamFormat, NativeMethodError> {
     }
 }
 
-fn to_color_int(color: skia::Color) -> jint {
-    jint::from_be_bytes([color.a(), color.r(), color.g(), color.b()])
+const fn to_color_int(color: ShownColor) -> jint {
+    jint::from_be_bytes([color.alpha, color.red, color.green, color.blue])
 }
 
 fn to_jni_array<'local, T: TypeArray>(

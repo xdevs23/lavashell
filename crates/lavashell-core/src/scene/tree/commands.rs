@@ -16,7 +16,7 @@ impl GroupValues {
     pub(crate) fn open(self, out: &mut Vec<DrawCommand>) -> Restores {
         let Self {
             transform,
-            opacity,
+            opacity: _read_through_its_fade,
             clip,
         } = self;
         out.push(DrawCommand::Save);
@@ -29,7 +29,7 @@ impl GroupValues {
                 corners: clip.corners.into(),
             });
         }
-        if opacity < 1.0 {
+        if let Some(opacity) = self.fade() {
             out.push(DrawCommand::Opacity(opacity));
             return Restores(2);
         }

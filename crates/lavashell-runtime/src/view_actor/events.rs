@@ -10,11 +10,11 @@ use lavashell_core::surface::{SurfaceChange, SurfaceId};
 use lavashell_core::view::View;
 use lavashell_error_chain::message_chain;
 use lavashell_platform::{
-    AccessibilityEvent, AccessibilityRequest, OutputEvent, OutputId, Platform, PlatformEvent,
-    PlatformRequest, SurfaceEvent,
+    AccessibilityEvent, AccessibilityRequest, OutputEvent, OutputId, PlatformEvent,
+    PlatformRequest, RenderedPlatform, SurfaceEvent,
 };
 
-impl<P: Platform> ViewActor<P> {
+impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn platform_event(&mut self, event: PlatformEvent) -> Result<(), ViewError> {
         match event {
             PlatformEvent::Surface(id, event) => self.surface_event(id, event)?,
@@ -118,7 +118,7 @@ impl<P: Platform> ViewActor<P> {
         let show = |view: &mut View, viewport: Viewport| {
             let failed = |failures| observers.report_failures(id, failures);
             send_frame(view, scene.sink(id, None), failed, |view, sink| {
-                view.frame_into(viewport, shaper, sink)
+                view.frame_into(viewport, &mut shaper.surface(id), sink)
             })
         };
         let outcome = self

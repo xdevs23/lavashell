@@ -27,6 +27,10 @@ pub(crate) use segment::path_points;
 
 mod drawing;
 
+mod fade;
+
+pub use fade::fade_of_opacity;
+
 pub use drawing::Drawing;
 
 mod material;

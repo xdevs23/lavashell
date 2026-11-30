@@ -4,8 +4,8 @@
   rustPlatform,
   sources,
   rustPackageDefaults,
-  buildInputsOf,
   buildLayers,
+  crateRequirements,
 }:
 let
   inherit (pkgs) lib;
@@ -41,7 +41,6 @@ let
   enableFeatures = features: lib.optionalAttrs (features != [ ]) { buildFeatures = features; };
   engineDefaults = rustPackageDefaults // {
     nativeBuildInputs = [ pkgs.pkg-config ] ++ artifactRecord.nativeBuildInputs;
-    preBuild = "";
     nativeCheckInputs = [ ];
     env = { };
     preCheck = "";
@@ -83,11 +82,11 @@ let
         src = source;
         inherit (projection) cargoDeps;
       }
+      // crateRequirements.checkConfigurationOf configuration testPackages
       // {
         inherit pname;
-        buildInputs = configuration.buildInputs ++ buildInputsOf names;
         cargoBuildFlags = flags selectedPackages ++ [ "--frozen" ] ++ rustPackageDefaults.cargoBuildFlags;
-        preBuild = configuration.preBuild + artifactLayers.restoreLowerLayers previous;
+        preBuild = artifactLayers.restoreLowerLayers previous;
         buildPhase =
           configuration.buildPhase
           + lib.optionalString stubLayer (

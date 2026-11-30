@@ -45,10 +45,6 @@ fn comments_in_every_language_are_reported() -> Result<(), Failure> {
             "# SPDX-License-Identifier: GPL-3.0-only\n{ value = \"# text\"; /* note */ }\n",
         ),
         (
-            "glass.sksl",
-            "// SPDX-License-Identifier: GPL-3.0-only\nuniform float inner; // note\n",
-        ),
-        (
             "lib.rs",
             "// SPDX-License-Identifier: GPL-3.0-only\n/// Doc.\nfn a() { b(\"// text\"); } /* note */\n",
         ),
@@ -72,7 +68,6 @@ fn comments_in_every_language_are_reported() -> Result<(), Failure> {
         ("Cargo.toml", 2),
         ("Main.kt", 2),
         ("default.nix", 2),
-        ("glass.sksl", 2),
         ("lib.rs", 2),
         ("lib.rs", 3),
         ("manifest.xml", 3),

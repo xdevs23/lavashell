@@ -2,9 +2,9 @@
 use crate::{
     Error,
     copy::{CopyKey, copy},
+    encoded_image::encoded_image,
 };
 use lavashell::prelude::*;
-use lavashell::renderer::encoded_image;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,

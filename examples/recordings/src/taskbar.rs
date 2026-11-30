@@ -12,10 +12,7 @@ pub fn record(
 ) -> Result<RenderCpuTimes, Error> {
     let (frames, render_cpu_times) = record_cues(recording.interval, size, theme)?;
     for (index, (_, frame)) in frames.into_iter().enumerate() {
-        write_capture(
-            recording.directory.join(format!("{index:04}.png")),
-            &frame.png,
-        )?;
+        write_capture(recording.directory.join(format!("{index:04}.png")), &frame)?;
     }
     Ok(render_cpu_times)
 }

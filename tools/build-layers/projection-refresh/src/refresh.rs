@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::activations::missing_activations;
-use crate::cargo::{Cargo, ResolvedGraph};
+use crate::cargo::{Cargo, ResolvedRuns, RunSelections};
 use crate::concurrency::run_concurrently;
 use crate::error::Error;
 use crate::files::{read_toml, write_json};
 use crate::projection_start::{ProjectionStart, start_native_projection, start_package_projection};
 use crate::seed::Seeds;
-use lavashell_cargo_model::contract::ProjectionContract;
+use lavashell_cargo_model::contract::{ProjectionContract, StubLayout};
 use lavashell_cargo_model::lock::{CargoLock, LockedPackage};
 use lavashell_cargo_model::manifest::PackageManifest;
-use lavashell_cargo_model::projection::{Layer, ProjectionFile, SeedHash};
+use lavashell_cargo_model::projection::{
+    Layer, LayerRun, ProjectionFile, RunActivations, SeedHash,
+};
 use lavashell_cargo_model::unit_graph::UnitGraph;
 use lavashell_plan_check::{external_records, verify};
 use serde::{Deserialize, Serialize};
@@ -33,6 +35,7 @@ pub struct PackageEntry {
 struct LayeredPackage {
     entry: PackageEntry,
     layer: Layer,
+    tested: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -46,6 +49,7 @@ struct CatalogArguments<'arguments> {
 #[serde(rename_all = "camelCase")]
 struct LayerCatalog {
     needs_engine: BTreeMap<String, bool>,
+    tested_crates: BTreeMap<String, Vec<String>>,
     native_names: Vec<String>,
 }
 
@@ -57,14 +61,20 @@ pub struct Toolkit<'refresh> {
 }
 
 impl Toolkit<'_> {
-    fn seed_graph(
+    fn resolve_seed_build(
         &self,
         relative: &str,
         layer: Layer,
         destination: &Path,
-    ) -> Result<ResolvedGraph, Error> {
+    ) -> Result<ResolvedRuns, Error> {
         let seed = self.seeds.write(relative, layer, destination)?;
-        self.cargo.unit_graph(destination, &seed.selected_packages)
+        self.cargo.resolve_runs(
+            destination,
+            &RunSelections {
+                build: &seed.selected_packages,
+                test: &[],
+            },
+        )
     }
 
     fn seed_hash(&self, relative: &str, layer: Layer) -> Result<SeedHash, Error> {
@@ -89,13 +99,19 @@ impl Toolkit<'_> {
         let layered = entries
             .iter()
             .map(|entry| {
+                let incomplete = || Error::CatalogIncomplete {
+                    directory: entry.directory.clone(),
+                };
                 let needs_engine = catalog
                     .needs_engine
                     .get(&entry.directory)
                     .copied()
-                    .ok_or_else(|| Error::CatalogIncomplete {
-                        directory: entry.directory.clone(),
-                    })?;
+                    .ok_or_else(incomplete)?;
+                let tested = catalog
+                    .tested_crates
+                    .get(&entry.directory)
+                    .cloned()
+                    .ok_or_else(incomplete)?;
                 Ok(LayeredPackage {
                     entry: entry.clone(),
                     layer: if needs_engine {
@@ -103,6 +119,7 @@ impl Toolkit<'_> {
                     } else {
                         Layer::Registry
                     },
+                    tested,
                 })
             })
             .collect::<Result<_, Error>>()?;
@@ -135,6 +152,33 @@ fn engine_seed_lock(
     }
 }
 
+fn with_activation_members(
+    lock: CargoLock,
+    activations: &RunActivations,
+    stub: &StubLayout,
+) -> CargoLock {
+    let absent_members: Vec<LockedPackage> = activations
+        .keys()
+        .filter_map(|run| stub.activations.get(run))
+        .filter(|member| {
+            !lock
+                .local_packages()
+                .any(|package| package.name == **member)
+        })
+        .map(|member| LockedPackage {
+            name: member.clone(),
+            version: stub.version.clone(),
+            source: None,
+            checksum: None,
+            dependencies: Vec::new(),
+        })
+        .collect();
+    CargoLock {
+        package: lock.package.into_iter().chain(absent_members).collect(),
+        ..lock
+    }
+}
+
 struct LayerRefresh<'refresh> {
     toolkit: &'refresh Toolkit<'refresh>,
     original: &'refresh CargoLock,
@@ -152,10 +196,41 @@ impl LayerRefresh<'_> {
         write_json(&self.projection_path(entry), projection)
     }
 
-    fn normal_graph(&self, entry: &PackageEntry) -> Result<ResolvedGraph, Error> {
-        let destination = self.scratch.join(&entry.package).join("normal");
-        self.toolkit
-            .seed_graph(&entry.directory, Layer::Registry, &destination)
+    fn normal_destination(&self, entry: &PackageEntry) -> PathBuf {
+        self.scratch.join(&entry.package).join("normal")
+    }
+
+    fn resolve_consumer_runs(&self, package: &LayeredPackage) -> Result<ResolvedRuns, Error> {
+        let destination = self.normal_destination(&package.entry);
+        let seed =
+            self.toolkit
+                .seeds
+                .write(&package.entry.directory, Layer::Registry, &destination)?;
+        self.toolkit.cargo.resolve_runs(
+            &destination,
+            &RunSelections {
+                build: &seed.selected_packages,
+                test: &package.tested,
+            },
+        )
+    }
+
+    fn resolve_engine_runs(
+        &self,
+        entry: &PackageEntry,
+        destination: &Path,
+    ) -> Result<ResolvedRuns, Error> {
+        let seed = self
+            .toolkit
+            .seeds
+            .write(&entry.directory, Layer::Engine, destination)?;
+        self.toolkit.cargo.resolve_runs(
+            destination,
+            &RunSelections {
+                build: &seed.selected_packages,
+                test: &seed.tested_by_layer_above,
+            },
+        )
     }
 
     fn store_seed_hash(
@@ -177,7 +252,14 @@ impl LayerRefresh<'_> {
         package: &LayeredPackage,
         mut projection: ProjectionFile,
     ) -> Result<Option<usize>, Error> {
-        projection.normal_lock = self.normal_graph(&package.entry)?.lock;
+        projection.normal_lock = self
+            .toolkit
+            .resolve_seed_build(
+                &package.entry.directory,
+                Layer::Registry,
+                &self.normal_destination(&package.entry),
+            )?
+            .lock;
         self.write(&package.entry, &projection)?;
         self.store_seed_hash(package, &mut projection)?;
         Ok(None)
@@ -189,44 +271,47 @@ impl LayerRefresh<'_> {
         mut projection: ProjectionFile,
     ) -> Result<Option<usize>, Error> {
         let entry = &package.entry;
-        let mut features = BTreeMap::new();
+        let mut features = RunActivations::new();
         projection.features = Some(features.clone());
         let baseline = projection.engine_lock.as_ref().unwrap_or(self.original);
         projection.engine_lock = Some(engine_seed_lock(self.original, baseline, self.native_names));
         self.write(entry, &projection)?;
-        let normal = self.normal_graph(entry)?;
-        projection.normal_lock = normal.lock;
+        let consumer = self.resolve_consumer_runs(package)?;
+        projection.normal_lock = consumer.lock.clone();
         self.write(entry, &projection)?;
         for attempt in 0.. {
             let destination = self
                 .scratch
                 .join(&entry.package)
                 .join(format!("engine-{attempt}"));
-            let seed = self
-                .toolkit
-                .seeds
-                .write(&entry.directory, Layer::Engine, &destination)?;
-            let engine = self
-                .toolkit
-                .cargo
-                .unit_graph(&destination, &seed.selected_packages)?;
-            projection.engine_lock = Some(engine.lock);
-            let missing = missing_activations(&engine.graph, &normal.graph)?;
+            let engine = self.resolve_engine_runs(entry, &destination)?;
+            let missing = missing_activations(&engine.graphs, &consumer.graphs)?;
             if missing.is_empty() {
-                return self.finish_engine_layer(package, projection, &engine.graph, &normal.graph);
+                projection.engine_lock = Some(engine.lock);
+                return self.finish_engine_layer(
+                    package,
+                    projection,
+                    &engine.graphs,
+                    &consumer.graphs,
+                );
             }
             let before = features.clone();
-            for (kind, dependencies) in missing {
-                features
-                    .entry(kind)
-                    .or_insert_with(BTreeMap::new)
-                    .extend(dependencies);
+            for (run, kinds) in missing {
+                let run_features = features.entry(run).or_default();
+                for (kind, dependencies) in kinds {
+                    run_features.entry(kind).or_default().extend(dependencies);
+                }
             }
             if features == before {
                 return Err(Error::SharedFeaturesUnchanged {
                     package: entry.package.clone(),
                 });
             }
+            projection.engine_lock = Some(with_activation_members(
+                engine.lock,
+                &features,
+                &self.toolkit.contract.stub,
+            ));
             projection.features = Some(features.clone());
             self.write(entry, &projection)?;
         }
@@ -239,17 +324,26 @@ impl LayerRefresh<'_> {
         &self,
         package: &LayeredPackage,
         mut projection: ProjectionFile,
-        engine: &UnitGraph,
-        normal: &UnitGraph,
+        engine: &BTreeMap<LayerRun, UnitGraph>,
+        consumer: &BTreeMap<LayerRun, UnitGraph>,
     ) -> Result<Option<usize>, Error> {
-        let compatible = verify(
-            &external_records(engine)?,
-            normal,
-            &self.toolkit.contract.engine_root,
-        )?;
+        let mut engine_units = 0;
+        for (run, consumer_graph) in consumer {
+            let engine_records = engine
+                .get(run)
+                .map(external_records)
+                .transpose()?
+                .unwrap_or_default();
+            engine_units += verify(
+                &engine_records,
+                consumer_graph,
+                &self.toolkit.contract.engine_root,
+            )?
+            .engine_units;
+        }
         self.write(&package.entry, &projection)?;
         self.store_seed_hash(package, &mut projection)?;
-        Ok(Some(compatible.engine_units))
+        Ok(Some(engine_units))
     }
 
     fn refresh(&self, package: &LayeredPackage) -> Result<RefreshedPackage, Error> {
@@ -294,14 +388,14 @@ pub fn refresh_projections(
     let native_path = output.join("native.json");
     let native_start = start_native_projection(&native_path, &original)?;
     let scratch = tempfile::tempdir().map_err(Error::TemporaryDirectory)?;
-    let native_graph = toolkit.seed_graph(
+    let native_resolution = toolkit.resolve_seed_build(
         &contract.native_directory,
         Layer::Registry,
         &scratch.path().join("native"),
     )?;
     let mut native = native_start
         .projection
-        .prepared(native_graph.lock, &toolkit.cargo.target);
+        .prepared(native_resolution.lock, &toolkit.cargo.target);
     write_json(&native_path, &native)?;
     let (packages, native_names) = toolkit.catalog(entries)?;
     let native_seed_hash = toolkit.seed_hash(&contract.native_directory, Layer::Registry)?;
@@ -332,8 +426,12 @@ pub fn refresh_projections(
 
 #[cfg(test)]
 mod tests {
-    use super::engine_seed_lock;
+    use super::{engine_seed_lock, with_activation_members};
+    use lavashell_cargo_model::contract::StubLayout;
     use lavashell_cargo_model::lock::{CargoLock, LockReference, LockedPackage};
+    use lavashell_cargo_model::manifest::FeatureActivations;
+    use lavashell_cargo_model::projection::{LayerRun, RunActivations};
+    use std::collections::BTreeMap;
 
     fn local_package(name: &str, dependencies: &[&str]) -> LockedPackage {
         LockedPackage {
@@ -374,5 +472,56 @@ mod tests {
             seed.package[0].dependencies[0],
             LockReference::Unreadable(_)
         ));
+    }
+
+    fn stub_layout() -> StubLayout {
+        StubLayout {
+            version: "0.0.0".to_owned(),
+            library: "src/lib.rs".to_owned(),
+            build_script: "build.rs".to_owned(),
+            main_source: "fn main() {}".to_owned(),
+            library_source: String::new(),
+            activations: BTreeMap::from([
+                (LayerRun::Build, "build-run-activations".to_owned()),
+                (LayerRun::Test, "test-run-activations".to_owned()),
+            ]),
+        }
+    }
+
+    #[test]
+    fn locks_only_the_activation_members_of_runs_with_activations_once() {
+        let lock = CargoLock {
+            version: 4,
+            package: vec![
+                local_package("app", &[]),
+                local_package("build-run-activations", &["serde"]),
+            ],
+        };
+        let activations = RunActivations::from([
+            (LayerRun::Build, FeatureActivations::new()),
+            (LayerRun::Test, FeatureActivations::new()),
+        ]);
+        let locked = with_activation_members(lock.clone(), &activations, &stub_layout());
+        let test_member = LockedPackage {
+            version: "0.0.0".to_owned(),
+            ..local_package("test-run-activations", &[])
+        };
+        assert_eq!(locked.package, [lock.package, vec![test_member]].concat());
+        let without_test_run = with_activation_members(
+            CargoLock {
+                version: 4,
+                package: Vec::new(),
+            },
+            &RunActivations::from([(LayerRun::Build, FeatureActivations::new())]),
+            &stub_layout(),
+        );
+        assert_eq!(
+            without_test_run
+                .package
+                .iter()
+                .map(|package| package.name.as_str())
+                .collect::<Vec<_>>(),
+            ["build-run-activations"]
+        );
     }
 }

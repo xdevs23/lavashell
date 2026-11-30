@@ -46,6 +46,18 @@ let
         # https://rustsec.org/advisories/RUSTSEC-2026-0372.html
         "RUSTSEC-2026-0372"
       ];
+  fuzzTargetsPolicy = {
+    ignoredAdvisories = [ ];
+    licenses = {
+      unused-allowed-license = "allow";
+      exceptions = [
+        {
+          crate = "libfuzzer-sys";
+          allow = [ "NCSA" ];
+        }
+      ];
+    };
+  };
   auditPolicies = {
     main = {
       ignoredAdvisories = zbusAdvisories;
@@ -55,18 +67,8 @@ let
       ignoredAdvisories = [ ];
       licenses.unused-allowed-license = "allow";
     };
-    hostingProtocolFuzz = {
-      ignoredAdvisories = [ ];
-      licenses = {
-        unused-allowed-license = "allow";
-        exceptions = [
-          {
-            crate = "libfuzzer-sys";
-            allow = [ "NCSA" ];
-          }
-        ];
-      };
-    };
+    drawImageFuzz = fuzzTargetsPolicy;
+    hostingProtocolFuzz = fuzzTargetsPolicy;
   };
   workspaces =
     assert lib.assertMsg (lib.attrNames auditPolicies == lib.attrNames cargoWorkspaces)

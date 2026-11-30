@@ -16,6 +16,7 @@ icu_locale_core.workspace = true
 inventory.workspace = true
 lavashell-actor.workspace = true
 lavashell-core.workspace = true
+lavashell-draw.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-platform.workspace = true
 lavashell-renderer.workspace = true
@@ -28,4 +29,5 @@ unicode-segmentation.workspace = true
 [dev-dependencies]
 accesskit_consumer.workspace = true
 lavashell-platform = { workspace = true, features = ["test-support"] }
+lavashell-store.workspace = true
 lavashell-test-fixtures.workspace = true

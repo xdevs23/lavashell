@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::test_error::TestError;
 use std::num::NonZeroU64;
 
+type Imported = Result<(ForeignSampling, vk::ImageUsageFlags), StreamRejection>;
+
 const SAMPLED: vk::FormatFeatureFlags = vk::FormatFeatureFlags::SAMPLED_IMAGE;
+const THROUGH_EXTERNAL_FORMAT: Imported = Ok((
+    ForeignSampling::ExternalFormat,
+    vk::ImageUsageFlags::SAMPLED,
+));
+const NEEDS_YCBCR_CONVERSION: StreamRejection =
+    StreamRejection::BufferFormat(UnsampledFormat::NeedsYcbcrConversion);
 
 fn foreign_format(
     format: vk::Format,
@@ -21,100 +28,73 @@ fn foreign_format(
     }
 }
 
-fn external(format: &ForeignFormat) -> Result<skvk::YcbcrConversionInfo, TestError> {
-    let import = import_format(format, true).map_err(TestError::Rejected)?;
-    assert_eq!(import.sampling(), ForeignSampling::ExternalFormat);
-    assert_eq!(import.skia_format(), skvk::Format::UNDEFINED);
-    assert_eq!(import.usage(), vk::ImageUsageFlags::SAMPLED);
-    import
-        .conversion()
-        .ok_or(TestError::Missing("YCbCr conversion"))
+fn import(foreign: &ForeignFormat, converts: bool) -> Imported {
+    ImportFormat::of(foreign, converts).map(|format| (format.sampling(), format.usage()))
 }
 
 #[test]
-fn memory_of_the_rgba_format_imports_without_a_conversion_on_every_device() -> Result<(), TestError>
-{
+fn memory_of_the_rgba_format_imports_without_a_conversion_on_every_device() {
     let rgba = foreign_format(vk::Format::R8G8B8A8_UNORM, 1, SAMPLED);
     let transfer = vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST;
-    for ycbcr_conversion in [true, false] {
-        let format = import_format(&rgba, ycbcr_conversion).map_err(TestError::Rejected)?;
-        assert_eq!(format.sampling(), ForeignSampling::ReportedFormat);
-        assert_eq!(format.skia_format(), skvk::Format::R8G8B8A8_UNORM);
-        assert_eq!(format.usage(), vk::ImageUsageFlags::SAMPLED | transfer);
-        assert!(format.conversion().is_none());
+    for converts in [true, false] {
+        let imported = import(&rgba, converts);
+        let sampled_and_copied = vk::ImageUsageFlags::SAMPLED | transfer;
+        assert_eq!(
+            imported,
+            Ok((ForeignSampling::ReportedFormat, sampled_and_copied))
+        );
     }
-    Ok(())
 }
 
 #[test]
-fn memory_in_ycbcr_imports_with_the_conversion_suggested_by_the_driver() -> Result<(), TestError> {
+fn memory_in_ycbcr_imports_with_the_conversion_suggested_by_the_driver() {
     let features = SAMPLED
         | vk::FormatFeatureFlags::MIDPOINT_CHROMA_SAMPLES
-        | vk::FormatFeatureFlags::SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER
-        | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR;
+        | vk::FormatFeatureFlags::SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER;
     let ycbcr = ForeignFormat {
         components: vk::ComponentMapping {
-            r: vk::ComponentSwizzle::IDENTITY,
-            g: vk::ComponentSwizzle::IDENTITY,
-            b: vk::ComponentSwizzle::IDENTITY,
             a: vk::ComponentSwizzle::ONE,
+            ..vk::ComponentMapping::default()
         },
         model: vk::SamplerYcbcrModelConversion::YCBCR_709,
         range: vk::SamplerYcbcrRange::ITU_NARROW,
         chroma_offsets: [vk::ChromaLocation::MIDPOINT; 2],
         ..foreign_format(vk::Format::G8_B8R8_2PLANE_420_UNORM, 0x3231_564e, features)
     };
-    let conversion = external(&ycbcr)?;
-    assert_eq!(conversion.format(), skvk::Format::UNDEFINED);
-    assert_eq!(conversion.external_format(), 0x3231_564e);
-    assert_eq!(
-        conversion.model(),
-        skvk::SamplerYcbcrModelConversion::YCBCR_709
-    );
-    assert_eq!(conversion.range(), skvk::SamplerYcbcrRange::ITU_NARROW);
-    assert_eq!(conversion.x_chroma_offset(), skvk::ChromaLocation::MIDPOINT);
-    assert_eq!(conversion.y_chroma_offset(), skvk::ChromaLocation::MIDPOINT);
-    assert_eq!(conversion.chroma_filter(), skvk::Filter::LINEAR);
-    assert_eq!(conversion.force_explicit_reconstruction(), vk::FALSE);
-    let components = conversion.components();
-    let identity = skvk::ComponentSwizzle::VK_COMPONENT_SWIZZLE_IDENTITY;
-    assert_eq!([components.r, components.g, components.b], [identity; 3]);
-    assert_eq!(
-        components.a,
-        skvk::ComponentSwizzle::VK_COMPONENT_SWIZZLE_ONE
-    );
-    assert!(conversion.supports_linear_filter());
-    Ok(())
+    assert_eq!(import(&ycbcr, true), THROUGH_EXTERNAL_FORMAT);
 }
 
 #[test]
-fn memory_without_a_vulkan_format_imports_with_the_conversion_of_its_external_format()
--> Result<(), TestError> {
-    let features = SAMPLED | vk::FormatFeatureFlags::COSITED_CHROMA_SAMPLES;
-    let undefined = ForeignFormat {
-        model: vk::SamplerYcbcrModelConversion::RGB_IDENTITY,
-        range: vk::SamplerYcbcrRange::ITU_FULL,
-        chroma_offsets: [vk::ChromaLocation::COSITED_EVEN; 2],
-        ..foreign_format(vk::Format::UNDEFINED, 0x22, features)
-    };
-    let conversion = external(&undefined)?;
-    assert_eq!(conversion.external_format(), 0x22);
-    assert_eq!(
-        conversion.model(),
-        skvk::SamplerYcbcrModelConversion::RGB_IDENTITY
+fn memory_without_a_vulkan_format_imports_with_the_conversion_of_its_external_format() {
+    let undefined = foreign_format(
+        vk::Format::UNDEFINED,
+        0x22,
+        SAMPLED | vk::FormatFeatureFlags::COSITED_CHROMA_SAMPLES,
     );
-    assert_eq!(conversion.range(), skvk::SamplerYcbcrRange::ITU_FULL);
-    assert_eq!(
-        conversion.x_chroma_offset(),
-        skvk::ChromaLocation::COSITED_EVEN
+    assert_eq!(import(&undefined, true), THROUGH_EXTERNAL_FORMAT);
+}
+
+#[test]
+fn memory_of_another_vulkan_format_in_rgb_imports_with_the_conversion_of_its_external_format() {
+    let half_float = foreign_format(vk::Format::R16G16B16A16_SFLOAT, 0x16, SAMPLED);
+    assert_eq!(import(&half_float, true), THROUGH_EXTERNAL_FORMAT);
+}
+
+#[test]
+fn memory_in_a_vulkan_ycbcr_format_without_an_external_format_samples_its_reported_format() {
+    let ycbcr = foreign_format(
+        vk::Format::G8_B8R8_2PLANE_420_UNORM,
+        0,
+        SAMPLED | vk::FormatFeatureFlags::MIDPOINT_CHROMA_SAMPLES,
     );
+    let imported = import(&ycbcr, true);
     assert_eq!(
-        conversion.y_chroma_offset(),
-        skvk::ChromaLocation::COSITED_EVEN
+        imported,
+        Ok((
+            ForeignSampling::ReportedFormat,
+            vk::ImageUsageFlags::SAMPLED
+        ))
     );
-    assert_eq!(conversion.chroma_filter(), skvk::Filter::NEAREST);
-    assert!(!conversion.supports_linear_filter());
-    Ok(())
 }
 
 #[test]
@@ -127,42 +107,53 @@ fn a_device_without_ycbcr_conversion_rejects_the_memory_that_needs_one() {
     let undefined = foreign_format(vk::Format::UNDEFINED, 0x22, SAMPLED);
     let half_float = foreign_format(vk::Format::R16G16B16A16_SFLOAT, 0x16, SAMPLED);
     for format in [ycbcr, undefined, half_float] {
-        let rejection = import_format(&format, false).err();
-        assert_eq!(rejection, Some(NEEDS_YCBCR_CONVERSION));
+        assert_eq!(import(&format, false), Err(NEEDS_YCBCR_CONVERSION));
     }
 }
 
 #[test]
-fn memory_of_another_vulkan_format_in_rgb_imports_with_the_conversion_of_its_external_format()
--> Result<(), TestError> {
-    let half_float = foreign_format(vk::Format::R16G16B16A16_SFLOAT, 0x16, SAMPLED);
-    let conversion = external(&half_float)?;
-    assert_eq!(conversion.external_format(), 0x16);
-    assert_eq!(
-        conversion.model(),
-        skvk::SamplerYcbcrModelConversion::RGB_IDENTITY
-    );
-    Ok(())
-}
-
-#[test]
-fn memory_described_with_values_unknown_to_skia_is_unusable() {
+fn memory_described_with_values_vulkan_does_not_define_is_unusable() {
+    let described = foreign_format(vk::Format::UNDEFINED, 0x22, SAMPLED);
     let unknown_model = ForeignFormat {
         model: vk::SamplerYcbcrModelConversion::from_raw(77),
-        ..foreign_format(vk::Format::UNDEFINED, 0x22, SAMPLED)
+        ..described
+    };
+    let unknown_range = ForeignFormat {
+        range: vk::SamplerYcbcrRange::from_raw(5),
+        ..described
+    };
+    let unknown_chroma_offset = ForeignFormat {
+        chroma_offsets: [
+            vk::ChromaLocation::MIDPOINT,
+            vk::ChromaLocation::from_raw(3),
+        ],
+        ..described
     };
     let unknown_swizzle = ForeignFormat {
         components: vk::ComponentMapping {
             r: vk::ComponentSwizzle::from_raw(9),
-            g: vk::ComponentSwizzle::IDENTITY,
-            b: vk::ComponentSwizzle::IDENTITY,
-            a: vk::ComponentSwizzle::IDENTITY,
+            ..vk::ComponentMapping::default()
         },
-        ..foreign_format(vk::Format::UNDEFINED, 0x22, SAMPLED)
+        ..described
     };
-    let without_external_format = foreign_format(vk::Format::UNDEFINED, 0, SAMPLED);
-    for format in [unknown_model, unknown_swizzle, without_external_format] {
-        let rejection = import_format(&format, true).err();
-        assert_eq!(rejection, Some(StreamRejection::UnusableBuffer));
+    for format in [
+        unknown_model,
+        unknown_range,
+        unknown_chroma_offset,
+        unknown_swizzle,
+    ] {
+        assert_eq!(import(&format, true), Err(StreamRejection::UnusableBuffer));
+    }
+}
+
+#[test]
+fn memory_without_any_format_is_unusable_whatever_it_samples() {
+    let chroma = vk::FormatFeatureFlags::MIDPOINT_CHROMA_SAMPLES;
+    for features in [SAMPLED, SAMPLED | chroma] {
+        let formatless = foreign_format(vk::Format::UNDEFINED, 0, features);
+        assert_eq!(
+            import(&formatless, true),
+            Err(StreamRejection::UnusableBuffer)
+        );
     }
 }

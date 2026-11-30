@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io, iter};
 
+use lavashell_enum_values::enum_with_values;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use quote::{format_ident, quote};
 use serde::Deserialize;
@@ -94,11 +95,17 @@ struct DependencyTable {
     dev_dependencies: BTreeMap<String, DependencyRequest>,
 }
 
+const STORE_CRATE: &str = "lavashell-store";
+
 // https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#development-dependencies
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DependencyKind {
-    Normal,
-    Development,
+enum_with_values! {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum DependencyKind {
+        Normal,
+        Development,
+    }
+
+    const ALL;
 }
 
 #[derive(Deserialize)]
@@ -150,11 +157,15 @@ struct LocalCrate {
     optional: bool,
 }
 
+struct Listing {
+    kind: DependencyKind,
+    targets: Option<Vec<TokenStream>>,
+}
+
 struct RegisteringCrate {
     name: String,
     enabling_features: Option<BTreeSet<String>>,
-    enabling_targets: Option<Vec<TokenStream>>,
-    kind: DependencyKind,
+    listings: Vec<Listing>,
 }
 
 #[derive(Default)]
@@ -196,6 +207,7 @@ impl Registrations {
             let extended = (parents.iter())
                 .filter(|parent| dependency.extends(parent))
                 .max_by_key(|parent| parent.name.len());
+            let uses_the_store = (parents.iter()).any(|parent| parent.name == STORE_CRATE);
             match (dependency.registers_itself(), extended) {
                 (true, Some(parent))
                     if !manifest.lists_wherever(&parent.name, &dependency.name) =>
@@ -210,16 +222,15 @@ impl Registrations {
                     name: dependency.name.clone(),
                     enabling_features: (dependency.optional)
                         .then(|| manifest.features_enabling(&dependency.name)),
-                    enabling_targets: manifest
-                        .targets_enabling(&dependency.name, &manifest_of(crate_directory))?,
-                    kind: manifest.kind_of(&dependency.name),
+                    listings: manifest
+                        .listings_of(&dependency.name, &manifest_of(crate_directory))?,
                 }),
-                (false, Some(extended)) => missing.push(MissingRegistration {
+                (false, Some(extended)) if uses_the_store => missing.push(MissingRegistration {
                     dependent: dependency.name.clone(),
                     extended: extended.name.clone(),
                     register_file: dependency.register_file(),
                 }),
-                (false, None) => {}
+                (false, _) => {}
             }
         }
         if !missing.is_empty() {
@@ -236,14 +247,18 @@ impl Registrations {
             let name = format_ident!("{}", registering.name.replace('-', "_"));
             let feature_gate = (registering.enabling_features.as_ref())
                 .map(|features| quote! { #[cfg(any(#(feature = #features),*))] });
-            let target_gate = (registering.enabling_targets.as_ref())
-                .map(|targets| quote! { #[cfg(any(#(#targets),*))] });
-            let test_gate =
-                (registering.kind == DependencyKind::Development).then(|| quote! { #[cfg(test)] });
-            quote! { #test_gate #feature_gate #target_gate #name::register::register(store); }
+            let listing_gate = match registering.listings.as_slice() {
+                [only] => only.gates(),
+                listings => {
+                    let predicates = listings.iter().map(Listing::predicate);
+                    quote! { #[cfg(any(#(#predicates),*))] }
+                }
+            };
+            quote! { #feature_gate #listing_gate #name::register::register(store); }
         });
+        let store_crate = format_ident!("{}", STORE_CRATE.replace('-', "_"));
         quote! {
-            fn register_all(store: &mut lavashell_store::Store) {
+            fn register_all(store: &mut #store_crate::Store) {
                 #(#calls)*
             }
         }
@@ -329,7 +344,36 @@ impl Workspace {
     }
 }
 
+impl Listing {
+    fn targets_predicate(&self) -> TokenStream {
+        (self.targets.as_ref())
+            .map_or_else(|| quote! { all() }, |targets| quote! { any(#(#targets),*) })
+    }
+
+    fn predicate(&self) -> TokenStream {
+        let targets = self.targets_predicate();
+        match self.kind {
+            DependencyKind::Normal => targets,
+            DependencyKind::Development => quote! { all(test, #targets) },
+        }
+    }
+
+    fn gates(&self) -> TokenStream {
+        let test_gate = (self.kind == DependencyKind::Development).then(|| quote! { #[cfg(test)] });
+        let targets = self.targets.as_ref();
+        let target_gate = targets.map(|targets| quote! { #[cfg(any(#(#targets),*))] });
+        quote! { #test_gate #target_gate }
+    }
+}
+
 impl DependencyTable {
+    fn lists_as(&self, dependency: &str, kind: DependencyKind) -> bool {
+        match kind {
+            DependencyKind::Normal => self.dependencies.contains_key(dependency),
+            DependencyKind::Development => self.dev_dependencies.contains_key(dependency),
+        }
+    }
+
     fn listed(&self, kind: DependencyKind) -> impl Iterator<Item = (&String, &DependencyRequest)> {
         let development = (kind == DependencyKind::Development).then_some(&self.dev_dependencies);
         (self.dependencies.iter()).chain(development.into_iter().flatten())
@@ -361,18 +405,40 @@ impl Manifest {
     }
 
     // https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#platform-specific-dependencies
-    fn targets_enabling(
+    fn listings_of(
         &self,
         dependency: &str,
         manifest: &Path,
-    ) -> Result<Option<Vec<TokenStream>>, RegistrationError> {
-        (self.targets_listing(dependency, self.kind_of(dependency)))
-            .map(|targets| {
-                (targets.into_iter())
-                    .map(|target| cfg_predicate(target, dependency, manifest))
-                    .collect()
+    ) -> Result<Vec<Listing>, RegistrationError> {
+        let listing = |kind| -> Option<Result<Listing, RegistrationError>> {
+            let targets: Vec<&str> = (self.target.iter())
+                .filter(|(_, table)| table.lists_as(dependency, kind))
+                .map(|(target, _)| target.as_str())
+                .collect();
+            let everywhere = self.own.lists_as(dependency, kind);
+            (everywhere || !targets.is_empty()).then(|| {
+                let targets = (!everywhere)
+                    .then(|| {
+                        (targets.into_iter())
+                            .map(|target| cfg_predicate(target, dependency, manifest))
+                            .collect()
+                    })
+                    .transpose()?;
+                Ok(Listing { kind, targets })
             })
-            .transpose()
+        };
+        let listings = (DependencyKind::ALL.into_iter())
+            .filter_map(listing)
+            .collect::<Result<Vec<_>, _>>()?;
+        let listed_everywhere = (listings.iter())
+            .find(|listing| listing.kind == DependencyKind::Normal && listing.targets.is_none());
+        Ok(match listed_everywhere {
+            Some(everywhere) => vec![Listing {
+                kind: everywhere.kind,
+                targets: None,
+            }],
+            None => listings,
+        })
     }
 
     fn targets_listing(&self, dependency: &str, kind: DependencyKind) -> Option<BTreeSet<&str>> {

@@ -8,14 +8,12 @@ use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::surface::{SurfaceId, SurfaceIds};
-use lavashell_core::units::Density;
 use lavashell_core::view::{FrameError, TextMeasurer, View};
 use lavashell_error_chain::message_chain;
 use lavashell_runtime::scene_pipeline::{BuilderReport, ScenePipeline};
 use lavashell_runtime::scheduler::FrameSequence;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 #[derive(Resource)]
 pub struct OverlayFrame {
@@ -29,8 +27,8 @@ pub struct OverlayFrame {
 #[derive(Clone, Copy)]
 pub(super) struct SentFrame {
     pub(super) sequence: u64,
-    pub(super) density: Density,
-    pub(super) presentation: Duration,
+    pub(super) viewport: Viewport,
+    pub(super) timing: FrameTime,
 }
 
 impl OverlayFrame {
@@ -94,8 +92,8 @@ impl OverlayFrame {
         }
         let sent = SentFrame {
             sequence: self.sequence,
-            density: viewport.density,
-            presentation: timing.presentation,
+            viewport,
+            timing,
         };
         let _earlier_frame_with_the_same_end_is_superseded = self.sent.insert(end, sent);
         Ok(())

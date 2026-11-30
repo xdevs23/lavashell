@@ -4,18 +4,14 @@ use crate::{
     StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use erased_renderer::ErasedRenderer;
-use lavashell_core::frame::FrameTime;
+use lavashell_core::frame::{FrameTime, ThreadCpuClockError};
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
+use lavashell_draw::{PathData, ReadbackPixels, ReadbackRequest};
 use lavashell_error_chain::erased_failure::ErasedCause;
 use lavashell_platform_native_window::NativeWindow;
 use lavashell_renderer::RendererFailure;
-use lavashell_renderer::skia::{Canvas, Path};
-use lavashell_renderer::text::TextRendering;
-use std::any::Any;
-use std::convert;
-use std::marker::PhantomData;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -32,15 +28,12 @@ trait NativeWindowRenderer:
         Error = RendererFailure,
         DrawError = RendererFailure,
         CommitError = RendererFailure,
+        CarriedStreams = (),
     >
 {
     fn into_boxed_reattachments(
         self: Box<Self>,
     ) -> Vec<Reattach<AnyControl, Arc<dyn NativeWindow>>>;
-
-    fn carry_over_streams_of(&mut self, lost: &mut dyn NativeWindowRenderer);
-
-    fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
 impl<R> NativeWindowRenderer for R
@@ -52,22 +45,13 @@ where
             Error = RendererFailure,
             DrawError = RendererFailure,
             CommitError = RendererFailure,
-        > + 'static,
+            CarriedStreams = (),
+        >,
 {
     fn into_boxed_reattachments(
         self: Box<Self>,
     ) -> Vec<Reattach<AnyControl, Arc<dyn NativeWindow>>> {
         (*self).into_reattachments()
-    }
-
-    fn carry_over_streams_of(&mut self, lost: &mut dyn NativeWindowRenderer) {
-        if let Some(lost) = lost.as_any_mut().downcast_mut::<Self>() {
-            self.carry_over_streams(lost);
-        }
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
     }
 }
 
@@ -82,14 +66,15 @@ pub struct RegisteredBackend {
 impl RegisteredBackend {
     pub fn new<B, W>(backend: B, window: W) -> Self
     where
-        B: RendererBackend<StartError: ErasedCause>,
-        B::Renderer<AnyControl>: SurfaceRenderer<
+        B: RendererBackend<AnyControl, StartError: ErasedCause>,
+        B::Renderer: SurfaceRenderer<
                 AnyControl,
                 B::Surface,
                 B::Streams,
                 Error: ErasedCause,
                 DrawError: ErasedCause,
                 CommitError: ErasedCause,
+                CarriedStreams = (),
             >,
         W: Fn(Arc<dyn NativeWindow>) -> B::Surface + Clone + Send + 'static,
     {
@@ -109,72 +94,64 @@ impl RegisteredBackend {
 impl Backend for RegisteredBackend {
     type Surface = Arc<dyn NativeWindow>;
     type Streams = ();
-}
-
-impl RendererBackend for RegisteredBackend {
-    type Renderer<C: SurfaceControl> = RegisteredRenderer<C>;
-    type StartError = RendererFailure;
 
     fn shows_scene(&self) -> bool {
         self.shows_scene
     }
+}
 
-    fn start<C: SurfaceControl>(
-        &self,
-        setup: &RendererSetup,
-    ) -> Result<RegisteredRenderer<C>, RendererFailure> {
+impl RendererBackend<AnyControl> for RegisteredBackend {
+    type Renderer = RegisteredRenderer;
+    type StartError = RendererFailure;
+
+    fn start(&self, setup: &RendererSetup) -> Result<RegisteredRenderer, RendererFailure> {
         Ok(RegisteredRenderer {
             renderer: (self.start)(setup)?,
-            control: PhantomData,
         })
     }
 }
 
-pub struct RegisteredRenderer<C> {
+pub struct RegisteredRenderer {
     renderer: Box<dyn NativeWindowRenderer>,
-    control: PhantomData<fn() -> C>,
 }
 
-impl<C: SurfaceControl> SurfaceRenderer<C, Arc<dyn NativeWindow>, ()> for RegisteredRenderer<C> {
+impl SurfaceRenderer<AnyControl, Arc<dyn NativeWindow>, ()> for RegisteredRenderer {
     type Error = RendererFailure;
     type DrawError = RendererFailure;
     type CommitError = RendererFailure;
+    type CarriedStreams = ();
 
-    fn text_rendering(&self) -> TextRendering {
-        self.renderer.text_rendering()
+    fn attach(
+        &mut self,
+        attach: Attach<AnyControl, Arc<dyn NativeWindow>>,
+    ) -> Result<(), RendererFailure> {
+        self.renderer.attach(attach)
     }
 
-    fn attach(&mut self, attach: Attach<C, Arc<dyn NativeWindow>>) -> Result<(), RendererFailure> {
-        self.renderer.attach(attach.map_control(AnyControl::new))
+    fn into_reattachments(self) -> Vec<Reattach<AnyControl, Arc<dyn NativeWindow>>> {
+        self.renderer.into_boxed_reattachments()
     }
 
-    fn into_reattachments(self) -> Vec<Reattach<C, Arc<dyn NativeWindow>>> {
-        (self.renderer.into_boxed_reattachments().into_iter())
-            .filter_map(|Reattach { attach, outline }| {
-                let attach = attach.try_map_control(AnyControl::into_inner)?;
-                Some(Reattach { attach, outline })
-            })
-            .collect()
+    fn take_streams(&mut self) {
+        self.renderer.take_streams();
     }
 
-    fn carry_over_streams(&mut self, lost: &mut Self) {
-        self.renderer.carry_over_streams_of(&mut *lost.renderer);
+    fn adopt_streams(&mut self, streams: ()) {
+        self.renderer.adopt_streams(streams);
     }
 
-    fn retire(&mut self, surface: SurfaceId) -> Option<C> {
-        self.renderer
-            .retire(surface)
-            .and_then(AnyControl::into_inner)
+    fn retire(&mut self, surface: SurfaceId) -> Option<AnyControl> {
+        self.renderer.retire(surface)
     }
 
-    fn control_mut(&mut self, surface: SurfaceId) -> Option<&mut C> {
-        (self.renderer.control_mut(surface)).and_then(AnyControl::downcast_mut)
+    fn control_mut(&mut self, surface: SurfaceId) -> Option<&mut AnyControl> {
+        self.renderer.control_mut(surface)
     }
 
     fn set_outline(
         &mut self,
         surface: SurfaceId,
-        outline: Option<Path>,
+        outline: Option<PathData>,
     ) -> Result<(), RendererFailure> {
         self.renderer.set_outline(surface, outline)
     }
@@ -225,7 +202,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, Arc<dyn NativeWindow>, ()> for Regist
     }
 }
 
-pub struct AnyControl(Box<dyn ErasedControl>);
+pub struct AnyControl(Box<dyn SurfaceControl<Error = RendererFailure, Message = QueuedMessage>>);
 
 pub struct QueuedMessage;
 
@@ -234,37 +211,6 @@ impl AnyControl {
         let (sender, messages) = mpsc::channel();
         (Self(Box::new(Erased { control, messages })), sender)
     }
-
-    fn new<C: SurfaceControl>(control: C) -> Self {
-        let keep: fn(Self) -> Self = convert::identity;
-        let erase: fn(C) -> Self = |control| Self::with_messages(control).0;
-        passed_through_or(keep, erase)(control)
-    }
-
-    fn into_inner<C: SurfaceControl>(self) -> Option<C> {
-        let keep: fn(Self) -> Option<Self> = Some;
-        let unwrap: fn(Self) -> Option<C> = |control| {
-            let erased: Box<Erased<C>> = control.0.into_any().downcast().ok()?;
-            Some(erased.control)
-        };
-        passed_through_or(keep, unwrap)(self)
-    }
-
-    fn downcast_mut<C: SurfaceControl>(&mut self) -> Option<&mut C> {
-        let keep: for<'a> fn(&'a mut Self) -> Option<&'a mut Self> = |control| Some(control);
-        let unwrap: for<'a> fn(&'a mut Self) -> Option<&'a mut C> = |control| {
-            let erased: &mut Erased<C> = control.0.as_any_mut().downcast_mut()?;
-            Some(&mut erased.control)
-        };
-        passed_through_or(keep, unwrap)(self)
-    }
-}
-
-fn passed_through_or<F: Copy + 'static>(passing_through: impl Any, erasing: F) -> F {
-    (&passing_through as &dyn Any)
-        .downcast_ref()
-        .copied()
-        .unwrap_or(erasing)
 }
 
 impl SurfaceControl for AnyControl {
@@ -287,15 +233,23 @@ impl SurfaceControl for AnyControl {
         self.0.before_present(frame);
     }
 
-    fn painted(&mut self, frame: &PresentFrame, canvas: &Canvas) -> Result<(), RendererFailure> {
-        self.0.painted(frame, canvas)
+    fn readback(&self) -> ReadbackRequest {
+        self.0.readback()
+    }
+
+    fn painted(
+        &mut self,
+        frame: &PresentFrame,
+        pixels: &ReadbackPixels,
+    ) -> Result<(), RendererFailure> {
+        self.0.painted(frame, pixels)
     }
 
     fn after_present(&mut self, outcome: FrameOutcome) {
         self.0.after_present(outcome);
     }
 
-    fn measured(&mut self, render_cpu: Option<Duration>) {
+    fn measured(&mut self, render_cpu: Result<Duration, ThreadCpuClockError>) {
         self.0.measured(render_cpu);
     }
 
@@ -304,25 +258,9 @@ impl SurfaceControl for AnyControl {
     }
 }
 
-trait ErasedControl: SurfaceControl<Error = RendererFailure, Message = QueuedMessage> {
-    fn as_any_mut(&mut self) -> &mut dyn Any;
-
-    fn into_any(self: Box<Self>) -> Box<dyn Any>;
-}
-
 struct Erased<C: SurfaceControl> {
     control: C,
     messages: mpsc::Receiver<C::Message>,
-}
-
-impl<C: SurfaceControl> ErasedControl for Erased<C> {
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-
-    fn into_any(self: Box<Self>) -> Box<dyn Any> {
-        self
-    }
 }
 
 impl<C: SurfaceControl> SurfaceControl for Erased<C> {
@@ -347,9 +285,17 @@ impl<C: SurfaceControl> SurfaceControl for Erased<C> {
         self.control.before_present(frame);
     }
 
-    fn painted(&mut self, frame: &PresentFrame, canvas: &Canvas) -> Result<(), RendererFailure> {
+    fn readback(&self) -> ReadbackRequest {
+        self.control.readback()
+    }
+
+    fn painted(
+        &mut self,
+        frame: &PresentFrame,
+        pixels: &ReadbackPixels,
+    ) -> Result<(), RendererFailure> {
         self.control
-            .painted(frame, canvas)
+            .painted(frame, pixels)
             .map_err(RendererFailure::of)
     }
 
@@ -357,7 +303,7 @@ impl<C: SurfaceControl> SurfaceControl for Erased<C> {
         self.control.after_present(outcome);
     }
 
-    fn measured(&mut self, render_cpu: Option<Duration>) {
+    fn measured(&mut self, render_cpu: Result<Duration, ThreadCpuClockError>) {
         self.control.measured(render_cpu);
     }
 

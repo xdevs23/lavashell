@@ -35,8 +35,6 @@ pub enum Error {
     RemovedBufferId(#[source] std::io::Error),
     #[error("cannot read the crop of a frame of a stream")]
     FrameCrop(#[source] MediaError),
-    #[error("a length of the crop of a frame of a stream is negative")]
-    CropLength(#[source] std::num::TryFromIntError),
     #[error("cannot check whether the producer of a stream has written a frame")]
     PollAcquireFence(#[source] rustix::io::Errno),
     #[error("the Vulkan device cannot import the frames of streams")]
@@ -45,8 +43,6 @@ pub enum Error {
     BufferProperties(#[source] PropertiesError),
     #[error("cannot import the buffer of a frame of a stream")]
     ImportBuffer(#[source] RendererError),
-    #[error("cannot wrap the import of a frame of a stream for Skia")]
-    WrapImport(#[source] RendererError),
     #[error("cannot hand the frames of streams back to their producers")]
     HandBack(#[source] ReleaseError),
     #[error("cannot copy the release fence for a frame from a stream")]

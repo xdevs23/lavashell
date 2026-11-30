@@ -26,6 +26,19 @@ impl Layer {
     }
 }
 
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    pub enum LayerRun {
+        Build,
+        Test,
+    }
+
+    pub const ALL;
+}
+
+pub type RunActivations = BTreeMap<LayerRun, FeatureActivations>;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StubTarget {
     pub path: String,
@@ -83,7 +96,7 @@ pub struct ProjectionFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine_lock: Option<CargoLock>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub features: Option<FeatureActivations>,
+    pub features: Option<RunActivations>,
 }
 
 impl ProjectionFile {

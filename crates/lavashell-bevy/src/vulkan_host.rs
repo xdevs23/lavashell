@@ -142,7 +142,7 @@ pub(crate) unsafe fn wrap_external_image(
         memory_flags: wgpu::hal::MemoryFlags::empty(),
         view_formats: Vec::new(),
     };
-    let keep_alive = image.image().clone();
+    let keep_alive = image.keep_alive();
     // SAFETY: wgpu 26 returns the wgpu-hal device of a wgpu device only through `as_hal`, which is unsafe. This
     // function uses the guard only to wrap an image and destroys nothing through it. The guard is dropped before the
     // next call into wgpu.
@@ -151,11 +151,11 @@ pub(crate) unsafe fn wrap_external_image(
     // SAFETY: wgpu-hal 26 wraps an image created outside wgpu only through `texture_from_raw`, which is unsafe. The
     // image is a single-sample 2D image with one mip level and one layer. Its format, extent and usage match
     // `hal_descriptor`, as checked at the start of this function. The image has no mutable format, and
-    // `hal_descriptor` lists no view formats. The drop callback contains an `Arc` of the image until wgpu-hal drops
-    // the texture.
+    // `hal_descriptor` lists no view formats. The drop callback contains a keep-alive of the image until wgpu-hal
+    // drops the texture.
     let hal = unsafe {
         device.texture_from_raw(
-            image.image().handle(),
+            image.handle(),
             &hal_descriptor,
             Some(Box::new(move || drop(keep_alive))),
         )

@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::error::NativeMethodError;
-use lavashell_actor::{Closed, Merge, MergeEffect, Receiver};
-use lavashell_aosp::HostLink;
+use crate::pane_feed::app_fed_by;
+use lavashell_actor::{Merge, MergeEffect, Receiver};
 use lavashell_core::prelude::*;
-use lavashell_runtime::App;
+use lavashell_renderer::DrawFailures;
 use lavashell_runtime::window::Window;
-use lavashell_test_fixtures::facts;
-use std::cell::Cell;
-use std::rc::Rc;
+use lavashell_runtime::{App, SetupError};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pane {
@@ -28,27 +25,18 @@ impl Merge for Pane {
     }
 }
 
-pub fn run_pane(
+pub fn pane_app(
     size: Size,
     requested: Receiver<Pane>,
-    link: HostLink,
-) -> Result<(), NativeMethodError> {
+    delivered: impl Fn(DrawFailures) + 'static,
+) -> Result<App, SetupError> {
     let shown = State::new(Pane::Empty);
-    let showing = shown.clone();
-    let closed = Rc::new(Cell::new(false));
-    let closing = closed.clone();
-    let mut app = App::new()
-        .facts(facts())
-        .on_frame(move |_| match requested.take_arrived() {
-            Ok(panes) => panes.into_iter().for_each(|pane| showing.set(pane)),
-            Err(Closed) => closing.set(true),
-        })
-        .exit_when(move || closed.get());
+    let composed = shown.clone();
     let window = Window::new("Stream round trip", "org.lavashell.surfacestream")
         .size(size.width, size.height);
-    (app.window(window, move |ui| compose(ui, &shown, size)))
-        .map_err(NativeMethodError::AddWindow)?;
-    lavashell::run(app, link).map_err(NativeMethodError::Run)
+    app_fed_by(requested, shown, window, delivered, move |ui| {
+        compose(ui, &composed, size);
+    })
 }
 
 fn compose(ui: &mut Ui, shown: &State<Pane>, size: Size) {

@@ -14,7 +14,7 @@ use crate::scene::Brush;
 use crate::scene::tree::Presence;
 use crate::shape::Corners;
 use crate::ui::{ModifierElement, Node, Ui};
-use crate::units::{Dp, Fraction, NonNegativeDp};
+use crate::units::{Fraction, NonNegativeDp};
 pub(super) use changing::Changing;
 pub(super) use departure::Departure;
 pub(super) use registry::Transitions;
@@ -151,14 +151,8 @@ impl Composite for Visual {
     }
 
     fn with_parts(&self, parts: VisualParts) -> Self {
-        let rect = parts.rect;
         Self {
-            rect: Rect::new(
-                rect.x,
-                rect.y,
-                rect.width.max(Dp::ZERO),
-                rect.height.max(Dp::ZERO),
-            ),
+            rect: parts.rect,
             presence: parts.presence,
             appearance: parts.appearance,
         }
@@ -454,23 +448,4 @@ fn first<'a, T>(
     value: impl Fn(&'a ModifierElement) -> Option<T>,
 ) -> Option<(usize, T)> {
     (elements.iter().enumerate()).find_map(|(step, element)| value(element).map(|v| (step, v)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::units::DpExt;
-
-    #[test]
-    fn an_animated_size_below_zero_collapses_to_zero_instead_of_mirroring() {
-        let visual = Visual {
-            rect: Rect::new(1.dp(), 2.dp(), 30.dp(), 40.dp()),
-            presence: Presence::default(),
-            appearance: VisualAppearance::still(),
-        };
-        let mut parts = visual.parts();
-        parts.rect = Rect::new(1.dp(), 2.dp(), -5.dp(), -0.5.dp());
-        let moved = visual.with_parts(parts);
-        assert_eq!(moved.rect, Rect::new(1.dp(), 2.dp(), Dp::ZERO, Dp::ZERO));
-    }
 }

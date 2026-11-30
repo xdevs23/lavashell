@@ -24,7 +24,7 @@ use lavashell_core::platform::PlatformFacts;
 use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::view::View;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{Capability, Platform, PlatformLinks};
+use lavashell_platform::{Capability, PlatformLinks, RenderedPlatform};
 use lavashell_renderer::SystemFonts;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -83,7 +83,7 @@ impl RuntimeSetup {
 }
 
 #[derive(thiserror::Error)]
-pub enum RunError<P: Platform> {
+pub enum RunError<P: RenderedPlatform> {
     #[error("the app has not added a window, a layer or a session lock")]
     NoSurfaces,
     #[error("the platform does not support what the app uses: {}", registry::Listed(.0))]
@@ -114,7 +114,7 @@ pub enum RunError<P: Platform> {
     View(#[from] ViewError),
 }
 
-impl<P: Platform> fmt::Debug for RunError<P> {
+impl<P: RenderedPlatform> fmt::Debug for RunError<P> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (name, field): (&str, Option<&dyn fmt::Debug>) = match self {
             Self::NoSurfaces => ("NoSurfaces", None),
@@ -140,7 +140,7 @@ impl<P: Platform> fmt::Debug for RunError<P> {
     }
 }
 
-impl<P: Platform> NamesNextStep for RunError<P>
+impl<P: RenderedPlatform> NamesNextStep for RunError<P>
 where
     P::Error: NamesNextStep,
     PlatformRendererError<P>: NamesNextStep,
@@ -172,7 +172,7 @@ where
     }
 }
 
-pub fn run<P: Platform>(
+pub fn run<P: RenderedPlatform>(
     app: App,
     system_fonts: SystemFonts,
     platform_setup: P::Setup,
@@ -180,7 +180,7 @@ pub fn run<P: Platform>(
     run_with_backend::<P>(app, system_fonts, platform_setup, convert::identity)
 }
 
-pub fn run_with_backend<P: Platform>(
+pub fn run_with_backend<P: RenderedPlatform>(
     app: App,
     system_fonts: SystemFonts,
     platform_setup: P::Setup,
@@ -194,7 +194,7 @@ pub fn run_with_backend<P: Platform>(
     drive::<P>(setup, system_fonts, platform_setup, configure_backend)
 }
 
-pub(crate) fn drive<P: Platform>(
+pub(crate) fn drive<P: RenderedPlatform>(
     setup: RuntimeSetup,
     system_fonts: SystemFonts,
     platform_setup: P::Setup,

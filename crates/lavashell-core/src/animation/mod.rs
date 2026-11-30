@@ -7,6 +7,8 @@ mod keyframes;
 mod morph;
 mod motion_scale;
 mod motion_spec;
+#[cfg(test)]
+mod overshoot_tests;
 mod parts;
 #[cfg(test)]
 mod playing_tests;

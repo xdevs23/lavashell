@@ -15,6 +15,7 @@ in
   hosts = enumOf appDeclarations.hosts;
   launchKinds = enumOf appDeclarations.launchKinds;
   layers = enumOf contract.layers;
+  layerRuns = enumOf (builtins.attrNames contract.stub.activations);
   layerRoutes = enumOf [
     "registryOnly"
     "framework"

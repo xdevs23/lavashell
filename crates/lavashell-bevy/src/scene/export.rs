@@ -85,7 +85,7 @@ impl Slot {
         let image = Image::exportable(device, &description).map_err(Error::SceneImage)?;
         let commands = || Commands::new(device).map_err(Error::TransferCommands);
         Ok(Self {
-            setup: Transfer::new(image.image().clone(), commands()?).initialize()?,
+            setup: Transfer::Idle(commands()?).initialize(&image)?,
             release: Release::Ready(commands()?, image),
             texture: None,
         })

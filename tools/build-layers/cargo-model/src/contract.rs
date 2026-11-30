@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::projection::Layer;
+use crate::projection::{Layer, LayerRun};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -40,4 +40,5 @@ pub struct StubLayout {
     pub build_script: String,
     pub main_source: String,
     pub library_source: String,
+    pub activations: BTreeMap<LayerRun, String>,
 }

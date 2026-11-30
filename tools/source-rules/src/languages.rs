@@ -108,15 +108,6 @@ pub static RUST: Language = Language {
     necessary_comments: safety_comments,
 };
 
-pub static SKSL: Language = Language {
-    name: "SkSL",
-    grammar: tree_sitter_glsl::LANGUAGE_GLSL,
-    comments: COMMENT_NODES,
-    markers: SLASHES,
-    preamble: NO_PREAMBLE,
-    necessary_comments: no_necessary_comments,
-};
-
 pub static TOML: Language = Language {
     name: "TOML",
     grammar: tree_sitter_toml_ng::LANGUAGE,

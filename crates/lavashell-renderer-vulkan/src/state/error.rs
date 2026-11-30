@@ -4,6 +4,8 @@ use crate::Error;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::NumberError;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_renderer::FramePlanError;
+use lavashell_store::SelectionError;
 use std::convert::Infallible;
 
 #[derive(Debug, thiserror::Error)]
@@ -11,9 +13,9 @@ pub enum StateError {
     #[error("the Vulkan renderer could not start")]
     CreateRenderer(#[source] Error),
     #[error("the painter could not start")]
-    CreatePainter(#[source] Error),
-    #[error("the GPU profiler could not be created")]
-    CreateProfiler(#[source] Error),
+    CreatePainter(#[source] lavashell_renderer::Error),
+    #[error("no drawing backend registered for swapchain images could start")]
+    SelectDrawBackend(#[source] SelectionError<lavashell_draw::DrawError>),
     #[error("the Vulkan target of a surface could not be created")]
     CreateTarget(#[source] Error),
     #[error("the HDR metadata of a surface was rejected")]
@@ -39,9 +41,9 @@ pub enum StateError {
 impl NamesNextStep for StateError {
     fn next_step(&self) -> NextStep {
         match self {
+            Self::CreatePainter(error) => error.next_step(),
+            Self::SelectDrawBackend(error) => error.next_step(),
             Self::CreateRenderer(error)
-            | Self::CreatePainter(error)
-            | Self::CreateProfiler(error)
             | Self::CreateTarget(error)
             | Self::SetHdrMetadata(error)
             | Self::ReadContents(error)
@@ -88,8 +90,8 @@ pub enum FrameError<C> {
     State(#[from] StateError),
     #[error("a frame could not be drawn")]
     Draw(#[source] Error),
-    #[error("a frame could not be painted")]
-    Paint(#[source] lavashell_renderer::Error),
+    #[error("a frame could not be planned")]
+    Plan(#[source] FramePlanError<Error>),
     #[error("the platform could not prepare the present of a frame")]
     Control(#[source] C),
 }
@@ -99,7 +101,7 @@ impl<C: NamesNextStep> NamesNextStep for FrameError<C> {
         match self {
             Self::State(error) => error.next_step(),
             Self::Draw(error) => error.next_step(),
-            Self::Paint(error) => error.next_step(),
+            Self::Plan(error) => error.next_step(),
             Self::Control(error) => error.next_step(),
         }
     }
@@ -113,7 +115,7 @@ pub enum DrawError<C, S = Infallible> {
         "the frame was drawn, but the frames of the streams drawn by it could not be imported or returned"
     )]
     StreamsOfShownFrame {
-        drawn: Drawn,
+        drawn: Box<Drawn>,
         #[source]
         streams: Box<S>,
     },
@@ -139,7 +141,7 @@ impl<C, S> DrawError<C, S> {
         match (frame, streams) {
             (frame, Ok(())) => frame.map_err(Self::Frame),
             (Ok(drawn), Err(streams)) => Err(Self::StreamsOfShownFrame {
-                drawn,
+                drawn: Box::new(drawn),
                 streams: Box::new(streams),
             }),
             (Err(frame), Err(streams)) => Err(Self::FrameAndStreams {

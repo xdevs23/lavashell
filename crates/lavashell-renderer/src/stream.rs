@@ -6,9 +6,10 @@ mod release;
 pub use latched::LatchedFrames;
 
 use crate::error::MultipleFailures;
-use crate::{Painter, StreamFrames, StreamPixels, StreamRejection};
+use crate::{Painter, StreamFrames, StreamRejection};
 use lavashell_core::prelude::{PixelSize, Presented, StreamId, StreamImage};
-use skia_safe::IPoint;
+use lavashell_draw::{ExternalColor, ExternalImageId, PixelRange};
+use std::ops::Range;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 
@@ -33,9 +34,13 @@ pub trait ProducedFrame {
 
     fn queue(&self) -> &Self::Queue;
 
-    fn origin(&self) -> IPoint;
+    fn crop(&self) -> PixelRange;
 
-    fn size(&self) -> PixelSize;
+    fn size(&self) -> PixelSize {
+        let length = |range: Range<u32>| range.end.saturating_sub(range.start);
+        let crop = self.crop();
+        PixelSize::new(length(crop.columns), length(crop.rows))
+    }
 
     fn release(self, after: Option<OwnedFd>);
 }
@@ -95,11 +100,7 @@ pub trait FrameImporter: FrameSampler {
 
     fn import(&self, sampled: &Self::Sampled) -> Result<Self::Import, Self::Error>;
 
-    fn acquire(
-        &self,
-        gpu: &mut Self::Gpu,
-        import: &Rc<Self::Import>,
-    ) -> Result<StreamPixels, Self::Error>;
+    fn color(&self, import: &Self::Import) -> ExternalColor;
 }
 
 pub trait ImportHandBack: FrameImporter {
@@ -112,14 +113,21 @@ pub trait ImportHandBack: FrameImporter {
     fn poll(&mut self) -> Result<(), Self::Error>;
 }
 
-pub struct FrameDevice<'a, G> {
+pub struct BoundImport<I> {
+    pub image: ExternalImageId,
+    pub import: Rc<I>,
+}
+
+pub struct FrameDevice<'a, G, I> {
     pub gpu: &'a mut G,
     pub painter: &'a mut Painter,
     pub streams: &'a StreamFrames,
+    pub imports: Vec<BoundImport<I>>,
 }
 
 pub trait StreamBackend {
     type Gpu;
+    type Import;
     type Error: std::error::Error + 'static;
 
     fn draw<T>(
@@ -127,7 +135,7 @@ pub trait StreamBackend {
         gpu: &mut Self::Gpu,
         painter: &mut Painter,
         tree: Presented<'_>,
-        draw: impl FnOnce(FrameDevice<'_, Self::Gpu>) -> T,
+        draw: impl FnOnce(FrameDevice<'_, Self::Gpu, Self::Import>) -> T,
     ) -> (T, Result<(), Self::Error>);
 }
 
@@ -135,6 +143,15 @@ pub struct Stream<S> {
     id: StreamId,
     source: S,
     latest: Option<StreamImage>,
+}
+
+impl<I> BoundImport<I> {
+    fn shared(&self) -> Self {
+        Self {
+            image: self.image,
+            import: Rc::clone(&self.import),
+        }
+    }
 }
 
 impl<S: FrameSource> Stream<S> {

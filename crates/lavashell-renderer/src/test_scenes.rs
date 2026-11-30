@@ -1,14 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::test_error::TestError;
-use crate::{Error, Painter, SceneImage, StreamFrames, SurfaceFrame};
+use crate::text::Shaper;
 use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::{Change, Content, Node, Packet, SceneNodeId, SceneTree};
 use lavashell_core::surface::SurfaceId;
 use lavashell_test_fixtures::{WithoutFailures, show_all};
-use skia_safe::Canvas;
 use std::time::Duration;
 
 pub const TEST_SURFACE: SurfaceId = SurfaceId::numbered(0);
+pub const CARD: Color = Color::rgb(0x002a_4d8f);
+pub const LIGHT: Color = Color::rgb(0x00fe_ddaa);
+
+#[must_use]
+pub fn card_and_light_halves() -> Vec<DrawCommand> {
+    let half = |x: f64, color: Color| DrawCommand::Fill {
+        shape: Rect::new(Dp::new(x), Dp::ZERO, 20.dp(), 30.dp()).into(),
+        brush: color.into(),
+    };
+    vec![half(0.0, CARD), half(20.0, LIGHT)]
+}
+
+#[must_use]
+pub fn pane(effect: Backdrop) -> DrawCommand {
+    DrawCommand::Backdrop {
+        shape: lavashell_core::shape::RoundedRect::new(
+            Rect::new(4.dp(), 4.dp(), 32.dp(), 22.dp()),
+            lavashell_core::shape::Corners::all(6.dp()),
+        )
+        .into(),
+        effect,
+    }
+}
 pub const BACKGROUND_STRIPE_COLORS: [Color; 2] = [Color::rgb(0x0011_2255), Color::rgb(0x00fe_ddaa)];
 
 pub fn insert(id: u64, parent: Option<u64>, index: usize, node: Node) -> Change {
@@ -29,62 +51,6 @@ pub fn leaves(packets: impl IntoIterator<Item = Packet>) -> Result<SceneSnapshot
     Ok(tree.snapshot())
 }
 
-pub fn paint(
-    painter: &mut Painter,
-    canvas: &Canvas,
-    scene: &SceneSnapshot,
-    density: Density,
-) -> Result<(), Error> {
-    painter.paint_scene(canvas, TEST_SURFACE, scene.at(Duration::ZERO), density)
-}
-
-impl Painter {
-    pub fn paint_as_leaf(
-        &mut self,
-        canvas: &Canvas,
-        commands: &[DrawCommand],
-        density: Density,
-    ) -> Result<(), TestError> {
-        self.paint_streams_as_leaf(canvas, commands, density, &StreamFrames::default())
-    }
-
-    pub fn paint_streams_as_leaf(
-        &mut self,
-        canvas: &Canvas,
-        commands: &[DrawCommand],
-        density: Density,
-        streams: &StreamFrames,
-    ) -> Result<(), TestError> {
-        let tree = SceneTree::with_leaf(commands)?;
-        let tree = tree.at(Duration::ZERO);
-        self.paint_scene_with_streams(canvas, TEST_SURFACE, tree, density, streams)?;
-        Ok(())
-    }
-}
-
-pub fn paint_damage(
-    painter: &mut Painter,
-    surface: SurfaceId,
-    canvas: &Canvas,
-    scene: &SceneSnapshot,
-    dp_to_output: Affine,
-    damage: Option<Rect>,
-    clear: skia_safe::Color,
-) -> Result<(), TestError> {
-    let frame = crate::SurfaceFrame {
-        surface,
-        tree: scene.at(Duration::ZERO),
-        dp_to_output,
-        damage,
-        clear,
-        scene: None,
-        shape: None,
-        streams: &StreamFrames::default(),
-    };
-    painter.paint_surface(canvas, frame)?;
-    Ok(())
-}
-
 #[must_use]
 pub fn commands(scene: &SceneSnapshot) -> Vec<DrawCommand> {
     scene.at(Duration::ZERO).leaf_commands().cloned().collect()
@@ -93,31 +59,10 @@ pub fn commands(scene: &SceneSnapshot) -> Vec<DrawCommand> {
 pub fn framed_commands(
     view: &mut View,
     viewport: Viewport,
-    painter: &mut Painter,
+    shaper: &mut Shaper,
 ) -> Result<Vec<DrawCommand>, TestError> {
     let mut builder = SceneBuilder::default();
-    (view.frame_into(viewport, &mut painter.shaper, &mut builder)).without_failures()?;
+    (view.frame_into(viewport, &mut shaper.surface(TEST_SURFACE), &mut builder))
+        .without_failures()?;
     Ok(commands(&builder.snapshot()))
-}
-
-pub fn paint_scene_image(
-    painter: &mut Painter,
-    canvas: &Canvas,
-    scene: &SceneImage,
-    damage: Rect,
-) -> Result<(), Error> {
-    let tree = SceneTree::default();
-    painter.paint_surface(
-        canvas,
-        SurfaceFrame {
-            surface: TEST_SURFACE,
-            tree: tree.at(Duration::ZERO),
-            dp_to_output: Affine::IDENTITY,
-            damage: Some(damage),
-            clear: skia_safe::Color::TRANSPARENT,
-            scene: Some(scene),
-            shape: None,
-            streams: &StreamFrames::default(),
-        },
-    )
 }

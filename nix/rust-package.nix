@@ -27,7 +27,6 @@ in
     with pkgs;
     [
       pkg-config
-      clang
       makeWrapper
     ]
     ++ artifactRecord.nativeBuildInputs;
@@ -37,15 +36,9 @@ in
     assets.environment
     // assets.testEnvironment
     // assets.waylandEnvironment
-    // runtime.environment
     // {
       FONTCONFIG_FILE = "${fontConfig}";
     };
-  preBuild = ''
-    export NIX_CC=${pkgs.stdenv.cc}
-    export CC=gcc CXX=g++
-    export PATH="$NIX_CC/bin:$PATH"
-  '';
   buildPhase = artifactRecord.run "cargoBuildHook";
   checkPhase = artifactRecord.run "cargoCheckHook";
   preCheck = ''

@@ -1,406 +1,211 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::failure::{DrawFailure, Failures};
-use crate::{Error, Painter, SurfaceFrame};
+use crate::Painter;
 use lavashell_core::frame::GpuFrameTime;
 use lavashell_core::surface::{PerSurface, SurfaceId};
+use lavashell_draw::{FrameId, PassTimings, TimingLabel, UntimedPasses};
 use lavashell_effect_quality::DrawTimeKey;
-use skia_safe::Canvas;
-use skia_safe::gpu::DirectContext;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FrameTiming {
     Measured,
+    #[default]
     Off,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TimedEffect {
+    Chosen(DrawTimeKey),
+    FirstDraw(DrawTimeKey),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BackendPassTiming {
+    #[default]
+    Unknown,
+    Timed,
+    Untimed,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SampleKind {
-    Frame,
-    Effect(DrawTimeKey),
-    FirstEffectDraw(DrawTimeKey),
+struct FrameLabel {
+    label: TimingLabel,
+    sequence: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct SampleTag {
-    pub kind: SampleKind,
-    pub surface: SurfaceId,
-    pub frame: u64,
+#[derive(Clone, Default)]
+struct SurfaceLabels {
+    frame: Option<FrameLabel>,
+    effects: Arc<BTreeMap<TimingLabel, TimedEffect>>,
 }
 
-impl SampleTag {
-    #[must_use]
-    pub fn frame(surface: SurfaceId, frame: u64) -> Self {
-        Self {
-            kind: SampleKind::Frame,
-            surface,
-            frame,
-        }
-    }
+struct FrameInFlight {
+    surface: SurfaceId,
+    labels: SurfaceLabels,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct GpuSample {
-    pub tag: SampleTag,
-    pub elapsed: Duration,
-}
-
-pub struct Collected<E> {
-    pub samples: Vec<GpuSample>,
-    pub failures: Vec<E>,
-}
-
-impl<E> Default for Collected<E> {
-    fn default() -> Self {
-        Self {
-            samples: Vec::new(),
-            failures: Vec::new(),
-        }
-    }
-}
-
-pub trait GpuSampleTimer {
-    type Running;
-    type Error: std::error::Error + 'static;
-
-    fn begin(&mut self, tag: SampleTag) -> Result<Self::Running, Self::Error>;
-
-    fn end(&mut self, running: Self::Running) -> Result<(), Self::Error>;
-
-    fn collect(&mut self) -> Collected<Self::Error>;
-}
-
-#[must_use]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SampleOutcome {
-    Recorded,
-    Lost,
-}
-
+#[derive(Default)]
 pub(crate) struct GpuTiming {
-    timer: Box<dyn RecordedSamples>,
-    frame_timing: FrameTiming,
-    frames: BTreeMap<SurfaceId, GpuFrameTime>,
+    frames: FrameTiming,
+    backend: BackendPassTiming,
+    next_label: u64,
+    surfaces: BTreeMap<SurfaceId, SurfaceLabels>,
+    in_flight: BTreeMap<FrameId, FrameInFlight>,
+    frame_times: BTreeMap<SurfaceId, GpuFrameTime>,
 }
 
-#[must_use]
-struct FrameTicket {
-    context: DirectContext,
-}
-
-trait RecordedSamples {
-    fn begin_frame(&mut self, tag: SampleTag);
-
-    fn end_frame(&mut self, failures: &Failures);
-
-    fn time(
-        &mut self,
-        tag: SampleTag,
-        draw: &mut dyn FnMut(),
-        failures: &Failures,
-    ) -> SampleOutcome;
-
-    fn collect(&mut self, failures: &Failures) -> Vec<GpuSample>;
-}
-
-struct RecordingTimer<T: GpuSampleTimer> {
-    timer: T,
-    frame: Option<Result<T::Running, T::Error>>,
+impl TimedEffect {
+    pub(crate) const fn key(self) -> DrawTimeKey {
+        match self {
+            Self::Chosen(key) | Self::FirstDraw(key) => key,
+        }
+    }
 }
 
 impl GpuTiming {
-    fn new(timer: impl GpuSampleTimer + 'static, frame_timing: FrameTiming) -> Self {
-        Self {
-            timer: Box::new(RecordingTimer { timer, frame: None }),
-            frame_timing,
-            frames: BTreeMap::new(),
-        }
+    fn next_label(&mut self) -> TimingLabel {
+        let label = TimingLabel::numbered(self.next_label);
+        self.next_label += 1;
+        label
     }
 
-    pub(crate) fn collect(&mut self, failures: &Failures) -> Vec<GpuSample> {
-        keep_frames(self.timer.collect(failures), &mut self.frames)
+    fn passes_timed(&self) -> bool {
+        self.backend == BackendPassTiming::Timed
     }
 
-    pub(crate) fn time(
+    pub(crate) fn frame_label(&mut self, surface: SurfaceId, sequence: u64) -> Option<TimingLabel> {
+        let frame =
+            (self.frames == FrameTiming::Measured && self.passes_timed()).then(|| FrameLabel {
+                label: self.next_label(),
+                sequence,
+            });
+        self.surfaces.entry(surface).or_default().frame = frame;
+        frame.map(|frame| frame.label)
+    }
+
+    pub(crate) fn label_effects(
         &mut self,
-        context: &mut DirectContext,
-        tag: SampleTag,
-        draw: &mut dyn FnMut(),
-        failures: &Failures,
-    ) -> SampleOutcome {
-        flush_and_submit(context);
-        let mut draw_and_submit = || {
-            draw();
-            flush_and_submit(context);
-        };
-        self.timer.time(tag, &mut draw_and_submit, failures)
-    }
-
-    fn begin_frame(&mut self, canvas: &Canvas, tag: SampleTag) -> Option<FrameTicket> {
-        if self.frame_timing == FrameTiming::Off {
-            return None;
+        surface: SurfaceId,
+        timed: impl IntoIterator<Item = TimedEffect>,
+    ) -> BTreeMap<TimedEffect, TimingLabel> {
+        let earlier = self.surfaces.entry(surface).or_default();
+        let mut kept: BTreeMap<TimedEffect, TimingLabel> = (earlier.effects.iter())
+            .map(|(label, effect)| (*effect, *label))
+            .collect();
+        earlier.effects = Arc::default();
+        if !self.passes_timed() {
+            return BTreeMap::new();
         }
-        let mut context = canvas.direct_context()?;
-        flush_and_submit(&mut context);
-        self.timer.begin_frame(tag);
-        Some(FrameTicket { context })
+        let labelled: BTreeMap<TimedEffect, TimingLabel> = (timed.into_iter())
+            .map(|effect| {
+                let label = kept.remove(&effect).unwrap_or_else(|| self.next_label());
+                (effect, label)
+            })
+            .collect();
+        self.surfaces.entry(surface).or_default().effects = Arc::new(
+            (labelled.iter())
+                .map(|(effect, label)| (*label, *effect))
+                .collect(),
+        );
+        labelled
     }
 
-    fn end_frame(&mut self, ticket: FrameTicket, failures: &Failures) {
-        let FrameTicket { mut context } = ticket;
-        flush_and_submit(&mut context);
-        self.timer.end_frame(failures);
-    }
-}
-
-impl<T: GpuSampleTimer> RecordedSamples for RecordingTimer<T> {
-    fn begin_frame(&mut self, tag: SampleTag) {
-        self.frame = Some(self.timer.begin(tag));
-    }
-
-    fn end_frame(&mut self, failures: &Failures) {
-        if let Some(begun) = self.frame.take()
-            && let Err(cause) = self.end(begun)
-        {
-            record_timing_failure(failures, &cause);
-        }
-    }
-
-    fn time(
+    fn record(
         &mut self,
-        tag: SampleTag,
-        draw: &mut dyn FnMut(),
-        failures: &Failures,
-    ) -> SampleOutcome {
-        let begun = self.timer.begin(tag);
-        draw();
-        match self.end(begun) {
-            Ok(()) => SampleOutcome::Recorded,
-            Err(cause) => {
-                record_timing_failure(failures, &cause);
-                SampleOutcome::Lost
+        surface: SurfaceId,
+        timings: &PassTimings,
+    ) -> Vec<(TimedEffect, Duration)> {
+        if let Some(labels) = self.surfaces.get_mut(&surface) {
+            let labels = SurfaceLabels {
+                frame: labels.frame.take(),
+                effects: Arc::clone(&labels.effects),
+            };
+            if labels.frame.is_some() || !labels.effects.is_empty() {
+                let in_flight = FrameInFlight { surface, labels };
+                let _no_frame_had_the_id = self.in_flight.insert(timings.drawn, in_flight);
             }
         }
-    }
-
-    fn collect(&mut self, failures: &Failures) -> Vec<GpuSample> {
-        let collected = self.timer.collect();
-        for cause in &collected.failures {
-            record_timing_failure(failures, cause);
+        let mut effects = Vec::new();
+        for finished in &timings.finished {
+            let Some(FrameInFlight { surface, labels }) = self.in_flight.remove(&finished.frame)
+            else {
+                continue;
+            };
+            let timed_effects: Vec<_> = (finished.passes.iter())
+                .filter_map(|timing| Some((*labels.effects.get(&timing.label)?, timing.elapsed)))
+                .collect();
+            let frame_time = (labels.frame).and_then(|frame| {
+                let timing = finished
+                    .passes
+                    .iter()
+                    .find(|timing| timing.label == frame.label)?;
+                Some(GpuFrameTime {
+                    sequence: frame.sequence,
+                    elapsed: timing
+                        .elapsed
+                        .saturating_sub(hidden_draw_time(&timed_effects)),
+                })
+            });
+            if let Some(time) = frame_time {
+                let _older_time = self.frame_times.insert(surface, time);
+            }
+            effects.extend(timed_effects);
         }
-        collected.samples
+        effects
     }
 }
 
-impl<T: GpuSampleTimer> RecordingTimer<T> {
-    fn end(&mut self, begun: Result<T::Running, T::Error>) -> Result<(), T::Error> {
-        begun.and_then(|running| self.timer.end(running))
-    }
-}
-
-fn record_timing_failure(failures: &Failures, cause: &(dyn std::error::Error + 'static)) {
-    failures.record_caused(DrawFailure::GpuTimestamp, cause);
-}
-
-fn flush_and_submit(context: &mut DirectContext) {
-    let _context_returned_for_chaining = context.flush_and_submit();
+fn hidden_draw_time(timed_effects: &[(TimedEffect, Duration)]) -> Duration {
+    (timed_effects.iter())
+        .filter(|(effect, _)| matches!(effect, TimedEffect::FirstDraw(_)))
+        .map(|(_, elapsed)| *elapsed)
+        .sum()
 }
 
 impl PerSurface for GpuTiming {
     fn forget_surface(&mut self, surface: SurfaceId) {
-        let _forgotten_time = self.frames.remove(&surface);
+        let _forgotten_labels = self.surfaces.remove(&surface);
+        (self.in_flight).retain(|_, in_flight| in_flight.surface != surface);
+        let _forgotten_time = self.frame_times.remove(&surface);
     }
-}
-
-fn keep_frames(
-    samples: Vec<GpuSample>,
-    frames: &mut BTreeMap<SurfaceId, GpuFrameTime>,
-) -> Vec<GpuSample> {
-    let (frame_samples, other_samples) =
-        (samples.into_iter()).partition::<Vec<_>, _>(|sample| sample.tag.kind == SampleKind::Frame);
-    for sample in frame_samples {
-        let time = GpuFrameTime {
-            sequence: sample.tag.frame,
-            elapsed: sample.elapsed,
-        };
-        let latest = frames.entry(sample.tag.surface).or_insert(time);
-        if latest.sequence < time.sequence {
-            *latest = time;
-        }
-    }
-    other_samples
 }
 
 impl Painter {
-    pub fn time_gpu(&mut self, timer: impl GpuSampleTimer + 'static, frame_timing: FrameTiming) {
-        self.gpu_timing = Some(GpuTiming::new(timer, frame_timing));
+    pub fn time_gpu_frames(&mut self, frames: FrameTiming) {
+        self.gpu_timing.frames = frames;
+    }
+
+    pub fn time_passes_on(&mut self, backend: Result<(), UntimedPasses>) {
+        self.gpu_timing.backend = match backend {
+            Ok(()) => BackendPassTiming::Timed,
+            Err(_the_backend_draws_without_pass_timers) => BackendPassTiming::Untimed,
+        };
+        self.gpu_timing.in_flight.clear();
+    }
+
+    pub fn record_gpu_timings(
+        &mut self,
+        surface: SurfaceId,
+        timings: &Result<PassTimings, UntimedPasses>,
+    ) {
+        match timings {
+            Ok(timings) => {
+                for (effect, elapsed) in self.gpu_timing.record(surface, timings) {
+                    self.effect_planner.record_effect_time(effect, elapsed);
+                }
+            }
+            Err(_the_backend_draws_without_pass_timers) => {
+                self.gpu_timing.backend = BackendPassTiming::Untimed;
+            }
+        }
     }
 
     pub fn take_gpu_frame_time(&mut self, surface: SurfaceId) -> Option<GpuFrameTime> {
-        self.gpu_timing.as_mut()?.frames.remove(&surface)
-    }
-
-    pub fn paint_timed_surface(
-        &mut self,
-        canvas: &Canvas,
-        frame: SurfaceFrame<'_>,
-        sequence: u64,
-    ) -> Result<(), Error> {
-        let tag = SampleTag::frame(frame.surface, sequence);
-        let ticket = (self.gpu_timing.as_mut()).and_then(|timing| timing.begin_frame(canvas, tag));
-        let painted = self.paint_surface(canvas, frame);
-        if let Some((timing, ticket)) = self.gpu_timing.as_mut().zip(ticket) {
-            timing.end_frame(ticket, &self.failures);
-        }
-        painted
+        self.gpu_timing.frame_times.remove(&surface)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_error::TestError;
-    use lavashell_core::scene::tree::SceneTree;
-    use lavashell_effect_quality::{DrawId, EffectId, VariantId};
-    use std::convert::Infallible;
-
-    struct IdleTimer;
-
-    impl GpuSampleTimer for IdleTimer {
-        type Running = ();
-        type Error = Infallible;
-
-        fn begin(&mut self, _: SampleTag) -> Result<(), Infallible> {
-            Ok(())
-        }
-
-        fn end(&mut self, (): ()) -> Result<(), Infallible> {
-            Ok(())
-        }
-
-        fn collect(&mut self) -> Collected<Infallible> {
-            Collected::default()
-        }
-    }
-
-    #[derive(Debug, thiserror::Error)]
-    #[error("the test timer fails")]
-    struct TimerFault;
-
-    struct FailingTimer {
-        begin_fails: bool,
-    }
-
-    impl GpuSampleTimer for FailingTimer {
-        type Running = ();
-        type Error = TimerFault;
-
-        fn begin(&mut self, _: SampleTag) -> Result<(), TimerFault> {
-            if std::mem::replace(&mut self.begin_fails, false) {
-                Err(TimerFault)
-            } else {
-                Ok(())
-            }
-        }
-
-        fn end(&mut self, (): ()) -> Result<(), TimerFault> {
-            Err(TimerFault)
-        }
-
-        fn collect(&mut self) -> Collected<TimerFault> {
-            Collected {
-                samples: vec![frame(1, 1)],
-                failures: vec![TimerFault],
-            }
-        }
-    }
-
-    fn frame(surface: u64, sequence: u64) -> GpuSample {
-        GpuSample {
-            tag: SampleTag::frame(SurfaceId::numbered(surface), sequence),
-            elapsed: Duration::from_micros(sequence),
-        }
-    }
-
-    fn time(sequence: u64) -> GpuFrameTime {
-        GpuFrameTime {
-            sequence,
-            elapsed: Duration::from_micros(sequence),
-        }
-    }
-
-    #[test]
-    fn the_newest_frame_of_each_surface_is_kept_and_effect_samples_are_returned() {
-        let draw = DrawId {
-            surface: SurfaceId::numbered(1),
-            leaf: SceneTree::LEAF,
-            ordinal: 0,
-            effect: EffectId(9),
-        };
-        let kind = SampleKind::Effect(DrawTimeKey {
-            draw,
-            variant: VariantId(1),
-        });
-        let effect = GpuSample {
-            tag: SampleTag {
-                kind,
-                ..SampleTag::frame(SurfaceId::numbered(1), 4)
-            },
-            elapsed: Duration::from_micros(1),
-        };
-        let mut frames = BTreeMap::new();
-        let returned = keep_frames(
-            vec![frame(1, 3), effect, frame(1, 2), frame(2, 1)],
-            &mut frames,
-        );
-        let returned: Vec<_> = returned.iter().map(|sample| sample.tag.kind).collect();
-        assert_eq!(returned, [kind]);
-        assert_eq!(
-            frames,
-            BTreeMap::from([
-                (SurfaceId::numbered(1), time(3)),
-                (SurfaceId::numbered(2), time(1))
-            ])
-        );
-        assert!(keep_frames(vec![frame(1, 1)], &mut frames).is_empty());
-        assert_eq!(frames[&SurfaceId::numbered(1)], time(3));
-    }
-
-    #[test]
-    fn every_failure_of_the_timer_is_recorded_once_and_a_failed_sample_is_lost() {
-        let timer = FailingTimer { begin_fails: true };
-        let mut timing = GpuTiming::new(timer, FrameTiming::Measured);
-        let recorded = Failures::default();
-        let tag = SampleTag::frame(SurfaceId::numbered(1), 1);
-        timing.timer.begin_frame(tag);
-        timing.timer.end_frame(&recorded);
-        let mut draws = 0;
-        let outcome = timing.timer.time(tag, &mut || draws += 1, &recorded);
-        let samples = timing.collect(&recorded);
-        assert_eq!(draws, 1);
-        assert_eq!(outcome, SampleOutcome::Lost);
-        assert!(samples.is_empty(), "{samples:?}");
-        assert_eq!(timing.frames[&SurfaceId::numbered(1)], time(1));
-        assert_eq!(recorded.count(DrawFailure::GpuTimestamp), 3);
-    }
-
-    #[test]
-    fn a_taken_or_forgotten_surface_has_no_frame_time() -> Result<(), TestError> {
-        let mut timing = GpuTiming::new(IdleTimer, FrameTiming::Off);
-        assert!(keep_frames(vec![frame(1, 1), frame(2, 1)], &mut timing.frames).is_empty());
-        timing.forget_surface(SurfaceId::numbered(1));
-        assert_eq!(
-            timing.frames.keys().collect::<Vec<_>>(),
-            [&SurfaceId::numbered(2)]
-        );
-        let mut painter = Painter::without_device(&crate::test_font::no_system_fonts())?;
-        painter.gpu_timing = Some(timing);
-        assert_eq!(
-            painter.take_gpu_frame_time(SurfaceId::numbered(2)),
-            Some(time(1))
-        );
-        assert_eq!(painter.take_gpu_frame_time(SurfaceId::numbered(2)), None);
-        Ok(())
-    }
-}
+mod tests;

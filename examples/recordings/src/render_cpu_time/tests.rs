@@ -4,6 +4,7 @@ use crate::Error;
 use crate::frame_recorder::record;
 use lavashell::core::frame::FrameTime;
 use lavashell::prelude::*;
+use lavashell_draw::OutputColorSpace;
 use lavashell_test_platform::{FrameInterval, HostScript};
 
 const READBACK: Duration = Duration::from_micros(250);
@@ -32,6 +33,7 @@ fn frame(sequence: u64, without_readback: Duration) -> RecordedFrame {
             ..FrameTime::default()
         },
         png: Vec::new(),
+        color_space: OutputColorSpace::SrgbRgba8,
         render_cpu: RenderCpuTime {
             total: without_readback + READBACK,
             readback: READBACK,

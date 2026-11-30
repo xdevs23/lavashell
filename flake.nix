@@ -47,25 +47,12 @@
             assets
             ;
         })
-        skia
         examples
         ;
       projectionRefresh = import ./nix/projection-refresh.nix {
         inherit pkgs rustPlatform;
         inherit (examples) buildLayers;
       };
-      aospSkia =
-        (self.lib.skia {
-          inherit (toolchain) pkgs;
-          cargoLock = ./Cargo.lock;
-          workspaces = [ ./. ];
-        }).aosp
-          {
-            inherit (toolchain) sdk ndkPath;
-            llvm = toolchain.llvmRoot;
-            api = toolchain.nativeApi;
-          };
-      aospSkiaBuilds = lib.mapAttrs' (_: build: lib.nameValuePair build.name build) aospSkia;
       nativeTestTools = with pkgs; [
         sway
         dbus
@@ -76,14 +63,12 @@
           assets.environment
           // assets.testEnvironment
           // assets.waylandEnvironment
-          // runtime.environment
           // environment
           // {
             packages = [
               rust
             ]
             ++ (with pkgs; [
-              clang
               cargo-fuzz
               pkg-config
               fontconfig
@@ -93,17 +78,12 @@
               nixfmt
               nix-prefetch-git
               jq
-              ruff
-              (python3.withPackages (python: [
-                python.psutil
-                python.tomli-w
-              ]))
+              spirv-tools
             ])
             ++ packages;
             LD_LIBRARY_PATH = lib.makeLibraryPath runtime.libraries;
             LAVASHELL_NIXPKGS = pkgs.path;
             FONTCONFIG_FILE = "${pkgs.fontconfig.out}/etc/fonts/fonts.conf";
-            shellHook = skia.shellHook;
           }
         );
       aosp = import ./nix/aosp.nix {
@@ -115,7 +95,6 @@
           ;
         inherit (examples) buildLayers;
         aospRoundTrip = examples.packagedCrates.aosp-round-trip;
-        skia = aospSkia;
       };
       dependencies = import ./nix/dependency-check.nix {
         inherit
@@ -128,15 +107,9 @@
       };
     in
     {
-      lib.skia = import ./nix/skia.nix;
-      lib.skiaBindings = import ./nix/skia-bindings.nix;
       packages.${system} =
         examples.packages
         // aosp.packages
-        // aospSkiaBuilds
-        // {
-          ${skia.name} = skia;
-        }
         // {
           default = examples.packages.counter;
           lucide-static = assets.lucide;
@@ -169,10 +142,13 @@
         examples.checks
         // aosp.packages
         // aosp.checks
-        // aospSkiaBuilds
         // {
           dependencies = dependencies.check;
-          hosting-protocol-fuzz = import ./nix/hosting-protocol-fuzz.nix {
+          draw-image-fuzz = import ./nix/cargo-fuzz-targets.nix {
+            inherit pkgs rustPlatform root;
+            cargoWorkspace = sources.cargoWorkspaces.drawImageFuzz;
+          };
+          hosting-protocol-fuzz = import ./nix/cargo-fuzz-targets.nix {
             inherit pkgs rustPlatform root;
             cargoWorkspace = sources.cargoWorkspaces.hostingProtocolFuzz;
           };

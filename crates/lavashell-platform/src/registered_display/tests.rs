@@ -23,7 +23,7 @@ impl RendererImplementation<NativeDisplay> for FailingRenderer {
     fn renderer_for(
         &self,
         _: &NativeDisplay,
-        _: &Store,
+        _: &Arc<Store>,
     ) -> ProbeOutcome<RegisteredBackend, RendererFailure> {
         ProbeOutcome::Failed(RendererFailure::of(NoRendererForDisplay))
     }

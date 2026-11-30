@@ -1,18 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::failure::DrawFailure;
 use crate::fonts::RegisteredFont;
-use lavashell_core::prelude::NumberError;
+use lavashell_core::prelude::SourceFilterId;
 use lavashell_effect_quality::EffectId;
 use lavashell_error_chain::InOrder;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use skia_safe::gpu::DirectContextId;
-use std::collections::BTreeMap;
-use std::num::TryFromIntError;
 use std::path::PathBuf;
-
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct SkslDiagnostic(pub(crate) String);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -28,129 +20,26 @@ pub enum Error {
         #[source]
         source: Box<lavashell_draw_fonts::FontError>,
     },
-    #[error("the renderer cannot draw the {font}")]
-    RenderFontFace { font: RegisteredFont },
-    #[error("the renderer is built without a font decoder, so it cannot draw any font")]
-    NoFontDecoder,
     #[error("a font is registered twice under the alias {0}")]
     DuplicateFontAlias(String),
     #[error("the font alias {alias} is registered with an empty list of font files")]
     NoFontFiles { alias: String },
-    #[error("cannot compile the {program} program")]
-    CompileProgram {
-        program: String,
-        #[source]
-        source: SkslDiagnostic,
-    },
-    #[error(
-        "the {program} program declares the uniforms {declared:?} where the renderer writes {expected:?}"
-    )]
-    ProgramUniforms {
-        program: String,
-        declared: BTreeMap<String, usize>,
-        expected: BTreeMap<String, usize>,
-    },
-    #[error(
-        "the {program} program declares the children {declared:?} where the renderer passes {expected:?}"
-    )]
-    ProgramChildren {
-        program: String,
-        declared: Vec<String>,
-        expected: Vec<String>,
-    },
-    #[error(
-        "Skia finds no uniform {name} in the {program} program although the program declares it"
-    )]
-    MissingUniform { program: String, name: String },
-    #[error("Skia finds no child {name} in the {program} program although the program declares it")]
-    MissingChild { program: String, name: &'static str },
-    #[error(
-        "the uniform range of the device leaves the {program} program no room for the geometry it \
-         draws"
-    )]
-    NoUniformRoom { program: String },
-    #[error("the uniform range of the device lies beyond the address space of this platform")]
-    UniformRangeSize(#[source] TryFromIntError),
-    #[error("Skia reports a negative count for a uniform of the {program} program")]
-    UniformCount {
-        program: String,
-        #[source]
-        source: TryFromIntError,
-    },
-    #[error("the {effect} effect of subpixel text does not compile")]
-    CompileSubpixelEffect {
-        effect: &'static str,
-        #[source]
-        source: SkslDiagnostic,
-    },
-    #[error("cannot allocate the coverage tile of subpixel text")]
-    SubpixelTile,
-    #[error(
-        "the coverage tile of subpixel text is empty or has more bytes than the resource cache allows, although \
-         the renderer sized it to fit"
-    )]
-    SubpixelTileSize,
-    #[error("Skia cannot sample the coverage mask of subpixel text")]
-    SubpixelMask,
-    #[error("Skia rejects the blender of subpixel text")]
-    SubpixelBlender,
-    #[error("subpixel text is drawn onto a surface whose color type Skia does not know")]
-    SubpixelColorType,
-    #[error("the blend tolerance of subpixel text lies beyond the range of a shader float")]
-    SubpixelBlendTolerance(#[source] DrawFailure),
-    #[error(
-        "the scene image was imported by renderer {importer:?}, but the canvas belongs to {canvas_owner:?}"
-    )]
-    SceneOfAnotherRenderer {
-        importer: DirectContextId,
-        canvas_owner: Option<DirectContextId>,
-    },
     #[error("the effect {0:?} is registered twice")]
     DuplicateEffect(EffectId),
-    #[error("two text rasterizers are registered for {0:?} antialiasing")]
-    DuplicateTextRasterizer(crate::text::TextAntialiasing),
-    #[error("Skia cannot decode the image")]
-    DecodeImage,
-    #[error("the surface of a PNG image could not get an id")]
-    NumberImageSurface(#[source] lavashell_core::id_counter::IdsExhausted),
-    #[error("the decoded image has a negative size")]
-    DecodedImageSize(#[source] TryFromIntError),
-    #[error("Skia cannot read the header of the encoded image")]
-    ReadImageHeader,
-    #[error("the header of the encoded image states a negative size")]
-    ImageHeaderSize(#[source] TryFromIntError),
-    #[error("a raster export of {width}x{height} pixels is too large for Skia")]
-    RasterSize { width: u32, height: u32 },
-    #[error("Skia cannot allocate the surface of a raster export")]
-    RasterSurface,
-    #[error("the texels along a side of a field texture are no count")]
-    TexelCount(#[source] NumberError),
-    #[error("a field texture has more texels along a side than a Skia image holds")]
-    TexelSide(#[source] TryFromIntError),
-    #[error("cannot convert the count {count} for a shader uniform")]
-    ShaderCount {
-        count: usize,
-        #[source]
-        source: NumberError,
-    },
-    #[error("the count {count} for a shader uniform lies beyond the range of a shader float")]
-    ShaderCountRange {
-        count: usize,
-        #[source]
-        source: DrawFailure,
-    },
-    #[error("a shader float does not hold the count {0} exactly")]
-    InexactShaderCount(usize),
-    #[error("Skia does not provide the working color space")]
-    WorkingColorSpace,
-    #[error("the map from dp to output pixels lies beyond the range of Skia scalars")]
-    OutputTransform(#[source] DrawFailure),
-    #[error("Skia cannot allocate the surface of a PNG export")]
-    PngSurface,
-    #[error("Skia cannot encode a PNG export")]
-    EncodePng,
-    #[error("Skia cannot read the pixels of a canvas")]
-    ReadPixels,
+    #[error("the effect {0:?} that the renderer draws its scenes with is not registered")]
+    UnregisteredEffect(EffectId),
+    #[error("the source filter {0:?} is registered twice")]
+    DuplicateSourceFilter(SourceFilterId),
+    #[error("the transform from dp to the output pixels of the surface cannot be drawn")]
+    OutputTransform(#[source] lavashell_draw::DrawError),
+    #[error("the clear color of the surface cannot be drawn")]
+    ClearColor(#[source] lavashell_draw::DrawError),
+    #[error("the damage of the frame cannot be converted to output pixels")]
+    Damage(#[source] lavashell_draw::DrawError),
+    #[error("the scene image cannot be placed on the surface")]
+    SceneImage(#[source] lavashell_draw::DrawError),
+    #[error("cannot plan the frame of the surface")]
+    Plan(#[source] lavashell_draw::DrawError),
     #[error("{}", InOrder(.0))]
     Several(Vec<Error>),
 }
@@ -158,47 +47,17 @@ pub enum Error {
 impl NamesNextStep for Error {
     fn next_step(&self) -> NextStep {
         match self {
-            Self::ReadFont { .. } | Self::ReadFontFace { .. } | Self::RenderFontFace { .. } => {
-                NextStep::ReplaceTheFontFile
-            }
-            Self::NoFontDecoder | Self::NoUniformRoom { .. } | Self::UniformRangeSize(_) => {
-                NextStep::UseSupportingPlatform
-            }
-            Self::SubpixelTile | Self::RasterSurface | Self::PngSurface => NextStep::FreeGpuMemory,
-            Self::DecodeImage
-            | Self::ReadImageHeader
-            | Self::TexelCount(_)
-            | Self::TexelSide(_)
-            | Self::ShaderCount { .. }
-            | Self::InexactShaderCount(_) => NextStep::ChangeTheScene,
-            Self::SubpixelBlendTolerance(failure)
-            | Self::ShaderCountRange {
-                source: failure, ..
-            }
-            | Self::OutputTransform(failure) => failure.next_step(),
+            Self::ReadFont { .. } | Self::ReadFontFace { .. } => NextStep::ReplaceTheFontFile,
             Self::DuplicateFontAlias(_)
             | Self::NoFontFiles { .. }
-            | Self::CompileProgram { .. }
-            | Self::ProgramUniforms { .. }
-            | Self::ProgramChildren { .. }
-            | Self::MissingUniform { .. }
-            | Self::MissingChild { .. }
-            | Self::UniformCount { .. }
-            | Self::CompileSubpixelEffect { .. }
-            | Self::SubpixelTileSize
-            | Self::SubpixelMask
-            | Self::SubpixelBlender
-            | Self::SubpixelColorType
-            | Self::SceneOfAnotherRenderer { .. }
             | Self::DuplicateEffect(_)
-            | Self::DuplicateTextRasterizer(_)
-            | Self::NumberImageSurface(_)
-            | Self::DecodedImageSize(_)
-            | Self::ImageHeaderSize(_)
-            | Self::RasterSize { .. }
-            | Self::WorkingColorSpace
-            | Self::EncodePng
-            | Self::ReadPixels => NextStep::ReportTheFailure,
+            | Self::UnregisteredEffect(_)
+            | Self::DuplicateSourceFilter(_) => NextStep::ReportTheFailure,
+            Self::OutputTransform(failure)
+            | Self::ClearColor(failure)
+            | Self::Damage(failure)
+            | Self::SceneImage(failure)
+            | Self::Plan(failure) => failure.next_step(),
             Self::Several(failures) => failures.next_step(),
         }
     }
@@ -262,34 +121,42 @@ mod tests {
         none.add(Ok(()));
         assert!(none.into_result().is_ok());
         let mut one = FailureList::default();
-        one.add(Err(Error::ReadPixels));
-        assert!(matches!(one.into_result(), Err(Error::ReadPixels)));
+        one.add(Err(Error::DuplicateFontAlias("mono".to_owned())));
+        assert!(matches!(
+            one.into_result(),
+            Err(Error::DuplicateFontAlias(_))
+        ));
         let mut several = FailureList::default();
-        several.push(Error::ReadPixels);
-        several.push(Error::Several(vec![Error::EncodePng, Error::PngSurface]));
+        several.push(Error::DuplicateFontAlias("mono".to_owned()));
+        several.push(Error::Several(vec![
+            Error::DuplicateFontAlias("sans".to_owned()),
+            Error::NoFontFiles {
+                alias: "sans".to_owned(),
+            },
+        ]));
         let Err(Error::Several(errors)) = several.into_result() else {
             return Err(TestError::Unexpected("several failures"));
         };
         assert!(matches!(
             errors.as_slice(),
-            [Error::ReadPixels, Error::EncodePng, Error::PngSurface]
+            [
+                Error::DuplicateFontAlias(_),
+                Error::DuplicateFontAlias(_),
+                Error::NoFontFiles { .. }
+            ]
         ));
         Ok(())
     }
 
     #[test]
     fn several_errors_take_the_next_step_of_their_failures() {
-        let failures = vec![Error::RasterSurface, Error::SubpixelTileSize];
+        let failures = vec![
+            Error::NoFontFiles {
+                alias: "sans".to_owned(),
+            },
+            Error::DuplicateFontAlias("sans".to_owned()),
+        ];
         let step = failures.next_step();
         assert_eq!(Error::Several(failures).next_step(), step);
-    }
-
-    #[test]
-    fn an_error_that_wraps_a_draw_failure_takes_the_next_step_of_the_draw_failure() {
-        let wrapped = DrawFailure::NumberRange;
-        assert_eq!(
-            Error::OutputTransform(wrapped).next_step(),
-            wrapped.next_step()
-        );
     }
 }

@@ -64,7 +64,6 @@ impl View {
             NodeKind::Canvas {
                 draw, draw_context, ..
             } => {
-                text.observe_rendering();
                 draw(&mut Drawing::new(
                     self.painting.canvas.commands(),
                     rect,
@@ -92,7 +91,6 @@ impl View {
             return;
         };
         let id = node.id;
-        text.observe_rendering();
         let blended = text_blend.map(|blend| blend.applied_to(node_style));
         let style = blended.as_ref().unwrap_or(node_style);
         let focus = self.field_focus(id);

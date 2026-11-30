@@ -9,9 +9,15 @@ use crate::units::Dp;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Footprint {
     pub output: Option<Extent>,
-    pub backdrop: Option<Extent>,
+    pub backdrop: Option<BackdropRead>,
     cover: Option<Cover>,
     pub cacheable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BackdropRead {
+    pub read: Extent,
+    pub drawn: Extent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,7 +117,11 @@ impl Footprint {
                     .map_or(output, |painted| painted.union(output)),
             );
             if let Some(read) = read {
-                result.backdrop = Some(result.backdrop.map_or(read, |old| old.union(read)));
+                let reading = BackdropRead {
+                    read,
+                    drawn: output,
+                };
+                result.backdrop = Some(result.backdrop.map_or(reading, |old| old.union(reading)));
             }
         }
         Ok(result)
@@ -123,6 +133,15 @@ impl Footprint {
         (cover.inner)
             .is_none_or(|inner| inner.outset(pixel).inside(cover.rect))
             .then_some(cover.rect)
+    }
+}
+
+impl BackdropRead {
+    fn union(self, other: Self) -> Self {
+        Self {
+            read: self.read.union(other.read),
+            drawn: self.drawn.union(other.drawn),
+        }
     }
 }
 
@@ -417,7 +436,7 @@ mod tests {
         });
         let lens = 300.dp() + 20.dp();
         assert!(covers(
-            read?.backdrop,
+            read?.backdrop.map(|backdrop| backdrop.read),
             bounds.outset(200.dp() * blur_reach(finest_step()) + lens)
         ));
         let offset = Point::new(-30.dp(), 12.dp());

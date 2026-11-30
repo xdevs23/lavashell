@@ -15,7 +15,7 @@ pub trait RendererImplementation<Target: RendererTarget>: Send + Sync {
     fn renderer_for(
         &self,
         target: &Target,
-        registered: &Store,
+        registered: &Arc<Store>,
     ) -> ProbeOutcome<Target::Renderer, RendererFailure>;
 }
 
@@ -32,7 +32,7 @@ pub fn add_renderer<Target: RendererTarget>(
 
 pub fn select_renderer<Target: RendererTarget>(
     target: &Target,
-    registered: &Store,
+    registered: &Arc<Store>,
 ) -> Result<Selected<Target::Renderer, RendererFailure>, SelectionError<RendererFailure>> {
     ContenderLayer::<SharedRendererImplementation<Target>>::select_from(
         registered,
