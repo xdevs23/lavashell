@@ -92,10 +92,6 @@ fn oklab_to_linear_srgb(lab: vec3<f32>) -> vec3<f32> {
     return rows_times(LINEAR_SRGB_FROM_OKLAB_LMS, roots * roots * roots);
 }
 
-fn rows_times(rows: array<vec3<f32>, 3>, column: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(dot(rows[0], column), dot(rows[1], column), dot(rows[2], column));
-}
-
 fn srgb_primaries_to_rec2020(rgb: vec3<f32>) -> vec3<f32> {
     return rows_times(REC2020_FROM_SRGB, rgb);
 }
@@ -148,14 +144,6 @@ fn interpolate_hue(earlier: vec3<f32>, later: vec3<f32>, fraction: f32, path: u3
     let start = rem_euclid(earlier.z, 360.0);
     let end = rem_euclid(later.z, 360.0);
     return rem_euclid(start + hue_turn(path, start, end) * fraction, 360.0);
-}
-
-fn unpremultiplied(pixel: vec4<f32>) -> vec3<f32> {
-    let alpha = clamp(pixel.a, 0.0, 1.0);
-    if (alpha > UNPREMULTIPLIED_ALPHA_FLOOR) {
-        return pixel.rgb / alpha;
-    }
-    return vec3<f32>(0.0);
 }
 
 fn interpolate_colors(start: u32, end: u32, fraction_in: f32, space: u32, path: u32) -> vec4<f32> {

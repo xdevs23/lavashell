@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{
+    DualSourceBlending, Parity, TestDevice, VulkanTestFailure, max_code_steps, on_test_device,
+    output_of, parity_on, parity_with_reference, record, reference_frame, with_test_device,
+    working_excess, working_of,
+};
+use lavashell_draw::{
+    AffineTransform, BlendMode, CanvasBackend, DrawError, FrameDraft, FramePlanner, FrameSession,
+    GlyphFaceId, GlyphMaskKey, GlyphMaskKind, GlyphMasks, GlyphPositioning, GlyphRun,
+    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, HostTarget,
+    InterpolationSpace, OutputColorSpace, Paint, PathCommand, PathContour, PathData, PixelExtent,
+    PixelRect, PositionedGlyph, PositiveScalar, ReadbackRequest, RunGlyph, UnitInterval,
+    VectorPoint, WorkingColor,
+};
+use lavashell_draw_reference::{ReferencePrecision, WriteCounts};
+use lavashell_error_chain::erased_failure::ErasedFailure;
+use std::ops::Range;
+use std::sync::Arc;
+
+const GLYPH_SIZE: f64 = 14.0;
+const ADVANCE: f64 = 9.37;
+
+struct SlantedLetter;
+
+fn letter_outline(size: f64, pen: f64) -> Result<PathData, DrawError> {
+    let corner = |right: f64, down: f64| VectorPoint::new(pen + right * size, down * size);
+    let contour = |[first, rest @ ..]: [(f64, f64); 4]| {
+        let mut commands = vec![PathCommand::MoveTo(corner(first.0, first.1)?)];
+        for (right, down) in rest {
+            commands.push(PathCommand::LineTo(corner(right, down)?));
+        }
+        commands.push(PathCommand::Close);
+        Ok::<_, DrawError>(PathContour::new(commands))
+    };
+    Ok(PathData::from_contours(vec![
+        contour([(0.07, -0.71), (0.29, -0.71), (0.56, 0.0), (0.33, 0.0)])?,
+        contour([(0.02, -0.36), (0.61, -0.36), (0.61, -0.27), (0.02, -0.27)])?,
+    ]))
+}
+
+impl GlyphMasks for SlantedLetter {
+    fn outline(&self, key: &GlyphMaskKey) -> Result<Option<PathData>, ErasedFailure> {
+        (letter_outline(key.size.get(), key.subpixel.offset()))
+            .map(Some)
+            .map_err(ErasedFailure::of)
+    }
+}
+
+pub(super) struct Line {
+    kind: GlyphMaskKind,
+    positioning: GlyphPositioning,
+    glyphs: Range<u32>,
+    pen: [f64; 2],
+}
+
+impl Line {
+    pub(super) const fn quarter_pixel(
+        kind: GlyphMaskKind,
+        glyphs: Range<u32>,
+        pen: [f64; 2],
+    ) -> Self {
+        Self {
+            kind,
+            positioning: GlyphPositioning::QuarterPixel,
+            glyphs,
+            pen,
+        }
+    }
+
+    pub(super) fn run(&self) -> Result<Arc<GlyphRun>, VulkanTestFailure> {
+        let face = GlyphFaceId::next().ok_or(VulkanTestFailure::FaceIdsUsedUp)?;
+        let [x, y] = self.pen;
+        let positioned = (self.glyphs.clone().zip(0_u32..))
+            .map(|(glyph, column)| {
+                let pen = x + f64::from(column) * ADVANCE;
+                Ok(PositionedGlyph {
+                    glyph: RunGlyph {
+                        face,
+                        glyph,
+                        size: PositiveScalar::new(GLYPH_SIZE)?,
+                    },
+                    origin: VectorPoint::new(pen, y)?,
+                    ink: PixelRect::from_edges(
+                        pen - 2.0,
+                        y - GLYPH_SIZE,
+                        pen + GLYPH_SIZE,
+                        y + 4.0,
+                    )?,
+                })
+            })
+            .collect::<Result<Vec<_>, DrawError>>()?;
+        let run = GlyphRun::new(
+            positioned,
+            self.positioning,
+            self.kind,
+            Arc::new(SlantedLetter),
+        )?;
+        Ok(Arc::new(run.ok_or(VulkanTestFailure::NoGlyphs)?))
+    }
+}
+
+pub(super) fn ink() -> Paint {
+    Paint::solid(WorkingColor::from_srgb_u8(236, 238, 244, 255))
+}
+
+fn gradient_ink() -> Result<Paint, DrawError> {
+    let stops = GradientStops::new(
+        GradientStop::new(
+            UnitInterval::new(0.0)?,
+            WorkingColor::from_srgb_u8(250, 120, 60, 220),
+        ),
+        vec![GradientStop::new(
+            UnitInterval::new(1.0)?,
+            WorkingColor::from_srgb_u8(60, 170, 250, 160),
+        )],
+    )?;
+    Ok(Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Linear {
+            start: VectorPoint::new(0.0, 0.0)?,
+            end: VectorPoint::new(64.0, 0.0)?,
+        },
+        stops,
+        GradientExtend::Clamp,
+        InterpolationSpace::LinearRec2020,
+    )?)))
+}
+
+fn draw_lines(
+    draft: &mut FrameDraft<'_>,
+    lines: Vec<(Arc<GlyphRun>, Paint)>,
+    skewed: Option<(Arc<GlyphRun>, AffineTransform)>,
+) {
+    draft.draw(|leaf| {
+        for (run, paint) in lines {
+            leaf.draw_glyphs(run, paint);
+        }
+        if let Some((run, skew)) = skewed {
+            leaf.transformed(skew, |transformed| transformed.draw_glyphs(run, ink()));
+        }
+    });
+}
+
+#[test]
+fn vulkan_matches_reference_on_grayscale_and_aliased_runs_at_quarter_and_whole_pixels()
+-> Result<(), VulkanTestFailure> {
+    let whole_pixel = Line {
+        positioning: GlyphPositioning::WholePixel,
+        ..Line::quarter_pixel(GlyphMaskKind::Grayscale, 0..6, [3.6, 46.4])
+    };
+    let lines = vec![
+        (
+            Line::quarter_pixel(GlyphMaskKind::Grayscale, 0..6, [2.3, 14.6]).run()?,
+            ink(),
+        ),
+        (
+            Line::quarter_pixel(GlyphMaskKind::Aliased, 0..6, [2.8, 30.2]).run()?,
+            ink(),
+        ),
+        (whole_pixel.run()?, gradient_ink()?),
+    ];
+    let skewed = Line::quarter_pixel(GlyphMaskKind::Grayscale, 0..4, [4.0, 60.0]).run()?;
+    let skew = AffineTransform::new([1.0, 0.0, -0.3, 1.0, 14.0, 0.0])?;
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, PixelExtent::new(64, 64)?, |draft| {
+        draw_lines(draft, lines, Some((skewed, skew)));
+    });
+    parity_with_reference(scene)?.assert_within_bounds("grayscale and aliased glyphs");
+    Ok(())
+}
+
+#[test]
+fn vulkan_matches_reference_on_subpixel_runs_with_and_without_dual_source_blending()
+-> Result<(), VulkanTestFailure> {
+    for dual_source in DualSourceBlending::ALL {
+        on_test_device(dual_source, |test_device| {
+            let lines = vec![
+                (
+                    Line::quarter_pixel(GlyphMaskKind::SubpixelRgb, 0..6, [2.3, 14.6]).run()?,
+                    ink(),
+                ),
+                (
+                    Line::quarter_pixel(GlyphMaskKind::SubpixelBgr, 0..6, [2.55, 30.2]).run()?,
+                    gradient_ink()?,
+                ),
+                (
+                    Line::quarter_pixel(GlyphMaskKind::SubpixelRgb, 0..6, [3.1, 46.9]).run()?,
+                    ink().with_blend(BlendMode::Plus),
+                ),
+            ];
+            let mut session = FrameSession::default();
+            let scene = record(&mut session, PixelExtent::new(64, 52)?, |draft| {
+                draw_lines(draft, lines, None);
+            });
+            parity_on(test_device, scene)?
+                .assert_within_bounds(&format!("subpixel glyphs with {dual_source:?} dual source"));
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+fn parity_on_surface(
+    test_device: &mut TestDevice,
+    target: &mut HostTarget,
+    lines: &[Line],
+) -> Result<Parity, VulkanTestFailure> {
+    let runs = (lines.iter())
+        .map(|line| Ok((line.run()?, ink())))
+        .collect::<Result<Vec<_>, VulkanTestFailure>>()?;
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, target.extent(), |draft| {
+        draw_lines(draft, runs, None);
+    });
+    let plan = FramePlanner::default().plan(scene)?;
+    let drawn =
+        test_device
+            .backend
+            .execute_plan(target, &plan, ReadbackRequest::WorkingAndOutputPixels)?;
+    let space = OutputColorSpace::SrgbRgba8;
+    let exact = reference_frame(ReferencePrecision::ExactF64, scene, space)?;
+    let stored = reference_frame(ReferencePrecision::WorkingRgba16F, scene, space)?;
+    Ok(Parity {
+        output_code_steps: max_code_steps(output_of(&drawn)?, output_of(&exact)?)?,
+        working: working_excess(
+            working_of(&drawn)?,
+            working_of(&stored)?,
+            &WriteCounts::of(&plan)?,
+        ),
+    })
+}
+
+#[test]
+fn vulkan_matches_reference_on_one_surface_while_its_atlas_grows_and_releases_pages()
+-> Result<(), VulkanTestFailure> {
+    let few = || {
+        vec![Line::quarter_pixel(
+            GlyphMaskKind::Grayscale,
+            0..3,
+            [2.3, 14.6],
+        )]
+    };
+    let rows = (0..10_u32).map(|row| {
+        let glyphs = row * 13..(row + 1) * 13;
+        Line::quarter_pixel(
+            GlyphMaskKind::Grayscale,
+            glyphs,
+            [1.4, 14.6 + f64::from(row) * 12.0],
+        )
+    });
+    let many: Vec<Line> = rows
+        .chain([Line::quarter_pixel(
+            GlyphMaskKind::SubpixelRgb,
+            0..13,
+            [1.9, 134.0],
+        )])
+        .collect();
+    with_test_device(|test_device| {
+        let mut target = HostTarget::new(PixelExtent::new(128, 140)?, OutputColorSpace::SrgbRgba8);
+        let frames = [
+            few(),
+            many,
+            few(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            few(),
+        ];
+        for (frame, lines) in frames.iter().enumerate() {
+            parity_on_surface(test_device, &mut target, lines)?
+                .assert_within_bounds(&format!("glyph frame {frame}"));
+        }
+        Ok(())
+    })
+}

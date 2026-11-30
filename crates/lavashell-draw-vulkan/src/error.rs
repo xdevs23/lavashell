@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::BACKEND_NAME;
 use crate::programs::ShaderProgram;
-use lavashell_draw::{DrawError, ReadbackRequest};
+use ash::vk;
+use lavashell_draw::{
+    AtlasFormat, DrawError, ExternalImageId, GlyphAtlasFull, ImageId, TimingLabel,
+};
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_vulkan::ImageFormat;
+use lavashell_vulkan::{ExternalSampling, ImageFormat};
 use std::num::TryFromIntError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackendStep {
     CreatePipelines,
     CreateSurfaceImages,
+    ReadMemoryBudget,
     UploadFrameData,
     BindFrameData,
     RecordFrame,
     SubmitFrame,
     WaitForFrame,
     ReadBackPixels,
+    TimePasses,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +33,7 @@ pub enum CountedValue {
     RecordEntries,
     BlurLevels,
     PixelCoordinate,
+    TimedSpans,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -61,16 +67,37 @@ pub enum VulkanDrawError {
     },
     #[error("the frame blurs, but its surface does not have blur scratch images")]
     BlurWithoutScratch,
+    #[error(
+        "the frame reads what lies below a layer, but its surface does not have an image to compose it in"
+    )]
+    ReadWithoutView,
+    #[error(
+        "the frame reads its destination, but its surface does not have an image to copy it into"
+    )]
+    ReadWithoutCopy,
     #[error("{value:?} is larger than the backend can count")]
     TooLarge { value: CountedValue },
     #[error(
-        "the render target has the format {format:?}, but the backend draws into 16-bit float RGBA"
+        "the render target has the format {format:?} in the color space {color_space:?}, which the backend has no output encoding for on this device"
     )]
-    RenderTargetFormat { format: ImageFormat },
+    RenderTargetFormat {
+        format: ImageFormat,
+        color_space: vk::ColorSpaceKHR,
+    },
+    #[error(transparent)]
+    GlyphAtlasFull(#[from] GlyphAtlasFull),
+    #[error("a draw samples the {format:?} atlas page {page}, which the surface does not hold")]
+    AtlasPageNotHeld { format: AtlasFormat, page: usize },
+    #[error("a draw samples the image {image:?}, which the surface does not hold")]
+    ImageNotHeld { image: ImageId },
+    #[error("a draw samples the external image {image:?}, which the frame did not bind")]
+    ExternalImageNotHeld { image: ExternalImageId },
     #[error(
-        "a render target does not have an output image, so the backend cannot read back {request:?}"
+        "a draw samples an external image through {sampling:?}, for which no pipeline was built"
     )]
-    NoOutputImage { request: ReadbackRequest },
+    ExternalSamplingNotPrepared { sampling: ExternalSampling },
+    #[error("the frame did not stamp both edges of its {label:?} pass")]
+    UnstampedPass { label: TimingLabel },
     #[error("the shader constant {name} is outside the range of a 32-bit float")]
     ShaderConstant {
         name: &'static str,
@@ -96,12 +123,19 @@ impl NamesNextStep for VulkanDrawError {
     fn next_step(&self) -> NextStep {
         match self {
             Self::Vulkan { source, .. } | Self::CompileProgram { source, .. } => source.next_step(),
+            Self::GlyphAtlasFull(full) => full.next_step(),
             Self::ParseProgram { .. }
             | Self::OutOfRange { .. }
             | Self::TooLarge { .. }
             | Self::BlurWithoutScratch
+            | Self::ReadWithoutView
+            | Self::ReadWithoutCopy
             | Self::RenderTargetFormat { .. }
-            | Self::NoOutputImage { .. }
+            | Self::AtlasPageNotHeld { .. }
+            | Self::ImageNotHeld { .. }
+            | Self::ExternalImageNotHeld { .. }
+            | Self::ExternalSamplingNotPrepared { .. }
+            | Self::UnstampedPass { .. }
             | Self::ShaderConstant { .. } => NextStep::ReportTheFailure,
         }
     }

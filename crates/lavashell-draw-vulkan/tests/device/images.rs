@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{VulkanTestFailure, parity_with_reference, record, rect};
+use lavashell_draw::{
+    AffineTransform, FrameSession, ImageBrush, ImageHandle, ImageSampling, ImageSource,
+    PixelExtent, PixelRect, WorkingImage, WorkingPixel,
+};
+use std::sync::Arc;
+
+pub(super) fn patterned_image(width: u32, height: u32) -> Result<ImageHandle, VulkanTestFailure> {
+    let pixel = |x: u32, y: u32| {
+        let alpha = if (x + y).is_multiple_of(3) { 0.55 } else { 1.0 };
+        let checker = f64::from((x / 2 + y) % 2);
+        WorkingPixel::new([
+            alpha * f64::from(x) / f64::from(width),
+            alpha * f64::from(y) / f64::from(height),
+            alpha * (0.15 + 0.7 * checker),
+            alpha,
+        ])
+    };
+    let pixels = (0..height)
+        .flat_map(|y| (0..width).map(move |x| pixel(x, y)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let image = WorkingImage::from_pixels(PixelExtent::new(width, height)?, pixels)?;
+    ImageHandle::new(Arc::new(image)).ok_or(VulkanTestFailure::ImageIdsUsedUp)
+}
+
+pub(super) fn brush(
+    image: &ImageHandle,
+    destination: PixelRect,
+    sampling: ImageSampling,
+) -> ImageBrush {
+    ImageBrush {
+        image: ImageSource::Decoded {
+            image: image.clone(),
+            sampling,
+        },
+        source: PixelRect::from_extent(image.pixels().extent()),
+        destination,
+    }
+}
+
+fn sampling_parity(
+    sampling: ImageSampling,
+    image: &ImageHandle,
+    destinations: [PixelRect; 2],
+) -> Result<(), VulkanTestFailure> {
+    let rotation = AffineTransform::new([0.94, 0.34, -0.34, 0.94, 30.0, 52.0])?;
+    let [upright, rotated] = destinations.map(|destination| brush(image, destination, sampling));
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, PixelExtent::new(128, 128)?, |draft| {
+        draft.draw(|leaf| {
+            leaf.draw_image(upright);
+            leaf.transformed(rotation, |turned| turned.draw_image(rotated));
+        });
+    });
+    parity_with_reference(scene)?.assert_within_bounds(&format!("{sampling:?} image"));
+    Ok(())
+}
+
+#[test]
+fn vulkan_matches_reference_on_nearest_image_sampling() -> Result<(), VulkanTestFailure> {
+    let image = patterned_image(9, 7)?;
+    let destinations = [rect(6.3, 5.7, 59.1, 47.2)?, rect(0.0, 0.0, 41.4, 30.1)?];
+    sampling_parity(ImageSampling::Nearest, &image, destinations)
+}
+
+#[test]
+fn vulkan_matches_reference_on_linear_image_sampling() -> Result<(), VulkanTestFailure> {
+    let image = patterned_image(9, 7)?;
+    let destinations = [rect(6.3, 5.7, 59.1, 47.2)?, rect(0.0, 0.0, 41.4, 30.1)?];
+    sampling_parity(ImageSampling::Linear, &image, destinations)
+}
+
+#[test]
+fn vulkan_matches_reference_on_mipmapped_image_sampling_above_and_below_full_size()
+-> Result<(), VulkanTestFailure> {
+    let image = patterned_image(83, 61)?;
+    let destinations = [rect(4.6, 3.2, 31.1, 22.9)?, rect(0.0, 0.0, 96.3, 70.4)?];
+    sampling_parity(ImageSampling::Mipmapped, &image, destinations)
+}

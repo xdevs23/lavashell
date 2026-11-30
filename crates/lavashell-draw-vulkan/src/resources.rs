@@ -10,9 +10,10 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BufferGrowth {
     Kept,
-    Grown,
+    Replaced,
 }
 
+#[derive(Clone)]
 pub(crate) struct GrowingBuffer {
     uses: BufferUses,
     memory: BufferMemoryKind,
@@ -21,22 +22,34 @@ pub(crate) struct GrowingBuffer {
 
 impl GrowingBuffer {
     pub(crate) fn storage() -> Self {
-        Self::new(BufferUse::Storage, BufferMemoryKind::HostUpload)
+        Self::new([BufferUse::Storage], BufferMemoryKind::HostUpload)
+    }
+
+    pub(crate) fn storage_written_by_copies() -> Self {
+        Self::new(BufferUse::ALL, BufferMemoryKind::DeviceLocal)
+    }
+
+    pub(crate) fn staging() -> Self {
+        Self::new([BufferUse::TransferSource], BufferMemoryKind::HostUpload)
     }
 
     pub(crate) fn readback() -> Self {
         Self::new(
-            BufferUse::TransferDestination,
+            [BufferUse::TransferDestination],
             BufferMemoryKind::HostReadback,
         )
     }
 
-    fn new(usage: BufferUse, memory: BufferMemoryKind) -> Self {
+    fn new(uses: impl IntoIterator<Item = BufferUse>, memory: BufferMemoryKind) -> Self {
         Self {
-            uses: BufferUses::new([usage]),
+            uses: BufferUses::new(uses),
             memory,
             buffer: None,
         }
+    }
+
+    pub(crate) const fn current(&self) -> Option<&Arc<Buffer>> {
+        self.buffer.as_ref()
     }
 
     pub(crate) fn with_room(
@@ -52,8 +65,9 @@ impl GrowingBuffer {
                 value: CountedValue::BufferBytes,
             })?;
         let needed = u64::try_from(needed).map_err(&out_of_range)?;
+        let held = u64::try_from(bytes).map_err(&out_of_range)?;
         match &self.buffer {
-            Some(buffer) if buffer.size().get() >= needed => {
+            Some(buffer) if holds_without_waste(buffer.size().get(), held, needed) => {
                 Ok((Arc::clone(buffer), BufferGrowth::Kept))
             }
             Some(_) | None => {
@@ -65,14 +79,9 @@ impl GrowingBuffer {
                 let buffer = Buffer::new(device, description)
                     .map_err(VulkanDrawError::at(BackendStep::UploadFrameData))?;
                 self.buffer = Some(Arc::clone(&buffer));
-                Ok((buffer, BufferGrowth::Grown))
+                Ok((buffer, BufferGrowth::Replaced))
             }
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn held_bytes(&self) -> u64 {
-        self.buffer.as_ref().map_or(0, |buffer| buffer.size().get())
     }
 
     pub(crate) fn upload(
@@ -86,6 +95,10 @@ impl GrowingBuffer {
             .map_err(VulkanDrawError::at(BackendStep::UploadFrameData))?;
         Ok((buffer, growth))
     }
+}
+
+fn holds_without_waste(size: u64, held: u64, needed: u64) -> bool {
+    size >= needed && size / 4 <= held
 }
 
 pub(crate) struct SetPool {
@@ -119,3 +132,6 @@ impl SetPool {
         Ok(pool)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,11 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_draw::BlendMode;
+use lavashell_enum_values::enum_with_values;
 use lavashell_vulkan::{Blend, BlendEquation, BlendFactor, BlendOp, Device, DeviceFeature};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DualSourceBlending {
-    Supported,
-    Unsupported,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum DualSourceBlending {
+        Supported,
+        Unsupported,
+    }
+
+    pub(crate) const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub(crate) enum Coverage {
+        Shared,
+        PerChannel,
+    }
+
+    pub(crate) const ALL;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -55,7 +70,7 @@ fn dual_source_blend(mode: BlendMode) -> Option<Blend> {
     };
     match mode {
         BlendMode::Clear | BlendMode::DstIn | BlendMode::Modulate => Some(kept(F::Zero)),
-        BlendMode::Src => Some(kept(F::One)),
+        BlendMode::Src | BlendMode::SrcOver => Some(kept(F::One)),
         BlendMode::SrcIn => Some(kept(F::DestinationAlpha)),
         BlendMode::SrcOut | BlendMode::DstAtop => Some(kept(F::OneMinusDestinationAlpha)),
         _ => None,
@@ -74,8 +89,9 @@ impl DualSourceBlending {
         }
     }
 
-    pub(crate) fn route(self, mode: BlendMode) -> BlendRoute {
-        match (single_source_blend(mode), dual_source_blend(mode), self) {
+    pub(crate) fn route(self, mode: BlendMode, coverage: Coverage) -> BlendRoute {
+        let single_source = single_source_blend(mode).filter(|_| coverage == Coverage::Shared);
+        match (single_source, dual_source_blend(mode), self) {
             (Some(_), _, _) => BlendRoute::SingleSource(mode),
             (None, Some(_), Self::Supported) => BlendRoute::DualSource(mode),
             (None, None, _) | (None, Some(_), Self::Unsupported) => BlendRoute::DestinationRead,

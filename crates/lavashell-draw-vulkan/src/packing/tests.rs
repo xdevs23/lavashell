@@ -1,63 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::geometry::instance_quads;
 use crate::VulkanDrawBackend;
-use crate::lavapipe::{LavapipeTestFailure, create_render_target, open_lavapipe_device};
-use crate::records::{
-    CountedRecordHeader, InstanceRecord, OutlinePieceRecord, ShadowRecord, Words,
-};
+use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
 use ash::vk;
 use lavashell_draw::{
-    CanvasBackend, ConvexOutline, CornerRadii, DrawError, ExecutionPlan, FrameMetrics,
-    FramePlanner, FrameSession, Paint, PassKind, PixelExtent, PixelRect, PositiveScalar,
-    PrimitiveShape, ReadbackRequest, RoundedRect, RoundedShadow, ShadowInterior, ShapeId,
-    SubmissionTimes, WorkingColor,
+    CanvasBackend, CornerRadii, DrawError, ExecutionPlan, FrameMetrics, FramePlanner, FrameSession,
+    Paint, PixelExtent, PixelRect, PositiveScalar, ProgramLayer, ReadbackRequest, RoundedRect,
+    RoundedShadow, ShadowInterior, SubmissionTimes, ThreadCpuStamp, TimingLabel, WorkingColor,
 };
 use lavashell_vulkan::PipelineCache;
-use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+mod resident_leaves;
 
 const WARM_UP_FRAMES: usize = 20;
 const MEASURED_FRAMES: usize = 200;
-const CARDS: u32 = 50;
+const CARDS: u16 = 50;
+const INSTANCE_BYTES: usize = 144;
+const INDEX_BYTES: usize = size_of::<u32>();
+const VEC4_BYTES: usize = 4 * size_of::<f32>();
+const OUTLINE_HEADER_BYTES: usize = 2 * VEC4_BYTES;
+const OUTLINE_PIECE_BYTES: usize = 2 * VEC4_BYTES;
+const SHADOW_BYTES: usize = 5 * VEC4_BYTES;
+const PLACEMENT_BYTES: usize = 3 * VEC4_BYTES;
+const ROUNDED_RECT_OUTLINE_PIECES: usize = 4 + 2;
+const SHADOW_OUTLINES: usize = 1;
+const CARD_OUTLINES: usize = 1;
+const BAND_OUTLINES: usize = 2;
+const SHADOW_QUADS: usize = 1;
+const CARD_QUADS: usize = 1;
+const BAND_EDGE_QUADS: usize = 4;
 
-fn uploaded_bytes_of(plan: &ExecutionPlan) -> usize {
-    let (shapes, extent) = (plan.shapes(), plan.extent());
-    let mut outlined = HashSet::new();
-    let mut outline = |id: ShapeId| {
-        let pieces = ConvexOutline::of(shapes.shape(id)).pieces().len();
-        let first_use = outlined.insert(id);
-        usize::from(first_use)
-            * (size_of::<CountedRecordHeader>() + pieces * size_of::<OutlinePieceRecord>())
-    };
-    (plan.passes().iter())
-        .filter_map(|pass| match pass {
-            PassKind::Geometry(geometry) => Some(geometry),
-            PassKind::BackdropBlur(_) | PassKind::CompositeTarget(_) => None,
-        })
-        .flat_map(|geometry| {
-            (plan.batches_of(geometry).iter())
-                .flat_map(|batch| plan.ops_of(batch))
-                .map(|op| (op, geometry.scissor()))
-        })
-        .map(|(op, scissor)| {
-            let quads = instance_quads(op, shapes, scissor, extent);
-            let shape = match op.shape() {
-                _ if quads.is_empty() => 0,
-                PrimitiveShape::RoundedRect(shape) => outline(*shape),
-                PrimitiveShape::Band { outer, inner } => outline(*outer) + outline(*inner),
-                PrimitiveShape::Shadow { caster, .. } => {
-                    outline(*caster) + size_of::<ShadowRecord>()
-                }
-                PrimitiveShape::Path(path) => {
-                    size_of::<CountedRecordHeader>() + path.segments().len() * size_of::<Words>()
-                }
-            };
-            quads.len() * size_of::<InstanceRecord>() + shape
-        })
-        .sum()
+fn steady_frame_bytes() -> usize {
+    let instances_per_card = SHADOW_QUADS + CARD_QUADS + BAND_EDGE_QUADS;
+    let instances = usize::from(CARDS) * instances_per_card;
+    let outline = OUTLINE_HEADER_BYTES + ROUNDED_RECT_OUTLINE_PIECES * OUTLINE_PIECE_BYTES;
+    let outlines_per_card = SHADOW_OUTLINES + CARD_OUTLINES + BAND_OUTLINES;
+    let shapes_per_card = outlines_per_card * outline + SHADOW_BYTES;
+    let shape_words = usize::from(CARDS) * shapes_per_card + PLACEMENT_BYTES;
+    shape_words.next_multiple_of(INSTANCE_BYTES) + instances * (INSTANCE_BYTES + INDEX_BYTES)
 }
 
 fn plan_50_card_frame(
+    label: TimingLabel,
     extent: PixelExtent,
     session: &mut FrameSession,
     planner: &mut FramePlanner,
@@ -83,6 +67,7 @@ fn plan_50_card_frame(
     }
     let mut draft = session.begin(extent);
     draft.clear(WorkingColor::from_srgb_u8(18, 20, 28, 255));
+    draft.time_whole_frame(label);
     draft.draw(|leaf| {
         for (card, inner, shadow) in cards {
             leaf.rounded_shadow(shadow);
@@ -98,6 +83,12 @@ fn plan_50_card_frame(
         }
     });
     planner.plan_into(draft.finish_borrowed(), plan)
+}
+
+struct MeasuredFrame {
+    plan_time: Duration,
+    metrics: FrameMetrics,
+    gpu_times: Vec<Duration>,
 }
 
 struct Spread {
@@ -131,14 +122,15 @@ impl std::fmt::Display for Spread {
 }
 
 #[test]
-fn a_50_card_frame_takes_one_pass_and_one_draw_and_uploads_its_instance_and_shape_records()
--> Result<(), LavapipeTestFailure> {
+fn a_50_card_frame_takes_one_geometry_and_one_encode_pass_and_uploads_its_instance_and_shape_records()
+-> Result<(), DeviceTestFailure> {
     let extent = PixelExtent::new(1280, 720)?;
     let mut session = FrameSession::default();
     let mut planner = FramePlanner::default();
     let mut plan = ExecutionPlan::empty(extent);
-    let device = open_lavapipe_device()?;
-    let mut backend = VulkanDrawBackend::new(&*PipelineCache::new(&device, None)?)?;
+    let device = open_test_device()?;
+    let cache = PipelineCache::new(&device, None)?;
+    let mut backend = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
     let mut target = create_render_target(
         &device,
         vk::Extent2D {
@@ -146,43 +138,59 @@ fn a_50_card_frame_takes_one_pass_and_one_draw_and_uploads_its_instance_and_shap
             height: extent.height(),
         },
     )?;
-    let mut frame = || -> Result<(Duration, FrameMetrics), LavapipeTestFailure> {
-        let started = Instant::now();
-        plan_50_card_frame(extent, &mut session, &mut planner, &mut plan)?;
-        let plan_time = started.elapsed();
+    let label = TimingLabel::numbered(1);
+    let mut frame = || -> Result<MeasuredFrame, DeviceTestFailure> {
+        let started = ThreadCpuStamp::now()?;
+        plan_50_card_frame(label, extent, &mut session, &mut planner, &mut plan)?;
+        let plan_time = started.until(ThreadCpuStamp::now()?);
         let completed = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
-        Ok((plan_time, completed.metrics))
+        let gpu_times = (completed.timings?.finished.iter())
+            .flat_map(|finished| &finished.passes)
+            .map(|pass| pass.elapsed)
+            .collect();
+        Ok(MeasuredFrame {
+            plan_time,
+            metrics: completed.metrics,
+            gpu_times,
+        })
     };
     for _ in 0..WARM_UP_FRAMES {
-        let _warm_up: (Duration, FrameMetrics) = frame()?;
+        let _warm_up: MeasuredFrame = frame()?;
     }
     let samples = (0..MEASURED_FRAMES)
         .map(|_| frame())
         .collect::<Result<Vec<_>, _>>()?;
-    let one_geometry_pass_with_one_run = (1, 1);
-    let uploaded = uploaded_bytes_of(&plan);
-    for (_, metrics) in &samples {
+    let (passes, draw_calls) = (2, 2);
+    let uploaded = steady_frame_bytes();
+    for MeasuredFrame { metrics, .. } in &samples {
         assert_eq!(
             (metrics.pass_count, metrics.draw_calls),
-            one_geometry_pass_with_one_run
+            (passes, draw_calls)
         );
         assert_eq!(metrics.uploaded_bytes, uploaded);
     }
-    let times: Vec<SubmissionTimes> = (samples.iter())
-        .filter_map(|(_, metrics)| metrics.submission)
-        .collect();
+    let submissions = (samples.iter())
+        .map(|sample| Ok(sample.metrics.cpu_time?.submission))
+        .collect::<Result<Vec<_>, DeviceTestFailure>>()?;
+    let times: Vec<SubmissionTimes> = submissions.into_iter().flatten().collect();
     assert_eq!(times.len(), MEASURED_FRAMES);
     let spread =
         |pick: fn(&SubmissionTimes) -> Duration| Spread::of(times.iter().map(pick).collect());
     eprintln!(
         "50-card 1280x720 steady frame over {MEASURED_FRAMES} frames after {WARM_UP_FRAMES} warm-up: \
-         primitives={}, passes=1, draw_calls=1, uploaded_bytes={uploaded}; \
-         median [p10, p90] in us: plan={}, prepare={}, record_and_submit={}, fence_wait={}",
+         primitives={}, passes={passes}, draw_calls={draw_calls}, uploaded_bytes={uploaded}; \
+         median [p10, p90] in us of thread CPU time: plan={}, prepare={}, record_and_submit={}; \
+         of GPU time: labelled pass={}",
         plan.metrics().primitive_count,
-        Spread::of(samples.iter().map(|(plan_time, _)| *plan_time).collect()),
+        Spread::of(samples.iter().map(|sample| sample.plan_time).collect()),
         spread(|times| times.prepare),
         spread(|times| times.record_and_submit),
-        spread(|times| times.fence_wait),
+        Spread::of(
+            samples
+                .iter()
+                .flat_map(|sample| sample.gpu_times.iter().copied())
+                .collect()
+        ),
     );
     Ok(())
 }

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Packing, entry_count, premultiplied};
-use crate::records::{
-    GradientHeader, GradientStopRecord, floats, push_record, word_index, words_of,
-};
+use crate::error::{CountedValue, VulkanDrawError};
+use crate::records::{GradientHeader, GradientStopRecord, floats, word_index, words_of};
 use crate::shader_codes::{GradientGeometry, ShaderCode, SpaceCoordinates};
 use lavashell_draw::{DrawError, GradientKind, GradientSpec, HuePath, InterpolationSpace};
 
@@ -62,8 +61,12 @@ impl Packing<'_> {
                 })
             })
             .collect::<Result<Vec<_>, DrawError>>()?;
-        let at = word_index(self.data.paints.len())?;
-        let first_stop = word_index(self.data.paints.len() + words_of::<GradientHeader>())?;
+        let at = self.range().words.next()?;
+        let first_stop = (at.checked_add(word_index(words_of::<GradientHeader>())?)).ok_or(
+            VulkanDrawError::TooLarge {
+                value: CountedValue::FrameDataWords,
+            },
+        )?;
         let header = GradientHeader {
             codes: [
                 geometry.code(),
@@ -75,9 +78,9 @@ impl Packing<'_> {
             first,
             second,
         };
-        let _at_the_end_of_the_paints: u32 = push_record(&mut self.data.paints, &header)?;
+        let _at_the_end_of_the_words: u32 = self.range().words.push(&header)?;
         for stop in &stops {
-            let _after_the_header: u32 = push_record(&mut self.data.paints, stop)?;
+            let _after_the_header: u32 = self.range().words.push(stop)?;
         }
         Ok(at)
     }

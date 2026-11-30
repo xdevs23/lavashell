@@ -1,23 +1,54 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::blend_route::BlendRoute;
+use crate::blend_route::{BlendRoute, Coverage, DualSourceBlending};
 use crate::error::VulkanDrawError;
 use crate::prelude::wgsl_prelude;
+use lavashell_draw::{BlendMode, ProgramId};
 use lavashell_enum_values::enum_with_values;
-use lavashell_vulkan::{Device, ShaderModule, ShaderStage, ValidatedShaderWords};
+use lavashell_vulkan::{Device, ImageSamplerPair, ShaderModule, ShaderStage, ValidatedShaderWords};
 use naga::front::wgsl;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShaderProgram {
     Draw,
+    External,
     Blur,
+    Encode,
+    Decode,
+    Registered(ProgramId),
 }
+
+pub(crate) const ENCODE_ENTRY: &str = "fs_encode";
+pub(crate) const DECODE_ENTRY: &str = "fs_decode";
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub(crate) enum Brushing {
         Shape,
         Layer,
+        Glyph,
+        Image,
+        GlyphImage,
+    }
+
+    pub(crate) const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub(crate) enum ExternalBrushing {
+        Image,
+        GlyphImage,
+    }
+
+    pub(crate) const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub(crate) enum ProgramBrushing {
+        Shape,
+        GlyphMask,
     }
 
     pub(crate) const ALL;
@@ -37,6 +68,13 @@ enum_with_values! {
 }
 
 impl Brushing {
+    pub(crate) const fn coverages(self) -> &'static [Coverage] {
+        match self {
+            Self::Glyph | Self::GlyphImage => &Coverage::ALL,
+            Self::Shape | Self::Layer | Self::Image => &[Coverage::Shared],
+        }
+    }
+
     pub(crate) const fn fragment_entry(self, route: BlendRoute) -> &'static str {
         match (self, route) {
             (Self::Shape, BlendRoute::SingleSource(_)) => "fs_shape_single",
@@ -45,6 +83,54 @@ impl Brushing {
             (Self::Layer, BlendRoute::SingleSource(_)) => "fs_layer_single",
             (Self::Layer, BlendRoute::DualSource(_)) => "fs_layer_dual",
             (Self::Layer, BlendRoute::DestinationRead) => "fs_layer_read",
+            (Self::Glyph, BlendRoute::SingleSource(_)) => "fs_glyph_single",
+            (Self::Glyph, BlendRoute::DualSource(_)) => "fs_glyph_dual",
+            (Self::Glyph, BlendRoute::DestinationRead) => "fs_glyph_read",
+            (Self::Image, BlendRoute::SingleSource(_)) => "fs_image_single",
+            (Self::Image, BlendRoute::DualSource(_)) => "fs_image_dual",
+            (Self::Image, BlendRoute::DestinationRead) => "fs_image_read",
+            (Self::GlyphImage, BlendRoute::SingleSource(_)) => "fs_glyph_image_single",
+            (Self::GlyphImage, BlendRoute::DualSource(_)) => "fs_glyph_image_dual",
+            (Self::GlyphImage, BlendRoute::DestinationRead) => "fs_glyph_image_read",
+        }
+    }
+}
+
+impl ExternalBrushing {
+    pub(crate) const fn fragment_entry(self, route: BlendRoute) -> &'static str {
+        match (self, route) {
+            (Self::Image, BlendRoute::SingleSource(_)) => "fs_external_image_single",
+            (Self::Image, BlendRoute::DualSource(_)) => "fs_external_image_dual",
+            (Self::Image, BlendRoute::DestinationRead) => "fs_external_image_read",
+            (Self::GlyphImage, BlendRoute::SingleSource(_)) => "fs_external_glyph_image_single",
+            (Self::GlyphImage, BlendRoute::DualSource(_)) => "fs_external_glyph_image_dual",
+            (Self::GlyphImage, BlendRoute::DestinationRead) => "fs_external_glyph_image_read",
+        }
+    }
+}
+
+impl ProgramBrushing {
+    pub(crate) const BLEND: BlendMode = BlendMode::Src;
+
+    const fn coverage(self) -> Coverage {
+        match self {
+            Self::Shape => Coverage::Shared,
+            Self::GlyphMask => Coverage::PerChannel,
+        }
+    }
+
+    pub(crate) fn route(self, dual_source: DualSourceBlending) -> BlendRoute {
+        dual_source.route(Self::BLEND, self.coverage())
+    }
+
+    pub(crate) const fn fragment_entry(self, route: BlendRoute) -> &'static str {
+        match (self, route) {
+            (Self::Shape, BlendRoute::SingleSource(_)) => "fs_program_single",
+            (Self::Shape, BlendRoute::DualSource(_)) => "fs_program_dual",
+            (Self::Shape, BlendRoute::DestinationRead) => "fs_program_read",
+            (Self::GlyphMask, BlendRoute::SingleSource(_)) => "fs_masked_program_single",
+            (Self::GlyphMask, BlendRoute::DualSource(_)) => "fs_masked_program_dual",
+            (Self::GlyphMask, BlendRoute::DestinationRead) => "fs_masked_program_read",
         }
     }
 }
@@ -66,20 +152,75 @@ pub(crate) struct Program {
     module: naga::Module,
 }
 
+const DRAW_SOURCE: &str = concat!(
+    include_str!("shaders/draw.wgsl"),
+    include_str!("shaders/color.wgsl"),
+    include_str!("shaders/coverage.wgsl"),
+    include_str!("shaders/shadow.wgsl"),
+    include_str!("shaders/gradient.wgsl"),
+    include_str!("shaders/blend.wgsl"),
+    include_str!("shaders/precise.wgsl"),
+    include_str!("shaders/glyphs.wgsl"),
+    include_str!("shaders/images.wgsl"),
+);
+
 impl Program {
-    pub(crate) fn parse(program: ShaderProgram) -> Result<Self, VulkanDrawError> {
-        let source = match program {
-            ShaderProgram::Draw => concat!(
-                include_str!("shaders/draw.wgsl"),
-                include_str!("shaders/coverage.wgsl"),
-                include_str!("shaders/shadow.wgsl"),
-                include_str!("shaders/gradient.wgsl"),
-                include_str!("shaders/blend.wgsl"),
-                include_str!("shaders/precise.wgsl"),
-            ),
-            ShaderProgram::Blur => include_str!("shaders/blur.wgsl"),
-        };
-        let source = format!("{source}\n{}", wgsl_prelude()?);
+    pub(crate) fn parse_draw() -> Result<Self, VulkanDrawError> {
+        Self::parse(ShaderProgram::Draw, &[DRAW_SOURCE])
+    }
+
+    pub(crate) fn parse_external() -> Result<Self, VulkanDrawError> {
+        Self::parse(
+            ShaderProgram::External,
+            &[DRAW_SOURCE, include_str!("shaders/external.wgsl")],
+        )
+    }
+
+    pub(crate) fn parse_blur() -> Result<Self, VulkanDrawError> {
+        Self::parse(
+            ShaderProgram::Blur,
+            &[
+                include_str!("shaders/cover.wgsl"),
+                include_str!("shaders/blur.wgsl"),
+            ],
+        )
+    }
+
+    pub(crate) fn parse_encode() -> Result<Self, VulkanDrawError> {
+        Self::parse(
+            ShaderProgram::Encode,
+            &[
+                include_str!("shaders/cover.wgsl"),
+                include_str!("shaders/color.wgsl"),
+                include_str!("shaders/encode.wgsl"),
+            ],
+        )
+    }
+
+    pub(crate) fn parse_decode() -> Result<Self, VulkanDrawError> {
+        Self::parse(
+            ShaderProgram::Decode,
+            &[
+                include_str!("shaders/cover.wgsl"),
+                include_str!("shaders/color.wgsl"),
+                include_str!("shaders/decode.wgsl"),
+            ],
+        )
+    }
+
+    pub(crate) fn parse_registered(
+        program: ProgramId,
+        body: &str,
+    ) -> Result<Self, VulkanDrawError> {
+        let calling = include_str!("shaders/program.wgsl");
+        Self::parse(
+            ShaderProgram::Registered(program),
+            &[DRAW_SOURCE, calling, body],
+        )
+    }
+
+    fn parse(program: ShaderProgram, sources: &[&str]) -> Result<Self, VulkanDrawError> {
+        let source = format!("{}\n{}", sources.join("\n"), wgsl_prelude()?);
         let module = wgsl::parse_str(&source).map_err(|source| VulkanDrawError::ParseProgram {
             program,
             source: Box::new(source),
@@ -89,9 +230,32 @@ impl Program {
 
     pub(crate) fn vertex_entry(&self) -> &'static str {
         match self.program {
-            ShaderProgram::Draw => "vs_instance",
-            ShaderProgram::Blur => "vs_cover",
+            ShaderProgram::Draw | ShaderProgram::External | ShaderProgram::Registered(_) => {
+                "vs_instance"
+            }
+            ShaderProgram::Blur | ShaderProgram::Encode | ShaderProgram::Decode => "vs_cover",
         }
+    }
+
+    const fn failed(
+        &self,
+        entry_point: &'static str,
+    ) -> impl Fn(lavashell_vulkan::Error) -> VulkanDrawError {
+        let program = self.program;
+        move |source| VulkanDrawError::CompileProgram {
+            program,
+            entry_point,
+            source,
+        }
+    }
+
+    fn words(
+        &self,
+        stage: ShaderStage,
+        entry_point: &'static str,
+    ) -> Result<ValidatedShaderWords, VulkanDrawError> {
+        ValidatedShaderWords::compile(&self.module, stage, entry_point)
+            .map_err(|error| self.failed(entry_point)(error.into()))
     }
 
     pub(crate) fn stage(
@@ -100,13 +264,30 @@ impl Program {
         stage: ShaderStage,
         entry_point: &'static str,
     ) -> Result<ShaderModule, VulkanDrawError> {
-        let failed = |source: lavashell_vulkan::Error| VulkanDrawError::CompileProgram {
-            program: self.program,
-            entry_point,
-            source,
-        };
-        let words = ValidatedShaderWords::compile(&self.module, stage, entry_point)
-            .map_err(|error| failed(error.into()))?;
-        ShaderModule::new(device, &words).map_err(failed)
+        let words = self.words(stage, entry_point)?;
+        ShaderModule::new(device, &words).map_err(self.failed(entry_point))
+    }
+
+    fn combined_words(
+        &self,
+        entry_point: &'static str,
+        pair: ImageSamplerPair,
+    ) -> Result<ValidatedShaderWords, VulkanDrawError> {
+        (self.words(ShaderStage::Fragment, entry_point)?)
+            .combine_image_sampler(pair)
+            .map_err(|error| self.failed(entry_point)(error.into()))
+    }
+
+    pub(crate) fn fragment_combining(
+        &self,
+        device: &Arc<Device>,
+        entry_point: &'static str,
+        pair: ImageSamplerPair,
+    ) -> Result<ShaderModule, VulkanDrawError> {
+        let words = self.combined_words(entry_point, pair)?;
+        ShaderModule::new(device, &words).map_err(self.failed(entry_point))
     }
 }
+
+#[cfg(test)]
+mod tests;

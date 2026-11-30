@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{BAND_EDGE_QUADS, CARD_QUADS, INDEX_BYTES, PLACEMENT_BYTES};
+use crate::VulkanDrawBackend;
+use crate::frame_slots::FRAMES_IN_FLIGHT;
+use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
+use ash::vk;
+use lavashell_draw::{
+    AffineTransform, CanvasBackend, CornerRadii, DrawError, ExecutionPlan, ExternalAlpha,
+    ExternalColor, ExternalImageId, FramePlanner, FrameSession, ImageBrush, ImageFilter,
+    ImageSource, Paint, PixelExtent, PixelRect, ProgramLayer, ReadbackRequest, RetainedLeaf,
+    RoundedRect, SampledTransfer, WorkingColor,
+};
+use lavashell_vulkan::{BoundExternalImage, ExternalEncoding, PipelineCache};
+
+const RESTING_AT: [f64; 2] = [24.0, 24.0];
+const MOVING_FROM: [f64; 2] = [160.0, 24.0];
+const PLACED_CARDS: usize = 2;
+const INSTANCE_ORDER_BYTES: usize = PLACED_CARDS * (CARD_QUADS + BAND_EDGE_QUADS) * INDEX_BYTES;
+
+fn card(session: &mut FrameSession, blue: u8) -> Result<RetainedLeaf, DrawError> {
+    let card = RoundedRect::new(
+        PixelRect::from_origin_size(0.0, 0.0, 112.0, 120.0)?,
+        CornerRadii::uniform(12.0)?,
+    );
+    let inner = RoundedRect::new(
+        PixelRect::from_origin_size(2.0, 2.0, 108.0, 116.0)?,
+        CornerRadii::uniform(10.0)?,
+    );
+    session.record_retained(|leaf| {
+        leaf.fill_rounded_rect(
+            card,
+            Paint::solid(WorkingColor::from_srgb_u8(42, 48, blue, 255)),
+        );
+        leaf.fill_band(
+            card,
+            inner,
+            Paint::solid(WorkingColor::from_srgb_u8(120, 140, 180, 120)),
+        );
+    })
+}
+
+#[test]
+fn resident_leaves_upload_only_their_instance_order_and_a_leaf_moved_by_whole_pixels_its_placement_record()
+-> Result<(), DeviceTestFailure> {
+    let extent = PixelExtent::new(320, 200)?;
+    let mut session = FrameSession::default();
+    let mut planner = FramePlanner::default();
+    let mut plan = ExecutionPlan::empty(extent);
+    let device = open_test_device()?;
+    let cache = PipelineCache::new(&device, None)?;
+    let mut backend = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
+    let mut target = create_render_target(
+        &device,
+        vk::Extent2D {
+            width: extent.width(),
+            height: extent.height(),
+        },
+    )?;
+    let (resting, moving) = (card(&mut session, 62)?, card(&mut session, 140)?);
+    let mut frame = |moved_by: u32| -> Result<usize, DeviceTestFailure> {
+        let [x, y] = MOVING_FROM;
+        let placements = (
+            AffineTransform::translation(RESTING_AT[0], RESTING_AT[1])?,
+            AffineTransform::translation(x + f64::from(moved_by), y)?,
+        );
+        let mut draft = session.begin(extent);
+        draft.clear(WorkingColor::from_srgb_u8(18, 20, 28, 255));
+        draft.draw(|frame| {
+            frame.transformed(placements.0, |placed| placed.place_retained(&resting));
+            frame.transformed(placements.1, |placed| placed.place_retained(&moving));
+        });
+        planner.plan_into(draft.finish_borrowed(), &mut plan)?;
+        let completed = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+        Ok(completed.metrics.uploaded_bytes)
+    };
+    let first_resident_frame = FRAMES_IN_FLIGHT + 1;
+    for _ in 0..first_resident_frame {
+        let _written_while_frames_before_it_run: usize = frame(0)?;
+    }
+    for _ in 0..=FRAMES_IN_FLIGHT {
+        assert_eq!(frame(0)?, INSTANCE_ORDER_BYTES);
+    }
+    for moved_by in 1..=u32::try_from(FRAMES_IN_FLIGHT + 1)? {
+        assert_eq!(frame(moved_by)?, INSTANCE_ORDER_BYTES + PLACEMENT_BYTES);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_frame_that_fails_before_its_submission_leaves_the_resident_leaves_as_the_last_submitted_frame_wrote_them()
+-> Result<(), DeviceTestFailure> {
+    let extent = PixelExtent::new(320, 200)?;
+    let mut session = FrameSession::default();
+    let mut planner = FramePlanner::default();
+    let mut plan = ExecutionPlan::empty(extent);
+    let device = open_test_device()?;
+    let cache = PipelineCache::new(&device, None)?;
+    let mut backend = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
+    let mut target = create_render_target(
+        &device,
+        vk::Extent2D {
+            width: extent.width(),
+            height: extent.height(),
+        },
+    )?;
+    let (resting, moving) = (card(&mut session, 62)?, card(&mut session, 140)?);
+    let unbound = ExternalImageId::unique();
+    let crop = PixelExtent::new(4, 4)?;
+    let unbound_image = ImageBrush {
+        image: ImageSource::External {
+            image: unbound,
+            crop: crop.pixel_range(),
+            color: ExternalColor {
+                alpha: ExternalAlpha::Premultiplied,
+                transfer: SampledTransfer::Srgb,
+            },
+            filter: ImageFilter::Linear,
+        },
+        source: PixelRect::from_extent(crop),
+        destination: PixelRect::from_extent(crop),
+    };
+    let mut frame = |moved_by: f64, unbound: Option<&ImageBrush>| -> Result<usize, DrawError> {
+        let placements = (
+            AffineTransform::translation(RESTING_AT[0], RESTING_AT[1])?,
+            AffineTransform::translation(MOVING_FROM[0] + moved_by, MOVING_FROM[1])?,
+        );
+        let mut draft = session.begin(extent);
+        draft.clear(WorkingColor::from_srgb_u8(18, 20, 28, 255));
+        draft.draw(|frame| {
+            frame.transformed(placements.0, |placed| placed.place_retained(&resting));
+            frame.transformed(placements.1, |placed| placed.place_retained(&moving));
+            if let Some(brush) = unbound {
+                frame.draw_image(brush.clone());
+            }
+        });
+        planner.plan_into(draft.finish_borrowed(), &mut plan)?;
+        let completed = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+        Ok(completed.metrics.uploaded_bytes)
+    };
+    for _ in 0..=FRAMES_IN_FLIGHT {
+        let _written_while_frames_before_it_run: usize = frame(0.0, None)?;
+    }
+    assert!(matches!(
+        frame(1.0, Some(&unbound_image)),
+        Err(DrawError::UnboundExternalImage(refused)) if refused == unbound
+    ));
+    assert_eq!(frame(0.0, None)?, INSTANCE_ORDER_BYTES);
+    Ok(())
+}
+
+#[test]
+fn a_resident_leaf_is_packed_again_when_the_external_image_it_draws_is_bound_at_another_size()
+-> Result<(), DeviceTestFailure> {
+    let extent = PixelExtent::new(64, 64)?;
+    let mut session = FrameSession::default();
+    let mut planner = FramePlanner::default();
+    let mut plan = ExecutionPlan::empty(extent);
+    let device = open_test_device()?;
+    let cache = PipelineCache::new(&device, None)?;
+    let mut backend = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
+    let mut target = create_render_target(
+        &device,
+        vk::Extent2D {
+            width: extent.width(),
+            height: extent.height(),
+        },
+    )?;
+    let image = ExternalImageId::unique();
+    let crop = PixelExtent::new(4, 4)?;
+    let leaf = session.record_retained(|leaf| {
+        leaf.draw_image(ImageBrush {
+            image: ImageSource::External {
+                image,
+                crop: crop.pixel_range(),
+                color: ExternalColor {
+                    alpha: ExternalAlpha::Premultiplied,
+                    transfer: SampledTransfer::Srgb,
+                },
+                filter: ImageFilter::Linear,
+            },
+            source: PixelRect::from_extent(crop),
+            destination: PixelRect::from_extent(extent),
+        });
+    })?;
+    let mut frame = |side: u32| -> Result<usize, DeviceTestFailure> {
+        let texels = vec![[200, 90, 40, 255]; usize::try_from(side * side)?];
+        let bound = BoundExternalImage::uploaded(
+            &device,
+            ExternalEncoding::Rgba8,
+            vk::Extent2D {
+                width: side,
+                height: side,
+            },
+            &[texels.concat().as_slice()],
+        )?;
+        target.bind_external(image, bound);
+        let mut draft = session.begin(extent);
+        draft.draw(|frame| frame.place_retained(&leaf));
+        planner.plan_into(draft.finish_borrowed(), &mut plan)?;
+        let completed = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+        Ok(completed.metrics.uploaded_bytes)
+    };
+    let first_resident_frame = FRAMES_IN_FLIGHT + 1;
+    for _ in 0..first_resident_frame {
+        let _written_while_frames_before_it_run: usize = frame(4)?;
+    }
+    let resident = frame(4)?;
+    assert!(frame(8)? > resident);
+    Ok(())
+}

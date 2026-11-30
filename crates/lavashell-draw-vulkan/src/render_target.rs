@@ -1,21 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::draw::SurfaceFrame;
-use crate::error::VulkanDrawError;
 use crate::frame_root::FrameRoot;
-use crate::frame_slots::FrameSlots;
-use crate::pipelines::WORKING_FORMAT;
-use crate::surface_state::{SurfaceImages, SurfaceState, TargetImage};
+use crate::output_encode::{OutputImage, SurfaceOutput, surface_encoding};
+use crate::surface_state::SurfaceState;
 use crate::{BACKEND_NAME, VulkanDrawBackend};
+use ash::vk;
 use lavashell_draw::{
-    CanvasBackend, CompletedFrame, DrawError, ExecutionPlan, PixelExtent, ReadbackRequest,
+    CanvasBackend, CompletedFrame, DrawError, ExecutionPlan, OutputColorSpace, PixelExtent,
+    ReadbackRequest, SurfaceBackend, UntimedPasses,
 };
-use lavashell_store::SurfaceKey;
-use lavashell_vulkan::{ImageFormat, RenderTarget};
+use lavashell_ids::SurfaceKey;
+use lavashell_vulkan::RenderTarget;
 use std::collections::hash_map::Entry;
+
+pub(crate) struct RenderSurface {
+    pub(crate) state: SurfaceState,
+    output: SurfaceOutput,
+}
+
+impl SurfaceBackend<RenderTarget, vk::SurfaceFormatKHR> for VulkanDrawBackend {
+    fn surface_encoding(&self, format: vk::SurfaceFormatKHR) -> Option<OutputColorSpace> {
+        surface_encoding(format)
+    }
+}
 
 impl CanvasBackend<RenderTarget> for VulkanDrawBackend {
     fn name(&self) -> &'static str {
         BACKEND_NAME
+    }
+
+    fn pass_timing(&self) -> Result<(), UntimedPasses> {
+        self.resources.pass_timing()
     }
 
     fn execute_plan(
@@ -24,30 +39,41 @@ impl CanvasBackend<RenderTarget> for VulkanDrawBackend {
         plan: &ExecutionPlan,
         readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError> {
-        let image = target.image();
-        let format = image.format();
-        if format != ImageFormat::Known(WORKING_FORMAT.format()) {
-            return Err(VulkanDrawError::RenderTargetFormat { format }.into());
-        }
-        let extent = image.extent();
-        plan.check_target_extent(PixelExtent::new(extent.width, extent.height)?)?;
         let resources = &mut self.resources;
-        let surface = match self.surfaces.entry(target.key()) {
+        let output = OutputImage::of(target, &resources.pipelines)?;
+        let extent = target.extent();
+        plan.check_target_extent(PixelExtent::new(extent.width, extent.height)?)?;
+        let surface = match self.renders.entry(target.key()) {
             Entry::Occupied(known) => known.into_mut(),
-            Entry::Vacant(missing) => missing.insert(SurfaceState {
-                root: TargetImage::of(&resources.pipelines.working, image)?,
-                images: SurfaceImages::new(&resources.device, extent)?,
-                slots: FrameSlots::default(),
-                host: None,
-            }),
+            Entry::Vacant(missing) => {
+                let state = SurfaceState::new(&resources.device, &resources.pipelines, extent)?;
+                missing.insert(RenderSurface {
+                    output: SurfaceOutput::new(&resources.pipelines, &state.root)?,
+                    state,
+                })
+            }
         };
+        let RenderSurface {
+            state,
+            output: encoded,
+        } = surface;
         let mut frame = SurfaceFrame {
-            root: &surface.root,
-            images: &mut surface.images,
-            slots: &mut surface.slots,
-            target,
+            root: &state.root,
+            images: &mut state.images,
+            slots: &mut state.slots,
+            space: &mut state.space,
         };
-        resources.draw(plan, &mut frame, FrameRoot::Render { request: readback })
+        let external = target.take_external_bindings();
+        let root = FrameRoot::Render {
+            target,
+            external: &external,
+            output,
+            encoded,
+            request: readback,
+            working_read: None,
+            output_read: None,
+        };
+        resources.draw(plan, &mut frame, root)
     }
 
     fn retire(&mut self, surface: SurfaceKey) {

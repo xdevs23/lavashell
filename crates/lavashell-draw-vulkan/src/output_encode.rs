@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::error::{BackendStep, VulkanDrawError};
+use crate::pipelines::{EncodePass, LAYER_BINDING, Pipelines};
+use crate::recorder::{SAMPLED, rect_of};
+use crate::records::{DecodeConstants, EncodeConstants, floats};
+use crate::shader_codes::{OutputChannels, ShaderCode};
+use crate::steps::PassClear;
+use crate::surface_state::{RootImage, created};
+use crate::texture_sets::TextureSet;
+use ash::vk;
+use lavashell_draw::{
+    ColorPrimaries, DrawError, GamutMatrix, OutputColorSpace, OutputEncoding, PixelBuffer,
+    PixelExtent, PixelRange, PixelStorage, Rgb10A2Pixel,
+};
+use lavashell_enum_values::enum_with_values;
+use lavashell_vulkan::{
+    ColorFormat, DescriptorPool, DescriptorSet, ImageFormat, Recording, RenderPass, RenderTarget,
+    RenderTargetFramebuffer, SampledLayout, ShaderStage,
+};
+use std::num::NonZeroU32;
+use std::sync::Arc;
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub(crate) enum OutputTexels {
+        Rgba8,
+        Bgra8,
+        Rgba8Srgb,
+        Bgra8Srgb,
+        Rgb10A2,
+        Bgr10A2,
+        Rgba16F,
+    }
+
+    pub(crate) const ALL;
+}
+
+struct OutputTarget {
+    texels: OutputTexels,
+    color_space: vk::ColorSpaceKHR,
+    space: OutputColorSpace,
+}
+
+const fn output(
+    texels: OutputTexels,
+    color_space: vk::ColorSpaceKHR,
+    space: OutputColorSpace,
+) -> OutputTarget {
+    OutputTarget {
+        texels,
+        color_space,
+        space,
+    }
+}
+
+const OUTPUT_TARGETS: [OutputTarget; 10] = [
+    output(
+        OutputTexels::Rgba8,
+        vk::ColorSpaceKHR::SRGB_NONLINEAR,
+        OutputColorSpace::SrgbRgba8,
+    ),
+    output(
+        OutputTexels::Bgra8,
+        vk::ColorSpaceKHR::SRGB_NONLINEAR,
+        OutputColorSpace::SrgbRgba8,
+    ),
+    output(
+        OutputTexels::Rgba8Srgb,
+        vk::ColorSpaceKHR::SRGB_NONLINEAR,
+        OutputColorSpace::SrgbRgba8EncodedOnWrite,
+    ),
+    output(
+        OutputTexels::Bgra8Srgb,
+        vk::ColorSpaceKHR::SRGB_NONLINEAR,
+        OutputColorSpace::SrgbRgba8EncodedOnWrite,
+    ),
+    output(
+        OutputTexels::Rgba8,
+        vk::ColorSpaceKHR::DISPLAY_P3_NONLINEAR_EXT,
+        OutputColorSpace::DisplayP3Rgba8,
+    ),
+    output(
+        OutputTexels::Bgra8,
+        vk::ColorSpaceKHR::DISPLAY_P3_NONLINEAR_EXT,
+        OutputColorSpace::DisplayP3Rgba8,
+    ),
+    output(
+        OutputTexels::Rgb10A2,
+        vk::ColorSpaceKHR::HDR10_ST2084_EXT,
+        OutputColorSpace::Rec2020PqRgb10A2,
+    ),
+    output(
+        OutputTexels::Bgr10A2,
+        vk::ColorSpaceKHR::HDR10_ST2084_EXT,
+        OutputColorSpace::Rec2020PqRgb10A2,
+    ),
+    output(
+        OutputTexels::Rgba16F,
+        vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT,
+        OutputColorSpace::ScRgbRgba16F,
+    ),
+    output(
+        OutputTexels::Rgba16F,
+        vk::ColorSpaceKHR::BT2020_LINEAR_EXT,
+        OutputColorSpace::WorkingRgba16F,
+    ),
+];
+
+fn output_target(
+    format: ImageFormat,
+    color_space: vk::ColorSpaceKHR,
+) -> Option<&'static OutputTarget> {
+    (OUTPUT_TARGETS.iter()).find(|output| {
+        ImageFormat::Known(output.texels.format().format()) == format
+            && output.color_space == color_space
+    })
+}
+
+pub(crate) fn surface_encoding(format: vk::SurfaceFormatKHR) -> Option<OutputColorSpace> {
+    output_target(ImageFormat::Known(format.format), format.color_space).map(|output| output.space)
+}
+
+fn swap_red_and_blue_fields(packed: u32) -> u32 {
+    (packed & 0xC00F_FC00) | (packed & 0x3FF) << 20 | (packed >> 20) & 0x3FF
+}
+
+fn packed_pixels(bytes: &[u8], unpack: impl Fn(u32) -> u32) -> PixelStorage {
+    let (texels, _partial_texel) = bytes.as_chunks::<4>();
+    PixelStorage::Rgb10A2(
+        (texels.iter())
+            .map(|texel| Rgb10A2Pixel::from_packed(unpack(u32::from_le_bytes(*texel))))
+            .collect(),
+    )
+}
+
+impl OutputTexels {
+    pub(crate) const fn format(self) -> ColorFormat {
+        match self {
+            Self::Rgba8 => ColorFormat::R8G8B8A8Unorm,
+            Self::Bgra8 => ColorFormat::B8G8R8A8Unorm,
+            Self::Rgba8Srgb => ColorFormat::R8G8B8A8Srgb,
+            Self::Bgra8Srgb => ColorFormat::B8G8R8A8Srgb,
+            Self::Rgb10A2 => ColorFormat::A2B10G10R10UnormPack32,
+            Self::Bgr10A2 => ColorFormat::A2R10G10B10UnormPack32,
+            Self::Rgba16F => ColorFormat::R16G16B16A16Sfloat,
+        }
+    }
+
+    fn storage(self, bytes: &[u8]) -> PixelStorage {
+        let (bytes_of_eight_bit, _partial_texel) = bytes.as_chunks::<4>();
+        match self {
+            Self::Rgba8 | Self::Rgba8Srgb => PixelStorage::Rgba8(bytes_of_eight_bit.to_vec()),
+            Self::Bgra8 | Self::Bgra8Srgb => PixelStorage::Rgba8(
+                (bytes_of_eight_bit.iter())
+                    .map(|&[blue, green, red, alpha]| [red, green, blue, alpha])
+                    .collect(),
+            ),
+            Self::Rgb10A2 => packed_pixels(bytes, |packed| packed),
+            Self::Bgr10A2 => packed_pixels(bytes, swap_red_and_blue_fields),
+            Self::Rgba16F => {
+                let (texels, _partial_texel) = bytes.as_chunks::<8>();
+                PixelStorage::Rgba16F(texels.iter().map(|texel| bytemuck::cast(*texel)).collect())
+            }
+        }
+    }
+}
+
+pub(crate) struct OutputImage {
+    texels: OutputTexels,
+    space: OutputColorSpace,
+    encode: EncodePass,
+}
+
+impl OutputImage {
+    pub(crate) fn of(
+        target: &RenderTarget,
+        pipelines: &Pipelines,
+    ) -> Result<Self, VulkanDrawError> {
+        let (format, color_space) = (target.format(), target.color_space());
+        let unencodable = || VulkanDrawError::RenderTargetFormat {
+            format,
+            color_space,
+        };
+        let found = output_target(format, color_space).ok_or_else(unencodable)?;
+        Ok(Self {
+            texels: found.texels,
+            space: found.space,
+            encode: pipelines
+                .encode(found.texels)
+                .ok_or_else(unencodable)?
+                .clone(),
+        })
+    }
+
+    pub(crate) const fn format(&self) -> ColorFormat {
+        self.texels.format()
+    }
+
+    fn constants(&self) -> Result<EncodeConstants, DrawError> {
+        let (channels, code_steps) = match self.space.encoder_code_steps() {
+            Some([color, .., alpha]) => {
+                (OutputChannels::Codes, [f32::from(color), f32::from(alpha)])
+            }
+            None => (OutputChannels::Floats, [0.0; 2]),
+        };
+        Ok(EncodeConstants {
+            working_to_output: matrix_rows(OutputEncoding::new(self.space).working_to_output())?,
+            code_steps,
+            transfer: self.space.encoder_transfer().code(),
+            channels: channels.code(),
+        })
+    }
+
+    fn decode_constants(&self, clear: &PassClear) -> Result<DecodeConstants, DrawError> {
+        let output_to_working = self.space.primaries().to_primaries(ColorPrimaries::Rec2020);
+        Ok(DecodeConstants {
+            clear: clear.color,
+            output_to_working: matrix_rows(output_to_working)?,
+            transfer: self.space.encoder_transfer().code(),
+            alignment_padding: [0; 3],
+        })
+    }
+
+    pub(crate) fn pixels(
+        &self,
+        extent: PixelExtent,
+        bytes: &[u8],
+    ) -> Result<PixelBuffer, DrawError> {
+        PixelBuffer::new(extent, self.texels.storage(bytes))
+    }
+}
+
+fn matrix_rows(matrix: GamutMatrix) -> Result<[[f32; 4]; 3], DrawError> {
+    let [red, green, blue] = matrix.rows();
+    let row = |[a, b, c]: [f64; 3]| floats([a, b, c, 0.0]);
+    Ok([row(red)?, row(green)?, row(blue)?])
+}
+
+pub(crate) struct SurfaceOutput {
+    working: Arc<DescriptorSet>,
+    targets: Vec<EncodedTarget>,
+}
+
+struct EncodedTarget {
+    framebuffer: RenderTargetFramebuffer,
+    pixels: Option<Arc<DescriptorSet>>,
+}
+
+impl SurfaceOutput {
+    pub(crate) fn new(pipelines: &Pipelines, root: &RootImage) -> Result<Self, VulkanDrawError> {
+        let layout = &pipelines.sets.textures[TextureSet::Layer];
+        let mut working =
+            created(DescriptorPool::new(layout, NonZeroU32::MIN).and_then(|pool| pool.allocate()))?;
+        let view = root.target().view();
+        created(working.write_sampled_image(LAYER_BINDING, view, SampledLayout::ShaderReadOnly))?;
+        Ok(Self {
+            working: Arc::new(working),
+            targets: Vec::new(),
+        })
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        recording: &mut Recording,
+        target: &RenderTarget,
+        output: &OutputImage,
+        region: &PixelRange,
+    ) -> Result<(), DrawError> {
+        let constants = output.constants()?;
+        let scissor = rect_of(region)?;
+        let working = Arc::clone(&self.working);
+        let framebuffer = &self.target_of(&output.encode.pass, target)?.framebuffer;
+        (recording.record_render_target_pass(framebuffer, |pass| {
+            pass.set_scissor(scissor)?;
+            pass.bind_pipeline(&output.encode.pipeline)?;
+            pass.bind_descriptor_sets(&[&working])?;
+            pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
+            pass.draw(3, 1, 0)
+        }))
+        .map_err(VulkanDrawError::at(BackendStep::RecordFrame))?;
+        Ok(())
+    }
+
+    pub(crate) fn decode(
+        &mut self,
+        recording: &mut Recording,
+        pipelines: &Pipelines,
+        root: &RootImage,
+        target: &RenderTarget,
+        output: &OutputImage,
+        clear: &PassClear,
+    ) -> Result<(), DrawError> {
+        let constants = output.decode_constants(clear)?;
+        let scissor = rect_of(&clear.range)?;
+        let encoded = self.target_of(&output.encode.pass, target)?;
+        let pixels = match &encoded.pixels {
+            Some(pixels) => Arc::clone(pixels),
+            None => Arc::clone(encoded.pixels.insert(sampled_target(pipelines, target)?)),
+        };
+        let record = VulkanDrawError::at(BackendStep::RecordFrame);
+        (recording.transition(target, SAMPLED)).map_err(&record)?;
+        (recording.record_render_pass(root.target().loading(), |pass| {
+            pass.set_scissor(scissor)?;
+            pass.bind_pipeline(&pipelines.decode)?;
+            pass.bind_descriptor_sets(&[&pixels])?;
+            pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
+            pass.draw(3, 1, 0)
+        }))
+        .map_err(record)?;
+        Ok(())
+    }
+
+    fn target_of(
+        &mut self,
+        pass: &Arc<RenderPass>,
+        target: &RenderTarget,
+    ) -> Result<&mut EncodedTarget, VulkanDrawError> {
+        let known = (self.targets.iter()).position(|known| known.framebuffer.draws_into(target));
+        let index = if let Some(index) = known {
+            index
+        } else {
+            self.targets.push(EncodedTarget {
+                framebuffer: created(RenderTargetFramebuffer::new(pass, target))?,
+                pixels: None,
+            });
+            self.targets.len() - 1
+        };
+        Ok(&mut self.targets[index])
+    }
+}
+
+fn sampled_target(
+    pipelines: &Pipelines,
+    target: &RenderTarget,
+) -> Result<Arc<DescriptorSet>, VulkanDrawError> {
+    let layout = &pipelines.sets.textures[TextureSet::Layer];
+    let mut set =
+        created(DescriptorPool::new(layout, NonZeroU32::MIN).and_then(|pool| pool.allocate()))?;
+    created(set.write_render_target(LAYER_BINDING, target, SampledLayout::ShaderReadOnly))?;
+    Ok(Arc::new(set))
+}

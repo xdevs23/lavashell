@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::blend_route::BlendRoute;
-use crate::programs::Brushing;
+use crate::pipelines::{DESTINATION_BINDING, IMAGE_BINDING, LAYER_BINDING, MASK_BINDING};
+use crate::programs::{Brushing, ProgramBrushing};
+use crate::steps::Shading;
 use lavashell_enum_values::enum_with_values;
+use std::convert::Infallible;
 use std::ops::{Index, IndexMut};
 
 enum_with_values! {
@@ -10,18 +13,52 @@ enum_with_values! {
         Layer,
         Destination,
         LayerAndDestination,
+        LayerAndMask,
+        LayerMaskAndDestination,
+        Mask,
+        MaskAndDestination,
+        Image,
+        ImageAndDestination,
+        MaskAndImage,
+        MaskImageAndDestination,
     }
 
     pub(crate) const ALL;
 }
 
 impl TextureSet {
-    pub(crate) const fn of(brushing: Brushing, route: BlendRoute) -> Option<Self> {
-        match (brushing, route.reads_destination()) {
-            (Brushing::Shape, false) => None,
-            (Brushing::Shape, true) => Some(Self::Destination),
-            (Brushing::Layer, false) => Some(Self::Layer),
-            (Brushing::Layer, true) => Some(Self::LayerAndDestination),
+    pub(crate) const fn of(shading: Shading, route: BlendRoute) -> Option<Self> {
+        use ProgramBrushing::{GlyphMask, Shape};
+        use Shading::{Built, External, Program};
+        match (shading, route.reads_destination()) {
+            (External(..), _) | (Built(Brushing::Shape), false) => None,
+            (Built(Brushing::Shape), true) => Some(Self::Destination),
+            (Built(Brushing::Layer) | Program(_, Shape), false) => Some(Self::Layer),
+            (Built(Brushing::Layer) | Program(_, Shape), true) => Some(Self::LayerAndDestination),
+            (Program(_, GlyphMask), false) => Some(Self::LayerAndMask),
+            (Program(_, GlyphMask), true) => Some(Self::LayerMaskAndDestination),
+            (Built(Brushing::Glyph), false) => Some(Self::Mask),
+            (Built(Brushing::Glyph), true) => Some(Self::MaskAndDestination),
+            (Built(Brushing::Image), false) => Some(Self::Image),
+            (Built(Brushing::Image), true) => Some(Self::ImageAndDestination),
+            (Built(Brushing::GlyphImage), false) => Some(Self::MaskAndImage),
+            (Built(Brushing::GlyphImage), true) => Some(Self::MaskImageAndDestination),
+        }
+    }
+
+    pub(crate) const fn bindings(self) -> &'static [u32] {
+        match self {
+            Self::Layer => &[LAYER_BINDING],
+            Self::Destination => &[DESTINATION_BINDING],
+            Self::LayerAndDestination => &[LAYER_BINDING, DESTINATION_BINDING],
+            Self::LayerAndMask => &[LAYER_BINDING, MASK_BINDING],
+            Self::LayerMaskAndDestination => &[LAYER_BINDING, MASK_BINDING, DESTINATION_BINDING],
+            Self::Mask => &[MASK_BINDING],
+            Self::MaskAndDestination => &[MASK_BINDING, DESTINATION_BINDING],
+            Self::Image => &[IMAGE_BINDING],
+            Self::ImageAndDestination => &[IMAGE_BINDING, DESTINATION_BINDING],
+            Self::MaskAndImage => &[MASK_BINDING, IMAGE_BINDING],
+            Self::MaskImageAndDestination => &[MASK_BINDING, IMAGE_BINDING, DESTINATION_BINDING],
         }
     }
 }
@@ -31,6 +68,39 @@ pub(crate) struct TextureSets<T> {
     pub(crate) layer: T,
     pub(crate) destination: T,
     pub(crate) layer_and_destination: T,
+    pub(crate) layer_and_mask: T,
+    pub(crate) layer_mask_and_destination: T,
+    pub(crate) mask: T,
+    pub(crate) mask_and_destination: T,
+    pub(crate) image: T,
+    pub(crate) image_and_destination: T,
+    pub(crate) mask_and_image: T,
+    pub(crate) mask_image_and_destination: T,
+}
+
+impl<T> TextureSets<T> {
+    pub(crate) fn try_build<E>(
+        mut entry: impl FnMut(TextureSet) -> Result<T, E>,
+    ) -> Result<Self, E> {
+        Ok(Self {
+            layer: entry(TextureSet::Layer)?,
+            destination: entry(TextureSet::Destination)?,
+            layer_and_destination: entry(TextureSet::LayerAndDestination)?,
+            layer_and_mask: entry(TextureSet::LayerAndMask)?,
+            layer_mask_and_destination: entry(TextureSet::LayerMaskAndDestination)?,
+            mask: entry(TextureSet::Mask)?,
+            mask_and_destination: entry(TextureSet::MaskAndDestination)?,
+            image: entry(TextureSet::Image)?,
+            image_and_destination: entry(TextureSet::ImageAndDestination)?,
+            mask_and_image: entry(TextureSet::MaskAndImage)?,
+            mask_image_and_destination: entry(TextureSet::MaskImageAndDestination)?,
+        })
+    }
+
+    pub(crate) fn build(mut entry: impl FnMut(TextureSet) -> T) -> Self {
+        let Ok(sets) = Self::try_build(|set| Ok::<_, Infallible>(entry(set)));
+        sets
+    }
 }
 
 impl<T> Index<TextureSet> for TextureSets<T> {
@@ -41,6 +111,14 @@ impl<T> Index<TextureSet> for TextureSets<T> {
             TextureSet::Layer => &self.layer,
             TextureSet::Destination => &self.destination,
             TextureSet::LayerAndDestination => &self.layer_and_destination,
+            TextureSet::LayerAndMask => &self.layer_and_mask,
+            TextureSet::LayerMaskAndDestination => &self.layer_mask_and_destination,
+            TextureSet::Mask => &self.mask,
+            TextureSet::MaskAndDestination => &self.mask_and_destination,
+            TextureSet::Image => &self.image,
+            TextureSet::ImageAndDestination => &self.image_and_destination,
+            TextureSet::MaskAndImage => &self.mask_and_image,
+            TextureSet::MaskImageAndDestination => &self.mask_image_and_destination,
         }
     }
 }
@@ -51,6 +129,14 @@ impl<T> IndexMut<TextureSet> for TextureSets<T> {
             TextureSet::Layer => &mut self.layer,
             TextureSet::Destination => &mut self.destination,
             TextureSet::LayerAndDestination => &mut self.layer_and_destination,
+            TextureSet::LayerAndMask => &mut self.layer_and_mask,
+            TextureSet::LayerMaskAndDestination => &mut self.layer_mask_and_destination,
+            TextureSet::Mask => &mut self.mask,
+            TextureSet::MaskAndDestination => &mut self.mask_and_destination,
+            TextureSet::Image => &mut self.image,
+            TextureSet::ImageAndDestination => &mut self.image_and_destination,
+            TextureSet::MaskAndImage => &mut self.mask_and_image,
+            TextureSet::MaskImageAndDestination => &mut self.mask_image_and_destination,
         }
     }
 }

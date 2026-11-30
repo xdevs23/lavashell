@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_draw::{
-    BlendMode, BlurEdgeMode, FillRule, GradientExtend, HuePath, ShadowInterior, SweepDirection,
+    AtlasFormat, BlendMode, BlurEdgeMode, ClipSide, ExternalAlpha, FillRule, GradientExtend,
+    GroupLayer, HuePath, ImageSampling, SampledTransfer, ShadowInterior, SweepDirection,
+    TransferFunction,
 };
 use lavashell_enum_values::enum_with_values;
 use std::fmt::Debug;
@@ -20,6 +22,27 @@ enum_with_values! {
         Path,
         Shadow,
         InsideClips,
+        Glyph,
+    }
+
+    const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum ClipOutlineKind {
+        RoundedRect,
+        Path,
+    }
+
+    const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum ExternalFiltering {
+        BetweenDecodedTexels,
+        InTheConversion,
     }
 
     const ALL;
@@ -31,6 +54,8 @@ enum_with_values! {
         Solid,
         Gradient,
         Layer,
+        Image,
+        Program,
     }
 
     const ALL;
@@ -70,6 +95,16 @@ enum_with_values! {
     const ALL;
 }
 
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum OutputChannels {
+        Codes,
+        Floats,
+    }
+
+    const ALL;
+}
+
 impl ShaderCode for ShapeKind {
     const PREFIX: &'static str = "SHAPE";
     const VALUES: &'static [Self] = &Self::ALL;
@@ -81,6 +116,19 @@ impl ShaderCode for ShapeKind {
             Self::Path => 2,
             Self::Shadow => 3,
             Self::InsideClips => 4,
+            Self::Glyph => 5,
+        }
+    }
+}
+
+impl ShaderCode for AtlasFormat {
+    const PREFIX: &'static str = "MASK";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::R8 => 0,
+            Self::Rgba8 => 1,
         }
     }
 }
@@ -94,6 +142,57 @@ impl ShaderCode for BrushKind {
             Self::Solid => 0,
             Self::Gradient => 1,
             Self::Layer => 2,
+            Self::Image => 3,
+            Self::Program => 4,
+        }
+    }
+}
+
+impl ShaderCode for ImageSampling {
+    const PREFIX: &'static str = "SAMPLING";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Nearest => 0,
+            Self::Linear => 1,
+            Self::Mipmapped => 2,
+        }
+    }
+}
+
+impl ShaderCode for SampledTransfer {
+    const PREFIX: &'static str = "SAMPLED_TRANSFER";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Srgb => 0,
+            Self::Linear => 1,
+        }
+    }
+}
+
+impl ShaderCode for ExternalFiltering {
+    const PREFIX: &'static str = "EXTERNAL_FILTERING";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::BetweenDecodedTexels => 0,
+            Self::InTheConversion => 1,
+        }
+    }
+}
+
+impl ShaderCode for ExternalAlpha {
+    const PREFIX: &'static str = "EXTERNAL_ALPHA";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Premultiplied => 0,
+            Self::Undefined => 1,
         }
     }
 }
@@ -138,6 +237,32 @@ impl ShaderCode for LayerTint {
     }
 }
 
+impl ShaderCode for OutputChannels {
+    const PREFIX: &'static str = "CHANNELS";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Codes => 0,
+            Self::Floats => 1,
+        }
+    }
+}
+
+impl ShaderCode for TransferFunction {
+    const PREFIX: &'static str = "TRANSFER";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Srgb => 0,
+            Self::Pq => 1,
+            Self::ScRgb => 2,
+            Self::Linear => 3,
+        }
+    }
+}
+
 impl ShaderCode for HuePath {
     const PREFIX: &'static str = "HUE";
     const VALUES: &'static [Self] = &Self::ALL;
@@ -174,6 +299,42 @@ impl ShaderCode for SweepDirection {
         match self {
             Self::Clockwise => 0,
             Self::Counterclockwise => 1,
+        }
+    }
+}
+
+impl ShaderCode for ClipOutlineKind {
+    const PREFIX: &'static str = "CLIP_OUTLINE";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::RoundedRect => 0,
+            Self::Path => 1,
+        }
+    }
+}
+
+impl ShaderCode for ClipSide {
+    const PREFIX: &'static str = "CLIP";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Inside => 0,
+            Self::Outside => 1,
+        }
+    }
+}
+
+impl ShaderCode for GroupLayer {
+    const PREFIX: &'static str = "GROUP";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Isolated => 0,
+            Self::StartsFromBelow => 1,
         }
     }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Packing;
-use crate::records::{ShadowRecord, floats, push_record, rect_edges};
+use crate::records::{ShadowRecord, floats, rect_edges};
 use lavashell_draw::{DrawError, ShadowParameters, ShapeId};
 
 impl Packing<'_> {
@@ -9,7 +9,7 @@ impl Packing<'_> {
         params: &ShadowParameters,
         caster: ShapeId,
     ) -> Result<u32, DrawError> {
-        let caster = self.shapes.shape(caster);
+        let caster = self.shape(caster);
         let [m0, m1, m2, m3, m4, m5] = params.local_from_device().matrix();
         let [top_left, top_right, bottom_right, bottom_left] = (caster.radii())
             .clockwise_from_top_left()
@@ -22,6 +22,6 @@ impl Packing<'_> {
             upper_corners: pair(top_left, top_right)?,
             lower_corners: pair(bottom_right, bottom_left)?,
         };
-        Ok(push_record(&mut self.data.paints, &record)?)
+        Ok(self.range().words.push(&record)?)
     }
 }

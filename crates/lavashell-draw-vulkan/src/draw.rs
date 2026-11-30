@@ -1,30 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::BACKEND_NAME;
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::frame_root::{FrameRoot, texel_bytes};
+use crate::external_pipelines::ExternalRoute;
+use crate::frame_root::FrameRoot;
 use crate::frame_slots::{FrameBindings, FrameSlots};
-use crate::packing::FrameData;
+use crate::glyph_pages::AtlasPage;
+use crate::instance_space::InstanceSpace;
+use crate::packing::{ExternalImages, FrameData, TimedSpan};
 use crate::pipelines::Pipelines;
-use crate::recorder::{Recorder, copy_region};
-use crate::surface_state::{SurfaceImages, TargetImage};
+use crate::recorder::{Recorder, SAMPLED};
+use crate::staged_uploads::{SpaceWrites, StagedUploads};
+use crate::steps::{Shading, Step};
+use crate::surface_state::{RootImage, SurfaceImages};
 use ash::vk;
 use lavashell_draw::{
-    CompletedFrame, DrawError, ExecutionPlan, FrameMetrics, PixelRange, SubmissionTimes,
+    CompletedFrame, DrawError, ExecutionPlan, ExternalImageId, FrameCpuTime, FrameId, FrameMetrics,
+    PassTimings, ProgramLayer, SubmissionTimes, ThreadCpuClockError, ThreadCpuStamp, UntimedPasses,
 };
-use lavashell_vulkan::{Buffer, Commands, Device, PipelineCache, Recorded, RenderTarget};
+use lavashell_error_chain::erased_failure::ErasedFailure;
+use lavashell_vulkan::{
+    BoundExternalImage, Commands, Device, GpuTimer, PipelineCache, Recorded, Recording, SpanEdge,
+    TimestampClock,
+};
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
 
 pub(crate) struct DrawResources {
     pub(crate) device: Arc<Device>,
     pub(crate) pipelines: Pipelines,
+    pass_clock: Result<TimestampClock, UntimedPasses>,
     frame: FrameData,
+    frames_drawn: u64,
 }
 
 pub(crate) struct SurfaceFrame<'surface> {
-    pub(crate) root: &'surface TargetImage,
+    pub(crate) root: &'surface RootImage,
     pub(crate) images: &'surface mut SurfaceImages,
     pub(crate) slots: &'surface mut FrameSlots,
-    pub(crate) target: &'surface mut RenderTarget,
+    pub(crate) space: &'surface mut InstanceSpace,
+}
+
+pub(crate) type FrameExternals = HashMap<ExternalImageId, BoundExternalImage>;
+
+struct RecordingInputs<'frame> {
+    commands: Commands,
+    bindings: FrameBindings,
+    externals: &'frame FrameExternals,
+    timer: Option<Arc<GpuTimer>>,
+    staged: &'frame StagedUploads<'frame>,
 }
 
 struct RecordedFrame {
@@ -34,11 +57,39 @@ struct RecordedFrame {
 }
 
 impl DrawResources {
-    pub(crate) fn new(cache: &PipelineCache) -> Result<Self, VulkanDrawError> {
+    pub(crate) fn new(
+        cache: &Arc<PipelineCache>,
+        programs: &ProgramLayer,
+    ) -> Result<Self, VulkanDrawError> {
+        let device = Arc::clone(cache.device());
+        let pass_clock =
+            (device.timestamp_clock()).map_err(|cause| UntimedPasses::DeviceWithoutTimestamps {
+                backend: BACKEND_NAME,
+                cause: Arc::new(ErasedFailure::of(cause)),
+            });
         Ok(Self {
-            device: Arc::clone(cache.device()),
-            pipelines: Pipelines::new(cache)?,
+            pipelines: Pipelines::new(cache, programs)?,
+            device,
+            pass_clock,
             frame: FrameData::default(),
+            frames_drawn: 0,
+        })
+    }
+
+    pub(crate) fn pass_timing(&self) -> Result<(), UntimedPasses> {
+        (self.pass_clock.as_ref())
+            .map(|_clock| ())
+            .map_err(UntimedPasses::clone)
+    }
+
+    fn finished_timings(
+        &self,
+        drawn: FrameId,
+        slots: &mut FrameSlots,
+    ) -> Result<PassTimings, UntimedPasses> {
+        self.pass_timing().map(|()| PassTimings {
+            drawn,
+            finished: slots.take_finished_timings(),
         })
     }
 
@@ -46,71 +97,141 @@ impl DrawResources {
         &mut self,
         plan: &ExecutionPlan,
         surface: &mut SurfaceFrame<'_>,
-        root: FrameRoot<'_>,
+        mut root: FrameRoot<'_>,
     ) -> Result<CompletedFrame, DrawError> {
-        let start = Instant::now();
-        self.frame.pack(plan, self.pipelines.dual_source)?;
+        let start = ThreadCpuStamp::now();
+        surface.slots.reclaim_finished()?;
+        let progress = surface.slots.progress()?;
+        let atlas = (surface.images.glyphs_mut()).start_frame(&self.device, progress)?;
+        surface.space.start_frame();
+        let inputs = root.inputs();
+        (self.frame).pack(
+            plan,
+            &self.pipelines,
+            atlas,
+            inputs,
+            surface.space,
+            progress,
+        )?;
+        let externals = bound_externals(inputs.external, &self.frame.external_uses)?;
+        (self.pipelines).prepare_external(external_routes(&self.frame.steps))?;
         let offscreen = plan.offscreen_target_count();
         (surface.images).prepare(&self.device, &self.pipelines, offscreen, &self.frame.steps)?;
         let (commands, mut slot) = surface.slots.take(&self.device, &self.pipelines.sets)?;
-        let bindings = slot.bind(&self.device, &self.frame)?;
-        let readback = (root.readback_range(plan)?)
-            .map(|range| {
-                let bytes = texel_bytes(range.pixel_count())?;
-                Ok::<_, VulkanDrawError>((slot.readback(&self.device, bytes)?, range))
-            })
-            .transpose()?;
+        let space = surface
+            .space
+            .reserve(&self.device, self.frame.space_bytes())?;
+        let bindings = slot.bind(&self.device, &self.pipelines, &self.frame, &space.buffer)?;
+        let mut copies =
+            (surface.images.glyphs_mut()).prepare(&self.device, &self.frame.mask_uploads)?;
+        copies.extend(surface.images.uploaded_mut().prepare(
+            &self.device,
+            &self.frame.image_uses,
+            &mut self.frame.staged_bytes,
+            progress,
+        )?);
+        let space = SpaceWrites {
+            space,
+            writes: &self.frame.space_writes,
+        };
+        let staged = StagedUploads::new(
+            slot.stage(&self.device, &self.frame.staged_bytes)?,
+            space,
+            copies,
+        );
+        root.prepare_reads(plan, |image, bytes| {
+            slot.readback(&self.device, image, bytes)
+        })?;
         let uploaded_bytes = self.frame.uploaded_bytes();
-        let prepared = Instant::now();
-        let frame = self.record(plan, surface, commands, bindings, readback.as_ref())?;
-        let submitted = (frame.recorded)
-            .submit_with_render_target(&mut *surface.target)
-            .map_err(VulkanDrawError::at(BackendStep::SubmitFrame))?;
-        let submitted_at = Instant::now();
-        let finished = if readback.is_some() {
+        let drawn = FrameId::numbered(self.frames_drawn);
+        self.frames_drawn += 1;
+        let timer = match &self.pass_clock {
+            Ok(clock) => slot.time(drawn, clock, &self.frame.timed_spans)?,
+            Err(_untimed_frames_carry_the_reason) => None,
+        };
+        let prepared = ThreadCpuStamp::now();
+        let inputs = RecordingInputs {
+            commands,
+            bindings,
+            externals: &externals,
+            timer,
+            staged: &staged,
+        };
+        let frame = self.record(plan, surface, &mut root, inputs)?;
+        let submitted = root.submit(frame.recorded)?;
+        surface.images.glyphs_mut().commit_frame();
+        surface.images.uploaded_mut().commit_frame();
+        surface.space.commit_frame();
+        let submitted_at = ThreadCpuStamp::now();
+        if root.reads_back() {
             surface.slots.completed(submitted, slot)?;
-            Instant::now()
         } else {
             surface.slots.submitted(submitted, slot);
-            submitted_at
-        };
+        }
+        let readback = root.read_back(plan.extent())?;
         let metrics = FrameMetrics {
             pass_count: frame.passes,
             draw_calls: frame.draws,
             uploaded_bytes,
-            cpu_time: finished - start,
-            submission: Some(SubmissionTimes {
-                prepare: prepared - start,
-                record_and_submit: submitted_at - prepared,
-                fence_wait: finished - submitted_at,
-            }),
+            cpu_time: frame_cpu_time([start, prepared, submitted_at, ThreadCpuStamp::now()]),
         };
-        let readback = (readback.as_ref()).map(|(buffer, range)| (&**buffer, range));
-        root.complete(plan.extent(), metrics, readback)
+        Ok(CompletedFrame {
+            metrics,
+            readback,
+            timings: self.finished_timings(drawn, surface.slots),
+        })
     }
 
     fn record(
         &self,
         plan: &ExecutionPlan,
         surface: &SurfaceFrame<'_>,
-        commands: Commands,
-        bindings: FrameBindings,
-        readback: Option<&(Arc<Buffer>, PixelRange)>,
-    ) -> Result<RecordedFrame, VulkanDrawError> {
+        root: &mut FrameRoot<'_>,
+        inputs: RecordingInputs<'_>,
+    ) -> Result<RecordedFrame, DrawError> {
+        let RecordingInputs {
+            commands,
+            bindings,
+            externals,
+            timer,
+            staged,
+        } = inputs;
         let record = VulkanDrawError::at(BackendStep::RecordFrame);
         let mut recording = commands.record().map_err(&record)?;
-        recording
-            .track_render_target(surface.target)
-            .map_err(&record)?;
+        (recording.track_resident(surface.root.resident())).map_err(&record)?;
+        root.track(&mut recording).map_err(&record)?;
         surface.images.discard(&mut recording)?;
+        let uploaded_pages =
+            (self.frame.mask_uploads.iter()).map(|upload| AtlasPage::of(&upload.slot));
+        let read_pages = (self.frame.steps.iter())
+            .flat_map(Step::runs)
+            .filter_map(|run| run.mask);
+        (surface.images.glyphs()).track_pages(&mut recording, uploaded_pages.chain(read_pages))?;
+        (surface.images.uploaded()).track_used(&mut recording, &self.frame.image_uses)?;
+        for bound in externals.values() {
+            (recording.track_resident(bound.image()))
+                .and_then(|()| recording.transition(bound.image().image(), SAMPLED))
+                .map_err(&record)?;
+        }
+        staged.record(&mut recording)?;
+        if let Some(timer) = &timer {
+            (recording.reset_timer(timer)).map_err(VulkanDrawError::at(BackendStep::TimePasses))?;
+        }
+        let decoded = match self.frame.clear_over_host_pixels() {
+            Some(clear) => root.decode(&mut recording, &self.pipelines, surface.root, clear)?,
+            None => None,
+        };
         let extent = plan.extent();
         let offscreen = surface.images.offscreen();
         let mut recorder = Recorder {
             recording: &mut recording,
             pipelines: &self.pipelines,
             bindings,
-            targets: std::iter::once(surface.root).chain(offscreen).collect(),
+            targets: std::iter::once(surface.root.target())
+                .chain(offscreen)
+                .collect(),
             images: &*surface.images,
+            externals,
             valid: vec![None; offscreen.len() + 1],
             extent: vk::Extent2D {
                 width: extent.width(),
@@ -119,16 +240,35 @@ impl DrawResources {
             passes: 0,
             draws: 0,
         };
-        for step in &self.frame.steps {
+        let spans = &self.frame.timed_spans;
+        for (index, step) in self.frame.steps.iter().enumerate() {
+            stamp_spans(
+                recorder.recording,
+                timer.as_ref(),
+                spans,
+                index,
+                SpanEdge::Start,
+            )?;
             recorder.record(step)?;
+            stamp_spans(
+                recorder.recording,
+                timer.as_ref(),
+                spans,
+                index + 1,
+                SpanEdge::End,
+            )?;
         }
-        let (passes, draws) = (recorder.passes, recorder.draws);
-        let readback = readback.and_then(|(buffer, range)| Some((buffer, copy_region(range)?)));
-        if let Some((buffer, region)) = readback {
-            recording
-                .copy_image_to_buffer(surface.root.image(), buffer, region)
-                .map_err(VulkanDrawError::at(BackendStep::ReadBackPixels))?;
+        let (mut passes, mut draws) = (recorder.passes, recorder.draws);
+        if decoded.is_some() {
+            passes += 1;
+            draws += 1;
         }
+        if let Some(_encoded_region) = root.encode(&mut recording, surface.root, plan)? {
+            passes += 1;
+            draws += 1;
+        }
+        (root.copy_reads(&mut recording, surface.root))
+            .map_err(VulkanDrawError::at(BackendStep::ReadBackPixels))?;
         Ok(RecordedFrame {
             recorded: recording
                 .finish()
@@ -138,3 +278,66 @@ impl DrawResources {
         })
     }
 }
+
+fn bound_externals(
+    external: ExternalImages<'_>,
+    uses: &[ExternalImageId],
+) -> Result<FrameExternals, DrawError> {
+    let ExternalImages::Bound(bindings) = external else {
+        return Ok(FrameExternals::new());
+    };
+    (uses.iter())
+        .map(|&image| {
+            let bound = (bindings.get(&image)).ok_or(DrawError::UnboundExternalImage(image))?;
+            Ok((image, bound.clone()))
+        })
+        .collect()
+}
+
+fn external_routes(steps: &[Step]) -> impl Iterator<Item = ExternalRoute> + '_ {
+    (steps.iter())
+        .flat_map(Step::runs)
+        .filter_map(|run| match run.shading {
+            Shading::External(brushing, sampling) => Some((brushing, sampling, run.route)),
+            Shading::Built(_) | Shading::Program(..) => None,
+        })
+}
+
+fn stamp_spans(
+    recording: &mut Recording,
+    timer: Option<&Arc<GpuTimer>>,
+    spans: &[TimedSpan],
+    boundary: usize,
+    edge: SpanEdge,
+) -> Result<(), VulkanDrawError> {
+    let Some(timer) = timer else {
+        return Ok(());
+    };
+    for (span, timed) in (0..).zip(spans) {
+        let at = match edge {
+            SpanEdge::Start => timed.steps.start,
+            SpanEdge::End => timed.steps.end,
+        };
+        if at == boundary {
+            (recording.stamp_timer(timer, span, edge))
+                .map_err(VulkanDrawError::at(BackendStep::TimePasses))?;
+        }
+    }
+    Ok(())
+}
+
+fn frame_cpu_time(
+    [start, prepared, submitted, finished]: [Result<ThreadCpuStamp, ThreadCpuClockError>; 4],
+) -> Result<FrameCpuTime, ThreadCpuClockError> {
+    let (start, prepared, submitted) = (start?, prepared?, submitted?);
+    Ok(FrameCpuTime {
+        total: start.until(finished?),
+        submission: Some(SubmissionTimes {
+            prepare: start.until(prepared),
+            record_and_submit: prepared.until(submitted),
+        }),
+    })
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,14 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Packing, premultiplied, range_edges};
-use crate::programs::Brushing;
-use crate::records::{InstanceRecord, floats};
+use super::{Packing, RangeId, premultiplied};
+use crate::blend_route::{Coverage, DualSourceBlending};
+use crate::glyph_pages::AtlasPage;
+use crate::programs::{Brushing, ExternalBrushing};
+use crate::records::{InstanceRecord, Words, floats, rect_edges};
 use crate::shader_codes::{BrushKind, ShaderCode, ShapeKind};
-use crate::steps::{DrawRun, PassClear, Step};
+use crate::steps::{
+    DrawRun, GeometryRun, ImageTexture, PassClear, PassStart, RootStart, Shading, Step,
+};
 use lavashell_draw::{
-    Brush, DrawError, ExecutionPlan, GeometryPass, PixelExtent, PixelRange, PixelRect, PrimitiveOp,
-    PrimitiveShape, RoundedRectShape, ShapeArena, UnitInterval,
+    AffineTransform, BlendMode, Brush, DrawError, ExecutionPlan, GeometryPass, Paint, PixelRange,
+    PixelRect, PrimitiveOp, PrimitivePaint, PrimitiveShape, RoundedRectShape, ShapeId, TargetStart,
+    UnitInterval, WorkingTargetId,
 };
 use std::ops::Range;
+
+#[derive(Clone, Debug)]
+pub(super) struct OpPiece {
+    pub(super) range: RangeId,
+    pub(super) coverage: Coverage,
+    pub(super) mask: Option<AtlasPage>,
+    pub(super) image: Option<ImageTexture>,
+    pub(super) instances: Range<u32>,
+}
+
+pub(super) struct PackedPaint {
+    pub(super) paint: [u32; 4],
+    pub(super) color: [f32; 4],
+    pub(super) from_local: AffineTransform,
+    pub(super) image: Option<ImageTexture>,
+}
 
 impl Packing<'_> {
     pub(super) fn geometry(
@@ -17,51 +38,73 @@ impl Packing<'_> {
         plan: &ExecutionPlan,
     ) -> Result<(), DrawError> {
         let scissor = geometry.scissor();
-        let clear = match (geometry.clear(), scissor.pixel_range(self.extent)) {
-            (Some(color), Some(range)) => Some(PassClear {
-                color: premultiplied(color)?,
-                range,
-            }),
-            (Some(_), None) | (None, _) => None,
+        let Some(written) = scissor.pixel_range(self.extent) else {
+            return Ok(());
         };
-        let mut runs: Vec<DrawRun> = Vec::new();
-        for batch in plan.batches_of(geometry) {
-            let route = self.dual_source.route(batch.blend());
-            let first = self.next_instance()?;
-            for op in plan.ops_of(batch) {
-                self.op(op, scissor)?;
+        let start = match geometry.start() {
+            Some(TargetStart::CopyOf(source)) => Some(PassStart::CopyOf {
+                source: source.slot(),
+                range: written.clone(),
+            }),
+            Some(TargetStart::Clear(color)) => {
+                let clear = PassClear {
+                    color: premultiplied(color)?,
+                    range: written.clone(),
+                };
+                let over_host_pixels = geometry.target() == WorkingTargetId::ROOT
+                    && self.root.start == RootStart::HostPixels;
+                Some(if over_host_pixels {
+                    PassStart::OverHostPixels(clear)
+                } else {
+                    PassStart::Clear(clear)
+                })
             }
-            let instances = first..self.next_instance()?;
-            match runs.last_mut() {
-                _ if instances.is_empty() => {}
-                Some(last) if last.route == route && !route.reads_destination() => {
-                    last.instances.end = instances.end;
+            None => None,
+        };
+        let mut runs = Vec::new();
+        for batch in plan.batches_of(geometry) {
+            let mut batch_runs = BatchRuns {
+                first_of_batch: runs.len(),
+                runs: &mut runs,
+                mode: batch.blend(),
+                reads: (batch.bounds().intersect(scissor))
+                    .and_then(|read| read.pixel_range(self.extent)),
+                scissor: written.clone(),
+                dual_source: self.pipelines.dual_source,
+            };
+            for (index, op) in batch.ops().zip(plan.ops_of(batch)) {
+                let pieces = match self.data.leaf_pieces(plan, index) {
+                    Some(pieces) => pieces,
+                    None => self.op_pieces(op)?,
+                };
+                if let PrimitivePaint::Program(call) = op.paint() {
+                    if let Some(program) = self.program_run(op, call, geometry, pieces)? {
+                        batch_runs.runs.push(program);
+                    }
+                } else {
+                    for piece in pieces {
+                        let instances = self.order(piece.range, piece.instances)?;
+                        batch_runs.add(piece.coverage, piece.mask, piece.image, instances);
+                    }
                 }
-                Some(_) | None => runs.push(DrawRun {
-                    brushing: Brushing::Shape,
-                    mode: batch.blend(),
-                    route,
-                    instances,
-                    reads: (batch.bounds().intersect(scissor))
-                        .and_then(|read| read.pixel_range(self.extent))
-                        .filter(|_| route.reads_destination()),
-                }),
             }
         }
         self.data.steps.push(Step::Geometry {
             target: geometry.target().slot(),
-            clear,
+            start,
             runs,
         });
         Ok(())
     }
 
-    fn op(&mut self, op: &PrimitiveOp, scissor: PixelRect) -> Result<(), DrawError> {
-        let quads = instance_quads(op, self.shapes, scissor, self.extent);
-        if quads.is_empty() {
-            return Ok(());
-        }
+    pub(super) fn op_pieces(&mut self, op: &PrimitiveOp) -> Result<Vec<OpPiece>, DrawError> {
+        let quads = instance_quads(op, |inner| self.shape(inner));
+        let Some(drawn) = quads.iter().copied().reduce(PixelRect::union) else {
+            return Ok(Vec::new());
+        };
+        let (template, image) = self.instance_template(op)?;
         let shape = match op.shape() {
+            PrimitiveShape::Glyphs(glyphs) => return self.glyphs(glyphs, template, drawn, image),
             PrimitiveShape::RoundedRect(shape) => {
                 [ShapeKind::RoundedRect.code(), self.outline(*shape)?, 0, 0]
             }
@@ -84,61 +127,169 @@ impl Packing<'_> {
                 params.interior().code(),
             ],
         };
-        let (paint, color) = match &op.paint().brush {
-            Brush::Solid(color) => ([BrushKind::Solid.code(), 0, 0, 0], premultiplied(*color)?),
-            Brush::Gradient(spec) => (
-                [BrushKind::Gradient.code(), self.gradient(spec)?, 0, 0],
-                [0.0; 4],
-            ),
-        };
-        let [m0, m1, m2, m3, m4, m5] = op.paint_from_device().matrix();
+        let instances = self.shape_instances(shape, template, &quads)?;
+        Ok(vec![OpPiece {
+            range: self.target,
+            coverage: Coverage::Shared,
+            mask: None,
+            image,
+            instances,
+        }])
+    }
+
+    fn packed_paint(&mut self, op: &PrimitiveOp) -> Result<PackedPaint, DrawError> {
+        let paint_from_local = op.paint_from_local();
+        Ok(match op.paint() {
+            PrimitivePaint::Brushed(Paint {
+                brush: Brush::Solid(color),
+                ..
+            }) => PackedPaint {
+                paint: [BrushKind::Solid.code(), 0, 0, 0],
+                color: premultiplied(*color)?,
+                from_local: paint_from_local,
+                image: None,
+            },
+            PrimitivePaint::Brushed(Paint {
+                brush: Brush::Gradient(spec),
+                ..
+            }) => PackedPaint {
+                paint: [BrushKind::Gradient.code(), self.gradient(spec)?, 0, 0],
+                color: [0.0; 4],
+                from_local: paint_from_local,
+                image: None,
+            },
+            PrimitivePaint::Image(brush) => self.image(brush, paint_from_local)?,
+            PrimitivePaint::Program(call) => PackedPaint {
+                paint: [
+                    BrushKind::Program.code(),
+                    self.program_call(call.call(), paint_from_local)?,
+                    0,
+                    0,
+                ],
+                color: [0.0; 4],
+                from_local: paint_from_local,
+                image: None,
+            },
+        })
+    }
+
+    pub(super) fn instance_template(
+        &mut self,
+        op: &PrimitiveOp,
+    ) -> Result<(InstanceRecord, Option<ImageTexture>), DrawError> {
+        let packed = self.packed_paint(op)?;
+        let [m0, m1, m2, m3, m4, m5] = packed.from_local.matrix();
         let opacity = op.group_opacity().map_or(1.0, UnitInterval::get);
         let (clips, clip_bounds) = self.clip(op.clip())?;
-        let record = InstanceRecord {
+        let template = InstanceRecord {
             quad: [0.0; 4],
             clip_bounds,
-            color,
-            shape,
+            color: packed.color,
+            shape: [0; 4],
             clips,
-            paint,
+            paint: packed.paint,
             paint_x: floats([m0, m2, m4, opacity])?,
             paint_y: floats([m1, m3, m5, 0.0])?,
+            placement: self.placement(op.placement())?,
         };
+        Ok((template, packed.image))
+    }
+
+    fn shape_instances(
+        &mut self,
+        shape: Words,
+        template: InstanceRecord,
+        quads: &[PixelRect],
+    ) -> Result<Range<u32>, DrawError> {
         let records = (quads.iter())
             .map(|quad| {
                 Ok(InstanceRecord {
-                    quad: floats(range_edges(quad))?,
-                    ..record
+                    quad: floats(rect_edges(*quad))?,
+                    shape,
+                    ..template
                 })
             })
             .collect::<Result<Vec<_>, DrawError>>()?;
-        let _drawn_after_the_ops_before: Range<u32> = self.push_instances(records)?;
-        Ok(())
+        Ok(self.pack_instances(records)?)
     }
 }
 
-pub(super) fn instance_quads(
+pub(super) struct BatchRuns<'runs> {
+    runs: &'runs mut Vec<GeometryRun>,
+    first_of_batch: usize,
+    mode: BlendMode,
+    reads: Option<PixelRange>,
+    scissor: PixelRange,
+    dual_source: DualSourceBlending,
+}
+
+impl BatchRuns<'_> {
+    pub(super) fn add(
+        &mut self,
+        coverage: Coverage,
+        mask: Option<AtlasPage>,
+        image: Option<ImageTexture>,
+        instances: Range<u32>,
+    ) {
+        if instances.is_empty() {
+            return;
+        }
+        let shading = match (mask, image) {
+            (None, None) => Shading::Built(Brushing::Shape),
+            (Some(_), None) => Shading::Built(Brushing::Glyph),
+            (None, Some(ImageTexture::Uploaded(_))) => Shading::Built(Brushing::Image),
+            (Some(_), Some(ImageTexture::Uploaded(_))) => Shading::Built(Brushing::GlyphImage),
+            (None, Some(ImageTexture::External { sampling, .. })) => {
+                Shading::External(ExternalBrushing::Image, sampling)
+            }
+            (Some(_), Some(ImageTexture::External { sampling, .. })) => {
+                Shading::External(ExternalBrushing::GlyphImage, sampling)
+            }
+        };
+        let route = self.dual_source.route(self.mode, coverage);
+        let last_of_this_batch = self.runs.len() > self.first_of_batch;
+        match self.runs.last_mut() {
+            Some(GeometryRun::Draw(last))
+                if (last.route, last.mask, last.image) == (route, mask, image)
+                    && (last_of_this_batch || !route.reads_destination()) =>
+            {
+                last.instances.end = instances.end;
+            }
+            Some(_) | None => self.runs.push(GeometryRun::Draw(DrawRun {
+                shading,
+                mode: self.mode,
+                route,
+                instances,
+                reads: self.reads.clone().filter(|_| route.reads_destination()),
+                scissor: self.scissor.clone(),
+                mask,
+                image,
+            })),
+        }
+    }
+}
+
+fn instance_quads(
     op: &PrimitiveOp,
-    shapes: &ShapeArena,
-    scissor: PixelRect,
-    extent: PixelExtent,
-) -> Vec<PixelRange> {
-    let Some(quad) = (op.visible_bounds())
-        .and_then(|bounds| bounds.intersect(scissor))
-        .and_then(|drawn| drawn.pixel_range(extent))
-    else {
+    shape: impl FnOnce(ShapeId) -> RoundedRectShape,
+) -> Vec<PixelRect> {
+    let Some(quad) = op.visible_local_bounds().map(PixelRect::covered_pixels) else {
         return Vec::new();
     };
     let hole = match op.shape() {
-        PrimitiveShape::Band { inner, .. } => covered_hole(shapes.shape(*inner), extent),
+        PrimitiveShape::Band { inner, .. } => covered_hole(&shape(*inner)),
         PrimitiveShape::RoundedRect(_)
         | PrimitiveShape::Path(_)
-        | PrimitiveShape::Shadow { .. } => None,
+        | PrimitiveShape::Shadow { .. }
+        | PrimitiveShape::Glyphs(_) => None,
     };
-    edge_quads(&quad, hole)
+    match hole.and_then(|hole| hole.intersect(quad)) {
+        Some(hole) => edge_quads(quad, hole),
+        None => vec![quad],
+    }
 }
 
-fn covered_hole(inner: &RoundedRectShape, extent: PixelExtent) -> Option<PixelRange> {
+fn covered_hole(inner: &RoundedRectShape) -> Option<PixelRect> {
     let [m0, m1, m2, m3, m4, m5] = inner.transform().matrix();
     if m1 != 0.0 || m2 != 0.0 {
         return None;
@@ -155,31 +306,23 @@ fn covered_hole(inner: &RoundedRectShape, extent: PixelExtent) -> Option<PixelRa
         x0.max(x1) - reach_x,
         y0.max(y1) - reach_y,
     );
-    hole.ok()?.pixel_range(extent)
+    Some(hole.ok()?.covered_pixels())
 }
 
-fn edge_quads(quad: &PixelRange, hole: Option<PixelRange>) -> Vec<PixelRange> {
-    let within = |outer: &Range<u32>, inner: &Range<u32>| {
-        inner.start.max(outer.start)..inner.end.min(outer.end)
-    };
-    let Some(hole) = hole
-        .map(|hole| PixelRange {
-            columns: within(&quad.columns, &hole.columns),
-            rows: within(&quad.rows, &hole.rows),
-        })
-        .filter(|hole| hole.pixel_count() > 0)
-    else {
-        return vec![quad.clone()];
-    };
-    let (columns, rows) = (quad.columns.clone(), quad.rows.clone());
+fn edge_quads(quad: PixelRect, hole: PixelRect) -> Vec<PixelRect> {
+    let (left, right) = ([quad.min_x(), hole.min_x()], [hole.max_x(), quad.max_x()]);
+    let (above, below) = ([quad.min_y(), hole.min_y()], [hole.max_y(), quad.max_y()]);
+    let (across, beside) = ([quad.min_x(), quad.max_x()], [hole.min_y(), hole.max_y()]);
     [
-        (columns.clone(), rows.start..hole.rows.start),
-        (columns, hole.rows.end..rows.end),
-        (quad.columns.start..hole.columns.start, hole.rows.clone()),
-        (hole.columns.end..quad.columns.end, hole.rows.clone()),
+        (across, above),
+        (across, below),
+        (left, beside),
+        (right, beside),
     ]
     .into_iter()
-    .map(|(columns, rows)| PixelRange { columns, rows })
-    .filter(|edge| edge.pixel_count() > 0)
+    .filter_map(|([min_x, max_x], [min_y, max_y])| {
+        PixelRect::from_edges(min_x, min_y, max_x, max_y).ok()
+    })
+    .filter(|edge| !edge.is_empty())
     .collect()
 }

@@ -1,16 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::blend_route::BlendRoute;
-use crate::programs::Brushing;
-use lavashell_draw::{BlendMode, BlurEdgeMode, PixelRange};
+use crate::glyph_pages::AtlasPage;
+use crate::programs::{Brushing, ExternalBrushing, ProgramBrushing};
+use crate::uploaded_images::ImageKey;
+use lavashell_draw::{BlendMode, BlurEdgeMode, ExternalImageId, PixelRange, ProgramId};
+use lavashell_vulkan::ExternalSampling;
 use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shading {
+    Built(Brushing),
+    Program(ProgramId, ProgramBrushing),
+    External(ExternalBrushing, ExternalSampling),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ImageTexture {
+    Uploaded(ImageKey),
+    External {
+        image: ExternalImageId,
+        sampling: ExternalSampling,
+    },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DrawRun {
-    pub(crate) brushing: Brushing,
+    pub(crate) shading: Shading,
     pub(crate) mode: BlendMode,
     pub(crate) route: BlendRoute,
     pub(crate) instances: Range<u32>,
     pub(crate) reads: Option<PixelRange>,
+    pub(crate) scissor: PixelRange,
+    pub(crate) mask: Option<AtlasPage>,
+    pub(crate) image: Option<ImageTexture>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,15 +51,57 @@ pub(crate) struct PassClear {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FadeBelow {
+    pub(crate) below: usize,
+    pub(crate) mix: DrawRun,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SightBlur {
+    pub(crate) job: BlurJob,
+    pub(crate) blurred_over: DrawRun,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ProgramSight {
+    pub(crate) fades: Vec<FadeBelow>,
+    pub(crate) read: PixelRange,
+    pub(crate) blur: Option<SightBlur>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum GeometryRun {
+    Draw(DrawRun),
+    Program {
+        sight: ProgramSight,
+        runs: Vec<DrawRun>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PassStart {
+    Clear(PassClear),
+    CopyOf { source: usize, range: PixelRange },
+    OverHostPixels(PassClear),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RootStart {
+    Planned,
+    HostPixels,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Step {
     Geometry {
         target: usize,
-        clear: Option<PassClear>,
-        runs: Vec<DrawRun>,
+        start: Option<PassStart>,
+        runs: Vec<GeometryRun>,
     },
     Backdrop {
         target: usize,
         written: PixelRange,
+        fades: Vec<FadeBelow>,
         blur: BlurJob,
         run: DrawRun,
     },
@@ -45,9 +109,86 @@ pub(crate) enum Step {
         source: usize,
         destination: usize,
         bounds: PixelRange,
+        filter: Option<DrawRun>,
         blur: Option<BlurJob>,
         run: DrawRun,
     },
+}
+
+impl DrawRun {
+    fn reads_the_destination(&self) -> bool {
+        self.reads.is_some() || self.route.reads_destination()
+    }
+}
+
+fn fade_mixes(fades: &[FadeBelow]) -> impl Iterator<Item = &DrawRun> {
+    fades.iter().map(|fade| &fade.mix)
+}
+
+impl ProgramSight {
+    fn runs(&self) -> impl Iterator<Item = &DrawRun> {
+        fade_mixes(&self.fades).chain(self.blur.iter().map(|blur| &blur.blurred_over))
+    }
+
+    fn views_through_fades(&self) -> usize {
+        views_read_through(&self.fades)
+    }
+}
+
+fn views_read_through(fades: &[FadeBelow]) -> usize {
+    let what_lies_below = 1;
+    fades.len().max(what_lies_below)
+}
+
+impl GeometryRun {
+    fn runs(&self) -> impl Iterator<Item = &DrawRun> {
+        let (sight, runs) = match self {
+            Self::Draw(run) => (None, std::slice::from_ref(run)),
+            Self::Program { sight, runs } => (Some(sight), runs.as_slice()),
+        };
+        sight.into_iter().flat_map(ProgramSight::runs).chain(runs)
+    }
+}
+
+impl Step {
+    pub(crate) fn runs(&self) -> Vec<&DrawRun> {
+        match self {
+            Self::Geometry { runs, .. } => runs.iter().flat_map(GeometryRun::runs).collect(),
+            Self::Backdrop { fades, run, .. } => fade_mixes(fades).chain([run]).collect(),
+            Self::Composite { filter, run, .. } => filter.iter().chain([run]).collect(),
+        }
+    }
+
+    pub(crate) fn reads_the_destination(&self) -> bool {
+        self.runs().into_iter().any(DrawRun::reads_the_destination)
+    }
+
+    pub(crate) fn blurs(&self) -> Vec<&BlurJob> {
+        match self {
+            Self::Geometry { runs, .. } => (runs.iter())
+                .filter_map(|run| match run {
+                    GeometryRun::Program { sight, .. } => sight.blur.as_ref().map(|blur| &blur.job),
+                    GeometryRun::Draw(_) => None,
+                })
+                .collect(),
+            Self::Backdrop { blur, .. } => vec![blur],
+            Self::Composite { blur, .. } => blur.iter().collect(),
+        }
+    }
+
+    pub(crate) fn views_through_fades(&self) -> usize {
+        match self {
+            Self::Geometry { runs, .. } => (runs.iter())
+                .map(|run| match run {
+                    GeometryRun::Program { sight, .. } => sight.views_through_fades(),
+                    GeometryRun::Draw(_) => 0,
+                })
+                .max()
+                .unwrap_or(0),
+            Self::Backdrop { fades, .. } => views_read_through(fades),
+            Self::Composite { filter, .. } => usize::from(filter.is_some()),
+        }
+    }
 }
 
 impl BlurJob {

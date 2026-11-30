@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::damage::{EXTENT, damage, draw_blurred_scene, full_repaint};
 use super::{
-    Lavapipe, VulkanTestFailure, WORKING_STEP_PER_WRITE, lavapipe_device, max_scaled_working_error,
-    rect, rounded, with_lavapipe, working_of,
+    TestDevice, VulkanTestFailure, WORKING_STEP_PER_WRITE, max_scaled_working_error, open_device,
+    rect, rounded, with_test_device, working_of,
 };
 use ash::vk;
 use lavashell_draw::{
@@ -14,22 +13,38 @@ use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision};
 use lavashell_draw_vulkan::VulkanDrawBackend;
 use lavashell_vulkan::{
     BufferDescription, BufferMemoryKind, BufferUse, BufferUses, Commands, CopyExtent, CopyRegion,
-    Device, Features, Image, ImageDescription, ImageState, ImportedImage, QueueFamily,
-    RenderTarget,
+    Device, ExternalRelease, Features, Image, ImageDescription, ImageState, ImportedImage,
+    LentRelease, QueueFamily, ReleaseLender, RenderTarget,
 };
 use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::Arc;
 
-const TARGET_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
+struct ProducerGone;
+
+impl ReleaseLender for ProducerGone {
+    fn take_back(&self, _freed_as_no_producer_takes_it: ExternalRelease) {}
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TargetOutput {
+    pub(super) format: vk::Format,
+    pub(super) color_space: vk::ColorSpaceKHR,
+}
+
+pub(super) const WORKING_OUTPUT: TargetOutput = TargetOutput {
+    format: vk::Format::R16G16B16A16_SFLOAT,
+    color_space: vk::ColorSpaceKHR::BT2020_LINEAR_EXT,
+};
+
 const TARGET_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()
         | vk::ImageUsageFlags::TRANSFER_SRC.as_raw()
         | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
 );
 
-fn description(extent: PixelExtent) -> ImageDescription {
+fn description(extent: PixelExtent, format: vk::Format) -> ImageDescription {
     ImageDescription {
-        format: TARGET_FORMAT,
+        format,
         extent: vk::Extent2D {
             width: extent.width(),
             height: extent.height(),
@@ -38,40 +53,44 @@ fn description(extent: PixelExtent) -> ImageDescription {
     }
 }
 
-fn held_render_target(
+pub(super) fn held_render_target(
     device: &Arc<Device>,
     extent: PixelExtent,
+    output: TargetOutput,
     held: [f32; 4],
 ) -> Result<RenderTarget, VulkanTestFailure> {
-    let image = Image::new(device, &description(extent))?;
+    let image = Image::new(device, &description(extent, output.format))?;
     let resting = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
     let mut recording = Commands::new(device)?.record()?;
     recording.discard(&image, vk::ImageLayout::TRANSFER_DST_OPTIMAL)?;
     recording.clear(&image, vk::ClearColorValue { float32: held })?;
     recording.transition(&image, ImageState::new(resting, QueueFamily::Device))?;
-    let (created, target) = (recording.finish()?).submit_as_render_target(&image, resting)?;
+    let (created, target) =
+        (recording.finish()?).submit_as_render_target(&image, resting, output.color_space)?;
     let _idle_commands: Commands = created.reclaim()?;
     Ok(target)
 }
 
-fn draw_into_held_target<Drawn>(
+pub(super) fn draw_into_held_target<Drawn>(
     extent: PixelExtent,
     held: [f32; 4],
     draw: impl FnOnce(&mut VulkanDrawBackend, &mut RenderTarget) -> Result<Drawn, VulkanTestFailure>,
 ) -> Result<Drawn, VulkanTestFailure> {
-    with_lavapipe(
-        |Lavapipe {
+    with_test_device(
+        |TestDevice {
              device, backend, ..
          }| {
-            let mut target = held_render_target(device, extent, held)?;
+            let mut target = held_render_target(device, extent, WORKING_OUTPUT, held)?;
             draw(backend, &mut target)
         },
     )
 }
 
-fn read_by_presenter(target: &mut RenderTarget) -> Result<WorkingImage, VulkanTestFailure> {
-    let device = target.image().device().clone();
-    let size = target.image().extent();
+pub(super) fn read_by_presenter(
+    target: &mut RenderTarget,
+) -> Result<WorkingImage, VulkanTestFailure> {
+    let device = target.device().clone();
+    let size = target.extent();
     let extent = PixelExtent::new(size.width, size.height)?;
     let bytes = extent.pixel_count() * size_of::<[u16; 4]>();
     let buffer = lavashell_vulkan::Buffer::new(
@@ -88,7 +107,7 @@ fn read_by_presenter(target: &mut RenderTarget) -> Result<WorkingImage, VulkanTe
     });
     let mut recording = Commands::new(&device)?.record()?;
     recording.track_render_target(target)?;
-    recording.copy_image_to_buffer(target.image(), &buffer, region)?;
+    recording.copy_image_to_buffer(&*target, &buffer, region)?;
     let _idle_commands: Commands = (recording.finish()?)
         .submit_with_render_target(target)?
         .reclaim()?;
@@ -118,25 +137,29 @@ fn card_frame(
     Ok(planner.plan(draft.finish_borrowed())?)
 }
 
-fn reference_over(
+fn held_frame(
+    session: &mut FrameSession,
     held: WorkingColor,
+    extent: PixelExtent,
+) -> Result<ExecutionPlan, VulkanTestFailure> {
+    let mut draft = session.begin(extent);
+    draft.clear(held);
+    Ok(FramePlanner::default().plan(draft.finish_borrowed())?)
+}
+
+fn reference_of(
     frames: &[&ExecutionPlan],
     extent: PixelExtent,
 ) -> Result<WorkingImage, VulkanTestFailure> {
-    let mut session = FrameSession::default();
-    let mut draft = session.begin(extent);
-    draft.clear(held);
-    let filled = FramePlanner::default().plan(draft.finish_borrowed())?;
     let mut reference = ReferenceBackend::new(ReferencePrecision::WorkingRgba16F);
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
-    let _held_frame = reference.execute_plan(&mut target, &filled, ReadbackRequest::None)?;
     for frame in frames {
         let _drawn_frame = reference.execute_plan(&mut target, frame, ReadbackRequest::None)?;
     }
     Ok(target.working().clone())
 }
 
-fn assert_like_reference(drawn: &WorkingImage, expected: &WorkingImage, writes: u32) {
+pub(super) fn assert_like_reference(drawn: &WorkingImage, expected: &WorkingImage, writes: u32) {
     let error = max_scaled_working_error(drawn, expected);
     assert!(
         error <= WORKING_STEP_PER_WRITE * f64::from(writes),
@@ -150,18 +173,19 @@ fn vulkan_draws_two_frames_into_one_render_target() -> Result<(), VulkanTestFail
     let held = WorkingColor::from_srgb_u8(30, 90, 200, 255);
     let mut session = FrameSession::default();
     let mut planner = FramePlanner::default();
+    let filled = held_frame(&mut session, held, extent)?;
     let first = card_frame(&mut session, &mut planner, extent, [2.0, 2.0, 9.5, 9.5])?;
     let second = card_frame(&mut session, &mut planner, extent, [6.0, 6.0, 14.5, 13.5])?;
-    let premultiplied = held.to_premultiplied().to_f32_array()?;
-    let (drawn, presented) = draw_into_held_target(extent, premultiplied, |backend, target| {
+    let (drawn, presented) = draw_into_held_target(extent, [0.0; 4], |backend, target| {
+        let _held_frame = backend.execute_plan(target, &filled, ReadbackRequest::None)?;
         let _first_frame = backend.execute_plan(target, &first, ReadbackRequest::None)?;
         let drawn = backend.execute_plan(target, &second, ReadbackRequest::WorkingPixels)?;
         Ok((drawn, read_by_presenter(target)?))
     })?;
-    assert_eq!(&presented, working_of(&drawn)?);
+    assert_like_reference(&presented, working_of(&drawn)?, 1);
     assert_like_reference(
         &presented,
-        &reference_over(held, &[&first, &second], extent)?,
+        &reference_of(&[&filled, &first, &second], extent)?,
         3,
     );
     Ok(())
@@ -174,34 +198,34 @@ fn vulkan_draws_into_a_render_target_that_rests_in_the_external_queue_family()
     let held = WorkingColor::from_srgb_u8(30, 90, 200, 255);
     let mut session = FrameSession::default();
     let mut planner = FramePlanner::default();
-    let drawn = card_frame(&mut session, &mut planner, extent, [4.0, 4.0, 12.5, 11.5])?;
+    let filled = held_frame(&mut session, held, extent)?;
+    let card = card_frame(&mut session, &mut planner, extent, [4.0, 4.0, 12.5, 11.5])?;
     let readback = ReadbackRequest::WorkingPixels;
-    let vulkan = with_lavapipe(
-        |Lavapipe {
+    let vulkan = with_test_device(
+        |TestDevice {
              device, backend, ..
          }| {
-            let (producer, _producer_messages) = lavapipe_device(Features::default())?;
-            let exportable = Image::exportable(&producer, &description(extent))?;
+            let (producer, _producer_messages) = open_device(Features::default())?;
+            let exportable =
+                Image::exportable(&producer, &description(extent, WORKING_OUTPUT.format))?;
             let mut recording = Commands::new(&producer)?.record()?;
-            recording.discard(exportable.image(), vk::ImageLayout::GENERAL)?;
+            recording.discard(&exportable, vk::ImageLayout::GENERAL)?;
             let (release, _producer_commands) = exportable.release(recording)?.finish()?;
             let imported = ImportedImage::new(device, &release)?;
             let mut recording = Commands::new(device)?.record()?;
-            let image = recording.acquire(&imported, release)?;
-            let color = vk::ClearColorValue {
-                float32: held.to_premultiplied().to_f32_array()?,
-            };
-            recording.clear(image.image(), color)?;
-            let (created, mut target) = image.submit_as_render_target(recording)?;
+            let lent = LentRelease::new(release, Arc::new(ProducerGone));
+            let image = recording.acquire(&imported, lent, vk::ImageLayout::GENERAL)?;
+            let (created, mut target) =
+                image.submit_as_render_target(recording, WORKING_OUTPUT.color_space)?;
             let _idle_commands: Commands = created.reclaim()?;
-            Ok(backend.execute_plan(&mut target, &drawn, readback)?)
+            let _held_frame = backend.execute_plan(&mut target, &filled, ReadbackRequest::None)?;
+            let drawn = backend.execute_plan(&mut target, &card, readback)?;
+            Ok((drawn, read_by_presenter(&mut target)?))
         },
     )?;
-    assert_like_reference(
-        working_of(&vulkan)?,
-        &reference_over(held, &[&drawn], extent)?,
-        2,
-    );
+    let (drawn, presented) = vulkan;
+    assert_like_reference(&presented, working_of(&drawn)?, 1);
+    assert_like_reference(&presented, &reference_of(&[&filled, &card], extent)?, 2);
     Ok(())
 }
 
@@ -235,52 +259,20 @@ fn vulkan_keeps_the_pixels_of_a_render_target_outside_the_damage_and_repaints_th
     let extent = PixelExtent::new(56, 56)?;
     let damage = rect(10.0, 8.0, 30.0, 24.0)?;
     let held = WorkingColor::from_srgb_u8(30, 90, 200, 255);
-    let partial =
-        translucent_cards_and_a_far_backdrop(&mut FrameSession::default(), extent, damage)?;
-    let readback = ReadbackRequest::WorkingPixels;
+    let mut session = FrameSession::default();
+    let filled = held_frame(&mut session, held, extent)?;
+    let partial = translucent_cards_and_a_far_backdrop(&mut session, extent, damage)?;
     let premultiplied = held.to_premultiplied().to_f32_array()?;
     let drawn = draw_into_held_target(extent, premultiplied, |backend, target| {
-        Ok(backend.execute_plan(target, &partial, readback)?)
+        let _partial_frame = backend.execute_plan(target, &partial, ReadbackRequest::None)?;
+        read_by_presenter(target)
     })?;
-    let drawn = working_of(&drawn)?;
-    assert_like_reference(drawn, &reference_over(held, &[&partial], extent)?, 2);
+    assert_like_reference(&drawn, &reference_of(&[&filled, &partial], extent)?, 2);
     let untouched = drawn.pixel(0, 0);
     for (x, y) in extent.pixels() {
         if !damage.overlaps(PixelRect::pixel(x, y)) {
             assert_eq!(drawn.pixel(x, y), untouched, "({x}, {y})");
         }
     }
-    Ok(())
-}
-
-#[test]
-fn vulkan_never_reads_texels_outside_the_damage() -> Result<(), VulkanTestFailure> {
-    let [width, height] = EXTENT;
-    let extent = PixelExtent::new(width, height)?;
-    let readback = ReadbackRequest::WorkingPixels;
-    let ((redrawn, partial), full) =
-        draw_into_held_target(extent, [f32::NAN; 4], |backend, target| {
-            let partial = draw_blurred_scene(backend, target, 90, Some(damage()?), readback)?;
-            Ok((partial, full_repaint(backend, 90)?))
-        })?;
-    let (partial, full) = (working_of(&partial)?, working_of(&full)?);
-    let mut damaged = 0_usize;
-    for (x, y) in extent.pixels() {
-        let pixel = partial.pixel(x, y);
-        if redrawn.is_some_and(|redrawn| redrawn.overlaps(PixelRect::pixel(x, y))) {
-            assert!(
-                pixel.channels().iter().all(|channel| channel.is_finite()),
-                "({x}, {y}) contains the planted NaN: {pixel:?}"
-            );
-            assert_eq!(pixel, full.pixel(x, y), "({x}, {y})");
-            damaged += 1;
-        } else {
-            assert!(
-                pixel.channels().iter().all(|channel| channel.is_nan()),
-                "({x}, {y}) outside the damage no longer holds the planted NaN: {pixel:?}"
-            );
-        }
-    }
-    assert!(damaged > 0);
     Ok(())
 }

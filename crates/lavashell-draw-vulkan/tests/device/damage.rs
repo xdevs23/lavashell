@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    Lavapipe, Parity, VulkanTestFailure, max_code_steps, output_of, rect, reference_frame, rounded,
-    with_lavapipe, working_excess, working_of,
+    Parity, TestDevice, VulkanTestFailure, max_code_steps, output_of, rect, reference_frame,
+    rounded, with_test_device, working_excess, working_of,
 };
 use lavashell_draw::{
     AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, CompletedFrame,
@@ -108,7 +108,7 @@ fn vulkan_partial_repaint_matches_full_repaint_inside_the_damage() -> Result<(),
     let extent = PixelExtent::new(width, height)?;
     let damage = damage()?;
     let readback = ReadbackRequest::WorkingAndOutputPixels;
-    let (full, before, (redrawn, partial)) = with_lavapipe(|Lavapipe { backend, .. }| {
+    let (full, before, (redrawn, partial)) = with_test_device(|TestDevice { backend, .. }| {
         let full = full_repaint(backend, 90)?;
         let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
         let (_whole_frame, before) = draw_blurred_scene(backend, &mut target, 200, None, readback)?;
@@ -190,7 +190,7 @@ fn bright_texels_left_in_an_offscreen_target_by_one_frame_do_not_reach_the_next(
     let scene = draft.finish_borrowed();
     let blurred = planner.plan(scene)?;
     let readback = ReadbackRequest::WorkingAndOutputPixels;
-    let drawn = with_lavapipe(|Lavapipe { backend, .. }| {
+    let drawn = with_test_device(|TestDevice { backend, .. }| {
         let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
         let _bright_frame = backend.execute_plan(&mut target, &bright, ReadbackRequest::None)?;
         Ok(backend.execute_plan(&mut target, &blurred, readback)?)

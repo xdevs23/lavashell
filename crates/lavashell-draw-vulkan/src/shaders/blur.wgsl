@@ -19,12 +19,6 @@ fn paint_at(index: u32) -> vec4<f32> {
     return bitcast<vec4<f32>>(paint_words[index]);
 }
 
-@vertex
-fn vs_cover(@builtin(vertex_index) corner: u32) -> @builtin(position) vec4<f32> {
-    let at = vec2<f32>(select(-1.0, 3.0, corner == 1u), select(-1.0, 3.0, corner == 2u));
-    return vec4<f32>(at, 0.0, 1.0);
-}
-
 fn sample_source(x: i32, y: i32) -> vec4<f32> {
     var at = vec2<i32>(x, y);
     if (blur.edge == EDGE_DECAL) {

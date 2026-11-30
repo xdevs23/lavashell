@@ -15,10 +15,16 @@ bytemuck.workspace = true
 lavashell-draw.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
+lavashell-ids.workspace = true
 lavashell-store.workspace = true
 lavashell-vulkan.workspace = true
 naga = { workspace = true, features = ["wgsl-in"] }
 thiserror.workspace = true
 
 [dev-dependencies]
+lavashell-draw-fonts.workspace = true
+lavashell-draw-glass.workspace = true
+lavashell-draw-image.workspace = true
 lavashell-draw-reference.workspace = true
+lavashell-draw-text = { workspace = true, features = ["test-support"] }
+lavashell-vulkan = { workspace = true, features = ["test-support"] }

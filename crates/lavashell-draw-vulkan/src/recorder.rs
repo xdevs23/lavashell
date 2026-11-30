@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::draw::FrameExternals;
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
+use crate::external_pipelines::{EXTERNAL_BINDING, ExternalSet};
 use crate::frame_slots::FrameBindings;
-use crate::pipelines::{DESTINATION_BINDING, LAYER_BINDING, Pipelines};
+use crate::pipelines::{
+    DESTINATION_BINDING, IMAGE_BINDING, LAYER_BINDING, MASK_BINDING, Pipelines,
+};
 use crate::programs::BlurStep;
 use crate::records::{BlurConstants, DrawConstants};
 use crate::shader_codes::ShaderCode;
-use crate::steps::{BlurJob, DrawRun, PassClear, Step};
+use crate::steps::{
+    BlurJob, DrawRun, FadeBelow, GeometryRun, ImageTexture, PassClear, PassStart, ProgramSight,
+    Shading, Step,
+};
 use crate::surface_state::{ScratchPair, SurfaceImages, TargetImage};
 use crate::texture_sets::TextureSet;
 use ash::vk;
 use lavashell_draw::PixelRange;
 use lavashell_vulkan::{
-    CopyExtent, CopyRegion, DescriptorSet, GraphicsPipeline, ImageState, ImageView, QueueFamily,
-    Recording, SampledLayout, ShaderStage,
+    CopyExtent, CopyRegion, DescriptorSet, GraphicsPipeline, Image, ImageState, ImageView,
+    QueueFamily, Recording, SampledLayout, ShaderStage,
 };
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -23,6 +30,7 @@ pub(crate) struct Recorder<'frame> {
     pub(crate) bindings: FrameBindings,
     pub(crate) targets: Vec<&'frame TargetImage>,
     pub(crate) images: &'frame SurfaceImages,
+    pub(crate) externals: &'frame FrameExternals,
     pub(crate) valid: Vec<Option<PixelRange>>,
     pub(crate) extent: vk::Extent2D,
     pub(crate) passes: usize,
@@ -47,9 +55,10 @@ struct PreparedDraw {
     sets: Vec<Arc<DescriptorSet>>,
     constants: DrawConstants,
     instances: std::ops::Range<u32>,
+    scissor: vk::Rect2D,
 }
 
-const SAMPLED: ImageState = ImageState::new(
+pub(crate) const SAMPLED: ImageState = ImageState::new(
     vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
     QueueFamily::Device,
 );
@@ -88,7 +97,18 @@ pub(crate) fn copy_region(range: &PixelRange) -> Option<CopyRegion> {
     })
 }
 
-fn rect_of(range: &PixelRange) -> Result<vk::Rect2D, VulkanDrawError> {
+fn overlap(a: &PixelRange, b: &PixelRange) -> PixelRange {
+    let within = |a: &std::ops::Range<u32>, b: &std::ops::Range<u32>| {
+        let start = a.start.max(b.start);
+        start..a.end.min(b.end).max(start)
+    };
+    PixelRange {
+        columns: within(&a.columns, &b.columns),
+        rows: within(&a.rows, &b.rows),
+    }
+}
+
+pub(crate) fn rect_of(range: &PixelRange) -> Result<vk::Rect2D, VulkanDrawError> {
     Ok(vk::Rect2D {
         offset: vk::Offset2D {
             x: signed(range.columns.start)?,
@@ -101,7 +121,7 @@ fn rect_of(range: &PixelRange) -> Result<vk::Rect2D, VulkanDrawError> {
     })
 }
 
-impl Recorder<'_> {
+impl<'frame> Recorder<'frame> {
     fn recorded<T>(result: Result<T, lavashell_vulkan::Error>) -> Result<T, VulkanDrawError> {
         result.map_err(VulkanDrawError::at(BackendStep::RecordFrame))
     }
@@ -110,27 +130,36 @@ impl Recorder<'_> {
         match step {
             Step::Geometry {
                 target,
-                clear,
+                start,
                 runs,
-            } => self.geometry(*target, clear.as_ref(), runs),
+            } => self.geometry(*target, start.as_ref(), runs),
             Step::Backdrop {
-                target, blur, run, ..
+                target,
+                fades,
+                blur,
+                run,
+                ..
             } => {
-                self.copy_for_reading(*target, &blur.read)?;
-                let copy = Arc::clone(self.images.copy());
-                let valid = valid_bounds(self.valid[*target].as_ref())?;
-                let layer = self.blur(&copy, valid, blur)?;
+                let (seen, valid) = self.view_through_fades(*target, fades, &blur.read)?;
+                let layer = self.blur(seen.view(), valid_bounds(valid.as_ref())?, blur)?;
+                if let Some(reads) = &run.reads {
+                    self.copy_for_reading(*target, reads)?;
+                }
                 let prepared = self.prepare(run, Some(&layer))?;
                 self.render(*target, &[prepared], None)
             }
             Step::Composite {
                 source,
                 destination,
+                filter,
                 blur,
                 run,
                 ..
             } => {
-                let image = self.targets[*source];
+                let image = match filter {
+                    Some(filter) => self.filter(*source, filter)?,
+                    None => self.targets[*source],
+                };
                 Self::recorded(self.recording.transition(image.image(), SAMPLED))?;
                 let view = Arc::clone(image.view());
                 let valid = valid_bounds(self.valid[*source].as_ref())?;
@@ -154,31 +183,128 @@ impl Recorder<'_> {
     fn geometry(
         &mut self,
         target: usize,
-        clear: Option<&PassClear>,
-        runs: &[DrawRun],
+        start: Option<&PassStart>,
+        runs: &[GeometryRun],
     ) -> Result<(), VulkanDrawError> {
-        let mut clear = clear;
-        if let Some(cleared) = clear {
-            self.valid[target] = Some(cleared.range.clone());
+        let mut clear = None;
+        match start {
+            Some(PassStart::Clear(cleared)) => {
+                self.valid[target] = Some(cleared.range.clone());
+                clear = Some(cleared);
+            }
+            Some(PassStart::OverHostPixels(cleared)) => {
+                self.valid[target] = Some(cleared.range.clone());
+            }
+            Some(PassStart::CopyOf { source, range }) => {
+                let source = self.targets[*source].image();
+                self.copy_range(source, self.targets[target].image(), range)?;
+                self.valid[target] = Some(range.clone());
+            }
+            None => {}
         }
         let mut pending = Vec::new();
         for run in runs {
-            if let Some(reads) = &run.reads {
-                if !pending.is_empty() || clear.is_some() {
-                    self.render(target, &pending, clear.take())?;
-                    pending.clear();
+            let (input, runs) = match run {
+                GeometryRun::Draw(run) if run.reads.is_none() => {
+                    pending.push(self.prepare(run, None)?);
+                    continue;
                 }
-                self.copy_for_reading(target, reads)?;
-                let prepared = self.prepare(run, None)?;
+                GeometryRun::Draw(run) => {
+                    self.flush(target, &mut pending, &mut clear)?;
+                    (None, std::slice::from_ref(run))
+                }
+                GeometryRun::Program { sight, runs } => {
+                    self.flush(target, &mut pending, &mut clear)?;
+                    (Some(self.sight(target, sight)?), runs.as_slice())
+                }
+            };
+            for run in runs {
+                if let Some(reads) = &run.reads {
+                    self.copy_for_reading(target, reads)?;
+                }
+                let prepared = self.prepare(run, input.as_ref())?;
                 self.render(target, &[prepared], None)?;
-            } else {
-                pending.push(self.prepare(run, None)?);
             }
         }
+        self.flush(target, &mut pending, &mut clear)
+    }
+
+    fn flush(
+        &mut self,
+        target: usize,
+        pending: &mut Vec<PreparedDraw>,
+        clear: &mut Option<&PassClear>,
+    ) -> Result<(), VulkanDrawError> {
         if pending.is_empty() && clear.is_none() {
             return Ok(());
         }
-        self.render(target, &pending, clear)
+        self.render(target, pending, clear.take())?;
+        pending.clear();
+        Ok(())
+    }
+
+    fn copy_range(
+        &mut self,
+        source: &Arc<Image>,
+        destination: &Arc<Image>,
+        range: &PixelRange,
+    ) -> Result<(), VulkanDrawError> {
+        match copy_region(range) {
+            Some(region) => Self::recorded(self.recording.copy_image(source, destination, region)),
+            None => Ok(()),
+        }
+    }
+
+    fn view_for_reading(&self) -> Result<&'frame TargetImage, VulkanDrawError> {
+        let images = self.images;
+        images
+            .fade_views()
+            .first()
+            .ok_or(VulkanDrawError::ReadWithoutView)
+    }
+
+    fn sight(&mut self, target: usize, sight: &ProgramSight) -> Result<Layer, VulkanDrawError> {
+        let (seen, valid) = self.view_through_fades(target, &sight.fades, &sight.read)?;
+        let valid = valid_bounds(valid.as_ref())?;
+        if let Some(blur) = &sight.blur {
+            let blurred = self.blur(seen.view(), valid, &blur.job)?;
+            if let Some(reads) = &blur.blurred_over.reads {
+                self.copy_image_for_reading(seen, reads)?;
+            }
+            let prepared = self.prepare(&blur.blurred_over, Some(&blurred))?;
+            self.render_into(seen, &[prepared], None)?;
+        }
+        Self::recorded(self.recording.transition(seen.image(), SAMPLED))?;
+        Ok(Layer {
+            view: Arc::clone(seen.view()),
+            offset: [0, 0],
+            valid,
+        })
+    }
+
+    fn filter(
+        &mut self,
+        source: usize,
+        run: &DrawRun,
+    ) -> Result<&'frame TargetImage, VulkanDrawError> {
+        let filtered = self.view_for_reading()?;
+        let layer = self.targets[source];
+        let valid = self.valid[source].clone();
+        if let Some(valid) = &valid {
+            self.copy_range(layer.image(), filtered.image(), valid)?;
+        }
+        Self::recorded(self.recording.transition(layer.image(), SAMPLED))?;
+        if let Some(reads) = &run.reads {
+            self.copy_image_for_reading(filtered, reads)?;
+        }
+        let input = Layer {
+            view: Arc::clone(layer.view()),
+            offset: [0, 0],
+            valid: valid_bounds(valid.as_ref())?,
+        };
+        let prepared = self.prepare(run, Some(&input))?;
+        self.render_into(filtered, &[prepared], None)?;
+        Ok(filtered)
     }
 
     fn copy_for_reading(
@@ -186,14 +312,54 @@ impl Recorder<'_> {
         target: usize,
         read: &PixelRange,
     ) -> Result<(), VulkanDrawError> {
-        let copy = self.images.copy().image();
-        if let Some(region) = copy_region(read) {
-            Self::recorded(
-                self.recording
-                    .copy_image(self.targets[target].image(), copy, region),
-            )?;
-        }
+        self.copy_image_for_reading(self.targets[target], read)
+    }
+
+    fn copy_image_for_reading(
+        &mut self,
+        image: &TargetImage,
+        read: &PixelRange,
+    ) -> Result<(), VulkanDrawError> {
+        let copy = self.images.copy()?.image();
+        self.copy_range(image.image(), copy, read)?;
         Self::recorded(self.recording.transition(copy, SAMPLED))
+    }
+
+    fn view_through_fades(
+        &mut self,
+        target: usize,
+        fades: &[FadeBelow],
+        read: &PixelRange,
+    ) -> Result<(&'frame TargetImage, Option<PixelRange>), VulkanDrawError> {
+        let images = self.images;
+        let mut views = images.fade_views().iter().cycle();
+        let mut next_view = || views.next().ok_or(VulkanDrawError::ReadWithoutView);
+        let layer = self.targets[target];
+        let valid = self.valid[target].clone();
+        if fades.is_empty() {
+            let seen = next_view()?;
+            self.copy_range(layer.image(), seen.image(), read)?;
+            return Ok((seen, valid.map(|valid| overlap(&valid, read))));
+        }
+        let (mut seen, mut seen_valid) = (layer, valid_bounds(valid.as_ref())?);
+        for fade in fades {
+            let view = next_view()?;
+            self.copy_range(self.targets[fade.below].image(), view.image(), read)?;
+            Self::recorded(self.recording.transition(seen.image(), SAMPLED))?;
+            if let Some(reads) = &fade.mix.reads {
+                self.copy_image_for_reading(view, reads)?;
+            }
+            let mixed = Layer {
+                view: Arc::clone(seen.view()),
+                offset: [0, 0],
+                valid: seen_valid,
+            };
+            let prepared = self.prepare(&fade.mix, Some(&mixed))?;
+            self.render_into(view, &[prepared], None)?;
+            seen = view;
+            seen_valid = valid_bounds(Some(read))?;
+        }
+        Ok((seen, Some(read.clone())))
     }
 
     fn texture_set(
@@ -201,21 +367,48 @@ impl Recorder<'_> {
         run: &DrawRun,
         layer: Option<&Layer>,
     ) -> Result<Option<Arc<DescriptorSet>>, VulkanDrawError> {
-        let Some(textures) = TextureSet::of(run.brushing, run.route) else {
-            return Ok(None);
+        let pools = &self.bindings.pools;
+        let pool = match (run.shading, TextureSet::of(run.shading, run.route)) {
+            (Shading::External(brushing, sampling), _) => (pools
+                .external
+                .get(&ExternalSet::of((brushing, sampling, run.route))))
+            .ok_or(VulkanDrawError::ExternalSamplingNotPrepared { sampling })?,
+            (_, Some(textures)) => &pools.textures[textures],
+            (_, None) => return Ok(None),
         };
+        let mut set = (pool.allocate()).map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
         let bind = VulkanDrawError::at(BackendStep::BindFrameData);
-        let mut set = self.bindings.pools.textures[textures]
-            .allocate()
-            .map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
         if let Some(layer) = layer {
             set.write_sampled_image(LAYER_BINDING, &layer.view, SampledLayout::ShaderReadOnly)
                 .map_err(&bind)?;
         }
+        if let Some(page) = run.mask {
+            let view = self.images.glyphs().view(page)?;
+            set.write_sampled_image(MASK_BINDING, view, SampledLayout::ShaderReadOnly)
+                .map_err(&bind)?;
+        }
+        match run.image {
+            Some(ImageTexture::Uploaded(image)) => {
+                let view = self.images.uploaded().view(image)?;
+                set.write_sampled_image(IMAGE_BINDING, view, SampledLayout::ShaderReadOnly)
+                    .map_err(&bind)?;
+            }
+            Some(ImageTexture::External { image, .. }) => {
+                let bound = (self.externals.get(&image))
+                    .ok_or(VulkanDrawError::ExternalImageNotHeld { image })?;
+                set.write_combined_image(
+                    EXTERNAL_BINDING,
+                    bound.view(),
+                    SampledLayout::ShaderReadOnly,
+                )
+                .map_err(&bind)?;
+            }
+            None => {}
+        }
         if run.route.reads_destination() {
             set.write_sampled_image(
                 DESTINATION_BINDING,
-                self.images.copy(),
+                self.images.copy()?,
                 SampledLayout::ShaderReadOnly,
             )
             .map_err(bind)?;
@@ -234,7 +427,7 @@ impl Recorder<'_> {
         let (offset, [min_x, min_y, max_x, max_y]) =
             layer.map_or(([0; 2], [0; 4]), |layer| (layer.offset, layer.valid));
         Ok(PreparedDraw {
-            pipeline: Arc::clone(self.pipelines.draw(run.brushing, run.mode)),
+            pipeline: Arc::clone(self.pipelines.run(run.shading, run.route)?),
             sets,
             constants: DrawConstants {
                 viewport: [
@@ -248,6 +441,7 @@ impl Recorder<'_> {
                 layer_valid_max: [max_x, max_y],
             },
             instances: run.instances.clone(),
+            scissor: rect_of(&run.scissor)?,
         })
     }
 
@@ -257,9 +451,17 @@ impl Recorder<'_> {
         draws: &[PreparedDraw],
         clear: Option<&PassClear>,
     ) -> Result<(), VulkanDrawError> {
+        self.render_into(self.targets[target], draws, clear)
+    }
+
+    fn render_into(
+        &mut self,
+        image: &TargetImage,
+        draws: &[PreparedDraw],
+        clear: Option<&PassClear>,
+    ) -> Result<(), VulkanDrawError> {
         self.passes += 1;
         self.draws += draws.len();
-        let image = self.targets[target];
         let whole = PixelRange {
             columns: 0..self.extent.width,
             rows: 0..self.extent.height,
@@ -273,6 +475,7 @@ impl Recorder<'_> {
                 pass.clear_attachment(color, rect)?;
             }
             for draw in draws {
+                pass.set_scissor(draw.scissor)?;
                 pass.bind_pipeline(&draw.pipeline)?;
                 let sets: Vec<&Arc<DescriptorSet>> = draw.sets.iter().collect();
                 pass.bind_descriptor_sets(&sets)?;
@@ -357,7 +560,7 @@ impl Recorder<'_> {
             .map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
         set.write_sampled_image(0, &source.view, SampledLayout::ShaderReadOnly)
             .map_err(&bind)?;
-        set.write_storage_buffer(1, &self.bindings.paints)
+        set.write_storage_buffer(1, &self.bindings.words)
             .map_err(bind)?;
         let set = Arc::new(set);
         let [min_x, min_y, max_x, max_y] = source.valid;

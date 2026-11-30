@@ -16,7 +16,10 @@ pub(crate) struct PipelineJob<'stages> {
 }
 
 impl PipelineJob<'_> {
-    fn build(&self, cache: &PipelineCache) -> Result<Arc<GraphicsPipeline>, VulkanDrawError> {
+    pub(crate) fn build(
+        &self,
+        cache: &PipelineCache,
+    ) -> Result<Arc<GraphicsPipeline>, VulkanDrawError> {
         let spec = GraphicsPipelineSpec {
             cache,
             vertex: self.vertex,

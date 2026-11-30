@@ -6,11 +6,14 @@ pub mod register;
 mod blend_route;
 mod draw;
 mod error;
+mod external_pipelines;
 mod frame_root;
 mod frame_slots;
+mod glyph_atlas_host;
+mod glyph_pages;
 mod host_target;
-#[cfg(test)]
-mod lavapipe;
+mod instance_space;
+mod output_encode;
 mod packing;
 mod pipeline_jobs;
 mod pipelines;
@@ -21,35 +24,54 @@ mod records;
 mod render_target;
 mod resources;
 mod shader_codes;
+mod staged_uploads;
 mod steps;
 mod surface_state;
+#[cfg(test)]
+mod test_device;
 mod texture_sets;
+mod uploaded_images;
 
 pub use error::{BackendStep, CountedValue, VulkanDrawError};
 pub use programs::ShaderProgram;
 
 use draw::DrawResources;
-use lavashell_store::SurfaceKey;
+use frame_slots::FRAMES_IN_FLIGHT;
+use host_target::HostSurface;
+use lavashell_draw::ProgramLayer;
+use lavashell_ids::SurfaceKey;
 use lavashell_vulkan::PipelineCache;
+use render_target::RenderSurface;
 use std::collections::HashMap;
-use surface_state::SurfaceState;
+use std::sync::Arc;
 
 pub const BACKEND_NAME: &str = "vulkan";
 
 pub struct VulkanDrawBackend {
     resources: DrawResources,
-    surfaces: HashMap<SurfaceKey, SurfaceState>,
+    hosts: HashMap<SurfaceKey, HostSurface>,
+    renders: HashMap<SurfaceKey, RenderSurface>,
 }
 
 impl VulkanDrawBackend {
-    pub fn new(cache: &PipelineCache) -> Result<Self, VulkanDrawError> {
+    pub fn new(
+        cache: &Arc<PipelineCache>,
+        programs: &ProgramLayer,
+    ) -> Result<Self, VulkanDrawError> {
         Ok(Self {
-            resources: DrawResources::new(cache)?,
-            surfaces: HashMap::new(),
+            resources: DrawResources::new(cache, programs)?,
+            hosts: HashMap::new(),
+            renders: HashMap::new(),
         })
     }
 
+    #[must_use]
+    pub const fn frames_in_flight(&self) -> usize {
+        FRAMES_IN_FLIGHT
+    }
+
     fn retire_surface(&mut self, surface: SurfaceKey) {
-        let _released_with_its_images: Option<SurfaceState> = self.surfaces.remove(&surface);
+        let _released_with_its_images: Option<HostSurface> = self.hosts.remove(&surface);
+        let _released_with_its_output: Option<RenderSurface> = self.renders.remove(&surface);
     }
 }

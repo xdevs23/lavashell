@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{CountedValue, VulkanDrawError};
+use crate::packing::PATH_TILE_PIXELS;
 use crate::records::{GradientStopRecord, words_of};
 use crate::shader_codes::{
-    BrushKind, GradientGeometry, LayerTint, ShaderCode, ShapeKind, SpaceCoordinates,
+    BrushKind, ClipOutlineKind, ExternalFiltering, GradientGeometry, LayerTint, OutputChannels,
+    ShaderCode, ShapeKind, SpaceCoordinates,
 };
 use lavashell_draw::{
-    ACHROMATIC_CHROMA, BlendMode, BlurEdgeMode, BlurPyramidPlan, ColorPrimaries, FillRule,
-    GradientExtend, HuePath, LINEAR_SRGB_FROM_OKLAB_LMS, OKLAB_LMS_ROOTS_FROM_OKLAB, REC2020_LUMA,
-    ShadowInterior, SweepDirection, UNPREMULTIPLIED_ALPHA_FLOOR, narrow_f64_to_f32,
+    ACHROMATIC_CHROMA, AtlasFormat, BlendMode, BlurEdgeMode, BlurPyramidPlan, ClipSide,
+    ColorPrimaries, ExternalAlpha, FillRule, GradientExtend, GroupLayer, HuePath, ImageSampling,
+    LINEAR_SRGB_FROM_OKLAB_LMS, OKLAB_LMS_ROOTS_FROM_OKLAB, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
+    PQ_PEAK_IN_WORKING_UNITS, REC2020_LUMA, SCRGB_WORKING_SCALE, SampledTransfer, ShadowInterior,
+    SweepDirection, TransferFunction, UNPREMULTIPLIED_ALPHA_FLOOR, narrow_f64_to_f32,
+    ordered_dither_offsets,
 };
 use std::fmt;
 
@@ -119,6 +124,9 @@ fn rows<const COLUMNS: usize>(
 pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
     let stop_size = u32::try_from(words_of::<GradientStopRecord>())
         .map_err(VulkanDrawError::range(CountedValue::FrameDataWords))?;
+    let ordered_dither = ordered_dither_offsets();
+    let dither_side = u32::try_from(ordered_dither.len())
+        .map_err(VulkanDrawError::range(CountedValue::RecordEntries))?;
     let downsample_taps =
         BlurPyramidPlan::downsample_taps().map(|(offset, weight)| [f64::from(offset), weight]);
     let constants = (codes::<ShapeKind>())
@@ -130,18 +138,33 @@ pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
         .chain(codes::<GradientExtend>())
         .chain(codes::<SweepDirection>())
         .chain(codes::<FillRule>())
+        .chain(codes::<ClipOutlineKind>())
+        .chain(codes::<ClipSide>())
+        .chain(codes::<GroupLayer>())
         .chain(codes::<ShadowInterior>())
         .chain(codes::<BlurEdgeMode>())
         .chain(codes::<BlendMode>())
+        .chain(codes::<AtlasFormat>())
+        .chain(codes::<ImageSampling>())
+        .chain(codes::<SampledTransfer>())
+        .chain(codes::<ExternalAlpha>())
+        .chain(codes::<ExternalFiltering>())
+        .chain(codes::<TransferFunction>())
+        .chain(codes::<OutputChannels>())
         .chain([
             WgslConstant {
                 name: "STOP_SIZE".to_owned(),
                 value: ConstantValue::Code(stop_size),
             },
             WgslConstant {
+                name: "ORDERED_DITHER_SIDE".to_owned(),
+                value: ConstantValue::Code(dither_side),
+            },
+            WgslConstant {
                 name: "REC2020_LUMA".to_owned(),
                 value: ConstantValue::Vector(narrowed("REC2020_LUMA", &REC2020_LUMA)?),
             },
+            float("PATH_TILE_PIXELS", PATH_TILE_PIXELS)?,
             float("ACHROMATIC_CHROMA", ACHROMATIC_CHROMA)?,
             float("UNPREMULTIPLIED_ALPHA_FLOOR", UNPREMULTIPLIED_ALPHA_FLOOR)?,
             float(
@@ -156,6 +179,14 @@ pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
                     .rows(),
             )?,
             rows("OKLAB_LMS_ROOTS_FROM_OKLAB", &OKLAB_LMS_ROOTS_FROM_OKLAB)?,
+            rows("ORDERED_DITHER", &ordered_dither)?,
+            float("PQ_PEAK_IN_WORKING_UNITS", PQ_PEAK_IN_WORKING_UNITS)?,
+            float("PQ_M1", PQ_M1)?,
+            float("PQ_M2", PQ_M2)?,
+            float("PQ_C1", PQ_C1)?,
+            float("PQ_C2", PQ_C2)?,
+            float("PQ_C3", PQ_C3)?,
+            float("SCRGB_WORKING_SCALE", SCRGB_WORKING_SCALE)?,
             rows("LINEAR_SRGB_FROM_OKLAB_LMS", &LINEAR_SRGB_FROM_OKLAB_LMS)?,
         ]);
     Ok(constants.map(|constant| constant.to_string()).collect())

@@ -16,6 +16,15 @@ pub(crate) struct InstanceRecord {
     pub(crate) paint: [u32; 4],
     pub(crate) paint_x: [f32; 4],
     pub(crate) paint_y: [f32; 4],
+    pub(crate) placement: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct PlacementRecord {
+    pub(crate) offset: [i32; 4],
+    pub(crate) clips: [u32; 4],
+    pub(crate) clip_bounds: [f32; 4],
 }
 
 #[repr(C)]
@@ -40,6 +49,24 @@ pub(crate) struct BlurConstants {
     pub(crate) first_weight: u32,
     pub(crate) radius: u32,
     pub(crate) size_alignment: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct EncodeConstants {
+    pub(crate) working_to_output: [[f32; 4]; 3],
+    pub(crate) code_steps: [f32; 2],
+    pub(crate) transfer: u32,
+    pub(crate) channels: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct DecodeConstants {
+    pub(crate) clear: [f32; 4],
+    pub(crate) output_to_working: [[f32; 4]; 3],
+    pub(crate) transfer: u32,
+    pub(crate) alignment_padding: [u32; 3],
 }
 
 #[repr(C)]
@@ -77,6 +104,14 @@ pub(crate) struct GradientHeader {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct ProgramCallRecord {
+    pub(crate) local_x: [f32; 4],
+    pub(crate) local_y: [f32; 4],
+    pub(crate) data: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct GradientStopRecord {
     pub(crate) coordinates: [f32; 4],
     pub(crate) premultiplied: [f32; 4],
@@ -87,17 +122,64 @@ pub(crate) const fn words_of<Record>() -> usize {
     size_of::<Record>() / size_of::<Words>()
 }
 
+pub(crate) const BLOCK_WORDS: usize = words_of::<InstanceRecord>();
+
 pub(crate) fn word_index(length: usize) -> Result<u32, VulkanDrawError> {
     u32::try_from(length).map_err(VulkanDrawError::range(CountedValue::FrameDataWords))
 }
 
-pub(crate) fn push_record<Record: Pod>(
-    words: &mut Vec<Words>,
-    record: &Record,
-) -> Result<u32, VulkanDrawError> {
-    let at = word_index(words.len())?;
-    words.extend_from_slice(bytemuck::cast_slice(std::slice::from_ref(record)));
-    Ok(at)
+#[derive(Debug, Default)]
+pub(crate) struct WordSpace {
+    at: usize,
+    words: Vec<Words>,
+}
+
+impl WordSpace {
+    pub(crate) fn restart(&mut self, at: usize) {
+        self.at = at;
+        self.words.clear();
+    }
+
+    pub(crate) fn as_slice(&self) -> &[Words] {
+        &self.words
+    }
+
+    pub(crate) const fn at(&self) -> usize {
+        self.at
+    }
+
+    pub(crate) const fn end(&self) -> usize {
+        self.at + self.words.len()
+    }
+
+    pub(crate) fn next(&self) -> Result<u32, VulkanDrawError> {
+        word_index(self.end())
+    }
+
+    pub(crate) fn extend(
+        &mut self,
+        words: impl IntoIterator<Item = Words>,
+    ) -> Result<u32, VulkanDrawError> {
+        let at = self.next()?;
+        self.words.extend(words);
+        Ok(at)
+    }
+
+    pub(crate) fn push<Record: Pod>(&mut self, record: &Record) -> Result<u32, VulkanDrawError> {
+        self.extend(
+            bytemuck::cast_slice(std::slice::from_ref(record))
+                .iter()
+                .copied(),
+        )
+    }
+
+    pub(crate) fn push_bytes(&mut self, bytes: &[u8]) -> Result<u32, VulkanDrawError> {
+        self.extend(bytes.chunks(size_of::<Words>()).map(|chunk| {
+            let mut padded = [0_u8; size_of::<Words>()];
+            padded[..chunk.len()].copy_from_slice(chunk);
+            bytemuck::cast::<_, Words>(padded)
+        }))
+    }
 }
 
 pub(crate) fn floats(values: [f64; 4]) -> Result<[f32; 4], DrawError> {

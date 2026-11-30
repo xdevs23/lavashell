@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::BackendStep;
 use crate::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
-use lavashell_draw::{CanvasBackend, DrawError, HostTarget, register_backend};
+use ash::vk;
+use lavashell_draw::{
+    CanvasBackend, DrawError, HostTarget, ProgramLayer, SurfaceBackend, register_backend,
+};
 use lavashell_store::{ContenderRank, ProbeOutcome, Store};
 use lavashell_vulkan::{
     DeviceFeatureRequests, OfferedDevice, OfferedPipelineCache, PipelineCache, RenderTarget,
@@ -13,21 +16,36 @@ pub fn register(store: &mut Store) {
     store.layer::<DeviceFeatureRequests>(|requests| {
         requests.request(RequestableFeature::DualSourceBlending);
     });
-    register_backend::<HostTarget>(
+    register_backend::<dyn CanvasBackend<HostTarget>>(
         store,
         BACKEND_NAME,
         ContenderRank::Preferred,
-        Arc::new(probe),
+        Arc::new(|registered, offered| {
+            probe(
+                registered,
+                offered,
+                |backend| -> Box<dyn CanvasBackend<HostTarget>> { Box::new(backend) },
+            )
+        }),
     );
-    register_backend::<RenderTarget>(
+    register_backend::<PresentingBackend>(
         store,
         BACKEND_NAME,
         ContenderRank::Preferred,
-        Arc::new(probe),
+        Arc::new(|registered, offered| {
+            probe(registered, offered, |backend| -> Box<PresentingBackend> {
+                Box::new(backend)
+            })
+        }),
     );
 }
 
-fn backend_for(offered: &Store) -> Option<Result<VulkanDrawBackend, VulkanDrawError>> {
+type PresentingBackend = dyn SurfaceBackend<RenderTarget, vk::SurfaceFormatKHR>;
+
+fn backend_for(
+    registered: &Store,
+    offered: &Store,
+) -> Option<Result<VulkanDrawBackend, VulkanDrawError>> {
     let device = offered
         .get::<OfferedDevice>()
         .and_then(OfferedDevice::device)?;
@@ -38,17 +56,21 @@ fn backend_for(offered: &Store) -> Option<Result<VulkanDrawBackend, VulkanDrawEr
     Some(
         cache
             .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))
-            .and_then(|cache| VulkanDrawBackend::new(&cache)),
+            .and_then(|cache| {
+                let programs = registered.get::<ProgramLayer>();
+                VulkanDrawBackend::new(&cache, programs.unwrap_or(&ProgramLayer::default()))
+            }),
     )
 }
 
-fn probe<Target>(offered: &Store) -> ProbeOutcome<Box<dyn CanvasBackend<Target>>, DrawError>
-where
-    VulkanDrawBackend: CanvasBackend<Target>,
-{
-    match backend_for(offered) {
+fn probe<Backend: ?Sized>(
+    registered: &Store,
+    offered: &Store,
+    boxed: impl FnOnce(VulkanDrawBackend) -> Box<Backend>,
+) -> ProbeOutcome<Box<Backend>, DrawError> {
+    match backend_for(registered, offered) {
         None => ProbeOutcome::Unavailable,
-        Some(Ok(backend)) => ProbeOutcome::Ready(Box::new(backend)),
+        Some(Ok(backend)) => ProbeOutcome::Ready(boxed(backend)),
         Some(Err(failure)) => ProbeOutcome::Failed(failure.into()),
     }
 }

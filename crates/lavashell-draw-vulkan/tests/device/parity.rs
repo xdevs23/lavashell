@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    DualSourceBlending, Lavapipe, VulkanTestFailure, WORKING_STEP_PER_WRITE, draw_planned,
-    max_scaled_working_error, on_lavapipe, output_of, parity_on, parity_with_reference, record,
-    rect, reference_frame, rounded, with_lavapipe, working_of,
+    DualSourceBlending, TestDevice, VulkanTestFailure, WORKING_STEP_PER_WRITE, draw_planned,
+    max_scaled_working_error, on_test_device, output_of, parity_on, parity_with_reference, record,
+    rect, reference_frame, rounded, with_test_device, working_of,
 };
 use lavashell_draw::{
-    AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, CornerRadii,
-    CornerRadius, DrawError, FillRule, FiniteScalar, FramePlanner, FrameSession, GradientExtend,
-    GradientKind, GradientSpec, GradientStop, GradientStops, Group, HostTarget, InterpolationSpace,
-    LinearRec2020, NonNegativeScalar, OutputColorSpace, Paint, PathCommand, PathContour, PathData,
-    PixelBuffer, PixelExtent, PixelStorage, PositiveScalar, ReadbackRequest, RoundedShadow,
-    ShadowInterior, SweepDirection, UnitInterval, VectorPoint, WorkingColor, WorkingPixel,
+    AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, Clip, ClipShape,
+    ClipSide, CornerRadii, CornerRadius, DrawError, FillRule, FiniteScalar, FramePlanner,
+    FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group,
+    HostTarget, InterpolationSpace, LinearRec2020, NonNegativeScalar, OutputColorSpace, Paint,
+    PathCommand, PathContour, PathData, PixelBuffer, PixelExtent, PixelStorage, PositiveScalar,
+    ReadbackRequest, RoundedShadow, ShadowInterior, Stroke, StrokeCap, StrokeJoin, SweepDirection,
+    UnitInterval, VectorPoint, WorkingColor, WorkingPixel,
 };
 use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision};
 use std::sync::Arc;
 
-const HDR_BOUND: f64 = 0.02;
+pub(super) const HDR_BOUND: f64 = 0.02;
 const PQ_CODE_STEPS: f64 = 1023.0;
 
 fn solid(r: u8, g: u8, b: u8, a: u8) -> Paint {
@@ -170,7 +171,7 @@ fn vulkan_matches_reference_in_all_29_blend_modes() -> Result<(), VulkanTestFail
     );
     let opacity = UnitInterval::new(0.7)?;
     for dual_source in DualSourceBlending::ALL {
-        on_lavapipe(dual_source, |lavapipe| {
+        on_test_device(dual_source, |test_device| {
             for mode in BlendMode::ALL {
                 let group = Group {
                     blend: mode,
@@ -187,7 +188,7 @@ fn vulkan_matches_reference_in_all_29_blend_modes() -> Result<(), VulkanTestFail
                         });
                     });
                 });
-                parity_on(lavapipe, scene)?
+                parity_on(test_device, scene)?
                     .assert_within_bounds(&format!("{mode:?} with {dual_source:?} dual source"));
             }
             Ok(())
@@ -258,6 +259,128 @@ fn vulkan_matches_reference_on_path_fills() -> Result<(), VulkanTestFailure> {
         });
     });
     parity_with_reference(scene)?.assert_within_bounds("paths");
+    Ok(())
+}
+
+fn rectangle_contour([left, top, right, bottom]: [f64; 4]) -> Result<PathContour, DrawError> {
+    Ok(PathContour::new(vec![
+        PathCommand::MoveTo(point(left, top)?),
+        PathCommand::LineTo(point(right, top)?),
+        PathCommand::LineTo(point(right, bottom)?),
+        PathCommand::LineTo(point(left, bottom)?),
+        PathCommand::Close,
+    ]))
+}
+
+#[test]
+fn vulkan_matches_reference_on_paths_that_span_many_tiles() -> Result<(), VulkanTestFailure> {
+    let silhouette = Arc::new(PathData::from_contours(vec![
+        PathContour::new(vec![
+            PathCommand::MoveTo(point(3.3, 90.7)?),
+            PathCommand::CubicTo(point(40.1, 2.2)?, point(90.6, 140.9)?, point(150.2, 8.4)?),
+            PathCommand::CubicTo(
+                point(171.5, 60.3)?,
+                point(120.8, 118.1)?,
+                point(148.7, 133.6)?,
+            ),
+            PathCommand::QuadTo(point(70.9, 160.4)?, point(3.3, 90.7)?),
+            PathCommand::Close,
+        ]),
+        rectangle_contour([60.6, 49.2, 102.3, 104.9])?,
+        star((31.7, 101.3), 22.1)?,
+    ]));
+    let band = Arc::new(PathData::from_contours(vec![
+        rectangle_contour([1.4, 61.8, 154.6, 77.3])?,
+        rectangle_contour([153.9, 0.6, 137.2, 139.4])?,
+    ]));
+    let wave = Arc::new(PathData::from_contours(vec![PathContour::new(vec![
+        PathCommand::MoveTo(point(5.9, 20.4)?),
+        PathCommand::CubicTo(point(48.3, -10.2)?, point(97.1, 52.6)?, point(152.8, 17.9)?),
+        PathCommand::QuadTo(point(110.5, 140.3)?, point(12.6, 128.2)?),
+    ])]));
+    let stroke = Stroke {
+        width: PositiveScalar::new(5.5)?,
+        join: StrokeJoin::Round,
+        cap: StrokeCap::Round,
+    };
+    let mut session = FrameSession::default();
+    for (rule, side) in FillRule::ALL.into_iter().zip(ClipSide::ALL) {
+        let scene = record(&mut session, PixelExtent::new(160, 144)?, |draft| {
+            draft.draw(|leaf| {
+                leaf.fill_path(Arc::clone(&silhouette), rule, solid(240, 90, 70, 230));
+                leaf.fill_path(Arc::clone(&band), rule, solid(60, 200, 230, 140));
+                let clip = Clip {
+                    shape: ClipShape::Path {
+                        path: Arc::clone(&silhouette),
+                        rule,
+                    },
+                    side,
+                };
+                leaf.clipped(clip, |clipped| {
+                    clipped.stroke_path(Arc::clone(&wave), stroke, solid(250, 220, 90, 200));
+                });
+            });
+        });
+        parity_with_reference(scene)?
+            .assert_within_bounds(&format!("{rule:?} tiled paths under {side:?} clips"));
+    }
+    Ok(())
+}
+
+#[test]
+fn vulkan_matches_reference_on_strokes_and_under_path_and_inverse_clips()
+-> Result<(), VulkanTestFailure> {
+    let stars = Arc::new(PathData::from_contours(vec![star((30.4, 31.2), 24.7)?]));
+    let joins = [
+        StrokeJoin::Miter {
+            limit: PositiveScalar::new(4.0)?,
+        },
+        StrokeJoin::Round,
+        StrokeJoin::Bevel,
+    ];
+    let strokes = (joins.into_iter().zip(StrokeCap::ALL).zip([2.5, 4.0, 6.5]))
+        .map(|((join, cap), width)| {
+            Ok(Stroke {
+                width: PositiveScalar::new(width)?,
+                join,
+                cap,
+            })
+        })
+        .collect::<Result<Vec<_>, DrawError>>()?;
+    let open = Arc::new(PathData::from_contours(vec![PathContour::new(vec![
+        PathCommand::MoveTo(point(8.3, 54.1)?),
+        PathCommand::LineTo(point(24.9, 40.6)?),
+        PathCommand::QuadTo(point(40.2, 62.3)?, point(56.7, 44.8)?),
+    ])]));
+    let card = rounded([4.1, 3.6, 60.2, 59.7], 6.0)?;
+    let hole = rounded([18.4, 16.3, 44.9, 46.2], 11.5)?;
+    let mut session = FrameSession::default();
+    for side in ClipSide::ALL {
+        let scene = record(&mut session, PixelExtent::new(64, 64)?, |draft| {
+            draft.draw(|leaf| {
+                let star_clip = Clip {
+                    shape: ClipShape::Path {
+                        path: Arc::clone(&stars),
+                        rule: FillRule::EvenOdd,
+                    },
+                    side,
+                };
+                let hole_clip = Clip {
+                    shape: ClipShape::RoundedRect(hole),
+                    side,
+                };
+                leaf.clipped(star_clip, |clipped| {
+                    clipped.fill_rounded_rect(card, solid(240, 190, 90, 230));
+                });
+                leaf.clipped(hole_clip, |clipped| {
+                    for stroke in &strokes {
+                        clipped.stroke_path(Arc::clone(&open), *stroke, solid(60, 200, 230, 180));
+                    }
+                });
+            });
+        });
+        parity_with_reference(scene)?.assert_within_bounds(&format!("{side:?} clips"));
+    }
     Ok(())
 }
 
@@ -359,6 +482,48 @@ fn vulkan_matches_reference_on_backdrop_and_group_blur() -> Result<(), VulkanTes
     Ok(())
 }
 
+#[test]
+fn vulkan_matches_reference_on_fades_that_start_from_below_and_the_isolated_groups_inside()
+-> Result<(), VulkanTestFailure> {
+    let bars = [
+        rounded([4.0, 4.0, 18.0, 60.0], 3.0)?,
+        rounded([26.0, 4.0, 40.0, 60.0], 3.0)?,
+    ];
+    let frost = BackdropBlur {
+        region: rounded([8.3, 10.6, 56.4, 52.2], 8.0)?,
+        sigma: PositiveScalar::new(3.0)?,
+        edge_mode: BlurEdgeMode::Clamp,
+        tint: Some(WorkingColor::from_srgb_u8(255, 255, 255, 45)),
+    };
+    let card = rounded([20.0, 20.0, 44.0, 44.0], 4.0)?;
+    let (half, most) = (UnitInterval::new(0.5)?, UnitInterval::new(0.8)?);
+    let multiply = Group {
+        blend: BlendMode::Multiply,
+        ..Group::with_opacity(UnitInterval::ONE)
+    };
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(PixelExtent::new(64, 64)?);
+    draft.clear(WorkingColor::from_srgb_u8(18, 22, 30, 120));
+    draft.draw(|leaf| {
+        leaf.fill_rounded_rect(bars[0], solid(240, 80, 60, 160));
+        leaf.fill_rounded_rect(bars[1], solid(70, 220, 110, 200));
+        leaf.grouped(Group::with_opacity(most), |outer| {
+            outer.fill_rounded_rect(card, solid(60, 110, 240, 150));
+            outer.grouped(Group::with_opacity(half), |inner| {
+                inner.backdrop_blur(frost);
+            });
+        });
+        leaf.grouped(Group::with_opacity(half), |fade| {
+            fade.grouped(multiply, |isolated| {
+                isolated.fill_rounded_rect(card, solid(250, 240, 90, 220));
+                isolated.backdrop_blur(frost);
+            });
+        });
+    });
+    parity_with_reference(draft.finish_borrowed())?.assert_within_bounds("fades from below");
+    Ok(())
+}
+
 fn hdr_channels(buffer: &PixelBuffer) -> Vec<[f64; 3]> {
     match buffer.storage() {
         PixelStorage::Rgba16F(pixels) => (pixels.iter())
@@ -376,7 +541,7 @@ fn hdr_channels(buffer: &PixelBuffer) -> Vec<[f64; 3]> {
     }
 }
 
-fn max_hdr_error(drawn: &PixelBuffer, reference: &PixelBuffer) -> f64 {
+pub(super) fn max_hdr_error(drawn: &PixelBuffer, reference: &PixelBuffer) -> f64 {
     (hdr_channels(drawn).into_iter().zip(hdr_channels(reference)))
         .flat_map(|(a, b)| a.into_iter().zip(b))
         .map(|(a, b)| (a - b).abs())
@@ -396,7 +561,7 @@ fn vulkan_hdr_scrgb_and_pq_outputs_match_the_reference() -> Result<(), VulkanTes
         OutputColorSpace::Rec2020PqRgb10A2,
     ] {
         let (_plan, drawn) =
-            with_lavapipe(|Lavapipe { backend, .. }| draw_planned(backend, scene, space))?;
+            with_test_device(|TestDevice { backend, .. }| draw_planned(backend, scene, space))?;
         let reference = reference_frame(ReferencePrecision::ExactF64, scene, space)?;
         let error = max_hdr_error(output_of(&drawn)?, output_of(&reference)?);
         assert!(
@@ -428,7 +593,7 @@ fn vulkan_keeps_the_pixels_of_a_host_target_outside_the_damage_and_repaints_the_
         let frame = backend.execute_plan(&mut target, &drawn, readback)?;
         Ok::<_, VulkanTestFailure>(working_of(&frame)?.clone())
     };
-    let vulkan = with_lavapipe(|Lavapipe { backend, .. }| frames(backend))?;
+    let vulkan = with_test_device(|TestDevice { backend, .. }| frames(backend))?;
     let expected = frames(&mut ReferenceBackend::new(
         ReferencePrecision::WorkingRgba16F,
     ))?;

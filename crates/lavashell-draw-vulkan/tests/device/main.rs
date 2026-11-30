@@ -1,33 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+mod color_glyphs;
 mod damage;
+mod discarded;
+mod external_images;
+mod frame_slots;
+mod glyphs;
+mod images;
+mod output_encode;
 mod parity;
+mod programs;
+mod refusals;
 mod render_target;
+mod retained_leaves;
+mod timings;
 
 use ash::vk;
 use lavashell_draw::{
     CanvasBackend, CompletedFrame, CornerRadii, DrawError, ExecutionPlan, FrameDraft, FramePlanner,
     FrameSceneRef, FrameSession, HostTarget, OutputColorSpace, PixelBuffer, PixelExtent, PixelRect,
-    ReadbackRequest, RoundedRect, WorkingColor, WorkingImage, select_backend,
+    ReadbackRequest, RoundedRect, SurfaceBackend, WorkingColor, WorkingImage, select_backend,
 };
 use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts};
 use lavashell_draw_vulkan::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
 use lavashell_enum_values::enum_with_values;
 use lavashell_store::{SelectionError, Store};
 use lavashell_vulkan::{
-    DebugMessenger, Device, DeviceFeature, DeviceRequest, Features, Instance, InstanceRequest,
-    OfferedDevice, PipelineCache, RenderTarget,
+    DebugMessenger, Device, DeviceFeature, Features, OfferedDevice, PipelineCache, RenderTarget,
+    TestDeviceError,
 };
-use std::ffi::CStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 const CODE_STEP_BOUND: u8 = 1;
 const WORKING_STEP_PER_WRITE: f64 = 1.0 / 1024.0;
-const DEVICE_EXTENSIONS: [&CStr; 2] = [
-    ash::khr::external_memory_fd::NAME,
-    ash::khr::external_semaphore_fd::NAME,
-];
 
 #[derive(Debug, thiserror::Error)]
 enum VulkanTestFailure {
@@ -39,16 +45,34 @@ enum VulkanTestFailure {
     Vulkan(#[from] lavashell_vulkan::Error),
     #[error(transparent)]
     Buffer(#[from] lavashell_vulkan::BufferError),
+    #[error(transparent)]
+    Untimed(#[from] lavashell_draw::UntimedPasses),
     #[error("the store did not select a backend")]
     Selection(#[from] SelectionError<DrawError>),
-    #[error("the machine does not offer a Vulkan device with a graphics queue")]
-    NoGraphicsDevice,
-    #[error("the graphics queue family index is outside the integer range Vulkan uses")]
-    QueueFamily(#[from] std::num::TryFromIntError),
+    #[error(transparent)]
+    TestDevice(#[from] TestDeviceError),
+    #[error("a test value is outside the integer range of the type it is converted to")]
+    IntegerRange(#[from] std::num::TryFromIntError),
     #[error("the frame does not contain the pixels requested with {0:?}")]
     MissingPixels(ReadbackRequest),
+    #[error("the process has used up its glyph face ids")]
+    FaceIdsUsedUp,
+    #[error("the test built a glyph run without glyphs")]
+    NoGlyphs,
+    #[error("the process has used up its image ids")]
+    ImageIdsUsedUp,
     #[error("Vulkan reported errors: {0:?}")]
     Reported(Vec<String>),
+    #[error("the environment does not name the test font in {0}")]
+    UnsetFontVariable(&'static str),
+    #[error("the test font could not be read")]
+    ReadFont(#[from] std::io::Error),
+    #[error(transparent)]
+    Font(#[from] lavashell_draw_fonts::FontError),
+    #[error(transparent)]
+    Text(#[from] lavashell_draw_text::TextError),
+    #[error(transparent)]
+    Image(#[from] lavashell_draw_image::ImageFileError),
 }
 
 enum_with_values! {
@@ -61,44 +85,33 @@ enum_with_values! {
     const ALL;
 }
 
-struct Lavapipe {
+struct TestDevice {
     dual_source: DualSourceBlending,
     device: Arc<Device>,
     messenger: DebugMessenger,
     backend: VulkanDrawBackend,
 }
 
-static SHARED: Mutex<Option<Lavapipe>> = Mutex::new(None);
+static SHARED: Mutex<Option<TestDevice>> = Mutex::new(None);
 
-fn lavapipe_device(features: Features) -> Result<(Arc<Device>, DebugMessenger), VulkanTestFailure> {
-    let instance = Instance::create(&InstanceRequest {
-        api_version: vk::API_VERSION_1_2,
-        extensions: &[ash::ext::debug_utils::NAME],
-    })?;
-    let messenger = DebugMessenger::new(&instance)?;
-    let physical = instance.physical_device_with_driver(vk::DriverId::MESA_LLVMPIPE)?;
-    let family = (physical.queue_families().iter())
-        .position(|family| family.queue_flags.contains(vk::QueueFlags::GRAPHICS))
-        .ok_or(VulkanTestFailure::NoGraphicsDevice)?;
-    let device = Device::create(
-        physical,
-        &DeviceRequest {
-            queue_family: u32::try_from(family)?,
-            extensions: &DEVICE_EXTENSIONS,
-            features,
-        },
-    )?;
-    Ok((device, messenger))
+fn open_device(features: Features) -> Result<(Arc<Device>, DebugMessenger), VulkanTestFailure> {
+    Ok(lavashell_vulkan::open_test_device(features)?)
 }
 
-impl Lavapipe {
+impl TestDevice {
     fn new(dual_source: DualSourceBlending) -> Result<Self, VulkanTestFailure> {
-        let features = match dual_source {
-            DualSourceBlending::Requested => Features::new([DeviceFeature::DualSourceBlending]),
-            DualSourceBlending::Left => Features::default(),
+        let dual_source_feature = match dual_source {
+            DualSourceBlending::Requested => Some(DeviceFeature::DualSourceBlending),
+            DualSourceBlending::Left => None,
         };
-        let (device, messenger) = lavapipe_device(features)?;
-        let backend = VulkanDrawBackend::new(&*PipelineCache::new(&device, None)?)?;
+        let features = Features::new(
+            dual_source_feature
+                .into_iter()
+                .chain([DeviceFeature::SamplerYcbcrConversion]),
+        );
+        let (device, messenger) = open_device(features)?;
+        let cache = PipelineCache::new(&device, None)?;
+        let backend = VulkanDrawBackend::new(&cache, &programs::registered_programs())?;
         Ok(Self {
             dual_source,
             device,
@@ -117,30 +130,30 @@ impl Lavapipe {
     }
 }
 
-fn on_lavapipe<Tested>(
+fn on_test_device<Tested>(
     dual_source: DualSourceBlending,
-    test: impl FnOnce(&mut Lavapipe) -> Result<Tested, VulkanTestFailure>,
+    test: impl FnOnce(&mut TestDevice) -> Result<Tested, VulkanTestFailure>,
 ) -> Result<Tested, VulkanTestFailure> {
     let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
-    let lavapipe = match shared.take() {
+    let test_device = match shared.take() {
         Some(kept) if kept.dual_source == dual_source => shared.insert(kept),
         replaced => {
             drop(replaced);
-            shared.insert(Lavapipe::new(dual_source)?)
+            shared.insert(TestDevice::new(dual_source)?)
         }
     };
-    let tested = test(lavapipe);
-    lavapipe.require_no_reported_errors()?;
+    let tested = test(test_device);
+    test_device.require_no_reported_errors()?;
     tested
 }
 
-fn with_lavapipe<Tested>(
-    test: impl FnOnce(&mut Lavapipe) -> Result<Tested, VulkanTestFailure>,
+fn with_test_device<Tested>(
+    test: impl FnOnce(&mut TestDevice) -> Result<Tested, VulkanTestFailure>,
 ) -> Result<Tested, VulkanTestFailure> {
-    on_lavapipe(DualSourceBlending::Requested, test)
+    on_test_device(DualSourceBlending::Requested, test)
 }
 
-fn without_shared_lavapipe<Tested>(
+fn without_shared_test_device<Tested>(
     test: impl FnOnce() -> Result<Tested, VulkanTestFailure>,
 ) -> Result<Tested, VulkanTestFailure> {
     let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -231,9 +244,9 @@ fn draw_planned(
 ) -> Result<(ExecutionPlan, CompletedFrame), VulkanTestFailure> {
     let plan = FramePlanner::default().plan(scene)?;
     let mut target = HostTarget::new(scene.extent(), space);
-    let drawn =
-        backend.execute_plan(&mut target, &plan, ReadbackRequest::WorkingAndOutputPixels)?;
-    Ok((plan, drawn))
+    let drawn = backend.execute_plan(&mut target, &plan, ReadbackRequest::WorkingAndOutputPixels);
+    backend.retire(target.key());
+    Ok((plan, drawn?))
 }
 
 fn reference_frame(
@@ -242,19 +255,22 @@ fn reference_frame(
     space: OutputColorSpace,
 ) -> Result<CompletedFrame, VulkanTestFailure> {
     let mut target = HostTarget::new(scene.extent(), space);
-    Ok(ReferenceBackend::new(precision).evaluate_direct_oracle(
-        &mut target,
-        scene,
-        ReadbackRequest::WorkingAndOutputPixels,
-    )?)
+    let programs = programs::registered_programs();
+    Ok(
+        ReferenceBackend::with_programs(precision, programs).evaluate_direct_oracle(
+            &mut target,
+            scene,
+            ReadbackRequest::WorkingAndOutputPixels,
+        )?,
+    )
 }
 
 fn parity_on(
-    lavapipe: &mut Lavapipe,
+    test_device: &mut TestDevice,
     scene: FrameSceneRef<'_>,
 ) -> Result<Parity, VulkanTestFailure> {
     let space = OutputColorSpace::SrgbRgba8;
-    let (plan, drawn) = draw_planned(&mut lavapipe.backend, scene, space)?;
+    let (plan, drawn) = draw_planned(&mut test_device.backend, scene, space)?;
     let exact = reference_frame(ReferencePrecision::ExactF64, scene, space)?;
     let stored = reference_frame(ReferencePrecision::WorkingRgba16F, scene, space)?;
     let writes = WriteCounts::of(&plan)?;
@@ -265,7 +281,7 @@ fn parity_on(
 }
 
 fn parity_with_reference(scene: FrameSceneRef<'_>) -> Result<Parity, VulkanTestFailure> {
-    with_lavapipe(|lavapipe| parity_on(lavapipe, scene))
+    with_test_device(|test_device| parity_on(test_device, scene))
 }
 
 fn max_code_steps(drawn: &PixelBuffer, reference: &PixelBuffer) -> Result<u8, VulkanTestFailure> {
@@ -310,9 +326,10 @@ fn max_scaled_working_error(drawn: &WorkingImage, reference: &WorkingImage) -> f
 
 #[test]
 fn store_selects_vulkan_over_reference_by_rank() -> Result<(), VulkanTestFailure> {
-    without_shared_lavapipe(|| {
-        let (device, _device_messages) = lavapipe_device(Features::default())?;
-        let selected = select_backend::<HostTarget>(&registered(), &offered(device))?;
+    without_shared_test_device(|| {
+        let (device, _device_messages) = open_device(Features::default())?;
+        let selected =
+            select_backend::<dyn CanvasBackend<HostTarget>>(&registered(), &offered(device))?;
         assert_eq!(selected.name, BACKEND_NAME, "{:?}", selected.passed_over);
         Ok(())
     })
@@ -321,7 +338,8 @@ fn store_selects_vulkan_over_reference_by_rank() -> Result<(), VulkanTestFailure
 #[test]
 fn store_selects_reference_when_the_machine_does_not_offer_a_device()
 -> Result<(), VulkanTestFailure> {
-    let selected = select_backend::<HostTarget>(&registered(), &Store::default())?;
+    let selected =
+        select_backend::<dyn CanvasBackend<HostTarget>>(&registered(), &Store::default())?;
     assert_eq!(
         selected.name,
         lavashell_draw_reference::REFERENCE_BACKEND_NAME
@@ -332,13 +350,19 @@ fn store_selects_reference_when_the_machine_does_not_offer_a_device()
 #[test]
 fn store_selects_vulkan_for_a_render_target_only_when_a_device_is_offered()
 -> Result<(), VulkanTestFailure> {
-    without_shared_lavapipe(|| {
-        let (device, _device_messages) = lavapipe_device(Features::default())?;
-        let selected = select_backend::<RenderTarget>(&registered(), &offered(device))?;
+    without_shared_test_device(|| {
+        let (device, _device_messages) = open_device(Features::default())?;
+        let selected = select_backend::<dyn SurfaceBackend<RenderTarget, vk::SurfaceFormatKHR>>(
+            &registered(),
+            &offered(device),
+        )?;
         assert_eq!(selected.name, BACKEND_NAME, "{:?}", selected.passed_over);
         Ok(())
     })?;
-    let without_device = select_backend::<RenderTarget>(&registered(), &Store::default());
+    let without_device = select_backend::<dyn SurfaceBackend<RenderTarget, vk::SurfaceFormatKHR>>(
+        &registered(),
+        &Store::default(),
+    );
     assert!(matches!(
         without_device,
         Err(SelectionError::NoneAvailable { failures }) if failures.is_empty()

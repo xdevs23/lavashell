@@ -1,70 +1,188 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod geometry;
+mod glyphs;
 mod gradient;
+mod images;
 mod layers;
+mod leaf_inputs;
+mod leaves;
 mod outlines;
+mod path_tiles;
+mod program;
+mod range;
 mod shadow;
 
-use crate::blend_route::DualSourceBlending;
+pub(crate) use path_tiles::PATH_TILE_PIXELS;
+
 use crate::error::{CountedValue, VulkanDrawError};
-use crate::records::{InstanceRecord, Words, floats};
-use crate::steps::Step;
+use crate::frame_root::RootInputs;
+use crate::glyph_pages::MaskUpload;
+use crate::instance_space::InstanceSpace;
+use crate::pipelines::Pipelines;
+use crate::records::{InstanceRecord, floats};
+use crate::steps::{PassClear, PassStart, Step};
+use crate::uploaded_images::ImageUse;
 use lavashell_draw::{
-    ClipStack, DrawError, ExecutionPlan, PassKind, PixelExtent, PixelRange, ShapeArena, ShapeId,
-    WorkingColor,
+    DrawError, ExecutionPlan, ExternalImageId, ExternalPixels, FramesInFlight, GlyphAtlas,
+    PassKind, PixelExtent, PixelRange, Placement, ShapeArena, TimingLabel, WorkingColor,
 };
-use std::collections::HashMap;
+use lavashell_vulkan::{BufferRangeCopy, ExternalBindings};
+use leaf_inputs::LeafInput;
+pub(crate) use leaves::PackedLeaf;
+use leaves::PlacedLeaf;
+use range::{RangePack, stage_words};
 use std::ops::Range;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TimedSpan {
+    pub(crate) label: TimingLabel,
+    pub(crate) steps: Range<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RangeId {
+    Frame,
+    Leaf(usize),
+}
+
+struct OrderEntry {
+    range: RangeId,
+    instance: u32,
+}
 
 #[derive(Default)]
 pub(crate) struct FrameData {
-    pub(crate) instances: Vec<InstanceRecord>,
-    pub(crate) outlines: Vec<Words>,
-    pub(crate) paints: Vec<Words>,
+    range: RangePack,
+    leaf_range: RangePack,
+    leaves: Vec<PlacedLeaf>,
+    order: Vec<OrderEntry>,
+    pub(crate) instance_order: Vec<u32>,
     pub(crate) steps: Vec<Step>,
-    outline_at: HashMap<ShapeId, u32>,
-    clips_at: HashMap<ClipStack, u32>,
+    pub(crate) staged_bytes: Vec<u8>,
+    pub(crate) space_writes: Vec<BufferRangeCopy>,
+    space_blocks: usize,
+    pub(crate) mask_uploads: Vec<MaskUpload>,
+    pub(crate) image_uses: Vec<ImageUse>,
+    pub(crate) external_uses: Vec<ExternalImageId>,
+    pub(crate) timed_spans: Vec<TimedSpan>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ExternalImages<'frame> {
+    Host(&'frame ExternalPixels),
+    Bound(&'frame ExternalBindings),
 }
 
 struct Packing<'frame> {
     data: &'frame mut FrameData,
+    target: RangeId,
+    atlas: &'frame mut GlyphAtlas,
     shapes: &'frame ShapeArena,
     extent: PixelExtent,
-    dual_source: DualSourceBlending,
+    pipelines: &'frame Pipelines,
+    root: RootInputs<'frame>,
+    inputs: Vec<LeafInput>,
 }
 
 impl FrameData {
     pub(crate) fn pack(
         &mut self,
         plan: &ExecutionPlan,
-        dual_source: DualSourceBlending,
+        pipelines: &Pipelines,
+        atlas: &mut GlyphAtlas,
+        root: RootInputs<'_>,
+        space: &mut InstanceSpace,
+        progress: FramesInFlight,
     ) -> Result<(), DrawError> {
-        self.instances.clear();
-        self.outlines.clear();
-        self.paints.clear();
+        self.leaves.clear();
+        self.order.clear();
+        self.instance_order.clear();
         self.steps.clear();
-        self.outline_at.clear();
-        self.clips_at.clear();
+        self.staged_bytes.clear();
+        self.space_writes.clear();
+        self.mask_uploads.clear();
+        self.image_uses.clear();
+        self.external_uses.clear();
+        self.timed_spans.clear();
         let mut packing = Packing {
             data: self,
+            target: RangeId::Frame,
+            atlas,
             shapes: plan.shapes(),
             extent: plan.extent(),
-            dual_source,
+            pipelines,
+            root,
+            inputs: Vec::new(),
         };
+        packing.place_leaves(plan, space)?;
+        packing.data.range.restart(space.end());
         for pass in plan.passes() {
+            let first = packing.data.steps.len();
             match pass {
                 PassKind::Geometry(geometry) => packing.geometry(geometry, plan)?,
                 PassKind::BackdropBlur(backdrop) => packing.backdrop(backdrop)?,
                 PassKind::CompositeTarget(composite) => packing.composite(composite)?,
             }
+            let steps = first..packing.data.steps.len();
+            packing.data.time(pass.timing_labels(), steps);
         }
+        for entry in &packing.data.order {
+            let first = packing.data.range_of(entry.range).first_instance()?;
+            let instance =
+                (first.checked_add(entry.instance)).ok_or(VulkanDrawError::TooLarge {
+                    value: CountedValue::InstanceCount,
+                })?;
+            packing.data.instance_order.push(instance);
+        }
+        packing.stage_leaves(space, progress)?;
+        stage_words(
+            &mut self.staged_bytes,
+            &mut self.space_writes,
+            self.range.words.at(),
+            self.range.image(),
+        )?;
+        self.space_blocks = self.range.end_block();
         Ok(())
     }
 
+    fn time(&mut self, labels: &[TimingLabel], steps: Range<usize>) {
+        if steps.is_empty() {
+            return;
+        }
+        for &label in labels {
+            match (self.timed_spans.iter_mut()).find(|span| span.label == label) {
+                Some(span) => span.steps.end = steps.end,
+                None => self.timed_spans.push(TimedSpan {
+                    label,
+                    steps: steps.clone(),
+                }),
+            }
+        }
+    }
+
+    fn range_of(&self, range: RangeId) -> &RangePack {
+        match range {
+            RangeId::Frame => &self.range,
+            RangeId::Leaf(index) => self.leaves[index].range(),
+        }
+    }
+
+    pub(crate) fn clear_over_host_pixels(&self) -> Option<&PassClear> {
+        self.steps.iter().find_map(|step| match step {
+            Step::Geometry {
+                start: Some(PassStart::OverHostPixels(clear)),
+                ..
+            } => Some(clear),
+            _ => None,
+        })
+    }
+
+    pub(crate) const fn space_bytes(&self) -> usize {
+        self.space_blocks * size_of::<InstanceRecord>()
+    }
+
     pub(crate) fn uploaded_bytes(&self) -> usize {
-        size_of_val(self.instances.as_slice())
-            + size_of_val(self.outlines.as_slice())
-            + size_of_val(self.paints.as_slice())
+        size_of_val(self.instance_order.as_slice()) + self.staged_bytes.len()
     }
 }
 
@@ -81,23 +199,55 @@ fn range_edges(range: &PixelRange) -> [f64; 4] {
     ]
 }
 
+fn local_edges(range: &PixelRange, placement: Placement) -> [f64; 4] {
+    let [x, y] = placement.offset().map(f64::from);
+    let [left, top, right, bottom] = range_edges(range);
+    [left - x, top - y, right - x, bottom - y]
+}
+
 fn premultiplied(color: WorkingColor) -> Result<[f32; 4], DrawError> {
     floats(color.to_premultiplied().channels())
 }
 
+fn instance_count(length: usize) -> Result<u32, VulkanDrawError> {
+    u32::try_from(length).map_err(VulkanDrawError::range(CountedValue::InstanceCount))
+}
+
 impl Packing<'_> {
-    fn next_instance(&self) -> Result<u32, VulkanDrawError> {
-        u32::try_from(self.data.instances.len())
-            .map_err(VulkanDrawError::range(CountedValue::InstanceCount))
+    fn range(&mut self) -> &mut RangePack {
+        match self.target {
+            RangeId::Frame => &mut self.data.range,
+            RangeId::Leaf(_) => &mut self.data.leaf_range,
+        }
+    }
+
+    fn pack_instances(
+        &mut self,
+        records: impl IntoIterator<Item = InstanceRecord>,
+    ) -> Result<Range<u32>, VulkanDrawError> {
+        let instances = &mut self.range().instances;
+        let first = instance_count(instances.len())?;
+        instances.extend(records);
+        Ok(first..instance_count(instances.len())?)
+    }
+
+    fn order(
+        &mut self,
+        range: RangeId,
+        instances: Range<u32>,
+    ) -> Result<Range<u32>, VulkanDrawError> {
+        let order = &mut self.data.order;
+        let first = instance_count(order.len())?;
+        order.extend(instances.map(|instance| OrderEntry { range, instance }));
+        Ok(first..instance_count(order.len())?)
     }
 
     fn push_instances(
         &mut self,
         records: impl IntoIterator<Item = InstanceRecord>,
     ) -> Result<Range<u32>, VulkanDrawError> {
-        let first = self.next_instance()?;
-        self.data.instances.extend(records);
-        Ok(first..self.next_instance()?)
+        let instances = self.pack_instances(records)?;
+        self.order(self.target, instances)
     }
 }
 
