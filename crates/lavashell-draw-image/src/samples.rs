@@ -123,7 +123,7 @@ impl DecodedSamples {
     }
 }
 
-pub(crate) fn encoded_pixels(
+fn encoded_pixels(
     primaries: ColorPrimaries,
     transfer: TransferFunction,
     straight_rgba: impl IntoIterator<Item = [f64; 4]>,
@@ -136,6 +136,26 @@ pub(crate) fn encoded_pixels(
             linear_pixel(&[red, green, blue, alpha])
         })
         .collect()
+}
+
+pub(crate) fn srgb_working_image(
+    extent: PixelExtent,
+    straight_rgba: impl IntoIterator<Item = [f64; 4]>,
+) -> Result<WorkingImage, ImageFileError> {
+    let pixels = encoded_pixels(ColorPrimaries::Srgb, TransferFunction::Srgb, straight_rgba)
+        .map_err(|source| ImageFileError::WorkingColor { source })?;
+    WorkingImage::from_pixels(extent, pixels)
+        .map_err(|source| ImageFileError::DecodedSampleCount { source })
+}
+
+pub(crate) fn straight_of_premultiplied([red, green, blue, alpha]: [u8; 4]) -> [f64; 4] {
+    let straight = |premultiplied: u8| f64::from(premultiplied) / f64::from(alpha.max(1));
+    [
+        straight(red),
+        straight(green),
+        straight(blue),
+        UnitInterval::from_byte(alpha).get(),
+    ]
 }
 
 fn linear_pixel(&[red, green, blue, alpha]: &[f64; 4]) -> Result<WorkingPixel, DrawError> {
