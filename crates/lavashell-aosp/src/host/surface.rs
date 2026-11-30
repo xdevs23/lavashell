@@ -5,7 +5,7 @@ use super::{AospError, AospReports};
 use crate::input::ShownSurface;
 use crate::layout_size::LayoutSize;
 use crate::native_window::{NativeWindow, Presentation};
-use crate::output::report_entered;
+use crate::output::{DISPLAY, report_entered};
 use crate::platform::vulkan_window;
 use lavashell_core::frame::FrameDemand;
 use lavashell_core::prelude::PixelSize;
@@ -13,8 +13,10 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::Density;
 use lavashell_core::window::{Edges, WindowState};
 use lavashell_platform::{
-    Role, SurfaceAttachment, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
+    CreateRefusal, PlatformEvent, Role, SurfaceAttachment, SurfaceEvent, SurfaceRequest,
+    SurfaceSpec, TimingEvent,
 };
+use std::collections::HashSet;
 use std::sync::mpsc;
 
 #[derive(Default)]
@@ -72,8 +74,14 @@ impl RuntimeSurface {
     }
 }
 
+enum Addressed {
+    Open,
+    Refused,
+}
+
 pub(crate) struct HostSurface {
     surface: RuntimeSurface,
+    refused: HashSet<SurfaceId>,
     window: Option<HostWindow>,
     presentation: Presentation,
     density: Density,
@@ -85,6 +93,7 @@ impl HostSurface {
     pub(crate) fn new(density: Density, presentation: Presentation) -> Self {
         Self {
             surface: RuntimeSurface::Absent,
+            refused: HashSet::new(),
             window: None,
             presentation,
             density,
@@ -100,11 +109,14 @@ impl HostSurface {
     ) -> Result<(), AospError> {
         match request {
             SurfaceRequest::Create { surface, spec } => {
-                if let Some(open) = self.surface.id() {
-                    return Err(AospError::SecondSurface {
-                        open,
-                        requested: surface,
-                    });
+                if let Some(shown) = self.surface.id() {
+                    let refusal = CreateRefusal::OutputOccupied {
+                        output: DISPLAY,
+                        shown,
+                    };
+                    let _refused_once = self.refused.insert(surface);
+                    reports.report(PlatformEvent::CreateRefused(surface, refusal));
+                    return Ok(());
                 }
                 self.surface = RuntimeSurface::Open {
                     surface,
@@ -115,21 +127,29 @@ impl HostSurface {
                 self.show(reports)
             }
             SurfaceRequest::Destroy(surface) => {
-                self.require_open(surface)?;
-                self.surface = RuntimeSurface::Closing(surface);
-                reports.attach(SurfaceAttachment::Detach(surface));
+                match self.addressed(surface)? {
+                    Addressed::Open => {
+                        self.surface = RuntimeSurface::Closing(surface);
+                        reports.attach(SurfaceAttachment::Detach(surface));
+                    }
+                    Addressed::Refused => {
+                        let _was_refused = self.refused.remove(&surface);
+                    }
+                }
                 Ok(())
             }
             SurfaceRequest::DetachWindow(surface) => {
-                self.require_open(surface)?;
-                reports.attach(SurfaceAttachment::Detach(surface));
+                if let Addressed::Open = self.addressed(surface)? {
+                    reports.attach(SurfaceAttachment::Detach(surface));
+                }
                 Ok(())
             }
             SurfaceRequest::Release(surface) => {
-                self.require_open(surface)?;
-                self.surface.released();
-                for retired in self.destroying.drain(..) {
-                    let _retiring_caller_may_have_left = retired.send(());
+                if let Addressed::Open = self.addressed(surface)? {
+                    self.surface.released();
+                    for retired in self.destroying.drain(..) {
+                        let _retiring_caller_may_have_left = retired.send(());
+                    }
                 }
                 Ok(())
             }
@@ -220,10 +240,11 @@ impl HostSurface {
         surface: SurfaceId,
         demand: FrameDemand,
     ) -> Result<(), AospError> {
-        self.require_open(surface)?;
-        self.surface.record_demand(demand);
-        if let Some(window) = &self.window {
-            window.report_demand(demand);
+        if let Addressed::Open = self.addressed(surface)? {
+            self.surface.record_demand(demand);
+            if let Some(window) = &self.window {
+                window.report_demand(demand);
+            }
         }
         Ok(())
     }
@@ -236,9 +257,10 @@ impl HostSurface {
         self.destroying
     }
 
-    fn require_open(&self, requested: SurfaceId) -> Result<(), AospError> {
+    fn addressed(&self, requested: SurfaceId) -> Result<Addressed, AospError> {
         match self.surface.id() {
-            Some(open) if open == requested => Ok(()),
+            Some(open) if open == requested => Ok(Addressed::Open),
+            _ if self.refused.contains(&requested) => Ok(Addressed::Refused),
             open => Err(AospError::UnknownSurface { requested, open }),
         }
     }

@@ -85,6 +85,19 @@ fn a_frame_demand_of_a_closed_surface_is_not_sent_to_a_window_created_later()
 }
 
 #[test]
+fn a_frame_demand_for_a_refused_surface_is_not_sent_to_the_app_that_times_its_window()
+-> Result<(), TestError> {
+    let mut host = displayed(display(Density::ONE))?;
+    let demands = created_app_timed(&mut host)?;
+    host.execute(create(SURFACE))?;
+    host.execute(create(SURFACE_2))?;
+    demand(&mut host, SURFACE_2, FrameDemand::Wanted)?;
+    demand(&mut host, SURFACE, FrameDemand::Idle)?;
+    assert_eq!(demands.try_iter().collect::<Vec<_>>(), [FrameDemand::Idle]);
+    Ok(())
+}
+
+#[test]
 fn a_frame_demand_for_a_surface_the_host_does_not_have_fails() -> Result<(), TestError> {
     let mut host = shown()?;
     assert!(matches!(

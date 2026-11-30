@@ -12,7 +12,7 @@ use crate::streams::AospStreams;
 use icu_locale_core::langid;
 use lavashell_actor::{Merge, MergeEffect, Receiver, Sender, SteppedClock, SystemClock, mailbox};
 use lavashell_core::animation::PlaybackRate;
-use lavashell_core::frame::FrameDueTimes;
+use lavashell_core::frame::{FrameDemand, FrameDueTimes};
 use lavashell_core::output::{MonitorInfo, OutputRequest};
 use lavashell_core::platform::fixture::system_palettes;
 use lavashell_core::platform::{AnimationSpeed, ColorScheme, GestureThresholds, LayoutDirection};
@@ -24,7 +24,7 @@ use lavashell_core::view::fixture::input_time_at_millis;
 use lavashell_core::view::{Cursor, TouchSample};
 use lavashell_core::window::{Edges, WindowCapabilities, WindowState};
 use lavashell_platform::{
-    DeviceEvent, InputRequest, OutputEvent, OutputId, PlatformEvent, PlatformLinks,
+    CreateRefusal, DeviceEvent, InputRequest, OutputEvent, OutputId, PlatformEvent, PlatformLinks,
     PlatformRequest, Reports, Role, SettingsEvent, StreamTask, SurfaceAppearance,
     SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
     WatchEvent, WatchRequest, WindowRole,
@@ -52,6 +52,7 @@ const GESTURES: GestureThresholds = GestureThresholds {
 #[derive(Debug, PartialEq)]
 enum Sent {
     Surface(SurfaceId, SurfaceEvent),
+    CreateRefused(SurfaceId, CreateRefusal),
     Output(OutputEvent),
     Settings(SettingsEvent),
     Device(DeviceEvent),
@@ -82,6 +83,7 @@ fn reports_sent_to(sender: &Sender<Sent>) -> AospReports {
     Reports {
         view: sender.outlet(|event: PlatformEvent| match event {
             PlatformEvent::Surface(surface, event) => Sent::Surface(surface, event),
+            PlatformEvent::CreateRefused(surface, refusal) => Sent::CreateRefused(surface, refusal),
             PlatformEvent::Output(event) => Sent::Output(event),
             PlatformEvent::Settings(event) => Sent::Settings(event),
             PlatformEvent::Device(event) => Sent::Device(event),
@@ -604,15 +606,52 @@ fn a_cursor_request_for_a_mouse_over_the_surface_lets_the_run_go_on() -> Result<
 }
 
 #[test]
-fn a_second_surface_or_a_second_host_surface_fails() -> Result<(), TestError> {
+fn a_second_surface_is_refused_as_the_display_already_shows_the_first() -> Result<(), TestError> {
     let mut host = shown()?;
+    host.execute(create(SURFACE_2))?;
+    let refusal = CreateRefusal::OutputOccupied {
+        output: DISPLAY,
+        shown: SURFACE,
+    };
+    assert_eq!(host.sent()?, [Sent::CreateRefused(SURFACE_2, refusal)]);
+    host.execute(SurfaceRequest::Destroy(SURFACE))?;
+    assert_eq!(host.sent()?, [Sent::Detach(SURFACE)]);
+    Ok(())
+}
+
+#[test]
+fn requests_for_a_refused_surface_sent_before_its_refusal_arrived_leave_the_first_shown()
+-> Result<(), TestError> {
+    let mut host = shown()?;
+    host.execute(create(SURFACE_2))?;
+    let _refused = host.sent()?;
+    host.request(PlatformRequest::FrameDemand(SURFACE_2, FrameDemand::Wanted))?;
+    host.execute(SurfaceRequest::DetachWindow(SURFACE_2))?;
+    host.execute(SurfaceRequest::Release(SURFACE_2))?;
+    host.execute(SurfaceRequest::Destroy(SURFACE_2))?;
+    host.frame()?;
+    assert_eq!(host.sent()?, [Sent::DisplayReady(SURFACE)]);
+    Ok(())
+}
+
+#[test]
+fn a_refused_surface_is_unknown_once_its_destroy_arrived() -> Result<(), TestError> {
+    let mut host = shown()?;
+    host.execute(create(SURFACE_2))?;
+    host.execute(SurfaceRequest::Destroy(SURFACE_2))?;
     assert!(matches!(
-        host.execute(create(SurfaceId::numbered(2))),
-        Err(AospError::SecondSurface {
-            open: SURFACE,
+        host.execute(SurfaceRequest::Release(SURFACE_2)),
+        Err(AospError::UnknownSurface {
+            open: Some(SURFACE),
             requested: SURFACE_2
         })
     ));
+    Ok(())
+}
+
+#[test]
+fn a_second_host_surface_fails() -> Result<(), TestError> {
+    let mut host = shown()?;
     assert!(matches!(
         host.created(window(&DisplaySurface::new(SIDE, SIDE))),
         Err(AospError::SecondWindow)

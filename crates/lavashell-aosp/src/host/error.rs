@@ -13,13 +13,6 @@ pub enum AospError {
     #[error("the host cannot use the lock of its channel")]
     HostChannelLock(#[from] LockPoisoned),
     #[error(
-        "the runtime requested the surface {requested:?} while {open:?} is open. An AOSP host shows one surface"
-    )]
-    SecondSurface {
-        open: SurfaceId,
-        requested: SurfaceId,
-    },
-    #[error(
         "the runtime addressed the surface {requested:?} while {open:?} is the one this host has"
     )]
     UnknownSurface {

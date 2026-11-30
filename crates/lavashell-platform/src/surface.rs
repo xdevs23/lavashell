@@ -57,6 +57,8 @@ pub enum SurfaceRequest {
 pub enum CreateRefusal {
     #[error("the platform knows no output {}", .0.0)]
     UnknownOutput(OutputId),
+    #[error("the output {} shows the surface {} and no second one beside it", output.0, shown.get())]
+    OutputOccupied { output: OutputId, shown: SurfaceId },
 }
 
 #[derive(Clone, Debug, PartialEq)]
