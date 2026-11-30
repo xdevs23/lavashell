@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use lavashell_core::color::Gamut;
+use lavashell_core::constant;
 use lavashell_core::output::{OutputProfile, Precision};
 use lavashell_core::prelude::Modifier;
 use lavashell_core::units::DpExt;
@@ -24,6 +25,67 @@ fn a_window_opens_at_its_requested_size_or_else_at_the_size_its_view_fits()
         .spec(&mut view, &mut NoText)?;
     assert_eq!(requested.size, Size::new(400.dp(), 300.dp()));
     Ok(())
+}
+
+const OPENING_WIDTH: PositiveDp = constant!(PositiveDp::try_new(Dp::new(300.0)));
+const OPENING_HEIGHT: PositiveDp = constant!(PositiveDp::try_new(Dp::new(200.0)));
+const OPENING: OpeningSize = OpeningSize {
+    width: OPENING_WIDTH,
+    height: OPENING_HEIGHT,
+};
+
+fn spacer_measuring(width: Dp, height: Dp, modifier: Modifier) -> View {
+    View::new(lavashell_test_fixtures::facts(), move |ui| {
+        ui.spacer(width, height, modifier.clone());
+    })
+}
+
+#[test]
+fn a_window_without_a_set_size_opens_at_its_opening_size_along_each_axis_its_view_fills()
+-> Result<(), surface_records::Error> {
+    let fill_both = Modifier::new().fill_max_width().fill_max_height();
+    let mut filling = spacer_measuring(Dp::ZERO, Dp::ZERO, fill_both);
+    let mut filling_height =
+        spacer_measuring(120.dp(), Dp::ZERO, Modifier::new().fill_max_height());
+    let window =
+        Window::new("Title", "org.example.Title").opening_size(OPENING_WIDTH, OPENING_HEIGHT);
+    assert_eq!(
+        window.spec(&mut filling, &mut NoText)?.size,
+        Size::new(300.dp(), 200.dp())
+    );
+    assert_eq!(
+        window.spec(&mut filling_height, &mut NoText)?.size,
+        Size::new(120.dp(), 200.dp())
+    );
+    Ok(())
+}
+
+#[test]
+fn only_a_measured_zero_takes_the_opening_size() -> Result<(), NumberError> {
+    let zero_width = OPENING.fill_zero_axes(Size::new(Dp::ZERO, 40.dp()))?;
+    assert_eq!(zero_width, Size::new(300.dp(), 40.dp()));
+    let measured = Size::new(0.5.dp(), 40.dp());
+    assert_eq!(OPENING.fill_zero_axes(measured)?, measured);
+    Ok(())
+}
+
+#[test]
+fn a_measurement_that_is_not_a_size_fails_instead_of_taking_the_opening_size() {
+    let invalid = [
+        (Dp::new(f64::NAN), NumberError::NotFinite),
+        (Dp::new(f64::INFINITY), NumberError::NotFinite),
+        (Dp::new(-1.0), NumberError::Negative),
+    ];
+    for (length, error) in invalid {
+        assert_eq!(
+            OPENING.fill_zero_axes(Size::new(length, 40.dp())),
+            Err(error)
+        );
+        assert_eq!(
+            OPENING.fill_zero_axes(Size::new(40.dp(), length)),
+            Err(error)
+        );
+    }
 }
 
 #[test]

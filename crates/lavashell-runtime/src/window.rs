@@ -1,11 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::shape::WindowShape;
 use crate::surface_records::{self, measure_content};
+use lavashell_core::constant;
 use lavashell_core::geometry::Size;
 use lavashell_core::output::{HdrMetadata, OutputRequest};
-use lavashell_core::units::Dp;
+use lavashell_core::units::{Dp, NonNegativeDp, NumberError, PositiveDp};
 use lavashell_core::view::{Proposal, TextMeasurer, View};
 use lavashell_platform::{Role, SurfaceAppearance, SurfaceSpec, WindowRole};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OpeningSize {
+    pub width: PositiveDp,
+    pub height: PositiveDp,
+}
+
+impl OpeningSize {
+    pub fn fill_zero_axes(self, measured: Size) -> Result<Size, NumberError> {
+        let (width, height) = measured.to_non_negative()?;
+        let length = |measured: NonNegativeDp, opening: PositiveDp| match measured.get() {
+            Dp::ZERO => opening.get(),
+            length => length,
+        };
+        Ok(Size::new(
+            length(width, self.width),
+            length(height, self.height),
+        ))
+    }
+}
 
 #[derive(Clone)]
 pub struct Window {
@@ -19,9 +40,15 @@ pub struct Window {
     pub app_id: String,
     pub min_size: Option<Size>,
     pub fullscreen: bool,
+    pub opening_size: OpeningSize,
 }
 
 impl Window {
+    pub const DEFAULT_OPENING_SIZE: OpeningSize = OpeningSize {
+        width: constant!(PositiveDp::try_new(Dp::new(800.0))),
+        height: constant!(PositiveDp::try_new(Dp::new(600.0))),
+    };
+
     pub fn new(title: impl Into<String>, app_id: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -34,6 +61,7 @@ impl Window {
             app_id: app_id.into(),
             min_size: None,
             fullscreen: false,
+            opening_size: Self::DEFAULT_OPENING_SIZE,
         }
     }
 
@@ -85,18 +113,20 @@ impl Window {
         self
     }
 
+    #[must_use]
+    pub fn opening_size(mut self, width: PositiveDp, height: PositiveDp) -> Self {
+        self.opening_size = OpeningSize { width, height };
+        self
+    }
+
     pub fn spec(
         &self,
         view: &mut View,
         text: &mut impl TextMeasurer,
     ) -> Result<SurfaceSpec, surface_records::Error> {
-        let unbounded = Proposal {
-            width: None,
-            height: None,
-        };
         let size = match self.size {
             Some(size) => size,
-            None => measure_content(view, unbounded, text)?,
+            None => self.size_of_content(view, text)?,
         };
         Ok(SurfaceSpec {
             size,
@@ -114,6 +144,20 @@ impl Window {
                 draws_decorations: self.shape.is_some(),
             }),
         })
+    }
+
+    fn size_of_content(
+        &self,
+        view: &mut View,
+        text: &mut impl TextMeasurer,
+    ) -> Result<Size, surface_records::Error> {
+        let unbounded = Proposal {
+            width: None,
+            height: None,
+        };
+        let measured = measure_content(view, unbounded, text)?;
+        (self.opening_size.fill_zero_axes(measured))
+            .map_err(|source| surface_records::Error::OpenAtContentSize { measured, source })
     }
 }
 
