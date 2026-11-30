@@ -18,6 +18,9 @@ impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn platform_event(&mut self, event: PlatformEvent) -> Result<(), ViewError> {
         match event {
             PlatformEvent::Surface(id, event) => self.surface_event(id, event)?,
+            PlatformEvent::CreateRefused(id, refusal) => {
+                self.forget_refused_surface(id, refusal)?;
+            }
             PlatformEvent::Output(event) => self.output_event(event)?,
             PlatformEvent::Device(event) => self.device_event(event)?,
             PlatformEvent::Settings(event) => self.surfaces.records_mut().change_setting(event),

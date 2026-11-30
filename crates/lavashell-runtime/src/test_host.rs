@@ -26,9 +26,10 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::{Density, Dp, DpExt};
 use lavashell_core::view::{InputEvent, TextMeasurer, View};
 use lavashell_platform::{
-    Attach, Capability, Connection, HostFacts, NoControl, OutputId, PainterSetup, Platform,
-    PlatformEvent, PlatformLinks, PlatformRequest, PresentFrame, RendererSetup, SurfaceAlpha,
-    SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
+    Attach, Capability, Connection, CreateRefusal, HostFacts, NoControl, OutputId, PainterSetup,
+    Platform, PlatformEvent, PlatformLinks, PlatformRequest, PresentFrame, RendererSetup,
+    SurfaceAlpha, SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec,
+    TimingEvent,
 };
 use lavashell_renderer::{DamageMode, Fonts, FrameTiming, SystemFonts};
 use lavashell_test_fixtures::{FrameFailure, RecordedScene, WithoutFailures};
@@ -242,6 +243,10 @@ pub(crate) fn focus_field(view: &mut View) {
 
 pub(crate) fn closed(surface: SurfaceId) -> PlatformEvent {
     PlatformEvent::Surface(surface, SurfaceEvent::Closed)
+}
+
+pub(crate) fn refused(surface: SurfaceId, output: OutputId) -> PlatformEvent {
+    PlatformEvent::CreateRefused(surface, CreateRefusal::UnknownOutput(output))
 }
 
 #[derive(Debug, thiserror::Error)]

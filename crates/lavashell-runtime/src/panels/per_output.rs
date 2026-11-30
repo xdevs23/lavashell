@@ -28,6 +28,18 @@ impl<P> PanelsPerOutput<P> {
         }
     }
 
+    pub fn forget_surface(&mut self, surface: SurfaceId) {
+        let Some((&output, group)) =
+            (self.groups.iter_mut()).find(|(_, group)| group.surfaces.contains(&surface))
+        else {
+            return;
+        };
+        group.surfaces.retain(|&opened| opened != surface);
+        if group.surfaces.is_empty() {
+            drop(self.groups.remove(&output));
+        }
+    }
+
     pub fn output_updated<E>(
         &mut self,
         output: OutputId,

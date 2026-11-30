@@ -150,6 +150,10 @@ impl ActiveLock {
         self.surfaces.remove(&output)
     }
 
+    pub fn forget_surface(&mut self, surface: SurfaceId) {
+        self.surfaces.retain(|_, opened| *opened != surface);
+    }
+
     pub fn handle(&mut self, event: SessionLockEvent) {
         self.phase = match (event, self.phase) {
             (SessionLockEvent::Locked, LockPhase::Requested) => LockPhase::Locked,

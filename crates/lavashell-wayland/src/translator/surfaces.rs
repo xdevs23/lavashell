@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Translator;
+use super::placed_role::PlacedRole;
 use crate::accessibility::Bridge;
 use crate::logical::to_protocol_position;
 use crate::native::{
@@ -11,12 +12,12 @@ use crate::sctk;
 use crate::{Error, LayerError, WindowControlError};
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{
-    AccessibilityRequest, PanelRequest, PointerPress, Role, SurfaceAttachment, SurfaceEvent,
+    AccessibilityRequest, PanelRequest, PlatformEvent, PointerPress, Role, SurfaceAttachment,
     SurfaceRequest, SurfaceSpec, WindowControlRequest,
 };
 use lavashell_platform_native_window::NativeWindow;
 use sctk::reexports::client::protocol::wl_seat::WlSeat;
-use sctk::reexports::client::protocol::wl_surface;
+use sctk::reexports::client::protocol::{wl_output, wl_surface};
 use std::sync::Arc;
 
 impl Translator {
@@ -131,6 +132,22 @@ impl Translator {
     }
 
     fn create_surface(&mut self, surface: SurfaceId, spec: &SurfaceSpec) -> Result<(), Error> {
+        match PlacedRole::place(&spec.role, |output| self.find_output(output)) {
+            Ok(placed) => self.create_placed_surface(surface, spec, placed),
+            Err(refusal) => {
+                self.links
+                    .report(PlatformEvent::CreateRefused(surface, refusal));
+                Ok(())
+            }
+        }
+    }
+
+    fn create_placed_surface(
+        &mut self,
+        surface: SurfaceId,
+        spec: &SurfaceSpec,
+        placed: PlacedRole<'_, wl_output::WlOutput>,
+    ) -> Result<(), Error> {
         let wl = self.compositor.create_surface(&self.qh);
         let window = Arc::new(OwnedWlSurface::new(wl.clone(), self.connection.backend()));
         let extensions = SurfaceExtensions::create(
@@ -140,10 +157,7 @@ impl Translator {
             surface,
             spec.appearance.background_blur,
         );
-        let Some((role, role_control)) = self.create_role(&wl, surface, &spec.role)? else {
-            self.links.report((surface, SurfaceEvent::Closed));
-            return Ok(());
-        };
+        let (role, role_control) = self.create_role(&wl, surface, placed)?;
         let control = self.surface_control(surface, &wl, &extensions, &spec.role, role_control);
         let native_window: Arc<dyn NativeWindow> = window.clone();
         let attach = spec.attach(surface, native_window, control);
@@ -179,15 +193,11 @@ impl Translator {
         &self,
         wl: &wl_surface::WlSurface,
         surface: SurfaceId,
-        role: &Role,
-    ) -> Result<Option<(NativeRole, RoleControl)>, Error> {
-        Ok(Some(match role {
-            Role::Window(window) => self.protocols.window_role(wl, window, &self.qh)?,
-            Role::Panel(panel) => {
-                let output = match panel.output.map(|output| self.find_output(output)) {
-                    Some(None) => return Ok(None),
-                    chosen => chosen.flatten(),
-                };
+        placed: PlacedRole<'_, wl_output::WlOutput>,
+    ) -> Result<(NativeRole, RoleControl), Error> {
+        Ok(match placed {
+            PlacedRole::Window(window) => self.protocols.window_role(wl, window, &self.qh)?,
+            PlacedRole::Panel(panel, output) => {
                 let target = LayerTarget {
                     surface,
                     wl,
@@ -195,12 +205,7 @@ impl Translator {
                 };
                 self.protocols.panel_role(&target, panel, &self.qh)?
             }
-            Role::Lock { output } => {
-                let Some(output) = self.find_output(*output) else {
-                    return Ok(None);
-                };
-                self.protocols.lock_role(wl, &output, &self.qh, surface)?
-            }
-        }))
+            PlacedRole::Lock(output) => self.protocols.lock_role(wl, &output, &self.qh, surface)?,
+        })
     }
 }

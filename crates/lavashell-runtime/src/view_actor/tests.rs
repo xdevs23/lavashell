@@ -2,7 +2,7 @@
 use super::*;
 use crate::test_error::{TestError, TestResult};
 use crate::test_host::{
-    StandIn, closed, created, empty_view, host, runtime_setup, surface_requests, window,
+    StandIn, closed, created, empty_view, host, refused, runtime_setup, surface_requests, window,
 };
 use crate::test_renderer::TestBackend;
 use crate::watches::AfterReady;
@@ -16,8 +16,8 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::{Density, DpExt};
 use lavashell_core::view::View;
 use lavashell_platform::{
-    Readiness, Role, SettingsEvent, SurfaceAppearance, SurfaceRequest, SurfaceSpec, WatchEvent,
-    WatchId, WatchRequest, WindowRole,
+    OutputId, Readiness, Role, SettingsEvent, SurfaceAppearance, SurfaceRequest, SurfaceSpec,
+    WatchEvent, WatchId, WatchRequest, WindowRole,
 };
 use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
 use rustix::event::{EventfdFlags, eventfd};
@@ -227,6 +227,29 @@ fn the_settings_of_one_batch_reach_an_open_view_together() -> TestResult {
         LAYOUTS_AND_SPEEDS_SEEN.take(),
         [initial, (LayoutDirection::RightToLeft, AnimationSpeed::Off)]
     );
+    Ok(())
+}
+
+#[test]
+fn a_refused_surface_leaves_no_record_and_the_other_surfaces_stay_open() -> TestResult {
+    let mut views = views_of(vec![window("first"), window("second")], Capability::ALL)?;
+    let _creates_of_both_windows = views.step([refused(SURFACE_0, OutputId(1))])?;
+    let records = views.actor.surfaces.records();
+    assert_eq!(records.lifecycle(SURFACE_0), None);
+    assert!(records.is_open(SURFACE_1));
+    assert_eq!(views.actor.surfaces.ids().collect::<Vec<_>>(), [SURFACE_1]);
+    assert!(!views.actor.finished());
+    Ok(())
+}
+
+#[test]
+fn a_surface_destroyed_before_its_refusal_arrived_leaves_no_record() -> TestResult {
+    let mut views = views_of(vec![window("first"), window("second")], Capability::ALL)?;
+    let destroyed = views.step([closed(SURFACE_0)])?;
+    assert!(surface_requests(&destroyed).contains(&SurfaceRequest::Destroy(SURFACE_0)));
+    let _nothing_is_sent_for_the_refusal = views.step([refused(SURFACE_0, OutputId(1))])?;
+    assert_eq!(views.actor.surfaces.records().lifecycle(SURFACE_0), None);
+    assert!(views.actor.surfaces.records().is_open(SURFACE_1));
     Ok(())
 }
 

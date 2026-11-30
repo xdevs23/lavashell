@@ -276,15 +276,6 @@ fn a_late_event_for_a_retired_surface_changes_nothing() -> TestResult {
 }
 
 #[test]
-fn only_a_closing_surface_retires() -> TestResult {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
-    let surface = open(&mut records)?;
-    records.retire(surface);
-    assert!(records.is_open(surface));
-    Ok(())
-}
-
-#[test]
 fn an_unknown_surface_has_no_record() {
     let mut records = SurfaceRecords::new(PreferenceOverrides::default());
     assert_eq!(

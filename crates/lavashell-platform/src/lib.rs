@@ -65,8 +65,8 @@ pub use session_lock::{SessionLockEvent, SessionLockRequest};
 pub use settings::SettingsEvent;
 pub use streams::StreamTask;
 pub use surface::{
-    Attach, PanelRole, Role, SurfaceAlpha, SurfaceAppearance, SurfaceEvent, SurfaceRequest,
-    SurfaceSpec, WindowRole,
+    Attach, CreateRefusal, PanelRole, Role, SurfaceAlpha, SurfaceAppearance, SurfaceEvent,
+    SurfaceRequest, SurfaceSpec, WindowRole,
 };
 pub use surface_renderer::{Drawn, Reattach, SurfaceRenderer};
 pub use timing::TimingEvent;

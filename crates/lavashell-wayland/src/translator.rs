@@ -7,6 +7,7 @@ mod focus_grab;
 mod globals;
 mod links;
 mod outputs;
+mod placed_role;
 mod presentation;
 pub(crate) mod requests;
 mod seats;

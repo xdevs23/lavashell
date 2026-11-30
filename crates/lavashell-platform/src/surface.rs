@@ -53,6 +53,12 @@ pub enum SurfaceRequest {
     Release(SurfaceId),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CreateRefusal {
+    #[error("the platform knows no output {}", .0.0)]
+    UnknownOutput(OutputId),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurfaceSpec {
     pub size: Size,

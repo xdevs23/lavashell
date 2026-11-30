@@ -6,8 +6,8 @@ use crate::panels::KeyboardPolicy;
 use crate::renderer_actor::RendererError;
 use crate::test_error::{TestError, TestResult};
 use crate::test_host::{
-    Scenario, StandIn, StandInError, closed, empty_view, end_on_marker, host, run_scripted,
-    run_scripted_on, run_unreachable, runtime_setup, surface_requests, window,
+    Scenario, StandIn, StandInError, closed, empty_view, end_on_marker, host, refused,
+    run_scripted, run_scripted_on, run_unreachable, runtime_setup, surface_requests, window,
 };
 use crate::test_renderer::{TestBackend, TestRendererError};
 use lavashell_core::focus_grab::FocusGrab;
@@ -171,6 +171,25 @@ fn assert_closed_by_the_runtime_alone(requests: &[PlatformRequest]) {
             SurfaceRequest::Destroy(WINDOW)
         ]
     ));
+}
+
+#[test]
+fn a_run_whose_only_surface_the_platform_refused_ends_without_destroying_or_releasing_it()
+-> TestResult {
+    let setup = runtime_setup(vec![window("window")]);
+    let run = run_scripted(host([]), Capability::ALL, setup, |wire| {
+        wire.event(refused(WINDOW, OUTPUT))?;
+        wire.finish()
+    });
+    let requests = run.requests()?;
+    assert!(matches!(
+        surface_requests(&requests).as_slice(),
+        [SurfaceRequest::Create {
+            surface: WINDOW,
+            ..
+        }]
+    ));
+    Ok(())
 }
 
 #[test]

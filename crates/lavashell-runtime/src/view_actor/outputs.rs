@@ -38,6 +38,15 @@ impl Outputs {
         self.records.forget(surface);
     }
 
+    pub(super) fn forget_surface_of_output(&mut self, surface: SurfaceId) {
+        if let Some(lock) = &mut self.session_lock {
+            lock.forget_surface(surface);
+        }
+        if let Some(per_output) = &mut self.panels_per_output {
+            per_output.forget_surface(surface);
+        }
+    }
+
     pub(super) fn info(&self, output: OutputId) -> Option<MonitorInfo> {
         self.records.info(output).cloned()
     }

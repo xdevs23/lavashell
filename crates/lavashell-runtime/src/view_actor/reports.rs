@@ -5,8 +5,7 @@ use crate::lifecycle::Lifecycle;
 use crate::renderer_actor::RendererOutput;
 use crate::scene_pipeline::BuilderReport;
 use crate::scheduler::{SchedulerInput, SchedulerOutput};
-use crate::view_actor::{Stopped, ViewError};
-use lavashell_actor::Closed;
+use crate::view_actor::ViewError;
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{PlatformRequest, RenderedPlatform, SurfaceRequest};
 
@@ -97,8 +96,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         };
         self.request(PlatformRequest::Surface(SurfaceRequest::Release(id)))?;
         if lifecycle == Lifecycle::Closing {
-            (self.actors.scene.retire(id)).map_err(|Closed| ViewError::Stopped(Stopped::Scene))?;
-            self.surfaces.records_mut().retire(id);
+            self.retire_surface(id)?;
         }
         Ok(())
     }

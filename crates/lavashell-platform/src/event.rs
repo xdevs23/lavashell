@@ -3,9 +3,9 @@ use crate::input::DeviceEventKey;
 use crate::output::OutputEventKey;
 use crate::surface::SurfaceEventKey;
 use crate::{
-    AccessibilityEvent, ClipboardEvent, DeviceEvent, DragSourceEvent, DragTargetEvent,
-    FocusGrabEvent, OutputEvent, SessionLockEvent, SettingsEvent, SurfaceEvent, WatchEvent,
-    WatchId,
+    AccessibilityEvent, ClipboardEvent, CreateRefusal, DeviceEvent, DragSourceEvent,
+    DragTargetEvent, FocusGrabEvent, OutputEvent, SessionLockEvent, SettingsEvent, SurfaceEvent,
+    WatchEvent, WatchId,
 };
 use lavashell_actor::{Merge, MergeEffect};
 use lavashell_core::surface::SurfaceId;
@@ -15,6 +15,7 @@ use std::mem::Discriminant;
 #[derive(Debug)]
 pub enum PlatformEvent {
     Surface(SurfaceId, SurfaceEvent),
+    CreateRefused(SurfaceId, CreateRefusal),
     Output(OutputEvent),
     Device(DeviceEvent),
     Settings(SettingsEvent),
@@ -81,7 +82,8 @@ impl Merge for PlatformEvent {
             Self::Settings(event) => event.effect().map(EventKey::Setting),
             Self::Watch(event) => event.effect().map(EventKey::Readiness),
             Self::DragTarget(event) => event.effect().map(EventKey::DragPosition),
-            Self::Clipboard(_)
+            Self::CreateRefused(..)
+            | Self::Clipboard(_)
             | Self::DragSource(_)
             | Self::Lock(_)
             | Self::FocusGrab(_)

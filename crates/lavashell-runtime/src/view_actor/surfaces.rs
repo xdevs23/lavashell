@@ -6,15 +6,16 @@ use crate::layer_surface::LayerSurface;
 use crate::panels::Panel;
 use crate::scheduler::SchedulerInput;
 use crate::session_lock::LockStep;
-use crate::view_actor::ViewError;
+use crate::view_actor::{Stopped, ViewError};
 use crate::window::Window;
+use lavashell_actor::Closed;
 use lavashell_core::geometry::Size;
 use lavashell_core::output::OutputRequest;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::View;
 use lavashell_platform::{
-    OutputId, PanelRole, PlatformRequest, RenderedPlatform, Role, SessionLockRequest,
-    SurfaceAppearance, SurfaceRequest, SurfaceSpec,
+    CreateRefusal, OutputId, PanelRole, PlatformRequest, RenderedPlatform, Role,
+    SessionLockRequest, SurfaceAppearance, SurfaceRequest, SurfaceSpec,
 };
 
 impl<P: RenderedPlatform> ViewActor<P> {
@@ -132,8 +133,30 @@ impl<P: RenderedPlatform> ViewActor<P> {
         if let Some(request) = self.surfaces.forget(id) {
             self.request(PlatformRequest::FocusGrab(request))?;
         }
+        self.outputs.forget_surface_of_output(id);
         self.action_queue.forget_surface(id);
         self.shaper.forget_surface(id);
+        Ok(())
+    }
+
+    pub(super) fn forget_refused_surface(
+        &mut self,
+        id: SurfaceId,
+        refusal: CreateRefusal,
+    ) -> Result<(), ViewError> {
+        let Some(lifecycle) = self.surfaces.records().lifecycle(id) else {
+            return Ok(());
+        };
+        log::warn!("surface {} is not created: {refusal}", id.get());
+        if lifecycle.is_open() {
+            self.forget_surface(id)?;
+        }
+        self.retire_surface(id)
+    }
+
+    pub(super) fn retire_surface(&mut self, id: SurfaceId) -> Result<(), ViewError> {
+        (self.actors.scene.retire(id)).map_err(|Closed| ViewError::Stopped(Stopped::Scene))?;
+        self.surfaces.records_mut().retire(id);
         Ok(())
     }
 

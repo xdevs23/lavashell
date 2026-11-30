@@ -95,6 +95,30 @@ fn the_panels_of_an_output_close_when_the_host_removes_the_output() -> TestResul
 }
 
 #[test]
+fn an_output_whose_panels_were_refused_gets_them_again_with_its_next_geometry() -> TestResult {
+    let mut views = Views::start(bars_on_every_output(), Capability::ALL, host([]))?;
+    let opened = views.step([output(OutputEvent::Updated(FIRST, monitor(1920)))])?;
+    assert_eq!(panel_outputs(&opened), [(SURFACE_0, Some(FIRST))]);
+    let _requests_after_the_refusal_are_not_checked_here =
+        views.step([refused(SURFACE_0, FIRST)])?;
+    let updated = views.step([output(OutputEvent::Updated(FIRST, monitor(1920)))])?;
+    assert_eq!(panel_outputs(&updated), [(SURFACE_1, Some(FIRST))]);
+    Ok(())
+}
+
+#[test]
+fn an_output_whose_panels_the_compositor_closed_gets_them_again_with_its_next_geometry()
+-> TestResult {
+    let mut views = Views::start(bars_on_every_output(), Capability::ALL, host([]))?;
+    let opened = views.step([output(OutputEvent::Updated(FIRST, monitor(1920)))])?;
+    assert_eq!(panel_outputs(&opened), [(SURFACE_0, Some(FIRST))]);
+    let _destroy_of_the_closed_panel_is_not_checked_here = views.step([closed(SURFACE_0)])?;
+    let updated = views.step([output(OutputEvent::Updated(FIRST, monitor(1920)))])?;
+    assert_eq!(panel_outputs(&updated), [(SURFACE_1, Some(FIRST))]);
+    Ok(())
+}
+
+#[test]
 fn panels_per_output_keep_a_run_without_surfaces_going() -> TestResult {
     let mut without = Views::start(runtime_setup(Vec::new()), Capability::ALL, host([]))?;
     assert!(without.actor.finished());
@@ -152,6 +176,25 @@ fn the_lock_surface_of_an_output_closes_when_the_host_removes_the_output() -> Te
         surface_requests(&removed).as_slice(),
         [SurfaceRequest::Destroy(SURFACE_1)]
     ));
+    Ok(())
+}
+
+#[test]
+fn an_output_whose_lock_surface_was_refused_gets_a_new_one_once_the_host_adds_it() -> TestResult {
+    let mut views = Views::start(
+        locking(&SessionLock::new()),
+        Capability::ALL,
+        host([FIRST, SECOND]),
+    )?;
+    let started = views.step([])?;
+    assert_eq!(
+        lock_outputs(&started),
+        [(SURFACE_0, FIRST), (SURFACE_1, SECOND)]
+    );
+    let _requests_after_the_refusal_are_not_checked_here =
+        views.step([refused(SURFACE_1, SECOND)])?;
+    let added = views.step([output(OutputEvent::Added(SECOND))])?;
+    assert_eq!(lock_outputs(&added), [(SurfaceId::numbered(2), SECOND)]);
     Ok(())
 }
 

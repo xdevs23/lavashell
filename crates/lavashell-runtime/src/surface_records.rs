@@ -17,7 +17,6 @@ use lavashell_core::view::{Proposal, TextMeasurer, View};
 use lavashell_core::window::{WindowGrab, WindowRequest, WindowRequestQueue, WindowState};
 use lavashell_platform::{SettingsEvent, SurfaceEvent, SurfaceRequest};
 use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 
 struct Record {
     view: View,
@@ -143,11 +142,7 @@ impl SurfaceRecords {
     }
 
     pub fn retire(&mut self, surface: SurfaceId) {
-        if let Entry::Occupied(record) = self.records.entry(surface)
-            && record.get().lifecycle == Lifecycle::Closing
-        {
-            drop(record.remove());
-        }
+        drop(self.records.remove(&surface));
     }
 
     pub(crate) fn lifecycle(&self, surface: SurfaceId) -> Option<Lifecycle> {
