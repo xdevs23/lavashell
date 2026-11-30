@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::blend::BlendMode;
-use crate::color::{WorkingColor, WorkingPixel};
-use crate::geometry::AffineTransform;
+use crate::color::WorkingColor;
 use crate::gradient::GradientSpec;
 use std::sync::Arc;
 
@@ -9,19 +8,6 @@ use std::sync::Arc;
 pub enum Brush {
     Solid(WorkingColor),
     Gradient(Arc<GradientSpec>),
-}
-
-impl Brush {
-    #[must_use]
-    pub fn sample(&self, x: f64, y: f64, paint_from_device: AffineTransform) -> WorkingPixel {
-        match self {
-            Self::Solid(color) => color.to_premultiplied(),
-            Self::Gradient(spec) => {
-                let (x, y) = paint_from_device.apply(x, y);
-                spec.evaluate_at(x, y)
-            }
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

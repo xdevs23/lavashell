@@ -178,6 +178,13 @@ impl FontInstance {
     }
 
     #[must_use]
+    pub fn font(&self) -> Font {
+        (self.face.font.instance_builder())
+            .variations(self.location.iter().copied().map(variation_of))
+            .build()
+    }
+
+    #[must_use]
     pub fn weight(&self) -> FaceWeight {
         self.weight
     }

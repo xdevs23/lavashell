@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::color::OutputFormat;
 use crate::geometry::PixelExtent;
+use crate::glyph::GlyphMaskKey;
+use crate::image_brush::ExternalImageId;
+use crate::program::ProgramId;
 use crate::scene::CommandKind;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use std::ops::Range;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DrawError {
     #[error("value {0} is not finite")]
     NotFinite(f64),
-    #[error("value {0} must be non-negative and finite")]
+    #[error("value {0} must be non-negative")]
     NotNonNegative(f64),
-    #[error("value {0} must be strictly positive and finite")]
+    #[error("value {0} must be strictly positive")]
     NotPositive(f64),
     #[error("value {0} must lie in [0.0, 1.0]")]
     OutsideUnitInterval(f64),
@@ -22,6 +26,8 @@ pub enum DrawError {
         max_x: f64,
         max_y: f64,
     },
+    #[error("a field corner is elliptical, {x} by {y}, where a field takes circular corners only")]
+    EllipticalFieldCorner { x: f64, y: f64 },
     #[error("pixel extent must have non-zero width and height, got {width}x{height}")]
     EmptyExtent { width: u32, height: u32 },
     #[error(
@@ -74,6 +80,46 @@ pub enum DrawError {
         #[source]
         source: Box<DrawError>,
     },
+    #[error("the mask of glyph {key:?} cannot be rasterised")]
+    RasterizeGlyph {
+        key: GlyphMaskKey,
+        #[source]
+        failure: ErasedFailure,
+    },
+    #[error("a program call names the program {program}, which is not registered")]
+    UnregisteredProgram { program: ProgramId },
+    #[error("an image brush samples the external image {0:?}, which the target does not bind")]
+    UnboundExternalImage(ExternalImageId),
+    #[error(
+        "an image brush crops the external image {image:?} to columns {crop_columns:?} and rows \
+         {crop_rows:?}, which do not lie within its bound pixels of {extent}"
+    )]
+    CropOutsideExternalImage {
+        image: ExternalImageId,
+        crop_columns: Range<u32>,
+        crop_rows: Range<u32>,
+        extent: PixelExtent,
+    },
+    #[error(
+        "a call of the program {program} holds {found} parameter bytes where the program takes {expected}"
+    )]
+    ProgramParameters {
+        program: ProgramId,
+        expected: usize,
+        found: usize,
+    },
+    #[error(
+        "a call of the program {program} holds {found} element bytes, not a whole number of {element_size} byte elements"
+    )]
+    ProgramElements {
+        program: ProgramId,
+        element_size: usize,
+        found: usize,
+    },
+    #[error(
+        "frame {first_unfinished} cannot be unfinished while frame {drawing} is drawn before it"
+    )]
+    UnfinishedFrameAfterTheDrawnOne { drawing: u64, first_unfinished: u64 },
     #[error("the {backend} backend failed")]
     BackendFailed {
         backend: &'static str,
@@ -94,17 +140,26 @@ impl DrawError {
 impl NamesNextStep for DrawError {
     fn next_step(&self) -> NextStep {
         match self {
-            Self::BackendFailed { failure, .. } => failure.next_step(),
+            Self::BackendFailed { failure, .. } | Self::RasterizeGlyph { failure, .. } => {
+                failure.next_step()
+            }
             Self::Lowering { source, .. } => source.next_step(),
             Self::TargetExtentMismatch { .. }
             | Self::PixelBufferLength { .. }
             | Self::PixelOutsideBuffer { .. }
-            | Self::WrongPixelFormat { .. } => NextStep::ReportTheFailure,
+            | Self::WrongPixelFormat { .. }
+            | Self::UnregisteredProgram { .. }
+            | Self::UnboundExternalImage(_)
+            | Self::CropOutsideExternalImage { .. }
+            | Self::ProgramParameters { .. }
+            | Self::ProgramElements { .. }
+            | Self::UnfinishedFrameAfterTheDrawnOne { .. } => NextStep::ReportTheFailure,
             Self::NotFinite(_)
             | Self::NotNonNegative(_)
             | Self::NotPositive(_)
             | Self::OutsideUnitInterval(_)
             | Self::InvertedRect { .. }
+            | Self::EllipticalFieldCorner { .. }
             | Self::EmptyExtent { .. }
             | Self::ExtentTooLarge { .. }
             | Self::SingularTransform(_)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
     BackdropBlurPass, CompositePass, ExecutionPlan, FramePlanner, PassKind, PlannerMetrics,
-    WorkingTargetId,
+    TargetStart, WorkingTargetId,
 };
 use crate::DrawError;
 use crate::blend::BlendMode;
@@ -9,9 +9,27 @@ use crate::blur::{BlurEdgeMode, BlurPyramidPlan};
 use crate::color::WorkingColor;
 use crate::geometry::{AffineTransform, CornerRadii, PixelExtent, PixelRect, RoundedRect};
 use crate::paint::Paint;
-use crate::scalar::{PositiveScalar, UnitInterval};
+use crate::program::{DestinationBlur, Program, ProgramCall, ReadsDestination};
+use crate::scalar::{NonNegativeScalar, PositiveScalar, UnitInterval};
 use crate::scene::{BackdropBlur, FrameSession, Group, LeafDraft};
 use crate::shape::RoundedRectShape;
+use crate::timing::TimingLabel;
+
+struct ReadsBlurredDestination;
+
+impl Program for ReadsBlurredDestination {
+    type Parameters = ();
+    type Element = ();
+    type Reads = ReadsDestination;
+}
+
+struct ReadsItsOwnPixels;
+
+impl Program for ReadsItsOwnPixels {
+    type Parameters = ();
+    type Element = ();
+    type Reads = ReadsDestination;
+}
 
 #[derive(Debug, thiserror::Error)]
 enum PlanTestFailure {
@@ -114,11 +132,17 @@ fn group_composite_is_bounded_by_its_children_and_culled_when_they_miss_the_dama
     let clip = sharp(10.0, 10.0, 80.0, 45.0)?;
     let drawn = plan_of(extent, None, |leaf| {
         leaf.clipped(clip, |clipped| {
-            clipped.grouped(blurred, |grouped| grouped.fill_rounded_rect(card, red()));
+            clipped.grouped(blurred.clone(), |grouped| {
+                grouped.fill_rounded_rect(card, red());
+            });
         });
     })?;
     let composite = only_composite(&drawn)?;
-    let children_and_reach = card.rect.grown(BlurPyramidPlan::largest_reach(sigma)?)?;
+    let children_and_reach =
+        card.rect
+            .grown(NonNegativeScalar::new(BlurPyramidPlan::largest_reach(
+                sigma,
+            )?)?)?;
     assert!(composite.clip().is_some());
     assert_eq!(
         Some(composite.bounds()),
@@ -144,6 +168,86 @@ fn group_composite_is_bounded_by_its_children_and_culled_when_they_miss_the_dama
         only_composite(&everywhere)?.bounds(),
         rect(0.0, 80.0, 20.0, 100.0)?
     );
+    Ok(())
+}
+
+fn scissors_of(plan: &ExecutionPlan, target: WorkingTargetId) -> Vec<PixelRect> {
+    (plan.passes().iter())
+        .filter_map(|pass| match pass {
+            PassKind::Geometry(geometry) if geometry.target() == target => Some(geometry.scissor()),
+            PassKind::Geometry(_) | PassKind::BackdropBlur(_) | PassKind::CompositeTarget(_) => {
+                None
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_program_reading_the_blurred_destination_grows_its_group_target_by_what_it_reads()
+-> Result<(), PlanTestFailure> {
+    let extent = PixelExtent::new(100, 100)?;
+    let sigma = PositiveScalar::new(2.0)?;
+    let blur = DestinationBlur {
+        sigma,
+        edge: BlurEdgeMode::Clamp,
+    };
+    let read = ReadsDestination {
+        reach: NonNegativeScalar::new(3.0)?,
+        blur: Some(blur),
+    };
+    let half = Group::with_opacity(UnitInterval::new(0.5)?);
+    let cards = [
+        sharp(40.0, 40.0, 50.0, 50.0)?,
+        sharp(42.0, 42.0, 52.0, 52.0)?,
+    ];
+    let plan = plan_of(extent, None, |leaf| {
+        leaf.grouped(half, |grouped| {
+            for card in cards {
+                grouped.fill_rounded_rect(card, red());
+            }
+            grouped.run_program(
+                cards[0],
+                ProgramCall::<ReadsBlurredDestination>::new((), [], read),
+            );
+        });
+    })?;
+    let scissors = scissors_of(&plan, WorkingTargetId::ROOT.nested());
+    let blurred_reach = BlurPyramidPlan::plan(sigma, blur.edge, extent)?.reach();
+    let drawn = rect(40.0, 40.0, 52.0, 52.0)?;
+    let read_area = drawn
+        .grown(NonNegativeScalar::new(read.reach.get() + blurred_reach)?)?
+        .covered_pixels();
+    assert_eq!(scissors, [read_area]);
+    Ok(())
+}
+
+#[test]
+fn a_fade_around_an_isolated_group_holding_a_backdrop_keeps_its_target_to_its_content()
+-> Result<(), PlanTestFailure> {
+    let extent = PixelExtent::new(100, 100)?;
+    let half = Group::with_opacity(UnitInterval::new(0.5)?);
+    let multiply = Group {
+        blend: BlendMode::Multiply,
+        ..Group::with_opacity(UnitInterval::ONE)
+    };
+    let card = sharp(35.0, 35.0, 50.0, 50.0)?;
+    let region = sharp(30.0, 30.0, 60.0, 60.0)?;
+    let backdrop = BackdropBlur {
+        region,
+        sigma: PositiveScalar::new(4.0)?,
+        edge_mode: BlurEdgeMode::Clamp,
+        tint: None,
+    };
+    let plan = plan_of(extent, None, |leaf| {
+        leaf.grouped(half, |fade| {
+            fade.grouped(multiply, |isolated| {
+                isolated.fill_rounded_rect(card, red());
+                isolated.backdrop_blur(backdrop);
+            });
+        });
+    })?;
+    let fade = WorkingTargetId::ROOT.nested();
+    assert_eq!(scissors_of(&plan, fade), [region.rect]);
     Ok(())
 }
 
@@ -229,10 +333,7 @@ fn clip_stack_keeps_every_clip_that_its_bounds_do_not_draw_exactly() -> Result<(
     assert_eq!(plan.shapes().clip_shapes(clip), [turned_inner]);
     let shapes: Vec<_> = clip.shape_ids().map(|id| plan.shapes().shape(id)).collect();
     assert_eq!(shapes, [&turned_inner]);
-    assert_eq!(
-        Some(clip.bounds()),
-        outer.rect.intersect(turned_inner.bounds())
-    );
+    assert_eq!(clip.bounds(), outer.rect.intersect(turned_inner.bounds()));
     Ok(())
 }
 
@@ -257,7 +358,7 @@ fn record_cards(
     );
     leaf.clipped(clip, |clipped| {
         for pair in cards.chunks(2) {
-            clipped.grouped(isolated, |grouped| {
+            clipped.grouped(isolated.clone(), |grouped| {
                 for card in pair {
                     grouped.fill_rounded_rect(*card, Paint::solid(color));
                 }
@@ -332,8 +433,8 @@ fn plan_into_reuses_its_buffers_and_matches_the_plan_from_a_fresh_planner()
         return Err(PlanTestFailure::UnexpectedPasses);
     };
     assert_eq!(
-        (first.target(), first.clear()),
-        (WorkingTargetId::ROOT, Some(background))
+        (first.target(), first.start()),
+        (WorkingTargetId::ROOT, Some(TargetStart::Clear(background)))
     );
     Ok(())
 }
@@ -481,6 +582,111 @@ fn a_damage_grows_through_a_chain_of_backdrops_until_it_no_longer_changes()
 }
 
 #[test]
+fn a_damage_near_a_program_reading_the_blurred_destination_grows_over_every_pixel_it_writes_or_reads()
+-> Result<(), PlanTestFailure> {
+    let extent = PixelExtent::new(400, 400)?;
+    let region = sharp(100.0, 100.0, 300.0, 300.0)?;
+    let damage = rect(90.0, 90.0, 110.0, 110.0)?;
+    let read = ReadsDestination {
+        reach: NonNegativeScalar::new(4.0)?,
+        blur: Some(DestinationBlur {
+            sigma: PositiveScalar::new(3.0)?,
+            edge: BlurEdgeMode::Clamp,
+        }),
+    };
+    let plan = plan_of(extent, Some(damage), |leaf| {
+        leaf.run_program(
+            region,
+            ProgramCall::<ReadsBlurredDestination>::new((), [], read),
+        );
+    })?;
+    let reach = read.reach.get() + reach_of(3.0, extent)?;
+    let read_area = region.rect.grown_within(reach, extent)?;
+    assert_eq!(plan.scissor(), Some(damage.union(read_area)));
+    Ok(())
+}
+
+#[test]
+fn a_damage_near_a_scaled_program_reading_the_destination_grows_by_its_reach_scaled_to_pixels()
+-> Result<(), PlanTestFailure> {
+    let extent = PixelExtent::new(400, 400)?;
+    let region = sharp(50.0, 50.0, 150.0, 150.0)?;
+    let damage = rect(90.0, 90.0, 110.0, 110.0)?;
+    let read = ReadsDestination {
+        reach: NonNegativeScalar::new(4.0)?,
+        blur: Some(DestinationBlur {
+            sigma: PositiveScalar::new(3.0)?,
+            edge: BlurEdgeMode::Clamp,
+        }),
+    };
+    let doubled = AffineTransform::scale(2.0, 2.0)?;
+    let plan = plan_of(extent, Some(damage), |leaf| {
+        leaf.transformed(doubled, |scaled| {
+            scaled.run_program(
+                region,
+                ProgramCall::<ReadsBlurredDestination>::new((), [], read),
+            );
+        });
+    })?;
+    let reach = 2.0 * read.reach.get() + reach_of(3.0, extent)?;
+    let read_area = rect(100.0, 100.0, 300.0, 300.0)?.grown_within(reach, extent)?;
+    assert_eq!(plan.scissor(), Some(damage.union(read_area)));
+    Ok(())
+}
+
+#[test]
+fn a_scaled_program_reading_the_destination_grows_its_group_target_by_its_reach_in_pixels()
+-> Result<(), PlanTestFailure> {
+    let extent = PixelExtent::new(100, 100)?;
+    let read = ReadsDestination {
+        reach: NonNegativeScalar::new(3.0)?,
+        blur: None,
+    };
+    let card = sharp(20.0, 20.0, 25.0, 25.0)?;
+    let doubled = AffineTransform::scale(2.0, 2.0)?;
+    let half = Group::with_opacity(UnitInterval::new(0.5)?);
+    let plan = plan_of(extent, None, |leaf| {
+        leaf.transformed(doubled, |scaled| {
+            scaled.grouped(half, |grouped| {
+                grouped.fill_rounded_rect(card, red());
+                grouped.run_program(
+                    card,
+                    ProgramCall::<ReadsBlurredDestination>::new((), [], read),
+                );
+            });
+        });
+    })?;
+    let scissors = scissors_of(&plan, WorkingTargetId::ROOT.nested());
+    let read_area =
+        rect(40.0, 40.0, 50.0, 50.0)?.grown(NonNegativeScalar::new(2.0 * read.reach.get())?)?;
+    assert_eq!(scissors, [read_area.covered_pixels()]);
+    Ok(())
+}
+
+#[test]
+fn a_damage_over_a_program_reading_only_its_own_pixels_stays_as_requested()
+-> Result<(), PlanTestFailure> {
+    let extent = PixelExtent::new(400, 400)?;
+    let region = sharp(100.0, 100.0, 300.0, 300.0)?;
+    let damage = rect(90.0, 90.0, 110.0, 110.0)?;
+    let plan = plan_of(extent, Some(damage), |leaf| {
+        leaf.run_program(
+            region,
+            ProgramCall::<ReadsItsOwnPixels>::new(
+                (),
+                [],
+                ReadsDestination {
+                    reach: NonNegativeScalar::ZERO,
+                    blur: None,
+                },
+            ),
+        );
+    })?;
+    assert_eq!(plan.scissor(), Some(damage));
+    Ok(())
+}
+
+#[test]
 fn a_damage_beyond_the_reach_of_every_blur_stays_as_requested() -> Result<(), PlanTestFailure> {
     let extent = PixelExtent::new(400, 400)?;
     let region = sharp(200.0, 200.0, 300.0, 300.0)?;
@@ -518,8 +724,8 @@ fn a_plan_records_each_drawn_retained_leaf_with_its_ops_and_placement()
     };
     assert_eq!(planned.id(), leaf.id());
     assert_eq!(planned.ops(), 1..3);
-    assert_eq!(planned.placement(), placement);
-    assert_eq!(planned.clip(), None);
+    assert_eq!(planned.placement().offset(), [40, 30]);
+    assert_eq!(planned.placement().clip(), None);
     Ok(())
 }
 
@@ -539,7 +745,10 @@ fn a_frame_clears_its_damage_to_its_clear_color_before_it_redraws_it() -> Result
     let [PassKind::Geometry(root)] = plan.passes() else {
         return Err(PlanTestFailure::UnexpectedPasses);
     };
-    assert_eq!((root.clear(), root.scissor()), (Some(background), damage));
+    assert_eq!(
+        (root.start(), root.scissor()),
+        (Some(TargetStart::Clear(background)), damage)
+    );
     Ok(())
 }
 
@@ -552,5 +761,114 @@ fn a_plan_refuses_a_target_of_another_extent() -> Result<(), DrawError> {
         plan.check_target_extent(other),
         Err(DrawError::TargetExtentMismatch { target, .. }) if target == other
     ));
+    Ok(())
+}
+
+#[test]
+fn a_timed_scope_draws_in_passes_of_its_own_that_carry_every_label_around_them()
+-> Result<(), DrawError> {
+    let (frame, effect) = (TimingLabel::numbered(1), TimingLabel::numbered(2));
+    let half = Group::with_opacity(UnitInterval::new(0.5)?);
+    let (before, after) = (sharp(0.0, 0.0, 10.0, 10.0)?, sharp(60.0, 60.0, 70.0, 70.0)?);
+    let overlapping = [
+        sharp(20.0, 20.0, 40.0, 40.0)?,
+        sharp(30.0, 30.0, 50.0, 50.0)?,
+    ];
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(PixelExtent::new(100, 100)?);
+    draft.time_whole_frame(frame);
+    draft.draw(|leaf| {
+        leaf.fill_rounded_rect(before, red());
+        leaf.timed(effect, |effect| {
+            effect.grouped(half, |grouped| {
+                for card in overlapping {
+                    grouped.fill_rounded_rect(card, red());
+                }
+            });
+        });
+        leaf.fill_rounded_rect(after, red());
+    });
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let labels: Vec<_> = (plan.passes().iter())
+        .map(|pass| (pass.deepest_target(), pass.timing_labels().to_vec()))
+        .collect();
+    let nested = WorkingTargetId::ROOT.nested();
+    assert_eq!(
+        labels,
+        [
+            (WorkingTargetId::ROOT, vec![frame]),
+            (nested, vec![frame, effect]),
+            (nested, vec![frame, effect]),
+            (WorkingTargetId::ROOT, vec![frame]),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_timed_group_at_zero_opacity_keeps_every_draw_under_its_label() -> Result<(), DrawError> {
+    let label = TimingLabel::numbered(3);
+    let unseen = Group::with_opacity(UnitInterval::ZERO);
+    let disjoint = [sharp(0.0, 0.0, 10.0, 10.0)?, sharp(20.0, 20.0, 30.0, 30.0)?];
+    let overlapping = [sharp(0.0, 0.0, 20.0, 20.0)?, sharp(10.0, 10.0, 30.0, 30.0)?];
+    for cards in [disjoint, overlapping] {
+        let plan = plan_of(PixelExtent::new(40, 40)?, None, |leaf| {
+            leaf.timed(label, |timed| {
+                timed.grouped(unseen.clone(), |grouped| {
+                    for card in cards {
+                        grouped.fill_rounded_rect(card, red());
+                    }
+                });
+            });
+        })?;
+        let labelled_ops: usize = (plan.passes().iter())
+            .filter(|pass| pass.timing_labels().contains(&label))
+            .filter_map(|pass| match pass {
+                PassKind::Geometry(geometry) => Some(plan.batches_of(geometry)),
+                PassKind::BackdropBlur(_) | PassKind::CompositeTarget(_) => None,
+            })
+            .flatten()
+            .map(|batch| plan.ops_of(batch).len())
+            .sum();
+        assert_eq!(plan.metrics().culled_count, 0);
+        assert_eq!(labelled_ops, cards.len());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_timed_scope_drawn_first_on_a_target_leaves_the_start_of_that_target_outside_its_label()
+-> Result<(), DrawError> {
+    let label = TimingLabel::numbered(4);
+    let half = Group::with_opacity(UnitInterval::new(0.5)?);
+    let overlapping = [sharp(0.0, 0.0, 20.0, 20.0)?, sharp(10.0, 10.0, 30.0, 30.0)?];
+    let plan = plan_of(PixelExtent::new(40, 40)?, None, |leaf| {
+        leaf.timed(label, |timed| {
+            timed.fill_rounded_rect(overlapping[0], red());
+        });
+        leaf.grouped(half, |grouped| {
+            grouped.timed(label, |timed| {
+                for card in overlapping {
+                    timed.fill_rounded_rect(card, red());
+                }
+            });
+        });
+    })?;
+    let starts: Vec<_> = (plan.passes().iter())
+        .filter_map(|pass| match pass {
+            PassKind::Geometry(geometry) => geometry
+                .start()
+                .map(|_| (geometry.target(), pass.timing_labels().to_vec())),
+            PassKind::BackdropBlur(_) | PassKind::CompositeTarget(_) => None,
+        })
+        .collect();
+    let nested = WorkingTargetId::ROOT.nested();
+    assert_eq!(starts, [(WorkingTargetId::ROOT, vec![]), (nested, vec![])]);
+    assert!(
+        (plan.passes().iter())
+            .any(|pass| pass.timing_labels() == [label] && pass.deepest_target() == nested),
+        "{:?}",
+        plan.passes()
+    );
     Ok(())
 }

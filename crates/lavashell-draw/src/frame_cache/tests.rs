@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::FrameCache;
+use std::cell::Cell;
+
+#[test]
+fn a_value_asked_for_in_this_or_the_last_frame_is_kept_and_any_other_is_made_again() {
+    let made = Cell::new(0);
+    let mut cache = FrameCache::default();
+    let ask = |cache: &mut FrameCache<&str, usize>, key| {
+        *cache.get_or_insert_with(key, |_| {
+            made.set(made.get() + 1);
+            made.get()
+        })
+    };
+    let first = ask(&mut cache, "kept");
+    assert_eq!(ask(&mut cache, "dropped"), first + 1);
+    assert_eq!(ask(&mut cache, "kept"), first);
+    cache.start_frame();
+    assert_eq!(ask(&mut cache, "kept"), first);
+    cache.start_frame();
+    cache.start_frame();
+    assert_eq!(ask(&mut cache, "kept"), first + 2);
+    assert_eq!(ask(&mut cache, "dropped"), first + 3);
+}

@@ -1,0 +1,470 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use crate::DrawError;
+use crate::geometry::PixelExtent;
+use crate::glyph::{GlyphFaceId, GlyphMaskKind, SubpixelOrigin};
+use crate::scalar::PositiveScalar;
+
+#[derive(Debug, thiserror::Error)]
+enum AtlasTestFailure {
+    #[error(transparent)]
+    Draw(#[from] DrawError),
+    #[error(transparent)]
+    Full(#[from] GlyphAtlasFull),
+    #[error("the test has no {0}")]
+    Missing(&'static str),
+}
+
+struct Device {
+    largest_image_side: u32,
+    frames: FramesInFlight,
+    spare_memory_bytes: Option<u64>,
+}
+
+impl Device {
+    fn drawing(&mut self, drawing: u64, first_unfinished: u64) -> Result<(), DrawError> {
+        self.frames = FramesInFlight::new(drawing, first_unfinished)?;
+        Ok(())
+    }
+}
+
+impl GlyphAtlasHost for Device {
+    fn largest_image_side(&self) -> u32 {
+        self.largest_image_side
+    }
+
+    fn frames_in_flight(&self) -> FramesInFlight {
+        self.frames
+    }
+
+    fn spare_memory_bytes(&self) -> Option<u64> {
+        self.spare_memory_bytes
+    }
+}
+
+fn device(largest_image_side: u32, spare_gray_pages: u64) -> Device {
+    Device {
+        largest_image_side,
+        frames: FramesInFlight::default(),
+        spare_memory_bytes: Some(spare_gray_pages * u64::from(largest_image_side).pow(2)),
+    }
+}
+
+fn roomy_atlas(page_side: u32) -> GlyphAtlas {
+    GlyphAtlas::new(&device(page_side, 64))
+}
+
+fn face() -> Result<GlyphFaceId, AtlasTestFailure> {
+    GlyphFaceId::next().ok_or(AtlasTestFailure::Missing("face id"))
+}
+
+fn key(face: GlyphFaceId, glyph: u32, kind: GlyphMaskKind) -> Result<GlyphMaskKey, DrawError> {
+    Ok(GlyphMaskKey {
+        face,
+        glyph,
+        size: PositiveScalar::new(12.0)?,
+        subpixel: SubpixelOrigin::Zero,
+        kind,
+    })
+}
+
+fn gray(width: u32, height: u32) -> Result<GlyphMask, DrawError> {
+    let extent = PixelExtent::new(width, height)?;
+    GlyphMask::new(
+        0,
+        0,
+        extent,
+        GlyphMaskPixels::R8(vec![255; extent.pixel_count()]),
+    )
+}
+
+fn uploaded(placement: AtlasPlacement) -> Option<AtlasSlot> {
+    match placement {
+        AtlasPlacement::Uploaded(slot) => Some(slot),
+        AtlasPlacement::Resident(_) | AtlasPlacement::LargerThanAPage => None,
+    }
+}
+
+fn overlaps(one: AtlasSlot, other: AtlasSlot) -> bool {
+    one.format == other.format
+        && one.page == other.page
+        && one.left < other.left + other.width
+        && other.left < one.left + one.width
+        && one.top < other.top + other.height
+        && other.top < one.top + one.height
+}
+
+#[test]
+fn a_mask_uploads_once_and_stays_resident_under_its_key() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let mut atlas = roomy_atlas(64);
+    let first = atlas.place(key(face, 1, GlyphMaskKind::Grayscale)?, &gray(8, 10)?)?;
+    let again = atlas.place(key(face, 1, GlyphMaskKind::Grayscale)?, &gray(8, 10)?)?;
+    let slot = uploaded(first).ok_or(AtlasTestFailure::Missing("uploaded slot"))?;
+    assert_eq!(again, AtlasPlacement::Resident(slot));
+    Ok(())
+}
+
+#[test]
+fn a_resident_mask_is_found_by_its_key_with_the_offset_of_its_mask() -> Result<(), AtlasTestFailure>
+{
+    let face = face()?;
+    let mut atlas = roomy_atlas(64);
+    let (placed, unknown) = (
+        key(face, 1, GlyphMaskKind::Grayscale)?,
+        key(face, 2, GlyphMaskKind::Grayscale)?,
+    );
+    let extent = PixelExtent::new(3, 4)?;
+    let below_and_left = GlyphMask::new(-1, -3, extent, GlyphMaskPixels::R8(vec![9; 12]))?;
+    let slot = uploaded(atlas.place(placed, &below_and_left)?)
+        .ok_or(AtlasTestFailure::Missing("uploaded slot"))?;
+    assert_eq!([slot.mask_left, slot.mask_top], [-1, -3]);
+    assert_eq!(atlas.resident(&placed), Some(slot));
+    assert_eq!(atlas.resident(&unknown), None);
+    Ok(())
+}
+
+#[test]
+fn a_mask_of_a_committed_frame_stays_resident_in_later_frames() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let device = device(64, 64);
+    let mut atlas = GlyphAtlas::new(&device);
+    let mask = key(face, 1, GlyphMaskKind::Grayscale)?;
+    let slot = uploaded(atlas.place(mask, &gray(8, 10)?)?)
+        .ok_or(AtlasTestFailure::Missing("uploaded slot"))?;
+    atlas.commit_frame();
+    atlas.start_frame(&device);
+    assert_eq!(
+        atlas.place(mask, &gray(8, 10)?)?,
+        AtlasPlacement::Resident(slot)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mask_of_a_frame_never_committed_uploads_again_into_its_slot() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let device = device(64, 64);
+    let mut atlas = GlyphAtlas::new(&device);
+    let mask = key(face, 1, GlyphMaskKind::Grayscale)?;
+    let slot = uploaded(atlas.place(mask, &gray(8, 10)?)?)
+        .ok_or(AtlasTestFailure::Missing("uploaded slot"))?;
+    atlas.start_frame(&device);
+    assert_eq!(atlas.resident(&mask), None);
+    assert_eq!(
+        atlas.place(mask, &gray(8, 10)?)?,
+        AtlasPlacement::Uploaded(slot)
+    );
+    assert_eq!(atlas.resident(&mask), Some(slot));
+    Ok(())
+}
+
+#[test]
+fn a_mask_goes_onto_the_lowest_shelf_with_room_for_it() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let mut atlas = roomy_atlas(64);
+    let mut place = |glyph: u32, width: u32, height: u32| -> Result<AtlasSlot, AtlasTestFailure> {
+        let placement = atlas.place(
+            key(face, glyph, GlyphMaskKind::Grayscale)?,
+            &gray(width, height)?,
+        )?;
+        uploaded(placement).ok_or(AtlasTestFailure::Missing("uploaded slot"))
+    };
+    let tall = place(1, 24, 20)?;
+    let low = place(2, 16, 10)?;
+    assert_eq!((low.page, low.top), (tall.page, tall.height));
+    let small = place(3, 6, 8)?;
+    assert_eq!((small.page, small.top), (low.page, low.top));
+    Ok(())
+}
+
+#[test]
+fn masks_that_fill_a_page_spread_over_pages_without_overlapping() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let mut atlas = roomy_atlas(32);
+    let mut slots = Vec::new();
+    for glyph in 0..20 {
+        let placement = atlas.place(key(face, glyph, GlyphMaskKind::Grayscale)?, &gray(10, 12)?)?;
+        slots.extend(uploaded(placement));
+    }
+    assert_eq!(slots.len(), 20);
+    assert!(atlas.page_count(AtlasFormat::R8) > 1);
+    for (index, slot) in slots.iter().enumerate() {
+        let side =
+            (atlas.page_side(slot.format, slot.page)).ok_or(AtlasTestFailure::Missing("page"))?;
+        assert!(slot.left + slot.width <= side && slot.top + slot.height <= side);
+        assert_eq!(slot.page_side, side);
+        assert!(
+            !slots[index + 1..]
+                .iter()
+                .any(|other| overlaps(*slot, *other))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn subpixel_masks_go_to_pages_of_their_own_format() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let mut atlas = roomy_atlas(32);
+    let extent = PixelExtent::new(4, 4)?;
+    let subpixel = GlyphMask::new(0, 0, extent, GlyphMaskPixels::Rgba8(vec![[255; 4]; 16]))?;
+    let placed = atlas.place(key(face, 1, GlyphMaskKind::SubpixelRgb)?, &subpixel)?;
+    assert_eq!(
+        uploaded(placed).map(|slot| slot.format),
+        Some(AtlasFormat::Rgba8)
+    );
+    assert_eq!(atlas.page_count(AtlasFormat::R8), 0);
+    Ok(())
+}
+
+#[test]
+fn the_largest_image_side_of_the_device_caps_the_page_side() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    for (largest_image_side, fits) in [(16, false), (32, true)] {
+        let mut atlas = roomy_atlas(largest_image_side);
+        let placed = atlas.place(key(face, 1, GlyphMaskKind::Grayscale)?, &gray(17, 4)?)?;
+        assert_eq!(
+            placed != AtlasPlacement::LargerThanAPage,
+            fits,
+            "{largest_image_side}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_slot_is_not_reused_while_a_frame_in_flight_can_read_it() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let mut device = device(16, 1);
+    let mut atlas = GlyphAtlas::new(&device);
+    let idle = key(face, 1, GlyphMaskKind::Grayscale)?;
+    let used = key(face, 2, GlyphMaskKind::Grayscale)?;
+    let next = key(face, 3, GlyphMaskKind::Grayscale)?;
+    let idle_slot = uploaded(atlas.place(idle, &gray(16, 8)?)?);
+    let _used_slot = atlas.place(used, &gray(16, 8)?)?;
+    atlas.commit_frame();
+    device.spare_memory_bytes = Some(0);
+    for frame in 1..3 {
+        device.drawing(frame, 0)?;
+        atlas.start_frame(&device);
+        let _still_resident = atlas.place(used, &gray(16, 8)?)?;
+        assert!(atlas.place(next, &gray(8, 8)?).is_err());
+    }
+    device.drawing(3, 1)?;
+    atlas.start_frame(&device);
+    let _still_resident = atlas.place(used, &gray(16, 8)?)?;
+    let reused = uploaded(atlas.place(next, &gray(8, 8)?)?);
+    assert_eq!(
+        reused.map(|slot| (slot.page, slot.left, slot.top)),
+        idle_slot.map(|slot| (slot.page, slot.left, slot.top))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cell_a_submitted_frame_still_reads_is_not_reused_after_frames_that_failed()
+-> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let mut device = device(16, 1);
+    let mut atlas = GlyphAtlas::new(&device);
+    let submitted = key(face, 1, GlyphMaskKind::Grayscale)?;
+    let shown_every_frame = key(face, 2, GlyphMaskKind::Grayscale)?;
+    let later = key(face, 3, GlyphMaskKind::Grayscale)?;
+    let submitted_slot = uploaded(atlas.place(submitted, &gray(16, 8)?)?);
+    let _uploaded = atlas.place(shown_every_frame, &gray(16, 8)?)?;
+    atlas.commit_frame();
+    device.spare_memory_bytes = Some(0);
+    device.drawing(1, 0)?;
+    for _failed_frame in 0..2 {
+        atlas.start_frame(&device);
+        let _still_resident = atlas.place(shown_every_frame, &gray(16, 8)?)?;
+    }
+    atlas.start_frame(&device);
+    let _still_resident = atlas.place(shown_every_frame, &gray(16, 8)?)?;
+    assert!(atlas.place(later, &gray(16, 8)?).is_err());
+    assert_eq!(atlas.resident(&submitted), submitted_slot);
+    Ok(())
+}
+
+#[test]
+fn a_failed_frame_leaves_residency_as_the_last_submitted_frame_left_it()
+-> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let mut device = device(16, 2);
+    let mut atlas = GlyphAtlas::new(&device);
+    let (kept, also_kept, evicting, also_evicting) = (
+        key(face, 1, GlyphMaskKind::Grayscale)?,
+        key(face, 2, GlyphMaskKind::Grayscale)?,
+        key(face, 3, GlyphMaskKind::Grayscale)?,
+        key(face, 4, GlyphMaskKind::Grayscale)?,
+    );
+    let kept_slot = uploaded(atlas.place(kept, &gray(16, 16)?)?);
+    let also_kept_slot = uploaded(atlas.place(also_kept, &gray(16, 16)?)?);
+    atlas.commit_frame();
+    device.spare_memory_bytes = Some(0);
+    device.drawing(1, 1)?;
+    atlas.start_frame(&device);
+    let _evicts_a_mask_no_frame_reads = atlas.place(evicting, &gray(16, 16)?)?;
+    let _evicts_the_other_one = atlas.place(also_evicting, &gray(16, 16)?)?;
+    assert_eq!(
+        (atlas.resident(&kept), atlas.resident(&also_kept)),
+        (None, None)
+    );
+    atlas.start_frame(&device);
+    assert_eq!(atlas.resident(&evicting), None);
+    assert_eq!(atlas.resident(&also_evicting), None);
+    assert_eq!(atlas.resident(&kept), kept_slot);
+    assert_eq!(atlas.resident(&also_kept), also_kept_slot);
+    assert_eq!(atlas.page_count(AtlasFormat::R8), 2);
+    Ok(())
+}
+
+#[test]
+fn a_page_made_in_a_failed_frame_is_gone_after_it() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let mut device = device(16, 2);
+    let mut atlas = GlyphAtlas::new(&device);
+    let (submitted, failed) = (
+        key(face, 1, GlyphMaskKind::Grayscale)?,
+        key(face, 2, GlyphMaskKind::Grayscale)?,
+    );
+    let submitted_slot = uploaded(atlas.place(submitted, &gray(16, 16)?)?);
+    atlas.commit_frame();
+    device.drawing(1, 0)?;
+    atlas.start_frame(&device);
+    let _on_a_new_page = atlas.place(failed, &gray(16, 16)?)?;
+    assert_eq!(atlas.page_count(AtlasFormat::R8), 2);
+    atlas.start_frame(&device);
+    assert_eq!(atlas.page_count(AtlasFormat::R8), 1);
+    assert_eq!(atlas.resident(&failed), None);
+    assert_eq!(atlas.resident(&submitted), submitted_slot);
+    Ok(())
+}
+
+#[test]
+fn pages_grow_for_a_large_working_set_and_shrink_back_when_it_falls() -> Result<(), AtlasTestFailure>
+{
+    let face = face()?;
+    let mut device = device(16, 8);
+    let mut atlas = GlyphAtlas::new(&device);
+    for glyph in 0..6 {
+        let _uploaded = atlas.place(key(face, glyph, GlyphMaskKind::Grayscale)?, &gray(16, 16)?)?;
+    }
+    atlas.commit_frame();
+    assert_eq!(atlas.page_count(AtlasFormat::R8), 6);
+    let mut pages_at_frame_start = Vec::new();
+    for frame in 1..4 {
+        device.drawing(frame, frame)?;
+        atlas.start_frame(&device);
+        pages_at_frame_start.push(atlas.page_count(AtlasFormat::R8));
+        let _still_resident =
+            atlas.place(key(face, 0, GlyphMaskKind::Grayscale)?, &gray(16, 16)?)?;
+        atlas.commit_frame();
+    }
+    assert_eq!(pages_at_frame_start, [6, 1, 1]);
+    Ok(())
+}
+
+#[test]
+fn a_failed_frame_drops_no_page() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let mut device = device(16, 8);
+    let mut atlas = GlyphAtlas::new(&device);
+    for glyph in 0..3 {
+        let _uploaded = atlas.place(key(face, glyph, GlyphMaskKind::Grayscale)?, &gray(16, 16)?)?;
+    }
+    atlas.commit_frame();
+    for frame in 1..3 {
+        device.drawing(frame, frame)?;
+        atlas.start_frame(&device);
+        let _still_resident =
+            atlas.place(key(face, 0, GlyphMaskKind::Grayscale)?, &gray(16, 16)?)?;
+    }
+    assert_eq!(atlas.page_count(AtlasFormat::R8), 3);
+    Ok(())
+}
+
+#[test]
+fn pages_grow_only_within_the_spare_memory_of_the_device() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let mut atlas = GlyphAtlas::new(&device(16, 2));
+    for glyph in 0..2 {
+        let _uploaded = atlas.place(key(face, glyph, GlyphMaskKind::Grayscale)?, &gray(16, 16)?)?;
+    }
+    let overflow = atlas.place(key(face, 2, GlyphMaskKind::Grayscale)?, &gray(16, 16)?);
+    assert_eq!(
+        overflow,
+        Err(GlyphAtlasFull {
+            format: AtlasFormat::R8,
+            pages: 2,
+            masks_in_frame: 2,
+            page_bytes: 16 * 16,
+            spare_memory_bytes: 0,
+        })
+    );
+    Ok(())
+}
+
+fn page_sides(atlas: &GlyphAtlas) -> Vec<u32> {
+    (0..atlas.page_count(AtlasFormat::R8))
+        .filter_map(|page| atlas.page_side(AtlasFormat::R8, page))
+        .collect()
+}
+
+#[test]
+fn a_few_glyphs_get_small_pages_and_a_large_working_set_larger_ones() -> Result<(), AtlasTestFailure>
+{
+    let face = face()?;
+    let largest_image_side = 4096;
+    let mut atlas = GlyphAtlas::new(&device(largest_image_side, 1));
+    for glyph in 0..3 {
+        let _uploaded = atlas.place(key(face, glyph, GlyphMaskKind::Grayscale)?, &gray(8, 8)?)?;
+    }
+    let three_glyphs_of_64_pixels_fit_a_side_of = 16;
+    let few = page_sides(&atlas);
+    assert!(
+        few.iter()
+            .all(|&side| side <= three_glyphs_of_64_pixels_fit_a_side_of),
+        "{few:?}"
+    );
+    for glyph in 3..400 {
+        let _uploaded = atlas.place(key(face, glyph, GlyphMaskKind::Grayscale)?, &gray(8, 8)?)?;
+    }
+    let many = page_sides(&atlas);
+    assert!(
+        many.iter().all(|&side| side < largest_image_side),
+        "{many:?}"
+    );
+    assert!(
+        many.iter()
+            .any(|&side| side > 2 * three_glyphs_of_64_pixels_fit_a_side_of),
+        "{many:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_atlas_on_a_device_without_a_memory_budget_sizes_pages_by_the_masks_they_hold()
+-> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let largest_image_side = 4096;
+    let mut atlas = GlyphAtlas::new(&Device {
+        largest_image_side,
+        frames: FramesInFlight::default(),
+        spare_memory_bytes: None,
+    });
+    for glyph in 0..4 {
+        let _uploaded = atlas.place(key(face, glyph, GlyphMaskKind::Grayscale)?, &gray(8, 8)?)?;
+    }
+    let four_glyphs_of_64_pixels_fit_a_side_of = 16;
+    let sides = page_sides(&atlas);
+    assert_ne!(sides, Vec::<u32>::new());
+    assert!(
+        sides
+            .iter()
+            .all(|&side| side <= four_glyphs_of_64_pixels_fit_a_side_of),
+        "{sides:?}"
+    );
+    Ok(())
+}

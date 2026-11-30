@@ -15,6 +15,7 @@ enum_with_values! {
         ChangeTheScene,
         ChangeTheStreamProducer,
         RepeatTheTransfer,
+        RepairTheCacheDirectory,
         ReportTheFailure,
     }
 
@@ -52,6 +53,10 @@ impl fmt::Display for NextStep {
                  message describes."
             }
             Self::RepeatTheTransfer => "Copy, paste or drag the data again.",
+            Self::RepairTheCacheDirectory => {
+                "Make the cache directory of the app readable and writable and free space on its \
+                 disk, so that the next start of the app reuses the GPU pipelines it built."
+            }
             Self::ReportTheFailure => "Report the failure with this log.",
         })
     }

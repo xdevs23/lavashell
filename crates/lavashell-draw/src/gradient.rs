@@ -7,6 +7,8 @@ use lavashell_enum_values::enum_with_values;
 use std::f64::consts::TAU;
 use std::iter;
 
+mod collapsed;
+
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum GradientExtend {

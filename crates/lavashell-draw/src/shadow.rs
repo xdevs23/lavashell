@@ -4,7 +4,7 @@ use crate::color::WorkingColor;
 use crate::geometry::{
     AffineTransform, EllipseRadii, NormalizedCornerRadii, PixelRect, RoundedRect,
 };
-use crate::scalar::PositiveScalar;
+use crate::scalar::{NonNegativeScalar, PositiveScalar};
 use crate::shape::RoundedRectShape;
 use lavashell_enum_values::enum_with_values;
 use std::f64::consts::{PI, SQRT_2, TAU};
@@ -66,7 +66,8 @@ impl ShadowParameters {
             reach,
             interior: shadow.interior,
             local_from_device: transform.inverse()?,
-            bounds: transform.transform_rect_bounds(caster.rect().grown(reach)?)?,
+            bounds: transform
+                .transform_rect_bounds(caster.rect().grown(NonNegativeScalar::new(reach)?)?)?,
         };
         Ok((parameters, caster))
     }
@@ -99,27 +100,36 @@ impl ShadowParameters {
     #[must_use]
     pub fn density_at(&self, x: f64, y: f64) -> f64 {
         let (local_x, local_y) = self.local_from_device.apply(x, y);
-        self.density(local_x, local_y, 0.0)
+        self.row(local_y, 0.0)
+            .map_or(0.0, |row| row.density(local_x))
     }
 
-    pub(crate) fn density_over_pixel(&self, pixel: PixelRect) -> f64 {
-        let center = (
-            f64::midpoint(pixel.min_x(), pixel.max_x()),
-            f64::midpoint(pixel.min_y(), pixel.max_y()),
-        );
+    pub(crate) fn device_row(&self, first_pixel: PixelRect) -> DeviceRowDensity<'_> {
+        let [_x_along_the_row, [y_per_device_x, _y_down_the_rows]] =
+            self.local_from_device.linear();
+        if y_per_device_x != 0.0 {
+            return DeviceRowDensity::Slanted(self);
+        }
+        let center = pixel_center(first_pixel);
+        let (_x_of_the_first_pixel, local_y) = self.local_from_device.apply(center.0, center.1);
+        DeviceRowDensity::Level(self.row(local_y, self.pixel_half_width()))
+    }
+
+    fn density_over_pixel(&self, pixel: PixelRect) -> f64 {
+        let center = pixel_center(pixel);
         let (local_x, local_y) = self.local_from_device.apply(center.0, center.1);
+        (self.row(local_y, self.pixel_half_width())).map_or(0.0, |row| row.density(local_x))
+    }
+
+    fn pixel_half_width(&self) -> f64 {
         let [
             [x_per_device_x, x_per_device_y],
             _y_does_not_widen_a_pixel_row,
         ] = self.local_from_device.linear();
-        self.density(
-            local_x,
-            local_y,
-            f64::midpoint(x_per_device_x.abs(), x_per_device_y.abs()),
-        )
+        f64::midpoint(x_per_device_x.abs(), x_per_device_y.abs())
     }
 
-    fn density(&self, x: f64, y: f64, half_width: f64) -> f64 {
+    fn row(&self, y: f64, half_width: f64) -> Option<ShadowRow<'_>> {
         let rect = self.rect;
         let radii = self.radii;
         let (low, high) = (
@@ -127,7 +137,7 @@ impl ShadowParameters {
             (y + self.reach).min(rect.max_y()),
         );
         if high <= low {
-            return 0.0;
+            return None;
         }
         let straight_top = rect.min_y() + radii.top_left().y().max(radii.top_right().y());
         let straight_bottom = rect.max_y() - radii.bottom_left().y().max(radii.bottom_right().y());
@@ -142,20 +152,25 @@ impl ShadowParameters {
         ]
         .map(|edge| edge.clamp(low, high));
         breaks.sort_by(f64::total_cmp);
-        let density: f64 = (breaks.windows(2))
+        let windows = (breaks.windows(2))
             .filter(|window| window[1] > window[0])
             .map(|window| {
                 let (from, to) = (window[0], window[1]);
                 let middle = f64::midpoint(from, to);
                 if straight_top <= middle && middle <= straight_bottom {
-                    self.x_share(x, half_width, rect.min_x(), rect.max_x())
-                        * self.gaussian_interval(y, from, to)
+                    ShadowWindow::Straight {
+                        interval: self.gaussian_interval(y, from, to),
+                    }
                 } else {
-                    self.curved_window_integral(x, y, half_width, (from, to))
+                    self.curved_window(y, (from, to))
                 }
             })
-            .sum();
-        density.clamp(0.0, 1.0)
+            .collect();
+        Some(ShadowRow {
+            parameters: self,
+            half_width,
+            windows,
+        })
     }
 
     fn scale(&self) -> f64 {
@@ -172,38 +187,103 @@ impl ShadowParameters {
             return self.gaussian_interval(x, low, high);
         }
         let scale = self.scale();
-        let erf_integral = |u: f64| u * libm::erf(u) + libm::exp(-u * u) / libm::sqrt(PI);
+        let root_of_pi = libm::sqrt(PI);
+        let erf_integral = |u: f64| u * libm::erf(u) + libm::exp(-u * u) / root_of_pi;
         let (left, right) = (x - half_width, x + half_width);
         let through =
             |edge: f64| erf_integral((edge - left) * scale) - erf_integral((edge - right) * scale);
         0.5 * (through(high) - through(low)) / (scale * 2.0 * half_width)
     }
 
-    fn curved_window_integral(
-        &self,
-        x: f64,
-        y: f64,
-        half_width: f64,
-        (from, to): (f64, f64),
-    ) -> f64 {
+    fn curved_window(&self, y: f64, (from, to): (f64, f64)) -> ShadowWindow {
         let sigma = self.sigma.get();
         let (middle, half) = (f64::midpoint(from, to), 0.5 * (to - from));
         let normalization = 1.0 / (libm::sqrt(TAU) * sigma);
-        let sum: f64 = (GAUSS_LEGENDRE_8.iter())
+        let nodes = (GAUSS_LEGENDRE_8.iter())
             .filter_map(|&(node, weight)| {
                 let at = middle + half * node;
                 let (low, high) = rounded_rect_x_span(at, self.rect, self.radii);
                 (high > low).then(|| {
                     let offset = (at - y) / sigma;
-                    weight
-                        * self.x_share(x, half_width, low, high)
-                        * normalization
-                        * libm::exp(-0.5 * offset * offset)
+                    CurvedNode {
+                        weight,
+                        normalization,
+                        gaussian: libm::exp(-0.5 * offset * offset),
+                        span: (low, high),
+                    }
                 })
             })
-            .sum();
-        sum * half
+            .collect();
+        ShadowWindow::Curved { half, nodes }
     }
+}
+
+pub(crate) enum DeviceRowDensity<'p> {
+    Level(Option<ShadowRow<'p>>),
+    Slanted(&'p ShadowParameters),
+}
+
+pub(crate) struct ShadowRow<'p> {
+    parameters: &'p ShadowParameters,
+    half_width: f64,
+    windows: Vec<ShadowWindow>,
+}
+
+enum ShadowWindow {
+    Straight { interval: f64 },
+    Curved { half: f64, nodes: Vec<CurvedNode> },
+}
+
+struct CurvedNode {
+    weight: f64,
+    normalization: f64,
+    gaussian: f64,
+    span: (f64, f64),
+}
+
+impl DeviceRowDensity<'_> {
+    pub(crate) fn over_pixel(&self, pixel: PixelRect) -> f64 {
+        match self {
+            Self::Level(row) => row.as_ref().map_or(0.0, |row| {
+                let center = pixel_center(pixel);
+                let (local_x, _y_of_the_whole_row) =
+                    row.parameters.local_from_device.apply(center.0, center.1);
+                row.density(local_x)
+            }),
+            Self::Slanted(parameters) => parameters.density_over_pixel(pixel),
+        }
+    }
+}
+
+impl ShadowRow<'_> {
+    fn density(&self, x: f64) -> f64 {
+        let parameters = self.parameters;
+        let share = |(low, high): (f64, f64)| parameters.x_share(x, self.half_width, low, high);
+        let rect = parameters.rect;
+        let density: f64 = (self.windows.iter())
+            .map(|window| match window {
+                ShadowWindow::Straight { interval } => {
+                    share((rect.min_x(), rect.max_x())) * interval
+                }
+                ShadowWindow::Curved { half, nodes } => {
+                    let sum: f64 = (nodes.iter())
+                        .map(|node| {
+                            node.weight * share(node.span) * node.normalization * node.gaussian
+                        })
+                        .sum();
+                    sum * half
+                }
+            })
+            .sum();
+        density.clamp(0.0, 1.0)
+    }
+}
+
+fn pixel_center(pixel: PixelRect) -> (f64, f64) {
+    (
+        f64::midpoint(pixel.min_x(), pixel.max_x()),
+        f64::midpoint(pixel.min_y(), pixel.max_y()),
+    )
 }
 
 fn rounded_rect_x_span(y: f64, rect: PixelRect, radii: NormalizedCornerRadii) -> (f64, f64) {

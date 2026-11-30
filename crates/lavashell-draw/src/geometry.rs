@@ -6,6 +6,29 @@ use std::ops::Range;
 
 pub const LARGEST_FRAMEBUFFER_PX: u32 = 16_384;
 
+pub fn pixel_at_or_below(value: f64) -> Result<i32, DrawError> {
+    let reach = LARGEST_FRAMEBUFFER_PX;
+    let shifted = whole_number_at_or_below(value + f64::from(reach), 2 * reach)
+        .ok_or(DrawError::GeometryOverflow)?;
+    i32::try_from(i64::from(shifted) - i64::from(reach))
+        .map_err(|_beyond_the_framebuffer| DrawError::GeometryOverflow)
+}
+
+#[cfg(target_pointer_width = "64")]
+pub(crate) const fn widen(value: u32) -> usize {
+    let [b0, b1, b2, b3] = value.to_le_bytes();
+    usize::from_le_bytes([b0, b1, b2, b3, 0, 0, 0, 0])
+}
+
+#[cfg(target_pointer_width = "32")]
+pub(crate) const fn widen(value: u32) -> usize {
+    usize::from_le_bytes(value.to_le_bytes())
+}
+
+pub(crate) fn pixel_at_or_above(value: f64) -> Result<i32, DrawError> {
+    pixel_at_or_below(-value).map(|below| -below)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VectorPoint {
     x: f64,
@@ -78,7 +101,12 @@ impl PixelExtent {
 
     #[must_use]
     pub const fn pixel_index(self, x: u32, y: u32) -> usize {
-        (y as usize) * (self.width as usize) + (x as usize)
+        widen(y) * widen(self.width) + widen(x)
+    }
+
+    #[must_use]
+    pub fn row_offsets(self, y: u32) -> Range<usize> {
+        self.pixel_index(0, y)..self.pixel_index(self.width, y)
     }
 
     pub fn pixels(self) -> impl Iterator<Item = (u32, u32)> {
@@ -92,7 +120,7 @@ impl PixelExtent {
 
     #[must_use]
     pub const fn pixel_count(self) -> usize {
-        (self.width as usize) * (self.height as usize)
+        widen(self.width) * widen(self.height)
     }
 }
 
@@ -102,13 +130,18 @@ impl fmt::Display for PixelExtent {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PixelRange {
     pub columns: Range<u32>,
     pub rows: Range<u32>,
 }
 
 impl PixelRange {
+    #[must_use]
+    pub fn column_offsets(&self) -> Range<usize> {
+        widen(self.columns.start)..widen(self.columns.end)
+    }
+
     #[must_use]
     pub fn pixel_count(&self) -> usize {
         let count = |range: &std::ops::Range<u32>| range.len();
@@ -173,6 +206,15 @@ impl PixelRect {
             },
         );
         Self::computed(min_x, min_y, max_x, max_y)
+    }
+
+    pub(crate) fn translated(self, [x, y]: [f64; 2]) -> Self {
+        Self {
+            min_x: self.min_x + x,
+            min_y: self.min_y + y,
+            max_x: self.max_x + x,
+            max_y: self.max_y + y,
+        }
     }
 
     #[must_use]
@@ -265,7 +307,8 @@ impl PixelRect {
         }
     }
 
-    pub(crate) fn grown(self, margin: f64) -> Result<Self, DrawError> {
+    pub fn grown(self, margin: NonNegativeScalar) -> Result<Self, DrawError> {
+        let margin = margin.get();
         Self::computed(
             self.min_x - margin,
             self.min_y - margin,
@@ -277,7 +320,8 @@ impl PixelRect {
     pub(crate) fn grown_within(self, margin: f64, extent: PixelExtent) -> Result<Self, DrawError> {
         let (full, grown) = (
             Self::from_extent(extent),
-            self.grown(margin)?.covered_pixels(),
+            self.grown(NonNegativeScalar::new(margin)?)?
+                .covered_pixels(),
         );
         Self::computed(
             grown.min_x.max(full.min_x),
@@ -575,6 +619,16 @@ impl AffineTransform {
     #[must_use]
     pub const fn linear(self) -> [[f64; 2]; 2] {
         [[self.m[0], self.m[2]], [self.m[1], self.m[3]]]
+    }
+
+    pub(crate) fn largest_stretch(self) -> f64 {
+        let [[a, c], [b, d]] = self.linear();
+        f64::midpoint(libm::hypot(a + d, c - b), libm::hypot(a - d, c + b))
+    }
+
+    pub(crate) fn largest_stretch_bound(self) -> f64 {
+        let [a, b, c, d] = [self.m[0], self.m[1], self.m[2], self.m[3]];
+        libm::sqrt(a * a + b * b + c * c + d * d)
     }
 
     #[must_use]

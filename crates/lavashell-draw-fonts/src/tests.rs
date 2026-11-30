@@ -170,6 +170,23 @@ fn a_family_instances_a_variable_face_at_the_requested_weight() -> Result<(), Te
 }
 
 #[test]
+fn the_font_of_an_instance_draws_at_the_location_of_the_instance() -> Result<(), TestError> {
+    let fonts = registered("probe", VARIABLE_FONT)?;
+    let family = fonts.family("probe").found;
+    let advance = |weight| {
+        let font = (family.as_ref())
+            .and_then(|family| family.instance(weighing(FaceWeight::new(weight))))
+            .map(|instance| instance.font())?;
+        let glyph = font.charmap().map_unicode('W')?;
+        Some(font.glyph_metrics().h_advance(glyph))
+    };
+    let (regular, heavy) = (advance(400.0), advance(800.0));
+    assert!(regular.is_some() && heavy.is_some());
+    assert!(regular < heavy, "{regular:?} {heavy:?}");
+    Ok(())
+}
+
+#[test]
 fn an_instance_at_the_default_weight_of_a_variable_face_leaves_the_weight_axis_unset()
 -> Result<(), TestError> {
     let faces = read_faces(VARIABLE_FONT)?;

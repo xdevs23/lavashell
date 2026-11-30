@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AxisTag(pub [u8; 4]);
@@ -36,3 +37,10 @@ impl PartialEq for AxisSetting {
 }
 
 impl Eq for AxisSetting {}
+
+impl Hash for AxisSetting {
+    fn hash<State: Hasher>(&self, state: &mut State) {
+        self.axis.hash(state);
+        self.value.to_bits().hash(state);
+    }
+}

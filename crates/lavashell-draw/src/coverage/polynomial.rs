@@ -1,7 +1,41 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std::iter;
 use std::ops::{Add, Mul, Sub};
 
-const MAX_DEGREE: usize = 4;
+pub(super) const MAX_DEGREE: usize = 4;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Roots {
+    values: [f64; MAX_DEGREE],
+    count: usize,
+}
+
+impl Roots {
+    fn push(&mut self, root: f64) {
+        self.values[self.count] = root;
+        self.count += 1;
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = f64> + '_ {
+        self.values[..self.count].iter().copied()
+    }
+
+    pub(super) fn shifted(mut self, by: f64) -> Self {
+        for root in &mut self.values[..self.count] {
+            *root += by;
+        }
+        self
+    }
+}
+
+impl IntoIterator for Roots {
+    type Item = f64;
+    type IntoIter = iter::Take<std::array::IntoIter<f64, MAX_DEGREE>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.values.into_iter().take(self.count)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Polynomial([f64; MAX_DEGREE + 1]);
@@ -37,7 +71,8 @@ impl Polynomial {
         ])
     }
 
-    pub(super) fn roots_between(self, low: f64, high: f64, roots: &mut Vec<f64>) {
+    pub(super) fn roots_between(self, low: f64, high: f64) -> Roots {
+        let mut roots = Roots::default();
         match self.degree() {
             None | Some(0) => {}
             Some(1) => {
@@ -47,16 +82,18 @@ impl Polynomial {
                 }
             }
             Some(_) => {
-                let mut bounds = vec![low];
-                self.derivative().roots_between(low, high, &mut bounds);
-                bounds.push(high);
-                roots.extend(
-                    bounds
-                        .windows(2)
-                        .filter_map(|window| self.sign_change_between(window[0], window[1])),
-                );
+                let turns = self.derivative().roots_between(low, high);
+                let bounds = iter::once(low)
+                    .chain(turns.iter())
+                    .zip(turns.iter().chain(iter::once(high)));
+                for (from, to) in bounds {
+                    if let Some(root) = self.sign_change_between(from, to) {
+                        roots.push(root);
+                    }
+                }
             }
         }
+        roots
     }
 
     fn sign_change_between(self, mut low: f64, mut high: f64) -> Option<f64> {

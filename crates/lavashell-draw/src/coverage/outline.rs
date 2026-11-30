@@ -107,23 +107,6 @@ impl ConvexOutline {
     pub fn pieces(&self) -> &[OutlinePiece] {
         &self.pieces
     }
-
-    pub(crate) fn breaks(&self) -> impl Iterator<Item = f64> + '_ {
-        self.pieces.iter().flat_map(|piece| [piece.low, piece.high])
-    }
-
-    pub(super) fn span_at(&self, y: f64) -> Option<(OutlineEdge, OutlineEdge)> {
-        let mut crossing = (self.pieces.iter())
-            .filter(|piece| piece.low < y && y < piece.high)
-            .map(|piece| (piece.edge.x_at(y), piece.edge));
-        let first = crossing.next()?;
-        let second = crossing.next()?;
-        Some(if first.0 <= second.0 {
-            (first.1, second.1)
-        } else {
-            (second.1, first.1)
-        })
-    }
 }
 
 fn push_piece(pieces: &mut Vec<OutlinePiece>, first_y: f64, last_y: f64, edge: OutlineEdge) {

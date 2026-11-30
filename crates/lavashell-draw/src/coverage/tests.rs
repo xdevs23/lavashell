@@ -7,8 +7,11 @@ use crate::geometry::{
 };
 use crate::paint::Paint;
 use crate::path::{FillRule, FlatSegment, PathCommand, PathContour, PathData, flatten_path};
+use crate::placement::Placement;
 use crate::primitive::{LoweringScope, PathCache, PrimitiveOp};
+use crate::scalar::PositiveScalar;
 use crate::scene::PrimitiveCommand;
+use crate::shadow::{RoundedShadow, ShadowInterior};
 use crate::shape::{ClipStack, RoundedRectShape, ShapeArena};
 use std::ops::Range;
 use std::sync::Arc;
@@ -68,6 +71,7 @@ fn coverage_of_command(
     let scope = LoweringScope {
         transform,
         clip: clipped_by(&mut shapes, clips),
+        leaf: None,
     };
     let op = PrimitiveOp::lower(command, scope, &mut shapes, &mut PathCache::default())?;
     let op = op.ok_or(CoverageTestFailure::NothingLowered)?;
@@ -77,7 +81,7 @@ fn coverage_of_command(
 fn coverage_inside(fill: &RoundedRectShape, clips: &[RoundedRectShape]) -> PixelCoverage {
     let mut shapes = ShapeArena::default();
     let clip = clipped_by(&mut shapes, clips);
-    PixelCoverage::of_region(fill, clip, &shapes)
+    PixelCoverage::of_region(fill, clip, Placement::ROOT, &shapes)
 }
 
 fn unpainted() -> Paint {
@@ -539,5 +543,90 @@ fn band_coverage_is_zero_in_the_center_and_one_in_the_wall() -> Result<(), Cover
     let (center, wall) = (row.at(30), row.at(11));
     assert!(center.abs() < EXACT_BOUND, "center {center}");
     assert!((wall - 1.0).abs() < EXACT_BOUND, "wall {wall}");
+    Ok(())
+}
+
+#[test]
+fn a_shape_placed_in_a_leaf_under_a_clip_covers_what_it_covers_drawn_in_place()
+-> Result<(), CoverageTestFailure> {
+    let (radii, edges) = (CornerRadii::uniform(6.0)?, [0.0, 0.0, 20.0, 16.0]);
+    let placed_at = AffineTransform::translation(10.25, 6.5)?;
+    let clip = shape(
+        [4.5, 3.25, 26.0, 18.75],
+        CornerRadii::uniform(8.0)?,
+        AffineTransform::IDENTITY,
+    )?;
+    let mut shapes = ShapeArena::default();
+    let scope = LoweringScope {
+        transform: placed_at,
+        clip: clipped_by(&mut shapes, &[clip]),
+        leaf: None,
+    };
+    let command = PrimitiveCommand::FillRoundedRect {
+        shape: rounded(edges, radii)?,
+        paint: unpainted(),
+    };
+    let op = PrimitiveOp::lower(
+        &command,
+        scope.entering_leaf()?,
+        &mut shapes,
+        &mut PathCache::default(),
+    )?;
+    let placed =
+        PixelCoverage::of_primitive(&op.ok_or(CoverageTestFailure::NothingLowered)?, &shapes);
+    let fill = shape(edges, radii, placed_at)?;
+    let in_place = coverage_inside(&fill, &[clip]);
+    let (alone, around) = (coverage_inside(&fill, &[]), coverage_inside(&clip, &[]));
+    let mut both_edges_partial = 0_usize;
+    for y in 0..32 {
+        for x in 0..32 {
+            let covered = placed.row(y).at(x);
+            let expected = in_place.row(y).at(x);
+            assert!(
+                (covered - expected).abs() <= EXACT_BOUND,
+                "({x}, {y}): {covered} placed, {expected} in place"
+            );
+            let product = alone.row(y).at(x) * around.row(y).at(x);
+            both_edges_partial += usize::from((product - expected).abs() > EXACT_BOUND);
+        }
+    }
+    assert!(both_edges_partial > 0);
+    Ok(())
+}
+
+#[test]
+fn a_shadow_placed_in_a_leaf_covers_what_it_covers_drawn_in_place()
+-> Result<(), CoverageTestFailure> {
+    let placed_at = AffineTransform::translation(10.25, 6.5)?;
+    let command = PrimitiveCommand::RoundedShadow(RoundedShadow {
+        caster: rounded([0.0, 0.0, 20.0, 16.0], CornerRadii::uniform(6.0)?)?,
+        sigma: PositiveScalar::new(3.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 255),
+        interior: ShadowInterior::Drawn,
+    });
+    let mut shapes = ShapeArena::default();
+    let scope = LoweringScope {
+        transform: placed_at,
+        clip: None,
+        leaf: None,
+    };
+    let op = PrimitiveOp::lower(
+        &command,
+        scope.entering_leaf()?,
+        &mut shapes,
+        &mut PathCache::default(),
+    )?;
+    let placed =
+        PixelCoverage::of_primitive(&op.ok_or(CoverageTestFailure::NothingLowered)?, &shapes);
+    let in_place = coverage_of_command(&command, placed_at, &[])?;
+    for y in 0..48 {
+        for x in 0..48 {
+            let (covered, expected) = (placed.row(y).at(x), in_place.row(y).at(x));
+            assert!(
+                (covered - expected).abs() <= EXACT_BOUND,
+                "({x}, {y}): {covered} placed, {expected} in place"
+            );
+        }
+    }
     Ok(())
 }

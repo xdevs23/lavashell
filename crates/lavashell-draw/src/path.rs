@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
-use crate::geometry::{AffineTransform, LARGEST_FRAMEBUFFER_PX, VectorPoint};
+use crate::coverage::inside_spans;
+use crate::geometry::{
+    AffineTransform, LARGEST_FRAMEBUFFER_PX, PixelExtent, PixelRect, VectorPoint,
+};
 use crate::scalar::{require_finite, whole_number_at_or_below};
 use lavashell_enum_values::enum_with_values;
 use std::f64::consts::SQRT_2;
+use std::ops::Range;
 
 pub const FLATTENING_TOLERANCE_PX: f64 = 0.05;
 
@@ -60,6 +64,11 @@ impl PathContour {
     }
 }
 
+struct CellBand {
+    rows: Range<u32>,
+    runs: Vec<(f64, f64)>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PathData {
     contours: Vec<PathContour>,
@@ -75,6 +84,107 @@ impl PathData {
     pub fn contours(&self) -> &[PathContour] {
         &self.contours
     }
+
+    pub fn cells_inside(
+        &self,
+        cells: PixelExtent,
+        rule: FillRule,
+    ) -> Result<Vec<PixelRect>, DrawError> {
+        let segments = flatten_path(self, AffineTransform::IDENTITY)?;
+        let width = f64::from(cells.width());
+        let first_cell_centred_beyond = |x: f64| (libm::floor(x - 0.5) + 1.0).clamp(0.0, width);
+        let mut bands: Vec<CellBand> = Vec::new();
+        for row in 0..cells.height() {
+            let runs: Vec<(f64, f64)> = inside_spans(&segments, rule, f64::from(row) + 0.5)
+                .into_iter()
+                .map(|(left, right)| {
+                    (
+                        first_cell_centred_beyond(left),
+                        first_cell_centred_beyond(right),
+                    )
+                })
+                .filter(|(left, right)| left < right)
+                .collect();
+            match bands.last_mut() {
+                Some(above) if above.runs == runs => above.rows.end = row + 1,
+                _ => bands.push(CellBand {
+                    rows: row..row + 1,
+                    runs,
+                }),
+            }
+        }
+        (bands.iter())
+            .flat_map(|band| {
+                let (top, bottom) = (f64::from(band.rows.start), f64::from(band.rows.end));
+                (band.runs.iter())
+                    .map(move |&(left, right)| PixelRect::from_edges(left, top, right, bottom))
+            })
+            .collect()
+    }
+
+    pub(crate) fn bounds_under(&self, transform: AffineTransform) -> Result<PixelRect, DrawError> {
+        PixelRect::bounding(
+            (self.contours.iter())
+                .flat_map(|contour| contour.commands.iter().flat_map(command_points))
+                .map(|point| transform.apply(point.x(), point.y())),
+        )
+    }
+
+    pub(crate) fn kurbo_elements(&self) -> impl Iterator<Item = kurbo::PathEl> + '_ {
+        let point = |p: VectorPoint| kurbo::Point::new(p.x(), p.y());
+        (self.contours.iter())
+            .flat_map(|contour| contour.commands.iter())
+            .map(move |command| match *command {
+                PathCommand::MoveTo(to) => kurbo::PathEl::MoveTo(point(to)),
+                PathCommand::LineTo(to) => kurbo::PathEl::LineTo(point(to)),
+                PathCommand::QuadTo(control, to) => {
+                    kurbo::PathEl::QuadTo(point(control), point(to))
+                }
+                PathCommand::CubicTo(first, second, to) => {
+                    kurbo::PathEl::CurveTo(point(first), point(second), point(to))
+                }
+                PathCommand::Close => kurbo::PathEl::ClosePath,
+            })
+    }
+
+    pub(crate) fn from_kurbo(path: &kurbo::BezPath) -> Result<Self, DrawError> {
+        let point = |p: kurbo::Point| VectorPoint::new(p.x, p.y);
+        let mut contours = Vec::new();
+        let mut commands = Vec::new();
+        for element in path.elements() {
+            let command = match *element {
+                kurbo::PathEl::MoveTo(to) => {
+                    if !commands.is_empty() {
+                        contours.push(PathContour::new(std::mem::take(&mut commands)));
+                    }
+                    PathCommand::MoveTo(point(to)?)
+                }
+                kurbo::PathEl::LineTo(to) => PathCommand::LineTo(point(to)?),
+                kurbo::PathEl::QuadTo(control, to) => {
+                    PathCommand::QuadTo(point(control)?, point(to)?)
+                }
+                kurbo::PathEl::CurveTo(first, second, to) => {
+                    PathCommand::CubicTo(point(first)?, point(second)?, point(to)?)
+                }
+                kurbo::PathEl::ClosePath => PathCommand::Close,
+            };
+            commands.push(command);
+        }
+        if !commands.is_empty() {
+            contours.push(PathContour::new(commands));
+        }
+        Ok(Self::from_contours(contours))
+    }
+}
+
+fn command_points(command: &PathCommand) -> impl Iterator<Item = VectorPoint> {
+    let points = match *command {
+        PathCommand::MoveTo(to) | PathCommand::LineTo(to) => [Some(to), None, None],
+        PathCommand::QuadTo(control, to) => [Some(control), Some(to), None],
+        PathCommand::CubicTo(first, second, to) => [Some(first), Some(second), Some(to)],
+        PathCommand::Close => [None; 3],
+    };
+    points.into_iter().flatten()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,6 +200,22 @@ impl FlatSegment {
     }
 
     #[must_use]
+    pub const fn between(start: VectorPoint, end: VectorPoint) -> Self {
+        Self {
+            start: [start.x(), start.y()],
+            end: [end.x(), end.y()],
+        }
+    }
+
+    #[must_use]
+    pub const fn reversed(self) -> Self {
+        Self {
+            start: self.end,
+            end: self.start,
+        }
+    }
+
+    #[must_use]
     pub const fn start(self) -> [f64; 2] {
         self.start
     }
@@ -97,6 +223,26 @@ impl FlatSegment {
     #[must_use]
     pub const fn end(self) -> [f64; 2] {
         self.end
+    }
+
+    #[must_use]
+    pub fn nearest_to(self, point: [f64; 2]) -> [f64; 2] {
+        let ([ax, ay], [bx, by]) = (self.start, self.end);
+        let edge = [bx - ax, by - ay];
+        let squared = edge[0] * edge[0] + edge[1] * edge[1];
+        let along = if squared > 0.0 {
+            (((point[0] - ax) * edge[0] + (point[1] - ay) * edge[1]) / squared).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        [ax + edge[0] * along, ay + edge[1] * along]
+    }
+
+    #[must_use]
+    pub fn right_hand_normal(self) -> Option<[f64; 2]> {
+        let ([ax, ay], [bx, by]) = (self.start, self.end);
+        let length = libm::hypot(bx - ax, by - ay);
+        (length > 0.0).then(|| [(by - ay) / length, (ax - bx) / length])
     }
 
     pub(crate) fn y_range(self) -> (f64, f64) {
@@ -108,21 +254,6 @@ impl FlatSegment {
 
     pub(crate) fn winding(self) -> i32 {
         if self.start[1] < self.end[1] { 1 } else { -1 }
-    }
-
-    pub(crate) fn intersection_y(self, other: Self) -> Option<f64> {
-        let [ax, ay] = self.start;
-        let [bx, by] = other.start;
-        let (dax, day) = (self.end[0] - ax, self.end[1] - ay);
-        let (dbx, dby) = (other.end[0] - bx, other.end[1] - by);
-        let denominator = dax * dby - day * dbx;
-        if denominator == 0.0 {
-            return None;
-        }
-        let (rx, ry) = (bx - ax, by - ay);
-        let t = (rx * dby - ry * dbx) / denominator;
-        let u = (rx * day - ry * dax) / denominator;
-        ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some(ay + t * day)
     }
 }
 
@@ -237,3 +368,6 @@ fn push_line(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

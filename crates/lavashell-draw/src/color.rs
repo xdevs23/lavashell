@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
-use crate::scalar::{UnitInterval, narrow_f64_to_f32, require_finite};
+use crate::scalar::{NonNegativeScalar, UnitInterval, narrow_f64_to_f32, require_finite};
 use half::f16;
+use std::convert::Infallible;
 use std::ops::{Add, AddAssign, Mul};
 
 mod interpolation;
@@ -11,8 +12,9 @@ mod primaries;
 pub(crate) use interpolation::interpolate_colors;
 pub use interpolation::{ACHROMATIC_CHROMA, HuePath, InterpolationSpace};
 pub use output::{
-    HDR_REFERENCE_WHITE_NITS, OutputColorSpace, OutputEncoding, OutputFormat, PixelBuffer,
-    PixelStorage, Rgb10A2Pixel, SCRGB_WORKING_SCALE, TransferFunction,
+    HDR_REFERENCE_WHITE_NITS, OutputColorSpace, OutputEncoding, OutputFormat, PQ_C1, PQ_C2, PQ_C3,
+    PQ_M1, PQ_M2, PQ_PEAK_IN_WORKING_UNITS, PixelBuffer, PixelStorage, Rgb10A2Pixel,
+    SCRGB_WORKING_SCALE, TransferFunction, nearest_output_code, ordered_dither_offsets,
 };
 pub use primaries::{ColorPrimaries, GamutMatrix};
 
@@ -109,9 +111,7 @@ pub struct OklchColor {
 impl OklchColor {
     pub fn new(l: f64, c: f64, h: f64) -> Result<Self, DrawError> {
         require_finite([l, h])?;
-        if !c.is_finite() || c < 0.0 {
-            return Err(DrawError::NotNonNegative(c));
-        }
+        let c = NonNegativeScalar::new(c)?.get();
         Ok(Self { l, c, h })
     }
 
@@ -183,6 +183,40 @@ impl WorkingColor {
         let alpha = self.alpha.get();
         let [r, g, b] = self.rgb.channels().map(|channel| channel * alpha);
         WorkingPixel { r, g, b, a: alpha }
+    }
+}
+
+pub(crate) struct LastPixel<Derived> {
+    last: Option<(WorkingPixel, Derived)>,
+}
+
+impl<Derived: Copy> LastPixel<Derived> {
+    pub(crate) const fn new() -> Self {
+        Self { last: None }
+    }
+
+    pub(crate) fn derived(
+        &mut self,
+        pixel: WorkingPixel,
+        derive: impl FnOnce(WorkingPixel) -> Derived,
+    ) -> Derived {
+        let Ok(derived) = self.try_derived(pixel, |pixel| Ok::<_, Infallible>(derive(pixel)));
+        derived
+    }
+
+    pub(crate) fn try_derived<Error>(
+        &mut self,
+        pixel: WorkingPixel,
+        derive: impl FnOnce(WorkingPixel) -> Result<Derived, Error>,
+    ) -> Result<Derived, Error> {
+        match self.last {
+            Some((last, derived)) if last == pixel => Ok(derived),
+            _ => {
+                let derived = derive(pixel)?;
+                self.last = Some((pixel, derived));
+                Ok(derived)
+            }
+        }
     }
 }
 

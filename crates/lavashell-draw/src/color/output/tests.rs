@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    OutputColorSpace, OutputEncoding, SCRGB_WORKING_SCALE, linear_to_pq, ordered_dither_offset,
+    OutputColorSpace, OutputEncoding, Rgb10A2Pixel, SCRGB_WORKING_SCALE, TransferFunction,
+    linear_to_pq, ordered_dither_offset,
 };
 use crate::DrawError;
-use crate::color::{ColorPrimaries, WorkingPixel, srgb_to_linear};
+use crate::color::{ColorPrimaries, WorkingPixel, linear_to_srgb, srgb_to_linear};
 use crate::geometry::{PixelExtent, PixelRange};
 use crate::image::WorkingImage;
 
@@ -88,6 +89,25 @@ fn reference_white_of_203_nits_has_the_10_bit_pq_code_594() -> Result<(), DrawEr
 }
 
 #[test]
+fn every_transfer_decodes_what_it_encodes() {
+    for (transfer, largest) in [
+        (TransferFunction::Srgb, 1.0),
+        (TransferFunction::Pq, 10_000.0 / 203.0),
+        (TransferFunction::ScRgb, 4.0),
+        (TransferFunction::Linear, 4.0),
+    ] {
+        for step in 0..=64 {
+            let linear = largest * f64::from(step) / 64.0;
+            let decoded = transfer.decode(transfer.encode(linear));
+            assert!(
+                (decoded - linear).abs() < 1e-9 * largest,
+                "{transfer:?} {linear} {decoded}"
+            );
+        }
+    }
+}
+
+#[test]
 fn scrgb_output_scales_working_white_to_203_over_80() -> Result<(), DrawError> {
     let encoded = OutputEncoding::new(OutputColorSpace::ScRgbRgba16F).encode_pixel(
         WorkingPixel::new([1.0; 4])?,
@@ -100,5 +120,36 @@ fn scrgb_output_scales_working_white_to_203_over_80() -> Result<(), DrawError> {
             .all(|channel| (channel - SCRGB_WORKING_SCALE).abs() < 1e-9),
         "{encoded:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_packed_10_bit_pixel_reads_red_from_the_lowest_bits_and_alpha_from_the_highest() {
+    let packed = 0b10_0000000011_1000000001_0111111110;
+    assert_eq!(
+        Rgb10A2Pixel::from_packed(packed).codes(),
+        [0b01_1111_1110, 0b10_0000_0001, 0b00_0000_0011, 0b10]
+    );
+}
+
+#[test]
+fn an_image_that_applies_the_srgb_curve_on_write_holds_the_curve_of_each_premultiplied_channel()
+-> Result<(), DrawError> {
+    let (linear, alpha) = (0.5, 0.5);
+    let gray = WorkingPixel::new([linear * alpha, linear * alpha, linear * alpha, alpha])?;
+    let code = |encoded: f64| {
+        super::nearest_output_code(encoded, 255).and_then(|code| u8::try_from(code).ok())
+    };
+    let written = code(linear_to_srgb(linear * alpha))
+        .ok_or(DrawError::OutsideWorkingRange { value: linear })?;
+    let alpha_code = code(alpha).ok_or(DrawError::OutsideWorkingRange { value: alpha })?;
+    let output = encoded_square(OutputColorSpace::SrgbRgba8EncodedOnWrite, gray)?;
+    for (x, y) in (0..4).flat_map(|y| (0..4).map(move |x| (x, y))) {
+        assert_eq!(
+            output.pixel_rgba8(x, y)?,
+            [written, written, written, alpha_code],
+            "at ({x}, {y})"
+        );
+    }
     Ok(())
 }

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
-use crate::color::PixelBuffer;
+use crate::color::{OutputColorSpace, PixelBuffer};
 use crate::image::WorkingImage;
 use crate::planner::ExecutionPlan;
+use crate::timing::{PassTimings, UntimedPasses};
+use lavashell_ids::SurfaceKey;
 use lavashell_store::{
-    ContenderLayer, ContenderRank, ProbeOutcome, Selected, SelectionError, Store, SurfaceKey,
+    ContenderLayer, ContenderRank, ProbeOutcome, Selected, SelectionError, Store,
 };
+use lavashell_thread_cpu_clock::ThreadCpuClockError;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +24,12 @@ pub enum ReadbackRequest {
 pub struct SubmissionTimes {
     pub prepare: Duration,
     pub record_and_submit: Duration,
-    pub fence_wait: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameCpuTime {
+    pub total: Duration,
+    pub submission: Option<SubmissionTimes>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,8 +37,7 @@ pub struct FrameMetrics {
     pub pass_count: usize,
     pub draw_calls: usize,
     pub uploaded_bytes: usize,
-    pub cpu_time: Duration,
-    pub submission: Option<SubmissionTimes>,
+    pub cpu_time: Result<FrameCpuTime, ThreadCpuClockError>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,10 +73,13 @@ impl ReadbackPixels {
 pub struct CompletedFrame {
     pub metrics: FrameMetrics,
     pub readback: ReadbackPixels,
+    pub timings: Result<PassTimings, UntimedPasses>,
 }
 
 pub trait CanvasBackend<Target>: Send {
     fn name(&self) -> &'static str;
+
+    fn pass_timing(&self) -> Result<(), UntimedPasses>;
 
     fn execute_plan(
         &mut self,
@@ -81,25 +91,29 @@ pub trait CanvasBackend<Target>: Send {
     fn retire(&mut self, surface: SurfaceKey);
 }
 
-pub type BackendFactory<Target> =
-    Arc<dyn Fn(&Store) -> ProbeOutcome<Box<dyn CanvasBackend<Target>>, DrawError> + Send + Sync>;
+pub trait SurfaceBackend<Target, SurfaceFormat>: CanvasBackend<Target> {
+    fn surface_encoding(&self, format: SurfaceFormat) -> Option<OutputColorSpace>;
+}
 
-pub type SelectedBackend<Target> = Selected<Box<dyn CanvasBackend<Target>>, DrawError>;
+pub type BackendFactory<Backend> =
+    Arc<dyn Fn(&Store, &Store) -> ProbeOutcome<Box<Backend>, DrawError> + Send + Sync>;
 
-pub type BackendLayer<Target> = ContenderLayer<BackendFactory<Target>>;
+pub type SelectedBackend<Backend> = Selected<Box<Backend>, DrawError>;
 
-pub fn register_backend<Target: 'static>(
+pub type BackendLayer<Backend> = ContenderLayer<BackendFactory<Backend>>;
+
+pub fn register_backend<Backend: ?Sized + 'static>(
     registered: &mut Store,
     name: &'static str,
     rank: ContenderRank,
-    factory: BackendFactory<Target>,
+    factory: BackendFactory<Backend>,
 ) {
     BackendLayer::register(registered, name, rank, factory);
 }
 
-pub fn select_backend<Target: 'static>(
+pub fn select_backend<Backend: ?Sized + 'static>(
     registered: &Store,
     offered: &Store,
-) -> Result<SelectedBackend<Target>, SelectionError<DrawError>> {
-    BackendLayer::<Target>::select_from(registered, |factory| factory(offered))
+) -> Result<SelectedBackend<Backend>, SelectionError<DrawError>> {
+    BackendLayer::<Backend>::select_from(registered, |factory| factory(registered, offered))
 }

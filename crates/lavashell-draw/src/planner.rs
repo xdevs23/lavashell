@@ -4,16 +4,20 @@ use crate::blend::BlendMode;
 use crate::blur::{BlurEdgeMode, BlurPyramidPlan};
 use crate::color::WorkingColor;
 use crate::geometry::{AffineTransform, PixelExtent, PixelRect};
+use crate::placement::Placement;
 use crate::primitive::{LoweringScope, PathCache, PrimitiveOp};
+use crate::program::ErasedProgramCall;
 use crate::scalar::UnitInterval;
 use crate::scene::{
-    BackdropBlur, CommandKind, DrawnArea, FrameSceneRef, Group, LeafId, RetainedLeaf,
+    BackdropBlur, CommandKind, DrawnArea, FrameSceneRef, Group, GroupLayer, LeafId, RetainedLeaf,
     SceneCommands, SceneItem, SceneScope,
 };
 use crate::shape::{ClipStack, RoundedRectShape, ShapeArena, ShapeId};
+use crate::timing::TimingLabel;
 use std::ops::Range;
 
 mod damage;
+mod discarded;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorkingTargetId(usize);
@@ -48,14 +52,82 @@ impl PlannedBatch {
     pub const fn bounds(&self) -> PixelRect {
         self.bounds
     }
+
+    #[must_use]
+    pub fn ops(&self) -> Range<usize> {
+        self.ops.clone()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnclosingGroup {
+    opacity: UnitInterval,
+    blend: BlendMode,
+    layer: GroupLayer,
+}
+
+impl EnclosingGroup {
+    #[must_use]
+    pub fn of(group: &Group, children: SceneCommands<'_>) -> Self {
+        Self {
+            opacity: group.opacity,
+            blend: group.blend,
+            layer: group.layer(children),
+        }
+    }
+
+    #[must_use]
+    pub const fn opacity(self) -> UnitInterval {
+        self.opacity
+    }
+
+    #[must_use]
+    pub const fn blend(self) -> BlendMode {
+        self.blend
+    }
+
+    #[must_use]
+    pub const fn layer(self) -> GroupLayer {
+        self.layer
+    }
+
+    const fn start_over(self, below: WorkingTargetId) -> TargetStart {
+        match self.layer {
+            GroupLayer::Isolated => TargetStart::Clear(WorkingColor::TRANSPARENT),
+            GroupLayer::StartsFromBelow => TargetStart::CopyOf(below),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OpenedGroup {
+    group: EnclosingGroup,
+    below: WorkingTargetId,
+}
+
+impl OpenedGroup {
+    #[must_use]
+    pub const fn group(self) -> EnclosingGroup {
+        self.group
+    }
+
+    #[must_use]
+    pub const fn below(self) -> WorkingTargetId {
+        self.below
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TargetStart {
+    Clear(WorkingColor),
+    CopyOf(WorkingTargetId),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlannedLeaf {
     id: LeafId,
     ops: Range<usize>,
-    placement: AffineTransform,
-    clip: Option<ClipStack>,
+    placement: Placement,
 }
 
 impl PlannedLeaf {
@@ -70,20 +142,17 @@ impl PlannedLeaf {
     }
 
     #[must_use]
-    pub const fn placement(&self) -> AffineTransform {
+    pub const fn placement(&self) -> Placement {
         self.placement
-    }
-
-    #[must_use]
-    pub const fn clip(&self) -> Option<ClipStack> {
-        self.clip
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GeometryPass {
     target: WorkingTargetId,
-    clear: Option<WorkingColor>,
+    enclosing: Vec<OpenedGroup>,
+    timed: Vec<TimingLabel>,
+    start: Option<TargetStart>,
     scissor: PixelRect,
     batches: Range<usize>,
 }
@@ -95,8 +164,13 @@ impl GeometryPass {
     }
 
     #[must_use]
-    pub const fn clear(&self) -> Option<WorkingColor> {
-        self.clear
+    pub fn enclosing_groups(&self) -> &[OpenedGroup] {
+        &self.enclosing
+    }
+
+    #[must_use]
+    pub const fn start(&self) -> Option<TargetStart> {
+        self.start
     }
 
     #[must_use]
@@ -108,10 +182,13 @@ impl GeometryPass {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BackdropBlurPass {
     target: WorkingTargetId,
+    enclosing: Vec<OpenedGroup>,
+    timed: Vec<TimingLabel>,
     region: ShapeId,
     plan: BlurPyramidPlan,
     tint: Option<WorkingColor>,
     clip: Option<ClipStack>,
+    placement: Placement,
     written: PixelRect,
 }
 
@@ -119,6 +196,11 @@ impl BackdropBlurPass {
     #[must_use]
     pub const fn target(&self) -> WorkingTargetId {
         self.target
+    }
+
+    #[must_use]
+    pub fn enclosing_groups(&self) -> &[OpenedGroup] {
+        &self.enclosing
     }
 
     #[must_use]
@@ -142,6 +224,11 @@ impl BackdropBlurPass {
     }
 
     #[must_use]
+    pub const fn placement(&self) -> Placement {
+        self.placement
+    }
+
+    #[must_use]
     pub const fn written(&self) -> PixelRect {
         self.written
     }
@@ -149,12 +236,14 @@ impl BackdropBlurPass {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompositePass {
+    timed: Vec<TimingLabel>,
     source: WorkingTargetId,
     destination: WorkingTargetId,
-    opacity: UnitInterval,
-    blend: BlendMode,
+    group: EnclosingGroup,
     blur: Option<BlurPyramidPlan>,
+    program: Option<ErasedProgramCall>,
     clip: Option<ClipStack>,
+    placement: Placement,
     bounds: PixelRect,
 }
 
@@ -170,13 +259,8 @@ impl CompositePass {
     }
 
     #[must_use]
-    pub const fn opacity(&self) -> UnitInterval {
-        self.opacity
-    }
-
-    #[must_use]
-    pub const fn blend(&self) -> BlendMode {
-        self.blend
+    pub const fn group(&self) -> EnclosingGroup {
+        self.group
     }
 
     #[must_use]
@@ -185,8 +269,18 @@ impl CompositePass {
     }
 
     #[must_use]
+    pub const fn program(&self) -> Option<&ErasedProgramCall> {
+        self.program.as_ref()
+    }
+
+    #[must_use]
     pub const fn clip(&self) -> Option<ClipStack> {
         self.clip
+    }
+
+    #[must_use]
+    pub const fn placement(&self) -> Placement {
+        self.placement
     }
 
     #[must_use]
@@ -203,6 +297,15 @@ pub enum PassKind {
 }
 
 impl PassKind {
+    #[must_use]
+    pub fn timing_labels(&self) -> &[TimingLabel] {
+        match self {
+            Self::Geometry(pass) => &pass.timed,
+            Self::BackdropBlur(pass) => &pass.timed,
+            Self::CompositeTarget(pass) => &pass.timed,
+        }
+    }
+
     const fn deepest_target(&self) -> WorkingTargetId {
         match self {
             Self::Geometry(pass) => pass.target,
@@ -376,8 +479,10 @@ impl FramePlanner {
         let mut root = OpenPass {
             target: WorkingTargetId::ROOT,
             damage,
+            enclosing: Vec::new(),
+            timed: scene.whole_frame_label().into_iter().collect(),
             scissor: damage,
-            clear: Some(scene.clear_color()),
+            start: Some(TargetStart::Clear(scene.clear_color())),
             first_batch: 0,
             first_pass: 0,
         };
@@ -395,18 +500,17 @@ enum GroupChildren {
 struct OpenPass {
     target: WorkingTargetId,
     damage: PixelRect,
+    enclosing: Vec<OpenedGroup>,
+    timed: Vec<TimingLabel>,
     scissor: PixelRect,
-    clear: Option<WorkingColor>,
+    start: Option<TargetStart>,
     first_batch: usize,
     first_pass: usize,
 }
 
 impl OpenPass {
-    fn visible_within(&self, clip: Option<ClipStack>) -> Option<PixelRect> {
-        match clip {
-            Some(clip) => clip.bounds().intersect(self.scissor),
-            None => Some(self.scissor),
-        }
+    fn visible_within(&self, scope: LoweringScope) -> Option<PixelRect> {
+        scope.visible_within(self.scissor)
     }
 }
 
@@ -423,9 +527,10 @@ impl Planning<'_> {
         written: PixelRect,
         read_reach: f64,
         commands: SceneCommands<'_>,
+        transform: AffineTransform,
     ) -> Result<PixelRect, DrawError> {
-        let backdrop_reach = commands.reach_of_backdrops_in_same_target(self.plan.extent)?;
-        written.grown_within(read_reach + backdrop_reach, self.plan.extent)
+        let destination_reach = commands.reach_of_destination_reads(self.plan.extent, transform)?;
+        written.grown_within(read_reach + destination_reach, self.plan.extent)
     }
 
     fn emit(
@@ -461,17 +566,10 @@ impl Planning<'_> {
                 scope: SceneScope::Clip(clip),
                 commands,
             } => {
-                let shape = RoundedRectShape::new(*clip, scope.transform)
+                let clipped = (scope.clipped_by(clip, &mut self.plan.shapes, self.paths))
                     .map_err(DrawError::lowering(CommandKind::Clip))?;
-                if let Some(clip) = self.plan.shapes.clip_within(scope.clip, shape) {
-                    self.emit(
-                        commands,
-                        LoweringScope {
-                            clip: Some(clip),
-                            ..scope
-                        },
-                        pass,
-                    )
+                if let Some(clipped) = clipped {
+                    self.emit(commands, clipped, pass)
                 } else {
                     self.plan.culled_count += 1;
                     Ok(())
@@ -488,7 +586,15 @@ impl Planning<'_> {
             SceneItem::Scoped {
                 scope: SceneScope::Group(group),
                 commands,
-            } => self.emit_group(*group, commands, scope, pass),
+            } => self.emit_group(group, commands, scope, pass),
+            SceneItem::Scoped {
+                scope: SceneScope::Timed(label),
+                commands,
+            } => self.emit_timed(*label, commands, scope, pass),
+            SceneItem::Scoped {
+                scope: SceneScope::Discarded,
+                commands,
+            } => self.emit_discarded(commands, scope, pass),
             SceneItem::Retained(leaf) => self.emit_retained(leaf, scope, pass),
         }
     }
@@ -499,19 +605,21 @@ impl Planning<'_> {
         scope: LoweringScope,
         pass: &mut OpenPass,
     ) -> Result<(), DrawError> {
-        let area = leaf.drawn_area().placed(scope.transform)?;
+        let area = (leaf.drawn_area().placed(scope.transform)?).placed_by(scope.placement());
         if pass
-            .visible_within(scope.clip)
+            .visible_within(scope)
             .is_some_and(|visible| area.meets(visible))
         {
             let first = self.plan.ops.len();
-            self.emit(leaf.commands(), scope, pass)?;
-            self.plan.leaves.push(PlannedLeaf {
-                id: leaf.id(),
-                ops: first..self.plan.ops.len(),
-                placement: scope.transform,
-                clip: scope.clip,
-            });
+            let inside = scope.entering_leaf()?;
+            self.emit(leaf.commands(), inside, pass)?;
+            if scope.leaf.is_none() {
+                self.plan.leaves.push(PlannedLeaf {
+                    id: leaf.id(),
+                    ops: first..self.plan.ops.len(),
+                    placement: inside.placement(),
+                });
+            }
             Ok(())
         } else {
             self.plan.culled_count += 1;
@@ -526,8 +634,9 @@ impl Planning<'_> {
         pass: &mut OpenPass,
     ) -> Result<(), DrawError> {
         let region = RoundedRectShape::new(blur.region, scope.transform)?;
-        let Some(written) = (pass.visible_within(scope.clip))
-            .and_then(|visible| region.bounds().intersect(visible))
+        let placement = scope.placement();
+        let Some(written) = (pass.visible_within(scope))
+            .and_then(|visible| placement.device_rect(region.bounds()).intersect(visible))
         else {
             self.plan.culled_count += 1;
             return Ok(());
@@ -539,10 +648,13 @@ impl Planning<'_> {
             .passes
             .push(PassKind::BackdropBlur(BackdropBlurPass {
                 target: pass.target,
+                enclosing: pass.enclosing.clone(),
+                timed: pass.timed.clone(),
                 region,
                 plan,
                 tint: blur.tint,
                 clip: scope.clip,
+                placement,
                 written: written.covered_pixels(),
             }));
         Ok(())
@@ -550,13 +662,14 @@ impl Planning<'_> {
 
     fn emit_group(
         &mut self,
-        group: Group,
+        group: &Group,
         children: SceneCommands<'_>,
         scope: LoweringScope,
         pass: &mut OpenPass,
     ) -> Result<(), DrawError> {
-        let visible = pass.visible_within(scope.clip);
-        let written = match group.drawn_area(children, scope.transform)? {
+        let visible = pass.visible_within(scope);
+        let drawn = group.drawn_area(children, scope.transform)?;
+        let written = match drawn.placed_by(scope.placement()) {
             DrawnArea::Nothing => None,
             DrawnArea::Within(area) => visible.and_then(|visible| area.intersect(visible)),
             DrawnArea::Everywhere => visible,
@@ -577,52 +690,72 @@ impl Planning<'_> {
             .transpose()
             .map_err(DrawError::lowering(CommandKind::Group))?;
         let read_reach = blur.map_or(0.0, BlurPyramidPlan::reach);
+        let enclosing = EnclosingGroup::of(group, children);
         let mut offscreen = OpenPass {
             target: pass.target.nested(),
             damage: written.grown_within(read_reach, self.plan.extent)?,
-            scissor: self.target_scissor(written, read_reach, children)?,
-            clear: Some(WorkingColor::TRANSPARENT),
+            enclosing: (pass.enclosing.iter().copied())
+                .chain([OpenedGroup {
+                    group: enclosing,
+                    below: pass.target,
+                }])
+                .collect(),
+            timed: pass.timed.clone(),
+            scissor: self.target_scissor(written, read_reach, children, scope.transform)?,
+            start: Some(enclosing.start_over(pass.target)),
             first_batch: self.plan.batches.len(),
             first_pass: self.plan.passes.len(),
         };
         if form == GroupChildren::LoweredPrimitives {
             self.push_lowered_children(&offscreen, |op| op);
         } else {
-            self.emit(
-                children,
-                LoweringScope {
-                    clip: None,
-                    ..scope
-                },
-                &mut offscreen,
-            )?;
+            self.emit(children, scope.unclipped(), &mut offscreen)?;
         }
         self.close(&mut offscreen)?;
         pass.first_batch = offscreen.first_batch;
         self.plan
             .passes
             .push(PassKind::CompositeTarget(CompositePass {
+                timed: pass.timed.clone(),
                 source: offscreen.target,
                 destination: pass.target,
-                opacity: group.opacity,
-                blend: group.blend,
+                group: enclosing,
                 blur,
+                program: group.program.as_ref().map(|program| program.call().clone()),
                 clip: scope.clip,
+                placement: scope.placement(),
                 bounds: written,
             }));
         Ok(())
     }
 
+    fn emit_timed(
+        &mut self,
+        label: TimingLabel,
+        commands: SceneCommands<'_>,
+        scope: LoweringScope,
+        pass: &mut OpenPass,
+    ) -> Result<(), DrawError> {
+        self.flush(pass);
+        pass.timed.push(label);
+        let emitted = self.emit(commands, scope, pass);
+        self.flush_batches(pass);
+        let _timed_scope_left = pass.timed.pop();
+        emitted
+    }
+
     fn lower_children_of_foldable_group(
         &mut self,
-        group: Group,
+        group: &Group,
         children: SceneCommands<'_>,
         scope: LoweringScope,
     ) -> Result<GroupChildren, DrawError> {
         self.lowered_children.clear();
         let foldable = group.blend == BlendMode::SrcOver
             && group.blur.is_none()
+            && group.program.is_none()
             && scope.clip.is_none()
+            && scope.placement().clip().is_none()
             && children
                 .items()
                 .all(|item| matches!(item, SceneItem::Primitive(_)));
@@ -722,20 +855,30 @@ impl Planning<'_> {
         Ok(())
     }
 
+    fn flush_batches(&mut self, pass: &mut OpenPass) {
+        if pass.first_batch < self.plan.batches.len() {
+            self.flush(pass);
+        }
+    }
+
     fn flush(&mut self, pass: &mut OpenPass) {
         let batches = pass.first_batch..self.plan.batches.len();
-        if batches.is_empty() && pass.clear.is_none() {
+        if batches.is_empty() && pass.start.is_none() {
             return;
         }
         pass.first_batch = batches.end;
         self.plan.passes.push(PassKind::Geometry(GeometryPass {
             target: pass.target,
-            clear: pass.clear.take(),
+            enclosing: pass.enclosing.clone(),
+            timed: pass.timed.clone(),
+            start: pass.start.take(),
             scissor: pass.scissor,
             batches,
         }));
     }
 }
 
+#[cfg(test)]
+mod discarded_tests;
 #[cfg(test)]
 mod tests;

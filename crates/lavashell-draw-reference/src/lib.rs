@@ -3,21 +3,24 @@
 
 pub mod register;
 
+mod caches;
 mod painter;
 mod write_counts;
 
 #[cfg(test)]
 mod tests;
 
+use caches::FrameCaches;
 use lavashell_draw::{
-    BlurEdgeMode, BlurPyramidPlan, CanvasBackend, CompletedFrame, DrawError, ExecutionPlan,
-    FrameMetrics, FrameSceneRef, HostTarget, LoweringScope, PassKind, PathCache, PixelExtent,
-    PixelRect, PrimitiveOp, ReadbackRequest, RoundedRectShape, SceneCommands, SceneItem,
-    SceneScope, ShapeArena, WorkingImage,
+    BlurEdgeMode, BlurPyramidPlan, CanvasBackend, CompletedFrame, DrawError, EnclosingGroup,
+    ExecutionPlan, ExternalPixels, FrameCpuTime, FrameMetrics, FrameSceneRef, GroupLayer,
+    HostTarget, LayerProgramCall, LoweringScope, OpenedGroup, PassKind, PathCache, PixelExtent,
+    PixelRect, PrimitiveOp, ProgramLayer, ReadbackRequest, RoundedRectShape, SceneCommands,
+    SceneItem, SceneScope, ShapeArena, TargetStart, ThreadCpuClockError, ThreadCpuStamp,
+    UntimedPasses, WorkingImage,
 };
-use lavashell_store::SurfaceKey;
-use painter::{Backdrop, GroupComposite, Painter};
-use std::time::Instant;
+use lavashell_ids::SurfaceKey;
+use painter::{Backdrop, GroupComposite, OpenGroup, Painter, copy_area};
 
 pub use write_counts::WriteCounts;
 
@@ -31,8 +34,10 @@ pub enum ReferencePrecision {
 
 #[derive(Debug)]
 pub struct ReferenceBackend {
-    painter: Painter,
+    precision: ReferencePrecision,
+    programs: ProgramLayer,
     targets: Vec<WorkingImage>,
+    caches: FrameCaches,
 }
 
 struct FrameCounts {
@@ -42,10 +47,17 @@ struct FrameCounts {
 
 impl ReferenceBackend {
     #[must_use]
-    pub const fn new(precision: ReferencePrecision) -> Self {
+    pub fn new(precision: ReferencePrecision) -> Self {
+        Self::with_programs(precision, ProgramLayer::default())
+    }
+
+    #[must_use]
+    pub fn with_programs(precision: ReferencePrecision, programs: ProgramLayer) -> Self {
         Self {
-            painter: Painter { precision },
+            precision,
+            programs,
             targets: Vec::new(),
+            caches: FrameCaches::default(),
         }
     }
 
@@ -60,15 +72,21 @@ impl ReferenceBackend {
         scene: FrameSceneRef<'_>,
         readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError> {
-        let start = Instant::now();
+        let start = ThreadCpuStamp::now();
         scene.extent().require_target(target.extent())?;
         let extent = scene.extent();
         self.prepare_targets(extent, 1);
+        self.caches.start_frame();
+        let painter = Painter {
+            precision: self.precision,
+            programs: &self.programs,
+            external: target.external(),
+            caches: &self.caches,
+        };
         let root = &mut self.targets[0];
-        self.painter
-            .fill(root, PixelRect::from_extent(extent), scene.clear_color())?;
+        painter.fill(root, PixelRect::from_extent(extent), scene.clear_color())?;
         let mut walk = DirectWalk {
-            painter: self.painter,
+            painter,
             extent,
             shapes: ShapeArena::default(),
             paths: PathCache::default(),
@@ -77,9 +95,10 @@ impl ReferenceBackend {
                 draw_calls: 0,
             },
         };
-        walk.draw(scene.commands(), LoweringScope::ROOT, root)?;
+        walk.draw(scene.commands(), LoweringScope::ROOT, root, &[])?;
+        let counts = walk.counts;
         store_damage(target, root, scene.scissor())?;
-        Ok(completed(start, &walk.counts, target, readback))
+        Ok(completed(start, &counts, target, readback))
     }
 
     fn prepare_targets(&mut self, extent: PixelExtent, count: usize) {
@@ -93,43 +112,67 @@ impl ReferenceBackend {
         }
     }
 
-    fn execute_pass(&mut self, pass: &PassKind, plan: &ExecutionPlan) -> Result<(), DrawError> {
+    fn execute_pass(
+        &mut self,
+        pass: &PassKind,
+        plan: &ExecutionPlan,
+        external: &ExternalPixels,
+    ) -> Result<(), DrawError> {
         let shapes = plan.shapes();
+        let painter = Painter {
+            precision: self.precision,
+            programs: &self.programs,
+            external,
+            caches: &self.caches,
+        };
         match pass {
             PassKind::Geometry(geometry) => {
-                let image = &mut self.targets[geometry.target().slot()];
-                if let Some(clear) = geometry.clear() {
-                    self.painter.fill(image, geometry.scissor(), clear)?;
+                let (below, at) = self.targets.split_at_mut(geometry.target().slot());
+                let open_groups = open_groups(below, geometry.enclosing_groups());
+                let image = &mut at[0];
+                match geometry.start() {
+                    Some(TargetStart::Clear(color)) => {
+                        painter.fill(image, geometry.scissor(), color)?;
+                    }
+                    Some(TargetStart::CopyOf(source)) => {
+                        copy_area(image, &below[source.slot()], geometry.scissor());
+                    }
+                    None => {}
                 }
                 for batch in plan.batches_of(geometry) {
                     for op in plan.ops_of(batch) {
-                        self.painter
-                            .draw_op(image, op, shapes, geometry.scissor())?;
+                        painter.draw_op(image, &open_groups, op, shapes, geometry.scissor())?;
                     }
                 }
                 Ok(())
             }
-            PassKind::BackdropBlur(blur) => self.painter.blur_backdrop(
-                &mut self.targets[blur.target().slot()],
-                Backdrop {
-                    region: shapes.shape(blur.region()),
-                    clip: blur.clip(),
-                    plan: blur.plan(),
-                    tint: blur.tint(),
-                    written: blur.written(),
-                },
-                shapes,
-            ),
+            PassKind::BackdropBlur(blur) => {
+                let (below, at) = self.targets.split_at_mut(blur.target().slot());
+                painter.blur_backdrop(
+                    &mut at[0],
+                    &open_groups(below, blur.enclosing_groups()),
+                    &Backdrop {
+                        region: shapes.shape(blur.region()),
+                        clip: blur.clip(),
+                        placement: blur.placement(),
+                        plan: blur.plan(),
+                        tint: blur.tint(),
+                        written: blur.written(),
+                    },
+                    shapes,
+                )
+            }
             PassKind::CompositeTarget(composite) => {
                 let (shallower, deeper) = self.targets.split_at_mut(composite.source().slot());
-                self.painter.composite(
+                painter.composite(
                     &mut shallower[composite.destination().slot()],
                     &deeper[0],
                     GroupComposite {
-                        opacity: composite.opacity(),
-                        blend: composite.blend(),
+                        group: composite.group(),
                         blur: composite.blur(),
+                        program: composite.program(),
                         clip: composite.clip(),
+                        placement: composite.placement(),
                     },
                     shapes,
                     composite.bounds(),
@@ -144,15 +187,20 @@ impl CanvasBackend<HostTarget> for ReferenceBackend {
         REFERENCE_BACKEND_NAME
     }
 
+    fn pass_timing(&self) -> Result<(), UntimedPasses> {
+        Err(drawn_on_the_cpu())
+    }
+
     fn execute_plan(
         &mut self,
         target: &mut HostTarget,
         plan: &ExecutionPlan,
         readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError> {
-        let start = Instant::now();
+        let start = ThreadCpuStamp::now();
         plan.check_target_extent(target.extent())?;
         self.prepare_targets(plan.extent(), plan.offscreen_target_count() + 1);
+        self.caches.start_frame();
         let mut counts = FrameCounts {
             passes: plan.passes().len(),
             draw_calls: 0,
@@ -162,7 +210,7 @@ impl CanvasBackend<HostTarget> for ReferenceBackend {
                 PassKind::Geometry(geometry) => plan.batches_of(geometry).len(),
                 PassKind::BackdropBlur(_) | PassKind::CompositeTarget(_) => 1,
             };
-            self.execute_pass(pass, plan)?;
+            self.execute_pass(pass, plan, target.external())?;
         }
         store_damage(target, &self.targets[0], plan.scissor())?;
         Ok(completed(start, &counts, target, readback))
@@ -171,20 +219,21 @@ impl CanvasBackend<HostTarget> for ReferenceBackend {
     fn retire(&mut self, _surface_state_lives_in_the_target: SurfaceKey) {}
 }
 
-struct DirectWalk {
-    painter: Painter,
+struct DirectWalk<'p> {
+    painter: Painter<'p>,
     extent: PixelExtent,
     shapes: ShapeArena,
     paths: PathCache,
     counts: FrameCounts,
 }
 
-impl DirectWalk {
+impl DirectWalk<'_> {
     fn draw(
         &mut self,
         commands: SceneCommands<'_>,
         scope: LoweringScope,
         image: &mut WorkingImage,
+        open_groups: &[OpenGroup<'_>],
     ) -> Result<(), DrawError> {
         let full = PixelRect::from_extent(self.extent);
         for item in commands.items() {
@@ -194,35 +243,42 @@ impl DirectWalk {
                         PrimitiveOp::lower(primitive, scope, &mut self.shapes, &mut self.paths)?
                     {
                         self.counts.draw_calls += 1;
-                        self.painter.draw_op(image, &op, &self.shapes, full)?;
+                        (self.painter).draw_op(image, open_groups, &op, &self.shapes, full)?;
                     }
                 }
                 SceneItem::BackdropBlur(blur) => {
                     self.counts.draw_calls += 1;
                     let region = RoundedRectShape::new(blur.region, scope.transform)?;
+                    let placement = scope.placement();
                     let backdrop = Backdrop {
                         region: &region,
                         clip: scope.clip,
+                        placement,
                         plan: BlurPyramidPlan::plan(blur.sigma, blur.edge_mode, self.extent)?,
                         tint: blur.tint,
-                        written: region.bounds().covered_pixels(),
+                        written: placement.device_rect(region.bounds()).covered_pixels(),
                     };
-                    self.painter.blur_backdrop(image, backdrop, &self.shapes)?;
+                    (self.painter).blur_backdrop(image, open_groups, &backdrop, &self.shapes)?;
+                }
+                SceneItem::Scoped {
+                    scope: SceneScope::Timed(_),
+                    commands,
+                } => self.draw(commands, scope, image, open_groups)?,
+                SceneItem::Scoped {
+                    scope: SceneScope::Discarded,
+                    commands,
+                } => {
+                    let mut scratch = image.clone();
+                    self.draw(commands, scope, &mut scratch, open_groups)?;
                 }
                 SceneItem::Scoped {
                     scope: SceneScope::Clip(clip),
                     commands,
                 } => {
-                    let shape = RoundedRectShape::new(*clip, scope.transform)?;
-                    if let Some(clip) = self.shapes.clip_within(scope.clip, shape) {
-                        self.draw(
-                            commands,
-                            LoweringScope {
-                                clip: Some(clip),
-                                ..scope
-                            },
-                            image,
-                        )?;
+                    if let Some(clipped) =
+                        scope.clipped_by(clip, &mut self.shapes, &mut self.paths)?
+                    {
+                        self.draw(commands, clipped, image, open_groups)?;
                     }
                 }
                 SceneItem::Scoped {
@@ -230,39 +286,62 @@ impl DirectWalk {
                     commands,
                 } => {
                     let transform = scope.transform.concat(*inner)?;
-                    self.draw(commands, LoweringScope { transform, ..scope }, image)?;
+                    self.draw(
+                        commands,
+                        LoweringScope { transform, ..scope },
+                        image,
+                        open_groups,
+                    )?;
                 }
                 SceneItem::Scoped {
                     scope: SceneScope::Group(group),
                     commands,
                 } => {
-                    let mut layer = WorkingImage::transparent(self.extent);
-                    self.draw(
-                        commands,
-                        LoweringScope {
-                            clip: None,
-                            ..scope
-                        },
-                        &mut layer,
-                    )?;
+                    let enclosing = EnclosingGroup::of(group, commands);
+                    let mut layer = match enclosing.layer() {
+                        GroupLayer::Isolated => WorkingImage::transparent(self.extent),
+                        GroupLayer::StartsFromBelow => image.clone(),
+                    };
+                    let deeper: Vec<OpenGroup<'_>> = (open_groups.iter().copied())
+                        .chain([OpenGroup {
+                            below: image,
+                            group: enclosing,
+                        }])
+                        .collect();
+                    self.draw(commands, scope.unclipped(), &mut layer, &deeper)?;
                     self.counts.draw_calls += 1;
                     let blur = (group.blur)
                         .map(|sigma| BlurPyramidPlan::plan(sigma, BlurEdgeMode::Decal, self.extent))
                         .transpose()?;
                     let composite = GroupComposite {
-                        opacity: group.opacity,
-                        blend: group.blend,
+                        group: enclosing,
                         blur,
+                        program: group.program.as_ref().map(LayerProgramCall::call),
                         clip: scope.clip,
+                        placement: scope.placement(),
                     };
                     self.painter
                         .composite(image, &layer, composite, &self.shapes, full)?;
                 }
-                SceneItem::Retained(leaf) => self.draw(leaf.commands(), scope, image)?,
+                SceneItem::Retained(leaf) => {
+                    self.draw(leaf.commands(), scope.entering_leaf()?, image, open_groups)?;
+                }
             }
         }
         Ok(())
     }
+}
+
+fn open_groups<'image>(
+    below: &'image [WorkingImage],
+    enclosing: &[OpenedGroup],
+) -> Vec<OpenGroup<'image>> {
+    (enclosing.iter())
+        .map(|opened| OpenGroup {
+            below: &below[opened.below().slot()],
+            group: opened.group(),
+        })
+        .collect()
 }
 
 fn store_damage(
@@ -277,7 +356,7 @@ fn store_damage(
 }
 
 fn completed(
-    start: Instant,
+    start: Result<ThreadCpuStamp, ThreadCpuClockError>,
     counts: &FrameCounts,
     target: &HostTarget,
     readback: ReadbackRequest,
@@ -287,9 +366,20 @@ fn completed(
             pass_count: counts.passes,
             draw_calls: counts.draw_calls,
             uploaded_bytes: 0,
-            cpu_time: start.elapsed(),
-            submission: None,
+            cpu_time: start.and_then(|start| {
+                Ok(FrameCpuTime {
+                    total: start.until(ThreadCpuStamp::now()?),
+                    submission: None,
+                })
+            }),
         },
         readback: target.readback(readback),
+        timings: Err(drawn_on_the_cpu()),
+    }
+}
+
+const fn drawn_on_the_cpu() -> UntimedPasses {
+    UntimedPasses::DrawnOnTheCpu {
+        backend: REFERENCE_BACKEND_NAME,
     }
 }

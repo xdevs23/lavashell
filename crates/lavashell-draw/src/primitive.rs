@@ -2,13 +2,18 @@
 use crate::DrawError;
 use crate::blend::BlendMode;
 use crate::color::WorkingPixel;
-use crate::geometry::{AffineTransform, PixelRect};
+use crate::geometry::{AffineTransform, PixelRect, RoundedRect};
+use crate::glyph::GlyphsShape;
+use crate::image_brush::ImageBrush;
 use crate::paint::{Brush, Paint};
-use crate::path::{FlatSegment, PathData, flatten_path};
+use crate::path::{FillRule, FlatSegment, PathData, flatten_path};
+use crate::placement::Placement;
+use crate::program::PlacedProgramCall;
 use crate::scalar::UnitInterval;
 use crate::scene::PrimitiveCommand;
 use crate::shadow::ShadowParameters;
 use crate::shape::{ClipStack, PathShape, RoundedRectShape, ShapeArena, ShapeId};
+use crate::stroke::{Stroke, StrokeKey};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,24 +29,88 @@ pub enum PrimitiveShape {
         caster: ShapeId,
         params: ShadowParameters,
     },
+    Glyphs(GlyphsShape),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PrimitivePaint {
+    Brushed(Paint),
+    Image(Arc<ImageBrush>),
+    Program(PlacedProgramCall),
+}
+
+impl PrimitivePaint {
+    #[must_use]
+    pub const fn blend(&self) -> BlendMode {
+        match self {
+            Self::Brushed(paint) => paint.blend,
+            Self::Image(_) => BlendMode::SrcOver,
+            Self::Program(_) => BlendMode::Src,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct LoweringScope {
     pub transform: AffineTransform,
     pub clip: Option<ClipStack>,
+    pub leaf: Option<Placement>,
 }
 
 impl LoweringScope {
     pub const ROOT: Self = Self {
         transform: AffineTransform::IDENTITY,
         clip: None,
+        leaf: None,
     };
+
+    pub fn entering_leaf(self) -> Result<Self, DrawError> {
+        if self.leaf.is_some() {
+            return Ok(self);
+        }
+        let (placement, transform) = Placement::of_leaf(self.transform, self.clip)?;
+        Ok(Self {
+            transform,
+            clip: None,
+            leaf: Some(placement),
+        })
+    }
+
+    #[must_use]
+    pub fn unclipped(self) -> Self {
+        Self {
+            clip: None,
+            leaf: self.leaf.map(Placement::without_clip),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn placement(self) -> Placement {
+        self.leaf.unwrap_or(Placement::ROOT)
+    }
+
+    #[must_use]
+    pub fn visible_within(self, scissor: PixelRect) -> Option<PixelRect> {
+        let placement = self.placement();
+        let local = (self.clip)
+            .and_then(|clip| clip.bounds())
+            .map(|bounds| placement.device_rect(bounds));
+        let outer = placement.clip().and_then(|clip| clip.bounds());
+        (local.into_iter().chain(outer)).try_fold(scissor, PixelRect::intersect)
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct PathCache {
-    entries: HashMap<(usize, [u64; 6]), CachedPath>,
+    entries: HashMap<PathKey, CachedPath>,
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct PathKey {
+    path: usize,
+    transform: [u64; 6],
+    stroke: Option<StrokeKey>,
 }
 
 #[derive(Debug)]
@@ -52,20 +121,43 @@ struct CachedPath {
 }
 
 impl PathCache {
-    fn segments(
+    pub(crate) fn segments(
         &mut self,
         path: &Arc<PathData>,
         transform: AffineTransform,
     ) -> Result<Arc<[FlatSegment]>, DrawError> {
-        let key = (
-            Arc::as_ptr(path).addr(),
-            transform.matrix().map(f64::to_bits),
-        );
+        self.cached(path, None, transform)
+    }
+
+    fn stroked_segments(
+        &mut self,
+        path: &Arc<PathData>,
+        stroke: Stroke,
+        transform: AffineTransform,
+    ) -> Result<Arc<[FlatSegment]>, DrawError> {
+        self.cached(path, Some(stroke), transform)
+    }
+
+    fn cached(
+        &mut self,
+        path: &Arc<PathData>,
+        stroke: Option<Stroke>,
+        transform: AffineTransform,
+    ) -> Result<Arc<[FlatSegment]>, DrawError> {
+        let key = PathKey {
+            path: Arc::as_ptr(path).addr(),
+            transform: transform.matrix().map(f64::to_bits),
+            stroke: stroke.map(Stroke::key),
+        };
         if let Some(cached) = self.entries.get_mut(&key) {
             cached.used = true;
             return Ok(Arc::clone(&cached.segments));
         }
-        let segments: Arc<[FlatSegment]> = flatten_path(path, transform)?.into();
+        let segments: Arc<[FlatSegment]> = match stroke {
+            None => flatten_path(path, transform)?,
+            Some(stroke) => flatten_path(&stroke.outline_of(path, transform)?, transform)?,
+        }
+        .into();
         let _replaced_nothing = self.entries.insert(
             key,
             CachedPath {
@@ -86,9 +178,10 @@ impl PathCache {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrimitiveOp {
     shape: PrimitiveShape,
-    paint: Paint,
-    paint_from_device: AffineTransform,
+    paint: PrimitivePaint,
+    paint_from_local: AffineTransform,
     clip: Option<ClipStack>,
+    placement: Placement,
     group_opacity: Option<UnitInterval>,
     bounds: PixelRect,
 }
@@ -110,14 +203,14 @@ impl PrimitiveOp {
         paths: &mut PathCache,
     ) -> Result<Option<Self>, DrawError> {
         let transform = scope.transform;
-        let (shape, paint, bounds) = match command {
+        let lowered = match command {
             PrimitiveCommand::FillRoundedRect { shape, paint } => {
-                let shape = RoundedRectShape::new(*shape, transform)?;
-                (
-                    PrimitiveShape::RoundedRect(shapes.push(shape)),
-                    paint.clone(),
-                    shape.bounds(),
-                )
+                Some(LoweredShape::of_rounded_rect(
+                    *shape,
+                    PrimitivePaint::Brushed(paint.clone()),
+                    transform,
+                    shapes,
+                )?)
             }
             PrimitiveCommand::FillBand {
                 outer,
@@ -126,38 +219,82 @@ impl PrimitiveOp {
             } => {
                 let outer = RoundedRectShape::new(*outer, transform)?;
                 let inner = RoundedRectShape::new(*inner, transform)?;
-                let shape = PrimitiveShape::Band {
-                    outer: shapes.push(outer),
-                    inner: shapes.push(inner),
-                };
-                (shape, paint.clone(), outer.bounds())
+                Some(LoweredShape {
+                    shape: PrimitiveShape::Band {
+                        outer: shapes.push(outer),
+                        inner: shapes.push(inner),
+                    },
+                    paint: PrimitivePaint::Brushed(paint.clone()),
+                    bounds: outer.bounds(),
+                })
             }
             PrimitiveCommand::FillPath { path, rule, paint } => {
-                let Some(path) = PathShape::of_segments(paths.segments(path, transform)?, *rule)?
-                else {
-                    return Ok(None);
-                };
-                let bounds = path.bounds();
-                (PrimitiveShape::Path(path), paint.clone(), bounds)
+                LoweredShape::of_path(paths.segments(path, transform)?, *rule, paint)?
             }
+            PrimitiveCommand::StrokePath {
+                path,
+                stroke,
+                paint,
+            } => LoweredShape::of_path(
+                paths.stroked_segments(path, *stroke, transform)?,
+                FillRule::NonZero,
+                paint,
+            )?,
             PrimitiveCommand::RoundedShadow(shadow) => {
                 let (params, caster) = ShadowParameters::lowered(shadow, transform)?;
-                let shape = PrimitiveShape::Shadow {
-                    caster: shapes.push(caster),
-                    params,
-                };
-                (shape, Paint::solid(shadow.color), params.bounds())
+                Some(LoweredShape {
+                    shape: PrimitiveShape::Shadow {
+                        caster: shapes.push(caster),
+                        params,
+                    },
+                    paint: PrimitivePaint::Brushed(Paint::solid(shadow.color)),
+                    bounds: params.bounds(),
+                })
             }
+            PrimitiveCommand::DrawImage(brush) => Some(LoweredShape::of_rounded_rect(
+                RoundedRect::sharp(brush.destination),
+                PrimitivePaint::Image(Arc::clone(brush)),
+                transform,
+                shapes,
+            )?),
+            PrimitiveCommand::DrawGlyphs { run, paint } => {
+                let glyphs = GlyphsShape::new(run, transform)?;
+                Some(LoweredShape {
+                    bounds: glyphs.bounds(),
+                    shape: PrimitiveShape::Glyphs(glyphs),
+                    paint: PrimitivePaint::Brushed(paint.clone()),
+                })
+            }
+            PrimitiveCommand::RunProgram { region, call } => Some(LoweredShape::of_rounded_rect(
+                *region,
+                PrimitivePaint::Program(call.placed(transform)?),
+                transform,
+                shapes,
+            )?),
         };
-        let paint_from_device = match paint.brush {
-            Brush::Solid(_) => AffineTransform::IDENTITY,
-            Brush::Gradient(_) => transform.inverse()?,
+        let Some(LoweredShape {
+            shape,
+            paint,
+            bounds,
+        }) = lowered
+        else {
+            return Ok(None);
+        };
+        let paint_from_local = match paint {
+            PrimitivePaint::Brushed(Paint {
+                brush: Brush::Solid(_),
+                ..
+            }) => AffineTransform::IDENTITY,
+            PrimitivePaint::Brushed(_) | PrimitivePaint::Image(_) | PrimitivePaint::Program(_) => {
+                transform.inverse()?
+            }
         };
         Ok(Some(Self {
             shape,
             paint,
-            paint_from_device,
+            paint_from_local,
             clip: scope.clip,
+            placement: scope.placement(),
             group_opacity: None,
             bounds,
         }))
@@ -176,18 +313,28 @@ impl PrimitiveOp {
     }
 
     #[must_use]
-    pub const fn paint(&self) -> &Paint {
+    pub const fn paint(&self) -> &PrimitivePaint {
         &self.paint
     }
 
     #[must_use]
-    pub const fn paint_from_device(&self) -> AffineTransform {
-        self.paint_from_device
+    pub const fn paint_from_local(&self) -> AffineTransform {
+        self.paint_from_local
+    }
+
+    pub fn paint_from_device(&self) -> Result<AffineTransform, DrawError> {
+        let [x, y] = self.placement.offset().map(f64::from);
+        (self.paint_from_local).concat(AffineTransform::translation(-x, -y)?)
     }
 
     #[must_use]
     pub const fn clip(&self) -> Option<ClipStack> {
         self.clip
+    }
+
+    #[must_use]
+    pub const fn placement(&self) -> Placement {
+        self.placement
     }
 
     #[must_use]
@@ -197,7 +344,7 @@ impl PrimitiveOp {
 
     #[must_use]
     pub const fn blend(&self) -> BlendMode {
-        self.paint.blend
+        self.paint.blend()
     }
 
     #[must_use]
@@ -206,16 +353,16 @@ impl PrimitiveOp {
     }
 
     #[must_use]
-    pub fn visible_bounds(&self) -> Option<PixelRect> {
-        match self.clip {
-            Some(clip) => self.bounds.intersect(clip.bounds()),
+    pub fn visible_local_bounds(&self) -> Option<PixelRect> {
+        match self.clip.and_then(|clip| clip.bounds()) {
+            Some(bounds) => self.bounds.intersect(bounds),
             None => (!self.bounds.is_empty()).then_some(self.bounds),
         }
     }
 
     #[must_use]
-    pub fn sample(&self, x: f64, y: f64) -> WorkingPixel {
-        self.paint.brush.sample(x, y, self.paint_from_device)
+    pub fn visible_bounds(&self) -> Option<PixelRect> {
+        self.placement.visible(self.visible_local_bounds()?)
     }
 
     #[must_use]
@@ -223,9 +370,10 @@ impl PrimitiveOp {
         &self,
         source: WorkingPixel,
         destination: WorkingPixel,
-        coverage: f64,
+        coverage: UnitInterval,
     ) -> WorkingPixel {
-        let blend = self.paint.blend;
+        let blend = self.paint.blend();
+        let coverage = coverage.get();
         match self.group_opacity {
             None => blend.apply(source, destination, coverage),
             Some(opacity) => BlendMode::SrcOver.apply_full(
@@ -233,5 +381,39 @@ impl PrimitiveOp {
                 destination,
             ),
         }
+    }
+}
+
+struct LoweredShape {
+    shape: PrimitiveShape,
+    paint: PrimitivePaint,
+    bounds: PixelRect,
+}
+
+impl LoweredShape {
+    fn of_rounded_rect(
+        shape: RoundedRect,
+        paint: PrimitivePaint,
+        transform: AffineTransform,
+        shapes: &mut ShapeArena,
+    ) -> Result<Self, DrawError> {
+        let shape = RoundedRectShape::new(shape, transform)?;
+        Ok(Self {
+            shape: PrimitiveShape::RoundedRect(shapes.push(shape)),
+            paint,
+            bounds: shape.bounds(),
+        })
+    }
+
+    fn of_path(
+        segments: Arc<[FlatSegment]>,
+        rule: FillRule,
+        paint: &Paint,
+    ) -> Result<Option<Self>, DrawError> {
+        Ok(PathShape::of_segments(segments, rule)?.map(|path| Self {
+            bounds: path.bounds(),
+            shape: PrimitiveShape::Path(path),
+            paint: PrimitivePaint::Brushed(paint.clone()),
+        }))
     }
 }

@@ -6,11 +6,15 @@ use lavashell_draw::{
     FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group,
     HostTarget, HuePath, InterpolationSpace, OutputColorSpace, Paint, PathCommand, PathContour,
     PathData, PixelBuffer, PixelExtent, PixelRect, PositiveScalar, ReadbackPixels, ReadbackRequest,
-    RoundedRect, RoundedShadow, ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
-    WorkingImage, register_backend, select_backend,
+    RoundedRect, RoundedShadow, ShadowInterior, TimingLabel, UnitInterval, UntimedPasses,
+    VectorPoint, WorkingColor, WorkingImage, register_backend, select_backend,
 };
 use lavashell_store::{ContenderRank, ProbeOutcome, SelectionError, Store};
 use std::sync::Arc;
+
+mod backdrops_in_groups;
+mod discarded_scopes;
+mod retained_leaves;
 
 #[derive(Debug, thiserror::Error)]
 enum ReferenceTestFailure {
@@ -20,6 +24,8 @@ enum ReferenceTestFailure {
     Selection(#[from] SelectionError<DrawError>),
     #[error("the frame does not contain the pixels requested with {0:?}")]
     MissingPixels(ReadbackRequest),
+    #[error("the plan has no {0}")]
+    MissingFromPlan(&'static str),
 }
 
 fn rect(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Result<PixelRect, DrawError> {
@@ -55,24 +61,24 @@ fn select_backend_returns_the_reference_backend_after_unavailable_and_failed_con
 -> Result<(), ReferenceTestFailure> {
     let mut registered = Store::default();
     crate::register::register(&mut registered);
-    register_backend::<HostTarget>(
+    register_backend::<dyn CanvasBackend<HostTarget>>(
         &mut registered,
         "absent-device",
         ContenderRank::Preferred,
-        Arc::new(|_offered| ProbeOutcome::Unavailable),
+        Arc::new(|_registered, _offered| ProbeOutcome::Unavailable),
     );
-    register_backend::<HostTarget>(
+    register_backend::<dyn CanvasBackend<HostTarget>>(
         &mut registered,
         "broken-device",
         ContenderRank::Standard,
-        Arc::new(|_offered| {
+        Arc::new(|_registered, _offered| {
             ProbeOutcome::Failed(DrawError::EmptyExtent {
                 width: 0,
                 height: 0,
             })
         }),
     );
-    let selected = select_backend::<HostTarget>(&registered, &Store::default())?;
+    let selected = select_backend::<dyn CanvasBackend<HostTarget>>(&registered, &Store::default())?;
     assert_eq!(selected.name, REFERENCE_BACKEND_NAME);
     assert_eq!(
         (selected.passed_over.iter())
@@ -436,5 +442,42 @@ fn write_counts_add_one_write_per_op_over_the_clear_of_the_pass() -> Result<(), 
         [counts.at(2, 5), counts.at(10, 5), counts.at(16, 5)],
         [2, 3, 2]
     );
+    Ok(())
+}
+
+#[test]
+fn a_frame_asking_for_pass_times_draws_its_pixels_and_returns_the_cpu_as_why_it_has_no_times()
+-> Result<(), ReferenceTestFailure> {
+    let extent = PixelExtent::new(16, 16)?;
+    let card = rounded([2.0, 2.0, 12.0, 12.0], CornerRadii::uniform(3.0)?)?;
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(200, 80, 60, 255));
+    let draw = |timed: bool| {
+        let mut session = FrameSession::default();
+        let mut draft = session.begin(extent);
+        draft.draw(|leaf| {
+            if timed {
+                leaf.timed(TimingLabel::numbered(1), |timed| {
+                    timed.fill_rounded_rect(card, paint.clone());
+                });
+            } else {
+                leaf.fill_rounded_rect(card, paint.clone());
+            }
+        });
+        let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+        let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
+        ReferenceBackend::new(ReferencePrecision::ExactF64).execute_plan(
+            &mut target,
+            &plan,
+            ReadbackRequest::OutputPixels,
+        )
+    };
+    let (timed, untimed) = (draw(true)?, draw(false)?);
+    assert!(matches!(
+        timed.timings,
+        Err(UntimedPasses::DrawnOnTheCpu {
+            backend: REFERENCE_BACKEND_NAME
+        })
+    ));
+    assert_eq!(output_of(timed)?, output_of(untimed)?);
     Ok(())
 }

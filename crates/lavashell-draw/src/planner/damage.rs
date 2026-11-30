@@ -10,6 +10,15 @@ struct BlurredArea {
 }
 
 impl BlurredArea {
+    fn of(drawn: DrawnArea, reach: f64, extent: PixelExtent) -> Option<Self> {
+        let drawn = match drawn {
+            DrawnArea::Nothing => return None,
+            DrawnArea::Within(area) => area,
+            DrawnArea::Everywhere => PixelRect::from_extent(extent),
+        };
+        (reach > 0.0).then_some(Self { drawn, reach })
+    }
+
     fn redrawn_with(&self, damage: PixelRect, extent: PixelExtent) -> Result<PixelRect, DrawError> {
         if damage
             .grown_within(self.reach, extent)?
@@ -48,22 +57,21 @@ fn collect_blurred_areas(
 ) -> Result<(), DrawError> {
     for item in commands.items() {
         match item {
-            SceneItem::Primitive(_) => {}
-            SceneItem::BackdropBlur(blur) => {
-                let lowering = || DrawError::lowering(CommandKind::BackdropBlur);
-                blurred.push(BlurredArea {
-                    drawn: (transform.transform_rect_bounds(blur.region.rect))
-                        .map_err(lowering())?,
-                    reach: (BlurPyramidPlan::plan(blur.sigma, blur.edge_mode, extent))
-                        .map_err(lowering())?
-                        .reach(),
-                });
+            SceneItem::Primitive(_) | SceneItem::BackdropBlur(_) => {
+                if let Some(read) = item.destination_read() {
+                    let reach = read.reach_within(extent, transform)?;
+                    blurred.extend(BlurredArea::of(item.drawn_area(transform)?, reach, extent));
+                }
             }
             SceneItem::Retained(leaf) => {
                 collect_blurred_areas(leaf.commands(), transform, extent, blurred)?;
             }
             SceneItem::Scoped {
-                scope: SceneScope::Clip(_),
+                scope: SceneScope::Discarded,
+                ..
+            } => {}
+            SceneItem::Scoped {
+                scope: SceneScope::Clip(_) | SceneScope::Timed(_),
                 commands,
             } => collect_blurred_areas(commands, transform, extent, blurred)?,
             SceneItem::Scoped {
@@ -82,12 +90,8 @@ fn collect_blurred_areas(
                     let reach = (BlurPyramidPlan::plan(sigma, BlurEdgeMode::Decal, extent))
                         .map_err(DrawError::lowering(CommandKind::Group))?
                         .reach();
-                    let drawn = match group.drawn_area(commands, transform)? {
-                        DrawnArea::Nothing => None,
-                        DrawnArea::Within(area) => Some(area),
-                        DrawnArea::Everywhere => Some(PixelRect::from_extent(extent)),
-                    };
-                    blurred.extend(drawn.map(|drawn| BlurredArea { drawn, reach }));
+                    let drawn = group.drawn_area(commands, transform)?;
+                    blurred.extend(BlurredArea::of(drawn, reach, extent));
                 }
                 collect_blurred_areas(commands, transform, extent, blurred)?;
             }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_draw::{DrawError, ExecutionPlan, PassKind, PixelExtent, PixelRange, PixelRect};
+use lavashell_draw::{
+    DrawError, ExecutionPlan, PassKind, PixelExtent, PixelRange, PixelRect, TargetStart,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WriteCounts {
@@ -31,8 +33,12 @@ impl WriteCounts {
         match pass {
             PassKind::Geometry(geometry) => {
                 let target = geometry.target().slot();
-                if geometry.clear().is_some() {
-                    self.update(target, geometry.scissor(), |_| 1);
+                match geometry.start() {
+                    Some(TargetStart::Clear(_)) => self.update(target, geometry.scissor(), |_| 1),
+                    Some(TargetStart::CopyOf(source)) => {
+                        self.copy(source.slot(), target, geometry.scissor());
+                    }
+                    None => {}
                 }
                 let drawn = (plan.batches_of(geometry).iter())
                     .flat_map(|batch| plan.ops_of(batch))
@@ -75,6 +81,16 @@ impl WriteCounts {
         for (x, y) in range.pixels() {
             let at = self.extent.pixel_index(x, y);
             self.targets[target][at] = count(self.targets[target][at]);
+        }
+    }
+
+    fn copy(&mut self, source: usize, target: usize, rect: PixelRect) {
+        let Some(range) = rect.pixel_range(self.extent) else {
+            return;
+        };
+        for (x, y) in range.pixels() {
+            let at = self.extent.pixel_index(x, y);
+            self.targets[target][at] = self.targets[source][at];
         }
     }
 

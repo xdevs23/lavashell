@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
+use crate::clip::ClipSide;
 use crate::geometry::{
     AffineTransform, EllipseRadii, NormalizedCornerRadii, PixelRect, RoundedRect,
 };
@@ -197,10 +198,6 @@ impl PathShape {
         &self.segments
     }
 
-    pub(crate) fn shared_segments(&self) -> Arc<[FlatSegment]> {
-        Arc::clone(&self.segments)
-    }
-
     #[must_use]
     pub const fn rule(&self) -> FillRule {
         self.rule
@@ -215,16 +212,42 @@ impl PathShape {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShapeId(usize);
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClipOutline {
+    RoundedRect(ShapeId),
+    Path(PathShape),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutlineClip {
+    outline: ClipOutline,
+    side: ClipSide,
+}
+
+impl OutlineClip {
+    #[must_use]
+    pub const fn outline(&self) -> &ClipOutline {
+        &self.outline
+    }
+
+    #[must_use]
+    pub const fn side(&self) -> ClipSide {
+        self.side
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ClipStack {
-    bounds: PixelRect,
+    bounds: Option<PixelRect>,
     first: usize,
     end: usize,
+    first_outline: usize,
+    end_outline: usize,
 }
 
 impl PartialEq for ClipStack {
     fn eq(&self, other: &Self) -> bool {
-        (self.first, self.end) == (other.first, other.end)
+        self.indices() == other.indices()
     }
 }
 
@@ -232,14 +255,18 @@ impl Eq for ClipStack {}
 
 impl std::hash::Hash for ClipStack {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        (self.first, self.end).hash(state);
+        self.indices().hash(state);
     }
 }
 
 impl ClipStack {
     #[must_use]
-    pub const fn bounds(&self) -> PixelRect {
+    pub const fn bounds(&self) -> Option<PixelRect> {
         self.bounds
+    }
+
+    const fn indices(&self) -> (usize, usize, usize, usize) {
+        (self.first, self.end, self.first_outline, self.end_outline)
     }
 
     pub fn shape_ids(self) -> impl ExactSizeIterator<Item = ShapeId> {
@@ -250,11 +277,13 @@ impl ClipStack {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShapeArena {
     shapes: Vec<RoundedRectShape>,
+    outline_clips: Vec<OutlineClip>,
 }
 
 impl ShapeArena {
     pub(crate) fn clear(&mut self) {
         self.shapes.clear();
+        self.outline_clips.clear();
     }
 
     pub fn push(&mut self, shape: RoundedRectShape) -> ShapeId {
@@ -272,26 +301,74 @@ impl ShapeArena {
         &self.shapes[clip.first..clip.end]
     }
 
+    #[must_use]
+    pub fn outline_clips(&self, clip: ClipStack) -> &[OutlineClip] {
+        &self.outline_clips[clip.first_outline..clip.end_outline]
+    }
+
     pub fn clip_within(
         &mut self,
         outer: Option<ClipStack>,
         shape: RoundedRectShape,
     ) -> Option<ClipStack> {
-        let bounds = match outer {
-            Some(outer) => outer.bounds.intersect(shape.bounds())?,
-            None => shape.bounds(),
+        let kept = (!shape.equals_its_bounds()).then_some(&shape);
+        self.nest(outer, Some(shape.bounds()), kept, None)
+    }
+
+    pub(crate) fn clip_by_rounded_rect(
+        &mut self,
+        outer: Option<ClipStack>,
+        shape: &RoundedRectShape,
+        side: ClipSide,
+    ) -> Option<ClipStack> {
+        match side {
+            ClipSide::Inside => self.clip_within(outer, *shape),
+            ClipSide::Outside => {
+                let outline = ClipOutline::RoundedRect(self.push(*shape));
+                self.nest(outer, None, None, Some(OutlineClip { outline, side }))
+            }
+        }
+    }
+
+    pub(crate) fn clip_by_path(
+        &mut self,
+        outer: Option<ClipStack>,
+        path: PathShape,
+        side: ClipSide,
+    ) -> Option<ClipStack> {
+        let bounds = match side {
+            ClipSide::Inside => Some(path.bounds().covered_pixels()),
+            ClipSide::Outside => None,
         };
-        let first = self.shapes.len();
+        let outline = ClipOutline::Path(path);
+        self.nest(outer, bounds, None, Some(OutlineClip { outline, side }))
+    }
+
+    fn nest(
+        &mut self,
+        outer: Option<ClipStack>,
+        bounds: Option<PixelRect>,
+        shape: Option<&RoundedRectShape>,
+        outline: Option<OutlineClip>,
+    ) -> Option<ClipStack> {
+        let bounds = match (outer.and_then(|outer| outer.bounds), bounds) {
+            (Some(outer), Some(bounds)) => Some(outer.intersect(bounds)?),
+            (outer, bounds) => outer.or(bounds),
+        };
+        let (first, first_outline) = (self.shapes.len(), self.outline_clips.len());
         if let Some(outer) = outer {
             self.shapes.extend_from_within(outer.first..outer.end);
+            self.outline_clips
+                .extend_from_within(outer.first_outline..outer.end_outline);
         }
-        if !shape.equals_its_bounds() {
-            self.shapes.push(shape);
-        }
+        self.shapes.extend(shape.copied());
+        self.outline_clips.extend(outline);
         Some(ClipStack {
             bounds,
             first,
             end: self.shapes.len(),
+            first_outline,
+            end_outline: self.outline_clips.len(),
         })
     }
 }

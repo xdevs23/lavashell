@@ -101,20 +101,23 @@ pub(crate) fn interpolate_colors(
             LinearRec2020::from_oklch(OklchColor {
                 l: lightness,
                 c: chroma,
-                h: interpolate_hue(from, to, fraction, path),
+                h: interpolate_hue(hue(from, start_alpha), hue(to, end_alpha), fraction, path),
             })
         }
     };
     WorkingPixel::premultiplied(rgb.channels(), alpha)
 }
 
-fn interpolate_hue(from: OklchColor, to: OklchColor, fraction: f64, path: HuePath) -> f64 {
-    match (from.c < ACHROMATIC_CHROMA, to.c < ACHROMATIC_CHROMA) {
-        (true, true) => 0.0,
-        (true, false) => to.h,
-        (false, true) => from.h,
-        (false, false) => {
-            let (from, to) = (from.h.rem_euclid(360.0), to.h.rem_euclid(360.0));
+fn hue(color: OklchColor, alpha: f64) -> Option<f64> {
+    (color.c >= ACHROMATIC_CHROMA && alpha > 0.0).then_some(color.h)
+}
+
+fn interpolate_hue(from: Option<f64>, to: Option<f64>, fraction: f64, path: HuePath) -> f64 {
+    match (from, to) {
+        (None, None) => 0.0,
+        (None, Some(hue)) | (Some(hue), None) => hue,
+        (Some(from), Some(to)) => {
+            let (from, to) = (from.rem_euclid(360.0), to.rem_euclid(360.0));
             (from + path.turn(from, to) * fraction).rem_euclid(360.0)
         }
     }

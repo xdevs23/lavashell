@@ -1,39 +1,76 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::ReferencePrecision;
+use crate::caches::FrameCaches;
 use lavashell_draw::{
-    BlendMode, BlurPyramidPlan, ClipStack, DrawError, PixelCoverage, PixelRect, PrimitiveOp,
-    RoundedRectShape, ShapeArena, UnitInterval, WorkingColor, WorkingImage, WorkingPixel,
-    blur_region,
+    BlendMode, BlurPyramidPlan, Brush, ClipStack, DrawError, EnclosingGroup, ErasedProgramCall,
+    ExternalPixels, GroupLayer, Paint, PixelCoverage, PixelExtent, PixelRange, PixelRect,
+    Placement, PrimitiveOp, PrimitivePaint, PrimitiveShape, ProgramLayer, RoundedRectShape,
+    ShapeArena, UnitInterval, WorkingColor, WorkingImage, WorkingPixel, blur_region,
 };
+use std::borrow::Cow;
+
+mod glyphs;
+mod image;
+mod program;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Painter {
+pub(crate) struct Painter<'p> {
     pub(crate) precision: ReferencePrecision,
+    pub(crate) programs: &'p ProgramLayer,
+    pub(crate) external: &'p ExternalPixels,
+    pub(crate) caches: &'p FrameCaches,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GroupComposite {
-    pub(crate) opacity: UnitInterval,
-    pub(crate) blend: BlendMode,
+pub(crate) struct GroupComposite<'plan> {
+    pub(crate) group: EnclosingGroup,
     pub(crate) blur: Option<BlurPyramidPlan>,
+    pub(crate) program: Option<&'plan ErasedProgramCall>,
     pub(crate) clip: Option<ClipStack>,
+    pub(crate) placement: Placement,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OpenGroup<'image> {
+    pub(crate) below: &'image WorkingImage,
+    pub(crate) group: EnclosingGroup,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Backdrop<'shape> {
     pub(crate) region: &'shape RoundedRectShape,
     pub(crate) clip: Option<ClipStack>,
+    pub(crate) placement: Placement,
     pub(crate) plan: BlurPyramidPlan,
     pub(crate) tint: Option<WorkingColor>,
     pub(crate) written: PixelRect,
+}
+
+pub(crate) struct PixelShading<Source, Blend> {
+    pub(crate) source_at: Source,
+    pub(crate) blend: Blend,
 }
 
 fn pixel_center(coordinate: u32) -> f64 {
     f64::from(coordinate) + 0.5
 }
 
-impl Painter {
-    fn store(self, pixel: WorkingPixel) -> Result<WorkingPixel, DrawError> {
+fn drawn_region(op: &PrimitiveOp, area: PixelRect, extent: PixelExtent) -> Option<PixelRange> {
+    (op.visible_bounds())
+        .and_then(|bounds| bounds.intersect(area))
+        .and_then(|drawn| drawn.pixel_range(extent))
+}
+
+pub(crate) fn copy_area(image: &mut WorkingImage, source: &WorkingImage, area: PixelRect) {
+    if let Some(region) = area.pixel_range(image.extent()) {
+        for (x, y) in region.pixels() {
+            *image.pixel_mut(x, y) = source.pixel(x, y);
+        }
+    }
+}
+
+impl Painter<'_> {
+    pub(super) fn store(self, pixel: WorkingPixel) -> Result<WorkingPixel, DrawError> {
         match self.precision {
             ReferencePrecision::ExactF64 => Ok(pixel),
             ReferencePrecision::WorkingRgba16F => pixel.quantize_f16(),
@@ -55,14 +92,87 @@ impl Painter {
     pub(crate) fn draw_op(
         self,
         image: &mut WorkingImage,
+        open_groups: &[OpenGroup<'_>],
         op: &PrimitiveOp,
         shapes: &ShapeArena,
         area: PixelRect,
     ) -> Result<(), DrawError> {
-        let Some(region) = (op.visible_bounds())
-            .and_then(|bounds| bounds.intersect(area))
-            .and_then(|drawn| drawn.pixel_range(image.extent()))
-        else {
+        match op.paint() {
+            PrimitivePaint::Image(brush) => self.draw_image(image, op, shapes, area, brush),
+            PrimitivePaint::Program(call) => {
+                self.run_program(image, open_groups, op, shapes, area, call)
+            }
+            PrimitivePaint::Brushed(Paint {
+                brush: Brush::Solid(color),
+                ..
+            }) => {
+                let source = color.to_premultiplied();
+                self.draw_shape(image, op, shapes, area, |_x, _y| Ok(source))
+            }
+            PrimitivePaint::Brushed(Paint {
+                brush: Brush::Gradient(spec),
+                ..
+            }) => {
+                let paint_from_device = op.paint_from_device()?;
+                self.draw_shape(image, op, shapes, area, |x, y| {
+                    let (x, y) = paint_from_device.apply(x, y);
+                    Ok(spec.evaluate_at(x, y))
+                })
+            }
+        }
+    }
+
+    fn draw_shape(
+        self,
+        image: &mut WorkingImage,
+        op: &PrimitiveOp,
+        shapes: &ShapeArena,
+        area: PixelRect,
+        source_at: impl Fn(f64, f64) -> Result<WorkingPixel, DrawError>,
+    ) -> Result<(), DrawError> {
+        let shading = PixelShading {
+            source_at: |x, y| source_at(pixel_center(x), pixel_center(y)),
+            blend: |source, pixel, covered| op.blend_over(source, pixel, covered),
+        };
+        self.draw_shaded(image, op, shapes, area, &shading)
+    }
+
+    fn draw_shaded<Source, Blend>(
+        self,
+        image: &mut WorkingImage,
+        op: &PrimitiveOp,
+        shapes: &ShapeArena,
+        area: PixelRect,
+        shading: &PixelShading<Source, Blend>,
+    ) -> Result<(), DrawError>
+    where
+        Source: Fn(u32, u32) -> Result<WorkingPixel, DrawError>,
+        Blend: Fn(WorkingPixel, WorkingPixel, UnitInterval) -> WorkingPixel,
+    {
+        match op.shape() {
+            PrimitiveShape::Glyphs(glyphs) => {
+                self.draw_glyphs(image, op, glyphs, shapes, area, shading)
+            }
+            _ => self.draw_covered(image, op, shapes, area, |x, y, pixel, covered| {
+                let source = (shading.source_at)(x, y)?;
+                Ok((shading.blend)(
+                    source,
+                    pixel,
+                    UnitInterval::clamped(covered)?,
+                ))
+            }),
+        }
+    }
+
+    pub(super) fn draw_covered(
+        self,
+        image: &mut WorkingImage,
+        op: &PrimitiveOp,
+        shapes: &ShapeArena,
+        area: PixelRect,
+        write: impl Fn(u32, u32, WorkingPixel, f64) -> Result<WorkingPixel, DrawError>,
+    ) -> Result<(), DrawError> {
+        let Some(region) = drawn_region(op, area, image.extent()) else {
             return Ok(());
         };
         let coverage = PixelCoverage::of_primitive(op, shapes);
@@ -72,8 +182,7 @@ impl Painter {
                 let covered = row.at(x);
                 if covered > 0.0 {
                     let pixel = image.pixel_mut(x, y);
-                    let source = op.sample(pixel_center(x), pixel_center(y));
-                    *pixel = self.store(op.blend_over(source, *pixel, covered))?;
+                    *pixel = self.store(write(x, y, *pixel, covered)?)?;
                 }
             }
         }
@@ -83,14 +192,17 @@ impl Painter {
     pub(crate) fn blur_backdrop(
         self,
         image: &mut WorkingImage,
-        backdrop: Backdrop<'_>,
+        open_groups: &[OpenGroup<'_>],
+        backdrop: &Backdrop<'_>,
         shapes: &ShapeArena,
     ) -> Result<(), DrawError> {
         let Some(range) = backdrop.written.pixel_range(image.extent()) else {
             return Ok(());
         };
-        let blurred = blur_region(image, backdrop.plan, &range)?;
-        let coverage = PixelCoverage::of_region(backdrop.region, backdrop.clip, shapes);
+        let beneath = self.beneath(image, open_groups, shapes)?;
+        let blurred = blur_region(&beneath, backdrop.plan, &range)?;
+        let coverage =
+            PixelCoverage::of_region(backdrop.region, backdrop.clip, backdrop.placement, shapes);
         let tint = backdrop.tint.map(WorkingColor::to_premultiplied);
         for y in range.rows.clone() {
             let row = coverage.row(y);
@@ -109,23 +221,50 @@ impl Painter {
         Ok(())
     }
 
+    pub(crate) fn beneath<'image>(
+        self,
+        image: &'image WorkingImage,
+        open_groups: &[OpenGroup<'image>],
+        shapes: &ShapeArena,
+    ) -> Result<Cow<'image, WorkingImage>, DrawError> {
+        let whole = PixelRect::from_extent(image.extent());
+        (open_groups.iter().rev())
+            .take_while(|open| open.group.layer() == GroupLayer::StartsFromBelow)
+            .try_fold(Cow::Borrowed(image), |content, open| {
+                let mut closed = open.below.clone();
+                let composite = GroupComposite {
+                    group: open.group,
+                    blur: None,
+                    program: None,
+                    clip: None,
+                    placement: Placement::ROOT,
+                };
+                self.composite(&mut closed, &content, composite, shapes, whole)?;
+                Ok(Cow::Owned(closed))
+            })
+    }
+
     pub(crate) fn composite(
         self,
         destination: &mut WorkingImage,
         source: &WorkingImage,
-        composite: GroupComposite,
+        composite: GroupComposite<'_>,
         shapes: &ShapeArena,
         area: PixelRect,
     ) -> Result<(), DrawError> {
         let Some(range) = area.pixel_range(destination.extent()) else {
             return Ok(());
         };
+        let filtered = (composite.program)
+            .map(|call| self.filter_layer(source, call, &range))
+            .transpose()?;
+        let source = filtered.as_ref().unwrap_or(source);
         let blurred = (composite.blur)
             .map(|plan| blur_region(source, plan, &range))
             .transpose()?;
-        let clip = composite
-            .clip
-            .map(|clip| PixelCoverage::of_clip(clip, shapes));
+        let clipped = composite.clip.is_some() || composite.placement.clip().is_some();
+        let clip =
+            clipped.then(|| PixelCoverage::of_clip(composite.clip, composite.placement, shapes));
         for y in range.rows.clone() {
             let clip_row = clip.as_ref().map(|clip| clip.row(y));
             for x in range.columns.clone() {
@@ -133,9 +272,9 @@ impl Painter {
                     .as_ref()
                     .map_or_else(|| source.pixel(x, y), |blurred| blurred.pixel(x, y));
                 let pixel = destination.pixel_mut(x, y);
-                let drawn = composite
-                    .blend
-                    .apply_full(layer * composite.opacity.get(), *pixel);
+                let group = composite.group;
+                let drawn =
+                    (group.layer()).composite(group.blend(), group.opacity(), layer, *pixel);
                 let clipped = clip_row
                     .as_ref()
                     .map_or(drawn, |row| pixel.lerp(drawn, row.at(x)));
@@ -145,3 +284,6 @@ impl Painter {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

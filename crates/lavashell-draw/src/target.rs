@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
 use crate::backend::{ReadbackPixels, ReadbackRequest};
-use crate::color::{OutputColorSpace, OutputEncoding, PixelBuffer, WorkingPixel};
+use crate::color::{LastPixel, OutputColorSpace, OutputEncoding, PixelBuffer, WorkingPixel};
+use crate::external_pixels::ExternalPixels;
 use crate::geometry::{PixelExtent, PixelRange};
 use crate::image::WorkingImage;
-use lavashell_store::SurfaceKey;
+use lavashell_ids::SurfaceKey;
 
 #[derive(Debug)]
 pub struct HostTarget {
@@ -13,6 +14,7 @@ pub struct HostTarget {
     working: WorkingImage,
     output: PixelBuffer,
     staged: Vec<WorkingPixel>,
+    external: ExternalPixels,
 }
 
 impl HostTarget {
@@ -25,7 +27,17 @@ impl HostTarget {
             working: WorkingImage::transparent(extent),
             output: encoding.blank_buffer(extent),
             staged: Vec::new(),
+            external: ExternalPixels::default(),
         }
+    }
+
+    #[must_use]
+    pub const fn external(&self) -> &ExternalPixels {
+        &self.external
+    }
+
+    pub const fn external_mut(&mut self) -> &mut ExternalPixels {
+        &mut self.external
     }
 
     #[must_use]
@@ -54,8 +66,10 @@ impl HostTarget {
         region: &PixelRange,
     ) -> Result<(), DrawError> {
         self.staged.clear();
+        let mut last = LastPixel::new();
         for (x, y) in region.pixels() {
-            self.staged.push(image.pixel(x, y).quantize_f16()?);
+            self.staged
+                .push(last.try_derived(image.pixel(x, y), WorkingPixel::quantize_f16)?);
         }
         for ((x, y), pixel) in region.pixels().zip(&self.staged) {
             *self.working.pixel_mut(x, y) = *pixel;

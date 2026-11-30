@@ -10,9 +10,13 @@ publish = false
 workspace = true
 
 [dependencies]
+bytemuck.workspace = true
 half.workspace = true
+kurbo.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
+lavashell-ids.workspace = true
 lavashell-store.workspace = true
+lavashell-thread-cpu-clock.workspace = true
 libm.workspace = true
 thiserror.workspace = true

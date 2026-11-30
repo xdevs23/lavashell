@@ -2,24 +2,46 @@
 use crate::DrawError;
 use crate::blend::BlendMode;
 use crate::blur::{BlurEdgeMode, BlurPyramidPlan};
-use crate::color::WorkingColor;
-use crate::geometry::{AffineTransform, PixelExtent, PixelRect, RoundedRect, VectorPoint};
+use crate::clip::Clip;
+use crate::color::{WorkingColor, WorkingPixel};
+use crate::geometry::{AffineTransform, PixelExtent, PixelRect, RoundedRect};
+use crate::glyph::GlyphRun;
+use crate::image_brush::ImageBrush;
 use crate::paint::Paint;
-use crate::path::{FillRule, PathCommand, PathData};
-use crate::scalar::{PositiveScalar, UnitInterval};
+use crate::path::{FillRule, PathData};
+use crate::placement::Placement;
+use crate::program::{
+    LayerProgramCall, Program, ProgramCall, ProgramRead, ReadsDestination, ReadsRegion,
+    RegionProgramCall,
+};
+use crate::scalar::{NonNegativeScalar, PositiveScalar, UnitInterval};
 use crate::shadow::{RoundedShadow, SHADOW_REACH_SIGMAS};
+use crate::stroke::Stroke;
+use crate::timing::TimingLabel;
+use lavashell_enum_values::enum_with_values;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CommandKind {
-    FillRoundedRect,
-    FillBand,
-    FillPath,
-    RoundedShadow,
-    BackdropBlur,
-    Clip,
-    Transform,
-    Group,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum CommandKind {
+        FillRoundedRect,
+        FillBand,
+        FillPath,
+        StrokePath,
+        RoundedShadow,
+        DrawImage,
+        DrawGlyphs,
+        RunProgram,
+        BackdropBlur,
+        Clip,
+        Transform,
+        Group,
+        Timed,
+        Discarded,
+    }
+
+    pub const ALL;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -41,7 +63,21 @@ pub enum PrimitiveCommand {
         rule: FillRule,
         paint: Paint,
     },
+    StrokePath {
+        path: Arc<PathData>,
+        stroke: Stroke,
+        paint: Paint,
+    },
     RoundedShadow(RoundedShadow),
+    DrawImage(Arc<ImageBrush>),
+    DrawGlyphs {
+        run: Arc<GlyphRun>,
+        paint: Paint,
+    },
+    RunProgram {
+        region: RoundedRect,
+        call: RegionProgramCall,
+    },
 }
 
 impl PrimitiveCommand {
@@ -51,7 +87,11 @@ impl PrimitiveCommand {
             Self::FillRoundedRect { .. } => CommandKind::FillRoundedRect,
             Self::FillBand { .. } => CommandKind::FillBand,
             Self::FillPath { .. } => CommandKind::FillPath,
+            Self::StrokePath { .. } => CommandKind::StrokePath,
             Self::RoundedShadow(_) => CommandKind::RoundedShadow,
+            Self::DrawImage(_) => CommandKind::DrawImage,
+            Self::DrawGlyphs { .. } => CommandKind::DrawGlyphs,
+            Self::RunProgram { .. } => CommandKind::RunProgram,
         }
     }
 
@@ -59,36 +99,29 @@ impl PrimitiveCommand {
         match self {
             Self::FillRoundedRect { shape, .. } => transform.transform_rect_bounds(shape.rect),
             Self::FillBand { outer, .. } => transform.transform_rect_bounds(outer.rect),
-            Self::FillPath { path, .. } => PixelRect::bounding(
-                (path.contours().iter())
-                    .flat_map(|contour| contour.commands().iter().flat_map(command_points))
-                    .map(|point| transform.apply(point.x(), point.y())),
+            Self::FillPath { path, .. } => path.bounds_under(transform),
+            Self::StrokePath { path, stroke, .. } => transform.transform_rect_bounds(
+                path.bounds_under(AffineTransform::IDENTITY)?
+                    .grown(NonNegativeScalar::new(stroke.reach())?)?,
             ),
-            Self::RoundedShadow(shadow) => transform.transform_rect_bounds(
-                shadow
-                    .caster
-                    .rect
-                    .grown(shadow.sigma.get() * SHADOW_REACH_SIGMAS)?,
-            ),
+            Self::RoundedShadow(shadow) => {
+                transform.transform_rect_bounds(shadow.caster.rect.grown(
+                    NonNegativeScalar::new(shadow.sigma.get() * SHADOW_REACH_SIGMAS)?,
+                )?)
+            }
+            Self::DrawImage(brush) => transform.transform_rect_bounds(brush.destination),
+            Self::DrawGlyphs { run, .. } => transform.transform_rect_bounds(run.bounds()),
+            Self::RunProgram { region, .. } => transform.transform_rect_bounds(region.rect),
         }
     }
 }
 
-fn command_points(command: &PathCommand) -> impl Iterator<Item = VectorPoint> {
-    let points = match *command {
-        PathCommand::MoveTo(to) | PathCommand::LineTo(to) => [Some(to), None, None],
-        PathCommand::QuadTo(control, to) => [Some(control), Some(to), None],
-        PathCommand::CubicTo(first, second, to) => [Some(first), Some(second), Some(to)],
-        PathCommand::Close => [None; 3],
-    };
-    points.into_iter().flatten()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub opacity: UnitInterval,
     pub blend: BlendMode,
     pub blur: Option<PositiveScalar>,
+    pub program: Option<LayerProgramCall>,
 }
 
 impl Group {
@@ -98,11 +131,29 @@ impl Group {
             opacity,
             blend: BlendMode::SrcOver,
             blur: None,
+            program: None,
+        }
+    }
+
+    fn is_plain_fade(&self) -> bool {
+        self.blend == BlendMode::SrcOver && self.blur.is_none() && self.program.is_none()
+    }
+
+    pub(crate) fn layer(&self, children: SceneCommands<'_>) -> GroupLayer {
+        let read_through_plain_fades = children
+            .visit_destination_reads(AffineTransform::IDENTITY, &mut |_read, _transform| {
+                ControlFlow::Break(None::<DrawError>)
+            })
+            .is_break();
+        if self.is_plain_fade() && read_through_plain_fades {
+            GroupLayer::StartsFromBelow
+        } else {
+            GroupLayer::Isolated
         }
     }
 
     pub(crate) fn drawn_area(
-        self,
+        &self,
         children: SceneCommands<'_>,
         transform: AffineTransform,
     ) -> Result<DrawnArea, DrawError> {
@@ -111,11 +162,37 @@ impl Group {
         }
         let children = children.drawn_area(transform)?;
         match self.blur {
-            Some(sigma) => children.grown(
+            Some(sigma) => children.grown(NonNegativeScalar::new(
                 BlurPyramidPlan::largest_reach(sigma)
                     .map_err(DrawError::lowering(CommandKind::Group))?,
-            ),
+            )?),
             None => Ok(children),
+        }
+    }
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum GroupLayer {
+        Isolated,
+        StartsFromBelow,
+    }
+
+    pub const ALL;
+}
+
+impl GroupLayer {
+    #[must_use]
+    pub fn composite(
+        self,
+        blend: BlendMode,
+        opacity: UnitInterval,
+        layer: WorkingPixel,
+        below: WorkingPixel,
+    ) -> WorkingPixel {
+        match self {
+            Self::Isolated => blend.apply_full(layer * opacity.get(), below),
+            Self::StartsFromBelow => below.lerp(layer, opacity.get()),
         }
     }
 }
@@ -128,11 +205,13 @@ pub struct BackdropBlur {
     pub tint: Option<WorkingColor>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SceneScope {
-    Clip(RoundedRect),
+    Clip(Clip),
     Transform(AffineTransform),
     Group(Group),
+    Timed(TimingLabel),
+    Discarded,
 }
 
 impl SceneScope {
@@ -142,6 +221,8 @@ impl SceneScope {
             Self::Clip(_) => CommandKind::Clip,
             Self::Transform(_) => CommandKind::Transform,
             Self::Group(_) => CommandKind::Group,
+            Self::Timed(_) => CommandKind::Timed,
+            Self::Discarded => CommandKind::Discarded,
         }
     }
 }
@@ -184,32 +265,80 @@ impl<'scene> SceneCommands<'scene> {
         })
     }
 
-    pub(crate) fn reach_of_backdrops_in_same_target(
+    pub(crate) fn reach_of_destination_reads(
         self,
         extent: PixelExtent,
+        transform: AffineTransform,
     ) -> Result<f64, DrawError> {
-        self.items().try_fold(0.0, |reach, item| {
-            let added = match item {
-                SceneItem::BackdropBlur(blur) => {
-                    BlurPyramidPlan::plan(blur.sigma, blur.edge_mode, extent)
-                        .map_err(DrawError::lowering(CommandKind::BackdropBlur))?
-                        .reach()
+        let mut reach = 0.0;
+        let mut add_reach =
+            |read: DestinationRead, transform| match read.reach_within(extent, transform) {
+                Ok(added) => {
+                    reach += added;
+                    ControlFlow::Continue(())
                 }
-                SceneItem::Scoped {
-                    scope: SceneScope::Clip(_) | SceneScope::Transform(_),
-                    commands,
-                } => commands.reach_of_backdrops_in_same_target(extent)?,
-                SceneItem::Retained(leaf) => {
-                    leaf.commands().reach_of_backdrops_in_same_target(extent)?
-                }
-                SceneItem::Primitive(_)
-                | SceneItem::Scoped {
-                    scope: SceneScope::Group(_),
-                    ..
-                } => 0.0,
+                Err(failure) => ControlFlow::Break(failure),
             };
-            Ok(reach + added)
+        let visited = self.visit_destination_reads(transform, &mut add_reach);
+        match visited {
+            ControlFlow::Continue(()) => Ok(reach),
+            ControlFlow::Break(failure) => Err(failure),
+        }
+    }
+
+    fn visit_destination_reads<B: From<DrawError>>(
+        self,
+        transform: AffineTransform,
+        visit: &mut impl FnMut(DestinationRead, AffineTransform) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        self.items().try_for_each(|item| match item {
+            SceneItem::BackdropBlur(_) | SceneItem::Primitive(_) => item
+                .destination_read()
+                .map_or(ControlFlow::Continue(()), |read| visit(read, transform)),
+            SceneItem::Scoped {
+                scope: SceneScope::Group(group),
+                ..
+            } if !group.is_plain_fade() => ControlFlow::Continue(()),
+            SceneItem::Scoped {
+                scope: SceneScope::Discarded,
+                ..
+            } => ControlFlow::Continue(()),
+            SceneItem::Scoped {
+                scope: SceneScope::Transform(inner),
+                commands,
+            } => match transform.concat(*inner) {
+                Ok(inner) => commands.visit_destination_reads(inner, visit),
+                Err(failure) => {
+                    ControlFlow::Break(DrawError::lowering(CommandKind::Transform)(failure).into())
+                }
+            },
+            SceneItem::Scoped { commands, .. } => {
+                commands.visit_destination_reads(transform, visit)
+            }
+            SceneItem::Retained(leaf) => leaf.commands().visit_destination_reads(transform, visit),
         })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DestinationRead {
+    Backdrop(BackdropBlur),
+    Program(ReadsDestination),
+}
+
+impl DestinationRead {
+    pub(crate) fn reach_within(
+        self,
+        extent: PixelExtent,
+        transform: AffineTransform,
+    ) -> Result<f64, DrawError> {
+        match self {
+            Self::Backdrop(blur) => Ok(BlurPyramidPlan::plan(blur.sigma, blur.edge_mode, extent)
+                .map_err(DrawError::lowering(CommandKind::BackdropBlur))?
+                .reach()),
+            Self::Program(reads) => (reads.reach_within(extent, transform))
+                .map_err(DrawError::lowering(CommandKind::RunProgram)),
+        }
     }
 }
 
@@ -263,7 +392,7 @@ impl DrawnArea {
         }
     }
 
-    fn grown(self, margin: f64) -> Result<Self, DrawError> {
+    fn grown(self, margin: NonNegativeScalar) -> Result<Self, DrawError> {
         Ok(match self {
             Self::Within(area) => Self::Within(area.grown(margin)?),
             Self::Nothing | Self::Everywhere => self,
@@ -277,6 +406,13 @@ impl DrawnArea {
         })
     }
 
+    pub(crate) fn placed_by(self, placement: Placement) -> Self {
+        match self {
+            Self::Within(area) => Self::Within(placement.device_rect(area)),
+            Self::Nothing | Self::Everywhere => self,
+        }
+    }
+
     #[must_use]
     pub fn meets(self, scissor: PixelRect) -> bool {
         match self {
@@ -288,7 +424,18 @@ impl DrawnArea {
 }
 
 impl SceneItem<'_> {
-    fn drawn_area(self, transform: AffineTransform) -> Result<DrawnArea, DrawError> {
+    pub(crate) fn destination_read(self) -> Option<DestinationRead> {
+        match self {
+            SceneItem::BackdropBlur(blur) => Some(DestinationRead::Backdrop(*blur)),
+            SceneItem::Primitive(PrimitiveCommand::RunProgram { call, .. }) => match call.read() {
+                ProgramRead::Destination(reads) => Some(DestinationRead::Program(reads)),
+                ProgramRead::Coverage => None,
+            },
+            SceneItem::Primitive(_) | SceneItem::Scoped { .. } | SceneItem::Retained(_) => None,
+        }
+    }
+
+    pub(crate) fn drawn_area(self, transform: AffineTransform) -> Result<DrawnArea, DrawError> {
         let area = match self {
             SceneItem::Primitive(primitive) => DrawnArea::Within(
                 primitive
@@ -302,17 +449,23 @@ impl SceneItem<'_> {
             ),
             SceneItem::Retained(leaf) => leaf.commands().drawn_area(transform)?,
             SceneItem::Scoped { scope, commands } => match scope {
-                SceneScope::Clip(clip) => commands.drawn_area(transform)?.within(
-                    transform
-                        .transform_rect_bounds(clip.rect)
-                        .map_err(DrawError::lowering(CommandKind::Clip))?,
-                ),
+                SceneScope::Clip(clip) => {
+                    let area = commands.drawn_area(transform)?;
+                    match (clip.drawn_bounds(transform))
+                        .map_err(DrawError::lowering(CommandKind::Clip))?
+                    {
+                        Some(bounds) => area.within(bounds),
+                        None => area,
+                    }
+                }
                 SceneScope::Transform(inner) => commands.drawn_area(
                     transform
                         .concat(*inner)
                         .map_err(DrawError::lowering(CommandKind::Transform))?,
                 )?,
                 SceneScope::Group(group) => group.drawn_area(commands, transform)?,
+                SceneScope::Timed(_) => commands.drawn_area(transform)?,
+                SceneScope::Discarded => DrawnArea::Nothing,
             },
         };
         Ok(area)
@@ -367,16 +520,43 @@ impl LeafDraft {
         self.push_primitive(PrimitiveCommand::FillPath { path, rule, paint });
     }
 
+    pub fn stroke_path(&mut self, path: Arc<PathData>, stroke: Stroke, paint: Paint) {
+        self.push_primitive(PrimitiveCommand::StrokePath {
+            path,
+            stroke,
+            paint,
+        });
+    }
+
     pub fn rounded_shadow(&mut self, shadow: RoundedShadow) {
         self.push_primitive(PrimitiveCommand::RoundedShadow(shadow));
+    }
+
+    pub fn draw_image(&mut self, image: ImageBrush) {
+        self.push_primitive(PrimitiveCommand::DrawImage(Arc::new(image)));
+    }
+
+    pub fn draw_glyphs(&mut self, run: Arc<GlyphRun>, paint: Paint) {
+        self.push_primitive(PrimitiveCommand::DrawGlyphs { run, paint });
+    }
+
+    pub fn run_program<P: Program<Reads: ReadsRegion>>(
+        &mut self,
+        region: RoundedRect,
+        call: ProgramCall<P>,
+    ) {
+        self.push_primitive(PrimitiveCommand::RunProgram {
+            region,
+            call: call.into(),
+        });
     }
 
     pub fn backdrop_blur(&mut self, blur: BackdropBlur) {
         self.entries.push(SceneEntry::BackdropBlur(blur));
     }
 
-    pub fn clipped(&mut self, clip: RoundedRect, build: impl FnOnce(&mut Self)) {
-        self.push_scope(SceneScope::Clip(clip), build);
+    pub fn clipped(&mut self, clip: impl Into<Clip>, build: impl FnOnce(&mut Self)) {
+        self.push_scope(SceneScope::Clip(clip.into()), build);
     }
 
     pub fn transformed(&mut self, transform: AffineTransform, build: impl FnOnce(&mut Self)) {
@@ -385,6 +565,14 @@ impl LeafDraft {
 
     pub fn grouped(&mut self, group: Group, build: impl FnOnce(&mut Self)) {
         self.push_scope(SceneScope::Group(group), build);
+    }
+
+    pub fn timed(&mut self, label: TimingLabel, build: impl FnOnce(&mut Self)) {
+        self.push_scope(SceneScope::Timed(label), build);
+    }
+
+    pub fn discarded(&mut self, build: impl FnOnce(&mut Self)) {
+        self.push_scope(SceneScope::Discarded, build);
     }
 
     pub fn place_retained(&mut self, leaf: &RetainedLeaf) {
@@ -414,13 +602,21 @@ pub struct FrameSession {
     next_leaf: u64,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Damage {
+    Whole,
+    Within(PixelRect),
+    Nothing,
+}
+
 impl FrameSession {
     pub fn begin(&mut self, extent: PixelExtent) -> FrameDraft<'_> {
         self.entries.clear();
         FrameDraft {
             extent,
             clear_color: WorkingColor::TRANSPARENT,
-            damage: None,
+            damage: Damage::Whole,
+            whole_frame_label: None,
             entries: &mut self.entries,
         }
     }
@@ -448,7 +644,8 @@ impl FrameSession {
 pub struct FrameDraft<'session> {
     extent: PixelExtent,
     clear_color: WorkingColor,
-    damage: Option<PixelRect>,
+    damage: Damage,
+    whole_frame_label: Option<TimingLabel>,
     entries: &'session mut Vec<SceneEntry>,
 }
 
@@ -458,7 +655,15 @@ impl<'session> FrameDraft<'session> {
     }
 
     pub fn set_damage(&mut self, rect: PixelRect) {
-        self.damage = Some(rect);
+        self.damage = Damage::Within(rect);
+    }
+
+    pub fn set_nothing_damaged(&mut self) {
+        self.damage = Damage::Nothing;
+    }
+
+    pub fn time_whole_frame(&mut self, label: TimingLabel) {
+        self.whole_frame_label = Some(label);
     }
 
     pub fn draw(&mut self, build: impl FnOnce(&mut LeafDraft)) {
@@ -479,6 +684,7 @@ impl<'session> FrameDraft<'session> {
             extent: self.extent,
             clear_color: self.clear_color,
             damage: self.damage,
+            whole_frame_label: self.whole_frame_label,
             commands: SceneCommands {
                 entries: self.entries,
             },
@@ -490,7 +696,8 @@ impl<'session> FrameDraft<'session> {
 pub struct FrameSceneRef<'session> {
     extent: PixelExtent,
     clear_color: WorkingColor,
-    damage: Option<PixelRect>,
+    damage: Damage,
+    whole_frame_label: Option<TimingLabel>,
     commands: SceneCommands<'session>,
 }
 
@@ -509,9 +716,15 @@ impl<'session> FrameSceneRef<'session> {
     pub fn scissor(&self) -> Option<PixelRect> {
         let full = PixelRect::from_extent(self.extent);
         match self.damage {
-            None => Some(full),
-            Some(damage) => damage.intersect(full).map(PixelRect::covered_pixels),
+            Damage::Whole => Some(full),
+            Damage::Within(damage) => damage.intersect(full).map(PixelRect::covered_pixels),
+            Damage::Nothing => None,
         }
+    }
+
+    #[must_use]
+    pub const fn whole_frame_label(&self) -> Option<TimingLabel> {
+        self.whole_frame_label
     }
 
     #[must_use]

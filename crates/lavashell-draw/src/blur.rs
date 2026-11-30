@@ -3,7 +3,7 @@ use crate::DrawError;
 use crate::color::WorkingPixel;
 use crate::geometry::{PixelExtent, PixelRange, PixelRect};
 use crate::image::WorkingImage;
-use crate::scalar::{PositiveScalar, whole_number_at_or_below};
+use crate::scalar::{NonNegativeScalar, PositiveScalar, whole_number_at_or_below};
 use lavashell_enum_values::enum_with_values;
 
 const DOWNSAMPLE_TAPS: [(i8, f64); 4] = [(-1, 0.125), (0, 0.375), (1, 0.375), (2, 0.125)];
@@ -150,7 +150,7 @@ impl BlurPyramidPlan {
             edge(written.columns.end),
             edge(written.rows.end),
         )?
-        .grown(self.reach())?
+        .grown(NonNegativeScalar::new(self.reach())?)?
         .pixel_range(extent)
         .ok_or(DrawError::GeometryOverflow)?;
         let alignment = self.coarsest_pixel();
@@ -256,26 +256,24 @@ pub(crate) fn blur_pyramid(
         finer_extents.push(coarsest.extent());
         coarsest = downsample(&coarsest, plan.edge_mode)?;
     }
-    let mut blurred = convolve_separable(&coarsest, &plan.residual_kernel(), plan.edge_mode);
+    let mut blurred = convolve_separable(&coarsest, plan);
     for &finer in finer_extents.iter().rev() {
         blurred = upsample(&blurred, finer, plan.edge_mode);
     }
     Ok(blurred)
 }
 
-pub(crate) fn convolve_separable(
-    image: &WorkingImage,
-    kernel: &[f64],
-    edge_mode: BlurEdgeMode,
-) -> WorkingImage {
-    let radius = (kernel.len() / 2).cast_signed();
-    let along = |source: &WorkingImage, step: (isize, isize)| {
+fn convolve_separable(image: &WorkingImage, plan: BlurPyramidPlan) -> WorkingImage {
+    let kernel = plan.residual_kernel();
+    let radius = i64::from(plan.residual_radius);
+    let along = |source: &WorkingImage, step: (i64, i64)| {
         let mut result = WorkingImage::transparent(source.extent());
         for (x, y) in pixels_of(source.extent()) {
-            let (xi, yi) = ((x as usize).cast_signed(), (y as usize).cast_signed());
+            let (xi, yi) = (i64::from(x), i64::from(y));
             *result.pixel_mut(x, y) = (kernel.iter().zip(-radius..))
                 .map(|(&weight, offset)| {
-                    source.sample(xi + offset * step.0, yi + offset * step.1, edge_mode) * weight
+                    let (x, y) = (xi + offset * step.0, yi + offset * step.1);
+                    source.sample(x, y, plan.edge_mode) * weight
                 })
                 .fold(WorkingPixel::TRANSPARENT, |sum, sample| sum + sample);
         }
@@ -291,14 +289,14 @@ fn pixels_of(extent: PixelExtent) -> impl Iterator<Item = (u32, u32)> {
 fn downsample(image: &WorkingImage, edge_mode: BlurEdgeMode) -> Result<WorkingImage, DrawError> {
     let extent = image.extent();
     let halved = PixelExtent::new(extent.width().div_ceil(2), extent.height().div_ceil(2))?;
-    let along = |source: &WorkingImage, result_extent: PixelExtent, step: (isize, isize)| {
+    let along = |source: &WorkingImage, result_extent: PixelExtent, step: (i64, i64)| {
         let mut result = WorkingImage::transparent(result_extent);
         for (x, y) in pixels_of(result_extent) {
-            let (xi, yi) = ((x as usize).cast_signed(), (y as usize).cast_signed());
+            let (xi, yi) = (i64::from(x), i64::from(y));
             let base = (xi * (1 + step.0), yi * (1 + step.1));
             *result.pixel_mut(x, y) = (DOWNSAMPLE_TAPS.iter())
                 .map(|&(offset, weight)| {
-                    let offset = isize::from(offset);
+                    let offset = i64::from(offset);
                     source.sample(
                         base.0 + offset * step.0,
                         base.1 + offset * step.1,
@@ -315,7 +313,7 @@ fn downsample(image: &WorkingImage, edge_mode: BlurEdgeMode) -> Result<WorkingIm
 
 fn upsample(image: &WorkingImage, finer: PixelExtent, edge_mode: BlurEdgeMode) -> WorkingImage {
     let source_and_weight = |destination: u32| {
-        let index = (destination as usize).cast_signed();
+        let index = i64::from(destination);
         let near_is_after = destination.is_multiple_of(2);
         let first = (index - 1).div_euclid(2);
         let weight_after = if near_is_after {
@@ -328,7 +326,7 @@ fn upsample(image: &WorkingImage, finer: PixelExtent, edge_mode: BlurEdgeMode) -
     let mut result = WorkingImage::transparent(finer);
     for (x, y) in pixels_of(finer) {
         let ((x0, tx), (y0, ty)) = (source_and_weight(x), source_and_weight(y));
-        let sample = |dx: isize, dy: isize| image.sample(x0 + dx, y0 + dy, edge_mode);
+        let sample = |dx: i64, dy: i64| image.sample(x0 + dx, y0 + dy, edge_mode);
         *result.pixel_mut(x, y) = sample(0, 0) * ((1.0 - tx) * (1.0 - ty))
             + sample(1, 0) * (tx * (1.0 - ty))
             + sample(0, 1) * ((1.0 - tx) * ty)

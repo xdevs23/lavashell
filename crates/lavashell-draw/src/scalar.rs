@@ -28,7 +28,8 @@ impl NonNegativeScalar {
     pub const ZERO: Self = Self(0.0);
 
     pub fn new(value: f64) -> Result<Self, DrawError> {
-        if value.is_finite() && value >= 0.0 {
+        let value = FiniteScalar::new(value)?.get();
+        if value >= 0.0 {
             Ok(Self(value.abs()))
         } else {
             Err(DrawError::NotNonNegative(value))
@@ -46,7 +47,8 @@ pub struct PositiveScalar(f64);
 
 impl PositiveScalar {
     pub fn new(value: f64) -> Result<Self, DrawError> {
-        if value.is_finite() && value > 0.0 {
+        let value = FiniteScalar::new(value)?.get();
+        if value > 0.0 {
             Ok(Self(value))
         } else {
             Err(DrawError::NotPositive(value))
@@ -67,6 +69,7 @@ impl UnitInterval {
     pub const ONE: Self = Self(1.0);
 
     pub fn new(value: f64) -> Result<Self, DrawError> {
+        let value = FiniteScalar::new(value)?.get();
         if (0.0..=1.0).contains(&value) {
             Ok(Self(value.abs()))
         } else {
@@ -77,6 +80,10 @@ impl UnitInterval {
     #[must_use]
     pub const fn get(self) -> f64 {
         self.0
+    }
+
+    pub fn clamped(value: f64) -> Result<Self, DrawError> {
+        Self::new(FiniteScalar::new(value)?.get().clamp(0.0, 1.0))
     }
 
     #[must_use]
@@ -92,20 +99,15 @@ pub(crate) fn require_finite<const COUNT: usize>(values: [f64; COUNT]) -> Result
         .map_or(Ok(()), |value| Err(DrawError::NotFinite(value)))
 }
 
-pub(crate) fn whole_number_at_or_below(value: f64, largest: u32) -> Option<u32> {
+const SMALLEST_F64_STEPPING_BY_ONE: f64 = 4_503_599_627_370_496.0;
+
+#[must_use]
+pub fn whole_number_at_or_below(value: f64, largest: u32) -> Option<u32> {
     if !(0.0..f64::from(largest) + 1.0).contains(&value) {
         return None;
     }
-    let (mut below, mut above) = (0_u32, largest);
-    while below < above {
-        let middle = below + (above - below).div_ceil(2);
-        if f64::from(middle) <= value {
-            below = middle;
-        } else {
-            above = middle - 1;
-        }
-    }
-    Some(below)
+    let aligned = libm::floor(value) + SMALLEST_F64_STEPPING_BY_ONE;
+    u32::try_from(aligned.to_bits() & u64::from(u32::MAX)).ok()
 }
 
 const F64_FRACTION_BITS: u32 = f64::MANTISSA_DIGITS - 1;
@@ -155,3 +157,6 @@ fn round_half_to_even(significand: u64, shift: u32) -> u64 {
         kept
     }
 }
+
+#[cfg(test)]
+mod tests;
