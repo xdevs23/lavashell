@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use crate::tests::{
+    PROBE, TestError, attributes, family_of_font_named_by, one_line_with_ellipsis, paragraph_style,
+    plain, probe_fonts,
+};
+use lavashell_draw_fonts::{FaceStyle, FontSet};
+
+const QUARTER_PIXEL_ROUNDING: f64 = 0.125;
+const COLOR_GLYPH_FONT: &str = "LAVASHELL_TEST_COLOR_GLYPH_FONT";
+const COLOR_GLYPH_FAMILY: &str = "color glyphs";
+
+fn grayscale_run(paragraph: &Paragraph, scale: f64) -> Result<Option<GlyphRun>, TestError> {
+    let glyphs = paragraph.glyphs(
+        &Arc::new(GlyphFaces::default()),
+        PositiveScalar::new(scale)?,
+        GlyphMaskKind::Grayscale,
+        GlyphPositioning::QuarterPixel,
+    )?;
+    Ok(glyphs.run)
+}
+
+fn pen_positions(run: &GlyphRun) -> Vec<f64> {
+    (run.glyphs().iter())
+        .map(|glyph| glyph.origin.x())
+        .collect()
+}
+
+fn glyph_of(fonts: &FontSet, character: char) -> Result<u32, TestError> {
+    let instance = (fonts
+        .fallback(&[PROBE], FaceStyle::default())
+        .found
+        .into_iter()
+        .next())
+    .ok_or(TestError::Missing("probe face"))?;
+    let glyph = (instance.font().charmap().map_unicode(character))
+        .ok_or(TestError::Missing("glyph of the character"))?;
+    Ok(glyph.to_u32())
+}
+
+#[test]
+fn each_glyph_starts_at_its_cluster_on_the_baseline_within_a_quarter_pixel() -> Result<(), TestError>
+{
+    let fonts = probe_fonts()?;
+    let paragraph = plain(
+        &fonts,
+        "Hi",
+        attributes(PROBE, 20.0)?,
+        &paragraph_style(None)?,
+    )?;
+    let baseline = (paragraph.lines().first())
+        .ok_or(TestError::Missing("line"))?
+        .baseline()
+        .get();
+    for scale in [1.0, 2.0] {
+        let run = grayscale_run(&paragraph, scale)?.ok_or(TestError::Missing("glyph run"))?;
+        let clusters = (paragraph.clusters().iter()).map(|cluster| cluster.left().get() * scale);
+        for (pen, left) in pen_positions(&run).into_iter().zip(clusters) {
+            assert!(
+                (pen - left).abs() <= QUARTER_PIXEL_ROUNDING,
+                "{scale}: {pen} {left}"
+            );
+        }
+        for glyph in run.glyphs() {
+            assert!((glyph.origin.y() - baseline * scale).abs() <= 0.5);
+            assert!((glyph.glyph.size.get() - 20.0 * scale).abs() < f64::EPSILON * 40.0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_line_limit_draws_the_ellipsis_in_place_of_the_elided_text() -> Result<(), TestError> {
+    let fonts = probe_fonts()?;
+    let text = "Display brightness and contrast";
+    let laid_out_alone = |shown: &str| {
+        plain(
+            &fonts,
+            shown,
+            attributes(PROBE, 20.0)?,
+            &paragraph_style(None)?,
+        )
+    };
+    let full = laid_out_alone(text)?;
+    let ellipsis_advance = laid_out_alone("…")?.max_intrinsic_width().get();
+    let width = laid_out_alone("Display brightness")?
+        .max_intrinsic_width()
+        .get()
+        + ellipsis_advance / 2.0;
+    let cut = plain(
+        &fonts,
+        text,
+        attributes(PROBE, 20.0)?,
+        &one_line_with_ellipsis(width)?,
+    )?;
+    let full = grayscale_run(&full, 1.0)?.ok_or(TestError::Missing("full run"))?;
+    let cut = grayscale_run(&cut, 1.0)?.ok_or(TestError::Missing("cut run"))?;
+    assert!(cut.glyphs().len() < full.glyphs().len());
+    let ellipsis = cut
+        .glyphs()
+        .last()
+        .ok_or(TestError::Missing("ellipsis glyph"))?;
+    assert_eq!(ellipsis.glyph.glyph, glyph_of(&fonts, '…')?);
+    let ellipsis_right = ellipsis.origin.x() + ellipsis_advance;
+    assert!(
+        ellipsis_right <= width + QUARTER_PIXEL_ROUNDING,
+        "{ellipsis_right} {width}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_empty_paragraph_has_no_glyph_run() -> Result<(), TestError> {
+    let fonts = probe_fonts()?;
+    let paragraph = plain(
+        &fonts,
+        "",
+        attributes(PROBE, 20.0)?,
+        &paragraph_style(None)?,
+    )?;
+    assert_eq!(grayscale_run(&paragraph, 1.0)?, None);
+    Ok(())
+}
+
+#[test]
+fn a_paragraph_in_a_colour_font_draws_each_letter_as_a_colour_glyph() -> Result<(), TestError> {
+    let fonts = family_of_font_named_by(COLOR_GLYPH_FONT, COLOR_GLYPH_FAMILY)?;
+    let text = "Hi";
+    let paragraph = plain(
+        &fonts,
+        text,
+        attributes(COLOR_GLYPH_FAMILY, 20.0)?,
+        &paragraph_style(None)?,
+    )?;
+    let glyphs = paragraph.glyphs(
+        &Arc::new(GlyphFaces::default()),
+        PositiveScalar::new(1.0)?,
+        GlyphMaskKind::Grayscale,
+        GlyphPositioning::QuarterPixel,
+    )?;
+    assert!(glyphs.run.is_none());
+    assert_eq!(glyphs.colored.len(), text.chars().count());
+    Ok(())
+}
