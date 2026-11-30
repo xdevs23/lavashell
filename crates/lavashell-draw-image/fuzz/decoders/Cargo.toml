@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[package]
+name = "lavashell-draw-image-decoders"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lavashell-draw-image.workspace = true
+libfuzzer-sys.workspace = true
+
+[[bin]]
+name = "decode_png_bytes"
+path = "fuzz_targets/decode_png_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_jpeg_bytes"
+path = "fuzz_targets/decode_jpeg_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "read_jpeg_exif_orientation"
+path = "fuzz_targets/read_jpeg_exif_orientation.rs"
+test = false
+doc = false
+bench = false
