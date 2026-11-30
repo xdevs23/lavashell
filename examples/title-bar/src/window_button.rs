@@ -18,7 +18,8 @@ enum_with_values! {
 }
 
 impl WindowButton {
-    pub(crate) const fn name(self) -> CopyKey {
+    #[must_use]
+    pub const fn name(self) -> CopyKey {
         match self {
             Self::Minimize => CopyKey::Minimize,
             Self::Maximize => CopyKey::Maximize,

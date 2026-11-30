@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{Error, icon, lucide};
 use clap::ValueEnum;
+use clap::builder::PossibleValue;
 use lavashell::core::platform::COLOR_SCHEME;
 use lavashell::enum_values::enum_with_values;
 use lavashell::prelude::*;
@@ -11,7 +12,7 @@ mod words {
 use words::{CopyKey, copy};
 
 enum_with_values! {
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub enum ThemeChoice {
         #[default]
         System,
@@ -32,12 +33,31 @@ impl ThemeChoice {
         }
     }
 
+    #[must_use]
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
     fn name(self) -> CopyKey {
         match self {
             Self::System => CopyKey::FollowSystem,
             Self::Light => CopyKey::Light,
             Self::Dark => CopyKey::Dark,
         }
+    }
+}
+
+impl ValueEnum for ThemeChoice {
+    fn value_variants<'a>() -> &'a [Self] {
+        &Self::ALL
+    }
+
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        Some(PossibleValue::new(self.spelling()))
     }
 }
 

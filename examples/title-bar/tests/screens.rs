@@ -3,9 +3,9 @@
 use lavashell::core::window::{WindowGrab, WindowRequestQueue};
 use lavashell::prelude::*;
 use lavashell_example_recordings::{Start, Steps, at_rest, capture_path, write_first_frames};
-use lavashell_example_support::testing::{control, press_and_release};
-use lavashell_example_support::{Theme, ThemeChoice, default_app};
-use lavashell_title_bar::{INITIAL_SIZE, Tag, WindowButton, app};
+use lavashell_example_support::testing::{control, interaction, press_and_release};
+use lavashell_example_support::{Theme, ThemeChoice, default_app, node};
+use lavashell_title_bar::{INITIAL_SIZE, Tag, WindowButton, app, copy};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -50,7 +50,7 @@ fn mark_in_light_and_dark(play: &mut Play, name: &str) {
             fixture.theme.choose(choice);
             Ok(())
         });
-        let capture = capture_path(captures.join(format!("{choice:?}")), name);
+        let capture = capture_path(captures.join(choice.spelling()), name);
         play.mark(Start::at_rest(), capture);
     }
 }
@@ -280,6 +280,40 @@ fn a_press_on_a_control_sends_its_request_to_the_window() -> Result<(), Error> {
         press(&mut play, button);
         expect_requests(&mut play, vec![request]);
     }
+    record(&fixture, play)
+}
+
+fn expect_focused_and_hovered(play: &mut Play, start: Start, button: WindowButton) {
+    play.check(start, move |view, _, _| {
+        let state = interaction(view, button)?;
+        assert!(state.focus.focused, "{button:?} keeps the keyboard focus");
+        assert!(state.pointer.hovered, "{button:?} stays under the pointer");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_button_shown_in_both_states_keeps_focus_and_hover_when_the_window_maximizes()
+-> Result<(), Error> {
+    let (fixture, mut play) = start()?;
+    play.push(Start::at_rest(), |view, _, _| {
+        let target = node(view, &Role::Button, copy(WindowButton::Minimize.name()))?.id;
+        let focus = view.accessibility_action(ActionRequest {
+            target,
+            action: AccessibilityAction::Focus,
+        });
+        assert_eq!(focus, Ok(ActionOutcome::Performed));
+        let minimize = control(view, WindowButton::Minimize)?;
+        view.input(InputEvent::Move(minimize.center()));
+        Ok(())
+    });
+    expect_focused_and_hovered(&mut play, Start::at_rest(), WindowButton::Minimize);
+    provide(&mut play, maximized());
+    expect_focused_and_hovered(
+        &mut play,
+        showing(WindowButton::Restore),
+        WindowButton::Minimize,
+    );
     record(&fixture, play)
 }
 
