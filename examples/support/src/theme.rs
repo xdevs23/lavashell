@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Error, icon, lucide};
+use crate::{Error, icon, lucide, touch_icon_button};
 use clap::ValueEnum;
 use clap::builder::PossibleValue;
 use lavashell::core::platform::COLOR_SCHEME;
@@ -116,24 +116,19 @@ impl Theme {
             |ui| {
                 for choice in ThemeChoice::value_variants().iter().copied() {
                     let selected = choice == current;
-                    ui.icon_button(
+                    touch_icon_button(
+                        ui,
                         self.icon(choice),
-                        IconOptions {
-                            size: Some(16.dp()),
-                            ..IconOptions::default()
-                        },
                         Modifier::new()
                             .tag(choice)
                             .accessible_name(copy(choice.name()))
                             .selected(selected)
                             .color(if selected { colors.accent } else { colors.ink })
-                            .clip(8.dp())
                             .background(if selected {
                                 colors.accent.with_alpha(0.16)
                             } else {
                                 Color::TRANSPARENT
-                            })
-                            .padding(7.dp()),
+                            }),
                         self.choice.action(move |current| *current = choice),
                     );
                 }

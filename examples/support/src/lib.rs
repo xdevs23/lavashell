@@ -12,6 +12,7 @@ mod samples;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod theme;
+mod touch_target;
 
 pub use arguments::{ExampleArguments, SizeArguments, parse_number};
 pub use breakpoint::{Breakpoint, Layout};
@@ -24,6 +25,7 @@ pub use palette::{TEAL_PALETTE, TealPalette, body_text, provide_teal_styles};
 pub use report::{exit_code, report, report_failure};
 pub use samples::{HARBOR_LIGHTS, SampleTrack, UNDERTOW};
 pub use theme::{Theme, ThemeChoice, ThemeSwitchColors};
+pub use touch_target::touch_icon_button;
 
 use lavashell::core::accessibility::AccessibleNode;
 use lavashell::prelude::*;

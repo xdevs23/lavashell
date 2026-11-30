@@ -22,6 +22,10 @@ impl Shaping {
         reject_failures(failures)?;
         Ok(scene)
     }
+
+    pub fn lay_out(&self, view: &mut View, viewport: Viewport) -> Result<(), Error> {
+        self.scene(view, viewport).map(drop)
+    }
 }
 
 pub fn control(view: &View, tag: impl ViewTag) -> Result<Rect, Error> {

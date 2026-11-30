@@ -2,15 +2,14 @@
 use crate::window_button::{DecodedWindowButton, WindowButtons};
 use crate::{CopyKey, Tag, copy};
 use lavashell::prelude::*;
-use lavashell_example_support::{DISPLAY, TEAL_PALETTE, Theme, ThemeSwitchColors};
+use lavashell_example_support::{
+    DISPLAY, TEAL_PALETTE, Theme, ThemeSwitchColors, touch_icon_button,
+};
 use std::rc::Rc;
 
 pub(crate) type ReportRefusal = Rc<dyn Fn(WindowRequestRefusal)>;
 
 const TITLE_BAR_HEIGHT: Dp = Dp::new(44.0);
-const ICON_SIZE: Dp = Dp::new(16.0);
-const TOUCH_TARGET_SIZE: Dp = Dp::new(44.0);
-const BUTTON_PADDING: Dp = Dp::new((TOUCH_TARGET_SIZE.get() - ICON_SIZE.get()) / 2.0);
 
 pub(crate) fn compose(ui: &mut Ui, theme: &Theme, window_buttons: impl FnOnce(&mut Ui)) {
     let colors = ui.local(&TEAL_PALETTE);
@@ -66,12 +65,6 @@ fn button(ui: &mut Ui, window: &WindowHandle, shown: DecodedWindowButton, report
         .tag(shown.button)
         .accessible_name(name)
         .tooltip(name)
-        .color(colors.muted)
-        .clip(8.dp())
-        .padding(BUTTON_PADDING);
-    let options = IconOptions {
-        size: Some(ICON_SIZE),
-        ..IconOptions::default()
-    };
-    ui.icon_button(shown.icon, options, control, send);
+        .color(colors.muted);
+    touch_icon_button(ui, shown.icon, control, send);
 }
