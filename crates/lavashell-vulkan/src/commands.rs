@@ -1,18 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod copy;
+#[cfg(feature = "test-support")]
+mod external_upload;
 mod pass;
 mod render_target;
+mod resident_image;
+mod timer_stamps;
 mod transition;
 
 use crate::buffer::BufferHold;
-use crate::sync::Fence;
-use crate::{Buffer, Device, Error, Image, KeepAlive, Status, Submission};
+use crate::sync::{Fence, SyncFdSemaphore};
+use crate::{Buffer, Device, Error, Image, KeepAlive, RecordableImage, Status, Submission};
 use ash::vk;
-pub use copy::{CopyError, CopyExtent, CopyRegion};
-use lavashell_store::SurfaceKey;
+pub use copy::{BufferRangeCopy, CopyError, CopyExtent, CopyRegion};
+#[cfg(feature = "test-support")]
+pub use external_upload::ExternalEncoding;
+use lavashell_ids::SurfaceKey;
 pub use pass::RenderPassRecording;
-pub use render_target::RenderTarget;
 use render_target::TrackedRenderTarget;
+pub use render_target::{ExternalBindings, RenderTarget};
+pub(crate) use resident_image::FOREIGN;
+pub use resident_image::ResidentImage;
+use resident_image::{Settled, TrackedResident};
+use std::collections::BTreeMap;
+use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use transition::{Access, Tracked};
 pub use transition::{ImageState, QueueFamily};
@@ -33,17 +44,21 @@ pub struct Recording {
     buffers: Vec<Arc<Buffer>>,
     kept_alive: Vec<KeepAlive>,
     render_target: Option<TrackedRenderTarget>,
+    residents: BTreeMap<vk::Image, TrackedResident>,
+    timers: Vec<timer_stamps::ResetTimer>,
 }
 
 #[derive(Default)]
 struct TrackedImages {
-    images: Vec<(Arc<Image>, Tracked)>,
+    images: BTreeMap<vk::Image, (Arc<Image>, Tracked)>,
 }
 
 pub struct Recorded {
     commands: Commands,
     resources: Box<UsedResources>,
     render_target: Option<SurfaceKey>,
+    settles: Vec<Settled>,
+    timers: Vec<timer_stamps::ResetTimer>,
 }
 
 #[derive(Default)]
@@ -104,6 +119,8 @@ impl Commands {
             buffers: Vec::new(),
             kept_alive: Vec::new(),
             render_target: None,
+            residents: BTreeMap::new(),
+            timers: Vec::new(),
         })
     }
 
@@ -123,7 +140,12 @@ impl Drop for CommandPool {
 }
 
 impl Recording {
-    pub fn discard(&mut self, image: &Arc<Image>, layout: vk::ImageLayout) -> Result<(), Error> {
+    pub fn discard(
+        &mut self,
+        image: &impl RecordableImage,
+        layout: vk::ImageLayout,
+    ) -> Result<(), Error> {
+        let image = image.recorded_image().image();
         let from = ImageState::new(vk::ImageLayout::UNDEFINED, QueueFamily::Device);
         self.track(image, from)?;
         self.transition(image, ImageState::new(layout, QueueFamily::Device))
@@ -133,15 +155,28 @@ impl Recording {
     /// When the commands run, `image` must be in `state`, and every earlier write to the image must be available.
     /// When the queue family of the image changes, the previous queue family must have released the image with the
     /// same layouts.
-    pub unsafe fn assume(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
-        self.track(image, state)
+    pub unsafe fn assume(
+        &mut self,
+        image: &impl RecordableImage,
+        state: ImageState,
+    ) -> Result<(), Error> {
+        self.track(image.recorded_image().image(), state)
     }
 
-    pub fn transition(&mut self, image: &Arc<Image>, to: ImageState) -> Result<(), Error> {
-        self.access(image, to, None)
+    pub fn transition(
+        &mut self,
+        image: &impl RecordableImage,
+        to: ImageState,
+    ) -> Result<(), Error> {
+        self.access(image.recorded_image().image(), to, None)
     }
 
-    pub fn clear(&mut self, image: &Arc<Image>, color: vk::ClearColorValue) -> Result<(), Error> {
+    pub fn clear(
+        &mut self,
+        image: &impl RecordableImage,
+        color: vk::ClearColorValue,
+    ) -> Result<(), Error> {
+        let image = image.recorded_image().image();
         let to = transition::transfer_destination(self.images.state(image)?.state);
         self.access(image, to, Some(Access::Write))?;
         let device = self.commands.device().ash();
@@ -197,6 +232,7 @@ impl Recording {
     }
 
     pub fn finish(mut self) -> Result<Recorded, Error> {
+        let settles = self.rest_residents()?;
         let render_target = self.rest_render_target()?;
         let device = self.commands.device().ash();
         // SAFETY: ash 0.38 offers vkEndCommandBuffer only as an unsafe function. The buffer is recording, and only
@@ -212,6 +248,8 @@ impl Recording {
             commands: self.commands,
             resources: Box::new(resources),
             render_target,
+            settles,
+            timers: self.timers,
         })
     }
 
@@ -223,40 +261,33 @@ impl Recording {
         self.commands.device()
     }
 
-    pub(crate) fn track(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
-        if image.is_released() {
-            return Err(Error::ReleasedImage);
+    pub(crate) fn track_unless_known(
+        &mut self,
+        image: &Arc<Image>,
+        state: ImageState,
+    ) -> Result<(), Error> {
+        if self.images.state(image).is_err() {
+            self.track(image, state)?;
         }
-        self.take_over(image, state)
-    }
-
-    pub(crate) fn take_over(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
-        self.commands.device().require_same_device(image.device())?;
-        image.set_released(false);
-        self.images.set(image, Tracked::settled(state));
         Ok(())
     }
 
-    pub(crate) fn hand_over(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
-        self.transition(image, state)?;
-        image.set_released(true);
+    pub(crate) fn track(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
+        self.commands.device().require_same_device(image.device())?;
+        self.images.set(image, Tracked::settled(state));
         Ok(())
     }
 }
 
 impl TrackedImages {
     fn state(&self, image: &Arc<Image>) -> Result<Tracked, Error> {
-        let known = (self.images.iter()).find(|(known, _)| Arc::ptr_eq(known, image));
-        known
+        (self.images.get(&image.handle()))
             .map(|(_, tracked)| *tracked)
             .ok_or(Error::UnknownImageState)
     }
 
     fn set(&mut self, image: &Arc<Image>, tracked: Tracked) {
-        match (self.images.iter_mut()).find(|(known, _)| Arc::ptr_eq(known, image)) {
-            Some((_, known)) => *known = tracked,
-            None => self.images.push((image.clone(), tracked)),
-        }
+        let _earlier = (self.images).insert(image.handle(), (Arc::clone(image), tracked));
     }
 }
 
@@ -267,6 +298,27 @@ impl Recorded {
         }
         // SAFETY: The batch does not wait for a semaphore or signal one.
         unsafe { self.submit_batch(&[], &[], &[]) }
+    }
+
+    pub fn submit_signaling_sync_fd(self) -> Result<(Submitted, Option<OwnedFd>), Error> {
+        if self.render_target.is_some() {
+            return Err(Error::RenderTargetNotSubmitted);
+        }
+        let device = Arc::clone(self.commands.device());
+        let semaphore = SyncFdSemaphore::new(&device)?;
+        let signals = [semaphore.handle()];
+        // SAFETY: The batch does not wait for a semaphore. The semaphore it signals was created just above, so it is
+        // unsignaled and does not have a pending operation. The submission holds it until it completes.
+        let Submitted {
+            submission,
+            recorded,
+        } = unsafe { self.submit_batch(&[], &[], &signals) }?;
+        let signal = device.export_signal(submission.signaling(semaphore))?;
+        let submitted = Submitted {
+            submission: signal.submission,
+            recorded,
+        };
+        Ok((submitted, signal.fence))
     }
 
     pub(crate) fn final_state(&self, image: &Arc<Image>) -> Option<ImageState> {
@@ -290,6 +342,8 @@ impl Recorded {
             _holds: holds,
             ..used
         };
+        let settles = std::mem::take(&mut self.settles);
+        let locked = Settled::lock_all(&settles)?;
         let device = self.commands.device();
         let fence = Fence::new(device)?;
         let buffers = [self.commands.buffer];
@@ -306,6 +360,7 @@ impl Recorded {
             device.ash().queue_submit(queue, &[info], fence.handle())
         });
         submitted.map_err(Error::Submit)?;
+        locked.apply();
         Ok(Submitted {
             submission: Submission::new(fence),
             recorded: self,

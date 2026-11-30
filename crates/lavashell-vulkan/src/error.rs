@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    BufferError, CopyError, DescriptorError, DeviceFeature, ImageState, PassError, PipelineError,
-    ShaderError, SwapchainProperty, ViewError,
+    BufferError, CopyError, DescriptorError, DeviceFeature, DeviceIdentity, ImageState, PassError,
+    PipelineError, ShaderError, SpanEdge, SwapchainProperty, ViewError,
 };
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use raw_window_handle::HandleError;
 use std::ffi::{CStr, FromBytesUntilNulError};
-use std::num::TryFromIntError;
+use std::num::{NonZeroU32, TryFromIntError};
 use std::str::Utf8Error;
 use std::time::TryFromFloatSecsError;
 
@@ -19,11 +19,6 @@ pub enum Error {
     CreateInstance(#[source] vk::Result),
     #[error("cannot list the physical devices")]
     PhysicalDevices(#[source] vk::Result),
-    #[error("no physical device runs on the driver {wanted:?}, only on {found:?}")]
-    MissingDriver {
-        wanted: vk::DriverId,
-        found: Vec<vk::DriverId>,
-    },
     #[error("cannot list the extensions of the physical device")]
     DeviceExtensions(#[source] vk::Result),
     #[error("the name of the physical device is not terminated")]
@@ -129,20 +124,26 @@ pub enum Error {
     MemoryWithoutDescriptor,
     #[error("cannot duplicate the file descriptor of exported memory")]
     DuplicateDescriptor(#[source] std::io::Error),
-    #[error("the exported memory belongs to another physical device")]
-    DifferentDevice,
     #[error("the exported memory does not contain the image")]
     ExportedMemoryMismatch,
     #[error("the release belongs to an image other than the imported one")]
     ForeignRelease,
-    #[error("the image is released to another device")]
-    ReleasedImage,
     #[error("the foreign memory does not report a Vulkan format")]
     ForeignWithoutFormat,
     #[error("the foreign memory does not report an external format")]
     ForeignWithoutExternalFormat,
     #[error("the foreign memory does not report a memory type")]
     ForeignWithoutMemoryType,
+    #[error("the foreign memory was exported on {exporter:?}, not on the importing {importer:?}")]
+    ForeignFromAnotherDevice {
+        exporter: Box<DeviceIdentity>,
+        importer: Box<DeviceIdentity>,
+    },
+    #[error("the foreign memory holds an image made for {exported:?}, not for {requested:?}")]
+    ForeignUsage {
+        exported: vk::ImageUsageFlags,
+        requested: vk::ImageUsageFlags,
+    },
     #[error("an image in an external format supports only sampling, not {0:?}")]
     ExternalFormatUsage(vk::ImageUsageFlags),
     #[error("the queue family of the device records no timestamps")]
@@ -157,6 +158,19 @@ pub enum Error {
     TimestampDuration(#[source] TryFromFloatSecsError),
     #[error("cannot read the results of queries")]
     QueryResults(#[source] vk::Result),
+    #[error("a timer of {0} spans needs more timestamp queries than Vulkan counts")]
+    TimerSpans(NonZeroU32),
+    #[error("the span {span} is outside the {spans} spans of the timer")]
+    TimerSpan { span: u32, spans: NonZeroU32 },
+    #[error("a recording stamps a timer it did not reset")]
+    TimerNotReset,
+    #[error("a recording stamps the {edge:?} of the span {span} twice")]
+    TimerStampedTwice { span: u32, edge: SpanEdge },
+    #[error(
+        "a timer span ends more than half the range of the timestamp counter after its start, \
+         so its end was stamped before its start"
+    )]
+    TimerSpanReversed,
     #[error("the native window is already destroyed")]
     DestroyedWindow,
     #[error("cannot read the handle of the native display or window")]
@@ -197,11 +211,24 @@ pub enum Error {
     RenderTargetNotSubmitted,
     #[error("the recording did not track the render target it is submitted with")]
     RenderTargetNotTracked,
+    #[error("the render target of a swapchain image is presented before a frame was drawn into it")]
+    RenderTargetNotDrawn,
+    #[error("the render target already holds the one frame it takes")]
+    RenderTargetDrawn,
     #[error("the recording leaves the image in {state:?} instead of the resting state {resting:?}")]
     NotResting {
         state: ImageState,
         resting: ImageState,
     },
+    #[error(
+        "the recording assumed a resident image in {assumed:?}, and a submission before it left the image in {found:?}"
+    )]
+    ResidentMoved {
+        assumed: ImageState,
+        found: ImageState,
+    },
+    #[error("a held image goes back to its producer while a render target still binds it")]
+    HeldImageBound,
     #[error("the present time does not fit the nanoseconds of `VK_GOOGLE_display_timing`")]
     PresentTime(#[source] TryFromIntError),
     #[error("cannot present a swapchain image")]
@@ -250,7 +277,9 @@ impl NamesNextStep for Error {
             Self::DuplicateDescriptor(_) => NextStep::FreeSystemResources,
             Self::ForeignWithoutFormat
             | Self::ForeignWithoutExternalFormat
-            | Self::ForeignWithoutMemoryType => NextStep::ChangeTheStreamProducer,
+            | Self::ForeignWithoutMemoryType
+            | Self::ForeignFromAnotherDevice { .. }
+            | Self::ForeignUsage { .. } => NextStep::ChangeTheStreamProducer,
             Self::Copy(error) => error.next_step(),
             Self::Buffer(error) => error.next_step(),
             Self::View(error) => error.next_step(),
@@ -261,7 +290,6 @@ impl NamesNextStep for Error {
             Self::DeviceName(_)
             | Self::DeviceNameEncoding(_)
             | Self::ApiVersion { .. }
-            | Self::MissingDriver { .. }
             | Self::MissingExtension(_)
             | Self::MissingYcbcrConversion
             | Self::MissingSwapchainMaintenance
@@ -286,17 +314,24 @@ impl NamesNextStep for Error {
             | Self::ImageUsage { .. }
             | Self::FeatureNotEnabled(_)
             | Self::ImageExtent
-            | Self::DifferentDevice
             | Self::ExportedMemoryMismatch
             | Self::ForeignRelease
-            | Self::ReleasedImage
             | Self::NotPresentable(_)
             | Self::SecondRenderTarget
             | Self::RenderTargetNotSubmitted
+            | Self::RenderTargetNotDrawn
+            | Self::RenderTargetDrawn
             | Self::RenderTargetNotTracked
             | Self::NotResting { .. }
+            | Self::ResidentMoved { .. }
+            | Self::HeldImageBound
             | Self::ExternalFormatUsage(_)
             | Self::TimestampDuration(_)
+            | Self::TimerSpans(_)
+            | Self::TimerSpan { .. }
+            | Self::TimerNotReset
+            | Self::TimerStampedTwice { .. }
+            | Self::TimerSpanReversed
             | Self::DestroyedWindow
             | Self::NativeHandle(_)
             | Self::PresentTime(_) => NextStep::ReportTheFailure,

@@ -14,12 +14,16 @@ ash = { workspace = true, features = ["debug"] }
 lavashell-actor.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
+lavashell-ids.workspace = true
 lavashell-platform-native-window.workspace = true
-lavashell-store.workspace = true
 log.workspace = true
 naga = { workspace = true, features = ["spv-out"] }
+rspirv.workspace = true
 raw-window-handle.workspace = true
 thiserror.workspace = true
+
+[features]
+test-support = []
 
 [dev-dependencies]
 naga = { workspace = true, features = ["wgsl-in"] }

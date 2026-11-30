@@ -6,14 +6,20 @@ use lavashell_enum_values::flag_set;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use naga::back::spv;
 use naga::proc::{BoundsCheckPolicies, BoundsCheckPolicy};
-use naga::valid::{Capabilities, ModuleInfo, ValidationError, ValidationFlags, Validator};
+use naga::valid::{
+    Capabilities, FunctionInfo, ModuleInfo, ValidationError, ValidationFlags, Validator,
+};
 use naga::{
-    AddressSpace, Binding, Handle, ImageClass, ImageDimension, Module, StorageAccess, Type,
-    TypeInner, WithSpan,
+    AddressSpace, Binding, Expression, Function, Handle, ImageClass, ImageDimension, Module,
+    ScalarKind, StorageAccess, Type, TypeInner, WithSpan,
 };
 use std::collections::BTreeSet;
 use std::ffi::{CString, NulError};
 use std::sync::Arc;
+
+mod combined_sampler;
+
+pub use combined_sampler::{CombineSamplerError, ImageSamplerPair, PairRole, ResourceSlot};
 
 flag_set!(pub enum ShaderStage in ShaderStages { Vertex, Fragment } pub const ALL;);
 
@@ -29,8 +35,14 @@ pub enum ShaderError {
         "the shader declares binding {binding} of set {set} with a resource outside read-only storage buffers, 2D sampled images and samplers"
     )]
     Resource { set: u32, binding: u32 },
+    #[error(
+        "the function {function:?} loads an image at unsigned vector coordinates, which the SPIR-V writer bounds with an invalid constant"
+    )]
+    UnsignedImageLoadCoordinates { function: Option<String> },
     #[error("cannot write the shader as SPIR-V")]
     WriteSpirv(#[source] spv::Error),
+    #[error("cannot combine the image and the sampler of the pair")]
+    CombineSampler(#[source] CombineSamplerError),
     #[error("cannot create a shader module")]
     CreateModule(#[source] vk::Result),
 }
@@ -112,6 +124,7 @@ impl ValidatedShaderWords {
                 stage,
                 name: entry_point.to_owned(),
             })?;
+        refuse_unsigned_image_load_coordinates(module, &info)?;
         let interface = interface(module, &info, index)?;
         let pipeline = spv::PipelineOptions {
             shader_stage: stage.naga(),
@@ -126,6 +139,18 @@ impl ValidatedShaderWords {
             needs: needed_features(module, index),
             interface,
         })
+    }
+
+    #[must_use]
+    pub fn words(&self) -> &[u32] {
+        &self.words
+    }
+
+    pub fn combine_image_sampler(mut self, pair: ImageSamplerPair) -> Result<Self, ShaderError> {
+        let combine = |error| ShaderError::CombineSampler(error);
+        self.interface.combine(pair).map_err(combine)?;
+        self.words = combined_sampler::combine_words(&self.words, pair).map_err(combine)?;
+        Ok(self)
     }
 }
 
@@ -145,7 +170,9 @@ impl ShaderModule {
         let info = vk::ShaderModuleCreateInfo::default().code(&shader.words);
         // SAFETY: ash 0.38 offers vkCreateShaderModule only as an unsafe function. The device exists as long as its
         // `Arc` and offers Vulkan 1.1, which accepts SPIR-V 1.3. naga wrote the words as SPIR-V 1.3 from a module that
-        // passed every validation of naga. The device enabled each feature that the module needs.
+        // passed every validation of naga. `combine_image_sampler` changes them only where the one image of its pair
+        // is sampled with the one sampler of its pair, which it replaces by a load of the image as a combined image
+        // sampler, and refuses words that use either otherwise. The device enabled each feature that the module needs.
         let handle = unsafe { device.ash().create_shader_module(&info, None) }
             .map_err(ShaderError::CreateModule)?;
         Ok(Self {
@@ -195,7 +222,9 @@ impl NamesNextStep for ShaderError {
             | Self::EntryPointName(_)
             | Self::EntryPoint { .. }
             | Self::Resource { .. }
-            | Self::WriteSpirv(_) => NextStep::ReportTheFailure,
+            | Self::UnsignedImageLoadCoordinates { .. }
+            | Self::WriteSpirv(_)
+            | Self::CombineSampler(_) => NextStep::ReportTheFailure,
         }
     }
 }
@@ -240,6 +269,36 @@ fn interface(
         inputs,
         outputs,
     })
+}
+
+fn refuse_unsigned_image_load_coordinates(
+    module: &Module,
+    info: &ModuleInfo,
+) -> Result<(), ShaderError> {
+    let mut functions = (module.functions.iter())
+        .map(|(handle, function)| (function, &info[handle]))
+        .chain(
+            (module.entry_points.iter().enumerate())
+                .map(|(index, entry)| (&entry.function, info.get_entry_point(index))),
+        );
+    let unsigned = |function_info: &FunctionInfo, coordinate: Handle<Expression>| {
+        matches!(
+            function_info[coordinate].ty.inner_with(&module.types),
+            TypeInner::Vector { scalar, .. } if scalar.kind == ScalarKind::Uint
+        )
+    };
+    let loads_unsigned = |(function, function_info): &(&Function, &FunctionInfo)| {
+        (function.expressions.iter()).any(|(_, expression)| match *expression {
+            Expression::ImageLoad { coordinate, .. } => unsigned(function_info, coordinate),
+            _ => false,
+        })
+    };
+    match functions.find(loads_unsigned) {
+        Some((function, _)) => Err(ShaderError::UnsignedImageLoadCoordinates {
+            function: function.name.clone(),
+        }),
+        None => Ok(()),
+    }
 }
 
 fn needed_features(module: &Module, index: usize) -> Features {

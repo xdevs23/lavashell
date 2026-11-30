@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use lavashell_ids::SurfaceKey;
 
 fn headless_swapchain() -> Result<Swapchain, TestError> {
     let extensions = Surface::instance_extensions(ash::ext::headless_surface::NAME);
@@ -8,7 +9,7 @@ fn headless_swapchain() -> Result<Swapchain, TestError> {
         extensions: &extensions,
     })?;
     let surface = Surface::new(&instance, Arc::new(HeadlessWindow))?;
-    let (physical, queue_family) = graphics_device(&instance)?;
+    let (physical, queue_family) = sole_graphics_device(&instance)?;
     let device = Device::create(
         physical,
         &DeviceRequest {
@@ -150,5 +151,52 @@ fn the_semaphores_of_a_not_ready_acquisition_are_reused_by_the_next_acquisition(
     assert!(!presented.contains(&semaphores(&after_not_ready)));
     let after_reuse = acquired(&mut swapchain)?;
     assert_eq!(presented.first(), Some(&semaphores(&after_reuse)));
+    Ok(())
+}
+
+fn presenting_target(swapchain: &mut Swapchain) -> Result<RenderTarget, TestError> {
+    let color_space = swapchain.request().format.color_space;
+    Ok(RenderTarget::presenting(
+        SurfaceKey::unique(),
+        acquired(swapchain)?,
+        color_space,
+    ))
+}
+
+fn draw_into(target: &mut RenderTarget) -> Result<Submitted, TestError> {
+    let mut recording = Commands::new(target.image().device())?.record()?;
+    recording.track_render_target(target)?;
+    Ok(recording.finish()?.submit_with_render_target(target)?)
+}
+
+#[test]
+fn a_frame_drawn_into_the_render_target_of_a_swapchain_image_is_presented() -> Result<(), TestError>
+{
+    let mut swapchain = headless_swapchain()?;
+    let mut target = presenting_target(&mut swapchain)?;
+    assert!(!target.keeps_its_pixels());
+    let drawn = draw_into(&mut target)?;
+    let (_shown_or_out_of_date, completion) =
+        swapchain.present(target.into_presentation()?, None)?;
+    completion.wait()?;
+    let _idle_commands: Commands = drawn.reclaim()?;
+    Ok(())
+}
+
+#[test]
+fn the_render_target_of_a_swapchain_image_takes_one_frame_and_presents_only_after_it()
+-> Result<(), TestError> {
+    let mut swapchain = headless_swapchain()?;
+    assert!(matches!(
+        presenting_target(&mut swapchain)?.into_presentation(),
+        Err(Error::RenderTargetNotDrawn)
+    ));
+    let mut target = presenting_target(&mut swapchain)?;
+    let _drawn = draw_into(&mut target)?;
+    let mut recording = Commands::new(target.image().device())?.record()?;
+    assert!(matches!(
+        recording.track_render_target(&target),
+        Err(Error::RenderTargetDrawn)
+    ));
     Ok(())
 }

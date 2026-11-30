@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{Device, Error};
 use ash::vk;
-use std::sync::{Arc, OnceLock};
+use lavashell_actor::lock_ignoring_poison;
+use std::sync::{Arc, Mutex};
 
 pub struct PipelineCache {
     device: Arc<Device>,
@@ -11,7 +12,7 @@ pub struct PipelineCache {
 #[derive(Default)]
 pub struct OfferedPipelineCache {
     initial: Option<Vec<u8>>,
-    cache: OnceLock<Arc<PipelineCache>>,
+    cache: Mutex<Option<Arc<PipelineCache>>>,
 }
 
 impl PipelineCache {
@@ -63,18 +64,20 @@ impl OfferedPipelineCache {
     }
 
     pub fn cache(&self, device: &Arc<Device>) -> Result<Arc<PipelineCache>, Error> {
-        let cache = if let Some(cache) = self.cache.get() {
-            cache
-        } else {
-            let created = PipelineCache::new(device, self.initial.as_deref())?;
-            self.cache.get_or_init(|| created)
-        };
-        device.require_same_device(cache.device())?;
-        Ok(cache.clone())
+        let mut current = lock_ignoring_poison(&self.cache);
+        if let Some(cache) = current.as_ref()
+            && Arc::ptr_eq(cache.device(), device)
+        {
+            return Ok(Arc::clone(cache));
+        }
+        let created = PipelineCache::new(device, self.initial.as_deref())?;
+        *current = Some(Arc::clone(&created));
+        Ok(created)
     }
 
     pub fn bytes(&self) -> Result<Option<Vec<u8>>, Error> {
-        self.cache.get().map(|cache| cache.bytes()).transpose()
+        let current = lock_ignoring_poison(&self.cache).clone();
+        current.map(|cache| cache.bytes()).transpose()
     }
 }
 

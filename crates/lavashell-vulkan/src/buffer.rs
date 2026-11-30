@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Device;
 use crate::error::next_step_after;
-use crate::memory_type::find_memory_type;
+use crate::memory_type::{MemoryNeeds, find_memory_type};
 use ash::vk;
 use lavashell_actor::lock_ignoring_poison;
 use lavashell_enum_values::{enum_with_values, flag_set};
@@ -10,13 +10,14 @@ use std::num::{NonZeroU64, TryFromIntError};
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 
-flag_set!(pub enum BufferUse in BufferUses { TransferSource, TransferDestination, Storage } const ALL;);
+flag_set!(pub enum BufferUse in BufferUses { TransferSource, TransferDestination, Storage } pub const ALL;);
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum BufferMemoryKind {
         HostUpload,
         HostReadback,
+        DeviceLocal,
     }
 
     pub(crate) const ALL;
@@ -55,6 +56,8 @@ pub enum BufferError {
     },
     #[error("the host cannot access the buffer while a pending submission uses it")]
     InUse,
+    #[error("the host cannot access a buffer in device-local memory")]
+    DeviceLocal,
     #[error("the operation needs a buffer with {required:?}, but the buffer has {uses:?}")]
     Use {
         required: BufferUse,
@@ -80,12 +83,17 @@ struct BufferHandle {
 struct BufferMemory {
     device: Arc<Device>,
     raw: vk::DeviceMemory,
+    size: vk::DeviceSize,
 }
 
 struct Mapping {
+    host: Option<HostMapping>,
+    holds: usize,
+}
+
+struct HostMapping {
     start: NonNull<u8>,
     length: usize,
-    holds: usize,
 }
 
 impl Buffer {
@@ -118,7 +126,10 @@ impl Buffer {
         // so it fits the buffer at offset 0.
         unsafe { device.ash().bind_buffer_memory(raw, memory.raw, 0) }
             .map_err(BufferError::Bind)?;
-        let mapping = Mutex::new(memory.map(description.size)?);
+        let host = (description.memory.is_host_mapped())
+            .then(|| memory.map(description.size))
+            .transpose()?;
+        let mapping = Mutex::new(Mapping { host, holds: 0 });
         Ok(Arc::new(Self {
             handle,
             _memory: memory,
@@ -214,14 +225,32 @@ impl BufferUse {
 }
 
 impl BufferMemoryKind {
+    const fn is_host_mapped(self) -> bool {
+        match self {
+            Self::HostUpload | Self::HostReadback => true,
+            Self::DeviceLocal => false,
+        }
+    }
+
     fn memory_type(self, device: &Device, allowed_types: u32) -> Option<u32> {
         let host = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
-        let find = |properties| find_memory_type(device, allowed_types, properties);
+        let find = |required, preferred| {
+            find_memory_type(
+                device,
+                allowed_types,
+                MemoryNeeds {
+                    required,
+                    preferred,
+                },
+            )
+        };
         match self {
-            Self::HostUpload => find(host),
-            Self::HostReadback => {
-                find(host | vk::MemoryPropertyFlags::HOST_CACHED).or_else(|| find(host))
-            }
+            Self::HostUpload => find(host, vk::MemoryPropertyFlags::empty()),
+            Self::HostReadback => find(host, vk::MemoryPropertyFlags::HOST_CACHED),
+            Self::DeviceLocal => find(
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                vk::MemoryPropertyFlags::empty(),
+            ),
         }
     }
 }
@@ -238,6 +267,7 @@ impl NamesNextStep for BufferError {
             | Self::MappedLength(_)
             | Self::Range { .. }
             | Self::InUse
+            | Self::DeviceLocal
             | Self::Use { .. } => NextStep::ReportTheFailure,
         }
     }
@@ -258,13 +288,15 @@ impl BufferMemory {
         // The memory type is one that the requirements of the buffer allow, and the size is the one they name.
         let raw =
             unsafe { device.ash().allocate_memory(&info, None) }.map_err(BufferError::Allocate)?;
+        device.count_allocated(requirements.size);
         Ok(Self {
             device: device.clone(),
             raw,
+            size: requirements.size,
         })
     }
 
-    fn map(&self, size: NonZeroU64) -> Result<Mapping, BufferError> {
+    fn map(&self, size: NonZeroU64) -> Result<HostMapping, BufferError> {
         let length = usize::try_from(size.get()).map_err(BufferError::MappedLength)?;
         let flags = vk::MemoryMapFlags::empty();
         // SAFETY: ash 0.38 offers vkMapMemory only as an unsafe function. The memory belongs to the device and is not
@@ -273,15 +305,19 @@ impl BufferMemory {
         let start = unsafe { (self.device.ash()).map_memory(self.raw, 0, size.get(), flags) }
             .map_err(BufferError::Map)?;
         let start = NonNull::new(start.cast::<u8>()).ok_or(BufferError::NullMapping)?;
-        Ok(Mapping {
-            start,
-            length,
-            holds: 0,
-        })
+        Ok(HostMapping { start, length })
     }
 }
 
 impl Mapping {
+    fn range(&self, offset: usize, length: usize) -> Result<*mut u8, BufferError> {
+        (self.host.as_ref())
+            .ok_or(BufferError::DeviceLocal)?
+            .range(offset, length)
+    }
+}
+
+impl HostMapping {
     fn range(&self, offset: usize, length: usize) -> Result<*mut u8, BufferError> {
         if (offset.checked_add(length)).is_none_or(|end| end > self.length) {
             return Err(BufferError::Range {
@@ -297,7 +333,7 @@ impl Mapping {
 // SAFETY: The pointer addresses device memory that the owning buffer mapped. The mapping is not bound to the thread
 // that created it. The buffer accesses the mapping only through the `Mutex` around this value, so a move to another
 // thread hands over the whole access.
-unsafe impl Send for Mapping {}
+unsafe impl Send for HostMapping {}
 
 impl Drop for BufferHandle {
     fn drop(&mut self) {
@@ -313,5 +349,6 @@ impl Drop for BufferMemory {
         // the fields of `Buffer` in their order, so the buffer bound to the memory is destroyed first. Freeing the
         // memory unmaps it, and the mapping is dropped with the buffer.
         unsafe { self.device.ash().free_memory(self.raw, None) };
+        self.device.count_freed(self.size);
     }
 }

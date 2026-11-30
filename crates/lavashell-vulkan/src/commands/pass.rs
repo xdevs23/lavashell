@@ -4,7 +4,7 @@ use super::{Commands, ImageState, QueueFamily, Recording, TrackedImages};
 use crate::descriptor::DescriptorResource;
 use crate::{
     Buffer, DescriptorSet, Error, Framebuffer, GraphicsPipeline, Image, KeepAlive, PassError,
-    SampledLayout, ShaderStage, ShaderStages,
+    RenderTargetFramebuffer, SampledLayout, ShaderStage, ShaderStages,
 };
 use ash::vk;
 use std::sync::Arc;
@@ -31,6 +31,14 @@ impl Recording {
         record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         self.record_pass(framebuffer, None, record)
+    }
+
+    pub fn record_render_target_pass(
+        &mut self,
+        framebuffer: &RenderTargetFramebuffer,
+        record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.record_pass(framebuffer.framebuffer(), None, record)
     }
 
     pub fn record_cleared_render_pass(

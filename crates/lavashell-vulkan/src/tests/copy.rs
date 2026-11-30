@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::buffer::host_buffer;
 use super::*;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
 const TRANSFER: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::TRANSFER_SRC.as_raw() | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
@@ -216,5 +216,155 @@ fn rows_written_into_an_image_from_a_buffer_read_back_into_a_buffer_unchanged()
     recording.copy_image_to_buffer(&image, &readback, rows)?;
     let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
     assert_eq!(readback.read(0, 32)?, uploaded);
+    Ok(())
+}
+
+#[test]
+fn one_channel_rows_from_two_offsets_of_one_buffer_land_where_each_copy_names()
+-> Result<(), TestError> {
+    let device = device()?;
+    let image = image(&device, vk::Format::R8_UNORM, TRANSFER)?;
+    let uploaded = (1..=12).collect::<Vec<u8>>();
+    let uses = BufferUses::new([BufferUse::TransferSource]);
+    let upload = host_buffer(&device, 12, uses, BufferMemoryKind::HostUpload)?;
+    upload.write(0, &uploaded)?;
+    let uses = BufferUses::new([BufferUse::TransferDestination]);
+    let readback = host_buffer(&device, 16, uses, BufferMemoryKind::HostReadback)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.discard(&image, vk::ImageLayout::GENERAL)?;
+    recording.clear(&image, vk::ClearColorValue::default())?;
+    recording.copy_buffer_range_to_image(&upload, 0, &image, region(0, 0, 4, 1)?)?;
+    recording.copy_buffer_range_to_image(&upload, 4, &image, region(1, 2, 2, 2)?)?;
+    recording.copy_image_to_buffer(&image, &readback, whole()?)?;
+    let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
+    let expected = [[1, 2, 3, 4], [0; 4], [0, 5, 6, 0], [0, 7, 8, 0]].concat();
+    assert_eq!(readback.read(0, 16)?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_copy_fails_from_a_buffer_offset_past_the_room_for_its_texels() -> Result<(), TestError> {
+    let device = device()?;
+    let image = image(&device, vk::Format::R8_UNORM, TRANSFER)?;
+    let uses = BufferUses::new([BufferUse::TransferSource]);
+    let upload = host_buffer(&device, 16, uses, BufferMemoryKind::HostUpload)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.discard(&image, vk::ImageLayout::GENERAL)?;
+    let copied = recording.copy_buffer_range_to_image(&upload, 1, &image, whole()?);
+    assert!(matches!(
+        copied,
+        Err(Error::Copy(CopyError::BufferSize {
+            buffer_offset: 1,
+            ..
+        }))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_copy_fails_from_a_buffer_offset_inside_a_texel() -> Result<(), TestError> {
+    let device = device()?;
+    let image = image(&device, vk::Format::R8G8B8A8_UNORM, TRANSFER)?;
+    let uses = BufferUses::new([BufferUse::TransferSource]);
+    let upload = host_buffer(&device, 128, uses, BufferMemoryKind::HostUpload)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.discard(&image, vk::ImageLayout::GENERAL)?;
+    let copied = recording.copy_buffer_range_to_image(&upload, 2, &image, whole()?);
+    assert!(matches!(
+        copied,
+        Err(Error::Copy(CopyError::SplitTexel {
+            buffer_offset: 2,
+            texel_bytes: 4,
+        }))
+    ));
+    Ok(())
+}
+
+fn transfer_buffer(device: &Arc<Device>) -> Result<Arc<Buffer>, TestError> {
+    let uses = BufferUses::new([BufferUse::TransferSource, BufferUse::TransferDestination]);
+    host_buffer(device, 16, uses, BufferMemoryKind::HostUpload)
+}
+
+fn range_copy(
+    source_offset: u64,
+    destination_offset: u64,
+    size: u64,
+) -> Result<BufferRangeCopy, TestError> {
+    Ok(BufferRangeCopy {
+        source_offset,
+        destination_offset,
+        size: NonZeroU64::try_from(size).map_err(TestError::BufferSize)?,
+    })
+}
+
+#[test]
+fn a_buffer_copy_moves_each_range_to_its_destination_offset() -> Result<(), TestError> {
+    let device = device()?;
+    let (source, destination) = (transfer_buffer(&device)?, transfer_buffer(&device)?);
+    source.write(0, &(1..=16).collect::<Vec<u8>>())?;
+    destination.write(0, &[0; 16])?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.copy_buffer(
+        &source,
+        &destination,
+        &[range_copy(0, 12, 4)?, range_copy(8, 2, 3)?],
+    )?;
+    let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
+    assert_eq!(
+        destination.read(0, 16)?,
+        [0, 0, 9, 10, 11, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_buffer_copy_reads_what_an_earlier_copy_wrote_into_its_source() -> Result<(), TestError> {
+    let device = device()?;
+    let (first, second, third) = (
+        transfer_buffer(&device)?,
+        transfer_buffer(&device)?,
+        transfer_buffer(&device)?,
+    );
+    first.write(0, &(1..=16).collect::<Vec<u8>>())?;
+    second.write(0, &[0; 16])?;
+    third.write(0, &[0; 16])?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.copy_buffer(&first, &second, &[range_copy(0, 0, 16)?])?;
+    recording.copy_buffer(&second, &third, &[range_copy(4, 0, 4)?])?;
+    let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
+    assert_eq!(third.read(0, 4)?, [5, 6, 7, 8]);
+    Ok(())
+}
+
+#[test]
+fn bytes_copied_through_a_device_local_buffer_read_back_unchanged() -> Result<(), TestError> {
+    let device = device()?;
+    let (upload, readback) = (transfer_buffer(&device)?, transfer_buffer(&device)?);
+    let uses = BufferUses::new([BufferUse::TransferSource, BufferUse::TransferDestination]);
+    let resident = host_buffer(&device, 16, uses, BufferMemoryKind::DeviceLocal)?;
+    let bytes = (1..=16).collect::<Vec<u8>>();
+    upload.write(0, &bytes)?;
+    readback.write(0, &[0; 16])?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.copy_buffer(&upload, &resident, &[range_copy(0, 0, 16)?])?;
+    recording.copy_buffer(&resident, &readback, &[range_copy(0, 0, 16)?])?;
+    let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
+    assert_eq!(readback.read(0, 16)?, bytes);
+    Ok(())
+}
+
+#[test]
+fn a_buffer_copy_fails_within_one_buffer_and_outside_a_buffer() -> Result<(), TestError> {
+    let device = device()?;
+    let (source, destination) = (transfer_buffer(&device)?, transfer_buffer(&device)?);
+    let mut recording = Commands::new(&device)?.record()?;
+    let within = recording.copy_buffer(&source, &source, &[range_copy(0, 8, 4)?]);
+    assert!(matches!(within, Err(Error::Copy(CopyError::WithinBuffer))));
+    let outside = recording.copy_buffer(&source, &destination, &[range_copy(0, 14, 4)?]);
+    assert!(matches!(
+        outside,
+        Err(Error::Copy(CopyError::OutsideBuffer { offset: 14, size, buffer }))
+            if size.get() == 4 && buffer.get() == 16
+    ));
     Ok(())
 }

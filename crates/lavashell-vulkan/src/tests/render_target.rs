@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::buffer::host_buffer;
-use super::copy::{GREEN, RED, clear_value, image, whole};
+use super::copy::{GREEN, RED, clear_value, image, read_back, whole};
 use super::*;
+use lavashell_ids::SurfaceKey;
+
+const SRGB: vk::ColorSpaceKHR = vk::ColorSpaceKHR::SRGB_NONLINEAR;
 
 const TRANSFER: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::TRANSFER_SRC.as_raw() | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
@@ -33,7 +36,7 @@ fn a_render_target_carries_its_pixels_from_one_submission_into_the_next() -> Res
     let device = device()?;
     let (recording, image) = cleared(&device, RED)?;
     let (_created, mut target) =
-        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL)?;
+        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL, SRGB)?;
     assert_eq!(read_back_target(&mut target)?, RED.repeat(16));
     let mut recording = Commands::new(&device)?.record()?;
     recording.track_render_target(&target)?;
@@ -48,15 +51,13 @@ fn a_render_target_is_not_made_from_a_recording_that_leaves_its_image_elsewhere(
 -> Result<(), TestError> {
     let device = device()?;
     let (mut recording, image) = cleared(&device, RED)?;
-    let sampled = ImageState::new(
-        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-        QueueFamily::Device,
-    );
-    recording.transition(&image, sampled)?;
-    let made = (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL);
+    let copied_from = ImageState::new(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, QueueFamily::Device);
+    recording.transition(&image, copied_from)?;
+    let made =
+        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL, SRGB);
     assert!(matches!(
         made,
-        Err(Error::NotResting { state, .. }) if state == sampled
+        Err(Error::NotResting { state, .. }) if state == copied_from
     ));
     Ok(())
 }
@@ -66,7 +67,7 @@ fn a_recording_that_tracked_a_render_target_runs_only_with_that_target() -> Resu
     let device = device()?;
     let (recording, image) = cleared(&device, RED)?;
     let (_created, target) =
-        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL)?;
+        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL, SRGB)?;
     let mut recording = Commands::new(&device)?.record()?;
     recording.track_render_target(&target)?;
     assert!(matches!(
@@ -75,7 +76,7 @@ fn a_recording_that_tracked_a_render_target_runs_only_with_that_target() -> Resu
     ));
     let (recording, image) = cleared(&device, GREEN)?;
     let (_created, mut other) =
-        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL)?;
+        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL, SRGB)?;
     let mut recording = Commands::new(&device)?.record()?;
     recording.track_render_target(&target)?;
     assert!(matches!(
@@ -90,7 +91,7 @@ fn a_recording_tracks_a_render_target_once() -> Result<(), TestError> {
     let device = device()?;
     let (recording, image) = cleared(&device, RED)?;
     let (_created, target) =
-        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL)?;
+        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL, SRGB)?;
     let mut recording = Commands::new(&device)?.record()?;
     recording.track_render_target(&target)?;
     assert!(matches!(
@@ -101,8 +102,8 @@ fn a_recording_tracks_a_render_target_once() -> Result<(), TestError> {
 }
 
 #[test]
-fn a_held_image_becomes_a_render_target_that_rests_in_the_external_queue_family()
--> Result<(), TestError> {
+fn a_held_image_becomes_a_render_target_that_keeps_what_was_drawn_into_it() -> Result<(), TestError>
+{
     let producer = device()?;
     let consumer = device()?;
     let description = ImageDescription {
@@ -115,15 +116,96 @@ fn a_held_image_becomes_a_render_target_that_rests_in_the_external_queue_family(
     };
     let exportable = Image::exportable(&producer, &description)?;
     let mut recording = Commands::new(&producer)?.record()?;
-    recording.discard(exportable.image(), vk::ImageLayout::GENERAL)?;
+    recording.discard(&exportable, vk::ImageLayout::GENERAL)?;
     let (release, _commands) = exportable.release(recording)?.finish()?;
     let imported = ImportedImage::new(&consumer, &release)?;
     let mut recording = Commands::new(&consumer)?.record()?;
-    let held = recording.acquire(&imported, release)?;
-    recording.clear(held.image(), clear_value(GREEN))?;
-    let (_created, mut target) = held.submit_as_render_target(recording)?;
-    assert!(target.image().is_released());
+    let lender = Arc::new(super::TakenBack::default());
+    let held = recording.acquire(
+        &imported,
+        super::lent(release, &lender),
+        vk::ImageLayout::GENERAL,
+    )?;
+    recording.clear(&held, clear_value(GREEN))?;
+    let (_created, mut target) = held.submit_as_render_target(recording, SRGB)?;
     assert_eq!(read_back_target(&mut target)?, GREEN.repeat(16));
-    assert!(target.image().is_released());
+    Ok(())
+}
+
+const TRANSFER_SOURCE: ImageState =
+    ImageState::new(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, QueueFamily::Device);
+
+fn hosted(device: &Arc<Device>) -> Result<(Arc<Image>, RenderTarget), TestError> {
+    let image = image(device, vk::Format::R8G8B8A8_UNORM, TRANSFER)?;
+    let host = HostImage::discarding(&image, TRANSFER_SOURCE, device.signal_semaphore()?);
+    Ok((
+        image,
+        RenderTarget::hosted(SurfaceKey::unique(), host, SRGB)?,
+    ))
+}
+
+#[test]
+fn a_hosted_render_target_leaves_what_was_drawn_into_it_in_its_exit_state() -> Result<(), TestError>
+{
+    let device = device()?;
+    let (image, mut target) = hosted(&device)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.track_render_target(&target)?;
+    recording.clear(target.image(), clear_value(GREEN))?;
+    let recorded = recording.finish()?;
+    assert_eq!(recorded.final_state(&image), Some(TRANSFER_SOURCE));
+    let _drawn: Commands = recorded.submit_with_render_target(&mut target)?.reclaim()?;
+    let mut recording = Commands::new(&device)?.record()?;
+    // SAFETY: The submission of the hosted target above completed and left the image in its exit state.
+    unsafe { recording.assume(&image, TRANSFER_SOURCE) }?;
+    assert_eq!(read_back(recording, &image)?, GREEN.repeat(16));
+    Ok(())
+}
+
+#[test]
+fn a_hosted_render_target_takes_one_frame() -> Result<(), TestError> {
+    let device = device()?;
+    let (_image, mut target) = hosted(&device)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.track_render_target(&target)?;
+    let _drawn: Commands = (recording.finish()?)
+        .submit_with_render_target(&mut target)?
+        .reclaim()?;
+    let mut recording = Commands::new(&device)?.record()?;
+    assert!(matches!(
+        recording.track_render_target(&target),
+        Err(Error::RenderTargetDrawn)
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_hosted_render_target_refuses_a_ready_semaphore_of_another_device() -> Result<(), TestError> {
+    let (device, other) = (device()?, device()?);
+    let image = image(&device, vk::Format::R8G8B8A8_UNORM, TRANSFER)?;
+    let host = HostImage::discarding(&image, TRANSFER_SOURCE, other.signal_semaphore()?);
+    assert!(matches!(
+        RenderTarget::hosted(SurfaceKey::unique(), host, SRGB),
+        Err(Error::ForeignObject)
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_host_image_from_a_recording_enters_its_render_target_with_the_pixels_the_recording_left()
+-> Result<(), TestError> {
+    let device = device()?;
+    let (recording, image) = cleared(&device, RED)?;
+    let (_cleared, host) = (recording.finish()?).submit_as_host_image(&image, TRANSFER_SOURCE)?;
+    let mut target = RenderTarget::hosted(SurfaceKey::unique(), host, SRGB)?;
+    assert!(target.starts_from_its_pixels());
+    assert_eq!(read_back_target(&mut target)?, RED.repeat(16));
+    Ok(())
+}
+
+#[test]
+fn a_discarded_host_image_does_not_start_from_its_pixels() -> Result<(), TestError> {
+    let (_image, target) = hosted(&device()?)?;
+    assert!(!target.starts_from_its_pixels());
     Ok(())
 }

@@ -24,6 +24,33 @@ fn dual_again() -> Output {
 }
 ";
 
+fn image_load_shader(coordinates: &str) -> String {
+    format!(
+        "
+@group(0) @binding(0) var loaded: texture_2d<f32>;
+
+fn load_at(position: vec4<f32>) -> vec4<f32> {{
+    return textureLoad(loaded, {coordinates}(floor(position.xy)), 0);
+}}
+
+@fragment
+fn fs_load(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {{
+    return load_at(position);
+}}
+"
+    )
+}
+
+fn compile_image_load(coordinates: &str) -> Result<ValidatedShaderWords, TestError> {
+    let module = naga::front::wgsl::parse_str(&image_load_shader(coordinates))
+        .map_err(TestError::ParseShader)?;
+    Ok(ValidatedShaderWords::compile(
+        &module,
+        ShaderStage::Fragment,
+        "fs_load",
+    )?)
+}
+
 fn masked_layout(fixture: &Fixture) -> Result<Arc<PipelineLayout>, TestError> {
     let set_layouts = vec![fixture.storage_layout()?];
     Ok(PipelineLayout::new(
@@ -83,6 +110,23 @@ fn a_shader_fails_to_compile_without_an_entry_point_of_that_name_and_stage() -> 
         })) if name == "masked"
     ));
     Ok(())
+}
+
+#[test]
+fn a_shader_that_loads_an_image_at_unsigned_vector_coordinates_fails_to_compile() {
+    let compiled = compile_image_load("vec2<u32>");
+    assert!(matches!(
+        compiled,
+        Err(TestError::Shader(ShaderError::UnsignedImageLoadCoordinates {
+            function: Some(name),
+        })) if name == "load_at"
+    ));
+}
+
+#[test]
+fn a_shader_that_loads_an_image_at_signed_vector_coordinates_compiles_into_words_spirv_val_accepts()
+-> Result<(), TestError> {
+    Ok(validate_with_spirv_val(&compile_image_load("vec2<i32>")?)?)
 }
 
 #[test]
@@ -368,5 +412,26 @@ fn pipeline_cache_bytes_of_another_device_or_cut_short_do_not_count_as_written_f
     assert!(!written_for(&other_device, &properties));
     assert!(!written_for(&bytes[..20], &properties));
     let _starts_empty = PipelineCache::new(&fixture.device, Some(&other_device))?;
+    Ok(())
+}
+
+#[test]
+fn an_offered_cache_gives_a_device_made_after_an_earlier_one_a_cache_of_its_own()
+-> Result<(), TestError> {
+    let lost = device()?;
+    let mut offered = OfferedPipelineCache::default();
+    offered.offer(PipelineCache::new(&lost, None)?.bytes()?);
+    let first = offered.cache(&lost)?;
+    assert!(Arc::ptr_eq(&offered.cache(&lost)?, &first));
+    let replacement = device()?;
+    let second = offered.cache(&replacement)?;
+    assert!(Arc::ptr_eq(second.device(), &replacement));
+    assert!(Arc::ptr_eq(&offered.cache(&replacement)?, &second));
+    let properties = replacement.physical_device().properties();
+    assert!(
+        offered
+            .bytes()?
+            .is_some_and(|bytes| written_for(&bytes, &properties))
+    );
     Ok(())
 }

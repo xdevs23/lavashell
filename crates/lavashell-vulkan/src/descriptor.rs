@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::next_step_after;
-use crate::{Buffer, BufferUse, Device, Error, ImageView, Sampler, ShaderStages};
+use crate::{Buffer, BufferUse, Device, Error, ImageView, RenderTarget, Sampler, ShaderStages};
 use ash::vk;
 use lavashell_actor::lock_ignoring_poison;
 use lavashell_enum_values::enum_with_values;
@@ -15,6 +15,7 @@ enum_with_values! {
         StorageBuffer,
         SampledImage,
         Sampler,
+        CombinedImageSampler,
     }
 
     pub(crate) const ALL;
@@ -51,12 +52,30 @@ pub enum DescriptorError {
         "a storage buffer of {size} bytes is larger than the {maximum} bytes that the device binds"
     )]
     StorageRange { size: NonZeroU64, maximum: u32 },
+    #[error(
+        "the view written to binding {0} does not convert as an immutable sampler of the binding does"
+    )]
+    Conversion(u32),
+    #[error("binding {0} declares a combined image sampler without its immutable sampler")]
+    CombinedWithoutSampler(u32),
+    #[error("a pool of {sets} sets holds more descriptors of one binding than 32 bits count")]
+    PoolSize { sets: NonZeroU32 },
+}
+
+// https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#VkImageAspectFlagBits
+const MOST_PLANES_OF_A_FORMAT: u32 = 3;
+
+pub struct ImmutablySampled {
+    pub binding: u32,
+    pub stages: ShaderStages,
+    pub sampler: Arc<Sampler>,
 }
 
 pub struct DescriptorSetLayout {
     device: Arc<Device>,
     handle: vk::DescriptorSetLayout,
     bindings: BTreeMap<u32, (DescriptorKind, ShaderStages)>,
+    immutable_sampler: Option<Arc<Sampler>>,
 }
 
 pub struct DescriptorPool {
@@ -82,24 +101,39 @@ impl DescriptorKind {
             Self::StorageBuffer => vk::DescriptorType::STORAGE_BUFFER,
             Self::SampledImage => vk::DescriptorType::SAMPLED_IMAGE,
             Self::Sampler => vk::DescriptorType::SAMPLER,
+            Self::CombinedImageSampler => vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
         }
     }
 
-    pub(crate) const fn limits(self, limits: &vk::PhysicalDeviceLimits) -> (u32, u32) {
+    const fn descriptors_per_binding(self) -> u32 {
         match self {
-            Self::StorageBuffer => (
+            Self::StorageBuffer | Self::SampledImage | Self::Sampler => 1,
+            Self::CombinedImageSampler => MOST_PLANES_OF_A_FORMAT,
+        }
+    }
+
+    pub(crate) const fn limits(self, limits: &vk::PhysicalDeviceLimits) -> Option<(u32, u32)> {
+        match self {
+            Self::StorageBuffer => Some((
                 limits.max_per_stage_descriptor_storage_buffers,
                 limits.max_descriptor_set_storage_buffers,
-            ),
-            Self::SampledImage => (
+            )),
+            Self::SampledImage => Some((
                 limits.max_per_stage_descriptor_sampled_images,
                 limits.max_descriptor_set_sampled_images,
-            ),
-            Self::Sampler => (
+            )),
+            Self::Sampler => Some((
                 limits.max_per_stage_descriptor_samplers,
                 limits.max_descriptor_set_samplers,
-            ),
+            )),
+            Self::CombinedImageSampler => None,
         }
+    }
+
+    pub(crate) fn counts_against(self, limited: Self) -> bool {
+        self == limited
+            || (self == Self::CombinedImageSampler
+                && matches!(limited, Self::SampledImage | Self::Sampler))
     }
 }
 
@@ -117,15 +151,42 @@ impl DescriptorSetLayout {
         device: &Arc<Device>,
         bindings: &[DescriptorBinding],
     ) -> Result<Arc<Self>, DescriptorError> {
+        Self::create(device, bindings, None)
+    }
+
+    pub fn with_immutable_sampler(
+        bindings: &[DescriptorBinding],
+        combined: &ImmutablySampled,
+    ) -> Result<Arc<Self>, DescriptorError> {
+        Self::create(combined.sampler.device(), bindings, Some(combined))
+    }
+
+    fn create(
+        device: &Arc<Device>,
+        bindings: &[DescriptorBinding],
+        combined: Option<&ImmutablySampled>,
+    ) -> Result<Arc<Self>, DescriptorError> {
+        if let Some(unsampled) =
+            (bindings.iter()).find(|binding| binding.kind == DescriptorKind::CombinedImageSampler)
+        {
+            return Err(DescriptorError::CombinedWithoutSampler(unsampled.binding));
+        }
+        let combined_binding = combined.map(|combined| DescriptorBinding {
+            binding: combined.binding,
+            kind: DescriptorKind::CombinedImageSampler,
+            stages: combined.stages,
+        });
+        let every_binding = bindings.iter().chain(&combined_binding);
         let mut declared = BTreeMap::new();
-        if let Some(twice) = (bindings.iter()).find(|binding| {
+        if let Some(twice) = every_binding.clone().find(|binding| {
             declared
                 .insert(binding.binding, (binding.kind, binding.stages))
                 .is_some()
         }) {
             return Err(DescriptorError::DuplicateBinding(twice.binding));
         }
-        let bindings = (bindings.iter())
+        let samplers = combined.map(|combined| [combined.sampler.handle()]);
+        let vulkan_bindings = (bindings.iter())
             .map(|binding| {
                 vk::DescriptorSetLayoutBinding::default()
                     .binding(binding.binding)
@@ -133,16 +194,31 @@ impl DescriptorSetLayout {
                     .descriptor_count(1)
                     .stage_flags(binding.stages.flags())
             })
+            .chain(
+                combined_binding
+                    .iter()
+                    .zip(&samplers)
+                    .map(|(binding, samplers)| {
+                        vk::DescriptorSetLayoutBinding::default()
+                            .binding(binding.binding)
+                            .descriptor_type(binding.kind.descriptor_type())
+                            .descriptor_count(1)
+                            .stage_flags(binding.stages.flags())
+                            .immutable_samplers(samplers)
+                    }),
+            )
             .collect::<Vec<_>>();
-        let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
+        let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&vulkan_bindings);
         // SAFETY: ash 0.38 offers vkCreateDescriptorSetLayout only as an unsafe function. The device exists as long as
-        // its `Arc`. Each binding number appears once, and each binding has one descriptor and no immutable sampler.
+        // its `Arc`, and an immutable sampler belongs to it. Each binding number appears once, and each binding has one
+        // descriptor. Only the combined image sampler has an immutable sampler, which the layout keeps alive.
         let handle = unsafe { device.ash().create_descriptor_set_layout(&info, None) }
             .map_err(DescriptorError::CreateLayout)?;
         Ok(Arc::new(Self {
             device: device.clone(),
             handle,
             bindings: declared,
+            immutable_sampler: combined.map(|combined| Arc::clone(&combined.sampler)),
         }))
     }
 
@@ -154,6 +230,17 @@ impl DescriptorSetLayout {
     #[must_use]
     pub fn device(&self) -> &Arc<Device> {
         &self.device
+    }
+
+    fn converts_as(&self, view: &ImageView) -> bool {
+        let Some(immutable) = &self.immutable_sampler else {
+            return false;
+        };
+        match (immutable.conversion(), view.conversion()) {
+            (None, None) => true,
+            (Some(immutable), Some(viewed)) => immutable.key() == viewed.key(),
+            (None, Some(_)) | (Some(_), None) => false,
+        }
     }
 
     pub(crate) fn binding(&self, binding: u32) -> Option<(DescriptorKind, ShaderStages)> {
@@ -182,11 +269,13 @@ impl DescriptorPool {
     ) -> Result<Arc<Self>, DescriptorError> {
         let sizes = (layout.bindings.values())
             .map(|(kind, _)| {
-                vk::DescriptorPoolSize::default()
+                let count = (sets.get().checked_mul(kind.descriptors_per_binding()))
+                    .ok_or(DescriptorError::PoolSize { sets })?;
+                Ok(vk::DescriptorPoolSize::default()
                     .ty(kind.descriptor_type())
-                    .descriptor_count(sets.get())
+                    .descriptor_count(count))
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, DescriptorError>>()?;
         let info = vk::DescriptorPoolCreateInfo::default()
             .flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET)
             .max_sets(sets.get())
@@ -194,7 +283,7 @@ impl DescriptorPool {
         let device = &layout.device;
         // SAFETY: ash 0.38 offers vkCreateDescriptorPool only as an unsafe function. The device exists as long as the
         // `Arc` of the layout. The pool has room for `sets` sets, which is above zero, with every binding of the layout
-        // once per set.
+        // once per set, and a combined image sampler as often as the most planes a sampler conversion can take.
         let handle = unsafe { device.ash().create_descriptor_pool(&info, None) }
             .map_err(DescriptorError::CreatePool)?;
         Ok(Arc::new(Self {
@@ -282,6 +371,31 @@ impl DescriptorSet {
         view: &Arc<ImageView>,
         layout: SampledLayout,
     ) -> Result<(), Error> {
+        if view.conversion().is_some() {
+            return Err(DescriptorError::Conversion(binding).into());
+        }
+        self.write_image(binding, view, layout, DescriptorKind::SampledImage)
+    }
+
+    pub fn write_combined_image(
+        &mut self,
+        binding: u32,
+        view: &Arc<ImageView>,
+        layout: SampledLayout,
+    ) -> Result<(), Error> {
+        if !self.layout().converts_as(view) {
+            return Err(DescriptorError::Conversion(binding).into());
+        }
+        self.write_image(binding, view, layout, DescriptorKind::CombinedImageSampler)
+    }
+
+    fn write_image(
+        &mut self,
+        binding: u32,
+        view: &Arc<ImageView>,
+        layout: SampledLayout,
+        kind: DescriptorKind,
+    ) -> Result<(), Error> {
         let image = view.image();
         image.require_usage(vk::ImageUsageFlags::SAMPLED)?;
         self.pool
@@ -293,7 +407,16 @@ impl DescriptorSet {
             .image_layout(layout.layout())];
         let write = vk::WriteDescriptorSet::default().image_info(&info);
         let resource = DescriptorResource::Image(view.clone(), layout);
-        self.update(binding, DescriptorKind::SampledImage, write, resource)
+        self.update(binding, kind, write, resource)
+    }
+
+    pub fn write_render_target(
+        &mut self,
+        binding: u32,
+        target: &RenderTarget,
+        layout: SampledLayout,
+    ) -> Result<(), Error> {
+        self.write_sampled_image(binding, &ImageView::new(target.image())?, layout)
     }
 
     pub fn write_sampler(&mut self, binding: u32, sampler: &Arc<Sampler>) -> Result<(), Error> {
@@ -335,7 +458,9 @@ impl DescriptorSet {
             .descriptor_type(kind.descriptor_type());
         let device = self.pool.layout.device.ash();
         // SAFETY: ash 0.38 offers vkUpdateDescriptorSets only as an unsafe function. The set and the resource belong
-        // to the device, and the layout declares the binding with this kind. A recording binds a set only through an
+        // to the device, and the layout declares the binding with this kind. Only the immutable sampler of the
+        // layout declares a combined image sampler, and a view written to it converts as that sampler does. A view
+        // written to a sampled image has no conversion. A recording binds a set only through an
         // `Arc`, and `&mut self` shows that no `Arc` of the set exists, so no pending command uses the set.
         unsafe { device.update_descriptor_sets(&[write], &[]) };
         let _replaced_resource = self.resources.insert(binding, resource);
@@ -365,9 +490,12 @@ impl NamesNextStep for DescriptorError {
                 next_step_after(*result)
             }
             Self::NoSet => NextStep::UpdateGraphicsDriver,
-            Self::DuplicateBinding(_) | Self::Binding { .. } | Self::StorageRange { .. } => {
-                NextStep::ReportTheFailure
-            }
+            Self::DuplicateBinding(_)
+            | Self::Binding { .. }
+            | Self::StorageRange { .. }
+            | Self::Conversion(_)
+            | Self::CombinedWithoutSampler(_)
+            | Self::PoolSize { .. } => NextStep::ReportTheFailure,
         }
     }
 }

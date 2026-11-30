@@ -1,40 +1,65 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Device, ImageDescription, ImageState, Semaphore};
+use crate::ownership::KeepAlive;
+use crate::{
+    Device, Image, ImageDescription, ImageFormat, ImageState, QueueFamily, SignaledSemaphore,
+};
 use ash::vk;
 use std::sync::Arc;
 
-pub struct HostImage {
-    image: vk::Image,
-    device: Arc<Device>,
+pub struct HostOwnedImage {
+    image: Arc<Image>,
     description: ImageDescription,
-    entry: ImageState,
-    exit: ImageState,
-    ready: Option<Arc<Semaphore>>,
 }
 
-impl HostImage {
+pub struct HostImage {
+    pub(crate) image: Arc<Image>,
+    pub(crate) entry: ImageState,
+    pub(crate) exit: ImageState,
+    pub(crate) ready: SignaledSemaphore,
+}
+
+impl HostOwnedImage {
     /// # Safety
     /// `image` belongs to `device` and uses exclusive sharing. It has one sample, one mip level and one layer. Its
-    /// format, extent and usage are the ones in `description`. It exists until the submissions that use this value
-    /// finish.
-    /// Earlier host writes are submitted on the device queue. A memory dependency makes them visible to color
-    /// attachment reads and writes.
-    /// The host resource tracker records the image in `entry`. Later host reads depend on the writes on the device
-    /// queue, and they start in `exit`.
-    /// When `ready` is given, it has a pending signal on the device queue. Nothing else waits on that signal.
+    /// format, extent and usage are the ones in `description`. It exists while `keep_alive` exists.
     #[must_use]
     pub unsafe fn new(
         device: &Arc<Device>,
         image: vk::Image,
         description: ImageDescription,
-        entry: ImageState,
-        exit: ImageState,
-        ready: Option<Arc<Semaphore>>,
+        keep_alive: KeepAlive,
     ) -> Self {
         Self {
-            image,
-            device: device.clone(),
+            image: Arc::new(Image::of_host(device, image, &description, keep_alive)),
             description,
+        }
+    }
+
+    #[must_use]
+    pub fn handle(&self) -> vk::Image {
+        self.image.handle()
+    }
+
+    #[must_use]
+    pub fn description(&self) -> ImageDescription {
+        self.description
+    }
+}
+
+impl HostImage {
+    /// # Safety
+    /// Earlier host writes to `image` are submitted on the queue of its device before the signal of `ready`, and a
+    /// memory dependency makes them visible to every later command on that queue. The host resource tracker records
+    /// the image in `entry`. Later host uses of the image start in `exit` and depend on the writes on the device queue.
+    #[must_use]
+    pub unsafe fn new(
+        image: &HostOwnedImage,
+        entry: ImageState,
+        exit: ImageState,
+        ready: SignaledSemaphore,
+    ) -> Self {
+        Self {
+            image: Arc::clone(&image.image),
             entry,
             exit,
             ready,
@@ -42,37 +67,21 @@ impl HostImage {
     }
 
     #[must_use]
-    pub fn handle(&self) -> vk::Image {
-        self.image
+    pub fn discarding(image: &Arc<Image>, exit: ImageState, ready: SignaledSemaphore) -> Self {
+        Self {
+            image: Arc::clone(image),
+            entry: ImageState::new(vk::ImageLayout::UNDEFINED, QueueFamily::Device),
+            exit,
+            ready,
+        }
     }
 
     #[must_use]
-    pub fn device(&self) -> &Arc<Device> {
-        &self.device
+    pub fn format(&self) -> ImageFormat {
+        self.image.format()
     }
 
-    #[must_use]
-    pub fn description(&self) -> ImageDescription {
-        self.description
-    }
-
-    #[must_use]
-    pub fn entry(&self) -> ImageState {
-        self.entry
-    }
-
-    #[must_use]
-    pub fn exit(&self) -> ImageState {
-        self.exit
-    }
-
-    #[must_use]
-    pub fn ready(&self) -> Option<&Arc<Semaphore>> {
-        self.ready.as_ref()
-    }
-
-    #[must_use]
-    pub fn into_ready(self) -> Option<Arc<Semaphore>> {
-        self.ready
+    pub fn extent(&self) -> vk::Extent2D {
+        self.image.extent()
     }
 }

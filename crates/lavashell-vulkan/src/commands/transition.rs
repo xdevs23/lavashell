@@ -6,12 +6,23 @@ use ash::vk;
 pub enum QueueFamily {
     Device,
     External,
+    Foreign,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageState {
     pub layout: vk::ImageLayout,
     pub family: QueueFamily,
+}
+
+impl QueueFamily {
+    const fn outside_index(self) -> Option<u32> {
+        match self {
+            Self::Device => None,
+            Self::External => Some(vk::QUEUE_FAMILY_EXTERNAL),
+            Self::Foreign => Some(vk::QUEUE_FAMILY_FOREIGN_EXT),
+        }
+    }
 }
 
 impl ImageState {
@@ -87,20 +98,21 @@ pub(super) fn barriers(
             .src_access_mask(vk::AccessFlags::MEMORY_WRITE)
             .dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE)
     });
-    let barriers: Vec<_> = match (from.state.family, to.family) {
-        (QueueFamily::Device, QueueFamily::Device) => layout.into_iter().collect(),
-        (QueueFamily::External, QueueFamily::External) if layout.is_none() => Vec::new(),
-        (QueueFamily::External, QueueFamily::External) => return Err(Error::ExternalTransition),
-        (QueueFamily::Device, QueueFamily::External) => {
+    let outside = (from.state.family.outside_index(), to.family.outside_index());
+    let barriers: Vec<_> = match outside {
+        (None, None) => layout.into_iter().collect(),
+        (Some(_), Some(_)) if from.state.family == to.family && layout.is_none() => Vec::new(),
+        (Some(_), Some(_)) => return Err(Error::ExternalTransition),
+        (None, Some(outside)) => {
             let release = barrier(to.layout, to.layout)
                 .src_queue_family_index(family)
-                .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
+                .dst_queue_family_index(outside)
                 .src_access_mask(vk::AccessFlags::MEMORY_WRITE);
             layout.into_iter().chain([release]).collect()
         }
-        (QueueFamily::External, QueueFamily::Device) => {
+        (Some(outside), None) => {
             let acquire = barrier(from.state.layout, from.state.layout)
-                .src_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
+                .src_queue_family_index(outside)
                 .dst_queue_family_index(family)
                 .dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE);
             [acquire].into_iter().chain(layout).collect()

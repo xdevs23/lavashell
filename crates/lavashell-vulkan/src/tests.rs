@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use ash::vk;
-use std::num::TryFromIntError;
-use std::sync::Arc;
+use std::num::{NonZeroU32, TryFromIntError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 mod buffer;
+mod converted_view;
 mod copy;
 mod descriptor;
 mod foreign_memory;
+mod image_support;
 mod pipeline;
 mod render_pass;
 mod render_target;
+mod resident_image;
 mod swapchain;
 
 const EXTERNAL: [&std::ffi::CStr; 2] = [
@@ -22,12 +25,8 @@ const EXTERNAL: [&std::ffi::CStr; 2] = [
 enum TestError {
     #[error(transparent)]
     Vulkan(#[from] Error),
-    #[error("the machine offers no Vulkan physical device")]
-    NoPhysicalDevice,
-    #[error("the physical device has no graphics queue family")]
-    NoGraphicsQueueFamily,
-    #[error("the index of the graphics queue family does not fit 32 bits")]
-    QueueFamilyIndex(#[source] TryFromIntError),
+    #[error(transparent)]
+    TestDevice(#[from] TestDeviceError),
     #[error(transparent)]
     Buffer(#[from] BufferError),
     #[error("the size of a test buffer is zero")]
@@ -37,6 +36,8 @@ enum TestError {
     #[error(transparent)]
     Shader(#[from] ShaderError),
     #[error(transparent)]
+    SpirvVal(#[from] SpirvValError),
+    #[error(transparent)]
     Descriptor(#[from] DescriptorError),
     #[error("the push constant size of a test is zero")]
     PushConstantSize(#[source] TryFromIntError),
@@ -44,6 +45,8 @@ enum TestError {
     ParseShader(#[source] naga::front::wgsl::ParseError),
     #[error("the operation succeeded where the test expects a refusal")]
     Accepted,
+    #[error("the lender took back {0} releases where the test expects one")]
+    TakenBack(usize),
     #[error("an extent of a test is zero")]
     Extent(#[source] TryFromIntError),
     #[error("the headless surface offers no format")]
@@ -60,7 +63,7 @@ fn device() -> Result<Arc<Device>, TestError> {
 
 fn device_with(extensions: &[&'static std::ffi::CStr]) -> Result<Arc<Device>, TestError> {
     let instance = instance()?;
-    let (physical, queue_family) = graphics_device(&instance)?;
+    let (physical, queue_family) = sole_graphics_device(&instance)?;
     let device = Device::create(
         physical,
         &DeviceRequest {
@@ -77,19 +80,6 @@ fn instance() -> Result<Arc<Instance>, TestError> {
         api_version: vk::API_VERSION_1_2,
         extensions: &[],
     })?)
-}
-
-fn graphics_device(instance: &Arc<Instance>) -> Result<(PhysicalDevice<'_>, u32), TestError> {
-    let physical = instance
-        .physical_devices()?
-        .into_iter()
-        .next()
-        .ok_or(TestError::NoPhysicalDevice)?;
-    let family = (physical.queue_families().iter())
-        .position(|family| family.queue_flags.contains(vk::QueueFlags::GRAPHICS))
-        .ok_or(TestError::NoGraphicsQueueFamily)?;
-    let family = u32::try_from(family).map_err(TestError::QueueFamilyIndex)?;
-    Ok((physical, family))
 }
 
 fn description() -> ImageDescription {
@@ -129,22 +119,6 @@ fn a_physical_device_names_the_driver_that_runs_it() -> Result<(), TestError> {
 }
 
 #[test]
-fn an_instance_finds_a_physical_device_by_its_driver_and_lists_the_drivers_it_found_otherwise()
--> Result<(), TestError> {
-    let instance = instance()?;
-    let (physical, _family) = graphics_device(&instance)?;
-    let driver = physical.driver_id()?;
-    let found = instance.physical_device_with_driver(driver)?;
-    assert_eq!(found.driver_id()?, driver);
-    let unknown = vk::DriverId::from_raw(i32::MAX);
-    assert!(matches!(
-        instance.physical_device_with_driver(unknown),
-        Err(Error::MissingDriver { wanted, found }) if wanted == unknown && found.contains(&driver)
-    ));
-    Ok(())
-}
-
-#[test]
 fn a_device_without_a_requested_extension_is_refused() {
     let created = device_with(&[c"VK_LAVASHELL_absent"]);
     assert!(matches!(
@@ -157,7 +131,7 @@ fn a_device_without_a_requested_extension_is_refused() {
 fn a_device_enables_the_requested_features_that_the_physical_device_supports()
 -> Result<(), TestError> {
     let instance = instance()?;
-    let (physical, queue_family) = graphics_device(&instance)?;
+    let (physical, queue_family) = sole_graphics_device(&instance)?;
     let offered = physical.features()?;
     let without_ycbcr = offered.without(DeviceFeature::SamplerYcbcrConversion);
     let mut requests = DeviceFeatureRequests::default();
@@ -176,17 +150,84 @@ fn a_device_enables_the_requested_features_that_the_physical_device_supports()
     Ok(())
 }
 
-fn released_red(exportable: ExportableImage) -> Result<ExternalRelease, TestError> {
-    let image = exportable.image().clone();
-    let mut recording = Commands::new(image.device())?.record()?;
-    recording.discard(&image, vk::ImageLayout::TRANSFER_DST_OPTIMAL)?;
+fn released_red(
+    producer: &Arc<Device>,
+    exportable: ExportableImage,
+) -> Result<ExternalRelease, TestError> {
+    let mut recording = Commands::new(producer)?.record()?;
+    recording.discard(&exportable, vk::ImageLayout::TRANSFER_DST_OPTIMAL)?;
     let red = vk::ClearColorValue {
         float32: [1.0, 0.0, 0.0, 1.0],
     };
-    recording.clear(&image, red)?;
+    recording.clear(&exportable, red)?;
     let (release, commands) = exportable.release(recording)?.finish()?;
-    assert!(Arc::ptr_eq(commands.device(), image.device()));
+    assert!(Arc::ptr_eq(commands.device(), producer));
     Ok(release)
+}
+
+#[derive(Default)]
+struct TakenBack(Mutex<Vec<ExternalRelease>>);
+
+impl ReleaseLender for TakenBack {
+    fn take_back(&self, release: ExternalRelease) {
+        (self.0.lock().unwrap_or_else(PoisonError::into_inner)).push(release);
+    }
+}
+
+impl TakenBack {
+    fn only_release(&self) -> Result<ExternalRelease, TestError> {
+        let mut taken = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
+        match (taken.pop(), taken.len()) {
+            (Some(release), 0) => Ok(release),
+            (last, earlier) => Err(TestError::TakenBack(earlier + usize::from(last.is_some()))),
+        }
+    }
+}
+
+fn lent(release: ExternalRelease, lender: &Arc<TakenBack>) -> LentRelease {
+    let lender: Arc<dyn ReleaseLender> = lender.clone();
+    LentRelease::new(release, lender)
+}
+
+#[test]
+fn a_lent_release_dropped_before_it_is_acquired_goes_back_to_its_lender_once()
+-> Result<(), TestError> {
+    let producer = device()?;
+    let lender = Arc::new(TakenBack::default());
+    let release = released_red(&producer, Image::exportable(&producer, &description())?)?;
+    drop(lent(release, &lender));
+    let mut recording = Commands::new(&producer)?.record()?;
+    let exportable = recording.reacquire(lender.only_release()?)?;
+    drop(recording.finish()?.submit()?.reclaim()?);
+    released_red(&producer, exportable).map(drop)
+}
+
+#[test]
+fn an_opaque_fd_exported_under_another_driver_of_the_same_device_is_refused_on_import()
+-> Result<(), TestError> {
+    let device = device()?;
+    let export = Image::exportable(&device, &description())?.export()?;
+    let other_driver = DeviceIdentity {
+        driver_uuid: export.exporter().driver_uuid.map(|byte| !byte),
+        ..export.exporter()
+    };
+    let from_other_driver = OpaqueFdExport::new(
+        export
+            .fd()
+            .try_clone()
+            .map_err(Error::DuplicateDescriptor)?,
+        export.description(),
+        export.allocation(),
+        other_driver,
+    );
+    let refused = Image::import(&device, &from_other_driver);
+    assert!(matches!(
+        refused,
+        Err(Error::ForeignFromAnotherDevice { exporter, importer })
+            if *exporter == other_driver && *importer == export.exporter()
+    ));
+    Image::import(&device, &export).map(drop)?;
+    Ok(())
 }
 
 #[test]
@@ -194,55 +235,64 @@ fn a_cleared_image_is_released_imported_by_another_device_and_returned() -> Resu
     let producer = device()?;
     let consumer = device()?;
     let exportable = Image::exportable(&producer, &description())?;
-    let release = released_red(exportable)?;
+    let release = released_red(&producer, exportable)?;
     assert_eq!(release.description(), description());
     let imported = ImportedImage::new(&consumer, &release)?;
     let mut recording = Commands::new(&consumer)?.record()?;
-    let held = recording.acquire(&imported, release)?;
+    let lender = Arc::new(TakenBack::default());
+    let held = recording.acquire(&imported, lent(release, &lender), vk::ImageLayout::GENERAL)?;
     let sampled = ImageState::new(
         vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         QueueFamily::Device,
     );
-    recording.transition(held.image(), sampled)?;
-    let (returned, commands) = held.release(recording)?.finish()?;
+    recording.transition(&held, sampled)?;
+    let commands = (held.release(recording))
+        .map_err(|(_unreleased_image, error)| error)?
+        .finish()?;
     assert!(Arc::ptr_eq(commands.device(), &consumer));
     let mut recording = Commands::new(&producer)?.record()?;
-    let exportable = recording.reacquire(returned)?;
-    recording.transition(exportable.image(), sampled)?;
+    let exportable = recording.reacquire(lender.only_release()?)?;
+    recording.transition(&exportable, sampled)?;
     let commands = recording.finish()?.submit()?.reclaim()?;
     assert!(Arc::ptr_eq(commands.device(), &producer));
-    released_red(exportable).map(drop)
+    released_red(&producer, exportable).map(drop)
 }
 
 #[test]
-fn a_released_image_is_not_recorded_on_until_it_returns() -> Result<(), TestError> {
-    let producer = device()?;
-    let exportable = Image::exportable(&producer, &description())?;
-    let image = exportable.image().clone();
-    let release = released_red(exportable)?;
-    let mut recording = Commands::new(&producer)?.record()?;
-    assert!(matches!(
-        recording.discard(&image, vk::ImageLayout::GENERAL),
-        Err(Error::ReleasedImage)
-    ));
-    let _returned_to_the_producer = recording.reacquire(release)?;
-    recording.discard(&image, vk::ImageLayout::GENERAL)?;
-    Ok(())
-}
-
-#[test]
-fn an_imported_image_is_not_recorded_on_before_its_release_is_acquired() -> Result<(), TestError> {
+fn a_held_image_is_released_by_a_recording_other_than_the_one_that_acquired_it()
+-> Result<(), TestError> {
     let producer = device()?;
     let consumer = device()?;
-    let release = released_red(Image::exportable(&producer, &description())?)?;
+    let release = released_red(&producer, Image::exportable(&producer, &description())?)?;
     let imported = ImportedImage::new(&consumer, &release)?;
-    let mut recording = Commands::new(&consumer)?.record()?;
+    let mut acquiring = Commands::new(&consumer)?.record()?;
+    let lender = Arc::new(TakenBack::default());
+    let held = acquiring.acquire(&imported, lent(release, &lender), vk::ImageLayout::GENERAL)?;
+    let acquired = acquiring.finish()?.submit()?.reclaim()?;
+    let _released_by_the_consumer = (held.release(acquired.record()?))
+        .map_err(|(_unreleased_image, error)| error)?
+        .finish()?;
+    let mut recording = Commands::new(&producer)?.record()?;
+    let exportable = recording.reacquire(lender.only_release()?)?;
+    drop(recording.finish()?.submit()?.reclaim()?);
+    released_red(&producer, exportable).map(drop)
+}
+
+#[test]
+fn a_held_image_is_not_released_while_a_copy_of_its_resident_binds_it() -> Result<(), TestError> {
+    let producer = device()?;
+    let consumer = device()?;
+    let release = released_red(&producer, Image::exportable(&producer, &description())?)?;
+    let imported = ImportedImage::new(&consumer, &release)?;
+    let mut acquiring = Commands::new(&consumer)?.record()?;
+    let lent = lent(release, &Arc::default());
+    let held = acquiring.acquire(&imported, lent, vk::ImageLayout::GENERAL)?;
+    let acquired = acquiring.finish()?.submit()?.reclaim()?;
+    let _bound = Arc::clone(held.resident());
     assert!(matches!(
-        recording.discard(imported.image(), vk::ImageLayout::GENERAL),
-        Err(Error::ReleasedImage)
+        held.release(acquired.record()?),
+        Err((_, Error::HeldImageBound))
     ));
-    let held = recording.acquire(&imported, release)?;
-    recording.discard(held.image(), vk::ImageLayout::GENERAL)?;
     Ok(())
 }
 
@@ -250,11 +300,15 @@ fn an_imported_image_is_not_recorded_on_before_its_release_is_acquired() -> Resu
 fn a_release_of_another_image_is_not_acquired() -> Result<(), TestError> {
     let producer = device()?;
     let consumer = device()?;
-    let released = || released_red(Image::exportable(&producer, &description())?);
+    let released = || released_red(&producer, Image::exportable(&producer, &description())?);
     let imported = ImportedImage::new(&consumer, &released()?)?;
     let mut recording = Commands::new(&consumer)?.record()?;
     assert!(matches!(
-        recording.acquire(&imported, released()?),
+        recording.acquire(
+            &imported,
+            lent(released()?, &Arc::default()),
+            vk::ImageLayout::GENERAL
+        ),
         Err(Error::ForeignRelease)
     ));
     Ok(())
@@ -282,15 +336,79 @@ fn a_recording_refuses_images_it_knows_nothing_about() -> Result<(), TestError> 
     Ok(())
 }
 
+fn timer(device: &Arc<Device>, spans: NonZeroU32) -> Result<Arc<GpuTimer>, TestError> {
+    Ok(Arc::new(GpuTimer::new(&device.timestamp_clock()?, spans)?))
+}
+
 #[test]
-fn a_timer_reads_the_time_between_its_timestamps() -> Result<(), TestError> {
+fn a_timer_reads_the_time_of_each_span_its_recording_stamped_again_after_a_reset()
+-> Result<(), TestError> {
     let device = device()?;
-    let timer = GpuTimer::new(&device)?.start()?.stop()?;
-    device.signal()?.wait()?;
-    assert!(matches!(timer.reading()?, Reading::Elapsed(_)));
-    let timer = timer.reset()?.start()?.stop()?;
-    device.signal()?.wait()?;
-    assert!(matches!(timer.reading()?, Reading::Elapsed(_)));
+    let timer = timer(&device, NonZeroU32::MIN.saturating_add(1))?;
+    let mut commands = Commands::new(&device)?;
+    for _ in 0..2 {
+        let mut recording = commands.record()?;
+        recording.reset_timer(&timer)?;
+        for span in 0..2 {
+            recording.stamp_timer(&timer, span, SpanEdge::Start)?;
+            recording.stamp_timer(&timer, span, SpanEdge::End)?;
+        }
+        let (reclaimed, span_times) = recording.finish()?.submit()?.reclaim_timed(&timer)?;
+        assert!(matches!(
+            span_times.as_slice(),
+            [SpanTime::Elapsed(_), SpanTime::Elapsed(_)]
+        ));
+        commands = reclaimed;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_timer_reads_only_through_a_submission_that_reset_it_and_only_the_spans_it_stamped()
+-> Result<(), TestError> {
+    let device = device()?;
+    let timer = timer(&device, NonZeroU32::MIN.saturating_add(1))?;
+    let untimed = Commands::new(&device)?.record()?.finish()?.submit()?;
+    assert!(matches!(
+        untimed.reclaim_timed(&timer),
+        Err(Error::TimerNotReset)
+    ));
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.reset_timer(&timer)?;
+    recording.stamp_timer(&timer, 0, SpanEdge::Start)?;
+    recording.stamp_timer(&timer, 0, SpanEdge::End)?;
+    recording.stamp_timer(&timer, 1, SpanEdge::Start)?;
+    let (_commands, span_times) = recording.finish()?.submit()?.reclaim_timed(&timer)?;
+    assert!(matches!(
+        span_times.as_slice(),
+        [SpanTime::Elapsed(_), SpanTime::Unstamped]
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_recording_stamps_only_the_spans_of_a_timer_it_reset_and_each_edge_once()
+-> Result<(), TestError> {
+    let device = device()?;
+    let timer = timer(&device, NonZeroU32::MIN)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    assert!(matches!(
+        recording.stamp_timer(&timer, 0, SpanEdge::Start),
+        Err(Error::TimerNotReset)
+    ));
+    recording.reset_timer(&timer)?;
+    assert!(matches!(
+        recording.stamp_timer(&timer, 1, SpanEdge::Start),
+        Err(Error::TimerSpan { span: 1, .. })
+    ));
+    recording.stamp_timer(&timer, 0, SpanEdge::Start)?;
+    assert!(matches!(
+        recording.stamp_timer(&timer, 0, SpanEdge::Start),
+        Err(Error::TimerStampedTwice {
+            span: 0,
+            edge: SpanEdge::Start
+        })
+    ));
     Ok(())
 }
 

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::fd::exported_fd;
 use crate::image_memory::Allocation;
-use crate::{Error, Image, ImageDescription};
+use crate::ownership::KeepAlive;
+use crate::{
+    Device, DeviceIdentity, Error, Image, ImageDescription, RecordableImage, RecordedImage,
+};
 use ash::vk;
 use std::os::fd::OwnedFd;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 pub struct ExportableImage {
     image: Arc<Image>,
@@ -29,8 +32,22 @@ impl ExportableImage {
     }
 
     #[must_use]
-    pub fn image(&self) -> &Arc<Image> {
-        &self.image
+    pub fn device(&self) -> &Arc<Device> {
+        self.image.device()
+    }
+
+    #[must_use]
+    pub fn handle(&self) -> vk::Image {
+        self.image.handle()
+    }
+
+    #[must_use]
+    pub fn keep_alive(&self) -> KeepAlive {
+        self.image.clone()
+    }
+
+    pub(crate) fn exported_from(&self) -> Weak<Image> {
+        Arc::downgrade(&self.image)
     }
 
     #[must_use]
@@ -54,8 +71,14 @@ impl ExportableImage {
             fd,
             self.description,
             self.allocation,
-            device.physical_device().device_uuid()?,
+            device.physical_device().identity()?,
         ))
+    }
+}
+
+impl RecordableImage for ExportableImage {
+    fn recorded_image(&self) -> RecordedImage<'_> {
+        RecordedImage::of(&self.image)
     }
 }
 
@@ -63,7 +86,7 @@ pub struct OpaqueFdExport {
     fd: OwnedFd,
     description: ImageDescription,
     allocation: Allocation,
-    device_uuid: [u8; vk::UUID_SIZE],
+    exporter: DeviceIdentity,
 }
 
 impl OpaqueFdExport {
@@ -71,13 +94,13 @@ impl OpaqueFdExport {
         fd: OwnedFd,
         description: ImageDescription,
         allocation: Allocation,
-        device_uuid: [u8; vk::UUID_SIZE],
+        exporter: DeviceIdentity,
     ) -> Self {
         Self {
             fd,
             description,
             allocation,
-            device_uuid,
+            exporter,
         }
     }
 
@@ -101,7 +124,7 @@ impl OpaqueFdExport {
         self.allocation
     }
 
-    pub(crate) fn device_uuid(&self) -> [u8; vk::UUID_SIZE] {
-        self.device_uuid
+    pub(crate) fn exporter(&self) -> DeviceIdentity {
+        self.exporter
     }
 }

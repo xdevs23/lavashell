@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::export::ExportableImage;
 use crate::image_memory::{Allocation, ImageMemory, Sharing};
-use crate::memory_type::find_memory_type;
+use crate::image_support::check_support;
+use crate::memory_type::{MemoryNeeds, find_memory_type};
+use crate::ownership::KeepAlive;
 use crate::swapchain::SwapchainHandle;
 use crate::{Device, Error, ExtensionSet, OpaqueFdExport};
 use ash::vk;
 use std::ffi::CStr;
+use std::num::NonZeroU64;
 use std::os::fd::{AsRawFd, IntoRawFd};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageDescription {
@@ -20,10 +22,12 @@ pub struct ImageDescription {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageFormat {
     Known(vk::Format),
-    External,
+    External(NonZeroU64),
 }
 
-struct DeviceLocal;
+pub(crate) const OPAQUE_FD_EXTENSIONS: &[&CStr] = &[ash::khr::external_memory_fd::NAME];
+
+pub(crate) struct DeviceLocal;
 
 struct Exported;
 
@@ -34,7 +38,6 @@ pub struct Image {
     format: ImageFormat,
     extent: vk::Extent2D,
     usage: vk::ImageUsageFlags,
-    released: AtomicBool,
 }
 
 enum Owner {
@@ -44,6 +47,9 @@ enum Owner {
     },
     Swapchain {
         _handle: Arc<SwapchainHandle>,
+    },
+    Host {
+        _keep_alive: KeepAlive,
     },
 }
 
@@ -83,9 +89,7 @@ impl Image {
     }
 
     pub fn import(device: &Arc<Device>, export: &OpaqueFdExport) -> Result<Arc<Self>, Error> {
-        if export.device_uuid() != device.physical_device().device_uuid()? {
-            return Err(Error::DifferentDevice);
-        }
+        (device.physical_device().identity()?).require_exporter(export.exporter())?;
         Self::create_described(device, &export.description(), export).map(Arc::new)
     }
 
@@ -130,11 +134,28 @@ impl Image {
             format: ImageFormat::Known(format),
             extent,
             usage,
-            released: AtomicBool::new(false),
         }
     }
 
-    fn allocate(
+    pub(crate) fn of_host(
+        device: &Arc<Device>,
+        raw: vk::Image,
+        description: &ImageDescription,
+        keep_alive: KeepAlive,
+    ) -> Self {
+        Self {
+            raw,
+            device: device.clone(),
+            _owner: Owner::Host {
+                _keep_alive: keep_alive,
+            },
+            format: ImageFormat::Known(description.format),
+            extent: description.extent,
+            usage: description.usage,
+        }
+    }
+
+    pub(crate) fn allocate(
         device: &Arc<Device>,
         format: ImageFormat,
         extent: vk::Extent2D,
@@ -146,10 +167,10 @@ impl Image {
         let mut info = image_info(extent, usage);
         match format {
             ImageFormat::Known(format) => {
-                check_support(device, format, extent, usage, backing)?;
+                check_support(device, format, extent, usage, sharing)?;
                 info = info.format(format);
             }
-            ImageFormat::External => info = info.format(vk::Format::UNDEFINED),
+            ImageFormat::External(_) => info = info.format(vk::Format::UNDEFINED),
         }
         let mut external_memory = vk::ExternalMemoryImageCreateInfo::default();
         if let Some(handle_type) = sharing.handle_type() {
@@ -184,7 +205,6 @@ impl Image {
             format,
             extent,
             usage,
-            released: AtomicBool::new(false),
         };
         Ok((image, memory_handle, allocation))
     }
@@ -217,14 +237,6 @@ impl Image {
                 usage: self.usage,
             })
         }
-    }
-
-    pub(crate) fn is_released(&self) -> bool {
-        self.released.load(Ordering::Relaxed)
-    }
-
-    pub(crate) fn set_released(&self, released: bool) {
-        self.released.store(released, Ordering::Relaxed);
     }
 
     pub(crate) fn subresource_layers() -> vk::ImageSubresourceLayers {
@@ -271,6 +283,7 @@ impl Memory {
             // to the allocation.
             unsafe { device.ash().allocate_memory(info, None) }.map_err(Error::AllocateMemory)
         })?;
+        device.count_allocated(allocation.size);
         Ok(Self {
             device: device.clone(),
             handle,
@@ -285,6 +298,7 @@ impl Drop for Memory {
         // image bound to the memory is destroyed first, because `Owner::Allocation` declares the image handle before
         // the memory and Rust drops fields in that order. Nothing else uses the memory.
         unsafe { self.device.ash().free_memory(self.handle, None) };
+        self.device.count_freed(self.allocation.size);
     }
 }
 
@@ -326,7 +340,7 @@ unsafe impl ImageMemory for Exported {
     }
 
     fn required_extensions(&self) -> &'static [&'static CStr] {
-        &[ash::khr::external_memory_fd::NAME]
+        OPAQUE_FD_EXTENSIONS
     }
 
     fn allocation(
@@ -405,51 +419,9 @@ fn image_info(extent: vk::Extent2D, usage: vk::ImageUsageFlags) -> vk::ImageCrea
 }
 
 fn device_local(device: &Device, requirements: &vk::MemoryRequirements) -> Result<u32, Error> {
-    let local = vk::MemoryPropertyFlags::DEVICE_LOCAL;
-    find_memory_type(device, requirements.memory_type_bits, local).ok_or(Error::NoMemoryType)
-}
-
-fn check_support(
-    device: &Device,
-    format: vk::Format,
-    extent: vk::Extent2D,
-    usage: vk::ImageUsageFlags,
-    backing: &impl ImageMemory,
-) -> Result<(), Error> {
-    let physical = device.physical_device();
-    physical.require_version(vk::API_VERSION_1_1)?;
-    let mut external_info = vk::PhysicalDeviceExternalImageFormatInfo::default();
-    let mut info = vk::PhysicalDeviceImageFormatInfo2::default()
-        .format(format)
-        .ty(vk::ImageType::TYPE_2D)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .usage(usage);
-    let sharing = backing.sharing();
-    if let Some(handle_type) = sharing.handle_type() {
-        external_info = external_info.handle_type(handle_type);
-        info = info.push_next(&mut external_info);
-    }
-    let mut external = vk::ExternalImageFormatProperties::default();
-    let mut properties = vk::ImageFormatProperties2::default().push_next(&mut external);
-    let instance = physical.instance().ash();
-    // SAFETY: ash 0.38 offers vkGetPhysicalDeviceImageFormatProperties2 only as an unsafe function. The physical device
-    // belongs to the live instance. The version check above confirmed Vulkan 1.1, which the call needs. Both chains
-    // contain Vulkan 1.1 structures that exist through the call.
-    unsafe {
-        instance.get_physical_device_image_format_properties2(
-            physical.handle(),
-            &info,
-            &mut properties,
-        )
-    }
-    .map_err(Error::ImageSupport)?;
-    let maximum = properties.image_format_properties.max_extent;
-    if extent.width > maximum.width || extent.height > maximum.height {
-        return Err(Error::ImageExtent);
-    }
-    let shared = external.external_memory_properties.external_memory_features;
-    if !shared.contains(sharing.required_features()) {
-        return Err(Error::DeviceCannotShare);
-    }
-    Ok(())
+    let needs = MemoryNeeds {
+        required: vk::MemoryPropertyFlags::DEVICE_LOCAL,
+        preferred: vk::MemoryPropertyFlags::empty(),
+    };
+    find_memory_type(device, requirements.memory_type_bits, needs).ok_or(Error::NoMemoryType)
 }

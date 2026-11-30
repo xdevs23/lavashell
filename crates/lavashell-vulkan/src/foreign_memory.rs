@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::commands::FOREIGN;
 use crate::image_memory::{Allocation, ImageMemory, Sharing};
-use crate::memory_type::find_memory_type;
-use crate::{Device, Error, Image, ImageFormat};
+use crate::memory_type::{MemoryNeeds, find_memory_type};
+use crate::{
+    Device, DeviceIdentity, Error, Image, ImageFormat, ImageState, QueueFamily, ResidentImage,
+};
 use ash::vk;
 use lavashell_enum_values::enum_with_values;
 use std::ffi::CStr;
@@ -12,6 +15,10 @@ use std::sync::Arc;
 pub enum ForeignHandle {
     HardwareBuffer,
     DmaBuf,
+    OpaqueFd {
+        exporter: DeviceIdentity,
+        usage: vk::ImageUsageFlags,
+    },
 }
 
 enum_with_values! {
@@ -56,7 +63,26 @@ impl ForeignHandle {
                 vk::ExternalMemoryHandleTypeFlags::ANDROID_HARDWARE_BUFFER_ANDROID
             }
             Self::DmaBuf => vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT,
+            Self::OpaqueFd { .. } => vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD,
         }
+    }
+
+    pub(crate) fn require_identical_image(
+        self,
+        importer: impl FnOnce() -> Result<DeviceIdentity, Error>,
+        requested: vk::ImageUsageFlags,
+    ) -> Result<(), Error> {
+        let Self::OpaqueFd { exporter, usage } = self else {
+            return Ok(());
+        };
+        importer()?.require_exporter(exporter)?;
+        if requested != usage {
+            return Err(Error::ForeignUsage {
+                exported: usage,
+                requested,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -91,7 +117,7 @@ impl ForeignMemoryDescription {
                 alignment: 1,
                 memory_type_bits: self.memory_type_bits,
             },
-            ForeignHandle::DmaBuf => read(),
+            ForeignHandle::DmaBuf | ForeignHandle::OpaqueFd { .. } => read(),
         }
     }
 }
@@ -105,7 +131,10 @@ enum ForeignImageFormat {
 /// # Safety
 /// The structure chained by `memory_chain` imports one live allocation through the handle in `description`. The other
 /// fields in `description` describe that allocation as the driver reports it. Every chained structure lives through the
-/// call that receives the chain.
+/// call that receives the chain. For [`ForeignHandle::OpaqueFd`], the allocation is dedicated to an image created on
+/// the physical device and driver the handle names, with the extent and format of `description`, the usage of the
+/// handle, and every other parameter as [`Image`] creates the imported image. The memory type bits then contain only
+/// the memory type of that allocation, and the allocation size is its exact size.
 pub unsafe trait ForeignMemory {
     const EXTENSIONS: &'static [&'static CStr];
 
@@ -123,26 +152,31 @@ struct Imported<'a, M> {
     external_format: Option<NonZeroU64>,
 }
 
-impl Image {
+impl ResidentImage {
     pub fn import_foreign<M: ForeignMemory>(
         device: &Arc<Device>,
         memory: &M,
         importable: &ImportableForeign,
         usage: vk::ImageUsageFlags,
-    ) -> Result<Arc<Self>, Error> {
+        resting: vk::ImageLayout,
+    ) -> Result<Self, Error> {
         let description = memory.description();
         let (format, external_format) = match description.image_format(importable.sampling)? {
             ForeignImageFormat::Known(format) => (ImageFormat::Known(format), None),
             ForeignImageFormat::External(_) if usage != vk::ImageUsageFlags::SAMPLED => {
                 return Err(Error::ExternalFormatUsage(usage));
             }
-            ForeignImageFormat::External(format) => (ImageFormat::External, Some(format)),
+            ForeignImageFormat::External(format) => (ImageFormat::External(format), Some(format)),
         };
+        (description.handle)
+            .require_identical_image(|| device.physical_device().identity(), usage)?;
         let imported = Imported {
             memory,
             external_format,
         };
-        Self::create(device, format, description.extent, usage, &imported).map(Arc::new)
+        let image = Image::create(device, format, description.extent, usage, &imported)?;
+        let resting = ImageState::new(resting, QueueFamily::Device);
+        Ok(Self::found_in(Arc::new(image), resting, FOREIGN))
     }
 }
 
@@ -151,7 +185,11 @@ impl Image {
 // type among the described bits that the image requirements allow. The image requirements are read only for a handle
 // whose image may report them before it is bound. `import_foreign` creates an image in a known format only in the
 // described format. It creates an image in an external format only for sampling, and `image_chain` chains the described
-// external format exactly for that image.
+// external format exactly for that image. For an opaque fd, which Vulkan imports only into an image identical to the
+// one its allocation is dedicated to, `import_foreign` refuses a device on another physical device or driver than the
+// handle names, and a usage other than the handle names. The image then matches the exported one in every parameter,
+// since `Image` creates both with the same extent, format, usage, tiling, sharing and handle type, and dedicates the
+// allocation to it.
 unsafe impl<M: ForeignMemory> ImageMemory for Imported<'_, M> {
     fn sharing(&self) -> Sharing {
         Sharing::Import(self.memory.description().handle.handle_type())
@@ -172,8 +210,9 @@ unsafe impl<M: ForeignMemory> ImageMemory for Imported<'_, M> {
             return Err(Error::ExportedMemoryMismatch);
         }
         let allowed_types = requirements.memory_type_bits & description.memory_type_bits;
-        let memory_type = find_memory_type(device, allowed_types, vk::MemoryPropertyFlags::empty())
-            .ok_or(Error::NoMemoryType)?;
+        let needs = MemoryNeeds::preferring_device_local(vk::MemoryPropertyFlags::empty());
+        let memory_type =
+            find_memory_type(device, allowed_types, needs).ok_or(Error::NoMemoryType)?;
         Ok(Allocation {
             size: description.allocation_size,
             memory_type,

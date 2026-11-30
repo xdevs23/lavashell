@@ -6,6 +6,7 @@ use lavashell_enum_values::enum_with_values;
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum ColorFormat {
+        R8Unorm,
         R8G8B8A8Unorm,
         R8G8B8A8Srgb,
         B8G8R8A8Unorm,
@@ -28,6 +29,7 @@ impl ColorFormat {
     #[must_use]
     pub const fn format(self) -> vk::Format {
         match self {
+            Self::R8Unorm => vk::Format::R8_UNORM,
             Self::R8G8B8A8Unorm => vk::Format::R8G8B8A8_UNORM,
             Self::R8G8B8A8Srgb => vk::Format::R8G8B8A8_SRGB,
             Self::B8G8R8A8Unorm => vk::Format::B8G8R8A8_UNORM,
@@ -44,6 +46,7 @@ impl ColorFormat {
     #[must_use]
     pub const fn texel_bytes(self) -> u32 {
         match self {
+            Self::R8Unorm => 1,
             Self::R8G8B8A8Unorm
             | Self::R8G8B8A8Srgb
             | Self::B8G8R8A8Unorm

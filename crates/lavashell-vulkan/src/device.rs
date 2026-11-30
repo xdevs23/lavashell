@@ -23,6 +23,12 @@ pub struct HostDevice {
     pub keep_alive: KeepAlive,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemoryInUse {
+    pub allocations: u64,
+    pub bytes: vk::DeviceSize,
+}
+
 pub struct Device {
     handle: Ownership<ash::Device>,
     queue: Mutex<vk::Queue>,
@@ -31,6 +37,7 @@ pub struct Device {
     extensions: Vec<&'static CStr>,
     features: Features,
     instance: Arc<Instance>,
+    memory_in_use: Mutex<MemoryInUse>,
 }
 
 impl Device {
@@ -39,7 +46,8 @@ impl Device {
         request: &DeviceRequest,
     ) -> Result<Arc<Self>, Error> {
         let families = physical.queue_families().len();
-        if request.queue_family as usize >= families {
+        let family = usize::try_from(request.queue_family).ok();
+        if family.is_none_or(|family| family >= families) {
             return Err(Error::QueueFamily(request.queue_family));
         }
         physical.extensions()?.require(request.extensions)?;
@@ -92,6 +100,7 @@ impl Device {
             extensions: request.extensions.to_vec(),
             features: request.features,
             instance: instance.clone(),
+            memory_in_use: Mutex::default(),
         }))
     }
 
@@ -113,6 +122,7 @@ impl Device {
             extensions: host.extensions,
             features: host.features,
             instance: Arc::new(instance),
+            memory_in_use: Mutex::default(),
         })
     }
 
@@ -136,14 +146,6 @@ impl Device {
         self.queue_family
     }
 
-    /// # Safety
-    /// Every use of the returned queue must be serialized with the submissions and presentations made through this
-    /// device and with every other use of the queue. The lock of this device protects only the uses made through it.
-    #[must_use]
-    pub unsafe fn queue_handle(&self) -> vk::Queue {
-        self.with_queue(|queue| queue)
-    }
-
     #[must_use]
     pub fn extensions(&self) -> &[&'static CStr] {
         &self.extensions
@@ -152,6 +154,23 @@ impl Device {
     #[must_use]
     pub fn features(&self) -> Features {
         self.features
+    }
+
+    #[must_use]
+    pub fn memory_in_use(&self) -> MemoryInUse {
+        *lock_ignoring_poison(&self.memory_in_use)
+    }
+
+    pub(crate) fn count_allocated(&self, bytes: vk::DeviceSize) {
+        let mut in_use = lock_ignoring_poison(&self.memory_in_use);
+        in_use.allocations += 1;
+        in_use.bytes += bytes;
+    }
+
+    pub(crate) fn count_freed(&self, bytes: vk::DeviceSize) {
+        let mut in_use = lock_ignoring_poison(&self.memory_in_use);
+        in_use.allocations -= 1;
+        in_use.bytes -= bytes;
     }
 
     pub fn wait_idle(&self) -> Result<(), Error> {

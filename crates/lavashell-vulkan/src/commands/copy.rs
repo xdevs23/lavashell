@@ -2,7 +2,7 @@
 use super::Recording;
 use super::transition::{self, Access};
 use crate::color_format::ColorFormat;
-use crate::{Buffer, BufferUse, Error, Image, ImageFormat};
+use crate::{Buffer, BufferUse, Error, Image, ImageFormat, RecordableImage};
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::num::{NonZeroU32, NonZeroU64};
@@ -21,10 +21,25 @@ pub struct CopyRegion {
     pub extent: CopyExtent,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BufferRangeCopy {
+    pub source_offset: u64,
+    pub destination_offset: u64,
+    pub size: NonZeroU64,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CopyError {
     #[error("the copy reads and writes the same image")]
     WithinImage,
+    #[error("the copy reads and writes the same buffer")]
+    WithinBuffer,
+    #[error("{size} bytes at offset {offset} do not fit in a buffer of {buffer} bytes")]
+    OutsideBuffer {
+        offset: u64,
+        size: NonZeroU64,
+        buffer: NonZeroU64,
+    },
     #[error(
         "the copy needs one known format on both sides, but the source has {source_format:?} and the destination {destination_format:?}"
     )]
@@ -41,11 +56,27 @@ pub enum CopyError {
         "a copy between a buffer and an image moves only single-plane color formats, but the image has {0:?}"
     )]
     UnreadableFormat(ImageFormat),
-    #[error("{extent:?} texels of {texel_bytes} bytes each do not fit in a buffer of {size} bytes")]
+    #[error(
+        "{extent:?} texels of {texel_bytes} bytes each from offset {buffer_offset} on do not fit in a buffer of {size} bytes"
+    )]
     BufferSize {
         extent: CopyExtent,
         texel_bytes: u32,
+        buffer_offset: u64,
         size: NonZeroU64,
+    },
+    #[error(
+        "plane {plane} of the image holds {expected} bytes, but {given} bytes were given for it"
+    )]
+    PlaneBytes {
+        plane: usize,
+        expected: usize,
+        given: usize,
+    },
+    #[error("the buffer offset {buffer_offset} does not start a texel of {texel_bytes} bytes")]
+    SplitTexel {
+        buffer_offset: u64,
+        texel_bytes: u32,
     },
 }
 
@@ -53,10 +84,14 @@ impl NamesNextStep for CopyError {
     fn next_step(&self) -> NextStep {
         match self {
             Self::WithinImage
+            | Self::WithinBuffer
+            | Self::OutsideBuffer { .. }
             | Self::Formats { .. }
             | Self::OutsideImage { .. }
             | Self::UnreadableFormat(_)
-            | Self::BufferSize { .. } => NextStep::ReportTheFailure,
+            | Self::BufferSize { .. }
+            | Self::PlaneBytes { .. }
+            | Self::SplitTexel { .. } => NextStep::ReportTheFailure,
         }
     }
 }
@@ -100,10 +135,12 @@ impl CopyExtent {
 impl Recording {
     pub fn copy_image(
         &mut self,
-        source: &Arc<Image>,
-        destination: &Arc<Image>,
+        source: &impl RecordableImage,
+        destination: &impl RecordableImage,
         region: CopyRegion,
     ) -> Result<(), Error> {
+        let source = source.recorded_image().image();
+        let destination = destination.recorded_image().image();
         if Arc::ptr_eq(source, destination) {
             return Err(CopyError::WithinImage.into());
         }
@@ -154,21 +191,33 @@ impl Recording {
     pub fn copy_buffer_to_image(
         &mut self,
         buffer: &Arc<Buffer>,
-        image: &Arc<Image>,
+        image: &impl RecordableImage,
         region: CopyRegion,
     ) -> Result<(), Error> {
+        self.copy_buffer_range_to_image(buffer, 0, image, region)
+    }
+
+    pub fn copy_buffer_range_to_image(
+        &mut self,
+        buffer: &Arc<Buffer>,
+        buffer_offset: u64,
+        image: &impl RecordableImage,
+        region: CopyRegion,
+    ) -> Result<(), Error> {
+        let image = image.recorded_image().image();
         self.commands
             .device()
             .require_same_device(buffer.device())?;
         image.require_usage(vk::ImageUsageFlags::TRANSFER_DST)?;
         buffer.require_use(BufferUse::TransferSource)?;
-        let copied = buffer_image_copy(image, buffer, region)?;
+        let copied = buffer_image_copy(image, buffer, buffer_offset, region)?;
         let written = transition::transfer_destination(self.images.state(image)?.state);
         self.access(image, written, Some(Access::Write))?;
         // SAFETY: ash 0.38 offers vkCmdCopyBufferToImage only as an unsafe function. The command buffer is recording
         // outside a render pass. The image and the buffer belong to its device. The image has the transfer destination
         // usage and is in the layout that the access step above brought it to. The buffer has the transfer source use,
-        // and the region fits in the image and its texels fit in the buffer. The host writes to the buffer happened
+        // the region fits in the image, and its texels fit in the buffer from the offset on, which starts a texel. The
+        // host writes to the buffer happened
         // before the submission, which makes them visible to the device. The recording has an `Arc` of both until its
         // submission completes.
         unsafe {
@@ -184,18 +233,108 @@ impl Recording {
         Ok(())
     }
 
+    pub fn copy_buffer(
+        &mut self,
+        source: &Arc<Buffer>,
+        destination: &Arc<Buffer>,
+        ranges: &[BufferRangeCopy],
+    ) -> Result<(), Error> {
+        if Arc::ptr_eq(source, destination) {
+            return Err(CopyError::WithinBuffer.into());
+        }
+        let device = self.commands.device();
+        device.require_same_device(source.device())?;
+        device.require_same_device(destination.device())?;
+        source.require_use(BufferUse::TransferSource)?;
+        destination.require_use(BufferUse::TransferDestination)?;
+        let regions = (ranges.iter())
+            .map(|range| {
+                require_inside(source, range.source_offset, range.size)?;
+                require_inside(destination, range.destination_offset, range.size)?;
+                Ok(vk::BufferCopy::default()
+                    .src_offset(range.source_offset)
+                    .dst_offset(range.destination_offset)
+                    .size(range.size.get()))
+            })
+            .collect::<Result<Vec<_>, CopyError>>()?;
+        if regions.is_empty() {
+            return Ok(());
+        }
+        let shaders =
+            vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER;
+        let transfer = vk::PipelineStageFlags::TRANSFER;
+        let write = vk::AccessFlags::TRANSFER_WRITE;
+        let earlier = (shaders | transfer, write);
+        let copying = (transfer, vk::AccessFlags::TRANSFER_READ | write);
+        for buffer in [source, destination] {
+            self.buffer_barrier(buffer, earlier, copying);
+        }
+        // SAFETY: ash 0.38 offers vkCmdCopyBuffer only as an unsafe function. The command buffer is recording outside a
+        // render pass. Both buffers belong to its device and are two buffers, so the regions do not overlap. The source
+        // has the transfer source use and the destination the transfer destination use, every region fits in both, and
+        // there is at least one region. The host writes to the source happened before the submission, which makes them
+        // visible to the device, and the barriers above make earlier transfer writes to both buffers visible to the
+        // copy. The recording has an `Arc` of both buffers until its submission completes.
+        unsafe {
+            (self.commands.device().ash()).cmd_copy_buffer(
+                self.commands.buffer,
+                source.handle(),
+                destination.handle(),
+                &regions,
+            );
+        }
+        self.buffer_barrier(
+            destination,
+            (transfer, write),
+            (shaders, vk::AccessFlags::SHADER_READ),
+        );
+        self.buffers.push(source.clone());
+        self.buffers.push(destination.clone());
+        Ok(())
+    }
+
+    fn buffer_barrier(
+        &mut self,
+        buffer: &Buffer,
+        (from_stages, from_access): (vk::PipelineStageFlags, vk::AccessFlags),
+        (to_stages, to_access): (vk::PipelineStageFlags, vk::AccessFlags),
+    ) {
+        let barrier = vk::BufferMemoryBarrier::default()
+            .src_access_mask(from_access)
+            .dst_access_mask(to_access)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .buffer(buffer.handle())
+            .size(vk::WHOLE_SIZE);
+        // SAFETY: ash 0.38 offers vkCmdPipelineBarrier only as an unsafe function. The command buffer is recording
+        // outside a render pass, and the buffer belongs to its device, as the caller checked. The barrier orders the
+        // accesses of `to_stages` on the buffer after those of `from_stages`.
+        unsafe {
+            self.commands.device().ash().cmd_pipeline_barrier(
+                self.commands.buffer,
+                from_stages,
+                to_stages,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[barrier],
+                &[],
+            );
+        }
+    }
+
     pub fn copy_image_to_buffer(
         &mut self,
-        image: &Arc<Image>,
+        image: &impl RecordableImage,
         buffer: &Arc<Buffer>,
         region: CopyRegion,
     ) -> Result<(), Error> {
+        let image = image.recorded_image().image();
         self.commands
             .device()
             .require_same_device(buffer.device())?;
         image.require_usage(vk::ImageUsageFlags::TRANSFER_SRC)?;
         buffer.require_use(BufferUse::TransferDestination)?;
-        let region = buffer_image_copy(image, buffer, region)?;
+        let region = buffer_image_copy(image, buffer, 0, region)?;
         let read = transition::transfer_source(self.images.state(image)?.state);
         self.access(image, read, Some(Access::Read))?;
         let device = self.commands.device().ash();
@@ -239,9 +378,22 @@ impl Recording {
     }
 }
 
+fn require_inside(buffer: &Buffer, offset: u64, size: NonZeroU64) -> Result<(), CopyError> {
+    if u128::from(offset) + u128::from(size.get()) <= u128::from(buffer.size().get()) {
+        Ok(())
+    } else {
+        Err(CopyError::OutsideBuffer {
+            offset,
+            size,
+            buffer: buffer.size(),
+        })
+    }
+}
+
 fn buffer_image_copy(
     image: &Image,
     buffer: &Buffer,
+    buffer_offset: u64,
     region: CopyRegion,
 ) -> Result<vk::BufferImageCopy, CopyError> {
     let format = image.format();
@@ -249,17 +401,27 @@ fn buffer_image_copy(
     let offset = region.offset_inside(image)?;
     let extent = region.extent;
     let texel_bytes = color.texel_bytes();
-    let required =
-        u128::from(extent.width.get()) * u128::from(extent.height.get()) * u128::from(texel_bytes);
+    if !buffer_offset.is_multiple_of(u64::from(texel_bytes)) {
+        return Err(CopyError::SplitTexel {
+            buffer_offset,
+            texel_bytes,
+        });
+    }
+    let required = u128::from(buffer_offset)
+        + u128::from(extent.width.get())
+            * u128::from(extent.height.get())
+            * u128::from(texel_bytes);
     let size = buffer.size();
     if required > u128::from(size.get()) {
         return Err(CopyError::BufferSize {
             extent,
             texel_bytes,
+            buffer_offset,
             size,
         });
     }
     Ok(vk::BufferImageCopy::default()
+        .buffer_offset(buffer_offset)
         .image_subresource(Image::subresource_layers())
         .image_offset(offset)
         .image_extent(extent.texels()))

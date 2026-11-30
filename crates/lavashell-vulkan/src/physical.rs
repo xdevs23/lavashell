@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Error, ExtensionSet, Extensions, Instance};
+use crate::{ColorFormat, DeviceIdentity, Error, ExtensionSet, Extensions, Instance};
 use ash::vk;
 use lavashell_enum_values::flag_set;
 use std::sync::Arc;
@@ -27,6 +27,12 @@ impl DeviceFeature {
             Self::DualSourceBlending => Error::MissingDualSrcBlend,
         }
     }
+}
+
+#[derive(Clone)]
+pub struct MemoryBudgetSupport {
+    instance: Arc<Instance>,
+    device: vk::PhysicalDevice,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -60,6 +66,12 @@ impl<'i> PhysicalDevice<'i> {
         properties.optimal_tiling_features
     }
 
+    #[must_use]
+    pub fn renders_into(&self, format: ColorFormat) -> bool {
+        (self.optimal_tiling_features(format.format()))
+            .contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT)
+    }
+
     pub fn properties(&self) -> vk::PhysicalDeviceProperties {
         // SAFETY: ash 0.38 offers vkGetPhysicalDeviceProperties only as an unsafe function. The handle belongs to the
         // instance, which is live while it is borrowed.
@@ -79,10 +91,17 @@ impl<'i> PhysicalDevice<'i> {
         Ok(name.to_owned())
     }
 
-    pub fn device_uuid(&self) -> Result<[u8; vk::UUID_SIZE], Error> {
+    pub fn identity(&self) -> Result<DeviceIdentity, Error> {
         let mut id = vk::PhysicalDeviceIDProperties::default();
         self.read_properties(&mut vk::PhysicalDeviceProperties2::default().push_next(&mut id))?;
-        Ok(id.device_uuid)
+        Ok(DeviceIdentity {
+            device_uuid: id.device_uuid,
+            driver_uuid: id.driver_uuid,
+        })
+    }
+
+    pub fn device_uuid(&self) -> Result<[u8; vk::UUID_SIZE], Error> {
+        self.identity().map(|identity| identity.device_uuid)
     }
 
     #[must_use]
@@ -166,17 +185,35 @@ impl<'i> PhysicalDevice<'i> {
     }
 
     pub fn memory_budget(&self) -> Result<Option<Vec<HeapBudget>>, Error> {
-        if self.version() < vk::API_VERSION_1_1
-            || !self.extensions()?.contains(ash::ext::memory_budget::NAME)
-        {
-            return Ok(None);
+        (self.memory_budget_support()?)
+            .map(|support| self.memory_budget_with(&support))
+            .transpose()
+    }
+
+    pub fn memory_budget_support(&self) -> Result<Option<MemoryBudgetSupport>, Error> {
+        let supported = self.version() >= vk::API_VERSION_1_1
+            && self.extensions()?.contains(ash::ext::memory_budget::NAME);
+        Ok(supported.then(|| MemoryBudgetSupport {
+            instance: Arc::clone(self.instance),
+            device: self.handle,
+        }))
+    }
+
+    pub fn memory_budget_with(
+        &self,
+        support: &MemoryBudgetSupport,
+    ) -> Result<Vec<HeapBudget>, Error> {
+        if !Arc::ptr_eq(&support.instance, self.instance) || support.device != self.handle {
+            return Err(Error::ForeignObject);
         }
         let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
         let mut properties = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget);
         // SAFETY: ash 0.38 offers vkGetPhysicalDeviceMemoryProperties2 only as an unsafe function. The handle belongs
-        // to the borrowed, live instance. The version check above confirmed Vulkan 1.1, which the call needs. The
-        // device offers `VK_EXT_memory_budget`, which defines the structure in the chain. The chain exists through the
-        // call.
+        // to the borrowed, live instance. A `MemoryBudgetSupport` exists only after `memory_budget_support` confirmed
+        // for its device Vulkan 1.1, which the call needs, and `VK_EXT_memory_budget`, which defines the structure in
+        // the chain. The support holds its instance alive, so no other device of any instance takes over its handle.
+        // The check above that `support.device == self.handle` on the same instance ensures that this physical device
+        // itself passed both checks. The chain exists through the call.
         unsafe {
             self.instance
                 .ash()
@@ -190,7 +227,7 @@ impl<'i> PhysicalDevice<'i> {
                 budget,
                 usage,
             });
-        Ok(Some(heaps.collect()))
+        Ok(heaps.collect())
     }
 
     pub(crate) fn require_version(&self, required: u32) -> Result<(), Error> {
@@ -210,3 +247,6 @@ impl<'i> PhysicalDevice<'i> {
             .min(self.properties().api_version)
     }
 }
+
+#[cfg(test)]
+mod tests;

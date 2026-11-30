@@ -22,12 +22,24 @@ fn readback_buffer(device: &Arc<Device>, size: u64) -> Result<Arc<Buffer>, TestE
 #[test]
 fn a_host_buffer_reads_back_what_the_host_writes_into_it() -> Result<(), TestError> {
     let device = device()?;
-    for memory in BufferMemoryKind::ALL {
+    for memory in [BufferMemoryKind::HostUpload, BufferMemoryKind::HostReadback] {
         let uses = BufferUses::new([BufferUse::TransferSource]);
         let buffer = host_buffer(&device, 16, uses, memory)?;
         buffer.write(4, &[1, 2, 3, 4])?;
         assert_eq!(buffer.read(4, 4)?, [1, 2, 3, 4], "{memory:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_device_local_buffer_refuses_every_host_access() -> Result<(), TestError> {
+    let uses = BufferUses::new([BufferUse::TransferSource]);
+    let buffer = host_buffer(&device()?, 16, uses, BufferMemoryKind::DeviceLocal)?;
+    assert!(matches!(
+        buffer.write(0, &[1, 2, 3, 4]),
+        Err(BufferError::DeviceLocal)
+    ));
+    assert!(matches!(buffer.read(0, 4), Err(BufferError::DeviceLocal)));
     Ok(())
 }
 
@@ -105,6 +117,7 @@ fn a_readback_fails_into_a_buffer_without_room_for_the_image() -> Result<(), Tes
         Err(Error::Copy(CopyError::BufferSize {
             extent,
             texel_bytes: 4,
+            buffer_offset: 0,
             size,
         })) if size.get() == 16 && CopyRegion::at_origin(extent) == whole()?
     ));
@@ -150,5 +163,23 @@ fn a_readback_fails_into_a_buffer_without_the_transfer_destination_use() -> Resu
             uses,
         })) if uses == BufferUses::new([BufferUse::Storage])
     ));
+    Ok(())
+}
+
+#[test]
+fn the_device_counts_the_memory_of_buffers_and_images_while_they_live() -> Result<(), TestError> {
+    let device = device()?;
+    let before = device.memory_in_use();
+    let buffer = readback_buffer(&device, 64)?;
+    let image = image(
+        &device,
+        vk::Format::R8G8B8A8_UNORM,
+        vk::ImageUsageFlags::TRANSFER_SRC,
+    )?;
+    let living = device.memory_in_use();
+    assert_eq!(living.allocations, before.allocations + 2);
+    assert!(living.bytes >= before.bytes + 64 + 4 * 4 * 4, "{living:?}");
+    drop((buffer, image));
+    assert_eq!(device.memory_in_use(), before);
     Ok(())
 }

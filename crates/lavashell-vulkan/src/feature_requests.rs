@@ -27,6 +27,13 @@ impl DeviceFeatureRequests {
     }
 
     #[must_use]
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            requested: self.requested.union(other.requested),
+        }
+    }
+
+    #[must_use]
     pub fn supported_by(&self, offered: Features) -> Features {
         self.requested.intersection(offered)
     }

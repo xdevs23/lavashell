@@ -465,9 +465,10 @@ pub(crate) fn require_descriptor_limits(
     bindings: &[(DescriptorKind, ShaderStages)],
     limits: &vk::PhysicalDeviceLimits,
 ) -> Result<(), PipelineError> {
-    for kind in DescriptorKind::ALL {
-        let (per_stage, per_layout) = kind.limits(limits);
-        let of_kind = bindings.iter().filter(|(declared, _)| *declared == kind);
+    let limited = (DescriptorKind::ALL.into_iter())
+        .filter_map(|kind| kind.limits(limits).map(|maxima| (kind, maxima)));
+    for (kind, (per_stage, per_layout)) in limited {
+        let of_kind = (bindings.iter()).filter(|(declared, _)| declared.counts_against(kind));
         let count = of_kind.clone().count();
         if exceeds(count, per_layout) {
             return Err(PipelineError::LayoutDescriptors {

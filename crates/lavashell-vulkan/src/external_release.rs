@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    Commands, Device, Error, ExportableImage, Image, ImageDescription, ImageState, QueueFamily,
-    Recording, RenderTarget, Status, Submitted,
+    Commands, Device, Error, ExportableImage, Image, ImageDescription, ImageState, LentRelease,
+    PendingReturn, QueueFamily, RecordableImage, RecordedImage, Recording, RenderTarget,
+    ResidentImage, Status, Submitted,
 };
 use ash::vk;
 use std::sync::{Arc, Weak};
@@ -23,13 +24,13 @@ pub struct ImportedImage {
 }
 
 pub struct HeldImage {
-    release: ExternalRelease,
-    image: Arc<Image>,
+    lent: LentRelease,
+    resident: Arc<ResidentImage>,
 }
 
 impl ExportableImage {
     pub fn release(self, mut recording: Recording) -> Result<PendingExternalRelease, Error> {
-        recording.hand_over(self.image(), RELEASED)?;
+        recording.transition(&self, RELEASED)?;
         Ok(PendingExternalRelease {
             submitted: recording.finish()?.submit()?,
             image: self,
@@ -56,14 +57,13 @@ impl ExternalRelease {
 
     #[must_use]
     pub fn exported_from(&self) -> Weak<Image> {
-        Arc::downgrade(self.image.image())
+        self.image.exported_from()
     }
 }
 
 impl ImportedImage {
     pub fn new(device: &Arc<Device>, release: &ExternalRelease) -> Result<Self, Error> {
         let image = Image::import(device, &release.image.export()?)?;
-        image.set_released(true);
         Ok(Self {
             image,
             exported_from: release.exported_from(),
@@ -71,32 +71,56 @@ impl ImportedImage {
     }
 
     #[must_use]
-    pub fn image(&self) -> &Arc<Image> {
+    pub fn device(&self) -> &Arc<Device> {
+        self.image.device()
+    }
+
+    #[must_use]
+    pub const fn image(&self) -> &Arc<Image> {
         &self.image
+    }
+}
+
+impl RecordableImage for HeldImage {
+    fn recorded_image(&self) -> RecordedImage<'_> {
+        RecordedImage::of(self.resident.image())
     }
 }
 
 impl HeldImage {
     #[must_use]
-    pub fn image(&self) -> &Arc<Image> {
-        &self.image
+    pub const fn resident(&self) -> &Arc<ResidentImage> {
+        &self.resident
     }
 
-    pub fn release(self, mut recording: Recording) -> Result<PendingExternalRelease, Error> {
-        recording.hand_over(&self.image, RELEASED)?;
-        Ok(PendingExternalRelease {
-            submitted: recording.finish()?.submit()?,
-            image: self.release.image,
-        })
+    pub fn release(self, recording: Recording) -> Result<PendingReturn, (Box<Self>, Error)> {
+        match self.submit_release(recording) {
+            Ok(submitted) => Ok(PendingReturn::new(submitted, self.lent)),
+            Err(error) => Err((Box::new(self), error)),
+        }
+    }
+
+    fn submit_release(&self, mut recording: Recording) -> Result<Submitted, Error> {
+        self.leave_released(&mut recording)?;
+        recording.finish()?.submit()
     }
 
     pub fn submit_as_render_target(
         self,
         mut recording: Recording,
+        color_space: vk::ColorSpaceKHR,
     ) -> Result<(Submitted, RenderTarget), Error> {
-        recording.hand_over(&self.image, RELEASED)?;
+        self.leave_released(&mut recording)?;
         let recorded = recording.finish()?;
-        recorded.submit_as_new_render_target(&self.image, RELEASED, Some(self.release))
+        let image = self.resident.image();
+        recorded.submit_as_new_render_target(image, RELEASED, color_space, Some(self.lent))
+    }
+
+    fn leave_released(&self, recording: &mut Recording) -> Result<(), Error> {
+        if Arc::strong_count(&self.resident) > 1 {
+            return Err(Error::HeldImageBound);
+        }
+        recording.leave_resident_in(&self.resident, RELEASED)
     }
 }
 
@@ -104,20 +128,24 @@ impl Recording {
     pub fn acquire(
         &mut self,
         image: &ImportedImage,
-        release: ExternalRelease,
+        lent: LentRelease,
+        resting: vk::ImageLayout,
     ) -> Result<HeldImage, Error> {
-        if !Weak::ptr_eq(&image.exported_from, &release.exported_from()) {
+        if !Weak::ptr_eq(&image.exported_from, &lent.release().exported_from()) {
             return Err(Error::ForeignRelease);
         }
-        self.take_over(&image.image, RELEASED)?;
+        let resting = ImageState::new(resting, QueueFamily::Device);
+        let resident = ResidentImage::found_in(Arc::clone(&image.image), resting, RELEASED);
+        self.track_resident(&resident)?;
+        self.transition(&image.image, resting)?;
         Ok(HeldImage {
-            release,
-            image: image.image.clone(),
+            lent,
+            resident: Arc::new(resident),
         })
     }
 
     pub fn reacquire(&mut self, release: ExternalRelease) -> Result<ExportableImage, Error> {
-        self.take_over(release.image.image(), RELEASED)?;
+        self.track(release.image.recorded_image().image(), RELEASED)?;
         Ok(release.image)
     }
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::next_step_after;
 use crate::{
-    ColorFormat, Device, Error, ImageState, ImageView, SampledLayout, ShaderStage, ShaderStages,
+    ColorFormat, Device, Error, ImageState, ImageView, RenderTarget, SampledLayout, ShaderStage,
+    ShaderStages,
 };
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -146,10 +147,7 @@ impl AttachmentLayout {
 impl RenderPass {
     pub fn new(device: &Arc<Device>, attachment: ColorAttachment) -> Result<Arc<Self>, Error> {
         let format = attachment.format;
-        let features = device
-            .physical_device()
-            .optimal_tiling_features(format.format());
-        if !features.contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT) {
+        if !device.physical_device().renders_into(format) {
             return Err(PassError::AttachmentFormat(format).into());
         }
         let description = vk::AttachmentDescription::default()
@@ -225,6 +223,24 @@ impl Drop for RenderPass {
         // SAFETY: ash 0.38 offers vkDestroyRenderPass only as an unsafe function. The render pass belongs to the
         // device. Framebuffers, pipelines and recordings that use it have an `Arc` of it.
         unsafe { self.device.ash().destroy_render_pass(self.handle, None) };
+    }
+}
+
+pub struct RenderTargetFramebuffer(Arc<Framebuffer>);
+
+impl RenderTargetFramebuffer {
+    pub fn new(render_pass: &Arc<RenderPass>, target: &RenderTarget) -> Result<Self, Error> {
+        let view = ImageView::new(target.image())?;
+        Framebuffer::new(render_pass, &view).map(Self)
+    }
+
+    #[must_use]
+    pub fn draws_into(&self, target: &RenderTarget) -> bool {
+        Arc::ptr_eq(self.0.view.image(), target.image())
+    }
+
+    pub(crate) const fn framebuffer(&self) -> &Arc<Framebuffer> {
+        &self.0
     }
 }
 

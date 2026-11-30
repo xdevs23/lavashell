@@ -8,7 +8,7 @@ use crate::{
 use ash::vk;
 use std::sync::Arc;
 
-const PRESENTABLE: ImageState =
+pub(crate) const PRESENTABLE: ImageState =
     ImageState::new(vk::ImageLayout::PRESENT_SRC_KHR, QueueFamily::Device);
 
 #[derive(Clone)]
@@ -93,7 +93,7 @@ impl FinishedDrawing {
     /// The submitted work leaves the image in `PRESENT_SRC_KHR` on the device queue family. No other wait consumes the
     /// signal.
     #[must_use]
-    pub unsafe fn new(image: AcquiredImage) -> Self {
+    pub(crate) unsafe fn new(image: AcquiredImage) -> Self {
         Self {
             image,
             drawing: None,
@@ -103,6 +103,21 @@ impl FinishedDrawing {
 
 impl Recorded {
     pub fn submit_for_presentation(self, image: AcquiredImage) -> Result<FinishedDrawing, Error> {
+        // SAFETY: `image` is consumed by the drawing returned here, so no other batch waits on its ready semaphore or
+        // signals its finished semaphore.
+        let drawing = unsafe { self.submit_drawing_of(&image) }?;
+        Ok(FinishedDrawing {
+            image,
+            drawing: Some(drawing),
+        })
+    }
+
+    /// # Safety
+    /// No other batch was or will be submitted with `image`.
+    pub(crate) unsafe fn submit_drawing_of(
+        self,
+        image: &AcquiredImage,
+    ) -> Result<Submitted, Error> {
         match self.final_state(&image.image) {
             None => return Err(Error::ForeignObject),
             Some(state) if state != PRESENTABLE => return Err(Error::NotPresentable(state.layout)),
@@ -110,20 +125,16 @@ impl Recorded {
         }
         let waits = [image.ready_semaphore()];
         let signals = [image.finished_semaphore()];
-        // SAFETY: The acquisition that returned `image` signals its ready semaphore. Only this batch waits on it,
-        // because the batch consumes `image`. The swapchain gives a finished semaphore to an acquired image only while it
+        // SAFETY: The acquisition that returned `image` signals its ready semaphore. Only this batch waits on it, as the
+        // caller guarantees that no other batch is submitted with `image`. The swapchain gives a finished semaphore to an acquired image only while it
         // is unsignaled and does not have a pending operation. `FinishedDrawing` holds both semaphores until the frame completes.
-        let drawing = unsafe {
+        unsafe {
             self.submit_batch(
                 &waits,
                 &[vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT],
                 &signals,
             )
-        }?;
-        Ok(FinishedDrawing {
-            image,
-            drawing: Some(drawing),
-        })
+        }
     }
 }
 

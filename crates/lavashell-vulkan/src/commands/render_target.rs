@@ -1,17 +1,52 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Recorded, Recording, Submitted};
-use crate::external_release::ExternalRelease;
-use crate::{Error, Image, ImageState, QueueFamily, Semaphore};
+use crate::BoundExternalImage;
+use crate::swapchain::PRESENTABLE;
+use crate::{
+    AcquiredImage, Device, Error, FinishedDrawing, HostImage, Image, ImageFormat, ImageState,
+    LentRelease, QueueFamily, RecordableImage, RecordedImage, Semaphore, SignaledSemaphore,
+};
 use ash::vk;
-use lavashell_store::SurfaceKey;
+use lavashell_ids::{ExternalImageId, SurfaceKey};
+use std::collections::BTreeMap;
 use std::sync::Arc;
+
+pub type ExternalBindings = BTreeMap<ExternalImageId, BoundExternalImage>;
 
 pub struct RenderTarget {
     key: SurfaceKey,
     image: Arc<Image>,
-    resting: ImageState,
-    ready: Arc<Semaphore>,
-    _exported_by: Option<ExternalRelease>,
+    color_space: vk::ColorSpaceKHR,
+    sync: TargetSync,
+    external: ExternalBindings,
+    _lent_by: Option<LentRelease>,
+}
+
+enum TargetSync {
+    Kept {
+        resting: ImageState,
+        ready: Arc<Semaphore>,
+    },
+    Presenting {
+        acquired: AcquiredImage,
+        stage: PresentingStage,
+    },
+    Hosted {
+        entry: ImageState,
+        exit: ImageState,
+        stage: HostedStage,
+    },
+}
+
+enum HostedStage {
+    Signaled(SignaledSemaphore),
+    Drawn,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PresentingStage {
+    Acquired,
+    Drawn,
 }
 
 pub(super) struct TrackedRenderTarget {
@@ -22,13 +57,120 @@ pub(super) struct TrackedRenderTarget {
 
 impl RenderTarget {
     #[must_use]
+    pub fn presenting(
+        key: SurfaceKey,
+        acquired: AcquiredImage,
+        color_space: vk::ColorSpaceKHR,
+    ) -> Self {
+        Self {
+            key,
+            image: Arc::clone(acquired.image()),
+            color_space,
+            sync: TargetSync::Presenting {
+                acquired,
+                stage: PresentingStage::Acquired,
+            },
+            external: BTreeMap::new(),
+            _lent_by: None,
+        }
+    }
+
+    pub fn hosted(
+        key: SurfaceKey,
+        image: HostImage,
+        color_space: vk::ColorSpaceKHR,
+    ) -> Result<Self, Error> {
+        let HostImage {
+            image,
+            entry,
+            exit,
+            ready,
+        } = image;
+        image.device().require_same_device(ready.device())?;
+        Ok(Self {
+            key,
+            image,
+            color_space,
+            sync: TargetSync::Hosted {
+                entry,
+                exit,
+                stage: HostedStage::Signaled(ready),
+            },
+            external: BTreeMap::new(),
+            _lent_by: None,
+        })
+    }
+
+    pub fn bind_external(&mut self, id: ExternalImageId, image: BoundExternalImage) {
+        let _bound_for_an_earlier_frame = self.external.insert(id, image);
+    }
+
+    pub fn take_external_bindings(&mut self) -> ExternalBindings {
+        std::mem::take(&mut self.external)
+    }
+
+    #[must_use]
     pub const fn key(&self) -> SurfaceKey {
         self.key
     }
 
-    #[must_use]
-    pub fn image(&self) -> &Arc<Image> {
+    pub(crate) fn image(&self) -> &Arc<Image> {
         &self.image
+    }
+
+    #[must_use]
+    pub fn format(&self) -> ImageFormat {
+        self.image.format()
+    }
+
+    pub fn extent(&self) -> vk::Extent2D {
+        self.image.extent()
+    }
+
+    #[must_use]
+    pub fn device(&self) -> &Arc<Device> {
+        self.image.device()
+    }
+
+    #[must_use]
+    pub const fn color_space(&self) -> vk::ColorSpaceKHR {
+        self.color_space
+    }
+
+    #[must_use]
+    pub const fn keeps_its_pixels(&self) -> bool {
+        matches!(self.sync, TargetSync::Kept { .. })
+    }
+
+    #[must_use]
+    pub fn starts_from_its_pixels(&self) -> bool {
+        matches!(&self.sync, TargetSync::Hosted { entry, .. } if entry.layout != vk::ImageLayout::UNDEFINED)
+    }
+
+    pub fn into_presentation(self) -> Result<FinishedDrawing, Error> {
+        match self.sync {
+            TargetSync::Presenting {
+                acquired,
+                stage: PresentingStage::Drawn,
+            } => {
+                // SAFETY: The target reaches the drawn stage only in `submit_with_render_target`, which submitted the one
+                // batch that waited on the ready semaphore of `acquired`, signals its finished semaphore after every write,
+                // and left the image in `PRESENT_SRC_KHR` on the device queue family through `rest_render_target`.
+                Ok(unsafe { FinishedDrawing::new(acquired) })
+            }
+            TargetSync::Kept { .. }
+            | TargetSync::Hosted { .. }
+            | TargetSync::Presenting {
+                stage: PresentingStage::Acquired,
+                ..
+            } => Err(Error::RenderTargetNotDrawn),
+        }
+    }
+}
+
+impl RecordableImage for RenderTarget {
+    fn recorded_image(&self) -> RecordedImage<'_> {
+        RecordedImage::of(&self.image)
     }
 }
 
@@ -37,14 +179,40 @@ impl Recording {
         if self.render_target.is_some() {
             return Err(Error::SecondRenderTarget);
         }
-        match target.resting.family {
-            QueueFamily::Device => self.track(&target.image, target.resting)?,
-            QueueFamily::External => self.take_over(&target.image, target.resting)?,
-        }
+        let resting = match &target.sync {
+            TargetSync::Kept { resting, .. } => {
+                self.track(&target.image, *resting)?;
+                *resting
+            }
+            TargetSync::Presenting {
+                stage: PresentingStage::Acquired,
+                ..
+            } => {
+                let undefined = ImageState::new(vk::ImageLayout::UNDEFINED, QueueFamily::Device);
+                self.track(&target.image, undefined)?;
+                PRESENTABLE
+            }
+            TargetSync::Hosted {
+                entry,
+                exit,
+                stage: HostedStage::Signaled(_),
+            } => {
+                self.track(&target.image, *entry)?;
+                *exit
+            }
+            TargetSync::Presenting {
+                stage: PresentingStage::Drawn,
+                ..
+            }
+            | TargetSync::Hosted {
+                stage: HostedStage::Drawn,
+                ..
+            } => return Err(Error::RenderTargetDrawn),
+        };
         self.render_target = Some(TrackedRenderTarget {
             key: target.key,
             image: target.image.clone(),
-            resting: target.resting,
+            resting,
         });
         Ok(())
     }
@@ -53,10 +221,7 @@ impl Recording {
         let Some(tracked) = self.render_target.take() else {
             return Ok(None);
         };
-        match tracked.resting.family {
-            QueueFamily::Device => self.transition(&tracked.image, tracked.resting)?,
-            QueueFamily::External => self.hand_over(&tracked.image, tracked.resting)?,
-        }
+        self.transition(&tracked.image, tracked.resting)?;
         Ok(Some(tracked.key))
     }
 }
@@ -66,16 +231,46 @@ impl Recorded {
         self,
         image: &Arc<Image>,
         resting: vk::ImageLayout,
+        color_space: vk::ColorSpaceKHR,
     ) -> Result<(Submitted, RenderTarget), Error> {
         let resting = ImageState::new(resting, QueueFamily::Device);
-        self.submit_as_new_render_target(image, resting, None)
+        self.submit_as_new_render_target(image, resting, color_space, None)
+    }
+
+    pub fn submit_as_host_image(
+        self,
+        image: &Arc<Image>,
+        exit: ImageState,
+    ) -> Result<(Submitted, HostImage), Error> {
+        if self.render_target.is_some() {
+            return Err(Error::RenderTargetNotSubmitted);
+        }
+        let entry = self.final_state(image).ok_or(Error::ForeignObject)?;
+        let ready = Semaphore::new(self.commands.device())?;
+        let signals = [ready.handle()];
+        // SAFETY: The batch does not wait for a semaphore. The semaphore it signals was created just above, so it is
+        // unsignaled and does not have a pending operation. The submission has an `Arc` of the semaphore until it
+        // completes.
+        let mut submitted = unsafe { self.submit_batch(&[], &[], &signals) }?;
+        submitted.submission = submitted.submission.holding(ready.clone());
+        // SAFETY: The batch submitted above signals the semaphore on the queue of its device, and only the returned
+        // host image has the semaphore apart from that submission, which only holds it.
+        let ready = unsafe { SignaledSemaphore::assume(ready) };
+        let host = HostImage {
+            image: Arc::clone(image),
+            entry,
+            exit,
+            ready,
+        };
+        Ok((submitted, host))
     }
 
     pub(crate) fn submit_as_new_render_target(
         self,
         image: &Arc<Image>,
         resting: ImageState,
-        exported_by: Option<ExternalRelease>,
+        color_space: vk::ColorSpaceKHR,
+        lent_by: Option<LentRelease>,
     ) -> Result<(Submitted, RenderTarget), Error> {
         if self.render_target.is_some() {
             return Err(Error::RenderTargetNotSubmitted);
@@ -95,9 +290,10 @@ impl Recorded {
         let target = RenderTarget {
             key: SurfaceKey::unique(),
             image: image.clone(),
-            resting,
-            ready,
-            _exported_by: exported_by,
+            color_space,
+            sync: TargetSync::Kept { resting, ready },
+            external: BTreeMap::new(),
+            _lent_by: lent_by,
         };
         Ok((submitted, target))
     }
@@ -109,18 +305,54 @@ impl Recorded {
         if self.render_target.take() != Some(target.key) {
             return Err(Error::RenderTargetNotTracked);
         }
-        let ready = Semaphore::new(self.commands.device())?;
-        let waits = [target.ready.handle()];
-        let signals = [ready.handle()];
-        // SAFETY: The ready semaphore of a render target always has a pending signal: the submission that created the
-        // target signals the first one, and each submission with the target signals the next one, which replaces the
-        // one it waited on. The target is borrowed mutably here, so only this batch waits on it. The semaphore that
-        // the batch signals was created just above. The submission has an `Arc` of both semaphores until it completes.
-        let mut submitted = unsafe {
-            self.submit_batch(&waits, &[vk::PipelineStageFlags::ALL_COMMANDS], &signals)
-        }?;
-        let waited = std::mem::replace(&mut target.ready, ready.clone());
-        submitted.submission = submitted.submission.holding(waited).holding(ready);
-        Ok(submitted)
+        match &mut target.sync {
+            TargetSync::Kept { ready, .. } => {
+                let next = Semaphore::new(self.commands.device())?;
+                let waits = [ready.handle()];
+                let signals = [next.handle()];
+                // SAFETY: The ready semaphore of a kept render target always has a pending signal: the submission that
+                // created the target signals the first one, and each submission with the target signals the next one,
+                // which replaces the one it waited on. The target is borrowed mutably here, so only this batch waits
+                // on it. The semaphore that the batch signals was created just above. The submission has an `Arc` of
+                // both semaphores until it completes.
+                let mut submitted = unsafe {
+                    self.submit_batch(&waits, &[vk::PipelineStageFlags::ALL_COMMANDS], &signals)
+                }?;
+                let waited = std::mem::replace(ready, next.clone());
+                submitted.submission = submitted.submission.holding(waited).holding(next);
+                Ok(submitted)
+            }
+            TargetSync::Presenting {
+                acquired,
+                stage: stage @ PresentingStage::Acquired,
+            } => {
+                // SAFETY: The target is borrowed mutably and moves to the drawn stage here, after which it refuses
+                // every further submission, so this is the only batch submitted with `acquired`.
+                let submitted = unsafe { self.submit_drawing_of(acquired) }?;
+                *stage = PresentingStage::Drawn;
+                Ok(submitted)
+            }
+            TargetSync::Presenting {
+                stage: PresentingStage::Drawn,
+                ..
+            } => Err(Error::RenderTargetDrawn),
+            TargetSync::Hosted { stage, .. } => {
+                match std::mem::replace(stage, HostedStage::Drawn) {
+                    HostedStage::Signaled(ready) => {
+                        let waits = [ready.handle()];
+                        // SAFETY: The ready semaphore of a hosted target has a pending signal that nothing else waits
+                        // on, as `SignaledSemaphore` guarantees, and the target moves to the drawn stage above, after
+                        // which it refuses every further submission, so only this batch waits on it. The batch signals
+                        // nothing. The submission holds the semaphore until it completes.
+                        let mut submitted = unsafe {
+                            self.submit_batch(&waits, &[vk::PipelineStageFlags::ALL_COMMANDS], &[])
+                        }?;
+                        submitted.submission = submitted.submission.holding(ready.into_waited());
+                        Ok(submitted)
+                    }
+                    HostedStage::Drawn => Err(Error::RenderTargetDrawn),
+                }
+            }
+        }
     }
 }

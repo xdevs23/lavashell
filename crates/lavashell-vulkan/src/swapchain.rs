@@ -7,6 +7,7 @@ use crate::{
     Device, DeviceFeature, Error, ExtensionSet, Image, Presentation, Semaphore, Status, Submission,
     Surface,
 };
+pub(crate) use acquired::PRESENTABLE;
 pub use acquired::{AcquiredImage, FinishedDrawing};
 use acquired::{FrameInFlight, FrameSemaphores};
 use ash::vk;
