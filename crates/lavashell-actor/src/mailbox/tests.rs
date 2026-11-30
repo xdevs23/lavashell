@@ -25,11 +25,11 @@ fn an_overwrite_merges_until_an_item_that_does_not_overwrite_fences_every_key() 
         sender.push(item)?;
     }
     let merged = [
-        set(0, 2.0),
         set(1, 1.0),
+        set(0, 2.0),
         step(1.0),
-        set(0, 4.0),
         set(1, 2.0),
+        set(0, 4.0),
         Item::Fence(1),
         set(0, 5.0),
     ];
@@ -53,6 +53,35 @@ fn an_overwrite_that_fences_merges_by_its_own_key_and_fences_the_other_key() -> 
 }
 
 #[test]
+fn an_overwrite_replaces_the_waiting_item_of_its_key_behind_the_items_sent_before_it() -> TestResult
+{
+    let (sender, receiver) = mailbox();
+    let pushed = [
+        set(0, 1.0),
+        set(1, 1.0),
+        set(2, 1.0),
+        set(0, 2.0),
+        set(1, 2.0),
+    ];
+    for item in pushed {
+        sender.push(item)?;
+    }
+    assert_eq!(receiver.take()?, [set(2, 1.0), set(0, 2.0), set(1, 2.0)]);
+    Ok(())
+}
+
+#[test]
+fn a_step_between_two_overwrites_of_a_key_keeps_the_earlier_one_before_it() -> TestResult {
+    let (sender, receiver) = mailbox();
+    let pushed = [set(0, 1.0), step(1.0), set(0, 2.0)];
+    for item in pushed {
+        sender.push(item)?;
+    }
+    assert_eq!(receiver.take()?, pushed);
+    Ok(())
+}
+
+#[test]
 fn an_item_with_its_own_absorb_folds_into_the_waiting_item_of_its_key() -> TestResult {
     let (sender, receiver) = mailbox();
     let amounts = [1.0, 2.0, 4.0];
@@ -61,6 +90,26 @@ fn an_item_with_its_own_absorb_folds_into_the_waiting_item_of_its_key() -> TestR
     }
     let amount = amounts.iter().sum();
     assert_eq!(receiver.take()?, [Sum { key: 0, amount }]);
+    Ok(())
+}
+
+#[test]
+fn an_item_with_its_own_absorb_folds_behind_an_item_of_another_key_sent_before_it() -> TestResult {
+    let (sender, receiver) = mailbox();
+    for (key, amount) in [(0, 1.0), (1, 1.0), (0, 2.0)] {
+        sender.push(Sum { key, amount })?;
+    }
+    let folded = [
+        Sum {
+            key: 1,
+            amount: 1.0,
+        },
+        Sum {
+            key: 0,
+            amount: 3.0,
+        },
+    ];
+    assert_eq!(receiver.take()?, folded);
     Ok(())
 }
 
@@ -76,6 +125,17 @@ fn while_the_intake_is_closed_only_overwrites_pass_until_it_opens() -> TestResul
     intake.open();
     assert_eq!(receiver.take()?, [step(1.0)]);
     assert!(matches!(pusher.join(), Ok(Ok(()))));
+    Ok(())
+}
+
+#[test]
+fn an_overwrite_passes_the_closed_intake_behind_the_items_sent_before_it() -> TestResult {
+    let (sender, receiver) = mailbox();
+    sender.push(set(0, 1.0))?;
+    sender.push(set(1, 1.0))?;
+    receiver.intake().close();
+    sender.push(set(0, 2.0))?;
+    assert_eq!(receiver.take()?, [set(1, 1.0), set(0, 2.0)]);
     Ok(())
 }
 

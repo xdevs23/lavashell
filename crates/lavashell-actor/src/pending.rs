@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{Merge, MergeEffect};
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::mem;
 
 #[derive(Clone, Copy)]
@@ -12,8 +11,9 @@ pub(crate) enum Fence {
 
 pub(crate) struct Pending<T: Merge> {
     fence: Fence,
-    items: Vec<T>,
-    index: HashMap<T::Key, usize>,
+    items: BTreeMap<u64, T>,
+    index: HashMap<T::Key, u64>,
+    next_position: u64,
     appended_items: usize,
 }
 
@@ -21,8 +21,9 @@ impl<T: Merge> Pending<T> {
     pub(crate) fn new(fence: Fence) -> Self {
         Self {
             fence,
-            items: Vec::new(),
+            items: BTreeMap::new(),
             index: HashMap::new(),
+            next_position: 0,
             appended_items: 0,
         }
     }
@@ -42,7 +43,8 @@ impl<T: Merge> Pending<T> {
     pub(crate) fn take(&mut self) -> Vec<T> {
         self.clear_index();
         self.appended_items = 0;
-        mem::take(&mut self.items)
+        self.next_position = 0;
+        mem::take(&mut self.items).into_values().collect()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -54,13 +56,16 @@ impl<T: Merge> Pending<T> {
     }
 
     fn overwrite(&mut self, key: T::Key, item: T) {
-        match self.index.entry(key) {
-            Entry::Occupied(place) => self.items[*place.get()].absorb(item),
-            Entry::Vacant(place) => {
-                let _inserted_position_is_not_needed = place.insert(self.items.len());
-                self.items.push(item);
+        let earlier = (self.index.insert(key, self.next_position))
+            .and_then(|position| self.items.remove(&position));
+        let merged = match earlier {
+            Some(mut earlier) => {
+                earlier.absorb(item);
+                earlier
             }
-        }
+            None => item,
+        };
+        self.place_last(merged);
     }
 
     fn append_fence(&mut self, key: Option<T::Key>, item: T) {
@@ -70,7 +75,12 @@ impl<T: Merge> Pending<T> {
             (Fence::NamedKey, Some(key)) => self.fence(&key),
             (Fence::NamedKey, None) => {}
         }
-        self.items.push(item);
+        self.place_last(item);
+    }
+
+    fn place_last(&mut self, item: T) {
+        let _no_item_waits_at_a_new_position = self.items.insert(self.next_position, item);
+        self.next_position += 1;
     }
 
     fn fence(&mut self, key: &T::Key) {
@@ -83,3 +93,6 @@ impl<T: Merge> Pending<T> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

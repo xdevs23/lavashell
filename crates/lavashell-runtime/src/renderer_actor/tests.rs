@@ -174,7 +174,7 @@ fn a_later_frame_or_outline_of_a_surface_replaces_one_not_handled_yet() -> TestR
     ];
     assert_eq!(
         taken(inputs)?,
-        [Taken::Render(1, 2), Taken::Outline(1), Taken::Render(2, 1)]
+        [Taken::Render(2, 1), Taken::Render(1, 2), Taken::Outline(1)]
     );
     Ok(())
 }
@@ -219,7 +219,7 @@ fn a_stream_task_keeps_the_frames_on_either_side() -> TestResult {
 fn a_later_scene_advance_replaces_one_not_handled_yet() -> TestResult {
     let advance = || RendererInput::AdvanceScene(scaled(PixelScale::SQUARE));
     let inputs = [advance(), render(1, 1), advance()];
-    assert_eq!(taken(inputs)?, [Taken::AdvanceScene, Taken::Render(1, 1)]);
+    assert_eq!(taken(inputs)?, [Taken::Render(1, 1), Taken::AdvanceScene]);
     Ok(())
 }
 

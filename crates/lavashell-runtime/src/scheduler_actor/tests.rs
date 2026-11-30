@@ -52,11 +52,11 @@ fn pacing_inputs_merge_and_a_view_report_follows_the_inputs_sent_before_it() -> 
     assert!(matches!(
         taken.as_slice(),
         [
+            SchedulerItem::Input(SchedulerInput::Timing(TimingEvent::DisplayReady(WINDOW))),
             SchedulerItem::Input(SchedulerInput::Published {
                 next_change: None,
                 ..
             }),
-            SchedulerItem::Input(SchedulerInput::Timing(TimingEvent::DisplayReady(WINDOW))),
             SchedulerItem::Input(SchedulerInput::Wants {
                 view: ViewState::Unchanged,
                 ..

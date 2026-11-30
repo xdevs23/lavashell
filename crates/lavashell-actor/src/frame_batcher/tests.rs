@@ -33,14 +33,14 @@ fn a_value_set_nine_times_while_the_consumer_is_busy_arrives_as_the_last_value_o
 }
 
 #[test]
-fn an_overwrite_takes_the_place_of_the_first_write_and_every_step_keeps_its_order() {
+fn an_overwrite_moves_behind_the_items_sent_before_it_and_every_step_keeps_its_order() {
     let mut batcher = FrameBatcher::default();
     send(
         &mut batcher,
         [step(1.0), set(0, 1.0), step(2.0), set(1, 1.0)],
     );
     send(&mut batcher, [set(1, 2.0), step(3.0), set(0, 2.0)]);
-    let merged = [step(1.0), set(0, 2.0), step(2.0), set(1, 2.0), step(3.0)];
+    let merged = [step(1.0), step(2.0), set(1, 2.0), step(3.0), set(0, 2.0)];
     assert_eq!(take(&mut batcher), Some((false, merged.to_vec())));
     assert_eq!(take(&mut batcher), None);
 }
@@ -53,6 +53,23 @@ fn a_fence_keeps_a_later_write_of_its_key_after_it() {
     send(&mut batcher, [set(0, 2.0)]);
     send(&mut batcher, [set(0, 3.0)]);
     let merged = vec![set(0, 1.0), Item::Fence(0), set(0, 3.0)];
+    assert_eq!(take(&mut batcher), Some((false, merged)));
+}
+
+#[test]
+fn a_fence_between_two_writes_of_its_key_keeps_both_and_a_step_between_them_does_not() {
+    let mut batcher = FrameBatcher::default();
+    send(
+        &mut batcher,
+        [
+            set(0, 1.0),
+            Item::Fence(0),
+            set(0, 2.0),
+            step(1.0),
+            set(0, 3.0),
+        ],
+    );
+    let merged = vec![set(0, 1.0), Item::Fence(0), step(1.0), set(0, 3.0)];
     assert_eq!(take(&mut batcher), Some((false, merged)));
 }
 

@@ -241,8 +241,8 @@ fn a_newer_wake_time_replaces_an_earlier_one_and_other_inputs_keep_their_order()
     assert!(matches!(
         taken.as_slice(),
         [
-            ViewInput::Scheduler(SchedulerOutput::WakeAt(second)),
             ViewInput::Renderer(RendererOutput::SceneWake(None)),
+            ViewInput::Scheduler(SchedulerOutput::WakeAt(second)),
             ViewInput::Scheduler(SchedulerOutput::CommitState(WINDOW)),
             ViewInput::Scheduler(SchedulerOutput::WakeAt(third)),
         ] if *second == two && *third == three

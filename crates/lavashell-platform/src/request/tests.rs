@@ -81,7 +81,7 @@ fn a_cursor_replaces_the_waiting_cursor_of_its_pointer_only() -> Result<(), Clos
         set_cursor(MOUSE, Cursor::Text),
     ];
     let taken: Vec<_> = merged(requests)?.iter().map(cursor_of).collect();
-    let expected = [Some((MOUSE, Cursor::Text)), Some((PEN, Cursor::Pointer))];
+    let expected = [Some((PEN, Cursor::Pointer)), Some((MOUSE, Cursor::Text))];
     assert_eq!(taken, expected);
     Ok(())
 }
@@ -112,8 +112,8 @@ fn a_panel_keyboard_mode_replaces_the_waiting_mode_of_its_surface_only() -> Resu
     ];
     let taken: Vec<_> = merged(requests)?.iter().map(panel_request).collect();
     let expected = [
-        Some(PanelRequest::SetKeyboard(SURFACE, KeyboardMode::Off)),
         Some(PanelRequest::SetKeyboard(OTHER, KeyboardMode::OnDemand)),
+        Some(PanelRequest::SetKeyboard(SURFACE, KeyboardMode::Off)),
     ];
     assert_eq!(taken, expected);
     Ok(())
@@ -127,7 +127,7 @@ fn an_accessibility_tree_replaces_the_waiting_tree_of_its_surface_only() -> Resu
         publish(SURFACE, 11),
     ];
     let taken: Vec<_> = merged(requests)?.iter().map(published_focus).collect();
-    let expected = [Some((SURFACE, NodeId(11))), Some((OTHER, NodeId(20)))];
+    let expected = [Some((OTHER, NodeId(20))), Some((SURFACE, NodeId(11)))];
     assert_eq!(taken, expected);
     Ok(())
 }
@@ -140,7 +140,7 @@ fn a_window_focus_replaces_the_waiting_focus_of_its_surface_only() -> Result<(),
         set_window_focus(SURFACE, false),
     ];
     let taken: Vec<_> = merged(requests)?.iter().map(window_focus).collect();
-    assert_eq!(taken, [Some((SURFACE, false)), Some((OTHER, true))]);
+    assert_eq!(taken, [Some((OTHER, true)), Some((SURFACE, false))]);
     Ok(())
 }
 
@@ -160,8 +160,8 @@ fn a_frame_demand_replaces_the_waiting_demand_for_the_same_surface_only() -> Res
     ];
     let taken: Vec<_> = merged(requests)?.iter().map(frame_demand).collect();
     let expected = [
-        Some((SURFACE, FrameDemand::Idle)),
         Some((OTHER, FrameDemand::Wanted)),
+        Some((SURFACE, FrameDemand::Idle)),
     ];
     assert_eq!(taken, expected);
     Ok(())

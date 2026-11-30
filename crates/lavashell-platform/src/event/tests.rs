@@ -4,7 +4,7 @@ use crate::test_merge::merged;
 use crate::{Button, InputSerial, MovingTouch, PointerDevice, PressState, TouchFrame, TouchMotion};
 use lavashell_actor::{Closed, mailbox};
 use lavashell_core::geometry::Point;
-use lavashell_core::platform::KeyRepeat;
+use lavashell_core::platform::{AnimationSpeed, GestureThresholds};
 use lavashell_core::surface::ConfigureToken;
 use lavashell_core::ui::{PointerKind, TouchId};
 use lavashell_core::units::{Density, Dp, DpExt, NumberError};
@@ -165,26 +165,29 @@ fn pointer_motions_merge_until_a_press_and_the_press_keeps_its_place() -> Result
 }
 
 #[test]
-fn a_setting_replaces_the_waiting_setting_of_its_kind_only() -> Result<(), Closed> {
-    let (sender, receiver) = mailbox();
-    let repeat = KeyRepeat::new(Duration::from_millis(600), Duration::from_millis(40));
+fn a_setting_sent_again_replaces_the_waiting_one_behind_the_settings_sent_before_it()
+-> Result<(), Closed> {
+    let gestures = |slop: f64| {
+        SettingsEvent::Gestures(GestureThresholds {
+            slop: slop.dp(),
+            long_press: Duration::from_millis(400),
+            double_press: Duration::from_millis(250),
+        })
+    };
     let settings = [
-        SettingsEvent::KeyRepeat(None),
-        SettingsEvent::Locales(Vec::new()),
-        SettingsEvent::KeyRepeat(repeat),
+        gestures(6.0),
+        SettingsEvent::AnimationSpeed(AnimationSpeed::Off),
+        gestures(8.0),
     ];
-    for setting in settings {
-        sender.push(PlatformEvent::Settings(setting))?;
-    }
-    let taken: Vec<_> = (receiver.take()?.into_iter())
+    let taken: Vec<_> = (merged(settings.map(PlatformEvent::Settings))?.into_iter())
         .filter_map(|event| match event {
             PlatformEvent::Settings(setting) => Some(setting),
             _ => None,
         })
         .collect();
     let expected = [
-        SettingsEvent::KeyRepeat(repeat),
-        SettingsEvent::Locales(Vec::new()),
+        SettingsEvent::AnimationSpeed(AnimationSpeed::Off),
+        gestures(8.0),
     ];
     assert_eq!(taken, expected);
     Ok(())
@@ -237,8 +240,8 @@ fn scrolls_of_two_pointers_add_up_apart() -> Result<(), Closed> {
     ];
     let taken: Vec<_> = merged(events)?.iter().map(scroll_of).collect();
     let expected = [
-        Some((MOUSE, 0.dp(), 5.dp())),
         Some((TOUCHPAD, 0.dp(), 2.dp())),
+        Some((MOUSE, 0.dp(), 5.dp())),
     ];
     assert_eq!(taken, expected);
     Ok(())
@@ -303,8 +306,8 @@ fn drag_motions_merge_per_drag_until_another_drag_event() -> Result<(), Closed> 
     ];
     let taken: Vec<_> = merged(events)?.iter().map(drag_x).collect();
     let expected = [
-        Some((TransferId(1), 2.dp())),
         Some((TransferId(2), 5.dp())),
+        Some((TransferId(1), 2.dp())),
         None,
         Some((TransferId(1), 3.dp())),
     ];
@@ -322,7 +325,7 @@ fn a_density_replaces_the_waiting_density_of_its_surface_only() -> Result<(), Te
         density_changed(SURFACE, triple),
     ];
     let taken: Vec<_> = merged(events)?.iter().map(density_of).collect();
-    assert_eq!(taken, [Some((SURFACE, triple)), Some((OTHER, double))]);
+    assert_eq!(taken, [Some((OTHER, double)), Some((SURFACE, triple))]);
     Ok(())
 }
 
@@ -337,7 +340,7 @@ fn a_configure_replaces_the_waiting_configure_of_its_surface_only() -> Result<()
         configured(SURFACE, newest.clone()),
     ];
     let taken: Vec<_> = merged(events)?.iter().map(configure_token).collect();
-    assert_eq!(taken, [Some((SURFACE, newest)), Some((OTHER, other))]);
+    assert_eq!(taken, [Some((OTHER, other)), Some((SURFACE, newest))]);
     Ok(())
 }
 
