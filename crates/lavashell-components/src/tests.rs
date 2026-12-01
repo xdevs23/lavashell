@@ -32,6 +32,8 @@ pub(crate) enum TestError {
     NothingRecorded(&'static str),
     #[error("the holders of the test could not be bound")]
     Composition(#[from] CompositionError),
+    #[error("a scroll state of the test could not take its lengths")]
+    Scroll(#[from] ScrollError),
 }
 
 struct HalfEmMetrics;
@@ -114,6 +116,9 @@ mod recycling;
 
 #[path = "tests/scrollbar_follow.rs"]
 mod scrollbar_follow;
+
+#[path = "tests/app_measured_scrollbar.rs"]
+mod app_measured_scrollbar;
 
 #[path = "tests/scroll_focus.rs"]
 mod scroll_focus;
