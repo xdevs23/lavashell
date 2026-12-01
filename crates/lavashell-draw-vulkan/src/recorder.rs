@@ -55,6 +55,7 @@ struct PreparedDraw {
     sets: Vec<Arc<DescriptorSet>>,
     constants: DrawConstants,
     instances: std::ops::Range<u32>,
+    writes: PixelRange,
     scissor: vk::Rect2D,
 }
 
@@ -106,6 +107,26 @@ fn overlap(a: &PixelRange, b: &PixelRange) -> PixelRange {
         columns: within(&a.columns, &b.columns),
         rows: within(&a.rows, &b.rows),
     }
+}
+
+fn is_empty(range: &PixelRange) -> bool {
+    range.columns.is_empty() || range.rows.is_empty()
+}
+
+fn covering<'a>(ranges: impl IntoIterator<Item = &'a PixelRange>) -> Option<PixelRange> {
+    let span =
+        |a: &std::ops::Range<u32>, b: &std::ops::Range<u32>| a.start.min(b.start)..a.end.max(b.end);
+    (ranges.into_iter())
+        .filter(|range| !is_empty(range))
+        .cloned()
+        .reduce(|a, b| PixelRange {
+            columns: span(&a.columns, &b.columns),
+            rows: span(&a.rows, &b.rows),
+        })
+}
+
+pub(crate) fn written_area(range: &PixelRange) -> Result<Option<vk::Rect2D>, VulkanDrawError> {
+    covering([range]).as_ref().map(rect_of).transpose()
 }
 
 pub(crate) fn rect_of(range: &PixelRange) -> Result<vk::Rect2D, VulkanDrawError> {
@@ -444,6 +465,7 @@ impl<'frame> Recorder<'frame> {
                 layer_valid_max: [max_x, max_y],
             },
             instances: run.instances.clone(),
+            writes: run.scissor.clone(),
             scissor: rect_of(&run.scissor)?,
         })
     }
@@ -463,14 +485,22 @@ impl<'frame> Recorder<'frame> {
         draws: &[PreparedDraw],
         clear: Option<&PassClear>,
     ) -> Result<(), VulkanDrawError> {
-        self.passes += 1;
-        self.draws += draws.len();
         let whole = PixelRange {
             columns: 0..self.extent.width,
             rows: 0..self.extent.height,
         };
+        let cleared = clear.map(|clear| &clear.range);
+        let written = cleared
+            .into_iter()
+            .chain(draws.iter().map(|draw| &draw.writes));
+        let Some(area) = covering(written) else {
+            return Ok(());
+        };
+        let area = rect_of(&area)?;
+        self.passes += 1;
+        self.draws += draws.len();
         let partial_clear = clear
-            .filter(|clear| clear.range != whole)
+            .filter(|clear| clear.range != whole && !is_empty(&clear.range))
             .map(|clear| Ok::<_, VulkanDrawError>((clear.color, rect_of(&clear.range)?)))
             .transpose()?;
         let draw_all = |pass: &mut lavashell_vulkan::RenderPassRecording<'_>| {
@@ -493,7 +523,7 @@ impl<'frame> Recorder<'frame> {
                 self.recording
                     .record_cleared_render_pass(image.clearing(), clear.color, draw_all)
             }
-            None => self.recording.record_render_pass(image.loading(), draw_all),
+            None => (self.recording).record_render_pass_over(image.loading(), area, draw_all),
         })
     }
 
@@ -580,19 +610,23 @@ impl<'frame> Recorder<'frame> {
         let target = Arc::clone(&self.scratch()?.targets()[*next]);
         *next = 1 - *next;
         let pipeline = self.pipelines.pipeline(PipelineKey::Blur(step))?;
-        let scissor = vk::Rect2D::default().extent(vk::Extent2D {
-            width: size[0],
-            height: size[1],
-        });
-        self.passes += 1;
-        self.draws += 1;
-        Self::recorded(self.recording.record_render_pass(&target, |pass| {
-            pass.set_scissor(scissor)?;
-            pass.bind_pipeline(pipeline)?;
-            pass.bind_descriptor_sets(&[&set])?;
-            pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
-            pass.draw(3, 1, 0)
-        }))?;
+        let written = PixelRange {
+            columns: 0..size[0],
+            rows: 0..size[1],
+        };
+        if let Some(area) = written_area(&written)? {
+            self.passes += 1;
+            self.draws += 1;
+            Self::recorded(
+                self.recording
+                    .record_render_pass_over(&target, area, |pass| {
+                        pass.bind_pipeline(pipeline)?;
+                        pass.bind_descriptor_sets(&[&set])?;
+                        pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
+                        pass.draw(3, 1, 0)
+                    }),
+            )?;
+        }
         Ok(BlurSource {
             view: Arc::clone(target.view()),
             origin: [0, 0],

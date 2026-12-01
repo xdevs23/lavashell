@@ -43,7 +43,9 @@ pub enum PassError {
     FramebufferExtent(#[source] TryFromIntError),
     #[error("cannot create a framebuffer")]
     CreateFramebuffer(#[source] vk::Result),
-    #[error("the scissor {0:?} starts at a negative offset or ends beyond 2147483647 pixels")]
+    #[error("the render area {0:?} is empty or reaches outside the framebuffer")]
+    RenderArea(vk::Rect2D),
+    #[error("the scissor {0:?} reaches outside the render area")]
     Scissor(vk::Rect2D),
     #[error(
         "the render pass starts its attachment with {load:?}, which does not match the clear color {color:?}"
@@ -52,7 +54,7 @@ pub enum PassError {
         load: AttachmentLoad,
         color: Option<[f32; 4]>,
     },
-    #[error("the cleared rectangle {0:?} reaches outside the framebuffer")]
+    #[error("the cleared rectangle {0:?} is empty or reaches outside the render area")]
     ClearRect(vk::Rect2D),
     #[error("the operation needs a bound pipeline, but the render pass has not bound one yet")]
     WithoutPipeline,
@@ -323,6 +325,7 @@ impl NamesNextStep for PassError {
             Self::AttachmentFormat(_) => NextStep::UpdateGraphicsDriver,
             Self::ViewFormat { .. }
             | Self::FramebufferExtent(_)
+            | Self::RenderArea(_)
             | Self::Scissor(_)
             | Self::ClearColor { .. }
             | Self::ClearRect(_)

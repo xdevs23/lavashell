@@ -259,7 +259,7 @@ impl Pipelines {
                 loading: render_pass(device, WORKING_FORMAT, AttachmentLoad::Load)?,
                 clearing: render_pass(device, WORKING_FORMAT, AttachmentLoad::Clear)?,
             },
-            blur_pass: render_pass(device, BLUR_FORMAT, AttachmentLoad::Load)?,
+            blur_pass: render_pass(device, BLUR_FORMAT, AttachmentLoad::DontCare)?,
             dual_source: DualSourceBlending::of(device),
             layouts: PipelineLayouts::new(device, &sets, &draw_constants)?,
             sets,

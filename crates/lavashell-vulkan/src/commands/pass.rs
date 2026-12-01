@@ -15,6 +15,7 @@ pub struct RenderPassRecording<'a> {
     buffers: &'a mut Vec<Arc<Buffer>>,
     kept_alive: &'a mut Vec<KeepAlive>,
     framebuffer: &'a Framebuffer,
+    area: vk::Rect2D,
     pipeline: Option<BoundPipeline>,
 }
 
@@ -30,15 +31,25 @@ impl Recording {
         framebuffer: &Arc<Framebuffer>,
         record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.record_pass(framebuffer, None, record)
+        self.record_render_pass_over(framebuffer, whole(framebuffer), record)
     }
 
-    pub fn record_render_target_pass(
+    pub fn record_render_pass_over(
         &mut self,
-        framebuffer: &RenderTargetFramebuffer,
+        framebuffer: &Arc<Framebuffer>,
+        area: vk::Rect2D,
         record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.record_pass(framebuffer.framebuffer(), None, record)
+        self.record_pass(framebuffer, area, None, record)
+    }
+
+    pub fn record_render_target_pass_over(
+        &mut self,
+        framebuffer: &RenderTargetFramebuffer,
+        area: vk::Rect2D,
+        record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.record_pass(framebuffer.framebuffer(), area, None, record)
     }
 
     pub fn record_cleared_render_pass(
@@ -47,17 +58,21 @@ impl Recording {
         color: [f32; 4],
         record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.record_pass(framebuffer, Some(color), record)
+        self.record_pass(framebuffer, whole(framebuffer), Some(color), record)
     }
 
     fn record_pass(
         &mut self,
         framebuffer: &Arc<Framebuffer>,
+        area: vk::Rect2D,
         clear: Option<[f32; 4]>,
         record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let pass = framebuffer.render_pass();
         self.commands.device().require_same_device(pass.device())?;
+        if is_empty(area) || !lies_within(area, whole(framebuffer)) {
+            return Err(PassError::RenderArea(area).into());
+        }
         let image = framebuffer.view().image();
         let drawn = ImageState::new(
             vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
@@ -66,26 +81,27 @@ impl Recording {
         let attachment = pass.attachment();
         let clear_values = attachment.load.clear_values(clear)?;
         self.access(image, drawn, Some(Access::Write))?;
-        let whole = vk::Rect2D::default().extent(framebuffer.extent());
         let begin = vk::RenderPassBeginInfo::default()
             .render_pass(pass.handle())
             .framebuffer(framebuffer.handle())
-            .render_area(whole)
+            .render_area(area)
             .clear_values(&clear_values);
         let device = self.commands.device().ash();
         let commands = self.commands.buffer;
         // SAFETY: ash 0.38 offers vkCmdBeginRenderPass only as an unsafe function. The command buffer is recording
         // outside a render pass. The pass and the framebuffer belong to its device, and the framebuffer was made for
-        // the pass. The access step above brought the image of the framebuffer into the initial layout of the pass. A
-        // clear value exists exactly where the pass clears. The recording has an `Arc` of the framebuffer, which has an
-        // `Arc` of the pass and of the view of the image.
+        // the pass. The render area is a non-empty rectangle inside the framebuffer, as checked above. The access step
+        // above brought the image of the framebuffer into the initial layout of the pass. A clear value exists exactly
+        // where the pass clears. The recording has an `Arc` of the framebuffer, which has an `Arc` of the pass and of
+        // the view of the image.
         unsafe { device.cmd_begin_render_pass(commands, &begin, vk::SubpassContents::INLINE) };
         // SAFETY: ash 0.38 offers vkCmdSetViewport only as an unsafe function. The command buffer is inside the render
         // pass begun above, and the viewport covers the framebuffer.
         unsafe { device.cmd_set_viewport(commands, 0, &[framebuffer.viewport()]) };
         // SAFETY: ash 0.38 offers vkCmdSetScissor only as an unsafe function. The command buffer is inside the render
-        // pass begun above, and the scissor is the render area, which starts at the origin.
-        unsafe { device.cmd_set_scissor(commands, 0, &[whole]) };
+        // pass begun above, and the scissor is the render area, which lies inside the framebuffer at offsets of zero or
+        // more.
+        unsafe { device.cmd_set_scissor(commands, 0, &[area]) };
         self.kept_alive.push(framebuffer.clone());
         let recorded = record(&mut RenderPassRecording {
             commands: &self.commands,
@@ -93,6 +109,7 @@ impl Recording {
             buffers: &mut self.buffers,
             kept_alive: &mut self.kept_alive,
             framebuffer,
+            area,
             pipeline: None,
         });
         // SAFETY: ash 0.38 offers vkCmdEndRenderPass only as an unsafe function. The command buffer is inside the
@@ -110,18 +127,18 @@ impl Recording {
 
 impl RenderPassRecording<'_> {
     pub fn set_scissor(&mut self, scissor: vk::Rect2D) -> Result<(), Error> {
-        if !fits_offsets(scissor) {
+        if !lies_within(scissor, self.area) {
             return Err(PassError::Scissor(scissor).into());
         }
         // SAFETY: ash 0.38 offers vkCmdSetScissor only as an unsafe function. The command buffer is inside a render
-        // pass. The check above shows that the scissor starts at offsets of zero or more and ends inside the range of
-        // `i32`.
+        // pass. The check above shows that the scissor lies inside the render area, which lies inside the framebuffer,
+        // so it starts at offsets of zero or more and ends inside the range of `i32`.
         unsafe { (self.device()).cmd_set_scissor(self.commands.buffer, 0, &[scissor]) };
         Ok(())
     }
 
     pub fn clear_attachment(&mut self, color: [f32; 4], rect: vk::Rect2D) -> Result<(), Error> {
-        if !fits_inside(rect, self.framebuffer.extent()) {
+        if is_empty(rect) || !lies_within(rect, self.area) {
             return Err(PassError::ClearRect(rect).into());
         }
         let attachment = vk::ClearAttachment::default()
@@ -132,8 +149,8 @@ impl RenderPassRecording<'_> {
             });
         let rect = vk::ClearRect::default().rect(rect).layer_count(1);
         // SAFETY: ash 0.38 offers vkCmdClearAttachments only as an unsafe function. The command buffer is inside a
-        // render pass whose one subpass has the color attachment 0. The check above shows that the rectangle lies
-        // inside the framebuffer, which is the render area, and the framebuffer has one layer.
+        // render pass whose one subpass has the color attachment 0. The check above shows that the rectangle is not
+        // empty and lies inside the render area, and the framebuffer has one layer.
         unsafe {
             (self.device()).cmd_clear_attachments(self.commands.buffer, &[attachment], &[rect]);
         };
@@ -327,25 +344,32 @@ impl RenderPassRecording<'_> {
     }
 }
 
-fn fits_inside(rect: vk::Rect2D, extent: vk::Extent2D) -> bool {
-    let axes = [
-        (rect.offset.x, rect.extent.width, extent.width),
-        (rect.offset.y, rect.extent.height, extent.height),
-    ];
-    axes.into_iter().all(|(offset, length, room)| {
-        length > 0
-            && u32::try_from(offset)
-                .is_ok_and(|start| u64::from(start) + u64::from(length) <= u64::from(room))
-    })
+fn whole(framebuffer: &Framebuffer) -> vk::Rect2D {
+    vk::Rect2D::default().extent(framebuffer.extent())
 }
 
-fn fits_offsets(scissor: vk::Rect2D) -> bool {
+const fn is_empty(rect: vk::Rect2D) -> bool {
+    rect.extent.width == 0 || rect.extent.height == 0
+}
+
+fn lies_within(rect: vk::Rect2D, area: vk::Rect2D) -> bool {
     let axes = [
-        (scissor.offset.x, scissor.extent.width),
-        (scissor.offset.y, scissor.extent.height),
+        (
+            rect.offset.x,
+            rect.extent.width,
+            area.offset.x,
+            area.extent.width,
+        ),
+        (
+            rect.offset.y,
+            rect.extent.height,
+            area.offset.y,
+            area.extent.height,
+        ),
     ];
-    axes.into_iter().all(|(offset, length)| {
-        u32::try_from(offset)
-            .is_ok_and(|start| i32::try_from(u64::from(start) + u64::from(length)).is_ok())
-    })
+    axes.into_iter()
+        .all(|(start, length, area_start, area_length)| {
+            let end = |start: i32, length: u32| i64::from(start) + i64::from(length);
+            start >= area_start && end(start, length) <= end(area_start, area_length)
+        })
 }

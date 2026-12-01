@@ -337,6 +337,118 @@ fn a_pass_refuses_to_clear_a_rectangle_outside_its_framebuffer() -> Result<(), T
     Ok(())
 }
 
+fn right_half() -> vk::Rect2D {
+    vk::Rect2D {
+        offset: vk::Offset2D { x: 2, y: 0 },
+        extent: vk::Extent2D {
+            width: 2,
+            height: 4,
+        },
+    }
+}
+
+impl Fixture {
+    fn loading_framebuffer(&self) -> Result<Arc<Framebuffer>, TestError> {
+        let attachment = ColorAttachment {
+            format: ColorFormat::R8G8B8A8Unorm,
+            load: AttachmentLoad::Load,
+            final_layout: AttachmentLayout::TransferSource,
+        };
+        let pass = RenderPass::new(&self.device, attachment)?;
+        Ok(Framebuffer::new(&pass, &ImageView::new(&self.image)?)?)
+    }
+
+    fn green_before_a_pass(&self) -> Result<Recording, TestError> {
+        let mut recording = Commands::new(&self.device)?.record()?;
+        recording.discard(&self.image, vk::ImageLayout::GENERAL)?;
+        recording.clear(&self.image, clear_value(GREEN))?;
+        Ok(recording)
+    }
+
+    fn refusal_over(
+        &self,
+        area: vk::Rect2D,
+        record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
+    ) -> Result<Error, TestError> {
+        let framebuffer = self.loading_framebuffer()?;
+        let mut recording = self.green_before_a_pass()?;
+        let recorded = recording.record_render_pass_over(&framebuffer, area, record);
+        recorded.err().ok_or(TestError::Accepted)
+    }
+}
+
+#[test]
+fn a_pass_over_a_rectangle_draws_inside_it_and_keeps_every_pixel_outside_it()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let framebuffer = fixture.loading_framebuffer()?;
+    let (pipeline, layout) = fixture.masked()?;
+    let set = fixture.yellow_set(&layout)?;
+    let mut recording = fixture.green_before_a_pass()?;
+    recording.record_render_pass_over(&framebuffer, right_half(), |drawing| {
+        drawing.bind_pipeline(&pipeline)?;
+        drawing.bind_descriptor_sets(&[&set])?;
+        let red_only = bytes_of([1.0, 0.0, 1.0, 1.0]);
+        drawing.push_constants(ShaderStage::Fragment, &red_only)?;
+        drawing.draw(6, 1, 0)
+    })?;
+    let top_row = [GREEN, GREEN, RED, RED].concat();
+    let expected = [top_row.repeat(2), GREEN.repeat(8)].concat();
+    assert_eq!(read_back(recording, &fixture.image)?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_pass_does_not_start_over_an_empty_area_or_one_reaching_outside_its_framebuffer()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let empty = vk::Rect2D {
+        offset: vk::Offset2D { x: 1, y: 1 },
+        extent: vk::Extent2D {
+            width: 0,
+            height: 2,
+        },
+    };
+    let reaching_out = vk::Rect2D {
+        offset: vk::Offset2D { x: -1, y: 0 },
+        extent: vk::Extent2D {
+            width: 2,
+            height: 4,
+        },
+    };
+    for area in [empty, reaching_out] {
+        let refused = fixture.refusal_over(area, |_| Ok(()))?;
+        assert!(matches!(
+            refused,
+            Error::Pass(PassError::RenderArea(refused)) if refused == area
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pass_over_a_rectangle_refuses_a_scissor_or_a_clear_reaching_outside_it()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let whole = vk::Rect2D::default().extent(vk::Extent2D {
+        width: 4,
+        height: 4,
+    });
+    let scissor = fixture.refusal_over(right_half(), |drawing| drawing.set_scissor(whole))?;
+    assert!(matches!(
+        scissor,
+        Error::Pass(PassError::Scissor(refused)) if refused == whole
+    ));
+    let clear = fixture.refusal_over(right_half(), |drawing| {
+        drawing.clear_attachment(unorm(BLUE), whole)
+    })?;
+    assert!(matches!(
+        clear,
+        Error::Pass(PassError::ClearRect(refused)) if refused == whole
+    ));
+    Ok(())
+}
+
 #[test]
 fn a_pass_that_clears_its_attachment_does_not_start_without_a_clear_color() -> Result<(), TestError>
 {

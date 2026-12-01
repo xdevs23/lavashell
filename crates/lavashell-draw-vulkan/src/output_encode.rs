@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::pipelines::{LAYER_BINDING, PipelineKey, Pipelines};
-use crate::recorder::{SAMPLED, rect_of};
+use crate::recorder::{SAMPLED, written_area};
 use crate::records::{DecodeConstants, EncodeConstants, floats};
 use crate::shader_codes::{OutputChannels, ShaderCode};
 use crate::steps::PassClear;
@@ -265,12 +265,13 @@ impl SurfaceOutput {
         region: &PixelRange,
     ) -> Result<(), DrawError> {
         let constants = output.constants()?;
-        let scissor = rect_of(region)?;
+        let Some(area) = written_area(region)? else {
+            return Ok(());
+        };
         let working = Arc::clone(&self.working);
         let pipeline = pipelines.pipeline(output.encoding())?;
         let framebuffer = &self.target_of(pipeline.render_pass(), target)?.framebuffer;
-        (recording.record_render_target_pass(framebuffer, |pass| {
-            pass.set_scissor(scissor)?;
+        (recording.record_render_target_pass_over(framebuffer, area, |pass| {
             pass.bind_pipeline(pipeline)?;
             pass.bind_descriptor_sets(&[&working])?;
             pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
@@ -290,7 +291,9 @@ impl SurfaceOutput {
         clear: &PassClear,
     ) -> Result<(), DrawError> {
         let constants = output.decode_constants(clear)?;
-        let scissor = rect_of(&clear.range)?;
+        let Some(area) = written_area(&clear.range)? else {
+            return Ok(());
+        };
         let pipeline = pipelines.pipeline(PipelineKey::Decode)?;
         let encoding = pipelines.pipeline(output.encoding())?;
         let encoded = self.target_of(encoding.render_pass(), target)?;
@@ -300,8 +303,7 @@ impl SurfaceOutput {
         };
         let record = VulkanDrawError::at(BackendStep::RecordFrame);
         (recording.transition(target, SAMPLED)).map_err(&record)?;
-        (recording.record_render_pass(root.target().loading(), |pass| {
-            pass.set_scissor(scissor)?;
+        (recording.record_render_pass_over(root.target().loading(), area, |pass| {
             pass.bind_pipeline(pipeline)?;
             pass.bind_descriptor_sets(&[&pixels])?;
             pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
