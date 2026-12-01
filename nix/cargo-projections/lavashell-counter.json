@@ -1385,6 +1385,7 @@
         "name": "lavashell",
         "version": "0.1.0",
         "dependencies": [
+          "icu_locale_core",
           "lavashell-actor",
           "lavashell-aosp",
           "lavashell-build-script",
@@ -1991,7 +1992,6 @@
           "async-channel",
           "atspi-common",
           "futures-lite",
-          "icu_locale_core",
           "lavashell-actor",
           "lavashell-build-script",
           "lavashell-core",
@@ -2010,7 +2010,6 @@
           "rustix",
           "serde",
           "smithay-client-toolkit",
-          "sys-locale",
           "thiserror 2.0.21",
           "wayland-backend",
           "wayland-scanner",
@@ -2851,15 +2850,6 @@
         ]
       },
       {
-        "name": "sys-locale",
-        "version": "0.3.2",
-        "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4",
-        "dependencies": [
-          "libc"
-        ]
-      },
-      {
         "name": "tempfile",
         "version": "3.27.0",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3643,7 +3633,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "7f361d639e563516f1e4fc3e4fc58099d6cb6f95d9a478b6f939c5451d806670"
+      "registry": "4133a6fd6c0edfcbe5ad4fdca5380570e5cf1ed7af3317fc9d8788e29ba9f085"
     }
   }
 }

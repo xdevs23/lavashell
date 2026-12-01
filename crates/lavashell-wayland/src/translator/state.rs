@@ -7,7 +7,6 @@ use crate::EventLoopError;
 use crate::clipboard::ClipboardState;
 use crate::native::{
     Grabs, NativeSurfaces, PresentationFeedbackSource, SeatSet, SurfaceProtocols, WatchSources,
-    report_user_languages,
 };
 use crate::sctk;
 use sctk::compositor::CompositorState;
@@ -76,7 +75,6 @@ impl Translator {
             .insert(loop_handle.clone())
             .map_err(|failure| EventLoopError::WatchConnection(failure.into()))?;
         let view = ViewLink::new(links.view.clone());
-        report_user_languages(&view);
         Ok(Self {
             focus_grabs,
             sources: vec![connection_source],

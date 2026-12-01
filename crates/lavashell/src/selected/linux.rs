@@ -4,7 +4,10 @@ use crate::registered::registered_store;
 use lavashell_draw_fonts::SystemFonts;
 use lavashell_runtime::App;
 
-type Display = lavashell_platform::RegisteredDisplay;
+#[path = "linux/environment_locales.rs"]
+mod environment_locales;
+
+type Display = environment_locales::WithEnvironmentLocales<lavashell_platform::RegisteredDisplay>;
 
 #[cfg_attr(feature = "desktop", path = "linux/desktop.rs")]
 #[cfg_attr(not(feature = "desktop"), path = "linux/display_only.rs")]

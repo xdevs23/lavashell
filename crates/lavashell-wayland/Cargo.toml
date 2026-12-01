@@ -32,8 +32,6 @@ wayland-scanner.workspace = true
 rustix = { workspace = true, features = ["fs", "pipe", "time"] }
 accesskit.workspace = true
 accesskit_unix.workspace = true
-icu_locale_core.workspace = true
-sys-locale.workspace = true
 
 [build-dependencies]
 lavashell-build-script.workspace = true

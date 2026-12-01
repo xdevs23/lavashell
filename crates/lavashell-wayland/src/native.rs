@@ -31,7 +31,6 @@ pub(crate) use key::{key_event, key_press_event, key_repeat};
 pub(crate) use layer::{LayerTarget, translate_configure};
 pub(crate) use outputs::{advertised_outputs, monitor_info, output_id, refresh_interval};
 pub(crate) use owned_wl_surface::OwnedWlSurface;
-pub(crate) use preferences::report_user_languages;
 pub(crate) use presentation::{
     PresentationFeedbackSource, PresentationFeedbackTarget, presentation_flags,
 };
@@ -50,7 +49,6 @@ mod key;
 pub(crate) mod layer;
 mod outputs;
 mod owned_wl_surface;
-pub(crate) mod preferences;
 mod presentation;
 mod seats;
 pub(crate) mod session_lock;

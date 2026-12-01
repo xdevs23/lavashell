@@ -39,6 +39,7 @@ lavashell-runtime.workspace = true
 lavashell-materials.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+icu_locale_core.workspace = true
 lavashell-desktop = { workspace = true, optional = true }
 lavashell-desktop-settings = { workspace = true, optional = true }
 lavashell-desktop-settings-freedesktop = { workspace = true, optional = true }
@@ -55,6 +56,7 @@ lavashell-renderer = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 lavashell-actor.workspace = true
+lavashell-core = { workspace = true, features = ["test-support"] }
 lavashell-platform = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "android")'.dependencies]

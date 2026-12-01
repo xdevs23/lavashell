@@ -201,7 +201,6 @@ kamadak-exif = "=0.6.2"
 moxcms = { version = "=0.8.1", features = ["extended_range"] }
 smithay-client-toolkit = "=0.21.1"
 syn = { version = "=3.0.6", features = ["full", "visit"] }
-sys-locale = "=0.3.2"
 num-traits = "=0.2.19"
 png = "=0.18.1"
 palette = { version = "=0.7.7", default-features = false, features = ["std"] }
