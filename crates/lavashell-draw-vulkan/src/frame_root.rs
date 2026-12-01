@@ -2,7 +2,7 @@
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::output_encode::{OutputImage, SurfaceOutput};
 use crate::packing::ExternalImages;
-use crate::pipelines::{Pipelines, WORKING_FORMAT};
+use crate::pipelines::{PipelineKey, Pipelines, WORKING_FORMAT};
 use crate::recorder::{SAMPLED, copy_region};
 use crate::steps::{PassClear, RootStart};
 use crate::surface_state::RootImage;
@@ -223,12 +223,39 @@ impl FrameRoot<'_> {
         }
     }
 
+    pub(crate) fn pipelines(&self, plan: &ExecutionPlan, decodes: bool) -> Vec<PipelineKey> {
+        let Self::Render { output, .. } = self else {
+            return Vec::new();
+        };
+        let encodes = decodes || self.encoded_region(plan).is_some();
+        (decodes.then_some(PipelineKey::Decode))
+            .into_iter()
+            .chain(encodes.then(|| output.encoding()))
+            .collect()
+    }
+
+    fn encoded_region(&self, plan: &ExecutionPlan) -> Option<PixelRange> {
+        let Self::Render { target, .. } = self else {
+            return None;
+        };
+        let extent = plan.extent();
+        if target.keeps_its_pixels() {
+            (plan.scissor()).and_then(|damage| damage.pixel_range(extent))
+        } else {
+            Some(extent.pixel_range())
+        }
+    }
+
     pub(crate) fn encode(
         &mut self,
         recording: &mut Recording,
+        pipelines: &Pipelines,
         root: &RootImage,
         plan: &ExecutionPlan,
     ) -> Result<Option<PixelRange>, DrawError> {
+        let Some(region) = self.encoded_region(plan) else {
+            return Ok(None);
+        };
         let Self::Render {
             target,
             output,
@@ -238,18 +265,9 @@ impl FrameRoot<'_> {
         else {
             return Ok(None);
         };
-        let extent = plan.extent();
-        let region = if target.keeps_its_pixels() {
-            (plan.scissor()).and_then(|damage| damage.pixel_range(extent))
-        } else {
-            Some(extent.pixel_range())
-        };
-        let Some(region) = region else {
-            return Ok(None);
-        };
         (recording.transition(root.resident().image(), SAMPLED))
             .map_err(VulkanDrawError::at(BackendStep::RecordFrame))?;
-        encoded.record(recording, target, output, &region)?;
+        encoded.record(recording, pipelines, target, output, &region)?;
         Ok(Some(region))
     }
 

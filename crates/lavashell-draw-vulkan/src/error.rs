@@ -93,9 +93,16 @@ pub enum VulkanDrawError {
     #[error("a draw samples the external image {image:?}, which the frame did not bind")]
     ExternalImageNotHeld { image: ExternalImageId },
     #[error(
-        "a draw samples an external image through {sampling:?}, for which no pipeline was built"
+        "a draw samples an external image through {sampling:?}, which the frame did not prepare"
     )]
     ExternalSamplingNotPrepared { sampling: ExternalSampling },
+    #[error(
+        "a draw uses the pipeline of the {entry_point} entry point of the {program:?} program, which the frame did not prepare"
+    )]
+    PipelineNotPrepared {
+        program: ShaderProgram,
+        entry_point: &'static str,
+    },
     #[error("the frame did not stamp both edges of its {label:?} pass")]
     UnstampedPass { label: TimingLabel },
     #[error("the shader constant {name} is outside the range of a 32-bit float")]
@@ -135,6 +142,7 @@ impl NamesNextStep for VulkanDrawError {
             | Self::ImageNotHeld { .. }
             | Self::ExternalImageNotHeld { .. }
             | Self::ExternalSamplingNotPrepared { .. }
+            | Self::PipelineNotPrepared { .. }
             | Self::UnstampedPass { .. }
             | Self::ShaderConstant { .. } => NextStep::ReportTheFailure,
         }

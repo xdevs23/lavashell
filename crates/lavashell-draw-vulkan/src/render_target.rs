@@ -40,7 +40,7 @@ impl CanvasBackend<RenderTarget> for VulkanDrawBackend {
         readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError> {
         let resources = &mut self.resources;
-        let output = OutputImage::of(target, &resources.pipelines)?;
+        let output = OutputImage::of(target, &resources.device)?;
         let extent = target.extent();
         plan.check_target_extent(PixelExtent::new(extent.width, extent.height)?)?;
         let surface = match self.renders.entry(target.key()) {

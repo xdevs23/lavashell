@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::BACKEND_NAME;
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::external_pipelines::ExternalRoute;
 use crate::frame_root::FrameRoot;
 use crate::frame_slots::{FrameBindings, FrameSlots};
 use crate::glyph_pages::AtlasPage;
 use crate::instance_space::InstanceSpace;
 use crate::packing::{ExternalImages, FrameData, TimedSpan};
-use crate::pipelines::Pipelines;
+use crate::pipelines::{PipelineKey, Pipelines};
 use crate::recorder::{Recorder, SAMPLED};
 use crate::staged_uploads::{SpaceWrites, StagedUploads};
-use crate::steps::{Shading, Step};
+use crate::steps::{BlurJob, Step};
 use crate::surface_state::{RootImage, SurfaceImages};
 use ash::vk;
 use lavashell_draw::{
@@ -114,7 +113,9 @@ impl DrawResources {
             progress,
         )?;
         let externals = bound_externals(inputs.external, &self.frame.external_uses)?;
-        (self.pipelines).prepare_external(external_routes(&self.frame.steps))?;
+        let decodes = self.frame.clear_over_host_pixels().is_some();
+        let used = frame_pipelines(&self.frame.steps).chain(root.pipelines(plan, decodes));
+        self.pipelines.prepare(used)?;
         let offscreen = plan.offscreen_target_count();
         (surface.images).prepare(&self.device, &self.pipelines, offscreen, &self.frame.steps)?;
         let (commands, mut slot) = surface.slots.take(&self.device, &self.pipelines.sets)?;
@@ -263,7 +264,9 @@ impl DrawResources {
             passes += 1;
             draws += 1;
         }
-        if let Some(_encoded_region) = root.encode(&mut recording, surface.root, plan)? {
+        if let Some(_encoded_region) =
+            root.encode(&mut recording, &self.pipelines, surface.root, plan)?
+        {
             passes += 1;
             draws += 1;
         }
@@ -294,13 +297,14 @@ fn bound_externals(
         .collect()
 }
 
-fn external_routes(steps: &[Step]) -> impl Iterator<Item = ExternalRoute> + '_ {
-    (steps.iter())
-        .flat_map(Step::runs)
-        .filter_map(|run| match run.shading {
-            Shading::External(brushing, sampling) => Some((brushing, sampling, run.route)),
-            Shading::Built(_) | Shading::Program(..) => None,
-        })
+fn frame_pipelines(steps: &[Step]) -> impl Iterator<Item = PipelineKey> + '_ {
+    steps.iter().flat_map(|step| {
+        let runs = (step.runs().into_iter()).map(|run| PipelineKey::of_run(run.shading, run.route));
+        let blurs = (step.blurs().into_iter())
+            .flat_map(BlurJob::steps)
+            .map(|&blur| PipelineKey::Blur(blur));
+        runs.chain(blurs)
+    })
 }
 
 fn stamp_spans(

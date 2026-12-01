@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::blend_route::{BlendRoute, DualSourceBlending};
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
-use crate::external_pipelines::{ExternalBuild, ExternalPipelines, ExternalRoute};
+use crate::external_layouts::{
+    EXTERNAL_PAIR, ExternalBuild, ExternalLayouts, ExternalRoute, ExternalSet,
+};
 use crate::output_encode::OutputTexels;
-use crate::pipeline_jobs::{PipelineJob, build_in_parallel};
-use crate::programs::{BlurStep, Brushing, DECODE_ENTRY, ENCODE_ENTRY, Program, ProgramBrushing};
+use crate::program_modules::{FragmentWords, PipelineShape, ProgramModules};
+use crate::programs::{
+    BlurStep, Brushing, DECODE_ENTRY, ENCODE_ENTRY, Program, ProgramBrushing, ShaderProgram,
+};
 use crate::records::{BlurConstants, DecodeConstants, DrawConstants, EncodeConstants};
 use crate::steps::Shading;
 use crate::texture_sets::{TextureSet, TextureSets};
-use lavashell_draw::{BlendMode, ProgramId, ProgramLayer};
+use lavashell_draw::{DrawError, ProgramId, ProgramLayer};
 use lavashell_vulkan::{
-    AttachmentLayout, AttachmentLoad, Blend, ColorAttachment, ColorFormat, DescriptorBinding,
+    AttachmentLayout, AttachmentLoad, ColorAttachment, ColorFormat, DescriptorBinding,
     DescriptorKind, DescriptorSetLayout, Device, GraphicsPipeline, PipelineCache, PipelineLayout,
-    PushConstantRange, RenderPass, ShaderModule, ShaderStage, ShaderStages,
+    PushConstantRange, RenderPass, ShaderStage, ShaderStages,
 };
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -25,6 +30,16 @@ pub(crate) const LAYER_BINDING: u32 = 0;
 pub(crate) const DESTINATION_BINDING: u32 = 1;
 pub(crate) const MASK_BINDING: u32 = 2;
 pub(crate) const IMAGE_BINDING: u32 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PipelineKey {
+    Draw(Brushing, BlendRoute),
+    Program(ProgramId, ProgramBrushing),
+    External(ExternalRoute),
+    Blur(BlurStep),
+    Encode(OutputTexels),
+    Decode,
+}
 
 pub(crate) struct SetLayouts {
     pub(crate) frame: Arc<DescriptorSetLayout>,
@@ -37,25 +52,62 @@ pub(crate) struct RenderPasses {
     pub(crate) clearing: Arc<RenderPass>,
 }
 
-#[derive(Clone)]
-pub(crate) struct EncodePass {
-    pub(crate) pass: Arc<RenderPass>,
-    pub(crate) pipeline: Arc<GraphicsPipeline>,
+struct DrawLayouts {
+    untextured: Arc<PipelineLayout>,
+    textured: TextureSets<Arc<PipelineLayout>>,
+}
+
+struct PipelineLayouts {
+    draws: DrawLayouts,
+    blur: Arc<PipelineLayout>,
+    encode: Arc<PipelineLayout>,
+    decode: Arc<PipelineLayout>,
 }
 
 pub(crate) struct Pipelines {
     cache: Arc<PipelineCache>,
-    draw_constants: Vec<PushConstantRange>,
-    external: ExternalPipelines,
     pub(crate) sets: SetLayouts,
     pub(crate) working: RenderPasses,
     pub(crate) blur_pass: Arc<RenderPass>,
     pub(crate) dual_source: DualSourceBlending,
-    pub(crate) decode: Arc<GraphicsPipeline>,
-    draws: HashMap<(Brushing, BlendRoute), Arc<GraphicsPipeline>>,
-    blurs: HashMap<BlurStep, Arc<GraphicsPipeline>>,
-    encodes: HashMap<OutputTexels, EncodePass>,
-    programs: HashMap<(ProgramId, ProgramBrushing), Arc<GraphicsPipeline>>,
+    draw_constants: Vec<PushConstantRange>,
+    layouts: PipelineLayouts,
+    external: ExternalLayouts,
+    registered: HashMap<ProgramId, &'static str>,
+    modules: HashMap<ShaderProgram, ProgramModules>,
+    built: HashMap<PipelineKey, Arc<GraphicsPipeline>>,
+}
+
+impl PipelineKey {
+    pub(crate) const fn of_run(shading: Shading, route: BlendRoute) -> Self {
+        match shading {
+            Shading::Built(brushing) => Self::Draw(brushing, route),
+            Shading::Program(program, brushing) => Self::Program(program, brushing),
+            Shading::External(brushing, sampling) => Self::External((brushing, sampling, route)),
+        }
+    }
+
+    const fn program(self) -> ShaderProgram {
+        match self {
+            Self::Draw(..) => ShaderProgram::Draw,
+            Self::Program(program, _) => ShaderProgram::Registered(program),
+            Self::External(_) => ShaderProgram::External,
+            Self::Blur(_) => ShaderProgram::Blur,
+            Self::Encode(_) => ShaderProgram::Encode,
+            Self::Decode => ShaderProgram::Decode,
+        }
+    }
+
+    fn fragment_entry(self, dual_source: DualSourceBlending) -> &'static str {
+        match self {
+            Self::Draw(brushing, route) => brushing.fragment_entry(route),
+            Self::Program(_, brushing) => brushing.fragment_entry(brushing.route(dual_source)),
+            Self::External((brushing, _, route)) => brushing.fragment_entry(route),
+            Self::Blur(step) => step.fragment_entry(),
+            Self::Encode(_) => ENCODE_ENTRY,
+            Self::Decode => DECODE_ENTRY,
+        }
+    }
 }
 
 fn constant_bytes<Constants>() -> Result<NonZeroU32, VulkanDrawError> {
@@ -105,117 +157,88 @@ fn render_pass(
     RenderPass::new(device, attachment).map_err(VulkanDrawError::at(BackendStep::CreatePipelines))
 }
 
-type EncodePasses = (Arc<PipelineLayout>, Vec<(OutputTexels, Arc<RenderPass>)>);
-
-fn encode_passes(device: &Arc<Device>, sets: &SetLayouts) -> Result<EncodePasses, VulkanDrawError> {
-    let layout = PipelineLayout::new(
-        device,
-        vec![Arc::clone(&sets.textures[TextureSet::Layer])],
-        vec![PushConstantRange {
-            stages: ShaderStages::new([ShaderStage::Fragment]),
-            offset: 0,
-            size: constant_bytes::<EncodeConstants>()?,
-        }],
-    )
-    .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?;
-    let passes = (OutputTexels::ALL.into_iter())
-        .filter(|texels| device.physical_device().renders_into(texels.format()))
-        .map(|texels| {
-            Ok((
-                texels,
-                render_pass(device, texels.format(), AttachmentLoad::Load)?,
-            ))
-        })
-        .collect::<Result<Vec<_>, VulkanDrawError>>()?;
-    Ok((layout, passes))
-}
-
-fn decode_pipeline(
-    cache: &PipelineCache,
-    sets: &SetLayouts,
-    working: &Arc<RenderPass>,
-) -> Result<Arc<GraphicsPipeline>, VulkanDrawError> {
-    let device = cache.device();
-    let layout = PipelineLayout::new(
-        device,
-        vec![Arc::clone(&sets.textures[TextureSet::Layer])],
-        vec![PushConstantRange {
-            stages: ShaderStages::new([ShaderStage::Fragment]),
-            offset: 0,
-            size: constant_bytes::<DecodeConstants>()?,
-        }],
-    )
-    .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?;
-    let stages = Stages::new(device, &Program::parse_decode()?, [DECODE_ENTRY])?;
-    stages
-        .job(working, &layout, DECODE_ENTRY, None)
-        .build(cache)
-}
-
-fn program_stages(
+fn fragment_layout<Constants>(
     device: &Arc<Device>,
-    programs: &ProgramLayer,
-    dual_source: DualSourceBlending,
-) -> Result<Vec<(ProgramId, Stages)>, VulkanDrawError> {
-    let entries =
-        ProgramBrushing::ALL.map(|brushing| brushing.fragment_entry(brushing.route(dual_source)));
-    (programs.programs())
-        .map(|(id, registered)| {
-            let program = Program::parse_registered(id, registered.wgsl())?;
-            Ok((id, Stages::new(device, &program, entries)?))
-        })
-        .collect()
+    set: &Arc<DescriptorSetLayout>,
+) -> Result<Arc<PipelineLayout>, VulkanDrawError> {
+    PipelineLayout::new(
+        device,
+        vec![Arc::clone(set)],
+        vec![PushConstantRange {
+            stages: ShaderStages::new([ShaderStage::Fragment]),
+            offset: 0,
+            size: constant_bytes::<Constants>()?,
+        }],
+    )
+    .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))
 }
 
-struct Stages {
-    vertex: ShaderModule,
-    fragments: HashMap<&'static str, ShaderModule>,
-}
-
-impl Stages {
+impl DrawLayouts {
     fn new(
         device: &Arc<Device>,
-        program: &Program,
-        fragment_entries: impl IntoIterator<Item = &'static str>,
+        sets: &SetLayouts,
+        constants: &[PushConstantRange],
     ) -> Result<Self, VulkanDrawError> {
-        let vertex = program.stage(device, ShaderStage::Vertex, program.vertex_entry())?;
-        let fragments = (fragment_entries
-            .into_iter()
-            .collect::<BTreeSet<_>>()
-            .into_iter())
-        .map(|entry| Ok((entry, program.stage(device, ShaderStage::Fragment, entry)?)))
-        .collect::<Result<_, VulkanDrawError>>()?;
-        Ok(Self { vertex, fragments })
+        let layout = |textures: Option<&Arc<DescriptorSetLayout>>| {
+            let set_layouts = std::iter::once(&sets.frame)
+                .chain(textures)
+                .map(Arc::clone)
+                .collect();
+            PipelineLayout::new(device, set_layouts, constants.to_vec())
+                .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))
+        };
+        Ok(Self {
+            untextured: layout(None)?,
+            textured: TextureSets::try_build(|set| layout(Some(&sets.textures[set])))?,
+        })
     }
 
-    fn job<'stages>(
-        &'stages self,
-        pass: &'stages Arc<RenderPass>,
-        layout: &'stages Arc<PipelineLayout>,
-        entry: &'static str,
-        blend: Option<Blend>,
-    ) -> PipelineJob<'stages> {
-        PipelineJob {
-            pass,
-            layout,
-            vertex: &self.vertex,
-            fragment: &self.fragments[entry],
-            blend,
+    fn of(&self, shading: Shading, route: BlendRoute) -> &Arc<PipelineLayout> {
+        match TextureSet::of(shading, route) {
+            Some(set) => &self.textured[set],
+            None => &self.untextured,
         }
     }
 }
 
-fn draw_routes(dual_source: DualSourceBlending) -> Vec<(Brushing, BlendRoute)> {
-    let mut distinct = HashSet::new();
-    (Brushing::ALL.into_iter())
-        .flat_map(|brushing| {
-            (BlendMode::ALL.iter()).flat_map(move |mode| {
-                (brushing.coverages().iter())
-                    .map(move |&coverage| (brushing, dual_source.route(*mode, coverage)))
-            })
+impl PipelineLayouts {
+    fn new(
+        device: &Arc<Device>,
+        sets: &SetLayouts,
+        draw_constants: &[PushConstantRange],
+    ) -> Result<Self, VulkanDrawError> {
+        let layer = &sets.textures[TextureSet::Layer];
+        Ok(Self {
+            draws: DrawLayouts::new(device, sets, draw_constants)?,
+            blur: fragment_layout::<BlurConstants>(device, &sets.blur)?,
+            encode: fragment_layout::<EncodeConstants>(device, layer)?,
+            decode: fragment_layout::<DecodeConstants>(device, layer)?,
         })
-        .filter(|route| distinct.insert(*route))
-        .collect()
+    }
+}
+
+fn modules_of(
+    cache: &PipelineCache,
+    program: ShaderProgram,
+    registered: &HashMap<ProgramId, &'static str>,
+) -> Result<ProgramModules, DrawError> {
+    let separate = |program| ProgramModules::new(cache, program, FragmentWords::Separate);
+    Ok(match program {
+        ShaderProgram::Draw => separate(Program::parse_draw()?)?,
+        ShaderProgram::Blur => separate(Program::parse_blur()?)?,
+        ShaderProgram::Encode => separate(Program::parse_encode()?)?,
+        ShaderProgram::Decode => separate(Program::parse_decode()?)?,
+        ShaderProgram::External => ProgramModules::new(
+            cache,
+            Program::parse_external()?,
+            FragmentWords::Combining(EXTERNAL_PAIR),
+        )?,
+        ShaderProgram::Registered(id) => {
+            let body =
+                (registered.get(&id)).ok_or(DrawError::UnregisteredProgram { program: id })?;
+            separate(Program::parse_registered(id, body)?)?
+        }
+    })
 }
 
 impl Pipelines {
@@ -224,97 +247,114 @@ impl Pipelines {
         programs: &ProgramLayer,
     ) -> Result<Self, VulkanDrawError> {
         let device = cache.device();
-        let create = VulkanDrawError::at(BackendStep::CreatePipelines);
-        let dual_source = DualSourceBlending::of(device);
         let sets = SetLayouts::new(device)?;
-        let working = RenderPasses {
-            loading: render_pass(device, WORKING_FORMAT, AttachmentLoad::Load)?,
-            clearing: render_pass(device, WORKING_FORMAT, AttachmentLoad::Clear)?,
-        };
-        let blur_pass = render_pass(device, BLUR_FORMAT, AttachmentLoad::Load)?;
         let draw_constants = vec![PushConstantRange {
             stages: ShaderStages::new(ShaderStage::ALL),
             offset: 0,
             size: constant_bytes::<DrawConstants>()?,
         }];
-        let draw_layout = |textures: Option<TextureSet>| {
-            let set_layouts = std::iter::once(Arc::clone(&sets.frame))
-                .chain(textures.map(|set| Arc::clone(&sets.textures[set])))
-                .collect();
-            PipelineLayout::new(device, set_layouts, draw_constants.clone()).map_err(&create)
-        };
-        let layouts = (std::iter::once(None).chain(TextureSet::ALL.map(Some)))
-            .map(|textures| Ok((textures, draw_layout(textures)?)))
-            .collect::<Result<HashMap<_, _>, VulkanDrawError>>()?;
-        let blur_layout = PipelineLayout::new(
-            device,
-            vec![Arc::clone(&sets.blur)],
-            vec![PushConstantRange {
-                stages: ShaderStages::new([ShaderStage::Fragment]),
-                offset: 0,
-                size: constant_bytes::<BlurConstants>()?,
-            }],
-        )
-        .map_err(&create)?;
-        let (encode_layout, encode_passes) = encode_passes(device, &sets)?;
-        let decode = decode_pipeline(cache, &sets, &working.loading)?;
-        let routes = draw_routes(dual_source);
-        let entry = |(brushing, route): &(Brushing, BlendRoute)| brushing.fragment_entry(*route);
-        let draw_stages = Stages::new(device, &Program::parse_draw()?, routes.iter().map(entry))?;
-        let blur_stages = Stages::new(
-            device,
-            &Program::parse_blur()?,
-            BlurStep::ALL.map(BlurStep::fragment_entry),
-        )?;
-        let encode_stages = Stages::new(device, &Program::parse_encode()?, [ENCODE_ENTRY])?;
-        let program_stages = program_stages(device, programs, dual_source)?;
-        let draw_jobs = routes.iter().map(|route| {
-            let layout = &layouts[&TextureSet::of(Shading::Built(route.0), route.1)];
-            draw_stages.job(&working.loading, layout, entry(route), route.1.blend())
-        });
-        let blur_jobs = (BlurStep::ALL.into_iter())
-            .map(|step| blur_stages.job(&blur_pass, &blur_layout, step.fragment_entry(), None));
-        let encode_jobs = (encode_passes.iter())
-            .map(|(_, pass)| encode_stages.job(pass, &encode_layout, ENCODE_ENTRY, None));
-        let program_jobs = program_stages.iter().flat_map(|(id, stages)| {
-            ProgramBrushing::ALL.map(|brushing| {
-                let route = brushing.route(dual_source);
-                let layout = &layouts[&TextureSet::of(Shading::Program(*id, brushing), route)];
-                stages.job(
-                    &working.loading,
-                    layout,
-                    brushing.fragment_entry(route),
-                    route.blend(),
-                )
-            })
-        });
-        let jobs: Vec<_> = (draw_jobs.chain(blur_jobs))
-            .chain(encode_jobs)
-            .chain(program_jobs)
-            .collect();
-        let mut built = build_in_parallel(cache, &jobs)?.into_iter();
-        let draws = routes.into_iter().zip(built.by_ref()).collect();
-        let blurs = BlurStep::ALL.into_iter().zip(built.by_ref()).collect();
-        let encodes = (encode_passes.into_iter().zip(built.by_ref()))
-            .map(|((texels, pass), pipeline)| (texels, EncodePass { pass, pipeline }))
-            .collect();
-        let programs = (program_stages.iter())
-            .flat_map(|(id, _)| ProgramBrushing::ALL.map(|brushing| (*id, brushing)))
-            .zip(built)
-            .collect();
         Ok(Self {
             cache: Arc::clone(cache),
+            working: RenderPasses {
+                loading: render_pass(device, WORKING_FORMAT, AttachmentLoad::Load)?,
+                clearing: render_pass(device, WORKING_FORMAT, AttachmentLoad::Clear)?,
+            },
+            blur_pass: render_pass(device, BLUR_FORMAT, AttachmentLoad::Load)?,
+            dual_source: DualSourceBlending::of(device),
+            layouts: PipelineLayouts::new(device, &sets, &draw_constants)?,
+            sets,
             draw_constants,
-            external: ExternalPipelines::default(),
+            external: ExternalLayouts::default(),
+            registered: (programs.programs())
+                .map(|(id, registered)| (id, registered.wgsl()))
+                .collect(),
+            modules: HashMap::new(),
+            built: HashMap::new(),
+        })
+    }
+
+    pub(crate) fn prepare(
+        &mut self,
+        keys: impl IntoIterator<Item = PipelineKey>,
+    ) -> Result<(), DrawError> {
+        for key in keys {
+            if !self.built.contains_key(&key) {
+                let pipeline = self.build(key)?;
+                let _first_build = self.built.insert(key, pipeline);
+            }
+        }
+        Ok(())
+    }
+
+    fn build(&mut self, key: PipelineKey) -> Result<Arc<GraphicsPipeline>, DrawError> {
+        let Self {
+            cache,
             sets,
             working,
             blur_pass,
             dual_source,
-            decode,
-            draws,
-            blurs,
-            encodes,
-            programs,
+            draw_constants,
+            layouts,
+            external,
+            registered,
+            modules,
+            ..
+        } = self;
+        let encode_pass;
+        let (pass, layout, blend) = match key {
+            PipelineKey::Draw(brushing, route) => (
+                &working.loading,
+                layouts.draws.of(Shading::Built(brushing), route),
+                route.blend(),
+            ),
+            PipelineKey::Program(program, brushing) => {
+                let route = brushing.route(*dual_source);
+                let shading = Shading::Program(program, brushing);
+                (
+                    &working.loading,
+                    layouts.draws.of(shading, route),
+                    route.blend(),
+                )
+            }
+            PipelineKey::External(route) => {
+                let build = ExternalBuild {
+                    device: cache.device(),
+                    frame: &sets.frame,
+                    constants: draw_constants,
+                };
+                let (_brushing, _sampling, blend_route) = route;
+                let layout = external.pipeline_layout(&build, ExternalSet::of(route))?;
+                (&working.loading, layout, blend_route.blend())
+            }
+            PipelineKey::Blur(_) => (&*blur_pass, &layouts.blur, None),
+            PipelineKey::Encode(texels) => {
+                let device = cache.device();
+                encode_pass = render_pass(device, texels.format(), AttachmentLoad::Load)?;
+                (&encode_pass, &layouts.encode, None)
+            }
+            PipelineKey::Decode => (&working.loading, &layouts.decode, None),
+        };
+        let program = key.program();
+        let compiled = match modules.entry(program) {
+            Entry::Occupied(compiled) => compiled.into_mut(),
+            Entry::Vacant(missing) => missing.insert(modules_of(cache, program, registered)?),
+        };
+        let shape = PipelineShape {
+            pass,
+            layout,
+            entry: key.fragment_entry(*dual_source),
+            blend,
+        };
+        Ok(compiled.build(cache, shape)?)
+    }
+
+    pub(crate) fn pipeline(
+        &self,
+        key: PipelineKey,
+    ) -> Result<&Arc<GraphicsPipeline>, VulkanDrawError> {
+        (self.built.get(&key)).ok_or(VulkanDrawError::PipelineNotPrepared {
+            program: key.program(),
+            entry_point: key.fragment_entry(self.dual_source),
         })
     }
 
@@ -323,43 +363,15 @@ impl Pipelines {
         shading: Shading,
         route: BlendRoute,
     ) -> Result<&Arc<GraphicsPipeline>, VulkanDrawError> {
-        Ok(match shading {
-            Shading::Built(brushing) => &self.draws[&(brushing, route)],
-            Shading::Program(program, brushing) => &self.programs[&(program, brushing)],
-            Shading::External(brushing, sampling) => {
-                self.external.pipeline((brushing, sampling, route))?
-            }
-        })
+        self.pipeline(PipelineKey::of_run(shading, route))
     }
 
-    pub(crate) fn prepare_external(
-        &mut self,
-        routes: impl IntoIterator<Item = ExternalRoute>,
-    ) -> Result<(), VulkanDrawError> {
-        let build = ExternalBuild {
-            cache: &self.cache,
-            frame: &self.sets.frame,
-            pass: &self.working.loading,
-            constants: &self.draw_constants,
-        };
-        self.external.prepare(&build, routes)
-    }
-
-    pub(crate) const fn external(&self) -> &ExternalPipelines {
+    pub(crate) const fn external(&self) -> &ExternalLayouts {
         &self.external
     }
 
     pub(crate) fn draws_program(&self, program: ProgramId) -> bool {
-        self.programs
-            .contains_key(&(program, ProgramBrushing::Shape))
-    }
-
-    pub(crate) fn blur(&self, step: BlurStep) -> &Arc<GraphicsPipeline> {
-        &self.blurs[&step]
-    }
-
-    pub(crate) fn encode(&self, texels: OutputTexels) -> Option<&EncodePass> {
-        self.encodes.get(&texels)
+        self.registered.contains_key(&program)
     }
 }
 

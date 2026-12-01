@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::pipelines::{EncodePass, LAYER_BINDING, Pipelines};
+use crate::pipelines::{LAYER_BINDING, PipelineKey, Pipelines};
 use crate::recorder::{SAMPLED, rect_of};
 use crate::records::{DecodeConstants, EncodeConstants, floats};
 use crate::shader_codes::{OutputChannels, ShaderCode};
@@ -14,8 +14,8 @@ use lavashell_draw::{
 };
 use lavashell_enum_values::enum_with_values;
 use lavashell_vulkan::{
-    ColorFormat, DescriptorPool, DescriptorSet, ImageFormat, Recording, RenderPass, RenderTarget,
-    RenderTargetFramebuffer, SampledLayout, ShaderStage,
+    ColorFormat, DescriptorPool, DescriptorSet, Device, ImageFormat, Recording, RenderPass,
+    RenderTarget, RenderTargetFramebuffer, SampledLayout, ShaderStage,
 };
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -168,32 +168,29 @@ impl OutputTexels {
 pub(crate) struct OutputImage {
     texels: OutputTexels,
     space: OutputColorSpace,
-    encode: EncodePass,
 }
 
 impl OutputImage {
-    pub(crate) fn of(
-        target: &RenderTarget,
-        pipelines: &Pipelines,
-    ) -> Result<Self, VulkanDrawError> {
+    pub(crate) fn of(target: &RenderTarget, device: &Device) -> Result<Self, VulkanDrawError> {
         let (format, color_space) = (target.format(), target.color_space());
-        let unencodable = || VulkanDrawError::RenderTargetFormat {
-            format,
-            color_space,
-        };
-        let found = output_target(format, color_space).ok_or_else(unencodable)?;
+        let found = (output_target(format, color_space))
+            .filter(|found| device.physical_device().renders_into(found.texels.format()))
+            .ok_or(VulkanDrawError::RenderTargetFormat {
+                format,
+                color_space,
+            })?;
         Ok(Self {
             texels: found.texels,
             space: found.space,
-            encode: pipelines
-                .encode(found.texels)
-                .ok_or_else(unencodable)?
-                .clone(),
         })
     }
 
     pub(crate) const fn format(&self) -> ColorFormat {
         self.texels.format()
+    }
+
+    pub(crate) const fn encoding(&self) -> PipelineKey {
+        PipelineKey::Encode(self.texels)
     }
 
     fn constants(&self) -> Result<EncodeConstants, DrawError> {
@@ -262,6 +259,7 @@ impl SurfaceOutput {
     pub(crate) fn record(
         &mut self,
         recording: &mut Recording,
+        pipelines: &Pipelines,
         target: &RenderTarget,
         output: &OutputImage,
         region: &PixelRange,
@@ -269,10 +267,11 @@ impl SurfaceOutput {
         let constants = output.constants()?;
         let scissor = rect_of(region)?;
         let working = Arc::clone(&self.working);
-        let framebuffer = &self.target_of(&output.encode.pass, target)?.framebuffer;
+        let pipeline = pipelines.pipeline(output.encoding())?;
+        let framebuffer = &self.target_of(pipeline.render_pass(), target)?.framebuffer;
         (recording.record_render_target_pass(framebuffer, |pass| {
             pass.set_scissor(scissor)?;
-            pass.bind_pipeline(&output.encode.pipeline)?;
+            pass.bind_pipeline(pipeline)?;
             pass.bind_descriptor_sets(&[&working])?;
             pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
             pass.draw(3, 1, 0)
@@ -292,7 +291,9 @@ impl SurfaceOutput {
     ) -> Result<(), DrawError> {
         let constants = output.decode_constants(clear)?;
         let scissor = rect_of(&clear.range)?;
-        let encoded = self.target_of(&output.encode.pass, target)?;
+        let pipeline = pipelines.pipeline(PipelineKey::Decode)?;
+        let encoding = pipelines.pipeline(output.encoding())?;
+        let encoded = self.target_of(encoding.render_pass(), target)?;
         let pixels = match &encoded.pixels {
             Some(pixels) => Arc::clone(pixels),
             None => Arc::clone(encoded.pixels.insert(sampled_target(pipelines, target)?)),
@@ -301,7 +302,7 @@ impl SurfaceOutput {
         (recording.transition(target, SAMPLED)).map_err(&record)?;
         (recording.record_render_pass(root.target().loading(), |pass| {
             pass.set_scissor(scissor)?;
-            pass.bind_pipeline(&pipelines.decode)?;
+            pass.bind_pipeline(pipeline)?;
             pass.bind_descriptor_sets(&[&pixels])?;
             pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
             pass.draw(3, 1, 0)

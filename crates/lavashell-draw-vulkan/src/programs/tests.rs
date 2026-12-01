@@ -382,7 +382,7 @@ fn every_entry_point_of_every_program_compiles_into_words_spirv_val_accepts()
 #[test]
 fn every_external_fragment_entry_with_its_sampler_combined_passes_spirv_val()
 -> Result<(), SpirvValFailure> {
-    use crate::external_pipelines::EXTERNAL_PAIR;
+    use crate::external_layouts::EXTERNAL_PAIR;
     let routes: HashSet<_> = (BlendMode::ALL.iter())
         .flat_map(|&mode| {
             Coverage::ALL.into_iter().flat_map(move |coverage| {

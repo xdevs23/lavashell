@@ -8,7 +8,7 @@ use lavashell_vulkan::{Device, ImageSamplerPair, ShaderModule, ShaderStage, Vali
 use naga::front::wgsl;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShaderProgram {
     Draw,
     External,
@@ -68,13 +68,6 @@ enum_with_values! {
 }
 
 impl Brushing {
-    pub(crate) const fn coverages(self) -> &'static [Coverage] {
-        match self {
-            Self::Glyph | Self::GlyphImage => &Coverage::ALL,
-            Self::Shape | Self::Layer | Self::Image => &[Coverage::Shared],
-        }
-    }
-
     pub(crate) const fn fragment_entry(self, route: BlendRoute) -> &'static str {
         match (self, route) {
             (Self::Shape, BlendRoute::SingleSource(_)) => "fs_shape_single",

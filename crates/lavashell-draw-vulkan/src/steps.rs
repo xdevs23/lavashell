@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::blend_route::BlendRoute;
 use crate::glyph_pages::AtlasPage;
-use crate::programs::{Brushing, ExternalBrushing, ProgramBrushing};
+use crate::programs::{BlurStep, Brushing, ExternalBrushing, ProgramBrushing};
 use crate::uploaded_images::ImageKey;
 use lavashell_draw::{BlendMode, BlurEdgeMode, ExternalImageId, PixelRange, ProgramId};
 use lavashell_vulkan::ExternalSampling;
@@ -194,5 +194,13 @@ impl Step {
 impl BlurJob {
     pub(crate) const fn passes(&self) -> usize {
         3 * self.levels + 2
+    }
+
+    pub(crate) const fn steps(&self) -> &'static [BlurStep] {
+        if self.levels == 0 {
+            &[BlurStep::ConvolveRows, BlurStep::ConvolveColumns]
+        } else {
+            &BlurStep::ALL
+        }
     }
 }

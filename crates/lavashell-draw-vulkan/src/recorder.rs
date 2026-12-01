@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::draw::FrameExternals;
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
-use crate::external_pipelines::{EXTERNAL_BINDING, ExternalSet};
+use crate::external_layouts::{EXTERNAL_BINDING, ExternalSet};
 use crate::frame_slots::FrameBindings;
 use crate::pipelines::{
-    DESTINATION_BINDING, IMAGE_BINDING, LAYER_BINDING, MASK_BINDING, Pipelines,
+    DESTINATION_BINDING, IMAGE_BINDING, LAYER_BINDING, MASK_BINDING, PipelineKey, Pipelines,
 };
 use crate::programs::BlurStep;
 use crate::records::{BlurConstants, DrawConstants};
@@ -576,7 +576,7 @@ impl<'frame> Recorder<'frame> {
         };
         let target = Arc::clone(&self.scratch()?.targets()[*next]);
         *next = 1 - *next;
-        let pipeline = self.pipelines.blur(step);
+        let pipeline = self.pipelines.pipeline(PipelineKey::Blur(step))?;
         let scissor = vk::Rect2D::default().extent(vk::Extent2D {
             width: size[0],
             height: size[1],

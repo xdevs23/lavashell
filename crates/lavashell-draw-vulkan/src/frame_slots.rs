@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
-use crate::external_pipelines::ExternalSet;
+use crate::external_layouts::ExternalSet;
 use crate::frame_root::ReadImage;
 use crate::packing::{FrameData, TimedSpan};
 use crate::pipelines::{Pipelines, SetLayouts};
