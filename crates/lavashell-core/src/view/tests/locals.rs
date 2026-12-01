@@ -5,6 +5,7 @@ use crate::local::Local;
 use crate::platform::{LayoutDirection, PASSWORD_MASK};
 use crate::preferences::{TEXT_SCALING, TextScaling};
 use crate::scene::{Brush, DrawCommand};
+use crate::units::Sp;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -172,6 +173,32 @@ fn text_follows_the_layout_direction_from_the_platform_during_a_run() -> TestRes
         text_layout_directions(&scene),
         [LayoutDirection::RightToLeft]
     );
+    Ok(())
+}
+
+#[test]
+fn text_without_a_style_follows_the_foreground_and_the_text_size_of_new_facts() -> TestResult {
+    let facts_with = |foreground: Color, text_size: Sp| PlatformFacts {
+        text_size,
+        foreground,
+        ..crate::platform::fixture::facts()
+    };
+    let (first_ink, replaced_ink) = (Color::rgb(0x0012_3456), Color::rgb(0x00ab_cdef));
+    let mut view = View::new(facts_with(first_ink, 10.sp()), |ui| {
+        ui.text("text", Modifier::new());
+    });
+    let mut scene = Scene::default();
+    let drawn_inks_and_sizes = |scene: &Scene| -> Vec<(Color, Dp)> {
+        (scene.drawn_texts().into_iter())
+            .map(|(_, style)| (style.color, style.size))
+            .collect()
+    };
+    advance_with(&mut scene, &mut view, WINDOW, &mut Metrics)?;
+    assert_eq!(drawn_inks_and_sizes(&scene), [(first_ink, 10.dp())]);
+    view.provide_platform(facts_with(replaced_ink, 20.sp()));
+    assert!(view.needs_visual_frame());
+    advance_with(&mut scene, &mut view, WINDOW, &mut Metrics)?;
+    assert_eq!(drawn_inks_and_sizes(&scene), [(replaced_ink, 20.dp())]);
     Ok(())
 }
 
