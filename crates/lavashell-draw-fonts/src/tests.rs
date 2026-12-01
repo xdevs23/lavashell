@@ -525,6 +525,28 @@ fn a_listed_family_that_maps_the_character_answers_before_the_sources() -> Resul
 }
 
 #[test]
+fn a_registered_face_and_the_system_face_read_from_its_file_have_different_ids()
+-> Result<(), TestError> {
+    let files = face_files(STATIC_FONTS)?;
+    let source = ListedFaces {
+        families: BTreeMap::from([("listed", vec![listed(files)])]),
+        ..ListedFaces::default()
+    };
+    let registered = BTreeMap::from([("probe".to_owned(), read_faces(STATIC_FONTS)?)]);
+    let fonts = FontSet::new(registered, system_fonts(source));
+    let first_id = |family: &str| {
+        (fonts.family(family).found)
+            .and_then(|family| family.instance(FaceStyle::default()))
+            .map(|instance| instance.id())
+    };
+    let (probe, listed) = (first_id("probe"), first_id("listed"));
+    assert!(probe.is_some() && listed.is_some());
+    assert_ne!(probe, listed);
+    assert_eq!(first_id("listed"), listed);
+    Ok(())
+}
+
+#[test]
 fn a_family_no_source_lists_is_absent_and_a_face_file_that_is_no_font_is_reported() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let source = ListedFaces {

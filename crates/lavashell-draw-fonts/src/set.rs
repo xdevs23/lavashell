@@ -39,13 +39,12 @@ struct Lookups {
     listed_families: BTreeMap<String, Vec<Arc<ListedFamily>>>,
     faces_by_character: BTreeMap<char, Option<AcceptedFace>>,
     face_ids: BTreeMap<FaceFile, FaceId>,
-    next_face: u32,
 }
 
 impl FontSet {
     #[must_use]
     pub fn new(registered: BTreeMap<String, Vec<FontFace>>, sources: SystemFonts) -> Self {
-        let mut ids = (0..).map(FaceId);
+        let mut ids = (0..).map(FaceId::registered);
         let registered = (registered.into_iter())
             .map(|(name, faces)| {
                 let faces = (faces.into_iter())
@@ -58,14 +57,10 @@ impl FontSet {
                 )
             })
             .collect();
-        let next_face = ids.next().map_or(0, |FaceId(next)| next);
         Self {
             registered,
             sources,
-            lookups: Mutex::new(Lookups {
-                next_face,
-                ..Lookups::default()
-            }),
+            lookups: Mutex::default(),
         }
     }
 
@@ -274,16 +269,8 @@ impl FontSet {
             Err(source) => return Some(Err(FontSourceError::ReadSystemFace { source })),
         };
         let id = self.with_lookups(|lookups| {
-            let Lookups {
-                face_ids,
-                next_face,
-                ..
-            } = lookups;
-            *face_ids.entry(file.clone()).or_insert_with(|| {
-                let id = FaceId(*next_face);
-                *next_face += 1;
-                id
-            })
+            let system = FaceId::system(lookups.face_ids.len());
+            *lookups.face_ids.entry(file.clone()).or_insert(system)
         });
         Some(Ok(AcceptedFace { id, face }))
     }

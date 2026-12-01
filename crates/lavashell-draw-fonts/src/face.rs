@@ -19,8 +19,24 @@ pub struct FaceFile {
     pub slope: Option<Slope>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FaceId(pub(crate) u32);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FaceId(FaceListing);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum FaceListing {
+    Registered(usize),
+    System(usize),
+}
+
+impl FaceId {
+    pub(crate) const fn registered(position: usize) -> Self {
+        Self(FaceListing::Registered(position))
+    }
+
+    pub(crate) const fn system(position: usize) -> Self {
+        Self(FaceListing::System(position))
+    }
+}
 
 #[derive(Clone)]
 pub struct FontFace {
