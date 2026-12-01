@@ -35,6 +35,7 @@ members = [
     "crates/lavashell-desktop-portal",
     "crates/lavashell-desktop-settings",
     "crates/lavashell-desktop-settings-freedesktop",
+    "crates/lavashell-desktop-settings-gsettings",
     "crates/lavashell-runtime",
     "crates/lavashell-wayland",
     "crates/lavashell-aosp",
@@ -130,6 +131,7 @@ lavashell-desktop = { path = "crates/lavashell-desktop" }
 lavashell-desktop-portal = { path = "crates/lavashell-desktop-portal" }
 lavashell-desktop-settings = { path = "crates/lavashell-desktop-settings" }
 lavashell-desktop-settings-freedesktop = { path = "crates/lavashell-desktop-settings-freedesktop" }
+lavashell-desktop-settings-gsettings = { path = "crates/lavashell-desktop-settings-gsettings" }
 lavashell-runtime = { path = "crates/lavashell-runtime" }
 lavashell-wayland = { path = "crates/lavashell-wayland" }
 lavashell-aosp = { path = "crates/lavashell-aosp" }

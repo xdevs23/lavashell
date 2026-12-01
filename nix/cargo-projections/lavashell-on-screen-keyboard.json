@@ -1414,6 +1414,7 @@
           "lavashell-desktop",
           "lavashell-desktop-settings",
           "lavashell-desktop-settings-freedesktop",
+          "lavashell-desktop-settings-gsettings",
           "lavashell-draw",
           "lavashell-draw-fonts",
           "lavashell-draw-fonts-aosp",
@@ -1553,6 +1554,27 @@
       },
       {
         "name": "lavashell-desktop-settings-freedesktop",
+        "version": "0.1.0",
+        "dependencies": [
+          "calloop",
+          "futures-lite",
+          "lavashell-actor",
+          "lavashell-core",
+          "lavashell-desktop",
+          "lavashell-desktop-portal",
+          "lavashell-desktop-settings",
+          "lavashell-enum-values",
+          "lavashell-error-chain",
+          "lavashell-event-loop",
+          "lavashell-store",
+          "lavashell-test-fixtures",
+          "log",
+          "thiserror 2.0.21",
+          "zbus"
+        ]
+      },
+      {
+        "name": "lavashell-desktop-settings-gsettings",
         "version": "0.1.0",
         "dependencies": [
           "calloop",

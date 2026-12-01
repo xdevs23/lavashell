@@ -20,6 +20,18 @@ impl SettingValue {
     pub fn to_u32(&self) -> Option<u32> {
         u32::try_from(&self.0).ok()
     }
+
+    #[must_use]
+    pub fn to_i32(&self) -> Option<i32> {
+        i32::try_from(&self.0).ok()
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl From<OwnedValue> for SettingValue {
+    fn from(value: OwnedValue) -> Self {
+        Self(value)
+    }
 }
 
 pub struct SettingChange {
