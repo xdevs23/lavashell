@@ -7,6 +7,10 @@ use lavashell_enum_values::flag_set;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+mod drag_region_press;
+
+pub use drag_region_press::DragRegionPress;
+
 flag_set!(
     pub enum Edge in Edges {
         Top => top,
