@@ -9,6 +9,7 @@ use std::rc::{Rc, Weak};
 
 mod drag_region_press;
 
+pub(crate) use drag_region_press::DragRegionAction;
 pub use drag_region_press::DragRegionPress;
 
 flag_set!(
@@ -165,6 +166,12 @@ impl WindowGrab {
             Self::Resize(edge) => Some(Cursor::Resize(edge)),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowRegionPress {
+    Grab(WindowGrab),
+    Requested,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

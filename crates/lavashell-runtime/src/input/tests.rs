@@ -7,7 +7,7 @@ use lavashell_core::geometry::{Point, Size};
 use lavashell_core::keyboard::{Key, Shortcut};
 use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::prelude::Modifier;
-use lavashell_core::ui::{PointerButton, PointerPhase};
+use lavashell_core::ui::PointerPhase;
 use lavashell_core::units::{Density, DpExt};
 use lavashell_core::view::{Cursor, View};
 use lavashell_core::window::{WindowCapabilities, WindowControl, WindowRegion, WindowState};
@@ -64,20 +64,35 @@ fn button(
         button,
         state,
         at,
-        time: input_time_at_millis(40),
+        time: pressed_at(),
         serial: SERIAL,
     }
 }
 
-fn primary_press(pointer: PointerDevice, surface: SurfaceId, at: Point) -> RoutedInput {
-    RoutedInput::PrimaryPress {
+fn pressed_at() -> InputTime {
+    input_time_at_millis(40)
+}
+
+fn routed_press(
+    pointer: PointerDevice,
+    button: PointerButton,
+    surface: SurfaceId,
+    at: Point,
+) -> RoutedInput {
+    RoutedInput::Press {
         surface,
         press: PointerPress {
             pointer,
             serial: SERIAL,
         },
+        button,
         at,
+        time: pressed_at(),
     }
+}
+
+fn primary_press(pointer: PointerDevice, surface: SurfaceId, at: Point) -> RoutedInput {
+    routed_press(pointer, PointerButton::Primary, surface, at)
 }
 
 fn key(key: Key, action: KeyAction) -> DeviceEvent {
@@ -149,7 +164,7 @@ fn pointer_input_reaches_the_surface_under_the_pointer_at_the_position_of_each_e
         by(MOUSE, WINDOW, InputEvent::Move(at(6, 3))),
         primary_press(MOUSE, WINDOW, at(7, 3)),
         by(MOUSE, WINDOW, InputEvent::Release(at(8, 3))),
-        by(MOUSE, WINDOW, InputEvent::Context(at(9, 3))),
+        routed_press(MOUSE, PointerButton::Secondary, WINDOW, at(9, 3)),
         by(MOUSE, WINDOW, scroll),
         by(MOUSE, WINDOW, InputEvent::Leave),
     ];
@@ -188,7 +203,7 @@ fn a_pointer_that_takes_over_a_surface_cancels_the_interaction_of_the_pointer_be
 }
 
 #[test]
-fn a_press_of_another_button_takes_the_surface_over_without_reaching_the_view() {
+fn a_press_of_another_button_takes_the_surface_over_and_its_release_is_not_routed() {
     let mut router = InputRouter::new(None);
     let received = route_all(
         &mut router,
@@ -210,6 +225,7 @@ fn a_press_of_another_button_takes_the_surface_over_without_reaching_the_view() 
             surface: WINDOW,
             pointer: TABLET,
         },
+        routed_press(MOUSE, PointerButton::Other, WINDOW, at(1, 1)),
     ];
     assert_eq!(received, expected);
     assert_eq!(router.interacting_pointer(WINDOW), Some(MOUSE));
@@ -249,7 +265,7 @@ fn a_surface_remembers_the_last_press_of_any_button_until_its_pointer_goes() {
         button: PointerButton::Secondary,
         state: PressState::Pressed,
         at: at(2, 2),
-        time: input_time_at_millis(40),
+        time: pressed_at(),
         serial: InputSerial(8),
     };
     let _routed_input_is_not_needed = route_all(
@@ -454,6 +470,45 @@ fn a_delivered_input_reaches_an_open_view_and_its_pointer_takes_the_cursor_of_th
     assert!(records.handle(surface, &SurfaceEvent::Closed).is_some());
     let left = by(MOUSE, surface, InputEvent::Leave);
     assert!(left.deliver(&mut records).is_none());
+    Ok(())
+}
+
+#[test]
+fn a_press_outside_any_window_region_reaches_the_view_as_a_press_a_context_request_or_nothing()
+-> TestResult {
+    let received = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&received);
+    let view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        let recorded = Rc::clone(&recorded);
+        let context = Modifier::new().on_context(move |request| {
+            recorded.borrow_mut().push(request.position);
+        });
+        ui.spacer(10.dp(), 10.dp(), context.on_activate(|_| {}));
+    });
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
+    let surface = (records.open(view, Size::new(10.dp(), 10.dp()), Density::ONE, None))
+        .map_err(ViewError::from)?;
+    let viewport = (records.open_viewport(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
+    let opened = (records.open_view_mut(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
+    (opened.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    let press = |button| routed_press(MOUSE, button, surface, at(5, 5));
+    let sets_cursor = |request: Option<PlatformRequest>| {
+        matches!(
+            request,
+            Some(PlatformRequest::Input(InputRequest::SetCursor(MOUSE, _)))
+        )
+    };
+    assert!(sets_cursor(
+        press(PointerButton::Secondary).deliver(&mut records)
+    ));
+    assert_eq!(*received.borrow(), [at(5, 5)]);
+    for unrouted in [PointerButton::Tertiary, PointerButton::Other] {
+        assert!(press(unrouted).deliver(&mut records).is_none());
+    }
+    assert!(sets_cursor(
+        press(PointerButton::Primary).deliver(&mut records)
+    ));
+    assert_eq!(*received.borrow(), [at(5, 5)]);
     Ok(())
 }
 

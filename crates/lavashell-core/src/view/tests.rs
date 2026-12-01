@@ -295,6 +295,9 @@ mod pointers;
 #[path = "tests/window_regions.rs"]
 mod window_regions;
 
+#[path = "tests/drag_region_presses.rs"]
+mod drag_region_presses;
+
 #[path = "tests/window_bounds.rs"]
 mod window_bounds;
 

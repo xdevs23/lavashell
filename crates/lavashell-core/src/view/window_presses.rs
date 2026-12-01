@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::gestures::euclidean_distance;
+use super::{InputTime, View};
+use crate::geometry::Point;
+use crate::platform::{DOUBLE_PRESS, SLOP};
+use crate::ui::PointerButton;
+use crate::units::Dp;
+use crate::window::{DragRegionAction, DragRegionPress, WINDOW, WindowRegion, WindowRegionPress};
+use std::time::Duration;
+
+const CONVENTIONAL_DOUBLE_PRESS_DISTANCE: Dp = Dp::new(5.0);
+
+#[derive(Clone, Copy)]
+struct PressedAt {
+    at: Point,
+    time: InputTime,
+}
+
+struct DoublePressReach {
+    time: Duration,
+    distance: Dp,
+}
+
+impl DoublePressReach {
+    fn pairs(&self, first: PressedAt, second: PressedAt) -> bool {
+        let gap = second.time.0.checked_sub(first.time.0);
+        gap.is_some_and(|gap| gap < self.time) && self.reaches(first.at, second.at)
+    }
+
+    fn reaches(&self, from: Point, to: Point) -> bool {
+        euclidean_distance(from, to) <= self.distance
+    }
+}
+
+#[derive(Default)]
+pub(super) struct DragRegionPresses {
+    unpaired: Option<PressedAt>,
+}
+
+impl DragRegionPresses {
+    fn count(
+        &mut self,
+        button: PointerButton,
+        press: PressedAt,
+        reach: &DoublePressReach,
+    ) -> Option<DragRegionPress> {
+        let unpaired = self.unpaired.take();
+        match button {
+            PointerButton::Primary if unpaired.is_some_and(|first| reach.pairs(first, press)) => {
+                Some(DragRegionPress::DoublePress)
+            }
+            PointerButton::Primary => {
+                self.unpaired = Some(press);
+                None
+            }
+            PointerButton::Secondary => Some(DragRegionPress::Secondary),
+            PointerButton::Tertiary => Some(DragRegionPress::Tertiary),
+            PointerButton::Other => None,
+        }
+    }
+
+    fn forget(&mut self) {
+        self.unpaired = None;
+    }
+}
+
+impl View {
+    pub fn press_window_region(
+        &mut self,
+        at: Point,
+        button: PointerButton,
+        time: InputTime,
+    ) -> Option<WindowRegionPress> {
+        let handle = self.root_values.value(&WINDOW).get()?;
+        let window = handle.state();
+        let counted = if self.drag_region_is_topmost_at(at) {
+            let reach = self.double_press_reach();
+            let press = PressedAt { at, time };
+            (self.routing.drag_region_presses).count(button, press, &reach)
+        } else {
+            self.routing.drag_region_presses.forget();
+            None
+        };
+        let action = counted
+            .and_then(|press| self.root_values.value(press.control()).get())
+            .and_then(|control| control.pressed_on_drag_region(window, at));
+        let pressed = match action {
+            Some(DragRegionAction::Grab(grab)) => Some(WindowRegionPress::Grab(grab)),
+            Some(DragRegionAction::Request(request)) => {
+                (handle.request(request).ok()).map(|()| WindowRegionPress::Requested)
+            }
+            None => None,
+        };
+        pressed.or_else(|| {
+            (button == PointerButton::Primary)
+                .then(|| self.routing.window_grab_at(at, window))
+                .flatten()
+                .map(WindowRegionPress::Grab)
+        })
+    }
+
+    pub(super) fn move_from_drag_region_press(&mut self, at: Point) {
+        let unpaired = self.routing.drag_region_presses.unpaired;
+        if unpaired.is_some_and(|first| !self.double_press_reach().reaches(first.at, at)) {
+            self.routing.drag_region_presses.forget();
+        }
+    }
+
+    fn drag_region_is_topmost_at(&self, at: Point) -> bool {
+        (self.routing.window_regions_at(at).next())
+            .is_some_and(|(region, _)| region.region == WindowRegion::Drag)
+    }
+
+    fn double_press_reach(&self) -> DoublePressReach {
+        DoublePressReach {
+            time: self.root_values.value(&DOUBLE_PRESS).get(),
+            distance: (self.root_values.value(&SLOP).get())
+                .unwrap_or(CONVENTIONAL_DOUBLE_PRESS_DISTANCE),
+        }
+    }
+}

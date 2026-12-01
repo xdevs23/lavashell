@@ -255,7 +255,7 @@ fn relative(at: Point, rect: Rect) -> Point {
     Point::new(at.x - rect.x, at.y - rect.y)
 }
 
-fn euclidean_distance(from: Point, to: Point) -> Dp {
+pub(super) fn euclidean_distance(from: Point, to: Point) -> Dp {
     (to.x - from.x).hypot(to.y - from.y)
 }
 

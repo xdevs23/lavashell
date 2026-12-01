@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::surface_records::SurfaceRecords;
-use crate::window_control::begin_window_control;
+use crate::window_control::begin_window_grab;
 use lavashell_core::geometry::Point;
 use lavashell_core::keyboard::KeyStroke;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{InputModifiers, PointerButton};
-use lavashell_core::view::InputEvent;
+use lavashell_core::view::{InputEvent, InputTime};
+use lavashell_core::window::WindowRegionPress;
 use lavashell_platform::{
     DeviceEvent, InputRequest, InputSerial, KeyboardDevice, PlatformRequest, PointerDevice,
     PointerPress, PressState, TouchMotion,
@@ -24,10 +25,12 @@ pub(crate) enum RoutedInput {
         input: InputEvent,
         pointer: Option<PointerDevice>,
     },
-    PrimaryPress {
+    Press {
         surface: SurfaceId,
         press: PointerPress,
+        button: PointerButton,
         at: Point,
+        time: InputTime,
     },
     Cancel {
         surface: SurfaceId,
@@ -43,22 +46,35 @@ impl RoutedInput {
                 input,
                 pointer,
             } => deliver_input(records, surface, input, pointer),
-            Self::PrimaryPress { surface, press, at } => {
-                match begin_window_control(records, surface, press, at) {
-                    Some(request) => {
-                        cancel_pointer(records, surface);
-                        Some(PlatformRequest::WindowControl(request))
-                    }
-                    None => {
-                        deliver_input(records, surface, InputEvent::Press(at), Some(press.pointer))
-                    }
+            Self::Press {
+                surface,
+                press,
+                button,
+                at,
+                time,
+            } => match records.press_window_region(surface, at, button, time) {
+                Some(WindowRegionPress::Grab(grab)) => {
+                    cancel_pointer(records, surface);
+                    let request = begin_window_grab(surface, press, grab);
+                    Some(PlatformRequest::WindowControl(request))
                 }
-            }
+                Some(WindowRegionPress::Requested) => None,
+                None => (pressed_input(button, at))
+                    .and_then(|input| deliver_input(records, surface, input, Some(press.pointer))),
+            },
             Self::Cancel { surface, .. } => {
                 cancel_pointer(records, surface);
                 None
             }
         }
+    }
+}
+
+fn pressed_input(button: PointerButton, at: Point) -> Option<InputEvent> {
+    match button {
+        PointerButton::Primary => Some(InputEvent::Press(at)),
+        PointerButton::Secondary => Some(InputEvent::Context(at)),
+        PointerButton::Tertiary | PointerButton::Other => None,
     }
 }
 
@@ -142,9 +158,9 @@ impl InputRouter {
                 button,
                 state,
                 at,
+                time,
                 serial,
-                ..
-            } => self.route_button(pointer, button, state, at, serial),
+            } => self.route_button(pointer, button, state, at, time, serial),
             DeviceEvent::Axis { pointer, at, delta } => {
                 let scroll = InputEvent::Scroll { at, delta };
                 self.route_pointer_input(pointer, Interaction::TakesOver, scroll)
@@ -261,6 +277,7 @@ impl InputRouter {
         button: PointerButton,
         state: PressState,
         at: Point,
+        time: InputTime,
         serial: InputSerial,
     ) -> Vec<RoutedInput> {
         let interaction = match state {
@@ -271,25 +288,16 @@ impl InputRouter {
         if let (PressState::Pressed, Some(&surface)) = (state, self.pointers.get(&pointer)) {
             let _earlier_press_on_surface = self.last_presses.insert(surface, press);
         }
-        self.route_pointer(pointer, interaction, |surface| match (button, state) {
-            (PointerButton::Primary, PressState::Pressed) => {
-                Some(RoutedInput::PrimaryPress { surface, press, at })
-            }
-            (PointerButton::Primary, PressState::Released) => Some(input_with_pointer(
+        self.route_pointer(pointer, interaction, |surface| match state {
+            PressState::Pressed => Some(RoutedInput::Press {
                 surface,
-                InputEvent::Release(at),
-                pointer,
-            )),
-            (PointerButton::Secondary, PressState::Pressed) => Some(input_with_pointer(
-                surface,
-                InputEvent::Context(at),
-                pointer,
-            )),
-            (
-                PointerButton::Secondary | PointerButton::Tertiary | PointerButton::Other,
-                PressState::Released,
-            )
-            | (PointerButton::Tertiary | PointerButton::Other, PressState::Pressed) => None,
+                press,
+                button,
+                at,
+                time,
+            }),
+            PressState::Released => (button == PointerButton::Primary)
+                .then(|| input_with_pointer(surface, InputEvent::Release(at), pointer)),
         })
     }
 

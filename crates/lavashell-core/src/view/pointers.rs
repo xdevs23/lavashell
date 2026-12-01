@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::gestures::{Arena, Event};
 use super::input::InputRouting;
-use super::{Hit, InputTime, TouchSample, View, gestures};
+use super::{Hit, InputTime, TouchSample, View, WindowRegionHit, gestures};
 use crate::geometry::Point;
 use crate::ui::{NodeId, PointerId, PointerKind};
 use crate::window::{WindowGrab, WindowState};
@@ -206,14 +206,19 @@ impl InputRouting {
             .find(|hit| hit.contains(at, &self.moving))
     }
     pub(super) fn window_grab_at(&self, at: Point, window: WindowState) -> Option<WindowGrab> {
-        let (topmost, grab) = (self.window_regions.iter().rev()).find_map(|hit| {
-            let painted = hit.area.painted_point_at(at, &self.moving)?;
-            let grab = hit.region.grab_at(painted, hit.content, window)?;
-            Some((hit, grab))
-        })?;
-        let covered = (self.hits.iter().skip(topmost.input_hits_below))
-            .any(|hit| hit.contains(at, &self.moving));
-        (!covered).then_some(grab)
+        (self.window_regions_at(at))
+            .find_map(|(region, painted)| region.region.grab_at(painted, region.content, window))
+    }
+    pub(super) fn window_regions_at(
+        &self,
+        at: Point,
+    ) -> impl Iterator<Item = (&WindowRegionHit, Point)> {
+        (self.window_regions.iter().rev()).filter_map(move |region| {
+            let painted = region.area.painted_point_at(at, &self.moving)?;
+            let covered = (self.hits.iter().skip(region.input_hits_below))
+                .any(|hit| hit.contains(at, &self.moving));
+            (!covered).then_some((region, painted))
+        })
     }
     fn arena(&mut self, pointer: PointerId) -> Option<&mut Arena> {
         self.pointers.get_mut(&pointer)?.arena.as_mut()

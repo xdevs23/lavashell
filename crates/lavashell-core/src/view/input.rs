@@ -4,6 +4,7 @@ use super::moving::Moving;
 use super::navigation::FocusDirection;
 use super::pointers::Pointer;
 use super::pointers::PointerSample;
+use super::window_presses::DragRegionPresses;
 use super::{Hit, InputEvent, PaintedHit, View, WindowRegionHit};
 use crate::geometry::Point;
 use crate::input_method::TextAction;
@@ -69,6 +70,7 @@ pub(super) struct InputRouting {
     pub window_regions: Vec<WindowRegionHit>,
     pub painted_hits: Vec<PaintedHit>,
     pub moving: Moving,
+    pub drag_region_presses: DragRegionPresses,
 }
 
 impl InputRouting {
@@ -265,7 +267,10 @@ impl View {
                 }
                 self.redraw = true;
             }
-            InputEvent::Move(p) => self.move_pointer(PointerSample::Primary(p)),
+            InputEvent::Move(p) => {
+                self.move_from_drag_region_press(p);
+                self.move_pointer(PointerSample::Primary(p));
+            }
             InputEvent::TouchMove(sample) => self.move_pointer(PointerSample::Touch(sample)),
             InputEvent::Press(p) => self.press(PointerSample::Primary(p)),
             InputEvent::TouchDown(sample) => self.press(PointerSample::Touch(sample)),

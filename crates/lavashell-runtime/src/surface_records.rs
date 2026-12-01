@@ -15,9 +15,10 @@ use lavashell_core::local::LocalReport;
 use lavashell_core::platform::PlatformFacts;
 use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::surface::{SurfaceId, SurfaceIds};
+use lavashell_core::ui::PointerButton;
 use lavashell_core::units::{Density, Dp};
-use lavashell_core::view::{Proposal, TextMeasurer, View};
-use lavashell_core::window::{WindowGrab, WindowRequest, WindowRequestQueue, WindowState};
+use lavashell_core::view::{InputTime, Proposal, TextMeasurer, View};
+use lavashell_core::window::{WindowRegionPress, WindowRequest, WindowRequestQueue, WindowState};
 use lavashell_platform::{SurfaceEvent, SurfaceRequest};
 use std::collections::BTreeMap;
 use surface_sizing::SurfaceSizing;
@@ -205,8 +206,14 @@ impl SurfaceRecords {
         self.open_record_mut(surface)?.fit_window()
     }
 
-    pub(crate) fn window_grab_at(&self, surface: SurfaceId, at: Point) -> Option<WindowGrab> {
-        self.open_record(surface)?.view.window_grab_at(at)
+    pub(crate) fn press_window_region(
+        &mut self,
+        surface: SurfaceId,
+        at: Point,
+        button: PointerButton,
+        time: InputTime,
+    ) -> Option<WindowRegionPress> {
+        (self.open_record_mut(surface)?.view).press_window_region(at, button, time)
     }
 
     pub(crate) fn take_window_requests(&self) -> Vec<(SurfaceId, WindowRequest)> {

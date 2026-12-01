@@ -36,6 +36,7 @@ mod selection;
 mod text_measurer;
 mod transition;
 mod window_bounds;
+mod window_presses;
 
 pub use crate::scene::tree::{Presence, PresenceParts, ScaleOrigin};
 pub use crate::text_edit::{TextCaret, TextCluster, TextGeometry};
