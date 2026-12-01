@@ -14,7 +14,7 @@ use lavashell_core::scene::tree::{
     GroupValues, NamespaceId, NodeKey, Packet, PaintVisitor, PlacedLeaf, Presented,
 };
 use lavashell_core::surface::SurfaceId;
-use lavashell_draw::{FrameSession, LeafDraft, RetainedLeaf};
+use lavashell_draw::{LeafDraft, RetainedLeaf};
 use lavashell_effect_quality::DrawTimeKey;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -117,7 +117,6 @@ struct GroupFrame<'a> {
 struct Walk<'p, 'a> {
     recorder: LeafRecorder<'p>,
     dp_to_output: Affine,
-    session: &'p mut FrameSession,
     cache: &'p mut PacketCache,
     frame: GroupFrame<'a>,
     shown: HashSet<NodeKey>,
@@ -127,13 +126,11 @@ pub(crate) fn plan<'a>(
     recorder: LeafRecorder<'_>,
     tree: Presented<'a>,
     dp_to_output: Affine,
-    session: &mut FrameSession,
     cache: &mut PacketCache,
 ) -> Vec<Planned<'a>> {
     let mut walk = Walk {
         recorder,
         dp_to_output,
-        session,
         cache,
         frame: GroupFrame {
             values: None,
@@ -177,7 +174,7 @@ impl<'a> Walk<'_, 'a> {
         }
         let recording = self.recorder.recording(leaf.key, placement);
         let recorded =
-            (self.session).record_retained(|draft| recording.record(leaf.packet.commands(), draft));
+            RetainedLeaf::record(|draft| recording.record(leaf.packet.commands(), draft));
         let retained = match recorded {
             Ok(retained) => retained,
             Err(failure) => {

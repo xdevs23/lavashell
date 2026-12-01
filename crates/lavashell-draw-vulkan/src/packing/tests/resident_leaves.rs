@@ -17,7 +17,7 @@ const MOVING_FROM: [f64; 2] = [160.0, 24.0];
 const PLACED_CARDS: usize = 2;
 const INSTANCE_ORDER_BYTES: usize = PLACED_CARDS * (CARD_QUADS + BAND_EDGE_QUADS) * INDEX_BYTES;
 
-fn card(session: &mut FrameSession, blue: u8) -> Result<RetainedLeaf, DrawError> {
+fn card(blue: u8) -> Result<RetainedLeaf, DrawError> {
     let card = RoundedRect::new(
         PixelRect::from_origin_size(0.0, 0.0, 112.0, 120.0)?,
         CornerRadii::uniform(12.0)?,
@@ -26,7 +26,7 @@ fn card(session: &mut FrameSession, blue: u8) -> Result<RetainedLeaf, DrawError>
         PixelRect::from_origin_size(2.0, 2.0, 108.0, 116.0)?,
         CornerRadii::uniform(10.0)?,
     );
-    session.record_retained(|leaf| {
+    RetainedLeaf::record(|leaf| {
         leaf.fill_rounded_rect(
             card,
             Paint::solid(WorkingColor::from_srgb_u8(42, 48, blue, 255)),
@@ -56,7 +56,7 @@ fn resident_leaves_upload_only_their_instance_order_and_a_leaf_moved_by_whole_pi
             height: extent.height(),
         },
     )?;
-    let (resting, moving) = (card(&mut session, 62)?, card(&mut session, 140)?);
+    let (resting, moving) = (card(62)?, card(140)?);
     let mut frame = |moved_by: u32| -> Result<usize, DeviceTestFailure> {
         let [x, y] = MOVING_FROM;
         let placements = (
@@ -103,7 +103,7 @@ fn a_frame_that_fails_before_its_submission_leaves_the_resident_leaves_as_the_la
             height: extent.height(),
         },
     )?;
-    let (resting, moving) = (card(&mut session, 62)?, card(&mut session, 140)?);
+    let (resting, moving) = (card(62)?, card(140)?);
     let unbound = ExternalImageId::unique();
     let crop = PixelExtent::new(4, 4)?;
     let unbound_image = ImageBrush {
@@ -167,7 +167,7 @@ fn a_resident_leaf_is_packed_again_when_the_external_image_it_draws_is_bound_at_
     )?;
     let image = ExternalImageId::unique();
     let crop = PixelExtent::new(4, 4)?;
-    let leaf = session.record_retained(|leaf| {
+    let leaf = RetainedLeaf::record(|leaf| {
         leaf.draw_image(ImageBrush {
             image: ImageSource::External {
                 image: image.clone(),

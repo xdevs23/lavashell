@@ -19,6 +19,7 @@ use crate::shadow::{RoundedShadow, SHADOW_REACH_SIGMAS};
 use crate::stroke::Stroke;
 use crate::timing::TimingLabel;
 use lavashell_enum_values::enum_with_values;
+use lavashell_ids::UniqueId;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
@@ -44,8 +45,8 @@ enum_with_values! {
     pub const ALL;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct LeafId(u64);
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LeafId(UniqueId);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PrimitiveCommand {
@@ -480,9 +481,23 @@ pub struct RetainedLeaf {
 }
 
 impl RetainedLeaf {
+    pub fn record(build: impl FnOnce(&mut LeafDraft)) -> Result<Self, DrawError> {
+        let mut draft = LeafDraft::default();
+        build(&mut draft);
+        let commands = SceneCommands {
+            entries: &draft.entries,
+        };
+        let drawn_area = commands.drawn_area(AffineTransform::IDENTITY)?;
+        Ok(Self {
+            id: LeafId(UniqueId::new()),
+            drawn_area,
+            entries: draft.entries.into(),
+        })
+    }
+
     #[must_use]
-    pub const fn id(&self) -> LeafId {
-        self.id
+    pub const fn id(&self) -> &LeafId {
+        &self.id
     }
 
     #[must_use]
@@ -599,7 +614,6 @@ impl LeafDraft {
 #[derive(Debug, Default)]
 pub struct FrameSession {
     entries: Vec<SceneEntry>,
-    next_leaf: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -619,24 +633,6 @@ impl FrameSession {
             whole_frame_label: None,
             entries: &mut self.entries,
         }
-    }
-
-    pub fn record_retained(
-        &mut self,
-        build: impl FnOnce(&mut LeafDraft),
-    ) -> Result<RetainedLeaf, DrawError> {
-        let mut draft = LeafDraft::default();
-        build(&mut draft);
-        let commands = SceneCommands {
-            entries: &draft.entries,
-        };
-        let drawn_area = commands.drawn_area(AffineTransform::IDENTITY)?;
-        self.next_leaf += 1;
-        Ok(RetainedLeaf {
-            id: LeafId(self.next_leaf),
-            drawn_area,
-            entries: draft.entries.into(),
-        })
     }
 }
 

@@ -5,8 +5,9 @@ use lavashell_draw::{
     AffineTransform, BackdropBlur, BlurEdgeMode, CanvasBackend, CornerRadii, DrawError, FillRule,
     FramePlanner, FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop,
     GradientStops, Group, HostTarget, InterpolationSpace, LeafDraft, OutputColorSpace, Paint,
-    PathCommand, PathContour, PathData, PixelExtent, PositiveScalar, ReadbackRequest, RoundedRect,
-    RoundedShadow, ShadowInterior, UnitInterval, VectorPoint, WorkingColor, WorkingImage,
+    PathCommand, PathContour, PathData, PixelExtent, PositiveScalar, ReadbackRequest, RetainedLeaf,
+    RoundedRect, RoundedShadow, ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
+    WorkingImage,
 };
 use std::sync::Arc;
 
@@ -137,8 +138,8 @@ fn retained_card(
     session: &mut FrameSession,
     cards: &Cards,
 ) -> Result<[WorkingImage; 2], ReferenceTestFailure> {
-    let badge = session.record_retained(|leaf| cards.draw_badge(leaf))?;
-    let card = session.record_retained(|leaf| {
+    let badge = RetainedLeaf::record(|leaf| cards.draw_badge(leaf))?;
+    let card = RetainedLeaf::record(|leaf| {
         cards.draw_card(leaf, |inner| inner.place_retained(&badge));
     })?;
     planned_and_direct(session, cards, |placed| placed.place_retained(&card))

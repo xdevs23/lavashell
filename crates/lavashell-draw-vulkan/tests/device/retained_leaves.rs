@@ -7,7 +7,7 @@ use lavashell_draw::{
     AffineTransform, BackdropBlur, BlurEdgeMode, DrawError, FillRule, FrameSession, GlyphMaskKind,
     GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group, ImageSampling,
     InterpolationSpace, Paint, PathCommand, PathContour, PathData, PixelExtent, PositiveScalar,
-    RoundedShadow, ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
+    RetainedLeaf, RoundedShadow, ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
 };
 use std::sync::Arc;
 
@@ -84,7 +84,7 @@ fn vulkan_draws_nested_retained_leaves_placed_twice_at_fractional_offsets_like_t
     let translucent = Group::with_opacity(UnitInterval::new(0.7)?);
     let (fill, star) = (gradient()?, star()?);
     let mut session = FrameSession::default();
-    let badge = session.record_retained(|leaf| {
+    let badge = RetainedLeaf::record(|leaf| {
         leaf.rounded_shadow(shadow);
         leaf.draw_glyphs(Arc::clone(&line), ink());
         programs.run(leaf, dimmed, ProgramInput::Coverage);
@@ -97,7 +97,7 @@ fn vulkan_draws_nested_retained_leaves_placed_twice_at_fractional_offsets_like_t
         })
         .collect::<Result<Vec<_>, DrawError>>()?;
     let badge_at = AffineTransform::translation(24.5, 1.25)?;
-    let card_leaf = session.record_retained(|leaf| {
+    let card_leaf = RetainedLeaf::record(|leaf| {
         leaf.fill_rounded_rect(card, fill.clone());
         leaf.fill_band(ring, hole, solid(240, 200, 60, 230));
         leaf.grouped(translucent.clone(), |group| {

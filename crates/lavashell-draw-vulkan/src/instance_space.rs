@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct LeafKey {
     pub(crate) id: LeafId,
     pub(crate) occurrence: usize,
@@ -98,8 +98,8 @@ impl InstanceSpace {
         }
     }
 
-    pub(crate) fn take_leaf(&mut self, key: LeafKey) -> Option<ResidentLeaf> {
-        self.drawing.leaves.remove(&key)
+    pub(crate) fn take_leaf(&mut self, key: &LeafKey) -> Option<ResidentLeaf> {
+        self.drawing.leaves.remove(key)
     }
 
     pub(crate) fn hold_leaf(&mut self, key: LeafKey, leaf: ResidentLeaf) {

@@ -11,7 +11,7 @@ use crate::geometry::{AffineTransform, CornerRadii, PixelExtent, PixelRect, Roun
 use crate::paint::Paint;
 use crate::program::{DestinationBlur, Program, ProgramCall, ReadsDestination};
 use crate::scalar::{NonNegativeScalar, PositiveScalar, UnitInterval};
-use crate::scene::{BackdropBlur, FrameSession, Group, LeafDraft};
+use crate::scene::{BackdropBlur, FrameSession, Group, LeafDraft, RetainedLeaf};
 use crate::shape::RoundedRectShape;
 use crate::timing::TimingLabel;
 
@@ -703,7 +703,7 @@ fn a_plan_records_each_drawn_retained_leaf_with_its_ops_and_placement()
 -> Result<(), PlanTestFailure> {
     let extent = PixelExtent::new(100, 100)?;
     let mut session = FrameSession::default();
-    let leaf = session.record_retained(|leaf| {
+    let leaf = RetainedLeaf::record(|leaf| {
         if let (Ok(first), Ok(second)) = (sharp(0.0, 0.0, 10.0, 10.0), sharp(20.0, 0.0, 30.0, 10.0))
         {
             leaf.fill_rounded_rect(first, red());
@@ -726,6 +726,16 @@ fn a_plan_records_each_drawn_retained_leaf_with_its_ops_and_placement()
     assert_eq!(planned.ops(), 1..3);
     assert_eq!(planned.placement().offset(), [40, 30]);
     assert_eq!(planned.placement().clip(), None);
+    Ok(())
+}
+
+#[test]
+fn two_leaves_recorded_from_the_same_commands_have_different_ids() -> Result<(), PlanTestFailure> {
+    let square = sharp(0.0, 0.0, 10.0, 10.0)?;
+    let record = || RetainedLeaf::record(|leaf| leaf.fill_rounded_rect(square, red()));
+    let (first, second) = (record()?, record()?);
+    assert_ne!(first.id(), second.id());
+    assert_eq!(first.clone().id(), first.id());
     Ok(())
 }
 

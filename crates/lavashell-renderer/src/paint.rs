@@ -136,7 +136,6 @@ impl Painter {
             recorder,
             frame.tree,
             frame.dp_to_output,
-            &mut self.session,
             &mut self.packet_cache,
         );
         let mut draft = self.session.begin(frame.extent);

@@ -132,8 +132,8 @@ pub struct PlannedLeaf {
 
 impl PlannedLeaf {
     #[must_use]
-    pub const fn id(&self) -> LeafId {
-        self.id
+    pub const fn id(&self) -> &LeafId {
+        &self.id
     }
 
     #[must_use]
@@ -615,7 +615,7 @@ impl Planning<'_> {
             self.emit(leaf.commands(), inside, pass)?;
             if scope.leaf.is_none() {
                 self.plan.leaves.push(PlannedLeaf {
-                    id: leaf.id(),
+                    id: leaf.id().clone(),
                     ops: first..self.plan.ops.len(),
                     placement: inside.placement(),
                 });

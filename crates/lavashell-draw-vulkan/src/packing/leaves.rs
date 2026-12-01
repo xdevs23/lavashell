@@ -35,12 +35,12 @@ impl PlacedLeaf {
 }
 
 fn leaf_keys(leaves: &[PlannedLeaf]) -> Vec<LeafKey> {
-    let mut occurrences: HashMap<LeafId, usize> = HashMap::new();
+    let mut occurrences: HashMap<&LeafId, usize> = HashMap::new();
     (leaves.iter())
         .map(|leaf| {
             let occurrence = occurrences.entry(leaf.id()).or_default();
             let key = LeafKey {
-                id: leaf.id(),
+                id: leaf.id().clone(),
                 occurrence: *occurrence,
             };
             *occurrence += 1;
@@ -70,11 +70,11 @@ impl Packing<'_> {
         space: &mut InstanceSpace,
     ) -> Result<(), DrawError> {
         let keys = leaf_keys(plan.leaves());
-        let planned: HashSet<LeafKey> = keys.iter().copied().collect();
+        let planned: HashSet<LeafKey> = keys.iter().cloned().collect();
         space.keep_leaves(|key| planned.contains(key));
         for (index, (leaf, key)) in plan.leaves().iter().zip(keys).enumerate() {
             let ops = &plan.ops()[leaf.ops()];
-            let held = space.take_leaf(key);
+            let held = space.take_leaf(&key);
             let unchanged = (held.as_ref())
                 .and_then(|held| held.packed.clone())
                 .filter(|packed| self.packs_the_same(packed, ops));
