@@ -8,6 +8,7 @@ mod aosp;
 mod buffer_importer;
 mod buffer_sampling;
 mod buffer_sizes;
+mod display_frame_requests;
 #[cfg(target_os = "android")]
 mod display_frames;
 mod error;

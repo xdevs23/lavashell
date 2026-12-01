@@ -68,4 +68,10 @@ pub(crate) enum TestError {
     CreatePipe(#[source] rustix::io::Errno),
     #[error("cannot write into the pipe whose end a test watches")]
     WritePipe(#[source] rustix::io::Errno),
+    #[error("cannot create the event that wakes the reader of display frame requests")]
+    CreateRequestEvent(#[source] rustix::io::Errno),
+    #[error("cannot read the event that wakes the reader of display frame requests")]
+    ReadRequestEvent(#[source] rustix::io::Errno),
+    #[error("cannot poll the event that wakes the reader of display frame requests")]
+    PollRequestEvent(#[source] rustix::io::Errno),
 }

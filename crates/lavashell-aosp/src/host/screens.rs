@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::added_screens::AddedScreens;
 use super::served_screen::{ReleasedSurface, ServedScreen};
+use super::window_timing::WindowTiming;
 use super::{AospError, AospReports};
-use crate::native_window::Presentation;
 use lavashell_core::frame::FrameDemand;
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{CreateRefusal, OutputId, PlatformEvent, SurfaceRequest, SurfaceSpec};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc;
 
 #[derive(Clone, Copy)]
@@ -24,22 +24,24 @@ pub(crate) struct Screens {
     served: BTreeMap<OutputId, ServedScreen>,
     surfaces: BTreeMap<SurfaceId, Created>,
     added: AddedScreens,
-    presentation: Presentation,
+    timing: WindowTiming,
 }
 
 impl Screens {
-    pub(super) fn new(presentation: Presentation, added: AddedScreens) -> Self {
+    pub(super) fn new(timing: WindowTiming, added: AddedScreens) -> Self {
         Self {
             served: BTreeMap::new(),
             surfaces: BTreeMap::new(),
             added,
-            presentation,
+            timing,
         }
     }
 
     pub(crate) fn admit_added(&mut self, reports: &AospReports) {
+        let main = self.added.main();
         for (output, display) in self.added.take() {
-            let screen = ServedScreen::added(output, display, self.presentation, reports);
+            let timing = self.timing.of_screen(output, main);
+            let screen = ServedScreen::added(output, display, timing, reports);
             let _output_ids_are_issued_once = self.served.insert(output, screen);
         }
     }
@@ -103,6 +105,12 @@ impl Screens {
     pub(super) fn frame_main(&self, reports: &AospReports) {
         if let Some(main) = self.served.get(&self.added.main()) {
             main.frame(reports);
+        }
+    }
+
+    pub(super) fn frame_requested(&self, requested: &BTreeSet<SurfaceId>, reports: &AospReports) {
+        for screen in self.served.values() {
+            screen.frame_requested(requested, reports);
         }
     }
 

@@ -2,6 +2,7 @@
 use super::motion::{down, finger, hovering, mouse};
 use crate::host::added_screens::AddedScreens;
 use crate::host::host_window::HostWindow;
+use crate::host::window_timing::WindowTiming;
 use crate::host::{
     AospError, AospHost, AospReports, FrameTimeline, HostMessage, HostScreen, HostState,
     ScreenMessage,
@@ -40,9 +41,11 @@ use lavashell_platform::{
     SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
     WatchEvent, WatchRequest, WindowPlacement, WindowRole,
 };
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+mod display_frames;
 mod first_frames;
 mod frame_timing;
 mod host_display;
@@ -169,7 +172,11 @@ impl Host {
         let reports = reports_sent_to(&sender, &KeptReports::default());
         let (requests, received) = mailbox();
         let added = AddedScreens::new(display);
-        let mut state = HostState::new(Presentation::AtFrameTime, added.clone(), move || {
+        let timing = WindowTiming {
+            presentation: Presentation::AtFrameTime,
+            display_frames: None,
+        };
+        let mut state = HostState::new(timing, added.clone(), move || {
             let _ended_test_reads_nothing = sender.push(Sent::WatchesEnded);
         });
         state.screens.admit_added(&reports);
@@ -432,10 +439,13 @@ fn served(
     drop(requests);
     let (reports, sent, kept) = reports();
     host.serve(|link| {
-        link.serve(PlatformLinks {
-            reports,
-            requests: received,
-        })
+        link.serve(
+            PlatformLinks {
+                reports,
+                requests: received,
+            },
+            None,
+        )
     })??;
     Ok(Served {
         sent: sent.take_arrived()?,
@@ -810,10 +820,13 @@ fn a_run_inside_serve_reports_the_host_and_ends_with_its_requests() -> Result<()
     drop(requests);
     let (reports, sent, _kept) = reports();
     host.clone().serve(|link| {
-        link.serve(PlatformLinks {
-            reports,
-            requests: received,
-        })
+        link.serve(
+            PlatformLinks {
+                reports,
+                requests: received,
+            },
+            None,
+        )
     })??;
     let mut reported = started(configured_locals());
     let square = laid_out(SURFACE, PixelScale::SQUARE, SIDE, SIDE);
@@ -838,10 +851,13 @@ fn the_run_reads_a_frame_time_once_it_handles_that_frame() -> Result<(), TestErr
     let times = host.serve(|link| {
         let clock = link.start_clock()?;
         let before = clock.now();
-        let served = link.serve(PlatformLinks {
-            reports,
-            requests: received,
-        });
+        let served = link.serve(
+            PlatformLinks {
+                reports,
+                requests: received,
+            },
+            None,
+        );
         served.map(|()| (before, clock.now()))
     })??;
     assert_eq!(times, (start, at));
@@ -961,9 +977,9 @@ fn an_animation_speed_change_during_a_run_reports_the_speed_and_the_motion() -> 
 }
 
 #[test]
-fn a_display_frame_makes_the_shown_surface_ready() -> Result<(), TestError> {
+fn a_display_frame_requested_by_the_shown_surface_makes_it_ready() -> Result<(), TestError> {
     let mut host = shown()?;
-    host.handle(HostMessage::DisplayFrame)?;
+    host.handle(HostMessage::DisplayFrame(BTreeSet::from([SURFACE])))?;
     assert_eq!(host.sent()?, [Sent::DisplayReady(SURFACE)]);
     Ok(())
 }
@@ -997,7 +1013,11 @@ fn presentation_of_the_attached_window(presentation: Presentation) -> Result<Vec
         );
     let (requests, received) = mailbox();
     let added = AddedScreens::new(display(Density::ONE));
-    let mut state = HostState::new(presentation, added, || {});
+    let timing = WindowTiming {
+        presentation,
+        display_frames: None,
+    };
+    let mut state = HostState::new(timing, added, || {});
     state.screens.admit_added(&reports);
     let window = HostWindow::display_timed(window(&DisplaySurface::new(SIDE, SIDE)));
     let created = HostMessage::Screen(MAIN_SCREEN, ScreenMessage::SurfaceCreated(window));

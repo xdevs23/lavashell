@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
+use crate::display_frame_requests::DisplayFrameRequest;
 use crate::platform::ndk;
 use lavashell_core::prelude::{FrameTime, PixelSize};
-use lavashell_platform::SurfaceControl;
+use lavashell_platform::{PresentFrame, SurfaceControl};
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ impl Presentation {
 pub struct NativeWindow {
     pub(crate) window: ndk::native_window::NativeWindow,
     presentation: Presentation,
+    display_frame: Option<DisplayFrameRequest>,
 }
 
 impl NativeWindow {
@@ -33,13 +35,19 @@ impl NativeWindow {
         Self {
             window,
             presentation: Presentation::AtOnce,
+            display_frame: None,
         }
     }
 
-    pub(crate) fn presenting(&self, presentation: Presentation) -> Self {
+    pub(crate) fn presenting(
+        &self,
+        presentation: Presentation,
+        display_frame: Option<DisplayFrameRequest>,
+    ) -> Self {
         Self {
+            window: self.window.clone(),
             presentation,
-            ..self.clone()
+            display_frame,
         }
     }
 
@@ -62,5 +70,11 @@ impl SurfaceControl for NativeWindow {
 
     fn presentation_time(&self, frame: &FrameTime) -> Option<Duration> {
         self.presentation.time(frame)
+    }
+
+    fn before_present(&mut self, _frame: &PresentFrame) {
+        if let Some(display_frame) = &self.display_frame {
+            display_frame.request();
+        }
     }
 }

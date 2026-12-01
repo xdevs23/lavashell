@@ -17,6 +17,7 @@ use lavashell_platform::{
     CreateRefusal, DeviceEvent, InputSerial, OutputEvent, OutputId, PlatformRequest, SurfaceEvent,
     SurfaceRequest,
 };
+use std::collections::BTreeSet;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -209,9 +210,9 @@ fn button_presses_on_two_screens_are_reported_with_different_serials() -> Result
 }
 
 #[test]
-fn a_display_frame_makes_only_the_surface_of_the_main_screen_ready() -> Result<(), TestError> {
+fn a_display_frame_makes_ready_only_the_surface_that_requested_it() -> Result<(), TestError> {
     let (mut host, _car) = shown_on_both_screens()?;
-    host.handle(HostMessage::DisplayFrame)?;
+    host.handle(HostMessage::DisplayFrame(BTreeSet::from([SURFACE])))?;
     assert_eq!(host.sent()?, [Sent::DisplayReady(SURFACE)]);
     Ok(())
 }

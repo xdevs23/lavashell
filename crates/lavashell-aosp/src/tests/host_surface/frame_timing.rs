@@ -153,10 +153,13 @@ fn the_clock_of_a_display_host_reads_the_monotonic_clock_of_the_device() -> Resu
         let (requests, received) = mailbox();
         drop(requests);
         let (reports, _sent, _kept) = reports();
-        let served = link.serve(PlatformLinks {
-            reports,
-            requests: received,
-        });
+        let served = link.serve(
+            PlatformLinks {
+                reports,
+                requests: received,
+            },
+            None,
+        );
         served.map(|()| in_run)
     })??;
     let after = read_monotonic_clock()?;

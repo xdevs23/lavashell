@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 pub(crate) mod added_screens;
+mod display_frame_delivery;
 mod error;
 mod frame_times;
 pub(crate) mod host_window;
@@ -9,12 +10,15 @@ pub(crate) mod screens;
 pub(crate) mod served_screen;
 mod surface_in_window;
 mod watches;
+pub(crate) mod window_timing;
 
+pub(crate) use display_frame_delivery::DisplayFrameDelivery;
 pub use error::AospError;
 pub use screen::HostScreen;
 pub(crate) use screen::ScreenMessage;
 pub use watches::WatchError;
 
+use crate::display_frame_requests::DisplayFrameRequests;
 #[cfg(target_os = "android")]
 use crate::display_frames::DisplayFrames;
 use crate::input::{InputSerials, MotionEvent, TouchSeats};
@@ -30,15 +34,18 @@ use added_screens::AddedScreens;
 use frame_times::FrameTimes;
 use lavashell_actor::{Clock, Closed, SteppedClock, lock_ignoring_poison, lock_unpoisoned};
 use lavashell_core::platform::AnimationSpeed;
+use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{
     InputRequest, OutputId, PlatformLinks, PlatformRequest, Reports, StreamTask,
 };
 use lavashell_renderer::Painter;
 use screens::Screens;
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use watches::HostWatches;
+use window_timing::WindowTiming;
 
 pub(crate) type AospReports = Reports<NativeWindow, AospBackend>;
 pub(crate) type AospLinks = PlatformLinks<NativeWindow, AospBackend>;
@@ -49,7 +56,7 @@ pub(crate) enum HostMessage {
     Screen(OutputId, ScreenMessage),
     Motion(OutputId, MotionEvent),
     TimelineFrame { clock: SteppedClock, at: Duration },
-    DisplayFrame,
+    DisplayFrame(BTreeSet<SurfaceId>),
     Failed(AospError),
     ConfigurationChanged(HostConfiguration),
     AnimationSpeedChanged(AnimationSpeed),
@@ -85,10 +92,19 @@ impl HostLink {
 
     #[cfg(target_os = "android")]
     pub(crate) fn start_display_frames(&self) -> Result<Option<DisplayFrames>, AospError> {
-        self.channel.frames.start(&self.channel.sender)
+        let failures = self.channel.sender.clone();
+        (self.channel.frames).start(self.display_frame_delivery(), failures)
     }
 
-    pub(crate) fn serve(self, links: AospLinks) -> Result<(), AospError> {
+    pub(crate) fn display_frame_delivery(&self) -> DisplayFrameDelivery {
+        DisplayFrameDelivery(self.channel.sender.clone())
+    }
+
+    pub(crate) fn serve(
+        self,
+        links: AospLinks,
+        display_frames: Option<DisplayFrameRequests>,
+    ) -> Result<(), AospError> {
         let Self { start, channel } = self;
         let HostStart {
             messages,
@@ -98,7 +114,11 @@ impl HostLink {
         let PlatformLinks { reports, requests } = links;
         let poller_ended = channel.sender.clone();
         let presentation = channel.frames.presentation();
-        let mut state = HostState::new(presentation, channel.added.clone(), move || {
+        let timing = WindowTiming {
+            presentation,
+            display_frames,
+        };
+        let mut state = HostState::new(timing, channel.added.clone(), move || {
             let _ended_run_reads_nothing = poller_ended.send(HostMessage::WatchesEnded);
         });
         state.screens.admit_added(&reports);
@@ -141,12 +161,12 @@ pub(crate) struct HostState {
 
 impl HostState {
     pub(crate) fn new(
-        presentation: Presentation,
+        timing: WindowTiming,
         added: AddedScreens,
         watches_ended: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         Self {
-            screens: Screens::new(presentation, added),
+            screens: Screens::new(timing, added),
             watches: HostWatches::new(watches_ended),
             touch_seats: TouchSeats::default(),
             input_serials: InputSerials::default(),
@@ -180,7 +200,9 @@ impl HostState {
                 clock.advance_to(at);
                 self.screens.frame_main(reports);
             }
-            HostMessage::DisplayFrame => self.screens.frame_main(reports),
+            HostMessage::DisplayFrame(requested) => {
+                self.screens.frame_requested(&requested, reports);
+            }
             HostMessage::Failed(error) => return Err(error),
             HostMessage::ConfigurationChanged(configuration) => {
                 report_configuration(configuration, reports);

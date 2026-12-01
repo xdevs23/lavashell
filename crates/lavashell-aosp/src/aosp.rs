@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::display_frames::DisplayFrames;
 use crate::host::{AospError, AospLinks, HostLink};
 use crate::native_window::NativeWindow;
 use crate::presentation::{AospBackend, AospPresentation};
@@ -55,7 +56,8 @@ impl Platform for Aosp {
     }
 
     fn serve(self, links: AospLinks) -> Result<(), AospError> {
-        let _display_frames = self.link.start_display_frames()?;
-        self.link.serve(links)
+        let display_frames = self.link.start_display_frames()?;
+        let requests = display_frames.as_ref().map(DisplayFrames::requests);
+        self.link.serve(links, requests)
     }
 }

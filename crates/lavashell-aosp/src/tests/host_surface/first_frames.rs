@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{HOST_ANIMATION_SPEED, configuration, display, window};
-use crate::host::{AospError, AospHost, HostLink, HostScreen};
+use crate::display_frame_requests::{
+    DisplayFrameRequests, NextFrameCallback, RequestedDisplayFrames, display_frame_requests,
+};
+use crate::host::{AospError, AospHost, DisplayFrameDelivery, HostLink, HostScreen};
 use crate::native_window::NativeWindow;
 use crate::platform::{AospBackend, DisplaySurface, SIDE, TestError};
 use crate::settings::HostConfiguration;
@@ -16,13 +19,14 @@ use lavashell_draw::PathData;
 use lavashell_platform::{
     Attach, Backend, Capability, Connection, Drawn, FrameOutcome, HostFacts, Platform,
     PlatformLinks, PresentFrame, Reattach, RendererBackend, RendererSetup, Reports, StreamTask,
-    SurfaceContents, SurfaceRenderer,
+    SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::SystemFonts;
 use lavashell_renderer_vulkan::VulkanWindow;
 use lavashell_runtime::view_messages::{self, MessageSender};
 use lavashell_runtime::window::Window;
 use lavashell_runtime::{App, RunError, SetupError};
+use rustix::io::Errno;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::panic;
@@ -32,7 +36,12 @@ use std::time::Duration;
 
 const BACKGROUND: Color = Color::WHITE;
 
-struct DrawingBackend(mpsc::Sender<NativeWindow>);
+struct DrawnInto {
+    control: NativeWindow,
+    viewport: ScaledViewport,
+}
+
+struct DrawingBackend(mpsc::Sender<DrawnInto>);
 
 impl Backend for DrawingBackend {
     type Surface = VulkanWindow;
@@ -61,7 +70,7 @@ struct AttachedWindow {
 }
 
 struct DrawingRenderer {
-    drawn_into: mpsc::Sender<NativeWindow>,
+    drawn_into: mpsc::Sender<DrawnInto>,
     attached: BTreeMap<SurfaceId, AttachedWindow>,
 }
 
@@ -136,7 +145,12 @@ impl SurfaceRenderer<NativeWindow, VulkanWindow, AospStreams> for DrawingRendere
     ) -> Result<Drawn, DrawingError> {
         let attached = (self.attached.get_mut(&surface)).ok_or(DrawingError::NoWindow(surface))?;
         attached.drawn_at = Some(frame.scaled_viewport);
-        let _test_reads_no_more_frames = self.drawn_into.send(attached.window.clone());
+        attached.window.before_present(&frame);
+        let drawn = DrawnInto {
+            control: attached.window.clone(),
+            viewport: frame.scaled_viewport,
+        };
+        let _test_reads_no_more_frames = self.drawn_into.send(drawn);
         Ok(Drawn::unmeasured(FrameOutcome::Shown))
     }
 
@@ -164,11 +178,15 @@ impl SurfaceRenderer<NativeWindow, VulkanWindow, AospStreams> for DrawingRendere
     }
 }
 
-struct DrawnAosp(HostLink);
+struct DrawnAosp {
+    link: HostLink,
+    display_frames: DisplayFrameRequests,
+}
 
 struct DrawnSetup {
     link: HostLink,
-    drawn_into: mpsc::Sender<NativeWindow>,
+    drawn_into: mpsc::Sender<DrawnInto>,
+    display_frames: DisplayFrameRequests,
 }
 
 impl Platform for DrawnAosp {
@@ -177,7 +195,13 @@ impl Platform for DrawnAosp {
     type Backend = DrawingBackend;
     type Control = NativeWindow;
 
-    fn connect(DrawnSetup { link, drawn_into }: DrawnSetup) -> Result<Connection<Self>, AospError> {
+    fn connect(
+        DrawnSetup {
+            link,
+            drawn_into,
+            display_frames,
+        }: DrawnSetup,
+    ) -> Result<Connection<Self>, AospError> {
         Ok(Connection {
             host: HostFacts {
                 outputs: vec![link.main_screen()],
@@ -186,7 +210,10 @@ impl Platform for DrawnAosp {
             clock: link.start_clock()?,
             backend: Some(DrawingBackend(drawn_into)),
             pipeline_cache: None,
-            platform: Self(link),
+            platform: Self {
+                link,
+                display_frames,
+            },
         })
     }
 
@@ -210,7 +237,10 @@ impl Platform for DrawnAosp {
             streams,
             clock,
         };
-        self.0.serve(PlatformLinks { reports, requests })
+        (self.link).serve(
+            PlatformLinks { reports, requests },
+            Some(self.display_frames),
+        )
     }
 }
 
@@ -230,13 +260,39 @@ enum FirstFrameError {
     Warnings(#[from] TestError),
     #[error("the run of the test never started")]
     NotRun,
+    #[error("the stand-in display of the test cannot create the requests for its frames")]
+    CreateRequestEvent(#[source] Errno),
+    #[error("the stand-in display of the test cannot read the event that wakes it")]
+    ReadRequestEvent(#[source] Errno),
+    #[error("a frame was drawn without requesting the display frame after it, which {0:?}")]
+    NoDisplayFrameRequested(NextFrameCallback),
+}
+
+struct StandInDisplay {
+    requested: RequestedDisplayFrames,
+    delivery: DisplayFrameDelivery,
+}
+
+impl StandInDisplay {
+    fn deliver_requested_frame(&mut self) -> Result<(), FirstFrameError> {
+        match (self.requested.take_woken()).map_err(FirstFrameError::ReadRequestEvent)? {
+            NextFrameCallback::Post => {
+                self.delivery.deliver(self.requested.take_due());
+                Ok(())
+            }
+            unrequested @ (NextFrameCallback::AlreadyPosted | NextFrameCallback::Unneeded) => {
+                Err(FirstFrameError::NoDisplayFrameRequested(unrequested))
+            }
+        }
+    }
 }
 
 struct PhoneActivity {
     host: AospHost,
     screen: HostScreen,
     background: MessageSender<Color>,
-    drawn_into: mpsc::Receiver<NativeWindow>,
+    drawn_into: mpsc::Receiver<DrawnInto>,
+    display: StandInDisplay,
 }
 
 impl PhoneActivity {
@@ -251,14 +307,14 @@ impl PhoneActivity {
         Ok(self.background.send(BACKGROUND)?)
     }
 
-    fn launch_cold(&self, surface: &DisplaySurface) -> Result<(), FirstFrameError> {
+    fn launch_cold(&mut self, surface: &DisplaySurface) -> Result<(), FirstFrameError> {
         self.screen.surface_created(window(surface));
         self.report_unchanged_settings()?;
         self.screen.surface_changed();
         self.await_frame_drawn_into(surface)
     }
 
-    fn launch_hot(&self, surface: &DisplaySurface) -> Result<(), FirstFrameError> {
+    fn launch_hot(&mut self, surface: &DisplaySurface) -> Result<(), FirstFrameError> {
         self.report_unchanged_settings()?;
         self.screen.surface_created(window(surface));
         self.report_unchanged_settings()?;
@@ -266,17 +322,42 @@ impl PhoneActivity {
         self.await_frame_drawn_into(surface)
     }
 
-    fn await_frame_drawn_into(&self, surface: &DisplaySurface) -> Result<(), FirstFrameError> {
+    fn resize(&self, surface: &DisplaySurface, width: i32, height: i32) {
+        surface.resize(width, height);
+        self.screen.surface_changed();
+    }
+
+    fn await_frame_drawn_into(&mut self, surface: &DisplaySurface) -> Result<(), FirstFrameError> {
         let awaited = surface.window();
-        (self.drawn_into.iter())
-            .find(|drawn| drawn.window == awaited)
-            .map(|_drawn| ())
-            .ok_or(FirstFrameError::NotDrawn)
+        self.await_drawn(|drawn| drawn.control.window == awaited)
+    }
+
+    fn await_frame_drawn_at_its_size(
+        &mut self,
+        surface: &DisplaySurface,
+    ) -> Result<(), FirstFrameError> {
+        let awaited = surface.window();
+        let size = window(surface).size().map_err(TestError::from)?;
+        self.await_drawn(|drawn| {
+            drawn.control.window == awaited
+                && drawn.viewport.buffer_size().is_ok_and(|at| at == size)
+        })
+    }
+
+    fn await_drawn(&mut self, awaited: impl Fn(&DrawnInto) -> bool) -> Result<(), FirstFrameError> {
+        for drawn in &self.drawn_into {
+            self.display.deliver_requested_frame()?;
+            if awaited(&drawn) {
+                return Ok(());
+            }
+        }
+        Err(FirstFrameError::NotDrawn)
     }
 }
 
 fn run_phone(
-    activity: impl FnOnce(&PhoneActivity) -> Result<(), FirstFrameError> + Send + 'static,
+    before_run: impl FnOnce(&PhoneActivity),
+    activity: impl FnOnce(&mut PhoneActivity) -> Result<(), FirstFrameError> + Send + 'static,
 ) -> Result<(), FirstFrameError> {
     let (host, screen) = AospHost::new(
         display(Density::ONE),
@@ -296,16 +377,29 @@ fn run_phone(
         );
     })?;
     let (drawn_into, drawn) = mpsc::channel();
-    let phone_activity = PhoneActivity {
-        host: host.clone(),
-        screen,
-        background,
-        drawn_into: drawn,
-    };
-    let activity_thread = thread::spawn(move || activity(&phone_activity));
-    let ran = host.serve(|link| {
-        let setup = DrawnSetup { link, drawn_into };
-        lavashell_runtime::run::<DrawnAosp>(app, SystemFonts::default(), setup)
+    let (display_frames, requested) =
+        display_frame_requests().map_err(FirstFrameError::CreateRequestEvent)?;
+    let activity_host = host.clone();
+    let (ran, activity_thread) = host.serve(|link| {
+        let mut phone_activity = PhoneActivity {
+            host: activity_host,
+            screen,
+            background,
+            drawn_into: drawn,
+            display: StandInDisplay {
+                requested,
+                delivery: link.display_frame_delivery(),
+            },
+        };
+        before_run(&phone_activity);
+        let activity_thread = thread::spawn(move || activity(&mut phone_activity));
+        let setup = DrawnSetup {
+            link,
+            drawn_into,
+            display_frames,
+        };
+        let ran = lavashell_runtime::run::<DrawnAosp>(app, SystemFonts::default(), setup);
+        (ran, activity_thread)
     })?;
     let launched = activity_thread
         .join()
@@ -315,22 +409,26 @@ fn run_phone(
 }
 
 fn warnings_of_phone_run(
-    activity: impl FnOnce(&PhoneActivity) -> Result<(), FirstFrameError> + Send + 'static,
+    before_run: impl FnOnce(&PhoneActivity),
+    activity: impl FnOnce(&mut PhoneActivity) -> Result<(), FirstFrameError> + Send + 'static,
 ) -> Result<Vec<String>, FirstFrameError> {
     let mut ran = None;
     let warned = warnings(|| {
-        ran = Some(run_phone(activity));
+        ran = Some(run_phone(before_run, activity));
         Ok(())
     })?;
     ran.ok_or(FirstFrameError::NotRun)??;
     Ok(warned)
 }
 
+fn nothing_before_the_run(_activity: &PhoneActivity) {}
+
 #[test]
 fn a_static_view_is_drawn_into_the_window_of_a_cold_launch_without_a_display_frame()
 -> Result<(), FirstFrameError> {
-    let warned =
-        warnings_of_phone_run(|activity| activity.launch_cold(&DisplaySurface::new(SIDE, SIDE)))?;
+    let warned = warnings_of_phone_run(nothing_before_the_run, |activity| {
+        activity.launch_cold(&DisplaySurface::new(SIDE, SIDE))
+    })?;
     assert_eq!(warned, Vec::<String>::new());
     Ok(())
 }
@@ -338,10 +436,43 @@ fn a_static_view_is_drawn_into_the_window_of_a_cold_launch_without_a_display_fra
 #[test]
 fn a_static_view_is_drawn_into_the_new_window_of_a_hot_launch_after_the_last_one_was_destroyed()
 -> Result<(), FirstFrameError> {
-    let warned = warnings_of_phone_run(|activity| {
+    let warned = warnings_of_phone_run(nothing_before_the_run, |activity| {
         activity.launch_cold(&DisplaySurface::new(SIDE, SIDE))?;
         activity.screen.surface_destroyed();
         activity.launch_hot(&DisplaySurface::new(SIDE, SIDE))
+    })?;
+    assert_eq!(warned, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_window_shown_before_it_changes_is_drawn_at_its_changed_size_after_the_display_frame_its_first_frame_requested()
+-> Result<(), FirstFrameError> {
+    let surface = DisplaySurface::new(SIDE, SIDE);
+    let created = window(&surface);
+    let warned = warnings_of_phone_run(
+        move |activity| activity.screen.surface_created(created),
+        move |activity| {
+            activity.await_frame_drawn_into(&surface)?;
+            activity.resize(&surface, SIDE, SIDE / 2);
+            activity.await_frame_drawn_at_its_size(&surface)
+        },
+    )?;
+    assert_eq!(warned, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_resumed_window_is_drawn_at_its_changed_size_after_the_display_frame_its_first_frame_requested()
+-> Result<(), FirstFrameError> {
+    let warned = warnings_of_phone_run(nothing_before_the_run, |activity| {
+        activity.launch_cold(&DisplaySurface::new(SIDE, SIDE))?;
+        activity.screen.surface_destroyed();
+        let resumed = DisplaySurface::new(SIDE, SIDE);
+        activity.screen.surface_created(window(&resumed));
+        activity.await_frame_drawn_into(&resumed)?;
+        activity.resize(&resumed, SIDE, SIDE / 2);
+        activity.await_frame_drawn_at_its_size(&resumed)
     })?;
     assert_eq!(warned, Vec::<String>::new());
     Ok(())

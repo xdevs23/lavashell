@@ -3,10 +3,11 @@ use super::host_window::HostWindow;
 use super::screen::ScreenMessage;
 use super::screens::Created;
 use super::surface_in_window::SurfaceInWindow;
+use super::window_timing::ScreenTiming;
 use super::{AospError, AospReports};
 use crate::input::{MotionEvent, MotionTranslator, ShownSurface};
 use crate::layout_size::LayoutSize;
-use crate::native_window::{NativeWindow, Presentation};
+use crate::native_window::NativeWindow;
 use crate::output::HostDisplay;
 use crate::platform::vulkan_window;
 use lavashell_core::frame::FrameDemand;
@@ -18,6 +19,7 @@ use lavashell_platform::{
     CreateRefusal, InputSerial, OutputEvent, OutputId, PlatformEvent, Role, SurfaceAttachment,
     SurfaceEvent, SurfaceSpec, TimingEvent,
 };
+use std::collections::BTreeSet;
 use std::sync::mpsc;
 
 #[derive(Default)]
@@ -97,7 +99,7 @@ pub(crate) struct ServedScreen {
     removed: bool,
     surface: RuntimeSurface,
     window: Option<HostWindow>,
-    presentation: Presentation,
+    timing: ScreenTiming,
     layout_size: Option<LayoutSize>,
     translator: MotionTranslator,
     destroying: Vec<mpsc::SyncSender<()>>,
@@ -107,7 +109,7 @@ impl ServedScreen {
     pub(crate) fn added(
         output: OutputId,
         display: HostDisplay,
-        presentation: Presentation,
+        timing: ScreenTiming,
         reports: &AospReports,
     ) -> Self {
         reports.report(OutputEvent::Added(output));
@@ -117,7 +119,7 @@ impl ServedScreen {
             removed: false,
             surface: RuntimeSurface::Absent,
             window: None,
-            presentation,
+            timing,
             layout_size: None,
             translator: MotionTranslator::new(output),
             destroying: Vec::new(),
@@ -263,6 +265,12 @@ impl ServedScreen {
         }
     }
 
+    pub(crate) fn frame_requested(&self, requested: &BTreeSet<SurfaceId>, reports: &AospReports) {
+        if (self.surface.id()).is_some_and(|surface| requested.contains(&surface)) {
+            self.frame(reports);
+        }
+    }
+
     pub(crate) fn report_frame_demand(&mut self, demand: FrameDemand) {
         self.surface.record_demand(demand);
         if let Some(window) = &self.window {
@@ -341,7 +349,7 @@ impl ServedScreen {
         };
         let native = &host_window.native;
         let size = window_size(native)?;
-        let control = native.presenting(self.presentation);
+        let control = self.timing.control(native, *surface);
         let attach = spec.attach(*surface, vulkan_window(native), control);
         reports.attach(SurfaceAttachment::Attach(Box::new(attach)));
         let window = display_filling_window(&spec.role);

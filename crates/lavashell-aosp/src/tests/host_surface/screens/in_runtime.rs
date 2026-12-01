@@ -64,7 +64,7 @@ impl Platform for RuntimeAosp {
             streams,
             clock,
         };
-        self.0.serve(PlatformLinks { reports, requests })
+        self.0.serve(PlatformLinks { reports, requests }, None)
     }
 }
 

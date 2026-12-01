@@ -41,10 +41,13 @@ fn asked_during_and_after_a_run(host: &AospHost, display_timing: bool) -> Result
     let served = host.clone();
     let run = thread::spawn(move || {
         served.serve(|link| {
-            link.serve(PlatformLinks {
-                reports,
-                requests: received,
-            })
+            link.serve(
+                PlatformLinks {
+                    reports,
+                    requests: received,
+                },
+                None,
+            )
         })
     });
     let during_the_run = host.presentation_timing();

@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::AospError;
-#[cfg(target_os = "android")]
-use super::HostMessage;
 use super::monotonic_clock::MonotonicClock;
+#[cfg(target_os = "android")]
+use super::{DisplayFrameDelivery, HostMessage};
 #[cfg(target_os = "android")]
 use crate::display_frames::DisplayFrames;
 use crate::native_window::Presentation;
 use lavashell_actor::{Clock, SteppedClock};
-#[cfg(target_os = "android")]
-use std::ops::ControlFlow;
 use std::sync::Arc;
 #[cfg(target_os = "android")]
 use std::sync::mpsc;
@@ -38,20 +36,14 @@ impl FrameTimes {
     #[cfg(target_os = "android")]
     pub(super) fn start(
         &self,
-        wake: &mpsc::Sender<HostMessage>,
+        delivery: DisplayFrameDelivery,
+        failures: mpsc::Sender<HostMessage>,
     ) -> Result<Option<DisplayFrames>, AospError> {
         let Self::Display = self else {
             return Ok(None);
         };
-        let (frames, failures) = (wake.clone(), wake.clone());
         let started = DisplayFrames::start(
-            move || {
-                if frames.send(HostMessage::DisplayFrame).is_ok() {
-                    ControlFlow::Continue(())
-                } else {
-                    ControlFlow::Break(())
-                }
-            },
+            move |requested| delivery.deliver(requested),
             move |error| {
                 let _ended_run_reads_nothing = failures.send(HostMessage::Failed(error.into()));
             },
