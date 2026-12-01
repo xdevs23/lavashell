@@ -405,6 +405,11 @@ fn x_range(edge: Edge, top: f32, bottom: f32) -> vec2<f32> {
     return range;
 }
 
+fn crossing_can_change_span(first: vec2<f32>, second: vec2<f32>, span: vec2<f32>) -> bool {
+    let overlap = vec2<f32>(max(first.x, second.x), min(first.y, second.y));
+    return overlap.x <= overlap.y && max(first.y, second.y) > span.x && min(first.x, second.x) < span.y;
+}
+
 fn column_crossings(edge: Edge, column: f32, top: f32, bottom: f32) -> vec2<f32> {
     var crossings = vec2<f32>(bottom);
     if (is_line(edge)) {
@@ -446,7 +451,7 @@ fn area_left_of_within(edge: Edge, top: f32, bottom: f32, span: vec2<f32>) -> f3
     return area;
 }
 
-fn next_event(regions: Regions, count: u32, top: f32, before: f32) -> f32 {
+fn next_event(regions: Regions, count: u32, span: vec2<f32>, top: f32, before: f32) -> f32 {
     var next = before;
     for (var first_region = 0u; first_region < count; first_region++) {
         let region = region_at(regions, first_region);
@@ -460,6 +465,7 @@ fn next_event(regions: Regions, count: u32, top: f32, before: f32) -> f32 {
                 continue;
             }
             next = min(next, first.rows.y);
+            let first_reach = x_range(first.edge, top, next);
             let skips_own_pieces = region.kind == REGION_CONVEX;
             for (var second_region = first_region; second_region < count; second_region++) {
                 if (second_region == first_region && skips_own_pieces) {
@@ -469,7 +475,8 @@ fn next_event(regions: Regions, count: u32, top: f32, before: f32) -> f32 {
                 let start = select(0u, index + 1u, second_region == first_region);
                 for (var second_index = start; second_index < edge_count(other); second_index++) {
                     let second = region_edge(other, second_index);
-                    if (second.rows.x < second.rows.y && second.rows.x <= top && second.rows.y > top) {
+                    if (second.rows.x < second.rows.y && second.rows.x <= top && second.rows.y > top
+                        && crossing_can_change_span(first_reach, x_range(second.edge, top, next), span)) {
                         next = first_crossing(first.edge, second.edge, top, next);
                     }
                 }
@@ -575,7 +582,7 @@ fn covered_area(regions: Regions, pixel: vec4<f32>) -> f32 {
     var area = 0.0;
     var top = domain.y;
     for (var strip = 0u; top < domain.w && strip < strips; strip++) {
-        let event = next_event(regions, count, top, domain.w);
+        let event = next_event(regions, count, span, top, domain.w);
         let bottom = select(domain.w, event, event > top && strip + 1u < strips);
         area += strip_area(regions, count, span, vec2<f32>(top, bottom), holds_beyond);
         top = bottom;
