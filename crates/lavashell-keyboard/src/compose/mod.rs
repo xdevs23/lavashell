@@ -65,6 +65,10 @@ fn keyboard_node<K: Hash + 'static>(
         ui.fail(error);
         return;
     }
+    if let Err(exhausted) = keyboard.presses().serials_left() {
+        ui.fail(exhausted);
+        return;
+    }
     let panel_height = keyboard.settings().panel_height.get();
     let area = Area::new(keyboard.placement(), ui.viewport().size, panel_height);
     let size = area.size;

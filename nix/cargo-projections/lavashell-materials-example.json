@@ -1813,6 +1813,7 @@
           "icu_locale_core",
           "lavashell-build-script",
           "lavashell-core",
+          "lavashell-ids",
           "lavashell-keyboard-layout",
           "lavashell-keyboard-layout-generator",
           "lavashell-test-fixtures",

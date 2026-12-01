@@ -1614,6 +1614,7 @@
           "icu_locale_core",
           "lavashell-build-script",
           "lavashell-core",
+          "lavashell-ids",
           "lavashell-keyboard-layout",
           "lavashell-keyboard-layout-generator",
           "lavashell-test-fixtures",
@@ -3427,7 +3428,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "ffabb6ef4ac8d12090805b0ae749acd2c084e485fb0b831ce6bbc4ac32b9580b"
+      "registry": "54a3417d108ecdd1e58b41918a59ee87dc578ddc068c3a41ca84860deb753750"
     }
   }
 }

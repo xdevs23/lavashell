@@ -152,6 +152,8 @@ pub enum CompositionError {
     TextStyleWithoutText,
     #[error("a component sets a weight on a node placed outside the flow of its parent")]
     WeightOutOfFlow,
+    #[error("a component has used every id it numbers its parts with")]
+    Ids(#[from] IdsExhausted),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

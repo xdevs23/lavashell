@@ -7,20 +7,15 @@ use lavashell_core::platform::KeyRepeat;
 use lavashell_core::prelude::{
     Point, PointerId, PointerInput, PointerPhase, SessionId, State, Timer,
 };
-use std::cell::{Cell, RefCell};
+use lavashell_ids::{IdCounter, IdsExhausted};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub(crate) const LINGER: Duration = Duration::from_millis(80);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PressSerial(u64);
-
-impl PressSerial {
-    fn following(self) -> Self {
-        Self(self.0 + 1)
-    }
-}
 
 struct Press {
     serial: PressSerial,
@@ -45,7 +40,8 @@ pub(crate) struct Presses {
     held: RefCell<Vec<Press>>,
     previews: State<Vec<Preview>>,
     closing: RefCell<BTreeMap<PressSerial, Timer>>,
-    serials: Cell<PressSerial>,
+    serials: RefCell<IdCounter>,
+    exhausted_serials: State<Option<IdsExhausted>>,
 }
 
 impl Presses {
@@ -54,7 +50,8 @@ impl Presses {
             held: RefCell::default(),
             previews: State::new(Vec::new()),
             closing: RefCell::default(),
-            serials: Cell::new(PressSerial::default()),
+            serials: RefCell::default(),
+            exhausted_serials: State::new(None),
         }
     }
 
@@ -68,10 +65,15 @@ impl Presses {
         self.closing.borrow_mut().clear();
     }
 
-    fn next_serial(&self) -> PressSerial {
-        let serial = self.serials.get().following();
-        self.serials.set(serial);
-        serial
+    pub fn serials_left(&self) -> Result<(), IdsExhausted> {
+        self.exhausted_serials.get().map_or(Ok(()), Err)
+    }
+
+    fn next_serial(&self) -> Result<PressSerial, IdsExhausted> {
+        let issued = self.serials.borrow_mut().next_id();
+        issued
+            .map(PressSerial)
+            .inspect_err(|exhausted| self.exhausted_serials.set_if_changed(Some(*exhausted)))
     }
 }
 
@@ -106,7 +108,9 @@ impl Keyboard {
         let Some(snapshot) = self.snapshot() else {
             return;
         };
-        let serial = self.presses().next_serial();
+        let Ok(serial) = self.presses().next_serial() else {
+            return;
+        };
         let (platform, session) = (&snapshot.platform, snapshot.session.id);
         if key.acts_on_press() {
             self.type_held();
