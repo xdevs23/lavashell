@@ -9,6 +9,13 @@ fn ids_count_up_from_zero() {
 }
 
 #[test]
+fn the_first_id_issued_on_creation_is_zero_and_the_counter_goes_on_after_it() {
+    let (first, mut ids) = IdCounter::issue_first();
+    assert_eq!(first, 0);
+    assert_eq!(ids.next_id(), Ok(1));
+}
+
+#[test]
 fn the_largest_id_is_the_last_one_handed_out() {
     let mut ids = IdCounter {
         last: Some(u64::MAX - 1),
