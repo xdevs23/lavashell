@@ -13,7 +13,10 @@ use lavashell_draw::{
     PixelRect, PrimitiveOp, PrimitivePaint, PrimitiveShape, RoundedRectShape, ShapeId, TargetStart,
     UnitInterval, WorkingTargetId,
 };
+use std::f64::consts::FRAC_1_SQRT_2;
 use std::ops::Range;
+
+const INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS: f64 = 1.0 - FRAC_1_SQRT_2;
 
 #[derive(Clone, Debug)]
 pub(super) struct OpPiece {
@@ -296,8 +299,17 @@ fn covered_hole(inner: &RoundedRectShape) -> Option<PixelRect> {
     }
     let rect = inner.rect();
     let radii = inner.radii().clockwise_from_top_left();
-    let reach_x = radii.iter().map(|radius| radius.x()).fold(0.0, f64::max) * m0.abs() + 1.0;
-    let reach_y = radii.iter().map(|radius| radius.y()).fold(0.0, f64::max) * m3.abs() + 1.0;
+    let inset = |largest_radius: f64, scale: f64| {
+        largest_radius * scale.abs() * INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS + 1.0
+    };
+    let reach_x = inset(
+        radii.iter().map(|radius| radius.x()).fold(0.0, f64::max),
+        m0,
+    );
+    let reach_y = inset(
+        radii.iter().map(|radius| radius.y()).fold(0.0, f64::max),
+        m3,
+    );
     let [x0, x1] = [m0 * rect.min_x() + m4, m0 * rect.max_x() + m4];
     let [y0, y1] = [m3 * rect.min_y() + m5, m3 * rect.max_y() + m5];
     let hole = PixelRect::from_edges(
@@ -326,3 +338,6 @@ fn edge_quads(quad: PixelRect, hole: PixelRect) -> Vec<PixelRect> {
     .filter(|edge| !edge.is_empty())
     .collect()
 }
+
+#[cfg(test)]
+mod tests;
