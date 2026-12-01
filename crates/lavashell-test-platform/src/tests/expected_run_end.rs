@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{TestResult, app};
-use crate::{Error, HostScript, NoBackend, TestPlatform};
+use crate::{Error, HostScript, TestPlatform};
 use lavashell_core::prelude::Density;
+use lavashell_platform::NoBackend;
 use lavashell_runtime::{RunError, run};
 use std::cell::Cell;
 use std::rc::Rc;

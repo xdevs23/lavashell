@@ -1474,7 +1474,6 @@
           "lavashell-renderer-vulkan",
           "lavashell-runtime",
           "lavashell-store",
-          "lavashell-test-platform",
           "lavashell-vulkan",
           "log",
           "ndk",
@@ -1992,28 +1991,6 @@
           "tempfile",
           "thiserror 2.0.21",
           "zbus"
-        ]
-      },
-      {
-        "name": "lavashell-test-platform",
-        "version": "0.1.0",
-        "dependencies": [
-          "lavashell-actor",
-          "lavashell-build-script",
-          "lavashell-core",
-          "lavashell-draw",
-          "lavashell-draw-fonts",
-          "lavashell-draw-fonts-fontconfig",
-          "lavashell-draw-glass",
-          "lavashell-draw-image",
-          "lavashell-draw-reference",
-          "lavashell-error-chain",
-          "lavashell-platform",
-          "lavashell-renderer",
-          "lavashell-runtime",
-          "lavashell-store",
-          "lavashell-test-fixtures",
-          "thiserror 2.0.21"
         ]
       },
       {

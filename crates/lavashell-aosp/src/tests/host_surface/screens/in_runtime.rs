@@ -10,12 +10,11 @@ use lavashell_core::platform::ColorScheme;
 use lavashell_core::prelude::{Density, DpExt};
 use lavashell_core::ui::Ui;
 use lavashell_platform::{
-    Backend, Capability, Connection, HostFacts, Platform, PlatformLinks, Reports,
+    Backend, Capability, Connection, HostFacts, NoBackend, Platform, PlatformLinks, Reports,
 };
 use lavashell_renderer::SystemFonts;
 use lavashell_runtime::window::Window;
 use lavashell_runtime::{App, RunError, SetupError};
-use lavashell_test_platform::NoBackend;
 use std::collections::BTreeSet;
 use std::sync::mpsc;
 use std::thread;

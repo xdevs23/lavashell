@@ -32,5 +32,6 @@ thiserror.workspace = true
 lavashell-build-script.workspace = true
 
 [dev-dependencies]
+lavashell-platform = { workspace = true, features = ["test-support"] }
 lavashell-renderer = { workspace = true, features = ["test-support"] }
 lavashell-test-fixtures.workspace = true

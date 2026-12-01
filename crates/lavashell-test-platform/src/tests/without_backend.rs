@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{APP_ID, SIXTY_HERTZ, TestError, TestResult, app_with_window_size};
-use crate::{HostScript, NoBackend, RecordedFrames, TestPlatform};
+use crate::{HostScript, RecordedFrames, TestPlatform};
 use lavashell_core::prelude::{Density, Dp, DpExt, Modifier, Rect, Size, Ui, constant};
 use lavashell_core::units::PositiveDp;
+use lavashell_platform::NoBackend;
 use lavashell_runtime::window::Window;
 use lavashell_runtime::{App, run};
 use std::cell::RefCell;

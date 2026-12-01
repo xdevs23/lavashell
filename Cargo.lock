@@ -2945,7 +2945,6 @@ dependencies = [
  "lavashell-renderer-vulkan",
  "lavashell-runtime",
  "lavashell-store",
- "lavashell-test-platform",
  "lavashell-vulkan",
  "log",
  "ndk",

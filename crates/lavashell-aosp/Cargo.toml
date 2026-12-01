@@ -44,12 +44,11 @@ lavashell-draw-fonts-fontconfig.workspace = true
 lavashell-draw-reference.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
-lavashell-platform.workspace = true
+lavashell-platform = { workspace = true, features = ["test-support"] }
 lavashell-renderer.workspace = true
 lavashell-renderer-vulkan.workspace = true
 lavashell-runtime.workspace = true
 lavashell-store.workspace = true
-lavashell-test-platform.workspace = true
 lavashell-vulkan.workspace = true
 log.workspace = true
 num-traits.workspace = true

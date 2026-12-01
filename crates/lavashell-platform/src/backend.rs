@@ -46,5 +46,10 @@ impl RendererSetup {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+mod stand_in;
+#[cfg(any(test, feature = "test-support"))]
+pub use stand_in::NoBackend;
+
 #[cfg(test)]
 mod tests;
