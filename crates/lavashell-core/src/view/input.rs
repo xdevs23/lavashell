@@ -123,6 +123,7 @@ impl View {
             return;
         }
         if let Some(source) = input.focus_source() {
+            self.end_composition();
             self.redraw |= self.routing.focus.record_source(source);
         }
         if self.key_consumed_by_text_drag(&input) {

@@ -2,6 +2,7 @@
 mod accessibility;
 mod collected;
 mod component;
+mod composition;
 mod crossing;
 mod failure;
 mod field;

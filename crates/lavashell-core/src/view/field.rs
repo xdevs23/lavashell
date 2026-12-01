@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::composition::{Composition, FieldPreedit};
 use super::input_method::Sessions;
 use super::{TextGeometry, TextMeasurer};
 use crate::geometry::{Color, Point, Rect, Scale};
@@ -16,6 +17,7 @@ pub(super) struct TextEditing {
     pub positions: BTreeMap<NodeId, FieldGeometry>,
     pub sessions: Sessions,
     pub sender: TextSender,
+    pub preedit: Option<FieldPreedit>,
 }
 
 impl Default for TextEditing {
@@ -25,6 +27,7 @@ impl Default for TextEditing {
             positions: BTreeMap::new(),
             sessions: Sessions::default(),
             sender: TextSender::new(),
+            preedit: None,
         }
     }
 }
@@ -40,6 +43,7 @@ impl TextEditing {
             commands,
             edits: &mut self.edits,
             positions: &mut self.positions,
+            preedit: self.preedit.as_ref(),
             caret_width,
             device_pixel,
         }
@@ -62,6 +66,7 @@ pub(super) struct FieldPaint<'a> {
     commands: &'a mut Vec<DrawCommand>,
     edits: &'a mut BTreeMap<NodeId, TextEdit>,
     positions: &'a mut BTreeMap<NodeId, FieldGeometry>,
+    preedit: Option<&'a FieldPreedit>,
     caret_width: Dp,
     device_pixel: Dp,
 }
@@ -172,6 +177,35 @@ impl LineLayout {
     }
 }
 
+struct FieldMarks {
+    cursor: Rect,
+    caret_shown: bool,
+    selection: Vec<Rect>,
+    preedit: Vec<Rect>,
+}
+
+impl FieldMarks {
+    fn editing(editing: &TextEdit, geometry: &TextGeometry) -> Self {
+        Self {
+            cursor: geometry.caret_on_line(editing.cursor, editing.line).rect,
+            caret_shown: true,
+            selection: geometry.selection(editing.selection()),
+            preedit: Vec::new(),
+        }
+    }
+
+    fn composing(composition: &Composition, composed: &TextGeometry) -> Self {
+        Self {
+            cursor: composed.caret(composition.caret_index()).rect,
+            caret_shown: composition.cursor.is_some(),
+            selection: (composition.cursor.clone())
+                .map(|cursor| composed.selection(cursor))
+                .unwrap_or_default(),
+            preedit: composed.selection(composition.preedit.clone()),
+        }
+    }
+}
+
 impl FieldPaint<'_> {
     pub fn selectable_text(
         &mut self,
@@ -239,32 +273,48 @@ impl FieldPaint<'_> {
             .entry(node.id)
             .or_insert_with(|| TextEdit::at_end(value));
         editing.clamp_shaped(value, &geometry);
+        let composition = (self.preedit)
+            .filter(|preedit| {
+                preedit.field == node.id
+                    && focus == FieldFocus::Focused
+                    && content.protected().is_none()
+            })
+            .map(|preedit| Composition::of(value, editing.cursor, &preedit.preedit));
+        let composed = composition.map(|composition| {
+            let shaped = lines.shaped(text, &composition.text, None, style, rect);
+            (composition, shaped)
+        });
+        let (shown, marks) = match &composed {
+            Some((composition, shaped)) => (shaped, FieldMarks::composing(composition, shaped)),
+            None => (&geometry, FieldMarks::editing(editing, &geometry)),
+        };
         let dropping = match text_move {
             TextMove::Allowed => editing.drop_caret(),
             TextMove::Forbidden => None,
         };
-        let cursor = geometry.caret_on_line(editing.cursor, editing.line).rect;
-        let caret = dropping.map_or(cursor, |dropping| dropping.rect);
-        let extent = (geometry.carets.iter())
+        let caret = dropping.map_or(marks.cursor, |dropping| dropping.rect);
+        let extent = (shown.carets.iter())
             .map(|c| c.rect.x)
             .fold(Dp::ZERO, Dp::max);
-        let scroll = lines.scroll(editing, &geometry, caret, extent, rect, focus);
-        let selection = geometry.selection(editing.selection());
+        let scroll = lines.scroll(editing, shown, caret, extent, rect, focus);
         self.commands.push(DrawCommand::Save);
         self.commands.push(DrawCommand::Clip {
             rect,
             corners: Corners::default(),
         });
         if focus == FieldFocus::Focused {
-            self.paint_selection_and_caret(node, &selection, caret, rect, scroll);
+            let shown_caret = marks.caret_shown.then_some(caret);
+            self.paint_selection_and_caret(node, &marks.selection, shown_caret, rect, scroll);
         }
+        let shown_text = (composed.as_ref()).map_or(value, |(composition, _)| &composition.text);
         let mut styled = style.clone();
-        if value.is_empty()
+        if shown_text.is_empty()
             && let Some(color) = node.interaction.placeholder
         {
             styled.color = color;
         }
-        let text_rect = lines.text_rect(rect, scroll, extent, &geometry);
+        self.underline(&marks.preedit, styled.color, rect, scroll);
+        let text_rect = lines.text_rect(rect, scroll, extent, shown);
         self.commands.push(match revealed {
             Some(private) => DrawCommand::PrivateText {
                 text: private,
@@ -272,7 +322,12 @@ impl FieldPaint<'_> {
                 style: styled.into(),
             },
             None => DrawCommand::Text {
-                text: if value.is_empty() { placeholder } else { value }.to_string(),
+                text: if shown_text.is_empty() {
+                    placeholder
+                } else {
+                    shown_text
+                }
+                .to_string(),
                 rect: text_rect,
                 style: styled.into(),
             },
@@ -286,10 +341,10 @@ impl FieldPaint<'_> {
                 scroll,
                 scale,
                 caret: Some(Rect::new(
-                    cursor.x,
-                    cursor.y,
+                    marks.cursor.x,
+                    marks.cursor.y,
                     self.caret_width,
-                    cursor.height,
+                    marks.cursor.height,
                 )),
             },
         );
@@ -299,17 +354,30 @@ impl FieldPaint<'_> {
         &mut self,
         node: &Node,
         selection: &[Rect],
-        caret: Rect,
+        caret: Option<Rect>,
         rect: Rect,
         scroll: Point,
     ) {
         if let Some(color) = node.interaction.selection {
             self.highlight(selection, color, rect, scroll);
         }
-        if let Some(color) = node.interaction.caret {
+        if let Some(color) = node.interaction.caret
+            && let Some(caret) = caret
+        {
             let bar = Rect::new(caret.x, caret.y, self.caret_width, caret.height);
             self.highlight(&[bar], color, rect, scroll);
         }
+    }
+
+    fn underline(&mut self, pieces: &[Rect], color: Color, rect: Rect, scroll: Point) {
+        let thickness = self.caret_width;
+        let lines: Vec<Rect> = (pieces.iter())
+            .map(|piece| {
+                let y = piece.y + piece.height - thickness;
+                Rect::new(piece.x, y, piece.width, thickness)
+            })
+            .collect();
+        self.highlight(&lines, color, rect, scroll);
     }
 
     fn highlight(&mut self, rects: &[Rect], color: Color, rect: Rect, scroll: Point) {

@@ -194,6 +194,20 @@ impl TextEdit {
         value.replace_range(range, text);
     }
 
+    pub fn delete_surrounding(&mut self, value: &mut String, before: usize, after: usize) {
+        self.clamp(value);
+        let selection = self.selection();
+        let start = value.ceil_char_boundary(selection.start.saturating_sub(before));
+        let end = value.floor_char_boundary(selection.end.saturating_add(after));
+        value.replace_range(selection.end..end, "");
+        value.replace_range(start..selection.start, "");
+        let removed = selection.start - start;
+        self.cursor -= removed;
+        self.anchor = self.anchor.map(|anchor| anchor - removed);
+        self.goal_x = None;
+        self.line = None;
+    }
+
     pub fn select_all(&mut self, value: &str) {
         self.anchor = Some(0);
         self.cursor = value.len();
@@ -344,5 +358,21 @@ mod tests {
         edit.select_all(&value);
         edit.replace(&mut value, "new");
         assert_eq!(value, "new");
+    }
+
+    #[test]
+    fn deleting_around_the_selection_keeps_it_and_never_splits_a_character() {
+        let mut value = "a雪bc🙂d".to_string();
+        let mut edit = TextEdit::at_end(&value);
+        edit.move_to(4, false);
+        edit.move_to(6, true);
+        edit.delete_surrounding(&mut value, 2, 3);
+        assert_eq!(value, "a雪bc🙂d");
+        edit.delete_surrounding(&mut value, 3, 4);
+        assert_eq!(value, "abcd");
+        assert_eq!((edit.anchor, edit.cursor), (Some(1), 3));
+        edit.delete_surrounding(&mut value, 9, 9);
+        assert_eq!(value, "bc");
+        assert_eq!(edit.selection(), 0..2);
     }
 }

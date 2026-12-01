@@ -354,6 +354,9 @@ mod text_session;
 #[path = "tests/text_commands.rs"]
 mod text_commands;
 
+#[path = "tests/preedit.rs"]
+mod preedit;
+
 #[path = "tests/named_keys.rs"]
 mod named_keys;
 

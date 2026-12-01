@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::component::index_of;
+use super::composition::FieldPreedit;
 use super::navigation::FocusDirection;
 use super::{InputEvent, View};
 use crate::geometry::Rect;
 use crate::input_method::{
-    FieldPresses, FieldText, SessionId, SurroundingText, TextAction, TextCommand, TextHints,
-    TextSession,
+    FieldPresses, FieldText, Preedit, SessionId, SurroundingText, TextAction, TextCommand,
+    TextHints, TextSession,
 };
 use crate::keyboard::Key;
 use crate::scene::Transform;
@@ -46,15 +47,39 @@ impl View {
     }
 
     fn apply(&mut self, command: TextCommand) {
-        if self.session_field().is_none() {
+        let Some(field) = self.session_field() else {
             return;
-        }
+        };
         let key = |key| InputEvent::Key { key, shift: false };
         match command {
+            TextCommand::SetPreedit(preedit) => self.set_preedit(field, preedit),
+            TextCommand::DeleteSurrounding { before, after } => {
+                self.end_composition();
+                self.edit(|edit, value| edit.delete_surrounding(value, before, after));
+            }
             TextCommand::Commit(text) => self.handle(InputEvent::Text(text), None),
             TextCommand::DeleteBackward => self.handle(key(Key::Backspace), None),
             TextCommand::Key(code) => self.handle(key(code), None),
             TextCommand::Action(action) => self.handle(key(Key::Enter), Some(action)),
+        }
+    }
+
+    fn set_preedit(&mut self, index: usize, preedit: Option<Preedit>) {
+        let field = self.nodes[index].id;
+        let composed = (preedit.filter(|_| !self.protected_index(index)))
+            .map(|preedit| FieldPreedit { field, preedit });
+        if composed.is_some() {
+            self.edit(|edit, value| edit.replace(value, ""));
+        }
+        if self.editing.preedit != composed {
+            self.editing.preedit = composed;
+            self.redraw = true;
+        }
+    }
+
+    pub(super) fn end_composition(&mut self) {
+        if self.editing.preedit.take().is_some() {
+            self.redraw = true;
         }
     }
 
@@ -66,6 +91,9 @@ impl View {
     pub(super) fn refresh_text_session(&mut self) {
         let field = self.session_field();
         let id = field.map(|index| self.nodes[index].id);
+        if (self.editing.preedit.as_ref()).is_some_and(|preedit| Some(preedit.field) != id) {
+            self.end_composition();
+        }
         if id != self.editing.sessions.field {
             self.editing.sessions.field = id;
             if id.is_some() {

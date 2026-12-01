@@ -57,6 +57,8 @@ pub(crate) enum TestError {
     Sink(#[from] TestSinkError),
     #[error("a component of a view failed")]
     Failed(Vec<ComponentFailure>),
+    #[error("a preedit could not be made")]
+    Preedit(#[from] crate::input_method::PreeditError),
     #[error("a surrounding text could not be made")]
     SurroundingText(#[from] crate::input_method::OffBoundary),
     #[error("a scroll could not take a distance")]

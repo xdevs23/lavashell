@@ -7,8 +7,10 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+mod preedit;
 mod surrounding_text;
 
+pub use preedit::{Preedit, PreeditError};
 pub use surrounding_text::{OffBoundary, SurroundingText};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -89,6 +91,8 @@ pub enum FieldText {
 pub enum TextCommand {
     Commit(String),
     DeleteBackward,
+    DeleteSurrounding { before: usize, after: usize },
+    SetPreedit(Option<Preedit>),
     Key(Key),
     Action(TextAction),
 }

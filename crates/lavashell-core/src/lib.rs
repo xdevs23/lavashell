@@ -78,7 +78,7 @@ pub mod prelude {
         StreamId, StreamImage,
     };
     pub use crate::input_method::{
-        Capitalization, FieldPresses, FieldText, SessionId, SurroundingText, TextAction,
+        Capitalization, FieldPresses, FieldText, Preedit, SessionId, SurroundingText, TextAction,
         TextCommand, TextHints, TextPurpose, TextSender, TextSession,
     };
     pub use crate::keyboard::{Key, Shortcut};
