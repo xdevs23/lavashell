@@ -2,11 +2,11 @@
 use crate::host::AospReports;
 use lavashell_core::geometry::{Point, Rect, ScaledViewport};
 use lavashell_core::surface::SurfaceId;
-use lavashell_core::ui::{PointerKind, TouchId};
+use lavashell_core::ui::{PointerButton, PointerKind, TouchId};
 use lavashell_core::units::Px;
 use lavashell_core::view::{InputTime, TouchSample};
 use lavashell_platform::{
-    Button, DeviceEvent, InputSerial, MovingTouch, OutputId, PointerDevice, PressState, TouchFrame,
+    DeviceEvent, InputSerial, MovingTouch, OutputId, PointerDevice, PressState, TouchFrame,
     TouchMotion,
 };
 
@@ -84,8 +84,9 @@ pub(crate) enum MouseAction {
     Move(MousePosition),
     Button {
         position: MousePosition,
-        button: Button,
+        button: PointerButton,
         state: PressState,
+        time: InputTime,
     },
     Exit,
     Cancel,
@@ -175,6 +176,7 @@ impl MotionTranslator {
                 position,
                 button,
                 state,
+                time,
             } => {
                 let at = shown.point(position.x, position.y);
                 let press = DeviceEvent::Button {
@@ -182,6 +184,7 @@ impl MotionTranslator {
                     button,
                     state,
                     at,
+                    time,
                     serial,
                 };
                 let entered = self.enter(at, shown);

@@ -25,6 +25,14 @@ pub enum PointerKind {
     Pen,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerButton {
+    Primary,
+    Secondary,
+    Tertiary,
+    Other,
+}
+
 impl PointerKind {
     pub(crate) fn drags_content(self) -> bool {
         !matches!(self, Self::Mouse)

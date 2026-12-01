@@ -6,12 +6,12 @@ use crate::input::{
 };
 use lavashell_core::geometry::{PixelScale, Point, ScaledViewport, Size, Viewport};
 use lavashell_core::surface::SurfaceId;
-use lavashell_core::ui::{PointerKind, TouchId};
+use lavashell_core::ui::{PointerButton, PointerKind, TouchId};
 use lavashell_core::units::{Density, DpExt, NumberError, Px};
 use lavashell_core::view::TouchSample;
 use lavashell_core::view::fixture::input_time_at_millis;
 use lavashell_platform::{
-    Button, DeviceEvent, InputSerial, MovingTouch, OutputId, PointerDevice, PressState, TouchFrame,
+    DeviceEvent, InputSerial, MovingTouch, OutputId, PointerDevice, PressState, TouchFrame,
     TouchMotion,
 };
 
@@ -135,12 +135,19 @@ fn leave() -> DeviceEvent {
     DeviceEvent::PointerLeave { pointer: MOUSE }
 }
 
-fn button(button: Button, state: PressState, at: Point, serial: u64) -> DeviceEvent {
+fn button(
+    millis: u64,
+    button: PointerButton,
+    state: PressState,
+    at: Point,
+    serial: u64,
+) -> DeviceEvent {
     DeviceEvent::Button {
         pointer: MOUSE,
         button,
         state,
         at,
+        time: input_time_at_millis(millis),
         serial: InputSerial(serial),
     }
 }
@@ -325,17 +332,29 @@ fn a_mouse_dragged_outside_the_surface_leaves_it_after_the_release() {
     let recorded = vec![
         mouse(MouseAction::Move(hovering(5.0, 5.0))),
         mouse(MouseAction::Move(hovering(10.0, 10.0))),
-        mouse(press(holding(10.0, 10.0), Button::Primary)),
+        mouse(press(20, holding(10.0, 10.0), PointerButton::Primary)),
         mouse(MouseAction::Move(holding(150.0, 20.0))),
-        mouse(release(hovering(150.0, 20.0), Button::Primary)),
+        mouse(release(40, hovering(150.0, 20.0), PointerButton::Primary)),
         mouse(MouseAction::Move(hovering(30.0, 30.0))),
     ];
     let expected = [
         enter(5.0, 5.0),
         motion(10.0, 10.0),
-        button(Button::Primary, PressState::Pressed, at(10.0, 10.0), 3),
+        button(
+            20,
+            PointerButton::Primary,
+            PressState::Pressed,
+            at(10.0, 10.0),
+            3,
+        ),
         motion(150.0, 20.0),
-        button(Button::Primary, PressState::Released, at(150.0, 20.0), 5),
+        button(
+            40,
+            PointerButton::Primary,
+            PressState::Released,
+            at(150.0, 20.0),
+            5,
+        ),
         leave(),
         enter(30.0, 30.0),
     ];
@@ -346,19 +365,43 @@ fn a_mouse_dragged_outside_the_surface_leaves_it_after_the_release() {
 fn a_mouse_click_inside_the_surface_neither_leaves_nor_enters_it_again() {
     let recorded = vec![
         mouse(MouseAction::Move(hovering(10.0, 10.0))),
-        mouse(press(holding(10.0, 10.0), Button::Secondary)),
-        mouse(release(hovering(10.0, 10.0), Button::Secondary)),
-        mouse(press(holding(10.0, 10.0), Button::Other)),
-        mouse(release(hovering(10.0, 10.0), Button::Other)),
+        mouse(press(20, holding(10.0, 10.0), PointerButton::Secondary)),
+        mouse(release(30, hovering(10.0, 10.0), PointerButton::Secondary)),
+        mouse(press(40, holding(10.0, 10.0), PointerButton::Other)),
+        mouse(release(50, hovering(10.0, 10.0), PointerButton::Other)),
         mouse(MouseAction::Move(hovering(12.0, 10.0))),
         mouse(MouseAction::Exit),
     ];
     let expected = [
         enter(10.0, 10.0),
-        button(Button::Secondary, PressState::Pressed, at(10.0, 10.0), 2),
-        button(Button::Secondary, PressState::Released, at(10.0, 10.0), 3),
-        button(Button::Other, PressState::Pressed, at(10.0, 10.0), 4),
-        button(Button::Other, PressState::Released, at(10.0, 10.0), 5),
+        button(
+            20,
+            PointerButton::Secondary,
+            PressState::Pressed,
+            at(10.0, 10.0),
+            2,
+        ),
+        button(
+            30,
+            PointerButton::Secondary,
+            PressState::Released,
+            at(10.0, 10.0),
+            3,
+        ),
+        button(
+            40,
+            PointerButton::Other,
+            PressState::Pressed,
+            at(10.0, 10.0),
+            4,
+        ),
+        button(
+            50,
+            PointerButton::Other,
+            PressState::Released,
+            at(10.0, 10.0),
+            5,
+        ),
         motion(12.0, 10.0),
         leave(),
     ];
@@ -381,10 +424,16 @@ fn the_first_mouse_event_after_the_surface_is_shown_enters_it() {
     let mut translator = MotionTranslator::new(OUTPUT);
     let moved = mouse(MouseAction::Move(hovering(10.0, 10.0)));
     assert_eq!(translator.translate(moved, InputSerial(1), None), []);
-    let pressed = mouse(press(holding(10.0, 10.0), Button::Primary));
+    let pressed = mouse(press(20, holding(10.0, 10.0), PointerButton::Primary));
     let expected = [
         enter(10.0, 10.0),
-        button(Button::Primary, PressState::Pressed, at(10.0, 10.0), 2),
+        button(
+            20,
+            PointerButton::Primary,
+            PressState::Pressed,
+            at(10.0, 10.0),
+            2,
+        ),
     ];
     assert_eq!(
         translator.translate(pressed, InputSerial(2), Some(shown(Density::ONE))),

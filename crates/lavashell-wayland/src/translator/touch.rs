@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Translator;
+use crate::native::input_time;
 use crate::protocol_serial::ProtocolSerial;
 use crate::sctk;
-use lavashell_core::view::InputTime;
 use lavashell_platform::DeviceEvent;
 use sctk::reexports::client::protocol::{wl_surface, wl_touch};
 use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::seat::touch::TouchHandler;
-use std::time::Duration;
 
 impl TouchHandler for Translator {
     fn down(
@@ -88,8 +87,4 @@ impl TouchHandler for Translator {
             self.links.report(cancelled);
         }
     }
-}
-
-fn input_time(millis: u32) -> InputTime {
-    InputTime(Duration::from_millis(u64::from(millis)))
 }

@@ -7,12 +7,12 @@ use lavashell_core::geometry::{Point, Size};
 use lavashell_core::keyboard::{Key, Shortcut};
 use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::prelude::Modifier;
-use lavashell_core::ui::PointerPhase;
+use lavashell_core::ui::{PointerButton, PointerPhase};
 use lavashell_core::units::{Density, DpExt};
 use lavashell_core::view::{Cursor, View};
 use lavashell_core::window::{WindowCapabilities, WindowControl, WindowRegion, WindowState};
 use lavashell_platform::{KeyAction, SurfaceEvent, WindowControlRequest};
-use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
+use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures, input_time_at_millis};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -53,12 +53,18 @@ fn enter(pointer: PointerDevice, surface: SurfaceId, at: Point) -> DeviceEvent {
     }
 }
 
-fn button(pointer: PointerDevice, button: Button, state: PressState, at: Point) -> DeviceEvent {
+fn button(
+    pointer: PointerDevice,
+    button: PointerButton,
+    state: PressState,
+    at: Point,
+) -> DeviceEvent {
     DeviceEvent::Button {
         pointer,
         button,
         state,
         at,
+        time: input_time_at_millis(40),
         serial: SERIAL,
     }
 }
@@ -106,17 +112,32 @@ fn pointer_input_reaches_the_surface_under_the_pointer_at_the_position_of_each_e
                 pointer: MOUSE,
                 at: at(6, 3),
             },
-            button(MOUSE, Button::Primary, PressState::Pressed, at(7, 3)),
-            button(MOUSE, Button::Primary, PressState::Released, at(8, 3)),
-            button(MOUSE, Button::Secondary, PressState::Pressed, at(9, 3)),
-            button(MOUSE, Button::Secondary, PressState::Released, at(9, 3)),
+            button(MOUSE, PointerButton::Primary, PressState::Pressed, at(7, 3)),
+            button(
+                MOUSE,
+                PointerButton::Primary,
+                PressState::Released,
+                at(8, 3),
+            ),
+            button(
+                MOUSE,
+                PointerButton::Secondary,
+                PressState::Pressed,
+                at(9, 3),
+            ),
+            button(
+                MOUSE,
+                PointerButton::Secondary,
+                PressState::Released,
+                at(9, 3),
+            ),
             DeviceEvent::Axis {
                 pointer: MOUSE,
                 at: at(9, 4),
                 delta,
             },
             DeviceEvent::PointerLeave { pointer: MOUSE },
-            button(MOUSE, Button::Primary, PressState::Pressed, at(9, 4)),
+            button(MOUSE, PointerButton::Primary, PressState::Pressed, at(9, 4)),
         ],
     );
     let scroll = InputEvent::Scroll {
@@ -142,9 +163,14 @@ fn a_pointer_that_takes_over_a_surface_cancels_the_interaction_of_the_pointer_be
         &mut router,
         [
             enter(MOUSE, WINDOW, at(1, 1)),
-            button(MOUSE, Button::Primary, PressState::Pressed, at(1, 1)),
+            button(MOUSE, PointerButton::Primary, PressState::Pressed, at(1, 1)),
             enter(TABLET, WINDOW, at(2, 2)),
-            button(MOUSE, Button::Primary, PressState::Released, at(1, 1)),
+            button(
+                MOUSE,
+                PointerButton::Primary,
+                PressState::Released,
+                at(1, 1),
+            ),
             DeviceEvent::PointerLeave { pointer: MOUSE },
         ],
     );
@@ -169,8 +195,8 @@ fn a_press_of_another_button_takes_the_surface_over_without_reaching_the_view() 
         [
             enter(MOUSE, WINDOW, at(1, 1)),
             enter(TABLET, WINDOW, at(2, 2)),
-            button(MOUSE, Button::Other, PressState::Pressed, at(1, 1)),
-            button(MOUSE, Button::Other, PressState::Released, at(1, 1)),
+            button(MOUSE, PointerButton::Other, PressState::Pressed, at(1, 1)),
+            button(MOUSE, PointerButton::Other, PressState::Released, at(1, 1)),
         ],
     );
     let expected = [
@@ -220,20 +246,31 @@ fn a_surface_remembers_the_last_press_of_any_button_until_its_pointer_goes() {
     let mut router = InputRouter::new(None);
     let secondary = DeviceEvent::Button {
         pointer: TABLET,
-        button: Button::Secondary,
+        button: PointerButton::Secondary,
         state: PressState::Pressed,
         at: at(2, 2),
+        time: input_time_at_millis(40),
         serial: InputSerial(8),
     };
     let _routed_input_is_not_needed = route_all(
         &mut router,
         [
             enter(MOUSE, WINDOW, at(1, 1)),
-            button(MOUSE, Button::Primary, PressState::Pressed, at(1, 1)),
-            button(MOUSE, Button::Primary, PressState::Released, at(1, 1)),
+            button(MOUSE, PointerButton::Primary, PressState::Pressed, at(1, 1)),
+            button(
+                MOUSE,
+                PointerButton::Primary,
+                PressState::Released,
+                at(1, 1),
+            ),
             enter(TABLET, WINDOW, at(2, 2)),
             secondary,
-            button(TABLET, Button::Secondary, PressState::Released, at(2, 2)),
+            button(
+                TABLET,
+                PointerButton::Secondary,
+                PressState::Released,
+                at(2, 2),
+            ),
         ],
     );
     let tablet_press = PointerPress {
@@ -249,7 +286,14 @@ fn a_surface_remembers_the_last_press_of_any_button_until_its_pointer_goes() {
 #[test]
 fn a_surface_remembers_only_a_press_over_it_and_forgets_it_with_the_surface() {
     let mut router = InputRouter::new(None);
-    let press = || button(MOUSE, Button::Secondary, PressState::Pressed, at(1, 1));
+    let press = || {
+        button(
+            MOUSE,
+            PointerButton::Secondary,
+            PressState::Pressed,
+            at(1, 1),
+        )
+    };
     let _routed_input_is_not_needed = route_all(
         &mut router,
         [

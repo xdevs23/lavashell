@@ -7,10 +7,10 @@ use crate::input::{
 };
 use jni::objects::JObject;
 use jni::{Env, JValueOwned, jni_sig, jni_str};
-use lavashell_core::ui::PointerKind;
+use lavashell_core::ui::{PointerButton, PointerKind};
 use lavashell_core::units::Px;
 use lavashell_core::view::InputTime;
-use lavashell_platform::{Button, PressState};
+use lavashell_platform::PressState;
 use ndk::event::{MotionAction as ActionCode, Pointer, SourceClass, ToolType};
 use std::ptr::NonNull;
 use std::time::Duration;
@@ -203,29 +203,30 @@ fn mouse_action(
             position,
             button: action_button(env, event)?,
             state: PressState::Pressed,
+            time: input_time(native.event_time())?,
         }),
         ActionCode::ButtonRelease => Some(MouseAction::Button {
             position,
             button: action_button(env, event)?,
             state: PressState::Released,
+            time: input_time(native.event_time())?,
         }),
         ActionCode::Cancel => Some(MouseAction::Cancel),
         _ => None,
     })
 }
 
-fn action_button(env: &mut Env<'_>, event: &JObject<'_>) -> Result<Button, Error> {
+fn action_button(env: &mut Env<'_>, event: &JObject<'_>) -> Result<PointerButton, Error> {
     let action_button = (env.call_method(event, jni_str!("getActionButton"), jni_sig!("()I"), &[]))
         .and_then(JValueOwned::i)
         .map_err(Error::ActionButton)?;
     match u32::try_from(action_button) {
-        Ok(ndk_sys::AMOTION_EVENT_BUTTON_PRIMARY) => Ok(Button::Primary),
-        Ok(ndk_sys::AMOTION_EVENT_BUTTON_SECONDARY) => Ok(Button::Secondary),
-        Ok(
-            ndk_sys::AMOTION_EVENT_BUTTON_TERTIARY
-            | ndk_sys::AMOTION_EVENT_BUTTON_BACK
-            | ndk_sys::AMOTION_EVENT_BUTTON_FORWARD,
-        ) => Ok(Button::Other),
+        Ok(ndk_sys::AMOTION_EVENT_BUTTON_PRIMARY) => Ok(PointerButton::Primary),
+        Ok(ndk_sys::AMOTION_EVENT_BUTTON_SECONDARY) => Ok(PointerButton::Secondary),
+        Ok(ndk_sys::AMOTION_EVENT_BUTTON_TERTIARY) => Ok(PointerButton::Tertiary),
+        Ok(ndk_sys::AMOTION_EVENT_BUTTON_BACK | ndk_sys::AMOTION_EVENT_BUTTON_FORWARD) => {
+            Ok(PointerButton::Other)
+        }
         _ => Err(MalformedMotion::ActionButton(action_button).into()),
     }
 }

@@ -3,12 +3,13 @@ use crate::protocol_serial::ProtocolSerial;
 use crate::sctk;
 use lavashell_core::geometry::Point;
 use lavashell_core::surface::SurfaceId;
-use lavashell_platform::{
-    Button, DeviceEvent, InputSerial, KeyboardDevice, PointerDevice, PressState,
-};
+use lavashell_core::ui::PointerButton;
+use lavashell_core::view::InputTime;
+use lavashell_platform::{DeviceEvent, InputSerial, KeyboardDevice, PointerDevice, PressState};
 use sctk::reexports::client::Proxy;
 use sctk::reexports::client::protocol::{wl_keyboard, wl_pointer};
-use sctk::seat::pointer::{BTN_LEFT, BTN_RIGHT, PointerEventKind};
+use sctk::seat::pointer::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, PointerEventKind};
+use std::time::Duration;
 
 mod error;
 
@@ -24,6 +25,10 @@ pub(crate) fn pointer_device(pointer: &wl_pointer::WlPointer) -> PointerDevice {
 
 pub(crate) fn keyboard_device(keyboard: &wl_keyboard::WlKeyboard) -> KeyboardDevice {
     KeyboardDevice(protocol_id(keyboard))
+}
+
+pub(crate) fn input_time(millis: u32) -> InputTime {
+    InputTime(Duration::from_millis(u64::from(millis)))
 }
 
 fn input_serial(serial: u32) -> InputSerial {
@@ -50,12 +55,16 @@ pub(crate) fn pointer_event(
         },
         PointerEventKind::Leave { .. } => DeviceEvent::PointerLeave { pointer },
         PointerEventKind::Motion { .. } => DeviceEvent::PointerMotion { pointer, at },
-        PointerEventKind::Press { button, serial, .. } => {
-            button_event(pointer, button, PressState::Pressed, at, serial)
-        }
-        PointerEventKind::Release { button, serial, .. } => {
-            button_event(pointer, button, PressState::Released, at, serial)
-        }
+        PointerEventKind::Press {
+            button,
+            serial,
+            time,
+        } => button_event(pointer, button, PressState::Pressed, at, time, serial),
+        PointerEventKind::Release {
+            button,
+            serial,
+            time,
+        } => button_event(pointer, button, PressState::Released, at, time, serial),
         PointerEventKind::Axis {
             horizontal,
             vertical,
@@ -73,18 +82,21 @@ fn button_event(
     code: u32,
     state: PressState,
     at: Point,
+    time: u32,
     serial: u32,
 ) -> DeviceEvent {
     let button = match code {
-        BTN_LEFT => Button::Primary,
-        BTN_RIGHT => Button::Secondary,
-        _ => Button::Other,
+        BTN_LEFT => PointerButton::Primary,
+        BTN_RIGHT => PointerButton::Secondary,
+        BTN_MIDDLE => PointerButton::Tertiary,
+        _ => PointerButton::Other,
     };
     DeviceEvent::Button {
         pointer,
         button,
         state,
         at,
+        time: input_time(time),
         serial: input_serial(serial),
     }
 }

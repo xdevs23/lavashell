@@ -29,19 +29,20 @@ fn a_gesture_starts_no_drag_after_a_release_a_cancel_or_another_first_button() -
     run.drags.on_drag_source(move |_, _| request.take());
     let release = DeviceEvent::Button {
         pointer: POINTER,
-        button: Button::Primary,
+        button: PointerButton::Primary,
         state: PressState::Released,
         at: Point::new(5.dp(), 5.dp()),
+        time: input_time_at_millis(0),
         serial: SERIAL,
     };
-    assert!(!run.pointer(&press(Button::Primary)));
+    assert!(!run.pointer(&press(PointerButton::Primary)));
     assert!(!run.pointer(&release));
     assert!(!run.pointer(&motion()));
-    assert!(!run.pointer(&press(Button::Primary)));
+    assert!(!run.pointer(&press(PointerButton::Primary)));
     run.drags.cancel_gesture(POINTER, run.surface);
     assert!(!run.pointer(&motion()));
-    assert!(!run.pointer(&press(Button::Secondary)));
-    assert!(!run.pointer(&press(Button::Primary)));
+    assert!(!run.pointer(&press(PointerButton::Secondary)));
+    assert!(!run.pointer(&press(PointerButton::Primary)));
     assert!(!run.pointer(&motion()));
     assert!(run.drags.take_source_requests().is_empty());
     Ok(())
@@ -141,7 +142,7 @@ fn a_closed_surface_cancels_the_drags_and_gestures_on_it() -> TestResult {
     let mut run = Run::new()?;
     let result = Rc::new(RefCell::new(None));
     let drag = run.start(png_drag(&result)?)?;
-    assert!(!run.pointer(&press(Button::Primary)));
+    assert!(!run.pointer(&press(PointerButton::Primary)));
     let _destroy_request_this_test_skips = run.records.handle(run.surface, &SurfaceEvent::Closed);
     run.drags.forget_surface(run.surface, &mut run.records);
     assert!(matches!(

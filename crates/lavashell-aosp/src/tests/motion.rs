@@ -2,10 +2,10 @@
 use crate::input::{
     Motion, MotionEvent, MouseAction, MousePosition, TouchAction, TouchPointer, TouchPositions,
 };
-use lavashell_core::ui::PointerKind;
+use lavashell_core::ui::{PointerButton, PointerKind};
 use lavashell_core::units::Px;
 use lavashell_core::view::fixture::input_time_at_millis;
-use lavashell_platform::{Button, PressState};
+use lavashell_platform::PressState;
 
 pub(super) fn finger(id: i32, x: f64, y: f64) -> TouchPointer {
     pointer(id, PointerKind::Finger, x, y)
@@ -68,18 +68,20 @@ fn position(x: f64, y: f64, held: bool) -> MousePosition {
     }
 }
 
-pub(super) fn press(position: MousePosition, button: Button) -> MouseAction {
+pub(super) fn press(millis: u64, position: MousePosition, button: PointerButton) -> MouseAction {
     MouseAction::Button {
         position,
         button,
         state: PressState::Pressed,
+        time: input_time_at_millis(millis),
     }
 }
 
-pub(super) fn release(position: MousePosition, button: Button) -> MouseAction {
+pub(super) fn release(millis: u64, position: MousePosition, button: PointerButton) -> MouseAction {
     MouseAction::Button {
         position,
         button,
         state: PressState::Released,
+        time: input_time_at_millis(millis),
     }
 }

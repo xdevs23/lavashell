@@ -20,7 +20,9 @@ use std::num::NonZero;
 use std::sync::Arc;
 
 pub(crate) use control::{Control, RoleControl, SurfaceObjects, initial_role_state};
-pub(crate) use device::{keyboard_device, pointer_device, pointer_event, protocol_serial};
+pub(crate) use device::{
+    input_time, keyboard_device, pointer_device, pointer_event, protocol_serial,
+};
 pub(crate) use extensions::SurfaceExtensions;
 pub(crate) use focus_grab::Grabs;
 pub(crate) use input::{cursor_icon, is_primary_press};

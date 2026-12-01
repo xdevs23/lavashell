@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::sctk;
+use lavashell_core::ui::PointerButton;
 use lavashell_core::view::Cursor;
 use lavashell_core::window::ResizeEdge;
-use lavashell_platform::{Button, DeviceEvent, PressState};
+use lavashell_platform::{DeviceEvent, PressState};
 use sctk::seat::pointer::CursorIcon;
 
 pub(crate) fn cursor_icon(cursor: Cursor) -> CursorIcon {
@@ -25,7 +26,7 @@ pub(crate) fn is_primary_press(event: &DeviceEvent) -> bool {
     matches!(
         event,
         DeviceEvent::Button {
-            button: Button::Primary,
+            button: PointerButton::Primary,
             state: PressState::Pressed,
             ..
         }

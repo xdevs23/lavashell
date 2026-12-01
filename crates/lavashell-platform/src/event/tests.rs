@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_merge::merged;
-use crate::{Button, InputSerial, MovingTouch, PointerDevice, PressState, TouchFrame, TouchMotion};
+use crate::{InputSerial, MovingTouch, PointerDevice, PressState, TouchFrame, TouchMotion};
 use lavashell_actor::{Closed, mailbox};
 use lavashell_core::geometry::Point;
 use lavashell_core::local::HostLocal;
 use lavashell_core::local::fixture::{Reported, read_report};
 use lavashell_core::surface::ConfigureToken;
-use lavashell_core::ui::{PointerKind, TouchId};
+use lavashell_core::ui::{PointerButton, PointerKind, TouchId};
 use lavashell_core::units::{Density, Dp, DpExt, NumberError};
 use lavashell_core::view::fixture::{finger_at_millis, input_time_at_millis};
 use lavashell_core::view::{InputTime, TouchSample};
@@ -37,9 +37,10 @@ fn motion(x: f64) -> PlatformEvent {
 fn press() -> PlatformEvent {
     PlatformEvent::Device(DeviceEvent::Button {
         pointer: MOUSE,
-        button: Button::Primary,
+        button: PointerButton::Primary,
         state: PressState::Pressed,
         at: Point::new(0.dp(), 0.dp()),
+        time: input_time_at_millis(0),
         serial: InputSerial(1),
     })
 }

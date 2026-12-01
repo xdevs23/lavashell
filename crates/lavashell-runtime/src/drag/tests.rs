@@ -7,11 +7,13 @@ use lavashell_core::geometry::Point;
 use lavashell_core::transfer::{
     Cancellation, DragAction, DragActions, DragOfferInfo, TransferData,
 };
+use lavashell_core::ui::PointerButton;
 use lavashell_core::units::DpExt;
 use lavashell_platform::{
-    Button, DragDevice, DragReceiveRefusal, DragRefusal, InputSerial, PressState, SurfaceEvent,
+    DragDevice, DragReceiveRefusal, DragRefusal, InputSerial, PressState, SurfaceEvent,
     WatchRequest,
 };
+use lavashell_test_fixtures::input_time_at_millis;
 use std::cell::Cell;
 use std::io::{self, Write};
 
@@ -94,7 +96,7 @@ impl Run {
     fn start(&mut self, request: DragRequest) -> Result<DragSourceId, TestError> {
         let mut request = Some(request);
         self.drags.on_drag_source(move |_, _| request.take());
-        assert!(!self.pointer(&press(Button::Primary)));
+        assert!(!self.pointer(&press(PointerButton::Primary)));
         assert!(self.pointer(&motion()));
         let Some(DragSourceRequest::Start { drag, .. }) = self.drags.take_source_requests().pop()
         else {
@@ -116,12 +118,13 @@ impl Run {
     }
 }
 
-fn press(button: Button) -> DeviceEvent {
+fn press(button: PointerButton) -> DeviceEvent {
     DeviceEvent::Button {
         pointer: POINTER,
         button,
         state: PressState::Pressed,
         at: Point::new(5.dp(), 5.dp()),
+        time: input_time_at_millis(0),
         serial: SERIAL,
     }
 }

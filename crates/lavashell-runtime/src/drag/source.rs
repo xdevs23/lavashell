@@ -5,9 +5,10 @@ use crate::surface_records::SurfaceRecords;
 use lavashell_core::geometry::Point;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{Cancellation, DragAction, TransferData, TransferId};
+use lavashell_core::ui::PointerButton;
 use lavashell_ids::IdCounter;
 use lavashell_platform::{
-    Button, DeviceEvent, DragSourceEvent, DragSourceId, DragSourceRequest, FormatId, PointerDevice,
+    DeviceEvent, DragSourceEvent, DragSourceId, DragSourceRequest, FormatId, PointerDevice,
     PressState, WatchId,
 };
 use std::collections::BTreeMap;
@@ -16,7 +17,7 @@ use std::os::fd::OwnedFd;
 
 struct Gesture {
     surface: SurfaceId,
-    button: Button,
+    button: PointerButton,
     origin: Point,
 }
 
@@ -124,7 +125,7 @@ impl DragSources {
 
     pub fn cancel_gesture(&mut self, pointer: PointerDevice, surface: SurfaceId) {
         self.end_gesture(pointer, |gesture| {
-            gesture.button == Button::Primary && gesture.surface == surface
+            gesture.button == PointerButton::Primary && gesture.surface == surface
         });
     }
 
@@ -229,7 +230,7 @@ impl DragSources {
         shared: &Shared,
         records: &mut SurfaceRecords,
     ) -> bool {
-        let primary = |gesture: &&Gesture| gesture.button == Button::Primary;
+        let primary = |gesture: &&Gesture| gesture.button == PointerButton::Primary;
         let Some(gesture) = self.gestures.get(&pointer).filter(primary) else {
             return false;
         };

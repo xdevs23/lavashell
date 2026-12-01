@@ -6,18 +6,18 @@ use lavashell_core::geometry::{Axis, Point, Viewport};
 use lavashell_core::keyboard::{Key, KeyStroke, Shortcut};
 use lavashell_core::platform::GestureThresholds;
 use lavashell_core::prelude::Modifier;
-use lavashell_core::ui::{DragInput, DragPhase, InputModifiers};
+use lavashell_core::ui::{DragInput, DragPhase, InputModifiers, PointerButton};
 use lavashell_core::units::Density;
 use lavashell_core::view::{InputEvent, View};
 use lavashell_core::window::{
     ResizeEdge, WindowCapabilities, WindowControl, WindowRegion, WindowState,
 };
 use lavashell_platform::{
-    AccessibilityRequest, Button, ClipboardEvent, ClipboardRequest, DeviceEvent, FormatId,
-    InputRequest, InputSerial, KeyAction, KeyboardDevice, PointerDevice, PointerPress, PressState,
-    SurfaceEvent, WindowControlRequest,
+    AccessibilityRequest, ClipboardEvent, ClipboardRequest, DeviceEvent, FormatId, InputRequest,
+    InputSerial, KeyAction, KeyboardDevice, PointerDevice, PointerPress, PressState, SurfaceEvent,
+    WindowControlRequest,
 };
-use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
+use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures, input_time_at_millis};
 use std::cell::RefCell;
 
 const POINTER: PointerDevice = PointerDevice(1);
@@ -88,9 +88,10 @@ fn press_primary(at: Point) -> PlatformEvent {
 pub(super) fn primary_button(state: PressState, at: Point) -> PlatformEvent {
     PlatformEvent::Device(DeviceEvent::Button {
         pointer: POINTER,
-        button: Button::Primary,
+        button: PointerButton::Primary,
         state,
         at,
+        time: input_time_at_millis(0),
         serial: InputSerial(1),
     })
 }

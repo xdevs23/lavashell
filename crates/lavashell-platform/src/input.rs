@@ -3,7 +3,7 @@ use lavashell_actor::{Merge, MergeEffect};
 use lavashell_core::geometry::Point;
 use lavashell_core::keyboard::KeyStroke;
 use lavashell_core::surface::SurfaceId;
-use lavashell_core::ui::{InputModifiers, PointerKind, TouchId};
+use lavashell_core::ui::{InputModifiers, PointerButton, PointerKind, TouchId};
 use lavashell_core::view::{Cursor, InputTime, TouchSample};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -19,13 +19,6 @@ pub struct InputSerial(pub u64);
 pub struct PointerPress {
     pub pointer: PointerDevice,
     pub serial: InputSerial,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Button {
-    Primary,
-    Secondary,
-    Other,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,9 +60,10 @@ pub enum DeviceEvent {
     },
     Button {
         pointer: PointerDevice,
-        button: Button,
+        button: PointerButton,
         state: PressState,
         at: Point,
+        time: InputTime,
         serial: InputSerial,
     },
     Axis {

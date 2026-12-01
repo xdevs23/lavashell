@@ -29,8 +29,8 @@ pub use node::{
     Weight,
 };
 pub use pointer::{
-    DragHandler, DragInput, DragPhase, Draggable, PointerAction, PointerId, PointerInput,
-    PointerKind, PointerPhase, TouchId, TransformHandler, TransformInput,
+    DragHandler, DragInput, DragPhase, Draggable, PointerAction, PointerButton, PointerId,
+    PointerInput, PointerKind, PointerPhase, TouchId, TransformHandler, TransformInput,
 };
 pub(crate) use scrolling::Scroller;
 pub use view_tag::{NodeTag, ViewTag};

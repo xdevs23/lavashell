@@ -4,10 +4,10 @@ use crate::window_control::begin_window_control;
 use lavashell_core::geometry::Point;
 use lavashell_core::keyboard::KeyStroke;
 use lavashell_core::surface::SurfaceId;
-use lavashell_core::ui::InputModifiers;
+use lavashell_core::ui::{InputModifiers, PointerButton};
 use lavashell_core::view::InputEvent;
 use lavashell_platform::{
-    Button, DeviceEvent, InputRequest, InputSerial, KeyboardDevice, PlatformRequest, PointerDevice,
+    DeviceEvent, InputRequest, InputSerial, KeyboardDevice, PlatformRequest, PointerDevice,
     PointerPress, PressState, TouchMotion,
 };
 use std::collections::BTreeMap;
@@ -143,6 +143,7 @@ impl InputRouter {
                 state,
                 at,
                 serial,
+                ..
             } => self.route_button(pointer, button, state, at, serial),
             DeviceEvent::Axis { pointer, at, delta } => {
                 let scroll = InputEvent::Scroll { at, delta };
@@ -257,7 +258,7 @@ impl InputRouter {
     fn route_button(
         &mut self,
         pointer: PointerDevice,
-        button: Button,
+        button: PointerButton,
         state: PressState,
         at: Point,
         serial: InputSerial,
@@ -271,21 +272,24 @@ impl InputRouter {
             let _earlier_press_on_surface = self.last_presses.insert(surface, press);
         }
         self.route_pointer(pointer, interaction, |surface| match (button, state) {
-            (Button::Primary, PressState::Pressed) => {
+            (PointerButton::Primary, PressState::Pressed) => {
                 Some(RoutedInput::PrimaryPress { surface, press, at })
             }
-            (Button::Primary, PressState::Released) => Some(input_with_pointer(
+            (PointerButton::Primary, PressState::Released) => Some(input_with_pointer(
                 surface,
                 InputEvent::Release(at),
                 pointer,
             )),
-            (Button::Secondary, PressState::Pressed) => Some(input_with_pointer(
+            (PointerButton::Secondary, PressState::Pressed) => Some(input_with_pointer(
                 surface,
                 InputEvent::Context(at),
                 pointer,
             )),
-            (Button::Secondary | Button::Other, PressState::Released)
-            | (Button::Other, PressState::Pressed) => None,
+            (
+                PointerButton::Secondary | PointerButton::Tertiary | PointerButton::Other,
+                PressState::Released,
+            )
+            | (PointerButton::Tertiary | PointerButton::Other, PressState::Pressed) => None,
         })
     }
 

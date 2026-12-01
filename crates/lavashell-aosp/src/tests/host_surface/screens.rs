@@ -12,10 +12,10 @@ use crate::tests::motion::{down, finger, holding, mouse, moves, press, up};
 use lavashell_core::frame::{FrameDemand, FrameDueTimes, FrameTimer};
 use lavashell_core::prelude::{DpExt, PixelScale, PxExt, Size};
 use lavashell_core::surface::SurfaceId;
-use lavashell_core::ui::TouchId;
+use lavashell_core::ui::{PointerButton, TouchId};
 use lavashell_platform::{
-    Button, CreateRefusal, DeviceEvent, InputSerial, OutputEvent, OutputId, PlatformRequest,
-    SurfaceEvent, SurfaceRequest,
+    CreateRefusal, DeviceEvent, InputSerial, OutputEvent, OutputId, PlatformRequest, SurfaceEvent,
+    SurfaceRequest,
 };
 use std::sync::mpsc;
 use std::time::Duration;
@@ -195,7 +195,7 @@ fn touches_with_equal_ids_on_two_screens_are_reported_with_different_ids_from_do
 #[test]
 fn button_presses_on_two_screens_are_reported_with_different_serials() -> Result<(), TestError> {
     let (mut host, car) = shown_on_both_screens()?;
-    let pressed = || mouse(press(holding(4.0, 2.0), Button::Primary));
+    let pressed = || mouse(press(20, holding(4.0, 2.0), PointerButton::Primary));
     host.motion_on(car, pressed())?;
     host.motion(pressed())?;
     let serials: Vec<InputSerial> = (host.sent()?.into_iter())

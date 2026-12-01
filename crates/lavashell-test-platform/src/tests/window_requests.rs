@@ -4,11 +4,13 @@ use crate::{HostBackend, HostScript, TestPlatform};
 use lavashell_core::geometry::Point;
 use lavashell_core::prelude::{ContextRequest, Density, DpExt, Modifier};
 use lavashell_core::surface::SurfaceId;
+use lavashell_core::ui::PointerButton;
 use lavashell_core::window::{ResizeEdge, WINDOW, WindowHandle, WindowRegion, WindowRequest};
 use lavashell_platform::{
-    Button, DeviceEvent, InputSerial, PointerDevice, PointerPress, PressState, WindowControlRequest,
+    DeviceEvent, InputSerial, PointerDevice, PointerPress, PressState, WindowControlRequest,
 };
 use lavashell_runtime::{App, SetupError, run};
+use lavashell_test_fixtures::input_time_at_millis;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -37,7 +39,7 @@ fn app_requesting_on_each_key(
     Ok((app, window))
 }
 
-fn pressing(button: Button, at: Point) -> HostScript {
+fn pressing(button: PointerButton, at: Point) -> HostScript {
     HostScript::new(Density::ONE)
         .report(DeviceEvent::PointerEnter {
             pointer: PRESS.pointer,
@@ -49,6 +51,7 @@ fn pressing(button: Button, at: Point) -> HostScript {
             button,
             state: PressState::Pressed,
             at,
+            time: input_time_at_millis(0),
             serial: PRESS.serial,
         })
 }
@@ -109,7 +112,7 @@ fn a_right_click_opens_the_window_menu_with_the_serial_of_its_press() -> TestRes
         };
         ui.spacer(100.dp(), 100.dp(), Modifier::new().on_context(open_menu));
     })?;
-    let script = pressing(Button::Secondary, at);
+    let script = pressing(PointerButton::Secondary, at);
     let (ran, frames) =
         script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
@@ -128,7 +131,7 @@ fn the_test_platform_records_the_move_started_by_a_press_in_a_drag_region() -> T
         let whole_window = Modifier::new().window_region(WindowRegion::Drag);
         ui.spacer(100.dp(), 100.dp(), whole_window);
     })?;
-    let script = pressing(Button::Primary, Point::new(21.dp(), 23.dp()));
+    let script = pressing(PointerButton::Primary, Point::new(21.dp(), 23.dp()));
     let (ran, frames) =
         script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
@@ -149,7 +152,7 @@ fn the_test_platform_records_the_resize_started_by_a_press_in_the_window_frame_m
             .window_region(WindowRegion::Frame);
         ui.spacer(100.dp(), 100.dp(), frame);
     })?;
-    let script = pressing(Button::Primary, Point::new(21.dp(), 23.dp()));
+    let script = pressing(PointerButton::Primary, Point::new(21.dp(), 23.dp()));
     let (ran, frames) =
         script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
