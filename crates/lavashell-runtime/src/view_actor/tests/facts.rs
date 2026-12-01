@@ -40,11 +40,11 @@ fn window_reading(window: Window, inks: &Inks) -> SurfaceSetup {
     SurfaceSetup::Window(window, Box::new(view))
 }
 
-fn sized_window() -> Window {
+pub(super) fn sized_window() -> Window {
     Window::new("window", "test.app").size(100.dp(), 100.dp())
 }
 
-fn compose(views: &mut Views, surface: SurfaceId) -> TestResult {
+pub(super) fn compose(views: &mut Views, surface: SurfaceId) -> TestResult {
     let view = (views.actor.surfaces.records_mut().open_view_mut(surface))
         .ok_or(TestError::Missing("the open view"))?;
     let viewport = Viewport::new(Size::new(100.dp(), 100.dp()), Density::ONE);

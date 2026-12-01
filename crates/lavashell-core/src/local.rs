@@ -96,6 +96,11 @@ impl RootLocals {
     pub fn get<S: Clone + PartialEq + 'static>(&self, local: &'static HostLocal<S>) -> S {
         self.roots.value(local).get()
     }
+
+    pub fn platform<S>(&self, read: impl FnOnce(&PlatformFacts) -> S) -> S {
+        let platform = self.roots.0.borrow().platform.clone();
+        platform.with(read)
+    }
 }
 
 pub(crate) struct ViewRoots(RootValues);

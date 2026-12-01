@@ -3,7 +3,7 @@ use crate::effects::{Backdrop, BlendMode, Shadow, SourceFilter, Stroke};
 use crate::geometry::{Color, PixelScale, PixelSize, Point, Rect, ScaledViewport, Size, Viewport};
 use crate::image::{Image, ImageFit, StreamImage};
 use crate::local::Local;
-use crate::platform::LayoutDirection;
+use crate::platform::{FONT_ROLES, FontRole, FontRoles, LayoutDirection, RoleFont};
 use crate::preferences::TextScaling;
 use crate::shape::{Corners, Radius, Shape};
 use crate::units::{Density, Dp, Em, NonNegativeDp, NumberError, Sp};
@@ -148,8 +148,22 @@ pub struct TextSpan {
     pub features: Option<FontFeatures>,
 }
 
-pub static TEXT_STYLE: Local<TextStyle> = Local::platform(|platform| {
-    TextStyle::new("sans-serif", platform.text_size, platform.foreground)
+impl TextSpan {
+    #[must_use]
+    pub fn in_font(range: std::ops::Range<usize>, font: &RoleFont) -> Self {
+        Self {
+            range,
+            weight: Some(font.weight),
+            italic: false,
+            family: Some(font.family.clone()),
+            features: Some(font.features.clone()),
+        }
+    }
+}
+
+pub static TEXT_STYLE: Local<TextStyle> = Local::following(|locals| {
+    let (size, color) = locals.platform(|platform| (platform.text_size, platform.foreground));
+    TextStyle::in_font(locals.get(&FONT_ROLES).get(FontRole::Body), size, color)
 });
 
 impl TextStyle {
@@ -170,9 +184,29 @@ impl TextStyle {
     }
 
     #[must_use]
+    pub fn in_font(font: &RoleFont, size: Sp, color: Color) -> Self {
+        Self::new(String::new(), size, color).font(font)
+    }
+
+    #[must_use]
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
+    }
+
+    #[must_use]
+    pub fn font(self, font: &RoleFont) -> Self {
+        Self {
+            family: font.family.clone(),
+            features: font.features.clone(),
+            weight: font.weight,
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn role(self, roles: &FontRoles, role: FontRole) -> Self {
+        self.font(roles.get(role))
     }
 
     #[must_use]

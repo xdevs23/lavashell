@@ -10,9 +10,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod animation_speed;
+mod font_roles;
 mod system_palettes;
 
 pub use animation_speed::AnimationSpeed;
+pub use font_roles::{FontRole, FontRoles, RoleFont};
 pub use system_palettes::{SystemPalette, SystemPalettes};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +33,7 @@ pub struct PlatformFacts {
     pub layout_direction: LayoutDirection,
     pub animation_speed: AnimationSpeed,
     pub system_palettes: Option<Arc<SystemPalettes>>,
+    pub font_roles: FontRoles,
 }
 
 const DEFAULT_LONG_PRESS: Duration = Duration::from_millis(300);
@@ -59,6 +62,7 @@ impl Default for PlatformFacts {
             layout_direction: LayoutDirection::default(),
             animation_speed: AnimationSpeed::Rate(PlaybackRate::ONE),
             system_palettes: None,
+            font_roles: FontRoles::default(),
         }
     }
 }
@@ -171,6 +175,8 @@ pub static ANIMATION_SPEED: HostLocal<AnimationSpeed> =
     HostLocal::platform(|platform| platform.animation_speed);
 pub static SYSTEM_PALETTES: HostLocal<Option<Arc<SystemPalettes>>> =
     HostLocal::platform(|platform| platform.system_palettes.clone());
+pub static FONT_ROLES: HostLocal<FontRoles> =
+    HostLocal::platform(|platform| platform.font_roles.clone());
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;

@@ -82,7 +82,10 @@ pub mod prelude {
     pub use crate::keyboard::{Key, Shortcut};
     pub use crate::local::{HostLocal, Local, RootLocals};
     pub use crate::output::{HdrMetadata, OutputInfo, OutputProfile, OutputRequest, Precision};
-    pub use crate::platform::{ColorScheme, KeyboardPreferences, LayoutDirection, PlatformFacts};
+    pub use crate::platform::{
+        ColorScheme, FONT_ROLES, FontRole, FontRoles, KeyboardPreferences, LayoutDirection,
+        PlatformFacts, RoleFont,
+    };
     pub use crate::preferences::{
         CONTRAST, ContrastPreference, MOTION, MotionPreference, PreferenceOverrides,
         REDUCED_TRANSPARENCY, TEXT_SCALING, TextScaling,

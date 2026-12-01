@@ -199,6 +199,9 @@ mod visual_scale;
 #[path = "tests/locals.rs"]
 mod locals;
 
+#[path = "tests/font_roles.rs"]
+mod font_roles;
+
 #[path = "tests/layout_direction.rs"]
 mod layout_direction;
 
