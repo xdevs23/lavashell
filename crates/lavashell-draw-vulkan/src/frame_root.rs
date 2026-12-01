@@ -5,7 +5,7 @@ use crate::packing::ExternalImages;
 use crate::pipelines::{PipelineKey, Pipelines, WORKING_FORMAT};
 use crate::recorder::{SAMPLED, copy_region};
 use crate::steps::{PassClear, RootStart};
-use crate::surface_state::RootImage;
+use crate::surface_state::ResidentTarget;
 use lavashell_draw::{
     DrawError, ExecutionPlan, HostTarget, PixelExtent, PixelRange, ReadbackPixels, ReadbackRequest,
     WorkingImage, WorkingPixel,
@@ -160,7 +160,7 @@ impl FrameRoot<'_> {
     pub(crate) fn copy_reads(
         &self,
         recording: &mut Recording,
-        root: &RootImage,
+        root: &ResidentTarget,
     ) -> Result<(), lavashell_vulkan::Error> {
         let working = root.resident().image();
         match self {
@@ -200,7 +200,7 @@ impl FrameRoot<'_> {
         &mut self,
         recording: &mut Recording,
         pipelines: &Pipelines,
-        root: &RootImage,
+        root: &ResidentTarget,
         clear: &PassClear,
     ) -> Result<Option<PixelRange>, DrawError> {
         let Self::Render {
@@ -250,7 +250,7 @@ impl FrameRoot<'_> {
         &mut self,
         recording: &mut Recording,
         pipelines: &Pipelines,
-        root: &RootImage,
+        root: &ResidentTarget,
         plan: &ExecutionPlan,
     ) -> Result<Option<PixelRange>, DrawError> {
         let Some(region) = self.encoded_region(plan) else {

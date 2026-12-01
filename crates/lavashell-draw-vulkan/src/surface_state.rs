@@ -18,34 +18,46 @@ pub(crate) struct TargetImage {
     clearing: Arc<Framebuffer>,
 }
 
+pub(crate) struct ScratchTarget {
+    resident: ResidentImage,
+    framebuffer: Arc<Framebuffer>,
+}
+
 pub(crate) struct ScratchPair {
     extent: vk::Extent2D,
-    targets: [Arc<Framebuffer>; 2],
+    targets: [ScratchTarget; 2],
+}
+
+struct DestinationCopy {
+    resident: ResidentImage,
+    view: Arc<ImageView>,
 }
 
 pub(crate) struct SurfaceImages {
     extent: vk::Extent2D,
-    offscreen: Vec<TargetImage>,
-    fade_views: Vec<TargetImage>,
-    copy: Option<Arc<ImageView>>,
+    offscreen: Vec<ResidentTarget>,
+    fade_views: Vec<ResidentTarget>,
+    copy: Option<DestinationCopy>,
     scratch: Option<ScratchPair>,
     glyphs: SurfaceGlyphs,
     uploaded: UploadedImages,
 }
 
-pub(crate) struct RootImage {
+pub(crate) struct ResidentTarget {
     resident: ResidentImage,
     target: TargetImage,
 }
 
 pub(crate) struct SurfaceState {
-    pub(crate) root: RootImage,
+    pub(crate) root: ResidentTarget,
     pub(crate) images: SurfaceImages,
     pub(crate) slots: FrameSlots,
     pub(crate) space: InstanceSpace,
 }
 
 const VIEWS_THAT_ALTERNATE: usize = 2;
+
+const TRANSPARENT: vk::ClearColorValue = vk::ClearColorValue { float32: [0.0; 4] };
 
 const TARGET_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()
@@ -60,18 +72,24 @@ pub(crate) fn created<T, E: Into<lavashell_vulkan::Error>>(
     result.map_err(VulkanDrawError::at(BackendStep::CreateSurfaceImages))
 }
 
-pub(crate) fn create_image(
+fn cleared_resident(
     device: &Arc<Device>,
     format: ColorFormat,
     extent: vk::Extent2D,
     usage: vk::ImageUsageFlags,
-) -> Result<Arc<Image>, VulkanDrawError> {
+    resting: vk::ImageLayout,
+) -> Result<ResidentImage, VulkanDrawError> {
     let description = ImageDescription {
         format: format.format(),
         extent,
         usage,
     };
-    created(Image::new(device, &description))
+    created(ResidentImage::cleared(
+        device,
+        &description,
+        resting,
+        TRANSPARENT,
+    ))
 }
 
 fn framebuffer(
@@ -88,17 +106,6 @@ impl TargetImage {
             loading: framebuffer(&passes.loading, &view)?,
             clearing: framebuffer(&passes.clearing, &view)?,
         })
-    }
-
-    fn working(
-        device: &Arc<Device>,
-        passes: &RenderPasses,
-        extent: vk::Extent2D,
-    ) -> Result<Self, VulkanDrawError> {
-        Self::of(
-            passes,
-            &create_image(device, WORKING_FORMAT, extent, TARGET_USAGE)?,
-        )
     }
 
     pub(crate) fn image(&self) -> &Arc<Image> {
@@ -118,19 +125,14 @@ impl TargetImage {
     }
 }
 
-impl RootImage {
+impl ResidentTarget {
     fn new(
         device: &Arc<Device>,
         passes: &RenderPasses,
         extent: vk::Extent2D,
     ) -> Result<Self, VulkanDrawError> {
-        let description = ImageDescription {
-            format: WORKING_FORMAT.format(),
-            extent,
-            usage: TARGET_USAGE,
-        };
         let resting = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
-        let resident = created(ResidentImage::new(device, &description, resting))?;
+        let resident = cleared_resident(device, WORKING_FORMAT, extent, TARGET_USAGE, resting)?;
         Ok(Self {
             target: TargetImage::of(passes, resident.image())?,
             resident,
@@ -153,7 +155,7 @@ impl SurfaceState {
         extent: vk::Extent2D,
     ) -> Result<Self, VulkanDrawError> {
         Ok(Self {
-            root: RootImage::new(device, &pipelines.working, extent)?,
+            root: ResidentTarget::new(device, &pipelines.working, extent)?,
             images: SurfaceImages::new(device, extent)?,
             slots: FrameSlots::default(),
             space: InstanceSpace::new(),
@@ -161,9 +163,44 @@ impl SurfaceState {
     }
 }
 
+impl ScratchTarget {
+    fn new(
+        device: &Arc<Device>,
+        pass: &Arc<RenderPass>,
+        extent: vk::Extent2D,
+    ) -> Result<Self, VulkanDrawError> {
+        let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT
+            | vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::TRANSFER_DST;
+        let resting = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
+        let resident = cleared_resident(device, BLUR_FORMAT, extent, usage, resting)?;
+        let view = created(ImageView::new(resident.image()))?;
+        Ok(Self {
+            framebuffer: framebuffer(pass, &view)?,
+            resident,
+        })
+    }
+
+    pub(crate) const fn framebuffer(&self) -> &Arc<Framebuffer> {
+        &self.framebuffer
+    }
+}
+
 impl ScratchPair {
-    pub(crate) const fn targets(&self) -> &[Arc<Framebuffer>; 2] {
+    pub(crate) const fn targets(&self) -> &[ScratchTarget; 2] {
         &self.targets
+    }
+}
+
+impl DestinationCopy {
+    fn new(device: &Arc<Device>, extent: vk::Extent2D) -> Result<Self, VulkanDrawError> {
+        let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
+        let resting = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+        let resident = cleared_resident(device, WORKING_FORMAT, extent, usage, resting)?;
+        Ok(Self {
+            view: created(ImageView::new(resident.image()))?,
+            resident,
+        })
     }
 }
 
@@ -193,7 +230,7 @@ impl SurfaceImages {
         offscreen_targets: usize,
         steps: &[Step],
     ) -> Result<(), VulkanDrawError> {
-        let working = || TargetImage::working(device, &pipelines.working, self.extent);
+        let working = || ResidentTarget::new(device, &pipelines.working, self.extent);
         let views = (steps.iter().map(Step::views_through_fades))
             .max()
             .unwrap_or(0)
@@ -210,7 +247,7 @@ impl SurfaceImages {
         let reads_the_destination = steps.iter().any(Step::reads_the_destination);
         self.copy = match (reads_the_destination, self.copy.take()) {
             (true, Some(held)) => Some(held),
-            (true, None) => Some(self.destination_copy(device)?),
+            (true, None) => Some(DestinationCopy::new(device, self.extent)?),
             (false, _) => None,
         };
         let blurs: Vec<_> = steps.iter().flat_map(Step::blurs).collect();
@@ -237,11 +274,7 @@ impl SurfaceImages {
             width: grown_scratch_side(needed[0].max(held_sides[0]), self.extent.width),
             height: grown_scratch_side(needed[1].max(held_sides[1]), self.extent.height),
         };
-        let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
-        let target = || {
-            let image = create_image(device, BLUR_FORMAT, extent, usage)?;
-            framebuffer(&pipelines.blur_pass, &created(ImageView::new(&image))?)
-        };
+        let target = || ScratchTarget::new(device, &pipelines.blur_pass, extent);
         self.scratch = Some(ScratchPair {
             extent,
             targets: [target()?, target()?],
@@ -249,43 +282,31 @@ impl SurfaceImages {
         Ok(())
     }
 
-    fn destination_copy(&self, device: &Arc<Device>) -> Result<Arc<ImageView>, VulkanDrawError> {
-        let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
-        created(ImageView::new(&create_image(
-            device,
-            WORKING_FORMAT,
-            self.extent,
-            usage,
-        )?))
-    }
-
-    pub(crate) fn discard(&self, recording: &mut Recording) -> Result<(), VulkanDrawError> {
-        let record = VulkanDrawError::at(BackendStep::RecordFrame);
-        let attachment = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
-        let scratch = (self.scratch.iter()).flat_map(|scratch| scratch.targets.iter());
-        let images = (self.offscreen.iter().chain(&self.fade_views))
-            .map(TargetImage::image)
-            .chain(scratch.map(|target| target.view().image()));
-        for image in images {
-            recording.discard(image, attachment).map_err(&record)?;
-        }
-        if let Some(copy) = &self.copy {
-            (recording.discard(copy.image(), vk::ImageLayout::TRANSFER_DST_OPTIMAL))
-                .map_err(&record)?;
+    pub(crate) fn track(&self, recording: &mut Recording) -> Result<(), VulkanDrawError> {
+        let targets = (self.offscreen.iter().chain(&self.fade_views)).map(ResidentTarget::resident);
+        let scratch = (self.scratch.iter())
+            .flat_map(|scratch| &scratch.targets)
+            .map(|target| &target.resident);
+        let copy = self.copy.iter().map(|copy| &copy.resident);
+        for resident in targets.chain(scratch).chain(copy) {
+            (recording.track_resident(resident))
+                .map_err(VulkanDrawError::at(BackendStep::RecordFrame))?;
         }
         Ok(())
     }
 
-    pub(crate) fn offscreen(&self) -> &[TargetImage] {
-        &self.offscreen
+    pub(crate) fn offscreen(&self) -> impl Iterator<Item = &TargetImage> {
+        self.offscreen.iter().map(ResidentTarget::target)
     }
 
-    pub(crate) fn fade_views(&self) -> &[TargetImage] {
-        &self.fade_views
+    pub(crate) fn fade_views(&self) -> impl Clone + Iterator<Item = &TargetImage> {
+        self.fade_views.iter().map(ResidentTarget::target)
     }
 
     pub(crate) fn copy(&self) -> Result<&Arc<ImageView>, VulkanDrawError> {
-        self.copy.as_ref().ok_or(VulkanDrawError::ReadWithoutCopy)
+        (self.copy.as_ref())
+            .map(|copy| &copy.view)
+            .ok_or(VulkanDrawError::ReadWithoutCopy)
     }
 
     pub(crate) const fn scratch(&self) -> Option<&ScratchPair> {

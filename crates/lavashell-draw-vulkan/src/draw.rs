@@ -10,7 +10,7 @@ use crate::pipelines::{PipelineKey, Pipelines};
 use crate::recorder::{Recorder, SAMPLED};
 use crate::staged_uploads::{SpaceWrites, StagedUploads};
 use crate::steps::{BlurJob, Step};
-use crate::surface_state::{RootImage, SurfaceImages};
+use crate::surface_state::{ResidentTarget, SurfaceImages};
 use ash::vk;
 use lavashell_draw::{
     CompletedFrame, DrawError, ExecutionPlan, ExternalImageId, FrameCpuTime, FrameId, FrameMetrics,
@@ -34,7 +34,7 @@ pub(crate) struct DrawResources {
 }
 
 pub(crate) struct SurfaceFrame<'surface> {
-    pub(crate) root: &'surface RootImage,
+    pub(crate) root: &'surface ResidentTarget,
     pub(crate) images: &'surface mut SurfaceImages,
     pub(crate) slots: &'surface mut FrameSlots,
     pub(crate) space: &'surface mut InstanceSpace,
@@ -202,7 +202,7 @@ impl DrawResources {
         let mut recording = commands.record().map_err(&record)?;
         (recording.track_resident(surface.root.resident())).map_err(&record)?;
         root.track(&mut recording).map_err(&record)?;
-        surface.images.discard(&mut recording)?;
+        surface.images.track(&mut recording)?;
         let uploaded_pages =
             (self.frame.mask_uploads.iter()).map(|upload| AtlasPage::of(&upload.slot));
         let read_pages = (self.frame.steps.iter())
@@ -224,17 +224,17 @@ impl DrawResources {
             None => None,
         };
         let extent = plan.extent();
-        let offscreen = surface.images.offscreen();
+        let targets: Vec<_> = std::iter::once(surface.root.target())
+            .chain(surface.images.offscreen())
+            .collect();
         let mut recorder = Recorder {
             recording: &mut recording,
             pipelines: &self.pipelines,
             bindings,
-            targets: std::iter::once(surface.root.target())
-                .chain(offscreen)
-                .collect(),
+            valid: vec![None; targets.len()],
+            targets,
             images: &*surface.images,
             externals,
-            valid: vec![None; offscreen.len() + 1],
             extent: vk::Extent2D {
                 width: extent.width(),
                 height: extent.height(),

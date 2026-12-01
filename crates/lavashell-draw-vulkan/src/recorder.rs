@@ -280,7 +280,7 @@ impl<'frame> Recorder<'frame> {
         let images = self.images;
         images
             .fade_views()
-            .first()
+            .next()
             .ok_or(VulkanDrawError::ReadWithoutView)
     }
 
@@ -353,7 +353,7 @@ impl<'frame> Recorder<'frame> {
         read: &PixelRange,
     ) -> Result<(&'frame TargetImage, Option<PixelRange>), VulkanDrawError> {
         let images = self.images;
-        let mut views = images.fade_views().iter().cycle();
+        let mut views = images.fade_views().cycle();
         let mut next_view = || views.next().ok_or(VulkanDrawError::ReadWithoutView);
         let layer = self.targets[target];
         let valid = self.valid[target].clone();
@@ -607,7 +607,7 @@ impl<'frame> Recorder<'frame> {
             radius: job.radius,
             size_alignment: 0,
         };
-        let target = Arc::clone(&self.scratch()?.targets()[*next]);
+        let target = Arc::clone(self.scratch()?.targets()[*next].framebuffer());
         *next = 1 - *next;
         let pipeline = self.pipelines.pipeline(PipelineKey::Blur(step))?;
         let written = PixelRange {

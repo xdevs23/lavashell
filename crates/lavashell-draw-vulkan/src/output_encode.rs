@@ -5,7 +5,7 @@ use crate::recorder::{SAMPLED, written_area};
 use crate::records::{DecodeConstants, EncodeConstants, floats};
 use crate::shader_codes::{OutputChannels, ShaderCode};
 use crate::steps::PassClear;
-use crate::surface_state::{RootImage, created};
+use crate::surface_state::{ResidentTarget, created};
 use crate::texture_sets::TextureSet;
 use ash::vk;
 use lavashell_draw::{
@@ -244,7 +244,10 @@ struct EncodedTarget {
 }
 
 impl SurfaceOutput {
-    pub(crate) fn new(pipelines: &Pipelines, root: &RootImage) -> Result<Self, VulkanDrawError> {
+    pub(crate) fn new(
+        pipelines: &Pipelines,
+        root: &ResidentTarget,
+    ) -> Result<Self, VulkanDrawError> {
         let layout = &pipelines.sets.textures[TextureSet::Layer];
         let mut working =
             created(DescriptorPool::new(layout, NonZeroU32::MIN).and_then(|pool| pool.allocate()))?;
@@ -285,7 +288,7 @@ impl SurfaceOutput {
         &mut self,
         recording: &mut Recording,
         pipelines: &Pipelines,
-        root: &RootImage,
+        root: &ResidentTarget,
         target: &RenderTarget,
         output: &OutputImage,
         clear: &PassClear,
