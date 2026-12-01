@@ -12,6 +12,7 @@ use crate::lifecycle::Lifecycle;
 use crate::reported_locals::ReportedLocals;
 use lavashell_core::geometry::{PixelScale, Point, ScaledViewport, Size, Viewport};
 use lavashell_core::local::LocalReport;
+use lavashell_core::platform::PlatformFacts;
 use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::surface::{SurfaceId, SurfaceIds};
 use lavashell_core::units::{Density, Dp};
@@ -138,6 +139,12 @@ impl SurfaceRecords {
         record.lifecycle = Lifecycle::Closing;
         record.window_requests = None;
         Some(SurfaceRequest::Destroy(surface))
+    }
+
+    pub fn provide_platform(&self, platform: &PlatformFacts) {
+        for (_, record) in self.open_records() {
+            record.view.provide_platform(platform.clone());
+        }
     }
 
     pub fn provide_locals(&self, view: &View) {

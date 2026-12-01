@@ -545,4 +545,5 @@ fn a_scene_pipeline_without_a_thread_asks_to_free_system_resources() {
     assert_eq!(failed.next_step(), NextStep::FreeSystemResources);
 }
 
+mod facts;
 mod layers;

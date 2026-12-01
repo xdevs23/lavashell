@@ -67,6 +67,8 @@ pub(crate) enum TestError {
     SessionLock(#[from] crate::session_lock::Error),
     #[error("a transfer through a pipe failed")]
     PipeTransfer(#[from] crate::pipe_transfers::Error),
+    #[error("the platform facts could not be sent")]
+    Facts(#[from] crate::platform_facts::Error),
     #[error(transparent)]
     Scheduler(#[from] crate::scheduler::tests::MissingOutput),
     #[error("the scheduler could not start or stop")]

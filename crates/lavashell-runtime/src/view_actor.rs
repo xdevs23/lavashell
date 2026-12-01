@@ -3,6 +3,7 @@
 mod actors;
 mod error;
 mod events;
+mod facts;
 mod frames;
 mod input;
 mod layers;
@@ -22,6 +23,7 @@ use crate::deadline_receiver::{Arrival, DeadlineReceiver};
 use crate::input::InputRouter;
 use crate::layers::Layers;
 use crate::observers::Observers;
+use crate::platform_facts::FactsInbox;
 use crate::renderer_actor::{RendererOutput, RendererStopped};
 use crate::run::{RunError, RuntimeSetup, SurfaceSetup};
 use crate::run_end::RunEnd;
@@ -55,6 +57,7 @@ pub(crate) enum ViewInput {
     Controls(ControlsOutput),
     Builder(BuilderReport),
     Messages,
+    Facts,
     Stopped(Stopped),
 }
 
@@ -64,6 +67,7 @@ pub(crate) enum ViewKey {
     SceneWake,
     SchedulerWake,
     Messages,
+    Facts,
 }
 
 impl Merge for ViewInput {
@@ -79,6 +83,7 @@ impl Merge for ViewInput {
                 MergeEffect::Overwrites(ViewKey::SceneWake)
             }
             Self::Messages => MergeEffect::Overwrites(ViewKey::Messages),
+            Self::Facts => MergeEffect::Overwrites(ViewKey::Facts),
             Self::Scheduler(_)
             | Self::Renderer(_)
             | Self::Controls(_)
@@ -151,6 +156,7 @@ pub(crate) struct ViewActor<P: RenderedPlatform> {
     transfers: Transfers,
     action_queue: ActionQueue,
     messages: ViewMessages,
+    facts: FactsInbox,
     observers: Observers,
     run_end: RunEnd,
     pacing: FramePacing,
@@ -166,7 +172,7 @@ pub(crate) struct Connected<P: RenderedPlatform> {
 
 impl<P: RenderedPlatform> ViewActor<P> {
     pub(crate) fn start(
-        setup: RuntimeSetup,
+        mut setup: RuntimeSetup,
         system_fonts: SystemFonts,
         offered: &BTreeSet<Capability>,
         connected: Connected<P>,
@@ -179,6 +185,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
             clock,
             pipeline_cache,
         } = connected;
+        setup.provide_sent_platform();
         let redraw = choose_redraw(&setup, (backend.as_ref()).is_some_and(Backend::shows_scene));
         let RuntimeSetup {
             platform,
@@ -194,6 +201,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
             clipboard,
             action_queue,
             messages,
+            facts,
             drags,
         } = setup;
         let renderer_setup = (renderer_choices.into_setup(system_fonts, pipeline_cache))
@@ -206,6 +214,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         };
         let actors = Actors::start(actor_setup, &clock, inbox)?;
         messages.wake_on_arrival(&inbox.outlet(|()| ViewInput::Messages));
+        facts.wake_on_arrival(inbox.outlet(|()| ViewInput::Facts));
         let shaper = Shaper::new(&fonts).map_err(RunError::CreateShaper)?;
         let mut actor = Self {
             platform,
@@ -220,6 +229,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
             transfers: Transfers::new(clipboard, drags, watches, &action_queue, offered),
             action_queue,
             messages,
+            facts,
             observers,
             run_end,
             pacing: FramePacing::default(),
@@ -364,6 +374,10 @@ impl<P: RenderedPlatform> ViewActor<P> {
             }
             ViewInput::Messages => {
                 self.messages.deliver();
+                Ok(())
+            }
+            ViewInput::Facts => {
+                self.provide_sent_platform();
                 Ok(())
             }
             ViewInput::Stopped(stopped) => Err(stopped.into()),

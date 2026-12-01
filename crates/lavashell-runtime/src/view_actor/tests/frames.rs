@@ -159,14 +159,14 @@ fn window_showing(number: &State<u32>) -> SurfaceSetup {
     )
 }
 
-fn composed(setup: RuntimeSetup) -> Result<Views, TestError> {
+pub(super) fn composed(setup: RuntimeSetup) -> Result<Views, TestError> {
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
     views.play([configured(Size::new(100.dp(), 100.dp()))])?;
     start_frame(&mut views, FrameKind::Compose, FrameTime::default())?;
     Ok(views)
 }
 
-fn wanted_view_state(views: &Views) -> Result<ViewState, TestError> {
+pub(super) fn wanted_view_state(views: &Views) -> Result<ViewState, TestError> {
     let Some(SchedulerInput::Wants { view, .. }) = views.actor.surfaces.wanted_frame(WINDOW, false)
     else {
         return Err(TestError::Missing("the frame the window wants"));

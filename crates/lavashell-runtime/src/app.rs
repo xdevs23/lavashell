@@ -5,6 +5,7 @@ use crate::frame_report::FrameReport;
 use crate::layer_surface::LayerSurface;
 use crate::layers::{Layer, LayersPerOutput};
 use crate::observers::{HostKey, KeyboardFocus, Observers};
+use crate::platform_facts::{FactsInbox, FactsSender};
 use crate::renderer_choices::RendererChoices;
 use crate::run::{RuntimeSetup, SurfaceSetup};
 use crate::run_end::RunEnd;
@@ -73,6 +74,11 @@ impl App {
         handler: impl FnMut(M) + 'static,
     ) -> MessageSender<M> {
         self.setup.messages.add(handler)
+    }
+
+    #[must_use]
+    pub fn facts_sender(&self) -> FactsSender {
+        self.setup.facts.sender()
     }
 
     #[must_use]
@@ -173,6 +179,7 @@ impl App {
             clipboard: ClipboardTransfers::new(&watches),
             action_queue: ActionQueue::new(&watches),
             messages: ViewMessages::default(),
+            facts: FactsInbox::default(),
             drags: Drags::new(&watches),
             watches,
         };

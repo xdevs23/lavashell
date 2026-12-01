@@ -9,6 +9,7 @@ use crate::input::InputFilter;
 use crate::layer_surface::LayerSurface;
 use crate::layers::{Layer, LayersPerOutput};
 use crate::observers::Observers;
+use crate::platform_facts::FactsInbox;
 use crate::renderer_actor::PlatformRendererError;
 use crate::renderer_choices::RendererChoices;
 use crate::run_end::RunEnd;
@@ -50,6 +51,7 @@ pub(crate) struct RuntimeSetup {
     pub clipboard: ClipboardTransfers,
     pub action_queue: ActionQueue,
     pub messages: ViewMessages,
+    pub facts: FactsInbox,
     pub drags: Drags,
 }
 
@@ -68,6 +70,12 @@ impl RuntimeSetup {
             }
         }
         self.platform = platform;
+    }
+
+    pub fn provide_sent_platform(&mut self) {
+        if let Some(platform) = self.facts.take_latest() {
+            self.provide_platform(platform);
+        }
     }
 
     pub fn has_surfaces(&self) -> bool {

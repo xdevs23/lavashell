@@ -6,6 +6,7 @@ use crate::frame_report::FrameReport;
 use crate::layer_surface::LayerSurface;
 use crate::layers::Layer;
 use crate::observers::Observers;
+use crate::platform_facts::{self, FactsInbox};
 use crate::renderer_choices::RendererChoices;
 use crate::run::{RunError, RuntimeSetup, SurfaceSetup, drive};
 use crate::run_end::RunEnd;
@@ -126,6 +127,7 @@ pub(crate) fn runtime_setup(surfaces: Vec<SurfaceSetup>) -> RuntimeSetup {
         clipboard: ClipboardTransfers::new(&watches),
         action_queue: ActionQueue::new(&watches),
         messages: ViewMessages::default(),
+        facts: FactsInbox::default(),
         drags: Drags::new(&watches),
         watches,
     }
@@ -270,6 +272,8 @@ pub(crate) enum StandInError {
     LogClosed(#[from] mpsc::SendError<Vec<PlatformRequest>>),
     #[error("the views do not receive the messages of the script anymore")]
     MessageRefused(#[from] view_messages::Error),
+    #[error("the views do not receive the platform facts of the script anymore")]
+    FactsRefused(#[from] platform_facts::Error),
 }
 
 type Script = Box<dyn FnOnce(Wire) -> Result<(), StandInError> + Send>;

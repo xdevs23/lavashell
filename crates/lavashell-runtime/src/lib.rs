@@ -23,6 +23,7 @@ pub mod observers;
 mod output_records;
 mod panels;
 pub mod pipe_transfers;
+pub mod platform_facts;
 mod registry;
 mod renderer_actor;
 mod renderer_choices;
