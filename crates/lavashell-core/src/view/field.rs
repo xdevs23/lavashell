@@ -269,12 +269,12 @@ impl FieldPaint<'_> {
             Some(private) => DrawCommand::PrivateText {
                 text: private,
                 rect: text_rect,
-                style: styled,
+                style: styled.into(),
             },
             None => DrawCommand::Text {
                 text: if value.is_empty() { placeholder } else { value }.to_string(),
                 rect: text_rect,
-                style: styled,
+                style: styled.into(),
             },
         });
         self.commands.push(DrawCommand::Restore);

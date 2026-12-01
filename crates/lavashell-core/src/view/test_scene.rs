@@ -88,7 +88,7 @@ impl Scene {
     pub fn drawn_texts(&self) -> Vec<(String, TextStyle<Dp>)> {
         (self.commands().into_iter())
             .filter_map(|command| match command {
-                DrawCommand::Text { text, style, .. } => Some((text, style)),
+                DrawCommand::Text { text, style, .. } => Some((text, *style)),
                 _ => None,
             })
             .collect()

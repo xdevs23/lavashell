@@ -12,7 +12,7 @@ fn text(rect: Rect, style: &TextStyle<Dp>) -> DrawCommand {
     DrawCommand::Text {
         text: TEXT.to_owned(),
         rect,
-        style: style.clone(),
+        style: style.clone().into(),
     }
 }
 
@@ -175,7 +175,7 @@ fn private_text_paints_like_ordinary_text_of_its_value() -> Result<(), TestError
         let private = DrawCommand::PrivateText {
             text: PrivateText::of(TEXT, '*'),
             rect: line,
-            style: style.clone(),
+            style: style.clone().into(),
         };
         let painted = |command: DrawCommand| -> Result<Screen, TestError> {
             let mut screen = Screen::showing_text(&fonts, 80, 40)?;

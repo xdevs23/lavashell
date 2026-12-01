@@ -393,12 +393,12 @@ pub enum DrawCommand {
     Text {
         text: String,
         rect: Rect,
-        style: TextStyle<Dp>,
+        style: Box<TextStyle<Dp>>,
     },
     PrivateText {
         text: crate::protected_text::PrivateText,
         rect: Rect,
-        style: TextStyle<Dp>,
+        style: Box<TextStyle<Dp>>,
     },
 }
 

@@ -125,7 +125,7 @@ impl View {
         self.painting.canvas.push(DrawCommand::Text {
             text: value.clone(),
             rect,
-            style,
+            style: style.into(),
         });
     }
 

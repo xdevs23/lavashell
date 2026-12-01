@@ -125,7 +125,7 @@ fn show_shared_title(ui: &mut Ui, style: TextStyle) {
 fn painted_text(scene: &Scene) -> Result<(Rect, TextStyle<Dp>), TestError> {
     (scene.commands().into_iter())
         .find_map(|command| match command {
-            DrawCommand::Text { rect, style, .. } => Some((rect, style)),
+            DrawCommand::Text { rect, style, .. } => Some((rect, *style)),
             _ => None,
         })
         .required("a painted text")

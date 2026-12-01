@@ -50,7 +50,7 @@ impl View {
                 size.width,
                 size.height,
             ),
-            style,
+            style: style.into(),
         });
     }
 }

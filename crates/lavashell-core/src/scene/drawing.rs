@@ -165,7 +165,7 @@ impl<'a> Drawing<'a> {
         self.commands.push(DrawCommand::Text {
             text: text.into(),
             rect,
-            style: style.resolve(&self.context.text_scaling),
+            style: style.resolve(&self.context.text_scaling).into(),
         });
     }
 

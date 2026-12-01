@@ -247,7 +247,7 @@ mod tests {
         let revealed = Footprint::analyze(&[DrawCommand::PrivateText {
             text: private.presentation('•').required("presentation")?,
             rect: bounds,
-            style: style(),
+            style: style().into(),
         }])?;
         assert!(!revealed.cacheable);
         let plain = Footprint::analyze(&[text(bounds)])?;
@@ -288,7 +288,7 @@ mod tests {
         DrawCommand::Text {
             text: "ordinary".into(),
             rect,
-            style: style(),
+            style: style().into(),
         }
     }
 
