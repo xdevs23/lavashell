@@ -95,14 +95,15 @@ fn planned_painter_offering(tree: &SceneTree, offered: Variants) -> Result<Paint
     )?;
     painter.effect_quality(BudgetChooser::default());
     painter.time_passes_on(Ok(()));
-    plan(&mut painter, tree, budget(Duration::from_millis(16)));
+    plan(&mut painter, tree, budget(Duration::from_millis(16)))?;
     Ok(painter)
 }
 
-fn plan(painter: &mut Painter, tree: &SceneTree, budget: FrameBudget) {
+fn plan(painter: &mut Painter, tree: &SceneTree, budget: FrameBudget) -> Result<(), TestError> {
     let at = tree.at(Duration::ZERO);
-    let quality = painter.plan_scene_effects(at, budget, Affine::IDENTITY);
+    let quality = painter.plan_scene_effects(at, budget, Affine::IDENTITY)?;
     assert_eq!(quality, QualityChange::Unchanged);
+    Ok(())
 }
 
 fn gpu_time(painter: &Painter, draw: DrawId) -> GpuTime {
@@ -121,7 +122,7 @@ fn draw_times_follow_the_live_draws_and_surfaces() -> Result<(), TestError> {
     for draw in [LIVE, LIVE, stale, stale] {
         (painter.effect_planner).record_effect_time(TimedEffect::Chosen(key(draw)), REGULAR);
     }
-    plan(&mut painter, &tree, budget(Duration::from_millis(16)));
+    plan(&mut painter, &tree, budget(Duration::from_millis(16)))?;
     assert_eq!(gpu_time(&painter, LIVE).expected(), Some(REGULAR));
     assert_eq!(gpu_time(&painter, stale), GpuTime::default());
     painter.forget_surface(SURFACE);
@@ -139,10 +140,10 @@ fn frames_are_timed_until_samples_recur_and_then_while_the_plan_leaves_gpu_time(
     for _ in 0..2 {
         (painter.effect_planner).record_effect_time(TimedEffect::Chosen(key(LIVE)), REGULAR);
     }
-    plan(&mut painter, &tree, budget(REGULAR * 2));
+    plan(&mut painter, &tree, budget(REGULAR * 2))?;
     assert!(timed(&painter));
     let at = tree.at(Duration::ZERO);
-    let untimed = painter.plan_scene_effects(at, budget(REGULAR), Affine::IDENTITY);
+    let untimed = painter.plan_scene_effects(at, budget(REGULAR), Affine::IDENTITY)?;
     assert!(!timed(&painter));
     assert_eq!(untimed, QualityChange::Changed);
     Ok(())
@@ -209,7 +210,7 @@ fn a_variant_not_drawn_yet_is_labelled_for_a_first_draw_and_learns_its_time_from
         tree.at(Duration::ZERO),
         budget(Duration::from_millis(16)),
         Affine::IDENTITY,
-    );
+    )?;
     assert_eq!(replanned, QualityChange::Changed);
     let (_chosen, first_drawn) = chosen_and_first_drawn(&painter)?;
     assert!(

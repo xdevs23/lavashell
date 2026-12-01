@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::DrawTarget;
-use crate::Painter;
 use crate::gpu_timing::TimedEffect;
+use crate::{Error, Painter};
 use lavashell_core::scene::tree::{NodeKey, Presented};
 use lavashell_core::scene::{Affine, DrawCommand};
 use lavashell_core::surface::{PerSurface, SurfaceId};
@@ -115,10 +115,10 @@ impl Painter {
         tree: Presented<'_>,
         budget: FrameBudget,
         dp_to_output: Affine,
-    ) -> QualityChange {
+    ) -> Result<QualityChange, Error> {
         if self.effect_planner.chooser.is_none() {
             (self.effect_planner.surfaces).retain(|kept, _| *kept != budget.surface);
-            return QualityChange::Unchanged;
+            return Ok(QualityChange::Unchanged);
         }
         let planned = PlannedFrame {
             budget,
@@ -127,7 +127,11 @@ impl Painter {
         self.choose_effects(tree, Planning::new(planned))
     }
 
-    fn choose_effects(&mut self, tree: Presented<'_>, mut planning: Planning) -> QualityChange {
+    fn choose_effects(
+        &mut self,
+        tree: Presented<'_>,
+        mut planning: Planning,
+    ) -> Result<QualityChange, Error> {
         for leaf in tree.paint_order().leaves() {
             let pixels_per_dp = planning.frame.dp_to_output.then(leaf.world).stretch();
             self.collect_effects(
@@ -139,7 +143,7 @@ impl Painter {
         }
         let (budget, draws) = (planning.frame.budget, planning.draws);
         let Some(chooser) = self.effect_planner.chooser.as_mut() else {
-            return QualityChange::Unchanged;
+            return Ok(QualityChange::Unchanged);
         };
         let plan = chooser.choose(budget, &draws);
         let state = (self.effect_planner.surfaces)
@@ -183,7 +187,9 @@ impl Painter {
             choices,
             ..PlannedEffects::default()
         };
-        for (effect, label) in self.gpu_timing.label_effects(budget.surface, timed) {
+        let labelled = (self.gpu_timing.label_effects(budget.surface, timed))
+            .map_err(Error::NumberTimingLabel)?;
+        for (effect, label) in labelled {
             match effect {
                 TimedEffect::Chosen(key) => {
                     let _one_choice_per_draw = planned.labels.insert(key.draw, label);
@@ -198,10 +204,10 @@ impl Painter {
         state.effects = planned;
         state.planned = true;
         if !changed {
-            return QualityChange::Unchanged;
+            return Ok(QualityChange::Unchanged);
         }
         self.packet_cache.forget_surface(budget.surface);
-        QualityChange::Changed
+        Ok(QualityChange::Changed)
     }
 
     fn collect_effects(

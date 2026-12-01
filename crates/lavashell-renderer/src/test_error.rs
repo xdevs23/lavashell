@@ -6,6 +6,7 @@ use lavashell_core::prelude::{NumberError, PixelImageError};
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::shape::PointsError;
+use lavashell_ids::IdsExhausted;
 use lavashell_test_fixtures::FrameFailure;
 use log::SetLoggerError;
 use std::array::TryFromSliceError;
@@ -44,6 +45,8 @@ pub enum TestError {
     Animation(#[from] AnimationError),
     #[error(transparent)]
     Spring(#[from] SpringError),
+    #[error(transparent)]
+    Ids(#[from] IdsExhausted),
     #[error("a number does not fit its integer type")]
     Integer(#[from] TryFromIntError),
     #[error("a texel does not have the bytes of a float")]

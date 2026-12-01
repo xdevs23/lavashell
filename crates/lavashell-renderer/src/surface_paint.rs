@@ -121,7 +121,8 @@ impl Painter {
             surface,
             gpu_time: time.refresh,
         };
-        let quality = self.plan_scene_effects(shown, budget, dp_to_output);
+        let quality = (self.plan_scene_effects(shown, budget, dp_to_output))
+            .map_err(FramePlanError::Paint)?;
         paint.damage.draw_at(scaled_viewport.scale);
         let viewport = scaled_viewport.viewport;
         let damage = match paint.mode {

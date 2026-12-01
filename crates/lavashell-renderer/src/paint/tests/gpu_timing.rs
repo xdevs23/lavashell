@@ -165,7 +165,7 @@ fn screen_with_circle_effect(
     Ok((screen, scene))
 }
 
-fn plan_effects(screen: &mut Screen, scene: &SceneTree) -> QualityChange {
+fn plan_effects(screen: &mut Screen, scene: &SceneTree) -> Result<QualityChange, Error> {
     (screen.painter).plan_scene_effects(scene.at(Duration::ZERO), BUDGET, Affine::IDENTITY)
 }
 
@@ -179,16 +179,16 @@ fn labels_drawn(screen: &Screen) -> BTreeSet<TimingLabel> {
 fn a_retained_effect_leaf_carries_the_label_its_draw_got_after_timing_stopped_and_resumed()
 -> Result<(), TestError> {
     let (mut screen, scene) = screen_with_colored_card(&VARIANT_COLORS[..1])?;
-    let _first_plan_changes_no_earlier_choice = plan_effects(&mut screen, &scene);
+    let _first_plan_changes_no_earlier_choice = plan_effects(&mut screen, &scene)?;
     screen.paint_all(&scene)?;
     screen
         .painter
         .time_passes_on(Err(UntimedPasses::DrawnOnTheCpu { backend: "cpu" }));
-    let _labels_left_with_the_timing = plan_effects(&mut screen, &scene);
+    let _labels_left_with_the_timing = plan_effects(&mut screen, &scene)?;
     screen.paint_all(&scene)?;
     assert_eq!(labels_drawn(&screen), BTreeSet::new());
     screen.painter.time_passes_on(Ok(()));
-    let _labels_back_with_the_timing = plan_effects(&mut screen, &scene);
+    let _labels_back_with_the_timing = plan_effects(&mut screen, &scene)?;
     screen.paint_all(&scene)?;
     let planned = (screen.painter.effect_planner.planned(SURFACE))
         .ok_or(TestError::Unexpected("planned effects of the surface"))?;
@@ -206,7 +206,7 @@ const UNDRAWABLE_THEN_RED: [(VariantId, [u8; 3]); 2] = [UNDRAWABLE, VARIANT_COLO
 fn a_first_draw_that_fails_leaves_the_chosen_draw_and_is_not_tried_again() -> Result<(), TestError>
 {
     let (mut screen, scene) = screen_with_colored_card(&UNDRAWABLE_THEN_RED)?;
-    let _first_plan_changes_no_earlier_choice = plan_effects(&mut screen, &scene);
+    let _first_plan_changes_no_earlier_choice = plan_effects(&mut screen, &scene)?;
     let planned = (screen.painter.effect_planner.planned(SURFACE))
         .ok_or(TestError::Unexpected("planned effects of the surface"))?;
     let Some((&draw, &Choice::Draw(chosen))) = planned.choices.first_key_value() else {
@@ -217,7 +217,7 @@ fn a_first_draw_that_fails_leaves_the_chosen_draw_and_is_not_tried_again() -> Re
     let red = color_of(chosen).ok_or(TestError::Unexpected("a colored variant"))?;
     assert_near(screen.pixel(10, 10), red.to_premultiplied());
     assert_eq!(screen.painter.failures.count(DrawFailure::NumberRange), 0);
-    assert_eq!(plan_effects(&mut screen, &scene), QualityChange::Changed);
+    assert_eq!(plan_effects(&mut screen, &scene)?, QualityChange::Changed);
     let replanned = (screen.painter.effect_planner.planned(SURFACE))
         .ok_or(TestError::Unexpected("planned effects of the surface"))?;
     assert_eq!(replanned.first_draws.get(&draw), None);
@@ -228,7 +228,7 @@ fn a_first_draw_that_fails_leaves_the_chosen_draw_and_is_not_tried_again() -> Re
 fn a_variant_not_drawn_yet_draws_under_its_label_without_changing_a_pixel() -> Result<(), TestError>
 {
     let (mut screen, scene) = screen_with_colored_card(&VARIANT_COLORS)?;
-    let _first_plan_changes_no_earlier_choice = plan_effects(&mut screen, &scene);
+    let _first_plan_changes_no_earlier_choice = plan_effects(&mut screen, &scene)?;
     let planned = (screen.painter.effect_planner.planned(SURFACE))
         .ok_or(TestError::Unexpected("planned effects of the surface"))?;
     let Some((draw, Choice::Draw(chosen))) = planned.choices.first_key_value() else {
@@ -290,7 +290,7 @@ impl Effect for FrostedCard {
 fn a_variant_not_drawn_yet_is_timed_only_over_the_passes_it_takes_on_the_target()
 -> Result<(), TestError> {
     let (mut screen, scene) = screen_with_circle_effect(FrostedCard { card: card()? })?;
-    let _first_plan_changes_no_earlier_choice = plan_effects(&mut screen, &scene);
+    let _first_plan_changes_no_earlier_choice = plan_effects(&mut screen, &scene)?;
     let planned = (screen.painter.effect_planner.planned(SURFACE))
         .ok_or(TestError::Unexpected("planned effects of the surface"))?;
     let Some((draw, Choice::Draw(_chosen_variant_is_told_apart_by_its_label))) =

@@ -4,6 +4,7 @@ use lavashell_core::prelude::SourceFilterId;
 use lavashell_effect_quality::EffectId;
 use lavashell_error_chain::InOrder;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_ids::IdsExhausted;
 use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]
@@ -40,6 +41,8 @@ pub enum Error {
     SceneImage(#[source] lavashell_draw::DrawError),
     #[error("cannot plan the frame of the surface")]
     Plan(#[source] lavashell_draw::DrawError),
+    #[error("every id of a timed pass is used")]
+    NumberTimingLabel(#[source] IdsExhausted),
     #[error("{}", InOrder(.0))]
     Several(Vec<Error>),
 }
@@ -52,7 +55,8 @@ impl NamesNextStep for Error {
             | Self::NoFontFiles { .. }
             | Self::DuplicateEffect(_)
             | Self::UnregisteredEffect(_)
-            | Self::DuplicateSourceFilter(_) => NextStep::ReportTheFailure,
+            | Self::DuplicateSourceFilter(_)
+            | Self::NumberTimingLabel(_) => NextStep::ReportTheFailure,
             Self::OutputTransform(failure)
             | Self::ClearColor(failure)
             | Self::Damage(failure)

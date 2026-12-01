@@ -4,6 +4,7 @@ use lavashell_core::frame::GpuFrameTime;
 use lavashell_core::surface::{PerSurface, SurfaceId};
 use lavashell_draw::{FrameId, PassTimings, TimingLabel, UntimedPasses};
 use lavashell_effect_quality::DrawTimeKey;
+use lavashell_ids::{IdCounter, IdsExhausted};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,7 +51,7 @@ struct FrameInFlight {
 pub(crate) struct GpuTiming {
     frames: FrameTiming,
     backend: BackendPassTiming,
-    next_label: u64,
+    label_ids: IdCounter,
     surfaces: BTreeMap<SurfaceId, SurfaceLabels>,
     in_flight: BTreeMap<FrameId, FrameInFlight>,
     frame_times: BTreeMap<SurfaceId, GpuFrameTime>,
@@ -65,51 +66,55 @@ impl TimedEffect {
 }
 
 impl GpuTiming {
-    fn next_label(&mut self) -> TimingLabel {
-        let label = TimingLabel::numbered(self.next_label);
-        self.next_label += 1;
-        label
+    fn next_label(&mut self) -> Result<TimingLabel, IdsExhausted> {
+        self.label_ids.next_id().map(TimingLabel::numbered)
     }
 
     fn passes_timed(&self) -> bool {
         self.backend == BackendPassTiming::Timed
     }
 
-    pub(crate) fn frame_label(&mut self, surface: SurfaceId, sequence: u64) -> Option<TimingLabel> {
-        let frame =
-            (self.frames == FrameTiming::Measured && self.passes_timed()).then(|| FrameLabel {
-                label: self.next_label(),
-                sequence,
-            });
+    pub(crate) fn frame_label(
+        &mut self,
+        surface: SurfaceId,
+        sequence: u64,
+    ) -> Result<Option<TimingLabel>, IdsExhausted> {
+        let frame = (self.frames == FrameTiming::Measured && self.passes_timed())
+            .then(|| {
+                self.next_label()
+                    .map(|label| FrameLabel { label, sequence })
+            })
+            .transpose()?;
         self.surfaces.entry(surface).or_default().frame = frame;
-        frame.map(|frame| frame.label)
+        Ok(frame.map(|frame| frame.label))
     }
 
     pub(crate) fn label_effects(
         &mut self,
         surface: SurfaceId,
         timed: impl IntoIterator<Item = TimedEffect>,
-    ) -> BTreeMap<TimedEffect, TimingLabel> {
+    ) -> Result<BTreeMap<TimedEffect, TimingLabel>, IdsExhausted> {
         let earlier = self.surfaces.entry(surface).or_default();
         let mut kept: BTreeMap<TimedEffect, TimingLabel> = (earlier.effects.iter())
             .map(|(label, effect)| (*effect, *label))
             .collect();
         earlier.effects = Arc::default();
         if !self.passes_timed() {
-            return BTreeMap::new();
+            return Ok(BTreeMap::new());
         }
         let labelled: BTreeMap<TimedEffect, TimingLabel> = (timed.into_iter())
             .map(|effect| {
-                let label = kept.remove(&effect).unwrap_or_else(|| self.next_label());
-                (effect, label)
+                (kept.remove(&effect))
+                    .map_or_else(|| self.next_label(), Ok)
+                    .map(|label| (effect, label))
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         self.surfaces.entry(surface).or_default().effects = Arc::new(
             (labelled.iter())
                 .map(|(effect, label)| (*label, *effect))
                 .collect(),
         );
-        labelled
+        Ok(labelled)
     }
 
     fn record(

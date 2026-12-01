@@ -157,7 +157,10 @@ impl Painter {
                 None => painted(surface),
             });
         };
-        if let Some(label) = self.gpu_timing.frame_label(frame.surface, frame.sequence) {
+        if let Some(label) = (self.gpu_timing)
+            .frame_label(frame.surface, frame.sequence)
+            .map_err(Error::NumberTimingLabel)?
+        {
             draft.time_whole_frame(label);
         }
         draft.draw(outlined);
