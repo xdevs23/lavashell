@@ -1630,8 +1630,9 @@
         "version": "0.1.0",
         "dependencies": [
           "lavashell-draw-fonts",
+          "lavashell-enum-values",
           "lavashell-store",
-          "roxmltree"
+          "ndk"
         ]
       },
       {

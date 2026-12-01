@@ -12,7 +12,12 @@ workspace = true
 [lib]
 doctest = false
 
-[dependencies]
+[target.'cfg(target_os = "android")'.dependencies]
 lavashell-draw-fonts.workspace = true
+lavashell-enum-values.workspace = true
 lavashell-store.workspace = true
-roxmltree.workspace = true
+ndk.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+lavashell-draw-fonts.workspace = true
+lavashell-enum-values.workspace = true

@@ -2,7 +2,6 @@
 use crate::face::FaceFile;
 use crate::web_font::WebFontFormat;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::{error, fmt, io};
 
 #[derive(Debug)]
@@ -32,20 +31,7 @@ pub enum QueryFailure {
     MissingValue,
     NotText,
     OutOfMemory,
-    ReadCatalog {
-        path: PathBuf,
-        source: Arc<io::Error>,
-    },
-    MalformedCatalog {
-        path: PathBuf,
-        row: u32,
-        column: u32,
-    },
-    MalformedEntry {
-        path: PathBuf,
-        row: u32,
-        column: u32,
-    },
+    FaceIndexOutOfRange { path: PathBuf, index: usize },
 }
 
 #[derive(Debug)]
@@ -100,31 +86,16 @@ impl fmt::Display for QueryFailure {
             Self::MissingValue => f.write_str("the font source returns a font without a value"),
             Self::NotText => f.write_str("the font source returns a name that is not text"),
             Self::OutOfMemory => f.write_str("the font source runs out of memory"),
-            Self::ReadCatalog { path, .. } => {
-                write!(f, "the font list {} cannot be read", path.display())
-            }
-            Self::MalformedCatalog { path, row, column } => write!(
+            Self::FaceIndexOutOfRange { path, index } => write!(
                 f,
-                "the font list {} is malformed at line {row}, column {column}",
-                path.display()
-            ),
-            Self::MalformedEntry { path, row, column } => write!(
-                f,
-                "the font list {} names a face that cannot be used at line {row}, column {column}",
+                "the font source names face {index} of {}, beyond the range of a face index",
                 path.display()
             ),
         }
     }
 }
 
-impl error::Error for QueryFailure {
-    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
-        match self {
-            Self::ReadCatalog { source, .. } => Some(source.as_ref()),
-            _ => None,
-        }
-    }
-}
+impl error::Error for QueryFailure {}
 
 impl fmt::Display for FontSourceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

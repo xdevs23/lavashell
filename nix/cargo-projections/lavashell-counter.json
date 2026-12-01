@@ -1618,8 +1618,9 @@
         "version": "0.1.0",
         "dependencies": [
           "lavashell-draw-fonts",
+          "lavashell-enum-values",
           "lavashell-store",
-          "roxmltree"
+          "ndk"
         ]
       },
       {
@@ -3642,7 +3643,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "3299665648010615629d105d2660564d300b5b3001e82221f9e70fe8395f3762"
+      "registry": "7f361d639e563516f1e4fc3e4fc58099d6cb6f95d9a478b6f939c5451d806670"
     }
   }
 }
