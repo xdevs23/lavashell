@@ -32,6 +32,7 @@ fn open<T: Clone + 'static>(
     read: impl Fn(&Ui) -> T + 'static,
 ) -> Result<Opened<T>, ViewError> {
     let (view, reader) = LocalsReader::view(facts(), read);
+    records.provide_locals(&view);
     let size = Size::new(100.dp(), 50.dp());
     let surface = records.open(view, size, Density::ONE, None)?;
     Ok(Opened { surface, reader })

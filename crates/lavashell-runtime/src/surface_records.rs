@@ -99,7 +99,6 @@ impl SurfaceRecords {
         accessible_name: Option<String>,
     ) -> Result<SurfaceId, Error> {
         let id = self.surface_ids.next_id().map_err(Error::NumberSurface)?;
-        self.locals.provide_all(&view);
         let record = Record {
             view,
             sizing: SurfaceSizing::new(size),
@@ -139,6 +138,10 @@ impl SurfaceRecords {
         record.lifecycle = Lifecycle::Closing;
         record.window_requests = None;
         Some(SurfaceRequest::Destroy(surface))
+    }
+
+    pub fn provide_locals(&self, view: &View) {
+        self.locals.provide_all(view);
     }
 
     pub fn report_local(&mut self, report: LocalReport) {

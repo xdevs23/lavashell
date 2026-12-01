@@ -20,6 +20,7 @@ use lavashell_platform::{
 
 impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn open_window(&mut self, window: Window, mut view: View) -> Result<(), ViewError> {
+        self.surfaces.records().provide_locals(&view);
         let spec = window.spec(&mut view, &mut self.shaper.opening())?;
         let opening = Opening {
             shape: window.shape,
@@ -36,6 +37,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         output: Option<OutputId>,
     ) -> Result<SurfaceId, ViewError> {
         let mut view = layer.view(self.platform.clone());
+        self.surfaces.records().provide_locals(&view);
         let options = layer.surface().clone();
         let panel = Panel::new(options.panel, &mut view, &mut self.shaper.opening())?;
         let geometry = panel.geometry();
@@ -69,6 +71,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let Some(view) = self.outputs.lock_view_for(output, &self.platform) else {
             return Ok(());
         };
+        self.surfaces.records().provide_locals(&view);
         let spec = SurfaceSpec {
             size: Size::new(OPENING_LENGTH, OPENING_LENGTH),
             appearance: SurfaceAppearance {

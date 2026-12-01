@@ -16,6 +16,7 @@ use lavashell_core::output::OutputRequest;
 use lavashell_core::platform::{
     ANIMATION_SPEED, AnimationSpeed, LAYOUT_DIRECTION, LayoutDirection, PlatformFacts,
 };
+use lavashell_core::preferences::{CONTRAST, ContrastPreference};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::{Density, DpExt};
 use lavashell_core::view::View;
@@ -244,6 +245,21 @@ fn the_view_of_a_layer_is_built_with_the_facts_of_the_setup() -> TestResult {
     let view = (views.actor.surfaces.records().open_view(SURFACE_0))
         .ok_or(TestError::Missing("the open layer"))?;
     assert_eq!(view.platform(), PlatformFacts::default());
+    Ok(())
+}
+
+#[test]
+fn a_window_sized_by_its_content_is_measured_with_the_overrides() -> TestResult {
+    let read = Rc::new(RefCell::new(Vec::new()));
+    let reading = Rc::clone(&read);
+    let view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        reading.borrow_mut().push(ui.local(&CONTRAST));
+    });
+    let window = Window::new("window", "test.app");
+    let mut setup = runtime_setup(vec![SurfaceSetup::Window(window, Box::new(view))]);
+    setup.preference_overrides.contrast = Some(ContrastPreference::More);
+    let _views = Views::start(setup, Capability::ALL, host([]))?;
+    assert_eq!(*read.borrow(), [ContrastPreference::More]);
     Ok(())
 }
 
