@@ -2,13 +2,14 @@
 use super::{APP_ID, KEY_A_SERIAL, KEYBOARD, SIXTY_HERTZ, TestResult, app, key_a};
 use crate::{HostBackend, HostScript, TestPlatform};
 use lavashell_core::geometry::Point;
+use lavashell_core::keyboard::{Key, KeyStroke};
 use lavashell_core::prelude::{ContextRequest, Density, DpExt, Modifier};
 use lavashell_core::surface::SurfaceId;
-use lavashell_core::ui::PointerButton;
+use lavashell_core::ui::{InputModifiers, PointerButton};
 use lavashell_core::window::{ResizeEdge, WINDOW, WindowHandle, WindowRegion, WindowRequest};
 use lavashell_platform::{
-    DeviceEvent, InputPress, InputSerial, KeyPress, PointerDevice, PointerPress, PressState,
-    WindowControlRequest,
+    DeviceEvent, InputPress, InputSerial, KeyAction, KeyPress, PointerDevice, PointerPress,
+    PressState, WindowControlRequest,
 };
 use lavashell_runtime::{App, SetupError, run};
 use lavashell_test_fixtures::input_time_at_millis;
@@ -16,6 +17,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 const SURFACE: SurfaceId = SurfaceId::numbered(0);
+const KEY_SPACE: u32 = 57;
 const PRESS: PointerPress = PointerPress {
     pointer: PointerDevice(1),
     serial: InputSerial(4127),
@@ -180,6 +182,54 @@ fn a_window_menu_requested_from_a_key_opens_with_the_serial_of_the_key_press() -
             serial: KEY_A_SERIAL,
         }),
         at,
+    };
+    assert_eq!(frames?.window_requests(), [menu]);
+    Ok(())
+}
+
+fn space(action: KeyAction) -> DeviceEvent {
+    DeviceEvent::Key {
+        keyboard: KEYBOARD,
+        code: KEY_SPACE,
+        stroke: KeyStroke {
+            key: Some(Key::Space),
+            text: Some(" ".to_owned()),
+        },
+        action,
+    }
+}
+
+#[test]
+fn alt_and_space_open_the_window_menu_once_at_the_corner_of_the_frame_with_the_serial_of_their_press()
+-> TestResult {
+    let app = app(|ui| {
+        let frame = Modifier::new()
+            .padding(8.dp())
+            .window_region(WindowRegion::Frame);
+        ui.spacer(100.dp(), 100.dp(), frame);
+    })?;
+    let serial = InputSerial(73);
+    let alt = InputModifiers {
+        alt: true,
+        ..InputModifiers::default()
+    };
+    let script = (HostScript::new(Density::ONE).focus_keyboard(KEYBOARD, APP_ID))
+        .report(DeviceEvent::Modifiers {
+            keyboard: KEYBOARD,
+            modifiers: alt,
+        })
+        .report(space(KeyAction::Pressed(serial)))
+        .report(space(KeyAction::Repeated));
+    let (ran, frames) =
+        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
+    ran?;
+    let menu = WindowControlRequest::ShowMenu {
+        surface: SURFACE,
+        press: InputPress::Key(KeyPress {
+            keyboard: KEYBOARD,
+            serial,
+        }),
+        at: Point::new(8.dp(), 8.dp()),
     };
     assert_eq!(frames?.window_requests(), [menu]);
     Ok(())

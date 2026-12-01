@@ -4,6 +4,7 @@ use super::moving::Moving;
 use super::navigation::FocusDirection;
 use super::pointers::Pointer;
 use super::pointers::PointerSample;
+use super::window_menu_key::WindowMenuKey;
 use super::window_presses::DragRegionPresses;
 use super::{Hit, InputEvent, PaintedHit, View, WindowRegionHit};
 use crate::geometry::Point;
@@ -71,6 +72,7 @@ pub(super) struct InputRouting {
     pub painted_hits: Vec<PaintedHit>,
     pub moving: Moving,
     pub drag_region_presses: DragRegionPresses,
+    pub window_menu_key: WindowMenuKey,
 }
 
 impl InputRouting {
@@ -239,7 +241,7 @@ impl View {
             self.redraw = true;
             return true;
         }
-        false
+        shortcut.is_some_and(|shortcut| self.request_window_menu_from_key(shortcut))
     }
 
     fn pointer_and_focus_input(&mut self, input: &InputEvent) {

@@ -2,6 +2,7 @@
 use super::component::index_of;
 use super::focus::FocusSource;
 use super::paint::PaintOutput;
+use super::window_menu_key::WindowMenuKey;
 use super::{InputEvent, View, paint};
 use crate::animation::{Animation, AnimationError};
 use crate::geometry::{Point, Rect};
@@ -189,12 +190,14 @@ impl View {
                 if !focused {
                     self.cancel_pointers();
                     self.routing.focus.set_pressed_key(None);
+                    self.routing.window_menu_key = WindowMenuKey::Up;
                     self.cancel_text_drag();
                 }
                 self.redraw = true;
                 true
             }
             InputEvent::KeyRelease(key) => {
+                self.routing.window_menu_key.release(*key);
                 if self.routing.focus.pressed_key() == Some(*key) {
                     self.routing.focus.set_pressed_key(None);
                     self.redraw = true;

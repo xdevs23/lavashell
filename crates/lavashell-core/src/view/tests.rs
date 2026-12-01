@@ -330,3 +330,6 @@ mod text_session;
 
 #[path = "tests/text_commands.rs"]
 mod text_commands;
+
+#[path = "tests/window_menu_key.rs"]
+mod window_menu_key;
