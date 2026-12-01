@@ -74,7 +74,7 @@ impl FrameClock {
 
     pub fn sample(&mut self, now: Duration) -> FrameTime {
         let target = self.predict(now);
-        let delta = (self.last_sample).map_or(target, |last| target.saturating_sub(last));
+        let delta = (self.last_sample).map_or(Duration::ZERO, |last| target.saturating_sub(last));
         self.last_sample = Some(target);
         self.sequence += 1;
         FrameTime {
@@ -165,6 +165,21 @@ mod tests {
                 assert_eq!(frame.delta, period);
             }
         }
+    }
+
+    #[test]
+    fn the_first_frame_of_a_clock_that_counts_from_long_before_it_moves_no_time() {
+        let uptime = Duration::from_secs(36_000);
+        let period = Duration::from_millis(10);
+        let callback = Duration::from_millis(1);
+        let mut clock = FrameClock::default();
+        clock.record_presentation(uptime, Some(period));
+        let first = clock.sample(uptime + callback);
+        assert_eq!(first.presentation, uptime + period);
+        assert_eq!(first.delta, Duration::ZERO);
+        let second = clock.sample(uptime + period + callback);
+        assert_eq!(second.presentation, uptime + period * 2);
+        assert_eq!(second.delta, period);
     }
 
     #[test]
