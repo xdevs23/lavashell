@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::geometry::Axis;
-use crate::input_method::TextCommand;
+use crate::input_method::{FieldText, Preedit, TextCommand, TextHints};
 use crate::keyboard::KeyStroke;
 
 type TextPolicy = fn(&str) -> bool;
@@ -339,12 +339,118 @@ fn empty_text_reaches_no_handler() -> TestResult {
 }
 
 #[test]
-fn a_node_with_a_text_handler_opens_no_text_session_so_committed_text_does_not_reach_it()
--> TestResult {
+fn a_focused_node_with_a_text_handler_opens_a_text_session_over_its_bounds() -> TestResult {
     let mut typing = Typing::composed(Handlers::default(), TAKING_TEXT, Barrier::Absent)?;
+    assert_eq!(typing.view.text_session(), None);
     typing.focus_inner()?;
+    let session = typing.view.text_session().required("a text session")?;
+    assert_eq!(session.text, FieldText::Unknown);
+    assert_eq!(session.hints, TextHints::default());
+    assert_eq!(
+        session.caret_rect,
+        Some(typing.view.tagged_bounds(&"inner")?)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_focused_node_with_only_a_key_handler_opens_no_text_session() -> TestResult {
+    let mut typing = Typing::composed(Handlers::default(), TAKING_KEYS, Barrier::Absent)?;
+    typing.focus_inner()?;
+    assert_eq!(typing.view.text_session(), None);
+    Ok(())
+}
+
+#[test]
+fn text_deleted_around_the_cursor_by_an_input_method_leaves_a_text_handler_node_undrawn()
+-> TestResult {
+    let mut scene = Scene::default();
+    let mut view = View::new(crate::platform::fixture::facts(), |ui| {
+        let words = (Modifier::new().tag("words"))
+            .user_select(true)
+            .on_text(|_| true);
+        ui.text("words", words);
+    });
+    advance(&mut scene, &mut view, WINDOW_SIZE, 0)?;
+    press_and_release(&mut view, &"words")?;
+    assert!(view.text_session().is_some());
+    advance(&mut scene, &mut view, WINDOW_SIZE, 16)?;
+    assert!(!view.needs_visual_frame());
+    view.apply_text(TextCommand::DeleteSurrounding {
+        before: 1,
+        after: 0,
+    });
+    assert!(!view.needs_visual_frame());
+    Ok(())
+}
+
+#[test]
+fn text_committed_by_an_input_method_reaches_the_text_handler_of_the_focused_node() -> TestResult {
+    let mut typing = Typing::composed(Handlers::default(), TERMINAL, Barrier::Absent)?;
+    typing.focus_inner()?;
+    let preedit = Preedit::new("f".to_owned(), None)?;
+    let commands = [
+        TextCommand::SetPreedit(Some(preedit)),
+        TextCommand::Commit("fi".to_owned()),
+        TextCommand::DeleteSurrounding {
+            before: 1,
+            after: 0,
+        },
+        TextCommand::DeleteBackward,
+    ];
+    for command in commands {
+        typing.view.apply_text(command);
+    }
+    let expected = [
+        text("inner", "fi"),
+        key("inner", Shortcut::key(Key::Backspace)),
+    ];
+    assert_eq!(typing.heard.get(), expected);
+    Ok(())
+}
+
+#[test]
+fn a_disabled_node_with_a_text_handler_closes_its_text_session() -> TestResult {
+    let mut typing = Typing::composed(TAKING_TEXT, TAKING_TEXT, Barrier::Absent)?;
+    typing.focus_inner()?;
+    assert!(typing.view.text_session().is_some());
+    typing.outer_enabled.set(false);
+    advance(&mut typing.scene, &mut typing.view, WINDOW_SIZE, 16)?;
     assert_eq!(typing.view.text_session(), None);
     typing.view.apply_text(TextCommand::Commit("fi".to_owned()));
     assert_eq!(typing.heard.get(), []);
+    Ok(())
+}
+
+#[test]
+fn between_frames_the_text_session_of_a_text_handler_lies_where_an_animated_offset_shows_its_node()
+-> TestResult {
+    use crate::animation::Animation;
+    use std::time::Duration;
+    let offset = Animation::new(Point::new(0.dp(), 0.dp()))?;
+    let animation = offset.clone();
+    let mut scene = Scene::default();
+    let mut view = View::new(crate::platform::fixture::facts(), move |ui| {
+        let terminal = (Modifier::new().tag("terminal"))
+            .animated_offset(animation.clone())
+            .on_text(|_| true);
+        ui.spacer(100.dp(), 40.dp(), terminal);
+    });
+    advance(&mut scene, &mut view, WINDOW_SIZE, 0)?;
+    press_and_release(&mut view, &"terminal")?;
+    offset.animate_to(
+        Point::new(100.dp(), 0.dp()),
+        crate::spring!(Duration::from_millis(450), 0.85),
+    )?;
+    advance(&mut scene, &mut view, WINDOW_SIZE, 100)?;
+    let caret_rect = |view: &View| view.text_session().and_then(|session| session.caret_rect);
+    let painted = caret_rect(&view).required("the caret rectangle of a painted frame")?;
+    view.record_presentation(Duration::from_millis(300));
+    view.apply_text(TextCommand::SetPreedit(None));
+    let presented = caret_rect(&view);
+    advance(&mut scene, &mut view, WINDOW_SIZE, 300)?;
+    let repainted = caret_rect(&view).required("the caret rectangle of a repainted frame")?;
+    assert!(repainted.x > painted.x);
+    assert_eq!(presented, Some(repainted));
     Ok(())
 }

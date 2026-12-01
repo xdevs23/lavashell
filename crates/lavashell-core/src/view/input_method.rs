@@ -13,16 +13,30 @@ use crate::scene::Transform;
 use crate::ui::{FieldContent, Lines, NodeId, NodeKind};
 use std::sync::Arc;
 
+#[derive(Clone, Copy)]
+enum SessionTarget {
+    Field(usize),
+    TextHandler(usize),
+}
+
+impl SessionTarget {
+    fn index(self) -> usize {
+        match self {
+            Self::Field(index) | Self::TextHandler(index) => index,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Sessions {
-    field: Option<NodeId>,
+    target: Option<NodeId>,
     last: SessionId,
     presses: FieldPresses,
 }
 
 impl Sessions {
     pub(super) fn press(&mut self, node: NodeId) {
-        if self.field == Some(node) {
+        if self.target == Some(node) {
             self.presses.0 += 1;
         }
     }
@@ -47,15 +61,17 @@ impl View {
     }
 
     fn apply(&mut self, command: TextCommand) {
-        let Some(field) = self.session_field() else {
+        let Some(target) = self.session_target() else {
             return;
         };
         let key = |key| InputEvent::Key { key, shift: false };
         match command {
-            TextCommand::SetPreedit(preedit) => self.set_preedit(field, preedit),
+            TextCommand::SetPreedit(preedit) => self.set_preedit(target, preedit),
             TextCommand::DeleteSurrounding { before, after } => {
-                self.end_composition();
-                self.edit(|edit, value| edit.delete_surrounding(value, before, after));
+                if let SessionTarget::Field(_) = target {
+                    self.end_composition();
+                    self.edit(|edit, value| edit.delete_surrounding(value, before, after));
+                }
             }
             TextCommand::Commit(text) => self.handle(InputEvent::Text(text), None),
             TextCommand::DeleteBackward => self.handle(key(Key::Backspace), None),
@@ -64,10 +80,14 @@ impl View {
         }
     }
 
-    fn set_preedit(&mut self, index: usize, preedit: Option<Preedit>) {
-        let field = self.nodes[index].id;
-        let composed = (preedit.filter(|_| !self.protected_index(index)))
-            .map(|preedit| FieldPreedit { field, preedit });
+    fn set_preedit(&mut self, target: SessionTarget, preedit: Option<Preedit>) {
+        let composed = match target {
+            SessionTarget::Field(index) if !self.protected_index(index) => {
+                let field = self.nodes[index].id;
+                preedit.map(|preedit| FieldPreedit { field, preedit })
+            }
+            SessionTarget::Field(_) | SessionTarget::TextHandler(_) => None,
+        };
         if composed.is_some() {
             self.edit(|edit, value| edit.replace(value, ""));
         }
@@ -89,23 +109,39 @@ impl View {
     }
 
     pub(super) fn refresh_text_session(&mut self) {
-        let field = self.session_field();
-        let id = field.map(|index| self.nodes[index].id);
+        let target = self.session_target();
+        let id = target.map(|target| self.nodes[target.index()].id);
         if (self.editing.preedit.as_ref()).is_some_and(|preedit| Some(preedit.field) != id) {
             self.end_composition();
         }
-        if id != self.editing.sessions.field {
-            self.editing.sessions.field = id;
+        if id != self.editing.sessions.target {
+            self.editing.sessions.target = id;
             if id.is_some() {
                 self.editing.sessions.last = self.editing.sessions.last.next();
             }
             self.editing.sessions.presses = FieldPresses::default();
         }
-        let session = field.and_then(|index| self.session_at(index));
+        let session = target.and_then(|target| match target {
+            SessionTarget::Field(index) => self.field_session(index),
+            SessionTarget::TextHandler(index) => Some(self.text_handler_session(index)),
+        });
         self.editing.sender.set_session(session);
     }
 
-    fn session_at(&self, index: usize) -> Option<TextSession> {
+    fn text_handler_session(&self, index: usize) -> TextSession {
+        let id = self.nodes[index].id;
+        let hit = self.routing.hits.iter().find(|hit| hit.id == id);
+        TextSession {
+            id: self.editing.sessions.last,
+            presses: self.editing.sessions.presses,
+            hints: TextHints::default(),
+            multiline: false,
+            text: FieldText::Unknown,
+            caret_rect: hit.map(|hit| self.routing.moving.shown(hit.area.group, hit.area.rect)),
+        }
+    }
+
+    fn field_session(&self, index: usize) -> Option<TextSession> {
         let node = &self.nodes[index];
         let NodeKind::TextInput { content, hints, .. } = &node.kind else {
             return None;
@@ -163,6 +199,22 @@ impl View {
                 .filter(|last| last.id == self.editing.sessions.last)
                 .and_then(|last| last.caret_rect)
         })
+    }
+
+    fn session_target(&self) -> Option<SessionTarget> {
+        (self.session_field().map(SessionTarget::Field))
+            .or_else(|| self.session_text_handler().map(SessionTarget::TextHandler))
+    }
+
+    fn session_text_handler(&self) -> Option<usize> {
+        let id = self.routing.focus.node()?;
+        let index = index_of(&self.nodes, id)?;
+        let node = &self.nodes[index];
+        (node.typed_text_action.is_some()
+            && !matches!(node.kind, NodeKind::TextInput { .. })
+            && !self.input_disabled(index)
+            && self.routing.hits.iter().any(|hit| hit.id == id))
+        .then_some(index)
     }
 
     pub(super) fn session_field(&self) -> Option<usize> {
