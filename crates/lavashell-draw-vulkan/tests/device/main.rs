@@ -11,6 +11,7 @@ mod images;
 mod output_encode;
 mod parity;
 mod programs;
+mod projection_effects;
 mod refusals;
 mod render_target;
 mod retained_leaves;
