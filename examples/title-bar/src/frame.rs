@@ -5,7 +5,7 @@ const RESIZE_MARGIN: Dp = Dp::new(8.0);
 const CORNER_RADIUS: Dp = Dp::new(12.0);
 
 pub(crate) fn compose(ui: &mut Ui, state: WindowState, content: impl FnOnce(&mut Ui)) {
-    let free = free_edges(state);
+    let free = state.free_edges();
     let resizable = if state.capabilities.resize() {
         free
     } else {
@@ -20,17 +20,6 @@ pub(crate) fn compose(ui: &mut Ui, state: WindowState, content: impl FnOnce(&mut
     ui.column(frame, |ui| {
         ui.column(filling.clip(rounded_corners(free)), content);
     });
-}
-
-fn free_edges(state: WindowState) -> Edges {
-    let held = if state.maximized || state.fullscreen {
-        Edges::all()
-    } else {
-        state.tiled
-    };
-    (Edge::ALL.into_iter())
-        .filter(|&edge| !held.contains(edge))
-        .collect()
 }
 
 fn resize_bands(resizable: Edges) -> Insets {

@@ -44,6 +44,18 @@ impl WindowState {
         !self.maximized && !self.fullscreen && self.tiled.is_empty()
     }
 
+    #[must_use]
+    pub fn free_edges(self) -> Edges {
+        let held = if self.maximized || self.fullscreen {
+            Edges::all()
+        } else {
+            self.tiled
+        };
+        (Edge::ALL.into_iter())
+            .filter(|&edge| !held.contains(edge))
+            .collect()
+    }
+
     pub(crate) const fn offers(self, control: WindowControl) -> bool {
         self.capabilities.contains(control)
     }

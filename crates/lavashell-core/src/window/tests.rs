@@ -119,3 +119,31 @@ fn a_window_floats_only_while_neither_maximized_nor_fullscreen_nor_tiled() {
     let floats = [floating, maximized, fullscreen, tiled, suspended].map(WindowState::floating);
     assert_eq!(floats, [true, false, false, false, true]);
 }
+
+#[test]
+fn a_window_holds_every_edge_while_maximized_or_fullscreen_and_each_tiled_edge_otherwise() {
+    let floating = WindowState::default();
+    let maximized = WindowState {
+        maximized: true,
+        tiled: Edges::new([Edge::Left]),
+        ..floating
+    };
+    let fullscreen = WindowState {
+        fullscreen: true,
+        ..floating
+    };
+    let tiled = WindowState {
+        tiled: Edges::new([Edge::Left, Edge::Top]),
+        ..floating
+    };
+    let free = [floating, maximized, fullscreen, tiled].map(WindowState::free_edges);
+    assert_eq!(
+        free,
+        [
+            Edges::all(),
+            Edges::default(),
+            Edges::default(),
+            Edges::new([Edge::Right, Edge::Bottom]),
+        ]
+    );
+}
