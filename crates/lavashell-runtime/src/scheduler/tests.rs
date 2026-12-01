@@ -392,19 +392,6 @@ fn a_stale_frame_of_the_scene_composes_again() -> TestResult {
 }
 
 #[test]
-fn a_pending_frame_draws_again_with_the_next_report() -> TestResult {
-    let mut script = Script::opened(Redraw::OnChange);
-    let first = script.drawn_at(0, wants(ViewState::Changed, None))?;
-    assert!(
-        script
-            .at(1, rendered(first, FrameOutcome::Pending, ms(1)))
-            .is_empty()
-    );
-    let _composed_frame_is_not_checked = script.compose_at(2, wants(ViewState::Changed, None))?;
-    Ok(())
-}
-
-#[test]
 fn a_report_about_another_frame_changes_nothing() -> TestResult {
     let mut script = Script::opened(Redraw::OnChange);
     let first = script.drawn_at(0, wants(ViewState::Changed, None))?;
@@ -502,5 +489,6 @@ fn a_closed_surface_ignores_later_reports() {
 
 mod app_timed;
 mod commits;
+mod pending;
 mod unrendered;
 mod wakes;

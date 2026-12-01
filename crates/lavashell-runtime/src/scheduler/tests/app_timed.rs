@@ -177,3 +177,21 @@ fn a_surface_the_display_times_does_not_report_a_frame_demand() -> TestResult {
     assert_eq!(script.demands, []);
     Ok(())
 }
+
+#[test]
+fn a_pending_app_timed_frame_stays_wanted_and_draws_again_at_the_next_due_time() -> AppTimedResult {
+    let (mut script, first) = drawn_at_10(on_change())?;
+    assert_eq!(script.demands.last(), Some(&FrameDemand::Wanted));
+    let announced = script.demands.len();
+    assert!(script.at(10, wants(ViewState::Unchanged, None)).is_empty());
+    let pending = rendered(first, FrameOutcome::Pending, ms(1));
+    assert!(script.at(11, pending).is_empty());
+    assert_eq!(script.next_wake_at(11), Some(ms(20)));
+    assert!(script.at(15, wants(ViewState::Unchanged, None)).is_empty());
+    let again = script.render_at(20, wants(ViewState::Unchanged, None))?;
+    assert_eq!(again.presentation, ms(20));
+    assert_eq!(script.demands.len(), announced);
+    assert!(script.at(21, shown(again, ms(1))).is_empty());
+    assert_eq!(script.demands.last(), Some(&FrameDemand::Idle));
+    Ok(())
+}

@@ -410,9 +410,13 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 observer(id, info);
             }
         }
-        if drawn.outcome != FrameOutcome::Shown {
-            view.invalidate();
-            return;
+        match drawn.outcome {
+            FrameOutcome::Shown => {}
+            FrameOutcome::Stale => {
+                view.invalidate();
+                return;
+            }
+            FrameOutcome::Pending => return,
         }
         view.record_presentation(start.timing.presentation);
         if let Some(observer) = &mut self.observers.frame_report

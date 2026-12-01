@@ -226,6 +226,33 @@ pub(super) fn wanted_view_state(views: &Views) -> Result<ViewState, TestError> {
     Ok(view)
 }
 
+fn view_state_after_a_render(outcome: FrameOutcome) -> Result<ViewState, TestError> {
+    let mut views = composed(runtime_setup(vec![window("window")]))?;
+    let time = FrameTime::default();
+    start_frame(&mut views, FrameKind::Render, time)?;
+    let report = rendered(&views, time, Ok(Duration::ZERO), Drawn::unmeasured(outcome))?;
+    views.actor.handle(report)?;
+    wanted_view_state(&views)
+}
+
+#[test]
+fn a_pending_frame_leaves_the_view_unchanged_for_the_scheduler_to_draw_again() -> TestResult {
+    assert_eq!(
+        view_state_after_a_render(FrameOutcome::Pending)?,
+        ViewState::Unchanged
+    );
+    Ok(())
+}
+
+#[test]
+fn a_stale_frame_marks_the_view_changed() -> TestResult {
+    assert_eq!(
+        view_state_after_a_render(FrameOutcome::Stale)?,
+        ViewState::Changed
+    );
+    Ok(())
+}
+
 #[test]
 fn a_message_whose_handler_sets_state_a_view_reads_marks_the_view_changed() -> TestResult {
     let number = State::new(0_u32);

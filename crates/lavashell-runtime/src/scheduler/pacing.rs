@@ -7,6 +7,8 @@ use lavashell_core::frame::{
 use lavashell_platform::FrameOutcome;
 use std::time::Duration;
 
+const PENDING_RETRY_WITHOUT_REFRESH: Duration = Duration::from_millis(16);
+
 #[derive(Clone, Copy, Debug, Default)]
 enum Stage {
     #[default]
@@ -17,6 +19,7 @@ enum Stage {
     Drawing {
         sequence: u64,
         display_ready: bool,
+        commits_state: bool,
     },
     Shown,
     Unrendered {
@@ -29,6 +32,12 @@ enum NextFrame {
     Start(FrameKind),
     Later,
     Nothing,
+}
+
+#[derive(Clone, Copy)]
+enum Trigger {
+    Redraw(Redraw),
+    ViewChange,
 }
 
 #[derive(Debug, Default)]
@@ -138,11 +147,12 @@ impl Pacing {
         redraw: RedrawPolicy,
         now: Duration,
     ) -> Option<(FrameKind, FrameTime)> {
-        let display_ready = match self.stage {
+        let (display_ready, commits_state) = match self.stage {
             Stage::Drawing {
                 sequence,
                 display_ready,
-            } if sequence == frame.sequence => display_ready,
+                commits_state,
+            } if sequence == frame.sequence => (display_ready, commits_state),
             Stage::Ready
             | Stage::Composing { .. }
             | Stage::Drawing { .. }
@@ -166,7 +176,8 @@ impl Pacing {
             }
             FrameOutcome::Stale => Some(self.start(FrameKind::Compose, now)),
             FrameOutcome::Pending => {
-                self.stage = Stage::Ready;
+                self.leave_unrendered(Some(pending_retry(frame)), commits_state);
+                self.undrawn = true;
                 None
             }
         }
@@ -176,9 +187,7 @@ impl Pacing {
         if let Stage::Drawing { sequence, .. } = self.stage
             && sequence == frame.sequence
         {
-            let next_refresh = frame.refresh.map(|refresh| frame.now + refresh);
-            self.stage = Stage::Unrendered { next_refresh };
-            self.uncommitted = true;
+            self.leave_unrendered(next_refresh_after(frame), true);
         }
     }
 
@@ -187,14 +196,9 @@ impl Pacing {
         redraw: RedrawPolicy,
         now: Duration,
     ) -> Option<(FrameKind, FrameTime)> {
-        match self.stage {
-            Stage::Shown => self.stage = Stage::Ready,
-            Stage::Drawing { sequence, .. } => {
-                self.stage = Stage::Drawing {
-                    sequence,
-                    display_ready: true,
-                };
-            }
+        match &mut self.stage {
+            stage @ Stage::Shown => *stage = Stage::Ready,
+            Stage::Drawing { display_ready, .. } => *display_ready = true,
             Stage::Ready
             | Stage::Composing { .. }
             | Stage::Unrendered { .. }
@@ -241,6 +245,11 @@ impl Pacing {
             .min()
     }
 
+    fn leave_unrendered(&mut self, next_refresh: Option<Duration>, uncommitted: bool) {
+        self.stage = Stage::Unrendered { next_refresh };
+        self.uncommitted |= uncommitted;
+    }
+
     fn start_wanted(
         &mut self,
         redraw: RedrawPolicy,
@@ -253,12 +262,12 @@ impl Pacing {
     }
 
     fn next_frame(&self, redraw: RedrawPolicy, now: Duration) -> NextFrame {
-        let surface_redraw = redraw.redraw_for(self.clock.timer());
-        let (redraw, free) = match self.stage {
+        let surface_redraw = Trigger::Redraw(redraw.redraw_for(self.clock.timer()));
+        let (trigger, free) = match self.stage {
             Stage::Composing { .. } | Stage::Drawing { .. } => return NextFrame::Later,
             Stage::Shown => (surface_redraw, false),
             Stage::Ready | Stage::Windowless => (surface_redraw, true),
-            Stage::Unrendered { next_refresh: None } => (Redraw::OnChange, !self.uncommitted),
+            Stage::Unrendered { next_refresh: None } => (Trigger::ViewChange, !self.uncommitted),
             Stage::Unrendered {
                 next_refresh: Some(next_refresh),
             } => (surface_redraw, !self.uncommitted && next_refresh <= now),
@@ -266,7 +275,7 @@ impl Pacing {
         let Some(view) = self.wanted else {
             return NextFrame::Nothing;
         };
-        match self.kind_wanted(view, redraw, now) {
+        match self.kind_wanted(view, trigger, now) {
             Some(kind) if free && self.clock.is_due(now) => NextFrame::Start(kind),
             Some(_) => NextFrame::Later,
             None if self.wake(now).is_some() => NextFrame::Later,
@@ -274,13 +283,14 @@ impl Pacing {
         }
     }
 
-    fn kind_wanted(&self, view: ViewState, redraw: Redraw, now: Duration) -> Option<FrameKind> {
-        match (view, redraw) {
-            (ViewState::Unconfigured, _) => None,
-            (ViewState::Changed, _) | (ViewState::Unchanged, Redraw::Continuous) => {
+    fn kind_wanted(&self, view: ViewState, trigger: Trigger, now: Duration) -> Option<FrameKind> {
+        match (view, trigger) {
+            (ViewState::Unconfigured, _) | (ViewState::Unchanged, Trigger::ViewChange) => None,
+            (ViewState::Changed, _)
+            | (ViewState::Unchanged, Trigger::Redraw(Redraw::Continuous)) => {
                 Some(FrameKind::Compose)
             }
-            (ViewState::Unchanged, Redraw::OnChange) => {
+            (ViewState::Unchanged, Trigger::Redraw(Redraw::OnChange)) => {
                 (self.undrawn || self.moving(now)).then_some(FrameKind::Render)
             }
         }
@@ -308,6 +318,7 @@ impl Pacing {
         self.stage = Stage::Drawing {
             sequence: frame.sequence,
             display_ready: false,
+            commits_state: self.uncommitted,
         };
         self.undrawn = false;
         self.uncommitted = false;
@@ -317,5 +328,17 @@ impl Pacing {
     fn moving(&self, now: Duration) -> bool {
         let shown = self.clock.predict(now);
         self.next_change.is_some_and(|change| change <= shown)
+    }
+}
+
+fn next_refresh_after(frame: FrameTime) -> Option<Duration> {
+    frame.refresh.map(|refresh| frame.now + refresh)
+}
+
+fn pending_retry(frame: FrameTime) -> Duration {
+    match next_refresh_after(frame) {
+        Some(refresh) => refresh,
+        None if frame.presentation > frame.now => frame.presentation,
+        None => frame.now + PENDING_RETRY_WITHOUT_REFRESH,
     }
 }
