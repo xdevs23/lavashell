@@ -58,7 +58,17 @@ impl Recording {
         color: [f32; 4],
         record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.record_pass(framebuffer, whole(framebuffer), Some(color), record)
+        self.record_cleared_render_pass_over(framebuffer, whole(framebuffer), color, record)
+    }
+
+    pub fn record_cleared_render_pass_over(
+        &mut self,
+        framebuffer: &Arc<Framebuffer>,
+        area: vk::Rect2D,
+        color: [f32; 4],
+        record: impl FnOnce(&mut RenderPassRecording<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.record_pass(framebuffer, area, Some(color), record)
     }
 
     fn record_pass(

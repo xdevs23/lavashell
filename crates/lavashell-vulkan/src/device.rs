@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::ownership::{KeepAlive, Ownership};
+#[cfg(any(test, feature = "test-support"))]
+use crate::render_pass::RenderAreaGranularity;
 use crate::{
     BufferOffsetAlignment, DeviceFeature, Error, ExtensionSet, Features, HostInstance, Instance,
     PhysicalDevice,
@@ -42,6 +44,8 @@ pub struct Device {
     buffer_offset_alignment: BufferOffsetAlignment,
     instance: Arc<Instance>,
     memory_in_use: Mutex<MemoryInUse>,
+    #[cfg(any(test, feature = "test-support"))]
+    forced_render_area_granularity: Option<RenderAreaGranularity>,
 }
 
 impl Device {
@@ -49,6 +53,21 @@ impl Device {
         physical: PhysicalDevice<'_>,
         request: &DeviceRequest,
     ) -> Result<Arc<Self>, Error> {
+        Self::open(physical, request).map(Arc::new)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn create_with_forced_render_area_granularity(
+        physical: PhysicalDevice<'_>,
+        request: &DeviceRequest,
+        forced: RenderAreaGranularity,
+    ) -> Result<Arc<Self>, Error> {
+        let mut device = Self::open(physical, request)?;
+        device.forced_render_area_granularity = Some(forced);
+        Ok(Arc::new(device))
+    }
+
+    fn open(physical: PhysicalDevice<'_>, request: &DeviceRequest) -> Result<Self, Error> {
         let families = physical.queue_families().len();
         let family = usize::try_from(request.queue_family).ok();
         if family.is_none_or(|family| family >= families) {
@@ -96,7 +115,7 @@ impl Device {
         // SAFETY: ash 0.38 offers vkGetDeviceQueue only as an unsafe function. The device was just created with one
         // queue of this family, which is index 0.
         let queue = unsafe { device.get_device_queue(request.queue_family, 0) };
-        Ok(Arc::new(Self {
+        Ok(Self {
             handle: Ownership::Owned(device),
             queue: Mutex::new(queue),
             queue_family: request.queue_family,
@@ -108,7 +127,9 @@ impl Device {
             ),
             instance: instance.clone(),
             memory_in_use: Mutex::default(),
-        }))
+            #[cfg(any(test, feature = "test-support"))]
+            forced_render_area_granularity: None,
+        })
     }
 
     /// # Safety
@@ -137,6 +158,8 @@ impl Device {
             buffer_offset_alignment: BufferOffsetAlignment::preferred_by(&limits),
             instance,
             memory_in_use: Mutex::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            forced_render_area_granularity: None,
         })
     }
 
@@ -173,6 +196,11 @@ impl Device {
     #[must_use]
     pub fn buffer_offset_alignment(&self) -> BufferOffsetAlignment {
         self.buffer_offset_alignment
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) const fn forced_render_area_granularity(&self) -> Option<RenderAreaGranularity> {
+        self.forced_render_area_granularity
     }
 
     #[must_use]

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::render_pass::RenderAreaGranularity;
 use crate::{
     DebugMessenger, Device, DeviceRequest, Error, Features, Instance, InstanceRequest,
     PhysicalDevice,
@@ -44,13 +45,29 @@ pub fn sole_graphics_device(
 pub fn open_test_device(
     features: Features,
 ) -> Result<(Arc<Device>, DebugMessenger), TestDeviceError> {
+    open_test_device_through(features, Device::create)
+}
+
+pub fn open_test_device_with_forced_render_area_granularity(
+    features: Features,
+    forced: RenderAreaGranularity,
+) -> Result<(Arc<Device>, DebugMessenger), TestDeviceError> {
+    open_test_device_through(features, |physical, request| {
+        Device::create_with_forced_render_area_granularity(physical, request, forced)
+    })
+}
+
+fn open_test_device_through(
+    features: Features,
+    create: impl FnOnce(PhysicalDevice<'_>, &DeviceRequest) -> Result<Arc<Device>, Error>,
+) -> Result<(Arc<Device>, DebugMessenger), TestDeviceError> {
     let instance = Instance::create(&InstanceRequest {
         api_version: vk::API_VERSION_1_2,
         extensions: &[ash::ext::debug_utils::NAME],
     })?;
     let messenger = DebugMessenger::new(&instance)?;
     let (physical, queue_family) = sole_graphics_device(&instance)?;
-    let device = Device::create(
+    let device = create(
         physical,
         &DeviceRequest {
             queue_family,

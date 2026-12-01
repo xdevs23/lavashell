@@ -54,6 +54,16 @@ pub enum PassError {
         load: AttachmentLoad,
         color: Option<[f32; 4]>,
     },
+    #[error("the device reports the render area granularity {0:?}, which has a side of zero")]
+    RenderAreaGranularity(vk::Extent2D),
+    #[cfg(any(test, feature = "test-support"))]
+    #[error(
+        "the reported render area granularity {reported:?} and the forced one {forced:?} have no common multiple within 32 bits"
+    )]
+    ForcedGranularity {
+        reported: vk::Extent2D,
+        forced: vk::Extent2D,
+    },
     #[error("the cleared rectangle {0:?} is empty or reaches outside the render area")]
     ClearRect(vk::Rect2D),
     #[error("the operation needs a bound pipeline, but the render pass has not bound one yet")]
@@ -98,10 +108,21 @@ pub enum PassError {
     PushConstantsMissing(ShaderStages),
 }
 
-pub struct RenderPass {
+struct PassHandle {
     device: Arc<Device>,
     handle: vk::RenderPass,
+}
+
+pub struct RenderPass {
+    pass: PassHandle,
     attachment: ColorAttachment,
+    granularity: RenderAreaGranularity,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenderAreaGranularity {
+    pub width: NonZeroU32,
+    pub height: NonZeroU32,
 }
 
 pub struct Framebuffer {
@@ -197,16 +218,37 @@ impl RenderPass {
         // through the call.
         let handle =
             unsafe { device.ash().create_render_pass(&info, None) }.map_err(PassError::Create)?;
-        Ok(Arc::new(Self {
+        let pass = PassHandle {
             device: device.clone(),
             handle,
+        };
+        // SAFETY: ash 0.38 offers vkGetRenderAreaGranularity only as an unsafe function. The render pass was created on
+        // the live device just above and is not destroyed before `pass` is dropped.
+        let queried = unsafe { device.ash().get_render_area_granularity(handle) };
+        let granularity = RenderAreaGranularity::of(queried)?;
+        #[cfg(any(test, feature = "test-support"))]
+        let granularity = match device.forced_render_area_granularity() {
+            Some(forced) => granularity.common_multiple(forced)?,
+            None => granularity,
+        };
+        Ok(Arc::new(Self {
+            pass,
             attachment,
+            granularity,
         }))
     }
 
     #[must_use]
     pub fn handle(&self) -> vk::RenderPass {
-        self.handle
+        self.pass.handle
+    }
+
+    pub fn aligned_area(
+        &self,
+        area: vk::Rect2D,
+        extent: vk::Extent2D,
+    ) -> Result<vk::Rect2D, Error> {
+        Ok(self.granularity.aligned(area, extent)?)
     }
 
     #[must_use]
@@ -216,15 +258,80 @@ impl RenderPass {
 
     #[must_use]
     pub fn device(&self) -> &Arc<Device> {
-        &self.device
+        &self.pass.device
     }
 }
 
-impl Drop for RenderPass {
+impl Drop for PassHandle {
     fn drop(&mut self) {
         // SAFETY: ash 0.38 offers vkDestroyRenderPass only as an unsafe function. The render pass belongs to the
-        // device. Framebuffers, pipelines and recordings that use it have an `Arc` of it.
+        // device. Framebuffers, pipelines and recordings that use it have an `Arc` of the `RenderPass` that owns this
+        // handle.
         unsafe { self.device.ash().destroy_render_pass(self.handle, None) };
+    }
+}
+
+impl RenderAreaGranularity {
+    fn of(queried: vk::Extent2D) -> Result<Self, PassError> {
+        match (
+            NonZeroU32::new(queried.width),
+            NonZeroU32::new(queried.height),
+        ) {
+            (Some(width), Some(height)) => Ok(Self { width, height }),
+            _ => Err(PassError::RenderAreaGranularity(queried)),
+        }
+    }
+
+    fn aligned(self, area: vk::Rect2D, extent: vk::Extent2D) -> Result<vk::Rect2D, PassError> {
+        let span = |start: i32, length: u32, step: NonZeroU32, room: u32| {
+            let start = u32::try_from(start).ok()?;
+            let length = NonZeroU32::new(length)?;
+            let end = start.checked_add(length.get()).filter(|end| *end <= room)?;
+            let first = start - start % step;
+            let last = (end.checked_next_multiple_of(step.get())).map_or(room, |end| end.min(room));
+            Some((i32::try_from(first).ok()?, last - first))
+        };
+        let columns = span(area.offset.x, area.extent.width, self.width, extent.width);
+        let rows = span(
+            area.offset.y,
+            area.extent.height,
+            self.height,
+            extent.height,
+        );
+        let ((x, width), (y, height)) = columns.zip(rows).ok_or(PassError::RenderArea(area))?;
+        Ok(vk::Rect2D {
+            offset: vk::Offset2D { x, y },
+            extent: vk::Extent2D { width, height },
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn common_multiple(self, forced: Self) -> Result<Self, PassError> {
+        let multiple = |reported: NonZeroU32, forced: NonZeroU32| {
+            let (mut divisor, mut rest) = (reported.get(), forced.get());
+            while rest != 0 {
+                (divisor, rest) = (rest, divisor % rest);
+            }
+            reported.checked_mul(NonZeroU32::new(forced.get() / divisor)?)
+        };
+        match (
+            multiple(self.width, forced.width),
+            multiple(self.height, forced.height),
+        ) {
+            (Some(width), Some(height)) => Ok(Self { width, height }),
+            _ => Err(PassError::ForcedGranularity {
+                reported: self.extent(),
+                forced: forced.extent(),
+            }),
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    const fn extent(self) -> vk::Extent2D {
+        vk::Extent2D {
+            width: self.width.get(),
+            height: self.height.get(),
+        }
     }
 }
 
@@ -234,6 +341,10 @@ impl RenderTargetFramebuffer {
     pub fn new(render_pass: &Arc<RenderPass>, target: &RenderTarget) -> Result<Self, Error> {
         let view = ImageView::new(target.image())?;
         Framebuffer::new(render_pass, &view).map(Self)
+    }
+
+    pub fn aligned_area(&self, area: vk::Rect2D) -> Result<vk::Rect2D, Error> {
+        self.0.aligned_area(area)
     }
 
     #[must_use]
@@ -298,6 +409,10 @@ impl Framebuffer {
         &self.view
     }
 
+    pub fn aligned_area(&self, area: vk::Rect2D) -> Result<vk::Rect2D, Error> {
+        self.render_pass.aligned_area(area, self.extent)
+    }
+
     #[must_use]
     pub fn render_pass(&self) -> &Arc<RenderPass> {
         &self.render_pass
@@ -322,7 +437,9 @@ impl NamesNextStep for PassError {
     fn next_step(&self) -> NextStep {
         match self {
             Self::Create(result) | Self::CreateFramebuffer(result) => next_step_after(*result),
-            Self::AttachmentFormat(_) => NextStep::UpdateGraphicsDriver,
+            Self::AttachmentFormat(_) | Self::RenderAreaGranularity(_) => {
+                NextStep::UpdateGraphicsDriver
+            }
             Self::ViewFormat { .. }
             | Self::FramebufferExtent(_)
             | Self::RenderArea(_)
@@ -341,6 +458,11 @@ impl NamesNextStep for PassError {
             | Self::PushConstantStage(_)
             | Self::PushConstantLength { .. }
             | Self::PushConstantsMissing(_) => NextStep::ReportTheFailure,
+            #[cfg(any(test, feature = "test-support"))]
+            Self::ForcedGranularity { .. } => NextStep::ReportTheFailure,
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

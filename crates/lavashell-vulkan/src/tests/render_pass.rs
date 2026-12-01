@@ -400,6 +400,53 @@ fn a_pass_over_a_rectangle_draws_inside_it_and_keeps_every_pixel_outside_it()
 }
 
 #[test]
+fn a_cleared_pass_over_a_rectangle_clears_inside_it_and_keeps_every_pixel_outside_it()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let mut recording = fixture.green_before_a_pass()?;
+    recording.record_cleared_render_pass_over(
+        &fixture.framebuffer,
+        right_half(),
+        unorm(BLUE),
+        |_| Ok(()),
+    )?;
+    let row = [GREEN, GREEN, BLUE, BLUE].concat();
+    assert_eq!(read_back(recording, &fixture.image)?, row.repeat(4));
+    Ok(())
+}
+
+#[test]
+fn an_aligned_area_covers_the_area_and_stays_inside_the_framebuffer() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let framebuffer = fixture.loading_framebuffer()?;
+    let corner = vk::Rect2D {
+        offset: vk::Offset2D { x: 1, y: 3 },
+        extent: vk::Extent2D {
+            width: 2,
+            height: 1,
+        },
+    };
+    let aligned = framebuffer.aligned_area(corner)?;
+    let [start_x, start_y] = [aligned.offset.x, aligned.offset.y];
+    assert!(start_x <= 1 && start_y <= 3 && start_x >= 0 && start_y >= 0);
+    let end = |start: i32, length: u32| i64::from(start) + i64::from(length);
+    assert!(end(start_x, aligned.extent.width) >= 3 && end(start_x, aligned.extent.width) <= 4);
+    assert_eq!(end(start_y, aligned.extent.height), 4);
+    let outside = vk::Rect2D {
+        offset: vk::Offset2D { x: 3, y: 0 },
+        extent: vk::Extent2D {
+            width: 2,
+            height: 1,
+        },
+    };
+    assert!(matches!(
+        framebuffer.aligned_area(outside),
+        Err(Error::Pass(PassError::RenderArea(refused))) if refused == outside
+    ));
+    Ok(())
+}
+
+#[test]
 fn a_pass_does_not_start_over_an_empty_area_or_one_reaching_outside_its_framebuffer()
 -> Result<(), TestError> {
     let fixture = fixture()?;
@@ -708,5 +755,68 @@ fn a_framebuffer_fails_for_an_image_without_the_color_attachment_usage() -> Resu
             usage: vk::ImageUsageFlags::SAMPLED,
         })
     ));
+    Ok(())
+}
+
+#[test]
+fn a_device_with_a_forced_granularity_aligns_render_areas_to_whole_forced_tiles()
+-> Result<(), TestError> {
+    let instance = instance()?;
+    let (physical, queue_family) = sole_graphics_device(&instance)?;
+    let forced = RenderAreaGranularity {
+        width: NonZeroU32::try_from(32).map_err(TestError::Extent)?,
+        height: NonZeroU32::try_from(16).map_err(TestError::Extent)?,
+    };
+    let request = DeviceRequest {
+        queue_family,
+        extensions: &[],
+        features: Features::default(),
+    };
+    let device = Device::create_with_forced_render_area_granularity(physical, &request, forced)?;
+    let extent = vk::Extent2D {
+        width: 160,
+        height: 120,
+    };
+    let description = ImageDescription {
+        format: FORMAT,
+        extent,
+        usage: vk::ImageUsageFlags::COLOR_ATTACHMENT,
+    };
+    let image = Image::new(&device, &description)?;
+    let pass = render_pass(&device, ColorFormat::R8G8B8A8Unorm)?;
+    let framebuffer = Framebuffer::new(&pass, &ImageView::new(&image)?)?;
+    let odd = vk::Rect2D {
+        offset: vk::Offset2D { x: 13, y: 17 },
+        extent: vk::Extent2D {
+            width: 113,
+            height: 79,
+        },
+    };
+    let aligned = framebuffer.aligned_area(odd)?;
+    for (start, length, inner_start, inner_length, tile, room) in [
+        (
+            aligned.offset.x,
+            aligned.extent.width,
+            13,
+            113,
+            32,
+            extent.width,
+        ),
+        (
+            aligned.offset.y,
+            aligned.extent.height,
+            17,
+            79,
+            16,
+            extent.height,
+        ),
+    ] {
+        let start = i64::from(start);
+        let end = start + i64::from(length);
+        let (tile, room) = (i64::from(tile), i64::from(room));
+        assert!(start <= inner_start && inner_start + inner_length <= end);
+        assert_eq!(start % tile, 0, "{aligned:?}");
+        assert!(end % tile == 0 || end == room, "{aligned:?}");
+    }
     Ok(())
 }

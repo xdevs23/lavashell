@@ -96,6 +96,8 @@ pub use pipeline::{
 };
 pub use pipeline_cache::{OfferedPipelineCache, PipelineCache};
 pub use recordable_image::{RecordableImage, RecordedImage};
+#[cfg(any(test, feature = "test-support"))]
+pub use render_pass::RenderAreaGranularity;
 pub use render_pass::{
     AttachmentLayout, AttachmentLoad, ColorAttachment, Framebuffer, PassError, RenderPass,
     RenderTargetFramebuffer,
@@ -116,6 +118,9 @@ pub use swapchain::{
 };
 pub use sync::{Semaphore, Status};
 #[cfg(any(test, feature = "test-support"))]
-pub use test_device::{TestDeviceError, open_test_device, sole_graphics_device};
+pub use test_device::{
+    TestDeviceError, open_test_device, open_test_device_with_forced_render_area_granularity,
+    sole_graphics_device,
+};
 pub use timer::{GpuTimer, SpanEdge, SpanTime, TimestampClock};
 pub use wayland::{WaylandDisplay, WaylandWindow};
