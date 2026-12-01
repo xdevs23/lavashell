@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::failure::{DrawFailure, Failures};
 use crate::fonts::LoadedFonts;
-use lavashell_core::prelude::{Dp, FontWeight, HorizontalAlignment, LayoutDirection, TextStyle};
+use lavashell_core::prelude::{
+    Dp, FontFeatures, FontWeight, HorizontalAlignment, LayoutDirection, TextStyle,
+};
 use lavashell_core::scene::ELLIPSIS;
 use lavashell_draw::{
     DrawError, FiniteScalar, NonNegativeScalar, PositiveScalar, narrow_f64_to_f32,
 };
 use lavashell_draw_fonts::{FaceStyle, FaceWeight, Slope};
 use lavashell_draw_text::{
-    AttributedText, Direction, HorizontalAlignment as Alignment, Paragraph, ParagraphStyle,
-    TextAttributes, TextError,
+    AttributedText, Direction, FeatureSetting, FeatureTag, HorizontalAlignment as Alignment,
+    Paragraph, ParagraphStyle, TextAttributes, TextError,
 };
 use std::num::NonZeroUsize;
 
@@ -45,18 +47,20 @@ fn attributed_text<'t>(
 ) -> Result<AttributedText<'t>, DrawError> {
     let size = PositiveScalar::new(style.size.get())?;
     let letter_spacing = FiniteScalar::new(style.letter_spacing.to_dp(style.size).get())?;
-    let attributes_of = |family: &str, weight: FontWeight, slope: Slope| {
-        Ok(TextAttributes {
-            families: fonts.families(family),
-            style: FaceStyle {
-                weight: FaceWeight::new(narrow_f64_to_f32(weight.get())?),
-                slope,
-            },
-            size,
-            letter_spacing,
-        })
-    };
-    let base = attributes_of(&style.family, style.weight, Slope::Upright)?;
+    let attributes_of =
+        |family: &str, weight: FontWeight, slope: Slope, features: &FontFeatures| {
+            Ok(TextAttributes {
+                families: fonts.families(family),
+                style: FaceStyle {
+                    weight: FaceWeight::new(narrow_f64_to_f32(weight.get())?),
+                    slope,
+                },
+                size,
+                letter_spacing,
+                features: feature_settings(features),
+            })
+        };
+    let base = attributes_of(&style.family, style.weight, Slope::Upright, &style.features)?;
     let mut attributed = AttributedText::new(text, base);
     for span in &style.spans {
         let slope = if span.italic {
@@ -65,12 +69,23 @@ fn attributed_text<'t>(
             Slope::Upright
         };
         let family = span.family.as_deref().unwrap_or(&style.family);
-        let span_attributes = attributes_of(family, span.weight.unwrap_or(style.weight), slope)?;
+        let features = span.features.as_ref().unwrap_or(&style.features);
+        let span_attributes =
+            attributes_of(family, span.weight.unwrap_or(style.weight), slope, features)?;
         if let Err(misplaced) = attributed.add_span(span.range.clone(), span_attributes) {
             failures.record_caused(DrawFailure::MisplacedTextSpan, &misplaced);
         }
     }
     Ok(attributed)
+}
+
+fn feature_settings(features: &FontFeatures) -> Vec<FeatureSetting> {
+    (features.iter())
+        .map(|feature| FeatureSetting {
+            feature: FeatureTag(feature.tag.get()),
+            value: feature.value,
+        })
+        .collect()
 }
 
 fn paragraph_style(

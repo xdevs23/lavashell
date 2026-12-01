@@ -62,6 +62,7 @@ fn each_line_of_a_text_with_a_line_height_is_one_line_height_tall() -> Result<()
             weight: Some(FontWeight::BOLD),
             italic: false,
             family: None,
+            features: None,
         }],
         ..subtitle.clone()
     };

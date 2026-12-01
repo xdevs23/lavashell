@@ -335,6 +335,7 @@ fn shape_ellipsis(
         level,
         script: None,
         letter_spacing: faces.letter_spacing(),
+        features: faces.features(),
     };
     let glyphs = shaping::shape(face, faces.size(), &input)?;
     Ok(ShapedEllipsis {

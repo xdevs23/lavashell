@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::attributes::TextAttributes;
 use crate::error::TextError;
 use crate::faces::{ChosenFace, StyleTable};
 use crate::segments::{Grapheme, float_of_count};
@@ -13,6 +14,7 @@ pub(crate) struct ShapingInput<'t> {
     pub level: Level,
     pub script: Option<Script>,
     pub letter_spacing: f64,
+    pub features: &'t [Feature],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -44,14 +46,7 @@ pub(crate) fn shape(
     flags.set(BufferFlags::BEGINNING_OF_TEXT, input.before.is_empty());
     flags.set(BufferFlags::END_OF_TEXT, input.after.is_empty());
     buffer.set_flags(flags);
-    // https://www.w3.org/TR/css-text-3/#letter-spacing-property
-    let without_ligatures = [b"liga", b"clig"].map(|tag| Feature::new(Tag::new(tag), 0, ..));
-    let features: &[Feature] = if input.letter_spacing == 0.0 {
-        &[]
-    } else {
-        &without_ligatures
-    };
-    let options = ShapeOptions::new().features(features);
+    let options = ShapeOptions::new().features(input.features);
     harfrust::shape(&ShaperFont::new(&face.font), &mut buffer, options)
         .map_err(|source| TextError::Shape { source })?;
     let scale = face.units_to_size(size);
@@ -70,6 +65,18 @@ pub(crate) fn shape(
             })
         })
         .collect()
+}
+
+pub(crate) fn features_of(attributes: &TextAttributes) -> Vec<Feature> {
+    // https://www.w3.org/TR/css-text-3/#letter-spacing-property
+    let without_ligatures = (attributes.letter_spacing.get() != 0.0)
+        .then_some([b"liga", b"clig"].map(|tag| Feature::new(Tag::new(tag), 0, ..)))
+        .into_iter()
+        .flatten();
+    // https://www.w3.org/TR/2026/WD-css-fonts-4-20261112/#feature-precedence
+    let requested = (attributes.features.iter())
+        .map(|setting| Feature::new(Tag::new(&setting.feature.0), setting.value, ..));
+    without_ligatures.chain(requested).collect()
 }
 
 pub(crate) fn measure_graphemes(
@@ -93,6 +100,7 @@ pub(crate) fn measure_graphemes(
             level: first.level,
             script: first.script,
             letter_spacing: faces.letter_spacing(),
+            features: faces.features(),
         };
         let glyphs = shape(styles.face(first.face), faces.size(), &input)?;
         share_advances(&glyphs, range.start, range.end, run)?;

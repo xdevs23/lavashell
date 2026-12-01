@@ -4,12 +4,22 @@ use lavashell_draw::{FiniteScalar, PositiveScalar};
 use lavashell_draw_fonts::FaceStyle;
 use std::ops::Range;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FeatureTag(pub [u8; 4]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FeatureSetting {
+    pub feature: FeatureTag,
+    pub value: u32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextAttributes {
     pub families: Vec<String>,
     pub style: FaceStyle,
     pub size: PositiveScalar,
     pub letter_spacing: FiniteScalar,
+    pub features: Vec<FeatureSetting>,
 }
 
 #[derive(Clone, Debug)]

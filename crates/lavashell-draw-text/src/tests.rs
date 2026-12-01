@@ -58,6 +58,7 @@ pub(crate) fn attributes(family: &str, size: f64) -> Result<TextAttributes, Test
         style: FaceStyle::default(),
         size: PositiveScalar::new(size)?,
         letter_spacing: FiniteScalar::ZERO,
+        features: Vec::new(),
     })
 }
 

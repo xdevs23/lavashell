@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::attributes::{AttributedText, TextAttributes};
 use crate::error::TextError;
+use crate::shaping::features_of;
+use harfrust::Feature;
 use lavashell_draw::{DrawError, PixelRect};
 use lavashell_draw_fonts::{FontInstance, FontSet, FontSourceError};
 use skrifa::Font;
@@ -19,6 +21,7 @@ pub(crate) struct ChosenFace {
 
 pub(crate) struct StyleFaces<'a> {
     pub attributes: &'a TextAttributes,
+    features: Vec<Feature>,
     faces: Vec<ChosenFace>,
 }
 
@@ -72,6 +75,7 @@ impl<'a> StyleFaces<'a> {
         failures.extend(fallback.failures);
         Self {
             attributes,
+            features: features_of(attributes),
             faces: fallback.found.into_iter().map(ChosenFace::new).collect(),
         }
     }
@@ -114,6 +118,10 @@ impl<'a> StyleFaces<'a> {
 
     pub fn letter_spacing(&self) -> f64 {
         self.attributes.letter_spacing.get()
+    }
+
+    pub fn features(&self) -> &[Feature] {
+        &self.features
     }
 }
 

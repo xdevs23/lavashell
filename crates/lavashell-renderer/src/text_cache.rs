@@ -12,6 +12,7 @@ pub(crate) struct TextCache {
 pub(crate) struct ParagraphKey {
     text: String,
     family: String,
+    features: FontFeatures,
     size: u64,
     weight: FontWeight,
     max_lines: Option<usize>,
@@ -45,6 +46,7 @@ impl ParagraphKey {
             size,
             color: _color_leaves_the_layout_unchanged,
             family,
+            features,
             weight,
             max_lines,
             letter_spacing,
@@ -56,6 +58,7 @@ impl ParagraphKey {
         Self {
             text: text.to_owned(),
             family: family.clone(),
+            features: features.clone(),
             size: size.get().to_bits(),
             weight: *weight,
             max_lines: *max_lines,

@@ -4,6 +4,7 @@ use crate::tests::{
     PROBE, TestError, attributes, family_of_font_named_by, one_line_with_ellipsis, paragraph_style,
     plain, probe_fonts,
 };
+use crate::{AttributedText, FeatureSetting, FeatureTag, TextAttributes};
 use lavashell_draw_fonts::{FaceStyle, FontSet};
 
 const QUARTER_PIXEL_ROUNDING: f64 = 0.125;
@@ -140,5 +141,60 @@ fn a_paragraph_in_a_colour_font_draws_each_letter_as_a_colour_glyph() -> Result<
     )?;
     assert!(glyphs.run.is_none());
     assert_eq!(glyphs.colored.len(), text.chars().count());
+    Ok(())
+}
+
+const SLASHED_ZERO: FeatureSetting = FeatureSetting {
+    feature: FeatureTag(*b"zero"),
+    value: 1,
+};
+
+fn drawn_glyphs(paragraph: &Paragraph) -> Result<Vec<u32>, TestError> {
+    let run = grayscale_run(paragraph, 1.0)?.ok_or(TestError::Missing("glyph run"))?;
+    Ok((run.glyphs().iter())
+        .map(|glyph| glyph.glyph.glyph)
+        .collect())
+}
+
+fn with_features(features: Vec<FeatureSetting>) -> Result<TextAttributes, TestError> {
+    Ok(TextAttributes {
+        features,
+        ..attributes(PROBE, 20.0)?
+    })
+}
+
+#[test]
+fn a_style_that_turns_on_a_feature_draws_the_glyph_the_feature_substitutes() -> Result<(), TestError>
+{
+    let fonts = probe_fonts()?;
+    let zero = glyph_of(&fonts, '0')?;
+    let style = paragraph_style(None)?;
+    let without = plain(&fonts, "0", with_features(Vec::new())?, &style)?;
+    let with = plain(&fonts, "0", with_features(vec![SLASHED_ZERO])?, &style)?;
+    let substituted = drawn_glyphs(&with)?;
+    assert_eq!(drawn_glyphs(&without)?, [zero]);
+    assert_eq!(substituted.len(), 1);
+    assert_ne!(substituted, [zero]);
+    Ok(())
+}
+
+#[test]
+fn a_feature_of_a_span_reaches_only_the_text_inside_the_span() -> Result<(), TestError> {
+    let fonts = probe_fonts()?;
+    let zero = glyph_of(&fonts, '0')?;
+    let style = paragraph_style(None)?;
+    let slashed = drawn_glyphs(&plain(
+        &fonts,
+        "0",
+        with_features(vec![SLASHED_ZERO])?,
+        &style,
+    )?)?;
+    let mut text = AttributedText::new("000", with_features(Vec::new())?);
+    text.add_span(1..2, with_features(vec![SLASHED_ZERO])?)?;
+    let paragraph = Paragraph::layout(&fonts, &text, &style)?.found;
+    assert_eq!(
+        drawn_glyphs(&paragraph)?,
+        [vec![zero], slashed, vec![zero]].concat()
+    );
     Ok(())
 }

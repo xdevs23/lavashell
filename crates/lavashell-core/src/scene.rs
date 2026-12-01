@@ -8,8 +8,10 @@ use crate::preferences::TextScaling;
 use crate::shape::{Corners, Radius, Shape};
 use crate::units::{Density, Dp, Em, NonNegativeDp, NumberError, Sp};
 
+mod font_feature;
 mod font_weight;
 
+pub use font_feature::{FeatureTag, FontFeature, FontFeatures, UnprintableFeatureTag};
 pub use font_weight::FontWeight;
 
 mod line_height;
@@ -122,6 +124,7 @@ pub struct TextStyle<S: FontSize = Sp> {
     pub size: S,
     pub color: Color,
     pub family: String,
+    pub features: FontFeatures,
     pub weight: FontWeight,
     pub max_lines: Option<usize>,
     pub letter_spacing: Em,
@@ -142,6 +145,7 @@ pub struct TextSpan {
     pub weight: Option<FontWeight>,
     pub italic: bool,
     pub family: Option<String>,
+    pub features: Option<FontFeatures>,
 }
 
 pub static TEXT_STYLE: Local<TextStyle> = Local::platform(|platform| {
@@ -154,6 +158,7 @@ impl TextStyle {
             size,
             color,
             family: family.into(),
+            features: FontFeatures::default(),
             weight: FontWeight::NORMAL,
             max_lines: None,
             letter_spacing: Em::ZERO,
@@ -167,6 +172,12 @@ impl TextStyle {
     #[must_use]
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
+        self
+    }
+
+    #[must_use]
+    pub fn features(mut self, features: impl Into<FontFeatures>) -> Self {
+        self.features = features.into();
         self
     }
 
@@ -201,6 +212,7 @@ impl TextStyle {
             line_height: (self.line_height).and_then(|height| height.rescale(self.size, size)),
             color: self.color,
             family: self.family,
+            features: self.features,
             weight: self.weight,
             max_lines: self.max_lines,
             letter_spacing: self.letter_spacing,

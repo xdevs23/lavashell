@@ -3,9 +3,10 @@ use super::*;
 use crate::failure::DrawFailure;
 use crate::test_error::TestError;
 use crate::test_font::{probe_style, test_font};
-use lavashell_core::prelude::{TextMeasurer, TextSpan};
+use lavashell_core::prelude::{FeatureTag, FontFeature, FontFeatures, TextMeasurer, TextSpan};
 
 const LABEL: &str = "Brightness";
+const PROPORTIONAL_FIGURES: FeatureTag = lavashell_core::constant!(FeatureTag::try_new(*b"pnum"));
 
 fn counted_by_its_misplaced_span() -> TextStyle<Dp> {
     TextStyle {
@@ -14,6 +15,7 @@ fn counted_by_its_misplaced_span() -> TextStyle<Dp> {
             weight: None,
             italic: false,
             family: None,
+            features: None,
         }],
         ..probe_style()
     }
@@ -54,4 +56,85 @@ fn a_text_beyond_what_shaping_addresses_and_used_up_face_ids_count_apart_from_nu
     let used_up = lavashell_draw_text::TextError::FaceIdsUsedUp;
     assert_eq!(failure_of(&too_long), DrawFailure::TextTooLong);
     assert_eq!(failure_of(&used_up), DrawFailure::FaceIds);
+}
+
+#[test]
+fn figures_measured_with_proportional_spacing_turned_on_are_laid_out_again_and_narrower()
+-> Result<(), TestError> {
+    let mut shaper = Shaper::new(&test_font()?)?;
+    let mut surface = shaper.surface(SurfaceId::numbered(1));
+    let tabular = probe_style();
+    let proportional = TextStyle {
+        features: [FontFeature::on(PROPORTIONAL_FIGURES)].into(),
+        ..tabular.clone()
+    };
+    let tabular_width = surface.measure("1111", &tabular, Dp::INFINITY).width;
+    let proportional_width = surface.measure("1111", &proportional, Dp::INFINITY).width;
+    assert!(proportional_width < tabular_width);
+    assert_eq!(
+        surface.measure("1111", &tabular, Dp::INFINITY).width,
+        tabular_width
+    );
+    Ok(())
+}
+
+#[test]
+fn a_span_shapes_with_its_own_features_and_otherwise_with_those_of_its_paragraph()
+-> Result<(), TestError> {
+    let mut shaper = Shaper::new(&test_font()?)?;
+    let mut surface = shaper.surface(SurfaceId::numbered(1));
+    let proportional_features: FontFeatures = [FontFeature::on(PROPORTIONAL_FIGURES)].into();
+    let span = |features| TextSpan {
+        range: 0..2,
+        weight: None,
+        italic: false,
+        family: None,
+        features,
+    };
+    let tabular = probe_style();
+    let proportional = TextStyle {
+        features: proportional_features.clone(),
+        ..tabular.clone()
+    };
+    let half_proportional = TextStyle {
+        spans: vec![span(Some(proportional_features))],
+        ..tabular.clone()
+    };
+    let inheriting = TextStyle {
+        spans: vec![span(None)],
+        ..proportional.clone()
+    };
+    let mut width = |style: &TextStyle<Dp>| surface.measure("1111", style, Dp::INFINITY).width;
+    let (tabular_width, proportional_width) = (width(&tabular), width(&proportional));
+    let half_width = width(&half_proportional);
+    assert!(proportional_width < half_width && half_width < tabular_width);
+    assert_eq!(width(&inheriting), proportional_width);
+    Ok(())
+}
+
+#[test]
+fn a_span_with_no_features_shapes_its_text_without_the_features_of_its_paragraph()
+-> Result<(), TestError> {
+    let mut shaper = Shaper::new(&test_font()?)?;
+    let mut surface = shaper.surface(SurfaceId::numbered(1));
+    let tabular = probe_style();
+    let proportional = TextStyle {
+        features: [FontFeature::on(PROPORTIONAL_FIGURES)].into(),
+        ..tabular.clone()
+    };
+    let half_proportional = TextStyle {
+        spans: vec![TextSpan {
+            range: 0..2,
+            weight: None,
+            italic: false,
+            family: None,
+            features: Some(FontFeatures::default()),
+        }],
+        ..proportional.clone()
+    };
+    let mut width = |style: &TextStyle<Dp>| surface.measure("1111", style, Dp::INFINITY).width;
+    let (tabular_width, proportional_width) = (width(&tabular), width(&proportional));
+    let half_width = width(&half_proportional);
+    assert!(proportional_width < half_width && half_width < tabular_width);
+    Ok(())
 }

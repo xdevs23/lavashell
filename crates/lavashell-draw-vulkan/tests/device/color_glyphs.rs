@@ -31,6 +31,7 @@ fn glyphs_of(face: FontFace, text: &str, size: f64) -> Result<ParagraphGlyphs, V
         style: FaceStyle::default(),
         size: PositiveScalar::new(size)?,
         letter_spacing: FiniteScalar::ZERO,
+        features: Vec::new(),
     };
     let style = ParagraphStyle {
         width: None,
