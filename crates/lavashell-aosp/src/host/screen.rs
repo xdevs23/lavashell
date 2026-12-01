@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::host_window::HostWindow;
+use super::{AospHost, HostMessage};
+use crate::input::MotionEvent;
+use crate::layout_size::LayoutSize;
+use crate::native_window::NativeWindow;
+use crate::output::HostDisplay;
+use lavashell_core::frame::{FrameDemand, FrameDueTimes};
+use lavashell_platform::OutputId;
+use std::sync::mpsc;
+
+pub(crate) enum ScreenMessage {
+    SurfaceCreated(HostWindow),
+    SurfaceChanged,
+    SurfaceDestroyed(mpsc::SyncSender<()>),
+    DisplayReady,
+    DisplayChanged(HostDisplay),
+    LayoutSize(Option<LayoutSize>),
+}
+
+pub struct HostScreen {
+    output: OutputId,
+    host: AospHost,
+}
+
+impl Drop for HostScreen {
+    fn drop(&mut self) {
+        self.host.send(HostMessage::ScreenRemoved(self.output));
+    }
+}
+
+impl HostScreen {
+    pub(super) fn new(output: OutputId, host: AospHost) -> Self {
+        Self { output, host }
+    }
+
+    #[must_use]
+    pub fn output(&self) -> OutputId {
+        self.output
+    }
+
+    pub fn surface_created(&self, window: NativeWindow) {
+        let window = HostWindow::display_timed(window);
+        self.send(ScreenMessage::SurfaceCreated(window));
+    }
+
+    pub fn app_timed_surface_created(
+        &self,
+        window: NativeWindow,
+        due_times: FrameDueTimes,
+        on_frame_demand: impl Fn(FrameDemand) + Send + 'static,
+    ) {
+        let window = HostWindow::app_timed(window, due_times, on_frame_demand);
+        self.send(ScreenMessage::SurfaceCreated(window));
+    }
+
+    pub fn surface_changed(&self) {
+        self.send(ScreenMessage::SurfaceChanged);
+    }
+
+    pub fn surface_destroyed(&self) {
+        let (retired, waiter) = mpsc::sync_channel(1);
+        self.send(ScreenMessage::SurfaceDestroyed(retired));
+        let _retired_or_ended = waiter.recv();
+    }
+
+    pub fn display_ready(&self) {
+        self.send(ScreenMessage::DisplayReady);
+    }
+
+    pub fn display_changed(&self, display: HostDisplay) {
+        self.send(ScreenMessage::DisplayChanged(display));
+    }
+
+    pub fn set_layout_size(&self, size: Option<LayoutSize>) {
+        self.send(ScreenMessage::LayoutSize(size));
+    }
+
+    pub fn motion(&self, event: MotionEvent) {
+        self.host.send(HostMessage::Motion(self.output, event));
+    }
+
+    fn send(&self, message: ScreenMessage) {
+        self.host.send(HostMessage::Screen(self.output, message));
+    }
+}

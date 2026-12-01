@@ -4,7 +4,7 @@ use crate::pane::{Pane, pane_app};
 use lavashell_actor::{Receiver, Sender, mailbox};
 use lavashell_aosp::{
     AospHost, AospStreams, BufferSizes, HardwareBufferMemory, HostConfiguration, HostDisplay,
-    MotionEvent, NativeWindow, StreamFormat, SurfaceStream,
+    HostScreen, MotionEvent, NativeWindow, StreamFormat, SurfaceStream,
 };
 use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::prelude::*;
@@ -100,9 +100,9 @@ impl StreamRoundTrip {
         let (target, target_events) = TargetReader::new(width, height)?;
         let window = (target.reader.window()).map_err(NativeMethodError::CreateTarget)?;
         let size = Size::from_px(width.px(), height.px(), display.density);
-        let host = AospHost::new(display, configuration, animation_speed);
-        let run = Run::start(host, size, target_events, cache_directory)?;
-        run.host.surface_created(NativeWindow::new(window));
+        let (host, screen) = AospHost::new(display, configuration, animation_speed);
+        let run = Run::start(host, screen, size, target_events, cache_directory)?;
+        run.screen.surface_created(NativeWindow::new(window));
         run.show(Pane::Empty);
         target
             .read_shown_pane(|_| Ok(()))?
@@ -147,7 +147,7 @@ impl StreamRoundTrip {
     }
 
     pub fn report_motion(&self, event: MotionEvent) {
-        self.run.host.motion(event);
+        self.run.screen.motion(event);
     }
 
     pub fn wakes(&self) -> u32 {
@@ -336,6 +336,7 @@ enum TargetEvent {
 
 struct Run {
     host: AospHost,
+    screen: HostScreen,
     serving: Option<Serving>,
 }
 
@@ -364,6 +365,7 @@ fn serve_pane(
 impl Run {
     fn start(
         host: AospHost,
+        screen: HostScreen,
         size: Size,
         target_events: mpsc::Sender<TargetEvent>,
         cache_directory: Option<PathBuf>,
@@ -379,6 +381,7 @@ impl Run {
             .map_err(NativeMethodError::SpawnRun)?;
         Ok(Self {
             host,
+            screen,
             serving: Some(Serving { requested, thread }),
         })
     }
@@ -392,7 +395,7 @@ impl Run {
 
 impl Drop for Run {
     fn drop(&mut self) {
-        self.host.surface_destroyed();
+        self.screen.surface_destroyed();
         if let Some(Serving { requested, thread }) = self.serving.take() {
             drop(requested);
             let _panic_fails_the_test_without_a_result = thread.join();

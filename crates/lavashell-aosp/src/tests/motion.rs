@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::input::{Motion, MotionEvent, MouseAction, MousePosition, TouchAction, TouchPointer};
+use crate::input::{
+    Motion, MotionEvent, MouseAction, MousePosition, TouchAction, TouchPointer, TouchPositions,
+};
 use lavashell_core::ui::PointerKind;
 use lavashell_core::units::Px;
 use lavashell_core::view::fixture::input_time_at_millis;
@@ -24,6 +26,16 @@ pub(super) fn up(millis: u64, pointer: TouchPointer) -> TouchAction {
     TouchAction::Up {
         time: input_time_at_millis(millis),
         pointer,
+    }
+}
+
+pub(super) fn moves(millis: u64, pointer: TouchPointer) -> TouchAction {
+    TouchAction::Move {
+        history: Vec::new(),
+        current: TouchPositions {
+            time: input_time_at_millis(millis),
+            pointers: vec![pointer],
+        },
     }
 }
 

@@ -2,9 +2,10 @@
 use super::WatchError;
 use crate::error::Error;
 use lavashell_actor::LockPoisoned;
+use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::NumberError;
-use lavashell_platform::PlatformRequest;
+use lavashell_platform::{OutputId, PlatformRequest};
 use std::num::TryFromIntError;
 
 #[derive(Debug, thiserror::Error)]
@@ -14,14 +15,23 @@ pub enum AospError {
     #[error("the host cannot use the lock of its channel")]
     HostChannelLock(#[from] LockPoisoned),
     #[error(
-        "the runtime addressed the surface {requested:?} while {open:?} is the one this host has"
+        "the runtime sent a request for the surface {0:?}, which is not open on any screen of this host"
     )]
-    UnknownSurface {
-        open: Option<SurfaceId>,
-        requested: SurfaceId,
-    },
-    #[error("the host created a new Surface before it destroyed the previous one")]
-    SecondWindow,
+    UnknownSurface(SurfaceId),
+    #[error("the host does not have the screen {0:?}")]
+    NoScreen(OutputId),
+    #[error("the host cannot number another screen")]
+    NumberScreen(#[source] IdsExhausted),
+    #[error("the host cannot number another input event")]
+    NumberInputSerial(#[source] IdsExhausted),
+    #[error("the host cannot number another touch seat")]
+    NumberTouchSeat(#[source] IdsExhausted),
+    #[error("the host numbered a touch seat beyond the range of touch ids")]
+    TouchSeatBeyondTouchIds(#[source] TryFromIntError),
+    #[error(
+        "the app created a second window on the screen {0:?} before it destroyed the first window there"
+    )]
+    SecondWindow(OutputId),
     #[error("cannot read the size of the native window of the host")]
     WindowSize(#[source] Error),
     #[error("the layout size cannot fill the Surface")]

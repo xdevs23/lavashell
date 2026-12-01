@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::motion::{down, finger, hovering, mouse};
+use crate::host::added_screens::AddedScreens;
 use crate::host::host_window::HostWindow;
-use crate::host::{AospError, AospHost, AospReports, FrameTimeline, HostMessage, HostState};
-use crate::input::{MOUSE, MotionEvent, MouseAction};
+use crate::host::{
+    AospError, AospHost, AospReports, FrameTimeline, HostMessage, HostScreen, HostState,
+    ScreenMessage,
+};
+use crate::input::{MotionEvent, MouseAction};
 use crate::layout_size::LayoutSize;
 use crate::native_window::{NativeWindow, Presentation};
-use crate::output::{DISPLAY, HostDisplay, report_added};
+use crate::output::HostDisplay;
 use crate::platform::{DisplaySurface, SIDE, TestError};
 use crate::settings::HostConfiguration;
 use crate::streams::AospStreams;
@@ -25,7 +29,7 @@ use lavashell_core::view::{Cursor, TouchSample};
 use lavashell_core::window::{Edges, WindowCapabilities, WindowState};
 use lavashell_platform::{
     CreateRefusal, DeviceEvent, InputRequest, OutputEvent, OutputId, PlatformEvent, PlatformLinks,
-    PlatformRequest, Reports, Role, SettingsEvent, StreamTask, SurfaceAppearance,
+    PlatformRequest, PointerDevice, Reports, Role, SettingsEvent, StreamTask, SurfaceAppearance,
     SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
     WatchEvent, WatchRequest, WindowPlacement, WindowRole,
 };
@@ -35,8 +39,11 @@ use std::time::Duration;
 mod frame_timing;
 mod host_display;
 mod layout_size;
+mod screens;
 mod watches;
 
+const MAIN_SCREEN: OutputId = OutputId(0);
+const MOUSE: PointerDevice = PointerDevice(MAIN_SCREEN.0);
 const SURFACE_2: SurfaceId = SurfaceId::numbered(2);
 
 const SURFACE: SurfaceId = SurfaceId::numbered(1);
@@ -109,6 +116,7 @@ fn reports_sent_to(sender: &Sender<Sent>) -> AospReports {
 
 struct Host {
     state: HostState,
+    added: AddedScreens,
     requests: Sender<PlatformRequest>,
     received: Receiver<PlatformRequest>,
     reports: AospReports,
@@ -120,11 +128,14 @@ impl Host {
         let (sender, sent) = mailbox();
         let reports = reports_sent_to(&sender);
         let (requests, received) = mailbox();
-        report_added(display, &reports);
+        let added = AddedScreens::new(display);
+        let mut state = HostState::new(Presentation::AtFrameTime, added.clone(), move || {
+            let _ended_test_reads_nothing = sender.push(Sent::WatchesEnded);
+        });
+        state.screens.admit_added(&reports);
         Self {
-            state: HostState::new(display.density, Presentation::AtFrameTime, move || {
-                let _ended_test_reads_nothing = sender.push(Sent::WatchesEnded);
-            }),
+            state,
+            added,
             requests,
             received,
             reports,
@@ -159,26 +170,40 @@ impl Host {
         self.request(PlatformRequest::Watch(request))
     }
 
+    fn add_screen(&mut self, display: HostDisplay) -> Result<OutputId, AospError> {
+        let output = (self.added.add(display)).map_err(AospError::NumberScreen)?;
+        self.handle(HostMessage::ScreensAdded)?;
+        Ok(output)
+    }
+
+    fn on_screen(&mut self, output: OutputId, message: ScreenMessage) -> Result<(), AospError> {
+        self.handle(HostMessage::Screen(output, message))
+    }
+
+    fn on_main_screen(&mut self, message: ScreenMessage) -> Result<(), AospError> {
+        self.on_screen(MAIN_SCREEN, message)
+    }
+
     fn created(&mut self, window: NativeWindow) -> Result<(), AospError> {
         let window = HostWindow::display_timed(window);
-        self.handle(HostMessage::SurfaceCreated(window))
+        self.on_main_screen(ScreenMessage::SurfaceCreated(window))
     }
 
     fn changed(&mut self) -> Result<(), AospError> {
-        self.handle(HostMessage::SurfaceChanged)
+        self.on_main_screen(ScreenMessage::SurfaceChanged)
     }
 
     fn set_layout_size(&mut self, size: Option<LayoutSize>) -> Result<(), AospError> {
-        self.handle(HostMessage::LayoutSize(size))
+        self.on_main_screen(ScreenMessage::LayoutSize(size))
     }
 
     fn display_changed(&mut self, display: HostDisplay) -> Result<(), AospError> {
-        self.handle(HostMessage::DisplayChanged(display))
+        self.on_main_screen(ScreenMessage::DisplayChanged(display))
     }
 
     fn destroyed(&mut self) -> Result<mpsc::Receiver<()>, AospError> {
         let (retired, waiter) = mpsc::sync_channel(1);
-        self.handle(HostMessage::SurfaceDestroyed(retired))?;
+        self.on_main_screen(ScreenMessage::SurfaceDestroyed(retired))?;
         Ok(waiter)
     }
 
@@ -190,7 +215,11 @@ impl Host {
     }
 
     fn motion(&mut self, event: MotionEvent) -> Result<(), AospError> {
-        self.handle(HostMessage::Motion(event))
+        self.motion_on(MAIN_SCREEN, event)
+    }
+
+    fn motion_on(&mut self, output: OutputId, event: MotionEvent) -> Result<(), AospError> {
+        self.handle(HostMessage::Motion(output, event))
     }
 
     fn destroy_returned(self, waiter: &mpsc::Receiver<()>) -> bool {
@@ -200,16 +229,24 @@ impl Host {
 }
 
 fn create(surface: SurfaceId) -> SurfaceRequest {
-    create_as(
-        surface,
-        Role::Window(WindowRole {
-            title: "app".to_owned(),
-            app_id: "test.app".to_owned(),
-            min_size: None,
-            placement: WindowPlacement::Windowed,
-            draws_decorations: false,
-        }),
-    )
+    create_as(surface, window_role(WindowPlacement::Windowed))
+}
+
+fn create_on(surface: SurfaceId, output: OutputId) -> SurfaceRequest {
+    let placement = WindowPlacement::Fullscreen {
+        output: Some(output),
+    };
+    create_as(surface, window_role(placement))
+}
+
+fn window_role(placement: WindowPlacement) -> Role {
+    Role::Window(WindowRole {
+        title: "app".to_owned(),
+        app_id: "test.app".to_owned(),
+        min_size: None,
+        placement,
+        draws_decorations: false,
+    })
 }
 
 fn create_as(surface: SurfaceId, role: Role) -> SurfaceRequest {
@@ -248,21 +285,33 @@ fn two_pixels_per_dp() -> Result<Density, TestError> {
 }
 
 fn added(side: i32) -> Vec<Sent> {
-    let mut reported = vec![Sent::Output(OutputEvent::Added(DISPLAY))];
-    reported.extend(updated(side));
+    added_on(MAIN_SCREEN, square(side), REFRESH)
+}
+
+fn added_on(output: OutputId, size: Size, refresh: Duration) -> Vec<Sent> {
+    let mut reported = vec![Sent::Output(OutputEvent::Added(output))];
+    reported.extend(updated_on(output, size, refresh));
     reported
 }
 
 fn updated(side: i32) -> [Sent; 2] {
+    updated_on(MAIN_SCREEN, square(side), REFRESH)
+}
+
+fn updated_on(output: OutputId, size: Size, refresh: Duration) -> [Sent; 2] {
     let monitor = MonitorInfo {
         name: None,
-        size: Size::new(side.dp(), side.dp()),
+        size,
         physical_size: None,
     };
     [
-        Sent::Output(OutputEvent::Updated(DISPLAY, monitor)),
-        Sent::Output(OutputEvent::Refresh(DISPLAY, Some(REFRESH))),
+        Sent::Output(OutputEvent::Updated(output, monitor)),
+        Sent::Output(OutputEvent::Refresh(output, Some(refresh))),
     ]
+}
+
+fn square(side: i32) -> Size {
+    Size::new(side.dp(), side.dp())
 }
 
 fn displayed(display: HostDisplay) -> Result<Host, TestError> {
@@ -271,7 +320,7 @@ fn displayed(display: HostDisplay) -> Result<Host, TestError> {
     Ok(host)
 }
 
-fn timeline_host(start: Duration) -> Result<(AospHost, FrameTimeline), AospError> {
+fn timeline_host(start: Duration) -> Result<(AospHost, HostScreen, FrameTimeline), AospError> {
     AospHost::with_frame_timeline(
         display(Density::ONE),
         configuration(ColorScheme::Light),
@@ -320,14 +369,14 @@ fn started(configured: impl IntoIterator<Item = Sent>) -> Vec<Sent> {
     reported
 }
 
-fn host_with(configuration: HostConfiguration) -> Result<AospHost, AospError> {
-    let (host, _timeline) = AospHost::with_frame_timeline(
+fn host_with(configuration: HostConfiguration) -> Result<(AospHost, HostScreen), AospError> {
+    let (host, screen, _timeline) = AospHost::with_frame_timeline(
         display(Density::ONE),
         configuration,
         ANIMATION_SPEED,
         REFRESH,
     )?;
-    Ok(host)
+    Ok((host, screen))
 }
 
 fn served(
@@ -376,20 +425,33 @@ fn showing(
     density: Density,
     layout: impl IntoIterator<Item = Sent>,
 ) -> Vec<Sent> {
+    showing_on(MAIN_SCREEN, surface, density, layout)
+}
+
+fn showing_on(
+    output: OutputId,
+    surface: SurfaceId,
+    density: Density,
+    layout: impl IntoIterator<Item = Sent>,
+) -> Vec<Sent> {
     let attached = [
         Sent::Attach(surface),
         Sent::Surface(surface, SurfaceEvent::DensityChanged(density)),
     ];
     let entered_and_timed = [
-        Sent::Output(OutputEvent::Entered(DISPLAY, surface)),
+        Sent::Output(OutputEvent::Entered(output, surface)),
         Sent::TimedBy(surface, FrameTimer::Display),
     ];
     (attached.into_iter().chain(layout).chain(entered_and_timed)).collect()
 }
 
 fn touched(x: f64, y: f64) -> TouchSample {
+    touched_on_seat(0, x, y)
+}
+
+fn touched_on_seat(seat: i64, x: f64, y: f64) -> TouchSample {
     TouchSample {
-        id: TouchId { seat: 0, point: 0 },
+        id: TouchId { seat, point: 0 },
         at: Point::new(x.dp(), y.dp()),
         kind: PointerKind::Finger,
         time: input_time_at_millis(0),
@@ -515,6 +577,25 @@ fn a_window_created_after_destroying_the_surface_shows_the_same_surface_again()
 }
 
 #[test]
+fn a_surface_released_while_its_window_is_lost_stays_open_for_the_next_window()
+-> Result<(), TestError> {
+    let mut host = shown()?;
+    let waiter = host.destroyed()?;
+    host.execute(SurfaceRequest::DetachWindow(SURFACE))?;
+    host.execute(SurfaceRequest::Release(SURFACE))?;
+    host.created(window(&DisplaySurface::new(SIDE, SIDE)))?;
+    let _lost_and_shown_again = host.sent()?;
+    host.request(PlatformRequest::FrameDemand(SURFACE, FrameDemand::Wanted))?;
+    host.execute(SurfaceRequest::Destroy(SURFACE))?;
+    assert_eq!(host.sent()?, [Sent::Detach(SURFACE)]);
+    host.execute(SurfaceRequest::Release(SURFACE))?;
+    let second = host.execute(SurfaceRequest::Release(SURFACE));
+    assert!(matches!(second, Err(AospError::UnknownSurface(SURFACE))));
+    assert!(host.destroy_returned(&waiter));
+    Ok(())
+}
+
+#[test]
 fn a_surface_closed_while_its_window_is_lost_ends_with_the_release() -> Result<(), TestError> {
     let mut host = shown()?;
     let waiter = host.destroyed()?;
@@ -522,13 +603,7 @@ fn a_surface_closed_while_its_window_is_lost_ends_with_the_release() -> Result<(
     host.execute(SurfaceRequest::Destroy(SURFACE))?;
     host.execute(SurfaceRequest::Release(SURFACE))?;
     let second = host.execute(SurfaceRequest::Release(SURFACE));
-    assert!(matches!(
-        second,
-        Err(AospError::UnknownSurface {
-            requested: SURFACE,
-            open: None
-        })
-    ));
+    assert!(matches!(second, Err(AospError::UnknownSurface(SURFACE))));
     assert!(host.destroy_returned(&waiter));
     Ok(())
 }
@@ -609,11 +684,11 @@ fn a_cursor_request_for_a_mouse_over_the_surface_lets_the_run_go_on() -> Result<
 }
 
 #[test]
-fn a_second_surface_is_refused_as_the_display_already_shows_the_first() -> Result<(), TestError> {
+fn a_second_surface_is_refused_as_the_screen_already_shows_the_first() -> Result<(), TestError> {
     let mut host = shown()?;
     host.execute(create(SURFACE_2))?;
     let refusal = CreateRefusal::OutputOccupied {
-        output: DISPLAY,
+        output: MAIN_SCREEN,
         shown: SURFACE,
     };
     assert_eq!(host.sent()?, [Sent::CreateRefused(SURFACE_2, refusal)]);
@@ -644,10 +719,7 @@ fn a_refused_surface_is_unknown_once_its_destroy_arrived() -> Result<(), TestErr
     host.execute(SurfaceRequest::Destroy(SURFACE_2))?;
     assert!(matches!(
         host.execute(SurfaceRequest::Release(SURFACE_2)),
-        Err(AospError::UnknownSurface {
-            open: Some(SURFACE),
-            requested: SURFACE_2
-        })
+        Err(AospError::UnknownSurface(SURFACE_2))
     ));
     Ok(())
 }
@@ -657,7 +729,7 @@ fn a_second_host_surface_fails() -> Result<(), TestError> {
     let mut host = shown()?;
     assert!(matches!(
         host.created(window(&DisplaySurface::new(SIDE, SIDE))),
-        Err(AospError::SecondWindow)
+        Err(AospError::SecondWindow(MAIN_SCREEN))
     ));
     Ok(())
 }
@@ -667,26 +739,17 @@ fn a_destroy_or_a_release_of_another_surface_fails() -> Result<(), TestError> {
     let mut idle = displayed(display(Density::ONE))?;
     assert!(matches!(
         idle.execute(SurfaceRequest::Destroy(SURFACE)),
-        Err(AospError::UnknownSurface {
-            open: None,
-            requested: SURFACE
-        })
+        Err(AospError::UnknownSurface(SURFACE))
     ));
 
     let mut host = shown()?;
     assert!(matches!(
         host.execute(SurfaceRequest::Destroy(SurfaceId::numbered(2))),
-        Err(AospError::UnknownSurface {
-            open: Some(SURFACE),
-            requested: SURFACE_2
-        })
+        Err(AospError::UnknownSurface(SURFACE_2))
     ));
     assert!(matches!(
         host.execute(SurfaceRequest::Release(SurfaceId::numbered(2))),
-        Err(AospError::UnknownSurface {
-            open: Some(SURFACE),
-            requested: SURFACE_2
-        })
+        Err(AospError::UnknownSurface(SURFACE_2))
     ));
     assert_eq!(host.sent()?, []);
     Ok(())
@@ -694,8 +757,8 @@ fn a_destroy_or_a_release_of_another_surface_fails() -> Result<(), TestError> {
 
 #[test]
 fn a_run_inside_serve_reports_the_host_and_ends_with_its_requests() -> Result<(), TestError> {
-    let (host, timeline) = timeline_host(REFRESH)?;
-    host.surface_created(window(&DisplaySurface::new(SIDE, SIDE)));
+    let (host, screen, timeline) = timeline_host(REFRESH)?;
+    screen.surface_created(window(&DisplaySurface::new(SIDE, SIDE)));
     timeline.frame(2 * REFRESH);
     let (requests, received) = mailbox();
     requests.push(PlatformRequest::Surface(create(SURFACE)))?;
@@ -722,7 +785,7 @@ fn a_run_inside_serve_reports_the_host_and_ends_with_its_requests() -> Result<()
 fn the_run_reads_a_frame_time_once_it_handles_that_frame() -> Result<(), TestError> {
     let start = Duration::from_millis(2000);
     let at = Duration::from_millis(2033);
-    let (host, timeline) = timeline_host(start)?;
+    let (host, _main, timeline) = timeline_host(start)?;
     timeline.frame(at);
     let (requests, received) = mailbox();
     drop(requests);
@@ -750,7 +813,7 @@ fn a_frame_timeline_cannot_start_at_zero() {
 
 #[test]
 fn a_configuration_change_reaches_the_runtime_as_settings() -> Result<(), TestError> {
-    let host = host_with(configuration(ColorScheme::Light))?;
+    let (host, _main) = host_with(configuration(ColorScheme::Light))?;
     host.configuration_changed(configuration(ColorScheme::Dark));
     let mut reported = started(settings(ColorScheme::Light));
     reported.extend(settings(ColorScheme::Dark));
@@ -760,7 +823,7 @@ fn a_configuration_change_reaches_the_runtime_as_settings() -> Result<(), TestEr
 
 #[test]
 fn a_configuration_without_a_text_scaling_reports_every_other_setting() -> Result<(), TestError> {
-    let host = host_with(HostConfiguration {
+    let (host, _main) = host_with(HostConfiguration {
         text_scaling: None,
         ..configuration(ColorScheme::Light)
     })?;
@@ -775,7 +838,7 @@ fn a_configuration_without_a_text_scaling_reports_every_other_setting() -> Resul
 
 #[test]
 fn a_configuration_without_gestures_reports_every_other_setting() -> Result<(), TestError> {
-    let host = host_with(HostConfiguration {
+    let (host, _main) = host_with(HostConfiguration {
         gestures: None,
         ..configuration(ColorScheme::Light)
     })?;
@@ -791,7 +854,7 @@ fn a_configuration_without_gestures_reports_every_other_setting() -> Result<(), 
 #[test]
 fn an_animation_speed_change_during_a_run_sends_the_speed_and_the_motion_with_the_color_scheme()
 -> Result<(), TestError> {
-    let host = host_with(configuration(ColorScheme::Dark))?;
+    let (host, _main) = host_with(configuration(ColorScheme::Dark))?;
     let speed = AnimationSpeed::Rate(PlaybackRate::ONE);
     host.animation_speed_changed(speed);
     let mut reported = started(settings(ColorScheme::Dark));
@@ -818,8 +881,8 @@ fn a_display_frame_makes_the_shown_surface_ready() -> Result<(), TestError> {
 fn a_failure_sent_to_the_host_ends_its_messages() -> Result<(), TestError> {
     let mut host = shown()?;
     assert!(matches!(
-        host.handle(HostMessage::Failed(AospError::SecondWindow)),
-        Err(AospError::SecondWindow)
+        host.handle(HostMessage::Failed(AospError::SecondWindow(MAIN_SCREEN))),
+        Err(AospError::SecondWindow(MAIN_SCREEN))
     ));
     Ok(())
 }
@@ -842,9 +905,12 @@ fn presentation_of_the_attached_window(presentation: Presentation) -> Result<Vec
             },
         );
     let (requests, received) = mailbox();
-    let mut state = HostState::new(Density::ONE, presentation, || {});
+    let added = AddedScreens::new(display(Density::ONE));
+    let mut state = HostState::new(presentation, added, || {});
+    state.screens.admit_added(&reports);
     let window = HostWindow::display_timed(window(&DisplaySurface::new(SIDE, SIDE)));
-    let _requests_open = state.handle(HostMessage::SurfaceCreated(window), &received, &reports)?;
+    let created = HostMessage::Screen(MAIN_SCREEN, ScreenMessage::SurfaceCreated(window));
+    let _requests_open = state.handle(created, &received, &reports)?;
     requests.push(PlatformRequest::Surface(create(SURFACE)))?;
     let _requests_open = state.handle(HostMessage::Requests, &received, &reports)?;
     Ok(presentations.take_arrived()?)

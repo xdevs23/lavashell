@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::motion::{down, finger, holding, hovering, mouse, pen, press, release, up};
 use crate::input::{
-    HistoricalPositions, MOUSE, MotionEvent, MotionTranslator, MouseAction, PixelPosition,
-    ShownSurface, TouchAction, TouchPointer, TouchPositions,
+    HistoricalPositions, MotionEvent, MotionTranslator, MouseAction, PixelPosition, ShownSurface,
+    TouchAction, TouchPointer, TouchPositions,
 };
 use lavashell_core::geometry::{PixelScale, Point, ScaledViewport, Size, Viewport};
 use lavashell_core::surface::SurfaceId;
@@ -11,10 +11,15 @@ use lavashell_core::units::{Density, DpExt, NumberError, Px};
 use lavashell_core::view::TouchSample;
 use lavashell_core::view::fixture::input_time_at_millis;
 use lavashell_platform::{
-    Button, DeviceEvent, InputSerial, MovingTouch, PressState, TouchFrame, TouchMotion,
+    Button, DeviceEvent, InputSerial, MovingTouch, OutputId, PointerDevice, PressState, TouchFrame,
+    TouchMotion,
 };
 
+mod touch_seats;
+
 const SURFACE: SurfaceId = SurfaceId::numbered(1);
+const OUTPUT: OutputId = OutputId(2);
+const MOUSE: PointerDevice = PointerDevice(2);
 const SCREEN: i64 = 3;
 const VIRTUAL_TABLET: i64 = -1;
 
@@ -30,9 +35,11 @@ fn shown(density: Density) -> ShownSurface {
 }
 
 fn translate(recorded: Vec<MotionEvent>, density: Density) -> Vec<DeviceEvent> {
-    let mut translator = MotionTranslator::default();
-    (recorded.into_iter())
-        .flat_map(|event| translator.translate(event, Some(shown(density))))
+    let mut translator = MotionTranslator::new(OUTPUT);
+    (recorded.into_iter().zip(1..))
+        .flat_map(|(event, serial)| {
+            translator.translate(event, InputSerial(serial), Some(shown(density)))
+        })
         .collect()
 }
 
@@ -371,16 +378,34 @@ fn a_mouse_cancel_leaves_the_surface_and_keeps_the_mouse() {
 
 #[test]
 fn the_first_mouse_event_after_the_surface_is_shown_enters_it() {
-    let mut translator = MotionTranslator::default();
+    let mut translator = MotionTranslator::new(OUTPUT);
     let moved = mouse(MouseAction::Move(hovering(10.0, 10.0)));
-    assert_eq!(translator.translate(moved, None), []);
+    assert_eq!(translator.translate(moved, InputSerial(1), None), []);
     let pressed = mouse(press(holding(10.0, 10.0), Button::Primary));
     let expected = [
         enter(10.0, 10.0),
         button(Button::Primary, PressState::Pressed, at(10.0, 10.0), 2),
     ];
     assert_eq!(
-        translator.translate(pressed, Some(shown(Density::ONE))),
+        translator.translate(pressed, InputSerial(2), Some(shown(Density::ONE))),
         expected
     );
+}
+
+#[test]
+fn the_mouse_of_each_screen_is_a_device_of_its_own_and_enters_the_surface_on_its_own() {
+    let moved = || mouse(MouseAction::Move(hovering(10.0, 10.0)));
+    let entering = |output| {
+        MotionTranslator::new(output).translate(moved(), InputSerial(1), Some(shown(Density::ONE)))
+    };
+    let [first, second] = [OutputId(1), OutputId(2)].map(entering);
+    assert!(matches!(
+        first.as_slice(),
+        [DeviceEvent::PointerEnter { .. }]
+    ));
+    assert!(matches!(
+        second.as_slice(),
+        [DeviceEvent::PointerEnter { .. }]
+    ));
+    assert_ne!(first, second);
 }

@@ -45,7 +45,7 @@ pub use display_frames::DisplayFramesError;
 pub use error::Error;
 #[cfg(target_os = "android")]
 pub use hardware_buffer::{HardwareBufferMemory, PropertiesError};
-pub use host::{AospError, AospHost, FrameTimeline, HostLink, RunEnded, WatchError};
+pub use host::{AospError, AospHost, FrameTimeline, HostLink, HostScreen, RunEnded, WatchError};
 #[cfg(target_os = "android")]
 pub use host_jni::{animation_speed_of, cache_directory_of, configuration_of, display_of};
 pub use input::{

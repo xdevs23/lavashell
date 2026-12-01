@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    Host, SURFACE, Sent, create, display, displayed, laid_out, showing, shown, touch_down, touched,
-    two_pixels_per_dp, updated, window,
+    Host, MAIN_SCREEN, SURFACE, Sent, create, display, displayed, laid_out, showing, shown,
+    touch_down, touched, two_pixels_per_dp, updated, window,
 };
 use crate::host::AospError;
 use crate::input::MotionEvent;
@@ -33,8 +33,8 @@ fn shown_in_car_layout(surface: &DisplaySurface) -> Result<Host, TestError> {
     Ok(host)
 }
 
-fn frame_size(host: &Host) -> Result<Option<PixelSize>, TestError> {
-    let Some(shown) = host.state.surface.input_target() else {
+fn frame_size(host: &mut Host) -> Result<Option<PixelSize>, TestError> {
+    let Some(shown) = host.state.screens.on_output(MAIN_SCREEN)?.input_target() else {
         return Ok(None);
     };
     Ok(Some(shown.scaled_viewport.buffer_size()?))
@@ -64,7 +64,7 @@ fn a_layout_size_set_before_the_show_lays_the_surface_out() -> Result<(), TestEr
     let scale = car_display_filling(window_size, Density::ONE)?;
     let shown = showing(SURFACE, Density::ONE, laid_out(SURFACE, scale, 800, 480));
     assert_eq!(absent.sent()?, shown);
-    assert_eq!(frame_size(&absent)?, Some(window_size));
+    assert_eq!(frame_size(&mut absent)?, Some(window_size));
 
     let mut requested = displayed(display(Density::ONE))?;
     requested.execute(create(SURFACE))?;
@@ -92,7 +92,7 @@ fn a_window_resize_derives_a_new_scale_for_the_layout_size() -> Result<(), TestE
     let window_size = PixelSize::new(1600, 480);
     let scale = car_display_filling(window_size, Density::ONE)?;
     assert_eq!(host.sent()?, laid_out(SURFACE, scale, 800, 480));
-    assert_eq!(frame_size(&host)?, Some(window_size));
+    assert_eq!(frame_size(&mut host)?, Some(window_size));
     Ok(())
 }
 
@@ -111,7 +111,7 @@ fn a_density_change_lays_the_layout_size_out_at_the_new_density() -> Result<(), 
     reported.extend(laid_out(SURFACE, scale, 800, 480));
     reported.push(touch_down(touched(495.625, 216.0)));
     assert_eq!(host.sent()?, reported);
-    assert_eq!(frame_size(&host)?, Some(window_size));
+    assert_eq!(frame_size(&mut host)?, Some(window_size));
     Ok(())
 }
 
@@ -170,7 +170,7 @@ fn a_cleared_layout_size_lays_the_surface_out_in_the_whole_window() -> Result<()
     host.set_layout_size(None)?;
     let square = laid_out(SURFACE, PixelScale::SQUARE, 1280, 480);
     assert_eq!(host.sent()?, square);
-    assert_eq!(frame_size(&host)?, Some(PixelSize::new(1280, 480)));
+    assert_eq!(frame_size(&mut host)?, Some(PixelSize::new(1280, 480)));
     Ok(())
 }
 

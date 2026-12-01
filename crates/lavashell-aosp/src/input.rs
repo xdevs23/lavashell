@@ -6,11 +6,19 @@ use lavashell_core::ui::{PointerKind, TouchId};
 use lavashell_core::units::Px;
 use lavashell_core::view::{InputTime, TouchSample};
 use lavashell_platform::{
-    Button, DeviceEvent, InputSerial, MovingTouch, PointerDevice, PressState, TouchFrame,
+    Button, DeviceEvent, InputSerial, MovingTouch, OutputId, PointerDevice, PressState, TouchFrame,
     TouchMotion,
 };
 
-pub(crate) const MOUSE: PointerDevice = PointerDevice(0);
+mod serials;
+mod touch_seats;
+
+pub(crate) use serials::InputSerials;
+pub(crate) use touch_seats::TouchSeats;
+
+pub(crate) fn mouse_on(output: OutputId) -> PointerDevice {
+    PointerDevice(output.0)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MotionEvent(pub(crate) Motion);
@@ -108,20 +116,27 @@ impl ShownSurface {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct MotionTranslator {
-    serials: u64,
+    mouse: PointerDevice,
     entered: Option<SurfaceId>,
 }
 
 impl MotionTranslator {
+    pub(crate) fn new(output: OutputId) -> Self {
+        Self {
+            mouse: mouse_on(output),
+            entered: None,
+        }
+    }
+
     pub(crate) fn report(
         &mut self,
         event: MotionEvent,
+        serial: InputSerial,
         shown: Option<ShownSurface>,
         reports: &AospReports,
     ) {
-        for device_event in self.translate(event, shown) {
+        for device_event in self.translate(event, serial, shown) {
             reports.report(device_event);
         }
     }
@@ -129,23 +144,31 @@ impl MotionTranslator {
     pub(crate) fn translate(
         &mut self,
         MotionEvent(motion): MotionEvent,
+        serial: InputSerial,
         shown: Option<ShownSurface>,
     ) -> Vec<DeviceEvent> {
-        self.serials += 1;
         let Some(shown) = shown else {
             return Vec::new();
         };
         match motion {
             Motion::Touch { seat, action } => touch_events(seat, action, shown),
-            Motion::Mouse(action) => self.mouse_events(action, shown),
+            Motion::Mouse(action) => self.mouse_events(action, serial, shown),
         }
     }
 
-    fn mouse_events(&mut self, action: MouseAction, shown: ShownSurface) -> Vec<DeviceEvent> {
+    fn mouse_events(
+        &mut self,
+        action: MouseAction,
+        serial: InputSerial,
+        shown: ShownSurface,
+    ) -> Vec<DeviceEvent> {
         match action {
             MouseAction::Move(position) if shown.contains_mouse_at(position) => {
                 let at = shown.point(position.x, position.y);
-                let motion = DeviceEvent::PointerMotion { pointer: MOUSE, at };
+                let motion = DeviceEvent::PointerMotion {
+                    pointer: self.mouse,
+                    at,
+                };
                 vec![self.enter(at, shown).unwrap_or(motion)]
             }
             MouseAction::Button {
@@ -155,11 +178,11 @@ impl MotionTranslator {
             } => {
                 let at = shown.point(position.x, position.y);
                 let press = DeviceEvent::Button {
-                    pointer: MOUSE,
+                    pointer: self.mouse,
                     button,
                     state,
                     at,
-                    serial: InputSerial(self.serials),
+                    serial,
                 };
                 let entered = self.enter(at, shown);
                 let left = if shown.contains_mouse_at(position) {
@@ -178,7 +201,7 @@ impl MotionTranslator {
     fn enter(&mut self, at: Point, shown: ShownSurface) -> Option<DeviceEvent> {
         let entered = self.entered.replace(shown.id);
         (entered != Some(shown.id)).then_some(DeviceEvent::PointerEnter {
-            pointer: MOUSE,
+            pointer: self.mouse,
             surface: shown.id,
             at,
         })
@@ -186,7 +209,9 @@ impl MotionTranslator {
 
     fn leave(&mut self) -> Option<DeviceEvent> {
         let entered = self.entered.take();
-        entered.map(|_| DeviceEvent::PointerLeave { pointer: MOUSE })
+        entered.map(|_| DeviceEvent::PointerLeave {
+            pointer: self.mouse,
+        })
     }
 }
 

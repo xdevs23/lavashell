@@ -5,7 +5,7 @@ use super::{
 };
 use crate::host::host_window::HostWindow;
 use crate::host::monotonic_clock::MonotonicClock;
-use crate::host::{AospError, AospHost, HostMessage};
+use crate::host::{AospError, AospHost, ScreenMessage};
 use crate::platform::{DisplaySurface, SIDE, TestError};
 use lavashell_actor::{Clock, Timeout, mailbox};
 use lavashell_core::frame::{FrameDemand, FrameDueTimes, FrameTimer};
@@ -32,7 +32,7 @@ fn created_app_timed(host: &mut Host) -> Result<mpsc::Receiver<FrameDemand>, Tes
             let _ended_test_reads_nothing = demanded.send(demand);
         },
     );
-    host.handle(HostMessage::SurfaceCreated(app_timed))?;
+    host.on_main_screen(ScreenMessage::SurfaceCreated(app_timed))?;
     Ok(demands)
 }
 
@@ -44,9 +44,9 @@ fn demand(host: &mut Host, surface: SurfaceId, demand: FrameDemand) -> Result<()
 fn the_due_times_of_an_app_timed_window_are_sent_to_the_runtime_once_it_shows_a_surface()
 -> Result<(), TestError> {
     let due_times = encoder_due_times()?;
-    let (host, _timeline) = timeline_host(START)?;
+    let (host, screen, _timeline) = timeline_host(START)?;
     let app_timed = window(&DisplaySurface::new(SIDE, SIDE));
-    host.app_timed_surface_created(app_timed, due_times, |_| {});
+    screen.app_timed_surface_created(app_timed, due_times, |_| {});
     let sent = served(host, [PlatformRequest::Surface(create(SURFACE))])?;
     let timed_by_the_app = Sent::TimedBy(SURFACE, FrameTimer::App(due_times));
     assert_eq!(sent.last(), Some(&timed_by_the_app));
@@ -107,10 +107,7 @@ fn a_frame_demand_for_a_surface_the_host_does_not_have_fails() -> Result<(), Tes
     let mut host = shown()?;
     assert!(matches!(
         demand(&mut host, SURFACE_2, FrameDemand::Wanted),
-        Err(AospError::UnknownSurface {
-            open: Some(SURFACE),
-            requested: SURFACE_2
-        })
+        Err(AospError::UnknownSurface(SURFACE_2))
     ));
     Ok(())
 }
@@ -146,7 +143,7 @@ fn read_monotonic_clock() -> Result<Duration, TestError> {
 #[test]
 fn the_clock_of_a_display_host_reads_the_monotonic_clock_of_the_device() -> Result<(), TestError> {
     let before = read_monotonic_clock()?;
-    let host = AospHost::new(
+    let (host, _main) = AospHost::new(
         display(Density::ONE),
         configuration(ColorScheme::Light),
         ANIMATION_SPEED,

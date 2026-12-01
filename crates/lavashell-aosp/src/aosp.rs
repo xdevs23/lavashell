@@ -3,7 +3,6 @@
 use crate::buffer_importer::HardwareBufferImporter;
 use crate::host::{AospError, AospLinks, HostLink};
 use crate::native_window::NativeWindow;
-use crate::output::DISPLAY;
 use crate::presentation::{AospBackend, AospPresentation};
 use crate::streams::AospStreams;
 use lavashell_platform::{Capability, Connection, HostFacts, PipelineCacheFile, Platform};
@@ -41,11 +40,12 @@ impl Platform for Aosp {
                 HardwareBufferImporter::new(gpu).map(AospStreams::new)
             });
         let clock = link.start_clock()?;
+        let main_screen = link.main_screen();
         Ok(Connection {
             platform: Self { link },
             backend: Some(backend),
             host: HostFacts {
-                outputs: vec![DISPLAY],
+                outputs: vec![main_screen],
                 reports_presentation: false,
             },
             clock,
