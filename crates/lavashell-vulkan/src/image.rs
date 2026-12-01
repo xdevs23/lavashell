@@ -229,14 +229,7 @@ impl Image {
     }
 
     pub(crate) fn require_usage(&self, required: vk::ImageUsageFlags) -> Result<(), Error> {
-        if self.usage.contains(required) {
-            Ok(())
-        } else {
-            Err(Error::ImageUsage {
-                required,
-                usage: self.usage,
-            })
-        }
+        require_usage(self.usage, required)
     }
 
     pub(crate) fn subresource_layers() -> vk::ImageSubresourceLayers {
@@ -402,6 +395,20 @@ unsafe impl ImageMemory for OpaqueFdExport {
         let memory = allocate(&info.push_next(&mut import))?;
         let _owned_by_the_driver = duplicate.into_raw_fd();
         Ok(memory)
+    }
+}
+
+impl ImageDescription {
+    pub(crate) fn require_usage(&self, required: vk::ImageUsageFlags) -> Result<(), Error> {
+        require_usage(self.usage, required)
+    }
+}
+
+fn require_usage(usage: vk::ImageUsageFlags, required: vk::ImageUsageFlags) -> Result<(), Error> {
+    if usage.contains(required) {
+        Ok(())
+    } else {
+        Err(Error::ImageUsage { required, usage })
     }
 }
 

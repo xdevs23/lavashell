@@ -45,6 +45,75 @@ fn a_resident_image_keeps_the_texels_of_one_submission_for_the_next() -> Result<
     Ok(())
 }
 
+fn cleared_resident(
+    device: &Arc<Device>,
+    usage: vk::ImageUsageFlags,
+) -> Result<ResidentImage, Error> {
+    let description = ImageDescription {
+        format: vk::Format::R8_UNORM,
+        extent: vk::Extent2D {
+            width: 4,
+            height: 4,
+        },
+        usage,
+    };
+    let white = vk::ClearColorValue {
+        float32: [1.0, 1.0, 1.0, 1.0],
+    };
+    ResidentImage::cleared(device, &description, RESTING, white)
+}
+
+const TRANSFERS: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+    vk::ImageUsageFlags::TRANSFER_SRC.as_raw() | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
+);
+
+fn read_resident(
+    commands: Commands,
+    image: &ResidentImage,
+) -> Result<(Commands, Vec<u8>), TestError> {
+    let device = Arc::clone(commands.device());
+    let uses = BufferUses::new([BufferUse::TransferDestination]);
+    let readback = host_buffer(&device, 16, uses, BufferMemoryKind::HostReadback)?;
+    let mut reading = commands.record()?;
+    reading.track_resident(image)?;
+    reading.copy_image_to_buffer(image.image(), &readback, whole()?)?;
+    let commands = reading.finish()?.submit()?.reclaim()?;
+    Ok((commands, readback.read(0, 16)?))
+}
+
+#[test]
+fn a_cleared_resident_image_is_cleared_before_its_first_use_and_never_again()
+-> Result<(), TestError> {
+    let device = device()?;
+    let image = cleared_resident(&device, TRANSFERS)?;
+    let mut unsubmitted = Commands::new(&device)?.record()?;
+    unsubmitted.track_resident(&image)?;
+    drop(unsubmitted.finish()?);
+    let (commands, first) = read_resident(Commands::new(&device)?, &image)?;
+    assert_eq!(first, [255; 16]);
+    let written = (0..16).collect::<Vec<u8>>();
+    let uses = BufferUses::new([BufferUse::TransferSource]);
+    let upload = host_buffer(&device, 16, uses, BufferMemoryKind::HostUpload)?;
+    upload.write(0, &written)?;
+    let mut writing = commands.record()?;
+    writing.track_resident(&image)?;
+    writing.copy_buffer_to_image(&upload, image.image(), whole()?)?;
+    let commands = writing.finish()?.submit()?.reclaim()?;
+    let (_commands, kept) = read_resident(commands, &image)?;
+    assert_eq!(kept, written);
+    Ok(())
+}
+
+#[test]
+fn a_cleared_resident_image_needs_the_transfer_destination_usage() -> Result<(), TestError> {
+    let device = device()?;
+    assert!(matches!(
+        cleared_resident(&device, vk::ImageUsageFlags::TRANSFER_SRC),
+        Err(Error::ImageUsage { required, .. }) if required == vk::ImageUsageFlags::TRANSFER_DST
+    ));
+    Ok(())
+}
+
 const FOREIGN_HANDOVER: [&std::ffi::CStr; 2] = [
     ash::ext::queue_family_foreign::NAME,
     ash::khr::external_semaphore_fd::NAME,

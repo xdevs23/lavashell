@@ -13,6 +13,7 @@ pub struct ResidentImage {
     image: Arc<Image>,
     resting: ImageState,
     found_in: Arc<Mutex<ImageState>>,
+    cleared_to: Option<vk::ClearColorValue>,
 }
 
 pub(super) struct TrackedResident {
@@ -46,11 +47,30 @@ impl ResidentImage {
         ))
     }
 
+    pub fn cleared(
+        device: &Arc<Device>,
+        description: &ImageDescription,
+        resting: vk::ImageLayout,
+        color: vk::ClearColorValue,
+    ) -> Result<Self, Error> {
+        description.require_usage(vk::ImageUsageFlags::TRANSFER_DST)?;
+        let image = Image::new(device, description)?;
+        Ok(Self {
+            cleared_to: Some(color),
+            ..Self::found_in(
+                image,
+                ImageState::new(resting, QueueFamily::Device),
+                UNWRITTEN,
+            )
+        })
+    }
+
     pub(crate) fn found_in(image: Arc<Image>, resting: ImageState, found: ImageState) -> Self {
         Self {
             image,
             resting,
             found_in: Arc::new(Mutex::new(found)),
+            cleared_to: None,
         }
     }
 
@@ -127,7 +147,12 @@ impl Recording {
 
     fn start_tracking(&mut self, resident: &ResidentImage) -> Result<TrackedResident, Error> {
         let assumed = resident.found_state();
-        self.track_unless_known(&resident.image, assumed)?;
+        if self.images.state(&resident.image).is_err() {
+            self.track(&resident.image, assumed)?;
+            if let Some(color) = resident.cleared_to.filter(|_| assumed == UNWRITTEN) {
+                self.clear(&resident.image, color)?;
+            }
+        }
         Ok(TrackedResident {
             image: Arc::clone(&resident.image),
             found_in: Arc::clone(&resident.found_in),

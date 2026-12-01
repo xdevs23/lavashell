@@ -262,17 +262,6 @@ impl Recording {
         self.commands.device()
     }
 
-    pub(crate) fn track_unless_known(
-        &mut self,
-        image: &Arc<Image>,
-        state: ImageState,
-    ) -> Result<(), Error> {
-        if self.images.state(image).is_err() {
-            self.track(image, state)?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn track(&mut self, image: &Arc<Image>, state: ImageState) -> Result<(), Error> {
         self.commands.device().require_same_device(image.device())?;
         self.images.set(image, Tracked::settled(state));
