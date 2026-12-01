@@ -25,8 +25,8 @@ pub use node::{
     AccessibilityHandler, Action, ActivateAction, Activation, Align, Arrangement, ContentSizes,
     ContentSizesAction, ContextAction, ContextRequest, FieldContent, Flow, IconOptions, IconSize,
     Identity, InputModifiers, KeyAction, Lines, MeasureAction, Node, NodeId, NodeKind, Overflow,
-    ScrollAction, SemanticsProvider, SharedKey, TextChange, TextFieldOptions, Tooltip, ViewId,
-    Weight,
+    ScrollAction, SemanticsProvider, SharedKey, TextChange, TextFieldOptions, Tooltip,
+    TypedTextAction, ViewId, Weight,
 };
 pub use pointer::{
     DragHandler, DragInput, DragPhase, Draggable, PointerAction, PointerButton, PointerId,

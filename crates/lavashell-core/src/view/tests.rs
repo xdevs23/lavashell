@@ -334,5 +334,8 @@ mod text_commands;
 #[path = "tests/named_keys.rs"]
 mod named_keys;
 
+#[path = "tests/typed_text.rs"]
+mod typed_text;
+
 #[path = "tests/window_menu_key.rs"]
 mod window_menu_key;

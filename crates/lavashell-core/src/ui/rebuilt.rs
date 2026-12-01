@@ -23,6 +23,7 @@ impl Node {
             scroll,
             gestures: _gestures_are_handlers,
             key_action: _key_action_is_a_handler,
+            typed_text_action: _typed_text_action_is_a_handler,
             measured,
             content_sizes,
             modal,

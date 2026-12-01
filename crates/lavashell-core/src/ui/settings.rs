@@ -4,7 +4,7 @@ use super::{
     ContextAction, ContextRequest, DragHandler, DragInput, Draggable, Flow, Gesture, KeyAction,
     MeasureAction, Modifier, ModifierElement, ModifierValue, Node, NodeKind, NodeRef, NodeTag,
     PointerAction, PointerInput, ScrollAction, SemanticsProvider, Tooltip, TransformHandler,
-    TransformInput, Ui, ViewTag, Weight,
+    TransformInput, TypedTextAction, Ui, ViewTag, Weight,
 };
 use crate::accessibility::{ActionKind, Semantics};
 use crate::geometry::{Axis, Color, Size};
@@ -30,6 +30,7 @@ pub(super) enum NodeSetting {
     VisualScale(Positive),
     Gesture(Gesture),
     Key(KeyAction),
+    TypedText(TypedTextAction),
     Modal,
     Enabled(bool),
     Selected(bool),
@@ -67,6 +68,7 @@ impl NodeSetting {
             Self::VisualScale(scale) => node.visual_scale = *scale,
             Self::Gesture(gesture) => node.gestures.set(gesture.clone()),
             Self::Key(action) => node.key_action = Some(action.clone()),
+            Self::TypedText(action) => node.typed_text_action = Some(action.clone()),
             Self::Modal => node.modal = true,
             Self::Enabled(enabled) => node.enabled = *enabled,
             Self::Selected(selected) => node.selected = Some(*selected),
@@ -170,6 +172,11 @@ impl Modifier {
     pub fn on_key(self, action: impl FnMut(Shortcut) -> bool + 'static) -> Self {
         let action: KeyAction = Rc::new(RefCell::new(action));
         self.set(NodeSetting::Key(action))
+    }
+
+    pub fn on_text(self, action: impl FnMut(&str) -> bool + 'static) -> Self {
+        let action: TypedTextAction = Rc::new(RefCell::new(action));
+        self.set(NodeSetting::TypedText(action))
     }
 
     pub fn modal(self) -> Self {

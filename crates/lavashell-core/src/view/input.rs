@@ -57,6 +57,16 @@ impl InputEvent {
             _ => None,
         }
     }
+
+    fn typed_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Key {
+                key: Key::Space, ..
+            } => Some(" "),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -79,6 +89,12 @@ impl InputRouting {
     pub(super) fn shut_off_hits_below_modal(&mut self) {
         self.painted_hits.retain(|hit| !hit.shut_off_by_modal());
     }
+}
+
+enum KeyOnNode {
+    Taken,
+    LeftToActivation,
+    Passed,
 }
 
 #[derive(Clone, Copy)]
@@ -150,14 +166,12 @@ impl View {
     }
 
     fn edit_input(&mut self, input: &InputEvent, focused: FocusedText) -> bool {
+        if let Some(text) = input.typed_text() {
+            let text = self.normalize_for_field(focused.index, text);
+            self.edit(|edit, value| edit.replace(value, &text));
+            return true;
+        }
         match input {
-            InputEvent::Text(text) => {
-                let text = self.normalize_for_field(focused.index, text);
-                self.edit(|edit, value| edit.replace(value, &text));
-            }
-            InputEvent::Key {
-                key: Key::Space, ..
-            } => self.edit(|edit, value| edit.replace(value, " ")),
             InputEvent::Key { key, shift }
                 if matches!(
                     key,
@@ -203,9 +217,8 @@ impl View {
         action: Option<TextAction>,
     ) -> bool {
         let shortcut = input.shortcut();
-        if let Some(shortcut) = shortcut
-            && self.focused_key(shortcut)
-        {
+        let text = input.typed_text().filter(|text| !text.is_empty());
+        if (text.is_some() || shortcut.is_some()) && self.focused_keyboard_input(text, shortcut) {
             self.redraw = true;
             return true;
         }
@@ -304,7 +317,7 @@ impl View {
         }
     }
 
-    pub(super) fn focused_key(&mut self, shortcut: Shortcut) -> bool {
+    fn focused_keyboard_input(&mut self, text: Option<&str>, shortcut: Option<Shortcut>) -> bool {
         let Some(mut index) = self
             .nodes
             .iter()
@@ -316,26 +329,43 @@ impl View {
             if self.input_disabled(index) {
                 return false;
             }
-            if let Some(action) = self.nodes[index].key_action.clone()
-                && action.borrow_mut()(shortcut)
-            {
+            if text.is_some_and(|text| self.take_typed_text(index, text)) {
                 return true;
             }
-            if Some(self.nodes[index].id) == self.routing.focus.node()
-                && matches!(shortcut.key, Key::Enter | Key::Space)
-                && !shortcut.control
-                && !shortcut.alt
-                && self.routing.node_activates(self.nodes[index].id)
-            {
-                return false;
-            }
-            if self.scroll_key(index, shortcut) {
-                return true;
+            match shortcut.map(|shortcut| self.press_key_on(index, shortcut)) {
+                Some(KeyOnNode::Taken) => return true,
+                Some(KeyOnNode::LeftToActivation) => return false,
+                Some(KeyOnNode::Passed) | None => {}
             }
             let Some(parent) = self.parents.node_of(index) else {
                 return false;
             };
             index = parent;
         }
+    }
+
+    fn take_typed_text(&self, index: usize, text: &str) -> bool {
+        (self.nodes[index].typed_text_action.clone())
+            .is_some_and(|action| action.borrow_mut()(text))
+    }
+
+    fn press_key_on(&mut self, index: usize, shortcut: Shortcut) -> KeyOnNode {
+        if let Some(action) = self.nodes[index].key_action.clone()
+            && action.borrow_mut()(shortcut)
+        {
+            return KeyOnNode::Taken;
+        }
+        if Some(self.nodes[index].id) == self.routing.focus.node()
+            && matches!(shortcut.key, Key::Enter | Key::Space)
+            && !shortcut.control
+            && !shortcut.alt
+            && self.routing.node_activates(self.nodes[index].id)
+        {
+            return KeyOnNode::LeftToActivation;
+        }
+        if self.scroll_key(index, shortcut) {
+            return KeyOnNode::Taken;
+        }
+        KeyOnNode::Passed
     }
 }

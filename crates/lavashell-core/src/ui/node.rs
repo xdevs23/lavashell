@@ -82,6 +82,7 @@ pub struct ContextRequest {
 pub type ActivateAction = Rc<RefCell<dyn FnMut(Activation)>>;
 pub type ContextAction = Rc<RefCell<dyn FnMut(ContextRequest)>>;
 pub type KeyAction = Rc<RefCell<dyn FnMut(Shortcut) -> bool>>;
+pub type TypedTextAction = Rc<RefCell<dyn FnMut(&str) -> bool>>;
 pub type MeasureAction = Rc<RefCell<dyn FnMut(Size)>>;
 pub type ContentSizesAction = Rc<RefCell<dyn FnMut(ContentSizes)>>;
 
@@ -284,6 +285,7 @@ pub struct Node {
     pub(super) scroll: Option<Scroller>,
     pub(crate) gestures: Gestures,
     pub key_action: Option<KeyAction>,
+    pub typed_text_action: Option<TypedTextAction>,
     pub measured: Option<MeasureAction>,
     pub content_sizes: Option<ContentSizesAction>,
     pub modal: bool,
@@ -344,6 +346,7 @@ impl Node {
             scroll: None,
             gestures: Gestures::default(),
             key_action: None,
+            typed_text_action: None,
             measured: None,
             content_sizes: None,
             modal: false,
@@ -373,8 +376,12 @@ impl Node {
     pub(crate) fn handles_input(&self) -> bool {
         !self.gestures.is_empty()
             || self.scroll_action.is_some()
-            || self.key_action.is_some()
+            || self.takes_keyboard_input()
             || self.scroll_axis().is_some()
+    }
+
+    pub(crate) fn takes_keyboard_input(&self) -> bool {
+        self.key_action.is_some() || self.typed_text_action.is_some()
     }
 
     pub(crate) fn exports_state(&self) -> bool {

@@ -315,7 +315,7 @@ impl View {
         let focuses = node.focusable
             && (node.scroll_axis().is_some()
                 || activates
-                || node.key_action.is_some()
+                || node.takes_keyboard_input()
                 || selectable);
         let editable =
             matches!(node.kind, NodeKind::TextInput { .. }) && !semantics.state.form.read_only;
