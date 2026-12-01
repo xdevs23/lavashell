@@ -20,6 +20,7 @@ pub enum Rule {
     PixelSizeInTest,
     DeviceWord { name: String, word: DeviceWord },
     Comment,
+    DocCodeBlock,
     Document { allowed: &'static [&'static str] },
     UnknownFileKind,
     PythonOutsidePlace { directory: &'static str },
@@ -75,6 +76,10 @@ impl fmt::Display for Rule {
                 "remove the comment or documentation attribute. The only comments allowed are an ",
                 "SPDX license header on the first line, a `// SAFETY:` comment above unsafe code, ",
                 "a `# Safety` section of an unsafe fn or trait and a comment that is one URL",
+            )),
+            Self::DocCodeBlock => formatter.write_str(concat!(
+                "remove the code block from the `# Safety` section. The manifest of every library ",
+                "sets `doctest = false`, so rustdoc never runs a code block in a doc comment",
             )),
             Self::Document { allowed } => write!(
                 formatter,

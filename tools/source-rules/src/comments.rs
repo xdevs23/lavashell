@@ -63,7 +63,7 @@ fn refused_rows(
     path: &Path,
     text: &str,
     license_header: Option<Point>,
-) -> Result<Vec<usize>, Error> {
+) -> Result<Vec<(usize, Rule)>, Error> {
     let tree = grammar.parse(path, text)?;
     let comments = grammar.comment_nodes(&tree, text);
     let language = grammar.language;
@@ -73,40 +73,44 @@ fn refused_rows(
         necessary: (language.necessary_comments)(&comments, text),
         license_header,
     };
-    Ok(comments
-        .iter()
+    let refused = (comments.iter())
         .filter(|comment| !allowed.permits(comment))
-        .map(|comment| comment.start_position().row)
-        .collect())
+        .map(|comment| (comment.start_position().row, Rule::Comment));
+    let code_blocks = ((language.doc_code_block_rows)(&comments, text).into_iter())
+        .map(|row| (row, Rule::DocCodeBlock));
+    Ok(refused.chain(code_blocks).collect())
 }
 
 fn source_comment_lines(
     grammar: &mut Grammar,
     path: &Path,
     text: &str,
-) -> Result<Vec<usize>, Error> {
+) -> Result<Vec<(usize, Rule)>, Error> {
     let header_row = usize::from(grammar.language.has_preamble(text));
     let rows = refused_rows(grammar, path, text, Some(Point::new(header_row, 0)))?;
-    Ok(rows.into_iter().map(|row| row + 1).collect())
+    Ok(rows
+        .into_iter()
+        .map(|(row, rule)| (row + 1, rule))
+        .collect())
 }
 
-fn pattern_list_comment_lines(text: &str) -> Vec<usize> {
+fn pattern_list_comment_lines(text: &str) -> Vec<(usize, Rule)> {
     text.lines()
         .enumerate()
         .filter(|(_, line)| line.starts_with(HASH.open))
         .filter(|(row, line)| *row != 0 || !declares_spdx_license(line, HASH))
-        .map(|(row, _)| row + 1)
+        .map(|(row, _)| (row + 1, Rule::Comment))
         .collect()
 }
 
-fn shader_comment_lines(text: &str) -> Vec<usize> {
+fn shader_comment_lines(text: &str) -> Vec<(usize, Rule)> {
     shader_comments(text)
         .into_iter()
         .filter(|comment| {
             let license_header = comment.row == 0 && declares_spdx_license(comment.text, SLASHES);
             !license_header && !is_link(comment.text, SLASHES)
         })
-        .map(|comment| comment.row + 1)
+        .map(|comment| (comment.row + 1, Rule::Comment))
         .collect()
 }
 
@@ -114,7 +118,7 @@ fn patch_comment_lines(
     grammars: &mut Grammars,
     path: &Path,
     diff: &str,
-) -> Result<Vec<usize>, Error> {
+) -> Result<Vec<(usize, Rule)>, Error> {
     let mut lines = Vec::new();
     let patched_files = patched_files(diff).map_err(|source| Error::ParsePatch {
         path: path.to_path_buf(),
@@ -128,7 +132,7 @@ fn patch_comment_lines(
         let rows = refused_rows(grammars.of(language)?, path, &patched.added_text(), None)?;
         lines.extend(
             rows.into_iter()
-                .map(|row| patched.patch_line_of_added_row(row)),
+                .map(|(row, rule)| (patched.patch_line_of_added_row(row), rule)),
         );
     }
     Ok(lines)
@@ -150,10 +154,10 @@ pub fn comment_report(files: &[RepositoryFile]) -> Result<Report, Error> {
         report.checked += 1;
         report
             .findings
-            .extend(lines.into_iter().map(|line| Finding {
+            .extend(lines.into_iter().map(|(line, rule)| Finding {
                 path: file.path.clone(),
                 line: Some(line),
-                rule: Rule::Comment,
+                rule,
             }));
     }
     Ok(report)

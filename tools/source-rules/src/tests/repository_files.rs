@@ -21,12 +21,19 @@ fn repository_findings(
     })
 }
 
-fn comment_lines(files: &[(&str, &str)]) -> Result<Vec<(String, Option<usize>)>, Failure> {
+fn lines_with(
+    wanted: &Rule,
+    files: &[(&str, &str)],
+) -> Result<Vec<(String, Option<usize>)>, Failure> {
     Ok(repository_findings(files)?
         .into_iter()
-        .filter(|(_, _, rule)| *rule == Rule::Comment)
+        .filter(|(_, _, rule)| rule == wanted)
         .map(|(path, line, _)| (path, line))
         .collect())
+}
+
+fn comment_lines(files: &[(&str, &str)]) -> Result<Vec<(String, Option<usize>)>, Failure> {
+    lines_with(&Rule::Comment, files)
 }
 
 #[test]
@@ -146,6 +153,65 @@ fn safety_comments_on_unsafe_code_and_links_are_accepted() -> Result<(), Failure
         ),
     )];
     assert_eq!(comment_lines(&files)?, []);
+    Ok(())
+}
+
+#[test]
+fn every_line_of_a_code_block_in_a_safety_section_is_reported() -> Result<(), Failure> {
+    let files = [(
+        "lib.rs",
+        concat!(
+            "// SPDX-License-Identifier: GPL-3.0-only\n",
+            "/// # Safety\n",
+            "/// `pointer` must be live    and\taligned.\n",
+            "/// ```\n",
+            "/// assert!(true);\n",
+            "/// ```\n",
+            "pub unsafe fn load(pointer: *const u8) -> u8 {\n",
+            "    // SAFETY: the contract of this function.\n",
+            "    unsafe { *pointer }\n",
+            "}\n",
+            "/// # Safety\n",
+            "///\n",
+            "///     assert!(true);\n",
+            "pub unsafe trait Indented {}\n",
+            "/// # Safety\n",
+            "///\n",
+            "/// \tassert!(true);\n",
+            "pub unsafe trait Tabbed {}\n",
+            "/// # Safety\n",
+            "/// ~~~\n",
+            "/// assert!(true);\n",
+            "pub unsafe trait Unclosed {}\n",
+        ),
+    )];
+    assert_eq!(comment_lines(&files)?, []);
+    assert_eq!(
+        lines_with(&Rule::DocCodeBlock, &files)?,
+        [4, 5, 6, 13, 17, 20, 21].map(|line| ("lib.rs".to_owned(), Some(line)))
+    );
+    Ok(())
+}
+
+#[test]
+fn an_inner_doc_comment_below_a_safety_comment_is_reported() -> Result<(), Failure> {
+    let files = [(
+        "lib.rs",
+        concat!(
+            "// SPDX-License-Identifier: GPL-3.0-only\n",
+            "fn read(pointer: *const u8) -> u8 {\n",
+            "    // SAFETY: the caller passes a live pointer.\n",
+            "    //! ```\n",
+            "    //! assert!(true);\n",
+            "    //! ```\n",
+            "    unsafe { *pointer }\n",
+            "}\n",
+        ),
+    )];
+    assert_eq!(
+        comment_lines(&files)?,
+        [3, 4, 5, 6].map(|line| ("lib.rs".to_owned(), Some(line)))
+    );
     Ok(())
 }
 

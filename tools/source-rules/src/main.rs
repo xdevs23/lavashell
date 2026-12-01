@@ -8,6 +8,7 @@ mod comments;
 mod copy_catalogs;
 mod crate_manifests;
 mod device_words;
+mod doc_code_blocks;
 mod doc_tests;
 mod documents;
 mod enum_value_lists;

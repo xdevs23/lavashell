@@ -205,6 +205,7 @@ png = "=0.18.1"
 palette = { version = "=0.7.7", default-features = false, features = ["std"] }
 postcard = { version = "=1.2.0", default-features = false, features = ["use-std"] }
 proc-macro2 = "=1.0.107"
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 quote = "=1.0.47"
 rand = "=0.10.3"
 raw-window-handle = { version = "=0.6.2", features = ["std"] }
