@@ -61,7 +61,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
             }
             OutputEvent::Updated(output, _) => {
                 self.outputs.handle(event);
-                self.open_panels_per_output(output)?;
+                let info = self.outputs.info(output);
+                self.layers.output_updated(output, info);
             }
             OutputEvent::Removed(output) => {
                 self.close_output_surfaces(output);
@@ -78,19 +79,12 @@ impl<P: RenderedPlatform> ViewActor<P> {
         Ok(())
     }
 
-    fn open_panels_per_output(&mut self, output: OutputId) -> Result<(), ViewError> {
-        let Some(mut per_output) = self.outputs.take_panels_per_output() else {
-            return Ok(());
-        };
-        let info = self.outputs.info(output);
-        let opened =
-            per_output.output_updated(output, info, |layer| self.open_layer(layer, Some(output)));
-        self.outputs.put_back_panels_per_output(per_output);
-        opened
-    }
-
     fn close_output_surfaces(&mut self, output: OutputId) {
-        let closed = (self.outputs).close_surfaces_of(output, self.surfaces.records_mut());
+        let surfaces = (self.layers.output_removed(output).into_iter())
+            .chain(self.outputs.remove_lock_surface(output));
+        let closed: Vec<_> = surfaces
+            .filter_map(|surface| self.surfaces.close(surface))
+            .collect();
         self.surfaces.queue_requests(closed);
     }
 

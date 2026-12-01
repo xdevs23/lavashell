@@ -15,15 +15,13 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 mod error;
-mod per_output;
 
 pub use error::Error;
-pub use per_output::PanelsPerOutput;
 
 inventory::submit! { Subsystem { capability: Capability::Panels, used: shows_panels } }
 
 fn shows_panels(setup: &RuntimeSetup) -> bool {
-    setup.panels_per_output.is_some() || setup.panels().next().is_some()
+    setup.layers_per_output.is_some() || setup.panels().next().is_some()
 }
 
 #[derive(Clone)]

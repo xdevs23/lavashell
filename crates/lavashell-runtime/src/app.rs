@@ -3,9 +3,8 @@ use crate::clipboard::{Clipboard, ClipboardTransfers};
 use crate::drag::{DragGesture, DragRequest, Drags, DropEvent};
 use crate::frame_report::FrameReport;
 use crate::layer_surface::LayerSurface;
-use crate::layers::Layer;
+use crate::layers::{Layer, LayersPerOutput};
 use crate::observers::{HostKey, KeyboardFocus, Observers};
-use crate::panels::PanelsPerOutput;
 use crate::renderer_choices::RendererChoices;
 use crate::run::{RuntimeSetup, SurfaceSetup};
 use crate::run_end::RunEnd;
@@ -164,7 +163,7 @@ impl App {
         let setup = RuntimeSetup {
             platform: PlatformFacts::default(),
             surfaces: Vec::new(),
-            panels_per_output: None,
+            layers_per_output: None,
             session_lock: None,
             renderer,
             run_end: RunEnd::default(),
@@ -278,10 +277,10 @@ impl App {
         &mut self,
         factory: impl FnMut(State<MonitorInfo>) -> Vec<Layer> + 'static,
     ) -> Result<(), SetupError> {
-        if self.setup.panels_per_output.is_some() {
+        if self.setup.layers_per_output.is_some() {
             return Err(SetupError::OutputLayersConfigured);
         }
-        self.setup.panels_per_output = Some(PanelsPerOutput::new(factory));
+        self.setup.layers_per_output = Some(LayersPerOutput::new(factory));
         Ok(())
     }
 

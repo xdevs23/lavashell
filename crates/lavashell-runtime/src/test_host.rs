@@ -3,6 +3,8 @@
 use crate::clipboard::ClipboardTransfers;
 use crate::drag::Drags;
 use crate::frame_report::FrameReport;
+use crate::layer_surface::LayerSurface;
+use crate::layers::Layer;
 use crate::observers::Observers;
 use crate::renderer_choices::RendererChoices;
 use crate::run::{RunError, RuntimeSetup, SurfaceSetup, drive};
@@ -11,7 +13,7 @@ use crate::surface_records::SurfaceRecords;
 use crate::test_error::TestError;
 use crate::test_renderer::TestBackend;
 use crate::view_actions::ActionQueue;
-use crate::view_messages::ViewMessages;
+use crate::view_messages::{self, ViewMessages};
 use crate::watches::Watches;
 use crate::window::Window;
 use lavashell_actor::{Closed, SystemClock};
@@ -23,6 +25,7 @@ use lavashell_core::prelude::{Modifier, NodeId, TextFieldOptions};
 use lavashell_core::reactive::State;
 use lavashell_core::scene::TextStyle;
 use lavashell_core::surface::SurfaceId;
+use lavashell_core::ui::Ui;
 use lavashell_core::units::{Density, Dp, DpExt};
 use lavashell_core::view::{InputEvent, TextMeasurer, View};
 use lavashell_platform::{
@@ -113,7 +116,7 @@ pub(crate) fn runtime_setup(surfaces: Vec<SurfaceSetup>) -> RuntimeSetup {
     RuntimeSetup {
         platform: lavashell_test_fixtures::facts(),
         surfaces,
-        panels_per_output: None,
+        layers_per_output: None,
         session_lock: None,
         renderer: RendererChoices::new(),
         run_end: RunEnd::default(),
@@ -164,6 +167,12 @@ pub(crate) fn created(requests: &[PlatformRequest]) -> Vec<(SurfaceId, SurfaceSp
 
 pub(crate) fn empty_view() -> View {
     View::new(lavashell_test_fixtures::facts(), |_| {})
+}
+
+pub(crate) fn popover(shown: &State<bool>, compose: impl FnMut(&mut Ui) + 'static) -> SurfaceSetup {
+    let shown = shown.clone();
+    let surface = LayerSurface::new("popover").shown_when(move || shown.get());
+    SurfaceSetup::Panel(Layer::new(surface, compose))
 }
 
 pub(crate) fn window(title: &str) -> SurfaceSetup {
@@ -259,6 +268,8 @@ pub(crate) enum StandInError {
     LinkClosed(#[from] Closed),
     #[error("the test does not receive the requests of the platform anymore")]
     LogClosed(#[from] mpsc::SendError<Vec<PlatformRequest>>),
+    #[error("the views do not receive the messages of the script anymore")]
+    MessageRefused(#[from] view_messages::Error),
 }
 
 type Script = Box<dyn FnOnce(Wire) -> Result<(), StandInError> + Send>;
@@ -381,9 +392,27 @@ impl Wire {
         &mut self,
         wanted: &SurfaceRequest,
     ) -> Result<(), StandInError> {
+        self.await_request(
+            |request| matches!(request, PlatformRequest::Surface(surface) if surface == wanted),
+        )
+    }
+
+    pub(crate) fn await_create(&mut self, wanted: SurfaceId) -> Result<(), StandInError> {
+        self.await_request(|request| {
+            matches!(
+                request,
+                PlatformRequest::Surface(SurfaceRequest::Create { surface, .. }) if *surface == wanted
+            )
+        })
+    }
+
+    fn await_request(
+        &mut self,
+        wanted: impl Fn(&PlatformRequest) -> bool,
+    ) -> Result<(), StandInError> {
         loop {
             let request = self.next_request().ok_or(StandInError::RequestsEnded)?;
-            if matches!(request, PlatformRequest::Surface(surface) if surface == wanted) {
+            if wanted(request) {
                 return Ok(());
             }
         }

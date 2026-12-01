@@ -5,6 +5,7 @@ mod error;
 mod events;
 mod frames;
 mod input;
+mod layers;
 mod open_surfaces;
 mod outputs;
 mod pacing;
@@ -19,6 +20,7 @@ pub(crate) use frames::ComposedFrame;
 use crate::controls_actor::ControlsOutput;
 use crate::deadline_receiver::{Arrival, DeadlineReceiver};
 use crate::input::InputRouter;
+use crate::layers::Layers;
 use crate::observers::Observers;
 use crate::renderer_actor::{RendererOutput, RendererStopped};
 use crate::run::{RunError, RuntimeSetup, SurfaceSetup};
@@ -139,6 +141,7 @@ impl<T> ActorOutlet<T> {
 pub(crate) struct ViewActor<P: RenderedPlatform> {
     platform: PlatformFacts,
     surfaces: OpenSurfaces,
+    layers: Layers,
     outputs: Outputs,
     actors: Actors<P>,
     shaper: Shaper,
@@ -180,7 +183,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let RuntimeSetup {
             platform,
             surfaces,
-            panels_per_output,
+            layers_per_output,
             session_lock,
             renderer: renderer_choices,
             run_end,
@@ -207,7 +210,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let mut actor = Self {
             platform,
             surfaces: OpenSurfaces::new(&preference_overrides, offered),
-            outputs: Outputs::new(host, panels_per_output),
+            layers: Layers::new(layers_per_output),
+            outputs: Outputs::new(host),
             actors,
             shaper,
             requests,
@@ -298,12 +302,14 @@ impl<P: RenderedPlatform> ViewActor<P> {
     ) -> Result<(), ViewError> {
         for surface in surfaces {
             match surface {
-                SurfaceSetup::Window(window, view) => self.open_window(window, *view)?,
-                SurfaceSetup::Panel(layer) => {
-                    let _opened_layer_is_not_needed = self.open_layer(&layer, None)?;
+                SurfaceSetup::Window(window, view) => {
+                    self.update_layers()?;
+                    self.open_window(window, *view)?;
                 }
+                SurfaceSetup::Panel(layer) => self.layers.add(layer),
             }
         }
+        self.update_layers()?;
         if let Some(configuration) = session_lock {
             self.start_lock(configuration)?;
         }
@@ -311,6 +317,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
     }
 
     fn turn(&mut self) -> Result<(), ViewError> {
+        self.update_layers()?;
         self.update_panels()?;
         self.update_lock()?;
         self.render()?;
@@ -378,7 +385,9 @@ impl<P: RenderedPlatform> ViewActor<P> {
     }
 
     fn finished(&mut self) -> bool {
-        let anything_open = self.outputs.keeps_run_going() || self.surfaces.records().any_open();
+        let anything_open = self.layers.keeps_run_going()
+            || self.outputs.keeps_run_going()
+            || self.surfaces.records().any_open();
         (self.run_end).finished(self.clock.now(), anything_open)
     }
 

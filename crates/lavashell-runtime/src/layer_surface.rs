@@ -5,6 +5,23 @@ use lavashell_core::focus_grab::FocusGrab;
 use lavashell_core::panel::{AxisPlacement, ExclusiveZone, LayerLayout, LayerLevel};
 use lavashell_core::prelude::{HdrMetadata, OutputRequest};
 use lavashell_platform::KeyboardMode;
+use std::rc::Rc;
+
+#[derive(Clone)]
+pub enum Visibility {
+    Always,
+    When(Rc<dyn Fn() -> bool>),
+}
+
+impl Visibility {
+    #[must_use]
+    pub fn shown(&self) -> bool {
+        match self {
+            Self::Always => true,
+            Self::When(shown) => shown(),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct LayerSurface {
@@ -17,6 +34,7 @@ pub struct LayerSurface {
     pub background_blur: bool,
     pub level: LayerLevel,
     pub panel: PanelOptions,
+    pub visibility: Visibility,
 }
 
 impl LayerSurface {
@@ -31,7 +49,14 @@ impl LayerSurface {
             background_blur: false,
             level: LayerLevel::Top,
             panel: PanelOptions::default(),
+            visibility: Visibility::Always,
         }
+    }
+
+    #[must_use]
+    pub fn shown_when(mut self, shown: impl Fn() -> bool + 'static) -> Self {
+        self.visibility = Visibility::When(Rc::new(shown));
+        self
     }
 
     #[must_use]
@@ -107,7 +132,7 @@ impl LayerSurface {
 
     #[must_use]
     pub fn keyboard_when(mut self, active: impl Fn() -> bool + 'static) -> Self {
-        self.panel.keyboard = KeyboardPolicy::OnDemandWhen(std::rc::Rc::new(active));
+        self.panel.keyboard = KeyboardPolicy::OnDemandWhen(Rc::new(active));
         self
     }
 

@@ -26,13 +26,14 @@ pub(crate) enum DeviceLoss {
 pub(crate) struct TestBackend {
     start_notice: Option<mpsc::Sender<()>>,
     device_loss: Option<DeviceLoss>,
+    entries_after_retire: Option<mpsc::Sender<usize>>,
 }
 
 impl TestBackend {
     pub(crate) fn noticing_start(start_notice: mpsc::Sender<()>) -> Self {
         Self {
             start_notice: Some(start_notice),
-            device_loss: None,
+            ..Self::default()
         }
     }
 
@@ -40,6 +41,14 @@ impl TestBackend {
         Self {
             start_notice: Some(start_notice),
             device_loss: Some(loss),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn counting_surface_entries(entries_after_retire: mpsc::Sender<usize>) -> Self {
+        Self {
+            entries_after_retire: Some(entries_after_retire),
+            ..Self::default()
         }
     }
 }
@@ -71,6 +80,7 @@ impl<C: SurfaceControl> RendererBackend<C> for TestBackend {
             drawn: BTreeMap::new(),
             device_loss: self.device_loss,
             device_lost: false,
+            entries_after_retire: self.entries_after_retire.clone(),
         })
     }
 }
@@ -99,9 +109,14 @@ pub(crate) struct TestRenderer<C> {
     drawn: BTreeMap<SurfaceId, ScaledViewport>,
     device_loss: Option<DeviceLoss>,
     device_lost: bool,
+    entries_after_retire: Option<mpsc::Sender<usize>>,
 }
 
 impl<C: SurfaceControl> TestRenderer<C> {
+    fn surface_entries(&self) -> usize {
+        self.controls.len() + self.appearances.len() + self.drawn.len()
+    }
+
     fn require_device(&self) -> Result<(), TestRendererError<C::Error>> {
         if self.device_lost {
             return Err(TestRendererError::DeviceLost);
@@ -165,7 +180,11 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
     fn retire(&mut self, surface: SurfaceId) -> Option<C> {
         let _last_drawn_viewport = self.drawn.remove(&surface);
         let _retired_appearance = self.appearances.remove(&surface);
-        self.controls.retire(surface)
+        let control = self.controls.retire(surface);
+        if let Some(entries) = &self.entries_after_retire {
+            let _test_gone = entries.send(self.surface_entries());
+        }
+        control
     }
 
     fn control_mut(&mut self, surface: SurfaceId) -> Option<&mut C> {

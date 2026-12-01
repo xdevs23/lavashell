@@ -27,7 +27,7 @@ const CONSUMED: u32 = 1;
 const V: u32 = 47;
 const PASTE: Shortcut = Shortcut::control(Key::Character('v'));
 
-fn pointer_enters(surface: SurfaceId) -> PlatformEvent {
+pub(super) fn pointer_enters(surface: SurfaceId) -> PlatformEvent {
     PlatformEvent::Device(DeviceEvent::PointerEnter {
         pointer: POINTER,
         surface,
@@ -82,10 +82,14 @@ fn offer_text() -> PlatformEvent {
 }
 
 fn press_primary(at: Point) -> PlatformEvent {
+    primary_button(PressState::Pressed, at)
+}
+
+pub(super) fn primary_button(state: PressState, at: Point) -> PlatformEvent {
     PlatformEvent::Device(DeviceEvent::Button {
         pointer: POINTER,
         button: Button::Primary,
-        state: PressState::Pressed,
+        state,
         at,
         serial: InputSerial(1),
     })

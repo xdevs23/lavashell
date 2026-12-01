@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::layer_surface::LayerSurface;
-use crate::layers::Layer;
-use crate::panels::PanelsPerOutput;
+use crate::layers::{Layer, LayersPerOutput};
 use crate::run::RunError;
 use crate::session_lock::{self, LockConfiguration, SessionLock};
 use lavashell_core::output::MonitorInfo;
@@ -17,7 +16,7 @@ const THIRD: OutputId = OutputId(3);
 
 fn monitor(width: i32) -> MonitorInfo {
     MonitorInfo {
-        name: Some("DP-1".to_owned()),
+        name: Some("left".to_owned()),
         size: Size::new(width.dp(), 1080.dp()),
         physical_size: None,
     }
@@ -33,7 +32,7 @@ fn lock(event: SessionLockEvent) -> PlatformEvent {
 
 fn bars_on_every_output() -> RuntimeSetup {
     let mut setup = runtime_setup(Vec::new());
-    setup.panels_per_output = Some(PanelsPerOutput::new(|_| {
+    setup.layers_per_output = Some(LayersPerOutput::new(|_| {
         vec![Layer::new(LayerSurface::new("bar"), |_| {})]
     }));
     setup

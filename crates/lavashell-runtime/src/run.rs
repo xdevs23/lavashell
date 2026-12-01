@@ -7,9 +7,8 @@ use crate::deadline_receiver::DeadlineReceiver;
 use crate::drag::Drags;
 use crate::input::InputFilter;
 use crate::layer_surface::LayerSurface;
-use crate::layers::Layer;
+use crate::layers::{Layer, LayersPerOutput};
 use crate::observers::Observers;
-use crate::panels::PanelsPerOutput;
 use crate::renderer_actor::PlatformRendererError;
 use crate::renderer_choices::RendererChoices;
 use crate::run_end::RunEnd;
@@ -40,7 +39,7 @@ pub(crate) enum SurfaceSetup {
 pub(crate) struct RuntimeSetup {
     pub platform: PlatformFacts,
     pub surfaces: Vec<SurfaceSetup>,
-    pub panels_per_output: Option<PanelsPerOutput>,
+    pub layers_per_output: Option<LayersPerOutput>,
     pub session_lock: Option<LockConfiguration>,
     pub renderer: RendererChoices,
     pub run_end: RunEnd,
@@ -72,7 +71,7 @@ impl RuntimeSetup {
     }
 
     pub fn has_surfaces(&self) -> bool {
-        !self.surfaces.is_empty() || self.panels_per_output.is_some() || self.session_lock.is_some()
+        !self.surfaces.is_empty() || self.layers_per_output.is_some() || self.session_lock.is_some()
     }
 }
 

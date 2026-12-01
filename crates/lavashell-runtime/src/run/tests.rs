@@ -205,7 +205,7 @@ fn a_destroyed_surface_is_released_once_the_platform_detached_it_without_a_rende
 
 fn release_after_detach(backend: Option<TestBackend>) -> TestResult {
     let mut setup = runtime_setup(vec![window("window")]);
-    setup.panels_per_output = Some(PanelsPerOutput::new(|_| Vec::new()));
+    setup.layers_per_output = Some(LayersPerOutput::new(|_| Vec::new()));
     end_on_marker(&mut setup);
     let run = run_scripted_on(backend, host([]), Capability::ALL, setup, |mut wire| {
         wire.event(closed(WINDOW))?;
@@ -282,7 +282,7 @@ fn a_surface_whose_window_was_lost_shows_the_same_view_in_the_next_window() -> T
 #[test]
 fn a_surface_closed_while_its_window_is_lost_is_released_once() -> TestResult {
     let mut setup = runtime_setup(vec![window("window")]);
-    setup.panels_per_output = Some(PanelsPerOutput::new(|_| Vec::new()));
+    setup.layers_per_output = Some(LayersPerOutput::new(|_| Vec::new()));
     end_on_marker(&mut setup);
     let run = run_scripted(host([]), Capability::ALL, setup, |mut wire| {
         wire.attach(WINDOW)?;
@@ -544,3 +544,5 @@ fn a_scene_pipeline_without_a_thread_asks_to_free_system_resources() {
         )));
     assert_eq!(failed.next_step(), NextStep::FreeSystemResources);
 }
+
+mod layers;

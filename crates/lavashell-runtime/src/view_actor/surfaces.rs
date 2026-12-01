@@ -137,7 +137,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
         if let Some(request) = self.surfaces.forget(id) {
             self.request(PlatformRequest::FocusGrab(request))?;
         }
-        self.outputs.forget_surface_of_output(id);
+        self.outputs.forget_lock_surface(id);
+        self.layers.forget_surface(id);
         self.action_queue.forget_surface(id);
         self.shaper.forget_surface(id);
         Ok(())

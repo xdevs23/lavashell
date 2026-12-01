@@ -78,10 +78,18 @@ impl Views {
     }
 
     fn play(&mut self, events: impl IntoIterator<Item = PlatformEvent>) -> Result<(), TestError> {
-        let batch = events.into_iter().map(ViewInput::Platform).collect();
-        self.actor.handle_batch(batch)?;
+        self.feed(events.into_iter().map(ViewInput::Platform).collect())
+    }
+
+    fn feed(&mut self, inputs: Vec<ViewInput>) -> Result<(), TestError> {
+        self.actor.handle_batch(inputs)?;
         self.actor.turn()?;
         Ok(())
+    }
+
+    fn deliver(&mut self, inputs: Vec<ViewInput>) -> Result<Vec<PlatformRequest>, TestError> {
+        self.feed(inputs)?;
+        Ok(self.requests.take_arrived()?)
     }
 
     fn step(
@@ -426,5 +434,6 @@ fn a_message_sent_from_another_thread_runs_the_handler_on_the_thread_the_views_r
 
 mod frames;
 mod input;
+mod layers;
 mod outputs;
 mod window_geometry;
