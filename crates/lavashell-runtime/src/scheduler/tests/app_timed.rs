@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use lavashell_core::frame::{FrameDueTimes, FrameIntervalIsZero};
+use lavashell_core::frame::{FrameDueTimes, FrameIntervalIsZero, FrameTimer};
 
 #[derive(Debug, thiserror::Error)]
 enum AppTimedError {
@@ -14,10 +14,18 @@ type AppTimedResult = Result<(), AppTimedError>;
 
 fn frames_due(interval: u64, next_due: u64) -> Result<SchedulerInput, FrameIntervalIsZero> {
     let due_times = FrameDueTimes::new(ms(interval), ms(next_due))?;
-    Ok(SchedulerInput::Timing(TimingEvent::FramesDue {
+    Ok(timed_by(FrameTimer::App(due_times)))
+}
+
+fn display_timed() -> SchedulerInput {
+    timed_by(FrameTimer::Display)
+}
+
+fn timed_by(timer: FrameTimer) -> SchedulerInput {
+    SchedulerInput::Timing(TimingEvent::TimedBy {
         surface: WINDOW,
-        due_times,
-    }))
+        timer,
+    })
 }
 
 fn drawn_at_10(redraw: RedrawPolicy) -> Result<(Script, FrameTime), AppTimedError> {
@@ -141,6 +149,22 @@ fn an_app_timed_surface_is_idle_without_a_window_and_wanted_once_it_draws() -> A
             FrameDemand::Wanted
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn a_surface_that_follows_the_display_again_draws_at_the_refresh_reported_while_the_app_timed_it()
+-> AppTimedResult {
+    let mut script = Script::opened(Redraw::OnChange);
+    assert!(script.at(0, frames_due(10, 100)?).is_empty());
+    assert!(script.at(0, output_refresh(Some(ms(7)))).is_empty());
+    assert!(script.at(0, display_timed()).is_empty());
+    assert!(script.at(5, wants(ViewState::Changed, None)).is_empty());
+    let first = script.drawn_at(6, display_ready())?;
+    assert_eq!(first.refresh, Some(ms(7)));
+    assert!(script.at(7, shown(first, ms(1))).is_empty());
+    assert!(script.at(7, wants(ViewState::Unchanged, None)).is_empty());
+    assert_eq!(script.demands, [FrameDemand::Idle]);
     Ok(())
 }
 

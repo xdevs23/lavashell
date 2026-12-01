@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::native_window::NativeWindow;
-use lavashell_core::frame::{FrameDemand, FrameDueTimes};
+use lavashell_core::frame::{FrameDemand, FrameDueTimes, FrameTimer};
 
 pub(crate) struct HostWindow {
     pub(super) native: NativeWindow,
@@ -35,8 +35,10 @@ impl HostWindow {
         }
     }
 
-    pub(super) fn due_times(&self) -> Option<FrameDueTimes> {
-        (self.app_timing.as_ref()).map(|timing| timing.due_times)
+    pub(super) fn timer(&self) -> FrameTimer {
+        (self.app_timing.as_ref()).map_or(FrameTimer::Display, |timing| {
+            FrameTimer::App(timing.due_times)
+        })
     }
 
     pub(super) fn report_demand(&self, demand: FrameDemand) {

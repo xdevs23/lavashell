@@ -23,97 +23,53 @@ pub struct FrameTime {
     pub sequence: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FrameTimer {
+    #[default]
     Display,
-    App,
-}
-
-#[derive(Debug)]
-enum FrameCadence {
-    Display(DisplayCadence),
     App(FrameDueTimes),
-}
-
-impl Default for FrameCadence {
-    fn default() -> Self {
-        Self::Display(DisplayCadence::default())
-    }
-}
-
-impl FrameCadence {
-    fn timer(&self) -> FrameTimer {
-        match self {
-            Self::Display(_) => FrameTimer::Display,
-            Self::App(_) => FrameTimer::App,
-        }
-    }
-
-    fn refresh(&self) -> Option<Duration> {
-        match self {
-            Self::Display(display) => display.refresh(),
-            Self::App(due_times) => Some(due_times.interval()),
-        }
-    }
-
-    fn may_start(&self, now: Duration, last_frame_target: Option<Duration>) -> bool {
-        match self {
-            Self::Display(_) => true,
-            Self::App(due_times) => due_times.may_start(now, last_frame_target),
-        }
-    }
-
-    fn predict(&self, now: Duration) -> Duration {
-        match self {
-            Self::Display(display) => display.predict(now),
-            Self::App(due_times) => due_times.predict(now),
-        }
-    }
-
-    fn start_for(&self, presentation: Duration, last_frame_target: Option<Duration>) -> Duration {
-        match self {
-            Self::Display(display) => display.start_for(presentation),
-            Self::App(due_times) => due_times.start_for(presentation, last_frame_target),
-        }
-    }
 }
 
 #[derive(Debug, Default)]
 pub struct FrameClock {
-    cadence: FrameCadence,
+    display: DisplayCadence,
+    timer: FrameTimer,
     last_sample: Option<Duration>,
     sequence: u64,
 }
 
 impl FrameClock {
     pub fn set_output_refresh(&mut self, interval: Option<Duration>) {
-        self.update_display(|display| display.set_output_refresh(interval));
+        self.display.set_output_refresh(interval);
     }
 
     pub fn record_presentation(&mut self, time: Duration, refresh: Option<Duration>) {
-        self.update_display(|display| display.record_presentation(time, refresh));
+        self.display.record_presentation(time, refresh);
     }
 
     pub fn set_render_cost(&mut self, cost: Duration) {
-        self.update_display(|display| display.set_render_cost(cost));
+        self.display.set_render_cost(cost);
     }
 
     pub fn set_presentation_delay(&mut self, delay: Duration) {
-        self.update_display(|display| display.set_presentation_delay(delay));
+        self.display.set_presentation_delay(delay);
     }
 
-    pub fn set_frame_due_times(&mut self, due_times: FrameDueTimes) {
-        self.cadence = FrameCadence::App(due_times);
+    pub fn set_timer(&mut self, timer: FrameTimer) {
+        self.timer = timer;
     }
 
     #[must_use]
     pub fn timer(&self) -> FrameTimer {
-        self.cadence.timer()
+        self.timer
     }
 
     #[must_use]
     pub fn is_due(&self, now: Duration) -> bool {
-        self.cadence.may_start(now, self.last_sample)
+        match self.timer {
+            FrameTimer::Display => true,
+            FrameTimer::App(due_times) => due_times.may_start(now, self.last_sample),
+        }
     }
 
     pub fn sample(&mut self, now: Duration) -> FrameTime {
@@ -125,14 +81,17 @@ impl FrameClock {
             now,
             presentation: target,
             delta,
-            refresh: self.cadence.refresh(),
+            refresh: self.refresh(),
             sequence: self.sequence,
         }
     }
 
     #[must_use]
     pub fn predict(&self, now: Duration) -> Duration {
-        let target = self.cadence.predict(now);
+        let target = match self.timer {
+            FrameTimer::Display => self.display.predict(now),
+            FrameTimer::App(due_times) => due_times.predict(now),
+        };
         (self.last_sample).map_or(target, |last| target.max(last))
     }
 
@@ -141,12 +100,16 @@ impl FrameClock {
         if (self.last_sample).is_some_and(|last| last >= presentation) {
             return Duration::ZERO;
         }
-        self.cadence.start_for(presentation, self.last_sample)
+        match self.timer {
+            FrameTimer::Display => self.display.start_for(presentation),
+            FrameTimer::App(due_times) => due_times.start_for(presentation, self.last_sample),
+        }
     }
 
-    fn update_display(&mut self, update: impl FnOnce(&mut DisplayCadence)) {
-        if let FrameCadence::Display(display) = &mut self.cadence {
-            update(display);
+    fn refresh(&self) -> Option<Duration> {
+        match self.timer {
+            FrameTimer::Display => self.display.refresh(),
+            FrameTimer::App(due_times) => Some(due_times.interval()),
         }
     }
 }
@@ -154,6 +117,39 @@ impl FrameClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clock_that_follows_the_display_again_uses_the_refresh_reported_while_the_app_timed_it()
+    -> Result<(), FrameIntervalIsZero> {
+        let mut clock = FrameClock::default();
+        let due_times = FrameDueTimes::new(Duration::from_millis(33), Duration::from_millis(100))?;
+        clock.set_timer(FrameTimer::App(due_times));
+        clock.set_output_refresh(Some(Duration::from_millis(10)));
+        assert_eq!(clock.timer(), FrameTimer::App(due_times));
+        clock.set_timer(FrameTimer::Display);
+        assert_eq!(clock.timer(), FrameTimer::Display);
+        assert!(clock.is_due(Duration::from_millis(5)));
+        assert_eq!(
+            clock.sample(Duration::from_millis(5)).refresh,
+            Some(Duration::from_millis(10))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_clock_that_follows_the_display_again_predicts_from_the_presentations_recorded_before()
+    -> Result<(), FrameIntervalIsZero> {
+        let mut clock = FrameClock::default();
+        clock.record_presentation(Duration::from_millis(100), Some(Duration::from_millis(10)));
+        let predicted = clock.predict(Duration::from_millis(101));
+        clock.set_timer(FrameTimer::App(FrameDueTimes::new(
+            Duration::from_millis(33),
+            Duration::from_millis(500),
+        )?));
+        clock.set_timer(FrameTimer::Display);
+        assert_eq!(clock.predict(Duration::from_millis(101)), predicted);
+        Ok(())
+    }
 
     #[test]
     fn fixed_refresh_samples_regular_deadlines_despite_callback_jitter() {
@@ -274,10 +270,10 @@ mod tests {
     fn app_timed(interval: u64, next_due: u64) -> Result<FrameClock, FrameIntervalIsZero> {
         let mut clock = FrameClock::default();
         clock.set_output_refresh(Some(Duration::from_millis(16)));
-        clock.set_frame_due_times(FrameDueTimes::new(
+        clock.set_timer(FrameTimer::App(FrameDueTimes::new(
             Duration::from_millis(interval),
             Duration::from_millis(next_due),
-        )?);
+        )?));
         Ok(clock)
     }
 
@@ -328,10 +324,10 @@ mod tests {
     -> Result<(), FrameIntervalIsZero> {
         let mut clock = app_timed(10, 100)?;
         let _first_frame_is_not_checked = clock.sample(Duration::from_millis(100));
-        clock.set_frame_due_times(FrameDueTimes::new(
+        clock.set_timer(FrameTimer::App(FrameDueTimes::new(
             Duration::from_millis(10),
             Duration::from_millis(150),
-        )?);
+        )?));
         assert!(!clock.is_due(Duration::from_millis(149)));
         assert!(clock.is_due(Duration::from_millis(150)));
         let frame = clock.sample(Duration::from_millis(150));

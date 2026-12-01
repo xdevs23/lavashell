@@ -6,7 +6,7 @@ use super::{
 use crate::host::host_window::HostWindow;
 use crate::host::{AospError, HostMessage};
 use crate::platform::{DisplaySurface, SIDE, TestError};
-use lavashell_core::frame::{FrameDemand, FrameDueTimes};
+use lavashell_core::frame::{FrameDemand, FrameDueTimes, FrameTimer};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::Density;
 use lavashell_platform::{PlatformRequest, SurfaceRequest};
@@ -44,7 +44,8 @@ fn the_due_times_of_an_app_timed_window_are_sent_to_the_runtime_once_it_shows_a_
     let app_timed = window(&DisplaySurface::new(SIDE, SIDE));
     host.app_timed_surface_created(app_timed, due_times, |_| {});
     let sent = served(host, [PlatformRequest::Surface(create(SURFACE))])?;
-    assert_eq!(sent.last(), Some(&Sent::FramesDue(SURFACE, due_times)));
+    let timed_by_the_app = Sent::TimedBy(SURFACE, FrameTimer::App(due_times));
+    assert_eq!(sent.last(), Some(&timed_by_the_app));
     Ok(())
 }
 
@@ -107,5 +108,29 @@ fn a_frame_demand_for_a_surface_the_host_does_not_have_fails() -> Result<(), Tes
             requested: SURFACE_2
         })
     ));
+    Ok(())
+}
+
+#[test]
+fn the_display_times_a_surface_again_when_a_display_timed_window_replaces_the_app_timed_one()
+-> Result<(), TestError> {
+    let mut host = displayed(display(Density::ONE))?;
+    let _demands = created_app_timed(&mut host)?;
+    host.execute(create(SURFACE))?;
+    let _returns_after_the_release = host.destroyed()?;
+    host.execute(SurfaceRequest::DetachWindow(SURFACE))?;
+    host.execute(SurfaceRequest::Release(SURFACE))?;
+    host.created(window(&DisplaySurface::new(SIDE, SIDE)))?;
+    let timed = (host.sent()?.into_iter())
+        .filter(|sent| matches!(sent, Sent::TimedBy(..)))
+        .collect::<Vec<_>>();
+    let due_times = encoder_due_times()?;
+    assert_eq!(
+        timed,
+        [
+            Sent::TimedBy(SURFACE, FrameTimer::App(due_times)),
+            Sent::TimedBy(SURFACE, FrameTimer::Display),
+        ]
+    );
     Ok(())
 }

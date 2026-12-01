@@ -293,12 +293,10 @@ impl HostSurface {
             reports,
         )?;
         report_entered(*surface, reports);
-        if let Some(due_times) = host_window.due_times() {
-            reports.time(TimingEvent::FramesDue {
-                surface: *surface,
-                due_times,
-            });
-        }
+        reports.time(TimingEvent::TimedBy {
+            surface: *surface,
+            timer: host_window.timer(),
+        });
         *shown = Some(in_window);
         Ok(())
     }

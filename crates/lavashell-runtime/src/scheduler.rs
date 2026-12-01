@@ -42,7 +42,7 @@ impl RedrawPolicy {
     const fn redraw_for(self, timer: FrameTimer) -> Redraw {
         match timer {
             FrameTimer::Display => self.display_timed,
-            FrameTimer::App => self.app_timed,
+            FrameTimer::App(_) => self.app_timed,
         }
     }
 }
@@ -269,9 +269,9 @@ impl FrameScheduler {
                     submission: None,
                 })));
             }
-            TimingEvent::FramesDue { surface, due_times } => {
+            TimingEvent::TimedBy { surface, timer } => {
                 if let Some(pacing) = self.surfaces.get_mut(&surface) {
-                    pacing.set_frame_due_times(due_times);
+                    pacing.set_timer(timer);
                 }
             }
         }

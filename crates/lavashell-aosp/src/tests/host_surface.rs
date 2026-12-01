@@ -12,7 +12,7 @@ use crate::streams::AospStreams;
 use icu_locale_core::langid;
 use lavashell_actor::{Merge, MergeEffect, Receiver, Sender, SteppedClock, SystemClock, mailbox};
 use lavashell_core::animation::PlaybackRate;
-use lavashell_core::frame::{FrameDemand, FrameDueTimes};
+use lavashell_core::frame::{FrameDemand, FrameTimer};
 use lavashell_core::output::{MonitorInfo, OutputRequest};
 use lavashell_core::platform::fixture::system_palettes;
 use lavashell_core::platform::{AnimationSpeed, ColorScheme, GestureThresholds, LayoutDirection};
@@ -59,7 +59,7 @@ enum Sent {
     Watch(WatchEvent),
     WatchesEnded,
     DisplayReady(SurfaceId),
-    FramesDue(SurfaceId, FrameDueTimes),
+    TimedBy(SurfaceId, FrameTimer),
     Attach(SurfaceId),
     Presenting(Option<Duration>),
     Detach(SurfaceId),
@@ -92,7 +92,7 @@ fn reports_sent_to(sender: &Sender<Sent>) -> AospReports {
         }),
         scheduler: sender.outlet(|event: TimingEvent| match event {
             TimingEvent::DisplayReady(surface) => Sent::DisplayReady(surface),
-            TimingEvent::FramesDue { surface, due_times } => Sent::FramesDue(surface, due_times),
+            TimingEvent::TimedBy { surface, timer } => Sent::TimedBy(surface, timer),
             _ => Sent::Unexpected,
         }),
         renderer: sender.outlet(
@@ -380,8 +380,11 @@ fn showing(
         Sent::Attach(surface),
         Sent::Surface(surface, SurfaceEvent::DensityChanged(density)),
     ];
-    let entered = Sent::Output(OutputEvent::Entered(DISPLAY, surface));
-    (attached.into_iter().chain(layout).chain([entered])).collect()
+    let entered_and_timed = [
+        Sent::Output(OutputEvent::Entered(DISPLAY, surface)),
+        Sent::TimedBy(surface, FrameTimer::Display),
+    ];
+    (attached.into_iter().chain(layout).chain(entered_and_timed)).collect()
 }
 
 fn touched(x: f64, y: f64) -> TouchSample {

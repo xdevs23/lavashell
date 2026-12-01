@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{FrameKind, FrameSequence, Redraw, RedrawPolicy, ViewState};
 use lavashell_core::frame::{
-    FrameClock, FrameDemand, FrameDueTimes, FrameMetrics, FrameTime, FrameTimer,
-    PresentationTracker, PresentedFrame, ThreadCpuClockError,
+    FrameClock, FrameDemand, FrameMetrics, FrameTime, FrameTimer, PresentationTracker,
+    PresentedFrame, ThreadCpuClockError,
 };
 use lavashell_platform::FrameOutcome;
 use std::time::Duration;
@@ -112,12 +112,12 @@ impl Pacing {
         self.clock.set_output_refresh(refresh);
     }
 
-    pub fn set_frame_due_times(&mut self, due_times: FrameDueTimes) {
-        self.clock.set_frame_due_times(due_times);
+    pub fn set_timer(&mut self, timer: FrameTimer) {
+        self.clock.set_timer(timer);
     }
 
     pub fn announce_demand(&mut self, redraw: RedrawPolicy, now: Duration) -> Option<FrameDemand> {
-        let FrameTimer::App = self.clock.timer() else {
+        let FrameTimer::App(_due_times_read_by_next_frame) = self.clock.timer() else {
             return None;
         };
         let demand = match self.next_frame(redraw, now) {
