@@ -8,6 +8,10 @@ use crate::{
 };
 use std::{cell::Cell, rc::Rc};
 
+mod measured_by_app;
+
+pub use measured_by_app::{ScrollLengths, ScrollLengthsHandle};
+
 #[derive(Clone)]
 pub struct ScrollState {
     offset: State<Dp>,
@@ -18,6 +22,13 @@ pub struct ScrollState {
     animation: State<Option<Animation<Dp>>>,
     spec: Rc<Cell<MotionSpec>>,
     failure: Rc<Cell<Option<ScrollError>>>,
+    measurer: Measurer,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Measurer {
+    Layout,
+    App,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -30,6 +41,8 @@ pub enum ScrollError {
     Reveal(#[source] NumberError),
     #[error("a smooth scroll cannot take an offset")]
     Smooth(#[source] AnimationError),
+    #[error("a scroll container cannot measure a scroll state whose lengths app code sets")]
+    MeasuredByApp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,6 +55,10 @@ pub struct ScrollView {
 impl ScrollState {
     #[must_use]
     pub fn new(axis: Axis) -> Self {
+        Self::measured_by(axis, Measurer::Layout)
+    }
+
+    fn measured_by(axis: Axis, measurer: Measurer) -> Self {
         Self {
             offset: State::new(Dp::ZERO),
             axis,
@@ -51,6 +68,7 @@ impl ScrollState {
             animation: State::new(None),
             spec: Rc::new(Cell::new(MotionSpec::Instant)),
             failure: Rc::default(),
+            measurer,
         }
     }
 
@@ -219,12 +237,25 @@ impl ScrollState {
         content: Size,
         line: Dp,
     ) -> Result<(), ScrollError> {
+        match self.measurer {
+            Measurer::Layout => self.measure(viewport, content, line, State::get),
+            Measurer::App => Err(ScrollError::MeasuredByApp),
+        }
+    }
+
+    fn measure(
+        &self,
+        viewport: Size,
+        content: Size,
+        line: Dp,
+        read_offset: fn(&State<Dp>) -> Dp,
+    ) -> Result<(), ScrollError> {
         self.viewport.set_if_changed(viewport);
         self.content.set_if_changed(content);
         self.line.set_if_changed(line);
         let maximum = self.largest(viewport, content);
         let target = (self.animation.peek())
-            .map_or_else(|| self.offset.get(), |animation| animation.target());
+            .map_or_else(|| read_offset(&self.offset), |animation| animation.target());
         if target > maximum {
             self.jump_to(maximum);
         }

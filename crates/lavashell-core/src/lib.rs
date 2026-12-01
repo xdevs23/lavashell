@@ -98,7 +98,9 @@ pub mod prelude {
         Segment, TEXT_STYLE, TextAlignment, TextSpan, TextStyle,
         tree::{DamageTracker, Presented, SceneSnapshot, SceneTree},
     };
-    pub use crate::scroll::{ScrollState, ScrollView, Scrolling};
+    pub use crate::scroll::{
+        ScrollError, ScrollLengths, ScrollLengthsHandle, ScrollState, ScrollView, Scrolling,
+    };
     pub use crate::shape::{Corners, Polygon, Radius, RoundedRect, Shape, UnionMember};
     pub use crate::spring;
     pub use crate::style::{
