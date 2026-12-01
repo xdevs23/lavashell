@@ -43,6 +43,7 @@ use lavashell_platform::{
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+mod first_frames;
 mod frame_timing;
 mod host_display;
 mod layout_size;
