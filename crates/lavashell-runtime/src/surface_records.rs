@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod accessibility;
 mod error;
+mod surface_sizing;
 
 pub use accessibility::AccessibilityFailure;
 pub use error::Error;
+pub(crate) use surface_sizing::WindowFit;
 
 use crate::accessibility::SurfaceAccessibility;
 use crate::lifecycle::Lifecycle;
@@ -17,11 +19,12 @@ use lavashell_core::view::{Proposal, TextMeasurer, View};
 use lavashell_core::window::{WindowGrab, WindowRequest, WindowRequestQueue, WindowState};
 use lavashell_platform::{SettingsEvent, SurfaceEvent, SurfaceRequest};
 use std::collections::BTreeMap;
+use surface_sizing::SurfaceSizing;
 
 struct Record {
     view: View,
     supplied: PlatformFacts,
-    size: Size,
+    sizing: SurfaceSizing,
     density: Density,
     scale: PixelScale,
     lifecycle: Lifecycle,
@@ -31,10 +34,7 @@ struct Record {
 
 impl Record {
     fn configure(&mut self, width: Option<Dp>, height: Option<Dp>, window: Option<WindowState>) {
-        self.size = Size::new(
-            width.unwrap_or(self.size.width),
-            height.unwrap_or(self.size.height),
-        );
+        self.sizing.configure(width, height, window);
         if let Some(state) = window {
             let requests = self
                 .window_requests
@@ -43,6 +43,15 @@ impl Record {
         }
         self.lifecycle = Lifecycle::Configured;
         self.view.invalidate();
+    }
+
+    fn fit_window(&mut self) -> Option<WindowFit> {
+        let bounds = self.view.window_bounds()?;
+        let fit = self.sizing.fit(bounds, self.viewport().pixel());
+        if fit == WindowFit::Resized {
+            self.view.invalidate();
+        }
+        Some(fit)
     }
 
     fn change_density(&mut self, density: Density) {
@@ -55,9 +64,13 @@ impl Record {
         self.view.invalidate();
     }
 
+    fn viewport(&self) -> Viewport {
+        Viewport::new(self.sizing.surface(), self.density)
+    }
+
     fn scaled_viewport(&self) -> ScaledViewport {
         ScaledViewport {
-            viewport: Viewport::new(self.size, self.density),
+            viewport: self.viewport(),
             scale: self.scale,
         }
     }
@@ -92,7 +105,7 @@ impl SurfaceRecords {
         let record = Record {
             view,
             supplied,
-            size,
+            sizing: SurfaceSizing::new(size),
             density,
             scale: PixelScale::SQUARE,
             lifecycle: Lifecycle::Waiting,
@@ -180,6 +193,10 @@ impl SurfaceRecords {
     #[must_use]
     pub fn is_configured(&self, surface: SurfaceId) -> bool {
         (self.records.get(&surface)).is_some_and(|record| record.lifecycle.is_configured())
+    }
+
+    pub(crate) fn fit_window(&mut self, surface: SurfaceId) -> Option<WindowFit> {
+        self.open_record_mut(surface)?.fit_window()
     }
 
     pub(crate) fn window_grab_at(&self, surface: SurfaceId, at: Point) -> Option<WindowGrab> {

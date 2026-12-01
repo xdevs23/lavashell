@@ -124,7 +124,8 @@ impl Record {
         &mut self,
         show: &mut impl FnMut(&mut View, Viewport) -> Result<(), E>,
     ) -> Option<AccessibilityFailure<E>> {
-        let shown = show(&mut self.view, Viewport::new(self.size, self.density));
+        let viewport = self.viewport();
+        let shown = show(&mut self.view, viewport);
         self.view.invalidate();
         shown.err().map(AccessibilityFailure::Show)
     }

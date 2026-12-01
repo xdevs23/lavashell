@@ -395,3 +395,4 @@ fn a_message_sent_from_another_thread_runs_the_handler_on_the_thread_the_views_r
 mod frames;
 mod input;
 mod outputs;
+mod window_geometry;

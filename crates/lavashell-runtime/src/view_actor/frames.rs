@@ -9,11 +9,12 @@ use crate::scene_pipeline::{FrameStatus, SceneSink};
 use crate::scheduler::{FrameKind, FrameSequence, SchedulerInput};
 use crate::shape::{SurfaceShape, WindowShape};
 use crate::shape_geometry::ShapeGeometry;
+use crate::surface_records::WindowFit;
 use crate::view_actions::ActionBatch;
 use crate::view_actor::{Stopped, ViewError};
 use lavashell_actor::Closed;
 use lavashell_core::frame::{FrameStage, FrameTime, ThreadCpuClockError, ThreadCpuStamp};
-use lavashell_core::geometry::{ScaledViewport, Size, Viewport};
+use lavashell_core::geometry::{Rect, ScaledViewport, Size, Viewport};
 use lavashell_core::output::OutputInfo;
 use lavashell_core::surface::{SurfaceChange, SurfaceId};
 use lavashell_core::view::{Failures, FrameError, View};
@@ -221,12 +222,14 @@ impl<P: RenderedPlatform> ViewActor<P> {
         actions: &mut ActionBatch,
     ) -> Result<(), ViewError> {
         let cpu = self.observers.start_reported_cpu_time();
-        let change = self.compose_view(id, timing, actions)?;
+        let (change, window) = self.compose_fitted_view(id, timing, actions)?;
         self.update_panel_after_compose(id, change)?;
         let shape_changes = self.update_shape(id)?;
+        let window_geometry = window.map(SurfaceChange::WindowGeometry);
         let sequence = Some(FrameSequence(timing.sequence));
         let sink = self.actors.scene.sink(id, sequence);
-        let status = send_surface_state(sink, &self.surfaces, id, shape_changes)?;
+        let changes = shape_changes.into_iter().chain(window_geometry);
+        let status = send_surface_state(sink, &self.surfaces, id, changes)?;
         let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
         surface.frame = FrameProgress::Composed(FrameStart {
             view_cpu: cpu.map(|stamp| stamp.and_then(ThreadCpuStamp::elapsed)),
@@ -241,6 +244,22 @@ impl<P: RenderedPlatform> ViewActor<P> {
             });
         }
         Ok(())
+    }
+
+    fn compose_fitted_view(
+        &mut self,
+        id: SurfaceId,
+        timing: FrameTime,
+        actions: &mut ActionBatch,
+    ) -> Result<(ViewChange, Option<Rect>), ViewError> {
+        let mut change = self.compose_view(id, timing, actions)?;
+        loop {
+            match self.surfaces.records_mut().fit_window(id) {
+                Some(WindowFit::Resized) => change = self.compose_view(id, timing, actions)?,
+                Some(WindowFit::Fits(bounds)) => return Ok((change, Some(bounds))),
+                None => return Ok((change, None)),
+            }
+        }
     }
 
     fn compose_view(

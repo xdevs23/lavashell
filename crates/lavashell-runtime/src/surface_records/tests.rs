@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod accessibility;
+mod surface_sizing;
 
 use super::test_error::SurfaceRecordsTestError;
 use super::*;
