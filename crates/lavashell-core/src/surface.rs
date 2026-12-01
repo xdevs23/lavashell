@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::geometry::Rect;
-use crate::id_counter::{IdCounter, IdsExhausted};
 use crate::panel::PanelGeometry;
 use crate::shape::{Polygon, RoundedRect};
 use lavashell_ids::UniqueId;
+use lavashell_ids::{IdCounter, IdsExhausted};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

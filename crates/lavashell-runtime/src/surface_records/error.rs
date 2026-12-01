@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::geometry::Size;
-use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::units::NumberError;
+use lavashell_ids::IdsExhausted;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

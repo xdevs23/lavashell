@@ -22,6 +22,7 @@ lavashell-actor.workspace = true
 lavashell-core.workspace = true
 lavashell-draw.workspace = true
 lavashell-error-chain.workspace = true
+lavashell-ids.workspace = true
 lavashell-renderer.workspace = true
 lavashell-renderer-vulkan.workspace = true
 lavashell-runtime.workspace = true

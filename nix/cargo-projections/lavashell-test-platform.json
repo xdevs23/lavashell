@@ -928,7 +928,10 @@
       },
       {
         "name": "lavashell-ids",
-        "version": "0.1.0"
+        "version": "0.1.0",
+        "dependencies": [
+          "thiserror"
+        ]
       },
       {
         "name": "lavashell-platform",
@@ -991,6 +994,7 @@
           "lavashell-core",
           "lavashell-draw",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-platform",
           "lavashell-renderer",
           "lavashell-store",
@@ -2049,7 +2053,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "39879388ae745713ceda566bedc5fe0f08ba8b47503a138462edbdeee9d53f88"
+      "registry": "225c7b82449ad8527695c3e0f6463088d6de76dd95d10f6c19c96ac6bf914620"
     }
   }
 }

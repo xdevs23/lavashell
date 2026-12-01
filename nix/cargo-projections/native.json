@@ -1403,6 +1403,7 @@
           "lavashell-effect-quality",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-keyboard",
           "lavashell-materials",
           "lavashell-platform",
@@ -1436,6 +1437,7 @@
           "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-reference",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-platform",
           "lavashell-renderer",
           "lavashell-renderer-vulkan",
@@ -1756,7 +1758,10 @@
       },
       {
         "name": "lavashell-ids",
-        "version": "0.1.0"
+        "version": "0.1.0",
+        "dependencies": [
+          "thiserror 2.0.21"
+        ]
       },
       {
         "name": "lavashell-keyboard",
@@ -1910,6 +1915,7 @@
           "lavashell-core",
           "lavashell-draw",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-platform",
           "lavashell-renderer",
           "lavashell-store",
@@ -2001,6 +2007,7 @@
           "lavashell-core",
           "lavashell-error-chain",
           "lavashell-event-loop",
+          "lavashell-ids",
           "lavashell-platform",
           "lavashell-platform-native-window",
           "lavashell-renderer",
@@ -3646,7 +3653,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "adeefbcfc6ac3876dcd1eed8a0a993e4104a5d40feb06843d88eb18e2a05fbec"
+      "registry": "bcec30b654b23196cf330bb174737c460c4fb92fde30119bbc4f02532d12f8db"
     }
   }
 }

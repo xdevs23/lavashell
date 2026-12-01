@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_core::id_counter::{IdCounter, IdsExhausted};
+use lavashell_ids::{IdCounter, IdsExhausted};
 use lavashell_platform::InputSerial;
 
 #[derive(Default)]

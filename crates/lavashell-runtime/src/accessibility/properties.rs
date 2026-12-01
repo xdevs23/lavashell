@@ -2,7 +2,7 @@
 use super::{ids::Ids, mapping};
 use accesskit::{Invalid, Live, Node, Toggled};
 use lavashell_core::accessibility::{AccessibleNode, AccessibleValue, Checked, LiveRegion, Role};
-use lavashell_core::id_counter::IdsExhausted;
+use lavashell_ids::IdsExhausted;
 
 pub(super) fn apply(
     source: &AccessibleNode,

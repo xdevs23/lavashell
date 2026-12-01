@@ -16,6 +16,7 @@ doctest = false
 lavashell-actor.workspace = true
 lavashell-core.workspace = true
 lavashell-error-chain.workspace = true
+lavashell-ids.workspace = true
 lavashell-event-loop.workspace = true
 lavashell-platform.workspace = true
 lavashell-platform-native-window.workspace = true

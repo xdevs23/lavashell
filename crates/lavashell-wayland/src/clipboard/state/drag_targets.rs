@@ -4,9 +4,9 @@ use crate::clipboard::drag::{drag_device, native_action, portable_action, portab
 use crate::clipboard::pipes::{PipeIdentity, into_nonblocking};
 use crate::sctk;
 use lavashell_core::geometry::Point;
-use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{DragOfferInfo, DropAcceptance, TransferId};
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::{DragReceiveRefusal, DragTargetEvent, FormatId};
 use sctk::data_device_manager::data_offer::DragOffer;
 use sctk::reexports::client::Proxy;

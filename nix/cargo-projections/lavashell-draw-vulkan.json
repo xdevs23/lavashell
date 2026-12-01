@@ -514,7 +514,10 @@
       },
       {
         "name": "lavashell-ids",
-        "version": "0.1.0"
+        "version": "0.1.0",
+        "dependencies": [
+          "thiserror"
+        ]
       },
       {
         "name": "lavashell-platform-native-window",
@@ -1092,7 +1095,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "8d78c1efadd13918c06339b190a8beeda66a5f98e4ac5e92c508f882a13f9ebd"
+      "registry": "59ec5098ac782446e864c0662538946c709d066d0c672a033588b037b2e80048"
     }
   }
 }

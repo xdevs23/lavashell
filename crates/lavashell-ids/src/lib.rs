@@ -2,10 +2,12 @@
 #![forbid(unsafe_code)]
 
 mod external_image;
+mod id_counter;
 mod surface_key;
 mod unique_id;
 
 pub use external_image::ExternalImageId;
+pub use id_counter::{IdCounter, IdsExhausted};
 pub use surface_key::SurfaceKey;
 pub use unique_id::UniqueId;
 

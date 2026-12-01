@@ -7,8 +7,8 @@ use accesskit::{
     Node, NodeId, Role, TextDirection as NativeDirection, TextPosition, TextSelection,
 };
 use lavashell_core::accessibility::{AccessibleNode, TextDirection};
-use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::prelude::{Dp, Rect};
+use lavashell_ids::IdsExhausted;
 use runs::{NativeRun, Unit, prepare};
 
 pub(super) fn apply(

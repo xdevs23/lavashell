@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use accesskit::NodeId as NativeId;
-use lavashell_core::id_counter::{IdCounter, IdsExhausted};
 use lavashell_core::prelude::NodeId;
+use lavashell_ids::{IdCounter, IdsExhausted};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

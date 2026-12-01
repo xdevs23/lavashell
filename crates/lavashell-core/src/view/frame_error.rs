@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::animation::{AnimationError, BindError};
-use crate::id_counter::IdsExhausted;
 use crate::retained::UnbalancedRestore;
 use crate::scene::tree::ApplyError;
 use crate::scroll::ScrollError;
 use crate::ui::{ModifierValue, Node, NodeId, NodeTag, Part, Used};
 use crate::units::NumberError;
+use lavashell_ids::IdsExhausted;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

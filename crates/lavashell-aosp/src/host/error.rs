@@ -2,9 +2,9 @@
 use super::WatchError;
 use crate::error::Error;
 use lavashell_actor::LockPoisoned;
-use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::NumberError;
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::{OutputId, PlatformRequest};
 use std::num::TryFromIntError;
 

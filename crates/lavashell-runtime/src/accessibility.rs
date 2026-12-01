@@ -11,8 +11,8 @@ mod tests;
 mod text;
 
 use lavashell_core::accessibility::{AccessibilityTree, ActionRequest};
-use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::surface::SurfaceId;
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::AccessibilityRequest;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

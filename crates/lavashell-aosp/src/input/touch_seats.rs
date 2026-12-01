@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Motion, MotionEvent};
 use crate::host::AospError;
-use lavashell_core::id_counter::IdCounter;
+use lavashell_ids::IdCounter;
 use lavashell_platform::OutputId;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;

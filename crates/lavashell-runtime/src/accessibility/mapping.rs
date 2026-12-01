@@ -2,8 +2,8 @@
 use super::{ids::Ids, properties, text};
 use accesskit::{Node, Rect, Role as NativeRole, TreeId, TreeInfo, TreeUpdate};
 use lavashell_core::accessibility::{AccessibilityTree, AccessibleNode, ActionKind, Role};
-use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::prelude::Axis;
+use lavashell_ids::IdsExhausted;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn tree(

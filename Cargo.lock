@@ -2904,6 +2904,7 @@ dependencies = [
  "lavashell-effect-quality",
  "lavashell-enum-values",
  "lavashell-error-chain",
+ "lavashell-ids",
  "lavashell-keyboard",
  "lavashell-materials",
  "lavashell-platform",
@@ -2937,6 +2938,7 @@ dependencies = [
  "lavashell-draw-fonts-fontconfig",
  "lavashell-draw-reference",
  "lavashell-error-chain",
+ "lavashell-ids",
  "lavashell-platform",
  "lavashell-renderer",
  "lavashell-renderer-vulkan",
@@ -2978,6 +2980,7 @@ dependencies = [
  "lavashell-core",
  "lavashell-draw",
  "lavashell-error-chain",
+ "lavashell-ids",
  "lavashell-renderer",
  "lavashell-renderer-vulkan",
  "lavashell-runtime",
@@ -3336,6 +3339,9 @@ dependencies = [
 [[package]]
 name = "lavashell-ids"
 version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "lavashell-interactions"
@@ -3607,6 +3613,7 @@ dependencies = [
  "lavashell-core",
  "lavashell-draw",
  "lavashell-error-chain",
+ "lavashell-ids",
  "lavashell-platform",
  "lavashell-renderer",
  "lavashell-store",
@@ -3780,6 +3787,7 @@ dependencies = [
  "lavashell-core",
  "lavashell-error-chain",
  "lavashell-event-loop",
+ "lavashell-ids",
  "lavashell-platform",
  "lavashell-platform-native-window",
  "lavashell-renderer",

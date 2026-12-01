@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use lavashell::core::frame::{FrameStage, FrameTime, RenderStats, ThreadCpuClockError};
-use lavashell::core::id_counter::IdsExhausted;
 use lavashell::core::surface::SurfaceIds;
 use lavashell::core::view::ViewStats;
 use lavashell::frame_report::Submission;
+use lavashell::ids::IdsExhausted;
 use lavashell::renderer::DrawFailures;
 use std::time::Duration;
 

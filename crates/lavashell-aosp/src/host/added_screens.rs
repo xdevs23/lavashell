@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::output::HostDisplay;
 use lavashell_actor::lock_ignoring_poison;
-use lavashell_core::id_counter::{IdCounter, IdsExhausted};
+use lavashell_ids::{IdCounter, IdsExhausted};
 use lavashell_platform::OutputId;
 use std::mem;
 use std::sync::{Arc, Mutex};

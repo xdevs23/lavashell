@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{GroupId, Painted};
-use crate::id_counter::{IdCounter, IdsExhausted};
 use crate::scene::tree::{
     ApplyError, Change, Content, Group, Node, NodeKey, Packet, SceneNodeId, SceneTree, Slot,
     SlotChange,
 };
 use crate::scene::{Affine, ChangeSink, SinkId};
 use crate::view::FrameError;
+use lavashell_ids::{IdCounter, IdsExhausted};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

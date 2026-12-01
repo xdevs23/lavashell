@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::pipe_transfers;
-use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::transfer::Cancellation;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::{DragReceiveRefusal, DragRefusal};
 use std::io;
 

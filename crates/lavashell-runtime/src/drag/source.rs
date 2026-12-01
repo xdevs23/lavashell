@@ -3,9 +3,9 @@ use super::request::{DragCompletion, DragReceipt, DragStarted};
 use super::{DragGesture, DragRequest, DragSourceObserver, Error, Shared};
 use crate::surface_records::SurfaceRecords;
 use lavashell_core::geometry::Point;
-use lavashell_core::id_counter::IdCounter;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{Cancellation, DragAction, TransferData, TransferId};
+use lavashell_ids::IdCounter;
 use lavashell_platform::{
     Button, DeviceEvent, DragSourceEvent, DragSourceId, DragSourceRequest, FormatId, PointerDevice,
     PressState, WatchId,

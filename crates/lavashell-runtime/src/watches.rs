@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_core::id_counter::IdCounter;
 use lavashell_core::transfer::Cancellation;
+use lavashell_ids::IdCounter;
 use lavashell_platform::{Readiness, WatchEvent, WatchId, WatchRequest};
 use std::cell::RefCell;
 use std::collections::BTreeMap;

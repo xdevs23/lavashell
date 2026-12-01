@@ -13,7 +13,6 @@ pub mod focus_grab;
 pub mod frame;
 pub mod geometry;
 pub mod gradient;
-pub mod id_counter;
 pub mod image;
 pub mod input_method;
 pub mod keyboard;

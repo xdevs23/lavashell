@@ -11,3 +11,6 @@ workspace = true
 
 [lib]
 doctest = false
+
+[dependencies]
+thiserror.workspace = true

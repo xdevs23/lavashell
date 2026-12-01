@@ -7,9 +7,9 @@ use crate::registry::Subsystem;
 use crate::surface_records::SurfaceRecords;
 use crate::view_actions::ViewActions;
 use crate::watches::Watches;
-use lavashell_core::id_counter::IdCounter;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{Cancellation, ReceivedData, TransferData};
+use lavashell_ids::IdCounter;
 use lavashell_platform::{
     Capability, ClipboardEvent, ClipboardRequest, FormatId, ReceiveId, ReceiveRefusal, SelectionId,
     SelectionRefusal,

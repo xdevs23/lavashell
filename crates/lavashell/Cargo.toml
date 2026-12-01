@@ -27,6 +27,7 @@ lavashell-effect-quality.workspace = true
 lavashell-core.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-enum-values.workspace = true
+lavashell-ids.workspace = true
 lavashell-components.workspace = true
 lavashell-draw.workspace = true
 lavashell-draw-glass.workspace = true

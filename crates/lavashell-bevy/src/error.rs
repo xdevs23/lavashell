@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::prelude::NumberError;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
+use lavashell_ids::IdsExhausted;
 use lavashell_renderer::FramePlanError;
 use lavashell_renderer_vulkan::Error as RendererError;
 use std::convert::Infallible;
@@ -41,7 +41,7 @@ pub enum Error {
     #[error("the choreographer or the scene builder of the overlay cannot start")]
     StartScene(#[source] lavashell_runtime::scene_pipeline::Error),
     #[error("the surface of the overlay could not get an id")]
-    NumberOverlaySurface(#[source] lavashell_core::id_counter::IdsExhausted),
+    NumberOverlaySurface(#[source] IdsExhausted),
     #[error("cannot create an exportable scene image")]
     SceneImage(#[source] lavashell_vulkan::Error),
     #[error("cannot create the commands that hand a scene image over")]

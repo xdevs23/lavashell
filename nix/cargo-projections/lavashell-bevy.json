@@ -2264,6 +2264,7 @@
           "lavashell-core",
           "lavashell-draw",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-renderer",
           "lavashell-renderer-vulkan",
           "lavashell-runtime",
@@ -2434,7 +2435,10 @@
       },
       {
         "name": "lavashell-ids",
-        "version": "0.1.0"
+        "version": "0.1.0",
+        "dependencies": [
+          "thiserror 2.0.21"
+        ]
       },
       {
         "name": "lavashell-platform",
@@ -2522,6 +2526,7 @@
           "lavashell-core",
           "lavashell-draw",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-platform",
           "lavashell-renderer",
           "lavashell-store",

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use accesskit::{NodeId as NativeId, Role as NativeRole};
-use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::prelude::NodeId;
+use lavashell_ids::IdsExhausted;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AccessibilityTestError {

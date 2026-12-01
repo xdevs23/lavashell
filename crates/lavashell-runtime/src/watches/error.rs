@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_core::id_counter::IdsExhausted;
 use lavashell_core::transfer::Cancellation;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_ids::IdsExhausted;
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 pub enum Error {
