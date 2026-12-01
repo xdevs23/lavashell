@@ -53,6 +53,7 @@ pub(crate) mod session_lock;
 pub(crate) mod startup;
 mod surfaces;
 pub(crate) mod watch;
+pub(crate) mod window_geometry;
 pub(crate) mod window_input;
 #[cfg(test)]
 pub(crate) mod wire_messages;

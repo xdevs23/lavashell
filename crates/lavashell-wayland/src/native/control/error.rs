@@ -20,6 +20,8 @@ pub enum ControlError {
     Region(Rect),
     #[error("the layout of a layer does not fit the protocol")]
     Layout(#[from] LayerLayoutError),
+    #[error("the window geometry {0:?} is empty or outside the protocol range")]
+    WindowGeometry(Rect),
     #[error("the requests of a surface could not be sent to the compositor")]
     Flush(#[source] WaylandError),
 }
@@ -32,7 +34,8 @@ impl NamesNextStep for ControlError {
             | Self::BufferScale(_)
             | Self::Destination(_)
             | Self::Region(_)
-            | Self::Layout(_) => NextStep::ReportTheFailure,
+            | Self::Layout(_)
+            | Self::WindowGeometry(_) => NextStep::ReportTheFailure,
         }
     }
 }

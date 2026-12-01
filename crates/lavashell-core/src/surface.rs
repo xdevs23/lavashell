@@ -61,6 +61,7 @@ pub enum SurfaceField {
     BlurRegion,
     Panel,
     Configure,
+    WindowGeometry,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +70,7 @@ pub enum SurfaceChange {
     BlurRegion(Option<Vec<Rect>>),
     Panel(PanelGeometry),
     Configure(ConfigureToken),
+    WindowGeometry(Rect),
 }
 
 impl SurfaceChange {
@@ -79,6 +81,7 @@ impl SurfaceChange {
             Self::BlurRegion(_) => SurfaceField::BlurRegion,
             Self::Panel(_) => SurfaceField::Panel,
             Self::Configure(_) => SurfaceField::Configure,
+            Self::WindowGeometry(_) => SurfaceField::WindowGeometry,
         }
     }
 }

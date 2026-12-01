@@ -78,7 +78,9 @@ impl LayerControl {
             SurfaceChange::Configure(token) => {
                 self.forget_until(token).map(LayerRequest::AckConfigure)
             }
-            SurfaceChange::InputRegion(_) | SurfaceChange::BlurRegion(_) => None,
+            SurfaceChange::InputRegion(_)
+            | SurfaceChange::BlurRegion(_)
+            | SurfaceChange::WindowGeometry(_) => None,
         })
     }
 

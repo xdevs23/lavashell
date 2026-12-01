@@ -2,6 +2,7 @@
 use super::SurfaceExtensions;
 use super::layer::{self, LayerConfigure, LayerControl, LayerRequest};
 use super::presentation::PresentationFeedbackTarget;
+use super::window_geometry::{ProtocolWindowGeometry, WindowGeometryControl};
 use crate::logical::round_to_i32;
 use crate::sctk;
 use crate::translator::Translator;
@@ -32,6 +33,7 @@ pub(crate) struct SurfaceObjects {
 pub(crate) enum RoleControl {
     Stateless,
     Layer(LayerControl),
+    Window(WindowGeometryControl),
 }
 
 impl SurfaceObjects {
@@ -75,6 +77,7 @@ enum StateRequest {
     InputRegion(Option<Vec<ProtocolRect>>),
     BlurRegion(Option<Vec<ProtocolRect>>),
     Layer(LayerRequest),
+    WindowGeometry(ProtocolWindowGeometry),
 }
 
 struct ProtocolRect {
@@ -104,7 +107,7 @@ impl Control {
     fn layer_mut(&mut self) -> Option<&mut LayerControl> {
         match &mut self.objects.role_control {
             RoleControl::Layer(layer) => Some(layer),
-            RoleControl::Stateless => None,
+            RoleControl::Stateless | RoleControl::Window(_) => None,
         }
     }
 
@@ -133,6 +136,9 @@ impl Control {
             SurfaceChange::BlurRegion(rects) => Some(StateRequest::BlurRegion(region(rects)?)),
             role_change => match &mut self.objects.role_control {
                 RoleControl::Layer(layer) => layer.request(&role_change)?.map(StateRequest::Layer),
+                RoleControl::Window(_) => {
+                    WindowGeometryControl::request(&role_change)?.map(StateRequest::WindowGeometry)
+                }
                 RoleControl::Stateless => None,
             },
         })
@@ -155,6 +161,11 @@ impl Control {
                 StateRequest::Layer(request) => {
                     if let Some(layer) = self.layer_mut() {
                         layer.send(request);
+                    }
+                }
+                StateRequest::WindowGeometry(geometry) => {
+                    if let RoleControl::Window(window) = &self.objects.role_control {
+                        window.send(geometry);
                     }
                 }
             }

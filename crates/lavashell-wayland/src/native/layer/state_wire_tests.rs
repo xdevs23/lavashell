@@ -116,3 +116,32 @@ fn acknowledges_a_layer_configure_with_the_frame_that_contains_its_token() -> Re
     assert!(present(&mut client, &frame)?.contains(&WireMessage::new(role, ACK_CONFIGURE, &[9])));
     Ok(())
 }
+
+#[test]
+fn a_layer_sends_nothing_for_a_window_geometry() -> Result<(), TestError> {
+    let mut client = LayerClient::new(4)?;
+    let _layer_held_by_its_control = client.layer(top_bar(Size::ZERO)?, KeyboardMode::Off)?;
+    assert_ne!(client.flush()?, []);
+    let mut state = SurfaceState::default();
+    state.apply(SurfaceChange::WindowGeometry(Rect::new(
+        8.dp(),
+        8.dp(),
+        40.dp(),
+        20.dp(),
+    )));
+    let frame = PresentFrame {
+        time: FrameTime::default(),
+        scaled_viewport: ScaledViewport {
+            viewport: Viewport::new(Size::new(56.dp(), 36.dp()), Density::ONE),
+            scale: PixelScale::SQUARE,
+        },
+        present_at: None,
+        state: &state,
+    };
+    let surface = client.surface.id().protocol_id();
+    let sent: Vec<_> = (present(&mut client, &frame)?.into_iter())
+        .map(|message| (message.object, message.opcode))
+        .collect();
+    assert_eq!(sent, vec![(surface, SET_BUFFER_SCALE), (surface, FRAME)]);
+    Ok(())
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::control::RoleControl;
 use super::session_lock::SessionLock;
+use super::window_geometry::WindowGeometryControl;
 use super::{NativeRole, SurfaceProtocols};
 use crate::bind::{bind_global, bind_optional};
 use crate::logical::to_protocol_size;
@@ -12,7 +13,7 @@ use sctk::reexports::client::protocol::{wl_output, wl_surface};
 use sctk::reexports::client::{Proxy, QueueHandle};
 use sctk::reexports::protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 use sctk::shell::WaylandSurface;
-use sctk::shell::xdg::{XdgShell, window::WindowDecorations};
+use sctk::shell::xdg::{XdgShell, XdgSurface, window::WindowDecorations};
 
 mod error;
 
@@ -66,9 +67,10 @@ impl SurfaceProtocols {
             PlacedWindow::Fullscreen(output) => native.set_fullscreen(output.as_ref()),
         }
         native.commit();
+        let geometry = WindowGeometryControl::new(native.xdg_surface().clone());
         Ok((
             NativeRole::Window { window: native },
-            RoleControl::Stateless,
+            RoleControl::Window(geometry),
         ))
     }
 }
