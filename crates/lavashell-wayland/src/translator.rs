@@ -16,6 +16,7 @@ mod state;
 mod surface_events;
 mod surfaces;
 mod touch;
+mod window_exports;
 
 pub use error::ConnectionError;
 pub use error::EventLoopError;

@@ -2,11 +2,12 @@
 use super::control::RoleControl;
 use super::session_lock::SessionLock;
 use super::window_geometry::WindowGeometryControl;
-use super::{NativeRole, SurfaceProtocols};
+use super::{NativeRole, SurfaceProtocols, WindowExport};
 use crate::bind::{bind_global, bind_optional};
 use crate::logical::to_protocol_size;
 use crate::sctk;
 use crate::translator::{PlacedWindow, Translator};
+use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{Capability, WindowRole};
 use sctk::reexports::client::globals::GlobalList;
 use sctk::reexports::client::protocol::{wl_output, wl_surface};
@@ -28,6 +29,7 @@ impl SurfaceProtocols {
             viewporter: bind_global(globals, qh),
             fractional: bind_global(globals, qh),
             background: bind_global(globals, qh),
+            exporter: bind_global(globals, qh),
         }
     }
 
@@ -43,6 +45,7 @@ impl SurfaceProtocols {
     pub(crate) fn window_role(
         &self,
         wl: &wl_surface::WlSurface,
+        surface: SurfaceId,
         window: &WindowRole,
         placed: &PlacedWindow<wl_output::WlOutput>,
         qh: &QueueHandle<Translator>,
@@ -66,10 +69,15 @@ impl SurfaceProtocols {
             PlacedWindow::Windowed => {}
             PlacedWindow::Fullscreen(output) => native.set_fullscreen(output.as_ref()),
         }
+        let export = (self.exporter.as_ref())
+            .map(|exporter| WindowExport::create(exporter, wl, qh, surface));
         native.commit();
         let geometry = WindowGeometryControl::new(native.xdg_surface().clone());
         Ok((
-            NativeRole::Window { window: native },
+            NativeRole::Window {
+                export,
+                window: native,
+            },
             RoleControl::Window(geometry),
         ))
     }

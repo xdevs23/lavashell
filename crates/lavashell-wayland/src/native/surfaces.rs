@@ -34,6 +34,7 @@ impl NativeSurfaces {
     pub(crate) fn retire(&mut self, id: SurfaceId) {
         if let Some(mut surface) = self.live.remove(&id) {
             surface.accessibility = None;
+            surface.role.revoke_export();
             let _ids_are_never_reused = self.retired.insert(id, surface);
         }
     }

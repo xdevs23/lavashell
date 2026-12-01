@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::sctk;
 use crate::test_error::TestError;
+use crate::translator::Translator;
 use crate::{ConnectionError, Error};
-use sctk::reexports::client::Connection;
-use std::io::{ErrorKind, Read};
+use sctk::reexports::client::globals::{GlobalList, registry_queue_init};
+use sctk::reexports::client::protocol::{wl_callback, wl_registry};
+use sctk::reexports::client::{Connection, EventQueue, Proxy};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use test_error::WireTestError;
 
@@ -11,6 +14,8 @@ pub(crate) mod test_error;
 
 const WORD_SIZE: usize = size_of::<u32>();
 const HEADER_SIZE: usize = 2 * WORD_SIZE;
+const REGISTRY_ID: u32 = 2;
+const ROUNDTRIP_CALLBACK_ID: u32 = 3;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct WireMessage {
@@ -29,8 +34,8 @@ impl WireMessage {
     }
 }
 
-pub(super) struct FakeCompositor {
-    pub(super) connection: Connection,
+pub(crate) struct FakeCompositor {
+    pub(crate) connection: Connection,
     peer: UnixStream,
 }
 
@@ -43,6 +48,38 @@ impl FakeCompositor {
             .map_err(ConnectionError::Connect)
             .map_err(Error::from)?;
         Ok(Self { connection, peer })
+    }
+
+    pub(crate) fn advertising(
+        globals: &[(&str, u32)],
+    ) -> Result<(Self, GlobalList, EventQueue<Translator>), TestError> {
+        let mut compositor = Self::new()?;
+        for (name, (interface, version)) in (1..).zip(globals) {
+            let global = [vec![name], string_argument(interface)?, vec![*version]].concat();
+            compositor.send_event(REGISTRY_ID, wl_registry::EVT_GLOBAL_OPCODE, &global)?;
+        }
+        compositor.send_event(ROUNDTRIP_CALLBACK_ID, wl_callback::EVT_DONE_OPCODE, &[0])?;
+        let (globals, queue) = registry_queue_init::<Translator>(&compositor.connection)
+            .map_err(ConnectionError::ReadGlobals)
+            .map_err(Error::from)?;
+        assert_ne!(compositor.flush()?, []);
+        Ok((compositor, globals, queue))
+    }
+
+    pub(super) fn send_event(
+        &mut self,
+        object: u32,
+        opcode: u16,
+        arguments: &[u32],
+    ) -> Result<(), TestError> {
+        let size = u16::try_from(HEADER_SIZE + arguments.len() * WORD_SIZE)
+            .map_err(WireTestError::EventLength)?;
+        let header = [object, (u32::from(size) << u16::BITS) | u32::from(opcode)];
+        let bytes: Vec<u8> = (header.iter().chain(arguments))
+            .flat_map(|word| word.to_ne_bytes())
+            .collect();
+        (self.peer.write_all(&bytes)).map_err(WireTestError::WriteProtocol)?;
+        Ok(())
     }
 
     pub(super) fn flush(&mut self) -> Result<Vec<WireMessage>, TestError> {
@@ -58,6 +95,23 @@ impl FakeCompositor {
         messages.retain(|message| message.object == object);
         Ok(messages)
     }
+}
+
+pub(crate) fn advertised<I: Proxy>() -> (&'static str, u32) {
+    let interface = I::interface();
+    (interface.name, interface.version)
+}
+
+pub(super) fn string_argument(text: &str) -> Result<Vec<u32>, TestError> {
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.push(0);
+    let length = u32::try_from(bytes.len()).map_err(WireTestError::EventLength)?;
+    bytes.resize(bytes.len().next_multiple_of(WORD_SIZE), 0);
+    let words = bytes.as_chunks::<WORD_SIZE>().0.iter();
+    Ok([length]
+        .into_iter()
+        .chain(words.map(|word| u32::from_ne_bytes(*word)))
+        .collect())
 }
 
 fn read_messages(peer: &mut UnixStream) -> Result<Vec<WireMessage>, TestError> {

@@ -12,6 +12,7 @@ use sctk::reexports::protocols::wp::{
     fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
     viewporter::client::wp_viewporter::WpViewporter,
 };
+use sctk::reexports::protocols::xdg::foreign::zv2::client::zxdg_exporter_v2::ZxdgExporterV2;
 use sctk::reexports::protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::ZwlrLayerShellV1, zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
 };
@@ -38,6 +39,7 @@ pub(crate) use seats::{SeatDevice, SeatSet};
 pub(crate) use session_lock::UnlockSync;
 pub(crate) use surfaces::NativeSurfaces;
 pub(crate) use watch::WatchSources;
+pub(crate) use window_export::{WindowExport, WindowExportHandler};
 
 pub(crate) mod control;
 pub(crate) mod device;
@@ -55,15 +57,27 @@ pub(crate) mod session_lock;
 pub(crate) mod startup;
 mod surfaces;
 pub(crate) mod watch;
+mod window_export;
 pub(crate) mod window_geometry;
 pub(crate) mod window_input;
 #[cfg(test)]
 pub(crate) mod wire_messages;
 
 pub(crate) enum NativeRole {
-    Window { window: NativeWindow },
+    Window {
+        export: Option<WindowExport>,
+        window: NativeWindow,
+    },
     Layer(ZwlrLayerSurfaceV1),
     Lock(session_lock::LockSurface),
+}
+
+impl NativeRole {
+    fn revoke_export(&mut self) {
+        if let Self::Window { export, .. } = self {
+            *export = None;
+        }
+    }
 }
 
 impl Drop for NativeRole {
@@ -107,6 +121,22 @@ impl Surface {
     }
 }
 
+#[cfg(test)]
+impl Surface {
+    pub(crate) fn without_accessibility(
+        window: Arc<OwnedWlSurface>,
+        extensions: SurfaceExtensions,
+        role: NativeRole,
+    ) -> Self {
+        Self {
+            accessibility: None,
+            extensions,
+            role,
+            window,
+        }
+    }
+}
+
 pub(crate) struct SurfaceProtocols {
     xdg: Option<XdgShell>,
     layers: Option<ZwlrLayerShellV1>,
@@ -114,6 +144,7 @@ pub(crate) struct SurfaceProtocols {
     viewporter: Option<WpViewporter>,
     fractional: Option<WpFractionalScaleManagerV1>,
     background: Option<ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1>,
+    exporter: Option<ZxdgExporterV2>,
 }
 
 pub(crate) fn configure_event(

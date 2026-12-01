@@ -196,7 +196,7 @@ impl Translator {
     ) -> Result<(NativeRole, RoleControl), Error> {
         Ok(match placed {
             PlacedRole::Window(window, placed) => {
-                (self.protocols).window_role(wl, window, &placed, &self.qh)?
+                (self.protocols).window_role(wl, surface, window, &placed, &self.qh)?
             }
             PlacedRole::Panel(panel, output) => {
                 let target = LayerTarget {

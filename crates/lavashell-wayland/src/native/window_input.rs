@@ -80,7 +80,7 @@ impl Surface {
     }
 
     fn window(&self, id: SurfaceId) -> Result<&NativeWindow, WindowControlError> {
-        let NativeRole::Window { window } = &self.role else {
+        let NativeRole::Window { window, .. } = &self.role else {
             return Err(WindowControlError::NotAWindow(id));
         };
         Ok(window)

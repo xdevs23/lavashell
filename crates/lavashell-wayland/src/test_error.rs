@@ -4,6 +4,7 @@ use crate::ControlError;
 use crate::Error;
 use crate::LayerLayoutError;
 use lavashell_core::units::NumberError;
+use lavashell_core::window::ExportedIdentifierRefusal;
 use lavashell_event_loop::EventLoopFailure;
 use smithay_client_toolkit::reexports::calloop::{self, InsertError};
 use std::env::VarError;
@@ -28,6 +29,8 @@ pub(crate) enum TestError {
     BusAddress(#[from] VarError),
     #[error("the fixture received no message")]
     Receive(#[from] async_channel::RecvError),
+    #[error("an exported window identifier is not valid")]
+    ExportedIdentifier(#[from] ExportedIdentifierRefusal),
     #[error("a number could not be converted")]
     Number(#[from] NumberError),
     #[error("a number does not fit its type")]

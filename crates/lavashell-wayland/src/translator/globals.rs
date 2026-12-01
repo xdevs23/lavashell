@@ -12,6 +12,7 @@ use sctk::reexports::protocols::wp::{
     fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
     viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
 };
+use sctk::reexports::protocols::xdg::foreign::zv2::client::zxdg_exporter_v2::ZxdgExporterV2;
 use sctk::reexports::protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 use sctk::registry::{ProvidesRegistryState, RegistryState};
 use sctk::seat::SeatState;
@@ -48,3 +49,5 @@ delegate_noop!(Translator:ignore WpFractionalScaleManagerV1);
 delegate_noop!(Translator:ignore ExtBackgroundEffectManagerV1);
 
 delegate_noop!(Translator:ignore ExtBackgroundEffectSurfaceV1);
+
+delegate_noop!(Translator:ignore ZxdgExporterV2);
