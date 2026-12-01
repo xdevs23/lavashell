@@ -6,7 +6,7 @@ use lavashell_core::output::{HdrMetadata, OutputRequest};
 use lavashell_core::panel::{LayerLevel, PanelGeometry};
 use lavashell_core::surface::{ConfigureToken, SurfaceId};
 use lavashell_core::units::{Density, Dp};
-use lavashell_core::window::WindowState;
+use lavashell_core::window::{ExportedWindowIdentifier, WindowState};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SurfaceEvent {
@@ -18,6 +18,7 @@ pub enum SurfaceEvent {
     },
     Closed,
     WindowLost,
+    WindowExported(ExportedWindowIdentifier),
     DensityChanged(Density),
     ScaleChanged(PixelScale),
 }
@@ -25,6 +26,7 @@ pub enum SurfaceEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SurfaceEventKey {
     Configuration,
+    Export,
     Density,
     Scale,
 }
@@ -35,6 +37,7 @@ impl Merge for SurfaceEvent {
     fn effect(&self) -> MergeEffect<SurfaceEventKey> {
         match self {
             Self::Configured { .. } => MergeEffect::Overwrites(SurfaceEventKey::Configuration),
+            Self::WindowExported(_) => MergeEffect::Overwrites(SurfaceEventKey::Export),
             Self::DensityChanged(_) => MergeEffect::Overwrites(SurfaceEventKey::Density),
             Self::ScaleChanged(_) => MergeEffect::Overwrites(SurfaceEventKey::Scale),
             Self::Closed | Self::WindowLost => MergeEffect::Appends,

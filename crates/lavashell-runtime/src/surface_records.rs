@@ -2,6 +2,7 @@
 mod accessibility;
 mod error;
 mod surface_sizing;
+mod surface_window;
 
 pub use accessibility::AccessibilityFailure;
 pub use error::Error;
@@ -18,10 +19,13 @@ use lavashell_core::surface::{SurfaceId, SurfaceIds};
 use lavashell_core::ui::PointerButton;
 use lavashell_core::units::{Density, Dp};
 use lavashell_core::view::{InputTime, Proposal, TextMeasurer, View};
-use lavashell_core::window::{WindowRegionPress, WindowRequest, WindowRequestQueue, WindowState};
+use lavashell_core::window::{
+    ExportedWindowIdentifier, WindowRegionPress, WindowRequest, WindowState,
+};
 use lavashell_platform::{SurfaceEvent, SurfaceRequest};
 use std::collections::BTreeMap;
 use surface_sizing::SurfaceSizing;
+use surface_window::SurfaceWindow;
 
 struct Record {
     view: View,
@@ -30,20 +34,23 @@ struct Record {
     scale: PixelScale,
     lifecycle: Lifecycle,
     accessibility: SurfaceAccessibility,
-    window_requests: Option<WindowRequestQueue>,
+    window: SurfaceWindow,
 }
 
 impl Record {
     fn configure(&mut self, width: Option<Dp>, height: Option<Dp>, window: Option<WindowState>) {
         self.sizing.configure(width, height, window);
         if let Some(state) = window {
-            let requests = self
-                .window_requests
-                .get_or_insert_with(WindowRequestQueue::default);
-            self.view.provide_window(requests.handle(state, None));
+            self.view.provide_window(self.window.configure(state));
         }
         self.lifecycle = Lifecycle::Configured;
         self.view.invalidate();
+    }
+
+    fn export_window(&mut self, identifier: ExportedWindowIdentifier) {
+        if let Some(handle) = self.window.export(identifier) {
+            self.view.provide_window(handle);
+        }
     }
 
     fn fit_window(&mut self) -> Option<WindowFit> {
@@ -108,7 +115,7 @@ impl SurfaceRecords {
             scale: PixelScale::SQUARE,
             lifecycle: Lifecycle::Waiting,
             accessibility: SurfaceAccessibility::new(accessible_name),
-            window_requests: None,
+            window: SurfaceWindow::default(),
         };
         let _replaced_record = self.records.insert(id, record);
         Ok(id)
@@ -126,9 +133,10 @@ impl SurfaceRecords {
             SurfaceEvent::Closed => return self.close(surface),
             SurfaceEvent::WindowLost => {
                 record.lifecycle = Lifecycle::Waiting;
-                record.window_requests = None;
+                record.window.detach();
                 return Some(SurfaceRequest::DetachWindow(surface));
             }
+            SurfaceEvent::WindowExported(identifier) => record.export_window(identifier.clone()),
             SurfaceEvent::DensityChanged(density) => record.change_density(*density),
             SurfaceEvent::ScaleChanged(scale) => record.change_scale(*scale),
         }
@@ -138,7 +146,7 @@ impl SurfaceRecords {
     pub fn close(&mut self, surface: SurfaceId) -> Option<SurfaceRequest> {
         let record = self.open_record_mut(surface)?;
         record.lifecycle = Lifecycle::Closing;
-        record.window_requests = None;
+        record.window.detach();
         Some(SurfaceRequest::Destroy(surface))
     }
 
@@ -219,9 +227,7 @@ impl SurfaceRecords {
     pub(crate) fn take_window_requests(&self) -> Vec<(SurfaceId, WindowRequest)> {
         (self.open_records())
             .flat_map(|(surface, record)| {
-                (record.window_requests.iter())
-                    .flat_map(WindowRequestQueue::take)
-                    .map(move |request| (surface, request))
+                (record.window.take_requests().into_iter()).map(move |request| (surface, request))
             })
             .collect()
     }

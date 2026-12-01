@@ -433,6 +433,7 @@ fn a_message_sent_from_another_thread_runs_the_handler_on_the_thread_the_views_r
 }
 
 mod drag_region_presses;
+mod exported_windows;
 mod facts;
 mod frames;
 mod input;

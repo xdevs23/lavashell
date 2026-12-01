@@ -11,6 +11,7 @@ use lavashell_core::ui::{PointerButton, PointerKind, TouchId};
 use lavashell_core::units::{Density, Dp, DpExt, NumberError};
 use lavashell_core::view::fixture::{finger_at_millis, input_time_at_millis};
 use lavashell_core::view::{InputTime, TouchSample};
+use lavashell_core::window::{ExportedIdentifierRefusal, ExportedWindowIdentifier};
 
 const MOUSE: PointerDevice = PointerDevice(1);
 const TOUCHPAD: PointerDevice = PointerDevice(2);
@@ -27,6 +28,8 @@ enum TestError {
     Closed(#[from] Closed),
     #[error("a number is not valid")]
     Number(#[from] NumberError),
+    #[error("an exported window identifier is not valid")]
+    ExportedIdentifier(#[from] ExportedIdentifierRefusal),
 }
 
 fn motion(x: f64) -> PlatformEvent {
@@ -383,6 +386,44 @@ fn a_configure_replaces_the_waiting_configure_of_its_surface_only() -> Result<()
     ];
     let taken: Vec<_> = merged(events)?.iter().map(configure_token).collect();
     assert_eq!(taken, [Some((OTHER, other)), Some((SURFACE, newest))]);
+    Ok(())
+}
+
+fn exported(surface: SurfaceId, handle: &str) -> Result<PlatformEvent, TestError> {
+    let identifier = ExportedWindowIdentifier::wayland(handle)?;
+    Ok(PlatformEvent::Surface(
+        surface,
+        SurfaceEvent::WindowExported(identifier),
+    ))
+}
+
+fn exported_handle(event: &PlatformEvent) -> Option<(SurfaceId, &str)> {
+    match event {
+        PlatformEvent::Surface(surface, SurfaceEvent::WindowExported(identifier)) => {
+            Some((*surface, identifier.as_str()))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn an_export_replaces_the_waiting_export_of_its_surface_and_leaves_its_configure()
+-> Result<(), TestError> {
+    let token = ConfigureToken::default();
+    let events = [
+        exported(SURFACE, "first")?,
+        configured(SURFACE, token.clone()),
+        exported(OTHER, "other")?,
+        exported(SURFACE, "second")?,
+        configured(SURFACE, token.clone()),
+    ];
+    let arrived = merged(events)?;
+    let exports: Vec<_> = arrived.iter().map(exported_handle).collect();
+    let configures: Vec<_> = arrived.iter().map(configure_token).collect();
+    let other = Some((OTHER, "wayland:other"));
+    let second = Some((SURFACE, "wayland:second"));
+    assert_eq!(exports, [other, second, None]);
+    assert_eq!(configures, [None, None, Some((SURFACE, token))]);
     Ok(())
 }
 

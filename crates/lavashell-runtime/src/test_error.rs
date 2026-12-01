@@ -12,6 +12,7 @@ use lavashell_core::frame::ThreadCpuClockError;
 use lavashell_core::transfer::TransferError;
 use lavashell_core::units::NumberError;
 use lavashell_core::view::FrameError;
+use lavashell_core::window::ExportedIdentifierRefusal;
 use lavashell_platform::NoControl;
 use lavashell_test_fixtures::FrameFailure;
 use rustix::io::Errno;
@@ -59,6 +60,8 @@ pub(crate) enum TestError {
     Records(#[from] crate::surface_records::Error),
     #[error("the transfer data is not valid")]
     Transfer(#[from] TransferError),
+    #[error("the exported window identifier is not valid")]
+    ExportedIdentifier(#[from] ExportedIdentifierRefusal),
     #[error("a pipe or socket of the test failed")]
     Pipe(#[from] io::Error),
     #[error("the deadline receiver failed")]
