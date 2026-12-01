@@ -17,7 +17,7 @@ fn provide_window_offering(view: &View, capabilities: WindowCapabilities) {
         capabilities,
         ..WindowState::default()
     };
-    view.provide_window(WindowRequestQueue::default().handle(state));
+    view.provide_window(WindowRequestQueue::default().handle(state, None));
 }
 
 fn movable_view(compose: impl FnMut(&mut Ui) + 'static) -> View {

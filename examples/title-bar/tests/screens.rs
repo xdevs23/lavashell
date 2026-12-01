@@ -73,7 +73,7 @@ fn offering_everything() -> WindowState {
 
 fn provide(play: &mut Play, state: WindowState) {
     play.push(Start::at_rest(), move |view, _, fixture| {
-        view.provide_window(fixture.queue.handle(state));
+        view.provide_window(fixture.queue.handle(state, None));
         Ok(())
     });
 }
@@ -324,7 +324,7 @@ fn a_press_while_the_window_closes_sends_and_reports_nothing() -> Result<(), Err
     let (fixture, mut play) = start()?;
     play.push(Start::at_rest(), |view, _, _| {
         let dropped_queue = WindowRequestQueue::default();
-        view.provide_window(dropped_queue.handle(maximized()));
+        view.provide_window(dropped_queue.handle(maximized(), None));
         Ok(())
     });
     press(&mut play, WindowButton::Restore);

@@ -40,7 +40,7 @@ impl Record {
             let requests = self
                 .window_requests
                 .get_or_insert_with(WindowRequestQueue::default);
-            self.view.provide_window(requests.handle(state));
+            self.view.provide_window(requests.handle(state, None));
         }
         self.lifecycle = Lifecycle::Configured;
         self.view.invalidate();

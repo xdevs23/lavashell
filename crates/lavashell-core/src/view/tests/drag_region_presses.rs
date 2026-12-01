@@ -71,7 +71,7 @@ impl TitleBar {
         LocalReport::value(&DOUBLE_PRESS, REPORTED_DOUBLE_PRESS).provide_to(&view);
         LocalReport::value(&SLOP, Some(REPORTED_SLOP)).provide_to(&view);
         let requests = WindowRequestQueue::default();
-        view.provide_window(requests.handle(window));
+        view.provide_window(requests.handle(window, None));
         advance(&mut Scene::default(), &mut view, WINDOW_SIZE, 0)?;
         Ok(Self {
             view,
@@ -85,7 +85,7 @@ impl TitleBar {
     }
 
     fn change_window(&self, window: WindowState) {
-        self.view.provide_window(self.requests.handle(window));
+        self.view.provide_window(self.requests.handle(window, None));
     }
 
     fn press_after(
@@ -406,7 +406,7 @@ fn a_secondary_press_in_the_margin_of_the_window_frame_does_nothing() -> TestRes
         ui.spacer(Dp::ZERO, Dp::ZERO, frame);
     });
     let requests = WindowRequestQueue::default();
-    view.provide_window(requests.handle(offering_all()));
+    view.provide_window(requests.handle(offering_all(), None));
     advance(&mut Scene::default(), &mut view, WINDOW_SIZE, 0)?;
     let margin = at(2, 150);
     let time = input_time_at_millis(0);

@@ -13,7 +13,7 @@ fn floating() -> WindowState {
 }
 
 fn provide(view: &View, state: WindowState) {
-    view.provide_window(WindowRequestQueue::default().handle(state));
+    view.provide_window(WindowRequestQueue::default().handle(state, None));
 }
 
 fn framed_view(margin: Dp) -> View {

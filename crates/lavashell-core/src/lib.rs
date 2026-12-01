@@ -123,7 +123,8 @@ pub mod prelude {
         TextPasteTarget, TextSelectionSource, TouchSample, Transition, View,
     };
     pub use crate::window::{
-        Edge, Edges, ResizeEdge, WINDOW, WindowCapabilities, WindowControl, WindowHandle,
-        WindowRegion, WindowRequest, WindowRequestRefusal, WindowState,
+        Edge, Edges, ExportedIdentifierRefusal, ExportedWindowIdentifier, ResizeEdge, WINDOW,
+        WindowCapabilities, WindowControl, WindowHandle, WindowRegion, WindowRequest,
+        WindowRequestRefusal, WindowState,
     };
 }

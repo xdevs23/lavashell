@@ -59,7 +59,7 @@ impl MenuWindow {
     ) -> Result<Self, TestError> {
         let mut view = View::new(crate::platform::fixture::facts(), compose);
         let requests = WindowRequestQueue::default();
-        view.provide_window(requests.handle(window));
+        view.provide_window(requests.handle(window, None));
         advance(&mut Scene::default(), &mut view, WINDOW_SIZE, 0)?;
         Ok(Self { view, requests })
     }
@@ -152,7 +152,7 @@ fn a_press_the_window_refuses_leaves_space_free_for_the_next_press() -> TestResu
     let only_move = floating(WindowCapabilities::new([WindowControl::Move]));
     let mut window = MenuWindow::framed(only_move)?;
     assert_eq!(window.input([alt_space()]), []);
-    (window.view).provide_window(window.requests.handle(offering_all()));
+    (window.view).provide_window(window.requests.handle(offering_all(), None));
     assert_eq!(window.input([alt_space()]), [menu_inside_margin()]);
     Ok(())
 }

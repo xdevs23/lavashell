@@ -34,7 +34,7 @@ fn a_handle_sends_only_requests_for_the_controls_the_compositor_offers() {
         capabilities: WindowCapabilities::new([WindowControl::Maximize, WindowControl::WindowMenu]),
         ..WindowState::default()
     };
-    let window = queue.handle(state);
+    let window = queue.handle(state, None);
     let menu = WindowRequest::ShowMenu(Point::new(Dp::new(212.0), Dp::new(23.0)));
     let answers = [
         WindowRequest::SetMaximized(true),
@@ -59,7 +59,7 @@ fn a_handle_sends_only_requests_for_the_controls_the_compositor_offers() {
 #[test]
 fn a_handle_sends_a_close_while_the_compositor_offers_no_control() {
     let queue = WindowRequestQueue::default();
-    let window = queue.handle(WindowState::default());
+    let window = queue.handle(WindowState::default(), None);
     assert_eq!(window.request(WindowRequest::Close), Ok(()));
     assert_eq!(queue.take(), [WindowRequest::Close]);
 }
@@ -67,10 +67,11 @@ fn a_handle_sends_a_close_while_the_compositor_offers_no_control() {
 #[test]
 fn a_handle_refuses_requests_once_it_sent_a_close() {
     let queue = WindowRequestQueue::default();
-    let window = queue.handle(WindowState {
+    let maximizable = WindowState {
         capabilities: WindowCapabilities::new([WindowControl::Maximize]),
         ..WindowState::default()
-    });
+    };
+    let window = queue.handle(maximizable, None);
     let answers = [
         WindowRequest::Close,
         WindowRequest::SetMaximized(true),
@@ -85,10 +86,11 @@ fn a_handle_refuses_requests_once_it_sent_a_close() {
 #[test]
 fn a_handle_refuses_requests_once_its_window_closed() {
     let queue = WindowRequestQueue::default();
-    let window = queue.handle(WindowState {
+    let offering_all = WindowState {
         capabilities: WindowCapabilities::all(),
         ..WindowState::default()
-    });
+    };
+    let window = queue.handle(offering_all, None);
     drop(queue);
     assert_eq!(
         window.request(WindowRequest::Minimize),

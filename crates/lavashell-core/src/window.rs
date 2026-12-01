@@ -8,9 +8,11 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 mod drag_region_press;
+mod exported_identifier;
 
 pub(crate) use drag_region_press::DragRegionAction;
 pub use drag_region_press::DragRegionPress;
+pub use exported_identifier::{ExportedIdentifierRefusal, ExportedWindowIdentifier};
 
 flag_set!(
     pub enum Edge in Edges {
@@ -214,9 +216,14 @@ pub struct WindowRequestQueue(Rc<RefCell<Vec<WindowRequest>>>);
 
 impl WindowRequestQueue {
     #[must_use]
-    pub fn handle(&self, state: WindowState) -> WindowHandle {
+    pub fn handle(
+        &self,
+        state: WindowState,
+        exported: Option<ExportedWindowIdentifier>,
+    ) -> WindowHandle {
         WindowHandle {
             state,
+            exported,
             requests: Rc::downgrade(&self.0),
         }
     }
@@ -230,6 +237,7 @@ impl WindowRequestQueue {
 #[derive(Clone, Debug)]
 pub struct WindowHandle {
     state: WindowState,
+    exported: Option<ExportedWindowIdentifier>,
     requests: Weak<RefCell<Vec<WindowRequest>>>,
 }
 
@@ -237,6 +245,11 @@ impl WindowHandle {
     #[must_use]
     pub const fn state(&self) -> WindowState {
         self.state
+    }
+
+    #[must_use]
+    pub fn exported_identifier(&self) -> Option<&ExportedWindowIdentifier> {
+        (self.exported.as_ref()).filter(|_| self.requests.strong_count() > 0)
     }
 
     pub fn request(&self, request: WindowRequest) -> Result<(), WindowRequestRefusal> {
@@ -253,7 +266,9 @@ impl WindowHandle {
 
 impl PartialEq for WindowHandle {
     fn eq(&self, other: &Self) -> bool {
-        self.state == other.state && Weak::ptr_eq(&self.requests, &other.requests)
+        self.state == other.state
+            && self.exported == other.exported
+            && Weak::ptr_eq(&self.requests, &other.requests)
     }
 }
 
