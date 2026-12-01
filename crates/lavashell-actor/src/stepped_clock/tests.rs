@@ -61,3 +61,18 @@ fn a_dropped_waiter_leaves_the_clock() {
     drop(earlier);
     assert_eq!(clock.next_deadline(), Some(2 * SECOND));
 }
+
+#[test]
+fn waiters_due_at_one_advance_wake_in_the_order_they_were_made() {
+    let clock = SteppedClock::default();
+    let woken = Arc::new(Mutex::new(Vec::new()));
+    let logging = |name: &'static str| {
+        let woken = Arc::clone(&woken);
+        clock.waiter(Arc::new(move || lock_ignoring_poison(&woken).push(name)))
+    };
+    let (first, second) = (logging("first"), logging("second"));
+    assert_eq!(second.wait_until(Some(SECOND)), Timeout::Unbounded);
+    assert_eq!(first.wait_until(Some(SECOND)), Timeout::Unbounded);
+    clock.advance_to(SECOND);
+    assert_eq!(*lock_ignoring_poison(&woken), ["first", "second"]);
+}

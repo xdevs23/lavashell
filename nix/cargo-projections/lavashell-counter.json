@@ -1419,6 +1419,7 @@
         "name": "lavashell-actor",
         "version": "0.1.0",
         "dependencies": [
+          "lavashell-ids",
           "thiserror 2.0.21"
         ]
       },
@@ -3664,7 +3665,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "5dd9e1c69c8c4e775d6606eb82a6bf49bc5c2e2b71e8948b1395dab137f1868b"
+      "registry": "2515eb19559d6033fdaff87d6b838a59338000804937850108da584d5a66d7a8"
     }
   }
 }

@@ -1449,6 +1449,7 @@
         "name": "lavashell-actor",
         "version": "0.1.0",
         "dependencies": [
+          "lavashell-ids",
           "thiserror 2.0.21"
         ]
       },

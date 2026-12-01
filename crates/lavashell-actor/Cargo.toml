@@ -13,4 +13,5 @@ workspace = true
 doctest = false
 
 [dependencies]
+lavashell-ids.workspace = true
 thiserror.workspace = true
