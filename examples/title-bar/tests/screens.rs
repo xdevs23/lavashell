@@ -18,6 +18,8 @@ enum Error {
     Example(#[from] lavashell_example_support::Error),
     #[error(transparent)]
     Recording(#[from] lavashell_example_recordings::Error),
+    #[error("the view shows a window without bounds")]
+    NoWindowBounds,
 }
 
 type Play = Steps<Fixture, PathBuf, Error>;
@@ -334,5 +336,67 @@ fn a_press_while_the_window_closes_sends_and_reports_nothing() -> Result<(), Err
     provide(&mut play, offering_everything());
     press(&mut play, WindowButton::Maximize);
     expect_requests(&mut play, vec![WindowRequest::SetMaximized(true)]);
+    record(&fixture, play)
+}
+
+fn margins_around(bounds: Rect, view: Size) -> Insets {
+    let end = bounds.bottom_right();
+    Insets {
+        top: bounds.y,
+        right: view.width - end.x,
+        bottom: view.height - end.y,
+        left: bounds.x,
+    }
+}
+
+fn expect_margins_on(play: &mut Play, start: Start, edges: Vec<Edge>) {
+    play.check(start, move |view, viewport, _| {
+        let bounds = view.window_bounds().ok_or(Error::NoWindowBounds)?;
+        let margins = margins_around(bounds, viewport.size);
+        let margin = |edge| match edge {
+            Edge::Top => margins.top,
+            Edge::Right => margins.right,
+            Edge::Bottom => margins.bottom,
+            Edge::Left => margins.left,
+        };
+        let widths: Vec<Dp> = edges.iter().map(|&edge| margin(edge)).collect();
+        let first = widths.first().copied();
+        assert!((widths.iter()).all(|&width| width > Dp::ZERO && Some(width) == first));
+        let without = Edge::ALL.into_iter().filter(|edge| !edges.contains(edge));
+        assert!(without.map(margin).all(|width| width == Dp::ZERO));
+        Ok(())
+    });
+}
+
+#[test]
+fn the_window_bounds_leave_out_the_resize_margin_on_each_edge_that_resizes() -> Result<(), Error> {
+    let (fixture, mut play) = start()?;
+    provide(&mut play, offering_everything());
+    expect_margins_on(&mut play, Start::at_rest(), Edge::ALL.to_vec());
+    play.check(Start::at_rest(), |view, viewport, _| {
+        let bounds = view.window_bounds().ok_or(Error::NoWindowBounds)?;
+        let middle = viewport.size.height / 2.0;
+        let outside = Point::new(bounds.x - 1.dp(), middle);
+        let inside = Point::new(bounds.x + 1.dp(), middle);
+        let left = Some(WindowGrab::Resize(ResizeEdge::Left));
+        assert_eq!(view.window_grab_at(outside), left);
+        assert_ne!(view.window_grab_at(inside), left);
+        Ok(())
+    });
+    let tiled = WindowState {
+        tiled: Edges::new([Edge::Left]),
+        ..offering_everything()
+    };
+    provide(&mut play, tiled);
+    let free = vec![Edge::Top, Edge::Right, Edge::Bottom];
+    expect_margins_on(&mut play, Start::at_rest(), free);
+    provide(&mut play, maximized());
+    expect_margins_on(&mut play, showing(WindowButton::Restore), Vec::new());
+    let fixed = WindowState {
+        capabilities: WindowCapabilities::new([WindowControl::Move]),
+        ..WindowState::default()
+    };
+    provide(&mut play, fixed);
+    expect_margins_on(&mut play, Start::at_rest(), Vec::new());
     record(&fixture, play)
 }

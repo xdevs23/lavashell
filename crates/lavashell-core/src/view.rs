@@ -35,6 +35,7 @@ mod scroll_followers;
 mod selection;
 mod text_measurer;
 mod transition;
+mod window_bounds;
 
 pub use crate::scene::tree::{Presence, PresenceParts, ScaleOrigin};
 pub use crate::text_edit::{TextCaret, TextCluster, TextGeometry};
