@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::local::LocalReport;
 use lavashell_core::platform::DOUBLE_PRESS;
-use lavashell_desktop_portal::{PortalError, SettingValue, WatchedNamespace, watch_namespace};
+use lavashell_desktop_portal::{PortalError, SettingValue, watch_keys};
 use lavashell_desktop_settings::{DesktopSettingSource, ServiceWatch, SettingsReporter};
 use lavashell_enum_values::enum_with_values;
 use lavashell_error_chain::message_chain;
-use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -86,26 +85,10 @@ impl DesktopSettingSource for MouseSource {
 }
 
 async fn watch_mouse(report: &SettingsReporter) -> Result<(), PortalError> {
-    let Some(WatchedNamespace {
-        values,
-        mut changes,
-    }) = watch_namespace(NAMESPACE).await?
-    else {
-        return Ok(());
-    };
-    let present: HashMap<MouseKey, &SettingValue> = (values.iter())
-        .filter_map(|(key, value)| Some((key.parse::<MouseKey>().ok()?, value)))
-        .collect();
-    for key in MouseKey::ALL {
-        report(key.report(present.get(&key).copied()));
-    }
-    while let Some(change) = changes.next_change().await {
-        let change = change?;
-        if let Ok(key) = change.key.parse::<MouseKey>() {
-            report(key.report(Some(&change.value)));
-        }
-    }
-    Ok(())
+    watch_keys(NAMESPACE, &MouseKey::ALL, |key, value| {
+        report(key.report(value));
+    })
+    .await
 }
 
 #[cfg(test)]

@@ -8,8 +8,8 @@ mod settings_watch_failure;
 mod test_error;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_portal;
+mod watched_keys;
 
 pub use error::PortalError;
-pub use settings::{
-    SettingChange, SettingChanges, SettingValue, WatchedNamespace, watch_namespace,
-};
+pub use settings::SettingValue;
+pub use watched_keys::watch_keys;

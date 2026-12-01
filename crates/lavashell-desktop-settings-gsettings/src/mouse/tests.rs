@@ -9,6 +9,7 @@ use lavashell_desktop_portal::test_portal::{
 };
 use lavashell_test_fixtures::test_bus;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use zbus::Connection;
 use zbus::zvariant::{OwnedValue, Str};

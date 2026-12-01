@@ -2,11 +2,10 @@
 use lavashell_core::local::LocalReport;
 use lavashell_core::platform::{COLOR_SCHEME, ColorScheme};
 use lavashell_core::preferences::{CONTRAST, ContrastPreference, MOTION, MotionPreference};
-use lavashell_desktop_portal::{PortalError, WatchedNamespace, watch_namespace};
+use lavashell_desktop_portal::{PortalError, SettingValue, watch_keys};
 use lavashell_desktop_settings::{DesktopSettingSource, ServiceWatch, SettingsReporter};
 use lavashell_enum_values::enum_with_values;
 use lavashell_error_chain::message_chain;
-use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -77,26 +76,10 @@ impl DesktopSettingSource for AppearanceSource {
 }
 
 async fn watch_appearance(report: &SettingsReporter) -> Result<(), PortalError> {
-    let Some(WatchedNamespace {
-        values,
-        mut changes,
-    }) = watch_namespace(NAMESPACE).await?
-    else {
-        return Ok(());
-    };
-    let present: HashMap<PortalKey, Option<u32>> = (values.iter())
-        .filter_map(|(key, value)| Some((key.parse::<PortalKey>().ok()?, value.to_u32())))
-        .collect();
-    for key in PortalKey::ALL {
-        report(key.report(present.get(&key).copied().flatten()));
-    }
-    while let Some(change) = changes.next_change().await {
-        let change = change?;
-        if let Ok(key) = change.key.parse::<PortalKey>() {
-            report(key.report(change.value.to_u32()));
-        }
-    }
-    Ok(())
+    watch_keys(NAMESPACE, &PortalKey::ALL, |key, value| {
+        report(key.report(value.and_then(SettingValue::to_u32)));
+    })
+    .await
 }
 
 #[cfg(test)]
