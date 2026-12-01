@@ -19,7 +19,6 @@ pub(super) struct FocusedNode {
 pub(super) struct KeyboardFocus {
     focused: Option<FocusedNode>,
     source: Option<FocusSource>,
-    before_modal: Option<NodeId>,
 }
 
 impl KeyboardFocus {
@@ -67,14 +66,6 @@ impl KeyboardFocus {
         if let Some(focused) = &mut self.focused {
             focused.pressed_key = key;
         }
-    }
-
-    pub fn remember_before_modal(&mut self, node: Option<NodeId>) {
-        self.before_modal = node;
-    }
-
-    pub fn take_before_modal(&mut self) -> Option<NodeId> {
-        self.before_modal.take()
     }
 }
 

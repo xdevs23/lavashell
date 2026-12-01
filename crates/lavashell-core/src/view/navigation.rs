@@ -129,6 +129,13 @@ impl View {
             .find(|&index| self.is_modal(index))
     }
 
+    pub(super) fn shown_modals(&self) -> BTreeSet<NodeId> {
+        (0..self.nodes.len())
+            .filter(|&index| self.is_modal(index))
+            .map(|index| self.nodes[index].id)
+            .collect()
+    }
+
     pub(super) fn modal_nodes(&self) -> Option<BTreeSet<NodeId>> {
         let index = self.topmost_modal()?;
         let mut descendants = BTreeSet::new();

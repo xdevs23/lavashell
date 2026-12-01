@@ -18,6 +18,7 @@ mod key_input;
 mod laid_out;
 mod layout;
 mod local;
+mod modal_focus;
 mod motion;
 mod moving;
 mod navigation;

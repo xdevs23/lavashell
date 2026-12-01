@@ -267,6 +267,8 @@ mod focus_screen;
 mod focus_visible;
 #[path = "tests/interaction.rs"]
 mod interaction;
+#[path = "tests/modal_focus.rs"]
+mod modal_focus;
 #[path = "tests/requested_focus.rs"]
 mod requested_focus;
 #[path = "tests/selected.rs"]

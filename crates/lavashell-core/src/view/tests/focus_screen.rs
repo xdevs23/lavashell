@@ -10,6 +10,8 @@ pub(super) struct Panels {
     pub confirmation: State<bool>,
     pub terminal_shown: State<bool>,
     pub terminal_enabled: State<bool>,
+    pub close_sheet_shown: State<bool>,
+    pub close_sheet_enabled: State<bool>,
     pub focused_on_close: State<Option<&'static str>>,
     pub focused_while_composing: State<Option<&'static str>>,
 }
@@ -22,6 +24,8 @@ impl Panels {
             confirmation: State::new(false),
             terminal_shown: State::new(true),
             terminal_enabled: State::new(true),
+            close_sheet_shown: State::new(true),
+            close_sheet_enabled: State::new(true),
             focused_on_close: State::new(None),
             focused_while_composing: State::new(None),
         }
@@ -138,11 +142,16 @@ fn compose_screen(ui: &mut Ui, panels: &Panels) {
 fn compose_sheet(ui: &mut Ui, panels: &Panels, requests: FocusRequests) {
     ui.layout(Axis::Vertical, Modifier::new().modal().tag("sheet"), |ui| {
         button(ui, "sheet button", Modifier::new(), || {});
-        let (sheet, focused) = (panels.sheet.clone(), panels.focused_on_close.clone());
-        button(ui, "close sheet", Modifier::new(), move || {
-            sheet.set(false);
-            if let Some(tag) = focused.get() {
-                requests.focus(tag);
+        ui.key("close sheet", Modifier::new(), |ui| {
+            if panels.close_sheet_shown.get() {
+                let enabled = Modifier::new().enabled(panels.close_sheet_enabled.get());
+                let (sheet, focused) = (panels.sheet.clone(), panels.focused_on_close.clone());
+                button(ui, "close sheet", enabled, move || {
+                    sheet.set(false);
+                    if let Some(tag) = focused.get() {
+                        requests.focus(tag);
+                    }
+                });
             }
         });
         if panels.confirmation.get() {

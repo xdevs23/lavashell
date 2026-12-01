@@ -2,7 +2,6 @@
 use super::component::Refresh;
 use super::frame_error::{FrameError, NodeName};
 use super::frame_result::Failures;
-use super::input::InputRouting;
 use super::paint::PaintOutput;
 use super::parents::ROOT;
 use super::scroll_followers::Presentation;
@@ -106,12 +105,10 @@ impl View {
         self.retained.forget_paintings_around(&rested);
         self.settle_followers(presentation);
         let incoming_focus = self.routing.focus.node();
-        let previous_modal = self.routing.modal_root;
         self.failures.start_frame();
-        let (modal, painted_focus) = loop {
+        let painted_focus = loop {
             self.compose_and_lay_out(text);
-            let modal = self.topmost_modal().map(|index| self.nodes[index].id);
-            self.routing.modal_root = modal;
+            self.routing.modal_root = self.topmost_modal().map(|index| self.nodes[index].id);
             self.sanitize_interactions();
             let painted_focus = self.routing.focus.node();
             self.routing.shortcuts = self.shown_shortcuts();
@@ -134,7 +131,7 @@ impl View {
             });
             self.paint_above();
             if !self.fail_paint_failures() {
-                break (modal, painted_focus);
+                break painted_focus;
             }
         };
         self.transitions.end_first_frame();
@@ -142,10 +139,7 @@ impl View {
         self.routing.moving.present(self.motion.now());
         self.sample_accessibility_metadata();
         self.filter_input_hits();
-        if modal != previous_modal {
-            self.routing
-                .move_focus_to_modal(modal, previous_modal, incoming_focus);
-        }
+        self.follow_modal_focus(incoming_focus);
         self.apply_focus_request();
         self.normalize_focus();
         self.sanitize_interactions();
@@ -281,34 +275,5 @@ impl PaintOutput {
         sink.restart().map_err(FrameError::Sink)?;
         self.shown.retarget(Some(sink.id()));
         Ok(())
-    }
-}
-
-impl InputRouting {
-    fn move_focus_to_modal(
-        &mut self,
-        modal: Option<NodeId>,
-        previous_modal: Option<NodeId>,
-        incoming_focus: Option<NodeId>,
-    ) {
-        let focus = match modal {
-            Some(modal) => {
-                if previous_modal.is_none() {
-                    self.focus.remember_before_modal(incoming_focus);
-                }
-                self.hits
-                    .iter()
-                    .find(|h| h.focusable && h.input.is_some())
-                    .or_else(|| {
-                        (self.hits.iter())
-                            .find(|h| h.focusable && h.id != modal && h.gestures.activates())
-                    })
-                    .map(|h| h.id)
-            }
-            None => {
-                (self.focus.take_before_modal()).filter(|id| self.hits.iter().any(|h| h.id == *id))
-            }
-        };
-        self.focus.move_to(focus);
     }
 }

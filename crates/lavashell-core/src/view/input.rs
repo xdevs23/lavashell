@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::focus::{FocusSource, KeyboardFocus};
+use super::modal_focus::ModalFocusReturns;
 use super::moving::Moving;
 use super::navigation::FocusDirection;
 use super::pointers::Pointer;
@@ -75,6 +76,7 @@ pub(super) struct InputRouting {
     pub modifiers: InputModifiers,
     pub focus: KeyboardFocus,
     pub modal_root: Option<NodeId>,
+    pub modal_focus: ModalFocusReturns,
     pub shortcuts: Vec<(Shortcut, Action)>,
     pub root_shortcuts: Vec<ComposedShortcut>,
     pub hits: Vec<Hit>,
