@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    PipelineCacheFile, PipelineCacheFileError, create_unclaimed_partial, user_cache_directory,
+    PipelineCacheFile, PipelineCacheFileDefect, PipelineCacheFileError, create_unclaimed_partial,
+    user_cache_directory,
 };
+use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -15,6 +17,29 @@ enum TestError {
     WriterPanicked,
 }
 
+fn defect_of(file: &PipelineCacheFile) -> Option<PipelineCacheFileDefect> {
+    match file.read() {
+        Err(PipelineCacheFileError::Corrupted { defect, .. }) => Some(defect),
+        _ => None,
+    }
+}
+
+fn file_holding(
+    directory: &tempfile::TempDir,
+    stored: &[u8],
+) -> Result<PipelineCacheFile, TestError> {
+    let file = PipelineCacheFile::in_directory(directory.path().to_path_buf());
+    std::fs::write(file.path(), stored)?;
+    Ok(file)
+}
+
+fn sealed(body: &[u8]) -> Result<Vec<u8>, TestError> {
+    let directory = tempfile::tempdir()?;
+    let file = PipelineCacheFile::in_directory(directory.path().to_path_buf());
+    file.replace(body)?;
+    Ok(std::fs::read(file.path())?)
+}
+
 #[test]
 fn bytes_replaced_into_a_cache_file_read_back_unchanged() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
@@ -23,8 +48,97 @@ fn bytes_replaced_into_a_cache_file_read_back_unchanged() -> Result<(), TestErro
     file.replace(&[1, 2, 3])?;
     file.replace(&[4, 5])?;
     assert_eq!(file.read()?, Some(vec![4, 5]));
+    file.replace(&[])?;
+    assert_eq!(file.read()?, Some(vec![]));
     let left = std::fs::read_dir(directory.path().join("nested"))?.count();
     assert_eq!(left, 1);
+    Ok(())
+}
+
+#[test]
+fn a_cache_file_with_any_single_bit_flipped_is_read_as_corrupted() -> Result<(), TestError> {
+    let stored = sealed(&[0x5A; 12])?;
+    let directory = tempfile::tempdir()?;
+    for byte in 0..stored.len() {
+        for bit in 0..8 {
+            let mut flipped = stored.clone();
+            if let Some(changed) = flipped.get_mut(byte) {
+                *changed ^= 1 << bit;
+            }
+            let file = file_holding(&directory, &flipped)?;
+            assert!(
+                defect_of(&file).is_some(),
+                "bit {bit} of byte {byte} flipped"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cache_file_with_a_flipped_body_bit_fails_its_checksum() -> Result<(), TestError> {
+    let mut stored = sealed(&[1, 2, 3, 4])?;
+    if let Some(last) = stored.last_mut() {
+        *last ^= 1;
+    }
+    let directory = tempfile::tempdir()?;
+    let file = file_holding(&directory, &stored)?;
+    assert!(matches!(
+        defect_of(&file),
+        Some(PipelineCacheFileDefect::ChecksumMismatch { .. })
+    ));
+    Ok(())
+}
+
+#[test]
+fn every_cut_short_cache_file_is_read_as_corrupted() -> Result<(), TestError> {
+    let stored = sealed(&[7; 9])?;
+    let directory = tempfile::tempdir()?;
+    for kept in 0..stored.len() {
+        let file = file_holding(&directory, stored.get(..kept).unwrap_or_default())?;
+        assert!(defect_of(&file).is_some(), "{kept} bytes kept");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cache_file_cut_inside_its_header_or_body_names_where_it_ends() -> Result<(), TestError> {
+    let stored = sealed(&[7; 9])?;
+    let directory = tempfile::tempdir()?;
+    let empty = file_holding(&directory, &[])?;
+    assert_eq!(
+        defect_of(&empty),
+        Some(PipelineCacheFileDefect::TruncatedHeader)
+    );
+    let without_last_byte = stored.split_last().map_or(&[][..], |(_, kept)| kept);
+    let body_cut = file_holding(&directory, without_last_byte)?;
+    assert_eq!(
+        defect_of(&body_cut),
+        Some(PipelineCacheFileDefect::BodyLengthMismatch {
+            declared: 9,
+            found: 8
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cache_file_of_bytes_written_without_a_header_is_read_as_corrupted() -> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let file = file_holding(&directory, b"a pipeline cache written without a header")?;
+    assert_eq!(
+        defect_of(&file),
+        Some(PipelineCacheFileDefect::UnknownSignature)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_corrupted_cache_file_asks_for_nothing_because_the_app_rebuilds_it() -> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let file = file_holding(&directory, b"a pipeline cache written without a header")?;
+    let next_step = file.read().err().map(|failure| failure.next_step());
+    assert_eq!(next_step, Some(NextStep::LetTheAppRebuildTheCache));
     Ok(())
 }
 

@@ -23,7 +23,7 @@ impl StoredPipelineCache {
     pub(super) fn read(file: PipelineCacheFile) -> Self {
         let bytes = file.read().unwrap_or_else(|failure| {
             log::warn!(
-                "the pipeline cache file cannot be read, so the renderer builds its GPU pipelines \
+                "the pipeline cache file cannot be used, so the renderer builds its GPU pipelines \
                  anew; the cause: {}. {}",
                 message_chain(&failure),
                 failure.next_step()

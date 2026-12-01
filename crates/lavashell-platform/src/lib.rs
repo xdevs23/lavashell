@@ -53,7 +53,7 @@ pub use lavashell_renderer::SurfaceContents;
 pub use native_window::NativeDisplay;
 pub use output::{OutputEvent, OutputId};
 pub use panel::{KeyboardMode, PanelRequest};
-pub use pipeline_cache_file::{PipelineCacheFile, PipelineCacheFileError};
+pub use pipeline_cache_file::{PipelineCacheFile, PipelineCacheFileDefect, PipelineCacheFileError};
 pub use platform::{
     Connection, HostFacts, Platform, PlatformLinks, RenderedPlatform, Reports, SurfaceAttachment,
 };

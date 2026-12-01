@@ -9,7 +9,9 @@ use lavashell_core::prelude::{
     DpExt, DrawCommand, Image, PixelFormat, PixelSize, Rect, SceneSnapshot, SceneTree,
 };
 use lavashell_core::surface::SurfaceState;
-use lavashell_platform::{PipelineCacheFile, RendererSetup, SurfaceRenderer};
+use lavashell_platform::{
+    PipelineCacheFile, PipelineCacheFileError, RendererSetup, SurfaceRenderer,
+};
 use std::os::unix::fs::MetadataExt;
 
 fn started(setup: &RendererSetup) -> Result<RendererState<RecordingControl>, TestError> {
@@ -104,18 +106,34 @@ fn a_renderer_started_over_the_cache_file_of_an_earlier_renderer_keeps_a_cache_o
     Ok(())
 }
 
+fn assert_started_over(file: &PipelineCacheFile) -> Result<(), TestError> {
+    let mut state = started(&setup_with(file))?;
+    let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
+    draw_one_frame(&mut state)?;
+    drop(state);
+    let (written, _file) = written_cache(file)?;
+    assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
+    Ok(())
+}
+
 #[test]
 fn a_renderer_starts_over_a_pipeline_cache_file_that_holds_no_cache() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let file = PipelineCacheFile::in_directory(directory.path().to_path_buf());
+    file.replace(b"no pipeline cache")?;
+    assert_started_over(&file)
+}
+
+#[test]
+fn a_renderer_starts_over_a_corrupted_pipeline_cache_file() -> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let file = PipelineCacheFile::in_directory(directory.path().to_path_buf());
     std::fs::write(file.path(), b"no pipeline cache")?;
-    let mut state = started(&setup_with(&file))?;
-    let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
-    draw_one_frame(&mut state)?;
-    drop(state);
-    let (written, _file) = written_cache(&file)?;
-    assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
-    Ok(())
+    assert!(matches!(
+        file.read(),
+        Err(PipelineCacheFileError::Corrupted { .. })
+    ));
+    assert_started_over(&file)
 }
 
 fn blocked_cache_file(

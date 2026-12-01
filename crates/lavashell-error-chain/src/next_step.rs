@@ -16,6 +16,7 @@ enum_with_values! {
         ChangeTheStreamProducer,
         RepeatTheTransfer,
         RepairTheCacheDirectory,
+        LetTheAppRebuildTheCache,
         ReportTheFailure,
     }
 
@@ -56,6 +57,10 @@ impl fmt::Display for NextStep {
             Self::RepairTheCacheDirectory => {
                 "Make the cache directory of the app readable and writable and free space on its \
                  disk, so that the next start of the app reuses the GPU pipelines it built."
+            }
+            Self::LetTheAppRebuildTheCache => {
+                "Nothing needs to be done, because the app writes the cache file anew from the GPU \
+                 pipelines it builds."
             }
             Self::ReportTheFailure => "Report the failure with this log.",
         })

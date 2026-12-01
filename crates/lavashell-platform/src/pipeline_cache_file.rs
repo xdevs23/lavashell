@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use envelope::{EnvelopeHeader, EnvelopeReadFailure, read_verified_body};
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, BufReader, BufWriter, IntoInnerError, Write};
 use std::iter;
+use std::num::TryFromIntError;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+pub use envelope::PipelineCacheFileDefect;
+
+mod envelope;
 
 const APPLICATION_DIRECTORY: &str = "lavashell";
 const FILE_NAME: &str = "pipeline-cache";
@@ -25,6 +31,18 @@ pub enum PipelineCacheFileError {
         #[source]
         source: io::Error,
     },
+    #[error("the pipeline cache at {path:?} is corrupted")]
+    Corrupted {
+        path: PathBuf,
+        #[source]
+        defect: PipelineCacheFileDefect,
+    },
+    #[error("the pipeline cache for {path:?} is too large to record its length")]
+    Oversized {
+        path: PathBuf,
+        #[source]
+        source: TryFromIntError,
+    },
     #[error("this process has named every partial pipeline cache file it can in {directory:?}")]
     PartialNamesExhausted { directory: PathBuf },
     #[error("cannot write the pipeline cache at {path:?}")]
@@ -39,7 +57,10 @@ impl NamesNextStep for PipelineCacheFileError {
     fn next_step(&self) -> NextStep {
         match self {
             Self::Read { .. } | Self::Write { .. } => NextStep::RepairTheCacheDirectory,
-            Self::PartialNamesExhausted { .. } => NextStep::ReportTheFailure,
+            Self::Corrupted { .. } => NextStep::LetTheAppRebuildTheCache,
+            Self::Oversized { .. } | Self::PartialNamesExhausted { .. } => {
+                NextStep::ReportTheFailure
+            }
         }
     }
 }
@@ -63,15 +84,30 @@ impl PipelineCacheFile {
 
     pub fn read(&self) -> Result<Option<Vec<u8>>, PipelineCacheFileError> {
         let path = self.path();
-        match fs::read(&path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(source) => Err(PipelineCacheFileError::Read { path, source }),
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => return Err(PipelineCacheFileError::Read { path, source }),
+        };
+        match read_verified_body(&mut BufReader::new(file)) {
+            Ok(body) => Ok(Some(body)),
+            Err(EnvelopeReadFailure::Io(source)) => {
+                Err(PipelineCacheFileError::Read { path, source })
+            }
+            Err(EnvelopeReadFailure::Defect(defect)) => {
+                Err(PipelineCacheFileError::Corrupted { path, defect })
+            }
         }
     }
 
-    pub fn replace(&self, bytes: &[u8]) -> Result<(), PipelineCacheFileError> {
+    pub fn replace(&self, body: &[u8]) -> Result<(), PipelineCacheFileError> {
         let path = self.path();
+        let header = EnvelopeHeader::describing(body).map_err(|source| {
+            PipelineCacheFileError::Oversized {
+                path: path.clone(),
+                source,
+            }
+        })?;
         let write_failed = |source| PipelineCacheFileError::Write {
             path: path.clone(),
             source,
@@ -82,7 +118,7 @@ impl PipelineCacheFile {
             .ok_or_else(|| PipelineCacheFileError::PartialNamesExhausted {
                 directory: self.directory.clone(),
             })?;
-        let written = write_through(partial.file, &partial.path, &path, bytes);
+        let written = write_through(partial.file, &partial.path, &path, &header, body);
         if written.is_err() {
             let _partial_file_stays_when_it_cannot_be_removed = fs::remove_file(&partial.path);
         }
@@ -119,8 +155,17 @@ fn create_unclaimed_partial(
     Ok(None)
 }
 
-fn write_through(mut file: File, partial: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    file.write_all(bytes)?;
+fn write_through(
+    file: File,
+    partial: &Path,
+    path: &Path,
+    header: &EnvelopeHeader,
+    body: &[u8],
+) -> io::Result<()> {
+    let mut writer = BufWriter::new(file);
+    header.write_to(&mut writer)?;
+    writer.write_all(body)?;
+    let file = writer.into_inner().map_err(IntoInnerError::into_error)?;
     file.sync_all()?;
     fs::rename(partial, path)
 }
