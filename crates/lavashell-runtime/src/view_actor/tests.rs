@@ -49,7 +49,15 @@ impl Views {
         offered: impl IntoIterator<Item = Capability>,
         host: HostFacts,
     ) -> Result<Self, TestError> {
-        let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
+        Self::start_on(setup, offered, host, Arc::new(SystemClock::start()))
+    }
+
+    fn start_on(
+        setup: RuntimeSetup,
+        offered: impl IntoIterator<Item = Capability>,
+        host: HostFacts,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, TestError> {
         let (inbox, items) = mailbox();
         let inputs = DeadlineReceiver::new(items, clock.as_ref()).map_err(ViewError::from)?;
         let (sender, requests) = mailbox();

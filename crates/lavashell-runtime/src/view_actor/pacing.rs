@@ -14,7 +14,7 @@ pub(super) struct FramePacing {
     state_commits: BTreeMap<SurfaceId, Arc<BuiltSurface>>,
     scene_deadline: Option<Duration>,
     scheduler_wake: Option<Duration>,
-    last_tick: Duration,
+    last_tick: Option<Duration>,
 }
 
 impl FramePacing {
@@ -47,7 +47,7 @@ impl FramePacing {
     }
 
     pub(super) fn tick(&mut self, now: Duration) -> Duration {
-        now.saturating_sub(mem::replace(&mut self.last_tick, now))
+        (self.last_tick.replace(now)).map_or(Duration::ZERO, |last| now.saturating_sub(last))
     }
 
     pub(super) fn forget(&mut self, surface: SurfaceId) {

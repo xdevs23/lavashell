@@ -4,6 +4,7 @@ use crate::frame_report::FrameReport;
 use crate::renderer_actor::Rendered;
 use crate::scheduler::{FrameKind, ViewState};
 use crate::test_error::negative_cpu_time;
+use lavashell_actor::SteppedClock;
 use lavashell_core::frame::{FrameDemand, FrameTime, ThreadCpuClockError};
 use lavashell_core::geometry::Viewport;
 use lavashell_core::reactive::State;
@@ -147,6 +148,26 @@ fn a_frame_report_counts_each_kind_of_draw_the_renderer_left_out_of_the_frame() 
         .actor
         .handle(rendered(&views, time, Ok(Duration::ZERO), drawn)?)?;
     assert_eq!(reported.take(), [refused]);
+    Ok(())
+}
+
+#[test]
+fn the_first_tick_on_a_clock_that_counts_from_long_before_the_run_passes_no_time() -> TestResult {
+    let uptime = Duration::from_secs(36_000);
+    let step = Duration::from_millis(16);
+    let clock = SteppedClock::starting_at(uptime);
+    let mut setup = runtime_setup(vec![window("window")]);
+    let ticks = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&ticks);
+    setup.observers.tick = Some(Box::new(move |since_last_tick| {
+        recorded.borrow_mut().push(since_last_tick);
+    }));
+    let mut views = Views::start_on(setup, Capability::ALL, host([]), Arc::new(clock.clone()))?;
+    views.play([configured(Size::new(100.dp(), 100.dp()))])?;
+    start_frame(&mut views, FrameKind::Compose, FrameTime::default())?;
+    clock.advance_to(uptime + step);
+    start_frame(&mut views, FrameKind::Compose, FrameTime::default())?;
+    assert_eq!(ticks.take(), [Duration::ZERO, step]);
     Ok(())
 }
 
