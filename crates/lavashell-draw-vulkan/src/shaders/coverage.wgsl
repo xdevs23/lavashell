@@ -78,11 +78,14 @@ fn edge_x(edge: Edge, at: f32) -> f32 {
 }
 
 fn circle_column_integral(radius: f32, low: f32, high: f32) -> f32 {
+    let squared = radius * radius;
+    if (squared <= 0.0) {
+        return 0.0;
+    }
     let u = clamp(low, -radius, radius);
     let v = clamp(high, -radius, radius);
     let su = sqrt((radius - u) * (radius + u));
     let sv = sqrt((radius - v) * (radius + v));
-    let squared = radius * radius;
     let angle = precise_asin(clamp((v * su - u * sv) / squared, -1.0, 1.0));
     return 0.5 * ((v * sv - u * su) + squared * angle);
 }
@@ -389,8 +392,9 @@ fn x_range(edge: Edge, top: f32, bottom: f32) -> vec2<f32> {
     let top_x = edge_x(edge, top);
     let bottom_x = edge_x(edge, bottom);
     var range = vec2<f32>(min(top_x, bottom_x), max(top_x, bottom_x));
-    if (!is_line(edge)) {
-        let turn = edge.y + edge.side * edge.slope * edge.reach / length(vec2<f32>(edge.slope, edge.width));
+    let stretch = length(vec2<f32>(edge.slope, edge.width));
+    if (!is_line(edge) && stretch > 0.0) {
+        let turn = edge.y + edge.side * edge.slope * edge.reach / stretch;
         let turn_x = edge_x(edge, clamp(turn, top, bottom));
         range = vec2<f32>(min(range.x, turn_x), max(range.y, turn_x));
     }
@@ -407,7 +411,7 @@ fn column_crossings(edge: Edge, column: f32, top: f32, bottom: f32) -> vec2<f32>
         let gap = column - edge.x;
         let squared = edge.slope * edge.slope + edge.width * edge.width;
         let discriminant = squared * edge.reach * edge.reach - gap * gap;
-        if (discriminant >= 0.0) {
+        if (squared > 0.0 && discriminant >= 0.0) {
             let root = edge.width * sqrt(discriminant);
             crossings = edge.y + (vec2<f32>(gap * edge.slope) + vec2<f32>(-root, root)) / squared;
         }
