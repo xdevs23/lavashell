@@ -6,7 +6,7 @@ use lavashell_core::keyboard::Key;
 use lavashell_core::prelude::{Density, constant};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::View;
-use lavashell_platform::{KeyAction, SurfaceEvent};
+use lavashell_platform::{InputSerial, KeyAction, SurfaceEvent};
 use lavashell_runtime::{RunError, run};
 use std::time::Duration;
 use std::{cell::RefCell, mem, rc::Rc};
@@ -106,7 +106,8 @@ fn paced_play_reports_the_keys_that_the_steps_press_through_the_pace() -> TestRe
         })
         .view_observer(move |surface, _, _, _| {
             if mem::take(&mut first) {
-                *pressed_in_view.borrow_mut() = pressing.input.press(surface, &[Key::Enter]);
+                *pressed_in_view.borrow_mut() =
+                    pressing.input.press(surface, &[Key::Enter, Key::Space]);
             }
             pressing.pace.publish(Pace::Finished);
         });
@@ -114,11 +115,14 @@ fn paced_play_reports_the_keys_that_the_steps_press_through_the_pace() -> TestRe
         .serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
     pressed.replace(Ok(()))?;
-    let enter = convert_to_linux_key_code(Key::Enter);
-    assert_eq!(
-        *keys.borrow(),
-        [(enter, KeyAction::Pressed), (enter, KeyAction::Released)]
-    );
+    let [enter, space] = [Key::Enter, Key::Space].map(convert_to_linux_key_code);
+    let expected = [
+        (enter, KeyAction::Pressed(InputSerial(0))),
+        (enter, KeyAction::Released),
+        (space, KeyAction::Pressed(InputSerial(1))),
+        (space, KeyAction::Released),
+    ];
+    assert_eq!(*keys.borrow(), expected);
     Ok(())
 }
 

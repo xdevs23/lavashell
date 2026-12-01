@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_error::TestError;
+use lavashell_platform::InputSerial;
 use std::num::NonZeroU32;
 
 fn resolved(keysym: Keysym, text: Option<&str>) -> KeyStroke {
@@ -46,6 +47,29 @@ fn a_repeated_key_carries_its_evdev_code_and_its_repeat() {
     };
     let translated = key_event(KeyboardDevice(3), event, KeyAction::Repeated);
     assert_eq!(translated, expected);
+}
+
+#[test]
+fn a_pressed_key_carries_the_serial_of_its_key_event() {
+    let event = KeyEvent {
+        time: 0,
+        raw_code: 57,
+        keysym: Keysym::space,
+        utf8: Some(" ".to_owned()),
+    };
+    let expected = DeviceEvent::Key {
+        keyboard: KeyboardDevice(3),
+        code: 57,
+        stroke: KeyStroke {
+            key: Some(Key::Space),
+            text: Some(" ".to_owned()),
+        },
+        action: KeyAction::Pressed(InputSerial(4_000_000_000)),
+    };
+    assert_eq!(
+        key_press_event(KeyboardDevice(3), 4_000_000_000, event),
+        expected
+    );
 }
 
 #[test]

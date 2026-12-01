@@ -46,8 +46,8 @@ pub use drag::{
 pub use event::PlatformEvent;
 pub use focus_grab::{FocusGrabEvent, FocusGrabRequest};
 pub use input::{
-    DeviceEvent, InputRequest, InputSerial, KeyAction, KeyboardDevice, MovingTouch, PointerDevice,
-    PointerPress, PressState, TouchFrame, TouchMotion,
+    DeviceEvent, InputPress, InputRequest, InputSerial, KeyAction, KeyPress, KeyboardDevice,
+    MovingTouch, PointerDevice, PointerPress, PressState, TouchFrame, TouchMotion,
 };
 pub use lavashell_renderer::SurfaceContents;
 pub use native_window::NativeDisplay;

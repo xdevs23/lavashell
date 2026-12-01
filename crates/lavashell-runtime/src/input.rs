@@ -8,8 +8,8 @@ use lavashell_core::ui::{InputModifiers, PointerButton};
 use lavashell_core::view::{InputEvent, InputTime};
 use lavashell_core::window::WindowRegionPress;
 use lavashell_platform::{
-    DeviceEvent, InputRequest, InputSerial, KeyboardDevice, PlatformRequest, PointerDevice,
-    PointerPress, PressState, TouchMotion,
+    DeviceEvent, InputPress, InputRequest, InputSerial, KeyAction, KeyPress, KeyboardDevice,
+    PlatformRequest, PointerDevice, PointerPress, PressState, TouchMotion,
 };
 use std::collections::BTreeMap;
 use touch::TouchPoints;
@@ -112,7 +112,7 @@ struct KeyboardState {
 pub(crate) struct InputRouter {
     pointers: BTreeMap<PointerDevice, SurfaceId>,
     interactions: BTreeMap<SurfaceId, PointerDevice>,
-    last_presses: BTreeMap<SurfaceId, PointerPress>,
+    last_presses: BTreeMap<SurfaceId, InputPress>,
     keyboards: BTreeMap<KeyboardDevice, KeyboardState>,
     touches: TouchPoints,
     filter: Option<InputFilter>,
@@ -171,7 +171,7 @@ impl InputRouter {
                 action,
                 ..
             } => self
-                .route_key(keyboard, stroke, action.press_state())
+                .route_key(keyboard, stroke, action)
                 .into_iter()
                 .collect(),
             DeviceEvent::Modifiers {
@@ -193,6 +193,8 @@ impl InputRouter {
             DeviceEvent::KeyboardRemoved(keyboard) => {
                 let left = self.focus_keyboard(keyboard, None);
                 let _state_of_removed_keyboard = self.keyboards.remove(&keyboard);
+                self.last_presses
+                    .retain(|_, press| !press.made_by_keyboard(keyboard));
                 left
             }
             DeviceEvent::TouchDown { surface, sample } => vec![self.touches.down(surface, sample)],
@@ -225,7 +227,7 @@ impl InputRouter {
     }
 
     #[must_use]
-    pub fn last_press(&self, surface: SurfaceId) -> Option<PointerPress> {
+    pub fn last_press(&self, surface: SurfaceId) -> Option<InputPress> {
         self.last_presses.get(&surface).copied()
     }
 
@@ -286,7 +288,7 @@ impl InputRouter {
         };
         let press = PointerPress { pointer, serial };
         if let (PressState::Pressed, Some(&surface)) = (state, self.pointers.get(&pointer)) {
-            let _earlier_press_on_surface = self.last_presses.insert(surface, press);
+            let _earlier_press_on_surface = self.last_presses.insert(surface, press.into());
         }
         self.route_pointer(pointer, interaction, |surface| match state {
             PressState::Pressed => Some(RoutedInput::Press {
@@ -320,11 +322,15 @@ impl InputRouter {
         &mut self,
         keyboard: KeyboardDevice,
         stroke: KeyStroke,
-        state: PressState,
+        action: KeyAction,
     ) -> Option<RoutedInput> {
         let &KeyboardState { focus, modifiers } = self.keyboards.get(&keyboard)?;
         let surface = focus?;
-        let input = match state {
+        if let KeyAction::Pressed(serial) = action {
+            let press = InputPress::Key(KeyPress { keyboard, serial });
+            let _earlier_press_on_surface = self.last_presses.insert(surface, press);
+        }
+        let input = match action.press_state() {
             PressState::Pressed => {
                 let input = InputEvent::from_key_press(stroke, modifiers)?;
                 match &mut self.filter {
@@ -346,7 +352,7 @@ impl InputRouter {
         self.interactions
             .retain(|_, &mut interacting| interacting != pointer);
         self.last_presses
-            .retain(|_, press| press.pointer != pointer);
+            .retain(|_, press| !press.made_by_pointer(pointer));
         cancels
     }
 }

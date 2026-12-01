@@ -5,7 +5,8 @@ use lavashell_core::prelude::{Color, Density, DpExt, Easing, Modifier, Size, Twe
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::View;
 use lavashell_platform::{
-    Capability, DeviceEvent, KeyAction, KeyboardDevice, NoBackend, PlatformRequest, WatchRequest,
+    Capability, DeviceEvent, InputSerial, KeyAction, KeyboardDevice, NoBackend, PlatformRequest,
+    WatchRequest,
 };
 use lavashell_runtime::layer_surface::LayerSurface;
 use lavashell_runtime::window::Window;
@@ -25,6 +26,7 @@ mod without_backend;
 const APP_ID: &str = "test.app";
 const KEYBOARD: KeyboardDevice = KeyboardDevice(1);
 const KEY_A: u32 = 30;
+const KEY_A_SERIAL: InputSerial = InputSerial(30);
 const BLUE: Color = Color::rgb(0x0030_6090);
 const SIXTY_HERTZ: FrameInterval = constant!(FrameInterval::per_second(60));
 
@@ -72,7 +74,7 @@ fn key_a() -> DeviceEvent {
             key: None,
             text: Some("a".to_owned()),
         },
-        action: KeyAction::Pressed,
+        action: KeyAction::Pressed(KEY_A_SERIAL),
     }
 }
 
@@ -100,7 +102,7 @@ fn a_scripted_key_reaches_the_window_that_has_the_keyboard_focus() -> TestResult
     let (ran, _frames_without_a_recording) =
         script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
-    assert_eq!(*keys.borrow(), [(KEY_A, KeyAction::Pressed)]);
+    assert_eq!(*keys.borrow(), [(KEY_A, KeyAction::Pressed(KEY_A_SERIAL))]);
     Ok(())
 }
 

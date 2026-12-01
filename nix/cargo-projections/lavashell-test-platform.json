@@ -1039,6 +1039,7 @@
           "lavashell-draw-image",
           "lavashell-draw-reference",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-platform",
           "lavashell-renderer",
           "lavashell-runtime",
@@ -2054,7 +2055,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "c32f5d688fe697f14fc8c3691fcd924d988e5d05da5704a458c339eb5e6472a4"
+      "registry": "55653dc5455662acdb1e9895a6c12e1b6e81195c088436eeb3892c4bfea7c2c5"
     }
   }
 }

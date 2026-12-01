@@ -26,7 +26,7 @@ pub(crate) use device::{
 pub(crate) use extensions::SurfaceExtensions;
 pub(crate) use focus_grab::Grabs;
 pub(crate) use input::{cursor_icon, is_primary_press};
-pub(crate) use key::{key_event, key_repeat};
+pub(crate) use key::{key_event, key_press_event, key_repeat};
 pub(crate) use layer::{LayerTarget, translate_configure};
 pub(crate) use outputs::{advertised_outputs, monitor_info, output_id, refresh_interval};
 pub(crate) use owned_wl_surface::OwnedWlSurface;

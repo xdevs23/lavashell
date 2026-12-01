@@ -22,6 +22,44 @@ pub struct PointerPress {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyPress {
+    pub keyboard: KeyboardDevice,
+    pub serial: InputSerial,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputPress {
+    Pointer(PointerPress),
+    Key(KeyPress),
+}
+
+impl InputPress {
+    #[must_use]
+    pub const fn serial(self) -> InputSerial {
+        match self {
+            Self::Pointer(press) => press.serial,
+            Self::Key(press) => press.serial,
+        }
+    }
+
+    #[must_use]
+    pub fn made_by_pointer(self, pointer: PointerDevice) -> bool {
+        matches!(self, Self::Pointer(press) if press.pointer == pointer)
+    }
+
+    #[must_use]
+    pub fn made_by_keyboard(self, keyboard: KeyboardDevice) -> bool {
+        matches!(self, Self::Key(press) if press.keyboard == keyboard)
+    }
+}
+
+impl From<PointerPress> for InputPress {
+    fn from(press: PointerPress) -> Self {
+        Self::Pointer(press)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PressState {
     Pressed,
     Released,
@@ -29,7 +67,7 @@ pub enum PressState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyAction {
-    Pressed,
+    Pressed(InputSerial),
     Repeated,
     Released,
 }
@@ -38,7 +76,7 @@ impl KeyAction {
     #[must_use]
     pub fn press_state(self) -> PressState {
         match self {
-            Self::Pressed | Self::Repeated => PressState::Pressed,
+            Self::Pressed(_) | Self::Repeated => PressState::Pressed,
             Self::Released => PressState::Released,
         }
     }

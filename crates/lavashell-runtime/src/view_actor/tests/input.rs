@@ -25,6 +25,7 @@ const KEYBOARD: KeyboardDevice = KeyboardDevice(1);
 const TYPED: u32 = 30;
 const CONSUMED: u32 = 1;
 const V: u32 = 47;
+const KEY_SERIAL: InputSerial = InputSerial(21);
 const PASTE: Shortcut = Shortcut::control(Key::Character('v'));
 
 pub(super) fn pointer_enters(surface: SurfaceId) -> PlatformEvent {
@@ -72,7 +73,7 @@ fn press_v() -> PlatformEvent {
             key: Some(Key::Character('v')),
             text: Some("v".to_owned()),
         },
-        action: KeyAction::Pressed,
+        action: KeyAction::Pressed(KEY_SERIAL),
     })
 }
 
@@ -239,16 +240,16 @@ fn a_consumed_key_reaches_the_key_observer_but_not_the_view() -> TestResult {
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
     views.play([
         focus(Some(WINDOW)),
-        key(TYPED, "a", KeyAction::Pressed),
+        key(TYPED, "a", KeyAction::Pressed(KEY_SERIAL)),
         key(TYPED, "a", KeyAction::Repeated),
         key(TYPED, "a", KeyAction::Released),
-        key(CONSUMED, "b", KeyAction::Pressed),
+        key(CONSUMED, "b", KeyAction::Pressed(KEY_SERIAL)),
     ])?;
     let seen = [
-        host_key(TYPED, KeyAction::Pressed),
+        host_key(TYPED, KeyAction::Pressed(KEY_SERIAL)),
         host_key(TYPED, KeyAction::Repeated),
         host_key(TYPED, KeyAction::Released),
-        host_key(CONSUMED, KeyAction::Pressed),
+        host_key(CONSUMED, KeyAction::Pressed(KEY_SERIAL)),
     ];
     assert_eq!(*keys.borrow(), seen);
     assert_eq!(*typed.borrow(), ["a", "a"]);
@@ -266,7 +267,7 @@ fn a_key_without_keyboard_focus_is_not_shown_to_the_key_observer() -> TestResult
     };
     setup.observers.key = Some(Box::new(observer));
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
-    views.play([key(TYPED, "a", KeyAction::Pressed)])?;
+    views.play([key(TYPED, "a", KeyAction::Pressed(KEY_SERIAL))])?;
     assert!(keys.borrow().is_empty());
     Ok(())
 }

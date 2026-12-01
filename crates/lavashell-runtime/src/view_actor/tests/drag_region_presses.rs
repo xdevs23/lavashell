@@ -212,7 +212,7 @@ fn a_right_click_on_a_drag_region_opens_the_window_menu_with_the_serial_of_its_p
     let clicked = bar.click_after(LONG_AFTER, PointerButton::Secondary)?;
     let menu = WindowControlRequest::ShowMenu {
         surface: WINDOW,
-        press: bar.press(),
+        press: bar.press().into(),
         at: IN_BAR,
     };
     assert_eq!(clicked, [menu]);

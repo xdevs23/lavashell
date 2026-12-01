@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::window::WindowRequest;
-use lavashell_platform::{PointerPress, WindowControlRequest};
+use lavashell_platform::{InputPress, WindowControlRequest};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum WindowRequestRoute {
@@ -12,7 +12,7 @@ pub(crate) enum WindowRequestRoute {
 pub(crate) fn route_window_request(
     surface: SurfaceId,
     request: WindowRequest,
-    last_press: Option<PointerPress>,
+    last_press: Option<InputPress>,
 ) -> Option<WindowRequestRoute> {
     use WindowRequestRoute::{CloseSurface, Platform};
     match request {
@@ -37,9 +37,7 @@ pub(crate) fn route_window_request(
                     at,
                 }))
             } else {
-                log::warn!(
-                    "the window menu of {surface:?} does not open: the last pointer press is unknown"
-                );
+                log::warn!("the window menu of {surface:?} does not open: no press on it is known");
                 None
             }
         }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::PointerPress;
+use crate::{InputPress, PointerPress};
 use lavashell_core::geometry::Point;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::window::ResizeEdge;
@@ -28,7 +28,7 @@ pub enum WindowControlRequest {
     },
     ShowMenu {
         surface: SurfaceId,
-        press: PointerPress,
+        press: InputPress,
         at: Point,
     },
 }

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
 use crate::linux_key_code::convert_to_linux_key_code;
-use lavashell_actor::{Receiver, Sender, mailbox};
+use lavashell_actor::{Receiver, Sender, lock_ignoring_poison, mailbox};
 use lavashell_core::keyboard::{Key, KeyStroke};
 use lavashell_core::surface::SurfaceId;
-use lavashell_platform::{DeviceEvent, KeyAction, KeyboardDevice, PlatformEvent};
-use std::sync::Arc;
+use lavashell_ids::IdCounter;
+use lavashell_platform::{DeviceEvent, InputSerial, KeyAction, KeyboardDevice, PlatformEvent};
+use std::sync::{Arc, Mutex};
 
 const KEYBOARD: KeyboardDevice = KeyboardDevice(1);
 
@@ -13,6 +14,7 @@ const KEYBOARD: KeyboardDevice = KeyboardDevice(1);
 pub struct HostInput {
     events: Sender<PlatformEvent>,
     reported: Arc<Receiver<PlatformEvent>>,
+    press_serials: Arc<Mutex<IdCounter>>,
 }
 
 impl Default for HostInput {
@@ -21,6 +23,7 @@ impl Default for HostInput {
         Self {
             events,
             reported: Arc::new(reported),
+            press_serials: Arc::default(),
         }
     }
 }
@@ -44,7 +47,9 @@ impl HostInput {
             surface: Some(surface),
         });
         for (code, key) in coded {
-            for action in [KeyAction::Pressed, KeyAction::Released] {
+            let serial = (lock_ignoring_poison(&self.press_serials).next_id())
+                .map_err(Error::NumberKeyPress)?;
+            for action in [KeyAction::Pressed(InputSerial(serial)), KeyAction::Released] {
                 self.report(DeviceEvent::Key {
                     keyboard: KEYBOARD,
                     code,

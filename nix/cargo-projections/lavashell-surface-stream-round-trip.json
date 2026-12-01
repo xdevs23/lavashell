@@ -1816,6 +1816,7 @@
           "lavashell-draw-image",
           "lavashell-draw-reference",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-platform",
           "lavashell-renderer",
           "lavashell-runtime",

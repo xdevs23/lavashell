@@ -31,7 +31,7 @@ pub(crate) fn input_time(millis: u32) -> InputTime {
     InputTime(Duration::from_millis(u64::from(millis)))
 }
 
-fn input_serial(serial: u32) -> InputSerial {
+pub(crate) fn input_serial(serial: u32) -> InputSerial {
     InputSerial(u64::from(serial))
 }
 

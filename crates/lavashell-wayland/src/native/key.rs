@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::device::input_serial;
 use crate::sctk;
 use lavashell_core::keyboard::{Key, KeyStroke};
 use lavashell_core::platform::KeyRepeat;
@@ -41,6 +42,14 @@ pub(crate) fn key_event(
         stroke: stroke(event),
         action,
     }
+}
+
+pub(crate) fn key_press_event(
+    keyboard: KeyboardDevice,
+    serial: u32,
+    event: KeyEvent,
+) -> DeviceEvent {
+    key_event(keyboard, event, KeyAction::Pressed(input_serial(serial)))
 }
 
 pub(crate) fn key_repeat(info: RepeatInfo) -> Option<KeyRepeat> {

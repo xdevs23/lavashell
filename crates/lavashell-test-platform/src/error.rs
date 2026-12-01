@@ -4,6 +4,7 @@ use lavashell_core::keyboard::Key;
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw_image::ImageFileError;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::PlatformRequest;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -16,6 +17,8 @@ pub enum Error {
     Unsupported(Box<PlatformRequest>),
     #[error("the test platform has no Linux key code to press {key:?}")]
     Press { key: Key },
+    #[error("the test platform has numbered every key press it can")]
+    NumberKeyPress(#[source] IdsExhausted),
     #[error("no open window has the app id {app_id}")]
     NoWindow { app_id: String },
     #[error("the test platform has not opened surface {} as a window", surface.get())]
@@ -56,6 +59,7 @@ impl NamesNextStep for Error {
             Self::NotServed(_)
             | Self::Unsupported(_)
             | Self::Press { .. }
+            | Self::NumberKeyPress(_)
             | Self::NoWindow { .. }
             | Self::NotAWindow { .. }
             | Self::NoRest { .. }

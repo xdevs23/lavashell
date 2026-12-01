@@ -5,7 +5,7 @@ use lavashell_core::geometry::Point;
 use lavashell_core::ui::{PointerKind, TouchId};
 use lavashell_core::view::{InputTime, TouchSample};
 use lavashell_platform::{
-    DeviceEvent, KeyboardDevice, MovingTouch, PointerDevice, TouchFrame, TouchMotion,
+    DeviceEvent, InputPress, KeyboardDevice, MovingTouch, PointerDevice, TouchFrame, TouchMotion,
 };
 use sctk::reexports::client::Proxy;
 use sctk::reexports::client::protocol::{wl_keyboard, wl_seat, wl_touch};
@@ -127,6 +127,15 @@ impl SeatSet {
             .map(|seat| &seat.seat)
     }
 
+    pub(crate) fn press_seat(&self, press: InputPress) -> Option<&wl_seat::WlSeat> {
+        match press {
+            InputPress::Pointer(press) => self.pointer_seat(press.pointer),
+            InputPress::Key(press) => (self.0.iter())
+                .find(|seat| seat.keyboard_device() == Some(press.keyboard))
+                .map(|seat| &seat.seat),
+        }
+    }
+
     pub(crate) fn keyboard_seat(
         &self,
         keyboard: &wl_keyboard::WlKeyboard,
@@ -211,3 +220,6 @@ fn touch_id(seat: &wl_seat::WlSeat, point: i32) -> TouchId {
         point,
     }
 }
+
+#[cfg(test)]
+mod wire_tests;

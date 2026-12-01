@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Translator;
-use crate::native::{SeatDevice, cursor_icon, is_primary_press, key_event, key_repeat};
-use crate::native::{keyboard_device, pointer_device, pointer_event};
+use crate::native::{SeatDevice, cursor_icon, is_primary_press, key_event, key_press_event};
+use crate::native::{key_repeat, keyboard_device, pointer_device, pointer_event};
 use crate::protocol_serial::ProtocolSerial;
 use crate::sctk;
 use lavashell_core::local::LocalReport;
@@ -224,7 +224,7 @@ impl KeyboardHandler for Translator {
         if let Some(seat) = self.devices.keyboard_seat(keyboard).cloned() {
             self.note_input_serial(seat, ProtocolSerial::new(serial));
         }
-        self.report_key(keyboard, event, KeyAction::Pressed);
+        (self.links).report(key_press_event(keyboard_device(keyboard), serial, event));
     }
 
     fn repeat_key(

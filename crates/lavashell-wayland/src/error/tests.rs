@@ -11,7 +11,7 @@ use crate::{
 };
 use lavashell_core::surface::SurfaceId;
 use lavashell_event_loop::EventLoopFailure;
-use lavashell_platform::{DragSourceId, PointerDevice};
+use lavashell_platform::{DragSourceId, InputPress, InputSerial, KeyPress, KeyboardDevice};
 use std::io;
 
 const SURFACE: SurfaceId = SurfaceId::numbered(0);
@@ -97,7 +97,11 @@ fn a_defect_in_the_program_asks_to_report_the_failure() {
             SessionLockError::AlreadyUsed.into(),
             SessionLockError::LockSurfaceWithoutLock(SURFACE).into(),
             SessionLockError::UnlockWithoutLock.into(),
-            WindowControlError::NoSeat(PointerDevice(1)).into(),
+            WindowControlError::NoSeat(InputPress::Key(KeyPress {
+                keyboard: KeyboardDevice(1),
+                serial: InputSerial(1),
+            }))
+            .into(),
             WindowControlError::NotAWindow(SURFACE).into(),
         ],
         NextStep::ReportTheFailure,

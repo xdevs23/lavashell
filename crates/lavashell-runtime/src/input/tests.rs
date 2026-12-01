@@ -293,7 +293,7 @@ fn a_surface_remembers_the_last_press_of_any_button_until_its_pointer_goes() {
         pointer: TABLET,
         serial: InputSerial(8),
     };
-    assert_eq!(router.last_press(WINDOW), Some(tablet_press));
+    assert_eq!(router.last_press(WINDOW), Some(tablet_press.into()));
     assert_eq!(router.last_press(PANEL), None);
     let _cancels_are_not_needed = router.route(DeviceEvent::PointerRemoved(TABLET));
     assert_eq!(router.last_press(WINDOW), None);
@@ -325,9 +325,68 @@ fn a_surface_remembers_only_a_press_over_it_and_forgets_it_with_the_surface() {
         pointer: MOUSE,
         serial: SERIAL,
     };
-    assert_eq!(router.last_press(WINDOW), Some(mouse_press));
+    assert_eq!(router.last_press(WINDOW), Some(mouse_press.into()));
     router.forget_surface(WINDOW);
     assert_eq!(router.last_press(WINDOW), None);
+}
+
+#[test]
+fn a_key_press_on_the_focused_surface_is_its_last_press_until_its_keyboard_is_removed() {
+    let mut router = InputRouter::new(None);
+    let space = |action| key(Key::Space, action);
+    let key_serial = InputSerial(9);
+    let _routed_input_is_not_needed = route_all(
+        &mut router,
+        [
+            space(KeyAction::Pressed(InputSerial(8))),
+            enter(MOUSE, WINDOW, at(1, 1)),
+            button(
+                MOUSE,
+                PointerButton::Secondary,
+                PressState::Pressed,
+                at(1, 1),
+            ),
+            focus(Some(WINDOW)),
+            space(KeyAction::Pressed(key_serial)),
+            space(KeyAction::Repeated),
+            space(KeyAction::Released),
+        ],
+    );
+    let key_press = InputPress::Key(KeyPress {
+        keyboard: KEYBOARD,
+        serial: key_serial,
+    });
+    assert_eq!(router.last_press(WINDOW), Some(key_press));
+    let _cancels_are_not_needed = router.route(DeviceEvent::PointerRemoved(MOUSE));
+    assert_eq!(router.last_press(WINDOW), Some(key_press));
+    let _focus_loss_is_not_needed = router.route(DeviceEvent::KeyboardRemoved(KEYBOARD));
+    assert_eq!(router.last_press(WINDOW), None);
+}
+
+#[test]
+fn a_pointer_press_after_a_key_press_becomes_the_last_press() {
+    let mut router = InputRouter::new(None);
+    let _routed_input_is_not_needed = route_all(
+        &mut router,
+        [
+            focus(Some(WINDOW)),
+            key(Key::Space, KeyAction::Pressed(InputSerial(8))),
+            enter(MOUSE, WINDOW, at(1, 1)),
+            button(
+                MOUSE,
+                PointerButton::Secondary,
+                PressState::Pressed,
+                at(1, 1),
+            ),
+        ],
+    );
+    let mouse_press = PointerPress {
+        pointer: MOUSE,
+        serial: SERIAL,
+    };
+    assert_eq!(router.last_press(WINDOW), Some(mouse_press.into()));
+    let _routed_input_is_not_needed = router.route(DeviceEvent::KeyboardRemoved(KEYBOARD));
+    assert_eq!(router.last_press(WINDOW), Some(mouse_press.into()));
 }
 
 #[test]
@@ -356,13 +415,13 @@ fn keys_reach_the_focused_surface_with_the_modifiers_held_on_their_keyboard() {
     let received = route_all(
         &mut router,
         [
-            key(Key::Tab, KeyAction::Pressed),
+            key(Key::Tab, KeyAction::Pressed(SERIAL)),
             focus(Some(WINDOW)),
             DeviceEvent::Modifiers {
                 keyboard: KEYBOARD,
                 modifiers: control,
             },
-            key(Key::Character('a'), KeyAction::Pressed),
+            key(Key::Character('a'), KeyAction::Pressed(SERIAL)),
             key(Key::Enter, KeyAction::Released),
             focus(None),
             key(Key::Enter, KeyAction::Released),
@@ -425,8 +484,8 @@ fn the_filter_receives_each_pressed_key_and_passes_on_what_it_returns() {
         &mut router,
         [
             focus(Some(WINDOW)),
-            key(Key::Escape, KeyAction::Pressed),
-            key(Key::Tab, KeyAction::Pressed),
+            key(Key::Escape, KeyAction::Pressed(SERIAL)),
+            key(Key::Tab, KeyAction::Pressed(SERIAL)),
             key(Key::Space, KeyAction::Released),
         ],
     );

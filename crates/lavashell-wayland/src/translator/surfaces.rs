@@ -12,7 +12,7 @@ use crate::sctk;
 use crate::{Error, LayerError, WindowControlError};
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{
-    AccessibilityRequest, PanelRequest, PlatformEvent, PointerPress, Role, SurfaceAttachment,
+    AccessibilityRequest, InputPress, PanelRequest, PlatformEvent, Role, SurfaceAttachment,
     SurfaceRequest, SurfaceSpec, WindowControlRequest,
 };
 use lavashell_platform_native_window::NativeWindow;
@@ -77,7 +77,7 @@ impl Translator {
         match request {
             WindowControlRequest::BeginMove { surface, press } => {
                 self.control_window(surface, |known| {
-                    let (seat, serial) = self.press_seat(press)?;
+                    let (seat, serial) = self.press_seat(press.into())?;
                     Ok(known.begin_move(surface, seat, serial)?)
                 })
             }
@@ -86,7 +86,7 @@ impl Translator {
                 press,
                 edge,
             } => self.control_window(surface, |known| {
-                let (seat, serial) = self.press_seat(press)?;
+                let (seat, serial) = self.press_seat(press.into())?;
                 Ok(known.begin_resize(surface, seat, serial, edge)?)
             }),
             WindowControlRequest::SetMaximized { surface, maximized } => {
@@ -116,10 +116,9 @@ impl Translator {
         }
     }
 
-    fn press_seat(&self, press: PointerPress) -> Result<(&WlSeat, ProtocolSerial), Error> {
-        let serial = protocol_serial(press.serial)?;
-        let seat = (self.devices.pointer_seat(press.pointer))
-            .ok_or(WindowControlError::NoSeat(press.pointer))?;
+    fn press_seat(&self, press: InputPress) -> Result<(&WlSeat, ProtocolSerial), Error> {
+        let serial = protocol_serial(press.serial())?;
+        let seat = (self.devices.press_seat(press)).ok_or(WindowControlError::NoSeat(press))?;
         Ok((seat, serial))
     }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{APP_ID, KEYBOARD, SIXTY_HERTZ, TestResult, app, key_a};
+use super::{APP_ID, KEY_A_SERIAL, KEYBOARD, SIXTY_HERTZ, TestResult, app, key_a};
 use crate::{HostBackend, HostScript, TestPlatform};
 use lavashell_core::geometry::Point;
 use lavashell_core::prelude::{ContextRequest, Density, DpExt, Modifier};
@@ -7,7 +7,8 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::PointerButton;
 use lavashell_core::window::{ResizeEdge, WINDOW, WindowHandle, WindowRegion, WindowRequest};
 use lavashell_platform::{
-    DeviceEvent, InputSerial, PointerDevice, PointerPress, PressState, WindowControlRequest,
+    DeviceEvent, InputPress, InputSerial, KeyPress, PointerDevice, PointerPress, PressState,
+    WindowControlRequest,
 };
 use lavashell_runtime::{App, SetupError, run};
 use lavashell_test_fixtures::input_time_at_millis;
@@ -118,7 +119,7 @@ fn a_right_click_opens_the_window_menu_with_the_serial_of_its_press() -> TestRes
     ran?;
     let menu = WindowControlRequest::ShowMenu {
         surface: SURFACE,
-        press: PRESS,
+        press: PRESS.into(),
         at,
     };
     assert_eq!(frames?.window_requests(), [menu]);
@@ -166,12 +167,20 @@ fn the_test_platform_records_the_resize_started_by_a_press_in_the_window_frame_m
 }
 
 #[test]
-fn a_window_menu_requested_from_a_key_does_not_open() -> TestResult {
-    let (app, _window) =
-        app_requesting_on_each_key(|_| vec![WindowRequest::ShowMenu(Point::new(1.dp(), 1.dp()))])?;
+fn a_window_menu_requested_from_a_key_opens_with_the_serial_of_the_key_press() -> TestResult {
+    let at = Point::new(1.dp(), 1.dp());
+    let (app, _window) = app_requesting_on_each_key(move |_| vec![WindowRequest::ShowMenu(at)])?;
     let (ran, frames) = typing_one_key()
         .serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
     ran?;
-    assert_eq!(frames?.window_requests(), []);
+    let menu = WindowControlRequest::ShowMenu {
+        surface: SURFACE,
+        press: InputPress::Key(KeyPress {
+            keyboard: KEYBOARD,
+            serial: KEY_A_SERIAL,
+        }),
+        at,
+    };
+    assert_eq!(frames?.window_requests(), [menu]);
     Ok(())
 }
