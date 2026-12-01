@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::drawn_families::DrawnFamilies;
 use crate::gestures::GestureReading;
 use crate::host::AospReports;
 use crate::layout_direction::LayoutDirectionReading;
 use crate::system_colors::SystemColorsReading;
+use crate::theme_fonts::ThemedFamilies;
 use icu_locale_core::{LanguageIdentifier, Locale};
 use lavashell_core::local::LocalReport;
 use lavashell_core::platform::{
-    ANIMATION_SPEED, AnimationSpeed, COLOR_SCHEME, ColorScheme, GestureThresholds,
+    ANIMATION_SPEED, AnimationSpeed, COLOR_SCHEME, ColorScheme, FONT_ROLES, GestureThresholds,
     LAYOUT_DIRECTION, LOCALES, LayoutDirection, SYSTEM_PALETTES, SystemPalettes,
 };
 use lavashell_core::preferences::{MOTION, MotionPreference, TEXT_SCALING, TextScaling};
@@ -21,6 +23,7 @@ pub struct HostConfiguration {
     pub layout_direction: Option<LayoutDirection>,
     pub gestures: Option<GestureThresholds>,
     pub system_palettes: Arc<SystemPalettes>,
+    pub themed_families: ThemedFamilies,
 }
 
 pub(crate) struct ConfigurationReading {
@@ -30,6 +33,7 @@ pub(crate) struct ConfigurationReading {
     pub(crate) layout_direction: LayoutDirectionReading,
     pub(crate) gestures: GestureReading,
     pub(crate) system_colors: SystemColorsReading,
+    pub(crate) themed_families: ThemedFamilies,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -71,6 +75,7 @@ impl From<ConfigurationReading> for HostConfiguration {
             layout_direction,
             gestures,
             system_palettes: Arc::new(SystemPalettes::from(reading.system_colors)),
+            themed_families: reading.themed_families,
         }
     }
 }
@@ -86,13 +91,18 @@ fn usable<T>(converted: Result<T, UnusableReading>) -> Option<T> {
 pub(crate) fn report_start(
     configuration: HostConfiguration,
     animation_speed: AnimationSpeed,
+    drawn_families: &DrawnFamilies,
     reports: &AospReports,
 ) {
-    report_configuration(configuration, reports);
+    report_configuration(configuration, drawn_families, reports);
     report_animation_speed(animation_speed, reports);
 }
 
-pub(crate) fn report_configuration(configuration: HostConfiguration, reports: &AospReports) {
+pub(crate) fn report_configuration(
+    configuration: HostConfiguration,
+    drawn_families: &DrawnFamilies,
+    reports: &AospReports,
+) {
     let HostConfiguration {
         color_scheme,
         locales,
@@ -100,6 +110,7 @@ pub(crate) fn report_configuration(configuration: HostConfiguration, reports: &A
         layout_direction,
         gestures,
         system_palettes,
+        themed_families,
     } = configuration;
     reports.report(LocalReport::value(&COLOR_SCHEME, color_scheme));
     reports.report(LocalReport::value(&LOCALES, locales));
@@ -113,6 +124,8 @@ pub(crate) fn report_configuration(configuration: HostConfiguration, reports: &A
         reports.report(report);
     }
     reports.report(LocalReport::value(&SYSTEM_PALETTES, Some(system_palettes)));
+    let font_roles = drawn_families.font_roles(&themed_families);
+    reports.report(LocalReport::value(&FONT_ROLES, font_roles));
 }
 
 pub(crate) fn report_animation_speed(animation_speed: AnimationSpeed, reports: &AospReports) {

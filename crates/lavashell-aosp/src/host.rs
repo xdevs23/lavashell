@@ -21,6 +21,7 @@ pub use watches::WatchError;
 use crate::display_frame_requests::DisplayFrameRequests;
 #[cfg(target_os = "android")]
 use crate::display_frames::DisplayFrames;
+use crate::drawn_families::DrawnFamilies;
 use crate::input::{InputSerials, MotionEvent, TouchSeats};
 use crate::native_window::{NativeWindow, Presentation};
 use crate::output::HostDisplay;
@@ -35,6 +36,7 @@ use frame_times::FrameTimes;
 use lavashell_actor::{Clock, Closed, SteppedClock, lock_ignoring_poison, lock_unpoisoned};
 use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::surface::SurfaceId;
+use lavashell_draw_fonts::FontSource;
 use lavashell_platform::{
     InputRequest, OutputId, PlatformLinks, PlatformRequest, Reports, StreamTask,
 };
@@ -100,6 +102,12 @@ impl HostLink {
         DisplayFrameDelivery(self.channel.sender.clone())
     }
 
+    #[must_use]
+    pub fn drawn_font_families(&self) -> Arc<dyn FontSource> {
+        let drawn: Arc<DrawnFamilies> = Arc::clone(&self.channel.drawn_families);
+        drawn
+    }
+
     pub(crate) fn serve(
         self,
         links: AospLinks,
@@ -118,11 +126,17 @@ impl HostLink {
             presentation,
             display_frames,
         };
-        let mut state = HostState::new(timing, channel.added.clone(), move || {
+        let drawn_families = Arc::clone(&channel.drawn_families);
+        let mut state = HostState::new(timing, channel.added.clone(), drawn_families, move || {
             let _ended_run_reads_nothing = poller_ended.send(HostMessage::WatchesEnded);
         });
         state.screens.admit_added(&reports);
-        report_start(configuration, animation_speed, &reports);
+        report_start(
+            configuration,
+            animation_speed,
+            &channel.drawn_families,
+            &reports,
+        );
         let wake = channel.sender.clone();
         requests.on_arrival(move || {
             let _ended_platform_reads_nothing = wake.send(HostMessage::Requests);
@@ -157,12 +171,14 @@ pub(crate) struct HostState {
     watches: HostWatches,
     touch_seats: TouchSeats,
     input_serials: InputSerials,
+    drawn_families: Arc<DrawnFamilies>,
 }
 
 impl HostState {
     pub(crate) fn new(
         timing: WindowTiming,
         added: AddedScreens,
+        drawn_families: Arc<DrawnFamilies>,
         watches_ended: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         Self {
@@ -170,6 +186,7 @@ impl HostState {
             watches: HostWatches::new(watches_ended),
             touch_seats: TouchSeats::default(),
             input_serials: InputSerials::default(),
+            drawn_families,
         }
     }
 
@@ -205,7 +222,7 @@ impl HostState {
             }
             HostMessage::Failed(error) => return Err(error),
             HostMessage::ConfigurationChanged(configuration) => {
-                report_configuration(configuration, reports);
+                report_configuration(configuration, &self.drawn_families, reports);
             }
             HostMessage::AnimationSpeedChanged(animation_speed) => {
                 report_animation_speed(animation_speed, reports);
@@ -276,6 +293,7 @@ struct Channel {
     added: AddedScreens,
     unserved: Mutex<Option<HostStart>>,
     awaiting_run_end: Mutex<Option<AwaitingRunEnd>>,
+    drawn_families: Arc<DrawnFamilies>,
 }
 
 #[derive(Clone)]
@@ -362,6 +380,7 @@ impl AospHost {
                 animation_speed,
             })),
             awaiting_run_end: Mutex::new(None),
+            drawn_families: Arc::default(),
         }));
         let screen = HostScreen::new(main, host.clone());
         (host, screen)

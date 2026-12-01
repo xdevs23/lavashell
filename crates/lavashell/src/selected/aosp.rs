@@ -12,7 +12,8 @@ use std::sync::Arc;
 pub type Platform = lavashell_aosp::Aosp;
 
 pub fn run(app: App, link: HostLink, cache_directory: Option<PathBuf>) -> Result<(), RunError> {
-    let store = registered_store();
+    let mut store = registered_store();
+    lavashell_draw_fonts::add_source(&mut store, link.drawn_font_families());
     let system_fonts = SystemFonts::registered_in(&store);
     let registered = Arc::new(store);
     lavashell_runtime::run::<Platform>(

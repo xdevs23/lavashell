@@ -9,6 +9,7 @@ mod registered;
 mod settings;
 mod stream_tests;
 mod system_colors;
+mod theme_fonts;
 
 use crate::platform::TestError;
 use log::SetLoggerError;

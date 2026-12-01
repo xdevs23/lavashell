@@ -5,6 +5,7 @@ use crate::gestures::GestureReading;
 use crate::layout_direction::LayoutDirectionReading;
 use crate::platform::TestError;
 use crate::settings::{ConfigurationReading, HostConfiguration};
+use crate::theme_fonts::ThemedFamilies;
 use icu_locale_core::langid;
 use lavashell_core::platform::fixture::system_palettes;
 use lavashell_core::platform::{ColorScheme, GestureThresholds, LayoutDirection};
@@ -51,6 +52,7 @@ fn reading() -> ConfigurationReading {
         layout_direction: layout_direction_reading(LEFT_TO_RIGHT),
         gestures: gesture_reading(),
         system_colors: system_colors(),
+        themed_families: ThemedFamilies::default(),
     }
 }
 
@@ -62,6 +64,7 @@ fn configuration() -> HostConfiguration {
         layout_direction: Some(LayoutDirection::LeftToRight),
         gestures: Some(gestures()),
         system_palettes: system_palettes(),
+        themed_families: ThemedFamilies::default(),
     }
 }
 

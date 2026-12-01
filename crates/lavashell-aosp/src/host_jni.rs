@@ -7,6 +7,7 @@ use crate::layout_direction::LayoutDirectionReading;
 use crate::output::{DisplayReading, HostDisplay};
 use crate::settings::{ConfigurationReading, HostConfiguration};
 use crate::system_colors::SystemColorsReading;
+use crate::theme_fonts_jni::themed_families_of;
 use jni::objects::{JObject, JString};
 use jni::signature::MethodSignature;
 use jni::strings::JNIStr;
@@ -189,7 +190,7 @@ fn maximum_window_bounds<'local>(
     )
 }
 
-fn object_of<'local>(
+pub(crate) fn object_of<'local>(
     env: &mut Env<'local>,
     object: &JObject<'_>,
     method: &JNIStr,
@@ -198,7 +199,11 @@ fn object_of<'local>(
     env.call_method(object, method, signature, &[])?.l()
 }
 
-fn int_of(env: &mut Env<'_>, object: &JObject<'_>, method: &JNIStr) -> jni::errors::Result<jint> {
+pub(crate) fn int_of(
+    env: &mut Env<'_>,
+    object: &JObject<'_>,
+    method: &JNIStr,
+) -> jni::errors::Result<jint> {
     (env.call_method(object, method, jni_sig!("()I"), &[])).and_then(JValueOwned::i)
 }
 
@@ -210,7 +215,7 @@ fn float_of(
     (env.call_method(object, method, jni_sig!("()F"), &[])).and_then(JValueOwned::f)
 }
 
-fn bool_of(
+pub(crate) fn bool_of(
     env: &mut Env<'_>,
     object: &JObject<'_>,
     method: &JNIStr,
@@ -238,6 +243,7 @@ fn read_configuration(
         layout_direction: layout_direction_reading(env, &configuration)?,
         gestures: gesture_reading(env, context, pixels_per_dp)?,
         system_colors: SystemColorsReading::read(|resource| color_int_of(env, context, resource))?,
+        themed_families: themed_families_of(env, context),
     })
 }
 
@@ -351,7 +357,11 @@ fn layout_direction_reading(
     })
 }
 
-fn static_int_of(env: &mut Env<'_>, class: &JNIStr, field: &JNIStr) -> jni::errors::Result<jint> {
+pub(crate) fn static_int_of(
+    env: &mut Env<'_>,
+    class: &JNIStr,
+    field: &JNIStr,
+) -> jni::errors::Result<jint> {
     (env.get_static_field(class, field, jni_sig!("I"))).and_then(JValueOwned::i)
 }
 

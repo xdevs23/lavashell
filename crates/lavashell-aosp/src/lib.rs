@@ -11,6 +11,7 @@ mod buffer_sizes;
 mod display_frame_requests;
 #[cfg(target_os = "android")]
 mod display_frames;
+mod drawn_families;
 mod error;
 mod fenced_image;
 mod gestures;
@@ -37,6 +38,9 @@ mod streams;
 mod surface_jni;
 mod surface_stream;
 mod system_colors;
+mod theme_fonts;
+#[cfg(target_os = "android")]
+mod theme_fonts_jni;
 
 pub use animator_scale::UnusableDurationScale;
 #[cfg(target_os = "android")]
@@ -66,6 +70,7 @@ pub use streams::AospStreams;
 #[cfg(target_os = "android")]
 pub use surface_jni::{surface_of_window, window_of_surface};
 pub use surface_stream::{StreamFormat, SurfaceStream};
+pub use theme_fonts::{DrawnFamily, ThemedFamilies, ThemedFamily, ThemedFont};
 
 #[cfg(all(test, not(target_os = "android")))]
 mod tests;

@@ -15,6 +15,7 @@ use lavashell_platform::{
     OutputId, PlatformRequest, PresentFrame, SurfaceAttachment, SurfaceControl,
 };
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 enum Attachment {
     Attached(SurfaceId, NativeWindow),
@@ -87,7 +88,7 @@ fn only_the_window_on_the_main_screen_requests_display_frames_and_only_as_it_pre
         presentation: Presentation::AtOnce,
         display_frames: Some(requests),
     };
-    let mut state = HostState::new(timing, added, || {});
+    let mut state = HostState::new(timing, added, Arc::default(), || {});
     state.screens.admit_added(&reports);
     for output in [MAIN_SCREEN, car] {
         let window = HostWindow::display_timed(window(&DisplaySurface::new(SIDE, SIDE)));

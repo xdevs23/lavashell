@@ -14,6 +14,7 @@ use crate::output::HostDisplay;
 use crate::platform::{DisplaySurface, SIDE, TestError};
 use crate::settings::HostConfiguration;
 use crate::streams::AospStreams;
+use crate::theme_fonts::ThemedFamilies;
 use icu_locale_core::langid;
 use lavashell_actor::{
     Merge, MergeEffect, Receiver, Sender, SteppedClock, SystemClock, lock_ignoring_poison, mailbox,
@@ -25,8 +26,9 @@ use lavashell_core::local::{HostLocal, LocalKey, LocalReport};
 use lavashell_core::output::{MonitorInfo, OutputRequest};
 use lavashell_core::platform::fixture::system_palettes;
 use lavashell_core::platform::{
-    ANIMATION_SPEED, AnimationSpeed, COLOR_SCHEME, ColorScheme, DOUBLE_PRESS, GestureThresholds,
-    LAYOUT_DIRECTION, LOCALES, LONG_PRESS, LayoutDirection, SLOP, SYSTEM_PALETTES,
+    ANIMATION_SPEED, AnimationSpeed, COLOR_SCHEME, ColorScheme, DOUBLE_PRESS, FONT_ROLES,
+    FontRoles, GestureThresholds, LAYOUT_DIRECTION, LOCALES, LONG_PRESS, LayoutDirection, SLOP,
+    SYSTEM_PALETTES,
 };
 use lavashell_core::preferences::{MOTION, MotionPreference, TEXT_SCALING, TextScaling};
 use lavashell_core::prelude::{Density, Dp, DpExt, FrameTime, PixelScale, Point, PxExt, Size};
@@ -47,6 +49,7 @@ use std::time::Duration;
 
 mod display_frames;
 mod first_frames;
+mod font_roles;
 mod frame_timing;
 mod host_display;
 mod layout_size;
@@ -176,7 +179,7 @@ impl Host {
             presentation: Presentation::AtFrameTime,
             display_frames: None,
         };
-        let mut state = HostState::new(timing, added.clone(), move || {
+        let mut state = HostState::new(timing, added.clone(), Arc::default(), move || {
             let _ended_test_reads_nothing = sender.push(Sent::WatchesEnded);
         });
         state.screens.admit_added(&reports);
@@ -384,6 +387,7 @@ fn configuration(color_scheme: ColorScheme) -> HostConfiguration {
         layout_direction: Some(LayoutDirection::RightToLeft),
         gestures: Some(GESTURES),
         system_palettes: system_palettes(),
+        themed_families: ThemedFamilies::default(),
     }
 }
 
@@ -397,6 +401,7 @@ fn configured_locals() -> Vec<Sent> {
         LONG_PRESS.key(),
         DOUBLE_PRESS.key(),
         SYSTEM_PALETTES.key(),
+        FONT_ROLES.key(),
     ]
     .map(Sent::Local)
     .into()
@@ -906,6 +911,8 @@ fn the_start_reports_each_value_of_the_configuration_and_the_animation_speed()
     );
     let palettes = values_of(&locals, &SYSTEM_PALETTES);
     assert_eq!(palettes, reported_once(Some(system_palettes())));
+    let font_roles = values_of(&locals, &FONT_ROLES);
+    assert_eq!(font_roles, reported_once(FontRoles::default()));
     assert_eq!(
         values_of(&locals, &MOTION),
         reported_once(MotionPreference::Reduced)
@@ -1017,7 +1024,7 @@ fn presentation_of_the_attached_window(presentation: Presentation) -> Result<Vec
         presentation,
         display_frames: None,
     };
-    let mut state = HostState::new(timing, added, || {});
+    let mut state = HostState::new(timing, added, Arc::default(), || {});
     state.screens.admit_added(&reports);
     let window = HostWindow::display_timed(window(&DisplaySurface::new(SIDE, SIDE)));
     let created = HostMessage::Screen(MAIN_SCREEN, ScreenMessage::SurfaceCreated(window));
