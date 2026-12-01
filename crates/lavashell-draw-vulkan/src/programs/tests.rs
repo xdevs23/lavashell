@@ -3,7 +3,10 @@ use super::*;
 use lavashell_draw::{ProgramLayer, ReadsCoverage};
 use lavashell_store::Store;
 use lavashell_vulkan::{ShaderError, SpirvValError, validate_with_spirv_val};
-use naga::{Block, Expression, Function, Handle, LocalVariable, Module, Statement};
+use naga::{
+    BinaryOperator, Block, Expression, Function, Handle, Literal, LocalVariable, Module, Statement,
+    UnaryOperator,
+};
 use std::collections::{HashMap, HashSet};
 use std::ops::BitOr;
 
@@ -405,6 +408,191 @@ fn every_external_fragment_entry_with_its_sampler_combined_passes_spirv_val()
                 source,
             },
         )?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum BreakTaken {
+    WhenTrue,
+    WhenFalse,
+}
+
+impl BreakTaken {
+    const fn flipped(self) -> Self {
+        match self {
+            Self::WhenTrue => Self::WhenFalse,
+            Self::WhenFalse => Self::WhenTrue,
+        }
+    }
+}
+
+struct LoopCounters<'a> {
+    function: &'a Function,
+}
+
+impl LoopCounters<'_> {
+    fn variable_at(&self, pointer: Handle<Expression>) -> Option<Handle<LocalVariable>> {
+        match self.function.expressions[pointer] {
+            Expression::LocalVariable(variable) => Some(variable),
+            _ => None,
+        }
+    }
+
+    fn loaded_variable(&self, expression: Handle<Expression>) -> Option<Handle<LocalVariable>> {
+        match self.function.expressions[expression] {
+            Expression::Load { pointer } => self.variable_at(pointer),
+            _ => None,
+        }
+    }
+
+    fn steps_by_a_nonzero_integer(
+        &self,
+        value: Handle<Expression>,
+        variable: Handle<LocalVariable>,
+    ) -> bool {
+        match self.function.expressions[value] {
+            Expression::Binary {
+                op: BinaryOperator::Add | BinaryOperator::Subtract,
+                left,
+                right,
+            } => {
+                self.loaded_variable(left) == Some(variable)
+                    && matches!(
+                        self.function.expressions[right],
+                        Expression::Literal(Literal::U32(1..) | Literal::I32(..=-1 | 1..))
+                    )
+            }
+            _ => false,
+        }
+    }
+
+    fn stepped_by(&self, continuing: &Block) -> HashSet<Handle<LocalVariable>> {
+        (continuing.iter())
+            .filter_map(|statement| match *statement {
+                Statement::Store { pointer, value } => self
+                    .variable_at(pointer)
+                    .filter(|&variable| self.steps_by_a_nonzero_integer(value, variable)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn orders_a_counter_to_break(
+        &self,
+        condition: Handle<Expression>,
+        taken: BreakTaken,
+        counters: &HashSet<Handle<LocalVariable>>,
+    ) -> bool {
+        match self.function.expressions[condition] {
+            Expression::Unary {
+                op: UnaryOperator::LogicalNot,
+                expr,
+            } => self.orders_a_counter_to_break(expr, taken.flipped(), counters),
+            Expression::Binary { op, left, right } => match (op, taken) {
+                (BinaryOperator::LogicalAnd, BreakTaken::WhenFalse)
+                | (BinaryOperator::LogicalOr, BreakTaken::WhenTrue) => {
+                    self.orders_a_counter_to_break(left, taken, counters)
+                        || self.orders_a_counter_to_break(right, taken, counters)
+                }
+                (
+                    BinaryOperator::Less
+                    | BinaryOperator::LessEqual
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterEqual,
+                    _,
+                ) => [left, right].into_iter().any(|side| {
+                    (self.loaded_variable(side)).is_some_and(|counter| counters.contains(&counter))
+                }),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn breaks_on_a_counter(&self, body: &Block, counters: &HashSet<Handle<LocalVariable>>) -> bool {
+        body.iter().any(|statement| match *statement {
+            Statement::If {
+                condition,
+                ref accept,
+                ref reject,
+            } => {
+                let breaks =
+                    |block: &Block| block.iter().any(|inner| matches!(inner, Statement::Break));
+                (breaks(accept)
+                    && self.orders_a_counter_to_break(condition, BreakTaken::WhenTrue, counters))
+                    || (breaks(reject)
+                        && self.orders_a_counter_to_break(
+                            condition,
+                            BreakTaken::WhenFalse,
+                            counters,
+                        ))
+            }
+            Statement::Block(ref inner) => self.breaks_on_a_counter(inner, counters),
+            _ => false,
+        })
+    }
+
+    fn loops_without_a_counted_exit(&self, block: &Block) -> usize {
+        block
+            .iter()
+            .map(|statement| match *statement {
+                Statement::Loop {
+                    ref body,
+                    ref continuing,
+                    break_if,
+                } => {
+                    let counters = self.stepped_by(continuing);
+                    let counted = self.breaks_on_a_counter(body, &counters)
+                        || break_if.is_some_and(|condition| {
+                            self.orders_a_counter_to_break(
+                                condition,
+                                BreakTaken::WhenTrue,
+                                &counters,
+                            )
+                        });
+                    usize::from(!counted)
+                        + self.loops_without_a_counted_exit(body)
+                        + self.loops_without_a_counted_exit(continuing)
+                }
+                Statement::Block(ref inner) => self.loops_without_a_counted_exit(inner),
+                Statement::If {
+                    ref accept,
+                    ref reject,
+                    ..
+                } => {
+                    self.loops_without_a_counted_exit(accept)
+                        + self.loops_without_a_counted_exit(reject)
+                }
+                Statement::Switch { ref cases, .. } => (cases.iter())
+                    .map(|case| self.loops_without_a_counted_exit(&case.body))
+                    .sum(),
+                _ => 0,
+            })
+            .sum()
+    }
+}
+
+fn functions_with_a_loop_without_a_counted_exit(module: &Module) -> Vec<Option<&str>> {
+    let functions = (module.functions.iter()).map(|(_, function)| function);
+    let entries = (module.entry_points.iter()).map(|entry| &entry.function);
+    functions
+        .chain(entries)
+        .filter(|&function| {
+            LoopCounters { function }.loops_without_a_counted_exit(&function.body) > 0
+        })
+        .map(|function| function.name.as_deref())
+        .collect()
+}
+
+#[test]
+fn every_loop_of_every_program_breaks_on_ordering_a_counter_its_continuing_block_steps()
+-> Result<(), SpirvValFailure> {
+    for program in every_program()? {
+        assert_eq!(
+            functions_with_a_loop_without_a_counted_exit(&program.module),
+            Vec::<Option<&str>>::new()
+        );
     }
     Ok(())
 }

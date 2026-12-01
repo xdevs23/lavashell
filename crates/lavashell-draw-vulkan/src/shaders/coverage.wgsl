@@ -2,7 +2,7 @@
 const NO_REGION: u32 = 0xffffffffu;
 const REGION_CONVEX: u32 = 0u;
 const REGION_PATH: u32 = 1u;
-const COLUMN_SPLITS: u32 = 6u;
+const F32_SIGNIFICAND_BITS: u32 = 24u;
 
 struct Edge {
     x: f32,
@@ -42,7 +42,8 @@ struct EdgeKey {
 };
 
 struct Polynomial {
-    coefficients: array<f32, 5>,
+    powers_0_to_3: vec4<f32>,
+    power_4: f32,
 };
 
 struct Curve {
@@ -52,8 +53,8 @@ struct Curve {
 };
 
 struct Roots {
+    values: vec4<f32>,
     count: u32,
-    values: array<f32, 4>,
 };
 
 fn intersect_rects(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
@@ -97,72 +98,56 @@ fn edge_integral(edge: Edge, low: f32, high: f32) -> f32 {
 }
 
 fn linear(constant: f32, slope: f32) -> Polynomial {
-    return Polynomial(array<f32, 5>(constant, slope, 0.0, 0.0, 0.0));
+    return Polynomial(vec4<f32>(constant, slope, 0.0, 0.0), 0.0);
 }
 
 fn add(a: Polynomial, b: Polynomial) -> Polynomial {
-    var sum = a;
-    for (var power = 0; power < 5; power++) {
-        sum.coefficients[power] += b.coefficients[power];
-    }
-    return sum;
+    return Polynomial(a.powers_0_to_3 + b.powers_0_to_3, a.power_4 + b.power_4);
 }
 
 fn scaled(a: Polynomial, factor: f32) -> Polynomial {
-    var product = a;
-    for (var power = 0; power < 5; power++) {
-        product.coefficients[power] *= factor;
-    }
-    return product;
+    return Polynomial(a.powers_0_to_3 * factor, a.power_4 * factor);
 }
 
 fn multiply(a: Polynomial, b: Polynomial) -> Polynomial {
-    var product = Polynomial(array<f32, 5>(0.0, 0.0, 0.0, 0.0, 0.0));
-    for (var power = 0; power < 5; power++) {
-        for (var first = 0; first <= power; first++) {
-            product.coefficients[power] += a.coefficients[first] * b.coefficients[power - first];
-        }
-    }
-    return product;
+    let x = a.powers_0_to_3;
+    let y = b.powers_0_to_3;
+    return Polynomial(
+        vec4<f32>(x.x * y.x, dot(x.xy, y.yx), dot(x.xyz, y.zyx), dot(x, y.wzyx)),
+        dot(x.yzw, y.wzy) + x.x * b.power_4 + a.power_4 * y.x,
+    );
 }
 
-fn degree(p: Polynomial) -> i32 {
-    for (var power = 4; power >= 0; power--) {
-        if (p.coefficients[power] != 0.0) {
-            return power;
-        }
-    }
-    return -1;
+fn is_linear(p: Polynomial) -> bool {
+    return all(p.powers_0_to_3.zw == vec2<f32>(0.0)) && p.power_4 == 0.0;
 }
 
 fn value_at(p: Polynomial, t: f32) -> f32 {
-    var value = 0.0;
-    for (var power = 4; power >= 0; power--) {
-        value = value * t + p.coefficients[power];
-    }
-    return value;
+    let c = p.powers_0_to_3;
+    return (((p.power_4 * t + c.w) * t + c.z) * t + c.y) * t + c.x;
 }
 
 fn derivative(p: Polynomial) -> Polynomial {
-    let c = p.coefficients;
-    return Polynomial(array<f32, 5>(c[1], 2.0 * c[2], 3.0 * c[3], 4.0 * c[4], 0.0));
+    return Polynomial(vec4<f32>(p.powers_0_to_3.yzw, p.power_4) * vec4<f32>(1.0, 2.0, 3.0, 4.0), 0.0);
 }
 
-fn sign_change_between(p: Polynomial, low_in: f32, high_in: f32, roots: ptr<function, Roots>) {
-    var low = low_in;
-    var high = high_in;
-    var low_value = value_at(p, low);
-    let high_value = value_at(p, high);
-    if (low_value == 0.0 || high_value == 0.0 || (low_value < 0.0) == (high_value < 0.0)) {
-        return;
+fn with_root(roots: Roots, root: f32) -> Roots {
+    let slot = vec4<u32>(roots.count) == vec4<u32>(0u, 1u, 2u, 3u);
+    return Roots(select(roots.values, vec4<f32>(root), slot), min(roots.count + 1u, 4u));
+}
+
+fn root_of_sign_change(p: Polynomial, start: f32, end: f32, start_value: f32) -> f32 {
+    if (is_linear(p)) {
+        return clamp(-p.powers_0_to_3.x / p.powers_0_to_3.y, start, end);
     }
-    loop {
+    var low = start;
+    var high = end;
+    var low_value = start_value;
+    for (var halving = 0u; halving < F32_SIGNIFICAND_BITS; halving++) {
         let middle = 0.5 * (low + high);
         let value = value_at(p, middle);
-        if (middle <= low || middle >= high || value == 0.0) {
-            (*roots).values[(*roots).count] = middle;
-            (*roots).count += 1u;
-            return;
+        if (value == 0.0) {
+            return middle;
         }
         if ((value < 0.0) == (low_value < 0.0)) {
             low = middle;
@@ -171,39 +156,41 @@ fn sign_change_between(p: Polynomial, low_in: f32, high_in: f32, roots: ptr<func
             high = middle;
         }
     }
+    return 0.5 * (low + high);
 }
 
-fn roots_with_turns(p: Polynomial, order: i32, low: f32, high: f32, turns: Roots) -> Roots {
-    var roots = Roots(0u, array<f32, 4>(0.0, 0.0, 0.0, 0.0));
-    if (order == 1) {
-        let root = -p.coefficients[0] / p.coefficients[1];
-        if (low < root && root < high) {
-            roots.values[0] = root;
-            roots.count = 1u;
-        }
-    } else if (order > 1) {
-        var previous = low;
-        for (var turn = 0u; turn <= turns.count; turn++) {
-            var next = high;
-            if (turn < turns.count) {
-                next = turns.values[turn];
-            }
-            sign_change_between(p, previous, next, &roots);
-            previous = next;
-        }
+fn with_sign_change_between(roots: Roots, p: Polynomial, start: f32, end: f32) -> Roots {
+    let start_value = value_at(p, start);
+    let end_value = value_at(p, end);
+    if (!(start < end) || start_value == 0.0 || end_value == 0.0 || (start_value < 0.0) == (end_value < 0.0)) {
+        return roots;
+    }
+    return with_root(roots, root_of_sign_change(p, start, end, start_value));
+}
+
+fn roots_between_turns(p: Polynomial, turns: Roots, end: f32) -> Roots {
+    var roots = Roots(vec4<f32>(end), 0u);
+    var start = 0.0;
+    for (var piece = 0u; piece <= turns.count; piece++) {
+        let piece_end = select(end, turns.values[min(piece, 3u)], piece < turns.count);
+        roots = with_sign_change_between(roots, p, start, piece_end);
+        start = piece_end;
     }
     return roots;
 }
 
-fn roots_between(p: Polynomial, low: f32, high: f32) -> Roots {
-    var roots = Roots(0u, array<f32, 4>(0.0, 0.0, 0.0, 0.0));
-    let highest = degree(p);
-    for (var order = highest - 1; order >= 0; order--) {
-        var derived = p;
-        for (var step = 0; step < order; step++) {
-            derived = derivative(derived);
-        }
-        roots = roots_with_turns(derived, highest - order, low, high, roots);
+fn derivative_of_order(p: Polynomial, order: u32) -> Polynomial {
+    var derived = p;
+    for (var step = 0u; step < order; step++) {
+        derived = derivative(derived);
+    }
+    return derived;
+}
+
+fn roots_between(p: Polynomial, end: f32) -> Roots {
+    var roots = Roots(vec4<f32>(end), 0u);
+    for (var orders_left = 4u; orders_left > 0u; orders_left--) {
+        roots = roots_between_turns(derivative_of_order(p, orders_left - 1u), roots, end);
     }
     return roots;
 }
@@ -235,15 +222,12 @@ fn first_crossing(a: Edge, b: Edge, low: f32, high: f32) -> f32 {
         }
         polynomial = add(gap_squared, scaled(radicand, -1.0));
     }
-    let roots = roots_between(polynomial, 0.0, high - low);
-    var crossing = high;
-    for (var index = 0u; index < roots.count; index++) {
-        let at = low + roots.values[index];
-        if (at > low && at < crossing) {
-            crossing = at;
-        }
-    }
-    return crossing;
+    let roots = roots_between(polynomial, high - low);
+    let at = vec4<f32>(low) + roots.values;
+    let moves_past_low = roots.values > vec4<f32>(0.0) & bitcast<vec4<u32>>(at) != bitcast<vec4<u32>>(vec4<f32>(low));
+    let found = vec4<u32>(0u, 1u, 2u, 3u) < vec4<u32>(roots.count) & moves_past_low & at < vec4<f32>(high);
+    let crossings = select(vec4<f32>(high), at, found);
+    return min(min(crossings.x, crossings.y), min(crossings.z, crossings.w));
 }
 
 fn outline_bounds(outline: u32, origin: vec2<f32>) -> vec4<f32> {
@@ -431,23 +415,19 @@ fn column_crossings(edge: Edge, column: f32, top: f32, bottom: f32) -> vec2<f32>
     return select(vec2<f32>(bottom), crossings, crossings > vec2<f32>(top) & crossings < vec2<f32>(bottom));
 }
 
+fn sorted(values: vec4<f32>) -> vec4<f32> {
+    let pairs = vec4<f32>(min(values.xz, values.yw), max(values.xz, values.yw));
+    let outer = vec4<f32>(min(pairs.xz, pairs.yw), max(pairs.xz, pairs.yw));
+    return vec4<f32>(outer.x, min(outer.y, outer.z), max(outer.y, outer.z), outer.w);
+}
+
 fn area_left_of_within(edge: Edge, top: f32, bottom: f32, span: vec2<f32>) -> f32 {
-    let left = column_crossings(edge, span.x, top, bottom);
-    let right = column_crossings(edge, span.y, top, bottom);
-    var splits = array<f32, 6>(top, left.x, left.y, right.x, right.y, bottom);
-    for (var sweep = 0u; sweep < COLUMN_SPLITS; sweep++) {
-        for (var index = 1u; index < COLUMN_SPLITS; index++) {
-            if (splits[index] < splits[index - 1u]) {
-                let earlier = splits[index];
-                splits[index] = splits[index - 1u];
-                splits[index - 1u] = earlier;
-            }
-        }
-    }
+    let splits = sorted(vec4<f32>(column_crossings(edge, span.x, top, bottom), column_crossings(edge, span.y, top, bottom)));
+    let lows = vec4<f32>(top, splits.xyz);
     var area = 0.0;
-    for (var index = 1u; index < COLUMN_SPLITS; index++) {
-        let low = splits[index - 1u];
-        let high = splits[index];
+    for (var piece = 0u; piece < 5u; piece++) {
+        let low = select(splits.w, lows[min(piece, 3u)], piece < 4u);
+        let high = select(bottom, splits[min(piece, 3u)], piece < 4u);
         let x = edge_x(edge, 0.5 * (low + high));
         if (x >= span.y) {
             area += (span.y - span.x) * (high - low);
@@ -560,12 +540,19 @@ fn strip_area(regions: Regions, count: u32, span: vec2<f32>, strip: vec2<f32>, h
     return area;
 }
 
+fn saturating_product(first: u32, second: u32) -> u32 {
+    let product = first * second;
+    return select(product, 0xffffffffu, first != 0u && product / first != second);
+}
+
 fn covered_area(regions: Regions, pixel: vec4<f32>) -> f32 {
     var domain = pixel;
     let count = region_count(regions);
     var holds_beyond = true;
+    var edges = 0u;
     for (var index = 0u; index < count; index++) {
         let region = region_at(regions, index);
+        edges += edge_count(region);
         if (!region.outside) {
             holds_beyond = false;
             domain = intersect_rects(domain, outline_bounds(region.at, region.origin));
@@ -575,14 +562,14 @@ fn covered_area(regions: Regions, pixel: vec4<f32>) -> f32 {
         return 0.0;
     }
     let span = domain.xz;
+    let events_of_each_edge = max(2u * edges, 1u);
+    let strips = saturating_product(events_of_each_edge, edges + 1u);
     var area = 0.0;
     var top = domain.y;
-    loop {
-        let bottom = next_event(regions, count, top, domain.w);
+    for (var strip = 0u; top < domain.w && strip < strips; strip++) {
+        let event = next_event(regions, count, top, domain.w);
+        let bottom = select(domain.w, event, event > top && strip + 1u < strips);
         area += strip_area(regions, count, span, vec2<f32>(top, bottom), holds_beyond);
-        if (bottom >= domain.w) {
-            break;
-        }
         top = bottom;
     }
     return area;

@@ -108,9 +108,8 @@ fn shadow_density(shadow: Shadow, x: f32, y: f32, half_width: f32) -> f32 {
     for (var index = 1; index < 7; index++) {
         let value = breaks[index];
         var place = index;
-        while (place > 0 && breaks[place - 1] > value) {
+        for (; place > 0 && breaks[place - 1] > value; place--) {
             breaks[place] = breaks[place - 1];
-            place--;
         }
         breaks[place] = value;
     }
