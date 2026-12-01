@@ -55,6 +55,12 @@ fn written_cache(file: &PipelineCacheFile) -> Result<(Vec<u8>, u64), TestError> 
     Ok((bytes, std::fs::metadata(file.path())?.ino()))
 }
 
+fn wait_until_written(state: &RendererState<RecordingControl>) -> Result<(), TestError> {
+    let persisted =
+        (state.pipeline_cache.as_ref()).ok_or(TestError::Missing("a persisted pipeline cache"))?;
+    Ok(persisted.wait_until_written()?)
+}
+
 fn setup_with(file: &PipelineCacheFile) -> RendererSetup {
     RendererSetup {
         pipeline_cache: Some(file.clone()),
@@ -70,9 +76,11 @@ fn a_frame_that_builds_pipelines_writes_the_cache_file_while_the_renderer_runs()
     let mut state = started(&setup_with(&file))?;
     let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
     draw_one_frame(&mut state)?;
+    wait_until_written(&state)?;
     let (written, file_written) = written_cache(&file)?;
     assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
     draw_one_frame(&mut state)?;
+    wait_until_written(&state)?;
     let (unchanged, file_after_the_same_frame) = written_cache(&file)?;
     assert_eq!(file_after_the_same_frame, file_written);
     assert_eq!(unchanged, written);
@@ -153,11 +161,14 @@ fn after_a_failed_cache_write_only_a_frame_that_builds_a_pipeline_writes_the_cac
     let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
     draw_one_frame(&mut state)?;
     draw_one_frame(&mut state)?;
+    wait_until_written(&state)?;
     assert!(file.read().is_err());
     std::fs::remove_file(&blocker)?;
     draw_one_frame(&mut state)?;
+    wait_until_written(&state)?;
     assert_eq!(file.read()?, None);
     draw_frame_of(&mut state, &image_scene()?)?;
+    wait_until_written(&state)?;
     let (written, _file) = written_cache(&file)?;
     assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
     drop(state);
@@ -171,6 +182,7 @@ fn a_renderer_that_failed_to_write_the_cache_writes_it_when_it_stops() -> Result
     let mut state = started(&setup_with(&file))?;
     let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
     draw_one_frame(&mut state)?;
+    wait_until_written(&state)?;
     assert!(file.read().is_err());
     std::fs::remove_file(&blocker)?;
     drop(state);

@@ -13,6 +13,7 @@ mod native_window;
 mod output;
 mod panel;
 mod pipeline_cache_file;
+mod pipeline_cache_writer;
 mod platform;
 mod registered_backend;
 mod registered_display;
@@ -54,6 +55,7 @@ pub use native_window::NativeDisplay;
 pub use output::{OutputEvent, OutputId};
 pub use panel::{KeyboardMode, PanelRequest};
 pub use pipeline_cache_file::{PipelineCacheFile, PipelineCacheFileDefect, PipelineCacheFileError};
+pub use pipeline_cache_writer::{PipelineCacheWriter, PipelineCacheWriterStopped};
 pub use platform::{
     Connection, HostFacts, Platform, PlatformLinks, RenderedPlatform, Reports, SurfaceAttachment,
 };

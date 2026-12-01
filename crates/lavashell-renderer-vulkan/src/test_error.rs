@@ -56,6 +56,8 @@ pub(crate) enum TestError {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     PipelineCacheFile(#[from] lavashell_platform::PipelineCacheFileError),
+    #[error(transparent)]
+    PipelineCacheWriter(#[from] lavashell_platform::PipelineCacheWriterStopped),
     #[error("the importer rejected a test buffer: {0}")]
     Rejected(lavashell_renderer::StreamRejection),
 }
