@@ -17,6 +17,7 @@ mod refusals;
 mod render_target;
 mod retained_leaves;
 mod timings;
+mod unaligned_effects;
 
 use ash::vk;
 use lavashell_draw::{
@@ -29,8 +30,8 @@ use lavashell_draw_vulkan::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
 use lavashell_enum_values::enum_with_values;
 use lavashell_store::{SelectionError, Store};
 use lavashell_vulkan::{
-    DebugMessenger, Device, DeviceFeature, Features, OfferedDevice, PipelineCache, RenderTarget,
-    TestDeviceError,
+    DebugMessenger, Device, DeviceFeature, Features, OfferedDevice, PipelineCache,
+    RenderAreaGranularity, RenderTarget, TestDeviceError,
 };
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -87,8 +88,15 @@ enum_with_values! {
     const ALL;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RenderAreas {
+    Reported,
+    Forced(RenderAreaGranularity),
+}
+
 struct TestDevice {
     dual_source: DualSourceBlending,
+    render_areas: RenderAreas,
     device: Arc<Device>,
     messenger: DebugMessenger,
     backend: VulkanDrawBackend,
@@ -101,7 +109,10 @@ fn open_device(features: Features) -> Result<(Arc<Device>, DebugMessenger), Vulk
 }
 
 impl TestDevice {
-    fn new(dual_source: DualSourceBlending) -> Result<Self, VulkanTestFailure> {
+    fn new(
+        dual_source: DualSourceBlending,
+        render_areas: RenderAreas,
+    ) -> Result<Self, VulkanTestFailure> {
         let dual_source_feature = match dual_source {
             DualSourceBlending::Requested => Some(DeviceFeature::DualSourceBlending),
             DualSourceBlending::Left => None,
@@ -111,11 +122,19 @@ impl TestDevice {
                 .into_iter()
                 .chain([DeviceFeature::SamplerYcbcrConversion]),
         );
-        let (device, messenger) = open_device(features)?;
+        let (device, messenger) = match render_areas {
+            RenderAreas::Reported => open_device(features)?,
+            RenderAreas::Forced(forced) => {
+                lavashell_vulkan::open_test_device_with_forced_render_area_granularity(
+                    features, forced,
+                )?
+            }
+        };
         let cache = PipelineCache::new(&device, None)?;
         let backend = VulkanDrawBackend::new(&cache, &programs::registered_programs())?;
         Ok(Self {
             dual_source,
+            render_areas,
             device,
             messenger,
             backend,
@@ -136,12 +155,29 @@ fn on_test_device<Tested>(
     dual_source: DualSourceBlending,
     test: impl FnOnce(&mut TestDevice) -> Result<Tested, VulkanTestFailure>,
 ) -> Result<Tested, VulkanTestFailure> {
+    on_test_device_with(dual_source, RenderAreas::Reported, test)
+}
+
+fn on_test_device_with_render_areas<Tested>(
+    render_areas: RenderAreas,
+    test: impl FnOnce(&mut TestDevice) -> Result<Tested, VulkanTestFailure>,
+) -> Result<Tested, VulkanTestFailure> {
+    on_test_device_with(DualSourceBlending::Requested, render_areas, test)
+}
+
+fn on_test_device_with<Tested>(
+    dual_source: DualSourceBlending,
+    render_areas: RenderAreas,
+    test: impl FnOnce(&mut TestDevice) -> Result<Tested, VulkanTestFailure>,
+) -> Result<Tested, VulkanTestFailure> {
     let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
     let test_device = match shared.take() {
-        Some(kept) if kept.dual_source == dual_source => shared.insert(kept),
+        Some(kept) if kept.dual_source == dual_source && kept.render_areas == render_areas => {
+            shared.insert(kept)
+        }
         replaced => {
             drop(replaced);
-            shared.insert(TestDevice::new(dual_source)?)
+            shared.insert(TestDevice::new(dual_source, render_areas)?)
         }
     };
     let tested = test(test_device);

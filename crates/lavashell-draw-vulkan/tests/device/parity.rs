@@ -19,7 +19,7 @@ use std::sync::Arc;
 pub(super) const HDR_BOUND: f64 = 0.02;
 const PQ_CODE_STEPS: f64 = 1023.0;
 
-fn solid(r: u8, g: u8, b: u8, a: u8) -> Paint {
+pub(super) fn solid(r: u8, g: u8, b: u8, a: u8) -> Paint {
     Paint::solid(WorkingColor::from_srgb_u8(r, g, b, a))
 }
 
