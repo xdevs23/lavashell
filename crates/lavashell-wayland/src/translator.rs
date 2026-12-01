@@ -66,6 +66,31 @@ pub struct Wayland {
     presentation: Option<PresentationFeedbackSource>,
 }
 
+impl Wayland {
+    fn bind(
+        connection: Connection,
+        globals: GlobalList,
+        queue: EventQueue<Translator>,
+    ) -> Result<Self, ConnectionError> {
+        let qh = queue.handle();
+        Ok(Self {
+            protocols: SurfaceProtocols::bind(&globals, &qh),
+            focus_grabs: Grabs::bind(&globals, &qh),
+            data_devices: bind_optional(
+                WlDataDeviceManager::interface().name,
+                DataDeviceManagerState::bind(&globals, &qh),
+            ),
+            compositor: CompositorState::bind(&globals, &qh)
+                .map_err(ConnectionError::BindCompositor)?,
+            shm: Shm::bind(&globals, &qh).map_err(ConnectionError::BindShm)?,
+            presentation: PresentationFeedbackSource::bind(&globals, &qh),
+            globals,
+            queue,
+            connection,
+        })
+    }
+}
+
 impl Platform for Wayland {
     type Setup = Arc<Store>;
     type Error = Error;
@@ -76,13 +101,12 @@ impl Platform for Wayland {
         let connection = Connection::connect_to_env().map_err(ConnectionError::Connect)?;
         let (globals, queue) =
             registry_queue_init::<Translator>(&connection).map_err(ConnectionError::ReadGlobals)?;
-        let qh = queue.handle();
-        let presentation = PresentationFeedbackSource::bind(&globals, &qh);
+        let wayland = Self::bind(connection, globals, queue)?;
         let host = HostFacts {
-            outputs: advertised_outputs(&globals),
-            reports_presentation: presentation.is_some(),
+            outputs: advertised_outputs(&wayland.globals),
+            reports_presentation: wayland.presentation.is_some(),
         };
-        let display = NativeDisplay::new(WaylandDisplay::new(connection.backend()));
+        let display = NativeDisplay::new(WaylandDisplay::new(wayland.connection.backend()));
         let Selected {
             name,
             value: backend,
@@ -94,21 +118,6 @@ impl Platform for Wayland {
                 message_chain(failure)
             );
         }
-        let wayland = Self {
-            protocols: SurfaceProtocols::bind(&globals, &qh),
-            focus_grabs: Grabs::bind(&globals, &qh),
-            data_devices: bind_optional(
-                WlDataDeviceManager::interface().name,
-                DataDeviceManagerState::bind(&globals, &qh),
-            ),
-            compositor: CompositorState::bind(&globals, &qh)
-                .map_err(ConnectionError::BindCompositor)?,
-            shm: Shm::bind(&globals, &qh).map_err(ConnectionError::BindShm)?,
-            presentation,
-            globals,
-            queue,
-            connection,
-        };
         Ok(lavashell_platform::Connection {
             platform: wayland,
             backend: Some(backend),
