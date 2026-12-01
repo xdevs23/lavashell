@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::prelude::*;
 use lavashell_core::view::CompositionError;
+use lavashell_ids::UniqueId;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -8,23 +9,11 @@ use std::{
     rc::Rc,
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct HolderId(u64);
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HolderId(UniqueId);
 
-impl HolderId {
-    fn following(self) -> Self {
-        Self(self.0 + 1)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Generation(u64);
-
-impl Generation {
-    fn following(self) -> Self {
-        Self(self.0 + 1)
-    }
-}
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Generation(UniqueId);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ViewTypeId(pub u64);
@@ -58,7 +47,6 @@ struct Holder<K> {
 struct PoolState<K> {
     holders: Vec<Holder<K>>,
     stats: RecyclerStats,
-    next: HolderId,
 }
 
 pub(crate) struct HolderPool<K>(Rc<RefCell<PoolState<K>>>);
@@ -74,7 +62,6 @@ impl<K> Default for HolderPool<K> {
         Self(Rc::new(RefCell::new(PoolState {
             holders: Vec::new(),
             stats: RecyclerStats::default(),
-            next: HolderId::default(),
         })))
     }
 }
@@ -132,20 +119,18 @@ impl<K: Clone + Eq + Hash> PoolState<K> {
     fn rebind(&mut self, slot: usize, key: &K) -> usize {
         self.stats.rebound += 1;
         let holder = &mut self.holders[slot];
-        holder.generation = holder.generation.following();
+        holder.generation = Generation(UniqueId::new());
         holder.key = Some(key.clone());
         slot
     }
 
     fn create(&mut self, key: &K, kind: ViewTypeId) -> usize {
-        let id = self.next;
-        self.next = id.following();
         self.stats.created += 1;
         self.holders.push(Holder {
-            id,
+            id: HolderId(UniqueId::new()),
             kind,
             key: Some(key.clone()),
-            generation: Generation::default(),
+            generation: Generation(UniqueId::new()),
         });
         self.holders.len() - 1
     }
@@ -186,8 +171,8 @@ impl<K: Clone + Eq + Hash> HolderPool<K> {
             bindings.push(RecycledItem {
                 index,
                 key,
-                holder: holder.id,
-                generation: holder.generation,
+                holder: holder.id.clone(),
+                generation: holder.generation.clone(),
                 size: size(index),
             });
         }
@@ -198,3 +183,6 @@ impl<K: Clone + Eq + Hash> HolderPool<K> {
         Ok(bindings)
     }
 }
+
+#[cfg(test)]
+mod tests;

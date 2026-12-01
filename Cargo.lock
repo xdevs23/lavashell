@@ -3012,6 +3012,7 @@ name = "lavashell-components"
 version = "0.1.0"
 dependencies = [
  "lavashell-core",
+ "lavashell-ids",
  "lavashell-test-fixtures",
  "thiserror 2.0.21",
 ]

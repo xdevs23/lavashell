@@ -185,7 +185,7 @@ fn recycler_rebinds_a_bounded_pool_and_clears_old_item_memory() -> Result<(), Te
                     remembered, item.key,
                     "rebound holders must not retain another item's state"
                 );
-                log.borrow_mut().push((item.index, item.holder));
+                log.borrow_mut().push((item.index, item.holder.clone()));
                 ui.spacer(item.size.width, item.size.height, Modifier::new());
             },
         );

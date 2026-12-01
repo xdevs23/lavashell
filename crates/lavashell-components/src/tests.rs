@@ -4,7 +4,7 @@ use lavashell_core::accessibility::AccessibleNode;
 use lavashell_core::animation::SpringError;
 use lavashell_core::frame::FrameTime;
 use lavashell_core::ui::{NodeTag, ViewTag};
-use lavashell_core::view::press_and_release_at;
+use lavashell_core::view::{CompositionError, press_and_release_at};
 use lavashell_test_fixtures::{FrameFailure, RecordedScene, WithoutFailures};
 use std::iter::repeat_n;
 use std::time::Duration;
@@ -30,6 +30,8 @@ pub(crate) enum TestError {
     NotExported(&'static str),
     #[error("the test recorded no {0}")]
     NothingRecorded(&'static str),
+    #[error("the holders of the test could not be bound")]
+    Composition(#[from] CompositionError),
 }
 
 struct HalfEmMetrics;
