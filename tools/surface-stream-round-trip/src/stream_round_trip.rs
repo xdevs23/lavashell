@@ -17,6 +17,7 @@ use ndk::media::image_reader::{AcquireResult, Image, ImageFormat, ImageReader};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
@@ -93,13 +94,14 @@ impl StreamRoundTrip {
         display: HostDisplay,
         configuration: HostConfiguration,
         animation_speed: AnimationSpeed,
+        cache_directory: Option<PathBuf>,
     ) -> Result<Self, NativeMethodError> {
         let (width, height) = sizes.default_lengths();
         let (target, target_events) = TargetReader::new(width, height)?;
         let window = (target.reader.window()).map_err(NativeMethodError::CreateTarget)?;
         let size = Size::from_px(width.px(), height.px(), display.density);
         let host = AospHost::new(display, configuration, animation_speed);
-        let run = Run::start(host, size, target_events)?;
+        let run = Run::start(host, size, target_events, cache_directory)?;
         run.host.surface_created(NativeWindow::new(window));
         run.show(Pane::Empty);
         target
@@ -347,13 +349,14 @@ fn serve_pane(
     size: Size,
     requested: Receiver<Pane>,
     events: mpsc::Sender<TargetEvent>,
+    cache_directory: Option<PathBuf>,
 ) -> Result<(), NativeMethodError> {
     let delivered = move |left_out| {
         let _closed_target_awaits_no_pane = events.send(TargetEvent::PaneShown(left_out));
     };
     host.serve(|link| {
         let app = pane_app(size, requested, delivered).map_err(NativeMethodError::AddWindow)?;
-        lavashell::run(app, link).map_err(NativeMethodError::Run)
+        lavashell::run(app, link, cache_directory).map_err(NativeMethodError::Run)
     })
     .map_err(NativeMethodError::Serve)?
 }
@@ -363,12 +366,14 @@ impl Run {
         host: AospHost,
         size: Size,
         target_events: mpsc::Sender<TargetEvent>,
+        cache_directory: Option<PathBuf>,
     ) -> Result<Self, NativeMethodError> {
         let (requested, panes) = mailbox();
         let served = host.clone();
         let thread = (thread::Builder::new().name("round trip".to_owned()))
             .spawn(move || {
-                let outcome = serve_pane(served, size, panes, target_events.clone());
+                let outcome =
+                    serve_pane(served, size, panes, target_events.clone(), cache_directory);
                 let _round_trip_left = target_events.send(TargetEvent::RunEnded(outcome));
             })
             .map_err(NativeMethodError::SpawnRun)?;

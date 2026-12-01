@@ -106,6 +106,9 @@ pub enum Error {
     #[error("cannot read the animator duration scale setting or whether animators are enabled")]
     ReadAnimatorScale(#[source] jni::errors::Error),
     #[cfg(target_os = "android")]
+    #[error("cannot read the cache directory of the Context")]
+    ReadCacheDirectory(#[source] jni::errors::Error),
+    #[cfg(target_os = "android")]
     #[error(transparent)]
     ConvertAnimatorDurationScale(UnusableDurationScale),
     #[error("{}", in_order(.0))]

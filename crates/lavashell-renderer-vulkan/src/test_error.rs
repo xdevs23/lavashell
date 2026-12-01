@@ -39,6 +39,8 @@ pub(crate) enum TestError {
     #[error(transparent)]
     Draw(#[from] lavashell_draw::DrawError),
     #[error(transparent)]
+    PixelImage(#[from] lavashell_core::prelude::PixelImageError),
+    #[error(transparent)]
     ImageFile(#[from] lavashell_draw_image::ImageFileError),
     #[error(transparent)]
     Buffer(#[from] lavashell_vulkan::BufferError),

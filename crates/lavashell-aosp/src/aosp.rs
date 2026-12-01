@@ -6,10 +6,11 @@ use crate::native_window::NativeWindow;
 use crate::output::DISPLAY;
 use crate::presentation::{AospBackend, AospPresentation};
 use crate::streams::AospStreams;
-use lavashell_platform::{Capability, Connection, HostFacts, Platform};
+use lavashell_platform::{Capability, Connection, HostFacts, PipelineCacheFile, Platform};
 use lavashell_renderer_vulkan::{VulkanBackend, VulkanRenderer};
 use lavashell_store::Store;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub struct Aosp {
@@ -19,6 +20,7 @@ pub struct Aosp {
 pub struct AospSetup {
     pub link: HostLink,
     pub registered: Arc<Store>,
+    pub cache_directory: Option<PathBuf>,
 }
 
 impl Platform for Aosp {
@@ -27,7 +29,13 @@ impl Platform for Aosp {
     type Backend = AospBackend;
     type Control = NativeWindow;
 
-    fn connect(AospSetup { link, registered }: AospSetup) -> Result<Connection<Self>, AospError> {
+    fn connect(
+        AospSetup {
+            link,
+            registered,
+            cache_directory,
+        }: AospSetup,
+    ) -> Result<Connection<Self>, AospError> {
         let backend: AospBackend =
             VulkanBackend::new(AospPresentation, registered, |gpu: &VulkanRenderer| {
                 HardwareBufferImporter::new(gpu).map(AospStreams::new)
@@ -41,6 +49,7 @@ impl Platform for Aosp {
                 reports_presentation: false,
             },
             clock,
+            pipeline_cache: cache_directory.map(PipelineCacheFile::in_directory),
         })
     }
 

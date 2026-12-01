@@ -3649,6 +3649,7 @@ dependencies = [
  "lavashell-test-fixtures",
  "lavashell-test-platform",
  "lavashell-vulkan",
+ "log",
  "ndk",
  "num-traits",
  "rustix",

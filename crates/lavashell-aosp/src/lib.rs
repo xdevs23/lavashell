@@ -47,7 +47,7 @@ pub use error::Error;
 pub use hardware_buffer::{HardwareBufferMemory, PropertiesError};
 pub use host::{AospError, AospHost, FrameTimeline, HostLink, RunEnded, WatchError};
 #[cfg(target_os = "android")]
-pub use host_jni::{animation_speed_of, configuration_of, display_of};
+pub use host_jni::{animation_speed_of, cache_directory_of, configuration_of, display_of};
 pub use input::{
     HistoricalPositions, MotionEvent, PixelPosition, TouchAction, TouchPointer, TouchPositions,
 };

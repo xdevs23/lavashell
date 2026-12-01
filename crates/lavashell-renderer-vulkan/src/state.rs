@@ -23,7 +23,7 @@ use lavashell_platform::{
 use lavashell_renderer::{DamageMode, Painter, StreamBackend};
 use lavashell_store::Store;
 use lavashell_vulkan::OfferedDevice;
-use pipeline_cache::PersistedPipelineCache;
+use pipeline_cache::{PersistedPipelineCache, StoredPipelineCache};
 use present::FrameInputs;
 use scene_source::SceneImages;
 use std::collections::BTreeMap;
@@ -43,7 +43,7 @@ pub struct RendererState<C: SurfaceControl, S = NoStreams> {
     gpu: VulkanRenderer,
     streams: S,
     damage: DamageMode,
-    _pipeline_cache: Option<PersistedPipelineCache>,
+    pipeline_cache: Option<PersistedPipelineCache>,
 }
 
 impl<C: SurfaceControl> RendererState<C> {
@@ -75,13 +75,13 @@ impl<C: SurfaceControl, S: StreamBackend<Gpu = VulkanRenderer, Import = ForeignI
             .map_err(StateError::CreatePainter)?;
         let mut offered = Store::default();
         offered.layer(|layer: &mut OfferedDevice| layer.offer(Arc::clone(gpu.device())));
-        if let Some(file) = &setup.pipeline_cache {
-            PersistedPipelineCache::offer(file, &mut offered);
+        let stored = (setup.pipeline_cache.clone()).map(StoredPipelineCache::read);
+        if let Some(stored) = &stored {
+            stored.offer(&mut offered);
         }
         let selected = select_backend::<PresentingBackend>(registered, &offered)
             .map_err(StateError::SelectDrawBackend)?;
-        let pipeline_cache = (setup.pipeline_cache.clone())
-            .and_then(|file| PersistedPipelineCache::of_offered(file, &offered, gpu.device()));
+        let pipeline_cache = stored.and_then(|stored| stored.open(&offered, gpu.device()));
         painter.time_passes_on(selected.value.pass_timing());
         let streams = streams(&gpu).map_err(StartError::Streams)?;
         Ok(Self {
@@ -92,7 +92,7 @@ impl<C: SurfaceControl, S: StreamBackend<Gpu = VulkanRenderer, Import = ForeignI
             gpu,
             streams,
             damage: setup.damage,
-            _pipeline_cache: pipeline_cache,
+            pipeline_cache,
         })
     }
 
@@ -240,6 +240,7 @@ impl<C: SurfaceControl, S: RendererStreams> SurfaceRenderer<C, VulkanWindow, S>
             surfaces,
             gpu,
             streams,
+            pipeline_cache,
             ..
         } = self;
         let attached = attached_mut(surfaces, surface)?;
@@ -254,6 +255,9 @@ impl<C: SurfaceControl, S: RendererStreams> SurfaceRenderer<C, VulkanWindow, S>
         let (drawn, streams) = streams.draw(gpu, painter, shown, |device| {
             attached.present(device, backend.as_mut(), inputs)
         });
+        if let Some(cache) = pipeline_cache {
+            cache.flush();
+        }
         DrawError::combine(drawn, streams)
     }
 

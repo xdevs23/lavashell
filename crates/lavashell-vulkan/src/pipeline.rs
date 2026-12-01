@@ -320,6 +320,7 @@ impl GraphicsPipeline {
             .first()
             .copied()
             .ok_or(PipelineError::NoPipeline)?;
+        spec.cache.count_built_pipeline();
         Ok(Arc::new(Self {
             handle,
             layout: layout.clone(),

@@ -25,7 +25,6 @@ pub(crate) struct RendererChoices {
     pub painter: Option<PainterSetup>,
     pub frame_timing: FrameTiming,
     pub damage: DamageMode,
-    pub pipeline_cache: Option<PipelineCacheFile>,
     pub register_fonts: FontRegistration,
 }
 
@@ -36,19 +35,22 @@ impl RendererChoices {
             painter: None,
             frame_timing: FrameTiming::Off,
             damage: DamageMode::Tracked,
-            pipeline_cache: PipelineCacheFile::in_user_cache(),
             register_fonts: Box::new(Ok),
         }
     }
 
-    pub fn into_setup(self, system_fonts: SystemFonts) -> Result<RendererSetup, Error> {
+    pub fn into_setup(
+        self,
+        system_fonts: SystemFonts,
+        pipeline_cache: Option<PipelineCacheFile>,
+    ) -> Result<RendererSetup, Error> {
         Ok(RendererSetup {
             fonts: (self.register_fonts)(Fonts::new(system_fonts))?,
             text: self.text,
             painter: self.painter,
             frame_timing: self.frame_timing,
             damage: self.damage,
-            pipeline_cache: self.pipeline_cache,
+            pipeline_cache,
         })
     }
 }

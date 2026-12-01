@@ -400,6 +400,17 @@ fn a_pipeline_cache_reads_back_bytes_that_a_new_cache_of_the_device_starts_from(
 }
 
 #[test]
+fn a_pipeline_cache_counts_each_pipeline_built_through_it() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    assert_eq!(fixture.cache.pipelines_built(), 0);
+    let _first = fixture.masked()?;
+    assert_eq!(fixture.cache.pipelines_built(), 1);
+    let _second = fixture.masked()?;
+    assert_eq!(fixture.cache.pipelines_built(), 2);
+    Ok(())
+}
+
+#[test]
 fn pipeline_cache_bytes_of_another_device_or_cut_short_do_not_count_as_written_for_this_one()
 -> Result<(), TestError> {
     let fixture = fixture()?;

@@ -32,8 +32,8 @@ use crate::window_requests::{WindowRequestRoute, route_window_request};
 use actors::{ActorSetup, ActorStops, Actors, AttachedSurfaces};
 use lavashell_actor::{Clock, Closed, Merge, MergeEffect, Outlet, Sender};
 use lavashell_platform::{
-    Backend, Capability, HostFacts, PlatformEvent, PlatformRequest, RenderedPlatform, Reports,
-    SessionLockRequest,
+    Backend, Capability, HostFacts, PipelineCacheFile, PlatformEvent, PlatformRequest,
+    RenderedPlatform, Reports, SessionLockRequest,
 };
 use lavashell_renderer::SystemFonts;
 use lavashell_renderer::text::Shaper;
@@ -156,6 +156,7 @@ pub(crate) struct Connected<P: RenderedPlatform> {
     pub(crate) backend: Option<P::Backend>,
     pub(crate) host: HostFacts,
     pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) pipeline_cache: Option<PipelineCacheFile>,
 }
 
 impl<P: RenderedPlatform> ViewActor<P> {
@@ -171,6 +172,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
             backend,
             host,
             clock,
+            pipeline_cache,
         } = connected;
         let redraw = choose_redraw(&setup, (backend.as_ref()).is_some_and(Backend::shows_scene));
         let RuntimeSetup {
@@ -188,8 +190,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
             messages,
             drags,
         } = setup;
-        let renderer_setup =
-            (renderer_choices.into_setup(system_fonts)).map_err(RunError::RegisterFonts)?;
+        let renderer_setup = (renderer_choices.into_setup(system_fonts, pipeline_cache))
+            .map_err(RunError::RegisterFonts)?;
         let fonts = renderer_setup.fonts.clone();
         let actor_setup = ActorSetup {
             backend,

@@ -1750,6 +1750,7 @@
           "lavashell-test-fixtures",
           "lavashell-test-platform",
           "lavashell-vulkan",
+          "log",
           "ndk",
           "num-traits",
           "rustix",
@@ -3392,7 +3393,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "engine": "4140c4ef190bc5de44d1c26d361610f9d9b522902cbd5cce397faa879b2d411d"
+      "engine": "a4d32a1905b04d318e755508be45fabad33744c8fadd99f04e3ac4e31c515df6"
     }
   },
   "engineLock": {
@@ -3543,6 +3544,7 @@
           "ash",
           "jni",
           "lavashell-test-platform",
+          "log",
           "ndk",
           "num-traits",
           "rustix",

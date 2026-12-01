@@ -9,8 +9,8 @@ use ::jni::objects::{JIntArray, JLongArray, JObject, JPrimitiveArray, TypeArray}
 use ::jni::sys::{jboolean, jfloat, jint, jlong};
 use ::jni::{Env, EnvUnowned, JValue, jni_mangle, jni_sig, jni_str};
 use lavashell_aosp::{
-    BufferSizes, StreamFormat, animation_speed_of, configuration_of, display_of, motion_event_of,
-    surface_of_window,
+    BufferSizes, StreamFormat, animation_speed_of, cache_directory_of, configuration_of,
+    display_of, motion_event_of, surface_of_window,
 };
 use lavashell_core::platform::{AnimationSpeed, GestureThresholds, SystemPalettes};
 use lavashell_core::prelude::PixelSize;
@@ -18,6 +18,7 @@ use lavashell_error_chain::message_chain;
 use lavashell_vulkan::ForeignFormat;
 use ndk::hardware_buffer::{HardwareBuffer, HardwareBufferRef};
 use ndk::media::image_reader::ImageFormat;
+use std::path::PathBuf;
 use std::time::Duration;
 
 macro_rules! native_methods {
@@ -44,9 +45,16 @@ native_methods! {
                 configuration_of(env, &context).map_err(NativeMethodError::ReadConfiguration)?;
             let animation_speed =
                 animation_speed_of(env, &context).map_err(NativeMethodError::ReadAnimationSpeed)?;
+            let cache_directory = cache_directory_or_none(env, &context);
             let format = to_stream_format(format)?;
-            let round_trip =
-                StreamRoundTrip::new(sizes, format, display, configuration, animation_speed)?;
+            let round_trip = StreamRoundTrip::new(
+                sizes,
+                format,
+                display,
+                configuration,
+                animation_speed,
+                cache_directory,
+            )?;
             with_round_trips(|round_trips| round_trips.insert(round_trip))
         })
     }
@@ -222,6 +230,19 @@ fn throw(env: &mut Env<'_>, failure: &NativeMethodError) -> ::jni::errors::Resul
         Ok(()) | Err(::jni::errors::Error::JavaException) => Ok(()),
         Err(error) => Err(error),
     }
+}
+
+fn cache_directory_or_none(env: &mut Env<'_>, context: &JObject<'_>) -> Option<PathBuf> {
+    cache_directory_of(env, context)
+        .inspect_err(|failure| {
+            env.exception_clear();
+            log::warn!(
+                "the round trip keeps no pipeline cache; the cause: {}",
+                message_chain(failure)
+            );
+        })
+        .ok()
+        .flatten()
 }
 
 fn with_round_trip<T>(

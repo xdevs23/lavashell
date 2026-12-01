@@ -2,11 +2,13 @@
 use crate::{Device, Error};
 use ash::vk;
 use lavashell_actor::lock_ignoring_poison;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub struct PipelineCache {
     device: Arc<Device>,
     handle: vk::PipelineCache,
+    pipelines_built: AtomicU64,
 }
 
 #[derive(Default)]
@@ -30,6 +32,7 @@ impl PipelineCache {
         Ok(Arc::new(Self {
             device: device.clone(),
             handle,
+            pipelines_built: AtomicU64::new(0),
         }))
     }
 
@@ -45,8 +48,17 @@ impl PipelineCache {
         &self.device
     }
 
+    #[must_use]
+    pub fn pipelines_built(&self) -> u64 {
+        self.pipelines_built.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn handle(&self) -> vk::PipelineCache {
         self.handle
+    }
+
+    pub(crate) fn count_built_pipeline(&self) {
+        let _count_before = self.pipelines_built.fetch_add(1, Ordering::Relaxed);
     }
 }
 

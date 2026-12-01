@@ -114,10 +114,7 @@ pub(crate) fn runtime_setup(surfaces: Vec<SurfaceSetup>) -> RuntimeSetup {
         surfaces,
         panels_per_output: None,
         session_lock: None,
-        renderer: RendererChoices {
-            pipeline_cache: None,
-            ..RendererChoices::new()
-        },
+        renderer: RendererChoices::new(),
         run_end: RunEnd::default(),
         preference_overrides: PreferenceOverrides::default(),
         input_filter: None,
@@ -307,6 +304,7 @@ impl Platform for StandIn {
                 backend,
                 host,
                 clock: Arc::new(SystemClock::start()),
+                pipeline_cache: None,
             }),
             Scenario::Unreachable => Err(StandInError::Unreachable),
         }

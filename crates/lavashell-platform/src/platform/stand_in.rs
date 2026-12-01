@@ -16,6 +16,7 @@ impl<P: Platform> Connection<P> {
                 reports_presentation: false,
             },
             clock: Arc::new(SystemClock::start()),
+            pipeline_cache: None,
         }
     }
 }
