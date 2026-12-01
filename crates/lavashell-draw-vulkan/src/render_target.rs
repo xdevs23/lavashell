@@ -43,7 +43,7 @@ impl CanvasBackend<RenderTarget> for VulkanDrawBackend {
         let output = OutputImage::of(target, &resources.device)?;
         let extent = target.extent();
         plan.check_target_extent(PixelExtent::new(extent.width, extent.height)?)?;
-        let surface = match self.renders.entry(target.key()) {
+        let surface = match self.renders.entry(target.key().clone()) {
             Entry::Occupied(known) => known.into_mut(),
             Entry::Vacant(missing) => {
                 let state = SurfaceState::new(&resources.device, &resources.pipelines, extent)?;
@@ -76,7 +76,7 @@ impl CanvasBackend<RenderTarget> for VulkanDrawBackend {
         resources.draw(plan, &mut frame, root)
     }
 
-    fn retire(&mut self, surface: SurfaceKey) {
+    fn retire(&mut self, surface: &SurfaceKey) {
         self.retire_surface(surface);
     }
 }

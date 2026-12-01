@@ -140,7 +140,7 @@ fn gradient_kinds() -> Result<Vec<GradientKind>, DrawError> {
 impl ExternalImage {
     fn source(&self, filter: ImageFilter) -> ImageSource {
         ImageSource::External {
-            image: self.id,
+            image: self.id.clone(),
             crop: self.crop.clone(),
             color: self.color,
             filter,
@@ -564,7 +564,7 @@ fn failure_on<Target>(
     test_device: &mut TestDevice,
     target: &mut Target,
     plan: &ExecutionPlan,
-    key: SurfaceKey,
+    key: &SurfaceKey,
 ) -> Option<DrawError>
 where
     VulkanDrawBackend: CanvasBackend<Target>,
@@ -593,19 +593,19 @@ fn failure_of(
             for image in &inputs.external {
                 target
                     .external_mut()
-                    .bind(image.id, image.host_pixels.clone());
+                    .bind(image.id.clone(), image.host_pixels.clone());
             }
-            let key = target.key();
-            Ok(failure_on(test_device, &mut target, &plan, key))
+            let key = target.key().clone();
+            Ok(failure_on(test_device, &mut target, &plan, &key))
         }
         TargetKind::Render => {
             let mut target =
                 held_render_target(&test_device.device, extent, WORKING_OUTPUT, [0.0; 4])?;
             for image in &inputs.external {
-                target.bind_external(image.id, image.bound.clone());
+                target.bind_external(image.id.clone(), image.bound.clone());
             }
-            let key = target.key();
-            Ok(failure_on(test_device, &mut target, &plan, key))
+            let key = target.key().clone();
+            Ok(failure_on(test_device, &mut target, &plan, &key))
         }
     }
 }

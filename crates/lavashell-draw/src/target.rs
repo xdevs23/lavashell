@@ -41,8 +41,8 @@ impl HostTarget {
     }
 
     #[must_use]
-    pub const fn key(&self) -> SurfaceKey {
-        self.key
+    pub const fn key(&self) -> &SurfaceKey {
+        &self.key
     }
 
     #[must_use]

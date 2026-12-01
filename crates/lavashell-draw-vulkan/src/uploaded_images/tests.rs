@@ -95,7 +95,7 @@ impl Surface {
     }
 
     fn held_images(&self) -> usize {
-        (self.backend.renders.get(&self.target.key()))
+        (self.backend.renders.get(self.target.key()))
             .map_or(0, |surface| surface.state.images.uploaded().images.len())
     }
 }

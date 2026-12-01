@@ -216,7 +216,7 @@ impl CanvasBackend<HostTarget> for ReferenceBackend {
         Ok(completed(start, &counts, target, readback))
     }
 
-    fn retire(&mut self, _surface_state_lives_in_the_target: SurfaceKey) {}
+    fn retire(&mut self, _surface_state_lives_in_the_target: &SurfaceKey) {}
 }
 
 struct DirectWalk<'p> {

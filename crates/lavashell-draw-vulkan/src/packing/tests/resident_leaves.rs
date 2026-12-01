@@ -108,7 +108,7 @@ fn a_frame_that_fails_before_its_submission_leaves_the_resident_leaves_as_the_la
     let crop = PixelExtent::new(4, 4)?;
     let unbound_image = ImageBrush {
         image: ImageSource::External {
-            image: unbound,
+            image: unbound.clone(),
             crop: crop.pixel_range(),
             color: ExternalColor {
                 alpha: ExternalAlpha::Premultiplied,
@@ -170,7 +170,7 @@ fn a_resident_leaf_is_packed_again_when_the_external_image_it_draws_is_bound_at_
     let leaf = session.record_retained(|leaf| {
         leaf.draw_image(ImageBrush {
             image: ImageSource::External {
-                image,
+                image: image.clone(),
                 crop: crop.pixel_range(),
                 color: ExternalColor {
                     alpha: ExternalAlpha::Premultiplied,
@@ -193,7 +193,7 @@ fn a_resident_leaf_is_packed_again_when_the_external_image_it_draws_is_bound_at_
             },
             &[texels.concat().as_slice()],
         )?;
-        target.bind_external(image, bound);
+        target.bind_external(image.clone(), bound);
         let mut draft = session.begin(extent);
         draft.draw(|frame| frame.place_retained(&leaf));
         planner.plan_into(draft.finish_borrowed(), &mut plan)?;

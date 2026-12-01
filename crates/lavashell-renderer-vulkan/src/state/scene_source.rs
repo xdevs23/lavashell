@@ -24,7 +24,7 @@ pub(super) struct ShownScene {
 impl ShownScene {
     pub fn frame(&self) -> SceneFrame {
         SceneFrame {
-            image: self.image,
+            image: self.image.clone(),
             generation: self.scene.generation,
             color: SCENE_COLOR,
         }
@@ -43,7 +43,7 @@ impl SceneImages {
     pub fn shown(&self) -> Option<ShownScene> {
         let scene = self.mailbox.as_ref()?.latest()?;
         Some(ShownScene {
-            image: self.image,
+            image: self.image.clone(),
             scene,
         })
     }

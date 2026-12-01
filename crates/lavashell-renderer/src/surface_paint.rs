@@ -24,7 +24,7 @@ pub enum SurfaceContents {
     Outdated,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneFrame {
     pub image: ExternalImageId,
     pub generation: u64,
@@ -37,7 +37,7 @@ pub struct FrameRequest<'a> {
     pub scaled_viewport: ScaledViewport,
     pub time: FrameTime,
     pub snapshot: &'a SceneSnapshot,
-    pub scene: Option<SceneFrame>,
+    pub scene: Option<&'a SceneFrame>,
     pub streams: &'a StreamFrames,
 }
 

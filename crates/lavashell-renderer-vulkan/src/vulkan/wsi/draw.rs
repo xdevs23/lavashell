@@ -37,7 +37,7 @@ impl SurfaceTarget {
             Some(chain) if !self.stale && chain.requested_size == size => Ok(chain),
             old => {
                 if let Some(old) = &old {
-                    backend.retire(old.key);
+                    backend.retire(&old.key);
                 }
                 let chain = self.create_chain(backend, size, old)?;
                 self.stale = false;
@@ -64,7 +64,7 @@ impl SurfaceTarget {
         };
         let acquired_fit = acquired.fit();
         let color_space = chain.swapchain.request().format.color_space;
-        let mut target = RenderTarget::presenting(chain.key, acquired, color_space);
+        let mut target = RenderTarget::presenting(chain.key.clone(), acquired, color_space);
         let painted = draw(backend, &mut target).map_err(Error::DrawFrame)?;
         let finished = target.into_presentation().map_err(Error::FinishDrawing)?;
         self.presentation = self.presentation.after_submission(presentation_time);

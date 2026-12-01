@@ -34,7 +34,7 @@ pub struct SurfaceFrame<'a> {
     pub damage: Option<Rect>,
     pub clear: Color,
     pub outline: Option<&'a Arc<PathData>>,
-    pub scene: Option<SceneFrame>,
+    pub scene: Option<&'a SceneFrame>,
     pub streams: &'a StreamFrames,
     pub sequence: u64,
 }

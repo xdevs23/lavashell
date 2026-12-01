@@ -204,7 +204,7 @@ impl VulkanRenderer {
         *external = ExternalPixels::default();
         for bound in imports {
             let pixels = ImageHandle::new(bound.import.acquire()).ok_or(TestError::ImageIds)?;
-            external.bind(bound.image, pixels);
+            external.bind(bound.image.clone(), pixels);
         }
         let kept_pixels = || Ok::<_, Infallible>(SurfaceContents::Current);
         let plan = (painter.plan_frame(&mut self.paint, request, kept_pixels))

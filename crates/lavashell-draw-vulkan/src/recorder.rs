@@ -387,15 +387,18 @@ impl<'frame> Recorder<'frame> {
             set.write_sampled_image(MASK_BINDING, view, SampledLayout::ShaderReadOnly)
                 .map_err(&bind)?;
         }
-        match run.image {
+        match &run.image {
             Some(ImageTexture::Uploaded(image)) => {
-                let view = self.images.uploaded().view(image)?;
+                let view = self.images.uploaded().view(*image)?;
                 set.write_sampled_image(IMAGE_BINDING, view, SampledLayout::ShaderReadOnly)
                     .map_err(&bind)?;
             }
             Some(ImageTexture::External { image, .. }) => {
-                let bound = (self.externals.get(&image))
-                    .ok_or(VulkanDrawError::ExternalImageNotHeld { image })?;
+                let bound = (self.externals.get(image)).ok_or_else(|| {
+                    VulkanDrawError::ExternalImageNotHeld {
+                        image: image.clone(),
+                    }
+                })?;
                 set.write_combined_image(
                     EXTERNAL_BINDING,
                     bound.view(),

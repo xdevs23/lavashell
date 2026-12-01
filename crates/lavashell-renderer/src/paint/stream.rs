@@ -39,10 +39,10 @@ impl StreamFrames {
         color: ExternalColor,
     ) -> ExternalImageId {
         let external = (self.bound.get(&image.stream))
-            .map_or_else(ExternalImageId::unique, |bound| bound.image.image);
+            .map_or_else(ExternalImageId::unique, |bound| bound.image.image.clone());
         let frame = BoundFrame {
             image: BoundStreamImage {
-                image: external,
+                image: external.clone(),
                 crop,
                 color,
             },

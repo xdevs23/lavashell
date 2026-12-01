@@ -70,8 +70,8 @@ impl VulkanDrawBackend {
         FRAMES_IN_FLIGHT
     }
 
-    fn retire_surface(&mut self, surface: SurfaceKey) {
-        let _released_with_its_images: Option<HostSurface> = self.hosts.remove(&surface);
-        let _released_with_its_output: Option<RenderSurface> = self.renders.remove(&surface);
+    fn retire_surface(&mut self, surface: &SurfaceKey) {
+        let _released_with_its_images: Option<HostSurface> = self.hosts.remove(surface);
+        let _released_with_its_output: Option<RenderSurface> = self.renders.remove(surface);
     }
 }

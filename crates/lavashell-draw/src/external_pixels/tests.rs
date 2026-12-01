@@ -30,7 +30,7 @@ fn an_external_image_samples_the_pixels_bound_to_it_until_it_is_unbound()
     let (image, pixels) = (ExternalImageId::unique(), handle()?);
     let mut external = ExternalPixels::default();
     let source = ImageSource::External {
-        image,
+        image: image.clone(),
         crop: pixels.pixels().extent().pixel_range(),
         color: DECODED_BY_THE_HOST,
         filter: ImageFilter::Nearest,
@@ -39,9 +39,9 @@ fn an_external_image_samples_the_pixels_bound_to_it_until_it_is_unbound()
         external.handle_of(&source),
         Err(DrawError::UnboundExternalImage(unbound)) if unbound == image
     ));
-    external.bind(image, pixels.clone());
+    external.bind(image.clone(), pixels.clone());
     assert_eq!(external.handle_of(&source)?, &pixels);
-    external.unbind(image);
+    external.unbind(&image);
     assert!(external.handle_of(&source).is_err());
     Ok(())
 }
@@ -61,7 +61,7 @@ fn a_decoded_image_samples_its_own_pixels() -> Result<(), BindingTestFailure> {
 fn a_crop_reaching_past_the_bound_pixels_is_refused() -> Result<(), BindingTestFailure> {
     let (image, pixels) = (ExternalImageId::unique(), handle()?);
     let mut external = ExternalPixels::default();
-    external.bind(image, pixels);
+    external.bind(image.clone(), pixels);
     let wider_than_bound = ImageSource::External {
         image,
         crop: PixelRange {

@@ -41,8 +41,8 @@ impl<C: SurfaceControl> AttachedSurface<C> {
         } = inputs;
         let physical = (frame.scaled_viewport.buffer_size()).map_err(StateError::BufferSize)?;
         let bound: Vec<_> = (imports.iter())
-            .map(|bound| (bound.image, bound.import.bound()))
-            .chain(scene.map(|shown| (shown.image, shown.scene.content.bound().clone())))
+            .map(|bound| (bound.image.clone(), bound.import.bound()))
+            .chain(scene.map(|shown| (shown.image.clone(), shown.scene.content.bound().clone())))
             .collect();
         let scene = scene.map(ShownScene::frame);
         let request = FrameRequest {
@@ -50,7 +50,7 @@ impl<C: SurfaceControl> AttachedSurface<C> {
             scaled_viewport: frame.scaled_viewport,
             time: frame.time,
             snapshot,
-            scene,
+            scene: scene.as_ref(),
             streams,
         };
         let Self {

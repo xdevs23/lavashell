@@ -8,10 +8,10 @@ use crate::{
 };
 use ash::vk;
 use lavashell_ids::{ExternalImageId, SurfaceKey};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::sync::Arc;
 
-pub type ExternalBindings = BTreeMap<ExternalImageId, BoundExternalImage>;
+pub type ExternalBindings = HashMap<ExternalImageId, BoundExternalImage>;
 
 pub struct RenderTarget {
     key: SurfaceKey,
@@ -70,7 +70,7 @@ impl RenderTarget {
                 acquired,
                 stage: PresentingStage::Acquired,
             },
-            external: BTreeMap::new(),
+            external: HashMap::new(),
             _lent_by: None,
         }
     }
@@ -96,7 +96,7 @@ impl RenderTarget {
                 exit,
                 stage: HostedStage::Signaled(ready),
             },
-            external: BTreeMap::new(),
+            external: HashMap::new(),
             _lent_by: None,
         })
     }
@@ -110,8 +110,8 @@ impl RenderTarget {
     }
 
     #[must_use]
-    pub const fn key(&self) -> SurfaceKey {
-        self.key
+    pub const fn key(&self) -> &SurfaceKey {
+        &self.key
     }
 
     pub(crate) fn image(&self) -> &Arc<Image> {
@@ -210,7 +210,7 @@ impl Recording {
             } => return Err(Error::RenderTargetDrawn),
         };
         self.render_target = Some(TrackedRenderTarget {
-            key: target.key,
+            key: target.key.clone(),
             image: target.image.clone(),
             resting,
         });
@@ -292,7 +292,7 @@ impl Recorded {
             image: image.clone(),
             color_space,
             sync: TargetSync::Kept { resting, ready },
-            external: BTreeMap::new(),
+            external: HashMap::new(),
             _lent_by: lent_by,
         };
         Ok((submitted, target))
@@ -302,7 +302,7 @@ impl Recorded {
         mut self,
         target: &mut RenderTarget,
     ) -> Result<Submitted, Error> {
-        if self.render_target.take() != Some(target.key) {
+        if self.render_target.take().as_ref() != Some(&target.key) {
             return Err(Error::RenderTargetNotTracked);
         }
         match &mut target.sync {

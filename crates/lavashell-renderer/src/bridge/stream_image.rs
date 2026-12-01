@@ -21,7 +21,7 @@ pub(super) fn record(
     let bound = streams.image_of(image)?;
     leaf.draw_image(ImageBrush {
         image: ImageSource::External {
-            image: bound.image,
+            image: bound.image.clone(),
             crop: bound.crop.clone(),
             color: bound.color,
             filter: ImageFilter::Linear,

@@ -56,7 +56,7 @@ impl Packing<'_> {
                     image, crop, color, ..
                 },
                 ExternalImages::Bound(bindings),
-            ) => self.bound(brush, (*image, crop, *color), bindings, paint_from_local),
+            ) => self.bound(brush, (image, crop, *color), bindings, paint_from_local),
         }
     }
 
@@ -115,12 +115,12 @@ impl Packing<'_> {
     fn bound(
         &mut self,
         brush: &ImageBrush,
-        (image, crop, color): (ExternalImageId, &PixelRange, ExternalColor),
+        (image, crop, color): (&ExternalImageId, &PixelRange, ExternalColor),
         bindings: &ExternalBindings,
         paint_from_local: AffineTransform,
     ) -> Result<PackedPaint, DrawError> {
         let bound: &BoundExternalImage =
-            (bindings.get(&image)).ok_or(DrawError::UnboundExternalImage(image))?;
+            (bindings.get(image)).ok_or_else(|| DrawError::UnboundExternalImage(image.clone()))?;
         let sampling = bound.sampler().sampling();
         let extent = bound.view().image().extent();
         let codes = [
@@ -134,13 +134,16 @@ impl Packing<'_> {
             range_words(crop),
             [extent.width, extent.height, filtering(sampling).code(), 0],
         ])?;
-        self.data.external_uses.push(image);
+        self.data.external_uses.push(image.clone());
         self.read_bound(image);
         Ok(PackedPaint {
             paint: [BrushKind::Image.code(), at, 0, 0],
             color: [0.0; 4],
             from_local: brush.image_from(paint_from_local)?,
-            image: Some(ImageTexture::External { image, sampling }),
+            image: Some(ImageTexture::External {
+                image: image.clone(),
+                sampling,
+            }),
         })
     }
 }

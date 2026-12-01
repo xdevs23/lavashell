@@ -102,8 +102,8 @@ impl SurfaceTarget {
     }
 
     #[must_use]
-    pub fn drawn_key(&self) -> Option<SurfaceKey> {
-        self.chain.as_ref().map(|chain| chain.key)
+    pub fn drawn_key(&self) -> Option<&SurfaceKey> {
+        self.chain.as_ref().map(|chain| &chain.key)
     }
 
     #[must_use]

@@ -118,7 +118,7 @@ impl Surface {
     }
 
     fn pages(&self) -> impl Iterator<Item = &super::PageImage> {
-        (self.backend.renders.get(&self.target.key()))
+        (self.backend.renders.get(self.target.key()))
             .into_iter()
             .flat_map(|surface| surface.state.images.glyphs().pages.values())
     }

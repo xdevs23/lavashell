@@ -148,7 +148,7 @@ pub struct Stream<S> {
 impl<I> BoundImport<I> {
     fn shared(&self) -> Self {
         Self {
-            image: self.image,
+            image: self.image.clone(),
             import: Rc::clone(&self.import),
         }
     }

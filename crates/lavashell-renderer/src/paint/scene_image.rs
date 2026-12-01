@@ -6,7 +6,7 @@ use lavashell_draw::{
 };
 
 pub(super) fn record(
-    scene: SceneFrame,
+    scene: &SceneFrame,
     extent: PixelExtent,
     dp_to_output: AffineTransform,
     leaf: &mut LeafDraft,
@@ -14,7 +14,7 @@ pub(super) fn record(
     let pixels = PixelRect::from_extent(extent);
     leaf.draw_image(ImageBrush {
         image: ImageSource::External {
-            image: scene.image,
+            image: scene.image.clone(),
             crop: extent.pixel_range(),
             color: scene.color,
             filter: ImageFilter::Linear,

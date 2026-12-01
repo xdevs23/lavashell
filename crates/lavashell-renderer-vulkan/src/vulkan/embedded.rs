@@ -16,7 +16,6 @@ pub struct EmbeddedVulkanRenderer {
     pub device_name: String,
 }
 
-#[derive(Clone, Copy)]
 struct HostSurface {
     key: SurfaceKey,
     extent: vk::Extent2D,
@@ -60,7 +59,7 @@ impl EmbeddedVulkanRenderer {
 
     pub fn forget_host_images(&mut self) {
         if let Some(surface) = self.surface.take() {
-            self.backend.retire(surface.key);
+            self.backend.retire(&surface.key);
         }
     }
 
@@ -69,14 +68,14 @@ impl EmbeddedVulkanRenderer {
         let changed =
             |surface: &mut HostSurface| surface.extent != extent || surface.format != format;
         if let Some(earlier) = self.surface.take_if(changed) {
-            self.backend.retire(earlier.key);
+            self.backend.retire(&earlier.key);
         }
         let surface = self.surface.get_or_insert_with(|| HostSurface {
             key: SurfaceKey::unique(),
             extent,
             format,
         });
-        surface.key
+        surface.key.clone()
     }
 }
 

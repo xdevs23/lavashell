@@ -69,16 +69,19 @@ impl Packing<'_> {
         });
     }
 
-    pub(super) fn read_bound(&mut self, image: ExternalImageId) {
+    pub(super) fn read_bound(&mut self, image: &ExternalImageId) {
         let sampled = self.bound_sampling(image);
-        self.read(LeafInput::Bound { image, sampled });
+        self.read(LeafInput::Bound {
+            image: image.clone(),
+            sampled,
+        });
     }
 
-    fn bound_sampling(&self, image: ExternalImageId) -> Option<(vk::Extent2D, ExternalSampling)> {
+    fn bound_sampling(&self, image: &ExternalImageId) -> Option<(vk::Extent2D, ExternalSampling)> {
         let ExternalImages::Bound(bindings) = self.root.external else {
             return None;
         };
-        let bound = bindings.get(&image)?;
+        let bound = bindings.get(image)?;
         Some((bound.view().image().extent(), bound.sampler().sampling()))
     }
 
@@ -92,7 +95,7 @@ impl Packing<'_> {
             LeafInput::Image { source, used } => self
                 .handle_of(source)
                 .is_some_and(|handle| *handle == used.handle),
-            LeafInput::Bound { image, sampled } => self.bound_sampling(*image) == *sampled,
+            LeafInput::Bound { image, sampled } => self.bound_sampling(image) == *sampled,
         }
     }
 
@@ -117,7 +120,7 @@ impl Packing<'_> {
         for input in inputs {
             match input {
                 LeafInput::Image { used, .. } => self.data.image_uses.push(used.clone()),
-                LeafInput::Bound { image, .. } => self.data.external_uses.push(*image),
+                LeafInput::Bound { image, .. } => self.data.external_uses.push(image.clone()),
                 LeafInput::Shape { .. }
                 | LeafInput::OutlineClips { .. }
                 | LeafInput::Mask { .. } => {}

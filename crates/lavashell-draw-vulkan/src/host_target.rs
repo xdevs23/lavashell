@@ -34,7 +34,7 @@ impl CanvasBackend<HostTarget> for VulkanDrawBackend {
         let extent = target.extent();
         plan.check_target_extent(extent)?;
         let resources = &mut self.resources;
-        let surface = match self.hosts.entry(target.key()) {
+        let surface = match self.hosts.entry(target.key().clone()) {
             Entry::Occupied(known) => known.into_mut(),
             Entry::Vacant(missing) => {
                 let size = vk::Extent2D {
@@ -63,7 +63,7 @@ impl CanvasBackend<HostTarget> for VulkanDrawBackend {
         resources.draw(plan, &mut frame, root)
     }
 
-    fn retire(&mut self, surface: SurfaceKey) {
+    fn retire(&mut self, surface: &SurfaceKey) {
         self.retire_surface(surface);
     }
 }

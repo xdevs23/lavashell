@@ -56,7 +56,7 @@ impl StreamBackend for BoundStreams {
     ) -> (T, Result<(), Error>) {
         let imports = (self.imports.iter())
             .map(|bound| BoundImport {
-                image: bound.image,
+                image: bound.image.clone(),
                 import: Rc::clone(&bound.import),
             })
             .collect();

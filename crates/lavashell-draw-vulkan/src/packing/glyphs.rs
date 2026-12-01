@@ -122,7 +122,7 @@ impl Packing<'_> {
             range: self.target,
             coverage: coverage_of(slot.format),
             mask: Some(AtlasPage::of(&slot)),
-            image: draw.image,
+            image: draw.image.clone(),
             instances,
         });
         Ok(())
@@ -161,7 +161,7 @@ impl Packing<'_> {
             range: self.target,
             coverage: Coverage::Shared,
             mask: None,
-            image: draw.image,
+            image: draw.image.clone(),
             instances,
         });
         Ok(())

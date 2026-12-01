@@ -227,12 +227,12 @@ fn lies_within_the_decodings_its_reconstruction_reaches(
 }
 
 fn external_plan(
-    image: ExternalImageId,
+    image: &ExternalImageId,
     draw: &ExternalDraw,
 ) -> Result<ExecutionPlan, VulkanTestFailure> {
     let brush = ImageBrush {
         image: ImageSource::External {
-            image,
+            image: image.clone(),
             crop: draw.crop.clone(),
             color: draw.color,
             filter: draw.filter,
@@ -252,7 +252,7 @@ fn drawn_on_vulkan(
     draw: &ExternalDraw,
 ) -> Result<WorkingImage, VulkanTestFailure> {
     let image = ExternalImageId::unique();
-    let plan = external_plan(image, draw)?;
+    let plan = external_plan(&image, draw)?;
     draw_into_held_target(draw.target, [0.0; 4], |backend, target| {
         let bound = encoded.bound(target.device())?;
         target.bind_external(image, bound);
@@ -266,7 +266,7 @@ fn drawn_on_reference(
     draw: &ExternalDraw,
 ) -> Result<WorkingImage, VulkanTestFailure> {
     let image = ExternalImageId::unique();
-    let plan = external_plan(image, draw)?;
+    let plan = external_plan(&image, draw)?;
     let mut host = HostTarget::new(draw.target, OutputColorSpace::WorkingRgba16F);
     host.external_mut().bind(image, decoded);
     let mut reference = ReferenceBackend::new(ReferencePrecision::WorkingRgba16F);
@@ -391,10 +391,10 @@ fn an_external_image_bound_for_one_frame_of_a_kept_render_target_is_unbound_in_t
         ExternalAlpha::Premultiplied,
     )?;
     let image = ExternalImageId::unique();
-    let plan = external_plan(image, &draw)?;
+    let plan = external_plan(&image, &draw)?;
     let refusal = draw_into_held_target(draw.target, [0.0; 4], |backend, target| {
         let bound = rgba.encoded().bound(target.device())?;
-        target.bind_external(image, bound);
+        target.bind_external(image.clone(), bound);
         let _bound_frame = backend.execute_plan(target, &plan, ReadbackRequest::None)?;
         Ok(backend
             .execute_plan(target, &plan, ReadbackRequest::None)

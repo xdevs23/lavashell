@@ -88,7 +88,7 @@ pub trait CanvasBackend<Target>: Send {
         readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError>;
 
-    fn retire(&mut self, surface: SurfaceKey);
+    fn retire(&mut self, surface: &SurfaceKey);
 }
 
 pub trait SurfaceBackend<Target, SurfaceFormat>: CanvasBackend<Target> {

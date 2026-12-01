@@ -234,23 +234,23 @@ impl BatchRuns<'_> {
         if instances.is_empty() {
             return;
         }
-        let shading = match (mask, image) {
+        let shading = match (mask, &image) {
             (None, None) => Shading::Built(Brushing::Shape),
             (Some(_), None) => Shading::Built(Brushing::Glyph),
             (None, Some(ImageTexture::Uploaded(_))) => Shading::Built(Brushing::Image),
             (Some(_), Some(ImageTexture::Uploaded(_))) => Shading::Built(Brushing::GlyphImage),
             (None, Some(ImageTexture::External { sampling, .. })) => {
-                Shading::External(ExternalBrushing::Image, sampling)
+                Shading::External(ExternalBrushing::Image, *sampling)
             }
             (Some(_), Some(ImageTexture::External { sampling, .. })) => {
-                Shading::External(ExternalBrushing::GlyphImage, sampling)
+                Shading::External(ExternalBrushing::GlyphImage, *sampling)
             }
         };
         let route = self.dual_source.route(self.mode, coverage);
         let last_of_this_batch = self.runs.len() > self.first_of_batch;
         match self.runs.last_mut() {
             Some(GeometryRun::Draw(last))
-                if (last.route, last.mask, last.image) == (route, mask, image)
+                if (last.route, last.mask, &last.image) == (route, mask, &image)
                     && (last_of_this_batch || !route.reads_destination()) =>
             {
                 last.instances.end = instances.end;

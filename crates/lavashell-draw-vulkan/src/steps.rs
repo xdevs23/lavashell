@@ -14,7 +14,7 @@ pub(crate) enum Shading {
     External(ExternalBrushing, ExternalSampling),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ImageTexture {
     Uploaded(ImageKey),
     External {

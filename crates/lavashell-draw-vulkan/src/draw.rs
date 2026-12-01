@@ -290,9 +290,10 @@ fn bound_externals(
         return Ok(FrameExternals::new());
     };
     (uses.iter())
-        .map(|&image| {
-            let bound = (bindings.get(&image)).ok_or(DrawError::UnboundExternalImage(image))?;
-            Ok((image, bound.clone()))
+        .map(|image| {
+            let bound = (bindings.get(image))
+                .ok_or_else(|| DrawError::UnboundExternalImage(image.clone()))?;
+            Ok((image.clone(), bound.clone()))
         })
         .collect()
 }
