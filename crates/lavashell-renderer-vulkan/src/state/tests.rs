@@ -275,6 +275,34 @@ fn each_shown_draw_prepares_requests_and_reports_its_present_in_order() -> Resul
 }
 
 #[test]
+fn a_draw_at_an_empty_size_reports_an_empty_surface_without_presenting() -> Result<(), TestError> {
+    let events = RecordedEvents::default();
+    let mut state = state()?;
+    attach_recording(&mut state, &events)?;
+    let surface_state = SurfaceState::default();
+    let empty = Viewport::new(Size::new(Dp::new(0.0), Dp::new(0.0)), Density::ONE);
+    let frame = PresentFrame {
+        scaled_viewport: ScaledViewport {
+            viewport: empty,
+            scale: PixelScale::SQUARE,
+        },
+        ..frame(1, &surface_state)
+    };
+    assert_eq!(
+        state.draw(SURFACE, frame, &scene()?)?.outcome,
+        FrameOutcome::EmptySurface
+    );
+    assert_eq!(
+        events.take(),
+        [
+            Event::Prepare(empty),
+            Event::AfterPresent(FrameOutcome::EmptySurface),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_surface_attaches_once_and_draws_no_more_once_retired() -> Result<(), TestError> {
     let events = RecordedEvents::default();
     let mut state = state()?;

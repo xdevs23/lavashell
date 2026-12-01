@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{DrawnFrame, SkippedFrame};
+use super::DrawnFrame;
 use crate::Error;
-use lavashell_core::prelude::PixelSize;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,13 +45,9 @@ impl PresentationTime {
 
 pub(super) fn before_acquisition<T>(
     policy: PresentationPolicy,
-    size: PixelSize,
     time: Option<PresentationTime>,
     acquire: impl FnOnce() -> Result<DrawnFrame<T>, Error>,
 ) -> Result<DrawnFrame<T>, Error> {
-    if size.width == 0 || size.height == 0 {
-        return Ok(DrawnFrame::Skipped(SkippedFrame::EmptySize));
-    }
     policy.check(time)?;
     acquire()
 }

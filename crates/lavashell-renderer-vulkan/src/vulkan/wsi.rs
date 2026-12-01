@@ -29,7 +29,6 @@ pub(crate) enum DrawnFrame<T> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SkippedFrame {
-    EmptySize,
     ImageNotReady,
     ChainOutOfDate,
 }
@@ -37,7 +36,7 @@ pub(crate) enum SkippedFrame {
 impl SkippedFrame {
     pub(crate) fn outcome(self) -> FrameOutcome {
         match self {
-            Self::EmptySize | Self::ImageNotReady => FrameOutcome::Pending,
+            Self::ImageNotReady => FrameOutcome::Pending,
             Self::ChainOutOfDate => FrameOutcome::Stale,
         }
     }

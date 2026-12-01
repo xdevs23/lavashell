@@ -18,6 +18,7 @@ pub struct PresentFrame<'a> {
 pub enum FrameOutcome {
     Shown,
     Pending,
+    EmptySurface,
     Stale,
 }
 

@@ -489,6 +489,7 @@ fn a_closed_surface_ignores_later_reports() {
 
 mod app_timed;
 mod commits;
+mod empty_surface;
 mod pending;
 mod unrendered;
 mod wakes;

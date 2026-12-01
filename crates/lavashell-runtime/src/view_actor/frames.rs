@@ -416,7 +416,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 view.invalidate();
                 return;
             }
-            FrameOutcome::Pending => return,
+            FrameOutcome::Pending | FrameOutcome::EmptySurface => return,
         }
         view.record_presentation(start.timing.presentation);
         if let Some(observer) = &mut self.observers.frame_report

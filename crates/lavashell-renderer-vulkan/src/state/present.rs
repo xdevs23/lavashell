@@ -59,34 +59,38 @@ impl<C: SurfaceControl> AttachedSurface<C> {
             paint,
             ..
         } = self;
-        let drawn = (painter.plan_frame(paint, request, || target.contents(physical)))
-            .map_err(FrameError::Plan)
-            .and_then(|plan| {
-                let readback = control.readback();
-                let drawn = gpu.draw_in(
-                    target,
-                    backend,
-                    physical,
-                    frame.present_at,
-                    |backend, target| {
-                        for (id, image) in bound {
-                            target.bind_external(id, image);
-                        }
-                        control.before_present(&frame);
-                        backend.execute_plan(target, plan, readback)
-                    },
-                );
-                drawn.map_err(FrameError::Draw)
-            });
-        let outcome = (drawn.and_then(|drawn| match drawn {
-            DrawnFrame::Skipped(skipped) => Ok(skipped.outcome()),
-            DrawnFrame::Drawn { outcome, painted } => {
-                painter.record_gpu_timings(surface, &painted.timings);
-                (control.painted(&frame, &painted.readback))
-                    .map(|()| outcome)
-                    .map_err(FrameError::Control)
-            }
-        }))
+        let outcome = if physical.width == 0 || physical.height == 0 {
+            Ok(FrameOutcome::EmptySurface)
+        } else {
+            (painter.plan_frame(paint, request, || target.contents(physical)))
+                .map_err(FrameError::Plan)
+                .and_then(|plan| {
+                    let readback = control.readback();
+                    let drawn = gpu.draw_in(
+                        target,
+                        backend,
+                        physical,
+                        frame.present_at,
+                        |backend, target| {
+                            for (id, image) in bound {
+                                target.bind_external(id, image);
+                            }
+                            control.before_present(&frame);
+                            backend.execute_plan(target, plan, readback)
+                        },
+                    );
+                    drawn.map_err(FrameError::Draw)
+                })
+                .and_then(|drawn| match drawn {
+                    DrawnFrame::Skipped(skipped) => Ok(skipped.outcome()),
+                    DrawnFrame::Drawn { outcome, painted } => {
+                        painter.record_gpu_timings(surface, &painted.timings);
+                        (control.painted(&frame, &painted.readback))
+                            .map(|()| outcome)
+                            .map_err(FrameError::Control)
+                    }
+                })
+        }
         .inspect_err(|_| paint.invalidate());
         let draw_failures = painter.take_draw_failures();
         let outcome = outcome?;

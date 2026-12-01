@@ -42,3 +42,54 @@ fn the_state_of_an_unrendered_frame_starts_committing_before_the_next_frame() ->
     assert_eq!(second.sequence, first.sequence + 1);
     Ok(())
 }
+
+#[test]
+fn without_a_refresh_a_moving_undrawn_surface_waits_without_a_wake_after_an_unrendered_frame()
+-> TestResult {
+    let mut script = Script::opened(Redraw::OnChange);
+    let first = script.drawn_at(0, wants(ViewState::Changed, None))?;
+    assert!(starts_commit(&script.at(1, unrendered(first))));
+    assert!(script.at(1, published(Some(ms(3)))).is_empty());
+    assert!(script.at(2, built(first.sequence)).is_empty());
+    for millis in [3, 4, 5] {
+        assert!(
+            script
+                .at(millis, wants(ViewState::Unchanged, None))
+                .is_empty()
+        );
+    }
+    assert_eq!(script.next_wake_at(5), None);
+    assert_eq!(script.wakes, []);
+    Ok(())
+}
+
+#[test]
+fn a_moving_undrawn_surface_renders_once_a_refresh_after_unrendered_frames() -> TestResult {
+    let mut script = Script::opened(Redraw::OnChange);
+    assert!(script.at(0, output_refresh(Some(ms(10)))).is_empty());
+    let first = script.drawn_at(0, wants(ViewState::Changed, None))?;
+    assert!(starts_commit(&script.at(1, unrendered(first))));
+    assert!(script.at(1, SchedulerInput::Committed(WINDOW)).is_empty());
+    assert!(script.at(1, published(Some(ms(3)))).is_empty());
+    assert!(script.at(2, built(first.sequence)).is_empty());
+    for millis in [3, 5, 9] {
+        assert!(
+            script
+                .at(millis, wants(ViewState::Unchanged, None))
+                .is_empty()
+        );
+    }
+    let second = script.render_at(10, wants(ViewState::Unchanged, None))?;
+    assert!(starts_commit(&script.at(11, unrendered(second))));
+    assert!(script.at(11, SchedulerInput::Committed(WINDOW)).is_empty());
+    for millis in [12, 15, 19] {
+        assert!(
+            script
+                .at(millis, wants(ViewState::Unchanged, None))
+                .is_empty()
+        );
+    }
+    let third = script.render_at(20, wants(ViewState::Unchanged, None))?;
+    assert_eq!(third.sequence, second.sequence + 1);
+    Ok(())
+}

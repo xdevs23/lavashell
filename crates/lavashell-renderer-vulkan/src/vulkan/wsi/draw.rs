@@ -17,7 +17,7 @@ impl SurfaceTarget {
         presentation_time: Option<PresentationTime>,
         draw: impl FnOnce(&mut PresentingBackend, &mut RenderTarget) -> Result<T, DrawError>,
     ) -> Result<DrawnFrame<T>, Error> {
-        super::present::before_acquisition(self.presentation, size, presentation_time, || {
+        super::present::before_acquisition(self.presentation, presentation_time, || {
             let mut chain = self.current_chain(backend, size)?;
             let drawn = self.draw_chain(&mut chain, backend, presentation_time, draw);
             self.chain = Some(chain);

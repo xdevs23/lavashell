@@ -245,6 +245,15 @@ fn a_pending_frame_leaves_the_view_unchanged_for_the_scheduler_to_draw_again() -
 }
 
 #[test]
+fn a_frame_of_an_empty_surface_leaves_the_view_unchanged() -> TestResult {
+    assert_eq!(
+        view_state_after_a_render(FrameOutcome::EmptySurface)?,
+        ViewState::Unchanged
+    );
+    Ok(())
+}
+
+#[test]
 fn a_stale_frame_marks_the_view_changed() -> TestResult {
     assert_eq!(
         view_state_after_a_render(FrameOutcome::Stale)?,

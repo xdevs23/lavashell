@@ -180,6 +180,10 @@ impl Pacing {
                 self.undrawn = true;
                 None
             }
+            FrameOutcome::EmptySurface => {
+                self.leave_unrendered(None, commits_state);
+                None
+            }
         }
     }
 
@@ -230,13 +234,14 @@ impl Pacing {
 
     pub fn wake(&self, now: Duration) -> Option<Duration> {
         let change = self.next_change.map(|change| self.clock.start_for(change));
-        let refresh = match self.stage {
-            Stage::Unrendered { next_refresh } => next_refresh,
+        let (change, refresh) = match self.stage {
+            Stage::Unrendered { next_refresh: None } => (None, None),
+            Stage::Unrendered { next_refresh } => (change, next_refresh),
             Stage::Ready
             | Stage::Composing { .. }
             | Stage::Drawing { .. }
             | Stage::Shown
-            | Stage::Windowless => None,
+            | Stage::Windowless => (change, None),
         };
         [self.deadline, change, refresh]
             .into_iter()
