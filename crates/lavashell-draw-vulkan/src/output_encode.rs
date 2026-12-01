@@ -274,13 +274,16 @@ impl SurfaceOutput {
         let working = Arc::clone(&self.working);
         let pipeline = pipelines.pipeline(output.encoding())?;
         let framebuffer = &self.target_of(pipeline.render_pass(), target)?.framebuffer;
-        (recording.record_render_target_pass_over(framebuffer, area, |pass| {
+        let record = VulkanDrawError::at(BackendStep::RecordFrame);
+        let tiles = framebuffer.aligned_area(area).map_err(&record)?;
+        (recording.record_render_target_pass_over(framebuffer, tiles, |pass| {
+            pass.set_scissor(area)?;
             pass.bind_pipeline(pipeline)?;
             pass.bind_descriptor_sets(&[&working])?;
             pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
             pass.draw(3, 1, 0)
         }))
-        .map_err(VulkanDrawError::at(BackendStep::RecordFrame))?;
+        .map_err(record)?;
         Ok(())
     }
 
@@ -306,7 +309,10 @@ impl SurfaceOutput {
         };
         let record = VulkanDrawError::at(BackendStep::RecordFrame);
         (recording.transition(target, SAMPLED)).map_err(&record)?;
-        (recording.record_render_pass_over(root.target().loading(), area, |pass| {
+        let loading = root.target().loading();
+        let tiles = loading.aligned_area(area).map_err(&record)?;
+        (recording.record_render_pass_over(loading, tiles, |pass| {
+            pass.set_scissor(area)?;
             pass.bind_pipeline(pipeline)?;
             pass.bind_descriptor_sets(&[&pixels])?;
             pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;

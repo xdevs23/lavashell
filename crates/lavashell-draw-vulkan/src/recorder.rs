@@ -16,7 +16,7 @@ use crate::steps::{
 use crate::surface_state::{ScratchPair, SurfaceImages, TargetImage};
 use crate::texture_sets::TextureSet;
 use ash::vk;
-use lavashell_draw::PixelRange;
+use lavashell_draw::{PixelRange, WorkingTargetId};
 use lavashell_vulkan::{
     CopyExtent, CopyRegion, DescriptorSet, GraphicsPipeline, Image, ImageState, ImageView,
     QueueFamily, Recording, SampledLayout, ShaderStage,
@@ -48,6 +48,12 @@ struct BlurSource {
     origin: [i32; 2],
     size: [u32; 2],
     valid: [i32; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClearReach {
+    Range,
+    RenderArea,
 }
 
 struct PreparedDraw {
@@ -127,6 +133,17 @@ fn covering<'a>(ranges: impl IntoIterator<Item = &'a PixelRange>) -> Option<Pixe
 
 pub(crate) fn written_area(range: &PixelRange) -> Result<Option<vk::Rect2D>, VulkanDrawError> {
     covering([range]).as_ref().map(rect_of).transpose()
+}
+
+fn range_of(rect: vk::Rect2D) -> Result<PixelRange, VulkanDrawError> {
+    let unsigned = |value: i32| {
+        u32::try_from(value).map_err(VulkanDrawError::range(CountedValue::PixelCoordinate))
+    };
+    let (x, y) = (unsigned(rect.offset.x)?, unsigned(rect.offset.y)?);
+    Ok(PixelRange {
+        columns: x..x.saturating_add(rect.extent.width),
+        rows: y..y.saturating_add(rect.extent.height),
+    })
 }
 
 pub(crate) fn rect_of(range: &PixelRange) -> Result<vk::Rect2D, VulkanDrawError> {
@@ -211,7 +228,7 @@ impl<'frame> Recorder<'frame> {
         match start {
             Some(PassStart::Clear(cleared)) => {
                 self.valid[target] = Some(cleared.range.clone());
-                clear = Some(cleared);
+                clear = Some((cleared, ClearReach::of(target)));
             }
             Some(PassStart::OverHostPixels(cleared)) => {
                 self.valid[target] = Some(cleared.range.clone());
@@ -254,7 +271,7 @@ impl<'frame> Recorder<'frame> {
         &mut self,
         target: usize,
         pending: &mut Vec<PreparedDraw>,
-        clear: &mut Option<&PassClear>,
+        clear: &mut Option<(&PassClear, ClearReach)>,
     ) -> Result<(), VulkanDrawError> {
         if pending.is_empty() && clear.is_none() {
             return Ok(());
@@ -270,7 +287,17 @@ impl<'frame> Recorder<'frame> {
         destination: &Arc<Image>,
         range: &PixelRange,
     ) -> Result<(), VulkanDrawError> {
-        match copy_region(range) {
+        let Some(area) = written_area(range)? else {
+            return Ok(());
+        };
+        let (read, written) = (source.extent(), destination.extent());
+        let shared = vk::Extent2D {
+            width: read.width.min(written.width),
+            height: read.height.min(written.height),
+        };
+        let loading = &self.pipelines.working.loading;
+        let tiles = Self::recorded(loading.aligned_area(area, shared))?;
+        match copy_region(&range_of(tiles)?) {
             Some(region) => Self::recorded(self.recording.copy_image(source, destination, region)),
             None => Ok(()),
         }
@@ -474,7 +501,7 @@ impl<'frame> Recorder<'frame> {
         &mut self,
         target: usize,
         draws: &[PreparedDraw],
-        clear: Option<&PassClear>,
+        clear: Option<(&PassClear, ClearReach)>,
     ) -> Result<(), VulkanDrawError> {
         self.render_into(self.targets[target], draws, clear)
     }
@@ -483,13 +510,13 @@ impl<'frame> Recorder<'frame> {
         &mut self,
         image: &TargetImage,
         draws: &[PreparedDraw],
-        clear: Option<&PassClear>,
+        clear: Option<(&PassClear, ClearReach)>,
     ) -> Result<(), VulkanDrawError> {
         let whole = PixelRange {
             columns: 0..self.extent.width,
             rows: 0..self.extent.height,
         };
-        let cleared = clear.map(|clear| &clear.range);
+        let cleared = clear.map(|(clear, _reach)| &clear.range);
         let written = cleared
             .into_iter()
             .chain(draws.iter().map(|draw| &draw.writes));
@@ -499,12 +526,17 @@ impl<'frame> Recorder<'frame> {
         let area = rect_of(&area)?;
         self.passes += 1;
         self.draws += draws.len();
-        let partial_clear = clear
-            .filter(|clear| clear.range != whole && !is_empty(&clear.range))
-            .map(|clear| Ok::<_, VulkanDrawError>((clear.color, rect_of(&clear.range)?)))
-            .transpose()?;
+        let (cleared_area, attachment_clear) = match clear {
+            Some((clear, reach)) if reach == ClearReach::RenderArea || clear.range == whole => {
+                (Some(clear.color), None)
+            }
+            Some((clear, _reach)) if !is_empty(&clear.range) => {
+                (None, Some((clear.color, rect_of(&clear.range)?)))
+            }
+            Some(_) | None => (None, None),
+        };
         let draw_all = |pass: &mut lavashell_vulkan::RenderPassRecording<'_>| {
-            if let Some((color, rect)) = partial_clear {
+            if let Some((color, rect)) = attachment_clear {
                 pass.clear_attachment(color, rect)?;
             }
             for draw in draws {
@@ -518,12 +550,14 @@ impl<'frame> Recorder<'frame> {
             }
             Ok(())
         };
-        Self::recorded(match clear.filter(|clear| clear.range == whole) {
-            Some(clear) => {
-                self.recording
-                    .record_cleared_render_pass(image.clearing(), clear.color, draw_all)
-            }
-            None => (self.recording).record_render_pass_over(image.loading(), area, draw_all),
+        Self::recorded(if let Some(color) = cleared_area {
+            let clearing = image.clearing();
+            let area = Self::recorded(clearing.aligned_area(area))?;
+            (self.recording).record_cleared_render_pass_over(clearing, area, color, draw_all)
+        } else {
+            let loading = image.loading();
+            let area = Self::recorded(loading.aligned_area(area))?;
+            (self.recording).record_render_pass_over(loading, area, draw_all)
         })
     }
 
@@ -615,6 +649,7 @@ impl<'frame> Recorder<'frame> {
             rows: 0..size[1],
         };
         if let Some(area) = written_area(&written)? {
+            let area = Self::recorded(target.aligned_area(area))?;
             self.passes += 1;
             self.draws += 1;
             Self::recorded(
@@ -633,5 +668,15 @@ impl<'frame> Recorder<'frame> {
             size,
             valid: [0, 0, signed(size[0])?, signed(size[1])?],
         })
+    }
+}
+
+impl ClearReach {
+    const fn of(target: usize) -> Self {
+        if target == WorkingTargetId::ROOT.slot() {
+            Self::Range
+        } else {
+            Self::RenderArea
+        }
     }
 }
