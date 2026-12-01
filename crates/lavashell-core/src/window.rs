@@ -253,7 +253,7 @@ impl WindowHandle {
 
 impl PartialEq for WindowHandle {
     fn eq(&self, other: &Self) -> bool {
-        self.state == other.state
+        self.state == other.state && Weak::ptr_eq(&self.requests, &other.requests)
     }
 }
 
