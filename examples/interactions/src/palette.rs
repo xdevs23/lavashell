@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use lavashell::core::platform::COLOR_SCHEME;
 use lavashell::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,4 +36,5 @@ impl Palette {
     }
 }
 
-pub static PALETTE: Local<Palette> = Local::platform(|platform| Palette::of(platform.color_scheme));
+pub static PALETTE: Local<Palette> =
+    Local::following(|locals| Palette::of(locals.get(&COLOR_SCHEME)));

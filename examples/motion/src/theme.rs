@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use lavashell::core::platform::COLOR_SCHEME;
 use lavashell::prelude::*;
 use lavashell_example_support::{BODY, DISPLAY};
 
@@ -45,7 +46,8 @@ impl Palette {
     }
 }
 
-pub static PALETTE: Local<Palette> = Local::platform(|platform| Palette::of(platform.color_scheme));
+pub static PALETTE: Local<Palette> =
+    Local::following(|locals| Palette::of(locals.get(&COLOR_SCHEME)));
 
 pub fn body(ink: Color) -> TextStyle {
     TextStyle::new(BODY, 14.sp(), ink)

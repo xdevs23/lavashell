@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::look::{DAY, Heights, Look, NIGHT, Palette, Surface};
+use lavashell_core::platform::COLOR_SCHEME;
 use lavashell_core::prelude::{Color, ColorScheme, Local};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -82,4 +83,4 @@ impl KeyboardStyle {
 }
 
 pub static KEYBOARD_STYLE: Local<KeyboardStyle> =
-    Local::platform(|platform| KeyboardStyle::of(platform.color_scheme));
+    Local::following(|locals| KeyboardStyle::of(locals.get(&COLOR_SCHEME)));

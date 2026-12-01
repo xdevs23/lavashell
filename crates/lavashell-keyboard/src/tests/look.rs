@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::look::Heights;
+use lavashell_core::local::LocalReport;
+use lavashell_core::platform::COLOR_SCHEME;
 
 fn styled(style: KeyboardStyle) -> Result<Host, TestError> {
     let mut host = Host::styled(style)?;
@@ -54,6 +56,34 @@ fn without_a_style_the_keyboard_follows_the_color_scheme_of_the_platform() -> Re
     host.platform(|facts| facts.color_scheme = ColorScheme::Light);
     host.frame()?;
     assert_eq!(ink(&host.scene), day);
+    Ok(())
+}
+
+#[test]
+fn a_color_scheme_reported_by_the_host_reaches_the_style_of_the_keyboard() -> Result<(), TestError>
+{
+    let night = ink(&styled(KeyboardStyle::night())?.scene);
+    let day = ink(&styled(KeyboardStyle::day())?.scene);
+    let mut host = Host::on(settings(), lavashell_test_fixtures::facts())?;
+    host.start(TextHints::default(), "")?;
+    LocalReport::value(&COLOR_SCHEME, ColorScheme::Light).provide_to(&host.view);
+    host.frame()?;
+    assert_eq!(ink(&host.scene), day);
+    LocalReport::withdrawn(&COLOR_SCHEME).provide_to(&host.view);
+    host.frame()?;
+    assert_eq!(ink(&host.scene), night);
+    Ok(())
+}
+
+#[test]
+fn a_view_that_read_the_style_of_the_keyboard_frees_its_roots_once_dropped() -> Result<(), TestError>
+{
+    let mut host = Host::on(settings(), lavashell_test_fixtures::facts())?;
+    host.start(TextHints::default(), "")?;
+    let roots = host.view.watch_roots();
+    assert!(!roots.freed());
+    drop(host);
+    assert!(roots.freed());
     Ok(())
 }
 
