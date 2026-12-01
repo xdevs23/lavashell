@@ -83,7 +83,7 @@ impl Motion {
         {
             let mut track = animation.0.track.borrow_mut();
             track.timing.offset = track.elapsed();
-            track.now = self.0.now.get();
+            track.now = self.current();
             track.timing.start = track.now;
             track.timing.paused = track.timing.paused.map(|_| track.now);
         }

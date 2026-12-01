@@ -331,6 +331,20 @@ fn expired_host_can_rebind_without_losing_progress_or_pause() -> TestResult {
 }
 
 #[test]
+fn an_animation_bound_before_the_first_frame_starts_when_the_time_source_reads() -> TestResult {
+    let uptime = ms(36_000_000);
+    let host = Motion::default();
+    host.time_source(move || uptime);
+    let a = Animation::new(0.0_f64)?;
+    a.animate_to(100.0, Tween::new(ms(1000)))?;
+    host.bind(&a)?;
+    host.advance(uptime + ms(500));
+    assert!(a.is_running());
+    assert!(a.get() > 0.0 && a.get() < 100.0);
+    Ok(())
+}
+
+#[test]
 fn independently_paced_hosts_cannot_compete_for_one_track() -> TestResult {
     let a = Animation::new(0.0_f64)?;
     let first = Motion::default();
