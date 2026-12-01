@@ -46,6 +46,7 @@ pub mod prelude {
     pub use lavashell_runtime::layer_surface::LayerSurface;
     pub use lavashell_runtime::observers::{HostKey, KeyAction, KeyboardFocus};
     pub use lavashell_runtime::pipe_transfers::Error as PipeTransferError;
+    pub use lavashell_runtime::platform_facts::{Error as FactsError, FactsSender};
     pub use lavashell_runtime::session_lock::SessionLock;
     pub use lavashell_runtime::shape::WindowShape;
     pub use lavashell_runtime::view_actions::ViewActions;
