@@ -2,7 +2,10 @@
 use super::{ImageKey, ImageLevels, ImageUse, LevelPlace, UploadedImages};
 use crate::VulkanDrawBackend;
 use crate::pipelines::WORKING_FORMAT;
-use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
+use crate::staged_uploads::StagedBytes;
+use crate::test_device::{
+    DeviceTestFailure, copy_offset_alignment, create_render_target, open_test_device,
+};
 use ash::vk;
 use lavashell_draw::{
     CanvasBackend, DrawError, FramePlanner, FrameSession, FramesInFlight, ImageBrush, ImageHandle,
@@ -108,7 +111,13 @@ fn an_image_uploads_once_over_many_frames() -> Result<(), DeviceTestFailure> {
     }
     let texel_bytes =
         image.pixels().extent().pixel_count() * usize::try_from(WORKING_FORMAT.texel_bytes())?;
-    assert_eq!(first - again, texel_bytes);
+    let alignment = copy_offset_alignment(&surface.device, WORKING_FORMAT)?;
+    let padding_before_the_image = (first - again) - texel_bytes;
+    assert!(
+        padding_before_the_image < alignment,
+        "the image starts at the first multiple of {alignment} bytes after the words of the frame, \
+         but {padding_before_the_image} bytes of padding precede it"
+    );
     assert_eq!(surface.held_images(), 1);
     Ok(())
 }
@@ -138,7 +147,7 @@ fn a_failed_frame_drops_no_image_a_submitted_frame_left_held() -> Result<(), Dev
         handle: image,
     };
     let mut images = UploadedImages::default();
-    let mut staged = Vec::new();
+    let mut staged = StagedBytes::new(device.buffer_offset_alignment());
     let _copies = images.prepare(
         &device,
         std::slice::from_ref(&used),
@@ -173,7 +182,7 @@ fn an_image_stays_held_while_the_frame_that_drew_it_is_unfinished_and_goes_once_
         handle: image,
     };
     let mut images = UploadedImages::default();
-    let mut staged = Vec::new();
+    let mut staged = StagedBytes::new(device.buffer_offset_alignment());
     let _copies = images.prepare(
         &device,
         std::slice::from_ref(&used),

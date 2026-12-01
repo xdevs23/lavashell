@@ -2,6 +2,7 @@
 
 mod bound_external;
 mod buffer;
+mod buffer_offset_alignment;
 mod color_format;
 mod commands;
 mod debug_messenger;
@@ -53,6 +54,7 @@ mod tests;
 
 pub use bound_external::BoundExternalImage;
 pub use buffer::{Buffer, BufferDescription, BufferError, BufferMemoryKind, BufferUse, BufferUses};
+pub use buffer_offset_alignment::BufferOffsetAlignment;
 pub use color_format::ColorFormat;
 #[cfg(feature = "test-support")]
 pub use commands::ExternalEncoding;

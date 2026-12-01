@@ -6,7 +6,6 @@ use crate::error::{CountedValue, VulkanDrawError};
 use crate::glyph_pages::{AtlasPage, MaskUpload, color_format};
 use crate::records::{InstanceRecord, floats, rect_edges};
 use crate::shader_codes::{ShaderCode, ShapeKind};
-use crate::staged_uploads::stage_texels;
 use crate::steps::ImageTexture;
 use lavashell_draw::{
     AffineTransform, AtlasFormat, AtlasPlacement, AtlasSlot, DrawError, FillRule, GlyphDrawing,
@@ -174,7 +173,7 @@ impl Packing<'_> {
             GlyphMaskPixels::Rgba8(levels) => bytemuck::cast_slice(levels),
         };
         let format = color_format(slot.format);
-        let offset = stage_texels(&mut self.data.staged_bytes, format, texels)?;
+        let offset = self.data.staged_bytes.stage_texels(format, texels)?;
         self.data.mask_uploads.push(MaskUpload { slot, offset });
         Ok(())
     }

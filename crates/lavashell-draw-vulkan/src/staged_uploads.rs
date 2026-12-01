@@ -2,7 +2,9 @@
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::instance_space::ReservedSpace;
 use crate::recorder::SAMPLED;
-use lavashell_vulkan::{Buffer, BufferRangeCopy, ColorFormat, CopyRegion, Image, Recording};
+use lavashell_vulkan::{
+    Buffer, BufferOffsetAlignment, BufferRangeCopy, ColorFormat, CopyRegion, Image, Recording,
+};
 use std::sync::Arc;
 
 pub(crate) struct StagedCopy {
@@ -22,17 +24,55 @@ pub(crate) struct StagedUploads<'frame> {
     copies: Vec<StagedCopy>,
 }
 
-pub(crate) fn stage_texels(
-    staged: &mut Vec<u8>,
-    format: ColorFormat,
-    texels: &[u8],
-) -> Result<u64, VulkanDrawError> {
-    let out_of_range = VulkanDrawError::range(CountedValue::BufferBytes);
-    let texel_bytes = usize::try_from(format.texel_bytes()).map_err(&out_of_range)?;
-    staged.resize(staged.len().next_multiple_of(texel_bytes), 0);
-    let offset = u64::try_from(staged.len()).map_err(out_of_range)?;
-    staged.extend_from_slice(texels);
-    Ok(offset)
+pub(crate) struct StagedBytes {
+    bytes: Vec<u8>,
+    alignment: BufferOffsetAlignment,
+}
+
+impl StagedBytes {
+    pub(crate) const fn new(alignment: BufferOffsetAlignment) -> Self {
+        Self {
+            bytes: Vec::new(),
+            alignment,
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.bytes.clear();
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    pub(crate) fn stage_texels(
+        &mut self,
+        format: ColorFormat,
+        texels: &[u8],
+    ) -> Result<u64, VulkanDrawError> {
+        let out_of_range = VulkanDrawError::range(CountedValue::BufferBytes);
+        let alignment = (self.alignment.for_format(format))
+            .map_err(VulkanDrawError::at(BackendStep::UploadFrameData))?;
+        let alignment = usize::try_from(alignment.get()).map_err(&out_of_range)?;
+        let start = (self.bytes.len().checked_next_multiple_of(alignment)).ok_or(
+            VulkanDrawError::TooLarge {
+                value: CountedValue::BufferBytes,
+            },
+        )?;
+        self.bytes.resize(start, 0);
+        self.bytes.extend_from_slice(texels);
+        u64::try_from(start).map_err(out_of_range)
+    }
+}
+
+impl Extend<u8> for StagedBytes {
+    fn extend<Bytes: IntoIterator<Item = u8>>(&mut self, bytes: Bytes) {
+        self.bytes.extend(bytes);
+    }
 }
 
 impl<'frame> StagedUploads<'frame> {
@@ -74,3 +114,6 @@ impl<'frame> StagedUploads<'frame> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

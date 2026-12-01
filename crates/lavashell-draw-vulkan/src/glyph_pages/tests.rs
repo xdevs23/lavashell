@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::VulkanDrawBackend;
-use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
+use crate::test_device::{
+    DeviceTestFailure, copy_offset_alignment, create_render_target, open_test_device,
+};
 use ash::vk;
 use lavashell_draw::{
     CanvasBackend, DrawError, FramePlanner, FrameSession, GlyphFaceId, GlyphMaskKey, GlyphMaskKind,
@@ -9,7 +11,7 @@ use lavashell_draw::{
     SubpixelOrigin, VectorPoint, WorkingColor,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
-use lavashell_vulkan::{PipelineCache, RenderTarget};
+use lavashell_vulkan::{ColorFormat, PipelineCache, RenderTarget};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -46,15 +48,24 @@ fn keys(face: GlyphFaceId, glyphs: Range<u32>) -> Result<Vec<GlyphMaskKey>, Draw
         .collect()
 }
 
-fn mask_bytes(keys: &[GlyphMaskKey]) -> Result<usize, DeviceTestFailure> {
-    let mut bytes = 0;
+fn mask_texels(keys: &[GlyphMaskKey]) -> Result<Vec<usize>, DeviceTestFailure> {
+    let mut texels = Vec::new();
     for key in keys {
         let mask = RightTriangle
             .rasterize(key)
             .map_err(|failure| DrawError::RasterizeGlyph { key: *key, failure })?;
-        bytes += mask.map_or(0, |mask| mask.extent().pixel_count());
+        texels.extend(mask.map(|mask| mask.extent().pixel_count()));
     }
-    Ok(bytes)
+    Ok(texels)
+}
+
+fn mask_bytes(keys: &[GlyphMaskKey]) -> Result<usize, DeviceTestFailure> {
+    Ok(mask_texels(keys)?.into_iter().sum())
+}
+
+fn staged_mask_bytes(keys: &[GlyphMaskKey], alignment: usize) -> Result<usize, DeviceTestFailure> {
+    Ok((mask_texels(keys)?.into_iter())
+        .fold(0, |end, texels| end.next_multiple_of(alignment) + texels))
 }
 
 struct Surface {
@@ -144,7 +155,8 @@ fn a_mask_uploads_once_and_its_page_goes_once_every_frame_that_read_it_finished(
     let shown = keys(face, 0..4)?;
     let first = surface.draw(&shown)?;
     let again = surface.draw(&shown)?;
-    assert_eq!(first - again, mask_bytes(&shown)?);
+    let alignment = copy_offset_alignment(&device, ColorFormat::R8Unorm)?;
+    assert_eq!(first - again, staged_mask_bytes(&shown, alignment)?);
     assert!(surface.held_pages() > 0);
     device.wait_idle()?;
     let _nothing_to_upload: usize = surface.draw(&[])?;

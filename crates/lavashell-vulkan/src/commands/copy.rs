@@ -2,7 +2,7 @@
 use super::Recording;
 use super::transition::{self, Access};
 use crate::color_format::ColorFormat;
-use crate::{Buffer, BufferUse, Error, Image, ImageFormat, RecordableImage};
+use crate::{Buffer, BufferOffsetAlignment, BufferUse, Error, Image, ImageFormat, RecordableImage};
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::num::{NonZeroU32, NonZeroU64};
@@ -73,10 +73,19 @@ pub enum CopyError {
         expected: usize,
         given: usize,
     },
-    #[error("the buffer offset {buffer_offset} does not start a texel of {texel_bytes} bytes")]
-    SplitTexel {
+    #[error(
+        "the buffer offset {buffer_offset} is not a multiple of {alignment} bytes, the alignment a copy of its texels needs"
+    )]
+    MisalignedBufferOffset {
         buffer_offset: u64,
+        alignment: NonZeroU64,
+    },
+    #[error(
+        "the least common multiple of 4, the texel size of {texel_bytes} bytes and the optimal offset alignment {optimal:?} is larger than a buffer offset"
+    )]
+    AlignmentOutOfRange {
         texel_bytes: u32,
+        optimal: Option<NonZeroU64>,
     },
 }
 
@@ -91,7 +100,8 @@ impl NamesNextStep for CopyError {
             | Self::UnreadableFormat(_)
             | Self::BufferSize { .. }
             | Self::PlaneBytes { .. }
-            | Self::SplitTexel { .. } => NextStep::ReportTheFailure,
+            | Self::MisalignedBufferOffset { .. }
+            | Self::AlignmentOutOfRange { .. } => NextStep::ReportTheFailure,
         }
     }
 }
@@ -216,9 +226,9 @@ impl Recording {
         // SAFETY: ash 0.38 offers vkCmdCopyBufferToImage only as an unsafe function. The command buffer is recording
         // outside a render pass. The image and the buffer belong to its device. The image has the transfer destination
         // usage and is in the layout that the access step above brought it to. The buffer has the transfer source use,
-        // the region fits in the image, and its texels fit in the buffer from the offset on, which starts a texel. The
-        // host writes to the buffer happened
-        // before the submission, which makes them visible to the device. The recording has an `Arc` of both until its
+        // the region fits in the image, and its texels fit in the buffer from the offset on, which is a multiple of both
+        // the texel size and 4. The host writes to the buffer happened before the submission, which makes them visible
+        // to the device. The recording has an `Arc` of both until its
         // submission completes.
         unsafe {
             self.commands.device().ash().cmd_copy_buffer_to_image(
@@ -401,10 +411,11 @@ fn buffer_image_copy(
     let offset = region.offset_inside(image)?;
     let extent = region.extent;
     let texel_bytes = color.texel_bytes();
-    if !buffer_offset.is_multiple_of(u64::from(texel_bytes)) {
-        return Err(CopyError::SplitTexel {
+    let alignment = BufferOffsetAlignment::REQUIRED.for_format(color)?;
+    if !buffer_offset.is_multiple_of(alignment.get()) {
+        return Err(CopyError::MisalignedBufferOffset {
             buffer_offset,
-            texel_bytes,
+            alignment,
         });
     }
     let required = u128::from(buffer_offset)

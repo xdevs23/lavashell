@@ -3,6 +3,7 @@ use crate::error::{CountedValue, VulkanDrawError};
 use crate::records::{
     BLOCK_WORDS, InstanceRecord, PlacementRecord, WordSpace, Words, word_index, words_of,
 };
+use crate::staged_uploads::StagedBytes;
 use lavashell_draw::{ClipStack, Placement, ShapeId};
 use lavashell_vulkan::BufferRangeCopy;
 use std::collections::HashMap;
@@ -83,7 +84,7 @@ impl RangePack {
 }
 
 pub(super) fn stage_words(
-    staged: &mut Vec<u8>,
+    staged: &mut StagedBytes,
     writes: &mut Vec<BufferRangeCopy>,
     at: usize,
     words: impl IntoIterator<Item = Words>,

@@ -250,14 +250,40 @@ fn a_copy_fails_from_a_buffer_offset_past_the_room_for_its_texels() -> Result<()
     let upload = host_buffer(&device, 16, uses, BufferMemoryKind::HostUpload)?;
     let mut recording = Commands::new(&device)?.record()?;
     recording.discard(&image, vk::ImageLayout::GENERAL)?;
-    let copied = recording.copy_buffer_range_to_image(&upload, 1, &image, whole()?);
+    let copied = recording.copy_buffer_range_to_image(&upload, 4, &image, whole()?);
     assert!(matches!(
         copied,
         Err(Error::Copy(CopyError::BufferSize {
-            buffer_offset: 1,
+            buffer_offset: 4,
             ..
         }))
     ));
+    Ok(())
+}
+
+#[test]
+fn a_one_channel_copy_fails_from_a_buffer_offset_that_starts_a_texel_off_a_multiple_of_four()
+-> Result<(), TestError> {
+    let device = device()?;
+    let image = image(&device, vk::Format::R8_UNORM, TRANSFER)?;
+    let uses = BufferUses::new([BufferUse::TransferSource]);
+    let upload = host_buffer(&device, 64, uses, BufferMemoryKind::HostUpload)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.discard(&image, vk::ImageLayout::GENERAL)?;
+    for buffer_offset in [1, 2, 3, 5, 7] {
+        let copied = recording.copy_buffer_range_to_image(&upload, buffer_offset, &image, whole()?);
+        assert!(
+            matches!(
+                copied,
+                Err(Error::Copy(CopyError::MisalignedBufferOffset {
+                    buffer_offset: refused,
+                    alignment,
+                })) if refused == buffer_offset && alignment.get() == 4
+            ),
+            "{buffer_offset}: {copied:?}"
+        );
+    }
+    recording.copy_buffer_range_to_image(&upload, 8, &image, whole()?)?;
     Ok(())
 }
 
@@ -272,10 +298,10 @@ fn a_copy_fails_from_a_buffer_offset_inside_a_texel() -> Result<(), TestError> {
     let copied = recording.copy_buffer_range_to_image(&upload, 2, &image, whole()?);
     assert!(matches!(
         copied,
-        Err(Error::Copy(CopyError::SplitTexel {
+        Err(Error::Copy(CopyError::MisalignedBufferOffset {
             buffer_offset: 2,
-            texel_bytes: 4,
-        }))
+            alignment,
+        })) if alignment.get() == 4
     ));
     Ok(())
 }

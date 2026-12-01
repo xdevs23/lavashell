@@ -20,13 +20,14 @@ use crate::glyph_pages::MaskUpload;
 use crate::instance_space::InstanceSpace;
 use crate::pipelines::Pipelines;
 use crate::records::{InstanceRecord, floats};
+use crate::staged_uploads::StagedBytes;
 use crate::steps::{PassClear, PassStart, Step};
 use crate::uploaded_images::ImageUse;
 use lavashell_draw::{
     DrawError, ExecutionPlan, ExternalImageId, ExternalPixels, FramesInFlight, GlyphAtlas,
     PassKind, PixelExtent, PixelRange, Placement, ShapeArena, TimingLabel, WorkingColor,
 };
-use lavashell_vulkan::{BufferRangeCopy, ExternalBindings};
+use lavashell_vulkan::{BufferOffsetAlignment, BufferRangeCopy, ExternalBindings};
 use leaf_inputs::LeafInput;
 pub(crate) use leaves::PackedLeaf;
 use leaves::PlacedLeaf;
@@ -50,7 +51,6 @@ struct OrderEntry {
     instance: u32,
 }
 
-#[derive(Default)]
 pub(crate) struct FrameData {
     range: RangePack,
     leaf_range: RangePack,
@@ -58,7 +58,7 @@ pub(crate) struct FrameData {
     order: Vec<OrderEntry>,
     pub(crate) instance_order: Vec<u32>,
     pub(crate) steps: Vec<Step>,
-    pub(crate) staged_bytes: Vec<u8>,
+    pub(crate) staged_bytes: StagedBytes,
     pub(crate) space_writes: Vec<BufferRangeCopy>,
     space_blocks: usize,
     pub(crate) mask_uploads: Vec<MaskUpload>,
@@ -85,6 +85,24 @@ struct Packing<'frame> {
 }
 
 impl FrameData {
+    pub(crate) fn new(staging: BufferOffsetAlignment) -> Self {
+        Self {
+            range: RangePack::default(),
+            leaf_range: RangePack::default(),
+            leaves: Vec::new(),
+            order: Vec::new(),
+            instance_order: Vec::new(),
+            steps: Vec::new(),
+            staged_bytes: StagedBytes::new(staging),
+            space_writes: Vec::new(),
+            space_blocks: 0,
+            mask_uploads: Vec::new(),
+            image_uses: Vec::new(),
+            external_uses: Vec::new(),
+            timed_spans: Vec::new(),
+        }
+    }
+
     pub(crate) fn pack(
         &mut self,
         plan: &ExecutionPlan,

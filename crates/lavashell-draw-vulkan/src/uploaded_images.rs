@@ -2,7 +2,7 @@
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::pipelines::WORKING_FORMAT;
 use crate::recorder::SAMPLED;
-use crate::staged_uploads::{StagedCopy, stage_texels};
+use crate::staged_uploads::{StagedBytes, StagedCopy};
 use ash::vk;
 use lavashell_draw::{
     DrawError, FramesInFlight, ImageHandle, ImageId, ImageSampling, PixelExtent, WorkingImage,
@@ -112,7 +112,7 @@ impl UploadedImage {
     fn stage(
         device: &Arc<Device>,
         image_use: &ImageUse,
-        staged: &mut Vec<u8>,
+        staged: &mut StagedBytes,
         copies: &mut Vec<StagedCopy>,
     ) -> Result<Self, DrawError> {
         let base = image_use.handle.pixels();
@@ -135,7 +135,7 @@ impl UploadedImage {
                 level = Cow::Owned(halved?);
             }
             let texels = f16_texels(&level)?;
-            let offset = stage_texels(staged, WORKING_FORMAT, bytemuck::cast_slice(&texels))?;
+            let offset = staged.stage_texels(WORKING_FORMAT, bytemuck::cast_slice(&texels))?;
             copies.extend(place.copy_region().map(|region| StagedCopy {
                 image: Arc::clone(image.image()),
                 offset,
@@ -169,7 +169,7 @@ impl UploadedImages {
         &mut self,
         device: &Arc<Device>,
         uses: &[ImageUse],
-        staged: &mut Vec<u8>,
+        staged: &mut StagedBytes,
         progress: FramesInFlight,
     ) -> Result<Vec<StagedCopy>, DrawError> {
         for never_uploaded in self.staged_images.drain(..) {

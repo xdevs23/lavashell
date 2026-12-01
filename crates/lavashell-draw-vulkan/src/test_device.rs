@@ -4,7 +4,7 @@ use crate::pipelines::WORKING_FORMAT;
 use ash::vk;
 use lavashell_draw::DrawError;
 use lavashell_vulkan::{
-    Commands, Device, Features, Image, ImageDescription, RenderTarget, TestDeviceError,
+    ColorFormat, Commands, Device, Features, Image, ImageDescription, RenderTarget, TestDeviceError,
 };
 use std::sync::Arc;
 
@@ -62,4 +62,13 @@ pub(crate) fn create_render_target(
         (recording.finish()?).submit_as_render_target(&image, resting, WORKING_SPACE)?;
     let _idle_commands: Commands = created.reclaim()?;
     Ok(target)
+}
+
+pub(crate) fn copy_offset_alignment(
+    device: &Device,
+    format: ColorFormat,
+) -> Result<usize, DeviceTestFailure> {
+    let alignment = (device.buffer_offset_alignment().for_format(format))
+        .map_err(lavashell_vulkan::Error::from)?;
+    Ok(usize::try_from(alignment.get())?)
 }

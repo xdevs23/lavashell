@@ -6,11 +6,11 @@ use super::{
 };
 use lavashell_draw::{
     AffineTransform, BlendMode, CanvasBackend, DrawError, FrameDraft, FramePlanner, FrameSession,
-    GlyphFaceId, GlyphMaskKey, GlyphMaskKind, GlyphMasks, GlyphPositioning, GlyphRun,
-    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, HostTarget,
-    InterpolationSpace, OutputColorSpace, Paint, PathCommand, PathContour, PathData, PixelExtent,
-    PixelRect, PositionedGlyph, PositiveScalar, ReadbackRequest, RunGlyph, UnitInterval,
-    VectorPoint, WorkingColor,
+    GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind, GlyphMaskPixels, GlyphMasks,
+    GlyphPositioning, GlyphRun, GradientExtend, GradientKind, GradientSpec, GradientStop,
+    GradientStops, HostTarget, InterpolationSpace, OutputColorSpace, Paint, PathCommand,
+    PathContour, PathData, PixelExtent, PixelRect, PositionedGlyph, PositiveScalar,
+    ReadbackRequest, RunGlyph, UnitInterval, VectorPoint, WorkingColor,
 };
 use lavashell_draw_reference::{ReferencePrecision, WriteCounts};
 use lavashell_error_chain::erased_failure::ErasedFailure;
@@ -271,4 +271,73 @@ fn vulkan_matches_reference_on_one_surface_while_its_atlas_grows_and_releases_pa
         }
         Ok(())
     })
+}
+
+const ODD_MASK_SIDES: [(u16, u16); 6] = [(1, 1), (3, 5), (7, 11), (5, 3), (2, 7), (9, 1)];
+
+struct OddSizedMasks;
+
+impl GlyphMasks for OddSizedMasks {
+    fn outline(&self, _: &GlyphMaskKey) -> Result<Option<PathData>, ErasedFailure> {
+        Ok(None)
+    }
+
+    fn rasterize(&self, key: &GlyphMaskKey) -> Result<Option<GlyphMask>, ErasedFailure> {
+        let Some(&(width, height)) = usize::try_from(key.glyph)
+            .ok()
+            .and_then(|glyph| ODD_MASK_SIDES.get(glyph))
+        else {
+            return Ok(None);
+        };
+        let extent =
+            PixelExtent::new(u32::from(width), u32::from(height)).map_err(ErasedFailure::of)?;
+        let levels = (64_u8..=255).cycle().take(extent.pixel_count()).collect();
+        GlyphMask::new(0, -i32::from(height), extent, GlyphMaskPixels::R8(levels))
+            .map(Some)
+            .map_err(ErasedFailure::of)
+    }
+}
+
+fn odd_sized_mask_run(pen: [f64; 2]) -> Result<Arc<GlyphRun>, VulkanTestFailure> {
+    let face = GlyphFaceId::next().ok_or(VulkanTestFailure::FaceIdsUsedUp)?;
+    let [x, y] = pen;
+    let positioned = (0_u32..)
+        .zip(ODD_MASK_SIDES)
+        .map(|(glyph, (width, height))| {
+            let left = x + f64::from(glyph) * 11.0;
+            Ok(PositionedGlyph {
+                glyph: RunGlyph {
+                    face,
+                    glyph,
+                    size: PositiveScalar::new(GLYPH_SIZE)?,
+                },
+                origin: VectorPoint::new(left, y)?,
+                ink: PixelRect::from_edges(
+                    left,
+                    y - f64::from(height),
+                    left + f64::from(width),
+                    y,
+                )?,
+            })
+        })
+        .collect::<Result<Vec<_>, DrawError>>()?;
+    let run = GlyphRun::new(
+        positioned,
+        GlyphPositioning::WholePixel,
+        GlyphMaskKind::Grayscale,
+        Arc::new(OddSizedMasks),
+    )?;
+    Ok(Arc::new(run.ok_or(VulkanTestFailure::NoGlyphs)?))
+}
+
+#[test]
+fn vulkan_matches_reference_on_odd_sized_grayscale_masks_uploaded_back_to_back()
+-> Result<(), VulkanTestFailure> {
+    let run = odd_sized_mask_run([2.0, 16.0])?;
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, PixelExtent::new(72, 20)?, |draft| {
+        draw_lines(draft, vec![(run, ink())], None);
+    });
+    parity_with_reference(scene)?.assert_within_bounds("odd-sized grayscale masks");
+    Ok(())
 }

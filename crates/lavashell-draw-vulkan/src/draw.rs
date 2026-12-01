@@ -69,9 +69,9 @@ impl DrawResources {
             });
         Ok(Self {
             pipelines: Pipelines::new(cache, programs)?,
+            frame: FrameData::new(device.buffer_offset_alignment()),
             device,
             pass_clock,
-            frame: FrameData::default(),
             frames_drawn: 0,
         })
     }
@@ -135,7 +135,7 @@ impl DrawResources {
             writes: &self.frame.space_writes,
         };
         let staged = StagedUploads::new(
-            slot.stage(&self.device, &self.frame.staged_bytes)?,
+            slot.stage(&self.device, self.frame.staged_bytes.as_bytes())?,
             space,
             copies,
         );

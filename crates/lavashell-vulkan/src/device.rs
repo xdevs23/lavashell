@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::ownership::{KeepAlive, Ownership};
-use crate::{DeviceFeature, Error, ExtensionSet, Features, HostInstance, Instance, PhysicalDevice};
+use crate::{
+    BufferOffsetAlignment, DeviceFeature, Error, ExtensionSet, Features, HostInstance, Instance,
+    PhysicalDevice,
+};
 use ash::vk;
 use lavashell_actor::lock_ignoring_poison;
 use std::ffi::CStr;
@@ -36,6 +39,7 @@ pub struct Device {
     physical: vk::PhysicalDevice,
     extensions: Vec<&'static CStr>,
     features: Features,
+    buffer_offset_alignment: BufferOffsetAlignment,
     instance: Arc<Instance>,
     memory_in_use: Mutex<MemoryInUse>,
 }
@@ -99,6 +103,9 @@ impl Device {
             physical: physical.handle(),
             extensions: request.extensions.to_vec(),
             features: request.features,
+            buffer_offset_alignment: BufferOffsetAlignment::preferred_by(
+                &physical.properties().limits,
+            ),
             instance: instance.clone(),
             memory_in_use: Mutex::default(),
         }))
@@ -110,7 +117,13 @@ impl Device {
     /// the submissions and presentations made through the returned device.
     #[must_use]
     pub unsafe fn borrow(host: HostDevice) -> Arc<Self> {
-        let instance = Instance::borrowed(host.instance, Arc::clone(&host.keep_alive));
+        let instance = Arc::new(Instance::borrowed(
+            host.instance,
+            Arc::clone(&host.keep_alive),
+        ));
+        let limits = PhysicalDevice::new(&instance, host.physical)
+            .properties()
+            .limits;
         Arc::new(Self {
             handle: Ownership::Borrowed {
                 handle: host.device,
@@ -121,7 +134,8 @@ impl Device {
             physical: host.physical,
             extensions: host.extensions,
             features: host.features,
-            instance: Arc::new(instance),
+            buffer_offset_alignment: BufferOffsetAlignment::preferred_by(&limits),
+            instance,
             memory_in_use: Mutex::default(),
         })
     }
@@ -154,6 +168,11 @@ impl Device {
     #[must_use]
     pub fn features(&self) -> Features {
         self.features
+    }
+
+    #[must_use]
+    pub fn buffer_offset_alignment(&self) -> BufferOffsetAlignment {
+        self.buffer_offset_alignment
     }
 
     #[must_use]
