@@ -64,6 +64,7 @@ pub(super) fn fixture() -> Result<Fixture, TestError> {
     let device = device()?;
     let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT
         | vk::ImageUsageFlags::TRANSFER_SRC
+        | vk::ImageUsageFlags::TRANSFER_DST
         | vk::ImageUsageFlags::SAMPLED;
     let image = image(&device, FORMAT, usage)?;
     let pass = render_pass(&device, ColorFormat::R8G8B8A8Unorm)?;

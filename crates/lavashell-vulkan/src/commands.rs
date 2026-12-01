@@ -177,14 +177,15 @@ impl Recording {
         color: vk::ClearColorValue,
     ) -> Result<(), Error> {
         let image = image.recorded_image().image();
+        image.require_usage(vk::ImageUsageFlags::TRANSFER_DST)?;
         let to = transition::transfer_destination(self.images.state(image)?.state);
         self.access(image, to, Some(Access::Write))?;
         let device = self.commands.device().ash();
         let buffer = self.commands.buffer;
         let ranges = [Image::subresources()];
         // SAFETY: ash 0.38 offers vkCmdClearColorImage only as an unsafe function. The buffer is recording. The image
-        // belongs to the device of the buffer, exists as long as these commands, and is in a layout that allows a
-        // clear.
+        // belongs to the device of the buffer, exists as long as these commands, has the transfer destination usage,
+        // and is in a layout that allows a clear.
         unsafe {
             device.cmd_clear_color_image(buffer, image.handle(), to.layout, &color, &ranges);
         }

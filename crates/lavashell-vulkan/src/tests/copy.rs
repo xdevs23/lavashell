@@ -139,6 +139,20 @@ fn a_readback_returns_the_color_of_the_last_clear_in_the_same_layout() -> Result
 }
 
 #[test]
+fn an_image_without_the_transfer_destination_usage_is_not_cleared() -> Result<(), TestError> {
+    let device = device()?;
+    let usage = vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::COLOR_ATTACHMENT;
+    let image = image(&device, vk::Format::R8G8B8A8_UNORM, usage)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    recording.discard(&image, vk::ImageLayout::GENERAL)?;
+    assert!(matches!(
+        recording.clear(&image, clear_value(GREEN)),
+        Err(Error::ImageUsage { required, .. }) if required == vk::ImageUsageFlags::TRANSFER_DST
+    ));
+    Ok(())
+}
+
+#[test]
 fn a_copy_carries_the_copied_extent_of_the_source_into_the_destination() -> Result<(), TestError> {
     let device = device()?;
     let format = vk::Format::R8G8B8A8_UNORM;
