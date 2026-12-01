@@ -331,5 +331,8 @@ mod text_session;
 #[path = "tests/text_commands.rs"]
 mod text_commands;
 
+#[path = "tests/named_keys.rs"]
+mod named_keys;
+
 #[path = "tests/window_menu_key.rs"]
 mod window_menu_key;
