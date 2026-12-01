@@ -25,6 +25,7 @@ lavashell-draw-glass.workspace = true
 lavashell-draw-image.workspace = true
 lavashell-draw-text.workspace = true
 lavashell-enum-values.workspace = true
+lavashell-ids.workspace = true
 lavashell-store.workspace = true
 log.workspace = true
 num-traits.workspace = true

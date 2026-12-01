@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::tree::{ApplyError, Change, SceneSnapshot, SceneTree};
-use crate::unique_id::UniqueId;
+use lavashell_ids::UniqueId;
 
 pub trait ChangeSink {
     type Error: std::error::Error + 'static;

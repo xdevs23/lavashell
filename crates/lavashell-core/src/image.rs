@@ -5,8 +5,8 @@ mod pixels;
 mod stream;
 
 use crate::geometry::PixelSize;
-use crate::unique_id::UniqueId;
 pub use fit::{Anchor, ImageFit, ImageFrame, ImagePlacement};
+use lavashell_ids::UniqueId;
 pub use pixels::{PixelFormat, PixelImageError};
 use std::fmt;
 use std::sync::{Arc, Weak};

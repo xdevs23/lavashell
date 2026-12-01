@@ -37,7 +37,7 @@ pub use snapshot::SceneSnapshot;
 use crate::geometry::Rect;
 use crate::retained::{Footprint, UnbalancedRestore};
 use crate::scene::DrawCommand;
-use crate::unique_id::UniqueId;
+use lavashell_ids::UniqueId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use trie::Trie;

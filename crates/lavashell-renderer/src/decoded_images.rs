@@ -5,12 +5,12 @@ mod tests;
 use crate::failure::DrawFailure;
 use lavashell_core::image::{ImageContent, ImageLiveness};
 use lavashell_core::prelude::{Image, PixelFormat};
-use lavashell_core::unique_id::UniqueId;
 use lavashell_draw::{DrawError, ImageHandle, LARGEST_FRAMEBUFFER_PX, PixelExtent, WorkingImage};
 use lavashell_draw_image::{
     EncodedImage, ImageFileError, ImageSize, LargestImage, decode_premultiplied_srgb_rgba,
     decode_straight_srgb_rgba,
 };
+use lavashell_ids::UniqueId;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;

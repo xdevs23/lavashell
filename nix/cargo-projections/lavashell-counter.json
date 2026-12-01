@@ -1483,6 +1483,7 @@
           "icu_properties",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-thread-cpu-clock",
           "num-traits",
           "palette",
@@ -1872,6 +1873,7 @@
           "lavashell-effect-quality",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-store",
           "lavashell-test-fixtures",
           "log",
@@ -3653,7 +3655,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "91a996f1ca32bebe7b9df1135a9e614fd47b9f9c9c97b9611fcf05b9f505303a"
+      "registry": "a2cd0c26c448bf254f28a581240b2bc990df9c4465483b1c7f5bef8e2842b26a"
     }
   }
 }

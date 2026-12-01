@@ -3,7 +3,7 @@ use crate::geometry::Rect;
 use crate::id_counter::{IdCounter, IdsExhausted};
 use crate::panel::PanelGeometry;
 use crate::shape::{Polygon, RoundedRect};
-use crate::unique_id::UniqueId;
+use lavashell_ids::UniqueId;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -35,7 +35,6 @@ pub mod style;
 pub mod surface;
 pub mod transfer;
 pub mod ui;
-pub mod unique_id;
 pub mod units;
 pub mod view;
 pub mod window;

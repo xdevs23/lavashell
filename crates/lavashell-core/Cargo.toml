@@ -21,6 +21,7 @@ icu_locale_core.workspace = true
 icu_properties.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
+lavashell-ids.workspace = true
 lavashell-thread-cpu-clock.workspace = true
 num-traits.workspace = true
 palette.workspace = true

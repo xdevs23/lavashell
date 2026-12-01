@@ -11,7 +11,7 @@ pub use report::LocalReport;
 
 use crate::platform::PlatformFacts;
 use crate::reactive::{Derived, State};
-use crate::unique_id::UniqueId;
+use lavashell_ids::UniqueId;
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::HashMap;
