@@ -52,6 +52,7 @@ pub struct FocusState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct InteractionAppearance {
     tint: Option<(Color, Corners)>,
+    overlay: Option<(Color, Corners)>,
     outline: BorderStyle,
     material: Option<ShapedMaterial>,
     content: Option<Color>,
@@ -63,6 +64,7 @@ impl Default for InteractionAppearance {
     fn default() -> Self {
         Self {
             tint: None,
+            overlay: None,
             outline: BorderStyle::NONE,
             material: None,
             content: None,
@@ -76,6 +78,12 @@ impl InteractionAppearance {
     #[must_use]
     pub fn tint(mut self, color: Color, corners: impl Into<Corners>) -> Self {
         self.tint = Some((color, corners.into()));
+        self
+    }
+
+    #[must_use]
+    pub fn overlay(mut self, color: Color, corners: impl Into<Corners>) -> Self {
+        self.overlay = Some((color, corners.into()));
         self
     }
 
@@ -171,6 +179,22 @@ composite_fields! {
     }
 }
 
+impl Tint {
+    fn new((color, corners): (Color, Corners), interpolation: ColorInterpolation) -> Self {
+        Self {
+            color: color.interpolated(interpolation),
+            corners,
+        }
+    }
+
+    fn with_nonnegative_corners(self) -> Self {
+        Self {
+            corners: self.corners.map(|radius| radius.max(Dp::ZERO)),
+            ..self
+        }
+    }
+}
+
 impl Fading for Tint {
     fn faded(&self) -> Self {
         Self {
@@ -202,6 +226,7 @@ impl Fading for Outline {
 #[derive(Clone, PartialEq)]
 pub(crate) struct AnimatedAppearance {
     pub tint: Option<Tint>,
+    pub overlay: Option<Tint>,
     pub outline: Option<Outline>,
     pub material: Option<Interpolated<ShapedMaterial>>,
     pub content: Option<ContentColor>,
@@ -212,6 +237,7 @@ pub(crate) struct AnimatedAppearance {
 composite_fields! {
     pub(crate) struct AnimatedAppearanceParts {
         tint: Option<Tint>,
+        overlay: Option<Tint>,
         outline: Option<Outline>,
         material: Option<Interpolated<ShapedMaterial>>,
         content: Option<ContentColor>,
@@ -226,6 +252,7 @@ impl Composite for AnimatedAppearance {
     fn parts(&self) -> AnimatedAppearanceParts {
         AnimatedAppearanceParts {
             tint: self.tint.clone(),
+            overlay: self.overlay.clone(),
             outline: self.outline.clone(),
             material: self.material.clone(),
             content: self.content,
@@ -235,16 +262,13 @@ impl Composite for AnimatedAppearance {
     }
 
     fn with_parts(&self, parts: AnimatedAppearanceParts) -> Self {
-        let tint = parts.tint.map(|tint| Tint {
-            corners: tint.corners.map(|radius| radius.max(Dp::ZERO)),
-            ..tint
-        });
         let outline = parts.outline.map(|outline| Outline {
             radius: outline.radius.max(Dp::ZERO),
             ..outline
         });
         Self {
-            tint,
+            tint: parts.tint.map(Tint::with_nonnegative_corners),
+            overlay: parts.overlay.map(Tint::with_nonnegative_corners),
             outline,
             material: parts.material,
             content: parts.content,
@@ -258,6 +282,7 @@ impl AnimatedAppearance {
     fn new(appearance: InteractionAppearance, interpolation: ColorInterpolation) -> Self {
         let InteractionAppearance {
             tint,
+            overlay,
             outline,
             material,
             content,
@@ -266,10 +291,8 @@ impl AnimatedAppearance {
         } = appearance;
         let stroke = outline.stroke();
         Self {
-            tint: tint.map(|(color, corners)| Tint {
-                color: color.interpolated(interpolation),
-                corners,
-            }),
+            tint: tint.map(|tint| Tint::new(tint, interpolation)),
+            overlay: overlay.map(|overlay| Tint::new(overlay, interpolation)),
             outline: stroke.paints().then(|| Outline {
                 stroke: Interpolated::new(stroke, interpolation),
                 radius: outline.radius,

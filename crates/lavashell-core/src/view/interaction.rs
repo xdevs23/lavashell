@@ -11,7 +11,7 @@ use crate::keyboard::Key;
 use crate::scene::{DrawCommand, MaterialCommands, Transform};
 use crate::shape::{RoundedRect, Shape};
 use crate::style::{
-    AnimatedAppearance, FocusState, HoverState, InteractionState, PointerState, StateStyles,
+    AnimatedAppearance, FocusState, HoverState, InteractionState, PointerState, StateStyles, Tint,
 };
 use crate::ui::{Activation, NodeId, NodeKind, PointerId, ViewTag};
 use std::collections::BTreeSet;
@@ -294,11 +294,8 @@ impl PaintOutput {
             paint::opacity::paint(&mut self.canvas, appearance.opacity, unwind);
         }
     }
-    pub(super) fn paint_state_tint(&mut self, rect: Rect, appearance: Option<&AnimatedAppearance>) {
-        let Some(tint) = appearance
-            .and_then(|appearance| appearance.tint.as_ref())
-            .filter(|tint| tint.color.color.alpha() > 0.0)
-        else {
+    pub(super) fn paint_state_tint(&mut self, rect: Rect, tint: Option<&Tint>) {
+        let Some(tint) = tint.filter(|tint| tint.color.color.alpha() > 0.0) else {
             return;
         };
         self.canvas.push(DrawCommand::Fill {

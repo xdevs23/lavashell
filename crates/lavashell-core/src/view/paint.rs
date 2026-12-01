@@ -186,8 +186,8 @@ impl View {
         let interaction = opened.interaction.as_ref();
         let (clips, transform) = (&mut opened.painted.clips, opened.painted.transform);
         let groups = std::mem::take(&mut opened.painted.groups);
-        self.painting
-            .paint_state_tint(decorated_surface, interaction);
+        let tint = interaction.and_then(|state| state.tint.as_ref());
+        self.painting.paint_state_tint(decorated_surface, tint);
         let s = self.layout[index].innermost_layer();
         let rect = Rect::new(
             opened.painted.pos.x,
@@ -222,9 +222,6 @@ impl View {
             text_blend: opened.text_blend,
         };
         self.paint_kind(index, input, inside, text);
-        if self.is_focused(id) && self.focus_shows_on(index) {
-            self.paint_focus_ring(index, decorated_surface, interaction);
-        }
         let shift = scroll.as_ref().map_or(Point::default(), Scrolled::resting);
         let content = scroll.map(|scroll| self.open_content(index, scroll, transform));
         let inner = content.as_ref().map_or(transform, |(_, inner)| *inner);
@@ -237,6 +234,11 @@ impl View {
         if let Some(outer) = outer {
             let content = self.painting.close_items(outer);
             self.paint_groups(index, groups, transform, content);
+        }
+        let overlay = interaction.and_then(|state| state.overlay.as_ref());
+        self.painting.paint_state_tint(decorated_surface, overlay);
+        if self.is_focused(id) && self.focus_shows_on(index) {
+            self.paint_focus_ring(index, decorated_surface, interaction);
         }
         if self.shows_focus_within(index) {
             self.paint_focus_within(index, decorated_surface);

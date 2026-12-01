@@ -281,6 +281,8 @@ mod selection;
 mod state_appearance;
 #[path = "tests/state_outline.rs"]
 mod state_outline;
+#[path = "tests/state_overlay.rs"]
+mod state_overlay;
 
 #[path = "tests/selection_source.rs"]
 mod selection_source;

@@ -8,7 +8,7 @@ use crate::units::{Dp, NonNegativeDp};
 
 mod states;
 
-pub(crate) use states::{AnimatedAppearance, ContentColors};
+pub(crate) use states::{AnimatedAppearance, ContentColors, Tint};
 pub use states::{
     FocusState, HoverState, InteractionAppearance, InteractionState, PointerState, StateStyles,
 };
