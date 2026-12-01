@@ -5,3 +5,5 @@ mod mouse;
 pub mod register;
 #[cfg(test)]
 mod test_error;
+#[cfg(test)]
+mod test_watch;

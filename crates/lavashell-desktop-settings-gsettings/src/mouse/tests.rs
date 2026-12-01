@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_error::TestError;
-use calloop::{EventLoop, channel};
+use crate::test_watch::{WatchedSource, serve, serve_namespace, signal, text};
 use futures_lite::future::block_on;
 use lavashell_core::local::fixture::{Reported, read_report};
-use lavashell_desktop_portal::test_portal::{
-    TestSettingChange, TestSettingsPortal, emit_setting_changed,
-};
 use lavashell_test_fixtures::test_bus;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use zbus::Connection;
-use zbus::zvariant::{OwnedValue, Str};
+use zbus::zvariant::OwnedValue;
 
 fn reported_double_press(value: Option<OwnedValue>) -> Reported<Duration> {
     let value = value.map(SettingValue::from);
@@ -21,10 +17,6 @@ fn reported_double_press(value: Option<OwnedValue>) -> Reported<Duration> {
 
 fn milliseconds(count: u64) -> Reported<Duration> {
     Reported::Value(Duration::from_millis(count))
-}
-
-fn text(value: &'static str) -> OwnedValue {
-    OwnedValue::from(Str::from(value))
 }
 
 #[test]
@@ -77,118 +69,32 @@ fn a_missing_double_click_time_withdraws_the_double_press_time() {
     assert_eq!(reported_double_press(None), Reported::Withdrawn);
 }
 
-#[derive(Default)]
-struct Updates {
-    reports: Vec<LocalReport>,
-    ended: Option<TestError>,
+fn double_presses_until(
+    watched: &mut WatchedSource,
+    count: usize,
+) -> Result<Vec<Reported<Duration>>, TestError> {
+    Ok((watched.reports_until(count)?.iter())
+        .map(|report| read_report(report, &DOUBLE_PRESS))
+        .collect())
 }
 
-struct WatchedMouse {
-    loop_: EventLoop<'static, Updates>,
-    updates: Updates,
-}
-
-impl WatchedMouse {
-    fn start() -> Result<Self, TestError> {
-        let loop_: EventLoop<Updates> = EventLoop::try_new()?;
-        let (sender, receiver) = channel::channel::<LocalReport>();
-        let _reports_end_with_the_loop =
-            loop_
-                .handle()
-                .insert_source(receiver, |event, (), updates| {
-                    let channel::Event::Msg(report) = event else {
-                        if updates.ended.is_none() {
-                            updates.ended = Some(TestError::UpdatesClosed);
-                        }
-                        return;
-                    };
-                    updates.reports.push(report);
-                })?;
-        let (executor, scheduler) = calloop::futures::executor::<()>()?;
-        let _watch_ends_with_the_loop =
-            loop_.handle().insert_source(executor, |(), (), updates| {
-                updates.ended = Some(TestError::WatchEnded);
-            })?;
-        let report: SettingsReporter = Box::new(move |report| {
-            let _ended_test_stops_reading_updates = sender.send(report);
-        });
-        scheduler
-            .schedule(Arc::new(MouseSource).watch(report))
-            .map_err(TestError::ScheduleWatch)?;
-        Ok(Self {
-            loop_,
-            updates: Updates::default(),
-        })
-    }
-
-    fn dispatch_until(&mut self, count: usize) -> Result<(), TestError> {
-        while self.updates.reports.len() < count {
-            if let Some(ended) = self.updates.ended.take() {
-                return Err(ended);
-            }
-            self.loop_.dispatch(None, &mut self.updates)?;
-        }
-        Ok(())
-    }
-
-    fn double_presses_until(&mut self, count: usize) -> Result<Vec<Reported<Duration>>, TestError> {
-        self.dispatch_until(count)?;
-        Ok((self.updates.reports.iter())
-            .map(|report| read_report(report, &DOUBLE_PRESS))
-            .collect())
-    }
-}
-
-fn serve(
-    namespaces: HashMap<String, HashMap<String, OwnedValue>>,
-) -> Result<Connection, TestError> {
-    Ok(block_on(
-        TestSettingsPortal {
-            read_all_reply: Ok(namespaces),
-            changed_before_reply: Vec::new(),
-        }
-        .serve(),
-    )?)
-}
-
-fn serve_mouse_settings(
-    settings: impl IntoIterator<Item = (&'static str, OwnedValue)>,
-) -> Result<Connection, TestError> {
-    serve(HashMap::from([(
-        NAMESPACE.to_owned(),
-        (settings.into_iter())
-            .map(|(key, value)| (key.to_owned(), value))
-            .collect(),
-    )]))
-}
-
-fn signal(
-    connection: &Connection,
-    namespace: &'static str,
-    key: &'static str,
-    value: OwnedValue,
-) -> Result<(), TestError> {
-    block_on(emit_setting_changed(
-        connection,
-        &TestSettingChange {
-            namespace,
-            key,
-            value,
-        },
-    ))?;
-    Ok(())
+fn watch_mouse_source() -> Result<WatchedSource, TestError> {
+    WatchedSource::start(Arc::new(MouseSource))
 }
 
 #[test]
 fn the_double_click_time_on_the_session_bus_is_reported_as_the_double_press_time()
 -> Result<(), TestError> {
     test_bus::run(&["DBUS_SESSION_BUS_ADDRESS"], || {
-        let _portal_served_for_the_test = serve_mouse_settings([
-            ("double-click", OwnedValue::from(400)),
-            ("speed", OwnedValue::from(0.5)),
-        ])?;
-        let mut watched = WatchedMouse::start()?;
-        assert_eq!(watched.double_presses_until(1)?, [milliseconds(400)]);
+        let _portal_served_for_the_test = serve_namespace(
+            NAMESPACE,
+            [
+                ("double-click", OwnedValue::from(400)),
+                ("speed", OwnedValue::from(0.5)),
+            ],
+        )?;
+        let mut watched = watch_mouse_source()?;
+        assert_eq!(double_presses_until(&mut watched, 1)?, [milliseconds(400)]);
         Ok(())
     })
 }
@@ -197,9 +103,13 @@ fn the_double_click_time_on_the_session_bus_is_reported_as_the_double_press_time
 fn mouse_settings_without_the_double_click_time_withdraw_the_double_press_time()
 -> Result<(), TestError> {
     test_bus::run(&["DBUS_SESSION_BUS_ADDRESS"], || {
-        let _portal_served_for_the_test = serve_mouse_settings([("speed", OwnedValue::from(0.5))])?;
-        let mut watched = WatchedMouse::start()?;
-        assert_eq!(watched.double_presses_until(1)?, [Reported::Withdrawn]);
+        let _portal_served_for_the_test =
+            serve_namespace(NAMESPACE, [("speed", OwnedValue::from(0.5))])?;
+        let mut watched = watch_mouse_source()?;
+        assert_eq!(
+            double_presses_until(&mut watched, 1)?,
+            [Reported::Withdrawn]
+        );
         Ok(())
     })
 }
@@ -208,8 +118,11 @@ fn mouse_settings_without_the_double_click_time_withdraw_the_double_press_time()
 fn a_portal_without_the_mouse_settings_withdraws_the_double_press_time() -> Result<(), TestError> {
     test_bus::run(&["DBUS_SESSION_BUS_ADDRESS"], || {
         let _portal_served_for_the_test = serve(HashMap::new())?;
-        let mut watched = WatchedMouse::start()?;
-        assert_eq!(watched.double_presses_until(1)?, [Reported::Withdrawn]);
+        let mut watched = watch_mouse_source()?;
+        assert_eq!(
+            double_presses_until(&mut watched, 1)?,
+            [Reported::Withdrawn]
+        );
         Ok(())
     })
 }
@@ -217,8 +130,8 @@ fn a_portal_without_the_mouse_settings_withdraws_the_double_press_time() -> Resu
 #[test]
 fn the_double_press_time_follows_changes_of_the_double_click_time() -> Result<(), TestError> {
     test_bus::run(&["DBUS_SESSION_BUS_ADDRESS"], || {
-        let service = serve_mouse_settings([("double-click", OwnedValue::from(400))])?;
-        let mut watched = WatchedMouse::start()?;
+        let service = serve_namespace(NAMESPACE, [("double-click", OwnedValue::from(400))])?;
+        let mut watched = watch_mouse_source()?;
         watched.dispatch_until(1)?;
         signal(&service, NAMESPACE, "double-click", OwnedValue::from(250))?;
         watched.dispatch_until(2)?;
@@ -244,7 +157,7 @@ fn the_double_press_time_follows_changes_of_the_double_click_time() -> Result<()
             Reported::Withdrawn,
             Reported::Withdrawn,
         ];
-        assert_eq!(watched.double_presses_until(6)?, expected);
+        assert_eq!(double_presses_until(&mut watched, 6)?, expected);
         Ok(())
     })
 }

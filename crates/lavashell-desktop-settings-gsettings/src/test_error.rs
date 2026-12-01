@@ -15,7 +15,7 @@ pub(crate) enum TestError {
     Portal(#[from] PortalError),
     #[error(transparent)]
     TestBus(#[from] TestBusError),
-    #[error("the watch on the mouse settings could not be started")]
+    #[error("the watch on the desktop settings could not be started")]
     ScheduleWatch(#[source] ExecutorDestroyed),
     #[error("the watch on the portal stopped sending updates before the test ended")]
     UpdatesClosed,
