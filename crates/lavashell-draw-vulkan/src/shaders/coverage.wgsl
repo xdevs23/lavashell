@@ -86,8 +86,12 @@ fn circle_column_integral(radius: f32, low: f32, high: f32) -> f32 {
     let v = clamp(high, -radius, radius);
     let su = sqrt((radius - u) * (radius + u));
     let sv = sqrt((radius - v) * (radius + v));
-    let angle = precise_asin(clamp((v * su - u * sv) / squared, -1.0, 1.0));
-    return 0.5 * ((v * sv - u * su) + squared * angle);
+    let chords = su + sv;
+    let lean = select(0.0, u * (u + v) / chords, chords > 0.0);
+    let swept = (v - u) * (sv - lean);
+    let turned = (v - u) * (su + lean);
+    let angle = precise_asin(clamp(turned / squared, -1.0, 1.0));
+    return 0.5 * (swept + squared * angle);
 }
 
 fn edge_integral(edge: Edge, low: f32, high: f32) -> f32 {
@@ -96,7 +100,7 @@ fn edge_integral(edge: Edge, low: f32, high: f32) -> f32 {
     }
     let start = low - edge.y;
     let end = high - edge.y;
-    return edge.x * (high - low) + edge.slope * (end * end - start * start) / 2.0
+    return (high - low) * (edge.x + edge.slope * (start + end) / 2.0)
         + edge.side * edge.width * circle_column_integral(edge.reach, start, end);
 }
 

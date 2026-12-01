@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{VulkanTestFailure, parity_with_reference, record, rect};
+use super::{VulkanTestFailure, parity_with_reference, record, rect, rounded};
 use lavashell_draw::{
     AffineTransform, CornerRadii, CornerRadius, DrawError, FillRule, FrameSession, Paint,
     PathCommand, PathContour, PathData, PixelExtent, PositiveScalar, RoundedRect, Stroke,
@@ -37,6 +37,10 @@ fn round_stroke(width: f64) -> Result<Stroke, DrawError> {
         join: StrokeJoin::Round,
         cap: StrokeCap::Round,
     })
+}
+
+fn circle((x, y): (f64, f64), radius: f64) -> Result<RoundedRect, DrawError> {
+    rounded([x - radius, y - radius, x + radius, y + radius], radius)
 }
 
 #[test]
@@ -121,5 +125,18 @@ fn vulkan_matches_reference_on_rounded_rects_and_bands_with_tiny_radii()
         });
     });
     parity_with_reference(scene)?.assert_within_bounds("tiny radii");
+    Ok(())
+}
+
+#[test]
+fn vulkan_matches_reference_on_the_edge_of_a_ring_whose_radius_spans_hundreds_of_pixels()
+-> Result<(), VulkanTestFailure> {
+    let center = (427.3, 506.6);
+    let (outer, inner) = (circle(center, 520.0)?, circle(center, 511.25)?);
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, PixelExtent::new(256, 256)?, |draft| {
+        draft.draw(|leaf| leaf.fill_band(outer, inner, solid(200, 70, 60, 255)));
+    });
+    parity_with_reference(scene)?.assert_within_bounds("ring of radius 520");
     Ok(())
 }
