@@ -183,11 +183,13 @@ impl<T: Merge> Receiver<T> {
 
 impl<T: Merge> Drop for Receiver<T> {
     fn drop(&mut self) {
-        let _poisoned_mailbox_is_closed_for_every_sender = self.shared.update(|state| {
+        let abandoned = self.shared.update(|state| {
             state.receiving = false;
             state.activity = None;
+            state.waiting.take()
         });
         self.shared.opened.notify_all();
+        drop(abandoned);
     }
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::MergeEffect;
 use crate::test_items::{Item, Sum, set, step};
 use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -146,6 +147,37 @@ fn a_push_that_waits_fails_once_the_receiver_is_gone() {
     let pusher = thread::spawn(move || sender.push(step(1.0)));
     drop(receiver);
     assert!(matches!(pusher.join(), Ok(Err(Closed))));
+}
+
+struct Counted(Arc<AtomicUsize>);
+
+impl Merge for Counted {
+    type Key = ();
+
+    fn effect(&self) -> MergeEffect<()> {
+        MergeEffect::Appends
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        let _count_before_the_drop_is_not_needed = self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn items_left_waiting_when_the_receiver_is_gone_are_dropped_while_a_sender_remains() -> TestResult {
+    let (sender, receiver) = mailbox();
+    let drops = Arc::new(AtomicUsize::new(0));
+    sender.push(Counted(Arc::clone(&drops)))?;
+    sender.push(Counted(Arc::clone(&drops)))?;
+    drop(receiver);
+    assert_eq!(drops.load(Ordering::SeqCst), 2);
+    assert!(matches!(
+        sender.push(Counted(Arc::clone(&drops))),
+        Err(Closed)
+    ));
+    Ok(())
 }
 
 #[test]
