@@ -2,7 +2,7 @@
 
 use crate::animation::PlaybackRate;
 use crate::geometry::Color;
-use crate::local::Local;
+use crate::local::{HostLocal, Local, LocalReport};
 use crate::units::{Dp, Sp};
 use icu_locale_core::LanguageIdentifier;
 use lavashell_enum_values::enum_with_values;
@@ -93,6 +93,17 @@ pub struct GestureThresholds {
     pub double_press: Duration,
 }
 
+impl GestureThresholds {
+    #[must_use]
+    pub fn reports(self) -> [LocalReport; 3] {
+        [
+            LocalReport::value(&SLOP, Some(self.slop)),
+            LocalReport::value(&LONG_PRESS, self.long_press),
+            LocalReport::value(&DOUBLE_PRESS, self.double_press),
+        ]
+    }
+}
+
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum ColorScheme {
@@ -140,23 +151,26 @@ pub struct KeyboardPreferences {
     pub key_preview: bool,
 }
 
-pub static SLOP: Local<Option<Dp>> = Local::platform(|platform| platform.slop);
+pub static SLOP: HostLocal<Option<Dp>> = HostLocal::platform(|platform| platform.slop);
 pub static CARET_WIDTH: Local<Option<Dp>> = Local::platform(|platform| platform.caret_width);
-pub static LONG_PRESS: Local<Duration> = Local::platform(|platform| platform.long_press);
-pub static DOUBLE_PRESS: Local<Duration> = Local::platform(|platform| platform.double_press);
-pub static KEY_REPEAT: Local<Option<KeyRepeat>> = Local::platform(|platform| platform.key_repeat);
-pub static COLOR_SCHEME: Local<ColorScheme> = Local::platform(|platform| platform.color_scheme);
+pub static LONG_PRESS: HostLocal<Duration> = HostLocal::platform(|platform| platform.long_press);
+pub static DOUBLE_PRESS: HostLocal<Duration> =
+    HostLocal::platform(|platform| platform.double_press);
+pub static KEY_REPEAT: HostLocal<Option<KeyRepeat>> =
+    HostLocal::platform(|platform| platform.key_repeat);
+pub static COLOR_SCHEME: HostLocal<ColorScheme> =
+    HostLocal::platform(|platform| platform.color_scheme);
 pub static PASSWORD_MASK: Local<char> = Local::platform(|platform| platform.password_mask);
 pub static KEYBOARD_PREFERENCES: Local<KeyboardPreferences> =
     Local::platform(|platform| platform.keyboard);
-pub static LOCALES: Local<Vec<LanguageIdentifier>> =
-    Local::platform(|platform| platform.locales.clone());
-pub static LAYOUT_DIRECTION: Local<LayoutDirection> =
-    Local::platform(|platform| platform.layout_direction);
-pub static ANIMATION_SPEED: Local<AnimationSpeed> =
-    Local::platform(|platform| platform.animation_speed);
-pub static SYSTEM_PALETTES: Local<Option<Arc<SystemPalettes>>> =
-    Local::platform(|platform| platform.system_palettes.clone());
+pub static LOCALES: HostLocal<Vec<LanguageIdentifier>> =
+    HostLocal::platform(|platform| platform.locales.clone()).unreported_when(Vec::is_empty);
+pub static LAYOUT_DIRECTION: HostLocal<LayoutDirection> =
+    HostLocal::platform(|platform| platform.layout_direction);
+pub static ANIMATION_SPEED: HostLocal<AnimationSpeed> =
+    HostLocal::platform(|platform| platform.animation_speed);
+pub static SYSTEM_PALETTES: HostLocal<Option<Arc<SystemPalettes>>> =
+    HostLocal::platform(|platform| platform.system_palettes.clone());
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;

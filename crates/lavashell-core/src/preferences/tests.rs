@@ -61,6 +61,63 @@ fn overrides_survive_system_changes_and_equal_values_do_not_notify() -> TestResu
 }
 
 #[test]
+fn overrides_report_each_preference_they_set_and_no_other() -> TestResult {
+    let overrides = PreferenceOverrides {
+        text_scaling: Some(TextScaling::linear(1.5).required("scaling")?),
+        motion: Some(MotionPreference::Reduced),
+        reduced_transparency: None,
+        contrast: Some(ContrastPreference::More),
+    };
+    let keys: Vec<_> = overrides.reports().map(|report| report.key()).collect();
+    assert_eq!(keys, [TEXT_SCALING.key(), MOTION.key(), CONTRAST.key()]);
+    assert_eq!(PreferenceOverrides::default().reports().count(), 0);
+    Ok(())
+}
+
+#[test]
+fn reported_overrides_reach_the_view_and_equal_values_do_not_compose_again() -> TestResult {
+    let compositions = Rc::new(Cell::new(0));
+    let seen = Rc::new(Cell::new((
+        MotionPreference::Full,
+        ContrastPreference::NoPreference,
+        false,
+    )));
+    let (count, record) = (compositions.clone(), seen.clone());
+    let mut scene = Scene::default();
+    let mut view = View::new(crate::platform::fixture::facts(), move |ui| {
+        let (count, record) = (count.clone(), record.clone());
+        ui.scoped("reader", Modifier::new(), move |ui| {
+            count.set(count.get() + 1);
+            record.set((
+                ui.local(&MOTION),
+                ui.local(&CONTRAST),
+                ui.local(&REDUCED_TRANSPARENCY),
+            ));
+        });
+    });
+    advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
+    let overrides = PreferenceOverrides {
+        motion: Some(MotionPreference::Reduced),
+        contrast: Some(ContrastPreference::More),
+        ..PreferenceOverrides::default()
+    };
+    for _ in 0..2 {
+        for report in overrides.reports() {
+            report.provide_to(&view);
+        }
+        advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
+        assert_eq!(
+            (compositions.get(), seen.get()),
+            (
+                2,
+                (MotionPreference::Reduced, ContrastPreference::More, false)
+            )
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn scaling_validates_inputs_and_supports_non_linear_policy() -> TestResult {
     for value in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         assert!(TextScaling::linear(value).is_none());

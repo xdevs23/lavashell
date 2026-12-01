@@ -71,7 +71,7 @@ mod tests;
 use crate::animation::Motion;
 use crate::geometry::{Point, Rect, Size, VIEWPORT};
 use crate::keyboard::{Key, Shortcut};
-use crate::local::RootValues;
+use crate::local::ViewRoots;
 use crate::platform::PlatformFacts;
 use crate::reactive::{Derived, Phase, Scope};
 use crate::scene::Transform;
@@ -314,7 +314,7 @@ pub struct View {
     transitions: Transitions,
     retained: retained::Retained,
     stats: ViewStats,
-    root_values: RootValues,
+    root_values: ViewRoots,
     viewport_size: Derived<Size>,
     density: Derived<Density>,
     motion_scope: Scope,
@@ -324,7 +324,7 @@ impl View {
     pub fn new(platform: PlatformFacts, compose: impl FnMut(&mut Ui) + 'static) -> Self {
         let motion_scope = Scope::default();
         motion_scope.invalidate(Phase::Composition);
-        let root_values = RootValues::new(platform);
+        let root_values = ViewRoots::new(platform);
         let viewport = root_values.value(&VIEWPORT);
         let viewport_size = {
             let viewport = viewport.clone();

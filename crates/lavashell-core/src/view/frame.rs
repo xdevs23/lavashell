@@ -245,7 +245,7 @@ impl View {
         self.failures.layout_retries.clear();
         let handles = self.handles();
         let compose = &mut self.compose;
-        let locals = LocalReader::new(LocalScope::root(self.root_values.clone()));
+        let locals = LocalReader::new(LocalScope::root(self.root_values.handle()));
         let mut ui = self.scope.track(Phase::Composition, || {
             let mut ui = Ui::composing(handles, locals);
             compose(&mut ui);

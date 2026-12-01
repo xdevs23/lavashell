@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::local::Local;
+use crate::local::{HostLocal, LocalReport};
 use crate::platform::ColorScheme;
 use crate::units::{Dp, Positive, Sp};
 use std::sync::Arc;
@@ -131,12 +131,12 @@ pub enum MotionPreference {
     Reduced,
 }
 
-pub static TEXT_SCALING: Local<TextScaling> = Local::new(TextScaling::default);
+pub static TEXT_SCALING: HostLocal<TextScaling> = HostLocal::new(TextScaling::default);
 
-pub static MOTION: Local<MotionPreference> = Local::new(MotionPreference::default);
+pub static MOTION: HostLocal<MotionPreference> = HostLocal::new(MotionPreference::default);
 
-pub static REDUCED_TRANSPARENCY: Local<bool> = Local::new(|| false);
-pub static CONTRAST: Local<ContrastPreference> = Local::new(ContrastPreference::default);
+pub static REDUCED_TRANSPARENCY: HostLocal<bool> = HostLocal::new(|| false);
+pub static CONTRAST: HostLocal<ContrastPreference> = HostLocal::new(ContrastPreference::default);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -196,6 +196,23 @@ impl PreferenceOverrides {
                 .unwrap_or(system.reduced_transparency),
             contrast: self.contrast.unwrap_or(system.contrast),
         }
+    }
+
+    pub fn reports(&self) -> impl Iterator<Item = LocalReport> {
+        let Self {
+            text_scaling,
+            motion,
+            reduced_transparency,
+            contrast,
+        } = self;
+        [
+            (text_scaling.clone()).map(|scaling| LocalReport::value(&TEXT_SCALING, scaling)),
+            motion.map(|motion| LocalReport::value(&MOTION, motion)),
+            reduced_transparency.map(|reduced| LocalReport::value(&REDUCED_TRANSPARENCY, reduced)),
+            contrast.map(|contrast| LocalReport::value(&CONTRAST, contrast)),
+        ]
+        .into_iter()
+        .flatten()
     }
 }
 
