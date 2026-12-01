@@ -152,7 +152,7 @@ fn changes_that_would_break_the_structure_fail_and_leave_the_tree_as_it_was() ->
 #[test]
 fn a_parent_in_another_namespace_fails() -> TestResult {
     let mut tree = SceneTree::default();
-    let other = tree.create_namespace();
+    let other = tree.create_namespace()?;
     let group = insert(7, None, 0, Node::Group(Group::default()));
     tree.apply_change(other, group)?;
     let error = tree.apply_change(SceneTree::ROOT, insert(8, Some(7), 0, fill(square())?));
@@ -164,8 +164,8 @@ fn a_parent_in_another_namespace_fails() -> TestResult {
 fn a_change_to_an_unknown_namespace_fails_and_leaves_the_tree_as_it_was() -> TestResult {
     let mut tree = nested()?;
     let mut elsewhere = SceneTree::default();
-    let _known_in_both_trees = elsewhere.create_namespace();
-    let unknown = elsewhere.create_namespace();
+    let _known_in_both_trees = elsewhere.create_namespace()?;
+    let unknown = elsewhere.create_namespace()?;
     let changes = [
         insert(9, None, 0, fill(square())?),
         Change::Remove { id: SceneNodeId(1) },
@@ -194,7 +194,7 @@ fn a_change_to_an_unknown_namespace_fails_and_leaves_the_tree_as_it_was() -> Tes
 #[test]
 fn a_graft_paints_its_namespace_in_place_once_and_never_inside_itself() -> TestResult {
     let mut tree = SceneTree::default();
-    let grafted = tree.create_namespace();
+    let grafted = tree.create_namespace()?;
     tree.apply_change(grafted, insert(1, None, 0, fill(square())?))?;
     let graft = |id| insert(id, None, 0, Node::Leaf(Content::Graft(grafted)));
     tree.apply_change(SceneTree::ROOT, graft(9))?;
@@ -204,7 +204,7 @@ fn a_graft_paints_its_namespace_in_place_once_and_never_inside_itself() -> TestR
     let back = insert(2, None, 0, Node::Leaf(Content::Graft(SceneTree::ROOT)));
     let error = tree.apply_change(grafted, back);
     assert_eq!(error, Err(ApplyError::GraftCycle(SceneTree::ROOT)));
-    let inner = tree.create_namespace();
+    let inner = tree.create_namespace()?;
     let graft_inner = insert(3, None, 0, Node::Leaf(Content::Graft(inner)));
     tree.apply_change(grafted, graft_inner)?;
     let graft_outer = || insert(1, None, 0, Node::Leaf(Content::Graft(grafted)));

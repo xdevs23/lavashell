@@ -105,13 +105,14 @@ fn a_boxed_motion_is_written_as_its_variant_and_motion() -> TestResult {
 }
 
 #[test]
-fn a_graft_is_not_written() {
+fn a_graft_is_not_written() -> TestResult {
     let mut tree = SceneTree::default();
     let graft = Change::SetContent {
         id: SceneNodeId(1),
-        content: Content::Graft(tree.create_namespace()),
+        content: Content::Graft(tree.create_namespace()?),
     };
     assert!(postcard::to_allocvec(&graft).is_err());
+    Ok(())
 }
 
 #[test]

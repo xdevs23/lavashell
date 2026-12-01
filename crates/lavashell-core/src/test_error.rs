@@ -12,6 +12,7 @@ use crate::shape::PointsError;
 use crate::transfer::TransferError;
 use crate::units::NumberError;
 use crate::view::{ComponentError, ComponentFailure, Failures, FrameError};
+use lavashell_ids::IdsExhausted;
 use std::num::TryFromIntError;
 
 pub(crate) type TestResult = Result<(), TestError>;
@@ -42,6 +43,8 @@ pub(crate) enum TestError {
     Integer(#[from] TryFromIntError),
     #[error("a scene update could not be applied")]
     Update(#[from] ApplyError),
+    #[error("an id counter has no id left")]
+    Ids(#[from] IdsExhausted),
     #[error("draw commands could not make a packet")]
     Packet(#[from] UnbalancedRestore),
     #[error("a transfer could not be made")]

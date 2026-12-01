@@ -37,7 +37,7 @@ pub use snapshot::SceneSnapshot;
 use crate::geometry::Rect;
 use crate::retained::{Footprint, UnbalancedRestore};
 use crate::scene::DrawCommand;
-use lavashell_ids::UniqueId;
+use lavashell_ids::{IdCounter, IdsExhausted, UniqueId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use trie::Trie;
@@ -185,17 +185,18 @@ struct Namespaces(BTreeMap<NamespaceId, Namespace>);
 pub struct SceneTree {
     id: TreeId,
     namespaces: Namespaces,
-    next_namespace: u64,
+    namespace_ids: IdCounter,
     placements: u64,
     moving: Arc<BTreeSet<NodeKey>>,
 }
 
 impl Default for SceneTree {
     fn default() -> Self {
+        let (_issued_as_the_root, namespace_ids) = IdCounter::issue_first();
         Self {
             id: TreeId(UniqueId::new()),
             namespaces: Namespaces(BTreeMap::from([(Self::ROOT, Namespace::default())])),
-            next_namespace: Self::ROOT.0 + 1,
+            namespace_ids,
             placements: 0,
             moving: Arc::default(),
         }
@@ -244,11 +245,10 @@ impl SceneTree {
         self.namespaces.packet(key)
     }
 
-    pub fn create_namespace(&mut self) -> NamespaceId {
-        let id = NamespaceId(self.next_namespace);
-        self.next_namespace += 1;
+    pub fn create_namespace(&mut self) -> Result<NamespaceId, IdsExhausted> {
+        let id = NamespaceId(self.namespace_ids.next_id()?);
         let _replaced_in_namespaces = self.namespaces.0.insert(id, Namespace::default());
-        id
+        Ok(id)
     }
 }
 

@@ -170,7 +170,7 @@ fn reordering_siblings_damages_only_the_moved_node() -> TestResult {
 #[test]
 fn removing_a_graft_damages_what_the_grafted_namespace_showed() -> TestResult {
     let mut tree = presented([])?;
-    let grafted = tree.tree.create_namespace();
+    let grafted = tree.tree.create_namespace()?;
     let rect = Rect::new(0.dp(), 0.dp(), 20.dp(), 20.dp());
     let guest = insert(1, None, 0, fill(rect)?);
     tree.tree.apply_change(grafted, guest)?;
@@ -209,7 +209,7 @@ fn a_group_or_a_graft_in_place_of_a_leaf_damages_what_the_leaf_showed() -> TestR
     ])?;
     assert_eq!(tree.damage(Duration::ZERO), Some(shown));
     let mut tree = presented([insert(1, None, 0, fill(rect)?)])?;
-    let empty = tree.tree.create_namespace();
+    let empty = tree.tree.create_namespace()?;
     tree.apply([Change::SetContent {
         id: SceneNodeId(1),
         content: Content::Graft(empty),
