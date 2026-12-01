@@ -114,7 +114,7 @@ fn signal(
         &TestSettingChange {
             namespace,
             key,
-            value,
+            value: OwnedValue::from(value),
         },
     ))?;
     Ok(())
@@ -134,7 +134,7 @@ fn child() -> Result<(), TestError> {
             changed_before_reply: vec![TestSettingChange {
                 namespace: NAMESPACE,
                 key: "contrast",
-                value: 0,
+                value: OwnedValue::from(0u32),
             }],
         }
         .serve(),

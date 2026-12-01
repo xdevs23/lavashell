@@ -29,7 +29,7 @@ fn change(key: &'static str) -> TestSettingChange {
     TestSettingChange {
         namespace: NAMESPACE,
         key,
-        value: 1,
+        value: OwnedValue::from(1u32),
     }
 }
 

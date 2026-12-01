@@ -7,7 +7,7 @@ use zbus::{Connection, connection::Builder};
 pub struct TestSettingChange {
     pub namespace: &'static str,
     pub key: &'static str,
-    pub value: u32,
+    pub value: OwnedValue,
 }
 
 pub struct TestSettingsPortal {
@@ -54,7 +54,7 @@ pub async fn emit_setting_changed(
             PATH,
             INTERFACE,
             "SettingChanged",
-            &(change.namespace, change.key, OwnedValue::from(change.value)),
+            &(change.namespace, change.key, &change.value),
         )
         .await
 }
