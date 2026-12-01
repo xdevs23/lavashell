@@ -28,6 +28,21 @@ fn a_printable_keysym_resolves_to_its_character_with_the_typed_text() {
 }
 
 #[test]
+fn composed_text_without_a_keysym_resolves_to_a_stroke_without_a_key_carrying_all_of_it() {
+    for typed in ["ae", "fi", "e\u{301}", "👨‍👩‍👧‍👦"] {
+        let expected = KeyStroke {
+            key: None,
+            text: Some(typed.to_owned()),
+        };
+        assert_eq!(
+            resolved(Keysym::NoSymbol, Some(typed)),
+            expected,
+            "{typed:?}"
+        );
+    }
+}
+
+#[test]
 fn a_repeated_key_carries_its_evdev_code_and_its_repeat() {
     let event = KeyEvent {
         time: 0,
