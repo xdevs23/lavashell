@@ -2,6 +2,7 @@
 mod error;
 mod frame_times;
 pub(crate) mod host_window;
+pub(crate) mod monotonic_clock;
 pub(crate) mod surface;
 mod surface_in_window;
 mod watches;
@@ -20,9 +21,7 @@ use crate::settings::{HostConfiguration, ReportedSettings};
 use crate::streams::AospStreams;
 use frame_times::FrameTimes;
 use host_window::HostWindow;
-use lavashell_actor::{
-    Clock, Closed, SteppedClock, SystemClock, lock_ignoring_poison, lock_unpoisoned,
-};
+use lavashell_actor::{Clock, Closed, SteppedClock, lock_ignoring_poison, lock_unpoisoned};
 use lavashell_core::frame::{FrameDemand, FrameDueTimes};
 use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::units::Density;
@@ -72,8 +71,8 @@ struct AwaitingRunEnd {
 }
 
 impl HostLink {
-    pub(crate) fn clock(&self) -> Arc<dyn Clock> {
-        self.channel.frames.clock()
+    pub(crate) fn start_clock(&self) -> Result<Arc<dyn Clock>, AospError> {
+        self.channel.frames.start_clock()
     }
 
     #[cfg(target_os = "android")]
@@ -275,7 +274,7 @@ impl AospHost {
         animation_speed: AnimationSpeed,
     ) -> Self {
         let (sender, messages) = mpsc::channel();
-        let frames = FrameTimes::Display(SystemClock::start());
+        let frames = FrameTimes::Display;
         Self::on_channel(
             sender,
             messages,

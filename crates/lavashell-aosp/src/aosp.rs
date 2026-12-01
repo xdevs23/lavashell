@@ -40,7 +40,7 @@ impl Platform for Aosp {
             VulkanBackend::new(AospPresentation, registered, |gpu: &VulkanRenderer| {
                 HardwareBufferImporter::new(gpu).map(AospStreams::new)
             });
-        let clock = link.clock();
+        let clock = link.start_clock()?;
         Ok(Connection {
             platform: Self { link },
             backend: Some(backend),

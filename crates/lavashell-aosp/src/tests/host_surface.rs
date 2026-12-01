@@ -728,7 +728,7 @@ fn the_run_reads_a_frame_time_once_it_handles_that_frame() -> Result<(), TestErr
     drop(requests);
     let (reports, _sent) = reports();
     let times = host.serve(|link| {
-        let clock = link.clock();
+        let clock = link.start_clock()?;
         let before = clock.now();
         let served = link.serve(PlatformLinks {
             reports,

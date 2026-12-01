@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::AospError;
 #[cfg(target_os = "android")]
-use super::{AospError, HostMessage};
+use super::HostMessage;
+use super::monotonic_clock::MonotonicClock;
 #[cfg(target_os = "android")]
 use crate::display_frames::DisplayFrames;
 use crate::native_window::Presentation;
-use lavashell_actor::{Clock, SteppedClock, SystemClock};
+use lavashell_actor::{Clock, SteppedClock};
 #[cfg(target_os = "android")]
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -12,21 +14,23 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 pub(super) enum FrameTimes {
-    Display(SystemClock),
+    Display,
     Timeline(SteppedClock),
 }
 
 impl FrameTimes {
-    pub(super) fn clock(&self) -> Arc<dyn Clock> {
-        match self {
-            Self::Display(clock) => Arc::new(*clock),
+    pub(super) fn start_clock(&self) -> Result<Arc<dyn Clock>, AospError> {
+        Ok(match self {
+            Self::Display => {
+                Arc::new(MonotonicClock::start().map_err(AospError::ReadMonotonicClock)?)
+            }
             Self::Timeline(clock) => Arc::new(clock.clone()),
-        }
+        })
     }
 
     pub(super) fn presentation(&self) -> Presentation {
         match self {
-            Self::Display(_) => Presentation::AtOnce,
+            Self::Display => Presentation::AtOnce,
             Self::Timeline(_) => Presentation::AtFrameTime,
         }
     }
@@ -36,7 +40,7 @@ impl FrameTimes {
         &self,
         wake: &mpsc::Sender<HostMessage>,
     ) -> Result<Option<DisplayFrames>, AospError> {
-        let Self::Display(_system_clock_moves_by_itself) = self else {
+        let Self::Display = self else {
             return Ok(None);
         };
         let (frames, failures) = (wake.clone(), wake.clone());

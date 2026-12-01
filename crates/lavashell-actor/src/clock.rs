@@ -60,15 +60,19 @@ impl Clock for SystemClock {
 
 impl Waiter for SystemClock {
     fn wait_until(&self, deadline: Option<Duration>) -> Timeout {
+        Timeout::until(deadline, self.now())
+    }
+}
+
+impl Timeout {
+    #[must_use]
+    pub fn until(deadline: Option<Duration>, now: Duration) -> Self {
         let Some(deadline) = deadline else {
-            return Timeout::Unbounded;
+            return Self::Unbounded;
         };
-        match deadline
-            .checked_sub(self.now())
-            .filter(|left| !left.is_zero())
-        {
-            Some(left) => Timeout::After(left),
-            None => Timeout::Passed,
+        match deadline.checked_sub(now).filter(|left| !left.is_zero()) {
+            Some(left) => Self::After(left),
+            None => Self::Passed,
         }
     }
 }

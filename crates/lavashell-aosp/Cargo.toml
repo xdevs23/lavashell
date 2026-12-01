@@ -26,7 +26,7 @@ log.workspace = true
 ndk.workspace = true
 ndk-sys.workspace = true
 num-traits.workspace = true
-rustix = { workspace = true, features = ["event"] }
+rustix = { workspace = true, features = ["event", "time"] }
 thiserror.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
@@ -46,7 +46,7 @@ lavashell-store.workspace = true
 lavashell-vulkan.workspace = true
 log.workspace = true
 num-traits.workspace = true
-rustix = { workspace = true, features = ["event", "pipe"] }
+rustix = { workspace = true, features = ["event", "pipe", "time"] }
 thiserror.workspace = true
 
 [build-dependencies]

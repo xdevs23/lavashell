@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    Host, SURFACE, SURFACE_2, Sent, create, display, displayed, served, shown, timeline_host,
-    window,
+    ANIMATION_SPEED, Host, SURFACE, SURFACE_2, Sent, configuration, create, display, displayed,
+    reports, served, shown, timeline_host, window,
 };
 use crate::host::host_window::HostWindow;
-use crate::host::{AospError, HostMessage};
+use crate::host::monotonic_clock::MonotonicClock;
+use crate::host::{AospError, AospHost, HostMessage};
 use crate::platform::{DisplaySurface, SIDE, TestError};
+use lavashell_actor::{Clock, Timeout, mailbox};
 use lavashell_core::frame::{FrameDemand, FrameDueTimes, FrameTimer};
+use lavashell_core::platform::ColorScheme;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::Density;
-use lavashell_platform::{PlatformRequest, SurfaceRequest};
-use std::sync::mpsc;
+use lavashell_platform::{PlatformLinks, PlatformRequest, SurfaceRequest};
+use rustix::time::{ClockId, Timespec, clock_gettime};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 const START: Duration = Duration::from_secs(2);
@@ -133,4 +137,57 @@ fn the_display_times_a_surface_again_when_a_display_timed_window_replaces_the_ap
         ]
     );
     Ok(())
+}
+
+fn read_monotonic_clock() -> Result<Duration, TestError> {
+    Ok(Duration::try_from(clock_gettime(ClockId::Monotonic))?)
+}
+
+#[test]
+fn the_clock_of_a_display_host_reads_the_monotonic_clock_of_the_device() -> Result<(), TestError> {
+    let before = read_monotonic_clock()?;
+    let host = AospHost::new(
+        display(Density::ONE),
+        configuration(ColorScheme::Light),
+        ANIMATION_SPEED,
+    );
+    let in_run = host.serve(|link| {
+        let in_run = link.start_clock()?.now();
+        let (requests, received) = mailbox();
+        drop(requests);
+        let (reports, _sent) = reports();
+        let served = link.serve(PlatformLinks {
+            reports,
+            requests: received,
+        });
+        served.map(|()| in_run)
+    })??;
+    let after = read_monotonic_clock()?;
+    assert!(before <= in_run && in_run <= after);
+    Ok(())
+}
+
+#[test]
+fn a_monotonic_clock_counts_on_from_the_reading_it_started_at() -> Result<(), TestError> {
+    let start = Timespec {
+        tv_sec: 5,
+        tv_nsec: 0,
+    };
+    let clock = MonotonicClock::start_at(start)?;
+    assert!(clock.now() >= Duration::from_secs(5));
+    let waiter = clock.waiter(Arc::new(|| {}));
+    assert_eq!(
+        waiter.wait_until(Some(Duration::from_secs(5))),
+        Timeout::Passed
+    );
+    Ok(())
+}
+
+#[test]
+fn a_monotonic_clock_does_not_start_at_a_negative_reading() {
+    let negative = Timespec {
+        tv_sec: -1,
+        tv_nsec: 0,
+    };
+    assert!(MonotonicClock::start_at(negative).is_err());
 }

@@ -5,6 +5,7 @@ use lavashell_actor::LockPoisoned;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::NumberError;
 use lavashell_platform::PlatformRequest;
+use std::num::TryFromIntError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AospError {
@@ -29,6 +30,8 @@ pub enum AospError {
         "the frame timeline starts at zero, which a swapchain reads as a frame without a presentation time"
     )]
     TimelineStartsAtZero,
+    #[error("the monotonic clock of the device reads a negative or malformed time")]
+    ReadMonotonicClock(#[source] TryFromIntError),
     #[cfg(target_os = "android")]
     #[error("the host cannot draw at the display refresh")]
     DisplayFrames(#[from] crate::display_frames::DisplayFramesError),
