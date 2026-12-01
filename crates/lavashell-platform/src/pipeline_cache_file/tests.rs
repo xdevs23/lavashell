@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{PipelineCacheFile, PipelineCacheFileError, user_cache_directory};
+use super::{
+    PipelineCacheFile, PipelineCacheFileError, create_unclaimed_partial, user_cache_directory,
+};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -9,6 +11,8 @@ enum TestError {
     File(#[from] PipelineCacheFileError),
     #[error(transparent)]
     Directory(#[from] std::io::Error),
+    #[error("a writing thread panicked")]
+    WriterPanicked,
 }
 
 #[test]
@@ -21,6 +25,55 @@ fn bytes_replaced_into_a_cache_file_read_back_unchanged() -> Result<(), TestErro
     assert_eq!(file.read()?, Some(vec![4, 5]));
     let left = std::fs::read_dir(directory.path().join("nested"))?.count();
     assert_eq!(left, 1);
+    Ok(())
+}
+
+#[test]
+fn concurrent_replacements_in_one_process_leave_one_whole_cache_file() -> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let file = PipelineCacheFile::in_directory(directory.path().join("cache"));
+    let bodies: Vec<Vec<u8>> = (0..8_u8).map(|writer| vec![writer; 4096]).collect();
+    let outcomes = std::thread::scope(|scope| {
+        let writers: Vec<_> = (bodies.iter())
+            .map(|body| {
+                let file = file.clone();
+                scope.spawn(move || (0..8).try_for_each(|_| file.replace(body)))
+            })
+            .collect();
+        (writers.into_iter())
+            .map(|writer| writer.join().map_err(|_panic| TestError::WriterPanicked))
+            .collect::<Result<Vec<_>, _>>()
+    })?;
+    for outcome in outcomes {
+        outcome?;
+    }
+    let left = std::fs::read_dir(directory.path().join("cache"))?.count();
+    assert_eq!(left, 1);
+    assert!(file.read()?.is_some_and(|read| bodies.contains(&read)));
+    Ok(())
+}
+
+#[test]
+fn a_partial_file_another_writer_holds_is_skipped_and_left_unchanged() -> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let held = directory.path().join("held.partial");
+    std::fs::write(&held, b"bytes of another writer")?;
+    let free = directory.path().join("free.partial");
+    let created = create_unclaimed_partial([held.clone(), free.clone()].into_iter())?;
+    assert_eq!(created.map(|partial| partial.path), Some(free));
+    assert_eq!(std::fs::read(&held)?, b"bytes of another writer");
+    Ok(())
+}
+
+#[test]
+fn no_partial_file_is_created_once_every_name_is_held() -> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let held = directory.path().join("held.partial");
+    std::fs::write(&held, b"bytes of another writer")?;
+    let created = create_unclaimed_partial([held.clone()].into_iter())?;
+    assert!(created.is_none());
+    assert_eq!(std::fs::read(&held)?, b"bytes of another writer");
+    assert_eq!(std::fs::read_dir(directory.path())?.count(), 1);
     Ok(())
 }
 

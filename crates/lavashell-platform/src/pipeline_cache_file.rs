@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::iter;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const APPLICATION_DIRECTORY: &str = "lavashell";
 const FILE_NAME: &str = "pipeline-cache";
+
+static PARTIAL_FILES_NAMED: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PipelineCacheFile {
@@ -21,6 +25,8 @@ pub enum PipelineCacheFileError {
         #[source]
         source: io::Error,
     },
+    #[error("this process has named every partial pipeline cache file it can in {directory:?}")]
+    PartialNamesExhausted { directory: PathBuf },
     #[error("cannot write the pipeline cache at {path:?}")]
     Write {
         path: PathBuf,
@@ -33,6 +39,7 @@ impl NamesNextStep for PipelineCacheFileError {
     fn next_step(&self) -> NextStep {
         match self {
             Self::Read { .. } | Self::Write { .. } => NextStep::RepairTheCacheDirectory,
+            Self::PartialNamesExhausted { .. } => NextStep::ReportTheFailure,
         }
     }
 }
@@ -64,22 +71,58 @@ impl PipelineCacheFile {
     }
 
     pub fn replace(&self, bytes: &[u8]) -> Result<(), PipelineCacheFileError> {
-        let partial = (self.directory).join(format!("{FILE_NAME}.{}.partial", std::process::id()));
         let path = self.path();
-        let written = self.write_through(&partial, &path, bytes);
+        let write_failed = |source| PipelineCacheFileError::Write {
+            path: path.clone(),
+            source,
+        };
+        fs::create_dir_all(&self.directory).map_err(write_failed)?;
+        let partial = create_unclaimed_partial(self.partial_names())
+            .map_err(write_failed)?
+            .ok_or_else(|| PipelineCacheFileError::PartialNamesExhausted {
+                directory: self.directory.clone(),
+            })?;
+        let written = write_through(partial.file, &partial.path, &path, bytes);
         if written.is_err() {
-            let _partial_file_stays_when_it_cannot_be_removed = fs::remove_file(&partial);
+            let _partial_file_stays_when_it_cannot_be_removed = fs::remove_file(&partial.path);
         }
-        written.map_err(|source| PipelineCacheFileError::Write { path, source })
+        written.map_err(write_failed)
     }
 
-    fn write_through(&self, partial: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        fs::create_dir_all(&self.directory)?;
-        let mut file = File::create(partial)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(partial, path)
+    fn partial_names(&self) -> impl Iterator<Item = PathBuf> {
+        let process = std::process::id();
+        iter::from_fn(|| {
+            (PARTIAL_FILES_NAMED.try_update(Ordering::Relaxed, Ordering::Relaxed, |named| {
+                named.checked_add(1)
+            }))
+            .ok()
+        })
+        .map(move |number| (self.directory).join(format!("{FILE_NAME}.{process}.{number}.partial")))
     }
+}
+
+struct PartialFile {
+    path: PathBuf,
+    file: File,
+}
+
+fn create_unclaimed_partial(
+    names: impl Iterator<Item = PathBuf>,
+) -> io::Result<Option<PartialFile>> {
+    for path in names {
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok(Some(PartialFile { path, file })),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(None)
+}
+
+fn write_through(mut file: File, partial: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(partial, path)
 }
 
 // https://specifications.freedesktop.org/basedir-spec/latest/#variables
