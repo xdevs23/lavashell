@@ -46,6 +46,7 @@ use std::time::Duration;
 mod frame_timing;
 mod host_display;
 mod layout_size;
+mod presentation_timing;
 mod screens;
 mod watches;
 

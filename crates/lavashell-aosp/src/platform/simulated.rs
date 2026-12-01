@@ -45,6 +45,7 @@ pub(crate) struct Gpu {
     pub fails_fence_copy: Cell<bool>,
     pub busy: Cell<bool>,
     pub sampler_ycbcr_conversion: Cell<bool>,
+    pub display_timing: Cell<bool>,
     pub pending: Cell<bool>,
 }
 
@@ -177,6 +178,11 @@ impl VulkanRenderer {
             paint: SurfacePaint::new(DamageMode::Whole, None),
             frame: HostTarget::new(extent, OutputColorSpace::SrgbRgba8),
         })
+    }
+
+    #[must_use]
+    pub fn supports_presentation_time(&self) -> bool {
+        self.gpu.display_timing.get()
     }
 
     pub fn foreign_importer(&self) -> Result<ForeignImporter, RendererError> {

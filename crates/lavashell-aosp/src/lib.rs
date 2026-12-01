@@ -29,6 +29,7 @@ mod output;
 mod platform;
 #[cfg(target_os = "android")]
 mod presentation;
+mod presentation_timing;
 mod settings;
 mod streams;
 #[cfg(target_os = "android")]
@@ -58,6 +59,7 @@ pub use native_window::NativeWindow;
 pub use output::HostDisplay;
 #[cfg(target_os = "android")]
 pub use presentation::AospPresentation;
+pub use presentation_timing::PresentationTiming;
 pub use settings::HostConfiguration;
 pub use streams::AospStreams;
 #[cfg(target_os = "android")]

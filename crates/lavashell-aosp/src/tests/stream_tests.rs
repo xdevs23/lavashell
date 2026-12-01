@@ -5,7 +5,6 @@ mod surfaces;
 
 use super::registered::registered_store;
 use super::warnings;
-use crate::buffer_importer::HardwareBufferImporter;
 use crate::platform::{
     Buffer, ForeignImport, Gpu, Producer, SIDE, SURFACE_SIZE, Simulation, TestError, VulkanRenderer,
 };
@@ -15,7 +14,7 @@ use crate::{BufferSizes, BufferSizesError, Error};
 use lavashell_core::prelude::*;
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::GlyphPositioning;
-use lavashell_platform::FrameOutcome;
+use lavashell_platform::{FrameOutcome, StreamTask};
 use lavashell_renderer::text::{
     DestinationOpacity, PixelGeometry, TextAntialiasing, TextConfiguration, TextDestination,
     TextRendering,
@@ -70,7 +69,7 @@ impl Display {
         let gpu = VulkanRenderer::new(&registered)?;
         let fonts = Fonts::new(SystemFonts::registered_in(&registered));
         let painter = Painter::new(&registered, &fonts, GRAYSCALE_TEXT)?;
-        let streams = HardwareBufferImporter::new(&gpu).map(AospStreams::new)?;
+        let streams = AospStreams::new(&gpu)?;
         Ok(Self {
             gpu,
             painter,
@@ -168,6 +167,23 @@ impl Display {
     }
 }
 
+pub(super) fn run_stream_tasks(
+    display_timing: bool,
+    tasks: impl IntoIterator<Item = StreamTask<AospStreams>>,
+) -> Result<(), TestError> {
+    let mut display = display_with_display_timing(display_timing)?;
+    for task in tasks {
+        task(&mut display.streams, &display.painter);
+    }
+    Ok(())
+}
+
+fn display_with_display_timing(display_timing: bool) -> Result<Display, TestError> {
+    let simulation = Simulation::start();
+    simulation.gpu.display_timing.set(display_timing);
+    Display::on(simulation)
+}
+
 fn producer(stream: &SurfaceStream) -> Result<Producer, TestError> {
     Producer::of(stream.native_window())
 }
@@ -179,4 +195,13 @@ fn whole_surface(image: StreamImage) -> [DrawCommand; 1] {
         destination: whole,
         frame: whole,
     }]
+}
+
+#[test]
+fn the_streams_tell_whether_their_device_presents_at_frame_times() -> Result<(), TestError> {
+    let timed = display_with_display_timing(true)?;
+    let untimed = display_with_display_timing(false)?;
+    assert!(timed.streams.supports_presentation_time());
+    assert!(!untimed.streams.supports_presentation_time());
+    Ok(())
 }

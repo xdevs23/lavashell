@@ -10,14 +10,21 @@ use std::collections::HashMap;
 pub struct AospStreams {
     frames: LatchedFrames<HardwareBufferImporter>,
     attached: HashMap<StreamId, Stream<SurfaceStream>>,
+    supports_presentation_time: bool,
 }
 
 impl AospStreams {
-    pub(crate) fn new(importer: HardwareBufferImporter) -> Self {
-        Self {
-            frames: LatchedFrames::new(importer),
+    pub(crate) fn new(gpu: &VulkanRenderer) -> Result<Self, Error> {
+        Ok(Self {
+            frames: LatchedFrames::new(HardwareBufferImporter::new(gpu)?),
             attached: HashMap::new(),
-        }
+            supports_presentation_time: gpu.supports_presentation_time(),
+        })
+    }
+
+    #[must_use]
+    pub(crate) fn supports_presentation_time(&self) -> bool {
+        self.supports_presentation_time
     }
 
     pub fn attach(&mut self, stream: SurfaceStream) -> StreamId {

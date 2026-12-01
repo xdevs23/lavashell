@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::buffer_importer::HardwareBufferImporter;
 use crate::host::{AospError, AospLinks, HostLink};
 use crate::native_window::NativeWindow;
 use crate::presentation::{AospBackend, AospPresentation};
 use crate::streams::AospStreams;
 use lavashell_platform::{Capability, Connection, HostFacts, PipelineCacheFile, Platform};
-use lavashell_renderer_vulkan::{VulkanBackend, VulkanRenderer};
+use lavashell_renderer_vulkan::VulkanBackend;
 use lavashell_store::Store;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -36,9 +35,7 @@ impl Platform for Aosp {
         }: AospSetup,
     ) -> Result<Connection<Self>, AospError> {
         let backend: AospBackend =
-            VulkanBackend::new(AospPresentation, registered, |gpu: &VulkanRenderer| {
-                HardwareBufferImporter::new(gpu).map(AospStreams::new)
-            });
+            VulkanBackend::new(AospPresentation, registered, AospStreams::new);
         let clock = link.start_clock()?;
         let main_screen = link.main_screen();
         Ok(Connection {

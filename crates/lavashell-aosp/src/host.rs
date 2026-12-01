@@ -21,6 +21,7 @@ use crate::input::{InputSerials, MotionEvent, TouchSeats};
 use crate::native_window::{NativeWindow, Presentation};
 use crate::output::HostDisplay;
 use crate::platform::AospBackend;
+use crate::presentation_timing::PresentationTiming;
 use crate::settings::{
     HostConfiguration, report_animation_speed, report_configuration, report_start,
 };
@@ -378,6 +379,16 @@ impl AospHost {
         });
         self.send(HostMessage::Streams(task));
         result.recv().map_err(|mpsc::RecvError| RunEnded)
+    }
+
+    pub fn presentation_timing(&self) -> Result<PresentationTiming, RunEnded> {
+        let presentation = self.0.frames.presentation();
+        self.run_on_streams(move |streams, _painter| match presentation {
+            Presentation::AtFrameTime if streams.supports_presentation_time() => {
+                PresentationTiming::AtFrameTimes
+            }
+            Presentation::AtFrameTime | Presentation::AtOnce => PresentationTiming::AsSoonAsReady,
+        })
     }
 
     fn send(&self, message: HostMessage) {
