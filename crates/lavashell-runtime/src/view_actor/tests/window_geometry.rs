@@ -29,7 +29,7 @@ fn start_framed_by(
         ui.layout(Axis::Vertical, frame, |_| {});
     });
     let window = Window::new("framed", "test.app").size(100.dp(), 100.dp());
-    let setup = runtime_setup(vec![SurfaceSetup::Window(window, view)]);
+    let setup = runtime_setup(vec![SurfaceSetup::Window(window, Box::new(view))]);
     let views = Views::start(setup, Capability::ALL, host([]))?;
     Ok((views, composed))
 }

@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::layers::Layer;
 use crate::surface_records::SurfaceRecords;
 use lavashell_core::output::MonitorInfo;
 use lavashell_core::reactive::State;
 use lavashell_core::surface::SurfaceId;
-use lavashell_core::view::View;
 use lavashell_platform::{OutputId, SurfaceRequest};
 use std::collections::BTreeMap;
 
-type Factory<P> = Box<dyn FnMut(State<MonitorInfo>) -> Vec<(P, View)>>;
+type Factory = Box<dyn FnMut(State<MonitorInfo>) -> Vec<Layer>>;
 
 struct Group {
     info: State<MonitorInfo>,
     surfaces: Vec<SurfaceId>,
 }
 
-pub struct PanelsPerOutput<P> {
-    factory: Factory<P>,
+pub struct PanelsPerOutput {
+    factory: Factory,
     groups: BTreeMap<OutputId, Group>,
 }
 
-impl<P> PanelsPerOutput<P> {
+impl PanelsPerOutput {
     #[must_use]
-    pub fn new(factory: impl FnMut(State<MonitorInfo>) -> Vec<(P, View)> + 'static) -> Self {
+    pub fn new(factory: impl FnMut(State<MonitorInfo>) -> Vec<Layer> + 'static) -> Self {
         Self {
             factory: Box::new(factory),
             groups: BTreeMap::new(),
@@ -44,7 +44,7 @@ impl<P> PanelsPerOutput<P> {
         &mut self,
         output: OutputId,
         info: Option<MonitorInfo>,
-        mut open: impl FnMut(P, View) -> Result<SurfaceId, E>,
+        mut open: impl FnMut(&Layer) -> Result<SurfaceId, E>,
     ) -> Result<(), E> {
         let Some(info) = info else {
             return Ok(());
@@ -54,8 +54,8 @@ impl<P> PanelsPerOutput<P> {
             return Ok(());
         }
         let info = State::new(info);
-        let surfaces = ((self.factory)(info.clone()).into_iter())
-            .map(|(panel, view)| open(panel, view))
+        let surfaces = ((self.factory)(info.clone()).iter())
+            .map(&mut open)
             .collect::<Result<_, E>>()?;
         let _replaced_group = self.groups.insert(output, Group { info, surfaces });
         Ok(())

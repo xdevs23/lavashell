@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::layer_surface::LayerSurface;
 use crate::output_records::OutputRecords;
 use crate::panels::PanelsPerOutput;
 use crate::session_lock::{self, ActiveLock, LockConfiguration, LockStep};
 use crate::surface_records::SurfaceRecords;
 use lavashell_core::output::MonitorInfo;
+use lavashell_core::platform::PlatformFacts;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::View;
 use lavashell_platform::{HostFacts, OutputEvent, OutputId, SessionLockEvent, SurfaceRequest};
@@ -13,15 +13,12 @@ use std::time::Duration;
 pub(super) struct Outputs {
     host: HostFacts,
     records: OutputRecords,
-    panels_per_output: Option<PanelsPerOutput<LayerSurface>>,
+    panels_per_output: Option<PanelsPerOutput>,
     session_lock: Option<ActiveLock>,
 }
 
 impl Outputs {
-    pub(super) fn new(
-        host: HostFacts,
-        panels_per_output: Option<PanelsPerOutput<LayerSurface>>,
-    ) -> Self {
+    pub(super) fn new(host: HostFacts, panels_per_output: Option<PanelsPerOutput>) -> Self {
         Self {
             host,
             records: OutputRecords::default(),
@@ -63,11 +60,11 @@ impl Outputs {
         self.session_lock.is_some() || self.panels_per_output.is_some()
     }
 
-    pub(super) fn take_panels_per_output(&mut self) -> Option<PanelsPerOutput<LayerSurface>> {
+    pub(super) fn take_panels_per_output(&mut self) -> Option<PanelsPerOutput> {
         self.panels_per_output.take()
     }
 
-    pub(super) fn put_back_panels_per_output(&mut self, panels: PanelsPerOutput<LayerSurface>) {
+    pub(super) fn put_back_panels_per_output(&mut self, panels: PanelsPerOutput) {
         self.panels_per_output = Some(panels);
     }
 
@@ -97,8 +94,8 @@ impl Outputs {
         Ok(self.host.outputs.clone())
     }
 
-    pub(super) fn lock_view_for(&self, output: OutputId) -> Option<View> {
-        (self.session_lock.as_ref()).and_then(|lock| lock.view_for(output))
+    pub(super) fn lock_view_for(&self, output: OutputId, platform: &PlatformFacts) -> Option<View> {
+        (self.session_lock.as_ref()).and_then(|lock| lock.view_for(output, platform))
     }
 
     pub(super) fn lock_surface_opened(&mut self, output: OutputId, surface: SurfaceId) {

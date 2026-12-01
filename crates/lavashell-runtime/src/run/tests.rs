@@ -6,8 +6,8 @@ use crate::panels::KeyboardPolicy;
 use crate::renderer_actor::RendererError;
 use crate::test_error::{TestError, TestResult};
 use crate::test_host::{
-    Scenario, StandIn, StandInError, closed, empty_view, end_on_marker, host, refused,
-    run_scripted, run_scripted_on, run_unreachable, runtime_setup, surface_requests, window,
+    Scenario, StandIn, StandInError, closed, end_on_marker, host, refused, run_scripted,
+    run_scripted_on, run_unreachable, runtime_setup, surface_requests, window,
 };
 use crate::test_renderer::{TestBackend, TestRendererError};
 use lavashell_core::focus_grab::FocusGrab;
@@ -56,7 +56,7 @@ fn a_host_that_cannot_be_reached_ends_the_run_with_the_error_of_the_platform() {
 
 #[test]
 fn a_panel_on_a_platform_without_panels_ends_the_run_before_the_platform_serves() {
-    let panel = SurfaceSetup::Panel(LayerSurface::new("bar"), empty_view());
+    let panel = SurfaceSetup::Panel(Layer::new(LayerSurface::new("bar"), |_| {}));
     let (entered, entries) = mpsc::channel();
     let run = run_scripted(host([]), [], runtime_setup(vec![panel]), move |wire| {
         let _test_gone = entered.send(());
@@ -135,7 +135,7 @@ fn run_window_whose_view_asks<const N: usize>(
         }
     });
     let window = Window::new("window", "test.app").size(100.dp(), 100.dp());
-    let setup = runtime_setup(vec![SurfaceSetup::Window(window, view)]);
+    let setup = runtime_setup(vec![SurfaceSetup::Window(window, Box::new(view))]);
     let run = run_scripted(host([]), Capability::ALL, setup, move |wire| {
         wire.attach(WINDOW)?;
         wire.event(PlatformEvent::Surface(
@@ -446,7 +446,7 @@ fn without_a_renderer_the_runtime_views_a_committed_panel_at_its_size_and_acquir
 -> TestResult {
     let mut launcher = LayerSurface::new("launcher").focus_grab(FocusGrab::new(|| true, || {}));
     launcher.panel.keyboard = KeyboardPolicy::OnDemand;
-    let mut setup = runtime_setup(vec![SurfaceSetup::Panel(launcher, empty_view())]);
+    let mut setup = runtime_setup(vec![SurfaceSetup::Panel(Layer::new(launcher, |_| {}))]);
     let viewed = Rc::new(Cell::new(None));
     let seen = Rc::clone(&viewed);
     setup.observers.view = Some(Box::new(move |_, _, viewport: Viewport, _: &View| {

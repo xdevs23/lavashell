@@ -52,5 +52,5 @@ pub mod prelude {
     pub use lavashell_runtime::view_messages::{Error as MessageError, MessageSender};
     pub use lavashell_runtime::watches::Error as WatchError;
     pub use lavashell_runtime::window::Window;
-    pub use lavashell_runtime::{App, OutputId};
+    pub use lavashell_runtime::{App, Layer, OutputId};
 }

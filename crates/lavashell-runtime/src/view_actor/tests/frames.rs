@@ -155,7 +155,7 @@ fn window_showing(number: &State<u32>) -> SurfaceSetup {
     let view = View::new(lavashell_test_fixtures::facts(), move |_| shown.track());
     SurfaceSetup::Window(
         Window::new("window", "test.app").size(100.dp(), 100.dp()),
-        view,
+        Box::new(view),
     )
 }
 

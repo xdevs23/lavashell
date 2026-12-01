@@ -10,13 +10,17 @@ const LOCK_VIEW: &str = "the lock view of the output";
 const FIRST: OutputId = OutputId(1);
 const SECOND: OutputId = OutputId(2);
 
+fn facts() -> PlatformFacts {
+    lavashell_test_fixtures::facts()
+}
+
 fn configuration(handle: &SessionLock) -> LockConfiguration {
-    LockConfiguration::new(handle.clone(), lavashell_test_fixtures::facts(), |_| {})
+    LockConfiguration::new(handle.clone(), |_| {})
 }
 
 fn open(lock: &mut ActiveLock, output: OutputId, surface: SurfaceId) -> TestResult {
     let _view_is_only_checked_to_exist =
-        (lock.view_for(output)).ok_or(TestError::Missing(LOCK_VIEW))?;
+        (lock.view_for(output, &facts())).ok_or(TestError::Missing(LOCK_VIEW))?;
     lock.opened(output, surface);
     Ok(())
 }
@@ -60,7 +64,7 @@ fn a_lock_needs_an_output_and_a_fresh_handle() {
 fn each_output_gets_one_lock_surface_until_it_is_removed() -> TestResult {
     let handle = SessionLock::new();
     let mut lock = locked_on_both(&handle)?;
-    assert!(lock.view_for(FIRST).is_none());
+    assert!(lock.view_for(FIRST, &facts()).is_none());
     assert_eq!(lock.remove_output(FIRST), Some(SurfaceId::numbered(1)));
     assert_eq!(lock.remove_output(FIRST), None);
     open(&mut lock, FIRST, SurfaceId::numbered(3))?;
@@ -72,11 +76,11 @@ fn each_output_gets_one_lock_surface_until_it_is_removed() -> TestResult {
 fn an_output_is_offered_a_view_until_its_lock_surface_opened() -> TestResult {
     let handle = SessionLock::new();
     let mut lock = ActiveLock::start(configuration(&handle), &[FIRST])?;
-    assert!(lock.view_for(FIRST).is_some());
-    assert!(lock.view_for(FIRST).is_some());
+    assert!(lock.view_for(FIRST, &facts()).is_some());
+    assert!(lock.view_for(FIRST, &facts()).is_some());
     assert_eq!(lock.remove_output(FIRST), None);
     lock.opened(FIRST, SurfaceId::numbered(1));
-    assert!(lock.view_for(FIRST).is_none());
+    assert!(lock.view_for(FIRST, &facts()).is_none());
     Ok(())
 }
 
@@ -101,9 +105,9 @@ fn outputs_that_appear_during_the_unlock_get_no_lock_surface() -> TestResult {
     lock.handle(SessionLockEvent::Locked);
     handle.unlock();
     assert_eq!(lock.step()?, LockStep::Unlock);
-    assert!(lock.view_for(OutputId(3)).is_none());
+    assert!(lock.view_for(OutputId(3), &facts()).is_none());
     lock.handle(SessionLockEvent::UnlockConfirmed);
-    assert!(lock.view_for(OutputId(3)).is_none());
+    assert!(lock.view_for(OutputId(3), &facts()).is_none());
     Ok(())
 }
 
@@ -130,7 +134,7 @@ fn a_lock_ended_by_the_host_opens_no_surface_and_fails_the_next_step() -> TestRe
     lock.handle(SessionLockEvent::Locked);
     lock.handle(SessionLockEvent::Finished);
     lock.handle(SessionLockEvent::Locked);
-    assert!(lock.view_for(OutputId(3)).is_none());
+    assert!(lock.view_for(OutputId(3), &facts()).is_none());
     assert!(matches!(lock.step(), Err(Error::Ended)));
     Ok(())
 }
@@ -139,15 +143,12 @@ fn a_lock_ended_by_the_host_opens_no_surface_and_fails_the_next_step() -> TestRe
 fn every_lock_surface_shows_a_view_of_the_same_compose_function() -> TestResult {
     let composed = Rc::new(Cell::new(0));
     let counted = composed.clone();
-    let configuration = LockConfiguration::new(
-        SessionLock::new(),
-        lavashell_test_fixtures::facts(),
-        move |_| counted.set(counted.get() + 1),
-    );
+    let configuration =
+        LockConfiguration::new(SessionLock::new(), move |_| counted.set(counted.get() + 1));
     let mut lock = ActiveLock::start(configuration, &[FIRST, SECOND])?;
     let mut views = Vec::new();
     for (output, id) in [(FIRST, 1), (SECOND, 2)] {
-        let view = (lock.view_for(output)).ok_or(TestError::Missing(LOCK_VIEW))?;
+        let view = (lock.view_for(output, &facts())).ok_or(TestError::Missing(LOCK_VIEW))?;
         views.push(view);
         lock.opened(output, SurfaceId::numbered(id));
     }
@@ -161,11 +162,10 @@ fn every_lock_surface_shows_a_view_of_the_same_compose_function() -> TestResult 
 }
 
 #[test]
-fn facts_provided_after_the_lock_is_configured_reach_every_lock_view() {
-    let mut configuration = configuration(&SessionLock::new());
-    configuration.provide_platform(PlatformFacts::default());
-    assert_eq!(
-        configuration.views.view().platform(),
-        PlatformFacts::default()
-    );
+fn a_lock_view_reads_the_facts_it_is_built_with() -> TestResult {
+    let lock = ActiveLock::start(configuration(&SessionLock::new()), &[FIRST])?;
+    let view =
+        (lock.view_for(FIRST, &PlatformFacts::default())).ok_or(TestError::Missing(LOCK_VIEW))?;
+    assert_eq!(view.platform(), PlatformFacts::default());
+    Ok(())
 }

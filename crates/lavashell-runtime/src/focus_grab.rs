@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::panels::{Panel, PanelRecords};
 use crate::registry::Subsystem;
-use crate::run::{RuntimeSetup, SurfaceSetup};
+use crate::run::RuntimeSetup;
 use crate::surface_records::SurfaceRecords;
 use lavashell_core::focus_grab::FocusGrab;
 use lavashell_core::geometry::Size;
@@ -16,9 +16,7 @@ pub use error::Error;
 inventory::submit! { Subsystem { capability: Capability::FocusGrab, used: grabs_focus } }
 
 fn grabs_focus(setup: &RuntimeSetup) -> bool {
-    (setup.surfaces.iter()).any(
-        |surface| matches!(surface, SurfaceSetup::Panel(layer, _) if layer.focus_grab.is_some()),
-    )
+    (setup.panels()).any(|layer| layer.focus_grab.is_some())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

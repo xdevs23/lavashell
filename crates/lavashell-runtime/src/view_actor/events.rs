@@ -83,9 +83,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
             return Ok(());
         };
         let info = self.outputs.info(output);
-        let opened = per_output.output_updated(output, info, |options, view| {
-            self.open_panel(options, view, Some(output))
-        });
+        let opened =
+            per_output.output_updated(output, info, |layer| self.open_layer(layer, Some(output)));
         self.outputs.put_back_panels_per_output(per_output);
         opened
     }

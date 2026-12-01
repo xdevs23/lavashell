@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::layer_surface::LayerSurface;
 use crate::output_records::OutputRecords;
 use crate::test_error::{TestError, TestResult};
 use lavashell_core::geometry::Size;
 use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::units::{Density, DpExt};
+use lavashell_core::view::View;
 use lavashell_platform::OutputEvent;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,24 +22,26 @@ fn info(width: i32) -> MonitorInfo {
     }
 }
 
+fn layer(namespace: &str) -> Layer {
+    Layer::new(LayerSurface::new(namespace), |_| {})
+}
+
 fn view() -> View {
     View::new(lavashell_test_fixtures::facts(), |_| {})
 }
 
 type Seen = Rc<RefCell<Vec<State<MonitorInfo>>>>;
 
-fn bar_and_dock(seen: &Seen) -> PanelsPerOutput<&'static str> {
+fn bar_and_dock(seen: &Seen) -> PanelsPerOutput {
     let recorded = seen.clone();
     PanelsPerOutput::new(move |info| {
         recorded.borrow_mut().push(info);
-        vec![("bar", view()), ("dock", view())]
+        vec![layer("bar"), layer("dock")]
     })
 }
 
-fn open_in(
-    surfaces: &mut SurfaceRecords,
-) -> impl FnMut(&'static str, View) -> Result<SurfaceId, TestError> {
-    |_, view| Ok(surfaces.open(view, Size::new(1920.dp(), 1.dp()), Density::ONE, None)?)
+fn open_in(surfaces: &mut SurfaceRecords) -> impl FnMut(&Layer) -> Result<SurfaceId, TestError> {
+    |_| Ok(surfaces.open(view(), Size::new(1920.dp(), 1.dp()), Density::ONE, None)?)
 }
 
 #[test]
@@ -46,8 +50,8 @@ fn an_output_gets_its_panels_once_its_geometry_is_known() -> TestResult {
     let mut panels = bar_and_dock(&seen);
     let mut outputs = OutputRecords::default();
     let mut opened = Vec::new();
-    let mut record = |name: &'static str, _: View| {
-        opened.push(name);
+    let mut record = |layer: &Layer| {
+        opened.push(layer.surface().namespace.clone());
         Ok::<_, TestError>(SurfaceId::numbered(0))
     };
     outputs.handle(OutputEvent::Entered(MONITOR, SurfaceId::numbered(0)));
@@ -89,9 +93,11 @@ fn an_output_records_its_panels_only_after_every_surface_opened() -> TestResult 
     let seen = Seen::default();
     let mut panels = bar_and_dock(&seen);
     let mut surfaces = SurfaceRecords::new(&PreferenceOverrides::default());
-    let failed = panels.output_updated(MONITOR, Some(info(1920)), |name, view| match name {
-        "dock" => Err(TestError::Missing(DOCK_SURFACE)),
-        _ => open_in(&mut surfaces)(name, view),
+    let failed = panels.output_updated(MONITOR, Some(info(1920)), |layer| {
+        match layer.surface().namespace.as_str() {
+            "dock" => Err(TestError::Missing(DOCK_SURFACE)),
+            _ => open_in(&mut surfaces)(layer),
+        }
     });
     assert!(matches!(failed, Err(TestError::Missing(DOCK_SURFACE))));
     assert_eq!(panels.output_removed(MONITOR, &mut surfaces), []);

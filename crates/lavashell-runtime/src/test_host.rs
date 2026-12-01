@@ -111,6 +111,7 @@ pub(crate) fn renderer_setup(painter: Option<PainterSetup>) -> RendererSetup {
 pub(crate) fn runtime_setup(surfaces: Vec<SurfaceSetup>) -> RuntimeSetup {
     let watches = Watches::default();
     RuntimeSetup {
+        platform: lavashell_test_fixtures::facts(),
         surfaces,
         panels_per_output: None,
         session_lock: None,
@@ -167,7 +168,7 @@ pub(crate) fn empty_view() -> View {
 
 pub(crate) fn window(title: &str) -> SurfaceSetup {
     let window = Window::new(title, "test.app").size(100.dp(), 100.dp());
-    SurfaceSetup::Window(window, empty_view())
+    SurfaceSetup::Window(window, Box::new(empty_view()))
 }
 
 pub(crate) struct Metrics;

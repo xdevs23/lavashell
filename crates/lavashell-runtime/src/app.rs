@@ -3,6 +3,7 @@ use crate::clipboard::{Clipboard, ClipboardTransfers};
 use crate::drag::{DragGesture, DragRequest, Drags, DropEvent};
 use crate::frame_report::FrameReport;
 use crate::layer_surface::LayerSurface;
+use crate::layers::Layer;
 use crate::observers::{HostKey, KeyboardFocus, Observers};
 use crate::panels::PanelsPerOutput;
 use crate::renderer_choices::RendererChoices;
@@ -32,7 +33,6 @@ pub use error::SetupError;
 
 pub struct App {
     setup: RuntimeSetup,
-    platform: PlatformFacts,
 }
 
 impl Default for App {
@@ -59,11 +59,7 @@ impl App {
         if self.setup.session_lock.is_some() {
             return Err(SetupError::SessionLockConfigured);
         }
-        self.setup.session_lock = Some(LockConfiguration::new(
-            handle,
-            self.platform.clone(),
-            compose,
-        ));
+        self.setup.session_lock = Some(LockConfiguration::new(handle, compose));
         Ok(())
     }
 
@@ -166,6 +162,7 @@ impl App {
         let watches = Watches::default();
         let renderer = RendererChoices::new();
         let setup = RuntimeSetup {
+            platform: PlatformFacts::default(),
             surfaces: Vec::new(),
             panels_per_output: None,
             session_lock: None,
@@ -180,16 +177,12 @@ impl App {
             drags: Drags::new(&watches),
             watches,
         };
-        Self {
-            setup,
-            platform: PlatformFacts::default(),
-        }
+        Self { setup }
     }
 
     #[must_use]
     pub fn facts(mut self, platform: PlatformFacts) -> Self {
-        self.setup.provide_platform(&platform);
-        self.platform = platform;
+        self.setup.provide_platform(platform);
         self
     }
 
@@ -272,21 +265,18 @@ impl App {
         }
         self.setup.surfaces.push(SurfaceSetup::Window(
             window,
-            View::new(self.platform.clone(), compose),
+            Box::new(View::new(self.setup.platform.clone(), compose)),
         ));
         Ok(())
     }
 
-    pub fn layer(&mut self, layer: LayerSurface, compose: impl FnMut(&mut Ui) + 'static) {
-        self.setup.surfaces.push(SurfaceSetup::Panel(
-            layer,
-            View::new(self.platform.clone(), compose),
-        ));
+    pub fn layer(&mut self, surface: LayerSurface, compose: impl FnMut(&mut Ui) + 'static) {
+        (self.setup.surfaces).push(SurfaceSetup::Panel(Layer::new(surface, compose)));
     }
 
     pub fn layers_per_output(
         &mut self,
-        factory: impl FnMut(State<MonitorInfo>) -> Vec<(LayerSurface, View)> + 'static,
+        factory: impl FnMut(State<MonitorInfo>) -> Vec<Layer> + 'static,
     ) -> Result<(), SetupError> {
         if self.setup.panels_per_output.is_some() {
             return Err(SetupError::OutputLayersConfigured);

@@ -111,7 +111,7 @@ fn field_window(
     focus_field(&mut view);
     let size = FIELD_VIEWPORT.size;
     let window = Window::new("editor", "test.app").size(size.width, size.height);
-    Ok(SurfaceSetup::Window(window, view))
+    Ok(SurfaceSetup::Window(window, Box::new(view)))
 }
 
 fn host_key(code: u32, action: KeyAction) -> HostKey {
@@ -305,7 +305,7 @@ fn requests_of_a_press_dragged_across(
     let viewport = Viewport::new(size, Density::ONE);
     (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     let window = Window::new("window", "test.app").size(size.width, size.height);
-    let mut setup = runtime_setup(vec![SurfaceSetup::Window(window, view)]);
+    let mut setup = runtime_setup(vec![SurfaceSetup::Window(window, Box::new(view))]);
     setup.drags.on_drag_source(move |_, _| {
         seen.set(true);
         None
@@ -370,7 +370,10 @@ fn an_input_sent_after_a_change_of_the_slop_is_handled_with_the_changed_slop() -
     let viewport = Viewport::new(size, Density::ONE);
     (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     let window = Window::new("window", "test.app").size(size.width, size.height);
-    let mut views = views_of(vec![SurfaceSetup::Window(window, view)], Capability::ALL)?;
+    let mut views = views_of(
+        vec![SurfaceSetup::Window(window, Box::new(view))],
+        Capability::ALL,
+    )?;
     let gestures = GestureThresholds {
         slop: 20.dp(),
         long_press: Duration::from_millis(500),

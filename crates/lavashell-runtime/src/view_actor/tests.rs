@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::layer_surface::LayerSurface;
+use crate::layers::Layer;
 use crate::test_error::{TestError, TestResult};
 use crate::test_host::{
     StandIn, closed, created, empty_view, host, refused, runtime_setup, surface_requests, window,
@@ -12,7 +14,7 @@ use lavashell_core::geometry::{Size, Viewport};
 use lavashell_core::local::LocalReport;
 use lavashell_core::output::OutputRequest;
 use lavashell_core::platform::{
-    ANIMATION_SPEED, AnimationSpeed, LAYOUT_DIRECTION, LayoutDirection,
+    ANIMATION_SPEED, AnimationSpeed, LAYOUT_DIRECTION, LayoutDirection, PlatformFacts,
 };
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::{Density, DpExt};
@@ -122,7 +124,10 @@ fn a_window_is_requested_as_its_description_says() -> TestResult {
         .size(320.dp(), 240.dp())
         .min_size(200.dp(), 100.dp())
         .fullscreen(true);
-    let setup = runtime_setup(vec![SurfaceSetup::Window(described, empty_view())]);
+    let setup = runtime_setup(vec![SurfaceSetup::Window(
+        described,
+        Box::new(empty_view()),
+    )]);
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
     let expected = SurfaceRequest::Create {
         surface: WINDOW,
@@ -209,7 +214,10 @@ fn the_reports_of_one_batch_reach_an_open_view_together() -> TestResult {
     let viewport = Viewport::new(size, Density::ONE);
     (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     let window = Window::new("window", "test.app").size(size.width, size.height);
-    let mut views = views_of(vec![SurfaceSetup::Window(window, view)], Capability::ALL)?;
+    let mut views = views_of(
+        vec![SurfaceSetup::Window(window, Box::new(view))],
+        Capability::ALL,
+    )?;
     let reports = [
         LocalReport::value(&LAYOUT_DIRECTION, LayoutDirection::RightToLeft),
         LocalReport::value(&ANIMATION_SPEED, AnimationSpeed::Off),
@@ -222,6 +230,20 @@ fn the_reports_of_one_batch_reach_an_open_view_together() -> TestResult {
         *seen.borrow(),
         [initial, (LayoutDirection::RightToLeft, AnimationSpeed::Off)]
     );
+    Ok(())
+}
+
+#[test]
+fn the_view_of_a_layer_is_built_with_the_facts_of_the_setup() -> TestResult {
+    let mut setup = runtime_setup(vec![SurfaceSetup::Panel(Layer::new(
+        LayerSurface::new("bar"),
+        |_| {},
+    ))]);
+    setup.platform = PlatformFacts::default();
+    let views = Views::start(setup, Capability::ALL, host([]))?;
+    let view = (views.actor.surfaces.records().open_view(SURFACE_0))
+        .ok_or(TestError::Missing("the open layer"))?;
+    assert_eq!(view.platform(), PlatformFacts::default());
     Ok(())
 }
 

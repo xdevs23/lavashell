@@ -7,6 +7,7 @@ use crate::deadline_receiver::DeadlineReceiver;
 use crate::drag::Drags;
 use crate::input::InputFilter;
 use crate::layer_surface::LayerSurface;
+use crate::layers::Layer;
 use crate::observers::Observers;
 use crate::panels::PanelsPerOutput;
 use crate::renderer_actor::PlatformRendererError;
@@ -32,21 +33,14 @@ use std::sync::Arc;
 use std::{convert, io, thread};
 
 pub(crate) enum SurfaceSetup {
-    Window(Window, View),
-    Panel(LayerSurface, View),
-}
-
-impl SurfaceSetup {
-    pub(crate) fn view(&self) -> &View {
-        match self {
-            Self::Window(_, view) | Self::Panel(_, view) => view,
-        }
-    }
+    Window(Window, Box<View>),
+    Panel(Layer),
 }
 
 pub(crate) struct RuntimeSetup {
+    pub platform: PlatformFacts,
     pub surfaces: Vec<SurfaceSetup>,
-    pub panels_per_output: Option<PanelsPerOutput<LayerSurface>>,
+    pub panels_per_output: Option<PanelsPerOutput>,
     pub session_lock: Option<LockConfiguration>,
     pub renderer: RendererChoices,
     pub run_end: RunEnd,
@@ -63,18 +57,18 @@ pub(crate) struct RuntimeSetup {
 impl RuntimeSetup {
     pub fn panels(&self) -> impl Iterator<Item = &LayerSurface> {
         self.surfaces.iter().filter_map(|surface| match surface {
-            SurfaceSetup::Panel(layer, _) => Some(layer),
+            SurfaceSetup::Panel(layer) => Some(layer.surface()),
             SurfaceSetup::Window(..) => None,
         })
     }
 
-    pub fn provide_platform(&mut self, platform: &PlatformFacts) {
+    pub fn provide_platform(&mut self, platform: PlatformFacts) {
         for surface in &self.surfaces {
-            surface.view().provide_platform(platform.clone());
+            if let SurfaceSetup::Window(_, view) = surface {
+                view.provide_platform(platform.clone());
+            }
         }
-        if let Some(lock) = &mut self.session_lock {
-            lock.provide_platform(platform.clone());
-        }
+        self.platform = platform;
     }
 
     pub fn has_surfaces(&self) -> bool {

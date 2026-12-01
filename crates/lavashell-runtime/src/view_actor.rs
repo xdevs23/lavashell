@@ -31,6 +31,7 @@ use crate::view_messages::ViewMessages;
 use crate::window_requests::{WindowRequestRoute, route_window_request};
 use actors::{ActorSetup, ActorStops, Actors, AttachedSurfaces};
 use lavashell_actor::{Clock, Closed, Merge, MergeEffect, Outlet, Sender};
+use lavashell_core::platform::PlatformFacts;
 use lavashell_platform::{
     Backend, Capability, HostFacts, PipelineCacheFile, PlatformEvent, PlatformRequest,
     RenderedPlatform, Reports, SessionLockRequest,
@@ -136,6 +137,7 @@ impl<T> ActorOutlet<T> {
 }
 
 pub(crate) struct ViewActor<P: RenderedPlatform> {
+    platform: PlatformFacts,
     surfaces: OpenSurfaces,
     outputs: Outputs,
     actors: Actors<P>,
@@ -176,6 +178,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         } = connected;
         let redraw = choose_redraw(&setup, (backend.as_ref()).is_some_and(Backend::shows_scene));
         let RuntimeSetup {
+            platform,
             surfaces,
             panels_per_output,
             session_lock,
@@ -202,6 +205,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         messages.wake_on_arrival(&inbox.outlet(|()| ViewInput::Messages));
         let shaper = Shaper::new(&fonts).map_err(RunError::CreateShaper)?;
         let mut actor = Self {
+            platform,
             surfaces: OpenSurfaces::new(&preference_overrides, offered),
             outputs: Outputs::new(host, panels_per_output),
             actors,
@@ -294,9 +298,9 @@ impl<P: RenderedPlatform> ViewActor<P> {
     ) -> Result<(), ViewError> {
         for surface in surfaces {
             match surface {
-                SurfaceSetup::Window(window, view) => self.open_window(window, view)?,
-                SurfaceSetup::Panel(options, view) => {
-                    let _opened_panel_is_not_needed = self.open_panel(options, view, None)?;
+                SurfaceSetup::Window(window, view) => self.open_window(window, *view)?,
+                SurfaceSetup::Panel(layer) => {
+                    let _opened_layer_is_not_needed = self.open_layer(&layer, None)?;
                 }
             }
         }

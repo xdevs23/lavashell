@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::layer_surface::LayerSurface;
+use crate::layers::Layer;
 use crate::run::SurfaceSetup;
 use crate::session_lock::{LockConfiguration, SessionLock};
-use crate::test_host::{empty_view, runtime_setup, window};
+use crate::test_host::{runtime_setup, window};
 use lavashell_core::focus_grab::FocusGrab;
 
 fn offering(capabilities: impl IntoIterator<Item = Capability>) -> BTreeSet<Capability> {
     capabilities.into_iter().collect()
 }
 
-fn panel(layer: LayerSurface) -> SurfaceSetup {
-    SurfaceSetup::Panel(layer, empty_view())
+fn panel(surface: LayerSurface) -> SurfaceSetup {
+    SurfaceSetup::Panel(Layer::new(surface, |_| {}))
 }
 
 fn locking(mut setup: RuntimeSetup) -> RuntimeSetup {
-    let platform = lavashell_test_fixtures::facts();
-    setup.session_lock = Some(LockConfiguration::new(SessionLock::new(), platform, |_| {}));
+    setup.session_lock = Some(LockConfiguration::new(SessionLock::new(), |_| {}));
     setup
 }
 

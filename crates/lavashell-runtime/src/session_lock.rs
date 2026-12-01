@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::registry::Subsystem;
+use crate::view_definition::ViewDefinition;
 use lavashell_core::platform::PlatformFacts;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::Ui;
 use lavashell_core::view::View;
 use lavashell_platform::{Capability, OutputId, SessionLockEvent};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -59,43 +60,18 @@ impl SessionLock {
     }
 }
 
-type Compose = Rc<RefCell<dyn FnMut(&mut Ui)>>;
-
-struct LockViews {
-    platform: PlatformFacts,
-    compose: Compose,
-}
-
-impl LockViews {
-    fn view(&self) -> View {
-        let compose = self.compose.clone();
-        View::new(self.platform.clone(), move |ui| (compose.borrow_mut())(ui))
-    }
-}
-
 pub struct LockConfiguration {
     handle: SessionLock,
-    views: LockViews,
+    views: ViewDefinition,
 }
 
 impl LockConfiguration {
     #[must_use]
-    pub fn new(
-        handle: SessionLock,
-        platform: PlatformFacts,
-        compose: impl FnMut(&mut Ui) + 'static,
-    ) -> Self {
+    pub fn new(handle: SessionLock, compose: impl FnMut(&mut Ui) + 'static) -> Self {
         Self {
             handle,
-            views: LockViews {
-                platform,
-                compose: Rc::new(RefCell::new(compose)),
-            },
+            views: ViewDefinition::new(compose),
         }
-    }
-
-    pub(crate) fn provide_platform(&mut self, platform: PlatformFacts) {
-        self.views.platform = platform;
     }
 }
 
@@ -118,7 +94,7 @@ pub(crate) enum LockStep {
 pub(crate) struct ActiveLock {
     session_lock: SessionLock,
     phase: LockPhase,
-    views: LockViews,
+    views: ViewDefinition,
     surfaces: BTreeMap<OutputId, SurfaceId>,
 }
 
@@ -137,9 +113,9 @@ impl ActiveLock {
     }
 
     #[must_use]
-    pub fn view_for(&self, output: OutputId) -> Option<View> {
+    pub fn view_for(&self, output: OutputId, platform: &PlatformFacts) -> Option<View> {
         let opening = matches!(self.phase, LockPhase::Requested | LockPhase::Locked);
-        (opening && !self.surfaces.contains_key(&output)).then(|| self.views.view())
+        (opening && !self.surfaces.contains_key(&output)).then(|| self.views.view(platform.clone()))
     }
 
     pub fn opened(&mut self, output: OutputId, surface: SurfaceId) {

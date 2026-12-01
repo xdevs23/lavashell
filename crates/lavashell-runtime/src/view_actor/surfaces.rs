@@ -2,7 +2,7 @@
 use super::ViewActor;
 use super::open_surfaces::Opening;
 use super::panels::{OPENING_LENGTH, opening_size};
-use crate::layer_surface::LayerSurface;
+use crate::layers::Layer;
 use crate::panels::Panel;
 use crate::scheduler::SchedulerInput;
 use crate::session_lock::LockStep;
@@ -30,12 +30,13 @@ impl<P: RenderedPlatform> ViewActor<P> {
         Ok(())
     }
 
-    pub(super) fn open_panel(
+    pub(super) fn open_layer(
         &mut self,
-        options: LayerSurface,
-        mut view: View,
+        layer: &Layer,
         output: Option<OutputId>,
     ) -> Result<SurfaceId, ViewError> {
+        let mut view = layer.view(self.platform.clone());
+        let options = layer.surface().clone();
         let panel = Panel::new(options.panel, &mut view, &mut self.shaper.opening())?;
         let geometry = panel.geometry();
         let spec = SurfaceSpec {
@@ -65,7 +66,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
     }
 
     pub(super) fn open_lock_surface(&mut self, output: OutputId) -> Result<(), ViewError> {
-        let Some(view) = self.outputs.lock_view_for(output) else {
+        let Some(view) = self.outputs.lock_view_for(output, &self.platform) else {
             return Ok(());
         };
         let spec = SurfaceSpec {

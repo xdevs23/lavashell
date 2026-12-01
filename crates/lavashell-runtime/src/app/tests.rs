@@ -101,9 +101,13 @@ fn a_session_lock_alone_gives_the_setup_a_surface() -> TestResult {
     Ok(())
 }
 
-fn surface_facts(app: &App) -> Vec<PlatformFacts> {
+fn view_facts(app: &App) -> Vec<PlatformFacts> {
     (app.setup.surfaces.iter())
-        .map(|surface| surface.view().platform())
+        .filter_map(|surface| match surface {
+            SurfaceSetup::Window(_, view) => Some(view.platform()),
+            SurfaceSetup::Panel(_) => None,
+        })
+        .chain([app.setup.platform.clone()])
         .collect()
 }
 
@@ -111,22 +115,21 @@ fn surface_facts(app: &App) -> Vec<PlatformFacts> {
 fn an_app_starts_from_the_default_platform_facts() -> TestResult {
     let mut app = App::new();
     app.window(window("window"), |_| {})?;
-    assert_eq!(surface_facts(&app), [PlatformFacts::default()]);
+    assert_eq!(
+        view_facts(&app),
+        [PlatformFacts::default(), PlatformFacts::default()]
+    );
     Ok(())
 }
 
 #[test]
-fn facts_given_to_the_app_reach_the_surfaces_added_before_and_after() -> TestResult {
+fn facts_given_to_the_app_reach_the_windows_added_before_and_after_and_the_views_built_later()
+-> TestResult {
     let mut app = App::new();
     app.window(window("before"), |_| {})?;
     let mut app = app.facts(lavashell_test_fixtures::facts());
-    app.layer(LayerSurface::new("after"), |_| {});
-    assert_eq!(
-        surface_facts(&app),
-        [
-            lavashell_test_fixtures::facts(),
-            lavashell_test_fixtures::facts()
-        ]
-    );
+    app.window(window("after"), |_| {})?;
+    app.layer(LayerSurface::new("layer"), |_| {});
+    assert_eq!(view_facts(&app), vec![lavashell_test_fixtures::facts(); 3]);
     Ok(())
 }

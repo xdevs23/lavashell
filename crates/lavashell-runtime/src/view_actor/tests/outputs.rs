@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::layer_surface::LayerSurface;
+use crate::layers::Layer;
 use crate::panels::PanelsPerOutput;
 use crate::run::RunError;
 use crate::session_lock::{self, LockConfiguration, SessionLock};
@@ -33,15 +34,14 @@ fn lock(event: SessionLockEvent) -> PlatformEvent {
 fn bars_on_every_output() -> RuntimeSetup {
     let mut setup = runtime_setup(Vec::new());
     setup.panels_per_output = Some(PanelsPerOutput::new(|_| {
-        vec![(LayerSurface::new("bar"), empty_view())]
+        vec![Layer::new(LayerSurface::new("bar"), |_| {})]
     }));
     setup
 }
 
 fn locking(handle: &SessionLock) -> RuntimeSetup {
     let mut setup = runtime_setup(Vec::new());
-    let platform = lavashell_test_fixtures::facts();
-    setup.session_lock = Some(LockConfiguration::new(handle.clone(), platform, |_| {}));
+    setup.session_lock = Some(LockConfiguration::new(handle.clone(), |_| {}));
     setup
 }
 
