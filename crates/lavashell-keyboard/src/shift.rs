@@ -86,14 +86,15 @@ fn tapped(shift: Shift, taps: TapCount) -> Shift {
 }
 
 fn capital_starts(session: &TextSession) -> bool {
-    let FieldText::BeforeCursor(before) = &session.text else {
+    let FieldText::Surrounding(surrounding) = &session.text else {
         return false;
     };
     match session.hints.capitalization {
         Capitalization::None => false,
         Capitalization::Characters => true,
-        Capitalization::Sentences | Capitalization::Words => {
-            before.chars().all(char::is_whitespace)
-        }
+        Capitalization::Sentences | Capitalization::Words => surrounding
+            .before_selection()
+            .chars()
+            .all(char::is_whitespace),
     }
 }

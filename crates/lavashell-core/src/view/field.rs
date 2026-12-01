@@ -206,6 +206,7 @@ impl FieldPaint<'_> {
                 geometry,
                 scroll,
                 scale,
+                caret: None,
             },
         );
     }
@@ -242,9 +243,8 @@ impl FieldPaint<'_> {
             TextMove::Allowed => editing.drop_caret(),
             TextMove::Forbidden => None,
         };
-        let caret = dropping
-            .unwrap_or_else(|| geometry.caret_on_line(editing.cursor, editing.line))
-            .rect;
+        let cursor = geometry.caret_on_line(editing.cursor, editing.line).rect;
+        let caret = dropping.map_or(cursor, |dropping| dropping.rect);
         let extent = (geometry.carets.iter())
             .map(|c| c.rect.x)
             .fold(Dp::ZERO, Dp::max);
@@ -285,6 +285,12 @@ impl FieldPaint<'_> {
                 geometry,
                 scroll,
                 scale,
+                caret: Some(Rect::new(
+                    cursor.x,
+                    cursor.y,
+                    self.caret_width,
+                    cursor.height,
+                )),
             },
         );
     }

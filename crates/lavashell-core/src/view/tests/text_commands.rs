@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::geometry::Axis;
-use crate::input_method::{FieldText, TextAction, TextCommand};
+use crate::input_method::{FieldText, SurroundingText, TextAction, TextCommand};
 use crate::protected_text::ProtectedText;
 use crate::ui::PointerPhase;
 use std::cell::RefCell;
@@ -154,7 +154,10 @@ fn a_sender_returns_the_session_with_the_commands_applied_by_the_view() -> TestR
     sender.send(TextCommand::Commit("ab".into()));
     view.input(InputEvent::Leave);
     let text = sender.session().map(|session| session.text);
-    assert_eq!(text, Some(FieldText::BeforeCursor("ab".into())));
+    assert_eq!(
+        text,
+        Some(FieldText::Surrounding(SurroundingText::at_end("ab")))
+    );
     Ok(())
 }
 

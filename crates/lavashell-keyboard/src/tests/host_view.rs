@@ -81,7 +81,7 @@ impl Host {
 
     pub(super) fn start(&mut self, hints: TextHints, text: &str) -> Result<(), TestError> {
         let id = (self.session.peek()).map_or(SessionId(1), |session| session.id.next());
-        let text = FieldText::BeforeCursor(text.into());
+        let text = FieldText::Surrounding(SurroundingText::at_end(text));
         self.session.set(Some(session(id, hints, text)));
         self.settle()
     }
@@ -89,7 +89,7 @@ impl Host {
     pub(super) fn before_cursor(&mut self, text: &str) -> Result<(), TestError> {
         let session = self.session.peek().ok_or(TestError::NoSession)?;
         self.session.set(Some(TextSession {
-            text: FieldText::BeforeCursor(text.into()),
+            text: FieldText::Surrounding(SurroundingText::at_end(text)),
             ..session
         }));
         self.frame()

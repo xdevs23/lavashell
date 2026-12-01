@@ -374,6 +374,7 @@ fn session(id: SessionId, hints: TextHints, text: FieldText) -> TextSession {
         hints,
         multiline: false,
         text,
+        caret_rect: None,
     }
 }
 

@@ -190,7 +190,7 @@ fn a_placement_set_while_the_panel_rises_or_sinks_moves_it_without_a_jump() -> R
 {
     let mut host = Host::new(settings())?;
     host.placement.set(docked(Side::Left, 640.dp())?);
-    let empty = FieldText::BeforeCursor("".into());
+    let empty = FieldText::Surrounding(SurroundingText::at_end(""));
     host.session
         .set(Some(session(SessionId(1), TextHints::default(), empty)));
     host.frame()?;
@@ -232,7 +232,7 @@ fn a_dock_grows_out_of_the_island_and_the_content_ends_at_its_glass_while_it_mov
     } = with_taskbar(placement.clone())?;
     let mut scene = Scene::default();
     frame_at(&mut view, &mut scene, Duration::ZERO)?;
-    let empty = FieldText::BeforeCursor("".into());
+    let empty = FieldText::Surrounding(SurroundingText::at_end(""));
     field.set(Some(session(SessionId(1), TextHints::default(), empty)));
     frame_at(&mut view, &mut scene, Duration::ZERO)?;
     settle(&mut view, &mut scene)?;

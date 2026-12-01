@@ -2,11 +2,15 @@
 use super::component::index_of;
 use super::navigation::FocusDirection;
 use super::{InputEvent, View};
+use crate::geometry::Rect;
 use crate::input_method::{
-    FieldPresses, FieldText, SessionId, TextAction, TextCommand, TextHints, TextSession,
+    FieldPresses, FieldText, SessionId, SurroundingText, TextAction, TextCommand, TextHints,
+    TextSession,
 };
 use crate::keyboard::Key;
+use crate::scene::Transform;
 use crate::ui::{FieldContent, Lines, NodeId, NodeKind};
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct Sessions {
@@ -81,19 +85,7 @@ impl View {
         let text = match content {
             FieldContent::Protected(_) => FieldText::Protected,
             FieldContent::Plain { value, .. } => {
-                let before = (self.editing.edits.get(&node.id))
-                    .map_or(value.as_str(), |edit| edit.before_selection(value));
-                match self
-                    .editing
-                    .sender
-                    .last_session()
-                    .map(|session| session.text)
-                {
-                    Some(FieldText::BeforeCursor(last)) if *last == *before => {
-                        FieldText::BeforeCursor(last)
-                    }
-                    _ => FieldText::BeforeCursor(before.into()),
-                }
+                FieldText::Surrounding(self.surrounding_text(node.id, value))
             }
         };
         Some(TextSession {
@@ -102,6 +94,46 @@ impl View {
             hints: *hints,
             multiline: content.lines() == Lines::Several,
             text,
+            caret_rect: self.field_caret_rect(index),
+        })
+    }
+
+    fn surrounding_text(&self, id: NodeId, value: &str) -> SurroundingText {
+        let shared = match self
+            .editing
+            .sender
+            .last_session()
+            .map(|session| session.text)
+        {
+            Some(FieldText::Surrounding(last)) if last.text() == value => {
+                Arc::clone(last.shared_text())
+            }
+            _ => value.into(),
+        };
+        match self.editing.edits.get(&id) {
+            Some(edit) => {
+                SurroundingText::clamped(shared, edit.cursor, edit.anchor.unwrap_or(edit.cursor))
+            }
+            None => SurroundingText::clamped(shared, value.len(), value.len()),
+        }
+    }
+
+    fn field_caret_rect(&self, index: usize) -> Option<Rect> {
+        let id = self.nodes[index].id;
+        let painted = (self.editing.positions.get(&id))
+            .filter(|positions| self.text_value(index).as_deref() == Some(positions.value.as_str()))
+            .and_then(|positions| {
+                let hit = self.routing.hits.iter().find(|hit| hit.id == id)?;
+                let origin = hit.input?.origin;
+                let caret = positions.caret?;
+                let laid_out =
+                    Transform::moving(positions.scroll, origin, positions.scale).rect(caret);
+                Some(self.routing.moving.shown(hit.area.group, laid_out))
+            });
+        painted.or_else(|| {
+            (self.editing.sender.last_session())
+                .filter(|last| last.id == self.editing.sessions.last)
+                .and_then(|last| last.caret_rect)
         })
     }
 

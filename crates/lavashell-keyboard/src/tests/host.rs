@@ -79,7 +79,7 @@ fn work(view: &View) -> [u64; 4] {
 fn the_content_above_ends_at_the_glass_in_every_frame_while_the_panel_rises_and_sinks()
 -> Result<(), TestError> {
     let mut host = Host::new(settings())?;
-    let empty = FieldText::BeforeCursor("".into());
+    let empty = FieldText::Surrounding(SurroundingText::at_end(""));
     host.session
         .set(Some(session(SessionId(1), TextHints::default(), empty)));
     host.frame()?;
@@ -141,7 +141,7 @@ fn a_keyboard_shown_in_one_view_rises_from_below_when_it_is_composed_in_another(
     let height =
         |view: &View| -> Result<Dp, TestError> { Ok(composed_bounds(view, "keyboard")?.height) };
     let (mut first, mut scene) = (docked(&keyboard), Scene::default());
-    let empty = FieldText::BeforeCursor("".into());
+    let empty = FieldText::Surrounding(SurroundingText::at_end(""));
     field.set(Some(session(SessionId(1), TextHints::default(), empty)));
     frame_at(&mut first, &mut scene, Duration::ZERO)?;
     settle(&mut first, &mut scene)?;
@@ -167,7 +167,7 @@ fn the_height_of_the_keyboard_is_the_height_of_its_panel_as_it_moves() -> Result
         Ok(composed_bounds(&host.view, "keyboard")?.height)
     };
     assert_eq!(host.keyboard.height(), Dp::ZERO);
-    let empty = FieldText::BeforeCursor("".into());
+    let empty = FieldText::Surrounding(SurroundingText::at_end(""));
     host.session
         .set(Some(session(SessionId(1), TextHints::default(), empty)));
     host.frame()?;
@@ -228,7 +228,7 @@ fn a_keyboard_that_is_no_longer_composed_takes_no_height() -> Result<(), TestErr
         }
     });
     let mut scene = Scene::default();
-    let empty = FieldText::BeforeCursor("".into());
+    let empty = FieldText::Surrounding(SurroundingText::at_end(""));
     field.set(Some(session(SessionId(1), TextHints::default(), empty)));
     frame_at(&mut view, &mut scene, Duration::ZERO)?;
     settle(&mut view, &mut scene)?;

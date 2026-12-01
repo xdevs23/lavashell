@@ -115,6 +115,7 @@ impl View {
                     geometry,
                     scroll: Point::default(),
                     scale: transform.scale,
+                    caret: None,
                 },
             );
         }

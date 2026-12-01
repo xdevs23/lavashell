@@ -78,8 +78,8 @@ pub mod prelude {
         StreamId, StreamImage,
     };
     pub use crate::input_method::{
-        Capitalization, FieldPresses, FieldText, SessionId, TextAction, TextCommand, TextHints,
-        TextPurpose, TextSender, TextSession,
+        Capitalization, FieldPresses, FieldText, SessionId, SurroundingText, TextAction,
+        TextCommand, TextHints, TextPurpose, TextSender, TextSession,
     };
     pub use crate::keyboard::{Key, Shortcut};
     pub use crate::local::{HostLocal, Local, RootLocals};

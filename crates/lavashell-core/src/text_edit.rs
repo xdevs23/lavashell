@@ -137,6 +137,7 @@ pub(crate) struct FieldGeometry {
     pub geometry: TextGeometry,
     pub scroll: Point,
     pub scale: Scale,
+    pub caret: Option<Rect>,
 }
 
 impl FieldGeometry {
@@ -181,10 +182,6 @@ impl TextEdit {
     pub fn selection(&self) -> Range<usize> {
         let anchor = self.anchor.unwrap_or(self.cursor);
         self.cursor.min(anchor)..self.cursor.max(anchor)
-    }
-
-    pub fn before_selection<'a>(&self, value: &'a str) -> &'a str {
-        &value[..boundary(value, self.selection().start)]
     }
 
     pub fn replace(&mut self, value: &mut String, text: &str) {

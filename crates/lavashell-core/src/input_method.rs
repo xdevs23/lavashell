@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::geometry::Rect;
 use crate::keyboard::Key;
 use crate::reactive::State;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::sync::Arc;
+
+mod surrounding_text;
+
+pub use surrounding_text::{OffBoundary, SurroundingText};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -61,7 +65,7 @@ impl SessionId {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FieldPresses(pub u64);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextSession {
     pub id: SessionId,
@@ -69,6 +73,7 @@ pub struct TextSession {
     pub hints: TextHints,
     pub multiline: bool,
     pub text: FieldText,
+    pub caret_rect: Option<Rect>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,9 +81,7 @@ pub struct TextSession {
 pub enum FieldText {
     Protected,
     Unknown,
-    BeforeCursor(
-        #[cfg_attr(feature = "serde", serde(with = "crate::encoding::shared_str"))] Arc<str>,
-    ),
+    Surrounding(SurroundingText),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

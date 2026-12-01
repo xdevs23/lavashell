@@ -30,6 +30,13 @@ fn default_line_height(view: &View) -> Dp {
     Metrics.line_height(&style.resolve_unscaled())
 }
 
+fn default_text_width(view: &View, text: &str) -> Dp {
+    let style = view.root_values.value(&TEXT_STYLE).get();
+    Metrics
+        .measure(text, &style.resolve_unscaled(), Dp::INFINITY)
+        .width
+}
+
 struct CountedView {
     view: View,
     scene: Scene,

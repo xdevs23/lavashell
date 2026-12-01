@@ -11,7 +11,7 @@ fn empty() -> TextSession {
     session(
         SessionId(1),
         TextHints::default(),
-        FieldText::BeforeCursor("".into()),
+        FieldText::Surrounding(SurroundingText::at_end("")),
     )
 }
 
