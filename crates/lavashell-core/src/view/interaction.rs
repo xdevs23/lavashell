@@ -115,12 +115,9 @@ impl View {
         let interactive = node.handles_input()
             || matches!(node.kind, NodeKind::TextInput { .. })
             || self.text_selectable(index);
-        let styles = node
-            .interaction
-            .states
-            .clone()
-            .filter(|_| interactive || node.selected.is_some());
-        let Some(styles) = styles else {
+        let inherited =
+            (node.interaction.states.clone()).filter(|_| interactive || node.selected.is_some());
+        let Some(styles) = node.state_styles.clone().or(inherited) else {
             let _visuals_of_a_node_without_styles =
                 self.painting.interaction_visuals.remove(&node.id);
             return None;

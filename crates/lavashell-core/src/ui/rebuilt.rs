@@ -34,6 +34,7 @@ impl Node {
             references,
             tooltip,
             interaction,
+            state_styles,
             interaction_observer,
             user_select,
             scroll_action: _scroll_action_is_a_handler,
@@ -72,6 +73,7 @@ impl Node {
             && *references == earlier.references
             && *tooltip == earlier.tooltip
             && *interaction == earlier.interaction
+            && *state_styles == earlier.state_styles
             && interaction_observer.is_built_like(&earlier.interaction_observer)
             && *user_select == earlier.user_select
             && *enabled == earlier.enabled

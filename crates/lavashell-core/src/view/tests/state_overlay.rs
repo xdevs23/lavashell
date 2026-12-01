@@ -229,6 +229,42 @@ fn the_overlay_fades_in_and_out_in_step_with_a_tint_of_the_same_color() -> TestR
 }
 
 #[test]
+fn a_card_without_input_handlers_paints_its_own_overlay_while_its_button_is_hovered() -> TestResult
+{
+    let styles = StateStyles::new(overlay_while_hovered_within);
+    let (mut view, mut scene) = shown(move |ui| ui.layout(Axis::Vertical, card(&styles), button))?;
+    assert_eq!(Layers::painted(&scene)?.above_label(), []);
+    hover_button(&mut view, &mut scene, 0)?;
+    let card = view.tagged_bounds(&"card")?;
+    assert_eq!(
+        Layers::painted(&scene)?.above_label(),
+        [fill(card, OVERLAY)]
+    );
+    Ok(())
+}
+
+#[test]
+fn inherited_styles_paint_no_overlay_on_a_container_without_input_handlers() -> TestResult {
+    let style = InteractionStyle {
+        states: Some(StateStyles::new(overlay_while_hovered_within)),
+        ..InteractionStyle::default()
+    };
+    let (mut view, mut scene) = shown(move |ui| {
+        ui.provide(&INTERACTION_STYLE, style.clone(), |ui| {
+            let container = Modifier::new().tag("card").size(200.dp(), 100.dp());
+            ui.layout(Axis::Vertical, container, button);
+        });
+    })?;
+    hover_button(&mut view, &mut scene, 0)?;
+    let button = view.tagged_bounds(&"button")?;
+    assert_eq!(
+        Layers::painted(&scene)?.above_label(),
+        [fill(button, OVERLAY)]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_retained_card_paints_again_once_its_button_is_hovered_and_keeps_its_overlay() -> TestResult {
     let styles = StateStyles::new(overlay_while_hovered_within);
     let (mut view, mut scene) = shown(move |ui| {
@@ -317,5 +353,64 @@ fn the_focus_ring_of_a_card_paints_above_its_overlay() -> TestResult {
         ring.required("the focus ring")?,
     );
     assert!(overlay < ring);
+    Ok(())
+}
+
+fn two_buttons(ui: &mut Ui) {
+    ui.layout(Axis::Horizontal, Modifier::new().gap(40.dp()), |ui| {
+        for tag in ["button a", "button b"] {
+            ui.spacer(
+                40.dp(),
+                40.dp(),
+                Modifier::new().tag(tag).on_activate(|_| {}),
+            );
+        }
+    });
+}
+
+#[test]
+fn the_overlay_of_a_card_without_input_handlers_keeps_fading_in_across_its_padding_and_buttons()
+-> TestResult {
+    let styles = StateStyles::new(|state: InteractionState| {
+        let overlay = InteractionAppearance::default();
+        if state.pointer.is_hovered_within() {
+            overlay.overlay(OVERLAY, CORNERS)
+        } else {
+            overlay.overlay(OVERLAY.with_alpha(0.0), CORNERS)
+        }
+    })
+    .motion(linear());
+    let (mut view, mut scene) =
+        shown(move |ui| ui.layout(Axis::Vertical, card(&styles), two_buttons))?;
+    let (card, a, b) = (
+        view.tagged_bounds(&"card")?,
+        view.tagged_bounds(&"button a")?,
+        view.tagged_bounds(&"button b")?,
+    );
+    let padding = Point::new((a.x + a.width + b.x) / 2.0, a.y + a.height / 2.0);
+    let (a, b) = (a.center(), b.center());
+    view.input(InputEvent::Move(a));
+    show_frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;
+    assert_eq!(alpha_of(&solid_fills(&scene.commands()), card), None);
+    let mut alphas = Vec::new();
+    for (time_ms, at) in [
+        (250, padding),
+        (500, b),
+        (750, a),
+        (1000, a),
+        (1500, padding),
+        (2000, b),
+    ] {
+        view.input(InputEvent::Move(at));
+        show_frame(&mut scene, &mut view, WINDOW_SIZE, time_ms)?;
+        alphas.push(alpha_of(&solid_fills(&scene.commands()), card).required("the overlay")?);
+    }
+    let (rising, settled) = alphas.split_at(3);
+    assert!(rising.is_sorted_by(|a, b| a < b));
+    assert_f64_eq(rising[1], OVERLAY.alpha() / 2.0);
+    assert!(rising[2] < OVERLAY.alpha());
+    for alpha in settled {
+        assert_f64_eq(*alpha, OVERLAY.alpha());
+    }
     Ok(())
 }

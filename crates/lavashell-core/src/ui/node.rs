@@ -10,7 +10,7 @@ use crate::preferences::TextScaling;
 use crate::protected_text::ProtectedInput;
 use crate::reactive::State;
 use crate::scene::{DrawContext, Drawing, Icon, IconStyle, TextStyle};
-use crate::style::{BorderStyle, InteractionStyle};
+use crate::style::{BorderStyle, InteractionStyle, StateStyles};
 use crate::units::{Dp, NumberError, Positive};
 use crate::view::{Crossing, Transition};
 use crate::window::WindowRegion;
@@ -296,6 +296,7 @@ pub struct Node {
     pub(crate) references: Vec<NodeRef>,
     pub tooltip: Option<Tooltip>,
     pub interaction: InteractionStyle,
+    pub state_styles: Option<StateStyles>,
     pub interaction_observer: Option<State<crate::style::InteractionState>>,
     pub user_select: Option<bool>,
     pub scroll_action: Option<ScrollAction>,
@@ -357,6 +358,7 @@ impl Node {
             references: Vec::new(),
             tooltip: None,
             interaction,
+            state_styles: None,
             interaction_observer: None,
             user_select: None,
             scroll_action: None,
@@ -381,7 +383,7 @@ impl Node {
     }
 
     pub(crate) fn uses_interaction_state(&self) -> bool {
-        self.interaction_observer.is_some()
+        self.interaction_observer.is_some() || self.state_styles.is_some()
     }
 
     pub(crate) fn takes_keyboard_input(&self) -> bool {

@@ -73,7 +73,7 @@ impl NodeSetting {
             Self::Enabled(enabled) => node.enabled = *enabled,
             Self::Selected(selected) => node.selected = Some(*selected),
             Self::TrackInteraction(state) => node.interaction_observer = Some(state.clone()),
-            Self::StateStyles(styles) => node.interaction.states = Some(styles.clone()),
+            Self::StateStyles(styles) => node.state_styles = Some(styles.clone()),
             Self::UserSelect(enabled) => node.user_select = Some(*enabled),
             Self::Scroll(action) => node.scroll_action = Some(action.clone()),
             Self::Weight(Ok(weight)) => {
