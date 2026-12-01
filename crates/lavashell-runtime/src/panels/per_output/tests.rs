@@ -67,7 +67,7 @@ fn an_output_gets_its_panels_once_its_geometry_is_known() -> TestResult {
 fn the_panels_of_a_removed_output_close() -> TestResult {
     let other = OutputId(4);
     let mut panels = bar_and_dock(&Seen::default());
-    let mut surfaces = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut surfaces = SurfaceRecords::new(&PreferenceOverrides::default());
     for output in [MONITOR, other] {
         panels.output_updated(output, Some(info(1920)), open_in(&mut surfaces))?;
     }
@@ -88,7 +88,7 @@ fn the_panels_of_a_removed_output_close() -> TestResult {
 fn an_output_records_its_panels_only_after_every_surface_opened() -> TestResult {
     let seen = Seen::default();
     let mut panels = bar_and_dock(&seen);
-    let mut surfaces = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut surfaces = SurfaceRecords::new(&PreferenceOverrides::default());
     let failed = panels.output_updated(MONITOR, Some(info(1920)), |name, view| match name {
         "dock" => Err(TestError::Missing(DOCK_SURFACE)),
         _ => open_in(&mut surfaces)(name, view),

@@ -1571,6 +1571,7 @@
           "lavashell-desktop",
           "lavashell-desktop-portal",
           "lavashell-desktop-settings",
+          "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-event-loop",
           "lavashell-store",
@@ -1851,7 +1852,6 @@
         "version": "0.1.0",
         "dependencies": [
           "accesskit",
-          "icu_locale_core",
           "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",

@@ -36,7 +36,7 @@ pub(super) struct OpenSurfaces {
 }
 
 impl OpenSurfaces {
-    pub(super) fn new(overrides: PreferenceOverrides, offered: &BTreeSet<Capability>) -> Self {
+    pub(super) fn new(overrides: &PreferenceOverrides, offered: &BTreeSet<Capability>) -> Self {
         Self {
             records: SurfaceRecords::new(overrides),
             panels: PanelRecords::default(),

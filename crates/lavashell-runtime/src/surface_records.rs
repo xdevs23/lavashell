@@ -9,21 +9,20 @@ pub(crate) use surface_sizing::WindowFit;
 
 use crate::accessibility::SurfaceAccessibility;
 use crate::lifecycle::Lifecycle;
-use crate::settings::HostSettings;
+use crate::reported_locals::ReportedLocals;
 use lavashell_core::geometry::{PixelScale, Point, ScaledViewport, Size, Viewport};
-use lavashell_core::platform::PlatformFacts;
+use lavashell_core::local::LocalReport;
 use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::surface::{SurfaceId, SurfaceIds};
 use lavashell_core::units::{Density, Dp};
 use lavashell_core::view::{Proposal, TextMeasurer, View};
 use lavashell_core::window::{WindowGrab, WindowRequest, WindowRequestQueue, WindowState};
-use lavashell_platform::{SettingsEvent, SurfaceEvent, SurfaceRequest};
+use lavashell_platform::{SurfaceEvent, SurfaceRequest};
 use std::collections::BTreeMap;
 use surface_sizing::SurfaceSizing;
 
 struct Record {
     view: View,
-    supplied: PlatformFacts,
     sizing: SurfaceSizing,
     density: Density,
     scale: PixelScale,
@@ -79,16 +78,16 @@ impl Record {
 pub struct SurfaceRecords {
     records: BTreeMap<SurfaceId, Record>,
     surface_ids: SurfaceIds,
-    settings: HostSettings,
+    locals: ReportedLocals,
 }
 
 impl SurfaceRecords {
     #[must_use]
-    pub fn new(overrides: PreferenceOverrides) -> Self {
+    pub fn new(overrides: &PreferenceOverrides) -> Self {
         Self {
             records: BTreeMap::new(),
             surface_ids: SurfaceIds::default(),
-            settings: HostSettings::new(overrides),
+            locals: ReportedLocals::new(overrides),
         }
     }
 
@@ -100,11 +99,9 @@ impl SurfaceRecords {
         accessible_name: Option<String>,
     ) -> Result<SurfaceId, Error> {
         let id = self.surface_ids.next_id().map_err(Error::NumberSurface)?;
-        let supplied = view.platform();
-        self.settings.provide([(&view, &supplied)]);
+        self.locals.provide_all(&view);
         let record = Record {
             view,
-            supplied,
             sizing: SurfaceSizing::new(size),
             density,
             scale: PixelScale::SQUARE,
@@ -144,14 +141,13 @@ impl SurfaceRecords {
         Some(SurfaceRequest::Destroy(surface))
     }
 
-    pub fn change_setting(&mut self, event: SettingsEvent) {
-        self.settings.change(event);
+    pub fn report_local(&mut self, report: LocalReport) {
+        self.locals.change(report);
     }
 
-    pub fn provide_settings(&self) {
+    pub fn provide_reported_locals(&mut self) {
         let open = (self.records.values()).filter(|record| record.lifecycle.is_open());
-        self.settings
-            .provide(open.map(|record| (&record.view, &record.supplied)));
+        self.locals.provide_changed(open.map(|record| &record.view));
     }
 
     pub fn retire(&mut self, surface: SurfaceId) {

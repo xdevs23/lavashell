@@ -3,6 +3,7 @@ use super::*;
 use crate::test_error::TestError;
 use calloop::{EventLoop, channel};
 use futures_lite::future::block_on;
+use lavashell_core::local::fixture::{Reported, read_report};
 use lavashell_desktop_portal::test_portal::{
     TestSettingChange, TestSettingsPortal, emit_setting_changed,
 };
@@ -11,36 +12,70 @@ use std::collections::HashMap;
 use zbus::Connection;
 use zbus::zvariant::OwnedValue;
 
-fn appearance_of(setting: PortalKey, preference: u32) -> Appearance {
-    setting.read(Some(preference), UNSET_APPEARANCE)
+type ReadLocals = (
+    Reported<MotionPreference>,
+    Reported<ContrastPreference>,
+    Reported<ColorScheme>,
+);
+
+fn read(report: &LocalReport) -> ReadLocals {
+    (
+        read_report(report, &MOTION),
+        read_report(report, &CONTRAST),
+        read_report(report, &COLOR_SCHEME),
+    )
+}
+
+fn motion(read: Reported<MotionPreference>) -> ReadLocals {
+    (read, Reported::OtherLocal, Reported::OtherLocal)
+}
+
+fn contrast(read: Reported<ContrastPreference>) -> ReadLocals {
+    (Reported::OtherLocal, read, Reported::OtherLocal)
+}
+
+fn color_scheme(read: Reported<ColorScheme>) -> ReadLocals {
+    (Reported::OtherLocal, Reported::OtherLocal, read)
 }
 
 #[test]
-fn portal_preferences_map_to_the_appearance() {
-    for (preference, motion) in [(1, MotionPreference::Reduced), (0, MotionPreference::Full)] {
-        assert_eq!(
-            appearance_of(PortalKey::ReducedMotion, preference).motion,
-            Some(motion)
-        );
+fn each_portal_key_reports_its_local() {
+    let reported = |key: PortalKey, value| read(&key.report(value));
+    for (value, preference) in [(1, MotionPreference::Reduced), (0, MotionPreference::Full)] {
+        let expected = motion(Reported::Value(preference));
+        assert_eq!(reported(PortalKey::ReducedMotion, Some(value)), expected);
     }
-    assert_eq!(
-        appearance_of(PortalKey::Contrast, 1).contrast,
-        Some(ContrastPreference::More)
-    );
-    assert_eq!(
-        appearance_of(PortalKey::Contrast, 42).contrast,
-        Some(ContrastPreference::NoPreference)
-    );
-    for (preference, scheme) in [
-        (1u32, Some(ColorScheme::Dark)),
-        (2, Some(ColorScheme::Light)),
-        (0, None),
+    for (value, preference) in [
+        (1, ContrastPreference::More),
+        (42, ContrastPreference::NoPreference),
+    ] {
+        let expected = contrast(Reported::Value(preference));
+        assert_eq!(reported(PortalKey::Contrast, Some(value)), expected);
+    }
+    for (value, scheme) in [
+        (Some(1), Reported::Value(ColorScheme::Dark)),
+        (Some(2), Reported::Value(ColorScheme::Light)),
+        (Some(0), Reported::Withdrawn),
+        (Some(3), Reported::Withdrawn),
     ] {
         assert_eq!(
-            appearance_of(PortalKey::ColorScheme, preference).color_scheme,
-            scheme
+            reported(PortalKey::ColorScheme, value),
+            color_scheme(scheme)
         );
     }
+}
+
+#[test]
+fn a_portal_key_without_a_number_withdraws_its_local() {
+    let withdrawn = (PortalKey::ALL.into_iter())
+        .map(|key| read(&key.report(None)))
+        .collect::<Vec<_>>();
+    let expected = [
+        motion(Reported::Withdrawn),
+        contrast(Reported::Withdrawn),
+        color_scheme(Reported::Withdrawn),
+    ];
+    assert_eq!(withdrawn, expected);
 }
 
 #[test]
@@ -50,7 +85,7 @@ fn appearance_follows_the_portal_settings_on_the_session_bus() -> Result<(), Tes
 
 #[derive(Default)]
 struct Updates {
-    events: Vec<DesktopSetting>,
+    events: Vec<LocalReport>,
     ended: Option<TestError>,
 }
 
@@ -85,17 +120,6 @@ fn signal(
     Ok(())
 }
 
-fn build_appearance_setting(
-    motion: MotionPreference,
-    contrast: ContrastPreference,
-) -> DesktopSetting {
-    DesktopSetting::Appearance(Appearance {
-        motion: Some(motion),
-        contrast: Some(contrast),
-        color_scheme: None,
-    })
-}
-
 fn child() -> Result<(), TestError> {
     let service = block_on(
         TestSettingsPortal {
@@ -116,7 +140,7 @@ fn child() -> Result<(), TestError> {
         .serve(),
     )?;
     let mut loop_: EventLoop<Updates> = EventLoop::try_new()?;
-    let (sender, receiver) = channel::channel::<DesktopSetting>();
+    let (sender, receiver) = channel::channel::<LocalReport>();
     let receipt = loop_
         .handle()
         .insert_source(receiver, |event, (), updates| {
@@ -139,34 +163,28 @@ fn child() -> Result<(), TestError> {
         .schedule(Arc::new(AppearanceSource).watch(report))
         .map_err(TestError::ScheduleWatch)?;
     let mut updates = Updates::default();
-    dispatch_until(&mut loop_, &mut updates, 1)?;
-    assert_eq!(
-        updates.events[0],
-        build_appearance_setting(MotionPreference::Full, ContrastPreference::More)
-    );
-    signal(&service, NAMESPACE, "reduced-motion", 1)?;
-    dispatch_until(&mut loop_, &mut updates, 2)?;
-    assert_eq!(
-        updates.events[1],
-        build_appearance_setting(MotionPreference::Reduced, ContrastPreference::More)
-    );
-    signal(&service, NAMESPACE, "contrast", 42)?;
     dispatch_until(&mut loop_, &mut updates, 3)?;
-    assert_eq!(
-        updates.events[2],
-        build_appearance_setting(MotionPreference::Reduced, ContrastPreference::NoPreference)
-    );
+    signal(&service, NAMESPACE, "reduced-motion", 1)?;
+    dispatch_until(&mut loop_, &mut updates, 4)?;
+    signal(&service, NAMESPACE, "contrast", 42)?;
+    dispatch_until(&mut loop_, &mut updates, 5)?;
     signal(&service, "other.namespace", "contrast", 1)?;
     signal(&service, NAMESPACE, "reduced-motion", 0)?;
-    dispatch_until(&mut loop_, &mut updates, 4)?;
-    assert_eq!(
-        updates.events[3],
-        build_appearance_setting(MotionPreference::Full, ContrastPreference::NoPreference)
-    );
+    dispatch_until(&mut loop_, &mut updates, 6)?;
+    let read: Vec<_> = updates.events.iter().map(read).collect();
+    let expected = [
+        motion(Reported::Value(MotionPreference::Full)),
+        contrast(Reported::Value(ContrastPreference::More)),
+        color_scheme(Reported::Withdrawn),
+        motion(Reported::Value(MotionPreference::Reduced)),
+        contrast(Reported::Value(ContrastPreference::NoPreference)),
+        motion(Reported::Value(MotionPreference::Full)),
+    ];
+    assert_eq!(read, expected);
     loop_.handle().remove(watch);
     loop_.handle().remove(receipt);
     drop(service);
-    let ignore: SettingsReporter = Box::new(drop::<DesktopSetting>);
+    let ignore: SettingsReporter = Box::new(drop::<LocalReport>);
     assert!(block_on(watch_appearance(&ignore)).is_ok());
     Ok(())
 }

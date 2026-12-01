@@ -44,7 +44,7 @@ impl Editor {
             });
             assert_eq!(outcome, Ok(ActionOutcome::Performed));
         }
-        let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+        let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
         let surface = records.open(view, FIELD_VIEWPORT.size, FIELD_VIEWPORT.density, None)?;
         let watches = Watches::default();
         let actions = ActionQueue::new(&watches);
@@ -176,7 +176,7 @@ fn paste_without_an_edited_field_is_not_a_clipboard_shortcut() {
         text.apply_shortcut(SurfaceId::numbered(0), &control('v'), &mut view),
         ShortcutOutcome::Declined
     );
-    transfers.submit(&SurfaceRecords::new(PreferenceOverrides::default()));
+    transfers.submit(&SurfaceRecords::new(&PreferenceOverrides::default()));
     assert!(transfers.take_requests().is_empty());
 }
 

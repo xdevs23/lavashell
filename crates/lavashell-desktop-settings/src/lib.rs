@@ -6,20 +6,15 @@ mod service;
 
 pub use lavashell_desktop::ServiceWatch;
 
-use lavashell_core::preferences::Appearance;
+use lavashell_core::local::LocalReport;
 use lavashell_store::Store;
 use std::sync::Arc;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DesktopSetting {
-    Appearance(Appearance),
-}
 
 pub trait DesktopSettingSource: Send + Sync {
     fn watch(self: Arc<Self>, report: SettingsReporter) -> ServiceWatch;
 }
 
-pub type SettingsReporter = Box<dyn Fn(DesktopSetting)>;
+pub type SettingsReporter = Box<dyn Fn(LocalReport)>;
 
 #[derive(Default)]
 struct SettingsLayer {

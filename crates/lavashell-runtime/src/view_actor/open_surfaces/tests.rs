@@ -15,7 +15,7 @@ fn a_state_commit_before_any_composed_frame_applies_the_panel_requests_and_leave
         ..PanelOptions::default()
     };
     let panel = Panel::new(options, &mut view, &mut NoText)?;
-    let mut surfaces = OpenSurfaces::new(PreferenceOverrides::default(), &BTreeSet::new());
+    let mut surfaces = OpenSurfaces::new(&PreferenceOverrides::default(), &BTreeSet::new());
     let opening = Opening {
         shape: None,
         accessible_name: None,

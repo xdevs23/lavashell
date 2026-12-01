@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::super::{ANIMATION_SPEED, REFRESH, configuration, display, window};
+use super::super::{HOST_ANIMATION_SPEED, REFRESH, configuration, display, window};
 use super::{CAR_REFRESH, car_display};
 use crate::host::{AospError, AospHost, FrameTimeline, HostLink, HostScreen};
 use crate::native_window::NativeWindow;
@@ -207,7 +207,7 @@ fn run_phone_and_car(car_timing: CarTiming) -> Result<Observed, InRuntimeError> 
     let (host, phone, timeline) = AospHost::with_frame_timeline(
         display(Density::ONE),
         configuration(ColorScheme::Light),
-        ANIMATION_SPEED,
+        HOST_ANIMATION_SPEED,
         REFRESH,
     )?;
     let car = host.add_screen(car_display()?)?;

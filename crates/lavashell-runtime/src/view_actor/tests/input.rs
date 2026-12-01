@@ -378,13 +378,13 @@ fn an_input_sent_after_a_change_of_the_slop_is_handled_with_the_changed_slop() -
     };
     let beyond_the_supplied_slop_only = Point::new(25.dp(), 10.dp());
     let beyond_the_changed_slop = Point::new(40.dp(), 10.dp());
-    views.play([
-        PlatformEvent::Settings(SettingsEvent::Gestures(gestures)),
+    let reported = gestures.reports().map(PlatformEvent::Local);
+    views.play(reported.into_iter().chain([
         pointer_enters(WINDOW),
         press_primary(Point::new(10.dp(), 10.dp())),
         pointer_moves(beyond_the_supplied_slop_only),
         pointer_moves(beyond_the_changed_slop),
-    ])?;
+    ]))?;
     let started = (DragPhase::Started, beyond_the_changed_slop.x);
     assert_eq!(*drags.borrow(), [started]);
     Ok(())

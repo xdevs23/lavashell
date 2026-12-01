@@ -1,31 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_core::platform::ColorScheme;
-use lavashell_core::preferences::{Appearance, ContrastPreference, MotionPreference};
-use lavashell_desktop_portal::{PortalError, SettingValue, WatchedNamespace, watch_namespace};
-use lavashell_desktop_settings::{
-    DesktopSetting, DesktopSettingSource, ServiceWatch, SettingsReporter,
-};
+use lavashell_core::local::LocalReport;
+use lavashell_core::platform::{COLOR_SCHEME, ColorScheme};
+use lavashell_core::preferences::{CONTRAST, ContrastPreference, MOTION, MotionPreference};
+use lavashell_desktop_portal::{PortalError, WatchedNamespace, watch_namespace};
+use lavashell_desktop_settings::{DesktopSettingSource, ServiceWatch, SettingsReporter};
+use lavashell_enum_values::enum_with_values;
 use lavashell_error_chain::message_chain;
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 
 const NAMESPACE: &str = "org.freedesktop.appearance";
 
-const UNSET_APPEARANCE: Appearance = Appearance {
-    motion: Some(MotionPreference::Full),
-    contrast: Some(ContrastPreference::NoPreference),
-    color_scheme: None,
-};
-
 #[derive(Debug, thiserror::Error)]
 #[error("the portal setting {0:?} is not read")]
 struct UnknownPortalKey(String);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PortalKey {
-    ReducedMotion,
-    Contrast,
-    ColorScheme,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    enum PortalKey {
+        ReducedMotion,
+        Contrast,
+        ColorScheme,
+    }
+
+    const ALL;
 }
 
 impl FromStr for PortalKey {
@@ -43,39 +42,23 @@ impl FromStr for PortalKey {
 
 impl PortalKey {
     // https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html
-    fn read(self, value: Option<u32>, appearance: Appearance) -> Appearance {
-        match self {
-            Self::ReducedMotion => Appearance {
-                motion: Some(if value == Some(1) {
-                    MotionPreference::Reduced
-                } else {
-                    MotionPreference::Full
-                }),
-                ..appearance
-            },
-            Self::Contrast => Appearance {
-                contrast: Some(if value == Some(1) {
-                    ContrastPreference::More
-                } else {
-                    ContrastPreference::NoPreference
-                }),
-                ..appearance
-            },
-            Self::ColorScheme => Appearance {
-                color_scheme: match value {
-                    Some(1) => Some(ColorScheme::Dark),
-                    Some(2) => Some(ColorScheme::Light),
-                    _ => None,
-                },
-                ..appearance
-            },
+    fn report(self, value: Option<u32>) -> LocalReport {
+        match (self, value) {
+            (Self::ReducedMotion, None) => LocalReport::withdrawn(&MOTION),
+            (Self::ReducedMotion, Some(1)) => {
+                LocalReport::value(&MOTION, MotionPreference::Reduced)
+            }
+            (Self::ReducedMotion, Some(_)) => LocalReport::value(&MOTION, MotionPreference::Full),
+            (Self::Contrast, None) => LocalReport::withdrawn(&CONTRAST),
+            (Self::Contrast, Some(1)) => LocalReport::value(&CONTRAST, ContrastPreference::More),
+            (Self::Contrast, Some(_)) => {
+                LocalReport::value(&CONTRAST, ContrastPreference::NoPreference)
+            }
+            (Self::ColorScheme, Some(1)) => LocalReport::value(&COLOR_SCHEME, ColorScheme::Dark),
+            (Self::ColorScheme, Some(2)) => LocalReport::value(&COLOR_SCHEME, ColorScheme::Light),
+            (Self::ColorScheme, _) => LocalReport::withdrawn(&COLOR_SCHEME),
         }
     }
-}
-
-fn read_setting(appearance: Appearance, key: &str, value: &SettingValue) -> Appearance {
-    key.parse::<PortalKey>()
-        .map_or(appearance, |key| key.read(value.to_u32(), appearance))
 }
 
 pub struct AppearanceSource;
@@ -101,16 +84,16 @@ async fn watch_appearance(report: &SettingsReporter) -> Result<(), PortalError> 
     else {
         return Ok(());
     };
-    let mut reported = (values.iter()).fold(UNSET_APPEARANCE, |appearance, (key, value)| {
-        read_setting(appearance, key, value)
-    });
-    report(DesktopSetting::Appearance(reported));
+    let present: HashMap<PortalKey, Option<u32>> = (values.iter())
+        .filter_map(|(key, value)| Some((key.parse::<PortalKey>().ok()?, value.to_u32())))
+        .collect();
+    for key in PortalKey::ALL {
+        report(key.report(present.get(&key).copied().flatten()));
+    }
     while let Some(change) = changes.next_change().await {
         let change = change?;
-        let latest = read_setting(reported, &change.key, &change.value);
-        if latest != reported {
-            reported = latest;
-            report(DesktopSetting::Appearance(reported));
+        if let Ok(key) = change.key.parse::<PortalKey>() {
+            report(key.report(change.value.to_u32()));
         }
     }
     Ok(())

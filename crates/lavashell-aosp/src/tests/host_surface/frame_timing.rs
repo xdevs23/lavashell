@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    ANIMATION_SPEED, Host, SURFACE, SURFACE_2, Sent, configuration, create, display, displayed,
-    reports, served, shown, timeline_host, window,
+    HOST_ANIMATION_SPEED, Host, SURFACE, SURFACE_2, Sent, configuration, create, display,
+    displayed, reports, served, shown, timeline_host, window,
 };
 use crate::host::host_window::HostWindow;
 use crate::host::monotonic_clock::MonotonicClock;
@@ -47,7 +47,7 @@ fn the_due_times_of_an_app_timed_window_are_sent_to_the_runtime_once_it_shows_a_
     let (host, screen, _timeline) = timeline_host(START)?;
     let app_timed = window(&DisplaySurface::new(SIDE, SIDE));
     screen.app_timed_surface_created(app_timed, due_times, |_| {});
-    let sent = served(host, [PlatformRequest::Surface(create(SURFACE))])?;
+    let sent = served(host, [PlatformRequest::Surface(create(SURFACE))])?.sent;
     let timed_by_the_app = Sent::TimedBy(SURFACE, FrameTimer::App(due_times));
     assert_eq!(sent.last(), Some(&timed_by_the_app));
     Ok(())
@@ -146,13 +146,13 @@ fn the_clock_of_a_display_host_reads_the_monotonic_clock_of_the_device() -> Resu
     let (host, _main) = AospHost::new(
         display(Density::ONE),
         configuration(ColorScheme::Light),
-        ANIMATION_SPEED,
+        HOST_ANIMATION_SPEED,
     );
     let in_run = host.serve(|link| {
         let in_run = link.start_clock()?.now();
         let (requests, received) = mailbox();
         drop(requests);
-        let (reports, _sent) = reports();
+        let (reports, _sent, _kept) = reports();
         let served = link.serve(PlatformLinks {
             reports,
             requests: received,

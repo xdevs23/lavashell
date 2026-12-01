@@ -386,7 +386,7 @@ fn the_filter_receives_each_pressed_key_and_passes_on_what_it_returns() {
 #[test]
 fn a_delivered_input_reaches_an_open_view_and_its_pointer_takes_the_cursor_of_the_view()
 -> Result<(), crate::surface_records::Error> {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let view = View::new(lavashell_test_fixtures::facts(), |_| {});
     let surface = records.open(view, Size::new(10.dp(), 10.dp()), Density::ONE, None)?;
     let moved = by(MOUSE, surface, InputEvent::Move(at(1, 1)));
@@ -440,7 +440,7 @@ fn a_primary_press_in_a_drag_region_starts_a_move_once_the_window_offers_the_mov
             )))
         )
     };
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let surface = records
         .open(view, size, Density::ONE, None)
         .map_err(ViewError::from)?;

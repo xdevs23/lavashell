@@ -18,7 +18,6 @@ mod registered_backend;
 mod registered_display;
 mod request;
 mod session_lock;
-mod settings;
 mod streams;
 mod surface;
 mod surface_renderer;
@@ -62,7 +61,6 @@ pub use registered_display::{
 };
 pub use request::PlatformRequest;
 pub use session_lock::{SessionLockEvent, SessionLockRequest};
-pub use settings::SettingsEvent;
 pub use streams::StreamTask;
 pub use surface::{
     Attach, CreateRefusal, PanelRole, Role, SurfaceAlpha, SurfaceAppearance, SurfaceEvent,

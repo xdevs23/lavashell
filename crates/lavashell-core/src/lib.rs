@@ -87,7 +87,7 @@ pub mod prelude {
     pub use crate::platform::{ColorScheme, KeyboardPreferences, LayoutDirection, PlatformFacts};
     pub use crate::preferences::{
         CONTRAST, ContrastPreference, MOTION, MotionPreference, PreferenceOverrides,
-        PreferenceSource, PreferenceValues, REDUCED_TRANSPARENCY, TEXT_SCALING, TextScaling,
+        REDUCED_TRANSPARENCY, TEXT_SCALING, TextScaling,
     };
     pub use crate::protected_text::{ProtectedText, SecretText};
     pub use crate::reactive::{Derived, Phase, Scope, Selector, State};

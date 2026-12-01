@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::local::{HostLocal, LocalReport};
-use crate::platform::ColorScheme;
 use crate::units::{Dp, Positive, Sp};
 use std::sync::Arc;
 
@@ -139,43 +138,6 @@ pub static REDUCED_TRANSPARENCY: HostLocal<bool> = HostLocal::new(|| false);
 pub static CONTRAST: HostLocal<ContrastPreference> = HostLocal::new(ContrastPreference::default);
 
 #[derive(Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct PreferenceValues {
-    pub text_scaling: TextScaling,
-    pub motion: MotionPreference,
-    pub reduced_transparency: bool,
-    pub contrast: ContrastPreference,
-}
-
-impl PreferenceValues {
-    #[must_use]
-    pub fn with_text_scaling(&self, text_scaling: TextScaling) -> Self {
-        Self {
-            text_scaling,
-            ..self.clone()
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Appearance {
-    pub motion: Option<MotionPreference>,
-    pub contrast: Option<ContrastPreference>,
-    pub color_scheme: Option<ColorScheme>,
-}
-
-impl Appearance {
-    #[must_use]
-    pub fn applied_to(self, system: &PreferenceValues) -> PreferenceValues {
-        PreferenceValues {
-            motion: self.motion.unwrap_or(system.motion),
-            contrast: self.contrast.unwrap_or(system.contrast),
-            ..system.clone()
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PreferenceOverrides {
     pub text_scaling: Option<TextScaling>,
     pub motion: Option<MotionPreference>,
@@ -184,20 +146,6 @@ pub struct PreferenceOverrides {
 }
 
 impl PreferenceOverrides {
-    fn apply(&self, system: &PreferenceValues) -> PreferenceValues {
-        PreferenceValues {
-            text_scaling: self
-                .text_scaling
-                .clone()
-                .unwrap_or_else(|| system.text_scaling.clone()),
-            motion: self.motion.unwrap_or(system.motion),
-            reduced_transparency: self
-                .reduced_transparency
-                .unwrap_or(system.reduced_transparency),
-            contrast: self.contrast.unwrap_or(system.contrast),
-        }
-    }
-
     pub fn reports(&self) -> impl Iterator<Item = LocalReport> {
         let Self {
             text_scaling,
@@ -213,32 +161,6 @@ impl PreferenceOverrides {
         ]
         .into_iter()
         .flatten()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PreferenceSource {
-    system: PreferenceValues,
-    overrides: PreferenceOverrides,
-}
-
-impl PreferenceSource {
-    #[must_use]
-    pub fn system(&self) -> &PreferenceValues {
-        &self.system
-    }
-
-    pub fn set_system(&mut self, values: PreferenceValues) {
-        self.system = values;
-    }
-
-    pub fn set_overrides(&mut self, overrides: PreferenceOverrides) {
-        self.overrides = overrides;
-    }
-
-    #[must_use]
-    pub fn values(&self) -> PreferenceValues {
-        self.overrides.apply(&self.system)
     }
 }
 

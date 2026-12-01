@@ -2,9 +2,8 @@
 use super::*;
 use crate::{plug_in, register_in_layers};
 use lavashell_actor::{Closed, mailbox};
-use lavashell_core::platform::ColorScheme;
-use lavashell_core::preferences::Appearance;
-use lavashell_platform::SettingsEvent;
+use lavashell_core::local::fixture::{Reported, read_report};
+use lavashell_core::local::{HostLocal, LocalReport};
 use lavashell_store::Store;
 use std::{future, panic};
 
@@ -30,33 +29,35 @@ impl DesktopService for EndsAtOnce {
     }
 }
 
+static GREETING: HostLocal<&str> = HostLocal::new(|| "hello");
+
 #[derive(Default)]
-struct AppearanceLayer {
-    appearances: Vec<Appearance>,
+struct GreetingLayer {
+    greetings: Vec<&'static str>,
 }
 
-struct ReportsAppearances {
-    appearances: Vec<Appearance>,
+struct ReportsGreetings {
+    greetings: Vec<&'static str>,
 }
 
-impl ReportsAppearances {
+impl ReportsGreetings {
     fn from_layers(layers: &Store) -> Box<dyn DesktopService> {
         Box::new(Self {
-            appearances: (layers.get::<AppearanceLayer>().into_iter())
-                .flat_map(|layer| layer.appearances.iter().copied())
+            greetings: (layers.get::<GreetingLayer>().into_iter())
+                .flat_map(|layer| layer.greetings.iter().copied())
                 .collect(),
         })
     }
 }
 
-impl DesktopService for ReportsAppearances {
+impl DesktopService for ReportsGreetings {
     fn into_watches(self: Box<Self>, view: &Outlet<PlatformEvent>) -> Vec<ServiceWatch> {
-        (self.appearances.into_iter())
-            .map(|appearance| -> ServiceWatch {
+        (self.greetings.into_iter())
+            .map(|greeting| -> ServiceWatch {
                 let view = view.clone();
                 Box::pin(async move {
                     let _ended_test_stops_reading =
-                        view.push(SettingsEvent::Appearance(appearance).into());
+                        view.push(LocalReport::value(&GREETING, greeting).into());
                 })
             })
             .collect()
@@ -68,28 +69,21 @@ fn a_service_registered_through_the_layers_reports_to_the_view_after_another_ser
 -> Result<(), TestError> {
     let mut registered = Store::default();
     plug_in(&mut registered, EndsAtOnce::from_layers);
-    plug_in(&mut registered, ReportsAppearances::from_layers);
+    plug_in(&mut registered, ReportsGreetings::from_layers);
     register_in_layers(&mut registered, |layers| {
-        layers.layer(|layer: &mut AppearanceLayer| {
-            layer.appearances.push(Appearance {
-                color_scheme: Some(ColorScheme::Dark),
-                ..Appearance::default()
-            });
-        });
+        layers.layer(|layer: &mut GreetingLayer| layer.greetings.push("hi"));
     });
     let (sender, view) = mailbox::<PlatformEvent>();
     let outlet = sender.outlet(|event| event);
     drop(sender);
     let arrived = DesktopServices::set_up(&registered).watch_while(outlet, || view.take())??;
-    assert!(matches!(
-        arrived[..],
-        [PlatformEvent::Settings(SettingsEvent::Appearance(
-            Appearance {
-                color_scheme: Some(ColorScheme::Dark),
-                ..
-            }
-        ))]
-    ));
+    let reported: Vec<_> = (arrived.iter())
+        .map(|event| match event {
+            PlatformEvent::Local(report) => Some(read_report(report, &GREETING)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reported, [Some(Reported::Value("hi"))]);
     Ok(())
 }
 
@@ -99,8 +93,7 @@ impl DesktopService for PanicsAfterReporting {
     fn into_watches(self: Box<Self>, view: &Outlet<PlatformEvent>) -> Vec<ServiceWatch> {
         let view = view.clone();
         vec![Box::pin(async move {
-            let _ended_test_stops_reading =
-                view.push(SettingsEvent::Appearance(Appearance::default()).into());
+            let _ended_test_stops_reading = view.push(LocalReport::withdrawn(&GREETING).into());
             std::panic::resume_unwind(Box::new("the service panics after it reported"))
         })]
     }

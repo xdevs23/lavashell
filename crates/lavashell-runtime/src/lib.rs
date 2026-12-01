@@ -15,16 +15,17 @@ pub mod frame_report;
 mod input;
 pub mod layer_surface;
 mod lifecycle;
+#[cfg(test)]
+mod locals_reader;
 mod logging;
 pub mod observers;
 mod output_records;
 mod panels;
 pub mod pipe_transfers;
-#[cfg(test)]
-mod preference_reader;
 mod registry;
 mod renderer_actor;
 mod renderer_choices;
+mod reported_locals;
 mod run;
 mod run_end;
 mod scene_item;
@@ -32,7 +33,6 @@ pub mod scene_pipeline;
 pub mod scheduler;
 mod scheduler_actor;
 pub mod session_lock;
-mod settings;
 pub mod shape;
 mod shape_geometry;
 mod single_precision;

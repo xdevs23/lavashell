@@ -4,13 +4,13 @@ use crate::output::OutputEventKey;
 use crate::surface::SurfaceEventKey;
 use crate::{
     AccessibilityEvent, ClipboardEvent, CreateRefusal, DeviceEvent, DragSourceEvent,
-    DragTargetEvent, FocusGrabEvent, OutputEvent, SessionLockEvent, SettingsEvent, SurfaceEvent,
-    WatchEvent, WatchId,
+    DragTargetEvent, FocusGrabEvent, OutputEvent, SessionLockEvent, SurfaceEvent, WatchEvent,
+    WatchId,
 };
 use lavashell_actor::{Merge, MergeEffect};
+use lavashell_core::local::{LocalKey, LocalReport};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::TransferId;
-use std::mem::Discriminant;
 
 #[derive(Debug)]
 pub enum PlatformEvent {
@@ -18,7 +18,7 @@ pub enum PlatformEvent {
     CreateRefused(SurfaceId, CreateRefusal),
     Output(OutputEvent),
     Device(DeviceEvent),
-    Settings(SettingsEvent),
+    Local(LocalReport),
     Watch(WatchEvent),
     Clipboard(ClipboardEvent),
     DragTarget(DragTargetEvent),
@@ -49,7 +49,7 @@ macro_rules! from_concern_events {
 from_concern_events! {
     OutputEvent => Output,
     DeviceEvent => Device,
-    SettingsEvent => Settings,
+    LocalReport => Local,
     WatchEvent => Watch,
     ClipboardEvent => Clipboard,
     DragTargetEvent => DragTarget,
@@ -64,7 +64,7 @@ pub enum EventKey {
     Surface(SurfaceId, SurfaceEventKey),
     Output(OutputEventKey),
     Device(DeviceEventKey),
-    Setting(Discriminant<SettingsEvent>),
+    Local(LocalKey),
     Readiness(WatchId),
     DragPosition(TransferId),
 }
@@ -79,7 +79,7 @@ impl Merge for PlatformEvent {
             }
             Self::Output(event) => event.effect().map(EventKey::Output),
             Self::Device(event) => event.effect().map(EventKey::Device),
-            Self::Settings(event) => event.effect().map(EventKey::Setting),
+            Self::Local(report) => MergeEffect::Overwrites(EventKey::Local(report.key())),
             Self::Watch(event) => event.effect().map(EventKey::Readiness),
             Self::DragTarget(event) => event.effect().map(EventKey::DragPosition),
             Self::CreateRefused(..)

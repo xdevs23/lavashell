@@ -4,8 +4,10 @@ use crate::native::{SeatDevice, cursor_icon, is_primary_press, key_event, key_re
 use crate::native::{keyboard_device, pointer_device, pointer_event};
 use crate::protocol_serial::ProtocolSerial;
 use crate::sctk;
+use lavashell_core::local::LocalReport;
+use lavashell_core::platform::KEY_REPEAT;
 use lavashell_core::ui::InputModifiers;
-use lavashell_platform::{DeviceEvent, InputRequest, KeyAction, SettingsEvent};
+use lavashell_platform::{DeviceEvent, InputRequest, KeyAction};
 use sctk::reexports::client::protocol::{wl_keyboard, wl_pointer, wl_seat, wl_surface};
 use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::seat::keyboard::{
@@ -178,7 +180,7 @@ impl KeyboardHandler for Translator {
         info: RepeatInfo,
     ) {
         self.links
-            .report(SettingsEvent::KeyRepeat(key_repeat(info)));
+            .report(LocalReport::value(&KEY_REPEAT, key_repeat(info)));
     }
 
     fn enter(

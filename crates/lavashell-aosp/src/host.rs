@@ -21,7 +21,9 @@ use crate::input::{InputSerials, MotionEvent, TouchSeats};
 use crate::native_window::{NativeWindow, Presentation};
 use crate::output::HostDisplay;
 use crate::platform::AospBackend;
-use crate::settings::{HostConfiguration, ReportedSettings};
+use crate::settings::{
+    HostConfiguration, report_animation_speed, report_configuration, report_start,
+};
 use crate::streams::AospStreams;
 use added_screens::AddedScreens;
 use frame_times::FrameTimes;
@@ -99,9 +101,7 @@ impl HostLink {
             let _ended_run_reads_nothing = poller_ended.send(HostMessage::WatchesEnded);
         });
         state.screens.admit_added(&reports);
-        state
-            .settings
-            .report_start(configuration, animation_speed, &reports);
+        report_start(configuration, animation_speed, &reports);
         let wake = channel.sender.clone();
         requests.on_arrival(move || {
             let _ended_platform_reads_nothing = wake.send(HostMessage::Requests);
@@ -136,7 +136,6 @@ pub(crate) struct HostState {
     watches: HostWatches,
     touch_seats: TouchSeats,
     input_serials: InputSerials,
-    settings: ReportedSettings,
 }
 
 impl HostState {
@@ -150,7 +149,6 @@ impl HostState {
             watches: HostWatches::new(watches_ended),
             touch_seats: TouchSeats::default(),
             input_serials: InputSerials::default(),
-            settings: ReportedSettings::default(),
         }
     }
 
@@ -184,10 +182,10 @@ impl HostState {
             HostMessage::DisplayFrame => self.screens.frame_main(reports),
             HostMessage::Failed(error) => return Err(error),
             HostMessage::ConfigurationChanged(configuration) => {
-                (self.settings).report_configuration(configuration, reports);
+                report_configuration(configuration, reports);
             }
             HostMessage::AnimationSpeedChanged(animation_speed) => {
-                (self.settings).report_animation_speed(animation_speed, reports);
+                report_animation_speed(animation_speed, reports);
             }
             HostMessage::Streams(task) => reports.run_on_streams(task),
             HostMessage::WatchesEnded => self.watches.join_ended_poller()?,

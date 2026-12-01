@@ -4,18 +4,22 @@ use crate::test_merge::merged;
 use crate::{Button, InputSerial, MovingTouch, PointerDevice, PressState, TouchFrame, TouchMotion};
 use lavashell_actor::{Closed, mailbox};
 use lavashell_core::geometry::Point;
-use lavashell_core::platform::{AnimationSpeed, GestureThresholds};
+use lavashell_core::local::HostLocal;
+use lavashell_core::local::fixture::{Reported, read_report};
 use lavashell_core::surface::ConfigureToken;
 use lavashell_core::ui::{PointerKind, TouchId};
 use lavashell_core::units::{Density, Dp, DpExt, NumberError};
 use lavashell_core::view::fixture::{finger_at_millis, input_time_at_millis};
 use lavashell_core::view::{InputTime, TouchSample};
-use std::time::Duration;
 
 const MOUSE: PointerDevice = PointerDevice(1);
 const TOUCHPAD: PointerDevice = PointerDevice(2);
 const SURFACE: SurfaceId = SurfaceId::numbered(1);
 const OTHER: SurfaceId = SurfaceId::numbered(2);
+
+static THRESHOLD: HostLocal<u32> = HostLocal::new(|| 0);
+static OTHER_THRESHOLD: HostLocal<u32> = HostLocal::new(|| 0);
+static LABEL: HostLocal<&str> = HostLocal::new(|| "on");
 
 #[derive(Debug, thiserror::Error)]
 enum TestError {
@@ -164,32 +168,69 @@ fn pointer_motions_merge_until_a_press_and_the_press_keeps_its_place() -> Result
     Ok(())
 }
 
-#[test]
-fn a_setting_sent_again_replaces_the_waiting_one_behind_the_settings_sent_before_it()
--> Result<(), Closed> {
-    let gestures = |slop: f64| {
-        SettingsEvent::Gestures(GestureThresholds {
-            slop: slop.dp(),
-            long_press: Duration::from_millis(400),
-            double_press: Duration::from_millis(250),
-        })
-    };
-    let settings = [
-        gestures(6.0),
-        SettingsEvent::AnimationSpeed(AnimationSpeed::Off),
-        gestures(8.0),
-    ];
-    let taken: Vec<_> = (merged(settings.map(PlatformEvent::Settings))?.into_iter())
+fn reports_taken(
+    reports: impl IntoIterator<Item = LocalReport>,
+) -> Result<Vec<LocalReport>, Closed> {
+    let events = reports.into_iter().map(PlatformEvent::Local);
+    Ok((merged(events)?.into_iter())
         .filter_map(|event| match event {
-            PlatformEvent::Settings(setting) => Some(setting),
+            PlatformEvent::Local(report) => Some(report),
             _ => None,
+        })
+        .collect())
+}
+
+#[test]
+fn a_local_reported_again_replaces_the_waiting_report_behind_the_reports_sent_before_it()
+-> Result<(), Closed> {
+    let taken = reports_taken([
+        LocalReport::value(&THRESHOLD, 6),
+        LocalReport::value(&LABEL, "off"),
+        LocalReport::value(&THRESHOLD, 8),
+    ])?;
+    let read: Vec<_> = (taken.iter())
+        .map(|report| (read_report(report, &THRESHOLD), read_report(report, &LABEL)))
+        .collect();
+    let expected = [
+        (Reported::OtherLocal, Reported::Value("off")),
+        (Reported::Value(8), Reported::OtherLocal),
+    ];
+    assert_eq!(read, expected);
+    Ok(())
+}
+
+#[test]
+fn a_withdrawal_replaces_the_waiting_report_of_its_local() -> Result<(), Closed> {
+    let taken = reports_taken([
+        LocalReport::value(&THRESHOLD, 6),
+        LocalReport::withdrawn(&THRESHOLD),
+    ])?;
+    let read: Vec<_> = (taken.iter())
+        .map(|report| read_report(report, &THRESHOLD))
+        .collect();
+    assert_eq!(read, [Reported::Withdrawn]);
+    Ok(())
+}
+
+#[test]
+fn reports_of_two_locals_of_one_type_stay_apart() -> Result<(), Closed> {
+    let taken = reports_taken([
+        LocalReport::value(&THRESHOLD, 6),
+        LocalReport::value(&OTHER_THRESHOLD, 7),
+    ])?;
+    let read: Vec<_> = (taken.iter())
+        .map(|report| {
+            (
+                read_report(report, &THRESHOLD),
+                read_report(report, &OTHER_THRESHOLD),
+            )
         })
         .collect();
     let expected = [
-        SettingsEvent::AnimationSpeed(AnimationSpeed::Off),
-        gestures(8.0),
+        (Reported::Value(6), Reported::OtherLocal),
+        (Reported::OtherLocal, Reported::Value(7)),
     ];
-    assert_eq!(taken, expected);
+    assert_eq!(read, expected);
     Ok(())
 }
 

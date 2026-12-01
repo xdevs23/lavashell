@@ -1550,6 +1550,7 @@
           "lavashell-desktop",
           "lavashell-desktop-portal",
           "lavashell-desktop-settings",
+          "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-event-loop",
           "lavashell-store",
@@ -1814,7 +1815,6 @@
         "version": "0.1.0",
         "dependencies": [
           "accesskit",
-          "icu_locale_core",
           "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",
@@ -3631,7 +3631,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "ec3af649846f026c63d797523ad2c9476270dd9771404f4e8e86e5217e1f42e4"
+      "registry": "4ba7e9e83859afdae1d528149a0758e6097c900d9d1b5840988a1768c58d2f03"
     }
   }
 }

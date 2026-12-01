@@ -4,12 +4,13 @@ use crate::host::AospReports;
 use crate::layout_direction::LayoutDirectionReading;
 use crate::system_colors::SystemColorsReading;
 use icu_locale_core::{LanguageIdentifier, Locale};
+use lavashell_core::local::LocalReport;
 use lavashell_core::platform::{
-    AnimationSpeed, ColorScheme, GestureThresholds, LayoutDirection, SystemPalettes,
+    ANIMATION_SPEED, AnimationSpeed, COLOR_SCHEME, ColorScheme, GestureThresholds,
+    LAYOUT_DIRECTION, LOCALES, LayoutDirection, SYSTEM_PALETTES, SystemPalettes,
 };
-use lavashell_core::preferences::{Appearance, MotionPreference, TextScaling};
+use lavashell_core::preferences::{MOTION, MotionPreference, TEXT_SCALING, TextScaling};
 use lavashell_core::units::{Dp, Sp};
-use lavashell_platform::SettingsEvent;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,63 +83,42 @@ fn usable<T>(converted: Result<T, UnusableReading>) -> Option<T> {
         .ok()
 }
 
-#[derive(Default)]
-pub(crate) struct ReportedSettings {
-    appearance: Appearance,
+pub(crate) fn report_start(
+    configuration: HostConfiguration,
+    animation_speed: AnimationSpeed,
+    reports: &AospReports,
+) {
+    report_configuration(configuration, reports);
+    report_animation_speed(animation_speed, reports);
 }
 
-impl ReportedSettings {
-    pub(crate) fn report_start(
-        &mut self,
-        configuration: HostConfiguration,
-        animation_speed: AnimationSpeed,
-        reports: &AospReports,
-    ) {
-        self.appearance.motion = Some(motion_preference_at(animation_speed));
-        self.report_configuration(configuration, reports);
-        reports.report(SettingsEvent::AnimationSpeed(animation_speed));
+pub(crate) fn report_configuration(configuration: HostConfiguration, reports: &AospReports) {
+    let HostConfiguration {
+        color_scheme,
+        locales,
+        text_scaling,
+        layout_direction,
+        gestures,
+        system_palettes,
+    } = configuration;
+    reports.report(LocalReport::value(&COLOR_SCHEME, color_scheme));
+    reports.report(LocalReport::value(&LOCALES, locales));
+    if let Some(text_scaling) = text_scaling {
+        reports.report(LocalReport::value(&TEXT_SCALING, text_scaling));
     }
+    if let Some(layout_direction) = layout_direction {
+        reports.report(LocalReport::value(&LAYOUT_DIRECTION, layout_direction));
+    }
+    for report in gestures.into_iter().flat_map(GestureThresholds::reports) {
+        reports.report(report);
+    }
+    reports.report(LocalReport::value(&SYSTEM_PALETTES, Some(system_palettes)));
+}
 
-    pub(crate) fn report_configuration(
-        &mut self,
-        configuration: HostConfiguration,
-        reports: &AospReports,
-    ) {
-        let appearance = Appearance {
-            color_scheme: Some(configuration.color_scheme),
-            ..self.appearance
-        };
-        self.report_appearance(appearance, reports);
-        reports.report(SettingsEvent::Locales(configuration.locales));
-        if let Some(text_scaling) = configuration.text_scaling {
-            reports.report(SettingsEvent::TextScaling(text_scaling));
-        }
-        if let Some(layout_direction) = configuration.layout_direction {
-            reports.report(SettingsEvent::LayoutDirection(layout_direction));
-        }
-        if let Some(gestures) = configuration.gestures {
-            reports.report(SettingsEvent::Gestures(gestures));
-        }
-        reports.report(SettingsEvent::SystemPalettes(configuration.system_palettes));
-    }
-
-    pub(crate) fn report_animation_speed(
-        &mut self,
-        animation_speed: AnimationSpeed,
-        reports: &AospReports,
-    ) {
-        let appearance = Appearance {
-            motion: Some(motion_preference_at(animation_speed)),
-            ..self.appearance
-        };
-        self.report_appearance(appearance, reports);
-        reports.report(SettingsEvent::AnimationSpeed(animation_speed));
-    }
-
-    fn report_appearance(&mut self, appearance: Appearance, reports: &AospReports) {
-        self.appearance = appearance;
-        reports.report(SettingsEvent::Appearance(appearance));
-    }
+pub(crate) fn report_animation_speed(animation_speed: AnimationSpeed, reports: &AospReports) {
+    let motion = motion_preference_at(animation_speed);
+    reports.report(LocalReport::value(&MOTION, motion));
+    reports.report(LocalReport::value(&ANIMATION_SPEED, animation_speed));
 }
 
 fn motion_preference_at(animation_speed: AnimationSpeed) -> MotionPreference {

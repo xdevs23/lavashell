@@ -246,7 +246,7 @@ fn each_added_screen_is_an_output_and_its_surface_follows_the_timer_of_its_own_w
     let car_window = window(&DisplaySurface::new(SIDE, SIDE / 2));
     car.app_timed_surface_created(car_window, due_times, |_| {});
     let requested = [create(SURFACE), create_on(SURFACE_2, car.output())];
-    let sent = served(host, requested.map(PlatformRequest::Surface))?;
+    let sent = served(host, requested.map(PlatformRequest::Surface))?.sent;
     let added = (sent.iter())
         .filter(|sent| matches!(sent, Sent::Output(OutputEvent::Added(_))))
         .collect::<Vec<_>>();
@@ -341,7 +341,7 @@ fn dropping_the_handle_of_an_added_screen_removes_the_screen() -> Result<(), Tes
     let car = host.add_screen(car_display()?)?;
     let (main_output, car_output) = (main.output(), car.output());
     drop(car);
-    let sent = served(host, [])?;
+    let sent = served(host, [])?.sent;
     let outputs = (sent.into_iter())
         .filter(|sent| {
             matches!(

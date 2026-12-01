@@ -128,7 +128,7 @@ fn click(surface: SurfaceId, node: NativeId) -> AccessibilityEvent {
 
 #[test]
 fn an_activation_shows_the_first_frame_and_publishes_the_whole_tree() -> TestResult {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let surface = open_button(&mut records, &start_name(), |_| Ok(()))?;
     let shown = Cell::new(0);
     let activated = AccessibilityEvent::Activate(surface);
@@ -142,7 +142,7 @@ fn an_activation_shows_the_first_frame_and_publishes_the_whole_tree() -> TestRes
 
 #[test]
 fn an_action_runs_the_handler_of_the_app_and_publishes_the_semantics_it_changed() -> TestResult {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let name = start_name();
     let renamed = name.clone();
     let surface = open_button(&mut records, &name, move |_| {
@@ -160,7 +160,7 @@ fn an_action_runs_the_handler_of_the_app_and_publishes_the_semantics_it_changed(
 
 #[test]
 fn a_failed_action_publishes_the_whole_tree_and_returns_the_failure() -> TestResult {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let surface = open_button(&mut records, &start_name(), |_| {
         Err(ActionError::Count(NumberError::NotFinite))
     })?;
@@ -177,7 +177,7 @@ fn a_failed_action_publishes_the_whole_tree_and_returns_the_failure() -> TestRes
 
 #[test]
 fn a_frame_that_fails_to_show_is_returned_next_to_the_whole_tree() -> TestResult {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let surface = open_button(&mut records, &start_name(), |_| Ok(()))?;
     let _first_activation_is_not_checked = activate_accessibility(&mut records, surface)?;
     let outcome = records.handle_accessibility(AccessibilityEvent::Activate(surface), fail_to_show);
@@ -191,7 +191,7 @@ fn a_frame_that_fails_to_show_is_returned_next_to_the_whole_tree() -> TestResult
 
 #[test]
 fn a_deactivated_surface_runs_no_action_and_publishes_nothing() -> TestResult {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let presses = Rc::new(Cell::new(0));
     let counter = presses.clone();
     let surface = open_button(&mut records, &start_name(), move |_| {
@@ -211,7 +211,7 @@ fn a_deactivated_surface_runs_no_action_and_publishes_nothing() -> TestResult {
 
 #[test]
 fn a_surface_that_the_host_has_not_configured_shows_and_publishes_nothing() -> TestResult {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let surface = open(&mut records)?;
     let shown = Cell::new(0);
     let activated = AccessibilityEvent::Activate(surface);
@@ -224,7 +224,7 @@ fn a_surface_that_the_host_has_not_configured_shows_and_publishes_nothing() -> T
 
 #[test]
 fn semantics_that_change_without_a_frame_are_published_once() -> TestResult {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let progress = State::new(1.0);
     let surface = open_progress(&mut records, &progress)?;
     let _first_activation_is_not_checked = activate_accessibility(&mut records, surface)?;
@@ -239,7 +239,7 @@ fn semantics_that_change_without_a_frame_are_published_once() -> TestResult {
 
 #[test]
 fn a_frame_publishes_the_semantics_it_changed_once() -> TestResult {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let name = start_name();
     let surface = open_button(&mut records, &name, |_| Ok(()))?;
     let _first_activation_is_not_checked = activate_accessibility(&mut records, surface)?;
@@ -253,7 +253,7 @@ fn a_frame_publishes_the_semantics_it_changed_once() -> TestResult {
 
 #[test]
 fn a_retired_surface_publishes_nothing() -> TestResult {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let name = start_name();
     let surface = open_button(&mut records, &name, |_| Ok(()))?;
     let _first_activation_is_not_checked = activate_accessibility(&mut records, surface)?;
@@ -267,7 +267,7 @@ fn a_retired_surface_publishes_nothing() -> TestResult {
 
 #[test]
 fn the_window_focus_of_each_open_surface_follows_the_keyboards() -> TestResult {
-    let mut records = SurfaceRecords::new(PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
     let window = open(&mut records)?;
     let panel = open(&mut records)?;
     let mut input = InputRouter::new(None);

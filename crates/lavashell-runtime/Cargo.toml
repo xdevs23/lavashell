@@ -15,7 +15,6 @@ doctest = false
 [dependencies]
 accesskit.workspace = true
 env_logger.workspace = true
-icu_locale_core.workspace = true
 inventory.workspace = true
 lavashell-actor.workspace = true
 lavashell-core.workspace = true
@@ -31,6 +30,7 @@ unicode-segmentation.workspace = true
 
 [dev-dependencies]
 accesskit_consumer.workspace = true
+icu_locale_core.workspace = true
 lavashell-platform = { workspace = true, features = ["test-support"] }
 lavashell-store.workspace = true
 lavashell-test-fixtures.workspace = true

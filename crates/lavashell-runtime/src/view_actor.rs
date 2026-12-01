@@ -202,7 +202,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         messages.wake_on_arrival(&inbox.outlet(|()| ViewInput::Messages));
         let shaper = Shaper::new(&fonts).map_err(RunError::CreateShaper)?;
         let mut actor = Self {
-            surfaces: OpenSurfaces::new(preference_overrides, offered),
+            surfaces: OpenSurfaces::new(&preference_overrides, offered),
             outputs: Outputs::new(host, panels_per_output),
             actors,
             shaper,
@@ -334,14 +334,9 @@ impl<P: RenderedPlatform> ViewActor<P> {
     }
 
     fn handle_batch(&mut self, inputs: Vec<ViewInput>) -> Result<(), ViewError> {
-        let mut inputs = inputs.into_iter().peekable();
-        while let Some(input) = inputs.next() {
-            let ends_run_of_settings =
-                changes_settings(&input) && !inputs.peek().is_some_and(changes_settings);
+        for input in inputs {
             self.handle(input)?;
-            if ends_run_of_settings {
-                self.surfaces.records().provide_settings();
-            }
+            self.surfaces.records_mut().provide_reported_locals();
         }
         Ok(())
     }
@@ -391,10 +386,6 @@ impl<P: RenderedPlatform> ViewActor<P> {
         }
         Ok(())
     }
-}
-
-fn changes_settings(input: &ViewInput) -> bool {
-    matches!(input, ViewInput::Platform(PlatformEvent::Settings(_)))
 }
 
 fn choose_redraw(setup: &RuntimeSetup, shows_scene: bool) -> RedrawPolicy {

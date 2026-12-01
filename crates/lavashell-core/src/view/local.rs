@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::View;
 use crate::local::{HostLocal, Local};
-use crate::preferences::{CONTRAST, MOTION, PreferenceValues, REDUCED_TRANSPARENCY, TEXT_SCALING};
 use crate::window::{WINDOW, WindowHandle};
 
 impl View {
@@ -11,13 +10,6 @@ impl View {
 
     pub fn withdraw<T: Clone + PartialEq + 'static>(&self, local: &'static HostLocal<T>) {
         self.root_values.withdraw(local);
-    }
-
-    pub fn provide_preferences(&self, values: &PreferenceValues) {
-        self.provide(&TEXT_SCALING, values.text_scaling.clone());
-        self.provide(&MOTION, values.motion);
-        self.provide(&REDUCED_TRANSPARENCY, values.reduced_transparency);
-        self.provide(&CONTRAST, values.contrast);
     }
 
     pub fn provide_window(&self, window: WindowHandle) {
