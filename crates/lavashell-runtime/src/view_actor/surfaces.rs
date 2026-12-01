@@ -20,7 +20,7 @@ use lavashell_platform::{
 
 impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn open_window(&mut self, window: Window, mut view: View) -> Result<(), ViewError> {
-        self.surfaces.records().provide_locals(&view);
+        self.provide_locals_and_clock(&view);
         let spec = window.spec(&mut view, &mut self.shaper.opening())?;
         let opening = Opening {
             shape: window.shape,
@@ -37,7 +37,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         output: Option<OutputId>,
     ) -> Result<SurfaceId, ViewError> {
         let mut view = layer.view(self.platform.clone());
-        self.surfaces.records().provide_locals(&view);
+        self.provide_locals_and_clock(&view);
         let options = layer.surface().clone();
         let panel = Panel::new(options.panel, &mut view, &mut self.shaper.opening())?;
         let geometry = panel.geometry();
@@ -71,7 +71,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let Some(view) = self.outputs.lock_view_for(output, &self.platform) else {
             return Ok(());
         };
-        self.surfaces.records().provide_locals(&view);
+        self.provide_locals_and_clock(&view);
         let spec = SurfaceSpec {
             size: Size::new(OPENING_LENGTH, OPENING_LENGTH),
             appearance: SurfaceAppearance {
@@ -92,14 +92,18 @@ impl<P: RenderedPlatform> ViewActor<P> {
         Ok(())
     }
 
+    fn provide_locals_and_clock(&self, view: &View) {
+        self.surfaces.records().provide_locals(view);
+        let clock = self.clock.clone();
+        view.motion().time_source(move || clock.now());
+    }
+
     fn open_surface(
         &mut self,
         spec: SurfaceSpec,
         view: View,
         opening: Opening,
     ) -> Result<SurfaceId, ViewError> {
-        let clock = self.clock.clone();
-        view.motion().time_source(move || clock.now());
         let id = self.surfaces.open(view, spec.size, opening)?;
         self.shaper.opened(id);
         self.action_queue.open_surface(id);

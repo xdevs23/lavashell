@@ -5,6 +5,7 @@ use crate::renderer_actor::Rendered;
 use crate::scheduler::{FrameKind, ViewState};
 use crate::test_error::negative_cpu_time;
 use lavashell_actor::SteppedClock;
+use lavashell_core::animation::Tween;
 use lavashell_core::frame::{FrameDemand, FrameTime, ThreadCpuClockError};
 use lavashell_core::geometry::Viewport;
 use lavashell_core::reactive::State;
@@ -168,6 +169,36 @@ fn the_first_tick_on_a_clock_that_counts_from_long_before_the_run_passes_no_time
     clock.advance_to(uptime + step);
     start_frame(&mut views, FrameKind::Compose, FrameTime::default())?;
     assert_eq!(ticks.take(), [Duration::ZERO, step]);
+    Ok(())
+}
+
+#[test]
+fn an_animation_started_while_a_window_is_measured_runs_from_the_time_of_the_clock() -> TestResult {
+    let uptime = Duration::from_secs(36_000);
+    let fade_in = Duration::from_secs(1);
+    let started = Rc::new(RefCell::new(None));
+    let starting = Rc::clone(&started);
+    let view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        match ui.animate_presence("fade", 1.0_f64, 0.0, Tween::new(fade_in)) {
+            Ok(animation) => *starting.borrow_mut() = Some(animation),
+            Err(error) => ui.fail(error),
+        }
+    });
+    let window = Window::new("window", "test.app");
+    let setup = runtime_setup(vec![SurfaceSetup::Window(window, Box::new(view))]);
+    let clock = Arc::new(SteppedClock::starting_at(uptime));
+    let mut views = Views::start_on(setup, Capability::ALL, host([]), clock)?;
+    views.play([configured(Size::new(100.dp(), 100.dp()))])?;
+    let halfway = uptime + fade_in / 2;
+    let frame = FrameTime {
+        now: halfway,
+        presentation: halfway,
+        ..FrameTime::default()
+    };
+    start_frame(&mut views, FrameKind::Compose, frame)?;
+    let animation = (started.borrow().clone()).ok_or(TestError::Missing("the fade animation"))?;
+    assert!(animation.is_running());
+    assert!(animation.get() > 0.0 && animation.get() < 1.0);
     Ok(())
 }
 
