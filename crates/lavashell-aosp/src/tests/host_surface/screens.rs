@@ -20,6 +20,8 @@ use lavashell_platform::{
 use std::sync::mpsc;
 use std::time::Duration;
 
+mod in_runtime;
+
 const UNKNOWN: OutputId = OutputId(99);
 const CAR_REFRESH: Duration = Duration::from_millis(33);
 

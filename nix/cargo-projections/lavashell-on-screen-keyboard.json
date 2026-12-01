@@ -1459,7 +1459,9 @@
           "lavashell-platform",
           "lavashell-renderer",
           "lavashell-renderer-vulkan",
+          "lavashell-runtime",
           "lavashell-store",
+          "lavashell-test-platform",
           "lavashell-vulkan",
           "log",
           "ndk",
@@ -3729,7 +3731,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "engine": "8f2e4ace1a6c4f500ee3e43d96a7bee15086045d081c4912dcb09a13aad9d1ed"
+      "engine": "ea418961f4469ea31a22c9f6c3a005bc03f849e8f95e9bc05d24e2a0d67b7a43"
     }
   },
   "engineLock": {
@@ -3973,7 +3975,6 @@
           "lavashell-music-player",
           "lavashell-on-screen-keyboard",
           "lavashell-taskbar",
-          "lavashell-test-platform",
           "png",
           "thiserror"
         ]
@@ -4013,13 +4014,6 @@
         "dependencies": [
           "clap",
           "lavashell-example-recordings",
-          "thiserror"
-        ]
-      },
-      {
-        "name": "lavashell-test-platform",
-        "version": "0.0.0",
-        "dependencies": [
           "thiserror"
         ]
       },

@@ -1438,7 +1438,9 @@
           "lavashell-platform",
           "lavashell-renderer",
           "lavashell-renderer-vulkan",
+          "lavashell-runtime",
           "lavashell-store",
+          "lavashell-test-platform",
           "lavashell-vulkan",
           "log",
           "ndk",
@@ -1920,6 +1922,28 @@
           "tempfile",
           "thiserror 2.0.21",
           "zbus"
+        ]
+      },
+      {
+        "name": "lavashell-test-platform",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-actor",
+          "lavashell-build-script",
+          "lavashell-core",
+          "lavashell-draw",
+          "lavashell-draw-fonts",
+          "lavashell-draw-fonts-fontconfig",
+          "lavashell-draw-glass",
+          "lavashell-draw-image",
+          "lavashell-draw-reference",
+          "lavashell-error-chain",
+          "lavashell-platform",
+          "lavashell-renderer",
+          "lavashell-runtime",
+          "lavashell-store",
+          "lavashell-test-fixtures",
+          "thiserror 2.0.21"
         ]
       },
       {
@@ -3607,7 +3631,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "6500563d5354ee074dd0379c71ce632976a2e5095e015357abea45eccbf37692"
+      "registry": "b014fa2c4a4baf6c377cfbed992ab74580ba0d2a82f674b8b3ba1da72a996b34"
     }
   }
 }

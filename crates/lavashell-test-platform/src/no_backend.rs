@@ -8,9 +8,13 @@ use lavashell_platform::{
     RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use std::convert::Infallible;
+use std::marker::PhantomData;
 use std::time::Duration;
 
-pub enum NoBackend {}
+pub struct NoBackend<Surface = (), Streams = ()> {
+    never: Infallible,
+    surface_and_streams: PhantomData<fn() -> (Surface, Streams)>,
+}
 
 impl HeadlessRendererBackend for NoBackend {
     fn create() -> Option<Self> {
@@ -20,68 +24,72 @@ impl HeadlessRendererBackend for NoBackend {
     fn create_surface() {}
 }
 
-impl Backend for NoBackend {
-    type Surface = ();
-    type Streams = ();
+impl<Surface: Send + 'static, Streams: 'static> Backend for NoBackend<Surface, Streams> {
+    type Surface = Surface;
+    type Streams = Streams;
 
     fn shows_scene(&self) -> bool {
-        match *self {}
+        match self.never {}
     }
 }
 
-impl<C: SurfaceControl> RendererBackend<C> for NoBackend {
+impl<C: SurfaceControl, Surface: Send + 'static, Streams: 'static> RendererBackend<C>
+    for NoBackend<Surface, Streams>
+{
     type Renderer = Self;
     type StartError = Infallible;
 
     fn start(&self, _: &RendererSetup) -> Result<Self, Infallible> {
-        match *self {}
+        match self.never {}
     }
 }
 
-impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for NoBackend {
+impl<C: SurfaceControl, Surface, Streams> SurfaceRenderer<C, Surface, Streams>
+    for NoBackend<Surface, Streams>
+{
     type Error = Infallible;
     type DrawError = Infallible;
     type CommitError = Infallible;
     type CarriedStreams = ();
 
-    fn attach(&mut self, _: Attach<C, ()>) -> Result<(), Infallible> {
-        match *self {}
+    fn attach(&mut self, _: Attach<C, Surface>) -> Result<(), Infallible> {
+        match self.never {}
     }
 
-    fn into_reattachments(self) -> Vec<Reattach<C, ()>> {
-        match self {}
+    fn into_reattachments(self) -> Vec<Reattach<C, Surface>> {
+        match self.never {}
     }
 
     fn take_streams(&mut self) {
-        match *self {}
+        match self.never {}
     }
 
     fn adopt_streams(&mut self, (): ()) {
-        match *self {}
+        match self.never {}
     }
 
     fn retire(&mut self, _: SurfaceId) -> Option<C> {
-        match *self {}
+        match self.never {}
     }
 
     fn control_mut(&mut self, _: SurfaceId) -> Option<&mut C> {
-        match *self {}
+        match self.never {}
     }
 
     fn set_outline(&mut self, _: SurfaceId, _: Option<PathData>) -> Result<(), Infallible> {
-        match *self {}
+        match self.never {}
     }
 
-    fn run_on_streams(&mut self, _: StreamTask<()>) {
-        match *self {}
+    fn run_on_streams(&mut self, _: StreamTask<Streams>) {
+        match self.never {}
     }
 
     fn scene_deadline(&self) -> Option<Duration> {
-        match *self {}
+        match self.never {}
     }
 
     fn advance_scene(&mut self, _: ScaledViewport, _: Duration) -> Result<(), Infallible> {
-        match *self {}
+        match self.never {}
     }
 
     fn draw(
@@ -90,18 +98,18 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for NoBackend {
         _: PresentFrame<'_>,
         _: &SceneSnapshot,
     ) -> Result<Drawn, Infallible> {
-        match *self {}
+        match self.never {}
     }
 
     fn contents(&self, _: SurfaceId, _: ScaledViewport) -> Result<SurfaceContents, Infallible> {
-        match *self {}
+        match self.never {}
     }
 
     fn commit_state(&mut self, _: SurfaceId, _: &SurfaceState) -> Result<(), Infallible> {
-        match *self {}
+        match self.never {}
     }
 
     fn device_lost(&mut self) -> bool {
-        match *self {}
+        match self.never {}
     }
 }
