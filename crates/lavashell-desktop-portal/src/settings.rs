@@ -25,6 +25,11 @@ impl SettingValue {
     pub fn to_i32(&self) -> Option<i32> {
         i32::try_from(&self.0).ok()
     }
+
+    #[must_use]
+    pub fn as_str(&self) -> Option<&str> {
+        <&str>::try_from(&self.0).ok()
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

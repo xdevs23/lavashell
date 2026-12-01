@@ -5,6 +5,7 @@ use crate::test_portal::{TestSettingChange, TestSettingsPortal, emit_setting_cha
 use futures_lite::future::block_on;
 use lavashell_test_fixtures::test_bus;
 use zbus::connection::Builder;
+use zbus::zvariant::{ObjectPath, Str};
 
 const NAMESPACE: &str = "test.namespace";
 
@@ -116,4 +117,23 @@ fn a_change_with_a_malformed_body_fails() -> Result<(), TestError> {
         ));
         Ok(())
     })
+}
+
+#[test]
+fn a_text_setting_reads_as_its_text() {
+    for text in ["menu", ""] {
+        let value = SettingValue::from(OwnedValue::from(Str::from(text)));
+        assert_eq!(value.as_str(), Some(text));
+    }
+}
+
+#[test]
+fn a_setting_that_is_not_a_string_reads_as_no_text() {
+    for value in [
+        OwnedValue::from(1u32),
+        OwnedValue::from(true),
+        OwnedValue::from(ObjectPath::from_static_str_unchecked("/menu")),
+    ] {
+        assert_eq!(SettingValue::from(value).as_str(), None);
+    }
 }

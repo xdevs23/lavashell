@@ -7,3 +7,4 @@ pub mod register;
 mod test_error;
 #[cfg(test)]
 mod test_watch;
+mod title_bar_actions;

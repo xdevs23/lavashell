@@ -21,6 +21,8 @@ pub(crate) enum TestError {
     UpdatesClosed,
     #[error("the watch on the portal ended before the test did")]
     WatchEnded,
+    #[error("the source reported a local the test does not read")]
+    OtherLocal,
 }
 
 impl<T> From<InsertError<T>> for TestError {
