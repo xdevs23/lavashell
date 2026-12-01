@@ -1,35 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::surface::{PerSurface, SurfaceId};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub(crate) struct Configuration {
-    revision: u64,
-    painted: BTreeMap<SurfaceId, u64>,
+    painted_since_change: Option<BTreeSet<SurfaceId>>,
 }
 
 impl Configuration {
     pub fn invalidate(&mut self) {
-        self.revision = self.revision.wrapping_add(1).max(1);
-        self.painted.clear();
+        self.painted_since_change = Some(BTreeSet::new());
     }
 
     pub fn needs_reconstruction(&self, surface: SurfaceId) -> bool {
-        self.revision != 0 && self.painted.get(&surface).copied() != Some(self.revision)
+        (self.painted_since_change.as_ref()).is_some_and(|painted| !painted.contains(&surface))
     }
 
     pub fn painted(&mut self, surface: SurfaceId) {
-        let _earlier_revision = self.painted.insert(surface, self.revision);
+        if let Some(painted) = &mut self.painted_since_change {
+            let _newly_painted = painted.insert(surface);
+        }
     }
 
     pub fn clear(&mut self) {
-        self.painted.clear();
+        if let Some(painted) = &mut self.painted_since_change {
+            painted.clear();
+        }
     }
 }
 
 impl PerSurface for Configuration {
     fn forget_surface(&mut self, surface: SurfaceId) {
-        let _forgotten_revision = self.painted.remove(&surface);
+        if let Some(painted) = &mut self.painted_since_change {
+            let _was_painted = painted.remove(&surface);
+        }
     }
 }
 
