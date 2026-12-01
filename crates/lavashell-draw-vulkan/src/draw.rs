@@ -17,6 +17,7 @@ use lavashell_draw::{
     PassTimings, ProgramLayer, SubmissionTimes, ThreadCpuClockError, ThreadCpuStamp, UntimedPasses,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
+use lavashell_ids::IdCounter;
 use lavashell_vulkan::{
     BoundExternalImage, Commands, Device, GpuTimer, PipelineCache, Recorded, Recording, SpanEdge,
     TimestampClock,
@@ -29,7 +30,7 @@ pub(crate) struct DrawResources {
     pub(crate) pipelines: Pipelines,
     pass_clock: Result<TimestampClock, UntimedPasses>,
     frame: FrameData,
-    frames_drawn: u64,
+    frame_ids: IdCounter,
 }
 
 pub(crate) struct SurfaceFrame<'surface> {
@@ -71,7 +72,7 @@ impl DrawResources {
             frame: FrameData::new(device.buffer_offset_alignment()),
             device,
             pass_clock,
-            frames_drawn: 0,
+            frame_ids: IdCounter::default(),
         })
     }
 
@@ -144,8 +145,8 @@ impl DrawResources {
             slot.readback(&self.device, image, bytes)
         })?;
         let uploaded_bytes = self.frame.uploaded_bytes();
-        let drawn = FrameId::numbered(self.frames_drawn);
-        self.frames_drawn += 1;
+        let drawn =
+            FrameId::numbered((self.frame_ids.next_id()).map_err(VulkanDrawError::NumberFrame)?);
         let timer = match &self.pass_clock {
             Ok(clock) => slot.time(drawn, clock, &self.frame.timed_spans)?,
             Err(_untimed_frames_carry_the_reason) => None,

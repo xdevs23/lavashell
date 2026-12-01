@@ -7,6 +7,7 @@ use lavashell_draw::{
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_ids::IdsExhausted;
 use lavashell_vulkan::{ExternalSampling, ImageFormat};
 use std::num::TryFromIntError;
 
@@ -105,6 +106,8 @@ pub enum VulkanDrawError {
     },
     #[error("the frame did not stamp both edges of its {label:?} pass")]
     UnstampedPass { label: TimingLabel },
+    #[error("every id of a drawn frame is used")]
+    NumberFrame(#[source] IdsExhausted),
     #[error("the shader constant {name} is outside the range of a 32-bit float")]
     ShaderConstant {
         name: &'static str,
@@ -144,6 +147,7 @@ impl NamesNextStep for VulkanDrawError {
             | Self::ExternalSamplingNotPrepared { .. }
             | Self::PipelineNotPrepared { .. }
             | Self::UnstampedPass { .. }
+            | Self::NumberFrame(_)
             | Self::ShaderConstant { .. } => NextStep::ReportTheFailure,
         }
     }
