@@ -13,7 +13,7 @@ mod web_font;
 
 pub use axis::{AxisSetting, AxisTag};
 pub use error::{FontError, FontSourceError, QueryFailure};
-pub use face::{FaceFile, FaceId, FontFace, FontInstance};
+pub use face::{FaceBytes, FaceData, FaceFile, FaceId, FontFace, FontInstance};
 pub use family::FontFamily;
 pub use generic::{GenericFamily, UnknownGenericFamily};
 pub use matching::{FaceStyle, FaceWeight, Slope};

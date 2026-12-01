@@ -60,9 +60,13 @@ impl FontSource for FailingSource {
     }
 }
 
-fn face_files(variable: &'static str) -> Result<Vec<FaceFile>, TestError> {
+fn font_paths(variable: &'static str) -> Result<Vec<PathBuf>, TestError> {
     let paths = std::env::var_os(variable).ok_or(TestError::UnsetVariable(variable))?;
-    Ok(std::env::split_paths(&paths)
+    Ok(std::env::split_paths(&paths).collect())
+}
+
+fn face_files(variable: &'static str) -> Result<Vec<FaceFile>, TestError> {
+    Ok((font_paths(variable)?.into_iter())
         .map(|path| FaceFile::new(path, 0))
         .collect())
 }
@@ -586,7 +590,7 @@ fn a_woff2_face_loads_as_an_sfnt_that_has_the_weight_axis() -> Result<(), TestEr
 
 #[test]
 fn a_woff_face_loads_as_the_sfnt_it_wraps() -> Result<(), TestError> {
-    let sfnt = std::fs::read(&face_files(VARIABLE_FONT)?[0].path)?;
+    let sfnt = std::fs::read(&font_paths(VARIABLE_FONT)?[0])?;
     let face = FontFace::new(woff_of(&sfnt)?, 0)?;
     assert_eq!(face.data().get(..6), sfnt.get(..6));
     Ok(())
@@ -614,5 +618,74 @@ fn generic_families_read_back_from_their_names() {
     assert_eq!(
         "Sans Serif".parse::<GenericFamily>(),
         Err(UnknownGenericFamily)
+    );
+}
+
+#[test]
+fn a_face_listed_in_memory_loads_and_equal_bytes_listed_twice_share_one_id() -> Result<(), TestError>
+{
+    let bytes = std::fs::read(&font_paths(VARIABLE_FONT)?[0])?;
+    let in_memory = || {
+        listed(vec![FaceFile::in_memory(
+            FaceBytes::new(bytes.as_slice()),
+            0,
+        )])
+    };
+    let source = ListedFaces {
+        families: BTreeMap::from([
+            ("first", vec![in_memory()]),
+            ("second", vec![in_memory()]),
+            ("file", vec![listed(face_files(VARIABLE_FONT)?)]),
+        ]),
+        ..ListedFaces::default()
+    };
+    let fonts = FontSet::new(BTreeMap::new(), system_fonts(source));
+    let first_id = |family: &str| {
+        (fonts.family(family).found)
+            .and_then(|family| family.instance(FaceStyle::default()))
+            .map(|instance| instance.id())
+    };
+    let (first, second, file) = (first_id("first"), first_id("second"), first_id("file"));
+    assert!(first.is_some() && file.is_some());
+    assert_eq!(first, second);
+    assert_ne!(first, file);
+    Ok(())
+}
+
+#[test]
+fn a_face_that_is_no_font_is_reported_as_the_font_file_or_the_font_in_memory_it_lies_in() {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let no_font = FaceFile::in_memory(FaceBytes::new(b"no font".as_slice()), 0);
+    let source = ListedFaces {
+        families: BTreeMap::from([
+            ("no font", vec![listed(vec![no_font])]),
+            (
+                "manifest",
+                vec![listed(vec![FaceFile::new(manifest.clone(), 0)])],
+            ),
+        ]),
+        ..ListedFaces::default()
+    };
+    let fonts = FontSet::new(BTreeMap::new(), system_fonts(source));
+    let reported = |family: &str| -> Vec<String> {
+        let lookup = fonts.family(family);
+        assert!(lookup.found.is_none());
+        (lookup.failures.iter())
+            .map(|failure| match failure {
+                FontSourceError::ReadSystemFace { source } => source.to_string(),
+                other => other.to_string(),
+            })
+            .collect()
+    };
+    assert_eq!(
+        reported("no font"),
+        ["the font of 7 bytes in memory (face 0) does not contain a font face"]
+    );
+    assert_eq!(
+        reported("manifest"),
+        [format!(
+            "the font file {} (face 0) does not contain a font face",
+            manifest.display()
+        )]
     );
 }

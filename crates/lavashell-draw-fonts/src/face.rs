@@ -6,18 +6,28 @@ use crate::web_font::decompress_to_sfnt;
 use skrifa::Tag;
 use skrifa::font::attribute::{Attributes, Style};
 use skrifa::font::{Blob, Font, Variation};
+use std::cmp::Ordering;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FaceFile {
-    pub path: PathBuf,
+    pub data: FaceData,
     pub index: u32,
     pub named_instance: Option<u32>,
     pub settings: Vec<AxisSetting>,
     pub slope: Option<Slope>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FaceData {
+    File(PathBuf),
+    Memory(FaceBytes),
+}
+
+#[derive(Clone)]
+pub struct FaceBytes(Arc<[u8]>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FaceId(FaceListing);
@@ -59,8 +69,25 @@ pub struct FontInstance {
 impl FaceFile {
     #[must_use]
     pub fn new(path: impl Into<PathBuf>, index: u32) -> Self {
+        Self::of(FaceData::File(path.into()), index)
+    }
+
+    #[must_use]
+    pub fn in_memory(bytes: FaceBytes, index: u32) -> Self {
+        Self::of(FaceData::Memory(bytes), index)
+    }
+
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        match &self.data {
+            FaceData::File(path) => Some(path),
+            FaceData::Memory(_) => None,
+        }
+    }
+
+    fn of(data: FaceData, index: u32) -> Self {
         Self {
-            path: path.into(),
+            data,
             index,
             named_instance: None,
             settings: Vec::new(),
@@ -69,19 +96,64 @@ impl FaceFile {
     }
 }
 
+impl FaceBytes {
+    pub fn new(bytes: impl Into<Arc<[u8]>>) -> Self {
+        Self(bytes.into())
+    }
+
+    fn blob(&self) -> Blob {
+        let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(Arc::clone(&self.0));
+        Blob::from(shared)
+    }
+}
+
+impl PartialEq for FaceBytes {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl Eq for FaceBytes {}
+
+impl PartialOrd for FaceBytes {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for FaceBytes {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            Ordering::Equal
+        } else {
+            self.0.cmp(&other.0)
+        }
+    }
+}
+
+impl fmt::Debug for FaceBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("FaceBytes").field(&self.0.len()).finish()
+    }
+}
+
 impl FontFace {
     pub fn new(data: impl Into<Arc<[u8]>>, index: u32) -> Result<Self, FontError> {
-        let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(data.into());
-        Self::decode(Blob::from(data), index, None, &[], None)
+        Self::decode(FaceBytes::new(data).blob(), index, None, &[], None)
     }
 
     pub(crate) fn read(file: &FaceFile) -> Result<Self, FontError> {
-        let data = std::fs::read(&file.path).map_err(|source| FontError::ReadFaceFile {
-            file: file.clone(),
-            source,
-        })?;
+        let data = match &file.data {
+            FaceData::File(path) => {
+                (std::fs::read(path).map(Blob::from)).map_err(|source| FontError::ReadFaceFile {
+                    file: file.clone(),
+                    source,
+                })?
+            }
+            FaceData::Memory(bytes) => bytes.blob(),
+        };
         Self::decode(
-            data.into(),
+            data,
             file.index,
             file.named_instance,
             &file.settings,
@@ -272,6 +344,16 @@ fn variation_of(setting: AxisSetting) -> Variation {
 
 impl fmt::Display for FaceFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} (face {})", self.path.display(), self.index)
+        match &self.data {
+            FaceData::File(path) => {
+                write!(f, "font file {} (face {})", path.display(), self.index)
+            }
+            FaceData::Memory(bytes) => write!(
+                f,
+                "font of {} bytes in memory (face {})",
+                bytes.0.len(),
+                self.index
+            ),
+        }
     }
 }

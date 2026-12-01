@@ -33,6 +33,8 @@ enum TestError {
     UnsetVariable(&'static str),
     #[error("the test font path {0} names no file")]
     NoFileName(PathBuf),
+    #[error("fontconfig lists a face that lies in no file")]
+    InMemory,
 }
 
 fn files_of(family: &str) -> Result<Vec<FaceFile>, TestError> {
@@ -49,7 +51,10 @@ fn the_sans_serif_family_of_the_configuration_has_faces_that_decode() -> Result<
     let files = files_of("sans-serif")?;
     assert_ne!(files, []);
     for file in &files {
-        let _decoded_face_is_not_needed = FontFace::new(std::fs::read(&file.path)?, file.index)?;
+        let _decoded_face_is_not_needed = FontFace::new(
+            std::fs::read(file.path().ok_or(TestError::InMemory)?)?,
+            file.index,
+        )?;
     }
     Ok(())
 }
@@ -386,7 +391,10 @@ fn a_character_lists_faces_that_decode_and_a_character_no_font_maps_lists_none()
 -> Result<(), TestError> {
     let covering = FontconfigFonts.fallback_faces('a', Some("en"))?;
     let first = covering.first().ok_or(TestError::Start)?;
-    let face = FontFace::new(std::fs::read(&first.path)?, first.index)?;
+    let face = FontFace::new(
+        std::fs::read(first.path().ok_or(TestError::InMemory)?)?,
+        first.index,
+    )?;
     assert_ne!(face.data(), []);
     assert_eq!(FontconfigFonts.fallback_faces(NO_FONT_MAPS, None)?, []);
     Ok(())

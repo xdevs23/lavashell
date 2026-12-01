@@ -4,7 +4,7 @@ use crate::font_matcher::{MatchedRun, NamedWeight};
 use lavashell_draw_fonts::{AxisSetting, AxisTag, FaceWeight};
 use std::borrow::Cow;
 use std::ffi::CStr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const SANS: &str = "/system/fonts/Sans";
@@ -318,7 +318,7 @@ fn generic_families_ask_the_system_for_the_family_that_serves_them() -> Result<(
     let asked = |family| -> Result<Vec<String>, QueryFailure> {
         let files = files_of(&fonts, family)?;
         Ok((files.iter())
-            .filter_map(|file| file.path.iter().nth(1))
+            .filter_map(|file| file.path()?.iter().nth(1))
             .map(|name| name.to_string_lossy().into_owned())
             .collect())
     };
@@ -341,8 +341,8 @@ fn generic_families_ask_the_system_for_the_family_that_serves_them() -> Result<(
 fn a_family_is_matched_on_a_latin_letter_without_locales() -> Result<(), QueryFailure> {
     let first = files_of(&naming_the_request(), "serif")?.into_iter().next();
     assert_eq!(
-        first.map(|file| file.path),
-        Some("/serif/Thin/false/no-locales/a".into())
+        first.as_ref().and_then(FaceFile::path),
+        Some(Path::new("/serif/Thin/false/no-locales/a"))
     );
     Ok(())
 }
@@ -382,7 +382,7 @@ fn a_fallback_face_is_matched_on_the_character_in_utf16_in_the_default_family_an
     let fonts = naming_the_request();
     let fallback = |character, language| -> Result<Vec<_>, QueryFailure> {
         Ok((fonts.fallback_faces(character, language)?.into_iter())
-            .map(|file| file.path)
+            .filter_map(|file| file.path().map(Path::to_owned))
             .collect())
     };
     assert_eq!(

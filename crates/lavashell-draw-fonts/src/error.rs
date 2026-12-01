@@ -58,9 +58,9 @@ impl fmt::Display for FontError {
             Self::DecompressWebFont { format } => {
                 write!(f, "the {format} data does not decompress to a font")
             }
-            Self::ReadFaceFile { file, .. } => write!(f, "the font file {file} cannot be read"),
+            Self::ReadFaceFile { file, .. } => write!(f, "the {file} cannot be read"),
             Self::DecodeFaceFile { file, .. } => {
-                write!(f, "the font file {file} does not contain a font face")
+                write!(f, "the {file} does not contain a font face")
             }
         }
     }
