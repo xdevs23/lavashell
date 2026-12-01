@@ -3,19 +3,17 @@ use crate::geometry::Rect;
 use crate::scene::DrawCommand;
 use crate::shape::Shape;
 use crate::units::Dp;
-use crate::view::pointers::Pointer;
+use crate::view::component::index_of;
 use crate::view::{TextMeasurer, View};
 
 impl View {
     pub(in crate::view) fn paint_tooltip(&mut self, text: &mut impl TextMeasurer) {
-        let hovered = self.routing.primary().and_then(Pointer::over);
-        let Some((index, tooltip)) = self.nodes.iter().enumerate().find_map(|(index, node)| {
-            let tooltip = node.tooltip.as_ref().filter(|_| Some(node.id) == hovered)?;
-            Some((index, tooltip))
-        }) else {
+        let Some(index) = (self.routing.shown_tooltip()).and_then(|id| index_of(&self.nodes, id))
+        else {
             return;
         };
-        let Some(decoration) = self.nodes[index].interaction.tooltip.as_ref() else {
+        let node = &self.nodes[index];
+        let (Some(tooltip), Some(decoration)) = (&node.tooltip, &node.interaction.tooltip) else {
             return;
         };
         let label = &tooltip.label;

@@ -310,6 +310,9 @@ mod drag_region_presses;
 #[path = "tests/window_bounds.rs"]
 mod window_bounds;
 
+#[path = "tests/tooltips.rs"]
+mod tooltips;
+
 #[path = "tests/gesture_handlers.rs"]
 mod gesture_handlers;
 #[path = "tests/gestures.rs"]

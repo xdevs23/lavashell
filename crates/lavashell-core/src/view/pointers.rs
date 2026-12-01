@@ -158,9 +158,11 @@ impl View {
             at: sample.at(),
             over: self.routing.hit_at(sample.at()).map(|hit| hit.id),
         };
+        let shown_tooltip = self.routing.shown_tooltip();
         let state = self.routing.pointers.entry(pointer).or_default();
         self.redraw |= state.over() != hover.over;
         state.hover = Some(hover);
+        self.redraw |= self.routing.shown_tooltip() != shown_tooltip;
         self.step_arena(pointer, Event::Move(sample));
     }
 
@@ -215,10 +217,23 @@ impl InputRouting {
     ) -> impl Iterator<Item = (&WindowRegionHit, Point)> {
         (self.window_regions.iter().rev()).filter_map(move |region| {
             let painted = region.area.painted_point_at(at, &self.moving)?;
-            let covered = (self.hits.iter().skip(region.input_hits_below))
-                .any(|hit| hit.contains(at, &self.moving));
+            let covered = self
+                .input_hits_above(region.input_hits_below, at)
+                .next()
+                .is_some();
             (!covered).then_some((region, painted))
         })
+    }
+    pub(super) fn shown_tooltip(&self) -> Option<NodeId> {
+        let at = self.primary()?.hover?.at;
+        let tooltip =
+            (self.tooltips.iter().rev()).find(|tooltip| tooltip.area.contains(at, &self.moving))?;
+        let covered =
+            (self.input_hits_above(tooltip.input_hits_below, at)).any(|hit| hit.id != tooltip.id);
+        (!covered).then_some(tooltip.id)
+    }
+    fn input_hits_above(&self, below: usize, at: Point) -> impl Iterator<Item = &Hit> {
+        (self.hits.iter().skip(below)).filter(move |hit| hit.contains(at, &self.moving))
     }
     fn arena(&mut self, pointer: PointerId) -> Option<&mut Arena> {
         self.pointers.get_mut(&pointer)?.arena.as_mut()

@@ -364,7 +364,7 @@ impl View {
         let moved = painting.moved(placed);
         let input_hits = (painting.hits.iter_mut()).filter_map(|hit| match hit {
             PaintedHit::Input(hit) => Some(hit),
-            PaintedHit::WindowRegion { .. } => None,
+            PaintedHit::Tooltip { .. } | PaintedHit::WindowRegion { .. } => None,
         });
         for hit in input_hits {
             let index = index_of(&self.nodes, hit.id);
@@ -426,6 +426,7 @@ impl View {
                     input: hit.input.map(|target| target.mapped(moved)),
                     ..hit.clone()
                 }),
+                PaintedHit::Tooltip { id, .. } => PaintedHit::Tooltip { id: *id, area },
                 PaintedHit::WindowRegion {
                     id,
                     content,

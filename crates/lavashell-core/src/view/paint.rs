@@ -412,6 +412,10 @@ impl View {
             hit.use_gestures_of(node);
             self.routing.painted_hits.push(PaintedHit::Input(hit));
         }
+        if node.enabled && node.tooltip.is_some() {
+            let (id, area) = (node.id, self.hit_area(rect, clips));
+            (self.routing.painted_hits).push(PaintedHit::Tooltip { id, area });
+        }
         if let Some(region) = node.window_region {
             let (id, area) = (node.id, self.hit_area(rect, clips));
             let content = self.layout[index].content_box();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::laid_out::LaidOutTree;
 use super::scroll::ScrollStyle;
-use super::{Hit, PaintedHit, View, WindowRegionHit};
+use super::{Hit, PaintedHit, TooltipHit, View, WindowRegionHit};
 use crate::geometry::Axis;
 use crate::keyboard::{Key, Shortcut};
 use crate::scroll::page_length;
@@ -171,6 +171,7 @@ impl View {
         let enabled = self.enabled_nodes();
         let within_modal = self.within_modal(enabled.clone());
         self.routing.hits.clear();
+        self.routing.tooltips.clear();
         self.routing.window_regions.clear();
         let shown = self.routing.painted_hits.iter().filter(|hit| {
             let area = hit.area();
@@ -192,6 +193,11 @@ impl View {
         for hit in shown {
             match hit {
                 PaintedHit::Input(hit) => self.routing.hits.push(hit.clone()),
+                PaintedHit::Tooltip { id, area } => self.routing.tooltips.push(TooltipHit {
+                    id: *id,
+                    area: area.clone(),
+                    input_hits_below: self.routing.hits.len(),
+                }),
                 PaintedHit::WindowRegion {
                     area,
                     content,

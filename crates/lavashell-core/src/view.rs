@@ -198,6 +198,10 @@ impl Hit {
 #[derive(Clone)]
 enum PaintedHit {
     Input(Hit),
+    Tooltip {
+        id: NodeId,
+        area: HitArea,
+    },
     WindowRegion {
         id: NodeId,
         area: HitArea,
@@ -210,23 +214,29 @@ impl PaintedHit {
     fn id(&self) -> NodeId {
         match self {
             Self::Input(hit) => hit.id,
-            Self::WindowRegion { id, .. } => *id,
+            Self::Tooltip { id, .. } | Self::WindowRegion { id, .. } => *id,
         }
     }
 
     fn area(&self) -> &HitArea {
         match self {
             Self::Input(hit) => &hit.area,
-            Self::WindowRegion { area, .. } => area,
+            Self::Tooltip { area, .. } | Self::WindowRegion { area, .. } => area,
         }
     }
 
     const fn shut_off_by_modal(&self) -> bool {
         match self {
-            Self::Input(_) => true,
+            Self::Input(_) | Self::Tooltip { .. } => true,
             Self::WindowRegion { region, .. } => region.shut_off_by_modal(),
         }
     }
+}
+
+struct TooltipHit {
+    id: NodeId,
+    area: HitArea,
+    input_hits_below: usize,
 }
 
 struct WindowRegionHit {
