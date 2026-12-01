@@ -9,5 +9,8 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 lavashell-error-chain.workspace = true

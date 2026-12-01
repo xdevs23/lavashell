@@ -12,6 +12,9 @@ cargo-fuzz = true
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 lavashell-draw-image.workspace = true
 libfuzzer-sys.workspace = true

@@ -12,6 +12,9 @@ kind = "program"
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 bytemuck.workspace = true
 lavashell-draw.workspace = true

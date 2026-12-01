@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [features]
 serde = ["dep:serde"]
 test-support = []

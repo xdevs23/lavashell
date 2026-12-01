@@ -12,6 +12,7 @@ mod calloop_errors;
 mod copy_catalogs;
 mod crate_manifests;
 mod device_words;
+mod doc_tests;
 mod draw_providers;
 mod enum_value_lists;
 mod metadata;

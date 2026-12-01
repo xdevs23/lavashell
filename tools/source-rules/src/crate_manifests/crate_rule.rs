@@ -28,6 +28,7 @@ pub enum CrateRule {
     OwnVersion,
     OwnEdition,
     OwnLints,
+    DocTestsEnabled,
     VulkanDependency {
         vulkan: String,
         through: String,
@@ -79,6 +80,9 @@ impl fmt::Display for CrateRule {
             ),
             Self::OwnLints => formatter.write_str(
                 "take the lints from the workspace with `[lints]` and `workspace = true`",
+            ),
+            Self::DocTestsEnabled => formatter.write_str(
+                "skip the doc tests of the library with `[lib]` and `doctest = false`. Every documentation comment that could contain a doc test fails the source rules",
             ),
             Self::VulkanDependency {
                 vulkan,

@@ -8,6 +8,7 @@ mod comments;
 mod copy_catalogs;
 mod crate_manifests;
 mod device_words;
+mod doc_tests;
 mod documents;
 mod enum_value_lists;
 mod error;
@@ -60,7 +61,12 @@ fn run() -> Result<ExitCode, Error> {
         &workspaces.crate_roots(),
         &workspaces.extern_preludes()?,
     )?;
-    reports.extend(workspace_reports(&files, root, &nested_directories)?);
+    reports.extend(workspace_reports(
+        &files,
+        root,
+        &nested_directories,
+        &workspaces,
+    )?);
     let findings: Vec<_> = reports
         .iter()
         .flat_map(|(_, report)| &report.findings)

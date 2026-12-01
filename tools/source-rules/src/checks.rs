@@ -4,12 +4,13 @@ use crate::comments::comment_report;
 use crate::copy_catalogs::copy_report;
 use crate::crate_manifests::crate_report;
 use crate::device_words::{CORE_DEVICE_WORD_RULES, PLATFORM_DEVICE_WORD_RULES};
+use crate::doc_tests::doc_test_report;
 use crate::documents::document_report;
 use crate::enum_value_lists::hand_written_value_lists;
 use crate::error::Error;
 use crate::findings::{Finding, Report};
 use crate::languages::RUST;
-use crate::metadata::ExternPreludes;
+use crate::metadata::{ExternPreludes, Workspaces};
 use crate::modules::{Crate, Source, Sources};
 use crate::names::{RepositoryNames, sources_by_module};
 use crate::python_place::{PYTHON_DIRECTORY, python_place_report};
@@ -38,6 +39,7 @@ pub enum RuleSet {
     Comment,
     Document,
     Crate,
+    DocTest,
     Copy,
 }
 
@@ -50,6 +52,7 @@ impl fmt::Display for RuleSet {
             Self::Comment => "comment rules",
             Self::Document => "document rules",
             Self::Crate => "crate rules",
+            Self::DocTest => "doc test rules",
             Self::Copy => "copy rules",
         })
     }
@@ -80,9 +83,11 @@ pub fn workspace_reports(
     files: &[RepositoryFile],
     root: &Path,
     nested_directories: &[PathBuf],
+    workspaces: &Workspaces<'_>,
 ) -> Result<Vec<(RuleSet, Report)>, Error> {
     Ok(vec![
         (RuleSet::Crate, crate_report(root, nested_directories)?),
+        (RuleSet::DocTest, doc_test_report(workspaces)),
         (RuleSet::Copy, copy_report(files, root)?),
     ])
 }

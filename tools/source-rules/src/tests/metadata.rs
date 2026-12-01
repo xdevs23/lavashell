@@ -21,15 +21,15 @@ fn a_crate_finds_its_own_library_and_each_path_dependency_by_name_and_rename() -
                 {
                     "manifest_path": "/repository/core/Cargo.toml",
                     "targets": [
-                        { "name": "edges", "kind": ["lib"], "src_path": "/repository/core/src/lib.rs" },
-                        { "name": "edge-core", "kind": ["bin"], "src_path": "/repository/core/src/main.rs" }
+                        { "name": "edges", "kind": ["lib"], "src_path": "/repository/core/src/lib.rs", "doctest": true },
+                        { "name": "edge-core", "kind": ["bin"], "src_path": "/repository/core/src/main.rs", "doctest": false }
                     ],
                     "dependencies": []
                 },
                 {
                     "manifest_path": "/repository/shell/Cargo.toml",
                     "targets": [
-                        { "name": "shell", "kind": ["bin"], "src_path": "/repository/shell/src/main.rs" }
+                        { "name": "shell", "kind": ["bin"], "src_path": "/repository/shell/src/main.rs", "doctest": false }
                     ],
                     "dependencies": [
                         { "rename": "core-edges", "path": "/repository/core" },
@@ -59,17 +59,17 @@ fn one_crate_name_given_to_two_libraries_fails_the_check() {
             "packages": [
                 {
                     "manifest_path": "/repository/core/Cargo.toml",
-                    "targets": [{ "name": "edges", "kind": ["lib"], "src_path": "/repository/core/src/lib.rs" }],
+                    "targets": [{ "name": "edges", "kind": ["lib"], "src_path": "/repository/core/src/lib.rs", "doctest": true }],
                     "dependencies": []
                 },
                 {
                     "manifest_path": "/repository/sides/Cargo.toml",
-                    "targets": [{ "name": "sides", "kind": ["lib"], "src_path": "/repository/sides/src/lib.rs" }],
+                    "targets": [{ "name": "sides", "kind": ["lib"], "src_path": "/repository/sides/src/lib.rs", "doctest": true }],
                     "dependencies": []
                 },
                 {
                     "manifest_path": "/repository/shell/Cargo.toml",
-                    "targets": [{ "name": "shell", "kind": ["bin"], "src_path": "/repository/shell/src/main.rs" }],
+                    "targets": [{ "name": "shell", "kind": ["bin"], "src_path": "/repository/shell/src/main.rs", "doctest": false }],
                     "dependencies": [
                         { "rename": "shapes", "path": "/repository/core" },
                         { "rename": "shapes", "path": "/repository/sides" }

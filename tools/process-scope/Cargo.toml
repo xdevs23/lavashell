@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 nix = { workspace = true, features = ["signal"] }
 rustix = { workspace = true, features = ["event", "process"] }

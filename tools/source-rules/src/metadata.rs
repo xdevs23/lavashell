@@ -22,7 +22,7 @@ pub struct Workspace {
 
 #[derive(Deserialize)]
 pub struct Package {
-    manifest_path: PathBuf,
+    pub manifest_path: PathBuf,
     pub targets: Vec<Target>,
     dependencies: Vec<Dependency>,
 }
@@ -32,6 +32,7 @@ pub struct Target {
     name: String,
     kind: Vec<TargetKind>,
     pub src_path: PathBuf,
+    doctest: bool,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -59,6 +60,10 @@ impl Package {
 
     fn directory(&self) -> Option<&Path> {
         self.manifest_path.parent()
+    }
+
+    pub fn runs_doc_tests(&self) -> bool {
+        self.targets.iter().any(|target| target.doctest)
     }
 }
 
@@ -152,10 +157,13 @@ impl<'root> Workspaces<'root> {
             .collect()
     }
 
-    pub fn extern_preludes(&self) -> Result<ExternPreludes, Error> {
-        let packages: Vec<&Package> = (self.every_workspace())
+    pub fn packages(&self) -> impl Iterator<Item = &Package> {
+        self.every_workspace()
             .flat_map(|workspace| &workspace.packages)
-            .collect();
+    }
+
+    pub fn extern_preludes(&self) -> Result<ExternPreludes, Error> {
+        let packages: Vec<&Package> = self.packages().collect();
         let libraries_by_directory: BTreeMap<&Path, &Target> = (packages.iter())
             .filter_map(|package| Some((package.directory()?, package.library()?)))
             .collect();

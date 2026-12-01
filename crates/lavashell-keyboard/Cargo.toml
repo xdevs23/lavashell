@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 icu_locale_core.workspace = true
 lavashell-core.workspace = true

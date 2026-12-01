@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 accesskit.workspace = true
 env_logger.workspace = true

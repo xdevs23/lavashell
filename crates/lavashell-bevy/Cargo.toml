@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 bevy = { workspace = true, features = [
     "std", "bevy_render", "bevy_core_pipeline", "bevy_camera", "raw_vulkan_init",

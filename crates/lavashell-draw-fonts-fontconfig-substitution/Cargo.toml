@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 fontconfig.workspace = true
 yeslogic-fontconfig-sys.workspace = true

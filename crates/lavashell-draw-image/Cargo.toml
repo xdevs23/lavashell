@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 kamadak-exif.workspace = true
 lavashell-draw.workspace = true
