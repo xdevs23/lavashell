@@ -10,6 +10,7 @@ pub mod effects;
 #[cfg(feature = "serde")]
 pub mod encoding;
 pub mod focus_grab;
+pub mod focus_request;
 pub mod frame;
 pub mod geometry;
 pub mod gradient;
@@ -63,6 +64,7 @@ pub mod prelude {
         Backdrop, BlendMode, BorderPlacement, Glass, Material, Shadow, ShapedMaterial,
         SourceFilter, SourceFilterId, Stroke,
     };
+    pub use crate::focus_request::FocusRequests;
     pub use crate::frame::{
         FrameClock, FrameMetrics, FrameStage, FrameTime, PresentationTracker, PresentedFrame,
     };

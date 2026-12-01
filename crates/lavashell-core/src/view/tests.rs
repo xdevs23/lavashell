@@ -261,10 +261,14 @@ mod smallest;
 #[path = "tests/weights.rs"]
 mod weights;
 
+#[path = "tests/focus_screen.rs"]
+mod focus_screen;
 #[path = "tests/focus_visible.rs"]
 mod focus_visible;
 #[path = "tests/interaction.rs"]
 mod interaction;
+#[path = "tests/requested_focus.rs"]
+mod requested_focus;
 #[path = "tests/selected.rs"]
 mod selected;
 #[path = "tests/selection.rs"]

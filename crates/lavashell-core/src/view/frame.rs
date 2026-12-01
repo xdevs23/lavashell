@@ -146,6 +146,7 @@ impl View {
             self.routing
                 .move_focus_to_modal(modal, previous_modal, incoming_focus);
         }
+        self.apply_focus_request();
         self.normalize_focus();
         self.sanitize_interactions();
         self.withdraw_challengers();
@@ -236,6 +237,7 @@ impl View {
             memory: self.memory.clone(),
             motion: self.motion.clone(),
             text_sender: self.editing.sender.clone(),
+            focus_requests: self.focus_requests.clone(),
         }
     }
 

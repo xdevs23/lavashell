@@ -31,6 +31,7 @@ impl View {
 
     pub(super) fn finish_input(&mut self) {
         self.apply_sent_text();
+        self.apply_focus_request_to_current_tree();
         self.refresh_text_session();
     }
 

@@ -29,6 +29,7 @@ mod platform;
 mod pointers;
 mod protected;
 mod reconcile;
+mod requested_focus;
 mod retained;
 mod scroll;
 mod scroll_followers;
@@ -71,6 +72,7 @@ mod test_text;
 mod tests;
 
 use crate::animation::Motion;
+use crate::focus_request::FocusRequests;
 use crate::geometry::{Point, Rect, Size, VIEWPORT};
 use crate::keyboard::{Key, Shortcut};
 use crate::local::ViewRoots;
@@ -301,6 +303,7 @@ pub struct View {
     layout: Vec<Layout>,
     routing: input::InputRouting,
     editing: field::TextEditing,
+    focus_requests: FocusRequests,
     accessibility: accessibility::AccessibilityExport,
     failures: FrameFailures,
     painting: paint::PaintOutput,
@@ -342,6 +345,7 @@ impl View {
             layout: Vec::new(),
             routing: input::InputRouting::default(),
             editing: field::TextEditing::default(),
+            focus_requests: FocusRequests::new(),
             accessibility: accessibility::AccessibilityExport::default(),
             failures: FrameFailures::default(),
             painting: paint::PaintOutput::default(),
@@ -381,6 +385,7 @@ impl View {
             || self.motion.timer_due()
             || self.motion.rest_due()
             || !self.editing.sender.is_empty()
+            || self.focus_requests.is_pending()
     }
 
     #[must_use]

@@ -36,6 +36,7 @@ pub(crate) use scrolling::Scroller;
 pub use view_tag::{NodeTag, ViewTag};
 
 use crate::animation::{Animation, Motion};
+use crate::focus_request::FocusRequests;
 use crate::geometry::{Size, VIEWPORT, Viewport};
 use crate::input_method::TextSender;
 use crate::keyboard::Shortcut;
@@ -59,6 +60,7 @@ pub(crate) struct ViewHandles {
     pub memory: Memory,
     pub motion: Motion,
     pub text_sender: TextSender,
+    pub focus_requests: FocusRequests,
 }
 
 impl Default for ViewHandles {
@@ -67,6 +69,7 @@ impl Default for ViewHandles {
             memory: Memory::default(),
             motion: Motion::default(),
             text_sender: TextSender::new(),
+            focus_requests: FocusRequests::new(),
         }
     }
 }
@@ -86,6 +89,7 @@ pub struct Ui {
     pub(crate) shortcuts: Vec<ComposedShortcut>,
     pub(crate) motion: Motion,
     pub(crate) text_sender: TextSender,
+    focus_requests: FocusRequests,
     failure: Option<CompositionError>,
     pub(crate) failures: Vec<ComponentFailure>,
 }
@@ -96,6 +100,7 @@ impl Ui {
             memory,
             motion,
             text_sender,
+            focus_requests,
         } = handles;
         let root = Node::new(
             NodeId::ROOT,
@@ -111,6 +116,7 @@ impl Ui {
             shortcuts: Vec::new(),
             motion,
             text_sender,
+            focus_requests,
             failure: None,
             failures: Vec::new(),
         }
@@ -137,11 +143,17 @@ impl Ui {
             memory: self.memory.clone(),
             motion: self.motion.clone(),
             text_sender: self.text_sender.clone(),
+            focus_requests: self.focus_requests.clone(),
         }
     }
 
     pub fn text_sender(&self) -> TextSender {
         self.text_sender.clone()
+    }
+
+    #[must_use]
+    pub fn focus_requests(&self) -> FocusRequests {
+        self.focus_requests.clone()
     }
 
     pub fn viewport(&self) -> Viewport {

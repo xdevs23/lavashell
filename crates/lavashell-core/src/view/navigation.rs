@@ -45,12 +45,7 @@ impl View {
             let mut index = index_of(&self.nodes, id)?;
             loop {
                 let id = self.nodes[index].id;
-                if self
-                    .routing
-                    .hits
-                    .iter()
-                    .any(|hit| hit.focusable && hit.id == id)
-                {
+                if self.routing.takes_focus(id) {
                     return Some(id);
                 }
                 index = self.parents.node_of(index)?;

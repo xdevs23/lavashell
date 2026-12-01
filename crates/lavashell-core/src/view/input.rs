@@ -89,6 +89,10 @@ impl InputRouting {
     pub(super) fn shut_off_hits_below_modal(&mut self) {
         self.painted_hits.retain(|hit| !hit.shut_off_by_modal());
     }
+
+    pub(super) fn takes_focus(&self, node: NodeId) -> bool {
+        self.hits.iter().any(|hit| hit.focusable && hit.id == node)
+    }
 }
 
 enum KeyOnNode {
