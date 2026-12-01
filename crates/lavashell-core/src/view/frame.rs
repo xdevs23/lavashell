@@ -113,6 +113,7 @@ impl View {
             let painted_focus = self.routing.focus.node();
             self.routing.shortcuts = self.shown_shortcuts();
             self.painting.canvas = output::Canvas::default();
+            self.painting.hovered_within = self.hovered_within_nodes();
             self.routing.painted_hits.clear();
             self.routing.moving = Moving::default();
             self.followers.clear();

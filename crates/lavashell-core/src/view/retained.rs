@@ -58,9 +58,16 @@ struct Painting {
 struct InteractionKey {
     focused: Option<FocusedNode>,
     focus_source: Option<FocusSource>,
-    pointers: Vec<(Option<NodeId>, Option<NodeId>)>,
+    pointers: Vec<PointerKey>,
     window_focused: bool,
     modal_root: Option<NodeId>,
+}
+
+#[derive(Default, PartialEq)]
+struct PointerKey {
+    capture: Option<NodeId>,
+    over: Option<NodeId>,
+    hover_target: Option<NodeId>,
 }
 
 #[derive(PartialEq)]
@@ -332,8 +339,12 @@ impl View {
                 focused,
                 focus_source: focused.and(self.routing.focus.source()),
                 pointers: (self.routing.pointers.values())
-                    .map(|pointer| (local(pointer.capture()), local(pointer.over())))
-                    .filter(|pointer| *pointer != (None, None))
+                    .map(|pointer| PointerKey {
+                        capture: local(pointer.capture()),
+                        over: local(pointer.over()),
+                        hover_target: local(pointer.hover_target()),
+                    })
+                    .filter(|pointer| *pointer != PointerKey::default())
                     .collect(),
                 window_focused: self.window_focused,
                 modal_root: self.routing.modal_root,
@@ -364,7 +375,9 @@ impl View {
         let moved = painting.moved(placed);
         let input_hits = (painting.hits.iter_mut()).filter_map(|hit| match hit {
             PaintedHit::Input(hit) => Some(hit),
-            PaintedHit::Tooltip { .. } | PaintedHit::WindowRegion { .. } => None,
+            PaintedHit::Tooltip { .. }
+            | PaintedHit::HoverTarget { .. }
+            | PaintedHit::WindowRegion { .. } => None,
         });
         for hit in input_hits {
             let index = index_of(&self.nodes, hit.id);
@@ -427,6 +440,7 @@ impl View {
                     ..hit.clone()
                 }),
                 PaintedHit::Tooltip { id, .. } => PaintedHit::Tooltip { id: *id, area },
+                PaintedHit::HoverTarget { id, .. } => PaintedHit::HoverTarget { id: *id, area },
                 PaintedHit::WindowRegion {
                     id,
                     content,

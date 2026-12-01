@@ -147,7 +147,7 @@ fn a_display_only_node_shows_its_tooltip_under_itself_while_the_card_behind_it_s
     let mut view = card_of_chips(&CardInput::new(), None)?;
     hover(&mut view, &"a")?;
     assert_eq!(shown_tooltips(&mut view)?, [under(&view, "a", "A")?]);
-    assert!(view.tagged_state(&"card")?.pointer.hovered);
+    assert!(view.tagged_state(&"card")?.pointer.is_hovered());
     assert_eq!(view.cursor(), Cursor::Pointer);
     Ok(())
 }
@@ -195,11 +195,11 @@ fn moving_between_display_only_nodes_of_one_card_switches_their_tooltips_over_a_
     view.input(InputEvent::Move(between_chips(&view)?));
     assert!(view.needs_visual_frame());
     assert_eq!(shown_labels(&mut view)?, Vec::<String>::new());
-    assert!(view.tagged_state(&"card")?.pointer.hovered);
+    assert!(view.tagged_state(&"card")?.pointer.is_hovered());
     hover(&mut view, &"b")?;
     assert!(view.needs_visual_frame());
     assert_eq!(shown_tooltips(&mut view)?, [under(&view, "b", "B")?]);
-    assert!(view.tagged_state(&"card")?.pointer.hovered);
+    assert!(view.tagged_state(&"card")?.pointer.is_hovered());
     Ok(())
 }
 
@@ -236,8 +236,8 @@ fn an_interactive_node_with_a_tooltip_inside_a_card_takes_the_press_and_shows_it
         shown_tooltips(&mut view)?,
         [under(&view, "button", "Minimize")?]
     );
-    assert!(view.tagged_state(&"button")?.pointer.hovered);
-    assert!(!view.tagged_state(&"card")?.pointer.hovered);
+    assert!(view.tagged_state(&"button")?.pointer.is_hovered());
+    assert!(!view.tagged_state(&"card")?.pointer.is_hovered());
     press_and_release(&mut view, &"button")?;
     assert_eq!((pressed.get(), input.activations.get()), (1, 0));
     Ok(())

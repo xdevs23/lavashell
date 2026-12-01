@@ -35,7 +35,7 @@ use modifiers::{ModifierInput, PaintedModifiers};
 use presence::TransitionSpace;
 use scroll::Scrolled;
 pub(super) use siblings::SiblingOrders;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 pub(super) use surfaces::Surfaces;
 
 #[derive(Default)]
@@ -47,6 +47,7 @@ pub(super) struct PaintOutput {
     pub spare_unwinds: Vec<Unwind>,
     pub sibling_orders: SiblingOrders,
     pub interaction_visuals: BTreeMap<NodeId, StyledAppearance>,
+    pub hovered_within: BTreeSet<NodeId>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -406,11 +407,16 @@ impl View {
             self.routing.shut_off_hits_below_modal();
         }
         let rect = self.layout[index].rect;
-        if node.enabled && (node.handles_input() || node.modal) {
+        let takes_input = node.handles_input() || node.modal;
+        if node.enabled && takes_input {
             let area = self.hit_area(rect, clips);
             let mut hit = Hit::new(node.id, node.focusable && !node.modal, area);
             hit.use_gestures_of(node);
             self.routing.painted_hits.push(PaintedHit::Input(hit));
+        }
+        if node.enabled && !takes_input && node.uses_interaction_state() {
+            let (id, area) = (node.id, self.hit_area(rect, clips));
+            (self.routing.painted_hits).push(PaintedHit::HoverTarget { id, area });
         }
         if node.enabled && node.tooltip.is_some() {
             let (id, area) = (node.id, self.hit_area(rect, clips));

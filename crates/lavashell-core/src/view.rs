@@ -202,6 +202,10 @@ enum PaintedHit {
         id: NodeId,
         area: HitArea,
     },
+    HoverTarget {
+        id: NodeId,
+        area: HitArea,
+    },
     WindowRegion {
         id: NodeId,
         area: HitArea,
@@ -214,29 +218,43 @@ impl PaintedHit {
     fn id(&self) -> NodeId {
         match self {
             Self::Input(hit) => hit.id,
-            Self::Tooltip { id, .. } | Self::WindowRegion { id, .. } => *id,
+            Self::Tooltip { id, .. }
+            | Self::HoverTarget { id, .. }
+            | Self::WindowRegion { id, .. } => *id,
         }
     }
 
     fn area(&self) -> &HitArea {
         match self {
             Self::Input(hit) => &hit.area,
-            Self::Tooltip { area, .. } | Self::WindowRegion { area, .. } => area,
+            Self::Tooltip { area, .. }
+            | Self::HoverTarget { area, .. }
+            | Self::WindowRegion { area, .. } => area,
         }
     }
 
     const fn shut_off_by_modal(&self) -> bool {
         match self {
-            Self::Input(_) | Self::Tooltip { .. } => true,
+            Self::Input(_) | Self::Tooltip { .. } | Self::HoverTarget { .. } => true,
             Self::WindowRegion { region, .. } => region.shut_off_by_modal(),
         }
     }
 }
 
-struct TooltipHit {
+struct PassiveHit {
     id: NodeId,
     area: HitArea,
     input_hits_below: usize,
+}
+
+impl PassiveHit {
+    fn new(id: NodeId, area: &HitArea, input_hits_below: &[Hit]) -> Self {
+        Self {
+            id,
+            area: area.clone(),
+            input_hits_below: input_hits_below.len(),
+        }
+    }
 }
 
 struct WindowRegionHit {

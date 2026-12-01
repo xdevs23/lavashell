@@ -98,10 +98,10 @@ fn a_touch_point_ends_at_release_while_the_primary_pointer_hovers_on() -> TestRe
     let (a, b) = (at(&view, "a")?, at(&view, "b")?);
     press_and_release_at(&mut view, a);
     view.input(InputEvent::TouchDown(finger(7, b)));
-    assert!(view.tagged_state(&"b")?.pointer.hovered);
+    assert!(view.tagged_state(&"b")?.pointer.is_hovered());
     view.input(InputEvent::TouchUp(finger(7, b)));
-    assert!(view.tagged_state(&"a")?.pointer.hovered);
-    assert!(!view.tagged_state(&"b")?.pointer.hovered);
+    assert!(view.tagged_state(&"a")?.pointer.is_hovered());
+    assert!(!view.tagged_state(&"b")?.pointer.is_hovered());
     Ok(())
 }
 
@@ -263,7 +263,7 @@ fn a_touch_point_that_is_not_down_neither_moves_nor_hovers() -> TestResult {
     view.input(InputEvent::TouchCancel(touch(1)));
     view.input(InputEvent::TouchMove(finger(1, a)));
     view.input(InputEvent::TouchMove(finger(2, a)));
-    assert!(!view.tagged_state(&"a")?.pointer.hovered);
+    assert!(!view.tagged_state(&"a")?.pointer.is_hovered());
     view.input(InputEvent::TouchUp(finger(1, a)));
     assert_eq!(*log.borrow(), ["a touch 0.1 down", "a touch 0.1 cancel"]);
     Ok(())

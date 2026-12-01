@@ -380,6 +380,10 @@ impl Node {
             || self.scroll_axis().is_some()
     }
 
+    pub(crate) fn uses_interaction_state(&self) -> bool {
+        self.interaction_observer.is_some()
+    }
+
     pub(crate) fn takes_keyboard_input(&self) -> bool {
         self.key_action.is_some() || self.typed_text_action.is_some()
     }

@@ -289,7 +289,10 @@ fn expect_focused_and_hovered(play: &mut Play, start: Start, button: WindowButto
     play.check(start, move |view, _, _| {
         let state = interaction(view, button)?;
         assert!(state.focus.focused, "{button:?} keeps the keyboard focus");
-        assert!(state.pointer.hovered, "{button:?} stays under the pointer");
+        assert!(
+            state.pointer.is_hovered(),
+            "{button:?} stays under the pointer"
+        );
         Ok(())
     });
 }

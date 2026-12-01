@@ -28,7 +28,7 @@ fn tracked_interaction_follows_pointer_cancel_and_disabling_without_custom_style
     frame(&mut view)?;
     view.input(InputEvent::Move(Point::new(10.dp(), 10.dp())));
     frame(&mut view)?;
-    assert!(interaction.get().pointer.hovered);
+    assert!(interaction.get().pointer.is_hovered());
     view.input(InputEvent::Press(Point::new(10.dp(), 10.dp())));
     frame(&mut view)?;
     assert!(interaction.get().pointer.active);
@@ -43,7 +43,7 @@ fn tracked_interaction_follows_pointer_cancel_and_disabling_without_custom_style
     enabled.set(false);
     frame(&mut view)?;
     assert!(interaction.get().disabled);
-    assert!(!interaction.get().pointer.hovered);
+    assert!(!interaction.get().pointer.is_hovered());
     Ok(())
 }
 

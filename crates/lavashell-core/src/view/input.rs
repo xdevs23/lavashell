@@ -7,7 +7,7 @@ use super::pointers::Pointer;
 use super::pointers::PointerSample;
 use super::window_menu_key::WindowMenuKey;
 use super::window_presses::DragRegionPresses;
-use super::{Hit, InputEvent, PaintedHit, TooltipHit, View, WindowRegionHit};
+use super::{Hit, InputEvent, PaintedHit, PassiveHit, View, WindowRegionHit};
 use crate::geometry::Point;
 use crate::input_method::TextAction;
 use crate::keyboard::{Key, Shortcut};
@@ -80,7 +80,8 @@ pub(super) struct InputRouting {
     pub shortcuts: Vec<(Shortcut, Action)>,
     pub root_shortcuts: Vec<ComposedShortcut>,
     pub hits: Vec<Hit>,
-    pub tooltips: Vec<TooltipHit>,
+    pub tooltips: Vec<PassiveHit>,
+    pub hover_targets: Vec<PassiveHit>,
     pub window_regions: Vec<WindowRegionHit>,
     pub painted_hits: Vec<PaintedHit>,
     pub moving: Moving,

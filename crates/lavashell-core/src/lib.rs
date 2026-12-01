@@ -106,8 +106,8 @@ pub mod prelude {
     pub use crate::shape::{Corners, Polygon, Radius, RoundedRect, Shape, UnionMember};
     pub use crate::spring;
     pub use crate::style::{
-        BorderStyle, FocusState, INTERACTION_STYLE, InteractionAppearance, InteractionState,
-        InteractionStyle, PointerState, StateStyles, TooltipStyle,
+        BorderStyle, FocusState, HoverState, INTERACTION_STYLE, InteractionAppearance,
+        InteractionState, InteractionStyle, PointerState, StateStyles, TooltipStyle,
     };
     pub use crate::transfer::{
         DragAction, DragActions, DragEvent, DragOfferInfo, DropAcceptance, ReceivedData,

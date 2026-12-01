@@ -265,6 +265,8 @@ mod weights;
 mod focus_screen;
 #[path = "tests/focus_visible.rs"]
 mod focus_visible;
+#[path = "tests/hover_within.rs"]
+mod hover_within;
 #[path = "tests/interaction.rs"]
 mod interaction;
 #[path = "tests/modal_focus.rs"]

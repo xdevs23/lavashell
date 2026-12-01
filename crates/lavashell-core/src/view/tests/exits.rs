@@ -310,7 +310,7 @@ fn the_children_of_a_leaving_node_move_on_to_their_targets_without_starting_exit
 
 fn half_opaque_on_hover(ms: u64) -> StateStyles {
     StateStyles::new(|state| {
-        InteractionAppearance::default().opacity(if state.pointer.hovered {
+        InteractionAppearance::default().opacity(if state.pointer.is_hovered() {
             crate::constant!(Fraction::try_new(0.5))
         } else {
             crate::constant!(Fraction::try_new(1.0))

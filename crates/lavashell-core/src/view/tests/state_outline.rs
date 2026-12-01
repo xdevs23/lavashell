@@ -99,7 +99,7 @@ fn a_focused_node_whose_state_paints_no_outline_shows_the_focus_ring_of_its_styl
         ..InteractionStyle::default()
     };
     let hover = StateStyles::new(|state| {
-        let tint = Color::WHITE.with_alpha(if state.pointer.hovered { 0.5 } else { 0.0 });
+        let tint = Color::WHITE.with_alpha(if state.pointer.is_hovered() { 0.5 } else { 0.0 });
         InteractionAppearance::default().tint(tint, 4.dp())
     });
     let mut scene = Scene::default();
@@ -129,7 +129,7 @@ fn a_hover_tint_keeps_its_corners_while_the_ring_fades_in_and_out() -> TestResul
         radius: 12.dp(),
     };
     let styles = StateStyles::new(move |state| {
-        let tint = Color::WHITE.with_alpha(if state.pointer.hovered { 0.5 } else { 0.0 });
+        let tint = Color::WHITE.with_alpha(if state.pointer.is_hovered() { 0.5 } else { 0.0 });
         InteractionAppearance::default()
             .tint(tint, 12.dp())
             .outline(if state.focus.focused {

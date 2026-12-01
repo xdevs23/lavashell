@@ -9,7 +9,9 @@ use crate::units::{Dp, NonNegativeDp};
 mod states;
 
 pub(crate) use states::{AnimatedAppearance, ContentColors};
-pub use states::{FocusState, InteractionAppearance, InteractionState, PointerState, StateStyles};
+pub use states::{
+    FocusState, HoverState, InteractionAppearance, InteractionState, PointerState, StateStyles,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BorderStyle {

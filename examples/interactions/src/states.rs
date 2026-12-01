@@ -16,7 +16,7 @@ pub fn styles(colors: &Palette) -> StateStyles {
             colors.muted.with_alpha(0.05)
         } else if state.pointer.active {
             colors.accent.with_alpha(0.23)
-        } else if state.pointer.hovered {
+        } else if state.pointer.is_hovered() {
             colors.accent.with_alpha(0.10)
         } else {
             Color::TRANSPARENT
@@ -75,9 +75,9 @@ pub fn compose(ui: &mut Ui, demo: &Demo) {
             for (key, active) in [
                 (
                     CopyKey::Idle,
-                    !state.pointer.hovered && !state.focus.focused && !state.pointer.active,
+                    !state.pointer.is_hovered() && !state.focus.focused && !state.pointer.active,
                 ),
-                (CopyKey::Hover, state.pointer.hovered),
+                (CopyKey::Hover, state.pointer.is_hovered()),
                 (CopyKey::Focus, state.focus.focused),
                 (CopyKey::Pressed, state.pointer.active),
             ] {

@@ -29,7 +29,7 @@ fn setup(scene: &mut Scene) -> Result<ControlFixture, TestError> {
             0.0
         } else if state.pointer.active {
             1.0
-        } else if state.pointer.hovered {
+        } else if state.pointer.is_hovered() {
             0.5
         } else {
             0.0
@@ -145,7 +145,7 @@ fn pointer_active_follows_capture_inside_and_window_focus_cancels() -> TestResul
     view.input(InputEvent::Release(point));
     assert_eq!(activations.get(), 0);
     view.input(InputEvent::Move(point));
-    assert!(view.tagged_state(&"button")?.pointer.hovered);
+    assert!(view.tagged_state(&"button")?.pointer.is_hovered());
     assert!(!view.tagged_state(&"button")?.focus.focused);
     view.input(InputEvent::WindowFocus(true));
     press_and_release_at(&mut view, point);
@@ -311,7 +311,7 @@ fn pointer_cancellation_preserves_keyboard_focus_without_activating_the_old_capt
     view.input(InputEvent::CancelPointer);
     let state = view.tagged_state(&"button")?;
     assert!(state.focus.focused);
-    assert!(!state.pointer.hovered && !state.pointer.active);
+    assert!(!state.pointer.is_hovered() && !state.pointer.active);
     view.input(InputEvent::Release(point));
     assert_eq!(activations.get(), 0);
     view.input(InputEvent::Key {
@@ -328,8 +328,14 @@ fn state_style_color_interpolation_chooses_the_hue_path_of_the_tint() -> TestRes
     use crate::color::samples::{BLUE, VIOLET, assert_halfway_from_blue_to_violet};
     use crate::color::{ColorInterpolation, HuePath};
     let styles = StateStyles::new(|state| {
-        InteractionAppearance::default()
-            .tint(if state.pointer.hovered { VIOLET } else { BLUE }, 0.dp())
+        InteractionAppearance::default().tint(
+            if state.pointer.is_hovered() {
+                VIOLET
+            } else {
+                BLUE
+            },
+            0.dp(),
+        )
     })
     .motion(Tween::new(Duration::from_millis(100)).easing(Easing::Linear))
     .color_interpolation(ColorInterpolation::Oklch(HuePath::Longer));
@@ -400,7 +406,7 @@ fn modal_changes_repaint_retained_appearance_in_the_first_frame_with_unchanged_f
             0.8
         } else if state.pointer.active {
             0.6
-        } else if state.pointer.hovered {
+        } else if state.pointer.is_hovered() {
             0.4
         } else {
             0.2

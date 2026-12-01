@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::gestures::{Arena, Event};
 use super::input::InputRouting;
-use super::{Hit, InputTime, TouchSample, View, WindowRegionHit, gestures};
+use super::{Hit, InputTime, PassiveHit, TouchSample, View, WindowRegionHit, gestures};
 use crate::geometry::Point;
 use crate::ui::{NodeId, PointerId, PointerKind};
 use crate::window::{WindowGrab, WindowState};
@@ -16,11 +16,20 @@ pub(super) struct Pointer {
 pub(super) struct Hover {
     pub at: Point,
     pub over: Option<NodeId>,
+    pub target: Option<NodeId>,
 }
 
 impl Pointer {
     pub fn over(&self) -> Option<NodeId> {
         self.hover?.over
+    }
+
+    pub fn hover_target(&self) -> Option<NodeId> {
+        self.hover?.target
+    }
+
+    pub fn hovered(&self) -> impl Iterator<Item = NodeId> {
+        self.over().into_iter().chain(self.hover_target())
     }
 
     pub fn capture(&self) -> Option<NodeId> {
@@ -127,12 +136,10 @@ impl View {
     pub(super) fn press(&mut self, sample: PointerSample) {
         let pointer = sample.pointer();
         self.cancel_press(pointer);
-        let hit = self.routing.hit_at(sample.at()).map(|hit| hit.id);
+        let hover = self.routing.hover_at(sample.at());
+        let hit = hover.over;
         let state = Pointer {
-            hover: Some(Hover {
-                at: sample.at(),
-                over: hit,
-            }),
+            hover: Some(hover),
             arena: None,
         };
         let _state_of_the_previous_press = self.routing.pointers.insert(pointer, state);
@@ -154,13 +161,10 @@ impl View {
         if !pointer.hovers() && !self.routing.pointers.contains_key(&pointer) {
             return;
         }
-        let hover = Hover {
-            at: sample.at(),
-            over: self.routing.hit_at(sample.at()).map(|hit| hit.id),
-        };
+        let hover = self.routing.hover_at(sample.at());
         let shown_tooltip = self.routing.shown_tooltip();
         let state = self.routing.pointers.entry(pointer).or_default();
-        self.redraw |= state.over() != hover.over;
+        self.redraw |= (state.over(), state.hover_target()) != (hover.over, hover.target);
         state.hover = Some(hover);
         self.redraw |= self.routing.shown_tooltip() != shown_tooltip;
         self.step_arena(pointer, Event::Move(sample));
@@ -193,13 +197,18 @@ impl InputRouting {
             .any(|pointer| pointer.capture() == Some(id))
     }
     pub(super) fn is_hovered(&self, id: NodeId) -> bool {
-        self.pointers
-            .values()
-            .any(|pointer| pointer.over() == Some(id))
+        (self.pointers.values()).any(|pointer| pointer.hovered().any(|hovered| hovered == id))
     }
     pub(super) fn is_pressed(&self, id: NodeId) -> bool {
         (self.pointers.values())
             .any(|pointer| pointer.capture() == Some(id) && pointer.over() == Some(id))
+    }
+    fn hover_at(&self, at: Point) -> Hover {
+        Hover {
+            at,
+            over: self.hit_at(at).map(|hit| hit.id),
+            target: self.uncovered_at(&self.hover_targets, at),
+        }
     }
     pub(super) fn hit_at(&self, at: Point) -> Option<&Hit> {
         self.hits
@@ -225,12 +234,13 @@ impl InputRouting {
         })
     }
     pub(super) fn shown_tooltip(&self) -> Option<NodeId> {
-        let at = self.primary()?.hover?.at;
-        let tooltip =
-            (self.tooltips.iter().rev()).find(|tooltip| tooltip.area.contains(at, &self.moving))?;
+        self.uncovered_at(&self.tooltips, self.primary()?.hover?.at)
+    }
+    fn uncovered_at(&self, passive: &[PassiveHit], at: Point) -> Option<NodeId> {
+        let topmost = (passive.iter().rev()).find(|hit| hit.area.contains(at, &self.moving))?;
         let covered =
-            (self.input_hits_above(tooltip.input_hits_below, at)).any(|hit| hit.id != tooltip.id);
-        (!covered).then_some(tooltip.id)
+            (self.input_hits_above(topmost.input_hits_below, at)).any(|hit| hit.id != topmost.id);
+        (!covered).then_some(topmost.id)
     }
     fn input_hits_above(&self, below: usize, at: Point) -> impl Iterator<Item = &Hit> {
         (self.hits.iter().skip(below)).filter(move |hit| hit.contains(at, &self.moving))

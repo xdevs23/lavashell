@@ -18,9 +18,29 @@ pub struct InteractionState {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PointerState {
-    pub hovered: bool,
+    pub hover: HoverState,
     pub active: bool,
     pub captured: bool,
+}
+
+impl PointerState {
+    #[must_use]
+    pub fn is_hovered(&self) -> bool {
+        self.hover == HoverState::OverNode
+    }
+
+    #[must_use]
+    pub fn is_hovered_within(&self) -> bool {
+        self.hover != HoverState::Elsewhere
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HoverState {
+    #[default]
+    Elsewhere,
+    OverDescendant,
+    OverNode,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

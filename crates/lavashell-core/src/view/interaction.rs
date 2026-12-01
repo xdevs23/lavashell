@@ -2,6 +2,7 @@
 use super::component::index_of;
 use super::focus::FocusSource;
 use super::paint::PaintOutput;
+use super::pointers::Pointer;
 use super::window_menu_key::WindowMenuKey;
 use super::{InputEvent, View, paint};
 use crate::animation::{Animation, AnimationError};
@@ -9,7 +10,9 @@ use crate::geometry::{Point, Rect};
 use crate::keyboard::Key;
 use crate::scene::{DrawCommand, MaterialCommands, Transform};
 use crate::shape::{RoundedRect, Shape};
-use crate::style::{AnimatedAppearance, FocusState, InteractionState, PointerState, StateStyles};
+use crate::style::{
+    AnimatedAppearance, FocusState, HoverState, InteractionState, PointerState, StateStyles,
+};
 use crate::ui::{Activation, NodeId, NodeKind, PointerId, ViewTag};
 use std::collections::BTreeSet;
 use std::collections::btree_map::Entry;
@@ -27,10 +30,24 @@ impl View {
 
     #[must_use]
     pub fn interaction_state<T: ViewTag>(&self, tag: &T) -> Option<InteractionState> {
-        (self.index_tagged(tag)).map(|index| self.interaction_state_at(index))
+        let hovered_within = self.hovered_within_nodes();
+        (self.index_tagged(tag)).map(|index| self.interaction_state_at(index, &hovered_within))
     }
 
-    fn interaction_state_at(&self, index: usize) -> InteractionState {
+    pub(super) fn hovered_within_nodes(&self) -> BTreeSet<NodeId> {
+        (self.routing.pointers.values())
+            .flat_map(Pointer::hovered)
+            .filter_map(|hovered| index_of(&self.nodes, hovered))
+            .flat_map(|hovered| self.parents.ancestry(hovered))
+            .map(|index| self.nodes[index].id)
+            .collect()
+    }
+
+    fn interaction_state_at(
+        &self,
+        index: usize,
+        hovered_within: &BTreeSet<NodeId>,
+    ) -> InteractionState {
         let node = &self.nodes[index];
         let id = node.id;
         let disabled = self.input_disabled(index);
@@ -38,7 +55,11 @@ impl View {
         let focused = available && self.routing.focus.node() == Some(id);
         InteractionState {
             pointer: PointerState {
-                hovered: !disabled && self.routing.is_hovered(id),
+                hover: if disabled {
+                    HoverState::Elsewhere
+                } else {
+                    self.hover_of(id, hovered_within)
+                },
                 active: !disabled
                     && (self.routing.is_pressed(id)
                         || focused && self.routing.focus.pressed_key().is_some()),
@@ -50,6 +71,16 @@ impl View {
             },
             disabled,
             selected: node.selected == Some(true),
+        }
+    }
+
+    fn hover_of(&self, id: NodeId, hovered_within: &BTreeSet<NodeId>) -> HoverState {
+        if self.routing.is_hovered(id) {
+            HoverState::OverNode
+        } else if hovered_within.contains(&id) {
+            HoverState::OverDescendant
+        } else {
+            HoverState::Elsewhere
         }
     }
 
@@ -75,7 +106,7 @@ impl View {
         composed_parent: usize,
     ) -> Option<AnimatedAppearance> {
         let node = &self.nodes[index];
-        let state = self.interaction_state_at(index);
+        let state = self.interaction_state_at(index, &self.painting.hovered_within);
         if let Some(observer) = &node.interaction_observer
             && observer.peek() != state
         {
@@ -155,7 +186,7 @@ impl View {
         let enabled = self.input_enabled_nodes();
         let focus_disabled = (self.routing.focus.node()).is_some_and(|id| !enabled.contains(&id));
         let invalid: BTreeSet<_> = (self.routing.pointers.values())
-            .flat_map(|pointer| pointer.nodes().chain(pointer.over()))
+            .flat_map(|pointer| pointer.nodes().chain(pointer.hovered()))
             .filter(|id| !enabled.contains(id))
             .collect();
         if focus_disabled {
@@ -169,6 +200,7 @@ impl View {
         }
         for hover in (self.routing.pointers.values_mut()).filter_map(|state| state.hover.as_mut()) {
             hover.over = hover.over.filter(|id| !invalid.contains(id));
+            hover.target = hover.target.filter(|id| !invalid.contains(id));
         }
     }
 
