@@ -105,6 +105,46 @@ fn a_listed_crate_that_registers_gets_a_register_call() -> Result<(), TestError>
 }
 
 #[test]
+fn the_script_watches_the_manifests_it_reads_and_the_register_file_or_source_directory_of_each_listed_crate()
+-> Result<(), TestError> {
+    let root = workspace_with(&[
+        TestCrate {
+            name: TOP,
+            dependencies: &["settings", "plain"],
+            registers: false,
+        },
+        TestCrate {
+            name: "settings",
+            dependencies: &[],
+            registers: true,
+        },
+        TestCrate {
+            name: "plain",
+            dependencies: &["base"],
+            registers: false,
+        },
+        TestCrate {
+            name: "base",
+            dependencies: &[],
+            registers: false,
+        },
+    ])?;
+    let path = |relative: &str| root.path().join(relative);
+    assert_eq!(
+        find_in(&root)?.inputs.0,
+        BTreeSet::from([
+            path("Cargo.toml"),
+            path("top/Cargo.toml"),
+            path("settings/Cargo.toml"),
+            path("plain/Cargo.toml"),
+            path("settings/src/register.rs"),
+            path("plain/src"),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 fn the_register_call_of_an_optional_crate_compiles_only_with_a_feature_that_enables_it()
 -> Result<(), TestError> {
     let root = workspace_with(&[

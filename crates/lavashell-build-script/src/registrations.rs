@@ -157,6 +157,11 @@ struct LocalCrate {
     optional: bool,
 }
 
+enum RegisterFile {
+    Present,
+    Absent { path: PathBuf },
+}
+
 struct Listing {
     kind: DependencyKind,
     targets: Option<Vec<TokenStream>>,
@@ -194,22 +199,19 @@ impl Registrations {
         let mut inputs = Inputs::default();
         let workspace = Workspace::find_above(crate_directory, &mut inputs)?;
         let manifest: Manifest = inputs.read_manifest(&manifest_of(crate_directory))?;
-        let listed = workspace.local_crates(
-            crate_directory,
-            &manifest,
-            DependencyKind::Development,
-            &mut inputs,
-        )?;
+        let listed =
+            workspace.local_crates(crate_directory, &manifest, DependencyKind::Development)?;
         let mut registering_crates = Vec::new();
         let mut missing = Vec::new();
         for dependency in &listed {
+            let register_file = inputs.probe_register_file(&dependency.directory);
             let parents = workspace.local_dependencies(&dependency.directory, &mut inputs)?;
             let extended = (parents.iter())
                 .filter(|parent| dependency.extends(parent))
                 .max_by_key(|parent| parent.name.len());
             let uses_the_store = (parents.iter()).any(|parent| parent.name == STORE_CRATE);
-            match (dependency.registers_itself(), extended) {
-                (true, Some(parent))
+            match (register_file, extended) {
+                (RegisterFile::Present, Some(parent))
                     if !manifest.lists_wherever(&parent.name, &dependency.name) =>
                 {
                     return Err(RegistrationError::ParentNotListed {
@@ -218,19 +220,21 @@ impl Registrations {
                         manifest: manifest_of(crate_directory),
                     });
                 }
-                (true, _) => registering_crates.push(RegisteringCrate {
+                (RegisterFile::Present, _) => registering_crates.push(RegisteringCrate {
                     name: dependency.name.clone(),
                     enabling_features: (dependency.optional)
                         .then(|| manifest.features_enabling(&dependency.name)),
                     listings: manifest
                         .listings_of(&dependency.name, &manifest_of(crate_directory))?,
                 }),
-                (false, Some(extended)) if uses_the_store => missing.push(MissingRegistration {
-                    dependent: dependency.name.clone(),
-                    extended: extended.name.clone(),
-                    register_file: dependency.register_file(),
-                }),
-                (false, _) => {}
+                (RegisterFile::Absent { path }, Some(extended)) if uses_the_store => {
+                    missing.push(MissingRegistration {
+                        dependent: dependency.name.clone(),
+                        extended: extended.name.clone(),
+                        register_file: path,
+                    });
+                }
+                (RegisterFile::Absent { .. }, _) => {}
             }
         }
         if !missing.is_empty() {
@@ -291,12 +295,7 @@ impl Workspace {
         inputs: &mut Inputs,
     ) -> Result<Vec<LocalCrate>, RegistrationError> {
         let manifest: Manifest = inputs.read_manifest(&manifest_of(dependent_directory))?;
-        self.local_crates(
-            dependent_directory,
-            &manifest,
-            DependencyKind::Normal,
-            inputs,
-        )
+        self.local_crates(dependent_directory, &manifest, DependencyKind::Normal)
     }
 
     fn local_crates(
@@ -304,12 +303,10 @@ impl Workspace {
         dependent_directory: &Path,
         manifest: &Manifest,
         kind: DependencyKind,
-        inputs: &mut Inputs,
     ) -> Result<Vec<LocalCrate>, RegistrationError> {
         let mut local = Vec::new();
         for (name, request) in manifest.dependencies(kind) {
             if let Some(directory) = self.locate(dependent_directory, name, request)? {
-                inputs.0.extend([directory.join("src")]);
                 local.push(LocalCrate {
                     name: name.to_owned(),
                     directory,
@@ -511,20 +508,25 @@ impl DependencyRequest {
 }
 
 impl LocalCrate {
-    fn register_file(&self) -> PathBuf {
-        self.directory.join("src").join("register.rs")
-    }
-
-    fn registers_itself(&self) -> bool {
-        self.register_file().is_file()
-    }
-
     fn extends(&self, parent: &LocalCrate) -> bool {
         (self.name.strip_prefix(&parent.name)).is_some_and(|suffix| suffix.starts_with('-'))
     }
 }
 
 impl Inputs {
+    // https://doc.rust-lang.org/cargo/reference/build-scripts.html#rerun-if-changed
+    fn probe_register_file(&mut self, crate_directory: &Path) -> RegisterFile {
+        let source_directory = crate_directory.join("src");
+        let path = source_directory.join("register.rs");
+        if path.is_file() {
+            self.0.extend([path]);
+            RegisterFile::Present
+        } else {
+            self.0.extend([source_directory]);
+            RegisterFile::Absent { path }
+        }
+    }
+
     fn read_manifest<T: DeserializeOwned>(
         &mut self,
         manifest: &Path,
