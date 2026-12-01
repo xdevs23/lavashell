@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use ash::vk;
+use std::ffi::CStr;
 use std::num::{NonZeroU32, TryFromIntError};
+use std::ops::Deref;
 use std::sync::{Arc, Mutex, PoisonError};
 
 mod buffer;
@@ -57,29 +59,72 @@ enum TestError {
     HeapCount(#[source] TryFromIntError),
 }
 
-fn device() -> Result<Arc<Device>, TestError> {
+struct RequireNoReportedErrors(DebugMessenger);
+
+impl Drop for RequireNoReportedErrors {
+    fn drop(&mut self) {
+        let errors = self.0.errors();
+        assert!(
+            errors.is_empty() || std::thread::panicking(),
+            "Vulkan reported errors: {errors:?}"
+        );
+    }
+}
+
+struct ValidatedDevice {
+    device: Arc<Device>,
+    _errors: RequireNoReportedErrors,
+}
+
+impl Deref for ValidatedDevice {
+    type Target = Arc<Device>;
+
+    fn deref(&self) -> &Arc<Device> {
+        &self.device
+    }
+}
+
+fn validated_instance(
+    api_version: u32,
+    extensions: &[&'static CStr],
+) -> Result<(Arc<Instance>, RequireNoReportedErrors), TestError> {
+    let extensions: Vec<_> = (extensions.iter().copied())
+        .chain([ash::ext::debug_utils::NAME])
+        .collect();
+    let instance = Instance::create(&InstanceRequest {
+        api_version,
+        extensions: &extensions,
+    })?;
+    let messenger = DebugMessenger::new(&instance)?;
+    Ok((instance, RequireNoReportedErrors(messenger)))
+}
+
+fn validated_device(
+    create: impl FnOnce(PhysicalDevice<'_>, u32) -> Result<Arc<Device>, Error>,
+) -> Result<ValidatedDevice, TestError> {
+    let (instance, errors) = validated_instance(vk::API_VERSION_1_2, &[])?;
+    let (physical, queue_family) = sole_graphics_device(&instance)?;
+    Ok(ValidatedDevice {
+        device: create(physical, queue_family)?,
+        _errors: errors,
+    })
+}
+
+fn device() -> Result<ValidatedDevice, TestError> {
     device_with(&EXTERNAL)
 }
 
-fn device_with(extensions: &[&'static std::ffi::CStr]) -> Result<Arc<Device>, TestError> {
-    let instance = instance()?;
-    let (physical, queue_family) = sole_graphics_device(&instance)?;
-    let device = Device::create(
-        physical,
-        &DeviceRequest {
-            queue_family,
-            extensions,
-            features: Features::default(),
-        },
-    )?;
-    Ok(device)
-}
-
-fn instance() -> Result<Arc<Instance>, TestError> {
-    Ok(Instance::create(&InstanceRequest {
-        api_version: vk::API_VERSION_1_2,
-        extensions: &[],
-    })?)
+fn device_with(extensions: &[&'static CStr]) -> Result<ValidatedDevice, TestError> {
+    validated_device(|physical, queue_family| {
+        Device::create(
+            physical,
+            &DeviceRequest {
+                queue_family,
+                extensions,
+                features: Features::default(),
+            },
+        )
+    })
 }
 
 fn description() -> ImageDescription {
@@ -130,21 +175,23 @@ fn a_device_without_a_requested_extension_is_refused() {
 #[test]
 fn a_device_enables_the_requested_features_that_the_physical_device_supports()
 -> Result<(), TestError> {
-    let instance = instance()?;
-    let (physical, queue_family) = sole_graphics_device(&instance)?;
-    let offered = physical.features()?;
-    let without_ycbcr = offered.without(DeviceFeature::SamplerYcbcrConversion);
-    let mut requests = DeviceFeatureRequests::default();
-    requests.request(RequestableFeature::DualSourceBlending);
-    requests.request(RequestableFeature::SamplerYcbcrConversion);
-    let device = Device::create(
-        physical,
-        &DeviceRequest {
-            queue_family,
-            extensions: &[],
-            features: requests.supported_by(without_ycbcr),
-        },
-    )?;
+    let device = validated_device(|physical, queue_family| {
+        let without_ycbcr = physical
+            .features()?
+            .without(DeviceFeature::SamplerYcbcrConversion);
+        let mut requests = DeviceFeatureRequests::default();
+        requests.request(RequestableFeature::DualSourceBlending);
+        requests.request(RequestableFeature::SamplerYcbcrConversion);
+        Device::create(
+            physical,
+            &DeviceRequest {
+                queue_family,
+                extensions: &[],
+                features: requests.supported_by(without_ycbcr),
+            },
+        )
+    })?;
+    let offered = device.physical_device().features()?;
     let dual_source = Features::new([DeviceFeature::DualSourceBlending]);
     assert_eq!(device.features(), dual_source.intersection(offered));
     Ok(())
@@ -449,10 +496,17 @@ fn a_debug_messenger_records_every_error_message_of_its_instance() -> Result<(),
     })?;
     let messenger = DebugMessenger::new(&instance)?;
     assert_eq!(messenger.errors(), Vec::<String>::new());
+    plant_error(&instance)?;
+    assert_eq!(messenger.errors(), vec!["a planted error".to_owned()]);
+    Ok(())
+}
+
+fn plant_error(instance: &Instance) -> Result<(), TestError> {
+    instance.require(&[ash::ext::debug_utils::NAME])?;
     let utils = ash::ext::debug_utils::Instance::new(instance.entry(), instance.ash());
     let data = vk::DebugUtilsMessengerCallbackDataEXT::default().message(c"a planted error");
     // SAFETY: ash 0.38 offers vkSubmitDebugUtilsMessageEXT only as an unsafe function. The instance enabled
-    // `VK_EXT_debug_utils`, and the callback data with its message exists through the call.
+    // `VK_EXT_debug_utils`, as the check above shows, and the callback data with its message exists through the call.
     unsafe {
         utils.submit_debug_utils_message(
             vk::DebugUtilsMessageSeverityFlagsEXT::ERROR,
@@ -460,6 +514,15 @@ fn a_debug_messenger_records_every_error_message_of_its_instance() -> Result<(),
             &data,
         );
     }
-    assert_eq!(messenger.errors(), vec!["a planted error".to_owned()]);
+    Ok(())
+}
+
+#[test]
+fn a_validated_device_fails_the_test_once_its_instance_reported_an_error() -> Result<(), TestError>
+{
+    let device = device()?;
+    plant_error(device.instance())?;
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(device)));
+    assert!(dropped.is_err());
     Ok(())
 }

@@ -52,12 +52,12 @@ const BLUE: [u8; 4] = [0, 0, 255, 255];
 const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 
 pub(super) struct Fixture {
-    pub(super) device: Arc<Device>,
     pub(super) image: Arc<Image>,
     pub(super) pass: Arc<RenderPass>,
     pub(super) cache: Arc<PipelineCache>,
     framebuffer: Arc<Framebuffer>,
     module: naga::Module,
+    pub(super) device: ValidatedDevice,
 }
 
 pub(super) fn fixture() -> Result<Fixture, TestError> {
@@ -761,18 +761,18 @@ fn a_framebuffer_fails_for_an_image_without_the_color_attachment_usage() -> Resu
 #[test]
 fn a_device_with_a_forced_granularity_aligns_render_areas_to_whole_forced_tiles()
 -> Result<(), TestError> {
-    let instance = instance()?;
-    let (physical, queue_family) = sole_graphics_device(&instance)?;
     let forced = RenderAreaGranularity {
         width: NonZeroU32::try_from(32).map_err(TestError::Extent)?,
         height: NonZeroU32::try_from(16).map_err(TestError::Extent)?,
     };
-    let request = DeviceRequest {
-        queue_family,
-        extensions: &[],
-        features: Features::default(),
-    };
-    let device = Device::create_with_forced_render_area_granularity(physical, &request, forced)?;
+    let device = validated_device(|physical, queue_family| {
+        let request = DeviceRequest {
+            queue_family,
+            extensions: &[],
+            features: Features::default(),
+        };
+        Device::create_with_forced_render_area_granularity(physical, &request, forced)
+    })?;
     let extent = vk::Extent2D {
         width: 160,
         height: 120,

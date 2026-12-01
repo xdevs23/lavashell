@@ -205,7 +205,8 @@ fn a_host_image_from_a_recording_enters_its_render_target_with_the_pixels_the_re
 
 #[test]
 fn a_discarded_host_image_does_not_start_from_its_pixels() -> Result<(), TestError> {
-    let (_image, target) = hosted(&device()?)?;
+    let device = device()?;
+    let (_image, target) = hosted(&device)?;
     assert!(!target.starts_from_its_pixels());
     Ok(())
 }

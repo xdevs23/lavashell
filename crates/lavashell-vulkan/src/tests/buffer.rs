@@ -34,7 +34,8 @@ fn a_host_buffer_reads_back_what_the_host_writes_into_it() -> Result<(), TestErr
 #[test]
 fn a_device_local_buffer_refuses_every_host_access() -> Result<(), TestError> {
     let uses = BufferUses::new([BufferUse::TransferSource]);
-    let buffer = host_buffer(&device()?, 16, uses, BufferMemoryKind::DeviceLocal)?;
+    let device = device()?;
+    let buffer = host_buffer(&device, 16, uses, BufferMemoryKind::DeviceLocal)?;
     assert!(matches!(
         buffer.write(0, &[1, 2, 3, 4]),
         Err(BufferError::DeviceLocal)
@@ -45,7 +46,8 @@ fn a_device_local_buffer_refuses_every_host_access() -> Result<(), TestError> {
 
 #[test]
 fn a_host_access_fails_outside_the_buffer() -> Result<(), TestError> {
-    let buffer = readback_buffer(&device()?, 16)?;
+    let device = device()?;
+    let buffer = readback_buffer(&device, 16)?;
     assert!(matches!(
         buffer.write(14, &[5, 6, 7, 8]),
         Err(BufferError::Range {
@@ -67,8 +69,9 @@ fn a_host_access_fails_outside_the_buffer() -> Result<(), TestError> {
 
 #[test]
 fn a_buffer_fails_without_a_use() -> Result<(), TestError> {
+    let device = device()?;
     let created = host_buffer(
-        &device()?,
+        &device,
         16,
         BufferUses::default(),
         BufferMemoryKind::HostUpload,

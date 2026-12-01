@@ -3,20 +3,20 @@ use super::*;
 
 const YCBCR: vk::Format = vk::Format::G8_B8R8_2PLANE_420_UNORM;
 
-fn converting_device() -> Result<Arc<Device>, TestError> {
-    let instance = instance()?;
-    let (physical, queue_family) = sole_graphics_device(&instance)?;
-    let offered = physical.features()?;
-    let mut requests = DeviceFeatureRequests::default();
-    requests.request(RequestableFeature::SamplerYcbcrConversion);
-    Ok(Device::create(
-        physical,
-        &DeviceRequest {
-            queue_family,
-            extensions: &[],
-            features: requests.supported_by(offered),
-        },
-    )?)
+fn converting_device() -> Result<ValidatedDevice, TestError> {
+    validated_device(|physical, queue_family| {
+        let offered = physical.features()?;
+        let mut requests = DeviceFeatureRequests::default();
+        requests.request(RequestableFeature::SamplerYcbcrConversion);
+        Device::create(
+            physical,
+            &DeviceRequest {
+                queue_family,
+                extensions: &[],
+                features: requests.supported_by(offered),
+            },
+        )
+    })
 }
 
 fn ycbcr_image(device: &Arc<Device>) -> Result<Arc<Image>, TestError> {

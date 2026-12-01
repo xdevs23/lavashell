@@ -2,12 +2,9 @@
 use super::*;
 use lavashell_ids::SurfaceKey;
 
-fn headless_swapchain() -> Result<Swapchain, TestError> {
+fn headless_swapchain() -> Result<(RequireNoReportedErrors, Swapchain), TestError> {
     let extensions = Surface::instance_extensions(ash::ext::headless_surface::NAME);
-    let instance = Instance::create(&InstanceRequest {
-        api_version: vk::API_VERSION_1_1,
-        extensions: &extensions,
-    })?;
+    let (instance, errors) = validated_instance(vk::API_VERSION_1_1, &extensions)?;
     let surface = Surface::new(&instance, Arc::new(HeadlessWindow))?;
     let (physical, queue_family) = sole_graphics_device(&instance)?;
     let device = Device::create(
@@ -29,12 +26,12 @@ fn headless_swapchain() -> Result<Swapchain, TestError> {
         composite_alpha: vk::CompositeAlphaFlagsKHR::OPAQUE,
         present_mode: vk::PresentModeKHR::FIFO,
     };
-    Ok(Swapchain::new(&device, &surface, request, None)?)
+    Ok((errors, Swapchain::new(&device, &surface, request, None)?))
 }
 
 #[test]
 fn a_swapchain_hands_out_each_image_once_while_none_is_presented() -> Result<(), TestError> {
-    let mut swapchain = headless_swapchain()?;
+    let (_errors, mut swapchain) = headless_swapchain()?;
     let mut indices = Vec::new();
     while let Acquisition::Image(image) = swapchain.acquire()? {
         assert!(!indices.contains(&image.index()));
@@ -83,8 +80,8 @@ fn held_until_not_ready(swapchain: &mut Swapchain) -> Result<Vec<AcquiredImage>,
 
 #[test]
 fn a_frame_drawn_for_another_swapchain_is_not_presented() -> Result<(), TestError> {
-    let mut drawn_for = headless_swapchain()?;
-    let mut other = headless_swapchain()?;
+    let (_drawn_for_errors, mut drawn_for) = headless_swapchain()?;
+    let (_other_errors, mut other) = headless_swapchain()?;
     let image = acquired(&mut drawn_for)?;
     let drawing = presentable(&image)?.submit_for_presentation(image)?;
     assert!(matches!(
@@ -96,7 +93,7 @@ fn a_frame_drawn_for_another_swapchain_is_not_presented() -> Result<(), TestErro
 
 #[test]
 fn a_recording_of_another_image_is_not_submitted_for_presentation() -> Result<(), TestError> {
-    let mut swapchain = headless_swapchain()?;
+    let (_errors, mut swapchain) = headless_swapchain()?;
     let mut held = held_until_not_ready(&mut swapchain)?;
     let (Some(drawn), Some(presented)) = (held.pop(), held.pop()) else {
         return Err(TestError::NoSwapchainImage);
@@ -111,7 +108,7 @@ fn a_recording_of_another_image_is_not_submitted_for_presentation() -> Result<()
 
 #[test]
 fn a_recording_that_leaves_the_image_unpresentable_is_not_submitted() -> Result<(), TestError> {
-    let mut swapchain = headless_swapchain()?;
+    let (_errors, mut swapchain) = headless_swapchain()?;
     let image = acquired(&mut swapchain)?;
     let mut recording = Commands::new(image.image().device())?.record()?;
     recording.discard(image.image(), vk::ImageLayout::GENERAL)?;
@@ -125,7 +122,7 @@ fn a_recording_that_leaves_the_image_unpresentable_is_not_submitted() -> Result<
 #[test]
 fn the_next_acquisition_reuses_the_semaphores_of_the_oldest_completed_frame()
 -> Result<(), TestError> {
-    let mut swapchain = headless_swapchain()?;
+    let (_errors, mut swapchain) = headless_swapchain()?;
     let first = acquired(&mut swapchain)?;
     let second = acquired(&mut swapchain)?;
     let oldest = semaphores(&first);
@@ -140,7 +137,7 @@ fn the_next_acquisition_reuses_the_semaphores_of_the_oldest_completed_frame()
 #[test]
 fn the_semaphores_of_a_not_ready_acquisition_are_reused_by_the_next_acquisition()
 -> Result<(), TestError> {
-    let mut swapchain = headless_swapchain()?;
+    let (_errors, mut swapchain) = headless_swapchain()?;
     let held = held_until_not_ready(&mut swapchain)?;
     let presented = held.iter().map(semaphores).collect::<Vec<_>>();
     for image in held {
@@ -172,7 +169,7 @@ fn draw_into(target: &mut RenderTarget) -> Result<Submitted, TestError> {
 #[test]
 fn a_frame_drawn_into_the_render_target_of_a_swapchain_image_is_presented() -> Result<(), TestError>
 {
-    let mut swapchain = headless_swapchain()?;
+    let (_errors, mut swapchain) = headless_swapchain()?;
     let mut target = presenting_target(&mut swapchain)?;
     assert!(!target.keeps_its_pixels());
     let drawn = draw_into(&mut target)?;
@@ -186,7 +183,7 @@ fn a_frame_drawn_into_the_render_target_of_a_swapchain_image_is_presented() -> R
 #[test]
 fn the_render_target_of_a_swapchain_image_takes_one_frame_and_presents_only_after_it()
 -> Result<(), TestError> {
-    let mut swapchain = headless_swapchain()?;
+    let (_errors, mut swapchain) = headless_swapchain()?;
     assert!(matches!(
         presenting_target(&mut swapchain)?.into_presentation(),
         Err(Error::RenderTargetNotDrawn)

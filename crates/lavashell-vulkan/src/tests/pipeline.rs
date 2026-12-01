@@ -148,7 +148,8 @@ fn a_shader_module_fails_for_dual_source_output_on_a_device_without_the_feature(
     let module =
         naga::front::wgsl::parse_str(DUAL_SOURCE_SHADER).map_err(TestError::ParseShader)?;
     let words = ValidatedShaderWords::compile(&module, ShaderStage::Fragment, "dual")?;
-    let created = ShaderModule::new(&device()?, &words);
+    let device = device()?;
+    let created = ShaderModule::new(&device, &words);
     assert!(matches!(
         created,
         Err(Error::FeatureNotEnabled(DeviceFeature::DualSourceBlending))
