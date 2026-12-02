@@ -8,6 +8,8 @@ use unsubmitted::UnsubmittedChanges;
 
 mod unsubmitted;
 
+const SIDE_HOLDING_MANY_GLYPHS: u32 = 512;
+
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum AtlasFormat {
@@ -251,6 +253,7 @@ impl GlyphAtlas {
         let side_holding_the_area = root + u64::from(root * root < working_area);
         let holding_the_working_set = u32::try_from(side_holding_the_area)
             .map_or(u32::MAX, u32::next_power_of_two)
+            .max(SIDE_HOLDING_MANY_GLYPHS)
             .clamp(smallest, self.largest_page_side);
         let Some(spare_memory_bytes) = self.spare_memory_bytes else {
             return Ok(holding_the_working_set);

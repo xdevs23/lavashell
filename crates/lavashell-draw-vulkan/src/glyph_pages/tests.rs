@@ -34,13 +34,16 @@ impl GlyphMasks for RightTriangle {
     }
 }
 
-fn keys(face: GlyphFaceId, glyphs: Range<u32>) -> Result<Vec<GlyphMaskKey>, DrawError> {
+const TEXT_SIZE: f64 = 12.0;
+const DISPLAY_SIZE: f64 = 96.0;
+
+fn keys(face: GlyphFaceId, glyphs: Range<u32>, size: f64) -> Result<Vec<GlyphMaskKey>, DrawError> {
     glyphs
         .map(|glyph| {
             Ok(GlyphMaskKey {
                 face,
                 glyph,
-                size: PositiveScalar::new(12.0)?,
+                size: PositiveScalar::new(size)?,
                 subpixel: SubpixelOrigin::Zero,
                 kind: GlyphMaskKind::Grayscale,
             })
@@ -152,7 +155,7 @@ fn a_mask_uploads_once_and_its_page_goes_once_every_frame_that_read_it_finished(
         )?,
     };
     let face = GlyphFaceId::next().ok_or(DeviceTestFailure::FaceIdsUsedUp)?;
-    let shown = keys(face, 0..4)?;
+    let shown = keys(face, 0..4, TEXT_SIZE)?;
     let first = surface.draw(&shown)?;
     let again = surface.draw(&shown)?;
     let alignment = copy_offset_alignment(&device, ColorFormat::R8Unorm)?;
@@ -161,38 +164,6 @@ fn a_mask_uploads_once_and_its_page_goes_once_every_frame_that_read_it_finished(
     device.wait_idle()?;
     let _nothing_to_upload: usize = surface.draw(&[])?;
     assert_eq!(surface.held_pages(), 0);
-    Ok(())
-}
-
-#[test]
-fn a_short_line_of_text_gets_pages_no_larger_than_the_square_holding_the_line()
--> Result<(), DeviceTestFailure> {
-    let device = open_test_device()?;
-    let mut surface = Surface {
-        backend: VulkanDrawBackend::new(
-            &PipelineCache::new(&device, None)?,
-            &ProgramLayer::default(),
-        )?,
-        target: create_render_target(
-            &device,
-            vk::Extent2D {
-                width: SIDE,
-                height: SIDE,
-            },
-        )?,
-    };
-    let face = GlyphFaceId::next().ok_or(DeviceTestFailure::FaceIdsUsedUp)?;
-    let line = keys(face, 0..8)?;
-    let _uploaded: usize = surface.draw(&line)?;
-    let line_area = u32::try_from(mask_bytes(&line)?)?;
-    let root = line_area.isqrt();
-    let side_holding_the_line = (root + u32::from(root * root < line_area)).next_power_of_two();
-    let sides: Vec<u32> = surface.pages().map(|page| page.side).collect();
-    assert_ne!(sides, []);
-    assert!(
-        sides.iter().all(|&side| side <= side_holding_the_line),
-        "{sides:?} for a line of {line_area} mask pixels"
-    );
     Ok(())
 }
 
@@ -214,9 +185,9 @@ fn the_pages_of_a_surface_grow_to_hold_a_larger_working_set_of_masks()
         )?,
     };
     let face = GlyphFaceId::next().ok_or(DeviceTestFailure::FaceIdsUsedUp)?;
-    let _first_frame: usize = surface.draw(&keys(face, 0..1)?)?;
+    let _first_frame: usize = surface.draw(&keys(face, 0..1, TEXT_SIZE)?)?;
     let small = surface.held_page_area()?;
-    let many = keys(face, 0..300)?;
+    let many = keys(face, 0..300, DISPLAY_SIZE)?;
     let _grown: usize = surface.draw(&many)?;
     let grown = surface.held_page_area()?;
     assert!(grown >= mask_bytes(&many)?);

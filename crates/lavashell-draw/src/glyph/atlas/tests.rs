@@ -170,8 +170,8 @@ fn a_mask_goes_onto_the_lowest_shelf_with_room_for_it() -> Result<(), AtlasTestF
         )?;
         uploaded(placement).ok_or(AtlasTestFailure::Missing("uploaded slot"))
     };
-    let tall = place(1, 24, 20)?;
-    let low = place(2, 16, 10)?;
+    let tall = place(1, 48, 20)?;
+    let low = place(2, 20, 10)?;
     assert_eq!((low.page, low.top), (tall.page, tall.height));
     let small = place(3, 6, 8)?;
     assert_eq!((small.page, small.top), (low.page, low.top));
@@ -412,25 +412,34 @@ fn page_sides(atlas: &GlyphAtlas) -> Vec<u32> {
         .collect()
 }
 
+fn place_glyphs(
+    atlas: &mut GlyphAtlas,
+    face: GlyphFaceId,
+    glyphs: std::ops::Range<u32>,
+) -> Result<(), AtlasTestFailure> {
+    for glyph in glyphs {
+        let _uploaded = atlas.place(
+            key(face, glyph, GlyphMaskKind::Grayscale)?,
+            &gray(TEXT_GLYPH_WIDTH, TEXT_GLYPH_HEIGHT)?,
+        )?;
+    }
+    Ok(())
+}
+
+const TEXT_GLYPH_WIDTH: u32 = 10;
+const TEXT_GLYPH_HEIGHT: u32 = 14;
+const GLYPHS_ON_A_SCREEN_OF_TEXT: u32 = 400;
+
 #[test]
-fn a_few_glyphs_get_small_pages_and_a_large_working_set_larger_ones() -> Result<(), AtlasTestFailure>
-{
+fn the_glyphs_of_a_screen_of_text_share_one_page_and_a_larger_working_set_gets_larger_pages()
+-> Result<(), AtlasTestFailure> {
     let face = face()?;
     let largest_image_side = 4096;
     let mut atlas = GlyphAtlas::new(&device(largest_image_side, 1));
-    for glyph in 0..3 {
-        let _uploaded = atlas.place(key(face, glyph, GlyphMaskKind::Grayscale)?, &gray(8, 8)?)?;
-    }
-    let three_glyphs_of_64_pixels_fit_a_side_of = 16;
-    let few = page_sides(&atlas);
-    assert!(
-        few.iter()
-            .all(|&side| side <= three_glyphs_of_64_pixels_fit_a_side_of),
-        "{few:?}"
-    );
-    for glyph in 3..400 {
-        let _uploaded = atlas.place(key(face, glyph, GlyphMaskKind::Grayscale)?, &gray(8, 8)?)?;
-    }
+    place_glyphs(&mut atlas, face, 0..GLYPHS_ON_A_SCREEN_OF_TEXT)?;
+    let screen = page_sides(&atlas);
+    assert_eq!(screen.len(), 1, "{screen:?}");
+    place_glyphs(&mut atlas, face, GLYPHS_ON_A_SCREEN_OF_TEXT..4000)?;
     let many = page_sides(&atlas);
     assert!(
         many.iter().all(|&side| side < largest_image_side),
@@ -438,33 +447,42 @@ fn a_few_glyphs_get_small_pages_and_a_large_working_set_larger_ones() -> Result<
     );
     assert!(
         many.iter()
-            .any(|&side| side > 2 * three_glyphs_of_64_pixels_fit_a_side_of),
+            .any(|&side| screen.iter().all(|&first| side > first)),
         "{many:?}"
     );
     Ok(())
 }
 
 #[test]
-fn an_atlas_on_a_device_without_a_memory_budget_sizes_pages_by_the_masks_they_hold()
+fn an_atlas_on_a_device_without_a_memory_budget_puts_the_glyphs_of_a_screen_of_text_on_one_page()
 -> Result<(), AtlasTestFailure> {
     let face = face()?;
-    let largest_image_side = 4096;
     let mut atlas = GlyphAtlas::new(&Device {
-        largest_image_side,
+        largest_image_side: 4096,
         frames: FramesInFlight::default(),
         spare_memory_bytes: None,
     });
-    for glyph in 0..4 {
-        let _uploaded = atlas.place(key(face, glyph, GlyphMaskKind::Grayscale)?, &gray(8, 8)?)?;
-    }
-    let four_glyphs_of_64_pixels_fit_a_side_of = 16;
-    let sides = page_sides(&atlas);
-    assert_ne!(sides, Vec::<u32>::new());
+    place_glyphs(&mut atlas, face, 0..GLYPHS_ON_A_SCREEN_OF_TEXT)?;
+    assert_eq!(atlas.page_count(AtlasFormat::R8), 1);
+    Ok(())
+}
+
+#[test]
+fn a_device_with_little_spare_memory_gets_a_page_that_fits_it() -> Result<(), AtlasTestFailure> {
+    let face = face()?;
+    let spare_memory_bytes = 40 * 40;
+    let mut atlas = GlyphAtlas::new(&Device {
+        largest_image_side: 4096,
+        frames: FramesInFlight::default(),
+        spare_memory_bytes: Some(spare_memory_bytes),
+    });
+    let placed = atlas.place(key(face, 0, GlyphMaskKind::Grayscale)?, &gray(8, 8)?)?;
+    let slot = uploaded(placed).ok_or(AtlasTestFailure::Missing("uploaded slot"))?;
+    assert!(slot.page_side >= 8, "{}", slot.page_side);
     assert!(
-        sides
-            .iter()
-            .all(|&side| side <= four_glyphs_of_64_pixels_fit_a_side_of),
-        "{sides:?}"
+        u64::from(slot.page_side).pow(2) <= spare_memory_bytes,
+        "{}",
+        slot.page_side
     );
     Ok(())
 }
