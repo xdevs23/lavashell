@@ -7,7 +7,7 @@ use crate::scene_pipeline::BuilderReport;
 use crate::scheduler::{SchedulerInput, SchedulerOutput};
 use crate::view_actor::ViewError;
 use lavashell_core::surface::SurfaceId;
-use lavashell_platform::{PlatformRequest, RenderedPlatform, SurfaceRequest};
+use lavashell_platform::{CommitOutcome, PlatformRequest, RenderedPlatform, SurfaceRequest};
 
 impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn scene_report(&mut self, report: BuilderReport) {
@@ -29,7 +29,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn renderer_output(&mut self, output: RendererOutput) -> Result<(), ViewError> {
         match output {
             RendererOutput::Rendered(rendered) => self.rendered(*rendered),
-            RendererOutput::Committed(id) => self.committed(id),
+            RendererOutput::Committed(id, outcome) => self.committed(id, outcome),
             RendererOutput::Retired(id) => self.retired(id)?,
             RendererOutput::SceneWake(deadline) => self.pacing.set_scene_deadline(deadline),
         }
@@ -38,7 +38,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
 
     pub(super) fn controls_output(&mut self, output: ControlsOutput) -> Result<(), ViewError> {
         match output {
-            ControlsOutput::Committed(id) => self.committed(id),
+            ControlsOutput::Committed(id, outcome) => self.committed(id, outcome),
             ControlsOutput::Retired(id) => self.retired(id)?,
         }
         Ok(())
@@ -81,8 +81,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
         Ok(())
     }
 
-    fn committed(&mut self, id: SurfaceId) {
-        if let Some(frame) = self.surfaces.committed(id)
+    fn committed(&mut self, id: SurfaceId, outcome: CommitOutcome) {
+        if let Some(frame) = self.surfaces.committed(id, outcome)
             && let Some(view) = self.surfaces.records().open_view(id)
         {
             self.observers.observe_view(id, frame, view);

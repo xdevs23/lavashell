@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    Attach, Backend, Drawn, FrameOutcome, PresentFrame, Reattach, RendererBackend, RendererSetup,
-    StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Attach, Backend, CommitOutcome, Drawn, FrameOutcome, PresentFrame, Reattach, RendererBackend,
+    RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use erased_renderer::ErasedRenderer;
 use lavashell_core::frame::{FrameTime, ThreadCpuClockError};
@@ -193,7 +193,7 @@ impl SurfaceRenderer<AnyControl, Arc<dyn NativeWindow>, ()> for RegisteredRender
         &mut self,
         surface: SurfaceId,
         state: &SurfaceState,
-    ) -> Result<(), RendererFailure> {
+    ) -> Result<CommitOutcome, RendererFailure> {
         self.renderer.commit_state(surface, state)
     }
 
@@ -253,7 +253,7 @@ impl SurfaceControl for AnyControl {
         self.0.measured(render_cpu);
     }
 
-    fn commit_state(&mut self, state: &SurfaceState) -> Result<(), RendererFailure> {
+    fn commit_state(&mut self, state: &SurfaceState) -> Result<CommitOutcome, RendererFailure> {
         self.0.commit_state(state)
     }
 }
@@ -307,7 +307,7 @@ impl<C: SurfaceControl> SurfaceControl for Erased<C> {
         self.control.measured(render_cpu);
     }
 
-    fn commit_state(&mut self, state: &SurfaceState) -> Result<(), RendererFailure> {
+    fn commit_state(&mut self, state: &SurfaceState) -> Result<CommitOutcome, RendererFailure> {
         self.control
             .commit_state(state)
             .map_err(RendererFailure::of)

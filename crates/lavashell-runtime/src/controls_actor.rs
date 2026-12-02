@@ -7,7 +7,7 @@ use lavashell_actor::{
 };
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{Platform, SurfaceAttachment, SurfaceControl};
+use lavashell_platform::{CommitOutcome, Platform, SurfaceAttachment, SurfaceControl};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::sync::Arc;
@@ -39,7 +39,7 @@ impl<C: SurfaceControl> Merge for ControlsInput<C> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ControlsOutput {
-    Committed(SurfaceId),
+    Committed(SurfaceId, CommitOutcome),
     Retired(SurfaceId),
 }
 
@@ -174,7 +174,7 @@ impl<C: SurfaceControl> SurfaceControlTable<C> {
         &mut self,
         surface: SurfaceId,
         state: &SurfaceState,
-    ) -> Result<(), ControlsError<C::Error>> {
+    ) -> Result<CommitOutcome, ControlsError<C::Error>> {
         (self.attached_control(surface)?.commit_state(state)).map_err(ControlsError::Control)
     }
 }
@@ -203,8 +203,8 @@ impl<C: SurfaceControl> Actor for ControlsActor<C> {
                 Some(ControlsOutput::Retired(surface))
             }
             ControlsInput::CommitState { surface, built } => {
-                self.controls.commit_state(surface, &built.state)?;
-                Some(ControlsOutput::Committed(surface))
+                let outcome = self.controls.commit_state(surface, &built.state)?;
+                Some(ControlsOutput::Committed(surface, outcome))
             }
             ControlsInput::Stop => return Ok(Flow::Stop),
         };

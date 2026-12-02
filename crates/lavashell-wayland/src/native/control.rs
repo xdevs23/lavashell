@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::SurfaceExtensions;
-use super::layer::{self, LayerConfigure, LayerControl, LayerRequest};
+use super::layer::{self, LayerConfigure, LayerControl, LayerRequest, PanelSync};
 use super::presentation::PresentationFeedbackTarget;
 use super::window_geometry::{ProtocolWindowGeometry, WindowGeometryControl};
 use crate::logical::round_to_i32;
 use crate::sctk;
 use crate::translator::Translator;
 use lavashell_core::geometry::{PixelScale, Rect};
+use lavashell_core::panel::PanelGeometry;
 use lavashell_core::prelude::{Density, Viewport};
 use lavashell_core::surface::{SurfaceChange, SurfaceId, SurfaceState};
-use lavashell_platform::{FrameOutcome, PresentFrame, Role, SurfaceControl};
+use lavashell_platform::{CommitOutcome, FrameOutcome, PresentFrame, Role, SurfaceControl};
+use sctk::reexports::client::backend::WaylandError;
 use sctk::reexports::client::protocol::{wl_compositor, wl_region, wl_surface};
 use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::reexports::protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1;
 use sctk::reexports::protocols::wp::presentation_time::client::wp_presentation::WpPresentation;
 use sctk::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use std::io;
 
 mod error;
 
@@ -70,7 +73,37 @@ pub struct Control {
     qh: QueueHandle<Translator>,
     frame_requested: bool,
     applied: SurfaceState,
-    pending: Vec<StateRequest>,
+    prepared: Option<PreparedFrame>,
+    unpresented: Option<QueuedFrame>,
+    shown: Option<ProtocolSurfaceSize>,
+}
+
+struct PreparedFrame {
+    size: ProtocolSurfaceSize,
+    buffer: BufferPlacement,
+    changes: Vec<StateChange>,
+}
+
+#[derive(Clone, Copy)]
+struct QueuedFrame {
+    size: ProtocolSurfaceSize,
+    panel: Option<PanelGeometry>,
+}
+
+enum BufferPlacement {
+    Destination(WpViewport),
+    Scale(i32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ProtocolSurfaceSize {
+    pub(super) width: i32,
+    pub(super) height: i32,
+}
+
+struct StateChange {
+    change: SurfaceChange,
+    request: Option<StateRequest>,
 }
 
 enum StateRequest {
@@ -100,7 +133,9 @@ impl Control {
             qh,
             frame_requested: false,
             applied,
-            pending: Vec::new(),
+            prepared: None,
+            unpresented: None,
+            shown: None,
         }
     }
 
@@ -111,66 +146,101 @@ impl Control {
         }
     }
 
-    pub fn send_state(&mut self, state: &SurfaceState) -> Result<(), ControlError> {
-        let requests = self.requests(state)?;
-        self.send(requests, state);
-        Ok(())
+    fn changes(&mut self, state: &SurfaceState) -> Result<Vec<StateChange>, ControlError> {
+        let unapplied: Vec<_> = (state.changes())
+            .filter(|change| !self.applied.contains(change))
+            .collect();
+        (unapplied.into_iter())
+            .map(|change| {
+                let request = self.request(&change)?;
+                Ok(StateChange { change, request })
+            })
+            .collect()
     }
 
-    fn requests(&mut self, state: &SurfaceState) -> Result<Vec<StateRequest>, ControlError> {
-        let mut requests = Vec::new();
-        for change in state.changes() {
-            if !self.applied.contains(&change)
-                && let Some(request) = self.request(change)?
-            {
-                requests.push(request);
-            }
-        }
-        Ok(requests)
-    }
-
-    fn request(&mut self, change: SurfaceChange) -> Result<Option<StateRequest>, ControlError> {
-        let region = |rects: Option<Vec<Rect>>| rects.as_deref().map(protocol_region).transpose();
+    fn request(&mut self, change: &SurfaceChange) -> Result<Option<StateRequest>, ControlError> {
+        let region = |rects: &Option<Vec<Rect>>| rects.as_deref().map(protocol_region).transpose();
         Ok(match change {
             SurfaceChange::InputRegion(rects) => Some(StateRequest::InputRegion(region(rects)?)),
             SurfaceChange::BlurRegion(rects) => Some(StateRequest::BlurRegion(region(rects)?)),
             role_change => match &mut self.objects.role_control {
-                RoleControl::Layer(layer) => layer.request(&role_change)?.map(StateRequest::Layer),
+                RoleControl::Layer(layer) => layer.request(role_change)?.map(StateRequest::Layer),
                 RoleControl::Window(_) => {
-                    WindowGeometryControl::request(&role_change)?.map(StateRequest::WindowGeometry)
+                    WindowGeometryControl::request(role_change)?.map(StateRequest::WindowGeometry)
                 }
                 RoleControl::Stateless => None,
             },
         })
     }
 
-    fn send(&mut self, requests: Vec<StateRequest>, state: &SurfaceState) {
-        if requests.is_empty() {
-            return;
+    fn send(&mut self, changes: Vec<StateChange>) -> Option<PanelGeometry> {
+        let laid_out = changes.iter().find_map(StateChange::laid_out_panel);
+        for StateChange { change, request } in changes {
+            if let Some(request) = request {
+                self.send_request(request);
+            }
+            self.applied.apply(change);
         }
-        for request in requests {
-            match request {
-                StateRequest::InputRegion(region) => {
-                    self.with_region(region, |region| self.objects.wl.set_input_region(region));
+        laid_out
+    }
+
+    fn keeps_the_shown_buffer(&self, change: &StateChange) -> bool {
+        match (&change.request, &self.objects.role_control, self.shown) {
+            (
+                Some(StateRequest::Layer(LayerRequest::Layout(layout))),
+                RoleControl::Layer(layer),
+                Some(shown),
+            ) => layer.keeps_size(*layout) || layout.fits_surface(shown),
+            _ => true,
+        }
+    }
+
+    fn sync_panel(&self, geometry: PanelGeometry) {
+        let sync = PanelSync {
+            surface: self.surface,
+            geometry,
+        };
+        let display = self.objects.connection.display();
+        let _dispatched_on_done = display.sync(&self.qh, sync);
+    }
+
+    fn flush(&self) -> Result<(), ControlError> {
+        match self.objects.connection.flush() {
+            Err(WaylandError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
+            flushed => flushed.map_err(ControlError::Flush),
+        }
+    }
+
+    fn send_request(&mut self, request: StateRequest) {
+        match request {
+            StateRequest::InputRegion(region) => {
+                self.with_region(region, |region| self.objects.wl.set_input_region(region));
+            }
+            StateRequest::BlurRegion(region) => {
+                if let Some(background) = &self.objects.background {
+                    self.with_region(region, |region| background.set_blur_region(region));
                 }
-                StateRequest::BlurRegion(region) => {
-                    if let Some(background) = &self.objects.background {
-                        self.with_region(region, |region| background.set_blur_region(region));
-                    }
+            }
+            StateRequest::Layer(request) => {
+                if let Some(layer) = self.layer_mut() {
+                    layer.send(request);
                 }
-                StateRequest::Layer(request) => {
-                    if let Some(layer) = self.layer_mut() {
-                        layer.send(request);
-                    }
-                }
-                StateRequest::WindowGeometry(geometry) => {
-                    if let RoleControl::Window(window) = &self.objects.role_control {
-                        window.send(geometry);
-                    }
+            }
+            StateRequest::WindowGeometry(geometry) => {
+                if let RoleControl::Window(window) = &self.objects.role_control {
+                    window.send(geometry);
                 }
             }
         }
-        self.applied.clone_from(state);
+    }
+
+    fn place_buffer(&self, size: ProtocolSurfaceSize, buffer: BufferPlacement) {
+        match buffer {
+            BufferPlacement::Destination(viewport) => {
+                viewport.set_destination(size.width, size.height);
+            }
+            BufferPlacement::Scale(scale) => self.objects.wl.set_buffer_scale(scale),
+        }
     }
 
     fn with_region(
@@ -204,21 +274,35 @@ impl SurfaceControl for Control {
 
     fn prepare(&mut self, frame: &PresentFrame) -> Result<(), ControlError> {
         let Viewport { size, density } = frame.scaled_viewport.viewport;
-        match &self.objects.viewport {
-            Some(viewport) => {
-                let (width, height) = crate::logical::to_protocol_surface_size(size)
-                    .ok_or(ControlError::Destination(size))?;
-                viewport.set_destination(width, height);
-            }
-            None => self.objects.wl.set_buffer_scale(buffer_scale(density)?),
-        }
-        self.pending = self.requests(frame.state)?;
+        let (width, height) = crate::logical::to_protocol_surface_size(size)
+            .ok_or(ControlError::SurfaceSize(size))?;
+        let buffer = match &self.objects.viewport {
+            Some(viewport) => BufferPlacement::Destination(viewport.clone()),
+            None => BufferPlacement::Scale(buffer_scale(density)?),
+        };
+        self.prepared = Some(PreparedFrame {
+            size: ProtocolSurfaceSize { width, height },
+            buffer,
+            changes: self.changes(frame.state)?,
+        });
         Ok(())
     }
 
     fn before_present(&mut self, frame: &PresentFrame) {
-        let requests = std::mem::take(&mut self.pending);
-        self.send(requests, frame.state);
+        if let Some(PreparedFrame {
+            size,
+            buffer,
+            changes,
+        }) = self.prepared.take()
+        {
+            self.place_buffer(size, buffer);
+            let laid_out = self.send(changes);
+            let queued_earlier = self.unpresented.and_then(|queued| queued.panel);
+            self.unpresented = Some(QueuedFrame {
+                size,
+                panel: laid_out.or(queued_earlier),
+            });
+        }
         let wl = &self.objects.wl;
         if !self.frame_requested {
             let _dispatched_on_done = wl.frame(&self.qh, self.surface);
@@ -234,15 +318,49 @@ impl SurfaceControl for Control {
     }
 
     fn after_present(&mut self, outcome: FrameOutcome) {
-        if outcome == FrameOutcome::Shown {
-            self.frame_requested = false;
+        self.prepared = None;
+        if outcome != FrameOutcome::Shown {
+            return;
+        }
+        self.frame_requested = false;
+        if let Some(QueuedFrame { size, panel }) = self.unpresented.take() {
+            self.shown = Some(size);
+            if let Some(geometry) = panel {
+                self.sync_panel(geometry);
+                let _broken_connection_fails_the_next_state_commit = self.flush();
+            }
         }
     }
 
-    fn commit_state(&mut self, state: &SurfaceState) -> Result<(), ControlError> {
-        self.send_state(state)?;
+    fn commit_state(&mut self, state: &SurfaceState) -> Result<CommitOutcome, ControlError> {
+        if self.unpresented.is_some() {
+            return Ok(CommitOutcome::AwaitsFrame);
+        }
+        let (kept, held): (Vec<_>, Vec<_>) = (self.changes(state)?.into_iter())
+            .partition(|change| self.keeps_the_shown_buffer(change));
+        let laid_out = self.send(kept);
         self.objects.wl.commit();
-        self.objects.connection.flush().map_err(ControlError::Flush)
+        if let Some(geometry) = laid_out {
+            self.sync_panel(geometry);
+        }
+        self.flush()?;
+        Ok(if held.is_empty() {
+            CommitOutcome::Committed
+        } else {
+            CommitOutcome::AwaitsFrame
+        })
+    }
+}
+
+impl StateChange {
+    fn laid_out_panel(&self) -> Option<PanelGeometry> {
+        match (&self.request, &self.change) {
+            (
+                Some(StateRequest::Layer(LayerRequest::Layout(_))),
+                SurfaceChange::Panel(geometry),
+            ) => Some(*geometry),
+            _ => None,
+        }
     }
 }
 

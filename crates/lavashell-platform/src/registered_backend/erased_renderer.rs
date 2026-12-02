@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    AnyControl, Attach, Drawn, PresentFrame, Reattach, RendererBackend, StreamTask,
+    AnyControl, Attach, CommitOutcome, Drawn, PresentFrame, Reattach, RendererBackend, StreamTask,
     SurfaceContents, SurfaceRenderer,
 };
 use lavashell_core::geometry::ScaledViewport;
@@ -145,7 +145,7 @@ where
         &mut self,
         surface: SurfaceId,
         state: &SurfaceState,
-    ) -> Result<(), RendererFailure> {
+    ) -> Result<CommitOutcome, RendererFailure> {
         self.renderer
             .commit_state(surface, state)
             .map_err(RendererFailure::of)

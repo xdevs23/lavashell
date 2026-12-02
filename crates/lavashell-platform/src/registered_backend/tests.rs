@@ -53,7 +53,7 @@ impl SurfaceControl for ForwardingControl {
         let _a_finished_test_reads_nothing = self.received.send(message);
     }
 
-    fn commit_state(&mut self, _: &SurfaceState) -> Result<(), BufferLost> {
+    fn commit_state(&mut self, _: &SurfaceState) -> Result<CommitOutcome, BufferLost> {
         Err(BufferLost)
     }
 }
@@ -106,9 +106,9 @@ impl SurfaceControl for RecordingControl {
         self.reach(Hook::AfterPresent);
     }
 
-    fn commit_state(&mut self, _: &SurfaceState) -> Result<(), BufferLost> {
+    fn commit_state(&mut self, _: &SurfaceState) -> Result<CommitOutcome, BufferLost> {
         self.reach(Hook::CommitState);
-        Ok(())
+        Ok(CommitOutcome::AwaitsFrame)
     }
 }
 
@@ -175,9 +175,14 @@ impl<C: SurfaceControl> SurfaceRenderer<C, Arc<dyn NativeWindow>, ()> for Contro
         Ok(SurfaceContents::Current)
     }
 
-    fn commit_state(&mut self, surface: SurfaceId, state: &SurfaceState) -> Result<(), C::Error> {
-        (self.attached.get_mut(&surface))
-            .map_or(Ok(()), |attach| attach.control.commit_state(state))
+    fn commit_state(
+        &mut self,
+        surface: SurfaceId,
+        state: &SurfaceState,
+    ) -> Result<CommitOutcome, C::Error> {
+        (self.attached.get_mut(&surface)).map_or(Ok(CommitOutcome::Committed), |attach| {
+            attach.control.commit_state(state)
+        })
     }
 
     fn device_lost(&mut self) -> bool {
@@ -370,7 +375,9 @@ fn every_hook_of_an_erased_control_reaches_the_control() {
             control.after_present(FrameOutcome::Shown);
             Ok(())
         }
-        Hook::CommitState => control.commit_state(&state),
+        Hook::CommitState => (control.commit_state(&state)).map(|outcome| {
+            assert_eq!(outcome, CommitOutcome::AwaitsFrame);
+        }),
     });
 
     assert_eq!(presentation_time, Some(presented_at));

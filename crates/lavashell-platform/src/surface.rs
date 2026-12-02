@@ -17,6 +17,7 @@ pub enum SurfaceEvent {
         token: Option<ConfigureToken>,
         window: Option<WindowState>,
     },
+    PanelApplied(PanelGeometry),
     Closed,
     WindowLost,
     WindowExported(ExportedWindowIdentifier),
@@ -39,6 +40,7 @@ impl Merge for SurfaceEvent {
     fn effect(&self) -> MergeEffect<SurfaceEventKey> {
         match self {
             Self::Configured { .. } => MergeEffect::Overwrites(SurfaceEventKey::Configuration),
+            Self::PanelApplied(_) => MergeEffect::Fences(SurfaceEventKey::Configuration),
             Self::WindowExported(_) => MergeEffect::Overwrites(SurfaceEventKey::Export),
             Self::DensityChanged(_) => MergeEffect::Overwrites(SurfaceEventKey::Density),
             Self::ScaleChanged(_) => MergeEffect::Overwrites(SurfaceEventKey::Scale),

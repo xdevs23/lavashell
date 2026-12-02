@@ -256,6 +256,12 @@ impl PanelRecords {
         }
     }
 
+    pub fn awaits_frame(&mut self, surface: SurfaceId) {
+        if let Some(panel) = self.records.get_mut(&surface) {
+            panel.committing = None;
+        }
+    }
+
     #[must_use]
     pub fn geometry_change(&self, surface: SurfaceId) -> Option<SurfaceChange> {
         (self.records.get(&surface)).map(|panel| SurfaceChange::Panel(panel.geometry))

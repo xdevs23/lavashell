@@ -3,10 +3,13 @@ use super::*;
 use crate::test_merge::merged;
 use crate::{InputSerial, MovingTouch, PointerDevice, PressState, TouchFrame, TouchMotion};
 use lavashell_actor::{Closed, mailbox};
-use lavashell_core::geometry::Point;
+use lavashell_core::geometry::{Point, Size};
 use lavashell_core::input_method::TextCommand;
 use lavashell_core::local::HostLocal;
 use lavashell_core::local::fixture::{Reported, read_report};
+use lavashell_core::panel::{
+    AxisPlacement, ContentSize, ExclusiveZone, Extent, LayerLayout, LayerMargins, PanelGeometry,
+};
 use lavashell_core::surface::ConfigureToken;
 use lavashell_core::ui::{PointerButton, PointerKind, TouchId};
 use lavashell_core::units::{Density, Dp, DpExt, NumberError};
@@ -435,6 +438,29 @@ fn a_configure_after_a_close_keeps_its_place() -> Result<(), Closed> {
     let events = [
         configured(SURFACE, before.clone()),
         closed(SURFACE),
+        configured(SURFACE, after.clone()),
+    ];
+    let taken: Vec<_> = merged(events)?.iter().map(configure_token).collect();
+    let expected = [Some((SURFACE, before)), None, Some((SURFACE, after))];
+    assert_eq!(taken, expected);
+    Ok(())
+}
+
+#[test]
+fn a_configure_after_an_applied_panel_layout_keeps_its_place_behind_it() -> Result<(), TestError> {
+    let before = ConfigureToken::default();
+    let after = ConfigureToken::default();
+    let layout = LayerLayout {
+        margins: LayerMargins::default(),
+        horizontal: AxisPlacement::Fill,
+        vertical: AxisPlacement::Start(Extent::Content),
+        exclusive_zone: ExclusiveZone::LayerExtent,
+    };
+    let content = ContentSize::try_from(Size::new(0.dp(), 36.dp()))?;
+    let applied = SurfaceEvent::PanelApplied(PanelGeometry::of(layout, content));
+    let events = [
+        configured(SURFACE, before.clone()),
+        PlatformEvent::Surface(SURFACE, applied),
         configured(SURFACE, after.clone()),
     ];
     let taken: Vec<_> = merged(events)?.iter().map(configure_token).collect();

@@ -8,6 +8,7 @@ use lavashell_core::panel::{
     AxisPlacement, ContentSize, ExclusiveZone, Extent, LayerLayout, LayerMargins,
 };
 use lavashell_core::units::{DpExt, FiniteDp};
+use lavashell_platform::CommitOutcome;
 use layer_client::{LayerClient, top_bar};
 use sctk::reexports::client::delegate_noop;
 use sctk::reexports::client::protocol::{wl_compositor, wl_registry};
@@ -137,7 +138,7 @@ fn a_layer_is_resized_and_reserved_again_for_a_new_content_height() -> Result<()
         request(zwlr_layer_surface_v1::REQ_SET_EXCLUSIVE_ZONE_OPCODE, &[40]),
     ];
     for sent in [resized, Vec::new()] {
-        client.send_state(&state)?;
+        assert_eq!(client.commit_state(&state)?, CommitOutcome::Committed);
         assert_eq!(client.flush_object(role)?, sent);
     }
     Ok(())

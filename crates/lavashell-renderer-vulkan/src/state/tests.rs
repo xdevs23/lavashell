@@ -14,7 +14,7 @@ use lavashell_draw::{
     ReadbackRequest, WorkingImage, WorkingPixel,
 };
 use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts};
-use lavashell_platform::{FrameOutcome, SurfaceAlpha};
+use lavashell_platform::{CommitOutcome, FrameOutcome, SurfaceAlpha};
 use lavashell_renderer::test_surfaces::grayscale_text;
 use lavashell_renderer::{
     Fonts, FrameDevice, FrameRequest, StreamFrames, SurfaceContents as PlannedContents,
@@ -102,9 +102,9 @@ impl SurfaceControl for RecordingControl {
         self.events.push(Event::AfterPresent(outcome));
     }
 
-    fn commit_state(&mut self, state: &SurfaceState) -> Result<(), Infallible> {
+    fn commit_state(&mut self, state: &SurfaceState) -> Result<CommitOutcome, Infallible> {
         self.events.push(Event::CommitState(state.clone()));
-        Ok(())
+        Ok(CommitOutcome::AwaitsFrame)
     }
 }
 
@@ -437,7 +437,8 @@ fn a_committed_state_goes_to_the_control_of_its_surface_without_a_draw() -> Resu
     attach_recording(&mut state, &events)?;
     let mut committed = SurfaceState::default();
     committed.apply(SurfaceChange::InputRegion(Some(Vec::new())));
-    state.commit_state(SURFACE, &committed)?;
+    let outcome = state.commit_state(SURFACE, &committed)?;
+    assert_eq!(outcome, CommitOutcome::AwaitsFrame);
     assert_eq!(events.take(), [Event::CommitState(committed.clone())]);
     let unknown = state.commit_state(SurfaceId::numbered(1), &committed);
     assert!(matches!(

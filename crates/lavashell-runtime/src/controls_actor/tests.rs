@@ -26,9 +26,9 @@ impl SurfaceControl for RecordingControl {
         let _test_gone = self.0.send(Seen::Message(message));
     }
 
-    fn commit_state(&mut self, state: &SurfaceState) -> Result<(), Infallible> {
+    fn commit_state(&mut self, state: &SurfaceState) -> Result<CommitOutcome, Infallible> {
         let _test_gone = self.0.send(Seen::Committed(state.clone()));
-        Ok(())
+        Ok(CommitOutcome::AwaitsFrame)
     }
 }
 
@@ -88,7 +88,7 @@ fn an_attached_control_receives_its_messages_and_states_until_its_surface_is_det
     let expected = [Seen::Message(7), Seen::Committed(state), Seen::Released];
     assert_eq!(received.try_iter().collect::<Vec<_>>(), expected);
     let expected = [
-        ControlsOutput::Committed(SURFACE),
+        ControlsOutput::Committed(SURFACE, CommitOutcome::AwaitsFrame),
         ControlsOutput::Retired(SURFACE),
     ];
     assert_eq!(outputs.try_iter().collect::<Vec<_>>(), expected);

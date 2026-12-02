@@ -72,14 +72,30 @@ impl FakeCompositor {
         opcode: u16,
         arguments: &[u32],
     ) -> Result<(), TestError> {
-        let size = u16::try_from(HEADER_SIZE + arguments.len() * WORD_SIZE)
-            .map_err(WireTestError::EventLength)?;
-        let header = [object, (u32::from(size) << u16::BITS) | u32::from(opcode)];
-        let bytes: Vec<u8> = (header.iter().chain(arguments))
-            .flat_map(|word| word.to_ne_bytes())
-            .collect();
+        let bytes = encode(&WireMessage::new(object, opcode, arguments))?;
         (self.peer.write_all(&bytes)).map_err(WireTestError::WriteProtocol)?;
         Ok(())
+    }
+
+    pub(super) fn fill_requests(&self, request: &WireMessage) -> Result<(), TestError> {
+        let bytes = encode(request)?;
+        let socket = (self.connection.backend().poll_fd().try_clone_to_owned())
+            .map_err(WireTestError::DuplicateSocket)?;
+        let mut socket = UnixStream::from(socket);
+        (socket.set_nonblocking(true)).map_err(WireTestError::ConfigureSocket)?;
+        loop {
+            match socket.write(&bytes) {
+                Ok(written) => assert_eq!(written, bytes.len()),
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(()),
+                Err(error) => return Err(WireTestError::FillRequests(error).into()),
+            }
+        }
+    }
+
+    pub(super) fn drain(&mut self) -> Result<Vec<WireMessage>, TestError> {
+        let mut drained = read_messages(&mut self.peer)?;
+        drained.extend(self.flush()?);
+        Ok(drained)
     }
 
     pub(super) fn flush(&mut self) -> Result<Vec<WireMessage>, TestError> {
@@ -111,6 +127,18 @@ pub(super) fn string_argument(text: &str) -> Result<Vec<u32>, TestError> {
     Ok([length]
         .into_iter()
         .chain(words.map(|word| u32::from_ne_bytes(*word)))
+        .collect())
+}
+
+fn encode(message: &WireMessage) -> Result<Vec<u8>, WireTestError> {
+    let size = u16::try_from(HEADER_SIZE + message.arguments.len() * WORD_SIZE)
+        .map_err(WireTestError::EventLength)?;
+    let header = [
+        message.object,
+        (u32::from(size) << u16::BITS) | u32::from(message.opcode),
+    ];
+    Ok((header.iter().chain(&message.arguments))
+        .flat_map(|word| word.to_ne_bytes())
         .collect())
 }
 

@@ -7,8 +7,8 @@ use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::PathData;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
-    Attach, Backend, Drawn, FrameOutcome, PresentFrame, Reattach, RendererBackend, RendererSetup,
-    StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Attach, Backend, CommitOutcome, Drawn, FrameOutcome, PresentFrame, Reattach, RendererBackend,
+    RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::Painter;
 use lavashell_store::Store;
@@ -251,7 +251,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
         &mut self,
         surface: SurfaceId,
         state: &SurfaceState,
-    ) -> Result<(), ControlsError<C::Error>> {
+    ) -> Result<CommitOutcome, ControlsError<C::Error>> {
         self.controls.commit_state(surface, state)
     }
 

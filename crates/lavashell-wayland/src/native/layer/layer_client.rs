@@ -8,15 +8,19 @@ use crate::native::SurfaceExtensions;
 use crate::native::control::{Control, RoleControl, SurfaceObjects};
 use crate::native::focus_grab::Grabs;
 use crate::native::owned_wl_surface::OwnedWlSurface;
-use crate::native::wire_messages::{FakeCompositor, WireMessage};
+use crate::native::wire_messages::test_error::WireTestError;
+use crate::native::wire_messages::{FakeCompositor, WireMessage, advertised};
 use crate::sctk;
 use crate::test_error::TestError;
 use lavashell_core::geometry::Size;
 use lavashell_core::panel::{
     AxisPlacement, ContentSize, ExclusiveZone, Extent, LayerLayout, LayerMargins,
 };
-use lavashell_platform::{FocusGrabEvent, FocusGrabRequest};
+use lavashell_platform::{CommitOutcome, FocusGrabEvent, FocusGrabRequest, SurfaceControl};
+use sctk::reexports::client::globals::GlobalList;
 use sctk::reexports::client::protocol::wl_compositor;
+use sctk::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use sctk::reexports::protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use std::sync::Arc;
 
 pub(super) const LAYER: SurfaceId = SurfaceId::numbered(0);
@@ -41,19 +45,26 @@ pub(in crate::native) struct LayerClient {
     client_qh: QueueHandle<wire_tests::Client>,
     pub(super) control: Option<Control>,
     grabs: Grabs,
+    globals: GlobalList,
+    viewport: Option<WpViewport>,
 }
 
 impl LayerClient {
     pub(in crate::native) fn new(version: u32) -> Result<Self, TestError> {
-        let compositor = FakeCompositor::new()?;
+        let (compositor, globals, _queue_of_the_registry) = FakeCompositor::advertising(&[
+            advertised::<wl_compositor::WlCompositor>(),
+            (ZwlrLayerShellV1::interface().name, version),
+            advertised::<HyprlandFocusGrabManagerV1>(),
+            advertised::<WpViewporter>(),
+        ])?;
         let connection = &compositor.connection;
         let qh = connection.new_event_queue::<Translator>().handle();
         let client_qh = connection.new_event_queue::<wire_tests::Client>().handle();
-        let registry = connection.display().get_registry(&client_qh, ());
-        let wl_compositor =
-            registry.bind::<wl_compositor::WlCompositor, _, _>(1, 4, &client_qh, ());
-        let shell = registry.bind::<ZwlrLayerShellV1, _, _>(2, version, &qh, ());
-        let manager = registry.bind::<HyprlandFocusGrabManagerV1, _, _>(3, 1, &qh, ());
+        let wl_compositor: wl_compositor::WlCompositor =
+            (globals.bind(&client_qh, 4..=4, ())).map_err(WireTestError::from)?;
+        let shell = (globals.bind(&qh, version..=version, ())).map_err(WireTestError::from)?;
+        let manager: HyprlandFocusGrabManagerV1 =
+            (globals.bind(&qh, 1..=1, ())).map_err(WireTestError::from)?;
         let surface = wl_compositor.create_surface(&client_qh, ());
         Ok(Self {
             compositor,
@@ -65,7 +76,17 @@ impl LayerClient {
             wl_compositor,
             client_qh,
             control: None,
+            globals,
+            viewport: None,
         })
+    }
+
+    pub(super) fn add_viewport(&mut self) -> Result<WpViewport, TestError> {
+        let viewporter: WpViewporter =
+            (self.globals.bind(&self.qh, 1..=1, ())).map_err(WireTestError::from)?;
+        let viewport = viewporter.get_viewport(&self.surface, &self.qh, ());
+        self.viewport = Some(viewport.clone());
+        Ok(viewport)
     }
 
     pub(super) fn layer(
@@ -90,7 +111,7 @@ impl LayerClient {
         let objects = SurfaceObjects {
             connection: self.compositor.connection.clone(),
             wl: self.surface.clone(),
-            viewport: None,
+            viewport: self.viewport.clone(),
             presentation: None,
             compositor: self.wl_compositor.clone(),
             background: None,
@@ -119,10 +140,12 @@ impl LayerClient {
         Ok((surface, role))
     }
 
-    pub(super) fn send_state(&mut self, state: &SurfaceState) -> Result<(), TestError> {
+    pub(super) fn commit_state(
+        &mut self,
+        state: &SurfaceState,
+    ) -> Result<CommitOutcome, TestError> {
         let control = self.control.as_mut().ok_or(LayerTestError::NoLayer)?;
-        control.send_state(state)?;
-        Ok(())
+        Ok(control.commit_state(state)?)
     }
 
     pub(in crate::native) fn flush(&mut self) -> Result<Vec<WireMessage>, TestError> {

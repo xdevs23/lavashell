@@ -2,7 +2,7 @@
 mod window_state;
 
 use super::Translator;
-use crate::native::{configure_event, translate_configure};
+use crate::native::{PanelSync, configure_event, translate_configure};
 use crate::protocol_serial::ProtocolSerial;
 use crate::sctk;
 use lavashell_core::surface::SurfaceId;
@@ -22,6 +22,9 @@ use sctk::shell::WaylandSurface;
 use sctk::shell::xdg::window::{Window as NativeWindow, WindowConfigure, WindowHandler};
 use window_state::read_window_state;
 
+#[cfg(test)]
+mod tests;
+
 // https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/staging/fractional-scale/fractional-scale-v1.xml
 const FRACTIONAL_SCALE_DENOMINATOR: u32 = 120;
 
@@ -38,6 +41,24 @@ impl Dispatch<WlCallback, SurfaceId> for Translator {
             && state.surfaces.is_live(*id)
         {
             state.links.time(TimingEvent::DisplayReady(*id));
+        }
+    }
+}
+
+impl Dispatch<WlCallback, PanelSync> for Translator {
+    fn event(
+        state: &mut Self,
+        _: &WlCallback,
+        event: wl_callback::Event,
+        sync: &PanelSync,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event
+            && state.surfaces.is_live(sync.surface)
+        {
+            let applied = SurfaceEvent::PanelApplied(sync.geometry);
+            state.links.report((sync.surface, applied));
         }
     }
 }

@@ -17,9 +17,9 @@ use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::PathData;
 use lavashell_platform::{
-    Attach, Backend, Capability, Connection, Drawn, FrameOutcome, HostFacts, Platform,
-    PlatformLinks, PresentFrame, Reattach, RendererBackend, RendererSetup, Reports, StreamTask,
-    SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Attach, Backend, Capability, CommitOutcome, Connection, Drawn, FrameOutcome, HostFacts,
+    Platform, PlatformLinks, PresentFrame, Reattach, RendererBackend, RendererSetup, Reports,
+    StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::SystemFonts;
 use lavashell_renderer_vulkan::VulkanWindow;
@@ -168,9 +168,13 @@ impl SurfaceRenderer<NativeWindow, VulkanWindow, AospStreams> for DrawingRendere
         )
     }
 
-    fn commit_state(&mut self, surface: SurfaceId, _: &SurfaceState) -> Result<(), DrawingError> {
+    fn commit_state(
+        &mut self,
+        surface: SurfaceId,
+        _: &SurfaceState,
+    ) -> Result<CommitOutcome, DrawingError> {
         self.attached(surface)
-            .map(|_committed_without_a_control| ())
+            .map(|_committed_without_a_control| CommitOutcome::Committed)
     }
 
     fn device_lost(&mut self) -> bool {

@@ -120,7 +120,7 @@ fn drawn_outcome(
 ) -> Result<Option<FrameOutcome>, mpsc::RecvError> {
     Ok(match outputs.recv()? {
         RendererOutput::Rendered(frame) => Some(frame.drawn.outcome),
-        RendererOutput::Committed(_)
+        RendererOutput::Committed(..)
         | RendererOutput::Retired(_)
         | RendererOutput::SceneWake(_) => None,
     })
@@ -399,7 +399,7 @@ fn rendered_cpu_time(
 ) -> Result<Result<Duration, ThreadCpuClockError>, TestError> {
     match outputs.recv()? {
         RendererOutput::Rendered(frame) => Ok(frame.cpu_time),
-        RendererOutput::Committed(_)
+        RendererOutput::Committed(..)
         | RendererOutput::Retired(_)
         | RendererOutput::SceneWake(_) => Err(TestError::Missing("rendered frame")),
     }

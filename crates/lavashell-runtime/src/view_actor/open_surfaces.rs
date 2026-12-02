@@ -16,8 +16,8 @@ use lavashell_core::surface::{SurfaceChange, SurfaceId, SurfaceState};
 use lavashell_core::units::Density;
 use lavashell_core::view::{TextMeasurer, View};
 use lavashell_platform::{
-    Capability, FocusGrabEvent, FocusGrabRequest, FrameOutcome, KeyboardMode, SurfaceContents,
-    SurfaceEvent, SurfaceRequest,
+    Capability, CommitOutcome, FocusGrabEvent, FocusGrabRequest, FrameOutcome, KeyboardMode,
+    SurfaceContents, SurfaceEvent, SurfaceRequest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
@@ -265,9 +265,20 @@ impl OpenSurfaces {
         updates
     }
 
-    pub(super) fn committed(&mut self, id: SurfaceId) -> Option<ComposedFrame> {
+    pub(super) fn committed(
+        &mut self,
+        id: SurfaceId,
+        outcome: CommitOutcome,
+    ) -> Option<ComposedFrame> {
         let surface = self.view_surfaces.get_mut(&id)?;
         let StateCommit { composed, panel } = surface.finish_commit()?;
+        if outcome == CommitOutcome::AwaitsFrame {
+            self.panels.awaits_frame(id);
+            if let Some(view) = self.records.open_view_mut(id) {
+                view.invalidate();
+            }
+            return None;
+        }
         let shown = composed.map(|frame| surface.panel_content(frame.viewport.size));
         match (shown, panel) {
             (Some(content), Some(requests)) => self.panels.shown(id, content, requests),

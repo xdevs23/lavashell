@@ -131,6 +131,7 @@ impl SurfaceRecords {
                 window,
                 ..
             } => record.configure(*width, *height, *window),
+            SurfaceEvent::PanelApplied(_) => {}
             SurfaceEvent::Closed => return self.close(surface),
             SurfaceEvent::WindowLost => {
                 record.lifecycle = Lifecycle::Waiting;

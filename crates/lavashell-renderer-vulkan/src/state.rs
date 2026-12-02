@@ -17,8 +17,8 @@ use lavashell_core::prelude::{OutputInfo, OutputRequest, ScaledViewport, SceneSn
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::{PathData, select_backend};
 use lavashell_platform::{
-    Attach, Drawn, PresentFrame, Reattach, RendererSetup, StreamTask, SurfaceContents,
-    SurfaceControl, SurfaceRenderer,
+    Attach, CommitOutcome, Drawn, PresentFrame, Reattach, RendererSetup, StreamTask,
+    SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::{DamageMode, Painter, StreamBackend};
 use lavashell_store::Store;
@@ -275,7 +275,7 @@ impl<C: SurfaceControl, S: RendererStreams> SurfaceRenderer<C, VulkanWindow, S>
         &mut self,
         surface: SurfaceId,
         state: &SurfaceState,
-    ) -> Result<(), CommitError<C::Error>> {
+    ) -> Result<CommitOutcome, CommitError<C::Error>> {
         let attached = attached_mut(&mut self.surfaces, surface)?;
         (attached.control.commit_state(state)).map_err(CommitError::Control)
     }

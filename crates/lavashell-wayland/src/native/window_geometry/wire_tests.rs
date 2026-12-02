@@ -9,7 +9,7 @@ use lavashell_core::prelude::{
     Density, Dp, DpExt, FrameTime, PixelScale, Rect, ScaledViewport, Size, Viewport,
 };
 use lavashell_core::surface::{SurfaceChange, SurfaceId, SurfaceState};
-use lavashell_platform::{FrameOutcome, PresentFrame, SurfaceControl};
+use lavashell_platform::{CommitOutcome, FrameOutcome, PresentFrame, SurfaceControl};
 use sctk::reexports::client::protocol::{wl_compositor, wl_registry, wl_surface};
 use sctk::reexports::client::{Proxy, delegate_noop};
 use sctk::reexports::protocols::xdg::shell::client::{xdg_surface, xdg_wm_base};
@@ -135,7 +135,10 @@ fn the_window_geometry_of_a_frame_is_sent_before_its_frame_request_and_only_once
     assert!(sent.contains(&client.set_window_geometry(8, 8, 640, 360)));
     let again = client.present(&state)?;
     assert_eq!(client.window_geometry_requests(again), []);
-    client.control.commit_state(&state)?;
+    assert_eq!(
+        client.control.commit_state(&state)?,
+        CommitOutcome::Committed
+    );
     let committed = client.compositor.flush()?;
     assert_eq!(
         committed,
@@ -165,7 +168,8 @@ fn the_whole_surface_becomes_the_window_geometry_once_the_window_drops_its_margi
 fn a_window_geometry_committed_without_a_frame_is_sent_before_the_commit() -> Result<(), TestError>
 {
     let mut client = WindowClient::new()?;
-    client.control.commit_state(&holding(inside_margin()))?;
+    let outcome = client.control.commit_state(&holding(inside_margin()))?;
+    assert_eq!(outcome, CommitOutcome::Committed);
     assert_eq!(
         client.compositor.flush()?,
         vec![

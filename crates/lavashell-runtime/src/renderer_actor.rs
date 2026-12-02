@@ -12,8 +12,8 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_draw::PathData;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
-    Backend, Drawn, FrameOutcome, Platform, PresentFrame, Reattach, RendererBackend, RendererSetup,
-    StreamTask, SurfaceAttachment, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Backend, CommitOutcome, Drawn, FrameOutcome, Platform, PresentFrame, Reattach, RendererBackend,
+    RendererSetup, StreamTask, SurfaceAttachment, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -74,7 +74,7 @@ impl<C: SurfaceControl, B: RendererBackend<C>> Merge for RendererInput<C, B> {
 
 pub enum RendererOutput {
     Rendered(Box<Rendered>),
-    Committed(SurfaceId),
+    Committed(SurfaceId, CommitOutcome),
     Retired(SurfaceId),
     SceneWake(Option<Duration>),
 }
@@ -316,8 +316,9 @@ where
             } => Some(self.render(surface, time, scaled_viewport, &built)?),
             RendererInput::CommitState { surface, built } => {
                 let state = self.backdrop_blurs.committed_state(surface, &built.state);
-                (self.state.commit_state(surface, &state)).map_err(RendererError::CommitState)?;
-                Some(RendererOutput::Committed(surface))
+                let outcome = (self.state.commit_state(surface, &state))
+                    .map_err(RendererError::CommitState)?;
+                Some(RendererOutput::Committed(surface, outcome))
             }
             RendererInput::AdvanceScene(scaled_viewport) => {
                 let advanced = self.state.advance_scene(scaled_viewport, self.clock.now());

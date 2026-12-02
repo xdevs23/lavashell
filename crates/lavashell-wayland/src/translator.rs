@@ -11,6 +11,8 @@ mod placed_role;
 mod presentation;
 pub(crate) mod requests;
 mod seats;
+#[cfg(test)]
+mod served_translator;
 mod session_lock;
 mod state;
 mod surface_events;

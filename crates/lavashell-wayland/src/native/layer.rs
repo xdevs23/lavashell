@@ -25,6 +25,8 @@ mod focus_wire_tests;
 #[cfg(test)]
 pub(in crate::native) mod layer_client;
 #[cfg(test)]
+mod resize_wire_tests;
+#[cfg(test)]
 mod state_wire_tests;
 #[cfg(test)]
 pub(crate) mod test_error;
@@ -40,6 +42,11 @@ pub(crate) struct LayerControl {
     proxy: ZwlrLayerSurfaceV1,
     layout: ProtocolLayout,
     configures: VecDeque<LayerConfigure>,
+}
+
+pub(crate) struct PanelSync {
+    pub(crate) surface: SurfaceId,
+    pub(crate) geometry: PanelGeometry,
 }
 
 #[derive(Clone)]
@@ -82,6 +89,10 @@ impl LayerControl {
             | SurfaceChange::BlurRegion(_)
             | SurfaceChange::WindowGeometry(_) => None,
         })
+    }
+
+    pub(super) fn keeps_size(&self, next: ProtocolLayout) -> bool {
+        self.layout.same_size(next)
     }
 
     pub(super) fn send(&mut self, request: LayerRequest) {

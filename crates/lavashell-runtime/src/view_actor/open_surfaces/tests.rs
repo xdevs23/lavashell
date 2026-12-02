@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::panels::{KeyboardPolicy, PanelOptions};
-use crate::test_error::TestResult;
+use crate::test_error::{TestError, TestResult};
 use crate::test_host::empty_view;
 use lavashell_core::units::DpExt;
 use lavashell_test_fixtures::NoText;
 
-#[test]
-fn a_state_commit_before_any_composed_frame_applies_the_panel_requests_and_leaves_input_off()
--> TestResult {
+fn committing_panel() -> Result<(OpenSurfaces, SurfaceId), TestError> {
     let mut view = empty_view();
     let options = PanelOptions {
         keyboard: KeyboardPolicy::OnDemand,
@@ -32,8 +30,31 @@ fn a_state_commit_before_any_composed_frame_applies_the_panel_requests_and_leave
     if let Some(surface) = surfaces.view_surfaces.get_mut(&id) {
         surface.start_commit(requests);
     }
-    assert!(surfaces.committed(id).is_none());
+    Ok((surfaces, id))
+}
+
+#[test]
+fn a_state_commit_before_any_composed_frame_applies_the_panel_requests_and_leaves_input_off()
+-> TestResult {
+    let (mut surfaces, id) = committing_panel()?;
+    assert!(surfaces.committed(id, CommitOutcome::Committed).is_none());
     let panel = surfaces.panels.get(id);
     assert!(panel.is_some_and(|panel| panel.keyboard_granted() && !panel.input_enabled()));
+    Ok(())
+}
+
+#[test]
+fn a_state_commit_that_awaits_a_frame_leaves_the_panel_requests_pending_and_asks_for_a_frame()
+-> TestResult {
+    let (mut surfaces, id) = committing_panel()?;
+    assert!(surfaces.committed(id, CommitOutcome::AwaitsFrame).is_none());
+    let panel = surfaces.panels.get(id);
+    assert!(panel.is_some_and(|panel| !panel.keyboard_granted()));
+    let view = (surfaces.records.open_view(id)).ok_or(TestError::Missing("the panel view"))?;
+    assert!(view.needs_visual_frame());
+    let transactions: Vec<_> = (surfaces.panel_updates().into_iter())
+        .map(|(surface, update)| (surface, update.transaction))
+        .collect();
+    assert_eq!(transactions, vec![(id, Transaction::NeedsFrame)]);
     Ok(())
 }

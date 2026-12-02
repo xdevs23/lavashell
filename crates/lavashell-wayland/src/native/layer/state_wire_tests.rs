@@ -6,7 +6,7 @@ use crate::test_error::TestError;
 use lavashell_core::prelude::{
     Density, DpExt, FrameTime, PixelScale, Rect, ScaledViewport, Size, Viewport,
 };
-use lavashell_platform::{FrameOutcome, PresentFrame, SurfaceControl};
+use lavashell_platform::{CommitOutcome, FrameOutcome, PresentFrame, SurfaceControl};
 use layer_client::{LayerClient, top_bar};
 
 const ACK_CONFIGURE: u16 = zwlr_layer_surface_v1::REQ_ACK_CONFIGURE_OPCODE;
@@ -76,7 +76,7 @@ fn sends_the_surface_state_of_a_frame_before_its_frame_request_and_only_once()
         .collect();
     assert_eq!(again, vec![(surface, SET_BUFFER_SCALE), (surface, FRAME)]);
     let control = client.control.as_mut().ok_or(LayerTestError::NoLayer)?;
-    control.commit_state(&state)?;
+    assert_eq!(control.commit_state(&state)?, CommitOutcome::Committed);
     assert_eq!(
         client.flush()?,
         vec![WireMessage::new(surface, COMMIT, &[])]
@@ -143,5 +143,26 @@ fn a_layer_sends_nothing_for_a_window_geometry() -> Result<(), TestError> {
         .map(|message| (message.object, message.opcode))
         .collect();
     assert_eq!(sent, vec![(surface, SET_BUFFER_SCALE), (surface, FRAME)]);
+    Ok(())
+}
+
+#[test]
+fn a_state_commit_into_a_full_socket_leaves_its_requests_queued_for_the_next_flush()
+-> Result<(), TestError> {
+    let mut client = LayerClient::new(4)?;
+    let _layer_held_by_its_control = client.layer(top_bar(Size::ZERO)?, KeyboardMode::Off)?;
+    assert_ne!(client.flush()?, []);
+    let surface = client.surface.id().protocol_id();
+    let padding = WireMessage::new(surface, SET_BUFFER_SCALE, &[1]);
+    client.compositor.fill_requests(&padding)?;
+    let control = client.control.as_mut().ok_or(LayerTestError::NoLayer)?;
+    assert_eq!(
+        control.commit_state(&SurfaceState::default())?,
+        CommitOutcome::Committed
+    );
+    let (filled, queued): (Vec<_>, Vec<_>) =
+        (client.compositor.drain()?.into_iter()).partition(|message| *message == padding);
+    assert_ne!(filled, []);
+    assert_eq!(queued, vec![WireMessage::new(surface, COMMIT, &[])]);
     Ok(())
 }

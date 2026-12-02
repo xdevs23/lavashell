@@ -14,8 +14,8 @@ pub enum ControlError {
     BufferSize(#[source] NumberError),
     #[error("the buffer scale of a surface does not fit the protocol")]
     BufferScale(#[source] TryFromIntError),
-    #[error("the size {0:?} of a surface does not fit the viewport destination")]
-    Destination(Size),
+    #[error("the size {0:?} of a surface does not fit the protocol")]
+    SurfaceSize(Size),
     #[error("the rectangle {0:?} of a region does not fit the protocol")]
     Region(Rect),
     #[error("the layout of a layer does not fit the protocol")]
@@ -32,7 +32,7 @@ impl NamesNextStep for ControlError {
             Self::Flush(error) => next_step_after(error),
             Self::BufferSize(_)
             | Self::BufferScale(_)
-            | Self::Destination(_)
+            | Self::SurfaceSize(_)
             | Self::Region(_)
             | Self::Layout(_)
             | Self::WindowGeometry(_) => NextStep::ReportTheFailure,

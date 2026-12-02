@@ -14,6 +14,13 @@ pub struct PresentFrame<'a> {
     pub state: &'a SurfaceState,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum CommitOutcome {
+    Committed,
+    AwaitsFrame,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FrameOutcome {
     Shown,
@@ -54,8 +61,8 @@ pub trait SurfaceControl: Send + 'static {
 
     fn measured(&mut self, _render_cpu: Result<Duration, ThreadCpuClockError>) {}
 
-    fn commit_state(&mut self, _state: &SurfaceState) -> Result<(), Self::Error> {
-        Ok(())
+    fn commit_state(&mut self, _state: &SurfaceState) -> Result<CommitOutcome, Self::Error> {
+        Ok(CommitOutcome::Committed)
     }
 }
 

@@ -9,8 +9,9 @@ use lavashell_draw::{
 };
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
-    Attach, Backend, Drawn, FrameOutcome, HeadlessRendererBackend, PresentFrame, Reattach,
-    RendererBackend, RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Attach, Backend, CommitOutcome, Drawn, FrameOutcome, HeadlessRendererBackend, PresentFrame,
+    Reattach, RendererBackend, RendererSetup, StreamTask, SurfaceContents, SurfaceControl,
+    SurfaceRenderer,
 };
 use lavashell_renderer::{
     DamageMode, FramePlanError, FrameRequest, Painter, StreamFrames, SurfacePaint,
@@ -309,7 +310,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for HostRenderer<C> {
         &mut self,
         surface: SurfaceId,
         state: &SurfaceState,
-    ) -> Result<(), HostRendererError<C::Error>> {
+    ) -> Result<CommitOutcome, HostRendererError<C::Error>> {
         (self.attached(surface)?.attach.control.commit_state(state))
             .map_err(HostRendererError::CommitState)
     }

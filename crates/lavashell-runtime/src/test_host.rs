@@ -30,10 +30,10 @@ use lavashell_core::ui::Ui;
 use lavashell_core::units::{Density, Dp, DpExt};
 use lavashell_core::view::{InputEvent, TextMeasurer, View};
 use lavashell_platform::{
-    Attach, Capability, Connection, CreateRefusal, HostFacts, NoControl, OutputId, PainterSetup,
-    Platform, PlatformEvent, PlatformLinks, PlatformRequest, PresentFrame, RendererSetup,
-    SurfaceAlpha, SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec,
-    TimingEvent,
+    Attach, Capability, CommitOutcome, Connection, CreateRefusal, HostFacts, NoControl, OutputId,
+    PainterSetup, Platform, PlatformEvent, PlatformLinks, PlatformRequest, PresentFrame,
+    RendererSetup, SurfaceAlpha, SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest,
+    SurfaceSpec, TimingEvent,
 };
 use lavashell_renderer::{DamageMode, Fonts, FrameTiming, SystemFonts};
 use lavashell_test_fixtures::{FrameFailure, RecordedScene, WithoutFailures};
@@ -93,9 +93,9 @@ impl SurfaceControl for ReceivingState {
         Ok(())
     }
 
-    fn commit_state(&mut self, state: &SurfaceState) -> Result<(), Infallible> {
+    fn commit_state(&mut self, state: &SurfaceState) -> Result<CommitOutcome, Infallible> {
         let _test_reads_the_state = self.0.send(ReceivedState::Committed(state.clone()));
-        Ok(())
+        Ok(CommitOutcome::Committed)
     }
 }
 

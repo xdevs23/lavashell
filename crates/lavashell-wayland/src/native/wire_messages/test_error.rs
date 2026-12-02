@@ -16,7 +16,11 @@ pub(crate) enum WireTestError {
     ShortWord(#[from] TryFromSliceError),
     #[error("an event of the compositor could not be written")]
     WriteProtocol(#[source] io::Error),
-    #[error("an event of the compositor is longer than the protocol allows")]
+    #[error("the socket of the client could not be duplicated")]
+    DuplicateSocket(#[source] io::Error),
+    #[error("requests could not be written into the socket of the client")]
+    FillRequests(#[source] io::Error),
+    #[error("a protocol message is longer than the protocol allows")]
     EventLength(#[source] TryFromIntError),
     #[error("a global advertised by the compositor could not be bound")]
     BindGlobal(#[from] BindError),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Attach, FrameOutcome, PresentFrame, StreamTask, SurfaceControl};
+use crate::{Attach, CommitOutcome, FrameOutcome, PresentFrame, StreamTask, SurfaceControl};
 use lavashell_core::frame::{GpuFrameTime, RenderStats};
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::output::OutputInfo;
@@ -62,7 +62,7 @@ pub trait SurfaceRenderer<C: SurfaceControl, Surface, Streams> {
         &mut self,
         surface: SurfaceId,
         state: &SurfaceState,
-    ) -> Result<(), Self::CommitError>;
+    ) -> Result<CommitOutcome, Self::CommitError>;
 
     fn device_lost(&mut self) -> bool;
 }

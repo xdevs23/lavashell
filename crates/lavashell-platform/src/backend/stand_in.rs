@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Backend, HeadlessRendererBackend, RendererBackend, RendererSetup};
 use crate::{
-    Attach, Drawn, PresentFrame, Reattach, StreamTask, SurfaceContents, SurfaceControl,
-    SurfaceRenderer,
+    Attach, CommitOutcome, Drawn, PresentFrame, Reattach, StreamTask, SurfaceContents,
+    SurfaceControl, SurfaceRenderer,
 };
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
@@ -106,7 +106,11 @@ impl<C: SurfaceControl, Surface, Streams> SurfaceRenderer<C, Surface, Streams>
         match self.never {}
     }
 
-    fn commit_state(&mut self, _: SurfaceId, _: &SurfaceState) -> Result<(), Infallible> {
+    fn commit_state(
+        &mut self,
+        _: SurfaceId,
+        _: &SurfaceState,
+    ) -> Result<CommitOutcome, Infallible> {
         match self.never {}
     }
 
