@@ -2,11 +2,11 @@
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::frame_slots::FrameSlots;
 use crate::glyph_pages::SurfaceGlyphs;
+use crate::held_images::HeldImages;
 use crate::instance_space::InstanceSpace;
 use crate::pipelines::{BLUR_FORMAT, Pipelines, RenderPasses, WORKING_FORMAT};
 use crate::sampled_state::SAMPLED;
 use crate::steps::Step;
-use crate::uploaded_images::UploadedImages;
 use ash::vk;
 use lavashell_vulkan::{
     ColorFormat, Device, Framebuffer, Image, ImageDescription, ImageView, Recording, RenderPass,
@@ -36,7 +36,7 @@ pub(crate) struct SurfaceImages {
     copy: Option<ResidentTarget>,
     scratch: Option<ScratchPair>,
     glyphs: SurfaceGlyphs,
-    uploaded: UploadedImages,
+    held: HeldImages,
 }
 
 pub(crate) struct ResidentTarget {
@@ -220,7 +220,7 @@ impl SurfaceImages {
             copy: None,
             scratch: None,
             glyphs: SurfaceGlyphs::new(device)?,
-            uploaded: UploadedImages::default(),
+            held: HeldImages::default(),
         })
     }
 
@@ -330,11 +330,11 @@ impl SurfaceImages {
         &mut self.glyphs
     }
 
-    pub(crate) const fn uploaded(&self) -> &UploadedImages {
-        &self.uploaded
+    pub(crate) const fn held(&self) -> &HeldImages {
+        &self.held
     }
 
-    pub(crate) const fn uploaded_mut(&mut self) -> &mut UploadedImages {
-        &mut self.uploaded
+    pub(crate) const fn held_mut(&mut self) -> &mut HeldImages {
+        &mut self.held
     }
 }

@@ -12,6 +12,7 @@ use crate::sampled_state::SAMPLED;
 use crate::staged_uploads::{SpaceWrites, StagedUploads};
 use crate::steps::{BlurJob, Step};
 use crate::surface_state::{ResidentTarget, SurfaceImages};
+use crate::uploaded_images::{FrameImages, UploadedImages};
 use ash::vk;
 use lavashell_draw::{
     CompletedFrame, DrawError, ExecutionPlan, ExternalImageId, FrameCpuTime, FrameId, FrameMetrics,
@@ -32,6 +33,7 @@ pub(crate) struct DrawResources {
     pass_clock: Result<TimestampClock, UntimedPasses>,
     frame: FrameData,
     frame_ids: IdCounter,
+    images: UploadedImages,
 }
 
 pub(crate) struct SurfaceFrame<'surface> {
@@ -49,6 +51,7 @@ struct RecordingInputs<'frame> {
     externals: &'frame FrameExternals,
     timer: Option<Arc<GpuTimer>>,
     staged: &'frame StagedUploads<'frame>,
+    images: &'frame FrameImages,
 }
 
 struct RecordedFrame {
@@ -74,6 +77,7 @@ impl DrawResources {
             device,
             pass_clock,
             frame_ids: IdCounter::default(),
+            images: UploadedImages::default(),
         })
     }
 
@@ -115,6 +119,12 @@ impl DrawResources {
             progress,
         )?;
         let externals = bound_externals(inputs.external, &self.frame.external_uses)?;
+        let (images, image_copies) = self.images.prepare(
+            &self.device,
+            surface.images.held(),
+            &self.frame.image_uses,
+            &mut self.frame.staged_bytes,
+        )?;
         let decodes = self.frame.clear_over_host_pixels().is_some();
         let used = frame_pipelines(&self.frame.steps).chain(root.pipelines(plan, decodes));
         self.pipelines.prepare(used)?;
@@ -127,12 +137,7 @@ impl DrawResources {
         let bindings = slot.bind(&self.device, &self.pipelines, &self.frame, &space.buffer)?;
         let mut copies =
             (surface.images.glyphs_mut()).prepare(&self.device, &self.frame.mask_uploads)?;
-        copies.extend(surface.images.uploaded_mut().prepare(
-            &self.device,
-            &self.frame.image_uses,
-            &mut self.frame.staged_bytes,
-            progress,
-        )?);
+        copies.extend(image_copies);
         let space = SpaceWrites {
             space,
             writes: &self.frame.space_writes,
@@ -159,11 +164,13 @@ impl DrawResources {
             externals: &externals,
             timer,
             staged: &staged,
+            images: &images,
         };
         let frame = self.record(plan, surface, &mut root, inputs)?;
         let submitted = root.submit(frame.recorded)?;
         surface.images.glyphs_mut().commit_frame();
-        surface.images.uploaded_mut().commit_frame();
+        self.images.publish(&images);
+        surface.images.held_mut().commit_frame(&images, progress);
         surface.space.commit_frame();
         let submitted_at = ThreadCpuStamp::now();
         if root.reads_back() {
@@ -198,6 +205,7 @@ impl DrawResources {
             externals,
             timer,
             staged,
+            images,
         } = inputs;
         let record = VulkanDrawError::at(BackendStep::RecordFrame);
         let mut recording = commands.record().map_err(&record)?;
@@ -210,7 +218,7 @@ impl DrawResources {
             .flat_map(Step::runs)
             .filter_map(|run| run.mask);
         (surface.images.glyphs()).track_pages(&mut recording, uploaded_pages.chain(read_pages))?;
-        (surface.images.uploaded()).track_used(&mut recording, &self.frame.image_uses)?;
+        images.track(&mut recording)?;
         for bound in externals.values() {
             (recording.track_resident(bound.image()))
                 .and_then(|()| recording.transition(bound.image().image(), SAMPLED))
@@ -235,6 +243,7 @@ impl DrawResources {
             valid: vec![None; targets.len()],
             targets,
             images: &*surface.images,
+            uploaded: images,
             externals,
             extent: vk::Extent2D {
                 width: extent.width(),

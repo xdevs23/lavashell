@@ -12,6 +12,7 @@ mod frame_slots;
 mod frame_texture_sets;
 mod glyph_atlas_host;
 mod glyph_pages;
+mod held_images;
 mod host_target;
 mod instance_space;
 mod output_encode;

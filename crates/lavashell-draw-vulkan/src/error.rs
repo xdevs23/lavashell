@@ -95,7 +95,7 @@ pub enum VulkanDrawError {
     GlyphAtlasFull(#[from] GlyphAtlasFull),
     #[error("a draw samples the {format:?} atlas page {page}, which the surface does not hold")]
     AtlasPageNotHeld { format: AtlasFormat, page: usize },
-    #[error("a draw samples the image {image:?}, which the surface does not hold")]
+    #[error("a draw samples the image {image:?}, which the frame does not hold")]
     ImageNotHeld { image: ImageId },
     #[error("a draw samples the external image {image:?}, which the frame did not bind")]
     ExternalImageNotHeld { image: ExternalImageId },

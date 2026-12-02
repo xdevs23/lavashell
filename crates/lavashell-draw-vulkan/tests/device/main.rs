@@ -323,14 +323,22 @@ fn parity_on_target(
     scene: FrameSceneRef<'_>,
 ) -> Result<Parity, VulkanTestFailure> {
     let (plan, drawn) = draw_on_target(&mut test_device.backend, target, scene)?;
+    parity_of_drawn(scene, &plan, &drawn)
+}
+
+fn parity_of_drawn(
+    scene: FrameSceneRef<'_>,
+    plan: &ExecutionPlan,
+    drawn: &CompletedFrame,
+) -> Result<Parity, VulkanTestFailure> {
     let exact = reference_frame(ReferencePrecision::ExactF64, scene, PARITY_SPACE)?;
     let stored = reference_frame(ReferencePrecision::WorkingRgba16F, scene, PARITY_SPACE)?;
     Ok(Parity {
-        output_code_steps: max_code_steps(output_of(&drawn)?, output_of(&exact)?)?,
+        output_code_steps: max_code_steps(output_of(drawn)?, output_of(&exact)?)?,
         working: working_excess(
-            working_of(&drawn)?,
+            working_of(drawn)?,
             working_of(&stored)?,
-            &WriteCounts::of(&plan)?,
+            &WriteCounts::of(plan)?,
         ),
     })
 }

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{VulkanTestFailure, parity_with_reference, record, rect};
+use super::{
+    VulkanTestFailure, output_of, parity_of_drawn, parity_with_reference, record, rect,
+    with_test_device, working_of,
+};
 use lavashell_draw::{
-    AffineTransform, FrameSession, ImageBrush, ImageHandle, ImageSampling, ImageSource,
-    PixelExtent, PixelRect, WorkingImage, WorkingPixel,
+    AffineTransform, CanvasBackend, FramePlanner, FrameSession, HostTarget, ImageBrush,
+    ImageHandle, ImageSampling, ImageSource, OutputColorSpace, PixelExtent, PixelRect,
+    ReadbackRequest, WorkingImage, WorkingPixel,
 };
 use std::sync::Arc;
 
@@ -77,4 +81,51 @@ fn vulkan_matches_reference_on_mipmapped_image_sampling_above_and_below_full_siz
     let image = patterned_image(83, 61)?;
     let destinations = [rect(4.6, 3.2, 31.1, 22.9)?, rect(0.0, 0.0, 96.3, 70.4)?];
     sampling_parity(ImageSampling::Mipmapped, &image, destinations)
+}
+
+#[test]
+fn two_surfaces_of_one_device_draw_a_shared_image_like_the_reference_and_keep_it_once_one_retires()
+-> Result<(), VulkanTestFailure> {
+    let image = patterned_image(83, 61)?;
+    let brushes = [
+        brush(
+            &image,
+            rect(4.6, 3.2, 31.1, 22.9)?,
+            ImageSampling::Mipmapped,
+        ),
+        brush(
+            &image,
+            rect(30.0, 40.0, 126.3, 110.4)?,
+            ImageSampling::Linear,
+        ),
+    ];
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, PixelExtent::new(128, 128)?, |draft| {
+        draft.draw(|leaf| brushes.into_iter().for_each(|brush| leaf.draw_image(brush)));
+    });
+    let plan = FramePlanner::default().plan(scene)?;
+    with_test_device(|test_device| {
+        let backend: &mut dyn CanvasBackend<HostTarget> = &mut test_device.backend;
+        let space = OutputColorSpace::SrgbRgba8;
+        let request = ReadbackRequest::WorkingAndOutputPixels;
+        let mut first = HostTarget::new(scene.extent(), space);
+        let mut second = HostTarget::new(scene.extent(), space);
+        let uploading = backend.execute_plan(&mut first, &plan, request);
+        let sharing = backend.execute_plan(&mut second, &plan, request);
+        backend.retire(first.key());
+        let remaining = backend.execute_plan(&mut second, &plan, request);
+        backend.retire(second.key());
+        let (uploading, sharing, remaining) = (uploading?, sharing?, remaining?);
+        assert!(sharing.metrics.uploaded_bytes < uploading.metrics.uploaded_bytes);
+        assert_eq!(
+            remaining.metrics.uploaded_bytes,
+            sharing.metrics.uploaded_bytes
+        );
+        for drawn in [&sharing, &remaining] {
+            assert_eq!(working_of(drawn)?, working_of(&uploading)?);
+            assert_eq!(output_of(drawn)?, output_of(&uploading)?);
+        }
+        parity_of_drawn(scene, &plan, &uploading)?.assert_within_bounds("shared image");
+        Ok(())
+    })
 }

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
+use crate::held_images::HeldImages;
 use crate::pipelines::WORKING_FORMAT;
 use crate::sampled_state::SAMPLED;
 use crate::staged_uploads::{StagedBytes, StagedCopy};
+use crate::surface_state::created;
 use ash::vk;
-use lavashell_draw::{
-    DrawError, FramesInFlight, ImageHandle, ImageId, ImageSampling, PixelExtent, WorkingImage,
-};
+use lavashell_draw::{DrawError, ImageHandle, ImageId, ImageSampling, PixelExtent, WorkingImage};
 use lavashell_vulkan::{
     CopyExtent, CopyRegion, Device, ImageDescription, ImageView, Recording, ResidentImage,
 };
@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ImageLevels {
@@ -41,22 +41,25 @@ pub(crate) struct LevelPlace {
     pub(crate) extent: PixelExtent,
 }
 
-struct UploadedImage {
+pub(crate) struct UploadedImage {
     image: ResidentImage,
     view: Arc<ImageView>,
-    last_used: u64,
 }
 
-struct UnsubmittedUses {
-    progress: FramesInFlight,
-    keys: Vec<ImageKey>,
+struct ImageUpload {
+    key: ImageKey,
+    image: Arc<UploadedImage>,
 }
 
 #[derive(Default)]
 pub(crate) struct UploadedImages {
-    images: HashMap<ImageKey, UploadedImage>,
-    staged_images: Vec<ImageKey>,
-    unsubmitted_uses: Option<UnsubmittedUses>,
+    shared: HashMap<ImageKey, Weak<UploadedImage>>,
+}
+
+#[derive(Default)]
+pub(crate) struct FrameImages {
+    images: HashMap<ImageKey, Arc<UploadedImage>>,
+    uploads: Vec<ImageUpload>,
 }
 
 impl ImageLevels {
@@ -126,8 +129,7 @@ impl UploadedImage {
             },
             usage: vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
         };
-        let image = ResidentImage::new(device, &description, SAMPLED.layout)
-            .map_err(VulkanDrawError::at(BackendStep::CreateSurfaceImages))?;
+        let image = created(ResidentImage::new(device, &description, SAMPLED.layout))?;
         let mut level = Cow::Borrowed(base);
         for (number, place) in places.iter().enumerate() {
             if number > 0 {
@@ -143,67 +145,63 @@ impl UploadedImage {
             }));
         }
         Ok(Self {
-            view: ImageView::new(image.image())
-                .map_err(VulkanDrawError::at(BackendStep::CreateSurfaceImages))?,
+            view: created(ImageView::new(image.image()))?,
             image,
-            last_used: 0,
         })
     }
 }
 
 impl UploadedImages {
-    pub(crate) fn commit_frame(&mut self) {
-        self.staged_images.clear();
-        let Some(UnsubmittedUses { progress, keys }) = self.unsubmitted_uses.take() else {
-            return;
-        };
-        for key in keys {
-            if let Some(image) = self.images.get_mut(&key) {
-                image.last_used = progress.drawing();
-            }
-        }
-        (self.images).retain(|_, image| progress.may_still_read(image.last_used));
-    }
-
     pub(crate) fn prepare(
         &mut self,
         device: &Arc<Device>,
+        held: &HeldImages,
         uses: &[ImageUse],
         staged: &mut StagedBytes,
-        progress: FramesInFlight,
-    ) -> Result<Vec<StagedCopy>, DrawError> {
-        for never_uploaded in self.staged_images.drain(..) {
-            let _dropped = self.images.remove(&never_uploaded);
-        }
+    ) -> Result<(FrameImages, Vec<StagedCopy>), DrawError> {
+        self.shared.retain(|_, image| image.strong_count() > 0);
+        let mut frame = FrameImages::default();
         let mut copies = Vec::new();
         for image_use in uses {
-            if let Entry::Vacant(missing) = self.images.entry(image_use.key) {
-                self.staged_images.push(image_use.key);
-                let _staged = missing.insert(UploadedImage::stage(
-                    device,
-                    image_use,
-                    staged,
-                    &mut copies,
-                )?);
+            let key = image_use.key;
+            let Entry::Vacant(missing) = frame.images.entry(key) else {
+                continue;
+            };
+            let known = (held.image(key)).or_else(|| self.shared.get(&key).and_then(Weak::upgrade));
+            if let Some(known) = known {
+                let _held_for_the_frame = missing.insert(known);
+                continue;
             }
+            let image = Arc::new(UploadedImage::stage(
+                device,
+                image_use,
+                staged,
+                &mut copies,
+            )?);
+            frame.uploads.push(ImageUpload {
+                key,
+                image: Arc::clone(&image),
+            });
+            let _held_for_the_frame = missing.insert(image);
         }
-        self.unsubmitted_uses = Some(UnsubmittedUses {
-            progress,
-            keys: uses.iter().map(|image_use| image_use.key).collect(),
-        });
-        Ok(copies)
+        Ok((frame, copies))
     }
 
-    pub(crate) fn track_used(
-        &self,
-        recording: &mut Recording,
-        uses: &[ImageUse],
-    ) -> Result<(), VulkanDrawError> {
-        for image_use in uses {
-            let uploaded =
-                (self.images.get(&image_use.key)).ok_or(VulkanDrawError::ImageNotHeld {
-                    image: image_use.key.id,
-                })?;
+    pub(crate) fn publish(&mut self, frame: &FrameImages) {
+        for upload in &frame.uploads {
+            let shared = Arc::downgrade(&upload.image);
+            let _replaced_expired = self.shared.insert(upload.key, shared);
+        }
+    }
+}
+
+impl FrameImages {
+    pub(crate) fn images(&self) -> impl Iterator<Item = (&ImageKey, &Arc<UploadedImage>)> {
+        self.images.iter()
+    }
+
+    pub(crate) fn track(&self, recording: &mut Recording) -> Result<(), VulkanDrawError> {
+        for uploaded in self.images.values() {
             (recording.track_resident(&uploaded.image))
                 .map_err(VulkanDrawError::at(BackendStep::RecordFrame))?;
         }

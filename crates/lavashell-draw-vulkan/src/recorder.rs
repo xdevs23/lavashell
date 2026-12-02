@@ -14,6 +14,7 @@ use crate::steps::{
 };
 use crate::surface_state::{ScratchPair, SurfaceImages, TargetImage};
 use crate::target_copy::CopyPass;
+use crate::uploaded_images::FrameImages;
 use ash::vk;
 use lavashell_draw::{PixelRange, WorkingTargetId};
 use lavashell_vulkan::{
@@ -27,6 +28,7 @@ pub(crate) struct Recorder<'frame> {
     pub(crate) bindings: FrameBindings,
     pub(crate) targets: Vec<&'frame TargetImage>,
     pub(crate) images: &'frame SurfaceImages,
+    pub(crate) uploaded: &'frame FrameImages,
     pub(crate) externals: &'frame FrameExternals,
     pub(crate) valid: Vec<Option<PixelRange>>,
     pub(crate) extent: vk::Extent2D,
@@ -381,13 +383,13 @@ impl<'frame> Recorder<'frame> {
         let Some(layout) = TextureLayout::of(run) else {
             return Ok(None);
         };
-        let (images, externals) = (self.images, self.externals);
+        let (images, uploaded, externals) = (self.images, self.uploaded, self.externals);
         let mask = (run.mask)
             .map(|page| images.glyphs().view(page))
             .transpose()?;
         let image = match &run.image {
             Some(ImageTexture::Uploaded(image)) => {
-                Some(SampledImage::Uploaded(images.uploaded().view(*image)?))
+                Some(SampledImage::Uploaded(uploaded.view(*image)?))
             }
             Some(ImageTexture::External { image, .. }) => {
                 let bound = (externals.get(image)).ok_or_else(|| {
