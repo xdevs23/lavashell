@@ -8,6 +8,7 @@ use crate::{
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::num::NonZeroU32;
+use std::ops::Range;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +16,18 @@ pub struct PushConstantRange {
     pub stages: ShaderStages,
     pub offset: u32,
     pub size: NonZeroU32,
+}
+
+impl PushConstantRange {
+    fn bytes(self) -> Range<u64> {
+        let offset = u64::from(self.offset);
+        offset..offset + u64::from(self.size.get())
+    }
+
+    fn shares_bytes_with(self, other: Self) -> bool {
+        let (own, other) = (self.bytes(), other.bytes());
+        own.start < other.end && other.start < own.end
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +91,8 @@ pub enum PipelineError {
     },
     #[error("two push constant ranges share the {0:?} stage")]
     SharedPushConstantStage(ShaderStage),
+    #[error("the push constant ranges from offset {first} and from offset {second} share bytes")]
+    SharedPushConstantBytes { first: u32, second: u32 },
     #[error("the pipeline layout has {count} set layouts, but the device binds at most {maximum}")]
     SetCount { count: usize, maximum: u32 },
     #[error(
@@ -167,6 +182,7 @@ impl PipelineLayout {
         }) {
             return Err(PipelineError::SharedPushConstantStage(stage).into());
         }
+        require_disjoint_push_constant_bytes(&push_constants)?;
         let maximum = limits.max_bound_descriptor_sets;
         if exceeds(set_layouts.len(), maximum) {
             let count = set_layouts.len();
@@ -191,8 +207,8 @@ impl PipelineLayout {
             .push_constant_ranges(&ranges);
         // SAFETY: ash 0.38 offers vkCreatePipelineLayout only as an unsafe function. The device exists as long as its
         // `Arc`, and the set layouts belong to it. Every push constant range has a size above zero, is aligned to 4
-        // bytes and ends inside the limit of the device. No two ranges share a stage. The set layouts and their
-        // descriptors stay inside the limits of the device.
+        // bytes and ends inside the limit of the device. No two ranges share a stage or a byte. The set layouts and
+        // their descriptors stay inside the limits of the device.
         let handle = unsafe { device.ash().create_pipeline_layout(&info, None) }
             .map_err(PipelineError::CreateLayout)?;
         Ok(Arc::new(Self {
@@ -433,6 +449,7 @@ impl NamesNextStep for PipelineError {
             Self::BlendFormat(_) | Self::NoPipeline => NextStep::UpdateGraphicsDriver,
             Self::PushConstantRange { .. }
             | Self::SharedPushConstantStage(_)
+            | Self::SharedPushConstantBytes { .. }
             | Self::SetCount { .. }
             | Self::StageDescriptors { .. }
             | Self::LayoutDescriptors { .. }
@@ -442,6 +459,21 @@ impl NamesNextStep for PipelineError {
             | Self::VertexInput(_)
             | Self::FragmentInput(_) => NextStep::ReportTheFailure,
         }
+    }
+}
+
+fn require_disjoint_push_constant_bytes(ranges: &[PushConstantRange]) -> Result<(), PipelineError> {
+    let shared = (ranges.iter().enumerate())
+        .flat_map(|(index, first)| {
+            (ranges.iter().skip(index + 1)).map(move |second| (first, second))
+        })
+        .find(|&(first, second)| first.shares_bytes_with(*second));
+    match shared {
+        Some((first, second)) => Err(PipelineError::SharedPushConstantBytes {
+            first: first.offset,
+            second: second.offset,
+        }),
+        None => Ok(()),
     }
 }
 

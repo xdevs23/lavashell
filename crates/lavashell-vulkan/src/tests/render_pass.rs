@@ -186,11 +186,19 @@ impl Fixture {
         &self,
         layout: &Arc<DescriptorSetLayout>,
     ) -> Result<Arc<DescriptorSet>, TestError> {
+        self.color_set(layout, [1.0, 1.0, 0.0, 1.0])
+    }
+
+    fn color_set(
+        &self,
+        layout: &Arc<DescriptorSetLayout>,
+        color: [f32; 4],
+    ) -> Result<Arc<DescriptorSet>, TestError> {
         let uses = BufferUses::new([BufferUse::Storage]);
-        let yellow = host_buffer(&self.device, 16, uses, BufferMemoryKind::HostUpload)?;
-        yellow.write(0, &bytes_of([1.0, 1.0, 0.0, 1.0]))?;
+        let stored = host_buffer(&self.device, 16, uses, BufferMemoryKind::HostUpload)?;
+        stored.write(0, &bytes_of(color))?;
         let mut set = DescriptorPool::new(layout, NonZeroU32::MIN)?.allocate()?;
-        set.write_storage_buffer(0, &yellow)?;
+        set.write_storage_buffer(0, &stored)?;
         Ok(Arc::new(set))
     }
 
@@ -534,6 +542,145 @@ fn a_draw_fails_before_the_render_pass_binds_the_sets_of_the_pipeline() -> Resul
         },
     )?;
     assert!(matches!(refused, Error::Pass(PassError::SetsUnbound)));
+    Ok(())
+}
+
+fn column(x: i32) -> vk::Rect2D {
+    vk::Rect2D {
+        offset: vk::Offset2D { x, y: 0 },
+        extent: vk::Extent2D {
+            width: 1,
+            height: 4,
+        },
+    }
+}
+
+#[test]
+fn a_draw_after_binding_the_bound_pipeline_again_keeps_its_sets_and_push_constants()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (pipeline, layout) = fixture.masked()?;
+    let set = fixture.yellow_set(&layout)?;
+    let mut recording = Commands::new(&fixture.device)?.record()?;
+    recording.discard(&fixture.image, vk::ImageLayout::GENERAL)?;
+    recording.record_cleared_render_pass(&fixture.framebuffer, unorm(GREEN), |drawing| {
+        drawing.set_scissor(vk::Rect2D::default().extent(vk::Extent2D {
+            width: 2,
+            height: 4,
+        }))?;
+        drawing.bind_pipeline(&pipeline)?;
+        drawing.bind_descriptor_sets(&[&set])?;
+        drawing.push_constants(ShaderStage::Fragment, &bytes_of([1.0, 0.0, 1.0, 1.0]))?;
+        drawing.draw(6, 1, 0)?;
+        drawing.set_scissor(right_half())?;
+        drawing.bind_pipeline(&pipeline)?;
+        drawing.draw(6, 1, 0)
+    })?;
+    let expected = [RED.repeat(8), GREEN.repeat(8)].concat();
+    assert_eq!(read_back(recording, &fixture.image)?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_draw_after_binding_another_pipeline_fails_until_the_render_pass_binds_its_sets_again()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (pipeline, layout) = fixture.masked()?;
+    let other = fixture.masked_with(&layout)?;
+    let set = fixture.yellow_set(&layout)?;
+    let red_only = bytes_of([1.0, 0.0, 1.0, 1.0]);
+    let refused = fixture.refusal(
+        |_| Ok(()),
+        |drawing| {
+            drawing.bind_pipeline(&pipeline)?;
+            drawing.bind_descriptor_sets(&[&set])?;
+            drawing.push_constants(ShaderStage::Fragment, &red_only)?;
+            drawing.draw(6, 1, 0)?;
+            drawing.bind_pipeline(&other)?;
+            drawing.push_constants(ShaderStage::Fragment, &red_only)?;
+            drawing.draw(6, 1, 0)
+        },
+    )?;
+    assert!(matches!(refused, Error::Pass(PassError::SetsUnbound)));
+    let mut recording = Commands::new(&fixture.device)?.record()?;
+    recording.discard(&fixture.image, vk::ImageLayout::GENERAL)?;
+    recording.record_cleared_render_pass(&fixture.framebuffer, unorm(GREEN), |drawing| {
+        for bound in [&pipeline, &other] {
+            drawing.bind_pipeline(bound)?;
+            drawing.bind_descriptor_sets(&[&set])?;
+            drawing.push_constants(ShaderStage::Fragment, &red_only)?;
+            drawing.draw(6, 1, 0)?;
+        }
+        Ok(())
+    })?;
+    let expected = [RED.repeat(8), GREEN.repeat(8)].concat();
+    assert_eq!(read_back(recording, &fixture.image)?, expected);
+    Ok(())
+}
+
+#[test]
+fn each_draw_sees_the_bytes_pushed_last_when_equal_and_changed_pushes_alternate()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (pipeline, layout) = fixture.masked()?;
+    let set = fixture.yellow_set(&layout)?;
+    let red_only = bytes_of([1.0, 0.0, 1.0, 1.0]);
+    let green_only = bytes_of([0.0, 1.0, 1.0, 1.0]);
+    let mut recording = Commands::new(&fixture.device)?.record()?;
+    recording.discard(&fixture.image, vk::ImageLayout::GENERAL)?;
+    recording.record_cleared_render_pass(&fixture.framebuffer, unorm(BLUE), |drawing| {
+        drawing.bind_pipeline(&pipeline)?;
+        drawing.bind_descriptor_sets(&[&set])?;
+        for (x, mask) in (0..).zip([&red_only, &red_only, &green_only, &red_only]) {
+            drawing.set_scissor(column(x))?;
+            drawing.bind_pipeline(&pipeline)?;
+            drawing.bind_descriptor_sets(&[&set])?;
+            drawing.push_constants(ShaderStage::Fragment, mask)?;
+            drawing.draw(6, 1, 0)?;
+        }
+        Ok(())
+    })?;
+    let top_row = [RED, RED, GREEN, RED].concat();
+    let expected = [top_row.repeat(2), BLUE.repeat(8)].concat();
+    assert_eq!(read_back(recording, &fixture.image)?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_draw_that_changes_only_a_later_set_keeps_the_earlier_sets_and_sees_each_change()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let (colored, unread) = (fixture.storage_layout()?, fixture.storage_layout()?);
+    let pipeline = fixture.pipeline(
+        &fixture.pass,
+        vec![colored.clone(), unread.clone()],
+        vec![mask_range()?],
+        "masked",
+    )?;
+    let yellow = fixture.yellow_set(&colored)?;
+    let cyan = fixture.color_set(&colored, [0.0, 1.0, 1.0, 1.0])?;
+    let [first, second] = [fixture.yellow_set(&unread)?, fixture.yellow_set(&unread)?];
+    let mut recording = Commands::new(&fixture.device)?.record()?;
+    recording.discard(&fixture.image, vk::ImageLayout::GENERAL)?;
+    recording.record_cleared_render_pass(&fixture.framebuffer, unorm(GREEN), |drawing| {
+        drawing.bind_pipeline(&pipeline)?;
+        drawing.push_constants(ShaderStage::Fragment, &bytes_of([1.0, 0.0, 1.0, 1.0]))?;
+        let columns = [
+            [&yellow, &first],
+            [&yellow, &second],
+            [&cyan, &second],
+            [&yellow, &first],
+        ];
+        for (x, sets) in (0..).zip(columns) {
+            drawing.set_scissor(column(x))?;
+            drawing.bind_descriptor_sets(&sets)?;
+            drawing.draw(6, 1, 0)?;
+        }
+        Ok(())
+    })?;
+    let top_row = [RED, RED, BLUE, RED].concat();
+    let expected = [top_row.repeat(2), GREEN.repeat(8)].concat();
+    assert_eq!(read_back(recording, &fixture.image)?, expected);
     Ok(())
 }
 

@@ -4,7 +4,7 @@ use super::{Commands, ImageState, QueueFamily, Recording, TrackedImages};
 use crate::descriptor::DescriptorResource;
 use crate::{
     Buffer, DescriptorSet, Error, Framebuffer, GraphicsPipeline, Image, KeepAlive, PassError,
-    RenderTargetFramebuffer, SampledLayout, ShaderStage, ShaderStages,
+    PushConstantRange, RenderTargetFramebuffer, SampledLayout, ShaderStage, ShaderStages,
 };
 use ash::vk;
 use std::sync::Arc;
@@ -21,8 +21,13 @@ pub struct RenderPassRecording<'a> {
 
 struct BoundPipeline {
     pipeline: Arc<GraphicsPipeline>,
-    sets_bound: bool,
-    pushed: ShaderStages,
+    sets: Option<Vec<Arc<DescriptorSet>>>,
+    pushed: Vec<PushedRange>,
+}
+
+struct PushedRange {
+    range: PushConstantRange,
+    bytes: Option<Vec<u8>>,
 }
 
 impl Recording {
@@ -168,6 +173,9 @@ impl RenderPassRecording<'_> {
     }
 
     pub fn bind_pipeline(&mut self, pipeline: &Arc<GraphicsPipeline>) -> Result<(), Error> {
+        if (self.pipeline.as_ref()).is_some_and(|bound| Arc::ptr_eq(&bound.pipeline, pipeline)) {
+            return Ok(());
+        }
         let pass = self.framebuffer.render_pass();
         pass.device()
             .require_same_device(pipeline.render_pass().device())?;
@@ -188,11 +196,7 @@ impl RenderPassRecording<'_> {
             (self.device()).cmd_bind_pipeline(self.commands.buffer, bind_point, pipeline.handle());
         };
         self.kept_alive.push(pipeline.clone());
-        self.pipeline = Some(BoundPipeline {
-            pipeline: pipeline.clone(),
-            sets_bound: pipeline.layout().set_layouts().is_empty(),
-            pushed: ShaderStages::default(),
-        });
+        self.pipeline = Some(BoundPipeline::new(pipeline));
         Ok(())
     }
 
@@ -204,7 +208,12 @@ impl RenderPassRecording<'_> {
             let (sets, layouts) = (sets.len(), layouts.len());
             return Err(PassError::SetCount { sets, layouts }.into());
         }
-        for (index, (set, expected)) in sets.iter().zip(layouts).enumerate() {
+        let kept = self.bound()?.leading_sets_bound(sets);
+        let Some(first_set) = (0_u32..).take(sets.len()).nth(kept) else {
+            return Ok(());
+        };
+        let changed = || sets.iter().zip(layouts).enumerate().skip(kept);
+        for (index, (set, expected)) in changed() {
             if !Arc::ptr_eq(set.layout(), expected) {
                 return Err(PassError::SetLayout(index).into());
             }
@@ -216,7 +225,7 @@ impl RenderPassRecording<'_> {
                 .into());
             }
         }
-        for (index, set) in sets.iter().enumerate() {
+        for (index, (set, _)) in changed() {
             for (binding, resource) in set.resources() {
                 match resource {
                     DescriptorResource::Image(view, layout) => {
@@ -227,54 +236,64 @@ impl RenderPassRecording<'_> {
                 }
             }
         }
-        let handles = sets.iter().map(|set| set.handle()).collect::<Vec<_>>();
+        let handles = changed()
+            .map(|(_, (set, _))| set.handle())
+            .collect::<Vec<_>>();
         let bind_point = vk::PipelineBindPoint::GRAPHICS;
         // SAFETY: ash 0.38 offers vkCmdBindDescriptorSets only as an unsafe function. The command buffer is recording.
-        // The sets come from the set layouts of the bound pipeline, in their order from set 0, and every binding of
-        // each set was written. Every sampled image is in the layout that its set names, and earlier writes to it are
-        // ordered before the pass. The recording has an `Arc` of each set, each set has an `Arc` of each of its
-        // resources, and no set can be written while such an `Arc` exists.
+        // The sets come from the set layouts of the bound pipeline, in their order from `first_set`, and every binding
+        // of each set was written. The sets below `first_set` were bound earlier in this pass with this pipeline, so
+        // they stay bound through the same pipeline layout. Every sampled image is in the layout that its set names,
+        // and earlier writes to it are ordered before the pass, which records no transition. The recording has an
+        // `Arc` of each set, each set has an `Arc` of each of its resources, and no set can be written while such an
+        // `Arc` exists.
         unsafe {
             (self.device()).cmd_bind_descriptor_sets(
                 self.commands.buffer,
                 bind_point,
                 layout.handle(),
-                0,
+                first_set,
                 &handles,
                 &[],
             );
         };
-        let sets = sets.iter().map(|set| -> KeepAlive { (*set).clone() });
-        self.kept_alive.extend(sets);
-        self.bound()?.sets_bound = true;
+        let kept_alive = changed().map(|(_, (set, _))| -> KeepAlive { (*set).clone() });
+        self.kept_alive.extend(kept_alive);
+        let bound_sets = self.bound()?.sets.get_or_insert_with(Vec::new);
+        bound_sets.truncate(kept);
+        bound_sets.extend(changed().map(|(_, (set, _))| Arc::clone(set)));
         Ok(())
     }
 
     pub fn push_constants(&mut self, stage: ShaderStage, bytes: &[u8]) -> Result<(), Error> {
-        let pipeline = self.bound()?.pipeline.clone();
-        let layout = pipeline.layout();
-        let range = (layout.push_constants().iter())
-            .find(|range| range.stages.contains(stage))
+        let bound = self.pipeline.as_mut().ok_or(PassError::WithoutPipeline)?;
+        let pushed = (bound.pushed.iter_mut())
+            .find(|pushed| pushed.range.stages.contains(stage))
             .ok_or(PassError::PushConstantStage(stage))?;
+        let range = pushed.range;
         if usize::try_from(range.size.get()).ok() != Some(bytes.len()) {
             let expected = range.size;
             let actual = bytes.len();
             return Err(PassError::PushConstantLength { expected, actual }.into());
         }
+        if pushed.bytes.as_deref() == Some(bytes) {
+            return Ok(());
+        }
         // SAFETY: ash 0.38 offers vkCmdPushConstants only as an unsafe function. The command buffer is recording. The
-        // layout of the bound pipeline has this range, and the bytes fill it exactly. No other range shares a stage
-        // with it.
+        // layout of the bound pipeline has this range, and the bytes fill it exactly. No other range shares a stage or
+        // a byte with it.
         unsafe {
-            (self.device()).cmd_push_constants(
+            (self.commands.device().ash()).cmd_push_constants(
                 self.commands.buffer,
-                layout.handle(),
+                bound.pipeline.layout().handle(),
                 range.stages.flags(),
                 range.offset,
                 bytes,
             );
         };
-        let bound = self.bound()?;
-        bound.pushed = bound.pushed.union(range.stages);
+        let held = pushed.bytes.get_or_insert_with(Vec::new);
+        held.clear();
+        held.extend_from_slice(bytes);
         Ok(())
     }
 
@@ -285,12 +304,12 @@ impl RenderPassRecording<'_> {
         first_instance: u32,
     ) -> Result<(), Error> {
         let bound = self.bound()?;
-        if !bound.sets_bound {
+        if bound.sets.is_none() {
             return Err(PassError::SetsUnbound.into());
         }
-        let missing = (bound.pipeline.layout().push_constants().iter())
-            .flat_map(|range| range.stages.iter())
-            .filter(|stage| !bound.pushed.contains(*stage))
+        let missing = (bound.pushed.iter())
+            .filter(|pushed| pushed.bytes.is_none())
+            .flat_map(|pushed| pushed.range.stages.iter())
             .collect::<ShaderStages>();
         if !missing.is_empty() {
             return Err(PassError::PushConstantsMissing(missing).into());
@@ -351,6 +370,28 @@ impl RenderPassRecording<'_> {
 
     fn device(&self) -> &ash::Device {
         self.commands.device().ash()
+    }
+}
+
+impl BoundPipeline {
+    fn new(pipeline: &Arc<GraphicsPipeline>) -> Self {
+        let layout = pipeline.layout();
+        let pushed = (layout.push_constants().iter())
+            .map(|&range| PushedRange { range, bytes: None })
+            .collect();
+        Self {
+            pipeline: Arc::clone(pipeline),
+            sets: layout.set_layouts().is_empty().then(Vec::new),
+            pushed,
+        }
+    }
+
+    fn leading_sets_bound(&self, sets: &[&Arc<DescriptorSet>]) -> usize {
+        self.sets.as_deref().map_or(0, |bound| {
+            (bound.iter().zip(sets))
+                .take_while(|(bound, set)| Arc::ptr_eq(bound, set))
+                .count()
+        })
     }
 }
 

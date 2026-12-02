@@ -335,6 +335,36 @@ fn a_pipeline_layout_fails_for_two_push_constant_ranges_of_one_stage() -> Result
 }
 
 #[test]
+fn a_pipeline_layout_fails_for_push_constant_ranges_of_two_stages_that_share_bytes()
+-> Result<(), TestError> {
+    let device = device()?;
+    let vertex = PushConstantRange {
+        offset: 8,
+        ..one(ShaderStage::Vertex, 0)?
+    };
+    let ranges = vec![one(ShaderStage::Fragment, 0)?, vertex];
+    let created = PipelineLayout::new(&device, Vec::new(), ranges);
+    assert!(matches!(
+        created,
+        Err(Error::Pipeline(PipelineError::SharedPushConstantBytes {
+            first: 0,
+            second: 8
+        }))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_layout_keeps_push_constant_ranges_of_two_stages_where_one_ends_at_the_other()
+-> Result<(), TestError> {
+    let device = device()?;
+    let ranges = vec![one(ShaderStage::Fragment, 0)?, one(ShaderStage::Vertex, 1)?];
+    let created = PipelineLayout::new(&device, Vec::new(), ranges.clone())?;
+    assert_eq!(created.push_constants(), ranges);
+    Ok(())
+}
+
+#[test]
 fn a_pipeline_layout_fails_for_more_set_layouts_than_the_device_binds() -> Result<(), TestError> {
     let fixture = fixture()?;
     let maximum = fixture
