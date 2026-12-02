@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::frames::{ComposedFrame, FrameStart, StateCommit, ViewSurface};
-use super::panels::configured_length;
 use crate::background_blur::BackgroundBlur;
 use crate::focus_grab::{self, FocusGrabs};
-use crate::panels::{ContentState, Panel, PanelRecords, PanelRequests, PanelUpdate, Transaction};
+use crate::panels::{
+    ContentState, Panel, PanelFit, PanelRecords, PanelRequests, PanelUpdate, Transaction,
+};
 use crate::scheduler::{SchedulerInput, ViewState};
 use crate::shape::{SurfaceShape, WindowShape};
 use crate::surface_records::{self, SurfaceRecords};
@@ -85,23 +86,27 @@ impl OpenSurfaces {
     }
 
     pub(super) fn handle_event(&mut self, id: SurfaceId, event: SurfaceEvent) {
-        let requested = self.panels.get(id).map(Panel::geometry);
-        let event = match (event, requested) {
-            (
+        let event = match event {
+            SurfaceEvent::Configured {
+                width,
+                height,
+                token,
+                window,
+            } => {
+                let (width, height) = self.panels.configured(id, width, height);
                 SurfaceEvent::Configured {
                     width,
                     height,
                     token,
                     window,
-                },
-                Some(geometry),
-            ) => SurfaceEvent::Configured {
-                width: configured_length(width, geometry.horizontal()),
-                height: configured_length(height, geometry.vertical()),
-                token,
-                window,
-            },
-            (event, _) => event,
+                }
+            }
+            SurfaceEvent::PanelApplied(geometry) => {
+                self.panels.applied_by_compositor(id, geometry);
+                let _resized_view_waits_for_a_frame = self.fit_panel(id);
+                return;
+            }
+            event => event,
         };
         self.requests.extend(self.records.handle(id, &event));
     }
@@ -236,33 +241,57 @@ impl OpenSurfaces {
         self.panels.update(id)
     }
 
-    pub(super) fn panel_updates(&mut self) -> Vec<(SurfaceId, PanelUpdate)> {
-        let mut updates = Vec::new();
-        for (&id, surface) in &self.view_surfaces {
-            if self.panels.get(id).is_none() {
-                continue;
+    pub(super) fn fit_panel(&mut self, id: SurfaceId) -> PanelFit {
+        let resized = (self.records.open_viewport(id))
+            .and_then(|viewport| self.panels.resized(id, viewport.size));
+        match resized {
+            Some(size) => {
+                self.records.resize(id, size);
+                PanelFit::Resized
             }
-            let Some(scaled_viewport) = self.records.open_scaled_viewport(id) else {
-                continue;
-            };
-            let Some(view) = self.records.open_view_mut(id) else {
-                continue;
-            };
-            let content = if surface.needs_visual_frame(view) {
-                ContentState::Stale
-            } else {
-                match surface.contents(scaled_viewport) {
-                    SurfaceContents::Current => ContentState::Current,
-                    SurfaceContents::Outdated => ContentState::Stale,
-                }
-            };
-            let update = self.panels.update_transaction(id, content);
-            if update.transaction == Transaction::NeedsFrame {
-                view.invalidate();
-            }
-            updates.push((id, update));
+            None => PanelFit::Kept,
         }
-        updates
+    }
+
+    pub(super) fn panel_updates(&mut self) -> Vec<(SurfaceId, PanelUpdate)> {
+        let panels: Vec<_> = (self.view_surfaces.keys().copied())
+            .filter(|&id| self.panels.get(id).is_some() && self.records.is_open(id))
+            .collect();
+        (panels.into_iter())
+            .map(|id| (id, self.update_panel_transaction(id)))
+            .collect()
+    }
+
+    fn update_panel_transaction(&mut self, id: SurfaceId) -> PanelUpdate {
+        let keyboard = self.panels.update(id);
+        let content = self.panel_content(id);
+        let transaction = self.panels.transaction(id, content);
+        if transaction == Transaction::NeedsFrame
+            && let Some(view) = self.records.open_view_mut(id)
+        {
+            view.invalidate();
+        }
+        PanelUpdate {
+            keyboard,
+            transaction,
+        }
+    }
+
+    fn panel_content(&self, id: SurfaceId) -> ContentState {
+        let surface = self.view_surfaces.get(&id);
+        let shown = (surface.zip(self.records.open_view(id)))
+            .zip(self.records.open_scaled_viewport(id))
+            .is_some_and(|((surface, view), scaled_viewport)| {
+                let size = scaled_viewport.viewport.size;
+                !surface.needs_visual_frame(view)
+                    && surface.contents(scaled_viewport) == SurfaceContents::Current
+                    && self.panels.resized(id, size).is_none()
+            });
+        if shown {
+            ContentState::Current
+        } else {
+            ContentState::Stale
+        }
     }
 
     pub(super) fn committed(

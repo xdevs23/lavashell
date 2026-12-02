@@ -3,7 +3,9 @@ use super::*;
 use crate::layer_surface::LayerSurface;
 use crate::panels::Panel;
 use crate::test_error::{TestError, TestResult};
-use lavashell_core::panel::{ContentSize, ExclusiveZone, Extent, LayerLayout, LayerMargins};
+use lavashell_core::panel::{
+    AxisPlacement, ContentSize, ExclusiveZone, Extent, LayerLayout, LayerMargins,
+};
 use lavashell_core::reactive::State;
 use lavashell_core::units::DpExt;
 use lavashell_core::view::View;
@@ -52,23 +54,5 @@ fn an_axis_that_fills_opens_at_one_logical_pixel() -> TestResult {
         opening_size(geometry(bar)?),
         Size::new(OPENING_LENGTH, 30.dp())
     );
-    Ok(())
-}
-
-#[test]
-fn an_axis_left_to_the_panel_by_a_configure_takes_the_length_requested_along_it() -> TestResult {
-    let requested = geometry(layout(
-        AxisPlacement::Fill,
-        AxisPlacement::Start(Extent::dp(400.dp())?),
-    ))?;
-    let vertical = requested.vertical();
-    let horizontal = requested.horizontal();
-    assert_eq!(configured_length(None, vertical), Some(400.dp()));
-    assert_eq!(configured_length(Some(380.dp()), vertical), Some(380.dp()));
-    assert_eq!(
-        configured_length(Some(1920.dp()), horizontal),
-        Some(1920.dp())
-    );
-    assert_eq!(configured_length(None, horizontal), None);
     Ok(())
 }

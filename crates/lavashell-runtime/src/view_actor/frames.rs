@@ -3,7 +3,7 @@ use super::open_surfaces::OpenSurfaces;
 use super::{ViewActor, send_request};
 
 use crate::frame_report::{FrameReport, Submission};
-use crate::panels::{PanelContent, PanelRequests};
+use crate::panels::{PanelContent, PanelFit, PanelRequests};
 use crate::renderer_actor::{Rendered, RendererInput};
 use crate::scene_pipeline::{FrameStatus, SceneSink};
 use crate::scheduler::{FrameKind, FrameSequence, SchedulerInput};
@@ -224,7 +224,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let cpu = self.observers.start_reported_cpu_time();
         let (change, window) = self.compose_fitted_view(id, timing, actions)?;
         self.show_changed_cursors(id)?;
-        self.update_panel_after_compose(id, change)?;
+        self.update_panel_after_compose(id, change, timing, actions)?;
         let shape_changes = self.update_shape(id)?;
         let window_geometry = window.map(SurfaceChange::WindowGeometry);
         let sequence = Some(FrameSequence(timing.sequence));
@@ -313,6 +313,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
         &mut self,
         id: SurfaceId,
         change: ViewChange,
+        timing: FrameTime,
+        actions: &mut ActionBatch,
     ) -> Result<(), ViewError> {
         if change == ViewChange::Changed {
             self.surfaces
@@ -321,6 +323,9 @@ impl<P: RenderedPlatform> ViewActor<P> {
         if let Some(keyboard) = self.surfaces.update_panel(id) {
             let request = PanelRequest::SetKeyboard(id, keyboard);
             send_request(&self.requests, PlatformRequest::Panel(request))?;
+        }
+        if self.surfaces.fit_panel(id) == PanelFit::Resized {
+            let _resized_view_is_changed = self.compose_view(id, timing, actions)?;
         }
         Ok(())
     }

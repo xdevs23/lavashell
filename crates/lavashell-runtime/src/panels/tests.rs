@@ -40,6 +40,13 @@ fn requests(records: &PanelRecords) -> Result<PanelRequests, PanelsTestError> {
     (records.requests(PANEL, &state)).ok_or(PanelsTestError::NoPanel)
 }
 
+fn update_transaction(records: &mut PanelRecords, content: ContentState) -> PanelUpdate {
+    PanelUpdate {
+        keyboard: records.update(PANEL),
+        transaction: records.transaction(PANEL, content),
+    }
+}
+
 fn show(records: &mut PanelRecords, size: Size) -> TestResult {
     let applied = requests(records)?;
     records.shown(PANEL, PanelContent { size, input: true }, applied);
@@ -136,22 +143,22 @@ fn a_change_commits_at_once_only_while_the_host_shows_the_current_content() -> T
     open(&mut records, options, &mut view)?;
     show(&mut records, Size::new(500.dp(), 40.dp()))?;
     active.set(true);
-    let waiting = records.update_transaction(PANEL, ContentState::Stale);
+    let waiting = update_transaction(&mut records, ContentState::Stale);
     let enable = PanelUpdate {
         keyboard: Some(KeyboardMode::OnDemand),
         transaction: Transaction::NeedsFrame,
     };
     assert_eq!(waiting, enable);
     assert!(!panel(&records)?.keyboard_granted());
-    let committed = records.update_transaction(PANEL, ContentState::Current);
+    let committed = update_transaction(&mut records, ContentState::Current);
     assert_eq!(committed.transaction, Transaction::Committed);
     assert_eq!(committed.keyboard, None);
     assert!(!panel(&records)?.keyboard_granted());
-    let running = records.update_transaction(PANEL, ContentState::Current);
+    let running = update_transaction(&mut records, ContentState::Current);
     assert_eq!(running.transaction, Transaction::Committing);
     records.committed(PANEL, requests(&records)?);
     assert!(panel(&records)?.keyboard_granted());
-    let settled = records.update_transaction(PANEL, ContentState::Current);
+    let settled = update_transaction(&mut records, ContentState::Current);
     assert_eq!(settled.transaction, Transaction::Settled);
     assert_eq!(settled.keyboard, None);
     Ok(())
@@ -168,7 +175,7 @@ fn a_forgotten_panel_makes_no_requests() -> TestResult {
     open(&mut records, options, &mut view)?;
     records.forget(PANEL);
     assert!(records.get(PANEL).is_none());
-    let settled = records.update_transaction(PANEL, ContentState::Current);
+    let settled = update_transaction(&mut records, ContentState::Current);
     assert_eq!(settled.transaction, Transaction::Settled);
     assert_eq!(settled.keyboard, None);
     Ok(())
@@ -188,7 +195,7 @@ fn a_layout_change_below_half_a_dp_reaches_the_host_as_no_change() -> TestResult
     show(&mut records, Size::new(500.dp(), 40.dp()))?;
     let nudged = FiniteDp::try_new(0.2.dp())?;
     layout.update(|layout| layout.margins.top = nudged);
-    let settled = records.update_transaction(PANEL, ContentState::Stale);
+    let settled = update_transaction(&mut records, ContentState::Stale);
     assert_eq!(settled.transaction, Transaction::Settled);
     assert_eq!(settled.keyboard, None);
     assert!(panel(&records)?.keyboard_granted());
@@ -210,11 +217,11 @@ fn a_commit_that_applies_an_older_geometry_leaves_the_panel_waiting() -> TestRes
     let before_move = requests(&records)?;
     let top = FiniteDp::try_new(3.dp())?;
     layout.update(|layout| layout.margins.top = top);
-    let moved = records.update_transaction(PANEL, ContentState::Current);
+    let moved = update_transaction(&mut records, ContentState::Current);
     assert_eq!(moved.transaction, Transaction::Committed);
     records.committed(PANEL, before_move);
     assert!(!panel(&records)?.keyboard_granted());
-    let again = records.update_transaction(PANEL, ContentState::Current);
+    let again = update_transaction(&mut records, ContentState::Current);
     assert_eq!(again.transaction, Transaction::Committing);
     records.committed(PANEL, requests(&records)?);
     assert!(panel(&records)?.keyboard_granted());
@@ -234,7 +241,7 @@ fn a_frame_does_not_apply_a_keyboard_mode_sent_after_its_requests() -> TestResul
     open(&mut records, options, &mut view)?;
     let before_enable = requests(&records)?;
     active.set(true);
-    let enable = records.update_transaction(PANEL, ContentState::Stale);
+    let enable = update_transaction(&mut records, ContentState::Stale);
     assert_eq!(enable.keyboard, Some(KeyboardMode::OnDemand));
     let size = Size::new(500.dp(), 40.dp());
     records.shown(PANEL, PanelContent { size, input: true }, before_enable);
@@ -258,16 +265,48 @@ fn a_geometry_commits_again_after_a_frame_applied_another_one_in_between() -> Te
     show(&mut records, size)?;
     let committed_top = FiniteDp::try_new(3.dp())?;
     layout.update(|layout| layout.margins.top = committed_top);
-    let moved = records.update_transaction(PANEL, ContentState::Current);
+    let moved = update_transaction(&mut records, ContentState::Current);
     assert_eq!(moved.transaction, Transaction::Committed);
     records.committed(PANEL, requests(&records)?);
     let drawn_top = FiniteDp::try_new(6.dp())?;
     layout.update(|layout| layout.margins.top = drawn_top);
-    let drawn = records.update_transaction(PANEL, ContentState::Stale);
+    let drawn = update_transaction(&mut records, ContentState::Stale);
     assert_eq!(drawn.transaction, Transaction::NeedsFrame);
     show(&mut records, size)?;
     layout.update(|layout| layout.margins.top = committed_top);
-    let back = records.update_transaction(PANEL, ContentState::Current);
+    let back = update_transaction(&mut records, ContentState::Current);
     assert_eq!(back.transaction, Transaction::Committed);
+    Ok(())
+}
+
+#[test]
+fn a_surface_takes_a_changed_request_and_keeps_a_length_configured_below_an_unchanged_one()
+-> TestResult {
+    let height = State::new(40.dp());
+    let mut view = view(&height);
+    let layout = State::new(PanelOptions::default().layout);
+    let options = PanelOptions {
+        layout_state: Some(layout.clone()),
+        ..PanelOptions::default()
+    };
+    let mut records = PanelRecords::default();
+    open(&mut records, options, &mut view)?;
+    let configured = records.configured(PANEL, Some(1920.dp()), Some(30.dp()));
+    assert_eq!(configured, (Some(1920.dp()), Some(30.dp())));
+    let configured_size = Size::new(1920.dp(), 30.dp());
+    assert_eq!(records.resized(PANEL, configured_size), None);
+    layout.update(|layout| layout.horizontal = AxisPlacement::End(Extent::Content));
+    assert!(records.update(PANEL).is_none());
+    let pill = Size::new(500.dp(), 30.dp());
+    assert_eq!(records.resized(PANEL, configured_size), Some(pill));
+    assert_eq!(records.resized(PANEL, pill), None);
+    height.set(48.dp());
+    frame(&mut view)?;
+    records.measure(PANEL, &mut view, &mut NoText)?;
+    assert!(records.update(PANEL).is_none());
+    assert_eq!(
+        records.resized(PANEL, pill),
+        Some(Size::new(500.dp(), 48.dp()))
+    );
     Ok(())
 }

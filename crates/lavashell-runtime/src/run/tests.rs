@@ -13,6 +13,7 @@ use crate::test_renderer::{TestBackend, TestRendererError};
 use lavashell_core::focus_grab::FocusGrab;
 use lavashell_core::frame::{FrameStage, FrameTime, PresentationFlags};
 use lavashell_core::geometry::{Size, Viewport};
+use lavashell_core::panel::{AxisPlacement, Extent};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::DpExt;
 use lavashell_core::window::{
@@ -444,7 +445,9 @@ fn without_a_renderer_frames_go_on_at_the_refresh_of_the_output_none_is_drawn_an
 #[test]
 fn without_a_renderer_the_runtime_views_a_committed_panel_at_its_size_and_acquires_the_focus_grab()
 -> TestResult {
-    let mut launcher = LayerSurface::new("launcher").focus_grab(FocusGrab::new(|| true, || {}));
+    let tall = AxisPlacement::Start(Extent::dp(48.dp())?);
+    let mut launcher = (LayerSurface::new("launcher").placement(AxisPlacement::Fill, tall))
+        .focus_grab(FocusGrab::new(|| true, || {}));
     launcher.panel.keyboard = KeyboardPolicy::OnDemand;
     let mut setup = runtime_setup(vec![SurfaceSetup::Panel(Layer::new(launcher, |_| {}))]);
     let viewed = Rc::new(Cell::new(None));

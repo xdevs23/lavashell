@@ -9,14 +9,19 @@ use lavashell_core::panel::{
 };
 use lavashell_core::reactive::State;
 use lavashell_core::surface::{SurfaceChange, SurfaceField, SurfaceId, SurfaceState};
+use lavashell_core::units::Dp;
 use lavashell_core::view::{TextMeasurer, View};
 use lavashell_platform::{Capability, KeyboardMode};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+mod compositor_lengths;
 mod error;
+mod requested_extents;
 
+use compositor_lengths::CompositorLengths;
 pub use error::Error;
+pub(crate) use requested_extents::RequestedExtents;
 
 inventory::submit! { Subsystem { capability: Capability::Panels, used: shows_panels } }
 
@@ -93,6 +98,12 @@ pub enum Transaction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelFit {
+    Kept,
+    Resized,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
 pub struct PanelUpdate {
     pub keyboard: Option<KeyboardMode>,
@@ -109,6 +120,7 @@ pub struct Panel {
     options: PanelOptions,
     content: ContentSize,
     geometry: PanelGeometry,
+    lengths: CompositorLengths,
     keyboard_mode: KeyboardMode,
     applied: Option<PanelRequests>,
     committing: Option<PanelRequests>,
@@ -123,8 +135,10 @@ impl Panel {
     ) -> Result<Self, ViewError> {
         let layout = options.current_layout();
         let content = measure_panel_content(view, layout, text)?;
+        let geometry = PanelGeometry::of(layout, content);
         Ok(Self {
-            geometry: PanelGeometry::of(layout, content),
+            geometry,
+            lengths: CompositorLengths::new(geometry),
             keyboard_mode: options.keyboard.mode(),
             applied: None,
             committing: None,
@@ -174,6 +188,15 @@ impl Panel {
         Some(keyboard)
     }
 
+    fn answered(&self) -> RequestedExtents {
+        self.lengths.answered(RequestedExtents::of(self.geometry))
+    }
+
+    fn resized(&self, current: Size) -> Option<Size> {
+        let size = self.answered().surface_size(current);
+        (size != current).then_some(size)
+    }
+
     fn requested(&self) -> PanelRequests {
         PanelRequests {
             geometry: Some(self.geometry),
@@ -188,6 +211,9 @@ impl Panel {
     fn apply(&mut self, requests: PanelRequests) {
         if self.committing == Some(requests) {
             self.committing = None;
+        }
+        if let Some(geometry) = requests.geometry {
+            self.lengths.committed(geometry);
         }
         self.applied = Some(requests);
     }
@@ -231,16 +257,12 @@ impl PanelRecords {
         self.records.get_mut(&surface).and_then(Panel::update)
     }
 
-    pub fn update_transaction(&mut self, surface: SurfaceId, content: ContentState) -> PanelUpdate {
+    pub fn transaction(&mut self, surface: SurfaceId, content: ContentState) -> Transaction {
         let Some(panel) = self.records.get_mut(&surface) else {
-            return PanelUpdate {
-                keyboard: None,
-                transaction: Transaction::Settled,
-            };
+            return Transaction::Settled;
         };
-        let keyboard = panel.update();
         let requested = panel.requested();
-        let transaction = if !panel.pending() {
+        if !panel.pending() {
             Transaction::Settled
         } else if panel.committing == Some(requested) {
             Transaction::Committing
@@ -249,10 +271,31 @@ impl PanelRecords {
             Transaction::Committed
         } else {
             Transaction::NeedsFrame
+        }
+    }
+
+    #[must_use]
+    pub fn resized(&self, surface: SurfaceId, current: Size) -> Option<Size> {
+        self.records.get(&surface)?.resized(current)
+    }
+
+    pub fn configured(
+        &mut self,
+        surface: SurfaceId,
+        width: Option<Dp>,
+        height: Option<Dp>,
+    ) -> (Option<Dp>, Option<Dp>) {
+        let Some(panel) = self.records.get_mut(&surface) else {
+            return (width, height);
         };
-        PanelUpdate {
-            keyboard,
-            transaction,
+        panel.lengths.configure(width, height);
+        let answered = panel.answered();
+        (answered.width.or(width), answered.height.or(height))
+    }
+
+    pub fn applied_by_compositor(&mut self, surface: SurfaceId, geometry: PanelGeometry) {
+        if let Some(panel) = self.records.get_mut(&surface) {
+            panel.lengths.applied(geometry);
         }
     }
 

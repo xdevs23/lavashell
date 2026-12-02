@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::deadline_receiver::Arrival;
-use crate::scene_pipeline::BuilderReport;
-use crate::scheduler::FrameKind;
-use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::{Axis, Insets, Rect};
 use lavashell_core::prelude::Modifier;
 use lavashell_core::surface::{SurfaceChange, SurfaceField};
@@ -72,40 +68,6 @@ fn configured(size: Size, window: Option<WindowState>) -> PlatformEvent {
             window,
         },
     )
-}
-
-fn compose_until_built(views: &mut Views, sequence: u64) -> Result<(), TestError> {
-    let time = FrameTime {
-        sequence,
-        ..FrameTime::default()
-    };
-    let frame = SchedulerOutput::Frame {
-        surface: WINDOW,
-        kind: FrameKind::Compose,
-        time,
-    };
-    views.actor.handle(ViewInput::Scheduler(frame))?;
-    views.actor.turn()?;
-    loop {
-        let Arrival::Items(items) = views.inputs.take_until(None).map_err(ViewError::from)? else {
-            return Err(TestError::Missing("a built frame of the window"));
-        };
-        for item in items {
-            match item {
-                ViewInput::Builder(BuilderReport::Built {
-                    surface: WINDOW,
-                    sequence: Some(built),
-                }) if built.0 == sequence => return Ok(()),
-                ViewInput::Builder(
-                    BuilderReport::Built {
-                        sequence: Some(_), ..
-                    }
-                    | BuilderReport::Restart { .. },
-                ) => return Err(TestError::Missing("the built frame of this sequence")),
-                _ => {}
-            }
-        }
-    }
 }
 
 fn compose_frame(

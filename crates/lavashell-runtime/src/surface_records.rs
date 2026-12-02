@@ -48,6 +48,12 @@ impl Record {
         self.view.invalidate();
     }
 
+    fn resize(&mut self, size: Size) {
+        self.sizing
+            .configure(Some(size.width), Some(size.height), None);
+        self.view.invalidate();
+    }
+
     fn export_window(&mut self, identifier: ExportedWindowIdentifier) {
         if let Some(handle) = self.window.export(identifier) {
             self.view.provide_window(handle);
@@ -211,6 +217,12 @@ impl SurfaceRecords {
     #[must_use]
     pub fn is_configured(&self, surface: SurfaceId) -> bool {
         (self.records.get(&surface)).is_some_and(|record| record.lifecycle.is_configured())
+    }
+
+    pub(crate) fn resize(&mut self, surface: SurfaceId, size: Size) {
+        if let Some(record) = self.open_record_mut(surface) {
+            record.resize(size);
+        }
     }
 
     pub(crate) fn fit_window(&mut self, surface: SurfaceId) -> Option<WindowFit> {

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::deadline_receiver::Arrival;
 use crate::layer_surface::LayerSurface;
 use crate::layers::Layer;
+use crate::scheduler::FrameKind;
 use crate::test_error::{TestError, TestResult};
 use crate::test_host::{
     StandIn, closed, created, empty_view, host, refused, runtime_setup, surface_requests, window,
@@ -10,6 +12,7 @@ use crate::test_renderer::TestBackend;
 use crate::watches::AfterReady;
 use crate::window::Window;
 use lavashell_actor::{Receiver, SystemClock, mailbox};
+use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::{Size, Viewport};
 use lavashell_core::local::LocalReport;
 use lavashell_core::output::OutputRequest;
@@ -125,6 +128,40 @@ fn views_of(
     offered: impl IntoIterator<Item = Capability>,
 ) -> Result<Views, TestError> {
     Views::start(runtime_setup(surfaces), offered, host([]))
+}
+
+fn compose_until_built(views: &mut Views, sequence: u64) -> Result<(), TestError> {
+    let time = FrameTime {
+        sequence,
+        ..FrameTime::default()
+    };
+    let frame = SchedulerOutput::Frame {
+        surface: WINDOW,
+        kind: FrameKind::Compose,
+        time,
+    };
+    views.actor.handle(ViewInput::Scheduler(frame))?;
+    views.actor.turn()?;
+    loop {
+        let Arrival::Items(items) = views.inputs.take_until(None).map_err(ViewError::from)? else {
+            return Err(TestError::Missing("a built frame of the window"));
+        };
+        for item in items {
+            match item {
+                ViewInput::Builder(BuilderReport::Built {
+                    surface: WINDOW,
+                    sequence: Some(built),
+                }) if built.0 == sequence => return Ok(()),
+                ViewInput::Builder(
+                    BuilderReport::Built {
+                        sequence: Some(_), ..
+                    }
+                    | BuilderReport::Restart { .. },
+                ) => return Err(TestError::Missing("the built frame of this sequence")),
+                _ => {}
+            }
+        }
+    }
 }
 
 fn wake_at(wake: Duration) -> ViewInput {
@@ -449,5 +486,6 @@ mod frames;
 mod input;
 mod layers;
 mod outputs;
+mod panel_resizes;
 mod text_input;
 mod window_geometry;

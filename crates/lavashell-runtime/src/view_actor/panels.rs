@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::ViewActor;
 use super::frames::send_surface_state;
-use crate::panels::Transaction;
+use crate::panels::{RequestedExtents, Transaction};
 use crate::scene_pipeline::FrameStatus;
 use crate::scheduler::SchedulerInput;
 use crate::view_actor::ViewError;
 use lavashell_core::geometry::Size;
-use lavashell_core::panel::{AxisPlacement, PanelGeometry};
-use lavashell_core::units::{Dp, NonNegativeDp};
+use lavashell_core::panel::PanelGeometry;
+use lavashell_core::units::Dp;
 use lavashell_platform::{PanelRequest, PlatformRequest, RenderedPlatform};
 
 pub(super) const OPENING_LENGTH: Dp = Dp::new(1.0);
@@ -35,17 +35,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
 }
 
 pub(super) fn opening_size(geometry: PanelGeometry) -> Size {
-    let length = |span: AxisPlacement<NonNegativeDp>| {
-        span.extent().map_or(OPENING_LENGTH, NonNegativeDp::get)
-    };
-    Size::new(length(geometry.horizontal()), length(geometry.vertical()))
-}
-
-pub(super) fn configured_length(
-    configured: Option<Dp>,
-    requested: AxisPlacement<NonNegativeDp>,
-) -> Option<Dp> {
-    configured.or_else(|| requested.extent().map(NonNegativeDp::get))
+    RequestedExtents::of(geometry).surface_size(Size::new(OPENING_LENGTH, OPENING_LENGTH))
 }
 
 #[cfg(test)]
