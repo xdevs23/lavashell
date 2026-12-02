@@ -40,6 +40,7 @@ pub mod prelude {
     pub use lavashell_core::prelude::*;
     pub use lavashell_renderer::{Fonts, Painter};
     pub use lavashell_renderer_vulkan::VulkanRenderer;
+    pub use lavashell_runtime::background_blur::BackgroundBlur;
     pub use lavashell_runtime::clipboard::{Clipboard, Error as ClipboardError};
     pub use lavashell_runtime::drag::Error as DragError;
     pub use lavashell_runtime::drag::{DragGesture, DragRequest, DropEvent};

@@ -18,7 +18,7 @@ fn contents_drawn_at_one_scale_are_outdated_at_another_scale_of_the_same_buffer(
         ..drawn
     };
     assert_eq!(rescaled.buffer_size()?, drawn.buffer_size()?);
-    let mut surface = ViewSurface::new(None, 0);
+    let mut surface = ViewSurface::new(SurfaceShape::default(), 0);
     let _no_frame_was_drawing =
         surface.finish_drawing(drawn, SurfaceContents::Current, FrameTime::default());
     assert_eq!(surface.contents(drawn), SurfaceContents::Current);
@@ -37,7 +37,7 @@ fn a_composed_frame_goes_with_the_first_state_commit_after_it_and_no_later_one()
         sequence: 7,
         ..FrameTime::default()
     };
-    let mut surface = ViewSurface::new(None, 0);
+    let mut surface = ViewSurface::new(SurfaceShape::default(), 0);
     surface.frame = FrameProgress::Composed(FrameStart {
         view_cpu: None,
         timing,

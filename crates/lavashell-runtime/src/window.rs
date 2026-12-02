@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::background_blur::BackgroundBlur;
 use crate::shape::WindowShape;
 use crate::surface_records::{self, measure_content};
 use lavashell_core::constant;
@@ -35,7 +36,7 @@ pub struct Window {
     pub title: String,
     pub output: OutputRequest,
     pub hdr_metadata: Option<HdrMetadata>,
-    pub background_blur: bool,
+    pub background_blur: Option<BackgroundBlur>,
     pub transparent: bool,
     pub shape: Option<WindowShape>,
     pub size: Option<Size>,
@@ -56,7 +57,7 @@ impl Window {
             title: title.into(),
             output: OutputRequest::default(),
             hdr_metadata: None,
-            background_blur: false,
+            background_blur: None,
             transparent: false,
             shape: None,
             size: None,
@@ -74,8 +75,8 @@ impl Window {
     }
 
     #[must_use]
-    pub fn background_blur(mut self, enabled: bool) -> Self {
-        self.background_blur = enabled;
+    pub fn background_blur(mut self, blur: BackgroundBlur) -> Self {
+        self.background_blur = Some(blur);
         self
     }
 
@@ -148,7 +149,7 @@ impl Window {
                 transparent: self.transparent || self.shape.is_some(),
                 output: self.output,
                 hdr_metadata: self.hdr_metadata,
-                background_blur: self.background_blur,
+                background_blur: self.background_blur.is_some(),
             },
             role: Role::Window(WindowRole {
                 title: self.title.clone(),

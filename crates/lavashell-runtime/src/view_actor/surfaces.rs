@@ -24,6 +24,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let spec = window.spec(&mut view, &mut self.shaper.opening())?;
         let opening = Opening {
             shape: window.shape,
+            background_blur: window.background_blur,
             accessible_name: Some(window.title),
             composition_order: 0,
         };
@@ -47,7 +48,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 transparent: true,
                 output: options.output,
                 hdr_metadata: options.hdr_metadata,
-                background_blur: options.background_blur,
+                background_blur: options.background_blur.is_some(),
             },
             role: Role::Panel(PanelRole {
                 output,
@@ -59,6 +60,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         };
         let opening = Opening {
             shape: options.shape,
+            background_blur: options.background_blur,
             accessible_name: Some(options.namespace),
             composition_order: options.composition_order,
         };
@@ -84,6 +86,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         };
         let opening = Opening {
             shape: None,
+            background_blur: None,
             accessible_name: None,
             composition_order: 0,
         };

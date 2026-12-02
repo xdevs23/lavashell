@@ -3,7 +3,7 @@
 use crate::renderer_actor::{RendererError, RendererStopped};
 use crate::run::RunError;
 use crate::scene_pipeline::BuilderReport;
-use crate::test_host::{MeasuringRenderCpu, PresentingAtFrameTime, StandIn};
+use crate::test_host::{MeasuringRenderCpu, PresentingAtFrameTime, ReceivingState, StandIn};
 use crate::test_renderer::TestBackend;
 use crate::view_actor::ViewError;
 use lavashell_actor::{Closed, JoinError, SpawnError};
@@ -90,6 +90,14 @@ pub(crate) enum TestError {
     MeasuringRendererStart(#[from] SpawnError<RendererError<MeasuringRenderCpu, TestBackend>>),
     #[error("the renderer of a surface that measures its render CPU failed")]
     MeasuringRendererJoin(#[from] JoinError<RendererError<MeasuringRenderCpu, TestBackend>>),
+    #[error("the renderer of a surface that receives its state failed to start")]
+    ReceivingRendererStart(#[from] SpawnError<RendererError<ReceivingState, TestBackend>>),
+    #[error("the renderer of a surface that receives its state failed")]
+    ReceivingRendererJoin(#[from] JoinError<RendererError<ReceivingState, TestBackend>>),
+    #[error("a window outline could not be traced")]
+    Outline(#[from] lavashell_renderer::OutlineError),
+    #[error("a scene could not be built")]
+    Scene(#[from] lavashell_core::scene::tree::ApplyError),
     #[error("the renderer stopped")]
     RendererStopped(#[from] RendererStopped),
     #[error("a painter could not be created")]

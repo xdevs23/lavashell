@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::backdrop_blurs::BackdropBlurs;
 use crate::failures::log_failure_to_stop;
 use crate::surface_slots::BuiltSurface;
 use lavashell_actor::{
@@ -25,6 +26,10 @@ pub enum RendererInput<C: SurfaceControl, B: RendererBackend<C>> {
         surface: SurfaceId,
         outline: Option<PathData>,
     },
+    BackdropBlur {
+        surface: SurfaceId,
+        window_outline: Option<PathData>,
+    },
     Render {
         surface: SurfaceId,
         time: FrameTime,
@@ -42,6 +47,7 @@ pub enum RendererInput<C: SurfaceControl, B: RendererBackend<C>> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RendererKey {
     Outline(SurfaceId),
+    BackdropBlur(SurfaceId),
     Render(SurfaceId),
     AdvanceScene,
 }
@@ -53,6 +59,9 @@ impl<C: SurfaceControl, B: RendererBackend<C>> Merge for RendererInput<C, B> {
         match self {
             Self::Outline { surface, .. } => {
                 MergeEffect::Overwrites(RendererKey::Outline(*surface))
+            }
+            Self::BackdropBlur { surface, .. } => {
+                MergeEffect::Overwrites(RendererKey::BackdropBlur(*surface))
             }
             Self::Render { surface, .. } => MergeEffect::Overwrites(RendererKey::Render(*surface)),
             Self::AdvanceScene(_) => MergeEffect::Overwrites(RendererKey::AdvanceScene),
@@ -205,6 +214,7 @@ where
                 backend,
                 setup,
                 state,
+                backdrop_blurs: BackdropBlurs::default(),
                 shown_a_frame: false,
                 clock,
                 observer,
@@ -265,6 +275,7 @@ struct RendererActor<C: SurfaceControl, B: RendererBackend<C>> {
     backend: B,
     setup: RendererSetup,
     state: StartedRenderer<C, B>,
+    backdrop_blurs: BackdropBlurs,
     shown_a_frame: bool,
     clock: Arc<dyn Clock>,
     observer: RendererObserver,
@@ -290,6 +301,13 @@ where
                 (self.state.set_outline(surface, outline)).map_err(RendererError::Outline)?;
                 None
             }
+            RendererInput::BackdropBlur {
+                surface,
+                window_outline,
+            } => {
+                self.backdrop_blurs.blur_within(surface, window_outline);
+                None
+            }
             RendererInput::Render {
                 surface,
                 time,
@@ -297,8 +315,8 @@ where
                 built,
             } => Some(self.render(surface, time, scaled_viewport, &built)?),
             RendererInput::CommitState { surface, built } => {
-                (self.state.commit_state(surface, &built.state))
-                    .map_err(RendererError::CommitState)?;
+                let state = self.backdrop_blurs.committed_state(surface, &built.state);
+                (self.state.commit_state(surface, &state)).map_err(RendererError::CommitState)?;
                 Some(RendererOutput::Committed(surface))
             }
             RendererInput::AdvanceScene(scaled_viewport) => {
@@ -339,6 +357,7 @@ where
                 Ok(None)
             }
             SurfaceAttachment::Detach(surface) => {
+                self.backdrop_blurs.forget(surface);
                 drop(self.state.retire(surface));
                 Ok(Some(RendererOutput::Retired(surface)))
             }
@@ -353,17 +372,26 @@ where
         built: &BuiltSurface,
     ) -> Result<RendererOutput, RendererError<C, B>> {
         let cpu_start = ThreadCpuStamp::now();
+        let blur = self.backdrop_blurs.blur_frame(
+            surface,
+            &built.state,
+            built.scene.at(time.presentation),
+            scaled_viewport.viewport.size,
+        );
         let frame = PresentFrame {
             time,
             scaled_viewport,
             present_at: (self.state.control_mut(surface))
                 .and_then(|control| control.presentation_time(&time)),
-            state: &built.state,
+            state: &blur.state,
         };
         let drawn = self.state.draw(surface, frame, &built.scene);
         let drawn = (self.recover_lost_device(drawn, RendererError::Draw)?)
             .unwrap_or(Drawn::unmeasured(FrameOutcome::Stale));
-        self.shown_a_frame |= drawn.outcome == FrameOutcome::Shown;
+        if drawn.outcome == FrameOutcome::Shown {
+            self.shown_a_frame = true;
+            self.backdrop_blurs.mark_shown(blur);
+        }
         let cpu_time = cpu_start.and_then(ThreadCpuStamp::elapsed);
         if let Some(control) = self.state.control_mut(surface) {
             control.measured(cpu_time);

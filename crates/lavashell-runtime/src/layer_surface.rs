@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::background_blur::BackgroundBlur;
 use crate::panels::{KeyboardPolicy, PanelOptions};
 use crate::shape::WindowShape;
 use lavashell_core::focus_grab::FocusGrab;
@@ -31,7 +32,7 @@ pub struct LayerSurface {
     pub namespace: String,
     pub output: OutputRequest,
     pub hdr_metadata: Option<HdrMetadata>,
-    pub background_blur: bool,
+    pub background_blur: Option<BackgroundBlur>,
     pub level: LayerLevel,
     pub panel: PanelOptions,
     pub visibility: Visibility,
@@ -46,7 +47,7 @@ impl LayerSurface {
             shape: None,
             output: OutputRequest::default(),
             hdr_metadata: None,
-            background_blur: false,
+            background_blur: None,
             level: LayerLevel::Top,
             panel: PanelOptions::default(),
             visibility: Visibility::Always,
@@ -84,8 +85,8 @@ impl LayerSurface {
     }
 
     #[must_use]
-    pub fn background_blur(mut self, enabled: bool) -> Self {
-        self.background_blur = enabled;
+    pub fn background_blur(mut self, blur: BackgroundBlur) -> Self {
+        self.background_blur = Some(blur);
         self
     }
 

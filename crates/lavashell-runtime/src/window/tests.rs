@@ -118,7 +118,7 @@ fn the_spec_carries_every_setting_of_the_window() -> Result<(), surface_records:
         .size(400.dp(), 300.dp())
         .min_size(200.dp(), 100.dp())
         .fullscreen_on(OutputId(1))
-        .background_blur(true)
+        .background_blur(BackgroundBlur::Backdrops)
         .transparent(true)
         .hdr_metadata(metadata)
         .output(output);

@@ -25,7 +25,7 @@ use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::prelude::{Modifier, NodeId, TextFieldOptions};
 use lavashell_core::reactive::State;
 use lavashell_core::scene::TextStyle;
-use lavashell_core::surface::SurfaceId;
+use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_core::ui::Ui;
 use lavashell_core::units::{Density, Dp, DpExt};
 use lavashell_core::view::{InputEvent, TextMeasurer, View};
@@ -64,6 +64,37 @@ impl SurfaceControl for PresentingAtFrameTime {
 
     fn prepare(&mut self, frame: &PresentFrame) -> Result<(), Infallible> {
         let _test_reads_the_presentation_time = self.0.send(frame.present_at);
+        Ok(())
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum ReceivedState {
+    Presented(SurfaceState),
+    Committed(SurfaceState),
+}
+
+pub(crate) struct ReceivingState(mpsc::Sender<ReceivedState>);
+
+impl ReceivingState {
+    pub(crate) fn new(states: mpsc::Sender<ReceivedState>) -> Self {
+        Self(states)
+    }
+}
+
+impl SurfaceControl for ReceivingState {
+    type Error = Infallible;
+    type Message = ();
+
+    fn receive(&mut self, (): ()) {}
+
+    fn prepare(&mut self, frame: &PresentFrame) -> Result<(), Infallible> {
+        let _test_reads_the_state = self.0.send(ReceivedState::Presented(frame.state.clone()));
+        Ok(())
+    }
+
+    fn commit_state(&mut self, state: &SurfaceState) -> Result<(), Infallible> {
+        let _test_reads_the_state = self.0.send(ReceivedState::Committed(state.clone()));
         Ok(())
     }
 }

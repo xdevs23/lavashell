@@ -2,12 +2,18 @@
 use super::*;
 use crate::controls_actor::ControlsError;
 use crate::test_error::{TestError, TestResult};
-use crate::test_host::{MeasuringRenderCpu, PresentingAtFrameTime, attachment, renderer_setup};
+use crate::test_host::{
+    MeasuringRenderCpu, PresentingAtFrameTime, ReceivedState, ReceivingState, attachment,
+    renderer_setup,
+};
 use crate::test_renderer::{DeviceLoss, TestBackend, TestRendererError};
 use lavashell_actor::{SystemClock, mailbox};
+use lavashell_core::effects::Backdrop;
+use lavashell_core::geometry::Rect;
 use lavashell_core::geometry::{PixelScale, PixelSize, Size, Viewport};
+use lavashell_core::scene::DrawCommand;
 use lavashell_core::scene::tree::SceneTree;
-use lavashell_core::surface::SurfaceState;
+use lavashell_core::surface::{SurfaceChange, SurfaceState};
 use lavashell_core::units::{Density, DpExt};
 use lavashell_platform::{NoControl, PainterSetup};
 use lavashell_renderer::Painter;
@@ -29,16 +35,13 @@ fn start(
     start_on(TestBackend::default(), painter)
 }
 
-fn start_on(
+fn start_on<C: SurfaceControl>(
     backend: TestBackend,
     painter: Option<PainterSetup>,
-) -> Result<
-    (
-        Renderer<NoControl, TestBackend>,
-        mpsc::Receiver<RendererOutput>,
-    ),
-    TestError,
-> {
+) -> Result<(Renderer<C, TestBackend>, mpsc::Receiver<RendererOutput>), TestError>
+where
+    TestError: From<SpawnError<RendererError<C, TestBackend>>>,
+{
     let (outputs, received) = mpsc::channel();
     let observer = move |output: RendererOutput| outputs.send(output).map_err(|_unsent| Closed);
     let setup = renderer_setup(painter);
@@ -94,6 +97,13 @@ fn outline(surface: u64) -> TestInput {
     }
 }
 
+fn backdrop_blur<C: SurfaceControl>(surface: u64) -> RendererInput<C, TestBackend> {
+    RendererInput::BackdropBlur {
+        surface: SurfaceId::numbered(surface),
+        window_outline: None,
+    }
+}
+
 fn control(surface: u64) -> TestInput {
     RendererInput::Surface(SurfaceAttachment::Control {
         surface: SurfaceId::numbered(surface),
@@ -101,7 +111,7 @@ fn control(surface: u64) -> TestInput {
     })
 }
 
-fn detach(surface: u64) -> TestInput {
+fn detach<C: SurfaceControl>(surface: u64) -> RendererInput<C, TestBackend> {
     RendererInput::Surface(SurfaceAttachment::Detach(SurfaceId::numbered(surface)))
 }
 
@@ -124,6 +134,7 @@ fn stream_task(task: impl FnOnce(&mut (), &Painter) + Send + 'static) -> TestInp
 enum Taken {
     Render(u64, u64),
     Outline(u64),
+    BackdropBlur(u64),
     Control(u64),
     CommitState(u64),
     AdvanceScene,
@@ -140,6 +151,7 @@ impl Taken {
                 Self::Render(surface.get(), time.sequence)
             }
             RendererInput::Outline { surface, .. } => Self::Outline(surface.get()),
+            RendererInput::BackdropBlur { surface, .. } => Self::BackdropBlur(surface.get()),
             RendererInput::Surface(SurfaceAttachment::Control { surface, .. }) => {
                 Self::Control(surface.get())
             }
@@ -175,6 +187,25 @@ fn a_later_frame_or_outline_of_a_surface_replaces_one_not_handled_yet() -> TestR
     assert_eq!(
         taken(inputs)?,
         [Taken::Render(2, 1), Taken::Render(1, 2), Taken::Outline(1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_later_backdrop_blur_of_a_surface_replaces_one_not_handled_yet() -> TestResult {
+    let inputs = [
+        backdrop_blur(1),
+        render(1, 1),
+        backdrop_blur(2),
+        backdrop_blur(1),
+    ];
+    assert_eq!(
+        taken(inputs)?,
+        [
+            Taken::Render(1, 1),
+            Taken::BackdropBlur(2),
+            Taken::BackdropBlur(1)
+        ]
     );
     Ok(())
 }
@@ -491,5 +522,154 @@ fn a_device_lost_before_any_shown_frame_ends_the_renderer() -> TestResult {
             TestRendererError::DeviceLost
         )))
     ));
+    Ok(())
+}
+
+fn built_with(state: SurfaceState, commands: Vec<DrawCommand>) -> TestResult<Arc<BuiltSurface>> {
+    Ok(Arc::new(BuiltSurface {
+        sequence: None,
+        scene: SceneTree::with_leaf(commands)?.snapshot(),
+        state,
+    }))
+}
+
+fn card() -> TestResult<DrawCommand> {
+    Ok(DrawCommand::Backdrop {
+        shape: Rect::new(1.dp(), 1.dp(), 2.dp(), 2.dp()).into(),
+        effect: Backdrop::blur(2.dp())?,
+    })
+}
+
+fn render_built(
+    surface: SurfaceId,
+    sequence: u64,
+    built: Arc<BuiltSurface>,
+) -> RendererInput<ReceivingState, TestBackend> {
+    RendererInput::Render {
+        surface,
+        time: FrameTime {
+            sequence,
+            ..FrameTime::default()
+        },
+        scaled_viewport: scaled(PixelScale::SQUARE),
+        built,
+    }
+}
+
+fn blurred(cells: Vec<Rect>) -> SurfaceState {
+    let mut state = SurfaceState::default();
+    state.apply(SurfaceChange::BlurRegion(Some(cells)));
+    state
+}
+
+#[test]
+fn a_surface_blurring_its_backdrops_presents_their_cells_and_commits_the_last_of_them() -> TestResult
+{
+    let (mut renderer, _outputs) = start_on(TestBackend::default(), None)?;
+    let (states, received) = mpsc::channel();
+    let surface = SurfaceId::numbered(1);
+    renderer.send(RendererInput::Surface(attachment(
+        surface,
+        ReceivingState::new(states),
+    )))?;
+    renderer.send(backdrop_blur(1))?;
+    renderer.send(render_built(
+        surface,
+        1,
+        built_with(SurfaceState::default(), vec![card()?])?,
+    ))?;
+    let cells = vec![Rect::new(1.dp(), 1.dp(), 2.dp(), 2.dp())];
+    assert_eq!(received.recv()?, ReceivedState::Presented(blurred(cells)));
+    renderer.send(render_built(
+        surface,
+        2,
+        built_with(SurfaceState::default(), Vec::new())?,
+    ))?;
+    assert_eq!(
+        received.recv()?,
+        ReceivedState::Presented(blurred(Vec::new()))
+    );
+    renderer.send(RendererInput::CommitState {
+        surface,
+        built: empty_scene(),
+    })?;
+    assert_eq!(
+        received.recv()?,
+        ReceivedState::Committed(blurred(Vec::new()))
+    );
+    renderer.stop()?;
+    Ok(())
+}
+
+#[test]
+fn a_surface_without_backdrop_blur_presents_its_state_as_built_also_after_reattaching() -> TestResult
+{
+    let (mut renderer, _outputs) = start_on(TestBackend::default(), None)?;
+    let (states, received) = mpsc::channel();
+    let surface = SurfaceId::numbered(1);
+    let whole = blurred(vec![Rect::from_size(viewport().size)]);
+    renderer.send(RendererInput::Surface(attachment(
+        surface,
+        ReceivingState::new(states.clone()),
+    )))?;
+    renderer.send(render_built(
+        surface,
+        1,
+        built_with(whole.clone(), vec![card()?])?,
+    ))?;
+    assert_eq!(received.recv()?, ReceivedState::Presented(whole.clone()));
+    renderer.send(backdrop_blur(1))?;
+    renderer.send(detach(1))?;
+    renderer.send(RendererInput::Surface(attachment(
+        surface,
+        ReceivingState::new(states),
+    )))?;
+    renderer.send(render_built(
+        surface,
+        2,
+        built_with(whole.clone(), vec![card()?])?,
+    ))?;
+    assert_eq!(received.recv()?, ReceivedState::Presented(whole));
+    renderer.stop()?;
+    Ok(())
+}
+
+#[test]
+fn a_frame_that_is_not_shown_leaves_the_committed_blur_region_at_the_last_shown_frame() -> TestResult
+{
+    let (starts, _started) = mpsc::channel();
+    let backend = TestBackend::losing_device(DeviceLoss::AtFrame(2), starts);
+    let (mut renderer, outputs) = start_on(backend, None)?;
+    let (states, received) = mpsc::channel();
+    let surface = SurfaceId::numbered(1);
+    renderer.send(RendererInput::Surface(attachment(
+        surface,
+        ReceivingState::new(states),
+    )))?;
+    renderer.send(backdrop_blur(1))?;
+    let shown = blurred(vec![Rect::new(1.dp(), 1.dp(), 2.dp(), 2.dp())]);
+    renderer.send(render_built(
+        surface,
+        1,
+        built_with(SurfaceState::default(), vec![card()?])?,
+    ))?;
+    assert_eq!(received.recv()?, ReceivedState::Presented(shown.clone()));
+    assert_eq!(drawn_outcome(&outputs)?, Some(FrameOutcome::Shown));
+    renderer.send(render_built(
+        surface,
+        2,
+        built_with(SurfaceState::default(), Vec::new())?,
+    ))?;
+    assert_eq!(
+        received.recv()?,
+        ReceivedState::Presented(blurred(Vec::new()))
+    );
+    assert_eq!(drawn_outcome(&outputs)?, Some(FrameOutcome::Stale));
+    renderer.send(RendererInput::CommitState {
+        surface,
+        built: empty_scene(),
+    })?;
+    assert_eq!(received.recv()?, ReceivedState::Committed(shown));
+    renderer.stop()?;
     Ok(())
 }

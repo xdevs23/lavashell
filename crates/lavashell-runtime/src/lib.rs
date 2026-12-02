@@ -3,6 +3,8 @@
 
 mod accessibility;
 mod app;
+mod backdrop_blurs;
+pub mod background_blur;
 mod builder_actor;
 mod choreographer_actor;
 pub mod clipboard;

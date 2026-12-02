@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::frames::{ComposedFrame, FrameStart, StateCommit, ViewSurface};
 use super::panels::configured_length;
+use crate::background_blur::BackgroundBlur;
 use crate::focus_grab::{self, FocusGrabs};
 use crate::panels::{ContentState, Panel, PanelRecords, PanelRequests, PanelUpdate, Transaction};
 use crate::scheduler::{SchedulerInput, ViewState};
-use crate::shape::WindowShape;
+use crate::shape::{SurfaceShape, WindowShape};
 use crate::surface_records::{self, SurfaceRecords};
 use crate::view_actor::ViewError;
 use lavashell_core::focus_grab::FocusGrab;
@@ -23,6 +24,7 @@ use std::mem;
 
 pub(super) struct Opening {
     pub(super) shape: Option<WindowShape>,
+    pub(super) background_blur: Option<BackgroundBlur>,
     pub(super) accessible_name: Option<String>,
     pub(super) composition_order: i32,
 }
@@ -61,7 +63,10 @@ impl OpenSurfaces {
         opening: Opening,
     ) -> Result<SurfaceId, surface_records::Error> {
         let id = (self.records).open(view, size, Density::ONE, opening.accessible_name)?;
-        let surface = ViewSurface::new(opening.shape, opening.composition_order);
+        let surface = ViewSurface::new(
+            SurfaceShape::new(opening.shape, opening.background_blur),
+            opening.composition_order,
+        );
         let _replaced_surface = self.view_surfaces.insert(id, surface);
         Ok(id)
     }

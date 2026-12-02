@@ -7,7 +7,7 @@ use crate::panels::{PanelContent, PanelRequests};
 use crate::renderer_actor::{Rendered, RendererInput};
 use crate::scene_pipeline::{FrameStatus, SceneSink};
 use crate::scheduler::{FrameKind, FrameSequence, SchedulerInput};
-use crate::shape::{SurfaceShape, WindowShape};
+use crate::shape::SurfaceShape;
 use crate::shape_geometry::ShapeGeometry;
 use crate::surface_records::WindowFit;
 use crate::view_actions::ActionBatch;
@@ -82,14 +82,14 @@ pub(super) struct ViewSurface {
 }
 
 impl ViewSurface {
-    pub(super) fn new(shape: Option<WindowShape>, composition_order: i32) -> Self {
+    pub(super) fn new(shape: SurfaceShape, composition_order: i32) -> Self {
         Self {
             composition_order,
             frame: FrameProgress::Idle,
             last_frame: None,
             committing: None,
             output: None,
-            shape: SurfaceShape::new(shape),
+            shape,
         }
     }
 
@@ -328,20 +328,29 @@ impl<P: RenderedPlatform> ViewActor<P> {
     fn update_shape(&mut self, id: SurfaceId) -> Result<Vec<SurfaceChange>, ViewError> {
         let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
         let Viewport { size, density } = scaled_viewport.viewport;
-        let mut clip = None;
-        let shape_changes = surface.shape.update(size, density, |outline| {
-            let geometry = ShapeGeometry::new(outline, size)?;
-            clip = Some(geometry.clip);
+        let mut outline = None;
+        let shape_changes = surface.shape.update(size, density, |shape_outline| {
+            let geometry = ShapeGeometry::new(shape_outline, size)?;
+            outline = Some(geometry.clip);
             Ok::<_, ViewError>(geometry.input_cells)
         })?;
-        if let Some(path) = clip
-            && let Some(renderer) = self.actors.renderer()
-        {
-            let outline = surface.shape.clips_paint().then_some(path);
-            renderer.send(RendererInput::Outline {
-                surface: id,
-                outline,
-            })?;
+        let Some(shape_changes) = shape_changes else {
+            return Ok(Vec::new());
+        };
+        if let Some(renderer) = self.actors.renderer() {
+            let bounding_paint = outline.map(|path| surface.shape.outline_bounding_paint(path));
+            if surface.shape.blurs_backdrops() {
+                renderer.send(RendererInput::BackdropBlur {
+                    surface: id,
+                    window_outline: bounding_paint.clone().flatten(),
+                })?;
+            }
+            if let Some(outline) = bounding_paint {
+                renderer.send(RendererInput::Outline {
+                    surface: id,
+                    outline,
+                })?;
+            }
         }
         Ok(shape_changes)
     }

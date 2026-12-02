@@ -18,6 +18,7 @@ fn a_state_commit_before_any_composed_frame_applies_the_panel_requests_and_leave
     let mut surfaces = OpenSurfaces::new(&PreferenceOverrides::default(), &BTreeSet::new());
     let opening = Opening {
         shape: None,
+        background_blur: None,
         accessible_name: None,
         composition_order: 0,
     };
