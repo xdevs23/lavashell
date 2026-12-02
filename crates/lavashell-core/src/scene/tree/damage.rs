@@ -29,7 +29,6 @@ enum PaintedNode {
     Leaf {
         generation: PacketGeneration,
         output: Option<Rect>,
-        backdrop: Option<Rect>,
     },
 }
 
@@ -43,11 +42,9 @@ struct Pass<'a> {
     scene: &'a Namespaces,
     records: &'a mut HashMap<NodeKey, Record>,
     presentation: u64,
-    viewport: Rect,
     pixel: Dp,
     scope: Enclosing,
     damage: Option<Rect>,
-    readers: Vec<(Rect, Rect)>,
 }
 
 impl DamageTracker {
@@ -63,21 +60,15 @@ impl DamageTracker {
             scene: scene.namespaces,
             records: &mut self.records,
             presentation,
-            viewport: area,
             pixel: viewport.pixel(),
             scope: Enclosing {
                 changed: false,
                 visible: Some(area),
             },
             damage: (self.viewport != Some(viewport)).then_some(area),
-            readers: Vec::new(),
         };
         scene.paint_order().walk(&mut pass);
-        let Pass {
-            mut damage,
-            readers,
-            ..
-        } = pass;
+        let Pass { mut damage, .. } = pass;
         self.records.retain(|_, record| {
             if record.presentation != presentation {
                 record
@@ -87,7 +78,6 @@ impl DamageTracker {
             }
             record.presentation == presentation
         });
-        spread_to_readers(&mut damage, &readers);
         self.viewport = Some(viewport);
         damage.and_then(|r| whole(r, area))
     }
@@ -140,23 +130,13 @@ impl<'p> PaintVisitor<'p> for Pass<'_> {
     }
 
     fn leaf(&mut self, leaf: PlacedLeaf<'p>) {
-        let footprint = leaf.packet.footprint();
-        let in_root = |extent: Extent| extent.mapped(leaf.world).outset(self.pixel);
-        let visible = |extent: Extent| {
-            (self.scope.visible).and_then(|visible| in_root(extent).within(visible))
-        };
-        let output = footprint.output.and_then(visible);
-        let reading = (footprint.backdrop).and_then(|backdrop| {
-            Some((
-                visible(backdrop.drawn)?,
-                in_root(backdrop.read).within(self.viewport)?,
-            ))
+        let output = (leaf.packet.footprint().output).and_then(|extent| {
+            (self.scope.visible)
+                .and_then(|visible| extent.mapped(leaf.world).outset(self.pixel).within(visible))
         });
-        self.readers.extend(reading);
         let painted = PaintedNode::Leaf {
             generation: leaf.packet.generation(),
             output,
-            backdrop: reading.map(|(_, read)| read),
         };
         let changed = self.changed(leaf.key, &painted);
         self.visit(leaf.key, painted, changed);
@@ -178,23 +158,6 @@ impl Record {
 
 fn add(damage: &mut Option<Rect>, r: Rect) {
     *damage = Some(damage.map_or(r, |old| old.union(r)));
-}
-
-fn spread_to_readers(damage: &mut Option<Rect>, readers: &[(Rect, Rect)]) {
-    for _ in 0..readers.len().max(1) {
-        let before = *damage;
-        for (output, read) in readers {
-            let overlaps =
-                |area: Rect| damage.is_some_and(|dirty| dirty.intersection(area).is_some());
-            if overlaps(*read) || overlaps(*output) {
-                add(damage, *read);
-                add(damage, *output);
-            }
-        }
-        if before == *damage {
-            break;
-        }
-    }
 }
 
 fn whole(damage: Rect, viewport: Rect) -> Option<Rect> {

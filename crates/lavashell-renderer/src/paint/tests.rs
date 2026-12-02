@@ -20,6 +20,7 @@ mod animated_inputs;
 mod backdrops;
 mod draw_failures;
 mod effects;
+mod frosted_damage;
 mod glass;
 mod gpu_timing;
 mod images;

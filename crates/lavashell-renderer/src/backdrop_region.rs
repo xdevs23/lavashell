@@ -199,7 +199,7 @@ impl<'a> PaintVisitor<'a> for BackdropSearch {
     }
 
     fn leaf(&mut self, leaf: PlacedLeaf<'a>) {
-        if self.scope.shown && leaf.packet.footprint().backdrop.is_some() {
+        if self.scope.shown && leaf.packet.footprint().paints_backdrops {
             self.unless_failed(|search| {
                 search.search_leaf_commands(leaf.packet.commands(), leaf.world)
             });

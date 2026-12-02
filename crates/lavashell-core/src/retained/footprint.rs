@@ -9,15 +9,9 @@ use crate::units::Dp;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Footprint {
     pub output: Option<Extent>,
-    pub backdrop: Option<BackdropRead>,
     cover: Option<Cover>,
     pub cacheable: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BackdropRead {
-    pub read: Extent,
-    pub drawn: Extent,
+    pub paints_backdrops: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,14 +76,15 @@ impl Footprint {
     pub fn analyze(commands: &[DrawCommand]) -> Result<Self, UnbalancedRestore> {
         let mut result = Self {
             output: None,
-            backdrop: None,
             cover: (commands.first().and_then(opaque_rectangle))
                 .map(|rect| Cover { rect, inner: None }),
             cacheable: true,
+            paints_backdrops: false,
         };
         let mut scopes = Scopes::new();
         for (index, command) in commands.iter().enumerate() {
             result.cacheable &= !command.is_transient();
+            result.paints_backdrops |= matches!(command, DrawCommand::Backdrop { .. });
             scopes.change(command.save_stack_change())?;
             scopes.current.follow(command);
             let Scope { transform, reach } = scopes.current;
@@ -116,13 +111,6 @@ impl Footprint {
                     .output
                     .map_or(output, |painted| painted.union(output)),
             );
-            if let Some(read) = read {
-                let reading = BackdropRead {
-                    read,
-                    drawn: output,
-                };
-                result.backdrop = Some(result.backdrop.map_or(reading, |old| old.union(reading)));
-            }
         }
         Ok(result)
     }
@@ -133,15 +121,6 @@ impl Footprint {
         (cover.inner)
             .is_none_or(|inner| inner.outset(pixel).inside(cover.rect))
             .then_some(cover.rect)
-    }
-}
-
-impl BackdropRead {
-    fn union(self, other: Self) -> Self {
-        Self {
-            read: self.read.union(other.read),
-            drawn: self.drawn.union(other.drawn),
-        }
     }
 }
 
@@ -420,6 +399,31 @@ mod tests {
     }
 
     #[test]
+    fn a_packet_paints_backdrops_only_when_it_holds_a_backdrop_command() -> TestResult {
+        let bounds = Rect::new(0.dp(), 0.dp(), 10.dp(), 10.dp());
+        let frosted = Footprint::analyze(&[
+            fill(bounds),
+            DrawCommand::Backdrop {
+                shape: bounds.into(),
+                effect: Backdrop::blur(3.dp())?,
+            },
+        ])?;
+        assert!(frosted.paints_backdrops);
+        let multiplied = Footprint::analyze(&[
+            DrawCommand::EffectLayer {
+                bounds,
+                blur: NonNegativeDp::ZERO,
+                filter: None,
+                blend: BlendMode::Multiply,
+            },
+            fill(bounds),
+            DrawCommand::Restore,
+        ])?;
+        assert!(!multiplied.paints_backdrops);
+        Ok(())
+    }
+
+    #[test]
     fn footprints_cover_every_pixel_that_effects_read_or_paint() -> TestResult {
         let bounds = Rect::new(0.dp(), 0.dp(), 10.dp(), 10.dp());
         let shape = Shape::rounded(bounds, 2.dp());
@@ -430,15 +434,16 @@ mod tests {
             rim: NonNegative::ZERO,
         };
         let effect = Backdrop::glass(200.dp(), glass)?;
-        let read = analyze(DrawCommand::Backdrop {
-            shape: shape.clone(),
-            effect,
-        });
         let lens = 300.dp() + 20.dp();
-        assert!(covers(
-            read?.backdrop.map(|backdrop| backdrop.read),
-            bounds.outset(200.dp() * blur_reach(finest_step()) + lens)
-        ));
+        let read = bounds.outset(200.dp() * blur_reach(finest_step()) + lens);
+        let under_glass = Footprint::analyze(&[
+            fill(read),
+            DrawCommand::Backdrop {
+                shape: shape.clone(),
+                effect,
+            },
+        ])?;
+        assert_eq!(under_glass.opaque(0.001.dp()), None);
         let offset = Point::new(-30.dp(), 12.dp());
         let shadow = Shadow::new(Color::WHITE, 6.dp(), offset)?.spread(4.dp())?;
         let painted = bounds

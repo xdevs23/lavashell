@@ -3,9 +3,8 @@ use super::show_all;
 use super::test_changes::{fill, fill_content, insert, white_fill};
 use super::*;
 use crate::animation::{Animatable, MotionSpec, Playing, Program, Timing, Tween, Vector};
-use crate::effects::{Backdrop, blur_reach};
+use crate::effects::Backdrop;
 use crate::geometry::{Point, Size, Viewport};
-use crate::output::finest_step;
 use crate::scene::Affine;
 use crate::test_error::TestResult;
 use crate::units::{Density, Dp, DpExt};
@@ -219,7 +218,7 @@ fn a_group_or_a_graft_in_place_of_a_leaf_damages_what_the_leaf_showed() -> TestR
 }
 
 #[test]
-fn a_change_under_a_backdrop_damages_the_reader_and_what_it_reads() -> TestResult {
+fn a_change_under_a_backdrop_damages_only_what_the_changed_node_showed_and_shows() -> TestResult {
     let glass = Rect::new(30.dp(), 0.dp(), 30.dp(), 30.dp());
     let blur = DrawCommand::Backdrop {
         shape: glass.into(),
@@ -233,18 +232,19 @@ fn a_change_under_a_backdrop_damages_the_reader_and_what_it_reads() -> TestResul
         content: fill_content(Rect::new(0.dp(), 0.dp(), 24.dp(), 20.dp()))?,
     };
     tree.apply([repainted])?;
-    let width = (60.dp() + 2.dp() * blur_reach(finest_step()) + VIEWPORT.pixel()).ceil();
-    let damage = Rect::new(0.dp(), 0.dp(), width, 61.dp());
-    assert_eq!(tree.damage(Duration::ZERO), Some(damage));
+    assert_eq!(
+        tree.damage(Duration::ZERO),
+        Some(Rect::new(0.dp(), 0.dp(), 25.dp(), 61.dp()))
+    );
     Ok(())
 }
 
 #[test]
-fn a_change_away_from_where_a_reader_draws_its_backdrop_leaves_what_it_reads_alone() -> TestResult {
+fn a_change_drawn_over_a_backdrop_across_the_viewport_damages_only_its_own_pixels() -> TestResult {
     let viewport = Rect::from_size(VIEWPORT.size);
     let wallpaper = white_fill(viewport);
     let blur = DrawCommand::Backdrop {
-        shape: Rect::new(150.dp(), 0.dp(), 30.dp(), 30.dp()).into(),
+        shape: viewport.into(),
         effect: Backdrop::blur(2.dp())?,
     };
     let reader = Node::Leaf(Content::Packet(Packet::new(Arc::from([wallpaper, blur]))?));
@@ -259,7 +259,9 @@ fn a_change_away_from_where_a_reader_draws_its_backdrop_leaves_what_it_reads_alo
         content: fill_content(after)?,
     };
     tree.apply([moved])?;
-    let painted = before.union(after).outset(VIEWPORT.pixel());
-    assert_eq!(tree.damage(Duration::ZERO), painted.intersection(viewport));
+    assert_eq!(
+        tree.damage(Duration::ZERO),
+        Some(Rect::new(0.dp(), 69.dp(), 25.dp(), 31.dp()))
+    );
     Ok(())
 }

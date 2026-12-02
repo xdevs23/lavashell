@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod footprint;
 
-pub use footprint::{BackdropRead, Footprint, UnbalancedRestore};
+pub use footprint::{Footprint, UnbalancedRestore};
 
 use crate::geometry::{Point, Rect};
 use crate::scene::{Affine, DrawCommand};

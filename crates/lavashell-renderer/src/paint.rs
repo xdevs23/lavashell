@@ -171,7 +171,7 @@ impl Painter {
             .plan_into(draft.finish_borrowed(), plan)
             .map_err(Error::Plan)?;
         self.packet_cache.stats.damaged_pixels +=
-            crate::damage::pixel_count(repainted, frame.extent);
+            crate::damage::pixel_count(plan.scissor(), frame.extent);
         self.paint_configuration.painted(frame.surface);
         Ok(())
     }
