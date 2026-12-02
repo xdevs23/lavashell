@@ -1,30 +1,41 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::ExactField;
+use super::{ExactField, UnionField};
 use crate::DrawError;
-use crate::geometry::{PixelExtent, PixelRect, VectorPoint};
+use crate::geometry::{PixelExtent, VectorPoint};
 use crate::path::{FLATTENING_TOLERANCE_PX, PathCommand, PathContour, PathData};
 use crate::scalar::{NonNegativeScalar, PositiveScalar, whole_number_at_or_below};
-use std::collections::HashMap;
+use arc::{LevelPoint, arc_bound};
+
+mod arc;
+mod cells;
+mod simplification;
+
+#[cfg(test)]
+mod tests;
 
 const BISECTION_STEPS_PER_TOLERANCE: f64 = 16.0;
+const SIMPLIFICATION_SHARE_OF_TOLERANCE: f64 = 0.2;
+const QUARTERS_OF_A_CHORD: [f64; 2] = [0.25, 0.75];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum GridEdge {
-    Across { column: u32, row: u32 },
-    Down { column: u32, row: u32 },
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    point: [f64; 2],
+    distance: f64,
 }
 
-#[derive(Clone, Copy)]
-struct Crossing {
-    vertex: usize,
-    entering: bool,
+impl Sample {
+    fn is_inside(self) -> bool {
+        self.distance < 0.0
+    }
 }
 
-struct ZeroLevel<Field> {
-    field: Field,
+struct ZeroLevel<'f> {
+    field: &'f UnionField,
     origin: [f64; 2],
     cell: f64,
-    tolerance: f64,
+    resolution: f64,
+    refinement: f64,
+    simplification: f64,
 }
 
 fn length_between(from: [f64; 2], to: [f64; 2]) -> f64 {
@@ -35,27 +46,22 @@ fn middle_of(from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
     [0, 1].map(|axis| f64::midpoint(from[axis], to[axis]))
 }
 
-pub(super) fn zero_level(
-    bounds: PixelRect,
-    pixel: PositiveScalar,
-    field: impl Fn([f64; 2]) -> ExactField,
-) -> Result<PathData, DrawError> {
-    let cell = pixel.get();
-    let area = bounds.grown(NonNegativeScalar::new(2.0 * cell)?)?;
-    let cells = |length: f64| {
-        whole_number_at_or_below(libm::ceil(length / cell), u32::MAX)
-            .ok_or(DrawError::GeometryOverflow)
-    };
-    let grid = PixelExtent::new(cells(area.width())?, cells(area.height())?)?;
-    let level = ZeroLevel {
-        field,
-        origin: [area.min_x(), area.min_y()],
-        cell,
-        tolerance: FLATTENING_TOLERANCE_PX * cell,
-    };
+fn point_between(from: [f64; 2], to: [f64; 2], share: f64) -> [f64; 2] {
+    [0, 1].map(|axis| from[axis] + (to[axis] - from[axis]) * share)
+}
+
+pub(super) fn zero_level(field: &UnionField, pixel: PositiveScalar) -> Result<PathData, DrawError> {
+    let (level, grid) = ZeroLevel::covering(field, pixel)?;
     let (vertices, next) = level.crossings(grid);
+    let contours = (loops_through(&vertices, &next).iter())
+        .map(|vertices| level.outline_through(vertices))
+        .collect::<Result<_, _>>()?;
+    Ok(PathData::from_contours(contours))
+}
+
+fn loops_through(vertices: &[[f64; 2]], next: &[usize]) -> Vec<Vec<[f64; 2]>> {
     let mut visited = vec![false; vertices.len()];
-    let mut contours = Vec::new();
+    let mut loops = Vec::new();
     for start in 0..vertices.len() {
         let mut loop_vertices = Vec::new();
         let mut vertex = start;
@@ -65,13 +71,37 @@ pub(super) fn zero_level(
             vertex = next[vertex];
         }
         if !loop_vertices.is_empty() {
-            contours.push(level.refined_contour(&loop_vertices)?);
+            loops.push(loop_vertices);
         }
     }
-    Ok(PathData::from_contours(contours))
+    loops
 }
 
-impl<Field: Fn([f64; 2]) -> ExactField> ZeroLevel<Field> {
+impl<'f> ZeroLevel<'f> {
+    fn covering(
+        field: &'f UnionField,
+        pixel: PositiveScalar,
+    ) -> Result<(Self, PixelExtent), DrawError> {
+        let cell = pixel.get();
+        let area = field.extent.grown(NonNegativeScalar::new(2.0 * cell)?)?;
+        let cells = |length: f64| {
+            whole_number_at_or_below(libm::ceil(length / cell), u32::MAX)
+                .ok_or(DrawError::GeometryOverflow)
+        };
+        let grid = PixelExtent::new(cells(area.width())?, cells(area.height())?)?;
+        let tolerance = FLATTENING_TOLERANCE_PX * cell;
+        let simplification = tolerance * SIMPLIFICATION_SHARE_OF_TOLERANCE;
+        let level = Self {
+            field,
+            origin: [area.min_x(), area.min_y()],
+            cell,
+            resolution: tolerance / BISECTION_STEPS_PER_TOLERANCE,
+            refinement: tolerance - simplification,
+            simplification,
+        };
+        Ok((level, grid))
+    }
+
     fn grid_point(&self, column: u32, row: u32) -> [f64; 2] {
         [
             self.origin[0] + f64::from(column) * self.cell,
@@ -79,15 +109,35 @@ impl<Field: Fn([f64; 2]) -> ExactField> ZeroLevel<Field> {
         ]
     }
 
-    fn is_inside(&self, point: [f64; 2]) -> bool {
-        (self.field)(point).distance < 0.0
+    fn sample(&self, point: [f64; 2]) -> Sample {
+        Sample {
+            point,
+            distance: self.field.distance(point),
+        }
     }
 
-    fn crossing_between(&self, mut near: [f64; 2], mut far: [f64; 2]) -> [f64; 2] {
-        let near_inside = self.is_inside(near);
-        while length_between(near, far) > self.tolerance / BISECTION_STEPS_PER_TOLERANCE {
+    fn is_inside(&self, point: [f64; 2]) -> bool {
+        self.sample(point).is_inside()
+    }
+
+    fn crossing_between(&self, near: Sample, far: Sample) -> [f64; 2] {
+        let inside = near.is_inside();
+        let estimate = (near.distance / (near.distance - far.distance)).clamp(0.0, 1.0);
+        let spread = self.resolution * 0.25 / length_between(near.point, far.point);
+        let mut bracket = [near.point, far.point];
+        for share in [estimate - spread, estimate + spread] {
+            let probe = point_between(near.point, far.point, share.clamp(0.0, 1.0));
+            if self.is_inside(probe) == inside {
+                bracket[0] = probe;
+            } else {
+                bracket[1] = probe;
+                break;
+            }
+        }
+        let [mut near, mut far] = bracket;
+        while length_between(near, far) > self.resolution {
             let middle = middle_of(near, far);
-            if self.is_inside(middle) == near_inside {
+            if self.is_inside(middle) == inside {
                 near = middle;
             } else {
                 far = middle;
@@ -96,163 +146,94 @@ impl<Field: Fn([f64; 2]) -> ExactField> ZeroLevel<Field> {
         middle_of(near, far)
     }
 
-    fn corners_inside_on_row(&self, row: u32, columns: u32) -> impl Iterator<Item = bool> {
-        (0..=columns).scan((0, false), move |(settled, inside), column| {
-            if *settled == 0 {
-                let distance = (self.field)(self.grid_point(column, row)).distance;
-                *inside = distance < 0.0;
-                *settled = self.corners_settled_by(distance);
-            } else {
-                *settled -= 1;
-            }
-            Some(*inside)
-        })
-    }
-
-    fn corners_settled_by(&self, distance: f64) -> u32 {
-        let within_half_the_distance =
-            (distance.abs() * 0.5 / self.cell).clamp(0.0, f64::from(u32::MAX));
-        whole_number_at_or_below(within_half_the_distance, u32::MAX).unwrap_or(0)
-    }
-
-    fn crossings(&self, grid: PixelExtent) -> (Vec<[f64; 2]>, Vec<usize>) {
-        let columns = grid.width();
-        let inside: Vec<bool> = (0..=grid.height())
-            .flat_map(|row| self.corners_inside_on_row(row, columns))
-            .collect();
-        let corner_inside = |(column, row): (u32, u32)| {
-            let index = u64::from(row) * u64::from(columns + 1) + u64::from(column);
-            usize::try_from(index).is_ok_and(|index| inside[index])
-        };
-        let mut vertices = Vec::new();
-        let mut on_edge = HashMap::new();
-        let mut links = Vec::new();
-        for row in 0..grid.height() {
-            for column in 0..columns {
-                let corners = [
-                    (column, row),
-                    (column + 1, row),
-                    (column + 1, row + 1),
-                    (column, row + 1),
-                ];
-                let walk = [
-                    (0, 1, GridEdge::Across { column, row }),
-                    (
-                        1,
-                        2,
-                        GridEdge::Down {
-                            column: column + 1,
-                            row,
-                        },
-                    ),
-                    (
-                        2,
-                        3,
-                        GridEdge::Across {
-                            column,
-                            row: row + 1,
-                        },
-                    ),
-                    (3, 0, GridEdge::Down { column, row }),
-                ];
-                let crossings: Vec<Crossing> = (walk.into_iter())
-                    .filter(|&(from, to, _)| {
-                        corner_inside(corners[from]) != corner_inside(corners[to])
-                    })
-                    .map(|(from, to, edge)| {
-                        let vertex = *on_edge.entry(edge).or_insert_with(|| {
-                            let [(from_column, from_row), (to_column, to_row)] =
-                                [corners[from], corners[to]];
-                            vertices.push(self.crossing_between(
-                                self.grid_point(from_column, from_row),
-                                self.grid_point(to_column, to_row),
-                            ));
-                            vertices.len() - 1
-                        });
-                        Crossing {
-                            vertex,
-                            entering: corner_inside(corners[to]),
-                        }
-                    })
-                    .collect();
-                let count = crossings.len();
-                let centre_inside = count == 4
-                    && self.is_inside(
-                        self.grid_point(column, row)
-                            .map(|axis| axis + self.cell * 0.5),
-                    );
-                for (index, leaving) in crossings.iter().enumerate() {
-                    if !leaving.entering {
-                        let partner = if centre_inside {
-                            (index + 1) % count
-                        } else {
-                            (index + count - 1) % count
-                        };
-                        links.push((leaving.vertex, crossings[partner].vertex));
-                    }
-                }
-            }
+    fn level_point(&self, point: [f64; 2]) -> LevelPoint {
+        LevelPoint {
+            point,
+            gradient: self.field.exact(point).gradient,
         }
-        links.sort_unstable();
-        (
-            vertices,
-            links.into_iter().map(|(_, entering)| entering).collect(),
-        )
     }
 
-    fn onto_zero_level(&self, point: [f64; 2], reach: f64) -> Option<[f64; 2]> {
-        let ExactField { gradient, distance } = (self.field)(point);
-        let length = libm::hypot(gradient[0], gradient[1]);
-        if length == 0.0 {
-            return None;
-        }
-        let toward = [0, 1].map(|axis| -gradient[axis] / length * distance.signum());
-        let start_inside = self.is_inside(point);
-        let along = |step: f64| [0, 1].map(|axis| point[axis] + toward[axis] * step);
-        let mut step = distance.abs().min(reach);
-        while self.is_inside(along(step)) == start_inside {
+    fn level_along(&self, from: Sample, toward: [f64; 2], reach: f64) -> Option<[f64; 2]> {
+        let along = |step: f64| [0, 1].map(|axis| from.point[axis] + toward[axis] * step);
+        let mut before = from;
+        let mut step = from.distance.abs().max(self.resolution).min(reach);
+        loop {
+            let probe = self.sample(along(step));
+            if probe.is_inside() != before.is_inside() {
+                return Some(self.crossing_between(before, probe));
+            }
             if step >= reach {
                 return None;
             }
+            before = probe;
             step = (step * 2.0).min(reach);
         }
-        Some(self.crossing_between(point, along(step)))
     }
 
-    fn refine(&self, start: [f64; 2], end: [f64; 2], points: &mut Vec<[f64; 2]>) {
-        let chord = length_between(start, end);
-        if chord <= self.tolerance {
+    fn level_down_gradient(&self, from: Sample, reach: f64) -> Option<[f64; 2]> {
+        let ExactField { gradient, .. } = self.field.exact(from.point);
+        let length = libm::hypot(gradient[0], gradient[1]);
+        (length > 0.0)
+            .then(|| [0, 1].map(|axis| -gradient[axis] / length * from.distance.signum()))
+            .and_then(|toward| self.level_along(from, toward, reach))
+    }
+
+    fn refine(&self, start: LevelPoint, end: LevelPoint, points: &mut Vec<[f64; 2]>) {
+        let chord = length_between(start.point, end.point);
+        if chord <= self.refinement {
             return;
         }
-        let middle = middle_of(start, end);
-        let Some(on_level) = self.onto_zero_level(middle, chord * 0.5) else {
+        let middle = self.sample(middle_of(start.point, end.point));
+        let bound = arc_bound(start, end);
+        let near_level = |share: f64| {
+            let point = point_between(start.point, end.point, share);
+            self.field.distance(point).abs() <= self.refinement
+        };
+        if bound.farthest <= self.refinement
+            && middle.distance.abs() <= self.refinement
+            && QUARTERS_OF_A_CHORD.into_iter().all(near_level)
+        {
+            return;
+        }
+        let Some(on_level) = (bound.bulging_toward)
+            .and_then(|toward| self.level_along(middle, toward, bound.farthest))
+            .or_else(|| self.level_down_gradient(middle, chord * 0.5))
+        else {
             return;
         };
-        if length_between(middle, on_level) <= self.tolerance {
-            return;
-        }
+        let on_level = self.level_point(on_level);
         self.refine(start, on_level, points);
-        points.push(on_level);
+        points.push(on_level.point);
         self.refine(on_level, end, points);
     }
 
-    fn refined_contour(&self, vertices: &[[f64; 2]]) -> Result<PathContour, DrawError> {
-        let ends = vertices.iter().skip(1).chain(vertices.first());
+    fn refined_through(&self, vertices: &[[f64; 2]]) -> Result<Vec<VectorPoint>, DrawError> {
+        let level_points: Vec<LevelPoint> = (vertices.iter())
+            .map(|&vertex| self.level_point(vertex))
+            .collect();
+        let ends = level_points.iter().skip(1).chain(level_points.first());
         let mut points = Vec::new();
-        for (&start, &end) in vertices.iter().zip(ends) {
-            points.push(start);
+        for (&start, &end) in level_points.iter().zip(ends) {
+            points.push(start.point);
             self.refine(start, end, &mut points);
         }
-        let mut commands = (points.iter().enumerate())
-            .map(|(index, &[x, y])| {
-                let point = VectorPoint::new(x, y)?;
-                Ok(if index == 0 {
+        (points.into_iter())
+            .map(|[x, y]| VectorPoint::new(x, y))
+            .collect()
+    }
+
+    fn outline_through(&self, vertices: &[[f64; 2]]) -> Result<PathContour, DrawError> {
+        let points =
+            simplification::simplified(&self.refined_through(vertices)?, self.simplification);
+        let mut commands: Vec<PathCommand> = (points.into_iter().enumerate())
+            .map(|(index, point)| {
+                if index == 0 {
                     PathCommand::MoveTo(point)
                 } else {
                     PathCommand::LineTo(point)
-                })
+                }
             })
-            .collect::<Result<Vec<_>, DrawError>>()?;
+            .collect();
         commands.push(PathCommand::Close);
         Ok(PathContour::new(commands))
     }

@@ -66,7 +66,7 @@ pub(super) fn outline_points(path: &PathData) -> Vec<Vec<[f64; 2]>> {
         .collect()
 }
 
-fn largest_distance_along(union: &UnionField, path: &PathData) -> f64 {
+pub(super) fn largest_distance_along(union: &UnionField, path: &PathData) -> f64 {
     let samples = 16;
     outline_points(path)
         .iter()
@@ -152,18 +152,15 @@ pub(super) fn keys(columns: u32, rows: u32, spacing: f64) -> Result<UnionField, 
     union_of(key(0)?, &rest, spacing)
 }
 
+pub(super) fn single_box(radius: f64) -> Result<UnionField, DrawError> {
+    union_of(rounded(10.0, 12.0, 40.0, 30.0, radius)?, &[], 0.0)
+}
+
 #[test]
-fn a_traced_outline_stays_within_the_flattening_tolerance_of_the_zero_level()
--> Result<(), DrawError> {
+fn a_single_rounded_box_traces_as_one_outline() -> Result<(), DrawError> {
     for (radius, pixel) in [(8.0, 1.0), (0.0, 1.0), (3.0, 0.25), (12.0, 2.0)] {
-        let union = union_of(rounded(10.0, 12.0, 40.0, 30.0, radius)?, &[], 0.0)?;
-        let path = traced(&union, pixel)?;
-        assert_eq!(path.contours().len(), 1, "radius {radius}");
-        let largest = largest_distance_along(&union, &path);
-        assert!(
-            largest <= FLATTENING_TOLERANCE_PX * pixel,
-            "radius {radius}, pixel {pixel}: {largest}"
-        );
+        let path = traced(&single_box(radius)?, pixel)?;
+        assert_eq!(path.contours().len(), 1, "radius {radius}, pixel {pixel}");
     }
     Ok(())
 }
@@ -354,42 +351,5 @@ fn the_distance_of_a_union_is_the_distance_of_its_exact_field() -> Result<(), Dr
 #[test]
 fn a_field_box_fits_a_corner_wider_than_half_its_shorter_side() -> Result<(), DrawError> {
     assert_eq!(rounded(0.0, 0.0, 20.0, 10.0, 8.0)?.radii(), [5.0; 4]);
-    Ok(())
-}
-
-fn outlines_traced_for_equivalence() -> Result<String, DrawError> {
-    let mixed = UnionField::new(
-        FieldMember::Rounded(rounded(0.0, 0.0, 30.0, 20.0, 8.0)?),
-        vec![
-            FieldMember::Contour(contour(&[[34.0, 2.0], [60.0, 10.0], [36.0, 24.0]])?),
-            FieldMember::Hollow {
-                outer: rounded(10.0, 22.0, 40.0, 30.0, 6.0)?,
-                hole: rounded(20.0, 30.0, 16.0, 12.0, 4.0)?,
-            },
-        ],
-        NonNegativeScalar::new(6.0)?,
-        PixelRect::from_origin_size(0.0, 0.0, 60.0, 52.0)?,
-    );
-    let bar = union_of(rounded(0.0, 0.0, 96.0, 32.0, 16.0)?, &[], 0.0)?;
-    let mut canonical = String::new();
-    for (union, pixel) in [(&mixed, 1.0), (&mixed, 2.5), (&bar, 1.0)] {
-        for points in outline_points(&traced(union, pixel)?) {
-            let line: Vec<String> = (points.iter())
-                .map(|[x, y]| format!("{:016x}{:016x}", x.to_bits(), y.to_bits()))
-                .collect();
-            canonical.push_str(&line.join("\t"));
-            canonical.push('\n');
-        }
-        canonical.push('\n');
-    }
-    Ok(canonical)
-}
-
-#[test]
-fn traced_outlines_keep_the_points_traced_by_sampling_every_corner() -> Result<(), DrawError> {
-    assert_eq!(
-        outlines_traced_for_equivalence()?,
-        include_str!("tests/outlines_traced_at_every_corner.tsv")
-    );
     Ok(())
 }

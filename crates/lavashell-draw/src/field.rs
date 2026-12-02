@@ -330,6 +330,6 @@ impl UnionField {
     }
 
     pub fn zero_level(&self, pixel: PositiveScalar) -> Result<PathData, DrawError> {
-        trace::zero_level(self.extent, pixel, |point| self.exact(point))
+        trace::zero_level(self, pixel)
     }
 }
