@@ -130,27 +130,31 @@ impl ShadowParameters {
     }
 
     fn row(&self, y: f64, half_width: f64) -> Option<ShadowRow<'_>> {
+        if self.blur_is_finer_than_f64_resolves(half_width) {
+            return self.sharp_row(y, half_width);
+        }
         let rect = self.rect;
         let radii = self.radii;
         let (low, high) = (
-            (y - self.reach).max(rect.min_y()),
-            (y + self.reach).min(rect.max_y()),
+            (rect.min_y() - y).max(-self.reach),
+            (rect.max_y() - y).min(self.reach),
         );
         if high <= low {
             return None;
         }
-        let straight_top = rect.min_y() + radii.top_left().y().max(radii.top_right().y());
-        let straight_bottom = rect.max_y() - radii.bottom_left().y().max(radii.bottom_right().y());
+        let straight_top = rect.min_y() + radii.top_left().y().max(radii.top_right().y()) - y;
+        let straight_bottom =
+            rect.max_y() - radii.bottom_left().y().max(radii.bottom_right().y()) - y;
         let mut breaks = [
             low,
             high,
-            y,
-            rect.min_y() + radii.top_left().y(),
-            rect.min_y() + radii.top_right().y(),
-            rect.max_y() - radii.bottom_right().y(),
-            rect.max_y() - radii.bottom_left().y(),
+            0.0,
+            rect.min_y() + radii.top_left().y() - y,
+            rect.min_y() + radii.top_right().y() - y,
+            rect.max_y() - radii.bottom_right().y() - y,
+            rect.max_y() - radii.bottom_left().y() - y,
         ]
-        .map(|edge| edge.clamp(low, high));
+        .map(|offset| offset.clamp(low, high));
         breaks.sort_by(f64::total_cmp);
         let windows = (breaks.windows(2))
             .filter(|window| window[1] > window[0])
@@ -159,7 +163,7 @@ impl ShadowParameters {
                 let middle = f64::midpoint(from, to);
                 if straight_top <= middle && middle <= straight_bottom {
                     ShadowWindow::Straight {
-                        interval: self.gaussian_interval(y, from, to),
+                        interval: self.gaussian_interval(from, to),
                     }
                 } else {
                     self.curved_window(y, (from, to))
@@ -169,7 +173,24 @@ impl ShadowParameters {
         Some(ShadowRow {
             parameters: self,
             half_width,
-            windows,
+            profile: RowProfile::Blurred(windows),
+        })
+    }
+
+    fn blur_is_finer_than_f64_resolves(&self, half_width: f64) -> bool {
+        self.sigma.get() < f64::MIN_POSITIVE.max(half_width * f64::EPSILON)
+    }
+
+    fn sharp_row(&self, y: f64, half_width: f64) -> Option<ShadowRow<'_>> {
+        let rect = self.rect;
+        let y_share = step_at(rect.max_y() - y) - step_at(rect.min_y() - y);
+        (y_share > 0.0).then(|| ShadowRow {
+            parameters: self,
+            half_width,
+            profile: RowProfile::Sharp {
+                y_share,
+                span: rounded_rect_x_span(y, rect, self.radii),
+            },
         })
     }
 
@@ -177,14 +198,14 @@ impl ShadowParameters {
         1.0 / (SQRT_2 * self.sigma.get())
     }
 
-    fn gaussian_interval(&self, at: f64, low: f64, high: f64) -> f64 {
+    fn gaussian_interval(&self, low_offset: f64, high_offset: f64) -> f64 {
         let scale = self.scale();
-        0.5 * (libm::erf((high - at) * scale) - libm::erf((low - at) * scale))
+        0.5 * (libm::erf(high_offset * scale) - libm::erf(low_offset * scale))
     }
 
     fn x_share(&self, x: f64, half_width: f64, low: f64, high: f64) -> f64 {
         if half_width <= 0.0 {
-            return self.gaussian_interval(x, low, high);
+            return self.gaussian_interval(low - x, high - x);
         }
         let scale = self.scale();
         let root_of_pi = libm::sqrt(PI);
@@ -202,9 +223,9 @@ impl ShadowParameters {
         let nodes = (GAUSS_LEGENDRE_8.iter())
             .filter_map(|&(node, weight)| {
                 let at = middle + half * node;
-                let (low, high) = rounded_rect_x_span(at, self.rect, self.radii);
+                let (low, high) = rounded_rect_x_span(y + at, self.rect, self.radii);
                 (high > low).then(|| {
-                    let offset = (at - y) / sigma;
+                    let offset = at / sigma;
                     CurvedNode {
                         weight,
                         normalization,
@@ -226,7 +247,12 @@ pub(crate) enum DeviceRowDensity<'p> {
 pub(crate) struct ShadowRow<'p> {
     parameters: &'p ShadowParameters,
     half_width: f64,
-    windows: Vec<ShadowWindow>,
+    profile: RowProfile,
+}
+
+enum RowProfile {
+    Blurred(Vec<ShadowWindow>),
+    Sharp { y_share: f64, span: (f64, f64) },
 }
 
 enum ShadowWindow {
@@ -257,10 +283,25 @@ impl DeviceRowDensity<'_> {
 
 impl ShadowRow<'_> {
     fn density(&self, x: f64) -> f64 {
+        let density = match &self.profile {
+            RowProfile::Blurred(windows) => self.blurred_density(windows, x),
+            RowProfile::Sharp {
+                y_share,
+                span: (low, high),
+            } => {
+                y_share
+                    * (pixel_averaged_step(high - x, self.half_width)
+                        - pixel_averaged_step(low - x, self.half_width))
+            }
+        };
+        density.clamp(0.0, 1.0)
+    }
+
+    fn blurred_density(&self, windows: &[ShadowWindow], x: f64) -> f64 {
         let parameters = self.parameters;
         let share = |(low, high): (f64, f64)| parameters.x_share(x, self.half_width, low, high);
         let rect = parameters.rect;
-        let density: f64 = (self.windows.iter())
+        (windows.iter())
             .map(|window| match window {
                 ShadowWindow::Straight { interval } => {
                     share((rect.min_x(), rect.max_x())) * interval
@@ -274,8 +315,25 @@ impl ShadowRow<'_> {
                     sum * half
                 }
             })
-            .sum();
-        density.clamp(0.0, 1.0)
+            .sum()
+    }
+}
+
+fn step_at(distance: f64) -> f64 {
+    if distance > 0.0 {
+        1.0
+    } else if distance < 0.0 {
+        0.0
+    } else {
+        0.5
+    }
+}
+
+fn pixel_averaged_step(distance: f64, half_width: f64) -> f64 {
+    if half_width > 0.0 {
+        (0.5 + 0.5 * distance / half_width).clamp(0.0, 1.0)
+    } else {
+        step_at(distance)
     }
 }
 
