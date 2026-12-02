@@ -34,6 +34,7 @@ pub enum CountedValue {
     RecordEntries,
     BlurLevels,
     PixelCoordinate,
+    DrawnPixelCells,
     TimedSpans,
 }
 

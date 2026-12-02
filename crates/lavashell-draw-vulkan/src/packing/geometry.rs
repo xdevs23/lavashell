@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::runs::RunPiece;
 use super::{Packing, RangeId, premultiplied};
-use crate::blend_route::{Coverage, DualSourceBlending};
+use crate::blend_route::Coverage;
 use crate::glyph_pages::AtlasPage;
-use crate::programs::{Brushing, ExternalBrushing};
 use crate::records::{InstanceRecord, Words, floats, rect_edges};
 use crate::shader_codes::{BrushKind, ShaderCode, ShapeKind};
-use crate::steps::{
-    DrawRun, GeometryRun, ImageTexture, PassClear, PassStart, RootStart, Shading, Step,
-};
+use crate::steps::{ImageTexture, PassClear, PassStart, RootStart, Step};
 use lavashell_draw::{
-    AffineTransform, BlendMode, Brush, DrawError, ExecutionPlan, GeometryPass, Paint, PixelRange,
-    PixelRect, PrimitiveOp, PrimitivePaint, PrimitiveShape, RoundedRectShape, ShapeId, TargetStart,
-    UnitInterval, WorkingTargetId,
+    AffineTransform, Brush, DrawError, ExecutionPlan, GeometryPass, Paint, PixelRect, PrimitiveOp,
+    PrimitivePaint, PrimitiveShape, RoundedRectShape, ShapeId, TargetStart, UnitInterval,
+    WorkingTargetId,
 };
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::ops::Range;
@@ -21,6 +19,7 @@ const INSET_OF_THE_ARC_MIDPOINT_PER_RADIUS: f64 = 1.0 - FRAC_1_SQRT_2;
 #[derive(Clone, Debug)]
 pub(super) struct OpPiece {
     pub(super) range: RangeId,
+    pub(super) bounds: PixelRect,
     pub(super) coverage: Coverage,
     pub(super) mask: Option<AtlasPage>,
     pub(super) image: Option<ImageTexture>,
@@ -64,34 +63,44 @@ impl Packing<'_> {
             }
             None => None,
         };
-        let mut runs = Vec::new();
+        let mut pieces = std::mem::take(&mut self.data.pass_pieces);
         for batch in plan.batches_of(geometry) {
-            let mut batch_runs = BatchRuns {
-                first_of_batch: runs.len(),
-                runs: &mut runs,
-                mode: batch.blend(),
-                reads: (batch.bounds().intersect(scissor))
-                    .and_then(|read| read.pixel_range(self.extent)),
-                scissor: written.clone(),
-                dual_source: self.pipelines.dual_source,
-            };
+            let reads =
+                (batch.bounds().intersect(scissor)).and_then(|read| read.pixel_range(self.extent));
+            let batch_id = pieces.start_batch(batch.blend(), reads);
             for (index, op) in batch.ops().zip(plan.ops_of(batch)) {
-                let pieces = match self.data.leaf_pieces(plan, index) {
-                    Some(pieces) => pieces,
+                let op_pieces = match self.data.leaf_pieces(plan, index) {
+                    Some(op_pieces) => op_pieces,
                     None => self.op_pieces(op)?,
                 };
                 if let PrimitivePaint::Program(call) = op.paint() {
-                    if let Some(program) = self.program_run(op, call, geometry, pieces)? {
-                        batch_runs.runs.push(program);
+                    if let Some(program) = self.program_run(op, call, geometry, op_pieces)? {
+                        pieces.add_closed(program);
                     }
                 } else {
-                    for piece in pieces {
-                        let instances = self.order(piece.range, piece.instances)?;
-                        batch_runs.add(piece.coverage, piece.mask, piece.image, instances);
+                    for piece in op_pieces {
+                        pieces.add(
+                            batch_id,
+                            RunPiece {
+                                coverage: piece.coverage,
+                                mask: piece.mask,
+                                image: piece.image,
+                                drawn: op.placement().visible(piece.bounds),
+                                range: piece.range,
+                                instances: piece.instances,
+                            },
+                        );
                     }
                 }
             }
         }
+        let runs = pieces.plan_runs(
+            self.extent,
+            &written,
+            self.pipelines.dual_source,
+            |pieces| self.order_pieces(pieces),
+        )?;
+        self.data.pass_pieces = pieces;
         self.data.steps.push(Step::Geometry {
             target: geometry.target().slot(),
             start,
@@ -133,6 +142,7 @@ impl Packing<'_> {
         let instances = self.shape_instances(shape, template, &quads)?;
         Ok(vec![OpPiece {
             range: self.target,
+            bounds: drawn,
             coverage: Coverage::Shared,
             mask: None,
             image,
@@ -214,61 +224,6 @@ impl Packing<'_> {
             })
             .collect::<Result<Vec<_>, DrawError>>()?;
         Ok(self.pack_instances(records)?)
-    }
-}
-
-pub(super) struct BatchRuns<'runs> {
-    runs: &'runs mut Vec<GeometryRun>,
-    first_of_batch: usize,
-    mode: BlendMode,
-    reads: Option<PixelRange>,
-    scissor: PixelRange,
-    dual_source: DualSourceBlending,
-}
-
-impl BatchRuns<'_> {
-    pub(super) fn add(
-        &mut self,
-        coverage: Coverage,
-        mask: Option<AtlasPage>,
-        image: Option<ImageTexture>,
-        instances: Range<u32>,
-    ) {
-        if instances.is_empty() {
-            return;
-        }
-        let shading = match (mask, &image) {
-            (None, None) => Shading::Built(Brushing::Shape),
-            (Some(_), None) => Shading::Built(Brushing::Glyph),
-            (None, Some(ImageTexture::Uploaded(_))) => Shading::Built(Brushing::Image),
-            (Some(_), Some(ImageTexture::Uploaded(_))) => Shading::Built(Brushing::GlyphImage),
-            (None, Some(ImageTexture::External { sampling, .. })) => {
-                Shading::External(ExternalBrushing::Image, *sampling)
-            }
-            (Some(_), Some(ImageTexture::External { sampling, .. })) => {
-                Shading::External(ExternalBrushing::GlyphImage, *sampling)
-            }
-        };
-        let route = self.dual_source.route(self.mode, coverage);
-        let last_of_this_batch = self.runs.len() > self.first_of_batch;
-        match self.runs.last_mut() {
-            Some(GeometryRun::Draw(last))
-                if (last.route, last.mask, &last.image) == (route, mask, &image)
-                    && (last_of_this_batch || !route.reads_destination()) =>
-            {
-                last.instances.end = instances.end;
-            }
-            Some(_) | None => self.runs.push(GeometryRun::Draw(DrawRun {
-                shading,
-                mode: self.mode,
-                route,
-                instances,
-                reads: self.reads.clone().filter(|_| route.reads_destination()),
-                scissor: self.scissor.clone(),
-                mask,
-                image,
-            })),
-        }
     }
 }
 

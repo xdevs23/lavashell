@@ -104,11 +104,11 @@ impl Packing<'_> {
             f64::from(slot.width),
             f64::from(slot.height),
         )?;
-        let Some(quad) = placed.intersect(draw.area) else {
+        let Some(quad) = placed.intersect(draw.area).map(PixelRect::covered_pixels) else {
             return Ok(());
         };
         let record = InstanceRecord {
-            quad: floats(rect_edges(quad.covered_pixels()))?,
+            quad: floats(rect_edges(quad))?,
             shape: [
                 ShapeKind::Glyph.code(),
                 texel_offset(slot.left, left)?,
@@ -120,6 +120,7 @@ impl Packing<'_> {
         let instances = self.pack_instances([record])?;
         draw.pieces.push(OpPiece {
             range: self.target,
+            bounds: quad,
             coverage: coverage_of(slot.format),
             mask: Some(AtlasPage::of(&slot)),
             image: draw.image.clone(),
@@ -143,11 +144,11 @@ impl Packing<'_> {
         else {
             return Ok(());
         };
-        let Some(quad) = path.bounds().intersect(draw.area) else {
+        let Some(quad) = (path.bounds().intersect(draw.area)).map(PixelRect::covered_pixels) else {
             return Ok(());
         };
         let record = InstanceRecord {
-            quad: floats(rect_edges(quad.covered_pixels()))?,
+            quad: floats(rect_edges(quad))?,
             shape: [
                 ShapeKind::Path.code(),
                 self.path(&path)?,
@@ -159,6 +160,7 @@ impl Packing<'_> {
         let instances = self.pack_instances([record])?;
         draw.pieces.push(OpPiece {
             range: self.target,
+            bounds: quad,
             coverage: Coverage::Shared,
             mask: None,
             image: draw.image.clone(),

@@ -341,3 +341,93 @@ fn vulkan_matches_reference_on_odd_sized_grayscale_masks_uploaded_back_to_back()
     parity_with_reference(scene)?.assert_within_bounds("odd-sized grayscale masks");
     Ok(())
 }
+
+const LARGE_MASK_SIDE: u8 = 180;
+const LARGE_GLYPHS: u32 = 12;
+const LARGE_GLYPH_COLUMNS: u32 = 4;
+const OVERLAPPING_GLYPH_STEP: u32 = 120;
+
+struct StripedMasks;
+
+impl GlyphMasks for StripedMasks {
+    fn outline(&self, _: &GlyphMaskKey) -> Result<Option<PathData>, ErasedFailure> {
+        Ok(None)
+    }
+
+    fn rasterize(&self, key: &GlyphMaskKey) -> Result<Option<GlyphMask>, ErasedFailure> {
+        let side = u32::from(LARGE_MASK_SIDE);
+        let extent = PixelExtent::new(side, side).map_err(ErasedFailure::of)?;
+        let shift = key.glyph.to_le_bytes()[0].wrapping_mul(17);
+        let levels = (0..LARGE_MASK_SIDE)
+            .flat_map(|y| {
+                (0..LARGE_MASK_SIDE).map(move |x| x.wrapping_add(y).wrapping_add(shift) % 64 * 4)
+            })
+            .collect();
+        GlyphMask::new(0, 0, extent, GlyphMaskPixels::R8(levels))
+            .map(Some)
+            .map_err(ErasedFailure::of)
+    }
+}
+
+fn overlapping_striped_run(
+    face: GlyphFaceId,
+    glyphs: impl IntoIterator<Item = u32>,
+    [left, top]: [u32; 2],
+) -> Result<Arc<GlyphRun>, VulkanTestFailure> {
+    let (side, step) = (
+        f64::from(LARGE_MASK_SIDE),
+        f64::from(OVERLAPPING_GLYPH_STEP),
+    );
+    let positioned = (glyphs.into_iter())
+        .map(|glyph| {
+            let (column, row) = (glyph % LARGE_GLYPH_COLUMNS, glyph / LARGE_GLYPH_COLUMNS);
+            let x = f64::from(left) + f64::from(column) * step;
+            let y = f64::from(top) + f64::from(row) * step;
+            Ok(PositionedGlyph {
+                glyph: RunGlyph {
+                    face,
+                    glyph,
+                    size: PositiveScalar::new(side)?,
+                },
+                origin: VectorPoint::new(x, y)?,
+                ink: PixelRect::from_edges(x, y, x + side, y + side)?,
+            })
+        })
+        .collect::<Result<Vec<_>, DrawError>>()?;
+    let run = GlyphRun::new(
+        positioned,
+        GlyphPositioning::WholePixel,
+        GlyphMaskKind::Grayscale,
+        Arc::new(StripedMasks),
+    )?;
+    Ok(Arc::new(run.ok_or(VulkanTestFailure::NoGlyphs)?))
+}
+
+fn overlapping_glyphs_extent() -> Result<PixelExtent, DrawError> {
+    let rows = LARGE_GLYPHS / LARGE_GLYPH_COLUMNS;
+    let reach = |cells: u32| (cells - 1) * OVERLAPPING_GLYPH_STEP + u32::from(LARGE_MASK_SIDE);
+    PixelExtent::new(reach(LARGE_GLYPH_COLUMNS) + 32, reach(rows) + 32)
+}
+
+#[test]
+fn vulkan_matches_reference_on_translucent_glyphs_of_one_run_drawn_over_each_other_under_source_over_and_plus()
+-> Result<(), VulkanTestFailure> {
+    let face = GlyphFaceId::next().ok_or(VulkanTestFailure::FaceIdsUsedUp)?;
+    let lines = vec![
+        (
+            overlapping_striped_run(face, 0..LARGE_GLYPHS, [4, 4])?,
+            Paint::solid(WorkingColor::from_srgb_u8(230, 40, 50, 180)),
+        ),
+        (
+            overlapping_striped_run(face, 0..LARGE_GLYPHS, [20, 14])?,
+            Paint::solid(WorkingColor::from_srgb_u8(60, 220, 90, 130)).with_blend(BlendMode::Plus),
+        ),
+    ];
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, overlapping_glyphs_extent()?, |draft| {
+        draw_lines(draft, lines, None);
+    });
+    parity_with_reference(scene)?
+        .assert_within_bounds("translucent glyphs of one run over each other");
+    Ok(())
+}

@@ -10,6 +10,7 @@ mod outlines;
 mod path_tiles;
 mod program;
 mod range;
+mod runs;
 mod shadow;
 
 pub(crate) use path_tiles::PATH_TILE_PIXELS;
@@ -32,6 +33,7 @@ use leaf_inputs::LeafInput;
 pub(crate) use leaves::PackedLeaf;
 use leaves::PlacedLeaf;
 use range::{RangePack, stage_words};
+use runs::PassPieces;
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +58,7 @@ pub(crate) struct FrameData {
     leaf_range: RangePack,
     leaves: Vec<PlacedLeaf>,
     order: Vec<OrderEntry>,
+    pass_pieces: PassPieces,
     pub(crate) instance_order: Vec<u32>,
     pub(crate) steps: Vec<Step>,
     pub(crate) staged_bytes: StagedBytes,
@@ -91,6 +94,7 @@ impl FrameData {
             leaf_range: RangePack::default(),
             leaves: Vec::new(),
             order: Vec::new(),
+            pass_pieces: PassPieces::default(),
             instance_order: Vec::new(),
             steps: Vec::new(),
             staged_bytes: StagedBytes::new(staging),
@@ -254,9 +258,18 @@ impl Packing<'_> {
         range: RangeId,
         instances: Range<u32>,
     ) -> Result<Range<u32>, VulkanDrawError> {
+        self.order_pieces([(range, instances)])
+    }
+
+    fn order_pieces(
+        &mut self,
+        pieces: impl IntoIterator<Item = (RangeId, Range<u32>)>,
+    ) -> Result<Range<u32>, VulkanDrawError> {
         let order = &mut self.data.order;
         let first = instance_count(order.len())?;
-        order.extend(instances.map(|instance| OrderEntry { range, instance }));
+        order.extend(pieces.into_iter().flat_map(|(range, instances)| {
+            instances.map(move |instance| OrderEntry { range, instance })
+        }));
         Ok(first..instance_count(order.len())?)
     }
 

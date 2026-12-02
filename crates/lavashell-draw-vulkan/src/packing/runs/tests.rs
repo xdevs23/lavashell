@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use crate::error::CountedValue;
+use lavashell_draw::{AtlasFormat, DrawError, PixelRect};
+use std::collections::HashMap;
+use std::num::TryFromIntError;
+
+#[derive(Debug, thiserror::Error)]
+enum RunTestFailure {
+    #[error(transparent)]
+    Backend(#[from] VulkanDrawError),
+    #[error(transparent)]
+    Draw(#[from] DrawError),
+    #[error("a test value is outside the integer range of the type it is converted to")]
+    IntegerRange(#[from] TryFromIntError),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Drawn {
+    Pieces(Vec<u32>),
+    ReadingDestination(Vec<u32>),
+    Closed,
+}
+
+const PASS_SIDE: u32 = 400;
+
+fn pass_extent() -> Result<PixelExtent, DrawError> {
+    PixelExtent::new(PASS_SIDE, PASS_SIDE)
+}
+
+fn glyph(
+    id: u32,
+    page: usize,
+    [left, top, right, bottom]: [u32; 4],
+) -> Result<RunPiece, DrawError> {
+    let [left, top, right, bottom] = [left, top, right, bottom].map(f64::from);
+    Ok(RunPiece {
+        coverage: Coverage::Shared,
+        mask: Some(AtlasPage {
+            format: AtlasFormat::R8,
+            index: page,
+        }),
+        image: None,
+        drawn: Some(PixelRect::from_edges(left, top, right, bottom)?),
+        range: RangeId::Frame,
+        instances: id..id + 1,
+    })
+}
+
+fn glyph_drawing_no_pixel(id: u32, page: usize) -> RunPiece {
+    RunPiece {
+        coverage: Coverage::Shared,
+        mask: Some(AtlasPage {
+            format: AtlasFormat::R8,
+            index: page,
+        }),
+        image: None,
+        drawn: None,
+        range: RangeId::Frame,
+        instances: id..id + 1,
+    }
+}
+
+struct PlannedPass {
+    runs: Vec<GeometryRun>,
+    order: Vec<u32>,
+}
+
+impl PlannedPass {
+    fn pieces_of(&self, run: &DrawRun) -> Result<&[u32], TryFromIntError> {
+        Ok(&self.order[usize::try_from(run.instances.start)?..usize::try_from(run.instances.end)?])
+    }
+
+    fn drawn(&self) -> Result<Vec<Drawn>, TryFromIntError> {
+        (self.runs.iter())
+            .map(|run| match run {
+                GeometryRun::Draw(run) => {
+                    let pieces = self.pieces_of(run)?.to_vec();
+                    Ok(if run.route.reads_destination() {
+                        Drawn::ReadingDestination(pieces)
+                    } else {
+                        Drawn::Pieces(pieces)
+                    })
+                }
+                GeometryRun::Program { .. } => Ok(Drawn::Closed),
+            })
+            .collect()
+    }
+
+    fn draw_runs(&self) -> impl Iterator<Item = &DrawRun> {
+        self.runs.iter().filter_map(|run| match run {
+            GeometryRun::Draw(run) => Some(run),
+            GeometryRun::Program { .. } => None,
+        })
+    }
+
+    fn reads(&self) -> Vec<Option<PixelRange>> {
+        self.draw_runs().map(|run| run.reads.clone()).collect()
+    }
+}
+
+fn planned(pieces: &mut PassPieces, extent: PixelExtent) -> Result<PlannedPass, RunTestFailure> {
+    let mut order = Vec::new();
+    let scissor = extent.pixel_range();
+    let runs = pieces.plan_runs(extent, &scissor, DualSourceBlending::Supported, |pieces| {
+        let count = |order: &Vec<u32>| {
+            u32::try_from(order.len()).map_err(VulkanDrawError::range(CountedValue::InstanceCount))
+        };
+        let first = count(&order)?;
+        order.extend(pieces.into_iter().flat_map(|(_frame, instances)| instances));
+        Ok(first..count(&order)?)
+    })?;
+    Ok(PlannedPass { runs, order })
+}
+
+fn drawn(pieces: &mut PassPieces) -> Result<Vec<Drawn>, RunTestFailure> {
+    Ok(planned(pieces, pass_extent()?)?.drawn()?)
+}
+
+fn reads(pieces: &mut PassPieces) -> Result<Vec<Option<PixelRange>>, RunTestFailure> {
+    Ok(planned(pieces, pass_extent()?)?.reads())
+}
+
+fn pixels(columns: Range<u32>, rows: Range<u32>) -> PixelRange {
+    PixelRange { columns, rows }
+}
+
+fn reading(runs: &[&[u32]]) -> Vec<Drawn> {
+    (runs.iter())
+        .map(|pieces| Drawn::ReadingDestination(pieces.to_vec()))
+        .collect()
+}
+
+struct Shuffled(u64);
+
+impl Shuffled {
+    fn below(&mut self, bound: u32) -> Result<u32, TryFromIntError> {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        u32::try_from(self.0 % u64::from(bound))
+    }
+}
+
+fn share_a_pixel(one: &RunPiece, other: &RunPiece) -> bool {
+    let (Some(one), Some(other)) = (one.drawn, other.drawn) else {
+        return false;
+    };
+    one.min_x() < other.max_x()
+        && other.min_x() < one.max_x()
+        && one.min_y() < other.max_y()
+        && other.min_y() < one.max_y()
+}
+
+fn within(inner: &PixelRange, outer: &PixelRange) -> bool {
+    let within = |inner: &Range<u32>, outer: &Range<u32>| {
+        outer.start <= inner.start && inner.end <= outer.end
+    };
+    within(&inner.columns, &outer.columns) && within(&inner.rows, &outer.rows)
+}
+
+fn bounds_of(ranges: impl Iterator<Item = PixelRange>) -> Option<PixelRange> {
+    ranges.reduce(|one, other| PixelRange {
+        columns: one.columns.start.min(other.columns.start)..one.columns.end.max(other.columns.end),
+        rows: one.rows.start.min(other.rows.start)..one.rows.end.max(other.rows.end),
+    })
+}
+
+fn assert_every_reading_run_copies_the_pixels_its_pieces_draw_within_its_batch_and_no_pixel_beyond_them(
+    pass: &PlannedPass,
+    added: &HashMap<u32, RunPiece>,
+    extent: PixelExtent,
+    batch_reads: Option<&PixelRange>,
+) -> Result<(), RunTestFailure> {
+    for run in pass.draw_runs() {
+        if !run.route.reads_destination() {
+            assert_eq!(run.reads, None, "{run:?} copies pixels it never reads");
+            continue;
+        }
+        let drawn: Vec<PixelRange> = (pass.pieces_of(run)?.iter())
+            .filter_map(|id| added[id].drawn?.pixel_range(extent))
+            .collect();
+        for piece in &drawn {
+            let read = batch_reads.and_then(|batch| common_pixels(piece, batch));
+            assert!(
+                read.is_none_or(|read| run
+                    .reads
+                    .as_ref()
+                    .is_some_and(|reads| within(&read, reads))),
+                "{run:?} misses pixels of {piece:?}"
+            );
+        }
+        if let Some(reads) = &run.reads {
+            assert!(
+                batch_reads.is_some_and(|batch| within(reads, batch)),
+                "{run:?} copies pixels beyond its batch"
+            );
+            assert!(
+                bounds_of(drawn.into_iter()).is_some_and(|bounds| within(reads, &bounds)),
+                "{run:?} copies pixels beyond its pieces"
+            );
+        }
+    }
+    Ok(())
+}
+
+struct RandomPass {
+    extent: PixelExtent,
+    batch_reads: Option<PixelRange>,
+}
+
+fn assert_random_pieces_keep_their_order_and_their_runs_copy_the_pixels_they_read(
+    RandomPass {
+        extent,
+        batch_reads,
+    }: RandomPass,
+    mut side_of_a_piece: impl FnMut(&mut Shuffled) -> Result<u32, TryFromIntError>,
+) -> Result<(), RunTestFailure> {
+    let mut shuffled = Shuffled(0x9e37_79b9_7f4a_7c15);
+    let mut pass = PassPieces::default();
+    let mut added = Vec::new();
+    let modes = [BlendMode::SrcOver, BlendMode::Plus, BlendMode::Screen];
+    for (batch_number, mode) in (0..6).zip(modes.into_iter().cycle()) {
+        let batch = pass.start_batch(mode, batch_reads.clone());
+        for id in batch_number * 400..(batch_number + 1) * 400 {
+            let side = side_of_a_piece(&mut shuffled)?;
+            let (left, top) = (
+                shuffled.below(extent.width() - side)?,
+                shuffled.below(extent.height() - side)?,
+            );
+            let page = usize::try_from(shuffled.below(4)?)?;
+            let piece = glyph(id, page, [left, top, left + side, top + side])?;
+            added.push(piece.clone());
+            pass.add(batch, piece);
+        }
+    }
+    let planned = planned(&mut pass, extent)?;
+    let by_id: HashMap<u32, RunPiece> = (added.iter())
+        .map(|piece| (piece.instances.start, piece.clone()))
+        .collect();
+    assert_every_reading_run_copies_the_pixels_its_pieces_draw_within_its_batch_and_no_pixel_beyond_them(
+        &planned,
+        &by_id,
+        extent,
+        batch_reads.as_ref(),
+    )?;
+    let runs = planned.drawn()?;
+    let in_drawn_order: Vec<u32> = (runs.iter())
+        .flat_map(|run| match run {
+            Drawn::Pieces(pieces) | Drawn::ReadingDestination(pieces) => pieces.clone(),
+            Drawn::Closed => Vec::new(),
+        })
+        .collect();
+    let reading_run: HashMap<u32, usize> = (runs.iter().enumerate())
+        .flat_map(|(at, run)| match run {
+            Drawn::ReadingDestination(pieces) => pieces.iter().map(|&piece| (piece, at)).collect(),
+            Drawn::Pieces(_) | Drawn::Closed => Vec::new(),
+        })
+        .collect();
+    let position: HashMap<u32, usize> = (in_drawn_order.iter().copied()).zip(0..).collect();
+    assert_eq!(in_drawn_order.len(), added.len());
+    assert_eq!(position.len(), added.len());
+    for (earlier, one) in added.iter().enumerate() {
+        for other in &added[earlier + 1..] {
+            if share_a_pixel(one, other) {
+                let (one_id, other_id) = (one.instances.start, other.instances.start);
+                assert!(
+                    position[&one_id] < position[&other_id],
+                    "{one:?} is drawn after {other:?}"
+                );
+                assert!(
+                    !reading_run.contains_key(&one_id)
+                        || reading_run.get(&one_id) != reading_run.get(&other_id),
+                    "{one:?} and {other:?} read their destination in one run"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn glyph_side_or_now_and_then_a_large_side(
+    shuffled: &mut Shuffled,
+    glyph_sides: Range<u32>,
+) -> Result<u32, TryFromIntError> {
+    if shuffled.below(20)? == 0 {
+        Ok(160)
+    } else {
+        Ok(glyph_sides.start + shuffled.below(glyph_sides.end - glyph_sides.start)?)
+    }
+}
+
+#[test]
+fn every_two_pieces_that_share_a_pixel_are_drawn_in_the_order_they_were_added_and_never_in_one_run_that_reads_its_destination()
+-> Result<(), RunTestFailure> {
+    assert_random_pieces_keep_their_order_and_their_runs_copy_the_pixels_they_read(
+        RandomPass {
+            extent: pass_extent()?,
+            batch_reads: None,
+        },
+        |shuffled| glyph_side_or_now_and_then_a_large_side(shuffled, 4..28),
+    )
+}
+
+#[test]
+fn pieces_of_a_few_pixels_spread_over_more_cells_in_a_row_than_one_word_holds_keep_their_order()
+-> Result<(), RunTestFailure> {
+    assert_random_pieces_keep_their_order_and_their_runs_copy_the_pixels_they_read(
+        RandomPass {
+            extent: pass_extent()?,
+            batch_reads: None,
+        },
+        |shuffled| glyph_side_or_now_and_then_a_large_side(shuffled, 1..4),
+    )
+}
+
+#[test]
+fn runs_of_pieces_that_read_their_destination_copy_every_pixel_their_pieces_draw_within_the_batch_and_no_pixel_beyond_their_pieces()
+-> Result<(), RunTestFailure> {
+    assert_random_pieces_keep_their_order_and_their_runs_copy_the_pixels_they_read(
+        RandomPass {
+            extent: pass_extent()?,
+            batch_reads: Some(pixels(100..300, 50..350)),
+        },
+        |shuffled| glyph_side_or_now_and_then_a_large_side(shuffled, 4..28),
+    )
+}
+
+#[test]
+fn each_run_split_from_a_batch_that_reads_its_destination_copies_only_the_pixels_of_its_own_pieces()
+-> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::Multiply, Some(pixels(0..12, 0..PASS_SIDE)));
+    pass.add(batch, glyph(0, 0, [0, 0, 10, 10])?);
+    pass.add(batch, glyph(1, 0, [5, 0, 15, 10])?);
+    assert_eq!(
+        reads(&mut pass)?,
+        [Some(pixels(0..10, 0..10)), Some(pixels(5..12, 0..10))]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_piece_that_reads_its_destination_and_draws_no_pixel_joins_the_run_before_it_without_widening_its_copy()
+-> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::Multiply, Some(pass_extent()?.pixel_range()));
+    pass.add(batch, glyph(0, 0, [20, 0, 30, 10])?);
+    pass.add(batch, glyph_drawing_no_pixel(1, 0));
+    let planned = planned(&mut pass, pass_extent()?)?;
+    assert_eq!(planned.drawn()?, reading(&[&[0, 1]]));
+    assert_eq!(planned.reads(), [Some(pixels(20..30, 0..10))]);
+    Ok(())
+}
+
+#[test]
+fn a_run_of_pieces_that_read_their_destination_and_draw_no_pixel_copies_nothing()
+-> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::Multiply, Some(pass_extent()?.pixel_range()));
+    pass.add(batch, glyph_drawing_no_pixel(0, 0));
+    assert_eq!(reads(&mut pass)?, [None]);
+    Ok(())
+}
+
+#[test]
+fn a_pass_on_a_larger_surface_after_a_smaller_one_keeps_pieces_beyond_the_smaller_one_that_read_their_destination_apart()
+-> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::Multiply, None);
+    pass.add(batch, glyph(0, 0, [0, 0, 10, 10])?);
+    pass.add(batch, glyph(1, 0, [5, 0, 15, 10])?);
+    let small = planned(&mut pass, PixelExtent::new(64, 64)?)?;
+    assert_eq!(small.drawn()?, reading(&[&[0], &[1]]));
+    let batch = pass.start_batch(BlendMode::Multiply, None);
+    pass.add(batch, glyph(0, 0, [3000, 20, 3010, 30])?);
+    pass.add(batch, glyph(1, 0, [3005, 20, 3015, 30])?);
+    pass.add(batch, glyph(2, 0, [3020, 20, 3030, 30])?);
+    let wide = planned(&mut pass, PixelExtent::new(4000, 40)?)?;
+    assert_eq!(wide.drawn()?, reading(&[&[0], &[1, 2]]));
+    Ok(())
+}
+
+#[test]
+fn pieces_that_read_their_destination_join_only_the_run_before_them_in_their_batch()
+-> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let first = pass.start_batch(BlendMode::Multiply, None);
+    pass.add(first, glyph(0, 0, [0, 0, 10, 10])?);
+    pass.add(first, glyph(1, 0, [10, 0, 20, 10])?);
+    pass.add(first, glyph(2, 1, [20, 0, 30, 10])?);
+    pass.add(first, glyph(3, 0, [30, 0, 40, 10])?);
+    let second = pass.start_batch(BlendMode::Multiply, None);
+    pass.add(second, glyph(4, 0, [40, 0, 50, 10])?);
+    assert_eq!(drawn(&mut pass)?, reading(&[&[0, 1], &[2], &[3], &[4]]));
+    Ok(())
+}
+
+#[test]
+fn a_piece_that_reads_its_destination_opens_a_new_run_over_a_pixel_of_the_run_before_it()
+-> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::Plus, None);
+    pass.add(batch, glyph(0, 0, [0, 0, 10, 10])?);
+    pass.add(batch, glyph(1, 0, [10, 0, 20, 10])?);
+    pass.add(batch, glyph(2, 0, [15, 0, 25, 10])?);
+    pass.add(batch, glyph(3, 0, [0, 0, 10, 10])?);
+    assert_eq!(drawn(&mut pass)?, reading(&[&[0, 1], &[2, 3]]));
+    Ok(())
+}
