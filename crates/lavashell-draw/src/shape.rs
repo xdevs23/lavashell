@@ -165,6 +165,51 @@ impl RoundedRectShape {
     pub fn equals_its_bounds(&self) -> bool {
         self.transform.is_axis_aligned() && self.radii.are_sharp()
     }
+
+    pub fn inscribed_bands(&self) -> Result<[Option<PixelRect>; 2], DrawError> {
+        if !self.transform.is_axis_aligned() {
+            return Ok([None, None]);
+        }
+        let rect = self.rect;
+        let [top_left, top_right, bottom_right, bottom_left] = self.radii.clockwise_from_top_left();
+        let (left, right) = (
+            top_left.x().max(bottom_left.x()),
+            top_right.x().max(bottom_right.x()),
+        );
+        let (top, bottom) = (
+            top_left.y().max(top_right.y()),
+            bottom_left.y().max(bottom_right.y()),
+        );
+        let across = rect_with_area(
+            rect.min_x(),
+            rect.min_y() + top,
+            rect.max_x(),
+            rect.max_y() - bottom,
+        )?;
+        let down = rect_with_area(
+            rect.min_x() + left,
+            rect.min_y(),
+            rect.max_x() - right,
+            rect.max_y(),
+        )?
+        .filter(|down| across != Some(*down));
+        let transform_band = |band: Option<PixelRect>| {
+            band.map(|band| self.transform.transform_rect_bounds(band))
+                .transpose()
+        };
+        Ok([transform_band(across)?, transform_band(down)?])
+    }
+}
+
+fn rect_with_area(
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+) -> Result<Option<PixelRect>, DrawError> {
+    (min_x < max_x && min_y < max_y)
+        .then(|| PixelRect::from_edges(min_x, min_y, max_x, max_y))
+        .transpose()
 }
 
 #[derive(Clone, Debug, PartialEq)]

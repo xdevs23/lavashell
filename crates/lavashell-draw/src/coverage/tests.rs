@@ -16,6 +16,8 @@ use crate::shape::{ClipStack, RoundedRectShape, ShapeArena};
 use std::ops::Range;
 use std::sync::Arc;
 
+mod inscribed_bands;
+
 #[derive(Debug, thiserror::Error)]
 enum CoverageTestFailure {
     #[error(transparent)]
