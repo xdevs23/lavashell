@@ -328,6 +328,48 @@ fn while_a_modal_is_open_the_window_frame_still_resizes() -> TestResult {
 }
 
 #[test]
+fn the_resize_cursor_of_an_offered_frame_margin_wins_over_the_cursors_of_nodes_under_the_pointer()
+-> TestResult {
+    let mut view = resizable_view(|ui| {
+        let listener = (Modifier::new().fill_max_width().fill_max_height())
+            .on_pointer(|_| {})
+            .cursor(Cursor::Default);
+        ui.layout(Axis::Vertical, listener, |ui| {
+            ui.spacer(Dp::ZERO, Dp::ZERO, window_frame().cursor(Cursor::Text));
+        });
+    });
+    advance(&mut Scene::default(), &mut view, WINDOW_SIZE, 0)?;
+    view.input(InputEvent::Move(at(498, 298)));
+    assert_eq!(view.cursor(), Cursor::Resize(ResizeEdge::BottomRight));
+    view.input(InputEvent::Move(at(250, 150)));
+    assert_eq!(view.cursor(), Cursor::Text);
+    Ok(())
+}
+
+#[test]
+fn a_node_dragged_into_an_offered_frame_margin_keeps_its_cursor_over_the_resize_cursor()
+-> TestResult {
+    let mut view = resizable_view(|ui| {
+        ui.layout(Axis::Vertical, window_frame(), |ui| {
+            let handle = (Modifier::new().on_drag(Axis::Horizontal, |_| {}))
+                .cursor(Cursor::Resize(ResizeEdge::Right));
+            ui.spacer(40.dp(), 40.dp(), handle);
+        });
+    });
+    advance(&mut Scene::default(), &mut view, WINDOW_SIZE, 0)?;
+    let (handle, corner) = (at(28, 28), at(498, 298));
+    view.input(InputEvent::Move(handle));
+    view.input(InputEvent::Press(handle));
+    view.input(InputEvent::Move(corner));
+    let corner_grab = WindowGrab::Resize(ResizeEdge::BottomRight);
+    assert_eq!(view.window_grab_at(corner), Some(corner_grab));
+    assert_eq!(view.cursor(), Cursor::Resize(ResizeEdge::Right));
+    view.input(InputEvent::Release(corner));
+    assert_eq!(view.cursor(), Cursor::Resize(ResizeEdge::BottomRight));
+    Ok(())
+}
+
+#[test]
 fn the_pointer_over_an_offered_frame_margin_shows_the_resize_cursor_of_its_edge() -> TestResult {
     let mut view = View::new(crate::platform::fixture::facts(), |ui| {
         ui.spacer(Dp::ZERO, Dp::ZERO, window_frame());

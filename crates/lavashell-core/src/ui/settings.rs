@@ -14,7 +14,7 @@ use crate::reactive::State;
 use crate::scene::{FontWeight, TextStyle};
 use crate::style::{BorderStyle, InteractionState, StateStyles};
 use crate::units::{Dp, NonNegativeDp, NumberError, Positive, Sp};
-use crate::view::{CompositionError, Transition};
+use crate::view::{CompositionError, Cursor, Transition};
 use crate::window::WindowRegion;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -45,6 +45,7 @@ pub(super) enum NodeSetting {
     Focusable(bool),
     FocusWithin(BorderStyle),
     Tooltip(String),
+    Cursor(Cursor),
     Semantics(SemanticsUpdate),
     SemanticsProvider(SemanticsProvider),
     AccessibilityAction(ActionKind, AccessibilityHandler),
@@ -95,6 +96,7 @@ impl NodeSetting {
                     text_scaling: ui.local(&TEXT_SCALING),
                 });
             }
+            Self::Cursor(cursor) => node.cursor = Some(*cursor),
             Self::Semantics(update) => update(&mut node.semantics),
             Self::SemanticsProvider(provider) => node.semantics_provider = Some(provider.clone()),
             Self::AccessibilityAction(kind, action) => {
@@ -278,6 +280,10 @@ impl Modifier {
 
     pub fn tooltip(self, label: impl Into<String>) -> Self {
         self.set(NodeSetting::Tooltip(label.into()))
+    }
+
+    pub fn cursor(self, cursor: Cursor) -> Self {
+        self.set(NodeSetting::Cursor(cursor))
     }
 
     pub fn font_size(self, size: Sp) -> Self {

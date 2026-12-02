@@ -412,13 +412,21 @@ impl View {
         let takes_input = node.handles_input() || node.modal;
         if node.enabled && takes_input {
             let area = self.hit_area(rect, clips);
-            let mut hit = Hit::new(node.id, node.focusable && !node.modal, area);
+            let mut hit = Hit::new(node, node.focusable && !node.modal, area);
             hit.use_gestures_of(node);
             self.routing.painted_hits.push(PaintedHit::Input(hit));
         }
         if node.enabled && !takes_input && node.uses_interaction_state() {
             let (id, area) = (node.id, self.hit_area(rect, clips));
             (self.routing.painted_hits).push(PaintedHit::HoverTarget { id, area });
+        }
+        if node.enabled
+            && !takes_input
+            && let Some(cursor) = node.cursor
+            && !self.text_selectable(index)
+        {
+            let (id, area) = (node.id, self.hit_area(rect, clips));
+            (self.routing.painted_hits).push(PaintedHit::CursorArea { id, area, cursor });
         }
         if node.enabled && node.tooltip.is_some() {
             let (id, area) = (node.id, self.hit_area(rect, clips));

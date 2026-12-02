@@ -509,6 +509,7 @@ fn a_delivered_input_reaches_an_open_view_and_its_pointer_takes_the_cursor_of_th
     let view = View::new(lavashell_test_fixtures::facts(), |_| {});
     let surface = records.open(view, Size::new(10.dp(), 10.dp()), Density::ONE, None)?;
     let moved = by(MOUSE, surface, InputEvent::Move(at(1, 1)));
+    let mut cursors = ShownCursors::default();
     let sets_default_cursor = |request: Option<PlatformRequest>| {
         matches!(
             request,
@@ -518,17 +519,21 @@ fn a_delivered_input_reaches_an_open_view_and_its_pointer_takes_the_cursor_of_th
             )))
         )
     };
-    assert!(sets_default_cursor(moved.deliver(&mut records)));
+    assert!(sets_default_cursor(
+        moved.deliver(&mut records, &mut cursors)
+    ));
     let pressed = primary_press(MOUSE, surface, at(1, 1));
-    assert!(sets_default_cursor(pressed.deliver(&mut records)));
+    assert!(sets_default_cursor(
+        pressed.deliver(&mut records, &mut cursors)
+    ));
     let cancel = RoutedInput::Cancel {
         surface,
         pointer: TABLET,
     };
-    assert!(cancel.deliver(&mut records).is_none());
+    assert!(cancel.deliver(&mut records, &mut cursors).is_none());
     assert!(records.handle(surface, &SurfaceEvent::Closed).is_some());
     let left = by(MOUSE, surface, InputEvent::Leave);
-    assert!(left.deliver(&mut records).is_none());
+    assert!(left.deliver(&mut records, &mut cursors).is_none());
     Ok(())
 }
 
@@ -551,6 +556,7 @@ fn a_press_outside_any_window_region_reaches_the_view_as_a_press_a_context_reque
     let opened = (records.open_view_mut(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
     (opened.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     let press = |button| routed_press(MOUSE, button, surface, at(5, 5));
+    let mut cursors = ShownCursors::default();
     let sets_cursor = |request: Option<PlatformRequest>| {
         matches!(
             request,
@@ -558,14 +564,18 @@ fn a_press_outside_any_window_region_reaches_the_view_as_a_press_a_context_reque
         )
     };
     assert!(sets_cursor(
-        press(PointerButton::Secondary).deliver(&mut records)
+        press(PointerButton::Secondary).deliver(&mut records, &mut cursors)
     ));
     assert_eq!(*received.borrow(), [at(5, 5)]);
     for unrouted in [PointerButton::Tertiary, PointerButton::Other] {
-        assert!(press(unrouted).deliver(&mut records).is_none());
+        assert!(
+            press(unrouted)
+                .deliver(&mut records, &mut cursors)
+                .is_none()
+        );
     }
     assert!(sets_cursor(
-        press(PointerButton::Primary).deliver(&mut records)
+        press(PointerButton::Primary).deliver(&mut records, &mut cursors)
     ));
     assert_eq!(*received.borrow(), [at(5, 5)]);
     Ok(())
@@ -606,7 +616,10 @@ fn a_primary_press_in_a_drag_region_starts_a_move_once_the_window_offers_the_mov
     let view = (records.open_view_mut(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
     (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     let in_region = || primary_press(MOUSE, surface, at(5, 2));
-    assert!(sets_pointer_cursor(in_region().deliver(&mut records)));
+    let mut cursors = ShownCursors::default();
+    assert!(sets_pointer_cursor(
+        in_region().deliver(&mut records, &mut cursors)
+    ));
     assert_eq!(presses(), 1);
     let movable = SurfaceEvent::Configured {
         width: None,
@@ -626,15 +639,17 @@ fn a_primary_press_in_a_drag_region_starts_a_move_once_the_window_offers_the_mov
         },
     };
     assert!(matches!(
-        in_region().deliver(&mut records),
+        in_region().deliver(&mut records, &mut cursors),
         Some(PlatformRequest::WindowControl(request)) if request == begin_move
     ));
     assert_eq!(presses(), 1);
     let outside = primary_press(MOUSE, surface, at(5, 8));
-    assert!(sets_pointer_cursor(outside.deliver(&mut records)));
+    assert!(sets_pointer_cursor(
+        outside.deliver(&mut records, &mut cursors)
+    ));
     assert_eq!(presses(), 2);
     assert!(records.handle(surface, &SurfaceEvent::Closed).is_some());
     records.retire(surface);
-    assert!(in_region().deliver(&mut records).is_none());
+    assert!(in_region().deliver(&mut records, &mut cursors).is_none());
     Ok(())
 }

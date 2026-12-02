@@ -99,7 +99,7 @@ impl View {
                 let content = transform.rect(rect);
                 self.routing.painted_hits.push(PaintedHit::Input(Hit {
                     input: Some(TextTarget::new(index, content)),
-                    ..Hit::new(id, node.focusable, self.hit_area(content, inside.clips))
+                    ..Hit::new(node, node.focusable, self.hit_area(content, inside.clips))
                 }));
             }
             let (caret_width, device_pixel) = (self.caret_width(), self.device_pixel());
@@ -153,7 +153,7 @@ impl View {
             let area = self.hit_area(transform.rect(bounds), clips);
             self.routing.painted_hits.push(PaintedHit::Input(Hit {
                 input: Some(TextTarget::new(index, transform.rect(rect))),
-                ..Hit::new(id, node.focusable, area)
+                ..Hit::new(node, node.focusable, area)
             }));
         }
         let (caret_width, device_pixel) = (self.caret_width(), self.device_pixel());

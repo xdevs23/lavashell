@@ -33,6 +33,7 @@ impl Node {
             window_region,
             references,
             tooltip,
+            cursor,
             interaction,
             state_styles,
             interaction_observer,
@@ -72,6 +73,7 @@ impl Node {
             && *window_region == earlier.window_region
             && *references == earlier.references
             && *tooltip == earlier.tooltip
+            && *cursor == earlier.cursor
             && *interaction == earlier.interaction
             && *state_styles == earlier.state_styles
             && interaction_observer.is_built_like(&earlier.interaction_observer)

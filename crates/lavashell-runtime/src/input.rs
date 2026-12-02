@@ -5,15 +5,17 @@ use lavashell_core::geometry::Point;
 use lavashell_core::keyboard::KeyStroke;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{InputModifiers, PointerButton};
-use lavashell_core::view::{InputEvent, InputTime};
+use lavashell_core::view::{Cursor, InputEvent, InputTime};
 use lavashell_core::window::WindowRegionPress;
 use lavashell_platform::{
     DeviceEvent, InputPress, InputRequest, InputSerial, KeyAction, KeyPress, KeyboardDevice,
     PlatformRequest, PointerDevice, PointerPress, PressState, TouchMotion,
 };
+pub(crate) use shown_cursors::ShownCursors;
 use std::collections::BTreeMap;
 use touch::TouchPoints;
 
+mod shown_cursors;
 mod touch;
 
 pub type InputFilter = Box<dyn FnMut(SurfaceId, InputEvent) -> Option<InputEvent>>;
@@ -39,13 +41,17 @@ pub(crate) enum RoutedInput {
 }
 
 impl RoutedInput {
-    pub fn deliver(self, records: &mut SurfaceRecords) -> Option<PlatformRequest> {
+    pub fn deliver(
+        self,
+        records: &mut SurfaceRecords,
+        cursors: &mut ShownCursors,
+    ) -> Option<PlatformRequest> {
         match self {
             Self::Input {
                 surface,
                 input,
                 pointer,
-            } => deliver_input(records, surface, input, pointer),
+            } => deliver_input(records, cursors, surface, input, pointer),
             Self::Press {
                 surface,
                 press,
@@ -59,8 +65,9 @@ impl RoutedInput {
                     Some(PlatformRequest::WindowControl(request))
                 }
                 Some(WindowRegionPress::Requested) => None,
-                None => (pressed_input(button, at))
-                    .and_then(|input| deliver_input(records, surface, input, Some(press.pointer))),
+                None => (pressed_input(button, at)).and_then(|input| {
+                    deliver_input(records, cursors, surface, input, Some(press.pointer))
+                }),
             },
             Self::Cancel { surface, .. } => {
                 cancel_pointer(records, surface);
@@ -80,6 +87,7 @@ fn pressed_input(button: PointerButton, at: Point) -> Option<InputEvent> {
 
 fn deliver_input(
     records: &mut SurfaceRecords,
+    cursors: &mut ShownCursors,
     surface: SurfaceId,
     input: InputEvent,
     pointer: Option<PointerDevice>,
@@ -87,7 +95,7 @@ fn deliver_input(
     let view = records.open_view_mut(surface)?;
     view.input(input);
     pointer
-        .map(|pointer| InputRequest::SetCursor(pointer, view.cursor()))
+        .map(|pointer| cursors.show(pointer, view.cursor()))
         .map(PlatformRequest::Input)
 }
 
@@ -115,6 +123,7 @@ pub(crate) struct InputRouter {
     last_presses: BTreeMap<SurfaceId, InputPress>,
     keyboards: BTreeMap<KeyboardDevice, KeyboardState>,
     touches: TouchPoints,
+    cursors: ShownCursors,
     filter: Option<InputFilter>,
 }
 
@@ -127,6 +136,7 @@ impl InputRouter {
             last_presses: BTreeMap::new(),
             keyboards: BTreeMap::new(),
             touches: TouchPoints::default(),
+            cursors: ShownCursors::default(),
             filter,
         }
     }
@@ -151,6 +161,7 @@ impl InputRouter {
                     InputEvent::Leave,
                 );
                 let _surface_left_by_pointer = self.pointers.remove(&pointer);
+                self.cursors.forget(pointer);
                 left
             }
             DeviceEvent::Button {
@@ -219,6 +230,17 @@ impl InputRouter {
     #[must_use]
     pub fn pointer_surface(&self, pointer: PointerDevice) -> Option<SurfaceId> {
         self.pointers.get(&pointer).copied()
+    }
+
+    pub fn shown_cursors_mut(&mut self) -> &mut ShownCursors {
+        &mut self.cursors
+    }
+
+    pub fn changed_cursors(&mut self, surface: SurfaceId, cursor: Cursor) -> Vec<InputRequest> {
+        (self.pointers.iter())
+            .filter(|&(_, &under)| under == surface)
+            .filter_map(|(&pointer, _)| self.cursors.show_changed(pointer, cursor))
+            .collect()
     }
 
     #[must_use]
@@ -345,6 +367,7 @@ impl InputRouter {
 
     fn remove_pointer(&mut self, pointer: PointerDevice) -> Vec<RoutedInput> {
         let _surface_under_removed_pointer = self.pointers.remove(&pointer);
+        self.cursors.forget(pointer);
         let cancels = (self.interactions.iter())
             .filter(|&(_, &interacting)| interacting == pointer)
             .map(|(&surface, _)| RoutedInput::Cancel { surface, pointer })

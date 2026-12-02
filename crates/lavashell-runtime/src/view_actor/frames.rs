@@ -223,6 +223,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
     ) -> Result<(), ViewError> {
         let cpu = self.observers.start_reported_cpu_time();
         let (change, window) = self.compose_fitted_view(id, timing, actions)?;
+        self.show_changed_cursors(id)?;
         self.update_panel_after_compose(id, change)?;
         let shape_changes = self.update_shape(id)?;
         let window_geometry = window.map(SurfaceChange::WindowGeometry);
@@ -242,6 +243,16 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 surface: id,
                 sequence,
             });
+        }
+        Ok(())
+    }
+
+    fn show_changed_cursors(&mut self, id: SurfaceId) -> Result<(), ViewError> {
+        let Some(view) = self.surfaces.records().open_view(id) else {
+            return Ok(());
+        };
+        for request in self.input.changed_cursors(id, view.cursor()) {
+            self.request(PlatformRequest::Input(request))?;
         }
         Ok(())
     }

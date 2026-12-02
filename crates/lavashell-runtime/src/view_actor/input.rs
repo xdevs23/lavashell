@@ -125,7 +125,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
         if let RoutedInput::Cancel { surface, pointer } = routed {
             self.transfers.drags.cancel_gesture(pointer, surface);
         }
-        let request = routed.deliver(self.surfaces.records_mut());
+        let records = self.surfaces.records_mut();
+        let request = routed.deliver(records, self.input.shown_cursors_mut());
         let interactive_control = match request.as_ref() {
             Some(PlatformRequest::WindowControl(control)) if control.begins_pointer_grab() => {
                 InteractiveWindowControl::Begins

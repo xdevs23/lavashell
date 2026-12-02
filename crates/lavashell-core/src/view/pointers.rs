@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::gestures::{Arena, Event};
 use super::input::InputRouting;
-use super::{Hit, InputTime, PassiveHit, TouchSample, View, WindowRegionHit, gestures};
+use super::{Cursor, Hit, InputTime, PassiveHit, TouchSample, View, WindowRegionHit, gestures};
 use crate::geometry::Point;
 use crate::ui::{NodeId, PointerId, PointerKind};
 use crate::window::{WindowGrab, WindowState};
@@ -207,7 +207,8 @@ impl InputRouting {
         Hover {
             at,
             over: self.hit_at(at).map(|hit| hit.id),
-            target: self.uncovered_at(&self.hover_targets, at),
+            target: (self.uncovered_at(&self.hover_targets, at, |target| target))
+                .map(|target| target.id),
         }
     }
     pub(super) fn hit_at(&self, at: Point) -> Option<&Hit> {
@@ -234,13 +235,39 @@ impl InputRouting {
         })
     }
     pub(super) fn shown_tooltip(&self) -> Option<NodeId> {
-        self.uncovered_at(&self.tooltips, self.primary()?.hover?.at)
+        let at = self.primary()?.hover?.at;
+        (self.uncovered_at(&self.tooltips, at, |tooltip| tooltip)).map(|tooltip| tooltip.id)
     }
-    fn uncovered_at(&self, passive: &[PassiveHit], at: Point) -> Option<NodeId> {
-        let topmost = (passive.iter().rev()).find(|hit| hit.area.contains(at, &self.moving))?;
+    pub(super) fn captured_cursor(&self) -> Option<Cursor> {
+        let primary = self.primary()?;
+        let captured = primary.capture()?;
+        match primary.hover {
+            Some(hover) if hover.over == Some(captured) => self.cursor_under(hover),
+            Some(_) | None => self.hit_of(captured).map(Hit::cursor),
+        }
+    }
+    pub(super) fn hovered_cursor(&self) -> Option<Cursor> {
+        self.cursor_under(self.primary()?.hover?)
+    }
+    fn cursor_under(&self, hover: Hover) -> Option<Cursor> {
+        let passive = self.uncovered_at(&self.cursor_hits, hover.at, |hit| &hit.passive);
+        (passive.map(|hit| hit.cursor)).or_else(|| self.hit_of(hover.over?).map(Hit::cursor))
+    }
+    fn hit_of(&self, id: NodeId) -> Option<&Hit> {
+        self.hits.iter().rev().find(|hit| hit.id == id)
+    }
+    fn uncovered_at<'a, T>(
+        &self,
+        hits: &'a [T],
+        at: Point,
+        passive_of: impl Fn(&T) -> &PassiveHit,
+    ) -> Option<&'a T> {
+        let topmost =
+            (hits.iter().rev()).find(|hit| passive_of(hit).area.contains(at, &self.moving))?;
+        let passive = passive_of(topmost);
         let covered =
-            (self.input_hits_above(topmost.input_hits_below, at)).any(|hit| hit.id != topmost.id);
-        (!covered).then_some(topmost.id)
+            (self.input_hits_above(passive.input_hits_below, at)).any(|hit| hit.id != passive.id);
+        (!covered).then_some(topmost)
     }
     fn input_hits_above(&self, below: usize, at: Point) -> impl Iterator<Item = &Hit> {
         (self.hits.iter().skip(below)).filter(move |hit| hit.contains(at, &self.moving))

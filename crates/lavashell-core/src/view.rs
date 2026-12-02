@@ -174,16 +174,26 @@ struct Hit {
     area: HitArea,
     gestures: Gestures,
     input: Option<TextTarget>,
+    cursor: Option<Cursor>,
 }
 
 impl Hit {
-    fn new(id: NodeId, focusable: bool, area: HitArea) -> Self {
+    fn new(node: &Node, focusable: bool, area: HitArea) -> Self {
         Self {
-            id,
+            id: node.id,
             focusable,
             area,
             gestures: Gestures::default(),
             input: None,
+            cursor: node.cursor,
+        }
+    }
+
+    fn cursor(&self) -> Cursor {
+        match (self.cursor, self.input) {
+            (Some(cursor), _) => cursor,
+            (None, Some(_)) => Cursor::Text,
+            (None, None) => Cursor::Pointer,
         }
     }
 
@@ -207,6 +217,11 @@ enum PaintedHit {
         id: NodeId,
         area: HitArea,
     },
+    CursorArea {
+        id: NodeId,
+        area: HitArea,
+        cursor: Cursor,
+    },
     WindowRegion {
         id: NodeId,
         area: HitArea,
@@ -221,6 +236,7 @@ impl PaintedHit {
             Self::Input(hit) => hit.id,
             Self::Tooltip { id, .. }
             | Self::HoverTarget { id, .. }
+            | Self::CursorArea { id, .. }
             | Self::WindowRegion { id, .. } => *id,
         }
     }
@@ -230,13 +246,17 @@ impl PaintedHit {
             Self::Input(hit) => &hit.area,
             Self::Tooltip { area, .. }
             | Self::HoverTarget { area, .. }
+            | Self::CursorArea { area, .. }
             | Self::WindowRegion { area, .. } => area,
         }
     }
 
     const fn shut_off_by_modal(&self) -> bool {
         match self {
-            Self::Input(_) | Self::Tooltip { .. } | Self::HoverTarget { .. } => true,
+            Self::Input(_)
+            | Self::Tooltip { .. }
+            | Self::HoverTarget { .. }
+            | Self::CursorArea { .. } => true,
             Self::WindowRegion { region, .. } => region.shut_off_by_modal(),
         }
     }
@@ -256,6 +276,11 @@ impl PassiveHit {
             input_hits_below: input_hits_below.len(),
         }
     }
+}
+
+struct CursorHit {
+    passive: PassiveHit,
+    cursor: Cursor,
 }
 
 struct WindowRegionHit {
@@ -471,22 +496,9 @@ impl View {
 
     #[must_use]
     pub fn cursor(&self) -> Cursor {
-        if let Some(cursor) = self.hovered_window_grab().and_then(WindowGrab::cursor) {
-            return cursor;
-        }
-        let pointed =
-            (self.routing.primary()).and_then(|primary| primary.capture().or(primary.over()));
-        self.routing
-            .hits
-            .iter()
-            .rev()
-            .find(|hit| Some(hit.id) == pointed)
-            .map_or(Cursor::Default, |hit| {
-                if hit.input.is_some() {
-                    Cursor::Text
-                } else {
-                    Cursor::Pointer
-                }
-            })
+        (self.routing.captured_cursor())
+            .or_else(|| self.hovered_window_grab().and_then(WindowGrab::cursor))
+            .or_else(|| self.routing.hovered_cursor())
+            .unwrap_or_default()
     }
 }

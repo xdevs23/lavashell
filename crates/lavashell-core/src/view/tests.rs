@@ -324,6 +324,9 @@ mod window_bounds;
 #[path = "tests/tooltips.rs"]
 mod tooltips;
 
+#[path = "tests/cursors.rs"]
+mod cursors;
+
 #[path = "tests/gesture_handlers.rs"]
 mod gesture_handlers;
 #[path = "tests/gestures.rs"]

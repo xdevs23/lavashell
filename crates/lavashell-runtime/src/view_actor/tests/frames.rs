@@ -26,7 +26,7 @@ fn configured(size: Size) -> PlatformEvent {
     )
 }
 
-fn start_frame(views: &mut Views, kind: FrameKind, time: FrameTime) -> TestResult {
+pub(super) fn start_frame(views: &mut Views, kind: FrameKind, time: FrameTime) -> TestResult {
     let frame = SchedulerOutput::Frame {
         surface: WINDOW,
         kind,

@@ -12,7 +12,7 @@ use crate::reactive::State;
 use crate::scene::{DrawContext, Drawing, Icon, IconStyle, TextStyle};
 use crate::style::{BorderStyle, InteractionStyle, StateStyles};
 use crate::units::{Dp, NumberError, Positive};
-use crate::view::{Crossing, Transition};
+use crate::view::{Crossing, Cursor, Transition};
 use crate::window::WindowRegion;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -295,6 +295,7 @@ pub struct Node {
     pub window_region: Option<WindowRegion>,
     pub(crate) references: Vec<NodeRef>,
     pub tooltip: Option<Tooltip>,
+    pub(crate) cursor: Option<Cursor>,
     pub interaction: InteractionStyle,
     pub state_styles: Option<StateStyles>,
     pub interaction_observer: Option<State<crate::style::InteractionState>>,
@@ -357,6 +358,7 @@ impl Node {
             window_region: None,
             references: Vec::new(),
             tooltip: None,
+            cursor: None,
             interaction,
             state_styles: None,
             interaction_observer: None,

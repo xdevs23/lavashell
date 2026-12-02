@@ -377,6 +377,7 @@ impl View {
             PaintedHit::Input(hit) => Some(hit),
             PaintedHit::Tooltip { .. }
             | PaintedHit::HoverTarget { .. }
+            | PaintedHit::CursorArea { .. }
             | PaintedHit::WindowRegion { .. } => None,
         });
         for hit in input_hits {
@@ -441,6 +442,11 @@ impl View {
                 }),
                 PaintedHit::Tooltip { id, .. } => PaintedHit::Tooltip { id: *id, area },
                 PaintedHit::HoverTarget { id, .. } => PaintedHit::HoverTarget { id: *id, area },
+                PaintedHit::CursorArea { id, cursor, .. } => PaintedHit::CursorArea {
+                    id: *id,
+                    area,
+                    cursor: *cursor,
+                },
                 PaintedHit::WindowRegion {
                     id,
                     content,
