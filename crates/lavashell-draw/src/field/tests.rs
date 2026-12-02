@@ -353,3 +353,15 @@ fn a_field_box_fits_a_corner_wider_than_half_its_shorter_side() -> Result<(), Dr
     assert_eq!(rounded(0.0, 0.0, 20.0, 10.0, 8.0)?.radii(), [5.0; 4]);
     Ok(())
 }
+
+#[test]
+fn a_box_encloses_a_box_whose_corner_circles_lie_strictly_inside_it() -> Result<(), DrawError> {
+    let frame = rounded(0.0, 0.0, 40.0, 30.0, 10.0)?;
+    assert!(frame.encloses(rounded(5.0, 5.0, 30.0, 20.0, 6.0)?));
+    assert!(!frame.encloses(rounded(0.0, 5.0, 30.0, 20.0, 6.0)?));
+    assert!(!frame.encloses(rounded(1.0, 1.0, 38.0, 28.0, 0.0)?));
+    assert!(frame.encloses(rounded(1.0, 1.0, 38.0, 28.0, 9.0)?));
+    assert!(!frame.encloses(rounded(1.0, 1.0, 38.0, 28.0, 2.0)?));
+    assert!(!frame.encloses(rounded(30.0, 20.0, 30.0, 20.0, 4.0)?));
+    Ok(())
+}

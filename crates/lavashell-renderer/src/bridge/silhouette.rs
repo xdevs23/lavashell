@@ -2,11 +2,11 @@
 use super::geometry::{field_box, polygon_contour, rounded_rect_contour};
 use super::{BridgeError, Recording, pixel_rect};
 use lavashell_core::prelude::Rect;
-use lavashell_core::shape::{Hollow, Shape, Union, UnionMember};
+use lavashell_core::shape::{Hollow, RoundedRect, Shape, Union, UnionMember};
 use lavashell_draw::{
     BlendMode, Clip, ClipShape, ClipSide, ContourField, DrawError, FieldMember, FillRule, Group,
-    LeafDraft, NonNegativeScalar, Paint, PathData, PixelRect, PositiveScalar, Stroke, StrokeCap,
-    StrokeJoin, UnionField, UnitInterval, VectorPoint,
+    LeafDraft, NonNegativeScalar, Paint, PathContour, PathData, PixelRect, PositiveScalar, Stroke,
+    StrokeCap, StrokeJoin, UnionField, UnitInterval, VectorPoint,
 };
 use std::sync::Arc;
 
@@ -59,45 +59,67 @@ fn field_member(member: &UnionMember) -> Result<FieldMember, BridgeError> {
     })
 }
 
-fn hollow_outline(hollow: Hollow, pixel: PositiveScalar) -> Result<PathData, BridgeError> {
-    let field = UnionField::new(
+fn hollow_field(hollow: Hollow) -> Result<Option<UnionField>, BridgeError> {
+    Ok(Some(UnionField::new(
         field_member(&UnionMember::Hollow(hollow))?,
         Vec::new(),
         NonNegativeScalar::ZERO,
         pixel_rect(hollow.outer().rect)?,
-    );
-    Ok(field.zero_level(pixel)?)
+    )))
 }
 
-fn union_outline(union: &Union, pixel: PositiveScalar) -> Result<PathData, BridgeError> {
+fn union_field(union: &Union) -> Result<Option<UnionField>, BridgeError> {
     let Some((first, rest)) = union.members().split_first() else {
-        return Ok(PathData::from_contours(Vec::new()));
+        return Ok(None);
     };
-    let field = UnionField::new(
+    Ok(Some(UnionField::new(
         field_member(first)?,
         rest.iter().map(field_member).collect::<Result<_, _>>()?,
         NonNegativeScalar::new(union.spacing().get())?,
         pixel_rect(union.bounds())?,
-    );
-    Ok(field.zero_level(pixel)?)
+    )))
+}
+
+fn rounded_contour(shape: RoundedRect) -> Result<PathContour, BridgeError> {
+    let corners = (shape.fitted_corners()).map_err(BridgeError::CornerRadii)?;
+    Ok(rounded_rect_contour(shape.rect, corners)?)
+}
+
+fn enclosed_hole_outline(hollow: Hollow) -> Result<Option<PathData>, BridgeError> {
+    let (outer, hole) = (hollow.outer(), hollow.hole());
+    if !field_box(outer)?.encloses(field_box(hole)?) {
+        return Ok(None);
+    }
+    Ok(Some(PathData::from_contours(vec![
+        rounded_contour(outer)?,
+        rounded_contour(hole)?,
+    ])))
+}
+
+fn traced(field: Option<UnionField>, recording: &Recording<'_>) -> Result<PathData, BridgeError> {
+    Ok(match field {
+        Some(field) => field.zero_level(PositiveScalar::new(recording.local_pixel_size())?)?,
+        None => PathData::from_contours(Vec::new()),
+    })
 }
 
 impl Silhouette {
     pub fn of(shape: &Shape, recording: &Recording<'_>) -> Result<Self, BridgeError> {
-        let pixel = || PositiveScalar::new(recording.local_pixel_size());
         let path = match shape {
-            Shape::Rounded(shape) => PathData::from_contours(vec![rounded_rect_contour(
-                shape.rect,
-                (shape.fitted_corners()).map_err(BridgeError::CornerRadii)?,
-            )?]),
-            Shape::Contour(polygon) => {
-                PathData::from_contours(vec![polygon_contour(polygon.points())?])
+            Shape::Rounded(shape) => {
+                Arc::new(PathData::from_contours(vec![rounded_contour(*shape)?]))
             }
-            Shape::Hollow(hollow) => hollow_outline(*hollow, pixel()?)?,
-            Shape::Union(union) => union_outline(union, pixel()?)?,
+            Shape::Contour(polygon) => Arc::new(PathData::from_contours(vec![polygon_contour(
+                polygon.points(),
+            )?])),
+            Shape::Hollow(hollow) => match enclosed_hole_outline(*hollow)? {
+                Some(path) => Arc::new(path),
+                None => Arc::new(traced(hollow_field(*hollow)?, recording)?),
+            },
+            Shape::Union(union) => Arc::new(traced(union_field(union)?, recording)?),
         };
         Ok(Self {
-            path: Arc::new(path),
+            path,
             bounds: shape.bounds(),
         })
     }

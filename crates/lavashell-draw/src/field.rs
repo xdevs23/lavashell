@@ -133,6 +133,23 @@ impl RoundedBox {
         [0, 1].map(|axis| point[axis] - self.origin[axis] - half[axis])
     }
 
+    #[must_use]
+    pub fn encloses(self, inner: Self) -> bool {
+        let ([x, y], [width, height]) = (inner.origin, inner.size);
+        let [top_left, top_right, bottom_right, bottom_left] = inner.radii;
+        [
+            ([x + top_left, y + top_left], top_left),
+            ([x + width - top_right, y + top_right], top_right),
+            (
+                [x + width - bottom_right, y + height - bottom_right],
+                bottom_right,
+            ),
+            ([x + bottom_left, y + height - bottom_left], bottom_left),
+        ]
+        .into_iter()
+        .all(|(centre, radius)| self.distance(centre) < -radius)
+    }
+
     fn distance_at_least(self, point: [f64; 2]) -> f64 {
         let far_corner = [0, 1].map(|axis| self.origin[axis] + self.size[axis]);
         distance_to_box_at_least(self.origin, far_corner, point)
