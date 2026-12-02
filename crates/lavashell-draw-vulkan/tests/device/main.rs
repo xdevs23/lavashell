@@ -17,6 +17,7 @@ mod projection_effects;
 mod refusals;
 mod render_target;
 mod retained_leaves;
+mod shadows;
 mod timings;
 mod unaligned_effects;
 
