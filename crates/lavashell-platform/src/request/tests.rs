@@ -4,6 +4,7 @@ use crate::test_merge::merged;
 use crate::{KeyboardMode, WatchId};
 use accesskit::{NodeId, TreeId, TreeUpdate};
 use lavashell_actor::Closed;
+use lavashell_core::input_method::{FieldPresses, FieldText, SessionId, TextHints, TextSession};
 use lavashell_core::view::Cursor;
 
 const MOUSE: PointerDevice = PointerDevice(1);
@@ -189,6 +190,48 @@ fn every_other_request_builds_on_in_order() -> Result<(), Closed> {
             ]
         ),
         "{taken:?}"
+    );
+    Ok(())
+}
+
+fn set_text_session(surface: SurfaceId, id: u64) -> PlatformRequest {
+    let session = TextSession {
+        id: SessionId(id),
+        presses: FieldPresses::default(),
+        hints: TextHints::default(),
+        multiline: false,
+        text: FieldText::Unknown,
+        caret_rect: None,
+    };
+    PlatformRequest::TextInput(TextInputRequest {
+        surface,
+        session: Some(session),
+    })
+}
+
+fn text_session_of(request: &PlatformRequest) -> Option<(SurfaceId, Option<SessionId>)> {
+    match request {
+        PlatformRequest::TextInput(TextInputRequest { surface, session }) => {
+            Some((*surface, session.as_ref().map(|session| session.id)))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn a_text_session_replaces_the_waiting_session_of_its_surface_only() -> Result<(), Closed> {
+    let requests = [
+        set_text_session(SURFACE, 1),
+        set_text_session(OTHER, 2),
+        PlatformRequest::TextInput(TextInputRequest {
+            surface: SURFACE,
+            session: None,
+        }),
+    ];
+    let taken: Vec<_> = merged(requests)?.iter().map(text_session_of).collect();
+    assert_eq!(
+        taken,
+        [Some((OTHER, Some(SessionId(2)))), Some((SURFACE, None))]
     );
     Ok(())
 }

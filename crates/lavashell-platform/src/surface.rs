@@ -2,6 +2,7 @@
 use crate::{KeyboardMode, OutputId};
 use lavashell_actor::{Merge, MergeEffect};
 use lavashell_core::geometry::{PixelScale, Size};
+use lavashell_core::input_method::TextCommand;
 use lavashell_core::output::{HdrMetadata, OutputRequest};
 use lavashell_core::panel::{LayerLevel, PanelGeometry};
 use lavashell_core::surface::{ConfigureToken, SurfaceId};
@@ -21,6 +22,7 @@ pub enum SurfaceEvent {
     WindowExported(ExportedWindowIdentifier),
     DensityChanged(Density),
     ScaleChanged(PixelScale),
+    Text(TextCommand),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -40,7 +42,7 @@ impl Merge for SurfaceEvent {
             Self::WindowExported(_) => MergeEffect::Overwrites(SurfaceEventKey::Export),
             Self::DensityChanged(_) => MergeEffect::Overwrites(SurfaceEventKey::Density),
             Self::ScaleChanged(_) => MergeEffect::Overwrites(SurfaceEventKey::Scale),
-            Self::Closed | Self::WindowLost => MergeEffect::Appends,
+            Self::Closed | Self::WindowLost | Self::Text(_) => MergeEffect::Appends,
         }
     }
 }

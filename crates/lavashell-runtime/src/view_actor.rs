@@ -13,6 +13,7 @@ mod pacing;
 mod panels;
 mod reports;
 mod surfaces;
+mod text_input;
 mod transfers;
 
 pub use error::{Stopped, ViewError};
@@ -30,6 +31,7 @@ use crate::run_end::RunEnd;
 use crate::scene_pipeline::BuilderReport;
 use crate::scheduler::{Redraw, RedrawPolicy, SchedulerInput, SchedulerOutput};
 use crate::session_lock::LockConfiguration;
+use crate::text_sessions::PublishedTextSessions;
 use crate::view_actions::ActionQueue;
 use crate::view_messages::ViewMessages;
 use crate::window_requests::{WindowRequestRoute, route_window_request};
@@ -153,6 +155,7 @@ pub(crate) struct ViewActor<P: RenderedPlatform> {
     requests: Sender<PlatformRequest>,
     input: InputRouter,
     accessibility: bool,
+    text_sessions: Option<PublishedTextSessions>,
     transfers: Transfers,
     action_queue: ActionQueue,
     messages: ViewMessages,
@@ -226,6 +229,8 @@ impl<P: RenderedPlatform> ViewActor<P> {
             requests,
             input: InputRouter::new(input_filter),
             accessibility: offered.contains(&Capability::Accessibility),
+            text_sessions: (offered.contains(&Capability::InputMethods))
+                .then(PublishedTextSessions::default),
             transfers: Transfers::new(clipboard, drags, watches, &action_queue, offered),
             action_queue,
             messages,
@@ -331,6 +336,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         self.update_panels()?;
         self.update_lock()?;
         self.render()?;
+        self.publish_text_sessions()?;
         for request in self.surfaces.focus_grab_requests() {
             self.request(PlatformRequest::FocusGrab(request))?;
         }

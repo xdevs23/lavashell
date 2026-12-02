@@ -31,5 +31,6 @@ capabilities! {
         Clipboard => "clipboard",
         DragAndDrop => "drag and drop",
         Accessibility => "accessibility",
+        InputMethods => "input methods",
     }
 }

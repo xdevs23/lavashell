@@ -4,6 +4,7 @@ use crate::test_merge::merged;
 use crate::{InputSerial, MovingTouch, PointerDevice, PressState, TouchFrame, TouchMotion};
 use lavashell_actor::{Closed, mailbox};
 use lavashell_core::geometry::Point;
+use lavashell_core::input_method::TextCommand;
 use lavashell_core::local::HostLocal;
 use lavashell_core::local::fixture::{Reported, read_report};
 use lavashell_core::surface::ConfigureToken;
@@ -439,5 +440,34 @@ fn a_configure_after_a_close_keeps_its_place() -> Result<(), Closed> {
     let taken: Vec<_> = merged(events)?.iter().map(configure_token).collect();
     let expected = [Some((SURFACE, before)), None, Some((SURFACE, after))];
     assert_eq!(taken, expected);
+    Ok(())
+}
+
+fn text_command(surface: SurfaceId, command: TextCommand) -> PlatformEvent {
+    PlatformEvent::Surface(surface, SurfaceEvent::Text(command))
+}
+
+fn text_command_of(event: &PlatformEvent) -> Option<(SurfaceId, TextCommand)> {
+    match event {
+        PlatformEvent::Surface(surface, SurfaceEvent::Text(command)) => {
+            Some((*surface, command.clone()))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn every_text_command_of_a_surface_is_kept_in_order() -> Result<(), Closed> {
+    let commands = [
+        (SURFACE, TextCommand::SetPreedit(None)),
+        (SURFACE, TextCommand::Commit("a".to_owned())),
+        (OTHER, TextCommand::Commit("b".to_owned())),
+        (SURFACE, TextCommand::Commit("c".to_owned())),
+    ];
+    let events = commands
+        .clone()
+        .map(|(surface, command)| text_command(surface, command));
+    let taken: Vec<_> = merged(events)?.iter().filter_map(text_command_of).collect();
+    assert_eq!(taken, commands);
     Ok(())
 }

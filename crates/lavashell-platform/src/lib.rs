@@ -24,6 +24,7 @@ mod surface;
 mod surface_renderer;
 #[cfg(test)]
 mod test_merge;
+mod text_input;
 mod timing;
 mod watch;
 mod window_control;
@@ -71,6 +72,7 @@ pub use surface::{
     SurfaceRequest, SurfaceSpec, WindowPlacement, WindowRole,
 };
 pub use surface_renderer::{Drawn, Reattach, SurfaceRenderer};
+pub use text_input::TextInputRequest;
 pub use timing::TimingEvent;
 pub use watch::{Readiness, WatchEvent, WatchId, WatchRequest};
 pub use window_control::WindowControlRequest;

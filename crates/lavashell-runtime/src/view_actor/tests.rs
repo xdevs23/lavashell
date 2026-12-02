@@ -448,4 +448,5 @@ mod frames;
 mod input;
 mod layers;
 mod outputs;
+mod text_input;
 mod window_geometry;

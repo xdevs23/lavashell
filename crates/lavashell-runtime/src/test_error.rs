@@ -60,6 +60,8 @@ pub(crate) enum TestError {
     Records(#[from] crate::surface_records::Error),
     #[error("the transfer data is not valid")]
     Transfer(#[from] TransferError),
+    #[error("a preedit could not be made")]
+    Preedit(#[from] lavashell_core::input_method::PreeditError),
     #[error("the exported window identifier is not valid")]
     ExportedIdentifier(#[from] ExportedIdentifierRefusal),
     #[error("a pipe or socket of the test failed")]

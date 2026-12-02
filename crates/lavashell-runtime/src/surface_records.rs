@@ -12,6 +12,7 @@ use crate::accessibility::SurfaceAccessibility;
 use crate::lifecycle::Lifecycle;
 use crate::reported_locals::ReportedLocals;
 use lavashell_core::geometry::{PixelScale, Point, ScaledViewport, Size, Viewport};
+use lavashell_core::input_method::TextSession;
 use lavashell_core::local::LocalReport;
 use lavashell_core::platform::PlatformFacts;
 use lavashell_core::preferences::PreferenceOverrides;
@@ -139,6 +140,7 @@ impl SurfaceRecords {
             SurfaceEvent::WindowExported(identifier) => record.export_window(identifier.clone()),
             SurfaceEvent::DensityChanged(density) => record.change_density(*density),
             SurfaceEvent::ScaleChanged(scale) => record.change_scale(*scale),
+            SurfaceEvent::Text(command) => record.view.apply_text(command.clone()),
         }
         None
     }
@@ -230,6 +232,12 @@ impl SurfaceRecords {
                 (record.window.take_requests().into_iter()).map(move |request| (surface, request))
             })
             .collect()
+    }
+
+    pub(crate) fn text_sessions(
+        &self,
+    ) -> impl Iterator<Item = (SurfaceId, Option<TextSession>)> + '_ {
+        (self.open_records()).map(|(surface, record)| (surface, record.view.text_session()))
     }
 
     #[must_use]
