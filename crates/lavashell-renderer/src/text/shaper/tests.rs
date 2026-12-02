@@ -166,3 +166,56 @@ fn a_weight_the_variable_face_of_a_family_covers_measures_at_that_weight_beside_
     assert!(mixed < width(&only_static, &at(700.0)?)?);
     Ok(())
 }
+
+#[test]
+fn a_weight_crossfade_crossfades_spans_without_a_weight_and_keeps_the_weight_of_a_span_in_both_faces()
+-> Result<(), TestError> {
+    let mut shaper = Shaper::new(&static_test_faces()?)?;
+    let mut surface = shaper.surface(SurfaceId::numbered(1));
+    let own_weight = 0..3;
+    let without_weight = 3..6;
+    let at = |weight: f64, spans: Vec<TextSpan>| -> Result<TextStyle<Dp>, TestError> {
+        Ok(TextStyle {
+            weight: FontWeight::try_new(weight)?,
+            spans,
+            ..probe_style_at(Sp::new(32.0))
+        })
+    };
+    let span = |range, weight| TextSpan {
+        range,
+        weight,
+        italic: false,
+        family: None,
+        features: None,
+    };
+    let mut cluster_widths = |style: &TextStyle<Dp>| -> Result<Vec<f64>, TestError> {
+        let paragraph = (surface.paragraph(LABEL, style, Dp::INFINITY))
+            .ok_or(TestError::Missing("paragraph"))?;
+        Ok((paragraph.clusters().iter())
+            .map(|cluster| cluster.width().get())
+            .collect())
+    };
+    let regular = cluster_widths(&at(400.0, Vec::new())?)?;
+    let bold = cluster_widths(&at(700.0, Vec::new())?)?;
+    let spanned = vec![
+        span(own_weight.clone(), Some(FontWeight::BOLD)),
+        span(without_weight, None),
+    ];
+    let halfway = cluster_widths(&at(550.0, spanned)?)?;
+    assert_eq!(halfway.len(), LABEL.len());
+    let rounding_of_the_crossfade_of_two_advances = 1e-9;
+    for (index, ((halfway, regular), bold)) in
+        halfway.into_iter().zip(regular).zip(bold).enumerate()
+    {
+        let expected = if own_weight.contains(&index) {
+            bold
+        } else {
+            f64::midpoint(regular, bold)
+        };
+        assert!(
+            (halfway - expected).abs() < rounding_of_the_crossfade_of_two_advances,
+            "{halfway} != {expected} at {index}"
+        );
+    }
+    Ok(())
+}

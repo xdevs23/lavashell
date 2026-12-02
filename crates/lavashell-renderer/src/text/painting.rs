@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Shaper, TextConfiguration, WeightRendering};
+use super::{DestinationOpacity, ScopeTarget, Shaper, TextConfiguration};
 use crate::failure::Failures;
 use lavashell_core::prelude::{Dp, Rect, TextStyle};
 use lavashell_core::protected_text::PrivateText;
 use lavashell_core::surface::SurfaceId;
-use lavashell_draw::{GlyphMaskKind, GlyphPositioning, PositiveScalar};
-use lavashell_draw_text::{GlyphFaces, Paragraph, ParagraphGlyphs, TextError};
+use lavashell_draw::PositiveScalar;
+use lavashell_draw_text::{GlyphFaces, Paragraph, ParagraphGlyphs, TextError, TextLayers};
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -16,7 +16,7 @@ pub(crate) struct TextPainting {
 }
 
 pub(crate) struct PlacedRun {
-    pub glyphs: ParagraphGlyphs,
+    pub glyphs: TextLayers<ParagraphGlyphs>,
     pub origin: [Dp; 2],
     pub pixels_per_dp: PositiveScalar,
 }
@@ -26,8 +26,7 @@ pub(crate) struct RunRequest {
     pub surface: SurfaceId,
     pub rect: Rect,
     pub pixels_per_dp: PositiveScalar,
-    pub kind: GlyphMaskKind,
-    pub positioning: GlyphPositioning,
+    pub below: DestinationOpacity,
 }
 
 impl TextPainting {
@@ -62,10 +61,6 @@ impl TextPainting {
         self.shaper.get_mut().forget_surface(surface);
     }
 
-    pub fn rendering_showing_weight(&self, style: &TextStyle<Dp>) -> WeightRendering {
-        self.shaper.borrow().rendering_showing_weight(style)
-    }
-
     pub fn run(
         &self,
         text: &str,
@@ -97,12 +92,20 @@ impl TextPainting {
     fn placed(&self, paragraph: &Paragraph, request: RunRequest) -> Result<PlacedRun, TextError> {
         let rect = request.rect;
         let centring = ((rect.height - Dp::new(paragraph.height().get())) / 2.0).max(Dp::ZERO);
-        let glyphs = paragraph.glyphs(
-            &self.faces,
-            request.pixels_per_dp,
-            request.kind,
-            request.positioning,
-        )?;
+        let layers = paragraph.layers();
+        let below = match layers {
+            TextLayers::Single(_) => request.below,
+            TextLayers::Crossfade { .. } => request.below.inside_scope(ScopeTarget::OwnLayer),
+        };
+        let kind = self.configuration.mask_kind(below);
+        let glyphs = layers.as_ref().try_map(|layer| {
+            layer.glyphs(
+                &self.faces,
+                request.pixels_per_dp,
+                kind,
+                self.configuration.rendering.positioning,
+            )
+        })?;
         Ok(PlacedRun {
             glyphs,
             origin: [rect.x, rect.y + centring],

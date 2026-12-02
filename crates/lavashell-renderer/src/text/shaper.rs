@@ -6,7 +6,6 @@ mod layout;
 use crate::failure::Failures;
 use crate::fonts::LoadedFonts;
 use crate::text_cache::{ParagraphKey, TextCache};
-pub(crate) use crossfade::WeightRendering;
 use lavashell_core::prelude::{Dp, TextStyle};
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw_text::Paragraph;

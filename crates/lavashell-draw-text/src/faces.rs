@@ -14,6 +14,16 @@ pub(crate) struct FaceMetrics {
     pub gap: f64,
 }
 
+impl FaceMetrics {
+    pub fn largest(self, other: Self) -> Self {
+        Self {
+            ascent: self.ascent.max(other.ascent),
+            descent: self.descent.max(other.descent),
+            gap: self.gap.max(other.gap),
+        }
+    }
+}
+
 pub(crate) struct ChosenFace {
     pub instance: FontInstance,
     pub font: Font,

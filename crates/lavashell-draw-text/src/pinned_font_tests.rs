@@ -15,14 +15,14 @@ const PINNED_FAMILIES: [(&str, &str); 3] = [
     ("emoji", "LAVASHELL_TEST_EMOJI_FONT"),
 ];
 
-fn pinned_fonts() -> Result<FontSet, TestError> {
+pub(crate) fn pinned_fonts() -> Result<FontSet, TestError> {
     let families = (PINNED_FAMILIES.iter())
         .map(|&(family, variable)| Ok((family.to_owned(), vec![face_named_by(variable)?])))
         .collect::<Result<_, TestError>>()?;
     Ok(FontSet::new(families, SystemFonts::default()))
 }
 
-fn pinned(size: f64) -> Result<TextAttributes, TestError> {
+pub(crate) fn pinned(size: f64) -> Result<TextAttributes, TestError> {
     Ok(TextAttributes {
         families: PINNED_FAMILIES.map(|(family, _)| family.to_owned()).into(),
         ..attributes("latin", size)?

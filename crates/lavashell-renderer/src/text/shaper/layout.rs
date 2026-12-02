@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::crossfade::WeightRendering;
 use crate::failure::{DrawFailure, Failures};
 use crate::fonts::LoadedFonts;
 use lavashell_core::prelude::{
@@ -10,10 +11,12 @@ use lavashell_draw::{
 };
 use lavashell_draw_fonts::{FaceStyle, FaceWeight, Slope};
 use lavashell_draw_text::{
-    AttributedText, Direction, FeatureSetting, FeatureTag, HorizontalAlignment as Alignment,
-    Paragraph, ParagraphStyle, TextAttributes, TextError,
+    AttributedText, CrossfadedText, Direction, FeatureSetting, FeatureTag,
+    HorizontalAlignment as Alignment, MisplacedSpan, Paragraph, ParagraphStyle, TextAttributes,
+    TextError,
 };
 use std::num::NonZeroUsize;
+use std::ops::Range;
 
 pub(super) fn lay_out(
     fonts: &LoadedFonts,
@@ -22,12 +25,20 @@ pub(super) fn lay_out(
     style: &TextStyle<Dp>,
     width: Dp,
 ) -> Option<Paragraph> {
-    let inputs = attributed_text(fonts, failures, text, style)
-        .and_then(|attributed| Ok((attributed, paragraph_style(text, style, width)?)));
-    let (attributed, paragraph_style) = inputs
+    let inputs = weighted_text(fonts, failures, text, style)
+        .and_then(|weighted| Ok((weighted, paragraph_style(text, style, width)?)));
+    let (weighted, paragraph_style) = inputs
         .inspect_err(|error| failures.record_caused(error.into(), error))
         .ok()?;
-    match Paragraph::layout(fonts.set(), &attributed, &paragraph_style) {
+    let laid_out = match &weighted {
+        WeightedText::OneFace(attributed) => {
+            Paragraph::layout(fonts.set(), attributed, &paragraph_style)
+        }
+        WeightedText::Crossfade(crossfaded) => {
+            Paragraph::crossfaded_layout(fonts.set(), crossfaded, &paragraph_style)
+        }
+    };
+    match laid_out {
         Ok(laid_out) => {
             fonts.record(&laid_out.failures);
             Some(laid_out.found)
@@ -39,12 +50,57 @@ pub(super) fn lay_out(
     }
 }
 
-fn attributed_text<'t>(
+enum WeightedText<'t> {
+    OneFace(AttributedText<'t>),
+    Crossfade(CrossfadedText<'t>),
+}
+
+struct StyleAttributes {
+    base: TextAttributes,
+    spans: Vec<(Range<usize>, TextAttributes)>,
+}
+
+fn weighted_text<'t>(
     fonts: &LoadedFonts,
     failures: &Failures,
     text: &'t str,
     style: &TextStyle<Dp>,
-) -> Result<AttributedText<'t>, DrawError> {
+) -> Result<WeightedText<'t>, DrawError> {
+    let record_misplaced = |placed: Result<(), MisplacedSpan>| {
+        if let Err(misplaced) = placed {
+            failures.record_caused(DrawFailure::MisplacedTextSpan, &misplaced);
+        }
+    };
+    Ok(match WeightRendering::showing(fonts, style)? {
+        WeightRendering::OneFace => {
+            let StyleAttributes { base, spans } = style_attributes(fonts, style, style.weight)?;
+            let mut attributed = AttributedText::new(text, base);
+            for (range, attributes) in spans {
+                record_misplaced(attributed.add_span(range, attributes));
+            }
+            WeightedText::OneFace(attributed)
+        }
+        WeightRendering::TwoFaces {
+            lighter,
+            heavier,
+            progress,
+        } => {
+            let from = style_attributes(fonts, style, lighter)?;
+            let to = style_attributes(fonts, style, heavier)?;
+            let mut crossfaded = CrossfadedText::new(text, from.base, to.base, progress);
+            for ((range, from), (_same_range, to)) in from.spans.into_iter().zip(to.spans) {
+                record_misplaced(crossfaded.add_span(range, from, to));
+            }
+            WeightedText::Crossfade(crossfaded)
+        }
+    })
+}
+
+fn style_attributes(
+    fonts: &LoadedFonts,
+    style: &TextStyle<Dp>,
+    weight: FontWeight,
+) -> Result<StyleAttributes, DrawError> {
     let size = PositiveScalar::new(style.size.get())?;
     let letter_spacing = FiniteScalar::new(style.letter_spacing.to_dp(style.size).get())?;
     let attributes_of =
@@ -60,23 +116,21 @@ fn attributed_text<'t>(
                 features: feature_settings(features),
             })
         };
-    let base = attributes_of(&style.family, style.weight, Slope::Upright, &style.features)?;
-    let mut attributed = AttributedText::new(text, base);
-    for span in &style.spans {
-        let slope = if span.italic {
-            Slope::Italic
-        } else {
-            Slope::Upright
-        };
-        let family = span.family.as_deref().unwrap_or(&style.family);
-        let features = span.features.as_ref().unwrap_or(&style.features);
-        let span_attributes =
-            attributes_of(family, span.weight.unwrap_or(style.weight), slope, features)?;
-        if let Err(misplaced) = attributed.add_span(span.range.clone(), span_attributes) {
-            failures.record_caused(DrawFailure::MisplacedTextSpan, &misplaced);
-        }
-    }
-    Ok(attributed)
+    let base = attributes_of(&style.family, weight, Slope::Upright, &style.features)?;
+    let spans = (style.spans.iter())
+        .map(|span| {
+            let slope = if span.italic {
+                Slope::Italic
+            } else {
+                Slope::Upright
+            };
+            let family = span.family.as_deref().unwrap_or(&style.family);
+            let features = span.features.as_ref().unwrap_or(&style.features);
+            let attributes = attributes_of(family, span.weight.unwrap_or(weight), slope, features)?;
+            Ok((span.range.clone(), attributes))
+        })
+        .collect::<Result<_, DrawError>>()?;
+    Ok(StyleAttributes { base, spans })
 }
 
 fn feature_settings(features: &FontFeatures) -> Vec<FeatureSetting> {

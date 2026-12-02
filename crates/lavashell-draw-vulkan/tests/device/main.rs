@@ -64,6 +64,8 @@ enum VulkanTestFailure {
     FaceIdsUsedUp,
     #[error("the test built a glyph run without glyphs")]
     NoGlyphs,
+    #[error("the test laid out a crossfade of two glyph layers where it draws one")]
+    CrossfadedLayout,
     #[error("the process has used up its image ids")]
     ImageIdsUsedUp,
     #[error("Vulkan reported errors: {0:?}")]

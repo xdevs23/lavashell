@@ -8,6 +8,7 @@ mod color_glyph;
 mod error;
 mod faces;
 mod glyph_masks;
+mod layers;
 mod paragraph;
 mod placement;
 mod segments;
@@ -22,7 +23,8 @@ pub use error::{
     BitmapGlyphError, ColorGlyphError, GlyphMaskError, MisplacedSpan, SpanFault, TextError,
 };
 pub use glyph_masks::GlyphFaces;
-pub use paragraph::{Caret, Cluster, Line, Paragraph, ParagraphGlyphs};
+pub use layers::{CrossfadedText, TextLayers};
+pub use paragraph::{Caret, Cluster, GlyphLayer, Line, Paragraph, ParagraphGlyphs};
 pub use style::{Direction, HorizontalAlignment, ParagraphStyle};
 
 #[cfg(test)]

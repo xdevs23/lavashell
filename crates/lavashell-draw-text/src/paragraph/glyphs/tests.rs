@@ -4,15 +4,22 @@ use crate::tests::{
     PROBE, TestError, attributes, family_of_font_named_by, one_line_with_ellipsis, paragraph_style,
     plain, probe_fonts,
 };
-use crate::{AttributedText, FeatureSetting, FeatureTag, TextAttributes};
+use crate::{AttributedText, FeatureSetting, FeatureTag, Paragraph, TextAttributes, TextLayers};
 use lavashell_draw_fonts::{FaceStyle, FontSet};
 
 const QUARTER_PIXEL_ROUNDING: f64 = 0.125;
 const COLOR_GLYPH_FONT: &str = "LAVASHELL_TEST_COLOR_GLYPH_FONT";
 const COLOR_GLYPH_FAMILY: &str = "color glyphs";
 
+fn only_layer(paragraph: &Paragraph) -> Result<&GlyphLayer, TestError> {
+    match paragraph.layers() {
+        TextLayers::Single(layer) => Ok(layer),
+        TextLayers::Crossfade { .. } => Err(TestError::Missing("a single glyph layer")),
+    }
+}
+
 fn grayscale_run(paragraph: &Paragraph, scale: f64) -> Result<Option<GlyphRun>, TestError> {
-    let glyphs = paragraph.glyphs(
+    let glyphs = only_layer(paragraph)?.glyphs(
         &Arc::new(GlyphFaces::default()),
         PositiveScalar::new(scale)?,
         GlyphMaskKind::Grayscale,
@@ -133,7 +140,7 @@ fn a_paragraph_in_a_colour_font_draws_each_letter_as_a_colour_glyph() -> Result<
         attributes(COLOR_GLYPH_FAMILY, 20.0)?,
         &paragraph_style(None)?,
     )?;
-    let glyphs = paragraph.glyphs(
+    let glyphs = only_layer(&paragraph)?.glyphs(
         &Arc::new(GlyphFaces::default()),
         PositiveScalar::new(1.0)?,
         GlyphMaskKind::Grayscale,

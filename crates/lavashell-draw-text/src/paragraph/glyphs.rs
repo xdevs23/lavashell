@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::Paragraph;
 use crate::bitmap_glyph::{FaceBitmaps, GlyphPlacement};
 use crate::color_glyph::{ColorGlyphDrawing, paint_color_glyph};
 use crate::error::TextError;
@@ -21,7 +20,19 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Clone)]
-pub(super) struct LaidOutFace {
+pub struct GlyphLayer {
+    faces: Vec<LaidOutFace>,
+    glyphs: Vec<LaidOutGlyph>,
+}
+
+#[derive(Default)]
+pub(super) struct LayerGlyphs {
+    faces: FaceTable,
+    glyphs: Vec<LaidOutGlyph>,
+}
+
+#[derive(Clone)]
+struct LaidOutFace {
     instance: FontInstance,
     font: Font,
     size: f64,
@@ -36,23 +47,23 @@ pub struct ParagraphGlyphs {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct FaceIndex(usize);
+struct FaceIndex(usize);
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct LaidOutGlyph {
+struct LaidOutGlyph {
     face: FaceIndex,
     glyph: u32,
     at: VectorPoint,
 }
 
 #[derive(Default)]
-pub(super) struct FaceTable {
+struct FaceTable {
     indices: BTreeMap<FaceKey, FaceIndex>,
     faces: Vec<LaidOutFace>,
 }
 
 impl FaceTable {
-    pub fn index(&mut self, styles: &StyleTable<'_>, key: FaceKey) -> Result<FaceIndex, TextError> {
+    fn index(&mut self, styles: &StyleTable<'_>, key: FaceKey) -> Result<FaceIndex, TextError> {
         if let Some(&index) = self.indices.get(&key) {
             return Ok(index);
         }
@@ -69,19 +80,18 @@ impl FaceTable {
         Ok(index)
     }
 
-    pub fn into_faces(self) -> Vec<LaidOutFace> {
+    fn into_faces(self) -> Vec<LaidOutFace> {
         self.faces
     }
 }
 
-impl Paragraph {
-    pub(super) fn place_glyphs(
+impl LayerGlyphs {
+    pub fn place(
         &mut self,
         shown: &[Grapheme],
         boxes: &[PlacedBox],
         baseline: f64,
         styles: &StyleTable<'_>,
-        faces: &mut FaceTable,
     ) -> Result<(), TextError> {
         for (index, (grapheme, owner)) in shown.iter().zip(boxes).enumerate() {
             if grapheme.glyphs.is_empty() {
@@ -97,19 +107,20 @@ impl Paragraph {
                 Direction::LeftToRight => left,
                 Direction::RightToLeft => right - advance_of(&grapheme.glyphs),
             };
-            let face = faces.index(styles, grapheme.face)?;
-            self.push_glyphs(face, &grapheme.glyphs, start, baseline)?;
+            self.place_run(styles, grapheme.face, &grapheme.glyphs, start, baseline)?;
         }
         Ok(())
     }
 
-    pub(super) fn push_glyphs(
+    pub fn place_run(
         &mut self,
-        face: FaceIndex,
+        styles: &StyleTable<'_>,
+        key: FaceKey,
         glyphs: &[ShapedGlyph],
         start: f64,
         baseline: f64,
     ) -> Result<(), TextError> {
+        let face = self.faces.index(styles, key)?;
         let mut pen = start;
         for glyph in glyphs {
             self.glyphs.push(LaidOutGlyph {
@@ -123,6 +134,15 @@ impl Paragraph {
         Ok(())
     }
 
+    pub fn into_layer(self) -> GlyphLayer {
+        GlyphLayer {
+            faces: self.faces.into_faces(),
+            glyphs: self.glyphs,
+        }
+    }
+}
+
+impl GlyphLayer {
     pub fn glyphs(
         &self,
         faces: &GlyphFaces,

@@ -11,7 +11,7 @@ use lavashell_draw_text::test_fonts::{
 };
 use lavashell_draw_text::{
     AttributedText, Direction, GlyphFaces, HorizontalAlignment, Paragraph, ParagraphGlyphs,
-    ParagraphStyle, TextAttributes,
+    ParagraphStyle, TextAttributes, TextLayers,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -44,7 +44,10 @@ fn glyphs_of(face: FontFace, text: &str, size: f64) -> Result<ParagraphGlyphs, V
     let families = BTreeMap::from([(COLOR_GLYPH_FAMILY.to_owned(), vec![face])]);
     let fonts = FontSet::new(families, SystemFonts::default());
     let paragraph = Paragraph::layout(&fonts, &AttributedText::new(text, attributes), &style)?;
-    Ok(paragraph.found.glyphs(
+    let TextLayers::Single(layer) = paragraph.found.layers() else {
+        return Err(VulkanTestFailure::CrossfadedLayout);
+    };
+    Ok(layer.glyphs(
         &Arc::new(GlyphFaces::default()),
         PositiveScalar::new(1.0)?,
         GlyphMaskKind::Grayscale,

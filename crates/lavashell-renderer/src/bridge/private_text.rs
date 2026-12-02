@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::text::record_faces;
+use super::text::record_run;
 use super::{BridgeError, Recording};
 use lavashell_core::prelude::{Dp, Rect, TextStyle};
 use lavashell_core::protected_text::PrivateText;
@@ -12,7 +12,7 @@ pub(super) fn record(
     style: &TextStyle<Dp>,
     leaf: &mut LeafDraft,
 ) -> Result<(), BridgeError> {
-    record_faces(recording, rect, style, leaf, |style, request| {
+    record_run(recording, rect, style, leaf, |request| {
         recording.text().private_run(text, style, request)
     })
 }

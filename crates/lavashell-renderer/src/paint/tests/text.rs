@@ -5,12 +5,19 @@ use crate::test_surfaces::{grayscale_text, lcd_destination, text_rendering};
 use crate::text::{Shaper, TextAntialiasing, TextDestination, TextRendering};
 use lavashell_core::protected_text::PrivateText;
 use lavashell_draw::{GlyphFaceId, GlyphPositioning, PrimitiveShape};
+use std::collections::BTreeSet;
 
 const TEXT: &str = "HH";
+const WRAPPABLE: &str = "HH HH";
+const ONE_GLYPH_PER_LINE: &str = "H\nO\nI";
 
 fn text(rect: Rect, style: &TextStyle<Dp>) -> DrawCommand {
+    text_reading(TEXT, rect, style)
+}
+
+fn text_reading(value: &str, rect: Rect, style: &TextStyle<Dp>) -> DrawCommand {
     DrawCommand::Text {
-        text: TEXT.to_owned(),
+        text: value.to_owned(),
         rect,
         style: style.clone().into(),
     }
@@ -23,6 +30,16 @@ fn painted_pixels(screen: &Screen) -> impl Iterator<Item = (u32, u32)> + '_ {
         .filter(|&(x, y)| screen.pixel(x, y).alpha() > 0.0)
 }
 
+fn inside(area: Rect) -> impl Fn((u32, u32)) -> bool {
+    move |(x, y)| {
+        let [x, y] = [f64::from(x), f64::from(y)];
+        x + 1.0 > area.x.get()
+            && x < (area.x + area.width).get()
+            && y + 1.0 > area.y.get()
+            && y < (area.y + area.height).get()
+    }
+}
+
 #[test]
 fn a_text_paints_its_glyphs_in_its_colour_inside_the_box_it_measures() -> Result<(), TestError> {
     let fonts = test_font()?;
@@ -33,14 +50,11 @@ fn a_text_paints_its_glyphs_in_its_colour_inside_the_box_it_measures() -> Result
     let placed = rect(4.0, 6.0, 70.0, measured.height.get());
     let mut screen = Screen::showing_text(&fonts, 80, 60)?;
     screen.paint_all(&tree([leaf(1, None, vec![text(placed, &style)])?])?)?;
-    let inside = |(x, y): (u32, u32)| {
-        let [x, y] = [f64::from(x), f64::from(y)];
-        x + 1.0 > placed.x.get()
-            && x < (placed.x + measured.width).get()
-            && y + 1.0 > placed.y.get()
-            && y < (placed.y + placed.height).get()
+    let measured_box = Rect {
+        width: measured.width,
+        ..placed
     };
-    assert!(painted_pixels(&screen).all(inside));
+    assert!(painted_pixels(&screen).all(inside(measured_box)));
     let fully_covered = premultiplied(style.color, 1.0)?;
     assert!((screen.pixels().iter()).any(|&pixel| within_binary16_rounding(pixel, fully_covered)));
     Ok(())
@@ -90,7 +104,7 @@ fn subpixel_text_shows_colour_fringes_only_where_the_destination_is_proven_opaqu
 }
 
 #[test]
-fn a_weight_between_two_static_faces_adds_the_coverage_of_both_by_their_shares()
+fn every_glyph_at_a_weight_between_two_static_faces_adds_the_coverage_of_both_by_their_shares()
 -> Result<(), TestError> {
     let fonts = static_test_faces()?;
     let at = |weight: f64| -> Result<SceneTree, TestError> {
@@ -102,11 +116,16 @@ fn a_weight_between_two_static_faces_adds_the_coverage_of_both_by_their_shares()
         tree([leaf(
             1,
             None,
-            vec![text(rect(2.0, 2.0, 76.0, 36.0), &style)],
+            vec![text_reading(
+                ONE_GLYPH_PER_LINE,
+                rect(2.0, 2.0, 76.0, 116.0),
+                &style,
+            )],
         )?])
     };
+    let screen_width = 80;
     let painted = |scene: SceneTree| -> Result<Vec<WorkingPixel>, TestError> {
-        let mut screen = Screen::showing_text(&fonts, 80, 40)?;
+        let mut screen = Screen::showing_text(&fonts, screen_width, 120)?;
         screen.paint_all(&scene)?;
         Ok(screen.pixels().to_vec())
     };
@@ -116,8 +135,10 @@ fn a_weight_between_two_static_faces_adds_the_coverage_of_both_by_their_shares()
         painted(at(550.0)?)?,
     );
     let halfway_between_the_faces = 0.5;
-    let mut covered_by_both = 0;
-    for ((regular, bold), between) in regular.iter().zip(&bold).zip(&between) {
+    let row_length = usize::try_from(screen_width)?;
+    let mut rows_covered_by_both = BTreeSet::new();
+    let pixels = regular.iter().zip(&bold).zip(&between).enumerate();
+    for (index, ((regular, bold), between)) in pixels {
         let added = WorkingPixel::new([0, 1, 2, 3].map(|channel| {
             halfway_between_the_faces * (regular.channels()[channel] + bold.channels()[channel])
         }))?;
@@ -128,11 +149,41 @@ fn a_weight_between_two_static_faces_adds_the_coverage_of_both_by_their_shares()
             "{between:?} != {added:?}"
         );
         if regular.alpha() >= 1.0 && bold.alpha() >= 1.0 {
-            covered_by_both += 1;
+            let _newly_covered_row = rows_covered_by_both.insert(index / row_length);
             assert!(between.alpha() >= 1.0, "{between:?}");
         }
     }
-    assert!(covered_by_both > 0);
+    let rows: Vec<usize> = rows_covered_by_both.into_iter().collect();
+    let separate_bands = 1
+        + (rows.windows(2))
+            .filter(|pair| pair[1] > pair[0] + 1)
+            .count();
+    assert_eq!(separate_bands, ONE_GLYPH_PER_LINE.lines().count());
+    Ok(())
+}
+
+#[test]
+fn every_face_of_a_weight_between_two_static_faces_stays_inside_the_box_its_text_measures()
+-> Result<(), TestError> {
+    let fonts = static_test_faces()?;
+    let closer_to_the_lighter_face = TextStyle {
+        weight: FontWeight::try_new(450.0)?,
+        ..probe_style_at(Sp::new(24.0))
+    };
+    let measured = Shaper::new(&fonts)?.surface(super::SURFACE).measure(
+        WRAPPABLE,
+        &closer_to_the_lighter_face,
+        Dp::INFINITY,
+    );
+    let placed = rect(2.0, 2.0, measured.width.get(), measured.height.get());
+    let mut screen = Screen::showing_text(&fonts, 120, 60)?;
+    screen.paint_all(&tree([leaf(
+        1,
+        None,
+        vec![text_reading(WRAPPABLE, placed, &closer_to_the_lighter_face)],
+    )?])?)?;
+    assert!(painted_pixels(&screen).count() > 0);
+    assert!(painted_pixels(&screen).all(inside(placed)));
     Ok(())
 }
 

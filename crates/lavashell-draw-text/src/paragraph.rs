@@ -2,14 +2,17 @@
 use crate::attributes::AttributedText;
 use crate::breaking::{self, LineGraphemes};
 use crate::error::TextError;
-use crate::faces::{FaceKey, FaceMetrics, StyleIndex, StyleTable};
+use crate::faces::{FaceKey, FaceMetrics, StyleTable};
+use crate::layers::{CrossfadedText, TextLayers, crossfade};
 use crate::placement::{PlacedLine, place_line};
 use crate::segments::{self, Grapheme};
 use crate::shaping::{self, ShapedGlyph, ShapingInput};
 use crate::style::{Direction, ParagraphStyle};
-pub use glyphs::ParagraphGlyphs;
-use glyphs::{FaceTable, LaidOutFace, LaidOutGlyph};
-use lavashell_draw::{DrawError, FiniteScalar, NonNegativeScalar, PositiveScalar, VectorPoint};
+use glyphs::LayerGlyphs;
+pub use glyphs::{GlyphLayer, ParagraphGlyphs};
+use lavashell_draw::{
+    DrawError, FiniteScalar, NonNegativeScalar, PositiveScalar, UnitInterval, VectorPoint,
+};
 use lavashell_draw_fonts::{FontSet, FontSourceError, Lookup};
 use std::ops::Range;
 use unicode_bidi::{BidiInfo, Level};
@@ -51,8 +54,19 @@ pub struct Paragraph {
     min_intrinsic_width: FiniteScalar,
     max_intrinsic_width: FiniteScalar,
     height: NonNegativeScalar,
-    faces: Vec<LaidOutFace>,
-    glyphs: Vec<LaidOutGlyph>,
+    layers: TextLayers<GlyphLayer>,
+}
+
+struct Geometry {
+    lines: Vec<Line>,
+    clusters: Vec<Cluster>,
+    carets: Vec<Caret>,
+    height: NonNegativeScalar,
+}
+
+struct ShapedLayer<'a> {
+    styles: StyleTable<'a>,
+    graphemes: Vec<Grapheme>,
 }
 
 struct ShapedEllipsis {
@@ -68,42 +82,61 @@ impl Paragraph {
         text: &AttributedText<'_>,
         style: &ParagraphStyle,
     ) -> Result<Lookup<Self>, TextError> {
-        let source = text.text();
+        Self::lay_out(fonts, TextLayers::Single(text), style)
+    }
+
+    pub fn crossfaded_layout(
+        fonts: &FontSet,
+        text: &CrossfadedText<'_>,
+        style: &ParagraphStyle,
+    ) -> Result<Lookup<Self>, TextError> {
+        Self::lay_out(fonts, text.layers(), style)
+    }
+
+    fn lay_out(
+        fonts: &FontSet,
+        texts: TextLayers<&AttributedText<'_>>,
+        style: &ParagraphStyle,
+    ) -> Result<Lookup<Self>, TextError> {
+        let source = texts.first().text();
         if u32::try_from(source.len()).is_err() {
             return Err(TextError::TextTooLong {
                 length: source.len(),
             });
         }
         let mut failures = Vec::new();
-        let mut styles = StyleTable::new(fonts, text, &mut failures);
         let base = style.direction.level();
         let bidi = BidiInfo::new(source, Some(base));
-        let mut graphemes = graphemes(fonts, text, &bidi, &mut styles, &mut failures)?;
-        shaping::measure_graphemes(source, &styles, &mut graphemes)?;
+        let mut layers =
+            texts.try_map(|text| ShapedLayer::shape(fonts, text, &bidi, &mut failures))?;
+        if let TextLayers::Crossfade { from, to, progress } = &mut layers {
+            share_advances(from, to, *progress);
+        }
         let width = style.width.map(NonNegativeScalar::get);
-        let wrapping = breaking::wrap(source, &graphemes, width);
+        let wrapping = breaking::wrap(source, &layers.first().graphemes, width);
         let mut lines = wrapping.lines;
         if let Some(max_lines) = style.max_lines {
             breaking::truncate(&mut lines, max_lines);
         }
-        let ellipsis = match (lines.last_mut(), &style.ellipsis) {
+        let ellipses = match (lines.last_mut(), &style.ellipsis) {
             (Some(last), Some(ellipsis)) if !last.elided.is_empty() => {
-                let cut_style = (graphemes.get(..last.shown.end))
-                    .and_then(<[Grapheme]>::last)
-                    .map_or(StyleTable::BASE, |grapheme| grapheme.face.style());
-                let shaped =
-                    shape_ellipsis(fonts, &mut styles, cut_style, ellipsis, base, &mut failures)?;
-                breaking::make_room(last, &graphemes, width.map(|width| width - shaped.width));
+                let shaped = layers.as_mut().try_map(|layer| {
+                    layer.shape_ellipsis(fonts, last.shown.end, ellipsis, base, &mut failures)
+                })?;
+                let room = width.map(|width| width - shaped.blended(|ellipsis| ellipsis.width));
+                breaking::make_room(last, &layers.first().graphemes, room);
                 Some(shaped)
             }
             _ => None,
         };
         let ellipsis_of =
-            |line: &LineGraphemes| ellipsis.as_ref().filter(|_| !line.elided.is_empty());
+            |line: &LineGraphemes| ellipses.as_ref().filter(|_| !line.elided.is_empty());
+        let graphemes = &layers.first().graphemes;
         let mut placed: Vec<PlacedLine> = (lines.iter())
             .map(|line| {
-                let width = ellipsis_of(line).map(|ellipsis| ellipsis.width);
-                place_line(&bidi, &graphemes, line, width, base)
+                let width =
+                    ellipsis_of(line).map(|ellipsis| ellipsis.blended(|shaped| shaped.width));
+                place_line(&bidi, graphemes, line, width, base)
             })
             .collect();
         let alignment_width = width.unwrap_or_else(|| {
@@ -114,42 +147,47 @@ impl Paragraph {
         for line in &mut placed {
             line.align(style.alignment, alignment_width);
         }
-        let mut paragraph = Self {
+        let mut geometry = Geometry {
             lines: Vec::with_capacity(lines.len()),
             clusters: Vec::with_capacity(graphemes.len()),
             carets: Vec::with_capacity(graphemes.len() + lines.len()),
-            words: segments::word_boundaries(source),
-            length: source.len(),
-            min_intrinsic_width: laid_out(wrapping.min_intrinsic_width)?,
-            max_intrinsic_width: laid_out(wrapping.max_intrinsic_width)?,
             height: NonNegativeScalar::ZERO,
-            faces: Vec::new(),
-            glyphs: Vec::new(),
         };
-        let mut faces = FaceTable::default();
+        let mut glyphs = layers.as_ref().map(|_| LayerGlyphs::default());
         let line_height = style.line_height.map(PositiveScalar::get);
         for (line, placed) in lines.iter().zip(&placed) {
-            let shown = &graphemes[line.shown.clone()];
-            let mut metrics = shown
-                .iter()
-                .map(|grapheme| face_metrics(&styles, grapheme.face))
-                .chain(ellipsis_of(line).map(|ellipsis| ellipsis.metrics))
-                .collect::<Vec<_>>();
-            if metrics.is_empty() {
-                metrics.push(face_metrics(&styles, styles.first_face(StyleTable::BASE)?));
-            }
+            let ellipses = ellipsis_of(line);
+            let metrics = line_metrics(layers.as_ref(), line, ellipses)?;
             let all = &graphemes[line.shown.start..line.elided.end];
             let baseline =
-                paragraph.push_line(all, placed, line.hard_break, &metrics, line_height)?;
-            paragraph.place_glyphs(shown, &placed.boxes, baseline, &styles, &mut faces)?;
-            if let (Some(ellipsis), Some(left)) = (ellipsis_of(line), placed.ellipsis_left) {
-                let face = faces.index(&styles, ellipsis.face)?;
-                paragraph.push_glyphs(face, &ellipsis.glyphs, left, baseline)?;
-            }
+                geometry.push_line(all, placed, line.hard_break, metrics, line_height)?;
+            place_line_glyphs(
+                layers.as_ref(),
+                glyphs.as_mut(),
+                line,
+                placed,
+                ellipses,
+                baseline,
+            )?;
         }
-        paragraph.faces = faces.into_faces();
+        let Geometry {
+            lines,
+            clusters,
+            carets,
+            height,
+        } = geometry;
         Ok(Lookup {
-            found: paragraph,
+            found: Self {
+                lines,
+                clusters,
+                carets,
+                words: segments::word_boundaries(source),
+                length: source.len(),
+                min_intrinsic_width: laid_out(wrapping.min_intrinsic_width)?,
+                max_intrinsic_width: laid_out(wrapping.max_intrinsic_width)?,
+                height,
+                layers: glyphs.map(LayerGlyphs::into_layer),
+            },
             failures,
         })
     }
@@ -216,12 +254,19 @@ impl Paragraph {
         self.height
     }
 
+    #[must_use]
+    pub fn layers(&self) -> &TextLayers<GlyphLayer> {
+        &self.layers
+    }
+}
+
+impl Geometry {
     fn push_line(
         &mut self,
         graphemes: &[Grapheme],
         placed: &PlacedLine,
         hard_break: bool,
-        metrics: &[FaceMetrics],
+        metrics: FaceMetrics,
         line_height: Option<f64>,
     ) -> Result<f64, TextError> {
         let index = self.lines.len();
@@ -251,13 +296,11 @@ impl Paragraph {
                 line: index,
             });
         }
-        let largest =
-            |extent: fn(&FaceMetrics) -> f64| metrics.iter().map(extent).fold(0.0, f64::max);
-        let (ascent, descent, gap) = (
-            largest(|metrics| metrics.ascent),
-            largest(|metrics| metrics.descent),
-            largest(|metrics| metrics.gap),
-        );
+        let FaceMetrics {
+            ascent,
+            descent,
+            gap,
+        } = metrics;
         let (height, leading) = match line_height {
             Some(height) => (height, height - (ascent + descent)),
             None => (ascent + descent + gap, gap),
@@ -317,33 +360,115 @@ fn graphemes(
         .collect()
 }
 
-fn shape_ellipsis(
-    fonts: &FontSet,
-    styles: &mut StyleTable<'_>,
-    style: StyleIndex,
-    ellipsis: &str,
-    level: Level,
-    failures: &mut Vec<FontSourceError>,
-) -> Result<ShapedEllipsis, TextError> {
-    let key = styles.face_mapping(fonts, style, ellipsis.chars().next(), failures)?;
-    let faces = styles.style(style);
-    let face = styles.face(key);
-    let input = ShapingInput {
-        text: ellipsis,
-        before: "",
-        after: "",
-        level,
-        script: None,
-        letter_spacing: faces.letter_spacing(),
-        features: faces.features(),
+impl<'a> ShapedLayer<'a> {
+    fn shape(
+        fonts: &FontSet,
+        text: &'a AttributedText<'a>,
+        bidi: &BidiInfo<'_>,
+        failures: &mut Vec<FontSourceError>,
+    ) -> Result<Self, TextError> {
+        let mut styles = StyleTable::new(fonts, text, failures);
+        let mut graphemes = graphemes(fonts, text, bidi, &mut styles, failures)?;
+        shaping::measure_graphemes(text.text(), &styles, &mut graphemes)?;
+        Ok(Self { styles, graphemes })
+    }
+
+    fn shape_ellipsis(
+        &mut self,
+        fonts: &FontSet,
+        cut: usize,
+        ellipsis: &str,
+        level: Level,
+        failures: &mut Vec<FontSourceError>,
+    ) -> Result<ShapedEllipsis, TextError> {
+        let style = (self.graphemes.get(..cut))
+            .and_then(<[Grapheme]>::last)
+            .map_or(StyleTable::BASE, |grapheme| grapheme.face.style());
+        let key = (self.styles).face_mapping(fonts, style, ellipsis.chars().next(), failures)?;
+        let faces = self.styles.style(style);
+        let face = self.styles.face(key);
+        let input = ShapingInput {
+            text: ellipsis,
+            before: "",
+            after: "",
+            level,
+            script: None,
+            letter_spacing: faces.letter_spacing(),
+            features: faces.features(),
+        };
+        let glyphs = shaping::shape(face, faces.size(), &input)?;
+        Ok(ShapedEllipsis {
+            width: glyphs.iter().map(|glyph| glyph.advance).sum::<f64>() + input.letter_spacing,
+            metrics: face.metrics(faces.size()),
+            glyphs,
+            face: key,
+        })
+    }
+}
+
+fn line_metrics(
+    layers: TextLayers<&ShapedLayer<'_>>,
+    line: &LineGraphemes,
+    ellipses: Option<&TextLayers<ShapedEllipsis>>,
+) -> Result<FaceMetrics, TextError> {
+    let shown = (line.shown.clone()).map(|index| {
+        blended_metrics(
+            &layers.map(|layer| face_metrics(&layer.styles, layer.graphemes[index].face)),
+        )
+    });
+    let cut_off = ellipses
+        .map(|ellipses| blended_metrics(&ellipses.as_ref().map(|ellipsis| ellipsis.metrics)));
+    let tallest = match shown.chain(cut_off).reduce(FaceMetrics::largest) {
+        Some(tallest) => tallest,
+        None => blended_metrics(&layers.try_map(|layer| {
+            let first = layer.styles.first_face(StyleTable::BASE)?;
+            Ok::<_, TextError>(face_metrics(&layer.styles, first))
+        })?),
     };
-    let glyphs = shaping::shape(face, faces.size(), &input)?;
-    Ok(ShapedEllipsis {
-        width: glyphs.iter().map(|glyph| glyph.advance).sum::<f64>() + input.letter_spacing,
-        metrics: face.metrics(faces.size()),
-        glyphs,
-        face: key,
-    })
+    Ok(tallest.largest(FaceMetrics::default()))
+}
+
+fn blended_metrics(metrics: &TextLayers<FaceMetrics>) -> FaceMetrics {
+    FaceMetrics {
+        ascent: metrics.blended(|metrics| metrics.ascent),
+        descent: metrics.blended(|metrics| metrics.descent),
+        gap: metrics.blended(|metrics| metrics.gap),
+    }
+}
+
+fn place_line_glyphs(
+    layers: TextLayers<&ShapedLayer<'_>>,
+    mut glyphs: TextLayers<&mut LayerGlyphs>,
+    line: &LineGraphemes,
+    placed: &PlacedLine,
+    ellipses: Option<&TextLayers<ShapedEllipsis>>,
+    baseline: f64,
+) -> Result<(), TextError> {
+    for (layer, glyphs) in layers.into_iter().zip(glyphs.as_mut()) {
+        let shown = &layer.graphemes[line.shown.clone()];
+        glyphs.place(shown, &placed.boxes, baseline, &layer.styles)?;
+    }
+    if let (Some(ellipses), Some(left)) = (ellipses, placed.ellipsis_left) {
+        let layered = (layers.into_iter()).zip(glyphs).zip(ellipses.as_ref());
+        for ((layer, glyphs), ellipsis) in layered {
+            glyphs.place_run(
+                &layer.styles,
+                ellipsis.face,
+                &ellipsis.glyphs,
+                left,
+                baseline,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn share_advances(from: &mut ShapedLayer<'_>, to: &mut ShapedLayer<'_>, progress: UnitInterval) {
+    for (from, to) in from.graphemes.iter_mut().zip(&mut to.graphemes) {
+        let advance = crossfade(from.advance, to.advance, progress);
+        from.advance = advance;
+        to.advance = advance;
+    }
 }
 
 fn face_metrics(styles: &StyleTable<'_>, key: FaceKey) -> FaceMetrics {
