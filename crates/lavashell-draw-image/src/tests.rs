@@ -128,6 +128,53 @@ fn a_sixteen_bit_png_keeps_the_samples_finer_than_a_byte() -> Result<(), TestErr
     Ok(())
 }
 
+#[test]
+fn a_gray_png_with_alpha_decodes_its_gray_through_the_transfer_and_keeps_its_alpha()
+-> Result<(), TestError> {
+    let samples = [0, 0, 10, 255, 96, 128, 255, 1];
+    let png = png_of(PngFixture {
+        width: 4,
+        height: 1,
+        color: ColorType::GrayscaleAlpha,
+        depth: BitDepth::Eight,
+        samples: &samples,
+        palette: None,
+        profile: None,
+        exif: None,
+    })?;
+    let expected: Vec<_> = (samples.as_chunks().0.iter())
+        .map(|&[gray, alpha]| srgb([gray; 3], alpha))
+        .collect();
+    assert_eq!(decoded(&png)?.pixels(), expected);
+    Ok(())
+}
+
+#[test]
+fn a_sixteen_bit_png_with_alpha_keeps_its_alpha_out_of_the_transfer() -> Result<(), TestError> {
+    let codes: [u16; 4] = [0x1234, 0x8001, 0xfedc, 0x4000];
+    let samples: Vec<u8> = codes.iter().flat_map(|code| code.to_be_bytes()).collect();
+    let png = png_of(PngFixture {
+        width: 1,
+        height: 1,
+        color: ColorType::Rgba,
+        depth: BitDepth::Sixteen,
+        samples: &samples,
+        palette: None,
+        profile: None,
+        exif: None,
+    })?;
+    let [red, green, blue, alpha] = codes.map(|code| f64::from(code) / f64::from(u16::MAX));
+    let [red, green, blue] = ColorPrimaries::Srgb
+        .to_primaries(ColorPrimaries::Rec2020)
+        .mul_vec([red, green, blue].map(|sample| TransferFunction::Srgb.decode(sample)));
+    let expected = WorkingColor::new(
+        LinearRec2020::new(red, green, blue)?,
+        UnitInterval::new(alpha)?,
+    );
+    assert_eq!(decoded(&png)?.pixels(), [expected.to_premultiplied()]);
+    Ok(())
+}
+
 fn display_p3_png(samples: [u8; 3]) -> Result<Vec<u8>, TestError> {
     png_of(PngFixture {
         width: 1,

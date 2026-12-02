@@ -59,10 +59,14 @@ impl LinearRec2020 {
     }
 
     fn from_srgb_encoded(encoded: [f64; 3]) -> Self {
+        Self::from_srgb_linear(encoded.map(srgb_to_linear))
+    }
+
+    fn from_srgb_linear(linear: [f64; 3]) -> Self {
         Self::from_channels(
             ColorPrimaries::Srgb
                 .to_primaries(ColorPrimaries::Rec2020)
-                .mul_vec(encoded.map(srgb_to_linear)),
+                .mul_vec(linear),
         )
     }
 
@@ -161,8 +165,9 @@ impl WorkingColor {
     #[must_use]
     pub fn from_srgb_u8(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self {
-            rgb: LinearRec2020::from_srgb_encoded(
-                [r, g, b].map(|channel| UnitInterval::from_byte(channel).get()),
+            rgb: LinearRec2020::from_srgb_linear(
+                [r, g, b]
+                    .map(|channel| TransferFunction::Srgb.decoded_bytes()[usize::from(channel)]),
             ),
             alpha: UnitInterval::from_byte(a),
         }

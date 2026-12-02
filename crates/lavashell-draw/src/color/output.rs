@@ -3,8 +3,9 @@ use super::{ColorPrimaries, GamutMatrix, LastPixel, WorkingPixel, linear_to_srgb
 use crate::DrawError;
 use crate::geometry::{PixelExtent, PixelRange, widen};
 use crate::image::WorkingImage;
-use crate::scalar::whole_number_at_or_below;
+use crate::scalar::{UnitInterval, whole_number_at_or_below};
 use lavashell_enum_values::enum_with_values;
+use std::sync::LazyLock;
 
 // https://www.itu.int/pub/R-REP-BT.2408
 pub const HDR_REFERENCE_WHITE_NITS: f64 = 203.0;
@@ -48,6 +49,31 @@ impl TransferFunction {
             Self::ScRgb => linear * SCRGB_WORKING_SCALE,
             Self::Linear => linear,
         }
+    }
+
+    #[must_use]
+    pub fn decoded_bytes(self) -> &'static [f64; 256] {
+        static SRGB: LazyLock<[f64; 256]> =
+            LazyLock::new(|| TransferFunction::Srgb.decode_each_byte());
+        static PQ: LazyLock<[f64; 256]> = LazyLock::new(|| TransferFunction::Pq.decode_each_byte());
+        static SCRGB: LazyLock<[f64; 256]> =
+            LazyLock::new(|| TransferFunction::ScRgb.decode_each_byte());
+        static LINEAR: LazyLock<[f64; 256]> =
+            LazyLock::new(|| TransferFunction::Linear.decode_each_byte());
+        match self {
+            Self::Srgb => &SRGB,
+            Self::Pq => &PQ,
+            Self::ScRgb => &SCRGB,
+            Self::Linear => &LINEAR,
+        }
+    }
+
+    fn decode_each_byte(self) -> [f64; 256] {
+        let mut decoded = [0.0; 256];
+        for (linear, byte) in decoded.iter_mut().zip(0..=u8::MAX) {
+            *linear = self.decode(UnitInterval::from_byte(byte).get());
+        }
+        decoded
     }
 
     #[must_use]

@@ -108,6 +108,25 @@ fn every_transfer_decodes_what_it_encodes() {
 }
 
 #[test]
+fn each_decoded_byte_is_its_transfer_decoding_of_the_byte_over_255() {
+    for byte in 0..=u8::MAX {
+        let encoded = f64::from(byte) / 255.0;
+        assert_eq!(
+            TransferFunction::Srgb.decoded_bytes()[usize::from(byte)].to_bits(),
+            srgb_to_linear(encoded).to_bits(),
+            "sRGB byte {byte}"
+        );
+        for transfer in TransferFunction::ALL {
+            assert_eq!(
+                transfer.decoded_bytes()[usize::from(byte)].to_bits(),
+                transfer.decode(encoded).to_bits(),
+                "{transfer:?} byte {byte}"
+            );
+        }
+    }
+}
+
+#[test]
 fn scrgb_output_scales_working_white_to_203_over_80() -> Result<(), DrawError> {
     let encoded = OutputEncoding::new(OutputColorSpace::ScRgbRgba16F).encode_pixel(
         WorkingPixel::new([1.0; 4])?,

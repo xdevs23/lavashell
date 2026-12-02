@@ -19,13 +19,22 @@ pub(crate) enum SampleLayout {
 }
 
 impl SampleLayout {
-    const fn channels(self) -> usize {
+    const fn color_channels(self) -> usize {
         match self {
-            Self::Gray => 1,
-            Self::GrayAlpha => 2,
-            Self::Rgb => 3,
-            Self::Rgba => 4,
+            Self::Gray | Self::GrayAlpha => 1,
+            Self::Rgb | Self::Rgba => 3,
         }
+    }
+
+    const fn alpha_channels(self) -> usize {
+        match self {
+            Self::Gray | Self::Rgb => 0,
+            Self::GrayAlpha | Self::Rgba => 1,
+        }
+    }
+
+    const fn channels(self) -> usize {
+        self.color_channels() + self.alpha_channels()
     }
 
     const fn profile_layout(self) -> Layout {
@@ -71,6 +80,39 @@ impl SampleDepth {
                 .collect(),
         }
     }
+
+    fn linear_samples(
+        self,
+        bytes: &[u8],
+        layout: SampleLayout,
+        transfer: TransferFunction,
+    ) -> Vec<f64> {
+        let color_channels = layout.color_channels();
+        let channels = (0..layout.channels()).cycle();
+        match self {
+            Self::Eight => {
+                let decoded = transfer.decoded_bytes();
+                (bytes.iter().zip(channels))
+                    .map(|(&sample, channel)| {
+                        if channel < color_channels {
+                            decoded[usize::from(sample)]
+                        } else {
+                            UnitInterval::from_byte(sample).get()
+                        }
+                    })
+                    .collect()
+            }
+            Self::SixteenBigEndian => (self.unit_samples(bytes).into_iter().zip(channels))
+                .map(|(sample, channel)| {
+                    if channel < color_channels {
+                        transfer.decode(sample)
+                    } else {
+                        sample
+                    }
+                })
+                .collect(),
+        }
+    }
 }
 
 pub(crate) enum SampleColor {
@@ -106,46 +148,82 @@ impl DecodedSamples {
     pub fn into_working(self) -> Result<WorkingImage, ImageFileError> {
         let extent = PixelExtent::new(self.size.width, self.size.height)
             .map_err(|source| ImageFileError::Extent { source })?;
-        let samples = self.depth.unit_samples(&self.bytes);
-        let pixels = match &self.color {
+        match &self.color {
             SampleColor::Encoded {
                 primaries,
                 transfer,
-            } => encoded_pixels(*primaries, *transfer, self.layout.straight_rgba(&samples)),
+            } => EncodedSamples {
+                depth: self.depth,
+                layout: self.layout,
+                primaries: *primaries,
+                transfer: *transfer,
+            }
+            .decode(extent, &self.bytes),
             SampleColor::Profile(profile) => {
+                let samples = self.depth.unit_samples(&self.bytes);
                 let linear = convert_through_profile(profile, self.layout, &samples)?;
-                (linear.as_chunks().0.iter()).map(linear_pixel).collect()
+                let pixels = (linear.as_chunks().0.iter()).map(linear_pixel).collect();
+                working_image(extent, pixels)
             }
         }
-        .map_err(|source| ImageFileError::WorkingColor { source })?;
-        WorkingImage::from_pixels(extent, pixels)
-            .map_err(|source| ImageFileError::DecodedSampleCount { source })
     }
 }
 
-fn encoded_pixels(
+#[derive(Clone, Copy)]
+pub(crate) struct EncodedSamples {
+    pub depth: SampleDepth,
+    pub layout: SampleLayout,
+    pub primaries: ColorPrimaries,
+    pub transfer: TransferFunction,
+}
+
+impl EncodedSamples {
+    pub const SRGB_RGBA_BYTES: Self = Self {
+        depth: SampleDepth::Eight,
+        layout: SampleLayout::Rgba,
+        primaries: ColorPrimaries::Srgb,
+        transfer: TransferFunction::Srgb,
+    };
+
+    pub fn decode(self, extent: PixelExtent, bytes: &[u8]) -> Result<WorkingImage, ImageFileError> {
+        let linear = (self.depth).linear_samples(bytes, self.layout, self.transfer);
+        let pixels = linear_pixels(self.primaries, self.layout.straight_rgba(&linear));
+        working_image(extent, pixels)
+    }
+}
+
+fn linear_pixels(
     primaries: ColorPrimaries,
-    transfer: TransferFunction,
-    straight_rgba: impl IntoIterator<Item = [f64; 4]>,
+    linear_straight_rgba: impl IntoIterator<Item = [f64; 4]>,
 ) -> Result<Vec<WorkingPixel>, DrawError> {
     let to_working = primaries.to_primaries(ColorPrimaries::Rec2020);
-    (straight_rgba.into_iter())
+    (linear_straight_rgba.into_iter())
         .map(|[red, green, blue, alpha]| {
-            let decoded = [red, green, blue].map(|channel| transfer.decode(channel));
-            let [red, green, blue] = to_working.mul_vec(decoded);
+            let [red, green, blue] = to_working.mul_vec([red, green, blue]);
             linear_pixel(&[red, green, blue, alpha])
         })
         .collect()
+}
+
+fn working_image(
+    extent: PixelExtent,
+    pixels: Result<Vec<WorkingPixel>, DrawError>,
+) -> Result<WorkingImage, ImageFileError> {
+    let pixels = pixels.map_err(|source| ImageFileError::WorkingColor { source })?;
+    WorkingImage::from_pixels(extent, pixels)
+        .map_err(|source| ImageFileError::DecodedSampleCount { source })
 }
 
 pub(crate) fn srgb_working_image(
     extent: PixelExtent,
     straight_rgba: impl IntoIterator<Item = [f64; 4]>,
 ) -> Result<WorkingImage, ImageFileError> {
-    let pixels = encoded_pixels(ColorPrimaries::Srgb, TransferFunction::Srgb, straight_rgba)
-        .map_err(|source| ImageFileError::WorkingColor { source })?;
-    WorkingImage::from_pixels(extent, pixels)
-        .map_err(|source| ImageFileError::DecodedSampleCount { source })
+    let linear = (straight_rgba.into_iter()).map(|[red, green, blue, alpha]| {
+        let [red, green, blue] =
+            [red, green, blue].map(|channel| TransferFunction::Srgb.decode(channel));
+        [red, green, blue, alpha]
+    });
+    working_image(extent, linear_pixels(ColorPrimaries::Srgb, linear))
 }
 
 pub(crate) fn straight_of_premultiplied([red, green, blue, alpha]: [u8; 4]) -> [f64; 4] {
