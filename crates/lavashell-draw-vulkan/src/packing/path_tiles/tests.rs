@@ -38,7 +38,14 @@ fn count_winding_at(segments: &[FlatSegment], [x, y]: [f64; 2]) -> i32 {
         .sum()
 }
 
-fn find_tile_of_center(tiles: &PathTiles, bounds: PixelRect, [x, y]: [f64; 2]) -> &[FlatSegment] {
+fn count_winding_in_tile_at(tile: &PathTile, point: [f64; 2]) -> i32 {
+    match tile {
+        PathTile::Winding(winding) => *winding,
+        PathTile::Edges { winding, segments } => winding + count_winding_at(segments, point),
+    }
+}
+
+fn find_tile_of_center(tiles: &PathTiles, bounds: PixelRect, [x, y]: [f64; 2]) -> &PathTile {
     let count_tiles_starting_before = |low: f64, center: f64, count: usize| {
         std::iter::successors(Some(low + PATH_TILE_PIXELS), |start| {
             Some(start + PATH_TILE_PIXELS)
@@ -70,7 +77,7 @@ fn every_point_of_a_pixel_has_the_winding_of_the_whole_path_in_the_tile_of_its_c
         for [dx, dy] in [[0.03125, 0.0625], [0.5, 0.5], [0.96875, 0.90625]] {
             let point = [corner[0] + dx, corner[1] + dy];
             assert_eq!(
-                count_winding_at(tile, point),
+                count_winding_in_tile_at(tile, point),
                 count_winding_at(&segments, point),
                 "{point:?}"
             );
@@ -91,24 +98,133 @@ fn every_segment_that_reaches_a_pixel_is_in_the_tile_of_its_center() -> Result<(
         for segment in &segments {
             let reaches = overlaps_pixel(corner[1], find_rows_spanned(*segment))
                 && overlaps_pixel(corner[0], find_columns_spanned(*segment));
-            assert!(
-                !reaches || tile.contains(segment),
-                "{corner:?}: {segment:?}"
-            );
+            let kept =
+                matches!(tile, PathTile::Edges { segments: kept, .. } if kept.contains(segment));
+            assert!(!reaches || kept, "{corner:?}: {segment:?}");
         }
     }
     Ok(())
 }
 
 #[test]
-fn a_tile_no_segment_reaches_holds_only_vertical_segments_beside_it() -> Result<(), DrawError> {
+fn a_tile_no_segment_reaches_has_the_winding_of_the_path_around_it() -> Result<(), DrawError> {
     let (segments, bounds) = build_star()?;
     let tiles = bin_segments_into_tiles(&segments, bounds)?;
-    let inside = find_tile_of_center(&tiles, bounds, [48.0, 60.0]);
-    assert_ne!(inside.len(), 0);
-    for segment in inside {
+    assert_eq!(
+        find_tile_of_center(&tiles, bounds, [48.0, 60.0]),
+        &PathTile::Winding(-1)
+    );
+    assert_eq!(
+        find_tile_of_center(&tiles, bounds, [-4.0, -4.0]),
+        &PathTile::Winding(0)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tile_inside_two_contours_has_the_sum_of_their_windings() -> Result<(), DrawError> {
+    let square =
+        |low: f64, high: f64| build_polygon(&[[low, low], [high, low], [high, high], [low, high]]);
+    let reversed =
+        |low: f64, high: f64| build_polygon(&[[low, low], [low, high], [high, high], [high, low]]);
+    let bounds = PixelRect::from_edges(0.25, 0.25, 139.75, 139.75)?;
+    for (inner, winding) in [(square(40.5, 100.5)?, -2), (reversed(40.5, 100.5)?, 0)] {
+        let segments = [square(0.25, 139.75)?, inner].concat();
+        let tiles = bin_segments_into_tiles(&segments, bounds)?;
+        assert_eq!(
+            find_tile_of_center(&tiles, bounds, [70.0, 70.0]),
+            &PathTile::Winding(winding)
+        );
+        assert_eq!(
+            find_tile_of_center(&tiles, bounds, [22.0, 70.0]),
+            &PathTile::Winding(-1)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_tile_beside_a_winding_step_inside_its_rows_keeps_the_step_as_vertical_segments()
+-> Result<(), DrawError> {
+    let segments = vec![FlatSegment::new([2.0, 1.0], [2.0, 24.5])?];
+    let bounds = PixelRect::from_edges(1.0, 1.0, 64.0, 48.0)?;
+    let tiles = bin_segments_into_tiles(&segments, bounds)?;
+    let tile = find_tile_of_center(&tiles, bounds, [40.0, 20.0]);
+    let kept = match tile {
+        PathTile::Edges { segments, .. } => segments.as_slice(),
+        PathTile::Winding(_) => &[],
+    };
+    assert_ne!(kept.len(), 0, "{tile:?}");
+    for segment in kept {
         assert_eq!(segment.start()[0], segment.end()[0], "{segment:?}");
         assert!(!segments.contains(segment), "{segment:?}");
+    }
+    for point in [[40.5, 20.5], [40.5, 30.5]] {
+        assert_eq!(
+            count_winding_in_tile_at(tile, point),
+            count_winding_at(&segments, point),
+            "{point:?}"
+        );
+    }
+    Ok(())
+}
+
+fn build_left_edge_joined_inside_the_rows_of_a_tile() -> Result<Vec<FlatSegment>, DrawError> {
+    Ok(vec![
+        FlatSegment::new([2.0, 1.0], [2.0, 24.5])?,
+        FlatSegment::new([2.0, 24.5], [2.0, 48.0])?,
+    ])
+}
+
+#[test]
+fn a_tile_beside_edges_whose_steps_cancel_where_they_join_has_their_winding()
+-> Result<(), DrawError> {
+    let joined = build_left_edge_joined_inside_the_rows_of_a_tile()?;
+    let bounds = PixelRect::from_edges(1.0, 1.0, 64.0, 48.0)?;
+    let tiles = bin_segments_into_tiles(&joined, bounds)?;
+    assert_eq!(
+        find_tile_of_center(&tiles, bounds, [40.0, 24.0]),
+        &PathTile::Winding(count_winding_at(&joined, [40.5, 24.5]))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tile_with_edges_beside_a_constant_winding_holds_the_winding_and_only_its_own_edges()
+-> Result<(), DrawError> {
+    let joined = build_left_edge_joined_inside_the_rows_of_a_tile()?;
+    let own = FlatSegment::new([40.0, 20.0], [44.0, 28.0])?;
+    let segments = [joined.as_slice(), &[own]].concat();
+    let bounds = PixelRect::from_edges(1.0, 1.0, 64.0, 48.0)?;
+    let tiles = bin_segments_into_tiles(&segments, bounds)?;
+    assert_eq!(
+        find_tile_of_center(&tiles, bounds, [40.0, 24.0]),
+        &PathTile::Edges {
+            winding: count_winding_at(&joined, [40.5, 24.5]),
+            segments: vec![own],
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tile_holds_only_path_segments_and_vertical_segments_on_its_left_edge() -> Result<(), DrawError>
+{
+    let (segments, bounds) = build_star()?;
+    let tiles = bin_segments_into_tiles(&segments, bounds)?;
+    let lefts = std::iter::successors(Some(bounds.min_x()), |start| Some(start + PATH_TILE_PIXELS))
+        .map(|start| start - PIXELS_GATHERED_BEYOND_A_TILE);
+    for (tile, left) in tiles.tiles.iter().zip(lefts.take(tiles.columns).cycle()) {
+        let PathTile::Edges { segments: kept, .. } = tile else {
+            continue;
+        };
+        for segment in kept.iter().filter(|segment| !segments.contains(segment)) {
+            assert_eq!(
+                [segment.start()[0], segment.end()[0]],
+                [left, left],
+                "{segment:?}"
+            );
+        }
     }
     Ok(())
 }

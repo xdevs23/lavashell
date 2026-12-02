@@ -20,9 +20,11 @@ const INDEX_BYTES: usize = size_of::<u32>();
 const VEC4_BYTES: usize = 4 * size_of::<f32>();
 const OUTLINE_HEADER_BYTES: usize = 2 * VEC4_BYTES;
 const OUTLINE_PIECE_BYTES: usize = 2 * VEC4_BYTES;
+const INSCRIBED_BAND_BYTES: usize = VEC4_BYTES;
 const SHADOW_BYTES: usize = 5 * VEC4_BYTES;
 const PLACEMENT_BYTES: usize = 3 * VEC4_BYTES;
 const ROUNDED_RECT_OUTLINE_PIECES: usize = 4 + 2;
+const ROUNDED_RECT_INSCRIBED_BANDS: usize = 2;
 const SHADOW_OUTLINES: usize = 1;
 const CARD_OUTLINES: usize = 1;
 const BAND_OUTLINES: usize = 2;
@@ -33,7 +35,9 @@ const BAND_EDGE_QUADS: usize = 4;
 fn steady_frame_bytes() -> usize {
     let instances_per_card = SHADOW_QUADS + CARD_QUADS + BAND_EDGE_QUADS;
     let instances = usize::from(CARDS) * instances_per_card;
-    let outline = OUTLINE_HEADER_BYTES + ROUNDED_RECT_OUTLINE_PIECES * OUTLINE_PIECE_BYTES;
+    let outline = OUTLINE_HEADER_BYTES
+        + ROUNDED_RECT_OUTLINE_PIECES * OUTLINE_PIECE_BYTES
+        + ROUNDED_RECT_INSCRIBED_BANDS * INSCRIBED_BAND_BYTES;
     let outlines_per_card = SHADOW_OUTLINES + CARD_OUTLINES + BAND_OUTLINES;
     let shapes_per_card = outlines_per_card * outline + SHADOW_BYTES;
     let shape_words = usize::from(CARDS) * shapes_per_card + PLACEMENT_BYTES;

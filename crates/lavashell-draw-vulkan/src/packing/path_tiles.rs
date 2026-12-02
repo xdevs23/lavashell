@@ -2,16 +2,25 @@
 use lavashell_draw::{DrawError, FlatSegment, PixelRect};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::ops::Range;
+use std::ops::{Bound, Range};
 
 pub(crate) const PATH_TILE_PIXELS: f64 = 16.0;
 const PIXELS_GATHERED_BEYOND_A_TILE: f64 = 1.0;
 
 #[derive(Debug, PartialEq)]
+pub(super) enum PathTile {
+    Winding(i32),
+    Edges {
+        winding: i32,
+        segments: Vec<FlatSegment>,
+    },
+}
+
+#[derive(Debug, PartialEq)]
 pub(super) struct PathTiles {
     pub(super) columns: usize,
     pub(super) rows: usize,
-    pub(super) tiles: Vec<Vec<FlatSegment>>,
+    pub(super) tiles: Vec<PathTile>,
 }
 
 #[derive(Clone, Copy)]
@@ -73,33 +82,34 @@ fn bin_band_into_tiles(
     band: &[FlatSegment],
     rows: Gathered,
     columns: &[Gathered],
-) -> Result<Vec<Vec<FlatSegment>>, DrawError> {
+) -> Result<Vec<PathTile>, DrawError> {
     let mut kept = vec![Vec::new(); columns.len()];
     let mut left_behind_at = vec![Vec::new(); columns.len() + 1];
-    let mut reached_at = vec![Vec::new(); columns.len() + 1];
-    let mut after = WindingSteps::default();
     for &segment in band {
         let (low, high) = find_columns_spanned(segment);
         let reached = find_tiles_reached(columns, low, high);
         for tile in &mut kept[reached.clone()] {
             tile.push(segment);
         }
-        after.add(segment, rows);
-        reached_at[reached.start].push(segment);
         left_behind_at[reached.end].push(segment);
     }
     let mut before = WindingSteps::default();
     let mut tiles = Vec::with_capacity(columns.len());
-    for (column, (mut tile, columns_of_tile)) in kept.into_iter().zip(columns).enumerate() {
+    for (column, (mut segments, columns_of_tile)) in kept.into_iter().zip(columns).enumerate() {
         for &segment in &left_behind_at[column] {
             before.add(segment, rows);
         }
-        for &segment in &reached_at[column] {
-            after.remove(segment, rows);
-        }
-        tile.extend(before.convert_into_vertical_segments_at(columns_of_tile.low)?);
-        tile.extend(after.convert_into_vertical_segments_at(columns_of_tile.high)?);
-        tiles.push(tile);
+        tiles.push(match before.find_winding_throughout(rows) {
+            Some(winding) if segments.is_empty() => PathTile::Winding(winding),
+            Some(winding) => PathTile::Edges { winding, segments },
+            None => {
+                segments.extend(before.convert_into_vertical_segments_at(columns_of_tile.low)?);
+                PathTile::Edges {
+                    winding: 0,
+                    segments,
+                }
+            }
+        });
     }
     Ok(tiles)
 }
@@ -132,18 +142,10 @@ impl PartialOrd for Row {
 
 impl WindingSteps {
     fn add(&mut self, segment: FlatSegment, rows: Gathered) {
-        self.shift_by_winding_of(segment, rows, 1);
-    }
-
-    fn remove(&mut self, segment: FlatSegment, rows: Gathered) {
-        self.shift_by_winding_of(segment, rows, -1);
-    }
-
-    fn shift_by_winding_of(&mut self, segment: FlatSegment, rows: Gathered, sign: i32) {
         let (start, end) = (segment.start()[1], segment.end()[1]);
         let winding = match start.total_cmp(&end) {
-            Ordering::Less => sign,
-            Ordering::Greater => -sign,
+            Ordering::Less => 1,
+            Ordering::Greater => -1,
             Ordering::Equal => return,
         };
         let (low, high) = (start.min(end).max(rows.low), start.max(end).min(rows.high));
@@ -151,6 +153,19 @@ impl WindingSteps {
             self.shift_at(low, winding);
             self.shift_at(high, -winding);
         }
+    }
+
+    fn find_winding_throughout(&self, rows: Gathered) -> Option<i32> {
+        let within = (
+            Bound::Excluded(Row(rows.low)),
+            Bound::Excluded(Row(rows.high)),
+        );
+        let steps_within = self.changes.range(within).next().is_some();
+        let above = self
+            .changes
+            .range(..=Row(rows.low))
+            .map(|(_, &change)| change);
+        (!steps_within).then(|| above.sum())
     }
 
     fn shift_at(&mut self, at: f64, change: i32) {

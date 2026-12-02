@@ -8,6 +8,8 @@ use lavashell_draw::{
 use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 
+mod winding_regions;
+
 const TALL_SCREEN: [u32; 2] = [1440, 3120];
 const DASHES: u32 = 60;
 const ICONS: u32 = 5;

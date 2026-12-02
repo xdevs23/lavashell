@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::path_tiles::{PathTiles, bin_segments_into_tiles};
+use super::path_tiles::{PathTile, PathTiles, bin_segments_into_tiles};
 use super::{Packing, entry_count};
 use crate::records::{
     CountedRecordHeader, OutlinePieceRecord, PlacementRecord, Words, floats, rect_edges,
@@ -9,6 +9,8 @@ use lavashell_draw::{
     ClipOutline, ClipStack, ConvexOutline, DrawError, FlatSegment, OutlineEdge, PathShape,
     Placement, ShapeId,
 };
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 const THE_WHOLE_PLANE: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
 
@@ -17,7 +19,11 @@ impl Packing<'_> {
         if let Some(at) = self.range().outline_at.get(&id) {
             return Ok(*at);
         }
-        let outline = ConvexOutline::of(&self.shape(id));
+        let shape = self.shape(id);
+        let outline = ConvexOutline::of(&shape);
+        let bands = (shape.inscribed_bands()?.into_iter().flatten())
+            .map(|band| floats(rect_edges(band)))
+            .collect::<Result<Vec<_>, DrawError>>()?;
         let pieces = (outline.pieces().iter())
             .map(|piece| {
                 let (low, high) = piece.rows();
@@ -43,11 +49,14 @@ impl Packing<'_> {
             .collect::<Result<Vec<_>, DrawError>>()?;
         let header = CountedRecordHeader {
             bounds: floats(rect_edges(outline.bounds()))?,
-            count: [entry_count(pieces.len())?, 0, 0, 0],
+            count: [entry_count(pieces.len())?, entry_count(bands.len())?, 0, 0],
         };
         let at = self.range().words.push(&header)?;
         for piece in &pieces {
             let _after_the_header: u32 = self.range().words.push(piece)?;
+        }
+        for band in &bands {
+            let _after_the_pieces: u32 = self.range().words.push(band)?;
         }
         let _first_outline_of_shape = self.range().outline_at.insert(id, at);
         Ok(at)
@@ -146,9 +155,21 @@ impl Packing<'_> {
             rows,
             tiles,
         } = bin_segments_into_tiles(path.segments(), path.bounds())?;
-        let records = (tiles.iter())
-            .map(|segments| self.push_path_tile(bounds, segments))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut winding_tile_at = BTreeMap::new();
+        let mut records = Vec::with_capacity(tiles.len());
+        for tile in &tiles {
+            records.push(match tile {
+                PathTile::Edges { winding, segments } => {
+                    self.push_path_tile(bounds, *winding, segments)?
+                }
+                PathTile::Winding(winding) => match winding_tile_at.entry(*winding) {
+                    Entry::Occupied(shared) => *shared.get(),
+                    Entry::Vacant(first) => {
+                        *first.insert(self.push_path_tile(bounds, *winding, &[])?)
+                    }
+                },
+            });
+        }
         let header = CountedRecordHeader {
             bounds,
             count: [entry_count(columns)?, entry_count(rows)?, 0, 0],
@@ -162,11 +183,17 @@ impl Packing<'_> {
     fn push_path_tile(
         &mut self,
         bounds: [f32; 4],
+        winding_left_of_segments: i32,
         segments: &[FlatSegment],
     ) -> Result<u32, DrawError> {
         let header = CountedRecordHeader {
             bounds,
-            count: [entry_count(segments.len())?, 0, 0, 0],
+            count: [
+                entry_count(segments.len())?,
+                winding_left_of_segments.cast_unsigned(),
+                0,
+                0,
+            ],
         };
         let at = self.range().words.push(&header)?;
         for segment in segments {
