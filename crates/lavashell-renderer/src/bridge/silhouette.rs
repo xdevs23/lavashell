@@ -96,13 +96,6 @@ fn enclosed_hole_outline(hollow: Hollow) -> Result<Option<PathData>, BridgeError
     ])))
 }
 
-fn traced(field: Option<UnionField>, recording: &Recording<'_>) -> Result<PathData, BridgeError> {
-    Ok(match field {
-        Some(field) => field.zero_level(PositiveScalar::new(recording.local_pixel_size())?)?,
-        None => PathData::from_contours(Vec::new()),
-    })
-}
-
 impl Silhouette {
     pub fn of(shape: &Shape, recording: &Recording<'_>) -> Result<Self, BridgeError> {
         let path = match shape {
@@ -114,9 +107,9 @@ impl Silhouette {
             )?])),
             Shape::Hollow(hollow) => match enclosed_hole_outline(*hollow)? {
                 Some(path) => Arc::new(path),
-                None => Arc::new(traced(hollow_field(*hollow)?, recording)?),
+                None => recording.traced_outline(shape, || hollow_field(*hollow))?,
             },
-            Shape::Union(union) => Arc::new(traced(union_field(union)?, recording)?),
+            Shape::Union(union) => recording.traced_outline(shape, || union_field(union))?,
         };
         Ok(Self {
             path,

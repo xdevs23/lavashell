@@ -19,6 +19,7 @@ mod silhouette;
 mod stream_image;
 mod stroke;
 mod text;
+mod traced_outlines;
 
 use crate::decoded_images::{DecodedImages, ImageDecodeError};
 use crate::effect_registry::{DrawTarget, LeafEffects};
@@ -34,13 +35,16 @@ pub(crate) use geometry::{
     transform, transform_mapping,
 };
 use lavashell_core::prelude::{DrawCommand, NumberError, SourceFilterId};
+use lavashell_core::shape::Shape;
 use lavashell_core::surface::SurfaceId;
-use lavashell_draw::{DrawError, LeafDraft};
+use lavashell_draw::{DrawError, LeafDraft, PathData, PositiveScalar, UnionField};
 use lavashell_draw_text::TextError;
 use lavashell_effect_quality::{EffectId, VariantId};
 pub(crate) use opacity::record as record_opacity;
 use std::cell::Cell;
 use std::slice::Iter;
+use std::sync::Arc;
+use traced_outlines::TracedOutlines;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum BridgeError {
@@ -99,6 +103,7 @@ pub(crate) struct Recording<'r> {
     stretch_inside: Cell<f64>,
     below: Cell<DestinationOpacity>,
     depends_on_scale: Cell<bool>,
+    traced_outlines: TracedOutlines,
 }
 
 impl<'r> Recording<'r> {
@@ -119,6 +124,7 @@ impl<'r> Recording<'r> {
             stretch_inside: Cell::new(1.0),
             below: Cell::new(placement.below),
             depends_on_scale: Cell::new(false),
+            traced_outlines: TracedOutlines::default(),
         }
     }
 
@@ -148,6 +154,15 @@ impl<'r> Recording<'r> {
 
     pub const fn images(&self) -> &'r DecodedImages {
         self.images
+    }
+
+    fn traced_outline(
+        &self,
+        shape: &Shape,
+        field: impl FnOnce() -> Result<Option<UnionField>, BridgeError>,
+    ) -> Result<Arc<PathData>, BridgeError> {
+        let pixel = PositiveScalar::new(self.local_pixel_size())?;
+        self.traced_outlines.outline_of(shape, pixel, field)
     }
 
     pub fn below(&self) -> DestinationOpacity {
