@@ -8,6 +8,7 @@ use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::{GroupValues, Node};
 use lavashell_core::shape::{Corners, RoundedRect as SceneRoundedRect};
 use lavashell_core::units::{NonNegative, NonNegativeDp};
+use lavashell_draw::WorkingPixel;
 use lavashell_draw_glass::register::register as register_glass;
 use lavashell_store::Store;
 
@@ -108,6 +109,27 @@ fn glass_in_a_faded_group_bends_what_lies_below_the_group_and_fades_with_it()
     assert_near(screen.pixel(35, 15), light.lerp(card, 0.5));
     assert_near(screen.pixel(4, 15), card.lerp(light, 0.5));
     assert_near(screen.pixel(38, 15), light);
+    Ok(())
+}
+
+#[test]
+fn glass_on_a_transparent_surface_adds_white_light_at_its_rim_and_stays_transparent_facing_away()
+-> Result<(), TestError> {
+    let lit = Glass {
+        rim: NonNegative::try_new(1.0)?,
+        ..glass(6.0)?
+    };
+    let screen = painted_tree(
+        register_glass,
+        &tree([leaf(1, None, vec![pane(Backdrop::glass(Dp::ZERO, lit)?)])?])?,
+    )?;
+    let rim = screen.pixel(20, 4);
+    let light = rim.channels()[3];
+    assert!(light > 0.0, "{rim:?}");
+    assert_near(rim, WorkingPixel::new([light; 4])?);
+    for (x, y) in [(20, 15), (20, 25), (35, 15)] {
+        assert_eq!(screen.pixel(x, y).channels(), [0.0; 4], "({x}, {y})");
+    }
     Ok(())
 }
 

@@ -265,6 +265,48 @@ fn vulkan_draws_the_glass_lenses_through_their_wgsl_bodies_like_their_rust_bodie
     Ok(())
 }
 
+#[test]
+fn vulkan_lights_the_glass_rim_over_transparent_translucent_and_opaque_backdrops_like_the_reference()
+-> Result<(), VulkanTestFailure> {
+    let optics = Optics {
+        refraction: NonNegativeScalar::new(4.0)?,
+        dispersion: NonNegativeScalar::new(1.0)?,
+        rim: NonNegativeScalar::new(1.0)?,
+    };
+    let lenses = [6.0, 38.0, 70.0].map(|left| rounded([left, 8.0, left + 24.0, 40.0], 8.0));
+    let lenses = lenses.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let calls = (lenses.iter())
+        .map(|lens| RoundedLens::call(optics, RoundedBox::of(lens)?, None))
+        .collect::<Result<Vec<_>, _>>()?;
+    let backdrop = |left: f64, alpha: u8| -> Result<(RoundedRect, Paint), DrawError> {
+        Ok((
+            rounded([left, 4.0, left + 28.0, 44.0], 0.0)?,
+            solid(90, 200, 160, alpha),
+        ))
+    };
+    let backdrops = [backdrop(36.0, 128)?, backdrop(68.0, 255)?];
+    for dual_source in DualSourceBlending::ALL {
+        on_test_device(dual_source, |test_device| {
+            let mut session = FrameSession::default();
+            let mut draft = session.begin(PixelExtent::new(100, 48)?);
+            draft.clear(WorkingColor::TRANSPARENT);
+            draft.draw(|leaf| {
+                for (region, paint) in &backdrops {
+                    leaf.fill_rounded_rect(*region, paint.clone());
+                }
+                for (lens, call) in lenses.iter().zip(&calls) {
+                    leaf.run_program(*lens, call.clone());
+                }
+            });
+            parity_on(test_device, draft.finish_borrowed())?.assert_within_bounds(&format!(
+                "glass rim over transparent, translucent and opaque backdrops with {dual_source:?} dual source"
+            ));
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 fn polygon_contour(corners: [[f64; 2]; 4]) -> Result<PathContour, DrawError> {
     let mut commands = (corners.iter())
         .enumerate()

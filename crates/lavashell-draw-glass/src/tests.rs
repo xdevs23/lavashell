@@ -153,6 +153,54 @@ fn the_rim_lights_only_edges_that_face_the_light_from_the_upper_left() -> Result
 }
 
 #[test]
+fn the_rim_adds_the_same_light_to_colour_and_coverage_over_any_backdrop_alpha()
+-> Result<(), DrawError> {
+    let optics = optics(0.0, 0.0, 1.0)?;
+    let lit_over = |alpha: f64| -> Result<([f64; 3], [f64; 4]), DrawError> {
+        let given = [0.3, 0.4, 0.5].map(|level| level * alpha);
+        let image = backdrop(SIDE, |_, _| [given[0], given[1], given[2], alpha])?;
+        let seen = through_glass(rounded_glass(optics)?, &image, (32, 8))?;
+        Ok((given, seen))
+    };
+    let shine = lit_over(0.0)?.1[1];
+    assert!(shine > 0.0, "{shine}");
+    for alpha in [0.0, 0.25, 0.5, 1.0] {
+        let (given, seen) = lit_over(alpha)?;
+        for (seen, given) in seen.into_iter().zip(given) {
+            assert!(
+                (seen - given - shine).abs() < 1e-12,
+                "{alpha}: {seen} is not {given} lit by {shine}, beyond the rounding of carrying a channel by its alpha"
+            );
+        }
+        assert!(
+            (seen[3] - (alpha + shine).min(1.0)).abs() < 1e-12,
+            "{alpha}: coverage {} is not {alpha} lit by {shine}, beyond the rounding of adding them",
+            seen[3]
+        );
+        assert!(
+            seen[..3].iter().all(|&channel| channel <= seen[3]),
+            "{alpha}: {seen:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn glass_over_a_transparent_backdrop_stays_transparent_where_it_faces_away_from_the_light()
+-> Result<(), DrawError> {
+    let image = backdrop(SIDE, |_, _| [0.0; 4])?;
+    let optics = optics(6.0, 2.0, 1.0)?;
+    for site in [(32, 32), (32, 55), (55, 32)] {
+        assert_eq!(
+            through_glass(rounded_glass(optics)?, &image, site)?,
+            [0.0; 4],
+            "{site:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_union_far_from_its_other_members_refracts_as_its_nearest_member_alone() -> Result<(), DrawError>
 {
     let width = 256;

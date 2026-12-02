@@ -76,12 +76,11 @@ pub(crate) fn refracted(
         }
     };
     let facing = (along_x * LIGHT_DIRECTION[0] + along_y * LIGHT_DIRECTION[1]).max(0.0);
-    let shine =
-        facing * facing * facing * rim * libm::exp(-rim_distance.abs() / RIM_FALLOFF) * alpha;
+    let shine = facing * facing * facing * rim * libm::exp(-rim_distance.abs() / RIM_FALLOFF);
     WorkingPixel::new([
         carried(red[0], red[3]) + shine,
         green + shine,
         carried(blue[2], blue[3]) + shine,
-        alpha,
+        (alpha + shine).min(1.0),
     ])
 }

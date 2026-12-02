@@ -23,11 +23,11 @@ fn refracted(optics: Optics, lens: LensField, rim_distance: f32, local: vec2<f32
     let blue = program_input_at(local - along * (optics.refraction + optics.dispersion));
     let alpha = centre.a;
     let facing = max(dot(lens.gradient, LIGHT_DIRECTION), 0.0);
-    let shine = facing * facing * facing * optics.rim * exp(-abs(rim_distance) / RIM_FALLOFF) * alpha;
+    let shine = facing * facing * facing * optics.rim * exp(-abs(rim_distance) / RIM_FALLOFF);
     return vec4<f32>(
         carried(red.r, red.a, alpha) + shine,
         centre.g + shine,
         carried(blue.b, blue.a, alpha) + shine,
-        alpha,
+        min(alpha + shine, 1.0),
     );
 }
