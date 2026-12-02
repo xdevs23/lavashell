@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::pipelines::WORKING_FORMAT;
-use crate::recorder::SAMPLED;
+use crate::sampled_state::SAMPLED;
 use crate::staged_uploads::{StagedBytes, StagedCopy};
 use ash::vk;
 use lavashell_draw::{

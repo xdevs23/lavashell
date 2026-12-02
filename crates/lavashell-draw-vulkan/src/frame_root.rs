@@ -3,7 +3,8 @@ use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::output_encode::{OutputImage, SurfaceOutput};
 use crate::packing::ExternalImages;
 use crate::pipelines::{PipelineKey, Pipelines, WORKING_FORMAT};
-use crate::recorder::{SAMPLED, copy_region};
+use crate::recorder::copy_region;
+use crate::sampled_state::SAMPLED;
 use crate::steps::{PassClear, RootStart};
 use crate::surface_state::ResidentTarget;
 use lavashell_draw::{

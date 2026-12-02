@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::pipelines::{LAYER_BINDING, PipelineKey, Pipelines};
-use crate::recorder::{SAMPLED, written_area};
+use crate::recorder::written_area;
 use crate::records::{DecodeConstants, EncodeConstants, floats};
+use crate::sampled_state::SAMPLED;
 use crate::shader_codes::{OutputChannels, ShaderCode};
 use crate::steps::PassClear;
 use crate::surface_state::{ResidentTarget, created};

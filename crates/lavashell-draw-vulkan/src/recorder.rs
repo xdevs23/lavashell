@@ -8,6 +8,7 @@ use crate::pipelines::{
 };
 use crate::programs::BlurStep;
 use crate::records::{BlurConstants, DrawConstants};
+use crate::sampled_state::SAMPLED;
 use crate::shader_codes::ShaderCode;
 use crate::steps::{
     BlurJob, DrawRun, FadeBelow, GeometryRun, ImageTexture, PassClear, PassStart, ProgramSight,
@@ -18,8 +19,8 @@ use crate::texture_sets::TextureSet;
 use ash::vk;
 use lavashell_draw::{PixelRange, WorkingTargetId};
 use lavashell_vulkan::{
-    CopyExtent, CopyRegion, DescriptorSet, GraphicsPipeline, Image, ImageState, ImageView,
-    QueueFamily, Recording, SampledLayout, ShaderStage,
+    CopyExtent, CopyRegion, DescriptorSet, GraphicsPipeline, Image, ImageView, Recording,
+    SampledLayout, ShaderStage,
 };
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -64,11 +65,6 @@ struct PreparedDraw {
     writes: PixelRange,
     scissor: vk::Rect2D,
 }
-
-pub(crate) const SAMPLED: ImageState = ImageState::new(
-    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-    QueueFamily::Device,
-);
 
 fn signed(value: u32) -> Result<i32, VulkanDrawError> {
     i32::try_from(value).map_err(VulkanDrawError::range(CountedValue::PixelCoordinate))

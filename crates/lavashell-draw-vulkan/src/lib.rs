@@ -23,6 +23,7 @@ mod recorder;
 mod records;
 mod render_target;
 mod resources;
+mod sampled_state;
 mod shader_codes;
 mod staged_uploads;
 mod steps;

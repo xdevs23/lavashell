@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::glyph_atlas_host::DeviceAtlasHost;
-use crate::recorder::SAMPLED;
+use crate::sampled_state::SAMPLED;
 use crate::staged_uploads::StagedCopy;
 use ash::vk;
 use lavashell_draw::{AtlasFormat, AtlasSlot, FramesInFlight, GlyphAtlas};
