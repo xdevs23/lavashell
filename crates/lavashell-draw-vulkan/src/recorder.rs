@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::draw::FrameExternals;
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
-use crate::external_layouts::{EXTERNAL_BINDING, ExternalSet};
 use crate::frame_slots::FrameBindings;
-use crate::pipelines::{
-    DESTINATION_BINDING, IMAGE_BINDING, LAYER_BINDING, MASK_BINDING, PipelineKey, Pipelines,
-};
+use crate::frame_texture_sets::{SampledImage, TextureLayout, TextureViews};
+use crate::pipelines::{PipelineKey, Pipelines};
 use crate::programs::BlurStep;
 use crate::records::{BlurConstants, DrawConstants};
 use crate::sampled_state::SAMPLED;
 use crate::shader_codes::ShaderCode;
 use crate::steps::{
     BlurJob, DrawRun, FadeBelow, GeometryRun, ImageTexture, PassClear, PassStart, ProgramSight,
-    Shading, Step,
+    Step,
 };
 use crate::surface_state::{ScratchPair, SurfaceImages, TargetImage};
 use crate::target_copy::CopyPass;
-use crate::texture_sets::TextureSet;
 use ash::vk;
 use lavashell_draw::{PixelRange, WorkingTargetId};
 use lavashell_vulkan::{
@@ -260,9 +257,9 @@ impl<'frame> Recorder<'frame> {
         let Some(area) = written_area(range)? else {
             return Ok(());
         };
-        let copy = CopyPass {
+        let mut copy = CopyPass {
             pipeline: self.pipelines.pipeline(PipelineKey::Copy)?,
-            sets: &self.bindings.pools.textures[TextureSet::Layer],
+            sets: &mut self.bindings.textures,
         };
         self.passes += 1;
         self.draws += 1;
@@ -377,64 +374,45 @@ impl<'frame> Recorder<'frame> {
     }
 
     fn texture_set(
-        &self,
+        &mut self,
         run: &DrawRun,
         layer: Option<&Layer>,
     ) -> Result<Option<Arc<DescriptorSet>>, VulkanDrawError> {
-        let pools = &self.bindings.pools;
-        let pool = match (run.shading, TextureSet::of(run.shading, run.route)) {
-            (Shading::External(brushing, sampling), _) => (pools
-                .external
-                .get(&ExternalSet::of((brushing, sampling, run.route))))
-            .ok_or(VulkanDrawError::ExternalSamplingNotPrepared { sampling })?,
-            (_, Some(textures)) => &pools.textures[textures],
-            (_, None) => return Ok(None),
+        let Some(layout) = TextureLayout::of(run) else {
+            return Ok(None);
         };
-        let mut set = (pool.allocate()).map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
-        let bind = VulkanDrawError::at(BackendStep::BindFrameData);
-        if let Some(layer) = layer {
-            set.write_sampled_image(LAYER_BINDING, &layer.view, SampledLayout::ShaderReadOnly)
-                .map_err(&bind)?;
-        }
-        if let Some(page) = run.mask {
-            let view = self.images.glyphs().view(page)?;
-            set.write_sampled_image(MASK_BINDING, view, SampledLayout::ShaderReadOnly)
-                .map_err(&bind)?;
-        }
-        match &run.image {
+        let (images, externals) = (self.images, self.externals);
+        let mask = (run.mask)
+            .map(|page| images.glyphs().view(page))
+            .transpose()?;
+        let image = match &run.image {
             Some(ImageTexture::Uploaded(image)) => {
-                let view = self.images.uploaded().view(*image)?;
-                set.write_sampled_image(IMAGE_BINDING, view, SampledLayout::ShaderReadOnly)
-                    .map_err(&bind)?;
+                Some(SampledImage::Uploaded(images.uploaded().view(*image)?))
             }
             Some(ImageTexture::External { image, .. }) => {
-                let bound = (self.externals.get(image)).ok_or_else(|| {
+                let bound = (externals.get(image)).ok_or_else(|| {
                     VulkanDrawError::ExternalImageNotHeld {
                         image: image.clone(),
                     }
                 })?;
-                set.write_combined_image(
-                    EXTERNAL_BINDING,
-                    bound.view(),
-                    SampledLayout::ShaderReadOnly,
-                )
-                .map_err(&bind)?;
+                Some(SampledImage::External(bound.view()))
             }
-            None => {}
-        }
-        if run.route.reads_destination() {
-            set.write_sampled_image(
-                DESTINATION_BINDING,
-                self.images.copy()?.view(),
-                SampledLayout::ShaderReadOnly,
-            )
-            .map_err(bind)?;
-        }
-        Ok(Some(Arc::new(set)))
+            None => None,
+        };
+        let destination = (run.route.reads_destination())
+            .then(|| images.copy().map(TargetImage::view))
+            .transpose()?;
+        let views = TextureViews {
+            layer: layer.map(|layer| &layer.view),
+            mask,
+            image,
+            destination,
+        };
+        self.bindings.textures.set(layout, &views).map(Some)
     }
 
     fn prepare(
-        &self,
+        &mut self,
         run: &DrawRun,
         layer: Option<&Layer>,
     ) -> Result<PreparedDraw, VulkanDrawError> {
@@ -589,7 +567,7 @@ impl<'frame> Recorder<'frame> {
     ) -> Result<BlurSource, VulkanDrawError> {
         Self::recorded(self.recording.transition(source.view.image(), SAMPLED))?;
         let bind = VulkanDrawError::at(BackendStep::BindFrameData);
-        let mut set = (self.bindings.pools.blur.allocate())
+        let mut set = (self.bindings.blur.allocate())
             .map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
         set.write_sampled_image(0, &source.view, SampledLayout::ShaderReadOnly)
             .map_err(&bind)?;

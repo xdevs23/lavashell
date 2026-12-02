@@ -9,6 +9,7 @@ mod error;
 mod external_layouts;
 mod frame_root;
 mod frame_slots;
+mod frame_texture_sets;
 mod glyph_atlas_host;
 mod glyph_pages;
 mod host_target;

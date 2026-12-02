@@ -2,10 +2,11 @@
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::external_layouts::ExternalSet;
 use crate::frame_root::ReadImage;
+use crate::frame_texture_sets::{FrameTextureSets, ReservedSets, TextureLayout};
 use crate::packing::{FrameData, TimedSpan};
 use crate::pipelines::{Pipelines, SetLayouts};
 use crate::resources::{BufferGrowth, GrowingBuffer, SetPool};
-use crate::steps::{BlurJob, Shading, Step};
+use crate::steps::{BlurJob, Step};
 use crate::texture_sets::{TextureSet, TextureSets};
 use lavashell_draw::{DrawError, FrameId, FrameTimings, FramesInFlight, PassTiming, TimingLabel};
 use lavashell_vulkan::{
@@ -13,20 +14,15 @@ use lavashell_vulkan::{
     TimestampClock,
 };
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroU32;
 use std::sync::Arc;
-
-pub(crate) struct FramePools {
-    pub(crate) textures: TextureSets<Arc<DescriptorPool>>,
-    pub(crate) external: HashMap<ExternalSet, Arc<DescriptorPool>>,
-    pub(crate) blur: Arc<DescriptorPool>,
-}
 
 pub(crate) struct FrameBindings {
     pub(crate) frame_set: Arc<DescriptorSet>,
     pub(crate) words: Arc<Buffer>,
-    pub(crate) pools: FramePools,
+    pub(crate) textures: FrameTextureSets,
+    pub(crate) blur: Arc<DescriptorPool>,
 }
 
 #[derive(Default)]
@@ -83,22 +79,28 @@ pub(crate) struct FrameSlots {
 impl SetCounts {
     fn of(steps: &[Step]) -> Self {
         let mut counts = Self::default();
+        let mut over_no_layer = HashSet::new();
         for step in steps {
-            let runs = step.runs().into_iter();
-            for run in runs {
-                match (run.shading, TextureSet::of(run.shading, run.route)) {
-                    (Shading::External(brushing, sampling), _) => {
-                        let set = ExternalSet::of((brushing, sampling, run.route));
-                        *counts.external.entry(set).or_default() += 1;
-                    }
-                    (_, Some(set)) => counts.textures[set] += 1,
-                    (_, None) => {}
+            for run in step.runs() {
+                let Some(layout) = TextureLayout::of(run) else {
+                    continue;
+                };
+                if layout.samples_a_layer() || over_no_layer.insert((layout, run.mask, &run.image))
+                {
+                    counts.add(layout);
                 }
             }
             counts.textures[TextureSet::Layer] += step.copy_passes();
             counts.blur += step.blurs().into_iter().map(BlurJob::passes).sum::<usize>();
         }
         counts
+    }
+
+    fn add(&mut self, layout: TextureLayout) {
+        match layout {
+            TextureLayout::Textures(set) => self.textures[set] += 1,
+            TextureLayout::External(set) => *self.external.entry(set).or_default() += 1,
+        }
     }
 }
 
@@ -230,19 +232,21 @@ impl FrameSlot {
                         pipelines.external().set_layout(set)?,
                     ))),
                 };
-                Ok((set, pool.reserve(sets)?))
+                Ok((set, ReservedSets::new(pool.reserve(sets)?, sets)))
             })
             .collect::<Result<_, VulkanDrawError>>()?;
+        let textures = TextureSets::try_build(|set| {
+            let sets = counts.textures[set];
+            Ok::<_, VulkanDrawError>(ReservedSets::new(
+                self.pools.textures[set].reserve(sets)?,
+                sets,
+            ))
+        })?;
         Ok(FrameBindings {
             frame_set,
             words: Arc::clone(space),
-            pools: FramePools {
-                textures: TextureSets::try_build(|set| {
-                    self.pools.textures[set].reserve(counts.textures[set])
-                })?,
-                external,
-                blur: self.pools.blur.reserve(counts.blur)?,
-            },
+            textures: FrameTextureSets::new(textures, external),
+            blur: self.pools.blur.reserve(counts.blur)?,
         })
     }
 

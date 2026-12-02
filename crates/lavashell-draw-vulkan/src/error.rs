@@ -102,6 +102,8 @@ pub enum VulkanDrawError {
         "a draw samples an external image through {sampling:?}, which the frame did not prepare"
     )]
     ExternalSamplingNotPrepared { sampling: ExternalSampling },
+    #[error("a draw binds more distinct texture sets of one layout than the frame reserved")]
+    UnreservedTextureSet,
     #[error(
         "a draw uses the pipeline of the {entry_point} entry point of the {program:?} program, which the frame did not prepare"
     )]
@@ -151,6 +153,7 @@ impl NamesNextStep for VulkanDrawError {
             | Self::ImageNotHeld { .. }
             | Self::ExternalImageNotHeld { .. }
             | Self::ExternalSamplingNotPrepared { .. }
+            | Self::UnreservedTextureSet
             | Self::PipelineNotPrepared { .. }
             | Self::UnstampedPass { .. }
             | Self::NumberFrame(_)

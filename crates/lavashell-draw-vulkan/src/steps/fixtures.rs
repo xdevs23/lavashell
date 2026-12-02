@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{BlurJob, DrawRun, FadeBelow, PassStart, ProgramSight, Shading, SightBlur, Step};
+use super::{
+    BlurJob, DrawRun, FadeBelow, GeometryRun, ImageTexture, PassStart, ProgramSight, Shading,
+    SightBlur, Step,
+};
 use crate::blend_route::BlendRoute;
+use crate::glyph_pages::AtlasPage;
 use crate::programs::Brushing;
 use lavashell_draw::{BlendMode, BlurEdgeMode, PixelRange};
 
@@ -21,6 +25,27 @@ fn layer_run(route: BlendRoute, reads: Option<PixelRange>) -> DrawRun {
         scissor: range(),
         mask: None,
         image: None,
+    }
+}
+
+pub(crate) fn sampling(
+    shading: Shading,
+    mask: Option<AtlasPage>,
+    image: Option<ImageTexture>,
+) -> DrawRun {
+    DrawRun {
+        shading,
+        mask,
+        image,
+        ..blended()
+    }
+}
+
+pub(crate) fn reading_its_destination(run: DrawRun) -> DrawRun {
+    DrawRun {
+        route: BlendRoute::DestinationRead,
+        reads: Some(range()),
+        ..run
     }
 }
 
@@ -57,6 +82,14 @@ pub(crate) fn sight(fades: Vec<FadeBelow>, blurred_over: Option<DrawRun>) -> Pro
             job: blur_job(),
             blurred_over,
         }),
+    }
+}
+
+pub(crate) fn geometry(runs: impl IntoIterator<Item = GeometryRun>) -> Step {
+    Step::Geometry {
+        target: 0,
+        start: None,
+        runs: runs.into_iter().collect(),
     }
 }
 

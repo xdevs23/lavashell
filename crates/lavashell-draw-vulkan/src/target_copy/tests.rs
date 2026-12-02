@@ -2,18 +2,20 @@
 use super::CopyPass;
 use crate::error::VulkanDrawError;
 use crate::frame_root::texel_bytes;
+use crate::frame_texture_sets::{FrameTextureSets, ReservedSets};
 use crate::pipelines::{PipelineKey, Pipelines, WORKING_FORMAT};
 use crate::recorder::rect_of;
 use crate::resources::GrowingBuffer;
 use crate::surface_state::ResidentTarget;
 use crate::test_device::DeviceTestFailure;
-use crate::texture_sets::TextureSet;
+use crate::texture_sets::TextureSets;
 use ash::vk;
 use lavashell_draw::{PixelExtent, PixelRange, ProgramLayer, WorkingPixel};
 use lavashell_vulkan::{
     Commands, CopyExtent, CopyRegion, DebugMessenger, DescriptorPool, Device, Features,
     PipelineCache, RenderAreaGranularity,
 };
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -87,11 +89,13 @@ fn copy_pipelines(device: &Arc<Device>) -> Result<Pipelines, DeviceTestFailure> 
     Ok(pipelines)
 }
 
-fn layer_sets(pipelines: &Pipelines) -> Result<Arc<DescriptorPool>, DeviceTestFailure> {
-    Ok(
-        DescriptorPool::new(&pipelines.sets.textures[TextureSet::Layer], NonZeroU32::MIN)
-            .map_err(lavashell_vulkan::Error::from)?,
-    )
+fn one_copy_source_set(pipelines: &Pipelines) -> Result<FrameTextureSets, DeviceTestFailure> {
+    let textures = TextureSets::try_build(|set| {
+        let pool = DescriptorPool::new(&pipelines.sets.textures[set], NonZeroU32::MIN)
+            .map_err(lavashell_vulkan::Error::from)?;
+        Ok::<_, DeviceTestFailure>(ReservedSets::new(pool, 1))
+    })?;
+    Ok(FrameTextureSets::new(textures, HashMap::new()))
 }
 
 fn target(
@@ -121,10 +125,10 @@ fn copied_texels(
             GrowingBuffer::staging().upload(device, bytemuck::cast_slice(&texels(filled)?))?;
         recording.copy_buffer_to_image(&staged, target.resident().image(), whole_region()?)?;
     }
-    let sets = layer_sets(&pipelines)?;
-    let copy = CopyPass {
+    let mut sets = one_copy_source_set(&pipelines)?;
+    let mut copy = CopyPass {
         pipeline: pipelines.pipeline(PipelineKey::Copy)?,
-        sets: &sets,
+        sets: &mut sets,
     };
     copy.record(
         &mut recording,
@@ -186,10 +190,10 @@ fn a_copy_from_a_source_smaller_than_its_rectangle_fails_and_leaves_the_recordin
     let pipelines = copy_pipelines(&device)?;
     let source = target(&device, &pipelines, 32, 32)?;
     let destination = target(&device, &pipelines, WIDTH, HEIGHT)?;
-    let sets = layer_sets(&pipelines)?;
-    let copy = CopyPass {
+    let mut sets = one_copy_source_set(&pipelines)?;
+    let mut copy = CopyPass {
         pipeline: pipelines.pipeline(PipelineKey::Copy)?,
-        sets: &sets,
+        sets: &mut sets,
     };
     let area = rect_of(&copied())?;
     let mut recording = Commands::new(&device)?.record()?;
