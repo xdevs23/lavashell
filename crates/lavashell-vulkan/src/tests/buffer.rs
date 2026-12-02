@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::copy::{image, whole};
+use super::copy::{image, region, whole};
 use super::*;
 use std::num::NonZeroU64;
 
@@ -143,6 +143,47 @@ fn a_readback_fails_from_an_image_outside_the_color_formats() -> Result<(), Test
         Err(Error::Copy(CopyError::UnreadableFormat(
             ImageFormat::Known(vk::Format::D32_SFLOAT)
         )))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_readback_fails_from_an_image_without_the_transfer_source_usage() -> Result<(), TestError> {
+    let device = device()?;
+    let image = image(
+        &device,
+        vk::Format::R8G8B8A8_UNORM,
+        vk::ImageUsageFlags::TRANSFER_DST,
+    )?;
+    let buffer = readback_buffer(&device, 64)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    let copied = recording.copy_image_to_buffer(&image, &buffer, whole()?);
+    assert!(matches!(
+        copied,
+        Err(Error::ImageUsage {
+            required: vk::ImageUsageFlags::TRANSFER_SRC,
+            usage: vk::ImageUsageFlags::TRANSFER_DST,
+        })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_readback_fails_for_a_region_that_ends_outside_the_image() -> Result<(), TestError> {
+    let device = device()?;
+    let image = image(
+        &device,
+        vk::Format::R8G8B8A8_UNORM,
+        vk::ImageUsageFlags::TRANSFER_SRC,
+    )?;
+    let buffer = readback_buffer(&device, 64)?;
+    let mut recording = Commands::new(&device)?.record()?;
+    let reaching_out = region(3, 0, 2, 4)?;
+    let copied = recording.copy_image_to_buffer(&image, &buffer, reaching_out);
+    assert!(matches!(
+        copied,
+        Err(Error::Copy(CopyError::OutsideImage { region, image: vk::Extent2D { width: 4, height: 4 } }))
+            if region == reaching_out
     ));
     Ok(())
 }

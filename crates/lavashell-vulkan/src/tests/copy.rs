@@ -34,73 +34,6 @@ pub(super) fn extent(width: u32, height: u32) -> Result<CopyExtent, TestError> {
     Ok(CopyExtent { width, height })
 }
 
-#[test]
-fn a_copy_fails_for_one_image_on_both_sides() -> Result<(), TestError> {
-    let device = device()?;
-    let image = image(&device, vk::Format::R8G8B8A8_UNORM, TRANSFER)?;
-    let mut recording = Commands::new(&device)?.record()?;
-    recording.discard(&image, vk::ImageLayout::GENERAL)?;
-    let copied = recording.copy_image(&image, &image, CopyRegion::at_origin(extent(4, 4)?));
-    assert!(matches!(copied, Err(Error::Copy(CopyError::WithinImage))));
-    Ok(())
-}
-
-#[test]
-fn a_copy_fails_between_two_formats() -> Result<(), TestError> {
-    let device = device()?;
-    let source = image(&device, vk::Format::R8G8B8A8_UNORM, TRANSFER)?;
-    let destination = image(&device, vk::Format::B8G8R8A8_UNORM, TRANSFER)?;
-    let mut recording = Commands::new(&device)?.record()?;
-    let copied = recording.copy_image(&source, &destination, CopyRegion::at_origin(extent(4, 4)?));
-    assert!(matches!(
-        copied,
-        Err(Error::Copy(CopyError::Formats {
-            source_format: ImageFormat::Known(vk::Format::R8G8B8A8_UNORM),
-            destination_format: ImageFormat::Known(vk::Format::B8G8R8A8_UNORM),
-        }))
-    ));
-    Ok(())
-}
-
-#[test]
-fn a_copy_fails_for_an_extent_larger_than_an_image() -> Result<(), TestError> {
-    let device = device()?;
-    let format = vk::Format::R8G8B8A8_UNORM;
-    let source = image(&device, format, TRANSFER)?;
-    let destination = image(&device, format, TRANSFER)?;
-    let mut recording = Commands::new(&device)?.record()?;
-    let copied = recording.copy_image(&source, &destination, CopyRegion::at_origin(extent(5, 4)?));
-    assert!(matches!(
-        copied,
-        Err(Error::Copy(CopyError::OutsideImage {
-            image: vk::Extent2D {
-                width: 4,
-                height: 4
-            },
-            ..
-        }))
-    ));
-    Ok(())
-}
-
-#[test]
-fn a_copy_fails_from_an_image_without_the_transfer_source_usage() -> Result<(), TestError> {
-    let device = device()?;
-    let format = vk::Format::R8G8B8A8_UNORM;
-    let source = image(&device, format, vk::ImageUsageFlags::TRANSFER_DST)?;
-    let destination = image(&device, format, TRANSFER)?;
-    let mut recording = Commands::new(&device)?.record()?;
-    let copied = recording.copy_image(&source, &destination, CopyRegion::at_origin(extent(4, 4)?));
-    assert!(matches!(
-        copied,
-        Err(Error::ImageUsage {
-            required: vk::ImageUsageFlags::TRANSFER_SRC,
-            usage: vk::ImageUsageFlags::TRANSFER_DST,
-        })
-    ));
-    Ok(())
-}
-
 pub(super) const RED: [u8; 4] = [255, 0, 0, 255];
 pub(super) const GREEN: [u8; 4] = [0, 255, 0, 255];
 
@@ -152,64 +85,12 @@ fn an_image_without_the_transfer_destination_usage_is_not_cleared() -> Result<()
     Ok(())
 }
 
-#[test]
-fn a_copy_carries_the_copied_extent_of_the_source_into_the_destination() -> Result<(), TestError> {
-    let device = device()?;
-    let format = vk::Format::R8G8B8A8_UNORM;
-    let source = image(&device, format, TRANSFER)?;
-    let destination = image(&device, format, TRANSFER)?;
-    let mut recording = Commands::new(&device)?.record()?;
-    recording.discard(&source, vk::ImageLayout::GENERAL)?;
-    recording.discard(&destination, vk::ImageLayout::GENERAL)?;
-    recording.clear(&source, clear_value(RED))?;
-    recording.clear(&destination, clear_value(GREEN))?;
-    recording.copy_image(&source, &destination, CopyRegion::at_origin(extent(2, 4)?))?;
-    let row = [RED, RED, GREEN, GREEN].concat();
-    assert_eq!(read_back(recording, &destination)?, row.repeat(4));
-    Ok(())
-}
-
-fn region(x: u32, y: u32, width: u32, height: u32) -> Result<CopyRegion, TestError> {
+pub(super) fn region(x: u32, y: u32, width: u32, height: u32) -> Result<CopyRegion, TestError> {
     Ok(CopyRegion {
         x,
         y,
         extent: extent(width, height)?,
     })
-}
-
-#[test]
-fn a_copy_carries_a_region_of_the_source_to_the_same_place_in_the_destination()
--> Result<(), TestError> {
-    let device = device()?;
-    let format = vk::Format::R8G8B8A8_UNORM;
-    let source = image(&device, format, TRANSFER)?;
-    let destination = image(&device, format, TRANSFER)?;
-    let mut recording = Commands::new(&device)?.record()?;
-    recording.discard(&source, vk::ImageLayout::GENERAL)?;
-    recording.discard(&destination, vk::ImageLayout::GENERAL)?;
-    recording.clear(&source, clear_value(RED))?;
-    recording.clear(&destination, clear_value(GREEN))?;
-    recording.copy_image(&source, &destination, region(1, 2, 2, 1)?)?;
-    let marked = [GREEN, RED, RED, GREEN].concat();
-    let expected = [GREEN.repeat(8), marked, GREEN.repeat(4)].concat();
-    assert_eq!(read_back(recording, &destination)?, expected);
-    Ok(())
-}
-
-#[test]
-fn a_copy_fails_for_a_region_that_ends_outside_an_image() -> Result<(), TestError> {
-    let device = device()?;
-    let format = vk::Format::R8G8B8A8_UNORM;
-    let source = image(&device, format, TRANSFER)?;
-    let destination = image(&device, format, TRANSFER)?;
-    let mut recording = Commands::new(&device)?.record()?;
-    let reaching_out = region(3, 0, 2, 4)?;
-    let copied = recording.copy_image(&source, &destination, reaching_out);
-    assert!(matches!(
-        copied,
-        Err(Error::Copy(CopyError::OutsideImage { region, .. })) if region == reaching_out
-    ));
-    Ok(())
 }
 
 #[test]

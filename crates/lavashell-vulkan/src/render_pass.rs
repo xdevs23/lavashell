@@ -243,11 +243,7 @@ impl RenderPass {
         self.pass.handle
     }
 
-    pub fn aligned_area(
-        &self,
-        area: vk::Rect2D,
-        extent: vk::Extent2D,
-    ) -> Result<vk::Rect2D, Error> {
+    fn aligned_area(&self, area: vk::Rect2D, extent: vk::Extent2D) -> Result<vk::Rect2D, Error> {
         Ok(self.granularity.aligned(area, extent)?)
     }
 
