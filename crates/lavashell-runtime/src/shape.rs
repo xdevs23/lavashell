@@ -62,7 +62,7 @@ impl WindowShape {
         self
     }
 
-    pub fn outline(&self, size: Size) -> Result<SurfaceOutline, PointsError> {
+    pub(crate) fn outline(&self, size: Size) -> Result<SurfaceOutline, PointsError> {
         (self.outline)(size)
     }
 

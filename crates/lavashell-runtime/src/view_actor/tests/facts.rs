@@ -9,6 +9,7 @@ use lavashell_core::reactive::State;
 use lavashell_core::scene::TEXT_STYLE;
 use lavashell_core::ui::Ui;
 use lavashell_core::units::{Sp, SpExt};
+use lavashell_core::view::frame_into;
 
 type Ink = (Color, Sp);
 
@@ -48,7 +49,7 @@ pub(super) fn compose(views: &mut Views, surface: SurfaceId) -> TestResult {
     let view = (views.actor.surfaces.records_mut().open_view_mut(surface))
         .ok_or(TestError::Missing("the open view"))?;
     let viewport = Viewport::new(Size::new(100.dp(), 100.dp()), Density::ONE);
-    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(view, viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     Ok(())
 }
 

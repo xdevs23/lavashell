@@ -4,6 +4,7 @@ use crate::geometry::{Axis, Color, Viewport};
 use crate::scene::DrawCommand;
 use crate::scroll::ScrollState;
 use crate::ui::{NodeRef, Overflow};
+use crate::view::frame_into;
 use crate::window::WindowRegion;
 
 #[test]
@@ -97,7 +98,7 @@ fn a_scoped_component_paints_an_offset_that_reads_bounds_moved_by_a_scroll_outsi
 fn first_frame_error(compose: impl FnMut(&mut Ui) + 'static) -> Result<ComponentError, TestError> {
     let mut view = View::new(crate::platform::fixture::facts(), compose);
     let viewport = Viewport::new(WINDOW_SIZE, Density::ONE);
-    let failures = view.frame_into(viewport, &mut Metrics, &mut Scene::default())?;
+    let failures = frame_into(&mut view, viewport, &mut Metrics, &mut Scene::default())?;
     let failure = failures.into_iter().next();
     Ok(failure.ok_or(TestError::NothingFailed)?.cause)
 }

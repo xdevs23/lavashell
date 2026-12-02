@@ -8,10 +8,8 @@ use crate::{
     tag::Tag,
     ui,
 };
-use lavashell::core::numbers::{count_f64, whole_count};
-use lavashell::core::surface::SurfaceId;
 use lavashell::prelude::*;
-use lavashell_example_support::{report, report_failure};
+use lavashell_example_support::{report, report_failure, whole_number_at_or_above};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::cell::RefCell;
 use std::f64::consts::{PI, TAU};
@@ -108,13 +106,12 @@ pub struct Hole {
 
 impl Hole {
     pub fn new() -> Result<Self, Error> {
-        let corners = (PI / (1.0 - HOLE_TOLERANCE / HOLE_RADIUS).acos()).ceil();
-        let corners = whole_count(corners).map_err(Error::HoleCorners)?;
-        let step = TAU / count_f64(corners).map_err(Error::HoleCorners)?;
+        let corners_needed = PI / (1.0 - HOLE_TOLERANCE / HOLE_RADIUS).acos();
+        let corners = whole_number_at_or_above(corners_needed).ok_or(Error::HoleCorners)?;
+        let step = TAU / f64::from(corners);
         let angles = (0..corners)
-            .map(|corner| count_f64(corner).map(|corner| corner * step))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(Error::HoleCorners)?;
+            .map(|corner| f64::from(corner) * step)
+            .collect();
         Ok(Self { angles })
     }
 

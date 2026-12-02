@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::open_surfaces::OpenSurfaces;
 use super::{ViewActor, send_request};
+use lavashell_core::view::frame_into_at;
 
 use crate::frame_report::{FrameReport, Submission};
 use crate::panels::{PanelContent, PanelFit, PanelRequests};
@@ -283,7 +284,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let (view, viewport) = self.surfaces.open_view(id)?;
         let mut failed = |failures| self.observers.report_failures(id, failures);
         let mut frame = |view: &mut View, sink: &mut SceneSink<'_>| {
-            view.frame_into_at(viewport, &mut self.shaper.surface(id), timing, sink)
+            frame_into_at(view, viewport, &mut self.shaper.surface(id), timing, sink)
         };
         let mut change = if view.needs_visual_frame() {
             ViewChange::Changed

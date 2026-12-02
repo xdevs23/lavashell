@@ -38,7 +38,7 @@ pub enum KeyboardPolicy {
 
 impl KeyboardPolicy {
     #[must_use]
-    pub fn mode(&self) -> KeyboardMode {
+    pub(crate) fn mode(&self) -> KeyboardMode {
         match self {
             Self::OnDemand => KeyboardMode::OnDemand,
             Self::OnDemandWhen(active) if active() => KeyboardMode::OnDemand,

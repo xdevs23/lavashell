@@ -19,14 +19,12 @@ desktop = [
     "dep:lavashell-desktop-settings",
     "dep:lavashell-desktop-settings-freedesktop",
     "dep:lavashell-desktop-settings-gsettings",
-    "dep:thiserror",
 ]
 
 [dependencies]
-lavashell-effect-quality.workspace = true
+lavashell-actor.workspace = true
 lavashell-core.workspace = true
 lavashell-error-chain.workspace = true
-lavashell-enum-values.workspace = true
 lavashell-ids.workspace = true
 lavashell-components.workspace = true
 lavashell-draw.workspace = true
@@ -37,6 +35,8 @@ lavashell-renderer.workspace = true
 lavashell-renderer-vulkan.workspace = true
 lavashell-runtime.workspace = true
 lavashell-materials.workspace = true
+lavashell-platform.workspace = true
+thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 icu_locale_core.workspace = true
@@ -46,17 +46,14 @@ lavashell-desktop-settings-freedesktop = { workspace = true, optional = true }
 lavashell-desktop-settings-gsettings = { workspace = true, optional = true }
 lavashell-draw-fonts.workspace = true
 lavashell-draw-fonts-fontconfig.workspace = true
-lavashell-platform.workspace = true
 lavashell-store.workspace = true
 lavashell-wayland.workspace = true
-thiserror = { workspace = true, optional = true }
 
 [dev-dependencies]
 lavashell-renderer = { workspace = true, features = ["test-support"] }
 thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-lavashell-actor.workspace = true
 lavashell-core = { workspace = true, features = ["test-support"] }
 lavashell-platform = { workspace = true, features = ["test-support"] }
 

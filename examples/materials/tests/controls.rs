@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 use lavashell::{materials::SurfaceTreatment, prelude::*};
+use lavashell_core::scene::DrawCommand;
+use lavashell_example_recordings::testing::{Shaping, control, drag, press_and_release};
 use lavashell_example_recordings::{Start, Steps, capture_path, write_first_frames};
-use lavashell_example_support::testing::{Shaping, control, drag, press_and_release};
 use lavashell_example_support::{ThemeChoice, default_app};
 use lavashell_materials_example::{
     CopyKey, Tag, app,

@@ -145,23 +145,21 @@ pub struct PreferenceOverrides {
     pub contrast: Option<ContrastPreference>,
 }
 
-impl PreferenceOverrides {
-    pub fn reports(&self) -> impl Iterator<Item = LocalReport> {
-        let Self {
-            text_scaling,
-            motion,
-            reduced_transparency,
-            contrast,
-        } = self;
-        [
-            (text_scaling.clone()).map(|scaling| LocalReport::value(&TEXT_SCALING, scaling)),
-            motion.map(|motion| LocalReport::value(&MOTION, motion)),
-            reduced_transparency.map(|reduced| LocalReport::value(&REDUCED_TRANSPARENCY, reduced)),
-            contrast.map(|contrast| LocalReport::value(&CONTRAST, contrast)),
-        ]
-        .into_iter()
-        .flatten()
-    }
+pub fn report_overrides(overrides: &PreferenceOverrides) -> impl Iterator<Item = LocalReport> {
+    let PreferenceOverrides {
+        text_scaling,
+        motion,
+        reduced_transparency,
+        contrast,
+    } = overrides;
+    [
+        (text_scaling.clone()).map(|scaling| LocalReport::value(&TEXT_SCALING, scaling)),
+        motion.map(|motion| LocalReport::value(&MOTION, motion)),
+        reduced_transparency.map(|reduced| LocalReport::value(&REDUCED_TRANSPARENCY, reduced)),
+        contrast.map(|contrast| LocalReport::value(&CONTRAST, contrast)),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 #[cfg(test)]

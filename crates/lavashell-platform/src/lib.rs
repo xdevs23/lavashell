@@ -32,7 +32,7 @@ mod window_control;
 pub use accessibility::{AccessibilityEvent, AccessibilityRequest, tree_difference};
 #[cfg(any(test, feature = "test-support"))]
 pub use backend::NoBackend;
-pub use backend::{Backend, HeadlessRendererBackend, PainterSetup, RendererBackend, RendererSetup};
+pub use backend::{Backend, HeadlessRendererBackend, RendererBackend, RendererSetup};
 pub use capability::Capability;
 pub use clipboard::{
     ClipboardEvent, ClipboardRequest, FormatId, ReceiveId, ReceiveRefusal, SelectionId,

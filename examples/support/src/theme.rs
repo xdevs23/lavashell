@@ -2,9 +2,8 @@
 use crate::{Error, icon, lucide, touch_icon_button};
 use clap::ValueEnum;
 use clap::builder::PossibleValue;
-use lavashell::core::platform::COLOR_SCHEME;
-use lavashell::enum_values::enum_with_values;
 use lavashell::prelude::*;
+use lavashell_enum_values::enum_with_values;
 
 mod words {
     include!(concat!(env!("OUT_DIR"), "/copy.rs"));

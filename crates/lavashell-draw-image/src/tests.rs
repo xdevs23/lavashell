@@ -2,7 +2,7 @@
 use super::*;
 use lavashell_draw::{
     ColorPrimaries, DrawError, LinearRec2020, OutputColorSpace, OutputEncoding, PixelExtent,
-    TransferFunction, UnitInterval, WorkingColor, WorkingImage, WorkingPixel,
+    ScalarError, TransferFunction, UnitInterval, WorkingColor, WorkingImage, WorkingPixel,
 };
 use png::{BitDepth, ColorType};
 
@@ -24,6 +24,8 @@ enum TestError {
     Image(#[from] ImageFileError),
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Scalar(#[from] ScalarError),
     #[error(transparent)]
     Write(#[from] png::EncodingError),
     #[error(transparent)]

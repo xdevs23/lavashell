@@ -24,6 +24,7 @@ use lavashell_draw::{
     Program, ProgramBodies, ProgramLayer, ReadsCoverage, ReadsLayer, WorkingPixel,
 };
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::{
     FocusGrabRequest, OutputEvent, OutputId, PlatformEvent, PlatformRequest, SurfaceEvent,
     SurfaceRequest, TimingEvent,
@@ -110,7 +111,7 @@ fn a_run_hands_the_platform_the_programs_of_the_shaders_of_the_app() -> TestResu
             ProgramBodies::<Shimmer> {
                 wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return vec4<f32>(program_parameter(1u)); }",
                 reference: |&[_phase, alpha, _width, _height], _no_elements, _site| {
-                    WorkingPixel::new([f64::from(alpha); 4])
+                    Ok(WorkingPixel::new([f64::from(alpha); 4])?)
                 },
             },
             |_parameters_are_not_decoded, _size| Ok([0.0; 4]),
@@ -121,7 +122,7 @@ fn a_run_hands_the_platform_the_programs_of_the_shaders_of_the_app() -> TestResu
                 wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return program_input() * program_parameter(0u); }",
                 reference: |&[amount], _no_elements, site| {
                     let input = site.input().channels();
-                    WorkingPixel::new(input.map(|channel| channel * f64::from(amount)))
+                    Ok(WorkingPixel::new(input.map(|channel| channel * f64::from(amount)))?)
                 },
             },
             |_parameters_are_not_decoded| Ok([0.0]),
@@ -582,14 +583,14 @@ fn a_run_error_passes_up_the_next_step_of_the_platform_or_the_renderer_error_it_
     let platform = StandInError::Failed;
     let step = platform.next_step();
     assert_eq!(RunError::<StandIn>::Platform(platform).next_step(), step);
-    let shaper = lavashell_renderer::Error::DuplicateFontAlias("sans".to_owned());
+    let shaper = lavashell_renderer::Error::NumberTimingLabel(IdsExhausted);
     let step = shaper.next_step();
     assert_eq!(RunError::<StandIn>::CreateShaper(shaper).next_step(), step);
 }
 
 #[test]
 fn a_renderer_failure_takes_the_next_step_of_the_renderer_error_it_wraps() {
-    let painter = lavashell_renderer::Error::DuplicateFontAlias("sans".to_owned());
+    let painter = lavashell_renderer::Error::NumberTimingLabel(IdsExhausted);
     let step = painter.next_step();
     let failed =
         RunError::<StandIn>::StartRenderer(SpawnError::Start(RendererError::Start(painter)));

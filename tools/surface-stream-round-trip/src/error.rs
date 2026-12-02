@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::stream_round_trip::TargetPixel;
-use lavashell_aosp::{Aosp, AospError, BufferSizesError, PropertiesError, RunEnded};
+use lavashell::RunError;
+use lavashell_aosp::{AospHostError, BufferSizesError, JavaObjectError, PropertiesError, RunEnded};
 use lavashell_renderer::{DrawFailures, StreamRejection};
-use lavashell_runtime::{RunError, SetupError};
+use lavashell_runtime::SetupError;
 use ndk::media_error::MediaError;
 use std::cell::BorrowMutError;
 use std::num::TryFromIntError;
@@ -25,9 +26,9 @@ pub enum NativeMethodError {
     #[error("cannot add the window of the pane to the app")]
     AddWindow(#[source] SetupError),
     #[error("the host cannot execute the run that draws into the target ImageReader")]
-    Serve(#[source] AospError),
+    Serve(#[source] AospHostError),
     #[error("the run drawing into the target ImageReader failed")]
-    Run(#[source] RunError<Aosp>),
+    Run(#[source] RunError),
     #[error("the run drawing into the target ImageReader ended before the round trip finished")]
     RunEndedEarly,
     #[error("the renderer used in the round trip has stopped")]
@@ -39,7 +40,7 @@ pub enum NativeMethodError {
     #[error("cannot resize the stream")]
     Resize(#[source] lavashell_aosp::Error),
     #[error("cannot hand the Surface of the stream to the activity")]
-    Surface(#[source] lavashell_aosp::Error),
+    Surface(#[source] JavaObjectError),
     #[error("cannot latch a frame of the stream")]
     Latch(#[source] lavashell_aosp::Error),
     #[error("cannot copy the fence of the frame that the producer has not finished writing")]
@@ -75,13 +76,13 @@ pub enum NativeMethodError {
     #[error("the hardware buffer to read is closed")]
     ClosedBuffer,
     #[error("cannot read the MotionEvent to report")]
-    ReadMotionEvent(#[source] lavashell_aosp::Error),
+    ReadMotionEvent(#[source] JavaObjectError),
     #[error("cannot read the display used by the activity")]
-    ReadDisplay(#[source] lavashell_aosp::Error),
+    ReadDisplay(#[source] JavaObjectError),
     #[error("cannot read the configuration used by the activity")]
-    ReadConfiguration(#[source] lavashell_aosp::Error),
+    ReadConfiguration(#[source] JavaObjectError),
     #[error("cannot read the animation speed set on the device")]
-    ReadAnimationSpeed(#[source] lavashell_aosp::Error),
+    ReadAnimationSpeed(#[source] JavaObjectError),
     #[error("the host read no gesture thresholds from the activity")]
     UnusableGestures,
     #[error("a gesture timeout read by the host exceeds the range of a 64-bit JNI long")]

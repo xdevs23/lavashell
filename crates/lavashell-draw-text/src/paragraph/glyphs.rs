@@ -295,12 +295,16 @@ fn device_origin(
     Ok((origin, subpixel))
 }
 
-fn beyond_finite_range(source: DrawError) -> TextError {
-    TextError::LaidOutBeyondFiniteRange { source }
+fn beyond_finite_range(source: impl Into<DrawError>) -> TextError {
+    TextError::LaidOutBeyondFiniteRange {
+        source: source.into(),
+    }
 }
 
-fn beyond_geometry(source: DrawError) -> TextError {
-    TextError::GeometryOverflow { source }
+fn beyond_geometry(source: impl Into<DrawError>) -> TextError {
+    TextError::GeometryOverflow {
+        source: source.into(),
+    }
 }
 
 #[cfg(test)]

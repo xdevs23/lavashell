@@ -28,9 +28,11 @@ fn overrides_report_each_preference_they_set_and_no_other() -> TestResult {
         reduced_transparency: None,
         contrast: Some(ContrastPreference::More),
     };
-    let keys: Vec<_> = overrides.reports().map(|report| report.key()).collect();
+    let keys: Vec<_> = report_overrides(&overrides)
+        .map(|report| report.key())
+        .collect();
     assert_eq!(keys, [TEXT_SCALING.key(), MOTION.key(), CONTRAST.key()]);
-    assert_eq!(PreferenceOverrides::default().reports().count(), 0);
+    assert_eq!(report_overrides(&PreferenceOverrides::default()).count(), 0);
     Ok(())
 }
 
@@ -62,7 +64,7 @@ fn reported_overrides_reach_the_view_and_equal_values_do_not_compose_again() -> 
         ..PreferenceOverrides::default()
     };
     for _ in 0..2 {
-        for report in overrides.reports() {
+        for report in report_overrides(&overrides) {
             report.provide_to(&view);
         }
         advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;

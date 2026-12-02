@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell::core::platform::COLOR_SCHEME;
 use lavashell::prelude::*;
 
 const SCALE: TonalPalette = TonalPalette::new(80.0, 0.018);

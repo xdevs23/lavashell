@@ -2,7 +2,6 @@
 use super::*;
 use crate::Error;
 use crate::frame_recorder::record;
-use lavashell::core::frame::FrameTime;
 use lavashell::prelude::*;
 use lavashell_draw::OutputColorSpace;
 use lavashell_test_platform::{FrameInterval, HostScript};

@@ -15,7 +15,7 @@ const STRIPES_LEFT_BY_A_BLUR_OVER_FIVE_TIMES_THEIR_WIDTH: f64 = 0.025;
 const SAMPLES_OF_A_DISPERSED_LENS_ROUNDED_TO_BINARY16: f64 = 0.02;
 const RAMP_BENT_BY_A_SMOOTH_LENS: f64 = 0.018;
 
-fn drawn(paint: impl FnOnce(&mut Drawing<'_>)) -> Result<Screen, TestError> {
+fn drawn(paint: impl Fn(&mut Drawing<'_>) + 'static) -> Result<Screen, TestError> {
     let size = EFFECT_SURFACE.pixel_size();
     let screen = Screen::registered(size.width, size.height, Affine::IDENTITY, |registered| {
         register_glass(registered);
@@ -69,7 +69,7 @@ fn across_the_surface(colors: &[Color]) -> Result<Gradient, TestError> {
 #[test]
 fn floating_point_paint_preserves_hdr_headroom_and_fractional_channels() -> Result<(), TestError> {
     let bright = Color::linear([2.0, 0.123_456, 0.5], 1.0, Gamut::Srgb);
-    let screen = drawn(|d| d.fill(EFFECT_SURFACE.bounds(), bright))?;
+    let screen = drawn(move |d| d.fill(EFFECT_SURFACE.bounds(), bright))?;
     assert_near(screen.pixel(40, MIDDLE_ROW), in_linear_rec2020(bright)?);
     Ok(())
 }
@@ -77,7 +77,7 @@ fn floating_point_paint_preserves_hdr_headroom_and_fractional_channels() -> Resu
 #[test]
 fn backdrop_blurs_content_in_linear_light_and_leaves_foreground_sharp() -> Result<(), TestError> {
     let blur = Backdrop::blur(Dp::new(5.0))?;
-    let screen = drawn(|d| {
+    let screen = drawn(move |d| {
         stripes(d);
         d.backdrop(card(), blur);
         d.fill(Rect::new(40.dp(), 20.dp(), 4.dp(), 4.dp()), RED);
@@ -97,7 +97,7 @@ fn backdrop_blurs_content_in_linear_light_and_leaves_foreground_sharp() -> Resul
 fn glass_displaces_only_its_backdrop_and_respects_rounded_bounds() -> Result<(), TestError> {
     let through = |refraction: f64| -> Result<Screen, TestError> {
         let effect = Backdrop::glass(Dp::ZERO, glass(refraction, 0.0, 0.0)?)?;
-        drawn(|d| {
+        drawn(move |d| {
             stripes(d);
             d.backdrop(Shape::rounded(card(), 12.dp()), effect);
         })
@@ -117,7 +117,7 @@ fn glass_displaces_only_its_backdrop_and_respects_rounded_bounds() -> Result<(),
 fn glass_dispersion_preserves_neutral_color_across_transparent_edges() -> Result<(), TestError> {
     let effect = Backdrop::glass(Dp::ZERO, glass(0.0, 4.0, 0.0)?)?;
     let Size { width, height } = EFFECT_SURFACE.size();
-    let screen = drawn(|d| {
+    let screen = drawn(move |d| {
         d.fill(Rect::new(0.dp(), 0.dp(), 20.dp(), height), Color::WHITE);
         d.fill(
             Rect::new(20.dp(), 0.dp(), width - 20.dp(), height),
@@ -147,8 +147,8 @@ fn glass_refraction_is_continuous_across_corner_diagonals() -> Result<(), TestEr
                 ],
             )?
             .interpolation(ColorInterpolation::LinearRgb);
-            let screen = drawn(|d| {
-                d.fill(EFFECT_SURFACE.bounds(), ramp);
+            let screen = drawn(move |d| {
+                d.fill(EFFECT_SURFACE.bounds(), ramp.clone());
                 d.backdrop(Shape::rounded(card(), Dp::new(radius)), effect);
             })?;
             let red = |x, y| red_channel(&screen, x, y);
@@ -180,7 +180,7 @@ fn default_gradient_interpolation_matches_color_mix() -> Result<(), TestError> {
         Color::oklch(0.6, 0.000_003, 30.0),
     ] {
         let gradient = across_the_surface(&[from, chromatic])?;
-        let screen = drawn(|d| d.fill(EFFECT_SURFACE.bounds(), gradient))?;
+        let screen = drawn(move |d| d.fill(EFFECT_SURFACE.bounds(), gradient.clone()))?;
         let mixed = from.mix(chromatic, fraction_of_width_at_the_middle_column());
         let (seen, expected) = (
             screen.pixel(MIDDLE_COLUMN, MIDDLE_ROW),
@@ -197,7 +197,7 @@ fn default_gradient_interpolation_matches_color_mix() -> Result<(), TestError> {
 #[test]
 fn transparent_gradient_endpoint_does_not_introduce_a_colored_fringe() -> Result<(), TestError> {
     let gradient = across_the_surface(&[RED.with_alpha(0.0), BLUE])?;
-    let screen = drawn(|d| d.fill(EFFECT_SURFACE.bounds(), gradient))?;
+    let screen = drawn(move |d| d.fill(EFFECT_SURFACE.bounds(), gradient.clone()))?;
     assert_near(
         screen.pixel(MIDDLE_COLUMN, MIDDLE_ROW),
         in_linear_rec2020(BLUE.with_alpha(fraction_of_width_at_the_middle_column()))?,
@@ -212,7 +212,7 @@ fn gradient_paths_preserve_canvas_origin_and_alpha_ramp() -> Result<(), TestErro
         Point::new(0.dp(), 40.dp()),
         &[Color::WHITE, Color::WHITE.with_alpha(0.0)],
     )?;
-    let screen = drawn(|d| {
+    let screen = drawn(move |d| {
         d.bounds = Rect::new(12.dp(), 4.dp(), 40.dp(), 40.dp());
         d.path(
             &[
@@ -222,7 +222,7 @@ fn gradient_paths_preserve_canvas_origin_and_alpha_ramp() -> Result<(), TestErro
                 Point::new(0.dp(), 40.dp()),
             ],
             true,
-            gradient,
+            gradient.clone(),
             None,
         );
     })?;

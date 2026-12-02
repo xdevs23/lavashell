@@ -6,8 +6,8 @@ use crate::test_error::TestError;
 use lavashell_core::prelude::*;
 use lavashell_core::shape::{Corners, RoundedRect};
 use lavashell_draw::{
-    DrawError, Program, ProgramBodies, ProgramId, ReadsCoverage, WorkingPixel, narrow_f64_to_f32,
-    register_program,
+    Program, ProgramBodies, ProgramError, ProgramId, ReadsCoverage, WorkingPixel,
+    narrow_f64_to_f32, register_program,
 };
 use lavashell_store::Store;
 
@@ -21,18 +21,18 @@ impl Program for Ramp {
 
 const RAMP: ShaderFillId = ShaderFillId(4);
 
-fn decode_ramp(parameters: &[f64], size: Size) -> Result<[f32; 3], DrawError> {
+fn decode_ramp(parameters: &[f64], size: Size) -> Result<[f32; 3], ProgramError> {
     match parameters {
         &[alpha] => Ok([
             narrow_f64_to_f32(size.width.get())?,
             narrow_f64_to_f32(size.height.get())?,
             narrow_f64_to_f32(alpha)?,
         ]),
-        _ => Err(DrawError::ProgramParameters {
-            program: ProgramId::of::<Ramp>(),
-            expected: 1,
-            found: parameters.len(),
-        }),
+        _ => Err(ProgramError::parameters(
+            ProgramId::of::<Ramp>(),
+            1,
+            parameters.len(),
+        )),
     }
 }
 
@@ -49,7 +49,11 @@ fn register_ramp(registered: &mut Store) {
             wgsl: "",
             reference: |&parameters, _no_elements, site| {
                 let local = site.local()?;
-                WorkingPixel::new(ramp_at(local.x(), local.y(), parameters))
+                Ok(WorkingPixel::new(ramp_at(
+                    local.x(),
+                    local.y(),
+                    parameters,
+                ))?)
             },
         },
     );

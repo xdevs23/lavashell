@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
-use lavashell::core::accessibility::AccessibleNode;
-use lavashell::core::view::press_and_release_at;
+use crate::testing::node;
 use lavashell::prelude::*;
-use lavashell_example_support::node;
+use lavashell_core::view::press_and_release_at;
 use lavashell_on_screen_keyboard::{
     model::Demo,
     scene::{FIELD, FIELD_TEXT},
@@ -23,7 +22,7 @@ pub fn finger(time: InputTime, point: i32, at: Point) -> TouchSample {
 
 pub fn panel<'v>(view: &'v View, demo: &Demo) -> Result<&'v AccessibleNode, Error> {
     let name = (demo.settings).with(|settings| settings.text.keyboard.clone());
-    Ok(node(view, &Role::Group, &name)?)
+    node(view, &Role::Group, &name)
 }
 
 pub fn key_bounds(view: &View, name: &str) -> Result<Rect, Error> {

@@ -10,7 +10,7 @@ use lavashell_draw::ReadbackPixels;
 use lavashell_draw_fonts::SystemFonts;
 use lavashell_platform::SurfaceAlpha;
 use lavashell_renderer::test_surfaces::grayscale_text;
-use lavashell_renderer::{Fonts, FrameTiming};
+use lavashell_renderer::{FrameTiming, PacketCaching, create_unregistered_fonts};
 
 const SURFACE: SurfaceId = SurfaceId::numbered(0);
 
@@ -88,14 +88,14 @@ fn filled(brush: Brush) -> Result<SceneSnapshot, ApplyError> {
 #[test]
 fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<(), TestError> {
     let registered = crate::registered_store();
-    let fonts = Fonts::new(SystemFonts::registered_in(&registered));
+    let fonts = create_unregistered_fonts(SystemFonts::registered_in(&registered));
     let backend = HostBackend::create(registered).ok_or(TestError::NoBackend)?;
     let setup = RendererSetup {
         fonts,
         text: grayscale_text(),
-        painter: None,
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
+        packet_caching: PacketCaching::Enabled,
         pipeline_cache: None,
     };
     let mut renderer: HostRenderer<RefusingFirstPixels> = backend.start(&setup)?;

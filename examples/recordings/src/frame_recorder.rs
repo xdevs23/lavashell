@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::testing::reject_failures;
 use crate::{Error, RecordingPlatform, RenderCpuTimes};
 use lavashell::prelude::App;
-use lavashell_example_support::{FrameLog, reject_failures};
+use lavashell_example_support::FrameLog;
 use lavashell_test_platform::{
     HostScript, RecordedFrames, ScriptedHost, ScriptedSetup, registered_store,
 };
@@ -46,5 +47,5 @@ fn reject_component_failures(
     let failures = Rc::new(RefCell::new(Vec::new()));
     let observed = Rc::clone(&failures);
     run(app.failure_observer(move |_, failure| observed.borrow_mut().push(failure)))?;
-    Ok(reject_failures(failures.take())?)
+    reject_failures(failures.take())
 }

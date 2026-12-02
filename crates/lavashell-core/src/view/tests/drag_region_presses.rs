@@ -5,6 +5,7 @@ use crate::local::LocalReport;
 use crate::platform::{DOUBLE_PRESS, SLOP};
 use crate::ui::PointerButton;
 use crate::view::fixture::input_time_at_millis;
+use crate::view::press_window_region;
 use crate::window::{
     DragRegionPress, ResizeEdge, WindowCapabilities, WindowControl, WindowGrab, WindowRegion,
     WindowRegionPress, WindowRequest, WindowRequestQueue, WindowState,
@@ -95,7 +96,7 @@ impl TitleBar {
         at: Point,
     ) -> Option<WindowRegionPress> {
         self.time += wait;
-        (self.view).press_window_region(at, button, InputTime(self.time))
+        press_window_region(&mut self.view, at, button, InputTime(self.time))
     }
 
     fn primary_after(&mut self, wait: Duration, at: Point) -> Option<WindowRegionPress> {
@@ -175,7 +176,7 @@ fn a_second_press_stamped_before_the_first_moves_the_window_again() -> TestResul
     let mut bar = TitleBar::new(offering_all())?;
     let earlier = InputTime(bar.time);
     assert_eq!(bar.primary_after(soon(), in_bar()), MOVES);
-    let second = (bar.view).press_window_region(in_bar(), PointerButton::Primary, earlier);
+    let second = press_window_region(&mut bar.view, in_bar(), PointerButton::Primary, earlier);
     assert_eq!(second, MOVES);
     assert_eq!(bar.requests.take(), []);
     Ok(())
@@ -392,7 +393,7 @@ fn a_press_in_a_view_without_a_window_does_nothing() -> TestResult {
     });
     advance(&mut Scene::default(), &mut view, WINDOW_SIZE, 0)?;
     for button in [PointerButton::Primary, PointerButton::Secondary] {
-        let press = view.press_window_region(at(20, 20), button, input_time_at_millis(0));
+        let press = press_window_region(&mut view, at(20, 20), button, input_time_at_millis(0));
         assert_eq!(press, None);
     }
     Ok(())
@@ -410,9 +411,9 @@ fn a_secondary_press_in_the_margin_of_the_window_frame_does_nothing() -> TestRes
     advance(&mut Scene::default(), &mut view, WINDOW_SIZE, 0)?;
     let margin = at(2, 150);
     let time = input_time_at_millis(0);
-    let secondary = view.press_window_region(margin, PointerButton::Secondary, time);
+    let secondary = press_window_region(&mut view, margin, PointerButton::Secondary, time);
     assert_eq!(secondary, None);
-    let primary = view.press_window_region(margin, PointerButton::Primary, time);
+    let primary = press_window_region(&mut view, margin, PointerButton::Primary, time);
     let left = Some(WindowRegionPress::Grab(WindowGrab::Resize(
         ResizeEdge::Left,
     )));

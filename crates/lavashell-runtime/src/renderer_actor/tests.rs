@@ -15,7 +15,7 @@ use lavashell_core::scene::DrawCommand;
 use lavashell_core::scene::tree::SceneTree;
 use lavashell_core::surface::{SurfaceChange, SurfaceState};
 use lavashell_core::units::{Density, DpExt};
-use lavashell_platform::{NoControl, PainterSetup};
+use lavashell_platform::NoControl;
 use lavashell_renderer::Painter;
 use std::sync::mpsc;
 
@@ -23,28 +23,25 @@ const SURFACE_3: SurfaceId = SurfaceId::numbered(3);
 
 type TestInput = RendererInput<NoControl, TestBackend>;
 
-fn start(
-    painter: Option<PainterSetup>,
-) -> Result<
+fn start() -> Result<
     (
         Renderer<NoControl, TestBackend>,
         mpsc::Receiver<RendererOutput>,
     ),
     TestError,
 > {
-    start_on(TestBackend::default(), painter)
+    start_on(TestBackend::default())
 }
 
 fn start_on<C: SurfaceControl>(
     backend: TestBackend,
-    painter: Option<PainterSetup>,
 ) -> Result<(Renderer<C, TestBackend>, mpsc::Receiver<RendererOutput>), TestError>
 where
     TestError: From<SpawnError<RendererError<C, TestBackend>>>,
 {
     let (outputs, received) = mpsc::channel();
     let observer = move |output: RendererOutput| outputs.send(output).map_err(|_unsent| Closed);
-    let setup = renderer_setup(painter);
+    let setup = renderer_setup();
     let clock = Arc::new(SystemClock::start());
     let observer = Box::new(observer);
     let renderer = Renderer::start(backend, setup, clock, observer)?;
@@ -272,7 +269,7 @@ fn the_scene_deadline_is_reported_only_when_an_input_changes_it() {
 
 #[test]
 fn a_detached_surface_is_reported_after_the_inputs_sent_before_it() -> TestResult {
-    let (mut renderer, outputs) = start(None)?;
+    let (mut renderer, outputs) = start()?;
     renderer.send(attach(3))?;
     renderer.send(control(3))?;
     renderer.send(detach(3))?;
@@ -286,7 +283,7 @@ fn a_detached_surface_is_reported_after_the_inputs_sent_before_it() -> TestResul
 
 #[test]
 fn each_frame_is_drawn_at_the_scale_that_it_carries() -> TestResult {
-    let (mut renderer, outputs) = start(None)?;
+    let (mut renderer, outputs) = start()?;
     renderer.send(attach(1))?;
     let wide = PixelScale::filling(viewport(), PixelSize::new(8, 4))?;
     for (sequence, scale) in [(1, wide), (2, PixelScale::SQUARE)] {
@@ -303,7 +300,7 @@ fn each_frame_is_drawn_at_the_scale_that_it_carries() -> TestResult {
 
 #[test]
 fn a_stream_task_runs_on_the_renderer_with_its_streams() -> TestResult {
-    let (mut renderer, _outputs) = start(None)?;
+    let (mut renderer, _outputs) = start()?;
     let (ran, received) = mpsc::channel();
     renderer.send(stream_task(move |(), _| {
         let _test_waits_below = ran.send(());
@@ -315,7 +312,7 @@ fn a_stream_task_runs_on_the_renderer_with_its_streams() -> TestResult {
 
 #[test]
 fn a_failed_commit_ends_the_renderer_and_stop_returns_the_failure() -> TestResult {
-    let (mut renderer, outputs) = start(None)?;
+    let (mut renderer, outputs) = start()?;
     let commit = RendererInput::CommitState {
         surface: SurfaceId::numbered(2),
         built: empty_scene(),
@@ -334,7 +331,7 @@ fn a_failed_commit_ends_the_renderer_and_stop_returns_the_failure() -> TestResul
 #[test]
 fn a_message_to_the_control_of_a_surface_without_one_ends_the_renderer_with_a_failure() -> TestResult
 {
-    let (mut renderer, outputs) = start(None)?;
+    let (mut renderer, outputs) = start()?;
     renderer.send(control(3))?;
     assert!(matches!(
         renderer.stop(),
@@ -346,7 +343,7 @@ fn a_message_to_the_control_of_a_surface_without_one_ends_the_renderer_with_a_fa
 
 #[test]
 fn a_stopped_renderer_handles_no_more_inputs() -> TestResult {
-    let (mut renderer, outputs) = start(None)?;
+    let (mut renderer, outputs) = start()?;
     renderer.stop()?;
     assert_eq!(renderer.send(detach(0)).err(), Some(RendererStopped));
     assert!(outputs.recv().is_err());
@@ -355,7 +352,7 @@ fn a_stopped_renderer_handles_no_more_inputs() -> TestResult {
 
 #[test]
 fn a_renderer_stops_while_a_link_from_a_platform_exists() -> TestResult {
-    let (mut renderer, _outputs) = start(None)?;
+    let (mut renderer, _outputs) = start()?;
     let link = renderer.attachments()?;
     renderer.stop()?;
     let detach = link.push(SurfaceAttachment::Detach(SurfaceId::numbered(0)));
@@ -369,7 +366,7 @@ fn the_backend_presents_a_frame_at_the_time_its_surface_control_returns() -> Tes
     let observer = move |output: RendererOutput| outputs.send(output).map_err(|_unsent| Closed);
     let mut renderer = Renderer::start(
         TestBackend::default(),
-        renderer_setup(None),
+        renderer_setup(),
         Arc::new(SystemClock::start()),
         Box::new(observer),
     )?;
@@ -407,7 +404,7 @@ fn rendered_cpu_time(
 
 #[test]
 fn every_rendered_frame_carries_the_render_cpu_time_its_pacing_reads() -> TestResult {
-    let (mut renderer, outputs) = start(None)?;
+    let (mut renderer, outputs) = start()?;
     renderer.send(attach(1))?;
     renderer.send(render(1, 1))?;
     assert!(rendered_cpu_time(&outputs)?.is_ok());
@@ -421,7 +418,7 @@ fn a_surface_control_that_measures_gets_the_render_cpu_of_its_frame() -> TestRes
     let observer = move |output: RendererOutput| outputs.send(output).map_err(|_unsent| Closed);
     let mut renderer = Renderer::start(
         TestBackend::default(),
-        renderer_setup(None),
+        renderer_setup(),
         Arc::new(SystemClock::start()),
         Box::new(observer),
     )?;
@@ -460,7 +457,7 @@ fn a_renderer_replaces_a_device_lost_after_a_shown_frame_and_attaches_the_surfac
 -> TestResult {
     let (starts, started) = mpsc::channel();
     let backend = TestBackend::losing_device(DeviceLoss::AtFrame(2), starts);
-    let (mut renderer, outputs) = start_on(backend, None)?;
+    let (mut renderer, outputs) = start_on(backend)?;
     renderer.send(attach(1))?;
     let outcomes = drawn_outcomes(&renderer, &outputs, [(1, 1), (1, 2), (1, 3)])?;
     let expected = [
@@ -479,7 +476,7 @@ fn a_renderer_replaces_a_device_lost_while_nothing_drew_before_it_attaches_a_sur
 {
     let (starts, started) = mpsc::channel();
     let backend = TestBackend::losing_device(DeviceLoss::AfterFrame(1), starts);
-    let (mut renderer, outputs) = start_on(backend, None)?;
+    let (mut renderer, outputs) = start_on(backend)?;
     renderer.send(attach(1))?;
     let shown_before = drawn_outcomes(&renderer, &outputs, [(1, 1)])?;
     renderer.send(attach(2))?;
@@ -495,7 +492,7 @@ fn a_renderer_replaces_a_device_lost_while_nothing_drew_before_it_attaches_a_sur
 fn a_renderer_replaces_a_device_lost_after_a_shown_frame_when_the_scene_advances() -> TestResult {
     let (starts, started) = mpsc::channel();
     let backend = TestBackend::losing_device(DeviceLoss::AfterFrame(1), starts);
-    let (mut renderer, outputs) = start_on(backend, None)?;
+    let (mut renderer, outputs) = start_on(backend)?;
     renderer.send(attach(1))?;
     let shown_before = drawn_outcomes(&renderer, &outputs, [(1, 1)])?;
     renderer.send(RendererInput::AdvanceScene(scaled(PixelScale::SQUARE)))?;
@@ -513,7 +510,7 @@ fn a_renderer_replaces_a_device_lost_after_a_shown_frame_when_the_scene_advances
 fn a_device_lost_before_any_shown_frame_ends_the_renderer() -> TestResult {
     let (starts, _started) = mpsc::channel();
     let backend = TestBackend::losing_device(DeviceLoss::AtFrame(1), starts);
-    let (mut renderer, _outputs) = start_on(backend, None)?;
+    let (mut renderer, _outputs) = start_on(backend)?;
     renderer.send(attach(1))?;
     renderer.send(render(1, 1))?;
     assert!(matches!(
@@ -565,7 +562,7 @@ fn blurred(cells: Vec<Rect>) -> SurfaceState {
 #[test]
 fn a_surface_blurring_its_backdrops_presents_their_cells_and_commits_the_last_of_them() -> TestResult
 {
-    let (mut renderer, _outputs) = start_on(TestBackend::default(), None)?;
+    let (mut renderer, _outputs) = start_on(TestBackend::default())?;
     let (states, received) = mpsc::channel();
     let surface = SurfaceId::numbered(1);
     renderer.send(RendererInput::Surface(attachment(
@@ -604,7 +601,7 @@ fn a_surface_blurring_its_backdrops_presents_their_cells_and_commits_the_last_of
 #[test]
 fn a_surface_without_backdrop_blur_presents_its_state_as_built_also_after_reattaching() -> TestResult
 {
-    let (mut renderer, _outputs) = start_on(TestBackend::default(), None)?;
+    let (mut renderer, _outputs) = start_on(TestBackend::default())?;
     let (states, received) = mpsc::channel();
     let surface = SurfaceId::numbered(1);
     let whole = blurred(vec![Rect::from_size(viewport().size)]);
@@ -639,7 +636,7 @@ fn a_frame_that_is_not_shown_leaves_the_committed_blur_region_at_the_last_shown_
 {
     let (starts, _started) = mpsc::channel();
     let backend = TestBackend::losing_device(DeviceLoss::AtFrame(2), starts);
-    let (mut renderer, outputs) = start_on(backend, None)?;
+    let (mut renderer, outputs) = start_on(backend)?;
     let (states, received) = mpsc::channel();
     let surface = SurfaceId::numbered(1);
     renderer.send(RendererInput::Surface(attachment(

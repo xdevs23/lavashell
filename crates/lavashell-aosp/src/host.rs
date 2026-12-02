@@ -13,7 +13,7 @@ mod watches;
 pub(crate) mod window_timing;
 
 pub(crate) use display_frame_delivery::DisplayFrameDelivery;
-pub use error::AospError;
+pub use error::{AospError, AospHostError};
 pub use screen::HostScreen;
 pub(crate) use screen::ScreenMessage;
 pub use watches::WatchError;
@@ -103,7 +103,7 @@ impl HostLink {
     }
 
     #[must_use]
-    pub fn drawn_font_families(&self) -> Arc<dyn FontSource> {
+    pub(crate) fn drawn_font_families(&self) -> Arc<dyn FontSource> {
         let drawn: Arc<DrawnFamilies> = Arc::clone(&self.channel.drawn_families);
         drawn
     }
@@ -338,9 +338,9 @@ impl AospHost {
         configuration: HostConfiguration,
         animation_speed: AnimationSpeed,
         start: Duration,
-    ) -> Result<(Self, HostScreen, FrameTimeline), AospError> {
+    ) -> Result<(Self, HostScreen, FrameTimeline), AospHostError> {
         if start.is_zero() {
-            return Err(AospError::TimelineStartsAtZero);
+            return Err(AospHostError::TimelineStartsAtZero);
         }
         let (sender, messages) = mpsc::channel();
         let clock = SteppedClock::starting_at(start);
@@ -386,9 +386,9 @@ impl AospHost {
         (host, screen)
     }
 
-    pub fn serve<T>(self, run: impl FnOnce(HostLink) -> T) -> Result<T, AospError> {
+    pub fn serve<T>(self, run: impl FnOnce(HostLink) -> T) -> Result<T, AospHostError> {
         let start =
-            (lock_unpoisoned(&self.0.unserved)?.take()).ok_or(AospError::HostAlreadyServed)?;
+            (lock_unpoisoned(&self.0.unserved)?.take()).ok_or(AospHostError::HostAlreadyServed)?;
         let _awaiting_messages_end_on_drop = Served(Arc::clone(&self.0));
         Ok(run(HostLink {
             start,
@@ -396,8 +396,8 @@ impl AospHost {
         }))
     }
 
-    pub fn add_screen(&self, display: HostDisplay) -> Result<HostScreen, AospError> {
-        let output = (self.0.added.add(display)).map_err(AospError::NumberScreen)?;
+    pub fn add_screen(&self, display: HostDisplay) -> Result<HostScreen, AospHostError> {
+        let output = (self.0.added.add(display)).map_err(AospHostError::NumberScreen)?;
         self.send(HostMessage::ScreensAdded);
         Ok(HostScreen::new(output, self.clone()))
     }
@@ -410,21 +410,9 @@ impl AospHost {
         self.send(HostMessage::AnimationSpeedChanged(animation_speed));
     }
 
-    pub fn run_on_streams<T: Send + 'static>(
-        &self,
-        task: impl FnOnce(&mut AospStreams, &Painter) -> T + Send + 'static,
-    ) -> Result<T, RunEnded> {
-        let (reply, result) = mpsc::sync_channel(1);
-        let task: StreamTask<AospStreams> = Box::new(move |streams, painter| {
-            let _caller_left = reply.send(task(streams, painter));
-        });
-        self.send(HostMessage::Streams(task));
-        result.recv().map_err(|mpsc::RecvError| RunEnded)
-    }
-
     pub fn presentation_timing(&self) -> Result<PresentationTiming, RunEnded> {
         let presentation = self.0.frames.presentation();
-        self.run_on_streams(move |streams, _painter| match presentation {
+        run_on_streams(self, move |streams, _painter| match presentation {
             Presentation::AtFrameTime if streams.supports_presentation_time() => {
                 PresentationTiming::AtFrameTimes
             }
@@ -435,4 +423,16 @@ impl AospHost {
     fn send(&self, message: HostMessage) {
         let _ended_run_reads_nothing = self.0.sender.send(message);
     }
+}
+
+pub fn run_on_streams<T: Send + 'static>(
+    host: &AospHost,
+    task: impl FnOnce(&mut AospStreams, &Painter) -> T + Send + 'static,
+) -> Result<T, RunEnded> {
+    let (reply, result) = mpsc::sync_channel(1);
+    let task: StreamTask<AospStreams> = Box::new(move |streams, painter| {
+        let _caller_left = reply.send(task(streams, painter));
+    });
+    host.send(HostMessage::Streams(task));
+    result.recv().map_err(|mpsc::RecvError| RunEnded)
 }

@@ -9,6 +9,7 @@ use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::prelude::Modifier;
 use lavashell_core::ui::PointerPhase;
 use lavashell_core::units::{Density, DpExt};
+use lavashell_core::view::frame_into;
 use lavashell_core::view::{Cursor, View};
 use lavashell_core::window::{WindowCapabilities, WindowControl, WindowRegion, WindowState};
 use lavashell_platform::{KeyAction, SurfaceEvent, WindowControlRequest};
@@ -554,7 +555,8 @@ fn a_press_outside_any_window_region_reaches_the_view_as_a_press_a_context_reque
         .map_err(ViewError::from)?;
     let viewport = (records.open_viewport(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
     let opened = (records.open_view_mut(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
-    (opened.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(opened, viewport, &mut NoText, &mut RecordedScene::default()))
+        .without_failures()?;
     let press = |button| routed_press(MOUSE, button, surface, at(5, 5));
     let mut cursors = ShownCursors::default();
     let sets_cursor = |request: Option<PlatformRequest>| {
@@ -614,7 +616,7 @@ fn a_primary_press_in_a_drag_region_starts_a_move_once_the_window_offers_the_mov
         .map_err(ViewError::from)?;
     let viewport = (records.open_viewport(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
     let view = (records.open_view_mut(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
-    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(view, viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     let in_region = || primary_press(MOUSE, surface, at(5, 2));
     let mut cursors = ShownCursors::default();
     assert!(sets_pointer_cursor(

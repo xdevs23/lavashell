@@ -3,7 +3,7 @@ use crate::shader_fills::register_shader_fill;
 use crate::source_filters::register_source_filter;
 use lavashell_core::prelude::{ShaderFillId, Size, SourceFilterId};
 use lavashell_draw::{
-    DrawError, Program, ProgramBodies, ReadsCoverage, ReadsLayer, register_program,
+    Program, ProgramBodies, ProgramError, ReadsCoverage, ReadsLayer, register_program,
 };
 use lavashell_store::Store;
 use std::sync::Arc;
@@ -20,7 +20,7 @@ impl Shaders {
         &mut self,
         id: ShaderFillId,
         bodies: ProgramBodies<P>,
-        decode: fn(&[f64], Size) -> Result<P::Parameters, DrawError>,
+        decode: fn(&[f64], Size) -> Result<P::Parameters, ProgramError>,
     ) {
         self.registrations.push(Arc::new(move |registered| {
             register_program(registered, bodies);
@@ -32,7 +32,7 @@ impl Shaders {
         &mut self,
         id: SourceFilterId,
         bodies: ProgramBodies<P>,
-        decode: fn(&[f64]) -> Result<P::Parameters, DrawError>,
+        decode: fn(&[f64]) -> Result<P::Parameters, ProgramError>,
     ) {
         self.registrations.push(Arc::new(move |registered| {
             register_program(registered, bodies);

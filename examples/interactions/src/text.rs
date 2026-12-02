@@ -7,7 +7,6 @@ use crate::{
     tag::Tag,
     ui,
 };
-use lavashell::core::transfer::TextFormat;
 use lavashell::prelude::*;
 use lavashell_example_support::report;
 use std::{

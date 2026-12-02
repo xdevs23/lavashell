@@ -3,7 +3,7 @@ use crate::DrawError;
 use crate::blur::BlurEdgeMode;
 use crate::color::{self, WorkingPixel};
 use crate::geometry::{PixelExtent, PixelRange};
-use crate::scalar::whole_number_at_or_below;
+use crate::scalar::{ScalarError, whole_number_at_or_below};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkingImage {
@@ -99,7 +99,7 @@ impl WorkingImage {
         }
     }
 
-    pub(crate) fn sample_linear(&self, x: f64, y: f64) -> Result<WorkingPixel, DrawError> {
+    pub(crate) fn sample_linear(&self, x: f64, y: f64) -> Result<WorkingPixel, ScalarError> {
         let (columns, rows) = (
             linear_taps(x, self.extent.width())?,
             linear_taps(y, self.extent.height())?,
@@ -123,10 +123,10 @@ impl WorkingImage {
     }
 }
 
-fn linear_taps(position: f64, size: u32) -> Result<[(u32, f64); 2], DrawError> {
+fn linear_taps(position: f64, size: u32) -> Result<[(u32, f64); 2], ScalarError> {
     let last = size - 1;
     let centred = (position - 0.5).clamp(0.0, f64::from(last));
-    let low = whole_number_at_or_below(centred, last).ok_or(DrawError::NotFinite(position))?;
+    let low = whole_number_at_or_below(centred, last).ok_or(ScalarError::NotFinite(position))?;
     let high = low.saturating_add(1).min(last);
     let fraction = centred - f64::from(low);
     Ok([(low, 1.0 - fraction), (high, fraction)])

@@ -26,8 +26,10 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{DragEvent, DropAcceptance};
 use lavashell_core::ui::Ui;
 use lavashell_core::view::{ComponentFailure, InputEvent, View};
-use lavashell_draw::{DrawError, Program, ProgramBodies, ReadsCoverage, ReadsLayer};
-use lavashell_renderer::{DamageMode, Fonts, FrameTiming, Painter, Shaders};
+use lavashell_draw::{Program, ProgramBodies, ProgramError, ReadsCoverage, ReadsLayer};
+use lavashell_renderer::{
+    DamageMode, FontRegistrationError, Fonts, FrameTiming, PacketCaching, Shaders,
+};
 use lavashell_store::Store;
 use std::time::Duration;
 
@@ -156,14 +158,8 @@ impl App {
     }
 
     #[must_use]
-    pub fn configure_painter(mut self, setup: impl Fn(&mut Painter) + Send + 'static) -> Self {
-        let previous = self.setup.renderer.painter.take();
-        self.setup.renderer.painter = Some(Box::new(move |painter| {
-            if let Some(previous) = &previous {
-                previous(painter);
-            }
-            setup(painter);
-        }));
+    pub fn packet_caching(mut self, caching: PacketCaching) -> Self {
+        self.setup.renderer.packet_caching = caching;
         self
     }
 
@@ -203,7 +199,7 @@ impl App {
     #[must_use]
     pub fn fonts(
         mut self,
-        register: impl FnOnce(Fonts) -> Result<Fonts, lavashell_renderer::Error> + Send + 'static,
+        register: impl FnOnce(Fonts) -> Result<Fonts, FontRegistrationError> + Send + 'static,
     ) -> Self {
         self.setup.renderer.register_fonts = Box::new(register);
         self
@@ -214,7 +210,7 @@ impl App {
         mut self,
         id: ShaderFillId,
         bodies: ProgramBodies<P>,
-        decode: fn(&[f64], Size) -> Result<P::Parameters, DrawError>,
+        decode: fn(&[f64], Size) -> Result<P::Parameters, ProgramError>,
     ) -> Self {
         self.shaders.add_fill(id, bodies, decode);
         self
@@ -225,7 +221,7 @@ impl App {
         mut self,
         id: SourceFilterId,
         bodies: ProgramBodies<P>,
-        decode: fn(&[f64]) -> Result<P::Parameters, DrawError>,
+        decode: fn(&[f64]) -> Result<P::Parameters, ProgramError>,
     ) -> Self {
         self.shaders.add_source_filter(id, bodies, decode);
         self

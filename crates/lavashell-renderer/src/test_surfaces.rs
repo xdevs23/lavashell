@@ -106,17 +106,6 @@ impl StripedSurface {
             d.fill(stripe, color);
         }
     }
-
-    #[must_use]
-    pub fn stripe_fills(self, colors: [Color; 2]) -> Vec<DrawCommand> {
-        let mut commands = Vec::new();
-        let context = DrawContext::new(Viewport::new(self.surface.size(), Density::ONE));
-        self.fill_stripes(
-            &mut Drawing::new(&mut commands, self.surface.bounds(), &context),
-            colors,
-        );
-        commands
-    }
 }
 
 #[derive(Debug, PartialEq)]

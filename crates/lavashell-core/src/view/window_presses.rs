@@ -64,41 +64,41 @@ impl DragRegionPresses {
     }
 }
 
-impl View {
-    pub fn press_window_region(
-        &mut self,
-        at: Point,
-        button: PointerButton,
-        time: InputTime,
-    ) -> Option<WindowRegionPress> {
-        let handle = self.root_values.value(&WINDOW).get()?;
-        let window = handle.state();
-        let counted = if self.drag_region_is_topmost_at(at) {
-            let reach = self.double_press_reach();
-            let press = PressedAt { at, time };
-            (self.routing.drag_region_presses).count(button, press, &reach)
-        } else {
-            self.routing.drag_region_presses.forget();
-            None
-        };
-        let action = counted
-            .and_then(|press| self.root_values.value(press.control()).get())
-            .and_then(|control| control.pressed_on_drag_region(window, at));
-        let pressed = match action {
-            Some(DragRegionAction::Grab(grab)) => Some(WindowRegionPress::Grab(grab)),
-            Some(DragRegionAction::Request(request)) => {
-                (handle.request(request).ok()).map(|()| WindowRegionPress::Requested)
-            }
-            None => None,
-        };
-        pressed.or_else(|| {
-            (button == PointerButton::Primary)
-                .then(|| self.routing.window_grab_at(at, window))
-                .flatten()
-                .map(WindowRegionPress::Grab)
-        })
-    }
+pub fn press_window_region(
+    view: &mut View,
+    at: Point,
+    button: PointerButton,
+    time: InputTime,
+) -> Option<WindowRegionPress> {
+    let handle = view.root_values.value(&WINDOW).get()?;
+    let window = handle.state();
+    let counted = if view.drag_region_is_topmost_at(at) {
+        let reach = view.double_press_reach();
+        let press = PressedAt { at, time };
+        (view.routing.drag_region_presses).count(button, press, &reach)
+    } else {
+        view.routing.drag_region_presses.forget();
+        None
+    };
+    let action = counted
+        .and_then(|press| view.root_values.value(press.control()).get())
+        .and_then(|control| control.pressed_on_drag_region(window, at));
+    let pressed = match action {
+        Some(DragRegionAction::Grab(grab)) => Some(WindowRegionPress::Grab(grab)),
+        Some(DragRegionAction::Request(request)) => {
+            (handle.request(request).ok()).map(|()| WindowRegionPress::Requested)
+        }
+        None => None,
+    };
+    pressed.or_else(|| {
+        (button == PointerButton::Primary)
+            .then(|| view.routing.window_grab_at(at, window))
+            .flatten()
+            .map(WindowRegionPress::Grab)
+    })
+}
 
+impl View {
     pub(super) fn move_from_drag_region_press(&mut self, at: Point) {
         let unpaired = self.routing.drag_region_presses.unpaired;
         if unpaired.is_some_and(|first| !self.double_press_reach().reaches(first.at, at)) {

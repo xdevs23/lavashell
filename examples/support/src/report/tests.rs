@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::FailedOperation;
 use crate::{ExampleError, ExampleStep};
-use lavashell::error_chain::next_step::NextStep;
+use lavashell::errors::NextStep;
 use std::{error::Error, fmt};
 
 #[derive(Debug)]

@@ -9,6 +9,7 @@ use crate::paint::Paint;
 use crate::path::{FillRule, PathCommand, PathContour, PathData};
 use crate::planner::{ExecutionPlan, FramePlanner, PassKind};
 use crate::primitive::PrimitiveOp;
+use crate::scalar::ScalarError;
 use crate::scalar::{PositiveScalar, UnitInterval};
 use crate::scene::{BackdropBlur, FrameSession, Group, LeafDraft};
 use crate::shape::ClipOutline;
@@ -18,6 +19,8 @@ use std::sync::Arc;
 enum ClipTestFailure {
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Scalar(#[from] ScalarError),
     #[error("the plan holds no clipped primitive")]
     NoClippedPrimitive,
 }

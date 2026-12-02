@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
-use lavashell::core::window::{WindowGrab, WindowRequestQueue};
 use lavashell::prelude::*;
+use lavashell_core::ui::PointerButton;
+use lavashell_core::view::press_window_region;
+use lavashell_core::window::{WindowGrab, WindowRegionPress, WindowRequestQueue};
+use lavashell_example_recordings::testing::{control, interaction, node, press_and_release};
 use lavashell_example_recordings::{Start, Steps, at_rest, capture_path, write_first_frames};
-use lavashell_example_support::testing::{control, interaction, press_and_release};
-use lavashell_example_support::{Theme, ThemeChoice, default_app, node};
+use lavashell_example_support::{Theme, ThemeChoice, default_app};
 use lavashell_title_bar::{INITIAL_SIZE, Tag, WindowButton, app, copy};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
@@ -117,9 +120,16 @@ fn near(edge: ResizeEdge, size: Size) -> Point {
     Point::new(x, y)
 }
 
-fn resize_edges(view: &View, size: Size) -> Vec<ResizeEdge> {
+fn grab_pressed_at(view: &mut View, at: Point) -> Option<WindowGrab> {
+    match press_window_region(view, at, PointerButton::Primary, InputTime(Duration::ZERO)) {
+        Some(WindowRegionPress::Grab(grab)) => Some(grab),
+        Some(WindowRegionPress::Requested) | None => None,
+    }
+}
+
+fn resize_edges(view: &mut View, size: Size) -> Vec<ResizeEdge> {
     (ResizeEdge::ALL.into_iter())
-        .filter(|&edge| view.window_grab_at(near(edge, size)) == Some(WindowGrab::Resize(edge)))
+        .filter(|&edge| grab_pressed_at(view, near(edge, size)) == Some(WindowGrab::Resize(edge)))
         .collect()
 }
 
@@ -131,7 +141,7 @@ fn expect_buttons(play: &mut Play, start: Start, buttons: Vec<WindowButton>) {
 }
 
 fn expect_shown(play: &mut Play, start: Start, buttons: Vec<WindowButton>, edges: Vec<ResizeEdge>) {
-    play.check(start, move |view, viewport, _| {
+    play.push(start, move |view, viewport, _| {
         assert_eq!(shown_buttons(view), buttons);
         assert_eq!(resize_edges(view, viewport.size), edges);
         Ok(())
@@ -217,11 +227,11 @@ fn only_the_controls_the_window_offers_are_shown() -> Result<(), Error> {
 #[test]
 fn the_title_bar_drags_the_window_except_under_its_buttons() -> Result<(), Error> {
     let (fixture, mut play) = start()?;
-    play.check(Start::at_rest(), |view, _, _| {
+    play.push(Start::at_rest(), |view, _, _| {
         let bar = control(view, Tag::TitleBar)?;
         let button = control(view, WindowButton::Minimize)?;
-        assert_eq!(view.window_grab_at(bar.center()), Some(WindowGrab::Move));
-        assert_eq!(view.window_grab_at(button.center()), None);
+        assert_eq!(grab_pressed_at(view, bar.center()), Some(WindowGrab::Move));
+        assert_eq!(grab_pressed_at(view, button.center()), None);
         Ok(())
     });
     record(&fixture, play)
@@ -235,7 +245,7 @@ fn a_window_tiled_on_the_left_resizes_on_its_other_edges() -> Result<(), Error> 
         ..offering_everything()
     };
     provide(&mut play, tiled);
-    play.check(Start::at_rest(), |view, viewport, _| {
+    play.push(Start::at_rest(), |view, viewport, _| {
         let free = [
             ResizeEdge::Top,
             ResizeEdge::TopRight,
@@ -376,14 +386,14 @@ fn the_window_bounds_leave_out_the_resize_margin_on_each_edge_that_resizes() -> 
     let (fixture, mut play) = start()?;
     provide(&mut play, offering_everything());
     expect_margins_on(&mut play, Start::at_rest(), Edge::ALL.to_vec());
-    play.check(Start::at_rest(), |view, viewport, _| {
+    play.push(Start::at_rest(), |view, viewport, _| {
         let bounds = view.window_bounds().ok_or(Error::NoWindowBounds)?;
         let middle = viewport.size.height / 2.0;
         let outside = Point::new(bounds.x - 1.dp(), middle);
         let inside = Point::new(bounds.x + 1.dp(), middle);
         let left = Some(WindowGrab::Resize(ResizeEdge::Left));
-        assert_eq!(view.window_grab_at(outside), left);
-        assert_ne!(view.window_grab_at(inside), left);
+        assert_eq!(grab_pressed_at(view, outside), left);
+        assert_ne!(grab_pressed_at(view, inside), left);
         Ok(())
     });
     let tiled = WindowState {

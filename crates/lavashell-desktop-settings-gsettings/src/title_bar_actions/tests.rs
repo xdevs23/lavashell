@@ -26,8 +26,8 @@ fn reported_control(
 
 fn press_control(report: &LocalReport) -> Result<PressControl, TestError> {
     (DragRegionPress::ALL.into_iter())
-        .find(|press| report.key() == press.control().key())
         .map(|press| (press, read_report(report, press.control())))
+        .find(|(_, reported)| *reported != Reported::OtherLocal)
         .ok_or(TestError::OtherLocal)
 }
 

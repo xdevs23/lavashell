@@ -2,9 +2,9 @@
 pub mod stage;
 
 use crate::{Error, Recording, RenderCpuTimes, Steps, write_capture};
-use lavashell::core::view::press_and_release_at;
 use lavashell::keyboard::{Placement, Side};
 use lavashell::prelude::*;
+use lavashell_core::view::press_and_release_at;
 use lavashell_example_support::{ThemeChoice, default_app};
 use lavashell_on_screen_keyboard::{
     CopyKey, app, copy,

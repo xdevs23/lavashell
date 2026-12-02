@@ -6,6 +6,7 @@ use lavashell_core::prelude::{
 };
 use lavashell_core::surface::SurfaceOutline;
 use lavashell_core::ui::IconOptions;
+use lavashell_core::view::frame_into;
 use lavashell_renderer::test_font::{probe_modifier, test_font};
 use lavashell_renderer::text::Shaper;
 use lavashell_test_fixtures::WithoutFailures;
@@ -86,9 +87,14 @@ fn a_shaped_window_with_a_scroll_area_draws_its_translucent_icon_and_inset_shado
     let outline = whole_window_outline()?;
     let mut builder = SceneBuilder::default();
     let mut shaper = Shaper::new(&setup.fonts)?;
-    (shaped_window_view()?)
-        .frame_into(window.viewport, &mut shaper.surface(SURFACE), &mut builder)
-        .without_failures()?;
+    let mut view = shaped_window_view()?;
+    frame_into(
+        &mut view,
+        window.viewport,
+        &mut shaper.surface(SURFACE),
+        &mut builder,
+    )
+    .without_failures()?;
     let snapshot = builder.snapshot();
     let mut state: RendererState<WorkingCapture> = RendererState::new(
         &HeadlessPresentation::with_surfaces(),

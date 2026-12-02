@@ -10,6 +10,7 @@ use lavashell_core::accessibility::{
 use lavashell_core::reactive::State;
 use lavashell_core::units::NumberError;
 use lavashell_core::view::InputEvent;
+use lavashell_core::view::frame_into;
 use lavashell_platform::{AccessibilityEvent, AccessibilityRequest, DeviceEvent, KeyboardDevice};
 use lavashell_test_fixtures::FrameFailure;
 use std::cell::Cell;
@@ -69,7 +70,7 @@ fn start_name() -> State<String> {
 fn show(shown: &Cell<u32>) -> impl FnMut(&mut View, Viewport) -> Result<(), FrameFailure> {
     move |view: &mut View, viewport: Viewport| {
         let mut scene = RecordedScene::default();
-        (view.frame_into(viewport, &mut NoText, &mut scene)).without_failures()?;
+        (frame_into(view, viewport, &mut NoText, &mut scene)).without_failures()?;
         shown.set(shown.get() + 1);
         Ok(())
     }

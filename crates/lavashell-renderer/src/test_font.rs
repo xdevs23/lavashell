@@ -17,12 +17,12 @@ pub fn test_font() -> Result<crate::Fonts, TestError> {
 pub fn system_fonts() -> crate::Fonts {
     let mut store = lavashell_store::Store::default();
     lavashell_draw_fonts_fontconfig::register::register(&mut store);
-    crate::Fonts::new(crate::SystemFonts::registered_in(&store))
+    crate::create_unregistered_fonts(crate::SystemFonts::registered_in(&store))
 }
 
 #[must_use]
 pub fn no_system_fonts() -> crate::Fonts {
-    crate::Fonts::new(crate::SystemFonts::default())
+    crate::create_unregistered_fonts(crate::SystemFonts::default())
 }
 
 pub fn static_test_faces() -> Result<crate::Fonts, TestError> {

@@ -41,9 +41,9 @@ pub(super) fn register(registered: &mut Store) {
                 let turn = local.x() * frequency + local.y() * frequency * 0.5 + phase;
                 let wave = 0.5 + 0.5 * turn.sin();
                 let alpha = f64::from(alpha);
-                WorkingPixel::new(
+                Ok(WorkingPixel::new(
                     [0.2 + 0.6 * wave, 0.3, 0.9 - 0.6 * wave, 1.0].map(|channel| channel * alpha),
-                )
+                )?)
             },
         },
     );

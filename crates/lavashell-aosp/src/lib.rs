@@ -21,6 +21,7 @@ mod host;
 #[cfg(target_os = "android")]
 mod host_jni;
 mod input;
+mod java_object_error;
 mod layout_direction;
 mod layout_size;
 #[cfg(target_os = "android")]
@@ -44,19 +45,23 @@ mod theme_fonts_jni;
 
 pub use animator_scale::UnusableDurationScale;
 #[cfg(target_os = "android")]
-pub use aosp::{Aosp, AospSetup};
+pub use aosp::{Aosp, AospSetup, register_drawn_fonts};
 pub use buffer_sizes::{BufferSizes, BufferSizesError};
 #[cfg(target_os = "android")]
 pub use display_frames::DisplayFramesError;
 pub use error::Error;
 #[cfg(target_os = "android")]
 pub use hardware_buffer::{HardwareBufferMemory, PropertiesError};
-pub use host::{AospError, AospHost, FrameTimeline, HostLink, HostScreen, RunEnded, WatchError};
+pub use host::{
+    AospError, AospHost, AospHostError, FrameTimeline, HostLink, HostScreen, RunEnded, WatchError,
+    run_on_streams,
+};
 #[cfg(target_os = "android")]
 pub use host_jni::{animation_speed_of, cache_directory_of, configuration_of, display_of};
 pub use input::{
     HistoricalPositions, MotionEvent, PixelPosition, TouchAction, TouchPointer, TouchPositions,
 };
+pub use java_object_error::JavaObjectError;
 pub use layout_size::LayoutSize;
 #[cfg(target_os = "android")]
 pub use motion_jni::{MalformedMotion, motion_event_of};

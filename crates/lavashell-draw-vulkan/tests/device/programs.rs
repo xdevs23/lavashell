@@ -77,12 +77,12 @@ fn run_program(local: vec2<f32>) -> vec4<f32> {
                 let local = site.local()?;
                 let shifted = VectorPoint::new(local.x() + f64::from(dx), local.y() + f64::from(dy))?;
                 let seen = site.input_at(shifted)?;
-                WorkingPixel::new([0, 1, 2, 3].map(|channel| {
+                Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| {
                     let added: f64 = (additions.iter())
                         .map(|addition| f64::from(addition[channel]))
                         .sum();
                     seen.channels()[channel] + added
-                }))
+                }))?)
             },
         },
     );
@@ -97,7 +97,12 @@ fn run_program(local: vec2<f32>) -> vec4<f32> {
 ",
             reference: |(), _no_elements, site| {
                 let [red, green, blue, alpha] = site.input().channels();
-                WorkingPixel::new([alpha - red, alpha - green, alpha - blue, alpha])
+                Ok(WorkingPixel::new([
+                    alpha - red,
+                    alpha - green,
+                    alpha - blue,
+                    alpha,
+                ])?)
             },
         },
     );
@@ -109,7 +114,7 @@ fn run_program(local: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(program_parameter(0u), program_parameter(1u), program_parameter(2u), program_parameter(3u));
 }
 ",
-            reference: |tint, _no_elements, _site| WorkingPixel::new(tint.map(f64::from)),
+            reference: |tint, _no_elements, _site| Ok(WorkingPixel::new(tint.map(f64::from))?),
         },
     );
     register_program(
@@ -123,7 +128,7 @@ fn run_program(local: vec2<f32>) -> vec4<f32> {
 ",
             reference: |amounts, _no_elements, site| {
                 let input = site.input().channels();
-                WorkingPixel::new([0, 1, 2, 3].map(|channel| input[channel] * f64::from(amounts[channel])))
+                Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| input[channel] * f64::from(amounts[channel])))?)
             },
         },
     );

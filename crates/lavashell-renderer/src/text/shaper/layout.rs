@@ -28,7 +28,7 @@ pub(super) fn lay_out(
     let inputs = weighted_text(fonts, failures, text, style)
         .and_then(|weighted| Ok((weighted, paragraph_style(text, style, width)?)));
     let (weighted, paragraph_style) = inputs
-        .inspect_err(|error| failures.record_caused(error.into(), error))
+        .inspect_err(|error| failures.record_caused(DrawFailure::of(error), error))
         .ok()?;
     let laid_out = match &weighted {
         WeightedText::OneFace(attributed) => {
@@ -105,7 +105,7 @@ fn style_attributes(
     let letter_spacing = FiniteScalar::new(style.letter_spacing.to_dp(style.size).get())?;
     let attributes_of =
         |family: &str, weight: FontWeight, slope: Slope, features: &FontFeatures| {
-            Ok(TextAttributes {
+            Ok::<_, DrawError>(TextAttributes {
                 families: fonts.families(family),
                 style: FaceStyle {
                     weight: FaceWeight::new(narrow_f64_to_f32(weight.get())?),
@@ -174,7 +174,7 @@ pub(crate) fn failure_of(error: &TextError) -> DrawFailure {
     match error {
         TextError::NoFace { .. } => DrawFailure::NoFamily,
         TextError::GeometryOverflow { source } | TextError::LaidOutBeyondFiniteRange { source } => {
-            source.into()
+            DrawFailure::of(source)
         }
         TextError::TextTooLong { .. } => DrawFailure::TextTooLong,
         TextError::FaceIdsUsedUp => DrawFailure::FaceIds,

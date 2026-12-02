@@ -111,16 +111,14 @@ impl fmt::Display for DrawingFailure {
     }
 }
 
-impl From<&DrawError> for DrawFailure {
-    fn from(error: &DrawError) -> Self {
+impl DrawFailure {
+    pub(crate) fn of(error: &DrawError) -> Self {
         match error {
-            DrawError::Lowering { source, .. } => Self::from(&**source),
-            DrawError::NotFinite(_)
+            DrawError::Lowering { source, .. } => Self::of(source),
+            DrawError::Scalar(_)
             | DrawError::TransformOverflow
             | DrawError::GeometryOverflow
-            | DrawError::OutsideWorkingRange { .. }
-            | DrawError::ScalarNarrowingOverflow { .. }
-            | DrawError::HalfFloatOverflow { .. } => Self::NumberRange,
+            | DrawError::OutsideWorkingRange { .. } => Self::NumberRange,
             DrawError::NotNonNegative(_)
             | DrawError::NotPositive(_)
             | DrawError::OutsideUnitInterval(_) => {

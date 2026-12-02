@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::RunError;
 use crate::registered::registered_store;
+use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_runtime::App;
 use std::convert;
 
@@ -16,5 +17,11 @@ mod platform;
 pub use platform::Platform;
 
 pub fn run(app: App) -> Result<(), RunError> {
-    lavashell_runtime::run::<Platform>(app, registered_store(), convert::identity)
+    lavashell_runtime::run::<Platform>(app, registered_store(), convert::identity).map_err(RunError)
+}
+
+impl NamesNextStep for RunError {
+    fn next_step(&self) -> NextStep {
+        self.0.next_step()
+    }
 }

@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_draw::GlyphPositioning;
-use lavashell_platform::{PainterSetup, PipelineCacheFile, RendererSetup};
+use lavashell_platform::{PipelineCacheFile, RendererSetup};
 use lavashell_renderer::text::{
     DestinationOpacity, PixelGeometry, TextAntialiasing, TextConfiguration, TextDestination,
     TextRendering,
 };
-use lavashell_renderer::{DamageMode, Error, Fonts, FrameTiming, SystemFonts};
+use lavashell_renderer::{
+    DamageMode, FontRegistrationError, Fonts, FrameTiming, PacketCaching, SystemFonts,
+    create_unregistered_fonts,
+};
 
-pub(crate) type FontRegistration = Box<dyn FnOnce(Fonts) -> Result<Fonts, Error> + Send>;
+pub(crate) type FontRegistration =
+    Box<dyn FnOnce(Fonts) -> Result<Fonts, FontRegistrationError> + Send>;
 
 const GRAYSCALE_TEXT_AT_FRACTIONAL_POSITIONS: TextConfiguration = TextConfiguration {
     rendering: TextRendering {
@@ -22,9 +26,9 @@ const GRAYSCALE_TEXT_AT_FRACTIONAL_POSITIONS: TextConfiguration = TextConfigurat
 
 pub(crate) struct RendererChoices {
     pub text: TextConfiguration,
-    pub painter: Option<PainterSetup>,
     pub frame_timing: FrameTiming,
     pub damage: DamageMode,
+    pub packet_caching: PacketCaching,
     pub register_fonts: FontRegistration,
 }
 
@@ -32,9 +36,9 @@ impl RendererChoices {
     pub fn new() -> Self {
         Self {
             text: GRAYSCALE_TEXT_AT_FRACTIONAL_POSITIONS,
-            painter: None,
             frame_timing: FrameTiming::Off,
             damage: DamageMode::Tracked,
+            packet_caching: PacketCaching::Enabled,
             register_fonts: Box::new(Ok),
         }
     }
@@ -43,13 +47,13 @@ impl RendererChoices {
         self,
         system_fonts: SystemFonts,
         pipeline_cache: Option<PipelineCacheFile>,
-    ) -> Result<RendererSetup, Error> {
+    ) -> Result<RendererSetup, FontRegistrationError> {
         Ok(RendererSetup {
-            fonts: (self.register_fonts)(Fonts::new(system_fonts))?,
+            fonts: (self.register_fonts)(create_unregistered_fonts(system_fonts))?,
             text: self.text,
-            painter: self.painter,
             frame_timing: self.frame_timing,
             damage: self.damage,
+            packet_caching: self.packet_caching,
             pipeline_cache,
         })
     }

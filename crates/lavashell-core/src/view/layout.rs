@@ -88,20 +88,20 @@ impl Proposal {
     }
 }
 
-impl View {
-    pub fn size_that_fits(
-        &mut self,
-        proposal: Proposal,
-        text: &mut impl TextMeasurer,
-    ) -> Result<Size, NumberError> {
-        let constraints = proposal.constraints()?;
-        if self.nodes.is_empty() {
-            self.compose_root();
-        }
-        let mut measuring = Measuring::new(&self.nodes, &self.graph, Pass::probe(), text);
-        Ok(measuring.measure(0, 0, constraints))
+pub fn measure_size_that_fits(
+    view: &mut View,
+    proposal: Proposal,
+    text: &mut impl TextMeasurer,
+) -> Result<Size, NumberError> {
+    let constraints = proposal.constraints()?;
+    if view.nodes.is_empty() {
+        view.compose_root();
     }
+    let mut measuring = Measuring::new(&view.nodes, &view.graph, Pass::probe(), text);
+    Ok(measuring.measure(0, 0, constraints))
+}
 
+impl View {
     pub(super) fn lay_out(&mut self, c: Constraints, text: &mut impl TextMeasurer) -> Vec<Failed> {
         let frame = Pass::Frame(&self.retained);
         let mut measuring = Measuring::new(&self.nodes, &self.graph, frame, text);

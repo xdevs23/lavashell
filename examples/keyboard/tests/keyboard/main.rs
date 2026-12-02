@@ -3,15 +3,15 @@
 mod layouts;
 mod placement;
 
-use lavashell::core::view::fixture::input_time_at_millis;
 use lavashell::prelude::*;
+use lavashell_core::view::fixture::input_time_at_millis;
 use lavashell_example_recordings::Error;
 use lavashell_example_recordings::keyboard::stage::{
     QUERY, finger, key, key_bounds, key_name, panel, press_field_end, press_key, touch,
 };
+use lavashell_example_recordings::testing::{node, press_and_release};
 use lavashell_example_recordings::{RecordedFrame, Start, Steps, capture_path, write_first_frames};
-use lavashell_example_support::testing::press_and_release;
-use lavashell_example_support::{ThemeChoice, default_app, node};
+use lavashell_example_support::{ThemeChoice, default_app};
 use lavashell_on_screen_keyboard::{
     CopyKey, app, copy,
     model::Demo,
@@ -338,9 +338,7 @@ fn the_theme_switch_in_the_taskbar_changes_the_theme() -> Result<(), Error> {
     let demo = Demo::new(ThemeChoice::Dark)?;
     let mut steps = Play::new(demo.clone());
     for choice in ThemeChoice::ALL {
-        steps.push(settled(), move |view, _, _| {
-            Ok(press_and_release(view, choice)?)
-        });
+        steps.push(settled(), move |view, _, _| press_and_release(view, choice));
         steps.check(settled(), move |_, _, demo| {
             assert_eq!(demo.theme.choice(), choice);
             Ok(())

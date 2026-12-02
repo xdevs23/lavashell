@@ -6,7 +6,8 @@ use lavashell_draw::{
     ImageSource, NonNegativeScalar, OutputColorSpace, Paint, PixelExtent, PixelRect,
     PositiveScalar, Program, ProgramBodies, ProgramCall, ProgramId, ProgramLayer,
     ProgramRegisteredTwice, ReadbackRequest, ReadsCoverage, ReadsDestination, ReadsLayer,
-    RoundedRect, UnitInterval, WorkingColor, WorkingImage, WorkingPixel, register_program,
+    RoundedRect, ScalarError, UnitInterval, WorkingColor, WorkingImage, WorkingPixel,
+    register_program,
 };
 use lavashell_store::Store;
 
@@ -64,6 +65,8 @@ enum ProgramTestFailure {
     #[error(transparent)]
     Draw(#[from] DrawError),
     #[error(transparent)]
+    Scalar(#[from] ScalarError),
+    #[error(transparent)]
     Programs(#[from] ProgramRegisteredTwice),
     #[error("the backend kept no root image of the frame")]
     NoRootImage,
@@ -86,12 +89,12 @@ fn registered_programs() -> Result<ProgramLayer, ProgramRegisteredTwice> {
             ProgramBodies::<Tint> {
                 wgsl: "",
                 reference: |base, additions, _| {
-                    WorkingPixel::new([0, 1, 2, 3].map(|channel| {
+                    Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| {
                         let added: f64 = (additions.iter())
                             .map(|addition| f64::from(addition[channel]))
                             .sum();
                         f64::from(base[channel]) + added
-                    }))
+                    }))?)
                 },
             },
         );
@@ -99,14 +102,14 @@ fn registered_programs() -> Result<ProgramLayer, ProgramRegisteredTwice> {
             registered,
             ProgramBodies::<Gain> {
                 wgsl: "",
-                reference: |gains, _, site| WorkingPixel::new(gain(gains, site.input())),
+                reference: |gains, _, site| Ok(WorkingPixel::new(gain(gains, site.input()))?),
             },
         );
         register_program(
             registered,
             ProgramBodies::<LayerGain> {
                 wgsl: "",
-                reference: |gains, _, site| WorkingPixel::new(gain(gains, site.input())),
+                reference: |gains, _, site| Ok(WorkingPixel::new(gain(gains, site.input()))?),
             },
         );
         register_program(

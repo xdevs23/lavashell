@@ -5,7 +5,7 @@ use crate::test_error::TestError;
 use lavashell_core::prelude::*;
 use lavashell_core::shape::{Corners, RoundedRect};
 use lavashell_draw::{
-    DrawError, Program, ProgramBodies, ProgramId, ProgramRegisteredTwice, ReadsCoverage,
+    Program, ProgramBodies, ProgramError, ProgramId, ProgramRegisteredTwice, ReadsCoverage,
     ReadsLayer, WorkingPixel, narrow_f64_to_f32,
 };
 
@@ -36,7 +36,7 @@ impl Program for Fade {
 const TINTED: ShaderFillId = ShaderFillId(11);
 const FADED: SourceFilterId = SourceFilterId(12);
 
-fn decode_tint(parameters: &[f64], _size_is_not_read: Size) -> Result<[f32; 4], DrawError> {
+fn decode_tint(parameters: &[f64], _size_is_not_read: Size) -> Result<[f32; 4], ProgramError> {
     match parameters {
         &[red, green, blue, alpha] => Ok([
             narrow_f64_to_f32(red * alpha)?,
@@ -44,22 +44,22 @@ fn decode_tint(parameters: &[f64], _size_is_not_read: Size) -> Result<[f32; 4], 
             narrow_f64_to_f32(blue * alpha)?,
             narrow_f64_to_f32(alpha)?,
         ]),
-        _ => Err(DrawError::ProgramParameters {
-            program: ProgramId::of::<Tint>(),
-            expected: 4,
-            found: parameters.len(),
-        }),
+        _ => Err(ProgramError::parameters(
+            ProgramId::of::<Tint>(),
+            4,
+            parameters.len(),
+        )),
     }
 }
 
-fn decode_fade(parameters: &[f64]) -> Result<[f32; 1], DrawError> {
+fn decode_fade(parameters: &[f64]) -> Result<[f32; 1], ProgramError> {
     match parameters {
         &[amount] => Ok([narrow_f64_to_f32(amount)?]),
-        _ => Err(DrawError::ProgramParameters {
-            program: ProgramId::of::<Fade>(),
-            expected: 1,
-            found: parameters.len(),
-        }),
+        _ => Err(ProgramError::parameters(
+            ProgramId::of::<Fade>(),
+            1,
+            parameters.len(),
+        )),
     }
 }
 
@@ -68,7 +68,7 @@ fn add_tint(shaders: &mut Shaders) {
         TINTED,
         ProgramBodies::<Tint> {
             wgsl: "",
-            reference: |tint, _no_elements, _site| WorkingPixel::new(tint.map(f64::from)),
+            reference: |tint, _no_elements, _site| Ok(WorkingPixel::new(tint.map(f64::from))?),
         },
         decode_tint,
     );
@@ -79,7 +79,7 @@ fn add_glow(shaders: &mut Shaders, id: ShaderFillId) {
         id,
         ProgramBodies::<Glow> {
             wgsl: "",
-            reference: |glow, _no_elements, _site| WorkingPixel::new(glow.map(f64::from)),
+            reference: |glow, _no_elements, _site| Ok(WorkingPixel::new(glow.map(f64::from))?),
         },
         decode_tint,
     );
@@ -92,7 +92,9 @@ fn add_fade(shaders: &mut Shaders) {
             wgsl: "",
             reference: |&[amount], _no_elements, site| {
                 let input = site.input().channels();
-                WorkingPixel::new(input.map(|channel| channel * f64::from(amount)))
+                Ok(WorkingPixel::new(
+                    input.map(|channel| channel * f64::from(amount)),
+                )?)
             },
         },
         decode_fade,
@@ -173,7 +175,7 @@ fn two_shader_fills_of_one_program_with_other_wgsl_build_no_painter() {
         ShaderFillId(13),
         ProgramBodies::<Tint> {
             wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }",
-            reference: |_tint, _no_elements, _site| WorkingPixel::new([1.0; 4]),
+            reference: |_tint, _no_elements, _site| Ok(WorkingPixel::new([1.0; 4])?),
         },
         decode_tint,
     );

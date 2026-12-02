@@ -2,7 +2,6 @@
 use crate::{Error, ThemeChoice};
 use clap::{ArgMatches, Args, Command, parser::ValueSource};
 use lavashell::prelude::*;
-use lavashell::renderer::DamageMode;
 use std::{
     ffi::{OsStr, OsString},
     time::Duration,
@@ -85,9 +84,9 @@ impl ExampleArguments {
             .text_transfers()
             .preference_overrides(self.preference_overrides());
         if self.inherited.full_redraw {
-            app = app.damage(DamageMode::Whole).configure_painter(|painter| {
-                painter.set_packet_caching(lavashell::renderer::PacketCaching::Disabled);
-            });
+            app = app
+                .damage(DamageMode::Whole)
+                .packet_caching(PacketCaching::Disabled);
         }
         Ok(match self.exit_after {
             Some(duration) => app.exit_after(duration),

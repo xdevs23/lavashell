@@ -2,7 +2,10 @@
 use crate::bridge::BridgeError;
 use crate::program_registrations::ProgramRegistrations;
 use lavashell_core::prelude::{SourceFilter, SourceFilterId};
-use lavashell_draw::{DrawError, LayerProgramCall, Program, ProgramCall, ProgramLayer, ReadsLayer};
+use lavashell_draw::{
+    DrawError, LayerProgramCall, Program, ProgramCall, ProgramError, ProgramLayer, ReadsLayer,
+    draw_error_from_program,
+};
 use lavashell_store::Store;
 use std::sync::Arc;
 
@@ -33,13 +36,18 @@ impl SourceFilters {
 pub(crate) fn register_source_filter<P: Program<Reads = ReadsLayer>>(
     registered: &mut Store,
     id: SourceFilterId,
-    decode: fn(&[f64]) -> Result<P::Parameters, DrawError>,
+    decode: fn(&[f64]) -> Result<P::Parameters, ProgramError>,
 ) {
     FilterRegistrations::register::<P>(
         registered,
         id,
         Arc::new(move |parameters| {
-            Ok(ProgramCall::<P>::new(decode(parameters)?, [], ReadsLayer).into())
+            Ok(ProgramCall::<P>::new(
+                decode(parameters).map_err(draw_error_from_program)?,
+                [],
+                ReadsLayer,
+            )
+            .into())
         }),
     );
 }

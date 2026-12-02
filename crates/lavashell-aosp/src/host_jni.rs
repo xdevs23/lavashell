@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::Error;
+use crate::JavaObjectError;
 use crate::animator_scale::AnimatorScaleReading;
-use crate::error::ensure_no_exception;
 use crate::gestures::GestureReading;
+use crate::java_object_error::ensure_no_exception;
 use crate::layout_direction::LayoutDirectionReading;
 use crate::output::{DisplayReading, HostDisplay};
 use crate::settings::{ConfigurationReading, HostConfiguration};
@@ -29,28 +29,31 @@ const UNSET_ANIMATOR_DURATION_SCALE: jfloat = 1.0;
 const FONT_SCALE_CONVERTER_TABLE_SIZES: [jfloat; 9] =
     [8.0, 10.0, 12.0, 14.0, 18.0, 20.0, 24.0, 30.0, 100.0];
 
-pub fn display_of(env: &mut Env<'_>, context: &JObject<'_>) -> Result<HostDisplay, Error> {
+pub fn display_of(
+    env: &mut Env<'_>,
+    context: &JObject<'_>,
+) -> Result<HostDisplay, JavaObjectError> {
     ensure_no_exception(env)?;
-    HostDisplay::try_from(read_display(env, context).map_err(Error::ReadDisplay)?)
+    HostDisplay::try_from(read_display(env, context).map_err(JavaObjectError::ReadDisplay)?)
 }
 
 pub fn configuration_of(
     env: &mut Env<'_>,
     context: &JObject<'_>,
-) -> Result<HostConfiguration, Error> {
+) -> Result<HostConfiguration, JavaObjectError> {
     ensure_no_exception(env)?;
-    let reading = read_configuration(env, context).map_err(Error::ReadConfiguration)?;
+    let reading = read_configuration(env, context).map_err(JavaObjectError::ReadConfiguration)?;
     Ok(HostConfiguration::from(reading))
 }
 
 pub fn cache_directory_of(
     env: &mut Env<'_>,
     context: &JObject<'_>,
-) -> Result<Option<PathBuf>, Error> {
+) -> Result<Option<PathBuf>, JavaObjectError> {
     ensure_no_exception(env)?;
     (read_cache_directory(env, context))
         .map(|directory| directory.map(PathBuf::from))
-        .map_err(Error::ReadCacheDirectory)
+        .map_err(JavaObjectError::ReadCacheDirectory)
 }
 
 fn read_cache_directory(
@@ -83,12 +86,12 @@ fn read_cache_directory(
 pub fn animation_speed_of(
     env: &mut Env<'_>,
     context: &JObject<'_>,
-) -> Result<AnimationSpeed, Error> {
+) -> Result<AnimationSpeed, JavaObjectError> {
     ensure_no_exception(env)?;
-    let reading = read_animator_scale(env, context).map_err(Error::ReadAnimatorScale)?;
+    let reading = read_animator_scale(env, context).map_err(JavaObjectError::ReadAnimatorScale)?;
     reading
         .animation_speed()
-        .map_err(Error::ConvertAnimatorDurationScale)
+        .map_err(JavaObjectError::ConvertAnimatorDurationScale)
 }
 
 fn read_animator_scale(

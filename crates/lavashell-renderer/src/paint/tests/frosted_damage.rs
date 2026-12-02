@@ -47,10 +47,10 @@ fn stripes(d: &mut Drawing<'_>, size: Size) {
 
 fn frosted_wallpaper(size: Size) -> Result<Node, TestError> {
     let frost = Backdrop::blur(3.dp())?;
-    let commands = drawn_commands(size, |d| {
+    let commands = drawn_commands(size, move |d| {
         stripes(d, size);
         d.backdrop(Rect::from_size(size), frost);
-    });
+    })?;
     Ok(Node::Leaf(packet(commands)?))
 }
 
@@ -139,14 +139,14 @@ fn a_change_under_a_frosted_backdrop_repaints_like_a_fresh_frame_and_counts_the_
 -> Result<(), TestError> {
     let size = screen()?.size();
     let frost = Backdrop::blur(3.dp())?;
-    let frosted = drawn_commands(size, |d| d.backdrop(Rect::from_size(size), frost));
+    let frosted = drawn_commands(size, move |d| d.backdrop(Rect::from_size(size), frost))?;
     let repainted = repaint_each(vec![
         vec![
             insert(
                 WALLPAPER,
                 None,
                 0,
-                Node::Leaf(packet(drawn_commands(size, |d| stripes(d, size)))?),
+                Node::Leaf(packet(drawn_commands(size, move |d| stripes(d, size))?)?),
             ),
             insert(SQUARE, None, 1, Node::Leaf(square(0x00ff_ffff)?)),
             insert(FROST, None, 2, Node::Leaf(packet(frosted)?)),
@@ -176,10 +176,10 @@ fn a_frosted_panel_faded_from_half_to_nothing_and_back_repaints_like_a_fresh_fra
     let size = screen()?.size();
     let frost = Backdrop::blur(3.dp())?;
     let panel = Rect::new(80.dp(), 30.dp(), 60.dp(), 50.dp());
-    let faded_panel = drawn_commands(size, |d| {
+    let faded_panel = drawn_commands(size, move |d| {
         d.backdrop(panel, frost);
         d.fill(panel, Color::rgba(0x00f0_f0f0, 0x60));
-    });
+    })?;
     let opacity = |opacity: f64| Change::SetSlot {
         id: SceneNodeId(FADE),
         slot: SlotChange::Opacity(Slot::Value(opacity)),
@@ -194,7 +194,7 @@ fn a_frosted_panel_faded_from_half_to_nothing_and_back_repaints_like_a_fresh_fra
                 WALLPAPER,
                 None,
                 0,
-                Node::Leaf(packet(drawn_commands(size, |d| stripes(d, size)))?),
+                Node::Leaf(packet(drawn_commands(size, move |d| stripes(d, size))?)?),
             ),
             insert(FADE, None, 1, Node::Group(half.into())),
             insert(PANEL, Some(FADE), 0, Node::Leaf(packet(faded_panel)?)),

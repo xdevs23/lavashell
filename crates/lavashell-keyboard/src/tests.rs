@@ -5,7 +5,9 @@ use crate::*;
 use icu_locale_core::LanguageIdentifier;
 use icu_locale_core::subtags::language;
 use lavashell_core::accessibility::AccessibleNode;
+use lavashell_core::keyboard::Key;
 use lavashell_core::prelude::*;
+use lavashell_core::view::frame_into_at;
 use lavashell_keyboard_layout::{Letters, Rows};
 use lavashell_test_fixtures::{
     DOUBLE_PRESS, FrameFailure, LONG_PRESS, REPEAT_DELAY, REPEAT_INTERVAL, WithoutFailures,
@@ -282,7 +284,8 @@ fn frame_at(view: &mut View, scene: &mut Scene, time: Duration) -> Result<(), Te
         ..FrameTime::default()
     };
     let viewport = Viewport::new(SCREEN, Density::ONE);
-    (view.frame_into_at(
+    (frame_into_at(
+        view,
         viewport,
         &mut HalfEmPerByteMetrics,
         timing,

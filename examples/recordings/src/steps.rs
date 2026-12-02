@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::frame_recorder::record;
 use crate::{Error, RenderCpuTimes};
-use lavashell::core::frame::FrameTime;
-use lavashell::core::surface::SurfaceId;
 use lavashell::prelude::*;
 use lavashell_test_platform::{
     FrameInterval, HostInput, HostScript, Pace, PacedLinks, RecordedFrame, is_at_rest,

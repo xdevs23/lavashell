@@ -73,7 +73,7 @@ impl Painter<'_> {
     pub(super) fn store(self, pixel: WorkingPixel) -> Result<WorkingPixel, DrawError> {
         match self.precision {
             ReferencePrecision::ExactF64 => Ok(pixel),
-            ReferencePrecision::WorkingRgba16F => pixel.quantize_f16(),
+            ReferencePrecision::WorkingRgba16F => Ok(pixel.quantize_f16()?),
         }
     }
 

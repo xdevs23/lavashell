@@ -6,6 +6,7 @@ use crate::style::{BorderStyle, INTERACTION_STYLE, InteractionStyle, TooltipStyl
 use crate::ui::{DragInput, DragPhase, PointerButton};
 use crate::units::NonNegativeDp;
 use crate::view::fixture::input_time_at_millis;
+use crate::view::press_window_region;
 use crate::window::{
     WindowCapabilities, WindowControl, WindowGrab, WindowRegion, WindowRegionPress,
     WindowRequestQueue, WindowState,
@@ -361,7 +362,12 @@ fn a_press_on_a_display_only_node_with_a_tooltip_on_a_drag_region_moves_the_wind
     hover(&mut view, &"title")?;
     assert_eq!(shown_labels(&mut view)?, ["Title"]);
     let on_title = view.tagged_center(&"title")?;
-    let press = view.press_window_region(on_title, PointerButton::Primary, input_time_at_millis(0));
+    let press = press_window_region(
+        &mut view,
+        on_title,
+        PointerButton::Primary,
+        input_time_at_millis(0),
+    );
     assert_eq!(press, Some(WindowRegionPress::Grab(WindowGrab::Move)));
     Ok(())
 }

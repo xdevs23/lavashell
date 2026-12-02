@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use lavashell_core::view::frame_into_at;
 
 #[test]
 fn focused_keys_bubble_and_modifiers_reach_recycled_items() -> Result<(), TestError> {
@@ -90,8 +91,14 @@ fn animated_scroll_uses_presentation_time_and_recycling_remains_bounded() -> Res
     let size = Size::new(500.dp(), 400.dp());
     let viewport = Viewport::new(size, Density::ONE);
     let mut builder = SceneBuilder::default();
-    (view.frame_into_at(viewport, &mut HalfEmMetrics, frame(0), &mut builder))
-        .without_failures()?;
+    (frame_into_at(
+        &mut view,
+        viewport,
+        &mut HalfEmMetrics,
+        frame(0),
+        &mut builder,
+    ))
+    .without_failures()?;
     view.input(InputEvent::Scroll {
         at: Point::new(20.dp(), 20.dp()),
         delta: Point::new(Dp::ZERO, 300.dp()),
@@ -99,8 +106,14 @@ fn animated_scroll_uses_presentation_time_and_recycling_remains_bounded() -> Res
     assert!(view.needs_frame());
     let mut previous = Dp::ZERO;
     for ms in [8, 16, 33, 80, 160, 400, 900] {
-        (view.frame_into_at(viewport, &mut HalfEmMetrics, frame(ms), &mut builder))
-            .without_failures()?;
+        (frame_into_at(
+            &mut view,
+            viewport,
+            &mut HalfEmMetrics,
+            frame(ms),
+            &mut builder,
+        ))
+        .without_failures()?;
         let offset = recycler.scroll.offset();
         assert!(offset >= previous && offset <= 300.dp());
         assert!(recycler.stats().holders <= 3 * 11);

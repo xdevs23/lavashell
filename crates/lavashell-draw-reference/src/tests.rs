@@ -6,8 +6,8 @@ use lavashell_draw::{
     FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group,
     HostTarget, HuePath, InterpolationSpace, OutputColorSpace, Paint, PathCommand, PathContour,
     PathData, PixelBuffer, PixelExtent, PixelRect, PositiveScalar, ReadbackPixels, ReadbackRequest,
-    RoundedRect, RoundedShadow, ShadowInterior, TimingLabel, UnitInterval, UntimedPasses,
-    VectorPoint, WorkingColor, WorkingImage, register_backend, select_backend,
+    RoundedRect, RoundedShadow, ScalarError, ShadowInterior, TimingLabel, UnitInterval,
+    UntimedPasses, VectorPoint, WorkingColor, WorkingImage, register_backend, select_backend,
 };
 use lavashell_store::{ContenderRank, ProbeOutcome, SelectionError, Store};
 use std::sync::Arc;
@@ -23,6 +23,8 @@ mod retained_leaves;
 enum ReferenceTestFailure {
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Scalar(#[from] ScalarError),
     #[error("the selection did not find a ready backend")]
     Selection(#[from] SelectionError<DrawError>),
     #[error("the frame does not contain the pixels requested with {0:?}")]

@@ -3,7 +3,7 @@ use super::*;
 use crate::caches::FrameCaches;
 use lavashell_draw::{
     ExternalAlpha, ExternalColor, ExternalImageId, ImageFilter, ImageHandle, ImageSampling,
-    ImageSource, PixelExtent, SampledTransfer,
+    ImageSource, PixelExtent, SampledTransfer, ScalarError,
 };
 use std::sync::Arc;
 
@@ -180,7 +180,10 @@ fn a_position_that_is_no_number_fails_instead_of_reading_the_first_texel()
             AffineTransform::IDENTITY,
         )?;
         assert!(
-            matches!(sampler.sample(f64::NAN, 0.5), Err(DrawError::NotFinite(_))),
+            matches!(
+                sampler.sample(f64::NAN, 0.5),
+                Err(DrawError::Scalar(ScalarError::NotFinite(_)))
+            ),
             "{sampling:?}"
         );
     }

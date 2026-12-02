@@ -3,7 +3,7 @@ use super::*;
 use lavashell_core::effects::{ShaderFill, ShaderFillId};
 use lavashell_core::shape::{Corners, RoundedRect};
 use lavashell_draw::{
-    DrawError as ProgramError, Program, ProgramBodies, ProgramId, ReadsCoverage, narrow_f64_to_f32,
+    DrawError, Program, ProgramBodies, ProgramError, ProgramId, ReadsCoverage, narrow_f64_to_f32,
 };
 use lavashell_renderer::{DrawFailure, Shaders};
 use lavashell_store::{ProbeFailure, SelectionError};
@@ -32,11 +32,11 @@ fn decode_tint(parameters: &[f64], _size_is_not_read: Size) -> Result<[f32; 4], 
             narrow_f64_to_f32(blue)?,
             1.0,
         ]),
-        _ => Err(ProgramError::ProgramParameters {
-            program: ProgramId::of::<Tint>(),
-            expected: 3,
-            found: parameters.len(),
-        }),
+        _ => Err(ProgramError::parameters(
+            ProgramId::of::<Tint>(),
+            3,
+            parameters.len(),
+        )),
     }
 }
 
@@ -47,7 +47,7 @@ fn registered_with_tint(wgsl: &'static str) -> Store {
         ProgramBodies::<Tint> {
             wgsl,
             reference: |&[red, green, blue, alpha], _no_elements, _site| {
-                WorkingPixel::new([red, green, blue, alpha].map(f64::from))
+                Ok(WorkingPixel::new([red, green, blue, alpha].map(f64::from))?)
             },
         },
         decode_tint,
@@ -153,7 +153,7 @@ fn a_renderer_with_a_shader_that_does_not_compile_fails_to_start_with_the_failur
             probed,
             [ProbeFailure {
                 name: lavashell_draw_vulkan::BACKEND_NAME,
-                error: ProgramError::BackendFailed {
+                error: DrawError::BackendFailed {
                     backend: lavashell_draw_vulkan::BACKEND_NAME,
                     ..
                 },

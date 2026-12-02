@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 use lavashell::prelude::*;
+use lavashell_core::scene::DrawCommand;
+use lavashell_example_recordings::testing::{Shaping, control, drag, node, press_and_release};
 use lavashell_example_recordings::{RecordedFrame, Start, Steps, capture_path, write_first_frames};
-use lavashell_example_support::testing::{Shaping, control, drag, press_and_release};
-use lavashell_example_support::{ThemeChoice, default_app, node};
+use lavashell_example_support::{ThemeChoice, default_app};
 use lavashell_motion::{CopyKey, Error as MotionError, Tag, app, copy, model::Demo, ui::WINDOW};
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 

@@ -5,6 +5,7 @@ use lavashell_core::animation::SpringError;
 use lavashell_core::frame::FrameTime;
 use lavashell_core::ui::{NodeTag, ViewTag};
 use lavashell_core::view::{CompositionError, press_and_release_at};
+use lavashell_core::view::{frame_into, frame_into_at};
 use lavashell_test_fixtures::{FrameFailure, RecordedScene, WithoutFailures};
 use std::iter::repeat_n;
 use std::time::Duration;
@@ -55,7 +56,7 @@ pub(crate) fn render(
     viewport: Viewport,
     text: &mut impl TextMeasurer,
 ) -> Result<(), FrameFailure> {
-    (view.frame_into(viewport, text, &mut SceneBuilder::default())).without_failures()
+    (frame_into(view, viewport, text, &mut SceneBuilder::default())).without_failures()
 }
 
 fn frame_at(
@@ -70,7 +71,7 @@ fn frame_at(
         presentation: time,
         ..FrameTime::default()
     };
-    (view.frame_into_at(viewport, &mut HalfEmMetrics, timing, scene)).without_failures()
+    (frame_into_at(view, viewport, &mut HalfEmMetrics, timing, scene)).without_failures()
 }
 
 fn named<'a>(view: &'a View, name: &str) -> Result<&'a AccessibleNode, TestError> {

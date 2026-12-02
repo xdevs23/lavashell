@@ -9,22 +9,12 @@ use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("cannot read the font file {}", path.display())]
-    ReadFont {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
     #[error("the {font} does not contain a font face")]
     ReadFontFace {
         font: RegisteredFont,
         #[source]
         source: Box<lavashell_draw_fonts::FontError>,
     },
-    #[error("a font is registered twice under the alias {0}")]
-    DuplicateFontAlias(String),
-    #[error("the font alias {alias} is registered with an empty list of font files")]
-    NoFontFiles { alias: String },
     #[error("the effect {0:?} is registered twice")]
     DuplicateEffect(EffectId),
     #[error("the effect {0:?} that the renderer draws its scenes with is not registered")]
@@ -54,10 +44,8 @@ pub enum Error {
 impl NamesNextStep for Error {
     fn next_step(&self) -> NextStep {
         match self {
-            Self::ReadFont { .. } | Self::ReadFontFace { .. } => NextStep::ReplaceTheFontFile,
-            Self::DuplicateFontAlias(_)
-            | Self::NoFontFiles { .. }
-            | Self::DuplicateEffect(_)
+            Self::ReadFontFace { .. } => NextStep::ReplaceTheFontFile,
+            Self::DuplicateEffect(_)
             | Self::UnregisteredEffect(_)
             | Self::DuplicateSourceFilter(_)
             | Self::DuplicateShaderFill(_)
@@ -69,6 +57,29 @@ impl NamesNextStep for Error {
             | Self::Plan(failure) => failure.next_step(),
             Self::ReadPrograms(failure) => failure.next_step(),
             Self::Several(failures) => failures.next_step(),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum FontRegistrationError {
+    #[error("cannot read the font file {}", path.display())]
+    ReadFont {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("a font is registered twice under the alias {0}")]
+    DuplicateFontAlias(String),
+    #[error("the font alias {alias} is registered with an empty list of font files")]
+    NoFontFiles { alias: String },
+}
+
+impl NamesNextStep for FontRegistrationError {
+    fn next_step(&self) -> NextStep {
+        match self {
+            Self::ReadFont { .. } => NextStep::ReplaceTheFontFile,
+            Self::DuplicateFontAlias(_) | Self::NoFontFiles { .. } => NextStep::ReportTheFailure,
         }
     }
 }
@@ -131,18 +142,13 @@ mod tests {
         none.add(Ok(()));
         assert!(none.into_result().is_ok());
         let mut one = FailureList::default();
-        one.add(Err(Error::DuplicateFontAlias("mono".to_owned())));
-        assert!(matches!(
-            one.into_result(),
-            Err(Error::DuplicateFontAlias(_))
-        ));
+        one.add(Err(Error::DuplicateEffect(EffectId(1))));
+        assert!(matches!(one.into_result(), Err(Error::DuplicateEffect(_))));
         let mut several = FailureList::default();
-        several.push(Error::DuplicateFontAlias("mono".to_owned()));
+        several.push(Error::DuplicateEffect(EffectId(1)));
         several.push(Error::Several(vec![
-            Error::DuplicateFontAlias("sans".to_owned()),
-            Error::NoFontFiles {
-                alias: "sans".to_owned(),
-            },
+            Error::DuplicateEffect(EffectId(2)),
+            Error::DuplicateSourceFilter(SourceFilterId(3)),
         ]));
         let Err(Error::Several(errors)) = several.into_result() else {
             return Err(TestError::Unexpected("several failures"));
@@ -150,9 +156,9 @@ mod tests {
         assert!(matches!(
             errors.as_slice(),
             [
-                Error::DuplicateFontAlias(_),
-                Error::DuplicateFontAlias(_),
-                Error::NoFontFiles { .. }
+                Error::DuplicateEffect(EffectId(1)),
+                Error::DuplicateEffect(EffectId(2)),
+                Error::DuplicateSourceFilter(SourceFilterId(3))
             ]
         ));
         Ok(())
@@ -161,10 +167,8 @@ mod tests {
     #[test]
     fn several_errors_take_the_next_step_of_their_failures() {
         let failures = vec![
-            Error::NoFontFiles {
-                alias: "sans".to_owned(),
-            },
-            Error::DuplicateFontAlias("sans".to_owned()),
+            Error::DuplicateSourceFilter(SourceFilterId(3)),
+            Error::DuplicateEffect(EffectId(2)),
         ];
         let step = failures.next_step();
         assert_eq!(Error::Several(failures).next_step(), step);

@@ -4,6 +4,7 @@ use crate::observers::Observers;
 use crate::test_error::TestResult;
 use lavashell_core::prelude::*;
 use lavashell_core::surface::SurfaceId;
+use lavashell_core::view::frame_into;
 use lavashell_core::view::{ComponentFailure, Failures};
 use lavashell_test_fixtures::{FrameFailure, NoText};
 use log::SetLoggerError;
@@ -56,7 +57,7 @@ fn failed_frame() -> TestResult<Failures> {
     });
     let viewport = Viewport::new(Size::new(10.dp(), 10.dp()), Density::ONE);
     let mut scene = SceneBuilder::default();
-    let frame = view.frame_into(viewport, &mut NoText, &mut scene);
+    let frame = frame_into(&mut view, viewport, &mut NoText, &mut scene);
     Ok(frame.map_err(FrameFailure::Frame)?)
 }
 

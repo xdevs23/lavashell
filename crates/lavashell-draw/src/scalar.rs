@@ -1,5 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
+use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
+pub enum ScalarError {
+    #[error("value {0} is not finite")]
+    NotFinite(f64),
+    #[error("value {value} overflows f32")]
+    NarrowingOverflow { value: f64 },
+    #[error("value {value} overflows a 16-bit float")]
+    HalfFloatOverflow { value: f64 },
+}
+
+impl NamesNextStep for ScalarError {
+    fn next_step(&self) -> NextStep {
+        NextStep::ChangeTheScene
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub struct FiniteScalar(f64);
@@ -11,7 +28,7 @@ impl FiniteScalar {
         if value.is_finite() {
             Ok(Self(value))
         } else {
-            Err(DrawError::NotFinite(value))
+            Err(ScalarError::NotFinite(value).into())
         }
     }
 
@@ -92,11 +109,11 @@ impl UnitInterval {
     }
 }
 
-pub(crate) fn require_finite<const COUNT: usize>(values: [f64; COUNT]) -> Result<(), DrawError> {
+pub(crate) fn require_finite<const COUNT: usize>(values: [f64; COUNT]) -> Result<(), ScalarError> {
     values
         .into_iter()
         .find(|value| !value.is_finite())
-        .map_or(Ok(()), |value| Err(DrawError::NotFinite(value)))
+        .map_or(Ok(()), |value| Err(ScalarError::NotFinite(value)))
 }
 
 pub(crate) const SMALLEST_F64_STEPPING_BY_ONE: f64 = 4_503_599_627_370_496.0;
@@ -115,9 +132,9 @@ const F32_FRACTION_BITS: u32 = f32::MANTISSA_DIGITS - 1;
 const F64_EXPONENT_MASK: u64 = 0x7ff;
 const F32_INFINITY_BITS: u32 = 0x7f80_0000;
 
-pub fn narrow_f64_to_f32(value: f64) -> Result<f32, DrawError> {
+pub fn narrow_f64_to_f32(value: f64) -> Result<f32, ScalarError> {
     if !value.is_finite() {
-        return Err(DrawError::NotFinite(value));
+        return Err(ScalarError::NotFinite(value));
     }
     let bits = value.to_bits();
     let sign = u32::from(value.is_sign_negative()) << 31;
@@ -144,7 +161,7 @@ pub fn narrow_f64_to_f32(value: f64) -> Result<f32, DrawError> {
         .and_then(|narrowed| u32::try_from(narrowed).ok())
         .filter(|&narrowed| narrowed < F32_INFINITY_BITS)
         .map(|narrowed| f32::from_bits(sign | narrowed))
-        .ok_or(DrawError::ScalarNarrowingOverflow { value })
+        .ok_or(ScalarError::NarrowingOverflow { value })
 }
 
 fn round_half_to_even(significand: u64, shift: u32) -> u64 {

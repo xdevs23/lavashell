@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use lavashell_core::transfer::Cancellation;
+use lavashell_core::view::frame_into;
 use std::{cell::Cell, rc::Rc};
 
 fn native_source(adapter: &TextTransfers, view: &mut View) -> Result<DragRequest, TestError> {
@@ -64,7 +65,7 @@ fn correlated_native_detour_moves_duplicate_range_once_and_finish_does_not_delet
         );
     });
     let mut scene = RecordedScene::default();
-    (view.frame_into(FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
+    (frame_into(&mut view, FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
     assert!(!scene.changes().is_empty());
     let mut adapter = TextTransfers::default();
     let mut request = native_source(&adapter, &mut view)?;
@@ -107,7 +108,7 @@ fn equal_foreign_text_without_native_correlation_does_not_move_active_source()
             ..
         } = editor()?;
         text.set("abc abc xyz".to_string());
-        (view.frame_into(FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
+        (frame_into(&mut view, FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
         assert!(!scene.changes().is_empty());
         let mut adapter = TextTransfers::default();
         let mut request = native_source(&adapter, &mut view)?;
@@ -158,7 +159,7 @@ fn cancelled_correlated_source_rejects_receipt_without_deleting_or_inserting()
         ..
     } = editor()?;
     text.set("abc abc xyz".to_string());
-    (view.frame_into(FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
+    (frame_into(&mut view, FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
     assert!(!scene.changes().is_empty());
     let mut adapter = TextTransfers::default();
     let mut request = native_source(&adapter, &mut view)?;
@@ -195,7 +196,7 @@ fn correlated_native_self_range_receipt_is_a_noop_including_source_finish() -> R
         ..
     } = editor()?;
     text.set("abc abc xyz".to_string());
-    (view.frame_into(FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
+    (frame_into(&mut view, FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
     assert!(!scene.changes().is_empty());
     let mut adapter = TextTransfers::default();
     let mut request = native_source(&adapter, &mut view)?;
@@ -227,7 +228,7 @@ fn cancelled_correlated_source_also_rejects_receipt_in_another_window() -> Resul
         ..
     } = editor()?;
     text.set("abc abc xyz".to_string());
-    (origin.frame_into(FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
+    (frame_into(&mut origin, FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
     assert!(!scene.changes().is_empty());
     let Editor {
         view: mut destination,

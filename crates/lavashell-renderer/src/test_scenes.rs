@@ -4,6 +4,7 @@ use crate::text::Shaper;
 use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::{Change, Content, Node, Packet, SceneNodeId, SceneTree};
 use lavashell_core::surface::SurfaceId;
+use lavashell_core::view::frame_into;
 use lavashell_test_fixtures::{WithoutFailures, show_all};
 use std::time::Duration;
 
@@ -62,7 +63,12 @@ pub fn framed_commands(
     shaper: &mut Shaper,
 ) -> Result<Vec<DrawCommand>, TestError> {
     let mut builder = SceneBuilder::default();
-    (view.frame_into(viewport, &mut shaper.surface(TEST_SURFACE), &mut builder))
-        .without_failures()?;
+    (frame_into(
+        view,
+        viewport,
+        &mut shaper.surface(TEST_SURFACE),
+        &mut builder,
+    ))
+    .without_failures()?;
     Ok(commands(&builder.snapshot()))
 }

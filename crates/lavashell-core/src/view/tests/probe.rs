@@ -3,6 +3,7 @@ use super::*;
 use crate::geometry::{Axis, Color, Viewport};
 use crate::scene::TextStyle;
 use crate::units::NumberError;
+use crate::view::measure_size_that_fits;
 
 pub(super) const WINDOW: Viewport =
     Viewport::new(Size::new(Dp::new(600.0), Dp::new(400.0)), Density::ONE);
@@ -21,7 +22,7 @@ fn probe(compose: impl FnMut(&mut Ui) + 'static, proposal: Proposal) -> Result<S
     let mut scene = Scene::default();
     let mut view = View::new(crate::platform::fixture::facts(), compose);
     advance_with(&mut scene, &mut view, WINDOW, &mut Wrapping)?;
-    Ok(view.size_that_fits(proposal, &mut Wrapping)?)
+    Ok(measure_size_that_fits(&mut view, proposal, &mut Wrapping)?)
 }
 
 fn settings_row(ui: &mut Ui) {
@@ -251,7 +252,7 @@ fn a_scoped_component_is_measured_at_its_content_size_after_a_frame_cached_its_l
         height: None,
     };
     assert_eq!(
-        view.size_that_fits(open, &mut Wrapping),
+        measure_size_that_fits(&mut view, open, &mut Wrapping),
         Ok(Size::new(250.dp(), 30.dp()))
     );
     Ok(())
@@ -460,7 +461,7 @@ fn a_view_that_was_never_framed_is_composed_at_its_viewport() -> TestResult {
         height: None,
     };
     assert_eq!(
-        view.size_that_fits(open, &mut Wrapping),
+        measure_size_that_fits(&mut view, open, &mut Wrapping),
         Ok(Size::new(300.dp(), 10.dp()))
     );
     let mut plain = View::new(crate::platform::fixture::facts(), half_width);

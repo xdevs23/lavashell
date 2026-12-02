@@ -80,7 +80,7 @@ fn variant(name: impl Into<String>, drawing: impl Fn(&mut LeafDraft) + 'static) 
 }
 
 fn point(x: f64, y: f64) -> Result<VectorPoint, DrawError> {
-    VectorPoint::new(x, y)
+    Ok(VectorPoint::new(x, y)?)
 }
 
 fn bulging_square(left: f64, top: f64, side: f64) -> Result<PathData, DrawError> {

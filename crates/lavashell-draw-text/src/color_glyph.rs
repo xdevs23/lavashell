@@ -72,8 +72,10 @@ fn record_scope(
     Ok(())
 }
 
-const fn geometry(source: DrawError) -> ColorGlyphError {
-    ColorGlyphError::Geometry { source }
+fn geometry(source: impl Into<DrawError>) -> ColorGlyphError {
+    ColorGlyphError::Geometry {
+        source: source.into(),
+    }
 }
 
 #[cfg(test)]

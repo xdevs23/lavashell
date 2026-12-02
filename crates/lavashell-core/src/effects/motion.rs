@@ -8,6 +8,8 @@ use crate::shape::Corners;
 use crate::units::{FiniteDp, NonNegative, NonNegativeDp};
 
 mod brush;
+
+pub use brush::ColorStopParts;
 #[cfg(test)]
 mod tests;
 

@@ -3,6 +3,7 @@ use super::probe::{WINDOW, Wrapping};
 use super::*;
 use crate::geometry::{Axis, Color};
 use crate::scroll::ScrollState;
+use crate::view::measure_size_that_fits;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -130,7 +131,7 @@ fn a_probe_leaves_layout_paint_input_scrolling_and_measure_callbacks_as_they_wer
         width: Some(30.dp()),
         height: Some(50.dp()),
     };
-    let size = probed.view.size_that_fits(proposal, &mut Wrapping);
+    let size = measure_size_that_fits(&mut probed.view, proposal, &mut Wrapping);
     assert_eq!(size, Ok(Size::new(80.dp(), 130.dp())));
     assert_eq!(probed.measured.get(), measured);
     probed.assert_same(&plain);

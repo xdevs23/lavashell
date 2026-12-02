@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{
-    BackdropCellsError, DrawFailure, Error, FramePlanError, InputCellsError, OutlineError,
+    BackdropCellsError, DrawFailure, Error, FontRegistrationError, FramePlanError, InputCellsError,
+    OutlineError,
 };
 use lavashell_core::animation::{AnimationError, SpringError};
 use lavashell_core::prelude::{NumberError, PixelImageError};
@@ -20,6 +21,8 @@ pub enum TestError {
     #[error(transparent)]
     Renderer(#[from] Error),
     #[error(transparent)]
+    FontRegistration(#[from] FontRegistrationError),
+    #[error(transparent)]
     FramePlan(#[from] FramePlanError<Infallible>),
     #[error(transparent)]
     DrawFailure(#[from] DrawFailure),
@@ -33,6 +36,8 @@ pub enum TestError {
     Points(#[from] PointsError),
     #[error(transparent)]
     Drawing(#[from] lavashell_draw::DrawError),
+    #[error(transparent)]
+    Scalar(#[from] lavashell_draw::ScalarError),
     #[error(transparent)]
     Programs(#[from] lavashell_draw::ProgramRegisteredTwice),
     #[error(transparent)]

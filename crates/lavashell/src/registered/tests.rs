@@ -2,12 +2,12 @@
 use super::*;
 use crate::prelude::Size;
 use crate::shaders::{
-    DrawError, Pod, Program, ProgramBodies, ProgramId, ReadsCoverage, ReferenceBody, ShaderFillId,
-    WorkingPixel, Zeroable, narrow_f64_to_f32,
+    Pod, Program, ProgramBodies, ProgramError, ProgramId, ReadsCoverage, ReferenceBody,
+    ShaderFillId, WorkingPixel, Zeroable, narrow_f64_to_f32,
 };
 use lavashell_draw::{
-    AffineTransform, BoundProgram, ErasedProgramCall, ProgramCall, ProgramLayer, ProgramPlacement,
-    ProgramRegisteredTwice,
+    AffineTransform, BoundProgram, DrawError, ErasedProgramCall, ProgramCall, ProgramLayer,
+    ProgramPlacement, ProgramRegisteredTwice,
 };
 use lavashell_renderer::{RecordedProgram, Shaders};
 
@@ -15,6 +15,8 @@ use lavashell_renderer::{RecordedProgram, Shaders};
 enum ShaderTestFailure {
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Program(#[from] ProgramError),
     #[error(transparent)]
     Programs(#[from] ProgramRegisteredTwice),
     #[error("the ripple program reads the image below it")]
@@ -38,7 +40,9 @@ impl Program for Ripple {
 }
 
 const RIPPLE_REFERENCE: ReferenceBody<Ripple> = |parameters, _no_elements, _site| {
-    WorkingPixel::new([f64::from(parameters.tint * parameters.alpha); 4])
+    Ok(WorkingPixel::new(
+        [f64::from(parameters.tint * parameters.alpha); 4],
+    )?)
 };
 
 const RIPPLE: ProgramBodies<Ripple> = ProgramBodies {
@@ -49,17 +53,17 @@ const RIPPLE: ProgramBodies<Ripple> = ProgramBodies {
 fn decode_ripple(
     parameters: &[f64],
     _size_is_not_read: Size,
-) -> Result<RippleParameters, DrawError> {
+) -> Result<RippleParameters, ProgramError> {
     match parameters {
         &[tint, alpha] => Ok(RippleParameters {
             tint: narrow_f64_to_f32(tint)?,
             alpha: narrow_f64_to_f32(alpha)?,
         }),
-        _ => Err(DrawError::ProgramParameters {
-            program: ProgramId::of::<Ripple>(),
-            expected: 2,
-            found: parameters.len(),
-        }),
+        _ => Err(ProgramError::parameters(
+            ProgramId::of::<Ripple>(),
+            2,
+            parameters.len(),
+        )),
     }
 }
 

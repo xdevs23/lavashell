@@ -5,7 +5,8 @@ use crate::optics::{EncodedOptics, Optics, refracted};
 use bytemuck::{Pod, Zeroable};
 use lavashell_draw::{
     ContourField, DestinationBlur, DrawError, FlatSegment, NonNegativeScalar, Program, ProgramCall,
-    ProgramSite, ReadsDestination, WorkingPixel, narrow_f64_to_f32,
+    ProgramError, ProgramSite, ReadsDestination, WorkingPixel, narrow_f64_to_f32,
+    program_error_from_draw,
 };
 
 pub struct OutlineLens;
@@ -58,13 +59,14 @@ pub(crate) fn refract_through_outline(
     parameters: &OutlineLensParameters,
     segments: &[EncodedSegment],
     site: &ProgramSite<'_>,
-) -> Result<WorkingPixel, DrawError> {
+) -> Result<WorkingPixel, ProgramError> {
     let outline = ContourField::of_outward_segments(
         (segments.iter())
             .map(|segment| {
                 FlatSegment::new(segment.start.map(f64::from), segment.end.map(f64::from))
             })
-            .collect::<Result<_, _>>()?,
+            .collect::<Result<_, _>>()
+            .map_err(program_error_from_draw)?,
     );
     let local = site.local()?;
     let (x, y) = (local.x(), local.y());

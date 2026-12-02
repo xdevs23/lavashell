@@ -9,7 +9,7 @@ use icu_locale_core::{LanguageIdentifier, Locale};
 use lavashell_core::local::LocalReport;
 use lavashell_core::platform::{
     ANIMATION_SPEED, AnimationSpeed, COLOR_SCHEME, ColorScheme, FONT_ROLES, GestureThresholds,
-    LAYOUT_DIRECTION, LOCALES, LayoutDirection, SYSTEM_PALETTES, SystemPalettes,
+    LAYOUT_DIRECTION, LOCALES, LayoutDirection, SYSTEM_PALETTES, SystemPalettes, report_gestures,
 };
 use lavashell_core::preferences::{MOTION, MotionPreference, TEXT_SCALING, TextScaling};
 use lavashell_core::units::{Dp, Sp};
@@ -120,7 +120,7 @@ pub(crate) fn report_configuration(
     if let Some(layout_direction) = layout_direction {
         reports.report(LocalReport::value(&LAYOUT_DIRECTION, layout_direction));
     }
-    for report in gestures.into_iter().flat_map(GestureThresholds::reports) {
+    for report in gestures.into_iter().flat_map(report_gestures) {
         reports.report(report);
     }
     reports.report(LocalReport::value(&SYSTEM_PALETTES, Some(system_palettes)));

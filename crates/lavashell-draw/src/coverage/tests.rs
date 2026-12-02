@@ -309,7 +309,7 @@ fn largest_band_error(
 }
 
 fn point(x: f64, y: f64) -> Result<VectorPoint, DrawError> {
-    VectorPoint::new(x, y)
+    Ok(VectorPoint::new(x, y)?)
 }
 
 #[test]

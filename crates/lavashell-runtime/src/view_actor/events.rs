@@ -8,6 +8,7 @@ use lavashell_actor::Closed;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::surface::{SurfaceChange, SurfaceId};
 use lavashell_core::view::View;
+use lavashell_core::view::frame_into;
 use lavashell_error_chain::message_chain;
 use lavashell_platform::{
     AccessibilityEvent, AccessibilityRequest, OutputEvent, OutputId, PlatformEvent,
@@ -114,7 +115,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let show = |view: &mut View, viewport: Viewport| {
             let failed = |failures| observers.report_failures(id, failures);
             send_frame(view, scene.sink(id, None), failed, |view, sink| {
-                view.frame_into(viewport, &mut shaper.surface(id), sink)
+                frame_into(view, viewport, &mut shaper.surface(id), sink)
             })
         };
         let outcome = self

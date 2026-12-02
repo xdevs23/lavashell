@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::WorkingPixel;
 use crate::DrawError;
-use crate::scalar::SMALLEST_F64_STEPPING_BY_ONE;
+use crate::scalar::{SMALLEST_F64_STEPPING_BY_ONE, ScalarError};
 use half::f16;
 
 const F64_FRACTION_BITS: u32 = f64::MANTISSA_DIGITS - 1;
@@ -35,23 +35,23 @@ pub(crate) fn write_f16_texels(
     if representable {
         Ok(())
     } else {
-        first_unrepresentable(channels).map_or(Ok(()), Err)
+        first_unrepresentable(channels).map_or(Ok(()), |error| Err(error.into()))
     }
 }
 
-fn first_unrepresentable(channels: &[f64]) -> Option<DrawError> {
+pub(super) fn first_unrepresentable(channels: &[f64]) -> Option<ScalarError> {
     let not_finite = channels.iter().find(|value| !value.is_finite());
     not_finite
-        .map(|&value| DrawError::NotFinite(value))
+        .map(|&value| ScalarError::NotFinite(value))
         .or_else(|| {
             channels
                 .iter()
                 .find(|value| value.abs() >= SMALLEST_MAGNITUDE_ROUNDING_TO_INFINITY)
-                .map(|&value| DrawError::HalfFloatOverflow { value })
+                .map(|&value| ScalarError::HalfFloatOverflow { value })
         })
 }
 
-fn nearest_f16_bits(value: f64) -> u16 {
+pub(super) fn nearest_f16_bits(value: f64) -> u16 {
     let magnitude = value.abs();
     let bits = magnitude.to_bits();
     let subnormal =

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use lavashell_draw::{DrawError, FiniteScalar, NonNegativeScalar, PositiveScalar, VectorPoint};
+use lavashell_draw::{
+    DrawError, FiniteScalar, NonNegativeScalar, PositiveScalar, ScalarError, VectorPoint,
+};
 use lavashell_draw_fonts::{FaceStyle, FaceWeight, FontFace, FontSet, Slope, SystemFonts};
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -17,6 +19,8 @@ pub(crate) enum TestError {
     Missing(&'static str),
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Scalar(#[from] ScalarError),
     #[error(transparent)]
     Text(#[from] TextError),
     #[error(transparent)]

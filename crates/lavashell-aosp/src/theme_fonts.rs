@@ -79,8 +79,8 @@ pub(crate) trait ThemeFontProbe {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DrawnFamily {
-    pub name: String,
-    pub faces: Vec<FaceFile>,
+    pub(crate) name: String,
+    pub(crate) faces: Vec<FaceFile>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{ErasedProgramCall, Program, ProgramId, ProgramInput, ProgramReads};
+use super::{ErasedProgramCall, Program, ProgramError, ProgramId, ProgramInput, ProgramReads};
 use crate::DrawError;
 use crate::color::WorkingPixel;
 use crate::geometry::{AffineTransform, VectorPoint};
 use crate::image::WorkingImage;
+use crate::scalar::ScalarError;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_store::Store;
 use std::collections::BTreeMap;
@@ -25,7 +26,7 @@ impl ProgramPlacement {
         })
     }
 
-    fn local_at(self, x: u32, y: u32) -> Result<VectorPoint, DrawError> {
+    fn local_at(self, x: u32, y: u32) -> Result<VectorPoint, ScalarError> {
         let centre = |pixel: u32| f64::from(pixel) + 0.5;
         let (x, y) = (self.local_from_device).apply(centre(x), centre(y));
         VectorPoint::new(x, y)
@@ -40,7 +41,7 @@ pub struct ProgramSite<'input> {
 }
 
 impl ProgramSite<'_> {
-    pub fn local(&self) -> Result<VectorPoint, DrawError> {
+    pub fn local(&self) -> Result<VectorPoint, ScalarError> {
         self.placement.local_at(self.x, self.y)
     }
 
@@ -49,7 +50,7 @@ impl ProgramSite<'_> {
         self.input.pixel(self.x, self.y)
     }
 
-    pub fn input_at(&self, local: VectorPoint) -> Result<WorkingPixel, DrawError> {
+    pub fn input_at(&self, local: VectorPoint) -> Result<WorkingPixel, ScalarError> {
         let (x, y) = (self.placement.device_from_local).apply(local.x(), local.y());
         self.input.sample_linear(x, y)
     }
@@ -63,7 +64,7 @@ pub struct CoverageSite {
 }
 
 impl CoverageSite {
-    pub fn local(&self) -> Result<VectorPoint, DrawError> {
+    pub fn local(&self) -> Result<VectorPoint, ScalarError> {
         self.placement.local_at(self.x, self.y)
     }
 }
@@ -72,7 +73,7 @@ pub type ReferenceBody<P> = fn(
     &<P as Program>::Parameters,
     &[<P as Program>::Element],
     &<<P as Program>::Reads as ProgramReads>::Site<'_>,
-) -> Result<WorkingPixel, DrawError>;
+) -> Result<WorkingPixel, ProgramError>;
 
 pub struct ProgramBodies<P: Program> {
     pub wgsl: &'static str,
@@ -96,7 +97,7 @@ pub(crate) type InputReference<P> = fn(
     &<P as Program>::Parameters,
     &[<P as Program>::Element],
     &ProgramSite<'_>,
-) -> Result<WorkingPixel, DrawError>;
+) -> Result<WorkingPixel, ProgramError>;
 
 pub enum BoundProgram {
     Coverage(CoverageBody),
@@ -118,10 +119,10 @@ impl RegisteredProgram {
     fn of<P: Program>(ProgramBodies { wgsl, reference }: ProgramBodies<P>) -> Self {
         Self {
             wgsl,
-            input: P::Reads::INPUT,
+            input: <P::Reads as super::sealed::Reads>::INPUT,
             bind: Arc::new(move |call, placement| {
                 let (parameters, elements) = decode::<P>(call)?;
-                Ok(P::Reads::bound::<P>(
+                Ok(<P::Reads as super::sealed::Reads>::bound::<P>(
                     reference, parameters, elements, placement,
                 ))
             }),

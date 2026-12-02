@@ -30,7 +30,7 @@ fn screen(to_output: Affine) -> Result<Screen, TestError> {
     })
 }
 
-fn drawn(paint: impl FnOnce(&mut Drawing<'_>)) -> Result<Screen, TestError> {
+fn drawn(paint: impl Fn(&mut Drawing<'_>) + 'static) -> Result<Screen, TestError> {
     screen(Affine::IDENTITY)?.drawn(paint)
 }
 
@@ -146,7 +146,7 @@ fn every_blurring_effect_leaves_the_lens_sharp() -> Result<(), TestError> {
     for placement in placements() {
         let stripes_alone = screen(placement.to_output)?.drawn(stripes)?;
         for effect in effects {
-            let seen = screen(placement.to_output)?.drawn(|d| {
+            let seen = screen(placement.to_output)?.drawn(move |d| {
                 stripes(d);
                 d.backdrop(card().minus(lens()), effect);
             })?;
@@ -161,7 +161,7 @@ fn every_blurring_effect_leaves_the_lens_sharp() -> Result<(), TestError> {
 fn a_frosted_and_dimmed_card_shows_the_lens_sharp() -> Result<(), TestError> {
     let blur = Backdrop::blur(Dp::new(8.0))?;
     let stripes_alone = drawn(stripes)?;
-    let seen = drawn(|d| {
+    let seen = drawn(move |d| {
         stripes(d);
         d.backdrop(card().minus(lens()), blur);
         d.fill(card().minus(lens()), BLACK.with_alpha(0.3));
@@ -173,7 +173,7 @@ fn a_frosted_and_dimmed_card_shows_the_lens_sharp() -> Result<(), TestError> {
 fn a_backdrop_scaled_inside_its_leaf_blurs_as_wide_as_one_scaled_by_its_placement()
 -> Result<(), TestError> {
     let blur = Backdrop::blur(Dp::new(3.0))?;
-    let half_size = |d: &mut Drawing<'_>| {
+    let half_size = move |d: &mut Drawing<'_>| {
         EFFECT_STRIPES.fill_stripes(d, [Color::WHITE, BLACK]);
         d.backdrop(card(), blur);
     };
@@ -181,7 +181,7 @@ fn a_backdrop_scaled_inside_its_leaf_blurs_as_wide_as_one_scaled_by_its_placemen
     let size = EFFECT_SURFACE.pixel_size();
     let placed = Screen::new(size.width * 2, size.height * 2, doubled)?.drawn(half_size)?;
     let scaled_inside = Screen::new(size.width * 2, size.height * 2, Affine::IDENTITY)?
-        .drawn(|d| d.transformed(doubled, half_size))?;
+        .drawn(move |d| d.transformed(doubled, half_size))?;
     let differing = (placed.pixels().iter())
         .zip(scaled_inside.pixels())
         .filter(|(placed, scaled)| {
@@ -203,7 +203,7 @@ fn backdrops_on_other_shapes_blur_inside_the_shape() -> Result<(), TestError> {
         },
     )?;
     let one_round_corner = RoundedRect::new(panel(), Corners::new(20.dp(), 0.dp(), 0.dp(), 0.dp()));
-    let screen = drawn(|d| {
+    let screen = drawn(move |d| {
         stripes(d);
         d.material(
             one_round_corner,
@@ -226,19 +226,28 @@ fn stripes_under_a_blurred_layer(
     stripes_alpha: f64,
 ) -> Result<Vec<DrawCommand>, TestError> {
     let blur = Backdrop::blur(Dp::new(5.0))?;
-    Ok(drawn_commands(EFFECT_SURFACE.size(), |d| {
+    let mut commands = drawn_commands(EFFECT_SURFACE.size(), move |d| {
         EFFECT_STRIPES.fill_stripes(
             d,
             [Color::WHITE, BLACK].map(|color| color.with_alpha(stripes_alpha)),
         );
-        d.commands.push(DrawCommand::OpacityLayer {
+    })?;
+    commands.extend([
+        DrawCommand::OpacityLayer {
             alpha: opacity,
             bounds: Rect::new(12.dp(), 0.dp(), 72.dp(), EFFECT_SURFACE.size().height),
-        });
-        d.backdrop(Shape::rounded(panel(), 8.dp()), blur);
-        d.fill(Rect::new(40.dp(), 20.dp(), 4.dp(), 4.dp()), RED);
-        d.restore();
-    }))
+        },
+        DrawCommand::Backdrop {
+            shape: Shape::rounded(panel(), 8.dp()),
+            effect: blur,
+        },
+        DrawCommand::Fill {
+            shape: Rect::new(40.dp(), 20.dp(), 4.dp(), 4.dp()).into(),
+            brush: RED.into(),
+        },
+        DrawCommand::Restore,
+    ]);
+    Ok(commands)
 }
 
 #[test]
@@ -281,9 +290,9 @@ fn a_backdrop_in_an_opacity_layer_blurs_what_lies_below_and_composites_over_it()
 fn nested_fading_groups_preserve_hdr_and_blur_samples_outside_the_panel() -> Result<(), TestError> {
     let (headroom, stripes_alpha) = (3.0, 0.25);
     let bright = Color::linear([headroom; 3], stripes_alpha, Gamut::Srgb);
-    let below = drawn_commands(EFFECT_SURFACE.size(), |d| {
+    let below = drawn_commands(EFFECT_SURFACE.size(), move |d| {
         EFFECT_STRIPES.fill_stripes(d, [bright, BLACK.with_alpha(stripes_alpha)]);
-    });
+    })?;
     let inside = vec![
         DrawCommand::Opacity(0.5),
         DrawCommand::Backdrop {

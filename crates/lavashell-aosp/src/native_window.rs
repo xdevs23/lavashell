@@ -51,7 +51,7 @@ impl NativeWindow {
         }
     }
 
-    pub fn size(&self) -> Result<PixelSize, Error> {
+    pub(crate) fn size(&self) -> Result<PixelSize, Error> {
         let (width, height) = (self.window.width(), self.window.height());
         match (u32::try_from(width), u32::try_from(height)) {
             (Ok(width), Ok(height)) => Ok(PixelSize::new(width, height)),

@@ -17,9 +17,24 @@ pub struct Aosp {
 }
 
 pub struct AospSetup {
-    pub link: HostLink,
-    pub registered: Arc<Store>,
-    pub cache_directory: Option<PathBuf>,
+    link: HostLink,
+    registered: Arc<Store>,
+    cache_directory: Option<PathBuf>,
+}
+
+pub fn register_drawn_fonts(registered: &mut Store, link: &HostLink) {
+    lavashell_draw_fonts::add_source(registered, link.drawn_font_families());
+}
+
+impl AospSetup {
+    #[must_use]
+    pub fn new(link: HostLink, registered: Store, cache_directory: Option<PathBuf>) -> Self {
+        Self {
+            link,
+            registered: Arc::new(registered),
+            cache_directory,
+        }
+    }
 }
 
 impl Platform for Aosp {

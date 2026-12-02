@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell::core::animation::{AnimationError, ContourError, KeyframesError};
-use lavashell::error_chain::next_step::NextStep;
-use lavashell::prelude::NumberError;
+use lavashell::errors::NextStep;
+use lavashell::prelude::{AnimationError, ContourError, KeyframesError, NumberError};
 use lavashell_example_support::{ExampleError, ExampleStep};
+use std::num::TryFromIntError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -13,7 +13,9 @@ pub enum Error {
     #[error("cannot sample a contour of the morph")]
     Contour(#[source] ContourError),
     #[error("cannot count the samples of the morph")]
-    MorphSamples(#[source] NumberError),
+    MorphSamples,
+    #[error("the count of samples of the morph does not fit in the memory of this device")]
+    MorphSampleCount(#[source] TryFromIntError),
     #[error("the keys of the timeline are invalid")]
     Timeline(#[source] KeyframesError),
     #[error("a motion of the demo cannot take its value")]
@@ -28,7 +30,8 @@ impl ExampleError for Error {
             Self::Example(error) => error.next_step(),
             Self::Setup(_)
             | Self::Contour(_)
-            | Self::MorphSamples(_)
+            | Self::MorphSamples
+            | Self::MorphSampleCount(_)
             | Self::Timeline(_)
             | Self::Motion(_)
             | Self::Drag(_) => NextStep::ReportTheFailure.into(),

@@ -10,7 +10,7 @@ const HEIGHT: u32 = 48;
 const MIDDLE_ROW: u32 = HEIGHT / 2;
 const RED: Color = Color::rgb(0x00ff_0000);
 
-fn drawn(paint: impl FnOnce(&mut Drawing<'_>)) -> Result<Screen, TestError> {
+fn drawn(paint: impl Fn(&mut Drawing<'_>) + 'static) -> Result<Screen, TestError> {
     Screen::new(WIDTH, HEIGHT, Affine::IDENTITY)?.drawn(paint)
 }
 
@@ -74,7 +74,7 @@ fn four_radii_fill_round_only_their_own_corners() -> Result<(), TestError> {
         Rect::new(8.dp(), 8.dp(), 80.dp(), 32.dp()),
         Corners::new(16.dp(), 0.dp(), 16.dp(), 0.dp()),
     );
-    let screen = drawn(|d| d.material(shape, &Material::new(Color::WHITE)))?;
+    let screen = drawn(move |d| d.material(shape, &Material::new(Color::WHITE)))?;
     assert!(alpha(&screen, 9, 9) < 0.01);
     assert!(alpha(&screen, 86, 9) > 0.98);
     assert!(alpha(&screen, 86, 38) < 0.01);
@@ -88,7 +88,7 @@ fn pills_round_their_short_sides_into_half_circles() -> Result<(), TestError> {
         Rect::new(8.dp(), 8.dp(), 80.dp(), 32.dp()),
         Corners::all(Dp::INFINITY),
     );
-    let screen = drawn(|d| d.fill(pill, Color::WHITE))?;
+    let screen = drawn(move |d| d.fill(pill, Color::WHITE))?;
     assert!(alpha(&screen, 9, MIDDLE_ROW) > 0.98);
     assert!(alpha(&screen, 48, 9) > 0.98);
     assert!(alpha(&screen, 9, 9) < 0.01);
@@ -106,7 +106,7 @@ fn contour_borders_follow_their_placement() -> Result<(), TestError> {
         let material =
             Material::new(Color::WHITE).border(Stroke::new(RED, 4.dp())?.placement(placement));
         let contour = square()?;
-        let screen = drawn(|d| d.material(contour, &material))?;
+        let screen = drawn(move |d| d.material(contour.clone(), &material))?;
         assert_eq!(shows(screen.pixel(21, 25), red()?), inside, "{placement:?}");
         assert_eq!(
             shows(screen.pixel(18, 25), red()?),
@@ -123,7 +123,7 @@ fn contour_borders_follow_their_placement() -> Result<(), TestError> {
 fn contour_shadows_spread_and_inset_around_the_outline() -> Result<(), TestError> {
     let material = spread_and_inset_shadows()?;
     let contour = square()?;
-    let screen = drawn(|d| d.material(contour, &material))?;
+    let screen = drawn(move |d| d.material(contour.clone(), &material))?;
     assert!(shows(screen.pixel(17, 25), red()?));
     assert!(alpha(&screen, 14, 25) < 0.01);
     assert!(shows(screen.pixel(21, 25), white()?));
@@ -145,7 +145,7 @@ fn unions_fill_every_member() -> Result<(), TestError> {
         ],
         0.dp(),
     )?;
-    let screen = drawn(|d| d.material(fused, &Material::new(Color::WHITE)))?;
+    let screen = drawn(move |d| d.material(fused.clone(), &Material::new(Color::WHITE)))?;
     assert!(alpha(&screen, 18, MIDDLE_ROW) > 0.98);
     assert!(alpha(&screen, 75, MIDDLE_ROW) > 0.98);
     assert!(alpha(&screen, 50, MIDDLE_ROW) < 0.01);
@@ -156,7 +156,7 @@ fn unions_fill_every_member() -> Result<(), TestError> {
 fn unions_fuse_once_their_gap_reaches_the_spacing() -> Result<(), TestError> {
     for (gap, fused) in [(16.0, false), (10.0, true), (6.0, true), (0.0, true)] {
         let pair = pills(gap, 12.0)?;
-        let screen = drawn(|d| d.material(pair, &Material::new(Color::WHITE)))?;
+        let screen = drawn(move |d| d.material(pair.clone(), &Material::new(Color::WHITE)))?;
         assert_eq!(neck(&screen) > 0.5, fused, "gap {gap}: {}", neck(&screen));
         assert!(alpha(&screen, 20, MIDDLE_ROW) > 0.98);
     }
@@ -172,7 +172,7 @@ fn fused_unions_keep_aligned_straight_edges_straight() -> Result<(), TestError> 
         ],
         16.dp(),
     )?;
-    let screen = drawn(|d| d.material(fused, &Material::new(Color::WHITE)))?;
+    let screen = drawn(move |d| d.material(fused.clone(), &Material::new(Color::WHITE)))?;
     assert!(alpha(&screen, 46, MIDDLE_ROW) > 0.98);
     assert!(alpha(&screen, 46, 12) < 0.01);
     assert!(alpha(&screen, 46, 35) < 0.01);
@@ -183,13 +183,14 @@ fn fused_unions_keep_aligned_straight_edges_straight() -> Result<(), TestError> 
 fn union_borders_and_shadows_follow_the_fused_outline() -> Result<(), TestError> {
     let fused = pills(4.0, 12.0)?;
     let material = Material::new(Color::TRANSPARENT).border(Stroke::new(RED, 3.dp())?);
-    let screen = drawn(|d| d.material(fused.clone(), &material))?;
+    let bordered = fused.clone();
+    let screen = drawn(move |d| d.material(bordered.clone(), &material))?;
     assert!(shows(screen.pixel(17, MIDDLE_ROW), red()?));
     assert!(alpha(&screen, 13, MIDDLE_ROW) < 0.01);
     assert!(neck(&screen) < 0.01, "the neck has no border inside");
 
     let material = spread_and_inset_shadows()?;
-    let screen = drawn(|d| d.material(fused, &material))?;
+    let screen = drawn(move |d| d.material(fused.clone(), &material))?;
     assert!(shows(screen.pixel(14, MIDDLE_ROW), red()?));
     assert!(alpha(&screen, 10, MIDDLE_ROW) < 0.01);
     assert!(shows(screen.pixel(17, MIDDLE_ROW), white()?));
@@ -211,7 +212,7 @@ fn unions_with_contour_members_cover_each_member_and_leave_the_gaps() -> Result<
         ],
         0.dp(),
     )?;
-    let screen = drawn(|d| d.material(fused, &Material::new(Color::WHITE)))?;
+    let screen = drawn(move |d| d.material(fused.clone(), &Material::new(Color::WHITE)))?;
     for x in [17, 48, 79] {
         assert!(alpha(&screen, x, 30) > 0.98, "member at {x}");
     }
@@ -233,7 +234,7 @@ fn pill(rect: Rect) -> RoundedRect {
 }
 
 fn filled(shape: Shape) -> Result<Screen, TestError> {
-    drawn(|d| d.fill(shape, Color::WHITE))
+    drawn(move |d| d.fill(shape.clone(), Color::WHITE))
 }
 
 #[test]
@@ -309,9 +310,10 @@ fn a_hole_beside_the_card_cuts_nothing() -> Result<(), TestError> {
 fn strokes_and_shadows_follow_the_outline_of_the_hole() -> Result<(), TestError> {
     let shape = card().minus(pill(Rect::new(30.dp(), 14.dp(), 36.dp(), 20.dp())));
     let stroke = Stroke::new(Color::WHITE, 2.dp())?.placement(BorderPlacement::Center);
-    let stroked = drawn(|d| d.stroke(shape.clone(), stroke))?;
+    let outline = shape.clone();
+    let stroked = drawn(move |d| d.stroke(outline.clone(), stroke))?;
     let shadow = Shadow::new(Color::WHITE, 0.dp(), Point::new(0.dp(), 0.dp()))?.spread(3.dp())?;
-    let shadowed = drawn(|d| d.shadow(shape, shadow))?;
+    let shadowed = drawn(move |d| d.shadow(shape.clone(), shadow))?;
     assert!(alpha(&stroked, 27, MIDDLE_ROW) < f64::EPSILON);
     assert!(alpha(&stroked, 30, MIDDLE_ROW) > 0.98);
     assert!(alpha(&stroked, 32, MIDDLE_ROW) < f64::EPSILON);
@@ -330,9 +332,10 @@ fn strokes_and_shadows_follow_the_outline_of_the_hole() -> Result<(), TestError>
 fn strokes_and_shadows_leave_out_a_hole_past_the_edge_of_the_card() -> Result<(), TestError> {
     let shape = card().minus(pill(Rect::new(-20.dp(), -10.dp(), 50.dp(), 30.dp())));
     let stroke = Stroke::new(Color::WHITE, 2.dp())?.placement(BorderPlacement::Center);
-    let stroked = drawn(|d| d.stroke(shape.clone(), stroke))?;
+    let outline = shape.clone();
+    let stroked = drawn(move |d| d.stroke(outline.clone(), stroke))?;
     let shadow = Shadow::new(Color::WHITE, 0.dp(), Point::new(0.dp(), 0.dp()))?.spread(3.dp())?;
-    let shadowed = drawn(|d| d.shadow(shape, shadow))?;
+    let shadowed = drawn(move |d| d.shadow(shape.clone(), shadow))?;
     assert!(alpha(&stroked, 20, 19) > 0.5, "the hole inside the card");
     assert!(
         alpha(&stroked, 0, 20) < f64::EPSILON,
@@ -384,14 +387,13 @@ fn a_union_scaled_inside_its_leaf_follows_its_outline_to_the_device_pixel() -> R
         union([pill(2.0), pill(12.0)], Dp::new(3.0 * scale))
     };
     let (small, large) = (pair(1.0)?, pair(scale)?);
-    let scaled = drawn(|d| {
-        d.commands.push(DrawCommand::Save);
-        d.commands
-            .push(DrawCommand::Transform(Affine::scale(scale, scale)));
-        d.fill(small, Color::WHITE);
+    let scaled = drawn(move |d| {
+        d.save();
+        d.transform(Affine::scale(scale, scale));
+        d.fill(small.clone(), Color::WHITE);
         d.restore();
     })?;
-    let drawn_large = drawn(|d| d.fill(large, Color::WHITE))?;
+    let drawn_large = drawn(move |d| d.fill(large.clone(), Color::WHITE))?;
     let worst = (scaled.pixels().iter())
         .zip(drawn_large.pixels())
         .map(|(scaled, large)| (scaled.alpha() - large.alpha()).abs())

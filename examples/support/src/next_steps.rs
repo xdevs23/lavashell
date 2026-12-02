@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{Error, FONT_DIRECTORY};
-use lavashell::error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell::errors::{NamesNextStep, NextStep};
 use std::fmt;
 
 pub enum ExampleStep {
@@ -64,19 +64,13 @@ impl ExampleError for Error {
         match self {
             Self::FontDirectory | Self::Fonts(_) => ExampleStep::EnterDevelopmentShell,
             Self::App(error) => ExampleError::next_step(error),
-            Self::Shaper(error) => ExampleError::next_step(error),
             Self::Number(_) | Self::TextScale | Self::Seconds(_) | Self::Length(_) => {
                 ExampleStep::CorrectOptions
             }
             Self::CreateFrameLog(_) | Self::WriteFrameReport(_) | Self::FlushFrameLog(_) => {
                 ExampleStep::ChooseWritableFrameLog
             }
-            Self::Frame(_)
-            | Self::ComponentsFailed(_)
-            | Self::MissingControl(_)
-            | Self::MissingNode { .. }
-            | Self::Setup(_)
-            | Self::Icon(_) => NextStep::ReportTheFailure.into(),
+            Self::Setup(_) | Self::Icon(_) => NextStep::ReportTheFailure.into(),
         }
     }
 }

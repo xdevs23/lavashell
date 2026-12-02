@@ -3,6 +3,7 @@ use super::WorkingImage;
 use crate::DrawError;
 use crate::color::WorkingPixel;
 use crate::geometry::PixelExtent;
+use crate::scalar::ScalarError;
 use half::f16;
 use std::cmp::Ordering;
 use std::num::TryFromIntError;
@@ -11,6 +12,8 @@ use std::num::TryFromIntError;
 enum ImageTestFailure {
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Scalar(#[from] ScalarError),
     #[error("the test row is wider than an extent can be")]
     Width(#[from] TryFromIntError),
 }
@@ -161,7 +164,7 @@ fn written_f16_texels_refuse_a_channel_that_is_not_finite() -> Result<(), ImageT
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let refused = f16_texels(&row_of(&[0.5, 0.25, value, 1.0])?);
         assert!(
-            matches!(refused, Err(DrawError::NotFinite(found)) if found.to_bits() == value.to_bits()),
+            matches!(refused, Err(DrawError::Scalar(ScalarError::NotFinite(found))) if found.to_bits() == value.to_bits()),
             "{value} gave {refused:?}"
         );
     }
@@ -172,7 +175,7 @@ fn written_f16_texels_refuse_a_channel_that_is_not_finite() -> Result<(), ImageT
 fn written_f16_texels_refuse_a_channel_beyond_the_largest_half() -> Result<(), ImageTestFailure> {
     let refused = f16_texels(&row_of(&[0.5, 65520.0, 0.25, 1.0])?);
     assert!(
-        matches!(refused, Err(DrawError::HalfFloatOverflow { value }) if value.to_bits() == 65520.0_f64.to_bits()),
+        matches!(refused, Err(DrawError::Scalar(ScalarError::HalfFloatOverflow { value })) if value.to_bits() == 65520.0_f64.to_bits()),
         "{refused:?}"
     );
     Ok(())

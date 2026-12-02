@@ -92,7 +92,10 @@ fn codes<Code: ShaderCode>() -> impl Iterator<Item = WgslConstant> {
 }
 
 fn narrowed_one(name: &'static str, value: f64) -> Result<f32, VulkanDrawError> {
-    narrow_f64_to_f32(value).map_err(|source| VulkanDrawError::ShaderConstant { name, source })
+    narrow_f64_to_f32(value).map_err(|source| VulkanDrawError::ShaderConstant {
+        name,
+        source: source.into(),
+    })
 }
 
 fn narrowed(name: &'static str, values: &[f64]) -> Result<Vec<f32>, VulkanDrawError> {

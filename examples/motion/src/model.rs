@@ -4,7 +4,7 @@ mod outlines;
 
 use crate::Error;
 pub use back_gesture::{BackGesture, BackMotion, Page};
-use lavashell::core::frame::ThreadCpuClockError;
+use lavashell::frame_report::ThreadCpuClockError;
 use lavashell::prelude::*;
 use lavashell_example_support::{Theme, ThemeChoice, icon, lucide};
 pub use outlines::Shape;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
-use crate::scalar::{NonNegativeScalar, require_finite, whole_number_at_or_below};
+use crate::scalar::{NonNegativeScalar, ScalarError, require_finite, whole_number_at_or_below};
 use std::fmt;
 use std::ops::Range;
 
@@ -36,7 +36,7 @@ pub struct VectorPoint {
 }
 
 impl VectorPoint {
-    pub fn new(x: f64, y: f64) -> Result<Self, DrawError> {
+    pub fn new(x: f64, y: f64) -> Result<Self, ScalarError> {
         require_finite([x, y])?;
         Ok(Self { x, y })
     }

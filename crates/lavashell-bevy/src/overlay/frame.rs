@@ -8,6 +8,7 @@ use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::surface::{SurfaceId, SurfaceIds};
+use lavashell_core::view::frame_into_at;
 use lavashell_core::view::{FrameError, TextMeasurer, View};
 use lavashell_error_chain::message_chain;
 use lavashell_runtime::scene_pipeline::{BuilderReport, ScenePipeline};
@@ -70,7 +71,7 @@ impl OverlayFrame {
         }
         let end = FrameSequence(self.sent.last_key_value().map_or(0, |(last, _)| last.0 + 1));
         let mut sink = self.scene.sink(self.surface, Some(end));
-        let failures = match view.frame_into_at(viewport, text, timing, &mut sink) {
+        let failures = match frame_into_at(view, viewport, text, timing, &mut sink) {
             Ok(failures) => failures,
             Err(FrameError::Mirror(error)) => return Err(ShowFrameError::Mirror(error)),
             Err(FrameError::Packet(error)) => return Err(ShowFrameError::Packet(error)),

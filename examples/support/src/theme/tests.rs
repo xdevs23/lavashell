@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::testing::{Shaping, control};
+use crate::test_error::TestError;
+use crate::tests::example_shaper;
+use lavashell_core::scene::SceneBuilder;
+use lavashell_core::view::frame_into;
 
 #[test]
 fn the_system_choice_follows_the_system_and_the_others_ignore_it() {
@@ -19,7 +22,7 @@ fn the_spelling_of_each_choice_reads_back_as_that_choice_on_the_command_line() {
 }
 
 #[test]
-fn every_switch_button_is_at_least_as_large_as_the_touch_target() -> Result<(), Error> {
+fn every_switch_button_is_at_least_as_large_as_the_touch_target() -> Result<(), TestError> {
     let theme = Theme::new(ThemeChoice::System)?;
     let colors = ThemeSwitchColors {
         ink: Color::WHITE,
@@ -27,10 +30,19 @@ fn every_switch_button_is_at_least_as_large_as_the_touch_target() -> Result<(), 
     };
     let mut view = View::new(PlatformFacts::default(), move |ui| theme.switch(ui, colors));
     let viewport = Viewport::new(Size::new(400.dp(), 200.dp()), Density::ONE);
-    Shaping::new()?.lay_out(&mut view, viewport)?;
+    let mut scene = SceneBuilder::default();
+    let failures = frame_into(
+        &mut view,
+        viewport,
+        &mut example_shaper()?.opening(),
+        &mut scene,
+    )?;
+    failures
+        .into_result()
+        .map_err(TestError::ComponentsFailed)?;
     let minimum = 44.dp();
     for choice in ThemeChoice::ALL {
-        let button = control(&view, choice)?;
+        let button = (view.bounds_of(&choice)).ok_or(TestError::MissingControl(choice))?;
         assert!(
             button.width >= minimum && button.height >= minimum,
             "{choice:?}: {button:?}"

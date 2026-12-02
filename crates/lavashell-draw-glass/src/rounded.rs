@@ -4,8 +4,8 @@ use crate::lens::LensField;
 use crate::optics::{EncodedOptics, Optics, refracted};
 use bytemuck::{Pod, Zeroable};
 use lavashell_draw::{
-    DestinationBlur, DrawError, Program, ProgramCall, ProgramSite, ReadsDestination, RoundedBox,
-    WorkingPixel,
+    DestinationBlur, DrawError, Program, ProgramCall, ProgramError, ProgramSite, ReadsDestination,
+    RoundedBox, WorkingPixel, program_error_from_draw,
 };
 
 pub struct RoundedLens;
@@ -42,8 +42,11 @@ pub(crate) fn refract_through_rounded_box(
     parameters: &RoundedLensParameters,
     _no_elements: &[()],
     site: &ProgramSite<'_>,
-) -> Result<WorkingPixel, DrawError> {
-    let shape = parameters.shape.decoded()?;
+) -> Result<WorkingPixel, ProgramError> {
+    let shape = parameters
+        .shape
+        .decoded()
+        .map_err(program_error_from_draw)?;
     let local = site.local()?;
     let (x, y) = (local.x(), local.y());
     refracted(

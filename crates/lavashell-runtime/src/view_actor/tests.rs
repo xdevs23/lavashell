@@ -23,6 +23,7 @@ use lavashell_core::preferences::{CONTRAST, ContrastPreference};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::{Density, DpExt};
 use lavashell_core::view::View;
+use lavashell_core::view::frame_into;
 use lavashell_platform::{
     OutputId, Readiness, Role, SurfaceAppearance, SurfaceRequest, SurfaceSpec, WatchEvent, WatchId,
     WatchRequest, WindowPlacement, WindowRole,
@@ -266,7 +267,13 @@ fn the_reports_of_one_batch_reach_an_open_view_together() -> TestResult {
         record.borrow_mut().push(layout_and_speed);
     });
     let viewport = Viewport::new(size, Density::ONE);
-    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(
+        &mut view,
+        viewport,
+        &mut NoText,
+        &mut RecordedScene::default(),
+    ))
+    .without_failures()?;
     let window = Window::new("window", "test.app").size(size.width, size.height);
     let mut views = views_of(
         vec![SurfaceSetup::Window(window, Box::new(view))],
@@ -279,7 +286,7 @@ fn the_reports_of_one_batch_reach_an_open_view_together() -> TestResult {
     views.play(reports.map(PlatformEvent::Local))?;
     let view = (views.actor.surfaces.records_mut().open_view_mut(WINDOW))
         .ok_or(TestError::Missing("the open window"))?;
-    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(view, viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     assert_eq!(
         *seen.borrow(),
         [initial, (LayoutDirection::RightToLeft, AnimationSpeed::Off)]

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{model::Taskbar, script::Script};
-use lavashell::core::surface::SurfaceId;
 use lavashell::prelude::*;
 use lavashell_example_support::report;
 use std::{

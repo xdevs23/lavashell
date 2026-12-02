@@ -11,6 +11,7 @@ mod recording_platform;
 mod render_cpu_time;
 mod steps;
 pub mod taskbar;
+pub mod testing;
 
 pub use capture::{capture_path, write_capture, write_first_frames, write_screenshot};
 pub use error::Error;

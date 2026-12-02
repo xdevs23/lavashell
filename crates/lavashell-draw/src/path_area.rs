@@ -4,7 +4,7 @@ use crate::clip::ClipSide;
 use crate::coverage::inside_spans;
 use crate::geometry::{AffineTransform, PixelExtent, PixelRect};
 use crate::path::{FillRule, FlatSegment, PathData, flatten_path};
-use crate::scalar::whole_number_at_or_below;
+use crate::scalar::{ScalarError, whole_number_at_or_below};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -115,7 +115,7 @@ impl PathArea {
 
 fn first_row_centred_at_or_below(y: f64, height: u32) -> Result<u32, DrawError> {
     let row = libm::ceil(y - 0.5).clamp(0.0, f64::from(height));
-    whole_number_at_or_below(row, height).ok_or(DrawError::NotFinite(y))
+    whole_number_at_or_below(row, height).ok_or(ScalarError::NotFinite(y).into())
 }
 
 pub fn cells_inside_areas(

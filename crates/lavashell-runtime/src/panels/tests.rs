@@ -5,6 +5,7 @@ use crate::test_error::TestResult;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::prelude::Modifier;
 use lavashell_core::units::{Density, Dp, DpExt, FiniteDp, NonNegativeDp};
+use lavashell_core::view::frame_into;
 use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
 
 const PANEL: SurfaceId = SurfaceId::numbered(5);
@@ -18,7 +19,7 @@ fn view(height: &State<Dp>) -> View {
 
 fn frame(view: &mut View) -> TestResult {
     let viewport = Viewport::new(Size::new(500.dp(), 40.dp()), Density::ONE);
-    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(view, viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     assert!(!view.needs_visual_frame());
     Ok(())
 }

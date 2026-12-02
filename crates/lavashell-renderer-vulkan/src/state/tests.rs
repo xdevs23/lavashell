@@ -17,8 +17,8 @@ use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts
 use lavashell_platform::{CommitOutcome, FrameOutcome, SurfaceAlpha};
 use lavashell_renderer::test_surfaces::grayscale_text;
 use lavashell_renderer::{
-    Fonts, FrameDevice, FrameRequest, StreamFrames, SurfaceContents as PlannedContents,
-    SurfacePaint,
+    FrameDevice, FrameRequest, PacketCaching, StreamFrames, SurfaceContents as PlannedContents,
+    SurfacePaint, create_unregistered_fonts,
 };
 use lavashell_vulkan::HeadlessWindow;
 use std::convert::Infallible;
@@ -171,11 +171,11 @@ impl RendererStreams for FailingStreams {
 
 fn setup() -> RendererSetup {
     RendererSetup {
-        fonts: Fonts::new(lavashell_renderer::SystemFonts::default()),
+        fonts: create_unregistered_fonts(lavashell_renderer::SystemFonts::default()),
         text: grayscale_text(),
-        painter: None,
         frame_timing: lavashell_renderer::FrameTiming::Off,
         damage: DamageMode::Tracked,
+        packet_caching: PacketCaching::Enabled,
         pipeline_cache: None,
     }
 }

@@ -1269,8 +1269,6 @@
           "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-glass",
           "lavashell-draw-vulkan",
-          "lavashell-effect-quality",
-          "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-keyboard",

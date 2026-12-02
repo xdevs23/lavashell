@@ -1401,8 +1401,6 @@
           "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-glass",
           "lavashell-draw-vulkan",
-          "lavashell-effect-quality",
-          "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-keyboard",
@@ -1763,8 +1761,13 @@
           "csv",
           "lavashell",
           "lavashell-core",
+          "lavashell-draw-fonts-fontconfig",
+          "lavashell-enum-values",
           "lavashell-example-copy-keys",
+          "lavashell-ids",
           "lavashell-lucide",
+          "lavashell-renderer",
+          "lavashell-store",
           "serde",
           "thiserror 2.0.21"
         ]
@@ -3634,7 +3637,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "15ab99f96e5e15ffa7b0cc0178344e6b3d2c21a777482c110d0e787934f8655e"
+      "registry": "e0e01107a16326a608ca703a10ec5a5972a4925eed5535d91e71dad11a66319f"
     }
   }
 }

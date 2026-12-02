@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use lavashell::core::frame::{FrameStage, FrameTime, RenderStats, ThreadCpuClockError};
-use lavashell::core::surface::SurfaceIds;
-use lavashell::core::view::ViewStats;
-use lavashell::frame_report::Submission;
-use lavashell::ids::IdsExhausted;
-use lavashell::renderer::DrawFailures;
+use lavashell::frame_report::{
+    DrawFailures, RenderStats, Submission, ThreadCpuClockError, ViewStats,
+};
+use lavashell_core::surface::SurfaceIds;
+use lavashell_ids::IdsExhausted;
 use std::time::Duration;
 
 fn failed_clock_reading() -> Result<Duration, ThreadCpuClockError> {

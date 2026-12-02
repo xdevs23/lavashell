@@ -28,14 +28,17 @@ use lavashell_core::scene::TextStyle;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_core::ui::Ui;
 use lavashell_core::units::{Density, Dp, DpExt};
+use lavashell_core::view::frame_into;
 use lavashell_core::view::{InputEvent, TextMeasurer, View};
 use lavashell_platform::{
     Attach, Capability, CommitOutcome, Connection, CreateRefusal, HostFacts, NoControl, OutputId,
-    PainterSetup, Platform, PlatformEvent, PlatformLinks, PlatformRequest, PresentFrame,
-    RendererSetup, SurfaceAlpha, SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest,
-    SurfaceSpec, TimingEvent,
+    Platform, PlatformEvent, PlatformLinks, PlatformRequest, PresentFrame, RendererSetup,
+    SurfaceAlpha, SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec,
+    TimingEvent,
 };
-use lavashell_renderer::{DamageMode, Fonts, FrameTiming, SystemFonts};
+use lavashell_renderer::{
+    DamageMode, FrameTiming, PacketCaching, SystemFonts, create_unregistered_fonts,
+};
 use lavashell_test_fixtures::{FrameFailure, RecordedScene, WithoutFailures};
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
@@ -132,13 +135,13 @@ pub(crate) fn attachment<C: SurfaceControl>(
     }))
 }
 
-pub(crate) fn renderer_setup(painter: Option<PainterSetup>) -> RendererSetup {
+pub(crate) fn renderer_setup() -> RendererSetup {
     RendererSetup {
-        fonts: Fonts::new(lavashell_renderer::SystemFonts::default()),
+        fonts: create_unregistered_fonts(lavashell_renderer::SystemFonts::default()),
         text: RendererChoices::new().text,
-        painter,
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
+        packet_caching: PacketCaching::Enabled,
         pipeline_cache: None,
     }
 }
@@ -247,7 +250,7 @@ pub(crate) fn field_view(modifier: Modifier) -> Result<FieldView, FrameFailure> 
         );
     });
     let mut scene = RecordedScene::default();
-    (view.frame_into(FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
+    (frame_into(&mut view, FIELD_VIEWPORT, &mut Metrics, &mut scene)).without_failures()?;
     Ok(FieldView { view, scene, value })
 }
 

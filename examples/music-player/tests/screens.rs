@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
-use lavashell::core::view::press_and_release_at;
 use lavashell::prelude::*;
+use lavashell_core::scene::DrawCommand;
+use lavashell_core::view::press_and_release_at;
+use lavashell_example_recordings::testing::{Shaping, control, node, press_and_release};
 use lavashell_example_recordings::{Start, Steps, at_rest, capture_path, write_first_frames};
-use lavashell_example_support::testing::{Shaping, control, press_and_release};
-use lavashell_example_support::{Theme, ThemeChoice, default_app, node};
+use lavashell_example_support::{Theme, ThemeChoice, default_app};
 use lavashell_music_player::{
     app,
     music::{self, AlbumId, CopyKey, PLAYER_HEIGHT, Tag, TrackId, copy},

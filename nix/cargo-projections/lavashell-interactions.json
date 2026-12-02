@@ -1431,8 +1431,6 @@
           "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-glass",
           "lavashell-draw-vulkan",
-          "lavashell-effect-quality",
-          "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-keyboard",
@@ -1784,8 +1782,13 @@
           "csv",
           "lavashell",
           "lavashell-core",
+          "lavashell-draw-fonts-fontconfig",
+          "lavashell-enum-values",
           "lavashell-example-copy-keys",
+          "lavashell-ids",
           "lavashell-lucide",
+          "lavashell-renderer",
+          "lavashell-store",
           "serde",
           "thiserror 2.0.21"
         ]

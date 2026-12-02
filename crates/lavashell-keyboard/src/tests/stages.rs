@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::look;
+use lavashell_core::view::frame_into_at;
 
 fn panel() -> Rect {
     let height = PANEL.get();
@@ -273,8 +274,14 @@ fn the_return_to_an_island_waits_for_one_pixel_of_the_view() -> Result<(), TestE
         let viewport = Viewport::new(SCREEN, density);
         let mut builder = SceneBuilder::default();
         let timing = FrameTime::default();
-        (view.frame_into_at(viewport, &mut HalfEmPerByteMetrics, timing, &mut builder))
-            .without_failures()?;
+        (frame_into_at(
+            &mut view,
+            viewport,
+            &mut HalfEmPerByteMetrics,
+            timing,
+            &mut builder,
+        ))
+        .without_failures()?;
         Ok(content_after.get())
     };
     assert_eq!(after(1.0)?, look::hide_time(300.dp(), 1.dp())?);

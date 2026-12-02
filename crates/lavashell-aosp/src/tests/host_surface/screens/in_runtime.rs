@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::super::{HOST_ANIMATION_SPEED, REFRESH, configuration, display, window};
 use super::{CAR_REFRESH, car_display};
-use crate::host::{AospError, AospHost, FrameTimeline, HostLink, HostScreen};
+use crate::host::{AospError, AospHost, AospHostError, FrameTimeline, HostLink, HostScreen};
 use crate::native_window::NativeWindow;
 use crate::platform::{AospBackend, DisplaySurface, SIDE, TestError};
 use crate::tests::warnings;
@@ -80,6 +80,8 @@ enum DriveError {
 enum InRuntimeError {
     #[error(transparent)]
     Host(#[from] TestError),
+    #[error("the AOSP host of the test failed")]
+    Serve(#[from] AospHostError),
     #[error("the app of the test could not add a window")]
     Setup(#[from] SetupError),
     #[error("the run of the test failed")]

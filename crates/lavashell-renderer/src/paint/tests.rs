@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::PacketCaching;
 use crate::failure::DrawFailure;
 use crate::test_error::TestError;
 use crate::test_pixels::{
     BINARY16_ROUNDING_BELOW_TWO, assert_near, premultiplied, within_binary16_rounding,
 };
-use crate::test_scenes::{CARD, LIGHT, insert};
+use crate::test_scenes::{CARD, LIGHT, commands, insert};
 use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::{Change, Content, GroupValues, Node, Packet, SceneTree};
 use lavashell_core::shape::{Corners, RoundedRect as SceneRoundedRect};
+use lavashell_core::view::frame_into;
 use lavashell_draw::{
     CanvasBackend, HostTarget, OutputColorSpace, ProgramLayer, ReadbackRequest, WorkingPixel,
 };
 use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision};
-use lavashell_test_fixtures::show_all;
+use lavashell_test_fixtures::{NoText, WithoutFailures, show_all};
+use std::rc::Rc;
 use std::time::Duration;
 
 mod animated_inputs;
@@ -122,8 +125,12 @@ impl Screen {
         self.paint(tree, Some(Rect::from_size(self.size())))
     }
 
-    fn drawn(mut self, paint: impl FnOnce(&mut Drawing<'_>)) -> Result<Self, TestError> {
-        let commands = drawn_commands(self.size(), paint);
+    fn drawn(self, paint: impl Fn(&mut Drawing<'_>) + 'static) -> Result<Self, TestError> {
+        let commands = drawn_commands(self.size(), paint)?;
+        self.showing(commands)
+    }
+
+    fn showing(mut self, commands: Vec<DrawCommand>) -> Result<Self, TestError> {
         self.paint_all(&tree([leaf(1, None, commands)?])?)?;
         Ok(self)
     }
@@ -137,15 +144,19 @@ impl Screen {
     }
 }
 
-fn drawn_commands(size: Size, paint: impl FnOnce(&mut Drawing<'_>)) -> Vec<DrawCommand> {
-    let context = DrawContext::new(Viewport::new(size, Density::ONE));
-    let mut commands = Vec::new();
-    paint(&mut Drawing::new(
-        &mut commands,
-        Rect::from_size(size),
-        &context,
-    ));
-    commands
+fn drawn_commands(
+    size: Size,
+    paint: impl Fn(&mut Drawing<'_>) + 'static,
+) -> Result<Vec<DrawCommand>, TestError> {
+    let paint = Rc::new(paint);
+    let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        let paint = Rc::clone(&paint);
+        ui.canvas(size, Modifier::new(), move |d| paint(d));
+    });
+    let mut builder = SceneBuilder::default();
+    let viewport = Viewport::new(size, Density::ONE);
+    frame_into(&mut view, viewport, &mut NoText, &mut builder).without_failures()?;
+    Ok(commands(&builder.snapshot()))
 }
 
 fn painted(tree: &SceneTree) -> Result<Screen, TestError> {
@@ -422,6 +433,21 @@ fn a_stable_leaf_is_recorded_once_and_placed_from_the_packet_cache() -> Result<(
     screen.paint_all(&changed)?;
     assert_eq!(screen.painter.render_stats().cache_misses, 2);
     assert_near(screen.pixel(5, 5), premultiplied(LIGHT, 1.0)?);
+    Ok(())
+}
+
+#[test]
+fn a_painter_without_packet_caching_records_a_stable_leaf_in_every_frame() -> Result<(), TestError>
+{
+    let mut screen = Screen::unscaled()?;
+    let scene = tree([leaf(1, None, vec![fill(rect(2.0, 2.0, 9.0, 9.0), CARD)])?])?;
+    screen.paint_all(&scene)?;
+    screen.painter.set_packet_caching(PacketCaching::Disabled);
+    screen.paint_all(&scene)?;
+    screen.paint_all(&scene)?;
+    let stats = screen.painter.render_stats();
+    assert_eq!((stats.cache_misses, stats.cache_hits), (3, 0));
+    assert_near(screen.pixel(5, 5), premultiplied(CARD, 1.0)?);
     Ok(())
 }
 

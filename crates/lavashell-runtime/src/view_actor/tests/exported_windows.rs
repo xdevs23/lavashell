@@ -2,6 +2,7 @@
 use super::frames::{composed, wanted_view_state};
 use super::*;
 use crate::scheduler::ViewState;
+use lavashell_core::view::frame_into;
 use lavashell_core::window::{ExportedWindowIdentifier, WINDOW as WINDOW_LOCAL, WindowState};
 use lavashell_platform::SurfaceEvent;
 
@@ -24,7 +25,7 @@ fn compose(views: &mut Views) -> TestResult {
     let view = (views.actor.surfaces.records_mut().open_view_mut(WINDOW))
         .ok_or(TestError::Missing("the open view"))?;
     let viewport = Viewport::new(Size::new(100.dp(), 100.dp()), Density::ONE);
-    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(view, viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     Ok(())
 }
 

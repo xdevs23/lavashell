@@ -29,7 +29,7 @@ mod timer_tests;
 mod track;
 mod value;
 
-pub use easing::{Easing, EasingError};
+pub use easing::{CubicBezier, Easing, EasingError};
 pub use keyframes::{Direction, Keyframe, Keyframes, KeyframesError, Playback, Repeat};
 pub use morph::{Closure, Contour, ContourError};
 pub use motion_spec::{MotionSpec, Tween};

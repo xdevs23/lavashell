@@ -1422,8 +1422,6 @@
           "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-glass",
           "lavashell-draw-vulkan",
-          "lavashell-effect-quality",
-          "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-keyboard",
@@ -1780,6 +1778,7 @@
           "lavashell-materials-example",
           "lavashell-music-player",
           "lavashell-on-screen-keyboard",
+          "lavashell-renderer",
           "lavashell-runtime",
           "lavashell-taskbar",
           "lavashell-test-fixtures",
@@ -1796,8 +1795,13 @@
           "csv",
           "lavashell",
           "lavashell-core",
+          "lavashell-draw-fonts-fontconfig",
+          "lavashell-enum-values",
           "lavashell-example-copy-keys",
+          "lavashell-ids",
           "lavashell-lucide",
+          "lavashell-renderer",
+          "lavashell-store",
           "serde",
           "thiserror 2.0.21"
         ]
@@ -1882,6 +1886,7 @@
         "dependencies": [
           "clap",
           "lavashell",
+          "lavashell-core",
           "lavashell-example-copy-keys",
           "lavashell-example-recordings",
           "lavashell-example-support",
@@ -1894,6 +1899,7 @@
         "dependencies": [
           "clap",
           "lavashell",
+          "lavashell-core",
           "lavashell-example-copy-keys",
           "lavashell-example-recordings",
           "lavashell-example-support",
@@ -1908,6 +1914,7 @@
           "clap",
           "icu_locale_core",
           "lavashell",
+          "lavashell-core",
           "lavashell-example-copy-keys",
           "lavashell-example-recordings",
           "lavashell-example-support",
@@ -2025,6 +2032,7 @@
         "dependencies": [
           "clap",
           "lavashell",
+          "lavashell-enum-values",
           "lavashell-example-copy-keys",
           "lavashell-example-recordings",
           "lavashell-example-support",
@@ -2079,6 +2087,8 @@
         "dependencies": [
           "clap",
           "lavashell",
+          "lavashell-core",
+          "lavashell-enum-values",
           "lavashell-example-copy-keys",
           "lavashell-example-recordings",
           "lavashell-example-support",

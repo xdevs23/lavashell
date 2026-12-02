@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
-pub use lavashell_aosp as aosp;
-
 use crate::RunError;
 use crate::registered::registered_store;
-use lavashell_aosp::{AospSetup, HostLink};
+use lavashell_aosp::{AospSetup, register_drawn_fonts};
 use lavashell_runtime::App;
 use std::path::PathBuf;
-use std::sync::Arc;
+
+pub use lavashell_aosp::{
+    AospHost, AospHostError, DrawnFamily, FrameTimeline, HistoricalPositions, HostConfiguration,
+    HostDisplay, HostLink, HostScreen, JavaObjectError, LayoutSize, MalformedMotion, MotionEvent,
+    NativeWindow, PixelPosition, PresentationTiming, RunEnded, ThemedFamilies, ThemedFamily,
+    ThemedFont, TouchAction, TouchPointer, TouchPositions, UnusableDurationScale,
+    animation_speed_of, cache_directory_of, configuration_of, display_of, motion_event_of,
+    window_of_surface,
+};
+pub use lavashell_core::frame::{FrameDemand, FrameDueTimes, FrameIntervalIsZero};
+pub use lavashell_core::platform::{AnimationSpeed, GestureThresholds};
 
 pub type Platform = lavashell_aosp::Aosp;
 
 pub fn run(app: App, link: HostLink, cache_directory: Option<PathBuf>) -> Result<(), RunError> {
     let mut store = registered_store();
-    lavashell_draw_fonts::add_source(&mut store, link.drawn_font_families());
-    lavashell_runtime::run::<Platform>(app, store, |registered| AospSetup {
-        link,
-        registered: Arc::new(registered),
-        cache_directory,
+    register_drawn_fonts(&mut store, &link);
+    lavashell_runtime::run::<Platform>(app, store, |registered| {
+        AospSetup::new(link, registered, cache_directory)
     })
+    .map_err(RunError)
 }

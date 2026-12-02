@@ -11,6 +11,7 @@ use crate::scene::{
 use crate::test_error::{Required, TestError, WithoutFailures};
 use crate::units::Dp;
 use crate::view::{TextMeasurer, View};
+use crate::view::{frame_into, frame_into_at};
 use std::time::Duration;
 
 pub(crate) fn advance_with(
@@ -19,7 +20,7 @@ pub(crate) fn advance_with(
     viewport: Viewport,
     text: &mut impl TextMeasurer,
 ) -> Result<(), TestError> {
-    view.frame_into(viewport, text, scene).without_failures()
+    frame_into(view, viewport, text, scene).without_failures()
 }
 
 pub(crate) fn advance_with_timing(
@@ -29,7 +30,7 @@ pub(crate) fn advance_with_timing(
     text: &mut impl TextMeasurer,
     timing: FrameTime,
 ) -> Result<(), TestError> {
-    (view.frame_into_at(viewport, text, timing, scene)).without_failures()
+    (frame_into_at(view, viewport, text, timing, scene)).without_failures()
 }
 
 pub(crate) fn replay(commands: &[DrawCommand]) -> Result<Vec<(Affine, &DrawCommand)>, TestError> {

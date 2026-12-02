@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
-use lavashell::core::frame::PresentationFlag;
+use lavashell::frame_report::{FrameStage, FrameTiming, PresentationFlag};
 use lavashell::prelude::*;
-use lavashell::renderer::FrameTiming;
 use serde::Serialize;
 use std::{
     cell::RefCell,

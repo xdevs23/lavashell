@@ -38,7 +38,7 @@ impl<T> HostLocal<T> {
 }
 
 impl<T: 'static> HostLocal<T> {
-    pub fn key(&'static self) -> LocalKey {
+    pub(crate) fn key(&'static self) -> LocalKey {
         self.local.key()
     }
 }

@@ -3,6 +3,7 @@ use super::probe::{WINDOW, Wrapping};
 use super::*;
 use crate::geometry::{Axis, Color, Viewport};
 use crate::scene::{SceneBuilder, TextStyle};
+use crate::view::{frame_into, measure_size_that_fits};
 
 struct Words;
 
@@ -19,8 +20,8 @@ impl TextMeasurer for Words {
 
 fn probe(compose: impl FnMut(&mut Ui) + 'static, proposal: Proposal) -> Result<Size, TestError> {
     let mut view = View::new(crate::platform::fixture::facts(), compose);
-    (view.frame_into(WINDOW, &mut Words, &mut SceneBuilder::default())).without_failures()?;
-    Ok(view.size_that_fits(proposal, &mut Words)?)
+    (frame_into(&mut view, WINDOW, &mut Words, &mut SceneBuilder::default())).without_failures()?;
+    Ok(measure_size_that_fits(&mut view, proposal, &mut Words)?)
 }
 
 #[test]
@@ -109,7 +110,13 @@ fn weighted_children_take_the_length_at_which_each_has_its_smallest_size() -> Te
     );
     let mut view = View::new(crate::platform::fixture::facts(), weighted_row);
     let viewport = Viewport::new(Size::new(260.dp(), 20.dp()), Density::ONE);
-    (view.frame_into(viewport, &mut Words, &mut SceneBuilder::default())).without_failures()?;
+    (frame_into(
+        &mut view,
+        viewport,
+        &mut Words,
+        &mut SceneBuilder::default(),
+    ))
+    .without_failures()?;
     assert_eq!(
         view.tagged_bounds(&"slider")?,
         Rect::new(100.dp(), 0.dp(), 40.dp(), 10.dp())
@@ -154,11 +161,17 @@ fn a_stack_is_as_long_as_its_weighted_children_need_to_get_their_size_from_their
     };
     let mut view = View::new(crate::platform::fixture::facts(), up_to_shares);
     assert_eq!(
-        view.size_that_fits(wide, &mut Words),
+        measure_size_that_fits(&mut view, wide, &mut Words),
         Ok(Size::new(120.dp(), 20.dp()))
     );
     let viewport = Viewport::new(Size::new(120.dp(), 20.dp()), Density::ONE);
-    (view.frame_into(viewport, &mut Words, &mut SceneBuilder::default())).without_failures()?;
+    (frame_into(
+        &mut view,
+        viewport,
+        &mut Words,
+        &mut SceneBuilder::default(),
+    ))
+    .without_failures()?;
     assert_eq!(
         view.tagged_bounds(&"text")?,
         Rect::new(0.dp(), 0.dp(), 60.dp(), 20.dp())
@@ -255,9 +268,9 @@ pub(super) fn probe_recording(
     proposal: Proposal,
 ) -> Result<RecordedProbe, TestError> {
     let mut view = View::new(crate::platform::fixture::facts(), compose);
-    (view.frame_into(WINDOW, &mut Words, &mut SceneBuilder::default())).without_failures()?;
+    (frame_into(&mut view, WINDOW, &mut Words, &mut SceneBuilder::default())).without_failures()?;
     let mut recording = Recording(Vec::new());
-    let size = view.size_that_fits(proposal, &mut recording)?;
+    let size = measure_size_that_fits(&mut view, proposal, &mut recording)?;
     Ok(RecordedProbe {
         size,
         measured: recording.0,
@@ -318,7 +331,7 @@ fn narrow(ui: &mut Ui) {
 #[test]
 fn a_frame_wraps_text_at_its_width_below_the_smallest_width_of_the_text() -> TestResult {
     let mut view = View::new(crate::platform::fixture::facts(), narrow);
-    (view.frame_into(WINDOW, &mut Words, &mut SceneBuilder::default())).without_failures()?;
+    (frame_into(&mut view, WINDOW, &mut Words, &mut SceneBuilder::default())).without_failures()?;
     assert_eq!(
         view.tagged_bounds(&"title")?,
         Rect::new(0.dp(), 0.dp(), 50.dp(), 80.dp())
@@ -341,7 +354,7 @@ fn a_weighted_row_inside_a_maximum_width_keeps_the_frame_result() -> TestResult 
         });
     };
     let mut view = View::new(crate::platform::fixture::facts(), bounded);
-    (view.frame_into(WINDOW, &mut Words, &mut SceneBuilder::default())).without_failures()?;
+    (frame_into(&mut view, WINDOW, &mut Words, &mut SceneBuilder::default())).without_failures()?;
     assert_eq!(
         view.tagged_bounds(&"row")?.size(),
         Size::new(100.dp(), 80.dp())
@@ -364,7 +377,13 @@ fn a_share_of_a_length_measured_back_from_a_child_is_at_least_its_size() -> Test
         let probed = probe(row, SMALLEST)?;
         let mut view = View::new(crate::platform::fixture::facts(), row);
         let viewport = Viewport::new(probed, Density::ONE);
-        (view.frame_into(viewport, &mut Words, &mut SceneBuilder::default())).without_failures()?;
+        (frame_into(
+            &mut view,
+            viewport,
+            &mut Words,
+            &mut SceneBuilder::default(),
+        ))
+        .without_failures()?;
         let measured = view.tagged_bounds(&"measured")?.width;
         assert!(measured >= width, "{width:?} became {measured:?}");
     }

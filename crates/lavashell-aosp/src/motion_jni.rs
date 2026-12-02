@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::Error;
-use crate::error::ensure_no_exception;
+use crate::JavaObjectError;
 use crate::input::{
     HistoricalPositions, Motion, MotionEvent, MouseAction, MousePosition, PixelPosition,
     TouchAction, TouchPointer, TouchPositions,
 };
+use crate::java_object_error::ensure_no_exception;
 use jni::objects::JObject;
 use jni::{Env, JValueOwned, jni_sig, jni_str};
 use lavashell_core::ui::{PointerButton, PointerKind};
@@ -28,7 +28,7 @@ pub enum MalformedMotion {
 pub fn motion_event_of(
     env: &mut Env<'_>,
     event: &JObject<'_>,
-) -> Result<Option<MotionEvent>, Error> {
+) -> Result<Option<MotionEvent>, JavaObjectError> {
     let copy = NativeMotionEvent::copy(env, event)?;
     let native = &copy.0;
     if !native.source().class().contains(SourceClass::POINTER) {
@@ -58,17 +58,17 @@ pub fn motion_event_of(
 struct NativeMotionEvent(ndk::event::MotionEvent);
 
 impl NativeMotionEvent {
-    fn copy(env: &mut Env<'_>, event: &JObject<'_>) -> Result<Self, Error> {
+    fn copy(env: &mut Env<'_>, event: &JObject<'_>) -> Result<Self, JavaObjectError> {
         ensure_no_exception(env)?;
         if event.as_raw().is_null() {
-            return Err(Error::NullMotionEvent);
+            return Err(JavaObjectError::NullMotionEvent);
         }
         let class = jni_str!("android/view/MotionEvent");
         if !env
             .is_instance_of(event, class)
-            .map_err(Error::MotionEventClass)?
+            .map_err(JavaObjectError::MotionEventClass)?
         {
-            return Err(Error::NotAMotionEvent);
+            return Err(JavaObjectError::NotAMotionEvent);
         }
         let raw_env = env.get_raw().cast();
         // SAFETY: ndk 0.9.0 returns the copy of `AMotionEvent_fromJava` in a type without accessors, so the code calls
@@ -77,7 +77,7 @@ impl NativeMotionEvent {
         // thread has not left an exception pending. `event` is a live reference, not null, to an instance of the Java
         // MotionEvent class. The checks above confirm both conditions.
         let copy = unsafe { ndk_sys::AMotionEvent_fromJava(raw_env, event.as_raw().cast()) };
-        let copy = NonNull::new(copy.cast_mut()).ok_or(Error::MotionEventCopy)?;
+        let copy = NonNull::new(copy.cast_mut()).ok_or(JavaObjectError::MotionEventCopy)?;
         // SAFETY: ndk 0.9.0 wraps a native motion event only through this unsafe constructor. `copy` is the non-null
         // motion event returned by `AMotionEvent_fromJava`, and it lives until `drop` releases it.
         Ok(Self(unsafe { ndk::event::MotionEvent::from_ptr(copy) }))
@@ -97,7 +97,7 @@ fn touch_action(
     native: &ndk::event::MotionEvent,
     pointers: &[Pointer<'_>],
     changed: &Pointer<'_>,
-) -> Result<Option<TouchAction>, Error> {
+) -> Result<Option<TouchAction>, JavaObjectError> {
     let contact = || input_time(native.event_time()).map(|time| (time, touch_pointer(changed)));
     let lifted = || contact().map(|(time, pointer)| TouchAction::Up { time, pointer });
     let action = match native.action() {
@@ -129,11 +129,11 @@ enum PointerEnding {
 fn pointer_ending(
     env: &mut Env<'_>,
     native: &ndk::event::MotionEvent,
-) -> Result<PointerEnding, Error> {
+) -> Result<PointerEnding, JavaObjectError> {
     let class = jni_str!("android/view/MotionEvent");
     let canceled = (env.get_static_field(class, jni_str!("FLAG_CANCELED"), jni_sig!("I")))
         .and_then(JValueOwned::i)
-        .map_err(Error::CanceledFlag)?;
+        .map_err(JavaObjectError::CanceledFlag)?;
     Ok(if i64::from(native.flags().0) & i64::from(canceled) == 0 {
         PointerEnding::Lifted
     } else {
@@ -187,7 +187,7 @@ fn mouse_action(
     event: &JObject<'_>,
     native: &ndk::event::MotionEvent,
     changed: &Pointer<'_>,
-) -> Result<Option<MouseAction>, Error> {
+) -> Result<Option<MouseAction>, JavaObjectError> {
     let position = MousePosition {
         x: to_px(changed.x()),
         y: to_px(changed.y()),
@@ -216,10 +216,10 @@ fn mouse_action(
     })
 }
 
-fn action_button(env: &mut Env<'_>, event: &JObject<'_>) -> Result<PointerButton, Error> {
+fn action_button(env: &mut Env<'_>, event: &JObject<'_>) -> Result<PointerButton, JavaObjectError> {
     let action_button = (env.call_method(event, jni_str!("getActionButton"), jni_sig!("()I"), &[]))
         .and_then(JValueOwned::i)
-        .map_err(Error::ActionButton)?;
+        .map_err(JavaObjectError::ActionButton)?;
     match u32::try_from(action_button) {
         Ok(ndk_sys::AMOTION_EVENT_BUTTON_PRIMARY) => Ok(PointerButton::Primary),
         Ok(ndk_sys::AMOTION_EVENT_BUTTON_SECONDARY) => Ok(PointerButton::Secondary),

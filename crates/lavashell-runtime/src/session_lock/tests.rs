@@ -3,6 +3,7 @@ use super::*;
 use crate::test_error::{TestError, TestResult};
 use lavashell_core::geometry::{Size, Viewport};
 use lavashell_core::units::{Density, DpExt};
+use lavashell_core::view::frame_into;
 use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
 
 const LOCK_VIEW: &str = "the lock view of the output";
@@ -154,7 +155,7 @@ fn every_lock_surface_shows_a_view_of_the_same_compose_function() -> TestResult 
     }
     let viewport = Viewport::new(Size::new(100.dp(), 50.dp()), Density::ONE);
     for view in &mut views {
-        (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default()))
+        (frame_into(view, viewport, &mut NoText, &mut RecordedScene::default()))
             .without_failures()?;
     }
     assert_eq!(composed.get(), 2);

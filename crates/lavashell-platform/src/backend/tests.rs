@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use lavashell_draw::GlyphPositioning;
-use lavashell_renderer::test_surfaces::grayscale_text;
-use lavashell_renderer::text::{TextAntialiasing, TextDestination, TextRendering};
+use lavashell_renderer::create_unregistered_fonts;
+use lavashell_renderer::text::{
+    TextAntialiasing, TextConfiguration, TextDestination, TextRendering,
+};
 
 #[test]
 fn a_painter_of_a_setup_shapes_text_as_its_setup_says() -> Result<(), lavashell_renderer::Error> {
@@ -11,13 +13,14 @@ fn a_painter_of_a_setup_shapes_text_as_its_setup_says() -> Result<(), lavashell_
         antialiasing: TextAntialiasing::Aliased,
     };
     let setup = RendererSetup {
-        fonts: Fonts::new(lavashell_renderer::SystemFonts::default()),
-        text: grayscale_text(),
-        painter: Some(Box::new(move |painter: &mut Painter| {
-            painter.set_text_rendering(rendering, TextDestination::default());
-        })),
+        fonts: create_unregistered_fonts(lavashell_renderer::SystemFonts::default()),
+        text: TextConfiguration {
+            rendering,
+            destination: TextDestination::default(),
+        },
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
+        packet_caching: PacketCaching::Disabled,
         pipeline_cache: None,
     };
     let mut registered = Store::default();

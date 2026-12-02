@@ -4,6 +4,7 @@ use crate::geometry::PixelExtent;
 use crate::glyph::GlyphMaskKey;
 use crate::image_brush::ExternalImageId;
 use crate::program::ProgramId;
+use crate::scalar::ScalarError;
 use crate::scene::CommandKind;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -11,8 +12,8 @@ use std::ops::Range;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DrawError {
-    #[error("value {0} is not finite")]
-    NotFinite(f64),
+    #[error(transparent)]
+    Scalar(#[from] ScalarError),
     #[error("value {0} must be non-negative")]
     NotNonNegative(f64),
     #[error("value {0} must be strictly positive")]
@@ -56,10 +57,6 @@ pub enum DrawError {
     PathTooDetailed { steps: f64, largest: f64 },
     #[error("a blur of sigma {sigma} needs a kernel wider than a target can hold")]
     BlurTooWide { sigma: f64 },
-    #[error("value {value} overflows f32")]
-    ScalarNarrowingOverflow { value: f64 },
-    #[error("value {value} overflows a 16-bit float")]
-    HalfFloatOverflow { value: f64 },
     #[error("the pixel buffer contains {actual} pixels, but the extent needs {expected}")]
     PixelBufferLength { expected: usize, actual: usize },
     #[error("the pixel ({x}, {y}) lies outside the buffer of extent {extent}")]
@@ -144,6 +141,7 @@ impl NamesNextStep for DrawError {
                 failure.next_step()
             }
             Self::Lowering { source, .. } => source.next_step(),
+            Self::Scalar(error) => error.next_step(),
             Self::TargetExtentMismatch { .. }
             | Self::PixelBufferLength { .. }
             | Self::PixelOutsideBuffer { .. }
@@ -154,8 +152,7 @@ impl NamesNextStep for DrawError {
             | Self::ProgramParameters { .. }
             | Self::ProgramElements { .. }
             | Self::UnfinishedFrameAfterTheDrawnOne { .. } => NextStep::ReportTheFailure,
-            Self::NotFinite(_)
-            | Self::NotNonNegative(_)
+            Self::NotNonNegative(_)
             | Self::NotPositive(_)
             | Self::OutsideUnitInterval(_)
             | Self::InvertedRect { .. }
@@ -170,9 +167,7 @@ impl NamesNextStep for DrawError {
             | Self::CoincidentLinearGradientEnds
             | Self::IdenticalConicalGradientCircles
             | Self::PathTooDetailed { .. }
-            | Self::BlurTooWide { .. }
-            | Self::ScalarNarrowingOverflow { .. }
-            | Self::HalfFloatOverflow { .. } => NextStep::ChangeTheScene,
+            | Self::BlurTooWide { .. } => NextStep::ChangeTheScene,
         }
     }
 }

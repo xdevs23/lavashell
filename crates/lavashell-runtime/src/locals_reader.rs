@@ -4,6 +4,7 @@ use lavashell_core::geometry::Viewport;
 use lavashell_core::platform::PlatformFacts;
 use lavashell_core::ui::Ui;
 use lavashell_core::view::View;
+use lavashell_core::view::frame_into;
 use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
 use std::{cell::RefCell, rc::Rc};
 
@@ -21,7 +22,7 @@ impl<T: Clone + 'static> LocalsReader<T> {
 
     pub fn read(&self, view: &mut View) -> TestResult<T> {
         let mut scene = RecordedScene::default();
-        (view.frame_into(Viewport::default(), &mut NoText, &mut scene)).without_failures()?;
+        (frame_into(view, Viewport::default(), &mut NoText, &mut scene)).without_failures()?;
         (self.read.borrow().clone()).ok_or(TestError::Missing("a composition of the view"))
     }
 }

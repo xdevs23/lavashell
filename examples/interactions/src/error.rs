@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell::core::transfer::TransferError;
-use lavashell::error_chain::next_step::NextStep;
-use lavashell::prelude::NumberError;
+use lavashell::errors::NextStep;
+use lavashell::prelude::TransferError;
 use lavashell_example_support::{ExampleError, ExampleStep};
 use std::{io, path::PathBuf};
 
@@ -54,7 +53,7 @@ pub enum Error {
     #[error("cannot wait for the end of the process of the shaped window")]
     ReapChild(#[source] io::Error),
     #[error("cannot count the corners of the round hole of the shaped window")]
-    HoleCorners(#[source] NumberError),
+    HoleCorners,
 }
 
 impl ExampleError for Error {
@@ -77,7 +76,7 @@ impl ExampleError for Error {
             | Self::ChildStatus(_)
             | Self::EndChild(_)
             | Self::ReapChild(_)
-            | Self::HoleCorners(_) => NextStep::ReportTheFailure.into(),
+            | Self::HoleCorners => NextStep::ReportTheFailure.into(),
         }
     }
 }

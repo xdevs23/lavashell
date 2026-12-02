@@ -3,7 +3,7 @@ use super::{
     Host, SURFACE, Sent, added, create, display, displayed, laid_out, showing, shown, touch_down,
     touched, two_pixels_per_dp, updated, window,
 };
-use crate::Error;
+use crate::JavaObjectError;
 use crate::input::MotionEvent;
 use crate::output::{DisplayReading, HostDisplay};
 use crate::platform::{DisplaySurface, SIDE, TestError};
@@ -38,7 +38,7 @@ fn a_display_reading_converts_the_dpi_and_the_refresh_rate() -> Result<(), TestE
 fn a_display_reading_without_a_positive_dpi_fails() {
     for density_dpi in [0.0, -160.0, f64::NAN] {
         let converted = HostDisplay::try_from(reading(density_dpi, 60.0));
-        assert!(matches!(converted, Err(Error::ConvertDensity(_))));
+        assert!(matches!(converted, Err(JavaObjectError::ConvertDensity(_))));
     }
 }
 

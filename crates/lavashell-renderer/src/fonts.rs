@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::Error;
 use crate::failure::{DrawFailure, Failures};
+use crate::{Error, FontRegistrationError};
 use lavashell_core::scene::FontWeight;
 use lavashell_draw_fonts::{FaceWeight, FontFace, FontSet, FontSourceError, Slope, SystemFonts};
 use std::collections::BTreeMap;
@@ -54,20 +54,20 @@ pub struct Fonts {
     sources: SystemFonts,
 }
 
-impl Fonts {
-    #[must_use]
-    pub fn new(sources: SystemFonts) -> Self {
-        Self {
-            registered: BTreeMap::new(),
-            sources,
-        }
+#[must_use]
+pub fn create_unregistered_fonts(system: SystemFonts) -> Fonts {
+    Fonts {
+        registered: BTreeMap::new(),
+        sources: system,
     }
+}
 
+impl Fonts {
     pub fn embedded(
         self,
         alias: impl Into<String>,
         bytes: impl Into<Arc<[u8]>>,
-    ) -> Result<Self, Error> {
+    ) -> Result<Self, FontRegistrationError> {
         let face = Face {
             bytes: bytes.into(),
             origin: FontOrigin::Embedded,
@@ -75,7 +75,11 @@ impl Fonts {
         self.registered(alias.into(), Source::Embedded(vec![face]))
     }
 
-    pub fn file(self, alias: impl Into<String>, path: impl AsRef<Path>) -> Result<Self, Error> {
+    pub fn file(
+        self,
+        alias: impl Into<String>,
+        path: impl AsRef<Path>,
+    ) -> Result<Self, FontRegistrationError> {
         self.files(alias, [path])
     }
 
@@ -83,13 +87,13 @@ impl Fonts {
         self,
         alias: impl Into<String>,
         paths: impl IntoIterator<Item = impl AsRef<Path>>,
-    ) -> Result<Self, Error> {
+    ) -> Result<Self, FontRegistrationError> {
         let alias = alias.into();
         let faces: Vec<_> = (paths.into_iter())
             .map(|path| read_font_file(path.as_ref()))
             .collect::<Result<_, _>>()?;
         if faces.is_empty() {
-            return Err(Error::NoFontFiles { alias });
+            return Err(FontRegistrationError::NoFontFiles { alias });
         }
         self.registered(alias, Source::Embedded(faces))
     }
@@ -98,14 +102,14 @@ impl Fonts {
         self,
         alias: impl Into<String>,
         families: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Result<Self, Error> {
+    ) -> Result<Self, FontRegistrationError> {
         let families = families.into_iter().map(Into::into).collect();
         self.registered(alias.into(), Source::System(families))
     }
 
-    fn registered(mut self, alias: String, source: Source) -> Result<Self, Error> {
+    fn registered(mut self, alias: String, source: Source) -> Result<Self, FontRegistrationError> {
         if self.registered.contains_key(&alias) {
-            return Err(Error::DuplicateFontAlias(alias));
+            return Err(FontRegistrationError::DuplicateFontAlias(alias));
         }
         self.registered.extend([(alias, source)]);
         Ok(self)
@@ -184,13 +188,13 @@ impl LoadedFonts {
     }
 }
 
-fn read_font_file(path: &Path) -> Result<Face, Error> {
+fn read_font_file(path: &Path) -> Result<Face, FontRegistrationError> {
     std::fs::read(path)
         .map(|bytes| Face {
             bytes: Arc::from(bytes),
             origin: FontOrigin::File(path.to_owned()),
         })
-        .map_err(|source| Error::ReadFont {
+        .map_err(|source| FontRegistrationError::ReadFont {
             path: path.to_owned(),
             source,
         })
@@ -211,10 +215,11 @@ fn alias_families<'a>(aliases: &'a BTreeMap<String, Vec<String>>, alias: &'a str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_error::TestError;
     use crate::test_font::{PROBE_FAMILY, no_system_fonts};
 
     #[test]
-    fn invalid_font_data_fails_to_load() -> Result<(), Error> {
+    fn invalid_font_data_fails_to_load() -> Result<(), TestError> {
         assert!(matches!(
             no_system_fonts()
                 .embedded("broken", b"invalid font".as_slice())?
@@ -225,11 +230,11 @@ mod tests {
     }
 
     #[test]
-    fn a_second_registration_of_an_alias_fails() -> Result<(), Error> {
+    fn a_second_registration_of_an_alias_fails() -> Result<(), TestError> {
         let fonts = no_system_fonts().system("mono", ["Iosevka"])?;
         assert!(matches!(
             fonts.system("mono", ["monospace"]),
-            Err(Error::DuplicateFontAlias(alias)) if alias == "mono"
+            Err(FontRegistrationError::DuplicateFontAlias(alias)) if alias == "mono"
         ));
         Ok(())
     }
@@ -238,12 +243,12 @@ mod tests {
     fn an_alias_without_font_files_fails() {
         assert!(matches!(
             no_system_fonts().files(PROBE_FAMILY, Vec::<&Path>::new()),
-            Err(Error::NoFontFiles { alias }) if alias == PROBE_FAMILY
+            Err(FontRegistrationError::NoFontFiles { alias }) if alias == PROBE_FAMILY
         ));
     }
 
     #[test]
-    fn a_text_file_fails_to_decode_with_its_path() -> Result<(), Error> {
+    fn a_text_file_fails_to_decode_with_its_path() -> Result<(), TestError> {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         assert!(matches!(
             no_system_fonts().file(PROBE_FAMILY, &manifest)?.load(Failures::default()),
@@ -254,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn a_system_alias_lists_its_families_in_order() -> Result<(), Error> {
+    fn a_system_alias_lists_its_families_in_order() -> Result<(), TestError> {
         let fonts = no_system_fonts().system("mono", ["Iosevka", "monospace"])?;
         let loaded = fonts.load(Failures::default())?;
         assert_eq!(

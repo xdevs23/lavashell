@@ -10,6 +10,7 @@ use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::SurfaceField;
 use lavashell_core::units::{Density, Dp, DpExt};
 use lavashell_core::view::View;
+use lavashell_core::view::frame_into;
 use lavashell_test_fixtures::{NoText, WithoutFailures};
 use std::time::Duration;
 
@@ -63,7 +64,7 @@ impl Card {
 fn framed(view: &mut View) -> TestResult<SceneSnapshot> {
     let mut builder = SceneBuilder::default();
     let viewport = Viewport::new(SIZE, Density::ONE);
-    (view.frame_into(viewport, &mut NoText, &mut builder)).without_failures()?;
+    (frame_into(view, viewport, &mut NoText, &mut builder)).without_failures()?;
     Ok(builder.snapshot())
 }
 

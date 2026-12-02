@@ -79,6 +79,7 @@ fn an_app_has_at_most_one_session_lock_and_one_per_output_layer_factory() -> Tes
 fn the_setup_keeps_the_surfaces_in_order_and_the_renderer_settings() -> TestResult {
     let mut app = app()
         .damage(DamageMode::Whole)
+        .packet_caching(PacketCaching::Disabled)
         .frame_timing(FrameTiming::Measured);
     app.layer(LayerSurface::new("bar"), |_| {});
     app.window(window("window"), |_| {})?;
@@ -88,6 +89,7 @@ fn the_setup_keeps_the_surfaces_in_order_and_the_renderer_settings() -> TestResu
         [SurfaceSetup::Panel(..), SurfaceSetup::Window(..)]
     ));
     assert_eq!(setup.renderer.damage, DamageMode::Whole);
+    assert_eq!(setup.renderer.packet_caching, PacketCaching::Disabled);
     assert_eq!(setup.renderer.frame_timing, FrameTiming::Measured);
     Ok(())
 }

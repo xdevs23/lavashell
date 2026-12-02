@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::model::App;
-use lavashell::error_chain::next_step::NextStep;
+use lavashell::errors::NextStep;
 use lavashell_example_support::{ExampleError, ExampleStep};
 
 #[derive(Debug, thiserror::Error)]

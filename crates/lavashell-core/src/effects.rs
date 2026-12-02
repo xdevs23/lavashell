@@ -13,7 +13,9 @@ mod shader_fill;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use motion::Interpolated;
+pub use motion::{
+    ColorStopParts, GlassParts, Interpolated, MaterialParts, ShadowParts, StrokeParts,
+};
 pub use shader_fill::{ShaderFill, ShaderFillId};
 
 #[must_use]

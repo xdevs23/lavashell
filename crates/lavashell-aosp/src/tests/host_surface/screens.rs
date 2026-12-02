@@ -4,7 +4,7 @@ use super::{
     showing_on, shown, timeline_host, touched_on_seat, two_pixels_per_dp, window,
 };
 use crate::host::host_window::HostWindow;
-use crate::host::{AospError, HostMessage, ScreenMessage};
+use crate::host::{AospError, AospHostError, HostMessage, ScreenMessage};
 use crate::input::MotionEvent;
 use crate::output::HostDisplay;
 use crate::platform::{DisplaySurface, SIDE, TestError};
@@ -103,7 +103,7 @@ fn an_added_screen_shows_a_requested_surface_with_the_display_facts_of_that_scre
 fn a_request_for_a_screen_just_added_runs_before_the_host_handles_the_added_screens_message()
 -> Result<(), TestError> {
     let mut host = shown()?;
-    let car = (host.added.add(car_display()?)).map_err(AospError::NumberScreen)?;
+    let car = (host.added.add(car_display()?)).map_err(AospHostError::NumberScreen)?;
     host.execute(create_on(SURFACE_2, car))?;
     assert_eq!(host.sent()?, car_added(car));
     host.handle(HostMessage::ScreensAdded)?;

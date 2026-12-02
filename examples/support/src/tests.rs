@@ -1,10 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use lavashell::renderer::text::Shaper;
+use crate::test_error::TestError;
+use lavashell_core::view::TextMeasurer;
+use lavashell_renderer::text::Shaper;
+use lavashell_renderer::{SystemFonts, create_unregistered_fonts};
+use lavashell_store::Store;
+
+fn system_fonts() -> SystemFonts {
+    let mut store = Store::default();
+    lavashell_draw_fonts_fontconfig::register::register(&mut store);
+    SystemFonts::registered_in(&store)
+}
+
+pub(crate) fn example_shaper() -> Result<Shaper, TestError> {
+    let fonts = with_example_fonts(create_unregistered_fonts(system_fonts()))?;
+    Ok(Shaper::new(&fonts)?)
+}
 
 #[test]
-fn dependency_fonts_decode_and_resolve_variable_weights() -> Result<(), Error> {
-    let mut shaper = Shaper::new(&fonts()?).map_err(Error::Shaper)?;
+fn dependency_fonts_decode_and_resolve_variable_weights() -> Result<(), TestError> {
+    let mut shaper = example_shaper()?;
     let mut text = shaper.opening();
     for alias in [BODY, DISPLAY, MONO] {
         let style = TextStyle::new(alias, 32.sp(), Color::WHITE);

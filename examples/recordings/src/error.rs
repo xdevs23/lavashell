@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::RecordingPlatform;
-use lavashell::PlatformRunError;
-use lavashell::error_chain::next_step::NextStep;
+use lavashell::errors::NextStep;
+use lavashell::prelude::{ComponentFailure, Role};
+use lavashell_core::ui::NodeTag;
+use lavashell_core::view::FrameError;
 use lavashell_example_support::{ExampleError, ExampleStep};
+use lavashell_renderer::Error as RendererError;
+use lavashell_runtime::RunError;
 use std::path::PathBuf;
 use std::time::TryFromFloatSecsError;
 
@@ -18,10 +22,20 @@ pub enum Error {
     Materials(#[from] lavashell_materials_example::Error),
     #[error(transparent)]
     MusicPlayer(#[from] lavashell_music_player::Error),
+    #[error("cannot create the shaper that measures the text of a view")]
+    Shaper(#[source] RendererError),
+    #[error("cannot show the frame of the view")]
+    Frame(#[source] FrameError),
+    #[error("a component of the view failed in a frame")]
+    ComponentsFailed(Vec<ComponentFailure>),
+    #[error("the view has no control tagged {0:?}")]
+    MissingControl(NodeTag),
+    #[error("the view shows no {role} named {name}")]
+    MissingNode { role: Role, name: String },
     #[error("the keyboard scene does not show a search field")]
     MissingField,
     #[error("the app failed on the test platform")]
-    Record(#[source] PlatformRunError<RecordingPlatform>),
+    Record(#[source] RunError<RecordingPlatform>),
     #[error("the test platform did not return the recorded frames")]
     NotServed(#[source] lavashell_test_platform::Error),
     #[error("the recording ended with {0} steps left to play")]
@@ -63,13 +77,18 @@ impl ExampleError for Error {
             Self::Materials(error) => error.next_step(),
             Self::MusicPlayer(error) => error.next_step(),
             Self::Record(error) => error.next_step(),
+            Self::Shaper(error) => error.next_step(),
             Self::FrameRateNotPositive { .. } | Self::FrameRateAboveOnePerNanosecond { .. } => {
                 ExampleStep::CorrectOptions
             }
             Self::CreateDirectory { .. } | Self::WriteCapture { .. } => {
                 ExampleStep::ChooseWritableCapture
             }
-            Self::NotServed(_)
+            Self::Frame(_)
+            | Self::ComponentsFailed(_)
+            | Self::MissingControl(_)
+            | Self::MissingNode { .. }
+            | Self::NotServed(_)
             | Self::UnplayedSteps(_)
             | Self::Press(_)
             | Self::UnreadDelay

@@ -6,7 +6,7 @@ use lavashell_core::prelude::{FrameTime, PixelScale, Viewport};
 use lavashell_enum_values::enum_with_values;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_renderer::test_surfaces::grayscale_text;
-use lavashell_renderer::{DamageMode, Fonts, FrameTiming};
+use lavashell_renderer::{DamageMode, FrameTiming, PacketCaching, create_unregistered_fonts};
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
@@ -214,11 +214,11 @@ impl<C: SurfaceControl> RendererBackend<C> for ControlsOnlyBackend {
 
 fn started() -> Result<RegisteredRenderer, RendererFailure> {
     let setup = RendererSetup {
-        fonts: Fonts::new(lavashell_renderer::SystemFonts::default()),
+        fonts: create_unregistered_fonts(lavashell_renderer::SystemFonts::default()),
         text: grayscale_text(),
-        painter: None,
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
+        packet_caching: PacketCaching::Enabled,
         pipeline_cache: None,
     };
     RegisteredBackend::new(ControlsOnlyBackend, |window| window).start(&setup)

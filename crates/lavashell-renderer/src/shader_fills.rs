@@ -3,7 +3,8 @@ use crate::bridge::BridgeError;
 use crate::program_registrations::ProgramRegistrations;
 use lavashell_core::prelude::{ShaderFill, ShaderFillId, Size};
 use lavashell_draw::{
-    DrawError, Program, ProgramCall, ProgramLayer, ReadsCoverage, RegionProgramCall,
+    DrawError, Program, ProgramCall, ProgramError, ProgramLayer, ReadsCoverage, RegionProgramCall,
+    draw_error_from_program,
 };
 use lavashell_store::Store;
 use std::sync::Arc;
@@ -39,13 +40,18 @@ impl ShaderFills {
 pub(crate) fn register_shader_fill<P: Program<Reads = ReadsCoverage>>(
     registered: &mut Store,
     id: ShaderFillId,
-    decode: fn(&[f64], Size) -> Result<P::Parameters, DrawError>,
+    decode: fn(&[f64], Size) -> Result<P::Parameters, ProgramError>,
 ) {
     FillRegistrations::register::<P>(
         registered,
         id,
         Arc::new(move |parameters, size| {
-            Ok(ProgramCall::<P>::new(decode(parameters, size)?, [], ReadsCoverage).into())
+            Ok(ProgramCall::<P>::new(
+                decode(parameters, size).map_err(draw_error_from_program)?,
+                [],
+                ReadsCoverage,
+            )
+            .into())
         }),
     );
 }

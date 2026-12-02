@@ -18,7 +18,7 @@ fn largest_difference(a: WorkingPixel, b: WorkingPixel) -> f64 {
 }
 
 fn point(x: f64, y: f64) -> Result<VectorPoint, DrawError> {
-    VectorPoint::new(x, y)
+    Ok(VectorPoint::new(x, y)?)
 }
 
 fn opaque(rgb: LinearRec2020) -> WorkingColor {
@@ -65,7 +65,7 @@ fn black_to_white(kind: GradientKind, extend: GradientExtend) -> Result<Gradient
 }
 
 fn gray(level: f64) -> Result<WorkingPixel, DrawError> {
-    WorkingPixel::new([level, level, level, 1.0])
+    Ok(WorkingPixel::new([level, level, level, 1.0])?)
 }
 
 #[test]

@@ -8,11 +8,13 @@ use crate::scroll::ScrollState;
 use crate::shape::{RoundedRect, UnionMember};
 use crate::style::{InteractionAppearance, StateStyles};
 use crate::units::ScaleFactor;
+use crate::view::frame_into_at;
 use crate::view::test_scene::save_depths;
 
 fn paint(view: &mut View, scene: &mut Scene, time_ms: u64) -> TestResult {
     let time = std::time::Duration::from_millis(time_ms);
-    let frame = view.frame_into_at(
+    let frame = frame_into_at(
+        view,
         Viewport::new(Size::new(500.dp(), 100.dp()), Density::ONE),
         &mut Metrics,
         crate::frame::FrameTime {

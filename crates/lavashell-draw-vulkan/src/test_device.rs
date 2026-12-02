@@ -2,7 +2,7 @@
 use crate::VulkanDrawError;
 use crate::pipelines::WORKING_FORMAT;
 use ash::vk;
-use lavashell_draw::{DrawError, ProgramRegisteredTwice};
+use lavashell_draw::{DrawError, ProgramRegisteredTwice, ScalarError};
 use lavashell_vulkan::{
     ColorFormat, Commands, Device, Features, Image, ImageDescription, RenderTarget, TestDeviceError,
 };
@@ -16,6 +16,8 @@ pub(crate) enum DeviceTestFailure {
     Backend(#[from] VulkanDrawError),
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Scalar(#[from] ScalarError),
     #[error(transparent)]
     Programs(#[from] ProgramRegisteredTwice),
     #[error(transparent)]

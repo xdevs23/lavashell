@@ -116,8 +116,9 @@ impl BitmapImages {
         glyph: u32,
         placement: &GlyphPlacement,
     ) -> Result<Option<ImageBrush>, BitmapGlyphError> {
-        let geometry = |source| BitmapGlyphError::Geometry { source };
-        let ppem = narrow_f64_to_f32(placement.pixels_per_em).map_err(geometry)?;
+        let geometry = |source: DrawError| BitmapGlyphError::Geometry { source };
+        let ppem =
+            narrow_f64_to_f32(placement.pixels_per_em).map_err(|source| geometry(source.into()))?;
         let Some(bitmap) = color_bitmap(bitmaps, GlyphId::new(glyph), ppem)? else {
             return Ok(None);
         };

@@ -44,7 +44,7 @@ pub(crate) fn clip_rect(rect: Rect, corners: Corners<Radius>) -> Result<RoundedR
 }
 
 pub(crate) fn point(point: Point) -> Result<VectorPoint, DrawError> {
-    VectorPoint::new(point.x.get(), point.y.get())
+    Ok(VectorPoint::new(point.x.get(), point.y.get())?)
 }
 
 pub(crate) fn transform(affine: Affine) -> Result<AffineTransform, DrawError> {

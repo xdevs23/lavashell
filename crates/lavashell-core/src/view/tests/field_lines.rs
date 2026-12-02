@@ -3,6 +3,7 @@ use super::probe::{WINDOW, Wrapping};
 use super::*;
 use crate::geometry::Color;
 use crate::scene::TextStyle;
+use crate::view::measure_size_that_fits;
 
 struct Capped;
 
@@ -27,7 +28,7 @@ fn a_single_line_input_measures_one_line_where_a_text_area_wraps() -> TestResult
             width: Some(50.dp()),
             height: None,
         };
-        Ok(view.size_that_fits(narrow, &mut Capped)?.height)
+        Ok(measure_size_that_fits(&mut view, narrow, &mut Capped)?.height)
     };
     let input = |ui: &mut Ui| {
         ui.text_input(VALUE, TextFieldOptions::default(), Modifier::new(), |_| {});
@@ -56,6 +57,9 @@ fn a_text_style_leaves_a_single_line_input_on_one_line() -> TestResult {
         width: Some(50.dp()),
         height: None,
     };
-    assert_eq!(view.size_that_fits(narrow, &mut Capped)?.height, 20.dp());
+    assert_eq!(
+        measure_size_that_fits(&mut view, narrow, &mut Capped)?.height,
+        20.dp()
+    );
     Ok(())
 }

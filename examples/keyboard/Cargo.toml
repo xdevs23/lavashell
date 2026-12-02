@@ -20,8 +20,8 @@ thiserror.workspace = true
 
 [dev-dependencies]
 icu_locale_core.workspace = true
+lavashell-core = { workspace = true, features = ["test-support"] }
 lavashell-example-recordings.workspace = true
-lavashell-example-support = { workspace = true, features = ["testing"] }
 
 [build-dependencies]
 lavashell-example-copy-keys.workspace = true

@@ -5,7 +5,8 @@ use crate::optics::{EncodedOptics, Optics, refracted};
 use bytemuck::{Pod, Zeroable};
 use lavashell_draw::{
     DestinationBlur, DrawError, ExactField, NonNegativeScalar, PixelRect, Program, ProgramCall,
-    ProgramSite, ReadsDestination, RoundedBox, WorkingPixel, narrow_f64_to_f32, union_blend_width,
+    ProgramError, ProgramSite, ReadsDestination, RoundedBox, WorkingPixel, narrow_f64_to_f32,
+    program_error_from_draw, union_blend_width,
 };
 
 pub struct UnionLens;
@@ -60,17 +61,23 @@ pub(crate) fn refract_through_box_union(
     parameters: &UnionLensParameters,
     rest: &[EncodedBox],
     site: &ProgramSite<'_>,
-) -> Result<WorkingPixel, DrawError> {
+) -> Result<WorkingPixel, ProgramError> {
     let blend = f64::from(parameters.blend);
     let ([x, y], [width, height]) = (
         parameters.extent_origin.map(f64::from),
         parameters.extent_size.map(f64::from),
     );
-    let extent = RoundedBox::sharp(PixelRect::from_origin_size(x, y, width, height)?);
-    let first = parameters.first.decoded()?;
+    let extent = RoundedBox::sharp(
+        PixelRect::from_origin_size(x, y, width, height).map_err(program_error_from_draw)?,
+    );
+    let first = parameters
+        .first
+        .decoded()
+        .map_err(program_error_from_draw)?;
     let members = (rest.iter())
         .map(|member| member.decoded())
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(program_error_from_draw)?;
     let local = site.local()?;
     let (x, y) = (local.x(), local.y());
     let point = [x, y];

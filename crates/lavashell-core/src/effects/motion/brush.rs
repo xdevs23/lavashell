@@ -12,13 +12,13 @@ use crate::units::{Dp, NumberError};
 use std::mem::discriminant;
 
 composite_fields! {
-    pub struct Stop {
+    pub struct ColorStopParts {
         position: f64,
         color: ColorIn,
     }
 }
 
-type StopVector = <Stop as Animatable>::Vector;
+type ColorStopVector = <ColorStopParts as Animatable>::Vector;
 
 type Coordinates = Vector<MOST_COORDINATES>;
 
@@ -31,8 +31,8 @@ fn matching_stop(index: usize, count: usize, target_count: usize) -> usize {
 }
 
 impl Interpolated<Brush> {
-    fn stop(&self, position: f64, color: Color) -> Stop {
-        Stop {
+    fn stop(&self, position: f64, color: Color) -> ColorStopParts {
+        ColorStopParts {
             position,
             color: self.in_space(color),
         }
@@ -45,7 +45,7 @@ impl Interpolated<Brush> {
         }
     }
 
-    fn stops(&self) -> Vec<Stop> {
+    fn stops(&self) -> Vec<ColorStopParts> {
         match &self.value {
             Brush::Solid(color) => vec![self.stop(0.0, *color)],
             Brush::Gradient(gradient) => (gradient.stops.iter())
@@ -63,20 +63,20 @@ impl Interpolated<Brush> {
 }
 
 impl Animatable for Interpolated<Brush> {
-    type Vector = (Vec<StopVector>, Coordinates);
+    type Vector = (Vec<ColorStopVector>, Coordinates);
 
     fn vector(&self) -> Result<Self::Vector, NumberError> {
         Ok((
             self.stops()
                 .iter()
-                .map(Stop::vector)
+                .map(ColorStopParts::vector)
                 .collect::<Result<_, _>>()?,
             self.geometry()?,
         ))
     }
 
     fn visible_step(pixel: Dp) -> f64 {
-        Stop::visible_step(pixel)
+        ColorStopParts::visible_step(pixel)
             .min(Dp::visible_step(pixel))
             .min(f64::visible_step(pixel))
     }
@@ -114,7 +114,7 @@ impl Animatable for Interpolated<Brush> {
     ) -> Result<Trajectory<Self::Vector>, NumberError> {
         let (stops, before) = (self.stops(), previous.stops());
         let from_solid = matches!(previous.value, Brush::Solid(_));
-        let each: Trajectory<Vec<StopVector>> = (stops.iter().enumerate())
+        let each: Trajectory<Vec<ColorStopVector>> = (stops.iter().enumerate())
             .map(|(i, stop)| {
                 let k = matching_stop(i, before.len(), stops.len());
                 let Some(previous) = before.get(k) else {

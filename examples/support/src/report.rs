@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::ExampleError;
-use lavashell::error_chain::message_chain;
+use lavashell::errors::message_chain;
 use std::{fmt, process::ExitCode};
 
 pub fn report(operation: &str, error: impl ExampleError) {

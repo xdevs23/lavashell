@@ -8,6 +8,7 @@ use lavashell_core::output::MonitorInfo;
 use lavashell_core::prelude::Modifier;
 use lavashell_core::reactive::State;
 use lavashell_core::ui::Ui;
+use lavashell_core::view::frame_into;
 use lavashell_platform::{OutputEvent, PressState};
 
 const FIRST: OutputId = OutputId(1);
@@ -235,7 +236,7 @@ fn a_layer_shown_later_reads_the_overrides_and_the_locals_the_host_reported_befo
     let view = (views.actor.surfaces.records_mut().open_view_mut(SURFACE_0))
         .ok_or(TestError::Missing("the shown layer"))?;
     let viewport = Viewport::new(Size::new(100.dp(), 100.dp()), Density::ONE);
-    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(view, viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     let expected = (ContrastPreference::More, LayoutDirection::RightToLeft);
     assert!(!read.borrow().is_empty());
     assert!(read.borrow().iter().all(|composed| *composed == expected));
@@ -253,7 +254,13 @@ fn a_layer_shown_by_a_click_in_a_window_is_created_in_the_turn_of_the_click() ->
         ui.spacer(size.width, size.height, opens);
     });
     let viewport = Viewport::new(size, Density::ONE);
-    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(
+        &mut view,
+        viewport,
+        &mut NoText,
+        &mut RecordedScene::default(),
+    ))
+    .without_failures()?;
     let window = Window::new("launcher", "test.app").size(size.width, size.height);
     let setup = vec![
         SurfaceSetup::Window(window, Box::new(view)),

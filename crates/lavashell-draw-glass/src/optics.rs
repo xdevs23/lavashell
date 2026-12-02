@@ -3,8 +3,8 @@ use crate::encoding::narrowed;
 use crate::lens::LensField;
 use bytemuck::{Pod, Zeroable};
 use lavashell_draw::{
-    DestinationBlur, DrawError, NonNegativeScalar, ProgramSite, ReadsDestination, VectorPoint,
-    WorkingPixel,
+    DestinationBlur, DrawError, NonNegativeScalar, ProgramError, ProgramSite, ReadsDestination,
+    VectorPoint, WorkingPixel,
 };
 
 const LIGHT_DIRECTION: [f64; 2] = [-0.6, -0.8];
@@ -53,7 +53,7 @@ pub(crate) fn refracted(
     lens: LensField,
     rim_distance: f64,
     site: &ProgramSite<'_>,
-) -> Result<WorkingPixel, DrawError> {
+) -> Result<WorkingPixel, ProgramError> {
     let [refraction, dispersion, rim] =
         [optics.refraction, optics.dispersion, optics.rim].map(f64::from);
     let local = site.local()?;
@@ -77,10 +77,10 @@ pub(crate) fn refracted(
     };
     let facing = (along_x * LIGHT_DIRECTION[0] + along_y * LIGHT_DIRECTION[1]).max(0.0);
     let shine = facing * facing * facing * rim * libm::exp(-rim_distance.abs() / RIM_FALLOFF);
-    WorkingPixel::new([
+    Ok(WorkingPixel::new([
         carried(red[0], red[3]) + shine,
         green + shine,
         carried(blue[2], blue[3]) + shine,
         (alpha + shine).min(1.0),
-    ])
+    ])?)
 }

@@ -29,9 +29,9 @@ mod text_cache;
 
 pub use backdrop_region::{BackdropCellsError, backdrop_cells};
 pub use damage::DamageMode;
-pub use error::{Error, FailureList, MultipleFailures};
+pub use error::{Error, FailureList, FontRegistrationError, MultipleFailures};
 pub use failure::{DrawFailure, DrawFailures, DrawingFailure};
-pub use fonts::{FontOrigin, Fonts, RegisteredFont};
+pub use fonts::{FontOrigin, Fonts, RegisteredFont, create_unregistered_fonts};
 pub use gpu_timing::FrameTiming;
 pub use input_region::{InputCellsError, OutlineError, input_cells, outline_path};
 pub use lavashell_draw_fonts::SystemFonts;
@@ -51,8 +51,6 @@ pub use stream::{
 pub use surface_cells::CellExtentError;
 pub use surface_paint::{FramePlanError, FrameRequest, SceneFrame, SurfaceContents, SurfacePaint};
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_damage;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_error;
 #[cfg(any(test, feature = "test-support"))]

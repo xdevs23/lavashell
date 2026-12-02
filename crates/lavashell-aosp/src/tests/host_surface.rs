@@ -4,8 +4,8 @@ use crate::host::added_screens::AddedScreens;
 use crate::host::host_window::HostWindow;
 use crate::host::window_timing::WindowTiming;
 use crate::host::{
-    AospError, AospHost, AospReports, FrameTimeline, HostMessage, HostScreen, HostState,
-    ScreenMessage,
+    AospError, AospHost, AospHostError, AospReports, FrameTimeline, HostMessage, HostScreen,
+    HostState, ScreenMessage,
 };
 use crate::input::{MotionEvent, MouseAction};
 use crate::layout_size::LayoutSize;
@@ -44,6 +44,7 @@ use lavashell_platform::{
     WatchEvent, WatchRequest, WindowPlacement, WindowRole,
 };
 use std::collections::BTreeSet;
+use std::fmt;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -119,6 +120,12 @@ fn values_of<T: Clone + PartialEq + 'static>(
         .map(|report| read_report(report, local))
         .filter(|read| *read != Reported::OtherLocal)
         .collect()
+}
+
+fn key_of<T: Clone + PartialEq + fmt::Debug + Send + 'static>(
+    local: &'static HostLocal<T>,
+) -> LocalKey {
+    LocalReport::withdrawn(local).key()
 }
 
 fn reported_once<T>(value: T) -> [Reported<T>; 1] {
@@ -220,8 +227,8 @@ impl Host {
         self.request(PlatformRequest::Watch(request))
     }
 
-    fn add_screen(&mut self, display: HostDisplay) -> Result<OutputId, AospError> {
-        let output = (self.added.add(display)).map_err(AospError::NumberScreen)?;
+    fn add_screen(&mut self, display: HostDisplay) -> Result<OutputId, TestError> {
+        let output = (self.added.add(display)).map_err(AospHostError::NumberScreen)?;
         self.handle(HostMessage::ScreensAdded)?;
         Ok(output)
     }
@@ -370,7 +377,7 @@ fn displayed(display: HostDisplay) -> Result<Host, TestError> {
     Ok(host)
 }
 
-fn timeline_host(start: Duration) -> Result<(AospHost, HostScreen, FrameTimeline), AospError> {
+fn timeline_host(start: Duration) -> Result<(AospHost, HostScreen, FrameTimeline), AospHostError> {
     AospHost::with_frame_timeline(
         display(Density::ONE),
         configuration(ColorScheme::Light),
@@ -393,22 +400,22 @@ fn configuration(color_scheme: ColorScheme) -> HostConfiguration {
 
 fn configured_locals() -> Vec<Sent> {
     [
-        COLOR_SCHEME.key(),
-        LOCALES.key(),
-        TEXT_SCALING.key(),
-        LAYOUT_DIRECTION.key(),
-        SLOP.key(),
-        LONG_PRESS.key(),
-        DOUBLE_PRESS.key(),
-        SYSTEM_PALETTES.key(),
-        FONT_ROLES.key(),
+        key_of(&COLOR_SCHEME),
+        key_of(&LOCALES),
+        key_of(&TEXT_SCALING),
+        key_of(&LAYOUT_DIRECTION),
+        key_of(&SLOP),
+        key_of(&LONG_PRESS),
+        key_of(&DOUBLE_PRESS),
+        key_of(&SYSTEM_PALETTES),
+        key_of(&FONT_ROLES),
     ]
     .map(Sent::Local)
     .into()
 }
 
 fn animation_locals() -> [Sent; 2] {
-    [MOTION.key(), ANIMATION_SPEED.key()].map(Sent::Local)
+    [key_of(&MOTION), key_of(&ANIMATION_SPEED)].map(Sent::Local)
 }
 
 fn started(configured: impl IntoIterator<Item = Sent>) -> Vec<Sent> {
@@ -418,7 +425,7 @@ fn started(configured: impl IntoIterator<Item = Sent>) -> Vec<Sent> {
     reported
 }
 
-fn host_with(configuration: HostConfiguration) -> Result<(AospHost, HostScreen), AospError> {
+fn host_with(configuration: HostConfiguration) -> Result<(AospHost, HostScreen), AospHostError> {
     let (host, screen, _timeline) = AospHost::with_frame_timeline(
         display(Density::ONE),
         configuration,
@@ -839,7 +846,7 @@ fn a_run_inside_serve_reports_the_host_and_ends_with_its_requests() -> Result<()
     assert_eq!(sent.take_arrived()?, reported);
     assert!(matches!(
         host.serve(|_link| ()),
-        Err(AospError::HostAlreadyServed)
+        Err(AospHostError::HostAlreadyServed)
     ));
     Ok(())
 }
@@ -873,7 +880,7 @@ fn the_run_reads_a_frame_time_once_it_handles_that_frame() -> Result<(), TestErr
 fn a_frame_timeline_cannot_start_at_zero() {
     assert!(matches!(
         timeline_host(Duration::ZERO),
-        Err(AospError::TimelineStartsAtZero)
+        Err(AospHostError::TimelineStartsAtZero)
     ));
 }
 
@@ -943,7 +950,8 @@ fn a_configuration_without_a_text_scaling_reports_every_other_local() -> Result<
         ..configuration(ColorScheme::Light)
     })?;
     let reported = started(
-        (configured_locals().into_iter()).filter(|sent| *sent != Sent::Local(TEXT_SCALING.key())),
+        (configured_locals().into_iter())
+            .filter(|sent| *sent != Sent::Local(key_of(&TEXT_SCALING))),
     );
     assert_eq!(served(host, [])?.sent, reported);
     Ok(())
@@ -955,7 +963,7 @@ fn a_configuration_without_gestures_reports_every_other_local() -> Result<(), Te
         gestures: None,
         ..configuration(ColorScheme::Light)
     })?;
-    let gestures = [SLOP.key(), LONG_PRESS.key(), DOUBLE_PRESS.key()].map(Sent::Local);
+    let gestures = [key_of(&SLOP), key_of(&LONG_PRESS), key_of(&DOUBLE_PRESS)].map(Sent::Local);
     let reported =
         started((configured_locals().into_iter()).filter(|sent| !gestures.contains(sent)));
     assert_eq!(served(host, [])?.sent, reported);

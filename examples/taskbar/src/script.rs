@@ -4,7 +4,6 @@ use crate::{
     model::{App, Taskbar},
     tag::Tag,
 };
-use lavashell::core::view::press_and_release_at;
 use lavashell::prelude::*;
 use lavashell_example_support::ThemeChoice;
 
@@ -77,7 +76,8 @@ impl Cue {
             Self::PressMap => {
                 let bar = view.bounds_of(&Tag::Bar).ok_or(Error::MissingBar)?;
                 let at = Rect::new(bar.x, Dp::ZERO, bar.width, bar.y).center();
-                press_and_release_at(view, at);
+                view.input(InputEvent::Press(at));
+                view.input(InputEvent::Release(at));
             }
         }
         Ok(())

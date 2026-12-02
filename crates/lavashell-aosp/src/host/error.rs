@@ -9,9 +9,21 @@ use lavashell_platform::{OutputId, PlatformRequest};
 use std::num::TryFromIntError;
 
 #[derive(Debug, thiserror::Error)]
-pub enum AospError {
+pub enum AospHostError {
     #[error("the host can execute only one run and has already executed it")]
     HostAlreadyServed,
+    #[error("the host cannot use the lock of its channel")]
+    HostChannelLock(#[from] LockPoisoned),
+    #[error("the host cannot number another screen")]
+    NumberScreen(#[source] IdsExhausted),
+    #[error(
+        "the frame timeline starts at zero, which a swapchain reads as a frame without a presentation time"
+    )]
+    TimelineStartsAtZero,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AospError {
     #[error("the host cannot use the lock of its channel")]
     HostChannelLock(#[from] LockPoisoned),
     #[error(
@@ -20,8 +32,6 @@ pub enum AospError {
     UnknownSurface(SurfaceId),
     #[error("the host does not have the screen {0:?}")]
     NoScreen(OutputId),
-    #[error("the host cannot number another screen")]
-    NumberScreen(#[source] IdsExhausted),
     #[error("the host cannot number another input event")]
     NumberInputSerial(#[source] IdsExhausted),
     #[error("the host cannot number another touch seat")]
@@ -36,10 +46,6 @@ pub enum AospError {
     WindowSize(#[source] Error),
     #[error("the layout size cannot fill the Surface")]
     FitLayout(#[source] NumberError),
-    #[error(
-        "the frame timeline starts at zero, which a swapchain reads as a frame without a presentation time"
-    )]
-    TimelineStartsAtZero,
     #[error("the monotonic clock of the device reads a negative or malformed time")]
     ReadMonotonicClock(#[source] TryFromIntError),
     #[cfg(target_os = "android")]

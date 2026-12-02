@@ -2,7 +2,7 @@
 use crate::DrawError;
 use crate::blend::BlendMode;
 use crate::color::{LinearRec2020, OklchColor, WorkingPixel};
-use crate::scalar::narrow_f64_to_f32;
+use crate::scalar::{ScalarError, narrow_f64_to_f32};
 
 fn largest_difference(a: WorkingPixel, b: WorkingPixel) -> f64 {
     (a.channels().into_iter())
@@ -121,11 +121,11 @@ fn narrow_f64_to_f32_fails_on_overflow() -> Result<(), DrawError> {
     assert_eq!(narrow_f64_to_f32(f64::from(f32::MAX))?, f32::MAX);
     assert!(matches!(
         narrow_f64_to_f32(1e300),
-        Err(DrawError::ScalarNarrowingOverflow { .. })
+        Err(ScalarError::NarrowingOverflow { .. })
     ));
     assert!(matches!(
         narrow_f64_to_f32(-3.5e38),
-        Err(DrawError::ScalarNarrowingOverflow { .. })
+        Err(ScalarError::NarrowingOverflow { .. })
     ));
     Ok(())
 }

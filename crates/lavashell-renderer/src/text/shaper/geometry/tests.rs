@@ -4,6 +4,7 @@ use crate::test_error::TestError;
 use crate::test_font::{PROBE_FAMILY, probe_modifier, probe_style, test_font};
 use crate::test_scenes::TEST_SURFACE;
 use crate::text::Shaper;
+use lavashell_core::view::measure_size_that_fits;
 
 fn probe_shaper() -> Result<Shaper, TestError> {
     Ok(Shaper::new(&test_font()?)?)
@@ -163,14 +164,14 @@ fn a_probe_at_zero_width_measures_text_at_its_smallest_width() -> Result<(), Tes
         ..probe_style()
     };
     let longest = measurer.measure("brightness", &two_lines, Dp::INFINITY);
-    let probed = wrapping.size_that_fits(zero, &mut measurer)?;
+    let probed = measure_size_that_fits(&mut wrapping, zero, &mut measurer)?;
     assert_eq!(probed.width, longest.width);
     assert!(probed.height > longest.height);
     let mut one_line_view = View::new(lavashell_test_fixtures::facts(), |ui| {
         ui.text("Display brightness", probe_modifier().max_lines(1));
     });
     assert_eq!(
-        one_line_view.size_that_fits(zero, &mut measurer)?,
+        measure_size_that_fits(&mut one_line_view, zero, &mut measurer)?,
         measurer.measure("…", &one_line(), Dp::INFINITY)
     );
     Ok(())

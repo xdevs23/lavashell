@@ -21,7 +21,7 @@ fn solid(r: u8, g: u8, b: u8, a: u8) -> Paint {
 }
 
 fn point(x: f64, y: f64) -> Result<VectorPoint, DrawError> {
-    VectorPoint::new(x, y)
+    Ok(VectorPoint::new(x, y)?)
 }
 
 fn circle_contour((x, y): (f64, f64), radius: f64) -> Result<PathContour, DrawError> {

@@ -3,7 +3,7 @@ use crate::source_filters::register_source_filter;
 use lavashell_core::prelude::*;
 use lavashell_core::units::NonNegativeDp;
 use lavashell_draw::{
-    DrawError, Program, ProgramBodies, ProgramId, ReadsLayer, WorkingPixel, register_program,
+    Program, ProgramBodies, ProgramError, ProgramId, ReadsLayer, WorkingPixel, register_program,
 };
 use lavashell_store::Store;
 
@@ -17,14 +17,14 @@ impl Program for Dim {
     type Reads = ReadsLayer;
 }
 
-fn decode_dim(parameters: &[f64]) -> Result<[f32; 4], DrawError> {
+fn decode_dim(parameters: &[f64]) -> Result<[f32; 4], ProgramError> {
     match parameters {
         &[amount] => Ok([lavashell_draw::narrow_f64_to_f32(amount)?; 4]),
-        _ => Err(DrawError::ProgramParameters {
-            program: ProgramId::of::<Dim>(),
-            expected: 1,
-            found: parameters.len(),
-        }),
+        _ => Err(ProgramError::parameters(
+            ProgramId::of::<Dim>(),
+            1,
+            parameters.len(),
+        )),
     }
 }
 
@@ -40,9 +40,9 @@ pub fn register_dim(registered: &mut Store) {
             wgsl: "",
             reference: |amounts, _, site| {
                 let input = site.input().channels();
-                WorkingPixel::new(
-                    [0, 1, 2, 3].map(|channel| input[channel] * f64::from(amounts[channel])),
-                )
+                Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| {
+                    input[channel] * f64::from(amounts[channel])
+                }))?)
             },
         },
     );

@@ -7,7 +7,6 @@ use crate::{
     tag::Tag,
     text::TextActions,
 };
-use lavashell::core::surface::SurfaceId;
 use lavashell::prelude::*;
 use lavashell_example_support::{Theme, ThemeChoice};
 use std::{

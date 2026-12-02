@@ -5,7 +5,7 @@ use lavashell_core::effects::{ShaderFill, ShaderFillId};
 use lavashell_core::prelude::{Density, Dp, DpExt, Modifier, Rect, Size};
 use lavashell_core::shape::{Corners, RoundedRect};
 use lavashell_draw::{
-    DrawError, OutputColorSpace, PixelExtent, Program, ProgramBodies, ProgramId, ReadsCoverage,
+    OutputColorSpace, PixelExtent, Program, ProgramBodies, ProgramError, ProgramId, ReadsCoverage,
     WorkingImage, WorkingPixel, narrow_f64_to_f32,
 };
 use lavashell_draw_image::{EncodedImage, LargestImage, encode_png};
@@ -25,7 +25,7 @@ impl Program for Wash {
     type Reads = ReadsCoverage;
 }
 
-fn decode_wash(parameters: &[f64], _size_is_not_read: Size) -> Result<[f32; 4], DrawError> {
+fn decode_wash(parameters: &[f64], _size_is_not_read: Size) -> Result<[f32; 4], ProgramError> {
     match parameters {
         &[red, green, blue, alpha] => Ok([
             narrow_f64_to_f32(red)?,
@@ -33,11 +33,11 @@ fn decode_wash(parameters: &[f64], _size_is_not_read: Size) -> Result<[f32; 4], 
             narrow_f64_to_f32(blue)?,
             narrow_f64_to_f32(alpha)?,
         ]),
-        _ => Err(DrawError::ProgramParameters {
-            program: ProgramId::of::<Wash>(),
-            expected: 4,
-            found: parameters.len(),
-        }),
+        _ => Err(ProgramError::parameters(
+            ProgramId::of::<Wash>(),
+            4,
+            parameters.len(),
+        )),
     }
 }
 
@@ -84,7 +84,7 @@ fn an_app_run_on_the_test_platform_draws_its_shader_fill_through_the_program_it_
         WASH,
         ProgramBodies::<Wash> {
             wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return vec4<f32>(program_parameter(0u), program_parameter(1u), program_parameter(2u), program_parameter(3u)); }",
-            reference: |&color, _no_elements, _site| WorkingPixel::new(color.map(f64::from)),
+            reference: |&color, _no_elements, _site| Ok(WorkingPixel::new(color.map(f64::from))?),
         },
         decode_wash,
     )

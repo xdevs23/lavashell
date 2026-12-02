@@ -57,7 +57,7 @@ fn register_coverage<P: Program<Parameters = [f32; 4], Element = (), Reads = Rea
         store,
         ProgramBodies::<P> {
             wgsl,
-            reference: |_parameters, _no_elements, _site| WorkingPixel::new([0.0; 4]),
+            reference: |_parameters, _no_elements, _site| Ok(WorkingPixel::new([0.0; 4])?),
         },
     );
 }
@@ -82,7 +82,7 @@ fn new_pipelines_check_every_registered_program_without_building_a_pipeline_or_a
             store,
             ProgramBodies::<Wash> {
                 wgsl: WASH,
-                reference: |_parameters, _no_elements, _site| WorkingPixel::new([0.0; 4]),
+                reference: |_parameters, _no_elements, _site| Ok(WorkingPixel::new([0.0; 4])?),
             },
         );
     })??;

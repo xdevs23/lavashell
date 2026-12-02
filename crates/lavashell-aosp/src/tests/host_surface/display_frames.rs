@@ -83,7 +83,7 @@ fn only_the_window_on_the_main_screen_requests_display_frames_and_only_as_it_pre
     let (pushed, received) = mailbox();
     let added = AddedScreens::new(display(Density::ONE));
     let car: OutputId =
-        (added.add(display(Density::ONE))).map_err(crate::host::AospError::NumberScreen)?;
+        (added.add(display(Density::ONE))).map_err(crate::host::AospHostError::NumberScreen)?;
     let timing = WindowTiming {
         presentation: Presentation::AtOnce,
         display_frames: Some(requests),

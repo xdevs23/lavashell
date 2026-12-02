@@ -45,8 +45,9 @@ fn pattern(width: u32, height: u32) -> Result<EncodedPattern, TestError> {
 }
 
 fn screen_showing(image: &Image, destination: Rect, fit: ImageFit) -> Result<Screen, TestError> {
+    let image = image.clone();
     Screen::new(SIDE, SIDE, Affine::IDENTITY)?
-        .drawn(|drawing| drawing.image(image, destination, fit))
+        .drawn(move |drawing| drawing.image(&image, destination, fit))
 }
 
 fn decoded_source(
@@ -180,10 +181,11 @@ fn an_image_cropped_between_pixels_on_a_cached_card_is_the_image_drawn_directly(
     let pattern = pattern(70, 50)?;
     let fit = ImageFit::Cover(ImagePlacement::at(Anchor::Top).offset(0.vw(), 10.vh()));
     let size = Size::new(Dp::new(f64::from(SIDE)), Dp::new(f64::from(SIDE)));
-    let card = drawn_commands(size, |drawing| {
+    let image = pattern.image.clone();
+    let card = drawn_commands(size, move |drawing| {
         drawing.fill(Rect::from_size(size), Color::rgb(0x0018_2030));
-        drawing.image(&pattern.image, rect(8.0, 8.0, 48.0, 48.0), fit);
-    });
+        drawing.image(&image, rect(8.0, 8.0, 48.0, 48.0), fit);
+    })?;
     let scene = tree([leaf(1, None, card)?])?;
     let mut direct = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
     direct.paint_all(&scene)?;
@@ -203,7 +205,7 @@ fn a_detached_stream_records_that_it_is_unbound_and_draws_nothing() -> Result<()
         generation: 1,
         size: TestSurface::new(8, 8).pixel_size(),
     };
-    let screen = Screen::new(SIDE, SIDE, Affine::IDENTITY)?.drawn(|drawing| {
+    let screen = Screen::new(SIDE, SIDE, Affine::IDENTITY)?.drawn(move |drawing| {
         drawing.stream_image(&detached, rect(8.0, 8.0, 48.0, 48.0), ImageFit::cover());
     })?;
     assert_eq!(
@@ -329,9 +331,10 @@ fn a_pixel_image_keeps_its_decoded_pixels_across_frames_that_draw_it() -> Result
         PixelFormat::StraightSrgbRgba8,
     )?;
     let size = Size::new(Dp::new(f64::from(SIDE)), Dp::new(f64::from(SIDE)));
-    let commands = drawn_commands(size, |drawing| {
-        drawing.image(&image, rect(8.0, 8.0, 48.0, 48.0), ImageFit::Stretch);
-    });
+    let drawn_image = image.clone();
+    let commands = drawn_commands(size, move |drawing| {
+        drawing.image(&drawn_image, rect(8.0, 8.0, 48.0, 48.0), ImageFit::Stretch);
+    })?;
     let scene = tree([leaf(1, None, commands)?])?;
     let mut screen = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
     let mut decoded_in_each_frame = Vec::<ImageId>::new();

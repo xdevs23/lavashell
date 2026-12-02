@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use lavashell::core::color::Gamut;
 
 const MINIMUM_TEXT_CONTRAST: f64 = 4.5;
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use lavashell_core::view::frame_into;
 use lavashell_core::view::{ComponentError, CompositionError};
 use lavashell_test_fixtures::{failure_causes, finger_at_millis};
 
@@ -201,7 +202,7 @@ fn controls_inherit_typography_without_inventing_decorations() -> Result<(), Tes
     });
     let mut builder = SceneBuilder::default();
     let viewport = Viewport::new(Size::new(200.dp(), 100.dp()), Density::ONE);
-    (view.frame_into(viewport, &mut HalfEmMetrics, &mut builder)).without_failures()?;
+    (frame_into(&mut view, viewport, &mut HalfEmMetrics, &mut builder)).without_failures()?;
     let snapshot = builder.snapshot();
     let commands: Vec<_> = (snapshot.at(std::time::Duration::ZERO).leaf_commands()).collect();
     let text: Vec<_> = (commands.iter())

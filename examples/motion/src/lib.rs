@@ -9,7 +9,6 @@ pub mod ui;
 pub use error::Error;
 pub use tag::Tag;
 
-use lavashell::core::animation::AnimationError;
 use lavashell::prelude::*;
 use model::Demo;
 

@@ -8,8 +8,8 @@ use crate::failure::DrawFailure;
 use lavashell_core::frame::GpuFrameTime;
 use lavashell_draw::{
     BackdropBlur, BlurEdgeMode, CornerRadii, DrawError, FrameId, FrameTimings, LeafDraft, Paint,
-    PassKind, PassTiming, PassTimings, PixelRect, PositiveScalar, RoundedRect, TimingLabel,
-    UntimedPasses, WorkingColor,
+    PassKind, PassTiming, PassTimings, PixelRect, PositiveScalar, RoundedRect, ScalarError,
+    TimingLabel, UntimedPasses, WorkingColor,
 };
 use lavashell_effect_quality::{
     BudgetChooser, Choice, EffectId, FrameBudget, OfferedVariant, VariantId, VariantQuality,
@@ -119,7 +119,7 @@ impl Effect for ColoredCard {
         _: &Recording<'_>,
         leaf: &mut LeafDraft,
     ) -> Result<(), BridgeError> {
-        let color = color_of(variant).ok_or(DrawError::NotFinite(f64::NAN))?;
+        let color = color_of(variant).ok_or(DrawError::Scalar(ScalarError::NotFinite(f64::NAN)))?;
         leaf.fill_rounded_rect(self.card, Paint::solid(color));
         Ok(())
     }
@@ -275,7 +275,7 @@ impl Effect for FrostedCard {
         let sigma = (FROST_SIGMAS.iter())
             .find(|(of, _)| *of == variant)
             .map(|(_, sigma)| *sigma)
-            .ok_or(DrawError::NotFinite(f64::NAN))?;
+            .ok_or(DrawError::Scalar(ScalarError::NotFinite(f64::NAN)))?;
         leaf.backdrop_blur(BackdropBlur {
             region: self.card,
             sigma: PositiveScalar::new(sigma)?,

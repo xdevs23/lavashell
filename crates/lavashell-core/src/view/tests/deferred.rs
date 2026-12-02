@@ -4,6 +4,7 @@ use super::*;
 use crate::animation::{Animation, Easing, Tween};
 use crate::geometry::Axis;
 use crate::ui::NodeRef;
+use crate::view::measure_size_that_fits;
 use std::time::Duration;
 
 fn cards(ui: &mut Ui) {
@@ -47,7 +48,7 @@ fn a_probe_measures_the_sizes_that_a_node_reads() {
         height: None,
     };
     assert_eq!(
-        view.size_that_fits(open, &mut Metrics),
+        measure_size_that_fits(&mut view, open, &mut Metrics),
         Ok(Size::new(120.dp(), 40.dp()))
     );
 }
@@ -133,7 +134,7 @@ fn probe_row(mut row: impl FnMut(&mut Ui) + 'static) -> Result<Size, TestError> 
         width: Some(300.dp()),
         height: None,
     };
-    Ok(view.size_that_fits(width, &mut Metrics)?)
+    Ok(measure_size_that_fits(&mut view, width, &mut Metrics)?)
 }
 
 #[test]

@@ -20,6 +20,7 @@ use std::time::Duration;
 mod draw_failures;
 mod expected_run_end;
 mod paced;
+mod packet_caching;
 mod shader_fills;
 mod window_requests;
 mod without_backend;
@@ -51,6 +52,8 @@ enum TestError {
     Image(#[from] lavashell_draw_image::ImageFileError),
     #[error(transparent)]
     Draw(#[from] lavashell_draw::DrawError),
+    #[error(transparent)]
+    Scalar(#[from] lavashell_draw::ScalarError),
     #[error("the script recorded no frame")]
     NoFrame,
 }

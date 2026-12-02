@@ -3,7 +3,7 @@ use super::{HOST_ANIMATION_SPEED, configuration, display, window};
 use crate::display_frame_requests::{
     DisplayFrameRequests, NextFrameCallback, RequestedDisplayFrames, display_frame_requests,
 };
-use crate::host::{AospError, AospHost, DisplayFrameDelivery, HostLink, HostScreen};
+use crate::host::{AospError, AospHost, AospHostError, DisplayFrameDelivery, HostLink, HostScreen};
 use crate::native_window::NativeWindow;
 use crate::platform::{AospBackend, DisplaySurface, SIDE, TestError};
 use crate::settings::HostConfiguration;
@@ -253,7 +253,7 @@ enum FirstFrameError {
     #[error("the app of the test could not add a window")]
     Setup(#[from] SetupError),
     #[error("the host of the test failed")]
-    Host(#[from] AospError),
+    Host(#[from] AospHostError),
     #[error("the run of the test failed")]
     Run(#[from] RunError<DrawnAosp>),
     #[error("the app did not receive the background sent to it")]

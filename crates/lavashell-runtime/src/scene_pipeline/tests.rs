@@ -9,6 +9,7 @@ use lavashell_core::scene::tree::{SceneNodeId, SceneSnapshot};
 use lavashell_core::surface::ConfigureToken;
 use lavashell_core::units::{Density, DpExt};
 use lavashell_core::view::View;
+use lavashell_core::view::frame_into;
 use lavashell_test_fixtures::NoText;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -33,7 +34,12 @@ fn square(color: &State<Color>) -> View {
 
 fn frame(view: &mut View, pipeline: &mut ScenePipeline, end: Option<FrameSequence>) -> TestResult {
     let viewport = Viewport::new(Size::new(100.dp(), 100.dp()), Density::ONE);
-    let failures = view.frame_into(viewport, &mut NoText, &mut pipeline.sink(SURFACE, end))?;
+    let failures = frame_into(
+        view,
+        viewport,
+        &mut NoText,
+        &mut pipeline.sink(SURFACE, end),
+    )?;
     assert_eq!(failures.into_iter().count(), 0);
     Ok(())
 }

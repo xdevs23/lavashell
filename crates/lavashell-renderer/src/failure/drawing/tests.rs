@@ -2,7 +2,7 @@
 use super::{DrawFailure, DrawingFailure};
 use crate::test_programs::Dim;
 use lavashell_core::prelude::NumberError;
-use lavashell_draw::{CommandKind, DrawError, ProgramId};
+use lavashell_draw::{CommandKind, DrawError, ProgramId, ScalarError};
 
 #[test]
 fn a_lowered_command_counts_under_the_failure_of_its_cause() {
@@ -11,7 +11,7 @@ fn a_lowered_command_counts_under_the_failure_of_its_cause() {
         source: Box::new(DrawError::SingularTransform([0.0; 6])),
     };
     assert_eq!(
-        DrawFailure::from(&lowered),
+        DrawFailure::of(&lowered),
         DrawFailure::Drawing(DrawingFailure::SingularTransform)
     );
 }
@@ -26,11 +26,11 @@ fn a_refused_program_call_counts_as_a_program_failure_not_as_a_number() {
     };
     let unregistered = DrawError::UnregisteredProgram { program };
     assert_eq!(
-        DrawFailure::from(&parameters),
+        DrawFailure::of(&parameters),
         DrawFailure::Drawing(DrawingFailure::ProgramCallSize)
     );
     assert_eq!(
-        DrawFailure::from(&unregistered),
+        DrawFailure::of(&unregistered),
         DrawFailure::Drawing(DrawingFailure::UnregisteredProgram)
     );
 }
@@ -38,7 +38,7 @@ fn a_refused_program_call_counts_as_a_program_failure_not_as_a_number() {
 #[test]
 fn a_negative_number_counts_as_outside_its_bounds_and_an_infinite_one_as_out_of_range() {
     assert_eq!(
-        DrawFailure::from(&DrawError::NotNonNegative(-1.0)),
+        DrawFailure::of(&DrawError::NotNonNegative(-1.0)),
         DrawFailure::Drawing(DrawingFailure::NumberOutsideItsBounds)
     );
     assert_eq!(
@@ -46,7 +46,7 @@ fn a_negative_number_counts_as_outside_its_bounds_and_an_infinite_one_as_out_of_
         DrawFailure::Drawing(DrawingFailure::NumberOutsideItsBounds)
     );
     assert_eq!(
-        DrawFailure::from(&DrawError::NotFinite(f64::INFINITY)),
+        DrawFailure::of(&DrawError::Scalar(ScalarError::NotFinite(f64::INFINITY))),
         DrawFailure::NumberRange
     );
 }
@@ -60,7 +60,7 @@ fn an_inverted_rect_counts_as_inverted() {
         max_y: 1.0,
     };
     assert_eq!(
-        DrawFailure::from(&inverted),
+        DrawFailure::of(&inverted),
         DrawFailure::Drawing(DrawingFailure::InvertedRect)
     );
 }

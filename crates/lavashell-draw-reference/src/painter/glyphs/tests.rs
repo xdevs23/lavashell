@@ -147,7 +147,9 @@ fn largest_channel_difference(drawn: &WorkingImage, expected: &WorkingImage) -> 
 
 fn covered(coverage: [f64; 4]) -> Result<WorkingPixel, DrawError> {
     let source = paint_color().to_premultiplied().channels();
-    WorkingPixel::new([0, 1, 2, 3].map(|channel| source[channel] * coverage[channel]))
+    Ok(WorkingPixel::new(
+        [0, 1, 2, 3].map(|channel| source[channel] * coverage[channel]),
+    )?)
 }
 
 fn row_under_glyph(image: &WorkingImage) -> Vec<WorkingPixel> {

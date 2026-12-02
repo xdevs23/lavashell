@@ -134,7 +134,7 @@ impl Window {
         self
     }
 
-    pub fn spec(
+    pub(crate) fn spec(
         &self,
         view: &mut View,
         text: &mut impl TextMeasurer,

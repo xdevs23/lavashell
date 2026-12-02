@@ -3,7 +3,7 @@
 use crate::bridge::{self, BridgeError, LeafPlacement, Recording, TransformMapping};
 use crate::decoded_images::DecodedImages;
 use crate::effect_registry::{EffectRegistry, LeafEffects, PlannedEffects};
-use crate::failure::Failures;
+use crate::failure::{DrawFailure, Failures};
 use crate::packet_cache::{PacketCache, RecordedFor, RecordedScale};
 use crate::paint::StreamFrames;
 use crate::shader_fills::ShaderFills;
@@ -180,7 +180,7 @@ impl<'a> Walk<'_, 'a> {
         let retained = match recorded {
             Ok(retained) => retained,
             Err(failure) => {
-                (self.recorder.failures).record_caused((&failure).into(), &failure);
+                (self.recorder.failures).record_caused(DrawFailure::of(&failure), &failure);
                 return None;
             }
         };

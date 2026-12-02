@@ -24,7 +24,7 @@ pub(super) fn solid(r: u8, g: u8, b: u8, a: u8) -> Paint {
 }
 
 fn point(x: f64, y: f64) -> Result<VectorPoint, DrawError> {
-    VectorPoint::new(x, y)
+    Ok(VectorPoint::new(x, y)?)
 }
 
 fn stop(position: f64, [r, g, b, a]: [u8; 4]) -> Result<GradientStop, DrawError> {

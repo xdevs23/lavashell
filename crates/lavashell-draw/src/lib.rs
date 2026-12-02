@@ -97,13 +97,13 @@ pub use primitive::{LoweringScope, PathCache, PrimitiveOp, PrimitivePaint, Primi
 pub use program::{
     BoundProgram, CoverageBody, CoverageSite, DestinationBlur, DeviceProgramRead,
     ErasedProgramCall, InputReadingBody, LayerProgramCall, PlacedProgramCall, Program,
-    ProgramBodies, ProgramCall, ProgramId, ProgramInput, ProgramLayer, ProgramPlacement,
-    ProgramRead, ProgramReads, ProgramRegisteredTwice, ProgramSite, ReadsCoverage,
-    ReadsDestination, ReadsLayer, ReadsRegion, ReferenceBody, RegionProgramCall, RegisteredProgram,
-    register_program,
+    ProgramBodies, ProgramCall, ProgramError, ProgramId, ProgramInput, ProgramLayer,
+    ProgramPlacement, ProgramRead, ProgramReads, ProgramRegisteredTwice, ProgramSite,
+    ReadsCoverage, ReadsDestination, ReadsLayer, ReadsRegion, ReferenceBody, RegionProgramCall,
+    RegisteredProgram, draw_error_from_program, program_error_from_draw, register_program,
 };
 pub use scalar::{
-    FiniteScalar, NonNegativeScalar, PositiveScalar, UnitInterval, narrow_f64_to_f32,
+    FiniteScalar, NonNegativeScalar, PositiveScalar, ScalarError, UnitInterval, narrow_f64_to_f32,
     whole_number_at_or_below,
 };
 pub use scene::{

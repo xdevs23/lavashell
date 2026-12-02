@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell::core::ui::NodeTag;
-use lavashell::core::view::{ComponentFailure, FrameError};
-use lavashell::prelude::{NumberError, Role};
-use lavashell::renderer::Error as RendererError;
+use lavashell::prelude::{FontRegistrationError, NumberError};
 use std::{num::ParseFloatError, time::TryFromFloatSecsError};
 
 #[derive(Debug, thiserror::Error)]
@@ -13,17 +10,7 @@ pub enum Error {
     )]
     FontDirectory,
     #[error("cannot load the example fonts")]
-    Fonts(#[source] RendererError),
-    #[error("cannot create the shaper that measures the text of a view")]
-    Shaper(#[source] RendererError),
-    #[error("cannot show the frame of the view")]
-    Frame(#[source] FrameError),
-    #[error("a component of the view failed in a frame")]
-    ComponentsFailed(Vec<ComponentFailure>),
-    #[error("the view has no control tagged {0:?}")]
-    MissingControl(NodeTag),
-    #[error("the view shows no {role} named {name}")]
-    MissingNode { role: Role, name: String },
+    Fonts(#[source] FontRegistrationError),
     #[error("the app is not set up to run")]
     Setup(#[from] lavashell::SetupError),
     #[error("the app failed")]
@@ -44,13 +31,4 @@ pub enum Error {
     Length(#[source] NumberError),
     #[error("cannot decode an icon of the example")]
     Icon(#[source] lavashell_lucide::Error),
-}
-
-pub fn reject_failures(failures: impl IntoIterator<Item = ComponentFailure>) -> Result<(), Error> {
-    let failures: Vec<_> = failures.into_iter().collect();
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(Error::ComponentsFailed(failures))
-    }
 }

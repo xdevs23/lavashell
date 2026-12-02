@@ -19,7 +19,9 @@ use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::surface::{SurfaceId, SurfaceIds};
 use lavashell_core::ui::PointerButton;
 use lavashell_core::units::{Density, Dp};
-use lavashell_core::view::{InputTime, Proposal, TextMeasurer, View};
+use lavashell_core::view::{
+    InputTime, Proposal, TextMeasurer, View, measure_size_that_fits, press_window_region,
+};
 use lavashell_core::window::{
     ExportedWindowIdentifier, WindowRegionPress, WindowRequest, WindowState,
 };
@@ -236,7 +238,7 @@ impl SurfaceRecords {
         button: PointerButton,
         time: InputTime,
     ) -> Option<WindowRegionPress> {
-        (self.open_record_mut(surface)?.view).press_window_region(at, button, time)
+        press_window_region(&mut self.open_record_mut(surface)?.view, at, button, time)
     }
 
     pub(crate) fn take_window_requests(&self) -> Vec<(SurfaceId, WindowRequest)> {
@@ -284,7 +286,7 @@ pub fn measure_content(
     proposal: Proposal,
     text: &mut impl TextMeasurer,
 ) -> Result<Size, Error> {
-    (view.size_that_fits(proposal, text)).map_err(Error::MeasureView)
+    measure_size_that_fits(view, proposal, text).map_err(Error::MeasureView)
 }
 
 #[cfg(test)]

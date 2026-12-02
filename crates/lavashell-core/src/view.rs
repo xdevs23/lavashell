@@ -46,6 +46,7 @@ pub use crate::scene::tree::{Presence, PresenceParts, ScaleOrigin};
 pub use crate::text_edit::{TextCaret, TextCluster, TextGeometry};
 pub(crate) use crossing::Crossing;
 use failure::{FrameFailures, LayoutRetry};
+pub use frame::{frame_into, frame_into_at};
 pub use frame_error::{
     ComponentError, ComponentFailure, CompositionError, FrameError, LayoutError, LayoutRead,
     LayoutReads, NodeName, NodeValue,
@@ -53,12 +54,13 @@ pub use frame_error::{
 pub use frame_result::Failures;
 pub use input::press_and_release_at;
 use layout::Layout;
-pub use layout::Proposal;
+pub use layout::{Proposal, measure_size_that_fits};
 use moving::Moving;
 pub use selection::{TextDropTarget, TextPasteTarget, TextSelectionSource};
 pub use text_measurer::{TextMeasurer, TextWidths, min_text_width};
 use transition::Transitions;
 pub use transition::{BoundsMotion, Exit, Transition};
+pub use window_presses::press_window_region;
 
 #[cfg(test)]
 mod component_tests;
@@ -484,7 +486,7 @@ impl View {
     }
 
     #[must_use]
-    pub fn window_grab_at(&self, at: Point) -> Option<WindowGrab> {
+    pub(crate) fn window_grab_at(&self, at: Point) -> Option<WindowGrab> {
         let window = self.root_values.value(&WINDOW).get()?;
         self.routing.window_grab_at(at, window.state())
     }

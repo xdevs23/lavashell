@@ -3,12 +3,15 @@ use crate::DrawError;
 use crate::color::WorkingPixel;
 use crate::geometry::PixelExtent;
 use crate::image::WorkingImage;
+use crate::scalar::ScalarError;
 use std::num::TryFromIntError;
 
 #[derive(Debug, thiserror::Error)]
 enum HalvingFailure {
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Scalar(#[from] ScalarError),
     #[error(transparent)]
     Width(#[from] TryFromIntError),
     #[error("a single texel has no half level")]

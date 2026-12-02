@@ -8,7 +8,7 @@ use lavashell_core::geometry::Size;
 use lavashell_core::local::{Local, LocalReport};
 use lavashell_core::platform::{
     COLOR_SCHEME, ColorScheme, GestureThresholds, KEY_REPEAT, LAYOUT_DIRECTION, LONG_PRESS,
-    LayoutDirection, SLOP,
+    LayoutDirection, SLOP, report_gestures,
 };
 use lavashell_core::preferences::{
     CONTRAST, ContrastPreference, MOTION, MotionPreference, PreferenceOverrides,
@@ -165,10 +165,12 @@ fn a_view_opened_after_a_report_reads_the_reported_value() -> TestResult {
     };
     report(
         &mut records,
-        gestures.reports().into_iter().chain([LocalReport::value(
-            &LAYOUT_DIRECTION,
-            LayoutDirection::RightToLeft,
-        )]),
+        report_gestures(gestures)
+            .into_iter()
+            .chain([LocalReport::value(
+                &LAYOUT_DIRECTION,
+                LayoutDirection::RightToLeft,
+            )]),
     );
     let opened = open(&mut records, |ui| {
         (

@@ -97,15 +97,13 @@ pub struct GestureThresholds {
     pub double_press: Duration,
 }
 
-impl GestureThresholds {
-    #[must_use]
-    pub fn reports(self) -> [LocalReport; 3] {
-        [
-            LocalReport::value(&SLOP, Some(self.slop)),
-            LocalReport::value(&LONG_PRESS, self.long_press),
-            LocalReport::value(&DOUBLE_PRESS, self.double_press),
-        ]
-    }
+#[must_use]
+pub fn report_gestures(gestures: GestureThresholds) -> [LocalReport; 3] {
+    [
+        LocalReport::value(&SLOP, Some(gestures.slop)),
+        LocalReport::value(&LONG_PRESS, gestures.long_press),
+        LocalReport::value(&DOUBLE_PRESS, gestures.double_press),
+    ]
 }
 
 enum_with_values! {

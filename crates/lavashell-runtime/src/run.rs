@@ -107,7 +107,7 @@ pub enum RunError<P: RenderedPlatform> {
     #[error("the painter that sets up how text is shaped without a renderer could not be created")]
     CreatePainter(#[source] lavashell_renderer::Error),
     #[error("the fonts of the app could not be registered")]
-    RegisterFonts(#[source] lavashell_renderer::Error),
+    RegisterFonts(#[source] lavashell_renderer::FontRegistrationError),
     #[error("the shaper that measures text for the views could not be created")]
     CreateShaper(#[source] lavashell_renderer::Error),
     #[error("the choreographer or the scene builder failed")]
@@ -159,9 +159,8 @@ where
             | Self::RunRenderer(JoinError::Failed(error)) => error.next_step(),
             Self::StartControls(SpawnError::Start(error))
             | Self::RunControls(JoinError::Failed(error)) => error.next_step(),
-            Self::CreatePainter(error) | Self::RegisterFonts(error) | Self::CreateShaper(error) => {
-                error.next_step()
-            }
+            Self::CreatePainter(error) | Self::CreateShaper(error) => error.next_step(),
+            Self::RegisterFonts(error) => error.next_step(),
             Self::SceneFailed(error) => error.next_step(),
             Self::View(error) => error.next_step(),
             Self::NoSurfaces

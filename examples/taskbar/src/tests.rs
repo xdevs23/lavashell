@@ -10,8 +10,8 @@ use crate::{
     tag::Tag,
 };
 use lavashell::prelude::*;
+use lavashell_example_recordings::testing::{control, interaction, press_and_release};
 use lavashell_example_recordings::{FrameInterval, Start, Steps, capture_path, write_first_frames};
-use lavashell_example_support::testing::{control, interaction, press_and_release};
 use lavashell_example_support::{ThemeChoice, default_app};
 use std::cell::{Cell, RefCell};
 use std::{path::PathBuf, rc::Rc, time::Duration};
@@ -70,11 +70,11 @@ fn midway() -> Start {
     })
 }
 
-fn island(view: &View, island: Island) -> Result<Rect, Error> {
+fn island(view: &View, island: Island) -> Result<Rect, TestError> {
     Ok(control(view, Tag::Island(island))?)
 }
 
-fn gap(view: &View, left: Island, right: Island) -> Result<Dp, Error> {
+fn gap(view: &View, left: Island, right: Island) -> Result<Dp, TestError> {
     let (left, right) = (island(view, left)?, island(view, right)?);
     Ok(right.x - (left.x + left.width))
 }

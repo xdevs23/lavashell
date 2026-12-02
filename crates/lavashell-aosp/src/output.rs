@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::Error;
+use crate::JavaObjectError;
 use lavashell_core::units::{Density, Px, RefreshRate};
 use std::time::Duration;
 
@@ -20,10 +20,11 @@ pub(crate) struct DisplayReading {
 }
 
 impl TryFrom<DisplayReading> for HostDisplay {
-    type Error = Error;
+    type Error = JavaObjectError;
 
-    fn try_from(reading: DisplayReading) -> Result<Self, Error> {
-        let density = Density::from_dpi(reading.density_dpi).map_err(Error::ConvertDensity)?;
+    fn try_from(reading: DisplayReading) -> Result<Self, JavaObjectError> {
+        let density =
+            Density::from_dpi(reading.density_dpi).map_err(JavaObjectError::ConvertDensity)?;
         Ok(Self {
             width: reading.width,
             height: reading.height,

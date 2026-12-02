@@ -4,10 +4,11 @@ use crate::observers::{HostKey, KeyboardFocus};
 use crate::test_host::{FIELD_VIEWPORT, field_view, focus_field};
 use lavashell_core::geometry::{Axis, Point, Viewport};
 use lavashell_core::keyboard::{Key, KeyStroke, Shortcut};
-use lavashell_core::platform::GestureThresholds;
+use lavashell_core::platform::{GestureThresholds, report_gestures};
 use lavashell_core::prelude::Modifier;
 use lavashell_core::ui::{DragInput, DragPhase, InputModifiers, PointerButton};
 use lavashell_core::units::Density;
+use lavashell_core::view::frame_into;
 use lavashell_core::view::{InputEvent, View};
 use lavashell_core::window::{
     ResizeEdge, WindowCapabilities, WindowControl, WindowRegion, WindowState,
@@ -309,7 +310,13 @@ fn requests_of_a_press_dragged_across(
         ui.spacer(size.width, size.height, whole_window.clone());
     });
     let viewport = Viewport::new(size, Density::ONE);
-    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(
+        &mut view,
+        viewport,
+        &mut NoText,
+        &mut RecordedScene::default(),
+    ))
+    .without_failures()?;
     let window = Window::new("window", "test.app").size(size.width, size.height);
     let mut setup = runtime_setup(vec![SurfaceSetup::Window(window, Box::new(view))]);
     setup.drags.on_drag_source(move |_, _| {
@@ -374,7 +381,13 @@ fn an_input_sent_after_a_change_of_the_slop_is_handled_with_the_changed_slop() -
         ui.spacer(size.width, size.height, draggable_or_pressed);
     });
     let viewport = Viewport::new(size, Density::ONE);
-    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(
+        &mut view,
+        viewport,
+        &mut NoText,
+        &mut RecordedScene::default(),
+    ))
+    .without_failures()?;
     let window = Window::new("window", "test.app").size(size.width, size.height);
     let mut views = views_of(
         vec![SurfaceSetup::Window(window, Box::new(view))],
@@ -387,7 +400,7 @@ fn an_input_sent_after_a_change_of_the_slop_is_handled_with_the_changed_slop() -
     };
     let beyond_the_supplied_slop_only = Point::new(25.dp(), 10.dp());
     let beyond_the_changed_slop = Point::new(40.dp(), 10.dp());
-    let reported = gestures.reports().map(PlatformEvent::Local);
+    let reported = report_gestures(gestures).map(PlatformEvent::Local);
     views.play(reported.into_iter().chain([
         pointer_enters(WINDOW),
         press_primary(Point::new(10.dp(), 10.dp())),

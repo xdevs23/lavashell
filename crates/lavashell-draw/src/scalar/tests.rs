@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{NonNegativeScalar, PositiveScalar, UnitInterval, whole_number_at_or_below};
+use super::{
+    NonNegativeScalar, PositiveScalar, ScalarError, UnitInterval, whole_number_at_or_below,
+};
 use crate::DrawError;
 
 #[test]
@@ -7,15 +9,15 @@ fn a_bounded_scalar_that_is_no_finite_number_fails_as_not_finite_before_its_boun
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(matches!(
             NonNegativeScalar::new(value),
-            Err(DrawError::NotFinite(_))
+            Err(DrawError::Scalar(ScalarError::NotFinite(_)))
         ));
         assert!(matches!(
             PositiveScalar::new(value),
-            Err(DrawError::NotFinite(_))
+            Err(DrawError::Scalar(ScalarError::NotFinite(_)))
         ));
         assert!(matches!(
             UnitInterval::new(value),
-            Err(DrawError::NotFinite(_))
+            Err(DrawError::Scalar(ScalarError::NotFinite(_)))
         ));
     }
     assert!(matches!(

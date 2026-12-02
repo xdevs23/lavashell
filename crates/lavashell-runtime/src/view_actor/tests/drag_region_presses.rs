@@ -7,6 +7,7 @@ use lavashell_core::prelude::Modifier;
 use lavashell_core::ui::PointerButton;
 use lavashell_core::units::{Density, Dp};
 use lavashell_core::view::View;
+use lavashell_core::view::frame_into;
 use lavashell_core::window::{
     DragRegionPress, WindowCapabilities, WindowControl, WindowRegion, WindowState,
 };
@@ -72,8 +73,13 @@ impl RunningTitleBar {
             ui.spacer(size.width, Dp::new(40.0), bar);
         });
         let viewport = Viewport::new(size, Density::ONE);
-        (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default()))
-            .without_failures()?;
+        (frame_into(
+            &mut view,
+            viewport,
+            &mut NoText,
+            &mut RecordedScene::default(),
+        ))
+        .without_failures()?;
         let described = Window::new("notes", "test.app").size(size.width, size.height);
         let surfaces = vec![SurfaceSetup::Window(described, Box::new(view))];
         let mut views = views_of(surfaces, Capability::ALL)?;

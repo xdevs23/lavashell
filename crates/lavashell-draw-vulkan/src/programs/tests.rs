@@ -318,14 +318,14 @@ fn constant_programs() -> Result<Vec<Program>, SpirvValFailure> {
             registered,
             ProgramBodies::<ConstantCoverage> {
                 wgsl: CONSTANT_PROGRAM_BODY,
-                reference: |_parameters, _no_elements, _site| WorkingPixel::new([0.0; 4]),
+                reference: |_parameters, _no_elements, _site| Ok(WorkingPixel::new([0.0; 4])?),
             },
         );
         register_program(
             registered,
             ProgramBodies::<ConstantLayer> {
                 wgsl: CONSTANT_PROGRAM_BODY,
-                reference: |_parameters, _no_elements, _site| WorkingPixel::new([0.0; 4]),
+                reference: |_parameters, _no_elements, _site| Ok(WorkingPixel::new([0.0; 4])?),
             },
         );
     })

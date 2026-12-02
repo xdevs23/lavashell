@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell::core::animation::{AnimationError, KeyframesError};
-use lavashell::error_chain::next_step::NextStep;
+use lavashell::errors::NextStep;
+use lavashell::prelude::{AnimationError, KeyframesError};
 use lavashell_example_support::{ExampleError, ExampleStep};
 
 #[derive(Debug, thiserror::Error)]

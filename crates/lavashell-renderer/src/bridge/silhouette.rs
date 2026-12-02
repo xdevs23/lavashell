@@ -50,7 +50,8 @@ fn field_member(member: &UnionMember) -> Result<FieldMember, BridgeError> {
         UnionMember::Contour(polygon) => FieldMember::Contour(ContourField::new(
             &(polygon.points().iter())
                 .map(|point| VectorPoint::new(point.x.get(), point.y.get()))
-                .collect::<Result<Vec<_>, _>>()?,
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(DrawError::from)?,
         )),
         UnionMember::Hollow(shape) => FieldMember::Hollow {
             outer: field_box(shape.outer())?,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{CopyKey, Error};
-use lavashell::enum_values::enum_with_values;
 use lavashell::prelude::*;
+use lavashell_enum_values::enum_with_values;
 use lavashell_example_support::{icon, lucide};
 
 enum_with_values! {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::host::AospError;
-use crate::{BufferSizesError, Error};
+use crate::host::{AospError, AospHostError};
+use crate::{BufferSizesError, Error, JavaObjectError};
 use lavashell_actor::Closed;
 use lavashell_core::frame::FrameIntervalIsZero;
 use lavashell_core::retained::UnbalancedRestore;
@@ -38,6 +38,10 @@ pub(crate) enum TestError {
     Painter(#[from] lavashell_renderer::Error),
     #[error("the platform of the AOSP host failed")]
     Aosp(#[from] AospError),
+    #[error("the AOSP host failed")]
+    Host(#[from] AospHostError),
+    #[error("a Java object of a test cannot be converted")]
+    JavaObject(#[from] JavaObjectError),
     #[error("the mailbox of the reports closed")]
     Closed(#[from] Closed),
     #[error("cannot build the scene of a test")]

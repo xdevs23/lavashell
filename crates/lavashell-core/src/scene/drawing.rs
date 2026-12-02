@@ -9,13 +9,17 @@ use crate::shape::{Corners, RoundedRect, Shape};
 use crate::units::{Dp, NonNegativeDp};
 
 pub struct Drawing<'a> {
-    pub commands: &'a mut Vec<DrawCommand>,
+    pub(crate) commands: &'a mut Vec<DrawCommand>,
     pub bounds: Rect,
-    pub context: &'a DrawContext,
+    pub(crate) context: &'a DrawContext,
 }
 
 impl<'a> Drawing<'a> {
-    pub fn new(commands: &'a mut Vec<DrawCommand>, bounds: Rect, context: &'a DrawContext) -> Self {
+    pub(crate) fn new(
+        commands: &'a mut Vec<DrawCommand>,
+        bounds: Rect,
+        context: &'a DrawContext,
+    ) -> Self {
         Self {
             commands,
             bounds,

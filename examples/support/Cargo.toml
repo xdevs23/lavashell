@@ -12,17 +12,22 @@ workspace = true
 [lib]
 doctest = false
 
-[features]
-testing = ["lavashell-core/test-support"]
-
 [dependencies]
 clap.workspace = true
 csv.workspace = true
 lavashell.workspace = true
 lavashell-core = { workspace = true, features = ["serde"] }
+lavashell-enum-values.workspace = true
 lavashell-lucide.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+lavashell-core = { workspace = true, features = ["test-support"] }
+lavashell-draw-fonts-fontconfig.workspace = true
+lavashell-ids.workspace = true
+lavashell-renderer.workspace = true
+lavashell-store.workspace = true
 
 [build-dependencies]
 lavashell-example-copy-keys.workspace = true

@@ -4,7 +4,7 @@ use crate::error::{GlyphMaskError, TextError};
 use lavashell_draw::{
     DrawError, FillRule, FrameCache, GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind,
     GlyphMaskPixels, GlyphMasks, PathCommand, PathContour, PathData, PixelExtent, PixelRect,
-    VectorPoint, narrow_f64_to_f32, pixel_at_or_below, whole_number_at_or_below,
+    ScalarError, VectorPoint, narrow_f64_to_f32, pixel_at_or_below, whole_number_at_or_below,
 };
 use lavashell_draw_fonts::{AxisSetting, FaceId, FontInstance};
 use lavashell_error_chain::erased_failure::ErasedFailure;
@@ -81,11 +81,12 @@ pub(crate) fn bitmap_mask(
     key: &GlyphMaskKey,
     without_outline: bool,
 ) -> Result<Option<GlyphMask>, GlyphMaskError> {
-    let geometry_failure = |source| GlyphMaskError::OutlineGeometry {
+    let geometry_failure = |source: DrawError| GlyphMaskError::OutlineGeometry {
         glyph: key.glyph,
         source,
     };
-    let size = narrow_f64_to_f32(key.size.get()).map_err(geometry_failure)?;
+    let size =
+        narrow_f64_to_f32(key.size.get()).map_err(|source| geometry_failure(source.into()))?;
     let strikes = font.bitmap_strikes_with(GlyphSourceOrder::new(&[
         GlyphSource::Sbix,
         GlyphSource::Cbdt,
@@ -104,7 +105,8 @@ pub(crate) fn bitmap_mask(
     let placement = GlyphPlacement {
         pixels_per_em: key.size.get(),
         units_per_em: f64::from(font.units_per_em()),
-        pen: VectorPoint::new(key.subpixel.offset(), 0.0).map_err(geometry_failure)?,
+        pen: VectorPoint::new(key.subpixel.offset(), 0.0)
+            .map_err(|source| geometry_failure(source.into()))?,
     };
     let drawn = (BitmapMetrics::of(&bitmap).destination(&placement))
         .and_then(|destination| mask_covering(destination, &coverage, key.kind))
@@ -173,11 +175,12 @@ fn mask_covering(
 }
 
 fn glyph_outline(font: &Font, key: &GlyphMaskKey) -> Result<Option<PathData>, GlyphMaskError> {
-    let geometry_failure = |source| GlyphMaskError::OutlineGeometry {
+    let geometry_failure = |source: DrawError| GlyphMaskError::OutlineGeometry {
         glyph: key.glyph,
         source,
     };
-    let size = narrow_f64_to_f32(key.size.get()).map_err(geometry_failure)?;
+    let size =
+        narrow_f64_to_f32(key.size.get()).map_err(|source| geometry_failure(source.into()))?;
     let drawn = outline_elements(font, key.glyph, Some(size)).map_err(|source| {
         GlyphMaskError::DrawOutline {
             glyph: key.glyph,
@@ -213,7 +216,7 @@ pub(crate) fn outline_elements(
 
 pub(crate) fn path_of(
     elements: &[PathElement],
-    point: impl Fn(f32, f32) -> Result<VectorPoint, DrawError>,
+    point: impl Fn(f32, f32) -> Result<VectorPoint, ScalarError>,
 ) -> Result<PathData, DrawError> {
     let mut contours = Vec::new();
     let mut commands = Vec::new();

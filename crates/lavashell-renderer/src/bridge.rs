@@ -76,7 +76,7 @@ pub(crate) enum BridgeError {
 impl BridgeError {
     pub(crate) fn failure(&self) -> DrawFailure {
         match self {
-            Self::Value(error) => error.into(),
+            Self::Value(error) => DrawFailure::of(error),
             Self::CornerRadii(error) => (*error).into(),
             Self::GradientWithoutStops => DrawFailure::GradientWithoutStops,
             Self::UnregisteredSourceFilter(_) => DrawFailure::UnregisteredSourceFilter,

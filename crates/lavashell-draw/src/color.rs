@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
-use crate::scalar::{NonNegativeScalar, UnitInterval, narrow_f64_to_f32, require_finite};
+use crate::scalar::{
+    NonNegativeScalar, ScalarError, UnitInterval, narrow_f64_to_f32, require_finite,
+};
 use half::f16;
 use std::convert::Infallible;
 use std::ops::{Add, AddAssign, Mul};
@@ -11,6 +13,7 @@ mod output;
 mod primaries;
 
 pub(crate) use half_float::write_f16_texels;
+use half_float::{first_unrepresentable, nearest_f16_bits};
 pub(crate) use interpolation::interpolate_colors;
 pub use interpolation::{ACHROMATIC_CHROMA, HuePath, InterpolationSpace};
 pub use output::{
@@ -244,7 +247,7 @@ impl WorkingPixel {
         a: 0.0,
     };
 
-    pub fn new(channels: [f64; 4]) -> Result<Self, DrawError> {
+    pub fn new(channels: [f64; 4]) -> Result<Self, ScalarError> {
         require_finite(channels)?;
         Ok(Self::from_channels(channels))
     }
@@ -287,15 +290,13 @@ impl WorkingPixel {
         self + (other + self * -1.0) * fraction
     }
 
-    pub fn quantize_f16(self) -> Result<Self, DrawError> {
+    pub fn quantize_f16(self) -> Result<Self, ScalarError> {
         Ok(Self::from_f16_bits(self.to_f16_bits()?))
     }
 
-    pub fn to_f16_bits(self) -> Result<[u16; 4], DrawError> {
-        let mut texel = [[0; 4]];
-        write_f16_texels(&[self], &mut texel)?;
-        let [bits] = texel;
-        Ok(bits)
+    pub fn to_f16_bits(self) -> Result<[u16; 4], ScalarError> {
+        let channels = self.channels();
+        first_unrepresentable(&channels).map_or(Ok(channels.map(nearest_f16_bits)), Err)
     }
 
     #[must_use]
@@ -303,7 +304,7 @@ impl WorkingPixel {
         Self::from_channels(bits.map(|bit| f16::from_bits(bit).to_f64()))
     }
 
-    pub fn to_f32_array(self) -> Result<[f32; 4], DrawError> {
+    pub fn to_f32_array(self) -> Result<[f32; 4], ScalarError> {
         let [r, g, b, a] = self.channels();
         Ok([
             narrow_f64_to_f32(r)?,

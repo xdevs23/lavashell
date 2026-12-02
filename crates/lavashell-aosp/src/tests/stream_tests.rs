@@ -20,7 +20,8 @@ use lavashell_renderer::text::{
     TextRendering,
 };
 use lavashell_renderer::{
-    Fonts, FrameDevice, FrameRequest, Latch, Painter, Stream, StreamBackend, SystemFonts,
+    FrameDevice, FrameRequest, Latch, Painter, Stream, StreamBackend, SystemFonts,
+    create_unregistered_fonts,
 };
 use std::sync::Arc;
 
@@ -67,7 +68,7 @@ impl Display {
     fn on(simulation: Simulation) -> Result<Self, TestError> {
         let registered = registered_store();
         let gpu = VulkanRenderer::new(&registered)?;
-        let fonts = Fonts::new(SystemFonts::registered_in(&registered));
+        let fonts = create_unregistered_fonts(SystemFonts::registered_in(&registered));
         let painter = Painter::new(&registered, &fonts, GRAYSCALE_TEXT)?;
         let streams = AospStreams::new(&gpu)?;
         Ok(Self {

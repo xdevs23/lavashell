@@ -10,6 +10,7 @@ use crate::test_host::empty_view;
 use crate::view_actor::ViewError;
 use lavashell_core::prelude::{Modifier, PixelSize};
 use lavashell_core::units::DpExt;
+use lavashell_core::view::frame_into;
 use lavashell_core::window::{WINDOW, WindowCapabilities, WindowHandle, WindowRequestRefusal};
 use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
 use std::cell::{Cell, RefCell};
@@ -24,7 +25,7 @@ fn open(records: &mut SurfaceRecords) -> Result<SurfaceId, ViewError> {
 fn frame(records: &mut SurfaceRecords, surface: SurfaceId) -> TestResult {
     let viewport = (records.open_viewport(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
     let view = (records.open_view_mut(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
-    (view.frame_into(viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
+    (frame_into(view, viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     assert!(!view.needs_visual_frame());
     Ok(())
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::geometry::{Axis, Viewport};
+use crate::view::measure_size_that_fits;
 
 const WINDOW: Viewport = Viewport::new(Size::new(Dp::new(400.0), Dp::new(400.0)), Density::ONE);
 
@@ -77,7 +78,7 @@ fn a_probe_measures_a_child_weighted_up_to_its_share_at_its_content_size() -> Te
         height: None,
     };
     assert_eq!(
-        view.size_that_fits(open, &mut Metrics),
+        measure_size_that_fits(&mut view, open, &mut Metrics),
         Ok(Size::new(40.dp(), 10.dp()))
     );
     let bounded = Proposal {
@@ -85,7 +86,7 @@ fn a_probe_measures_a_child_weighted_up_to_its_share_at_its_content_size() -> Te
         height: None,
     };
     assert_eq!(
-        view.size_that_fits(bounded, &mut Metrics),
+        measure_size_that_fits(&mut view, bounded, &mut Metrics),
         Ok(Size::new(400.dp(), 10.dp()))
     );
     Ok(())

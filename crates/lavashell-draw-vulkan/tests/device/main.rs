@@ -28,8 +28,8 @@ use ash::vk;
 use lavashell_draw::{
     CanvasBackend, CompletedFrame, CornerRadii, DrawError, ExecutionPlan, FrameDraft, FramePlanner,
     FrameSceneRef, FrameSession, HostTarget, OutputColorSpace, PixelBuffer, PixelExtent, PixelRect,
-    ProgramRegisteredTwice, ReadbackRequest, RoundedRect, SurfaceBackend, WorkingColor,
-    WorkingImage, select_backend,
+    ProgramRegisteredTwice, ReadbackRequest, RoundedRect, ScalarError, SurfaceBackend,
+    WorkingColor, WorkingImage, select_backend,
 };
 use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts};
 use lavashell_draw_vulkan::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
@@ -49,6 +49,8 @@ const PARITY_SPACE: OutputColorSpace = OutputColorSpace::SrgbRgba8;
 enum VulkanTestFailure {
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Scalar(#[from] ScalarError),
     #[error(transparent)]
     Programs(#[from] ProgramRegisteredTwice),
     #[error(transparent)]

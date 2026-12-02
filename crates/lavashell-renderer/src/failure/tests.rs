@@ -2,7 +2,7 @@
 use super::{DrawFailure, Failures};
 use crate::error::Error;
 use crate::test_error::TestError;
-use lavashell_draw::DrawError;
+use lavashell_draw::{DrawError, ScalarError};
 use lavashell_effect_quality::EffectId;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::{cell::RefCell, sync::OnceLock};
@@ -68,8 +68,8 @@ fn a_failure_is_logged_as_a_warning_whenever_its_count_doubles() -> Result<(), T
 
 #[test]
 fn a_logged_cause_names_every_source_below_it() -> Result<(), TestError> {
-    let source = DrawError::NotFinite(f64::NAN);
-    let cause = Error::Plan(DrawError::NotFinite(f64::NAN));
+    let source = DrawError::Scalar(ScalarError::NotFinite(f64::NAN));
+    let cause = Error::Plan(DrawError::Scalar(ScalarError::NotFinite(f64::NAN)));
     let records = recorded(|| Failures::default().record_caused(DrawFailure::ImageSize, &cause))?;
     let [(_level_not_under_test, message)] = records.as_slice() else {
         return Err(TestError::Unexpected("one log record"));

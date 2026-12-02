@@ -218,7 +218,7 @@ impl<'f> ZeroLevel<'f> {
             self.refine(start, end, &mut points);
         }
         (points.into_iter())
-            .map(|[x, y]| VectorPoint::new(x, y))
+            .map(|[x, y]| VectorPoint::new(x, y).map_err(DrawError::from))
             .collect()
     }
 

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{CARD, LIGHT, Screen, assert_near, fill, leaf, premultiplied, rect, tree};
+use super::{
+    CARD, LIGHT, Screen, assert_near, drawn_commands, fill, leaf, premultiplied, rect, tree,
+};
 use crate::test_error::TestError;
 use crate::test_scenes::{card_and_light_halves, insert, pane};
 use crate::test_shapes::{ellipse, union};
@@ -169,21 +171,25 @@ fn stripes_through_glass(
         register_glass(registered);
         Ok(())
     })?;
-    screen.drawn(|d| {
+    let mut commands = drawn_commands(screen.size(), |d| {
         EFFECT_STRIPES.fill_stripes(d, [Color::WHITE, Color::rgb(0)]);
-        if in_a_layer {
-            d.commands.push(DrawCommand::Opacity(0.5));
-        }
-        d.backdrop(shape.clone(), effect);
-        if in_a_layer {
-            d.restore();
-        }
-    })
+    })?;
+    let backdrop = DrawCommand::Backdrop {
+        shape: shape.clone(),
+        effect,
+    };
+    if in_a_layer {
+        commands.extend([DrawCommand::Opacity(0.5), backdrop, DrawCommand::Restore]);
+    } else {
+        commands.push(backdrop);
+    }
+    screen.showing(commands)
 }
 
 fn filled(shape: &Shape) -> Result<Screen, TestError> {
-    Screen::registered(96, 48, Affine::IDENTITY, |_| Ok(()))?.drawn(|d| {
-        d.commands.push(fill(shape.clone(), Color::WHITE));
+    let shape = shape.clone();
+    Screen::registered(96, 48, Affine::IDENTITY, |_| Ok(()))?.drawn(move |d| {
+        d.fill(shape.clone(), Color::WHITE);
     })
 }
 

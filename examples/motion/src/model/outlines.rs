@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
-use lavashell::core::numbers::{count_f64, whole_count};
 use lavashell::prelude::*;
+use lavashell_example_support::whole_number_at_or_above;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 pub type Shape = Contour<PlainPoint>;
@@ -43,13 +43,13 @@ impl Outline {
         }
     }
 
-    fn trace(self, steps: usize) -> Result<Vec<PlainPoint>, Error> {
-        let step = TAU / count_f64(steps).map_err(Error::MorphSamples)?;
+    fn trace(self, steps: u32) -> Vec<PlainPoint> {
+        let step = TAU / f64::from(steps);
         (0..steps)
             .map(|index| {
-                let angle = count_f64(index).map_err(Error::MorphSamples)? * step - FRAC_PI_2;
+                let angle = f64::from(index) * step - FRAC_PI_2;
                 let radius = self.radius(angle);
-                Ok(PlainPoint::new(radius * angle.cos(), radius * angle.sin()))
+                PlainPoint::new(radius * angle.cos(), radius * angle.sin())
             })
             .collect()
     }
@@ -69,13 +69,14 @@ pub fn outlines(tolerance: f64) -> Result<(Shape, Shape), Error> {
         .min(Outline::Star.tightest_curve());
     let sagitta = (tolerance / 2.0).clamp(0.0, curve);
     let chord = 2.0 * (sagitta * (2.0 * curve - sagitta)).sqrt();
-    let count = |length: f64| whole_count((length / chord).ceil()).map_err(Error::MorphSamples);
+    let count = |length: f64| whole_number_at_or_above(length / chord).ok_or(Error::MorphSamples);
     let travel = Outline::Circle
         .fastest_travel()
         .max(Outline::Star.fastest_travel());
     let steps = count(TAU * travel)?;
-    let (circle, star) = (Outline::Circle.trace(steps)?, Outline::Star.trace(steps)?);
+    let (circle, star) = (Outline::Circle.trace(steps), Outline::Star.trace(steps));
     let samples = count(perimeter(&circle).max(perimeter(&star)))?;
+    let samples = usize::try_from(samples).map_err(Error::MorphSampleCount)?;
     let circle = Shape::resample(&circle, Closure::Closed, samples).map_err(Error::Contour)?;
     let star = Shape::resample(&star, Closure::Closed, samples)
         .and_then(|star| star.aligned_to(&circle))
@@ -110,7 +111,7 @@ mod tests {
 
     #[test]
     fn a_tolerance_that_is_no_length_is_an_error() {
-        assert!(matches!(outlines(0.0), Err(Error::MorphSamples(_))));
-        assert!(matches!(outlines(f64::NAN), Err(Error::MorphSamples(_))));
+        assert!(matches!(outlines(0.0), Err(Error::MorphSamples)));
+        assert!(matches!(outlines(f64::NAN), Err(Error::MorphSamples)));
     }
 }

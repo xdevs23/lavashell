@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell::core::surface::SurfaceId;
-use lavashell::renderer::FrameTiming;
+use lavashell::frame_report::FrameTiming;
+use lavashell::prelude::SurfaceId;
 use lavashell_test_platform::{RecordedFrame, RenderCpuTime};
 use std::collections::BTreeSet;
 use std::fmt;

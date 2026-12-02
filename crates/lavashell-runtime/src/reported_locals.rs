@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::local::{LocalKey, LocalReport};
-use lavashell_core::preferences::PreferenceOverrides;
+use lavashell_core::preferences::{PreferenceOverrides, report_overrides};
 use lavashell_core::view::View;
 use std::collections::{HashMap, HashSet};
 
@@ -14,7 +14,7 @@ impl ReportedLocals {
     pub fn new(overrides: &PreferenceOverrides) -> Self {
         Self {
             reported: HashMap::new(),
-            overrides: (overrides.reports())
+            overrides: report_overrides(overrides)
                 .map(|report| (report.key(), report))
                 .collect(),
             unprovided: HashSet::new(),

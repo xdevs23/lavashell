@@ -3,7 +3,7 @@ use super::Painter;
 use crate::caches::FrameCaches;
 use lavashell_draw::{
     AffineTransform, DrawError, ImageBrush, ImageHandle, ImageSampling, PixelRange, PixelRect,
-    PrimitiveOp, ShapeArena, WorkingImage, WorkingPixel, mip_level_of_detail,
+    PrimitiveOp, ScalarError, ShapeArena, WorkingImage, WorkingPixel, mip_level_of_detail,
     whole_number_at_or_below,
 };
 use std::ops::Range;
@@ -115,7 +115,7 @@ fn texel_at_or_below(position: f64, readable: &Range<u32>) -> Result<u32, DrawEr
         readable.end.saturating_sub(1).max(readable.start),
     );
     let clamped = position.clamp(f64::from(first), f64::from(last));
-    whole_number_at_or_below(clamped, last).ok_or(DrawError::NotFinite(position))
+    whole_number_at_or_below(clamped, last).ok_or(ScalarError::NotFinite(position).into())
 }
 
 fn neighbours(position: f64, readable: &Range<u32>) -> Result<(u32, u32, f64), DrawError> {

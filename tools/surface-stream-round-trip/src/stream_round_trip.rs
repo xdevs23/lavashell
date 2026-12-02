@@ -271,7 +271,7 @@ where
     T: Send + 'static,
     F: FnOnce(&mut AospStreams, &Painter) -> Result<T, NativeMethodError> + Send + 'static,
 {
-    (host.run_on_streams(task)).map_err(NativeMethodError::RunEnded)?
+    (lavashell_aosp::run_on_streams(host, task)).map_err(NativeMethodError::RunEnded)?
 }
 
 fn read_format(
@@ -322,7 +322,7 @@ impl SentBuffer {
 }
 
 // SAFETY: The buffer has to cross to the thread of the streams, because the Vulkan device that reads its format lives
-// only there and `AospHost::run_on_streams` runs its task there. Reading the format needs the AHardwareBuffer itself,
+// only there and `lavashell_aosp::run_on_streams` runs its task there. Reading the format needs the AHardwareBuffer itself,
 // so no copy of its description can take its place. The safe form was tried first. The task closure does not compile
 // without this wrapper, because `HardwareBufferRef` is not `Send`. The ndk type lacks `Send` only because it contains
 // a raw pointer. AOSP counts the references of an AHardwareBuffer atomically, so a reference may be released on any
