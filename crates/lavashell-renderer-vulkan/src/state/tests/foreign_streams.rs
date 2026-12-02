@@ -5,15 +5,10 @@ use crate::vulkan::{ForeignImporter, RGBA_USAGE};
 use ash::vk;
 use lavashell_core::prelude::{PixelSize, Point, StreamId, StreamImage};
 use lavashell_core::scene::tree::{Change, Content, Node, Packet, SceneNodeId};
-use lavashell_draw::{
-    CanvasBackend, HostTarget, ImageHandle, OutputColorSpace, PixelExtent, PixelRange, WorkingColor,
-};
-use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts};
+use lavashell_draw::{ImageHandle, PixelExtent, PixelRange, WorkingColor};
 use lavashell_enum_values::enum_with_values;
 use lavashell_renderer::test_scenes::insert;
-use lavashell_renderer::{
-    BoundImport, FrameRequest, Sampling, SurfaceContents as PlannedContents, SurfacePaint,
-};
+use lavashell_renderer::{BoundImport, Sampling};
 use lavashell_vulkan::{
     Commands, Image, ImageDescription, ImageState, OpaqueFdForeignMemory, QueueFamily,
 };
@@ -242,72 +237,31 @@ fn captured(state: &mut StreamState) -> Result<WorkingImage, TestError> {
         .ok_or(TestError::Missing("the working pixels of the drawn frame"))
 }
 
-struct ReferenceFrame {
-    working: WorkingImage,
-    writes: WriteCounts,
-}
-
 fn reference_frame(
     tree: &SceneTree,
     image: &StreamImage,
     [r, g, b, a]: [u8; 4],
 ) -> Result<ReferenceFrame, TestError> {
-    let registered = registered();
-    let mut painter = setup().painter(&registered)?;
-    let mut frames = StreamFrames::default();
+    let mut streams = StreamFrames::default();
     let crop = stream_crop()?;
-    let external = frames.bind(image, crop.clone(), IMPORTED_COLOR);
+    let bound = streams.bind(image, crop.clone(), IMPORTED_COLOR);
     let mut pixels = WorkingImage::transparent(stream_extent()?);
     pixels.fill(
         &crop,
         WorkingColor::from_srgb_u8(r, g, b, a).to_premultiplied(),
     );
-    let snapshot = tree.snapshot();
-    let surface_state = SurfaceState::default();
-    let request = FrameRequest {
-        surface: SURFACE,
-        scaled_viewport: frame(1, &surface_state).scaled_viewport,
-        time: FrameTime::default(),
-        snapshot: &snapshot,
-        scene: None,
-        streams: &frames,
-    };
-    let mut paint = SurfacePaint::new(DamageMode::Whole, None);
-    let plan = painter.plan_frame(&mut paint, request, || {
-        Ok::<_, Infallible>(PlannedContents::Outdated)
-    })?;
-    let mut target = HostTarget::new(plan.extent(), OutputColorSpace::WorkingRgba16F);
+    let mut external = ExternalPixels::default();
     let handle = ImageHandle::new(Arc::new(pixels)).ok_or(TestError::Missing("an image id"))?;
-    target.external_mut().bind(external, handle);
-    let completed = ReferenceBackend::new(ReferencePrecision::WorkingRgba16F).execute_plan(
-        &mut target,
-        plan,
-        ReadbackRequest::WorkingPixels,
-    )?;
-    let working = (completed.readback.working().cloned()).ok_or(TestError::Missing(
-        "the working pixels of the reference frame",
-    ))?;
-    Ok(ReferenceFrame {
-        working,
-        writes: WriteCounts::of(plan)?,
-    })
-}
-
-fn pixels_beyond_the_reference(
-    drawn: &WorkingImage,
-    reference: &ReferenceFrame,
-) -> Vec<(u32, u32)> {
-    (drawn.extent().pixels())
-        .filter(|&(x, y)| {
-            let writes = f64::from(reference.writes.at(x, y));
-            (drawn.pixel(x, y).channels().into_iter())
-                .zip(reference.working.pixel(x, y).channels())
-                .any(|(drawn, reference)| {
-                    (drawn - reference).abs()
-                        > WORKING_STEP_PER_WRITE * writes * reference.abs().max(1.0)
-                })
-        })
-        .collect()
+    external.bind(bound, handle);
+    ReferenceRequest {
+        setup: &setup(),
+        scaled_viewport: scaled_viewport(viewport()),
+        snapshot: &tree.snapshot(),
+        streams: &streams,
+        external,
+        outline: None,
+    }
+    .render()
 }
 
 fn pixel_center_inside(area: Rect, x: u32, y: u32) -> bool {

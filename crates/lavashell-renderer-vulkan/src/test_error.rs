@@ -58,6 +58,12 @@ pub(crate) enum TestError {
     PipelineCacheFile(#[from] lavashell_platform::PipelineCacheFileError),
     #[error(transparent)]
     PipelineCacheWriter(#[from] lavashell_platform::PipelineCacheWriterStopped),
+    #[error(transparent)]
+    Points(#[from] lavashell_core::shape::PointsError),
+    #[error(transparent)]
+    Outline(#[from] lavashell_renderer::OutlineError),
+    #[error(transparent)]
+    Frame(#[from] lavashell_test_fixtures::FrameFailure),
     #[error("the importer rejected a test buffer: {0}")]
     Rejected(lavashell_renderer::StreamRejection),
 }

@@ -9,10 +9,17 @@ use lavashell_core::prelude::{
     ScaledViewport, SceneTree, Size, Viewport,
 };
 use lavashell_core::surface::SurfaceChange;
-use lavashell_draw::{ReadbackPixels, ReadbackRequest, WorkingImage, WorkingPixel};
+use lavashell_draw::{
+    CanvasBackend, ExternalPixels, HostTarget, OutputColorSpace, PathData, ReadbackPixels,
+    ReadbackRequest, WorkingImage, WorkingPixel,
+};
+use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts};
 use lavashell_platform::{FrameOutcome, SurfaceAlpha};
 use lavashell_renderer::test_surfaces::grayscale_text;
-use lavashell_renderer::{Fonts, FrameDevice, StreamFrames};
+use lavashell_renderer::{
+    Fonts, FrameDevice, FrameRequest, StreamFrames, SurfaceContents as PlannedContents,
+    SurfacePaint,
+};
 use lavashell_vulkan::HeadlessWindow;
 use std::convert::Infallible;
 use std::mem;
@@ -24,6 +31,7 @@ mod pipeline_cache;
 mod png_export;
 mod scale;
 mod scene_image;
+mod shaped_layers;
 
 const WORKING_STEP_PER_WRITE: f64 = 1.0 / 1024.0;
 
@@ -207,16 +215,20 @@ fn attach_recording<S: RendererStreams>(
     Ok(())
 }
 
+const fn scaled_viewport(viewport: Viewport) -> ScaledViewport {
+    ScaledViewport {
+        viewport,
+        scale: PixelScale::SQUARE,
+    }
+}
+
 fn frame(sequence: u64, state: &SurfaceState) -> PresentFrame<'_> {
     PresentFrame {
         time: FrameTime {
             sequence,
             ..FrameTime::default()
         },
-        scaled_viewport: ScaledViewport {
-            viewport: viewport(),
-            scale: PixelScale::SQUARE,
-        },
+        scaled_viewport: scaled_viewport(viewport()),
         present_at: None,
         state,
     }
@@ -244,6 +256,69 @@ fn pixels_unlike(
                 .any(|(drawn, expected)| {
                     (drawn - expected).abs()
                         > WORKING_STEP_PER_WRITE * CLEAR_AND_FILL_WRITES * expected.abs().max(1.0)
+                })
+        })
+        .collect()
+}
+
+struct ReferenceFrame {
+    working: WorkingImage,
+    writes: WriteCounts,
+}
+
+struct ReferenceRequest<'a> {
+    setup: &'a RendererSetup,
+    scaled_viewport: ScaledViewport,
+    snapshot: &'a SceneSnapshot,
+    streams: &'a StreamFrames,
+    external: ExternalPixels,
+    outline: Option<PathData>,
+}
+
+impl ReferenceRequest<'_> {
+    fn render(self) -> Result<ReferenceFrame, TestError> {
+        let mut painter = self.setup.painter(&registered())?;
+        let request = FrameRequest {
+            surface: SURFACE,
+            scaled_viewport: self.scaled_viewport,
+            time: FrameTime::default(),
+            snapshot: self.snapshot,
+            scene: None,
+            streams: self.streams,
+        };
+        let mut paint = SurfacePaint::new(DamageMode::Whole, self.outline);
+        let plan = painter.plan_frame(&mut paint, request, || {
+            Ok::<_, Infallible>(PlannedContents::Outdated)
+        })?;
+        let mut target = HostTarget::new(plan.extent(), OutputColorSpace::WorkingRgba16F);
+        *target.external_mut() = self.external;
+        let completed = ReferenceBackend::new(ReferencePrecision::WorkingRgba16F).execute_plan(
+            &mut target,
+            plan,
+            ReadbackRequest::WorkingPixels,
+        )?;
+        let working = (completed.readback.working().cloned()).ok_or(TestError::Missing(
+            "the working pixels of the reference frame",
+        ))?;
+        Ok(ReferenceFrame {
+            working,
+            writes: WriteCounts::of(plan)?,
+        })
+    }
+}
+
+fn pixels_beyond_the_reference(
+    drawn: &WorkingImage,
+    reference: &ReferenceFrame,
+) -> Vec<(u32, u32)> {
+    (drawn.extent().pixels())
+        .filter(|&(x, y)| {
+            let writes = f64::from(reference.writes.at(x, y));
+            (drawn.pixel(x, y).channels().into_iter())
+                .zip(reference.working.pixel(x, y).channels())
+                .any(|(drawn, reference)| {
+                    (drawn - reference).abs()
+                        > WORKING_STEP_PER_WRITE * writes * reference.abs().max(1.0)
                 })
         })
         .collect()

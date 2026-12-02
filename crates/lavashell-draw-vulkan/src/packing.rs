@@ -148,15 +148,10 @@ impl FrameData {
             let steps = first..packing.data.steps.len();
             packing.data.time(pass.timing_labels(), steps);
         }
-        for entry in &packing.data.order {
-            let first = packing.data.range_of(entry.range).first_instance()?;
-            let instance =
-                (first.checked_add(entry.instance)).ok_or(VulkanDrawError::TooLarge {
-                    value: CountedValue::InstanceCount,
-                })?;
-            packing.data.instance_order.push(instance);
-        }
-        packing.stage_leaves(space, progress)?;
+        let leaves = std::mem::take(&mut packing.data.leaves);
+        let headers = packing.leaf_headers(&leaves)?;
+        packing.data.resolve_instance_order(&leaves)?;
+        packing.stage_leaves(leaves, headers, space, progress)?;
         stage_words(
             &mut self.staged_bytes,
             &mut self.space_writes,
@@ -164,6 +159,18 @@ impl FrameData {
             self.range.image(),
         )?;
         self.space_blocks = self.range.end_block();
+        Ok(())
+    }
+
+    fn resolve_instance_order(&mut self, leaves: &[PlacedLeaf]) -> Result<(), VulkanDrawError> {
+        for entry in &self.order {
+            let first = self.range_of(leaves, entry.range).first_instance()?;
+            let instance =
+                (first.checked_add(entry.instance)).ok_or(VulkanDrawError::TooLarge {
+                    value: CountedValue::InstanceCount,
+                })?;
+            self.instance_order.push(instance);
+        }
         Ok(())
     }
 
@@ -182,10 +189,10 @@ impl FrameData {
         }
     }
 
-    fn range_of(&self, range: RangeId) -> &RangePack {
+    fn range_of<'a>(&'a self, leaves: &'a [PlacedLeaf], range: RangeId) -> &'a RangePack {
         match range {
             RangeId::Frame => &self.range,
-            RangeId::Leaf(index) => self.leaves[index].range(),
+            RangeId::Leaf(index) => leaves[index].range(),
         }
     }
 

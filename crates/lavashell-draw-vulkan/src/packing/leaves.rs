@@ -142,22 +142,33 @@ impl Packing<'_> {
         pieces
     }
 
+    pub(super) fn leaf_headers(
+        &mut self,
+        leaves: &[PlacedLeaf],
+    ) -> Result<Vec<Vec<PlacementRecord>>, DrawError> {
+        (leaves.iter())
+            .map(|leaf| {
+                (leaf.range().header.iter())
+                    .map(|&placement| self.placement_record(placement))
+                    .collect()
+            })
+            .collect()
+    }
+
     pub(super) fn stage_leaves(
         &mut self,
+        leaves: Vec<PlacedLeaf>,
+        headers: Vec<Vec<PlacementRecord>>,
         space: &mut InstanceSpace,
         progress: FramesInFlight,
     ) -> Result<(), DrawError> {
-        let leaves = std::mem::take(&mut self.data.leaves);
-        for leaf in leaves {
+        for (leaf, header) in leaves.into_iter().zip(headers) {
             let body_kept = leaf.keeps_the_held_packing();
             let PlacedLeaf {
                 key,
                 mut resident,
                 packed,
             } = leaf;
-            let header = (packed.range.header.iter())
-                .map(|&placement| self.placement_record(placement))
-                .collect::<Result<Vec<_>, DrawError>>()?;
             let at = resident.blocks.start * BLOCK_WORDS;
             let (staged, writes) = (&mut self.data.staged_bytes, &mut self.data.space_writes);
             if body_kept && resident.body_written_before(progress.first_unfinished()) {

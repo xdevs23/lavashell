@@ -262,7 +262,9 @@ fn vulkan_matches_reference_on_path_fills() -> Result<(), VulkanTestFailure> {
     Ok(())
 }
 
-fn rectangle_contour([left, top, right, bottom]: [f64; 4]) -> Result<PathContour, DrawError> {
+pub(super) fn rectangle_contour(
+    [left, top, right, bottom]: [f64; 4],
+) -> Result<PathContour, DrawError> {
     Ok(PathContour::new(vec![
         PathCommand::MoveTo(point(left, top)?),
         PathCommand::LineTo(point(right, top)?),

@@ -39,6 +39,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 const CODE_STEP_BOUND: u8 = 1;
 const WORKING_STEP_PER_WRITE: f64 = 1.0 / 1024.0;
+const PARITY_SPACE: OutputColorSpace = OutputColorSpace::SrgbRgba8;
 
 #[derive(Debug, thiserror::Error)]
 enum VulkanTestFailure {
@@ -279,16 +280,25 @@ impl Parity {
     }
 }
 
+fn draw_on_target(
+    backend: &mut dyn CanvasBackend<HostTarget>,
+    target: &mut HostTarget,
+    scene: FrameSceneRef<'_>,
+) -> Result<(ExecutionPlan, CompletedFrame), VulkanTestFailure> {
+    let plan = FramePlanner::default().plan(scene)?;
+    let drawn = backend.execute_plan(target, &plan, ReadbackRequest::WorkingAndOutputPixels)?;
+    Ok((plan, drawn))
+}
+
 fn draw_planned(
     backend: &mut dyn CanvasBackend<HostTarget>,
     scene: FrameSceneRef<'_>,
     space: OutputColorSpace,
 ) -> Result<(ExecutionPlan, CompletedFrame), VulkanTestFailure> {
-    let plan = FramePlanner::default().plan(scene)?;
     let mut target = HostTarget::new(scene.extent(), space);
-    let drawn = backend.execute_plan(&mut target, &plan, ReadbackRequest::WorkingAndOutputPixels);
+    let drawn = draw_on_target(backend, &mut target, scene);
     backend.retire(target.key());
-    Ok((plan, drawn?))
+    drawn
 }
 
 fn reference_frame(
@@ -307,18 +317,41 @@ fn reference_frame(
     )
 }
 
+fn parity_on_target(
+    test_device: &mut TestDevice,
+    target: &mut HostTarget,
+    scene: FrameSceneRef<'_>,
+) -> Result<Parity, VulkanTestFailure> {
+    let (plan, drawn) = draw_on_target(&mut test_device.backend, target, scene)?;
+    let exact = reference_frame(ReferencePrecision::ExactF64, scene, PARITY_SPACE)?;
+    let stored = reference_frame(ReferencePrecision::WorkingRgba16F, scene, PARITY_SPACE)?;
+    Ok(Parity {
+        output_code_steps: max_code_steps(output_of(&drawn)?, output_of(&exact)?)?,
+        working: working_excess(
+            working_of(&drawn)?,
+            working_of(&stored)?,
+            &WriteCounts::of(&plan)?,
+        ),
+    })
+}
+
+fn on_target<Tested>(
+    test_device: &mut TestDevice,
+    extent: PixelExtent,
+    test: impl FnOnce(&mut TestDevice, &mut HostTarget) -> Result<Tested, VulkanTestFailure>,
+) -> Result<Tested, VulkanTestFailure> {
+    let mut target = HostTarget::new(extent, PARITY_SPACE);
+    let tested = test(test_device, &mut target);
+    CanvasBackend::<HostTarget>::retire(&mut test_device.backend, target.key());
+    tested
+}
+
 fn parity_on(
     test_device: &mut TestDevice,
     scene: FrameSceneRef<'_>,
 ) -> Result<Parity, VulkanTestFailure> {
-    let space = OutputColorSpace::SrgbRgba8;
-    let (plan, drawn) = draw_planned(&mut test_device.backend, scene, space)?;
-    let exact = reference_frame(ReferencePrecision::ExactF64, scene, space)?;
-    let stored = reference_frame(ReferencePrecision::WorkingRgba16F, scene, space)?;
-    let writes = WriteCounts::of(&plan)?;
-    Ok(Parity {
-        output_code_steps: max_code_steps(output_of(&drawn)?, output_of(&exact)?)?,
-        working: working_excess(working_of(&drawn)?, working_of(&stored)?, &writes),
+    on_target(test_device, scene.extent(), |test_device, target| {
+        parity_on_target(test_device, target, scene)
     })
 }
 

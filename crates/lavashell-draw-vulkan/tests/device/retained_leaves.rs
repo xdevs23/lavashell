@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::glyphs::{Line, ink};
 use super::images::{brush, patterned_image};
+use super::parity::rectangle_contour;
 use super::programs::{ProgramInput, ProgramsByInput};
-use super::{VulkanTestFailure, parity_with_reference, record, rect, rounded};
+use super::{
+    VulkanTestFailure, on_target, parity_on_target, parity_with_reference, record, rect, rounded,
+    with_test_device,
+};
 use lavashell_draw::{
-    AffineTransform, BackdropBlur, BlurEdgeMode, DrawError, FillRule, FrameSession, GlyphMaskKind,
-    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group, ImageSampling,
-    InterpolationSpace, Paint, PathCommand, PathContour, PathData, PixelExtent, PositiveScalar,
-    RetainedLeaf, RoundedShadow, ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
+    AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, Clip, ClipShape, ClipSide, DrawError,
+    FillRule, FrameSession, GlyphMaskKind, GradientExtend, GradientKind, GradientSpec,
+    GradientStop, GradientStops, Group, ImageSampling, InterpolationSpace, LeafDraft, Paint,
+    PathCommand, PathContour, PathData, PixelExtent, PositiveScalar, RetainedLeaf, RoundedRect,
+    RoundedShadow, ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
 };
 use std::sync::Arc;
 
@@ -136,5 +141,186 @@ fn vulkan_draws_nested_retained_leaves_placed_twice_at_fractional_offsets_like_t
         });
     });
     parity_with_reference(scene)?.assert_within_bounds("retained leaves");
+    Ok(())
+}
+
+fn window_shapes() -> Result<[(&'static str, Clip); 2], DrawError> {
+    let notched = PathData::from_contours(vec![
+        rectangle_contour([1.0, 1.0, 95.0, 71.0])?,
+        rectangle_contour([72.0, 50.0, 90.0, 66.0])?,
+    ]);
+    let path = Clip {
+        shape: ClipShape::Path {
+            path: Arc::new(notched),
+            rule: FillRule::EvenOdd,
+        },
+        side: ClipSide::Inside,
+    };
+    Ok([
+        ("path", path),
+        ("rounded", rounded([1.0, 1.0, 95.0, 71.0], 12.0)?.into()),
+    ])
+}
+
+fn translucent_icon() -> Result<RetainedLeaf, DrawError> {
+    let overlapping = [
+        rounded([0.0, 0.0, 22.0, 16.0], 3.0)?,
+        rounded([8.0, 4.0, 30.0, 20.0], 3.0)?,
+    ];
+    let translucent = Group::with_opacity(UnitInterval::new(0.62)?);
+    RetainedLeaf::record(|leaf| {
+        leaf.grouped(translucent, |icon| {
+            for shape in overlapping {
+                icon.fill_rounded_rect(shape, solid(250, 250, 250, 255));
+            }
+        });
+    })
+}
+
+fn inset_shadow() -> Result<RetainedLeaf, DrawError> {
+    let (well, cast) = (
+        rounded([0.0, 0.0, 34.0, 20.0], 6.0)?,
+        rounded([3.0, 3.0, 37.0, 23.0], 6.0)?,
+    );
+    let cut = Group {
+        blend: BlendMode::DstOut,
+        blur: Some(PositiveScalar::new(2.5)?),
+        ..Group::with_opacity(UnitInterval::ONE)
+    };
+    RetainedLeaf::record(|leaf| {
+        leaf.clipped(well, |inside| {
+            inside.grouped(Group::with_opacity(UnitInterval::ONE), |shadowed| {
+                shadowed.fill_rounded_rect(well, solid(0, 0, 0, 170));
+                shadowed.grouped(cut, |cut| {
+                    cut.fill_rounded_rect(cast, solid(0, 0, 0, 255));
+                });
+            });
+        });
+    })
+}
+
+fn frosted_pane() -> Result<RetainedLeaf, DrawError> {
+    let frosted = BackdropBlur {
+        region: rounded([0.0, 0.0, 30.0, 12.0], 4.0)?,
+        sigma: PositiveScalar::new(2.0)?,
+        edge_mode: BlurEdgeMode::Clamp,
+        tint: Some(WorkingColor::from_srgb_u8(255, 255, 255, 40)),
+    };
+    RetainedLeaf::record(|leaf| leaf.backdrop_blur(frosted))
+}
+
+struct ShapedWindow {
+    backdrop: RetainedLeaf,
+    scrolled_text: RetainedLeaf,
+    scrolled_badge: RetainedLeaf,
+    icon: RetainedLeaf,
+    shadow: RetainedLeaf,
+    pane: RetainedLeaf,
+    scroll_area: RoundedRect,
+    badge_area: RoundedRect,
+    scrolled_by: AffineTransform,
+    icon_at: AffineTransform,
+    shadow_at: AffineTransform,
+    pane_at: AffineTransform,
+}
+
+impl ShapedWindow {
+    fn new() -> Result<Self, VulkanTestFailure> {
+        let background = rounded([0.0, 0.0, 96.0, 72.0], 0.0)?;
+        let line = Line::quarter_pixel(GlyphMaskKind::Grayscale, 0..6, [2.3, 10.6]).run()?;
+        let badge = rounded([0.0, 0.0, 60.0, 14.0], 2.0)?;
+        let fill = gradient()?;
+        let placed = AffineTransform::translation;
+        Ok(Self {
+            backdrop: RetainedLeaf::record(|leaf| {
+                leaf.fill_rounded_rect(background, solid(30, 34, 46, 255));
+            })?,
+            scrolled_text: RetainedLeaf::record(|leaf| leaf.draw_glyphs(Arc::clone(&line), ink()))?,
+            scrolled_badge: RetainedLeaf::record(|leaf| leaf.fill_rounded_rect(badge, fill))?,
+            icon: translucent_icon()?,
+            shadow: inset_shadow()?,
+            pane: frosted_pane()?,
+            scroll_area: rounded([8.0, 6.0, 88.0, 22.0], 0.0)?,
+            badge_area: rounded([30.0, 8.0, 70.0, 20.0], 4.0)?,
+            scrolled_by: placed(-6.5, 8.0)?,
+            icon_at: placed(10.0, 28.0)?,
+            shadow_at: placed(48.0, 28.0)?,
+            pane_at: placed(8.0, 54.0)?,
+        })
+    }
+
+    fn draw(&self, frame: &mut LeafDraft, shape: Clip) {
+        frame.clipped(shape, |window| {
+            window.place_retained(&self.backdrop);
+            window.clipped(self.scroll_area, |scroll| {
+                scroll.transformed(self.scrolled_by, |scrolled| {
+                    scrolled.place_retained(&self.scrolled_text);
+                    scrolled.clipped(self.badge_area, |inner| {
+                        inner.place_retained(&self.scrolled_badge);
+                    });
+                });
+            });
+            window.transformed(self.icon_at, |at| at.place_retained(&self.icon));
+            window.transformed(self.shadow_at, |at| at.place_retained(&self.shadow));
+            window.transformed(self.pane_at, |at| at.place_retained(&self.pane));
+        });
+    }
+}
+
+#[test]
+fn vulkan_composites_layers_after_clips_that_only_leaf_placements_read_like_the_reference()
+-> Result<(), VulkanTestFailure> {
+    let window = ShapedWindow::new()?;
+    let mut session = FrameSession::default();
+    for (name, shape) in window_shapes()? {
+        let scene = record(&mut session, PixelExtent::new(96, 72)?, |draft| {
+            draft.draw(|frame| window.draw(frame, shape));
+        });
+        parity_with_reference(scene)?.assert_within_bounds(&format!("{name} window shape"));
+    }
+    Ok(())
+}
+
+#[test]
+fn vulkan_draws_kept_leaves_like_the_reference_while_earlier_frame_words_move_their_header_clips()
+-> Result<(), VulkanTestFailure> {
+    let extent = PixelExtent::new(96, 72)?;
+    let window = ShapedWindow::new()?;
+    let (star, fill) = (star()?, gradient()?);
+    let stars = (0..4_u32)
+        .map(|column| AffineTransform::translation(2.5 + 23.0 * f64::from(column), 3.25))
+        .collect::<Result<Vec<_>, DrawError>>()?;
+    let starred_frames = [0, 4, 1, 3, 0];
+    for (name, shape) in window_shapes()? {
+        let mut session = FrameSession::default();
+        let parities = with_test_device(|test_device| {
+            on_target(test_device, extent, |test_device, target| {
+                (starred_frames.iter())
+                    .map(|&starred| {
+                        let scene = record(&mut session, extent, |draft| {
+                            draft.draw(|frame| {
+                                for &at in &stars[..starred] {
+                                    frame.transformed(at, |star_at| {
+                                        star_at.fill_path(
+                                            Arc::clone(&star),
+                                            FillRule::NonZero,
+                                            fill.clone(),
+                                        );
+                                    });
+                                }
+                                window.draw(frame, shape.clone());
+                            });
+                        });
+                        parity_on_target(test_device, target, scene)
+                    })
+                    .collect::<Result<Vec<_>, VulkanTestFailure>>()
+            })
+        })?;
+        for (frame, (starred, parity)) in starred_frames.iter().zip(parities).enumerate() {
+            parity.assert_within_bounds(&format!(
+                "{name} window shape, frame {frame} after {starred} stars"
+            ));
+        }
+    }
     Ok(())
 }

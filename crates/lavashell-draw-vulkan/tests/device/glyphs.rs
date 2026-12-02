@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    DualSourceBlending, Parity, TestDevice, VulkanTestFailure, max_code_steps, on_test_device,
-    output_of, parity_on, parity_with_reference, record, reference_frame, with_test_device,
-    working_excess, working_of,
+    DualSourceBlending, Parity, TestDevice, VulkanTestFailure, on_target, on_test_device,
+    parity_on, parity_on_target, parity_with_reference, record, with_test_device,
 };
 use lavashell_draw::{
-    AffineTransform, BlendMode, CanvasBackend, DrawError, FrameDraft, FramePlanner, FrameSession,
-    GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind, GlyphMaskPixels, GlyphMasks,
-    GlyphPositioning, GlyphRun, GradientExtend, GradientKind, GradientSpec, GradientStop,
-    GradientStops, HostTarget, InterpolationSpace, OutputColorSpace, Paint, PathCommand,
-    PathContour, PathData, PixelExtent, PixelRect, PositionedGlyph, PositiveScalar,
-    ReadbackRequest, RunGlyph, UnitInterval, VectorPoint, WorkingColor,
+    AffineTransform, BlendMode, DrawError, FrameDraft, FrameSession, GlyphFaceId, GlyphMask,
+    GlyphMaskKey, GlyphMaskKind, GlyphMaskPixels, GlyphMasks, GlyphPositioning, GlyphRun,
+    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, HostTarget,
+    InterpolationSpace, Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRect,
+    PositionedGlyph, PositiveScalar, RunGlyph, UnitInterval, VectorPoint, WorkingColor,
 };
-use lavashell_draw_reference::{ReferencePrecision, WriteCounts};
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use std::ops::Range;
 use std::sync::Arc;
@@ -211,22 +208,7 @@ fn parity_on_surface(
     let scene = record(&mut session, target.extent(), |draft| {
         draw_lines(draft, runs, None);
     });
-    let plan = FramePlanner::default().plan(scene)?;
-    let drawn =
-        test_device
-            .backend
-            .execute_plan(target, &plan, ReadbackRequest::WorkingAndOutputPixels)?;
-    let space = OutputColorSpace::SrgbRgba8;
-    let exact = reference_frame(ReferencePrecision::ExactF64, scene, space)?;
-    let stored = reference_frame(ReferencePrecision::WorkingRgba16F, scene, space)?;
-    Ok(Parity {
-        output_code_steps: max_code_steps(output_of(&drawn)?, output_of(&exact)?)?,
-        working: working_excess(
-            working_of(&drawn)?,
-            working_of(&stored)?,
-            &WriteCounts::of(&plan)?,
-        ),
-    })
+    parity_on_target(test_device, target, scene)
 }
 
 #[test]
@@ -255,21 +237,26 @@ fn vulkan_matches_reference_on_one_surface_while_its_atlas_grows_and_releases_pa
         )])
         .collect();
     with_test_device(|test_device| {
-        let mut target = HostTarget::new(PixelExtent::new(128, 140)?, OutputColorSpace::SrgbRgba8);
-        let frames = [
-            few(),
-            many,
-            few(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            few(),
-        ];
-        for (frame, lines) in frames.iter().enumerate() {
-            parity_on_surface(test_device, &mut target, lines)?
-                .assert_within_bounds(&format!("glyph frame {frame}"));
-        }
-        Ok(())
+        on_target(
+            test_device,
+            PixelExtent::new(128, 140)?,
+            |test_device, target| {
+                let frames = [
+                    few(),
+                    many,
+                    few(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    few(),
+                ];
+                for (frame, lines) in frames.iter().enumerate() {
+                    parity_on_surface(test_device, target, lines)?
+                        .assert_within_bounds(&format!("glyph frame {frame}"));
+                }
+                Ok(())
+            },
+        )
     })
 }
 
