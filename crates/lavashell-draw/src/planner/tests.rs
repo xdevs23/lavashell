@@ -816,15 +816,15 @@ fn a_timed_scope_draws_in_passes_of_its_own_that_carry_every_label_around_them()
 }
 
 #[test]
-fn a_timed_group_at_zero_opacity_keeps_every_draw_under_its_label() -> Result<(), DrawError> {
+fn a_timed_faded_group_keeps_every_draw_under_its_label() -> Result<(), DrawError> {
     let label = TimingLabel::numbered(3);
-    let unseen = Group::with_opacity(UnitInterval::ZERO);
+    let faded = Group::with_opacity(UnitInterval::new(0.5)?);
     let disjoint = [sharp(0.0, 0.0, 10.0, 10.0)?, sharp(20.0, 20.0, 30.0, 30.0)?];
     let overlapping = [sharp(0.0, 0.0, 20.0, 20.0)?, sharp(10.0, 10.0, 30.0, 30.0)?];
     for cards in [disjoint, overlapping] {
         let plan = plan_of(PixelExtent::new(40, 40)?, None, |leaf| {
             leaf.timed(label, |timed| {
-                timed.grouped(unseen.clone(), |grouped| {
+                timed.grouped(faded.clone(), |grouped| {
                     for card in cards {
                         grouped.fill_rounded_rect(card, red());
                     }

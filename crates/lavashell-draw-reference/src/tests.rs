@@ -15,6 +15,7 @@ use std::sync::Arc;
 mod backdrops_in_groups;
 mod discarded_scopes;
 mod glyph_write_counts;
+mod hidden_groups;
 mod retained_leaves;
 
 #[derive(Debug, thiserror::Error)]

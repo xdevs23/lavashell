@@ -136,6 +136,11 @@ impl Group {
         }
     }
 
+    fn leaves_destination_unchanged(&self) -> bool {
+        self.opacity == UnitInterval::ZERO
+            && !self.blend.changes_destination_under_transparent_source()
+    }
+
     fn is_plain_fade(&self) -> bool {
         self.blend == BlendMode::SrcOver && self.blur.is_none() && self.program.is_none()
     }
@@ -579,7 +584,13 @@ impl LeafDraft {
     }
 
     pub fn grouped(&mut self, group: Group, build: impl FnOnce(&mut Self)) {
-        self.push_scope(SceneScope::Group(group), build);
+        if group.leaves_destination_unchanged() {
+            let start = self.entries.len();
+            build(self);
+            self.entries.truncate(start);
+        } else {
+            self.push_scope(SceneScope::Group(group), build);
+        }
     }
 
     pub fn timed(&mut self, label: TimingLabel, build: impl FnOnce(&mut Self)) {
