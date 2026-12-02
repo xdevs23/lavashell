@@ -3,6 +3,7 @@ use super::*;
 use crate::test_error::TestError;
 use lavashell_core::geometry::Point;
 use lavashell_core::shape::{Corners, Polygon, RoundedRect};
+use lavashell_core::units::Dp;
 
 fn cells_of(outline: &SurfaceOutline, size: Size) -> Result<Vec<Rect>, TestError> {
     Ok(input_cells(&outline_path(outline)?, size)?)
@@ -132,7 +133,7 @@ fn a_surface_without_whole_cells_has_no_input_region() -> Result<(), TestError> 
     let outline = outline_path(&SurfaceOutline::Empty)?;
     assert!(matches!(
         input_cells(&outline, size),
-        Err(InputCellsError::Extent { size: refused, .. }) if refused == size
+        Err(InputCellsError::Extent(CellExtentError::Extent { size: refused, .. })) if refused == size
     ));
     Ok(())
 }

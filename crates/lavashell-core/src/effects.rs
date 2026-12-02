@@ -206,6 +206,11 @@ pub struct Backdrop {
 
 impl Backdrop {
     #[must_use]
+    pub fn paints(&self) -> bool {
+        self.blur.get() > Dp::ZERO || self.glass.is_some()
+    }
+
+    #[must_use]
     pub fn reach(&self, channel_step: f64) -> Dp {
         self.blur.get() * blur_reach(channel_step)
             + self.glass.map_or(Dp::ZERO, |glass| glass.reach())

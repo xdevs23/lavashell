@@ -31,8 +31,8 @@ use crate::text::{DestinationOpacity, ScopeTarget, TextPainting, failure_of as t
 pub(crate) use blend::blend_mode;
 pub(crate) use color::working_color;
 pub(crate) use geometry::{
-    TransformMapping, clip_rect, pixel_rect, polygon_contour, rounded_rect, rounded_rect_contour,
-    transform, transform_mapping,
+    TransformMapping, clip_rect, elliptical_rect_contour, pixel_rect, polygon_contour,
+    rounded_rect, rounded_rect_contour, transform, transform_mapping,
 };
 use lavashell_core::prelude::{DrawCommand, NumberError, SourceFilterId};
 use lavashell_core::shape::Shape;

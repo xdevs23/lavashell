@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::BridgeError;
-use lavashell_core::prelude::{Dp, Point, Rect};
+use lavashell_core::prelude::{Point, Rect};
 use lavashell_core::scene::Affine;
 use lavashell_core::shape::{Corners, Radius};
 use lavashell_draw::{
@@ -91,6 +91,13 @@ pub(crate) fn polygon_contour(points: &[Point]) -> Result<PathContour, DrawError
 const QUARTER_CIRCLE_CUBIC_HANDLE: f64 = 0.552_284_749_830_793_4;
 
 pub(crate) fn rounded_rect_contour(rect: Rect, corners: Corners) -> Result<PathContour, DrawError> {
+    elliptical_rect_contour(rect, corners.into())
+}
+
+pub(crate) fn elliptical_rect_contour(
+    rect: Rect,
+    corners: Corners<Radius>,
+) -> Result<PathContour, DrawError> {
     let Rect {
         x,
         y,
@@ -98,49 +105,55 @@ pub(crate) fn rounded_rect_contour(rect: Rect, corners: Corners) -> Result<PathC
         height,
     } = rect;
     let (left, top, right, bottom) = (x.get(), y.get(), (x + width).get(), (y + height).get());
-    let corner = |radius: Dp, (cx, cy): (f64, f64), from: (f64, f64), to: (f64, f64)| {
-        let r = radius.get();
-        let handle = r * QUARTER_CIRCLE_CUBIC_HANDLE;
-        let start = (cx + from.0 * r, cy + from.1 * r);
-        let end = (cx + to.0 * r, cy + to.1 * r);
+    let corner = |radius: Radius, (cx, cy): (f64, f64), from: (f64, f64), to: (f64, f64)| {
+        let (rx, ry) = (radius.x.get(), radius.y.get());
+        let handle = (
+            rx * QUARTER_CIRCLE_CUBIC_HANDLE,
+            ry * QUARTER_CIRCLE_CUBIC_HANDLE,
+        );
+        let start = (cx + from.0 * rx, cy + from.1 * ry);
+        let end = (cx + to.0 * rx, cy + to.1 * ry);
         Ok::<_, DrawError>([
             PathCommand::LineTo(VectorPoint::new(start.0, start.1)?),
             PathCommand::CubicTo(
-                VectorPoint::new(start.0 + to.0 * handle, start.1 + to.1 * handle)?,
-                VectorPoint::new(end.0 + from.0 * handle, end.1 + from.1 * handle)?,
+                VectorPoint::new(start.0 + to.0 * handle.0, start.1 + to.1 * handle.1)?,
+                VectorPoint::new(end.0 + from.0 * handle.0, end.1 + from.1 * handle.1)?,
                 VectorPoint::new(end.0, end.1)?,
             ),
         ])
     };
-    let (tl, tr, br, bl) = (
-        corners.top_left,
-        corners.top_right,
-        corners.bottom_right,
-        corners.bottom_left,
-    );
-    let mut commands = vec![PathCommand::MoveTo(VectorPoint::new(left + tl.get(), top)?)];
+    let Corners {
+        top_left: tl,
+        top_right: tr,
+        bottom_right: br,
+        bottom_left: bl,
+    } = corners;
+    let mut commands = vec![PathCommand::MoveTo(VectorPoint::new(
+        left + tl.x.get(),
+        top,
+    )?)];
     for arc in [
         corner(
             tr,
-            (right - tr.get(), top + tr.get()),
+            (right - tr.x.get(), top + tr.y.get()),
             (0.0, -1.0),
             (1.0, 0.0),
         )?,
         corner(
             br,
-            (right - br.get(), bottom - br.get()),
+            (right - br.x.get(), bottom - br.y.get()),
             (1.0, 0.0),
             (0.0, 1.0),
         )?,
         corner(
             bl,
-            (left + bl.get(), bottom - bl.get()),
+            (left + bl.x.get(), bottom - bl.y.get()),
             (0.0, 1.0),
             (-1.0, 0.0),
         )?,
         corner(
             tl,
-            (left + tl.get(), top + tl.get()),
+            (left + tl.x.get(), top + tl.y.get()),
             (-1.0, 0.0),
             (0.0, -1.0),
         )?,

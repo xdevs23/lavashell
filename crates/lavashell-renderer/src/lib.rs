@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+mod backdrop_region;
 mod bridge;
 mod damage;
 mod decoded_images;
@@ -18,10 +19,12 @@ pub mod register;
 mod renderer_implementations;
 mod source_filters;
 mod stream;
+mod surface_cells;
 mod surface_paint;
 pub mod text;
 mod text_cache;
 
+pub use backdrop_region::{BackdropCellsError, backdrop_cells};
 pub use damage::DamageMode;
 pub use error::{Error, FailureList, MultipleFailures};
 pub use failure::{DrawFailure, DrawFailures, DrawingFailure};
@@ -42,6 +45,7 @@ pub use stream::{
     FrameSampler, FrameSource, ImportHandBack, Latch, LatchAccess, LatchedFrames, ProducedFrame,
     Sampling, Stream, StreamBackend, Taken,
 };
+pub use surface_cells::CellExtentError;
 pub use surface_paint::{FramePlanError, FrameRequest, SceneFrame, SurfaceContents, SurfacePaint};
 
 #[cfg(any(test, feature = "test-support"))]

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{DrawFailure, Error, FramePlanError, InputCellsError, OutlineError};
+use crate::{
+    BackdropCellsError, DrawFailure, Error, FramePlanError, InputCellsError, OutlineError,
+};
 use lavashell_core::animation::{AnimationError, SpringError};
 use lavashell_core::prelude::{NumberError, PixelImageError};
 use lavashell_core::retained::UnbalancedRestore;
@@ -35,6 +37,8 @@ pub enum TestError {
     ImageFile(#[from] lavashell_draw_image::ImageFileError),
     #[error(transparent)]
     InputCells(#[from] InputCellsError),
+    #[error(transparent)]
+    BackdropCells(#[from] BackdropCellsError),
     #[error(transparent)]
     Outline(#[from] OutlineError),
     #[error(transparent)]
