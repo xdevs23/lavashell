@@ -28,6 +28,7 @@ mod shader_codes;
 mod staged_uploads;
 mod steps;
 mod surface_state;
+mod target_copy;
 #[cfg(test)]
 mod test_device;
 mod texture_sets;

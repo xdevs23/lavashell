@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{FRAMES_IN_FLIGHT, FrameSlots};
+use super::{FRAMES_IN_FLIGHT, FrameSlots, SetCounts};
 use crate::pipelines::SetLayouts;
+use crate::steps::fixtures::{backdrop, blended, composite, copy_of, fades, reading};
 use crate::test_device::{DeviceTestFailure, open_test_device};
+use crate::texture_sets::TextureSet;
 use std::sync::Arc;
 
 #[test]
@@ -28,4 +30,18 @@ fn every_frame_draws_in_the_least_recently_used_slot_even_when_the_device_finish
         assert!(Arc::ptr_eq(first, second));
     }
     Ok(())
+}
+
+#[test]
+fn a_frame_reserves_a_layer_set_for_every_copy_pass_beside_the_sets_of_its_runs() {
+    let steps = [
+        copy_of(),
+        backdrop(fades([reading(), blended()]), blended()),
+        composite(Some(blended()), reading()),
+    ];
+    let counts = SetCounts::of(&steps);
+    let copies = 1 + (2 + 1) + (1 + 1);
+    let blended_runs = 1 + 1 + 1;
+    assert_eq!(counts.textures[TextureSet::Layer], copies + blended_runs);
+    assert_eq!(counts.textures[TextureSet::LayerAndDestination], 2);
 }

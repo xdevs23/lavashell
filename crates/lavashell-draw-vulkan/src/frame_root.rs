@@ -3,7 +3,6 @@ use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::output_encode::{OutputImage, SurfaceOutput};
 use crate::packing::ExternalImages;
 use crate::pipelines::{PipelineKey, Pipelines, WORKING_FORMAT};
-use crate::recorder::copy_region;
 use crate::sampled_state::SAMPLED;
 use crate::steps::{PassClear, RootStart};
 use crate::surface_state::ResidentTarget;
@@ -12,9 +11,10 @@ use lavashell_draw::{
     WorkingImage, WorkingPixel,
 };
 use lavashell_vulkan::{
-    Buffer, ColorFormat, ExternalBindings, RecordableImage, Recorded, Recording, RenderTarget,
-    Submitted,
+    Buffer, ColorFormat, CopyExtent, CopyRegion, ExternalBindings, RecordableImage, Recorded,
+    Recording, RenderTarget, Submitted,
 };
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 pub(crate) enum FrameRoot<'frame> {
@@ -49,6 +49,19 @@ pub(crate) struct ImageRead {
 pub(crate) struct Readback {
     read: ImageRead,
     buffer: Arc<Buffer>,
+}
+
+fn copy_region(range: &PixelRange) -> Option<CopyRegion> {
+    let length =
+        |range: &std::ops::Range<u32>| NonZeroU32::new(range.end.checked_sub(range.start)?);
+    Some(CopyRegion {
+        x: range.columns.start,
+        y: range.rows.start,
+        extent: CopyExtent {
+            width: length(&range.columns)?,
+            height: length(&range.rows)?,
+        },
+    })
 }
 
 fn copy_read(

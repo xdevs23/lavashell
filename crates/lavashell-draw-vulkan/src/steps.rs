@@ -148,6 +148,22 @@ impl GeometryRun {
         };
         sight.into_iter().flat_map(ProgramSight::runs).chain(runs)
     }
+
+    fn views_through_fades(&self) -> usize {
+        match self {
+            Self::Program { sight, .. } => sight.views_through_fades(),
+            Self::Draw(_) => 0,
+        }
+    }
+}
+
+impl PassStart {
+    const fn copies(&self) -> usize {
+        match self {
+            Self::CopyOf { .. } => 1,
+            Self::Clear(_) | Self::OverHostPixels(_) => 0,
+        }
+    }
 }
 
 impl Step {
@@ -179,15 +195,27 @@ impl Step {
     pub(crate) fn views_through_fades(&self) -> usize {
         match self {
             Self::Geometry { runs, .. } => (runs.iter())
-                .map(|run| match run {
-                    GeometryRun::Program { sight, .. } => sight.views_through_fades(),
-                    GeometryRun::Draw(_) => 0,
-                })
+                .map(GeometryRun::views_through_fades)
                 .max()
                 .unwrap_or(0),
             Self::Backdrop { fades, .. } => views_read_through(fades),
             Self::Composite { filter, .. } => usize::from(filter.is_some()),
         }
+    }
+
+    pub(crate) fn copy_passes(&self) -> usize {
+        let target_copies = match self {
+            Self::Geometry { start, runs, .. } => {
+                let programs = runs.iter().map(GeometryRun::views_through_fades);
+                start.as_ref().map_or(0, PassStart::copies) + programs.sum::<usize>()
+            }
+            Self::Backdrop { fades, .. } => views_read_through(fades),
+            Self::Composite { filter, .. } => usize::from(filter.is_some()),
+        };
+        let destination_copies = (self.runs().into_iter())
+            .filter(|run| run.reads.is_some())
+            .count();
+        target_copies + destination_copies
     }
 }
 
@@ -204,3 +232,8 @@ impl BlurJob {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+#[cfg(test)]
+mod tests;

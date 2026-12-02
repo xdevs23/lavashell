@@ -15,14 +15,13 @@ use crate::steps::{
     Shading, Step,
 };
 use crate::surface_state::{ScratchPair, SurfaceImages, TargetImage};
+use crate::target_copy::CopyPass;
 use crate::texture_sets::TextureSet;
 use ash::vk;
 use lavashell_draw::{PixelRange, WorkingTargetId};
 use lavashell_vulkan::{
-    CopyExtent, CopyRegion, DescriptorSet, GraphicsPipeline, Image, ImageView, Recording,
-    SampledLayout, ShaderStage,
+    DescriptorSet, GraphicsPipeline, ImageView, Recording, SampledLayout, ShaderStage,
 };
-use std::num::NonZeroU32;
 use std::sync::Arc;
 
 pub(crate) struct Recorder<'frame> {
@@ -87,19 +86,6 @@ fn viewport_length(value: u32) -> Result<f32, VulkanDrawError> {
     Ok(f32::from(narrowed))
 }
 
-pub(crate) fn copy_region(range: &PixelRange) -> Option<CopyRegion> {
-    let length =
-        |range: &std::ops::Range<u32>| NonZeroU32::new(range.end.checked_sub(range.start)?);
-    Some(CopyRegion {
-        x: range.columns.start,
-        y: range.rows.start,
-        extent: CopyExtent {
-            width: length(&range.columns)?,
-            height: length(&range.rows)?,
-        },
-    })
-}
-
 fn overlap(a: &PixelRange, b: &PixelRange) -> PixelRange {
     let within = |a: &std::ops::Range<u32>, b: &std::ops::Range<u32>| {
         let start = a.start.max(b.start);
@@ -129,17 +115,6 @@ fn covering<'a>(ranges: impl IntoIterator<Item = &'a PixelRange>) -> Option<Pixe
 
 pub(crate) fn written_area(range: &PixelRange) -> Result<Option<vk::Rect2D>, VulkanDrawError> {
     covering([range]).as_ref().map(rect_of).transpose()
-}
-
-fn range_of(rect: vk::Rect2D) -> Result<PixelRange, VulkanDrawError> {
-    let unsigned = |value: i32| {
-        u32::try_from(value).map_err(VulkanDrawError::range(CountedValue::PixelCoordinate))
-    };
-    let (x, y) = (unsigned(rect.offset.x)?, unsigned(rect.offset.y)?);
-    Ok(PixelRange {
-        columns: x..x.saturating_add(rect.extent.width),
-        rows: y..y.saturating_add(rect.extent.height),
-    })
 }
 
 pub(crate) fn rect_of(range: &PixelRange) -> Result<vk::Rect2D, VulkanDrawError> {
@@ -230,8 +205,7 @@ impl<'frame> Recorder<'frame> {
                 self.valid[target] = Some(cleared.range.clone());
             }
             Some(PassStart::CopyOf { source, range }) => {
-                let source = self.targets[*source].image();
-                self.copy_range(source, self.targets[target].image(), range)?;
+                self.copy_range(self.targets[*source], self.targets[target], range)?;
                 self.valid[target] = Some(range.clone());
             }
             None => {}
@@ -279,24 +253,20 @@ impl<'frame> Recorder<'frame> {
 
     fn copy_range(
         &mut self,
-        source: &Arc<Image>,
-        destination: &Arc<Image>,
+        source: &TargetImage,
+        destination: &TargetImage,
         range: &PixelRange,
     ) -> Result<(), VulkanDrawError> {
         let Some(area) = written_area(range)? else {
             return Ok(());
         };
-        let (read, written) = (source.extent(), destination.extent());
-        let shared = vk::Extent2D {
-            width: read.width.min(written.width),
-            height: read.height.min(written.height),
+        let copy = CopyPass {
+            pipeline: self.pipelines.pipeline(PipelineKey::Copy)?,
+            sets: &self.bindings.pools.textures[TextureSet::Layer],
         };
-        let loading = &self.pipelines.working.loading;
-        let tiles = Self::recorded(loading.aligned_area(area, shared))?;
-        match copy_region(&range_of(tiles)?) {
-            Some(region) => Self::recorded(self.recording.copy_image(source, destination, region)),
-            None => Ok(()),
-        }
+        self.passes += 1;
+        self.draws += 1;
+        copy.record(self.recording, source, destination, area)
     }
 
     fn view_for_reading(&self) -> Result<&'frame TargetImage, VulkanDrawError> {
@@ -335,7 +305,7 @@ impl<'frame> Recorder<'frame> {
         let layer = self.targets[source];
         let valid = self.valid[source].clone();
         if let Some(valid) = &valid {
-            self.copy_range(layer.image(), filtered.image(), valid)?;
+            self.copy_range(layer, filtered, valid)?;
         }
         Self::recorded(self.recording.transition(layer.image(), SAMPLED))?;
         if let Some(reads) = &run.reads {
@@ -364,9 +334,9 @@ impl<'frame> Recorder<'frame> {
         image: &TargetImage,
         read: &PixelRange,
     ) -> Result<(), VulkanDrawError> {
-        let copy = self.images.copy()?.image();
-        self.copy_range(image.image(), copy, read)?;
-        Self::recorded(self.recording.transition(copy, SAMPLED))
+        let copy = self.images.copy()?;
+        self.copy_range(image, copy, read)?;
+        Self::recorded(self.recording.transition(copy.image(), SAMPLED))
     }
 
     fn view_through_fades(
@@ -382,13 +352,13 @@ impl<'frame> Recorder<'frame> {
         let valid = self.valid[target].clone();
         if fades.is_empty() {
             let seen = next_view()?;
-            self.copy_range(layer.image(), seen.image(), read)?;
+            self.copy_range(layer, seen, read)?;
             return Ok((seen, valid.map(|valid| overlap(&valid, read))));
         }
         let (mut seen, mut seen_valid) = (layer, valid_bounds(valid.as_ref())?);
         for fade in fades {
             let view = next_view()?;
-            self.copy_range(self.targets[fade.below].image(), view.image(), read)?;
+            self.copy_range(self.targets[fade.below], view, read)?;
             Self::recorded(self.recording.transition(seen.image(), SAMPLED))?;
             if let Some(reads) = &fade.mix.reads {
                 self.copy_image_for_reading(view, reads)?;
@@ -455,7 +425,7 @@ impl<'frame> Recorder<'frame> {
         if run.route.reads_destination() {
             set.write_sampled_image(
                 DESTINATION_BINDING,
-                self.images.copy()?,
+                self.images.copy()?.view(),
                 SampledLayout::ShaderReadOnly,
             )
             .map_err(bind)?;

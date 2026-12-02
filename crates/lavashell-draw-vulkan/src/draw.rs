@@ -306,7 +306,8 @@ fn frame_pipelines(steps: &[Step]) -> impl Iterator<Item = PipelineKey> + '_ {
         let blurs = (step.blurs().into_iter())
             .flat_map(BlurJob::steps)
             .map(|&blur| PipelineKey::Blur(blur));
-        runs.chain(blurs)
+        let copies = (step.copy_passes() > 0).then_some(PipelineKey::Copy);
+        runs.chain(blurs).chain(copies)
     })
 }
 

@@ -117,7 +117,7 @@ fn forced_32_by_16() -> Result<RenderAreas, VulkanTestFailure> {
     }))
 }
 
-fn reported_and_forced() -> Result<[RenderAreas; 2], VulkanTestFailure> {
+pub(super) fn reported_and_forced() -> Result<[RenderAreas; 2], VulkanTestFailure> {
     Ok([RenderAreas::Reported, forced_32_by_16()?])
 }
 

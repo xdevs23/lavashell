@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::frame_pipelines;
 use crate::VulkanDrawBackend;
+use crate::pipelines::PipelineKey;
 use crate::steps::Step;
+use crate::steps::fixtures::{backdrop, blended, composite, copy_of};
 use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
 use ash::vk;
 use lavashell_draw::{
@@ -77,4 +80,12 @@ fn a_fade_inside_a_discarded_scope_reads_through_to_the_scratch_target_the_scope
     assert_eq!(scratch.len(), 1, "{steps:#?}");
     assert_eq!(below, scratch, "{steps:#?}");
     Ok(())
+}
+
+#[test]
+fn a_frame_prepares_the_copy_pipeline_only_when_one_of_its_steps_copies() {
+    let prepares_copy = |steps: &[Step]| frame_pipelines(steps).any(|key| key == PipelineKey::Copy);
+    assert!(!prepares_copy(&[composite(None, blended())]));
+    assert!(prepares_copy(&[composite(None, blended()), copy_of()]));
+    assert!(prepares_copy(&[backdrop(Vec::new(), blended())]));
 }

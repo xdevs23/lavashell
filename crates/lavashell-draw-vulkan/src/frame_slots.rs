@@ -95,6 +95,7 @@ impl SetCounts {
                     (_, None) => {}
                 }
             }
+            counts.textures[TextureSet::Layer] += step.copy_passes();
             counts.blur += step.blurs().into_iter().map(BlurJob::passes).sum::<usize>();
         }
         counts

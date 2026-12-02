@@ -76,6 +76,11 @@ pub enum VulkanDrawError {
         "the frame reads its destination, but its surface does not have an image to copy it into"
     )]
     ReadWithoutCopy,
+    #[error("the copied area {area:?} does not fit in the source image of {source_extent:?}")]
+    CopyOutsideSource {
+        area: vk::Rect2D,
+        source_extent: vk::Extent2D,
+    },
     #[error("{value:?} is larger than the backend can count")]
     TooLarge { value: CountedValue },
     #[error(
@@ -140,6 +145,7 @@ impl NamesNextStep for VulkanDrawError {
             | Self::BlurWithoutScratch
             | Self::ReadWithoutView
             | Self::ReadWithoutCopy
+            | Self::CopyOutsideSource { .. }
             | Self::RenderTargetFormat { .. }
             | Self::AtlasPageNotHeld { .. }
             | Self::ImageNotHeld { .. }

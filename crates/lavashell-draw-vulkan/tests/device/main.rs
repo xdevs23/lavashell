@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod color_glyphs;
+mod copied_regions;
 mod coverage_edge_cases;
 mod damage;
 mod discarded;

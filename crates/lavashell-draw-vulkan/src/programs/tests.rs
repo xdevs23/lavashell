@@ -339,6 +339,7 @@ fn every_program() -> Result<Vec<Program>, SpirvValFailure> {
         Program::parse_blur(),
         Program::parse_encode(),
         Program::parse_decode(),
+        Program::parse_copy(),
         Program::parse_registered(ProgramId::of::<ConstantProgram>(), CONSTANT_PROGRAM_BODY),
     ];
     let glass =

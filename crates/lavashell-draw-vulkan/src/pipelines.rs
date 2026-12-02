@@ -7,7 +7,8 @@ use crate::external_layouts::{
 use crate::output_encode::OutputTexels;
 use crate::program_modules::{FragmentWords, PipelineShape, ProgramModules};
 use crate::programs::{
-    BlurStep, Brushing, DECODE_ENTRY, ENCODE_ENTRY, Program, ProgramBrushing, ShaderProgram,
+    BlurStep, Brushing, COPY_ENTRY, DECODE_ENTRY, ENCODE_ENTRY, Program, ProgramBrushing,
+    ShaderProgram,
 };
 use crate::records::{BlurConstants, DecodeConstants, DrawConstants, EncodeConstants};
 use crate::steps::Shading;
@@ -39,6 +40,7 @@ pub(crate) enum PipelineKey {
     Blur(BlurStep),
     Encode(OutputTexels),
     Decode,
+    Copy,
 }
 
 pub(crate) struct SetLayouts {
@@ -62,6 +64,7 @@ struct PipelineLayouts {
     blur: Arc<PipelineLayout>,
     encode: Arc<PipelineLayout>,
     decode: Arc<PipelineLayout>,
+    copy: Arc<PipelineLayout>,
 }
 
 pub(crate) struct Pipelines {
@@ -95,6 +98,7 @@ impl PipelineKey {
             Self::Blur(_) => ShaderProgram::Blur,
             Self::Encode(_) => ShaderProgram::Encode,
             Self::Decode => ShaderProgram::Decode,
+            Self::Copy => ShaderProgram::Copy,
         }
     }
 
@@ -106,6 +110,7 @@ impl PipelineKey {
             Self::Blur(step) => step.fragment_entry(),
             Self::Encode(_) => ENCODE_ENTRY,
             Self::Decode => DECODE_ENTRY,
+            Self::Copy => COPY_ENTRY,
         }
     }
 }
@@ -213,6 +218,8 @@ impl PipelineLayouts {
             blur: fragment_layout::<BlurConstants>(device, &sets.blur)?,
             encode: fragment_layout::<EncodeConstants>(device, layer)?,
             decode: fragment_layout::<DecodeConstants>(device, layer)?,
+            copy: PipelineLayout::new(device, vec![Arc::clone(layer)], Vec::new())
+                .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?,
         })
     }
 }
@@ -228,6 +235,7 @@ fn modules_of(
         ShaderProgram::Blur => separate(Program::parse_blur()?)?,
         ShaderProgram::Encode => separate(Program::parse_encode()?)?,
         ShaderProgram::Decode => separate(Program::parse_decode()?)?,
+        ShaderProgram::Copy => separate(Program::parse_copy()?)?,
         ShaderProgram::External => ProgramModules::new(
             cache,
             Program::parse_external()?,
@@ -333,6 +341,7 @@ impl Pipelines {
                 (&encode_pass, &layouts.encode, None)
             }
             PipelineKey::Decode => (&working.loading, &layouts.decode, None),
+            PipelineKey::Copy => (&working.loading, &layouts.copy, None),
         };
         let program = key.program();
         let compiled = match modules.entry(program) {

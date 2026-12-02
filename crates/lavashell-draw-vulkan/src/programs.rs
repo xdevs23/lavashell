@@ -15,11 +15,13 @@ pub enum ShaderProgram {
     Blur,
     Encode,
     Decode,
+    Copy,
     Registered(ProgramId),
 }
 
 pub(crate) const ENCODE_ENTRY: &str = "fs_encode";
 pub(crate) const DECODE_ENTRY: &str = "fs_decode";
+pub(crate) const COPY_ENTRY: &str = "fs_copy";
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -201,6 +203,16 @@ impl Program {
         )
     }
 
+    pub(crate) fn parse_copy() -> Result<Self, VulkanDrawError> {
+        Self::parse(
+            ShaderProgram::Copy,
+            &[
+                include_str!("shaders/cover.wgsl"),
+                include_str!("shaders/copy.wgsl"),
+            ],
+        )
+    }
+
     pub(crate) fn parse_registered(
         program: ProgramId,
         body: &str,
@@ -226,7 +238,10 @@ impl Program {
             ShaderProgram::Draw | ShaderProgram::External | ShaderProgram::Registered(_) => {
                 "vs_instance"
             }
-            ShaderProgram::Blur | ShaderProgram::Encode | ShaderProgram::Decode => "vs_cover",
+            ShaderProgram::Blur
+            | ShaderProgram::Encode
+            | ShaderProgram::Decode
+            | ShaderProgram::Copy => "vs_cover",
         }
     }
 

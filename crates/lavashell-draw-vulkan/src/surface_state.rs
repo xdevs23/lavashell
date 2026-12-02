@@ -4,6 +4,7 @@ use crate::frame_slots::FrameSlots;
 use crate::glyph_pages::SurfaceGlyphs;
 use crate::instance_space::InstanceSpace;
 use crate::pipelines::{BLUR_FORMAT, Pipelines, RenderPasses, WORKING_FORMAT};
+use crate::sampled_state::SAMPLED;
 use crate::steps::Step;
 use crate::uploaded_images::UploadedImages;
 use ash::vk;
@@ -28,16 +29,11 @@ pub(crate) struct ScratchPair {
     targets: [ScratchTarget; 2],
 }
 
-struct DestinationCopy {
-    resident: ResidentImage,
-    view: Arc<ImageView>,
-}
-
 pub(crate) struct SurfaceImages {
     extent: vk::Extent2D,
     offscreen: Vec<ResidentTarget>,
     fade_views: Vec<ResidentTarget>,
-    copy: Option<DestinationCopy>,
+    copy: Option<ResidentTarget>,
     scratch: Option<ScratchPair>,
     glyphs: SurfaceGlyphs,
     uploaded: UploadedImages,
@@ -126,12 +122,29 @@ impl TargetImage {
 }
 
 impl ResidentTarget {
-    fn new(
+    pub(crate) fn new(
         device: &Arc<Device>,
         passes: &RenderPasses,
         extent: vk::Extent2D,
     ) -> Result<Self, VulkanDrawError> {
         let resting = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
+        Self::resting_in(device, passes, extent, resting)
+    }
+
+    fn sampled(
+        device: &Arc<Device>,
+        passes: &RenderPasses,
+        extent: vk::Extent2D,
+    ) -> Result<Self, VulkanDrawError> {
+        Self::resting_in(device, passes, extent, SAMPLED.layout)
+    }
+
+    fn resting_in(
+        device: &Arc<Device>,
+        passes: &RenderPasses,
+        extent: vk::Extent2D,
+        resting: vk::ImageLayout,
+    ) -> Result<Self, VulkanDrawError> {
         let resident = cleared_resident(device, WORKING_FORMAT, extent, TARGET_USAGE, resting)?;
         Ok(Self {
             target: TargetImage::of(passes, resident.image())?,
@@ -192,18 +205,6 @@ impl ScratchPair {
     }
 }
 
-impl DestinationCopy {
-    fn new(device: &Arc<Device>, extent: vk::Extent2D) -> Result<Self, VulkanDrawError> {
-        let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
-        let resting = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
-        let resident = cleared_resident(device, WORKING_FORMAT, extent, usage, resting)?;
-        Ok(Self {
-            view: created(ImageView::new(resident.image()))?,
-            resident,
-        })
-    }
-}
-
 fn grown_scratch_side(needed: u32, surface: u32) -> u32 {
     needed
         .checked_next_power_of_two()
@@ -247,7 +248,11 @@ impl SurfaceImages {
         let reads_the_destination = steps.iter().any(Step::reads_the_destination);
         self.copy = match (reads_the_destination, self.copy.take()) {
             (true, Some(held)) => Some(held),
-            (true, None) => Some(DestinationCopy::new(device, self.extent)?),
+            (true, None) => Some(ResidentTarget::sampled(
+                device,
+                &pipelines.working,
+                self.extent,
+            )?),
             (false, _) => None,
         };
         let blurs: Vec<_> = steps.iter().flat_map(Step::blurs).collect();
@@ -283,12 +288,16 @@ impl SurfaceImages {
     }
 
     pub(crate) fn track(&self, recording: &mut Recording) -> Result<(), VulkanDrawError> {
-        let targets = (self.offscreen.iter().chain(&self.fade_views)).map(ResidentTarget::resident);
+        let targets = (self
+            .offscreen
+            .iter()
+            .chain(&self.fade_views)
+            .chain(&self.copy))
+        .map(ResidentTarget::resident);
         let scratch = (self.scratch.iter())
             .flat_map(|scratch| &scratch.targets)
             .map(|target| &target.resident);
-        let copy = self.copy.iter().map(|copy| &copy.resident);
-        for resident in targets.chain(scratch).chain(copy) {
+        for resident in targets.chain(scratch) {
             (recording.track_resident(resident))
                 .map_err(VulkanDrawError::at(BackendStep::RecordFrame))?;
         }
@@ -303,9 +312,9 @@ impl SurfaceImages {
         self.fade_views.iter().map(ResidentTarget::target)
     }
 
-    pub(crate) fn copy(&self) -> Result<&Arc<ImageView>, VulkanDrawError> {
+    pub(crate) fn copy(&self) -> Result<&TargetImage, VulkanDrawError> {
         (self.copy.as_ref())
-            .map(|copy| &copy.view)
+            .map(ResidentTarget::target)
             .ok_or(VulkanDrawError::ReadWithoutCopy)
     }
 

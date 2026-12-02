@@ -111,7 +111,11 @@ fn a_discarded_backdrop_inside_a_fade_reads_through_the_fade_like_the_same_backd
         let on_the_target = draw_calls(LeafDraft::backdrop_blur)?;
         let discarded =
             draw_calls(|leaf, frost| leaf.discarded(|scratch| scratch.backdrop_blur(frost)))?;
-        assert_eq!(discarded - alone, on_the_target - alone);
+        let copy_the_scratch_target_starts_from = 1;
+        assert_eq!(
+            discarded - alone,
+            on_the_target - alone + copy_the_scratch_target_starts_from
+        );
         Ok(())
     })
 }
