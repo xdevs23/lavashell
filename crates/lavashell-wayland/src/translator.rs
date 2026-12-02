@@ -15,6 +15,7 @@ mod session_lock;
 mod state;
 mod surface_events;
 mod surfaces;
+mod text_inputs;
 mod touch;
 mod window_exports;
 
@@ -28,7 +29,7 @@ use crate::Error;
 use crate::RequestsError;
 use crate::bind::bind_optional;
 use crate::native::{
-    Control, Grabs, PresentationFeedbackSource, SurfaceProtocols, advertised_outputs,
+    Control, Grabs, PresentationFeedbackSource, SurfaceProtocols, TextInputs, advertised_outputs,
 };
 use crate::sctk;
 use crate::wayland_display::WaylandDisplay;
@@ -65,6 +66,7 @@ pub struct Wayland {
     compositor: CompositorState,
     shm: Shm,
     presentation: Option<PresentationFeedbackSource>,
+    text_inputs: TextInputs,
 }
 
 impl Wayland {
@@ -85,6 +87,7 @@ impl Wayland {
                 .map_err(ConnectionError::BindCompositor)?,
             shm: Shm::bind(&globals, &qh).map_err(ConnectionError::BindShm)?,
             presentation: PresentationFeedbackSource::bind(&globals, &qh),
+            text_inputs: TextInputs::bind(&globals, &qh),
             globals,
             queue,
             connection,
@@ -134,6 +137,7 @@ impl Platform for Wayland {
             self.focus_grabs.is_some().then_some(Capability::FocusGrab),
             transfers.then_some(Capability::Clipboard),
             transfers.then_some(Capability::DragAndDrop),
+            self.text_inputs.capability(),
         ];
         (self.protocols.capabilities())
             .chain(optional.into_iter().flatten())

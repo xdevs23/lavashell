@@ -33,6 +33,7 @@ impl Translator {
         match request {
             SurfaceRequest::Create { surface, spec } => self.create_surface(surface, &spec),
             SurfaceRequest::Destroy(surface) => {
+                self.text_inputs.forget_surface(surface);
                 self.surfaces.retire(surface);
                 self.links.attach(SurfaceAttachment::Detach(surface));
                 Ok(())

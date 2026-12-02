@@ -8,6 +8,7 @@ use sctk::reexports::protocols::ext::background_effect::v1::client::{
     ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
     ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
 };
+use sctk::reexports::protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
 use sctk::reexports::protocols::wp::{
     fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
     viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
@@ -51,3 +52,5 @@ delegate_noop!(Translator:ignore ExtBackgroundEffectManagerV1);
 delegate_noop!(Translator:ignore ExtBackgroundEffectSurfaceV1);
 
 delegate_noop!(Translator:ignore ZxdgExporterV2);
+
+delegate_noop!(Translator:ignore ZwpTextInputManagerV3);

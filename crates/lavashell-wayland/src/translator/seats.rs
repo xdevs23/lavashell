@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Translator;
-use crate::native::{SeatDevice, cursor_icon, is_primary_press, key_event, key_press_event};
+use crate::native::{
+    SeatDevice, TextInputHandler, cursor_icon, is_primary_press, key_event, key_press_event,
+};
 use crate::native::{key_repeat, keyboard_device, pointer_device, pointer_event};
 use crate::protocol_serial::ProtocolSerial;
 use crate::sctk;
@@ -83,6 +85,7 @@ impl SeatHandler for Translator {
 
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
         if self.devices.insert(seat.clone()) {
+            self.text_inputs.add_seat(&seat, &self.qh);
             self.clipboard.add_seat(&self.qh, seat);
         }
     }
@@ -134,6 +137,9 @@ impl SeatHandler for Translator {
             self.links.report(cancelled);
         }
         self.remove_transfer_seat(&seat);
+        if let Some((surface, cleared)) = self.text_inputs.remove_seat(&seat) {
+            self.report_text(surface, cleared);
+        }
         for removed in self.devices.remove(&seat) {
             self.links.report(removed);
         }

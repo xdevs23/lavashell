@@ -3,6 +3,7 @@
 use crate::ControlError;
 use crate::Error;
 use crate::LayerLayoutError;
+use lavashell_core::input_method::{OffBoundary, PreeditError};
 use lavashell_core::units::NumberError;
 use lavashell_core::window::ExportedIdentifierRefusal;
 use lavashell_event_loop::EventLoopFailure;
@@ -31,6 +32,10 @@ pub(crate) enum TestError {
     Receive(#[from] async_channel::RecvError),
     #[error("an exported window identifier is not valid")]
     ExportedIdentifier(#[from] ExportedIdentifierRefusal),
+    #[error("a preedit could not be built")]
+    Preedit(#[from] PreeditError),
+    #[error("a surrounding text could not be built")]
+    SurroundingText(#[from] OffBoundary),
     #[error("a number could not be converted")]
     Number(#[from] NumberError),
     #[error("a number does not fit its type")]

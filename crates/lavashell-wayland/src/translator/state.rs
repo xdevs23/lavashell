@@ -6,7 +6,8 @@ use crate::Error;
 use crate::EventLoopError;
 use crate::clipboard::ClipboardState;
 use crate::native::{
-    Grabs, NativeSurfaces, PresentationFeedbackSource, SeatSet, SurfaceProtocols, WatchSources,
+    Grabs, NativeSurfaces, PresentationFeedbackSource, SeatSet, SurfaceProtocols, TextInputs,
+    WatchSources,
 };
 use crate::sctk;
 use sctk::compositor::CompositorState;
@@ -39,6 +40,7 @@ pub(crate) struct Translator {
     pub(super) clipboard: ClipboardState,
     pub(super) loop_handle: LoopHandle<'static, Self>,
     pub(super) presentation: Option<PresentationFeedbackSource>,
+    pub(super) text_inputs: TextInputs,
 }
 
 impl Drop for Translator {
@@ -68,9 +70,13 @@ impl Translator {
             compositor,
             shm,
             presentation,
+            mut text_inputs,
         } = wayland;
         let qh = queue.handle();
         let seats = SeatState::new(&globals, &qh);
+        for seat in seats.seats() {
+            text_inputs.add_seat(&seat, &qh);
+        }
         let connection_source = WaylandSource::new(connection.clone(), queue)
             .insert(loop_handle.clone())
             .map_err(|failure| EventLoopError::WatchConnection(failure.into()))?;
@@ -95,6 +101,7 @@ impl Translator {
             protocols,
             loop_handle,
             presentation,
+            text_inputs,
             qh,
         })
     }

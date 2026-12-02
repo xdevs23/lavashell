@@ -4,7 +4,7 @@ use crate::ConnectionError;
 use crate::Error;
 use crate::sctk;
 use lavashell_actor::{Closed, Intake, Receiver};
-use lavashell_platform::PlatformRequest;
+use lavashell_platform::{PlatformRequest, TextInputRequest};
 use sctk::reexports::calloop::generic::Generic;
 use sctk::reexports::calloop::ping::Ping;
 use sctk::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
@@ -86,7 +86,10 @@ impl Translator {
                 self.execute_accessibility(request);
                 Ok(())
             }
-            PlatformRequest::TextInput(_input_methods_not_offered) => Ok(()),
+            PlatformRequest::TextInput(TextInputRequest { surface, session }) => {
+                self.text_inputs.set_session(surface, session);
+                Ok(())
+            }
             PlatformRequest::FrameDemand(_surface_paced_by_frame_callbacks, _demand) => Ok(()),
         }
     }

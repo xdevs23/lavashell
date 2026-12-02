@@ -37,6 +37,7 @@ pub(crate) use presentation::{
 pub(crate) use seats::{SeatDevice, SeatSet};
 pub(crate) use session_lock::UnlockSync;
 pub(crate) use surfaces::NativeSurfaces;
+pub(crate) use text_input::{TextInputHandler, TextInputs};
 pub(crate) use watch::WatchSources;
 pub(crate) use window_export::{WindowExport, WindowExportHandler};
 
@@ -54,6 +55,7 @@ mod seats;
 pub(crate) mod session_lock;
 pub(crate) mod startup;
 mod surfaces;
+mod text_input;
 pub(crate) mod watch;
 mod window_export;
 pub(crate) mod window_geometry;
