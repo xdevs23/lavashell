@@ -5,10 +5,12 @@ use half::f16;
 use std::convert::Infallible;
 use std::ops::{Add, AddAssign, Mul};
 
+mod half_float;
 mod interpolation;
 mod output;
 mod primaries;
 
+pub(crate) use half_float::write_f16_texels;
 pub(crate) use interpolation::interpolate_colors;
 pub use interpolation::{ACHROMATIC_CHROMA, HuePath, InterpolationSpace};
 pub use output::{
@@ -225,7 +227,8 @@ impl<Derived: Copy> LastPixel<Derived> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::NoUninit)]
 pub struct WorkingPixel {
     r: f64,
     g: f64,
@@ -289,16 +292,9 @@ impl WorkingPixel {
     }
 
     pub fn to_f16_bits(self) -> Result<[u16; 4], DrawError> {
-        let channels = self.channels();
-        require_finite(channels)?;
-        let mut bits = [0; 4];
-        for (bit, value) in bits.iter_mut().zip(channels) {
-            let half = f16::from_f64(value);
-            if half.is_infinite() {
-                return Err(DrawError::HalfFloatOverflow { value });
-            }
-            *bit = half.to_bits();
-        }
+        let mut texel = [[0; 4]];
+        write_f16_texels(&[self], &mut texel)?;
+        let [bits] = texel;
         Ok(bits)
     }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
 use crate::blur::BlurEdgeMode;
-use crate::color::WorkingPixel;
+use crate::color::{self, WorkingPixel};
 use crate::geometry::{PixelExtent, PixelRange};
 use crate::scalar::whole_number_at_or_below;
 
@@ -77,6 +77,10 @@ impl WorkingImage {
         }
     }
 
+    pub fn write_f16_texels(&self, texels: &mut [[u16; 4]]) -> Result<(), DrawError> {
+        color::write_f16_texels(&self.pixels, texels)
+    }
+
     pub(crate) fn sample(&self, x: i64, y: i64, edge_mode: BlurEdgeMode) -> WorkingPixel {
         let inside = |value: i64, size: u32| {
             let size = i64::from(size);
@@ -127,3 +131,6 @@ fn linear_taps(position: f64, size: u32) -> Result<[(u32, f64); 2], DrawError> {
     let fraction = centred - f64::from(low);
     Ok([(low, 1.0 - fraction), (high, fraction)])
 }
+
+#[cfg(test)]
+mod tests;

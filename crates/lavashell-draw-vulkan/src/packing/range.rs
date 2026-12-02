@@ -91,11 +91,9 @@ pub(super) fn stage_words(
 ) -> Result<(), VulkanDrawError> {
     let out_of_range = VulkanDrawError::range(CountedValue::BufferBytes);
     let start = staged.len();
-    staged.extend(
-        words
-            .into_iter()
-            .flat_map(bytemuck::cast::<Words, [u8; size_of::<Words>()]>),
-    );
+    for word in words {
+        staged.append(bytemuck::bytes_of(&word));
+    }
     let Some(size) = NonZeroU64::new(u64::try_from(staged.len() - start).map_err(&out_of_range)?)
     else {
         return Ok(());

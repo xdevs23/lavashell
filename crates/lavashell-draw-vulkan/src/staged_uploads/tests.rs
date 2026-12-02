@@ -24,7 +24,7 @@ fn staged_mask_offsets(
     (0_u8..)
         .zip(ODD_GRAYSCALE_MASKS)
         .map(|(index, sides)| {
-            staged.extend(std::iter::repeat_n(0xEE, words_between));
+            staged.append(&[0xEE].repeat(words_between));
             let texels = mask(index, sides);
             Ok((staged.stage_texels(ColorFormat::R8Unorm, &texels)?, texels))
         })
@@ -62,4 +62,61 @@ fn odd_sized_grayscale_masks_staged_back_to_back_start_at_multiples_of_the_copy_
         }
     }
     Ok(())
+}
+
+#[test]
+fn reserved_half_float_texels_start_aligned_after_odd_bytes_and_land_where_the_copy_reads()
+-> Result<(), VulkanDrawError> {
+    let format = ColorFormat::R16G16B16A16Sfloat;
+    for (alignment, expected) in [
+        (preferring(0), 8),
+        (preferring(64), 64),
+        (preferring(6), 24),
+    ] {
+        for bytes_before in [0, 1, 5, 13] {
+            let mut staged = StagedBytes::new(alignment);
+            let before = [0xEE].repeat(bytes_before);
+            staged.append(&before);
+            let texel = [0x3C00, 0x3800, 0x3400, 0x3C00];
+            let (offset, texels) = staged.reserve_texels::<[u16; 4]>(format, 3)?;
+            assert_eq!(texels.len(), 3);
+            texels.fill(texel);
+            assert_eq!(
+                offset % expected,
+                0,
+                "{alignment:?} after {bytes_before} bytes"
+            );
+            let start = usize::try_from(offset)
+                .map_err(VulkanDrawError::range(crate::CountedValue::BufferBytes))?;
+            let all_three = [texel; 3];
+            let written: &[u8] = bytemuck::cast_slice(&all_three);
+            assert_eq!(
+                staged.as_bytes().get(..bytes_before),
+                Some(before.as_slice())
+            );
+            assert!(
+                staged.as_bytes()[bytes_before..start]
+                    .iter()
+                    .all(|byte| *byte == 0)
+            );
+            assert_eq!(staged.as_bytes().get(start..), Some(written));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn reserving_texels_of_another_size_than_the_format_fails() {
+    let mut staged = StagedBytes::new(BufferOffsetAlignment::REQUIRED);
+    let refused = staged.reserve_texels::<[u16; 4]>(ColorFormat::R8Unorm, 2);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanDrawError::StagedTexelLayout {
+                format: ColorFormat::R8Unorm
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(staged.len(), 0);
 }

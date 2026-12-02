@@ -2,9 +2,11 @@
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::instance_space::ReservedSpace;
 use crate::sampled_state::SAMPLED;
+use bytemuck::Pod;
 use lavashell_vulkan::{
     Buffer, BufferOffsetAlignment, BufferRangeCopy, ColorFormat, CopyRegion, Image, Recording,
 };
+use std::ops::Range;
 use std::sync::Arc;
 
 pub(crate) struct StagedCopy {
@@ -25,28 +27,38 @@ pub(crate) struct StagedUploads<'frame> {
 }
 
 pub(crate) struct StagedBytes {
-    bytes: Vec<u8>,
+    storage: Vec<u64>,
+    len: usize,
     alignment: BufferOffsetAlignment,
 }
 
 impl StagedBytes {
     pub(crate) const fn new(alignment: BufferOffsetAlignment) -> Self {
         Self {
-            bytes: Vec::new(),
+            storage: Vec::new(),
+            len: 0,
             alignment,
         }
     }
 
     pub(crate) fn clear(&mut self) {
-        self.bytes.clear();
+        self.storage.clear();
+        self.len = 0;
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
-        &self.bytes
+        let bytes: &[u8] = bytemuck::cast_slice(&self.storage);
+        &bytes[..self.len]
     }
 
-    pub(crate) fn len(&self) -> usize {
-        self.bytes.len()
+    pub(crate) const fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(crate) fn append(&mut self, bytes: &[u8]) {
+        let start = self.len;
+        self.occupy(start..start + bytes.len())
+            .copy_from_slice(bytes);
     }
 
     pub(crate) fn stage_texels(
@@ -54,24 +66,53 @@ impl StagedBytes {
         format: ColorFormat,
         texels: &[u8],
     ) -> Result<u64, VulkanDrawError> {
+        let (offset, slot) = self.reserve(format, texels.len())?;
+        slot.copy_from_slice(texels);
+        Ok(offset)
+    }
+
+    pub(crate) fn reserve_texels<Texel: Pod>(
+        &mut self,
+        format: ColorFormat,
+        count: usize,
+    ) -> Result<(u64, &mut [Texel]), VulkanDrawError> {
+        let mismatch = VulkanDrawError::StagedTexelLayout { format };
+        let texel_bytes = usize::try_from(format.texel_bytes())
+            .map_err(VulkanDrawError::range(CountedValue::BufferBytes))?;
+        if size_of::<Texel>() != texel_bytes {
+            return Err(mismatch);
+        }
+        let bytes = (count.checked_mul(texel_bytes)).ok_or(VulkanDrawError::TooLarge {
+            value: CountedValue::BufferBytes,
+        })?;
+        let (offset, slot) = self.reserve(format, bytes)?;
+        let texels = bytemuck::try_cast_slice_mut(slot).map_err(|_misaligned| mismatch)?;
+        Ok((offset, texels))
+    }
+
+    fn reserve(
+        &mut self,
+        format: ColorFormat,
+        bytes: usize,
+    ) -> Result<(u64, &mut [u8]), VulkanDrawError> {
         let out_of_range = VulkanDrawError::range(CountedValue::BufferBytes);
+        let too_large = || VulkanDrawError::TooLarge {
+            value: CountedValue::BufferBytes,
+        };
         let alignment = (self.alignment.for_format(format))
             .map_err(VulkanDrawError::at(BackendStep::UploadFrameData))?;
         let alignment = usize::try_from(alignment.get()).map_err(&out_of_range)?;
-        let start = (self.bytes.len().checked_next_multiple_of(alignment)).ok_or(
-            VulkanDrawError::TooLarge {
-                value: CountedValue::BufferBytes,
-            },
-        )?;
-        self.bytes.resize(start, 0);
-        self.bytes.extend_from_slice(texels);
-        u64::try_from(start).map_err(out_of_range)
+        let start = (self.len.checked_next_multiple_of(alignment)).ok_or_else(too_large)?;
+        let end = start.checked_add(bytes).ok_or_else(too_large)?;
+        let offset = u64::try_from(start).map_err(out_of_range)?;
+        Ok((offset, self.occupy(start..end)))
     }
-}
 
-impl Extend<u8> for StagedBytes {
-    fn extend<Bytes: IntoIterator<Item = u8>>(&mut self, bytes: Bytes) {
-        self.bytes.extend(bytes);
+    fn occupy(&mut self, bytes: Range<usize>) -> &mut [u8] {
+        self.storage.resize(bytes.end.div_ceil(size_of::<u64>()), 0);
+        self.len = bytes.end;
+        let storage: &mut [u8] = bytemuck::cast_slice_mut(&mut self.storage);
+        &mut storage[bytes]
     }
 }
 

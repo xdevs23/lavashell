@@ -99,7 +99,7 @@ pub(crate) fn require_finite<const COUNT: usize>(values: [f64; COUNT]) -> Result
         .map_or(Ok(()), |value| Err(DrawError::NotFinite(value)))
 }
 
-const SMALLEST_F64_STEPPING_BY_ONE: f64 = 4_503_599_627_370_496.0;
+pub(crate) const SMALLEST_F64_STEPPING_BY_ONE: f64 = 4_503_599_627_370_496.0;
 
 #[must_use]
 pub fn whole_number_at_or_below(value: f64, largest: u32) -> Option<u32> {

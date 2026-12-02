@@ -8,7 +8,7 @@ use lavashell_draw::{
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_ids::IdsExhausted;
-use lavashell_vulkan::{ExternalSampling, ImageFormat};
+use lavashell_vulkan::{ColorFormat, ExternalSampling, ImageFormat};
 use std::num::TryFromIntError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +114,10 @@ pub enum VulkanDrawError {
     },
     #[error("the frame did not stamp both edges of its {label:?} pass")]
     UnstampedPass { label: TimingLabel },
+    #[error(
+        "the staged bytes cannot hold the {format:?} texels as the texel type the caller writes"
+    )]
+    StagedTexelLayout { format: ColorFormat },
     #[error("every id of a drawn frame is used")]
     NumberFrame(#[source] IdsExhausted),
     #[error("the shader constant {name} is outside the range of a 32-bit float")]
@@ -157,6 +161,7 @@ impl NamesNextStep for VulkanDrawError {
             | Self::UnreservedTextureSet
             | Self::PipelineNotPrepared { .. }
             | Self::UnstampedPass { .. }
+            | Self::StagedTexelLayout { .. }
             | Self::NumberFrame(_)
             | Self::ShaderConstant { .. } => NextStep::ReportTheFailure,
         }

@@ -6,7 +6,7 @@ use crate::sampled_state::SAMPLED;
 use crate::staged_uploads::{StagedBytes, StagedCopy};
 use crate::surface_state::created;
 use ash::vk;
-use lavashell_draw::{DrawError, ImageHandle, ImageId, ImageSampling, PixelExtent, WorkingImage};
+use lavashell_draw::{DrawError, ImageHandle, ImageId, ImageSampling, PixelExtent};
 use lavashell_vulkan::{
     CopyExtent, CopyRegion, Device, ImageDescription, ImageView, Recording, ResidentImage,
 };
@@ -105,12 +105,6 @@ impl LevelPlace {
     }
 }
 
-fn f16_texels(level: &WorkingImage) -> Result<Vec<[u16; 4]>, DrawError> {
-    (level.pixels().iter())
-        .map(|pixel| pixel.to_f16_bits())
-        .collect()
-}
-
 impl UploadedImage {
     fn stage(
         device: &Arc<Device>,
@@ -136,8 +130,8 @@ impl UploadedImage {
                 let Some(halved) = level.halved() else { break };
                 level = Cow::Owned(halved?);
             }
-            let texels = f16_texels(&level)?;
-            let offset = staged.stage_texels(WORKING_FORMAT, bytemuck::cast_slice(&texels))?;
+            let (offset, texels) = staged.reserve_texels(WORKING_FORMAT, level.pixels().len())?;
+            level.write_f16_texels(texels)?;
             copies.extend(place.copy_region().map(|region| StagedCopy {
                 image: Arc::clone(image.image()),
                 offset,
