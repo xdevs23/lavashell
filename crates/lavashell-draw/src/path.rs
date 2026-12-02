@@ -88,10 +88,17 @@ impl PathData {
         cells_inside_areas(&[area], cells)
     }
 
+    fn points(&self) -> impl Iterator<Item = VectorPoint> + '_ {
+        (self.contours.iter()).flat_map(|contour| contour.commands.iter().flat_map(command_points))
+    }
+
+    pub(crate) fn has_no_points(&self) -> bool {
+        self.points().next().is_none()
+    }
+
     pub(crate) fn bounds_under(&self, transform: AffineTransform) -> Result<PixelRect, DrawError> {
         PixelRect::bounding(
-            (self.contours.iter())
-                .flat_map(|contour| contour.commands.iter().flat_map(command_points))
+            self.points()
                 .map(|point| transform.apply(point.x(), point.y())),
         )
     }

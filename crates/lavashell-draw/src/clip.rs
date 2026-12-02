@@ -3,6 +3,7 @@ use crate::DrawError;
 use crate::geometry::{AffineTransform, PixelRect, RoundedRect};
 use crate::path::{FillRule, PathData};
 use crate::primitive::{LoweringScope, PathCache};
+use crate::scene::DrawnArea;
 use crate::shape::{PathShape, RoundedRectShape, ShapeArena};
 use lavashell_enum_values::enum_with_values;
 use std::sync::Arc;
@@ -49,20 +50,20 @@ impl From<RoundedRect> for Clip {
 }
 
 impl Clip {
-    pub(crate) fn drawn_bounds(
-        &self,
-        transform: AffineTransform,
-    ) -> Result<Option<PixelRect>, DrawError> {
+    pub(crate) fn drawn_area(&self, transform: AffineTransform) -> Result<DrawnArea, DrawError> {
         match (self.side, &self.shape) {
-            (ClipSide::Outside, _) => Ok(None),
-            (ClipSide::Inside, ClipShape::Rect(rect)) => {
-                transform.transform_rect_bounds(*rect).map(Some)
-            }
-            (ClipSide::Inside, ClipShape::RoundedRect(shape)) => {
-                transform.transform_rect_bounds(shape.rect).map(Some)
+            (ClipSide::Outside, _) => Ok(DrawnArea::Everywhere),
+            (ClipSide::Inside, ClipShape::Rect(rect)) => transform
+                .transform_rect_bounds(*rect)
+                .map(DrawnArea::Within),
+            (ClipSide::Inside, ClipShape::RoundedRect(shape)) => transform
+                .transform_rect_bounds(shape.rect)
+                .map(DrawnArea::Within),
+            (ClipSide::Inside, ClipShape::Path { path, .. }) if path.has_no_points() => {
+                Ok(DrawnArea::Nothing)
             }
             (ClipSide::Inside, ClipShape::Path { path, .. }) => {
-                path.bounds_under(transform).map(Some)
+                path.bounds_under(transform).map(DrawnArea::Within)
             }
         }
     }

@@ -398,6 +398,14 @@ impl DrawnArea {
         }
     }
 
+    fn inside(self, clip: Self) -> Self {
+        match clip {
+            Self::Nothing => Self::Nothing,
+            Self::Within(bounds) => self.within(bounds),
+            Self::Everywhere => self,
+        }
+    }
+
     fn grown(self, margin: NonNegativeScalar) -> Result<Self, DrawError> {
         Ok(match self {
             Self::Within(area) => Self::Within(area.grown(margin)?),
@@ -457,12 +465,9 @@ impl SceneItem<'_> {
             SceneItem::Scoped { scope, commands } => match scope {
                 SceneScope::Clip(clip) => {
                     let area = commands.drawn_area(transform)?;
-                    match (clip.drawn_bounds(transform))
-                        .map_err(DrawError::lowering(CommandKind::Clip))?
-                    {
-                        Some(bounds) => area.within(bounds),
-                        None => area,
-                    }
+                    let clip = (clip.drawn_area(transform))
+                        .map_err(DrawError::lowering(CommandKind::Clip))?;
+                    area.inside(clip)
                 }
                 SceneScope::Transform(inner) => commands.drawn_area(
                     transform

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Clip, ClipShape, ClipSide};
 use crate::DrawError;
+use crate::blur::BlurEdgeMode;
 use crate::color::WorkingColor;
 use crate::coverage::PixelCoverage;
 use crate::geometry::{PixelExtent, PixelRect, RoundedRect, VectorPoint};
@@ -8,7 +9,8 @@ use crate::paint::Paint;
 use crate::path::{FillRule, PathCommand, PathContour, PathData};
 use crate::planner::{ExecutionPlan, FramePlanner, PassKind};
 use crate::primitive::PrimitiveOp;
-use crate::scene::{FrameSession, LeafDraft};
+use crate::scalar::{PositiveScalar, UnitInterval};
+use crate::scene::{BackdropBlur, FrameSession, Group, LeafDraft};
 use crate::shape::ClipOutline;
 use std::sync::Arc;
 
@@ -237,4 +239,58 @@ fn an_outside_clip_alone_bounds_nothing_left_of_or_above_the_origin() -> Result<
     assert_eq!(op.clip().and_then(|clip| clip.bounds()), None);
     assert_eq!(op.visible_local_bounds(), Some(reaching_past_the_origin));
     Ok(())
+}
+
+fn assert_group_clipped_inside_path_plans_no_primitive(
+    path: PathData,
+) -> Result<(), ClipTestFailure> {
+    let pointless = Clip {
+        shape: ClipShape::Path {
+            path: Arc::new(path),
+            rule: FillRule::NonZero,
+        },
+        side: ClipSide::Inside,
+    };
+    let half = Group::with_opacity(UnitInterval::new(0.5)?);
+    let card = RoundedRect::sharp(PixelRect::from_edges(4.0, 4.0, 20.0, 20.0)?);
+    let frost = BackdropBlur {
+        region: card,
+        sigma: PositiveScalar::new(2.0)?,
+        edge_mode: BlurEdgeMode::Clamp,
+        tint: None,
+    };
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(PixelExtent::new(32, 32)?);
+    draft.draw(|leaf| {
+        leaf.grouped(half, |grouped| {
+            grouped.clipped(pointless, |clipped| {
+                clipped.fill_rounded_rect(
+                    card,
+                    Paint::solid(WorkingColor::from_srgb_u8(9, 9, 9, 255)),
+                );
+            });
+            grouped.backdrop_blur(frost);
+        });
+    });
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let composited = (plan.passes().iter())
+        .filter(|pass| matches!(pass, PassKind::CompositeTarget(_)))
+        .count();
+    assert_eq!(composited, 1);
+    assert_eq!(plan.ops(), []);
+    Ok(())
+}
+
+#[test]
+fn a_group_holding_an_inside_clip_along_a_path_without_contours_plans_nothing_for_the_group()
+-> Result<(), ClipTestFailure> {
+    assert_group_clipped_inside_path_plans_no_primitive(PathData::default())
+}
+
+#[test]
+fn a_group_holding_an_inside_clip_along_a_contour_that_only_closes_plans_nothing_for_the_group()
+-> Result<(), ClipTestFailure> {
+    assert_group_clipped_inside_path_plans_no_primitive(PathData::from_contours(vec![
+        PathContour::new(vec![PathCommand::Close]),
+    ]))
 }
