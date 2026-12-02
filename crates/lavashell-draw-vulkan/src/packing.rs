@@ -196,12 +196,13 @@ impl FrameData {
         }
     }
 
-    pub(crate) fn clear_over_host_pixels(&self) -> Option<&PassClear> {
+    pub(crate) fn clear_over_host_pixels(&self) -> Option<(usize, &PassClear)> {
         self.steps.iter().find_map(|step| match step {
             Step::Geometry {
+                target,
                 start: Some(PassStart::OverHostPixels(clear)),
                 ..
-            } => Some(clear),
+            } => Some((*target, clear)),
             _ => None,
         })
     }

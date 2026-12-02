@@ -15,7 +15,7 @@ use crate::scene::{BackdropBlur, FrameSession, Group, LeafDraft, RetainedLeaf};
 use crate::shape::RoundedRectShape;
 use crate::timing::TimingLabel;
 
-struct ReadsBlurredDestination;
+pub(super) struct ReadsBlurredDestination;
 
 impl Program for ReadsBlurredDestination {
     type Parameters = ();
@@ -32,26 +32,31 @@ impl Program for ReadsItsOwnPixels {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum PlanTestFailure {
+pub(super) enum PlanTestFailure {
     #[error(transparent)]
     Draw(#[from] DrawError),
     #[error("the plan holds other passes than the test expects")]
     UnexpectedPasses,
 }
 
-fn rect(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Result<PixelRect, DrawError> {
+pub(super) fn rect(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Result<PixelRect, DrawError> {
     PixelRect::from_edges(min_x, min_y, max_x, max_y)
 }
 
-fn sharp(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Result<RoundedRect, DrawError> {
+pub(super) fn sharp(
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+) -> Result<RoundedRect, DrawError> {
     Ok(RoundedRect::sharp(rect(min_x, min_y, max_x, max_y)?))
 }
 
-fn red() -> Paint {
+pub(super) fn red() -> Paint {
     Paint::solid(WorkingColor::from_srgb_u8(200, 40, 40, 255))
 }
 
-fn plan_of(
+pub(super) fn plan_of(
     extent: PixelExtent,
     damage: Option<PixelRect>,
     build: impl FnOnce(&mut LeafDraft),
@@ -76,7 +81,7 @@ fn plan_of_group(children: [RoundedRect; 2]) -> Result<ExecutionPlan, DrawError>
     })
 }
 
-fn composites(plan: &ExecutionPlan) -> Vec<CompositePass> {
+pub(super) fn composites(plan: &ExecutionPlan) -> Vec<CompositePass> {
     (plan.passes().iter())
         .filter_map(|pass| match pass {
             PassKind::CompositeTarget(composite) => Some(composite.clone()),
@@ -171,7 +176,7 @@ fn group_composite_is_bounded_by_its_children_and_culled_when_they_miss_the_dama
     Ok(())
 }
 
-fn scissors_of(plan: &ExecutionPlan, target: WorkingTargetId) -> Vec<PixelRect> {
+pub(super) fn scissors_of(plan: &ExecutionPlan, target: WorkingTargetId) -> Vec<PixelRect> {
     (plan.passes().iter())
         .filter_map(|pass| match pass {
             PassKind::Geometry(geometry) if geometry.target() == target => Some(geometry.scissor()),
@@ -434,7 +439,10 @@ fn plan_into_reuses_its_buffers_and_matches_the_plan_from_a_fresh_planner()
     };
     assert_eq!(
         (first.target(), first.start()),
-        (WorkingTargetId::ROOT, Some(TargetStart::Clear(background)))
+        (
+            WorkingTargetId::ROOT,
+            Some(TargetStart::FrameClear(background))
+        )
     );
     Ok(())
 }
@@ -468,7 +476,7 @@ fn failed_plan_into_leaves_an_empty_plan() -> Result<(), DrawError> {
     Ok(())
 }
 
-fn backdrops(plan: &ExecutionPlan) -> Vec<BackdropBlurPass> {
+pub(super) fn backdrops(plan: &ExecutionPlan) -> Vec<BackdropBlurPass> {
     (plan.passes().iter())
         .filter_map(|pass| match pass {
             PassKind::BackdropBlur(backdrop) => Some(backdrop.clone()),
@@ -477,7 +485,7 @@ fn backdrops(plan: &ExecutionPlan) -> Vec<BackdropBlurPass> {
         .collect()
 }
 
-fn blur_of(region: RoundedRect, sigma: f64) -> Result<BackdropBlur, DrawError> {
+pub(super) fn blur_of(region: RoundedRect, sigma: f64) -> Result<BackdropBlur, DrawError> {
     Ok(BackdropBlur {
         region,
         sigma: PositiveScalar::new(sigma)?,
@@ -486,7 +494,7 @@ fn blur_of(region: RoundedRect, sigma: f64) -> Result<BackdropBlur, DrawError> {
     })
 }
 
-fn reach_of(sigma: f64, extent: PixelExtent) -> Result<f64, DrawError> {
+pub(super) fn reach_of(sigma: f64, extent: PixelExtent) -> Result<f64, DrawError> {
     let sigma = PositiveScalar::new(sigma)?;
     Ok(BlurPyramidPlan::plan(sigma, BlurEdgeMode::Clamp, extent)?.reach())
 }
@@ -548,89 +556,6 @@ fn a_backdrop_in_a_group_writes_only_the_group_area_grown_by_the_reach_of_the_ba
         area.rect
             .grown_within(reach_of(last_sigma, extent)?, extent)?
     );
-    Ok(())
-}
-
-#[test]
-fn a_damage_near_a_backdrop_grows_over_every_pixel_the_backdrop_writes_or_reads()
--> Result<(), PlanTestFailure> {
-    let extent = PixelExtent::new(400, 400)?;
-    let region = sharp(100.0, 100.0, 300.0, 300.0)?;
-    let damage = rect(90.0, 90.0, 110.0, 110.0)?;
-    let sigma = 3.0;
-    let plan = plan_with_backdrops(extent, damage, &[region], sigma)?;
-    let read = region.rect.grown_within(reach_of(sigma, extent)?, extent)?;
-    assert_eq!(plan.scissor(), Some(damage.union(read)));
-    assert_eq!(Some(root_scissor(&plan)?), plan.scissor());
-    Ok(())
-}
-
-#[test]
-fn a_damage_grows_through_a_chain_of_backdrops_until_it_no_longer_changes()
--> Result<(), PlanTestFailure> {
-    let extent = PixelExtent::new(400, 400)?;
-    let near = sharp(100.0, 100.0, 200.0, 200.0)?;
-    let next_to_near = sharp(202.0, 100.0, 300.0, 200.0)?;
-    let damage = rect(120.0, 120.0, 130.0, 130.0)?;
-    let sigma = 3.0;
-    let plan = plan_with_backdrops(extent, damage, &[next_to_near, near], sigma)?;
-    let reach = reach_of(sigma, extent)?;
-    let both = (near.rect.grown_within(reach, extent)?)
-        .union(next_to_near.rect.grown_within(reach, extent)?);
-    assert_eq!(plan.scissor(), Some(both));
-    Ok(())
-}
-
-#[test]
-fn a_damage_near_a_program_reading_the_blurred_destination_grows_over_every_pixel_it_writes_or_reads()
--> Result<(), PlanTestFailure> {
-    let extent = PixelExtent::new(400, 400)?;
-    let region = sharp(100.0, 100.0, 300.0, 300.0)?;
-    let damage = rect(90.0, 90.0, 110.0, 110.0)?;
-    let read = ReadsDestination {
-        reach: NonNegativeScalar::new(4.0)?,
-        blur: Some(DestinationBlur {
-            sigma: PositiveScalar::new(3.0)?,
-            edge: BlurEdgeMode::Clamp,
-        }),
-    };
-    let plan = plan_of(extent, Some(damage), |leaf| {
-        leaf.run_program(
-            region,
-            ProgramCall::<ReadsBlurredDestination>::new((), [], read),
-        );
-    })?;
-    let reach = read.reach.get() + reach_of(3.0, extent)?;
-    let read_area = region.rect.grown_within(reach, extent)?;
-    assert_eq!(plan.scissor(), Some(damage.union(read_area)));
-    Ok(())
-}
-
-#[test]
-fn a_damage_near_a_scaled_program_reading_the_destination_grows_by_its_reach_scaled_to_pixels()
--> Result<(), PlanTestFailure> {
-    let extent = PixelExtent::new(400, 400)?;
-    let region = sharp(50.0, 50.0, 150.0, 150.0)?;
-    let damage = rect(90.0, 90.0, 110.0, 110.0)?;
-    let read = ReadsDestination {
-        reach: NonNegativeScalar::new(4.0)?,
-        blur: Some(DestinationBlur {
-            sigma: PositiveScalar::new(3.0)?,
-            edge: BlurEdgeMode::Clamp,
-        }),
-    };
-    let doubled = AffineTransform::scale(2.0, 2.0)?;
-    let plan = plan_of(extent, Some(damage), |leaf| {
-        leaf.transformed(doubled, |scaled| {
-            scaled.run_program(
-                region,
-                ProgramCall::<ReadsBlurredDestination>::new((), [], read),
-            );
-        });
-    })?;
-    let reach = 2.0 * read.reach.get() + reach_of(3.0, extent)?;
-    let read_area = rect(100.0, 100.0, 300.0, 300.0)?.grown_within(reach, extent)?;
-    assert_eq!(plan.scissor(), Some(damage.union(read_area)));
     Ok(())
 }
 
@@ -757,7 +682,7 @@ fn a_frame_clears_its_damage_to_its_clear_color_before_it_redraws_it() -> Result
     };
     assert_eq!(
         (root.start(), root.scissor()),
-        (Some(TargetStart::Clear(background)), damage)
+        (Some(TargetStart::FrameClear(background)), damage)
     );
     Ok(())
 }

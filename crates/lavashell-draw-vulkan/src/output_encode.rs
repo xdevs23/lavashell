@@ -6,7 +6,7 @@ use crate::records::{DecodeConstants, EncodeConstants, floats};
 use crate::sampled_state::SAMPLED;
 use crate::shader_codes::{OutputChannels, ShaderCode};
 use crate::steps::PassClear;
-use crate::surface_state::{ResidentTarget, created};
+use crate::surface_state::{ResidentTarget, TargetImage, created};
 use crate::texture_sets::TextureSet;
 use ash::vk;
 use lavashell_draw::{
@@ -292,7 +292,7 @@ impl SurfaceOutput {
         &mut self,
         recording: &mut Recording,
         pipelines: &Pipelines,
-        root: &ResidentTarget,
+        into: &TargetImage,
         target: &RenderTarget,
         output: &OutputImage,
         clear: &PassClear,
@@ -310,7 +310,7 @@ impl SurfaceOutput {
         };
         let record = VulkanDrawError::at(BackendStep::RecordFrame);
         (recording.transition(target, SAMPLED)).map_err(&record)?;
-        let loading = root.target().loading();
+        let loading = into.loading();
         let tiles = loading.aligned_area(area).map_err(&record)?;
         (recording.record_render_pass_over(loading, tiles, |pass| {
             pass.set_scissor(area)?;

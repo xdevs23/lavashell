@@ -242,14 +242,16 @@ impl DrawResources {
         if let Some(timer) = &timer {
             (recording.reset_timer(timer)).map_err(VulkanDrawError::at(BackendStep::TimePasses))?;
         }
-        let decoded = match self.frame.clear_over_host_pixels() {
-            Some(clear) => root.decode(&mut recording, &self.pipelines, surface.root, clear)?,
-            None => None,
-        };
         let extent = plan.extent();
         let targets: Vec<_> = std::iter::once(surface.root.target())
             .chain(surface.images.offscreen())
             .collect();
+        let decoded = match self.frame.clear_over_host_pixels() {
+            Some((target, clear)) => {
+                root.decode(&mut recording, &self.pipelines, targets[target], clear)?
+            }
+            None => None,
+        };
         let mut recorder = Recorder {
             recording: &mut recording,
             pipelines: &self.pipelines,

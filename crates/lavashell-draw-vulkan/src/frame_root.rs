@@ -5,7 +5,7 @@ use crate::packing::ExternalImages;
 use crate::pipelines::{PipelineKey, Pipelines, WORKING_FORMAT};
 use crate::sampled_state::SAMPLED;
 use crate::steps::{PassClear, RootStart};
-use crate::surface_state::ResidentTarget;
+use crate::surface_state::{ResidentTarget, TargetImage};
 use lavashell_draw::{
     DrawError, ExecutionPlan, HostTarget, PixelExtent, PixelRange, ReadbackPixels, ReadbackRequest,
     WorkingImage, WorkingPixel,
@@ -214,7 +214,7 @@ impl FrameRoot<'_> {
         &mut self,
         recording: &mut Recording,
         pipelines: &Pipelines,
-        root: &ResidentTarget,
+        into: &TargetImage,
         clear: &PassClear,
     ) -> Result<Option<PixelRange>, DrawError> {
         let Self::Render {
@@ -226,7 +226,7 @@ impl FrameRoot<'_> {
         else {
             return Ok(None);
         };
-        encoded.decode(recording, pipelines, root, target, output, clear)?;
+        encoded.decode(recording, pipelines, into, target, output, clear)?;
         Ok(Some(clear.range.clone()))
     }
 

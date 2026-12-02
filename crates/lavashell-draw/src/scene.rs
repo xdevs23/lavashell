@@ -141,7 +141,7 @@ impl Group {
             && !self.blend.changes_destination_under_transparent_source()
     }
 
-    fn is_plain_fade(&self) -> bool {
+    pub(crate) fn is_plain_fade(&self) -> bool {
         self.blend == BlendMode::SrcOver && self.blur.is_none() && self.program.is_none()
     }
 

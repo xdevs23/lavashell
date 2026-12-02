@@ -120,16 +120,15 @@ impl Packing<'_> {
         enclosing: &[OpenedGroup],
         read: &PixelRange,
     ) -> Result<Vec<FadeBelow>, DrawError> {
-        let fades = (enclosing.iter().rev()).map_while(|opened| {
-            let group = opened.group();
-            (group.layer() == GroupLayer::StartsFromBelow)
-                .then_some((opened.below().slot(), group.opacity()))
-        });
-        fades
-            .map(|(below, opacity)| {
+        OpenedGroup::fades_read_through(enclosing)
+            .map(|opened| {
                 Ok(FadeBelow {
-                    below,
-                    mix: self.layer_over(read, GroupLayer::StartsFromBelow, opacity)?,
+                    below: opened.below().slot(),
+                    mix: self.layer_over(
+                        read,
+                        GroupLayer::StartsFromBelow,
+                        opened.group().opacity(),
+                    )?,
                 })
             })
             .collect()

@@ -11,6 +11,7 @@ use lavashell_draw::{
 };
 use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision};
 use lavashell_draw_vulkan::VulkanDrawBackend;
+use lavashell_ids::SurfaceKey;
 use lavashell_vulkan::{
     BufferDescription, BufferMemoryKind, BufferUse, BufferUses, Commands, CopyExtent, CopyRegion,
     Device, ExternalRelease, Features, Image, ImageDescription, ImageState, ImportedImage,
@@ -274,5 +275,98 @@ fn vulkan_keeps_the_pixels_of_a_render_target_outside_the_damage_and_repaints_th
             assert_eq!(drawn.pixel(x, y), untouched, "({x}, {y})");
         }
     }
+    Ok(())
+}
+
+fn frosted_card_over_a_translucent_clear(
+    extent: PixelExtent,
+    damage: Option<PixelRect>,
+) -> Result<ExecutionPlan, VulkanTestFailure> {
+    let card = rounded([4.0, 4.0, 30.0, 30.0], 3.0)?;
+    let frost = BackdropBlur {
+        region: rounded([16.0, 16.0, 48.0, 48.0], 0.0)?,
+        sigma: PositiveScalar::new(3.0)?,
+        edge_mode: BlurEdgeMode::Clamp,
+        tint: None,
+    };
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent);
+    draft.clear(WorkingColor::from_srgb_u8(240, 240, 240, 100));
+    if let Some(damage) = damage {
+        draft.set_damage(damage);
+    }
+    draft.draw(|leaf| {
+        leaf.fill_rounded_rect(
+            card,
+            Paint::solid(WorkingColor::from_srgb_u8(240, 40, 40, 128)),
+        );
+        leaf.backdrop_blur(frost);
+    });
+    Ok(FramePlanner::default().plan(draft.finish_borrowed())?)
+}
+
+fn hosted_render_target(
+    device: &Arc<Device>,
+    extent: PixelExtent,
+    hosted: [f32; 4],
+) -> Result<RenderTarget, VulkanTestFailure> {
+    let decodable = ImageDescription {
+        usage: TARGET_USAGE | vk::ImageUsageFlags::SAMPLED,
+        ..description(extent, WORKING_OUTPUT.format)
+    };
+    let image = Image::new(device, &decodable)?;
+    let mut recording = Commands::new(device)?.record()?;
+    recording.discard(&image, vk::ImageLayout::TRANSFER_DST_OPTIMAL)?;
+    recording.clear(&image, vk::ClearColorValue { float32: hosted })?;
+    let exit = ImageState::new(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, QueueFamily::Device);
+    let (cleared, host) = (recording.finish()?).submit_as_host_image(&image, exit)?;
+    let _idle_commands: Commands = cleared.reclaim()?;
+    let target = RenderTarget::hosted(SurfaceKey::unique(), host, WORKING_OUTPUT.color_space)?;
+    assert!(target.starts_from_its_pixels());
+    Ok(target)
+}
+
+fn damaged_pixels_of(image: &WorkingImage, damage: PixelRect) -> WorkingImage {
+    let mut damaged = WorkingImage::transparent(image.extent());
+    for (x, y) in image.extent().pixels() {
+        if damage.overlaps(PixelRect::pixel(x, y)) {
+            *damaged.pixel_mut(x, y) = image.pixel(x, y);
+        }
+    }
+    damaged
+}
+
+#[test]
+fn vulkan_redraws_a_damage_over_a_backdrop_on_the_clear_over_the_pixels_a_hosted_target_starts_from()
+-> Result<(), VulkanTestFailure> {
+    let extent = PixelExtent::new(56, 56)?;
+    let damage = rect(30.0, 30.0, 34.0, 34.0)?;
+    let hosted = WorkingColor::from_srgb_u8(30, 90, 200, 255)
+        .to_premultiplied()
+        .to_f32_array()?;
+    let whole = frosted_card_over_a_translucent_clear(extent, None)?;
+    let partial = frosted_card_over_a_translucent_clear(extent, Some(damage))?;
+    assert_eq!(partial.metrics().offscreen_targets, 1);
+    let (repainted, redrawn) = with_test_device(
+        |TestDevice {
+             device, backend, ..
+         }| {
+            let mut drawn_on_host_pixels = |plan: &ExecutionPlan| {
+                let mut target = hosted_render_target(device, extent, hosted)?;
+                let drawn =
+                    backend.execute_plan(&mut target, plan, ReadbackRequest::WorkingPixels)?;
+                Ok::<_, VulkanTestFailure>(damaged_pixels_of(working_of(&drawn)?, damage))
+            };
+            Ok((
+                drawn_on_host_pixels(&whole)?,
+                drawn_on_host_pixels(&partial)?,
+            ))
+        },
+    )?;
+    assert_ne!(
+        repainted.pixel(32, 32),
+        WorkingColor::from_srgb_u8(240, 240, 240, 100).to_premultiplied()
+    );
+    assert_like_reference(&redrawn, &repainted, 2);
     Ok(())
 }

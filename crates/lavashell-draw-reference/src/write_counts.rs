@@ -52,7 +52,9 @@ impl WriteCounts {
             PassKind::Geometry(geometry) => {
                 let target = geometry.target().slot();
                 match geometry.start() {
-                    Some(TargetStart::Clear(_)) => self.update(target, geometry.scissor(), |_| 1),
+                    Some(TargetStart::FrameClear(_) | TargetStart::Clear(_)) => {
+                        self.update(target, geometry.scissor(), |_| 1);
+                    }
                     Some(TargetStart::CopyOf(source)) => {
                         self.copy(source.slot(), target, geometry.scissor());
                     }

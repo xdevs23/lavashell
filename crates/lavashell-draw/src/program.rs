@@ -42,12 +42,16 @@ impl ReadsDestination {
         extent: PixelExtent,
         transform: AffineTransform,
     ) -> Result<f64, DrawError> {
-        let blurred_reach = (self.blur)
-            .map(|blur| BlurPyramidPlan::plan(blur.sigma, blur.edge, extent))
-            .transpose()?
-            .map_or(0.0, BlurPyramidPlan::reach);
-        Ok(self.device_reach(transform)?.get() + blurred_reach)
+        Ok(self.device_reach(transform)?.get() + blurred_reach(self.blur, extent)?)
     }
+}
+
+fn blurred_reach(blur: Option<DestinationBlur>, extent: PixelExtent) -> Result<f64, DrawError> {
+    Ok(
+        (blur.map(|blur| BlurPyramidPlan::plan(blur.sigma, blur.edge, extent)))
+            .transpose()?
+            .map_or(0.0, BlurPyramidPlan::reach),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,6 +61,17 @@ pub enum DeviceProgramRead {
         reach: NonNegativeScalar,
         blur: Option<DestinationBlur>,
     },
+}
+
+impl DeviceProgramRead {
+    pub(crate) fn destination_reach(self, extent: PixelExtent) -> Result<Option<f64>, DrawError> {
+        match self {
+            Self::Coverage => Ok(None),
+            Self::Destination { reach, blur } => {
+                Ok(Some(reach.get() + blurred_reach(blur, extent)?))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

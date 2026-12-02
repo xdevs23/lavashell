@@ -2,7 +2,7 @@
 use crate::DrawError;
 use crate::blend::BlendMode;
 use crate::color::WorkingPixel;
-use crate::geometry::{AffineTransform, PixelRect, RoundedRect};
+use crate::geometry::{AffineTransform, PixelExtent, PixelRect, RoundedRect};
 use crate::glyph::GlyphsShape;
 use crate::image_brush::ImageBrush;
 use crate::paint::{Brush, Paint};
@@ -363,6 +363,27 @@ impl PrimitiveOp {
     #[must_use]
     pub fn visible_bounds(&self) -> Option<PixelRect> {
         self.placement.visible(self.visible_local_bounds()?)
+    }
+
+    pub(crate) fn needed_before(
+        &self,
+        needed: PixelRect,
+        scissor: PixelRect,
+        extent: PixelExtent,
+    ) -> Result<PixelRect, DrawError> {
+        let PrimitivePaint::Program(call) = &self.paint else {
+            return Ok(needed);
+        };
+        let Some(reach) = call.read().destination_reach(extent)? else {
+            return Ok(needed);
+        };
+        let written = (self.visible_bounds())
+            .and_then(|bounds| bounds.intersect(scissor))
+            .and_then(|bounds| bounds.intersect(needed));
+        match written {
+            Some(written) => Ok(needed.union(written.grown_within(reach, extent)?)),
+            None => Ok(needed),
+        }
     }
 
     #[must_use]

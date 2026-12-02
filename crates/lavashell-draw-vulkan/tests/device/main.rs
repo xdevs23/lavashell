@@ -13,6 +13,7 @@ mod hidden_groups;
 mod images;
 mod output_encode;
 mod parity;
+mod partial_damage_over_backdrops;
 mod programs;
 mod projection_effects;
 mod refusals;

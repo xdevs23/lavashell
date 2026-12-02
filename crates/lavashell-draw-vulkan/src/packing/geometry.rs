@@ -5,11 +5,10 @@ use crate::blend_route::Coverage;
 use crate::glyph_pages::AtlasPage;
 use crate::records::{InstanceRecord, Words, floats, rect_edges};
 use crate::shader_codes::{BrushKind, ShaderCode, ShapeKind};
-use crate::steps::{ImageTexture, PassClear, PassStart, RootStart, Step};
+use crate::steps::{ImageTexture, PassClear, PassStart, Step};
 use lavashell_draw::{
     AffineTransform, Brush, DrawError, ExecutionPlan, GeometryPass, Paint, PixelRect, PrimitiveOp,
     PrimitivePaint, PrimitiveShape, RoundedRectShape, ShapeId, TargetStart, UnitInterval,
-    WorkingTargetId,
 };
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::ops::Range;
@@ -43,24 +42,21 @@ impl Packing<'_> {
         let Some(written) = scissor.pixel_range(self.extent) else {
             return Ok(());
         };
+        let cleared_to = |color| -> Result<PassClear, DrawError> {
+            Ok(PassClear {
+                color: premultiplied(color)?,
+                range: written.clone(),
+            })
+        };
         let start = match geometry.start() {
             Some(TargetStart::CopyOf(source)) => Some(PassStart::CopyOf {
                 source: source.slot(),
                 range: written.clone(),
             }),
-            Some(TargetStart::Clear(color)) => {
-                let clear = PassClear {
-                    color: premultiplied(color)?,
-                    range: written.clone(),
-                };
-                let over_host_pixels = geometry.target() == WorkingTargetId::ROOT
-                    && self.root.start == RootStart::HostPixels;
-                Some(if over_host_pixels {
-                    PassStart::OverHostPixels(clear)
-                } else {
-                    PassStart::Clear(clear)
-                })
+            Some(TargetStart::FrameClear(color)) => {
+                Some(self.root.start.frame_start(cleared_to(color)?))
             }
+            Some(TargetStart::Clear(color)) => Some(PassStart::Clear(cleared_to(color)?)),
             None => None,
         };
         let mut pieces = std::mem::take(&mut self.data.pass_pieces);

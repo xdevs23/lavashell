@@ -67,6 +67,12 @@ pub struct EnclosingGroup {
 }
 
 impl EnclosingGroup {
+    const REPLACING_BELOW: Self = Self {
+        opacity: UnitInterval::ONE,
+        blend: BlendMode::Src,
+        layer: GroupLayer::Isolated,
+    };
+
     #[must_use]
     pub fn of(group: &Group, children: SceneCommands<'_>) -> Self {
         Self {
@@ -115,10 +121,16 @@ impl OpenedGroup {
     pub const fn below(self) -> WorkingTargetId {
         self.below
     }
+
+    pub fn fades_read_through(enclosing: &[Self]) -> impl Iterator<Item = Self> + '_ {
+        (enclosing.iter().rev().copied())
+            .take_while(|opened| opened.group.layer == GroupLayer::StartsFromBelow)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TargetStart {
+    FrameClear(WorkingColor),
     Clear(WorkingColor),
     CopyOf(WorkingTargetId),
 }
@@ -231,6 +243,10 @@ impl BackdropBlurPass {
     #[must_use]
     pub const fn written(&self) -> PixelRect {
         self.written
+    }
+
+    fn read_area(&self, extent: PixelExtent) -> Result<PixelRect, DrawError> {
+        self.written.grown_within(self.plan.reach(), extent)
     }
 }
 
@@ -468,7 +484,8 @@ impl FramePlanner {
             return Ok(());
         };
         let commands = scene.commands();
-        let damage = damage::damage_closed_under_blurs(commands, requested, scene.extent())?;
+        let redrawn = damage::redrawn_region(commands, requested, scene.extent())?;
+        let damage = redrawn.damage;
         plan.scissor = Some(damage);
         let mut planning = Planning {
             plan,
@@ -482,11 +499,15 @@ impl FramePlanner {
             enclosing: Vec::new(),
             timed: scene.whole_frame_label().into_iter().collect(),
             scissor: damage,
-            start: Some(TargetStart::Clear(scene.clear_color())),
+            start: Some(TargetStart::FrameClear(scene.clear_color())),
             first_batch: 0,
             first_pass: 0,
         };
-        planning.emit(commands, LoweringScope::ROOT, &mut root)?;
+        if redrawn.painted == damage {
+            planning.emit(commands, LoweringScope::ROOT, &mut root)?;
+        } else {
+            planning.emit_on_scratch_target(commands, redrawn.painted, &mut root)?;
+        }
         planning.close(&mut root)
     }
 }
@@ -729,6 +750,41 @@ impl Planning<'_> {
         Ok(())
     }
 
+    fn emit_on_scratch_target(
+        &mut self,
+        commands: SceneCommands<'_>,
+        painted: PixelRect,
+        root: &mut OpenPass,
+    ) -> Result<(), DrawError> {
+        let mut redrawn = OpenPass {
+            target: root.target.nested(),
+            damage: root.damage,
+            enclosing: root.enclosing.clone(),
+            timed: root.timed.clone(),
+            scissor: painted,
+            start: root.start.take(),
+            first_batch: self.plan.batches.len(),
+            first_pass: self.plan.passes.len(),
+        };
+        self.emit(commands, LoweringScope::ROOT, &mut redrawn)?;
+        self.close(&mut redrawn)?;
+        root.first_batch = redrawn.first_batch;
+        self.plan
+            .passes
+            .push(PassKind::CompositeTarget(CompositePass {
+                timed: root.timed.clone(),
+                source: redrawn.target,
+                destination: root.target,
+                group: EnclosingGroup::REPLACING_BELOW,
+                blur: None,
+                program: None,
+                clip: None,
+                placement: Placement::ROOT,
+                bounds: root.damage,
+            }));
+        Ok(())
+    }
+
     fn emit_timed(
         &mut self,
         label: TimingLabel,
@@ -835,22 +891,39 @@ impl Planning<'_> {
 
     fn close(&mut self, pass: &mut OpenPass) -> Result<(), DrawError> {
         self.flush(pass);
-        let mut later_reach = 0.0;
+        let extent = self.plan.extent;
+        let mut needed = pass.damage;
         for at in (pass.first_pass..self.plan.passes.len()).rev() {
-            let PassKind::BackdropBlur(backdrop) = &mut self.plan.passes[at] else {
-                continue;
+            needed = match &mut self.plan.passes[at] {
+                PassKind::BackdropBlur(backdrop) if backdrop.target == pass.target => {
+                    if let Some(written) = backdrop.written.intersect(needed) {
+                        backdrop.written = written.covered_pixels();
+                        needed.union(backdrop.read_area(extent)?)
+                    } else {
+                        let _outside_every_needed_pixel = self.plan.passes.remove(at);
+                        self.plan.culled_count += 1;
+                        needed
+                    }
+                }
+                PassKind::BackdropBlur(backdrop)
+                    if reads_through_fades(&backdrop.enclosing, pass.target) =>
+                {
+                    needed.union(backdrop.read_area(extent)?)
+                }
+                PassKind::Geometry(geometry)
+                    if geometry.target == pass.target
+                        || reads_through_fades(&geometry.enclosing, pass.target) =>
+                {
+                    (self.plan.batches[geometry.batches.clone()].iter())
+                        .flat_map(|batch| &self.plan.ops[batch.ops.clone()])
+                        .try_fold(needed, |needed, op| {
+                            op.needed_before(needed, geometry.scissor, extent)
+                        })?
+                }
+                PassKind::BackdropBlur(_)
+                | PassKind::Geometry(_)
+                | PassKind::CompositeTarget(_) => needed,
             };
-            if backdrop.target != pass.target {
-                continue;
-            }
-            let needed = pass.damage.grown_within(later_reach, self.plan.extent)?;
-            later_reach += backdrop.plan.reach();
-            if let Some(written) = backdrop.written.intersect(needed) {
-                backdrop.written = written.covered_pixels();
-            } else {
-                let _outside_every_needed_pixel = self.plan.passes.remove(at);
-                self.plan.culled_count += 1;
-            }
         }
         Ok(())
     }
@@ -878,6 +951,12 @@ impl Planning<'_> {
     }
 }
 
+fn reads_through_fades(enclosing: &[OpenedGroup], target: WorkingTargetId) -> bool {
+    OpenedGroup::fades_read_through(enclosing).any(|opened| opened.below == target)
+}
+
+#[cfg(test)]
+mod damage_tests;
 #[cfg(test)]
 mod discarded_tests;
 #[cfg(test)]

@@ -13,11 +13,11 @@ mod tests;
 use caches::FrameCaches;
 use lavashell_draw::{
     BlurEdgeMode, BlurPyramidPlan, CanvasBackend, CompletedFrame, DrawError, EnclosingGroup,
-    ExecutionPlan, ExternalPixels, FrameCpuTime, FrameMetrics, FrameSceneRef, GroupLayer,
-    HostTarget, LayerProgramCall, LoweringScope, OpenedGroup, PassKind, PathCache, PixelExtent,
-    PixelRect, PrimitiveOp, ProgramLayer, ReadbackRequest, RoundedRectShape, SceneCommands,
-    SceneItem, SceneScope, ShapeArena, TargetStart, ThreadCpuClockError, ThreadCpuStamp,
-    UntimedPasses, WorkingImage,
+    ExecutionPlan, ExternalPixels, FrameCpuTime, FrameMetrics, FramePlanner, FrameSceneRef,
+    GroupLayer, HostTarget, LayerProgramCall, LoweringScope, OpenedGroup, PassKind, PathCache,
+    PixelExtent, PixelRect, PrimitiveOp, ProgramLayer, ReadbackRequest, RoundedRectShape,
+    SceneCommands, SceneItem, SceneScope, ShapeArena, TargetStart, ThreadCpuClockError,
+    ThreadCpuStamp, UntimedPasses, WorkingImage,
 };
 use lavashell_ids::SurfaceKey;
 use painter::{Backdrop, GroupComposite, OpenGroup, Painter, copy_area};
@@ -97,7 +97,7 @@ impl ReferenceBackend {
         };
         walk.draw(scene.commands(), LoweringScope::ROOT, root, &[])?;
         let counts = walk.counts;
-        store_damage(target, root, scene.scissor())?;
+        store_damage(target, root, FramePlanner::default().plan(scene)?.scissor())?;
         Ok(completed(start, &counts, target, readback))
     }
 
@@ -131,7 +131,7 @@ impl ReferenceBackend {
                 let open_groups = open_groups(below, geometry.enclosing_groups());
                 let image = &mut at[0];
                 match geometry.start() {
-                    Some(TargetStart::Clear(color)) => {
+                    Some(TargetStart::FrameClear(color) | TargetStart::Clear(color)) => {
                         painter.fill(image, geometry.scissor(), color)?;
                     }
                     Some(TargetStart::CopyOf(source)) => {

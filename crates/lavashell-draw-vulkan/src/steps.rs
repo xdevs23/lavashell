@@ -157,6 +157,15 @@ impl GeometryRun {
     }
 }
 
+impl RootStart {
+    pub(crate) const fn frame_start(self, clear: PassClear) -> PassStart {
+        match self {
+            Self::HostPixels => PassStart::OverHostPixels(clear),
+            Self::Planned => PassStart::Clear(clear),
+        }
+    }
+}
+
 impl PassStart {
     const fn copies(&self) -> usize {
         match self {
