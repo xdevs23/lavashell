@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::held_images::HeldImages;
-use crate::pipelines::WORKING_FORMAT;
+use crate::level_generation::{GeneratedLevels, LevelGeneration};
+use crate::pipelines::{PipelineKey, Pipelines, WORKING_FORMAT};
 use crate::sampled_state::SAMPLED;
 use crate::staged_uploads::{StagedBytes, StagedCopy};
 use crate::surface_state::created;
@@ -10,7 +11,6 @@ use lavashell_draw::{DrawError, ImageHandle, ImageId, ImageSampling, PixelExtent
 use lavashell_vulkan::{
     CopyExtent, CopyRegion, Device, ImageDescription, ImageView, Recording, ResidentImage,
 };
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::num::NonZeroU32;
@@ -49,6 +49,7 @@ pub(crate) struct UploadedImage {
 struct ImageUpload {
     key: ImageKey,
     image: Arc<UploadedImage>,
+    levels: Option<LevelGeneration>,
 }
 
 #[derive(Default)]
@@ -67,6 +68,14 @@ impl ImageLevels {
         match sampling {
             ImageSampling::Nearest | ImageSampling::Linear => Self::Base,
             ImageSampling::Mipmapped => Self::MipChain,
+        }
+    }
+
+    fn usage(self) -> vk::ImageUsageFlags {
+        let sampled_upload = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
+        match self {
+            Self::Base => sampled_upload,
+            Self::MipChain => sampled_upload | vk::ImageUsageFlags::COLOR_ATTACHMENT,
         }
     }
 
@@ -93,7 +102,7 @@ impl ImageLevels {
 }
 
 impl LevelPlace {
-    fn copy_region(self) -> Option<CopyRegion> {
+    pub(crate) fn copy_region(self) -> Option<CopyRegion> {
         Some(CopyRegion {
             x: self.left,
             y: self.top,
@@ -108,12 +117,14 @@ impl LevelPlace {
 impl UploadedImage {
     fn stage(
         device: &Arc<Device>,
+        pipelines: &Pipelines,
         image_use: &ImageUse,
         staged: &mut StagedBytes,
         copies: &mut Vec<StagedCopy>,
-    ) -> Result<Self, DrawError> {
+    ) -> Result<(Self, Option<LevelGeneration>), DrawError> {
         let base = image_use.handle.pixels();
-        let places = image_use.key.levels.places(base.extent())?;
+        let levels = image_use.key.levels;
+        let places = levels.places(base.extent())?;
         let reach = |edge: fn(&LevelPlace) -> u32| places.iter().map(edge).max().unwrap_or(0);
         let description = ImageDescription {
             format: WORKING_FORMAT.format(),
@@ -121,27 +132,25 @@ impl UploadedImage {
                 width: reach(|place| place.left + place.extent.width()),
                 height: reach(|place| place.top + place.extent.height()),
             },
-            usage: vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+            usage: levels.usage(),
         };
         let image = created(ResidentImage::new(device, &description, SAMPLED.layout))?;
-        let mut level = Cow::Borrowed(base);
-        for (number, place) in places.iter().enumerate() {
-            if number > 0 {
-                let Some(halved) = level.halved() else { break };
-                level = Cow::Owned(halved?);
-            }
-            let (offset, texels) = staged.reserve_texels(WORKING_FORMAT, level.pixels().len())?;
-            level.write_f16_texels(texels)?;
-            copies.extend(place.copy_region().map(|region| StagedCopy {
-                image: Arc::clone(image.image()),
-                offset,
-                region,
-            }));
+        let view = created(ImageView::new(image.image()))?;
+        let generation = LevelGeneration::new(device, pipelines, &view, &places, base)?;
+        if generation.is_none() {
+            let (offset, texels) = staged.reserve_texels(WORKING_FORMAT, base.pixels().len())?;
+            base.write_f16_texels(texels)?;
+            copies.extend(
+                (places.first())
+                    .and_then(|place| place.copy_region())
+                    .map(|region| StagedCopy {
+                        image: Arc::clone(image.image()),
+                        offset,
+                        region,
+                    }),
+            );
         }
-        Ok(Self {
-            view: created(ImageView::new(image.image()))?,
-            image,
-        })
+        Ok((Self { image, view }, generation))
     }
 }
 
@@ -149,6 +158,7 @@ impl UploadedImages {
     pub(crate) fn prepare(
         &mut self,
         device: &Arc<Device>,
+        pipelines: &Pipelines,
         held: &HeldImages,
         uses: &[ImageUse],
         staged: &mut StagedBytes,
@@ -166,15 +176,13 @@ impl UploadedImages {
                 let _held_for_the_frame = missing.insert(known);
                 continue;
             }
-            let image = Arc::new(UploadedImage::stage(
-                device,
-                image_use,
-                staged,
-                &mut copies,
-            )?);
+            let (image, levels) =
+                UploadedImage::stage(device, pipelines, image_use, staged, &mut copies)?;
+            let image = Arc::new(image);
             frame.uploads.push(ImageUpload {
                 key,
                 image: Arc::clone(&image),
+                levels,
             });
             let _held_for_the_frame = missing.insert(image);
         }
@@ -194,12 +202,39 @@ impl FrameImages {
         self.images.iter()
     }
 
+    pub(crate) fn pipelines(&self) -> impl Iterator<Item = PipelineKey> + use<> {
+        let generates = self.uploads.iter().any(|upload| upload.levels.is_some());
+        (generates.then_some([PipelineKey::HalveLevel, PipelineKey::PlaceLevel]))
+            .into_iter()
+            .flatten()
+    }
+
     pub(crate) fn track(&self, recording: &mut Recording) -> Result<(), VulkanDrawError> {
         for uploaded in self.images.values() {
             (recording.track_resident(&uploaded.image))
                 .map_err(VulkanDrawError::at(BackendStep::RecordFrame))?;
         }
         Ok(())
+    }
+
+    pub(crate) fn generate_levels(
+        &self,
+        device: &Arc<Device>,
+        pipelines: &Pipelines,
+    ) -> Result<Option<GeneratedLevels>, VulkanDrawError> {
+        let generations: Vec<_> = self.generations().collect();
+        GeneratedLevels::submit(device, pipelines, &generations)
+    }
+
+    pub(crate) fn level_staged_bytes(&self) -> usize {
+        self.generations()
+            .map(|(_, generation)| generation.staged_bytes())
+            .sum()
+    }
+
+    fn generations(&self) -> impl Iterator<Item = (&ResidentImage, &LevelGeneration)> {
+        (self.uploads.iter())
+            .filter_map(|upload| Some((&upload.image.image, upload.levels.as_ref()?)))
     }
 
     pub(crate) fn view(&self, key: ImageKey) -> Result<&Arc<ImageView>, VulkanDrawError> {

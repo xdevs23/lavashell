@@ -16,12 +16,15 @@ pub enum ShaderProgram {
     Encode,
     Decode,
     Copy,
+    Levels,
     Registered(ProgramId),
 }
 
 pub(crate) const ENCODE_ENTRY: &str = "fs_encode";
 pub(crate) const DECODE_ENTRY: &str = "fs_decode";
 pub(crate) const COPY_ENTRY: &str = "fs_copy";
+pub(crate) const HALVE_LEVEL_ENTRY: &str = "fs_halve_level";
+pub(crate) const PLACE_LEVEL_ENTRY: &str = "fs_place_level";
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -213,6 +216,16 @@ impl Program {
         )
     }
 
+    pub(crate) fn parse_levels() -> Result<Self, VulkanDrawError> {
+        Self::parse(
+            ShaderProgram::Levels,
+            &[
+                include_str!("shaders/cover.wgsl"),
+                include_str!("shaders/levels.wgsl"),
+            ],
+        )
+    }
+
     pub(crate) fn parse_registered(
         program: ProgramId,
         body: &str,
@@ -241,7 +254,8 @@ impl Program {
             ShaderProgram::Blur
             | ShaderProgram::Encode
             | ShaderProgram::Decode
-            | ShaderProgram::Copy => "vs_cover",
+            | ShaderProgram::Copy
+            | ShaderProgram::Levels => "vs_cover",
         }
     }
 

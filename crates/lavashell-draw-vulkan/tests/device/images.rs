@@ -83,6 +83,61 @@ fn vulkan_matches_reference_on_mipmapped_image_sampling_above_and_below_full_siz
     sampling_parity(ImageSampling::Mipmapped, &image, destinations)
 }
 
+fn scaled_destination(
+    image: &ImageHandle,
+    [left, top]: [f64; 2],
+    scale: f64,
+) -> Result<PixelRect, VulkanTestFailure> {
+    let extent = image.pixels().extent();
+    let side = |length: u32| (f64::from(length) * scale).max(1.3);
+    Ok(rect(
+        left,
+        top,
+        left + side(extent.width()),
+        top + side(extent.height()),
+    )?)
+}
+
+#[test]
+fn vulkan_matches_reference_on_mipmapped_images_of_odd_and_single_texel_sides()
+-> Result<(), VulkanTestFailure> {
+    let rotation = AffineTransform::new([0.94, 0.34, -0.34, 0.94, 30.0, 52.0])?;
+    for (width, height) in [
+        (13, 9),
+        (1, 7),
+        (7, 1),
+        (1, 1),
+        (2, 1),
+        (1, 2),
+        (3, 3),
+        (5, 5),
+        (64, 64),
+    ] {
+        let image = patterned_image(width, height)?;
+        let upright = [
+            scaled_destination(&image, [2.3, 1.6], 0.71)?,
+            scaled_destination(&image, [70.4, 3.1], 0.27)?,
+            scaled_destination(&image, [101.2, 40.7], 0.09)?,
+            scaled_destination(&image, [4.6, 66.2], 0.43)?,
+        ];
+        let rotated = scaled_destination(&image, [0.0, 0.0], 0.37)?;
+        let mut session = FrameSession::default();
+        let scene = record(&mut session, PixelExtent::new(128, 128)?, |draft| {
+            draft.draw(|leaf| {
+                for destination in upright {
+                    leaf.draw_image(brush(&image, destination, ImageSampling::Mipmapped));
+                }
+                leaf.transformed(rotation, |turned| {
+                    turned.draw_image(brush(&image, rotated, ImageSampling::Mipmapped));
+                });
+            });
+        });
+        parity_with_reference(scene)?
+            .assert_within_bounds(&format!("mipmapped {width}x{height} image"));
+    }
+    Ok(())
+}
+
 #[test]
 fn two_surfaces_of_one_device_draw_a_shared_image_like_the_reference_and_keep_it_once_one_retires()
 -> Result<(), VulkanTestFailure> {

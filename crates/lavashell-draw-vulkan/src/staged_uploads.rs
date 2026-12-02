@@ -116,6 +116,16 @@ impl StagedBytes {
     }
 }
 
+impl StagedCopy {
+    pub(crate) fn record(
+        &self,
+        recording: &mut Recording,
+        staging: &Arc<Buffer>,
+    ) -> Result<(), lavashell_vulkan::Error> {
+        recording.copy_buffer_range_to_image(staging, self.offset, &self.image, self.region)
+    }
+}
+
 impl<'frame> StagedUploads<'frame> {
     pub(crate) const fn new(
         staging: Arc<Buffer>,
@@ -143,9 +153,7 @@ impl<'frame> StagedUploads<'frame> {
         (recording.copy_buffer(&self.staging, &space.buffer, self.space.writes))
             .map_err(&record)?;
         for copy in &self.copies {
-            recording
-                .copy_buffer_range_to_image(&self.staging, copy.offset, &copy.image, copy.region)
-                .map_err(&record)?;
+            (copy.record(recording, &self.staging)).map_err(&record)?;
         }
         for copy in &self.copies {
             recording

@@ -7,10 +7,12 @@ use crate::external_layouts::{
 use crate::output_encode::OutputTexels;
 use crate::program_modules::{FragmentWords, PipelineShape, ProgramModules};
 use crate::programs::{
-    BlurStep, Brushing, COPY_ENTRY, DECODE_ENTRY, ENCODE_ENTRY, Program, ProgramBrushing,
-    ShaderProgram,
+    BlurStep, Brushing, COPY_ENTRY, DECODE_ENTRY, ENCODE_ENTRY, HALVE_LEVEL_ENTRY,
+    PLACE_LEVEL_ENTRY, Program, ProgramBrushing, ShaderProgram,
 };
-use crate::records::{BlurConstants, DecodeConstants, DrawConstants, EncodeConstants};
+use crate::records::{
+    BlurConstants, DecodeConstants, DrawConstants, EncodeConstants, LevelConstants,
+};
 use crate::steps::Shading;
 use crate::texture_sets::{TextureSet, TextureSets};
 use lavashell_draw::{DrawError, ProgramId, ProgramLayer};
@@ -26,6 +28,7 @@ use std::sync::Arc;
 
 pub(crate) const WORKING_FORMAT: ColorFormat = ColorFormat::R16G16B16A16Sfloat;
 pub(crate) const BLUR_FORMAT: ColorFormat = ColorFormat::R32G32B32A32Sfloat;
+pub(crate) const LEVEL_FORMAT: ColorFormat = ColorFormat::R32G32B32A32Sfloat;
 
 pub(crate) const LAYER_BINDING: u32 = 0;
 pub(crate) const DESTINATION_BINDING: u32 = 1;
@@ -41,6 +44,8 @@ pub(crate) enum PipelineKey {
     Encode(OutputTexels),
     Decode,
     Copy,
+    HalveLevel,
+    PlaceLevel,
 }
 
 pub(crate) struct SetLayouts {
@@ -65,6 +70,7 @@ struct PipelineLayouts {
     encode: Arc<PipelineLayout>,
     decode: Arc<PipelineLayout>,
     copy: Arc<PipelineLayout>,
+    levels: Arc<PipelineLayout>,
 }
 
 pub(crate) struct Pipelines {
@@ -72,6 +78,7 @@ pub(crate) struct Pipelines {
     pub(crate) sets: SetLayouts,
     pub(crate) working: RenderPasses,
     pub(crate) blur_pass: Arc<RenderPass>,
+    pub(crate) level_pass: Arc<RenderPass>,
     pub(crate) dual_source: DualSourceBlending,
     draw_constants: Vec<PushConstantRange>,
     layouts: PipelineLayouts,
@@ -99,6 +106,7 @@ impl PipelineKey {
             Self::Encode(_) => ShaderProgram::Encode,
             Self::Decode => ShaderProgram::Decode,
             Self::Copy => ShaderProgram::Copy,
+            Self::HalveLevel | Self::PlaceLevel => ShaderProgram::Levels,
         }
     }
 
@@ -111,6 +119,8 @@ impl PipelineKey {
             Self::Encode(_) => ENCODE_ENTRY,
             Self::Decode => DECODE_ENTRY,
             Self::Copy => COPY_ENTRY,
+            Self::HalveLevel => HALVE_LEVEL_ENTRY,
+            Self::PlaceLevel => PLACE_LEVEL_ENTRY,
         }
     }
 }
@@ -220,6 +230,7 @@ impl PipelineLayouts {
             decode: fragment_layout::<DecodeConstants>(device, layer)?,
             copy: PipelineLayout::new(device, vec![Arc::clone(layer)], Vec::new())
                 .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?,
+            levels: fragment_layout::<LevelConstants>(device, layer)?,
         })
     }
 }
@@ -236,6 +247,7 @@ fn modules_of(
         ShaderProgram::Encode => separate(Program::parse_encode()?)?,
         ShaderProgram::Decode => separate(Program::parse_decode()?)?,
         ShaderProgram::Copy => separate(Program::parse_copy()?)?,
+        ShaderProgram::Levels => separate(Program::parse_levels()?)?,
         ShaderProgram::External => ProgramModules::new(
             cache,
             Program::parse_external()?,
@@ -268,6 +280,7 @@ impl Pipelines {
                 clearing: render_pass(device, WORKING_FORMAT, AttachmentLoad::Clear)?,
             },
             blur_pass: render_pass(device, BLUR_FORMAT, AttachmentLoad::DontCare)?,
+            level_pass: render_pass(device, LEVEL_FORMAT, AttachmentLoad::DontCare)?,
             dual_source: DualSourceBlending::of(device),
             layouts: PipelineLayouts::new(device, &sets, &draw_constants)?,
             sets,
@@ -300,6 +313,7 @@ impl Pipelines {
             sets,
             working,
             blur_pass,
+            level_pass,
             dual_source,
             draw_constants,
             layouts,
@@ -342,6 +356,8 @@ impl Pipelines {
             }
             PipelineKey::Decode => (&working.loading, &layouts.decode, None),
             PipelineKey::Copy => (&working.loading, &layouts.copy, None),
+            PipelineKey::HalveLevel => (&*level_pass, &layouts.levels, None),
+            PipelineKey::PlaceLevel => (&working.loading, &layouts.levels, None),
         };
         let program = key.program();
         let compiled = match modules.entry(program) {

@@ -2,7 +2,7 @@
 use super::{ImageKey, ImageLevels, ImageUse, LevelPlace, UploadedImage, UploadedImages};
 use crate::VulkanDrawBackend;
 use crate::held_images::HeldImages;
-use crate::pipelines::WORKING_FORMAT;
+use crate::pipelines::{Pipelines, WORKING_FORMAT};
 use crate::staged_uploads::StagedBytes;
 use crate::test_device::{
     DeviceTestFailure, copy_offset_alignment, create_render_target, open_test_device,
@@ -151,6 +151,23 @@ fn an_image_uploads_once_over_many_frames() -> Result<(), DeviceTestFailure> {
 }
 
 #[test]
+fn a_mip_chain_uploads_only_its_base_level() -> Result<(), DeviceTestFailure> {
+    let mut surfaces = Surfaces::new(1)?;
+    let image = checkered_image()?;
+    let drawn = Some((&image, ImageSampling::Mipmapped));
+    let first = surfaces.draw(0, drawn)?;
+    let again = surfaces.draw(0, drawn)?;
+    let alignment = copy_offset_alignment(&surfaces.device, WORKING_FORMAT)?;
+    let staged_for_the_image = first - again;
+    let base = image_bytes(&image)?;
+    assert!(
+        (base..base + alignment).contains(&staged_for_the_image),
+        "a mip chain stages its {base} bytes of base texels, but the frame staged {staged_for_the_image} bytes for it"
+    );
+    Ok(())
+}
+
+#[test]
 fn an_image_goes_once_every_frame_that_drew_it_finished_and_the_next_frame_draws_without_it()
 -> Result<(), DeviceTestFailure> {
     let mut surfaces = Surfaces::new(1)?;
@@ -224,6 +241,7 @@ fn retiring_the_surface_that_uploaded_an_image_leaves_it_with_the_surfaces_still
 
 struct Cache {
     device: Arc<Device>,
+    pipelines: Pipelines,
     images: UploadedImages,
     held: HeldImages,
     staged: StagedBytes,
@@ -233,6 +251,10 @@ impl Cache {
     fn new() -> Result<Self, DeviceTestFailure> {
         let device = open_test_device()?;
         Ok(Self {
+            pipelines: Pipelines::new(
+                &PipelineCache::new(&device, None)?,
+                &ProgramLayer::default(),
+            )?,
             images: UploadedImages::default(),
             held: HeldImages::default(),
             staged: StagedBytes::new(device.buffer_offset_alignment()),
@@ -245,8 +267,13 @@ impl Cache {
         uses: &[ImageUse],
         progress: Option<FramesInFlight>,
     ) -> Result<usize, DeviceTestFailure> {
-        let (frame, copies) =
-            (self.images).prepare(&self.device, &self.held, uses, &mut self.staged)?;
+        let (frame, copies) = self.images.prepare(
+            &self.device,
+            &self.pipelines,
+            &self.held,
+            uses,
+            &mut self.staged,
+        )?;
         if let Some(progress) = progress {
             self.images.publish(&frame);
             self.held.commit_frame(&frame, progress);

@@ -100,7 +100,7 @@ fn is_empty(range: &PixelRange) -> bool {
     range.columns.is_empty() || range.rows.is_empty()
 }
 
-fn covering<'a>(ranges: impl IntoIterator<Item = &'a PixelRange>) -> Option<PixelRange> {
+pub(crate) fn covering<'a>(ranges: impl IntoIterator<Item = &'a PixelRange>) -> Option<PixelRange> {
     let span =
         |a: &std::ops::Range<u32>, b: &std::ops::Range<u32>| a.start.min(b.start)..a.end.max(b.end);
     (ranges.into_iter())

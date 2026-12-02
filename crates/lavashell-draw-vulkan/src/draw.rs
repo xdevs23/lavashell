@@ -3,8 +3,10 @@ use crate::BACKEND_NAME;
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::frame_root::FrameRoot;
 use crate::frame_slots::{FrameBindings, FrameSlots};
+use crate::generation_releases::GenerationReleases;
 use crate::glyph_pages::AtlasPage;
 use crate::instance_space::InstanceSpace;
+use crate::level_generation::{GeneratedLevels, RecordedPasses};
 use crate::packing::{ExternalImages, FrameData, TimedSpan};
 use crate::pipelines::{PipelineKey, Pipelines};
 use crate::recorder::Recorder;
@@ -34,6 +36,7 @@ pub(crate) struct DrawResources {
     frame: FrameData,
     frame_ids: IdCounter,
     images: UploadedImages,
+    releases: GenerationReleases,
 }
 
 pub(crate) struct SurfaceFrame<'surface> {
@@ -78,6 +81,7 @@ impl DrawResources {
             pass_clock,
             frame_ids: IdCounter::default(),
             images: UploadedImages::default(),
+            releases: GenerationReleases::default(),
         })
     }
 
@@ -105,6 +109,7 @@ impl DrawResources {
         mut root: FrameRoot<'_>,
     ) -> Result<CompletedFrame, DrawError> {
         let start = ThreadCpuStamp::now();
+        self.releases.join_finished()?;
         surface.slots.reclaim_finished()?;
         let progress = surface.slots.progress()?;
         let atlas = (surface.images.glyphs_mut()).start_frame(&self.device, progress)?;
@@ -121,12 +126,15 @@ impl DrawResources {
         let externals = bound_externals(inputs.external, &self.frame.external_uses)?;
         let (images, image_copies) = self.images.prepare(
             &self.device,
+            &self.pipelines,
             surface.images.held(),
             &self.frame.image_uses,
             &mut self.frame.staged_bytes,
         )?;
         let decodes = self.frame.clear_over_host_pixels().is_some();
-        let used = frame_pipelines(&self.frame.steps).chain(root.pipelines(plan, decodes));
+        let used = (frame_pipelines(&self.frame.steps))
+            .chain(root.pipelines(plan, decodes))
+            .chain(images.pipelines());
         self.pipelines.prepare(used)?;
         let offscreen = plan.offscreen_target_count();
         (surface.images).prepare(&self.device, &self.pipelines, offscreen, &self.frame.steps)?;
@@ -147,10 +155,11 @@ impl DrawResources {
             space,
             copies,
         );
+        let generated = images.generate_levels(&self.device, &self.pipelines)?;
         root.prepare_reads(plan, |image, bytes| {
             slot.readback(&self.device, image, bytes)
         })?;
-        let uploaded_bytes = self.frame.uploaded_bytes();
+        let uploaded_bytes = self.frame.uploaded_bytes() + images.level_staged_bytes();
         let drawn =
             FrameId::numbered((self.frame_ids.next_id()).map_err(VulkanDrawError::NumberFrame)?);
         let timer = match &self.pass_clock {
@@ -178,10 +187,15 @@ impl DrawResources {
         } else {
             surface.slots.submitted(submitted, slot);
         }
+        let generated_passes =
+            (generated.as_ref()).map_or_else(RecordedPasses::default, GeneratedLevels::recorded);
+        if let Some(generated) = generated {
+            self.releases.release_once_finished(generated)?;
+        }
         let readback = root.read_back(plan.extent())?;
         let metrics = FrameMetrics {
-            pass_count: frame.passes,
-            draw_calls: frame.draws,
+            pass_count: frame.passes + generated_passes.passes,
+            draw_calls: frame.draws + generated_passes.draws,
             uploaded_bytes,
             cpu_time: frame_cpu_time([start, prepared, submitted_at, ThreadCpuStamp::now()]),
         };

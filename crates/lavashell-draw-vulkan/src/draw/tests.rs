@@ -15,6 +15,7 @@ use lavashell_vulkan::PipelineCache;
 use std::collections::BTreeSet;
 
 mod glyph_page_runs;
+mod level_releases;
 
 const SIDE: u32 = 64;
 

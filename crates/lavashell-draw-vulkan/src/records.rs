@@ -53,6 +53,15 @@ pub(crate) struct BlurConstants {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct LevelConstants {
+    pub(crate) source_offset: [u32; 2],
+    pub(crate) source_size: [u32; 2],
+    pub(crate) destination_offset: [u32; 2],
+    pub(crate) destination_size: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct EncodeConstants {
     pub(crate) working_to_output: [[f32; 4]; 3],
     pub(crate) code_steps: [f32; 2],

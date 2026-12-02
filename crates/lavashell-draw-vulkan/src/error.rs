@@ -19,6 +19,7 @@ pub enum BackendStep {
     UploadFrameData,
     BindFrameData,
     RecordFrame,
+    GenerateImageLevels,
     SubmitFrame,
     WaitForFrame,
     ReadBackPixels,
@@ -118,6 +119,8 @@ pub enum VulkanDrawError {
         "the staged bytes cannot hold the {format:?} texels as the texel type the caller writes"
     )]
     StagedTexelLayout { format: ColorFormat },
+    #[error("the thread that releases the generated levels of an image did not start")]
+    SpawnLevelRelease(#[source] std::io::Error),
     #[error("every id of a drawn frame is used")]
     NumberFrame(#[source] IdsExhausted),
     #[error("the shader constant {name} is outside the range of a 32-bit float")]
@@ -162,6 +165,7 @@ impl NamesNextStep for VulkanDrawError {
             | Self::PipelineNotPrepared { .. }
             | Self::UnstampedPass { .. }
             | Self::StagedTexelLayout { .. }
+            | Self::SpawnLevelRelease(_)
             | Self::NumberFrame(_)
             | Self::ShaderConstant { .. } => NextStep::ReportTheFailure,
         }
