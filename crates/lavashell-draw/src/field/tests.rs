@@ -1,27 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{ContourField, FieldMember, RoundedBox, UnionField};
+use super::{ContourField, ExactField, FieldMember, RoundedBox, UnionField};
 use crate::DrawError;
-use crate::geometry::{CornerRadii, RoundedRect};
+use crate::geometry::{CornerRadii, CornerRadius, RoundedRect};
 use crate::geometry::{PixelRect, VectorPoint};
 use crate::path::{FLATTENING_TOLERANCE_PX, PathCommand, PathContour, PathData};
 use crate::scalar::NonNegativeScalar;
 use crate::scalar::PositiveScalar;
 
-fn rounded(x: f64, y: f64, width: f64, height: f64, radius: f64) -> Result<RoundedBox, DrawError> {
+pub(super) fn rounded(
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+) -> Result<RoundedBox, DrawError> {
     RoundedBox::of(&RoundedRect::new(
         PixelRect::from_origin_size(x, y, width, height)?,
         CornerRadii::uniform(radius)?,
     ))
 }
 
-fn contour(points: &[[f64; 2]]) -> Result<ContourField, DrawError> {
+pub(super) fn contour(points: &[[f64; 2]]) -> Result<ContourField, DrawError> {
     let points = (points.iter())
         .map(|&[x, y]| VectorPoint::new(x, y))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(ContourField::new(&points))
 }
 
-fn union_of(first: RoundedBox, rest: &[RoundedBox], spacing: f64) -> Result<UnionField, DrawError> {
+pub(super) fn union_of(
+    first: RoundedBox,
+    rest: &[RoundedBox],
+    spacing: f64,
+) -> Result<UnionField, DrawError> {
     let bounds = |shape: &RoundedBox| {
         let ([x, y], [width, height]) = (shape.origin(), shape.size());
         PixelRect::from_origin_size(x, y, width, height)
@@ -37,11 +47,11 @@ fn union_of(first: RoundedBox, rest: &[RoundedBox], spacing: f64) -> Result<Unio
     ))
 }
 
-fn traced(union: &UnionField, pixel: f64) -> Result<PathData, DrawError> {
+pub(super) fn traced(union: &UnionField, pixel: f64) -> Result<PathData, DrawError> {
     union.zero_level(PositiveScalar::new(pixel)?)
 }
 
-fn outline_points(path: &PathData) -> Vec<Vec<[f64; 2]>> {
+pub(super) fn outline_points(path: &PathData) -> Vec<Vec<[f64; 2]>> {
     (path.contours().iter())
         .map(|contour| {
             (contour.commands().iter())
@@ -71,6 +81,75 @@ fn largest_distance_along(union: &UnionField, path: &PathData) -> f64 {
         })
         .map(|point| union.exact(point).distance.abs())
         .fold(0.0, f64::max)
+}
+
+struct Scattered {
+    state: u32,
+}
+
+impl Scattered {
+    fn between(&mut self, low: f64, high: f64) -> f64 {
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 17;
+        self.state ^= self.state << 5;
+        low + (high - low) * f64::from(self.state) / f64::from(u32::MAX)
+    }
+}
+
+fn unevenly_rounded(scattered: &mut Scattered) -> Result<RoundedBox, DrawError> {
+    let (width, height) = (scattered.between(4.0, 60.0), scattered.between(4.0, 60.0));
+    let mut corner = || CornerRadius::circular(scattered.between(0.0, 0.5) * width.min(height));
+    let radii = CornerRadii::new(corner()?, corner()?, corner()?, corner()?);
+    RoundedBox::of(&RoundedRect::new(
+        PixelRect::from_origin_size(
+            scattered.between(0.0, 80.0),
+            scattered.between(0.0, 80.0),
+            width,
+            height,
+        )?,
+        radii,
+    ))
+}
+
+pub(super) fn scattered_union(seed: u32) -> Result<UnionField, DrawError> {
+    let mut scattered = Scattered { state: seed };
+    let first = unevenly_rounded(&mut scattered)?;
+    let rest = (0..6)
+        .map(|_| unevenly_rounded(&mut scattered))
+        .collect::<Result<Vec<_>, _>>()?;
+    union_of(first, &rest, scattered.between(0.0, 16.0))
+}
+
+pub(super) fn mixed_union() -> Result<UnionField, DrawError> {
+    Ok(UnionField::new(
+        FieldMember::Rounded(rounded(0.0, 0.0, 30.0, 20.0, 8.0)?),
+        vec![
+            FieldMember::Contour(contour(&[[34.0, 2.0], [60.0, 10.0], [36.0, 24.0]])?),
+            FieldMember::Hollow {
+                outer: rounded(10.0, 22.0, 40.0, 30.0, 6.0)?,
+                hole: rounded(20.0, 30.0, 16.0, 12.0, 4.0)?,
+            },
+        ],
+        NonNegativeScalar::new(6.0)?,
+        PixelRect::from_origin_size(0.0, 0.0, 60.0, 52.0)?,
+    ))
+}
+
+pub(super) fn keys(columns: u32, rows: u32, spacing: f64) -> Result<UnionField, DrawError> {
+    let key = |index: u32| {
+        let (row, column) = (index / columns, index % columns);
+        rounded(
+            f64::from(column) * 34.0,
+            f64::from(row) * 40.0,
+            30.0,
+            34.0,
+            6.0,
+        )
+    };
+    let rest = (1..columns * rows)
+        .map(key)
+        .collect::<Result<Vec<_>, _>>()?;
+    union_of(key(0)?, &rest, spacing)
 }
 
 #[test]
@@ -213,6 +292,68 @@ fn a_field_box_refuses_an_elliptical_corner() -> Result<(), DrawError> {
         RoundedBox::of(&oval_corners),
         Err(DrawError::EllipticalFieldCorner { x: 4.0, y: 2.0 })
     ));
+    Ok(())
+}
+
+fn fields_compared() -> Result<Vec<UnionField>, DrawError> {
+    let mut fields = vec![mixed_union()?, keys(6, 3, 12.0)?, keys(6, 3, 0.0)?];
+    for seed in 1..=12 {
+        fields.push(scattered_union(seed)?);
+    }
+    Ok(fields)
+}
+
+fn points_across(union: &UnionField) -> impl Iterator<Item = [f64; 2]> {
+    let [x, y, width, height] = [
+        union.extent.min_x(),
+        union.extent.min_y(),
+        union.extent.width(),
+        union.extent.height(),
+    ];
+    (0..=64).flat_map(move |row| {
+        (0..=64).map(move |column| {
+            [
+                x - 8.0 + (width + 16.0) * f64::from(column) / 64.0,
+                y - 8.0 + (height + 16.0) * f64::from(row) / 64.0,
+            ]
+        })
+    })
+}
+
+#[test]
+fn a_union_skipping_members_too_far_to_blend_equals_the_fold_over_every_member()
+-> Result<(), DrawError> {
+    for union in fields_compared()? {
+        for point in points_across(&union) {
+            let every_member = ExactField::of_union(
+                union.first.exact(point),
+                union.rest.iter().map(|member| member.exact(point)),
+                union.blend,
+                RoundedBox::sharp(union.extent).exact(point),
+            );
+            assert_eq!(union.exact(point), every_member, "{point:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_distance_of_a_union_is_the_distance_of_its_exact_field() -> Result<(), DrawError> {
+    for union in fields_compared()? {
+        for point in points_across(&union) {
+            assert_eq!(
+                union.distance(point).to_bits(),
+                union.exact(point).distance.to_bits(),
+                "{point:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_field_box_fits_a_corner_wider_than_half_its_shorter_side() -> Result<(), DrawError> {
+    assert_eq!(rounded(0.0, 0.0, 20.0, 10.0, 8.0)?.radii(), [5.0; 4]);
     Ok(())
 }
 

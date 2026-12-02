@@ -9,6 +9,7 @@ const PROBE_STEP_PER_EDGE_LENGTH: f64 = 1e-6;
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContourField {
     outward_segments: Vec<FlatSegment>,
+    bounds: [[f64; 2]; 2],
 }
 
 struct Nearest {
@@ -67,13 +68,31 @@ impl ContourField {
     }
 
     #[must_use]
-    pub const fn of_outward_segments(outward_segments: Vec<FlatSegment>) -> Self {
-        Self { outward_segments }
+    pub fn of_outward_segments(outward_segments: Vec<FlatSegment>) -> Self {
+        let bounds = (outward_segments.iter())
+            .flat_map(|segment| [segment.start(), segment.end()])
+            .fold(
+                [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]],
+                |[min, max], point| {
+                    [
+                        [0, 1].map(|axis| min[axis].min(point[axis])),
+                        [0, 1].map(|axis| max[axis].max(point[axis])),
+                    ]
+                },
+            );
+        Self {
+            outward_segments,
+            bounds,
+        }
     }
 
     #[must_use]
     pub fn outward_segments(&self) -> &[FlatSegment] {
         &self.outward_segments
+    }
+
+    pub(super) const fn bounds(&self) -> [[f64; 2]; 2] {
+        self.bounds
     }
 
     #[must_use]

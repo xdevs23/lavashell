@@ -28,6 +28,14 @@ pub struct RoundedBox {
     radii: [f64; 4],
 }
 
+struct QuadrantOffset {
+    local: [f64; 2],
+    radius: f64,
+    beyond_corner: [f64; 2],
+    outside: [f64; 2],
+    outside_length: f64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldMember {
     Rounded(RoundedBox),
@@ -56,6 +64,17 @@ fn smooth_share(a: f64, b: f64, blend: f64) -> f64 {
     }
 }
 
+fn distance_to_box_at_least(min: [f64; 2], max: [f64; 2], point: [f64; 2]) -> f64 {
+    [0, 1]
+        .map(|axis| (min[axis] - point[axis]).max(point[axis] - max[axis]))
+        .into_iter()
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
+fn farther(distance: f64, other: f64) -> f64 {
+    if distance > other { distance } else { other }
+}
+
 fn smooth_min(a: f64, b: f64, blend: f64) -> f64 {
     let share = smooth_share(a, b, blend);
     a.min(b) - share * share * blend * SMOOTH_MIN_QUADRATIC_FACTOR
@@ -78,7 +97,9 @@ impl RoundedBox {
             if x.total_cmp(&y).is_ne() {
                 return Err(DrawError::EllipticalFieldCorner { x, y });
             }
-            *radius = x;
+            *radius = x
+                .min(shape.rect.width() * 0.5)
+                .min(shape.rect.height() * 0.5);
         }
         Ok(Self {
             radii,
@@ -112,10 +133,13 @@ impl RoundedBox {
         [0, 1].map(|axis| point[axis] - self.origin[axis] - half[axis])
     }
 
-    #[must_use]
-    pub fn exact(self, point: [f64; 2]) -> ExactField {
+    fn distance_at_least(self, point: [f64; 2]) -> f64 {
+        let far_corner = [0, 1].map(|axis| self.origin[axis] + self.size[axis]);
+        distance_to_box_at_least(self.origin, far_corner, point)
+    }
+
+    fn quadrant_offset(self, point: [f64; 2]) -> QuadrantOffset {
         let (half, local) = (self.half_size(), self.offset_from_center(point));
-        let side = local.map(|axis| if axis > 0.0 { 1.0 } else { -1.0 });
         let [top_left, top_right, bottom_right, bottom_left] = self.radii;
         let radius = match (local[0] > 0.0, local[1] > 0.0) {
             (true, true) => bottom_right,
@@ -123,20 +147,52 @@ impl RoundedBox {
             (false, true) => bottom_left,
             (false, false) => top_left,
         };
-        let q = [0, 1].map(|axis| local[axis].abs() - half[axis] + radius);
-        let outside = q.map(|q| q.max(0.0));
-        let outside_length = libm::hypot(outside[0], outside[1]);
+        let beyond_corner = [0, 1].map(|axis| local[axis].abs() - half[axis] + radius);
+        let outside = beyond_corner.map(|axis| axis.max(0.0));
+        QuadrantOffset {
+            local,
+            radius,
+            beyond_corner,
+            outside,
+            outside_length: libm::hypot(outside[0], outside[1]),
+        }
+    }
+
+    #[must_use]
+    pub fn distance(self, point: [f64; 2]) -> f64 {
+        self.quadrant_offset(point).distance()
+    }
+
+    #[must_use]
+    pub fn exact(self, point: [f64; 2]) -> ExactField {
+        let offset = self.quadrant_offset(point);
+        let distance = offset.distance();
+        let QuadrantOffset {
+            local,
+            beyond_corner,
+            outside,
+            outside_length,
+            ..
+        } = offset;
+        let side = local.map(|axis| if axis > 0.0 { 1.0 } else { -1.0 });
         let gradient = if outside_length > 0.0 {
             outside.map(|axis| axis / outside_length)
-        } else if q[0] > q[1] {
+        } else if beyond_corner[0] > beyond_corner[1] {
             [1.0, 0.0]
         } else {
             [0.0, 1.0]
         };
         ExactField {
             gradient: [gradient[0] * side[0], gradient[1] * side[1]],
-            distance: q[0].max(q[1]).min(0.0) + outside_length - radius,
+            distance,
         }
+    }
+}
+
+impl QuadrantOffset {
+    fn distance(&self) -> f64 {
+        let q = self.beyond_corner;
+        q[0].max(q[1]).min(0.0) + self.outside_length - self.radius
     }
 }
 
@@ -206,6 +262,26 @@ impl FieldMember {
             }
         }
     }
+
+    fn distance(&self, point: [f64; 2]) -> f64 {
+        match self {
+            Self::Rounded(shape) => shape.distance(point),
+            Self::Contour(contour) => contour.exact(point).distance,
+            Self::Hollow { outer, hole } => farther(outer.distance(point), -hole.distance(point)),
+        }
+    }
+
+    fn distance_at_least(&self, point: [f64; 2]) -> f64 {
+        match self {
+            Self::Rounded(shape) | Self::Hollow { outer: shape, .. } => {
+                shape.distance_at_least(point)
+            }
+            Self::Contour(contour) => {
+                let [min, max] = contour.bounds();
+                distance_to_box_at_least(min, max, point)
+            }
+        }
+    }
 }
 
 impl UnionField {
@@ -224,14 +300,33 @@ impl UnionField {
         }
     }
 
+    fn leaves_unblended(&self, member: &FieldMember, point: [f64; 2], union: f64) -> bool {
+        member.distance_at_least(point) > union + self.blend
+    }
+
     #[must_use]
     pub fn exact(&self, point: [f64; 2]) -> ExactField {
-        ExactField::of_union(
-            self.first.exact(point),
-            self.rest.iter().map(|member| member.exact(point)),
-            self.blend,
-            RoundedBox::sharp(self.extent).exact(point),
-        )
+        (self.rest.iter())
+            .fold(self.first.exact(point), |union, member| {
+                if self.leaves_unblended(member, point, union.distance) {
+                    union
+                } else {
+                    union.smooth_union(member.exact(point), self.blend)
+                }
+            })
+            .farther(RoundedBox::sharp(self.extent).exact(point))
+    }
+
+    #[must_use]
+    pub fn distance(&self, point: [f64; 2]) -> f64 {
+        let union = (self.rest.iter()).fold(self.first.distance(point), |union, member| {
+            if self.leaves_unblended(member, point, union) {
+                union
+            } else {
+                smooth_min(union, member.distance(point), self.blend)
+            }
+        });
+        farther(union, RoundedBox::sharp(self.extent).distance(point))
     }
 
     pub fn zero_level(&self, pixel: PositiveScalar) -> Result<PathData, DrawError> {
