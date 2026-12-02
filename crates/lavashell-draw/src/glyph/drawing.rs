@@ -28,14 +28,19 @@ impl GlyphsShape {
         &self,
         area: PixelRect,
     ) -> impl Iterator<Item = Result<GlyphDrawing, DrawError>> + '_ {
-        (self.run().glyphs().iter()).filter_map(move |glyph| {
-            let reach = (self.transform.transform_rect_bounds(glyph.ink))
-                .and_then(|ink| ink.grown(NonNegativeScalar::new(PLACEMENT_SHIFT_PX)?));
-            match reach {
+        (self.run().glyphs().iter())
+            .zip(self.reach_of_each_glyph())
+            .filter_map(move |(glyph, reach)| match reach {
                 Ok(reach) if !reach.overlaps(area) => None,
                 Ok(_) => Some(self.drawing_of(glyph)),
                 Err(error) => Some(Err(error)),
-            }
+            })
+    }
+
+    pub fn reach_of_each_glyph(&self) -> impl Iterator<Item = Result<PixelRect, DrawError>> + '_ {
+        (self.run().glyphs().iter()).map(|glyph| {
+            (self.transform.transform_rect_bounds(glyph.ink))
+                .and_then(|ink| ink.grown(NonNegativeScalar::new(PLACEMENT_SHIFT_PX)?))
         })
     }
 

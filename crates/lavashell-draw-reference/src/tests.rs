@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 mod backdrops_in_groups;
 mod discarded_scopes;
+mod glyph_write_counts;
 mod retained_leaves;
 
 #[derive(Debug, thiserror::Error)]
@@ -26,6 +27,8 @@ enum ReferenceTestFailure {
     MissingPixels(ReadbackRequest),
     #[error("the plan has no {0}")]
     MissingFromPlan(&'static str),
+    #[error("the test has no {0}")]
+    MissingFixture(&'static str),
 }
 
 fn rect(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Result<PixelRect, DrawError> {

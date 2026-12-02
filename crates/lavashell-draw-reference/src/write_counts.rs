@@ -1,12 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_draw::{
-    DrawError, ExecutionPlan, PassKind, PixelExtent, PixelRange, PixelRect, TargetStart,
+    DrawError, ExecutionPlan, PassKind, PixelExtent, PixelRange, PixelRect, PrimitiveOp,
+    PrimitiveShape, TargetStart,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WriteCounts {
     extent: PixelExtent,
     targets: Vec<Vec<u32>>,
+}
+
+fn rects_written_by(op: &PrimitiveOp) -> Result<Vec<PixelRect>, DrawError> {
+    let Some(visible) = op.visible_bounds() else {
+        return Ok(Vec::new());
+    };
+    match op.shape() {
+        PrimitiveShape::Glyphs(glyphs) => (glyphs.reach_of_each_glyph())
+            .filter_map(|reach| {
+                (reach.map(|reach| op.placement().visible(reach)?.intersect(visible))).transpose()
+            })
+            .collect(),
+        PrimitiveShape::RoundedRect(_)
+        | PrimitiveShape::Band { .. }
+        | PrimitiveShape::Path(_)
+        | PrimitiveShape::Shadow { .. } => Ok(vec![visible]),
+    }
 }
 
 impl WriteCounts {
@@ -40,11 +58,13 @@ impl WriteCounts {
                     }
                     None => {}
                 }
-                let drawn = (plan.batches_of(geometry).iter())
-                    .flat_map(|batch| plan.ops_of(batch))
-                    .filter_map(|op| op.visible_bounds()?.intersect(geometry.scissor()));
-                for rect in drawn {
-                    self.update(target, rect, |count| count + 1);
+                let ops = (plan.batches_of(geometry).iter()).flat_map(|batch| plan.ops_of(batch));
+                for op in ops {
+                    for rect in rects_written_by(op)? {
+                        if let Some(rect) = rect.intersect(geometry.scissor()) {
+                            self.update(target, rect, |count| count + 1);
+                        }
+                    }
                 }
             }
             PassKind::BackdropBlur(backdrop) => {
