@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::error::CountedValue;
+use crate::steps::fixtures::sight;
 use lavashell_draw::{AtlasFormat, DrawError, PixelRect};
 use std::collections::HashMap;
 use std::num::TryFromIntError;
@@ -125,10 +126,58 @@ fn pixels(columns: Range<u32>, rows: Range<u32>) -> PixelRange {
     PixelRange { columns, rows }
 }
 
+fn pieces(runs: &[&[u32]]) -> Vec<Drawn> {
+    (runs.iter())
+        .map(|pieces| Drawn::Pieces(pieces.to_vec()))
+        .collect()
+}
+
 fn reading(runs: &[&[u32]]) -> Vec<Drawn> {
     (runs.iter())
         .map(|pieces| Drawn::ReadingDestination(pieces.to_vec()))
         .collect()
+}
+
+#[test]
+fn glyphs_on_three_pages_drawn_in_turn_without_sharing_a_pixel_take_one_run_per_page()
+-> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::SrcOver, None);
+    for id in 0..12 {
+        let left = id * 10;
+        let page = usize::try_from(id % 3)?;
+        pass.add(batch, glyph(id, page, [left, 0, left + 10, 14])?);
+    }
+    assert_eq!(
+        drawn(&mut pass)?,
+        pieces(&[&[0, 3, 6, 9], &[1, 4, 7, 10], &[2, 5, 8, 11]])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_joins_the_run_of_its_page_only_when_no_later_run_draws_over_its_pixels()
+-> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::SrcOver, None);
+    pass.add(batch, glyph(0, 0, [0, 0, 10, 10])?);
+    pass.add(batch, glyph(1, 1, [5, 0, 15, 10])?);
+    pass.add(batch, glyph(2, 0, [14, 0, 24, 10])?);
+    pass.add(batch, glyph(3, 1, [30, 0, 40, 10])?);
+    pass.add(batch, glyph(4, 0, [40, 0, 50, 10])?);
+    assert_eq!(drawn(&mut pass)?, pieces(&[&[0], &[1, 3], &[2, 4]]));
+    Ok(())
+}
+
+#[test]
+fn a_glyph_over_a_glyph_of_its_own_run_still_joins_that_run() -> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::SrcOver, None);
+    pass.add(batch, glyph(0, 0, [0, 0, 10, 10])?);
+    pass.add(batch, glyph(1, 1, [20, 0, 30, 10])?);
+    pass.add(batch, glyph(2, 0, [4, 0, 14, 10])?);
+    assert_eq!(drawn(&mut pass)?, pieces(&[&[0, 2], &[1]]));
+    Ok(())
 }
 
 struct Shuffled(u64);
@@ -364,6 +413,18 @@ fn a_run_of_pieces_that_read_their_destination_and_draw_no_pixel_copies_nothing(
 }
 
 #[test]
+fn a_piece_that_draws_no_pixel_joins_the_earlier_run_of_its_page_across_a_later_run_over_its_place()
+-> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::SrcOver, None);
+    pass.add(batch, glyph(0, 0, [0, 0, 10, 10])?);
+    pass.add(batch, glyph(1, 1, [0, 0, 10, 10])?);
+    pass.add(batch, glyph_drawing_no_pixel(2, 0));
+    assert_eq!(drawn(&mut pass)?, pieces(&[&[0, 2], &[1]]));
+    Ok(())
+}
+
+#[test]
 fn a_pass_on_a_larger_surface_after_a_smaller_one_keeps_pieces_beyond_the_smaller_one_that_read_their_destination_apart()
 -> Result<(), RunTestFailure> {
     let mut pass = PassPieces::default();
@@ -406,5 +467,63 @@ fn a_piece_that_reads_its_destination_opens_a_new_run_over_a_pixel_of_the_run_be
     pass.add(batch, glyph(2, 0, [15, 0, 25, 10])?);
     pass.add(batch, glyph(3, 0, [0, 0, 10, 10])?);
     assert_eq!(drawn(&mut pass)?, reading(&[&[0, 1], &[2, 3]]));
+    Ok(())
+}
+
+#[test]
+fn pixels_drawn_in_an_earlier_pass_keep_no_glyph_from_joining_the_run_of_its_page()
+-> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let earlier = pass.start_batch(BlendMode::SrcOver, None);
+    pass.add(earlier, glyph(0, 0, [0, 0, 10, 10])?);
+    pass.add(earlier, glyph(1, 1, [40, 0, 50, 10])?);
+    assert_eq!(drawn(&mut pass)?, pieces(&[&[0], &[1]]));
+    let later = pass.start_batch(BlendMode::SrcOver, None);
+    pass.add(later, glyph(0, 0, [0, 0, 10, 10])?);
+    pass.add(later, glyph(1, 1, [20, 0, 30, 10])?);
+    pass.add(later, glyph(2, 0, [40, 0, 50, 10])?);
+    assert_eq!(drawn(&mut pass)?, pieces(&[&[0, 2], &[1]]));
+    Ok(())
+}
+
+#[test]
+fn a_piece_joins_no_run_drawn_before_a_run_that_reads_its_destination() -> Result<(), RunTestFailure>
+{
+    let mut pass = PassPieces::default();
+    let over = pass.start_batch(BlendMode::SrcOver, None);
+    pass.add(over, glyph(0, 0, [0, 0, 10, 10])?);
+    let plus = pass.start_batch(BlendMode::Plus, None);
+    pass.add(plus, glyph(1, 1, [20, 0, 30, 10])?);
+    let over_again = pass.start_batch(BlendMode::SrcOver, None);
+    pass.add(over_again, glyph(2, 0, [40, 0, 50, 10])?);
+    assert_eq!(
+        drawn(&mut pass)?,
+        [
+            Drawn::Pieces(vec![0]),
+            Drawn::ReadingDestination(vec![1]),
+            Drawn::Pieces(vec![2])
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn no_piece_joins_a_run_across_a_closed_run() -> Result<(), RunTestFailure> {
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::SrcOver, None);
+    pass.add(batch, glyph(0, 0, [0, 0, 10, 10])?);
+    pass.add_closed(GeometryRun::Program {
+        sight: sight(Vec::new(), None),
+        runs: Vec::new(),
+    });
+    pass.add(batch, glyph(1, 0, [20, 0, 30, 10])?);
+    assert_eq!(
+        drawn(&mut pass)?,
+        [
+            Drawn::Pieces(vec![0]),
+            Drawn::Closed,
+            Drawn::Pieces(vec![1])
+        ]
+    );
     Ok(())
 }

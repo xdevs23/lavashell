@@ -431,3 +431,39 @@ fn vulkan_matches_reference_on_translucent_glyphs_of_one_run_drawn_over_each_oth
         .assert_within_bounds("translucent glyphs of one run over each other");
     Ok(())
 }
+
+#[test]
+fn vulkan_matches_reference_on_translucent_glyphs_of_several_atlas_pages_drawn_over_each_other_out_of_page_order()
+-> Result<(), VulkanTestFailure> {
+    let face = GlyphFaceId::next().ok_or(VulkanTestFailure::FaceIdsUsedUp)?;
+    let rows = LARGE_GLYPHS / LARGE_GLYPH_COLUMNS;
+    let pages_in_turn = || {
+        (0..LARGE_GLYPH_COLUMNS)
+            .flat_map(move |column| (0..rows).map(move |row| row * LARGE_GLYPH_COLUMNS + column))
+    };
+    let lines = vec![
+        (
+            overlapping_striped_run(face, 0..LARGE_GLYPHS, [4, 4])?,
+            Paint::solid(WorkingColor::from_srgb_u8(230, 40, 50, 180)),
+        ),
+        (
+            overlapping_striped_run(face, pages_in_turn(), [16, 12])?,
+            Paint::solid(WorkingColor::from_srgb_u8(40, 90, 240, 150)),
+        ),
+        (
+            overlapping_striped_run(face, pages_in_turn(), [10, 20])?,
+            Paint::solid(WorkingColor::from_srgb_u8(60, 220, 90, 130)).with_blend(BlendMode::Plus),
+        ),
+        (
+            overlapping_striped_run(face, pages_in_turn().rev(), [22, 6])?,
+            Paint::solid(WorkingColor::from_srgb_u8(250, 200, 40, 170)),
+        ),
+    ];
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, overlapping_glyphs_extent()?, |draft| {
+        draw_lines(draft, lines, None);
+    });
+    parity_with_reference(scene)?
+        .assert_within_bounds("translucent glyphs of several atlas pages over each other");
+    Ok(())
+}

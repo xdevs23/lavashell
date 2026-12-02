@@ -7,6 +7,7 @@ use crate::programs::{Brushing, ExternalBrushing};
 use crate::steps::{DrawRun, GeometryRun, ImageTexture, Shading};
 use drawn_pixels::{DrawnPixels, common_pixels, finest_cell_side};
 use lavashell_draw::{BlendMode, PixelExtent, PixelRange, PixelRect};
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::ops::Range;
 
@@ -44,9 +45,10 @@ pub(super) struct PassPieces {
     drawn_rects: Vec<PixelRect>,
     drawn_pixels: DrawnPixels,
     planned: Vec<PlannedRun>,
+    latest: HashMap<RunKey, usize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct RunKey {
     route: BlendRoute,
     mask: Option<AtlasPage>,
@@ -73,6 +75,7 @@ struct RunPlanner<'pass> {
     finest_cell_side: Option<NonZeroU32>,
     dual_source: DualSourceBlending,
     runs: &'pass mut Vec<PlannedRun>,
+    latest: &'pass mut HashMap<RunKey, usize>,
     drawn: &'pass mut DrawnPixels,
 }
 
@@ -129,6 +132,7 @@ impl PassPieces {
             drawn_rects,
             drawn_pixels,
             planned,
+            latest,
         } = self;
         drawn_rects.clear();
         drawn_rects.extend(items.iter().filter_map(|item| match item {
@@ -141,6 +145,7 @@ impl PassPieces {
             finest_cell_side: None,
             dual_source,
             runs: planned,
+            latest,
             drawn: drawn_pixels,
         };
         planner.close_runs()?;
@@ -192,7 +197,7 @@ impl RunPlanner<'_> {
         let joined = if reads_destination {
             self.reading_run_to_join(&key, batch, piece.drawn)?
         } else {
-            self.last_open_run_of(&key).map(|(last, _)| last)
+            self.joinable_run(&key, piece.drawn)?
         };
         let at = match joined {
             Some(at) => at,
@@ -244,6 +249,24 @@ impl RunPlanner<'_> {
         Ok((!drawn_over).then_some(last))
     }
 
+    fn joinable_run(
+        &mut self,
+        key: &RunKey,
+        drawn: Option<PixelRect>,
+    ) -> Result<Option<usize>, VulkanDrawError> {
+        if let Some((last, _)) = self.last_open_run_of(key) {
+            return Ok(Some(last));
+        }
+        let Some(&latest) = self.latest.get(key) else {
+            return Ok(None);
+        };
+        let drawn_over_later = match drawn {
+            Some(drawn) => self.last_run_over(drawn)? > Some(latest),
+            None => false,
+        };
+        Ok((!drawn_over_later).then_some(latest))
+    }
+
     fn last_run_over(&mut self, drawn: PixelRect) -> Result<Option<usize>, VulkanDrawError> {
         let finest_cell_side = match self.finest_cell_side {
             Some(side) => side,
@@ -255,6 +278,7 @@ impl RunPlanner<'_> {
 
     fn open(&mut self, key: RunKey, batch: BatchId) -> usize {
         let at = self.runs.len();
+        let _earlier_run_of_the_key = self.latest.insert(key.clone(), at);
         self.runs.push(PlannedRun::Open(OpenRun {
             key,
             batch,
@@ -265,6 +289,7 @@ impl RunPlanner<'_> {
     }
 
     fn close_runs(&mut self) -> Result<(), VulkanDrawError> {
+        self.latest.clear();
         self.drawn.clear()
     }
 }

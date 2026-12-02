@@ -14,6 +14,8 @@ use lavashell_draw::{
 use lavashell_vulkan::PipelineCache;
 use std::collections::BTreeSet;
 
+mod glyph_page_runs;
+
 const SIDE: u32 = 64;
 
 #[test]
