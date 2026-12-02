@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
-use crate::coverage::inside_spans;
 use crate::geometry::{
     AffineTransform, LARGEST_FRAMEBUFFER_PX, PixelExtent, PixelRect, VectorPoint,
 };
+use crate::path_area::{PathArea, cells_inside_areas};
 use crate::scalar::{require_finite, whole_number_at_or_below};
 use lavashell_enum_values::enum_with_values;
 use std::f64::consts::SQRT_2;
-use std::ops::Range;
 
 pub const FLATTENING_TOLERANCE_PX: f64 = 0.05;
 
@@ -64,11 +63,6 @@ impl PathContour {
     }
 }
 
-struct CellBand {
-    rows: Range<u32>,
-    runs: Vec<(f64, f64)>,
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PathData {
     contours: Vec<PathContour>,
@@ -90,36 +84,8 @@ impl PathData {
         cells: PixelExtent,
         rule: FillRule,
     ) -> Result<Vec<PixelRect>, DrawError> {
-        let segments = flatten_path(self, AffineTransform::IDENTITY)?;
-        let width = f64::from(cells.width());
-        let first_cell_centred_beyond = |x: f64| (libm::floor(x - 0.5) + 1.0).clamp(0.0, width);
-        let mut bands: Vec<CellBand> = Vec::new();
-        for row in 0..cells.height() {
-            let runs: Vec<(f64, f64)> = inside_spans(&segments, rule, f64::from(row) + 0.5)
-                .into_iter()
-                .map(|(left, right)| {
-                    (
-                        first_cell_centred_beyond(left),
-                        first_cell_centred_beyond(right),
-                    )
-                })
-                .filter(|(left, right)| left < right)
-                .collect();
-            match bands.last_mut() {
-                Some(above) if above.runs == runs => above.rows.end = row + 1,
-                _ => bands.push(CellBand {
-                    rows: row..row + 1,
-                    runs,
-                }),
-            }
-        }
-        (bands.iter())
-            .flat_map(|band| {
-                let (top, bottom) = (f64::from(band.rows.start), f64::from(band.rows.end));
-                (band.runs.iter())
-                    .map(move |&(left, right)| PixelRect::from_edges(left, top, right, bottom))
-            })
-            .collect()
+        let area = PathArea::inside(self, AffineTransform::IDENTITY, rule)?;
+        cells_inside_areas(&[area], cells)
     }
 
     pub(crate) fn bounds_under(&self, transform: AffineTransform) -> Result<PixelRect, DrawError> {

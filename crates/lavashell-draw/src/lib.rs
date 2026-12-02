@@ -20,6 +20,7 @@ mod image;
 mod image_brush;
 mod paint;
 mod path;
+mod path_area;
 mod placement;
 mod planner;
 mod primitive;
@@ -85,6 +86,7 @@ pub use paint::{Brush, Paint};
 pub use path::{
     FLATTENING_TOLERANCE_PX, FillRule, FlatSegment, PathCommand, PathContour, PathData,
 };
+pub use path_area::{FlattenedPath, PathArea, cells_inside_areas};
 pub use placement::Placement;
 pub use planner::{
     BackdropBlurPass, CompositePass, EnclosingGroup, ExecutionPlan, FramePlanner, GeometryPass,
