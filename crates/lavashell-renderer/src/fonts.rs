@@ -2,9 +2,10 @@
 use crate::Error;
 use crate::failure::{DrawFailure, Failures};
 use lavashell_core::scene::FontWeight;
-use lavashell_draw_fonts::{FontFace, FontSet, FontSourceError, Slope, SystemFonts};
+use lavashell_draw_fonts::{FaceWeight, FontFace, FontSet, FontSourceError, Slope, SystemFonts};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -162,13 +163,13 @@ impl LoadedFonts {
             .collect()
     }
 
-    pub fn static_face_weights(&self, alias: &str) -> Vec<FontWeight> {
+    pub fn face_weights(&self, alias: &str) -> Vec<RangeInclusive<FontWeight>> {
         for name in alias_families(&self.aliases, alias) {
             let family = self.set.family(name);
             self.record(&family.failures);
             if let Some(family) = family.found {
-                return (family.fixed_weights(Slope::Upright).into_iter())
-                    .filter_map(|weight| FontWeight::saturating(f64::from(weight.value())).ok())
+                return (family.face_weights(Slope::Upright).into_iter())
+                    .filter_map(font_weights)
                     .collect();
             }
         }
@@ -193,6 +194,11 @@ fn read_font_file(path: &Path) -> Result<Face, Error> {
             path: path.to_owned(),
             source,
         })
+}
+
+fn font_weights(weights: RangeInclusive<FaceWeight>) -> Option<RangeInclusive<FontWeight>> {
+    let font_weight = |weight: &FaceWeight| FontWeight::saturating(f64::from(weight.value())).ok();
+    Some(font_weight(weights.start())?..=font_weight(weights.end())?)
 }
 
 fn alias_families<'a>(aliases: &'a BTreeMap<String, Vec<String>>, alias: &'a str) -> Vec<&'a str> {

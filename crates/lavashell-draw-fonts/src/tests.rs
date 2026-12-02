@@ -296,6 +296,108 @@ fn a_face_its_file_lists_as_italic_answers_italic_requests_and_not_upright_ones(
     Ok(())
 }
 
+fn at_weight(file: &FaceFile, weight: f32) -> FaceFile {
+    FaceFile {
+        settings: vec![AxisSetting {
+            axis: AxisTag::WEIGHT,
+            value: weight,
+        }],
+        ..file.clone()
+    }
+}
+
+fn listed_family(faces: FamilyFaces) -> FontSet {
+    let source = ListedFaces {
+        families: BTreeMap::from([("probe", vec![faces])]),
+        ..ListedFaces::default()
+    };
+    FontSet::new(BTreeMap::new(), system_fonts(source))
+}
+
+fn weights(values: &[f32]) -> Vec<std::ops::RangeInclusive<FaceWeight>> {
+    (values.iter())
+        .map(|&value| FaceWeight::new(value)..=FaceWeight::new(value))
+        .collect()
+}
+
+#[test]
+fn a_variable_face_listed_beside_its_named_weights_shows_every_weight_its_axis_covers()
+-> Result<(), TestError> {
+    let named_without_the_default = [100.0, 200.0, 300.0, 500.0, 600.0, 700.0, 800.0, 900.0];
+    let master = face_files(VARIABLE_FONT)?
+        .into_iter()
+        .next()
+        .ok_or(TestError::UnsetVariable(VARIABLE_FONT))?;
+    let files = std::iter::once(master.clone())
+        .chain(named_without_the_default.map(|weight| at_weight(&master, weight)))
+        .collect();
+    let fonts = listed_family(listed(files));
+    let family = fonts.family("probe").found;
+    let shown = family
+        .as_ref()
+        .map(|family| family.face_weights(Slope::Upright));
+    let mut expected = vec![FaceWeight::new(100.0)..=FaceWeight::new(900.0)];
+    expected.extend(weights(&named_without_the_default));
+    assert_eq!(shown, Some(expected));
+    for wanted in [FaceWeight::NORMAL, FaceWeight::new(560.0)] {
+        let instance = (family.as_ref()).and_then(|family| family.instance(weighing(wanted)));
+        assert_eq!(
+            instance
+                .as_ref()
+                .map(|instance| (instance.id(), instance.weight())),
+            Some((FaceId::system(0), wanted))
+        );
+    }
+    let at_560 = (family.as_ref())
+        .and_then(|family| family.instance(weighing(FaceWeight::new(560.0))))
+        .map(|instance| instance.location().to_vec());
+    assert!(
+        at_560.is_some_and(|location| location.contains(&AxisSetting {
+            axis: AxisTag::WEIGHT,
+            value: 560.0
+        }))
+    );
+    Ok(())
+}
+
+#[test]
+fn the_weights_a_family_shows_for_a_slope_come_from_the_faces_matched_for_that_slope()
+-> Result<(), TestError> {
+    let files = face_files(VARIABLE_FONT)?;
+    let italic_bold = files.iter().map(|file| FaceFile {
+        slope: Some(Slope::Italic),
+        ..at_weight(file, FaceWeight::BOLD.value())
+    });
+    let upright = files.iter().map(|file| FaceFile {
+        slope: Some(Slope::Upright),
+        ..file.clone()
+    });
+    let fonts = listed_family(listed(italic_bold.chain(upright).collect()));
+    let family = fonts.family("probe").found;
+    let shown = |slope| family.as_ref().map(|family| family.face_weights(slope));
+    assert_eq!(
+        shown(Slope::Upright),
+        Some(vec![FaceWeight::new(100.0)..=FaceWeight::new(900.0)])
+    );
+    assert_eq!(shown(Slope::Italic), Some(weights(&[700.0])));
+    assert_eq!(shown(Slope::Oblique), Some(weights(&[700.0])));
+    Ok(())
+}
+
+#[test]
+fn a_family_held_at_one_weight_shows_only_that_weight() -> Result<(), TestError> {
+    let fonts = listed_family(FamilyFaces {
+        weight: Some(FaceWeight::BOLD),
+        ..listed(face_files(VARIABLE_FONT)?)
+    });
+    let family = fonts.family("probe").found;
+    assert_eq!(
+        family.map(|family| family.face_weights(Slope::Upright)),
+        Some(weights(&[700.0]))
+    );
+    Ok(())
+}
+
 #[test]
 fn fallback_draws_the_named_families_in_order_then_the_default_family() -> Result<(), TestError> {
     let source = ListedFaces {

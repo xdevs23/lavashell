@@ -30,6 +30,13 @@ pub fn static_test_faces() -> Result<crate::Fonts, TestError> {
     Ok(no_system_fonts().files(PROBE_FAMILY, std::env::split_paths(&paths))?)
 }
 
+pub fn variable_beside_static_faces() -> Result<crate::Fonts, TestError> {
+    let variable = std::path::PathBuf::from(required_variable(TEST_FONT)?);
+    let paths = required_variable(STATIC_TEST_FONTS)?;
+    let faces = std::iter::once(variable).chain(std::env::split_paths(&paths));
+    Ok(no_system_fonts().files(PROBE_FAMILY, faces)?)
+}
+
 #[must_use]
 pub fn probe_style_before_scaling() -> TextStyle {
     TextStyle::new(PROBE_FAMILY, PROBE_SIZE, Color::WHITE)

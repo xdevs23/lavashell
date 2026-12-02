@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+    <dir prefix="cwd">.</dir>
+    <match target="scan">
+        <edit name="family" mode="assign_replace">
+            <string>Variable Sans</string>
+        </edit>
+    </match>
+</fontconfig>

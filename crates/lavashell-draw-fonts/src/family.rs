@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::face::{FaceId, FontFace, FontInstance};
-use crate::matching::{FaceStyle, FaceWeight, Slope};
+use crate::matching::{FaceStyle, FaceTraits, FaceWeight, Slope};
 use crate::source::FamilyBinding;
+use std::ops::RangeInclusive;
 
 #[derive(Clone)]
 pub(crate) struct AcceptedFace {
@@ -33,12 +34,17 @@ impl FontFamily {
     }
 
     #[must_use]
-    pub fn fixed_weights(&self, slope: Slope) -> Vec<FaceWeight> {
-        (self.faces.iter())
-            .map(|accepted| accepted.face.traits())
-            .filter(|traits| traits.slopes.default == slope)
-            .filter_map(|traits| traits.weight.fixed_value())
-            .map(FaceWeight::new)
+    pub fn face_weights(&self, slope: Slope) -> Vec<RangeInclusive<FaceWeight>> {
+        if let Some(weight) = self.weight {
+            return vec![weight..=weight];
+        }
+        let traits = || self.faces.iter().map(|accepted| accepted.face.traits());
+        let closest = (traits())
+            .map(|traits| traits.width_and_slope_closeness(slope))
+            .min();
+        (traits())
+            .filter(|traits| Some(traits.width_and_slope_closeness(slope)) == closest)
+            .map(FaceTraits::weights)
             .collect()
     }
 

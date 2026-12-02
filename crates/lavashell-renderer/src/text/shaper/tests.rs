@@ -2,8 +2,12 @@
 use super::*;
 use crate::failure::DrawFailure;
 use crate::test_error::TestError;
-use crate::test_font::{probe_style, test_font};
-use lavashell_core::prelude::{FeatureTag, FontFeature, FontFeatures, TextMeasurer, TextSpan};
+use crate::test_font::{
+    probe_style, probe_style_at, static_test_faces, test_font, variable_beside_static_faces,
+};
+use lavashell_core::prelude::{
+    FeatureTag, FontFeature, FontFeatures, FontWeight, Sp, TextMeasurer, TextSpan,
+};
 
 const LABEL: &str = "Brightness";
 const PROPORTIONAL_FIGURES: FeatureTag = lavashell_core::constant!(FeatureTag::try_new(*b"pnum"));
@@ -136,5 +140,29 @@ fn a_span_with_no_features_shapes_its_text_without_the_features_of_its_paragraph
     let (tabular_width, proportional_width) = (width(&tabular), width(&proportional));
     let half_width = width(&half_proportional);
     assert!(proportional_width < half_width && half_width < tabular_width);
+    Ok(())
+}
+
+#[test]
+fn a_weight_the_variable_face_of_a_family_covers_measures_at_that_weight_beside_static_faces()
+-> Result<(), TestError> {
+    let at = |value: f64| -> Result<TextStyle<Dp>, TestError> {
+        Ok(TextStyle {
+            weight: FontWeight::try_new(value)?,
+            ..probe_style_at(Sp::new(32.0))
+        })
+    };
+    let width = |fonts: &crate::Fonts, style: &TextStyle<Dp>| -> Result<Dp, TestError> {
+        let mut shaper = Shaper::new(fonts)?;
+        Ok((shaper.surface(SurfaceId::numbered(1)))
+            .measure(LABEL, style, Dp::INFINITY)
+            .width)
+    };
+    let between_the_static_faces = at(560.0)?;
+    let mixed = width(&variable_beside_static_faces()?, &between_the_static_faces)?;
+    assert_eq!(mixed, width(&test_font()?, &between_the_static_faces)?);
+    let only_static = static_test_faces()?;
+    assert!(width(&only_static, &at(400.0)?)? < mixed);
+    assert!(mixed < width(&only_static, &at(700.0)?)?);
     Ok(())
 }

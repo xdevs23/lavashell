@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // https://www.w3.org/TR/css-fonts-4/#font-style-matching
 use std::cmp::Ordering;
+use std::ops::RangeInclusive;
 
 // https://www.w3.org/TR/css-fonts-4/#font-stretch-prop
 const NORMAL_WIDTH: f32 = 100.0;
@@ -46,9 +47,14 @@ pub(crate) struct FaceTraits {
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Closeness {
+    width_and_slope: WidthAndSlopeCloseness,
+    weight: Distance,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct WidthAndSlopeCloseness {
     width: Distance,
     slope: u8,
-    weight: Distance,
 }
 
 struct Distance {
@@ -81,10 +87,21 @@ impl Default for FaceWeight {
 impl FaceTraits {
     pub fn closeness(&self, wanted: FaceStyle) -> Closeness {
         Closeness {
-            width: width_distance(self.width),
-            slope: self.slopes.rank_for(wanted.slope),
+            width_and_slope: self.width_and_slope_closeness(wanted.slope),
             weight: weight_distance(self.weight, wanted.weight.value()),
         }
+    }
+
+    pub fn width_and_slope_closeness(&self, wanted: Slope) -> WidthAndSlopeCloseness {
+        WidthAndSlopeCloseness {
+            width: width_distance(self.width),
+            slope: self.slopes.rank_for(wanted),
+        }
+    }
+
+    pub fn weights(&self) -> RangeInclusive<FaceWeight> {
+        let (min, max) = self.weight.bounds();
+        FaceWeight::new(min)..=FaceWeight::new(max)
     }
 
     pub fn width_at_normal(&self) -> Option<f32> {
@@ -103,13 +120,6 @@ impl Span {
     pub fn variable_value(self, wanted: f32) -> Option<f32> {
         let (min, max) = self.bounds();
         matches!(self, Self::Axis { .. }).then(|| wanted.clamp(min, max))
-    }
-
-    pub fn fixed_value(self) -> Option<f32> {
-        match self {
-            Self::Fixed(value) => Some(value),
-            Self::Axis { .. } => None,
-        }
     }
 
     pub fn value_at(self, wanted: f32) -> f32 {

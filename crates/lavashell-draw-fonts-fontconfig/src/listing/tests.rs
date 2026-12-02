@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use lavashell_draw_fonts::{
-    FaceId, FaceStyle, FontError, FontFace, FontInstance, FontSet, Lookup, SystemFonts,
+    AxisSetting, AxisTag, FaceId, FaceStyle, FaceWeight, FontError, FontFace, FontInstance,
+    FontSet, Lookup, Slope, SystemFonts,
 };
 use lavashell_store::Store;
 use lavashell_test_fixtures::child_test::{self, ChildTestError};
@@ -11,6 +12,7 @@ use tempfile::TempDir;
 
 const NO_FONT_MAPS: char = '\u{10FFFD}';
 const STATIC_FONTS: &str = "LAVASHELL_TEST_STATIC_FONTS";
+const VARIABLE_FONT: &str = "LAVASHELL_TEST_FONT";
 const WEB_FONT_PACKAGES: &str = "LAVASHELL_EXAMPLE_NODE_MODULES";
 const LATIN_ONLY_FONT: &str = "@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2";
 const CYRILLIC: char = '\u{416}';
@@ -35,6 +37,8 @@ enum TestError {
     NoFileName(PathBuf),
     #[error("fontconfig lists a face that lies in no file")]
     InMemory,
+    #[error("fontconfig lists no family {0}")]
+    Unlisted(&'static str),
 }
 
 fn files_of(family: &str) -> Result<Vec<FaceFile>, TestError> {
@@ -343,6 +347,47 @@ fn a_strong_family_appended_to_every_list_draws_before_a_weakly_bound_family()
         return Ok(());
     }
     run_with_configuration("strongly-appending.xml")
+}
+
+#[test]
+fn a_variable_font_listed_with_its_named_instances_draws_every_weight_its_axis_covers_at_that_weight()
+-> Result<(), TestError> {
+    if child_test::running_as_child() {
+        const FAMILY: &str = "Variable Sans";
+        let files = files_of(FAMILY)?;
+        assert!(files.iter().any(|file| file.named_instance.is_none()));
+        assert!(files.iter().any(|file| file.named_instance.is_some()));
+        let fonts = registered_font_set();
+        let family = fonts
+            .family(FAMILY)
+            .found
+            .ok_or(TestError::Unlisted(FAMILY))?;
+        assert!(
+            (family.face_weights(Slope::Upright).iter())
+                .any(|weights| weights.start() < weights.end())
+        );
+        for wanted in [FaceWeight::NORMAL, FaceWeight::new(560.0)] {
+            let instance = family.instance(FaceStyle {
+                weight: wanted,
+                ..FaceStyle::default()
+            });
+            assert_eq!(instance.as_ref().map(FontInstance::weight), Some(wanted));
+        }
+        let at_560 = family.instance(FaceStyle {
+            weight: FaceWeight::new(560.0),
+            ..FaceStyle::default()
+        });
+        assert!(
+            at_560.is_some_and(|instance| instance.location().contains(&AxisSetting {
+                axis: AxisTag::WEIGHT,
+                value: 560.0
+            }))
+        );
+        return Ok(());
+    }
+    let variable =
+        std::env::var_os(VARIABLE_FONT).ok_or(TestError::UnsetVariable(VARIABLE_FONT))?;
+    run_with_fonts("variable-family.xml", vec![PathBuf::from(variable)])
 }
 
 fn run_with_configuration(file: &str) -> Result<(), TestError> {
