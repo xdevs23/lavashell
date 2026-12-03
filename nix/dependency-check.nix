@@ -69,6 +69,10 @@ let
     };
     drawImageFuzz = fuzzTargetsPolicy;
     hostingProtocolFuzz = fuzzTargetsPolicy;
+    reachability = {
+      ignoredAdvisories = [ ];
+      licenses.unused-allowed-license = "allow";
+    };
   };
   workspaces =
     assert lib.assertMsg (lib.attrNames auditPolicies == lib.attrNames cargoWorkspaces)
