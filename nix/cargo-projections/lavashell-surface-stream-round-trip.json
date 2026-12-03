@@ -1529,6 +1529,7 @@
         "name": "lavashell-draw-reference",
         "version": "0.1.0",
         "dependencies": [
+          "half",
           "lavashell-draw",
           "lavashell-error-chain",
           "lavashell-ids",

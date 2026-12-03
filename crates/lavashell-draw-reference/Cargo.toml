@@ -16,6 +16,7 @@ workspace = true
 doctest = false
 
 [dependencies]
+half.workspace = true
 lavashell-draw.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true

@@ -1661,6 +1661,7 @@
         "name": "lavashell-draw-reference",
         "version": "0.1.0",
         "dependencies": [
+          "half",
           "lavashell-draw",
           "lavashell-error-chain",
           "lavashell-ids",
@@ -3628,7 +3629,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "afbe7aaf9e3b06e633eb0aa26ccf4dd9562f190f2f5805c75ef5786fa4c9c04f"
+      "registry": "4aaf6562bf5f909695629cd5b15dbba2edf096c1aa95b5c294cec92e4f37f3f2"
     }
   }
 }

@@ -16,6 +16,7 @@ mod backdrops_in_groups;
 mod direct_oracle_damage;
 mod discarded_scopes;
 mod glyph_write_counts;
+mod half_float_rounding;
 mod hidden_groups;
 mod retained_leaves;
 

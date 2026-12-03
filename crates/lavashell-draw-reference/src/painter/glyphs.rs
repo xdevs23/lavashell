@@ -24,7 +24,7 @@ impl Painter<'_> {
     ) -> Result<(), DrawError>
     where
         Source: Fn(u32, u32) -> Result<WorkingPixel, DrawError>,
-        Blend: Fn(WorkingPixel, WorkingPixel, UnitInterval) -> WorkingPixel,
+        Blend: Fn(WorkingPixel, WorkingPixel, UnitInterval) -> Result<WorkingPixel, DrawError>,
     {
         let mut target = GlyphTarget {
             painter: self,
@@ -75,7 +75,7 @@ impl Painter<'_> {
 impl<Source, Blend> GlyphTarget<'_, Source, Blend>
 where
     Source: Fn(u32, u32) -> Result<WorkingPixel, DrawError>,
-    Blend: Fn(WorkingPixel, WorkingPixel, UnitInterval) -> WorkingPixel,
+    Blend: Fn(WorkingPixel, WorkingPixel, UnitInterval) -> Result<WorkingPixel, DrawError>,
 {
     fn cover(
         &mut self,
@@ -98,8 +98,7 @@ where
                 let source = (self.shading.source_at)(x, y)?;
                 let pixel = self.image.pixel_mut(x, y);
                 let [red, green, blue, whole] = coverage.map(|channel| {
-                    let amount = UnitInterval::clamped(covered * channel)?;
-                    Ok::<_, DrawError>((self.shading.blend)(source, *pixel, amount))
+                    (self.shading.blend)(source, *pixel, UnitInterval::clamped(covered * channel)?)
                 });
                 let blended = WorkingPixel::new([
                     red?.channels()[0],

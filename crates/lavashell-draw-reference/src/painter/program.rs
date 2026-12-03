@@ -54,6 +54,7 @@ impl Painter<'_> {
             }
         };
         for (x, y, covered, output) in outputs {
+            let (output, covered) = self.fragment(output, covered)?;
             let pixel = image.pixel_mut(x, y);
             *pixel = self.store(op.blend_over(output, *pixel, covered))?;
         }

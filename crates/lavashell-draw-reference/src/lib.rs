@@ -4,6 +4,7 @@
 pub mod register;
 
 mod caches;
+mod half_float;
 mod painter;
 mod write_counts;
 
@@ -11,6 +12,7 @@ mod write_counts;
 mod tests;
 
 use caches::FrameCaches;
+use half_float::HalfFloatRounding;
 use lavashell_draw::{
     BlurEdgeMode, BlurPyramidPlan, CanvasBackend, CompletedFrame, DrawError, EnclosingGroup,
     ExecutionPlan, ExternalPixels, FrameCpuTime, FrameMetrics, FramePlanner, FrameSceneRef,
@@ -30,6 +32,17 @@ pub const REFERENCE_BACKEND_NAME: &str = "reference-cpu";
 pub enum ReferencePrecision {
     ExactF64,
     WorkingRgba16F,
+    WorkingRgba16FTowardZero,
+}
+
+impl ReferencePrecision {
+    const fn half_float_rounding(self) -> Option<HalfFloatRounding> {
+        match self {
+            Self::ExactF64 => None,
+            Self::WorkingRgba16F => Some(HalfFloatRounding::NearestEven),
+            Self::WorkingRgba16FTowardZero => Some(HalfFloatRounding::TowardZero),
+        }
+    }
 }
 
 #[derive(Debug)]

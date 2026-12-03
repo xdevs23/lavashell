@@ -71,10 +71,21 @@ pub(crate) fn copy_area(image: &mut WorkingImage, source: &WorkingImage, area: P
 
 impl Painter<'_> {
     pub(super) fn store(self, pixel: WorkingPixel) -> Result<WorkingPixel, DrawError> {
-        match self.precision {
-            ReferencePrecision::ExactF64 => Ok(pixel),
-            ReferencePrecision::WorkingRgba16F => Ok(pixel.quantize_f16()?),
-        }
+        (self.precision.half_float_rounding())
+            .map_or(Ok(pixel), |rounding| Ok(rounding.quantize_pixel(pixel)?))
+    }
+
+    fn coverage(self, covered: UnitInterval) -> Result<UnitInterval, DrawError> {
+        (self.precision.half_float_rounding())
+            .map_or(Ok(covered), |rounding| rounding.quantize_coverage(covered))
+    }
+
+    pub(super) fn fragment(
+        self,
+        source: WorkingPixel,
+        covered: UnitInterval,
+    ) -> Result<(WorkingPixel, UnitInterval), DrawError> {
+        Ok((self.store(source)?, self.coverage(covered)?))
     }
 
     pub(crate) fn fill(
@@ -132,7 +143,10 @@ impl Painter<'_> {
     ) -> Result<(), DrawError> {
         let shading = PixelShading {
             source_at: |x, y| source_at(pixel_center(x), pixel_center(y)),
-            blend: |source, pixel, covered| op.blend_over(source, pixel, covered),
+            blend: |source, pixel, covered| {
+                let (source, covered) = self.fragment(source, covered)?;
+                Ok(op.blend_over(source, pixel, covered))
+            },
         };
         self.draw_shaded(image, op, shapes, area, &shading)
     }
@@ -147,7 +161,7 @@ impl Painter<'_> {
     ) -> Result<(), DrawError>
     where
         Source: Fn(u32, u32) -> Result<WorkingPixel, DrawError>,
-        Blend: Fn(WorkingPixel, WorkingPixel, UnitInterval) -> WorkingPixel,
+        Blend: Fn(WorkingPixel, WorkingPixel, UnitInterval) -> Result<WorkingPixel, DrawError>,
     {
         match op.shape() {
             PrimitiveShape::Glyphs(glyphs) => {
@@ -155,11 +169,7 @@ impl Painter<'_> {
             }
             _ => self.draw_covered(image, op, shapes, area, |x, y, pixel, covered| {
                 let source = (shading.source_at)(x, y)?;
-                Ok((shading.blend)(
-                    source,
-                    pixel,
-                    UnitInterval::clamped(covered)?,
-                ))
+                (shading.blend)(source, pixel, UnitInterval::clamped(covered)?)
             }),
         }
     }
@@ -213,8 +223,10 @@ impl Painter<'_> {
                     let tinted = tint.map_or(backdrop, |tint| {
                         BlendMode::SrcOver.apply_full(tint, backdrop)
                     });
+                    let (tinted, covered) =
+                        self.fragment(tinted, UnitInterval::clamped(covered)?)?;
                     let pixel = image.pixel_mut(x, y);
-                    *pixel = self.store(BlendMode::Src.apply(tinted, *pixel, covered))?;
+                    *pixel = self.store(BlendMode::Src.apply(tinted, *pixel, covered.get()))?;
                 }
             }
         }
@@ -268,16 +280,19 @@ impl Painter<'_> {
         for y in range.rows.clone() {
             let clip_row = clip.as_ref().map(|clip| clip.row(y));
             for x in range.columns.clone() {
-                let layer = blurred
-                    .as_ref()
-                    .map_or_else(|| source.pixel(x, y), |blurred| blurred.pixel(x, y));
+                let layer = self.store(
+                    blurred
+                        .as_ref()
+                        .map_or_else(|| source.pixel(x, y), |blurred| blurred.pixel(x, y)),
+                )?;
                 let pixel = destination.pixel_mut(x, y);
                 let group = composite.group;
                 let drawn =
                     (group.layer()).composite(group.blend(), group.opacity(), layer, *pixel);
-                let clipped = clip_row
-                    .as_ref()
-                    .map_or(drawn, |row| pixel.lerp(drawn, row.at(x)));
+                let clipped = clip_row.as_ref().map_or(Ok(drawn), |row| {
+                    let covered = self.coverage(UnitInterval::clamped(row.at(x))?)?;
+                    Ok::<_, DrawError>(pixel.lerp(drawn, covered.get()))
+                })?;
                 *pixel = self.store(clipped)?;
             }
         }
