@@ -162,3 +162,5 @@ fn a_frame_of_one_solid_rect_builds_only_the_pipeline_it_draws_with()
     assert_eq!(parsed, HashSet::from([ShaderProgram::Draw]));
     Ok(())
 }
+
+mod registered_programs;

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::next_step_after;
-use crate::shader::ShaderBinding;
+use crate::shader::{ShaderBinding, StageInterface};
 use crate::{
     ColorFormat, DescriptorKind, DescriptorSetLayout, Device, DeviceFeature, Error, PipelineCache,
-    RenderPass, ShaderModule, ShaderStage, ShaderStages,
+    RenderPass, ShaderModule, ShaderStage, ShaderStages, ValidatedShaderWords,
 };
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -232,6 +232,14 @@ impl PipelineLayout {
         &self.push_constants
     }
 
+    pub fn require_shaders(
+        &self,
+        vertex: &ValidatedShaderWords,
+        fragment: &ValidatedShaderWords,
+    ) -> Result<(), PipelineError> {
+        require_interface(self, vertex.stage_interface(), fragment.stage_interface())
+    }
+
     fn require_binding(
         &self,
         stage: ShaderStage,
@@ -282,7 +290,11 @@ impl GraphicsPipeline {
         device.require_same_device(spec.vertex.device())?;
         device.require_same_device(spec.fragment.device())?;
         device.require_same_device(spec.cache.device())?;
-        require_interface(layout, spec.vertex, spec.fragment)?;
+        require_interface(
+            layout,
+            spec.vertex.stage_interface(),
+            spec.fragment.stage_interface(),
+        )?;
         let blend = spec
             .blend
             .map_or_else(vk::PipelineColorBlendAttachmentState::default, |blend| {
@@ -533,30 +545,29 @@ fn exceeds(count: usize, maximum: u32) -> bool {
 
 fn require_interface(
     layout: &PipelineLayout,
-    vertex: &ShaderModule,
-    fragment: &ShaderModule,
+    vertex: StageInterface<'_>,
+    fragment: StageInterface<'_>,
 ) -> Result<(), PipelineError> {
-    for (expected, module) in [
+    for (expected, shader) in [
         (ShaderStage::Vertex, vertex),
         (ShaderStage::Fragment, fragment),
     ] {
-        let actual = module.stage();
+        let actual = shader.stage;
         if actual != expected {
             return Err(PipelineError::Stage { expected, actual });
         }
-        let interface = module.interface();
-        for used in &interface.bindings {
+        for used in &shader.interface.bindings {
             layout.require_binding(actual, *used)?;
         }
-        if let Some(size) = interface.push_constant_size {
+        if let Some(size) = shader.interface.push_constant_size {
             layout.require_push_constants(actual, size)?;
         }
     }
-    if let Some(location) = vertex.interface().inputs.first() {
+    if let Some(location) = vertex.interface.inputs.first() {
         return Err(PipelineError::VertexInput(*location));
     }
-    let unwritten = (fragment.interface().inputs)
-        .difference(&vertex.interface().outputs)
+    let unwritten = (fragment.interface.inputs)
+        .difference(&vertex.interface.outputs)
         .next();
     unwritten.map_or(Ok(()), |location| {
         Err(PipelineError::FragmentInput(*location))

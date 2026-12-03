@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::programs::Program;
+use crate::programs::{Program, ShaderProgram};
 use lavashell_vulkan::{
-    Blend, GraphicsPipeline, GraphicsPipelineSpec, ImageSamplerPair, PipelineCache, PipelineLayout,
-    RenderPass, ShaderModule, ShaderStage,
+    Blend, Device, GraphicsPipeline, GraphicsPipelineSpec, ImageSamplerPair, PipelineCache,
+    PipelineLayout, RenderPass, ShaderModule, ShaderStage, ValidatedShaderWords,
 };
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
-#[derive(Clone, Copy)]
-pub(crate) enum FragmentWords {
-    Separate,
-    Combining(ImageSamplerPair),
+pub(crate) struct ValidatedProgram {
+    program: ShaderProgram,
+    vertex_entry: &'static str,
+    vertex: ValidatedShaderWords,
+    fragments: HashMap<&'static str, ValidatedShaderWords>,
+}
+
+pub(crate) enum ProgramWords {
+    Separate(Program),
+    Combining(Program, ImageSamplerPair),
+    Validated(Arc<ValidatedProgram>),
 }
 
 #[derive(Clone, Copy)]
@@ -24,22 +31,76 @@ pub(crate) struct PipelineShape<'shape> {
 }
 
 pub(crate) struct ProgramModules {
-    program: Program,
-    fragment_words: FragmentWords,
+    words: ProgramWords,
     vertex: ShaderModule,
     fragments: HashMap<&'static str, ShaderModule>,
 }
 
-impl ProgramModules {
+impl ValidatedProgram {
     pub(crate) fn new(
-        cache: &PipelineCache,
-        program: Program,
-        fragment_words: FragmentWords,
-    ) -> Result<Self, VulkanDrawError> {
-        let vertex = program.stage(cache.device(), ShaderStage::Vertex, program.vertex_entry())?;
-        Ok(Self {
+        program: ShaderProgram,
+        vertex_entry: &'static str,
+        vertex: ValidatedShaderWords,
+        fragments: HashMap<&'static str, ValidatedShaderWords>,
+    ) -> Self {
+        Self {
             program,
-            fragment_words,
+            vertex_entry,
+            vertex,
+            fragments,
+        }
+    }
+
+    fn vertex_module(&self, device: &Arc<Device>) -> Result<ShaderModule, VulkanDrawError> {
+        ShaderModule::new(device, &self.vertex)
+            .map_err(VulkanDrawError::compile(self.program, self.vertex_entry))
+    }
+
+    fn fragment_module(
+        &self,
+        device: &Arc<Device>,
+        entry_point: &'static str,
+    ) -> Result<ShaderModule, VulkanDrawError> {
+        let words =
+            (self.fragments.get(entry_point)).ok_or(VulkanDrawError::UncheckedEntryPoint {
+                program: self.program,
+                entry_point,
+            })?;
+        ShaderModule::new(device, words)
+            .map_err(VulkanDrawError::compile(self.program, entry_point))
+    }
+}
+
+impl ProgramWords {
+    fn vertex_module(&self, device: &Arc<Device>) -> Result<ShaderModule, VulkanDrawError> {
+        match self {
+            Self::Separate(program) | Self::Combining(program, _) => {
+                program.stage(device, ShaderStage::Vertex, program.vertex_entry())
+            }
+            Self::Validated(validated) => validated.vertex_module(device),
+        }
+    }
+
+    fn fragment_module(
+        &self,
+        device: &Arc<Device>,
+        entry_point: &'static str,
+    ) -> Result<ShaderModule, VulkanDrawError> {
+        match self {
+            Self::Separate(program) => program.stage(device, ShaderStage::Fragment, entry_point),
+            Self::Combining(program, pair) => {
+                program.fragment_combining(device, entry_point, *pair)
+            }
+            Self::Validated(validated) => validated.fragment_module(device, entry_point),
+        }
+    }
+}
+
+impl ProgramModules {
+    pub(crate) fn new(cache: &PipelineCache, words: ProgramWords) -> Result<Self, VulkanDrawError> {
+        let vertex = words.vertex_module(cache.device())?;
+        Ok(Self {
+            words,
             vertex,
             fragments: HashMap::new(),
         })
@@ -53,15 +114,7 @@ impl ProgramModules {
         let fragment = match self.fragments.entry(shape.entry) {
             Entry::Occupied(compiled) => compiled.into_mut(),
             Entry::Vacant(missing) => {
-                let device = cache.device();
-                missing.insert(match self.fragment_words {
-                    FragmentWords::Separate => {
-                        (self.program).stage(device, ShaderStage::Fragment, shape.entry)?
-                    }
-                    FragmentWords::Combining(pair) => {
-                        (self.program).fragment_combining(device, shape.entry, pair)?
-                    }
-                })
+                missing.insert(self.words.fragment_module(cache.device(), shape.entry)?)
             }
         };
         let spec = GraphicsPipelineSpec {

@@ -62,6 +62,12 @@ pub(crate) struct ShaderInterface {
     pub(crate) outputs: BTreeSet<u32>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct StageInterface<'shader> {
+    pub(crate) stage: ShaderStage,
+    pub(crate) interface: &'shader ShaderInterface,
+}
+
 pub struct ValidatedShaderWords {
     words: Vec<u32>,
     stage: ShaderStage,
@@ -146,6 +152,13 @@ impl ValidatedShaderWords {
         &self.words
     }
 
+    pub(crate) fn stage_interface(&self) -> StageInterface<'_> {
+        StageInterface {
+            stage: self.stage,
+            interface: &self.interface,
+        }
+    }
+
     pub fn combine_image_sampler(mut self, pair: ImageSamplerPair) -> Result<Self, ShaderError> {
         let combine = |error| ShaderError::CombineSampler(error);
         self.interface.combine(pair).map_err(combine)?;
@@ -194,8 +207,11 @@ impl ShaderModule {
         self.stage
     }
 
-    pub(crate) fn interface(&self) -> &ShaderInterface {
-        &self.interface
+    pub(crate) fn stage_interface(&self) -> StageInterface<'_> {
+        StageInterface {
+            stage: self.stage,
+            interface: &self.interface,
+        }
     }
 
     pub(crate) fn stage_info(&self) -> vk::PipelineShaderStageCreateInfo<'_> {

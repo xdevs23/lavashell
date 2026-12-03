@@ -9,7 +9,7 @@ use lavashell_draw::{
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_ids::IdsExhausted;
-use lavashell_vulkan::{ColorFormat, ExternalSampling, ImageFormat};
+use lavashell_vulkan::{ColorFormat, ExternalSampling, ImageFormat, PipelineError};
 use std::num::TryFromIntError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +64,22 @@ pub enum VulkanDrawError {
         entry_point: &'static str,
         #[source]
         source: lavashell_vulkan::Error,
+    },
+    #[error(
+        "the {entry_point} entry point of the {program:?} program was not checked when the backend started"
+    )]
+    UncheckedEntryPoint {
+        program: ShaderProgram,
+        entry_point: &'static str,
+    },
+    #[error(
+        "the {entry_point} entry point of the {program:?} program does not fit the pipeline layout it is drawn with"
+    )]
+    ProgramInterface {
+        program: ShaderProgram,
+        entry_point: &'static str,
+        #[source]
+        source: PipelineError,
     },
     #[error("{value:?} is outside the integer range Vulkan uses")]
     OutOfRange {
@@ -142,6 +158,17 @@ impl VulkanDrawError {
         }
     }
 
+    pub(crate) const fn compile(
+        program: ShaderProgram,
+        entry_point: &'static str,
+    ) -> impl Fn(lavashell_vulkan::Error) -> Self {
+        move |source| Self::CompileProgram {
+            program,
+            entry_point,
+            source,
+        }
+    }
+
     pub(crate) fn range(value: CountedValue) -> impl Fn(TryFromIntError) -> Self {
         move |source| Self::OutOfRange { value, source }
     }
@@ -154,6 +181,8 @@ impl NamesNextStep for VulkanDrawError {
             Self::GlyphAtlasFull(full) => full.next_step(),
             Self::ReadPrograms(failure) => failure.next_step(),
             Self::ParseProgram { .. }
+            | Self::UncheckedEntryPoint { .. }
+            | Self::ProgramInterface { .. }
             | Self::OutOfRange { .. }
             | Self::TooLarge { .. }
             | Self::BlurWithoutScratch

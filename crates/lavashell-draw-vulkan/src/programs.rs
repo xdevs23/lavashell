@@ -109,6 +109,13 @@ impl ExternalBrushing {
 }
 
 impl ProgramBrushing {
+    pub(crate) const fn of_input(input: ProgramInput) -> &'static [Self] {
+        match input {
+            ProgramInput::Absent => &[Self::Covered],
+            ProgramInput::Image => &[Self::Shape, Self::GlyphMask],
+        }
+    }
+
     pub(crate) const fn blend(self) -> BlendMode {
         match self {
             Self::Shape | Self::GlyphMask => BlendMode::Src,
@@ -279,15 +286,10 @@ impl Program {
         &self,
         entry_point: &'static str,
     ) -> impl Fn(lavashell_vulkan::Error) -> VulkanDrawError {
-        let program = self.program;
-        move |source| VulkanDrawError::CompileProgram {
-            program,
-            entry_point,
-            source,
-        }
+        VulkanDrawError::compile(self.program, entry_point)
     }
 
-    fn words(
+    pub(crate) fn words(
         &self,
         stage: ShaderStage,
         entry_point: &'static str,
