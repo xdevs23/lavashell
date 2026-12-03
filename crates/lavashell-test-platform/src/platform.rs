@@ -5,6 +5,7 @@ use crate::{Error, FrameCapture, HostScript, RecordedFrames};
 use lavashell_platform::{
     Capability, Connection, HeadlessRendererBackend, HostFacts, OutputId, Platform, PlatformLinks,
 };
+use lavashell_store::Store;
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::sync::{Arc, mpsc};
@@ -16,6 +17,11 @@ pub struct ScriptedHost {
     pub(crate) recorded: mpsc::Sender<RecordedFrames>,
 }
 
+pub struct ScriptedSetup {
+    pub host: ScriptedHost,
+    pub registered: Store,
+}
+
 pub struct TestPlatform<B> {
     clock: VirtualClock,
     host: ScriptedHost,
@@ -23,15 +29,17 @@ pub struct TestPlatform<B> {
 }
 
 impl<B: HeadlessRendererBackend> Platform for TestPlatform<B> {
-    type Setup = ScriptedHost;
+    type Setup = ScriptedSetup;
     type Error = Error;
     type Backend = B;
     type Control = FrameCapture;
 
-    fn connect(host: ScriptedHost) -> Result<Connection<Self>, Error> {
+    fn connect(
+        ScriptedSetup { host, registered }: ScriptedSetup,
+    ) -> Result<Connection<Self>, Error> {
         let clock = VirtualClock::default();
         Ok(Connection {
-            backend: B::create(),
+            backend: B::create(registered),
             host: HostFacts {
                 outputs: vec![OUTPUT],
                 reports_presentation: true,

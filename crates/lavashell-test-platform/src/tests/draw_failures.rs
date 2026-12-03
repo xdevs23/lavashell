@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{SIXTY_HERTZ, TestResult, app};
-use crate::{HostBackend, HostScript, TestPlatform};
+use crate::{HostBackend, HostScript, ScriptedSetup, TestPlatform};
 use lavashell_core::gradient::{Gradient, GradientKind};
 use lavashell_core::prelude::{Density, DpExt, Modifier, Point, Rect, Size};
 use lavashell_renderer::{DrawFailure, DrawFailures};
@@ -31,8 +31,11 @@ fn a_frame_report_counts_the_draws_the_renderer_left_out_of_the_frame() -> TestR
     });
     let script = HostScript::new(Density::ONE).record_until_rest(SIXTY_HERTZ);
 
-    let (ran, frames) =
-        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
+            ScriptedSetup { host, registered }
+        })
+    });
     ran?;
     let _frames_recorded_by_the_script = frames?;
 

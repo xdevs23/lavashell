@@ -27,6 +27,7 @@ use lavashell_core::view::View;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{Capability, PlatformLinks, RenderedPlatform};
 use lavashell_renderer::SystemFonts;
+use lavashell_store::Store;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
@@ -175,24 +176,31 @@ where
 
 pub fn run<P: RenderedPlatform>(
     app: App,
-    system_fonts: SystemFonts,
-    platform_setup: P::Setup,
+    registered: Store,
+    platform_setup: impl FnOnce(Store) -> P::Setup,
 ) -> Result<(), RunError<P>> {
-    run_with_backend::<P>(app, system_fonts, platform_setup, convert::identity)
+    run_with_backend::<P>(app, registered, platform_setup, convert::identity)
 }
 
 pub fn run_with_backend<P: RenderedPlatform>(
     app: App,
-    system_fonts: SystemFonts,
-    platform_setup: P::Setup,
+    mut registered: Store,
+    platform_setup: impl FnOnce(Store) -> P::Setup,
     configure_backend: impl FnOnce(P::Backend) -> P::Backend,
 ) -> Result<(), RunError<P>> {
     logging::install_default_logger();
+    app.register_shaders(&mut registered);
     let setup = app.into_setup();
     if !setup.has_surfaces() {
         return Err(RunError::NoSurfaces);
     }
-    drive::<P>(setup, system_fonts, platform_setup, configure_backend)
+    let system_fonts = SystemFonts::registered_in(&registered);
+    drive::<P>(
+        setup,
+        system_fonts,
+        platform_setup(registered),
+        configure_backend,
+    )
 }
 
 pub(crate) fn drive<P: RenderedPlatform>(

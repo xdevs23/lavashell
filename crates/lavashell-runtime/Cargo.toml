@@ -23,6 +23,7 @@ lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
 lavashell-platform.workspace = true
 lavashell-renderer.workspace = true
+lavashell-store.workspace = true
 log.workspace = true
 num-traits.workspace = true
 rustix = { workspace = true, features = ["event", "time"] }
@@ -33,5 +34,4 @@ unicode-segmentation.workspace = true
 accesskit_consumer.workspace = true
 icu_locale_core.workspace = true
 lavashell-platform = { workspace = true, features = ["test-support"] }
-lavashell-store.workspace = true
 lavashell-test-fixtures.workspace = true

@@ -53,6 +53,7 @@ thiserror = { workspace = true, optional = true }
 
 [dev-dependencies]
 lavashell-renderer = { workspace = true, features = ["test-support"] }
+thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 lavashell-actor.workspace = true

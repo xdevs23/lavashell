@@ -7,6 +7,7 @@ use lavashell_core::prelude::{
 };
 use lavashell_core::scene::tree::ApplyError;
 use lavashell_draw::ReadbackPixels;
+use lavashell_draw_fonts::SystemFonts;
 use lavashell_platform::SurfaceAlpha;
 use lavashell_renderer::test_surfaces::grayscale_text;
 use lavashell_renderer::{Fonts, FrameTiming};
@@ -86,9 +87,11 @@ fn filled(brush: Brush) -> Result<SceneSnapshot, ApplyError> {
 
 #[test]
 fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<(), TestError> {
-    let backend = HostBackend::create().ok_or(TestError::NoBackend)?;
+    let registered = crate::registered_store();
+    let fonts = Fonts::new(SystemFonts::registered_in(&registered));
+    let backend = HostBackend::create(registered).ok_or(TestError::NoBackend)?;
     let setup = RendererSetup {
-        fonts: Fonts::new(crate::system_fonts()),
+        fonts,
         text: grayscale_text(),
         painter: None,
         frame_timing: FrameTiming::Off,

@@ -98,6 +98,8 @@ pub(crate) enum TestError {
     Outline(#[from] lavashell_renderer::OutlineError),
     #[error("a scene could not be built")]
     Scene(#[from] lavashell_core::scene::tree::ApplyError),
+    #[error("the drawing library refused the registered programs")]
+    Programs(#[from] lavashell_draw::ProgramRegisteredTwice),
     #[error("the renderer stopped")]
     RendererStopped(#[from] RendererStopped),
     #[error("a painter could not be created")]

@@ -10,6 +10,7 @@ use crate::test_host::{
     run_scripted_on, run_unreachable, runtime_setup, surface_requests, window,
 };
 use crate::test_renderer::{TestBackend, TestRendererError};
+use lavashell_core::effects::{ShaderFillId, SourceFilterId};
 use lavashell_core::focus_grab::FocusGrab;
 use lavashell_core::frame::{FrameStage, FrameTime, PresentationFlags};
 use lavashell_core::geometry::{Size, Viewport};
@@ -18,6 +19,9 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::DpExt;
 use lavashell_core::window::{
     WindowCapabilities, WindowControl, WindowRequest, WindowRequestRefusal, WindowState,
+};
+use lavashell_draw::{
+    Program, ProgramBodies, ProgramLayer, ReadsCoverage, ReadsLayer, WorkingPixel,
 };
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
@@ -74,9 +78,68 @@ fn a_panel_on_a_platform_without_panels_ends_the_run_before_the_platform_serves(
 fn an_app_without_a_surface_fails_before_the_platform_connects() {
     let app = App::new().facts(lavashell_test_fixtures::facts());
     assert!(matches!(
-        run::<StandIn>(app, SystemFonts::default(), Scenario::Unreachable),
+        run::<StandIn>(app, Store::default(), |_never_connected| {
+            Scenario::Unreachable
+        }),
         Err(RunError::NoSurfaces)
     ));
+}
+
+struct Shimmer;
+
+impl Program for Shimmer {
+    type Parameters = [f32; 4];
+    type Element = ();
+    type Reads = ReadsCoverage;
+}
+
+struct Veil;
+
+impl Program for Veil {
+    type Parameters = [f32; 1];
+    type Element = ();
+    type Reads = ReadsLayer;
+}
+
+#[test]
+fn a_run_hands_the_platform_the_programs_of_the_shaders_of_the_app() -> TestResult {
+    let mut app = App::new()
+        .facts(lavashell_test_fixtures::facts())
+        .shader_fill(
+            ShaderFillId(1),
+            ProgramBodies::<Shimmer> {
+                wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return vec4<f32>(program_parameter(1u)); }",
+                reference: |&[_phase, alpha, _width, _height], _no_elements, _site| {
+                    WorkingPixel::new([f64::from(alpha); 4])
+                },
+            },
+            |_parameters_are_not_decoded, _size| Ok([0.0; 4]),
+        )
+        .source_filter(
+            SourceFilterId(2),
+            ProgramBodies::<Veil> {
+                wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return program_input() * program_parameter(0u); }",
+                reference: |&[amount], _no_elements, site| {
+                    let input = site.input().channels();
+                    WorkingPixel::new(input.map(|channel| channel * f64::from(amount)))
+                },
+            },
+            |_parameters_are_not_decoded| Ok([0.0]),
+        );
+    app.window(Window::new("window", "test.app"), |_| {})?;
+    let mut handed = None;
+    let ran = run::<StandIn>(app, Store::default(), |registered| {
+        handed = Some(ProgramLayer::registered_in(&registered));
+        Scenario::Unreachable
+    });
+    assert!(matches!(
+        ran,
+        Err(RunError::Platform(StandInError::Unreachable))
+    ));
+    let programs = handed.ok_or(TestError::Missing("the store handed to the platform"))??;
+    assert!(programs.contains::<Shimmer>());
+    assert!(programs.contains::<Veil>());
+    Ok(())
 }
 
 #[test]
@@ -402,9 +465,12 @@ fn the_backend_that_the_app_configures_is_the_one_the_renderer_starts() -> TestR
         }),
         log,
     };
-    run_with_backend::<StandIn>(app, SystemFonts::default(), scenario, |_unconfigured| {
-        TestBackend::noticing_start(start_notice)
-    })?;
+    run_with_backend::<StandIn>(
+        app,
+        Store::default(),
+        |_programs_without_a_painter| scenario,
+        |_unconfigured| TestBackend::noticing_start(start_notice),
+    )?;
     assert_eq!(starts.try_iter().count(), 1);
     Ok(())
 }

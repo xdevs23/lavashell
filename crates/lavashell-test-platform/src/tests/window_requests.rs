@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{APP_ID, KEY_A_SERIAL, KEYBOARD, SIXTY_HERTZ, TestResult, app, key_a};
-use crate::{HostBackend, HostScript, TestPlatform};
+use crate::{HostBackend, HostScript, ScriptedSetup, TestPlatform};
 use lavashell_core::geometry::Point;
 use lavashell_core::keyboard::{Key, KeyStroke};
 use lavashell_core::prelude::{ContextRequest, Density, DpExt, Modifier};
@@ -69,8 +69,11 @@ fn a_maximize_comes_back_as_a_configure_and_a_minimize_is_recorded() -> TestResu
         vec![WindowRequest::SetMaximized(true), WindowRequest::Minimize]
     })?;
     let script = typing_one_key().record_until_rest(SIXTY_HERTZ);
-    let (ran, frames) =
-        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
+            ScriptedSetup { host, registered }
+        })
+    });
     ran?;
     let maximized = (window.borrow().as_ref()).map(|window| window.state().maximized);
     assert_eq!(maximized, Some(true));
@@ -93,8 +96,11 @@ fn each_fullscreen_request_flips_the_state_of_the_window() -> TestResult {
     let script = (typing_one_key().record_until_rest(SIXTY_HERTZ))
         .report(key_a())
         .record_until_rest(SIXTY_HERTZ);
-    let (ran, _frames) =
-        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
+    let (ran, _frames) = script.serve(|host| {
+        run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
+            ScriptedSetup { host, registered }
+        })
+    });
     ran?;
     assert_eq!(*seen.borrow(), [false, true]);
     let fullscreen = (window.borrow().as_ref()).map(|window| window.state().fullscreen);
@@ -116,8 +122,11 @@ fn a_right_click_opens_the_window_menu_with_the_serial_of_its_press() -> TestRes
         ui.spacer(100.dp(), 100.dp(), Modifier::new().on_context(open_menu));
     })?;
     let script = pressing(PointerButton::Secondary, at);
-    let (ran, frames) =
-        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
+            ScriptedSetup { host, registered }
+        })
+    });
     ran?;
     let menu = WindowControlRequest::ShowMenu {
         surface: SURFACE,
@@ -135,8 +144,11 @@ fn the_test_platform_records_the_move_started_by_a_press_in_a_drag_region() -> T
         ui.spacer(100.dp(), 100.dp(), whole_window);
     })?;
     let script = pressing(PointerButton::Primary, Point::new(21.dp(), 23.dp()));
-    let (ran, frames) =
-        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
+            ScriptedSetup { host, registered }
+        })
+    });
     ran?;
     let begin_move = WindowControlRequest::BeginMove {
         surface: SURFACE,
@@ -156,8 +168,11 @@ fn the_test_platform_records_the_resize_started_by_a_press_in_the_window_frame_m
         ui.spacer(100.dp(), 100.dp(), frame);
     })?;
     let script = pressing(PointerButton::Primary, Point::new(21.dp(), 23.dp()));
-    let (ran, frames) =
-        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
+            ScriptedSetup { host, registered }
+        })
+    });
     ran?;
     let begin_resize = WindowControlRequest::BeginResize {
         surface: SURFACE,
@@ -172,8 +187,11 @@ fn the_test_platform_records_the_resize_started_by_a_press_in_the_window_frame_m
 fn a_window_menu_requested_from_a_key_opens_with_the_serial_of_the_key_press() -> TestResult {
     let at = Point::new(1.dp(), 1.dp());
     let (app, _window) = app_requesting_on_each_key(move |_| vec![WindowRequest::ShowMenu(at)])?;
-    let (ran, frames) = typing_one_key()
-        .serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
+    let (ran, frames) = typing_one_key().serve(|host| {
+        run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
+            ScriptedSetup { host, registered }
+        })
+    });
     ran?;
     let menu = WindowControlRequest::ShowMenu {
         surface: SURFACE,
@@ -220,8 +238,11 @@ fn alt_and_space_open_the_window_menu_once_at_the_corner_of_the_frame_with_the_s
         })
         .report(space(KeyAction::Pressed(serial)))
         .report(space(KeyAction::Repeated));
-    let (ran, frames) =
-        script.serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
+            ScriptedSetup { host, registered }
+        })
+    });
     ran?;
     let menu = WindowControlRequest::ShowMenu {
         surface: SURFACE,

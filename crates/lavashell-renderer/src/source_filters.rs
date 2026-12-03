@@ -30,7 +30,7 @@ impl SourceFilters {
     }
 }
 
-pub fn register_source_filter<P: Program<Reads = ReadsLayer>>(
+pub(crate) fn register_source_filter<P: Program<Reads = ReadsLayer>>(
     registered: &mut Store,
     id: SourceFilterId,
     decode: fn(&[f64]) -> Result<P::Parameters, DrawError>,

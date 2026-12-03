@@ -36,7 +36,7 @@ impl ShaderFills {
     }
 }
 
-pub fn register_shader_fill<P: Program<Reads = ReadsCoverage>>(
+pub(crate) fn register_shader_fill<P: Program<Reads = ReadsCoverage>>(
     registered: &mut Store,
     id: ShaderFillId,
     decode: fn(&[f64], Size) -> Result<P::Parameters, DrawError>,

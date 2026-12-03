@@ -8,6 +8,7 @@ use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::PathData;
+use lavashell_store::Store;
 use std::convert::Infallible;
 use std::marker::PhantomData;
 use std::time::Duration;
@@ -18,7 +19,7 @@ pub struct NoBackend<Surface = (), Streams = ()> {
 }
 
 impl HeadlessRendererBackend for NoBackend {
-    fn create() -> Option<Self> {
+    fn create(_registered: Store) -> Option<Self> {
         None
     }
 

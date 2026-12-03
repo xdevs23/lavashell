@@ -12,9 +12,9 @@ use lavashell_core::ui::Ui;
 use lavashell_platform::{
     Backend, Capability, Connection, HostFacts, NoBackend, Platform, PlatformLinks, Reports,
 };
-use lavashell_renderer::SystemFonts;
 use lavashell_runtime::window::Window;
 use lavashell_runtime::{App, RunError, SetupError};
+use lavashell_store::Store;
 use std::collections::BTreeSet;
 use std::sync::mpsc;
 use std::thread;
@@ -217,8 +217,9 @@ fn run_phone_and_car(car_timing: CarTiming) -> Result<Observed, InRuntimeError> 
     let car_window = Window::new("car", "test.car").fullscreen_on(car.output());
     observed_window(&mut app, car_window, ScreenName::Car, sender)?;
     let driver = thread::spawn(move || drive(phone, car, &car_timing, &timeline, &seen));
-    let ran = host
-        .serve(|link| lavashell_runtime::run::<RuntimeAosp>(app, SystemFonts::default(), link))?;
+    let ran = host.serve(|link| {
+        lavashell_runtime::run::<RuntimeAosp>(app, Store::default(), |_no_painter_reads_it| link)
+    })?;
     let observed = driver
         .join()
         .map_err(|_panic| InRuntimeError::DriverPanicked)?;

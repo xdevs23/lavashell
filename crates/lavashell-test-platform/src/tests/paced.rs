@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{TestResult, app, growing_bar, observed_times, recorded_times};
 use crate::linux_key_code::convert_to_linux_key_code;
-use crate::{Error, FrameInterval, HostBackend, HostScript, Pace, PacedLinks, TestPlatform};
+use crate::{
+    Error, FrameInterval, HostBackend, HostScript, Pace, PacedLinks, ScriptedSetup, TestPlatform,
+};
 use lavashell_core::keyboard::Key;
 use lavashell_core::prelude::{Density, constant};
 use lavashell_core::surface::SurfaceId;
@@ -87,8 +89,11 @@ fn paced_play_without_steps_follows_the_deadlines_until_the_run_rests() -> TestR
 #[test]
 fn frames_that_keep_arriving_at_an_unchanged_time_fail_paced_play() -> TestResult {
     let app = app(|_| {})?.on_frame(|_| {});
-    let (ran, _frames_before_the_failure) = paced(PacedLinks::default())
-        .serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
+    let (ran, _frames_before_the_failure) = paced(PacedLinks::default()).serve(|host| {
+        run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
+            ScriptedSetup { host, registered }
+        })
+    });
     assert!(matches!(ran, Err(RunError::Platform(Error::NoRest { time })) if time.is_zero()));
     Ok(())
 }
@@ -111,8 +116,11 @@ fn paced_play_reports_the_keys_that_the_steps_press_through_the_pace() -> TestRe
             }
             pressing.pace.publish(Pace::Finished);
         });
-    let (ran, _frames_of_the_empty_window) = paced(links)
-        .serve(|host| run::<TestPlatform<HostBackend>>(app, crate::system_fonts(), host));
+    let (ran, _frames_of_the_empty_window) = paced(links).serve(|host| {
+        run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
+            ScriptedSetup { host, registered }
+        })
+    });
     ran?;
     pressed.replace(Ok(()))?;
     let [enter, space] = [Key::Enter, Key::Space].map(convert_to_linux_key_code);

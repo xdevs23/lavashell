@@ -31,6 +31,15 @@ pub use selected::*;
 
 pub type RunError = lavashell_runtime::RunError<Platform>;
 
+pub mod shaders {
+    pub use lavashell_core::effects::{ShaderFill, ShaderFillId, SourceFilter, SourceFilterId};
+    pub use lavashell_draw::{
+        CoverageSite, DrawError, Pod, Program, ProgramBodies, ProgramId, ProgramReads, ProgramSite,
+        ReadsCoverage, ReadsLayer, ReferenceBody, VectorPoint, WorkingPixel, Zeroable,
+        narrow_f64_to_f32,
+    };
+}
+
 pub mod prelude {
     pub use crate::Platform;
     pub use lavashell_components::{

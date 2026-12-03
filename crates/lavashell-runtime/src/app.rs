@@ -14,7 +14,9 @@ use crate::view_actions::{ActionQueue, ViewActions};
 use crate::view_messages::{MessageSender, ViewMessages};
 use crate::watches::Watches;
 use crate::window::Window;
+use lavashell_core::effects::{ShaderFillId, SourceFilterId};
 use lavashell_core::frame::FrameTime;
+use lavashell_core::geometry::Size;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::output::{MonitorInfo, OutputInfo};
 use lavashell_core::platform::PlatformFacts;
@@ -24,7 +26,9 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{DragEvent, DropAcceptance};
 use lavashell_core::ui::Ui;
 use lavashell_core::view::{ComponentFailure, InputEvent, View};
-use lavashell_renderer::{DamageMode, Fonts, FrameTiming, Painter};
+use lavashell_draw::{DrawError, Program, ProgramBodies, ReadsCoverage, ReadsLayer};
+use lavashell_renderer::{DamageMode, Fonts, FrameTiming, Painter, Shaders};
+use lavashell_store::Store;
 use std::time::Duration;
 
 mod error;
@@ -33,6 +37,7 @@ pub use error::SetupError;
 
 pub struct App {
     setup: RuntimeSetup,
+    shaders: Shaders,
 }
 
 impl Default for App {
@@ -183,7 +188,10 @@ impl App {
             drags: Drags::new(&watches),
             watches,
         };
-        Self { setup }
+        Self {
+            setup,
+            shaders: Shaders::default(),
+        }
     }
 
     #[must_use]
@@ -199,6 +207,32 @@ impl App {
     ) -> Self {
         self.setup.renderer.register_fonts = Box::new(register);
         self
+    }
+
+    #[must_use]
+    pub fn shader_fill<P: Program<Reads = ReadsCoverage>>(
+        mut self,
+        id: ShaderFillId,
+        bodies: ProgramBodies<P>,
+        decode: fn(&[f64], Size) -> Result<P::Parameters, DrawError>,
+    ) -> Self {
+        self.shaders.add_fill(id, bodies, decode);
+        self
+    }
+
+    #[must_use]
+    pub fn source_filter<P: Program<Reads = ReadsLayer>>(
+        mut self,
+        id: SourceFilterId,
+        bodies: ProgramBodies<P>,
+        decode: fn(&[f64]) -> Result<P::Parameters, DrawError>,
+    ) -> Self {
+        self.shaders.add_source_filter(id, bodies, decode);
+        self
+    }
+
+    pub(crate) fn register_shaders(&self, registered: &mut Store) {
+        self.shaders.register_into(registered);
     }
 
     #[must_use]

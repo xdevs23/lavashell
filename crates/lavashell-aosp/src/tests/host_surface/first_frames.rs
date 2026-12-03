@@ -21,11 +21,11 @@ use lavashell_platform::{
     Platform, PlatformLinks, PresentFrame, Reattach, RendererBackend, RendererSetup, Reports,
     StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
-use lavashell_renderer::SystemFonts;
 use lavashell_renderer_vulkan::VulkanWindow;
 use lavashell_runtime::view_messages::{self, MessageSender};
 use lavashell_runtime::window::Window;
 use lavashell_runtime::{App, RunError, SetupError};
+use lavashell_store::Store;
 use rustix::io::Errno;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
@@ -402,7 +402,10 @@ fn run_phone(
             drawn_into,
             display_frames,
         };
-        let ran = lavashell_runtime::run::<DrawnAosp>(app, SystemFonts::default(), setup);
+        let ran =
+            lavashell_runtime::run::<DrawnAosp>(app, Store::default(), |_no_painter_reads_it| {
+                setup
+            });
         (ran, activity_thread)
     })?;
     let launched = activity_thread

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{register_shader_fill, register_source_filter};
+use crate::shader_fills::register_shader_fill;
+use crate::source_filters::register_source_filter;
 use lavashell_core::prelude::{ShaderFillId, Size, SourceFilterId};
 use lavashell_draw::{
     DrawError, Program, ProgramBodies, ReadsCoverage, ReadsLayer, register_program,

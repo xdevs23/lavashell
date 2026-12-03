@@ -19,7 +19,7 @@ pub trait RendererBackend<C: SurfaceControl>: Backend {
 }
 
 pub trait HeadlessRendererBackend: Backend + Sized {
-    fn create() -> Option<Self>;
+    fn create(registered: Store) -> Option<Self>;
 
     fn create_surface() -> Self::Surface;
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::register_source_filter;
+use crate::source_filters::register_source_filter;
 use lavashell_core::prelude::*;
 use lavashell_core::units::NonNegativeDp;
 use lavashell_draw::{

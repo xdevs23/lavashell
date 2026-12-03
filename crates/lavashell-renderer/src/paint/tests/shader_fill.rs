@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Screen, assert_near, leaf, rect, tree};
 use crate::failure::DrawFailure;
-use crate::register_shader_fill;
+use crate::shader_fills::register_shader_fill;
 use crate::test_error::TestError;
 use lavashell_core::prelude::*;
 use lavashell_core::shape::{Corners, RoundedRect};

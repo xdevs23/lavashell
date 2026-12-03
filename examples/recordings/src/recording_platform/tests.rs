@@ -5,7 +5,7 @@ use lavashell_draw::{OutputColorSpace, OutputEncoding, WorkingImage};
 use lavashell_draw_image::{EncodedImage, ImageFileError, LargestImage};
 use lavashell_runtime::window::Window;
 use lavashell_runtime::{App, RunError, SetupError, run};
-use lavashell_test_platform::{Error, HostScript, PacedLinks};
+use lavashell_test_platform::{Error, HostScript, PacedLinks, ScriptedSetup, registered_store};
 
 const BLUE: Color = Color::rgb(0x0030_6090);
 const BLUE_CODES: [u8; 3] = [0x30, 0x60, 0x90];
@@ -63,8 +63,12 @@ fn is_blue(codes: [f64; 3]) -> bool {
 fn a_recording_contains_the_pixels_of_the_frame_shown_by_each_window() -> TestResult {
     let app = app(|ui| ui.spacer(100.dp(), 100.dp(), Modifier::new().background(BLUE)))?;
     let script = HostScript::new(Density::ONE).record_until_rest(SIXTY_HERTZ);
-    let (ran, frames) = script
-        .serve(|host| run::<RecordingPlatform>(app, lavashell_test_platform::system_fonts(), host));
+    let (ran, frames) = script.serve(|host| {
+        run::<RecordingPlatform>(app, registered_store(), |registered| ScriptedSetup {
+            host,
+            registered,
+        })
+    });
     ran?;
     let shown: Vec<_> = (frames?.frames().iter())
         .map(|frame| {
@@ -80,8 +84,12 @@ fn a_recording_contains_the_pixels_of_the_frame_shown_by_each_window() -> TestRe
 fn a_default_pace_records_one_frame_at_the_end_at_the_painted_size() -> TestResult {
     let app = app(|_| {})?;
     let script = HostScript::new(Density::ONE).record_paced(PacedLinks::default());
-    let (ran, frames) = script
-        .serve(|host| run::<RecordingPlatform>(app, lavashell_test_platform::system_fonts(), host));
+    let (ran, frames) = script.serve(|host| {
+        run::<RecordingPlatform>(app, registered_store(), |registered| ScriptedSetup {
+            host,
+            registered,
+        })
+    });
     ran?;
     let sizes: Vec<_> = (frames?.frames().iter())
         .map(size_of)

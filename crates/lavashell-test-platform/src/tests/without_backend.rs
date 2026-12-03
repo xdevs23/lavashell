@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{APP_ID, SIXTY_HERTZ, TestError, TestResult, app_with_window_size};
-use crate::{HostScript, RecordedFrames, TestPlatform};
+use crate::{HostScript, RecordedFrames, ScriptedSetup, TestPlatform};
 use lavashell_core::prelude::{Density, Dp, DpExt, Modifier, Rect, Size, Ui, constant};
 use lavashell_core::units::PositiveDp;
 use lavashell_platform::NoBackend;
@@ -27,8 +27,12 @@ fn lay_out_filling_spacer(app: App) -> Result<(Vec<Option<Rect>>, RecordedFrames
         seen.borrow_mut().push(view.bounds_of(&FILLING_SPACER));
     });
     let script = HostScript::new(FOUR_THIRDS).record_until_rest(SIXTY_HERTZ);
-    let (ran, frames) =
-        script.serve(|host| run::<TestPlatform<NoBackend>>(app, crate::system_fonts(), host));
+    let (ran, frames) = script.serve(|host| {
+        run::<TestPlatform<NoBackend>>(app, crate::registered_store(), |registered| ScriptedSetup {
+            host,
+            registered,
+        })
+    });
     ran?;
     Ok((bounds.take(), frames?))
 }

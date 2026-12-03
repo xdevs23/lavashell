@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::registered::registered_store;
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::prelude::OutputProfile;
 use lavashell_core::scene::tree::SceneSnapshot;
@@ -46,10 +45,8 @@ impl Backend for HostBackend {
 }
 
 impl HeadlessRendererBackend for HostBackend {
-    fn create() -> Option<Self> {
-        Some(Self {
-            registered: registered_store(),
-        })
+    fn create(registered: Store) -> Option<Self> {
+        Some(Self { registered })
     }
 
     fn create_surface() {}

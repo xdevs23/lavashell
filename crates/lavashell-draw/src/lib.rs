@@ -43,6 +43,7 @@ pub use backend::{
 };
 pub use blend::BlendMode;
 pub use blur::{BlurEdgeMode, BlurPyramidPlan, BlurredRegion, blur_region};
+pub use bytemuck::{Pod, Zeroable};
 pub use clip::{Clip, ClipShape, ClipSide};
 pub use color::{
     ACHROMATIC_CHROMA, ColorPrimaries, GamutMatrix, HDR_REFERENCE_WHITE_NITS, HuePath,

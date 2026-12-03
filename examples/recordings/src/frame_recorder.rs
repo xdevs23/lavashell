@@ -2,7 +2,9 @@
 use crate::{Error, RecordingPlatform, RenderCpuTimes};
 use lavashell::prelude::App;
 use lavashell_example_support::{FrameLog, reject_failures};
-use lavashell_test_platform::{HostScript, RecordedFrames, ScriptedHost};
+use lavashell_test_platform::{
+    HostScript, RecordedFrames, ScriptedHost, ScriptedSetup, registered_store,
+};
 use std::{cell::RefCell, rc::Rc};
 
 pub(crate) fn record(
@@ -31,8 +33,10 @@ fn serve(
 }
 
 fn on_recording_platform(app: App, host: ScriptedHost) -> Result<(), Error> {
-    lavashell_runtime::run::<RecordingPlatform>(app, lavashell_test_platform::system_fonts(), host)
-        .map_err(Error::Record)
+    lavashell_runtime::run::<RecordingPlatform>(app, registered_store(), |registered| {
+        ScriptedSetup { host, registered }
+    })
+    .map_err(Error::Record)
 }
 
 fn reject_component_failures(
