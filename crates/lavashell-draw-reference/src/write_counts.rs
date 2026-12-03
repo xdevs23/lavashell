@@ -30,15 +30,29 @@ fn rects_written_by(op: &PrimitiveOp) -> Result<Vec<PixelRect>, DrawError> {
 impl WriteCounts {
     pub fn of(plan: &ExecutionPlan) -> Result<Self, DrawError> {
         let extent = plan.extent();
-        let pixels = extent.pixel_range().pixel_count();
         let mut counts = Self {
             extent,
-            targets: vec![vec![0; pixels]; plan.offscreen_target_count() + 1],
+            targets: vec![vec![0; extent.pixel_range().pixel_count()]],
         };
-        for pass in plan.passes() {
-            counts.count_pass(pass, plan)?;
-        }
+        counts.add_frame(plan)?;
         Ok(counts)
+    }
+
+    pub fn add_frame(&mut self, plan: &ExecutionPlan) -> Result<(), DrawError> {
+        if plan.extent() != self.extent {
+            return Err(DrawError::TargetExtentMismatch {
+                plan: plan.extent(),
+                target: self.extent,
+            });
+        }
+        let pixels = self.extent.pixel_range().pixel_count();
+        self.targets.truncate(1);
+        self.targets
+            .resize(plan.offscreen_target_count() + 1, vec![0; pixels]);
+        for pass in plan.passes() {
+            self.count_pass(pass, plan)?;
+        }
+        Ok(())
     }
 
     #[must_use]

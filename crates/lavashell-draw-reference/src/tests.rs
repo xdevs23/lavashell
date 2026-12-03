@@ -454,6 +454,49 @@ fn write_counts_add_one_write_per_op_over_the_clear_of_the_pass() -> Result<(), 
 }
 
 #[test]
+fn write_counts_of_a_later_frame_restart_inside_its_damage_and_keep_the_earlier_counts_outside()
+-> Result<(), DrawError> {
+    let extent = PixelExtent::new(20, 10)?;
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(200, 40, 40, 128));
+    let whole = RoundedRect::sharp(rect(0.0, 0.0, 20.0, 10.0)?);
+    let mut session = FrameSession::default();
+    let mut planner = FramePlanner::default();
+    let mut frame = |damage: Option<PixelRect>, layers: usize| {
+        let mut draft = session.begin(extent);
+        if let Some(damage) = damage {
+            draft.set_damage(damage);
+        }
+        draft.draw(|leaf| {
+            for _ in 0..layers {
+                leaf.fill_rounded_rect(whole, paint.clone());
+            }
+        });
+        planner.plan(draft.finish_borrowed())
+    };
+    let first = frame(None, 3)?;
+    let second = frame(Some(rect(0.0, 0.0, 8.0, 10.0)?), 1)?;
+    let mut counts = WriteCounts::of(&first)?;
+    counts.add_frame(&second)?;
+    assert_eq!([counts.at(2, 5), counts.at(16, 5)], [2, 4]);
+    Ok(())
+}
+
+#[test]
+fn write_counts_refuse_a_later_frame_of_another_extent() -> Result<(), DrawError> {
+    let plan_of = |width| {
+        let mut session = FrameSession::default();
+        let draft = session.begin(PixelExtent::new(width, 10)?);
+        FramePlanner::default().plan(draft.finish_borrowed())
+    };
+    let mut counts = WriteCounts::of(&plan_of(20)?)?;
+    assert!(matches!(
+        counts.add_frame(&plan_of(24)?),
+        Err(DrawError::TargetExtentMismatch { .. })
+    ));
+    Ok(())
+}
+
+#[test]
 fn a_frame_asking_for_pass_times_draws_its_pixels_and_returns_the_cpu_as_why_it_has_no_times()
 -> Result<(), ReferenceTestFailure> {
     let extent = PixelExtent::new(16, 16)?;
