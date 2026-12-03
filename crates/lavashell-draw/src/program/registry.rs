@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{ErasedProgramCall, Program, ProgramId, ProgramReads};
+use super::{ErasedProgramCall, Program, ProgramId, ProgramInput, ProgramReads};
 use crate::DrawError;
 use crate::color::WorkingPixel;
 use crate::geometry::{AffineTransform, VectorPoint};
@@ -100,6 +100,7 @@ type ProgramBinder = Arc<
 #[derive(Clone)]
 pub struct RegisteredProgram {
     wgsl: &'static str,
+    input: ProgramInput,
     bind: ProgramBinder,
 }
 
@@ -107,6 +108,7 @@ impl RegisteredProgram {
     fn of<P: Program>(ProgramBodies { wgsl, reference }: ProgramBodies<P>) -> Self {
         Self {
             wgsl,
+            input: P::Reads::INPUT,
             bind: Arc::new(move |call, placement| {
                 let (parameters, elements) = decode::<P>(call)?;
                 Ok(P::Reads::bound::<P>(
@@ -119,6 +121,11 @@ impl RegisteredProgram {
     #[must_use]
     pub const fn wgsl(&self) -> &'static str {
         self.wgsl
+    }
+
+    #[must_use]
+    pub const fn input(&self) -> ProgramInput {
+        self.input
     }
 
     pub fn bind_reference(
@@ -157,6 +164,7 @@ impl fmt::Debug for RegisteredProgram {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         (formatter.debug_struct("RegisteredProgram"))
             .field("wgsl", &self.wgsl)
+            .field("input", &self.input)
             .finish_non_exhaustive()
     }
 }

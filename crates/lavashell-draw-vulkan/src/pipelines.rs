@@ -15,7 +15,7 @@ use crate::records::{
 };
 use crate::steps::Shading;
 use crate::texture_sets::{TextureSet, TextureSets};
-use lavashell_draw::{DrawError, ProgramId, ProgramLayer};
+use lavashell_draw::{DrawError, ProgramId, ProgramLayer, RegisteredProgram};
 use lavashell_vulkan::{
     AttachmentLayout, AttachmentLoad, ColorAttachment, ColorFormat, DescriptorBinding,
     DescriptorKind, DescriptorSetLayout, Device, GraphicsPipeline, PipelineCache, PipelineLayout,
@@ -83,7 +83,7 @@ pub(crate) struct Pipelines {
     draw_constants: Vec<PushConstantRange>,
     layouts: PipelineLayouts,
     external: ExternalLayouts,
-    registered: HashMap<ProgramId, &'static str>,
+    registered: HashMap<ProgramId, RegisteredProgram>,
     modules: HashMap<ShaderProgram, ProgramModules>,
     built: HashMap<PipelineKey, Arc<GraphicsPipeline>>,
 }
@@ -238,7 +238,7 @@ impl PipelineLayouts {
 fn modules_of(
     cache: &PipelineCache,
     program: ShaderProgram,
-    registered: &HashMap<ProgramId, &'static str>,
+    registered: &HashMap<ProgramId, RegisteredProgram>,
 ) -> Result<ProgramModules, DrawError> {
     let separate = |program| ProgramModules::new(cache, program, FragmentWords::Separate);
     Ok(match program {
@@ -256,7 +256,7 @@ fn modules_of(
         ShaderProgram::Registered(id) => {
             let body =
                 (registered.get(&id)).ok_or(DrawError::UnregisteredProgram { program: id })?;
-            separate(Program::parse_registered(id, body)?)?
+            separate(Program::parse_registered(id, body.wgsl(), body.input())?)?
         }
     })
 }
@@ -287,7 +287,7 @@ impl Pipelines {
             draw_constants,
             external: ExternalLayouts::default(),
             registered: (programs.programs())
-                .map(|(id, registered)| (id, registered.wgsl()))
+                .map(|(id, registered)| (id, registered.clone()))
                 .collect(),
             modules: HashMap::new(),
             built: HashMap::new(),

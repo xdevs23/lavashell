@@ -37,11 +37,13 @@ fn glyph(
     let [left, top, right, bottom] = [left, top, right, bottom].map(f64::from);
     Ok(RunPiece {
         coverage: Coverage::Shared,
-        mask: Some(AtlasPage {
-            format: AtlasFormat::R8,
-            index: page,
-        }),
-        image: None,
+        source: PieceSource::Brushed {
+            mask: Some(AtlasPage {
+                format: AtlasFormat::R8,
+                index: page,
+            }),
+            image: None,
+        },
         drawn: Some(PixelRect::from_edges(left, top, right, bottom)?),
         range: RangeId::Frame,
         instances: id..id + 1,
@@ -51,11 +53,13 @@ fn glyph(
 fn glyph_drawing_no_pixel(id: u32, page: usize) -> RunPiece {
     RunPiece {
         coverage: Coverage::Shared,
-        mask: Some(AtlasPage {
-            format: AtlasFormat::R8,
-            index: page,
-        }),
-        image: None,
+        source: PieceSource::Brushed {
+            mask: Some(AtlasPage {
+                format: AtlasFormat::R8,
+                index: page,
+            }),
+            image: None,
+        },
         drawn: None,
         range: RangeId::Frame,
         instances: id..id + 1,
@@ -527,3 +531,5 @@ fn no_piece_joins_a_run_across_a_closed_run() -> Result<(), RunTestFailure> {
     );
     Ok(())
 }
+
+mod coverage_program_pieces;

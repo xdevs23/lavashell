@@ -4,6 +4,7 @@
 mod color_glyphs;
 mod copied_regions;
 mod coverage_edge_cases;
+mod coverage_programs;
 mod damage;
 mod discarded;
 mod external_images;

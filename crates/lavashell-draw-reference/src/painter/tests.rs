@@ -158,8 +158,13 @@ fn draw_stripes(draft: &mut FrameDraft<'_>) {
     });
 }
 
+fn over(source: [f64; 4], destination: [f64; 4], coverage: f64) -> [f64; 4] {
+    let kept = 1.0 - source[3] * coverage;
+    [0, 1, 2, 3].map(|channel| source[channel] * coverage + destination[channel] * kept)
+}
+
 #[test]
-fn a_program_writes_its_output_over_the_destination_by_the_coverage_of_its_region()
+fn a_coverage_program_composites_its_output_over_the_destination_by_the_coverage_of_its_region()
 -> Result<(), ProgramTestFailure> {
     let region = RoundedRect::sharp(PixelRect::from_edges(2.0, 2.0, 6.5, 6.0)?);
     let image = executed(registered_programs(), |draft| {
@@ -168,15 +173,15 @@ fn a_program_writes_its_output_over_the_destination_by_the_coverage_of_its_regio
     })?;
     let destination = channels(image.pixel(8, 3));
     let output = TINT.map(f64::from);
-    assert_eq!(channels(image.pixel(3, 3)), output);
-    let half = [0, 1, 2, 3].map(|channel| f64::midpoint(destination[channel], output[channel]));
-    let rounding_of_the_interpolation = 1e-15;
+    let rounding_of_the_blend = 1e-15;
+    let near = |found: [f64; 4], expected: [f64; 4]| {
+        (found.iter().zip(expected))
+            .all(|(found, expected)| (found - expected).abs() <= rounding_of_the_blend)
+    };
+    let inside = channels(image.pixel(3, 3));
+    assert!(near(inside, over(output, destination, 1.0)), "{inside:?}");
     let edge = channels(image.pixel(6, 3));
-    assert!(
-        (edge.iter().zip(half))
-            .all(|(edge, half)| (edge - half).abs() <= rounding_of_the_interpolation),
-        "{edge:?} != {half:?}"
-    );
+    assert!(near(edge, over(output, destination, 0.5)), "{edge:?}");
     assert_eq!(channels(image.pixel(3, 1)), destination);
     Ok(())
 }

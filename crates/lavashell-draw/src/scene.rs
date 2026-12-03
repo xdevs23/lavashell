@@ -10,10 +10,7 @@ use crate::image_brush::ImageBrush;
 use crate::paint::Paint;
 use crate::path::{FillRule, PathData};
 use crate::placement::Placement;
-use crate::program::{
-    LayerProgramCall, Program, ProgramCall, ProgramRead, ReadsDestination, ReadsRegion,
-    RegionProgramCall,
-};
+use crate::program::{LayerProgramCall, ProgramRead, ReadsDestination, RegionProgramCall};
 use crate::scalar::{NonNegativeScalar, PositiveScalar, UnitInterval};
 use crate::shadow::{RoundedShadow, SHADOW_REACH_SIGMAS};
 use crate::stroke::Stroke;
@@ -565,11 +562,7 @@ impl LeafDraft {
         self.push_primitive(PrimitiveCommand::DrawGlyphs { run, paint });
     }
 
-    pub fn run_program<P: Program<Reads: ReadsRegion>>(
-        &mut self,
-        region: RoundedRect,
-        call: ProgramCall<P>,
-    ) {
+    pub fn run_program(&mut self, region: RoundedRect, call: impl Into<RegionProgramCall>) {
         self.push_primitive(PrimitiveCommand::RunProgram {
             region,
             call: call.into(),

@@ -3,10 +3,10 @@ use super::RangeId;
 use crate::blend_route::{BlendRoute, Coverage, DualSourceBlending};
 use crate::error::VulkanDrawError;
 use crate::glyph_pages::AtlasPage;
-use crate::programs::{Brushing, ExternalBrushing};
+use crate::programs::{Brushing, ExternalBrushing, ProgramBrushing};
 use crate::steps::{DrawRun, GeometryRun, ImageTexture, Shading};
 use drawn_pixels::{DrawnPixels, common_pixels, finest_cell_side};
-use lavashell_draw::{BlendMode, PixelExtent, PixelRange, PixelRect};
+use lavashell_draw::{BlendMode, PixelExtent, PixelRange, PixelRect, ProgramId};
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::ops::Range;
@@ -16,11 +16,19 @@ mod drawn_pixels;
 #[derive(Clone, Debug)]
 pub(super) struct RunPiece {
     pub(super) coverage: Coverage,
-    pub(super) mask: Option<AtlasPage>,
-    pub(super) image: Option<ImageTexture>,
+    pub(super) source: PieceSource,
     pub(super) drawn: Option<PixelRect>,
     pub(super) range: RangeId,
     pub(super) instances: Range<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum PieceSource {
+    Brushed {
+        mask: Option<AtlasPage>,
+        image: Option<ImageTexture>,
+    },
+    Program(ProgramId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,8 +59,7 @@ pub(super) struct PassPieces {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct RunKey {
     route: BlendRoute,
-    mask: Option<AtlasPage>,
-    image: Option<ImageTexture>,
+    source: PieceSource,
 }
 
 #[derive(Debug)]
@@ -79,9 +86,13 @@ struct RunPlanner<'pass> {
     drawn: &'pass mut DrawnPixels,
 }
 
-impl RunKey {
+impl PieceSource {
     fn shading(&self) -> Shading {
-        match (self.mask, &self.image) {
+        let (mask, image) = match self {
+            Self::Brushed { mask, image } => (mask, image),
+            Self::Program(program) => return Shading::Program(*program, ProgramBrushing::Covered),
+        };
+        match (mask, image) {
             (None, None) => Shading::Built(Brushing::Shape),
             (Some(_), None) => Shading::Built(Brushing::Glyph),
             (None, Some(ImageTexture::Uploaded(_))) => Shading::Built(Brushing::Image),
@@ -92,6 +103,13 @@ impl RunKey {
             (Some(_), Some(ImageTexture::External { sampling, .. })) => {
                 Shading::External(ExternalBrushing::GlyphImage, *sampling)
             }
+        }
+    }
+
+    fn textures(self) -> (Option<AtlasPage>, Option<ImageTexture>) {
+        match self {
+            Self::Brushed { mask, image } => (mask, image),
+            Self::Program(_) => (None, None),
         }
     }
 }
@@ -163,15 +181,17 @@ impl PassPieces {
                 PlannedRun::Open(run) => {
                     let batch = &batches[run.batch.0];
                     let reads = run.pixels_read(batch, extent);
+                    let shading = run.key.source.shading();
+                    let (mask, image) = run.key.source.textures();
                     Ok(GeometryRun::Draw(DrawRun {
-                        shading: run.key.shading(),
+                        shading,
                         mode: batch.mode,
                         route: run.key.route,
                         instances: order(run.pieces)?,
                         reads,
                         scissor: scissor.clone(),
-                        mask: run.key.mask,
-                        image: run.key.image,
+                        mask,
+                        image,
                     }))
                 }
             })
@@ -190,8 +210,7 @@ impl RunPlanner<'_> {
     ) -> Result<(), VulkanDrawError> {
         let key = RunKey {
             route: self.dual_source.route(of_batch.mode, piece.coverage),
-            mask: piece.mask,
-            image: piece.image,
+            source: piece.source,
         };
         let reads_destination = key.route.reads_destination();
         let joined = if reads_destination {

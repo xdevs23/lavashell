@@ -2,7 +2,7 @@
 use crate::blend_route::{BlendRoute, Coverage, DualSourceBlending};
 use crate::error::VulkanDrawError;
 use crate::prelude::wgsl_prelude;
-use lavashell_draw::{BlendMode, ProgramId};
+use lavashell_draw::{BlendMode, ProgramId, ProgramInput};
 use lavashell_enum_values::enum_with_values;
 use lavashell_vulkan::{Device, ImageSamplerPair, ShaderModule, ShaderStage, ValidatedShaderWords};
 use naga::front::wgsl;
@@ -54,6 +54,7 @@ enum_with_values! {
     pub(crate) enum ProgramBrushing {
         Shape,
         GlyphMask,
+        Covered,
     }
 
     pub(crate) const ALL;
@@ -108,17 +109,22 @@ impl ExternalBrushing {
 }
 
 impl ProgramBrushing {
-    pub(crate) const BLEND: BlendMode = BlendMode::Src;
+    pub(crate) const fn blend(self) -> BlendMode {
+        match self {
+            Self::Shape | Self::GlyphMask => BlendMode::Src,
+            Self::Covered => BlendMode::SrcOver,
+        }
+    }
 
     const fn coverage(self) -> Coverage {
         match self {
-            Self::Shape => Coverage::Shared,
+            Self::Shape | Self::Covered => Coverage::Shared,
             Self::GlyphMask => Coverage::PerChannel,
         }
     }
 
     pub(crate) fn route(self, dual_source: DualSourceBlending) -> BlendRoute {
-        dual_source.route(Self::BLEND, self.coverage())
+        dual_source.route(self.blend(), self.coverage())
     }
 
     pub(crate) const fn fragment_entry(self, route: BlendRoute) -> &'static str {
@@ -129,6 +135,7 @@ impl ProgramBrushing {
             (Self::GlyphMask, BlendRoute::SingleSource(_)) => "fs_masked_program_single",
             (Self::GlyphMask, BlendRoute::DualSource(_)) => "fs_masked_program_dual",
             (Self::GlyphMask, BlendRoute::DestinationRead) => "fs_masked_program_read",
+            (Self::Covered, _) => "fs_covered_program",
         }
     }
 }
@@ -229,11 +236,20 @@ impl Program {
     pub(crate) fn parse_registered(
         program: ProgramId,
         body: &str,
+        input: ProgramInput,
     ) -> Result<Self, VulkanDrawError> {
-        let calling = include_str!("shaders/program.wgsl");
+        let reading = match input {
+            ProgramInput::Absent => include_str!("shaders/program_coverage.wgsl"),
+            ProgramInput::Image => include_str!("shaders/program_image.wgsl"),
+        };
         Self::parse(
             ShaderProgram::Registered(program),
-            &[DRAW_SOURCE, calling, body],
+            &[
+                DRAW_SOURCE,
+                include_str!("shaders/program.wgsl"),
+                reading,
+                body,
+            ],
         )
     }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use lavashell_draw::{ProgramLayer, ReadsCoverage};
+use lavashell_draw::{
+    ProgramBodies, ProgramLayer, ReadsCoverage, ReadsLayer, WorkingPixel, register_program,
+};
 use lavashell_store::Store;
 use lavashell_vulkan::{ShaderError, SpirvValError, validate_with_spirv_val};
 use naga::{
@@ -253,12 +255,20 @@ fn has_data_bounded_loop(function: &Function) -> bool {
     }
 }
 
-struct ConstantProgram;
+struct ConstantCoverage;
 
-impl lavashell_draw::Program for ConstantProgram {
+impl lavashell_draw::Program for ConstantCoverage {
     type Parameters = [f32; 4];
     type Element = ();
     type Reads = ReadsCoverage;
+}
+
+struct ConstantLayer;
+
+impl lavashell_draw::Program for ConstantLayer {
+    type Parameters = [f32; 4];
+    type Element = ();
+    type Reads = ReadsLayer;
 }
 
 const CONSTANT_PROGRAM_BODY: &str = "
@@ -291,13 +301,42 @@ fn data_bounded_loops_with_several_call_paths(
     repeated
 }
 
+fn parse_registered_programs(
+    register: impl FnOnce(&mut Store),
+) -> Result<Vec<Program>, VulkanDrawError> {
+    let mut registered = Store::default();
+    register(&mut registered);
+    let programs = (registered.get::<ProgramLayer>())
+        .cloned()
+        .unwrap_or_default();
+    (programs.programs())
+        .map(|(id, program)| Program::parse_registered(id, program.wgsl(), program.input()))
+        .collect()
+}
+
+fn constant_programs() -> Result<Vec<Program>, VulkanDrawError> {
+    parse_registered_programs(|registered| {
+        register_program(
+            registered,
+            ProgramBodies::<ConstantCoverage> {
+                wgsl: CONSTANT_PROGRAM_BODY,
+                reference: |_parameters, _no_elements, _site| WorkingPixel::new([0.0; 4]),
+            },
+        );
+        register_program(
+            registered,
+            ProgramBodies::<ConstantLayer> {
+                wgsl: CONSTANT_PROGRAM_BODY,
+                reference: |_parameters, _no_elements, _site| WorkingPixel::new([0.0; 4]),
+            },
+        );
+    })
+}
+
 #[test]
 fn every_function_with_a_data_bounded_loop_has_one_call_path_from_each_draw_fragment_entry()
 -> Result<(), VulkanDrawError> {
-    let programs = [
-        Program::parse_draw()?,
-        Program::parse_registered(ProgramId::of::<ConstantProgram>(), CONSTANT_PROGRAM_BODY)?,
-    ];
+    let programs = std::iter::once(Program::parse_draw()?).chain(constant_programs()?);
     for program in programs {
         assert_eq!(
             data_bounded_loops_with_several_call_paths(&program.module),
@@ -330,9 +369,10 @@ enum SpirvValFailure {
 }
 
 fn every_program() -> Result<Vec<Program>, SpirvValFailure> {
-    let mut registered = Store::default();
-    lavashell_draw_glass::register::register(&mut registered);
-    let glass = (registered.get::<ProgramLayer>()).ok_or(SpirvValFailure::NoGlassPrograms)?;
+    let glass = parse_registered_programs(lavashell_draw_glass::register::register)?;
+    if glass.is_empty() {
+        return Err(SpirvValFailure::NoGlassPrograms);
+    }
     let built_in = [
         Program::parse_draw(),
         Program::parse_external(),
@@ -341,14 +381,14 @@ fn every_program() -> Result<Vec<Program>, SpirvValFailure> {
         Program::parse_decode(),
         Program::parse_copy(),
         Program::parse_levels(),
-        Program::parse_registered(ProgramId::of::<ConstantProgram>(), CONSTANT_PROGRAM_BODY),
-    ];
-    let glass =
-        (glass.programs()).map(|(id, program)| Program::parse_registered(id, program.wgsl()));
+    ]
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
     Ok(built_in
         .into_iter()
+        .chain(constant_programs()?)
         .chain(glass)
-        .collect::<Result<_, _>>()?)
+        .collect())
 }
 
 fn validate_every_entry_point(program: &Program) -> Result<(), SpirvValFailure> {
@@ -412,6 +452,16 @@ fn every_external_fragment_entry_with_its_sampler_combined_passes_spirv_val()
         )?;
     }
     Ok(())
+}
+
+#[test]
+fn a_covered_program_draws_single_source_over_with_and_without_dual_source_blending() {
+    for dual_source in DualSourceBlending::ALL {
+        assert_eq!(
+            ProgramBrushing::Covered.route(dual_source),
+            BlendRoute::SingleSource(BlendMode::SrcOver)
+        );
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -8,8 +8,9 @@ use crate::records::{InstanceRecord, ProgramCallRecord, floats};
 use crate::shader_codes::{BrushKind, ShaderCode, ShapeKind};
 use crate::steps::{DrawRun, GeometryRun, ProgramSight, Shading, SightBlur};
 use lavashell_draw::{
-    AffineTransform, BlurPyramidPlan, DeviceProgramRead, DrawError, ErasedProgramCall,
-    GeometryPass, GroupLayer, PixelRange, PlacedProgramCall, Placement, PrimitiveOp, UnitInterval,
+    AffineTransform, BlurPyramidPlan, DestinationBlur, DrawError, ErasedProgramCall, GeometryPass,
+    GroupLayer, NonNegativeScalar, PixelRange, PlacedProgramCall, Placement, PrimitiveOp,
+    UnitInterval,
 };
 use std::ops::Range;
 
@@ -38,43 +39,38 @@ impl Packing<'_> {
         Ok(words.push(&record)?)
     }
 
-    pub(super) fn program_run(
+    pub(super) fn sight_run(
         &mut self,
         op: &PrimitiveOp,
         call: &PlacedProgramCall,
+        reach: NonNegativeScalar,
+        blur: Option<DestinationBlur>,
         geometry: &GeometryPass,
         pieces: Vec<OpPiece>,
     ) -> Result<Option<GeometryRun>, DrawError> {
-        let scissor = geometry.scissor();
         let Some(visible) = op.visible_bounds() else {
             return Ok(None);
         };
-        let Some(area) = visible.intersect(scissor) else {
+        let Some(drawn) =
+            (visible.intersect(geometry.scissor())).and_then(|area| area.pixel_range(self.extent))
+        else {
             return Ok(None);
         };
-        let Some(drawn) = area.pixel_range(self.extent) else {
+        let Some(written) = visible.grown(reach)?.pixel_range(self.extent) else {
             return Ok(None);
         };
         if pieces.is_empty() {
             return Ok(None);
         }
-        let (read, blur) = match call.read() {
-            DeviceProgramRead::Coverage => (drawn.clone(), None),
-            DeviceProgramRead::Destination { reach, blur } => {
-                let Some(written) = visible.grown(reach)?.pixel_range(self.extent) else {
-                    return Ok(None);
-                };
-                match blur {
-                    Some(blur) => {
-                        let plan = BlurPyramidPlan::plan(blur.sigma, blur.edge, self.extent)?;
-                        let job = self.blur(plan, &written)?;
-                        let blurred_over =
-                            self.layer_over(&written, GroupLayer::Isolated, UnitInterval::ONE)?;
-                        (job.read.clone(), Some(SightBlur { job, blurred_over }))
-                    }
-                    None => (written, None),
-                }
+        let (read, blur) = match blur {
+            Some(blur) => {
+                let plan = BlurPyramidPlan::plan(blur.sigma, blur.edge, self.extent)?;
+                let job = self.blur(plan, &written)?;
+                let blurred_over =
+                    self.layer_over(&written, GroupLayer::Isolated, UnitInterval::ONE)?;
+                (job.read.clone(), Some(SightBlur { job, blurred_over }))
             }
+            None => (written, None),
         };
         let fades = self.fades_read_through(geometry.enclosing_groups(), &read)?;
         let runs = (pieces.into_iter())
@@ -125,7 +121,7 @@ impl Packing<'_> {
         let route = brushing.route(self.pipelines.dual_source);
         DrawRun {
             shading: Shading::Program(call.program(), brushing),
-            mode: ProgramBrushing::BLEND,
+            mode: brushing.blend(),
             route,
             instances,
             reads: route.reads_destination().then(|| drawn.clone()),

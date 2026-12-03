@@ -962,4 +962,6 @@ mod discarded_tests;
 #[cfg(test)]
 mod hidden_group_tests;
 #[cfg(test)]
+mod program_tests;
+#[cfg(test)]
 mod tests;

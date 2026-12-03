@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::runs::RunPiece;
+use super::runs::{PieceSource, RunPiece};
 use super::{Packing, RangeId, premultiplied};
 use crate::blend_route::Coverage;
 use crate::glyph_pages::AtlasPage;
@@ -7,8 +7,9 @@ use crate::records::{InstanceRecord, Words, floats, rect_edges};
 use crate::shader_codes::{BrushKind, ShaderCode, ShapeKind};
 use crate::steps::{ImageTexture, PassClear, PassStart, Step};
 use lavashell_draw::{
-    AffineTransform, Brush, DrawError, ExecutionPlan, GeometryPass, Paint, PixelRect, PrimitiveOp,
-    PrimitivePaint, PrimitiveShape, RoundedRectShape, ShapeId, TargetStart, UnitInterval,
+    AffineTransform, Brush, DeviceProgramRead, DrawError, ExecutionPlan, GeometryPass, Paint,
+    PixelRect, PrimitiveOp, PrimitivePaint, PrimitiveShape, RoundedRectShape, ShapeId, TargetStart,
+    UnitInterval,
 };
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::ops::Range;
@@ -69,24 +70,26 @@ impl Packing<'_> {
                     Some(op_pieces) => op_pieces,
                     None => self.op_pieces(op)?,
                 };
-                if let PrimitivePaint::Program(call) = op.paint() {
-                    if let Some(program) = self.program_run(op, call, geometry, op_pieces)? {
-                        pieces.add_closed(program);
+                if let PrimitivePaint::Program(call) = op.paint()
+                    && let DeviceProgramRead::Destination { reach, blur } = call.read()
+                {
+                    let sight = self.sight_run(op, call, reach, blur, geometry, op_pieces)?;
+                    if let Some(sight) = sight {
+                        pieces.add_closed(sight);
                     }
-                } else {
-                    for piece in op_pieces {
-                        pieces.add(
-                            batch_id,
-                            RunPiece {
-                                coverage: piece.coverage,
-                                mask: piece.mask,
-                                image: piece.image,
-                                drawn: op.placement().visible(piece.bounds),
-                                range: piece.range,
-                                instances: piece.instances,
-                            },
-                        );
-                    }
+                    continue;
+                }
+                for piece in op_pieces {
+                    pieces.add(
+                        batch_id,
+                        RunPiece {
+                            coverage: piece.coverage,
+                            source: piece_source(op.paint(), piece.mask, piece.image),
+                            drawn: op.placement().visible(piece.bounds),
+                            range: piece.range,
+                            instances: piece.instances,
+                        },
+                    );
                 }
             }
         }
@@ -220,6 +223,19 @@ impl Packing<'_> {
             })
             .collect::<Result<Vec<_>, DrawError>>()?;
         Ok(self.pack_instances(records)?)
+    }
+}
+
+fn piece_source(
+    paint: &PrimitivePaint,
+    mask: Option<AtlasPage>,
+    image: Option<ImageTexture>,
+) -> PieceSource {
+    match paint {
+        PrimitivePaint::Program(call) => PieceSource::Program(call.call().program()),
+        PrimitivePaint::Brushed(_) | PrimitivePaint::Image(_) => {
+            PieceSource::Brushed { mask, image }
+        }
     }
 }
 

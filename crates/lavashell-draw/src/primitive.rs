@@ -45,7 +45,7 @@ impl PrimitivePaint {
         match self {
             Self::Brushed(paint) => paint.blend,
             Self::Image(_) => BlendMode::SrcOver,
-            Self::Program(_) => BlendMode::Src,
+            Self::Program(call) => call.read().blend(),
         }
     }
 }

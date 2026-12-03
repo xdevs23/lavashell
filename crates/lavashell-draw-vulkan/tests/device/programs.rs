@@ -58,6 +58,7 @@ impl Program for Dim {
 pub(super) fn registered_programs() -> ProgramLayer {
     let mut registered = Store::default();
     lavashell_draw_glass::register::register(&mut registered);
+    super::coverage_programs::register(&mut registered);
     register_program(
         &mut registered,
         ProgramBodies::<Displace> {

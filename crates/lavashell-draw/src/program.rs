@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
+use crate::blend::BlendMode;
 use crate::blur::{BlurEdgeMode, BlurPyramidPlan};
 use crate::geometry::{AffineTransform, PixelExtent};
 use crate::scalar::{NonNegativeScalar, PositiveScalar};
@@ -72,6 +73,19 @@ impl DeviceProgramRead {
             }
         }
     }
+
+    pub(crate) const fn blend(self) -> BlendMode {
+        match self {
+            Self::Coverage => BlendMode::SrcOver,
+            Self::Destination { .. } => BlendMode::Src,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProgramInput {
+    Absent,
+    Image,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +111,8 @@ mod sealed {
 pub trait ProgramReads: sealed::Reads + Copy + Send + Sync + 'static {
     type Site<'input>;
 
+    const INPUT: ProgramInput;
+
     fn bound<P: Program<Reads = Self>>(
         reference: ReferenceBody<P>,
         parameters: P::Parameters,
@@ -111,6 +127,8 @@ pub trait ReadsRegion: ProgramReads {
 
 impl ProgramReads for ReadsCoverage {
     type Site<'input> = CoverageSite;
+
+    const INPUT: ProgramInput = ProgramInput::Absent;
 
     fn bound<P: Program<Reads = Self>>(
         reference: ReferenceBody<P>,
@@ -133,6 +151,8 @@ impl ReadsRegion for ReadsCoverage {
 impl ProgramReads for ReadsDestination {
     type Site<'input> = ProgramSite<'input>;
 
+    const INPUT: ProgramInput = ProgramInput::Image;
+
     fn bound<P: Program<Reads = Self>>(
         reference: ReferenceBody<P>,
         parameters: P::Parameters,
@@ -151,6 +171,8 @@ impl ReadsRegion for ReadsDestination {
 
 impl ProgramReads for ReadsLayer {
     type Site<'input> = ProgramSite<'input>;
+
+    const INPUT: ProgramInput = ProgramInput::Image;
 
     fn bound<P: Program<Reads = Self>>(
         reference: ReferenceBody<P>,

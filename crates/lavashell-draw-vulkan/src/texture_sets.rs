@@ -28,10 +28,10 @@ enum_with_values! {
 
 impl TextureSet {
     pub(crate) const fn of(shading: Shading, route: BlendRoute) -> Option<Self> {
-        use ProgramBrushing::{GlyphMask, Shape};
+        use ProgramBrushing::{Covered, GlyphMask, Shape};
         use Shading::{Built, External, Program};
         match (shading, route.reads_destination()) {
-            (External(..), _) | (Built(Brushing::Shape), false) => None,
+            (External(..) | Program(_, Covered), _) | (Built(Brushing::Shape), false) => None,
             (Built(Brushing::Shape), true) => Some(Self::Destination),
             (Built(Brushing::Layer) | Program(_, Shape), false) => Some(Self::Layer),
             (Built(Brushing::Layer) | Program(_, Shape), true) => Some(Self::LayerAndDestination),
