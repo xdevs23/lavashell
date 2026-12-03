@@ -9,8 +9,8 @@ use crate::primitive::{LoweringScope, PathCache, PrimitiveOp};
 use crate::program::ErasedProgramCall;
 use crate::scalar::UnitInterval;
 use crate::scene::{
-    BackdropBlur, CommandKind, DrawnArea, FrameSceneRef, Group, GroupLayer, LeafId, RetainedLeaf,
-    SceneCommands, SceneItem, SceneScope,
+    BackdropBlur, CommandKind, DrawnArea, FrameSceneRef, Group, GroupLayer, LeafId,
+    PrimitiveCommand, RetainedLeaf, SceneCommands, SceneItem, SceneScope,
 };
 use crate::shape::{ClipStack, RoundedRectShape, ShapeArena, ShapeId};
 use crate::timing::TimingLabel;
@@ -811,20 +811,19 @@ impl Planning<'_> {
             && group.blur.is_none()
             && group.program.is_none()
             && scope.clip.is_none()
-            && scope.placement().clip().is_none()
-            && children
-                .items()
-                .all(|item| matches!(item, SceneItem::Primitive(_)));
-        if !foldable {
+            && scope.placement().clip().is_none();
+        let placed = if foldable {
+            placed_primitives(children, scope.transform)?
+        } else {
+            None
+        };
+        let Some(placed) = placed else {
             return Ok(GroupChildren::RecordedCommands);
-        }
-        for item in children.items() {
-            if let SceneItem::Primitive(primitive) = item
-                && let Some(op) =
-                    PrimitiveOp::lower(primitive, scope, &mut self.plan.shapes, self.paths)?
-            {
-                self.lowered_children.push(op);
-            }
+        };
+        for (primitive, transform) in placed {
+            let scope = LoweringScope { transform, ..scope };
+            let lowered = PrimitiveOp::lower(primitive, scope, &mut self.plan.shapes, self.paths)?;
+            self.lowered_children.extend(lowered);
         }
         Ok(GroupChildren::LoweredPrimitives)
     }
@@ -953,6 +952,33 @@ impl Planning<'_> {
 
 fn reads_through_fades(enclosing: &[OpenedGroup], target: WorkingTargetId) -> bool {
     OpenedGroup::fades_read_through(enclosing).any(|opened| opened.below == target)
+}
+
+fn placed_primitives(
+    commands: SceneCommands<'_>,
+    transform: AffineTransform,
+) -> Result<Option<Vec<(&PrimitiveCommand, AffineTransform)>>, DrawError> {
+    let mut placed = Vec::new();
+    for item in commands.items() {
+        match item {
+            SceneItem::Primitive(primitive) => placed.push((primitive, transform)),
+            SceneItem::Scoped {
+                scope: SceneScope::Transform(inner),
+                commands,
+            } => {
+                let nested = (transform.concat(*inner))
+                    .map_err(DrawError::lowering(CommandKind::Transform))?;
+                let Some(nested) = placed_primitives(commands, nested)? else {
+                    return Ok(None);
+                };
+                placed.extend(nested);
+            }
+            SceneItem::Scoped { .. } | SceneItem::BackdropBlur(_) | SceneItem::Retained(_) => {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(placed))
 }
 
 #[cfg(test)]

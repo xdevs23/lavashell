@@ -2,7 +2,7 @@
 use super::{ExecutionPlan, FramePlanner};
 use crate::DrawError;
 use crate::blend::BlendMode;
-use crate::geometry::{CornerRadii, PixelExtent, PixelRect, RoundedRect};
+use crate::geometry::{AffineTransform, CornerRadii, PixelExtent, PixelRect, RoundedRect};
 use crate::primitive::PrimitiveOp;
 use crate::program::{Program, ProgramCall, ReadsCoverage, ReadsDestination};
 use crate::scalar::{NonNegativeScalar, UnitInterval};
@@ -82,6 +82,27 @@ fn an_opacity_group_around_a_coverage_program_folds_into_it() -> Result<(), Draw
 }
 
 #[test]
+fn an_opacity_group_around_a_translated_coverage_program_folds_into_it() -> Result<(), DrawError> {
+    let region = region()?;
+    let faded = Group::with_opacity(UnitInterval::new(0.4)?);
+    let moved = AffineTransform::translation(3.0, 2.0)?;
+    let plan = plan_of(|leaf| {
+        leaf.grouped(faded, |inside| {
+            inside.transformed(moved, |placed| placed.run_program(region, waves()));
+        });
+    })?;
+    assert_eq!(plan.metrics().folded_groups, 1);
+    assert_eq!(plan.offscreen_target_count(), 0);
+    assert_eq!(
+        (plan.ops().iter())
+            .map(PrimitiveOp::bounds)
+            .collect::<Vec<_>>(),
+        [PixelRect::from_edges(7.0, 6.0, 63.0, 46.0)?]
+    );
+    Ok(())
+}
+
+#[test]
 fn an_opacity_group_around_a_destination_program_keeps_its_own_target() -> Result<(), DrawError> {
     let region = region()?;
     let faded = Group::with_opacity(UnitInterval::new(0.4)?);
@@ -96,5 +117,33 @@ fn an_opacity_group_around_a_destination_program_keeps_its_own_target() -> Resul
             .collect::<Vec<_>>(),
         [BlendMode::Src]
     );
+    Ok(())
+}
+
+#[test]
+fn an_opacity_group_whose_children_overlap_only_under_their_nested_transforms_keeps_its_own_target()
+-> Result<(), DrawError> {
+    let square = |left| -> Result<RoundedRect, DrawError> {
+        Ok(RoundedRect::new(
+            PixelRect::from_edges(left, 4.0, left + 16.0, 20.0)?,
+            CornerRadii::uniform(0.0)?,
+        ))
+    };
+    let (beside, shifted) = (square(4.0)?, square(40.0)?);
+    let faded = Group::with_opacity(UnitInterval::new(0.4)?);
+    let (outer, inner) = (
+        AffineTransform::translation(-20.0, 0.0)?,
+        AffineTransform::translation(-14.0, 0.0)?,
+    );
+    let plan = plan_of(|leaf| {
+        leaf.grouped(faded, |inside| {
+            inside.run_program(beside, waves());
+            inside.transformed(outer, |moved| {
+                moved.transformed(inner, |placed| placed.run_program(shifted, waves()));
+            });
+        });
+    })?;
+    assert_eq!(plan.metrics().folded_groups, 0);
+    assert_eq!(plan.offscreen_target_count(), 1);
     Ok(())
 }
