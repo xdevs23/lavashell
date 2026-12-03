@@ -24,6 +24,7 @@ mod image_memory;
 mod image_support;
 mod image_view;
 mod instance;
+mod layout_access;
 mod lent_release;
 mod memory_type;
 mod offered_device;

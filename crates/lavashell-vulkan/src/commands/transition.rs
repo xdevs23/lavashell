@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
+use crate::layout_access::LayoutAccess;
 use ash::vk;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,10 +94,14 @@ pub(super) fn barriers(
         (Unordered::Nothing | Unordered::Reads, None | Some(Access::Read))
         | (Unordered::Nothing, Some(Access::Write)) => false,
     };
+    let (earlier, later) = (
+        LayoutAccess::of(from.state.layout),
+        LayoutAccess::of(to.layout),
+    );
     let layout = (from.state.layout != to.layout || unordered).then(|| {
         barrier(from.state.layout, to.layout)
-            .src_access_mask(vk::AccessFlags::MEMORY_WRITE)
-            .dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE)
+            .src_access_mask(earlier.writes)
+            .dst_access_mask(later.any())
     });
     let outside = (from.state.family.outside_index(), to.family.outside_index());
     let barriers: Vec<_> = match outside {
@@ -107,14 +112,14 @@ pub(super) fn barriers(
             let release = barrier(to.layout, to.layout)
                 .src_queue_family_index(family)
                 .dst_queue_family_index(outside)
-                .src_access_mask(vk::AccessFlags::MEMORY_WRITE);
+                .src_access_mask(later.writes);
             layout.into_iter().chain([release]).collect()
         }
         (Some(outside), None) => {
             let acquire = barrier(from.state.layout, from.state.layout)
                 .src_queue_family_index(outside)
                 .dst_queue_family_index(family)
-                .dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE);
+                .dst_access_mask(earlier.any());
             [acquire].into_iter().chain(layout).collect()
         }
     };
@@ -335,5 +340,106 @@ mod tests {
             transfer_source(released),
             state(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, QueueFamily::Device)
         );
+    }
+
+    fn access_masks(
+        barriers: &[vk::ImageMemoryBarrier],
+    ) -> Vec<(vk::AccessFlags, vk::AccessFlags)> {
+        (barriers.iter())
+            .map(|b| (b.src_access_mask, b.dst_access_mask))
+            .collect()
+    }
+
+    #[test]
+    fn a_sampled_read_after_drawing_makes_the_attachment_writes_visible_to_shader_reads()
+    -> Result<(), Error> {
+        let drawn = Tracked {
+            state: state(
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                QueueFamily::Device,
+            ),
+            unordered: Unordered::Write,
+        };
+        let sampled = state(
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            QueueFamily::Device,
+        );
+        let (moved, _sampled_state_is_not_under_test) =
+            barriers(drawn, sampled, Some(Access::Read), FAMILY)?;
+        assert_eq!(
+            access_masks(&moved),
+            [(
+                vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+                vk::AccessFlags::SHADER_READ
+            )]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn drawing_after_a_sampled_read_waits_without_making_writes_available() -> Result<(), Error> {
+        let sampled = state(
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            QueueFamily::Device,
+        );
+        let drawn = state(
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            QueueFamily::Device,
+        );
+        let attachment_access =
+            vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE;
+        assert_eq!(
+            access_masks(&transition(sampled, drawn)?),
+            [(vk::AccessFlags::empty(), attachment_access)]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_after_a_transfer_makes_the_transfer_writes_available() -> Result<(), Error> {
+        let written = state(vk::ImageLayout::TRANSFER_DST_OPTIMAL, QueueFamily::Device);
+        let released = state(vk::ImageLayout::GENERAL, QueueFamily::External);
+        let masks = access_masks(&transition(written, released)?);
+        assert_eq!(masks.len(), 2, "a layout change and a release: {masks:?}");
+        let ((layout_src, layout_dst), (release_src, _release_has_no_later_access)) =
+            (masks[0], masks[1]);
+        assert_eq!(layout_src, vk::AccessFlags::TRANSFER_WRITE);
+        assert!(layout_dst.contains(vk::AccessFlags::SHADER_READ | vk::AccessFlags::TRANSFER_READ));
+        assert!(release_src.contains(vk::AccessFlags::TRANSFER_WRITE));
+        Ok(())
+    }
+
+    #[test]
+    fn no_barrier_names_a_memory_wide_access() -> Result<(), Error> {
+        let layouts = [
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+        ];
+        let memory_wide = vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE;
+        for from in layouts {
+            for to in layouts
+                .into_iter()
+                .filter(|to| *to != vk::ImageLayout::UNDEFINED)
+            {
+                let device = (
+                    state(from, QueueFamily::Device),
+                    state(to, QueueFamily::Device),
+                );
+                let released = state(to, QueueFamily::External);
+                for (from, to) in [device, (device.0, released)] {
+                    for (src, dst) in access_masks(&transition(from, to)?) {
+                        assert!(
+                            !(src | dst).intersects(memory_wide),
+                            "{from:?} to {to:?} names {src:?} and {dst:?}"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }

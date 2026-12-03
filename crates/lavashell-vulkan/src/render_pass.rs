@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::next_step_after;
+use crate::layout_access::LayoutAccess;
 use crate::{
     ColorFormat, Device, Error, ImageState, ImageView, RenderTarget, SampledLayout, ShaderStage,
     ShaderStages,
@@ -8,6 +9,8 @@ use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::num::{NonZeroU32, TryFromIntError};
 use std::sync::Arc;
+
+const DRAWN: vk::ImageLayout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachmentLoad {
@@ -180,33 +183,32 @@ impl RenderPass {
             .store_op(vk::AttachmentStoreOp::STORE)
             .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
             .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .initial_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .initial_layout(DRAWN)
             .final_layout(attachment.final_layout.layout());
         let color = [vk::AttachmentReference::default()
             .attachment(0)
-            .layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)];
+            .layout(DRAWN)];
         let subpass = vk::SubpassDescription::default()
             .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
             .color_attachments(&color);
         let output = vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT;
-        let attachment_access =
-            vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE;
-        let any_access = vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE;
+        let drawn = LayoutAccess::of(DRAWN);
+        let ended = LayoutAccess::of(attachment.final_layout.layout());
         let dependencies = [
             vk::SubpassDependency::default()
                 .src_subpass(vk::SUBPASS_EXTERNAL)
                 .dst_subpass(0)
                 .src_stage_mask(vk::PipelineStageFlags::ALL_COMMANDS)
                 .dst_stage_mask(output)
-                .src_access_mask(vk::AccessFlags::MEMORY_WRITE)
-                .dst_access_mask(attachment_access),
+                .src_access_mask(drawn.writes)
+                .dst_access_mask(drawn.any()),
             vk::SubpassDependency::default()
                 .src_subpass(0)
                 .dst_subpass(vk::SUBPASS_EXTERNAL)
                 .src_stage_mask(output)
                 .dst_stage_mask(vk::PipelineStageFlags::ALL_COMMANDS)
-                .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-                .dst_access_mask(any_access),
+                .src_access_mask(drawn.writes)
+                .dst_access_mask(ended.any()),
         ];
         let info = vk::RenderPassCreateInfo::default()
             .attachments(std::slice::from_ref(&description))
