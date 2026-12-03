@@ -45,18 +45,14 @@ where
         );
     }
 
-    pub fn registered_in(registered: &Store) -> Result<Self, Id> {
+    pub fn registered_in(registered: &Store, programs: &ProgramLayer) -> Result<Self, Id> {
         let stored = registered.get::<Self>().cloned().unwrap_or_default();
         if let Some(&id) = stored.registered_twice.first() {
             return Err(id);
         }
-        let program_registered = |registration: &Registration<Decoder>| {
-            (registered.get::<ProgramLayer>())
-                .is_some_and(|programs| (registration.program_registered)(programs))
-        };
         Ok(Self {
             registrations: (stored.registrations.into_iter())
-                .filter(|(_, registration)| program_registered(registration))
+                .filter(|(_, registration)| (registration.program_registered)(programs))
                 .collect(),
             registered_twice: Vec::new(),
         })

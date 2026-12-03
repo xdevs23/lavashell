@@ -438,7 +438,8 @@
           "bytemuck",
           "lavashell-draw",
           "lavashell-store",
-          "libm"
+          "libm",
+          "thiserror"
         ]
       },
       {
@@ -1096,7 +1097,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "334ce04ffc8b5d7525a8f35d4a1842b2221b6d8c8ba8481f59deb4e726845c25"
+      "registry": "4bf742f84453d8b4d38b0cee109587183088e933f2471d6fce3cbd4f7dabed1f"
     }
   }
 }

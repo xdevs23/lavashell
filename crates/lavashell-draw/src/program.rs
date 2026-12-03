@@ -15,7 +15,8 @@ use registry::InputReference;
 
 pub use registry::{
     BoundProgram, CoverageBody, CoverageSite, InputReadingBody, ProgramBodies, ProgramLayer,
-    ProgramPlacement, ProgramSite, ReferenceBody, RegisteredProgram, register_program,
+    ProgramPlacement, ProgramRegisteredTwice, ProgramSite, ReferenceBody, RegisteredProgram,
+    register_program,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -207,18 +208,18 @@ pub trait Program: Send + Sync + 'static {
     type Reads: ProgramReads;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProgramId {
-    type_id: TypeId,
     name: &'static str,
+    type_id: TypeId,
 }
 
 impl ProgramId {
     #[must_use]
     pub fn of<P: Program>() -> Self {
         Self {
-            type_id: TypeId::of::<P>(),
             name: std::any::type_name::<P>(),
+            type_id: TypeId::of::<P>(),
         }
     }
 }

@@ -160,7 +160,8 @@ fn a_backdrop_variant_the_effect_does_not_offer_is_left_out_with_its_failure()
 fn the_blur_halves_per_level_until_it_spans_less_than_a_device_pixel() -> Result<(), TestError> {
     let mut registered = Store::default();
     crate::register::register(&mut registered);
-    let registry = EffectRegistry::registered_in(&registered)?;
+    let registry =
+        EffectRegistry::registered_in(&registered, ProgramLayer::registered_in(&registered)?)?;
     let effect = Backdrop::blur(8.dp())?;
     let command = DrawCommand::Backdrop {
         shape: Rect::new(Dp::ZERO, Dp::ZERO, 20.dp(), 20.dp()).into(),
@@ -199,12 +200,15 @@ fn glass_comes_before_every_blur_once_its_lens_is_registered() -> Result<(), Tes
         shape: Rect::new(Dp::ZERO, Dp::ZERO, 20.dp(), 20.dp()).into(),
         effect: Backdrop::glass(2.dp(), glass)?,
     };
-    let offered = |registered: &Store| -> Result<Vec<OfferedVariant>, crate::Error> {
-        Ok((EffectRegistry::registered_in(registered)?).variants(
-            backdrop::ID,
-            &command,
-            DrawTarget { pixels_per_dp: 1.0 },
-        ))
+    let offered = |registered: &Store| -> Result<Vec<OfferedVariant>, TestError> {
+        let programs = ProgramLayer::registered_in(registered)?;
+        Ok(
+            (EffectRegistry::registered_in(registered, programs)?).variants(
+                backdrop::ID,
+                &command,
+                DrawTarget { pixels_per_dp: 1.0 },
+            ),
+        )
     };
     let modes = |offered: &[OfferedVariant]| -> Vec<Mode> {
         (offered.iter())

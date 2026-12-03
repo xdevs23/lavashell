@@ -2,7 +2,9 @@
 use crate::bridge::BridgeError;
 use crate::program_registrations::ProgramRegistrations;
 use lavashell_core::prelude::{ShaderFill, ShaderFillId, Size};
-use lavashell_draw::{DrawError, Program, ProgramCall, ReadsCoverage, RegionProgramCall};
+use lavashell_draw::{
+    DrawError, Program, ProgramCall, ProgramLayer, ReadsCoverage, RegionProgramCall,
+};
 use lavashell_store::Store;
 use std::sync::Arc;
 
@@ -14,8 +16,11 @@ type FillRegistrations = ProgramRegistrations<ShaderFillId, FillDecoder>;
 pub(crate) struct ShaderFills(FillRegistrations);
 
 impl ShaderFills {
-    pub fn registered_in(registered: &Store) -> Result<Self, crate::Error> {
-        (FillRegistrations::registered_in(registered))
+    pub fn registered_in(
+        registered: &Store,
+        programs: &ProgramLayer,
+    ) -> Result<Self, crate::Error> {
+        (FillRegistrations::registered_in(registered, programs))
             .map(Self)
             .map_err(crate::Error::DuplicateShaderFill)
     }

@@ -2,7 +2,7 @@
 use crate::bridge::BridgeError;
 use crate::program_registrations::ProgramRegistrations;
 use lavashell_core::prelude::{SourceFilter, SourceFilterId};
-use lavashell_draw::{DrawError, LayerProgramCall, Program, ProgramCall, ReadsLayer};
+use lavashell_draw::{DrawError, LayerProgramCall, Program, ProgramCall, ProgramLayer, ReadsLayer};
 use lavashell_store::Store;
 use std::sync::Arc;
 
@@ -14,8 +14,11 @@ type FilterRegistrations = ProgramRegistrations<SourceFilterId, FilterDecoder>;
 pub(crate) struct SourceFilters(FilterRegistrations);
 
 impl SourceFilters {
-    pub fn registered_in(registered: &Store) -> Result<Self, crate::Error> {
-        (FilterRegistrations::registered_in(registered))
+    pub fn registered_in(
+        registered: &Store,
+        programs: &ProgramLayer,
+    ) -> Result<Self, crate::Error> {
+        (FilterRegistrations::registered_in(registered, programs))
             .map(Self)
             .map_err(crate::Error::DuplicateSourceFilter)
     }

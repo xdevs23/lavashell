@@ -14,9 +14,9 @@ doctest = false
 
 [dependencies]
 lavashell-draw.workspace = true
+lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
 lavashell-store.workspace = true
 
 [dev-dependencies]
-lavashell-error-chain.workspace = true
 thiserror.workspace = true

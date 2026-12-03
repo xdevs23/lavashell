@@ -303,18 +303,16 @@ fn data_bounded_loops_with_several_call_paths(
 
 fn parse_registered_programs(
     register: impl FnOnce(&mut Store),
-) -> Result<Vec<Program>, VulkanDrawError> {
+) -> Result<Vec<Program>, SpirvValFailure> {
     let mut registered = Store::default();
     register(&mut registered);
-    let programs = (registered.get::<ProgramLayer>())
-        .cloned()
-        .unwrap_or_default();
-    (programs.programs())
+    let programs = ProgramLayer::registered_in(&registered)?;
+    Ok((programs.programs())
         .map(|(id, program)| Program::parse_registered(id, program.wgsl(), program.input()))
-        .collect()
+        .collect::<Result<_, _>>()?)
 }
 
-fn constant_programs() -> Result<Vec<Program>, VulkanDrawError> {
+fn constant_programs() -> Result<Vec<Program>, SpirvValFailure> {
     parse_registered_programs(|registered| {
         register_program(
             registered,
@@ -335,7 +333,7 @@ fn constant_programs() -> Result<Vec<Program>, VulkanDrawError> {
 
 #[test]
 fn every_function_with_a_data_bounded_loop_has_one_call_path_from_each_draw_fragment_entry()
--> Result<(), VulkanDrawError> {
+-> Result<(), SpirvValFailure> {
     let programs = std::iter::once(Program::parse_draw()?).chain(constant_programs()?);
     for program in programs {
         assert_eq!(
@@ -350,6 +348,8 @@ fn every_function_with_a_data_bounded_loop_has_one_call_path_from_each_draw_frag
 enum SpirvValFailure {
     #[error(transparent)]
     Program(#[from] VulkanDrawError),
+    #[error(transparent)]
+    Registry(#[from] lavashell_draw::ProgramRegisteredTwice),
     #[error("the entry point {entry} does not compile into words")]
     Compile {
         entry: String,

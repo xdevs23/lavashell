@@ -18,7 +18,7 @@ use lavashell_core::scene::tree::Presented;
 use lavashell_core::surface::{PerSurface, SurfaceId};
 use lavashell_draw::{
     Clip, ClipShape, ClipSide, ExecutionPlan, FillRule, FramePlanner, FrameSession, LeafDraft,
-    PathData, PixelExtent, PixelRect,
+    PathData, PixelExtent, PixelRect, ProgramLayer,
 };
 use lavashell_store::Store;
 use std::cell::RefCell;
@@ -58,12 +58,15 @@ pub struct Painter {
 impl Painter {
     pub fn new(registered: &Store, fonts: &Fonts, text: TextConfiguration) -> Result<Self, Error> {
         let failures = Failures::default();
+        let programs = ProgramLayer::registered_in(registered).map_err(Error::ReadPrograms)?;
         Ok(Self {
             session: FrameSession::default(),
             planner: FramePlanner::default(),
-            effect_registry: crate::effect_registry::EffectRegistry::registered_in(registered)?,
-            source_filters: SourceFilters::registered_in(registered)?,
-            shader_fills: ShaderFills::registered_in(registered)?,
+            source_filters: SourceFilters::registered_in(registered, &programs)?,
+            shader_fills: ShaderFills::registered_in(registered, &programs)?,
+            effect_registry: crate::effect_registry::EffectRegistry::registered_in(
+                registered, programs,
+            )?,
             text: TextPainting::new(fonts, failures.clone(), text)?,
             images: DecodedImages::default(),
             effect_planner: crate::effect_registry::EffectPlanner::default(),

@@ -28,7 +28,8 @@ use ash::vk;
 use lavashell_draw::{
     CanvasBackend, CompletedFrame, CornerRadii, DrawError, ExecutionPlan, FrameDraft, FramePlanner,
     FrameSceneRef, FrameSession, HostTarget, OutputColorSpace, PixelBuffer, PixelExtent, PixelRect,
-    ReadbackRequest, RoundedRect, SurfaceBackend, WorkingColor, WorkingImage, select_backend,
+    ProgramRegisteredTwice, ReadbackRequest, RoundedRect, SurfaceBackend, WorkingColor,
+    WorkingImage, select_backend,
 };
 use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts};
 use lavashell_draw_vulkan::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
@@ -48,6 +49,8 @@ const PARITY_SPACE: OutputColorSpace = OutputColorSpace::SrgbRgba8;
 enum VulkanTestFailure {
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Programs(#[from] ProgramRegisteredTwice),
     #[error(transparent)]
     Backend(#[from] VulkanDrawError),
     #[error(transparent)]
@@ -139,7 +142,7 @@ impl TestDevice {
             }
         };
         let cache = PipelineCache::new(&device, None)?;
-        let backend = VulkanDrawBackend::new(&cache, &programs::registered_programs())?;
+        let backend = VulkanDrawBackend::new(&cache, &programs::registered_programs()?)?;
         Ok(Self {
             dual_source,
             render_areas,
@@ -310,7 +313,7 @@ fn reference_frame(
     space: OutputColorSpace,
 ) -> Result<CompletedFrame, VulkanTestFailure> {
     let mut target = HostTarget::new(scene.extent(), space);
-    let programs = programs::registered_programs();
+    let programs = programs::registered_programs()?;
     Ok(
         ReferenceBackend::with_programs(precision, programs).evaluate_direct_oracle(
             &mut target,

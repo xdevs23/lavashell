@@ -73,12 +73,10 @@ impl Screen {
         let mut registered = Store::default();
         crate::register::register(&mut registered);
         register(&mut registered)?;
-        let programs = registered
-            .get::<ProgramLayer>()
-            .cloned()
-            .unwrap_or_default();
+        let painter = Painter::new(&registered, fonts, crate::test_surfaces::grayscale_text())?;
+        let programs = ProgramLayer::registered_in(&registered)?;
         Ok(Self {
-            painter: Painter::new(&registered, fonts, crate::test_surfaces::grayscale_text())?,
+            painter,
             backend: ReferenceBackend::with_programs(ReferencePrecision::ExactF64, programs),
             target: HostTarget::new(extent, OutputColorSpace::WorkingRgba16F),
             plan: ExecutionPlan::empty(extent),

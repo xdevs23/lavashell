@@ -4,9 +4,9 @@ use lavashell_draw::{
     BackdropBlur, BlurEdgeMode, CanvasBackend, DestinationBlur, DrawError, FrameDraft,
     FramePlanner, FrameSession, Group, HostTarget, ImageBrush, ImageHandle, ImageSampling,
     ImageSource, NonNegativeScalar, OutputColorSpace, Paint, PixelExtent, PixelRect,
-    PositiveScalar, Program, ProgramBodies, ProgramCall, ProgramId, ProgramLayer, ReadbackRequest,
-    ReadsCoverage, ReadsDestination, ReadsLayer, RoundedRect, UnitInterval, WorkingColor,
-    WorkingImage, WorkingPixel, register_program,
+    PositiveScalar, Program, ProgramBodies, ProgramCall, ProgramId, ProgramLayer,
+    ProgramRegisteredTwice, ReadbackRequest, ReadsCoverage, ReadsDestination, ReadsLayer,
+    RoundedRect, UnitInterval, WorkingColor, WorkingImage, WorkingPixel, register_program,
 };
 use lavashell_store::Store;
 
@@ -63,6 +63,8 @@ fn gain(gains: &[f32; 4], input: WorkingPixel) -> [f64; 4] {
 enum ProgramTestFailure {
     #[error(transparent)]
     Draw(#[from] DrawError),
+    #[error(transparent)]
+    Programs(#[from] ProgramRegisteredTwice),
     #[error("the backend kept no root image of the frame")]
     NoRootImage,
     #[error("the process ran out of image ids")]
@@ -71,16 +73,13 @@ enum ProgramTestFailure {
 
 const TINT: [f32; 4] = [0.125, 0.25, 0.375, 0.5];
 
-fn programs(register: impl FnOnce(&mut Store)) -> ProgramLayer {
+fn programs(register: impl FnOnce(&mut Store)) -> Result<ProgramLayer, ProgramRegisteredTwice> {
     let mut registered = Store::default();
     register(&mut registered);
-    registered
-        .get::<ProgramLayer>()
-        .cloned()
-        .unwrap_or_default()
+    ProgramLayer::registered_in(&registered)
 }
 
-fn registered_programs() -> ProgramLayer {
+fn registered_programs() -> Result<ProgramLayer, ProgramRegisteredTwice> {
     programs(|registered| {
         register_program(
             registered,
@@ -167,7 +166,7 @@ fn over(source: [f64; 4], destination: [f64; 4], coverage: f64) -> [f64; 4] {
 fn a_coverage_program_composites_its_output_over_the_destination_by_the_coverage_of_its_region()
 -> Result<(), ProgramTestFailure> {
     let region = RoundedRect::sharp(PixelRect::from_edges(2.0, 2.0, 6.5, 6.0)?);
-    let image = executed(registered_programs(), |draft| {
+    let image = executed(registered_programs()?, |draft| {
         draft.clear(background());
         draft.draw(|leaf| leaf.run_program(region, tint_call(&[])));
     })?;
@@ -189,7 +188,7 @@ fn a_coverage_program_composites_its_output_over_the_destination_by_the_coverage
 #[test]
 fn a_destination_program_reads_the_pixels_below_its_region() -> Result<(), ProgramTestFailure> {
     let region = RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 16.0, 8.0)?);
-    let image = executed(registered_programs(), |draft| {
+    let image = executed(registered_programs()?, |draft| {
         draft.clear(background());
         draft.draw(|leaf| leaf.run_program(region, gain_call(0.5)));
     })?;
@@ -208,7 +207,7 @@ fn a_group_program_filters_the_layer_before_it_composites() -> Result<(), Progra
         program: Some(ProgramCall::<LayerGain>::new([0.5; 4], [], ReadsLayer).into()),
         ..Group::with_opacity(UnitInterval::ONE)
     };
-    let image = executed(registered_programs(), |draft| {
+    let image = executed(registered_programs()?, |draft| {
         draft.draw(|leaf| {
             leaf.grouped(group, |grouped| {
                 grouped.fill_rounded_rect(card, Paint::solid(background()));
@@ -221,32 +220,6 @@ fn a_group_program_filters_the_layer_before_it_composites() -> Result<(), Progra
         layer.map(|channel| channel * 0.5)
     );
     assert_eq!(channels(image.pixel(10, 10)), [0.0; 4]);
-    Ok(())
-}
-
-#[test]
-fn a_program_registered_twice_keeps_its_first_bodies() -> Result<(), ProgramTestFailure> {
-    let doubled = programs(|registered| {
-        register_program(
-            registered,
-            ProgramBodies::<Tint> {
-                wgsl: "",
-                reference: |base, _, _| WorkingPixel::new(base.map(f64::from)),
-            },
-        );
-        register_program(
-            registered,
-            ProgramBodies::<Tint> {
-                wgsl: "",
-                reference: |_, _, _| Ok(WorkingPixel::TRANSPARENT),
-            },
-        );
-    });
-    let region = RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 16.0, 16.0)?);
-    let image = executed(doubled, |draft| {
-        draft.draw(|leaf| leaf.run_program(region, tint_call(&[])));
-    })?;
-    assert_eq!(channels(image.pixel(4, 4)), TINT.map(f64::from));
     Ok(())
 }
 
@@ -268,7 +241,7 @@ fn a_program_that_is_not_registered_fails_the_frame() -> Result<(), ProgramTestF
 fn a_program_reads_every_element_of_its_call() -> Result<(), ProgramTestFailure> {
     let region = RoundedRect::sharp(PixelRect::from_edges(0.0, 0.0, 16.0, 16.0)?);
     let additions = [[0.125, 0.0, 0.0, 0.25], [0.0, 0.125, 0.0, 0.125]];
-    let image = executed(registered_programs(), |draft| {
+    let image = executed(registered_programs()?, |draft| {
         draft.draw(|leaf| leaf.run_program(region, tint_call(&additions)));
     })?;
     assert_eq!(channels(image.pixel(4, 4)), [0.25, 0.375, 0.375, 0.875]);
@@ -287,11 +260,11 @@ fn a_blurred_destination_program_reads_what_a_backdrop_blur_of_its_blur_draws()
             edge: BlurEdgeMode::Clamp,
         }),
     };
-    let through_program = executed(registered_programs(), |draft| {
+    let through_program = executed(registered_programs()?, |draft| {
         draw_stripes(draft);
         draft.draw(|leaf| leaf.run_program(region, ProgramCall::<Blurred>::new((), [], read)));
     })?;
-    let through_backdrop = executed(registered_programs(), |draft| {
+    let through_backdrop = executed(registered_programs()?, |draft| {
         draw_stripes(draft);
         draft.draw(|leaf| {
             leaf.backdrop_blur(BackdropBlur {
@@ -321,11 +294,11 @@ fn a_destination_read_without_a_blur_reads_the_pixels_below_as_they_are()
         reach: NonNegativeScalar::new(6.0)?,
         blur: None,
     };
-    let through_program = executed(registered_programs(), |draft| {
+    let through_program = executed(registered_programs()?, |draft| {
         draw_stripes(draft);
         draft.draw(|leaf| leaf.run_program(region, ProgramCall::<Blurred>::new((), [], read)));
     })?;
-    let stripes = executed(registered_programs(), draw_stripes)?;
+    let stripes = executed(registered_programs()?, draw_stripes)?;
     for (x, y) in [(5, 5), (8, 8), (9, 8), (11, 6)] {
         assert_eq!(
             through_program.pixel(x, y),

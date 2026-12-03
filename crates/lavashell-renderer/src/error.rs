@@ -33,6 +33,8 @@ pub enum Error {
     DuplicateSourceFilter(SourceFilterId),
     #[error("the shader fill {0:?} is registered twice")]
     DuplicateShaderFill(ShaderFillId),
+    #[error("cannot read the programs registered for drawing")]
+    ReadPrograms(#[source] lavashell_draw::ProgramRegisteredTwice),
     #[error("the transform from dp to the output pixels of the surface cannot be drawn")]
     OutputTransform(#[source] lavashell_draw::DrawError),
     #[error("the clear color of the surface cannot be drawn")]
@@ -65,6 +67,7 @@ impl NamesNextStep for Error {
             | Self::Damage(failure)
             | Self::SceneImage(failure)
             | Self::Plan(failure) => failure.next_step(),
+            Self::ReadPrograms(failure) => failure.next_step(),
             Self::Several(failures) => failures.next_step(),
         }
     }

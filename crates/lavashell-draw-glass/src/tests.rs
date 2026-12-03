@@ -3,10 +3,18 @@ use crate::register::register;
 use crate::{BoxUnion, Optics, RoundedLens, UnionLens};
 use lavashell_draw::{
     AffineTransform, BoundProgram, CornerRadii, DrawError, NonNegativeScalar, PixelExtent,
-    PixelRect, ProgramLayer, ProgramPlacement, ProgramRead, ReadsDestination, RegionProgramCall,
-    RoundedBox, RoundedRect, WorkingImage, WorkingPixel,
+    PixelRect, ProgramLayer, ProgramPlacement, ProgramRead, ProgramRegisteredTwice,
+    ReadsDestination, RegionProgramCall, RoundedBox, RoundedRect, WorkingImage, WorkingPixel,
 };
 use lavashell_store::Store;
+
+#[derive(Debug, thiserror::Error)]
+enum GlassTestFailure {
+    #[error(transparent)]
+    Draw(#[from] DrawError),
+    #[error(transparent)]
+    Programs(#[from] ProgramRegisteredTwice),
+}
 
 const SIDE: u32 = 64;
 
@@ -53,12 +61,10 @@ fn through_glass(
     call: impl Into<RegionProgramCall>,
     image: &WorkingImage,
     (x, y): (u32, u32),
-) -> Result<[f64; 4], DrawError> {
+) -> Result<[f64; 4], GlassTestFailure> {
     let mut registered = Store::default();
     register(&mut registered);
-    let programs = (registered.get::<ProgramLayer>())
-        .cloned()
-        .unwrap_or_default();
+    let programs = ProgramLayer::registered_in(&registered)?;
     let call = call.into();
     let placement = ProgramPlacement::new(AffineTransform::IDENTITY)?;
     let seen = match (programs.program(call.call())?).bind_reference(call.call(), placement)? {
@@ -73,7 +79,7 @@ fn rounded_glass(optics: Optics) -> Result<RegionProgramCall, DrawError> {
 }
 
 #[test]
-fn glass_without_a_rim_leaves_a_uniform_backdrop_as_it_is() -> Result<(), DrawError> {
+fn glass_without_a_rim_leaves_a_uniform_backdrop_as_it_is() -> Result<(), GlassTestFailure> {
     let colour = [0.1, 0.2, 0.3, 0.5];
     let image = backdrop(SIDE, |_, _| colour)?;
     let optics = optics(6.0, 2.0, 0.0)?;
@@ -90,10 +96,10 @@ fn glass_without_a_rim_leaves_a_uniform_backdrop_as_it_is() -> Result<(), DrawEr
 }
 
 #[test]
-fn glass_at_an_edge_shows_the_backdrop_from_further_inside() -> Result<(), DrawError> {
+fn glass_at_an_edge_shows_the_backdrop_from_further_inside() -> Result<(), GlassTestFailure> {
     let image = horizontal_ramp(SIDE)?;
     let optics = optics(6.0, 0.0, 0.0)?;
-    let green = |site: (u32, u32)| -> Result<f64, DrawError> {
+    let green = |site: (u32, u32)| -> Result<f64, GlassTestFailure> {
         Ok(through_glass(rounded_glass(optics)?, &image, site)?[1])
     };
     let below = |(x, y): (u32, u32)| image.pixel(x, y).channels()[1];
@@ -103,8 +109,8 @@ fn glass_at_an_edge_shows_the_backdrop_from_further_inside() -> Result<(), DrawE
 }
 
 #[test]
-fn dispersion_takes_red_from_nearer_the_edge_and_blue_from_further_inside() -> Result<(), DrawError>
-{
+fn dispersion_takes_red_from_nearer_the_edge_and_blue_from_further_inside()
+-> Result<(), GlassTestFailure> {
     let image = horizontal_ramp(SIDE)?;
     let optics = optics(6.0, 2.0, 0.0)?;
     let [red, green, blue, _alpha_is_not_dispersed] =
@@ -115,7 +121,8 @@ fn dispersion_takes_red_from_nearer_the_edge_and_blue_from_further_inside() -> R
 }
 
 #[test]
-fn a_lens_samples_its_backdrop_no_further_than_the_reach_it_declares() -> Result<(), DrawError> {
+fn a_lens_samples_its_backdrop_no_further_than_the_reach_it_declares()
+-> Result<(), GlassTestFailure> {
     let lens = rounded_glass(optics(6.0, 2.0, 0.0)?)?;
     let declared = ReadsDestination {
         reach: NonNegativeScalar::new(8.0)?,
@@ -141,7 +148,8 @@ fn a_lens_samples_its_backdrop_no_further_than_the_reach_it_declares() -> Result
 }
 
 #[test]
-fn the_rim_lights_only_edges_that_face_the_light_from_the_upper_left() -> Result<(), DrawError> {
+fn the_rim_lights_only_edges_that_face_the_light_from_the_upper_left()
+-> Result<(), GlassTestFailure> {
     let grey = [0.5, 0.5, 0.5, 1.0];
     let image = backdrop(SIDE, |_, _| grey)?;
     let optics = optics(0.0, 0.0, 1.0)?;
@@ -154,9 +162,9 @@ fn the_rim_lights_only_edges_that_face_the_light_from_the_upper_left() -> Result
 
 #[test]
 fn the_rim_adds_the_same_light_to_colour_and_coverage_over_any_backdrop_alpha()
--> Result<(), DrawError> {
+-> Result<(), GlassTestFailure> {
     let optics = optics(0.0, 0.0, 1.0)?;
-    let lit_over = |alpha: f64| -> Result<([f64; 3], [f64; 4]), DrawError> {
+    let lit_over = |alpha: f64| -> Result<([f64; 3], [f64; 4]), GlassTestFailure> {
         let given = [0.3, 0.4, 0.5].map(|level| level * alpha);
         let image = backdrop(SIDE, |_, _| [given[0], given[1], given[2], alpha])?;
         let seen = through_glass(rounded_glass(optics)?, &image, (32, 8))?;
@@ -187,7 +195,7 @@ fn the_rim_adds_the_same_light_to_colour_and_coverage_over_any_backdrop_alpha()
 
 #[test]
 fn glass_over_a_transparent_backdrop_stays_transparent_where_it_faces_away_from_the_light()
--> Result<(), DrawError> {
+-> Result<(), GlassTestFailure> {
     let image = backdrop(SIDE, |_, _| [0.0; 4])?;
     let optics = optics(6.0, 2.0, 1.0)?;
     for site in [(32, 32), (32, 55), (55, 32)] {
@@ -201,8 +209,8 @@ fn glass_over_a_transparent_backdrop_stays_transparent_where_it_faces_away_from_
 }
 
 #[test]
-fn a_union_far_from_its_other_members_refracts_as_its_nearest_member_alone() -> Result<(), DrawError>
-{
+fn a_union_far_from_its_other_members_refracts_as_its_nearest_member_alone()
+-> Result<(), GlassTestFailure> {
     let width = 256;
     let image = horizontal_ramp(width)?;
     let optics = optics(6.0, 2.0, 1.0)?;

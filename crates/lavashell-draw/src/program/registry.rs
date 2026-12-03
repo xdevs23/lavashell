@@ -4,8 +4,10 @@ use crate::DrawError;
 use crate::color::WorkingPixel;
 use crate::geometry::{AffineTransform, VectorPoint};
 use crate::image::WorkingImage;
+use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_store::Store;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fmt;
 use std::sync::Arc;
 
@@ -171,10 +173,38 @@ impl fmt::Debug for RegisteredProgram {
 
 #[derive(Clone, Debug, Default)]
 pub struct ProgramLayer {
-    programs: HashMap<ProgramId, RegisteredProgram>,
+    programs: BTreeMap<ProgramId, RegisteredProgram>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the program {program} is registered twice")]
+pub struct ProgramRegisteredTwice {
+    pub program: ProgramId,
+}
+
+impl NamesNextStep for ProgramRegisteredTwice {
+    fn next_step(&self) -> NextStep {
+        NextStep::ReportTheFailure
+    }
+}
+
+#[derive(Default)]
+struct ProgramRegistrations {
+    programs: ProgramLayer,
+    registered_twice: Vec<ProgramId>,
 }
 
 impl ProgramLayer {
+    pub fn registered_in(registered: &Store) -> Result<Self, ProgramRegisteredTwice> {
+        let Some(registrations) = registered.get::<ProgramRegistrations>() else {
+            return Ok(Self::default());
+        };
+        match registrations.registered_twice.first() {
+            Some(&program) => Err(ProgramRegisteredTwice { program }),
+            None => Ok(registrations.programs.clone()),
+        }
+    }
+
     #[must_use]
     pub fn contains<P: Program>(&self) -> bool {
         self.programs.contains_key(&ProgramId::of::<P>())
@@ -192,9 +222,13 @@ impl ProgramLayer {
 }
 
 pub fn register_program<P: Program>(registered: &mut Store, bodies: ProgramBodies<P>) {
-    registered.layer(|layer: &mut ProgramLayer| {
-        let _first_registration_stays = (layer.programs)
-            .entry(ProgramId::of::<P>())
-            .or_insert_with(|| RegisteredProgram::of(bodies));
+    let program = ProgramId::of::<P>();
+    registered.layer(|registrations: &mut ProgramRegistrations| {
+        match registrations.programs.programs.entry(program) {
+            Entry::Occupied(_) => registrations.registered_twice.push(program),
+            Entry::Vacant(slot) => {
+                let _registered_program_is_not_needed = slot.insert(RegisteredProgram::of(bodies));
+            }
+        }
     });
 }

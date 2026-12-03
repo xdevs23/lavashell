@@ -1511,7 +1511,8 @@
           "bytemuck",
           "lavashell-draw",
           "lavashell-store",
-          "libm"
+          "libm",
+          "thiserror 2.0.21"
         ]
       },
       {

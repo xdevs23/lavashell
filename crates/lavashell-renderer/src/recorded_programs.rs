@@ -25,11 +25,12 @@ impl RecordedProgram {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn unregistered_in(registered: &lavashell_store::Store) -> Vec<Self> {
-        let programs = registered.get::<ProgramLayer>();
-        (Self::ALL.into_iter())
-            .filter(|program| !programs.is_some_and(|programs| program.is_registered_in(programs)))
-            .collect()
+    pub fn unregistered_in(
+        registered: &lavashell_store::Store,
+    ) -> Result<Vec<Self>, lavashell_draw::ProgramRegisteredTwice> {
+        let programs = ProgramLayer::registered_in(registered)?;
+        Ok((Self::ALL.into_iter())
+            .filter(|program| !program.is_registered_in(&programs))
+            .collect())
     }
 }

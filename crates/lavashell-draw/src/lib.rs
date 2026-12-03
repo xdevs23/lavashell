@@ -97,8 +97,9 @@ pub use program::{
     BoundProgram, CoverageBody, CoverageSite, DestinationBlur, DeviceProgramRead,
     ErasedProgramCall, InputReadingBody, LayerProgramCall, PlacedProgramCall, Program,
     ProgramBodies, ProgramCall, ProgramId, ProgramInput, ProgramLayer, ProgramPlacement,
-    ProgramRead, ProgramReads, ProgramSite, ReadsCoverage, ReadsDestination, ReadsLayer,
-    ReadsRegion, ReferenceBody, RegionProgramCall, RegisteredProgram, register_program,
+    ProgramRead, ProgramReads, ProgramRegisteredTwice, ProgramSite, ReadsCoverage,
+    ReadsDestination, ReadsLayer, ReadsRegion, ReferenceBody, RegionProgramCall, RegisteredProgram,
+    register_program,
 };
 pub use scalar::{
     FiniteScalar, NonNegativeScalar, PositiveScalar, UnitInterval, narrow_f64_to_f32,

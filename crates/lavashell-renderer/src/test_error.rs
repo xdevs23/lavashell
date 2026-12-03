@@ -34,6 +34,8 @@ pub enum TestError {
     #[error(transparent)]
     Drawing(#[from] lavashell_draw::DrawError),
     #[error(transparent)]
+    Programs(#[from] lavashell_draw::ProgramRegisteredTwice),
+    #[error(transparent)]
     ImageFile(#[from] lavashell_draw_image::ImageFileError),
     #[error(transparent)]
     InputCells(#[from] InputCellsError),

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    Program, ProgramBodies, ProgramCall, ProgramId, ProgramLayer, ReadsLayer, register_program,
+    Program, ProgramBodies, ProgramCall, ProgramId, ProgramLayer, ProgramRegisteredTwice,
+    ReadsLayer, register_program,
 };
 use crate::DrawError;
-use crate::color::WorkingColor;
+use crate::color::{WorkingColor, WorkingPixel};
 use crate::geometry::{PixelExtent, PixelRect, RoundedRect};
 use crate::paint::Paint;
 use crate::planner::{FramePlanner, PassKind};
@@ -57,7 +58,8 @@ fn group_with_a_program_composites_offscreen_with_the_program_and_its_parameters
 }
 
 #[test]
-fn a_program_layer_contains_only_the_programs_registered_into_it() {
+fn a_program_layer_contains_only_the_programs_registered_into_it()
+-> Result<(), ProgramRegisteredTwice> {
     struct Unregistered;
 
     impl Program for Unregistered {
@@ -74,10 +76,31 @@ fn a_program_layer_contains_only_the_programs_registered_into_it() {
             reference: |_, _, site| Ok(site.input()),
         },
     );
-    let programs = registered
-        .get::<ProgramLayer>()
-        .cloned()
-        .unwrap_or_default();
+    let programs = ProgramLayer::registered_in(&registered)?;
     assert!(programs.contains::<Darken>());
     assert!(!programs.contains::<Unregistered>());
+    Ok(())
+}
+
+#[test]
+fn a_program_type_registered_a_second_time_fails_the_program_layer_of_the_store() {
+    let mut registered = Store::default();
+    register_program(
+        &mut registered,
+        ProgramBodies::<Darken> {
+            wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return program_input(); }",
+            reference: |_, _, site| Ok(site.input()),
+        },
+    );
+    register_program(
+        &mut registered,
+        ProgramBodies::<Darken> {
+            wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return vec4<f32>(0.0); }",
+            reference: |_, _, _| Ok(WorkingPixel::TRANSPARENT),
+        },
+    );
+    assert!(matches!(
+        ProgramLayer::registered_in(&registered),
+        Err(ProgramRegisteredTwice { program }) if program == ProgramId::of::<Darken>()
+    ));
 }

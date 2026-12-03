@@ -73,12 +73,9 @@ pub(crate) fn register_effect(
 }
 
 impl EffectRegistry {
-    pub fn registered_in(registered: &Store) -> Result<Self, crate::Error> {
+    pub fn registered_in(registered: &Store, programs: ProgramLayer) -> Result<Self, crate::Error> {
         let registry = Self {
-            programs: registered
-                .get::<ProgramLayer>()
-                .cloned()
-                .unwrap_or_default(),
+            programs,
             ..registered.get::<Self>().cloned().unwrap_or_default()
         };
         if let Some(&id) = registry.registered_twice.first() {

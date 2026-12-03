@@ -7,8 +7,8 @@ use lavashell_draw::{
 };
 use lavashell_store::{ContenderRank, ProbeOutcome, Store};
 use lavashell_vulkan::{
-    DeviceFeatureRequests, OfferedDevice, OfferedPipelineCache, PipelineCache, RenderTarget,
-    RequestableFeature,
+    Device, DeviceFeatureRequests, OfferedDevice, OfferedPipelineCache, PipelineCache,
+    RenderTarget, RequestableFeature,
 };
 use std::sync::Arc;
 
@@ -45,22 +45,26 @@ type PresentingBackend = dyn SurfaceBackend<RenderTarget, vk::SurfaceFormatKHR>;
 fn backend_for(
     registered: &Store,
     offered: &Store,
-) -> Option<Result<VulkanDrawBackend, VulkanDrawError>> {
+) -> Option<Result<VulkanDrawBackend, DrawError>> {
     let device = offered
         .get::<OfferedDevice>()
         .and_then(OfferedDevice::device)?;
+    Some(start_backend(registered, offered, device).map_err(DrawError::from))
+}
+
+fn start_backend(
+    registered: &Store,
+    offered: &Store,
+    device: &Arc<Device>,
+) -> Result<VulkanDrawBackend, VulkanDrawError> {
+    let programs =
+        ProgramLayer::registered_in(registered).map_err(VulkanDrawError::ReadPrograms)?;
     let cache = match offered.get::<OfferedPipelineCache>() {
         Some(offered_cache) => offered_cache.cache(device),
         None => PipelineCache::new(device, None),
     };
-    Some(
-        cache
-            .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))
-            .and_then(|cache| {
-                let programs = registered.get::<ProgramLayer>();
-                VulkanDrawBackend::new(&cache, programs.unwrap_or(&ProgramLayer::default()))
-            }),
-    )
+    let cache = cache.map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?;
+    VulkanDrawBackend::new(&cache, &programs)
 }
 
 fn probe<Backend: ?Sized>(
@@ -71,6 +75,6 @@ fn probe<Backend: ?Sized>(
     match backend_for(registered, offered) {
         None => ProbeOutcome::Unavailable,
         Some(Ok(backend)) => ProbeOutcome::Ready(boxed(backend)),
-        Some(Err(failure)) => ProbeOutcome::Failed(failure.into()),
+        Some(Err(failure)) => ProbeOutcome::Failed(failure),
     }
 }

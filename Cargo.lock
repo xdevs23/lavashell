@@ -3192,6 +3192,7 @@ dependencies = [
  "lavashell-draw",
  "lavashell-store",
  "libm",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

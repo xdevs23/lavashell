@@ -185,7 +185,7 @@ fn vulkan_redraws_an_animated_coverage_program_inside_its_damage_like_the_refere
 -> Result<(), VulkanTestFailure> {
     let vulkan = with_test_device(|test_device| animated_frames(&mut test_device.backend))?;
     let mut reference =
-        ReferenceBackend::with_programs(ReferencePrecision::WorkingRgba16F, registered_programs());
+        ReferenceBackend::with_programs(ReferencePrecision::WorkingRgba16F, registered_programs()?);
     let expected = animated_frames(&mut reference)?;
     let Some((full_repaint, first)) = vulkan.first() else {
         return Err(VulkanTestFailure::MissingPixels(

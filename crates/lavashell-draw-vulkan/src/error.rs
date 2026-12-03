@@ -3,7 +3,8 @@ use crate::BACKEND_NAME;
 use crate::programs::ShaderProgram;
 use ash::vk;
 use lavashell_draw::{
-    AtlasFormat, DrawError, ExternalImageId, GlyphAtlasFull, ImageId, TimingLabel,
+    AtlasFormat, DrawError, ExternalImageId, GlyphAtlasFull, ImageId, ProgramRegisteredTwice,
+    TimingLabel,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -47,6 +48,8 @@ pub enum VulkanDrawError {
         #[source]
         source: lavashell_vulkan::Error,
     },
+    #[error("cannot read the programs registered for drawing")]
+    ReadPrograms(#[source] ProgramRegisteredTwice),
     #[error("the {program:?} program does not parse as WGSL")]
     ParseProgram {
         program: ShaderProgram,
@@ -149,6 +152,7 @@ impl NamesNextStep for VulkanDrawError {
         match self {
             Self::Vulkan { source, .. } | Self::CompileProgram { source, .. } => source.next_step(),
             Self::GlyphAtlasFull(full) => full.next_step(),
+            Self::ReadPrograms(failure) => failure.next_step(),
             Self::ParseProgram { .. }
             | Self::OutOfRange { .. }
             | Self::TooLarge { .. }
