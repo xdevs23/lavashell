@@ -21,51 +21,56 @@ fn program_input_at(at: vec2<f32>) -> vec4<f32> {
     return mix(top, bottom, fraction.y);
 }
 
-fn shade_program(fragment: Fragment) -> Shaded {
+fn shade_program_with(fragment: Fragment, coverage: vec4<f32>) -> Shaded {
     let at = program_position(fragment);
     program_pixel = pixel_of(fragment);
     program_offset = fragment.offset;
-    return Shaded(vec4<f32>(coverage_of(instances[fragment.index], fragment)), run_program(at));
+    return Shaded(coverage, run_program(at));
+}
+
+fn shade_program(fragment: Fragment) -> Shaded {
+    let coverage = vec4<f32>(coverage_of(instances[fragment.index], fragment));
+    return shade_program_with(fragment, covered_or_discarded(coverage));
 }
 
 @fragment
 fn fs_program_single(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_program(fragment));
+    let shaded = shade_program(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
 fn fs_program_dual(fragment: Fragment) -> DualOutput {
-    let shaded = uncovered_discarded(shade_program(fragment));
+    let shaded = shade_program(fragment);
     return dual_output(shaded);
 }
 
 @fragment
 fn fs_program_read(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_program(fragment));
+    let shaded = shade_program(fragment);
     return read_output(shaded, pixel_of(fragment));
 }
 
 fn shade_masked_program(fragment: Fragment) -> Shaded {
-    let shaded = shade_program(fragment);
-    let mask = mask_coverage(instances[fragment.index], local_pixel(fragment));
-    return Shaded(shaded.coverage * mask, shaded.source);
+    let instance = instances[fragment.index];
+    let coverage = coverage_of(instance, fragment) * mask_coverage(instance, local_pixel(fragment));
+    return shade_program_with(fragment, covered_or_discarded(coverage));
 }
 
 @fragment
 fn fs_masked_program_single(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_masked_program(fragment));
+    let shaded = shade_masked_program(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
 fn fs_masked_program_dual(fragment: Fragment) -> DualOutput {
-    let shaded = uncovered_discarded(shade_masked_program(fragment));
+    let shaded = shade_masked_program(fragment);
     return dual_output(shaded);
 }
 
 @fragment
 fn fs_masked_program_read(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_masked_program(fragment));
+    let shaded = shade_masked_program(fragment);
     return read_output(shaded, pixel_of(fragment));
 }

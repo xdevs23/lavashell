@@ -66,47 +66,48 @@ fn image_source(instance: Instance, center: vec2<f32>) -> vec4<f32> {
 
 fn shade_image(fragment: Fragment) -> Shaded {
     let instance = instances[fragment.index];
-    return Shaded(vec4<f32>(coverage_of(instance, fragment)), image_source(instance, local_position(fragment)));
+    let coverage = covered_or_discarded(vec4<f32>(coverage_of(instance, fragment)));
+    return Shaded(coverage, image_source(instance, local_position(fragment)));
 }
 
 fn shade_glyph_image(fragment: Fragment) -> Shaded {
     let instance = instances[fragment.index];
-    let coverage = coverage_of(instance, fragment) * mask_coverage(instance, local_pixel(fragment));
+    let coverage = covered_or_discarded(coverage_of(instance, fragment) * mask_coverage(instance, local_pixel(fragment)));
     return Shaded(coverage, image_source(instance, local_position(fragment)));
 }
 
 @fragment
 fn fs_image_single(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_image(fragment));
+    let shaded = shade_image(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
 fn fs_image_dual(fragment: Fragment) -> DualOutput {
-    let shaded = uncovered_discarded(shade_image(fragment));
+    let shaded = shade_image(fragment);
     return dual_output(shaded);
 }
 
 @fragment
 fn fs_image_read(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_image(fragment));
+    let shaded = shade_image(fragment);
     return read_output(shaded, pixel_of(fragment));
 }
 
 @fragment
 fn fs_glyph_image_single(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_glyph_image(fragment));
+    let shaded = shade_glyph_image(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
 fn fs_glyph_image_dual(fragment: Fragment) -> DualOutput {
-    let shaded = uncovered_discarded(shade_glyph_image(fragment));
+    let shaded = shade_glyph_image(fragment);
     return dual_output(shaded);
 }
 
 @fragment
 fn fs_glyph_image_read(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_glyph_image(fragment));
+    let shaded = shade_glyph_image(fragment);
     return read_output(shaded, pixel_of(fragment));
 }

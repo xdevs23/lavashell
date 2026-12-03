@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+mod clipped_program_edges;
 mod color_glyphs;
 mod copied_regions;
 mod coverage_edge_cases;

@@ -130,27 +130,27 @@ fn layer_source(instance: Instance, pixel: vec2<i32>) -> vec4<f32> {
     return layer;
 }
 
+fn covered_or_discarded(coverage: vec4<f32>) -> vec4<f32> {
+    if (all(coverage <= vec4<f32>(0.0))) {
+        discard;
+    }
+    return coverage;
+}
+
 fn shade_shape(fragment: Fragment) -> Shaded {
     let instance = instances[fragment.index];
-    return Shaded(vec4<f32>(coverage_of(instance, fragment)), shape_source(instance, local_position(fragment)));
+    let coverage = covered_or_discarded(vec4<f32>(coverage_of(instance, fragment)));
+    return Shaded(coverage, shape_source(instance, local_position(fragment)));
 }
 
 fn shade_layer(fragment: Fragment) -> Shaded {
     let instance = instances[fragment.index];
-    let coverage = vec4<f32>(coverage_of(instance, fragment));
-    let layer = layer_source(instance, pixel_of(fragment));
     let opacity = instance.paint_x.w;
-    if (instance.paint.w == GROUP_STARTS_FROM_BELOW) {
-        return Shaded(coverage * opacity, layer);
-    }
-    return Shaded(coverage, layer * opacity);
-}
-
-fn uncovered_discarded(shaded: Shaded) -> Shaded {
-    if (all(shaded.coverage <= vec4<f32>(0.0))) {
-        discard;
-    }
-    return shaded;
+    let starts_from_below = instance.paint.w == GROUP_STARTS_FROM_BELOW;
+    let shape_coverage = vec4<f32>(coverage_of(instance, fragment));
+    let coverage = covered_or_discarded(select(shape_coverage, shape_coverage * opacity, starts_from_below));
+    let layer = layer_source(instance, pixel_of(fragment));
+    return Shaded(coverage, select(layer * opacity, layer, starts_from_below));
 }
 
 fn dual_output(shaded: Shaded) -> DualOutput {
@@ -182,37 +182,37 @@ fn read_output(shaded: Shaded, pixel: vec2<i32>) -> vec4<f32> {
 
 @fragment
 fn fs_shape_single(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_shape(fragment));
+    let shaded = shade_shape(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
 fn fs_shape_dual(fragment: Fragment) -> DualOutput {
-    let shaded = uncovered_discarded(shade_shape(fragment));
+    let shaded = shade_shape(fragment);
     return dual_output(shaded);
 }
 
 @fragment
 fn fs_shape_read(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_shape(fragment));
+    let shaded = shade_shape(fragment);
     return read_output(shaded, pixel_of(fragment));
 }
 
 @fragment
 fn fs_layer_single(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_layer(fragment));
+    let shaded = shade_layer(fragment);
     return shaded.source * shaded.coverage;
 }
 
 @fragment
 fn fs_layer_dual(fragment: Fragment) -> DualOutput {
-    let shaded = uncovered_discarded(shade_layer(fragment));
+    let shaded = shade_layer(fragment);
     return dual_output(shaded);
 }
 
 @fragment
 fn fs_layer_read(fragment: Fragment) -> @location(0) vec4<f32> {
-    let shaded = uncovered_discarded(shade_layer(fragment));
+    let shaded = shade_layer(fragment);
     return read_output(shaded, pixel_of(fragment));
 }
 
