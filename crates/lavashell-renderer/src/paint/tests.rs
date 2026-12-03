@@ -27,6 +27,7 @@ mod images;
 mod outline;
 mod scene;
 mod shader_fill;
+mod shaders;
 mod silhouette;
 mod source_filter;
 mod text;

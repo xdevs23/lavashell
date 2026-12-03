@@ -31,6 +31,7 @@ mod pipeline_cache;
 mod png_export;
 mod scale;
 mod scene_image;
+mod shader_fills;
 mod shaped_layers;
 
 const WORKING_STEP_PER_WRITE: f64 = 1.0 / 1024.0;

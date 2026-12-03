@@ -79,6 +79,14 @@ pub struct ProgramBodies<P: Program> {
     pub reference: ReferenceBody<P>,
 }
 
+impl<P: Program> Clone for ProgramBodies<P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P: Program> Copy for ProgramBodies<P> {}
+
 pub type CoverageBody = Box<dyn Fn((u32, u32)) -> Result<WorkingPixel, DrawError>>;
 
 pub type InputReadingBody =
