@@ -6,27 +6,7 @@
   cargoWorkspace,
 }:
 let
-  cargoWorkspaces = pkgs.lib.importTOML ./cargo-workspaces.toml;
-  workspace = cargoWorkspace.directory;
-  directory = root + "/${workspace}";
-  manifest = pkgs.lib.importTOML (directory + "/Cargo.toml");
-  pathDependencies = map (dependency: directory + "/${dependency.path}") (
-    builtins.filter (dependency: dependency ? path) (
-      builtins.attrValues manifest.workspace.dependencies
-    )
-  );
-  defaultMembersSource = import ./default-members-source.nix {
-    inherit (pkgs) lib;
-    workspaceCrates = import ./workspace-crates.nix {
-      inherit (pkgs) lib;
-      inherit root;
-    };
-  } { inherit root workspace pathDependencies; };
-  inheritedRootManifest = (pkgs.formats.toml { }).generate "Cargo.toml" {
-    workspace =
-      pkgs.lib.getAttrs cargoWorkspaces.inherited-tables
-        (pkgs.lib.importTOML (root + "/Cargo.toml")).workspace;
-  };
+  nestedWorkspace = import ./nested-cargo-workspace.nix { inherit pkgs root cargoWorkspace; };
   testPackage = "lavashell-nix-tests";
   inherit
     (import ./cargo-workspace-packages.nix {
@@ -42,16 +22,12 @@ let
     ;
 in
 {
-  tools = package {
-    pname = "lavashell-build-layers";
-    inherit (defaultMembersSource) src;
-    postPatch = ''
-      cp ${inheritedRootManifest} Cargo.toml
-      ${defaultMembersSource.writeUnbuiltStubs}
-    '';
-    cargoRoot = workspace;
-    buildAndTestSubdir = workspace;
-  };
+  tools = package (
+    nestedWorkspace
+    // {
+      pname = "lavashell-build-layers";
+    }
+  );
   nixTests = check {
     pname = testPackage;
     src = root;
