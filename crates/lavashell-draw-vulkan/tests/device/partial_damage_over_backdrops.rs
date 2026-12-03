@@ -240,9 +240,9 @@ fn frames() -> Result<Vec<LockscreenFrame>, DrawError> {
     ])
 }
 
-struct Drawn {
-    redrawn: Option<PixelRect>,
-    frame: CompletedFrame,
+pub(super) struct Drawn {
+    pub(super) redrawn: Option<PixelRect>,
+    pub(super) frame: CompletedFrame,
 }
 
 fn draw_frame(
@@ -312,7 +312,7 @@ fn draw_fresh_frames(
         .collect()
 }
 
-fn assert_repainted_like_fresh(
+pub(super) fn assert_repainted_like_fresh(
     repainted: &[Drawn],
     fresh: &[Drawn],
 ) -> Result<(), VulkanTestFailure> {

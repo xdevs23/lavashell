@@ -148,11 +148,13 @@ fn held_frame(
     Ok(FramePlanner::default().plan(draft.finish_borrowed())?)
 }
 
-fn reference_of(
+pub(super) fn reference_of(
     frames: &[&ExecutionPlan],
     extent: PixelExtent,
 ) -> Result<WorkingImage, VulkanTestFailure> {
-    let mut reference = ReferenceBackend::new(ReferencePrecision::WorkingRgba16F);
+    let programs = super::programs::registered_programs()?;
+    let mut reference =
+        ReferenceBackend::with_programs(ReferencePrecision::WorkingRgba16F, programs);
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
     for frame in frames {
         let _drawn_frame = reference.execute_plan(&mut target, frame, ReadbackRequest::None)?;
