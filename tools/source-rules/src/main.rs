@@ -61,9 +61,7 @@ fn main() -> ExitCode {
 impl Selection {
     fn rule_sets(&self) -> Vec<RuleSet> {
         if self.rule_sets.is_empty() {
-            (RuleSet::ALL.into_iter())
-                .filter(|rules| rules.runs_without_selection())
-                .collect()
+            RuleSet::ALL.to_vec()
         } else {
             self.rule_sets.clone()
         }

@@ -59,10 +59,6 @@ pub struct Repository<'repository> {
 }
 
 impl RuleSet {
-    pub fn runs_without_selection(self) -> bool {
-        self != Self::TestHook
-    }
-
     pub fn report(self, repository: &Repository<'_>) -> Result<Report, Error> {
         let Repository {
             files,

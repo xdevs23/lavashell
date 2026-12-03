@@ -97,7 +97,15 @@
         aospRoundTrip = examples.packagedCrates.aosp-round-trip;
       };
       reachability = import ./nix/reachability.nix {
-        inherit pkgs root rustToolchain;
+        inherit
+          pkgs
+          root
+          rustToolchain
+          rustPlatform
+          sources
+          assets
+          ;
+        inherit (aosp) crossBuild;
         cargoWorkspace = sources.cargoWorkspaces.reachability;
       };
       dependencies = import ./nix/dependency-check.nix {
@@ -157,6 +165,7 @@
             inherit pkgs rustPlatform root;
             cargoWorkspace = sources.cargoWorkspaces.hostingProtocolFuzz;
           };
+          reachability = reachability.gate;
           reachability-tool = reachability.tool;
           refresh-cargo-projections = projectionRefresh;
           rustfmt = import ./nix/rustfmt-check.nix { inherit pkgs root rust; };

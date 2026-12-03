@@ -231,6 +231,7 @@ let
   };
 in
 {
+  inherit crossBuild;
   packages = {
     aosp-library = deviceLibrary;
     surface-stream-round-trip = roundTrip;
