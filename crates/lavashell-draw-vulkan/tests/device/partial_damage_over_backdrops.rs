@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::parity::solid;
 use super::{
-    Parity, TestDevice, VulkanTestFailure, draw_planned, max_code_steps, output_of, programs, rect,
-    reference_frame, rounded, with_test_device, working_excess, working_of,
+    PARITY_SPACE, TestDevice, VulkanTestFailure, draw_planned, output_of, parity_of_drawn,
+    programs, rect, rounded, with_test_device, working_of,
 };
 use lavashell_draw::{
     AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, CompletedFrame,
@@ -11,7 +11,7 @@ use lavashell_draw::{
     ProgramCall, ReadbackRequest, RoundedBox, RoundedRect, UnitInterval, WorkingColor,
 };
 use lavashell_draw_glass::{Optics, RoundedLens};
-use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts};
+use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision};
 
 #[derive(Clone, Copy, Debug)]
 struct Shown {
@@ -402,25 +402,15 @@ fn rgba16f_reference_frames_repainted_inside_their_damage_over_backdrops_and_gla
 fn vulkan_matches_reference_on_each_frame_of_the_lockscreen() -> Result<(), VulkanTestFailure> {
     let extent = extent()?;
     let lockscreen = Lockscreen::new()?;
-    let space = OutputColorSpace::SrgbRgba8;
     with_test_device(|TestDevice { backend, .. }| {
         for LockscreenFrame { shown, .. } in frames()? {
             let mut session = FrameSession::default();
             let mut draft = session.begin(extent);
             lockscreen.record(&mut draft, shown)?;
             let scene = draft.finish_borrowed();
-            let (plan, drawn) = draw_planned(backend, scene, space)?;
-            let exact = reference_frame(ReferencePrecision::ExactF64, scene, space)?;
-            let stored = reference_frame(ReferencePrecision::WorkingRgba16F, scene, space)?;
-            Parity {
-                output_code_steps: max_code_steps(output_of(&drawn)?, output_of(&exact)?)?,
-                working: working_excess(
-                    working_of(&drawn)?,
-                    working_of(&stored)?,
-                    &WriteCounts::of(&plan)?,
-                ),
-            }
-            .assert_within_bounds(&format!("lockscreen {shown:?}"));
+            let (plan, drawn) = draw_planned(backend, scene, PARITY_SPACE)?;
+            parity_of_drawn(scene, &plan, &drawn)?
+                .assert_within_bounds(&format!("lockscreen {shown:?}"));
         }
         Ok(())
     })

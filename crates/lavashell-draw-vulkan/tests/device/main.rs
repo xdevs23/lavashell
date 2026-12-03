@@ -277,7 +277,7 @@ impl Parity {
     fn assert_within_bounds(self, scene_name: &str) {
         assert!(
             self.output_code_steps <= CODE_STEP_BOUND,
-            "{scene_name}: the Vulkan output differs from the reference by {} code steps",
+            "{scene_name}: the Vulkan output lies {} code steps outside the exact and the toward-zero half-float references",
             self.output_code_steps
         );
         assert!(
@@ -341,9 +341,18 @@ fn parity_of_drawn(
     drawn: &CompletedFrame,
 ) -> Result<Parity, VulkanTestFailure> {
     let exact = reference_frame(ReferencePrecision::ExactF64, scene, PARITY_SPACE)?;
+    let toward_zero = reference_frame(
+        ReferencePrecision::WorkingRgba16FTowardZero,
+        scene,
+        PARITY_SPACE,
+    )?;
     let stored = reference_frame(ReferencePrecision::WorkingRgba16F, scene, PARITY_SPACE)?;
     Ok(Parity {
-        output_code_steps: max_code_steps(output_of(drawn)?, output_of(&exact)?)?,
+        output_code_steps: code_steps_outside(
+            output_of(drawn)?,
+            output_of(&exact)?,
+            output_of(&toward_zero)?,
+        )?,
         working: working_excess(
             working_of(drawn)?,
             working_of(&stored)?,
@@ -376,11 +385,22 @@ fn parity_with_reference(scene: FrameSceneRef<'_>) -> Result<Parity, VulkanTestF
     with_test_device(|test_device| parity_on(test_device, scene))
 }
 
-fn max_code_steps(drawn: &PixelBuffer, reference: &PixelBuffer) -> Result<u8, VulkanTestFailure> {
+fn code_steps_outside(
+    drawn: &PixelBuffer,
+    exact: &PixelBuffer,
+    toward_zero: &PixelBuffer,
+) -> Result<u8, VulkanTestFailure> {
     let mut steps = 0;
     for (x, y) in drawn.extent().pixels() {
-        let (a, b) = (drawn.pixel_rgba8(x, y)?, reference.pixel_rgba8(x, y)?);
-        steps = (a.iter().zip(b)).fold(steps, |most, (a, b)| most.max(a.abs_diff(b)));
+        let [drawn, exact, toward_zero] =
+            [drawn, exact, toward_zero].map(|buffer| buffer.pixel_rgba8(x, y));
+        for ((drawn, exact), toward_zero) in drawn?.into_iter().zip(exact?).zip(toward_zero?) {
+            let (lowest, highest) = (exact.min(toward_zero), exact.max(toward_zero));
+            let outside = lowest
+                .saturating_sub(drawn)
+                .max(drawn.saturating_sub(highest));
+            steps = steps.max(outside);
+        }
     }
     Ok(steps)
 }

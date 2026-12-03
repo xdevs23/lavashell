@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    Parity, TestDevice, VulkanTestFailure, max_code_steps, output_of, rect, reference_frame,
-    rounded, with_test_device, working_excess, working_of,
+    TestDevice, VulkanTestFailure, output_of, parity_of_drawn, rect, rounded, with_test_device,
+    working_of,
 };
 use lavashell_draw::{
     AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, CompletedFrame,
@@ -9,7 +9,6 @@ use lavashell_draw::{
     OutputColorSpace, Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRect,
     PositiveScalar, ReadbackRequest, UnitInterval, VectorPoint, WorkingColor,
 };
-use lavashell_draw_reference::{ReferencePrecision, WriteCounts};
 use std::sync::Arc;
 
 pub(crate) const EXTENT: [u32; 2] = [56, 56];
@@ -195,17 +194,7 @@ fn bright_texels_left_in_an_offscreen_target_by_one_frame_do_not_reach_the_next(
         let _bright_frame = backend.execute_plan(&mut target, &bright, ReadbackRequest::None)?;
         Ok(backend.execute_plan(&mut target, &blurred, readback)?)
     })?;
-    let space = OutputColorSpace::SrgbRgba8;
-    let exact = reference_frame(ReferencePrecision::ExactF64, scene, space)?;
-    let stored = reference_frame(ReferencePrecision::WorkingRgba16F, scene, space)?;
-    Parity {
-        output_code_steps: max_code_steps(output_of(&drawn)?, output_of(&exact)?)?,
-        working: working_excess(
-            working_of(&drawn)?,
-            working_of(&stored)?,
-            &WriteCounts::of(&blurred)?,
-        ),
-    }
-    .assert_within_bounds("blurred group after a bright group");
+    parity_of_drawn(scene, &blurred, &drawn)?
+        .assert_within_bounds("blurred group after a bright group");
     Ok(())
 }
