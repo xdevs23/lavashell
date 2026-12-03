@@ -62,7 +62,7 @@ fn resizing_view(wide: &State<bool>) -> View {
             40.dp(),
             Modifier::new()
                 .material(Material::new(color).border(border), corners)
-                .transition(linear()),
+                .transition(Transition::new(linear()).scale()),
         );
     })
 }

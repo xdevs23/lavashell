@@ -259,7 +259,7 @@ fn taskbar(ui: &mut Ui, palette: &Palette, demo: &Demo, size: Size) {
             .offset(MARGIN, size.height - MARGIN - TASKBAR)
             .size(width, TASKBAR)
             .material(glass, TASKBAR / 2.0)
-            .transition(Transition::new(returning.glass).reflow()),
+            .transition(Transition::new(returning.glass)),
         |ui| {
             ui.key(
                 "content",

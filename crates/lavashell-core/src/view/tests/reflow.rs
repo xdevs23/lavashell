@@ -10,6 +10,8 @@ use std::{cell::Cell, rc::Rc};
 
 #[path = "reflow/clips.rs"]
 mod clips;
+#[path = "reflow/expanding.rs"]
+mod expanding;
 #[path = "reflow/scaling.rs"]
 mod scaling;
 
@@ -56,7 +58,7 @@ fn island(
             .clip(20.dp())
             .padding(10.dp())
             .border(ISLAND, 2.dp(), 10.dp())
-            .transition(Transition::new(linear()).reflow())
+            .transition(Transition::new(linear()))
             .tag(key)
             .then(modifier),
         |ui| {
@@ -379,7 +381,7 @@ fn a_shared_reflowing_node_moves_its_content_with_its_glass() -> TestResult {
                             Modifier::new()
                                 .material(Material::new(ISLAND), 20.dp())
                                 .padding(10.dp())
-                                .transition(Transition::new(linear()).reflow())
+                                .transition(Transition::new(linear()))
                                 .tag("shared"),
                             |ui| {
                                 ui.layout(Axis::Horizontal, Modifier::new(), |ui| {
@@ -453,7 +455,7 @@ fn reflowing_islands_feed_their_live_bounds_into_the_material_group() -> TestRes
         let island = || {
             Modifier::new()
                 .island(20.dp())
-                .transition(Transition::new(linear()).reflow())
+                .transition(Transition::new(linear()))
         };
         ui.layout(Arrangement::Overlay, group, |ui| {
             ui.key("first", island(), |ui| {

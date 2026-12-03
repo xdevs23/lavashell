@@ -114,7 +114,7 @@ fn a_node_removed_in_the_middle_of_a_move_finishes_the_move_while_it_fades() -> 
                     Modifier::new()
                         .offset(x, 0.dp())
                         .background(PIECE)
-                        .transition(Transition::new(linear(1000)).reflow()),
+                        .transition(Transition::new(linear(1000))),
                     |ui| {
                         ui.spacer(20.dp(), 20.dp(), Modifier::new());
                     },

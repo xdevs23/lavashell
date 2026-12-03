@@ -275,7 +275,7 @@ fn glass<K: Hash>(
         .size(panel.width, panel.height)
         .material(look.panel.clone(), corners)
         .clip(corners)
-        .transition(Transition::new(look::show_spring()).reflow());
+        .transition(Transition::new(look::show_spring()));
     entrance.glass(ui, modifier.then(surface), rows);
 }
 

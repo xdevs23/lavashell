@@ -40,9 +40,7 @@ pub(super) fn compose(ui: &mut Ui, scene: &Scene, at: KeyAt, key: Key) {
             Ok(())
         })
         .transition(
-            Transition::new(look::hide_spring())
-                .reflow()
-                .enter(Presence::default().scale(enlarged)),
+            Transition::new(look::hide_spring()).enter(Presence::default().scale(enlarged)),
         );
     let room = rect.width - at_both_ends(FACE_MARGIN);
     centered(ui, modifier, |ui| {

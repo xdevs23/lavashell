@@ -113,7 +113,7 @@ pub(super) fn with_taskbar(placement: State<Placement>) -> Result<Taskbar, TestE
                         .offset(12.dp(), top)
                         .size(1013.dp(), 64.dp())
                         .material(glass, 32.dp())
-                        .transition(Transition::new(look::hide_spring()).reflow()),
+                        .transition(Transition::new(look::hide_spring())),
                     |_| {},
                 );
             }

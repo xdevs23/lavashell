@@ -16,7 +16,7 @@ fn the_clips_of_a_scrolling_reflowing_node_follow_its_surface() -> TestResult {
                     .offset(20.dp(), 10.dp())
                     .clip_rect(Rect::new(0.dp(), 0.dp(), 220.dp(), 40.dp()), 0.dp())
                     .padding(10.dp())
-                    .transition(Transition::new(linear()).reflow()),
+                    .transition(Transition::new(linear())),
                 |ui| pieces(ui, target.get()),
             );
         });
@@ -51,7 +51,7 @@ fn a_placed_clip_follows_only_the_edges_of_a_reflowing_node_it_lies_on() -> Test
                 .offset(20.dp(), 10.dp())
                 .clip_rect(Rect::new(0.dp(), 0.dp(), 60.dp(), 20.dp()), 0.dp())
                 .clip_rect(Rect::new(100.dp(), 0.dp(), 100.dp(), 20.dp()), 0.dp())
-                .transition(Transition::new(linear()).reflow()),
+                .transition(Transition::new(linear())),
             |ui| {
                 ui.layout(Axis::Horizontal, Modifier::new(), |ui| {
                     pieces(ui, target.get());

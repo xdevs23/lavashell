@@ -99,7 +99,7 @@ pub(super) fn popup(ui: &mut Ui, scene: &Scene) {
         .offset(frame.x, frame.y)
         .size(frame.width, frame.height)
         .material(scene.look.popup.clone(), corners)
-        .transition(Transition::new(look::show_spring()).reflow());
+        .transition(Transition::new(look::show_spring()));
     ui.key("popup", modifier, |ui| {
         if matches!(placed.entries, Entries::Layouts(_)) {
             let style = scene.text(&LIST_HEADING, scene.look.muted);

@@ -3,8 +3,9 @@ use super::material_motion::painted_fills;
 use super::*;
 use crate::animation::{Animation, Easing, Tween};
 use crate::geometry::{Axis, Color};
-use crate::scene::{FontWeight, TextAlignment};
+use crate::scene::{FontWeight, TextAlignment, Transform};
 use crate::scroll::ScrollState;
+use crate::view::test_scene::replay;
 use std::time::Duration;
 
 fn linear(ms: u64) -> Tween {
@@ -116,7 +117,8 @@ fn show_shared_title(ui: &mut Ui, style: TextStyle) {
         ..Transition::new(linear(1000))
     };
     ui.provide(&TEXT_STYLE, style, |ui| {
-        ui.shared("title", Modifier::new().transition(linear(1000)), |ui| {
+        let scaled = Modifier::new().transition(Transition::new(linear(1000)).scale());
+        ui.shared("title", scaled, |ui| {
             ui.text("Title", Modifier::new().transition(in_place));
         });
     });
@@ -129,6 +131,18 @@ fn painted_text(scene: &Scene) -> Result<(Rect, TextStyle<Dp>), TestError> {
             _ => None,
         })
         .required("a painted text")
+}
+
+fn shown_text_rect(scene: &Scene) -> Result<Rect, TestError> {
+    let commands = scene.commands();
+    let (affine, rect) = (replay(&commands)?.into_iter())
+        .find_map(|(affine, command)| match command {
+            DrawCommand::Text { rect, .. } => Some((affine, *rect)),
+            _ => None,
+        })
+        .required("a painted text")?;
+    let transform = Transform::try_of(affine).required("a text drawn without rotation")?;
+    Ok(transform.rect(rect))
 }
 
 fn painted_text_style(scene: &Scene) -> Result<TextStyle<Dp>, TestError> {
@@ -157,23 +171,22 @@ fn a_shared_text_node_blends_its_text_style_while_its_size_follows_the_scaled_mo
     });
     let mut scene = Scene::default();
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;
+    let resting = shown_text_rect(&scene)?;
     right.set(true);
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;
     let first = painted_text_style(&scene)?;
+    assert_eq!(shown_text_rect(&scene)?, resting);
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 500)?;
     let halfway = painted_text_style(&scene)?;
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 1000)?;
     let end = painted_text_style(&scene)?;
+    assert_eq!(shown_text_rect(&scene)?, painted_text(&scene)?.0);
     assert_eq!(first.weight, FontWeight::NORMAL);
     assert_shown_alike(first.color, BLUE);
     assert_eq!(halfway.weight, FontWeight::try_new(550.0)?);
     assert_halfway_from_blue_to_violet(halfway.color, HuePath::Shorter);
     assert_eq!(end.weight, FontWeight::BOLD);
     assert_shown_alike(end.color, VIOLET);
-    assert_eq!(
-        first.size, end.size,
-        "the move scales the size, so the size is the same at both ends"
-    );
     Ok(())
 }
 

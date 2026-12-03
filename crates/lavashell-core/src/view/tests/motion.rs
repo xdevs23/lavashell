@@ -284,7 +284,7 @@ fn automatic_corner_radius_is_not_scaled_twice_when_bounds_change() -> TestResul
             Modifier::new()
                 .clip(Corners::all(if expanded { 30.dp() } else { 20.dp() }))
                 .on_activate(|_| {})
-                .transition(Tween::new(std::time::Duration::from_secs(1))),
+                .transition(Transition::new(Tween::new(std::time::Duration::from_secs(1))).scale()),
         );
     });
     show_frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;

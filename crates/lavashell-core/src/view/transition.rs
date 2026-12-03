@@ -24,8 +24,8 @@ pub(super) use text_blend::TextBlend;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BoundsMotion {
     Instant,
-    #[default]
     Scale,
+    #[default]
     Reflow,
 }
 
@@ -58,8 +58,8 @@ impl Transition {
     }
 
     #[must_use]
-    pub fn reflow(mut self) -> Self {
-        self.bounds = BoundsMotion::Reflow;
+    pub fn scale(mut self) -> Self {
+        self.bounds = BoundsMotion::Scale;
         self
     }
 

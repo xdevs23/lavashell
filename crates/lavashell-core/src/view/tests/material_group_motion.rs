@@ -134,7 +134,7 @@ fn a_group_material_moves_with_islands_that_move_in_a_reflow() -> TestResult {
                 Modifier::new()
                     .gap(10.dp())
                     .material_group(Material::new(tint), 24.dp())
-                    .transition(Transition::new(linear()).reflow()),
+                    .transition(Transition::new(linear())),
                 |ui| {
                     for tag in ["first", "second"] {
                         ui.spacer(

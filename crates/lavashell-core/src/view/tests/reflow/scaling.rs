@@ -30,7 +30,6 @@ fn a_reflowing_node_leaves_scaling_about_the_centre_of_its_glass() -> TestResult
             let restarting = linear().preserve_velocity(false);
             let leaving = Modifier::new().transition(
                 Transition::new(restarting)
-                    .reflow()
                     .exit(Presence::fade().scale(crate::constant!(ScaleFactor::try_new(0.5)))),
             );
             island(ui, "island", 20.dp(), leaving, |ui| {

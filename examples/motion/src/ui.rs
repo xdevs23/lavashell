@@ -267,7 +267,7 @@ fn automatic(ui: &mut Ui, demo: &Demo, width: Dp, layout: Layout) {
                 .offset(card.x, card.y)
                 .clip(radius)
                 .background(colors.blue)
-                .transition(spring)
+                .transition(Transition::new(spring).scale())
                 .on_activate(move |_| d.expanded.update(|v| *v = !*v))
                 .accessible_name(UNDERTOW.title)
                 .semantics_with(move |s| s.state.expanded = Some(expanded))

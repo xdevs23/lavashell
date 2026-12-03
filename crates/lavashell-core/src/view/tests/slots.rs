@@ -148,7 +148,7 @@ fn a_node_removed_during_a_move_moves_on_while_it_fades() -> TestResult {
                         Modifier::new()
                             .offset(x, 0.dp())
                             .background(PIECE)
-                            .transition(Transition::new(linear(1000)).reflow()),
+                            .transition(Transition::new(linear(1000))),
                         |ui| {
                             ui.spacer(20.dp(), 20.dp(), Modifier::new());
                         },

@@ -43,7 +43,7 @@ pub fn bar(ui: &mut Ui, taskbar: &Taskbar) {
             .align_items(Align::End)
             .fill_max_width()
             .material_group(look::glass(taskbar.theme.scheme(ui)), SPACING)
-            .transition(Transition::new(look::spring()).reflow()),
+            .transition(Transition::new(look::spring())),
         |ui| {
             ui.stack(island(Island::Apps), |ui| apps(ui, taskbar));
             if taskbar.docked.get() {
@@ -64,7 +64,7 @@ fn island(island: Island) -> Modifier {
         .island(ISLAND_RADIUS)
         .clip(ISLAND_RADIUS)
         .padding(ISLAND_PADDING)
-        .transition(Transition::new(look::spring()).reflow())
+        .transition(Transition::new(look::spring()))
 }
 
 fn apps(ui: &mut Ui, taskbar: &Taskbar) {
@@ -86,7 +86,7 @@ fn slot(ui: &mut Ui, taskbar: &Taskbar, app: App) {
             .accessible_name(copy(app.label()))
             .clip(BUTTON_RADIUS)
             .padding(BUTTON_PADDING)
-            .transition(Transition::new(look::spring()).reflow()),
+            .transition(Transition::new(look::spring())),
         taskbar
             .foreground
             .action(move |foreground| *foreground = app),
