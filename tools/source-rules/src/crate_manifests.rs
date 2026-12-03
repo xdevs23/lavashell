@@ -5,6 +5,7 @@ use crate::findings::{Finding, Report};
 use crate::metadata::MANIFEST;
 use cargo_workspaces::CargoWorkspaces;
 use lavashell_enum_values::enum_with_values;
+use lavashell_package_metadata::PackageMetadata;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -138,22 +139,6 @@ struct MemberPackage {
     edition: Option<Inheritable>,
     #[serde(default)]
     metadata: PackageMetadata,
-}
-
-#[derive(Default, Deserialize)]
-struct PackageMetadata {
-    lavashell: Option<LavashellMetadata>,
-}
-
-#[derive(Deserialize)]
-struct LavashellMetadata {
-    kind: CrateKind,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum CrateKind {
-    Program,
 }
 
 #[derive(Deserialize)]

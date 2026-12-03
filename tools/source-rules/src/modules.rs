@@ -87,6 +87,14 @@ impl<'sources> Crate<'sources> {
         std::iter::once(self.root).chain(self.modules.iter().map(|module| module.source))
     }
 
+    pub fn non_test_sources(&self) -> impl Iterator<Item = &'sources Source> {
+        std::iter::once(self.root).chain(
+            (self.modules.iter())
+                .filter(|module| !module.test_only)
+                .map(|module| module.source),
+        )
+    }
+
     pub fn sources_by_module_path(&self) -> impl Iterator<Item = (&[String], &'sources Source)> {
         std::iter::once((&[][..], self.root))
             .chain((self.modules.iter()).map(|module| (module.path.as_slice(), module.source)))
@@ -208,7 +216,7 @@ fn parent(path: &Path) -> Result<&Path, Error> {
     })
 }
 
-fn without_parent_components(path: &Path) -> PathBuf {
+pub fn without_parent_components(path: &Path) -> PathBuf {
     path.components()
         .fold(PathBuf::new(), |mut kept, component| {
             if component == Component::ParentDir {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::checks::rust_report;
+use crate::checks::{parse_rust_files, rust_report};
 use crate::crate_manifests::crate_report;
 use crate::error::Error;
 use crate::findings::{Report, Rule};
@@ -18,6 +18,7 @@ mod enum_value_lists;
 mod metadata;
 mod renderer_test_fixtures;
 mod repository_files;
+mod test_hooks;
 mod vulkan_free_crates;
 mod workspace_crate_roots;
 
@@ -53,7 +54,7 @@ fn findings_with_libraries(
             .map(|(path, _)| (root.join(path), prelude.clone()))
             .collect();
         rust_report(
-            &read_repository_files(root)?,
+            &parse_rust_files(&read_repository_files(root)?)?,
             &[root.join(files[0].0)],
             &extern_preludes,
         )

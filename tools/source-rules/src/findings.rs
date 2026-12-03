@@ -2,6 +2,7 @@
 use crate::calloop_errors::StoredCalloopError;
 use crate::crate_manifests::CrateRule;
 use crate::device_words::DeviceWord;
+use crate::test_hooks::TestHook;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -30,6 +31,7 @@ pub enum Rule {
     DuplicateCopyKey { key: String },
     EmptyCopy { key: String },
     CopyPunctuation { key: String },
+    TestHook(TestHook),
 }
 
 impl fmt::Display for Rule {
@@ -108,6 +110,7 @@ impl fmt::Display for Rule {
                 formatter,
                 "remove the semicolon, em dash or en dash from the copy of the key {key}",
             ),
+            Self::TestHook(hook) => fmt::Display::fmt(hook, formatter),
         }
     }
 }
@@ -115,6 +118,12 @@ impl fmt::Display for Rule {
 impl From<StoredCalloopError> for Rule {
     fn from(rule: StoredCalloopError) -> Self {
         Self::StoredCalloopError(rule)
+    }
+}
+
+impl From<TestHook> for Rule {
+    fn from(hook: TestHook) -> Self {
+        Self::TestHook(hook)
     }
 }
 

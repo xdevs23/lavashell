@@ -10,10 +10,12 @@ publish = false
 workspace = true
 
 [dependencies]
+clap.workspace = true
 csv.workspace = true
 ignore.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
+lavashell-package-metadata.workspace = true
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 pulldown-cmark.workspace = true
 quote.workspace = true

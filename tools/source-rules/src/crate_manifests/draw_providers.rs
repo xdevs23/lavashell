@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{CrateKind, CrateRule, DependencyTable, LavashellMetadata, MemberManifest};
+use super::{CrateRule, DependencyTable, MemberManifest};
 use crate::findings::Finding;
+use lavashell_package_metadata::CrateKind;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -44,13 +45,7 @@ fn listed_dependencies(manifest: &MemberManifest) -> impl Iterator<Item = &str> 
 }
 
 fn registers_a_provider(manifest_path: &Path, manifest: &MemberManifest) -> bool {
-    let program = matches!(
-        manifest.package.metadata.lavashell,
-        Some(LavashellMetadata {
-            kind: CrateKind::Program
-        })
-    );
-    !program
+    manifest.package.metadata.kind() != Some(CrateKind::Program)
         && manifest_path
             .with_file_name("src")
             .join("register.rs")

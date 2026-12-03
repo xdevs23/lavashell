@@ -49,6 +49,15 @@ pub enum Error {
         #[source]
         source: syn::Error,
     },
+    #[error("{manifest} names the dependency target {target}, which is not a valid condition")]
+    ParseDependencyTarget {
+        manifest: PathBuf,
+        target: String,
+        #[source]
+        source: syn::Error,
+    },
+    #[error("{included_in} includes {path}, which is not one of the Rust files of the repository")]
+    IncludedFile { included_in: PathBuf, path: PathBuf },
     #[error("{path} cannot be parsed")]
     ParseTree { path: PathBuf },
     #[error("the files of the repository cannot be listed")]

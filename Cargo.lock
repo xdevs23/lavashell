@@ -3520,6 +3520,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-package-metadata"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "lavashell-platform"
 version = "0.1.0"
 dependencies = [
@@ -3642,10 +3650,12 @@ dependencies = [
 name = "lavashell-source-rules"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "csv",
  "ignore",
  "lavashell-enum-values",
  "lavashell-error-chain",
+ "lavashell-package-metadata",
  "proc-macro2",
  "pulldown-cmark",
  "quote",

@@ -28,10 +28,12 @@ mod repository_files;
 mod rules;
 mod safety_comments;
 mod shader_comments;
+mod test_hooks;
 #[cfg(test)]
 mod tests;
 
-use checks::{repository_reports, workspace_reports};
+use checks::{Repository, RuleSet, parse_rust_files};
+use clap::Parser;
 use error::Error;
 use lavashell_error_chain::message_chain;
 use metadata::{Workspace, Workspaces, nested_workspace_directories};
@@ -40,8 +42,14 @@ use repository_files::read_repository_files;
 use std::path::Path;
 use std::process::ExitCode;
 
+#[derive(Parser)]
+struct Selection {
+    #[arg(value_enum)]
+    rule_sets: Vec<RuleSet>,
+}
+
 fn main() -> ExitCode {
-    match run() {
+    match run(&Selection::parse()) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("{}\n{}", message_chain(&error), next_step(&error));
@@ -50,24 +58,35 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<ExitCode, Error> {
+impl Selection {
+    fn rule_sets(&self) -> Vec<RuleSet> {
+        if self.rule_sets.is_empty() {
+            (RuleSet::ALL.into_iter())
+                .filter(|rules| rules.runs_without_selection())
+                .collect()
+        } else {
+            self.rule_sets.clone()
+        }
+    }
+}
+
+fn run(selection: &Selection) -> Result<ExitCode, Error> {
     let root_workspace = Workspace::read(Path::new("."))?;
     let root = &root_workspace.workspace_root;
     let files = read_repository_files(root)?;
     let nested_directories = nested_workspace_directories(&files, root)?;
     let workspaces = Workspaces::read(&root_workspace, &nested_directories)?;
-    let mut reports = repository_reports(
-        &files,
+    let sources = parse_rust_files(&files)?;
+    let repository = Repository {
+        files: &files,
         root,
-        &workspaces.crate_roots(),
-        &workspaces.extern_preludes()?,
-    )?;
-    reports.extend(workspace_reports(
-        &files,
-        root,
-        &nested_directories,
-        &workspaces,
-    )?);
+        nested_directories: &nested_directories,
+        workspaces: &workspaces,
+        sources: &sources,
+    };
+    let reports = (selection.rule_sets().into_iter())
+        .map(|rules| Ok((rules, rules.report(&repository)?)))
+        .collect::<Result<Vec<_>, Error>>()?;
     let findings: Vec<_> = reports
         .iter()
         .flat_map(|(_, report)| &report.findings)

@@ -17,6 +17,8 @@ use crate::python_place::{PYTHON_DIRECTORY, python_place_report};
 use crate::renderer_test_fixtures::RENDERER_TEST_RULES;
 use crate::repository_files::{FileKind, RepositoryFile, unknown_kind_report};
 use crate::rules::{file_findings, missing_forbid};
+use crate::test_hooks::test_hook_report;
+use lavashell_enum_values::enum_with_values;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -31,16 +33,60 @@ const CRATE_RULES: [CrateRule; 3] = [
     PLATFORM_DEVICE_WORD_RULES,
 ];
 
-#[derive(Clone, Copy, Debug)]
-pub enum RuleSet {
-    Rust,
-    FileKind,
-    PythonPlace,
-    Comment,
-    Document,
-    Crate,
-    DocTest,
-    Copy,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+    pub enum RuleSet {
+        Rust,
+        FileKind,
+        PythonPlace,
+        Comment,
+        Document,
+        Crate,
+        DocTest,
+        Copy,
+        TestHook,
+    }
+
+    pub const ALL;
+}
+
+pub struct Repository<'repository> {
+    pub files: &'repository [RepositoryFile],
+    pub root: &'repository Path,
+    pub nested_directories: &'repository [PathBuf],
+    pub workspaces: &'repository Workspaces<'repository>,
+    pub sources: &'repository Sources,
+}
+
+impl RuleSet {
+    pub fn runs_without_selection(self) -> bool {
+        self != Self::TestHook
+    }
+
+    pub fn report(self, repository: &Repository<'_>) -> Result<Report, Error> {
+        let Repository {
+            files,
+            root,
+            nested_directories,
+            workspaces,
+            sources,
+        } = *repository;
+        match self {
+            Self::Rust => rust_report(
+                sources,
+                &workspaces.crate_roots(),
+                &workspaces.extern_preludes()?,
+            ),
+            Self::FileKind => Ok(unknown_kind_report(files)),
+            Self::PythonPlace => Ok(python_place_report(files, &root.join(PYTHON_DIRECTORY))),
+            Self::Comment => comment_report(files),
+            Self::Document => Ok(document_report(files, root)),
+            Self::Crate => crate_report(root, nested_directories),
+            Self::DocTest => Ok(doc_test_report(workspaces)),
+            Self::Copy => copy_report(files, root),
+            Self::TestHook => test_hook_report(workspaces, sources),
+        }
+    }
 }
 
 impl fmt::Display for RuleSet {
@@ -54,50 +100,16 @@ impl fmt::Display for RuleSet {
             Self::Crate => "crate rules",
             Self::DocTest => "doc test rules",
             Self::Copy => "copy rules",
+            Self::TestHook => "test hook rules",
         })
     }
 }
 
-pub fn repository_reports(
-    files: &[RepositoryFile],
-    root: &Path,
-    crate_roots: &[PathBuf],
-    extern_preludes: &ExternPreludes,
-) -> Result<Vec<(RuleSet, Report)>, Error> {
-    Ok(vec![
-        (
-            RuleSet::Rust,
-            rust_report(files, crate_roots, extern_preludes)?,
-        ),
-        (RuleSet::FileKind, unknown_kind_report(files)),
-        (
-            RuleSet::PythonPlace,
-            python_place_report(files, &root.join(PYTHON_DIRECTORY)),
-        ),
-        (RuleSet::Comment, comment_report(files)?),
-        (RuleSet::Document, document_report(files, root)),
-    ])
-}
-
-pub fn workspace_reports(
-    files: &[RepositoryFile],
-    root: &Path,
-    nested_directories: &[PathBuf],
-    workspaces: &Workspaces<'_>,
-) -> Result<Vec<(RuleSet, Report)>, Error> {
-    Ok(vec![
-        (RuleSet::Crate, crate_report(root, nested_directories)?),
-        (RuleSet::DocTest, doc_test_report(workspaces)),
-        (RuleSet::Copy, copy_report(files, root)?),
-    ])
-}
-
 pub fn rust_report(
-    files: &[RepositoryFile],
+    sources: &Sources,
     crate_roots: &[PathBuf],
     extern_preludes: &ExternPreludes,
 ) -> Result<Report, Error> {
-    let sources = parse_rust_files(files)?;
     let mut findings = Vec::new();
     for source in sources.values() {
         findings.extend(file_findings(source).map_err(|error| Error::ParseSource {
@@ -106,9 +118,9 @@ pub fn rust_report(
         })?);
     }
     let crates = (crate_roots.iter())
-        .map(|root| Crate::read(root, &sources))
+        .map(|root| Crate::read(root, sources))
         .collect::<Result<Vec<_>, Error>>()?;
-    let modules = sources_by_module(&sources, &crates);
+    let modules = sources_by_module(sources, &crates);
     let names = RepositoryNames::read(extern_preludes, &modules)?;
     findings.extend(hand_written_value_lists(&names, &modules));
     findings.extend(find_stored_calloop_errors(&names, &modules));
@@ -131,7 +143,7 @@ pub fn rust_report(
     })
 }
 
-fn parse_rust_files(files: &[RepositoryFile]) -> Result<Sources, Error> {
+pub fn parse_rust_files(files: &[RepositoryFile]) -> Result<Sources, Error> {
     files
         .iter()
         .filter_map(|file| match &file.kind {

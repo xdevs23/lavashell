@@ -2,6 +2,7 @@
 // https://doc.rust-lang.org/cargo/commands/cargo-metadata.html#json-format
 use crate::error::Error;
 use crate::repository_files::{FileKind, RepositoryFile};
+use lavashell_package_metadata::PackageMetadata;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,9 +23,12 @@ pub struct Workspace {
 
 #[derive(Deserialize)]
 pub struct Package {
+    pub name: String,
     pub manifest_path: PathBuf,
     pub targets: Vec<Target>,
-    dependencies: Vec<Dependency>,
+    pub dependencies: Vec<Dependency>,
+    pub features: BTreeMap<String, Vec<String>>,
+    pub metadata: Option<PackageMetadata>,
 }
 
 #[derive(Deserialize)]
@@ -42,23 +46,60 @@ enum TargetKind {
     Rlib,
     Dylib,
     ProcMacro,
+    Test,
+    Bench,
     #[serde(other)]
-    NotLinkable,
+    Program,
 }
 
 #[derive(Deserialize)]
-struct Dependency {
+pub struct Dependency {
+    pub name: String,
     rename: Option<String>,
     path: Option<PathBuf>,
+    pub kind: Option<DependencyKind>,
+    pub target: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum DependencyKind {
+    Dev,
+    Build,
+}
+
+impl TargetKind {
+    fn is_linkable(&self) -> bool {
+        matches!(self, Self::Lib | Self::Rlib | Self::Dylib | Self::ProcMacro)
+    }
+
+    fn compiles_only_for_tests(&self) -> bool {
+        matches!(self, Self::Test | Self::Bench)
+    }
+}
+
+impl Target {
+    fn compiles_only_for_tests(&self) -> bool {
+        self.kind.iter().all(TargetKind::compiles_only_for_tests)
+    }
 }
 
 impl Package {
     fn library(&self) -> Option<&Target> {
-        (self.targets.iter())
-            .find(|target| (target.kind.iter()).any(|kind| *kind != TargetKind::NotLinkable))
+        (self.targets.iter()).find(|target| target.kind.iter().any(TargetKind::is_linkable))
     }
 
-    fn directory(&self) -> Option<&Path> {
+    pub fn is_test(&self) -> bool {
+        self.metadata.as_ref().is_some_and(PackageMetadata::is_test)
+    }
+
+    pub fn non_test_crate_roots(&self) -> impl Iterator<Item = &Path> {
+        (self.targets.iter())
+            .filter(|target| !target.compiles_only_for_tests())
+            .map(|target| target.src_path.as_path())
+    }
+
+    pub fn directory(&self) -> Option<&Path> {
         self.manifest_path.parent()
     }
 

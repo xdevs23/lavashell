@@ -170,7 +170,7 @@ fn is_underscore(token: Option<&TokenTree>) -> bool {
     matches!(token, Some(TokenTree::Ident(ident)) if ident == "_")
 }
 
-fn attribute_after(tokens: &[TokenTree]) -> Option<syn::Result<Meta>> {
+pub fn attribute_after(tokens: &[TokenTree]) -> Option<syn::Result<Meta>> {
     let mut tokens = tokens.iter();
     let mut next = tokens.next()?;
     if matches!(next, TokenTree::Punct(bang) if bang.as_char() == '!') {

@@ -40,6 +40,8 @@ pub fn next_step(error: &Error) -> NextStep {
         Error::Metadata { .. } => NextStep::FixCargoWorkspace,
         Error::ReadSource { .. }
         | Error::ParseSource { .. }
+        | Error::ParseDependencyTarget { .. }
+        | Error::IncludedFile { .. }
         | Error::ParsePatch { .. }
         | Error::ReadManifest { .. }
         | Error::ReadWorkspaceList { .. }

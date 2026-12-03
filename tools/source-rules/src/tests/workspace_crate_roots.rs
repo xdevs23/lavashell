@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Failure, findings_of};
-use crate::checks::rust_report;
+use crate::checks::{parse_rust_files, rust_report};
 use crate::error::Error;
 use crate::findings::{Report, Rule};
 use crate::metadata::{Workspace, Workspaces, nested_workspace_directories};
@@ -17,7 +17,7 @@ fn rust_report_of_every_workspace(root: &Path) -> Result<Report, Error> {
     let root_workspace = Workspace::read(root)?;
     let workspaces = Workspaces::read(&root_workspace, &nested_directories)?;
     rust_report(
-        &files,
+        &parse_rust_files(&files)?,
         &workspaces.crate_roots(),
         &workspaces.extern_preludes()?,
     )

@@ -63,6 +63,7 @@ members = [
     "tools/output-capture",
     "tools/process-scope",
     "tools/repository-hooks",
+    "tools/package-metadata",
     "tools/source-rules",
 ]
 resolver = "3"
@@ -159,6 +160,7 @@ lavashell-native-harness = { path = "tools/native-harness" }
 lavashell-output-capture = { path = "tools/output-capture" }
 lavashell-process-scope = { path = "tools/process-scope" }
 lavashell-repository-hooks = { path = "tools/repository-hooks" }
+lavashell-package-metadata = { path = "tools/package-metadata" }
 lavashell-source-rules = { path = "tools/source-rules" }
 accesskit = "=0.25.1"
 accesskit_consumer = "=0.39.1"

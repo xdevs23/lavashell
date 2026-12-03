@@ -19,7 +19,10 @@ fn a_crate_finds_its_own_library_and_each_path_dependency_by_name_and_rename() -
             "workspace_root": "/repository",
             "packages": [
                 {
+                    "name": "core",
                     "manifest_path": "/repository/core/Cargo.toml",
+                    "features": {},
+                    "metadata": null,
                     "targets": [
                         { "name": "edges", "kind": ["lib"], "src_path": "/repository/core/src/lib.rs", "doctest": true },
                         { "name": "edge-core", "kind": ["bin"], "src_path": "/repository/core/src/main.rs", "doctest": false }
@@ -27,14 +30,17 @@ fn a_crate_finds_its_own_library_and_each_path_dependency_by_name_and_rename() -
                     "dependencies": []
                 },
                 {
+                    "name": "shell",
                     "manifest_path": "/repository/shell/Cargo.toml",
+                    "features": {},
+                    "metadata": null,
                     "targets": [
                         { "name": "shell", "kind": ["bin"], "src_path": "/repository/shell/src/main.rs", "doctest": false }
                     ],
                     "dependencies": [
-                        { "rename": "core-edges", "path": "/repository/core" },
-                        { "rename": "parsing", "path": null },
-                        { "rename": null, "path": "/repository/core" }
+                        { "name": "dependency", "rename": "core-edges", "path": "/repository/core", "kind": null, "optional": false, "uses_default_features": true, "features": [] },
+                        { "name": "dependency", "rename": "parsing", "path": null, "kind": null, "optional": false, "uses_default_features": true, "features": [] },
+                        { "name": "dependency", "rename": null, "path": "/repository/core", "kind": null, "optional": false, "uses_default_features": true, "features": [] }
                     ]
                 }
             ]
@@ -58,21 +64,30 @@ fn one_crate_name_given_to_two_libraries_fails_the_check() {
             "workspace_root": "/repository",
             "packages": [
                 {
+                    "name": "core",
                     "manifest_path": "/repository/core/Cargo.toml",
+                    "features": {},
+                    "metadata": null,
                     "targets": [{ "name": "edges", "kind": ["lib"], "src_path": "/repository/core/src/lib.rs", "doctest": true }],
                     "dependencies": []
                 },
                 {
+                    "name": "sides",
                     "manifest_path": "/repository/sides/Cargo.toml",
+                    "features": {},
+                    "metadata": null,
                     "targets": [{ "name": "sides", "kind": ["lib"], "src_path": "/repository/sides/src/lib.rs", "doctest": true }],
                     "dependencies": []
                 },
                 {
+                    "name": "shell",
                     "manifest_path": "/repository/shell/Cargo.toml",
+                    "features": {},
+                    "metadata": null,
                     "targets": [{ "name": "shell", "kind": ["bin"], "src_path": "/repository/shell/src/main.rs", "doctest": false }],
                     "dependencies": [
-                        { "rename": "shapes", "path": "/repository/core" },
-                        { "rename": "shapes", "path": "/repository/sides" }
+                        { "name": "dependency", "rename": "shapes", "path": "/repository/core", "kind": null, "optional": false, "uses_default_features": true, "features": [] },
+                        { "name": "dependency", "rename": "shapes", "path": "/repository/sides", "kind": null, "optional": false, "uses_default_features": true, "features": [] }
                     ]
                 }
             ]
