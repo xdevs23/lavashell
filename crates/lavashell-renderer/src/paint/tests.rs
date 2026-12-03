@@ -26,6 +26,7 @@ mod gpu_timing;
 mod images;
 mod outline;
 mod scene;
+mod shader_fill;
 mod silhouette;
 mod source_filter;
 mod text;

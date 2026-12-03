@@ -2,10 +2,10 @@
 use super::{
     Affine, Brush, DrawCommand, DrawContext, Icon, IconStyle, MaterialCommands, Segment, TextStyle,
 };
-use crate::effects::{Backdrop, BlendMode, Material, Shadow, Stroke};
+use crate::effects::{Backdrop, BlendMode, Material, ShaderFill, Shadow, Stroke};
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::image::{Image, ImageFit, StreamImage};
-use crate::shape::{Corners, Shape};
+use crate::shape::{Corners, RoundedRect, Shape};
 use crate::units::{Dp, NonNegativeDp};
 
 pub struct Drawing<'a> {
@@ -83,6 +83,11 @@ impl<'a> Drawing<'a> {
         let shape = self.shape(shape);
         let brush = self.brush(brush.into());
         self.commands.push(DrawCommand::Fill { shape, brush });
+    }
+
+    pub fn shader_fill(&mut self, shape: RoundedRect, fill: ShaderFill) {
+        let shape = shape.translated(self.origin());
+        self.commands.push(DrawCommand::ShaderFill { shape, fill });
     }
 
     pub fn effect_layer(&mut self, rect: Rect, blend: BlendMode, blur: NonNegativeDp) {

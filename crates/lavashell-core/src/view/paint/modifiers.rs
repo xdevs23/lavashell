@@ -2,7 +2,7 @@
 use super::group::Unwind;
 use super::{Playback, Surfaces, material, opacity};
 use crate::animation::{Animation, Playing, Vector};
-use crate::effects::{Material, ShapedMaterial};
+use crate::effects::{Material, ShaderFill, ShapedMaterial};
 use crate::geometry::{Point, Rect};
 use crate::scene::tree::{Slot, TransformMotion};
 use crate::scene::{Affine, Brush, DrawCommand, Transform};
@@ -166,6 +166,9 @@ impl<'a> ModifierPainter<'a> {
                     brush,
                 });
             }
+            ModifierElement::ShaderFill { fill, corners } => {
+                self.shader_fill(fill.clone(), *corners, rect);
+            }
             ModifierElement::Border { stroke, corners } => {
                 let shape = RoundedRect::new(rect, *corners).into();
                 let stroke = *stroke;
@@ -210,6 +213,11 @@ impl<'a> ModifierPainter<'a> {
             | ModifierElement::ShownWhen(_)
             | ModifierElement::Invalid { .. } => {}
         }
+    }
+
+    fn shader_fill(&mut self, fill: ShaderFill, corners: Corners, rect: Rect) {
+        let shape = RoundedRect::new(rect, corners);
+        self.draw(DrawCommand::ShaderFill { shape, fill });
     }
 
     fn animated_opacity(&mut self, animation: &Animation<f64>, step: usize) {

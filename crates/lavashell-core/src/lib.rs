@@ -61,8 +61,8 @@ pub mod prelude {
     pub use crate::constant;
     pub use crate::cubic_bezier;
     pub use crate::effects::{
-        Backdrop, BlendMode, BorderPlacement, Glass, Material, Shadow, ShapedMaterial,
-        SourceFilter, SourceFilterId, Stroke,
+        Backdrop, BlendMode, BorderPlacement, Glass, Material, ShaderFill, ShaderFillId, Shadow,
+        ShapedMaterial, SourceFilter, SourceFilterId, Stroke,
     };
     pub use crate::focus_request::FocusRequests;
     pub use crate::frame::{

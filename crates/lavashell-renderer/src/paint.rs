@@ -8,6 +8,7 @@ mod tests;
 use crate::decoded_images::DecodedImages;
 use crate::failure::Failures;
 use crate::plan::LeafRecorder;
+use crate::shader_fills::ShaderFills;
 use crate::source_filters::SourceFilters;
 use crate::text::{TextConfiguration, TextDestination, TextPainting, TextRendering};
 use crate::{Error, Fonts, SceneFrame};
@@ -44,6 +45,7 @@ pub struct Painter {
     planner: FramePlanner,
     pub(crate) effect_registry: crate::effect_registry::EffectRegistry,
     source_filters: SourceFilters,
+    shader_fills: ShaderFills,
     text: TextPainting,
     images: DecodedImages,
     pub(crate) effect_planner: crate::effect_registry::EffectPlanner,
@@ -61,6 +63,7 @@ impl Painter {
             planner: FramePlanner::default(),
             effect_registry: crate::effect_registry::EffectRegistry::registered_in(registered)?,
             source_filters: SourceFilters::registered_in(registered)?,
+            shader_fills: ShaderFills::registered_in(registered)?,
             text: TextPainting::new(fonts, failures.clone(), text)?,
             images: DecodedImages::default(),
             effect_planner: crate::effect_registry::EffectPlanner::default(),
@@ -127,6 +130,7 @@ impl Painter {
             streams: frame.streams,
             effects: &self.effect_registry,
             source_filters: &self.source_filters,
+            shader_fills: &self.shader_fills,
             text: &self.text,
             images: &self.images,
             planned: self.effect_planner.planned(frame.surface),

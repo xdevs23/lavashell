@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::fonts::RegisteredFont;
-use lavashell_core::prelude::SourceFilterId;
+use lavashell_core::prelude::{ShaderFillId, SourceFilterId};
 use lavashell_effect_quality::EffectId;
 use lavashell_error_chain::InOrder;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -31,6 +31,8 @@ pub enum Error {
     UnregisteredEffect(EffectId),
     #[error("the source filter {0:?} is registered twice")]
     DuplicateSourceFilter(SourceFilterId),
+    #[error("the shader fill {0:?} is registered twice")]
+    DuplicateShaderFill(ShaderFillId),
     #[error("the transform from dp to the output pixels of the surface cannot be drawn")]
     OutputTransform(#[source] lavashell_draw::DrawError),
     #[error("the clear color of the surface cannot be drawn")]
@@ -56,6 +58,7 @@ impl NamesNextStep for Error {
             | Self::DuplicateEffect(_)
             | Self::UnregisteredEffect(_)
             | Self::DuplicateSourceFilter(_)
+            | Self::DuplicateShaderFill(_)
             | Self::NumberTimingLabel(_) => NextStep::ReportTheFailure,
             Self::OutputTransform(failure)
             | Self::ClearColor(failure)

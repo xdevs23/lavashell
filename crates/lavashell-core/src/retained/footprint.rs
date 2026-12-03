@@ -147,6 +147,7 @@ fn painted(command: &DrawCommand, transform: Affine, reach: Dp) -> Option<Painte
             Painted::output(shape.bounds().outset(stroke.reach()))
         }
         DrawCommand::Fill { shape, .. } => Painted::output(shape.bounds()),
+        DrawCommand::ShaderFill { shape, .. } => Painted::output(shape.rect),
         DrawCommand::Backdrop { shape, effect } => {
             let bounds = shape.bounds();
             let read = Extent::from(bounds.outset(effect.reach(finest_step())));
@@ -204,12 +205,14 @@ fn opaque_rectangle(command: &DrawCommand) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::effects::{Backdrop, BorderPlacement, Glass, Shadow, Stroke};
+    use crate::effects::{
+        Backdrop, BorderPlacement, Glass, ShaderFill, ShaderFillId, Shadow, Stroke,
+    };
     use crate::geometry::{Color, PixelSize, Point};
     use crate::image::{StreamId, StreamImage};
     use crate::protected_text::ProtectedText;
     use crate::scene::TextStyle;
-    use crate::shape::Shape;
+    use crate::shape::{RoundedRect, Shape};
     use crate::test_error::{Required, TestResult};
     use crate::units::{Density, DpExt, NonNegative, NonNegativeDp, PxExt, SpExt};
 
@@ -320,6 +323,23 @@ mod tests {
             let opaque = Footprint::analyze(&commands)?.opaque(Density::ONE.to_dp(1.px()));
             assert_eq!(opaque, None, "{commands:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_shader_fill_paints_its_rounded_rectangle_reads_nothing_and_covers_nothing() -> TestResult {
+        let card = Rect::new(4.dp(), 6.dp(), 40.dp(), 30.dp());
+        let waves = DrawCommand::ShaderFill {
+            shape: RoundedRect::new(card, Corners::all(Dp::ZERO)),
+            fill: ShaderFill {
+                id: ShaderFillId(2),
+                parameters: vec![0.5],
+            },
+        };
+        let footprint = Footprint::analyze(&[waves])?;
+        assert!(covers(footprint.output, card));
+        assert!(!footprint.paints_backdrops);
+        assert_eq!(footprint.opaque(Density::ONE.to_dp(1.px())), None);
         Ok(())
     }
 

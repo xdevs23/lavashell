@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::effects::{Backdrop, BlendMode, Shadow, SourceFilter, Stroke};
+use crate::effects::{Backdrop, BlendMode, ShaderFill, Shadow, SourceFilter, Stroke};
 use crate::geometry::{Color, PixelScale, PixelSize, Point, Rect, ScaledViewport, Size, Viewport};
 use crate::image::{Image, ImageFit, StreamImage};
 use crate::local::Local;
 use crate::platform::{FONT_ROLES, FontRole, FontRoles, LayoutDirection, RoleFont};
 use crate::preferences::TextScaling;
-use crate::shape::{Corners, Radius, Shape};
+use crate::shape::{Corners, Radius, RoundedRect, Shape};
 use crate::units::{Density, Dp, Em, NonNegativeDp, NumberError, Sp};
 
 mod font_feature;
@@ -408,6 +408,10 @@ pub enum DrawCommand {
         shape: Shape,
         brush: Brush,
     },
+    ShaderFill {
+        shape: RoundedRect,
+        fill: ShaderFill,
+    },
     Image {
         #[cfg_attr(feature = "serde", serde(with = "crate::encoding::process_local"))]
         image: Image,
@@ -469,6 +473,7 @@ impl DrawCommand {
             | Self::Shadow { .. }
             | Self::Stroke { .. }
             | Self::Fill { .. }
+            | Self::ShaderFill { .. }
             | Self::Image { .. }
             | Self::StreamImage { .. }
             | Self::Circle { .. }

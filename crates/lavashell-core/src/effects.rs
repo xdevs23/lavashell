@@ -9,10 +9,12 @@ use crate::{
 };
 
 mod motion;
+mod shader_fill;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use motion::Interpolated;
+pub use shader_fill::{ShaderFill, ShaderFillId};
 
 #[must_use]
 pub fn blur_reach(channel_step: f64) -> f64 {

@@ -182,6 +182,9 @@ fn stroke_widths(commands: &[DrawCommand]) -> Vec<Dp> {
 #[path = "tests/failures.rs"]
 mod failures;
 
+#[path = "tests/shader_fills.rs"]
+mod shader_fills;
+
 #[path = "tests/arrivals.rs"]
 mod arrivals;
 

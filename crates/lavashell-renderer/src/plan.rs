@@ -6,6 +6,7 @@ use crate::effect_registry::{EffectRegistry, LeafEffects, PlannedEffects};
 use crate::failure::Failures;
 use crate::packet_cache::{PacketCache, RecordedFor, RecordedScale};
 use crate::paint::StreamFrames;
+use crate::shader_fills::ShaderFills;
 use crate::source_filters::SourceFilters;
 use crate::text::TextPainting;
 use crate::text::{DestinationOpacity, ScopeTarget};
@@ -39,6 +40,7 @@ pub(crate) struct LeafRecorder<'r> {
     pub streams: &'r StreamFrames,
     pub effects: &'r EffectRegistry,
     pub source_filters: &'r SourceFilters,
+    pub shader_fills: &'r ShaderFills,
     pub text: &'r TextPainting,
     pub images: &'r DecodedImages,
     pub planned: Option<&'r PlannedEffects>,

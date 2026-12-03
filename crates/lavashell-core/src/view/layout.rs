@@ -277,6 +277,7 @@ impl<'a, T: TextMeasurer> Measuring<'a, T> {
             }
             ModifierElement::Width(_)
             | ModifierElement::Background(_)
+            | ModifierElement::ShaderFill { .. }
             | ModifierElement::Border { .. }
             | ModifierElement::Clip(_)
             | ModifierElement::ClipRect(..)

@@ -177,6 +177,9 @@ impl BuiltLike for ModifierElement {
             Self::Background(brush) => {
                 matches!(earlier, Self::Background(earlier) if brush == earlier)
             }
+            Self::ShaderFill { fill, corners } => matches!(earlier,
+                Self::ShaderFill { fill: earlier_fill, corners: earlier_corners }
+                    if fill == earlier_fill && corners == earlier_corners),
             Self::Border { stroke, corners } => matches!(earlier,
                 Self::Border { stroke: earlier_stroke, corners: earlier_corners }
                     if stroke == earlier_stroke && corners == earlier_corners),

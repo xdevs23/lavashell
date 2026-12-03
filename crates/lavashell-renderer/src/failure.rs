@@ -26,6 +26,7 @@ pub enum DrawFailure {
     FaceIds,
     ColorGlyph,
     UnregisteredSourceFilter,
+    UnregisteredShaderFill,
     UnofferedEffectVariant,
 }
 
@@ -47,6 +48,7 @@ impl NamesNextStep for DrawFailure {
             | Self::ImageIds
             | Self::FaceIds
             | Self::UnregisteredSourceFilter
+            | Self::UnregisteredShaderFill
             | Self::UnofferedEffectVariant => NextStep::ReportTheFailure,
             Self::ImageSize
             | Self::ImageUndecodable
@@ -126,6 +128,10 @@ impl fmt::Display for DrawFailure {
             Self::UnregisteredSourceFilter => {
                 "a layer names a source filter that no program registered, so the renderer leaves \
                  out the layer"
+            }
+            Self::UnregisteredShaderFill => {
+                "a shape names a shader fill that no program registered, so the renderer leaves \
+                 out the fill"
             }
             Self::UnofferedEffectVariant => {
                 "an effect is asked to draw a variant that it does not offer for the draw, so the \

@@ -18,6 +18,7 @@ mod program_registrations;
 mod recorded_programs;
 pub mod register;
 mod renderer_implementations;
+mod shader_fills;
 mod source_filters;
 mod stream;
 mod surface_cells;
@@ -40,6 +41,7 @@ pub use renderer_implementations::{
     RendererFailure, RendererImplementation, RendererTarget, SharedRendererImplementation,
     add_renderer, select_renderer,
 };
+pub use shader_fills::register_shader_fill;
 pub use source_filters::register_source_filter;
 pub use stream::{
     BoundImport, BufferQueue, CompletionStatus, Completions, FrameDevice, FrameImporter,

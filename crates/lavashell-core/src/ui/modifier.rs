@@ -3,7 +3,7 @@ use super::settings::NodeSetting;
 use super::{Bounds, Deferred, Node, Read, Ui, Used};
 use crate::animation::{Animatable, Animation, BindError, Bindable, Motion};
 use crate::effects::{
-    Backdrop, BorderPlacement, Material, Shadow, ShapedMaterial, SourceFilter, Stroke,
+    Backdrop, BorderPlacement, Material, ShaderFill, Shadow, ShapedMaterial, SourceFilter, Stroke,
 };
 use crate::geometry::Rect;
 use crate::geometry::{Axis, Color, Insets, Point, Size};
@@ -35,6 +35,10 @@ pub enum ModifierElement {
     FillWidth,
     FillHeight,
     Background(Brush),
+    ShaderFill {
+        fill: ShaderFill,
+        corners: Corners,
+    },
     Border {
         stroke: Stroke,
         corners: Corners,
@@ -193,6 +197,13 @@ impl Modifier {
 
     pub fn background(self, color: impl Into<Brush>) -> Self {
         self.push(ModifierElement::Background(color.into()))
+    }
+
+    pub fn shader_fill(self, fill: ShaderFill, corners: impl Into<Corners>) -> Self {
+        self.push(ModifierElement::ShaderFill {
+            fill,
+            corners: corners.into(),
+        })
     }
 
     pub fn border(self, color: Color, width: Dp, corners: impl Into<Corners>) -> Self {

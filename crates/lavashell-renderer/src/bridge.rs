@@ -14,6 +14,7 @@ mod opacity;
 mod opacity_layer;
 mod path;
 mod private_text;
+mod shader_fill;
 mod shadow;
 mod silhouette;
 mod stream_image;
@@ -26,6 +27,7 @@ use crate::effect_registry::{DrawTarget, LeafEffects};
 use crate::failure::{DrawFailure, Failures};
 use crate::paint::{MissingStreamFrame, StreamFrames};
 use crate::plan::LeafRecorder;
+use crate::shader_fills::ShaderFills;
 use crate::source_filters::SourceFilters;
 use crate::text::{DestinationOpacity, ScopeTarget, TextPainting, failure_of as text_failure};
 pub(crate) use blend::blend_mode;
@@ -34,7 +36,7 @@ pub(crate) use geometry::{
     TransformMapping, clip_rect, elliptical_rect_contour, pixel_rect, polygon_contour,
     rounded_rect, rounded_rect_contour, transform, transform_mapping,
 };
-use lavashell_core::prelude::{DrawCommand, NumberError, SourceFilterId};
+use lavashell_core::prelude::{DrawCommand, NumberError, ShaderFillId, SourceFilterId};
 use lavashell_core::shape::Shape;
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::{DrawError, LeafDraft, PathData, PositiveScalar, UnionField};
@@ -61,6 +63,8 @@ pub(crate) enum BridgeError {
     },
     #[error("no program is registered for the source filter {0:?}")]
     UnregisteredSourceFilter(SourceFilterId),
+    #[error("no program is registered for the shader fill {0:?}")]
+    UnregisteredShaderFill(ShaderFillId),
     #[error("the glyphs of a text cannot be placed")]
     Text(#[from] TextError),
     #[error("an image cannot be decoded for drawing")]
@@ -76,6 +80,7 @@ impl BridgeError {
             Self::CornerRadii(error) => (*error).into(),
             Self::GradientWithoutStops => DrawFailure::GradientWithoutStops,
             Self::UnregisteredSourceFilter(_) => DrawFailure::UnregisteredSourceFilter,
+            Self::UnregisteredShaderFill(_) => DrawFailure::UnregisteredShaderFill,
             Self::UnofferedVariant { .. } => DrawFailure::UnofferedEffectVariant,
             Self::Text(error) => text_failure(error),
             Self::Image(error) => error.failure(),
@@ -97,6 +102,7 @@ pub(crate) struct Recording<'r> {
     streams: &'r StreamFrames,
     effects: LeafEffects<'r>,
     source_filters: &'r SourceFilters,
+    shader_fills: &'r ShaderFills,
     text: &'r TextPainting,
     images: &'r DecodedImages,
     pixels_per_dp: f64,
@@ -118,6 +124,7 @@ impl<'r> Recording<'r> {
             streams: recorder.streams,
             effects,
             source_filters: recorder.source_filters,
+            shader_fills: recorder.shader_fills,
             text: recorder.text,
             images: recorder.images,
             pixels_per_dp: placement.pixels_per_dp,
@@ -142,6 +149,10 @@ impl<'r> Recording<'r> {
 
     pub const fn source_filters(&self) -> &'r SourceFilters {
         self.source_filters
+    }
+
+    pub const fn shader_fills(&self) -> &'r ShaderFills {
+        self.shader_fills
     }
 
     pub const fn surface(&self) -> SurfaceId {
@@ -250,6 +261,7 @@ impl<'r> Recording<'r> {
             | DrawCommand::Shadow { .. }
             | DrawCommand::Stroke { .. }
             | DrawCommand::Fill { .. }
+            | DrawCommand::ShaderFill { .. }
             | DrawCommand::Image { .. }
             | DrawCommand::StreamImage { .. }
             | DrawCommand::Circle { .. }
@@ -282,6 +294,9 @@ impl<'r> Recording<'r> {
     ) -> Result<(), BridgeError> {
         match command {
             DrawCommand::Fill { shape, brush } => fill::record(self, shape, brush, leaf),
+            DrawCommand::ShaderFill { shape, fill } => {
+                shader_fill::record(self, *shape, fill, leaf)
+            }
             DrawCommand::Stroke { shape, stroke } => stroke::record(self, shape, *stroke, leaf),
             DrawCommand::Shadow { shape, shadow } => shadow::record(self, shape, *shadow, leaf),
             DrawCommand::Circle {
@@ -359,6 +374,7 @@ fn scope_target(command: &DrawCommand) -> ScopeTarget {
         | DrawCommand::Shadow { .. }
         | DrawCommand::Stroke { .. }
         | DrawCommand::Fill { .. }
+        | DrawCommand::ShaderFill { .. }
         | DrawCommand::Image { .. }
         | DrawCommand::StreamImage { .. }
         | DrawCommand::Circle { .. }
