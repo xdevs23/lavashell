@@ -14,6 +14,7 @@ mod input_region;
 mod packet_cache;
 pub mod paint;
 mod plan;
+mod program_registrations;
 mod recorded_programs;
 pub mod register;
 mod renderer_implementations;
