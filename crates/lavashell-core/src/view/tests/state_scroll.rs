@@ -54,7 +54,6 @@ fn keyed_state_survives_reorder_and_drops_after_removal() -> TestResult {
     assert!(matches!(&view.nodes[index].kind, NodeKind::Text(s, _) if s == "1"));
     order.set(vec![2]);
     advance_with(&mut scene, &mut view, window, &mut Metrics)?;
-    assert_eq!(view.memory.borrow().len(), 1);
     order.set(vec![2, 1]);
     advance_with(&mut scene, &mut view, window, &mut Metrics)?;
     assert_eq!(initializations.get(), 3);

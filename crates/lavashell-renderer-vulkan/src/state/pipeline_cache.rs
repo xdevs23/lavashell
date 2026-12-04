@@ -97,13 +97,6 @@ impl PersistedPipelineCache {
         self.hand_to_writer(built);
     }
 
-    #[cfg(test)]
-    pub(super) fn wait_until_written(
-        &self,
-    ) -> Result<(), lavashell_platform::CacheFileWriterStopped> {
-        self.writer.wait_until_written()
-    }
-
     fn hand_to_writer(&mut self, built: u64) {
         let Some(bytes) = self.unhanded_bytes(built) else {
             return;
@@ -152,3 +145,6 @@ impl Drop for PersistedPipelineCache {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

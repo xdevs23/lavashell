@@ -62,12 +62,6 @@ impl SurfaceStream {
         &self.producing().window
     }
 
-    #[cfg(test)]
-    #[must_use]
-    pub fn waits_for_producer(&self) -> bool {
-        self.unwritten.is_some()
-    }
-
     #[must_use]
     pub fn producer_fence(&self) -> Option<BorrowedFd<'_>> {
         self.unwritten

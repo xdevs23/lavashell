@@ -11,8 +11,6 @@ mod scene;
 mod scene_mailbox;
 mod wsi;
 
-#[cfg(test)]
-pub(crate) use buffer_format::RGBA_USAGE;
 pub use completion::Completion;
 pub use embedded::EmbeddedVulkanRenderer;
 pub(crate) use external::SCENE_COLOR;

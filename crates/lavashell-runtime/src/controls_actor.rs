@@ -158,11 +158,6 @@ impl<C: SurfaceControl> SurfaceControlTable<C> {
         self.controls.remove(&surface)
     }
 
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.controls.len()
-    }
-
     pub(crate) fn attached_control(
         &mut self,
         surface: SurfaceId,

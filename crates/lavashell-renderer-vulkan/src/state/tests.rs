@@ -27,7 +27,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 mod draw_failures;
 mod foreign_streams;
-mod pipeline_cache;
 mod png_export;
 mod scale;
 mod scene_image;
@@ -40,7 +39,7 @@ const CLEAR_AND_FILL_WRITES: f64 = 2.0;
 
 const SURFACE_1: SurfaceId = SurfaceId::numbered(1);
 
-const SURFACE: SurfaceId = SurfaceId::numbered(0);
+pub(super) const SURFACE: SurfaceId = SurfaceId::numbered(0);
 
 const WIDTH: u32 = 40;
 
@@ -64,7 +63,7 @@ enum Event {
 }
 
 #[derive(Clone, Default)]
-struct RecordedEvents(Arc<Mutex<Vec<Event>>>);
+pub(super) struct RecordedEvents(Arc<Mutex<Vec<Event>>>);
 
 impl RecordedEvents {
     fn push(&self, event: Event) {
@@ -76,7 +75,7 @@ impl RecordedEvents {
     }
 }
 
-struct RecordingControl {
+pub(super) struct RecordingControl {
     events: RecordedEvents,
 }
 
@@ -169,7 +168,7 @@ impl RendererStreams for FailingStreams {
     fn adopt_streams(&mut self, (): ()) {}
 }
 
-fn setup() -> RendererSetup {
+pub(super) fn setup() -> RendererSetup {
     RendererSetup {
         fonts: create_unregistered_fonts(lavashell_renderer::SystemFonts::default()),
         text: grayscale_text(),
@@ -180,7 +179,7 @@ fn setup() -> RendererSetup {
     }
 }
 
-fn registered() -> Store {
+pub(super) fn registered() -> Store {
     let mut registered = Store::default();
     lavashell_renderer::register::register(&mut registered);
     lavashell_draw_vulkan::register::register(&mut registered);
@@ -208,7 +207,7 @@ fn attach(events: &RecordedEvents) -> Attach<RecordingControl, VulkanWindow> {
     }
 }
 
-fn attach_recording<S: RendererStreams>(
+pub(super) fn attach_recording<S: RendererStreams>(
     state: &mut RendererState<RecordingControl, S>,
     events: &RecordedEvents,
 ) -> Result<(), TestError> {
@@ -223,7 +222,7 @@ const fn scaled_viewport(viewport: Viewport) -> ScaledViewport {
     }
 }
 
-fn frame(sequence: u64, state: &SurfaceState) -> PresentFrame<'_> {
+pub(super) fn frame(sequence: u64, state: &SurfaceState) -> PresentFrame<'_> {
     PresentFrame {
         time: FrameTime {
             sequence,

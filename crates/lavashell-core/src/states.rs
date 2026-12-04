@@ -26,11 +26,6 @@ impl<K: Ord> States<K> {
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
         self.0.retain(|(key, _), _| keep(key));
     }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.0.len()
-    }
 }
 
 #[cfg(test)]
@@ -46,6 +41,18 @@ mod tests {
         flag.set(true);
         assert_eq!(states.state("open", || 0_u32).get(), 2);
         assert!(states.state("open", || false).get());
-        assert_eq!(states.len(), 2);
+        assert_eq!(states.0.len(), 2);
+    }
+
+    #[test]
+    fn retaining_keys_drops_the_states_of_every_other_key() {
+        let mut states = States::default();
+        let kept = states.state("kept", || 1_u32);
+        let _dropped_state = states.state("dropped", || 2_u32);
+        kept.set(3);
+        states.retain(|key| *key == "kept");
+        assert_eq!(states.0.len(), 1);
+        assert_eq!(states.state("kept", || 0_u32).get(), 3);
+        assert_eq!(states.state("dropped", || 0_u32).get(), 0);
     }
 }

@@ -12,7 +12,7 @@ use lavashell_platform::{
 };
 use lavashell_renderer::Painter;
 use lavashell_store::Store;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -76,6 +76,7 @@ impl<C: SurfaceControl> RendererBackend<C> for TestBackend {
         Ok(TestRenderer {
             painter,
             controls: SurfaceControlTable::default(),
+            ever_attached: BTreeSet::new(),
             appearances: BTreeMap::new(),
             drawn: BTreeMap::new(),
             device_loss: self.device_loss,
@@ -105,6 +106,7 @@ impl<E: NamesNextStep> NamesNextStep for TestRendererError<E> {
 pub(crate) struct TestRenderer<C> {
     painter: Painter,
     controls: SurfaceControlTable<C>,
+    ever_attached: BTreeSet<SurfaceId>,
     appearances: BTreeMap<SurfaceId, Reattach<(), ()>>,
     drawn: BTreeMap<SurfaceId, ScaledViewport>,
     device_loss: Option<DeviceLoss>,
@@ -113,8 +115,11 @@ pub(crate) struct TestRenderer<C> {
 }
 
 impl<C: SurfaceControl> TestRenderer<C> {
-    fn surface_entries(&self) -> usize {
-        self.controls.len() + self.appearances.len() + self.drawn.len()
+    fn surface_entries(&mut self) -> usize {
+        let controls = (self.ever_attached.iter())
+            .filter(|&&surface| self.controls.attached_control(surface).is_ok())
+            .count();
+        controls + self.appearances.len() + self.drawn.len()
     }
 
     fn require_device(&self) -> Result<(), TestRendererError<C::Error>> {
@@ -141,6 +146,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
             control,
         } = attach;
         self.controls.attach(surface, control)?;
+        let _attached_before = self.ever_attached.insert(surface);
         let appearance = Reattach {
             attach: Attach {
                 surface,
@@ -181,8 +187,8 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
         let _last_drawn_viewport = self.drawn.remove(&surface);
         let _retired_appearance = self.appearances.remove(&surface);
         let control = self.controls.retire(surface);
-        if let Some(entries) = &self.entries_after_retire {
-            let _test_gone = entries.send(self.surface_entries());
+        if let Some(sender) = self.entries_after_retire.clone() {
+            let _test_gone = sender.send(self.surface_entries());
         }
         control
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_foreign::{ForeignPresentation, IMPORTED_COLOR};
-use crate::vulkan::{ForeignImporter, RGBA_USAGE};
+use crate::vulkan::ForeignImporter;
 use ash::vk;
 use lavashell_core::prelude::{PixelSize, Point, StreamId, StreamImage};
 use lavashell_core::scene::tree::{Change, Content, Node, Packet, SceneNodeId};
@@ -122,6 +122,12 @@ fn stream_state() -> Result<StreamState, TestError> {
     Ok(state)
 }
 
+const PRODUCED_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+    vk::ImageUsageFlags::SAMPLED.as_raw()
+        | vk::ImageUsageFlags::TRANSFER_SRC.as_raw()
+        | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
+);
+
 fn filled_import(state: &StreamState, color: [u8; 4]) -> Result<ForeignImport, TestError> {
     let device = state.gpu.device();
     let description = ImageDescription {
@@ -130,7 +136,7 @@ fn filled_import(state: &StreamState, color: [u8; 4]) -> Result<ForeignImport, T
             width: STREAM_FRAME.width,
             height: STREAM_FRAME.height,
         },
-        usage: RGBA_USAGE,
+        usage: PRODUCED_USAGE,
     };
     let produced = Image::exportable(device, &description)?;
     let stored = vk::ClearColorValue {

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{
-    RecordedEvents, RecordingControl, SURFACE, attach_recording, frame, registered, scene, setup,
-};
 use crate::HeadlessPresentation;
 use crate::state::RendererState;
+use crate::state::tests::{
+    RecordedEvents, RecordingControl, SURFACE, attach_recording, frame, registered, scene, setup,
+};
 use crate::test_error::TestError;
 use lavashell_core::prelude::{
     DpExt, DrawCommand, Image, PixelFormat, PixelSize, Rect, SceneSnapshot, SceneTree,
@@ -58,7 +58,7 @@ fn written_cache(file: &CacheFile) -> Result<(Vec<u8>, u64), TestError> {
 fn wait_until_written(state: &RendererState<RecordingControl>) -> Result<(), TestError> {
     let persisted =
         (state.pipeline_cache.as_ref()).ok_or(TestError::Missing("a persisted pipeline cache"))?;
-    Ok(persisted.wait_until_written()?)
+    Ok(persisted.writer.wait_until_written()?)
 }
 
 fn setup_with(cache: &CacheDirectory) -> RendererSetup {

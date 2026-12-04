@@ -64,14 +64,12 @@ fn a_frame_waits_in_the_stream_until_its_producer_has_written_it() -> Result<(),
         drawing.writing = Writing::Pending;
         producer.queue(drawing);
         assert_eq!(renderer.latch(&stream)?, Latch::Unchanged);
-        assert!(renderer.source(&stream)?.waits_for_producer());
         assert!(renderer.source(&stream)?.producer_fence().is_some());
         assert_eq!(renderer.render(&shown)?, FrameOutcome::Shown);
         assert_eq!(renderer.pixel(MIDDLE, MIDDLE)?, RED);
     }
     producer.finish_writing(3)?;
     let written = renderer.latched(&stream)?;
-    assert!(!renderer.source(&stream)?.waits_for_producer());
     assert!(renderer.source(&stream)?.producer_fence().is_none());
     assert_eq!(written.generation, shown.generation + 1);
     assert_eq!(renderer.render(&written)?, FrameOutcome::Shown);
