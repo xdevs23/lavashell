@@ -8,7 +8,9 @@ use lavashell_core::panel::{
     AxisPlacement, ContentSize, ExclusiveZone, Extent, LayerLayout, LayerMargins, PanelGeometry,
 };
 use lavashell_core::reactive::State;
-use lavashell_core::surface::{SurfaceChange, SurfaceField, SurfaceId, SurfaceState};
+use lavashell_core::surface::{
+    ConfigureToken, SurfaceChange, SurfaceField, SurfaceId, SurfaceState,
+};
 use lavashell_core::units::Dp;
 use lavashell_core::view::{TextMeasurer, View};
 use lavashell_platform::{Capability, KeyboardMode};
@@ -86,6 +88,7 @@ pub struct PanelContent {
 pub enum ContentState {
     Current,
     Stale,
+    Unconfigured,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +98,12 @@ pub enum Transaction {
     Committed,
     Committing,
     NeedsFrame,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelFrames {
+    Drawn,
+    Held,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +134,8 @@ pub struct Panel {
     applied: Option<PanelRequests>,
     committing: Option<PanelRequests>,
     shown: Option<PanelContent>,
+    configure: Option<ConfigureToken>,
+    frame_owed: bool,
 }
 
 impl Panel {
@@ -143,6 +154,8 @@ impl Panel {
             applied: None,
             committing: None,
             shown: None,
+            configure: None,
+            frame_owed: false,
             content,
             options,
         })
@@ -195,6 +208,22 @@ impl Panel {
     fn resized(&self, current: Size) -> Option<Size> {
         let size = self.answered().surface_size(current);
         (size != current).then_some(size)
+    }
+
+    fn awaits_compositor(&self) -> bool {
+        !self.lengths.has_applied(self.geometry)
+    }
+
+    fn owes_acknowledgement(&self) -> bool {
+        self.configure.is_some() && !self.awaits_compositor()
+    }
+
+    fn frames(&self) -> PanelFrames {
+        if self.awaits_compositor() && !self.frame_owed {
+            PanelFrames::Held
+        } else {
+            PanelFrames::Drawn
+        }
     }
 
     fn requested(&self) -> PanelRequests {
@@ -266,7 +295,9 @@ impl PanelRecords {
             Transaction::Settled
         } else if panel.committing == Some(requested) {
             Transaction::Committing
-        } else if content == ContentState::Current {
+        } else if content == ContentState::Current
+            || (content == ContentState::Stale && !panel.lengths.has_committed(panel.geometry))
+        {
             panel.committing = Some(requested);
             Transaction::Committed
         } else {
@@ -279,18 +310,27 @@ impl PanelRecords {
         self.records.get(&surface)?.resized(current)
     }
 
+    #[must_use]
+    pub fn frames(&self, surface: SurfaceId) -> PanelFrames {
+        self.records
+            .get(&surface)
+            .map_or(PanelFrames::Drawn, Panel::frames)
+    }
+
     pub fn configured(
         &mut self,
         surface: SurfaceId,
         width: Option<Dp>,
         height: Option<Dp>,
-    ) -> (Option<Dp>, Option<Dp>) {
-        let Some(panel) = self.records.get_mut(&surface) else {
-            return (width, height);
-        };
+        token: Option<&ConfigureToken>,
+    ) -> Option<(Option<Dp>, Option<Dp>)> {
+        let panel = self.records.get_mut(&surface)?;
+        if let Some(token) = token {
+            panel.configure = Some(token.clone());
+        }
         panel.lengths.configure(width, height);
         let answered = panel.answered();
-        (answered.width.or(width), answered.height.or(height))
+        Some((answered.width.or(width), answered.height.or(height)))
     }
 
     pub fn applied_by_compositor(&mut self, surface: SurfaceId, geometry: PanelGeometry) {
@@ -299,9 +339,23 @@ impl PanelRecords {
         }
     }
 
+    #[must_use]
+    pub fn owes_acknowledgement(&self, surface: SurfaceId) -> bool {
+        (self.records.get(&surface)).is_some_and(Panel::owes_acknowledgement)
+    }
+
+    pub fn take_answered_configure(&mut self, surface: SurfaceId) -> Option<ConfigureToken> {
+        let panel = self.records.get_mut(&surface)?;
+        if !panel.owes_acknowledgement() {
+            return None;
+        }
+        panel.configure.take()
+    }
+
     pub fn awaits_frame(&mut self, surface: SurfaceId) {
         if let Some(panel) = self.records.get_mut(&surface) {
             panel.committing = None;
+            panel.frame_owed = true;
         }
     }
 
@@ -332,6 +386,7 @@ impl PanelRecords {
         if let Some(panel) = self.records.get_mut(&surface) {
             panel.apply(requests);
             panel.shown = Some(content);
+            panel.frame_owed = false;
         }
     }
 }

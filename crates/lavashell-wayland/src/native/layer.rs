@@ -91,10 +91,6 @@ impl LayerControl {
         })
     }
 
-    pub(super) fn keeps_size(&self, next: ProtocolLayout) -> bool {
-        self.layout.same_size(next)
-    }
-
     pub(super) fn send(&mut self, request: LayerRequest) {
         match request {
             LayerRequest::Layout(next) => {

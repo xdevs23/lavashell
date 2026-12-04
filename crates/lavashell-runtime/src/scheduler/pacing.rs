@@ -290,7 +290,8 @@ impl Pacing {
 
     fn kind_wanted(&self, view: ViewState, trigger: Trigger, now: Duration) -> Option<FrameKind> {
         match (view, trigger) {
-            (ViewState::Unconfigured, _) | (ViewState::Unchanged, Trigger::ViewChange) => None,
+            (ViewState::Unconfigured | ViewState::AwaitsCompositorLayout, _)
+            | (ViewState::Unchanged, Trigger::ViewChange) => None,
             (ViewState::Changed, _)
             | (ViewState::Unchanged, Trigger::Redraw(Redraw::Continuous)) => {
                 Some(FrameKind::Compose)

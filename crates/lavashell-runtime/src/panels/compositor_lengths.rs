@@ -41,6 +41,7 @@ impl Axis {
 pub(crate) struct CompositorLengths {
     committed: PanelGeometry,
     in_flight: VecDeque<PanelGeometry>,
+    applied_ahead: Option<PanelGeometry>,
     applied: RequestedExtents,
     configured: (Option<Dp>, Option<Dp>),
     answers: (Option<Answer>, Option<Answer>),
@@ -51,6 +52,7 @@ impl CompositorLengths {
         Self {
             committed: opened,
             in_flight: VecDeque::new(),
+            applied_ahead: None,
             applied: RequestedExtents::of(opened),
             configured: (None, None),
             answers: (None, None),
@@ -58,15 +60,30 @@ impl CompositorLengths {
     }
 
     pub(crate) fn committed(&mut self, geometry: PanelGeometry) {
-        if geometry != self.committed {
-            self.committed = geometry;
+        if geometry == self.committed {
+            return;
+        }
+        if self
+            .applied_ahead
+            .take_if(|applied| *applied == geometry)
+            .is_some()
+        {
+            self.in_flight.clear();
+        } else {
+            self.forget_lengths_configured_for_other_requests(geometry);
             self.in_flight.push_back(geometry);
         }
+        self.committed = geometry;
     }
 
     pub(crate) fn applied(&mut self, geometry: PanelGeometry) {
-        if let Some(position) = self.in_flight.iter().position(|&sent| sent == geometry) {
-            drop(self.in_flight.drain(..=position));
+        match self.in_flight.iter().position(|&sent| sent == geometry) {
+            Some(position) => drop(self.in_flight.drain(..=position)),
+            None if geometry != self.committed => {
+                self.forget_lengths_configured_for_other_requests(geometry);
+                self.applied_ahead = Some(geometry);
+            }
+            None => {}
         }
         self.applied = RequestedExtents::of(geometry);
         let (width, height) = self.configured;
@@ -86,16 +103,43 @@ impl CompositorLengths {
         }
     }
 
+    fn forget_lengths_configured_for_other_requests(&mut self, requested: PanelGeometry) {
+        let (sent, requested) = (
+            RequestedExtents::of(self.committed),
+            RequestedExtents::of(requested),
+        );
+        let changes = |axis: Axis| axis.of(sent) != axis.of(requested);
+        if changes(Axis::Width) {
+            self.configured.0 = None;
+        }
+        if changes(Axis::Height) {
+            self.configured.1 = None;
+        }
+    }
+
+    pub(crate) fn has_committed(&self, geometry: PanelGeometry) -> bool {
+        self.committed == geometry
+    }
+
+    pub(crate) fn has_applied(&self, geometry: PanelGeometry) -> bool {
+        self.has_committed(geometry) && self.in_flight.is_empty()
+    }
+
     pub(crate) fn answered(&self, requested: RequestedExtents) -> RequestedExtents {
-        let length = |requested: Option<Dp>, answer: Option<Answer>| {
-            requested.map(|requested| {
+        let length = |axis: Axis, answer: Option<Answer>| {
+            let requested = axis.of(requested)?;
+            self.applied_along(axis, requested).then(|| {
                 (answer.and_then(|answer| answer.length_for(requested))).unwrap_or(requested)
             })
         };
         RequestedExtents {
-            width: length(requested.width, self.answers.0),
-            height: length(requested.height, self.answers.1),
+            width: length(Axis::Width, self.answers.0),
+            height: length(Axis::Height, self.answers.1),
         }
+    }
+
+    fn applied_along(&self, axis: Axis, requested: Dp) -> bool {
+        axis.of(self.applied) == Some(requested) && self.answers_for(axis)
     }
 
     fn answers_for(&self, axis: Axis) -> bool {

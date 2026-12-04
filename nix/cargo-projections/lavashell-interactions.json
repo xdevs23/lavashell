@@ -1971,6 +1971,7 @@
           "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",
+          "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-platform",

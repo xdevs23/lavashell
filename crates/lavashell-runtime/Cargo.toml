@@ -33,5 +33,6 @@ unicode-segmentation.workspace = true
 [dev-dependencies]
 accesskit_consumer.workspace = true
 icu_locale_core.workspace = true
+lavashell-enum-values.workspace = true
 lavashell-platform = { workspace = true, features = ["test-support"] }
 lavashell-test-fixtures.workspace = true

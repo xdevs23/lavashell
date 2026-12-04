@@ -9,7 +9,7 @@ use crate::translator::Translator;
 use lavashell_core::geometry::{PixelScale, Rect};
 use lavashell_core::panel::PanelGeometry;
 use lavashell_core::prelude::{Density, Viewport};
-use lavashell_core::surface::{SurfaceChange, SurfaceId, SurfaceState};
+use lavashell_core::surface::{SurfaceChange, SurfaceField, SurfaceId, SurfaceState};
 use lavashell_platform::{CommitOutcome, FrameOutcome, PresentFrame, Role, SurfaceControl};
 use sctk::reexports::client::backend::WaylandError;
 use sctk::reexports::client::protocol::{wl_compositor, wl_region, wl_surface};
@@ -75,19 +75,17 @@ pub struct Control {
     applied: SurfaceState,
     prepared: Option<PreparedFrame>,
     unpresented: Option<QueuedFrame>,
-    shown: Option<ProtocolSurfaceSize>,
 }
 
 struct PreparedFrame {
     size: ProtocolSurfaceSize,
     buffer: BufferPlacement,
     changes: Vec<StateChange>,
+    layout: Vec<StateChange>,
 }
 
-#[derive(Clone, Copy)]
 struct QueuedFrame {
-    size: ProtocolSurfaceSize,
-    panel: Option<PanelGeometry>,
+    layout: Vec<StateChange>,
 }
 
 enum BufferPlacement {
@@ -95,10 +93,10 @@ enum BufferPlacement {
     Scale(i32),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct ProtocolSurfaceSize {
-    pub(super) width: i32,
-    pub(super) height: i32,
+#[derive(Clone, Copy)]
+struct ProtocolSurfaceSize {
+    width: i32,
+    height: i32,
 }
 
 struct StateChange {
@@ -135,7 +133,6 @@ impl Control {
             applied,
             prepared: None,
             unpresented: None,
-            shown: None,
         }
     }
 
@@ -146,8 +143,11 @@ impl Control {
         }
     }
 
-    fn changes(&mut self, state: &SurfaceState) -> Result<Vec<StateChange>, ControlError> {
-        let unapplied: Vec<_> = (state.changes())
+    fn changes(
+        &mut self,
+        changes: impl Iterator<Item = SurfaceChange>,
+    ) -> Result<Vec<StateChange>, ControlError> {
+        let unapplied: Vec<_> = changes
             .filter(|change| !self.applied.contains(change))
             .collect();
         (unapplied.into_iter())
@@ -173,25 +173,21 @@ impl Control {
         })
     }
 
-    fn send(&mut self, changes: Vec<StateChange>) -> Option<PanelGeometry> {
-        let laid_out = changes.iter().find_map(StateChange::laid_out_panel);
+    fn send(&mut self, changes: Vec<StateChange>) {
         for StateChange { change, request } in changes {
             if let Some(request) = request {
                 self.send_request(request);
             }
             self.applied.apply(change);
         }
-        laid_out
     }
 
-    fn keeps_the_shown_buffer(&self, change: &StateChange) -> bool {
-        match (&change.request, &self.objects.role_control, self.shown) {
-            (
-                Some(StateRequest::Layer(LayerRequest::Layout(layout))),
-                RoleControl::Layer(layer),
-                Some(shown),
-            ) => layer.keeps_size(*layout) || layout.fits_surface(shown),
-            _ => true,
+    fn commit_without_buffer(&mut self, changes: Vec<StateChange>) {
+        let laid_out = changes.iter().find_map(StateChange::laid_out_panel);
+        self.send(changes);
+        self.objects.wl.commit();
+        if let Some(geometry) = laid_out {
+            self.sync_panel(geometry);
         }
     }
 
@@ -280,10 +276,13 @@ impl SurfaceControl for Control {
             Some(viewport) => BufferPlacement::Destination(viewport.clone()),
             None => BufferPlacement::Scale(buffer_scale(density)?),
         };
+        let (layout, changes) = (self.changes(frame.state.changes())?.into_iter())
+            .partition(|change| change.laid_out_panel().is_some());
         self.prepared = Some(PreparedFrame {
             size: ProtocolSurfaceSize { width, height },
             buffer,
-            changes: self.changes(frame.state)?,
+            changes,
+            layout,
         });
         Ok(())
     }
@@ -293,15 +292,12 @@ impl SurfaceControl for Control {
             size,
             buffer,
             changes,
+            layout,
         }) = self.prepared.take()
         {
             self.place_buffer(size, buffer);
-            let laid_out = self.send(changes);
-            let queued_earlier = self.unpresented.and_then(|queued| queued.panel);
-            self.unpresented = Some(QueuedFrame {
-                size,
-                panel: laid_out.or(queued_earlier),
-            });
+            self.send(changes);
+            self.unpresented = Some(QueuedFrame { layout });
         }
         let wl = &self.objects.wl;
         if !self.frame_requested {
@@ -323,12 +319,11 @@ impl SurfaceControl for Control {
             return;
         }
         self.frame_requested = false;
-        if let Some(QueuedFrame { size, panel }) = self.unpresented.take() {
-            self.shown = Some(size);
-            if let Some(geometry) = panel {
-                self.sync_panel(geometry);
-                let _broken_connection_fails_the_next_state_commit = self.flush();
-            }
+        if let Some(QueuedFrame { layout }) = self.unpresented.take()
+            && !layout.is_empty()
+        {
+            self.commit_without_buffer(layout);
+            let _broken_connection_fails_the_next_state_commit = self.flush();
         }
     }
 
@@ -336,19 +331,12 @@ impl SurfaceControl for Control {
         if self.unpresented.is_some() {
             return Ok(CommitOutcome::AwaitsFrame);
         }
-        let (kept, held): (Vec<_>, Vec<_>) = (self.changes(state)?.into_iter())
-            .partition(|change| self.keeps_the_shown_buffer(change));
-        let laid_out = self.send(kept);
-        self.objects.wl.commit();
-        if let Some(geometry) = laid_out {
-            self.sync_panel(geometry);
-        }
+        let changes = self.changes(
+            (state.changes()).filter(|change| change.field() != SurfaceField::Configure),
+        )?;
+        self.commit_without_buffer(changes);
         self.flush()?;
-        Ok(if held.is_empty() {
-            CommitOutcome::Committed
-        } else {
-            CommitOutcome::AwaitsFrame
-        })
+        Ok(CommitOutcome::Committed)
     }
 }
 

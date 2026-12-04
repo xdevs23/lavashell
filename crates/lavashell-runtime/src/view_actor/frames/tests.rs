@@ -42,6 +42,7 @@ fn a_composed_frame_goes_with_the_first_state_commit_after_it_and_no_later_one()
         view_cpu: None,
         timing,
         scaled_viewport,
+        panel_frames: PanelFrames::Drawn,
     });
     let mut commit_state = || {
         surface.start_commit(None);

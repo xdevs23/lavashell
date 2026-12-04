@@ -4,7 +4,7 @@ use super::{ViewActor, send_request};
 use lavashell_core::view::frame_into_at;
 
 use crate::frame_report::{FrameReport, Submission};
-use crate::panels::{PanelContent, PanelFit, PanelRequests};
+use crate::panels::{PanelContent, PanelFit, PanelFrames, PanelRequests};
 use crate::renderer_actor::{Rendered, RendererInput};
 use crate::scene_pipeline::{FrameStatus, SceneSink};
 use crate::scheduler::{FrameKind, FrameSequence, SchedulerInput};
@@ -29,6 +29,7 @@ pub(super) struct FrameStart {
     view_cpu: Option<Result<Duration, ThreadCpuClockError>>,
     timing: FrameTime,
     scaled_viewport: ScaledViewport,
+    panel_frames: PanelFrames,
 }
 
 impl FrameStart {
@@ -126,6 +127,10 @@ impl ViewSurface {
             FrameProgress::Idle | FrameProgress::Drawing { .. } => None,
         };
         self.committing = Some(StateCommit { composed, panel });
+    }
+
+    pub(super) fn abandon_frame(&mut self) {
+        self.frame = FrameProgress::Idle;
     }
 
     pub(super) fn finish_commit(&mut self) -> Option<StateCommit> {
@@ -228,15 +233,20 @@ impl<P: RenderedPlatform> ViewActor<P> {
         self.update_panel_after_compose(id, change, timing, actions)?;
         let shape_changes = self.update_shape(id)?;
         let window_geometry = window.map(SurfaceChange::WindowGeometry);
+        let configure = self.surfaces.take_answered_configure(id);
+        let panel_frames = self.surfaces.panel_frames(id);
         let sequence = Some(FrameSequence(timing.sequence));
         let sink = self.actors.scene.sink(id, sequence);
-        let changes = shape_changes.into_iter().chain(window_geometry);
+        let changes = (shape_changes.into_iter())
+            .chain(window_geometry)
+            .chain(configure);
         let status = send_surface_state(sink, &self.surfaces, id, changes)?;
         let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
         surface.frame = FrameProgress::Composed(FrameStart {
             view_cpu: cpu.map(|stamp| stamp.and_then(ThreadCpuStamp::elapsed)),
             timing,
             scaled_viewport,
+            panel_frames,
         });
         self.publish_accessibility(id)?;
         if status == FrameStatus::Open {
@@ -371,6 +381,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         };
         let built = self.actors.scene.built(id);
         let panel = self.surfaces.panel_requests(id, &built.state);
+        let panel_frames = self.surfaces.panel_frames(id);
         let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
         let start = match surface.frame {
             FrameProgress::Composed(composed) => composed,
@@ -378,8 +389,17 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 view_cpu: Some(Ok(Duration::ZERO)),
                 timing,
                 scaled_viewport,
+                panel_frames,
             },
         };
+        if start.panel_frames == PanelFrames::Held {
+            self.surfaces.abandon_frame(id);
+            self.schedule(SchedulerInput::Unrendered {
+                surface: id,
+                frame: timing,
+            });
+            return Ok(());
+        }
         surface.frame = FrameProgress::Drawing { start, panel };
         renderer.send(RendererInput::Render {
             surface: id,

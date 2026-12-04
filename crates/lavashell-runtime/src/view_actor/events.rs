@@ -41,16 +41,11 @@ impl<P: RenderedPlatform> ViewActor<P> {
     }
 
     fn surface_event(&mut self, id: SurfaceId, event: SurfaceEvent) -> Result<(), ViewError> {
-        if let SurfaceEvent::Configured {
-            token: Some(token), ..
-        } = &event
-            && self.surfaces.records().is_open(id)
-        {
+        if let Some(token) = self.surfaces.handle_event(id, event) {
             let mut sink = self.actors.scene.sink(id, None);
-            (sink.set_state(SurfaceChange::Configure(token.clone())))
+            (sink.set_state(SurfaceChange::Configure(token)))
                 .map_err(|Closed| ViewError::Stopped(Stopped::Scene))?;
         }
-        self.surfaces.handle_event(id, event);
         Ok(())
     }
 

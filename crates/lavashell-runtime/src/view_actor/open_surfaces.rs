@@ -3,7 +3,8 @@ use super::frames::{ComposedFrame, FrameStart, StateCommit, ViewSurface};
 use crate::background_blur::BackgroundBlur;
 use crate::focus_grab::{self, FocusGrabs};
 use crate::panels::{
-    ContentState, Panel, PanelFit, PanelRecords, PanelRequests, PanelUpdate, Transaction,
+    ContentState, Panel, PanelFit, PanelFrames, PanelRecords, PanelRequests, PanelUpdate,
+    Transaction,
 };
 use crate::scheduler::{SchedulerInput, ViewState};
 use crate::shape::{SurfaceShape, WindowShape};
@@ -13,7 +14,7 @@ use lavashell_core::focus_grab::FocusGrab;
 use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::{ScaledViewport, Size, Viewport};
 use lavashell_core::preferences::PreferenceOverrides;
-use lavashell_core::surface::{SurfaceChange, SurfaceId, SurfaceState};
+use lavashell_core::surface::{ConfigureToken, SurfaceChange, SurfaceId, SurfaceState};
 use lavashell_core::units::Density;
 use lavashell_core::view::{TextMeasurer, View};
 use lavashell_platform::{
@@ -85,30 +86,46 @@ impl OpenSurfaces {
         }
     }
 
-    pub(super) fn handle_event(&mut self, id: SurfaceId, event: SurfaceEvent) {
+    pub(super) fn handle_event(
+        &mut self,
+        id: SurfaceId,
+        event: SurfaceEvent,
+    ) -> Option<ConfigureToken> {
         let event = match event {
             SurfaceEvent::Configured {
                 width,
                 height,
                 token,
                 window,
-            } => {
-                let (width, height) = self.panels.configured(id, width, height);
-                SurfaceEvent::Configured {
+            } => match self.panels.configured(id, width, height, token.as_ref()) {
+                Some((width, height)) => SurfaceEvent::Configured {
+                    width,
+                    height,
+                    token: None,
+                    window,
+                },
+                None => SurfaceEvent::Configured {
                     width,
                     height,
                     token,
                     window,
-                }
-            }
+                },
+            },
             SurfaceEvent::PanelApplied(geometry) => {
                 self.panels.applied_by_compositor(id, geometry);
                 let _resized_view_waits_for_a_frame = self.fit_panel(id);
-                return;
+                return None;
             }
             event => event,
         };
+        let acknowledged = match &event {
+            SurfaceEvent::Configured {
+                token: Some(token), ..
+            } if self.records.is_open(id) => Some(token.clone()),
+            _ => None,
+        };
         self.requests.extend(self.records.handle(id, &event));
+        acknowledged
     }
 
     pub(super) fn close(&mut self, id: SurfaceId) -> Option<SurfaceRequest> {
@@ -174,7 +191,12 @@ impl OpenSurfaces {
         let view = self.records.open_view(id)?;
         let state = if !self.records.is_configured(id) {
             ViewState::Unconfigured
-        } else if surface.needs_visual_frame(view) || actions_queued {
+        } else if self.panels.frames(id) == PanelFrames::Held {
+            ViewState::AwaitsCompositorLayout
+        } else if surface.needs_visual_frame(view)
+            || actions_queued
+            || self.panels.owes_acknowledgement(id)
+        {
             ViewState::Changed
         } else {
             ViewState::Unchanged
@@ -228,6 +250,21 @@ impl OpenSurfaces {
         self.panels.requests(id, state)
     }
 
+    pub(super) fn panel_frames(&self, id: SurfaceId) -> PanelFrames {
+        self.panels.frames(id)
+    }
+
+    pub(super) fn take_answered_configure(&mut self, id: SurfaceId) -> Option<SurfaceChange> {
+        (self.panels.take_answered_configure(id)).map(SurfaceChange::Configure)
+    }
+
+    pub(super) fn abandon_frame(&mut self, id: SurfaceId) {
+        if let Some((surface, view)) = self.open_surface_and_view(id) {
+            surface.abandon_frame();
+            view.invalidate();
+        }
+    }
+
     pub(super) fn measure_panel(
         &mut self,
         id: SurfaceId,
@@ -278,6 +315,9 @@ impl OpenSurfaces {
     }
 
     fn panel_content(&self, id: SurfaceId) -> ContentState {
+        if !self.records.is_configured(id) {
+            return ContentState::Unconfigured;
+        }
         let surface = self.view_surfaces.get(&id);
         let shown = (surface.zip(self.records.open_view(id)))
             .zip(self.records.open_scaled_viewport(id))

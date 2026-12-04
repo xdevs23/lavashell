@@ -22,6 +22,7 @@ pub struct FrameSequence(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewState {
     Unconfigured,
+    AwaitsCompositorLayout,
     Unchanged,
     Changed,
 }

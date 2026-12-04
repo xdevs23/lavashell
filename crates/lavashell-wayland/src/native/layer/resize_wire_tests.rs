@@ -208,9 +208,15 @@ fn a_frame_that_fails_after_queuing_its_surface_state_keeps_a_later_state_commit
         assert_eq!(layer.commit(&bar)?, CommitOutcome::AwaitsFrame);
         assert_eq!(layer.client.flush()?, []);
         let sent = layer.present(&frame(pill(), &pill_state))?;
+        let anchor = (Anchor::Right | Anchor::Top).bits();
         assert_eq!(
             layer.handshake(&sent),
-            vec![(viewport, SET_DESTINATION, vec![174, 48])]
+            vec![
+                (viewport, SET_DESTINATION, vec![174, 48]),
+                (layer.role, SET_SIZE, vec![174, 48]),
+                (layer.role, SET_ANCHOR, vec![anchor]),
+                (layer.surface, COMMIT, vec![]),
+            ]
         );
         assert_eq!(layer.syncs(&sent), 1);
         assert_eq!(layer.commit(&pill_state)?, CommitOutcome::Committed);
@@ -223,34 +229,56 @@ fn a_frame_that_fails_after_queuing_its_surface_state_keeps_a_later_state_commit
 }
 
 #[test]
-fn a_state_commit_holds_back_a_layer_size_until_a_buffer_of_that_size_is_presented()
+fn a_state_commit_sends_a_new_layer_size_at_once_and_keeps_the_shown_buffer()
+-> Result<(), TestError> {
+    let mut layer = ResizedLayer::open(bar_geometry()?)?;
+    let bar = state(bar_geometry()?, None);
+    let _first_frame = layer.present(&frame(Size::new(2036.dp(), 36.dp()), &bar))?;
+    let pill_state = state(pill_geometry()?, None);
+    assert_eq!(layer.commit(&pill_state)?, CommitOutcome::Committed);
+    let sent = layer.client.flush()?;
+    let anchor = (Anchor::Right | Anchor::Top).bits();
+    assert_eq!(
+        layer.handshake(&sent),
+        vec![
+            (layer.role, SET_SIZE, vec![174, 48]),
+            (layer.role, SET_ANCHOR, vec![anchor]),
+            (layer.surface, COMMIT, vec![]),
+        ]
+    );
+    assert_eq!(layer.syncs(&sent), 1);
+    Ok(())
+}
+
+#[test]
+fn a_frame_that_carries_a_new_layer_layout_attaches_its_buffer_before_a_commit_of_that_layout()
 -> Result<(), TestError> {
     let mut layer = ResizedLayer::open(bar_geometry()?)?;
     let viewport = layer.viewport()?;
     let bar = state(bar_geometry()?, None);
     let _first_frame = layer.present(&frame(Size::new(2036.dp(), 36.dp()), &bar))?;
     let pill_state = state(pill_geometry()?, None);
-    assert_eq!(layer.commit(&pill_state)?, CommitOutcome::AwaitsFrame);
+    let carrying = frame(Size::new(2036.dp(), 36.dp()), &pill_state);
+    layer.control()?.prepare(&carrying)?;
+    layer.control()?.before_present(&carrying);
+    let attached = layer.client.flush()?;
     assert_eq!(
-        layer.client.flush()?,
-        vec![WireMessage::new(layer.surface, COMMIT, &[])]
+        layer.handshake(&attached),
+        vec![(viewport, SET_DESTINATION, vec![2036, 36])]
     );
-    let sent = layer.present(&frame(pill(), &pill_state))?;
+    assert_eq!(layer.syncs(&attached), 0);
+    layer.control()?.after_present(FrameOutcome::Shown);
+    let laid_out = layer.client.flush()?;
     let anchor = (Anchor::Right | Anchor::Top).bits();
     assert_eq!(
-        layer.handshake(&sent),
+        layer.handshake(&laid_out),
         vec![
-            (viewport, SET_DESTINATION, vec![174, 48]),
             (layer.role, SET_SIZE, vec![174, 48]),
             (layer.role, SET_ANCHOR, vec![anchor]),
+            (layer.surface, COMMIT, vec![]),
         ]
     );
-    assert_eq!(layer.syncs(&sent), 1);
-    assert_eq!(layer.commit(&pill_state)?, CommitOutcome::Committed);
-    assert_eq!(
-        layer.client.flush()?,
-        vec![WireMessage::new(layer.surface, COMMIT, &[])]
-    );
+    assert_eq!(layer.syncs(&laid_out), 1);
     Ok(())
 }
 
@@ -334,31 +362,23 @@ fn a_dense_surface_places_its_buffer_at_its_logical_size_through_the_viewport()
 fn a_dense_surface_without_a_viewport_scales_its_buffer_by_the_density_rounded_up()
 -> Result<(), TestError> {
     for (pixels, dp) in [(2.0, 1.0), (3.0, 2.0)] {
-        let mut layer = ResizedLayer::open_with(bar_geometry()?, false)?;
-        let bar = state(bar_geometry()?, None);
-        let _first_frame = layer.present(&frame(Size::new(2036.dp(), 36.dp()), &bar))?;
+        let mut layer = ResizedLayer::open_with(pill_geometry()?, false)?;
         let pill_state = state(pill_geometry()?, None);
         let density = Density::from_ratio(pixels, dp)?;
         let sent = layer.present(&frame_at(pill(), density, &pill_state))?;
-        let anchor = (Anchor::Right | Anchor::Top).bits();
         assert_eq!(
             layer.handshake(&sent),
-            vec![
-                (layer.surface, SET_BUFFER_SCALE, vec![2]),
-                (layer.role, SET_SIZE, vec![174, 48]),
-                (layer.role, SET_ANCHOR, vec![anchor]),
-            ]
+            vec![(layer.surface, SET_BUFFER_SCALE, vec![2])]
         );
-        assert_eq!(layer.syncs(&sent), 1);
     }
     Ok(())
 }
 
 #[test]
-fn a_pill_that_fills_a_bar_and_returns_sends_each_layer_size_with_a_buffer_of_that_size()
+fn a_pill_that_fills_a_bar_and_returns_attaches_each_new_size_only_with_the_acknowledgement_of_its_configure()
 -> Result<(), TestError> {
     let mut layer = ResizedLayer::open(pill_geometry()?)?;
-    let (role, viewport) = (layer.role, layer.viewport()?);
+    let (role, surface, viewport) = (layer.role, layer.surface, layer.viewport()?);
     let configured = layer.configure(1)?;
     let opened = state(pill_geometry()?, Some(configured));
     let sent = layer.present(&frame(pill(), &opened))?;
@@ -369,17 +389,21 @@ fn a_pill_that_fills_a_bar_and_returns_sends_each_layer_size_with_a_buffer_of_th
             (role, ACK_CONFIGURE, vec![1]),
         ]
     );
-    let entering = state(bar_geometry()?, None);
-    let sent = layer.present(&frame(Size::new(174.dp(), 36.dp()), &entering))?;
+    assert_eq!(
+        layer.commit(&state(bar_geometry()?, None))?,
+        CommitOutcome::Committed
+    );
+    let sent = layer.client.flush()?;
     let filled = (Anchor::Left | Anchor::Right | Anchor::Top).bits();
     assert_eq!(
         layer.handshake(&sent),
         vec![
-            (viewport, SET_DESTINATION, vec![174, 36]),
             (role, SET_SIZE, vec![0, 36]),
             (role, SET_ANCHOR, vec![filled]),
+            (surface, COMMIT, vec![]),
         ]
     );
+    assert_eq!(layer.syncs(&sent), 1);
     let configured = layer.configure(2)?;
     let bar = state(bar_geometry()?, Some(configured));
     let sent = layer.present(&frame(Size::new(2036.dp(), 36.dp()), &bar))?;
@@ -390,17 +414,22 @@ fn a_pill_that_fills_a_bar_and_returns_sends_each_layer_size_with_a_buffer_of_th
             (role, ACK_CONFIGURE, vec![2]),
         ]
     );
-    let leaving = state(pill_geometry()?, None);
-    let sent = layer.present(&frame(pill(), &leaving))?;
+    assert_eq!(layer.syncs(&sent), 0);
+    assert_eq!(
+        layer.commit(&state(pill_geometry()?, None))?,
+        CommitOutcome::Committed
+    );
+    let sent = layer.client.flush()?;
     let anchor = (Anchor::Right | Anchor::Top).bits();
     assert_eq!(
         layer.handshake(&sent),
         vec![
-            (viewport, SET_DESTINATION, vec![174, 48]),
             (role, SET_SIZE, vec![174, 48]),
             (role, SET_ANCHOR, vec![anchor]),
+            (surface, COMMIT, vec![]),
         ]
     );
+    assert_eq!(layer.syncs(&sent), 1);
     let configured = layer.configure(3)?;
     let settled = state(pill_geometry()?, Some(configured));
     let sent = layer.present(&frame(pill(), &settled))?;
@@ -411,5 +440,40 @@ fn a_pill_that_fills_a_bar_and_returns_sends_each_layer_size_with_a_buffer_of_th
             (role, ACK_CONFIGURE, vec![3]),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn a_state_commit_leaves_the_acknowledgement_of_a_configure_to_the_next_buffer()
+-> Result<(), TestError> {
+    for outcome in [None, Some(FrameOutcome::Pending)] {
+        let mut layer = ResizedLayer::open(pill_geometry()?)?;
+        let (role, viewport) = (layer.role, layer.viewport()?);
+        let opened = state(pill_geometry()?, None);
+        let sent = layer.present(&frame(pill(), &opened))?;
+        assert_eq!(
+            layer.handshake(&sent),
+            vec![(viewport, SET_DESTINATION, vec![174, 48])]
+        );
+        let configured = layer.configure(1)?;
+        let answered = state(pill_geometry()?, Some(configured));
+        layer.control()?.prepare(&frame(pill(), &answered))?;
+        if let Some(outcome) = outcome {
+            layer.control()?.after_present(outcome);
+        }
+        assert_eq!(layer.commit(&answered)?, CommitOutcome::Committed);
+        assert_eq!(
+            layer.client.flush()?,
+            vec![WireMessage::new(layer.surface, COMMIT, &[])]
+        );
+        let sent = layer.present(&frame(pill(), &answered))?;
+        assert_eq!(
+            layer.handshake(&sent),
+            vec![
+                (viewport, SET_DESTINATION, vec![174, 48]),
+                (role, ACK_CONFIGURE, vec![1]),
+            ]
+        );
+    }
     Ok(())
 }

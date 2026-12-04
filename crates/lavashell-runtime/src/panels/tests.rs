@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::test_error::PanelsTestError;
 use super::*;
-use crate::test_error::TestResult;
+use crate::test_error::{TestError, TestResult};
 use lavashell_core::geometry::Viewport;
 use lavashell_core::prelude::Modifier;
 use lavashell_core::units::{Density, Dp, DpExt, FiniteDp, NonNegativeDp};
@@ -253,7 +253,7 @@ fn a_frame_does_not_apply_a_keyboard_mode_sent_after_its_requests() -> TestResul
 }
 
 #[test]
-fn a_geometry_commits_again_after_a_frame_applied_another_one_in_between() -> TestResult {
+fn a_geometry_commits_again_after_another_one_was_committed_in_between() -> TestResult {
     let mut view = view(&State::new(40.dp()));
     let layout = State::new(PanelOptions::default().layout);
     let options = PanelOptions {
@@ -269,11 +269,11 @@ fn a_geometry_commits_again_after_a_frame_applied_another_one_in_between() -> Te
     let moved = update_transaction(&mut records, ContentState::Current);
     assert_eq!(moved.transaction, Transaction::Committed);
     records.committed(PANEL, requests(&records)?);
-    let drawn_top = FiniteDp::try_new(6.dp())?;
-    layout.update(|layout| layout.margins.top = drawn_top);
-    let drawn = update_transaction(&mut records, ContentState::Stale);
-    assert_eq!(drawn.transaction, Transaction::NeedsFrame);
-    show(&mut records, size)?;
+    let between_top = FiniteDp::try_new(6.dp())?;
+    layout.update(|layout| layout.margins.top = between_top);
+    let between = update_transaction(&mut records, ContentState::Stale);
+    assert_eq!(between.transaction, Transaction::Committed);
+    records.committed(PANEL, requests(&records)?);
     layout.update(|layout| layout.margins.top = committed_top);
     let back = update_transaction(&mut records, ContentState::Current);
     assert_eq!(back.transaction, Transaction::Committed);
@@ -281,7 +281,7 @@ fn a_geometry_commits_again_after_a_frame_applied_another_one_in_between() -> Te
 }
 
 #[test]
-fn a_surface_takes_a_changed_request_and_keeps_a_length_configured_below_an_unchanged_one()
+fn a_surface_takes_a_changed_request_once_the_compositor_applies_it_and_keeps_a_length_configured_below_an_unchanged_one()
 -> TestResult {
     let height = State::new(40.dp());
     let mut view = view(&height);
@@ -292,12 +292,14 @@ fn a_surface_takes_a_changed_request_and_keeps_a_length_configured_below_an_unch
     };
     let mut records = PanelRecords::default();
     open(&mut records, options, &mut view)?;
-    let configured = records.configured(PANEL, Some(1920.dp()), Some(30.dp()));
-    assert_eq!(configured, (Some(1920.dp()), Some(30.dp())));
+    let configured = records.configured(PANEL, Some(1920.dp()), Some(30.dp()), None);
+    assert_eq!(configured, Some((Some(1920.dp()), Some(30.dp()))));
     let configured_size = Size::new(1920.dp(), 30.dp());
     assert_eq!(records.resized(PANEL, configured_size), None);
     layout.update(|layout| layout.horizontal = AxisPlacement::End(Extent::Content));
     assert!(records.update(PANEL).is_none());
+    assert_eq!(records.resized(PANEL, configured_size), None);
+    records.applied_by_compositor(PANEL, panel(&records)?.geometry());
     let pill = Size::new(500.dp(), 30.dp());
     assert_eq!(records.resized(PANEL, configured_size), Some(pill));
     assert_eq!(records.resized(PANEL, pill), None);
@@ -305,9 +307,88 @@ fn a_surface_takes_a_changed_request_and_keeps_a_length_configured_below_an_unch
     frame(&mut view)?;
     records.measure(PANEL, &mut view, &mut NoText)?;
     assert!(records.update(PANEL).is_none());
-    assert_eq!(
-        records.resized(PANEL, pill),
-        Some(Size::new(500.dp(), 48.dp()))
-    );
+    assert_eq!(records.resized(PANEL, pill), None);
+    records.applied_by_compositor(PANEL, panel(&records)?.geometry());
+    let grown = Size::new(500.dp(), 48.dp());
+    assert_eq!(records.resized(PANEL, pill), Some(grown));
+    let configured = records.configured(PANEL, Some(500.dp()), Some(48.dp()), None);
+    assert_eq!(configured, Some((Some(500.dp()), Some(48.dp()))));
+    Ok(())
+}
+
+fn moved_panel(view: &mut View) -> Result<PanelRecords, TestError> {
+    let layout = State::new(PanelOptions::default().layout);
+    let options = PanelOptions {
+        layout_state: Some(layout.clone()),
+        ..PanelOptions::default()
+    };
+    let mut records = PanelRecords::default();
+    open(&mut records, options, view)?;
+    show(&mut records, Size::new(500.dp(), 40.dp()))?;
+    let top = FiniteDp::try_new(3.dp())?;
+    layout.update(|layout| layout.margins.top = top);
+    Ok(records)
+}
+
+#[test]
+fn a_geometry_change_commits_without_a_frame_of_the_stale_content() -> TestResult {
+    let mut view = view(&State::new(40.dp()));
+    let mut records = moved_panel(&mut view)?;
+    let moved = update_transaction(&mut records, ContentState::Stale);
+    assert_eq!(moved.transaction, Transaction::Committed);
+    Ok(())
+}
+
+#[test]
+fn a_geometry_change_waits_for_a_frame_until_the_compositor_configures_the_surface() -> TestResult {
+    let mut view = view(&State::new(40.dp()));
+    let mut records = moved_panel(&mut view)?;
+    let moved = update_transaction(&mut records, ContentState::Unconfigured);
+    assert_eq!(moved.transaction, Transaction::NeedsFrame);
+    Ok(())
+}
+
+#[test]
+fn a_panel_holds_its_frames_from_a_geometry_change_until_the_compositor_applies_it() -> TestResult {
+    let mut view = view(&State::new(40.dp()));
+    let mut records = moved_panel(&mut view)?;
+    assert_eq!(records.frames(PANEL), PanelFrames::Drawn);
+    assert!(records.update(PANEL).is_none());
+    assert_eq!(records.frames(PANEL), PanelFrames::Held);
+    let moved = requests(&records)?;
+    records.committed(PANEL, moved);
+    assert_eq!(records.frames(PANEL), PanelFrames::Held);
+    records.applied_by_compositor(PANEL, panel(&records)?.geometry());
+    assert_eq!(records.frames(PANEL), PanelFrames::Drawn);
+    Ok(())
+}
+
+#[test]
+fn a_panel_whose_state_commit_awaits_a_frame_lets_that_frame_through() -> TestResult {
+    let mut view = view(&State::new(40.dp()));
+    let mut records = moved_panel(&mut view)?;
+    assert!(records.update(PANEL).is_none());
+    records.awaits_frame(PANEL);
+    assert_eq!(records.frames(PANEL), PanelFrames::Drawn);
+    show(&mut records, Size::new(500.dp(), 40.dp()))?;
+    assert_eq!(records.frames(PANEL), PanelFrames::Held);
+    Ok(())
+}
+
+#[test]
+fn a_panel_keeps_the_latest_configure_until_the_compositor_applies_its_geometry() -> TestResult {
+    let mut view = view(&State::new(40.dp()));
+    let mut records = moved_panel(&mut view)?;
+    assert!(records.update(PANEL).is_none());
+    records.committed(PANEL, requests(&records)?);
+    let (older, latest) = (ConfigureToken::default(), ConfigureToken::default());
+    for token in [older, latest.clone()] {
+        let lengths = records.configured(PANEL, None, Some(40.dp()), Some(&token));
+        assert_eq!(lengths, Some((None, Some(40.dp()))));
+    }
+    assert_eq!(records.take_answered_configure(PANEL), None);
+    records.applied_by_compositor(PANEL, panel(&records)?.geometry());
+    assert_eq!(records.take_answered_configure(PANEL), Some(latest));
+    assert_eq!(records.take_answered_configure(PANEL), None);
     Ok(())
 }

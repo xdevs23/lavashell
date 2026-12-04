@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::LayerLayoutError;
 use crate::logical::{round_to_i32, round_to_u32};
-use crate::native::control::ProtocolSurfaceSize;
 use crate::sctk;
 use lavashell_core::panel::{AxisPlacement, ExclusiveZone, PanelGeometry};
 use lavashell_core::units::{FiniteDp, NonNegativeDp};
@@ -100,17 +99,6 @@ impl ProtocolLayout {
                 left: margin(margins.left)?,
             },
         })
-    }
-
-    pub(super) fn same_size(self, other: Self) -> bool {
-        (self.width, self.height) == (other.width, other.height)
-    }
-
-    pub(in crate::native) fn fits_surface(self, size: ProtocolSurfaceSize) -> bool {
-        let fits = |requested: u32, length: i32| {
-            requested == SIZE_FROM_ANCHORS || u32::try_from(length) == Ok(requested)
-        };
-        fits(self.width, size.width) && fits(self.height, size.height)
     }
 }
 
