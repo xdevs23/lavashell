@@ -187,14 +187,14 @@ fn the_render_target_of_a_swapchain_image_takes_one_frame_and_presents_only_afte
     let (_errors, mut swapchain) = headless_swapchain()?;
     assert!(matches!(
         presenting_target(&mut swapchain)?.into_presentation(),
-        Err(Error::RenderTargetNotDrawn)
+        Err(Error::RenderTarget(RenderTargetError::NotDrawn))
     ));
     let mut target = presenting_target(&mut swapchain)?;
     let _drawn = draw_into(&mut target)?;
     let mut recording = Commands::new(target.image().device())?.record()?;
     assert!(matches!(
         recording.track_render_target(&target),
-        Err(Error::RenderTargetDrawn)
+        Err(Error::RenderTarget(RenderTargetError::Drawn))
     ));
     Ok(())
 }

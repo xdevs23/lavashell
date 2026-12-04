@@ -58,7 +58,7 @@ fn a_render_target_is_not_made_from_a_recording_that_leaves_its_image_elsewhere(
         (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL, SRGB);
     assert!(matches!(
         made,
-        Err(Error::NotResting { state, .. }) if state == copied_from
+        Err(Error::RenderTarget(RenderTargetError::NotResting { state, .. })) if state == copied_from
     ));
     Ok(())
 }
@@ -73,7 +73,7 @@ fn a_recording_that_tracked_a_render_target_runs_only_with_that_target() -> Resu
     recording.track_render_target(&target)?;
     assert!(matches!(
         recording.finish()?.submit(),
-        Err(Error::RenderTargetNotSubmitted)
+        Err(Error::RenderTarget(RenderTargetError::NotSubmitted))
     ));
     let (recording, image) = cleared(&device, GREEN)?;
     let (_created, mut other) =
@@ -82,7 +82,7 @@ fn a_recording_that_tracked_a_render_target_runs_only_with_that_target() -> Resu
     recording.track_render_target(&target)?;
     assert!(matches!(
         recording.finish()?.submit_with_render_target(&mut other),
-        Err(Error::RenderTargetNotTracked)
+        Err(Error::RenderTarget(RenderTargetError::NotTracked))
     ));
     Ok(())
 }
@@ -97,7 +97,7 @@ fn a_recording_tracks_a_render_target_once() -> Result<(), TestError> {
     recording.track_render_target(&target)?;
     assert!(matches!(
         recording.track_render_target(&target),
-        Err(Error::SecondRenderTarget)
+        Err(Error::RenderTarget(RenderTargetError::SecondTarget))
     ));
     Ok(())
 }
@@ -175,7 +175,7 @@ fn a_hosted_render_target_takes_one_frame() -> Result<(), TestError> {
     let mut recording = Commands::new(&device)?.record()?;
     assert!(matches!(
         recording.track_render_target(&target),
-        Err(Error::RenderTargetDrawn)
+        Err(Error::RenderTarget(RenderTargetError::Drawn))
     ));
     Ok(())
 }
@@ -210,4 +210,94 @@ fn a_discarded_host_image_does_not_start_from_its_pixels() -> Result<(), TestErr
     let (_image, target) = hosted(&device)?;
     assert!(!target.starts_from_its_pixels());
     Ok(())
+}
+
+fn submit_discard(device: &Arc<Device>, image: &Arc<Image>) -> Result<Commands, Error> {
+    let mut recording = Commands::new(device)?.record()?;
+    recording.discard(image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL)?;
+    recording.finish()?.submit()?.reclaim()
+}
+
+fn refused_as_render_target_discard(submitted: &Result<Commands, Error>) -> bool {
+    matches!(
+        submitted,
+        Err(Error::RenderTarget(RenderTargetError::ImageDiscarded))
+    )
+}
+
+#[test]
+fn a_recording_that_discards_the_image_of_a_kept_render_target_refuses_to_submit()
+-> Result<(), TestError> {
+    let device = device()?;
+    let (recording, image) = cleared(&device, RED)?;
+    let (_created, mut target) =
+        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL, SRGB)?;
+    assert!(refused_as_render_target_discard(&submit_discard(
+        &device, &image
+    )));
+    assert_eq!(read_back_target(&mut target)?, RED.repeat(16));
+    Ok(())
+}
+
+#[test]
+fn a_recording_that_discarded_an_image_before_it_became_a_render_target_refuses_to_submit()
+-> Result<(), TestError> {
+    let device = device()?;
+    let (recording, image) = cleared(&device, RED)?;
+    let mut early = Commands::new(&device)?.record()?;
+    early.discard(&image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL)?;
+    let early = early.finish()?;
+    let (_created, mut target) =
+        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL, SRGB)?;
+    assert!(refused_as_render_target_discard(
+        &early.submit().and_then(Submitted::reclaim)
+    ));
+    assert_eq!(read_back_target(&mut target)?, RED.repeat(16));
+    Ok(())
+}
+
+#[test]
+fn a_recording_that_discards_the_image_of_a_host_image_refuses_to_submit() -> Result<(), TestError>
+{
+    let device = device()?;
+    let (recording, image) = cleared(&device, RED)?;
+    let (_cleared, host) = (recording.finish()?).submit_as_host_image(&image, TRANSFER_SOURCE)?;
+    assert!(refused_as_render_target_discard(&submit_discard(
+        &device, &image
+    )));
+    let mut target = RenderTarget::hosted(SurfaceKey::unique(), host, SRGB)?;
+    assert!(refused_as_render_target_discard(&submit_discard(
+        &device, &image
+    )));
+    assert_eq!(read_back_target(&mut target)?, RED.repeat(16));
+    Ok(())
+}
+
+#[test]
+fn an_image_is_discarded_again_once_its_render_target_is_gone() -> Result<(), TestError> {
+    let device = device()?;
+    let (recording, image) = cleared(&device, RED)?;
+    let (created, target) =
+        (recording.finish()?).submit_as_render_target(&image, vk::ImageLayout::GENERAL, SRGB)?;
+    let _idle_commands: Commands = created.reclaim()?;
+    drop(target);
+    let _discarded_commands: Commands = submit_discard(&device, &image)?;
+    Ok(())
+}
+
+enum Unconditionally {}
+
+enum WhenDiscardable {}
+
+trait AmbiguousWhenDiscardable<Implementation> {
+    fn confirm_not_discardable() {}
+}
+
+impl<T> AmbiguousWhenDiscardable<Unconditionally> for T {}
+
+impl<T: DiscardableImage> AmbiguousWhenDiscardable<WhenDiscardable> for T {}
+
+#[test]
+fn a_render_target_cannot_be_discarded_out_of_its_resting_layout() {
+    <RenderTarget as AmbiguousWhenDiscardable<_>>::confirm_not_discardable();
 }

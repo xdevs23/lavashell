@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
     BufferError, CopyError, DescriptorError, DeviceFeature, DeviceIdentity, ImageState, PassError,
-    PipelineError, ShaderError, SpanEdge, SwapchainProperty, ViewError,
+    PipelineError, RenderTargetError, ShaderError, SpanEdge, SwapchainProperty, ViewError,
 };
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -90,6 +90,8 @@ pub enum Error {
     },
     #[error(transparent)]
     Copy(#[from] CopyError),
+    #[error(transparent)]
+    RenderTarget(#[from] RenderTargetError),
     #[error(transparent)]
     Buffer(#[from] BufferError),
     #[error(transparent)]
@@ -205,23 +207,6 @@ pub enum Error {
     UnknownSwapchainImage(u32),
     #[error("the recording leaves the swapchain image in {0:?} instead of the presentation layout")]
     NotPresentable(vk::ImageLayout),
-    #[error("a recording tracks one render target, and this one already tracks a render target")]
-    SecondRenderTarget,
-    #[error(
-        "the recording draws into a render target, so only a submission with that target may run it"
-    )]
-    RenderTargetNotSubmitted,
-    #[error("the recording did not track the render target it is submitted with")]
-    RenderTargetNotTracked,
-    #[error("the render target of a swapchain image is presented before a frame was drawn into it")]
-    RenderTargetNotDrawn,
-    #[error("the render target already holds the one frame it takes")]
-    RenderTargetDrawn,
-    #[error("the recording leaves the image in {state:?} instead of the resting state {resting:?}")]
-    NotResting {
-        state: ImageState,
-        resting: ImageState,
-    },
     #[error(
         "the recording assumed a resident image in {assumed:?}, and a submission before it left the image in {found:?}"
     )]
@@ -284,6 +269,7 @@ impl NamesNextStep for Error {
             | Self::ForeignFromAnotherDevice { .. }
             | Self::ForeignUsage { .. } => NextStep::ChangeTheStreamProducer,
             Self::Copy(error) => error.next_step(),
+            Self::RenderTarget(error) => error.next_step(),
             Self::Buffer(error) => error.next_step(),
             Self::View(error) => error.next_step(),
             Self::Pass(error) => error.next_step(),
@@ -320,12 +306,6 @@ impl NamesNextStep for Error {
             | Self::ExportedMemoryMismatch
             | Self::ForeignRelease
             | Self::NotPresentable(_)
-            | Self::SecondRenderTarget
-            | Self::RenderTargetNotSubmitted
-            | Self::RenderTargetNotDrawn
-            | Self::RenderTargetDrawn
-            | Self::RenderTargetNotTracked
-            | Self::NotResting { .. }
             | Self::ResidentMoved { .. }
             | Self::HeldImageBound
             | Self::ExternalFormatUsage(_)

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[package]
+name = "lavashell-test-vulkan-readback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.lavashell]
+role = "test"
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+ash.workspace = true
+lavashell-enum-values.workspace = true
+lavashell-ids.workspace = true
+lavashell-vulkan.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+lavashell-vulkan = { workspace = true, features = ["test-support"] }

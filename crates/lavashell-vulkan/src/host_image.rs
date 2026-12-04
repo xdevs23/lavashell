@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::ownership::KeepAlive;
+use crate::render_target_claim::RenderTargetClaim;
 use crate::{
     Device, Image, ImageDescription, ImageFormat, ImageState, QueueFamily, SignaledSemaphore,
 };
@@ -12,7 +13,7 @@ pub struct HostOwnedImage {
 }
 
 pub struct HostImage {
-    pub(crate) image: Arc<Image>,
+    pub(crate) image: RenderTargetClaim,
     pub(crate) entry: ImageState,
     pub(crate) exit: ImageState,
     pub(crate) ready: SignaledSemaphore,
@@ -59,7 +60,7 @@ impl HostImage {
         ready: SignaledSemaphore,
     ) -> Self {
         Self {
-            image: Arc::clone(&image.image),
+            image: RenderTargetClaim::new(&image.image),
             entry,
             exit,
             ready,
@@ -69,7 +70,7 @@ impl HostImage {
     #[must_use]
     pub fn discarding(image: &Arc<Image>, exit: ImageState, ready: SignaledSemaphore) -> Self {
         Self {
-            image: Arc::clone(image),
+            image: RenderTargetClaim::new(image),
             entry: ImageState::new(vk::ImageLayout::UNDEFINED, QueueFamily::Device),
             exit,
             ready,

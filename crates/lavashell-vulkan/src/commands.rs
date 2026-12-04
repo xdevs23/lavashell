@@ -9,8 +9,11 @@ mod timer_stamps;
 mod transition;
 
 use crate::buffer::BufferHold;
+use crate::render_target_claim::RenderTargetClaim;
 use crate::sync::{Fence, SyncFdSemaphore};
-use crate::{Buffer, Device, Error, Image, KeepAlive, RecordableImage, Status, Submission};
+use crate::{
+    Buffer, Device, DiscardableImage, Error, Image, KeepAlive, RecordableImage, Status, Submission,
+};
 use ash::vk;
 pub use copy::{BufferRangeCopy, CopyError, CopyExtent, CopyRegion};
 #[cfg(feature = "test-support")]
@@ -18,7 +21,7 @@ pub use external_upload::ExternalEncoding;
 use lavashell_ids::SurfaceKey;
 pub use pass::RenderPassRecording;
 use render_target::TrackedRenderTarget;
-pub use render_target::{ExternalBindings, RenderTarget};
+pub use render_target::{ExternalBindings, RenderTarget, RenderTargetError};
 pub(crate) use resident_image::FOREIGN;
 pub use resident_image::ResidentImage;
 use resident_image::{Settled, TrackedResident};
@@ -46,6 +49,7 @@ pub struct Recording {
     render_target: Option<TrackedRenderTarget>,
     residents: BTreeMap<vk::Image, TrackedResident>,
     timers: Vec<timer_stamps::ResetTimer>,
+    discarded: Vec<Arc<Image>>,
 }
 
 #[derive(Default)]
@@ -59,6 +63,7 @@ pub struct Recorded {
     render_target: Option<SurfaceKey>,
     settles: Vec<Settled>,
     timers: Vec<timer_stamps::ResetTimer>,
+    discarded: Vec<Arc<Image>>,
 }
 
 #[derive(Default)]
@@ -121,6 +126,7 @@ impl Commands {
             render_target: None,
             residents: BTreeMap::new(),
             timers: Vec::new(),
+            discarded: Vec::new(),
         })
     }
 
@@ -142,12 +148,13 @@ impl Drop for CommandPool {
 impl Recording {
     pub fn discard(
         &mut self,
-        image: &impl RecordableImage,
+        image: &impl DiscardableImage,
         layout: vk::ImageLayout,
     ) -> Result<(), Error> {
         let image = image.recorded_image().image();
         let from = ImageState::new(vk::ImageLayout::UNDEFINED, QueueFamily::Device);
         self.track(image, from)?;
+        self.discarded.push(Arc::clone(image));
         self.transition(image, ImageState::new(layout, QueueFamily::Device))
     }
 
@@ -251,6 +258,7 @@ impl Recording {
             render_target,
             settles,
             timers: self.timers,
+            discarded: self.discarded,
         })
     }
 
@@ -284,7 +292,7 @@ impl TrackedImages {
 impl Recorded {
     pub fn submit(self) -> Result<Submitted, Error> {
         if self.render_target.is_some() {
-            return Err(Error::RenderTargetNotSubmitted);
+            return Err(RenderTargetError::NotSubmitted.into());
         }
         // SAFETY: The batch does not wait for a semaphore or signal one.
         unsafe { self.submit_batch(&[], &[], &[]) }
@@ -292,7 +300,7 @@ impl Recorded {
 
     pub fn submit_signaling_sync_fd(self) -> Result<(Submitted, Option<OwnedFd>), Error> {
         if self.render_target.is_some() {
-            return Err(Error::RenderTargetNotSubmitted);
+            return Err(RenderTargetError::NotSubmitted.into());
         }
         let device = Arc::clone(self.commands.device());
         let semaphore = SyncFdSemaphore::new(&device)?;
@@ -311,6 +319,13 @@ impl Recorded {
         Ok((submitted, signal.fence))
     }
 
+    fn discards_a_render_target_image(&self, claimed_by_batch: Option<&RenderTargetClaim>) -> bool {
+        self.discarded.iter().any(|image| {
+            let claimed_here = claimed_by_batch.is_some_and(|claim| Arc::ptr_eq(claim, image));
+            image.render_target_claims() > usize::from(claimed_here)
+        })
+    }
+
     pub(crate) fn final_state(&self, image: &Arc<Image>) -> Option<ImageState> {
         let tracked = self.resources.images.state(image).ok()?;
         Some(tracked.state)
@@ -321,10 +336,24 @@ impl Recorded {
     /// unsignaled and does not have a pending operation. Every semaphore lives until the returned submission
     /// completes.
     pub(crate) unsafe fn submit_batch(
+        self,
+        waits: &[vk::Semaphore],
+        stages: &[vk::PipelineStageFlags],
+        signals: &[vk::Semaphore],
+    ) -> Result<Submitted, Error> {
+        // SAFETY: The caller upholds the contract of `submit_batch`, which is the whole contract of
+        // `submit_claiming_batch`.
+        unsafe { self.submit_claiming_batch(waits, stages, signals, None) }
+    }
+
+    /// # Safety
+    /// The contract of `submit_batch` holds.
+    pub(crate) unsafe fn submit_claiming_batch(
         mut self,
         waits: &[vk::Semaphore],
         stages: &[vk::PipelineStageFlags],
         signals: &[vk::Semaphore],
+        claimed_by_batch: Option<&RenderTargetClaim>,
     ) -> Result<Submitted, Error> {
         let used = std::mem::take(&mut *self.resources);
         let holds = used.buffers.iter().cloned().map(BufferHold::new).collect();
@@ -342,14 +371,17 @@ impl Recorded {
             .wait_dst_stage_mask(stages)
             .command_buffers(&buffers)
             .signal_semaphores(signals);
-        // SAFETY: `with_queue` synchronizes the access to the queue. The fence is new and unsignaled, and the commands
-        // were recorded completely on this device. The caller guarantees the states of the semaphores. The returned
-        // `Submitted` has references to the pool and to the images used by the commands, and it waits for the fence
-        // before it is dropped. ash 0.38 offers vkQueueSubmit only as an unsafe function.
-        let submitted = device.with_queue(|queue| unsafe {
-            device.ash().queue_submit(queue, &[info], fence.handle())
-        });
-        submitted.map_err(Error::Submit)?;
+        device.with_queue(|queue| {
+            if self.discards_a_render_target_image(claimed_by_batch) {
+                return Err(RenderTargetError::ImageDiscarded.into());
+            }
+            // SAFETY: `with_queue` synchronizes the access to the queue. The fence is new and unsignaled, and the
+            // commands were recorded completely on this device. The caller guarantees the states of the semaphores.
+            // The returned `Submitted` has references to the pool and to the images used by the commands, and it waits
+            // for the fence before it is dropped. ash 0.38 offers vkQueueSubmit only as an unsafe function.
+            unsafe { device.ash().queue_submit(queue, &[info], fence.handle()) }
+                .map_err(Error::Submit)
+        })?;
         locked.apply();
         Ok(Submitted {
             submission: Submission::new(fence),

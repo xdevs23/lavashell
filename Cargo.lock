@@ -3765,6 +3765,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-test-vulkan-readback"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "lavashell-enum-values",
+ "lavashell-ids",
+ "lavashell-vulkan",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lavashell-thread-cpu-clock"
 version = "0.1.0"
 dependencies = [

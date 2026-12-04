@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod error;
+
 use super::{Recorded, Recording, Submitted};
 use crate::BoundExternalImage;
+use crate::render_target_claim::RenderTargetClaim;
 use crate::swapchain::PRESENTABLE;
 use crate::{
     AcquiredImage, Device, Error, FinishedDrawing, HostImage, Image, ImageFormat, ImageState,
     LentRelease, QueueFamily, RecordableImage, RecordedImage, Semaphore, SignaledSemaphore,
 };
 use ash::vk;
+pub use error::RenderTargetError;
 use lavashell_ids::{ExternalImageId, SurfaceKey};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,7 +19,7 @@ pub type ExternalBindings = HashMap<ExternalImageId, BoundExternalImage>;
 
 pub struct RenderTarget {
     key: SurfaceKey,
-    image: Arc<Image>,
+    image: RenderTargetClaim,
     color_space: vk::ColorSpaceKHR,
     sync: TargetSync,
     external: ExternalBindings,
@@ -64,7 +68,7 @@ impl RenderTarget {
     ) -> Self {
         Self {
             key,
-            image: Arc::clone(acquired.image()),
+            image: RenderTargetClaim::new(acquired.image()),
             color_space,
             sync: TargetSync::Presenting {
                 acquired,
@@ -163,7 +167,7 @@ impl RenderTarget {
             | TargetSync::Presenting {
                 stage: PresentingStage::Acquired,
                 ..
-            } => Err(Error::RenderTargetNotDrawn),
+            } => Err(RenderTargetError::NotDrawn.into()),
         }
     }
 }
@@ -177,7 +181,7 @@ impl RecordableImage for RenderTarget {
 impl Recording {
     pub fn track_render_target(&mut self, target: &RenderTarget) -> Result<(), Error> {
         if self.render_target.is_some() {
-            return Err(Error::SecondRenderTarget);
+            return Err(RenderTargetError::SecondTarget.into());
         }
         let resting = match &target.sync {
             TargetSync::Kept { resting, .. } => {
@@ -207,7 +211,7 @@ impl Recording {
             | TargetSync::Hosted {
                 stage: HostedStage::Drawn,
                 ..
-            } => return Err(Error::RenderTargetDrawn),
+            } => return Err(RenderTargetError::Drawn.into()),
         };
         self.render_target = Some(TrackedRenderTarget {
             key: target.key.clone(),
@@ -243,21 +247,23 @@ impl Recorded {
         exit: ImageState,
     ) -> Result<(Submitted, HostImage), Error> {
         if self.render_target.is_some() {
-            return Err(Error::RenderTargetNotSubmitted);
+            return Err(RenderTargetError::NotSubmitted.into());
         }
         let entry = self.final_state(image).ok_or(Error::ForeignObject)?;
+        let claim = RenderTargetClaim::new(image);
         let ready = Semaphore::new(self.commands.device())?;
         let signals = [ready.handle()];
         // SAFETY: The batch does not wait for a semaphore. The semaphore it signals was created just above, so it is
         // unsignaled and does not have a pending operation. The submission has an `Arc` of the semaphore until it
         // completes.
-        let mut submitted = unsafe { self.submit_batch(&[], &[], &signals) }?;
+        let mut submitted =
+            unsafe { self.submit_claiming_batch(&[], &[], &signals, Some(&claim)) }?;
         submitted.submission = submitted.submission.holding(ready.clone());
         // SAFETY: The batch submitted above signals the semaphore on the queue of its device, and only the returned
         // host image has the semaphore apart from that submission, which only holds it.
         let ready = unsafe { SignaledSemaphore::assume(ready) };
         let host = HostImage {
-            image: Arc::clone(image),
+            image: claim,
             entry,
             exit,
             ready,
@@ -273,23 +279,27 @@ impl Recorded {
         lent_by: Option<LentRelease>,
     ) -> Result<(Submitted, RenderTarget), Error> {
         if self.render_target.is_some() {
-            return Err(Error::RenderTargetNotSubmitted);
+            return Err(RenderTargetError::NotSubmitted.into());
         }
         match self.final_state(image) {
             None => return Err(Error::ForeignObject),
-            Some(state) if state != resting => return Err(Error::NotResting { state, resting }),
+            Some(state) if state != resting => {
+                return Err(RenderTargetError::NotResting { state, resting }.into());
+            }
             Some(_) => {}
         }
+        let claim = RenderTargetClaim::new(image);
         let ready = Semaphore::new(self.commands.device())?;
         let signals = [ready.handle()];
         // SAFETY: The batch does not wait for a semaphore. The semaphore it signals was created just above, so it is
         // unsignaled and does not have a pending operation. The submission has an `Arc` of the semaphore until it
         // completes.
-        let mut submitted = unsafe { self.submit_batch(&[], &[], &signals) }?;
+        let mut submitted =
+            unsafe { self.submit_claiming_batch(&[], &[], &signals, Some(&claim)) }?;
         submitted.submission = submitted.submission.holding(ready.clone());
         let target = RenderTarget {
             key: SurfaceKey::unique(),
-            image: image.clone(),
+            image: claim,
             color_space,
             sync: TargetSync::Kept { resting, ready },
             external: HashMap::new(),
@@ -303,7 +313,7 @@ impl Recorded {
         target: &mut RenderTarget,
     ) -> Result<Submitted, Error> {
         if self.render_target.take().as_ref() != Some(&target.key) {
-            return Err(Error::RenderTargetNotTracked);
+            return Err(RenderTargetError::NotTracked.into());
         }
         match &mut target.sync {
             TargetSync::Kept { ready, .. } => {
@@ -335,7 +345,7 @@ impl Recorded {
             TargetSync::Presenting {
                 stage: PresentingStage::Drawn,
                 ..
-            } => Err(Error::RenderTargetDrawn),
+            } => Err(RenderTargetError::Drawn.into()),
             TargetSync::Hosted { stage, .. } => {
                 match std::mem::replace(stage, HostedStage::Drawn) {
                     HostedStage::Signaled(ready) => {
@@ -350,7 +360,7 @@ impl Recorded {
                         submitted.submission = submitted.submission.holding(ready.into_waited());
                         Ok(submitted)
                     }
-                    HostedStage::Drawn => Err(Error::RenderTargetDrawn),
+                    HostedStage::Drawn => Err(RenderTargetError::Drawn.into()),
                 }
             }
         }

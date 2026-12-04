@@ -9,6 +9,7 @@ mod debug_messenger;
 mod descriptor;
 mod device;
 mod device_identity;
+mod discardable_image;
 mod error;
 mod export;
 mod extensions;
@@ -36,6 +37,7 @@ mod pipeline;
 mod pipeline_cache;
 mod recordable_image;
 mod render_pass;
+mod render_target_claim;
 mod sampler_conversion;
 mod shader;
 mod shader_calibration;
@@ -62,7 +64,8 @@ pub use color_format::ColorFormat;
 pub use commands::ExternalEncoding;
 pub use commands::{
     BufferRangeCopy, Commands, CopyError, CopyExtent, CopyRegion, ExternalBindings, ImageState,
-    QueueFamily, Recorded, Recording, RenderPassRecording, RenderTarget, ResidentImage, Submitted,
+    QueueFamily, Recorded, Recording, RenderPassRecording, RenderTarget, RenderTargetError,
+    ResidentImage, Submitted,
 };
 pub use debug_messenger::DebugMessenger;
 pub use descriptor::{
@@ -71,6 +74,7 @@ pub use descriptor::{
 };
 pub use device::{Device, DeviceRequest, HostDevice, MemoryInUse};
 pub use device_identity::DeviceIdentity;
+pub use discardable_image::DiscardableImage;
 pub use error::Error;
 pub use export::{ExportableImage, OpaqueFdExport};
 pub use extensions::{ExtensionSet, Extensions};
