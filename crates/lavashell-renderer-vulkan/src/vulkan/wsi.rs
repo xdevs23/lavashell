@@ -169,9 +169,7 @@ impl SurfaceTarget {
                 color_space: selected.color_space,
             },
             extent: extent(&capabilities, size),
-            usage: vk::ImageUsageFlags::COLOR_ATTACHMENT
-                | vk::ImageUsageFlags::TRANSFER_SRC
-                | vk::ImageUsageFlags::TRANSFER_DST,
+            usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST,
             transform: self.transform.unwrap_or(capabilities.current_transform),
             composite_alpha: composite_alpha(&capabilities, self.alpha)
                 .ok_or(Error::NoCompositeAlpha)?,
