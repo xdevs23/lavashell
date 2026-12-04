@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use lavashell_enum_values::FlagSet;
 
 fn dependencies(scope: &Scope, phase: Phase) -> usize {
     (scope.0.dependencies.borrow().iter())

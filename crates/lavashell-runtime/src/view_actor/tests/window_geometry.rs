@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use lavashell_core::FlagSet;
 use lavashell_core::geometry::{Axis, Insets, Rect};
 use lavashell_core::prelude::Modifier;
 use lavashell_core::surface::{SurfaceChange, SurfaceField};

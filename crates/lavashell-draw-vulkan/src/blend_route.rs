@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_draw::BlendMode;
+use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::enum_with_values;
 use lavashell_vulkan::{Blend, BlendEquation, BlendFactor, BlendOp, Device, DeviceFeature};
 

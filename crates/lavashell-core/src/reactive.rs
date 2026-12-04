@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::rebuilt::BuiltLike;
+use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::flag_set;
 use lavashell_ids::UniqueId;
 use std::cell::{Cell, RefCell};

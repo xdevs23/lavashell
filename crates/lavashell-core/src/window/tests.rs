@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::units::Dp;
+use lavashell_enum_values::FlagSet;
 
 #[test]
 fn a_set_offers_by_name_only_the_flags_it_was_built_from() {

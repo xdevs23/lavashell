@@ -3,6 +3,7 @@ use super::*;
 use crate::surface_records::test_error::SurfaceRecordsTestError;
 use crate::test_error::TestResult;
 use crate::view_actor::ViewError;
+use lavashell_core::FlagSet;
 use lavashell_core::geometry::{Point, Size};
 use lavashell_core::keyboard::{Key, Shortcut};
 use lavashell_core::preferences::PreferenceOverrides;

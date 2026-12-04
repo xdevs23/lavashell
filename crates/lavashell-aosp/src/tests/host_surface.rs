@@ -19,6 +19,7 @@ use icu_locale_core::langid;
 use lavashell_actor::{
     Merge, MergeEffect, Receiver, Sender, SteppedClock, SystemClock, lock_ignoring_poison, mailbox,
 };
+use lavashell_core::FlagSet;
 use lavashell_core::animation::PlaybackRate;
 use lavashell_core::frame::{FrameDemand, FrameTimer};
 use lavashell_core::local::fixture::{Reported, read_report};

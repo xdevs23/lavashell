@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::sctk;
-use lavashell_core::window::{Edge, WindowControl, WindowState};
+use lavashell_core::FlagSet;
+use lavashell_core::window::{Edge, Edges, WindowCapabilities, WindowControl, WindowState};
 use sctk::reexports::csd_frame::{WindowManagerCapabilities, WindowState as XdgState};
 use sctk::shell::xdg::window::WindowConfigure;
 
@@ -8,13 +9,11 @@ pub(super) fn read_window_state(configure: &WindowConfigure) -> WindowState {
     WindowState {
         maximized: configure.is_maximized(),
         fullscreen: configure.is_fullscreen(),
-        tiled: (Edge::ALL.into_iter())
-            .filter(|&edge| is_tiled_at(configure, edge))
-            .collect(),
+        tiled: Edges::new((Edge::ALL.into_iter()).filter(|&edge| is_tiled_at(configure, edge))),
         suspended: configure.state.contains(XdgState::SUSPENDED),
-        capabilities: (WindowControl::ALL.into_iter())
-            .filter(|&control| is_offered(configure, control))
-            .collect(),
+        capabilities: WindowCapabilities::new(
+            (WindowControl::ALL.into_iter()).filter(|&control| is_offered(configure, control)),
+        ),
     }
 }
 

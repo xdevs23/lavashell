@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use lavashell_core::FlagSet;
 use lavashell_core::geometry::{Point, Size, Viewport};
 use lavashell_core::local::LocalReport;
 use lavashell_core::platform::DOUBLE_PRESS;

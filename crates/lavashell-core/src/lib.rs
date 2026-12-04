@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+pub use lavashell_enum_values::FlagSet;
+
 pub mod accessibility;
 pub mod animation;
 pub mod brush;

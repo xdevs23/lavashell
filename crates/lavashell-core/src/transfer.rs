@@ -2,6 +2,7 @@
 
 use crate::geometry::Point;
 use crate::surface::SurfaceId;
+use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::enum_with_values;
 use lavashell_enum_values::flag_set;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};

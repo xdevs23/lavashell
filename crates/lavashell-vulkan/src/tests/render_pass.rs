@@ -2,6 +2,7 @@
 use super::buffer::host_buffer;
 use super::copy::{GREEN, RED, clear_value, image, read_back, unorm};
 use super::*;
+use lavashell_enum_values::FlagSet;
 use std::num::NonZeroU32;
 
 const SHADER: &str = "

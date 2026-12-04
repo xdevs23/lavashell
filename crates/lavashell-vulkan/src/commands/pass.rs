@@ -7,6 +7,7 @@ use crate::{
     PushConstantRange, RenderTargetFramebuffer, SampledLayout, ShaderStage, ShaderStages,
 };
 use ash::vk;
+use lavashell_enum_values::FlagSet;
 use std::sync::Arc;
 
 pub struct RenderPassRecording<'a> {
@@ -307,10 +308,11 @@ impl RenderPassRecording<'_> {
         if bound.sets.is_none() {
             return Err(PassError::SetsUnbound.into());
         }
-        let missing = (bound.pushed.iter())
-            .filter(|pushed| pushed.bytes.is_none())
-            .flat_map(|pushed| pushed.range.stages.iter())
-            .collect::<ShaderStages>();
+        let missing = ShaderStages::new(
+            (bound.pushed.iter())
+                .filter(|pushed| pushed.bytes.is_none())
+                .flat_map(|pushed| pushed.range.stages.iter()),
+        );
         if !missing.is_empty() {
             return Err(PassError::PushConstantsMissing(missing).into());
         }

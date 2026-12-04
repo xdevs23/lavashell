@@ -4,6 +4,7 @@ use crate::error::next_step_after;
 use crate::memory_type::{MemoryNeeds, find_memory_type};
 use ash::vk;
 use lavashell_actor::lock_ignoring_poison;
+use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::{enum_with_values, flag_set};
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::num::{NonZeroU64, TryFromIntError};

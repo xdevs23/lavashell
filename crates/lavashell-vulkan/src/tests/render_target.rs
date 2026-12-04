@@ -2,6 +2,7 @@
 use super::buffer::host_buffer;
 use super::copy::{GREEN, RED, clear_value, image, read_back, whole};
 use super::*;
+use lavashell_enum_values::FlagSet;
 use lavashell_ids::SurfaceKey;
 
 const SRGB: vk::ColorSpaceKHR = vk::ColorSpaceKHR::SRGB_NONLINEAR;

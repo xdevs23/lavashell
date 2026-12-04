@@ -4,6 +4,7 @@ use crate::host_renderer::host_color_space;
 use crate::platform::OUTPUT;
 use crate::{Error, FrameCapture};
 use lavashell_actor::Sender;
+use lavashell_core::FlagSet;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::Density;
 use lavashell_core::window::{WindowCapabilities, WindowState};

@@ -10,6 +10,7 @@ use crate::test_host::{
     run_scripted_on, run_unreachable, runtime_setup, surface_requests, window,
 };
 use crate::test_renderer::{TestBackend, TestRendererError};
+use lavashell_core::FlagSet;
 use lavashell_core::effects::{ShaderFillId, SourceFilterId};
 use lavashell_core::focus_grab::FocusGrab;
 use lavashell_core::frame::{FrameStage, FrameTime, PresentationFlags};

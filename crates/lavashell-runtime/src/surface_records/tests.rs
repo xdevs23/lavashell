@@ -8,6 +8,7 @@ use super::*;
 use crate::test_error::TestResult;
 use crate::test_host::empty_view;
 use crate::view_actor::ViewError;
+use lavashell_core::FlagSet;
 use lavashell_core::prelude::{Modifier, PixelSize};
 use lavashell_core::units::DpExt;
 use lavashell_core::view::frame_into;

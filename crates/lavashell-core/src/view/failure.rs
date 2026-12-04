@@ -10,6 +10,7 @@ use crate::reactive::{Phase, Scope};
 use crate::ui::{Node, NodeId};
 use crate::view::component::{collect_descendants, index_of};
 use crate::window::WindowRegion;
+use lavashell_enum_values::FlagSet;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Failed {

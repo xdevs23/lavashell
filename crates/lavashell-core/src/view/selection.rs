@@ -7,6 +7,7 @@ use crate::geometry::Point;
 use crate::reactive::Phase;
 use crate::text_edit::{FieldGeometry, TextEdit};
 use crate::ui::{FieldContent, Lines, NodeId, NodeKind};
+use lavashell_enum_values::FlagSet;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::Range;

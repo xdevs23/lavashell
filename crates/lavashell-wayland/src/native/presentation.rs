@@ -3,6 +3,7 @@ use crate::bind::bind_global;
 use crate::sctk;
 use crate::translator::Translator;
 use lavashell_actor::Clock;
+use lavashell_core::FlagSet;
 use lavashell_core::frame::{FrameTime, PresentationFlag, PresentationFlags};
 use lavashell_core::surface::SurfaceId;
 use rustix::time::ClockId;
@@ -15,16 +16,17 @@ use std::time::Duration;
 
 pub(crate) fn presentation_flags(kind: wp_presentation_feedback::Kind) -> PresentationFlags {
     use wp_presentation_feedback::Kind;
-    [
-        (Kind::Vsync, PresentationFlag::Vsync),
-        (Kind::HwClock, PresentationFlag::HardwareClock),
-        (Kind::HwCompletion, PresentationFlag::HardwareCompletion),
-        (Kind::ZeroCopy, PresentationFlag::ZeroCopy),
-    ]
-    .into_iter()
-    .filter(|(wire, _)| kind.contains(*wire))
-    .map(|(_, flag)| flag)
-    .collect()
+    PresentationFlags::new(
+        [
+            (Kind::Vsync, PresentationFlag::Vsync),
+            (Kind::HwClock, PresentationFlag::HardwareClock),
+            (Kind::HwCompletion, PresentationFlag::HardwareCompletion),
+            (Kind::ZeroCopy, PresentationFlag::ZeroCopy),
+        ]
+        .into_iter()
+        .filter(|(wire, _)| kind.contains(*wire))
+        .map(|(_, flag)| flag),
+    )
 }
 
 enum PresentationClock {

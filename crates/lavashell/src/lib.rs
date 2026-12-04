@@ -153,7 +153,7 @@ pub mod prelude {
         WindowCapabilities, WindowControl, WindowHandle, WindowRegion, WindowRequest,
         WindowRequestRefusal, WindowState,
     };
-    pub use lavashell_core::{constant, cubic_bezier, spring};
+    pub use lavashell_core::{FlagSet, constant, cubic_bezier, spring};
     pub use lavashell_ids::{IdsExhausted, UniqueId};
     pub use lavashell_platform::{
         DragReceiveRefusal, DragRefusal, InputSerial, PressState, SelectionRefusal,

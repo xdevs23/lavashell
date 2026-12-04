@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use lavashell_core::FlagSet;
 use lavashell_core::window::ExportedWindowIdentifier;
 
 fn offering_all() -> WindowState {

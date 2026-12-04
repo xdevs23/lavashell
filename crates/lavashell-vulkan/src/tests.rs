@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use ash::vk;
+use lavashell_enum_values::FlagSet;
 use std::ffi::CStr;
 use std::num::{NonZeroU32, TryFromIntError};
 use std::ops::Deref;

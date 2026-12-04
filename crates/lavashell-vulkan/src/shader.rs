@@ -2,6 +2,7 @@
 use crate::error::next_step_after;
 use crate::{DescriptorKind, Device, DeviceFeature, Error, Features};
 use ash::vk;
+use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::flag_set;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use naga::back::spv;

@@ -8,6 +8,7 @@ use crate::{
 };
 use ash::vk;
 use lavashell_actor::lock_ignoring_poison;
+use lavashell_enum_values::FlagSet;
 use std::ffi::CStr;
 use std::sync::{Arc, Mutex};
 

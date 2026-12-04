@@ -2,6 +2,7 @@
 use super::*;
 use crate::geometry::{Axis, Insets};
 use crate::window::{WINDOW, WindowCapabilities, WindowRegion, WindowRequestQueue, WindowState};
+use lavashell_enum_values::FlagSet;
 
 const MARGIN: Dp = Dp::new(8.0);
 

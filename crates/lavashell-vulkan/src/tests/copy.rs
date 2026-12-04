@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::buffer::host_buffer;
 use super::*;
+use lavashell_enum_values::FlagSet;
 use std::num::{NonZeroU32, NonZeroU64};
 
 const TRANSFER: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(

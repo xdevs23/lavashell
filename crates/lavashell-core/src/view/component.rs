@@ -3,6 +3,7 @@ use super::View;
 use super::parents::ROOT;
 use crate::reactive::Phase;
 use crate::ui::{Node, NodeId};
+use lavashell_enum_values::FlagSet;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

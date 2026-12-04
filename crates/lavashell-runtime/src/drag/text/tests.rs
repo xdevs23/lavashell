@@ -2,6 +2,7 @@
 use super::*;
 use crate::test_error::TestError;
 use crate::test_host::{FIELD_VIEWPORT, FieldView, Metrics, field_id, field_view};
+use lavashell_core::FlagSet;
 use lavashell_core::prelude::*;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::ReceivedData;

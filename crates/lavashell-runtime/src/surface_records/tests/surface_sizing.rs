@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::surface_sizing::SurfaceSizing;
 use super::*;
+use lavashell_core::FlagSet;
 use lavashell_core::geometry::{Axis, Rect};
 use lavashell_core::units::Px;
 use lavashell_core::window::{Edge, Edges, WindowRegion, WindowState};

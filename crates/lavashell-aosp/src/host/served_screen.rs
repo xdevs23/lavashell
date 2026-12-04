@@ -10,6 +10,7 @@ use crate::layout_size::LayoutSize;
 use crate::native_window::NativeWindow;
 use crate::output::HostDisplay;
 use crate::platform::vulkan_window;
+use lavashell_core::FlagSet;
 use lavashell_core::frame::FrameDemand;
 use lavashell_core::output::MonitorInfo;
 use lavashell_core::prelude::{PixelSize, Size};

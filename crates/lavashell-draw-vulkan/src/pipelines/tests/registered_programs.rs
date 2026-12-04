@@ -5,6 +5,7 @@ use crate::programs::ProgramBrushing;
 use lavashell_draw::{
     Program, ProgramBodies, ProgramId, ReadsCoverage, ReadsLayer, WorkingPixel, register_program,
 };
+use lavashell_enum_values::FlagSet;
 use lavashell_store::Store;
 use lavashell_vulkan::{DescriptorKind, PipelineError, ShaderStage};
 

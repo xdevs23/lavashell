@@ -7,6 +7,7 @@ use lavashell_draw::{
     BackdropBlur, BlurEdgeMode, FramePlanner, FrameSession, LeafDraft, Paint, PixelBuffer,
     PixelExtent, PixelRect, PositiveScalar, ReadbackPixels, RoundedRect, WorkingColor,
 };
+use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     Buffer, BufferDescription, BufferMemoryKind, BufferUse, BufferUses, Commands, CopyExtent,
     CopyRegion, Image, ImageState, QueueFamily,

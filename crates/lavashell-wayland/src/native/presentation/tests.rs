@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use lavashell_core::FlagSet;
 use wp_presentation_feedback::Kind;
 
 fn flags_of(kind: Kind) -> [bool; 4] {

@@ -11,6 +11,7 @@ use crate::window::{
     WindowCapabilities, WindowControl, WindowGrab, WindowRegion, WindowRegionPress,
     WindowRequestQueue, WindowState,
 };
+use lavashell_enum_values::FlagSet;
 use std::cell::RefCell;
 use std::rc::Rc;
 

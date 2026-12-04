@@ -5,6 +5,7 @@ use crate::window::{
     ResizeEdge, WindowCapabilities, WindowControl, WindowGrab, WindowRegion, WindowRequestQueue,
     WindowState,
 };
+use lavashell_enum_values::FlagSet;
 use std::cell::Cell;
 use std::rc::Rc;
 

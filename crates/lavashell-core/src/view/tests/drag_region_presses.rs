@@ -10,6 +10,7 @@ use crate::window::{
     DragRegionPress, ResizeEdge, WindowCapabilities, WindowControl, WindowGrab, WindowRegion,
     WindowRegionPress, WindowRequest, WindowRequestQueue, WindowState,
 };
+use lavashell_enum_values::FlagSet;
 use std::time::Duration;
 
 const REPORTED_DOUBLE_PRESS: Duration = Duration::from_millis(400);

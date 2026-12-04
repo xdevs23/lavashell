@@ -35,6 +35,7 @@ use lavashell_draw::{
 };
 use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts};
 use lavashell_draw_vulkan::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
+use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::enum_with_values;
 use lavashell_store::{SelectionError, Store};
 use lavashell_vulkan::{

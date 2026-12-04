@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{ColorFormat, DeviceIdentity, Error, ExtensionSet, Extensions, Instance};
 use ash::vk;
+use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::flag_set;
 use std::sync::Arc;
 
@@ -151,7 +152,9 @@ impl<'i> PhysicalDevice<'i> {
             DeviceFeature::SwapchainMaintenance => maintenance.swapchain_maintenance1,
             DeviceFeature::DualSourceBlending => core.dual_src_blend,
         } == vk::TRUE;
-        Ok(DeviceFeature::ALL.into_iter().filter(offered).collect())
+        Ok(Features::new(
+            DeviceFeature::ALL.into_iter().filter(offered),
+        ))
     }
 
     pub fn extensions(&self) -> Result<Extensions, Error> {

@@ -7,6 +7,7 @@ use crate::{
     ImageDescription, ImageState, QueueFamily,
 };
 use ash::vk;
+use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::enum_with_values;
 use std::num::NonZeroU64;
 use std::sync::Arc;

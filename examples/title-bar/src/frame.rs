@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell::prelude::*;
+use lavashell_enum_values::FlagSet;
 
 const RESIZE_MARGIN: Dp = Dp::new(8.0);
 const CORNER_RADIUS: Dp = Dp::new(12.0);

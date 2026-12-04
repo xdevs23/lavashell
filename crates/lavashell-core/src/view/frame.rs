@@ -15,6 +15,7 @@ use crate::scene::{ChangeSink, Transform};
 use crate::ui::{Action, NodeId, Ui, ViewHandles};
 use crate::view::layout::{Layout, Visibility};
 use crate::view::moving::Moving;
+use lavashell_enum_values::FlagSet;
 use std::collections::BTreeSet;
 
 pub fn frame_into<S: ChangeSink>(

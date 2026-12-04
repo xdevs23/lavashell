@@ -11,6 +11,7 @@ pub(crate) use acquired::PRESENTABLE;
 pub use acquired::{AcquiredImage, FinishedDrawing};
 use acquired::{FrameInFlight, FrameSemaphores};
 use ash::vk;
+use lavashell_enum_values::FlagSet;
 pub use request::{SwapchainProperty, SwapchainRequest};
 use std::collections::VecDeque;
 use std::ffi::CStr;

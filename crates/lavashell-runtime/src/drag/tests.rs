@@ -3,6 +3,7 @@ use super::*;
 use crate::clipboard::tests::move_bytes;
 use crate::test_error::{TestError, TestResult};
 use crate::test_host::{OpenSurface, open_empty_surface};
+use lavashell_core::FlagSet;
 use lavashell_core::geometry::Point;
 use lavashell_core::transfer::{
     Cancellation, DragAction, DragActions, DragOfferInfo, TransferData,

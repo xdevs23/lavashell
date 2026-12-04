@@ -40,11 +40,12 @@ pub struct GpuFrameTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lavashell_enum_values::FlagSet;
 
     #[test]
     fn a_flag_set_of_one_flag_contains_only_that_flag() {
         for flag in PresentationFlag::ALL {
-            let flags: PresentationFlags = [flag].into_iter().collect();
+            let flags = PresentationFlags::new([flag]);
             for other in PresentationFlag::ALL {
                 assert_eq!(flags.contains(other), other == flag);
             }

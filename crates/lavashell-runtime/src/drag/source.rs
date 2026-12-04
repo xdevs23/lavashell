@@ -2,6 +2,7 @@
 use super::request::{DragCompletion, DragReceipt, DragStarted};
 use super::{DragGesture, DragRequest, DragSourceObserver, Error, Shared};
 use crate::surface_records::SurfaceRecords;
+use lavashell_core::FlagSet;
 use lavashell_core::geometry::Point;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{Cancellation, DragAction, TransferData, TransferId};

@@ -4,6 +4,7 @@ use crate::geometry::Axis;
 use crate::window::{
     WindowCapabilities, WindowControl, WindowRegion, WindowRequest, WindowRequestQueue, WindowState,
 };
+use lavashell_enum_values::FlagSet;
 
 const MARGIN: Dp = Dp::new(8.0);
 

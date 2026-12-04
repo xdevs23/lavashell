@@ -8,6 +8,7 @@ use crate::{
     test_error::{Required, TestError, TestResult},
     units::{Dp, DpExt, Finite, NumberError},
 };
+use lavashell_enum_values::FlagSet;
 use std::time::Duration;
 
 pub(super) fn ms(n: u64) -> Duration {

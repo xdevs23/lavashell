@@ -2,6 +2,7 @@
 use super::PresentationBackend;
 use crate::Error;
 use ash::vk;
+use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     DeviceFeature, ExtensionSet, Extensions, Instance, PhysicalDevice, Swapchain,
 };

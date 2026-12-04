@@ -3,6 +3,7 @@ use super::render_pass::{Fixture, fixture, fragment_only, mask_range};
 use super::*;
 use crate::pipeline::require_descriptor_limits;
 use crate::pipeline_cache::written_for;
+use lavashell_enum_values::FlagSet;
 use std::num::NonZeroU32;
 
 const DUAL_SOURCE_SHADER: &str = "

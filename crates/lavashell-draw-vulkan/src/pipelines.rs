@@ -16,6 +16,7 @@ use crate::records::{
 use crate::steps::Shading;
 use crate::texture_sets::{TextureSet, TextureSets};
 use lavashell_draw::{DrawError, ProgramId, ProgramLayer, RegisteredProgram};
+use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     AttachmentLayout, AttachmentLoad, ColorAttachment, ColorFormat, DescriptorBinding,
     DescriptorKind, DescriptorSetLayout, Device, GraphicsPipeline, PipelineCache, PipelineLayout,

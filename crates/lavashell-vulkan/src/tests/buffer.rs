@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::copy::{image, region, whole};
 use super::*;
+use lavashell_enum_values::FlagSet;
 use std::num::NonZeroU64;
 
 pub(super) fn host_buffer(

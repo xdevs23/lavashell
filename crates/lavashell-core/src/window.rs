@@ -2,6 +2,7 @@
 use crate::geometry::{Point, Rect};
 use crate::local::Local;
 use crate::view::Cursor;
+use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::enum_with_values;
 use lavashell_enum_values::flag_set;
 use std::cell::RefCell;
@@ -58,12 +59,10 @@ impl WindowState {
         } else {
             self.tiled
         };
-        (Edge::ALL.into_iter())
-            .filter(|&edge| !held.contains(edge))
-            .collect()
+        Edges::new((Edge::ALL.into_iter()).filter(|&edge| !held.contains(edge)))
     }
 
-    pub(crate) const fn offers(self, control: WindowControl) -> bool {
+    pub(crate) fn offers(self, control: WindowControl) -> bool {
         self.capabilities.contains(control)
     }
 }
@@ -97,7 +96,7 @@ impl ResizeEdge {
             Self::Left => &[Edge::Left],
             Self::TopLeft => &[Edge::Top, Edge::Left],
         };
-        edges.iter().copied().collect()
+        Edges::new(edges.iter().copied())
     }
 
     fn along(edges: Edges) -> Option<Self> {
@@ -114,9 +113,7 @@ impl Edges {
             (Edge::Bottom, at.y >= end.y),
             (Edge::Left, at.x < area.x),
         ];
-        (beyond.into_iter())
-            .filter_map(|(edge, beyond)| beyond.then_some(edge))
-            .collect()
+        Self::new((beyond.into_iter()).filter_map(|(edge, beyond)| beyond.then_some(edge)))
     }
 }
 

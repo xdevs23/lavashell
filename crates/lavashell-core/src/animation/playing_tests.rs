@@ -7,6 +7,7 @@ use crate::reactive::{Phase, Scope};
 use crate::scene::Affine;
 use crate::test_error::{Required, TestError, TestResult};
 use crate::units::{DpExt, Finite, NumberError};
+use lavashell_enum_values::FlagSet;
 use std::rc::Rc;
 use std::time::Duration;
 

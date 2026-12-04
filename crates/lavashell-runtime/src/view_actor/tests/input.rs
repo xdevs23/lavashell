@@ -2,6 +2,7 @@
 use super::*;
 use crate::observers::{HostKey, KeyboardFocus};
 use crate::test_host::{FIELD_VIEWPORT, field_view, focus_field};
+use lavashell_core::FlagSet;
 use lavashell_core::geometry::{Axis, Point, Viewport};
 use lavashell_core::keyboard::{Key, KeyStroke, Shortcut};
 use lavashell_core::platform::{GestureThresholds, report_gestures};

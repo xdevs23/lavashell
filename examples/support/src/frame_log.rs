@@ -2,6 +2,7 @@
 use crate::Error;
 use lavashell::frame_report::{FrameStage, FrameTiming, PresentationFlag};
 use lavashell::prelude::*;
+use lavashell_enum_values::FlagSet;
 use serde::Serialize;
 use std::{
     cell::RefCell,

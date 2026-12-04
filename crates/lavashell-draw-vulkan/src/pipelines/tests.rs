@@ -9,6 +9,7 @@ use lavashell_draw::{
     OutputColorSpace, Paint, PixelExtent, PixelRect, ProgramLayer, ReadbackRequest, RoundedRect,
     WorkingColor,
 };
+use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{DeviceFeature, Features, PipelineCache};
 use std::collections::HashSet;
 

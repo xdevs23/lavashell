@@ -3,6 +3,10 @@
 
 mod flag_set;
 
+pub use flag_set::FlagSet;
+#[doc(hidden)]
+pub use flag_set::{FlagBits, FlagStorage};
+
 #[macro_export]
 macro_rules! enum_with_values {
     (
