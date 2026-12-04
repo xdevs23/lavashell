@@ -103,6 +103,21 @@ impl MenuGroup {
         }
     }
 
+    pub(crate) const fn code(self) -> u8 {
+        match self {
+            Self::Rects => 1,
+            Self::Curves => 2,
+            Self::Shadows => 3,
+            Self::Gradients => 4,
+            Self::Clipped => 5,
+            Self::Full => 6,
+        }
+    }
+
+    pub(crate) fn of_code(code: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|menu| menu.code() == code)
+    }
+
     pub(crate) fn class_of(needs: ShaderFeatures) -> Self {
         (Self::ALL.into_iter())
             .filter(|menu| menu.group().serves(needs))

@@ -2,6 +2,8 @@
 
 mod accessibility;
 mod backend;
+mod cache_file;
+mod cache_file_writer;
 mod capability;
 mod clipboard;
 mod control;
@@ -12,8 +14,6 @@ mod input;
 mod native_window;
 mod output;
 mod panel;
-mod pipeline_cache_file;
-mod pipeline_cache_writer;
 mod platform;
 mod registered_backend;
 mod registered_display;
@@ -33,6 +33,8 @@ pub use accessibility::{AccessibilityEvent, AccessibilityRequest, tree_differenc
 #[cfg(any(test, feature = "test-support"))]
 pub use backend::NoBackend;
 pub use backend::{Backend, HeadlessRendererBackend, RendererBackend, RendererSetup};
+pub use cache_file::{CacheDirectory, CacheFile, CacheFileDefect, CacheFileError, CacheFileName};
+pub use cache_file_writer::{CacheFileWriter, CacheFileWriterStopped};
 pub use capability::Capability;
 pub use clipboard::{
     ClipboardEvent, ClipboardRequest, FormatId, ReceiveId, ReceiveRefusal, SelectionId,
@@ -55,8 +57,6 @@ pub use lavashell_renderer::SurfaceContents;
 pub use native_window::NativeDisplay;
 pub use output::{OutputEvent, OutputId};
 pub use panel::{KeyboardMode, PanelRequest};
-pub use pipeline_cache_file::{PipelineCacheFile, PipelineCacheFileDefect, PipelineCacheFileError};
-pub use pipeline_cache_writer::{PipelineCacheWriter, PipelineCacheWriterStopped};
 pub use platform::{
     Connection, HostFacts, Platform, PlatformLinks, RenderedPlatform, Reports, SurfaceAttachment,
 };

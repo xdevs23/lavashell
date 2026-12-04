@@ -9,10 +9,10 @@ const SIGNATURE: [u8; 8] = *b"PLCACHE\0";
 const FORMAT_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum PipelineCacheFileDefect {
+pub enum CacheFileDefect {
     #[error("the file ends inside its header")]
     TruncatedHeader,
-    #[error("the file does not start with the signature of a pipeline cache file")]
+    #[error("the file does not start with the signature of a cache file")]
     UnknownSignature,
     #[error("the file has format version {found}, which this build does not read")]
     UnsupportedVersion { found: u32 },
@@ -24,7 +24,7 @@ pub enum PipelineCacheFileDefect {
 
 pub(super) enum EnvelopeReadFailure {
     Io(io::Error),
-    Defect(PipelineCacheFileDefect),
+    Defect(CacheFileDefect),
 }
 
 pub(super) struct EnvelopeHeader {
@@ -50,13 +50,13 @@ impl EnvelopeHeader {
     fn read_from(reader: &mut impl Read) -> Result<Self, EnvelopeReadFailure> {
         if read_header_field(reader)? != SIGNATURE {
             return Err(EnvelopeReadFailure::Defect(
-                PipelineCacheFileDefect::UnknownSignature,
+                CacheFileDefect::UnknownSignature,
             ));
         }
         let version = u32::from_le_bytes(read_header_field(reader)?);
         if version != FORMAT_VERSION {
             return Err(EnvelopeReadFailure::Defect(
-                PipelineCacheFileDefect::UnsupportedVersion { found: version },
+                CacheFileDefect::UnsupportedVersion { found: version },
             ));
         }
         let body_checksum = u32::from_le_bytes(read_header_field(reader)?);
@@ -67,16 +67,16 @@ impl EnvelopeHeader {
         })
     }
 
-    fn verify(&self, body: &[u8]) -> Result<(), PipelineCacheFileDefect> {
+    fn verify(&self, body: &[u8]) -> Result<(), CacheFileDefect> {
         if usize::try_from(self.body_length).ok() != Some(body.len()) {
-            return Err(PipelineCacheFileDefect::BodyLengthMismatch {
+            return Err(CacheFileDefect::BodyLengthMismatch {
                 declared: self.body_length,
                 found: body.len(),
             });
         }
         let computed = crc32(body);
         if computed != self.body_checksum {
-            return Err(PipelineCacheFileDefect::ChecksumMismatch {
+            return Err(CacheFileDefect::ChecksumMismatch {
                 declared: self.body_checksum,
                 computed,
             });
@@ -100,7 +100,7 @@ fn read_header_field<const LENGTH: usize>(
     let mut field = [0; LENGTH];
     reader.read_exact(&mut field).map_err(|error| {
         if error.kind() == io::ErrorKind::UnexpectedEof {
-            EnvelopeReadFailure::Defect(PipelineCacheFileDefect::TruncatedHeader)
+            EnvelopeReadFailure::Defect(CacheFileDefect::TruncatedHeader)
         } else {
             EnvelopeReadFailure::Io(error)
         }

@@ -219,7 +219,7 @@ fn started() -> Result<RegisteredRenderer, RendererFailure> {
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Enabled,
-        pipeline_cache: None,
+        cache_directory: None,
     };
     RegisteredBackend::new(ControlsOnlyBackend, |window| window).start(&setup)
 }

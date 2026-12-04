@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_draw::GlyphPositioning;
-use lavashell_platform::{PipelineCacheFile, RendererSetup};
+use lavashell_platform::{CacheDirectory, RendererSetup};
 use lavashell_renderer::text::{
     DestinationOpacity, PixelGeometry, TextAntialiasing, TextConfiguration, TextDestination,
     TextRendering,
@@ -46,7 +46,7 @@ impl RendererChoices {
     pub fn into_setup(
         self,
         system_fonts: SystemFonts,
-        pipeline_cache: Option<PipelineCacheFile>,
+        cache_directory: Option<CacheDirectory>,
     ) -> Result<RendererSetup, FontRegistrationError> {
         Ok(RendererSetup {
             fonts: (self.register_fonts)(create_unregistered_fonts(system_fonts))?,
@@ -54,7 +54,7 @@ impl RendererChoices {
             frame_timing: self.frame_timing,
             damage: self.damage,
             packet_caching: self.packet_caching,
-            pipeline_cache,
+            cache_directory,
         })
     }
 }

@@ -39,7 +39,7 @@ impl Platform for RuntimeAosp {
             },
             clock: link.start_clock()?,
             backend: None,
-            pipeline_cache: None,
+            cache_directory: None,
             platform: Self(link),
         })
     }

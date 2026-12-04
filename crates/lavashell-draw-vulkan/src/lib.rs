@@ -56,7 +56,7 @@ use lavashell_vulkan::PipelineCache;
 use pipelines::Pipelines;
 use render_target::RenderSurface;
 use shader_groups::Partition;
-use shader_routing::ShaderRouting;
+use shader_routing::{CalibrationStore, ShaderRouting};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -77,11 +77,13 @@ impl VulkanDrawBackend {
         Ok(Self::routed(Pipelines::new(cache, programs)?, routing))
     }
 
-    pub fn calibrating_shader_groups(
+    pub(crate) fn calibrating_shader_groups(
         cache: &Arc<PipelineCache>,
         programs: &ProgramLayer,
+        store: CalibrationStore,
+        stored: Option<&[u8]>,
     ) -> Result<Self, VulkanDrawError> {
-        let routing = ShaderRouting::calibrating();
+        let routing = ShaderRouting::calibrating(store, stored);
         Ok(Self::routed(Pipelines::new(cache, programs)?, routing))
     }
 

@@ -55,9 +55,9 @@ pub(crate) enum TestError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
-    PipelineCacheFile(#[from] lavashell_platform::PipelineCacheFileError),
+    CacheFile(#[from] lavashell_platform::CacheFileError),
     #[error(transparent)]
-    PipelineCacheWriter(#[from] lavashell_platform::PipelineCacheWriterStopped),
+    CacheFileWriter(#[from] lavashell_platform::CacheFileWriterStopped),
     #[error(transparent)]
     Points(#[from] lavashell_core::shape::PointsError),
     #[error(transparent)]

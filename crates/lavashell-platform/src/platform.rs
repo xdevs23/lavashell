@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    Attach, Backend, Capability, OutputId, PipelineCacheFile, PlatformEvent, PlatformRequest,
+    Attach, Backend, CacheDirectory, Capability, OutputId, PlatformEvent, PlatformRequest,
     RendererBackend, StreamTask, SurfaceControl, TimingEvent,
 };
 use lavashell_actor::{Clock, Outlet, Receiver};
@@ -36,7 +36,7 @@ pub struct Connection<P: Platform> {
     pub backend: Option<P::Backend>,
     pub host: HostFacts,
     pub clock: Arc<dyn Clock>,
-    pub pipeline_cache: Option<PipelineCacheFile>,
+    pub cache_directory: Option<CacheDirectory>,
 }
 
 impl<P: Platform> Connection<P> {
@@ -50,7 +50,7 @@ impl<P: Platform> Connection<P> {
             backend: self.backend,
             host: self.host,
             clock: self.clock,
-            pipeline_cache: self.pipeline_cache,
+            cache_directory: self.cache_directory,
         }
     }
 }

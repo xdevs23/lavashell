@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::BackendStep;
+use crate::shader_calibration::CalibrationKey;
+use crate::shader_routing::CalibrationStore;
 use crate::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
 use ash::vk;
 use lavashell_draw::{
@@ -65,8 +67,15 @@ fn start_backend(
     };
     let cache = cache.map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?;
     match offered.get::<OfferedShaderCalibration>() {
-        Some(OfferedShaderCalibration) => {
-            VulkanDrawBackend::calibrating_shader_groups(&cache, &programs)
+        Some(calibration) => {
+            let key = CalibrationKey::of(&device.physical_device().properties());
+            let store = CalibrationStore::new(key, calibration.measured().clone());
+            VulkanDrawBackend::calibrating_shader_groups(
+                &cache,
+                &programs,
+                store,
+                calibration.stored(),
+            )
         }
         None => VulkanDrawBackend::new(&cache, &programs),
     }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::shader_groups::MenuGroups;
+use crate::shader_groups::{MenuGroup, MenuGroups};
 use crate::test_device::{DeviceTestFailure, open_test_device};
+use ash::vk;
 use lavashell_draw::{
     BackdropBlur, BlurEdgeMode, CanvasBackend, CornerRadii, DrawError, ExecutionPlan, FillRule,
     FramePlanner, FrameSession, GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind,
@@ -12,8 +13,11 @@ use lavashell_draw::{
     ReadbackRequest, RoundedRect, RoundedShadow, RunGlyph, ShadowInterior, UnitInterval,
     VectorPoint, WorkingColor, WorkingImage, WorkingPixel,
 };
+use lavashell_enum_values::FlagSet;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_vulkan::PipelineCache;
+use std::num::NonZeroU64;
+use std::time::Duration;
 
 const SIDE: u32 = 96;
 
@@ -214,6 +218,60 @@ fn working(
         .ok_or(DeviceTestFailure::Missing("working pixels"))
 }
 
+fn smaller_groups_much_faster() -> Result<CostTable, DeviceTestFailure> {
+    let mut costs = CostTable::new(NonZeroU64::try_from(65_536_u64)?);
+    for group in MenuGroup::ALL {
+        let micros = match group {
+            MenuGroup::Rects => 100,
+            MenuGroup::Curves => 250,
+            MenuGroup::Shadows | MenuGroup::Gradients => 400,
+            MenuGroup::Clipped => 600,
+            MenuGroup::Full => 1000,
+        };
+        for class in MenuGroup::ALL {
+            if group.group().serves(class.group().features()) {
+                costs.set_drawing(group, class, Duration::from_micros(micros));
+            }
+        }
+        if group != MenuGroup::Full {
+            costs.set_switching(group, Duration::ZERO);
+        }
+    }
+    Ok(costs)
+}
+
+struct StoredRouting {
+    backend: VulkanDrawBackend,
+    measured: MeasuredShaderCalibration,
+    key: CalibrationKey,
+}
+
+fn started_over(
+    record_of: impl FnOnce(vk::PhysicalDeviceProperties) -> Result<Vec<u8>, DeviceTestFailure>,
+) -> Result<StoredRouting, DeviceTestFailure> {
+    let device = open_test_device()?;
+    let properties = device.physical_device().properties();
+    let key = CalibrationKey::of(&properties);
+    let record = record_of(properties)?;
+    let measured = MeasuredShaderCalibration::default();
+    let store = CalibrationStore::new(key, measured.clone());
+    let backend = VulkanDrawBackend::calibrating_shader_groups(
+        &PipelineCache::new(&device, None)?,
+        &ProgramLayer::default(),
+        store,
+        Some(&record),
+    )?;
+    Ok(StoredRouting {
+        backend,
+        measured,
+        key,
+    })
+}
+
+fn calibration_of(backend: &mut VulkanDrawBackend) -> Option<&mut CalibrationState> {
+    (backend.resources.routing.calibration.as_mut()).map(|calibration| &mut calibration.state)
+}
+
 #[test]
 fn every_menu_partition_draws_the_working_pixels_the_full_group_draws()
 -> Result<(), DeviceTestFailure> {
@@ -230,17 +288,129 @@ fn every_menu_partition_draws_the_working_pixels_the_full_group_draws()
     Ok(())
 }
 
-fn calibration_of(backend: &mut VulkanDrawBackend) -> Option<&mut CalibrationState> {
-    (backend.resources.routing.calibration.as_mut()).map(|calibration| &mut calibration.state)
+#[test]
+fn a_stored_calibration_routes_the_first_frame_by_its_partition_without_probing()
+-> Result<(), DeviceTestFailure> {
+    let members = MenuGroups::new([MenuGroup::Rects, MenuGroup::Curves, MenuGroup::Full]);
+    let mut stored = started_over(|properties| {
+        Ok(StoredCalibration::encode(
+            &smaller_groups_much_faster()?,
+            members,
+            &CalibrationKey::of(&properties),
+        )?)
+    })?;
+    assert_eq!(
+        stored.backend.resources.routing.partition.members(),
+        members
+    );
+    let _drawn_pixels_are_not_the_subject = working(&mut stored.backend, &every_class_scene()?)?;
+    assert!(matches!(
+        calibration_of(&mut stored.backend),
+        Some(CalibrationState::Calibrated { link: None, .. })
+    ));
+    assert_eq!(stored.measured.take(), None);
+    Ok(())
 }
 
 #[test]
-fn a_calibrating_backend_draws_its_first_frame_with_the_full_group_and_then_starts_probing()
+fn a_calibration_stored_by_another_driver_is_measured_again_from_the_full_group_after_one_frame()
+-> Result<(), DeviceTestFailure> {
+    let mut stored = started_over(|properties| {
+        let another_driver = vk::PhysicalDeviceProperties {
+            driver_version: properties.driver_version.wrapping_add(1),
+            ..properties
+        };
+        Ok(StoredCalibration::encode(
+            &smaller_groups_much_faster()?,
+            MenuGroups::new(MenuGroup::ALL),
+            &CalibrationKey::of(&another_driver),
+        )?)
+    })?;
+    assert_eq!(
+        *stored.backend.resources.routing.partition,
+        Partition::full()
+    );
+    assert!(matches!(
+        calibration_of(&mut stored.backend),
+        Some(CalibrationState::BeforeTheFirstFrame)
+    ));
+    let _drawn_pixels_are_not_the_subject = working(&mut stored.backend, &every_class_scene()?)?;
+    assert!(matches!(
+        calibration_of(&mut stored.backend),
+        Some(CalibrationState::Probing(ProbeLink {
+            handle: Some(_),
+            ..
+        }))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_cheaper_partition_found_by_an_evaluation_is_prebuilt_by_the_worker_into_the_renderer_cache_and_routes_the_next_frame()
+-> Result<(), DeviceTestFailure> {
+    let costs = smaller_groups_much_faster()?;
+    let mut stored = started_over(|properties| {
+        Ok(StoredCalibration::encode(
+            &costs,
+            MenuGroups::new([MenuGroup::Full]),
+            &CalibrationKey::of(&properties),
+        )?)
+    })?;
+    let plan = every_class_scene()?;
+    let full = working(&mut stored.backend, &plan)?;
+    for _ in 1..FRAMES_BETWEEN_EVALUATIONS {
+        let _unread = drawn(&mut stored.backend, &plan, ReadbackRequest::None)?;
+    }
+    let renderer_cache = Arc::clone(stored.backend.resources.pipelines.cache());
+    let built_by_the_renderer = renderer_cache.pipelines_built();
+    let Some(CalibrationState::Calibrated {
+        link: Some(link),
+        awaits_prebuilt: true,
+        ..
+    }) = calibration_of(&mut stored.backend)
+    else {
+        return Err(DeviceTestFailure::Missing("a prebuild request"));
+    };
+    link.join();
+    let built_by_the_worker = link.built_pipelines.cache().pipelines_built();
+    assert_ne!(built_by_the_worker, 0);
+    assert_eq!(renderer_cache.pipelines_built(), built_by_the_renderer);
+    assert_eq!(
+        *stored.backend.resources.routing.partition,
+        Partition::full()
+    );
+    assert_eq!(working(&mut stored.backend, &plan)?, full);
+    assert_eq!(
+        renderer_cache.pipelines_built(),
+        built_by_the_renderer + built_by_the_worker
+    );
+    let routed = Arc::clone(&stored.backend.resources.routing.partition);
+    assert_ne!(*routed, Partition::full());
+    let published = stored.measured.take();
+    let restored =
+        (published.as_deref()).map(|record| StoredCalibration::decode(record, &stored.key));
+    assert_eq!(
+        restored,
+        Some(Ok(StoredCalibration {
+            costs,
+            members: routed.members()
+        }))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_backend_without_a_stored_calibration_draws_its_first_frame_with_the_full_group_and_then_probes()
 -> Result<(), DeviceTestFailure> {
     let device = open_test_device()?;
-    let cache = PipelineCache::new(&device, None)?;
-    let mut backend =
-        VulkanDrawBackend::calibrating_shader_groups(&cache, &ProgramLayer::default())?;
+    let key = CalibrationKey::of(&device.physical_device().properties());
+    let store = CalibrationStore::new(key, MeasuredShaderCalibration::default());
+    let mut backend = VulkanDrawBackend::calibrating_shader_groups(
+        &PipelineCache::new(&device, None)?,
+        &ProgramLayer::default(),
+        store,
+        None,
+    )?;
     assert_eq!(*backend.resources.routing.partition, Partition::full());
     assert!(matches!(
         calibration_of(&mut backend),

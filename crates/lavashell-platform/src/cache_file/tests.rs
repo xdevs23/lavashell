@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    PipelineCacheFile, PipelineCacheFileDefect, PipelineCacheFileError, create_unclaimed_partial,
-    user_cache_directory,
+    CacheDirectory, CacheFile, CacheFileDefect, CacheFileError, CacheFileName,
+    create_unclaimed_partial, user_cache_directory,
 };
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::ffi::OsString;
@@ -10,32 +10,31 @@ use std::path::PathBuf;
 #[derive(Debug, thiserror::Error)]
 enum TestError {
     #[error(transparent)]
-    File(#[from] PipelineCacheFileError),
+    File(#[from] CacheFileError),
     #[error(transparent)]
     Directory(#[from] std::io::Error),
     #[error("a writing thread panicked")]
     WriterPanicked,
 }
 
-fn defect_of(file: &PipelineCacheFile) -> Option<PipelineCacheFileDefect> {
+fn defect_of(file: &CacheFile) -> Option<CacheFileDefect> {
     match file.read() {
-        Err(PipelineCacheFileError::Corrupted { defect, .. }) => Some(defect),
+        Err(CacheFileError::Corrupted { defect, .. }) => Some(defect),
         _ => None,
     }
 }
 
-fn file_holding(
-    directory: &tempfile::TempDir,
-    stored: &[u8],
-) -> Result<PipelineCacheFile, TestError> {
-    let file = PipelineCacheFile::in_directory(directory.path().to_path_buf());
+fn file_holding(directory: &tempfile::TempDir, stored: &[u8]) -> Result<CacheFile, TestError> {
+    let file = CacheDirectory::in_directory(directory.path().to_path_buf())
+        .file(CacheFileName::PipelineCache);
     std::fs::write(file.path(), stored)?;
     Ok(file)
 }
 
 fn sealed(body: &[u8]) -> Result<Vec<u8>, TestError> {
     let directory = tempfile::tempdir()?;
-    let file = PipelineCacheFile::in_directory(directory.path().to_path_buf());
+    let file = CacheDirectory::in_directory(directory.path().to_path_buf())
+        .file(CacheFileName::PipelineCache);
     file.replace(body)?;
     Ok(std::fs::read(file.path())?)
 }
@@ -43,7 +42,8 @@ fn sealed(body: &[u8]) -> Result<Vec<u8>, TestError> {
 #[test]
 fn bytes_replaced_into_a_cache_file_read_back_unchanged() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
-    let file = PipelineCacheFile::in_directory(directory.path().join("nested"));
+    let file = CacheDirectory::in_directory(directory.path().join("nested"))
+        .file(CacheFileName::PipelineCache);
     assert_eq!(file.read()?, None);
     file.replace(&[1, 2, 3])?;
     file.replace(&[4, 5])?;
@@ -85,7 +85,7 @@ fn a_cache_file_with_a_flipped_body_bit_fails_its_checksum() -> Result<(), TestE
     let file = file_holding(&directory, &stored)?;
     assert!(matches!(
         defect_of(&file),
-        Some(PipelineCacheFileDefect::ChecksumMismatch { .. })
+        Some(CacheFileDefect::ChecksumMismatch { .. })
     ));
     Ok(())
 }
@@ -106,15 +106,12 @@ fn a_cache_file_cut_inside_its_header_or_body_names_where_it_ends() -> Result<()
     let stored = sealed(&[7; 9])?;
     let directory = tempfile::tempdir()?;
     let empty = file_holding(&directory, &[])?;
-    assert_eq!(
-        defect_of(&empty),
-        Some(PipelineCacheFileDefect::TruncatedHeader)
-    );
+    assert_eq!(defect_of(&empty), Some(CacheFileDefect::TruncatedHeader));
     let without_last_byte = stored.split_last().map_or(&[][..], |(_, kept)| kept);
     let body_cut = file_holding(&directory, without_last_byte)?;
     assert_eq!(
         defect_of(&body_cut),
-        Some(PipelineCacheFileDefect::BodyLengthMismatch {
+        Some(CacheFileDefect::BodyLengthMismatch {
             declared: 9,
             found: 8
         })
@@ -126,10 +123,7 @@ fn a_cache_file_cut_inside_its_header_or_body_names_where_it_ends() -> Result<()
 fn a_cache_file_of_bytes_written_without_a_header_is_read_as_corrupted() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let file = file_holding(&directory, b"a pipeline cache written without a header")?;
-    assert_eq!(
-        defect_of(&file),
-        Some(PipelineCacheFileDefect::UnknownSignature)
-    );
+    assert_eq!(defect_of(&file), Some(CacheFileDefect::UnknownSignature));
     Ok(())
 }
 
@@ -145,7 +139,8 @@ fn a_corrupted_cache_file_asks_for_nothing_because_the_app_rebuilds_it() -> Resu
 #[test]
 fn concurrent_replacements_in_one_process_leave_one_whole_cache_file() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
-    let file = PipelineCacheFile::in_directory(directory.path().join("cache"));
+    let file = CacheDirectory::in_directory(directory.path().join("cache"))
+        .file(CacheFileName::PipelineCache);
     let bodies: Vec<Vec<u8>> = (0..8_u8).map(|writer| vec![writer; 4096]).collect();
     let outcomes = std::thread::scope(|scope| {
         let writers: Vec<_> = (bodies.iter())
@@ -196,10 +191,11 @@ fn a_cache_file_whose_directory_cannot_be_made_fails_to_write() -> Result<(), Te
     let directory = tempfile::tempdir()?;
     let blocking_file = directory.path().join("taken");
     std::fs::write(&blocking_file, b"not a directory")?;
-    let unwritable = PipelineCacheFile::in_directory(blocking_file.join("cache"));
+    let unwritable = CacheDirectory::in_directory(blocking_file.join("cache"))
+        .file(CacheFileName::PipelineCache);
     assert!(matches!(
         unwritable.replace(&[1]),
-        Err(PipelineCacheFileError::Write { .. })
+        Err(CacheFileError::Write { .. })
     ));
     Ok(())
 }

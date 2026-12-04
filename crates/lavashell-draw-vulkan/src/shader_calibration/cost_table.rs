@@ -32,6 +32,30 @@ impl CostTable {
         let _measured_once = self.switching.insert(group, time);
     }
 
+    pub(crate) const fn probe_pixels(&self) -> NonZeroU64 {
+        self.probe_pixels
+    }
+
+    pub(crate) fn drawing(&self) -> impl Iterator<Item = (MenuGroup, MenuGroup, Duration)> + '_ {
+        (MenuGroup::ALL.into_iter()).flat_map(move |group| {
+            (MenuGroup::ALL.into_iter())
+                .filter_map(move |class| Some((group, class, self.drawing_of(group, class)?)))
+        })
+    }
+
+    pub(crate) fn switching(&self) -> impl Iterator<Item = (MenuGroup, Duration)> + '_ {
+        (MenuGroup::ALL.into_iter()).filter_map(|group| Some((group, self.switching_of(group)?)))
+    }
+
+    pub(crate) fn prices_every_served_class(&self) -> bool {
+        MenuGroup::ALL.into_iter().all(|group| {
+            let switches_priced = group == MenuGroup::Full || self.switching_of(group).is_some();
+            let served = (MenuGroup::ALL.into_iter())
+                .filter(|class| group.group().serves(class.group().features()));
+            switches_priced && { served }.all(|class| self.drawing_of(group, class).is_some())
+        })
+    }
+
     pub(crate) fn drawing_of(&self, group: MenuGroup, class: MenuGroup) -> Option<Duration> {
         self.drawing.get(&(group, class)).copied()
     }

@@ -213,7 +213,7 @@ impl Platform for DrawnAosp {
             },
             clock: link.start_clock()?,
             backend: Some(DrawingBackend(drawn_into)),
-            pipeline_cache: None,
+            cache_directory: None,
             platform: Self {
                 link,
                 display_frames,

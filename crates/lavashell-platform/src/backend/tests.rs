@@ -21,7 +21,7 @@ fn a_painter_of_a_setup_shapes_text_as_its_setup_says() -> Result<(), lavashell_
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Disabled,
-        pipeline_cache: None,
+        cache_directory: None,
     };
     let mut registered = Store::default();
     lavashell_renderer::register::register(&mut registered);

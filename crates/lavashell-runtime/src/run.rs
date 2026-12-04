@@ -223,7 +223,7 @@ pub(crate) fn drive<P: RenderedPlatform>(
         backend: connection.backend.map(configure_backend),
         host: connection.host,
         clock: Arc::clone(&clock),
-        pipeline_cache: connection.pipeline_cache,
+        cache_directory: connection.cache_directory,
     };
     let mut view =
         ViewActor::<P>::start(setup, system_fonts, &offered, connected, requests, &inbox)?;

@@ -96,7 +96,7 @@ fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Enabled,
-        pipeline_cache: None,
+        cache_directory: None,
     };
     let mut renderer: HostRenderer<RefusingFirstPixels> = backend.start(&setup)?;
     renderer.attach(Attach {

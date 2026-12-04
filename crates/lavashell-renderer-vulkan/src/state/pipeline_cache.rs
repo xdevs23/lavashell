@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_error_chain::message_chain;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{PipelineCacheFile, PipelineCacheFileError, PipelineCacheWriter};
+use lavashell_platform::{CacheFile, CacheFileError, CacheFileWriter};
 use lavashell_store::Store;
 use lavashell_vulkan::{Device, OfferedPipelineCache, PipelineCache};
 use std::sync::Arc;
 
 pub(super) struct StoredPipelineCache {
-    file: PipelineCacheFile,
+    file: CacheFile,
     bytes: Option<Vec<u8>>,
 }
 
 pub(super) struct PersistedPipelineCache {
     cache: Arc<PipelineCache>,
-    writer: PipelineCacheWriter,
+    writer: CacheFileWriter,
     pipelines_at_last_attempt: u64,
     pipelines_handed_to_writer: u64,
 }
 
 impl StoredPipelineCache {
-    pub(super) fn read(file: PipelineCacheFile) -> Self {
+    pub(super) fn read(file: CacheFile) -> Self {
         let bytes = file.read().unwrap_or_else(|failure| {
             log::warn!(
                 "the pipeline cache file cannot be used, so the renderer builds its GPU pipelines \
@@ -57,7 +57,7 @@ impl StoredPipelineCache {
                 return None;
             }
         };
-        match PipelineCacheWriter::start(self.file, self.bytes, warn_of_failed_write) {
+        match CacheFileWriter::start(self.file, self.bytes, warn_of_failed_write) {
             Ok(writer) => Some(PersistedPipelineCache {
                 cache,
                 writer,
@@ -78,7 +78,7 @@ impl StoredPipelineCache {
     }
 }
 
-fn warn_of_failed_write(failure: PipelineCacheFileError) {
+fn warn_of_failed_write(failure: CacheFileError) {
     let next_step = failure.next_step();
     log::warn!(
         "the pipeline cache file cannot be written, so the app builds its GPU pipelines anew at \
@@ -100,7 +100,7 @@ impl PersistedPipelineCache {
     #[cfg(test)]
     pub(super) fn wait_until_written(
         &self,
-    ) -> Result<(), lavashell_platform::PipelineCacheWriterStopped> {
+    ) -> Result<(), lavashell_platform::CacheFileWriterStopped> {
         self.writer.wait_until_written()
     }
 

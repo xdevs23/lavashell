@@ -3,6 +3,7 @@ mod error;
 mod pipeline_cache;
 mod present;
 mod scene_source;
+mod shader_calibration;
 mod targets;
 #[cfg(test)]
 mod tests;
@@ -17,7 +18,7 @@ use lavashell_core::prelude::{OutputInfo, OutputRequest, ScaledViewport, SceneSn
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::{PathData, select_backend};
 use lavashell_platform::{
-    Attach, CommitOutcome, Drawn, PresentFrame, Reattach, RendererSetup, StreamTask,
+    Attach, CacheFileName, CommitOutcome, Drawn, PresentFrame, Reattach, RendererSetup, StreamTask,
     SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::{DamageMode, Painter, StreamBackend};
@@ -26,6 +27,7 @@ use lavashell_vulkan::{OfferedDevice, OfferedShaderCalibration};
 use pipeline_cache::{PersistedPipelineCache, StoredPipelineCache};
 use present::FrameInputs;
 use scene_source::SceneImages;
+use shader_calibration::{PersistedShaderCalibration, StoredShaderCalibration};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::mem;
@@ -44,6 +46,7 @@ pub struct RendererState<C: SurfaceControl, S = NoStreams> {
     streams: S,
     damage: DamageMode,
     pipeline_cache: Option<PersistedPipelineCache>,
+    shader_calibration: Option<PersistedShaderCalibration>,
 }
 
 impl<C: SurfaceControl> RendererState<C> {
@@ -75,14 +78,26 @@ impl<C: SurfaceControl, S: StreamBackend<Gpu = VulkanRenderer, Import = ForeignI
             .map_err(StateError::CreatePainter)?;
         let mut offered = Store::default();
         offered.layer(|layer: &mut OfferedDevice| layer.offer(Arc::clone(gpu.device())));
-        offered.layer(|OfferedShaderCalibration: &mut OfferedShaderCalibration| {});
-        let stored = (setup.pipeline_cache.clone()).map(StoredPipelineCache::read);
+        let cache_directory = setup.cache_directory.as_ref();
+        let calibration = cache_directory.map(|directory| {
+            StoredShaderCalibration::read(directory.file(CacheFileName::ShaderCalibration))
+        });
+        offered.layer(|layer: &mut OfferedShaderCalibration| {
+            if let Some(calibration) = &calibration {
+                calibration.offer(layer);
+            }
+        });
+        let stored = cache_directory.map(|directory| {
+            StoredPipelineCache::read(directory.file(CacheFileName::PipelineCache))
+        });
         if let Some(stored) = &stored {
             stored.offer(&mut offered);
         }
         let selected = select_backend::<PresentingBackend>(registered, &offered)
             .map_err(StateError::SelectDrawBackend)?;
         let pipeline_cache = stored.and_then(|stored| stored.open(&offered, gpu.device()));
+        let shader_calibration = (calibration.zip(offered.get::<OfferedShaderCalibration>()))
+            .and_then(|(calibration, offered)| calibration.open(offered));
         painter.time_passes_on(selected.value.pass_timing());
         let streams = streams(&gpu).map_err(StartError::Streams)?;
         Ok(Self {
@@ -94,6 +109,7 @@ impl<C: SurfaceControl, S: StreamBackend<Gpu = VulkanRenderer, Import = ForeignI
             streams,
             damage: setup.damage,
             pipeline_cache,
+            shader_calibration,
         })
     }
 
@@ -242,6 +258,7 @@ impl<C: SurfaceControl, S: RendererStreams> SurfaceRenderer<C, VulkanWindow, S>
             gpu,
             streams,
             pipeline_cache,
+            shader_calibration,
             ..
         } = self;
         let attached = attached_mut(surfaces, surface)?;
@@ -258,6 +275,9 @@ impl<C: SurfaceControl, S: RendererStreams> SurfaceRenderer<C, VulkanWindow, S>
         });
         if let Some(cache) = pipeline_cache {
             cache.flush();
+        }
+        if let Some(calibration) = shader_calibration {
+            calibration.flush();
         }
         DrawError::combine(drawn, streams)
     }

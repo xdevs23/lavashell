@@ -142,7 +142,7 @@ pub(crate) fn renderer_setup() -> RendererSetup {
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Enabled,
-        pipeline_cache: None,
+        cache_directory: None,
     }
 }
 
@@ -354,7 +354,7 @@ impl Platform for StandIn {
                 backend,
                 host,
                 clock: Arc::new(SystemClock::start()),
-                pipeline_cache: None,
+                cache_directory: None,
             }),
             Scenario::Unreachable => Err(StandInError::Unreachable),
         }

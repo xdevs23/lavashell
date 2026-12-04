@@ -109,7 +109,7 @@ pub use shader::{
     CombineSamplerError, ImageSamplerPair, PairRole, ResourceSlot, ShaderError, ShaderModule,
     ShaderStage, ShaderStages, ValidatedShaderWords,
 };
-pub use shader_calibration::OfferedShaderCalibration;
+pub use shader_calibration::{MeasuredShaderCalibration, OfferedShaderCalibration};
 pub use signaled_semaphore::SignaledSemaphore;
 #[cfg(any(test, feature = "test-support"))]
 pub use spirv_val::{SpirvValError, validate_with_spirv_val};

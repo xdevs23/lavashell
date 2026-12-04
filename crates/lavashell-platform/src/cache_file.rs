@@ -9,43 +9,54 @@ use std::num::TryFromIntError;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use envelope::PipelineCacheFileDefect;
+pub use envelope::CacheFileDefect;
 
 mod envelope;
 
 const APPLICATION_DIRECTORY: &str = "lavashell";
-const FILE_NAME: &str = "pipeline-cache";
 
 static PARTIAL_FILES_NAMED: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PipelineCacheFile {
+pub struct CacheDirectory {
     directory: PathBuf,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheFileName {
+    PipelineCache,
+    ShaderCalibration,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CacheFile {
+    directory: PathBuf,
+    name: CacheFileName,
+}
+
 #[derive(Debug, thiserror::Error)]
-pub enum PipelineCacheFileError {
-    #[error("cannot read the pipeline cache at {path:?}")]
+pub enum CacheFileError {
+    #[error("cannot read the cache file at {path:?}")]
     Read {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("the pipeline cache at {path:?} is corrupted")]
+    #[error("the cache file at {path:?} is corrupted")]
     Corrupted {
         path: PathBuf,
         #[source]
-        defect: PipelineCacheFileDefect,
+        defect: CacheFileDefect,
     },
-    #[error("the pipeline cache for {path:?} is too large to record its length")]
+    #[error("the cache file for {path:?} is too large to record its length")]
     Oversized {
         path: PathBuf,
         #[source]
         source: TryFromIntError,
     },
-    #[error("this process has named every partial pipeline cache file it can in {directory:?}")]
+    #[error("this process has named every partial cache file it can in {directory:?}")]
     PartialNamesExhausted { directory: PathBuf },
-    #[error("cannot write the pipeline cache at {path:?}")]
+    #[error("cannot write the cache file at {path:?}")]
     Write {
         path: PathBuf,
         #[source]
@@ -53,7 +64,7 @@ pub enum PipelineCacheFileError {
     },
 }
 
-impl NamesNextStep for PipelineCacheFileError {
+impl NamesNextStep for CacheFileError {
     fn next_step(&self) -> NextStep {
         match self {
             Self::Read { .. } | Self::Write { .. } => NextStep::RepairTheCacheDirectory,
@@ -65,7 +76,7 @@ impl NamesNextStep for PipelineCacheFileError {
     }
 }
 
-impl PipelineCacheFile {
+impl CacheDirectory {
     #[must_use]
     pub const fn in_directory(directory: PathBuf) -> Self {
         Self { directory }
@@ -78,44 +89,60 @@ impl PipelineCacheFile {
     }
 
     #[must_use]
+    pub fn file(&self, name: CacheFileName) -> CacheFile {
+        CacheFile {
+            directory: self.directory.clone(),
+            name,
+        }
+    }
+}
+
+impl CacheFileName {
+    const fn file_name(self) -> &'static str {
+        match self {
+            Self::PipelineCache => "pipeline-cache",
+            Self::ShaderCalibration => "shader-calibration",
+        }
+    }
+}
+
+impl CacheFile {
+    #[must_use]
     pub fn path(&self) -> PathBuf {
-        self.directory.join(FILE_NAME)
+        self.directory.join(self.name.file_name())
     }
 
-    pub fn read(&self) -> Result<Option<Vec<u8>>, PipelineCacheFileError> {
+    pub fn read(&self) -> Result<Option<Vec<u8>>, CacheFileError> {
         let path = self.path();
         let file = match File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => return Err(PipelineCacheFileError::Read { path, source }),
+            Err(source) => return Err(CacheFileError::Read { path, source }),
         };
         match read_verified_body(&mut BufReader::new(file)) {
             Ok(body) => Ok(Some(body)),
-            Err(EnvelopeReadFailure::Io(source)) => {
-                Err(PipelineCacheFileError::Read { path, source })
-            }
+            Err(EnvelopeReadFailure::Io(source)) => Err(CacheFileError::Read { path, source }),
             Err(EnvelopeReadFailure::Defect(defect)) => {
-                Err(PipelineCacheFileError::Corrupted { path, defect })
+                Err(CacheFileError::Corrupted { path, defect })
             }
         }
     }
 
-    pub fn replace(&self, body: &[u8]) -> Result<(), PipelineCacheFileError> {
+    pub fn replace(&self, body: &[u8]) -> Result<(), CacheFileError> {
         let path = self.path();
-        let header = EnvelopeHeader::describing(body).map_err(|source| {
-            PipelineCacheFileError::Oversized {
+        let header =
+            EnvelopeHeader::describing(body).map_err(|source| CacheFileError::Oversized {
                 path: path.clone(),
                 source,
-            }
-        })?;
-        let write_failed = |source| PipelineCacheFileError::Write {
+            })?;
+        let write_failed = |source| CacheFileError::Write {
             path: path.clone(),
             source,
         };
         fs::create_dir_all(&self.directory).map_err(write_failed)?;
         let partial = create_unclaimed_partial(self.partial_names())
             .map_err(write_failed)?
-            .ok_or_else(|| PipelineCacheFileError::PartialNamesExhausted {
+            .ok_or_else(|| CacheFileError::PartialNamesExhausted {
                 directory: self.directory.clone(),
             })?;
         let written = write_through(partial.file, &partial.path, &path, &header, body);
@@ -133,7 +160,10 @@ impl PipelineCacheFile {
             }))
             .ok()
         })
-        .map(move |number| (self.directory).join(format!("{FILE_NAME}.{process}.{number}.partial")))
+        .map(move |number| {
+            let name = self.name.file_name();
+            (self.directory).join(format!("{name}.{process}.{number}.partial"))
+        })
     }
 }
 

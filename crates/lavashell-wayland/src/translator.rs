@@ -38,7 +38,7 @@ use crate::wayland_display::WaylandDisplay;
 use lavashell_actor::SystemClock;
 use lavashell_error_chain::message_chain;
 use lavashell_platform::{
-    Capability, HostFacts, NativeDisplay, PipelineCacheFile, Platform, PlatformLinks,
+    CacheDirectory, Capability, HostFacts, NativeDisplay, Platform, PlatformLinks,
     RegisteredBackend, Reports,
 };
 use lavashell_renderer::select_renderer;
@@ -129,7 +129,7 @@ impl Platform for Wayland {
             backend: Some(backend),
             host,
             clock: Arc::new(SystemClock::start()),
-            pipeline_cache: PipelineCacheFile::in_user_cache(),
+            cache_directory: CacheDirectory::in_user_cache(),
         })
     }
 
