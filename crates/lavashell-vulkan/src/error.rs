@@ -59,6 +59,8 @@ pub enum Error {
     CreatePipelineCache(#[source] vk::Result),
     #[error("cannot read the bytes of a pipeline cache")]
     PipelineCacheData(#[source] vk::Result),
+    #[error("cannot merge the pipelines of a copied pipeline cache into its original")]
+    MergePipelineCaches(#[source] vk::Result),
     #[error("cannot export a sync fd of a semaphore")]
     ExportSemaphore(#[source] vk::Result),
     #[error("cannot submit to the queue")]
@@ -251,6 +253,7 @@ impl NamesNextStep for Error {
             | Self::CreatePipelineCache(result)
             | Self::CreateDebugMessenger(result)
             | Self::PipelineCacheData(result)
+            | Self::MergePipelineCaches(result)
             | Self::ExportSemaphore(result)
             | Self::Submit(result)
             | Self::CreateCommandPool(result)

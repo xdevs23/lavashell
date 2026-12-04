@@ -13,6 +13,7 @@ use crate::programs::{
 use crate::records::{
     BlurConstants, DecodeConstants, DrawConstants, EncodeConstants, LevelConstants,
 };
+use crate::shader_groups::ShaderGroup;
 use crate::steps::Shading;
 use crate::texture_sets::{TextureSet, TextureSets};
 use lavashell_draw::{DrawError, ProgramId, ProgramLayer, RegisteredProgram};
@@ -26,6 +27,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub(crate) const WORKING_FORMAT: ColorFormat = ColorFormat::R16G16B16A16Sfloat;
 pub(crate) const BLUR_FORMAT: ColorFormat = ColorFormat::R32G32B32A32Sfloat;
@@ -38,7 +40,7 @@ pub(crate) const IMAGE_BINDING: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PipelineKey {
-    Draw(Brushing, BlendRoute),
+    Draw(Brushing, BlendRoute, ShaderGroup),
     Program(ProgramId, ProgramBrushing),
     External(ExternalRoute),
     Blur(BlurStep),
@@ -74,8 +76,7 @@ struct PipelineLayouts {
     levels: Arc<PipelineLayout>,
 }
 
-pub(crate) struct Pipelines {
-    cache: Arc<PipelineCache>,
+pub(crate) struct PipelineShapes {
     pub(crate) sets: SetLayouts,
     pub(crate) working: RenderPasses,
     pub(crate) blur_pass: Arc<RenderPass>,
@@ -83,16 +84,22 @@ pub(crate) struct Pipelines {
     pub(crate) dual_source: DualSourceBlending,
     draw_constants: Vec<PushConstantRange>,
     layouts: PipelineLayouts,
+}
+
+pub(crate) struct Pipelines {
+    cache: Arc<PipelineCache>,
+    shapes: Arc<PipelineShapes>,
     external: ExternalLayouts,
     registered: HashMap<ProgramId, Arc<ValidatedProgram>>,
     modules: HashMap<ShaderProgram, ProgramModules>,
+    building: Duration,
     built: HashMap<PipelineKey, Arc<GraphicsPipeline>>,
 }
 
 impl PipelineKey {
     pub(crate) const fn of_run(shading: Shading, route: BlendRoute) -> Self {
         match shading {
-            Shading::Built(brushing) => Self::Draw(brushing, route),
+            Shading::Built(brushing, group) => Self::Draw(brushing, route, group),
             Shading::Program(program, brushing) => Self::Program(program, brushing),
             Shading::External(brushing, sampling) => Self::External((brushing, sampling, route)),
         }
@@ -100,7 +107,7 @@ impl PipelineKey {
 
     const fn program(self) -> ShaderProgram {
         match self {
-            Self::Draw(..) => ShaderProgram::Draw,
+            Self::Draw(_, _, group) => ShaderProgram::Draw(group),
             Self::Program(program, _) => ShaderProgram::Registered(program),
             Self::External(_) => ShaderProgram::External,
             Self::Blur(_) => ShaderProgram::Blur,
@@ -113,7 +120,7 @@ impl PipelineKey {
 
     fn fragment_entry(self, dual_source: DualSourceBlending) -> &'static str {
         match self {
-            Self::Draw(brushing, route) => brushing.fragment_entry(route),
+            Self::Draw(brushing, route, _) => brushing.fragment_entry(route),
             Self::Program(_, brushing) => brushing.fragment_entry(brushing.route(dual_source)),
             Self::External((brushing, _, route)) => brushing.fragment_entry(route),
             Self::Blur(step) => step.fragment_entry(),
@@ -248,13 +255,12 @@ impl PipelineLayouts {
     }
 }
 
-fn modules_of(
-    cache: &PipelineCache,
+fn words_of(
     program: ShaderProgram,
     registered: &HashMap<ProgramId, Arc<ValidatedProgram>>,
-) -> Result<ProgramModules, DrawError> {
-    let words = match program {
-        ShaderProgram::Draw => ProgramWords::Separate(Program::parse_draw()?),
+) -> Result<ProgramWords, DrawError> {
+    Ok(match program {
+        ShaderProgram::Draw(group) => ProgramWords::Separate(Program::parse_draw(group)?),
         ShaderProgram::Blur => ProgramWords::Separate(Program::parse_blur()?),
         ShaderProgram::Encode => ProgramWords::Separate(Program::parse_encode()?),
         ShaderProgram::Decode => ProgramWords::Separate(Program::parse_decode()?),
@@ -266,8 +272,18 @@ fn modules_of(
         ShaderProgram::Registered(id) => ProgramWords::Validated(Arc::clone(
             (registered.get(&id)).ok_or(DrawError::UnregisteredProgram { program: id })?,
         )),
-    };
-    Ok(ProgramModules::new(cache, words)?)
+    })
+}
+
+fn compiled(
+    modules: &mut HashMap<ShaderProgram, ProgramModules>,
+    program: ShaderProgram,
+    compile: impl FnOnce() -> Result<ProgramModules, DrawError>,
+) -> Result<&mut ProgramModules, DrawError> {
+    Ok(match modules.entry(program) {
+        Entry::Occupied(compiled) => compiled.into_mut(),
+        Entry::Vacant(missing) => missing.insert(compile()?),
+    })
 }
 
 fn validate_registered(
@@ -301,43 +317,75 @@ fn validate_registered(
     ))
 }
 
-impl Pipelines {
-    pub(crate) fn new(
-        cache: &Arc<PipelineCache>,
-        programs: &ProgramLayer,
-    ) -> Result<Self, VulkanDrawError> {
-        let device = cache.device();
+impl PipelineShapes {
+    pub(crate) fn new(device: &Arc<Device>) -> Result<Self, VulkanDrawError> {
         let sets = SetLayouts::new(device)?;
         let draw_constants = vec![PushConstantRange {
             stages: ShaderStages::new(ShaderStage::ALL),
             offset: 0,
             size: constant_bytes::<DrawConstants>()?,
         }];
-        let dual_source = DualSourceBlending::of(device);
-        let layouts = PipelineLayouts::new(device, &sets, &draw_constants)?;
-        let registered = (programs.programs())
-            .map(|(id, registered)| {
-                let validated = validate_registered(&layouts.draws, dual_source, id, registered)?;
-                Ok((id, Arc::new(validated)))
-            })
-            .collect::<Result<_, VulkanDrawError>>()?;
         Ok(Self {
-            cache: Arc::clone(cache),
             working: RenderPasses {
                 loading: render_pass(device, WORKING_FORMAT, AttachmentLoad::Load)?,
                 clearing: render_pass(device, WORKING_FORMAT, AttachmentLoad::Clear)?,
             },
             blur_pass: render_pass(device, BLUR_FORMAT, AttachmentLoad::DontCare)?,
             level_pass: render_pass(device, LEVEL_FORMAT, AttachmentLoad::DontCare)?,
-            dual_source,
-            layouts,
+            dual_source: DualSourceBlending::of(device),
+            layouts: PipelineLayouts::new(device, &sets, &draw_constants)?,
             sets,
             draw_constants,
+        })
+    }
+}
+
+impl Pipelines {
+    pub(crate) fn new(
+        cache: &Arc<PipelineCache>,
+        programs: &ProgramLayer,
+    ) -> Result<Self, VulkanDrawError> {
+        let shapes = PipelineShapes::new(cache.device())?;
+        let registered = (programs.programs())
+            .map(|(id, registered)| {
+                let draws = &shapes.layouts.draws;
+                let validated = validate_registered(draws, shapes.dual_source, id, registered)?;
+                Ok((id, Arc::new(validated)))
+            })
+            .collect::<Result<_, VulkanDrawError>>()?;
+        Ok(Self::with_shapes(cache, Arc::new(shapes), registered))
+    }
+
+    pub(crate) fn sharing_shapes(&self, cache: &Arc<PipelineCache>) -> Self {
+        Self::with_shapes(cache, Arc::clone(&self.shapes), HashMap::new())
+    }
+
+    pub(crate) const fn cache(&self) -> &Arc<PipelineCache> {
+        &self.cache
+    }
+
+    fn with_shapes(
+        cache: &Arc<PipelineCache>,
+        shapes: Arc<PipelineShapes>,
+        registered: HashMap<ProgramId, Arc<ValidatedProgram>>,
+    ) -> Self {
+        Self {
+            cache: Arc::clone(cache),
+            shapes,
             external: ExternalLayouts::default(),
             registered,
             modules: HashMap::new(),
             built: HashMap::new(),
-        })
+            building: Duration::ZERO,
+        }
+    }
+
+    pub(crate) fn device(&self) -> &Arc<Device> {
+        self.cache.device()
+    }
+
+    pub(crate) const fn shapes(&self) -> &Arc<PipelineShapes> {
+        &self.shapes
     }
 
     pub(crate) fn prepare(
@@ -346,16 +394,53 @@ impl Pipelines {
     ) -> Result<(), DrawError> {
         for key in keys {
             if !self.built.contains_key(&key) {
+                let started = Instant::now();
                 let pipeline = self.build(key)?;
+                self.building += started.elapsed();
                 let _first_build = self.built.insert(key, pipeline);
             }
         }
         Ok(())
     }
 
-    fn build(&mut self, key: PipelineKey) -> Result<Arc<GraphicsPipeline>, DrawError> {
+    pub(crate) fn built(
+        &self,
+        keys: impl IntoIterator<Item = PipelineKey>,
+    ) -> Vec<(PipelineKey, Arc<GraphicsPipeline>)> {
+        (keys.into_iter())
+            .filter_map(|key| Some((key, Arc::clone(self.built.get(&key)?))))
+            .collect()
+    }
+
+    pub(crate) const fn time_spent_building(&self) -> Duration {
+        self.building
+    }
+
+    pub(crate) fn is_built(&self, key: PipelineKey) -> bool {
+        self.built.contains_key(&key)
+    }
+
+    pub(crate) fn adopt(&mut self, prebuilt: Vec<(PipelineKey, Arc<GraphicsPipeline>)>) {
+        for (key, pipeline) in prebuilt {
+            let _built_here_meanwhile = self.built.entry(key).or_insert(pipeline);
+        }
+    }
+
+    fn modules(&mut self, program: ShaderProgram) -> Result<&mut ProgramModules, DrawError> {
         let Self {
             cache,
+            registered,
+            modules,
+            ..
+        } = self;
+        compiled(modules, program, || {
+            Ok(ProgramModules::new(cache, words_of(program, registered)?)?)
+        })
+    }
+
+    fn build(&mut self, key: PipelineKey) -> Result<Arc<GraphicsPipeline>, DrawError> {
+        let shapes = Arc::clone(&self.shapes);
+        let PipelineShapes {
             sets,
             working,
             blur_pass,
@@ -363,16 +448,12 @@ impl Pipelines {
             dual_source,
             draw_constants,
             layouts,
-            external,
-            registered,
-            modules,
-            ..
-        } = self;
+        } = &*shapes;
         let encode_pass;
         let (pass, layout, blend) = match key {
-            PipelineKey::Draw(brushing, route) => (
+            PipelineKey::Draw(brushing, route, group) => (
                 &working.loading,
-                layouts.draws.of(Shading::Built(brushing), route),
+                layouts.draws.of(Shading::Built(brushing, group), route),
                 route.blend(),
             ),
             PipelineKey::Program(program, brushing) => (
@@ -382,37 +463,36 @@ impl Pipelines {
             ),
             PipelineKey::External(route) => {
                 let build = ExternalBuild {
-                    device: cache.device(),
+                    device: self.cache.device(),
                     frame: &sets.frame,
                     constants: draw_constants,
                 };
                 let (_brushing, _sampling, blend_route) = route;
-                let layout = external.pipeline_layout(&build, ExternalSet::of(route))?;
+                let layout = self
+                    .external
+                    .pipeline_layout(&build, ExternalSet::of(route))?;
                 (&working.loading, layout, blend_route.blend())
             }
-            PipelineKey::Blur(_) => (&*blur_pass, &layouts.blur, None),
+            PipelineKey::Blur(_) => (blur_pass, &layouts.blur, None),
             PipelineKey::Encode(texels) => {
-                let device = cache.device();
+                let device = self.cache.device();
                 encode_pass = render_pass(device, texels.format(), AttachmentLoad::Load)?;
                 (&encode_pass, &layouts.encode, None)
             }
             PipelineKey::Decode => (&working.loading, &layouts.decode, None),
             PipelineKey::Copy => (&working.loading, &layouts.copy, None),
-            PipelineKey::HalveLevel => (&*level_pass, &layouts.levels, None),
+            PipelineKey::HalveLevel => (level_pass, &layouts.levels, None),
             PipelineKey::PlaceLevel => (&working.loading, &layouts.levels, None),
         };
-        let program = key.program();
-        let compiled = match modules.entry(program) {
-            Entry::Occupied(compiled) => compiled.into_mut(),
-            Entry::Vacant(missing) => missing.insert(modules_of(cache, program, registered)?),
-        };
+        let layout = Arc::clone(layout);
         let shape = PipelineShape {
             pass,
-            layout,
+            layout: &layout,
             entry: key.fragment_entry(*dual_source),
             blend,
         };
-        Ok(compiled.build(cache, shape)?)
+        let cache = Arc::clone(&self.cache);
+        Ok(self.modules(key.program())?.build(&cache, shape)?)
     }
 
     pub(crate) fn pipeline(
@@ -421,7 +501,7 @@ impl Pipelines {
     ) -> Result<&Arc<GraphicsPipeline>, VulkanDrawError> {
         (self.built.get(&key)).ok_or(VulkanDrawError::PipelineNotPrepared {
             program: key.program(),
-            entry_point: key.fragment_entry(self.dual_source),
+            entry_point: key.fragment_entry(self.shapes.dual_source),
         })
     }
 

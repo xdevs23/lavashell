@@ -18,6 +18,7 @@ fn sheen(id: u32, [left, top, right, bottom]: [u32; 4]) -> Result<RunPiece, Draw
         drawn: Some(PixelRect::from_edges(left, top, right, bottom)?),
         range: RangeId::Frame,
         instances: id..id + 1,
+        needs: ShaderFeatures::default(),
     })
 }
 
@@ -38,7 +39,7 @@ fn coverage_program_pieces_share_one_run_and_leave_earlier_runs_open_to_later_pi
             .collect::<Vec<_>>(),
         [
             (
-                Shading::Built(Brushing::Glyph),
+                Shading::Built(Brushing::Glyph, ShaderGroup::full()),
                 Some(AtlasPage {
                     format: AtlasFormat::R8,
                     index: 0,

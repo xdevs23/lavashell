@@ -38,6 +38,7 @@ mod recordable_image;
 mod render_pass;
 mod sampler_conversion;
 mod shader;
+mod shader_calibration;
 mod signaled_semaphore;
 #[cfg(any(test, feature = "test-support"))]
 mod spirv_val;
@@ -95,7 +96,7 @@ pub use pipeline::{
     Blend, BlendEquation, BlendFactor, BlendOp, GraphicsPipeline, GraphicsPipelineSpec,
     PipelineError, PipelineLayout, PushConstantRange,
 };
-pub use pipeline_cache::{OfferedPipelineCache, PipelineCache};
+pub use pipeline_cache::{CopiedPipelineCache, OfferedPipelineCache, PipelineCache};
 pub use recordable_image::{RecordableImage, RecordedImage};
 #[cfg(any(test, feature = "test-support"))]
 pub use render_pass::RenderAreaGranularity;
@@ -108,6 +109,7 @@ pub use shader::{
     CombineSamplerError, ImageSamplerPair, PairRole, ResourceSlot, ShaderError, ShaderModule,
     ShaderStage, ShaderStages, ValidatedShaderWords,
 };
+pub use shader_calibration::OfferedShaderCalibration;
 pub use signaled_semaphore::SignaledSemaphore;
 #[cfg(any(test, feature = "test-support"))]
 pub use spirv_val::{SpirvValError, validate_with_spirv_val};

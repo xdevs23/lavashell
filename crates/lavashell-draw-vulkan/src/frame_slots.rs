@@ -331,11 +331,25 @@ impl FrameSlots {
         FramesInFlight::new(self.taken, first_unfinished)
     }
 
-    pub(crate) fn submitted(&mut self, submitted: Submitted, slot: FrameSlot) {
+    pub(crate) fn finish(
+        &mut self,
+        submitted: Submitted,
+        slot: FrameSlot,
+        awaits_completion: bool,
+    ) -> Result<(), VulkanDrawError> {
+        if awaits_completion {
+            self.completed(submitted, slot)
+        } else {
+            self.submitted(submitted, slot);
+            Ok(())
+        }
+    }
+
+    fn submitted(&mut self, submitted: Submitted, slot: FrameSlot) {
         self.in_flight.push_back((submitted, slot));
     }
 
-    pub(crate) fn completed(
+    fn completed(
         &mut self,
         submitted: Submitted,
         mut slot: FrameSlot,

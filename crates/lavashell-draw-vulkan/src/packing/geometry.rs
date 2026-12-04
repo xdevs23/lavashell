@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::needs::PieceNeeds;
 use super::runs::{PieceSource, RunPiece};
-use super::{Packing, RangeId, premultiplied};
+use super::{Packing, RangeId, order_pieces, premultiplied};
 use crate::blend_route::Coverage;
 use crate::glyph_pages::AtlasPage;
 use crate::records::{InstanceRecord, Words, floats, rect_edges};
 use crate::shader_codes::{BrushKind, ShaderCode, ShapeKind};
+use crate::shader_groups::ShaderFeature;
 use crate::steps::{ImageTexture, PassClear, PassStart, Step};
 use lavashell_draw::{
     AffineTransform, Brush, DeviceProgramRead, DrawError, ExecutionPlan, GeometryPass, Paint,
-    PixelRect, PrimitiveOp, PrimitivePaint, PrimitiveShape, RoundedRectShape, ShapeId, TargetStart,
-    UnitInterval,
+    PixelRect, PrimitiveOp, PrimitivePaint, PrimitiveShape, RoundedRectShape, ShadowInterior,
+    ShapeId, TargetStart, UnitInterval,
 };
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::ops::Range;
@@ -24,6 +26,13 @@ pub(super) struct OpPiece {
     pub(super) mask: Option<AtlasPage>,
     pub(super) image: Option<ImageTexture>,
     pub(super) instances: Range<u32>,
+    pub(super) needs: PieceNeeds,
+}
+
+pub(super) struct InstanceTemplate {
+    pub(super) record: InstanceRecord,
+    pub(super) image: Option<ImageTexture>,
+    pub(super) needs: PieceNeeds,
 }
 
 pub(super) struct PackedPaint {
@@ -79,6 +88,7 @@ impl Packing<'_> {
                     }
                     continue;
                 }
+                let placement_needs = self.clip(op.placement().clip())?.needs;
                 for piece in op_pieces {
                     pieces.add(
                         batch_id,
@@ -88,6 +98,7 @@ impl Packing<'_> {
                             drawn: op.placement().visible(piece.bounds),
                             range: piece.range,
                             instances: piece.instances,
+                            needs: piece.needs.and(placement_needs).shader_features(),
                         },
                     );
                 }
@@ -96,8 +107,9 @@ impl Packing<'_> {
         let runs = pieces.plan_runs(
             self.extent,
             &written,
-            self.pipelines.dual_source,
-            |pieces| self.order_pieces(pieces),
+            self.pipelines.shapes().dual_source,
+            &mut self.routing,
+            |pieces| order_pieces(&mut self.data.order, pieces),
         )?;
         self.data.pass_pieces = pieces;
         self.data.steps.push(Step::Geometry {
@@ -113,37 +125,56 @@ impl Packing<'_> {
         let Some(drawn) = quads.iter().copied().reduce(PixelRect::union) else {
             return Ok(Vec::new());
         };
-        let (template, image) = self.instance_template(op)?;
-        let shape = match op.shape() {
-            PrimitiveShape::Glyphs(glyphs) => return self.glyphs(glyphs, template, drawn, image),
-            PrimitiveShape::RoundedRect(shape) => self.outline(*shape)?.filled(),
-            PrimitiveShape::Band { outer, inner } => [
-                ShapeKind::Band.code(),
-                self.outline(*outer)?.at,
-                self.outline(*inner)?.at,
-                0,
-            ],
-            PrimitiveShape::Path(path) => [
-                ShapeKind::Path.code(),
-                self.path(path)?,
-                path.rule().code(),
-                0,
-            ],
-            PrimitiveShape::Shadow { caster, params } => [
-                ShapeKind::Shadow.code(),
-                self.outline(*caster)?.at,
-                self.shadow(params, *caster)?,
-                params.interior().code(),
-            ],
+        let template = self.instance_template(op)?;
+        let (shape, shape_needs) = match op.shape() {
+            PrimitiveShape::Glyphs(glyphs) => return self.glyphs(glyphs, template, drawn),
+            PrimitiveShape::RoundedRect(shape) => {
+                let outline = self.outline(*shape)?;
+                (outline.filled(), outline.fill_needs())
+            }
+            PrimitiveShape::Band { outer, inner } => (
+                [
+                    ShapeKind::Band.code(),
+                    self.outline(*outer)?.at,
+                    self.outline(*inner)?.at,
+                    0,
+                ],
+                PieceNeeds::regions(ShaderFeature::Edges, 2),
+            ),
+            PrimitiveShape::Path(path) => (
+                [
+                    ShapeKind::Path.code(),
+                    self.path(path)?,
+                    path.rule().code(),
+                    0,
+                ],
+                PieceNeeds::regions(ShaderFeature::Paths, 1),
+            ),
+            PrimitiveShape::Shadow { caster, params } => {
+                let cut = match params.interior() {
+                    ShadowInterior::Drawn => PieceNeeds::default(),
+                    ShadowInterior::Cut => PieceNeeds::regions(ShaderFeature::Edges, 1),
+                };
+                (
+                    [
+                        ShapeKind::Shadow.code(),
+                        self.outline(*caster)?.at,
+                        self.shadow(params, *caster)?,
+                        params.interior().code(),
+                    ],
+                    PieceNeeds::feature(ShaderFeature::Shadow).and(cut),
+                )
+            }
         };
-        let instances = self.shape_instances(shape, template, &quads)?;
+        let instances = self.shape_instances(shape, template.record, &quads)?;
         Ok(vec![OpPiece {
             range: self.target,
             bounds: drawn,
             coverage: Coverage::Shared,
             mask: None,
-            image,
+            image: template.image,
             instances,
+            needs: template.needs.and(shape_needs),
         }])
     }
 
@@ -186,23 +217,36 @@ impl Packing<'_> {
     pub(super) fn instance_template(
         &mut self,
         op: &PrimitiveOp,
-    ) -> Result<(InstanceRecord, Option<ImageTexture>), DrawError> {
+    ) -> Result<InstanceTemplate, DrawError> {
         let packed = self.packed_paint(op)?;
         let [m0, m1, m2, m3, m4, m5] = packed.from_local.matrix();
         let opacity = op.group_opacity().map_or(1.0, UnitInterval::get);
-        let (clips, clip_bounds) = self.clip(op.clip())?;
-        let template = InstanceRecord {
+        let clip = self.clip(op.clip())?;
+        let record = InstanceRecord {
             quad: [0.0; 4],
-            clip_bounds,
+            clip_bounds: clip.bounds,
             color: packed.color,
             shape: [0; 4],
-            clips,
+            clips: clip.words,
             paint: packed.paint,
             paint_x: floats([m0, m2, m4, opacity])?,
             paint_y: floats([m1, m3, m5, 0.0])?,
             placement: self.placement(op.placement())?,
         };
-        Ok((template, packed.image))
+        let painted = match op.paint() {
+            PrimitivePaint::Brushed(Paint {
+                brush: Brush::Gradient(_),
+                ..
+            }) => PieceNeeds::feature(ShaderFeature::Gradient),
+            PrimitivePaint::Brushed(_) | PrimitivePaint::Image(_) | PrimitivePaint::Program(_) => {
+                PieceNeeds::default()
+            }
+        };
+        Ok(InstanceTemplate {
+            record,
+            image: packed.image,
+            needs: clip.needs.and(painted),
+        })
     }
 
     fn shape_instances(

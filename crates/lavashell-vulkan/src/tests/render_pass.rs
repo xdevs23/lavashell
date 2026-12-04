@@ -144,11 +144,22 @@ impl Fixture {
         push_constants: Vec<PushConstantRange>,
         fragment: &str,
     ) -> Result<Arc<GraphicsPipeline>, TestError> {
+        self.pipeline_into(&self.cache, pass, set_layouts, push_constants, fragment)
+    }
+
+    fn pipeline_into(
+        &self,
+        cache: &PipelineCache,
+        pass: &Arc<RenderPass>,
+        set_layouts: Vec<Arc<DescriptorSetLayout>>,
+        push_constants: Vec<PushConstantRange>,
+        fragment: &str,
+    ) -> Result<Arc<GraphicsPipeline>, TestError> {
         let layout = PipelineLayout::new(&self.device, set_layouts, push_constants)?;
         let vertex = self.shader(ShaderStage::Vertex, "top_half")?;
         let fragment = self.shader(ShaderStage::Fragment, fragment)?;
         let spec = GraphicsPipelineSpec {
-            cache: &self.cache,
+            cache,
             vertex: &vertex,
             fragment: &fragment,
             blend: None,
@@ -165,6 +176,20 @@ impl Fixture {
     ) -> Result<(Arc<GraphicsPipeline>, Arc<DescriptorSetLayout>), TestError> {
         let layout = self.storage_layout()?;
         Ok((self.masked_with(&layout)?, layout))
+    }
+
+    pub(super) fn masked_into(
+        &self,
+        cache: &PipelineCache,
+    ) -> Result<Arc<GraphicsPipeline>, TestError> {
+        let layout = self.storage_layout()?;
+        self.pipeline_into(
+            cache,
+            &self.pass,
+            vec![layout],
+            vec![mask_range()?],
+            "masked",
+        )
     }
 
     fn masked_pipeline(&self) -> Result<Arc<GraphicsPipeline>, TestError> {

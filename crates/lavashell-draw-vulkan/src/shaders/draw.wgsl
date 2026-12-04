@@ -40,10 +40,6 @@ fn outline_at(index: u32) -> vec4<f32> {
     return bitcast<vec4<f32>>(outline_words[index]);
 }
 
-fn paint_at(index: u32) -> vec4<f32> {
-    return bitcast<vec4<f32>>(paint_words[index]);
-}
-
 fn placement_of(instance: Instance) -> Placement {
     let at = instance.placement.x;
     return Placement(bitcast<vec4<i32>>(outline_words[at]), outline_words[at + 1u], outline_at(at + 2u));
@@ -99,19 +95,6 @@ fn local_pixel(fragment: Fragment) -> vec2<i32> {
 
 fn coverage_of(instance: Instance, fragment: Fragment) -> f32 {
     return clamp(pixel_coverage(instance, floor(fragment.position.xy), fragment.offset), 0.0, 1.0);
-}
-
-fn shape_source(instance: Instance, center: vec2<f32>) -> vec4<f32> {
-    switch instance.paint.x {
-        case BRUSH_GRADIENT: {
-            let point = vec3<f32>(center, 1.0);
-            let at = vec2<f32>(dot(instance.paint_x.xyz, point), dot(instance.paint_y.xyz, point));
-            return evaluate_gradient(instance.paint.y, at) * instance.paint_x.w;
-        }
-        default: {
-            return instance.color * instance.paint_x.w;
-        }
-    }
 }
 
 fn layer_texel(pixel: vec2<i32>) -> vec4<f32> {
@@ -243,9 +226,5 @@ fn pixel_coverage(instance: Instance, device_origin: vec2<f32>, offset: vec2<f32
         return 0.0;
     }
     let regions = Regions(instance.shape, instance.clips, placement.clips, origin, device_origin, mask_capacity(instance.shape));
-    let area = covered_area(regions, domain);
-    if (instance.shape.x == SHAPE_SHADOW) {
-        return area * shadow_density_over_pixel(instance.shape.z, origin);
-    }
-    return area;
+    return shaded_area(instance.shape, origin, covered_area(regions, domain));
 }

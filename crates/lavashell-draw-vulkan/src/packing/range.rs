@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::outlines::PackedOutline;
+use super::outlines::{ClipLists, PackedOutline};
 use crate::error::{CountedValue, VulkanDrawError};
 use crate::records::{
     BLOCK_WORDS, InstanceRecord, PlacementRecord, WordSpace, Words, word_index, words_of,
@@ -15,7 +15,7 @@ pub(crate) struct RangePack {
     pub(super) words: WordSpace,
     pub(super) instances: Vec<InstanceRecord>,
     pub(super) outline_at: HashMap<ShapeId, PackedOutline>,
-    pub(super) clips_at: HashMap<ClipStack, [u32; 2]>,
+    pub(super) clips_at: HashMap<ClipStack, ClipLists>,
     pub(super) placement_at: HashMap<Placement, u32>,
     pub(super) header: Vec<Placement>,
     header_records: usize,

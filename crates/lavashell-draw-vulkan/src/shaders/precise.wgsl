@@ -37,23 +37,3 @@ fn precise_atan2(y: f32, x: f32) -> f32 {
     }
     return base + 2.0 * HALF_PI;
 }
-
-fn precise_asin(value: f32) -> f32 {
-    return precise_atan2(value, sqrt(max(1.0 - value * value, 0.0)));
-}
-
-// https://www.netlib.org/cephes/
-fn precise_sin_cos_degrees(degrees: f32) -> vec2<f32> {
-    let quadrant = round(degrees / 90.0);
-    let r = radians(degrees - 90.0 * quadrant);
-    let z = r * r;
-    let s = r + r * z * ((-1.9515295891e-4 * z + 8.3321608736e-3) * z - 1.6666654611e-1);
-    let c = 1.0 - 0.5 * z + z * z * ((2.443315711809948e-5 * z - 1.388731625493765e-3) * z + 4.166664568298827e-2);
-    let turn = i32(quadrant) & 3;
-    switch turn {
-        case 0: { return vec2<f32>(s, c); }
-        case 1: { return vec2<f32>(c, -s); }
-        case 2: { return vec2<f32>(-s, -c); }
-        default: { return vec2<f32>(-c, s); }
-    }
-}

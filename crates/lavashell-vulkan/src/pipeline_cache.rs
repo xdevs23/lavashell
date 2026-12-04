@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod copied;
+
 use crate::{Device, Error};
 use ash::vk;
+pub use copied::CopiedPipelineCache;
 use lavashell_actor::lock_ignoring_poison;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 pub struct PipelineCache {
     device: Arc<Device>,
     handle: vk::PipelineCache,
+    access: RwLock<()>,
     pipelines_built: AtomicU64,
 }
 
@@ -32,15 +36,23 @@ impl PipelineCache {
         Ok(Arc::new(Self {
             device: device.clone(),
             handle,
+            access: RwLock::new(()),
             pipelines_built: AtomicU64::new(0),
         }))
     }
 
     pub fn bytes(&self) -> Result<Vec<u8>, Error> {
-        // SAFETY: ash 0.38 offers vkGetPipelineCacheData only as an unsafe function. The cache belongs to the live
-        // device, and the driver synchronizes reads of a cache with pipelines created from it.
-        unsafe { self.device.ash().get_pipeline_cache_data(self.handle) }
-            .map_err(Error::PipelineCacheData)
+        self.with_handle(|handle| {
+            // SAFETY: ash 0.38 offers vkGetPipelineCacheData only as an unsafe function. The cache belongs to the live
+            // device, and the driver synchronizes reads of a cache with pipelines created from it. The shared access
+            // keeps every merge into the cache out of the call.
+            unsafe { self.device.ash().get_pipeline_cache_data(handle) }
+        })
+        .map_err(Error::PipelineCacheData)
+    }
+
+    pub fn copied(self: &Arc<Self>) -> Result<CopiedPipelineCache, Error> {
+        CopiedPipelineCache::of(self)
     }
 
     #[must_use]
@@ -53,13 +65,24 @@ impl PipelineCache {
         self.pipelines_built.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn handle(&self) -> vk::PipelineCache {
-        self.handle
+    pub(crate) fn with_handle<R>(&self, use_cache: impl FnOnce(vk::PipelineCache) -> R) -> R {
+        let access = shared(&self.access);
+        let used = use_cache(self.handle);
+        drop(access);
+        used
     }
 
     pub(crate) fn count_built_pipeline(&self) {
         let _count_before = self.pipelines_built.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+fn shared(access: &RwLock<()>) -> RwLockReadGuard<'_, ()> {
+    access.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn exclusive(access: &RwLock<()>) -> RwLockWriteGuard<'_, ()> {
+    access.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Drop for PipelineCache {

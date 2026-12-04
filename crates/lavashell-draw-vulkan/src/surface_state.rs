@@ -168,7 +168,7 @@ impl SurfaceState {
         extent: vk::Extent2D,
     ) -> Result<Self, VulkanDrawError> {
         Ok(Self {
-            root: ResidentTarget::new(device, &pipelines.working, extent)?,
+            root: ResidentTarget::new(device, &pipelines.shapes().working, extent)?,
             images: SurfaceImages::new(device, extent)?,
             slots: FrameSlots::default(),
             space: InstanceSpace::new(),
@@ -231,7 +231,7 @@ impl SurfaceImages {
         offscreen_targets: usize,
         steps: &[Step],
     ) -> Result<(), VulkanDrawError> {
-        let working = || ResidentTarget::new(device, &pipelines.working, self.extent);
+        let working = || ResidentTarget::new(device, &pipelines.shapes().working, self.extent);
         let views = (steps.iter().map(Step::views_through_fades))
             .max()
             .unwrap_or(0)
@@ -250,7 +250,7 @@ impl SurfaceImages {
             (true, Some(held)) => Some(held),
             (true, None) => Some(ResidentTarget::sampled(
                 device,
-                &pipelines.working,
+                &pipelines.shapes().working,
                 self.extent,
             )?),
             (false, _) => None,
@@ -279,7 +279,7 @@ impl SurfaceImages {
             width: grown_scratch_side(needed[0].max(held_sides[0]), self.extent.width),
             height: grown_scratch_side(needed[1].max(held_sides[1]), self.extent.height),
         };
-        let target = || ScratchTarget::new(device, &pipelines.blur_pass, extent);
+        let target = || ScratchTarget::new(device, &pipelines.shapes().blur_pass, extent);
         self.scratch = Some(ScratchPair {
             extent,
             targets: [target()?, target()?],

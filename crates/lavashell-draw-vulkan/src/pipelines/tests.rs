@@ -3,6 +3,7 @@ use super::{PipelineKey, Pipelines};
 use crate::VulkanDrawBackend;
 use crate::blend_route::{BlendRoute, Coverage, DualSourceBlending};
 use crate::programs::{BlurStep, Brushing, ShaderProgram};
+use crate::shader_groups::{MenuGroup, ShaderGroup};
 use crate::test_device::{DeviceTestFailure, open_test_device, open_test_device_with};
 use lavashell_draw::{
     BlendMode, CanvasBackend, CornerRadii, FramePlanner, FrameSession, HostTarget,
@@ -61,7 +62,11 @@ fn designed_draws(dual_source: bool) -> HashSet<PipelineKey> {
             let glyphs = matches!(brushing, Brushing::Glyph | Brushing::GlyphImage);
             [false, glyphs].into_iter().flat_map(move |per_channel| {
                 (BlendMode::ALL.iter()).map(move |&mode| {
-                    PipelineKey::Draw(brushing, designed_route(mode, per_channel, dual_source))
+                    PipelineKey::Draw(
+                        brushing,
+                        designed_route(mode, per_channel, dual_source),
+                        ShaderGroup::full(),
+                    )
                 })
             })
         })
@@ -69,7 +74,7 @@ fn designed_draws(dual_source: bool) -> HashSet<PipelineKey> {
 }
 
 fn every_draw_the_device_routes(pipelines: &Pipelines) -> Vec<PipelineKey> {
-    let dual_source = pipelines.dual_source;
+    let dual_source = pipelines.shapes().dual_source;
     (Brushing::ALL.into_iter())
         .flat_map(|brushing| {
             let glyphs = matches!(brushing, Brushing::Glyph | Brushing::GlyphImage);
@@ -80,7 +85,11 @@ fn every_draw_the_device_routes(pipelines: &Pipelines) -> Vec<PipelineKey> {
             };
             (BlendMode::ALL.iter()).flat_map(move |&mode| {
                 (coverages.iter()).map(move |&coverage| {
-                    PipelineKey::Draw(brushing, dual_source.route(mode, coverage))
+                    PipelineKey::Draw(
+                        brushing,
+                        dual_source.route(mode, coverage),
+                        ShaderGroup::full(),
+                    )
                 })
             })
         })
@@ -95,7 +104,7 @@ fn assert_every_routed_draw_builds_only_the_pipelines_of_the_device_strategy(
     pipelines: &mut Pipelines,
 ) -> Result<(), DeviceTestFailure> {
     pipelines.prepare(every_draw_the_device_routes(pipelines))?;
-    let designed = designed_draws(pipelines.dual_source == DualSourceBlending::Supported);
+    let designed = designed_draws(pipelines.shapes().dual_source == DualSourceBlending::Supported);
     assert_eq!(built(pipelines), designed);
     let blurs: Vec<_> = BlurStep::ALL.into_iter().map(PipelineKey::Blur).collect();
     pipelines.prepare(blurs.iter().copied())?;
@@ -115,7 +124,10 @@ fn new_pipelines_build_no_pipeline_and_parse_no_shader() -> Result<(), DeviceTes
 fn a_device_with_dual_source_blending_gets_only_the_pipelines_of_its_routes()
 -> Result<(), DeviceTestFailure> {
     let mut pipelines = new_pipelines(Features::new([DeviceFeature::DualSourceBlending]))?;
-    assert_eq!(pipelines.dual_source, DualSourceBlending::Supported);
+    assert_eq!(
+        pipelines.shapes().dual_source,
+        DualSourceBlending::Supported
+    );
     assert_every_routed_draw_builds_only_the_pipelines_of_the_device_strategy(&mut pipelines)
 }
 
@@ -123,18 +135,21 @@ fn a_device_with_dual_source_blending_gets_only_the_pipelines_of_its_routes()
 fn a_device_without_dual_source_blending_gets_no_dual_source_pipeline()
 -> Result<(), DeviceTestFailure> {
     let mut pipelines = new_pipelines(Features::default())?;
-    assert_eq!(pipelines.dual_source, DualSourceBlending::Unsupported);
+    assert_eq!(
+        pipelines.shapes().dual_source,
+        DualSourceBlending::Unsupported
+    );
     assert_every_routed_draw_builds_only_the_pipelines_of_the_device_strategy(&mut pipelines)?;
     let dual_source_routes = (pipelines.built.keys())
-        .filter(|key| matches!(key, PipelineKey::Draw(_, BlendRoute::DualSource(_))))
+        .filter(|key| matches!(key, PipelineKey::Draw(_, BlendRoute::DualSource(_), _)))
         .count();
     assert_eq!(dual_source_routes, 0);
     Ok(())
 }
 
 #[test]
-fn a_frame_of_one_solid_rect_builds_only_the_pipeline_it_draws_with()
--> Result<(), DeviceTestFailure> {
+fn a_frame_of_one_solid_rect_parses_only_the_program_it_draws_with() -> Result<(), DeviceTestFailure>
+{
     let device = open_test_device()?;
     let mut backend = VulkanDrawBackend::new(
         &PipelineCache::new(&device, None)?,
@@ -157,10 +172,29 @@ fn a_frame_of_one_solid_rect_builds_only_the_pipeline_it_draws_with()
     let source_over = BlendRoute::SingleSource(BlendMode::SrcOver);
     assert_eq!(
         built(pipelines),
-        HashSet::from([PipelineKey::Draw(Brushing::Shape, source_over)])
+        HashSet::from([PipelineKey::Draw(
+            Brushing::Shape,
+            source_over,
+            ShaderGroup::full()
+        )])
     );
     let parsed: HashSet<_> = pipelines.modules.keys().copied().collect();
-    assert_eq!(parsed, HashSet::from([ShaderProgram::Draw]));
+    assert_eq!(
+        parsed,
+        HashSet::from([ShaderProgram::Draw(ShaderGroup::full())])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_draw_group_built_before_the_full_group_parses_only_its_own_program()
+-> Result<(), DeviceTestFailure> {
+    let mut pipelines = new_pipelines(Features::default())?;
+    let source_over = BlendRoute::SingleSource(BlendMode::SrcOver);
+    let rects = MenuGroup::Rects.group();
+    pipelines.prepare([PipelineKey::Draw(Brushing::Shape, source_over, rects)])?;
+    let parsed: HashSet<_> = pipelines.modules.keys().copied().collect();
+    assert_eq!(parsed, HashSet::from([ShaderProgram::Draw(rects)]));
     Ok(())
 }
 

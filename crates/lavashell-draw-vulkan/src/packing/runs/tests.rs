@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::error::CountedValue;
+use crate::shader_groups::ShaderFeature;
 use crate::steps::fixtures::sight;
 use lavashell_draw::{AtlasFormat, DrawError, PixelRect};
+use lavashell_enum_values::FlagSet;
 use std::collections::HashMap;
 use std::num::TryFromIntError;
 
@@ -47,6 +49,7 @@ fn glyph(
         drawn: Some(PixelRect::from_edges(left, top, right, bottom)?),
         range: RangeId::Frame,
         instances: id..id + 1,
+        needs: ShaderFeatures::default(),
     })
 }
 
@@ -63,7 +66,27 @@ fn glyph_drawing_no_pixel(id: u32, page: usize) -> RunPiece {
         drawn: None,
         range: RangeId::Frame,
         instances: id..id + 1,
+        needs: ShaderFeatures::default(),
     }
+}
+
+fn shape(
+    id: u32,
+    needs: ShaderFeatures,
+    [left, top, right, bottom]: [u32; 4],
+) -> Result<RunPiece, DrawError> {
+    let [left, top, right, bottom] = [left, top, right, bottom].map(f64::from);
+    Ok(RunPiece {
+        coverage: Coverage::Shared,
+        source: PieceSource::Brushed {
+            mask: None,
+            image: None,
+        },
+        drawn: Some(PixelRect::from_edges(left, top, right, bottom)?),
+        range: RangeId::Frame,
+        instances: id..id + 1,
+        needs,
+    })
 }
 
 struct PlannedPass {
@@ -105,9 +128,23 @@ impl PlannedPass {
 }
 
 fn planned(pieces: &mut PassPieces, extent: PixelExtent) -> Result<PlannedPass, RunTestFailure> {
+    let partition = Partition::full();
+    let mut routing = PieceRouting {
+        partition: &partition,
+        workload: None,
+    };
+    planned_by(pieces, extent, &mut routing)
+}
+
+fn planned_by(
+    pieces: &mut PassPieces,
+    extent: PixelExtent,
+    routing: &mut PieceRouting<'_>,
+) -> Result<PlannedPass, RunTestFailure> {
     let mut order = Vec::new();
     let scissor = extent.pixel_range();
-    let runs = pieces.plan_runs(extent, &scissor, DualSourceBlending::Supported, |pieces| {
+    let dual_source = DualSourceBlending::Supported;
+    let runs = pieces.plan_runs(extent, &scissor, dual_source, routing, |pieces| {
         let count = |order: &Vec<u32>| {
             u32::try_from(order.len()).map_err(VulkanDrawError::range(CountedValue::InstanceCount))
         };
@@ -140,6 +177,35 @@ fn reading(runs: &[&[u32]]) -> Vec<Drawn> {
     (runs.iter())
         .map(|pieces| Drawn::ReadingDestination(pieces.to_vec()))
         .collect()
+}
+
+#[test]
+fn a_pass_counts_the_pixels_of_each_need_and_the_changes_of_need_between_neighbouring_pieces()
+-> Result<(), RunTestFailure> {
+    let plain = ShaderFeatures::default();
+    let edged = ShaderFeatures::new([ShaderFeature::Edges]);
+    let mut pass = PassPieces::default();
+    let batch = pass.start_batch(BlendMode::SrcOver, None);
+    pass.add(batch, shape(0, plain, [0, 0, 10, 10])?);
+    pass.add(batch, shape(1, edged, [20, 0, 40, 10])?);
+    pass.add(batch, shape(2, edged, [50, 0, 60, 5])?);
+    pass.add(batch, shape(3, plain, [70, 0, 80, 10])?);
+    let partition = Partition::full();
+    let mut workload = WorkloadTracker::default();
+    let mut routing = PieceRouting {
+        partition: &partition,
+        workload: Some(&mut workload),
+    };
+    let _planned_runs_are_not_the_subject = planned_by(&mut pass, pass_extent()?, &mut routing)?;
+    assert_eq!(
+        workload.pixels().collect::<Vec<_>>(),
+        [(plain, 200), (edged, 250)]
+    );
+    assert_eq!(
+        workload.adjacent().collect::<Vec<_>>(),
+        [(plain, edged, 1), (edged, plain, 1)]
+    );
+    Ok(())
 }
 
 #[test]

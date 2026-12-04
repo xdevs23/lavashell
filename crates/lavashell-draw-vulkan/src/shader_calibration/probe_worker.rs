@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-3.0-only
+mod probing;
+
+use super::cost_table::CostTable;
+use super::probe_scenes::{PROBE_FRAME, PROBE_SIDE, ProbeScene, ProbeSize};
+use crate::VulkanDrawBackend;
+use crate::pipelines::PipelineKey;
+use crate::shader_groups::Partition;
+use lavashell_actor::{Actor, Closed, Flow, Merge, MergeEffect, Sender};
+use lavashell_draw::{
+    DrawError, ExecutionPlan, HostTarget, OutputColorSpace, PixelExtent, ReadbackRequest,
+};
+use lavashell_vulkan::GraphicsPipeline;
+use probing::{COMPILE_BUDGET, GPU_BUDGET, ProbeFrame, Probing};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::num::TryFromIntError;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+pub(crate) enum ProbeRequest {
+    Tick,
+    Prebuild {
+        partition: Arc<Partition>,
+        keys: Vec<PipelineKey>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ProbeRequestKind {
+    Tick,
+    Prebuild,
+}
+
+pub(crate) enum ProbeReply {
+    Calibrated(CostTable),
+    Prebuilt {
+        partition: Arc<Partition>,
+        pipelines: Vec<(PipelineKey, Arc<GraphicsPipeline>)>,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ProbeFailure {
+    #[error("a probe frame cannot be drawn")]
+    Draw(#[from] DrawError),
+    #[error(
+        "building the probe pipelines took {spent:?}, beyond the {COMPILE_BUDGET:?} a calibration may spend"
+    )]
+    CompileBudget { spent: Duration },
+    #[error(
+        "the GPU spent {spent:?} on probes before one measured round finished, beyond the {GPU_BUDGET:?} a calibration may spend"
+    )]
+    GpuBudget { spent: Duration },
+    #[error(
+        "one measured round would take the GPU {staircases:?} on its staircases alone, where \
+         {left:?} of the {GPU_BUDGET:?} a calibration may spend are left"
+    )]
+    RoundBeyondBudget {
+        staircases: Duration,
+        left: Duration,
+    },
+    #[error("the device times its frames but reported no time for a probe frame")]
+    MissingTiming,
+    #[error(
+        "the device does not time its frames, and the probe did not wait for its frame to \
+         finish, so the time of the frame is unknown"
+    )]
+    UnawaitedFrame,
+    #[error("a probe frame was measured to take no time")]
+    ZeroFrameTime,
+    #[error("a probe pair has no sample from a finished round")]
+    MissingSamples,
+    #[error("a probe count or time is beyond the range of its type")]
+    Range(#[from] TryFromIntError),
+    #[error("the renderer that asked for the calibration is gone")]
+    RendererGone(#[from] Closed),
+}
+
+struct ProbeSession {
+    probing: Probing,
+    target: HostTarget,
+    plans: HashMap<(ProbeScene, ProbeSize), ExecutionPlan>,
+}
+
+pub(crate) struct ProbeWorker {
+    backend: VulkanDrawBackend,
+    session: Option<ProbeSession>,
+    replies: Sender<ProbeReply>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Merge for ProbeRequest {
+    type Key = ProbeRequestKind;
+
+    fn effect(&self) -> MergeEffect<Self::Key> {
+        MergeEffect::Overwrites(match self {
+            Self::Tick => ProbeRequestKind::Tick,
+            Self::Prebuild { .. } => ProbeRequestKind::Prebuild,
+        })
+    }
+}
+
+impl Merge for ProbeReply {
+    type Key = ();
+
+    fn effect(&self) -> MergeEffect<Self::Key> {
+        MergeEffect::Appends
+    }
+}
+
+impl ProbeSession {
+    fn new() -> Result<Self, DrawError> {
+        let extent = PixelExtent::new(PROBE_SIDE, PROBE_SIDE)?;
+        Ok(Self {
+            probing: Probing::new(),
+            target: HostTarget::new(extent, OutputColorSpace::SrgbRgba8),
+            plans: HashMap::new(),
+        })
+    }
+
+    fn draw(
+        &mut self,
+        backend: &mut VulkanDrawBackend,
+        frame: ProbeFrame,
+    ) -> Result<Duration, ProbeFailure> {
+        backend.route_by(Arc::new(frame.partition()));
+        let size = self.probing.size();
+        let plan = match self.plans.entry((frame.scene(), size)) {
+            Entry::Occupied(planned) => planned.into_mut(),
+            Entry::Vacant(missing) => missing.insert(frame.scene().plan(size)?),
+        };
+        let drawn = backend.draw_on_host(&mut self.target, plan, ReadbackRequest::None)?;
+        match drawn.completed.timings {
+            Ok(timings) => (timings.finished.iter())
+                .filter(|finished| finished.frame == timings.drawn)
+                .flat_map(|finished| &finished.passes)
+                .find(|pass| pass.label == PROBE_FRAME)
+                .map(|pass| pass.elapsed)
+                .ok_or(ProbeFailure::MissingTiming),
+            Err(_untimed_frames_take_the_time_from_submission_until_finished) => {
+                (drawn.submitted_until_finished).ok_or(ProbeFailure::UnawaitedFrame)
+            }
+        }
+    }
+}
+
+impl ProbeWorker {
+    pub(crate) fn start(
+        backend: VulkanDrawBackend,
+        replies: Sender<ProbeReply>,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<Self, ProbeFailure> {
+        Ok(Self {
+            backend,
+            session: Some(ProbeSession::new()?),
+            replies,
+            cancelled,
+        })
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    fn probe_once(&mut self) -> Result<Flow, ProbeFailure> {
+        if self.is_cancelled() {
+            return Ok(Flow::Stop);
+        }
+        let Some(session) = &mut self.session else {
+            return Ok(Flow::Continue);
+        };
+        let Some(frame) = session.probing.next_frame() else {
+            return Ok(Flow::Continue);
+        };
+        let time = session.draw(&mut self.backend, frame)?;
+        let building = self.backend.pipelines().time_spent_building();
+        let Some(table) = session.probing.record(time, building)? else {
+            return Ok(Flow::Continue);
+        };
+        if let Some(finished) = self.session.take() {
+            self.backend.retire_surface(finished.target.key());
+        }
+        self.replies.push(ProbeReply::Calibrated(table))?;
+        Ok(Flow::Continue)
+    }
+
+    fn prebuild(
+        &mut self,
+        partition: Arc<Partition>,
+        keys: Vec<PipelineKey>,
+    ) -> Result<Flow, ProbeFailure> {
+        for &key in &keys {
+            if self.is_cancelled() {
+                return Ok(Flow::Stop);
+            }
+            self.backend.pipelines_mut().prepare([key])?;
+        }
+        let pipelines = self.backend.pipelines().built(keys);
+        self.replies.push(ProbeReply::Prebuilt {
+            partition,
+            pipelines,
+        })?;
+        Ok(Flow::Continue)
+    }
+}
+
+impl Actor for ProbeWorker {
+    type Input = ProbeRequest;
+    type Error = ProbeFailure;
+
+    fn handle(&mut self, input: ProbeRequest) -> Result<Flow, ProbeFailure> {
+        match input {
+            ProbeRequest::Tick => self.probe_once(),
+            ProbeRequest::Prebuild { partition, keys } => self.prebuild(partition, keys),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

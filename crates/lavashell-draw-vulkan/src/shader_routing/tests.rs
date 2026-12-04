@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use crate::shader_groups::MenuGroups;
+use crate::test_device::{DeviceTestFailure, open_test_device};
+use lavashell_draw::{
+    BackdropBlur, BlurEdgeMode, CanvasBackend, CornerRadii, DrawError, ExecutionPlan, FillRule,
+    FramePlanner, FrameSession, GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind,
+    GlyphMaskPixels, GlyphMasks, GlyphPositioning, GlyphRun, GradientExtend, GradientKind,
+    GradientSpec, GradientStop, GradientStops, Group, HostTarget, ImageBrush, ImageHandle,
+    ImageSampling, ImageSource, InterpolationSpace, OutputColorSpace, Paint, PathCommand,
+    PathContour, PathData, PixelExtent, PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer,
+    ReadbackRequest, RoundedRect, RoundedShadow, RunGlyph, ShadowInterior, UnitInterval,
+    VectorPoint, WorkingColor, WorkingImage, WorkingPixel,
+};
+use lavashell_error_chain::erased_failure::ErasedFailure;
+use lavashell_vulkan::PipelineCache;
+
+const SIDE: u32 = 96;
+
+fn solid(red: u8, green: u8, blue: u8, alpha: u8) -> Paint {
+    Paint::solid(WorkingColor::from_srgb_u8(red, green, blue, alpha))
+}
+
+fn rounded(edges: [f64; 4], radius: f64) -> Result<RoundedRect, DrawError> {
+    let [left, top, right, bottom] = edges;
+    Ok(RoundedRect::new(
+        PixelRect::from_edges(left, top, right, bottom)?,
+        CornerRadii::uniform(radius)?,
+    ))
+}
+
+fn wedge() -> Result<Arc<PathData>, DrawError> {
+    let point = |x, y| VectorPoint::new(x, y);
+    Ok(Arc::new(PathData::from_contours(vec![PathContour::new(
+        vec![
+            PathCommand::MoveTo(point(52.0, 50.0)?),
+            PathCommand::LineTo(point(90.0, 62.0)?),
+            PathCommand::QuadTo(point(70.0, 94.0)?, point(56.0, 88.0)?),
+            PathCommand::Close,
+        ],
+    )])))
+}
+
+const GLYPH_WIDTH: u32 = 7;
+const GLYPH_HEIGHT: u32 = 11;
+
+struct GradedMasks;
+
+impl GlyphMasks for GradedMasks {
+    fn outline(&self, _: &GlyphMaskKey) -> Result<Option<PathData>, ErasedFailure> {
+        Ok(None)
+    }
+
+    fn rasterize(&self, key: &GlyphMaskKey) -> Result<Option<GlyphMask>, ErasedFailure> {
+        let extent = PixelExtent::new(GLYPH_WIDTH, GLYPH_HEIGHT).map_err(ErasedFailure::of)?;
+        let [seed, ..] = key.glyph.to_le_bytes();
+        let levels = std::iter::successors(Some(seed), |level| Some(level.wrapping_add(23)))
+            .take(extent.pixel_count())
+            .collect();
+        GlyphMask::new(0, 0, extent, GlyphMaskPixels::R8(levels))
+            .map(Some)
+            .map_err(ErasedFailure::of)
+    }
+}
+
+fn glyphs(face: GlyphFaceId, left: f64, top: f64) -> Result<Arc<GlyphRun>, DeviceTestFailure> {
+    let (width, height) = (f64::from(GLYPH_WIDTH), f64::from(GLYPH_HEIGHT));
+    let positioned = (0..6_u32)
+        .map(|glyph| {
+            let at = left + f64::from(glyph) * (width + 1.0);
+            Ok(PositionedGlyph {
+                glyph: RunGlyph {
+                    face,
+                    glyph,
+                    size: PositiveScalar::new(height)?,
+                },
+                origin: VectorPoint::new(at, top)?,
+                ink: PixelRect::from_edges(at, top, at + width, top + height)?,
+            })
+        })
+        .collect::<Result<Vec<_>, DrawError>>()?;
+    let run = GlyphRun::new(
+        positioned,
+        GlyphPositioning::WholePixel,
+        GlyphMaskKind::Grayscale,
+        Arc::new(GradedMasks),
+    )?;
+    Ok(Arc::new(
+        run.ok_or(DeviceTestFailure::Missing("glyph run"))?,
+    ))
+}
+
+fn gradient() -> Result<Paint, DrawError> {
+    let point = |x, y| VectorPoint::new(x, y);
+    let stops = GradientStops::new(
+        GradientStop::new(
+            UnitInterval::ZERO,
+            WorkingColor::from_srgb_u8(250, 90, 40, 210),
+        ),
+        vec![GradientStop::new(
+            UnitInterval::ONE,
+            WorkingColor::from_srgb_u8(40, 120, 240, 150),
+        )],
+    )?;
+    Ok(Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Linear {
+            start: point(8.0, 60.0)?,
+            end: point(88.0, 92.0)?,
+        },
+        stops,
+        GradientExtend::Clamp,
+        InterpolationSpace::Oklab,
+    )?)))
+}
+
+fn checkered() -> Result<ImageHandle, DeviceTestFailure> {
+    let pixels = (0..8 * 8_u32)
+        .map(|at| WorkingPixel::new([f64::from(at % 2), 0.5, f64::from(at % 3) / 2.0, 0.8]))
+        .collect::<Result<Vec<_>, _>>()?;
+    let image = WorkingImage::from_pixels(PixelExtent::new(8, 8)?, pixels)?;
+    ImageHandle::new(Arc::new(image)).ok_or(DeviceTestFailure::ImageIdsUsedUp)
+}
+
+fn image_brush(image: &ImageHandle, edges: [f64; 4]) -> Result<ImageBrush, DrawError> {
+    let [left, top, right, bottom] = edges;
+    Ok(ImageBrush {
+        image: ImageSource::Decoded {
+            image: image.clone(),
+            sampling: ImageSampling::Linear,
+        },
+        source: PixelRect::from_extent(image.pixels().extent()),
+        destination: PixelRect::from_edges(left, top, right, bottom)?,
+    })
+}
+
+fn every_class_scene() -> Result<ExecutionPlan, DeviceTestFailure> {
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(PixelExtent::new(SIDE, SIDE)?);
+    draft.clear(WorkingColor::from_srgb_u8(20, 24, 32, 255));
+    let sharp = RoundedRect::sharp(PixelRect::from_edges(4.0, 4.0, 60.0, 40.0)?);
+    let card = rounded([10.5, 12.25, 70.75, 58.5], 9.0)?;
+    let clip = rounded([30.0, 20.0, 92.0, 80.0], 14.0)?;
+    let inner = rounded([16.0, 18.0, 64.0, 52.0], 5.0)?;
+    let shadow = RoundedShadow {
+        caster: card,
+        sigma: PositiveScalar::new(3.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 150),
+        interior: ShadowInterior::Cut,
+    };
+    let blur = BackdropBlur {
+        region: rounded([40.0, 6.0, 90.0, 40.0], 10.0)?,
+        sigma: PositiveScalar::new(2.5)?,
+        edge_mode: BlurEdgeMode::Clamp,
+        tint: Some(WorkingColor::from_srgb_u8(240, 240, 255, 40)),
+    };
+    let faded = Group::with_opacity(UnitInterval::new(0.6)?);
+    let path = wedge()?;
+    let face = GlyphFaceId::next().ok_or(DeviceTestFailure::FaceIdsUsedUp)?;
+    let (text, clipped_text) = (glyphs(face, 4.0, 62.0)?, glyphs(face, 34.0, 44.0)?);
+    let shaded = gradient()?;
+    let image = checkered()?;
+    let (picture, clipped_picture) = (
+        image_brush(&image, [6.0, 76.0, 30.0, 94.0])?,
+        image_brush(&image, [60.5, 54.25, 90.0, 78.0])?,
+    );
+    let banner = rounded([4.0, 60.0, 50.0, 92.0], 6.0)?;
+    draft.draw(|leaf| {
+        leaf.fill_rounded_rect(sharp, solid(220, 60, 40, 200));
+        leaf.rounded_shadow(shadow);
+        leaf.fill_rounded_rect(card, solid(60, 160, 220, 180));
+        leaf.fill_band(card, inner, solid(250, 220, 90, 160));
+        leaf.clipped(clip, |inside| {
+            inside.fill_rounded_rect(card, solid(120, 220, 110, 170));
+            inside.fill_path(
+                Arc::clone(&path),
+                FillRule::NonZero,
+                solid(240, 120, 200, 190),
+            );
+        });
+        leaf.fill_path(path, FillRule::EvenOdd, solid(90, 90, 250, 120));
+        leaf.fill_rounded_rect(banner, shaded.clone());
+        leaf.draw_glyphs(Arc::clone(&text), solid(250, 250, 250, 255));
+        leaf.draw_glyphs(text, shaded.clone());
+        leaf.draw_image(picture);
+        leaf.clipped(clip, |inside| {
+            inside.fill_rounded_rect(inner, shaded);
+            inside.draw_glyphs(clipped_text, solid(20, 20, 20, 230));
+            inside.draw_image(clipped_picture);
+        });
+        leaf.backdrop_blur(blur);
+        leaf.grouped(faded, |group| {
+            group.fill_rounded_rect(inner, solid(255, 255, 255, 230));
+        });
+    });
+    Ok(FramePlanner::default().plan(draft.finish_borrowed())?)
+}
+
+fn drawn(
+    backend: &mut VulkanDrawBackend,
+    plan: &ExecutionPlan,
+    readback: ReadbackRequest,
+) -> Result<Option<WorkingImage>, DeviceTestFailure> {
+    let extent = PixelExtent::new(SIDE, SIDE)?;
+    let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
+    let frame = backend.execute_plan(&mut target, plan, readback)?;
+    Ok(frame.readback.working().cloned())
+}
+
+fn working(
+    backend: &mut VulkanDrawBackend,
+    plan: &ExecutionPlan,
+) -> Result<WorkingImage, DeviceTestFailure> {
+    drawn(backend, plan, ReadbackRequest::WorkingPixels)?
+        .ok_or(DeviceTestFailure::Missing("working pixels"))
+}
+
+#[test]
+fn every_menu_partition_draws_the_working_pixels_the_full_group_draws()
+-> Result<(), DeviceTestFailure> {
+    let device = open_test_device()?;
+    let cache = PipelineCache::new(&device, None)?;
+    let mut backend = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
+    let plan = every_class_scene()?;
+    let full = working(&mut backend, &plan)?;
+    let smallest_serving = |_menu, _needs| Some(0);
+    for members in MenuGroups::partitions() {
+        backend.route_by(Arc::new(Partition::of(members, smallest_serving)));
+        assert!(working(&mut backend, &plan)? == full, "{members:?}");
+    }
+    Ok(())
+}
+
+fn calibration_of(backend: &mut VulkanDrawBackend) -> Option<&mut CalibrationState> {
+    (backend.resources.routing.calibration.as_mut()).map(|calibration| &mut calibration.state)
+}
+
+#[test]
+fn a_calibrating_backend_draws_its_first_frame_with_the_full_group_and_then_starts_probing()
+-> Result<(), DeviceTestFailure> {
+    let device = open_test_device()?;
+    let cache = PipelineCache::new(&device, None)?;
+    let mut backend =
+        VulkanDrawBackend::calibrating_shader_groups(&cache, &ProgramLayer::default())?;
+    assert_eq!(*backend.resources.routing.partition, Partition::full());
+    assert!(matches!(
+        calibration_of(&mut backend),
+        Some(CalibrationState::BeforeTheFirstFrame)
+    ));
+    let _drawn_pixels_are_not_the_subject = working(&mut backend, &every_class_scene()?)?;
+    assert!(matches!(
+        calibration_of(&mut backend),
+        Some(CalibrationState::Probing(ProbeLink {
+            handle: Some(_),
+            ..
+        }))
+    ));
+    Ok(())
+}

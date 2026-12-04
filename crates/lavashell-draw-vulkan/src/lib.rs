@@ -28,7 +28,11 @@ mod records;
 mod render_target;
 mod resources;
 mod sampled_state;
+mod shader_calibration;
 mod shader_codes;
+mod shader_composer;
+mod shader_groups;
+mod shader_routing;
 mod staged_uploads;
 mod steps;
 mod surface_state;
@@ -37,9 +41,11 @@ mod target_copy;
 mod test_device;
 mod texture_sets;
 mod uploaded_images;
+mod workload;
 
 pub use error::{BackendStep, CountedValue, VulkanDrawError};
 pub use programs::ShaderProgram;
+pub use shader_groups::ShaderGroup;
 
 use draw::DrawResources;
 use frame_slots::FRAMES_IN_FLIGHT;
@@ -47,7 +53,10 @@ use host_target::HostSurface;
 use lavashell_draw::ProgramLayer;
 use lavashell_ids::SurfaceKey;
 use lavashell_vulkan::PipelineCache;
+use pipelines::Pipelines;
 use render_target::RenderSurface;
+use shader_groups::Partition;
+use shader_routing::ShaderRouting;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -64,11 +73,40 @@ impl VulkanDrawBackend {
         cache: &Arc<PipelineCache>,
         programs: &ProgramLayer,
     ) -> Result<Self, VulkanDrawError> {
-        Ok(Self {
-            resources: DrawResources::new(cache, programs)?,
+        let routing = ShaderRouting::fixed(Arc::new(Partition::full()));
+        Ok(Self::routed(Pipelines::new(cache, programs)?, routing))
+    }
+
+    pub fn calibrating_shader_groups(
+        cache: &Arc<PipelineCache>,
+        programs: &ProgramLayer,
+    ) -> Result<Self, VulkanDrawError> {
+        let routing = ShaderRouting::calibrating();
+        Ok(Self::routed(Pipelines::new(cache, programs)?, routing))
+    }
+
+    pub(crate) fn probing(pipelines: Pipelines) -> Self {
+        Self::routed(pipelines, ShaderRouting::fixed(Arc::new(Partition::full())))
+    }
+
+    fn routed(pipelines: Pipelines, routing: ShaderRouting) -> Self {
+        Self {
+            resources: DrawResources::new(pipelines, routing),
             hosts: HashMap::new(),
             renders: HashMap::new(),
-        })
+        }
+    }
+
+    pub(crate) fn route_by(&mut self, partition: Arc<Partition>) {
+        self.resources.routing.route_by(partition);
+    }
+
+    pub(crate) const fn pipelines(&self) -> &Pipelines {
+        &self.resources.pipelines
+    }
+
+    pub(crate) const fn pipelines_mut(&mut self) -> &mut Pipelines {
+        &mut self.resources.pipelines
     }
 
     #[must_use]

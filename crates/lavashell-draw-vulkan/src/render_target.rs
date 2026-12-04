@@ -73,7 +73,7 @@ impl CanvasBackend<RenderTarget> for VulkanDrawBackend {
             working_read: None,
             output_read: None,
         };
-        resources.draw(plan, &mut frame, root)
+        (resources.draw(plan, &mut frame, root)).map(|drawn| drawn.completed)
     }
 
     fn retire(&mut self, surface: &SurfaceKey) {

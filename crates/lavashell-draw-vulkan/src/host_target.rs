@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::draw::SurfaceFrame;
+use crate::draw::{DrawnFrame, SurfaceFrame};
 use crate::frame_root::FrameRoot;
 use crate::surface_state::SurfaceState;
 use crate::{BACKEND_NAME, VulkanDrawBackend};
@@ -31,6 +31,21 @@ impl CanvasBackend<HostTarget> for VulkanDrawBackend {
         plan: &ExecutionPlan,
         readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError> {
+        (self.draw_on_host(target, plan, readback)).map(|drawn| drawn.completed)
+    }
+
+    fn retire(&mut self, surface: &SurfaceKey) {
+        self.retire_surface(surface);
+    }
+}
+
+impl VulkanDrawBackend {
+    pub(crate) fn draw_on_host(
+        &mut self,
+        target: &mut HostTarget,
+        plan: &ExecutionPlan,
+        readback: ReadbackRequest,
+    ) -> Result<DrawnFrame, DrawError> {
         let extent = target.extent();
         plan.check_target_extent(extent)?;
         let resources = &mut self.resources;
@@ -61,9 +76,5 @@ impl CanvasBackend<HostTarget> for VulkanDrawBackend {
             working_read: None,
         };
         resources.draw(plan, &mut frame, root)
-    }
-
-    fn retire(&mut self, surface: &SurfaceKey) {
-        self.retire_surface(surface);
     }
 }

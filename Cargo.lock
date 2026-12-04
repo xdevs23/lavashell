@@ -3240,6 +3240,7 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "bytemuck",
+ "lavashell-actor",
  "lavashell-draw",
  "lavashell-draw-fonts",
  "lavashell-draw-glass",
@@ -3251,6 +3252,7 @@ dependencies = [
  "lavashell-ids",
  "lavashell-store",
  "lavashell-vulkan",
+ "log",
  "naga",
  "thiserror 2.0.21",
 ]

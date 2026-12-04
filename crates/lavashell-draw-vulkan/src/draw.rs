@@ -7,10 +7,11 @@ use crate::generation_releases::GenerationReleases;
 use crate::glyph_pages::AtlasPage;
 use crate::instance_space::InstanceSpace;
 use crate::level_generation::{GeneratedLevels, RecordedPasses};
-use crate::packing::{ExternalImages, FrameData, TimedSpan};
+use crate::packing::{ExternalImages, FrameData, FrameShading, TimedSpan};
 use crate::pipelines::{PipelineKey, Pipelines};
 use crate::recorder::Recorder;
 use crate::sampled_state::SAMPLED;
+use crate::shader_routing::ShaderRouting;
 use crate::staged_uploads::{SpaceWrites, StagedUploads};
 use crate::steps::{BlurJob, Step};
 use crate::surface_state::{ResidentTarget, SurfaceImages};
@@ -18,20 +19,21 @@ use crate::uploaded_images::{FrameImages, UploadedImages};
 use ash::vk;
 use lavashell_draw::{
     CompletedFrame, DrawError, ExecutionPlan, ExternalImageId, FrameCpuTime, FrameId, FrameMetrics,
-    PassTimings, ProgramLayer, SubmissionTimes, ThreadCpuClockError, ThreadCpuStamp, UntimedPasses,
+    PassTimings, SubmissionTimes, ThreadCpuClockError, ThreadCpuStamp, UntimedPasses,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_ids::IdCounter;
 use lavashell_vulkan::{
-    BoundExternalImage, Commands, Device, GpuTimer, PipelineCache, Recorded, Recording, SpanEdge,
-    TimestampClock,
+    BoundExternalImage, Commands, Device, GpuTimer, Recorded, Recording, SpanEdge, TimestampClock,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub(crate) struct DrawResources {
     pub(crate) device: Arc<Device>,
     pub(crate) pipelines: Pipelines,
+    pub(crate) routing: ShaderRouting,
     pass_clock: Result<TimestampClock, UntimedPasses>,
     frame: FrameData,
     frame_ids: IdCounter,
@@ -57,6 +59,11 @@ struct RecordingInputs<'frame> {
     images: &'frame FrameImages,
 }
 
+pub(crate) struct DrawnFrame {
+    pub(crate) completed: CompletedFrame,
+    pub(crate) submitted_until_finished: Option<Duration>,
+}
+
 struct RecordedFrame {
     recorded: Recorded,
     passes: usize,
@@ -64,25 +71,23 @@ struct RecordedFrame {
 }
 
 impl DrawResources {
-    pub(crate) fn new(
-        cache: &Arc<PipelineCache>,
-        programs: &ProgramLayer,
-    ) -> Result<Self, VulkanDrawError> {
-        let device = Arc::clone(cache.device());
+    pub(crate) fn new(pipelines: Pipelines, routing: ShaderRouting) -> Self {
+        let device = Arc::clone(pipelines.device());
         let pass_clock =
             (device.timestamp_clock()).map_err(|cause| UntimedPasses::DeviceWithoutTimestamps {
                 backend: BACKEND_NAME,
                 cause: Arc::new(ErasedFailure::of(cause)),
             });
-        Ok(Self {
-            pipelines: Pipelines::new(cache, programs)?,
+        Self {
             frame: FrameData::new(device.buffer_offset_alignment()),
+            pipelines,
+            routing,
             device,
             pass_clock,
             frame_ids: IdCounter::default(),
             images: UploadedImages::default(),
             releases: GenerationReleases::default(),
-        })
+        }
     }
 
     pub(crate) fn pass_timing(&self) -> Result<(), UntimedPasses> {
@@ -107,22 +112,20 @@ impl DrawResources {
         plan: &ExecutionPlan,
         surface: &mut SurfaceFrame<'_>,
         mut root: FrameRoot<'_>,
-    ) -> Result<CompletedFrame, DrawError> {
+    ) -> Result<DrawnFrame, DrawError> {
         let start = ThreadCpuStamp::now();
+        self.routing.start_frame(&mut self.pipelines);
         self.releases.join_finished()?;
         surface.slots.reclaim_finished()?;
         let progress = surface.slots.progress()?;
         let atlas = (surface.images.glyphs_mut()).start_frame(&self.device, progress)?;
         surface.space.start_frame();
         let inputs = root.inputs();
-        (self.frame).pack(
-            plan,
-            &self.pipelines,
-            atlas,
-            inputs,
-            surface.space,
-            progress,
-        )?;
+        let shading = FrameShading {
+            pipelines: &self.pipelines,
+            routing: self.routing.pieces(),
+        };
+        (self.frame).pack(plan, shading, atlas, inputs, surface.space, progress)?;
         let externals = bound_externals(inputs.external, &self.frame.external_uses)?;
         let (images, image_copies) = self.images.prepare(
             &self.device,
@@ -138,7 +141,9 @@ impl DrawResources {
         self.pipelines.prepare(used)?;
         let offscreen = plan.offscreen_target_count();
         (surface.images).prepare(&self.device, &self.pipelines, offscreen, &self.frame.steps)?;
-        let (commands, mut slot) = surface.slots.take(&self.device, &self.pipelines.sets)?;
+        let (commands, mut slot) = surface
+            .slots
+            .take(&self.device, &self.pipelines.shapes().sets)?;
         let space = surface
             .space
             .reserve(&self.device, self.frame.space_bytes())?;
@@ -176,17 +181,16 @@ impl DrawResources {
             images: &images,
         };
         let frame = self.record(plan, surface, &mut root, inputs)?;
+        let submitting = Instant::now();
         let submitted = root.submit(frame.recorded)?;
+        self.routing.frame_submitted(&self.pipelines);
         surface.images.glyphs_mut().commit_frame();
         self.images.publish(&images);
         surface.images.held_mut().commit_frame(&images, progress);
         surface.space.commit_frame();
         let submitted_at = ThreadCpuStamp::now();
-        if root.reads_back() {
-            surface.slots.completed(submitted, slot)?;
-        } else {
-            surface.slots.submitted(submitted, slot);
-        }
+        (surface.slots).finish(submitted, slot, root.reads_back())?;
+        let submitted_until_finished = root.reads_back().then(|| submitting.elapsed());
         let generated_passes =
             (generated.as_ref()).map_or_else(RecordedPasses::default, GeneratedLevels::recorded);
         if let Some(generated) = generated {
@@ -199,10 +203,13 @@ impl DrawResources {
             uploaded_bytes,
             cpu_time: frame_cpu_time([start, prepared, submitted_at, ThreadCpuStamp::now()]),
         };
-        Ok(CompletedFrame {
-            metrics,
-            readback,
-            timings: self.finished_timings(drawn, surface.slots),
+        Ok(DrawnFrame {
+            completed: CompletedFrame {
+                metrics,
+                readback,
+                timings: self.finished_timings(drawn, surface.slots),
+            },
+            submitted_until_finished,
         })
     }
 

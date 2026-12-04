@@ -6,6 +6,7 @@ use super::{
 use crate::blend_route::BlendRoute;
 use crate::glyph_pages::AtlasPage;
 use crate::programs::Brushing;
+use crate::shader_groups::ShaderGroup;
 use lavashell_draw::{BlendMode, BlurEdgeMode, PixelRange};
 
 pub(crate) fn range() -> PixelRange {
@@ -17,7 +18,7 @@ pub(crate) fn range() -> PixelRange {
 
 fn layer_run(route: BlendRoute, reads: Option<PixelRange>) -> DrawRun {
     DrawRun {
-        shading: Shading::Built(Brushing::Layer),
+        shading: Shading::Built(Brushing::Layer, ShaderGroup::full()),
         mode: BlendMode::SrcOver,
         route,
         instances: 0..1,

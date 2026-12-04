@@ -335,15 +335,17 @@ impl GraphicsPipeline {
             .layout(layout.handle())
             .render_pass(render_pass.handle())
             .subpass(0);
-        // SAFETY: ash 0.38 offers vkCreateGraphicsPipelines only as an unsafe function. The render pass, the layout and
-        // both shader modules belong to the device. The modules have validated SPIR-V of the vertex and the fragment
-        // stage. Every binding and push constant that they use is in the layout for their stage. The vertex shader
-        // reads no vertex input, and the fragment shader reads only locations that the vertex shader writes. The blend
-        // state reads a second source only where the device enabled dual-source blending, and it blends only into a
-        // format that the device blends into. The pipeline cache belongs to the device and is borrowed through the call.
-        // Every structure that `info` points to exists through the call.
-        let created =
-            unsafe { (device.ash()).create_graphics_pipelines(spec.cache.handle(), &[info], None) };
+        let created = spec.cache.with_handle(|cache| {
+            // SAFETY: ash 0.38 offers vkCreateGraphicsPipelines only as an unsafe function. The render pass, the layout
+            // and both shader modules belong to the device. The modules have validated SPIR-V of the vertex and the
+            // fragment stage. Every binding and push constant that they use is in the layout for their stage. The vertex
+            // shader reads no vertex input, and the fragment shader reads only locations that the vertex shader writes.
+            // The blend state reads a second source only where the device enabled dual-source blending, and it blends
+            // only into a format that the device blends into. The pipeline cache belongs to the device and is borrowed
+            // through the call, with shared access that keeps every merge into it out of the call. Every structure
+            // that `info` points to exists through the call.
+            unsafe { (device.ash()).create_graphics_pipelines(cache, &[info], None) }
+        });
         let pipelines = created.map_err(|(_none_created, result)| PipelineError::Create(result))?;
         let handle = pipelines
             .first()

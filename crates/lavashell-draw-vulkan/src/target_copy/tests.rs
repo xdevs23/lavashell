@@ -91,7 +91,7 @@ fn copy_pipelines(device: &Arc<Device>) -> Result<Pipelines, DeviceTestFailure> 
 
 fn one_copy_source_set(pipelines: &Pipelines) -> Result<FrameTextureSets, DeviceTestFailure> {
     let textures = TextureSets::try_build(|set| {
-        let pool = DescriptorPool::new(&pipelines.sets.textures[set], NonZeroU32::MIN)
+        let pool = DescriptorPool::new(&pipelines.shapes().sets.textures[set], NonZeroU32::MIN)
             .map_err(lavashell_vulkan::Error::from)?;
         Ok::<_, DeviceTestFailure>(ReservedSets::new(pool, 1))
     })?;
@@ -105,7 +105,11 @@ fn target(
     height: u32,
 ) -> Result<ResidentTarget, DeviceTestFailure> {
     let extent = vk::Extent2D { width, height };
-    Ok(ResidentTarget::new(device, &pipelines.working, extent)?)
+    Ok(ResidentTarget::new(
+        device,
+        &pipelines.shapes().working,
+        extent,
+    )?)
 }
 
 fn copied_texels(

@@ -1701,6 +1701,7 @@
         "dependencies": [
           "ash",
           "bytemuck",
+          "lavashell-actor",
           "lavashell-draw",
           "lavashell-draw-fonts",
           "lavashell-draw-glass",
@@ -1712,6 +1713,7 @@
           "lavashell-ids",
           "lavashell-store",
           "lavashell-vulkan",
+          "log",
           "naga",
           "thiserror 2.0.21"
         ]
@@ -3638,7 +3640,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "614be23fc2fec9c31378ad4d5580bdb29c7139136fd03fbc04e33ca537dfacb6"
+      "registry": "0a2d041746f83df61e6c3af5c8bccef6264bf3f2b286e781b08f97f2d93e3ea2"
     }
   }
 }

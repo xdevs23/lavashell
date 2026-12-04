@@ -118,7 +118,7 @@ impl Packing<'_> {
         drawn: &PixelRange,
     ) -> DrawRun {
         let brushing = mask.map_or(ProgramBrushing::Shape, |_| ProgramBrushing::GlyphMask);
-        let route = brushing.route(self.pipelines.dual_source);
+        let route = brushing.route(self.pipelines.shapes().dual_source);
         DrawRun {
             shading: Shading::Program(call.program(), brushing),
             mode: brushing.blend(),

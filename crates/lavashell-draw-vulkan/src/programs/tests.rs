@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::shader_groups::tests::every_group;
 use lavashell_draw::{
     ProgramBodies, ProgramLayer, ReadsCoverage, ReadsLayer, WorkingPixel, register_program,
 };
@@ -334,7 +335,7 @@ fn constant_programs() -> Result<Vec<Program>, SpirvValFailure> {
 #[test]
 fn every_function_with_a_data_bounded_loop_has_one_call_path_from_each_draw_fragment_entry()
 -> Result<(), SpirvValFailure> {
-    let programs = std::iter::once(Program::parse_draw()?).chain(constant_programs()?);
+    let programs = composed_draws()?.into_iter().chain(constant_programs()?);
     for program in programs {
         assert_eq!(
             data_bounded_loops_with_several_call_paths(&program.module),
@@ -368,13 +369,16 @@ enum SpirvValFailure {
     },
 }
 
+fn composed_draws() -> Result<Vec<Program>, VulkanDrawError> {
+    every_group().map(Program::parse_draw).collect()
+}
+
 fn every_program() -> Result<Vec<Program>, SpirvValFailure> {
     let glass = parse_registered_programs(lavashell_draw_glass::register::register)?;
     if glass.is_empty() {
         return Err(SpirvValFailure::NoGlassPrograms);
     }
     let built_in = [
-        Program::parse_draw(),
         Program::parse_external(),
         Program::parse_blur(),
         Program::parse_encode(),
@@ -386,6 +390,7 @@ fn every_program() -> Result<Vec<Program>, SpirvValFailure> {
     .collect::<Result<Vec<_>, _>>()?;
     Ok(built_in
         .into_iter()
+        .chain(composed_draws()?)
         .chain(constant_programs()?)
         .chain(glass)
         .collect())
@@ -648,3 +653,5 @@ fn every_loop_of_every_program_breaks_on_ordering_a_counter_its_continuing_block
     }
     Ok(())
 }
+
+mod composed_draws;

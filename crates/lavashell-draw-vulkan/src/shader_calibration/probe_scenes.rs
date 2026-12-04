@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::shader_groups::MenuGroup;
+use lavashell_draw::{
+    CornerRadii, DrawError, ExecutionPlan, FillRule, FramePlanner, FrameSession, GradientExtend,
+    GradientKind, GradientSpec, GradientStop, GradientStops, InterpolationSpace,
+    LARGEST_FRAMEBUFFER_PX, LeafDraft, Paint, PathCommand, PathContour, PathData, PixelExtent,
+    PixelRect, PositiveScalar, RoundedRect, RoundedShadow, ShadowInterior, TimingLabel,
+    UnitInterval, VectorPoint, WorkingColor,
+};
+use std::num::TryFromIntError;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub(super) const PROBE_SIDE: u32 = 256;
+const SMALLEST_CLASS_SIDE: u32 = 16;
+const STAIRCASE_STEPS: u32 = 64;
+const STAIRCASE_QUAD_SIDE: u32 = 8;
+const STAIRCASE_STRIDE: u32 = 3;
+pub(super) const PROBE_FRAME: TimingLabel = TimingLabel::numbered(1);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ProbeSize {
+    pub(super) class_side: u32,
+    pub(super) layers: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PredictedProbeTime {
+    pub(super) classes_at_warming: Duration,
+    pub(super) staircases_per_layer: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum ProbeScene {
+    Class(MenuGroup),
+    Staircase(MenuGroup),
+}
+
+struct ClassPiece {
+    class: MenuGroup,
+    gradient: Paint,
+    path: Arc<PathData>,
+}
+
+impl ProbeScene {
+    pub(super) fn plan(self, size: ProbeSize) -> Result<ExecutionPlan, DrawError> {
+        let extent = PixelExtent::new(PROBE_SIDE, PROBE_SIDE)?;
+        let mut session = FrameSession::default();
+        let mut draft = session.begin(extent);
+        draft.clear(WorkingColor::from_srgb_u8(16, 18, 24, 255));
+        draft.time_whole_frame(PROBE_FRAME);
+        let mut drawn = Ok(());
+        draft.draw(|leaf| drawn = self.record(leaf, size));
+        drawn?;
+        FramePlanner::default().plan(draft.finish_borrowed())
+    }
+
+    fn record(self, leaf: &mut LeafDraft, size: ProbeSize) -> Result<(), DrawError> {
+        match self {
+            Self::Class(class) => {
+                let length = f64::from(size.class_side);
+                let piece = ClassPiece::of(class, length)?;
+                let square = PixelRect::from_origin_size(0.0, 0.0, length, length)?;
+                for _ in 0..size.layers {
+                    piece.record(leaf, square)?;
+                }
+            }
+            Self::Staircase(class) => {
+                let piece = ClassPiece::of(class, f64::from(STAIRCASE_QUAD_SIDE))?;
+                let quad = f64::from(STAIRCASE_QUAD_SIDE);
+                for _ in 0..size.layers {
+                    for step in 0..STAIRCASE_STEPS {
+                        let at = f64::from(step * STAIRCASE_STRIDE);
+                        let rect = PixelRect::from_origin_size(at, at, quad, quad)?;
+                        if step % 2 == 0 {
+                            piece.record(leaf, rect)?;
+                        } else {
+                            piece.record_full_class_band(leaf, rect)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ProbeSize {
+    pub(super) const WARMING: Self = Self {
+        class_side: 64,
+        layers: 1,
+    };
+
+    pub(super) const LARGEST: Self = Self {
+        class_side: PROBE_SIDE,
+        layers: (LARGEST_FRAMEBUFFER_PX / PROBE_SIDE) * (LARGEST_FRAMEBUFFER_PX / PROBE_SIDE),
+    };
+
+    pub(super) fn within(
+        budget: Duration,
+        predicted: PredictedProbeTime,
+    ) -> Result<Option<Self>, TryFromIntError> {
+        let budget = budget.as_nanos();
+        let classes = predicted.classes_at_warming.as_nanos();
+        let staircases = predicted.staircases_per_layer.as_nanos();
+        let Some(for_classes) = budget.checked_sub(staircases).filter(|left| *left > 0) else {
+            return Ok(None);
+        };
+        let warming = u128::from(Self::WARMING.class_pixels());
+        let whole = u128::from(PROBE_SIDE) * u128::from(PROBE_SIDE);
+        let in_one_layer = (for_classes * warming).checked_div(classes);
+        let affordable = (in_one_layer.filter(|pixels| *pixels < whole)).or_else(|| {
+            (budget * warming * whole).checked_div(classes * whole + staircases * warming)
+        });
+        Self::fitting(affordable).map(Some)
+    }
+
+    fn fitting(affordable: Option<u128>) -> Result<Self, TryFromIntError> {
+        let largest = Self::LARGEST.class_pixels();
+        let pixels = affordable.map_or(Ok(largest), |pixels| {
+            u64::try_from(pixels.min(u128::from(largest)))
+        })?;
+        let whole = u64::from(PROBE_SIDE) * u64::from(PROBE_SIDE);
+        Ok(if pixels >= whole {
+            Self {
+                class_side: PROBE_SIDE,
+                layers: u32::try_from(pixels / whole)?,
+            }
+        } else {
+            Self {
+                class_side: u32::try_from(pixels.isqrt())?.max(SMALLEST_CLASS_SIDE),
+                layers: 1,
+            }
+        })
+    }
+
+    pub(super) fn class_pixels(self) -> u64 {
+        u64::from(self.class_side) * u64::from(self.class_side) * u64::from(self.layers)
+    }
+
+    pub(super) fn staircase_class_pixels(self) -> u64 {
+        let pixels = STAIRCASE_STEPS.div_ceil(2) * STAIRCASE_QUAD_SIDE * STAIRCASE_QUAD_SIDE;
+        u64::from(pixels) * u64::from(self.layers)
+    }
+
+    pub(super) fn staircase_switches(self) -> u64 {
+        (u64::from(STAIRCASE_STEPS) * u64::from(self.layers)).saturating_sub(1)
+    }
+}
+
+fn translucent() -> Paint {
+    Paint::solid(WorkingColor::from_srgb_u8(200, 120, 60, 96))
+}
+
+fn point(x: f64, y: f64) -> Result<VectorPoint, DrawError> {
+    Ok(VectorPoint::new(x, y)?)
+}
+
+fn path_in(rect: PixelRect) -> Result<Arc<PathData>, DrawError> {
+    let (left, top) = (rect.min_x(), rect.min_y());
+    let (right, bottom) = (rect.max_x(), rect.max_y());
+    let middle = f64::midpoint(left, right);
+    Ok(Arc::new(PathData::from_contours(vec![PathContour::new(
+        vec![
+            PathCommand::MoveTo(point(middle, top)?),
+            PathCommand::LineTo(point(right, bottom)?),
+            PathCommand::QuadTo(
+                point(middle, top + (bottom - top) / 2.0)?,
+                point(left, bottom)?,
+            ),
+            PathCommand::Close,
+        ],
+    )])))
+}
+
+fn gradient(side: f64) -> Result<Paint, DrawError> {
+    let stops = GradientStops::new(
+        GradientStop::new(
+            UnitInterval::ZERO,
+            WorkingColor::from_srgb_u8(250, 90, 40, 96),
+        ),
+        vec![GradientStop::new(
+            UnitInterval::ONE,
+            WorkingColor::from_srgb_u8(40, 120, 240, 96),
+        )],
+    )?;
+    Ok(Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Linear {
+            start: point(0.0, 0.0)?,
+            end: point(side, side)?,
+        },
+        stops,
+        GradientExtend::Clamp,
+        InterpolationSpace::Oklab,
+    )?)))
+}
+
+impl ClassPiece {
+    fn of(class: MenuGroup, side: f64) -> Result<Self, DrawError> {
+        Ok(Self {
+            class,
+            gradient: gradient(side)?,
+            path: path_in(PixelRect::from_origin_size(0.0, 0.0, side, side)?)?,
+        })
+    }
+
+    fn record_full_class_band(
+        &self,
+        leaf: &mut LeafDraft,
+        rect: PixelRect,
+    ) -> Result<(), DrawError> {
+        let inset = rect.width().min(rect.height()) / 4.0;
+        let inner = PixelRect::from_edges(
+            rect.min_x() + inset,
+            rect.min_y() + inset,
+            rect.max_x() - inset,
+            rect.max_y() - inset,
+        )?;
+        let corners = CornerRadii::uniform(inset / 2.0)?;
+        leaf.fill_band(
+            RoundedRect::new(rect, corners),
+            RoundedRect::new(inner, corners),
+            self.gradient.clone(),
+        );
+        Ok(())
+    }
+
+    fn record(&self, leaf: &mut LeafDraft, rect: PixelRect) -> Result<(), DrawError> {
+        let radius = rect.width().min(rect.height()) / 8.0;
+        let rounded = RoundedRect::new(rect, CornerRadii::uniform(radius)?);
+        match self.class {
+            MenuGroup::Rects => leaf.fill_rounded_rect(RoundedRect::sharp(rect), translucent()),
+            MenuGroup::Curves => leaf.fill_rounded_rect(rounded, translucent()),
+            MenuGroup::Shadows => leaf.rounded_shadow(RoundedShadow {
+                caster: rounded,
+                sigma: PositiveScalar::new(radius / 2.0)?,
+                color: WorkingColor::from_srgb_u8(0, 0, 0, 96),
+                interior: ShadowInterior::Drawn,
+            }),
+            MenuGroup::Gradients => leaf.fill_rounded_rect(rounded, self.gradient.clone()),
+            MenuGroup::Clipped => {
+                let inset = radius / 2.0;
+                let clip = RoundedRect::new(
+                    PixelRect::from_edges(
+                        rect.min_x() + inset,
+                        rect.min_y() + inset,
+                        rect.max_x() - inset,
+                        rect.max_y() - inset,
+                    )?,
+                    CornerRadii::uniform(radius)?,
+                );
+                leaf.clipped(clip, |inside| {
+                    inside.fill_rounded_rect(rounded, translucent());
+                });
+            }
+            MenuGroup::Full => {
+                leaf.fill_path(Arc::clone(&self.path), FillRule::NonZero, translucent());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

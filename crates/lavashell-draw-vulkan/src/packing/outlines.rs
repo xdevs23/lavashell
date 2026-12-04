@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::needs::PieceNeeds;
 use super::path_tiles::{PathTile, PathTiles, bin_segments_into_tiles};
 use super::{Packing, entry_count};
 use crate::records::{
     CountedRecordHeader, OutlinePieceRecord, PlacementRecord, Words, floats, rect_edges,
 };
 use crate::shader_codes::{ClipOutlineKind, ShaderCode, ShapeKind};
+use crate::shader_groups::ShaderFeature;
 use lavashell_draw::{
     ClipOutline, ClipStack, ConvexOutline, DrawError, FlatSegment, OutlineEdge, PathShape,
     Placement, RoundedRectShape, ShapeId,
@@ -26,6 +28,19 @@ enum OutlineFill {
     Rounded,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ClipLists {
+    at: [u32; 2],
+    needs: PieceNeeds,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct PackedClip {
+    pub(super) words: [u32; 4],
+    pub(super) bounds: [f32; 4],
+    pub(super) needs: PieceNeeds,
+}
+
 struct OutlineRecords {
     header: CountedRecordHeader,
     pieces: Vec<OutlinePieceRecord>,
@@ -39,6 +54,13 @@ impl PackedOutline {
             OutlineFill::Rounded => ShapeKind::RoundedRect,
         };
         [shape.code(), self.at, 0, 0]
+    }
+
+    pub(super) fn fill_needs(self) -> PieceNeeds {
+        match self.fill {
+            OutlineFill::Sharp => PieceNeeds::default(),
+            OutlineFill::Rounded => PieceNeeds::regions(ShaderFeature::Edges, 1),
+        }
     }
 }
 
@@ -112,17 +134,19 @@ impl Packing<'_> {
         Ok(packed)
     }
 
-    pub(super) fn clip(
-        &mut self,
-        clip: Option<ClipStack>,
-    ) -> Result<([u32; 4], [f32; 4]), DrawError> {
+    pub(super) fn clip(&mut self, clip: Option<ClipStack>) -> Result<PackedClip, DrawError> {
         let Some(clip) = clip else {
-            return Ok(([0; 4], [0.0; 4]));
+            return Ok(PackedClip::default());
         };
-        let [at, outlines_at] = if let Some(lists) = self.range().clips_at.get(&clip) {
+        let lists = if let Some(lists) = self.range().clips_at.get(&clip) {
             *lists
         } else {
-            let lists = [self.rounded_clips(clip)?, self.outline_clips(clip)?];
+            let (rounded_at, rounded) = self.rounded_clips(clip)?;
+            let (outlines_at, outlines) = self.outline_clips(clip)?;
+            let lists = ClipLists {
+                at: [rounded_at, outlines_at],
+                needs: rounded.and(outlines).clipped(),
+            };
             let _first_lists_of_clip = self.range().clips_at.insert(clip, lists);
             lists
         };
@@ -130,10 +154,12 @@ impl Packing<'_> {
             Some(bounds) => floats(rect_edges(bounds))?,
             None => THE_WHOLE_PLANE,
         };
-        Ok((
-            [at, entry_count(clip.shape_ids().len())?, 1, outlines_at],
+        let [at, outlines_at] = lists.at;
+        Ok(PackedClip {
+            words: [at, entry_count(clip.shape_ids().len())?, 1, outlines_at],
             bounds,
-        ))
+            needs: lists.needs,
+        })
     }
 
     pub(super) fn placement(&mut self, placement: Placement) -> Result<[u32; 4], DrawError> {
@@ -154,48 +180,56 @@ impl Packing<'_> {
         &mut self,
         placement: Placement,
     ) -> Result<PlacementRecord, DrawError> {
-        let (clips, clip_bounds) = self.clip(placement.clip())?;
+        let clip = self.clip(placement.clip())?;
         let [x, y] = placement.offset();
         Ok(PlacementRecord {
             offset: [x, y, 0, 0],
-            clips,
-            clip_bounds,
+            clips: clip.words,
+            clip_bounds: clip.bounds,
         })
     }
 
-    fn rounded_clips(&mut self, clip: ClipStack) -> Result<u32, DrawError> {
+    fn rounded_clips(&mut self, clip: ClipStack) -> Result<(u32, PieceNeeds), DrawError> {
         let outlines = (clip.shape_ids())
             .map(|id| Ok(self.outline(id)?.at))
             .collect::<Result<Vec<_>, DrawError>>()?;
-        Ok((self.range().words).extend(outlines.into_iter().map(|outline| [outline, 0, 0, 0]))?)
+        let needs = PieceNeeds::regions(ShaderFeature::Edges, entry_count(outlines.len())?);
+        let at =
+            (self.range().words).extend(outlines.into_iter().map(|outline| [outline, 0, 0, 0]))?;
+        Ok((at, needs))
     }
 
-    fn outline_clips(&mut self, clip: ClipStack) -> Result<u32, DrawError> {
+    fn outline_clips(&mut self, clip: ClipStack) -> Result<(u32, PieceNeeds), DrawError> {
         let clips = self.clips_of(clip);
+        let mut needs = PieceNeeds::default();
         let entries = (clips.iter())
             .map(|clip| {
                 let side = clip.side().code();
                 Ok(match clip.outline() {
-                    ClipOutline::RoundedRect(id) => [
-                        ClipOutlineKind::RoundedRect.code(),
-                        self.outline(*id)?.at,
-                        side,
-                        0,
-                    ],
-                    ClipOutline::Path(path) => [
-                        ClipOutlineKind::Path.code(),
-                        self.path(path)?,
-                        side,
-                        path.rule().code(),
-                    ],
+                    ClipOutline::RoundedRect(id) => {
+                        needs = needs.and(PieceNeeds::regions(ShaderFeature::Edges, 1));
+                        [
+                            ClipOutlineKind::RoundedRect.code(),
+                            self.outline(*id)?.at,
+                            side,
+                            0,
+                        ]
+                    }
+                    ClipOutline::Path(path) => {
+                        needs = needs.and(PieceNeeds::regions(ShaderFeature::Paths, 1));
+                        [
+                            ClipOutlineKind::Path.code(),
+                            self.path(path)?,
+                            side,
+                            path.rule().code(),
+                        ]
+                    }
                 })
             })
             .collect::<Result<Vec<Words>, DrawError>>()?;
         let header = [entry_count(entries.len())?, 0, 0, 0];
-        Ok(self
-            .range()
-            .words
-            .extend(std::iter::once(header).chain(entries))?)
+        let at = (self.range().words).extend(std::iter::once(header).chain(entries))?;
+        Ok((at, needs))
     }
 
     pub(super) fn path(&mut self, path: &PathShape) -> Result<u32, DrawError> {

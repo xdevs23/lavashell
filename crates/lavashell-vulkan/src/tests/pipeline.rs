@@ -443,6 +443,28 @@ fn a_pipeline_cache_counts_each_pipeline_built_through_it() -> Result<(), TestEr
 }
 
 #[test]
+fn a_copied_pipeline_cache_merges_into_its_original_only_the_pipelines_built_since_the_last_merge()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let _built_into_the_original = fixture.masked()?;
+    let mut copied = fixture.cache.copied()?;
+    assert_eq!(copied.cache().pipelines_built(), 0);
+    let _first = fixture.masked_into(copied.cache())?;
+    let _second = fixture.masked_into(copied.cache())?;
+    assert_eq!(fixture.cache.pipelines_built(), 1);
+    copied.merge_into_original()?;
+    assert_eq!(fixture.cache.pipelines_built(), 3);
+    copied.merge_into_original()?;
+    assert_eq!(fixture.cache.pipelines_built(), 3);
+    let _third = fixture.masked_into(copied.cache())?;
+    copied.merge_into_original()?;
+    assert_eq!(fixture.cache.pipelines_built(), 4);
+    let properties = fixture.device.physical_device().properties();
+    assert!(written_for(&fixture.cache.bytes()?, &properties));
+    Ok(())
+}
+
+#[test]
 fn pipeline_cache_bytes_of_another_device_or_cut_short_do_not_count_as_written_for_this_one()
 -> Result<(), TestError> {
     let fixture = fixture()?;

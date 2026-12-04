@@ -249,7 +249,7 @@ impl SurfaceOutput {
         pipelines: &Pipelines,
         root: &ResidentTarget,
     ) -> Result<Self, VulkanDrawError> {
-        let layout = &pipelines.sets.textures[TextureSet::Layer];
+        let layout = &pipelines.shapes().sets.textures[TextureSet::Layer];
         let mut working =
             created(DescriptorPool::new(layout, NonZeroU32::MIN).and_then(|pool| pool.allocate()))?;
         let view = root.target().view();
@@ -346,7 +346,7 @@ fn sampled_target(
     pipelines: &Pipelines,
     target: &RenderTarget,
 ) -> Result<Arc<DescriptorSet>, VulkanDrawError> {
-    let layout = &pipelines.sets.textures[TextureSet::Layer];
+    let layout = &pipelines.shapes().sets.textures[TextureSet::Layer];
     let mut set =
         created(DescriptorPool::new(layout, NonZeroU32::MIN).and_then(|pool| pool.allocate()))?;
     created(set.write_render_target(LAYER_BINDING, target, SampledLayout::ShaderReadOnly))?;

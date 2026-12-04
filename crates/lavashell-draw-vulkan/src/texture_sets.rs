@@ -31,18 +31,20 @@ impl TextureSet {
         use ProgramBrushing::{Covered, GlyphMask, Shape};
         use Shading::{Built, External, Program};
         match (shading, route.reads_destination()) {
-            (External(..) | Program(_, Covered), _) | (Built(Brushing::Shape), false) => None,
-            (Built(Brushing::Shape), true) => Some(Self::Destination),
-            (Built(Brushing::Layer) | Program(_, Shape), false) => Some(Self::Layer),
-            (Built(Brushing::Layer) | Program(_, Shape), true) => Some(Self::LayerAndDestination),
+            (External(..) | Program(_, Covered), _) | (Built(Brushing::Shape, _), false) => None,
+            (Built(Brushing::Shape, _), true) => Some(Self::Destination),
+            (Built(Brushing::Layer, _) | Program(_, Shape), false) => Some(Self::Layer),
+            (Built(Brushing::Layer, _) | Program(_, Shape), true) => {
+                Some(Self::LayerAndDestination)
+            }
             (Program(_, GlyphMask), false) => Some(Self::LayerAndMask),
             (Program(_, GlyphMask), true) => Some(Self::LayerMaskAndDestination),
-            (Built(Brushing::Glyph), false) => Some(Self::Mask),
-            (Built(Brushing::Glyph), true) => Some(Self::MaskAndDestination),
-            (Built(Brushing::Image), false) => Some(Self::Image),
-            (Built(Brushing::Image), true) => Some(Self::ImageAndDestination),
-            (Built(Brushing::GlyphImage), false) => Some(Self::MaskAndImage),
-            (Built(Brushing::GlyphImage), true) => Some(Self::MaskImageAndDestination),
+            (Built(Brushing::Glyph, _), false) => Some(Self::Mask),
+            (Built(Brushing::Glyph, _), true) => Some(Self::MaskAndDestination),
+            (Built(Brushing::Image, _), false) => Some(Self::Image),
+            (Built(Brushing::Image, _), true) => Some(Self::ImageAndDestination),
+            (Built(Brushing::GlyphImage, _), false) => Some(Self::MaskAndImage),
+            (Built(Brushing::GlyphImage, _), true) => Some(Self::MaskImageAndDestination),
         }
     }
 

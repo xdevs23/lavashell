@@ -2,6 +2,10 @@
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
+mod subset_table;
+
+pub use subset_table::SubsetTable;
+
 #[macro_export]
 macro_rules! flag_set {
     (
@@ -119,6 +123,15 @@ pub trait FlagSet: FlagStorage {
     #[must_use]
     fn is_empty(self) -> bool {
         bits_of(self) == 0
+    }
+
+    #[must_use]
+    fn is_subset_of(self, other: Self) -> bool {
+        bits_of(self) & !bits_of(other) == 0
+    }
+
+    fn subsets() -> impl Iterator<Item = Self> {
+        (0..=bits_of(Self::all())).map(set_of)
     }
 
     fn iter(self) -> impl Iterator<Item = Self::Flag> {

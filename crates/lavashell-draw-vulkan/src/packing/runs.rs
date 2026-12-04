@@ -4,7 +4,9 @@ use crate::blend_route::{BlendRoute, Coverage, DualSourceBlending};
 use crate::error::VulkanDrawError;
 use crate::glyph_pages::AtlasPage;
 use crate::programs::{Brushing, ExternalBrushing, ProgramBrushing};
+use crate::shader_groups::{Partition, ShaderFeatures, ShaderGroup};
 use crate::steps::{DrawRun, GeometryRun, ImageTexture, Shading};
+use crate::workload::{DrawnShading, WorkloadTracker};
 use drawn_pixels::{DrawnPixels, common_pixels, finest_cell_side};
 use lavashell_draw::{BlendMode, PixelExtent, PixelRange, PixelRect, ProgramId};
 use std::collections::HashMap;
@@ -20,6 +22,7 @@ pub(super) struct RunPiece {
     pub(super) drawn: Option<PixelRect>,
     pub(super) range: RangeId,
     pub(super) instances: Range<u32>,
+    pub(super) needs: ShaderFeatures,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -60,6 +63,7 @@ pub(super) struct PassPieces {
 struct RunKey {
     route: BlendRoute,
     source: PieceSource,
+    shading: Shading,
 }
 
 #[derive(Debug)]
@@ -72,12 +76,20 @@ struct OpenRun {
 
 #[derive(Debug)]
 enum PlannedRun {
-    Open(OpenRun),
+    Open(Box<OpenRun>),
     Closed(Box<GeometryRun>),
+}
+
+pub(crate) struct PieceRouting<'frame> {
+    pub(crate) partition: &'frame Partition,
+    pub(crate) workload: Option<&'frame mut WorkloadTracker>,
 }
 
 struct RunPlanner<'pass> {
     extent: PixelExtent,
+    partition: &'pass Partition,
+    workload: Option<&'pass mut WorkloadTracker>,
+    earlier: Option<(BlendRoute, PieceSource, ShaderFeatures)>,
     drawn_in_the_pass: &'pass [PixelRect],
     finest_cell_side: Option<NonZeroU32>,
     dual_source: DualSourceBlending,
@@ -87,21 +99,21 @@ struct RunPlanner<'pass> {
 }
 
 impl PieceSource {
-    fn shading(&self) -> Shading {
-        let (mask, image) = match self {
-            Self::Brushed { mask, image } => (mask, image),
-            Self::Program(program) => return Shading::Program(*program, ProgramBrushing::Covered),
-        };
-        match (mask, image) {
-            (None, None) => Shading::Built(Brushing::Shape),
-            (Some(_), None) => Shading::Built(Brushing::Glyph),
-            (None, Some(ImageTexture::Uploaded(_))) => Shading::Built(Brushing::Image),
-            (Some(_), Some(ImageTexture::Uploaded(_))) => Shading::Built(Brushing::GlyphImage),
-            (None, Some(ImageTexture::External { sampling, .. })) => {
-                Shading::External(ExternalBrushing::Image, *sampling)
+    fn shading(&self, group: ShaderGroup) -> Shading {
+        match self {
+            Self::Program(program) => Shading::Program(*program, ProgramBrushing::Covered),
+            Self::Brushed {
+                mask,
+                image: Some(ImageTexture::External { sampling, .. }),
+            } => {
+                let brushing = match mask {
+                    Some(_) => ExternalBrushing::GlyphImage,
+                    None => ExternalBrushing::Image,
+                };
+                Shading::External(brushing, *sampling)
             }
-            (Some(_), Some(ImageTexture::External { sampling, .. })) => {
-                Shading::External(ExternalBrushing::GlyphImage, *sampling)
+            Self::Brushed { mask, image } => {
+                Shading::Built(Brushing::sampling(mask.is_some(), image.is_some()), group)
             }
         }
     }
@@ -142,6 +154,7 @@ impl PassPieces {
         extent: PixelExtent,
         scissor: &PixelRange,
         dual_source: DualSourceBlending,
+        routing: &mut PieceRouting<'_>,
         mut order: impl FnMut(Vec<(RangeId, Range<u32>)>) -> Result<Range<u32>, VulkanDrawError>,
     ) -> Result<Vec<GeometryRun>, VulkanDrawError> {
         let Self {
@@ -159,6 +172,9 @@ impl PassPieces {
         }));
         let mut planner = RunPlanner {
             extent,
+            partition: routing.partition,
+            workload: routing.workload.as_deref_mut(),
+            earlier: None,
             drawn_in_the_pass: drawn_rects,
             finest_cell_side: None,
             dual_source,
@@ -181,10 +197,9 @@ impl PassPieces {
                 PlannedRun::Open(run) => {
                     let batch = &batches[run.batch.0];
                     let reads = run.pixels_read(batch, extent);
-                    let shading = run.key.source.shading();
                     let (mask, image) = run.key.source.textures();
                     Ok(GeometryRun::Draw(DrawRun {
-                        shading,
+                        shading: run.key.shading,
                         mode: batch.mode,
                         route: run.key.route,
                         instances: order(run.pieces)?,
@@ -208,9 +223,13 @@ impl RunPlanner<'_> {
         of_batch: &PassBatch,
         piece: RunPiece,
     ) -> Result<(), VulkanDrawError> {
+        let route = self.dual_source.route(of_batch.mode, piece.coverage);
+        let shading = (piece.source).shading(self.partition.group_of(piece.needs));
+        self.count_workload(route, &piece, shading);
         let key = RunKey {
-            route: self.dual_source.route(of_batch.mode, piece.coverage),
+            route,
             source: piece.source,
+            shading,
         };
         let reads_destination = key.route.reads_destination();
         let joined = if reads_destination {
@@ -236,7 +255,35 @@ impl RunPlanner<'_> {
         Ok(())
     }
 
+    fn count_workload(&mut self, route: BlendRoute, piece: &RunPiece, shading: Shading) {
+        let Some(workload) = self.workload.as_deref_mut() else {
+            return;
+        };
+        let Shading::Built(brushing, _group_follows_from_the_counted_needs) = shading else {
+            self.earlier = None;
+            return;
+        };
+        let pixels = (piece.drawn).and_then(|drawn| drawn.pixel_range(self.extent));
+        let needs = piece.needs;
+        workload.count_drawn(
+            DrawnShading {
+                brushing,
+                route,
+                needs,
+            },
+            pixels.as_ref(),
+        );
+        if let Some((earlier_route, earlier_source, earlier_needs)) = &self.earlier
+            && *earlier_route == route
+            && *earlier_source == piece.source
+        {
+            workload.count_adjacent(*earlier_needs, needs);
+        }
+        self.earlier = Some((route, piece.source.clone(), needs));
+    }
+
     fn add_closed(&mut self, run: Box<GeometryRun>) -> Result<(), VulkanDrawError> {
+        self.earlier = None;
         self.runs.push(PlannedRun::Closed(run));
         self.close_runs()
     }
@@ -298,12 +345,12 @@ impl RunPlanner<'_> {
     fn open(&mut self, key: RunKey, batch: BatchId) -> usize {
         let at = self.runs.len();
         let _earlier_run_of_the_key = self.latest.insert(key.clone(), at);
-        self.runs.push(PlannedRun::Open(OpenRun {
+        self.runs.push(PlannedRun::Open(Box::new(OpenRun {
             key,
             batch,
             pieces: Vec::new(),
             drawn: None,
-        }));
+        })));
         at
     }
 

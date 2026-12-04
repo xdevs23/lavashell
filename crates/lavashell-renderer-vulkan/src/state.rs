@@ -22,7 +22,7 @@ use lavashell_platform::{
 };
 use lavashell_renderer::{DamageMode, Painter, StreamBackend};
 use lavashell_store::Store;
-use lavashell_vulkan::OfferedDevice;
+use lavashell_vulkan::{OfferedDevice, OfferedShaderCalibration};
 use pipeline_cache::{PersistedPipelineCache, StoredPipelineCache};
 use present::FrameInputs;
 use scene_source::SceneImages;
@@ -75,6 +75,7 @@ impl<C: SurfaceControl, S: StreamBackend<Gpu = VulkanRenderer, Import = ForeignI
             .map_err(StateError::CreatePainter)?;
         let mut offered = Store::default();
         offered.layer(|layer: &mut OfferedDevice| layer.offer(Arc::clone(gpu.device())));
+        offered.layer(|OfferedShaderCalibration: &mut OfferedShaderCalibration| {});
         let stored = (setup.pipeline_cache.clone()).map(StoredPipelineCache::read);
         if let Some(stored) = &stored {
             stored.offer(&mut offered);

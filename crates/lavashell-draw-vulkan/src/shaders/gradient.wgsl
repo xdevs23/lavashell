@@ -129,6 +129,22 @@ fn hue_turn(path: u32, earlier: f32, later: f32) -> f32 {
     return difference;
 }
 
+// https://www.netlib.org/cephes/
+fn precise_sin_cos_degrees(degrees: f32) -> vec2<f32> {
+    let quadrant = round(degrees / 90.0);
+    let r = radians(degrees - 90.0 * quadrant);
+    let z = r * r;
+    let s = r + r * z * ((-1.9515295891e-4 * z + 8.3321608736e-3) * z - 1.6666654611e-1);
+    let c = 1.0 - 0.5 * z + z * z * ((2.443315711809948e-5 * z - 1.388731625493765e-3) * z + 4.166664568298827e-2);
+    let turn = i32(quadrant) & 3;
+    switch turn {
+        case 0: { return vec2<f32>(s, c); }
+        case 1: { return vec2<f32>(c, -s); }
+        case 2: { return vec2<f32>(-s, -c); }
+        default: { return vec2<f32>(-c, s); }
+    }
+}
+
 fn interpolate_hue(earlier: vec3<f32>, later: vec3<f32>, fraction: f32, path: u32) -> f32 {
     let earlier_achromatic = earlier.y < ACHROMATIC_CHROMA;
     let later_achromatic = later.y < ACHROMATIC_CHROMA;
@@ -197,4 +213,10 @@ fn evaluate_gradient(record: u32, at: vec2<f32>) -> vec4<f32> {
     let earlier = paint_at(start + 2u).x;
     let fraction = (t - earlier) / (paint_at(end + 2u).x - earlier);
     return interpolate_colors(start, end, fraction, header.z, header.w);
+}
+
+fn gradient_source(instance: Instance, center: vec2<f32>) -> vec4<f32> {
+    let point = vec3<f32>(center, 1.0);
+    let at = vec2<f32>(dot(instance.paint_x.xyz, point), dot(instance.paint_y.xyz, point));
+    return evaluate_gradient(instance.paint.y, at) * instance.paint_x.w;
 }

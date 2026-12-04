@@ -2,6 +2,8 @@
 use crate::blend_route::{BlendRoute, Coverage, DualSourceBlending};
 use crate::error::VulkanDrawError;
 use crate::prelude::wgsl_prelude;
+use crate::shader_composer::draw_source;
+use crate::shader_groups::ShaderGroup;
 use lavashell_draw::{BlendMode, ProgramId, ProgramInput};
 use lavashell_enum_values::enum_with_values;
 use lavashell_vulkan::{Device, ImageSamplerPair, ShaderModule, ShaderStage, ValidatedShaderWords};
@@ -10,7 +12,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShaderProgram {
-    Draw,
+    Draw(ShaderGroup),
     External,
     Blur,
     Encode,
@@ -74,6 +76,15 @@ enum_with_values! {
 }
 
 impl Brushing {
+    pub(crate) const fn sampling(mask: bool, image: bool) -> Self {
+        match (mask, image) {
+            (false, false) => Self::Shape,
+            (true, false) => Self::Glyph,
+            (false, true) => Self::Image,
+            (true, true) => Self::GlyphImage,
+        }
+    }
+
     pub(crate) const fn fragment_entry(self, route: BlendRoute) -> &'static str {
         match (self, route) {
             (Self::Shape, BlendRoute::SingleSource(_)) => "fs_shape_single",
@@ -164,27 +175,18 @@ pub(crate) struct Program {
     module: naga::Module,
 }
 
-const DRAW_SOURCE: &str = concat!(
-    include_str!("shaders/draw.wgsl"),
-    include_str!("shaders/color.wgsl"),
-    include_str!("shaders/coverage.wgsl"),
-    include_str!("shaders/shadow.wgsl"),
-    include_str!("shaders/gradient.wgsl"),
-    include_str!("shaders/blend.wgsl"),
-    include_str!("shaders/precise.wgsl"),
-    include_str!("shaders/glyphs.wgsl"),
-    include_str!("shaders/images.wgsl"),
-);
-
 impl Program {
-    pub(crate) fn parse_draw() -> Result<Self, VulkanDrawError> {
-        Self::parse(ShaderProgram::Draw, &[DRAW_SOURCE])
+    pub(crate) fn parse_draw(group: ShaderGroup) -> Result<Self, VulkanDrawError> {
+        Self::parse(ShaderProgram::Draw(group), &[&draw_source(group)])
     }
 
     pub(crate) fn parse_external() -> Result<Self, VulkanDrawError> {
         Self::parse(
             ShaderProgram::External,
-            &[DRAW_SOURCE, include_str!("shaders/external.wgsl")],
+            &[
+                &draw_source(ShaderGroup::full()),
+                include_str!("shaders/external.wgsl"),
+            ],
         )
     }
 
@@ -204,6 +206,7 @@ impl Program {
             &[
                 include_str!("shaders/cover.wgsl"),
                 include_str!("shaders/color.wgsl"),
+                include_str!("shaders/rows.wgsl"),
                 include_str!("shaders/encode.wgsl"),
             ],
         )
@@ -215,6 +218,7 @@ impl Program {
             &[
                 include_str!("shaders/cover.wgsl"),
                 include_str!("shaders/color.wgsl"),
+                include_str!("shaders/rows.wgsl"),
                 include_str!("shaders/decode.wgsl"),
             ],
         )
@@ -252,7 +256,7 @@ impl Program {
         Self::parse(
             ShaderProgram::Registered(program),
             &[
-                DRAW_SOURCE,
+                &draw_source(ShaderGroup::full()),
                 include_str!("shaders/program.wgsl"),
                 reading,
                 body,
@@ -271,7 +275,7 @@ impl Program {
 
     pub(crate) fn vertex_entry(&self) -> &'static str {
         match self.program {
-            ShaderProgram::Draw | ShaderProgram::External | ShaderProgram::Registered(_) => {
+            ShaderProgram::Draw(_) | ShaderProgram::External | ShaderProgram::Registered(_) => {
                 "vs_instance"
             }
             ShaderProgram::Blur

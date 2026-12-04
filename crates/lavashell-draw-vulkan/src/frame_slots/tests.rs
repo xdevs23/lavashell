@@ -5,6 +5,7 @@ use crate::external_layouts::ExternalSet;
 use crate::glyph_pages::AtlasPage;
 use crate::pipelines::SetLayouts;
 use crate::programs::{Brushing, ExternalBrushing};
+use crate::shader_groups::ShaderGroup;
 use crate::steps::fixtures::{
     backdrop, blended, composite, copy_of, fades, geometry, reading, reading_its_destination,
     sampling, sight,
@@ -78,7 +79,11 @@ fn uploaded_image() -> Result<ImageTexture, DeviceTestFailure> {
 }
 
 fn glyphs_on(index: usize) -> DrawRun {
-    sampling(Shading::Built(Brushing::Glyph), Some(page(index)), None)
+    sampling(
+        Shading::Built(Brushing::Glyph, ShaderGroup::full()),
+        Some(page(index)),
+        None,
+    )
 }
 
 fn drawn(runs: impl IntoIterator<Item = DrawRun>) -> Vec<GeometryRun> {
@@ -99,10 +104,14 @@ fn image_runs_reserve_one_set_for_each_image_and_page_they_sample_together()
 -> Result<(), DeviceTestFailure> {
     let [first, second] = [uploaded_image()?, uploaded_image()?];
     let image = |texture: &ImageTexture| {
-        sampling(Shading::Built(Brushing::Image), None, Some(texture.clone()))
+        sampling(
+            Shading::Built(Brushing::Image, ShaderGroup::full()),
+            None,
+            Some(texture.clone()),
+        )
     };
     let glyph_image = |index, texture: &ImageTexture| {
-        let shading = Shading::Built(Brushing::GlyphImage);
+        let shading = Shading::Built(Brushing::GlyphImage, ShaderGroup::full());
         sampling(shading, Some(page(index)), Some(texture.clone()))
     };
     let steps = [geometry(drawn([

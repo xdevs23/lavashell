@@ -7,8 +7,8 @@ use lavashell_draw::{
 };
 use lavashell_store::{ContenderRank, ProbeOutcome, Store};
 use lavashell_vulkan::{
-    Device, DeviceFeatureRequests, OfferedDevice, OfferedPipelineCache, PipelineCache,
-    RenderTarget, RequestableFeature,
+    Device, DeviceFeatureRequests, OfferedDevice, OfferedPipelineCache, OfferedShaderCalibration,
+    PipelineCache, RenderTarget, RequestableFeature,
 };
 use std::sync::Arc;
 
@@ -64,7 +64,12 @@ fn start_backend(
         None => PipelineCache::new(device, None),
     };
     let cache = cache.map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?;
-    VulkanDrawBackend::new(&cache, &programs)
+    match offered.get::<OfferedShaderCalibration>() {
+        Some(OfferedShaderCalibration) => {
+            VulkanDrawBackend::calibrating_shader_groups(&cache, &programs)
+        }
+        None => VulkanDrawBackend::new(&cache, &programs),
+    }
 }
 
 fn probe<Backend: ?Sized>(

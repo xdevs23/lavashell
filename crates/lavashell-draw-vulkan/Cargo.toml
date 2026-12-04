@@ -15,12 +15,14 @@ doctest = false
 [dependencies]
 ash.workspace = true
 bytemuck.workspace = true
+lavashell-actor.workspace = true
 lavashell-draw.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
 lavashell-store.workspace = true
 lavashell-vulkan.workspace = true
+log.workspace = true
 naga = { workspace = true, features = ["wgsl-in"] }
 thiserror.workspace = true
 

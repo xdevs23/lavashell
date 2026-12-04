@@ -2,14 +2,15 @@
 use crate::blend_route::BlendRoute;
 use crate::glyph_pages::AtlasPage;
 use crate::programs::{BlurStep, Brushing, ExternalBrushing, ProgramBrushing};
+use crate::shader_groups::ShaderGroup;
 use crate::uploaded_images::ImageKey;
 use lavashell_draw::{BlendMode, BlurEdgeMode, ExternalImageId, PixelRange, ProgramId};
 use lavashell_vulkan::ExternalSampling;
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Shading {
-    Built(Brushing),
+    Built(Brushing, ShaderGroup),
     Program(ProgramId, ProgramBrushing),
     External(ExternalBrushing, ExternalSampling),
 }

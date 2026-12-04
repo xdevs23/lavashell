@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Packing;
-use super::geometry::OpPiece;
+use super::geometry::{InstanceTemplate, OpPiece};
+use super::needs::PieceNeeds;
 use crate::blend_route::Coverage;
 use crate::error::{CountedValue, VulkanDrawError};
 use crate::glyph_pages::{AtlasPage, MaskUpload, color_format};
 use crate::records::{InstanceRecord, floats, rect_edges};
 use crate::shader_codes::{ShaderCode, ShapeKind};
+use crate::shader_groups::ShaderFeature;
 use crate::steps::ImageTexture;
 use lavashell_draw::{
     AffineTransform, AtlasFormat, AtlasPlacement, AtlasSlot, DrawError, FillRule, GlyphDrawing,
@@ -17,6 +19,7 @@ struct GlyphDraw<'draw> {
     template: InstanceRecord,
     area: PixelRect,
     image: Option<ImageTexture>,
+    needs: PieceNeeds,
     pieces: Vec<OpPiece>,
 }
 
@@ -37,15 +40,15 @@ impl Packing<'_> {
     pub(super) fn glyphs(
         &mut self,
         glyphs: &GlyphsShape,
-        template: InstanceRecord,
+        template: InstanceTemplate,
         area: PixelRect,
-        image: Option<ImageTexture>,
     ) -> Result<Vec<OpPiece>, DrawError> {
         let mut draw = GlyphDraw {
             masks: glyphs.run().masks(),
-            template,
+            template: template.record,
             area,
-            image,
+            image: template.image,
+            needs: template.needs,
             pieces: Vec::new(),
         };
         for drawing in glyphs.drawings_within(area) {
@@ -125,6 +128,7 @@ impl Packing<'_> {
             mask: Some(AtlasPage::of(&slot)),
             image: draw.image.clone(),
             instances,
+            needs: draw.needs,
         });
         Ok(())
     }
@@ -165,6 +169,7 @@ impl Packing<'_> {
             mask: None,
             image: draw.image.clone(),
             instances,
+            needs: draw.needs.and(PieceNeeds::regions(ShaderFeature::Paths, 1)),
         });
         Ok(())
     }

@@ -74,7 +74,7 @@ impl HalvedLevel {
         let view = created(ImageView::new(&image))?;
         Ok(Self {
             place,
-            framebuffer: created(Framebuffer::new(&pipelines.level_pass, &view))?,
+            framebuffer: created(Framebuffer::new(&pipelines.shapes().level_pass, &view))?,
         })
     }
 
@@ -139,7 +139,7 @@ impl LevelGeneration {
         let bytes: &[u8] = bytemuck::cast_slice(&texels);
         let staging = staging_of(device, bytes)?;
         Ok(Some(Self {
-            atlas: created(Framebuffer::new(&pipelines.working.loading, atlas))?,
+            atlas: created(Framebuffer::new(&pipelines.shapes().working.loading, atlas))?,
             staged_base: StagedCopy {
                 image: Arc::clone(atlas.image()),
                 offset: 0,
@@ -171,7 +171,7 @@ impl LevelGeneration {
         let count = NonZeroU32::new(count).ok_or(VulkanDrawError::TooLarge {
             value: CountedValue::DescriptorSets,
         })?;
-        let layout = &pipelines.sets.textures[TextureSet::Layer];
+        let layout = &pipelines.shapes().sets.textures[TextureSet::Layer];
         let pool = DescriptorPool::new(layout, count).map_err(|failure| bind(failure.into()))?;
         views
             .map(|view| {

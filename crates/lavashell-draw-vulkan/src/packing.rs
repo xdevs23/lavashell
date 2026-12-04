@@ -6,6 +6,7 @@ mod images;
 mod layers;
 mod leaf_inputs;
 mod leaves;
+mod needs;
 mod outlines;
 mod path_tiles;
 mod program;
@@ -34,6 +35,7 @@ pub(crate) use leaves::PackedLeaf;
 use leaves::PlacedLeaf;
 use range::{RangePack, stage_words};
 use runs::PassPieces;
+pub(crate) use runs::PieceRouting;
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +72,11 @@ pub(crate) struct FrameData {
     pub(crate) timed_spans: Vec<TimedSpan>,
 }
 
+pub(crate) struct FrameShading<'frame> {
+    pub(crate) pipelines: &'frame Pipelines,
+    pub(crate) routing: PieceRouting<'frame>,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum ExternalImages<'frame> {
     Host(&'frame ExternalPixels),
@@ -83,6 +90,7 @@ struct Packing<'frame> {
     shapes: &'frame ShapeArena,
     extent: PixelExtent,
     pipelines: &'frame Pipelines,
+    routing: PieceRouting<'frame>,
     root: RootInputs<'frame>,
     inputs: Vec<LeafInput>,
 }
@@ -110,7 +118,7 @@ impl FrameData {
     pub(crate) fn pack(
         &mut self,
         plan: &ExecutionPlan,
-        pipelines: &Pipelines,
+        shading: FrameShading<'_>,
         atlas: &mut GlyphAtlas,
         root: RootInputs<'_>,
         space: &mut InstanceSpace,
@@ -132,7 +140,8 @@ impl FrameData {
             atlas,
             shapes: plan.shapes(),
             extent: plan.extent(),
-            pipelines,
+            pipelines: shading.pipelines,
+            routing: shading.routing,
             root,
             inputs: Vec::new(),
         };
@@ -239,6 +248,17 @@ fn premultiplied(color: WorkingColor) -> Result<[f32; 4], DrawError> {
     floats(color.to_premultiplied().channels())
 }
 
+fn order_pieces(
+    order: &mut Vec<OrderEntry>,
+    pieces: impl IntoIterator<Item = (RangeId, Range<u32>)>,
+) -> Result<Range<u32>, VulkanDrawError> {
+    let first = instance_count(order.len())?;
+    order.extend(pieces.into_iter().flat_map(|(range, instances)| {
+        instances.map(move |instance| OrderEntry { range, instance })
+    }));
+    Ok(first..instance_count(order.len())?)
+}
+
 fn instance_count(length: usize) -> Result<u32, VulkanDrawError> {
     u32::try_from(length).map_err(VulkanDrawError::range(CountedValue::InstanceCount))
 }
@@ -266,19 +286,7 @@ impl Packing<'_> {
         range: RangeId,
         instances: Range<u32>,
     ) -> Result<Range<u32>, VulkanDrawError> {
-        self.order_pieces([(range, instances)])
-    }
-
-    fn order_pieces(
-        &mut self,
-        pieces: impl IntoIterator<Item = (RangeId, Range<u32>)>,
-    ) -> Result<Range<u32>, VulkanDrawError> {
-        let order = &mut self.data.order;
-        let first = instance_count(order.len())?;
-        order.extend(pieces.into_iter().flat_map(|(range, instances)| {
-            instances.map(move |instance| OrderEntry { range, instance })
-        }));
-        Ok(first..instance_count(order.len())?)
+        order_pieces(&mut self.data.order, [(range, instances)])
     }
 
     fn push_instances(

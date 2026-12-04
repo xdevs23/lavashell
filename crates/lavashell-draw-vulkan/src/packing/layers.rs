@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::needs::PieceNeeds;
 use super::{Packing, local_edges, premultiplied, range_edges};
-use crate::blend_route::Coverage;
+use crate::blend_route::{BlendRoute, Coverage};
 use crate::error::{CountedValue, VulkanDrawError};
 use crate::programs::Brushing;
 use crate::records::{InstanceRecord, floats};
 use crate::shader_codes::{BrushKind, LayerTint, ShaderCode, ShapeKind};
 use crate::steps::{BlurJob, DrawRun, FadeBelow, Shading, Step};
+use crate::workload::DrawnShading;
 use lavashell_draw::{
     BackdropBlurPass, BlendMode, BlurPyramidPlan, CompositePass, DrawError, GroupLayer,
     OpenedGroup, PixelRange, Placement, UnitInterval,
@@ -17,18 +19,19 @@ impl Packing<'_> {
             return Ok(());
         };
         let region = self.outline(backdrop.region())?;
-        let (clips, clip_bounds) = self.clip(backdrop.clip())?;
+        let clip = self.clip(backdrop.clip())?;
         let placement = self.placement(backdrop.placement())?;
+        let placement_clip = self.clip(backdrop.placement().clip())?;
         let (tint, color) = match backdrop.tint() {
             Some(tint) => (LayerTint::Tinted, premultiplied(tint)?),
             None => (LayerTint::Plain, [0.0; 4]),
         };
         let instances = self.push_instances([InstanceRecord {
             quad: floats(local_edges(&written, backdrop.placement()))?,
-            clip_bounds,
+            clip_bounds: clip.bounds,
             color,
             shape: region.filled(),
-            clips,
+            clips: clip.words,
             paint: [BrushKind::Layer.code(), 0, tint.code(), 0],
             paint_x: [0.0, 0.0, 0.0, 1.0],
             paint_y: [0.0; 4],
@@ -36,17 +39,19 @@ impl Packing<'_> {
         }])?;
         let blur = self.blur(backdrop.plan(), &written)?;
         let fades = self.fades_read_through(backdrop.enclosing_groups(), &blur.read)?;
-        let route = self
-            .pipelines
-            .dual_source
-            .route(BlendMode::Src, Coverage::Shared);
+        let route = (self.pipelines.shapes().dual_source).route(BlendMode::Src, Coverage::Shared);
+        let needs = region
+            .fill_needs()
+            .and(clip.needs)
+            .and(placement_clip.needs);
+        let shading = self.routed_layer(route, needs, &written);
         self.data.steps.push(Step::Backdrop {
             target: backdrop.target().slot(),
             written: written.clone(),
             fades,
             blur,
             run: DrawRun {
-                shading: Shading::Built(Brushing::Layer),
+                shading,
                 mode: BlendMode::Src,
                 route,
                 instances,
@@ -67,15 +72,16 @@ impl Packing<'_> {
         let filter = (composite.program())
             .map(|call| self.filter_run(call, &bounds))
             .transpose()?;
-        let (clips, clip_bounds) = self.clip(composite.clip())?;
+        let clip = self.clip(composite.clip())?;
         let placement = self.placement(composite.placement())?;
+        let placement_clip = self.clip(composite.placement().clip())?;
         let opacity = group.opacity().get();
         let instances = self.push_instances([InstanceRecord {
             quad: floats(local_edges(&bounds, composite.placement()))?,
-            clip_bounds,
+            clip_bounds: clip.bounds,
             color: [0.0; 4],
             shape: [ShapeKind::InsideClips.code(), 0, 0, 0],
-            clips,
+            clips: clip.words,
             paint: [
                 BrushKind::Layer.code(),
                 0,
@@ -93,8 +99,13 @@ impl Packing<'_> {
             GroupLayer::Isolated => group.blend(),
             GroupLayer::StartsFromBelow => BlendMode::Src,
         };
-        let route = self.pipelines.dual_source.route(mode, Coverage::Shared);
+        let route = self
+            .pipelines
+            .shapes()
+            .dual_source
+            .route(mode, Coverage::Shared);
         let reads = route.reads_destination().then(|| bounds.clone());
+        let shading = self.routed_layer(route, clip.needs.and(placement_clip.needs), &bounds);
         self.data.steps.push(Step::Composite {
             source: composite.source().slot(),
             destination: composite.destination().slot(),
@@ -102,7 +113,7 @@ impl Packing<'_> {
             filter,
             blur,
             run: DrawRun {
-                shading: Shading::Built(Brushing::Layer),
+                shading,
                 mode,
                 route,
                 instances,
@@ -113,6 +124,24 @@ impl Packing<'_> {
             },
         });
         Ok(())
+    }
+
+    fn routed_layer(
+        &mut self,
+        route: BlendRoute,
+        needs: PieceNeeds,
+        drawn: &PixelRange,
+    ) -> Shading {
+        let needs = needs.shader_features();
+        if let Some(workload) = self.routing.workload.as_deref_mut() {
+            let shading = DrawnShading {
+                brushing: Brushing::Layer,
+                route,
+                needs,
+            };
+            workload.count_drawn(shading, Some(drawn));
+        }
+        Shading::Built(Brushing::Layer, self.routing.partition.group_of(needs))
     }
 
     pub(super) fn fades_read_through(
@@ -141,7 +170,11 @@ impl Packing<'_> {
         opacity: UnitInterval,
     ) -> Result<DrawRun, DrawError> {
         let mode = BlendMode::Src;
-        let route = self.pipelines.dual_source.route(mode, Coverage::Shared);
+        let route = self
+            .pipelines
+            .shapes()
+            .dual_source
+            .route(mode, Coverage::Shared);
         let placement = self.placement(Placement::ROOT)?;
         let instances = self.push_instances([InstanceRecord {
             quad: floats(range_edges(range))?,
@@ -159,8 +192,9 @@ impl Packing<'_> {
             paint_y: [0.0; 4],
             placement,
         }])?;
+        let shading = self.routed_layer(route, PieceNeeds::default(), range);
         Ok(DrawRun {
-            shading: Shading::Built(Brushing::Layer),
+            shading,
             mode,
             route,
             instances,
