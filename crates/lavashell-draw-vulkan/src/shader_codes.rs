@@ -17,6 +17,7 @@ pub(crate) trait ShaderCode: Copy + Debug + 'static {
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum ShapeKind {
+        Rect,
         RoundedRect,
         Band,
         Path,
@@ -117,6 +118,7 @@ impl ShaderCode for ShapeKind {
             Self::Shadow => 3,
             Self::InsideClips => 4,
             Self::Glyph => 5,
+            Self::Rect => 6,
         }
     }
 }

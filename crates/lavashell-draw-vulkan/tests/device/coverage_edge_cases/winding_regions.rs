@@ -212,3 +212,38 @@ fn vulkan_matches_reference_on_a_band_under_more_nested_clips_than_bits_of_a_reg
     parity_with_reference(scene)?.assert_within_bounds("band under nested clips");
     Ok(())
 }
+
+#[test]
+fn vulkan_matches_reference_on_a_sharp_rect_under_nested_clips_around_the_bits_of_a_region_mask()
+-> Result<(), VulkanTestFailure> {
+    for nested in NESTED_CLIPS - 3..NESTED_CLIPS {
+        let clips = (0..nested)
+            .map(|depth| {
+                let inset = f64::from(depth) * 0.75;
+                Ok(RoundedRect::new(
+                    rect(
+                        1.5 + inset,
+                        2.5 + inset * 0.5,
+                        126.5 - inset * 0.25,
+                        125.5 - inset,
+                    )?,
+                    CornerRadii::uniform(28.0 - f64::from(depth) * 0.5)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, DrawError>>()?;
+        let sharp = RoundedRect::new(
+            rect(6.25, 9.5, 118.75, 117.125)?,
+            CornerRadii::uniform(0.0)?,
+        );
+        let mut session = FrameSession::default();
+        let scene = record(&mut session, PixelExtent::new(128, 128)?, |draft| {
+            draft.draw(|leaf| {
+                draw_inside_nested_clips(leaf, &clips, &|innermost| {
+                    innermost.fill_rounded_rect(sharp, solid(200, 160, 60, 210));
+                });
+            });
+        });
+        parity_with_reference(scene)?.assert_within_bounds("sharp rect under nested clips");
+    }
+    Ok(())
+}

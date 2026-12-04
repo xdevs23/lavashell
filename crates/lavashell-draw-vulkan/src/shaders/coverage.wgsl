@@ -23,6 +23,7 @@ struct Regions {
     placement_clips: vec4<u32>,
     origin: vec2<f32>,
     device_origin: vec2<f32>,
+    mask_capacity: u32,
 };
 
 struct Region {
@@ -400,12 +401,16 @@ fn region_at(regions: Regions, index: u32) -> Region {
     return outline_clip(regions.placement_clips, at - inner_outlines, regions.device_origin);
 }
 
-fn swept_bit(index: u32) -> u32 {
-    return select(0u, 1u << index, index < REGIONS_IN_A_MASK);
+fn mask_capacity(shape: vec4<u32>) -> u32 {
+    return select(REGIONS_IN_A_MASK, REGIONS_IN_A_MASK - 1u, shape.x == SHAPE_RECT);
 }
 
-fn is_swept(swept: u32, index: u32) -> bool {
-    return index >= REGIONS_IN_A_MASK || (swept & (1u << index)) != 0u;
+fn swept_bit(regions: Regions, index: u32) -> u32 {
+    return select(0u, 1u << index, index < regions.mask_capacity);
+}
+
+fn is_swept(regions: Regions, swept: u32, index: u32) -> bool {
+    return index >= regions.mask_capacity || (swept & (1u << index)) != 0u;
 }
 
 fn covers_strip(rows: vec2<f32>, strip: vec2<f32>) -> bool {
@@ -527,7 +532,7 @@ fn region_over_domain(region: Region, domain: vec4<f32>) -> u32 {
 fn next_event(regions: Regions, swept: u32, count: u32, span: vec2<f32>, top: f32, before: f32) -> f32 {
     var next = before;
     for (var first_region = 0u; first_region < count; first_region++) {
-        if (!is_swept(swept, first_region)) {
+        if (!is_swept(regions, swept, first_region)) {
             continue;
         }
         let region = region_at(regions, first_region);
@@ -550,7 +555,7 @@ fn next_event(regions: Regions, swept: u32, count: u32, span: vec2<f32>, top: f3
             }
             let skips_own_pieces = region.kind == REGION_CONVEX;
             for (var second_region = first_region; second_region < count; second_region++) {
-                if ((second_region == first_region && skips_own_pieces) || !is_swept(swept, second_region)) {
+                if ((second_region == first_region && skips_own_pieces) || !is_swept(regions, swept, second_region)) {
                     continue;
                 }
                 let other = region_at(regions, second_region);
@@ -574,7 +579,7 @@ fn next_event(regions: Regions, swept: u32, count: u32, span: vec2<f32>, top: f3
 fn holds_right_of_span(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip: vec2<f32>) -> bool {
     var holds = true;
     for (var region_index = 0u; region_index < count; region_index++) {
-        if (!is_swept(swept, region_index)) {
+        if (!is_swept(regions, swept, region_index)) {
             continue;
         }
         let region = region_at(regions, region_index);
@@ -595,7 +600,7 @@ fn holds_around(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip
     var before = true;
     var after = true;
     for (var region_index = 0u; region_index < count; region_index++) {
-        if (!is_swept(swept, region_index)) {
+        if (!is_swept(regions, swept, region_index)) {
             continue;
         }
         let region = region_at(regions, region_index);
@@ -623,7 +628,7 @@ fn strip_area(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip: 
     let full = (span.y - span.x) * (strip.y - strip.x);
     var area = select(0.0, full, holds_right_of_span(regions, swept, count, span, strip));
     for (var region_index = 0u; region_index < count; region_index++) {
-        if (!is_swept(swept, region_index)) {
+        if (!is_swept(regions, swept, region_index)) {
             continue;
         }
         let region = region_at(regions, region_index);
@@ -668,8 +673,8 @@ fn covered_area(regions: Regions, pixel: vec4<f32>) -> f32 {
         if (over == HOLDS_NOWHERE) {
             return 0.0;
         }
-        if (over == HOLDS_IN_PART || index >= REGIONS_IN_A_MASK) {
-            swept |= swept_bit(index);
+        if (over == HOLDS_IN_PART || index >= regions.mask_capacity) {
+            swept |= swept_bit(regions, index);
             edges += edge_count(region);
         }
     }

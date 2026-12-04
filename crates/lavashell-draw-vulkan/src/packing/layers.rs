@@ -27,7 +27,7 @@ impl Packing<'_> {
             quad: floats(local_edges(&written, backdrop.placement()))?,
             clip_bounds,
             color,
-            shape: [ShapeKind::RoundedRect.code(), region, 0, 0],
+            shape: region.filled(),
             clips,
             paint: [BrushKind::Layer.code(), 0, tint.code(), 0],
             paint_x: [0.0, 0.0, 0.0, 1.0],

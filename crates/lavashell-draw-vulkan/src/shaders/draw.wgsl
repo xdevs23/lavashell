@@ -224,17 +224,25 @@ fn clipped_domain(clips: vec4<u32>, bounds: vec4<f32>, origin: vec2<f32>) -> vec
     return intersect_rects(pixel, bounds - vec4<f32>(origin, origin));
 }
 
+fn shape_domain(shape: vec4<u32>, origin: vec2<f32>) -> vec4<f32> {
+    if (shape.x == SHAPE_RECT) {
+        return outline_bounds(shape.y, origin);
+    }
+    return vec4<f32>(0.0, 0.0, 1.0, 1.0);
+}
+
 fn pixel_coverage(instance: Instance, device_origin: vec2<f32>, offset: vec2<f32>) -> f32 {
     let origin = device_origin - offset;
     let placement = placement_of(instance);
-    let domain = intersect_rects(
+    let clipped = intersect_rects(
         clipped_domain(instance.clips, instance.clip_bounds, origin),
         clipped_domain(placement.clips, placement.clip_bounds, device_origin),
     );
+    let domain = intersect_rects(clipped, shape_domain(instance.shape, origin));
     if (is_empty_rect(domain)) {
         return 0.0;
     }
-    let regions = Regions(instance.shape, instance.clips, placement.clips, origin, device_origin);
+    let regions = Regions(instance.shape, instance.clips, placement.clips, origin, device_origin, mask_capacity(instance.shape));
     let area = covered_area(regions, domain);
     if (instance.shape.x == SHAPE_SHADOW) {
         return area * shadow_density_over_pixel(instance.shape.z, origin);

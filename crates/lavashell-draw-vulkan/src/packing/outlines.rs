@@ -4,23 +4,47 @@ use super::{Packing, entry_count};
 use crate::records::{
     CountedRecordHeader, OutlinePieceRecord, PlacementRecord, Words, floats, rect_edges,
 };
-use crate::shader_codes::{ClipOutlineKind, ShaderCode};
+use crate::shader_codes::{ClipOutlineKind, ShaderCode, ShapeKind};
 use lavashell_draw::{
     ClipOutline, ClipStack, ConvexOutline, DrawError, FlatSegment, OutlineEdge, PathShape,
-    Placement, ShapeId,
+    Placement, RoundedRectShape, ShapeId,
 };
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
 const THE_WHOLE_PLANE: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
 
-impl Packing<'_> {
-    pub(super) fn outline(&mut self, id: ShapeId) -> Result<u32, DrawError> {
-        if let Some(at) = self.range().outline_at.get(&id) {
-            return Ok(*at);
-        }
-        let shape = self.shape(id);
-        let outline = ConvexOutline::of(&shape);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PackedOutline {
+    pub(super) at: u32,
+    fill: OutlineFill,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutlineFill {
+    Sharp,
+    Rounded,
+}
+
+struct OutlineRecords {
+    header: CountedRecordHeader,
+    pieces: Vec<OutlinePieceRecord>,
+    bands: Vec<[f32; 4]>,
+}
+
+impl PackedOutline {
+    pub(super) fn filled(self) -> Words {
+        let shape = match self.fill {
+            OutlineFill::Sharp => ShapeKind::Rect,
+            OutlineFill::Rounded => ShapeKind::RoundedRect,
+        };
+        [shape.code(), self.at, 0, 0]
+    }
+}
+
+impl OutlineRecords {
+    fn of(shape: &RoundedRectShape) -> Result<Self, DrawError> {
+        let outline = ConvexOutline::of(shape);
         let bands = (shape.inscribed_bands()?.into_iter().flatten())
             .map(|band| floats(rect_edges(band)))
             .collect::<Result<Vec<_>, DrawError>>()?;
@@ -51,15 +75,41 @@ impl Packing<'_> {
             bounds: floats(rect_edges(outline.bounds()))?,
             count: [entry_count(pieces.len())?, entry_count(bands.len())?, 0, 0],
         };
-        let at = self.range().words.push(&header)?;
-        for piece in &pieces {
+        Ok(Self {
+            header,
+            pieces,
+            bands,
+        })
+    }
+
+    fn fill(&self) -> OutlineFill {
+        let bounds = self.header.bounds.map(f32::to_bits);
+        match self.bands.as_slice() {
+            [band] if band.map(f32::to_bits) == bounds => OutlineFill::Sharp,
+            _ => OutlineFill::Rounded,
+        }
+    }
+}
+
+impl Packing<'_> {
+    pub(super) fn outline(&mut self, id: ShapeId) -> Result<PackedOutline, DrawError> {
+        if let Some(packed) = self.range().outline_at.get(&id) {
+            return Ok(*packed);
+        }
+        let records = OutlineRecords::of(&self.shape(id))?;
+        let at = self.range().words.push(&records.header)?;
+        for piece in &records.pieces {
             let _after_the_header: u32 = self.range().words.push(piece)?;
         }
-        for band in &bands {
+        for band in &records.bands {
             let _after_the_pieces: u32 = self.range().words.push(band)?;
         }
-        let _first_outline_of_shape = self.range().outline_at.insert(id, at);
-        Ok(at)
+        let packed = PackedOutline {
+            at,
+            fill: records.fill(),
+        };
+        let _first_outline_of_shape = self.range().outline_at.insert(id, packed);
+        Ok(packed)
     }
 
     pub(super) fn clip(
@@ -115,8 +165,8 @@ impl Packing<'_> {
 
     fn rounded_clips(&mut self, clip: ClipStack) -> Result<u32, DrawError> {
         let outlines = (clip.shape_ids())
-            .map(|id| self.outline(id))
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|id| Ok(self.outline(id)?.at))
+            .collect::<Result<Vec<_>, DrawError>>()?;
         Ok((self.range().words).extend(outlines.into_iter().map(|outline| [outline, 0, 0, 0]))?)
     }
 
@@ -128,7 +178,7 @@ impl Packing<'_> {
                 Ok(match clip.outline() {
                     ClipOutline::RoundedRect(id) => [
                         ClipOutlineKind::RoundedRect.code(),
-                        self.outline(*id)?,
+                        self.outline(*id)?.at,
                         side,
                         0,
                     ],
@@ -203,3 +253,6 @@ impl Packing<'_> {
         Ok(at)
     }
 }
+
+#[cfg(test)]
+mod tests;

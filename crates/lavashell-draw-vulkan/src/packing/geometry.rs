@@ -116,13 +116,11 @@ impl Packing<'_> {
         let (template, image) = self.instance_template(op)?;
         let shape = match op.shape() {
             PrimitiveShape::Glyphs(glyphs) => return self.glyphs(glyphs, template, drawn, image),
-            PrimitiveShape::RoundedRect(shape) => {
-                [ShapeKind::RoundedRect.code(), self.outline(*shape)?, 0, 0]
-            }
+            PrimitiveShape::RoundedRect(shape) => self.outline(*shape)?.filled(),
             PrimitiveShape::Band { outer, inner } => [
                 ShapeKind::Band.code(),
-                self.outline(*outer)?,
-                self.outline(*inner)?,
+                self.outline(*outer)?.at,
+                self.outline(*inner)?.at,
                 0,
             ],
             PrimitiveShape::Path(path) => [
@@ -133,7 +131,7 @@ impl Packing<'_> {
             ],
             PrimitiveShape::Shadow { caster, params } => [
                 ShapeKind::Shadow.code(),
-                self.outline(*caster)?,
+                self.outline(*caster)?.at,
                 self.shadow(params, *caster)?,
                 params.interior().code(),
             ],
