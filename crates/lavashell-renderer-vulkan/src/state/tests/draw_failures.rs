@@ -1,40 +1,67 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::test_foreign::IMPORTED_COLOR;
 use lavashell_core::gradient::{Gradient, GradientKind};
 use lavashell_core::prelude::Point;
-use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_core::prelude::{PixelSize, StreamId, StreamImage};
+use lavashell_draw::PixelExtent;
 use lavashell_renderer::DrawFailure;
 
-#[derive(Debug, thiserror::Error)]
-#[error("the test control refuses the pixels of its first frame")]
-struct PixelsRefused;
+struct UnimportedStream {
+    frames: StreamFrames,
+}
 
-impl NamesNextStep for PixelsRefused {
-    fn next_step(&self) -> NextStep {
-        NextStep::ReportTheFailure
+impl StreamBackend for UnimportedStream {
+    type Gpu = VulkanRenderer;
+    type Import = ForeignImport;
+    type Error = Error;
+
+    fn draw<T>(
+        &mut self,
+        gpu: &mut Self::Gpu,
+        painter: &mut Painter,
+        _: Presented<'_>,
+        draw: impl FnOnce(FrameDevice<'_, Self::Gpu, Self::Import>) -> T,
+    ) -> (T, Result<(), Error>) {
+        let device = FrameDevice {
+            gpu,
+            painter,
+            streams: &self.frames,
+            imports: Vec::new(),
+        };
+        (draw(device), Ok(()))
     }
 }
 
-#[derive(Default)]
-struct RefusingFirstPixels {
-    refused: bool,
+impl RendererStreams for UnimportedStream {
+    type Carried = ();
+
+    fn take_streams(&mut self) {}
+
+    fn adopt_streams(&mut self, (): ()) {}
 }
 
-impl SurfaceControl for RefusingFirstPixels {
-    type Error = PixelsRefused;
-    type Message = Infallible;
+const UNIMPORTED_FRAME: PixelSize = PixelSize {
+    width: 4,
+    height: 4,
+};
 
-    fn receive(&mut self, message: Infallible) {
-        match message {}
-    }
-
-    fn painted(&mut self, _: &PresentFrame, _: &ReadbackPixels) -> Result<(), PixelsRefused> {
-        if self.refused {
-            return Ok(());
-        }
-        self.refused = true;
-        Err(PixelsRefused)
-    }
+fn unimported_stream_image() -> Result<(StreamFrames, DrawCommand), TestError> {
+    let image = StreamImage {
+        stream: StreamId::default(),
+        generation: 1,
+        size: UNIMPORTED_FRAME,
+    };
+    let crop = PixelExtent::new(UNIMPORTED_FRAME.width, UNIMPORTED_FRAME.height)?.pixel_range();
+    let mut frames = StreamFrames::default();
+    let _bound_without_an_import = frames.bind(&image, crop, IMPORTED_COLOR);
+    let area = Rect::new(Dp::new(2.0), Dp::new(2.0), Dp::new(4.0), Dp::new(4.0));
+    let drawn = DrawCommand::StreamImage {
+        image,
+        destination: area,
+        frame: Rect::from_size(area.size()),
+    };
+    Ok((frames, drawn))
 }
 
 fn stopless_fill(viewport: Viewport) -> DrawCommand {
@@ -53,7 +80,7 @@ fn stopless_fill(viewport: Viewport) -> DrawCommand {
 
 #[test]
 fn a_drawn_frame_counts_each_kind_of_draw_the_renderer_left_out_of_it() -> Result<(), TestError> {
-    let mut state: RendererState<WorkingCapture> = RendererState::new(
+    let mut state: RendererState<NoControl> = RendererState::new(
         &HeadlessPresentation::with_surfaces(),
         &registered(),
         &setup(),
@@ -64,7 +91,7 @@ fn a_drawn_frame_counts_each_kind_of_draw_the_renderer_left_out_of_it() -> Resul
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
         hdr_metadata: None,
-        control: WorkingCapture::default(),
+        control: NoControl,
     })?;
     let surface_state = SurfaceState::default();
     let first = frame(1, &surface_state);
@@ -83,21 +110,22 @@ fn a_drawn_frame_counts_each_kind_of_draw_the_renderer_left_out_of_it() -> Resul
 
 #[test]
 fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<(), TestError> {
-    let mut state: RendererState<RefusingFirstPixels> = RendererState::new(
-        &HeadlessPresentation::with_surfaces(),
-        &registered(),
-        &setup(),
-    )?;
+    let (frames, unimported) = unimported_stream_image()?;
+    let presentation = HeadlessPresentation::with_surfaces();
+    let mut state: RendererState<NoControl, UnimportedStream> =
+        RendererState::with_streams(&presentation, &registered(), &setup(), None, |_| {
+            Ok(UnimportedStream { frames })
+        })?;
     state.attach(Attach {
         surface: SURFACE,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
         hdr_metadata: None,
-        control: RefusingFirstPixels::default(),
+        control: NoControl,
     })?;
     let surface_state = SurfaceState::default();
-    let refused = SceneTree::with_leaf([stopless_fill(viewport())])?.snapshot();
+    let failing = SceneTree::with_leaf([stopless_fill(viewport()), unimported])?.snapshot();
     let white = Brush::Solid(Color::WHITE);
     let drawable = DrawCommand::Fill {
         shape: Rect::from_size(viewport().size).into(),
@@ -105,13 +133,15 @@ fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<
     };
     let drawable = SceneTree::with_leaf([drawable])?.snapshot();
 
-    let failed = state.draw(SURFACE, frame(1, &surface_state), &refused);
+    let failed = state.draw(SURFACE, frame(1, &surface_state), &failing);
     let drawn = state.draw(SURFACE, frame(2, &surface_state), &drawable);
 
     assert!(
         matches!(
             failed,
-            Err(DrawError::Frame(FrameError::Control(PixelsRefused)))
+            Err(DrawError::Frame(FrameError::Draw(Error::DrawFrame(
+                lavashell_draw::DrawError::UnboundExternalImage(_)
+            ))))
         ),
         "{failed:?}"
     );

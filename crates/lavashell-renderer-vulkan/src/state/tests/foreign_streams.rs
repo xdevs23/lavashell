@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::captured_frames::{CapturedFrames, capturing};
 use super::*;
 use crate::test_foreign::{ForeignPresentation, IMPORTED_COLOR};
 use crate::vulkan::ForeignImporter;
@@ -13,6 +14,7 @@ use lavashell_vulkan::{
     Commands, Image, ImageDescription, ImageState, OpaqueFdForeignMemory, QueueFamily,
 };
 use std::rc::Rc;
+use std::sync::Weak;
 
 const STREAM_FRAME: PixelSize = PixelSize {
     width: 16,
@@ -73,30 +75,7 @@ impl RendererStreams for BoundStreams {
     fn adopt_streams(&mut self, (): ()) {}
 }
 
-struct CaptureOnRequest {
-    request: ReadbackRequest,
-    working: Option<WorkingImage>,
-}
-
-impl SurfaceControl for CaptureOnRequest {
-    type Error = Infallible;
-    type Message = Infallible;
-
-    fn receive(&mut self, message: Infallible) {
-        match message {}
-    }
-
-    fn readback(&self) -> ReadbackRequest {
-        self.request
-    }
-
-    fn painted(&mut self, _: &PresentFrame, pixels: &ReadbackPixels) -> Result<(), Infallible> {
-        self.working = pixels.working().cloned();
-        Ok(())
-    }
-}
-
-type StreamState = RendererState<CaptureOnRequest, BoundStreams>;
+type StreamState = RendererState<NoControl, BoundStreams>;
 
 fn stream_state() -> Result<StreamState, TestError> {
     let presentation = ForeignPresentation(HeadlessPresentation::with_surfaces());
@@ -114,12 +93,15 @@ fn stream_state() -> Result<StreamState, TestError> {
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
         hdr_metadata: None,
-        control: CaptureOnRequest {
-            request: ReadbackRequest::None,
-            working: None,
-        },
+        control: NoControl,
     })?;
     Ok(state)
+}
+
+fn capturing_stream_state() -> Result<(StreamState, CapturedFrames), TestError> {
+    let mut state = stream_state()?;
+    let captured = capturing(&mut state, &registered())?;
+    Ok((state, captured))
 }
 
 const PRODUCED_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
@@ -225,22 +207,27 @@ fn mark_corner(tree: &mut SceneTree) -> Result<(), TestError> {
     Ok(())
 }
 
-fn drawn(
-    state: &mut StreamState,
-    sequence: u64,
-    tree: &SceneTree,
-    request: ReadbackRequest,
-) -> Result<Drawn, TestError> {
-    let control = (state.control_mut(SURFACE)).ok_or(TestError::Missing("the surface control"))?;
-    control.request = request;
+struct DrawnStreams {
+    drawn: Drawn,
+    working: WorkingImage,
+}
+
+fn drawn(state: &mut StreamState, sequence: u64, tree: &SceneTree) -> Result<Drawn, TestError> {
     let surface_state = SurfaceState::default();
     Ok(state.draw(SURFACE, frame(sequence, &surface_state), &tree.snapshot())?)
 }
 
-fn captured(state: &mut StreamState) -> Result<WorkingImage, TestError> {
-    (state.control_mut(SURFACE))
-        .and_then(|control| control.working.take())
-        .ok_or(TestError::Missing("the working pixels of the drawn frame"))
+fn drawn_and_captured(
+    state: &mut StreamState,
+    captured: &CapturedFrames,
+    sequence: u64,
+    tree: &SceneTree,
+) -> Result<DrawnStreams, TestError> {
+    let drawn = drawn(state, sequence, tree)?;
+    Ok(DrawnStreams {
+        drawn,
+        working: captured.last()?,
+    })
 }
 
 fn reference_frame(
@@ -282,15 +269,14 @@ fn inside_stream_area(x: u32, y: u32) -> bool {
 #[test]
 fn an_imported_foreign_buffer_draws_through_the_presenter_like_the_reference()
 -> Result<(), TestError> {
-    let mut state = stream_state()?;
+    let (mut state, captured) = capturing_stream_state()?;
     let image = stream_image(&StreamId::default(), 1);
     let red = filled_import(&state, RED)?;
     bind(&mut state, &image, red)?;
     let tree = scene_with_stream(image.clone())?;
-    let drawn = drawn(&mut state, 1, &tree, ReadbackRequest::WorkingPixels)?;
+    let DrawnStreams { drawn, working } = drawn_and_captured(&mut state, &captured, 1, &tree)?;
     assert_eq!(drawn.outcome, FrameOutcome::Shown);
     assert_eq!(drawn.draw_failures.total(), 0, "{:?}", drawn.draw_failures);
-    let working = captured(&mut state)?;
     let beyond = pixels_beyond_the_reference(&working, &reference_frame(&tree, &image, RED)?);
     assert!(beyond.is_empty(), "{beyond:?}");
     Ok(())
@@ -306,38 +292,67 @@ enum_with_values! {
     const ALL;
 }
 
-#[test]
-fn an_import_bound_into_a_frame_in_flight_outlives_a_rebind_or_retire_and_keeps_its_reads()
--> Result<(), TestError> {
-    for unbinding in Unbinding::ALL {
-        let mut state = stream_state()?;
-        let stream = StreamId::default();
-        let first = stream_image(&stream, 1);
-        let red = filled_import(&state, RED)?;
-        let read_by_the_frame = Arc::downgrade(red.bound().image().image());
-        bind(&mut state, &first, red)?;
-        let mut tree = scene_with_stream(first.clone())?;
-        let in_flight = drawn(&mut state, 1, &tree, ReadbackRequest::None)?;
-        assert_eq!(in_flight.outcome, FrameOutcome::Shown);
-        match unbinding {
-            Unbinding::Rebind => {
-                let blue = filled_import(&state, BLUE)?;
-                bind(&mut state, &stream_image(&stream, 2), blue)?;
-            }
-            Unbinding::Retire => {
-                state.streams.frames.retire(&stream);
-                state.streams.imports.clear();
-            }
+struct Unbound {
+    outlived: bool,
+    next: Drawn,
+    tree: SceneTree,
+    first: StreamImage,
+}
+
+fn unbound_while_a_frame_is_in_flight(
+    state: &mut StreamState,
+    unbinding: Unbinding,
+) -> Result<Unbound, TestError> {
+    let stream = StreamId::default();
+    let first = stream_image(&stream, 1);
+    let red = filled_import(state, RED)?;
+    let read_by_the_frame: Weak<Image> = Arc::downgrade(red.bound().image().image());
+    bind(state, &first, red)?;
+    let mut tree = scene_with_stream(first.clone())?;
+    let in_flight = drawn(state, 1, &tree)?;
+    assert_eq!(in_flight.outcome, FrameOutcome::Shown);
+    match unbinding {
+        Unbinding::Rebind => {
+            let blue = filled_import(state, BLUE)?;
+            bind(state, &stream_image(&stream, 2), blue)?;
         }
+        Unbinding::Retire => {
+            state.streams.frames.retire(&stream);
+            state.streams.imports.clear();
+        }
+    }
+    let outlived = read_by_the_frame.upgrade().is_some();
+    mark_corner(&mut tree)?;
+    let next = drawn(state, 2, &tree)?;
+    Ok(Unbound {
+        outlived,
+        next,
+        tree,
+        first,
+    })
+}
+
+#[test]
+fn an_import_bound_into_a_frame_in_flight_outlives_a_rebind_or_retire() -> Result<(), TestError> {
+    for unbinding in Unbinding::ALL {
+        let unbound = unbound_while_a_frame_is_in_flight(&mut stream_state()?, unbinding)?;
         assert!(
-            read_by_the_frame.upgrade().is_some(),
+            unbound.outlived,
             "the image read by the frame in flight was freed by the {unbinding:?}"
         );
-        mark_corner(&mut tree)?;
-        let next = drawn(&mut state, 2, &tree, ReadbackRequest::WorkingPixels)?;
-        assert_eq!(next.outcome, FrameOutcome::Shown);
-        let working = captured(&mut state)?;
-        let beyond = pixels_beyond_the_reference(&working, &reference_frame(&tree, &first, RED)?);
+        assert_eq!(unbound.next.outcome, FrameOutcome::Shown);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_frame_after_a_rebind_or_retire_keeps_what_the_frame_in_flight_read() -> Result<(), TestError> {
+    for unbinding in Unbinding::ALL {
+        let (mut state, captured) = capturing_stream_state()?;
+        let unbound = unbound_while_a_frame_is_in_flight(&mut state, unbinding)?;
+        assert_eq!(unbound.next.outcome, FrameOutcome::Shown);
+        let reference = reference_frame(&unbound.tree, &unbound.first, RED)?;
+        let beyond = pixels_beyond_the_reference(&captured.last()?, &reference);
         assert!(beyond.is_empty(), "after a {unbinding:?}: {beyond:?}");
     }
     Ok(())
@@ -345,14 +360,16 @@ fn an_import_bound_into_a_frame_in_flight_outlives_a_rebind_or_retire_and_keeps_
 
 #[test]
 fn a_rebound_stream_frame_repaints_its_area_and_leaves_the_rest() -> Result<(), TestError> {
-    let mut state = stream_state()?;
+    let (mut state, captured) = capturing_stream_state()?;
     let stream = StreamId::default();
     let first = stream_image(&stream, 1);
     let red = filled_import(&state, RED)?;
     bind(&mut state, &first, red)?;
     let mut tree = scene_with_stream(first)?;
-    let shown_first = drawn(&mut state, 1, &tree, ReadbackRequest::WorkingPixels)?;
-    let first_working = captured(&mut state)?;
+    let DrawnStreams {
+        drawn: shown_first,
+        working: first_working,
+    } = drawn_and_captured(&mut state, &captured, 1, &tree)?;
     let second = stream_image(&stream, 2);
     let blue = filled_import(&state, BLUE)?;
     bind(&mut state, &second, blue)?;
@@ -368,8 +385,10 @@ fn a_rebound_stream_frame_repaints_its_area_and_leaves_the_rest() -> Result<(), 
         )?),
     };
     tree.apply_change(SceneTree::ROOT, rebound)?;
-    let shown_second = drawn(&mut state, 2, &tree, ReadbackRequest::WorkingPixels)?;
-    let second_working = captured(&mut state)?;
+    let DrawnStreams {
+        drawn: shown_second,
+        working: second_working,
+    } = drawn_and_captured(&mut state, &captured, 2, &tree)?;
     let beyond =
         pixels_beyond_the_reference(&second_working, &reference_frame(&tree, &second, BLUE)?);
     assert!(beyond.is_empty(), "{beyond:?}");

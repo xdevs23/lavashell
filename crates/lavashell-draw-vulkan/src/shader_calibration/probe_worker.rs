@@ -3,14 +3,16 @@ mod probing;
 
 use super::cost_table::CostTable;
 use super::probe_scenes::{PROBE_FRAME, PROBE_SIDE, ProbeScene, ProbeSize};
-use crate::VulkanDrawBackend;
+use crate::frame_slots::FrameCompletion;
+use crate::output_encode::OutputTexels;
 use crate::pipelines::PipelineKey;
 use crate::shader_groups::Partition;
+use crate::surface_state::created;
+use crate::{VulkanDrawBackend, VulkanDrawError};
+use ash::vk;
 use lavashell_actor::{Actor, Closed, Flow, Merge, MergeEffect, Sender};
-use lavashell_draw::{
-    DrawError, ExecutionPlan, HostTarget, OutputColorSpace, PixelExtent, ReadbackRequest,
-};
-use lavashell_vulkan::GraphicsPipeline;
+use lavashell_draw::{DrawError, ExecutionPlan};
+use lavashell_vulkan::{Commands, Device, GraphicsPipeline, Image, ImageDescription, RenderTarget};
 use probing::{COMPILE_BUDGET, GPU_BUDGET, ProbeFrame, Probing};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -78,9 +80,13 @@ pub(crate) enum ProbeFailure {
     RendererGone(#[from] Closed),
 }
 
+const PROBE_TEXELS: OutputTexels = OutputTexels::Rgba8;
+const PROBE_COLOR_SPACE: vk::ColorSpaceKHR = vk::ColorSpaceKHR::SRGB_NONLINEAR;
+const PROBE_RESTING: vk::ImageLayout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
+
 struct ProbeSession {
     probing: Probing,
-    target: HostTarget,
+    target: RenderTarget,
     plans: HashMap<(ProbeScene, ProbeSize), ExecutionPlan>,
 }
 
@@ -110,12 +116,32 @@ impl Merge for ProbeReply {
     }
 }
 
+fn probe_target(device: &Arc<Device>) -> Result<RenderTarget, VulkanDrawError> {
+    let image = created(Image::new(
+        device,
+        &ImageDescription {
+            format: PROBE_TEXELS.format().format(),
+            extent: vk::Extent2D {
+                width: PROBE_SIDE,
+                height: PROBE_SIDE,
+            },
+            usage: vk::ImageUsageFlags::COLOR_ATTACHMENT,
+        },
+    ))?;
+    let mut recording = created(Commands::new(device).and_then(Commands::record))?;
+    created(recording.discard(&image, PROBE_RESTING))?;
+    let (submitted, target) = created((recording.finish()).and_then(|recorded| {
+        recorded.submit_as_render_target(&image, PROBE_RESTING, PROBE_COLOR_SPACE)
+    }))?;
+    drop(created(submitted.reclaim())?);
+    Ok(target)
+}
+
 impl ProbeSession {
-    fn new() -> Result<Self, DrawError> {
-        let extent = PixelExtent::new(PROBE_SIDE, PROBE_SIDE)?;
+    fn new(device: &Arc<Device>) -> Result<Self, DrawError> {
         Ok(Self {
             probing: Probing::new(),
-            target: HostTarget::new(extent, OutputColorSpace::SrgbRgba8),
+            target: probe_target(device)?,
             plans: HashMap::new(),
         })
     }
@@ -131,7 +157,7 @@ impl ProbeSession {
             Entry::Occupied(planned) => planned.into_mut(),
             Entry::Vacant(missing) => missing.insert(frame.scene().plan(size)?),
         };
-        let drawn = backend.draw_on_host(&mut self.target, plan, ReadbackRequest::None)?;
+        let drawn = backend.draw_frame(&mut self.target, plan, FrameCompletion::Awaited)?;
         match drawn.completed.timings {
             Ok(timings) => (timings.finished.iter())
                 .filter(|finished| finished.frame == timings.drawn)
@@ -152,9 +178,10 @@ impl ProbeWorker {
         replies: Sender<ProbeReply>,
         cancelled: Arc<AtomicBool>,
     ) -> Result<Self, ProbeFailure> {
+        let session = ProbeSession::new(&backend.resources.device)?;
         Ok(Self {
             backend,
-            session: Some(ProbeSession::new()?),
+            session: Some(session),
             replies,
             cancelled,
         })

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::device_target::PairedTarget;
 use super::programs::registered_programs;
 use super::{
-    DualSourceBlending, PARITY_SPACE, VulkanTestFailure, draw_planned, on_test_device, parity_on,
-    record, rounded, with_test_device, working_excess, working_of,
+    DualSourceBlending, PARITY_SPACE, TestDevice, VulkanTestFailure, draw_planned, on_test_device,
+    parity_on, record, rounded, with_test_device, working_excess,
 };
 use lavashell_draw::{
     AffineTransform, CanvasBackend, DrawError, ExecutionPlan, FrameDraft, FramePlanner,
-    FrameSession, Group, HostTarget, LeafDraft, Paint, PixelExtent, Program, ProgramBodies,
-    ProgramCall, ReadbackRequest, ReadsCoverage, RoundedRect, UnitInterval, WorkingColor,
-    WorkingImage, WorkingPixel, register_program,
+    FrameSession, Group, LeafDraft, Paint, PixelExtent, Program, ProgramBodies, ProgramCall,
+    ReadsCoverage, RoundedRect, UnitInterval, WorkingColor, WorkingImage, WorkingPixel,
+    register_program,
 };
-use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts};
+use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision, WriteCounts};
 use lavashell_store::Store;
 
 struct Ripples;
@@ -140,7 +141,7 @@ fn vulkan_draws_coverage_programs_between_fills_in_their_passes_with_one_more_dr
                     paint_region(leaf, fourth);
                 });
             });
-            draw_planned(&mut test_device.backend, scene, PARITY_SPACE)
+            draw_planned(test_device, scene, PARITY_SPACE)
         })
     };
     let (filled_plan, filled) =
@@ -149,20 +150,18 @@ fn vulkan_draws_coverage_programs_between_fills_in_their_passes_with_one_more_dr
         drawn(&|leaf, region| leaf.run_program(region, ripples(0.0, 1.0)))?;
     assert_eq!(filled_plan.offscreen_target_count(), 0);
     assert_eq!(programmed_plan.offscreen_target_count(), 0);
-    assert_eq!(programmed.metrics.pass_count, filled.metrics.pass_count);
-    assert_eq!(programmed.metrics.draw_calls, filled.metrics.draw_calls + 1);
+    let (programmed, filled) = (programmed.completed.metrics, filled.completed.metrics);
+    assert_eq!(programmed.pass_count, filled.pass_count);
+    assert_eq!(programmed.draw_calls, filled.draw_calls + 1);
     Ok(())
 }
 
-fn animated_frames(
-    backend: &mut dyn CanvasBackend<HostTarget>,
-) -> Result<Vec<(ExecutionPlan, WorkingImage)>, VulkanTestFailure> {
+fn animated_plans() -> Result<Vec<ExecutionPlan>, VulkanTestFailure> {
     let [width, height] = EXTENT;
     let extent = PixelExtent::new(width, height)?;
     let partial = wallpaper()?.rect;
-    let mut target = HostTarget::new(extent, PARITY_SPACE);
     let mut planner = FramePlanner::default();
-    let frames = ([0.0, 1.3, 2.6].into_iter().enumerate())
+    ([0.0, 1.3, 2.6].into_iter().enumerate())
         .map(|(frame, phase)| {
             let mut session = FrameSession::default();
             let mut draft = session.begin(extent);
@@ -170,32 +169,57 @@ fn animated_frames(
             if frame > 0 {
                 draft.set_damage(partial);
             }
-            let plan = planner.plan(draft.finish_borrowed())?;
-            let drawn = backend.execute_plan(&mut target, &plan, ReadbackRequest::WorkingPixels)?;
-            let working = working_of(&drawn)?.clone();
-            Ok((plan, working))
+            Ok(planner.plan(draft.finish_borrowed())?)
         })
+        .collect()
+}
+
+fn animated_on_vulkan(
+    TestDevice {
+        device,
+        backend,
+        reader,
+        ..
+    }: &mut TestDevice,
+    plans: &[ExecutionPlan],
+    extent: PixelExtent,
+) -> Result<Vec<WorkingImage>, VulkanTestFailure> {
+    let mut target = PairedTarget::new(device, reader, extent, PARITY_SPACE)?;
+    let frames = (plans.iter())
+        .map(|plan| Ok(target.draw(backend, plan)?.working))
         .collect();
-    backend.retire(target.key());
+    target.retire(backend);
     frames
+}
+
+fn animated_on_reference(
+    plans: &[ExecutionPlan],
+    extent: PixelExtent,
+) -> Result<Vec<WorkingImage>, VulkanTestFailure> {
+    let mut reference =
+        ReferenceBackend::with_programs(ReferencePrecision::WorkingRgba16F, registered_programs()?);
+    let mut target = HostTarget::new(extent, PARITY_SPACE);
+    (plans.iter())
+        .map(|plan| {
+            let _reference_frame = reference.execute_plan(&mut target, plan)?;
+            Ok(target.working().clone())
+        })
+        .collect()
 }
 
 #[test]
 fn vulkan_redraws_an_animated_coverage_program_inside_its_damage_like_the_reference()
 -> Result<(), VulkanTestFailure> {
-    let vulkan = with_test_device(|test_device| animated_frames(&mut test_device.backend))?;
-    let mut reference =
-        ReferenceBackend::with_programs(ReferencePrecision::WorkingRgba16F, registered_programs()?);
-    let expected = animated_frames(&mut reference)?;
-    let Some((full_repaint, first)) = vulkan.first() else {
-        return Err(VulkanTestFailure::MissingPixels(
-            ReadbackRequest::WorkingPixels,
-        ));
+    let [width, height] = EXTENT;
+    let extent = PixelExtent::new(width, height)?;
+    let plans = animated_plans()?;
+    let vulkan = with_test_device(|test_device| animated_on_vulkan(test_device, &plans, extent))?;
+    let expected = animated_on_reference(&plans, extent)?;
+    let (Some(full_repaint), Some(first)) = (plans.first(), vulkan.first()) else {
+        return Err(VulkanTestFailure::NoFrames);
     };
     let writes = WriteCounts::of(full_repaint)?;
-    for (frame, ((_plan, drawn), (_expected_plan, stored))) in
-        vulkan.iter().zip(&expected).enumerate()
-    {
+    for (frame, (drawn, stored)) in vulkan.iter().zip(&expected).enumerate() {
         let excess = working_excess(drawn, stored, &writes);
         assert!(
             excess.ratio <= 1.0,
@@ -206,9 +230,8 @@ fn vulkan_redraws_an_animated_coverage_program_inside_its_damage_like_the_refere
     }
     let inside = (20, 20);
     assert!(
-        (vulkan.iter().skip(1)).all(
-            |(_plan, later)| later.pixel(inside.0, inside.1) != first.pixel(inside.0, inside.1)
-        ),
+        (vulkan.iter().skip(1))
+            .all(|later| later.pixel(inside.0, inside.1) != first.pixel(inside.0, inside.1)),
         "the animated program draws the same pixels in every frame"
     );
     Ok(())

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::captured_frames::capturing;
 use super::*;
 use lavashell_core::prelude::{
     Axis, Corners, Icon, IconPath, Modifier, PlatformFacts, Point, Polygon, SceneBuilder, Segment,
@@ -96,18 +97,19 @@ fn a_shaped_window_with_a_scroll_area_draws_its_translucent_icon_and_inset_shado
     )
     .without_failures()?;
     let snapshot = builder.snapshot();
-    let mut state: RendererState<WorkingCapture> = RendererState::new(
+    let mut state: RendererState<NoControl> = RendererState::new(
         &HeadlessPresentation::with_surfaces(),
         &registered(),
         &setup,
     )?;
+    let captured = capturing(&mut state, &registered())?;
     state.attach(Attach {
         surface: SURFACE,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
         hdr_metadata: None,
-        control: WorkingCapture::default(),
+        control: NoControl,
     })?;
     state.set_outline(SURFACE, Some(outline.clone()))?;
     let surface_state = SurfaceState::default();
@@ -118,9 +120,7 @@ fn a_shaped_window_with_a_scroll_area_draws_its_translucent_icon_and_inset_shado
     let drawn = state.draw(SURFACE, present, &snapshot)?;
     assert_eq!(drawn.outcome, FrameOutcome::Shown);
     assert_eq!(drawn.draw_failures.total(), 0, "{:?}", drawn.draw_failures);
-    let working = (state.retire(SURFACE))
-        .and_then(|capture| capture.working)
-        .ok_or(TestError::Missing("the working pixels of the drawn frame"))?;
+    let working = captured.last()?;
     let reference = ReferenceRequest {
         setup: &setup,
         scaled_viewport: window,

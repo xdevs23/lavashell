@@ -4,7 +4,6 @@ use crate::scalar::{
     NonNegativeScalar, ScalarError, UnitInterval, narrow_f64_to_f32, require_finite,
 };
 use half::f16;
-use std::convert::Infallible;
 use std::ops::{Add, AddAssign, Mul};
 
 mod half_float;
@@ -13,13 +12,12 @@ mod output;
 mod primaries;
 
 pub(crate) use half_float::write_f16_texels;
-use half_float::{first_unrepresentable, nearest_f16_bits};
 pub(crate) use interpolation::interpolate_colors;
 pub use interpolation::{ACHROMATIC_CHROMA, HuePath, InterpolationSpace};
 pub use output::{
     HDR_REFERENCE_WHITE_NITS, OutputColorSpace, OutputEncoding, OutputFormat, PQ_C1, PQ_C2, PQ_C3,
-    PQ_M1, PQ_M2, PQ_PEAK_IN_WORKING_UNITS, PixelBuffer, PixelStorage, Rgb10A2Pixel,
-    SCRGB_WORKING_SCALE, TransferFunction, nearest_output_code, ordered_dither_offsets,
+    PQ_M1, PQ_M2, PQ_PEAK_IN_WORKING_UNITS, SCRGB_WORKING_SCALE, TransferFunction,
+    ordered_dither_offsets,
 };
 pub use primaries::{ColorPrimaries, GamutMatrix};
 
@@ -196,40 +194,6 @@ impl WorkingColor {
     }
 }
 
-pub(crate) struct LastPixel<Derived> {
-    last: Option<(WorkingPixel, Derived)>,
-}
-
-impl<Derived: Copy> LastPixel<Derived> {
-    pub(crate) const fn new() -> Self {
-        Self { last: None }
-    }
-
-    pub(crate) fn derived(
-        &mut self,
-        pixel: WorkingPixel,
-        derive: impl FnOnce(WorkingPixel) -> Derived,
-    ) -> Derived {
-        let Ok(derived) = self.try_derived(pixel, |pixel| Ok::<_, Infallible>(derive(pixel)));
-        derived
-    }
-
-    pub(crate) fn try_derived<Error>(
-        &mut self,
-        pixel: WorkingPixel,
-        derive: impl FnOnce(WorkingPixel) -> Result<Derived, Error>,
-    ) -> Result<Derived, Error> {
-        match self.last {
-            Some((last, derived)) if last == pixel => Ok(derived),
-            _ => {
-                let derived = derive(pixel)?;
-                self.last = Some((pixel, derived));
-                Ok(derived)
-            }
-        }
-    }
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::NoUninit)]
 pub struct WorkingPixel {
@@ -288,20 +252,6 @@ impl WorkingPixel {
     #[must_use]
     pub fn lerp(self, other: Self, fraction: f64) -> Self {
         self + (other + self * -1.0) * fraction
-    }
-
-    pub fn quantize_f16(self) -> Result<Self, ScalarError> {
-        Ok(Self::from_f16_bits(self.to_f16_bits()?))
-    }
-
-    pub fn to_f16_bits(self) -> Result<[u16; 4], ScalarError> {
-        let channels = self.channels();
-        first_unrepresentable(&channels).map_or(Ok(channels.map(nearest_f16_bits)), Err)
-    }
-
-    #[must_use]
-    pub fn from_f16_bits(bits: [u16; 4]) -> Self {
-        Self::from_channels(bits.map(|bit| f16::from_bits(bit).to_f64()))
     }
 
     pub fn to_f32_array(self) -> Result<[f32; 4], ScalarError> {

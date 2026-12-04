@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::device_target::PairedTarget;
 use super::partial_damage_over_backdrops::{Drawn, assert_repainted_like_fresh};
-use super::render_target::{WORKING_OUTPUT, held_render_target, read_by_presenter, reference_of};
+use super::render_target::{draw_into_held_target, reference_of};
 use super::{
     TestDevice, VulkanTestFailure, draw_planned, parity_of_drawn, rect, rounded, with_test_device,
     working_excess,
@@ -8,9 +9,9 @@ use super::{
 use lavashell_draw::{
     BlurEdgeMode, CanvasBackend, DestinationBlur, DrawError, ExecutionPlan, FramePlanner,
     FrameSceneRef, FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop,
-    GradientStops, HostTarget, InterpolationSpace, NonNegativeScalar, OutputColorSpace, Paint,
-    PixelExtent, PixelRect, PositiveScalar, ProgramCall, ReadbackRequest, RoundedBox, RoundedRect,
-    UnitInterval, VectorPoint, WorkingColor,
+    GradientStops, InterpolationSpace, NonNegativeScalar, OutputColorSpace, Paint, PixelExtent,
+    PixelRect, PositiveScalar, ProgramCall, RoundedBox, RoundedRect, UnitInterval, VectorPoint,
+    WorkingColor,
 };
 use lavashell_draw_glass::{Optics, RoundedLens};
 use lavashell_draw_reference::WriteCounts;
@@ -129,16 +130,16 @@ fn sky() -> Result<Paint, DrawError> {
 }
 
 #[test]
-fn a_glass_taskbar_over_a_gradient_matches_the_reference_on_fresh_and_partially_damaged_host_frames()
+fn a_glass_taskbar_over_a_gradient_matches_the_reference_on_fresh_and_partially_damaged_frames()
 -> Result<(), VulkanTestFailure> {
     let taskbar = Taskbar::new()?;
     let space = OutputColorSpace::SrgbRgba8;
-    with_test_device(|TestDevice { backend, .. }| {
+    with_test_device(|test_device| {
         let mut fresh = Vec::new();
         for minute in MINUTES {
             let mut session = FrameSession::default();
             let scene = taskbar.scene(&mut session, minute, None)?;
-            let (plan, frame) = draw_planned(backend, scene, space)?;
+            let (plan, frame) = draw_planned(test_device, scene, space)?;
             parity_of_drawn(scene, &plan, &frame)?
                 .assert_within_bounds(&format!("taskbar at minute {minute}"));
             fresh.push(Drawn {
@@ -146,22 +147,24 @@ fn a_glass_taskbar_over_a_gradient_matches_the_reference_on_fresh_and_partially_
                 frame,
             });
         }
-        let mut target = HostTarget::new(taskbar.extent, space);
+        let TestDevice {
+            device,
+            backend,
+            reader,
+            ..
+        } = test_device;
+        let mut target = PairedTarget::new(device, reader, taskbar.extent, space)?;
         let repainted = (MINUTES.iter().enumerate())
             .map(|(at, &minute)| {
                 let plan = taskbar.plan(minute, taskbar.damage(at))?;
-                let frame = backend.execute_plan(
-                    &mut target,
-                    &plan,
-                    ReadbackRequest::WorkingAndOutputPixels,
-                )?;
+                let frame = target.draw(backend, &plan)?;
                 Ok(Drawn {
                     redrawn: plan.scissor(),
                     frame,
                 })
             })
             .collect::<Result<Vec<_>, VulkanTestFailure>>();
-        CanvasBackend::<HostTarget>::retire(backend, target.key());
+        target.retire(backend);
         assert_repainted_like_fresh(&repainted?, &fresh)
     })
 }
@@ -185,26 +188,20 @@ fn a_glass_taskbar_over_a_gradient_matches_the_reference_on_a_render_target_dama
         so_far.push(counts);
         Ok::<_, DrawError>(so_far)
     })?;
-    with_test_device(
-        |TestDevice {
-             device, backend, ..
-         }| {
-            let mut target = held_render_target(device, taskbar.extent, WORKING_OUTPUT, [0.0; 4])?;
-            for (at, (plan, writes)) in plans.iter().zip(&writes).enumerate() {
-                let _presented_frame =
-                    backend.execute_plan(&mut target, plan, ReadbackRequest::None)?;
-                let drawn = read_by_presenter(&mut target)?;
-                let drawn_so_far: Vec<&ExecutionPlan> = plans.iter().take(at + 1).collect();
-                let reference = reference_of(&drawn_so_far, taskbar.extent)?;
-                let excess = working_excess(&drawn, &reference, writes);
-                assert!(
-                    excess.ratio <= 1.0,
-                    "frame {at}: at {:?} the render target differs from the reference by {} times the bound for the writes that reach the pixel",
-                    excess.at,
-                    excess.ratio
-                );
-            }
-            Ok(())
-        },
-    )
+    draw_into_held_target(taskbar.extent, [0.0; 4], |backend, held| {
+        for (at, (plan, writes)) in plans.iter().zip(&writes).enumerate() {
+            let _presented_frame = held.draw(|target| backend.execute_plan(target, plan))??;
+            let drawn = held.working()?;
+            let drawn_so_far: Vec<&ExecutionPlan> = plans.iter().take(at + 1).collect();
+            let reference = reference_of(&drawn_so_far, taskbar.extent)?;
+            let excess = working_excess(&drawn, &reference, writes);
+            assert!(
+                excess.ratio <= 1.0,
+                "frame {at}: at {:?} the render target differs from the reference by {} times the bound for the writes that reach the pixel",
+                excess.at,
+                excess.ratio
+            );
+        }
+        Ok(())
+    })
 }

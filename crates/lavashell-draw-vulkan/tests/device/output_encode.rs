@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::damage::{EXTENT, damage, draw_blurred_scene};
+use super::damage::{EXTENT, blurred_scene_plan, damage};
+use super::device_target::{DrawnFrame, HeldTarget, PairedTarget, TargetOutput, WORKING_OUTPUT};
 use super::parity::{HDR_BOUND, max_hdr_error};
-use super::render_target::{TargetOutput, WORKING_OUTPUT, held_render_target};
-use super::{
-    TestDevice, VulkanTestFailure, output_of, record, reference_frame, rounded, with_test_device,
-    working_of,
-};
+use super::{TestDevice, VulkanTestFailure, record, reference_frame, rounded, with_test_device};
 use ash::vk;
 use lavashell_draw::{
-    CanvasBackend, CompletedFrame, ExecutionPlan, FramePlanner, FrameSceneRef, FrameSession,
-    LinearRec2020, OutputColorSpace, OutputEncoding, Paint, PixelBuffer, PixelExtent, PixelRect,
-    PixelStorage, ReadbackRequest, UnitInterval, WorkingColor, WorkingPixel,
+    CanvasBackend, ExecutionPlan, FramePlanner, FrameSceneRef, FrameSession, LinearRec2020,
+    OutputColorSpace, Paint, PixelExtent, PixelRect, UnitInterval, WorkingColor,
 };
-use lavashell_draw_reference::ReferencePrecision;
+use lavashell_draw_reference::{
+    HostOutputEncoder, PixelBuffer, PixelStorage, ReferencePrecision, f16_channels,
+};
+use lavashell_vulkan::ColorFormat;
 
 const fn encoded(
-    format: vk::Format,
+    format: ColorFormat,
     color_space: vk::ColorSpaceKHR,
     space: OutputColorSpace,
 ) -> (TargetOutput, OutputColorSpace) {
@@ -30,52 +29,52 @@ const fn encoded(
 
 const ENCODED_OUTPUTS: [(TargetOutput, OutputColorSpace); 10] = [
     encoded(
-        vk::Format::R8G8B8A8_UNORM,
+        ColorFormat::R8G8B8A8Unorm,
         vk::ColorSpaceKHR::SRGB_NONLINEAR,
         OutputColorSpace::SrgbRgba8,
     ),
     encoded(
-        vk::Format::B8G8R8A8_UNORM,
+        ColorFormat::B8G8R8A8Unorm,
         vk::ColorSpaceKHR::SRGB_NONLINEAR,
         OutputColorSpace::SrgbRgba8,
     ),
     encoded(
-        vk::Format::R8G8B8A8_SRGB,
+        ColorFormat::R8G8B8A8Srgb,
         vk::ColorSpaceKHR::SRGB_NONLINEAR,
         OutputColorSpace::SrgbRgba8EncodedOnWrite,
     ),
     encoded(
-        vk::Format::B8G8R8A8_SRGB,
+        ColorFormat::B8G8R8A8Srgb,
         vk::ColorSpaceKHR::SRGB_NONLINEAR,
         OutputColorSpace::SrgbRgba8EncodedOnWrite,
     ),
     encoded(
-        vk::Format::R8G8B8A8_UNORM,
+        ColorFormat::R8G8B8A8Unorm,
         vk::ColorSpaceKHR::DISPLAY_P3_NONLINEAR_EXT,
         OutputColorSpace::DisplayP3Rgba8,
     ),
     encoded(
-        vk::Format::B8G8R8A8_UNORM,
+        ColorFormat::B8G8R8A8Unorm,
         vk::ColorSpaceKHR::DISPLAY_P3_NONLINEAR_EXT,
         OutputColorSpace::DisplayP3Rgba8,
     ),
     encoded(
-        vk::Format::A2B10G10R10_UNORM_PACK32,
+        ColorFormat::A2B10G10R10UnormPack32,
         vk::ColorSpaceKHR::HDR10_ST2084_EXT,
         OutputColorSpace::Rec2020PqRgb10A2,
     ),
     encoded(
-        vk::Format::A2R10G10B10_UNORM_PACK32,
+        ColorFormat::A2R10G10B10UnormPack32,
         vk::ColorSpaceKHR::HDR10_ST2084_EXT,
         OutputColorSpace::Rec2020PqRgb10A2,
     ),
     encoded(
-        vk::Format::R16G16B16A16_SFLOAT,
+        ColorFormat::R16G16B16A16Sfloat,
         vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT,
         OutputColorSpace::ScRgbRgba16F,
     ),
     encoded(
-        vk::Format::R16G16B16A16_SFLOAT,
+        ColorFormat::R16G16B16A16Sfloat,
         vk::ColorSpaceKHR::BT2020_LINEAR_EXT,
         OutputColorSpace::WorkingRgba16F,
     ),
@@ -87,14 +86,18 @@ const HALF_FLOAT_STEP_THE_ATTACHMENT_MAY_ROUND_BY: f64 = 1.0 / 1024.0;
 fn draw_on_render_target(
     output: TargetOutput,
     plan: &ExecutionPlan,
-    readback: ReadbackRequest,
-) -> Result<CompletedFrame, VulkanTestFailure> {
+) -> Result<DrawnFrame, VulkanTestFailure> {
     with_test_device(
         |TestDevice {
-             device, backend, ..
+             device,
+             backend,
+             reader,
+             ..
          }| {
-            let mut target = held_render_target(device, plan.extent(), output, [0.0; 4])?;
-            Ok(backend.execute_plan(&mut target, plan, readback)?)
+            let mut target = PairedTarget::with_output(device, reader, plan.extent(), output)?;
+            let drawn = target.draw(backend, plan);
+            target.retire(backend);
+            drawn
         },
     )
 }
@@ -119,7 +122,7 @@ fn bright_and_translucent_cards(
 fn channel_values(buffer: &PixelBuffer) -> Vec<f64> {
     match buffer.storage() {
         PixelStorage::Rgba16F(pixels) => (pixels.iter())
-            .flat_map(|bits| WorkingPixel::from_f16_bits(*bits).channels())
+            .flat_map(|bits| f16_channels(*bits))
             .collect(),
         PixelStorage::Rgb10A2(pixels) => (pixels.iter())
             .flat_map(|pixel| pixel.codes().map(f64::from))
@@ -153,11 +156,11 @@ fn vulkan_encodes_each_output_format_of_a_render_target_like_the_reference_encod
     let plan = FramePlanner::default().plan(bright_and_translucent_cards(&mut session)?)?;
     let extent = plan.extent();
     for (output, space) in ENCODED_OUTPUTS {
-        let drawn = draw_on_render_target(output, &plan, ReadbackRequest::WorkingAndOutputPixels)?;
-        let encoding = OutputEncoding::new(space);
-        let mut expected = encoding.blank_buffer(extent);
-        encoding.encode_region(working_of(&drawn)?, &extent.pixel_range(), &mut expected)?;
-        assert_like_encoded(output_of(&drawn)?, &expected, space);
+        let drawn = draw_on_render_target(output, &plan)?;
+        let encoder = HostOutputEncoder::new(space);
+        let mut expected = encoder.blank_buffer(extent);
+        encoder.encode_region(&drawn.working, &extent.pixel_range(), &mut expected)?;
+        assert_like_encoded(&drawn.output, &expected, space);
     }
     Ok(())
 }
@@ -175,9 +178,9 @@ fn vulkan_scrgb_and_pq_render_targets_match_the_reference_for_2_5_times_referenc
         )
     });
     for (output, space) in hdr {
-        let drawn = draw_on_render_target(output, &plan, ReadbackRequest::OutputPixels)?;
+        let drawn = draw_on_render_target(output, &plan)?;
         let reference = reference_frame(ReferencePrecision::ExactF64, scene, space)?;
-        let error = max_hdr_error(output_of(&drawn)?, output_of(&reference)?);
+        let error = max_hdr_error(&drawn.output, &reference.output);
         assert!(
             error < HDR_BOUND,
             "{output:?} differs from the reference by {error}"
@@ -191,30 +194,36 @@ fn vulkan_encodes_nothing_outside_the_damage_of_a_kept_render_target()
 -> Result<(), VulkanTestFailure> {
     let [width, height] = EXTENT;
     let extent = PixelExtent::new(width, height)?;
-    let readback = ReadbackRequest::OutputPixels;
-    let (redrawn, drawn) = with_test_device(
+    let plan = blurred_scene_plan(90, Some(damage()?))?;
+    let redrawn = plan.scissor();
+    let drawn = with_test_device(
         |TestDevice {
-             device, backend, ..
+             device,
+             backend,
+             reader,
+             ..
          }| {
-            let mut target = held_render_target(device, extent, WORKING_OUTPUT, [f32::NAN; 4])?;
-            draw_blurred_scene(backend, &mut target, 90, Some(damage()?), readback)
+            let mut held = HeldTarget::new(device, reader, extent, WORKING_OUTPUT, [f32::NAN; 4])?;
+            let drawn = (held.draw(|target| backend.execute_plan(target, &plan))?)
+                .map_err(VulkanTestFailure::from)
+                .and_then(|_damaged_frame| held.pixels());
+            held.retire(backend);
+            drawn
         },
     )?;
-    let drawn = output_of(&drawn)?;
     let mut encoded = 0_usize;
     for (x, y) in extent.pixels() {
-        let pixel = WorkingPixel::from_f16_bits(drawn.pixel_rgba16f(x, y)?);
-        let channels = pixel.channels();
+        let channels = f16_channels(drawn.pixel_rgba16f(x, y)?);
         if redrawn.is_some_and(|redrawn| redrawn.overlaps(PixelRect::pixel(x, y))) {
             assert!(
                 channels.iter().all(|channel| channel.is_finite()),
-                "({x}, {y}) inside the damage keeps the planted NaN: {pixel:?}"
+                "({x}, {y}) inside the damage keeps the planted NaN: {channels:?}"
             );
             encoded += 1;
         } else {
             assert!(
                 channels.iter().all(|channel| channel.is_nan()),
-                "({x}, {y}) outside the damage no longer holds the planted NaN: {pixel:?}"
+                "({x}, {y}) outside the damage no longer holds the planted NaN: {channels:?}"
             );
         }
     }

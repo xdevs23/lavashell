@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::geometry::PackedPaint;
-use super::{ExternalImages, Packing, entry_count};
+use super::{Packing, entry_count};
 use crate::shader_codes::{BrushKind, ExternalFiltering, ShaderCode};
 use crate::steps::ImageTexture;
 use crate::uploaded_images::{ImageKey, ImageLevels, ImageUse};
@@ -43,20 +43,16 @@ impl Packing<'_> {
         brush: &ImageBrush,
         paint_from_local: AffineTransform,
     ) -> Result<PackedPaint, DrawError> {
-        match (&brush.image, self.root.external) {
-            (ImageSource::Decoded { image: handle, .. }, _) => {
+        match &brush.image {
+            ImageSource::Decoded { image: handle, .. } => {
                 self.uploaded(brush, handle, paint_from_local)
             }
-            (ImageSource::External { .. }, ExternalImages::Host(pixels)) => {
-                let handle = pixels.handle_of(&brush.image)?.clone();
-                self.uploaded(brush, &handle, paint_from_local)
+            ImageSource::External {
+                image, crop, color, ..
+            } => {
+                let bindings = self.root.external;
+                self.bound(brush, (image, crop, *color), bindings, paint_from_local)
             }
-            (
-                ImageSource::External {
-                    image, crop, color, ..
-                },
-                ExternalImages::Bound(bindings),
-            ) => self.bound(brush, (image, crop, *color), bindings, paint_from_local),
         }
     }
 

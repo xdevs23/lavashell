@@ -29,6 +29,8 @@ pub(crate) enum DeviceTestFailure {
     #[error(transparent)]
     TestDevice(#[from] TestDeviceError),
     #[error(transparent)]
+    Readback(#[from] lavashell_test_vulkan_readback::ReadbackError),
+    #[error(transparent)]
     ThreadCpuClock(#[from] lavashell_draw::ThreadCpuClockError),
     #[error(transparent)]
     Untimed(#[from] lavashell_draw::UntimedPasses),

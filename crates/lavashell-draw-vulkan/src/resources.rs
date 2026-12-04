@@ -34,13 +34,6 @@ impl GrowingBuffer {
         Self::new([BufferUse::TransferSource], BufferMemoryKind::HostUpload)
     }
 
-    pub(crate) fn readback() -> Self {
-        Self::new(
-            [BufferUse::TransferDestination],
-            BufferMemoryKind::HostReadback,
-        )
-    }
-
     fn new(uses: impl IntoIterator<Item = BufferUse>, memory: BufferMemoryKind) -> Self {
         Self {
             uses: BufferUses::new(uses),

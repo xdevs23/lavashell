@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{ReferenceBackend, ReferencePrecision};
+use crate::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_draw::{
     BackdropBlur, BlurEdgeMode, CanvasBackend, DestinationBlur, DrawError, FrameDraft,
-    FramePlanner, FrameSession, Group, HostTarget, ImageBrush, ImageHandle, ImageSampling,
-    ImageSource, NonNegativeScalar, OutputColorSpace, Paint, PixelExtent, PixelRect,
-    PositiveScalar, Program, ProgramBodies, ProgramCall, ProgramId, ProgramLayer,
-    ProgramRegisteredTwice, ReadbackRequest, ReadsCoverage, ReadsDestination, ReadsLayer,
-    RoundedRect, ScalarError, UnitInterval, WorkingColor, WorkingImage, WorkingPixel,
-    register_program,
+    FramePlanner, FrameSession, Group, ImageBrush, ImageHandle, ImageSampling, ImageSource,
+    NonNegativeScalar, OutputColorSpace, Paint, PixelExtent, PixelRect, PositiveScalar, Program,
+    ProgramBodies, ProgramCall, ProgramId, ProgramLayer, ProgramRegisteredTwice, ReadsCoverage,
+    ReadsDestination, ReadsLayer, RoundedRect, ScalarError, UnitInterval, WorkingColor,
+    WorkingImage, WorkingPixel, register_program,
 };
 use lavashell_store::Store;
 
@@ -133,8 +132,7 @@ fn executed(
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
     let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
     let mut backend = ReferenceBackend::with_programs(ReferencePrecision::ExactF64, programs);
-    let _completed_frame_is_not_needed =
-        backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+    let _completed_frame_is_not_needed = backend.execute_plan(&mut target, &plan)?;
     backend
         .root_image()
         .cloned()

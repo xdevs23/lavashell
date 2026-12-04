@@ -1,39 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::device_target::{HeldTarget, WORKING_OUTPUT};
 use super::external_images::{EncodedImage, srgb_encoded};
 use super::programs::{ProgramInput, ProgramsByInput, dimmed_layer};
-use super::render_target::{WORKING_OUTPUT, held_render_target};
 use super::{TestDevice, VulkanTestFailure, record, rect, rounded, with_test_device};
 use lavashell_draw::{
     AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, Brush, CanvasBackend, Clip, ClipShape,
-    ClipSide, CommandKind, DrawError, ExecutionPlan, ExternalAlpha, ExternalColor, FillRule,
-    FiniteScalar, FramePlanner, FrameSession, GlyphFaceId, GlyphMaskKey, GlyphMaskKind, GlyphMasks,
+    ClipSide, CommandKind, DrawError, ExternalAlpha, ExternalColor, FillRule, FiniteScalar,
+    FramePlanner, FrameSession, GlyphFaceId, GlyphMaskKey, GlyphMaskKind, GlyphMasks,
     GlyphPositioning, GlyphRun, GradientExtend, GradientKind, GradientSpec, GradientStop,
-    GradientStops, Group, GroupLayer, HostTarget, ImageBrush, ImageFilter, ImageHandle,
-    ImageSampling, ImageSource, InterpolationSpace, LeafDraft, NonNegativeScalar, OutputColorSpace,
-    Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRange, PositionedGlyph,
-    PositiveScalar, ReadbackRequest, RoundedRect, RoundedShadow, RunGlyph, ShadowInterior, Stroke,
-    StrokeCap, StrokeJoin, SweepDirection, TimingLabel, UnitInterval, VectorPoint, WorkingColor,
-    WorkingImage, WorkingPixel,
+    GradientStops, Group, GroupLayer, ImageBrush, ImageFilter, ImageHandle, ImageSampling,
+    ImageSource, InterpolationSpace, LeafDraft, NonNegativeScalar, Paint, PathCommand, PathContour,
+    PathData, PixelExtent, PixelRange, PositionedGlyph, PositiveScalar, RoundedRect, RoundedShadow,
+    RunGlyph, ShadowInterior, Stroke, StrokeCap, StrokeJoin, SweepDirection, TimingLabel,
+    UnitInterval, VectorPoint, WorkingColor, WorkingImage, WorkingPixel,
 };
-use lavashell_draw_vulkan::VulkanDrawBackend;
-use lavashell_enum_values::enum_with_values;
 use lavashell_error_chain::erased_failure::ErasedFailure;
-use lavashell_ids::{ExternalImageId, SurfaceKey};
+use lavashell_ids::ExternalImageId;
 use lavashell_vulkan::{BoundExternalImage, Device, ExternalEncoding};
 use std::iter::successors;
 use std::sync::Arc;
 
 const SIDE: u32 = 48;
-
-enum_with_values! {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum TargetKind {
-        Host,
-        Render,
-    }
-
-    const ALL;
-}
 
 struct ExternalImage {
     id: ExternalImageId,
@@ -41,7 +28,6 @@ struct ExternalImage {
     crop: PixelRange,
     color: ExternalColor,
     bound: BoundExternalImage,
-    host_pixels: ImageHandle,
 }
 
 fn external_images(device: &Arc<Device>) -> Result<Vec<ExternalImage>, VulkanTestFailure> {
@@ -49,19 +35,12 @@ fn external_images(device: &Arc<Device>) -> Result<Vec<ExternalImage>, VulkanTes
         .flat_map(|encoding| ExternalAlpha::ALL.map(|alpha| (encoding, alpha)))
         .map(|(encoding, alpha)| {
             let encoded = EncodedImage::sample_of(encoding)?;
-            let mut host_pixels = WorkingImage::transparent(encoded.extent);
-            host_pixels.fill(
-                &encoded.extent.pixel_range(),
-                WorkingPixel::new([0.3, 0.5, 0.7, 1.0])?,
-            );
             Ok(ExternalImage {
                 id: ExternalImageId::unique(),
                 name: format!("external {encoding:?} image with {alpha:?} alpha"),
                 crop: encoded.extent.pixel_range(),
                 color: srgb_encoded(alpha),
                 bound: encoded.bound(device)?,
-                host_pixels: ImageHandle::new(Arc::new(host_pixels))
-                    .ok_or(VulkanTestFailure::ImageIdsUsedUp)?,
             })
         })
         .collect()
@@ -560,26 +539,10 @@ impl VariantInputs {
     }
 }
 
-fn failure_on<Target>(
-    test_device: &mut TestDevice,
-    target: &mut Target,
-    plan: &ExecutionPlan,
-    key: &SurfaceKey,
-) -> Option<DrawError>
-where
-    VulkanDrawBackend: CanvasBackend<Target>,
-{
-    let backend = &mut test_device.backend;
-    let drawn = backend.execute_plan(target, plan, ReadbackRequest::None);
-    CanvasBackend::<Target>::retire(backend, key);
-    drawn.err()
-}
-
 fn failure_of(
     test_device: &mut TestDevice,
     inputs: &VariantInputs,
     variant: &Variant,
-    kind: TargetKind,
 ) -> Result<Option<DrawError>, VulkanTestFailure> {
     let extent = PixelExtent::new(SIDE, SIDE)?;
     let mut session = FrameSession::default();
@@ -587,43 +550,34 @@ fn failure_of(
         draft.draw(|leaf| (variant.drawing)(leaf));
     });
     let plan = FramePlanner::default().plan(scene)?;
-    match kind {
-        TargetKind::Host => {
-            let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-            for image in &inputs.external {
-                target
-                    .external_mut()
-                    .bind(image.id.clone(), image.host_pixels.clone());
-            }
-            let key = target.key().clone();
-            Ok(failure_on(test_device, &mut target, &plan, &key))
+    let mut held = HeldTarget::new(
+        &test_device.device,
+        &test_device.reader,
+        extent,
+        WORKING_OUTPUT,
+        [0.0; 4],
+    )?;
+    held.draw(|target| {
+        for image in &inputs.external {
+            target.bind_external(image.id.clone(), image.bound.clone());
         }
-        TargetKind::Render => {
-            let mut target =
-                held_render_target(&test_device.device, extent, WORKING_OUTPUT, [0.0; 4])?;
-            for image in &inputs.external {
-                target.bind_external(image.id.clone(), image.bound.clone());
-            }
-            let key = target.key().clone();
-            Ok(failure_on(test_device, &mut target, &plan, &key))
-        }
-    }
+    })?;
+    let backend = &mut test_device.backend;
+    let drawn = held.draw(|target| backend.execute_plan(target, &plan))?;
+    held.retire(backend);
+    Ok(drawn.err())
 }
 
 #[test]
-fn vulkan_draws_every_command_in_every_variant_on_every_target() -> Result<(), VulkanTestFailure> {
+fn vulkan_draws_every_command_in_every_variant_on_a_render_target() -> Result<(), VulkanTestFailure>
+{
     let failed = with_test_device(|test_device| {
         let inputs = VariantInputs::new(&test_device.device)?;
         let mut failed = Vec::new();
         for command in CommandKind::ALL {
             for variant in inputs.variants_of(command)? {
-                for kind in TargetKind::ALL {
-                    if let Some(failure) = failure_of(test_device, &inputs, &variant, kind)? {
-                        failed.push(format!(
-                            "{} on a {kind:?} target failed: {failure}",
-                            variant.name
-                        ));
-                    }
+                if let Some(failure) = failure_of(test_device, &inputs, &variant)? {
+                    failed.push(format!("{} failed: {failure}", variant.name));
                 }
             }
         }

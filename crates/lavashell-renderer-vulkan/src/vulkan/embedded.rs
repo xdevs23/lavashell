@@ -3,7 +3,7 @@
 use super::PresentingBackend;
 use crate::Error;
 use ash::vk;
-use lavashell_draw::{CompletedFrame, ExecutionPlan, ReadbackRequest, select_backend};
+use lavashell_draw::{CompletedFrame, ExecutionPlan, select_backend};
 use lavashell_ids::SurfaceKey;
 use lavashell_store::Store;
 use lavashell_vulkan::{Device, HostImage, ImageFormat, OfferedDevice, RenderTarget};
@@ -47,13 +47,12 @@ impl EmbeddedVulkanRenderer {
         image: HostImage,
         color_space: vk::ColorSpaceKHR,
         plan: &ExecutionPlan,
-        readback: ReadbackRequest,
     ) -> Result<CompletedFrame, Error> {
         let key = self.surface_of(&image);
         let mut target =
             RenderTarget::hosted(key, image, color_space).map_err(Error::EmbeddedTarget)?;
         (self.backend)
-            .execute_plan(&mut target, plan, readback)
+            .execute_plan(&mut target, plan)
             .map_err(Error::DrawEmbedded)
     }
 

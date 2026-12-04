@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::captured_frames::capturing;
 use super::*;
 use lavashell_core::prelude::Image;
-use lavashell_draw::{
-    OutputColorSpace, OutputEncoding, PixelExtent, WorkingColor, WorkingImage, WorkingPixel,
-};
-use lavashell_draw_image::{EncodedImage, LargestImage, encode_png};
+use lavashell_draw::{OutputColorSpace, PixelExtent, WorkingColor, WorkingImage, WorkingPixel};
+use lavashell_draw_image::{EncodedImage, LargestImage};
+use lavashell_draw_reference::{HostOutputEncoder, encode_png};
 
 const IMAGE_SIDE: u32 = 8;
 const IMAGE_COLOR: [u8; 3] = [48, 96, 144];
@@ -30,7 +30,7 @@ fn decoded(png: &[u8]) -> Result<WorkingImage, TestError> {
 }
 
 fn srgb_codes_of(pixel: WorkingPixel) -> [f64; 4] {
-    (OutputEncoding::new(OutputColorSpace::SrgbRgba8))
+    (HostOutputEncoder::new(OutputColorSpace::SrgbRgba8))
         .encode_straight_pixel_dithered(pixel, 0, 0)
         .map(|channel| channel * f64::from(u8::MAX))
 }
@@ -38,18 +38,19 @@ fn srgb_codes_of(pixel: WorkingPixel) -> [f64; 4] {
 #[test]
 fn a_frame_drawn_on_the_gpu_exports_as_a_png_of_the_image_it_shows() -> Result<(), TestError> {
     let output = OutputRequest::new(OutputProfile::Srgb, Precision::Eight);
-    let mut state = RendererState::<WorkingCapture>::new(
+    let mut state = RendererState::<NoControl>::new(
         &HeadlessPresentation::with_surfaces(),
         &registered(),
         &setup(),
     )?;
+    let captured = capturing(&mut state, &registered())?;
     state.attach(Attach {
         surface: SURFACE,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output,
         hdr_metadata: None,
-        control: WorkingCapture::default(),
+        control: NoControl,
     })?;
     let whole = Rect::new(
         Dp::new(0.0),
@@ -63,11 +64,10 @@ fn a_frame_drawn_on_the_gpu_exports_as_a_png_of_the_image_it_shows() -> Result<(
         frame: whole,
     };
     let snapshot = SceneTree::with_leaf([shown])?.snapshot();
-    let drawn = state.draw(SURFACE, frame(1, &SurfaceState::default()), &snapshot)?;
+    let surface_state = SurfaceState::default();
+    let drawn = state.draw(SURFACE, frame(1, &surface_state), &snapshot)?;
     assert_eq!(drawn.outcome, FrameOutcome::Shown);
-    let working = (state.retire(SURFACE))
-        .and_then(|capture| capture.working)
-        .ok_or(TestError::Missing("the working pixels of the drawn frame"))?;
+    let working = captured.last()?;
     let exported = decoded(&encode_png(&working, OutputColorSpace::SrgbRgba8)?)?;
     let [red, green, blue] = IMAGE_COLOR;
     let expected = [red, green, blue, u8::MAX].map(f64::from);

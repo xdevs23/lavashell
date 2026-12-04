@@ -12,6 +12,7 @@ mod converted_view;
 mod copy;
 mod descriptor;
 mod foreign_memory;
+mod host_readback;
 mod image_support;
 mod pipeline;
 mod render_pass;
@@ -50,6 +51,16 @@ enum TestError {
     Accepted,
     #[error("the lender took back {0} releases where the test expects one")]
     TakenBack(usize),
+    #[error("the host readback of a test failed at {step:?}")]
+    HostReadback {
+        step: host_readback::HostReadbackStep,
+        #[source]
+        source: vk::Result,
+    },
+    #[error("the test device has no host-visible coherent memory for a host readback")]
+    NoHostReadableMemory,
+    #[error("an offset of a test does not fit a signed image offset")]
+    Offset(#[source] TryFromIntError),
     #[error("an extent of a test is zero")]
     Extent(#[source] TryFromIntError),
     #[error("the headless surface offers no format")]

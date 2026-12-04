@@ -22,7 +22,6 @@ lavashell-draw.workspace = true
 lavashell-draw-fonts.workspace = true
 lavashell-draw-fonts-fontconfig.workspace = true
 lavashell-draw-glass.workspace = true
-lavashell-draw-image.workspace = true
 lavashell-draw-reference.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
@@ -36,6 +35,7 @@ thiserror.workspace = true
 lavashell-build-script.workspace = true
 
 [dev-dependencies]
+lavashell-draw-image.workspace = true
 lavashell-platform = { workspace = true, features = ["test-support"] }
 lavashell-renderer = { workspace = true, features = ["test-support"] }
 lavashell-test-fixtures.workspace = true

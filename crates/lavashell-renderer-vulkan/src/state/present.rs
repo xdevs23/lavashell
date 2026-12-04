@@ -65,7 +65,6 @@ impl<C: SurfaceControl> AttachedSurface<C> {
             (painter.plan_frame(paint, request, || target.contents(physical)))
                 .map_err(FrameError::Plan)
                 .and_then(|plan| {
-                    let readback = control.readback();
                     let drawn = gpu.draw_in(
                         target,
                         backend,
@@ -76,18 +75,16 @@ impl<C: SurfaceControl> AttachedSurface<C> {
                                 target.bind_external(id, image);
                             }
                             control.before_present(&frame);
-                            backend.execute_plan(target, plan, readback)
+                            backend.execute_plan(target, plan)
                         },
                     );
                     drawn.map_err(FrameError::Draw)
                 })
-                .and_then(|drawn| match drawn {
-                    DrawnFrame::Skipped(skipped) => Ok(skipped.outcome()),
+                .map(|drawn| match drawn {
+                    DrawnFrame::Skipped(skipped) => skipped.outcome(),
                     DrawnFrame::Drawn { outcome, painted } => {
                         painter.record_gpu_timings(surface, &painted.timings);
-                        (control.painted(&frame, &painted.readback))
-                            .map(|()| outcome)
-                            .map_err(FrameError::Control)
+                        outcome
                     }
                 })
         }

@@ -153,8 +153,6 @@ impl DrawFailure {
                 Self::Drawing(DrawingFailure::CropOutsideExternalImage)
             }
             DrawError::PixelBufferLength { .. }
-            | DrawError::PixelOutsideBuffer { .. }
-            | DrawError::WrongPixelFormat { .. }
             | DrawError::TargetExtentMismatch { .. }
             | DrawError::UnfinishedFrameAfterTheDrawnOne { .. } => {
                 Self::Drawing(DrawingFailure::MismatchedDrawState)

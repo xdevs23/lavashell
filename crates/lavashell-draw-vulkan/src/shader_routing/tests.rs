@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::frame_slots::FrameCompletion;
+use crate::pipelines::WORKING_FORMAT;
 use crate::shader_groups::{MenuGroup, MenuGroups};
-use crate::test_device::{DeviceTestFailure, open_test_device};
+use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
 use ash::vk;
 use lavashell_draw::{
-    BackdropBlur, BlurEdgeMode, CanvasBackend, CornerRadii, DrawError, ExecutionPlan, FillRule,
-    FramePlanner, FrameSession, GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind,
-    GlyphMaskPixels, GlyphMasks, GlyphPositioning, GlyphRun, GradientExtend, GradientKind,
-    GradientSpec, GradientStop, GradientStops, Group, HostTarget, ImageBrush, ImageHandle,
-    ImageSampling, ImageSource, InterpolationSpace, OutputColorSpace, Paint, PathCommand,
-    PathContour, PathData, PixelExtent, PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer,
-    ReadbackRequest, RoundedRect, RoundedShadow, RunGlyph, ShadowInterior, UnitInterval,
-    VectorPoint, WorkingColor, WorkingImage, WorkingPixel,
+    BackdropBlur, BlurEdgeMode, CornerRadii, DrawError, ExecutionPlan, FillRule, FramePlanner,
+    FrameSession, GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind, GlyphMaskPixels, GlyphMasks,
+    GlyphPositioning, GlyphRun, GradientExtend, GradientKind, GradientSpec, GradientStop,
+    GradientStops, Group, ImageBrush, ImageHandle, ImageSampling, ImageSource, InterpolationSpace,
+    Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRect, PositionedGlyph,
+    PositiveScalar, ProgramLayer, RoundedRect, RoundedShadow, RunGlyph, ShadowInterior,
+    UnitInterval, VectorPoint, WorkingColor, WorkingImage, WorkingPixel,
 };
+use lavashell_draw_reference::from_f16_bits;
 use lavashell_enum_values::FlagSet;
 use lavashell_error_chain::erased_failure::ErasedFailure;
-use lavashell_vulkan::PipelineCache;
+use lavashell_test_vulkan_readback::{ImageContents, ReadableImageRequest, Reader, TargetRest};
+use lavashell_vulkan::{PipelineCache, RenderTarget};
 use std::num::NonZeroU64;
 use std::time::Duration;
 
@@ -199,23 +202,62 @@ fn every_class_scene() -> Result<ExecutionPlan, DeviceTestFailure> {
     Ok(FramePlanner::default().plan(draft.finish_borrowed())?)
 }
 
-fn drawn(
+const SIDE_EXTENT: vk::Extent2D = vk::Extent2D {
+    width: SIDE,
+    height: SIDE,
+};
+
+const WORKING_SPACE: vk::ColorSpaceKHR = vk::ColorSpaceKHR::BT2020_LINEAR_EXT;
+
+const READABLE_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+    vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()
+        | vk::ImageUsageFlags::TRANSFER_SRC.as_raw()
+        | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
+);
+
+fn awaited(
     backend: &mut VulkanDrawBackend,
+    target: &mut RenderTarget,
     plan: &ExecutionPlan,
-    readback: ReadbackRequest,
-) -> Result<Option<WorkingImage>, DeviceTestFailure> {
-    let extent = PixelExtent::new(SIDE, SIDE)?;
-    let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-    let frame = backend.execute_plan(&mut target, plan, readback)?;
-    Ok(frame.readback.working().cloned())
+) -> Result<(), DeviceTestFailure> {
+    let drawn = backend.draw_frame(target, plan, FrameCompletion::Awaited)?;
+    assert!(drawn.submitted_until_finished.is_some());
+    Ok(())
+}
+
+fn drawn(backend: &mut VulkanDrawBackend, plan: &ExecutionPlan) -> Result<(), DeviceTestFailure> {
+    let mut target = create_render_target(&backend.resources.device, SIDE_EXTENT)?;
+    let drawn = awaited(backend, &mut target, plan);
+    backend.retire_surface(target.key());
+    drawn
 }
 
 fn working(
     backend: &mut VulkanDrawBackend,
     plan: &ExecutionPlan,
 ) -> Result<WorkingImage, DeviceTestFailure> {
-    drawn(backend, plan, ReadbackRequest::WorkingPixels)?
-        .ok_or(DeviceTestFailure::Missing("working pixels"))
+    let device = Arc::clone(&backend.resources.device);
+    let mut reader = Reader::new(&device)?;
+    let request = ReadableImageRequest {
+        format: WORKING_FORMAT,
+        extent: SIDE_EXTENT,
+        usage: READABLE_USAGE,
+        contents: ImageContents::Discarded,
+    };
+    let resting = TargetRest::Kept(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+    let mut target = reader.target(&device, &request, WORKING_SPACE, resting)?;
+    let drawn = target.draw(|frame| awaited(backend, frame, plan));
+    backend.retire_surface(target.key());
+    drawn??;
+    let bytes = reader.read(&target)?;
+    let (texels, _partial_texel) = bytes.as_chunks::<8>();
+    let pixels = (texels.iter())
+        .map(|texel| from_f16_bits(bytemuck::cast(*texel)))
+        .collect::<Result<_, _>>()?;
+    Ok(WorkingImage::from_pixels(
+        PixelExtent::new(SIDE, SIDE)?,
+        pixels,
+    )?)
 }
 
 fn smaller_groups_much_faster() -> Result<CostTable, DeviceTestFailure> {
@@ -359,7 +401,7 @@ fn a_cheaper_partition_found_by_an_evaluation_is_prebuilt_by_the_worker_into_the
     let plan = every_class_scene()?;
     let full = working(&mut stored.backend, &plan)?;
     for _ in 1..FRAMES_BETWEEN_EVALUATIONS {
-        let _unread = drawn(&mut stored.backend, &plan, ReadbackRequest::None)?;
+        drawn(&mut stored.backend, &plan)?;
     }
     let renderer_cache = Arc::clone(stored.backend.resources.pipelines.cache());
     let built_by_the_renderer = renderer_cache.pipelines_built();

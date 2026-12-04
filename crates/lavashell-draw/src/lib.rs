@@ -9,7 +9,6 @@ mod color;
 mod coverage;
 mod error;
 mod external_color;
-mod external_pixels;
 mod field;
 mod frame_cache;
 mod frames_in_flight;
@@ -30,7 +29,6 @@ mod scene;
 mod shadow;
 mod shape;
 mod stroke;
-mod target;
 mod timing;
 
 #[cfg(test)]
@@ -38,8 +36,7 @@ mod tests;
 
 pub use backend::{
     BackendFactory, BackendLayer, CanvasBackend, CompletedFrame, FrameCpuTime, FrameMetrics,
-    ReadbackPixels, ReadbackRequest, SelectedBackend, SubmissionTimes, SurfaceBackend,
-    register_backend, select_backend,
+    SelectedBackend, SubmissionTimes, SurfaceBackend, register_backend, select_backend,
 };
 pub use blend::BlendMode;
 pub use blur::{BlurEdgeMode, BlurPyramidPlan, BlurredRegion, blur_region};
@@ -50,9 +47,8 @@ pub use color::{
     InterpolationSpace, LINEAR_SRGB_FROM_OKLAB_LMS, LinearRec2020, OKLAB_FROM_LMS_ROOTS,
     OKLAB_LMS_FROM_LINEAR_SRGB, OKLAB_LMS_ROOTS_FROM_OKLAB, OklchColor, OutputColorSpace,
     OutputEncoding, OutputFormat, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_IN_WORKING_UNITS,
-    PixelBuffer, PixelStorage, REC2020_LUMA, Rgb10A2Pixel, SCRGB_WORKING_SCALE, TransferFunction,
-    UNPREMULTIPLIED_ALPHA_FLOOR, WorkingColor, WorkingPixel, nearest_output_code,
-    ordered_dither_offsets,
+    REC2020_LUMA, SCRGB_WORKING_SCALE, TransferFunction, UNPREMULTIPLIED_ALPHA_FLOOR, WorkingColor,
+    WorkingPixel, ordered_dither_offsets,
 };
 pub use coverage::{
     BranchSide, ConvexOutline, CoverageRow, EdgeLine, EllipseBranch, OutlineEdge, OutlinePiece,
@@ -60,7 +56,6 @@ pub use coverage::{
 };
 pub use error::DrawError;
 pub use external_color::{ExternalAlpha, ExternalColor, SampledTransfer};
-pub use external_pixels::ExternalPixels;
 pub use field::{ContourField, ExactField, FieldMember, RoundedBox, UnionField, union_blend_width};
 pub use frame_cache::FrameCache;
 pub use frames_in_flight::FramesInFlight;
@@ -117,5 +112,4 @@ pub use shape::{
     ShapeId,
 };
 pub use stroke::{Stroke, StrokeCap, StrokeJoin};
-pub use target::HostTarget;
 pub use timing::{FrameId, FrameTimings, PassTiming, PassTimings, TimingLabel, UntimedPasses};

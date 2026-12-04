@@ -23,7 +23,6 @@ pub enum BackendStep {
     GenerateImageLevels,
     SubmitFrame,
     WaitForFrame,
-    ReadBackPixels,
     TimePasses,
 }
 

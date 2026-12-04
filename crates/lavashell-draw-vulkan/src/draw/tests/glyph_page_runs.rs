@@ -6,8 +6,8 @@ use ash::vk;
 use lavashell_draw::{
     CanvasBackend, DrawError, FramePlanner, FrameSession, GlyphFaceId, GlyphMask, GlyphMaskKey,
     GlyphMaskKind, GlyphMaskPixels, GlyphMasks, GlyphPositioning, GlyphRun, Paint, PathData,
-    PixelExtent, PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer, ReadbackRequest,
-    RunGlyph, VectorPoint, WorkingColor,
+    PixelExtent, PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer, RunGlyph, VectorPoint,
+    WorkingColor,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_vulkan::PipelineCache;
@@ -89,7 +89,7 @@ fn resident_glyphs_on_three_pages_drawn_in_turn_without_sharing_a_pixel_take_one
             );
         });
         let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
-        let _drawn = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+        let _drawn = backend.execute_plan(&mut target, &plan)?;
     }
     let glyph_runs: Vec<_> = (backend.resources.frame.steps.iter())
         .flat_map(|step| match step {

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{
-    TestDevice, VulkanTestFailure, output_of, parity_of_drawn, rect, rounded, with_test_device,
-    working_of,
-};
+use super::device_target::{DrawnFrame, PairedTarget};
+use super::{TestDevice, VulkanTestFailure, parity_of_drawn, rect, rounded, with_test_device};
 use lavashell_draw::{
-    AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, CompletedFrame,
-    DrawError, FillRule, FrameDraft, FramePlanner, FrameSession, Group, HostTarget,
-    OutputColorSpace, Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRect,
-    PositiveScalar, ReadbackRequest, UnitInterval, VectorPoint, WorkingColor,
+    AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, DrawError, ExecutionPlan, FillRule,
+    FrameDraft, FramePlanner, FrameSession, Group, OutputColorSpace, Paint, PathCommand,
+    PathContour, PathData, PixelExtent, PixelRect, PositiveScalar, UnitInterval, VectorPoint,
+    WorkingColor,
 };
 use std::sync::Arc;
 
@@ -65,13 +63,10 @@ pub(crate) fn record_blurred_scene(draft: &mut FrameDraft<'_>, shade: u8) -> Res
     Ok(())
 }
 
-pub(crate) fn draw_blurred_scene<Target>(
-    backend: &mut dyn CanvasBackend<Target>,
-    target: &mut Target,
+pub(crate) fn blurred_scene_plan(
     shade: u8,
     damage: Option<PixelRect>,
-    readback: ReadbackRequest,
-) -> Result<(Option<PixelRect>, CompletedFrame), VulkanTestFailure> {
+) -> Result<ExecutionPlan, VulkanTestFailure> {
     let [width, height] = EXTENT;
     let mut session = FrameSession::default();
     let mut draft = session.begin(PixelExtent::new(width, height)?);
@@ -79,25 +74,24 @@ pub(crate) fn draw_blurred_scene<Target>(
     if let Some(damage) = damage {
         draft.set_damage(damage);
     }
-    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
-    Ok((
-        plan.scissor(),
-        backend.execute_plan(target, &plan, readback)?,
-    ))
+    Ok(FramePlanner::default().plan(draft.finish_borrowed())?)
 }
 
-pub(crate) fn full_repaint(
-    backend: &mut dyn CanvasBackend<HostTarget>,
-    shade: u8,
-) -> Result<CompletedFrame, VulkanTestFailure> {
+fn blurred_scene_target(test_device: &TestDevice) -> Result<PairedTarget, VulkanTestFailure> {
     let [width, height] = EXTENT;
-    let mut target = HostTarget::new(
+    PairedTarget::new(
+        &test_device.device,
+        &test_device.reader,
         PixelExtent::new(width, height)?,
         OutputColorSpace::SrgbRgba8,
-    );
-    let readback = ReadbackRequest::WorkingAndOutputPixels;
-    let (_whole_frame, full) = draw_blurred_scene(backend, &mut target, shade, None, readback)?;
-    Ok(full)
+    )
+}
+
+fn full_repaint(test_device: &mut TestDevice, shade: u8) -> Result<DrawnFrame, VulkanTestFailure> {
+    let mut target = blurred_scene_target(test_device)?;
+    let full = target.draw(&mut test_device.backend, &blurred_scene_plan(shade, None)?);
+    target.retire(&mut test_device.backend);
+    full
 }
 
 #[test]
@@ -105,18 +99,20 @@ fn vulkan_partial_repaint_matches_full_repaint_inside_the_damage() -> Result<(),
 {
     let [width, height] = EXTENT;
     let extent = PixelExtent::new(width, height)?;
-    let damage = damage()?;
-    let readback = ReadbackRequest::WorkingAndOutputPixels;
-    let (full, before, (redrawn, partial)) = with_test_device(|TestDevice { backend, .. }| {
-        let full = full_repaint(backend, 90)?;
-        let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-        let (_whole_frame, before) = draw_blurred_scene(backend, &mut target, 200, None, readback)?;
-        let partial = draw_blurred_scene(backend, &mut target, 90, Some(damage), readback)?;
-        Ok((full, before, partial))
+    let partial_plan = blurred_scene_plan(90, Some(damage()?))?;
+    let redrawn = partial_plan.scissor();
+    let (full, before, partial) = with_test_device(|test_device| {
+        let full = full_repaint(test_device, 90)?;
+        let mut target = blurred_scene_target(test_device)?;
+        let backend = &mut test_device.backend;
+        let before = target.draw(backend, &blurred_scene_plan(200, None)?);
+        let partial = target.draw(backend, &partial_plan);
+        target.retire(backend);
+        Ok((full, before?, partial?))
     })?;
-    let (full_working, full_output) = (working_of(&full)?, output_of(&full)?);
-    let before = output_of(&before)?;
-    let (partial_working, partial_output) = (working_of(&partial)?, output_of(&partial)?);
+    let (full_working, full_output) = (&full.working, &full.output);
+    let before = &before.output;
+    let (partial_working, partial_output) = (&partial.working, &partial.output);
     let mut changed = 0_usize;
     for (x, y) in extent.pixels() {
         let inside = redrawn.is_some_and(|redrawn| redrawn.overlaps(PixelRect::pixel(x, y)));
@@ -188,12 +184,21 @@ fn bright_texels_left_in_an_offscreen_target_by_one_frame_do_not_reach_the_next(
     record_small_blurred_group(&mut draft)?;
     let scene = draft.finish_borrowed();
     let blurred = planner.plan(scene)?;
-    let readback = ReadbackRequest::WorkingAndOutputPixels;
-    let drawn = with_test_device(|TestDevice { backend, .. }| {
-        let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-        let _bright_frame = backend.execute_plan(&mut target, &bright, ReadbackRequest::None)?;
-        Ok(backend.execute_plan(&mut target, &blurred, readback)?)
-    })?;
+    let space = OutputColorSpace::SrgbRgba8;
+    let drawn = with_test_device(
+        |TestDevice {
+             device,
+             backend,
+             reader,
+             ..
+         }| {
+            let mut target = PairedTarget::new(device, reader, extent, space)?;
+            let bright_frame = target.draw(backend, &bright);
+            let drawn = bright_frame.and_then(|_bright_frame| target.draw(backend, &blurred));
+            target.retire(backend);
+            drawn
+        },
+    )?;
     parity_of_drawn(scene, &blurred, &drawn)?
         .assert_within_bounds("blurred group after a bright group");
     Ok(())

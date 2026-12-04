@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::CopyPass;
 use crate::error::VulkanDrawError;
-use crate::frame_root::texel_bytes;
 use crate::frame_texture_sets::{FrameTextureSets, ReservedSets};
 use crate::pipelines::{PipelineKey, Pipelines, WORKING_FORMAT};
 use crate::recorder::rect_of;
 use crate::resources::GrowingBuffer;
-use crate::surface_state::ResidentTarget;
+use crate::surface_state::{ResidentTarget, TargetImage};
 use crate::test_device::DeviceTestFailure;
 use crate::texture_sets::TextureSets;
 use ash::vk;
 use lavashell_draw::{PixelExtent, PixelRange, ProgramLayer, WorkingPixel};
+use lavashell_draw_reference::to_f16_bits;
+use lavashell_test_vulkan_readback::{
+    ImageContents, ReadableHeldImage, ReadableImageRequest, Reader,
+};
 use lavashell_vulkan::{
-    Commands, CopyExtent, CopyRegion, DebugMessenger, DescriptorPool, Device, Features,
-    PipelineCache, RenderAreaGranularity,
+    Commands, CopyExtent, CopyRegion, DebugMessenger, DescriptorPool, Device, Features, HeldImage,
+    PipelineCache, Recording, RenderAreaGranularity,
 };
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -61,7 +64,12 @@ fn whole_region() -> Result<CopyRegion, DeviceTestFailure> {
 
 fn texel(filled: Filled, (x, y): (u32, u32)) -> Result<[u16; 4], DeviceTestFailure> {
     let at = |coordinate: u32| f64::from(coordinate) / 16.0;
-    Ok(WorkingPixel::new([at(x), at(y), filled.mark(), 1.0])?.to_f16_bits()?)
+    Ok(to_f16_bits(WorkingPixel::new([
+        at(x),
+        at(y),
+        filled.mark(),
+        1.0,
+    ])?)?)
 }
 
 fn texels(filled: Filled) -> Result<Vec<[u16; 4]>, DeviceTestFailure> {
@@ -98,6 +106,15 @@ fn one_copy_source_set(pipelines: &Pipelines) -> Result<FrameTextureSets, Device
     Ok(FrameTextureSets::new(textures, HashMap::new()))
 }
 
+const READABLE_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+    vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()
+        | vk::ImageUsageFlags::SAMPLED.as_raw()
+        | vk::ImageUsageFlags::TRANSFER_SRC.as_raw()
+        | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
+);
+
+const RESTING: vk::ImageLayout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
+
 fn target(
     device: &Arc<Device>,
     pipelines: &Pipelines,
@@ -112,22 +129,48 @@ fn target(
     )?)
 }
 
+struct HeldTarget {
+    held: HeldImage,
+    target: TargetImage,
+}
+
+fn held_target(
+    device: &Arc<Device>,
+    reader: &mut Reader,
+    recording: &mut Recording,
+    pipelines: &Pipelines,
+) -> Result<(ReadableHeldImage, HeldTarget), DeviceTestFailure> {
+    let request = ReadableImageRequest {
+        format: WORKING_FORMAT,
+        extent: vk::Extent2D {
+            width: WIDTH,
+            height: HEIGHT,
+        },
+        usage: READABLE_USAGE,
+        contents: ImageContents::Discarded,
+    };
+    let (readable, held) = reader.held_image(device, recording, &request, RESTING)?;
+    let target = TargetImage::of(&pipelines.shapes().working, held.resident().image())?;
+    Ok((readable, HeldTarget { held, target }))
+}
+
 fn copied_texels(
     device: &Arc<Device>,
     copied: &PixelRange,
 ) -> Result<Vec<[u16; 4]>, DeviceTestFailure> {
     let pipelines = copy_pipelines(device)?;
-    let source = target(device, &pipelines, WIDTH, HEIGHT)?;
-    let destination = target(device, &pipelines, WIDTH, HEIGHT)?;
+    let mut reader = Reader::new(device)?;
     let mut recording = Commands::new(device)?.record()?;
+    let (_source_never_read, source) =
+        held_target(device, &mut reader, &mut recording, &pipelines)?;
+    let (mut readable, destination) = held_target(device, &mut reader, &mut recording, &pipelines)?;
     for (target, filled) in [
         (&source, Filled::Source),
         (&destination, Filled::Destination),
     ] {
-        recording.track_resident(target.resident())?;
         let (staged, _growth) =
             GrowingBuffer::staging().upload(device, bytemuck::cast_slice(&texels(filled)?))?;
-        recording.copy_buffer_to_image(&staged, target.resident().image(), whole_region()?)?;
+        recording.copy_buffer_to_image(&staged, &target.held, whole_region()?)?;
     }
     let mut sets = one_copy_source_set(&pipelines)?;
     let mut copy = CopyPass {
@@ -136,15 +179,16 @@ fn copied_texels(
     };
     copy.record(
         &mut recording,
-        source.target(),
-        destination.target(),
+        &source.target,
+        &destination.target,
         rect_of(copied)?,
     )?;
-    let bytes = texel_bytes(WORKING_FORMAT, whole()?.pixel_count())?;
-    let (readback, _growth) = GrowingBuffer::readback().with_room(device, bytes)?;
-    recording.copy_image_to_buffer(destination.resident().image(), &readback, whole_region()?)?;
-    let _idle: Commands = recording.finish()?.submit()?.reclaim()?;
-    let read = (readback.read(0, bytes)).map_err(lavashell_vulkan::Error::from)?;
+    let returned = (source.held)
+        .release(recording)
+        .map_err(|(_held, failure)| failure)?;
+    let _idle_commands: Commands = returned.finish()?;
+    readable.hand_back(destination.held, Commands::new(device)?.record()?)?;
+    let read = reader.read_held_image(&readable)?;
     let (read, _partial_texel) = read.as_chunks::<{ size_of::<[u16; 4]>() }>();
     Ok(read.iter().map(|texel| bytemuck::cast(*texel)).collect())
 }

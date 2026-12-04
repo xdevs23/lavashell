@@ -3199,6 +3199,7 @@ version = "0.1.0"
 dependencies = [
  "kamadak-exif",
  "lavashell-draw",
+ "lavashell-draw-reference",
  "moxcms",
  "png",
  "thiserror 2.0.21",
@@ -3214,6 +3215,9 @@ dependencies = [
  "lavashell-error-chain",
  "lavashell-ids",
  "lavashell-store",
+ "libm",
+ "moxcms",
+ "png",
  "thiserror 2.0.21",
 ]
 
@@ -3251,6 +3255,7 @@ dependencies = [
  "lavashell-error-chain",
  "lavashell-ids",
  "lavashell-store",
+ "lavashell-test-vulkan-readback",
  "lavashell-vulkan",
  "log",
  "naga",
@@ -3304,6 +3309,7 @@ dependencies = [
  "lavashell-core",
  "lavashell-draw",
  "lavashell-draw-image",
+ "lavashell-draw-reference",
  "lavashell-example-support",
  "lavashell-materials-example",
  "lavashell-music-player",
@@ -3606,6 +3612,7 @@ dependencies = [
  "lavashell-renderer",
  "lavashell-store",
  "lavashell-test-fixtures",
+ "lavashell-test-vulkan-readback",
  "lavashell-vulkan",
  "log",
  "raw-window-handle",

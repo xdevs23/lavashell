@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::ExternalPixels;
 use crate::ReferencePrecision;
 use crate::caches::FrameCaches;
 use lavashell_draw::{
     BlendMode, BlurPyramidPlan, Brush, ClipStack, DrawError, EnclosingGroup, ErasedProgramCall,
-    ExternalPixels, GroupLayer, Paint, PixelCoverage, PixelExtent, PixelRange, PixelRect,
-    Placement, PrimitiveOp, PrimitivePaint, PrimitiveShape, ProgramLayer, RoundedRectShape,
-    ShapeArena, UnitInterval, WorkingColor, WorkingImage, WorkingPixel, blur_region,
+    GroupLayer, Paint, PixelCoverage, PixelExtent, PixelRange, PixelRect, Placement, PrimitiveOp,
+    PrimitivePaint, PrimitiveShape, ProgramLayer, RoundedRectShape, ShapeArena, UnitInterval,
+    WorkingColor, WorkingImage, WorkingPixel, blur_region,
 };
 use std::borrow::Cow;
 
@@ -72,7 +73,7 @@ pub(crate) fn copy_area(image: &mut WorkingImage, source: &WorkingImage, area: P
 impl Painter<'_> {
     pub(super) fn store(self, pixel: WorkingPixel) -> Result<WorkingPixel, DrawError> {
         (self.precision.half_float_rounding())
-            .map_or(Ok(pixel), |rounding| Ok(rounding.quantize_pixel(pixel)?))
+            .map_or(Ok(pixel), |rounding| rounding.quantize_pixel(pixel))
     }
 
     fn coverage(self, covered: UnitInterval) -> Result<UnitInterval, DrawError> {

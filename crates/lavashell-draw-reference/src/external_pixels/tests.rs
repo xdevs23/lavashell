@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::external_color::{ExternalAlpha, ExternalColor, SampledTransfer};
-use crate::geometry::{PixelExtent, PixelRange};
-use crate::image::WorkingImage;
-use crate::image_brush::{ImageFilter, ImageSampling};
+use lavashell_draw::{
+    ExternalAlpha, ExternalColor, ImageFilter, ImageSampling, PixelExtent, PixelRange,
+    SampledTransfer, WorkingImage,
+};
 use std::sync::Arc;
 
 const DECODED_BY_THE_HOST: ExternalColor = ExternalColor {

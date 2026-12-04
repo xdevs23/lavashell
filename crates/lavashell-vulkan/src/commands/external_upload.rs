@@ -164,7 +164,7 @@ impl Recording {
         planes: &[Plane],
     ) -> Result<(), Error> {
         let written = transition::transfer_destination(self.images.state(image)?.state);
-        self.access(image, written, Some(Access::Write))?;
+        self.access(image, written, Access::Write)?;
         let mut offset = 0;
         let copies: Vec<_> = (planes.iter())
             .map(|plane| {

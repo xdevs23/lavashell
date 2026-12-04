@@ -6,7 +6,8 @@ use lavashell_draw::{
     ImageBrush, ImageHandle, ImageId, ImageSampling, ImageSource, LARGEST_FRAMEBUFFER_PX,
     WorkingColor, WorkingImage,
 };
-use lavashell_draw_image::{EncodedImage, LargestImage, encode_png};
+use lavashell_draw_image::{EncodedImage, LargestImage};
+use lavashell_draw_reference::{PngWriteError, encode_png};
 
 const SIDE: u32 = 72;
 const BLUE: [u8; 3] = [48, 96, 144];
@@ -17,7 +18,23 @@ struct EncodedPattern {
     decoded: WorkingImage,
 }
 
-fn pattern(width: u32, height: u32) -> Result<EncodedPattern, TestError> {
+#[derive(Debug, thiserror::Error)]
+enum EncodedFixtureError {
+    #[error(transparent)]
+    Test(#[from] TestError),
+    #[error(transparent)]
+    WritePng(#[from] PngWriteError),
+    #[error(transparent)]
+    Drawing(#[from] lavashell_draw::DrawError),
+}
+
+fn pattern(width: u32, height: u32) -> Result<EncodedPattern, EncodedFixtureError> {
+    let png: Arc<[u8]> =
+        encode_png(&pattern_pixels(width, height)?, OutputColorSpace::SrgbRgba8)?.into();
+    Ok(decoded_pattern(png, width, height)?)
+}
+
+fn pattern_pixels(width: u32, height: u32) -> Result<WorkingImage, TestError> {
     let pixels = (0..height)
         .flat_map(|y| (0..width).map(move |x| (x, y)))
         .map(|(x, y)| {
@@ -28,11 +45,13 @@ fn pattern(width: u32, height: u32) -> Result<EncodedPattern, TestError> {
             )
         })
         .collect::<Result<Vec<_>, TestError>>()?;
-    let png: Arc<[u8]> = encode_png(
-        &WorkingImage::from_pixels(PixelExtent::new(width, height)?, pixels)?,
-        OutputColorSpace::SrgbRgba8,
-    )?
-    .into();
+    Ok(WorkingImage::from_pixels(
+        PixelExtent::new(width, height)?,
+        pixels,
+    )?)
+}
+
+fn decoded_pattern(png: Arc<[u8]>, width: u32, height: u32) -> Result<EncodedPattern, TestError> {
     let encoded = EncodedImage::read(&png)?;
     let largest = LargestImage {
         side: width.max(height),
@@ -66,7 +85,7 @@ fn drawn_by_hand(brush: ImageBrush) -> Result<HostTarget, TestError> {
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
     let _completed_frame_is_not_needed =
         ReferenceBackend::with_programs(ReferencePrecision::ExactF64, ProgramLayer::default())
-            .evaluate_direct_oracle(&mut target, draft.finish_borrowed(), ReadbackRequest::None)?;
+            .evaluate_direct_oracle(&mut target, draft.finish_borrowed())?;
     Ok(target)
 }
 
@@ -82,7 +101,7 @@ fn assert_opaque_inside(screen: &Screen, drawn: Option<Rect>) {
 }
 
 #[test]
-fn a_png_draws_its_colour_where_it_is_stretched() -> Result<(), TestError> {
+fn a_png_draws_its_colour_where_it_is_stretched() -> Result<(), EncodedFixtureError> {
     let [red, green, blue] = BLUE;
     let colour = WorkingColor::from_srgb_u8(red, green, blue, 255).to_premultiplied();
     let pixels = WorkingImage::from_pixels(PixelExtent::new(8, 8)?, vec![colour; 64])?;
@@ -97,7 +116,7 @@ fn a_png_draws_its_colour_where_it_is_stretched() -> Result<(), TestError> {
 }
 
 #[test]
-fn cover_draws_the_pixels_of_a_centered_crop_computed_by_hand() -> Result<(), TestError> {
+fn cover_draws_the_pixels_of_a_centered_crop_computed_by_hand() -> Result<(), EncodedFixtureError> {
     let pattern = pattern(70, 50)?;
     let destination = rect(3.0, 5.0, 64.0, 64.0);
     let covered = screen_showing(&pattern.image, destination, ImageFit::cover())?;
@@ -111,7 +130,7 @@ fn cover_draws_the_pixels_of_a_centered_crop_computed_by_hand() -> Result<(), Te
 }
 
 #[test]
-fn an_image_shrunk_on_screen_is_sampled_from_its_mipmaps() -> Result<(), TestError> {
+fn an_image_shrunk_on_screen_is_sampled_from_its_mipmaps() -> Result<(), EncodedFixtureError> {
     let pattern = pattern(70, 50)?;
     let shrunk = screen_showing(
         &pattern.image,
@@ -128,7 +147,7 @@ fn an_image_shrunk_on_screen_is_sampled_from_its_mipmaps() -> Result<(), TestErr
 }
 
 #[test]
-fn contain_leaves_the_rest_of_the_box_empty() -> Result<(), TestError> {
+fn contain_leaves_the_rest_of_the_box_empty() -> Result<(), EncodedFixtureError> {
     let pattern = pattern(64, 32)?;
     let contained = screen_showing(
         &pattern.image,
@@ -140,7 +159,7 @@ fn contain_leaves_the_rest_of_the_box_empty() -> Result<(), TestError> {
 }
 
 #[test]
-fn a_frame_draws_only_inside_the_box() -> Result<(), TestError> {
+fn a_frame_draws_only_inside_the_box() -> Result<(), EncodedFixtureError> {
     let pattern = pattern(70, 50)?;
     let destination = rect(16.0, 16.0, 32.0, 32.0);
     let zoomed = ImageFrame::new((-50).pct(), (-50).pct(), 200.pct(), 200.pct());
@@ -153,7 +172,7 @@ fn a_frame_draws_only_inside_the_box() -> Result<(), TestError> {
 }
 
 #[test]
-fn a_frame_or_an_image_without_area_draws_nothing() -> Result<(), TestError> {
+fn a_frame_or_an_image_without_area_draws_nothing() -> Result<(), EncodedFixtureError> {
     let pattern = pattern(70, 50)?;
     let destination = rect(8.0, 8.0, 48.0, 48.0);
     let flat = ImageFrame::new(0.dp(), 0.dp(), 0.dp(), 48.dp());
@@ -166,7 +185,8 @@ fn a_frame_or_an_image_without_area_draws_nothing() -> Result<(), TestError> {
 }
 
 #[test]
-fn an_image_that_declares_another_size_than_its_header_is_left_out() -> Result<(), TestError> {
+fn an_image_that_declares_another_size_than_its_header_is_left_out()
+-> Result<(), EncodedFixtureError> {
     let pattern = pattern(70, 50)?;
     let declared = Image::encoded(pattern.png, 35, 25);
     let screen = screen_showing(&declared, rect(3.0, 5.0, 64.0, 64.0), ImageFit::cover())?;
@@ -177,7 +197,7 @@ fn an_image_that_declares_another_size_than_its_header_is_left_out() -> Result<(
 
 #[test]
 fn an_image_cropped_between_pixels_on_a_cached_card_is_the_image_drawn_directly()
--> Result<(), TestError> {
+-> Result<(), EncodedFixtureError> {
     let pattern = pattern(70, 50)?;
     let fit = ImageFit::Cover(ImagePlacement::at(Anchor::Top).offset(0.vw(), 10.vh()));
     let size = Size::new(Dp::new(f64::from(SIDE)), Dp::new(f64::from(SIDE)));

@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::DrawError;
-use crate::backend::{ReadbackPixels, ReadbackRequest};
-use crate::color::{LastPixel, OutputColorSpace, OutputEncoding, PixelBuffer, WorkingPixel};
 use crate::external_pixels::ExternalPixels;
-use crate::geometry::{PixelExtent, PixelRange};
-use crate::image::WorkingImage;
+use crate::half_float::HalfFloatRounding;
+use crate::host_output_encoder::HostOutputEncoder;
+use crate::last_pixel::LastPixel;
+use crate::pixel_buffer::PixelBuffer;
+use lavashell_draw::{
+    DrawError, OutputColorSpace, PixelExtent, PixelRange, WorkingImage, WorkingPixel,
+};
 use lavashell_ids::SurfaceKey;
 
 #[derive(Debug)]
 pub struct HostTarget {
     key: SurfaceKey,
-    encoding: OutputEncoding,
+    encoder: HostOutputEncoder,
     working: WorkingImage,
     output: PixelBuffer,
     staged: Vec<WorkingPixel>,
@@ -20,12 +22,12 @@ pub struct HostTarget {
 impl HostTarget {
     #[must_use]
     pub fn new(extent: PixelExtent, space: OutputColorSpace) -> Self {
-        let encoding = OutputEncoding::new(space);
+        let encoder = HostOutputEncoder::new(space);
         Self {
             key: SurfaceKey::unique(),
-            encoding,
+            encoder,
             working: WorkingImage::transparent(extent),
-            output: encoding.blank_buffer(extent),
+            output: encoder.blank_buffer(extent),
             staged: Vec::new(),
             external: ExternalPixels::default(),
         }
@@ -69,25 +71,14 @@ impl HostTarget {
         let mut last = LastPixel::new();
         for (x, y) in region.pixels() {
             self.staged
-                .push(last.try_derived(image.pixel(x, y), WorkingPixel::quantize_f16)?);
+                .push(last.try_derived(image.pixel(x, y), |pixel| {
+                    HalfFloatRounding::NearestEven.quantize_pixel(pixel)
+                })?);
         }
         for ((x, y), pixel) in region.pixels().zip(&self.staged) {
             *self.working.pixel_mut(x, y) = *pixel;
         }
-        self.encoding
+        self.encoder
             .encode_region(&self.working, region, &mut self.output)
-    }
-
-    #[must_use]
-    pub fn readback(&self, request: ReadbackRequest) -> ReadbackPixels {
-        match request {
-            ReadbackRequest::None => ReadbackPixels::None,
-            ReadbackRequest::WorkingPixels => ReadbackPixels::Working(self.working.clone()),
-            ReadbackRequest::OutputPixels => ReadbackPixels::Output(self.output.clone()),
-            ReadbackRequest::WorkingAndOutputPixels => ReadbackPixels::WorkingAndOutput {
-                working: self.working.clone(),
-                output: self.output.clone(),
-            },
-        }
     }
 }

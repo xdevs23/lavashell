@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::backdrops_in_groups::{card_then_backdrop, faded, multiplying, painted};
 use super::{ReferenceTestFailure, rounded};
-use crate::{ReferenceBackend, ReferencePrecision};
+use crate::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_draw::{
-    CanvasBackend, CornerRadii, FramePlanner, FrameSession, HostTarget, LeafDraft,
-    OutputColorSpace, Paint, PassKind, PixelExtent, ReadbackRequest, TargetStart, UnitInterval,
-    WorkingColor, WorkingImage, WorkingTargetId,
+    CanvasBackend, CornerRadii, FramePlanner, FrameSession, LeafDraft, OutputColorSpace, Paint,
+    PassKind, PixelExtent, TargetStart, UnitInterval, WorkingColor, WorkingImage, WorkingTargetId,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -77,7 +76,7 @@ fn planned_targets(
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
     let mut planned = ReferenceBackend::new(ReferencePrecision::ExactF64);
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
-    let _planned_frame = planned.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+    let _planned_frame = planned.execute_plan(&mut target, &plan)?;
     let scratch = (plan.passes().iter()).find_map(|pass| match pass {
         PassKind::Geometry(geometry)
             if geometry.start() == Some(TargetStart::CopyOf(WorkingTargetId::ROOT)) =>

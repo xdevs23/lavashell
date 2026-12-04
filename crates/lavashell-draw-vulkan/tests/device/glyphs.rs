@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::device_target::PairedTarget;
 use super::{
     DualSourceBlending, Parity, TestDevice, VulkanTestFailure, on_target, on_test_device,
     parity_on, parity_on_target, parity_with_reference, record, with_test_device,
@@ -6,9 +7,9 @@ use super::{
 use lavashell_draw::{
     AffineTransform, BlendMode, DrawError, FrameDraft, FrameSession, GlyphFaceId, GlyphMask,
     GlyphMaskKey, GlyphMaskKind, GlyphMaskPixels, GlyphMasks, GlyphPositioning, GlyphRun,
-    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, HostTarget,
-    InterpolationSpace, Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRect,
-    PositionedGlyph, PositiveScalar, RunGlyph, UnitInterval, VectorPoint, WorkingColor,
+    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, InterpolationSpace,
+    Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRect, PositionedGlyph,
+    PositiveScalar, RunGlyph, UnitInterval, VectorPoint, WorkingColor,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use std::ops::Range;
@@ -198,7 +199,7 @@ fn vulkan_matches_reference_on_subpixel_runs_with_and_without_dual_source_blendi
 
 fn parity_on_surface(
     test_device: &mut TestDevice,
-    target: &mut HostTarget,
+    target: &mut PairedTarget,
     lines: &[Line],
 ) -> Result<Parity, VulkanTestFailure> {
     let runs = (lines.iter())

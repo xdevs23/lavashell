@@ -2,13 +2,16 @@
 use super::{PipelineKey, Pipelines};
 use crate::VulkanDrawBackend;
 use crate::blend_route::{BlendRoute, Coverage, DualSourceBlending};
+use crate::output_encode::OutputTexels;
 use crate::programs::{BlurStep, Brushing, ShaderProgram};
 use crate::shader_groups::{MenuGroup, ShaderGroup};
-use crate::test_device::{DeviceTestFailure, open_test_device, open_test_device_with};
+use crate::test_device::{
+    DeviceTestFailure, create_render_target, open_test_device, open_test_device_with,
+};
+use ash::vk;
 use lavashell_draw::{
-    BlendMode, CanvasBackend, CornerRadii, FramePlanner, FrameSession, HostTarget,
-    OutputColorSpace, Paint, PixelExtent, PixelRect, ProgramLayer, ReadbackRequest, RoundedRect,
-    WorkingColor,
+    BlendMode, CanvasBackend, CornerRadii, FramePlanner, FrameSession, Paint, PixelExtent,
+    PixelRect, ProgramLayer, RoundedRect, WorkingColor,
 };
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{DeviceFeature, Features, PipelineCache};
@@ -166,22 +169,28 @@ fn a_frame_of_one_solid_rect_parses_only_the_program_it_draws_with() -> Result<(
     draft.clear(WorkingColor::from_srgb_u8(18, 22, 30, 255));
     draft.draw(|leaf| leaf.fill_rounded_rect(rect, paint));
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
-    let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-    let _completed = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+    let size = vk::Extent2D {
+        width: extent.width(),
+        height: extent.height(),
+    };
+    let mut target = create_render_target(&device, size)?;
+    let _completed = backend.execute_plan(&mut target, &plan)?;
     let pipelines = &backend.resources.pipelines;
     let source_over = BlendRoute::SingleSource(BlendMode::SrcOver);
     assert_eq!(
         built(pipelines),
-        HashSet::from([PipelineKey::Draw(
-            Brushing::Shape,
-            source_over,
-            ShaderGroup::full()
-        )])
+        HashSet::from([
+            PipelineKey::Draw(Brushing::Shape, source_over, ShaderGroup::full()),
+            PipelineKey::Encode(OutputTexels::Rgba16F),
+        ])
     );
     let parsed: HashSet<_> = pipelines.modules.keys().copied().collect();
     assert_eq!(
         parsed,
-        HashSet::from([ShaderProgram::Draw(ShaderGroup::full())])
+        HashSet::from([
+            ShaderProgram::Draw(ShaderGroup::full()),
+            ShaderProgram::Encode
+        ])
     );
     Ok(())
 }

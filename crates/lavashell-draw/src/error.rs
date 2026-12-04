@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::color::OutputFormat;
 use crate::geometry::PixelExtent;
 use crate::glyph::GlyphMaskKey;
 use crate::image_brush::ExternalImageId;
@@ -59,13 +58,6 @@ pub enum DrawError {
     BlurTooWide { sigma: f64 },
     #[error("the pixel buffer contains {actual} pixels, but the extent needs {expected}")]
     PixelBufferLength { expected: usize, actual: usize },
-    #[error("the pixel ({x}, {y}) lies outside the buffer of extent {extent}")]
-    PixelOutsideBuffer { x: u32, y: u32, extent: PixelExtent },
-    #[error("the buffer holds {stored:?} pixels, not the {requested:?} pixels asked for")]
-    WrongPixelFormat {
-        requested: OutputFormat,
-        stored: OutputFormat,
-    },
     #[error("the plan has the extent {plan}, but the target has the extent {target}")]
     TargetExtentMismatch {
         plan: PixelExtent,
@@ -144,8 +136,6 @@ impl NamesNextStep for DrawError {
             Self::Scalar(error) => error.next_step(),
             Self::TargetExtentMismatch { .. }
             | Self::PixelBufferLength { .. }
-            | Self::PixelOutsideBuffer { .. }
-            | Self::WrongPixelFormat { .. }
             | Self::UnregisteredProgram { .. }
             | Self::UnboundExternalImage(_)
             | Self::CropOutsideExternalImage { .. }

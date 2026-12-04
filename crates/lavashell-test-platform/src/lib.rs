@@ -25,7 +25,9 @@ pub use capture::FrameCapture;
 pub use error::Error;
 pub use frame_interval::{FrameInterval, FrameRateError};
 pub use host_input::HostInput;
-pub use host_renderer::{HostBackend, HostRenderer, HostRendererError, HostStartError};
+pub use host_renderer::{
+    HostBackend, HostFrameControl, HostRenderer, HostRendererError, HostStartError,
+};
 pub use pace::{LatestPace, Pace, PacedLinks};
 pub use platform::{ScriptedHost, ScriptedSetup, TestPlatform};
 pub use record_requests::RecordRequests;

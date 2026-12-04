@@ -10,8 +10,7 @@ use crate::test_device::{
 use ash::vk;
 use lavashell_draw::{
     CanvasBackend, DrawError, FramePlanner, FrameSession, FramesInFlight, ImageBrush, ImageHandle,
-    ImageSampling, ImageSource, PixelExtent, PixelRect, ProgramLayer, ReadbackRequest,
-    WorkingImage, WorkingPixel,
+    ImageSampling, ImageSource, PixelExtent, PixelRect, ProgramLayer, WorkingImage, WorkingPixel,
 };
 use lavashell_vulkan::{Device, PipelineCache, RenderTarget};
 use std::sync::Arc;
@@ -105,7 +104,7 @@ impl Surfaces {
         draft.draw(|leaf| brush.into_iter().for_each(|brush| leaf.draw_image(brush)));
         let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
         let target = (self.targets.get_mut(surface)).ok_or(DeviceTestFailure::Missing("target"))?;
-        let completed = (self.backend).execute_plan(target, &plan, ReadbackRequest::None)?;
+        let completed = (self.backend).execute_plan(target, &plan)?;
         Ok(completed.metrics.uploaded_bytes)
     }
 

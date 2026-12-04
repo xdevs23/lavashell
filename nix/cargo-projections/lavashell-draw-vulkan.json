@@ -448,6 +448,7 @@
         "dependencies": [
           "kamadak-exif",
           "lavashell-draw",
+          "lavashell-draw-reference",
           "moxcms",
           "png",
           "thiserror",
@@ -463,6 +464,9 @@
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-store",
+          "libm",
+          "moxcms",
+          "png",
           "thiserror"
         ]
       },
@@ -500,6 +504,7 @@
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-store",
+          "lavashell-test-vulkan-readback",
           "lavashell-vulkan",
           "log",
           "naga",
@@ -536,6 +541,17 @@
         "version": "0.1.0",
         "dependencies": [
           "lavashell-error-chain"
+        ]
+      },
+      {
+        "name": "lavashell-test-vulkan-readback",
+        "version": "0.1.0",
+        "dependencies": [
+          "ash",
+          "lavashell-enum-values",
+          "lavashell-ids",
+          "lavashell-vulkan",
+          "thiserror"
         ]
       },
       {
@@ -1100,7 +1116,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "7e7895740e7f2e1ce1bc7abd1708d83b1f63d0d8960582aa404a91ad812e9e7a"
+      "registry": "7b16389a9c854ef3d3d82859900111336328c0f480b1f192db5018eab7984b6a"
     }
   }
 }

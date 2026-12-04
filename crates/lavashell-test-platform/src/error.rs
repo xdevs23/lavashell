@@ -2,7 +2,7 @@
 use lavashell_core::frame::ThreadCpuClockError;
 use lavashell_core::keyboard::Key;
 use lavashell_core::surface::SurfaceId;
-use lavashell_draw_image::ImageFileError;
+use lavashell_draw_reference::PngWriteError;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_ids::IdsExhausted;
 use lavashell_platform::PlatformRequest;
@@ -49,7 +49,7 @@ pub enum Error {
     EncodeFrame {
         surface: SurfaceId,
         #[source]
-        source: ImageFileError,
+        source: PngWriteError,
     },
 }
 

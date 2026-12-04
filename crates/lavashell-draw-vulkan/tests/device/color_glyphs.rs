@@ -5,7 +5,7 @@ use lavashell_draw::{
     PositiveScalar, WorkingColor,
 };
 use lavashell_draw_fonts::{FaceStyle, FontFace, FontSet, SystemFonts};
-use lavashell_draw_image::encode_png;
+use lavashell_draw_reference::encode_png;
 use lavashell_draw_text::test_fonts::{
     bitmap_character, cbdt_font_file, four_by_two_bitmap, sbix_font_file,
 };

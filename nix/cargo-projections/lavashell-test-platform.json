@@ -876,6 +876,7 @@
         "dependencies": [
           "kamadak-exif",
           "lavashell-draw",
+          "lavashell-draw-reference",
           "moxcms",
           "png",
           "thiserror",
@@ -891,6 +892,9 @@
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-store",
+          "libm",
+          "moxcms",
+          "png",
           "thiserror"
         ]
       },
@@ -2058,7 +2062,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "1c07e2cd40a5dd7d49252e55c7336d3cfed76b38d58a833f92e19abb11a08693"
+      "registry": "cdd058641f9a700ad785d0de43462bcab9f26dd326f7261b2b7667ace1f72213"
     }
   }
 }

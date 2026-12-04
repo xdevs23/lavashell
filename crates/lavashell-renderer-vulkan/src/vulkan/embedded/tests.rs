@@ -4,22 +4,17 @@ use crate::VulkanRenderer;
 use crate::test_error::TestError;
 use crate::vulkan::tests::description;
 use lavashell_draw::{
-    BackdropBlur, BlurEdgeMode, FramePlanner, FrameSession, LeafDraft, Paint, PixelBuffer,
-    PixelExtent, PixelRect, PositiveScalar, ReadbackPixels, RoundedRect, WorkingColor,
+    BackdropBlur, BlurEdgeMode, FramePlanner, FrameSession, LeafDraft, Paint, PixelExtent,
+    PixelRect, PositiveScalar, RoundedRect, WorkingColor,
 };
-use lavashell_enum_values::FlagSet;
-use lavashell_vulkan::{
-    Buffer, BufferDescription, BufferMemoryKind, BufferUse, BufferUses, Commands, CopyExtent,
-    CopyRegion, Image, ImageState, QueueFamily,
+use lavashell_test_vulkan_readback::{
+    ImageContents, ReadableHostImage, ReadableImageRequest, Reader,
 };
-use std::num::{NonZeroU32, NonZeroU64};
+use lavashell_vulkan::{ColorFormat, ImageDescription};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
 const GPU_CODE_STEPS_FROM_THE_REFERENCE: u8 = 1;
-
-const COPIED_OUT: ImageState =
-    ImageState::new(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, QueueFamily::Device);
 
 fn embedded(device: &Arc<Device>) -> Result<EmbeddedVulkanRenderer, TestError> {
     let mut registered = Store::default();
@@ -27,42 +22,31 @@ fn embedded(device: &Arc<Device>) -> Result<EmbeddedVulkanRenderer, TestError> {
     Ok(EmbeddedVulkanRenderer::new(device, &registered)?)
 }
 
-fn host_image(device: &Arc<Device>) -> Result<Arc<Image>, TestError> {
-    Ok(Image::new(
-        device,
-        &description(vk::Format::R8G8B8A8_UNORM),
-    )?)
+const HOST_FORMAT: ColorFormat = ColorFormat::R8G8B8A8Unorm;
+
+fn host_image_request(contents: ImageContents) -> ReadableImageRequest {
+    let ImageDescription { extent, usage, .. } = description(HOST_FORMAT.format());
+    ReadableImageRequest {
+        format: HOST_FORMAT,
+        extent,
+        usage,
+        contents,
+    }
+}
+
+fn host_extent() -> vk::Extent2D {
+    description(HOST_FORMAT.format()).extent
 }
 
 fn pixel_extent(extent: vk::Extent2D) -> Result<PixelExtent, TestError> {
     Ok(PixelExtent::new(extent.width, extent.height)?)
 }
 
-fn filled_host_image(
-    image: &Arc<Image>,
-    pixel_in_column: impl Fn(u32) -> [u8; 4],
-) -> Result<HostImage, TestError> {
-    let (device, extent) = (image.device(), image.extent());
-    let pixels = pixel_extent(extent)?.pixels();
-    let bytes: Vec<u8> = pixels.flat_map(|(x, _)| pixel_in_column(x)).collect();
-    let size = NonZeroU64::try_from(u64::try_from(bytes.len())?)?;
-    let uses = BufferUses::new([BufferUse::TransferSource]);
-    let memory = BufferMemoryKind::HostUpload;
-    let buffer = Buffer::new(device, BufferDescription { size, uses, memory })?;
-    buffer.write(0, &bytes)?;
-    let region = CopyRegion {
-        x: 0,
-        y: 0,
-        extent: CopyExtent {
-            width: NonZeroU32::try_from(extent.width)?,
-            height: NonZeroU32::try_from(extent.height)?,
-        },
-    };
-    let mut recording = Commands::new(device)?.record()?;
-    recording.discard(image, vk::ImageLayout::TRANSFER_DST_OPTIMAL)?;
-    recording.copy_buffer_to_image(&buffer, image, region)?;
-    let (_copied, host) = (recording.finish()?).submit_as_host_image(image, COPIED_OUT)?;
-    Ok(host)
+fn filled_with(pixel_in_column: impl Fn(u32) -> [u8; 4]) -> Result<ImageContents, TestError> {
+    let pixels = pixel_extent(host_extent())?.pixels();
+    Ok(ImageContents::Uploaded(
+        pixels.flat_map(|(x, _)| pixel_in_column(x)).collect(),
+    ))
 }
 
 fn planned(
@@ -106,31 +90,69 @@ fn solid(color: [u8; 4]) -> Paint {
     Paint::solid(working(color))
 }
 
-fn drawn_pixels(
-    embedded: &mut EmbeddedVulkanRenderer,
-    host: HostImage,
-    plan: &ExecutionPlan,
-) -> Result<PixelBuffer, TestError> {
-    let color_space = vk::ColorSpaceKHR::SRGB_NONLINEAR;
-    let drawn = embedded.draw(host, color_space, plan, ReadbackRequest::OutputPixels)?;
-    match drawn.readback {
-        ReadbackPixels::Output(pixels) => Ok(pixels),
-        ReadbackPixels::None
-        | ReadbackPixels::Working(_)
-        | ReadbackPixels::WorkingAndOutput { .. } => {
-            Err(TestError::Missing("the pixels of the host image"))
-        }
+struct HostPixels {
+    texels: Vec<[u8; 4]>,
+    extent: PixelExtent,
+}
+
+impl HostPixels {
+    fn at(&self, x: u32, y: u32) -> Result<[u8; 4], TestError> {
+        (self.texels.get(self.extent.pixel_index(x, y)).copied())
+            .ok_or(TestError::Missing("a pixel of the host image"))
+    }
+}
+
+struct HostDrawing {
+    embedded: EmbeddedVulkanRenderer,
+    reader: Reader,
+}
+
+impl HostDrawing {
+    fn new(device: &Arc<Device>) -> Result<Self, TestError> {
+        Ok(Self {
+            embedded: embedded(device)?,
+            reader: Reader::new(device)?,
+        })
+    }
+
+    fn host_image(
+        &mut self,
+        device: &Arc<Device>,
+        contents: ImageContents,
+    ) -> Result<ReadableHostImage, TestError> {
+        Ok(self
+            .reader
+            .host_image(device, &host_image_request(contents))?)
+    }
+
+    fn drawn_pixels(
+        self,
+        mut readable: ReadableHostImage,
+        plan: &ExecutionPlan,
+    ) -> Result<HostPixels, TestError> {
+        let Self {
+            mut embedded,
+            mut reader,
+        } = self;
+        let color_space = vk::ColorSpaceKHR::SRGB_NONLINEAR;
+        let _drawn_frame = readable.draw(|host| embedded.draw(host, color_space, plan))??;
+        drop(embedded);
+        let bytes = reader.read_host_image(&readable)?;
+        let (texels, _partial_texel) = bytes.as_chunks::<4>();
+        Ok(HostPixels {
+            texels: texels.to_vec(),
+            extent: pixel_extent(readable.extent())?,
+        })
     }
 }
 
 fn pixels_unlike(
-    pixels: &PixelBuffer,
-    extent: vk::Extent2D,
+    pixels: &HostPixels,
     expected_in_column: impl Fn(u32) -> [u8; 4],
 ) -> Result<Vec<(u32, u32)>, TestError> {
     let mut unlike = Vec::new();
-    for (x, y) in pixel_extent(extent)?.pixels() {
-        let drawn = pixels.pixel_rgba8(x, y)?;
+    for (x, y) in pixels.extent.pixels() {
+        let drawn = pixels.at(x, y)?;
         if (drawn.into_iter().zip(expected_in_column(x)))
             .any(|(drawn, expected)| drawn.abs_diff(expected) > GPU_CODE_STEPS_FROM_THE_REFERENCE)
         {
@@ -145,14 +167,13 @@ fn a_frame_drawn_into_a_host_image_through_the_registered_backend_covers_the_ima
 -> Result<(), TestError> {
     let gpu = VulkanRenderer::headless()?;
     let device = gpu.device();
-    let mut embedded = embedded(device)?;
-    let image = host_image(device)?;
-    let extent = image.extent();
-    let host = HostImage::discarding(&image, COPIED_OUT, device.signal_semaphore()?);
+    let mut drawing = HostDrawing::new(device)?;
+    let readable = drawing.host_image(device, ImageContents::Discarded)?;
+    let extent = readable.extent();
     let covered = whole(extent)?;
     let plan = planned(extent, |leaf| leaf.fill_rounded_rect(covered, solid(GREEN)))?;
-    let pixels = drawn_pixels(&mut embedded, host, &plan)?;
-    assert_eq!(pixels_unlike(&pixels, extent, |_| GREEN)?, []);
+    let pixels = drawing.drawn_pixels(readable, &plan)?;
+    assert_eq!(pixels_unlike(&pixels, |_| GREEN)?, []);
     Ok(())
 }
 
@@ -161,16 +182,15 @@ fn an_overlay_over_a_filled_host_image_keeps_the_host_pixels_where_nothing_draws
 -> Result<(), TestError> {
     let gpu = VulkanRenderer::headless()?;
     let device = gpu.device();
-    let mut embedded = embedded(device)?;
-    let image = host_image(device)?;
-    let extent = image.extent();
+    let mut drawing = HostDrawing::new(device)?;
+    let readable = drawing.host_image(device, filled_with(|_| GREEN)?)?;
+    let extent = readable.extent();
     let middle = extent.width / 2;
-    let host = filled_host_image(&image, |_| GREEN)?;
     let left = left_of(middle, extent)?;
     let plan = planned(extent, |leaf| leaf.fill_rounded_rect(left, solid(RED)))?;
-    let pixels = drawn_pixels(&mut embedded, host, &plan)?;
+    let pixels = drawing.drawn_pixels(readable, &plan)?;
     let expected = |x| if x < middle { RED } else { GREEN };
-    assert_eq!(pixels_unlike(&pixels, extent, expected)?, []);
+    assert_eq!(pixels_unlike(&pixels, expected)?, []);
     Ok(())
 }
 
@@ -178,13 +198,12 @@ fn an_overlay_over_a_filled_host_image_keeps_the_host_pixels_where_nothing_draws
 fn an_opaque_clear_over_a_filled_host_image_covers_the_host_pixels() -> Result<(), TestError> {
     let gpu = VulkanRenderer::headless()?;
     let device = gpu.device();
-    let mut embedded = embedded(device)?;
-    let image = host_image(device)?;
-    let extent = image.extent();
-    let host = filled_host_image(&image, |_| GREEN)?;
+    let mut drawing = HostDrawing::new(device)?;
+    let readable = drawing.host_image(device, filled_with(|_| GREEN)?)?;
+    let extent = readable.extent();
     let plan = planned_on_clear(working(RED), extent, |_| {})?;
-    let pixels = drawn_pixels(&mut embedded, host, &plan)?;
-    assert_eq!(pixels_unlike(&pixels, extent, |_| RED)?, []);
+    let pixels = drawing.drawn_pixels(readable, &plan)?;
+    assert_eq!(pixels_unlike(&pixels, |_| RED)?, []);
     Ok(())
 }
 
@@ -193,11 +212,11 @@ fn a_backdrop_blur_over_a_filled_host_image_mixes_the_host_pixels_across_their_e
 -> Result<(), TestError> {
     let gpu = VulkanRenderer::headless()?;
     let device = gpu.device();
-    let mut embedded = embedded(device)?;
-    let image = host_image(device)?;
-    let extent = image.extent();
-    let middle = extent.width / 2;
-    let host = filled_host_image(&image, |x| if x < middle { RED } else { GREEN })?;
+    let mut drawing = HostDrawing::new(device)?;
+    let middle = host_extent().width / 2;
+    let filled = filled_with(|x| if x < middle { RED } else { GREEN })?;
+    let readable = drawing.host_image(device, filled)?;
+    let extent = readable.extent();
     let blur = BackdropBlur {
         region: whole(extent)?,
         sigma: PositiveScalar::new(1.5)?,
@@ -205,10 +224,10 @@ fn a_backdrop_blur_over_a_filled_host_image_mixes_the_host_pixels_across_their_e
         tint: None,
     };
     let plan = planned(extent, |leaf| leaf.backdrop_blur(blur))?;
-    let pixels = drawn_pixels(&mut embedded, host, &plan)?;
+    let pixels = drawing.drawn_pixels(readable, &plan)?;
     for y in 0..extent.height {
         for x in [middle - 1, middle] {
-            let [red, green, ..] = pixels.pixel_rgba8(x, y)?;
+            let [red, green, ..] = pixels.at(x, y)?;
             assert!(
                 red > 0 && green > 0,
                 "({x}, {y}) holds red {red} and green {green}"

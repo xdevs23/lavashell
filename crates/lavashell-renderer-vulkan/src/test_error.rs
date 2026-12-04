@@ -39,11 +39,17 @@ pub(crate) enum TestError {
     #[error(transparent)]
     Draw(#[from] lavashell_draw::DrawError),
     #[error(transparent)]
+    Scalar(#[from] lavashell_draw::ScalarError),
+    #[error(transparent)]
     PixelImage(#[from] lavashell_core::prelude::PixelImageError),
     #[error(transparent)]
     ImageFile(#[from] lavashell_draw_image::ImageFileError),
     #[error(transparent)]
     Buffer(#[from] lavashell_vulkan::BufferError),
+    #[error(transparent)]
+    Readback(#[from] lavashell_test_vulkan_readback::ReadbackError),
+    #[error(transparent)]
+    WritePng(#[from] lavashell_draw_reference::PngWriteError),
     #[error(transparent)]
     Number(#[from] NumberError),
     #[error("a number does not fit in the integer type")]

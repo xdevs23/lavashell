@@ -14,7 +14,6 @@ mod generation_releases;
 mod glyph_atlas_host;
 mod glyph_pages;
 mod held_images;
-mod host_target;
 mod instance_space;
 mod level_generation;
 mod output_encode;
@@ -49,7 +48,6 @@ pub use shader_groups::ShaderGroup;
 
 use draw::DrawResources;
 use frame_slots::FRAMES_IN_FLIGHT;
-use host_target::HostSurface;
 use lavashell_draw::ProgramLayer;
 use lavashell_ids::SurfaceKey;
 use lavashell_vulkan::PipelineCache;
@@ -64,7 +62,6 @@ pub const BACKEND_NAME: &str = "vulkan";
 
 pub struct VulkanDrawBackend {
     resources: DrawResources,
-    hosts: HashMap<SurfaceKey, HostSurface>,
     renders: HashMap<SurfaceKey, RenderSurface>,
 }
 
@@ -94,7 +91,6 @@ impl VulkanDrawBackend {
     fn routed(pipelines: Pipelines, routing: ShaderRouting) -> Self {
         Self {
             resources: DrawResources::new(pipelines, routing),
-            hosts: HashMap::new(),
             renders: HashMap::new(),
         }
     }
@@ -117,7 +113,6 @@ impl VulkanDrawBackend {
     }
 
     fn retire_surface(&mut self, surface: &SurfaceKey) {
-        let _released_with_its_images: Option<HostSurface> = self.hosts.remove(surface);
         let _released_with_its_output: Option<RenderSurface> = self.renders.remove(surface);
     }
 }

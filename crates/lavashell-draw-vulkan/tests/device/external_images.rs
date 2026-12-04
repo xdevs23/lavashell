@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::render_target::{assert_like_reference, draw_into_held_target, read_by_presenter};
+use super::render_target::{assert_like_reference, draw_into_held_target};
 use super::{VulkanTestFailure, WORKING_STEP_PER_WRITE, record};
 use ash::vk;
 use lavashell_draw::{
     CanvasBackend, ColorPrimaries, DrawError, ExecutionPlan, ExternalAlpha, ExternalColor,
-    ExternalImageId, FramePlanner, FrameSession, HostTarget, ImageBrush, ImageFilter, ImageHandle,
-    ImageSource, OutputColorSpace, PixelExtent, PixelRange, PixelRect, ReadbackRequest,
-    SampledTransfer, TransferFunction, WorkingImage, WorkingPixel,
+    ExternalImageId, FramePlanner, FrameSession, ImageBrush, ImageFilter, ImageHandle, ImageSource,
+    OutputColorSpace, PixelExtent, PixelRange, PixelRect, SampledTransfer, TransferFunction,
+    WorkingImage, WorkingPixel,
 };
-use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision};
+use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_vulkan::{BoundExternalImage, Device, ExternalEncoding};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -253,11 +253,14 @@ fn drawn_on_vulkan(
 ) -> Result<WorkingImage, VulkanTestFailure> {
     let image = ExternalImageId::unique();
     let plan = external_plan(&image, draw)?;
-    draw_into_held_target(draw.target, [0.0; 4], |backend, target| {
-        let bound = encoded.bound(target.device())?;
-        target.bind_external(image, bound);
-        let _drawn_frame = backend.execute_plan(target, &plan, ReadbackRequest::None)?;
-        read_by_presenter(target)
+    draw_into_held_target(draw.target, [0.0; 4], |backend, held| {
+        held.draw(|target| {
+            encoded
+                .bound(target.device())
+                .map(|bound| target.bind_external(image, bound))
+        })??;
+        let _drawn_frame = held.draw(|target| backend.execute_plan(target, &plan))??;
+        held.working()
     })
 }
 
@@ -270,7 +273,7 @@ fn drawn_on_reference(
     let mut host = HostTarget::new(draw.target, OutputColorSpace::WorkingRgba16F);
     host.external_mut().bind(image, decoded);
     let mut reference = ReferenceBackend::new(ReferencePrecision::WorkingRgba16F);
-    let _reference_frame = reference.execute_plan(&mut host, &plan, ReadbackRequest::None)?;
+    let _reference_frame = reference.execute_plan(&mut host, &plan)?;
     Ok(host.working().clone())
 }
 
@@ -392,12 +395,14 @@ fn an_external_image_bound_for_one_frame_of_a_kept_render_target_is_unbound_in_t
     )?;
     let image = ExternalImageId::unique();
     let plan = external_plan(&image, &draw)?;
-    let refusal = draw_into_held_target(draw.target, [0.0; 4], |backend, target| {
-        let bound = rgba.encoded().bound(target.device())?;
-        target.bind_external(image.clone(), bound);
-        let _bound_frame = backend.execute_plan(target, &plan, ReadbackRequest::None)?;
-        Ok(backend
-            .execute_plan(target, &plan, ReadbackRequest::None)
+    let refusal = draw_into_held_target(draw.target, [0.0; 4], |backend, held| {
+        held.draw(|target| {
+            (rgba.encoded().bound(target.device()))
+                .map(|bound| target.bind_external(image.clone(), bound))
+        })??;
+        let _bound_frame = held.draw(|target| backend.execute_plan(target, &plan))??;
+        Ok(held
+            .draw(|target| backend.execute_plan(target, &plan))?
             .err())
     })?;
     assert!(matches!(

@@ -20,4 +20,5 @@ png.workspace = true
 zune-jpeg.workspace = true
 
 [dev-dependencies]
+lavashell-draw-reference.workspace = true
 thiserror.workspace = true

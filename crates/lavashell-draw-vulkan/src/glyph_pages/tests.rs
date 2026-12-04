@@ -7,8 +7,8 @@ use ash::vk;
 use lavashell_draw::{
     CanvasBackend, DrawError, FramePlanner, FrameSession, GlyphFaceId, GlyphMaskKey, GlyphMaskKind,
     GlyphMasks, GlyphPositioning, GlyphRun, Paint, PathCommand, PathContour, PathData, PixelExtent,
-    PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer, ReadbackRequest, RunGlyph,
-    SubpixelOrigin, VectorPoint, WorkingColor,
+    PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer, RunGlyph, SubpixelOrigin,
+    VectorPoint, WorkingColor,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_vulkan::{ColorFormat, PipelineCache, RenderTarget};
@@ -115,8 +115,7 @@ impl Surface {
             }
         });
         let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
-        let completed =
-            (self.backend).execute_plan(&mut self.target, &plan, ReadbackRequest::None)?;
+        let completed = (self.backend).execute_plan(&mut self.target, &plan)?;
         Ok(completed.metrics.uploaded_bytes)
     }
 

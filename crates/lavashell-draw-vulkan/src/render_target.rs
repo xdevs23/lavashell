@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::draw::SurfaceFrame;
+use crate::draw::{DrawnFrame, SurfaceFrame};
 use crate::frame_root::FrameRoot;
+use crate::frame_slots::FrameCompletion;
 use crate::output_encode::{OutputImage, SurfaceOutput, surface_encoding};
 use crate::surface_state::SurfaceState;
 use crate::{BACKEND_NAME, VulkanDrawBackend};
 use ash::vk;
 use lavashell_draw::{
     CanvasBackend, CompletedFrame, DrawError, ExecutionPlan, OutputColorSpace, PixelExtent,
-    ReadbackRequest, SurfaceBackend, UntimedPasses,
+    SurfaceBackend, UntimedPasses,
 };
 use lavashell_ids::SurfaceKey;
 use lavashell_vulkan::RenderTarget;
@@ -37,8 +38,22 @@ impl CanvasBackend<RenderTarget> for VulkanDrawBackend {
         &mut self,
         target: &mut RenderTarget,
         plan: &ExecutionPlan,
-        readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError> {
+        (self.draw_frame(target, plan, FrameCompletion::Submitted)).map(|drawn| drawn.completed)
+    }
+
+    fn retire(&mut self, surface: &SurfaceKey) {
+        self.retire_surface(surface);
+    }
+}
+
+impl VulkanDrawBackend {
+    pub(crate) fn draw_frame(
+        &mut self,
+        target: &mut RenderTarget,
+        plan: &ExecutionPlan,
+        completion: FrameCompletion,
+    ) -> Result<DrawnFrame, DrawError> {
         let resources = &mut self.resources;
         let output = OutputImage::of(target, &resources.device)?;
         let extent = target.extent();
@@ -64,19 +79,12 @@ impl CanvasBackend<RenderTarget> for VulkanDrawBackend {
             space: &mut state.space,
         };
         let external = target.take_external_bindings();
-        let root = FrameRoot::Render {
+        let root = FrameRoot {
             target,
             external: &external,
             output,
             encoded,
-            request: readback,
-            working_read: None,
-            output_read: None,
         };
-        (resources.draw(plan, &mut frame, root)).map(|drawn| drawn.completed)
-    }
-
-    fn retire(&mut self, surface: &SurfaceKey) {
-        self.retire_surface(surface);
+        resources.draw(plan, &mut frame, root, completion)
     }
 }

@@ -17,7 +17,6 @@ enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum BufferMemoryKind {
         HostUpload,
-        HostReadback,
         DeviceLocal,
     }
 
@@ -165,18 +164,6 @@ impl Buffer {
         })
     }
 
-    pub fn read(&self, offset: usize, length: usize) -> Result<Vec<u8>, BufferError> {
-        self.with_idle_range(offset, length, |start| {
-            let mut bytes = vec![0; length];
-            // SAFETY: The mapped memory is reachable only through a raw pointer. `with_idle_range` checked that
-            // `length` bytes from `start` on lie inside the mapping, which stays valid as long as the buffer. No
-            // pending submission uses the buffer, and the lock on the mapping blocks new submissions and host writes
-            // until the copy ends. The destination is a new vector of `length` bytes outside the mapping.
-            unsafe { std::ptr::copy_nonoverlapping(start, bytes.as_mut_ptr(), length) };
-            bytes
-        })
-    }
-
     pub(crate) fn require_use(&self, required: BufferUse) -> Result<(), BufferError> {
         if self.uses.contains(required) {
             Ok(())
@@ -228,7 +215,7 @@ impl BufferUse {
 impl BufferMemoryKind {
     const fn is_host_mapped(self) -> bool {
         match self {
-            Self::HostUpload | Self::HostReadback => true,
+            Self::HostUpload => true,
             Self::DeviceLocal => false,
         }
     }
@@ -247,7 +234,6 @@ impl BufferMemoryKind {
         };
         match self {
             Self::HostUpload => find(host, vk::MemoryPropertyFlags::empty()),
-            Self::HostReadback => find(host, vk::MemoryPropertyFlags::HOST_CACHED),
             Self::DeviceLocal => find(
                 vk::MemoryPropertyFlags::DEVICE_LOCAL,
                 vk::MemoryPropertyFlags::empty(),

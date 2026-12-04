@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::error::ImageFileError;
-use lavashell_draw::{OutputColorSpace, OutputEncoding, WorkingImage, nearest_output_code};
+use crate::host_output_encoder::{HostOutputEncoder, nearest_output_code};
+use lavashell_draw::{OutputColorSpace, WorkingImage};
 use png::{BitDepth, ColorType, SrgbRenderingIntent};
 use std::io::Write;
+
+#[derive(Debug, thiserror::Error)]
+pub enum PngWriteError {
+    #[error("the encoded value {value} has no sample code of the PNG image")]
+    OutputCode { value: f64 },
+    #[error("cannot write the PNG image")]
+    WritePng(#[source] png::EncodingError),
+}
 
 #[derive(Clone, Copy)]
 enum PngSampleDepth {
@@ -18,8 +26,8 @@ impl PngSampleDepth {
         }
     }
 
-    fn append(self, encoded: f64, samples: &mut Vec<u8>) -> Result<(), ImageFileError> {
-        let unencodable = || ImageFileError::OutputCode { value: encoded };
+    fn append(self, encoded: f64, samples: &mut Vec<u8>) -> Result<(), PngWriteError> {
+        let unencodable = || PngWriteError::OutputCode { value: encoded };
         match self {
             Self::Eight => {
                 let code =
@@ -140,35 +148,35 @@ impl PngEncoding {
     }
 }
 
-pub fn encode_png(
-    image: &WorkingImage,
-    space: OutputColorSpace,
-) -> Result<Vec<u8>, ImageFileError> {
+pub fn encode_png(image: &WorkingImage, space: OutputColorSpace) -> Result<Vec<u8>, PngWriteError> {
     let png = PngEncoding::of(space);
-    let encoding = OutputEncoding::new(png.encoded_as);
+    let encoder = HostOutputEncoder::new(png.encoded_as);
     let extent = image.extent();
     let mut samples = Vec::new();
     for y in 0..extent.height() {
         for (x, &pixel) in (0..).zip(image.row(y)) {
-            let encoded = match png.depth {
-                PngSampleDepth::Eight => encoding.encode_straight_pixel_dithered(pixel, x, y),
-                PngSampleDepth::Sixteen => encoding.encode_straight_pixel(pixel),
+            let pixel_channels = match png.depth {
+                PngSampleDepth::Eight => encoder.encode_straight_pixel_dithered(pixel, x, y),
+                PngSampleDepth::Sixteen => encoder.encode_straight_pixel(pixel),
             };
-            for channel in encoded {
+            for channel in pixel_channels {
                 png.depth.append(channel, &mut samples)?;
             }
         }
     }
-    let written = |source| ImageFileError::WritePng { source };
     let mut file = Vec::new();
     let mut encoder = png::Encoder::new(&mut file, extent.width(), extent.height());
     encoder.set_color(ColorType::Rgba);
     encoder.set_depth(png.depth.bit_depth());
     png.chunk.describe(&mut encoder);
-    let mut writer = encoder.write_header().map_err(written)?;
-    png.chunk.write(&mut writer).map_err(written)?;
-    writer.write_image_data(&samples).map_err(written)?;
-    writer.finish().map_err(written)?;
+    let mut writer = encoder.write_header().map_err(PngWriteError::WritePng)?;
+    png.chunk
+        .write(&mut writer)
+        .map_err(PngWriteError::WritePng)?;
+    writer
+        .write_image_data(&samples)
+        .map_err(PngWriteError::WritePng)?;
+    writer.finish().map_err(PngWriteError::WritePng)?;
     Ok(file)
 }
 

@@ -4,8 +4,7 @@ use crate::test_device::{DeviceTestFailure, create_render_target, open_test_devi
 use ash::vk;
 use lavashell_draw::{
     CanvasBackend, ExecutionPlan, FramePlanner, FrameSession, ImageBrush, ImageHandle,
-    ImageSampling, ImageSource, PixelExtent, PixelRect, ProgramLayer, ReadbackRequest,
-    WorkingImage, WorkingPixel,
+    ImageSampling, ImageSource, PixelExtent, PixelRect, ProgramLayer, WorkingImage, WorkingPixel,
 };
 use lavashell_vulkan::{PipelineCache, RenderTarget};
 use std::sync::Arc;
@@ -56,7 +55,7 @@ fn draw_on_every_slot(
     plan: &ExecutionPlan,
 ) -> Result<(), DeviceTestFailure> {
     for _slot in 0..backend.frames_in_flight() {
-        let _frame_in_flight = backend.execute_plan(target, plan, ReadbackRequest::None)?;
+        let _frame_in_flight = backend.execute_plan(target, plan)?;
     }
     Ok(())
 }
@@ -81,8 +80,7 @@ fn the_levels_a_draw_generated_go_once_their_generation_finished_while_the_surfa
     device.wait_idle()?;
     draw_on_every_slot(&mut backend, &mut target, &warm)?;
     device.wait_idle()?;
-    let _generating_frame =
-        backend.execute_plan(&mut target, &generating, ReadbackRequest::None)?;
+    let _generating_frame = backend.execute_plan(&mut target, &generating)?;
     device.wait_idle()?;
     drop(std::mem::take(&mut backend.resources.releases));
     let once_released = device.memory_in_use().allocations;

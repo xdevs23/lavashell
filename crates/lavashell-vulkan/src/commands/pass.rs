@@ -96,7 +96,7 @@ impl Recording {
         );
         let attachment = pass.attachment();
         let clear_values = attachment.load.clear_values(clear)?;
-        self.access(image, drawn, Some(Access::Write))?;
+        self.access(image, drawn, Access::Write)?;
         let begin = vk::RenderPassBeginInfo::default()
             .render_pass(pass.handle())
             .framebuffer(framebuffer.handle())

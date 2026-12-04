@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{ReferenceBackend, ReferencePrecision};
+use crate::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_draw::{
     AffineTransform, CanvasBackend, DrawError, FillRule, FramePlanner, FrameSession, GlyphFaceId,
-    GlyphMaskKey, GlyphMaskKind, GlyphMasks, GlyphPositioning, GlyphRun, HostTarget, LeafDraft,
+    GlyphMaskKey, GlyphMaskKind, GlyphMasks, GlyphPositioning, GlyphRun, LeafDraft,
     OutputColorSpace, Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRect,
-    PositionedGlyph, PositiveScalar, ReadbackRequest, RunGlyph, VectorPoint, WorkingColor,
-    WorkingImage, WorkingPixel,
+    PositionedGlyph, PositiveScalar, RunGlyph, VectorPoint, WorkingColor, WorkingImage,
+    WorkingPixel,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use std::sync::Arc;
@@ -113,8 +113,7 @@ fn render(
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
     let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
     let mut backend = ReferenceBackend::new(ReferencePrecision::ExactF64);
-    let _frame =
-        backend.execute_plan(&mut target, &plan, ReadbackRequest::WorkingAndOutputPixels)?;
+    let _frame = backend.execute_plan(&mut target, &plan)?;
     let root = (backend.root_image()).ok_or(GlyphTestFailure::Missing("root image"))?;
     Ok(root.clone())
 }

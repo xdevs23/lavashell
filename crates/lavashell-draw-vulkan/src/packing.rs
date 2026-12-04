@@ -26,10 +26,10 @@ use crate::staged_uploads::StagedBytes;
 use crate::steps::{PassClear, PassStart, Step};
 use crate::uploaded_images::ImageUse;
 use lavashell_draw::{
-    DrawError, ExecutionPlan, ExternalImageId, ExternalPixels, FramesInFlight, GlyphAtlas,
-    PassKind, PixelExtent, PixelRange, Placement, ShapeArena, TimingLabel, WorkingColor,
+    DrawError, ExecutionPlan, ExternalImageId, FramesInFlight, GlyphAtlas, PassKind, PixelExtent,
+    PixelRange, Placement, ShapeArena, TimingLabel, WorkingColor,
 };
-use lavashell_vulkan::{BufferOffsetAlignment, BufferRangeCopy, ExternalBindings};
+use lavashell_vulkan::{BufferOffsetAlignment, BufferRangeCopy};
 use leaf_inputs::LeafInput;
 pub(crate) use leaves::PackedLeaf;
 use leaves::PlacedLeaf;
@@ -75,12 +75,6 @@ pub(crate) struct FrameData {
 pub(crate) struct FrameShading<'frame> {
     pub(crate) pipelines: &'frame Pipelines,
     pub(crate) routing: PieceRouting<'frame>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum ExternalImages<'frame> {
-    Host(&'frame ExternalPixels),
-    Bound(&'frame ExternalBindings),
 }
 
 struct Packing<'frame> {

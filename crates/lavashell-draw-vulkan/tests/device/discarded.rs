@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{
-    VulkanTestFailure, draw_planned, parity_on, record, rounded, with_test_device, working_of,
-};
+use super::{VulkanTestFailure, draw_planned, parity_on, record, rounded, with_test_device};
 use lavashell_draw::{
     BackdropBlur, BlurEdgeMode, DrawError, FrameSession, Group, LeafDraft, OutputColorSpace, Paint,
     PixelExtent, PositiveScalar, RoundedRect, UnitInterval, WorkingColor, WorkingImage,
@@ -74,8 +72,8 @@ fn a_discarded_scope_leaves_every_pixel_of_the_vulkan_target_as_drawn_without_it
             });
             parity_on(test_device, scene)?.assert_within_bounds("discarded scopes");
             let space = OutputColorSpace::WorkingRgba16F;
-            let (_plan, frame) = draw_planned(&mut test_device.backend, scene, space)?;
-            Ok(working_of(&frame)?.clone())
+            let (_plan, frame) = draw_planned(test_device, scene, space)?;
+            Ok(frame.working)
         };
         let (with, without) = (drawn(true)?, drawn(false)?);
         assert!(
@@ -104,8 +102,8 @@ fn a_discarded_backdrop_inside_a_fade_reads_through_the_fade_like_the_same_backd
                 });
             });
             let space = OutputColorSpace::WorkingRgba16F;
-            let (_plan, frame) = draw_planned(&mut test_device.backend, scene, space)?;
-            Ok::<usize, VulkanTestFailure>(frame.metrics.draw_calls)
+            let (_plan, frame) = draw_planned(test_device, scene, space)?;
+            Ok::<usize, VulkanTestFailure>(frame.completed.metrics.draw_calls)
         };
         let alone = draw_calls(|_, _| {})?;
         let on_the_target = draw_calls(LeafDraft::backdrop_blur)?;

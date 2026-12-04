@@ -4,9 +4,7 @@ use crate::shader_calibration::CalibrationKey;
 use crate::shader_routing::CalibrationStore;
 use crate::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
 use ash::vk;
-use lavashell_draw::{
-    CanvasBackend, DrawError, HostTarget, ProgramLayer, SurfaceBackend, register_backend,
-};
+use lavashell_draw::{DrawError, ProgramLayer, SurfaceBackend, register_backend};
 use lavashell_store::{ContenderRank, ProbeOutcome, Store};
 use lavashell_vulkan::{
     Device, DeviceFeatureRequests, OfferedDevice, OfferedPipelineCache, OfferedShaderCalibration,
@@ -18,18 +16,6 @@ pub fn register(store: &mut Store) {
     store.layer::<DeviceFeatureRequests>(|requests| {
         requests.request(RequestableFeature::DualSourceBlending);
     });
-    register_backend::<dyn CanvasBackend<HostTarget>>(
-        store,
-        BACKEND_NAME,
-        ContenderRank::Preferred,
-        Arc::new(|registered, offered| {
-            probe(
-                registered,
-                offered,
-                |backend| -> Box<dyn CanvasBackend<HostTarget>> { Box::new(backend) },
-            )
-        }),
-    );
     register_backend::<PresentingBackend>(
         store,
         BACKEND_NAME,

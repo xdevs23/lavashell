@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::DrawError;
-use crate::image_brush::{ImageHandle, ImageSource};
+use lavashell_draw::{DrawError, ImageHandle, ImageSource};
 use lavashell_ids::ExternalImageId;
 use std::collections::HashMap;
 use std::ops::Range;

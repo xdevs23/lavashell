@@ -1672,6 +1672,7 @@
         "dependencies": [
           "kamadak-exif",
           "lavashell-draw",
+          "lavashell-draw-reference",
           "moxcms",
           "png",
           "thiserror 2.0.21",
@@ -1687,6 +1688,9 @@
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-store",
+          "libm",
+          "moxcms",
+          "png",
           "thiserror 2.0.21"
         ]
       },
@@ -1724,6 +1728,7 @@
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-store",
+          "lavashell-test-vulkan-readback",
           "lavashell-vulkan",
           "log",
           "naga",
@@ -1777,6 +1782,7 @@
           "lavashell-core",
           "lavashell-draw",
           "lavashell-draw-image",
+          "lavashell-draw-reference",
           "lavashell-example-support",
           "lavashell-materials-example",
           "lavashell-music-player",
@@ -2003,6 +2009,7 @@
           "lavashell-renderer",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-vulkan-readback",
           "lavashell-vulkan",
           "log",
           "raw-window-handle",
@@ -2087,6 +2094,17 @@
           "lavashell-runtime",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-test-vulkan-readback",
+        "version": "0.1.0",
+        "dependencies": [
+          "ash",
+          "lavashell-enum-values",
+          "lavashell-ids",
+          "lavashell-vulkan",
           "thiserror 2.0.21"
         ]
       },

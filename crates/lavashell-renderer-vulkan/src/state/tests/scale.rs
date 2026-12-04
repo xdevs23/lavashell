@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::captured_frames::capturing;
 use super::*;
 use lavashell_core::prelude::PixelSize;
 use lavashell_draw::{PixelExtent, WorkingColor};
@@ -10,18 +11,19 @@ const WIDE_BUFFER: PixelSize = PixelSize {
 
 #[test]
 fn a_frame_at_a_non_square_scale_fills_exactly_the_scaled_buffer() -> Result<(), TestError> {
-    let mut state: RendererState<WorkingCapture> = RendererState::new(
+    let mut state: RendererState<NoControl> = RendererState::new(
         &HeadlessPresentation::with_surfaces(),
         &registered(),
         &setup(),
     )?;
+    let captured = capturing(&mut state, &registered())?;
     state.attach(Attach {
         surface: SURFACE,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
         hdr_metadata: None,
-        control: WorkingCapture::default(),
+        control: NoControl,
     })?;
     let surface_state = SurfaceState::default();
     let square = frame(1, &surface_state);
@@ -40,6 +42,7 @@ fn a_frame_at_a_non_square_scale_fills_exactly_the_scaled_buffer() -> Result<(),
     };
 
     let drawn = state.draw(SURFACE, wide_frame, &snapshot)?;
+    let working = captured.last()?;
 
     assert_eq!(drawn.outcome, FrameOutcome::Shown);
     assert_eq!(state.contents(SURFACE, wide)?, SurfaceContents::Current);
@@ -51,9 +54,6 @@ fn a_frame_at_a_non_square_scale_fills_exactly_the_scaled_buffer() -> Result<(),
         state.contents(SURFACE, square_scale)?,
         SurfaceContents::Outdated
     );
-    let working = (state.retire(SURFACE))
-        .and_then(|capture| capture.working)
-        .ok_or(TestError::Missing("the working pixels of the drawn frame"))?;
     let wide_extent = PixelExtent::new(WIDE_BUFFER.width, WIDE_BUFFER.height)?;
     assert_eq!(working.extent(), wide_extent);
     let white = WorkingColor::from_srgb_u8(u8::MAX, u8::MAX, u8::MAX, u8::MAX).to_premultiplied();

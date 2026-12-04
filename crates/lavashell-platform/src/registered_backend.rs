@@ -8,7 +8,7 @@ use lavashell_core::frame::{FrameTime, ThreadCpuClockError};
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
-use lavashell_draw::{PathData, ReadbackPixels, ReadbackRequest};
+use lavashell_draw::PathData;
 use lavashell_error_chain::erased_failure::ErasedCause;
 use lavashell_platform_native_window::NativeWindow;
 use lavashell_renderer::RendererFailure;
@@ -233,18 +233,6 @@ impl SurfaceControl for AnyControl {
         self.0.before_present(frame);
     }
 
-    fn readback(&self) -> ReadbackRequest {
-        self.0.readback()
-    }
-
-    fn painted(
-        &mut self,
-        frame: &PresentFrame,
-        pixels: &ReadbackPixels,
-    ) -> Result<(), RendererFailure> {
-        self.0.painted(frame, pixels)
-    }
-
     fn after_present(&mut self, outcome: FrameOutcome) {
         self.0.after_present(outcome);
     }
@@ -283,20 +271,6 @@ impl<C: SurfaceControl> SurfaceControl for Erased<C> {
 
     fn before_present(&mut self, frame: &PresentFrame) {
         self.control.before_present(frame);
-    }
-
-    fn readback(&self) -> ReadbackRequest {
-        self.control.readback()
-    }
-
-    fn painted(
-        &mut self,
-        frame: &PresentFrame,
-        pixels: &ReadbackPixels,
-    ) -> Result<(), RendererFailure> {
-        self.control
-            .painted(frame, pixels)
-            .map_err(RendererFailure::of)
     }
 
     fn after_present(&mut self, outcome: FrameOutcome) {

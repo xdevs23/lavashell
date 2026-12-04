@@ -10,7 +10,8 @@ use lavashell_draw::{
     OutputColorSpace, PositiveScalar, SubpixelOrigin, TransferFunction, UnitInterval, VectorPoint,
     WorkingColor, WorkingPixel,
 };
-use lavashell_draw_image::{ImageFileError, encode_png};
+use lavashell_draw_image::ImageFileError;
+use lavashell_draw_reference::{PngWriteError, encode_png};
 
 #[derive(Debug, thiserror::Error)]
 enum BitmapTestFailure {
@@ -18,6 +19,8 @@ enum BitmapTestFailure {
     Draw(#[from] DrawError),
     #[error(transparent)]
     Image(#[from] ImageFileError),
+    #[error(transparent)]
+    WritePng(#[from] PngWriteError),
     #[error(transparent)]
     Bitmap(#[from] BitmapGlyphError),
     #[error(transparent)]

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::render_target::{TargetOutput, held_render_target};
+use super::device_target::{HeldTarget, TargetOutput};
 use super::{TestDevice, VulkanTestFailure, rounded, with_test_device};
 use ash::vk;
 use lavashell_draw::{
     BackdropBlur, BlurEdgeMode, CanvasBackend, ExecutionPlan, FramePlanner, FrameSession, Group,
-    LeafDraft, Paint, PixelExtent, PositiveScalar, ReadbackRequest, UnitInterval, WorkingColor,
+    LeafDraft, Paint, PixelExtent, PositiveScalar, UnitInterval, WorkingColor,
 };
 use lavashell_draw_vulkan::VulkanDrawBackend;
-use lavashell_vulkan::{Device, MemoryInUse, RenderTarget};
+use lavashell_vulkan::{ColorFormat, Device, MemoryInUse, RenderTarget};
 
 const CARDS_PER_FRAME: [u32; 3] = [1, 12, 40];
 pub(super) const PRESENTED_OUTPUT: TargetOutput = TargetOutput {
-    format: vk::Format::B8G8R8A8_UNORM,
+    format: ColorFormat::B8G8R8A8Unorm,
     color_space: vk::ColorSpaceKHR::SRGB_NONLINEAR,
 };
 
@@ -56,10 +56,10 @@ fn memory_once_the_last_frame_alone_is_in_flight(
         return Ok(device.memory_in_use());
     };
     for plan in drawn_without_waiting {
-        let _frame_in_flight = backend.execute_plan(target, plan, ReadbackRequest::None)?;
+        let _frame_in_flight = backend.execute_plan(target, plan)?;
     }
     device.wait_idle()?;
-    let _frame_in_flight = backend.execute_plan(target, last, ReadbackRequest::None)?;
+    let _frame_in_flight = backend.execute_plan(target, last)?;
     Ok(device.memory_in_use())
 }
 
@@ -72,10 +72,13 @@ fn frames_drawn_without_waiting_hold_the_same_device_memory_once_every_slot_drew
         .collect::<Result<Vec<_>, _>>()?;
     with_test_device(
         |TestDevice {
-             device, backend, ..
+             device,
+             backend,
+             reader,
+             ..
          }| {
             let every_slot_draws_every_frame = backend.frames_in_flight() * plans.len();
-            let mut target = held_render_target(device, extent, PRESENTED_OUTPUT, [0.0; 4])?;
+            let mut held = HeldTarget::new(device, reader, extent, PRESENTED_OUTPUT, [0.0; 4])?;
             let mut cycle = plans.iter().cycle();
             let mut next_frames = || {
                 (cycle.by_ref())
@@ -83,18 +86,13 @@ fn frames_drawn_without_waiting_hold_the_same_device_memory_once_every_slot_drew
                     .collect::<Vec<_>>()
             };
             let (warm_up, steady) = (next_frames(), next_frames());
-            let warmed_up = memory_once_the_last_frame_alone_is_in_flight(
-                device,
-                backend,
-                &mut target,
-                &warm_up,
-            )?;
-            let finished = memory_once_the_last_frame_alone_is_in_flight(
-                device,
-                backend,
-                &mut target,
-                &steady,
-            )?;
+            let warmed_up = held.draw(|target| {
+                memory_once_the_last_frame_alone_is_in_flight(device, backend, target, &warm_up)
+            })??;
+            let finished = held.draw(|target| {
+                memory_once_the_last_frame_alone_is_in_flight(device, backend, target, &steady)
+            })??;
+            held.retire(backend);
             assert_eq!(finished, warmed_up);
             Ok(())
         },
@@ -120,7 +118,7 @@ fn allocations_once_drawn(
     frames: usize,
 ) -> Result<u64, VulkanTestFailure> {
     for _frame in 0..frames {
-        let _frame_in_flight = backend.execute_plan(target, plan, ReadbackRequest::None)?;
+        let _frame_in_flight = backend.execute_plan(target, plan)?;
     }
     device.wait_idle()?;
     Ok(device.memory_in_use().allocations)
@@ -145,10 +143,20 @@ fn a_surface_gives_back_the_layer_images_its_frames_no_longer_draw_into()
     })?;
     with_test_device(|test| {
         let every_slot = test.backend.frames_in_flight() + 1;
-        let mut target = held_render_target(&test.device, extent, PRESENTED_OUTPUT, [0.0; 4])?;
-        let plain_only = allocations_once_drawn(test, &mut target, &plain, every_slot)?;
-        let with_a_layer = allocations_once_drawn(test, &mut target, &faded, 1)?;
-        let after_the_layer = allocations_once_drawn(test, &mut target, &plain, every_slot)?;
+        let mut held = HeldTarget::new(
+            &test.device,
+            &test.reader,
+            extent,
+            PRESENTED_OUTPUT,
+            [0.0; 4],
+        )?;
+        let plain_only =
+            held.draw(|target| allocations_once_drawn(test, target, &plain, every_slot))??;
+        let with_a_layer =
+            held.draw(|target| allocations_once_drawn(test, target, &faded, 1))??;
+        let after_the_layer =
+            held.draw(|target| allocations_once_drawn(test, target, &plain, every_slot))??;
+        held.retire(&mut test.backend);
         assert!(with_a_layer > plain_only, "{with_a_layer} {plain_only}");
         assert_eq!(after_the_layer, plain_only);
         Ok(())

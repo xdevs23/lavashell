@@ -39,7 +39,7 @@ pub(crate) fn write_f16_texels(
     }
 }
 
-pub(super) fn first_unrepresentable(channels: &[f64]) -> Option<ScalarError> {
+fn first_unrepresentable(channels: &[f64]) -> Option<ScalarError> {
     let not_finite = channels.iter().find(|value| !value.is_finite());
     not_finite
         .map(|&value| ScalarError::NotFinite(value))
@@ -51,7 +51,7 @@ pub(super) fn first_unrepresentable(channels: &[f64]) -> Option<ScalarError> {
         })
 }
 
-pub(super) fn nearest_f16_bits(value: f64) -> u16 {
+fn nearest_f16_bits(value: f64) -> u16 {
     let magnitude = value.abs();
     let bits = magnitude.to_bits();
     let subnormal =

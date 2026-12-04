@@ -11,10 +11,8 @@ use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::{Change, Content, GroupValues, Node, Packet, SceneTree};
 use lavashell_core::shape::{Corners, RoundedRect as SceneRoundedRect};
 use lavashell_core::view::frame_into;
-use lavashell_draw::{
-    CanvasBackend, HostTarget, OutputColorSpace, ProgramLayer, ReadbackRequest, WorkingPixel,
-};
-use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision};
+use lavashell_draw::{CanvasBackend, OutputColorSpace, ProgramLayer, WorkingPixel};
+use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_test_fixtures::{NoText, WithoutFailures, show_all};
 use std::rc::Rc;
 use std::time::Duration;
@@ -109,7 +107,7 @@ impl Screen {
         };
         self.painter.paint_surface(frame, &mut self.plan)?;
         let _completed_frame_is_not_needed =
-            (self.backend).execute_plan(&mut self.target, &self.plan, ReadbackRequest::None)?;
+            (self.backend).execute_plan(&mut self.target, &self.plan)?;
         Ok(())
     }
 

@@ -4,11 +4,11 @@ use super::*;
 use crate::tests::{PROBE, TestError, probe_fonts};
 use lavashell_draw::{
     CanvasBackend, FillRule, FramePlanner, FrameSession, GradientExtend, GradientKind,
-    GradientSpec, GradientStop, GradientStops, HostTarget, InterpolationSpace, OutputColorSpace,
-    Paint, PathData, PixelExtent, ReadbackRequest, VectorPoint, WorkingImage,
+    GradientSpec, GradientStop, GradientStops, InterpolationSpace, OutputColorSpace, Paint,
+    PathData, PixelExtent, VectorPoint, WorkingImage,
 };
 use lavashell_draw_fonts::FaceStyle;
-use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision};
+use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 use skrifa::GlyphId;
 use skrifa::font::Font;
 use skrifa::font::glyph::color::{Brush, Color, ColorStop, CompositeMode, Extend, PaintSink};
@@ -64,8 +64,7 @@ fn render(draw: impl FnOnce(&mut LeafDraft)) -> Result<WorkingImage, TestError> 
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
     let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
     let mut backend = ReferenceBackend::new(ReferencePrecision::ExactF64);
-    let _frame =
-        backend.execute_plan(&mut target, &plan, ReadbackRequest::WorkingAndOutputPixels)?;
+    let _frame = backend.execute_plan(&mut target, &plan)?;
     let root = (backend.root_image()).ok_or(TestError::Missing("root image"))?;
     Ok(root.clone())
 }

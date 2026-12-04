@@ -8,7 +8,8 @@ use lavashell_draw::{
     OutputColorSpace, PixelExtent, Program, ProgramBodies, ProgramError, ProgramId, ReadsCoverage,
     WorkingImage, WorkingPixel, narrow_f64_to_f32,
 };
-use lavashell_draw_image::{EncodedImage, LargestImage, encode_png};
+use lavashell_draw_image::{EncodedImage, LargestImage};
+use lavashell_draw_reference::encode_png;
 use lavashell_renderer::DrawFailures;
 use lavashell_runtime::run;
 use std::cell::RefCell;

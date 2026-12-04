@@ -6,7 +6,6 @@ use lavashell_core::prelude::{
     SceneTree, Size, Viewport,
 };
 use lavashell_core::scene::tree::ApplyError;
-use lavashell_draw::ReadbackPixels;
 use lavashell_draw_fonts::SystemFonts;
 use lavashell_platform::SurfaceAlpha;
 use lavashell_renderer::test_surfaces::grayscale_text;
@@ -36,8 +35,10 @@ impl SurfaceControl for RefusingFirstPixels {
     fn receive(&mut self, message: Infallible) {
         match message {}
     }
+}
 
-    fn painted(&mut self, _: &PresentFrame, _: &ReadbackPixels) -> Result<(), PixelsRefused> {
+impl HostFrameControl for RefusingFirstPixels {
+    fn painted(&mut self, _: &PresentFrame, _: &WorkingImage) -> Result<(), PixelsRefused> {
         if self.refused {
             return Ok(());
         }

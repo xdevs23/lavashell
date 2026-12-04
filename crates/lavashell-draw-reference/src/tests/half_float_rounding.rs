@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{ReferenceTestFailure, root_image, rounded};
 use crate::half_float::HalfFloatRounding;
-use crate::{ReferenceBackend, ReferencePrecision};
+use crate::{HostTarget, ReferenceBackend, ReferencePrecision};
 use half::f16;
 use lavashell_draw::{
-    CanvasBackend, CornerRadii, DrawError, FramePlanner, FrameSession, HostTarget,
-    OutputColorSpace, Paint, PixelExtent, ReadbackRequest, ScalarError, UnitInterval, WorkingColor,
-    WorkingPixel,
+    CanvasBackend, CornerRadii, DrawError, FramePlanner, FrameSession, OutputColorSpace, Paint,
+    PixelExtent, ScalarError, UnitInterval, WorkingColor, WorkingPixel,
 };
 
 const COVERED_BELOW_ONE: f64 = 1.0e-9;
@@ -84,11 +83,11 @@ fn rounding_toward_zero_leaves_a_coverage_just_below_one_a_half_step_below_it()
 }
 
 #[test]
-fn rounding_toward_zero_refuses_a_channel_beyond_the_largest_half() -> Result<(), ScalarError> {
+fn rounding_toward_zero_refuses_a_channel_beyond_the_largest_half() -> Result<(), DrawError> {
     let pixel = WorkingPixel::new([0.5, 65520.0, 0.25, 1.0])?;
     let refused = HalfFloatRounding::TowardZero.quantize_pixel(pixel);
     assert!(
-        matches!(refused, Err(ScalarError::HalfFloatOverflow { value }) if value.to_bits() == 65520.0_f64.to_bits()),
+        matches!(refused, Err(DrawError::Scalar(ScalarError::HalfFloatOverflow { value })) if value.to_bits() == 65520.0_f64.to_bits()),
         "{refused:?}"
     );
     Ok(())
@@ -114,7 +113,7 @@ fn black_over_white_just_short_of_one_pixel(
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
     let mut backend = ReferenceBackend::new(precision);
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
-    let _drawn_frame = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+    let _drawn_frame = backend.execute_plan(&mut target, &plan)?;
     Ok(root_image(&backend)?.pixel(0, 0))
 }
 

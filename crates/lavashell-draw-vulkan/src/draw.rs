@@ -2,12 +2,12 @@
 use crate::BACKEND_NAME;
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::frame_root::FrameRoot;
-use crate::frame_slots::{FrameBindings, FrameSlots};
+use crate::frame_slots::{FrameBindings, FrameCompletion, FrameSlots};
 use crate::generation_releases::GenerationReleases;
 use crate::glyph_pages::AtlasPage;
 use crate::instance_space::InstanceSpace;
 use crate::level_generation::{GeneratedLevels, RecordedPasses};
-use crate::packing::{ExternalImages, FrameData, FrameShading, TimedSpan};
+use crate::packing::{FrameData, FrameShading, TimedSpan};
 use crate::pipelines::{PipelineKey, Pipelines};
 use crate::recorder::{Recorder, ValidPixels};
 use crate::sampled_state::SAMPLED;
@@ -24,7 +24,8 @@ use lavashell_draw::{
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_ids::IdCounter;
 use lavashell_vulkan::{
-    BoundExternalImage, Commands, Device, GpuTimer, Recorded, Recording, SpanEdge, TimestampClock,
+    BoundExternalImage, Commands, Device, ExternalBindings, GpuTimer, Recorded, Recording,
+    SpanEdge, TimestampClock,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -112,6 +113,7 @@ impl DrawResources {
         plan: &ExecutionPlan,
         surface: &mut SurfaceFrame<'_>,
         mut root: FrameRoot<'_>,
+        completion: FrameCompletion,
     ) -> Result<DrawnFrame, DrawError> {
         let start = ThreadCpuStamp::now();
         self.routing.start_frame(&mut self.pipelines);
@@ -161,9 +163,6 @@ impl DrawResources {
             copies,
         );
         let generated = images.generate_levels(&self.device, &self.pipelines)?;
-        root.prepare_reads(plan, |image, bytes| {
-            slot.readback(&self.device, image, bytes)
-        })?;
         let uploaded_bytes = self.frame.uploaded_bytes() + images.level_staged_bytes();
         let drawn =
             FrameId::numbered((self.frame_ids.next_id()).map_err(VulkanDrawError::NumberFrame)?);
@@ -189,14 +188,14 @@ impl DrawResources {
         surface.images.held_mut().commit_frame(&images, progress);
         surface.space.commit_frame();
         let submitted_at = ThreadCpuStamp::now();
-        (surface.slots).finish(submitted, slot, root.reads_back())?;
-        let submitted_until_finished = root.reads_back().then(|| submitting.elapsed());
+        (surface.slots).finish(submitted, slot, completion)?;
+        let submitted_until_finished =
+            (completion == FrameCompletion::Awaited).then(|| submitting.elapsed());
         let generated_passes =
             (generated.as_ref()).map_or_else(RecordedPasses::default, GeneratedLevels::recorded);
         if let Some(generated) = generated {
             self.releases.release_once_finished(generated)?;
         }
-        let readback = root.read_back(plan.extent())?;
         let metrics = FrameMetrics {
             pass_count: frame.passes + generated_passes.passes,
             draw_calls: frame.draws + generated_passes.draws,
@@ -206,7 +205,6 @@ impl DrawResources {
         Ok(DrawnFrame {
             completed: CompletedFrame {
                 metrics,
-                readback,
                 timings: self.finished_timings(drawn, surface.slots),
             },
             submitted_until_finished,
@@ -253,12 +251,10 @@ impl DrawResources {
         let targets: Vec<_> = std::iter::once(surface.root.target())
             .chain(surface.images.offscreen())
             .collect();
-        let decoded = match self.frame.clear_over_host_pixels() {
-            Some((target, clear)) => {
-                root.decode(&mut recording, &self.pipelines, targets[target], clear)?
-            }
-            None => None,
-        };
+        let decoded = self.frame.clear_over_host_pixels();
+        if let Some((target, clear)) = decoded {
+            root.decode(&mut recording, &self.pipelines, targets[target], clear)?;
+        }
         let mut recorder = Recorder {
             recording: &mut recording,
             pipelines: &self.pipelines,
@@ -304,8 +300,6 @@ impl DrawResources {
             passes += 1;
             draws += 1;
         }
-        (root.copy_reads(&mut recording, surface.root))
-            .map_err(VulkanDrawError::at(BackendStep::ReadBackPixels))?;
         Ok(RecordedFrame {
             recorded: recording
                 .finish()
@@ -317,12 +311,9 @@ impl DrawResources {
 }
 
 fn bound_externals(
-    external: ExternalImages<'_>,
+    bindings: &ExternalBindings,
     uses: &[ExternalImageId],
 ) -> Result<FrameExternals, DrawError> {
-    let ExternalImages::Bound(bindings) = external else {
-        return Ok(FrameExternals::new());
-    };
     (uses.iter())
         .map(|image| {
             let bound = (bindings.get(image))

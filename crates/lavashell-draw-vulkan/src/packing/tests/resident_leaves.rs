@@ -7,8 +7,8 @@ use ash::vk;
 use lavashell_draw::{
     AffineTransform, CanvasBackend, CornerRadii, DrawError, ExecutionPlan, ExternalAlpha,
     ExternalColor, ExternalImageId, FramePlanner, FrameSession, ImageBrush, ImageFilter,
-    ImageSource, Paint, PixelExtent, PixelRect, ProgramLayer, ReadbackRequest, RetainedLeaf,
-    RoundedRect, SampledTransfer, WorkingColor,
+    ImageSource, Paint, PixelExtent, PixelRect, ProgramLayer, RetainedLeaf, RoundedRect,
+    SampledTransfer, WorkingColor,
 };
 use lavashell_vulkan::{BoundExternalImage, ExternalEncoding, PipelineCache};
 
@@ -70,7 +70,7 @@ fn resident_leaves_upload_only_their_instance_order_and_a_leaf_moved_by_whole_pi
             frame.transformed(placements.1, |placed| placed.place_retained(&moving));
         });
         planner.plan_into(draft.finish_borrowed(), &mut plan)?;
-        let completed = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+        let completed = backend.execute_plan(&mut target, &plan)?;
         Ok(completed.metrics.uploaded_bytes)
     };
     let first_resident_frame = FRAMES_IN_FLIGHT + 1;
@@ -134,7 +134,7 @@ fn a_frame_that_fails_before_its_submission_leaves_the_resident_leaves_as_the_la
             }
         });
         planner.plan_into(draft.finish_borrowed(), &mut plan)?;
-        let completed = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+        let completed = backend.execute_plan(&mut target, &plan)?;
         Ok(completed.metrics.uploaded_bytes)
     };
     for _ in 0..=FRAMES_IN_FLIGHT {
@@ -197,7 +197,7 @@ fn a_resident_leaf_is_packed_again_when_the_external_image_it_draws_is_bound_at_
         let mut draft = session.begin(extent);
         draft.draw(|frame| frame.place_retained(&leaf));
         planner.plan_into(draft.finish_borrowed(), &mut plan)?;
-        let completed = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+        let completed = backend.execute_plan(&mut target, &plan)?;
         Ok(completed.metrics.uploaded_bytes)
     };
     let first_resident_frame = FRAMES_IN_FLIGHT + 1;

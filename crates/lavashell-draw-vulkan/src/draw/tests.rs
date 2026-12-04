@@ -8,8 +8,8 @@ use crate::test_device::{DeviceTestFailure, create_render_target, open_test_devi
 use ash::vk;
 use lavashell_draw::{
     BackdropBlur, BlurEdgeMode, CanvasBackend, CornerRadii, FramePlanner, FrameSession, Group,
-    Paint, PixelExtent, PixelRect, PositiveScalar, ProgramLayer, ReadbackRequest, RoundedRect,
-    UnitInterval, WorkingColor, WorkingTargetId,
+    Paint, PixelExtent, PixelRect, PositiveScalar, ProgramLayer, RoundedRect, UnitInterval,
+    WorkingColor, WorkingTargetId,
 };
 use lavashell_vulkan::PipelineCache;
 use std::collections::BTreeSet;
@@ -58,7 +58,7 @@ fn a_fade_inside_a_discarded_scope_reads_through_to_the_scratch_target_the_scope
         });
     });
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
-    let _completed = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+    let _completed = backend.execute_plan(&mut target, &plan)?;
 
     let steps = &backend.resources.frame.steps;
     let (backdrop_at, group_target, fades) = (steps.iter().enumerate())

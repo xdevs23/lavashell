@@ -3,7 +3,7 @@ use super::*;
 use crate::test_surfaces::TestSurface;
 use lavashell_core::prelude::PixelImageError;
 use lavashell_draw::{OutputColorSpace, WorkingColor};
-use lavashell_draw_image::encode_png;
+use lavashell_draw_reference::{PngWriteError, encode_png};
 
 #[derive(Debug, thiserror::Error)]
 enum TestError {
@@ -11,6 +11,8 @@ enum TestError {
     Draw(#[from] DrawError),
     #[error(transparent)]
     File(#[from] ImageFileError),
+    #[error(transparent)]
+    WritePng(#[from] PngWriteError),
     #[error(transparent)]
     Decode(#[from] ImageDecodeError),
     #[error(transparent)]

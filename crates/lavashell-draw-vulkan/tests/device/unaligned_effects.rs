@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::device_target::{HeldTarget, WORKING_OUTPUT};
 use super::parity::solid;
 use super::{
     RenderAreas, TestDevice, VulkanTestFailure, on_test_device_with_render_areas, parity_on,
-    record, rect, rounded, working_of,
+    record, rect, rounded,
 };
 use lavashell_draw::{
     BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, DrawError, ExecutionPlan, FramePlanner,
-    FrameSession, Group, HostTarget, LeafDraft, OutputColorSpace, PixelExtent, PositiveScalar,
-    ReadbackRequest, RoundedRect, UnitInterval, WorkingColor, WorkingImage,
+    FrameSession, Group, LeafDraft, PixelExtent, PositiveScalar, RoundedRect, UnitInterval,
+    WorkingColor, WorkingImage,
 };
 use lavashell_vulkan::RenderAreaGranularity;
 use std::num::NonZeroU32;
@@ -96,17 +97,22 @@ impl UnalignedEffects {
 }
 
 fn frames_on_one_target(
-    backend: &mut dyn CanvasBackend<HostTarget>,
+    TestDevice {
+        device,
+        backend,
+        reader,
+        ..
+    }: &mut TestDevice,
     plans: &[&ExecutionPlan],
 ) -> Result<Vec<WorkingImage>, VulkanTestFailure> {
-    let mut target = HostTarget::new(extent()?, OutputColorSpace::SrgbRgba8);
+    let mut held = HeldTarget::new(device, reader, extent()?, WORKING_OUTPUT, [0.0; 4])?;
     let frames = (plans.iter())
         .map(|plan| {
-            let frame = backend.execute_plan(&mut target, plan, ReadbackRequest::WorkingPixels)?;
-            Ok(working_of(&frame)?.clone())
+            let _drawn_frame = held.draw(|target| backend.execute_plan(target, plan))??;
+            held.working()
         })
         .collect();
-    backend.retire(target.key());
+    held.retire(backend);
     frames
 }
 
@@ -125,8 +131,8 @@ fn frames_with_render_areas(
     render_areas: RenderAreas,
     plans: &[&ExecutionPlan],
 ) -> Result<Vec<WorkingImage>, VulkanTestFailure> {
-    on_test_device_with_render_areas(render_areas, |TestDevice { backend, .. }| {
-        frames_on_one_target(backend, plans)
+    on_test_device_with_render_areas(render_areas, |test_device| {
+        frames_on_one_target(test_device, plans)
     })
 }
 

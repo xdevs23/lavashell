@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{REFERENCE_BACKEND_NAME, ReferenceBackend, ReferencePrecision};
-use lavashell_draw::{CanvasBackend, DrawError, HostTarget, ProgramLayer, register_backend};
+use crate::{HostTarget, REFERENCE_BACKEND_NAME, ReferenceBackend, ReferencePrecision};
+use lavashell_draw::{CanvasBackend, DrawError, ProgramLayer, register_backend};
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_store::{ContenderRank, ProbeOutcome, Store};
 use std::sync::Arc;

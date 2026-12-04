@@ -21,6 +21,9 @@ lavashell-draw.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
 lavashell-store.workspace = true
+libm.workspace = true
+png.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
-thiserror.workspace = true
+moxcms.workspace = true

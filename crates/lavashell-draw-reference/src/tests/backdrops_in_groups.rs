@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{ReferenceTestFailure, root_image, rounded};
-use crate::{ReferenceBackend, ReferencePrecision};
+use crate::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_draw::{
     BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, CornerRadii, FramePlanner, FrameSession,
-    Group, HostTarget, LeafDraft, OutputColorSpace, Paint, PixelExtent, PositiveScalar,
-    ReadbackRequest, RoundedRect, UnitInterval, WorkingColor, WorkingImage, WorkingPixel,
+    Group, LeafDraft, OutputColorSpace, Paint, PixelExtent, PositiveScalar, RoundedRect,
+    UnitInterval, WorkingColor, WorkingImage, WorkingPixel,
 };
 
 const SAME_MIX_IN_ANOTHER_ORDER: f64 = 1e-12;
@@ -75,10 +75,10 @@ fn painted_on(
     let plan = FramePlanner::default().plan(scene)?;
     let mut planned = ReferenceBackend::new(ReferencePrecision::ExactF64);
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
-    let _planned_frame = planned.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+    let _planned_frame = planned.execute_plan(&mut target, &plan)?;
     let mut oracle = ReferenceBackend::new(ReferencePrecision::ExactF64);
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
-    let _oracle_frame = oracle.evaluate_direct_oracle(&mut target, scene, ReadbackRequest::None)?;
+    let _oracle_frame = oracle.evaluate_direct_oracle(&mut target, scene)?;
     assert_eq!(root_image(&planned)?, root_image(&oracle)?);
     Ok(root_image(&planned)?.clone())
 }

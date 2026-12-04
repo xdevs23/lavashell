@@ -4,8 +4,8 @@ use crate::test_device::{DeviceTestFailure, create_render_target, open_test_devi
 use ash::vk;
 use lavashell_draw::{
     CanvasBackend, CornerRadii, DrawError, ExecutionPlan, FrameMetrics, FramePlanner, FrameSession,
-    Paint, PixelExtent, PixelRect, PositiveScalar, ProgramLayer, ReadbackRequest, RoundedRect,
-    RoundedShadow, ShadowInterior, SubmissionTimes, ThreadCpuStamp, TimingLabel, WorkingColor,
+    Paint, PixelExtent, PixelRect, PositiveScalar, ProgramLayer, RoundedRect, RoundedShadow,
+    ShadowInterior, SubmissionTimes, ThreadCpuStamp, TimingLabel, WorkingColor,
 };
 use lavashell_vulkan::PipelineCache;
 use std::time::Duration;
@@ -147,7 +147,7 @@ fn a_50_card_frame_takes_one_geometry_and_one_encode_pass_and_uploads_its_instan
         let started = ThreadCpuStamp::now()?;
         plan_50_card_frame(label, extent, &mut session, &mut planner, &mut plan)?;
         let plan_time = started.until(ThreadCpuStamp::now()?);
-        let completed = backend.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+        let completed = backend.execute_plan(&mut target, &plan)?;
         let gpu_times = (completed.timings?.finished.iter())
             .flat_map(|finished| &finished.passes)
             .map(|pass| pass.elapsed)

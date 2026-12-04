@@ -16,10 +16,8 @@ pub(crate) use importer::{
 };
 use lavashell_actor::lock_ignoring_poison;
 use lavashell_core::prelude::PixelSize;
-use lavashell_draw::{
-    CanvasBackend, ExternalPixels, HostTarget, ImageHandle, OutputColorSpace, PixelExtent,
-    ReadbackRequest, select_backend,
-};
+use lavashell_draw::{CanvasBackend, ImageHandle, OutputColorSpace, PixelExtent, select_backend};
+use lavashell_draw_reference::{ExternalPixels, HostTarget};
 use lavashell_platform::{FrameOutcome, SurfaceContents};
 pub(crate) use lavashell_renderer::Sampling;
 use lavashell_renderer::{BoundImport, DamageMode, FrameRequest, Painter, SurfacePaint};
@@ -209,7 +207,7 @@ impl VulkanRenderer {
         let kept_pixels = || Ok::<_, Infallible>(SurfaceContents::Current);
         let plan = (painter.plan_frame(&mut self.paint, request, kept_pixels))
             .map_err(TestError::PlanFrame)?;
-        let drawn = (self.backend).execute_plan(&mut self.frame, plan, ReadbackRequest::None);
+        let drawn = (self.backend).execute_plan(&mut self.frame, plan);
         let _simulated_frames_take_no_gpu_time = drawn
             .inspect_err(|_| self.paint.invalidate())
             .map_err(TestError::DrawFrame)?;

@@ -4,8 +4,14 @@
 pub mod register;
 
 mod caches;
+mod external_pixels;
 mod half_float;
+mod host_output_encoder;
+mod host_target;
+mod last_pixel;
 mod painter;
+mod pixel_buffer;
+mod png_writing;
 mod write_counts;
 
 #[cfg(test)]
@@ -15,15 +21,20 @@ use caches::FrameCaches;
 use half_float::HalfFloatRounding;
 use lavashell_draw::{
     BlurEdgeMode, BlurPyramidPlan, CanvasBackend, CompletedFrame, DrawError, EnclosingGroup,
-    ExecutionPlan, ExternalPixels, FrameCpuTime, FrameMetrics, FramePlanner, FrameSceneRef,
-    GroupLayer, HostTarget, LayerProgramCall, LoweringScope, OpenedGroup, PassKind, PathCache,
-    PixelExtent, PixelRect, PrimitiveOp, ProgramLayer, ReadbackRequest, RoundedRectShape,
-    SceneCommands, SceneItem, SceneScope, ShapeArena, TargetStart, ThreadCpuClockError,
-    ThreadCpuStamp, UntimedPasses, WorkingImage,
+    ExecutionPlan, FrameCpuTime, FrameMetrics, FramePlanner, FrameSceneRef, GroupLayer,
+    LayerProgramCall, LoweringScope, OpenedGroup, PassKind, PathCache, PixelExtent, PixelRect,
+    PrimitiveOp, ProgramLayer, RoundedRectShape, SceneCommands, SceneItem, SceneScope, ShapeArena,
+    TargetStart, ThreadCpuClockError, ThreadCpuStamp, UntimedPasses, WorkingImage,
 };
 use lavashell_ids::SurfaceKey;
 use painter::{Backdrop, GroupComposite, OpenGroup, Painter, copy_area};
 
+pub use external_pixels::ExternalPixels;
+pub use half_float::{f16_channels, from_f16_bits, to_f16_bits};
+pub use host_output_encoder::{HostOutputEncoder, encode_transfer, nearest_output_code};
+pub use host_target::HostTarget;
+pub use pixel_buffer::{PixelBuffer, PixelBufferError, PixelStorage, Rgb10A2Pixel};
+pub use png_writing::{PngWriteError, encode_png};
 pub use write_counts::WriteCounts;
 
 pub const REFERENCE_BACKEND_NAME: &str = "reference-cpu";
@@ -83,7 +94,6 @@ impl ReferenceBackend {
         &mut self,
         target: &mut HostTarget,
         scene: FrameSceneRef<'_>,
-        readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError> {
         let start = ThreadCpuStamp::now();
         scene.extent().require_target(target.extent())?;
@@ -111,7 +121,7 @@ impl ReferenceBackend {
         walk.draw(scene.commands(), LoweringScope::ROOT, root, &[])?;
         let counts = walk.counts;
         store_damage(target, root, FramePlanner::default().plan(scene)?.scissor())?;
-        Ok(completed(start, &counts, target, readback))
+        Ok(completed(start, &counts))
     }
 
     fn prepare_targets(&mut self, extent: PixelExtent, count: usize) {
@@ -208,7 +218,6 @@ impl CanvasBackend<HostTarget> for ReferenceBackend {
         &mut self,
         target: &mut HostTarget,
         plan: &ExecutionPlan,
-        readback: ReadbackRequest,
     ) -> Result<CompletedFrame, DrawError> {
         let start = ThreadCpuStamp::now();
         plan.check_target_extent(target.extent())?;
@@ -226,7 +235,7 @@ impl CanvasBackend<HostTarget> for ReferenceBackend {
             self.execute_pass(pass, plan, target.external())?;
         }
         store_damage(target, &self.targets[0], plan.scissor())?;
-        Ok(completed(start, &counts, target, readback))
+        Ok(completed(start, &counts))
     }
 
     fn retire(&mut self, _surface_state_lives_in_the_target: &SurfaceKey) {}
@@ -371,8 +380,6 @@ fn store_damage(
 fn completed(
     start: Result<ThreadCpuStamp, ThreadCpuClockError>,
     counts: &FrameCounts,
-    target: &HostTarget,
-    readback: ReadbackRequest,
 ) -> CompletedFrame {
     CompletedFrame {
         metrics: FrameMetrics {
@@ -386,7 +393,6 @@ fn completed(
                 })
             }),
         },
-        readback: target.readback(readback),
         timings: Err(drawn_on_the_cpu()),
     }
 }

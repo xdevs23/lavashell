@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::captured_frames::capturing;
 use super::*;
 use crate::vulkan::{ExternalImage, PendingScene};
 use ash::vk;
@@ -77,7 +78,7 @@ fn drawn_over_red_scenes(
         generation: 0,
     };
     let scenes: SceneSetup = Box::new(move || Box::new(red_scenes));
-    let mut state: RendererState<WorkingCapture> = RendererState::with_streams(
+    let mut state: RendererState<NoControl> = RendererState::with_streams(
         &HeadlessPresentation::with_surfaces(),
         &registered(),
         &setup(),
@@ -85,34 +86,34 @@ fn drawn_over_red_scenes(
         |_| Ok(NoStreams::default()),
     )
     .map_err(StartError::into_state)?;
+    let captured = capturing(&mut state, &registered())?;
     state.attach(Attach {
         surface: SURFACE,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
         hdr_metadata: None,
-        control: WorkingCapture::default(),
+        control: NoControl,
     })?;
     let surface_state = SurfaceState::default();
     let scale = PixelScale::filling(viewport(), buffer)?;
+    let scaled_frame = |sequence| {
+        let square = frame(sequence, &surface_state);
+        PresentFrame {
+            scaled_viewport: ScaledViewport {
+                scale,
+                ..square.scaled_viewport
+            },
+            ..square
+        }
+    };
     let reported: ReportedFrames = (1..=3)
         .map(|sequence| {
-            let square = frame(sequence, &surface_state);
-            let scaled = PresentFrame {
-                scaled_viewport: ScaledViewport {
-                    scale,
-                    ..square.scaled_viewport
-                },
-                ..square
-            };
-            let drawn = state.draw(SURFACE, scaled, snapshot)?;
+            let drawn = state.draw(SURFACE, scaled_frame(sequence), snapshot)?;
             Ok((drawn.outcome, drawn.scene_generation))
         })
         .collect::<Result<_, TestError>>()?;
-    let working = (state.retire(SURFACE))
-        .and_then(|capture| capture.working)
-        .ok_or(TestError::Missing("the working pixels of the drawn frame"))?;
-    Ok((reported, working))
+    Ok((reported, captured.last()?))
 }
 
 #[test]

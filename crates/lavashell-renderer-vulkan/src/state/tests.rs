@@ -9,12 +9,11 @@ use lavashell_core::prelude::{
     ScaledViewport, SceneTree, Size, Viewport,
 };
 use lavashell_core::surface::SurfaceChange;
-use lavashell_draw::{
-    CanvasBackend, ExternalPixels, HostTarget, OutputColorSpace, PathData, ReadbackPixels,
-    ReadbackRequest, WorkingImage, WorkingPixel,
+use lavashell_draw::{CanvasBackend, OutputColorSpace, PathData, WorkingImage, WorkingPixel};
+use lavashell_draw_reference::{
+    ExternalPixels, HostTarget, ReferenceBackend, ReferencePrecision, WriteCounts,
 };
-use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts};
-use lavashell_platform::{CommitOutcome, FrameOutcome, SurfaceAlpha};
+use lavashell_platform::{CommitOutcome, FrameOutcome, NoControl, SurfaceAlpha};
 use lavashell_renderer::test_surfaces::grayscale_text;
 use lavashell_renderer::{
     FrameDevice, FrameRequest, PacketCaching, StreamFrames, SurfaceContents as PlannedContents,
@@ -25,6 +24,7 @@ use std::convert::Infallible;
 use std::mem;
 use std::sync::{Arc, Mutex, PoisonError};
 
+mod captured_frames;
 mod draw_failures;
 mod foreign_streams;
 mod png_export;
@@ -105,29 +105,6 @@ impl SurfaceControl for RecordingControl {
     fn commit_state(&mut self, state: &SurfaceState) -> Result<CommitOutcome, Infallible> {
         self.events.push(Event::CommitState(state.clone()));
         Ok(CommitOutcome::AwaitsFrame)
-    }
-}
-
-#[derive(Default)]
-struct WorkingCapture {
-    working: Option<WorkingImage>,
-}
-
-impl SurfaceControl for WorkingCapture {
-    type Error = Infallible;
-    type Message = Infallible;
-
-    fn receive(&mut self, message: Infallible) {
-        match message {}
-    }
-
-    fn readback(&self) -> ReadbackRequest {
-        ReadbackRequest::WorkingPixels
-    }
-
-    fn painted(&mut self, _: &PresentFrame, pixels: &ReadbackPixels) -> Result<(), Infallible> {
-        self.working = pixels.working().cloned();
-        Ok(())
     }
 }
 
@@ -292,16 +269,10 @@ impl ReferenceRequest<'_> {
         })?;
         let mut target = HostTarget::new(plan.extent(), OutputColorSpace::WorkingRgba16F);
         *target.external_mut() = self.external;
-        let completed = ReferenceBackend::new(ReferencePrecision::WorkingRgba16F).execute_plan(
-            &mut target,
-            plan,
-            ReadbackRequest::WorkingPixels,
-        )?;
-        let working = (completed.readback.working().cloned()).ok_or(TestError::Missing(
-            "the working pixels of the reference frame",
-        ))?;
+        let _reference_frame = ReferenceBackend::new(ReferencePrecision::WorkingRgba16F)
+            .execute_plan(&mut target, plan)?;
         Ok(ReferenceFrame {
-            working,
+            working: target.working().clone(),
             writes: WriteCounts::of(plan)?,
         })
     }

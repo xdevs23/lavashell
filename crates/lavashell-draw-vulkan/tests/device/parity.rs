@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::device_target::{HeldTarget, WORKING_OUTPUT};
 use super::{
     DualSourceBlending, TestDevice, VulkanTestFailure, WORKING_STEP_PER_WRITE, draw_planned,
-    max_scaled_working_error, on_test_device, output_of, parity_on, parity_with_reference, record,
-    rect, reference_frame, rounded, with_test_device, working_of,
+    max_scaled_working_error, on_test_device, parity_on, parity_with_reference, record, rect,
+    reference_frame, rounded, with_test_device,
 };
 use lavashell_draw::{
     AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, Clip, ClipShape,
     ClipSide, CornerRadii, CornerRadius, DrawError, FillRule, FiniteScalar, FramePlanner,
     FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group,
-    HostTarget, InterpolationSpace, LinearRec2020, NonNegativeScalar, OutputColorSpace, Paint,
-    PathCommand, PathContour, PathData, PixelBuffer, PixelExtent, PixelStorage, PositiveScalar,
-    ReadbackRequest, RoundedShadow, ShadowInterior, Stroke, StrokeCap, StrokeJoin, SweepDirection,
-    UnitInterval, VectorPoint, WorkingColor, WorkingPixel,
+    InterpolationSpace, LinearRec2020, NonNegativeScalar, OutputColorSpace, Paint, PathCommand,
+    PathContour, PathData, PixelExtent, PositiveScalar, RoundedShadow, ShadowInterior, Stroke,
+    StrokeCap, StrokeJoin, SweepDirection, UnitInterval, VectorPoint, WorkingColor,
 };
-use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision};
+use lavashell_draw_reference::{
+    HostTarget, PixelBuffer, PixelStorage, ReferenceBackend, ReferencePrecision, f16_channels,
+};
 use std::sync::Arc;
 
 pub(super) const HDR_BOUND: f64 = 0.02;
@@ -529,7 +531,10 @@ fn vulkan_matches_reference_on_fades_that_start_from_below_and_the_isolated_grou
 fn hdr_channels(buffer: &PixelBuffer) -> Vec<[f64; 3]> {
     match buffer.storage() {
         PixelStorage::Rgba16F(pixels) => (pixels.iter())
-            .map(|bits| WorkingPixel::from_f16_bits(*bits).color_channels())
+            .map(|bits| {
+                let [red, green, blue, _alpha] = f16_channels(*bits);
+                [red, green, blue]
+            })
             .collect(),
         PixelStorage::Rgb10A2(pixels) => (pixels.iter())
             .map(|pixel| {
@@ -563,9 +568,9 @@ fn vulkan_hdr_scrgb_and_pq_outputs_match_the_reference() -> Result<(), VulkanTes
         OutputColorSpace::Rec2020PqRgb10A2,
     ] {
         let (_plan, drawn) =
-            with_test_device(|TestDevice { backend, .. }| draw_planned(backend, scene, space))?;
+            with_test_device(|test_device| draw_planned(test_device, scene, space))?;
         let reference = reference_frame(ReferencePrecision::ExactF64, scene, space)?;
-        let error = max_hdr_error(output_of(&drawn)?, output_of(&reference)?);
+        let error = max_hdr_error(&drawn.output, &reference.output);
         assert!(
             error < HDR_BOUND,
             "{space:?} differs from the reference by {error}"
@@ -575,7 +580,7 @@ fn vulkan_hdr_scrgb_and_pq_outputs_match_the_reference() -> Result<(), VulkanTes
 }
 
 #[test]
-fn vulkan_keeps_the_pixels_of_a_host_target_outside_the_damage_and_repaints_the_pixels_inside()
+fn vulkan_keeps_the_pixels_of_a_full_frame_outside_the_damage_of_the_next_and_repaints_the_pixels_inside()
 -> Result<(), VulkanTestFailure> {
     let extent = PixelExtent::new(16, 16)?;
     let mut session = FrameSession::default();
@@ -588,21 +593,29 @@ fn vulkan_keeps_the_pixels_of_a_host_target_outside_the_damage_and_repaints_the_
     draft.set_damage(rect(3.0, 3.0, 13.0, 13.0)?);
     draft.draw(|leaf| leaf.fill_rounded_rect(card, solid(240, 40, 40, 128)));
     let drawn = planner.plan(draft.finish_borrowed())?;
-    let readback = ReadbackRequest::WorkingPixels;
-    let frames = |backend: &mut dyn CanvasBackend<HostTarget>| {
-        let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-        let _held_frame = backend.execute_plan(&mut target, &filled, ReadbackRequest::None)?;
-        let frame = backend.execute_plan(&mut target, &drawn, readback)?;
-        Ok::<_, VulkanTestFailure>(working_of(&frame)?.clone())
-    };
-    let vulkan = with_test_device(|TestDevice { backend, .. }| frames(backend))?;
-    let expected = frames(&mut ReferenceBackend::new(
-        ReferencePrecision::WorkingRgba16F,
-    ))?;
-    let error = max_scaled_working_error(&vulkan, &expected);
+    let vulkan = with_test_device(
+        |TestDevice {
+             device,
+             backend,
+             reader,
+             ..
+         }| {
+            let mut held = HeldTarget::new(device, reader, extent, WORKING_OUTPUT, [0.0; 4])?;
+            let _filled_frame = held.draw(|target| backend.execute_plan(target, &filled))??;
+            let _damaged_frame = held.draw(|target| backend.execute_plan(target, &drawn))??;
+            let working = held.working();
+            held.retire(backend);
+            working
+        },
+    )?;
+    let mut reference = ReferenceBackend::new(ReferencePrecision::WorkingRgba16F);
+    let mut host = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
+    let _filled_frame = reference.execute_plan(&mut host, &filled)?;
+    let _damaged_frame = reference.execute_plan(&mut host, &drawn)?;
+    let error = max_scaled_working_error(&vulkan, host.working());
     assert!(
         error <= WORKING_STEP_PER_WRITE * 2.0,
-        "the drawn host target differs from the reference by {error}"
+        "the drawn render target differs from the reference by {error}"
     );
     assert_ne!(vulkan.pixel(8, 8), vulkan.pixel(1, 1));
     Ok(())

@@ -7,6 +7,7 @@ use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::units::NumberError;
 use lavashell_draw::DrawError;
+use lavashell_draw_reference::PixelBufferError;
 use lavashell_renderer::{FramePlanError, Latch};
 use lavashell_renderer_vulkan::Error as RendererError;
 use lavashell_store::SelectionError;
@@ -33,7 +34,7 @@ pub(crate) enum TestError {
     #[error("the process has used up its image ids")]
     ImageIds,
     #[error("a pixel of the simulated surface could not be read")]
-    ReadPixel(#[source] DrawError),
+    ReadPixel(#[source] PixelBufferError),
     #[error("the painter of a test failed")]
     Painter(#[from] lavashell_renderer::Error),
     #[error("the platform of the AOSP host failed")]

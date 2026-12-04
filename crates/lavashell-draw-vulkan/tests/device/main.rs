@@ -7,6 +7,7 @@ mod copied_regions;
 mod coverage_edge_cases;
 mod coverage_programs;
 mod damage;
+mod device_target;
 mod discarded;
 mod external_images;
 mod frame_slots;
@@ -27,13 +28,15 @@ mod timings;
 mod unaligned_effects;
 
 use ash::vk;
+use device_target::{DrawnFrame, PairedTarget, TargetReader};
 use lavashell_draw::{
-    CanvasBackend, CompletedFrame, CornerRadii, DrawError, ExecutionPlan, FrameDraft, FramePlanner,
-    FrameSceneRef, FrameSession, HostTarget, OutputColorSpace, PixelBuffer, PixelExtent, PixelRect,
-    ProgramRegisteredTwice, ReadbackRequest, RoundedRect, ScalarError, SurfaceBackend,
-    WorkingColor, WorkingImage, select_backend,
+    CanvasBackend, CornerRadii, DrawError, ExecutionPlan, FrameDraft, FramePlanner, FrameSceneRef,
+    FrameSession, OutputColorSpace, PixelExtent, PixelRect, ProgramRegisteredTwice, RoundedRect,
+    ScalarError, SurfaceBackend, WorkingColor, WorkingImage, select_backend,
 };
-use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision, WriteCounts};
+use lavashell_draw_reference::{
+    HostTarget, PixelBuffer, ReferenceBackend, ReferencePrecision, WriteCounts,
+};
 use lavashell_draw_vulkan::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
 use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::enum_with_values;
@@ -70,8 +73,18 @@ enum VulkanTestFailure {
     TestDevice(#[from] TestDeviceError),
     #[error("a test value is outside the integer range of the type it is converted to")]
     IntegerRange(#[from] std::num::TryFromIntError),
-    #[error("the frame does not contain the pixels requested with {0:?}")]
-    MissingPixels(ReadbackRequest),
+    #[error(transparent)]
+    Readback(#[from] lavashell_test_vulkan_readback::ReadbackError),
+    #[error(transparent)]
+    Pixels(#[from] lavashell_draw_reference::PixelBufferError),
+    #[error("the test reads no pixels from a target of the format {0:?}")]
+    NoOutputFormat(lavashell_vulkan::ColorFormat),
+    #[error("the pixels read from the working target are not half floats")]
+    NotWorkingPixels,
+    #[error("the test planned no frames")]
+    NoFrames,
+    #[error("the frame redrew no pixels")]
+    NothingRedrawn,
     #[error("the process has used up its glyph face ids")]
     FaceIdsUsedUp,
     #[error("the test built a glyph run without glyphs")]
@@ -92,6 +105,8 @@ enum VulkanTestFailure {
     Text(#[from] lavashell_draw_text::TextError),
     #[error(transparent)]
     Image(#[from] lavashell_draw_image::ImageFileError),
+    #[error(transparent)]
+    WritePng(#[from] lavashell_draw_reference::PngWriteError),
 }
 
 enum_with_values! {
@@ -116,6 +131,7 @@ struct TestDevice {
     device: Arc<Device>,
     messenger: DebugMessenger,
     backend: VulkanDrawBackend,
+    reader: TargetReader,
 }
 
 static SHARED: Mutex<Option<TestDevice>> = Mutex::new(None);
@@ -148,12 +164,14 @@ impl TestDevice {
         };
         let cache = PipelineCache::new(&device, None)?;
         let backend = VulkanDrawBackend::new(&cache, &programs::registered_programs()?)?;
+        let reader = TargetReader::new(&device)?;
         Ok(Self {
             dual_source,
             render_areas,
             device,
             messenger,
             backend,
+            reader,
         })
     }
 
@@ -251,18 +269,6 @@ fn record(
     draft.finish_borrowed()
 }
 
-fn output_of(frame: &CompletedFrame) -> Result<&PixelBuffer, VulkanTestFailure> {
-    (frame.readback.output()).ok_or(VulkanTestFailure::MissingPixels(
-        ReadbackRequest::OutputPixels,
-    ))
-}
-
-fn working_of(frame: &CompletedFrame) -> Result<&WorkingImage, VulkanTestFailure> {
-    (frame.readback.working()).ok_or(VulkanTestFailure::MissingPixels(
-        ReadbackRequest::WorkingPixels,
-    ))
-}
-
 #[derive(Clone, Copy, Debug)]
 struct WorkingExcess {
     ratio: f64,
@@ -292,23 +298,28 @@ impl Parity {
 }
 
 fn draw_on_target(
-    backend: &mut dyn CanvasBackend<HostTarget>,
-    target: &mut HostTarget,
+    backend: &mut VulkanDrawBackend,
+    target: &mut PairedTarget,
     scene: FrameSceneRef<'_>,
-) -> Result<(ExecutionPlan, CompletedFrame), VulkanTestFailure> {
+) -> Result<(ExecutionPlan, DrawnFrame), VulkanTestFailure> {
     let plan = FramePlanner::default().plan(scene)?;
-    let drawn = backend.execute_plan(target, &plan, ReadbackRequest::WorkingAndOutputPixels)?;
+    let drawn = target.draw(backend, &plan)?;
     Ok((plan, drawn))
 }
 
 fn draw_planned(
-    backend: &mut dyn CanvasBackend<HostTarget>,
+    test_device: &mut TestDevice,
     scene: FrameSceneRef<'_>,
     space: OutputColorSpace,
-) -> Result<(ExecutionPlan, CompletedFrame), VulkanTestFailure> {
-    let mut target = HostTarget::new(scene.extent(), space);
-    let drawn = draw_on_target(backend, &mut target, scene);
-    backend.retire(target.key());
+) -> Result<(ExecutionPlan, DrawnFrame), VulkanTestFailure> {
+    let mut target = PairedTarget::new(
+        &test_device.device,
+        &test_device.reader,
+        scene.extent(),
+        space,
+    )?;
+    let drawn = draw_on_target(&mut test_device.backend, &mut target, scene);
+    target.retire(&mut test_device.backend);
     drawn
 }
 
@@ -316,21 +327,21 @@ fn reference_frame(
     precision: ReferencePrecision,
     scene: FrameSceneRef<'_>,
     space: OutputColorSpace,
-) -> Result<CompletedFrame, VulkanTestFailure> {
+) -> Result<DrawnFrame, VulkanTestFailure> {
     let mut target = HostTarget::new(scene.extent(), space);
     let programs = programs::registered_programs()?;
-    Ok(
-        ReferenceBackend::with_programs(precision, programs).evaluate_direct_oracle(
-            &mut target,
-            scene,
-            ReadbackRequest::WorkingAndOutputPixels,
-        )?,
-    )
+    let completed = ReferenceBackend::with_programs(precision, programs)
+        .evaluate_direct_oracle(&mut target, scene)?;
+    Ok(DrawnFrame {
+        completed,
+        output: target.output().clone(),
+        working: target.working().clone(),
+    })
 }
 
 fn parity_on_target(
     test_device: &mut TestDevice,
-    target: &mut HostTarget,
+    target: &mut PairedTarget,
     scene: FrameSceneRef<'_>,
 ) -> Result<Parity, VulkanTestFailure> {
     let (plan, drawn) = draw_on_target(&mut test_device.backend, target, scene)?;
@@ -340,7 +351,7 @@ fn parity_on_target(
 fn parity_of_drawn(
     scene: FrameSceneRef<'_>,
     plan: &ExecutionPlan,
-    drawn: &CompletedFrame,
+    drawn: &DrawnFrame,
 ) -> Result<Parity, VulkanTestFailure> {
     let exact = reference_frame(ReferencePrecision::ExactF64, scene, PARITY_SPACE)?;
     let toward_zero = reference_frame(
@@ -350,27 +361,24 @@ fn parity_of_drawn(
     )?;
     let stored = reference_frame(ReferencePrecision::WorkingRgba16F, scene, PARITY_SPACE)?;
     Ok(Parity {
-        output_code_steps: code_steps_outside(
-            output_of(drawn)?,
-            output_of(&exact)?,
-            output_of(&toward_zero)?,
-        )?,
-        working: working_excess(
-            working_of(drawn)?,
-            working_of(&stored)?,
-            &WriteCounts::of(plan)?,
-        ),
+        output_code_steps: code_steps_outside(&drawn.output, &exact.output, &toward_zero.output)?,
+        working: working_excess(&drawn.working, &stored.working, &WriteCounts::of(plan)?),
     })
 }
 
 fn on_target<Tested>(
     test_device: &mut TestDevice,
     extent: PixelExtent,
-    test: impl FnOnce(&mut TestDevice, &mut HostTarget) -> Result<Tested, VulkanTestFailure>,
+    test: impl FnOnce(&mut TestDevice, &mut PairedTarget) -> Result<Tested, VulkanTestFailure>,
 ) -> Result<Tested, VulkanTestFailure> {
-    let mut target = HostTarget::new(extent, PARITY_SPACE);
+    let mut target = PairedTarget::new(
+        &test_device.device,
+        &test_device.reader,
+        extent,
+        PARITY_SPACE,
+    )?;
     let tested = test(test_device, &mut target);
-    CanvasBackend::<HostTarget>::retire(&mut test_device.backend, target.key());
+    target.retire(&mut test_device.backend);
     tested
 }
 
@@ -439,12 +447,16 @@ fn max_scaled_working_error(drawn: &WorkingImage, reference: &WorkingImage) -> f
 }
 
 #[test]
-fn store_selects_vulkan_over_reference_by_rank() -> Result<(), VulkanTestFailure> {
+fn store_selects_reference_for_a_host_target_while_a_device_is_offered()
+-> Result<(), VulkanTestFailure> {
     without_shared_test_device(|| {
         let (device, _device_messages) = open_device(Features::default())?;
         let selected =
             select_backend::<dyn CanvasBackend<HostTarget>>(&registered(), &offered(device))?;
-        assert_eq!(selected.name, BACKEND_NAME, "{:?}", selected.passed_over);
+        assert_eq!(
+            selected.name,
+            lavashell_draw_reference::REFERENCE_BACKEND_NAME
+        );
         Ok(())
     })
 }

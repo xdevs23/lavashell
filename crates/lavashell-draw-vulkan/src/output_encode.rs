@@ -10,8 +10,7 @@ use crate::surface_state::{ResidentTarget, TargetImage, created};
 use crate::texture_sets::TextureSet;
 use ash::vk;
 use lavashell_draw::{
-    ColorPrimaries, DrawError, GamutMatrix, OutputColorSpace, OutputEncoding, PixelBuffer,
-    PixelExtent, PixelRange, PixelStorage, Rgb10A2Pixel,
+    ColorPrimaries, DrawError, GamutMatrix, OutputColorSpace, OutputEncoding, PixelRange,
 };
 use lavashell_enum_values::enum_with_values;
 use lavashell_vulkan::{
@@ -146,19 +145,6 @@ pub(crate) fn surface_encoding(format: vk::SurfaceFormatKHR) -> Option<OutputCol
     output_target(ImageFormat::Known(format.format), format.color_space).map(|output| output.space)
 }
 
-fn swap_red_and_blue_fields(packed: u32) -> u32 {
-    (packed & 0xC00F_FC00) | (packed & 0x3FF) << 20 | (packed >> 20) & 0x3FF
-}
-
-fn packed_pixels(bytes: &[u8], unpack: impl Fn(u32) -> u32) -> PixelStorage {
-    let (texels, _partial_texel) = bytes.as_chunks::<4>();
-    PixelStorage::Rgb10A2(
-        (texels.iter())
-            .map(|texel| Rgb10A2Pixel::from_packed(unpack(u32::from_le_bytes(*texel))))
-            .collect(),
-    )
-}
-
 impl OutputTexels {
     pub(crate) const fn format(self) -> ColorFormat {
         match self {
@@ -169,24 +155,6 @@ impl OutputTexels {
             Self::Rgb10A2 => ColorFormat::A2B10G10R10UnormPack32,
             Self::Bgr10A2 => ColorFormat::A2R10G10B10UnormPack32,
             Self::Rgba16F => ColorFormat::R16G16B16A16Sfloat,
-        }
-    }
-
-    fn storage(self, bytes: &[u8]) -> PixelStorage {
-        let (bytes_of_eight_bit, _partial_texel) = bytes.as_chunks::<4>();
-        match self {
-            Self::Rgba8 | Self::Rgba8Srgb => PixelStorage::Rgba8(bytes_of_eight_bit.to_vec()),
-            Self::Bgra8 | Self::Bgra8Srgb => PixelStorage::Rgba8(
-                (bytes_of_eight_bit.iter())
-                    .map(|&[blue, green, red, alpha]| [red, green, blue, alpha])
-                    .collect(),
-            ),
-            Self::Rgb10A2 => packed_pixels(bytes, |packed| packed),
-            Self::Bgr10A2 => packed_pixels(bytes, swap_red_and_blue_fields),
-            Self::Rgba16F => {
-                let (texels, _partial_texel) = bytes.as_chunks::<8>();
-                PixelStorage::Rgba16F(texels.iter().map(|texel| bytemuck::cast(*texel)).collect())
-            }
         }
     }
 }
@@ -248,14 +216,6 @@ impl OutputImage {
             transfer: self.space.encoder_transfer().code(),
             alignment_padding: [0; 3],
         })
-    }
-
-    pub(crate) fn pixels(
-        &self,
-        extent: PixelExtent,
-        bytes: &[u8],
-    ) -> Result<PixelBuffer, DrawError> {
-        PixelBuffer::new(extent, self.texels.storage(bytes))
     }
 }
 

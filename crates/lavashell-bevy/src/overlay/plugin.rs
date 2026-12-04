@@ -22,7 +22,7 @@ use bevy::{
 };
 use lavashell_actor::Latest;
 use lavashell_core::prelude::{PixelScale, PixelSize, ScaledViewport};
-use lavashell_draw::{ReadbackRequest, ThreadCpuClockError, ThreadCpuStamp};
+use lavashell_draw::{ThreadCpuClockError, ThreadCpuStamp};
 use lavashell_error_chain::message_chain;
 use lavashell_renderer::text::TextConfiguration;
 use lavashell_renderer::{
@@ -213,8 +213,7 @@ impl GpuOverlay {
         let replaced_by_the_host = || Ok::<_, Infallible>(SurfaceContents::Outdated);
         let plan = (painter.plan_frame(paint, request, replaced_by_the_host))
             .map_err(Error::OverlayPlan)?;
-        let completed = (gpu.draw(image, color_space, plan, ReadbackRequest::None))
-            .map_err(Error::OverlayDraw)?;
+        let completed = (gpu.draw(image, color_space, plan)).map_err(Error::OverlayDraw)?;
         Ok(OverlayTiming {
             submit: cpu_time_since(started),
             host_flush,

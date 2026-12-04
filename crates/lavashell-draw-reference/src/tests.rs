@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{REFERENCE_BACKEND_NAME, ReferenceBackend, ReferencePrecision, WriteCounts};
+use crate::{
+    HostTarget, PixelBufferError, REFERENCE_BACKEND_NAME, ReferenceBackend, ReferencePrecision,
+    WriteCounts,
+};
 use lavashell_draw::{
-    AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, CompletedFrame,
-    CornerRadii, CornerRadius, DrawError, ExecutionPlan, FillRule, FrameDraft, FramePlanner,
-    FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group,
-    HostTarget, HuePath, InterpolationSpace, OutputColorSpace, Paint, PathCommand, PathContour,
-    PathData, PixelBuffer, PixelExtent, PixelRect, PositiveScalar, ReadbackPixels, ReadbackRequest,
-    RoundedRect, RoundedShadow, ScalarError, ShadowInterior, TimingLabel, UnitInterval,
-    UntimedPasses, VectorPoint, WorkingColor, WorkingImage, register_backend, select_backend,
+    AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, CornerRadii,
+    CornerRadius, DrawError, ExecutionPlan, FillRule, FrameDraft, FramePlanner, FrameSession,
+    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group, HuePath,
+    InterpolationSpace, OutputColorSpace, Paint, PathCommand, PathContour, PathData, PixelExtent,
+    PixelRect, PositiveScalar, RoundedRect, RoundedShadow, ScalarError, ShadowInterior,
+    TimingLabel, UnitInterval, UntimedPasses, VectorPoint, WorkingColor, WorkingImage,
+    register_backend, select_backend,
 };
 use lavashell_store::{ContenderRank, ProbeOutcome, SelectionError, Store};
 use std::sync::Arc;
@@ -28,8 +31,10 @@ enum ReferenceTestFailure {
     Scalar(#[from] ScalarError),
     #[error("the selection did not find a ready backend")]
     Selection(#[from] SelectionError<DrawError>),
-    #[error("the frame does not contain the pixels requested with {0:?}")]
-    MissingPixels(ReadbackRequest),
+    #[error(transparent)]
+    Pixels(#[from] PixelBufferError),
+    #[error("the backend has drawn no root image")]
+    NoRootImage,
     #[error("the plan has no {0}")]
     MissingFromPlan(&'static str),
     #[error("the test has no {0}")]
@@ -45,23 +50,10 @@ fn rounded(edges: [f64; 4], radii: CornerRadii) -> Result<RoundedRect, DrawError
     Ok(RoundedRect::new(rect(min_x, min_y, max_x, max_y)?, radii))
 }
 
-fn output_of(frame: CompletedFrame) -> Result<PixelBuffer, ReferenceTestFailure> {
-    match frame.readback {
-        ReadbackPixels::Output(output) | ReadbackPixels::WorkingAndOutput { output, .. } => {
-            Ok(output)
-        }
-        ReadbackPixels::None | ReadbackPixels::Working(_) => Err(
-            ReferenceTestFailure::MissingPixels(ReadbackRequest::OutputPixels),
-        ),
-    }
-}
-
 fn root_image(backend: &ReferenceBackend) -> Result<&WorkingImage, ReferenceTestFailure> {
     backend
         .root_image()
-        .ok_or(ReferenceTestFailure::MissingPixels(
-            ReadbackRequest::WorkingAndOutputPixels,
-        ))
+        .ok_or(ReferenceTestFailure::NoRootImage)
 }
 
 #[test]
@@ -110,8 +102,8 @@ fn select_backend_returns_the_reference_backend_after_unavailable_and_failed_con
     });
     let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
     let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-    let output =
-        output_of(backend.execute_plan(&mut target, &plan, ReadbackRequest::OutputPixels)?)?;
+    let _drawn_frame = backend.execute_plan(&mut target, &plan)?;
+    let output = target.output();
     let center = output.pixel_rgba8(16, 16)?;
     assert!(
         center[..3]
@@ -220,20 +212,20 @@ fn execute_plan_matches_evaluate_direct_oracle_bit_for_bit() -> Result<(), Refer
     let mut draft = session.begin(extent);
     record_invariance_scene(&mut draft)?;
     let scene = draft.finish_borrowed();
-    let readback = ReadbackRequest::WorkingAndOutputPixels;
 
     let mut oracle = ReferenceBackend::new(ReferencePrecision::ExactF64);
     let mut direct_target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-    let direct = oracle.evaluate_direct_oracle(&mut direct_target, scene, readback)?;
+    let _direct_frame = oracle.evaluate_direct_oracle(&mut direct_target, scene)?;
     let plan = FramePlanner::default().plan(scene)?;
     assert_eq!(plan.metrics().folded_groups, 1);
     assert_eq!(plan.metrics().offscreen_targets, 1);
     let mut planned_backend = ReferenceBackend::new(ReferencePrecision::ExactF64);
     let mut planned_target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-    let planned = planned_backend.execute_plan(&mut planned_target, &plan, readback)?;
+    let _planned_frame = planned_backend.execute_plan(&mut planned_target, &plan)?;
 
     assert_eq!(root_image(&oracle)?, root_image(&planned_backend)?);
-    assert_eq!(direct.readback, planned.readback);
+    assert_eq!(direct_target.working(), planned_target.working());
+    assert_eq!(direct_target.output(), planned_target.output());
     Ok(())
 }
 
@@ -328,8 +320,8 @@ fn partial_repaint_matches_full_repaint_inside_fractional_damage_under_blurs_tra
             draft.set_damage(damage);
         }
         let plan = planner.plan(draft.finish_borrowed())?;
-        let drawn = backend.execute_plan(target, &plan, ReadbackRequest::OutputPixels)?;
-        Ok::<_, ReferenceTestFailure>((plan.scissor(), output_of(drawn)?))
+        let _drawn_frame = backend.execute_plan(target, &plan)?;
+        Ok::<_, ReferenceTestFailure>((plan.scissor(), target.output().clone()))
     };
     let mut full_backend = ReferenceBackend::new(ReferencePrecision::ExactF64);
     let mut full_target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
@@ -407,7 +399,7 @@ fn a_frame_keeps_the_pixels_outside_its_damage_and_repaints_the_pixels_inside_li
         let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
         for plan in plans {
             let mut backend = ReferenceBackend::new(ReferencePrecision::ExactF64);
-            let _drawn_frame = backend.execute_plan(&mut target, plan, ReadbackRequest::None)?;
+            let _drawn_frame = backend.execute_plan(&mut target, plan)?;
         }
         Ok::<_, DrawError>(target.working().clone())
     };
@@ -516,19 +508,17 @@ fn a_frame_asking_for_pass_times_draws_its_pixels_and_returns_the_cpu_as_why_it_
         });
         let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
         let mut target = HostTarget::new(extent, OutputColorSpace::SrgbRgba8);
-        ReferenceBackend::new(ReferencePrecision::ExactF64).execute_plan(
-            &mut target,
-            &plan,
-            ReadbackRequest::OutputPixels,
-        )
+        let frame =
+            ReferenceBackend::new(ReferencePrecision::ExactF64).execute_plan(&mut target, &plan)?;
+        Ok::<_, ReferenceTestFailure>((frame, target.output().clone()))
     };
-    let (timed, untimed) = (draw(true)?, draw(false)?);
+    let ((timed, timed_output), (_untimed_frame, untimed_output)) = (draw(true)?, draw(false)?);
     assert!(matches!(
         timed.timings,
         Err(UntimedPasses::DrawnOnTheCpu {
             backend: REFERENCE_BACKEND_NAME
         })
     ));
-    assert_eq!(output_of(timed)?, output_of(untimed)?);
+    assert_eq!(timed_output, untimed_output);
     Ok(())
 }

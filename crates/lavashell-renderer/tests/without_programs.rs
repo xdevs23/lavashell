@@ -4,10 +4,8 @@ use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::SceneTree;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::{NonNegative, NonNegativeDp};
-use lavashell_draw::{
-    CanvasBackend, ExecutionPlan, HostTarget, OutputColorSpace, PixelExtent, ReadbackRequest,
-};
-use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision};
+use lavashell_draw::{CanvasBackend, ExecutionPlan, OutputColorSpace, PixelExtent};
+use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_renderer::test_error::TestError;
 use lavashell_renderer::test_font::no_system_fonts;
 use lavashell_renderer::test_pixels::{assert_near, premultiplied};
@@ -43,8 +41,8 @@ fn painted(
     let mut plan = ExecutionPlan::empty(extent);
     painter.paint_surface(frame, &mut plan)?;
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
-    let _completed_frame_is_not_needed = ReferenceBackend::new(ReferencePrecision::ExactF64)
-        .execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+    let _completed_frame_is_not_needed =
+        ReferenceBackend::new(ReferencePrecision::ExactF64).execute_plan(&mut target, &plan)?;
     Ok(target)
 }
 

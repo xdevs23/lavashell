@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::buffer::host_buffer;
+use super::host_readback::{HostReadback, read_buffer};
 use super::*;
 use lavashell_enum_values::FlagSet;
 use std::num::{NonZeroU32, NonZeroU64};
@@ -52,12 +53,10 @@ pub(super) fn read_back(
     mut recording: Recording,
     image: &Arc<Image>,
 ) -> Result<Vec<u8>, TestError> {
-    let device = recording.device().clone();
-    let uses = BufferUses::new([BufferUse::TransferDestination]);
-    let buffer = host_buffer(&device, 64, uses, BufferMemoryKind::HostReadback)?;
-    recording.copy_image_to_buffer(image, &buffer, whole()?)?;
+    let readback = HostReadback::new(recording.device(), 64)?;
+    readback.record_image(&mut recording, image, whole()?)?;
     let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
-    Ok(buffer.read(0, 64)?)
+    readback.read()
 }
 
 #[test]
@@ -104,14 +103,13 @@ fn rows_written_into_an_image_from_a_buffer_read_back_into_a_buffer_unchanged()
     let uses = BufferUses::new([BufferUse::TransferSource]);
     let upload = host_buffer(&device, 32, uses, BufferMemoryKind::HostUpload)?;
     upload.write(0, &uploaded)?;
-    let uses = BufferUses::new([BufferUse::TransferDestination]);
-    let readback = host_buffer(&device, 32, uses, BufferMemoryKind::HostReadback)?;
+    let readback = HostReadback::new(&device, 32)?;
     let mut recording = Commands::new(&device)?.record()?;
     recording.discard(&image, vk::ImageLayout::GENERAL)?;
     recording.copy_buffer_to_image(&upload, &image, rows)?;
-    recording.copy_image_to_buffer(&image, &readback, rows)?;
+    readback.record_image(&mut recording, &image, rows)?;
     let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
-    assert_eq!(readback.read(0, 32)?, uploaded);
+    assert_eq!(readback.read()?, uploaded);
     Ok(())
 }
 
@@ -124,17 +122,16 @@ fn one_channel_rows_from_two_offsets_of_one_buffer_land_where_each_copy_names()
     let uses = BufferUses::new([BufferUse::TransferSource]);
     let upload = host_buffer(&device, 12, uses, BufferMemoryKind::HostUpload)?;
     upload.write(0, &uploaded)?;
-    let uses = BufferUses::new([BufferUse::TransferDestination]);
-    let readback = host_buffer(&device, 16, uses, BufferMemoryKind::HostReadback)?;
+    let readback = HostReadback::new(&device, 16)?;
     let mut recording = Commands::new(&device)?.record()?;
     recording.discard(&image, vk::ImageLayout::GENERAL)?;
     recording.clear(&image, vk::ClearColorValue::default())?;
     recording.copy_buffer_range_to_image(&upload, 0, &image, region(0, 0, 4, 1)?)?;
     recording.copy_buffer_range_to_image(&upload, 4, &image, region(1, 2, 2, 2)?)?;
-    recording.copy_image_to_buffer(&image, &readback, whole()?)?;
+    readback.record_image(&mut recording, &image, whole()?)?;
     let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
     let expected = [[1, 2, 3, 4], [0; 4], [0, 5, 6, 0], [0, 7, 8, 0]].concat();
-    assert_eq!(readback.read(0, 16)?, expected);
+    assert_eq!(readback.read()?, expected);
     Ok(())
 }
 
@@ -233,7 +230,7 @@ fn a_buffer_copy_moves_each_range_to_its_destination_offset() -> Result<(), Test
     )?;
     let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
     assert_eq!(
-        destination.read(0, 16)?,
+        read_buffer(&device, &destination, 16)?,
         [0, 0, 9, 10, 11, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4]
     );
     Ok(())
@@ -254,7 +251,7 @@ fn a_buffer_copy_reads_what_an_earlier_copy_wrote_into_its_source() -> Result<()
     recording.copy_buffer(&first, &second, &[range_copy(0, 0, 16)?])?;
     recording.copy_buffer(&second, &third, &[range_copy(4, 0, 4)?])?;
     let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
-    assert_eq!(third.read(0, 4)?, [5, 6, 7, 8]);
+    assert_eq!(read_buffer(&device, &third, 4)?, [5, 6, 7, 8]);
     Ok(())
 }
 
@@ -271,7 +268,7 @@ fn bytes_copied_through_a_device_local_buffer_read_back_unchanged() -> Result<()
     recording.copy_buffer(&upload, &resident, &[range_copy(0, 0, 16)?])?;
     recording.copy_buffer(&resident, &readback, &[range_copy(0, 0, 16)?])?;
     let _commands: Commands = recording.finish()?.submit()?.reclaim()?;
-    assert_eq!(readback.read(0, 16)?, bytes);
+    assert_eq!(read_buffer(&device, &readback, 16)?, bytes);
     Ok(())
 }
 

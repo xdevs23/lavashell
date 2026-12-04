@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{ReferenceTestFailure, rect, rounded};
-use crate::{ReferenceBackend, ReferencePrecision};
+use crate::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_draw::{
-    BackdropBlur, BlurEdgeMode, CornerRadii, FrameSession, HostTarget, OutputColorSpace, Paint,
-    PixelExtent, PixelRect, PositiveScalar, ReadbackRequest, WorkingColor,
+    BackdropBlur, BlurEdgeMode, CornerRadii, FrameSession, OutputColorSpace, Paint, PixelExtent,
+    PixelRect, PositiveScalar, WorkingColor,
 };
 
 fn evaluate_card_under_a_backdrop(
@@ -32,8 +32,7 @@ fn evaluate_card_under_a_backdrop(
         );
         leaf.backdrop_blur(frost);
     });
-    let _oracle_frame =
-        oracle.evaluate_direct_oracle(target, draft.finish_borrowed(), ReadbackRequest::None)?;
+    let _oracle_frame = oracle.evaluate_direct_oracle(target, draft.finish_borrowed())?;
     Ok(())
 }
 

@@ -51,6 +51,8 @@ enum TestError {
     #[error(transparent)]
     Image(#[from] lavashell_draw_image::ImageFileError),
     #[error(transparent)]
+    WritePng(#[from] lavashell_draw_reference::PngWriteError),
+    #[error(transparent)]
     Draw(#[from] lavashell_draw::DrawError),
     #[error(transparent)]
     Scalar(#[from] lavashell_draw::ScalarError),

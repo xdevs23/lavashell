@@ -52,12 +52,6 @@ pub enum ImageFileError {
     WorkingColor {
         source: DrawError,
     },
-    OutputCode {
-        value: f64,
-    },
-    WritePng {
-        source: png::EncodingError,
-    },
 }
 
 impl fmt::Display for ImageFileError {
@@ -127,13 +121,6 @@ impl fmt::Display for ImageFileError {
                     "a color of the image lies outside the working color range"
                 )
             }
-            Self::OutputCode { value } => {
-                write!(
-                    f,
-                    "the encoded value {value} has no sample code of the PNG image"
-                )
-            }
-            Self::WritePng { .. } => write!(f, "cannot write the PNG image"),
         }
     }
 }
@@ -149,15 +136,13 @@ impl error::Error for ImageFileError {
             Self::ReadProfile { source }
             | Self::ConvertProfile { source }
             | Self::UnsupportedCodePoints { source, .. } => Some(source),
-            Self::WritePng { source } => Some(source),
             Self::UnknownFormat
             | Self::MissingJpegHeader
             | Self::UnsupportedPngLayout(_)
             | Self::SampleCountOverflow { .. }
             | Self::DeclaredSize { .. }
             | Self::TooManyPixels { .. }
-            | Self::NarrowRangeCodePoints
-            | Self::OutputCode { .. } => None,
+            | Self::NarrowRangeCodePoints => None,
         }
     }
 }

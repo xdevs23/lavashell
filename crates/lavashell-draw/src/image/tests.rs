@@ -72,10 +72,11 @@ fn values_across_the_half_range() -> Vec<f64> {
 fn written_f16_texels_round_every_channel_as_one_pixel_rounds_its_own()
 -> Result<(), ImageTestFailure> {
     let image = row_of(&values_across_the_half_range())?;
+    let single = PixelExtent::new(1, 1)?;
     let one_by_one = (image.pixels().iter())
-        .map(|pixel| pixel.to_f16_bits())
-        .collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(f16_texels(&image)?, one_by_one);
+        .map(|pixel| f16_texels(&WorkingImage::from_pixels(single, vec![*pixel])?))
+        .collect::<Result<Vec<_>, DrawError>>()?;
+    assert_eq!(f16_texels(&image)?, one_by_one.concat());
     Ok(())
 }
 

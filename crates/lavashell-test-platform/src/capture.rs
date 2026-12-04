@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::host_renderer::HostFrameControl;
 use crate::{Error, RecordedFrame, RenderCpuTime};
 use lavashell_actor::{Merge, MergeEffect, Sender};
 use lavashell_core::frame::{FrameTime, ThreadCpuClockError, ThreadCpuStamp};
 use lavashell_core::surface::SurfaceId;
-use lavashell_draw::{OutputColorSpace, ReadbackPixels, ReadbackRequest, WorkingImage};
-use lavashell_draw_image::encode_png;
+use lavashell_draw::{OutputColorSpace, WorkingImage};
+use lavashell_draw_reference::encode_png;
 use lavashell_platform::{FrameOutcome, PresentFrame, SurfaceControl};
 use std::sync::Arc;
 use std::time::Duration;
@@ -79,39 +80,12 @@ impl ShownFrame {
     }
 }
 
-impl CaptureMode {
-    const fn readback(self) -> ReadbackRequest {
-        match self {
-            Self::WithoutPixels => ReadbackRequest::None,
-            Self::WithPixels => ReadbackRequest::WorkingPixels,
-        }
-    }
-}
-
 impl SurfaceControl for FrameCapture {
     type Error = Error;
     type Message = CaptureMode;
 
     fn receive(&mut self, mode: CaptureMode) {
         self.mode = mode;
-    }
-
-    fn readback(&self) -> ReadbackRequest {
-        self.mode.readback()
-    }
-
-    fn painted(&mut self, frame: &PresentFrame, pixels: &ReadbackPixels) -> Result<(), Error> {
-        let surface = self.surface;
-        let readback = ThreadCpuStamp::now();
-        let pixels = pixels.working().cloned().map(Arc::new);
-        let readback_cpu = (readback.and_then(ThreadCpuStamp::elapsed))
-            .map_err(|source| Error::ReadReadbackCpuClock { surface, source })?;
-        self.painted = Some(PaintedFrame {
-            time: frame.time,
-            pixels,
-            readback_cpu,
-        });
-        Ok(())
     }
 
     fn after_present(&mut self, outcome: FrameOutcome) {
@@ -129,6 +103,25 @@ impl SurfaceControl for FrameCapture {
                 readback_cpu: frame.readback_cpu,
             });
         }
+    }
+}
+
+impl HostFrameControl for FrameCapture {
+    fn painted(&mut self, frame: &PresentFrame, working: &WorkingImage) -> Result<(), Error> {
+        let surface = self.surface;
+        let readback = ThreadCpuStamp::now();
+        let pixels = match self.mode {
+            CaptureMode::WithoutPixels => None,
+            CaptureMode::WithPixels => Some(Arc::new(working.clone())),
+        };
+        let readback_cpu = (readback.and_then(ThreadCpuStamp::elapsed))
+            .map_err(|source| Error::ReadReadbackCpuClock { surface, source })?;
+        self.painted = Some(PaintedFrame {
+            time: frame.time,
+            pixels,
+            readback_cpu,
+        });
+        Ok(())
     }
 }
 

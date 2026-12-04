@@ -175,7 +175,7 @@ impl Recording {
         image: &impl RecordableImage,
         to: ImageState,
     ) -> Result<(), Error> {
-        self.access(image.recorded_image().image(), to, None)
+        self.access(image.recorded_image().image(), to, Access::Nothing)
     }
 
     pub fn clear(
@@ -186,7 +186,7 @@ impl Recording {
         let image = image.recorded_image().image();
         image.require_usage(vk::ImageUsageFlags::TRANSFER_DST)?;
         let to = transition::transfer_destination(self.images.state(image)?.state);
-        self.access(image, to, Some(Access::Write))?;
+        self.access(image, to, Access::Write)?;
         let device = self.commands.device().ash();
         let buffer = self.commands.buffer;
         let ranges = [Image::subresources()];
@@ -199,12 +199,7 @@ impl Recording {
         Ok(())
     }
 
-    fn access(
-        &mut self,
-        image: &Arc<Image>,
-        to: ImageState,
-        access: Option<Access>,
-    ) -> Result<(), Error> {
+    fn access(&mut self, image: &Arc<Image>, to: ImageState, access: Access) -> Result<(), Error> {
         let from = self.images.state(image)?;
         let family = self.commands.device().queue_family();
         let (barriers, accessed) = transition::barriers(from, to, access, family)?;

@@ -156,7 +156,7 @@ impl Recording {
         buffer.require_use(BufferUse::TransferSource)?;
         let copied = buffer_image_copy(image, buffer, buffer_offset, region)?;
         let written = transition::transfer_destination(self.images.state(image)?.state);
-        self.access(image, written, Some(Access::Write))?;
+        self.access(image, written, Access::Write)?;
         // SAFETY: ash 0.38 offers vkCmdCopyBufferToImage only as an unsafe function. The command buffer is recording
         // outside a render pass. The image and the buffer belong to its device. The image has the transfer destination
         // usage and is in the layout that the access step above brought it to. The buffer has the transfer source use,
@@ -264,61 +264,6 @@ impl Recording {
                 &[],
             );
         }
-    }
-
-    pub fn copy_image_to_buffer(
-        &mut self,
-        image: &impl RecordableImage,
-        buffer: &Arc<Buffer>,
-        region: CopyRegion,
-    ) -> Result<(), Error> {
-        let image = image.recorded_image().image();
-        self.commands
-            .device()
-            .require_same_device(buffer.device())?;
-        image.require_usage(vk::ImageUsageFlags::TRANSFER_SRC)?;
-        buffer.require_use(BufferUse::TransferDestination)?;
-        let region = buffer_image_copy(image, buffer, 0, region)?;
-        let read = transition::transfer_source(self.images.state(image)?.state);
-        self.access(image, read, Some(Access::Read))?;
-        let device = self.commands.device().ash();
-        let commands = self.commands.buffer;
-        // SAFETY: ash 0.38 offers vkCmdCopyImageToBuffer only as an unsafe function. The command buffer is recording
-        // outside a render pass. The image and the buffer belong to its device. The image has the transfer source usage
-        // and is in the layout that the access step above brought it to. The buffer has the transfer destination use,
-        // and the region fits in the image and its texels fit in the buffer. The recording has an `Arc` of both until its submission completes.
-        unsafe {
-            device.cmd_copy_image_to_buffer(
-                commands,
-                image.handle(),
-                read.layout,
-                buffer.handle(),
-                &[region],
-            );
-        }
-        let barrier = vk::BufferMemoryBarrier::default()
-            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-            .dst_access_mask(vk::AccessFlags::HOST_READ)
-            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .buffer(buffer.handle())
-            .size(vk::WHOLE_SIZE);
-        // SAFETY: ash 0.38 offers vkCmdPipelineBarrier only as an unsafe function. The command buffer is recording
-        // outside a render pass, and the buffer belongs to its device. The barrier makes the copy above visible to
-        // reads of the host.
-        unsafe {
-            device.cmd_pipeline_barrier(
-                commands,
-                vk::PipelineStageFlags::TRANSFER,
-                vk::PipelineStageFlags::HOST,
-                vk::DependencyFlags::empty(),
-                &[],
-                &[barrier],
-                &[],
-            );
-        }
-        self.buffers.push(buffer.clone());
-        Ok(())
     }
 }
 

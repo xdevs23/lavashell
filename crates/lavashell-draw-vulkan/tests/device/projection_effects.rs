@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::device_target::HeldTarget;
 use super::frame_slots::PRESENTED_OUTPUT;
-use super::render_target::held_render_target;
 use super::{TestDevice, VulkanTestFailure, rounded, with_test_device};
 use lavashell_draw::{
     BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, DestinationBlur, DrawError,
     ExecutionPlan, FramePlanner, FrameSession, GradientExtend, GradientKind, GradientSpec,
     GradientStop, GradientStops, Group, InterpolationSpace, LeafDraft, NonNegativeScalar, Paint,
-    PixelExtent, PositiveScalar, ProgramCall, ReadbackRequest, RoundedBox, RoundedRect,
-    TimingLabel, UnitInterval, VectorPoint, WorkingColor,
+    PixelExtent, PositiveScalar, ProgramCall, RoundedBox, RoundedRect, TimingLabel, UnitInterval,
+    VectorPoint, WorkingColor,
 };
 use lavashell_draw_glass::{Optics, RoundedLens};
 use std::sync::Arc;
@@ -197,15 +197,18 @@ fn frames_of_glass_card_and_glow_blurs_drawn_without_waiting_draw_without_report
         .collect::<Result<Vec<_>, _>>()?;
     with_test_device(
         |TestDevice {
-             device, backend, ..
+             device,
+             backend,
+             reader,
+             ..
          }| {
             let extent = PixelExtent::new(1280, 720)?;
-            let mut target = held_render_target(device, extent, PRESENTED_OUTPUT, [0.0; 4])?;
+            let mut held = HeldTarget::new(device, reader, extent, PRESENTED_OUTPUT, [0.0; 4])?;
             for plan in plans.iter().cycle().take(3 * plans.len()) {
-                let _frame_in_flight =
-                    backend.execute_plan(&mut target, plan, ReadbackRequest::None)?;
+                let _frame_in_flight = held.draw(|target| backend.execute_plan(target, plan))??;
             }
             device.wait_idle()?;
+            held.retire(backend);
             Ok(())
         },
     )

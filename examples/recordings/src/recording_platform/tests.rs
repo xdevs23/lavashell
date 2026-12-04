@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{FrameInterval, RecordedFrame, RecordingPlatform};
 use lavashell_core::prelude::{Color, Density, DpExt, Modifier, Ui, constant};
-use lavashell_draw::{OutputColorSpace, OutputEncoding, WorkingImage};
+use lavashell_draw::{OutputColorSpace, WorkingImage};
 use lavashell_draw_image::{EncodedImage, ImageFileError, LargestImage};
+use lavashell_draw_reference::HostOutputEncoder;
 use lavashell_runtime::window::Window;
 use lavashell_runtime::{App, RunError, SetupError, run};
 use lavashell_test_platform::{Error, HostScript, PacedLinks, ScriptedSetup, registered_store};
@@ -49,8 +50,8 @@ fn decoded(frame: &RecordedFrame) -> Result<WorkingImage, ImageFileError> {
 fn codes_in_the_middle(frame: &RecordedFrame) -> Result<[f64; 3], ImageFileError> {
     let pixels = decoded(frame)?;
     let (x, y) = (pixels.extent().width() / 2, pixels.extent().height() / 2);
-    let [red, green, blue, _alpha] =
-        OutputEncoding::new(OutputColorSpace::SrgbRgba8).encode_straight_pixel(pixels.pixel(x, y));
+    let [red, green, blue, _alpha] = HostOutputEncoder::new(OutputColorSpace::SrgbRgba8)
+        .encode_straight_pixel(pixels.pixel(x, y));
     Ok([red, green, blue].map(|encoded| encoded * f64::from(u8::MAX)))
 }
 

@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::device_target::{DrawnFrame, PairedTarget};
 use super::parity::solid;
 use super::{
-    PARITY_SPACE, TestDevice, VulkanTestFailure, draw_planned, output_of, parity_of_drawn,
-    programs, rect, rounded, with_test_device, working_of,
+    PARITY_SPACE, TestDevice, VulkanTestFailure, draw_planned, parity_of_drawn, programs, rect,
+    rounded, with_test_device,
 };
 use lavashell_draw::{
-    AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, CompletedFrame,
-    DestinationBlur, DrawError, FrameDraft, FramePlanner, FrameSession, Group, HostTarget,
-    LeafDraft, NonNegativeScalar, OutputColorSpace, Paint, PixelExtent, PixelRect, PositiveScalar,
-    ProgramCall, ReadbackRequest, RoundedBox, RoundedRect, UnitInterval, WorkingColor,
+    AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, DestinationBlur,
+    DrawError, ExecutionPlan, FrameDraft, FramePlanner, FrameSession, Group, LeafDraft,
+    NonNegativeScalar, OutputColorSpace, Paint, PixelExtent, PixelRect, PositiveScalar,
+    ProgramCall, RoundedBox, RoundedRect, UnitInterval, WorkingColor,
 };
 use lavashell_draw_glass::{Optics, RoundedLens};
-use lavashell_draw_reference::{ReferenceBackend, ReferencePrecision};
+use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 
 #[derive(Clone, Copy, Debug)]
 struct Shown {
@@ -242,14 +243,75 @@ fn frames() -> Result<Vec<LockscreenFrame>, DrawError> {
 
 pub(super) struct Drawn {
     pub(super) redrawn: Option<PixelRect>,
-    pub(super) frame: CompletedFrame,
+    pub(super) frame: DrawnFrame,
 }
 
-fn draw_frame(
-    backend: &mut dyn CanvasBackend<HostTarget>,
+const LOCKSCREEN_SPACE: OutputColorSpace = OutputColorSpace::SrgbRgba8;
+
+trait LockscreenPainter {
+    type Target;
+
+    fn open_target(&mut self) -> Result<Self::Target, VulkanTestFailure>;
+
+    fn draw(
+        &mut self,
+        target: &mut Self::Target,
+        plan: &ExecutionPlan,
+    ) -> Result<DrawnFrame, VulkanTestFailure>;
+
+    fn retire(&mut self, target: Self::Target);
+}
+
+impl LockscreenPainter for TestDevice {
+    type Target = PairedTarget;
+
+    fn open_target(&mut self) -> Result<PairedTarget, VulkanTestFailure> {
+        PairedTarget::new(&self.device, &self.reader, extent()?, LOCKSCREEN_SPACE)
+    }
+
+    fn draw(
+        &mut self,
+        target: &mut PairedTarget,
+        plan: &ExecutionPlan,
+    ) -> Result<DrawnFrame, VulkanTestFailure> {
+        target.draw(&mut self.backend, plan)
+    }
+
+    fn retire(&mut self, target: PairedTarget) {
+        target.retire(&mut self.backend);
+    }
+}
+
+impl LockscreenPainter for ReferenceBackend {
+    type Target = HostTarget;
+
+    fn open_target(&mut self) -> Result<HostTarget, VulkanTestFailure> {
+        Ok(HostTarget::new(extent()?, LOCKSCREEN_SPACE))
+    }
+
+    fn draw(
+        &mut self,
+        target: &mut HostTarget,
+        plan: &ExecutionPlan,
+    ) -> Result<DrawnFrame, VulkanTestFailure> {
+        let completed = self.execute_plan(target, plan)?;
+        Ok(DrawnFrame {
+            completed,
+            output: target.output().clone(),
+            working: target.working().clone(),
+        })
+    }
+
+    fn retire(&mut self, target: HostTarget) {
+        CanvasBackend::<HostTarget>::retire(self, target.key());
+    }
+}
+
+fn draw_frame<Painter: LockscreenPainter>(
+    painter: &mut Painter,
     lockscreen: &Lockscreen,
     planner: &mut FramePlanner,
-    target: &mut HostTarget,
+    target: &mut Painter::Target,
     shown: Shown,
     damage: Option<PixelRect>,
 ) -> Result<Drawn, VulkanTestFailure> {
@@ -260,7 +322,7 @@ fn draw_frame(
         draft.set_damage(damage);
     }
     let plan = planner.plan(draft.finish_borrowed())?;
-    let frame = backend.execute_plan(target, &plan, ReadbackRequest::WorkingAndOutputPixels)?;
+    let frame = painter.draw(target, &plan)?;
     Ok(Drawn {
         redrawn: plan.scissor(),
         frame,
@@ -268,16 +330,16 @@ fn draw_frame(
 }
 
 fn draw_repainted_frames(
-    backend: &mut dyn CanvasBackend<HostTarget>,
+    painter: &mut impl LockscreenPainter,
     frames: &[LockscreenFrame],
 ) -> Result<Vec<Drawn>, VulkanTestFailure> {
     let lockscreen = Lockscreen::new()?;
     let mut planner = FramePlanner::default();
-    let mut target = HostTarget::new(extent()?, OutputColorSpace::SrgbRgba8);
+    let mut target = painter.open_target()?;
     let drawn = (frames.iter())
         .map(|frame| {
             draw_frame(
-                backend,
+                painter,
                 &lockscreen,
                 &mut planner,
                 &mut target,
@@ -286,27 +348,27 @@ fn draw_repainted_frames(
             )
         })
         .collect();
-    backend.retire(target.key());
+    painter.retire(target);
     drawn
 }
 
 fn draw_fresh_frames(
-    backend: &mut dyn CanvasBackend<HostTarget>,
+    painter: &mut impl LockscreenPainter,
     frames: &[LockscreenFrame],
 ) -> Result<Vec<Drawn>, VulkanTestFailure> {
     let lockscreen = Lockscreen::new()?;
     (frames.iter())
         .map(|frame| {
-            let mut target = HostTarget::new(extent()?, OutputColorSpace::SrgbRgba8);
+            let mut target = painter.open_target()?;
             let drawn = draw_frame(
-                backend,
+                painter,
                 &lockscreen,
                 &mut FramePlanner::default(),
                 &mut target,
                 frame.shown,
                 None,
             );
-            backend.retire(target.key());
+            painter.retire(target);
             drawn
         })
         .collect()
@@ -318,17 +380,13 @@ pub(super) fn assert_repainted_like_fresh(
 ) -> Result<(), VulkanTestFailure> {
     for (at, (repainted, fresh)) in repainted.iter().zip(fresh).enumerate() {
         assert_eq!(
-            output_of(&repainted.frame)?,
-            output_of(&fresh.frame)?,
+            repainted.frame.output, fresh.frame.output,
             "output of frame {at}"
         );
-        let (repainted_working, fresh_working) =
-            (working_of(&repainted.frame)?, working_of(&fresh.frame)?);
+        let (repainted_working, fresh_working) = (&repainted.frame.working, &fresh.frame.working);
         let redrawn = (repainted.redrawn)
             .and_then(|redrawn| redrawn.pixel_range(fresh_working.extent()))
-            .ok_or(VulkanTestFailure::MissingPixels(
-                ReadbackRequest::WorkingPixels,
-            ))?;
+            .ok_or(VulkanTestFailure::NothingRedrawn)?;
         for (x, y) in redrawn.pixels() {
             assert_eq!(
                 repainted_working.pixel(x, y),
@@ -348,9 +406,7 @@ fn assert_carets_redraw_a_small_region(
     let caret = caret()?;
     for (drawn, frame) in repainted.iter().zip(frames) {
         if frame.damage == Some(caret) {
-            let redrawn = drawn.redrawn.ok_or(VulkanTestFailure::MissingPixels(
-                ReadbackRequest::WorkingPixels,
-            ))?;
+            let redrawn = drawn.redrawn.ok_or(VulkanTestFailure::NothingRedrawn)?;
             assert_ne!(redrawn, whole);
             assert_eq!(redrawn.union(caret), redrawn);
         }
@@ -362,10 +418,10 @@ fn assert_carets_redraw_a_small_region(
 fn vulkan_frames_repainted_inside_their_damage_over_backdrops_and_glass_match_fresh_frames()
 -> Result<(), VulkanTestFailure> {
     let frames = frames()?;
-    let (repainted, fresh) = with_test_device(|TestDevice { backend, .. }| {
+    let (repainted, fresh) = with_test_device(|test_device| {
         Ok((
-            draw_repainted_frames(backend, &frames)?,
-            draw_fresh_frames(backend, &frames)?,
+            draw_repainted_frames(test_device, &frames)?,
+            draw_fresh_frames(test_device, &frames)?,
         ))
     })?;
     assert_repainted_like_fresh(&repainted, &fresh)?;
@@ -402,13 +458,13 @@ fn rgba16f_reference_frames_repainted_inside_their_damage_over_backdrops_and_gla
 fn vulkan_matches_reference_on_each_frame_of_the_lockscreen() -> Result<(), VulkanTestFailure> {
     let extent = extent()?;
     let lockscreen = Lockscreen::new()?;
-    with_test_device(|TestDevice { backend, .. }| {
+    with_test_device(|test_device| {
         for LockscreenFrame { shown, .. } in frames()? {
             let mut session = FrameSession::default();
             let mut draft = session.begin(extent);
             lockscreen.record(&mut draft, shown)?;
             let scene = draft.finish_borrowed();
-            let (plan, drawn) = draw_planned(backend, scene, PARITY_SPACE)?;
+            let (plan, drawn) = draw_planned(test_device, scene, PARITY_SPACE)?;
             parity_of_drawn(scene, &plan, &drawn)?
                 .assert_within_bounds(&format!("lockscreen {shown:?}"));
         }
@@ -440,10 +496,10 @@ fn record_frosted_fade(draft: &mut FrameDraft<'_>, ticker_shade: u8) -> Result<(
     Ok(())
 }
 
-fn draw_frosted_fade(
-    backend: &mut dyn CanvasBackend<HostTarget>,
+fn draw_frosted_fade<Painter: LockscreenPainter>(
+    painter: &mut Painter,
     planner: &mut FramePlanner,
-    target: &mut HostTarget,
+    target: &mut Painter::Target,
     ticker_shade: u8,
     damage: Option<PixelRect>,
 ) -> Result<Drawn, VulkanTestFailure> {
@@ -454,7 +510,7 @@ fn draw_frosted_fade(
         draft.set_damage(damage);
     }
     let plan = planner.plan(draft.finish_borrowed())?;
-    let frame = backend.execute_plan(target, &plan, ReadbackRequest::WorkingAndOutputPixels)?;
+    let frame = painter.draw(target, &plan)?;
     Ok(Drawn {
         redrawn: plan.scissor(),
         frame,
@@ -464,33 +520,33 @@ fn draw_frosted_fade(
 const TICKER_SHADES: [u8; 2] = [40, 220];
 
 fn repaint_frosted_fade(
-    backend: &mut dyn CanvasBackend<HostTarget>,
+    painter: &mut impl LockscreenPainter,
 ) -> Result<Vec<Drawn>, VulkanTestFailure> {
     let mut planner = FramePlanner::default();
-    let mut target = HostTarget::new(extent()?, OutputColorSpace::SrgbRgba8);
+    let mut target = painter.open_target()?;
     let [first, damaged] = TICKER_SHADES;
     let repainted = [(first, None), (damaged, Some(ticker()?))]
         .into_iter()
-        .map(|(shade, damage)| draw_frosted_fade(backend, &mut planner, &mut target, shade, damage))
+        .map(|(shade, damage)| draw_frosted_fade(painter, &mut planner, &mut target, shade, damage))
         .collect();
-    backend.retire(target.key());
+    painter.retire(target);
     repainted
 }
 
 fn draw_fresh_frosted_fades(
-    backend: &mut dyn CanvasBackend<HostTarget>,
+    painter: &mut impl LockscreenPainter,
 ) -> Result<Vec<Drawn>, VulkanTestFailure> {
     (TICKER_SHADES.into_iter())
         .map(|shade| {
-            let mut target = HostTarget::new(extent()?, OutputColorSpace::SrgbRgba8);
+            let mut target = painter.open_target()?;
             let drawn = draw_frosted_fade(
-                backend,
+                painter,
                 &mut FramePlanner::default(),
                 &mut target,
                 shade,
                 None,
             );
-            backend.retire(target.key());
+            painter.retire(target);
             drawn
         })
         .collect()
@@ -499,10 +555,10 @@ fn draw_fresh_frosted_fades(
 #[test]
 fn vulkan_repaints_a_damaged_fade_whose_backdrop_reach_passes_the_damage_like_a_fresh_frame()
 -> Result<(), VulkanTestFailure> {
-    let (repainted, fresh) = with_test_device(|TestDevice { backend, .. }| {
+    let (repainted, fresh) = with_test_device(|test_device| {
         Ok((
-            repaint_frosted_fade(backend)?,
-            draw_fresh_frosted_fades(backend)?,
+            repaint_frosted_fade(test_device)?,
+            draw_fresh_frosted_fades(test_device)?,
         ))
     })?;
     assert_eq!(repainted[1].redrawn, Some(ticker()?));

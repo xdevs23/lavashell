@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::device_target::PairedTarget;
 use super::{
-    VulkanTestFailure, output_of, parity_of_drawn, parity_with_reference, record, rect,
-    with_test_device, working_of,
+    TestDevice, VulkanTestFailure, parity_of_drawn, parity_with_reference, record, rect,
+    with_test_device,
 };
 use lavashell_draw::{
-    AffineTransform, CanvasBackend, FramePlanner, FrameSession, HostTarget, ImageBrush,
-    ImageHandle, ImageSampling, ImageSource, OutputColorSpace, PixelExtent, PixelRect,
-    ReadbackRequest, WorkingImage, WorkingPixel,
+    AffineTransform, FramePlanner, FrameSession, ImageBrush, ImageHandle, ImageSampling,
+    ImageSource, OutputColorSpace, PixelExtent, PixelRect, WorkingImage, WorkingPixel,
 };
 use std::sync::Arc;
 
@@ -159,28 +159,36 @@ fn two_surfaces_of_one_device_draw_a_shared_image_like_the_reference_and_keep_it
         draft.draw(|leaf| brushes.into_iter().for_each(|brush| leaf.draw_image(brush)));
     });
     let plan = FramePlanner::default().plan(scene)?;
-    with_test_device(|test_device| {
-        let backend: &mut dyn CanvasBackend<HostTarget> = &mut test_device.backend;
-        let space = OutputColorSpace::SrgbRgba8;
-        let request = ReadbackRequest::WorkingAndOutputPixels;
-        let mut first = HostTarget::new(scene.extent(), space);
-        let mut second = HostTarget::new(scene.extent(), space);
-        let uploading = backend.execute_plan(&mut first, &plan, request);
-        let sharing = backend.execute_plan(&mut second, &plan, request);
-        backend.retire(first.key());
-        let remaining = backend.execute_plan(&mut second, &plan, request);
-        backend.retire(second.key());
-        let (uploading, sharing, remaining) = (uploading?, sharing?, remaining?);
-        assert!(sharing.metrics.uploaded_bytes < uploading.metrics.uploaded_bytes);
-        assert_eq!(
-            remaining.metrics.uploaded_bytes,
-            sharing.metrics.uploaded_bytes
-        );
-        for drawn in [&sharing, &remaining] {
-            assert_eq!(working_of(drawn)?, working_of(&uploading)?);
-            assert_eq!(output_of(drawn)?, output_of(&uploading)?);
-        }
-        parity_of_drawn(scene, &plan, &uploading)?.assert_within_bounds("shared image");
-        Ok(())
-    })
+    with_test_device(
+        |TestDevice {
+             device,
+             backend,
+             reader,
+             ..
+         }| {
+            let space = OutputColorSpace::SrgbRgba8;
+            let mut first = PairedTarget::new(device, reader, scene.extent(), space)?;
+            let mut second = PairedTarget::new(device, reader, scene.extent(), space)?;
+            let uploading = first.draw(backend, &plan);
+            let sharing = second.draw(backend, &plan);
+            first.retire(backend);
+            let remaining = second.draw(backend, &plan);
+            second.retire(backend);
+            let (uploading, sharing, remaining) = (uploading?, sharing?, remaining?);
+            assert!(
+                sharing.completed.metrics.uploaded_bytes
+                    < uploading.completed.metrics.uploaded_bytes
+            );
+            assert_eq!(
+                remaining.completed.metrics.uploaded_bytes,
+                sharing.completed.metrics.uploaded_bytes
+            );
+            for drawn in [&sharing, &remaining] {
+                assert_eq!(drawn.working, uploading.working);
+                assert_eq!(drawn.output, uploading.output);
+            }
+            parity_of_drawn(scene, &plan, &uploading)?.assert_within_bounds("shared image");
+            Ok(())
+        },
+    )
 }

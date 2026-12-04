@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{ReferenceTestFailure, root_image, rounded};
-use crate::{ReferenceBackend, ReferencePrecision};
+use crate::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_draw::{
     AffineTransform, BackdropBlur, BlurEdgeMode, CanvasBackend, CornerRadii, DrawError, FillRule,
     FramePlanner, FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop,
-    GradientStops, Group, HostTarget, InterpolationSpace, LeafDraft, OutputColorSpace, Paint,
-    PathCommand, PathContour, PathData, PixelExtent, PositiveScalar, ReadbackRequest, RetainedLeaf,
-    RoundedRect, RoundedShadow, ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
-    WorkingImage,
+    GradientStops, Group, InterpolationSpace, LeafDraft, OutputColorSpace, Paint, PathCommand,
+    PathContour, PathData, PixelExtent, PositiveScalar, RetainedLeaf, RoundedRect, RoundedShadow,
+    ShadowInterior, UnitInterval, VectorPoint, WorkingColor, WorkingImage,
 };
 use std::sync::Arc;
 
@@ -127,10 +126,10 @@ fn planned_and_direct(
     let plan = FramePlanner::default().plan(scene)?;
     let mut planned = ReferenceBackend::new(ReferencePrecision::ExactF64);
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
-    let _planned_frame = planned.execute_plan(&mut target, &plan, ReadbackRequest::None)?;
+    let _planned_frame = planned.execute_plan(&mut target, &plan)?;
     let mut oracle = ReferenceBackend::new(ReferencePrecision::ExactF64);
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
-    let _oracle_frame = oracle.evaluate_direct_oracle(&mut target, scene, ReadbackRequest::None)?;
+    let _oracle_frame = oracle.evaluate_direct_oracle(&mut target, scene)?;
     Ok([root_image(&planned)?.clone(), root_image(&oracle)?.clone()])
 }
 

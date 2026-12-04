@@ -4,8 +4,9 @@ use lavashell_core::prelude::OutputProfile;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::{
-    CanvasBackend, DrawError, HostTarget, OutputColorSpace, PathData, PixelExtent, select_backend,
+    CanvasBackend, DrawError, OutputColorSpace, PathData, PixelExtent, WorkingImage, select_backend,
 };
+use lavashell_draw_reference::HostTarget;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
     Attach, Backend, CommitOutcome, Drawn, FrameOutcome, HeadlessRendererBackend, PresentFrame,
@@ -29,6 +30,10 @@ pub(crate) const fn host_color_space(profile: OutputProfile) -> OutputColorSpace
         OutputProfile::Hdr10 => OutputColorSpace::Rec2020PqRgb10A2,
         OutputProfile::ScRgb => OutputColorSpace::ScRgbRgba16F,
     }
+}
+
+pub trait HostFrameControl: SurfaceControl {
+    fn painted(&mut self, frame: &PresentFrame, working: &WorkingImage) -> Result<(), Self::Error>;
 }
 
 pub struct HostBackend {
@@ -69,7 +74,7 @@ impl NamesNextStep for HostStartError {
     }
 }
 
-impl<C: SurfaceControl> RendererBackend<C> for HostBackend {
+impl<C: HostFrameControl> RendererBackend<C> for HostBackend {
     type Renderer = HostRenderer<C>;
     type StartError = HostStartError;
 
@@ -135,7 +140,7 @@ pub struct HostRenderer<C> {
     surfaces: BTreeMap<SurfaceId, HostSurface<C>>,
 }
 
-impl<C: SurfaceControl> HostRenderer<C> {
+impl<C: HostFrameControl> HostRenderer<C> {
     fn attached(
         &mut self,
         surface: SurfaceId,
@@ -156,7 +161,7 @@ fn target_of_extent<'target>(
     target.get_or_insert_with(|| HostTarget::new(extent, color_space))
 }
 
-impl<C: SurfaceControl> HostSurface<C> {
+impl<C: HostFrameControl> HostSurface<C> {
     fn present(
         &mut self,
         painter: &mut Painter,
@@ -183,17 +188,17 @@ impl<C: SurfaceControl> HostSurface<C> {
         let color_space = host_color_space(self.attach.output.profile);
         let target = target_of_extent(&mut self.target, plan.extent(), color_space, backend);
         control.before_present(&frame);
-        let completed = (backend.execute_plan(target, plan, control.readback()))
+        let completed = (backend.execute_plan(target, plan))
             .map_err(HostRendererError::Draw)
             .inspect_err(|_| self.paint.invalidate())?;
         painter.record_gpu_timings(self.attach.surface, &completed.timings);
-        (control.painted(&frame, &completed.readback)).map_err(HostRendererError::TakePixels)?;
+        (control.painted(&frame, target.working())).map_err(HostRendererError::TakePixels)?;
         control.after_present(FrameOutcome::Shown);
         Ok(())
     }
 }
 
-impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for HostRenderer<C> {
+impl<C: HostFrameControl> SurfaceRenderer<C, (), ()> for HostRenderer<C> {
     type Error = HostRendererError<C::Error>;
     type DrawError = HostRendererError<C::Error>;
     type CommitError = HostRendererError<C::Error>;

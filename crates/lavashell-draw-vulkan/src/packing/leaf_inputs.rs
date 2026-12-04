@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{ExternalImages, Packing, RangeId};
+use super::{Packing, RangeId};
 use crate::uploaded_images::ImageUse;
 use ash::vk;
 use lavashell_draw::{
@@ -78,10 +78,7 @@ impl Packing<'_> {
     }
 
     fn bound_sampling(&self, image: &ExternalImageId) -> Option<(vk::Extent2D, ExternalSampling)> {
-        let ExternalImages::Bound(bindings) = self.root.external else {
-            return None;
-        };
-        let bound = bindings.get(image)?;
+        let bound = self.root.external.get(image)?;
         Some((bound.view().image().extent(), bound.sampler().sampling()))
     }
 
@@ -92,23 +89,10 @@ impl Packing<'_> {
                 self.shapes.outline_clips(*clip) == clips.as_slice()
             }
             LeafInput::Mask { key, slot } => self.atlas.resident(key) == *slot,
-            LeafInput::Image { source, used } => self
-                .handle_of(source)
-                .is_some_and(|handle| *handle == used.handle),
-            LeafInput::Bound { image, sampled } => self.bound_sampling(image) == *sampled,
-        }
-    }
-
-    fn handle_of<'source>(&self, source: &'source ImageSource) -> Option<&'source ImageHandle>
-    where
-        Self: 'source,
-    {
-        match (source, self.root.external) {
-            (ImageSource::Decoded { image, .. }, _) => Some(image),
-            (ImageSource::External { .. }, ExternalImages::Host(pixels)) => {
-                pixels.handle_of(source).ok()
+            LeafInput::Image { source, used } => {
+                decoded_handle(source).is_some_and(|handle| *handle == used.handle)
             }
-            (ImageSource::External { .. }, ExternalImages::Bound(_)) => None,
+            LeafInput::Bound { image, sampled } => self.bound_sampling(image) == *sampled,
         }
     }
 
@@ -126,5 +110,12 @@ impl Packing<'_> {
                 | LeafInput::Mask { .. } => {}
             }
         }
+    }
+}
+
+fn decoded_handle(source: &ImageSource) -> Option<&ImageHandle> {
+    match source {
+        ImageSource::Decoded { image, .. } => Some(image),
+        ImageSource::External { .. } => None,
     }
 }

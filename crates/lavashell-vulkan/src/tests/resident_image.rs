@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::buffer::host_buffer;
 use super::copy::whole;
+use super::host_readback::HostReadback;
 use super::*;
 use lavashell_enum_values::FlagSet;
 
@@ -35,14 +36,13 @@ fn a_resident_image_keeps_the_texels_of_one_submission_for_the_next() -> Result<
         Some(ImageState::new(RESTING, QueueFamily::Device))
     );
     let commands = written.submit()?.reclaim()?;
-    let uses = BufferUses::new([BufferUse::TransferDestination]);
-    let readback = host_buffer(&device, 16, uses, BufferMemoryKind::HostReadback)?;
+    let readback = HostReadback::new(&device, 16)?;
     let mut reading = commands.record()?;
     reading.track_resident(&image)?;
     reading.track_resident(&image)?;
-    reading.copy_image_to_buffer(image.image(), &readback, whole()?)?;
+    readback.record_image(&mut reading, image.image(), whole()?)?;
     let _commands: Commands = reading.finish()?.submit()?.reclaim()?;
-    assert_eq!(readback.read(0, 16)?, uploaded);
+    assert_eq!(readback.read()?, uploaded);
     Ok(())
 }
 
@@ -73,13 +73,12 @@ fn read_resident(
     image: &ResidentImage,
 ) -> Result<(Commands, Vec<u8>), TestError> {
     let device = Arc::clone(commands.device());
-    let uses = BufferUses::new([BufferUse::TransferDestination]);
-    let readback = host_buffer(&device, 16, uses, BufferMemoryKind::HostReadback)?;
+    let readback = HostReadback::new(&device, 16)?;
     let mut reading = commands.record()?;
     reading.track_resident(image)?;
-    reading.copy_image_to_buffer(image.image(), &readback, whole()?)?;
+    readback.record_image(&mut reading, image.image(), whole()?)?;
     let commands = reading.finish()?.submit()?.reclaim()?;
-    Ok((commands, readback.read(0, 16)?))
+    Ok((commands, readback.read()?))
 }
 
 #[test]

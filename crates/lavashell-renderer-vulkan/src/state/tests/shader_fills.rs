@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::captured_frames::capturing;
 use super::*;
 use lavashell_core::effects::{ShaderFill, ShaderFillId};
 use lavashell_core::shape::{Corners, RoundedRect};
@@ -71,7 +72,7 @@ fn tinted_card(id: ShaderFillId, [red, green, blue]: [f64; 3]) -> Result<SceneSn
     Ok(SceneTree::with_leaf([card])?.snapshot())
 }
 
-fn capturing_state(registered: &Store) -> Result<RendererState<WorkingCapture>, TestError> {
+fn attached_state(registered: &Store) -> Result<RendererState<NoControl>, TestError> {
     let mut state =
         RendererState::new(&HeadlessPresentation::with_surfaces(), registered, &setup())?;
     state.attach(Attach {
@@ -80,39 +81,31 @@ fn capturing_state(registered: &Store) -> Result<RendererState<WorkingCapture>, 
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
         hdr_metadata: None,
-        control: WorkingCapture::default(),
+        control: NoControl,
     })?;
     Ok(state)
 }
 
-fn assert_tinted(drawn: Option<&WorkingImage>, [red, green, blue]: [f64; 3]) {
-    let inside = drawn.map(|image| image.pixel(14, 12).channels());
-    let near = inside.is_some_and(|channels| {
-        (channels.into_iter().zip([red, green, blue, 1.0]))
-            .all(|(drawn, expected)| (drawn - expected).abs() <= WORKING_STEP_PER_WRITE * 2.0)
-    });
+fn assert_tinted(drawn: &WorkingImage, [red, green, blue]: [f64; 3]) {
+    let inside = drawn.pixel(14, 12).channels();
+    let near = (inside.into_iter().zip([red, green, blue, 1.0]))
+        .all(|(drawn, expected)| (drawn - expected).abs() <= WORKING_STEP_PER_WRITE * 2.0);
     assert!(near, "{inside:?} is not near {red}, {green}, {blue}");
 }
 
 #[test]
 fn a_renderer_draws_a_shader_fill_of_the_app_and_redraws_it_with_new_parameters()
 -> Result<(), TestError> {
-    let mut state = capturing_state(&registered_with_tint(TINT))?;
+    let registered = registered_with_tint(TINT);
+    let mut state = attached_state(&registered)?;
+    let captured = capturing(&mut state, &registered)?;
     let surface_state = SurfaceState::default();
     for (sequence, tint) in [(1, [0.25, 0.5, 0.75]), (2, [0.75, 0.25, 0.5])] {
-        let drawn = state.draw(
-            SURFACE,
-            frame(sequence, &surface_state),
-            &tinted_card(TINTED, tint)?,
-        )?;
+        let card = tinted_card(TINTED, tint)?;
+        let drawn = state.draw(SURFACE, frame(sequence, &surface_state), &card)?;
         assert_eq!(drawn.outcome, FrameOutcome::Shown);
         assert_eq!(drawn.draw_failures.total(), 0);
-        assert_tinted(
-            state
-                .control(SURFACE)
-                .and_then(|control| control.working.as_ref()),
-            tint,
-        );
+        assert_tinted(&captured.last()?, tint);
     }
     Ok(())
 }
@@ -120,7 +113,7 @@ fn a_renderer_draws_a_shader_fill_of_the_app_and_redraws_it_with_new_parameters(
 #[test]
 fn a_renderer_counts_a_shader_fill_no_shader_registered_and_leaves_it_out() -> Result<(), TestError>
 {
-    let mut state = capturing_state(&registered_with_tint(TINT))?;
+    let mut state = attached_state(&registered_with_tint(TINT))?;
     let surface_state = SurfaceState::default();
     let unregistered = tinted_card(ShaderFillId(4), [0.25, 0.5, 0.75])?;
     let drawn = state.draw(SURFACE, frame(1, &surface_state), &unregistered)?;
@@ -136,7 +129,7 @@ fn a_renderer_counts_a_shader_fill_no_shader_registered_and_leaves_it_out() -> R
 
 #[test]
 fn a_renderer_with_a_shader_that_does_not_compile_fails_to_start_with_the_failure_of_its_backend() {
-    let started = RendererState::<WorkingCapture>::new(
+    let started = RendererState::<NoControl>::new(
         &HeadlessPresentation::with_surfaces(),
         &registered_with_tint("fn run_program(local: vec2<f32>) -> vec4<f32> { return tint; }"),
         &setup(),

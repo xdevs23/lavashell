@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::external_layouts::ExternalSet;
-use crate::frame_root::ReadImage;
 use crate::frame_texture_sets::{FrameTextureSets, ReservedSets, TextureLayout};
 use crate::packing::{FrameData, TimedSpan};
 use crate::pipelines::{Pipelines, SetLayouts};
@@ -40,8 +39,6 @@ struct BoundFrameSet {
 struct FrameBuffers {
     instance_order: GrowingBuffer,
     staged: GrowingBuffer,
-    working_readback: GrowingBuffer,
-    output_readback: GrowingBuffer,
     frame_set: Option<BoundFrameSet>,
 }
 
@@ -67,6 +64,12 @@ pub(crate) struct FrameSlot {
 }
 
 pub(crate) const FRAMES_IN_FLIGHT: usize = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameCompletion {
+    Submitted,
+    Awaited,
+}
 
 #[derive(Default)]
 pub(crate) struct FrameSlots {
@@ -115,8 +118,6 @@ impl FrameSlot {
             buffers: FrameBuffers {
                 instance_order: GrowingBuffer::storage(),
                 staged: GrowingBuffer::staging(),
-                working_readback: GrowingBuffer::readback(),
-                output_readback: GrowingBuffer::readback(),
                 frame_set: None,
             },
             pools: SetPools {
@@ -258,20 +259,6 @@ impl FrameSlot {
         let (buffer, _growth_needs_no_rebinding) = self.buffers.staged.upload(device, bytes)?;
         Ok(buffer)
     }
-
-    pub(crate) fn readback(
-        &mut self,
-        device: &Arc<Device>,
-        image: ReadImage,
-        bytes: usize,
-    ) -> Result<Arc<Buffer>, VulkanDrawError> {
-        let readback = match image {
-            ReadImage::Working => &mut self.buffers.working_readback,
-            ReadImage::Output => &mut self.buffers.output_readback,
-        };
-        let (buffer, _growth_needs_no_rebinding) = readback.with_room(device, bytes)?;
-        Ok(buffer)
-    }
 }
 
 impl FrameSlots {
@@ -335,13 +322,14 @@ impl FrameSlots {
         &mut self,
         submitted: Submitted,
         slot: FrameSlot,
-        awaits_completion: bool,
+        completion: FrameCompletion,
     ) -> Result<(), VulkanDrawError> {
-        if awaits_completion {
-            self.completed(submitted, slot)
-        } else {
-            self.submitted(submitted, slot);
-            Ok(())
+        match completion {
+            FrameCompletion::Awaited => self.completed(submitted, slot),
+            FrameCompletion::Submitted => {
+                self.submitted(submitted, slot);
+                Ok(())
+            }
         }
     }
 

@@ -35,7 +35,7 @@ impl ImageState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Access {
-    Read,
+    Nothing,
     Write,
 }
 
@@ -61,10 +61,6 @@ impl Tracked {
     }
 }
 
-pub(super) fn transfer_source(current: ImageState) -> ImageState {
-    keep_general_or(current, vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-}
-
 pub(super) fn transfer_destination(current: ImageState) -> ImageState {
     keep_general_or(current, vk::ImageLayout::TRANSFER_DST_OPTIMAL)
 }
@@ -83,16 +79,16 @@ fn can_hold(layout: vk::ImageLayout) -> bool {
 pub(super) fn barriers(
     from: Tracked,
     to: ImageState,
-    access: Option<Access>,
+    access: Access,
     family: u32,
 ) -> Result<(Vec<vk::ImageMemoryBarrier<'static>>, Tracked), Error> {
     if !can_hold(to.layout) && from.state != to {
         return Err(Error::TargetLayout(to.layout));
     }
     let unordered = match (from.unordered, access) {
-        (Unordered::Write, _) | (Unordered::Reads, Some(Access::Write)) => true,
-        (Unordered::Nothing | Unordered::Reads, None | Some(Access::Read))
-        | (Unordered::Nothing, Some(Access::Write)) => false,
+        (Unordered::Write, _) | (Unordered::Reads, Access::Write) => true,
+        (Unordered::Nothing | Unordered::Reads, Access::Nothing)
+        | (Unordered::Nothing, Access::Write) => false,
     };
     let (earlier, later) = (
         LayoutAccess::of(from.state.layout),
@@ -129,9 +125,8 @@ pub(super) fn barriers(
         Unordered::Nothing
     };
     let unordered = match (before, access) {
-        (before, None) => before,
-        (Unordered::Nothing | Unordered::Reads, Some(Access::Read)) => Unordered::Reads,
-        (_, Some(Access::Write)) | (Unordered::Write, Some(Access::Read)) => Unordered::Write,
+        (before, Access::Nothing) => before,
+        (_, Access::Write) => Unordered::Write,
     };
     Ok((
         barriers,
@@ -164,7 +159,7 @@ mod tests {
         from: ImageState,
         to: ImageState,
     ) -> Result<Vec<vk::ImageMemoryBarrier<'static>>, Error> {
-        barriers(Tracked::settled(from), to, None, FAMILY).map(|(barriers, _)| barriers)
+        barriers(Tracked::settled(from), to, Access::Nothing, FAMILY).map(|(barriers, _)| barriers)
     }
 
     fn summary(
@@ -279,14 +274,9 @@ mod tests {
     #[test]
     fn a_write_after_a_write_in_the_same_layout_waits_behind_a_barrier() -> Result<(), Error> {
         let general = state(vk::ImageLayout::GENERAL, QueueFamily::Device);
-        let (first, written) = barriers(
-            Tracked::settled(general),
-            general,
-            Some(Access::Write),
-            FAMILY,
-        )?;
+        let (first, written) = barriers(Tracked::settled(general), general, Access::Write, FAMILY)?;
         assert!(first.is_empty());
-        let (second, written_again) = barriers(written, general, Some(Access::Write), FAMILY)?;
+        let (second, written_again) = barriers(written, general, Access::Write, FAMILY)?;
         let ignored = vk::QUEUE_FAMILY_IGNORED;
         assert_eq!(
             summary(&second),
@@ -307,18 +297,16 @@ mod tests {
             vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
             QueueFamily::Device,
         );
-        let (first, read) = barriers(
-            Tracked::settled(sampled),
-            sampled,
-            Some(Access::Read),
-            FAMILY,
-        )?;
-        let (second, read_again) = barriers(read, sampled, Some(Access::Read), FAMILY)?;
-        assert!(first.is_empty() && second.is_empty());
+        let read = Tracked {
+            state: sampled,
+            unordered: Unordered::Reads,
+        };
+        let (moved_without_write, read_again) = barriers(read, sampled, Access::Nothing, FAMILY)?;
+        assert!(moved_without_write.is_empty());
         assert_eq!(read_again.unordered, Unordered::Reads);
         let general = state(vk::ImageLayout::GENERAL, QueueFamily::Device);
         let (moved, _state_after_the_write_is_not_under_test) =
-            barriers(read_again, general, Some(Access::Write), FAMILY)?;
+            barriers(read_again, general, Access::Write, FAMILY)?;
         assert_eq!(moved.len(), 1);
         Ok(())
     }
@@ -331,14 +319,14 @@ mod tests {
             QueueFamily::Device,
         );
         let released = state(vk::ImageLayout::GENERAL, QueueFamily::External);
-        assert_eq!(transfer_source(general), general);
+        assert_eq!(transfer_destination(general), general);
         assert_eq!(
             transfer_destination(sampled),
             state(vk::ImageLayout::TRANSFER_DST_OPTIMAL, QueueFamily::Device)
         );
         assert_eq!(
-            transfer_source(released),
-            state(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, QueueFamily::Device)
+            transfer_destination(released),
+            state(vk::ImageLayout::TRANSFER_DST_OPTIMAL, QueueFamily::Device)
         );
     }
 
@@ -365,7 +353,7 @@ mod tests {
             QueueFamily::Device,
         );
         let (moved, _sampled_state_is_not_under_test) =
-            barriers(drawn, sampled, Some(Access::Read), FAMILY)?;
+            barriers(drawn, sampled, Access::Nothing, FAMILY)?;
         assert_eq!(
             access_masks(&moved),
             [(
