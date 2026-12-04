@@ -415,3 +415,96 @@ fn vulkan_matches_reference_on_each_frame_of_the_lockscreen() -> Result<(), Vulk
         Ok(())
     })
 }
+
+fn ticker() -> Result<PixelRect, DrawError> {
+    rect(30.0, 40.0, 36.0, 56.0)
+}
+
+fn record_frosted_fade(draft: &mut FrameDraft<'_>, ticker_shade: u8) -> Result<(), DrawError> {
+    let lockscreen = Lockscreen::new()?;
+    let fade = Group::with_opacity(UnitInterval::new(0.6)?);
+    let card = rounded([8.0, 8.0, 120.0, 88.0], 6.0)?;
+    let frost = tinted_blur([84.0, 14.0, 116.0, 40.0], 4.0, 3.0)?;
+    let ticker = RoundedRect::sharp(ticker()?);
+    draft.clear(WorkingColor::from_srgb_u8(14, 16, 22, 255));
+    draft.draw(|leaf| {
+        for (stripe, paint) in &lockscreen.stripes {
+            leaf.fill_rounded_rect(*stripe, paint.clone());
+        }
+        leaf.grouped(fade, |faded| {
+            faded.fill_rounded_rect(card, solid(240, 236, 220, 200));
+            faded.backdrop_blur(frost);
+            faded.fill_rounded_rect(ticker, solid(ticker_shade, 60, 90, 255));
+        });
+    });
+    Ok(())
+}
+
+fn draw_frosted_fade(
+    backend: &mut dyn CanvasBackend<HostTarget>,
+    planner: &mut FramePlanner,
+    target: &mut HostTarget,
+    ticker_shade: u8,
+    damage: Option<PixelRect>,
+) -> Result<Drawn, VulkanTestFailure> {
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent()?);
+    record_frosted_fade(&mut draft, ticker_shade)?;
+    if let Some(damage) = damage {
+        draft.set_damage(damage);
+    }
+    let plan = planner.plan(draft.finish_borrowed())?;
+    let frame = backend.execute_plan(target, &plan, ReadbackRequest::WorkingAndOutputPixels)?;
+    Ok(Drawn {
+        redrawn: plan.scissor(),
+        frame,
+    })
+}
+
+const TICKER_SHADES: [u8; 2] = [40, 220];
+
+fn repaint_frosted_fade(
+    backend: &mut dyn CanvasBackend<HostTarget>,
+) -> Result<Vec<Drawn>, VulkanTestFailure> {
+    let mut planner = FramePlanner::default();
+    let mut target = HostTarget::new(extent()?, OutputColorSpace::SrgbRgba8);
+    let [first, damaged] = TICKER_SHADES;
+    let repainted = [(first, None), (damaged, Some(ticker()?))]
+        .into_iter()
+        .map(|(shade, damage)| draw_frosted_fade(backend, &mut planner, &mut target, shade, damage))
+        .collect();
+    backend.retire(target.key());
+    repainted
+}
+
+fn draw_fresh_frosted_fades(
+    backend: &mut dyn CanvasBackend<HostTarget>,
+) -> Result<Vec<Drawn>, VulkanTestFailure> {
+    (TICKER_SHADES.into_iter())
+        .map(|shade| {
+            let mut target = HostTarget::new(extent()?, OutputColorSpace::SrgbRgba8);
+            let drawn = draw_frosted_fade(
+                backend,
+                &mut FramePlanner::default(),
+                &mut target,
+                shade,
+                None,
+            );
+            backend.retire(target.key());
+            drawn
+        })
+        .collect()
+}
+
+#[test]
+fn vulkan_repaints_a_damaged_fade_whose_backdrop_reach_passes_the_damage_like_a_fresh_frame()
+-> Result<(), VulkanTestFailure> {
+    let (repainted, fresh) = with_test_device(|TestDevice { backend, .. }| {
+        Ok((
+            repaint_frosted_fade(backend)?,
+            draw_fresh_frosted_fades(backend)?,
+        ))
+    })?;
+    assert_eq!(repainted[1].redrawn, Some(ticker()?));
+    assert_repainted_like_fresh(&repainted, &fresh)
+}

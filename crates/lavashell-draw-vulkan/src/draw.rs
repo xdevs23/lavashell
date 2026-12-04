@@ -9,7 +9,7 @@ use crate::instance_space::InstanceSpace;
 use crate::level_generation::{GeneratedLevels, RecordedPasses};
 use crate::packing::{ExternalImages, FrameData, FrameShading, TimedSpan};
 use crate::pipelines::{PipelineKey, Pipelines};
-use crate::recorder::Recorder;
+use crate::recorder::{Recorder, ValidPixels};
 use crate::sampled_state::SAMPLED;
 use crate::shader_routing::ShaderRouting;
 use crate::staged_uploads::{SpaceWrites, StagedUploads};
@@ -263,7 +263,7 @@ impl DrawResources {
             recording: &mut recording,
             pipelines: &self.pipelines,
             bindings,
-            valid: vec![None; targets.len()],
+            valid: ValidPixels::none(targets.len()),
             targets,
             images: &*surface.images,
             uploaded: images,

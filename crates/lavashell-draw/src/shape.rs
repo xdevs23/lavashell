@@ -292,7 +292,7 @@ pub struct ClipStack {
 
 impl PartialEq for ClipStack {
     fn eq(&self, other: &Self) -> bool {
-        self.indices() == other.indices()
+        self.identity() == other.identity()
     }
 }
 
@@ -300,7 +300,7 @@ impl Eq for ClipStack {}
 
 impl std::hash::Hash for ClipStack {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.indices().hash(state);
+        self.identity().hash(state);
     }
 }
 
@@ -310,8 +310,14 @@ impl ClipStack {
         self.bounds
     }
 
-    const fn indices(&self) -> (usize, usize, usize, usize) {
-        (self.first, self.end, self.first_outline, self.end_outline)
+    fn identity(&self) -> (Option<[u64; 4]>, usize, usize, usize, usize) {
+        (
+            self.bounds.map(PixelRect::edge_bits),
+            self.first,
+            self.end,
+            self.first_outline,
+            self.end_outline,
+        )
     }
 
     pub fn shape_ids(self) -> impl ExactSizeIterator<Item = ShapeId> {
@@ -417,3 +423,6 @@ impl ShapeArena {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

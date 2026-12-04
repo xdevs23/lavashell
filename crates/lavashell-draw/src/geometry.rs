@@ -258,6 +258,10 @@ impl PixelRect {
         self.max_y
     }
 
+    pub(crate) fn edge_bits(self) -> [u64; 4] {
+        [self.min_x, self.min_y, self.max_x, self.max_y].map(f64::to_bits)
+    }
+
     #[must_use]
     pub fn width(self) -> f64 {
         self.max_x - self.min_x

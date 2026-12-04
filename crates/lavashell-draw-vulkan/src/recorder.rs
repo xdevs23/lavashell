@@ -22,6 +22,10 @@ use lavashell_vulkan::{
 };
 use std::sync::Arc;
 
+mod valid_pixels;
+
+pub(crate) use valid_pixels::ValidPixels;
+
 pub(crate) struct Recorder<'frame> {
     pub(crate) recording: &'frame mut Recording,
     pub(crate) pipelines: &'frame Pipelines,
@@ -30,7 +34,7 @@ pub(crate) struct Recorder<'frame> {
     pub(crate) images: &'frame SurfaceImages,
     pub(crate) uploaded: &'frame FrameImages,
     pub(crate) externals: &'frame FrameExternals,
-    pub(crate) valid: Vec<Option<PixelRange>>,
+    pub(crate) valid: ValidPixels,
     pub(crate) extent: vk::Extent2D,
     pub(crate) passes: usize,
     pub(crate) draws: usize,
@@ -170,7 +174,7 @@ impl<'frame> Recorder<'frame> {
                 };
                 Self::recorded(self.recording.transition(image.image(), SAMPLED))?;
                 let view = Arc::clone(image.view());
-                let valid = valid_bounds(self.valid[*source].as_ref())?;
+                let valid = valid_bounds(self.valid.of(*source))?;
                 let layer = match blur {
                     Some(job) => self.blur(&view, valid, job)?,
                     None => Layer {
@@ -197,15 +201,24 @@ impl<'frame> Recorder<'frame> {
         let mut clear = None;
         match start {
             Some(PassStart::Clear(cleared)) => {
-                self.valid[target] = Some(cleared.range.clone());
+                self.valid.start(target, &cleared.range);
                 clear = Some((cleared, ClearReach::of(target)));
             }
             Some(PassStart::OverHostPixels(cleared)) => {
-                self.valid[target] = Some(cleared.range.clone());
+                self.valid.start(target, &cleared.range);
             }
             Some(PassStart::CopyOf { source, range }) => {
-                self.copy_range(self.targets[*source], self.targets[target], range)?;
-                self.valid[target] = Some(range.clone());
+                let copied_start = self.valid.start_from_copy(*source, target, range);
+                if let Some(cleared) = copied_start.cleared {
+                    let transparent = PassClear {
+                        color: [0.0; 4],
+                        range: cleared,
+                    };
+                    self.render(target, &[], Some((&transparent, ClearReach::of(target))))?;
+                }
+                if let Some(copied) = &copied_start.copied {
+                    self.copy_range(self.targets[*source], self.targets[target], copied)?;
+                }
             }
             None => {}
         }
@@ -302,7 +315,7 @@ impl<'frame> Recorder<'frame> {
     ) -> Result<&'frame TargetImage, VulkanDrawError> {
         let filtered = self.view_for_reading()?;
         let layer = self.targets[source];
-        let valid = self.valid[source].clone();
+        let valid = self.valid.of(source).cloned();
         if let Some(valid) = &valid {
             self.copy_range(layer, filtered, valid)?;
         }
@@ -348,13 +361,12 @@ impl<'frame> Recorder<'frame> {
         let mut views = images.fade_views().cycle();
         let mut next_view = || views.next().ok_or(VulkanDrawError::ReadWithoutView);
         let layer = self.targets[target];
-        let valid = self.valid[target].clone();
         if fades.is_empty() {
             let seen = next_view()?;
             self.copy_range(layer, seen, read)?;
-            return Ok((seen, valid.map(|valid| overlap(&valid, read))));
+            return Ok((seen, self.valid.within(target, read)));
         }
-        let (mut seen, mut seen_valid) = (layer, valid_bounds(valid.as_ref())?);
+        let (mut seen, mut seen_valid) = (layer, valid_bounds(self.valid.of(target))?);
         for fade in fades {
             let view = next_view()?;
             self.copy_range(self.targets[fade.below], view, read)?;

@@ -324,3 +324,35 @@ fn vulkan_draws_kept_leaves_like_the_reference_while_earlier_frame_words_move_th
     }
     Ok(())
 }
+
+#[test]
+fn vulkan_draws_a_kept_leaf_moved_to_another_sharp_clip_inside_that_clip_like_the_reference()
+-> Result<(), VulkanTestFailure> {
+    let extent = PixelExtent::new(96, 72)?;
+    let panel = Arc::new(PathData::from_contours(vec![rectangle_contour([
+        2.0, 2.0, 94.0, 70.0,
+    ])?]));
+    let card = RetainedLeaf::record(|leaf| {
+        leaf.fill_path(panel, FillRule::NonZero, solid(250, 160, 40, 255));
+    })?;
+    let clips = [rect(4.0, 4.0, 40.0, 30.0)?, rect(50.0, 36.0, 90.0, 68.0)?];
+    let mut session = FrameSession::default();
+    let parities = with_test_device(|test_device| {
+        on_target(test_device, extent, |test_device, target| {
+            (clips.iter())
+                .map(|&clip| {
+                    let scene = record(&mut session, extent, |draft| {
+                        draft.draw(|frame| {
+                            frame.clipped(clip, |clipped| clipped.place_retained(&card));
+                        });
+                    });
+                    parity_on_target(test_device, target, scene)
+                })
+                .collect::<Result<Vec<_>, VulkanTestFailure>>()
+        })
+    })?;
+    for (frame, parity) in parities.into_iter().enumerate() {
+        parity.assert_within_bounds(&format!("frame {frame} of the kept leaf"));
+    }
+    Ok(())
+}
