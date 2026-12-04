@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::VulkanDrawError;
+use crate::output_encode::surface_encoding;
 use crate::pipelines::WORKING_FORMAT;
 use ash::vk;
 use lavashell_draw::{DrawError, ProgramRegisteredTwice, ScalarError};
+use lavashell_enum_values::FlagSet;
+use lavashell_ids::SurfaceKey;
 use lavashell_vulkan::{
-    ColorFormat, Commands, Device, Features, Image, ImageDescription, RenderTarget, TestDeviceError,
+    Acquisition, ColorFormat, Commands, DebugMessenger, Device, DeviceFeature, DeviceRequest,
+    Features, HeadlessWindow, Image, ImageDescription, ImageState, Instance, InstanceRequest,
+    QueueFamily, RenderTarget, Surface, Swapchain, SwapchainRequest, TestDeviceError,
+    sole_graphics_device,
 };
 use std::sync::Arc;
 
@@ -66,6 +72,84 @@ pub(crate) fn create_render_target(
         (recording.finish()?).submit_as_render_target(&image, resting, WORKING_SPACE)?;
     let _idle_commands: Commands = created.reclaim()?;
     Ok(target)
+}
+
+pub(crate) fn create_hosted_target(
+    device: &Arc<Device>,
+    extent: vk::Extent2D,
+) -> Result<RenderTarget, DeviceTestFailure> {
+    let image = Image::new(
+        device,
+        &ImageDescription {
+            format: WORKING_FORMAT.format(),
+            extent,
+            usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+        },
+    )?;
+    let mut recording = Commands::new(device)?.record()?;
+    recording.discard(&image, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)?;
+    let exit = ImageState::new(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, QueueFamily::Device);
+    let (discarded, host) = (recording.finish()?).submit_as_host_image(&image, exit)?;
+    drop(discarded.reclaim()?);
+    Ok(RenderTarget::hosted(
+        SurfaceKey::unique(),
+        host,
+        WORKING_SPACE,
+    )?)
+}
+
+pub(crate) fn with_presenting_target<T>(
+    check: impl FnOnce(&Arc<Device>, &RenderTarget) -> Result<T, DeviceTestFailure>,
+) -> Result<T, DeviceTestFailure> {
+    let extensions: Vec<_> = (Surface::instance_extensions(ash::ext::headless_surface::NAME))
+        .into_iter()
+        .chain([ash::ext::debug_utils::NAME])
+        .collect();
+    let instance = Instance::create(&InstanceRequest {
+        api_version: vk::API_VERSION_1_2,
+        extensions: &extensions,
+    })?;
+    let messenger = DebugMessenger::new(&instance)?;
+    let checked = check_presenting_target(&instance, check);
+    assert_eq!(messenger.errors(), Vec::<String>::new());
+    checked
+}
+
+fn check_presenting_target<T>(
+    instance: &Arc<Instance>,
+    check: impl FnOnce(&Arc<Device>, &RenderTarget) -> Result<T, DeviceTestFailure>,
+) -> Result<T, DeviceTestFailure> {
+    let surface = Surface::new(instance, Arc::new(HeadlessWindow))?;
+    let (physical, queue_family) = sole_graphics_device(instance)?;
+    let device = Device::create(
+        physical,
+        &DeviceRequest {
+            queue_family,
+            extensions: &Swapchain::device_extensions(),
+            features: Features::new([DeviceFeature::SwapchainMaintenance]),
+        },
+    )?;
+    let capabilities = surface.capabilities(&device)?;
+    let format = (surface.formats(&device)?.into_iter())
+        .find(|&format| surface_encoding(format).is_some())
+        .ok_or(DeviceTestFailure::Missing(
+            "a surface format that an encode writes",
+        ))?;
+    let request = SwapchainRequest {
+        min_image_count: capabilities.min_image_count,
+        format,
+        extent: capabilities.min_image_extent,
+        usage: vk::ImageUsageFlags::COLOR_ATTACHMENT,
+        transform: capabilities.current_transform,
+        composite_alpha: vk::CompositeAlphaFlagsKHR::OPAQUE,
+        present_mode: vk::PresentModeKHR::FIFO,
+    };
+    let mut swapchain = Swapchain::new(&device, &surface, request, None)?;
+    let Acquisition::Image(acquired) = swapchain.acquire()? else {
+        return Err(DeviceTestFailure::Missing("an image of the swapchain"));
+    };
+    let target = RenderTarget::presenting(SurfaceKey::unique(), acquired, format.color_space);
+    check(&device, &target)
 }
 
 pub(crate) fn copy_offset_alignment(

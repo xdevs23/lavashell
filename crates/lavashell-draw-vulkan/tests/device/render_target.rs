@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
     TestDevice, VulkanTestFailure, WORKING_STEP_PER_WRITE, max_scaled_working_error, open_device,
-    rect, rounded, with_test_device, working_of,
+    output_of, rect, rounded, with_test_device, working_of,
 };
 use ash::vk;
 use lavashell_draw::{
@@ -371,5 +371,48 @@ fn vulkan_redraws_a_damage_over_a_backdrop_on_the_clear_over_the_pixels_a_hosted
         WorkingColor::from_srgb_u8(240, 240, 240, 100).to_premultiplied()
     );
     assert_like_reference(&redrawn, &repainted, 2);
+    Ok(())
+}
+
+fn translucent_card_over_an_opaque_clear(
+    extent: PixelExtent,
+) -> Result<ExecutionPlan, VulkanTestFailure> {
+    let card = rounded([3.0, 5.0, 50.5, 41.5], 4.0)?;
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent);
+    draft.clear(WorkingColor::from_srgb_u8(30, 90, 200, 255));
+    draft.draw(|leaf| {
+        leaf.fill_rounded_rect(
+            card,
+            Paint::solid(WorkingColor::from_srgb_u8(240, 40, 40, 128)),
+        );
+    });
+    Ok(FramePlanner::default().plan(draft.finish_borrowed())?)
+}
+
+#[test]
+fn vulkan_encodes_every_pixel_of_a_target_that_does_not_keep_its_pixels()
+-> Result<(), VulkanTestFailure> {
+    let extent = PixelExtent::new(56, 56)?;
+    let poison = WorkingColor::from_srgb_u8(0, 255, 0, 255)
+        .to_premultiplied()
+        .to_f32_array()?;
+    let whole = translucent_card_over_an_opaque_clear(extent)?;
+    let output = with_test_device(
+        |TestDevice {
+             device, backend, ..
+         }| {
+            let mut target = hosted_render_target(device, extent, poison)?;
+            assert!(!target.keeps_its_pixels());
+            let drawn = backend.execute_plan(&mut target, &whole, ReadbackRequest::OutputPixels)?;
+            let encoded = output_of(&drawn)?;
+            let mut output = WorkingImage::transparent(extent);
+            for (x, y) in extent.pixels() {
+                *output.pixel_mut(x, y) = WorkingPixel::from_f16_bits(encoded.pixel_rgba16f(x, y)?);
+            }
+            Ok(output)
+        },
+    )?;
+    assert_like_reference(&output, &reference_of(&[&whole], extent)?, 1);
     Ok(())
 }

@@ -167,7 +167,7 @@ impl SetLayouts {
     }
 }
 
-fn render_pass(
+pub(crate) fn render_pass(
     device: &Arc<Device>,
     format: ColorFormat,
     load: AttachmentLoad,

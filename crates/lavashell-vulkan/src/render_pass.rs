@@ -350,6 +350,11 @@ impl RenderTargetFramebuffer {
         Arc::ptr_eq(self.0.view.image(), target.image())
     }
 
+    #[must_use]
+    pub fn render_pass(&self) -> &Arc<RenderPass> {
+        self.0.render_pass()
+    }
+
     pub(crate) const fn framebuffer(&self) -> &Arc<Framebuffer> {
         &self.0
     }

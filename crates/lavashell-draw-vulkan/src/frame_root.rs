@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
-use crate::output_encode::{OutputImage, SurfaceOutput};
+use crate::output_encode::{OutputImage, SurfaceOutput, TargetPixels};
 use crate::packing::ExternalImages;
 use crate::pipelines::{PipelineKey, Pipelines, WORKING_FORMAT};
 use crate::sampled_state::SAMPLED;
@@ -249,14 +249,13 @@ impl FrameRoot<'_> {
     }
 
     fn encoded_region(&self, plan: &ExecutionPlan) -> Option<PixelRange> {
-        let Self::Render { target, .. } = self else {
+        let Self::Render { output, .. } = self else {
             return None;
         };
         let extent = plan.extent();
-        if target.keeps_its_pixels() {
-            (plan.scissor()).and_then(|damage| damage.pixel_range(extent))
-        } else {
-            Some(extent.pixel_range())
+        match output.target_pixels() {
+            TargetPixels::Kept => (plan.scissor()).and_then(|damage| damage.pixel_range(extent)),
+            TargetPixels::Replaced => Some(extent.pixel_range()),
         }
     }
 

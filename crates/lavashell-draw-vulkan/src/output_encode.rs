@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::pipelines::{LAYER_BINDING, PipelineKey, Pipelines};
+use crate::pipelines::{LAYER_BINDING, PipelineKey, Pipelines, render_pass};
 use crate::recorder::written_area;
 use crate::records::{DecodeConstants, EncodeConstants, floats};
 use crate::sampled_state::SAMPLED;
@@ -15,9 +15,11 @@ use lavashell_draw::{
 };
 use lavashell_enum_values::enum_with_values;
 use lavashell_vulkan::{
-    ColorFormat, DescriptorPool, DescriptorSet, Device, ImageFormat, Recording, RenderPass,
-    RenderTarget, RenderTargetFramebuffer, SampledLayout, ShaderStage,
+    AttachmentLoad, ColorFormat, DescriptorPool, DescriptorSet, Device, ImageFormat, Recording,
+    RenderPass, RenderTarget, RenderTargetFramebuffer, SampledLayout, ShaderStage,
 };
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -34,6 +36,29 @@ enum_with_values! {
     }
 
     pub(crate) const ALL;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum TargetPixels {
+    Kept,
+    Replaced,
+}
+
+impl TargetPixels {
+    const fn of(target: &RenderTarget) -> Self {
+        if target.keeps_its_pixels() {
+            Self::Kept
+        } else {
+            Self::Replaced
+        }
+    }
+
+    const fn load(self) -> AttachmentLoad {
+        match self {
+            Self::Kept => AttachmentLoad::Load,
+            Self::Replaced => AttachmentLoad::DontCare,
+        }
+    }
 }
 
 struct OutputTarget {
@@ -169,6 +194,7 @@ impl OutputTexels {
 pub(crate) struct OutputImage {
     texels: OutputTexels,
     space: OutputColorSpace,
+    pixels: TargetPixels,
 }
 
 impl OutputImage {
@@ -183,11 +209,16 @@ impl OutputImage {
         Ok(Self {
             texels: found.texels,
             space: found.space,
+            pixels: TargetPixels::of(target),
         })
     }
 
     pub(crate) const fn format(&self) -> ColorFormat {
         self.texels.format()
+    }
+
+    pub(crate) const fn target_pixels(&self) -> TargetPixels {
+        self.pixels
     }
 
     pub(crate) const fn encoding(&self) -> PipelineKey {
@@ -236,7 +267,27 @@ fn matrix_rows(matrix: GamutMatrix) -> Result<[[f32; 4]; 3], DrawError> {
 
 pub(crate) struct SurfaceOutput {
     working: Arc<DescriptorSet>,
+    passes: EncodePasses,
     targets: Vec<EncodedTarget>,
+}
+
+#[derive(Default)]
+struct EncodePasses(HashMap<(OutputTexels, TargetPixels), Arc<RenderPass>>);
+
+impl EncodePasses {
+    fn pass(
+        &mut self,
+        device: &Arc<Device>,
+        output: &OutputImage,
+    ) -> Result<Arc<RenderPass>, VulkanDrawError> {
+        match self.0.entry((output.texels, output.pixels)) {
+            Entry::Occupied(known) => Ok(Arc::clone(known.get())),
+            Entry::Vacant(missing) => {
+                let pass = render_pass(device, output.format(), output.pixels.load())?;
+                Ok(Arc::clone(missing.insert(pass)))
+            }
+        }
+    }
 }
 
 struct EncodedTarget {
@@ -256,6 +307,7 @@ impl SurfaceOutput {
         created(working.write_sampled_image(LAYER_BINDING, view, SampledLayout::ShaderReadOnly))?;
         Ok(Self {
             working: Arc::new(working),
+            passes: EncodePasses::default(),
             targets: Vec::new(),
         })
     }
@@ -274,7 +326,9 @@ impl SurfaceOutput {
         };
         let working = Arc::clone(&self.working);
         let pipeline = pipelines.pipeline(output.encoding())?;
-        let framebuffer = &self.target_of(pipeline.render_pass(), target)?.framebuffer;
+        let framebuffer = &self
+            .target_of(pipelines.device(), target, output)?
+            .framebuffer;
         let record = VulkanDrawError::at(BackendStep::RecordFrame);
         let tiles = framebuffer.aligned_area(area).map_err(&record)?;
         (recording.record_render_target_pass_over(framebuffer, tiles, |pass| {
@@ -302,8 +356,7 @@ impl SurfaceOutput {
             return Ok(());
         };
         let pipeline = pipelines.pipeline(PipelineKey::Decode)?;
-        let encoding = pipelines.pipeline(output.encoding())?;
-        let encoded = self.target_of(encoding.render_pass(), target)?;
+        let encoded = self.target_of(pipelines.device(), target, output)?;
         let pixels = match &encoded.pixels {
             Some(pixels) => Arc::clone(pixels),
             None => Arc::clone(encoded.pixels.insert(sampled_target(pipelines, target)?)),
@@ -325,15 +378,20 @@ impl SurfaceOutput {
 
     fn target_of(
         &mut self,
-        pass: &Arc<RenderPass>,
+        device: &Arc<Device>,
         target: &RenderTarget,
+        output: &OutputImage,
     ) -> Result<&mut EncodedTarget, VulkanDrawError> {
-        let known = (self.targets.iter()).position(|known| known.framebuffer.draws_into(target));
+        let pass = self.passes.pass(device, output)?;
+        let known = (self.targets.iter()).position(|known| {
+            known.framebuffer.draws_into(target)
+                && Arc::ptr_eq(known.framebuffer.render_pass(), &pass)
+        });
         let index = if let Some(index) = known {
             index
         } else {
             self.targets.push(EncodedTarget {
-                framebuffer: created(RenderTargetFramebuffer::new(pass, target))?,
+                framebuffer: created(RenderTargetFramebuffer::new(&pass, target))?,
                 pixels: None,
             });
             self.targets.len() - 1
@@ -352,3 +410,6 @@ fn sampled_target(
     created(set.write_render_target(LAYER_BINDING, target, SampledLayout::ShaderReadOnly))?;
     Ok(Arc::new(set))
 }
+
+#[cfg(test)]
+mod tests;
