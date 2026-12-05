@@ -104,8 +104,6 @@ pub enum RunError<P: RenderedPlatform> {
     StartControls(#[source] SpawnError<PlatformControlsError<P>>),
     #[error("the surface controls kept without a renderer failed")]
     RunControls(#[source] JoinError<PlatformControlsError<P>>),
-    #[error("the painter that sets up how text is shaped without a renderer could not be created")]
-    CreatePainter(#[source] lavashell_renderer::Error),
     #[error("the fonts of the app could not be registered")]
     RegisterFonts(#[source] lavashell_renderer::FontRegistrationError),
     #[error("the shaper that measures text for the views could not be created")]
@@ -128,7 +126,6 @@ impl<P: RenderedPlatform> fmt::Debug for RunError<P> {
             Self::RunRenderer(error) => ("RunRenderer", Some(error)),
             Self::StartControls(error) => ("StartControls", Some(error)),
             Self::RunControls(error) => ("RunControls", Some(error)),
-            Self::CreatePainter(error) => ("CreatePainter", Some(error)),
             Self::RegisterFonts(error) => ("RegisterFonts", Some(error)),
             Self::CreateShaper(error) => ("CreateShaper", Some(error)),
             Self::SceneFailed(error) => ("SceneFailed", Some(error)),
@@ -159,7 +156,7 @@ where
             | Self::RunRenderer(JoinError::Failed(error)) => error.next_step(),
             Self::StartControls(SpawnError::Start(error))
             | Self::RunControls(JoinError::Failed(error)) => error.next_step(),
-            Self::CreatePainter(error) | Self::CreateShaper(error) => error.next_step(),
+            Self::CreateShaper(error) => error.next_step(),
             Self::RegisterFonts(error) => error.next_step(),
             Self::SceneFailed(error) => error.next_step(),
             Self::View(error) => error.next_step(),
