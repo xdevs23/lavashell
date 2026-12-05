@@ -50,6 +50,8 @@ pub(crate) enum TestError {
     #[error(transparent)]
     Readback(#[from] lavashell_test_vulkan_readback::ReadbackError),
     #[error(transparent)]
+    ForeignProducer(#[from] lavashell_test_vulkan::ForeignProducerError),
+    #[error(transparent)]
     WritePng(#[from] lavashell_draw_reference::PngWriteError),
     #[error(transparent)]
     Number(#[from] NumberError),

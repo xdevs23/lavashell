@@ -7,11 +7,12 @@ use lavashell_draw::ExternalAlpha;
 use lavashell_renderer_vulkan::Error as RendererError;
 use lavashell_renderer_vulkan::{ForeignBuffer, ForeignImporter, VulkanRenderer};
 use lavashell_vulkan::{
-    Device, ExtensionSet, ForeignFormat, ForeignHandle, ForeignMemory, ForeignMemoryDescription,
+    Device, ExtensionSet, ForeignFormat, ForeignMemory, ForeignMemoryDescription,
 };
 use ndk::hardware_buffer::{HardwareBuffer, HardwareBufferRef};
 use std::ffi::CStr;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PropertiesError {
@@ -31,6 +32,7 @@ struct Properties {
 
 pub struct HardwareBufferMemory {
     buffer: HardwareBufferRef,
+    reader: Arc<Device>,
     description: ForeignMemoryDescription,
     alpha: ExternalAlpha,
 }
@@ -49,8 +51,8 @@ impl HardwareBufferMemory {
         match read_properties(importer.device(), buffer) {
             Ok(properties) => Ok(Some(Self {
                 buffer: buffer.acquire(),
+                reader: Arc::clone(importer.device()),
                 description: ForeignMemoryDescription {
-                    handle: ForeignHandle::HardwareBuffer,
                     allocation_size: properties.allocation_size,
                     memory_type_bits: properties.memory_type_bits,
                     extent: vk::Extent2D {
@@ -111,14 +113,25 @@ fn foreign_format(format: &vk::AndroidHardwareBufferFormatPropertiesANDROID<'_>)
 }
 
 // SAFETY: `memory_chain` chains the import of the buffer referenced by this value. The buffer is live through the
-// allocation. The described handle is the hardware buffer handle. The Vulkan call that reads the buffer properties
-// returned the described allocation size, memory type bits and format. The described extent is the buffer size that
-// AOSP reports, and the driver imports the buffer at that size.
+// allocation through the hardware buffer handle type, which imports into an image of any parameters the buffer
+// supports rather than only into an image identical to the one it was allocated for. The Vulkan call that reads the
+// buffer properties on `reader` returned the described allocation size, memory type bits and format, and
+// `admits_import` admits only that device. An import of the buffer allocates exactly that size from one of those memory
+// types (VUID-VkMemoryAllocateInfo-allocationSize-02383, VUID-VkMemoryAllocateInfo-memoryTypeIndex-02385), and an image
+// created with the hardware buffer handle type reports memory requirements only once it is bound to such an import
+// (VUID-VkImageMemoryRequirementsInfo2-image-01897), so the requirements of the image for every usage are those of the
+// import. The described extent is the buffer size that AOSP reports, and the driver imports the buffer at that size.
 unsafe impl ForeignMemory for HardwareBufferMemory {
     const EXTENSIONS: &'static [&'static CStr] = &[hardware_buffer::NAME];
+    const HANDLE_TYPE: vk::ExternalMemoryHandleTypeFlags =
+        vk::ExternalMemoryHandleTypeFlags::ANDROID_HARDWARE_BUFFER_ANDROID;
 
     fn description(&self) -> &ForeignMemoryDescription {
         &self.description
+    }
+
+    fn admits_import(&self, importer: &Device, _any_usage: vk::ImageUsageFlags) -> bool {
+        std::ptr::eq(importer, Arc::as_ptr(&self.reader))
     }
 
     fn memory_chain(

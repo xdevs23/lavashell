@@ -24,7 +24,6 @@ enum_with_values! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SampledLayout {
     ShaderReadOnly,
-    General,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,7 +140,6 @@ impl SampledLayout {
     pub(crate) const fn layout(self) -> vk::ImageLayout {
         match self {
             Self::ShaderReadOnly => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            Self::General => vk::ImageLayout::GENERAL,
         }
     }
 }

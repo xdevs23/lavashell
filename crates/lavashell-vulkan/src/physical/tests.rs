@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::MemoryBudgetSupport;
-use crate::{Error, Instance, InstanceRequest, TestDeviceError, sole_graphics_device};
+use crate::tests::sole_graphics_device;
+use crate::{Error, Instance, InstanceRequest};
 use ash::vk;
+use lavashell_test_ash::SoleDeviceError;
 use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
@@ -9,7 +11,7 @@ enum PhysicalTestFailure {
     #[error(transparent)]
     Vulkan(#[from] Error),
     #[error(transparent)]
-    TestDevice(#[from] TestDeviceError),
+    SoleDevice(#[from] SoleDeviceError),
 }
 
 fn create_instance() -> Result<Arc<Instance>, Error> {

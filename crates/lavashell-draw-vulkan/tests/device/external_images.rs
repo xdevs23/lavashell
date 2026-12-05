@@ -9,7 +9,8 @@ use lavashell_draw::{
     WorkingImage, WorkingPixel,
 };
 use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
-use lavashell_vulkan::{BoundExternalImage, Device, ExternalEncoding};
+use lavashell_test_vulkan::{ExternalEncoding, upload_external_image};
+use lavashell_vulkan::{BoundExternalImage, Device};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
@@ -66,7 +67,7 @@ impl EncodedImage {
             height: self.extent.height(),
         };
         let planes: Vec<&[u8]> = self.planes.iter().map(Vec::as_slice).collect();
-        Ok(BoundExternalImage::uploaded(
+        Ok(upload_external_image(
             device,
             self.encoding,
             extent,

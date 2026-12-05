@@ -10,7 +10,8 @@ use lavashell_draw::{
     ImageSource, Paint, PixelExtent, PixelRect, ProgramLayer, RetainedLeaf, RoundedRect,
     SampledTransfer, WorkingColor,
 };
-use lavashell_vulkan::{BoundExternalImage, ExternalEncoding, PipelineCache};
+use lavashell_test_vulkan::{ExternalEncoding, upload_external_image};
+use lavashell_vulkan::PipelineCache;
 
 const RESTING_AT: [f64; 2] = [24.0, 24.0];
 const MOVING_FROM: [f64; 2] = [160.0, 24.0];
@@ -184,7 +185,7 @@ fn a_resident_leaf_is_packed_again_when_the_external_image_it_draws_is_bound_at_
     })?;
     let mut frame = |side: u32| -> Result<usize, DeviceTestFailure> {
         let texels = vec![[200, 90, 40, 255]; usize::try_from(side * side)?];
-        let bound = BoundExternalImage::uploaded(
+        let bound = upload_external_image(
             &device,
             ExternalEncoding::Rgba8,
             vk::Extent2D {

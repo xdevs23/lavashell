@@ -1750,6 +1750,7 @@
           "lavashell-ids",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-vulkan",
           "lavashell-test-vulkan-readback",
           "lavashell-vulkan",
           "log",
@@ -2052,6 +2053,7 @@
           "lavashell-store",
           "lavashell-test-fixtures",
           "lavashell-test-platform-stand-ins",
+          "lavashell-test-vulkan",
           "lavashell-test-vulkan-readback",
           "lavashell-vulkan",
           "log",
@@ -2108,6 +2110,15 @@
         ]
       },
       {
+        "name": "lavashell-test-ash",
+        "version": "0.1.0",
+        "dependencies": [
+          "ash",
+          "log",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
         "name": "lavashell-test-fixtures",
         "version": "0.1.0",
         "dependencies": [
@@ -2159,12 +2170,25 @@
         ]
       },
       {
+        "name": "lavashell-test-vulkan",
+        "version": "0.1.0",
+        "dependencies": [
+          "ash",
+          "lavashell-actor",
+          "lavashell-enum-values",
+          "lavashell-test-ash",
+          "lavashell-vulkan",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
         "name": "lavashell-test-vulkan-readback",
         "version": "0.1.0",
         "dependencies": [
           "ash",
           "lavashell-enum-values",
           "lavashell-ids",
+          "lavashell-test-vulkan",
           "lavashell-vulkan",
           "thiserror 2.0.21"
         ]
@@ -2187,6 +2211,7 @@
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-platform-native-window",
+          "lavashell-test-ash",
           "log",
           "naga",
           "raw-window-handle",

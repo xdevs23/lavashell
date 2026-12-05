@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod copy;
-#[cfg(feature = "test-support")]
-mod external_upload;
 mod pass;
 mod render_target;
 mod resident_image;
 mod timer_stamps;
 mod transition;
+
+#[cfg(test)]
+pub(crate) mod unordered_writes;
 
 use crate::buffer::BufferHold;
 use crate::render_target_claim::RenderTargetClaim;
@@ -16,8 +17,6 @@ use crate::{
 };
 use ash::vk;
 pub use copy::{BufferRangeCopy, CopyError, CopyExtent, CopyRegion};
-#[cfg(feature = "test-support")]
-pub use external_upload::ExternalEncoding;
 use lavashell_ids::SurfaceKey;
 pub use pass::RenderPassRecording;
 use render_target::TrackedRenderTarget;

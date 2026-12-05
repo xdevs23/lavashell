@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{ReadbackError, ReadbackStep};
 use ash::vk;
+use lavashell_test_vulkan::host_readable_memory_type;
 use lavashell_vulkan::Device;
 use std::sync::Arc;
 
@@ -21,24 +22,6 @@ pub(crate) struct ReadbackFence {
     fence: vk::Fence,
 }
 
-const HOST_READABLE: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::from_raw(
-    vk::MemoryPropertyFlags::HOST_VISIBLE.as_raw()
-        | vk::MemoryPropertyFlags::HOST_COHERENT.as_raw(),
-);
-
-fn host_readable_type(device: &Device, allowed: u32) -> Option<u32> {
-    let properties = device.physical_device().memory_properties();
-    (0_u32..)
-        .zip(properties.memory_types_as_slice())
-        .find(|(index, memory_type)| {
-            let allowed_here = allowed
-                .checked_shr(*index)
-                .is_some_and(|bits| bits & 1 == 1);
-            allowed_here && memory_type.property_flags.contains(HOST_READABLE)
-        })
-        .map(|(index, _memory_type)| index)
-}
-
 impl ReadbackBuffer {
     fn new(device: &Arc<Device>, size: vk::DeviceSize) -> Result<Self, ReadbackError> {
         let ash = device.ash();
@@ -53,7 +36,7 @@ impl ReadbackBuffer {
         // SAFETY: ash 0.38 offers vkGetBufferMemoryRequirements only as an unsafe function. The buffer was created
         // on this device just above.
         let requirements = unsafe { ash.get_buffer_memory_requirements(buffer) };
-        let allocated = host_readable_type(device, requirements.memory_type_bits)
+        let allocated = host_readable_memory_type(device, requirements.memory_type_bits)
             .ok_or(ReadbackError::MemoryType)
             .and_then(|memory_type| {
                 let allocation = vk::MemoryAllocateInfo::default()

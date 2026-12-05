@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::parity::solid;
 use super::programs::dimmed_layer;
-use super::unaligned_effects::reported_and_forced;
-use super::{VulkanTestFailure, on_test_device_with_render_areas, parity_on, record, rounded};
+use super::{
+    RenderAreas, VulkanTestFailure, on_test_device_with_render_areas, parity_on, record, rounded,
+};
 use lavashell_draw::{
     BackdropBlur, BlendMode, BlurEdgeMode, DestinationBlur, DrawError, FrameSession, Group,
     LeafDraft, NonNegativeScalar, PixelExtent, PositiveScalar, RoundedBox, RoundedRect,
@@ -38,7 +39,7 @@ fn assert_parity_over_stripes(
     draw: impl Fn(&mut LeafDraft),
 ) -> Result<(), VulkanTestFailure> {
     let stripes = Stripes::new()?;
-    for render_areas in reported_and_forced()? {
+    for render_areas in RenderAreas::ALL {
         on_test_device_with_render_areas(render_areas, |test_device| {
             let mut session = FrameSession::default();
             let scene = record(&mut session, PixelExtent::new(WIDTH, HEIGHT)?, |draft| {

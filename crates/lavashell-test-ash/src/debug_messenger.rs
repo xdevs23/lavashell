@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Error, ExtensionSet, Instance};
 use ash::vk;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 pub struct DebugMessenger {
-    _instance: Arc<Instance>,
     utils: ash::ext::debug_utils::Instance,
     handle: vk::DebugUtilsMessengerEXT,
     errors: Box<Mutex<Vec<String>>>,
 }
 
 impl DebugMessenger {
-    pub fn new(instance: &Arc<Instance>) -> Result<Self, Error> {
-        instance.require(&[ash::ext::debug_utils::NAME])?;
+    /// # Safety
+    /// The instance enabled `VK_EXT_debug_utils`, is live and outlives the messenger.
+    pub unsafe fn new(entry: &ash::Entry, instance: &ash::Instance) -> Result<Self, vk::Result> {
         let errors = Box::new(Mutex::new(Vec::new()));
         let info = vk::DebugUtilsMessengerCreateInfoEXT::default()
             .message_severity(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR)
@@ -29,14 +28,12 @@ impl DebugMessenger {
                     .cast_mut()
                     .cast(),
             );
-        let utils = ash::ext::debug_utils::Instance::new(instance.entry(), instance.ash());
-        // SAFETY: ash 0.38 offers vkCreateDebugUtilsMessengerEXT only as an unsafe function. The instance enabled
-        // `VK_EXT_debug_utils`, as the check above shows, and exists as long as its `Arc`. The user data points into
-        // the box of errors, which the messenger owns and drops only after it destroyed the messenger.
-        let handle = unsafe { utils.create_debug_utils_messenger(&info, None) }
-            .map_err(Error::CreateDebugMessenger)?;
+        let utils = ash::ext::debug_utils::Instance::new(entry, instance);
+        // SAFETY: ash 0.38 offers vkCreateDebugUtilsMessengerEXT only as an unsafe function. The caller guarantees that
+        // the instance is live and enabled `VK_EXT_debug_utils`. The user data points into the box of errors, which the
+        // messenger owns and drops only after it destroyed the messenger.
+        let handle = unsafe { utils.create_debug_utils_messenger(&info, None) }?;
         Ok(Self {
-            _instance: instance.clone(),
             utils,
             handle,
             errors,
@@ -53,7 +50,7 @@ impl DebugMessenger {
 impl Drop for DebugMessenger {
     fn drop(&mut self) {
         // SAFETY: ash 0.38 offers vkDestroyDebugUtilsMessengerEXT only as an unsafe function. The messenger was created
-        // on the instance, which the `Arc` in `self` keeps alive.
+        // on the instance, which the caller of `new` keeps alive as long as the messenger.
         unsafe { self.utils.destroy_debug_utils_messenger(self.handle, None) };
     }
 }

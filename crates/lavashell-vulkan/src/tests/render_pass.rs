@@ -2,6 +2,7 @@
 use super::buffer::host_buffer;
 use super::copy::{GREEN, RED, clear_value, image, read_back, unorm};
 use super::*;
+use crate::commands::unordered_writes::leave_write_unordered;
 use lavashell_enum_values::FlagSet;
 use std::num::NonZeroU32;
 
@@ -88,7 +89,7 @@ pub(super) fn render_pass(
     let attachment = ColorAttachment {
         format,
         load: AttachmentLoad::Clear,
-        final_layout: AttachmentLayout::TransferSource,
+        final_layout: AttachmentLayout::ColorAttachment,
     };
     RenderPass::new(device, attachment)
 }
@@ -387,7 +388,7 @@ impl Fixture {
         let attachment = ColorAttachment {
             format: ColorFormat::R8G8B8A8Unorm,
             load: AttachmentLoad::Load,
-            final_layout: AttachmentLayout::TransferSource,
+            final_layout: AttachmentLayout::ColorAttachment,
         };
         let pass = RenderPass::new(&self.device, attachment)?;
         Ok(Framebuffer::new(&pass, &ImageView::new(&self.image)?)?)
@@ -854,7 +855,8 @@ fn a_set_binding_fails_for_a_set_with_an_unwritten_binding() -> Result<(), TestE
 #[test]
 fn a_set_binding_fails_for_a_set_that_samples_the_framebuffer_image() -> Result<(), TestError> {
     let fixture = fixture()?;
-    let refused = fixture.sampled_refusal(&fixture.image, SampledLayout::General, |_| Ok(()))?;
+    let refused =
+        fixture.sampled_refusal(&fixture.image, SampledLayout::ShaderReadOnly, |_| Ok(()))?;
     assert!(matches!(
         refused,
         Error::Pass(PassError::SampledAttachment { set: 0, binding: 1 })
@@ -889,9 +891,10 @@ fn a_set_binding_fails_for_an_image_written_without_a_barrier_before_the_pass()
 -> Result<(), TestError> {
     let fixture = fixture()?;
     let picture = fixture.picture()?;
-    let refused = fixture.sampled_refusal(&picture, SampledLayout::General, |recording| {
-        recording.discard(&picture, vk::ImageLayout::GENERAL)?;
-        recording.clear(&picture, clear_value(BLUE))
+    let sampled = SampledLayout::ShaderReadOnly;
+    let refused = fixture.sampled_refusal(&picture, sampled, |recording| {
+        recording.discard(&picture, sampled.layout())?;
+        leave_write_unordered(recording, &picture)
     })?;
     assert!(matches!(
         refused,
@@ -928,68 +931,5 @@ fn a_framebuffer_fails_for_an_image_without_the_color_attachment_usage() -> Resu
             usage: vk::ImageUsageFlags::SAMPLED,
         })
     ));
-    Ok(())
-}
-
-#[test]
-fn a_device_with_a_forced_granularity_aligns_render_areas_to_whole_forced_tiles()
--> Result<(), TestError> {
-    let forced = RenderAreaGranularity {
-        width: NonZeroU32::try_from(32).map_err(TestError::Extent)?,
-        height: NonZeroU32::try_from(16).map_err(TestError::Extent)?,
-    };
-    let device = validated_device(|physical, queue_family| {
-        let request = DeviceRequest {
-            queue_family,
-            extensions: &[],
-            features: Features::default(),
-        };
-        Device::create_with_forced_render_area_granularity(physical, &request, forced)
-    })?;
-    let extent = vk::Extent2D {
-        width: 160,
-        height: 120,
-    };
-    let description = ImageDescription {
-        format: FORMAT,
-        extent,
-        usage: vk::ImageUsageFlags::COLOR_ATTACHMENT,
-    };
-    let image = Image::new(&device, &description)?;
-    let pass = render_pass(&device, ColorFormat::R8G8B8A8Unorm)?;
-    let framebuffer = Framebuffer::new(&pass, &ImageView::new(&image)?)?;
-    let odd = vk::Rect2D {
-        offset: vk::Offset2D { x: 13, y: 17 },
-        extent: vk::Extent2D {
-            width: 113,
-            height: 79,
-        },
-    };
-    let aligned = framebuffer.aligned_area(odd)?;
-    for (start, length, inner_start, inner_length, tile, room) in [
-        (
-            aligned.offset.x,
-            aligned.extent.width,
-            13,
-            113,
-            32,
-            extent.width,
-        ),
-        (
-            aligned.offset.y,
-            aligned.extent.height,
-            17,
-            79,
-            16,
-            extent.height,
-        ),
-    ] {
-        let start = i64::from(start);
-        let end = start + i64::from(length);
-        let (tile, room) = (i64::from(tile), i64::from(room));
-        assert!(start <= inner_start && inner_start + inner_length <= end);
-        assert_eq!(start % tile, 0, "{aligned:?}");
-        assert!(end % tile == 0 || end == room, "{aligned:?}");
-    }
     Ok(())
 }

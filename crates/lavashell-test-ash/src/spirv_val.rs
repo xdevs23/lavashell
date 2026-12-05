@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::ValidatedShaderWords;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -11,7 +10,7 @@ pub enum SpirvValError {
     Refused { diagnostics: String },
 }
 
-pub fn validate_with_spirv_val(shader: &ValidatedShaderWords) -> Result<(), SpirvValError> {
+pub fn validate_spirv_words(words: &[u32]) -> Result<(), SpirvValError> {
     let mut validator = Command::new("spirv-val")
         .args(["--target-env", "vulkan1.1", "-"])
         .stdin(Stdio::piped())
@@ -19,9 +18,7 @@ pub fn validate_with_spirv_val(shader: &ValidatedShaderWords) -> Result<(), Spir
         .stderr(Stdio::piped())
         .spawn()
         .map_err(SpirvValError::Run)?;
-    let bytes: Vec<u8> = (shader.words().iter())
-        .flat_map(|word| word.to_le_bytes())
-        .collect();
+    let bytes: Vec<u8> = (words.iter()).flat_map(|word| word.to_le_bytes()).collect();
     if let Some(mut input) = validator.stdin.take() {
         input.write_all(&bytes).map_err(SpirvValError::Run)?;
     }

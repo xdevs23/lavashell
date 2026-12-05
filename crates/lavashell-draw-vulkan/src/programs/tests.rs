@@ -3,7 +3,8 @@ use super::*;
 use crate::shader_groups::tests::every_group;
 use lavashell_draw::{ProgramLayer, ReadsCoverage, ReadsLayer, register_program};
 use lavashell_store::Store;
-use lavashell_vulkan::{ShaderError, SpirvValError, validate_with_spirv_val};
+use lavashell_test_vulkan::{SpirvValError, validate_with_spirv_val};
+use lavashell_vulkan::ShaderError;
 use naga::{
     BinaryOperator, Block, Expression, Function, Handle, Literal, LocalVariable, Module, Statement,
     UnaryOperator,

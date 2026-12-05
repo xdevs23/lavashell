@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::ownership::{KeepAlive, Ownership};
-#[cfg(any(test, feature = "test-support"))]
-use crate::render_pass::RenderAreaGranularity;
 use crate::{
     BufferOffsetAlignment, DeviceFeature, Error, ExtensionSet, Features, HostInstance, Instance,
     PhysicalDevice,
@@ -45,8 +43,6 @@ pub struct Device {
     buffer_offset_alignment: BufferOffsetAlignment,
     instance: Arc<Instance>,
     memory_in_use: Mutex<MemoryInUse>,
-    #[cfg(any(test, feature = "test-support"))]
-    forced_render_area_granularity: Option<RenderAreaGranularity>,
 }
 
 impl Device {
@@ -55,17 +51,6 @@ impl Device {
         request: &DeviceRequest,
     ) -> Result<Arc<Self>, Error> {
         Self::open(physical, request).map(Arc::new)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn create_with_forced_render_area_granularity(
-        physical: PhysicalDevice<'_>,
-        request: &DeviceRequest,
-        forced: RenderAreaGranularity,
-    ) -> Result<Arc<Self>, Error> {
-        let mut device = Self::open(physical, request)?;
-        device.forced_render_area_granularity = Some(forced);
-        Ok(Arc::new(device))
     }
 
     fn open(physical: PhysicalDevice<'_>, request: &DeviceRequest) -> Result<Self, Error> {
@@ -128,8 +113,6 @@ impl Device {
             ),
             instance: instance.clone(),
             memory_in_use: Mutex::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            forced_render_area_granularity: None,
         })
     }
 
@@ -159,8 +142,6 @@ impl Device {
             buffer_offset_alignment: BufferOffsetAlignment::preferred_by(&limits),
             instance,
             memory_in_use: Mutex::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            forced_render_area_granularity: None,
         })
     }
 
@@ -197,11 +178,6 @@ impl Device {
     #[must_use]
     pub fn buffer_offset_alignment(&self) -> BufferOffsetAlignment {
         self.buffer_offset_alignment
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn forced_render_area_granularity(&self) -> Option<RenderAreaGranularity> {
-        self.forced_render_area_granularity
     }
 
     #[must_use]

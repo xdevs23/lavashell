@@ -20,3 +20,6 @@ impl DeviceIdentity {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

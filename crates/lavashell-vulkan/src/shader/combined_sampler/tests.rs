@@ -31,7 +31,7 @@ enum TestError {
     #[error("cannot read the combined words back")]
     Read(#[source] rspirv::binary::ParseState),
     #[error(transparent)]
-    SpirvVal(#[from] crate::SpirvValError),
+    SpirvVal(#[from] lavashell_test_ash::SpirvValError),
     #[error("the combination succeeded where the test expects a refusal")]
     Combined,
 }
@@ -91,7 +91,7 @@ fn type_at(module: &Module, slot: ResourceSlot) -> Option<Op> {
 #[test]
 fn a_combined_pair_passes_the_vulkan_validator() -> Result<(), TestError> {
     let combined = sampling_both_pairs()?.combine_image_sampler(PAIR)?;
-    Ok(crate::validate_with_spirv_val(&combined)?)
+    Ok(lavashell_test_ash::validate_spirv_words(combined.words())?)
 }
 
 #[test]

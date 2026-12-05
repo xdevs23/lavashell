@@ -6,11 +6,14 @@ use ash::vk;
 use lavashell_draw::{DrawError, ProgramRegisteredTwice, ScalarError};
 use lavashell_enum_values::FlagSet;
 use lavashell_ids::SurfaceKey;
-use lavashell_vulkan::{
-    Acquisition, ColorFormat, Commands, DebugMessenger, Device, DeviceFeature, DeviceRequest,
-    Features, HeadlessWindow, Image, ImageDescription, ImageState, Instance, InstanceRequest,
-    QueueFamily, RenderTarget, Surface, Swapchain, SwapchainRequest, TestDeviceError,
+use lavashell_test_vulkan::{
+    DebugMessenger, HeadlessWindow, TestDeviceError, open_test_device as open_validated_device,
     sole_graphics_device,
+};
+use lavashell_vulkan::{
+    Acquisition, ColorFormat, Commands, Device, DeviceFeature, DeviceRequest, Features, Image,
+    ImageDescription, ImageState, Instance, InstanceRequest, QueueFamily, RenderTarget, Surface,
+    Swapchain, SwapchainRequest,
 };
 use std::sync::Arc;
 
@@ -28,6 +31,10 @@ pub(crate) enum DeviceTestFailure {
     Programs(#[from] ProgramRegisteredTwice),
     #[error(transparent)]
     TestDevice(#[from] TestDeviceError),
+    #[error(transparent)]
+    Messenger(#[from] lavashell_test_vulkan::DebugMessengerError),
+    #[error(transparent)]
+    ForeignProducer(#[from] lavashell_test_vulkan::ForeignProducerError),
     #[error(transparent)]
     Readback(#[from] lavashell_test_vulkan_readback::ReadbackError),
     #[error(transparent)]
@@ -49,7 +56,7 @@ pub(crate) fn open_test_device() -> Result<Arc<Device>, DeviceTestFailure> {
 }
 
 pub(crate) fn open_test_device_with(features: Features) -> Result<Arc<Device>, DeviceTestFailure> {
-    let (device, _unread_messages) = lavashell_vulkan::open_test_device(features)?;
+    let (device, _unread_messages) = open_validated_device(features)?;
     Ok(device)
 }
 

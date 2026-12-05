@@ -10,9 +10,8 @@ use lavashell_draw::{ImageHandle, PixelExtent, PixelRange, WorkingColor};
 use lavashell_enum_values::enum_with_values;
 use lavashell_renderer::{BoundImport, Sampling};
 use lavashell_test_fixtures::insert;
-use lavashell_vulkan::{
-    Commands, Image, ImageDescription, ImageState, OpaqueFdForeignMemory, QueueFamily,
-};
+use lavashell_test_vulkan::{ExternalEncoding, ForeignProducer, ProducedForeignMemory};
+use lavashell_vulkan::Image;
 use std::rc::Rc;
 use std::sync::Weak;
 
@@ -82,7 +81,7 @@ fn stream_state() -> Result<StreamState, TestError> {
     let mut state =
         RendererState::with_streams(&presentation, &registered(), &setup(), None, |gpu| {
             Ok(BoundStreams {
-                importer: gpu.foreign_importer::<OpaqueFdForeignMemory>()?,
+                importer: gpu.foreign_importer::<ProducedForeignMemory>()?,
                 frames: StreamFrames::default(),
                 imports: Vec::new(),
             })
@@ -111,27 +110,16 @@ const PRODUCED_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
 );
 
 fn filled_import(state: &StreamState, color: [u8; 4]) -> Result<ForeignImport, TestError> {
-    let device = state.gpu.device();
-    let description = ImageDescription {
-        format: vk::Format::R8G8B8A8_UNORM,
-        extent: vk::Extent2D {
-            width: STREAM_FRAME.width,
-            height: STREAM_FRAME.height,
-        },
-        usage: PRODUCED_USAGE,
+    let extent = vk::Extent2D {
+        width: STREAM_FRAME.width,
+        height: STREAM_FRAME.height,
     };
-    let produced = Image::exportable(device, &description)?;
-    let stored = vk::ClearColorValue {
-        float32: color.map(|code| f32::from(code) / f32::from(u8::MAX)),
-    };
-    let mut recording = Commands::new(device)?.record()?;
-    recording.discard(&produced, vk::ImageLayout::TRANSFER_DST_OPTIMAL)?;
-    recording.clear(&produced, stored)?;
-    let handed_over = ImageState::new(vk::ImageLayout::GENERAL, QueueFamily::Foreign);
-    recording.transition(&produced, handed_over)?;
-    drop(recording.finish()?.submit()?.reclaim()?);
+    let texels = usize::try_from(u64::from(extent.width) * u64::from(extent.height))?;
+    let filled = color.repeat(texels);
+    let mut foreign = ForeignProducer::on_device_of(state.gpu.device())?;
+    let memory = foreign.produce(ExternalEncoding::Rgba8, extent, PRODUCED_USAGE, &[&filled])?;
     let importer = &state.streams.importer;
-    match importer.sampling(produced.export_as_foreign()?) {
+    match importer.sampling(memory) {
         Sampling::Sampled(sampled) => Ok(importer.import(&sampled)?),
         Sampling::Rejected(rejection) => Err(TestError::Rejected(rejection)),
     }

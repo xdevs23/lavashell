@@ -4,7 +4,7 @@ use crate::test_error::TestError;
 use crate::test_foreign::ForeignPresentation;
 use crate::vulkan::{HeadlessPresentation, VulkanRenderer};
 use lavashell_store::Store;
-use lavashell_vulkan::OpaqueFdForeignMemory;
+use lavashell_test_vulkan::ProducedForeignMemory;
 
 fn hand_back_nothing(importer: &mut ForeignImporter) -> Result<(), TestError> {
     let _release_fence_of_no_images = importer.release(std::iter::empty::<&ForeignImport>())?;
@@ -16,7 +16,7 @@ fn a_hand_back_records_in_the_commands_that_a_completed_hand_back_gave_back()
 -> Result<(), TestError> {
     let presentation = ForeignPresentation(HeadlessPresentation::without_surfaces());
     let gpu = VulkanRenderer::new(&presentation, &Store::default())?;
-    let mut importer = gpu.foreign_importer::<OpaqueFdForeignMemory>()?;
+    let mut importer = gpu.foreign_importer::<ProducedForeignMemory>()?;
     hand_back_nothing(&mut importer)?;
     importer.device().wait_idle()?;
     importer.poll()?;

@@ -135,7 +135,7 @@ impl VulkanRenderer {
 
 impl ForeignImporter {
     #[must_use]
-    pub fn device(&self) -> &Device {
+    pub fn device(&self) -> &Arc<Device> {
         &self.device
     }
 

@@ -11,12 +11,15 @@ use crate::texture_sets::TextureSets;
 use ash::vk;
 use lavashell_draw::{PixelExtent, PixelRange, ProgramLayer, WorkingPixel};
 use lavashell_draw_reference::to_f16_bits;
+use lavashell_test_vulkan::{
+    DebugMessenger, open_test_device, open_test_device_reporting_render_area_tiles,
+};
 use lavashell_test_vulkan_readback::{
     ImageContents, ReadableHeldImage, ReadableImageRequest, Reader,
 };
 use lavashell_vulkan::{
-    Commands, CopyExtent, CopyRegion, DebugMessenger, DescriptorPool, Device, Features, HeldImage,
-    PipelineCache, Recording, RenderAreaGranularity,
+    Commands, CopyExtent, CopyRegion, DescriptorPool, Device, Features, HeldImage, PipelineCache,
+    Recording,
 };
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -211,30 +214,21 @@ fn assert_copy_keeps_the_destination_around_the_rectangle(
 #[test]
 fn a_copy_writes_the_source_inside_its_rectangle_and_keeps_the_destination_around_it()
 -> Result<(), DeviceTestFailure> {
-    assert_copy_keeps_the_destination_around_the_rectangle(lavashell_vulkan::open_test_device(
-        Features::default(),
-    )?)
+    assert_copy_keeps_the_destination_around_the_rectangle(open_test_device(Features::default())?)
 }
 
 #[test]
 fn a_copy_over_render_areas_forced_to_32_by_16_tiles_keeps_the_destination_around_its_rectangle()
 -> Result<(), DeviceTestFailure> {
-    let forced = RenderAreaGranularity {
-        width: NonZeroU32::try_from(32)?,
-        height: NonZeroU32::try_from(16)?,
-    };
     assert_copy_keeps_the_destination_around_the_rectangle(
-        lavashell_vulkan::open_test_device_with_forced_render_area_granularity(
-            Features::default(),
-            forced,
-        )?,
+        open_test_device_reporting_render_area_tiles::<32, 16>(Features::default())?,
     )
 }
 
 #[test]
 fn a_copy_from_a_source_smaller_than_its_rectangle_fails_and_leaves_the_recording_submittable()
 -> Result<(), DeviceTestFailure> {
-    let (device, messenger) = lavashell_vulkan::open_test_device(Features::default())?;
+    let (device, messenger) = open_test_device(Features::default())?;
     let pipelines = copy_pipelines(&device)?;
     let source = target(&device, &pipelines, 32, 32)?;
     let destination = target(&device, &pipelines, WIDTH, HEIGHT)?;

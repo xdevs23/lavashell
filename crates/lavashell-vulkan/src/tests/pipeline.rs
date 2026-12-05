@@ -278,7 +278,7 @@ fn a_pipeline_fails_to_blend_a_second_source_on_a_device_without_the_feature()
     let fragment = fixture.shader(ShaderStage::Fragment, "masked")?;
     let equation = BlendEquation {
         source: BlendFactor::One,
-        destination: BlendFactor::OneMinusSecondSourceColor,
+        destination: BlendFactor::SecondSourceColor,
         op: BlendOp::Add,
     };
     let blend = Blend {
@@ -493,10 +493,6 @@ fn an_offered_cache_gives_a_device_made_after_an_earlier_one_a_cache_of_its_own(
     assert!(Arc::ptr_eq(second.device(), &replacement));
     assert!(Arc::ptr_eq(&offered.cache(&replacement)?, &second));
     let properties = replacement.physical_device().properties();
-    assert!(
-        offered
-            .bytes()?
-            .is_some_and(|bytes| written_for(&bytes, &properties))
-    );
+    assert!(written_for(&second.bytes()?, &properties));
     Ok(())
 }

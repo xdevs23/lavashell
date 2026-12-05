@@ -19,8 +19,6 @@ doctest = false
 ash.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-ids.workspace = true
+lavashell-test-vulkan.workspace = true
 lavashell-vulkan.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
-lavashell-vulkan = { workspace = true, features = ["test-support"] }

@@ -57,14 +57,6 @@ pub enum CopyError {
         size: NonZeroU64,
     },
     #[error(
-        "plane {plane} of the image holds {expected} bytes, but {given} bytes were given for it"
-    )]
-    PlaneBytes {
-        plane: usize,
-        expected: usize,
-        given: usize,
-    },
-    #[error(
         "the buffer offset {buffer_offset} is not a multiple of {alignment} bytes, the alignment a copy of its texels needs"
     )]
     MisalignedBufferOffset {
@@ -88,7 +80,6 @@ impl NamesNextStep for CopyError {
             | Self::OutsideImage { .. }
             | Self::UnreadableFormat(_)
             | Self::BufferSize { .. }
-            | Self::PlaneBytes { .. }
             | Self::MisalignedBufferOffset { .. }
             | Self::AlignmentOutOfRange { .. } => NextStep::ReportTheFailure,
         }

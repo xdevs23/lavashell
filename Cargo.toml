@@ -13,6 +13,8 @@ members = [
     "crates/lavashell-keyboard-layout",
     "crates/lavashell-keyboard-layout-generator",
     "crates/lavashell-vulkan",
+    "crates/lavashell-test-ash",
+    "crates/lavashell-test-vulkan",
     "crates/lavashell-test-vulkan-readback",
     "crates/lavashell-draw",
     "crates/lavashell-draw-reference",
@@ -118,6 +120,8 @@ lavashell-event-loop = { path = "crates/lavashell-event-loop" }
 lavashell-enum-values = { path = "crates/lavashell-enum-values" }
 lavashell-components = { path = "crates/lavashell-components" }
 lavashell-vulkan = { path = "crates/lavashell-vulkan" }
+lavashell-test-ash = { path = "crates/lavashell-test-ash" }
+lavashell-test-vulkan = { path = "crates/lavashell-test-vulkan" }
 lavashell-test-vulkan-readback = { path = "crates/lavashell-test-vulkan-readback" }
 lavashell-draw = { path = "crates/lavashell-draw" }
 lavashell-draw-reference = { path = "crates/lavashell-draw-reference" }

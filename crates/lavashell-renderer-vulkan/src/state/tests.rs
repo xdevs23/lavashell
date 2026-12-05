@@ -22,7 +22,7 @@ use lavashell_renderer::{
 };
 use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
 use lavashell_test_platform_stand_ins::NoControl;
-use lavashell_vulkan::HeadlessWindow;
+use lavashell_test_vulkan::HeadlessWindow;
 use std::convert::Infallible;
 use std::mem;
 use std::sync::{Arc, Mutex, PoisonError};

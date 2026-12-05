@@ -109,11 +109,6 @@ impl OfferedPipelineCache {
         *current = Some(Arc::clone(&created));
         Ok(created)
     }
-
-    pub fn bytes(&self) -> Result<Option<Vec<u8>>, Error> {
-        let current = lock_ignoring_poison(&self.cache).clone();
-        current.map(|cache| cache.bytes()).transpose()
-    }
 }
 
 // https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#pipelines-cache-header

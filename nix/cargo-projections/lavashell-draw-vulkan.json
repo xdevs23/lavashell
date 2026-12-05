@@ -876,6 +876,7 @@
           "lavashell-ids",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-vulkan",
           "lavashell-test-vulkan-readback",
           "lavashell-vulkan",
           "log",
@@ -916,6 +917,15 @@
         ]
       },
       {
+        "name": "lavashell-test-ash",
+        "version": "0.1.0",
+        "dependencies": [
+          "ash",
+          "log",
+          "thiserror"
+        ]
+      },
+      {
         "name": "lavashell-test-fixtures",
         "version": "0.1.0",
         "dependencies": [
@@ -931,12 +941,25 @@
         ]
       },
       {
+        "name": "lavashell-test-vulkan",
+        "version": "0.1.0",
+        "dependencies": [
+          "ash",
+          "lavashell-actor",
+          "lavashell-enum-values",
+          "lavashell-test-ash",
+          "lavashell-vulkan",
+          "thiserror"
+        ]
+      },
+      {
         "name": "lavashell-test-vulkan-readback",
         "version": "0.1.0",
         "dependencies": [
           "ash",
           "lavashell-enum-values",
           "lavashell-ids",
+          "lavashell-test-vulkan",
           "lavashell-vulkan",
           "thiserror"
         ]
@@ -959,6 +982,7 @@
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-platform-native-window",
+          "lavashell-test-ash",
           "log",
           "naga",
           "raw-window-handle",
@@ -1941,7 +1965,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "40ce8a9e5c78aa6b4dbaf61b38c09cd1dc31d5553e307104e4e2f85fd5950e7a"
+      "registry": "d4dd5113a4df4eab9431311f5571dd5509fbdc299185b5592dfa6a19f5d52aaf"
     }
   }
 }

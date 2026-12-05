@@ -35,28 +35,17 @@ impl PushConstantRange {
 pub enum BlendFactor {
     Zero,
     One,
-    SourceColor,
     OneMinusSourceColor,
-    DestinationColor,
-    OneMinusDestinationColor,
-    SourceAlpha,
     OneMinusSourceAlpha,
     DestinationAlpha,
     OneMinusDestinationAlpha,
-    SourceAlphaSaturate,
     SecondSourceColor,
-    OneMinusSecondSourceColor,
     SecondSourceAlpha,
-    OneMinusSecondSourceAlpha,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlendOp {
     Add,
-    Subtract,
-    ReverseSubtract,
-    Min,
-    Max,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -388,39 +377,24 @@ impl BlendFactor {
         match self {
             Self::Zero => vk::BlendFactor::ZERO,
             Self::One => vk::BlendFactor::ONE,
-            Self::SourceColor => vk::BlendFactor::SRC_COLOR,
             Self::OneMinusSourceColor => vk::BlendFactor::ONE_MINUS_SRC_COLOR,
-            Self::DestinationColor => vk::BlendFactor::DST_COLOR,
-            Self::OneMinusDestinationColor => vk::BlendFactor::ONE_MINUS_DST_COLOR,
-            Self::SourceAlpha => vk::BlendFactor::SRC_ALPHA,
             Self::OneMinusSourceAlpha => vk::BlendFactor::ONE_MINUS_SRC_ALPHA,
             Self::DestinationAlpha => vk::BlendFactor::DST_ALPHA,
             Self::OneMinusDestinationAlpha => vk::BlendFactor::ONE_MINUS_DST_ALPHA,
-            Self::SourceAlphaSaturate => vk::BlendFactor::SRC_ALPHA_SATURATE,
             Self::SecondSourceColor => vk::BlendFactor::SRC1_COLOR,
-            Self::OneMinusSecondSourceColor => vk::BlendFactor::ONE_MINUS_SRC1_COLOR,
             Self::SecondSourceAlpha => vk::BlendFactor::SRC1_ALPHA,
-            Self::OneMinusSecondSourceAlpha => vk::BlendFactor::ONE_MINUS_SRC1_ALPHA,
         }
     }
 
     const fn reads_second_source(self) -> bool {
         match self {
-            Self::SecondSourceColor
-            | Self::OneMinusSecondSourceColor
-            | Self::SecondSourceAlpha
-            | Self::OneMinusSecondSourceAlpha => true,
+            Self::SecondSourceColor | Self::SecondSourceAlpha => true,
             Self::Zero
             | Self::One
-            | Self::SourceColor
             | Self::OneMinusSourceColor
-            | Self::DestinationColor
-            | Self::OneMinusDestinationColor
-            | Self::SourceAlpha
             | Self::OneMinusSourceAlpha
             | Self::DestinationAlpha
-            | Self::OneMinusDestinationAlpha
-            | Self::SourceAlphaSaturate => false,
+            | Self::OneMinusDestinationAlpha => false,
         }
     }
 }
@@ -429,10 +403,6 @@ impl BlendOp {
     const fn op(self) -> vk::BlendOp {
         match self {
             Self::Add => vk::BlendOp::ADD,
-            Self::Subtract => vk::BlendOp::SUBTRACT,
-            Self::ReverseSubtract => vk::BlendOp::REVERSE_SUBTRACT,
-            Self::Min => vk::BlendOp::MIN,
-            Self::Max => vk::BlendOp::MAX,
         }
     }
 }

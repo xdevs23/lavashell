@@ -165,36 +165,3 @@ fn an_area_of_zero_height_is_refused_on_and_off_the_grid() -> Result<(), PassErr
     }
     Ok(())
 }
-
-#[test]
-fn a_forced_granularity_is_combined_with_the_reported_one_into_their_least_common_multiple()
--> Result<(), PassError> {
-    let forced = granularity(32, 16)?;
-    for (reported, combined) in [
-        ((1, 1), (32, 16)),
-        ((32, 16), (32, 16)),
-        ((64, 64), (64, 64)),
-        ((24, 12), (96, 48)),
-        ((7, 5), (224, 80)),
-    ] {
-        assert_eq!(
-            granularity(reported.0, reported.1)?.common_multiple(forced)?,
-            granularity(combined.0, combined.1)?
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn a_forced_granularity_without_a_common_multiple_within_32_bits_is_refused()
--> Result<(), PassError> {
-    let reported = granularity(65_537, 1)?;
-    let forced = granularity(65_539, 16)?;
-    assert!(matches!(
-        reported.common_multiple(forced),
-        Err(PassError::ForcedGranularity { reported: at, forced: wanted })
-            if at == vk::Extent2D { width: 65_537, height: 1 }
-                && wanted == vk::Extent2D { width: 65_539, height: 16 }
-    ));
-    Ok(())
-}

@@ -16,7 +16,8 @@ use lavashell_draw::{
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_ids::ExternalImageId;
-use lavashell_vulkan::{BoundExternalImage, Device, ExternalEncoding};
+use lavashell_test_vulkan::ExternalEncoding;
+use lavashell_vulkan::{BoundExternalImage, Device};
 use std::iter::successors;
 use std::sync::Arc;
 

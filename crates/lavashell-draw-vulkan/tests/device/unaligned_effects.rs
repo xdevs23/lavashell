@@ -10,8 +10,6 @@ use lavashell_draw::{
     FrameSession, Group, LeafDraft, PixelExtent, PositiveScalar, RoundedRect, UnitInterval,
     WorkingColor, WorkingImage,
 };
-use lavashell_vulkan::RenderAreaGranularity;
-use std::num::NonZeroU32;
 
 const WIDTH: u32 = 160;
 const HEIGHT: u32 = 128;
@@ -116,17 +114,6 @@ fn frames_on_one_target(
     frames
 }
 
-fn forced_32_by_16() -> Result<RenderAreas, VulkanTestFailure> {
-    Ok(RenderAreas::Forced(RenderAreaGranularity {
-        width: NonZeroU32::try_from(32)?,
-        height: NonZeroU32::try_from(16)?,
-    }))
-}
-
-pub(super) fn reported_and_forced() -> Result<[RenderAreas; 2], VulkanTestFailure> {
-    Ok([RenderAreas::Reported, forced_32_by_16()?])
-}
-
 fn frames_with_render_areas(
     render_areas: RenderAreas,
     plans: &[&ExecutionPlan],
@@ -144,7 +131,7 @@ fn backdrop_glow_fade_and_destination_reads_over_unaligned_regions_match_the_ref
     let scene = record(&mut session, extent()?, |draft| {
         draft.draw(|leaf| effects.draw(leaf));
     });
-    for render_areas in reported_and_forced()? {
+    for render_areas in RenderAreas::ALL {
         on_test_device_with_render_areas(render_areas, |test_device| {
             parity_on(test_device, scene)
         })?
@@ -159,7 +146,7 @@ fn frames_over_unaligned_regions_draw_the_same_pixels_whatever_the_surface_image
     let mut planner = FramePlanner::default();
     let still = UnalignedEffects::new(0.0)?.plan(&mut planner, false)?;
     let moved = UnalignedEffects::new(23.0)?.plan(&mut planner, false)?;
-    for render_areas in reported_and_forced()? {
+    for render_areas in RenderAreas::ALL {
         let frames =
             frames_with_render_areas(render_areas, &[&still, &moved, &still, &still, &moved])?;
         assert_ne!(frames[0], frames[1], "{render_areas:?}");
@@ -178,7 +165,7 @@ fn a_frame_damaged_over_an_unaligned_region_draws_the_pixels_of_a_whole_frame()
     let moved = UnalignedEffects::new(11.0)?;
     let damaged = moved.plan(&mut planner, true)?;
     let whole = moved.plan(&mut planner, false)?;
-    for render_areas in reported_and_forced()? {
+    for render_areas in RenderAreas::ALL {
         let repainted = frames_with_render_areas(render_areas, &[&still, &damaged])?;
         let drawn = frames_with_render_areas(render_areas, &[&whole])?;
         assert_ne!(repainted[0], repainted[1], "{render_areas:?}");
@@ -198,7 +185,7 @@ fn frames_over_unaligned_regions_draw_the_same_pixels_on_forced_32_by_16_tiles_a
     let plans = [&still, &damaged, &whole, &still];
     assert_eq!(
         frames_with_render_areas(RenderAreas::Reported, &plans)?,
-        frames_with_render_areas(forced_32_by_16()?, &plans)?
+        frames_with_render_areas(RenderAreas::ForcedTo32By16Tiles, &plans)?
     );
     Ok(())
 }

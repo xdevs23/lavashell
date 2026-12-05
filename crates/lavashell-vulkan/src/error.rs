@@ -53,8 +53,6 @@ pub enum Error {
     WaitFence(#[source] vk::Result),
     #[error("cannot create a semaphore")]
     CreateSemaphore(#[source] vk::Result),
-    #[error("cannot create a debug messenger")]
-    CreateDebugMessenger(#[source] vk::Result),
     #[error("cannot create a pipeline cache")]
     CreatePipelineCache(#[source] vk::Result),
     #[error("cannot read the bytes of a pipeline cache")]
@@ -143,11 +141,8 @@ pub enum Error {
         exporter: Box<DeviceIdentity>,
         importer: Box<DeviceIdentity>,
     },
-    #[error("the foreign memory holds an image made for {exported:?}, not for {requested:?}")]
-    ForeignUsage {
-        exported: vk::ImageUsageFlags,
-        requested: vk::ImageUsageFlags,
-    },
+    #[error("the foreign memory refuses an import on this device into an image with usage {0:?}")]
+    ForeignImportRefused(vk::ImageUsageFlags),
     #[error("an image in an external format supports only sampling, not {0:?}")]
     ExternalFormatUsage(vk::ImageUsageFlags),
     #[error("the queue family of the device records no timestamps")]
@@ -236,7 +231,6 @@ impl NamesNextStep for Error {
             | Self::WaitFence(result)
             | Self::CreateSemaphore(result)
             | Self::CreatePipelineCache(result)
-            | Self::CreateDebugMessenger(result)
             | Self::PipelineCacheData(result)
             | Self::MergePipelineCaches(result)
             | Self::ExportSemaphore(result)
@@ -267,7 +261,7 @@ impl NamesNextStep for Error {
             | Self::ForeignWithoutExternalFormat
             | Self::ForeignWithoutMemoryType
             | Self::ForeignFromAnotherDevice { .. }
-            | Self::ForeignUsage { .. } => NextStep::ChangeTheStreamProducer,
+            | Self::ForeignImportRefused(_) => NextStep::ChangeTheStreamProducer,
             Self::Copy(error) => error.next_step(),
             Self::RenderTarget(error) => error.next_step(),
             Self::Buffer(error) => error.next_step(),

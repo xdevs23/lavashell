@@ -2,6 +2,7 @@
 use super::*;
 use ash::vk;
 use lavashell_enum_values::FlagSet;
+use lavashell_test_ash::{DebugMessenger, SoleDeviceError, SpirvValError};
 use std::ffi::CStr;
 use std::num::{NonZeroU32, TryFromIntError};
 use std::ops::Deref;
@@ -30,7 +31,9 @@ enum TestError {
     #[error(transparent)]
     Vulkan(#[from] Error),
     #[error(transparent)]
-    TestDevice(#[from] TestDeviceError),
+    SoleDevice(#[from] SoleDeviceError),
+    #[error("the Vulkan driver cannot create a debug messenger")]
+    CreateMessenger(#[source] vk::Result),
     #[error(transparent)]
     Buffer(#[from] BufferError),
     #[error("the size of a test buffer is zero")]
@@ -71,7 +74,42 @@ enum TestError {
     HeapCount(#[source] TryFromIntError),
 }
 
-struct RequireNoReportedErrors(DebugMessenger);
+struct InstanceMessages {
+    messenger: DebugMessenger,
+    _instance: Arc<Instance>,
+}
+
+impl InstanceMessages {
+    fn of(instance: &Arc<Instance>) -> Result<Self, TestError> {
+        instance.require(&[ash::ext::debug_utils::NAME])?;
+        // SAFETY: The instance enabled `VK_EXT_debug_utils`, as the check above shows. The `Arc` of the instance is
+        // declared after the messenger, so it keeps the instance alive until the messenger is destroyed.
+        let messenger = unsafe { DebugMessenger::new(instance.entry(), instance.ash()) }
+            .map_err(TestError::CreateMessenger)?;
+        Ok(Self {
+            messenger,
+            _instance: Arc::clone(instance),
+        })
+    }
+
+    fn errors(&self) -> Vec<String> {
+        self.messenger.errors()
+    }
+}
+
+pub(crate) fn sole_graphics_device(
+    instance: &Arc<Instance>,
+) -> Result<(PhysicalDevice<'_>, u32), SoleDeviceError> {
+    // SAFETY: The instance is live as long as its `Arc`.
+    let (handle, family) = unsafe { lavashell_test_ash::sole_graphics_device(instance.ash()) }?;
+    Ok((PhysicalDevice::new(instance, handle), family))
+}
+
+fn validate_with_spirv_val(shader: &ValidatedShaderWords) -> Result<(), SpirvValError> {
+    lavashell_test_ash::validate_spirv_words(shader.words())
+}
+
+struct RequireNoReportedErrors(InstanceMessages);
 
 impl Drop for RequireNoReportedErrors {
     fn drop(&mut self) {
@@ -107,8 +145,8 @@ fn validated_instance(
         api_version,
         extensions: &extensions,
     })?;
-    let messenger = DebugMessenger::new(&instance)?;
-    Ok((instance, RequireNoReportedErrors(messenger)))
+    let messages = InstanceMessages::of(&instance)?;
+    Ok((instance, RequireNoReportedErrors(messages)))
 }
 
 fn validated_device(
@@ -506,10 +544,10 @@ fn a_debug_messenger_records_every_error_message_of_its_instance() -> Result<(),
         api_version: vk::API_VERSION_1_2,
         extensions: &[ash::ext::debug_utils::NAME],
     })?;
-    let messenger = DebugMessenger::new(&instance)?;
-    assert_eq!(messenger.errors(), Vec::<String>::new());
+    let messages = InstanceMessages::of(&instance)?;
+    assert_eq!(messages.errors(), Vec::<String>::new());
     plant_error(&instance)?;
-    assert_eq!(messenger.errors(), vec!["a planted error".to_owned()]);
+    assert_eq!(messages.errors(), vec!["a planted error".to_owned()]);
     Ok(())
 }
 

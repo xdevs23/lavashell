@@ -22,9 +22,6 @@ pub enum AttachmentLoad {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachmentLayout {
     ColorAttachment,
-    ShaderReadOnly,
-    TransferSource,
-    General,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,14 +56,6 @@ pub enum PassError {
     },
     #[error("the device reports the render area granularity {0:?}, which has a side of zero")]
     RenderAreaGranularity(vk::Extent2D),
-    #[cfg(any(test, feature = "test-support"))]
-    #[error(
-        "the reported render area granularity {reported:?} and the forced one {forced:?} have no common multiple within 32 bits"
-    )]
-    ForcedGranularity {
-        reported: vk::Extent2D,
-        forced: vk::Extent2D,
-    },
     #[error("the cleared rectangle {0:?} is empty or reaches outside the render area")]
     ClearRect(vk::Rect2D),
     #[error("the operation needs a bound pipeline, but the render pass has not bound one yet")]
@@ -123,9 +112,9 @@ pub struct RenderPass {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RenderAreaGranularity {
-    pub width: NonZeroU32,
-    pub height: NonZeroU32,
+struct RenderAreaGranularity {
+    width: NonZeroU32,
+    height: NonZeroU32,
 }
 
 pub struct Framebuffer {
@@ -163,9 +152,6 @@ impl AttachmentLayout {
     pub(crate) const fn layout(self) -> vk::ImageLayout {
         match self {
             Self::ColorAttachment => vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-            Self::ShaderReadOnly => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            Self::TransferSource => vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-            Self::General => vk::ImageLayout::GENERAL,
         }
     }
 }
@@ -228,11 +214,6 @@ impl RenderPass {
         // the live device just above and is not destroyed before `pass` is dropped.
         let queried = unsafe { device.ash().get_render_area_granularity(handle) };
         let granularity = RenderAreaGranularity::of(queried)?;
-        #[cfg(any(test, feature = "test-support"))]
-        let granularity = match device.forced_render_area_granularity() {
-            Some(forced) => granularity.common_multiple(forced)?,
-            None => granularity,
-        };
         Ok(Arc::new(Self {
             pass,
             attachment,
@@ -301,35 +282,6 @@ impl RenderAreaGranularity {
             offset: vk::Offset2D { x, y },
             extent: vk::Extent2D { width, height },
         })
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn common_multiple(self, forced: Self) -> Result<Self, PassError> {
-        let multiple = |reported: NonZeroU32, forced: NonZeroU32| {
-            let (mut divisor, mut rest) = (reported.get(), forced.get());
-            while rest != 0 {
-                (divisor, rest) = (rest, divisor % rest);
-            }
-            reported.checked_mul(NonZeroU32::new(forced.get() / divisor)?)
-        };
-        match (
-            multiple(self.width, forced.width),
-            multiple(self.height, forced.height),
-        ) {
-            (Some(width), Some(height)) => Ok(Self { width, height }),
-            _ => Err(PassError::ForcedGranularity {
-                reported: self.extent(),
-                forced: forced.extent(),
-            }),
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    const fn extent(self) -> vk::Extent2D {
-        vk::Extent2D {
-            width: self.width.get(),
-            height: self.height.get(),
-        }
     }
 }
 
@@ -461,8 +413,6 @@ impl NamesNextStep for PassError {
             | Self::PushConstantStage(_)
             | Self::PushConstantLength { .. }
             | Self::PushConstantsMissing(_) => NextStep::ReportTheFailure,
-            #[cfg(any(test, feature = "test-support"))]
-            Self::ForcedGranularity { .. } => NextStep::ReportTheFailure,
         }
     }
 }

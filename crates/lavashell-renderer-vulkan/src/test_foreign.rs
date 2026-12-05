@@ -4,7 +4,8 @@ use crate::vulkan::{
 };
 use ash::vk;
 use lavashell_draw::{ExternalAlpha, ExternalColor, SampledTransfer};
-use lavashell_vulkan::{ForeignMemory, OpaqueFdForeignMemory, PhysicalDevice, Presentation};
+use lavashell_test_vulkan::ProducedForeignMemory;
+use lavashell_vulkan::{ForeignMemory, PhysicalDevice, Presentation};
 use std::ffi::CStr;
 
 pub(crate) const IMPORTED_COLOR: ExternalColor = ExternalColor {
@@ -20,11 +21,13 @@ impl PresentationBackend for ForeignPresentation {
     }
 
     fn additional_device_extensions(&self) -> Vec<&'static CStr> {
-        [
-            &FOREIGN_IMPORT_EXTENSIONS[..],
-            OpaqueFdForeignMemory::EXTENSIONS,
-        ]
-        .concat()
+        let mut extensions = FOREIGN_IMPORT_EXTENSIONS.to_vec();
+        for name in ProducedForeignMemory::EXTENSIONS {
+            if !extensions.contains(name) {
+                extensions.push(name);
+            }
+        }
+        extensions
     }
 
     fn supports(
@@ -40,7 +43,7 @@ impl PresentationBackend for ForeignPresentation {
     }
 }
 
-impl ForeignBuffer for OpaqueFdForeignMemory {
+impl ForeignBuffer for ProducedForeignMemory {
     fn alpha(&self) -> ExternalAlpha {
         IMPORTED_COLOR.alpha
     }

@@ -41,9 +41,11 @@ use lavashell_draw_vulkan::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
 use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::enum_with_values;
 use lavashell_store::{SelectionError, Store};
+use lavashell_test_vulkan::{
+    DebugMessenger, TestDeviceError, open_test_device, open_test_device_reporting_render_area_tiles,
+};
 use lavashell_vulkan::{
-    DebugMessenger, Device, DeviceFeature, Features, OfferedDevice, PipelineCache,
-    RenderAreaGranularity, RenderTarget, TestDeviceError,
+    Device, DeviceFeature, Features, OfferedDevice, PipelineCache, RenderTarget,
 };
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -71,6 +73,8 @@ enum VulkanTestFailure {
     Selection(#[from] SelectionError<DrawError>),
     #[error(transparent)]
     TestDevice(#[from] TestDeviceError),
+    #[error(transparent)]
+    ForeignProducer(#[from] lavashell_test_vulkan::ForeignProducerError),
     #[error("a test value is outside the integer range of the type it is converted to")]
     IntegerRange(#[from] std::num::TryFromIntError),
     #[error(transparent)]
@@ -119,10 +123,14 @@ enum_with_values! {
     const ALL;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RenderAreas {
-    Reported,
-    Forced(RenderAreaGranularity),
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum RenderAreas {
+        Reported,
+        ForcedTo32By16Tiles,
+    }
+
+    const ALL;
 }
 
 struct TestDevice {
@@ -137,7 +145,7 @@ struct TestDevice {
 static SHARED: Mutex<Option<TestDevice>> = Mutex::new(None);
 
 fn open_device(features: Features) -> Result<(Arc<Device>, DebugMessenger), VulkanTestFailure> {
-    Ok(lavashell_vulkan::open_test_device(features)?)
+    Ok(open_test_device(features)?)
 }
 
 impl TestDevice {
@@ -156,10 +164,8 @@ impl TestDevice {
         );
         let (device, messenger) = match render_areas {
             RenderAreas::Reported => open_device(features)?,
-            RenderAreas::Forced(forced) => {
-                lavashell_vulkan::open_test_device_with_forced_render_area_granularity(
-                    features, forced,
-                )?
+            RenderAreas::ForcedTo32By16Tiles => {
+                open_test_device_reporting_render_area_tiles::<32, 16>(features)?
             }
         };
         let cache = PipelineCache::new(&device, None)?;

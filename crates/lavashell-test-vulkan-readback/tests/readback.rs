@@ -2,12 +2,12 @@
 #![forbid(unsafe_code)]
 use ash::vk;
 use lavashell_ids::SurfaceKey;
+use lavashell_test_vulkan::{DebugMessenger, TestDeviceError, open_test_device};
 use lavashell_test_vulkan_readback::{
     ImageContents, ReadableImageRequest, ReadbackError, Reader, TargetRest,
 };
 use lavashell_vulkan::{
-    ColorFormat, Commands, DebugMessenger, Device, Features, ImageState, QueueFamily, RenderTarget,
-    TestDeviceError,
+    ColorFormat, Commands, Device, Features, ImageState, QueueFamily, RenderTarget,
 };
 use std::sync::Arc;
 
@@ -48,8 +48,7 @@ const SRGB: vk::ColorSpaceKHR = vk::ColorSpaceKHR::SRGB_NONLINEAR;
 fn on_test_device(
     test: impl FnOnce(&Arc<Device>, &mut Reader) -> Result<(), ReadbackTestFailure>,
 ) -> Result<(), ReadbackTestFailure> {
-    let (device, messenger): (Arc<Device>, DebugMessenger) =
-        lavashell_vulkan::open_test_device(Features::default())?;
+    let (device, messenger): (Arc<Device>, DebugMessenger) = open_test_device(Features::default())?;
     let mut reader = Reader::new(&device)?;
     test(&device, &mut reader)?;
     let errors = messenger.errors();

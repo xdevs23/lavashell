@@ -2,6 +2,22 @@
 use super::*;
 use lavashell_enum_values::FlagSet;
 use lavashell_ids::SurfaceKey;
+use lavashell_test_ash::create_headless_surface;
+
+struct HeadlessWindow;
+
+// SAFETY: A `Surface` destroys the handle that `create_surface` returns and cannot check it, so the trait is unsafe.
+// `create_surface` creates a new headless surface of `instance`, and only the `Surface` that receives it destroys it.
+// A headless surface has no native window that could be destroyed before it.
+unsafe impl Window for HeadlessWindow {
+    fn create_surface(&self, instance: &Instance) -> Result<vk::SurfaceKHR, Error> {
+        instance.require(&[ash::ext::headless_surface::NAME])?;
+        // SAFETY: The instance is alive and has the extension enabled, as `require` checked, and the `Surface` that
+        // receives the handle destroys it before the instance.
+        unsafe { create_headless_surface(instance.entry(), instance.ash()) }
+            .map_err(Error::CreateSurface)
+    }
+}
 
 fn headless_swapchain() -> Result<(RequireNoReportedErrors, Swapchain), TestError> {
     let extensions = Surface::instance_extensions(ash::ext::headless_surface::NAME);
