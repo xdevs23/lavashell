@@ -87,7 +87,6 @@ fn select_backend_returns_the_reference_backend_after_unavailable_and_failed_con
         ["broken-device"]
     );
     let mut backend = selected.value;
-    assert_eq!(backend.name(), REFERENCE_BACKEND_NAME);
 
     let extent = PixelExtent::new(32, 32)?;
     let mut session = FrameSession::default();

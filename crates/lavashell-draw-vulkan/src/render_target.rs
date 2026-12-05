@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::VulkanDrawBackend;
 use crate::draw::{DrawnFrame, SurfaceFrame};
 use crate::frame_root::FrameRoot;
 use crate::frame_slots::FrameCompletion;
 use crate::output_encode::{OutputImage, SurfaceOutput, surface_encoding};
 use crate::surface_state::SurfaceState;
-use crate::{BACKEND_NAME, VulkanDrawBackend};
 use ash::vk;
 use lavashell_draw::{
     CanvasBackend, CompletedFrame, DrawError, ExecutionPlan, OutputColorSpace, PixelExtent,
@@ -26,10 +26,6 @@ impl SurfaceBackend<RenderTarget, vk::SurfaceFormatKHR> for VulkanDrawBackend {
 }
 
 impl CanvasBackend<RenderTarget> for VulkanDrawBackend {
-    fn name(&self) -> &'static str {
-        BACKEND_NAME
-    }
-
     fn pass_timing(&self) -> Result<(), UntimedPasses> {
         self.resources.pass_timing()
     }

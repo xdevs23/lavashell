@@ -214,10 +214,6 @@ impl ReferenceBackend {
 }
 
 impl CanvasBackend<HostTarget> for ReferenceBackend {
-    fn name(&self) -> &'static str {
-        REFERENCE_BACKEND_NAME
-    }
-
     fn pass_timing(&self) -> Result<(), UntimedPasses> {
         Err(drawn_on_the_cpu())
     }

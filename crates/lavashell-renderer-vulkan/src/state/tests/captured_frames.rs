@@ -137,10 +137,6 @@ fn working_of(
 }
 
 impl CanvasBackend<RenderTarget> for CapturingBackend {
-    fn name(&self) -> &'static str {
-        self.presenting.name()
-    }
-
     fn pass_timing(&self) -> Result<(), UntimedPasses> {
         self.presenting.pass_timing()
     }

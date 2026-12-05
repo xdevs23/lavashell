@@ -38,8 +38,6 @@ pub struct CompletedFrame {
 }
 
 pub trait CanvasBackend<Target>: Send {
-    fn name(&self) -> &'static str;
-
     fn pass_timing(&self) -> Result<(), UntimedPasses>;
 
     fn execute_plan(
