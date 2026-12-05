@@ -4,11 +4,11 @@ use lavashell_enum_values::enum_with_values;
 use std::ffi::CStr;
 use std::path::PathBuf;
 
-pub(crate) trait FontMatcher: Send + Sync {
+pub trait FontMatcher: Send + Sync {
     fn match_font(&self, request: &MatchRequest<'_>) -> MatchedRun;
 }
 
-pub(crate) struct MatchRequest<'r> {
+pub struct MatchRequest<'r> {
     pub family: &'r CStr,
     pub style: MatchStyle,
     pub locales: Option<&'r CStr>,
@@ -16,14 +16,14 @@ pub(crate) struct MatchRequest<'r> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct MatchStyle {
+pub struct MatchStyle {
     pub weight: NamedWeight,
     pub italic: bool,
 }
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(crate) enum NamedWeight {
+    pub enum NamedWeight {
         Thin,
         ExtraLight,
         Light,
@@ -39,7 +39,7 @@ enum_with_values! {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct MatchedFont {
+pub struct MatchedFont {
     pub path: PathBuf,
     pub collection_index: usize,
     pub italic: bool,
@@ -47,18 +47,18 @@ pub(crate) struct MatchedFont {
 }
 
 #[derive(Debug)]
-pub(crate) struct MatchedRun {
+pub struct MatchedRun {
     pub font: MatchedFont,
     pub length: u32,
 }
 
 impl MatchStyle {
-    pub const NORMAL: Self = Self {
+    pub(crate) const NORMAL: Self = Self {
         weight: NamedWeight::Normal,
         italic: false,
     };
 
-    pub fn every_named() -> impl Iterator<Item = Self> {
+    pub(crate) fn every_named() -> impl Iterator<Item = Self> {
         (NamedWeight::ALL.into_iter())
             .flat_map(|weight| [false, true].map(|italic| Self { weight, italic }))
     }

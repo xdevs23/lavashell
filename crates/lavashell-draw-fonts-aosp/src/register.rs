@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::matched_fonts::MatchedFonts;
 use crate::ndk_matcher::NdkFontMatcher;
+use lavashell_draw_fonts_aosp_matching::MatchedFonts;
 use lavashell_store::Store;
 use std::sync::Arc;
 

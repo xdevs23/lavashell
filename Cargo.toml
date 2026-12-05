@@ -19,6 +19,7 @@ members = [
     "crates/lavashell-draw-vulkan",
     "crates/lavashell-draw-fonts",
     "crates/lavashell-draw-fonts-aosp",
+    "crates/lavashell-draw-fonts-aosp-matching",
     "crates/lavashell-draw-fonts-fontconfig",
     "crates/lavashell-draw-fonts-fontconfig-substitution",
     "crates/lavashell-draw-glass",
@@ -119,6 +120,7 @@ lavashell-draw-reference = { path = "crates/lavashell-draw-reference" }
 lavashell-draw-vulkan = { path = "crates/lavashell-draw-vulkan" }
 lavashell-draw-fonts = { path = "crates/lavashell-draw-fonts", default-features = false }
 lavashell-draw-fonts-aosp = { path = "crates/lavashell-draw-fonts-aosp" }
+lavashell-draw-fonts-aosp-matching = { path = "crates/lavashell-draw-fonts-aosp-matching" }
 lavashell-draw-fonts-fontconfig = { path = "crates/lavashell-draw-fonts-fontconfig" }
 lavashell-draw-fonts-fontconfig-substitution = { path = "crates/lavashell-draw-fonts-fontconfig-substitution" }
 lavashell-draw-glass = { path = "crates/lavashell-draw-glass" }

@@ -15,7 +15,7 @@ const SCRIPT_SAMPLES: [char; 6] = [
     '\u{03B1}',
 ];
 
-pub(crate) struct MatchedFonts<M> {
+pub struct MatchedFonts<M> {
     matcher: M,
 }
 

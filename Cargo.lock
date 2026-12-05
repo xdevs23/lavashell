@@ -3131,9 +3131,17 @@ name = "lavashell-draw-fonts-aosp"
 version = "0.1.0"
 dependencies = [
  "lavashell-draw-fonts",
- "lavashell-enum-values",
+ "lavashell-draw-fonts-aosp-matching",
  "lavashell-store",
  "ndk",
+]
+
+[[package]]
+name = "lavashell-draw-fonts-aosp-matching"
+version = "0.1.0"
+dependencies = [
+ "lavashell-draw-fonts",
+ "lavashell-enum-values",
 ]
 
 [[package]]

@@ -1583,9 +1583,17 @@
         "version": "0.1.0",
         "dependencies": [
           "lavashell-draw-fonts",
-          "lavashell-enum-values",
+          "lavashell-draw-fonts-aosp-matching",
           "lavashell-store",
           "ndk"
+        ]
+      },
+      {
+        "name": "lavashell-draw-fonts-aosp-matching",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-draw-fonts",
+          "lavashell-enum-values"
         ]
       },
       {
@@ -3562,7 +3570,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "a295f393806b14028f574d3f97c1391de49e6895c100b420601e57183256f8c6"
+      "registry": "fdf6cb624bd940a6f95bd831e6e0e092d4c392224c027f6f3c730ffeca21b72a"
     }
   }
 }

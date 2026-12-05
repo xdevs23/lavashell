@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::font_matcher::{FontMatcher, MatchRequest, MatchedFont, MatchedRun, NamedWeight};
 use lavashell_draw_fonts::{AxisSetting, AxisTag};
+use lavashell_draw_fonts_aosp_matching::{
+    FontMatcher, MatchRequest, MatchedFont, MatchedRun, NamedWeight,
+};
 use ndk::font::{Font, FontWeight};
 
 pub(crate) struct NdkFontMatcher;
