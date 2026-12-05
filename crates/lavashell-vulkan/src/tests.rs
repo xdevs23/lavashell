@@ -38,6 +38,8 @@ enum TestError {
     Buffer(#[from] BufferError),
     #[error("the size of a test buffer is zero")]
     BufferSize(#[source] TryFromIntError),
+    #[error("the byte length of test buffer contents does not fit a buffer size")]
+    ContentsLength(#[source] TryFromIntError),
     #[error(transparent)]
     View(#[from] ViewError),
     #[error(transparent)]

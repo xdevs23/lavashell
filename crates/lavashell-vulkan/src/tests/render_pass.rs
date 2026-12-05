@@ -12,6 +12,7 @@ struct Constants { mask: vec4<f32> }
 @group(0) @binding(0) var<storage, read> color: Color;
 @group(0) @binding(1) var picture: texture_2d<f32>;
 @group(0) @binding(2) var linear: sampler;
+@group(0) @binding(3) var<storage, read> colors: array<vec4<f32>>;
 @group(1) @binding(0) var<uniform> tint: vec4<f32>;
 var<push_constant> constants: Constants;
 
@@ -35,6 +36,11 @@ fn masked() -> @location(0) vec4<f32> {
 }
 
 @fragment
+fn last_color() -> @location(0) vec4<f32> {
+    return colors[arrayLength(&colors) - 1u];
+}
+
+@fragment
 fn sampled() -> @location(0) vec4<f32> {
     return textureSample(picture, linear, vec2(0.5, 0.5));
 }
@@ -50,14 +56,14 @@ fn uniform_tint() -> @location(0) vec4<f32> {
 }
 ";
 
-const BLUE: [u8; 4] = [0, 0, 255, 255];
+pub(super) const BLUE: [u8; 4] = [0, 0, 255, 255];
 const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 
 pub(super) struct Fixture {
     pub(super) image: Arc<Image>,
     pub(super) pass: Arc<RenderPass>,
     pub(super) cache: Arc<PipelineCache>,
-    framebuffer: Arc<Framebuffer>,
+    pub(super) framebuffer: Arc<Framebuffer>,
     module: naga::Module,
     pub(super) device: ValidatedDevice,
 }
@@ -107,7 +113,7 @@ pub(super) fn mask_range() -> Result<PushConstantRange, TestError> {
     })
 }
 
-fn bytes_of(values: [f32; 4]) -> Vec<u8> {
+pub(super) fn bytes_of(values: [f32; 4]) -> Vec<u8> {
     values
         .iter()
         .flat_map(|value| value.to_ne_bytes())

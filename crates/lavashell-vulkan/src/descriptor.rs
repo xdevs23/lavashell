@@ -357,7 +357,7 @@ impl DescriptorSet {
         }
         let info = [vk::DescriptorBufferInfo::default()
             .buffer(buffer.handle())
-            .range(vk::WHOLE_SIZE)];
+            .range(size.get())];
         let write = vk::WriteDescriptorSet::default().buffer_info(&info);
         let resource = DescriptorResource::Buffer(buffer.clone());
         self.update(binding, DescriptorKind::StorageBuffer, write, resource)
