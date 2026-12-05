@@ -17,6 +17,7 @@ doctest = false
 
 [dependencies]
 lavashell-core = { workspace = true, features = ["test-support"] }
+lavashell-draw.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 

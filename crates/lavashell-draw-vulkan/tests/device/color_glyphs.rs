@@ -6,12 +6,12 @@ use lavashell_draw::{
 };
 use lavashell_draw_fonts::{FaceStyle, FontFace, FontSet, SystemFonts};
 use lavashell_draw_reference::encode_png;
-use lavashell_draw_text::test_fonts::{
-    bitmap_character, cbdt_font_file, four_by_two_bitmap, sbix_font_file,
-};
 use lavashell_draw_text::{
     AttributedText, Direction, GlyphFaces, HorizontalAlignment, Paragraph, ParagraphGlyphs,
     ParagraphStyle, TextAttributes, TextLayers,
+};
+use lavashell_test_fixtures::bitmap_glyph_fonts::{
+    bitmap_character, cbdt_font_file, four_by_two_bitmap, sbix_font_file,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;

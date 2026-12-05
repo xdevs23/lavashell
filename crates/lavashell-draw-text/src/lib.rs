@@ -14,8 +14,6 @@ mod placement;
 mod segments;
 mod shaping;
 mod style;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_fonts;
 
 pub use attributes::{AttributedText, FeatureSetting, FeatureTag, TextAttributes};
 pub use color_glyph::ColorGlyphDrawing;

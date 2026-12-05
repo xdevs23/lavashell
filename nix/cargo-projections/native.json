@@ -1645,6 +1645,7 @@
           "lavashell-draw-image",
           "lavashell-draw-reference",
           "lavashell-error-chain",
+          "lavashell-test-fixtures",
           "skrifa",
           "thiserror 2.0.21",
           "unicode-bidi"
@@ -1667,6 +1668,7 @@
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-store",
+          "lavashell-test-fixtures",
           "lavashell-test-vulkan-readback",
           "lavashell-vulkan",
           "log",
@@ -1931,6 +1933,7 @@
         "dependencies": [
           "futures-lite",
           "lavashell-core",
+          "lavashell-draw",
           "tempfile",
           "thiserror 2.0.21",
           "zbus"
@@ -3539,7 +3542,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "a41742df448fff0ce09cc2d57f1aaf897b39f890446a74c5742ee5899ff1cec4"
+      "registry": "85fadb0add235f8d626d954679761888e9d6ae1b4c68c0cb78ec0f60e7e90c5b"
     }
   }
 }

@@ -3202,6 +3202,7 @@ dependencies = [
  "lavashell-draw-image",
  "lavashell-draw-reference",
  "lavashell-error-chain",
+ "lavashell-test-fixtures",
  "skrifa",
  "thiserror 2.0.21",
  "unicode-bidi",
@@ -3224,6 +3225,7 @@ dependencies = [
  "lavashell-error-chain",
  "lavashell-ids",
  "lavashell-store",
+ "lavashell-test-fixtures",
  "lavashell-test-vulkan-readback",
  "lavashell-vulkan",
  "log",
@@ -3725,6 +3727,7 @@ version = "0.1.0"
 dependencies = [
  "futures-lite",
  "lavashell-core",
+ "lavashell-draw",
  "tempfile",
  "thiserror 2.0.21",
  "zbus",

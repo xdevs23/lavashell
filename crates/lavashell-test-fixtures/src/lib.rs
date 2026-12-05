@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+pub mod bitmap_glyph_fonts;
 pub mod child_test;
 mod frames;
 mod scene;

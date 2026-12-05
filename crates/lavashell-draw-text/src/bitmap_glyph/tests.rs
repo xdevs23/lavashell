@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::glyph_masks::{GlyphFaces, bitmap_mask};
-use crate::test_fonts::{
-    BITMAP_GLYPH, CBDT_BEARINGS, ORIGIN_OFFSET, STRIKE_PPEM, UNITS_PER_EM, cbdt_font_file,
-    four_by_two_bitmap, sbix_font_file,
-};
 use lavashell_draw::{
     ColorPrimaries, GlyphFaceId, GlyphMaskKey, GlyphMaskKind, GlyphMaskPixels, LinearRec2020,
     OutputColorSpace, PositiveScalar, SubpixelOrigin, TransferFunction, UnitInterval, VectorPoint,
@@ -12,6 +8,10 @@ use lavashell_draw::{
 };
 use lavashell_draw_image::ImageFileError;
 use lavashell_draw_reference::{PngWriteError, encode_png};
+use lavashell_test_fixtures::bitmap_glyph_fonts::{
+    BITMAP_GLYPH, CBDT_BEARINGS, ORIGIN_OFFSET, STRIKE_PPEM, UNITS_PER_EM, cbdt_font_file,
+    four_by_two_bitmap, sbix_font_file,
+};
 
 #[derive(Debug, thiserror::Error)]
 enum BitmapTestFailure {
