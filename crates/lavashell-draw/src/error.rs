@@ -7,7 +7,6 @@ use crate::scalar::ScalarError;
 use crate::scene::CommandKind;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use std::ops::Range;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DrawError {
@@ -80,16 +79,6 @@ pub enum DrawError {
     #[error("an image brush samples the external image {0:?}, which the target does not bind")]
     UnboundExternalImage(ExternalImageId),
     #[error(
-        "an image brush crops the external image {image:?} to columns {crop_columns:?} and rows \
-         {crop_rows:?}, which do not lie within its bound pixels of {extent}"
-    )]
-    CropOutsideExternalImage {
-        image: ExternalImageId,
-        crop_columns: Range<u32>,
-        crop_rows: Range<u32>,
-        extent: PixelExtent,
-    },
-    #[error(
         "a call of the program {program} holds {found} parameter bytes where the program takes {expected}"
     )]
     ProgramParameters {
@@ -138,7 +127,6 @@ impl NamesNextStep for DrawError {
             | Self::PixelBufferLength { .. }
             | Self::UnregisteredProgram { .. }
             | Self::UnboundExternalImage(_)
-            | Self::CropOutsideExternalImage { .. }
             | Self::ProgramParameters { .. }
             | Self::ProgramElements { .. }
             | Self::UnfinishedFrameAfterTheDrawnOne { .. } => NextStep::ReportTheFailure,

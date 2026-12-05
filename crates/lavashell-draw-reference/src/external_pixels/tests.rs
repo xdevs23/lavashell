@@ -63,7 +63,7 @@ fn a_crop_reaching_past_the_bound_pixels_is_refused() -> Result<(), BindingTestF
     let mut external = ExternalPixels::default();
     external.bind(image.clone(), pixels);
     let wider_than_bound = ImageSource::External {
-        image,
+        image: image.clone(),
         crop: PixelRange {
             columns: 1..3,
             rows: 0..2,
@@ -71,9 +71,16 @@ fn a_crop_reaching_past_the_bound_pixels_is_refused() -> Result<(), BindingTestF
         color: DECODED_BY_THE_HOST,
         filter: ImageFilter::Nearest,
     };
+    let refusal = CropOutsideExternalImage {
+        image,
+        columns: 1..3,
+        rows: 0..2,
+        extent: PixelExtent::new(2, 2)?,
+    };
     assert!(matches!(
         external.handle_of(&wider_than_bound),
-        Err(DrawError::CropOutsideExternalImage { crop_columns, .. }) if crop_columns == (1..3)
+        Err(DrawError::BackendFailed { backend: REFERENCE_BACKEND_NAME, failure })
+            if failure.to_string() == refusal.to_string()
     ));
     Ok(())
 }

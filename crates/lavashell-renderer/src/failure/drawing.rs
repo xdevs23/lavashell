@@ -19,7 +19,6 @@ pub enum DrawingFailure {
     UnregisteredProgram,
     ProgramCallSize,
     UnboundExternalImage,
-    CropOutsideExternalImage,
     MismatchedDrawState,
     BackendFailed,
 }
@@ -39,7 +38,6 @@ impl NamesNextStep for DrawingFailure {
             | Self::UnregisteredProgram
             | Self::ProgramCallSize
             | Self::UnboundExternalImage
-            | Self::CropOutsideExternalImage
             | Self::MismatchedDrawState
             | Self::BackendFailed => NextStep::ReportTheFailure,
         }
@@ -96,10 +94,6 @@ impl fmt::Display for DrawingFailure {
                 "a draw samples an external image that the target does not bind, so the renderer \
                  leaves out the draw"
             }
-            Self::CropOutsideExternalImage => {
-                "a draw crops an external image to a region outside its pixels, so the renderer \
-                 leaves out the draw"
-            }
             Self::MismatchedDrawState => {
                 "the renderer handed the drawing library pixels, a target or a frame order that \
                  do not fit together, so the renderer leaves out the draw"
@@ -148,9 +142,6 @@ impl DrawFailure {
             }
             DrawError::UnboundExternalImage(_) => {
                 Self::Drawing(DrawingFailure::UnboundExternalImage)
-            }
-            DrawError::CropOutsideExternalImage { .. } => {
-                Self::Drawing(DrawingFailure::CropOutsideExternalImage)
             }
             DrawError::PixelBufferLength { .. }
             | DrawError::TargetExtentMismatch { .. }
