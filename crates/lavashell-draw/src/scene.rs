@@ -679,10 +679,6 @@ impl<'session> FrameDraft<'session> {
         *self.entries = leaf.entries;
     }
 
-    pub fn place_retained(&mut self, leaf: &RetainedLeaf) {
-        self.draw(|draft| draft.place_retained(leaf));
-    }
-
     #[must_use]
     pub fn finish_borrowed(self) -> FrameSceneRef<'session> {
         FrameSceneRef {
