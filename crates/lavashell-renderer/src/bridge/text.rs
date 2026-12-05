@@ -80,7 +80,6 @@ fn run_request(recording: &Recording<'_>, rect: Rect) -> Result<Option<RunReques
         surface: recording.surface(),
         rect,
         pixels_per_dp,
-        below: recording.below(),
     }))
 }
 

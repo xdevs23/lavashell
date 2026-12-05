@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Painter;
 use crate::bridge::LeafPlacement;
-use crate::text::DestinationOpacity;
 use lavashell_core::frame::RenderStats;
 use lavashell_core::scene::tree::{NodeKey, PacketGeneration};
 use lavashell_core::surface::SurfaceId;
@@ -21,29 +20,17 @@ pub(crate) enum RecordedScale {
 }
 
 impl RecordedScale {
-    fn fits(self, pixels_per_dp: f64) -> bool {
+    fn fits(self, placement: LeafPlacement) -> bool {
         match self {
             Self::Any => true,
-            Self::PixelsPerDp(recorded) => recorded.to_bits() == pixels_per_dp.to_bits(),
+            Self::PixelsPerDp(recorded) => recorded.to_bits() == placement.pixels_per_dp.to_bits(),
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct RecordedFor {
-    pub scale: RecordedScale,
-    pub below: DestinationOpacity,
-}
-
-impl RecordedFor {
-    fn fits(self, placement: LeafPlacement) -> bool {
-        self.below == placement.below && self.scale.fits(placement.pixels_per_dp)
     }
 }
 
 struct CachedLeaf {
     generation: PacketGeneration,
-    recorded_for: RecordedFor,
+    recorded_scale: RecordedScale,
     leaf: RetainedLeaf,
 }
 
@@ -72,7 +59,7 @@ impl PacketCache {
         let cached = (self.leaves.get(&surface))
             .and_then(|leaves| leaves.get(&key))
             .filter(|cached| {
-                cached.generation == *generation && cached.recorded_for.fits(placement)
+                cached.generation == *generation && cached.recorded_scale.fits(placement)
             });
         if let Some(cached) = cached {
             self.stats.cache_hits += 1;
@@ -88,7 +75,7 @@ impl PacketCache {
         surface: SurfaceId,
         key: NodeKey,
         generation: PacketGeneration,
-        recorded_for: RecordedFor,
+        recorded_scale: RecordedScale,
         leaf: RetainedLeaf,
     ) {
         if self.caching == PacketCaching::Disabled {
@@ -96,7 +83,7 @@ impl PacketCache {
         }
         let cached = CachedLeaf {
             generation,
-            recorded_for,
+            recorded_scale,
             leaf,
         };
         let leaves = self.leaves.entry(surface).or_default();

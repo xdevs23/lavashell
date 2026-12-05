@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_font::{probe_style_at, static_test_faces, test_font};
-use crate::test_surfaces::{grayscale_text, lcd_destination, text_rendering};
-use crate::text::{Shaper, TextAntialiasing, TextDestination, TextRendering};
+use crate::text::{Shaper, TextConfiguration};
 use lavashell_core::protected_text::PrivateText;
 use lavashell_draw::{GlyphFaceId, GlyphPositioning, PrimitiveShape};
 use std::collections::BTreeSet;
@@ -57,49 +56,6 @@ fn a_text_paints_its_glyphs_in_its_colour_inside_the_box_it_measures() -> Result
     assert!(painted_pixels(&screen).all(inside(measured_box)));
     let fully_covered = premultiplied(style.color, 1.0)?;
     assert!((screen.pixels().iter()).any(|&pixel| within_binary16_rounding(pixel, fully_covered)));
-    Ok(())
-}
-
-fn colour_fringed(pixel: &WorkingPixel) -> bool {
-    let [red, green, blue, _alpha_has_no_colour] = pixel.channels();
-    red.total_cmp(&green).is_ne() || green.total_cmp(&blue).is_ne()
-}
-
-#[test]
-fn subpixel_text_shows_colour_fringes_only_where_the_destination_is_proven_opaque()
--> Result<(), TestError> {
-    let fonts = test_font()?;
-    let style = probe_style_at(Sp::new(20.0));
-    let line = rect(2.0, 2.0, 70.0, 30.0);
-    let faded = GroupValues {
-        opacity: 0.5,
-        ..GroupValues::default()
-    };
-    let at_the_root = tree([leaf(1, None, vec![text(line, &style)])?])?;
-    let in_a_faded_group = tree([group(1, faded), leaf(2, Some(1), vec![text(line, &style)])?])?;
-    let under_an_opacity = tree([leaf(
-        1,
-        None,
-        vec![
-            DrawCommand::Save,
-            DrawCommand::Opacity(0.5),
-            text(line, &style),
-            DrawCommand::Restore,
-        ],
-    )?])?;
-    let on_an_lcd = |scene: &SceneTree| -> Result<Screen, TestError> {
-        let mut screen = Screen::showing_text(&fonts, 80, 40)?;
-        (screen.painter).set_text_rendering(
-            text_rendering(TextAntialiasing::Subpixel),
-            lcd_destination(),
-        );
-        screen.paint_all(scene)?;
-        Ok(screen)
-    };
-    assert!(on_an_lcd(&at_the_root)?.pixels().iter().any(colour_fringed));
-    for faded in [in_a_faded_group, under_an_opacity] {
-        assert!(!on_an_lcd(&faded)?.pixels().iter().any(colour_fringed));
-    }
     Ok(())
 }
 
@@ -194,11 +150,9 @@ fn text_without_fractional_positioning_paints_alike_a_quarter_pixel_apart() -> R
     let style = probe_style_at(Sp::new(20.0));
     let on_whole_pixels = |x: f64| -> Result<Screen, TestError> {
         let mut screen = Screen::showing_text(&fonts, 80, 40)?;
-        let rendering = TextRendering {
+        (screen.painter).configure_text(TextConfiguration {
             positioning: GlyphPositioning::WholePixel,
-            ..grayscale_text().rendering
-        };
-        (screen.painter).set_text_rendering(rendering, TextDestination::default());
+        });
         let line = rect(x, 2.0, 70.0, 30.0);
         screen.paint_all(&tree([leaf(1, None, vec![text(line, &style)])?])?)?;
         Ok(screen)
@@ -318,17 +272,15 @@ fn a_text_policy_change_records_a_retained_text_leaf_again() -> Result<(), TestE
     screen.paint_all(&scene)?;
     let stats = screen.painter.render_stats();
     assert_eq!((stats.cache_misses, stats.cache_hits), (1, 1));
-    (screen.painter).set_text_rendering(
-        text_rendering(TextAntialiasing::Subpixel),
-        lcd_destination(),
-    );
+    (screen.painter).configure_text(TextConfiguration {
+        positioning: GlyphPositioning::WholePixel,
+    });
     screen.paint_all(&scene)?;
     assert_eq!(screen.painter.render_stats().cache_misses, 2);
     let mut fresh = Screen::showing_text(&fonts, 80, 40)?;
-    (fresh.painter).set_text_rendering(
-        text_rendering(TextAntialiasing::Subpixel),
-        lcd_destination(),
-    );
+    (fresh.painter).configure_text(TextConfiguration {
+        positioning: GlyphPositioning::WholePixel,
+    });
     fresh.paint_all(&scene)?;
     assert_eq!(screen.pixels(), fresh.pixels());
     Ok(())

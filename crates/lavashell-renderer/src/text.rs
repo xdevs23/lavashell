@@ -4,11 +4,6 @@ mod policy;
 mod shaper;
 
 pub(crate) use painting::{PlacedRun, RunRequest, TextPainting};
-pub(crate) use policy::ScopeTarget;
-
-pub use policy::{
-    DestinationOpacity, PixelGeometry, TextAntialiasing, TextConfiguration, TextDestination,
-    TextRendering,
-};
+pub use policy::TextConfiguration;
 pub(crate) use shaper::failure_of;
 pub use shaper::{Shaper, SurfaceText};

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_draw::GlyphPositioning;
 use lavashell_platform::{CacheDirectory, RendererSetup};
-use lavashell_renderer::text::{
-    DestinationOpacity, PixelGeometry, TextAntialiasing, TextConfiguration, TextDestination,
-    TextRendering,
-};
+use lavashell_renderer::text::TextConfiguration;
 use lavashell_renderer::{
     DamageMode, FontRegistrationError, Fonts, FrameTiming, PacketCaching, SystemFonts,
     create_unregistered_fonts,
@@ -14,14 +11,7 @@ pub(crate) type FontRegistration =
     Box<dyn FnOnce(Fonts) -> Result<Fonts, FontRegistrationError> + Send>;
 
 const GRAYSCALE_TEXT_AT_FRACTIONAL_POSITIONS: TextConfiguration = TextConfiguration {
-    rendering: TextRendering {
-        positioning: GlyphPositioning::QuarterPixel,
-        antialiasing: TextAntialiasing::Grayscale,
-    },
-    destination: TextDestination {
-        opacity: DestinationOpacity::MaybeTranslucent,
-        geometry: PixelGeometry::None,
-    },
+    positioning: GlyphPositioning::QuarterPixel,
 };
 
 pub(crate) struct RendererChoices {

@@ -4,12 +4,11 @@ use crate::bridge::{self, BridgeError, LeafPlacement, Recording, TransformMappin
 use crate::decoded_images::DecodedImages;
 use crate::effect_registry::EffectRegistry;
 use crate::failure::{DrawFailure, Failures};
-use crate::packet_cache::{PacketCache, RecordedFor, RecordedScale};
+use crate::packet_cache::{PacketCache, RecordedScale};
 use crate::paint::StreamFrames;
 use crate::shader_fills::ShaderFills;
 use crate::source_filters::SourceFilters;
 use crate::text::TextPainting;
-use crate::text::{DestinationOpacity, ScopeTarget};
 use lavashell_core::scene::Affine;
 use lavashell_core::scene::tree::{
     GroupValues, NamespaceId, NodeKey, Packet, PaintVisitor, PlacedLeaf, Presented,
@@ -91,7 +90,6 @@ impl LeafRecorder<'_> {
 
 struct GroupFrame<'a> {
     values: Option<GroupValues>,
-    below: DestinationOpacity,
     steps: Vec<Planned<'a>>,
 }
 
@@ -115,7 +113,6 @@ pub(crate) fn plan<'a>(
         cache,
         frame: GroupFrame {
             values: None,
-            below: DestinationOpacity::Opaque,
             steps: Vec::new(),
         },
         shown: HashSet::new(),
@@ -133,11 +130,8 @@ pub(crate) fn plan<'a>(
 
 impl<'a> Walk<'_, 'a> {
     fn open(&mut self, values: Option<GroupValues>) -> GroupFrame<'a> {
-        let target = (values.and_then(GroupValues::fade))
-            .map_or(ScopeTarget::Destination, |_fade| ScopeTarget::OwnLayer);
         let inner = GroupFrame {
             values,
-            below: self.frame.below.inside_scope(target),
             steps: Vec::new(),
         };
         std::mem::replace(&mut self.frame, inner)
@@ -163,20 +157,16 @@ impl<'a> Walk<'_, 'a> {
                 return None;
             }
         };
-        let scale = if recording.depends_on_scale() {
+        let recorded_scale = if recording.depends_on_scale() {
             RecordedScale::PixelsPerDp(placement.pixels_per_dp)
         } else {
             RecordedScale::Any
-        };
-        let recorded_for = RecordedFor {
-            scale,
-            below: placement.below,
         };
         (self.cache).keep(
             surface,
             leaf.key,
             generation,
-            recorded_for,
+            recorded_scale,
             retained.clone(),
         );
         Some(retained)
@@ -204,7 +194,6 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
         }
         let placement = LeafPlacement {
             pixels_per_dp: world.stretch(),
-            below: self.frame.below,
         };
         if !leaf.packet.footprint().cacheable {
             self.cache.stats.uncached_leaves += 1;

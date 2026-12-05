@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::test_error::TestError;
-use crate::text::{
-    DestinationOpacity, PixelGeometry, TextAntialiasing, TextConfiguration, TextDestination,
-    TextRendering,
-};
+use crate::text::TextConfiguration;
 use lavashell_core::prelude::*;
 use lavashell_draw::GlyphPositioning;
 use std::num::NonZeroUsize;
@@ -212,34 +209,10 @@ impl<'pixels, P> IntoIterator for &'pixels Pixels<P> {
 }
 
 #[must_use]
-pub fn text_rendering(antialiasing: TextAntialiasing) -> TextRendering {
-    TextRendering {
-        positioning: GlyphPositioning::QuarterPixel,
-        antialiasing,
-    }
-}
-
-#[must_use]
 pub fn grayscale_text() -> TextConfiguration {
     TextConfiguration {
-        rendering: text_rendering(TextAntialiasing::Grayscale),
-        destination: TextDestination::default(),
+        positioning: GlyphPositioning::QuarterPixel,
     }
-}
-
-#[must_use]
-pub fn lcd_destination() -> TextDestination {
-    TextDestination {
-        opacity: DestinationOpacity::Opaque,
-        geometry: PixelGeometry::Rgb,
-    }
-}
-
-#[must_use]
-pub fn has_colored_fringe(image: &Pixels<[u8; 4]>) -> bool {
-    image
-        .iter()
-        .any(|pixel| pixel[0] != pixel[1] || pixel[1] != pixel[2])
 }
 
 #[derive(Clone, Copy)]

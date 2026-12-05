@@ -15,10 +15,7 @@ use lavashell_core::prelude::*;
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::GlyphPositioning;
 use lavashell_platform::{FrameOutcome, StreamTask};
-use lavashell_renderer::text::{
-    DestinationOpacity, PixelGeometry, TextAntialiasing, TextConfiguration, TextDestination,
-    TextRendering,
-};
+use lavashell_renderer::text::TextConfiguration;
 use lavashell_renderer::{
     FrameDevice, FrameRequest, Latch, Painter, Stream, StreamBackend, SystemFonts,
     create_unregistered_fonts,
@@ -33,14 +30,7 @@ const TRANSPARENT: [u8; 4] = [0; 4];
 const MIDDLE: i32 = SIDE / 2;
 
 const GRAYSCALE_TEXT: TextConfiguration = TextConfiguration {
-    rendering: TextRendering {
-        positioning: GlyphPositioning::QuarterPixel,
-        antialiasing: TextAntialiasing::Grayscale,
-    },
-    destination: TextDestination {
-        opacity: DestinationOpacity::MaybeTranslucent,
-        geometry: PixelGeometry::None,
-    },
+    positioning: GlyphPositioning::QuarterPixel,
 };
 
 fn surface_sizes() -> Result<BufferSizes, BufferSizesError> {

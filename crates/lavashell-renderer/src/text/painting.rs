@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{DestinationOpacity, ScopeTarget, Shaper, TextConfiguration};
+use super::{Shaper, TextConfiguration};
 use crate::failure::Failures;
 use lavashell_core::prelude::{Dp, Rect, TextStyle};
 use lavashell_core::protected_text::PrivateText;
 use lavashell_core::surface::SurfaceId;
-use lavashell_draw::PositiveScalar;
+use lavashell_draw::{GlyphMaskKind, PositiveScalar};
 use lavashell_draw_text::{GlyphFaces, Paragraph, ParagraphGlyphs, TextError, TextLayers};
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -26,7 +26,6 @@ pub(crate) struct RunRequest {
     pub surface: SurfaceId,
     pub rect: Rect,
     pub pixels_per_dp: PositiveScalar,
-    pub below: DestinationOpacity,
 }
 
 impl TextPainting {
@@ -92,18 +91,12 @@ impl TextPainting {
     fn placed(&self, paragraph: &Paragraph, request: RunRequest) -> Result<PlacedRun, TextError> {
         let rect = request.rect;
         let centring = ((rect.height - Dp::new(paragraph.height().get())) / 2.0).max(Dp::ZERO);
-        let layers = paragraph.layers();
-        let below = match layers {
-            TextLayers::Single(_) => request.below,
-            TextLayers::Crossfade { .. } => request.below.inside_scope(ScopeTarget::OwnLayer),
-        };
-        let kind = self.configuration.mask_kind(below);
-        let glyphs = layers.as_ref().try_map(|layer| {
+        let glyphs = paragraph.layers().as_ref().try_map(|layer| {
             layer.glyphs(
                 &self.faces,
                 request.pixels_per_dp,
-                kind,
-                self.configuration.rendering.positioning,
+                GlyphMaskKind::Grayscale,
+                self.configuration.positioning,
             )
         })?;
         Ok(PlacedRun {

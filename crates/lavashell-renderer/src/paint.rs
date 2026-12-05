@@ -10,7 +10,7 @@ use crate::failure::Failures;
 use crate::plan::LeafRecorder;
 use crate::shader_fills::ShaderFills;
 use crate::source_filters::SourceFilters;
-use crate::text::{TextConfiguration, TextDestination, TextPainting, TextRendering};
+use crate::text::{TextConfiguration, TextPainting};
 use crate::{Error, Fonts, SceneFrame};
 use lavashell_core::prelude::{Color, Rect};
 use lavashell_core::scene::Affine;
@@ -74,19 +74,15 @@ impl Painter {
         })
     }
 
-    pub fn set_text_rendering(&mut self, rendering: TextRendering, destination: TextDestination) {
-        let configuration = TextConfiguration {
-            rendering,
-            destination,
-        };
+    pub fn configure_text(&mut self, configuration: TextConfiguration) {
         if self.text.configure(configuration) {
             self.invalidate_paint_configuration();
         }
     }
 
     #[must_use]
-    pub const fn text_rendering(&self) -> TextRendering {
-        self.text.configuration().rendering
+    pub const fn text_configuration(&self) -> TextConfiguration {
+        self.text.configuration()
     }
 
     pub fn retire_gpu_resources(&mut self) {

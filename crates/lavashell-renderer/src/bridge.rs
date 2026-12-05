@@ -29,7 +29,7 @@ use crate::paint::{MissingStreamFrame, StreamFrames};
 use crate::plan::LeafRecorder;
 use crate::shader_fills::ShaderFills;
 use crate::source_filters::SourceFilters;
-use crate::text::{DestinationOpacity, ScopeTarget, TextPainting, failure_of as text_failure};
+use crate::text::{TextPainting, failure_of as text_failure};
 pub(crate) use blend::blend_mode;
 pub(crate) use color::working_color;
 pub(crate) use geometry::{
@@ -93,7 +93,6 @@ impl BridgeError {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LeafPlacement {
     pub pixels_per_dp: f64,
-    pub below: DestinationOpacity,
 }
 
 pub(crate) struct Recording<'r> {
@@ -107,7 +106,6 @@ pub(crate) struct Recording<'r> {
     images: &'r DecodedImages,
     pixels_per_dp: f64,
     stretch_inside: Cell<f64>,
-    below: Cell<DestinationOpacity>,
     depends_on_scale: Cell<bool>,
     traced_outlines: TracedOutlines,
 }
@@ -125,7 +123,6 @@ impl<'r> Recording<'r> {
             images: recorder.images,
             pixels_per_dp: placement.pixels_per_dp,
             stretch_inside: Cell::new(1.0),
-            below: Cell::new(placement.below),
             depends_on_scale: Cell::new(false),
             traced_outlines: TracedOutlines::default(),
         }
@@ -172,10 +169,6 @@ impl<'r> Recording<'r> {
         self.traced_outlines.outline_of(shape, pixel, field)
     }
 
-    pub fn below(&self) -> DestinationOpacity {
-        self.below.get()
-    }
-
     pub fn target(&self) -> DrawTarget {
         self.depends_on_scale.set(true);
         DrawTarget {
@@ -196,7 +189,7 @@ impl<'r> Recording<'r> {
                 self.record_drawn(command, leaf);
                 continue;
             }
-            if let Err(failure) = self.open_scope(command, commands, leaf) {
+            if let Err(failure) = self.record_opened(command, commands, leaf) {
                 self.leave_out(&failure);
                 skip_scope(commands);
             }
@@ -204,19 +197,6 @@ impl<'r> Recording<'r> {
                 return;
             }
         }
-    }
-
-    fn open_scope(
-        &self,
-        command: &DrawCommand,
-        commands: &mut Iter<'_, DrawCommand>,
-        leaf: &mut LeafDraft,
-    ) -> Result<(), BridgeError> {
-        let outside = self.below.get();
-        self.below.set(outside.inside_scope(scope_target(command)));
-        let opened = self.record_opened(command, commands, leaf);
-        self.below.set(outside);
-        opened
     }
 
     fn record_opened(
@@ -356,26 +336,4 @@ const fn ends_with_its_enclosing_scope(command: &DrawCommand) -> bool {
         command,
         DrawCommand::Clip { .. } | DrawCommand::Transform(_)
     )
-}
-
-fn scope_target(command: &DrawCommand) -> ScopeTarget {
-    match command {
-        DrawCommand::Opacity(alpha) => opacity::scope_target(*alpha),
-        DrawCommand::OpacityLayer { .. } | DrawCommand::EffectLayer { .. } => ScopeTarget::OwnLayer,
-        DrawCommand::Save
-        | DrawCommand::Restore
-        | DrawCommand::Clip { .. }
-        | DrawCommand::Transform(_)
-        | DrawCommand::Backdrop { .. }
-        | DrawCommand::Shadow { .. }
-        | DrawCommand::Stroke { .. }
-        | DrawCommand::Fill { .. }
-        | DrawCommand::ShaderFill { .. }
-        | DrawCommand::Image { .. }
-        | DrawCommand::StreamImage { .. }
-        | DrawCommand::Circle { .. }
-        | DrawCommand::Path { .. }
-        | DrawCommand::Text { .. }
-        | DrawCommand::PrivateText { .. } => ScopeTarget::Destination,
-    }
 }
