@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::ExternalPixels;
 use crate::ReferencePrecision;
+use crate::blur::blur_region;
 use crate::caches::FrameCaches;
 use lavashell_draw::{
     BlendMode, BlurPyramidPlan, Brush, ClipStack, DrawError, EnclosingGroup, ErasedProgramCall,
     GroupLayer, Paint, PixelCoverage, PixelExtent, PixelRange, PixelRect, Placement, PrimitiveOp,
     PrimitivePaint, PrimitiveShape, ProgramLayer, RoundedRectShape, ShapeArena, UnitInterval,
-    WorkingColor, WorkingImage, WorkingPixel, blur_region,
+    WorkingColor, WorkingImage, WorkingPixel,
 };
 use std::borrow::Cow;
 

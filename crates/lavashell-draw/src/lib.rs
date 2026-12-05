@@ -39,7 +39,7 @@ pub use backend::{
     SelectedBackend, SubmissionTimes, SurfaceBackend, register_backend, select_backend,
 };
 pub use blend::BlendMode;
-pub use blur::{BlurEdgeMode, BlurPyramidPlan, BlurredRegion, blur_region};
+pub use blur::{BlurEdgeMode, BlurPyramidPlan};
 pub use bytemuck::{Pod, Zeroable};
 pub use clip::{Clip, ClipShape, ClipSide};
 pub use color::{

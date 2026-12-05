@@ -3,6 +3,7 @@
 
 pub mod register;
 
+mod blur;
 mod caches;
 mod external_pixels;
 mod half_float;

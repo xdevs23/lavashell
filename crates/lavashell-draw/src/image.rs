@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
-use crate::blur::BlurEdgeMode;
 use crate::color::{self, WorkingPixel};
 use crate::geometry::{PixelExtent, PixelRange};
 use crate::scalar::{ScalarError, whole_number_at_or_below};
@@ -81,24 +80,6 @@ impl WorkingImage {
         color::write_f16_texels(&self.pixels, texels)
     }
 
-    pub(crate) fn sample(&self, x: i64, y: i64, edge_mode: BlurEdgeMode) -> WorkingPixel {
-        let inside = |value: i64, size: u32| {
-            let size = i64::from(size);
-            let inside = match edge_mode {
-                BlurEdgeMode::Decal => (0..size).contains(&value).then_some(value),
-                BlurEdgeMode::Clamp => Some(value.clamp(0, size - 1)),
-            };
-            inside.and_then(|value| u32::try_from(value).ok())
-        };
-        match (
-            inside(x, self.extent.width()),
-            inside(y, self.extent.height()),
-        ) {
-            (Some(x), Some(y)) => self.pixel(x, y),
-            (None, _) | (_, None) => WorkingPixel::TRANSPARENT,
-        }
-    }
-
     pub(crate) fn sample_linear(&self, x: f64, y: f64) -> Result<WorkingPixel, ScalarError> {
         let (columns, rows) = (
             linear_taps(x, self.extent.width())?,
@@ -110,16 +91,6 @@ impl WorkingImage {
         };
         let [(top, top_weight), (bottom, bottom_weight)] = rows;
         Ok(row(top) * top_weight + row(bottom) * bottom_weight)
-    }
-
-    pub(crate) fn copy_of(&self, region: &PixelRange, extent: PixelExtent) -> Self {
-        let mut copy = Self::transparent(extent);
-        let columns = region.column_offsets();
-        for (copy_row, y) in (0..).zip(region.rows.clone()) {
-            copy.row_mut(copy_row)
-                .copy_from_slice(&self.row(y)[columns.clone()]);
-        }
-        copy
     }
 }
 

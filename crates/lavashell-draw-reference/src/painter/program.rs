@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{OpenGroup, Painter};
+use crate::blur::blur_region;
 use lavashell_draw::{
     AffineTransform, BlurPyramidPlan, BoundProgram, DestinationBlur, DeviceProgramRead, DrawError,
     ErasedProgramCall, NonNegativeScalar, PixelCoverage, PixelRange, PixelRect, PlacedProgramCall,
-    PrimitiveOp, ProgramPlacement, ShapeArena, UnitInterval, WorkingImage, blur_region,
+    PrimitiveOp, ProgramPlacement, ShapeArena, UnitInterval, WorkingImage,
 };
 
 impl Painter<'_> {
