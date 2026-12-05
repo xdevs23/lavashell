@@ -47,6 +47,7 @@ pub struct VulkanRenderer {
     imported: external::Imports,
     transform: Option<vk::SurfaceTransformFlagsKHR>,
     presentation_time_dropped: Once,
+    finished_a_frame: bool,
 }
 
 impl VulkanRenderer {
@@ -72,6 +73,7 @@ impl VulkanRenderer {
             imported: external::Imports::default(),
             transform: backend.transform(),
             presentation_time_dropped: Once::new(),
+            finished_a_frame: false,
         })
     }
 
@@ -93,17 +95,18 @@ impl VulkanRenderer {
         has_display_timing(&self.device)
     }
 
-    pub(crate) fn device_lost(&mut self) -> bool {
-        matches!(
-            self.device.wait_idle(),
-            Err(lavashell_vulkan::Error::WaitIdle(
-                vk::Result::ERROR_DEVICE_LOST
-            ))
-        )
+    pub(crate) fn lost_after_a_finished_frame(&mut self) -> bool {
+        self.finished_a_frame
+            && matches!(
+                self.device.wait_idle(),
+                Err(lavashell_vulkan::Error::WaitIdle(
+                    vk::Result::ERROR_DEVICE_LOST
+                ))
+            )
     }
 
     pub(crate) fn draw_in<T>(
-        &self,
+        &mut self,
         target: &mut SurfaceTarget,
         backend: &mut PresentingBackend,
         size: PixelSize,
@@ -114,7 +117,12 @@ impl VulkanRenderer {
             return Err(Error::ForeignTarget);
         }
         let time = self.presentation_time(time)?;
-        target.draw(backend, size, time, draw)
+        let drawn = target.draw(backend, size, time, draw)?;
+        if !self.finished_a_frame && matches!(drawn, DrawnFrame::Drawn { .. }) {
+            target.finish_frames()?;
+            self.finished_a_frame = true;
+        }
+        Ok(drawn)
     }
 
     fn presentation_time(

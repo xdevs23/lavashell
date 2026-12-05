@@ -64,7 +64,7 @@ pub trait SurfaceRenderer<C: SurfaceControl, Surface, Streams> {
         state: &SurfaceState,
     ) -> Result<CommitOutcome, Self::CommitError>;
 
-    fn device_lost(&mut self) -> bool;
+    fn device_lost_after_a_finished_frame(&mut self) -> bool;
 }
 
 pub struct Reattach<C, W> {

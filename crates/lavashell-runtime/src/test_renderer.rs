@@ -12,20 +12,22 @@ use lavashell_platform::{
 };
 use lavashell_renderer::Painter;
 use lavashell_store::Store;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc;
 use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DeviceLoss {
-    AtFrame(u64),
-    AfterFrame(u64),
+    WhileDrawing(u64),
+    AfterFinishing(u64),
 }
 
 #[derive(Default)]
 pub(crate) struct TestBackend {
     start_notice: Option<mpsc::Sender<()>>,
-    device_loss: Option<DeviceLoss>,
+    device_losses: Vec<DeviceLoss>,
+    started_devices: Cell<usize>,
     entries_after_retire: Option<mpsc::Sender<usize>>,
 }
 
@@ -37,10 +39,13 @@ impl TestBackend {
         }
     }
 
-    pub(crate) fn losing_device(loss: DeviceLoss, start_notice: mpsc::Sender<()>) -> Self {
+    pub(crate) fn losing_devices(
+        losses: impl IntoIterator<Item = DeviceLoss>,
+        start_notice: mpsc::Sender<()>,
+    ) -> Self {
         Self {
             start_notice: Some(start_notice),
-            device_loss: Some(loss),
+            device_losses: losses.into_iter().collect(),
             ..Self::default()
         }
     }
@@ -73,14 +78,17 @@ impl<C: SurfaceControl> RendererBackend<C> for TestBackend {
         if let Some(notice) = &self.start_notice {
             let _test_gone = notice.send(());
         }
+        let device = self.started_devices.get();
+        self.started_devices.set(device + 1);
         Ok(TestRenderer {
             painter,
             controls: SurfaceControlTable::default(),
             ever_attached: BTreeSet::new(),
             appearances: BTreeMap::new(),
             drawn: BTreeMap::new(),
-            device_loss: self.device_loss,
+            device_loss: self.device_losses.get(device).copied(),
             device_lost: false,
+            finished_frames: 0,
             entries_after_retire: self.entries_after_retire.clone(),
         })
     }
@@ -111,6 +119,7 @@ pub(crate) struct TestRenderer<C> {
     drawn: BTreeMap<SurfaceId, ScaledViewport>,
     device_loss: Option<DeviceLoss>,
     device_lost: bool,
+    finished_frames: u64,
     entries_after_retire: Option<mpsc::Sender<usize>>,
 }
 
@@ -233,11 +242,12 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
     ) -> Result<Drawn, TestRendererError<C::Error>> {
         let control = self.controls.attached_control(surface)?;
         control.prepare(&frame).map_err(ControlsError::Control)?;
-        let sequence = frame.time.sequence;
-        self.device_lost |= self.device_loss == Some(DeviceLoss::AtFrame(sequence));
+        let drawing = self.finished_frames + 1;
+        self.device_lost |= self.device_loss == Some(DeviceLoss::WhileDrawing(drawing));
         self.require_device()?;
         let _earlier_viewport = self.drawn.insert(surface, frame.scaled_viewport);
-        self.device_lost = self.device_loss == Some(DeviceLoss::AfterFrame(sequence));
+        self.finished_frames = drawing;
+        self.device_lost = self.device_loss == Some(DeviceLoss::AfterFinishing(drawing));
         Ok(Drawn::unmeasured(FrameOutcome::Shown))
     }
 
@@ -261,7 +271,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, (), ()> for TestRenderer<C> {
         self.controls.commit_state(surface, state)
     }
 
-    fn device_lost(&mut self) -> bool {
-        self.device_lost
+    fn device_lost_after_a_finished_frame(&mut self) -> bool {
+        self.device_lost && self.finished_frames > 0
     }
 }

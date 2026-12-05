@@ -215,7 +215,6 @@ where
                 setup,
                 state,
                 backdrop_blurs: BackdropBlurs::default(),
-                shown_a_frame: false,
                 clock,
                 observer,
             })
@@ -276,7 +275,6 @@ struct RendererActor<C: SurfaceControl, B: RendererBackend<C>> {
     setup: RendererSetup,
     state: StartedRenderer<C, B>,
     backdrop_blurs: BackdropBlurs,
-    shown_a_frame: bool,
     clock: Arc<dyn Clock>,
     observer: RendererObserver,
 }
@@ -345,7 +343,7 @@ where
     ) -> Result<Option<RendererOutput>, RendererError<C, B>> {
         match attachment {
             SurfaceAttachment::Attach(attach) => {
-                if self.lost_after_a_shown_frame() {
+                if self.state.device_lost_after_a_finished_frame() {
                     self.replace_device()?;
                 }
                 (self.state.attach(*attach)).map_err(RendererError::Attach)?;
@@ -390,7 +388,6 @@ where
         let drawn = (self.recover_lost_device(drawn, RendererError::Draw)?)
             .unwrap_or(Drawn::unmeasured(FrameOutcome::Stale));
         if drawn.outcome == FrameOutcome::Shown {
-            self.shown_a_frame = true;
             self.backdrop_blurs.mark_shown(blur);
         }
         let cpu_time = cpu_start.and_then(ThreadCpuStamp::elapsed);
@@ -417,7 +414,7 @@ where
     ) -> Result<Option<T>, RendererError<C, B>> {
         match result {
             Ok(value) => Ok(Some(value)),
-            Err(_failed_on_the_lost_device) if self.lost_after_a_shown_frame() => {
+            Err(_failed_on_the_lost_device) if self.state.device_lost_after_a_finished_frame() => {
                 self.replace_device()?;
                 Ok(None)
             }
@@ -425,15 +422,10 @@ where
         }
     }
 
-    fn lost_after_a_shown_frame(&mut self) -> bool {
-        self.shown_a_frame && self.state.device_lost()
-    }
-
     fn replace_device(&mut self) -> Result<(), RendererError<C, B>> {
-        log::warn!("the GPU device was lost after a shown frame, and a new one replaces it");
+        log::warn!("the GPU device was lost after it finished a frame, and a new one replaces it");
         let started = (self.backend.start(&self.setup)).map_err(RendererError::Start)?;
         let mut lost = mem::replace(&mut self.state, started);
-        self.shown_a_frame = false;
         self.state.adopt_streams(lost.take_streams());
         (lost.into_reattachments().into_iter()).try_for_each(|Reattach { attach, outline }| {
             let surface = attach.surface;

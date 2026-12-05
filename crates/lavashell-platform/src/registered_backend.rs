@@ -197,8 +197,8 @@ impl SurfaceRenderer<AnyControl, Arc<dyn NativeWindow>, ()> for RegisteredRender
         self.renderer.commit_state(surface, state)
     }
 
-    fn device_lost(&mut self) -> bool {
-        self.renderer.device_lost()
+    fn device_lost_after_a_finished_frame(&mut self) -> bool {
+        self.renderer.device_lost_after_a_finished_frame()
     }
 }
 

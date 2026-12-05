@@ -463,10 +463,10 @@ fn drawn_outcomes(
 }
 
 #[test]
-fn a_renderer_replaces_a_device_lost_after_a_shown_frame_and_attaches_the_surfaces_again()
+fn a_renderer_replaces_a_device_lost_after_a_finished_frame_and_attaches_the_surfaces_again()
 -> TestResult {
     let (starts, started) = mpsc::channel();
-    let backend = TestBackend::losing_device(DeviceLoss::AtFrame(2), starts);
+    let backend = TestBackend::losing_devices([DeviceLoss::WhileDrawing(2)], starts);
     let (mut renderer, outputs) = start_on(backend)?;
     renderer.send(attach(1)?)?;
     let outcomes = drawn_outcomes(&renderer, &outputs, [(1, 1), (1, 2), (1, 3)])?;
@@ -485,7 +485,7 @@ fn a_renderer_replaces_a_device_lost_after_a_shown_frame_and_attaches_the_surfac
 fn a_renderer_replaces_a_device_lost_while_nothing_drew_before_it_attaches_a_surface() -> TestResult
 {
     let (starts, started) = mpsc::channel();
-    let backend = TestBackend::losing_device(DeviceLoss::AfterFrame(1), starts);
+    let backend = TestBackend::losing_devices([DeviceLoss::AfterFinishing(1)], starts);
     let (mut renderer, outputs) = start_on(backend)?;
     renderer.send(attach(1)?)?;
     let shown_before = drawn_outcomes(&renderer, &outputs, [(1, 1)])?;
@@ -499,9 +499,10 @@ fn a_renderer_replaces_a_device_lost_while_nothing_drew_before_it_attaches_a_sur
 }
 
 #[test]
-fn a_renderer_replaces_a_device_lost_after_a_shown_frame_when_the_scene_advances() -> TestResult {
+fn a_renderer_replaces_a_device_lost_after_a_finished_frame_when_the_scene_advances() -> TestResult
+{
     let (starts, started) = mpsc::channel();
-    let backend = TestBackend::losing_device(DeviceLoss::AfterFrame(1), starts);
+    let backend = TestBackend::losing_devices([DeviceLoss::AfterFinishing(1)], starts);
     let (mut renderer, outputs) = start_on(backend)?;
     renderer.send(attach(1)?)?;
     let shown_before = drawn_outcomes(&renderer, &outputs, [(1, 1)])?;
@@ -517,9 +518,9 @@ fn a_renderer_replaces_a_device_lost_after_a_shown_frame_when_the_scene_advances
 }
 
 #[test]
-fn a_device_lost_before_any_shown_frame_ends_the_renderer() -> TestResult {
+fn a_device_lost_before_any_finished_frame_ends_the_renderer() -> TestResult {
     let (starts, _started) = mpsc::channel();
-    let backend = TestBackend::losing_device(DeviceLoss::AtFrame(1), starts);
+    let backend = TestBackend::losing_devices([DeviceLoss::WhileDrawing(1)], starts);
     let (mut renderer, _outputs) = start_on(backend)?;
     renderer.send(attach(1)?)?;
     renderer.send(render(1, 1)?)?;
@@ -529,6 +530,28 @@ fn a_device_lost_before_any_shown_frame_ends_the_renderer() -> TestResult {
             TestRendererError::DeviceLost
         )))
     ));
+    Ok(())
+}
+
+#[test]
+fn a_replacing_device_lost_before_it_finished_a_frame_is_not_replaced_again() -> TestResult {
+    let (starts, started) = mpsc::channel();
+    let losses = [DeviceLoss::AfterFinishing(1), DeviceLoss::WhileDrawing(1)];
+    let (mut renderer, outputs) = start_on(TestBackend::losing_devices(losses, starts))?;
+    renderer.send(attach(1)?)?;
+    let outcomes = drawn_outcomes(&renderer, &outputs, [(1, 1), (1, 2)])?;
+    renderer.send(render(1, 3)?)?;
+    assert_eq!(
+        outcomes,
+        [Some(FrameOutcome::Shown), Some(FrameOutcome::Stale)]
+    );
+    assert!(matches!(
+        renderer.stop(),
+        Err(JoinError::Failed(RendererError::Draw(
+            TestRendererError::DeviceLost
+        )))
+    ));
+    assert_eq!(started.try_iter().count(), 2);
     Ok(())
 }
 
@@ -645,7 +668,7 @@ fn a_surface_without_backdrop_blur_presents_its_state_as_built_also_after_reatta
 fn a_frame_that_is_not_shown_leaves_the_committed_blur_region_at_the_last_shown_frame() -> TestResult
 {
     let (starts, _started) = mpsc::channel();
-    let backend = TestBackend::losing_device(DeviceLoss::AtFrame(2), starts);
+    let backend = TestBackend::losing_devices([DeviceLoss::WhileDrawing(2)], starts);
     let (mut renderer, outputs) = start_on(backend)?;
     let (states, received) = mpsc::channel();
     let surface = issued_surface_id(1)?;

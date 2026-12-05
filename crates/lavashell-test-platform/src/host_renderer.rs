@@ -317,7 +317,7 @@ impl<C: HostFrameControl> SurfaceRenderer<C, (), ()> for HostRenderer<C> {
             .map_err(HostRendererError::CommitState)
     }
 
-    fn device_lost(&mut self) -> bool {
+    fn device_lost_after_a_finished_frame(&mut self) -> bool {
         false
     }
 }

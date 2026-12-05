@@ -110,6 +110,10 @@ impl SurfaceTarget {
         self.chain.as_ref().map(|chain| chain.depth)
     }
 
+    pub(super) fn finish_frames(&mut self) -> Result<(), Error> {
+        (self.chain.as_mut()).map_or(Ok(()), |chain| chain.wait_until_in_flight(0))
+    }
+
     pub fn contents(&self, size: PixelSize) -> Result<SurfaceContents, Error> {
         let drawn_at_size =
             !self.stale && (self.chain.as_ref()).is_some_and(|chain| chain.requested_size == size);
@@ -202,7 +206,11 @@ impl SurfaceTarget {
 
 impl Chain {
     fn wait_for_frame_slot(&mut self) -> Result<(), Error> {
-        while self.frames.len() >= self.depth
+        self.wait_until_in_flight(self.depth.saturating_sub(1))
+    }
+
+    fn wait_until_in_flight(&mut self, limit: usize) -> Result<(), Error> {
+        while self.frames.len() > limit
             && let Some(oldest) = self.frames.pop_front()
         {
             oldest.wait().map_err(Error::WaitFrame)?;
@@ -274,6 +282,8 @@ fn mastering_display(metadata: HdrMetadata) -> Result<MasteringDisplay, DrawErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod finished_frames;
 
     const REQUESTED_SURFACE: PixelSize = PixelSize {
         width: 800,

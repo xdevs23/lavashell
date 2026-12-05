@@ -301,8 +301,8 @@ impl<C: SurfaceControl, S: RendererStreams> SurfaceRenderer<C, VulkanWindow, S>
         (attached.control.commit_state(state)).map_err(CommitError::Control)
     }
 
-    fn device_lost(&mut self) -> bool {
-        self.gpu.device_lost()
+    fn device_lost_after_a_finished_frame(&mut self) -> bool {
+        self.gpu.lost_after_a_finished_frame()
     }
 }
 

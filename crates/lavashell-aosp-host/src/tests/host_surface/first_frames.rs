@@ -178,7 +178,7 @@ impl SurfaceRenderer<NativeWindow, VulkanWindow, AospStreams> for DrawingRendere
             .map(|_committed_without_a_control| CommitOutcome::Committed)
     }
 
-    fn device_lost(&mut self) -> bool {
+    fn device_lost_after_a_finished_frame(&mut self) -> bool {
         false
     }
 }

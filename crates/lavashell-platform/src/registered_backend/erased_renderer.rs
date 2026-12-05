@@ -151,7 +151,7 @@ where
             .map_err(RendererFailure::of)
     }
 
-    fn device_lost(&mut self) -> bool {
-        self.renderer.device_lost()
+    fn device_lost_after_a_finished_frame(&mut self) -> bool {
+        self.renderer.device_lost_after_a_finished_frame()
     }
 }

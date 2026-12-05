@@ -114,7 +114,7 @@ impl<C: SurfaceControl, Surface, Streams> SurfaceRenderer<C, Surface, Streams>
         match self.never {}
     }
 
-    fn device_lost(&mut self) -> bool {
+    fn device_lost_after_a_finished_frame(&mut self) -> bool {
         match self.never {}
     }
 }

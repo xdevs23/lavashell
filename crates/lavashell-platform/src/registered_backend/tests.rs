@@ -196,7 +196,7 @@ impl<C: SurfaceControl> SurfaceRenderer<C, Arc<dyn NativeWindow>, ()> for Contro
         })
     }
 
-    fn device_lost(&mut self) -> bool {
+    fn device_lost_after_a_finished_frame(&mut self) -> bool {
         false
     }
 }
