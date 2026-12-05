@@ -14,6 +14,7 @@ mod siblings;
 mod surfaces;
 mod tooltip;
 
+use super::hover_effects::HoverEffectStates;
 use super::interaction::StyledAppearance;
 use super::output::{Canvas, Shown};
 use super::parents::ROOT;
@@ -47,6 +48,7 @@ pub(super) struct PaintOutput {
     pub spare_unwinds: Vec<Unwind>,
     pub sibling_orders: SiblingOrders,
     pub interaction_visuals: BTreeMap<NodeId, StyledAppearance>,
+    pub hover_effects: HoverEffectStates,
     pub hovered_within: BTreeSet<NodeId>,
 }
 
@@ -237,6 +239,7 @@ impl View {
         }
         let overlay = interaction.and_then(|state| state.overlay.as_ref());
         self.painting.paint_state_tint(decorated_surface, overlay);
+        self.paint_hover_effects(index, decorated_surface, inherited);
         if self.is_focused(id) && self.focus_shows_on(index) {
             self.paint_focus_ring(index, decorated_surface, interaction);
         }

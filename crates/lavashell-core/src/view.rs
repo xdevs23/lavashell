@@ -12,6 +12,7 @@ mod frame_error;
 mod frame_result;
 mod gestures;
 mod graph;
+mod hover_effects;
 mod hover_followers;
 mod input;
 mod input_method;

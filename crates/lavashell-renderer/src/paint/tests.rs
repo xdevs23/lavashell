@@ -25,6 +25,7 @@ mod frosted_damage;
 mod glass;
 mod gpu_timing;
 mod gradient_strokes;
+mod hover_outline_shine;
 mod images;
 mod outline;
 mod scene;

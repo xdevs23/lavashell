@@ -15,13 +15,19 @@ pub(super) struct FollowedHovers {
     inside: BTreeMap<NodeId, FollowedHover>,
 }
 
+impl FollowedHovers {
+    pub fn spot_of(&self, id: NodeId) -> Option<HoverSpot> {
+        self.inside.get(&id).map(|followed| followed.spot)
+    }
+}
+
 struct FollowedHover {
     spot: HoverSpot,
     action: Option<HoverAction>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct HoverSpot {
+pub(super) struct HoverSpot {
     position: Point,
     size: Size,
 }
@@ -38,7 +44,7 @@ impl HoverSpot {
         }
     }
 
-    fn scaled_to(self, size: Size) -> Point {
+    pub fn scaled_to(self, size: Size) -> Point {
         Point::new(
             self.position.x * (size.width / self.size.width),
             self.position.y * (size.height / self.size.height),
@@ -86,6 +92,7 @@ impl View {
             followed.delivery(followed.phase_after(previous.get(id))?)
         });
         let deliveries: Vec<_> = left.chain(changed).collect();
+        self.show_hovered_effects();
         for (action, input) in deliveries {
             action.borrow_mut()(input);
         }

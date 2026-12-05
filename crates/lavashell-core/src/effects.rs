@@ -8,11 +8,13 @@ use crate::{
     units::{Dp, FiniteDp, NonNegative, NonNegativeDp, NumberError},
 };
 
+mod hover;
 mod motion;
 mod shader_fill;
 #[cfg(test)]
 mod tests;
 
+pub use hover::{HoverEffect, HoverEffectInput};
 pub use motion::{
     ColorStopParts, GlassParts, Interpolated, MaterialParts, ShadowParts, StrokeParts,
 };

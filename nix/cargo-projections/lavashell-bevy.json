@@ -2444,6 +2444,14 @@
         ]
       },
       {
+        "name": "lavashell-materials",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-core",
+          "lavashell-enum-values"
+        ]
+      },
+      {
         "name": "lavashell-platform",
         "version": "0.1.0",
         "dependencies": [
@@ -2484,6 +2492,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",
+          "lavashell-materials",
           "lavashell-store",
           "lavashell-test-fixtures",
           "log",

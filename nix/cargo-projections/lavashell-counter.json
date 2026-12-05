@@ -1867,6 +1867,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",
+          "lavashell-materials",
           "lavashell-store",
           "lavashell-test-fixtures",
           "log",
@@ -3547,7 +3548,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "25da8dc64c9611022f54b0031ae050f4d4b2345ae0e70a77664686d6beaffe47"
+      "registry": "fb426ef03c018d0141ab22858415e43a70bef87e5883dbf57e20e4f51dbe7fe4"
     }
   }
 }

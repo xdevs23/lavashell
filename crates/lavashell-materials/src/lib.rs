@@ -4,6 +4,10 @@
 use lavashell_core::prelude::*;
 use lavashell_enum_values::enum_with_values;
 
+mod hover_outline_shine;
+
+pub use hover_outline_shine::HoverOutlineShine;
+
 const WARM_NEUTRAL_HUE: f64 = 80.0;
 
 const HAIRLINE: NonNegativeDp = constant!(NonNegativeDp::try_new(Dp::new(1.0)));

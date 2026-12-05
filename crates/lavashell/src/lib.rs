@@ -72,8 +72,8 @@ pub mod prelude {
     };
     pub use lavashell_core::effects::{
         Backdrop, BlendMode, BorderPlacement, ColorStopParts, EffectId, Glass, GlassParts,
-        Interpolated, Material, MaterialParts, Shadow, ShadowParts, ShapedMaterial, SourceFilter,
-        SourceFilterId, Stroke, StrokeParts,
+        HoverEffect, HoverEffectInput, Interpolated, Material, MaterialParts, Shadow, ShadowParts,
+        ShapedMaterial, SourceFilter, SourceFilterId, Stroke, StrokeParts,
     };
     pub use lavashell_core::focus_grab::FocusGrab;
     pub use lavashell_core::focus_request::FocusRequests;

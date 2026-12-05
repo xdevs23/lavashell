@@ -120,6 +120,7 @@ impl View {
         self.stats.reused_layouts += reused;
         self.record_layouts(components);
         self.release_hidden_components();
+        self.release_hidden_hover_effects();
         let mut failed = Vec::new();
         for (index, owner) in measured {
             let (node, layout) = (&self.nodes[index], &self.layout[index]);

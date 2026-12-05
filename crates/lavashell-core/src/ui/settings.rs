@@ -2,16 +2,19 @@
 use super::{
     AccessibilityHandler, ActivateAction, Activation, Align, ContentSizes, ContentSizesAction,
     ContextAction, ContextRequest, DragHandler, DragInput, Draggable, Flow, Gesture, HoverAction,
-    HoverInput, KeyAction, MeasureAction, Modifier, ModifierElement, ModifierValue, Node, NodeKind,
-    NodeRef, NodeTag, PointerAction, PointerInput, ScrollAction, SemanticsProvider, Tooltip,
-    TransformHandler, TransformInput, TypedTextAction, Ui, ViewTag, Weight,
+    HoverInput, KeyAction, MeasureAction, Modifier, ModifierElement, ModifierValue, Node,
+    NodeHoverEffect, NodeKind, NodeRef, NodeTag, PointerAction, PointerInput, ScrollAction,
+    SemanticsProvider, Tooltip, TransformHandler, TransformInput, TypedTextAction, Ui, ViewTag,
+    Weight,
 };
 use crate::accessibility::{ActionKind, Semantics};
+use crate::effects::HoverEffect;
 use crate::geometry::{Axis, Color, Size};
 use crate::keyboard::Shortcut;
 use crate::preferences::TEXT_SCALING;
 use crate::reactive::State;
-use crate::scene::{FontWeight, TextStyle};
+use crate::scene::{DrawContext, FontWeight, TextStyle};
+use crate::shape::Corners;
 use crate::style::{BorderStyle, InteractionState, StateStyles};
 use crate::units::{Dp, NonNegativeDp, NumberError, Positive, Sp};
 use crate::view::{CompositionError, Cursor, Transition};
@@ -30,6 +33,7 @@ pub(super) enum NodeSetting {
     VisualScale(Positive),
     Gesture(Gesture),
     Hover(HoverAction),
+    HoverEffect(Rc<dyn HoverEffect>, Corners),
     Key(KeyAction),
     TypedText(TypedTextAction),
     Modal,
@@ -70,6 +74,14 @@ impl NodeSetting {
             Self::VisualScale(scale) => node.visual_scale = *scale,
             Self::Gesture(gesture) => node.gestures.set(gesture.clone()),
             Self::Hover(action) => node.hover_action = Some(action.clone()),
+            Self::HoverEffect(effect, corners) => node.hover_effects.push(NodeHoverEffect {
+                effect: effect.clone(),
+                corners: *corners,
+                context: DrawContext {
+                    viewport: ui.viewport(),
+                    text_scaling: ui.local(&TEXT_SCALING),
+                },
+            }),
             Self::Key(action) => node.key_action = Some(action.clone()),
             Self::TypedText(action) => node.typed_text_action = Some(action.clone()),
             Self::Modal => node.modal = true,
@@ -215,6 +227,14 @@ impl Modifier {
     pub fn on_hover(self, action: impl FnMut(HoverInput) + 'static) -> Self {
         let action: HoverAction = Rc::new(RefCell::new(action));
         self.set(NodeSetting::Hover(action))
+    }
+
+    pub fn hover_effect(
+        self,
+        effect: impl HoverEffect + 'static,
+        corners: impl Into<Corners>,
+    ) -> Self {
+        self.set(NodeSetting::HoverEffect(Rc::new(effect), corners.into()))
     }
 
     pub fn on_drag(self, axis: Axis, action: impl FnMut(DragInput) + 'static) -> Self {

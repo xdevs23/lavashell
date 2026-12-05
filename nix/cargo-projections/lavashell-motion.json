@@ -1956,6 +1956,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",
+          "lavashell-materials",
           "lavashell-store",
           "lavashell-test-fixtures",
           "log",

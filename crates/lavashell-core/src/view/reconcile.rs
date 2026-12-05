@@ -130,6 +130,7 @@ impl View {
             let _text_geometry_of_a_removed_node = self.editing.positions.remove(&id);
             let _visuals_of_a_removed_node = self.painting.interaction_visuals.remove(&id);
         }
+        self.painting.hover_effects.forget(gone);
         memory.retain(|(node, _)| !gone.contains(node));
     }
 }

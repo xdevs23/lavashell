@@ -277,6 +277,8 @@ mod focus_screen;
 mod focus_visible;
 #[path = "tests/gradient_strokes.rs"]
 mod gradient_strokes;
+#[path = "tests/hover_effects.rs"]
+mod hover_effects;
 #[path = "tests/hover_followers.rs"]
 mod hover_followers;
 #[path = "tests/hover_within.rs"]
