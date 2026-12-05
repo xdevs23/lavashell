@@ -1350,6 +1350,7 @@
         "version": "0.1.0",
         "dependencies": [
           "lavashell-core",
+          "lavashell-enum-values",
           "lavashell-ids",
           "lavashell-test-fixtures",
           "thiserror 2.0.21"
@@ -3506,7 +3507,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "c28254cec7f0b873ff6bfdeb748068ac754192aecf2e4dc06f519ed8adb06465"
+      "registry": "1a77155f5a0c3e5d9836e872be20cad994a78d8d0df3b92ee136ef58aa63d13d"
     }
   }
 }

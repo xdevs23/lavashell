@@ -51,7 +51,7 @@ pub mod prelude {
     pub use crate::Platform;
     pub use lavashell_actor::Closed;
     pub use lavashell_components::{
-        MeasuredRecycler, RecycledItem, Recycler, RecyclerLayout, RecyclerStats, Selection, UiExt,
+        LazyItem, LazyItems, LazyLayout, LazyList, LazyListStats, Selection, UiExt,
     };
     pub use lavashell_core::accessibility::{
         AccessibilityAction, AccessibilityTree, AccessibleNode, AccessibleState, AccessibleText,

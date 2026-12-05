@@ -18,4 +18,5 @@ lavashell-ids.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+lavashell-enum-values.workspace = true
 lavashell-test-fixtures.workspace = true

@@ -19,7 +19,7 @@ pub struct Generation(UniqueId);
 pub struct ViewTypeId(pub u64);
 
 #[derive(Clone, Debug)]
-pub struct RecycledItem<K> {
+pub struct LazyItem<K> {
     pub index: usize,
     pub key: K,
     pub holder: HolderId,
@@ -28,7 +28,7 @@ pub struct RecycledItem<K> {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct RecyclerStats {
+pub struct LazyListStats {
     pub items: usize,
     pub active: usize,
     pub holders: usize,
@@ -46,7 +46,7 @@ struct Holder<K> {
 
 struct PoolState<K> {
     holders: Vec<Holder<K>>,
-    stats: RecyclerStats,
+    stats: LazyListStats,
 }
 
 pub(crate) struct HolderPool<K>(Rc<RefCell<PoolState<K>>>);
@@ -61,13 +61,13 @@ impl<K> Default for HolderPool<K> {
     fn default() -> Self {
         Self(Rc::new(RefCell::new(PoolState {
             holders: Vec::new(),
-            stats: RecyclerStats::default(),
+            stats: LazyListStats::default(),
         })))
     }
 }
 
 impl<K> HolderPool<K> {
-    pub fn stats(&self) -> RecyclerStats {
+    pub fn stats(&self) -> LazyListStats {
         self.0.borrow().stats
     }
 }
@@ -152,7 +152,7 @@ impl<K: Clone + Eq + Hash> HolderPool<K> {
         count: usize,
         requested: Vec<(usize, K, ViewTypeId)>,
         size: impl Fn(usize) -> Size,
-    ) -> Result<Vec<RecycledItem<K>>, CompositionError> {
+    ) -> Result<Vec<LazyItem<K>>, CompositionError> {
         let identities: HashSet<_> = requested.iter().map(|(_, key, _)| key).collect();
         if identities.len() != requested.len() {
             return Err(CompositionError::DuplicateItemKey);
@@ -168,7 +168,7 @@ impl<K: Clone + Eq + Hash> HolderPool<K> {
         for (index, key, kind) in requested {
             let slot = pool.slot_for(&retained, &key, kind);
             let holder = &pool.holders[slot];
-            bindings.push(RecycledItem {
+            bindings.push(LazyItem {
                 index,
                 key,
                 holder: holder.id.clone(),

@@ -44,20 +44,16 @@ fn reveal(view: &View, row: usize, column: usize) -> Result<ActionRequest, TestE
 #[test]
 fn recycled_semantics_follow_data_identity_through_rebinding_and_sorting() -> Result<(), TestError>
 {
-    let recycler = Recycler::<usize>::new();
+    let recycler = LazyList::<usize>::new();
     let order = State::new((0..1000usize).collect::<Vec<_>>());
     let list = recycler.clone();
     let data = order.clone();
     let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
         let order = data.get();
-        list.compose(
-            ui,
-            RecyclerItems {
-                count: order.len(),
-                key: |i| order[i],
-                view_type: |_| ViewTypeId(0),
-            },
-            RecyclerLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+        ui.lazy_list(
+            &list,
+            LazyLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+            LazyItems::rows(order.len(), |i| order[i]),
             Modifier::new().fill_max_width().fill_max_height(),
             |ui, row| {
                 ui.text(format!("Row {}", row.key), Modifier::new());
@@ -126,20 +122,16 @@ fn recycled_semantics_follow_data_identity_through_rebinding_and_sorting() -> Re
 
 #[test]
 fn a_grid_exposes_logical_columns_and_rejects_a_vacant_final_cell() -> Result<(), TestError> {
-    let list = Recycler::<usize>::new();
+    let list = LazyList::<usize>::new();
     let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
-        list.compose(
-            ui,
-            RecyclerItems {
-                count: 4,
-                key: |i| i,
-                view_type: |_| ViewTypeId(0),
-            },
-            RecyclerLayout::grid(
+        ui.lazy_list(
+            &list,
+            LazyLayout::grid(
                 constant!(PositiveDp::try_new(Dp::new(40.0))),
                 constant!(PositiveDp::try_new(Dp::new(150.0))),
-                constant!(NonNegativeDp::try_new(Dp::new(10.0))),
-            ),
+            )
+            .gap(constant!(NonNegativeDp::try_new(Dp::new(10.0)))),
+            LazyItems::rows(4, |i| i),
             Modifier::new().fill_max_width().fill_max_height(),
             |ui, row| {
                 ui.text(format!("Row {}", row.key), Modifier::new());
@@ -174,12 +166,15 @@ fn a_grid_exposes_logical_columns_and_rejects_a_vacant_final_cell() -> Result<()
 #[test]
 fn measured_collection_realizes_offscreen_rows_without_building_the_history()
 -> Result<(), TestError> {
-    let list = MeasuredRecycler::new();
-    list.set_keys((0..10_000usize).collect())?;
-    let controlled = list.clone();
+    let list = LazyList::new();
+    let keys = State::new((0..10_000usize).collect::<Vec<_>>());
+    let (controlled, order) = (list.clone(), keys.clone());
     let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
-        controlled.compose(
-            ui,
+        let order = order.get();
+        ui.lazy_list(
+            &controlled,
+            LazyLayout::measured(),
+            LazyItems::rows(order.len(), |index| order[index]),
             Modifier::new().fill_max_width().fill_max_height(),
             |ui, row| {
                 ui.text(format!("Row {}", row.key), Modifier::new());
@@ -211,7 +206,7 @@ fn measured_collection_realizes_offscreen_rows_without_building_the_history()
     }));
     assert!(list.stats().active < 24);
     assert!(view.accessibility().nodes.len() < 100);
-    list.set_keys((0..10_000usize).rev().collect())?;
+    keys.set((0..10_000usize).rev().collect());
     render(&mut view, viewport, &mut HalfEmMetrics)?;
     assert_eq!(
         view.accessibility_action(reveal(&view, 9999, 0)?),
@@ -235,16 +230,12 @@ fn measured_collection_realizes_offscreen_rows_without_building_the_history()
 
 #[test]
 fn different_holder_types_cannot_disguise_duplicate_data_identity() -> Result<(), TestError> {
-    let list = Recycler::<usize>::new();
+    let list = LazyList::<usize>::new();
     let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
-        list.compose(
-            ui,
-            RecyclerItems {
-                count: 2,
-                key: |_| 7,
-                view_type: |index| ViewTypeId(index as u64),
-            },
-            RecyclerLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+        ui.lazy_list(
+            &list,
+            LazyLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+            LazyItems::rows(2, |_| 7).view_types(|index| [ViewTypeId(0), ViewTypeId(1)][index]),
             Modifier::new().fill_max_width().fill_max_height(),
             |ui, item| {
                 ui.spacer(item.size.width, item.size.height, Modifier::new());

@@ -3,30 +3,20 @@
 
 use lavashell_core::prelude::*;
 use lavashell_core::ui::Bounds;
+use std::hash::Hash;
 
-mod holder_pool;
-mod measured_recycler;
+mod lazy_list;
 mod popover;
 mod range;
-mod recycler;
-mod scroll_window;
 mod scrollbar;
 mod selection;
 mod slider;
 
-pub use holder_pool::{Generation, HolderId, RecycledItem, RecyclerStats, ViewTypeId};
-pub use measured_recycler::MeasuredRecycler;
-pub use recycler::{Recycler, RecyclerItems, RecyclerLayout};
+pub use lazy_list::{
+    Generation, HolderId, LazyItem, LazyItems, LazyLayout, LazyList, LazyListStats, ViewTypeId,
+};
 pub use selection::Selection;
 pub use slider::SliderValue;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("cannot reveal an item of a recycled list")]
-pub struct RevealError(#[source] pub NumberError);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("cannot set the keys of a measured list: two rows have one key")]
-pub struct DuplicateKey;
 
 #[derive(Clone)]
 pub struct Scrollbar {
@@ -55,6 +45,15 @@ pub trait UiExt {
     fn stack(&mut self, modifier: Modifier, children: impl FnOnce(&mut Ui));
 
     fn scroll_column(&mut self, modifier: Modifier, children: impl FnOnce(&mut Ui));
+
+    fn lazy_list<K: Clone + Eq + Hash + 'static>(
+        &mut self,
+        list: &LazyList<K>,
+        layout: LazyLayout,
+        items: LazyItems<'_, K>,
+        modifier: Modifier,
+        item: impl FnMut(&mut Ui, LazyItem<K>),
+    );
 
     fn button(
         &mut self,
@@ -142,6 +141,17 @@ impl UiExt for Ui {
             ..Semantics::default()
         });
         self.scroll(Axis::Vertical, list.then(modifier), children);
+    }
+
+    fn lazy_list<K: Clone + Eq + Hash + 'static>(
+        &mut self,
+        list: &LazyList<K>,
+        layout: LazyLayout,
+        items: LazyItems<'_, K>,
+        modifier: Modifier,
+        item: impl FnMut(&mut Ui, LazyItem<K>),
+    ) {
+        list.compose(self, layout, &items, modifier, item);
     }
 
     fn button(

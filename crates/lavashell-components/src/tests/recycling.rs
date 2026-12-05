@@ -9,7 +9,7 @@ use std::time::Duration;
 const LIST: Viewport = Viewport::new(Size::new(Dp::new(100.0), Dp::new(120.0)), Density::ONE);
 
 fn scoped_rows(
-    recycler: &Recycler<usize>,
+    recycler: &LazyList<usize>,
     composed: &Rc<RefCell<Vec<usize>>>,
     smooth: Option<Tween>,
 ) -> View {
@@ -23,14 +23,10 @@ fn scoped_rows(
                 ui.fail(error);
             }
             let log = log.clone();
-            list.compose(
-                ui,
-                RecyclerItems {
-                    count: 20,
-                    key: |i| i,
-                    view_type: |_| ViewTypeId(0),
-                },
-                RecyclerLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+            ui.lazy_list(
+                &list,
+                LazyLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+                LazyItems::rows(20, |i| i),
                 Modifier::new().size(100.dp(), 120.dp()),
                 move |ui, item| {
                     let (log, index, size) = (log.clone(), item.index, item.size);
@@ -58,7 +54,7 @@ fn settle(view: &mut View, scene: &mut RecordedScene, ms: u64) -> Result<(), Tes
 #[test]
 fn a_scroll_within_the_window_composes_nothing_and_changes_only_the_content_slot()
 -> Result<(), TestError> {
-    let recycler = Recycler::<usize>::new();
+    let recycler = LazyList::<usize>::new();
     let composed = Rc::default();
     let mut view = scoped_rows(&recycler, &composed, None);
     let mut scene = RecordedScene::default();
@@ -78,7 +74,7 @@ fn a_scroll_within_the_window_composes_nothing_and_changes_only_the_content_slot
 
 #[test]
 fn a_scroll_across_a_row_repaints_the_list_and_the_entering_row_only() -> Result<(), TestError> {
-    let recycler = Recycler::<usize>::new();
+    let recycler = LazyList::<usize>::new();
     let composed = Rc::new(RefCell::new(Vec::new()));
     let mut view = scoped_rows(&recycler, &composed, None);
     let mut scene = RecordedScene::default();
@@ -99,7 +95,7 @@ fn a_scroll_across_a_row_repaints_the_list_and_the_entering_row_only() -> Result
 #[test]
 fn a_move_composes_the_rows_that_it_passed_and_a_jump_no_more_than_a_viewport()
 -> Result<(), TestError> {
-    let recycler = Recycler::<usize>::new();
+    let recycler = LazyList::<usize>::new();
     let composed = Rc::new(RefCell::new(Vec::new()));
     let mut view = scoped_rows(&recycler, &composed, None);
     let mut scene = RecordedScene::default();
@@ -120,7 +116,7 @@ fn a_smooth_scroll_composes_the_list_only_when_its_window_changes() -> Result<()
     let tween = Tween::new(Duration::from_millis(400))
         .easing(Easing::Linear)
         .preserve_velocity(false);
-    let recycler = Recycler::<usize>::new();
+    let recycler = LazyList::<usize>::new();
     let composed = Rc::new(RefCell::new(Vec::new()));
     let mut view = scoped_rows(&recycler, &composed, Some(tween));
     let mut scene = RecordedScene::default();
@@ -164,20 +160,16 @@ fn a_smooth_scroll_composes_the_list_only_when_its_window_changes() -> Result<()
 
 #[test]
 fn recycler_rebinds_a_bounded_pool_and_clears_old_item_memory() -> Result<(), TestError> {
-    let recycler = Recycler::<usize>::new();
+    let recycler = LazyList::<usize>::new();
     let observed = Rc::new(RefCell::new(Vec::new()));
     let log = observed.clone();
     let list = recycler.clone();
     let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
         log.borrow_mut().clear();
-        list.compose(
-            ui,
-            RecyclerItems {
-                count: 100_000,
-                key: |i| i,
-                view_type: |_| ViewTypeId(0),
-            },
-            RecyclerLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+        ui.lazy_list(
+            &list,
+            LazyLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+            LazyItems::rows(100_000, |i| i),
             Modifier::new().fill_max_width().fill_max_height(),
             |ui, item| {
                 let remembered = ui.state("identity", || item.key).get();
@@ -235,22 +227,18 @@ fn recycler_rebinds_a_bounded_pool_and_clears_old_item_memory() -> Result<(), Te
 #[test]
 fn recycled_grid_responds_to_layout_width_and_clamps_after_data_shrinks() -> Result<(), TestError> {
     let count = State::new(10_000);
-    let recycler = Recycler::<usize>::new();
+    let recycler = LazyList::<usize>::new();
     let list = recycler.clone();
     let items = count.clone();
     let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
-        list.compose(
-            ui,
-            RecyclerItems {
-                count: items.get(),
-                key: |i| i,
-                view_type: |i| ViewTypeId((i % 2) as u64),
-            },
-            RecyclerLayout::grid(
+        ui.lazy_list(
+            &list,
+            LazyLayout::grid(
                 constant!(PositiveDp::try_new(Dp::new(100.0))),
                 constant!(PositiveDp::try_new(Dp::new(150.0))),
-                constant!(NonNegativeDp::try_new(Dp::new(10.0))),
-            ),
+            )
+            .gap(constant!(NonNegativeDp::try_new(Dp::new(10.0)))),
+            LazyItems::rows(items.get(), |i| i).view_types(|i| ViewTypeId(u64::from(i % 2 == 1))),
             Modifier::new().fill_max_width().fill_max_height(),
             |ui, item| {
                 ui.text(
@@ -346,16 +334,12 @@ fn selection_preserves_keys_and_ranges_follow_current_sort_order() {
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn a_list_with_too_many_rows_to_count_exactly_fails_its_composition() -> Result<(), TestError> {
-    let recycler = Recycler::<usize>::new();
+    let recycler = LazyList::<usize>::new();
     let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
-        recycler.compose(
-            ui,
-            RecyclerItems {
-                count: usize::MAX,
-                key: |i| i,
-                view_type: |_| ViewTypeId(0),
-            },
-            RecyclerLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+        ui.lazy_list(
+            &recycler,
+            LazyLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+            LazyItems::rows(usize::MAX, |i| i),
             Modifier::new(),
             |_, _| {},
         );

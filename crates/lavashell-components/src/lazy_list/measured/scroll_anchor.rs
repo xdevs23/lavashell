@@ -18,6 +18,7 @@ pub(super) struct ScrollAnchor {
     slot: Option<usize>,
     observed_offset: Dp,
     pending: Option<PendingScroll>,
+    revealing: Option<usize>,
 }
 
 impl ScrollAnchor {
@@ -34,6 +35,24 @@ impl ScrollAnchor {
     pub(super) fn reset(&mut self) {
         self.slot = None;
         self.pending = None;
+        self.revealing = None;
+    }
+
+    pub(super) fn moved_to(&mut self, offset: Dp) {
+        self.slot = None;
+        self.observed_offset = offset;
+    }
+
+    pub(super) fn reveal(&mut self, slot: usize, offset: Dp) {
+        self.moved_to(offset);
+        self.pending = None;
+        self.revealing = Some(slot);
+    }
+
+    pub(super) fn revealed_span<K>(&self, rows: &MeasuredRows<K>) -> Option<(Dp, Dp)> {
+        (self.revealing)
+            .filter(|slot| *slot < rows.len())
+            .map(|slot| (rows.prefix(slot), rows.end_of(slot)))
     }
 
     pub(super) fn follow_end(&mut self, offset: Dp) {
@@ -60,7 +79,11 @@ impl ScrollAnchor {
     }
 
     pub(super) fn observe<K>(&mut self, rows: &MeasuredRows<K>, offset: Dp) {
-        if self.slot.is_none() || !rows.same_length(self.observed_offset, offset) {
+        let moved = !rows.same_length(self.observed_offset, offset);
+        if moved {
+            self.revealing = None;
+        }
+        if self.slot.is_none() || moved {
             self.slot = Some(rows.find(offset));
             self.observed_offset = offset;
         }
@@ -70,7 +93,7 @@ impl ScrollAnchor {
         if rows.same_length(content, rows.total())
             && let Some(pending) = self.pending.take()
         {
-            self.slot = None;
+            self.moved_to(pending.offset);
             Some(pending.offset)
         } else {
             None

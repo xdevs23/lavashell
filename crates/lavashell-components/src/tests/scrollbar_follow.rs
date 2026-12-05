@@ -6,7 +6,7 @@ use std::time::Duration;
 
 const SECTION: Viewport = Viewport::new(Size::new(Dp::new(120.0), Dp::new(120.0)), Density::ONE);
 
-fn section(recycler: &Recycler<usize>, style: InteractionStyle) -> Result<View, TestError> {
+fn section(recycler: &LazyList<usize>, style: InteractionStyle) -> Result<View, TestError> {
     let list = recycler.clone();
     let spring = Spring::new(Duration::from_millis(170), 1.0)?;
     Ok(View::new(lavashell_test_fixtures::facts(), move |ui| {
@@ -18,20 +18,16 @@ fn section(recycler: &Recycler<usize>, style: InteractionStyle) -> Result<View, 
     }))
 }
 
-fn section_content(ui: &mut Ui, list: Recycler<usize>, spring: Spring) {
+fn section_content(ui: &mut Ui, list: LazyList<usize>, spring: Spring) {
     ui.scoped("section", Modifier::new(), move |ui| {
         if let Err(error) = list.scroll.smooth(ui.motion(), spring) {
             ui.fail(error);
         }
         ui.row(Modifier::new(), |ui| {
-            list.compose(
-                ui,
-                RecyclerItems {
-                    count: 20,
-                    key: |i| i,
-                    view_type: |_| ViewTypeId(0),
-                },
-                RecyclerLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+            ui.lazy_list(
+                &list,
+                LazyLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+                LazyItems::rows(20, |i| i),
                 Modifier::new().size(100.dp(), 120.dp()),
                 |ui, item| {
                     ui.spacer(
@@ -59,7 +55,7 @@ fn section_content(ui: &mut Ui, list: Recycler<usize>, spring: Spring) {
 fn jumped_on_every_frame_composes_and_paints_nothing(
     style: InteractionStyle,
 ) -> Result<(), TestError> {
-    let recycler = Recycler::<usize>::new();
+    let recycler = LazyList::<usize>::new();
     let mut view = section(&recycler, style)?;
     let mut scene = RecordedScene::default();
     frame_at(&mut view, &mut scene, SECTION, 0)?;

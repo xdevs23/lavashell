@@ -19,8 +19,6 @@ pub(crate) enum TestError {
     Spring(#[from] SpringError),
     #[error("a count of the test does not convert to a number")]
     Number(#[from] NumberError),
-    #[error("a measured list of the test has one key in two rows")]
-    DuplicateKey(#[from] DuplicateKey),
     #[error("{0} is not a density")]
     Density(f64),
     #[error("{0:?} is not composed")]
@@ -135,3 +133,6 @@ mod accessibility_ranges;
 
 #[path = "tests/accessibility_recycling.rs"]
 mod accessibility_recycling;
+
+#[path = "tests/lazy_list.rs"]
+mod lazy_list;

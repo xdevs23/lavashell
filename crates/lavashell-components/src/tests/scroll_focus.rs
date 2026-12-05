@@ -61,20 +61,16 @@ fn focused_keys_bubble_and_modifiers_reach_recycled_items() -> Result<(), TestEr
 fn animated_scroll_uses_presentation_time_and_recycling_remains_bounded() -> Result<(), TestError> {
     use std::time::Duration;
     let spring = Spring::new(Duration::from_millis(170), 1.0)?;
-    let recycler = Recycler::<usize>::new();
+    let recycler = LazyList::<usize>::new();
     let list = recycler.clone();
     let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
         if let Err(error) = list.scroll.smooth(ui.motion(), spring) {
             ui.fail(error);
         }
-        list.compose(
-            ui,
-            RecyclerItems {
-                count: 10_000,
-                key: |i| i,
-                view_type: |_| ViewTypeId(0),
-            },
-            RecyclerLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+        ui.lazy_list(
+            &list,
+            LazyLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+            LazyItems::rows(10_000, |i| i),
             Modifier::new().fill_max_width().fill_max_height(),
             |ui, item| {
                 ui.spacer(item.size.width, item.size.height, Modifier::new());
@@ -125,18 +121,14 @@ fn animated_scroll_uses_presentation_time_and_recycling_remains_bounded() -> Res
 
 #[test]
 fn scrollbar_grip_survives_recomposition_during_pointer_capture() -> Result<(), TestError> {
-    let recycler = Recycler::<usize>::new();
+    let recycler = LazyList::<usize>::new();
     let list = recycler.clone();
     let mut view = View::new(lavashell_test_fixtures::facts(), move |ui| {
         ui.row(Modifier::new(), |ui| {
-            list.compose(
-                ui,
-                RecyclerItems {
-                    count: 100,
-                    key: |i| i,
-                    view_type: |_| ViewTypeId(0),
-                },
-                RecyclerLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+            ui.lazy_list(
+                &list,
+                LazyLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+                LazyItems::rows(100, |i| i),
                 Modifier::new().size(180.dp(), 400.dp()),
                 |ui, item| {
                     ui.spacer(item.size.width, item.size.height, Modifier::new());
@@ -190,7 +182,7 @@ fn keyboard_focus_stays_in_the_list_when_a_focused_holder_is_rebound() -> Result
 }
 
 fn focus_after_rebinding(scoped: bool) -> Result<(), TestError> {
-    let list = Recycler::<usize>::new();
+    let list = LazyList::<usize>::new();
     let recycler = list.clone();
     let handled = State::new(0);
     let events = handled.clone();
@@ -207,14 +199,10 @@ fn focus_after_rebinding(scoped: bool) -> Result<(), TestError> {
             let recycler = recycler.clone();
             let events = events.clone();
             let compose = move |ui: &mut Ui| {
-                recycler.compose(
-                    ui,
-                    RecyclerItems {
-                        count: 10_000,
-                        key: |i| i,
-                        view_type: |_| ViewTypeId(0),
-                    },
-                    RecyclerLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+                ui.lazy_list(
+                    &recycler,
+                    LazyLayout::list(constant!(PositiveDp::try_new(Dp::new(40.0)))),
+                    LazyItems::rows(10_000, |i| i),
                     Modifier::new()
                         .on_key({
                             let scroll = recycler.scroll.clone();
