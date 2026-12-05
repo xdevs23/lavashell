@@ -106,6 +106,10 @@ impl View {
             self.routing.moving = Moving::default();
             self.followers.clear();
             self.accessibility.geometry.clear();
+            self.painting.shared.clear();
+            self.painting.holds_leaving_shared = false;
+            self.painting.computed_shared.clear();
+            self.painting.presented.clear();
             let scope = self.scope.clone();
             scope.track(Phase::Paint, || {
                 self.crossings = self.crossings_in_flight();
@@ -140,7 +144,8 @@ impl View {
         self.build_accessibility_tree();
         let items = std::mem::take(&mut self.painting.canvas).finish();
         let slots = self.followers.slots();
-        self.painting.shown.update(&items, slots, sink)?;
+        let presented = &self.painting.presented;
+        self.painting.shown.update(&items, slots, presented, sink)?;
         Ok(self.failures.take())
     }
 

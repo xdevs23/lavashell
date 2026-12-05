@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::group::OpenGroup;
 use super::{Inherited, Source, Surfaces};
 use crate::animation::Vector;
 use crate::geometry::{Point, Rect};
@@ -9,15 +8,18 @@ use crate::ui::NodeId;
 use crate::view::collected::Collected;
 use crate::view::crossing::Crossings;
 use crate::view::laid_out::LaidOutTree;
-use crate::view::output::GroupId;
+use crate::view::output::GroupSlots;
 use crate::view::transition::{AnimatedVisual, BoundsMotion, Visual, VisualVectors};
 use crate::view::{TextMeasurer, View};
 
-pub(super) struct OpenedPresence {
+pub(in crate::view) struct PresenceSlots {
     pub local: Transform,
+    pub resting: Transform,
     pub surfaces: Surfaces,
+    pub slots: GroupSlots,
 }
 
+#[derive(PartialEq)]
 pub(super) struct TransitionSpace {
     pub origin: Point,
     pub outer: Transform,
@@ -63,23 +65,18 @@ fn position(visual: &Visual) -> Point {
     Point::new(visual.rect.x, visual.rect.y)
 }
 
-impl View {
-    pub(super) fn open_presence(
-        &mut self,
-        id: NodeId,
-        animated: &AnimatedVisual,
-        bounds: Rect,
-        space: &TransitionSpace,
-        outer: Transform,
-    ) -> (OpenedPresence, OpenGroup) {
+impl PresenceSlots {
+    pub fn of(animated: &AnimatedVisual, bounds: Rect, space: &TransitionSpace) -> Self {
         let visual = &animated.visual;
         let (map, surfaces) = space.presence(visual, animated.transition.bounds, bounds);
         let local = map.transform(position(visual), &visual.presence);
+        let mut resting = local;
         let mut transform = Slot::Value(local.affine());
         let mut opacity = Slot::Value(visual.presence.alpha());
         if let Some((playing, changing)) = &animated.motion {
             let end = playing.end();
             if changing.moves {
+                resting = map.transform(position(end), &end.presence);
                 let presence = playing.projected((position(end), end.presence), |vector| {
                     VisualVectors::of(vector).presenting()
                 });
@@ -93,10 +90,16 @@ impl View {
                 opacity = Slot::Motion(Box::new(alpha));
             }
         }
-        let open = self.open_group(GroupId::Presence(id), transform, opacity, outer);
-        (OpenedPresence { local, surfaces }, open)
+        Self {
+            local,
+            resting,
+            surfaces,
+            slots: GroupSlots { transform, opacity },
+        }
     }
+}
 
+impl View {
     pub(super) fn paint_departure(
         &mut self,
         id: NodeId,
@@ -151,6 +154,7 @@ impl Drop for Apart<'_> {
         let view = &mut *self.view;
         self.swapped.exchange(view);
         self.outer.exchange(view);
+        view.painting.holds_leaving_shared |= self.outer.holds_leaving_shared;
         view.crossings = std::mem::take(&mut self.crossings);
         if let Some(departure) = view.transitions.departure(self.id) {
             departure.restore_tree(std::mem::take(&mut self.swapped));

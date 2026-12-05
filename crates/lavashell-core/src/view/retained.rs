@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod placement;
+
 use super::crossing::Crossed;
 use super::moving::MovingGroup;
-use super::output::{GroupId, Painted, placed_at};
-use super::paint::{Above, Detached, Inherited, Presented, PresentedLook};
-use super::{
-    Hit, HitArea, HitClip, PaintedHit, TextMeasurer, TextTarget, View, accessibility, paint,
-    scroll_followers,
+use super::output::Painted;
+use super::paint::{
+    Above, Detached, Inherited, PaintingMove, Presented, PresentedLook, Reprojected, SharedPresence,
 };
+use super::{PaintedHit, TextMeasurer, View, accessibility, paint, scroll_followers};
 use crate::geometry::{Constraints, Point, Rect, Scale, Size};
 use crate::reactive::Phase;
-use crate::scene::{Affine, Transform};
+use crate::scene::Transform;
 use crate::style::ContentColors;
-use crate::ui::{Identity, NodeId, Part};
+use crate::ui::{NodeId, Part};
 use crate::units::Dp;
 use crate::view::component::{collect_descendants, index_of};
 use crate::view::focus::{FocusSource, FocusedNode};
@@ -52,6 +53,8 @@ struct Painting {
     geometry: Vec<(NodeId, Rect)>,
     fields: Vec<(NodeId, Scale)>,
     accessibility_geometry: Vec<(NodeId, accessibility::SemanticGeometry)>,
+    shared: Vec<SharedPresence>,
+    holds_leaving_shared: bool,
     modal: bool,
 }
 
@@ -74,7 +77,6 @@ struct PointerKey {
 #[derive(PartialEq)]
 struct PaintKey {
     look: Option<PresentedLook>,
-    placed: Option<(Affine, Point)>,
     sizes: Vec<(NodeId, Size)>,
     hidden: Vec<NodeId>,
     selectable: Vec<NodeId>,
@@ -87,15 +89,12 @@ struct PaintKey {
     flattened: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct PaintingPlace {
     placed: Transform,
     resting: Transform,
-}
-
-struct PaintingMove {
-    moved: Transform,
-    moved_at_rest: Transform,
+    laid_out: Point,
+    viewport: Point,
 }
 
 impl PaintingPlace {
@@ -103,6 +102,10 @@ impl PaintingPlace {
         PaintingMove {
             moved: change_between(self.placed, place.placed),
             moved_at_rest: change_between(self.resting, place.resting),
+            shift: Point::new(
+                place.laid_out.x - self.laid_out.x,
+                place.laid_out.y - self.laid_out.y,
+            ),
         }
     }
 }
@@ -257,20 +260,26 @@ impl View {
         let id = self.nodes[index].id;
         let mut indices = BTreeSet::new();
         collect_descendants(&self.nodes, index, &mut indices);
-        let key = self.paint_key(index, &indices, position, &presented, &inherited);
+        let key = self.paint_key(index, &indices, &presented, &inherited);
         let editing = (key.interaction.focused)
             .is_some_and(|focused| self.editing.edits.contains_key(&focused.node));
         let subtree_dirty = indices.iter().any(|i| self.nodes[*i].component_is_dirty());
         let current =
             (self.retained.paintings.get(&id)).is_some_and(|painting| painting.key == key);
+        let laid_out = inherited.laid_out.offset(position.x, position.y);
         let place = PaintingPlace {
             placed,
             resting: self.routing.moving.at_rest(placed),
+            laid_out,
+            viewport: self.viewport_origin,
         };
-        if !editing && !subtree_dirty && current {
+        let reprojected = (!editing && !subtree_dirty && current)
+            .then(|| self.reproject_painting(id, &place))
+            .flatten();
+        if let Some(reprojected) = reprojected {
             self.stats.reused_components += 1;
-            self.restore_painting(id, &place);
-            self.place_painting(id, position, &place, inherited.clips);
+            self.restore_painting(id, &reprojected);
+            self.place_painting(id, position, inherited.clips, reprojected);
             self.close_outer_layers(outer);
             return;
         }
@@ -278,7 +287,7 @@ impl View {
         let isolated = self.isolate();
         let inside = Inherited {
             clips: &[],
-            laid_out: inherited.laid_out.offset(position.x, position.y),
+            laid_out,
             ..inherited
         };
         component.scope.track(Phase::Paint, || {
@@ -309,11 +318,16 @@ impl View {
                 })
                 .collect(),
             accessibility_geometry: collected.geometry.into_iter().collect(),
+            shared: collected.shared,
+            holds_leaving_shared: collected.holds_leaving_shared,
             modal: indices.iter().any(|&i| self.is_modal(i)),
         };
+        let mut moving = self.routing.moving.inside();
+        moving.place(&painting.moving, Transform::IDENTITY);
+        let unmoved = Reprojected::unmoved(moving, painting.shared.clone());
         let _painting_of_the_previous_frame = self.retained.paintings.insert(id, painting);
         self.stats.painted_components += 1;
-        self.place_painting(id, position, &place, inherited.clips);
+        self.place_painting(id, position, inherited.clips, unmoved);
         self.close_outer_layers(outer);
     }
 
@@ -321,7 +335,6 @@ impl View {
         &self,
         root: usize,
         indices: &BTreeSet<usize>,
-        position: Point,
         presented: &Presented,
         inherited: &Inherited,
     ) -> PaintKey {
@@ -332,16 +345,8 @@ impl View {
         let local = |id: Option<NodeId>| id.filter(|id| ids.contains(id));
         let focused =
             (self.routing.focus.focused_node()).filter(|focused| ids.contains(&focused.node));
-        let shared =
-            (indices.iter()).any(|i| matches!(self.nodes[*i].identity, Identity::Shared { .. }));
         PaintKey {
             look: presented.look(),
-            placed: shared.then(|| {
-                let laid_out = (inherited.laid_out.offset(position.x, position.y))
-                    .offset(self.viewport_origin.x, self.viewport_origin.y);
-                let resting = self.routing.moving.at_rest(presented.transform);
-                (resting.affine(), laid_out)
-            }),
             sizes: indices
                 .iter()
                 .map(|i| (self.nodes[*i].id, self.layout[*i].size))
@@ -386,120 +391,5 @@ impl View {
             source: inherited.source,
             flattened: self.painting.canvas.flattened(),
         }
-    }
-
-    fn restore_painting(&mut self, id: NodeId, place: &PaintingPlace) {
-        let Some(painting) = self.retained.paintings.get_mut(&id) else {
-            return;
-        };
-        let moved = painting.place.moved_to(place).moved;
-        let input_hits = (painting.hits.iter_mut()).filter_map(|hit| match hit {
-            PaintedHit::Input(hit) => Some(hit),
-            PaintedHit::Tooltip { .. }
-            | PaintedHit::HoverTarget { .. }
-            | PaintedHit::HoverFollower { .. }
-            | PaintedHit::CursorArea { .. }
-            | PaintedHit::WindowRegion { .. } => None,
-        });
-        for hit in input_hits {
-            let index = index_of(&self.nodes, hit.id);
-            if let Some(target) = hit.input {
-                hit.input = index.map(|index| TextTarget { index, ..target });
-            } else if let Some(index) = index {
-                hit.use_gestures_of(&self.nodes[index]);
-            }
-        }
-        for (node, rect) in &painting.geometry {
-            if let Some(i) = index_of(&self.nodes, *node) {
-                self.layout[i].rect = moved.rect(*rect);
-            }
-        }
-        for (node, scale) in &painting.fields {
-            if let Some(field) = self.editing.positions.get_mut(node) {
-                field.scale = Scale {
-                    x: scale.x * moved.scale.x,
-                    y: scale.y * moved.scale.y,
-                };
-            }
-        }
-    }
-
-    fn place_painting(
-        &mut self,
-        id: NodeId,
-        position: Point,
-        place: &PaintingPlace,
-        clips: &[HitClip],
-    ) {
-        let Some(painting) = self.retained.paintings.get(&id) else {
-            return;
-        };
-        let PaintingMove {
-            moved,
-            moved_at_rest,
-        } = painting.place.moved_to(place);
-        if painting.modal {
-            self.routing.shut_off_hits_below_modal();
-        }
-        let around = self.routing.moving.current;
-        self.routing.moving.place(&painting.moving, moved);
-        self.followers.extend(painting.followers.iter().cloned());
-        (self.painting.above)
-            .extend((painting.above.iter()).map(|above| above.moved_by(moved_at_rest)));
-        (self.painting.flown).extend(
-            (painting.flown.iter()).map(|(id, flown)| (*id, flown.moved_by(moved_at_rest))),
-        );
-        for hit in &painting.hits {
-            let area = hit.area();
-            let inner = (area.clips.iter()).map(|clip| {
-                let clip = clip.mapped(moved);
-                clip.in_group(clip.group.or(around))
-            });
-            let area = HitArea {
-                rect: moved.rect(area.rect),
-                clips: clips.iter().copied().chain(inner).collect(),
-                group: area.group.or(around),
-            };
-            self.routing.painted_hits.push(match hit {
-                PaintedHit::Input(hit) => PaintedHit::Input(Hit {
-                    area,
-                    input: hit.input.map(|target| target.mapped(moved)),
-                    ..hit.clone()
-                }),
-                PaintedHit::Tooltip { id, .. } => PaintedHit::Tooltip { id: *id, area },
-                PaintedHit::HoverTarget { id, .. } => PaintedHit::HoverTarget { id: *id, area },
-                PaintedHit::HoverFollower { id, laid_out, .. } => PaintedHit::HoverFollower {
-                    id: *id,
-                    area,
-                    laid_out: *laid_out,
-                },
-                PaintedHit::CursorArea { id, cursor, .. } => PaintedHit::CursorArea {
-                    id: *id,
-                    area,
-                    cursor: *cursor,
-                },
-                PaintedHit::WindowRegion {
-                    id,
-                    content,
-                    region,
-                    ..
-                } => PaintedHit::WindowRegion {
-                    id: *id,
-                    area,
-                    content: moved.rect(*content),
-                    region: *region,
-                },
-            });
-        }
-        for (node, geometry) in &painting.accessibility_geometry {
-            let _geometry_of_the_previous_frame =
-                (self.accessibility.geometry).insert(*node, geometry.placed(moved, clips));
-        }
-        let items = painting.items.clone();
-        self.painting.canvas.nest(Painted::Group {
-            id: GroupId::Component(id),
-            group: placed_at(position),
-            items,
-        });
     }
 }

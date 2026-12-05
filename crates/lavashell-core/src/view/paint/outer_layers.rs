@@ -2,13 +2,15 @@
 use super::above::OpenAbove;
 use super::flight::OpenFlight;
 use super::group::{OpenGroup, Playback};
-use super::presence::TransitionSpace;
+use super::presence::{PresenceSlots, TransitionSpace};
+use super::shared::{ViewAnchor, VisualInputs};
 use super::surfaces::Resizing;
-use super::{Inherited, Surfaces};
+use super::{Inherited, Source, Surfaces};
 use crate::geometry::{Point, Rect};
 use crate::scene::Transform;
 use crate::ui::{Identity, ModifierElement};
 use crate::view::View;
+use crate::view::output::{GroupId, GroupSlots};
 use crate::view::transition::{AnimatedSteps, AnimatedVisual, VisualAppearance};
 
 pub(in crate::view) struct OuterLayers {
@@ -23,7 +25,7 @@ pub(in crate::view) struct Presented {
     pub surfaces: Surfaces,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(in crate::view) struct PresentedLook {
     appearance: VisualAppearance,
     steps: AnimatedSteps,
@@ -45,11 +47,17 @@ impl Presented {
     }
 
     pub fn look(&self) -> Option<PresentedLook> {
-        self.visual.as_ref().map(|animated| PresentedLook {
+        (self.visual.as_ref()).map(|animated| PresentedLook::of(animated, self.surfaces))
+    }
+}
+
+impl PresentedLook {
+    pub fn of(animated: &AnimatedVisual, surfaces: Surfaces) -> Self {
+        Self {
             appearance: animated.visual.appearance.clone(),
             steps: animated.steps,
-            resizing: self.surfaces.resizing(),
-        })
+            resizing: surfaces.resizing(),
+        }
     }
 }
 
@@ -64,29 +72,45 @@ impl View {
     ) -> (OuterLayers, Presented) {
         let flight = self.open_flight(index, parent_transform);
         let target = self.laid_out_rects(index, pos).target;
-        let space = self.transition_space(index, origin, parent_transform, inherited.laid_out);
-        let playback = Playback::in_slot_if(!self.is_island(index));
-        let visual = self.visual(
-            index,
-            space.relative(target),
-            playback,
-            inherited.composed_parent,
-        );
+        let anchor = self.anchor(index, origin, parent_transform, inherited);
+        let space = anchor.space(self.viewport_origin);
+        let in_slot = !self.is_island(index) && !self.painting.canvas.flattened();
+        let inputs = VisualInputs {
+            target,
+            playback: Playback::in_slot_if(in_slot),
+            composed_parent: inherited.composed_parent,
+        };
+        let visual = match anchor {
+            Anchor::Parent(_) => self.visual_of(index, &inputs, &space),
+            Anchor::Leaving(_) => {
+                self.painting.holds_leaving_shared = true;
+                self.visual_of(index, &inputs, &space)
+            }
+            Anchor::Kept(_) => self.shared_visual(index, &inputs, &space),
+        };
         let above = self.open_above(index, inherited.source, parent_transform);
         let id = self.nodes[index].id;
         let (opened, presence) = match &visual {
             Some(animated) => {
-                let (opened, group) =
-                    self.open_presence(id, animated, target, &space, parent_transform);
+                let slots = PresenceSlots::of(animated, target, &space);
+                let opened = (slots.local, slots.surfaces);
+                let group = match anchor {
+                    Anchor::Parent(_) | Anchor::Leaving(_) => {
+                        let GroupSlots { transform, opacity } = slots.slots;
+                        let id = GroupId::Presence(id);
+                        self.open_group(id, transform, opacity, parent_transform)
+                    }
+                    Anchor::Kept(anchor) => {
+                        self.open_shared_presence(index, anchor, &inputs, animated, slots)
+                    }
+                };
                 (Some(opened), Some(group))
             }
             None => (None, None),
         };
         let presented = Presented {
-            transform: opened.as_ref().map_or(parent_transform, |opened| {
-                parent_transform.then(opened.local)
-            }),
-            surfaces: (opened.as_ref()).map_or(Surfaces::STILL, |opened| opened.surfaces),
+            transform: opened.map_or(parent_transform, |(local, _)| parent_transform.then(local)),
+            surfaces: opened.map_or(Surfaces::STILL, |(_, surfaces)| surfaces),
             visual,
         };
         let outer = OuterLayers {
@@ -133,19 +157,39 @@ impl View {
             .any(|element| matches!(element, ModifierElement::Island(_)))
     }
 
-    fn transition_space(
+    fn anchor(
         &self,
         index: usize,
         origin: Point,
         parent_transform: Transform,
-        laid_out: Point,
-    ) -> TransitionSpace {
-        match self.nodes[index].identity {
-            Identity::Shared { .. } => {
-                let resting = self.routing.moving.at_rest(parent_transform);
-                TransitionSpace::in_view(resting, laid_out, self.viewport_origin)
-            }
-            Identity::InParent => TransitionSpace::in_parent(origin),
+        inherited: Inherited,
+    ) -> Anchor {
+        let in_view = || ViewAnchor {
+            parent: parent_transform,
+            group: self.routing.moving.current,
+            resting: self.routing.moving.at_rest(parent_transform),
+            laid_out: inherited.laid_out,
+        };
+        match (self.nodes[index].identity, inherited.source) {
+            (Identity::Shared { .. }, Source::Composition) => Anchor::Kept(in_view()),
+            (Identity::Shared { .. }, Source::Leaving) => Anchor::Leaving(in_view()),
+            (Identity::InParent, _) => Anchor::Parent(origin),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Anchor {
+    Parent(Point),
+    Kept(ViewAnchor),
+    Leaving(ViewAnchor),
+}
+
+impl Anchor {
+    fn space(&self, viewport: Point) -> TransitionSpace {
+        match self {
+            Self::Parent(origin) => TransitionSpace::in_parent(*origin),
+            Self::Kept(anchor) | Self::Leaving(anchor) => anchor.space(viewport),
         }
     }
 }

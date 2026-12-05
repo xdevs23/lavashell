@@ -4,7 +4,7 @@ use crate::scene::tree::{Group, Slot, SlotValue};
 use crate::scene::{Affine, DrawCommand, Transform};
 use crate::view::View;
 use crate::view::moving::GroupMotion;
-use crate::view::output::{Canvas, GroupId, Painted, ScopeKind};
+use crate::view::output::{Canvas, GroupId, GroupSlots, Painted, ScopeKind};
 use crate::view::paint::PaintOutput;
 use crate::view::scroll_followers::ScrollFollower;
 use std::rc::Rc;
@@ -98,6 +98,23 @@ impl View {
         let group = Group {
             transform,
             opacity,
+            clip: None,
+        };
+        self.painting.canvas.open_group(id, group);
+        OpenGroup(opened)
+    }
+
+    pub(in crate::view) fn open_rebindable_group(
+        &mut self,
+        id: GroupId,
+        slots: GroupSlots,
+        outer: Transform,
+    ) -> OpenGroup {
+        let now = self.motion.now();
+        let opened = (self.routing.moving).follow(id, outer, &slots.transform, now);
+        let group = Group {
+            transform: slots.transform,
+            opacity: slots.opacity,
             clip: None,
         };
         self.painting.canvas.open_group(id, group);

@@ -113,6 +113,12 @@ impl Moving {
         self.resting().then(transform)
     }
 
+    pub fn at_rest_in(&self, group: Option<GroupId>, transform: Transform) -> Transform {
+        (self.around)
+            .then(self.rest_of(group.or(self.current)))
+            .then(transform)
+    }
+
     fn rest_of(&self, group: Option<GroupId>) -> Transform {
         let mut rest = Transform::IDENTITY;
         let mut wanted = group;
@@ -134,11 +140,26 @@ impl Moving {
         }));
     }
 
+    pub fn adopt(&mut self, inside: Self) {
+        let around = self.current;
+        self.groups
+            .extend(inside.groups.into_iter().map(|group| MovingGroup {
+                parent: group.parent.or(around),
+                ..group
+            }));
+    }
+
     pub fn rebind(&mut self, slots: &BTreeMap<GroupId, Slot<Affine>>) {
         for group in &mut self.groups {
             if let Some(slot) = slots.get(&group.id) {
                 group.transform = slot.clone();
             }
+        }
+    }
+
+    pub fn rebind_group(&mut self, id: GroupId, slot: &Slot<Affine>) {
+        for group in self.groups.iter_mut().filter(|group| group.id == id) {
+            group.transform = slot.clone();
         }
     }
 

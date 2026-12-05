@@ -2,6 +2,7 @@
 use super::*;
 use crate::animation::{Easing, Tween};
 use crate::geometry::Axis;
+use lavashell_enum_values::enum_with_values;
 use std::time::Duration;
 
 pub(super) fn linear(ms: u64) -> Tween {
@@ -10,10 +11,18 @@ pub(super) fn linear(ms: u64) -> Tween {
         .preserve_velocity(false)
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Boundary {
-    Component,
-    Plain,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug)]
+    pub(super) enum Boundary {
+        Component,
+        Plain,
+    }
+
+    pub(super) const ALL;
+}
+
+pub(super) fn holder(ui: &mut Ui, boundary: Boundary, content: impl Fn(&mut Ui) + 'static) {
+    held_in(ui, boundary, Modifier::new(), content);
 }
 
 pub(super) fn held_in(

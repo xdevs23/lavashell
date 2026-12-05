@@ -11,13 +11,14 @@ mod outer_layers;
 mod presence;
 pub(super) mod scale;
 mod scroll;
+mod shared;
 mod siblings;
 mod surfaces;
 mod tooltip;
 
 use super::hover_effects::HoverEffectStates;
 use super::interaction::StyledAppearance;
-use super::output::{Canvas, Shown};
+use super::output::{Canvas, GroupId, GroupSlots, Shown};
 use super::parents::ROOT;
 use super::{Hit, HitArea, HitClip, PaintedHit, TextMeasurer, View, accessibility};
 use crate::geometry::{Point, Rect};
@@ -34,6 +35,8 @@ use kind::KindInput;
 use modifiers::{ModifierInput, PaintedModifiers};
 pub(super) use outer_layers::{Presented, PresentedLook};
 use scroll::Scrolled;
+use shared::ComputedVisual;
+pub(super) use shared::{PaintingMove, Reprojected, SharedPresence};
 pub(super) use siblings::SiblingOrders;
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) use surfaces::Surfaces;
@@ -43,6 +46,10 @@ pub(super) struct PaintOutput {
     pub canvas: Canvas,
     pub above: Vec<Above>,
     pub flown: BTreeMap<NodeId, Detached>,
+    pub shared: Vec<SharedPresence>,
+    pub holds_leaving_shared: bool,
+    pub computed_shared: Vec<ComputedVisual>,
+    pub presented: Vec<(GroupId, GroupSlots)>,
     pub shown: Shown,
     pub spare_unwinds: Vec<Unwind>,
     pub sibling_orders: SiblingOrders,

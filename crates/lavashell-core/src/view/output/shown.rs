@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{GroupId, Painted};
+use super::{GroupId, GroupSlots, Painted};
 use crate::scene::tree::{
     ApplyError, Change, Content, Group, Node, NodeKey, Packet, SceneNodeId, SceneTree, Slot,
     SlotChange,
@@ -65,9 +65,10 @@ impl Shown {
         &mut self,
         items: &[Painted],
         followed: &BTreeMap<GroupId, Slot<Affine>>,
+        presented: &[(GroupId, GroupSlots)],
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
-        (self.send_changes(items, followed, sink))
+        (self.send_changes(items, followed, presented, sink))
             .and_then(|()| sink.end_frame().map_err(FrameError::Sink))
             .inspect_err(|_| self.forget_scene())
     }
@@ -76,21 +77,42 @@ impl Shown {
         &mut self,
         items: &[Painted],
         followed: &BTreeMap<GroupId, Slot<Affine>>,
+        presented: &[(GroupId, GroupSlots)],
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
         self.place_children(None, None, items, &mut Counters::default(), sink)?;
         for (group, transform) in followed {
-            let Some(&id) = self.ids.get(&NodeIdentity::Group(*group)) else {
-                continue;
-            };
-            if self
-                .tree
-                .group(mirrored_key(id))
-                .is_some_and(|shown| shown.transform != *transform)
-            {
-                let slot = SlotChange::Transform(transform.clone());
-                self.change(Change::SetSlot { id, slot }, sink)?;
-            }
+            self.set_slots(*group, sink, |shown| {
+                (shown.transform != *transform)
+                    .then(|| SlotChange::Transform(transform.clone()))
+                    .into_iter()
+                    .collect()
+            })?;
+        }
+        for (group, slots) in presented {
+            self.set_slots(*group, sink, |shown| {
+                let transform = (shown.transform != slots.transform)
+                    .then(|| SlotChange::Transform(slots.transform.clone()));
+                let opacity = (shown.opacity != slots.opacity)
+                    .then(|| SlotChange::Opacity(slots.opacity.clone()));
+                transform.into_iter().chain(opacity).collect()
+            })?;
+        }
+        Ok(())
+    }
+
+    fn set_slots<S: ChangeSink>(
+        &mut self,
+        group: GroupId,
+        sink: &mut S,
+        changed: impl FnOnce(&Group) -> Vec<SlotChange>,
+    ) -> Result<(), FrameError<S::Error>> {
+        let Some(&id) = self.ids.get(&NodeIdentity::Group(group)) else {
+            return Ok(());
+        };
+        let slots = self.tree.group(mirrored_key(id)).map(changed);
+        for slot in slots.into_iter().flatten() {
+            self.change(Change::SetSlot { id, slot }, sink)?;
         }
         Ok(())
     }

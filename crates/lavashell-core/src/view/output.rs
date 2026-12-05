@@ -8,7 +8,7 @@ pub(super) use canvas::{Canvas, ScopeKind};
 pub(super) use shown::Shown;
 
 use crate::geometry::Point;
-use crate::scene::tree::{Group, GroupValues};
+use crate::scene::tree::{Group, GroupValues, Slot};
 use crate::scene::{Affine, DrawCommand};
 use crate::ui::NodeId;
 use std::sync::Arc;
@@ -26,6 +26,12 @@ pub(super) enum Painted {
         group: Group,
         items: Arc<[Painted]>,
     },
+}
+
+#[derive(Clone, PartialEq)]
+pub(super) struct GroupSlots {
+    pub transform: Slot<Affine>,
+    pub opacity: Slot<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -74,7 +74,8 @@ struct Consumer {
 impl Consumer {
     fn show(&mut self, items: &[Painted]) -> Result<Vec<Received>, FrameError<TestSinkError>> {
         self.shown.retarget(Some(self.sink.id()));
-        self.shown.update(items, &BTreeMap::new(), &mut self.sink)?;
+        self.shown
+            .update(items, &BTreeMap::new(), &[], &mut self.sink)?;
         let mut received = std::mem::take(&mut self.sink.received);
         assert_eq!(received.pop(), Some(Received::End));
         let mut shown = Shapes(Vec::new());
@@ -245,7 +246,7 @@ fn a_failed_change_forgets_the_scene_and_the_next_update_inserts_all_of_it() -> 
     consumer.shown.tree.apply_change(SceneTree::ROOT, planted)?;
     let failed = consumer
         .shown
-        .update(&items, &BTreeMap::new(), &mut consumer.sink);
+        .update(&items, &BTreeMap::new(), &[], &mut consumer.sink);
     assert_eq!(
         failed.err(),
         Some(FrameError::Mirror(ApplyError::DuplicateNode(SceneNodeId(

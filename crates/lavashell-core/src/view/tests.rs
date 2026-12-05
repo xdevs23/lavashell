@@ -380,7 +380,15 @@ mod typed_text;
 
 #[path = "tests/boundary_comparison.rs"]
 mod boundary_comparison;
+#[path = "tests/moved_leaving_shared.rs"]
+mod moved_leaving_shared;
 #[path = "tests/placed_roots.rs"]
 mod placed_roots;
+#[path = "tests/placed_shared.rs"]
+mod placed_shared;
+#[path = "tests/shared_frames.rs"]
+mod shared_frames;
+#[path = "tests/shared_motion.rs"]
+mod shared_motion;
 #[path = "tests/window_menu_key.rs"]
 mod window_menu_key;

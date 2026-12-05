@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::paint::{Above, Detached};
+use super::paint::{Above, Detached, SharedPresence};
 use super::{PaintedHit, View, accessibility, scroll_followers};
 use crate::scene::Transform;
 use crate::ui::NodeId;
@@ -14,6 +14,8 @@ pub(super) struct Collected {
     pub followers: Vec<scroll_followers::ScrollFollower>,
     pub above: Vec<Above>,
     pub flown: BTreeMap<NodeId, Detached>,
+    pub shared: Vec<SharedPresence>,
+    pub holds_leaving_shared: bool,
 }
 
 impl View {
@@ -38,11 +40,16 @@ impl View {
             followers,
             above,
             flown,
+            shared,
+            holds_leaving_shared,
         } = inside;
+        let around = self.routing.moving.current;
         (self.routing.moving).place(&moving.into_groups(), Transform::IDENTITY);
         self.followers.extend(followers);
         self.painting.above.extend(above);
         self.painting.flown.extend(flown);
+        (self.painting.shared).extend(shared.into_iter().map(|shared| shared.inside(around)));
+        self.painting.holds_leaving_shared |= holds_leaving_shared;
     }
 }
 
@@ -54,5 +61,10 @@ impl Collected {
         view.followers.exchange(&mut self.followers);
         std::mem::swap(&mut self.above, &mut view.painting.above);
         std::mem::swap(&mut self.flown, &mut view.painting.flown);
+        std::mem::swap(&mut self.shared, &mut view.painting.shared);
+        std::mem::swap(
+            &mut self.holds_leaving_shared,
+            &mut view.painting.holds_leaving_shared,
+        );
     }
 }

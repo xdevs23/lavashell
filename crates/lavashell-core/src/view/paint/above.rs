@@ -12,6 +12,10 @@ pub(in crate::view) struct Above {
 }
 
 impl Above {
+    pub fn node(&self) -> NodeId {
+        self.id
+    }
+
     pub fn moved_by(&self, moved: Transform) -> Self {
         Self {
             id: self.id,
