@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::PixelCoverage;
-use crate::DrawError;
-use crate::color::WorkingColor;
-use crate::geometry::{
-    AffineTransform, CornerRadii, CornerRadius, EllipseRadii, PixelRect, RoundedRect, VectorPoint,
+use super::{coverage_of_primitive, coverage_of_region};
+use lavashell_draw::{
+    AffineTransform, ClipStack, CornerRadii, CornerRadius, DrawError, EllipseRadii, FillRule,
+    FlatSegment, LoweringScope, Paint, PathCache, PathCommand, PathContour, PathData, PathShape,
+    PixelCoverage, PixelRect, Placement, PositiveScalar, PrimitiveCommand, PrimitiveOp,
+    PrimitiveShape, RoundedRect, RoundedRectShape, RoundedShadow, ShadowInterior, ShapeArena,
+    VectorPoint, WorkingColor,
 };
-use crate::paint::Paint;
-use crate::path::{FillRule, FlatSegment, PathCommand, PathContour, PathData, flatten_path};
-use crate::placement::Placement;
-use crate::primitive::{LoweringScope, PathCache, PrimitiveOp};
-use crate::scalar::PositiveScalar;
-use crate::scene::PrimitiveCommand;
-use crate::shadow::{RoundedShadow, ShadowInterior};
-use crate::shape::{ClipStack, RoundedRectShape, ShapeArena};
 use std::ops::Range;
 use std::sync::Arc;
 
+mod clips;
 mod inscribed_bands;
 
 #[derive(Debug, thiserror::Error)]
@@ -24,6 +19,8 @@ enum CoverageTestFailure {
     Draw(#[from] DrawError),
     #[error("the command lowered to nothing")]
     NothingLowered,
+    #[error("the path fill lowered to a shape other than a path")]
+    NotAPath,
 }
 
 const ROWS_PER_PIXEL: u32 = 4096;
@@ -77,13 +74,32 @@ fn coverage_of_command(
     };
     let op = PrimitiveOp::lower(command, scope, &mut shapes, &mut PathCache::default())?;
     let op = op.ok_or(CoverageTestFailure::NothingLowered)?;
-    Ok(PixelCoverage::of_primitive(&op, &shapes))
+    Ok(coverage_of_primitive(&op, &shapes))
+}
+
+fn flattened(path: &Arc<PathData>) -> Result<PathShape, CoverageTestFailure> {
+    let fill = PrimitiveCommand::FillPath {
+        path: Arc::clone(path),
+        rule: FillRule::NonZero,
+        paint: unpainted(),
+    };
+    let mut shapes = ShapeArena::default();
+    let op = PrimitiveOp::lower(
+        &fill,
+        LoweringScope::ROOT,
+        &mut shapes,
+        &mut PathCache::default(),
+    )?;
+    match op.ok_or(CoverageTestFailure::NothingLowered)?.shape() {
+        PrimitiveShape::Path(path) => Ok(path.clone()),
+        _ => Err(CoverageTestFailure::NotAPath),
+    }
 }
 
 fn coverage_inside(fill: &RoundedRectShape, clips: &[RoundedRectShape]) -> PixelCoverage {
     let mut shapes = ShapeArena::default();
     let clip = clipped_by(&mut shapes, clips);
-    PixelCoverage::of_region(fill, clip, Placement::ROOT, &shapes)
+    coverage_of_region(fill, clip, Placement::ROOT, &shapes)
 }
 
 fn unpainted() -> Paint {
@@ -401,7 +417,7 @@ fn exact_area_of_self_intersecting_star_with_a_curve_under_rotated_rounded_clip_
         PathCommand::LineTo(point(5.4, 21.3)?),
         PathCommand::Close,
     ])]));
-    let segments = flatten_path(&star, AffineTransform::IDENTITY)?;
+    let flattened = flattened(&star)?;
     let clip = shape(
         [3.4, 2.9, 21.5, 19.3],
         CornerRadii::uniform(6.0)?,
@@ -418,9 +434,11 @@ fn exact_area_of_self_intersecting_star_with_a_curve_under_rotated_rounded_clip_
             let Some(window) = cross_section(&clip, y)? else {
                 return Ok(Vec::new());
             };
-            Ok((winding_intervals(&segments, rule, y).into_iter())
-                .filter_map(|interval| intersect_intervals(interval, window))
-                .collect())
+            Ok(
+                (winding_intervals(flattened.segments(), rule, y).into_iter())
+                    .filter_map(|interval| intersect_intervals(interval, window))
+                    .collect(),
+            )
         })?;
         assert!(
             error < SUPERSAMPLED_BOUND,
@@ -574,8 +592,7 @@ fn a_shape_placed_in_a_leaf_under_a_clip_covers_what_it_covers_drawn_in_place()
         &mut shapes,
         &mut PathCache::default(),
     )?;
-    let placed =
-        PixelCoverage::of_primitive(&op.ok_or(CoverageTestFailure::NothingLowered)?, &shapes);
+    let placed = coverage_of_primitive(&op.ok_or(CoverageTestFailure::NothingLowered)?, &shapes);
     let fill = shape(edges, radii, placed_at)?;
     let in_place = coverage_inside(&fill, &[clip]);
     let (alone, around) = (coverage_inside(&fill, &[]), coverage_inside(&clip, &[]));
@@ -618,8 +635,7 @@ fn a_shadow_placed_in_a_leaf_covers_what_it_covers_drawn_in_place()
         &mut shapes,
         &mut PathCache::default(),
     )?;
-    let placed =
-        PixelCoverage::of_primitive(&op.ok_or(CoverageTestFailure::NothingLowered)?, &shapes);
+    let placed = coverage_of_primitive(&op.ok_or(CoverageTestFailure::NothingLowered)?, &shapes);
     let in_place = coverage_of_command(&command, placed_at, &[])?;
     for y in 0..48 {
         for x in 0..48 {

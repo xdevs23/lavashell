@@ -3,11 +3,12 @@ use crate::ExternalPixels;
 use crate::ReferencePrecision;
 use crate::blur::blur_region;
 use crate::caches::FrameCaches;
+use crate::coverage::{coverage_of_clip, coverage_of_primitive, coverage_of_region};
 use lavashell_draw::{
     BlendMode, BlurPyramidPlan, Brush, ClipStack, DrawError, EnclosingGroup, ErasedProgramCall,
-    GroupLayer, Paint, PixelCoverage, PixelExtent, PixelRange, PixelRect, Placement, PrimitiveOp,
-    PrimitivePaint, PrimitiveShape, ProgramLayer, RoundedRectShape, ShapeArena, UnitInterval,
-    WorkingColor, WorkingImage, WorkingPixel,
+    GroupLayer, Paint, PixelExtent, PixelRange, PixelRect, Placement, PrimitiveOp, PrimitivePaint,
+    PrimitiveShape, ProgramLayer, RoundedRectShape, ShapeArena, UnitInterval, WorkingColor,
+    WorkingImage, WorkingPixel,
 };
 use std::borrow::Cow;
 
@@ -187,7 +188,7 @@ impl Painter<'_> {
         let Some(region) = drawn_region(op, area, image.extent()) else {
             return Ok(());
         };
-        let coverage = PixelCoverage::of_primitive(op, shapes);
+        let coverage = coverage_of_primitive(op, shapes);
         for y in region.rows.clone() {
             let row = coverage.row(y);
             for x in region.columns.clone() {
@@ -214,7 +215,7 @@ impl Painter<'_> {
         let beneath = self.beneath(image, open_groups, shapes)?;
         let blurred = blur_region(&beneath, backdrop.plan, &range)?;
         let coverage =
-            PixelCoverage::of_region(backdrop.region, backdrop.clip, backdrop.placement, shapes);
+            coverage_of_region(backdrop.region, backdrop.clip, backdrop.placement, shapes);
         let tint = backdrop.tint.map(WorkingColor::to_premultiplied);
         for y in range.rows.clone() {
             let row = coverage.row(y);
@@ -277,8 +278,7 @@ impl Painter<'_> {
             .map(|plan| blur_region(source, plan, &range))
             .transpose()?;
         let clipped = composite.clip.is_some() || composite.placement.clip().is_some();
-        let clip =
-            clipped.then(|| PixelCoverage::of_clip(composite.clip, composite.placement, shapes));
+        let clip = clipped.then(|| coverage_of_clip(composite.clip, composite.placement, shapes));
         for y in range.rows.clone() {
             let clip_row = clip.as_ref().map(|clip| clip.row(y));
             for x in range.columns.clone() {

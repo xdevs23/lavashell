@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{circular, elliptical, inside_local, shape};
-use crate::DrawError;
-use crate::geometry::{AffineTransform, CornerRadii, PixelRect};
+use lavashell_draw::{AffineTransform, CornerRadii, DrawError, PixelRect};
 
 const SAMPLES_ACROSS_A_BAND: u32 = 16;
 

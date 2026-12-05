@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{OpenGroup, Painter};
 use crate::blur::blur_region;
+use crate::coverage::coverage_of_primitive;
 use lavashell_draw::{
     AffineTransform, BlurPyramidPlan, BoundProgram, DestinationBlur, DeviceProgramRead, DrawError,
-    ErasedProgramCall, NonNegativeScalar, PixelCoverage, PixelRange, PixelRect, PlacedProgramCall,
-    PrimitiveOp, ProgramPlacement, ShapeArena, UnitInterval, WorkingImage,
+    ErasedProgramCall, NonNegativeScalar, PixelRange, PixelRect, PlacedProgramCall, PrimitiveOp,
+    ProgramPlacement, ShapeArena, UnitInterval, WorkingImage,
 };
 
 impl Painter<'_> {
@@ -23,7 +24,7 @@ impl Painter<'_> {
         let placement = ProgramPlacement::new(op.paint_from_device()?)?;
         let program =
             (self.programs.program(call.call())?).bind_reference(call.call(), placement)?;
-        let coverage = PixelCoverage::of_primitive(op, shapes);
+        let coverage = coverage_of_primitive(op, shapes);
         let mut covered = Vec::new();
         for y in region.rows.clone() {
             let row = coverage.row(y);

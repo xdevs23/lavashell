@@ -51,8 +51,8 @@ pub use color::{
     WorkingPixel, ordered_dither_offsets,
 };
 pub use coverage::{
-    BranchSide, ConvexOutline, CoverageRow, EdgeLine, EllipseBranch, OutlineEdge, OutlinePiece,
-    PixelCoverage,
+    BranchSide, ConvexOutline, CoverageRegion, CoverageRow, EdgeLine, EllipseBranch, OutlineEdge,
+    OutlinePiece, PixelCoverage,
 };
 pub use error::DrawError;
 pub use external_color::{ExternalAlpha, ExternalColor, SampledTransfer};

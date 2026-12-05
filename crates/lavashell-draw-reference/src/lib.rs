@@ -5,6 +5,7 @@ pub mod register;
 
 mod blur;
 mod caches;
+mod coverage;
 mod external_pixels;
 mod half_float;
 mod host_output_encoder;

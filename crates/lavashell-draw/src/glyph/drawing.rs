@@ -4,12 +4,10 @@ use super::{
     SubpixelOrigin,
 };
 use crate::DrawError;
-use crate::coverage::PixelCoverage;
 use crate::geometry::{AffineTransform, PixelRect, pixel_at_or_below};
 use crate::path::{FillRule, PathData, flatten_path};
-use crate::primitive::PrimitiveOp;
 use crate::scalar::{NonNegativeScalar, PositiveScalar};
-use crate::shape::{PathShape, ShapeArena};
+use crate::shape::PathShape;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GlyphDrawing {
@@ -97,22 +95,6 @@ impl PathShape {
         transform: AffineTransform,
     ) -> Result<Option<Self>, DrawError> {
         Self::of_segments(flatten_path(outline, transform)?.into(), FillRule::NonZero)
-    }
-}
-
-impl PixelCoverage {
-    pub fn of_glyph_outline(
-        outline: &PathData,
-        transform: AffineTransform,
-        op: &PrimitiveOp,
-        shapes: &ShapeArena,
-    ) -> Result<Option<(Self, PixelRect)>, DrawError> {
-        Ok(
-            PathShape::of_glyph_outline(outline, transform)?.map(|shape| {
-                let coverage = Self::of_path_under(&shape, op.clip(), op.placement(), shapes);
-                (coverage, op.placement().device_rect(shape.bounds()))
-            }),
-        )
     }
 }
 

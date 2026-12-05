@@ -3,8 +3,7 @@ use crate::clip::ClipSide;
 use crate::geometry::PixelRect;
 use crate::path::{FillRule, FlatSegment};
 use crate::placement::Placement;
-use crate::primitive::{PrimitiveOp, PrimitiveShape};
-use crate::shadow::{DeviceRowDensity, ShadowInterior, ShadowParameters};
+use crate::shadow::{DeviceRowDensity, ShadowParameters};
 use crate::shape::{ClipOutline, ClipStack, PathShape, RoundedRectShape, ShapeArena};
 use std::iter;
 use std::ops::Range;
@@ -23,25 +22,28 @@ enum RegionOutline {
 }
 
 #[derive(Clone, Debug)]
-struct Region {
+pub struct CoverageRegion {
     outline: RegionOutline,
     side: ClipSide,
     to_local: [f64; 2],
 }
 
-impl Region {
-    fn inside(outline: RegionOutline) -> Self {
-        Self {
-            outline,
-            side: ClipSide::Inside,
-            to_local: [0.0, 0.0],
-        }
+impl CoverageRegion {
+    #[must_use]
+    pub fn convex(shape: &RoundedRectShape, side: ClipSide) -> Self {
+        Self::of_outline(RegionOutline::Convex(ConvexOutline::of(shape)), side)
     }
 
-    fn outside(outline: RegionOutline) -> Self {
+    #[must_use]
+    pub fn path(path: &PathShape, side: ClipSide) -> Self {
+        Self::of_outline(RegionOutline::Path(path.clone()), side)
+    }
+
+    const fn of_outline(outline: RegionOutline, side: ClipSide) -> Self {
         Self {
-            side: ClipSide::Outside,
-            ..Self::inside(outline)
+            outline,
+            side,
+            to_local: [0.0, 0.0],
         }
     }
 
@@ -116,71 +118,25 @@ struct RowEdge {
 pub struct PixelCoverage {
     local_from_device: [f64; 2],
     bounds: Vec<PixelRect>,
-    regions: Vec<Region>,
+    regions: Vec<CoverageRegion>,
     density: Option<ShadowParameters>,
 }
 
 impl PixelCoverage {
-    #[must_use]
-    pub fn of_primitive(op: &PrimitiveOp, shapes: &ShapeArena) -> Self {
-        let convex = |id| RegionOutline::Convex(ConvexOutline::of(shapes.shape(id)));
-        let (regions, density) = match op.shape() {
-            PrimitiveShape::RoundedRect(shape) => (vec![Region::inside(convex(*shape))], None),
-            PrimitiveShape::Band { outer, inner } => (
-                vec![
-                    Region::inside(convex(*outer)),
-                    Region::outside(convex(*inner)),
-                ],
-                None,
-            ),
-            PrimitiveShape::Path(path) => (
-                vec![Region::inside(RegionOutline::Path(path.clone()))],
-                None,
-            ),
-            PrimitiveShape::Shadow { caster, params } => {
-                let cut = match params.interior() {
-                    ShadowInterior::Drawn => None,
-                    ShadowInterior::Cut => Some(Region::outside(convex(*caster))),
-                };
-                (cut.into_iter().collect(), Some(*params))
-            }
-            PrimitiveShape::Glyphs(_) => (Vec::new(), None),
-        };
-        Self::new(regions, density, op.clip(), op.placement(), shapes)
-    }
-
-    #[must_use]
-    pub fn of_region(
-        shape: &RoundedRectShape,
-        clip: Option<ClipStack>,
-        placement: Placement,
-        shapes: &ShapeArena,
-    ) -> Self {
-        let region = Region::inside(RegionOutline::Convex(ConvexOutline::of(shape)));
-        Self::new(vec![region], None, clip, placement, shapes)
-    }
-
     pub(crate) fn of_path(path: &PathShape) -> Self {
-        Self::of_path_under(path, None, Placement::ROOT, &ShapeArena::default())
-    }
-
-    pub(crate) fn of_path_under(
-        path: &PathShape,
-        clip: Option<ClipStack>,
-        placement: Placement,
-        shapes: &ShapeArena,
-    ) -> Self {
-        let region = Region::inside(RegionOutline::Path(path.clone()));
-        Self::new(vec![region], None, clip, placement, shapes)
+        let region = CoverageRegion::path(path, ClipSide::Inside);
+        Self::new(
+            vec![region],
+            None,
+            None,
+            Placement::ROOT,
+            &ShapeArena::default(),
+        )
     }
 
     #[must_use]
-    pub fn of_clip(clip: Option<ClipStack>, placement: Placement, shapes: &ShapeArena) -> Self {
-        Self::new(Vec::new(), None, clip, placement, shapes)
-    }
-
-    fn new(
-        mut regions: Vec<Region>,
+    pub fn new(
+        mut regions: Vec<CoverageRegion>,
         density: Option<ShadowParameters>,
         clip: Option<ClipStack>,
         placement: Placement,
@@ -197,26 +153,25 @@ impl PixelCoverage {
                     .bounds()
                     .map(|stack_bounds| stack_bounds.translated(to_local)),
             );
-            let convex = (shapes.clip_shapes(stack).iter()).map(|shape| Region {
+            let convex = (shapes.clip_shapes(stack).iter()).map(|shape| CoverageRegion {
                 to_local,
-                ..Region::inside(RegionOutline::Convex(ConvexOutline::of(shape)))
+                ..CoverageRegion::convex(shape, ClipSide::Inside)
             });
-            let outlines = (shapes.outline_clips(stack).iter()).map(|clip| Region {
-                outline: match clip.outline() {
-                    ClipOutline::RoundedRect(shape) => {
-                        RegionOutline::Convex(ConvexOutline::of(shapes.shape(*shape)))
-                    }
-                    ClipOutline::Path(path) => RegionOutline::Path(path.clone()),
-                },
-                side: clip.side(),
+            let outlines = (shapes.outline_clips(stack).iter()).map(|clip| CoverageRegion {
                 to_local,
+                ..match clip.outline() {
+                    ClipOutline::RoundedRect(shape) => {
+                        CoverageRegion::convex(shapes.shape(*shape), clip.side())
+                    }
+                    ClipOutline::Path(path) => CoverageRegion::path(path, clip.side()),
+                }
             });
             regions.extend(convex.chain(outlines));
         }
         bounds.extend(
             (regions.iter())
                 .filter(|region| region.side == ClipSide::Inside)
-                .map(Region::bounds),
+                .map(CoverageRegion::bounds),
         );
         Self {
             local_from_device,
@@ -448,6 +403,3 @@ pub(crate) fn inside_spans(segments: &[FlatSegment], rule: FillRule, y: f64) -> 
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

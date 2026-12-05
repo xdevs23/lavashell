@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Painter, PixelShading};
+use crate::coverage::{coverage_of_glyph_outline, coverage_of_primitive};
 use lavashell_draw::{
     DrawError, GlyphDrawing, GlyphsShape, PixelCoverage, PixelRect, PrimitiveOp, ShapeArena,
     UnitInterval, WorkingImage, WorkingPixel,
@@ -32,7 +33,7 @@ impl Painter<'_> {
             area,
             shading,
         };
-        let clip = PixelCoverage::of_primitive(op, shapes);
+        let clip = coverage_of_primitive(op, shapes);
         let masks = glyphs.run().masks();
         for drawing in glyphs.drawings_within(op.placement().local_rect(area)) {
             match drawing? {
@@ -60,7 +61,7 @@ impl Painter<'_> {
                         continue;
                     };
                     let Some((coverage, bounds)) =
-                        PixelCoverage::of_glyph_outline(&outline, transform, op, shapes)?
+                        coverage_of_glyph_outline(&outline, transform, op, shapes)?
                     else {
                         continue;
                     };
