@@ -20,6 +20,7 @@ use std::time::Duration;
 mod animated_inputs;
 mod backdrops;
 mod draw_failures;
+mod effect_variants;
 mod effects;
 mod frosted_damage;
 mod glass;

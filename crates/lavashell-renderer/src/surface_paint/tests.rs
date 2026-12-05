@@ -28,7 +28,6 @@ fn inputs(lineage: TreeId) -> PixelInputs {
     PixelInputs {
         lineage,
         scene_generation: None,
-        quality: QualityChange::Unchanged,
     }
 }
 
@@ -94,15 +93,11 @@ fn lost_pixels_damage_the_whole_viewport() -> Result<(), TestError> {
 }
 
 #[test]
-fn a_new_quality_or_scene_image_damages_everything() -> Result<(), TestError> {
+fn a_new_scene_image_damages_everything() -> Result<(), TestError> {
     let snapshot = scene()?;
     let shown = snapshot.at(Duration::ZERO);
     let unchanged = inputs(snapshot.lineage());
     let altered = [
-        PixelInputs {
-            quality: QualityChange::Changed,
-            ..inputs(snapshot.lineage())
-        },
         PixelInputs {
             scene_generation: Some(1),
             ..inputs(snapshot.lineage())

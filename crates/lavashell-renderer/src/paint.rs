@@ -21,7 +21,6 @@ use lavashell_draw::{
     PathData, PixelExtent, PixelRect, ProgramLayer,
 };
 use lavashell_store::Store;
-use std::cell::RefCell;
 use std::sync::Arc;
 pub(crate) use stream::MissingStreamFrame;
 pub use stream::{StreamFrames, StreamRejection, UnsampledFormat};
@@ -48,7 +47,6 @@ pub struct Painter {
     shader_fills: ShaderFills,
     text: TextPainting,
     images: DecodedImages,
-    pub(crate) effect_planner: crate::effect_registry::EffectPlanner,
     pub(crate) packet_cache: crate::packet_cache::PacketCache,
     pub(crate) gpu_timing: crate::gpu_timing::GpuTiming,
     pub(crate) failures: Failures,
@@ -69,7 +67,6 @@ impl Painter {
             )?,
             text: TextPainting::new(fonts, failures.clone(), text)?,
             images: DecodedImages::default(),
-            effect_planner: crate::effect_registry::EffectPlanner::default(),
             packet_cache: crate::packet_cache::PacketCache::new(),
             gpu_timing: crate::gpu_timing::GpuTiming::default(),
             failures,
@@ -98,11 +95,8 @@ impl Painter {
     }
 
     pub fn forget_surface(&mut self, surface: SurfaceId) {
-        let per_surface: [&mut dyn PerSurface; 3] = [
-            &mut self.effect_planner,
-            &mut self.gpu_timing,
-            &mut self.paint_configuration,
-        ];
+        let per_surface: [&mut dyn PerSurface; 2] =
+            [&mut self.gpu_timing, &mut self.paint_configuration];
         for state in per_surface {
             state.forget_surface(surface);
         }
@@ -126,7 +120,6 @@ impl Painter {
             crate::damage::repainted_pixels(frame.damage, dp_to_output, frame.extent)
                 .map_err(Error::Damage)?
         };
-        let unmeasurable = RefCell::new(Vec::new());
         let recorder = LeafRecorder {
             surface: frame.surface,
             failures: &self.failures,
@@ -136,8 +129,6 @@ impl Painter {
             shader_fills: &self.shader_fills,
             text: &self.text,
             images: &self.images,
-            planned: self.effect_planner.planned(frame.surface),
-            unmeasurable: &unmeasurable,
         };
         let steps = crate::plan::plan(
             recorder,
@@ -171,8 +162,6 @@ impl Painter {
             draft.time_whole_frame(label);
         }
         draft.draw(outlined);
-        self.effect_planner
-            .mark_unmeasurable(unmeasurable.into_inner());
         scene.map_err(Error::SceneImage)?;
         (self.planner)
             .plan_into(draft.finish_borrowed(), plan)

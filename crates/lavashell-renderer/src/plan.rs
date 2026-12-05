@@ -2,7 +2,7 @@
 
 use crate::bridge::{self, BridgeError, LeafPlacement, Recording, TransformMapping};
 use crate::decoded_images::DecodedImages;
-use crate::effect_registry::{EffectRegistry, LeafEffects, PlannedEffects};
+use crate::effect_registry::EffectRegistry;
 use crate::failure::{DrawFailure, Failures};
 use crate::packet_cache::{PacketCache, RecordedFor, RecordedScale};
 use crate::paint::StreamFrames;
@@ -16,8 +16,6 @@ use lavashell_core::scene::tree::{
 };
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::{LeafDraft, RetainedLeaf};
-use lavashell_effect_quality::DrawTimeKey;
-use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 pub(crate) enum Planned<'a> {
@@ -27,7 +25,6 @@ pub(crate) enum Planned<'a> {
     },
     Retained(RetainedLeaf),
     Recorded {
-        key: NodeKey,
         packet: &'a Packet,
         placement: LeafPlacement,
     },
@@ -43,23 +40,9 @@ pub(crate) struct LeafRecorder<'r> {
     pub shader_fills: &'r ShaderFills,
     pub text: &'r TextPainting,
     pub images: &'r DecodedImages,
-    pub planned: Option<&'r PlannedEffects>,
-    pub unmeasurable: &'r RefCell<Vec<DrawTimeKey>>,
 }
 
-impl<'r> LeafRecorder<'r> {
-    fn recording(self, key: NodeKey, placement: LeafPlacement) -> Recording<'r> {
-        let effects = LeafEffects {
-            registry: self.effects,
-            planned: self.planned,
-            unmeasurable: self.unmeasurable,
-            surface: self.surface,
-            leaf: key,
-            ordinal: Cell::new(0),
-        };
-        Recording::new(self, effects, placement)
-    }
-
+impl LeafRecorder<'_> {
     pub fn record_steps(self, steps: &[Planned<'_>], leaf: &mut LeafDraft) {
         for step in steps {
             match step {
@@ -69,13 +52,9 @@ impl<'r> LeafRecorder<'r> {
                     }
                 }
                 Planned::Retained(retained) => leaf.place_retained(retained),
-                Planned::Recorded {
-                    key,
-                    packet,
-                    placement,
-                } => self
-                    .recording(*key, *placement)
-                    .record(packet.commands(), leaf),
+                Planned::Recorded { packet, placement } => {
+                    Recording::new(self, *placement).record(packet.commands(), leaf);
+                }
             }
         }
     }
@@ -174,7 +153,7 @@ impl<'a> Walk<'_, 'a> {
         if let Some(cached) = self.cache.leaf(surface, leaf.key, &generation, placement) {
             return Some(cached);
         }
-        let recording = self.recorder.recording(leaf.key, placement);
+        let recording = Recording::new(self.recorder, placement);
         let recorded =
             RetainedLeaf::record(|draft| recording.record(leaf.packet.commands(), draft));
         let retained = match recorded {
@@ -230,7 +209,6 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
         if !leaf.packet.footprint().cacheable {
             self.cache.stats.uncached_leaves += 1;
             self.frame.steps.push(Planned::Recorded {
-                key: leaf.key,
                 packet: leaf.packet,
                 placement,
             });

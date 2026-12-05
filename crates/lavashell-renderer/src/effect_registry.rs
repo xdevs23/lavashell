@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod backdrop;
-pub(crate) mod planner;
 #[cfg(test)]
 mod tests;
 
-pub use planner::QualityChange;
-pub(crate) use planner::{EffectPlanner, PlannedEffects};
-
 use crate::bridge::{BridgeError, Recording};
 use lavashell_core::scene::DrawCommand;
-use lavashell_core::scene::tree::NodeKey;
-use lavashell_core::surface::SurfaceId;
-use lavashell_draw::{LeafDraft, ProgramLayer, TimingLabel};
-use lavashell_effect_quality::{Choice, DrawId, DrawTimeKey, EffectId, OfferedVariant, VariantId};
+use lavashell_draw::{LeafDraft, ProgramLayer};
+use lavashell_effect_quality::{EffectId, OfferedVariant, VariantId};
 use lavashell_store::Store;
-use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -103,101 +96,25 @@ impl EffectRegistry {
         Ok(())
     }
 
-    pub fn identify(&self, command: &DrawCommand) -> Option<EffectId> {
-        self.definition_of(command).map(|(id, _)| id)
-    }
-
-    fn definition_of(&self, command: &DrawCommand) -> Option<(EffectId, &Definition)> {
+    fn definition_of(&self, command: &DrawCommand) -> Option<&Definition> {
         if command.is_structural() {
             return None;
         }
-        self.definitions
-            .iter()
-            .find(|(_, definition)| (definition.accepts)(command))
-            .map(|(id, definition)| (*id, definition))
+        (self.definitions.values()).find(|definition| (definition.accepts)(command))
     }
 
-    pub fn variants(
-        &self,
-        id: EffectId,
-        command: &DrawCommand,
-        target: DrawTarget,
-    ) -> Vec<OfferedVariant> {
-        (self.definitions.get(&id))
-            .map(|definition| definition.effect.variants(command, target, &self.programs))
-            .unwrap_or_default()
-    }
-}
-
-pub(crate) struct LeafEffects<'r> {
-    pub registry: &'r EffectRegistry,
-    pub planned: Option<&'r PlannedEffects>,
-    pub unmeasurable: &'r RefCell<Vec<DrawTimeKey>>,
-    pub surface: SurfaceId,
-    pub leaf: NodeKey,
-    pub ordinal: Cell<u64>,
-}
-
-impl LeafEffects<'_> {
     pub fn record(
         &self,
         command: &DrawCommand,
         recording: &Recording<'_>,
         leaf: &mut LeafDraft,
     ) -> Option<Result<(), BridgeError>> {
-        let (effect, definition) = self.registry.definition_of(command)?;
-        let id = DrawId {
-            surface: self.surface,
-            leaf: self.leaf,
-            ordinal: self.ordinal.replace(self.ordinal.get() + 1),
-            effect,
-        };
-        let variant = match self.planned.and_then(|planned| planned.choices.get(&id)) {
-            Some(Choice::Draw(variant)) => Some(*variant),
-            Some(Choice::Wait) => None,
-            None => OfferedVariant::most_preferred(&definition.effect.variants(
-                command,
-                recording.target(),
-                &self.registry.programs,
-            ))
-            .map(|offered| offered.variant),
-        };
-        let label = self.planned.and_then(|planned| planned.labels.get(&id));
-        let first_draws = (self.planned)
-            .and_then(|planned| planned.first_draws.get(&id))
-            .map_or(&[][..], Vec::as_slice);
-        let record = |leaf: &mut LeafDraft, variant| {
-            definition.effect.record(command, variant, recording, leaf)
-        };
-        Some(variant.map_or(Ok(()), |variant| {
-            match label {
-                Some(label) => record_timed(leaf, *label, |timed| record(timed, variant)),
-                None => record(leaf, variant),
-            }?;
-            for (unseen, label) in first_draws {
-                let mut measured = Ok(());
-                leaf.discarded(|scratch| {
-                    measured = record_timed(scratch, *label, |timed| record(timed, *unseen));
-                });
-                if let Err(_the_chosen_draw_stands) = measured {
-                    let key = DrawTimeKey {
-                        draw: id,
-                        variant: *unseen,
-                    };
-                    self.unmeasurable.borrow_mut().push(key);
-                }
-            }
-            Ok(())
-        }))
+        let definition = self.definition_of(command)?;
+        let offered = (definition.effect).variants(command, recording.target(), &self.programs);
+        Some(
+            OfferedVariant::most_preferred(&offered).map_or(Ok(()), |offered| {
+                (definition.effect).record(command, offered.variant, recording, leaf)
+            }),
+        )
     }
-}
-
-fn record_timed(
-    leaf: &mut LeafDraft,
-    label: TimingLabel,
-    record: impl FnOnce(&mut LeafDraft) -> Result<(), BridgeError>,
-) -> Result<(), BridgeError> {
-    let mut recorded = Ok(());
-    leaf.timed(label, |timed| recorded = record(timed));
-    recorded
 }

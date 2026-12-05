@@ -23,7 +23,7 @@ mod text;
 mod traced_outlines;
 
 use crate::decoded_images::{DecodedImages, ImageDecodeError};
-use crate::effect_registry::{DrawTarget, LeafEffects};
+use crate::effect_registry::{DrawTarget, EffectRegistry};
 use crate::failure::{DrawFailure, Failures};
 use crate::paint::{MissingStreamFrame, StreamFrames};
 use crate::plan::LeafRecorder;
@@ -100,7 +100,7 @@ pub(crate) struct Recording<'r> {
     surface: SurfaceId,
     failures: &'r Failures,
     streams: &'r StreamFrames,
-    effects: LeafEffects<'r>,
+    effects: &'r EffectRegistry,
     source_filters: &'r SourceFilters,
     shader_fills: &'r ShaderFills,
     text: &'r TextPainting,
@@ -113,16 +113,12 @@ pub(crate) struct Recording<'r> {
 }
 
 impl<'r> Recording<'r> {
-    pub fn new(
-        recorder: LeafRecorder<'r>,
-        effects: LeafEffects<'r>,
-        placement: LeafPlacement,
-    ) -> Self {
+    pub fn new(recorder: LeafRecorder<'r>, placement: LeafPlacement) -> Self {
         Self {
             surface: recorder.surface,
             failures: recorder.failures,
             streams: recorder.streams,
-            effects,
+            effects: recorder.effects,
             source_filters: recorder.source_filters,
             shader_fills: recorder.shader_fills,
             text: recorder.text,

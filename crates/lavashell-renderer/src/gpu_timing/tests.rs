@@ -1,23 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_error::TestError;
-use lavashell_core::scene::tree::SceneTree;
 use lavashell_draw::{FrameTimings, PassTiming};
-use lavashell_effect_quality::{DrawId, EffectId, VariantId};
+use std::time::Duration;
 
 const SURFACE: SurfaceId = SurfaceId::numbered(1);
-
-fn effect(ordinal: u64) -> TimedEffect {
-    TimedEffect::Chosen(DrawTimeKey {
-        draw: DrawId {
-            surface: SURFACE,
-            leaf: SceneTree::LEAF,
-            ordinal,
-            effect: EffectId(9),
-        },
-        variant: VariantId(1),
-    })
-}
 
 fn took(label: TimingLabel, micros: u64) -> PassTiming {
     PassTiming {
@@ -25,8 +12,6 @@ fn took(label: TimingLabel, micros: u64) -> PassTiming {
         elapsed: Duration::from_micros(micros),
     }
 }
-
-const NO_EFFECT_TIMES: [(TimedEffect, Duration); 0] = [];
 
 fn finished(frame: u64, passes: Vec<PassTiming>) -> FrameTimings {
     FrameTimings {
@@ -61,11 +46,8 @@ fn measuring_frames() -> GpuTiming {
 }
 
 fn labels_of(timing: &GpuTiming) -> Vec<TimingLabel> {
-    (timing.surfaces.values())
-        .flat_map(|labels| {
-            (labels.frame.map(|frame| frame.label).into_iter())
-                .chain(labels.effects.keys().copied())
-        })
+    (timing.unrecorded_frames.values())
+        .map(|frame| frame.label)
         .collect()
 }
 
@@ -85,7 +67,6 @@ fn nothing_is_labelled_before_the_backend_says_it_times_passes() -> Result<(), T
         ..GpuTiming::default()
     };
     assert_eq!(timing.frame_label(SURFACE, 1)?, None);
-    assert!(timing.label_effects(SURFACE, [effect(0)])?.is_empty());
     assert_eq!(labels_of(&timing), []);
     Ok(())
 }
@@ -109,15 +90,12 @@ fn the_time_of_a_frame_is_kept_for_its_surface_and_its_label_goes_with_its_frame
     let mut timing = measuring_frames();
     let missing = || TestError::Unexpected("a label for each frame");
     let first = timing.frame_label(SURFACE, 1)?.ok_or_else(missing)?;
-    assert_eq!(
-        timing.record(SURFACE, &drawn(1, Vec::new())),
-        NO_EFFECT_TIMES
-    );
+    timing.record(SURFACE, &drawn(1, Vec::new()));
     let second = timing.frame_label(SURFACE, 2)?.ok_or_else(missing)?;
     let first_finished = drawn(2, vec![finished(1, vec![took(first, 10)])]);
-    assert_eq!(timing.record(SURFACE, &first_finished), NO_EFFECT_TIMES);
+    timing.record(SURFACE, &first_finished);
     let second_finished = drawn(3, vec![finished(2, vec![took(second, 20)])]);
-    assert_eq!(timing.record(SURFACE, &second_finished), NO_EFFECT_TIMES);
+    timing.record(SURFACE, &second_finished);
     let kept = GpuFrameTime {
         sequence: 2,
         elapsed: Duration::from_micros(20),
@@ -129,66 +107,23 @@ fn the_time_of_a_frame_is_kept_for_its_surface_and_its_label_goes_with_its_frame
 }
 
 #[test]
-fn an_effect_keeps_its_label_while_it_is_timed_and_loses_it_after() -> Result<(), TestError> {
-    let mut timing = timing_passes();
-    let first = timing.label_effects(SURFACE, [effect(0), effect(1)])?;
-    let again = timing.label_effects(SURFACE, [effect(0)])?;
-    assert_eq!(again.get(&effect(0)), first.get(&effect(0)));
-    let gone = first.get(&effect(1)).copied();
-    let timings: Vec<_> = (first.values().copied())
-        .map(|label| took(label, 5))
-        .collect();
-    let recorded = timing.record(SURFACE, &drawn_and_finished(1, timings));
-    assert_eq!(recorded, [(effect(0), Duration::from_micros(5))]);
-    assert!(gone.is_some_and(|label| !labels_of(&timing).contains(&label)));
-    Ok(())
-}
-
-#[test]
 fn a_forgotten_surface_drops_its_labels_and_its_frame_time() -> Result<(), TestError> {
     let mut timing = measuring_frames();
     let frame = timing.frame_label(SURFACE, 1)?;
-    let effects = timing.label_effects(SURFACE, [effect(0)])?;
     timing.forget_surface(SURFACE);
-    let timings: Vec<_> = (frame.into_iter().chain(effects.into_values()))
-        .map(|label| took(label, 5))
-        .collect();
-    assert_eq!(
-        timing.record(SURFACE, &drawn_and_finished(1, timings)),
-        NO_EFFECT_TIMES
-    );
+    let timings: Vec<_> = (frame.into_iter()).map(|label| took(label, 5)).collect();
+    timing.record(SURFACE, &drawn_and_finished(1, timings));
     assert_eq!(timing.frame_times.get(&SURFACE), None);
     Ok(())
 }
 
 #[test]
-fn a_backend_that_cannot_time_passes_gets_no_label_for_an_effect() -> Result<(), TestError> {
-    let mut timing = timing_passes();
-    assert!(!timing.label_effects(SURFACE, [effect(0)])?.is_empty());
+fn a_backend_that_cannot_time_passes_gets_no_label_for_a_frame() -> Result<(), TestError> {
+    let mut timing = measuring_frames();
+    assert!(timing.frame_label(SURFACE, 1)?.is_some());
     timing.backend = BackendPassTiming::Untimed;
-    assert!(timing.label_effects(SURFACE, [effect(0)])?.is_empty());
+    assert_eq!(timing.frame_label(SURFACE, 2)?, None);
     assert_eq!(labels_of(&timing), []);
-    Ok(())
-}
-
-#[test]
-fn an_effect_time_counts_for_the_frame_that_drew_it_after_a_later_frame_stopped_timing_it()
--> Result<(), TestError> {
-    let mut timing = timing_passes();
-    let first = timing.label_effects(SURFACE, [effect(0)])?;
-    assert_eq!(
-        timing.record(SURFACE, &drawn(1, Vec::new())),
-        NO_EFFECT_TIMES
-    );
-    let _second = timing.label_effects(SURFACE, [effect(1)])?;
-    let timings: Vec<_> = (first.values().copied())
-        .map(|label| took(label, 7))
-        .collect();
-    let first_finished = drawn(2, vec![finished(1, timings)]);
-    assert_eq!(
-        timing.record(SURFACE, &first_finished),
-        [(effect(0), Duration::from_micros(7))]
-    );
     Ok(())
 }
 
@@ -197,53 +132,10 @@ fn a_frame_time_counts_only_for_the_frame_it_was_reported_under() -> Result<(), 
     let mut timing = measuring_frames();
     let first =
         (timing.frame_label(SURFACE, 1)?).ok_or(TestError::Unexpected("a label for the frame"))?;
-    assert_eq!(
-        timing.record(SURFACE, &drawn(1, Vec::new())),
-        NO_EFFECT_TIMES
-    );
+    timing.record(SURFACE, &drawn(1, Vec::new()));
     let _second = timing.frame_label(SURFACE, 2)?;
     let reported_under_the_second = drawn(2, vec![finished(2, vec![took(first, 9)])]);
-    assert_eq!(
-        timing.record(SURFACE, &reported_under_the_second),
-        NO_EFFECT_TIMES
-    );
+    timing.record(SURFACE, &reported_under_the_second);
     assert_eq!(timing.frame_times.get(&SURFACE), None);
-    Ok(())
-}
-
-#[test]
-fn the_time_of_a_frame_leaves_out_the_hidden_first_draws_it_measured() -> Result<(), TestError> {
-    let mut timing = measuring_frames();
-    let frame =
-        (timing.frame_label(SURFACE, 1)?).ok_or(TestError::Unexpected("a label for the frame"))?;
-    let TimedEffect::Chosen(key) = effect(0) else {
-        return Err(TestError::Unexpected("a chosen effect"));
-    };
-    let first_draw = TimedEffect::FirstDraw(key);
-    let labels = timing.label_effects(SURFACE, [effect(0), first_draw])?;
-    let label_of = |timed| {
-        (labels.get(&timed).copied()).ok_or(TestError::Unexpected("a label for each timed effect"))
-    };
-    let timings = vec![
-        took(label_of(effect(0))?, 5),
-        took(label_of(first_draw)?, 8),
-        took(frame, 30),
-    ];
-    let recorded = timing.record(SURFACE, &drawn_and_finished(1, timings));
-    assert_eq!(
-        recorded,
-        [
-            (effect(0), Duration::from_micros(5)),
-            (first_draw, Duration::from_micros(8)),
-        ]
-    );
-    let frame_without_the_first_draw = GpuFrameTime {
-        sequence: 1,
-        elapsed: Duration::from_micros(22),
-    };
-    assert_eq!(
-        timing.frame_times.get(&SURFACE),
-        Some(&frame_without_the_first_draw)
-    );
     Ok(())
 }

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::effect_registry::QualityChange;
 use crate::{DamageMode, Error, Painter, StreamFrames, SurfaceFrame};
 use lavashell_core::frame::FrameTime;
 use lavashell_core::prelude::{
@@ -11,7 +10,6 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_draw::{
     DrawError, ExecutionPlan, ExternalColor, ExternalImageId, PathData, PixelExtent,
 };
-use lavashell_effect_quality::FrameBudget;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::sync::Arc;
 
@@ -117,12 +115,6 @@ impl Painter {
         let shown = snapshot.at(time.presentation);
         let dp_to_output = scaled_viewport.dp_to_output();
         let scene_generation = scene.map(|scene| scene.generation);
-        let budget = FrameBudget {
-            surface,
-            gpu_time: time.refresh,
-        };
-        let quality = (self.plan_scene_effects(shown, budget, dp_to_output))
-            .map_err(FramePlanError::Paint)?;
         paint.damage.draw_at(scaled_viewport.scale);
         let viewport = scaled_viewport.viewport;
         let damage = match paint.mode {
@@ -131,7 +123,6 @@ impl Painter {
                 let inputs = PixelInputs {
                     lineage: snapshot.lineage(),
                     scene_generation,
-                    quality,
                 };
                 (paint.damage.area(shown, viewport, &inputs, contents))
                     .map_err(FramePlanError::ReadContents)?
@@ -162,7 +153,6 @@ impl Painter {
 struct PixelInputs {
     lineage: TreeId,
     scene_generation: Option<u64>,
-    quality: QualityChange,
 }
 
 #[derive(Default)]
@@ -181,10 +171,7 @@ impl SurfaceDamage {
         contents: impl FnOnce() -> Result<SurfaceContents, E>,
     ) -> Result<Option<Rect>, E> {
         let described = Some((inputs.lineage.clone(), inputs.scene_generation));
-        if self.described != described
-            || inputs.quality == QualityChange::Changed
-            || contents()? == SurfaceContents::Outdated
-        {
+        if self.described != described || contents()? == SurfaceContents::Outdated {
             self.invalidate();
             self.described = described;
         }

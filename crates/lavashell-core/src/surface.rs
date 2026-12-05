@@ -37,14 +37,6 @@ pub trait PerSurface {
     fn forget_surface(&mut self, surface: SurfaceId);
 }
 
-impl<T: PerSurface> PerSurface for Option<T> {
-    fn forget_surface(&mut self, surface: SurfaceId) {
-        if let Some(state) = self {
-            state.forget_surface(surface);
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum SurfaceOutline {
     Empty,

@@ -15,5 +15,3 @@ doctest = false
 [dependencies]
 lavashell-core.workspace = true
 
-[dev-dependencies]
-lavashell-core = { workspace = true, features = ["test-support"] }
