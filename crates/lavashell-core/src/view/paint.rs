@@ -420,6 +420,11 @@ impl View {
             let (id, area) = (node.id, self.hit_area(rect, clips));
             (self.routing.painted_hits).push(PaintedHit::HoverTarget { id, area });
         }
+        if node.enabled && node.follows_hover() {
+            let (id, area) = (node.id, self.hit_area(rect, clips));
+            let laid_out = self.layout[index].size;
+            (self.routing.painted_hits).push(PaintedHit::HoverFollower { id, area, laid_out });
+        }
         if node.enabled
             && !takes_input
             && let Some(cursor) = node.cursor

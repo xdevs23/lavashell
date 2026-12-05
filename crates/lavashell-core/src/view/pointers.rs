@@ -269,7 +269,7 @@ impl InputRouting {
             (self.input_hits_above(passive.input_hits_below, at)).any(|hit| hit.id != passive.id);
         (!covered).then_some(topmost)
     }
-    fn input_hits_above(&self, below: usize, at: Point) -> impl Iterator<Item = &Hit> {
+    pub(super) fn input_hits_above(&self, below: usize, at: Point) -> impl Iterator<Item = &Hit> {
         (self.hits.iter().skip(below)).filter(move |hit| hit.contains(at, &self.moving))
     }
     fn arena(&mut self, pointer: PointerId) -> Option<&mut Arena> {

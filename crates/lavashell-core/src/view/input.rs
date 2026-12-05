@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::focus::{FocusSource, KeyboardFocus};
+use super::hover_followers::{FollowedHovers, HoverFollowerHit};
 use super::modal_focus::ModalFocusReturns;
 use super::moving::Moving;
 use super::navigation::FocusDirection;
@@ -82,6 +83,8 @@ pub(super) struct InputRouting {
     pub hits: Vec<Hit>,
     pub tooltips: Vec<PassiveHit>,
     pub hover_targets: Vec<PassiveHit>,
+    pub hover_followers: Vec<HoverFollowerHit>,
+    pub followed_hovers: FollowedHovers,
     pub cursor_hits: Vec<CursorHit>,
     pub window_regions: Vec<WindowRegionHit>,
     pub painted_hits: Vec<PaintedHit>,
@@ -115,6 +118,7 @@ pub(super) struct FocusedText {
 impl View {
     pub fn input(&mut self, input: InputEvent) {
         self.handle(input, None);
+        self.follow_hover();
         self.finish_input();
     }
 

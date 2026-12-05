@@ -12,6 +12,7 @@ mod frame_error;
 mod frame_result;
 mod gestures;
 mod graph;
+mod hover_followers;
 mod input;
 mod input_method;
 mod interaction;
@@ -219,6 +220,11 @@ enum PaintedHit {
         id: NodeId,
         area: HitArea,
     },
+    HoverFollower {
+        id: NodeId,
+        area: HitArea,
+        laid_out: Size,
+    },
     CursorArea {
         id: NodeId,
         area: HitArea,
@@ -238,6 +244,7 @@ impl PaintedHit {
             Self::Input(hit) => hit.id,
             Self::Tooltip { id, .. }
             | Self::HoverTarget { id, .. }
+            | Self::HoverFollower { id, .. }
             | Self::CursorArea { id, .. }
             | Self::WindowRegion { id, .. } => *id,
         }
@@ -248,6 +255,7 @@ impl PaintedHit {
             Self::Input(hit) => &hit.area,
             Self::Tooltip { area, .. }
             | Self::HoverTarget { area, .. }
+            | Self::HoverFollower { area, .. }
             | Self::CursorArea { area, .. }
             | Self::WindowRegion { area, .. } => area,
         }
@@ -258,6 +266,7 @@ impl PaintedHit {
             Self::Input(_)
             | Self::Tooltip { .. }
             | Self::HoverTarget { .. }
+            | Self::HoverFollower { .. }
             | Self::CursorArea { .. } => true,
             Self::WindowRegion { region, .. } => region.shut_off_by_modal(),
         }

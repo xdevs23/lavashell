@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Component, Gestures, ModifierElement, NodeRef, NodeTag, Scroller, ViewTag};
+use super::{
+    Component, Gestures, HoverAction, ModifierElement, NodeRef, NodeTag, Scroller, ViewTag,
+};
 use crate::accessibility::{AccessibilityAction, ActionError};
 use crate::animation::AnimationError;
 use crate::geometry::{Axis, Color, Point, Size};
@@ -284,6 +286,7 @@ pub struct Node {
     pub visual_scale: Positive,
     pub(super) scroll: Option<Scroller>,
     pub(crate) gestures: Gestures,
+    pub(crate) hover_action: Option<HoverAction>,
     pub key_action: Option<KeyAction>,
     pub typed_text_action: Option<TypedTextAction>,
     pub measured: Option<MeasureAction>,
@@ -347,6 +350,7 @@ impl Node {
             visual_scale: crate::constant!(Positive::try_new(1.0)),
             scroll: None,
             gestures: Gestures::default(),
+            hover_action: None,
             key_action: None,
             typed_text_action: None,
             measured: None,
@@ -382,6 +386,10 @@ impl Node {
             || self.scroll_action.is_some()
             || self.takes_keyboard_input()
             || self.scroll_axis().is_some()
+    }
+
+    pub(crate) fn follows_hover(&self) -> bool {
+        self.hover_action.is_some()
     }
 
     pub(crate) fn uses_interaction_state(&self) -> bool {

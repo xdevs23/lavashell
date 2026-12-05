@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
     AccessibilityHandler, ActivateAction, Activation, Align, ContentSizes, ContentSizesAction,
-    ContextAction, ContextRequest, DragHandler, DragInput, Draggable, Flow, Gesture, KeyAction,
-    MeasureAction, Modifier, ModifierElement, ModifierValue, Node, NodeKind, NodeRef, NodeTag,
-    PointerAction, PointerInput, ScrollAction, SemanticsProvider, Tooltip, TransformHandler,
-    TransformInput, TypedTextAction, Ui, ViewTag, Weight,
+    ContextAction, ContextRequest, DragHandler, DragInput, Draggable, Flow, Gesture, HoverAction,
+    HoverInput, KeyAction, MeasureAction, Modifier, ModifierElement, ModifierValue, Node, NodeKind,
+    NodeRef, NodeTag, PointerAction, PointerInput, ScrollAction, SemanticsProvider, Tooltip,
+    TransformHandler, TransformInput, TypedTextAction, Ui, ViewTag, Weight,
 };
 use crate::accessibility::{ActionKind, Semantics};
 use crate::geometry::{Axis, Color, Size};
@@ -29,6 +29,7 @@ pub(super) enum NodeSetting {
     Transition(Transition),
     VisualScale(Positive),
     Gesture(Gesture),
+    Hover(HoverAction),
     Key(KeyAction),
     TypedText(TypedTextAction),
     Modal,
@@ -68,6 +69,7 @@ impl NodeSetting {
             Self::Transition(transition) => node.transition = Some(*transition),
             Self::VisualScale(scale) => node.visual_scale = *scale,
             Self::Gesture(gesture) => node.gestures.set(gesture.clone()),
+            Self::Hover(action) => node.hover_action = Some(action.clone()),
             Self::Key(action) => node.key_action = Some(action.clone()),
             Self::TypedText(action) => node.typed_text_action = Some(action.clone()),
             Self::Modal => node.modal = true,
@@ -208,6 +210,11 @@ impl Modifier {
     pub fn on_pointer(self, action: impl FnMut(PointerInput) + 'static) -> Self {
         let action: PointerAction = Rc::new(RefCell::new(action));
         self.set(NodeSetting::Gesture(Gesture::Pointer(action)))
+    }
+
+    pub fn on_hover(self, action: impl FnMut(HoverInput) + 'static) -> Self {
+        let action: HoverAction = Rc::new(RefCell::new(action));
+        self.set(NodeSetting::Hover(action))
     }
 
     pub fn on_drag(self, axis: Axis, action: impl FnMut(DragInput) + 'static) -> Self {

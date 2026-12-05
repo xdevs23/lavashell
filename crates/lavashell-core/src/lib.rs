@@ -117,9 +117,9 @@ pub mod prelude {
     };
     pub use crate::ui::{
         Activation, Align, Arrangement, ContentSizes, ContextRequest, Deferred, DragInput,
-        DragPhase, IconOptions, IconStyle, InputModifiers, Modifier, NodeId, NodeRef, Overflow,
-        PointerId, PointerInput, PointerKind, PointerPhase, TextFieldOptions, TouchId,
-        TransformInput, Ui,
+        DragPhase, HoverInput, HoverPhase, IconOptions, IconStyle, InputModifiers, Modifier,
+        NodeId, NodeRef, Overflow, PointerId, PointerInput, PointerKind, PointerPhase,
+        TextFieldOptions, TouchId, TransformInput, Ui,
     };
     pub use crate::units::{
         Density, Dp, DpExt, Em, EmExt, Finite, FiniteDp, Fraction, NonNegative, NonNegativeDp,

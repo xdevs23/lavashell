@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::hover_followers::HoverFollowerHit;
 use super::laid_out::LaidOutTree;
 use super::scroll::ScrollStyle;
 use super::{CursorHit, Hit, PaintedHit, PassiveHit, View, WindowRegionHit};
@@ -173,6 +174,7 @@ impl View {
         self.routing.hits.clear();
         self.routing.tooltips.clear();
         self.routing.hover_targets.clear();
+        self.routing.hover_followers.clear();
         self.routing.cursor_hits.clear();
         self.routing.window_regions.clear();
         let shown = self.routing.painted_hits.iter().filter(|hit| {
@@ -202,6 +204,13 @@ impl View {
                 PaintedHit::HoverTarget { id, area } => {
                     let target = PassiveHit::new(*id, area, &self.routing.hits);
                     self.routing.hover_targets.push(target);
+                }
+                PaintedHit::HoverFollower { id, area, laid_out } => {
+                    let passive = PassiveHit::new(*id, area, &self.routing.hits);
+                    (self.routing.hover_followers).push(HoverFollowerHit {
+                        passive,
+                        laid_out: *laid_out,
+                    });
                 }
                 PaintedHit::CursorArea { id, area, cursor } => {
                     let passive = PassiveHit::new(*id, area, &self.routing.hits);

@@ -66,6 +66,22 @@ pub struct PointerInput {
 pub type PointerAction = Rc<RefCell<dyn FnMut(PointerInput)>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoverPhase {
+    Entered,
+    Moved,
+    Left,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoverInput {
+    pub position: Point,
+    pub size: Size,
+    pub phase: HoverPhase,
+}
+
+pub type HoverAction = Rc<RefCell<dyn FnMut(HoverInput)>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragPhase {
     Started,
     Moved,

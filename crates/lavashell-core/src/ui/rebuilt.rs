@@ -22,6 +22,7 @@ impl Node {
             visual_scale,
             scroll,
             gestures: _gestures_are_handlers,
+            hover_action: _hover_action_is_a_handler,
             key_action: _key_action_is_a_handler,
             typed_text_action: _typed_text_action_is_a_handler,
             measured,
@@ -64,6 +65,7 @@ impl Node {
             && *visual_scale == earlier.visual_scale
             && scroll.is_built_like(&earlier.scroll)
             && self.handles_input() == earlier.handles_input()
+            && self.follows_hover() == earlier.follows_hover()
             && measured.is_built_like(&earlier.measured)
             && content_sizes.is_built_like(&earlier.content_sizes)
             && *modal == earlier.modal

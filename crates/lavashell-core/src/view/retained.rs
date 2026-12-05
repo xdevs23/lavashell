@@ -378,6 +378,7 @@ impl View {
             PaintedHit::Input(hit) => Some(hit),
             PaintedHit::Tooltip { .. }
             | PaintedHit::HoverTarget { .. }
+            | PaintedHit::HoverFollower { .. }
             | PaintedHit::CursorArea { .. }
             | PaintedHit::WindowRegion { .. } => None,
         });
@@ -443,6 +444,11 @@ impl View {
                 }),
                 PaintedHit::Tooltip { id, .. } => PaintedHit::Tooltip { id: *id, area },
                 PaintedHit::HoverTarget { id, .. } => PaintedHit::HoverTarget { id: *id, area },
+                PaintedHit::HoverFollower { id, laid_out, .. } => PaintedHit::HoverFollower {
+                    id: *id,
+                    area,
+                    laid_out: *laid_out,
+                },
                 PaintedHit::CursorArea { id, cursor, .. } => PaintedHit::CursorArea {
                     id: *id,
                     area,

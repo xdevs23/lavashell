@@ -133,6 +133,7 @@ impl View {
         self.normalize_focus();
         self.sanitize_interactions();
         self.withdraw_challengers();
+        self.follow_hover();
         self.refresh_text_session();
         self.paint_tooltip(text);
         self.redraw = self.routing.focus.node() != painted_focus;
