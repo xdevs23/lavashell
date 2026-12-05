@@ -25,13 +25,14 @@ use lavashell_core::local::{HostLocal, LocalKey, LocalReport};
 use lavashell_core::output::{MonitorInfo, OutputRequest};
 use lavashell_core::platform::{
     ANIMATION_SPEED, AnimationSpeed, COLOR_SCHEME, ColorScheme, DOUBLE_PRESS, FONT_ROLES,
-    FontRoles, GestureThresholds, LAYOUT_DIRECTION, LOCALES, LONG_PRESS, LayoutDirection, SLOP,
-    SYSTEM_PALETTES,
+    FontRoles, GestureThresholds, LAYOUT_DIRECTION, LOCALES, LONG_PRESS, LayoutDirection,
+    SCROLL_PHYSICS, SLOP, SYSTEM_PALETTES, ScrollPhysics,
 };
 use lavashell_core::preferences::{MOTION, MotionPreference, TEXT_SCALING, TextScaling};
 use lavashell_core::prelude::{Density, Dp, DpExt, FrameTime, PixelScale, Point, PxExt, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{PointerKind, TouchId};
+use lavashell_core::units::DpPerSecond;
 use lavashell_core::view::{Cursor, TouchSample};
 use lavashell_core::window::{Edges, WindowCapabilities, WindowState};
 use lavashell_ids::IdsExhausted;
@@ -78,6 +79,12 @@ const GESTURES: GestureThresholds = GestureThresholds {
     long_press: Duration::from_millis(400),
     double_press: Duration::from_millis(300),
 };
+
+const HOST_SCROLL_PHYSICS: ScrollPhysics = lavashell_core::constant!(ScrollPhysics::new(
+    DpPerSecond::new(40.0),
+    DpPerSecond::new(6000.0),
+    0.02
+));
 
 #[derive(Debug, PartialEq)]
 enum Sent {
@@ -398,6 +405,7 @@ fn timeline_host(start: Duration) -> Result<(AospHost, HostScreen, FrameTimeline
 
 fn configuration(color_scheme: ColorScheme) -> HostConfiguration {
     HostConfiguration {
+        scroll_physics: Some(HOST_SCROLL_PHYSICS),
         color_scheme,
         locales: vec![langid!("en")],
         text_scaling: Some(TextScaling::default()),
@@ -417,6 +425,7 @@ fn configured_locals() -> Vec<Sent> {
         key_of(&SLOP),
         key_of(&LONG_PRESS),
         key_of(&DOUBLE_PRESS),
+        key_of(&SCROLL_PHYSICS),
         key_of(&SYSTEM_PALETTES),
         key_of(&FONT_ROLES),
     ]
@@ -947,6 +956,8 @@ fn the_start_reports_each_value_of_the_configuration_and_the_animation_speed()
         values_of(&locals, &DOUBLE_PRESS)?,
         reported_once(GESTURES.double_press)
     );
+    let physics = values_of(&locals, &SCROLL_PHYSICS)?;
+    assert_eq!(physics, reported_once(HOST_SCROLL_PHYSICS));
     let palettes = values_of(&locals, &SYSTEM_PALETTES)?;
     assert_eq!(palettes, reported_once(Some(system_palettes())));
     let font_roles = values_of(&locals, &FONT_ROLES)?;
@@ -997,6 +1008,18 @@ fn a_configuration_without_gestures_reports_every_other_local() -> Result<(), Te
     let gestures = [key_of(&SLOP), key_of(&LONG_PRESS), key_of(&DOUBLE_PRESS)].map(Sent::Local);
     let reported =
         started((configured_locals().into_iter()).filter(|sent| !gestures.contains(sent)));
+    assert_eq!(served(host, [])?.sent, reported);
+    Ok(())
+}
+
+#[test]
+fn a_configuration_without_scroll_physics_reports_every_other_local() -> Result<(), TestError> {
+    let (host, _main) = host_with(HostConfiguration {
+        scroll_physics: None,
+        ..configuration(ColorScheme::Light)
+    })?;
+    let physics = Sent::Local(key_of(&SCROLL_PHYSICS));
+    let reported = started((configured_locals().into_iter()).filter(|sent| *sent != physics));
     assert_eq!(served(host, [])?.sent, reported);
     Ok(())
 }

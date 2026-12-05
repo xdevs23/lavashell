@@ -4,13 +4,15 @@ use crate::gestures::GestureReading;
 use crate::host::AospReports;
 use crate::layout_direction::LayoutDirectionReading;
 use crate::native_api::NativeApi;
+use crate::scroll_physics::{ScrollPhysicsReading, UnusableScrollPhysics};
 use crate::system_colors::SystemColorsReading;
 use crate::theme_fonts::ThemedFamilies;
 use icu_locale_core::{LanguageIdentifier, Locale};
 use lavashell_core::local::LocalReport;
 use lavashell_core::platform::{
     ANIMATION_SPEED, AnimationSpeed, COLOR_SCHEME, ColorScheme, FONT_ROLES, GestureThresholds,
-    LAYOUT_DIRECTION, LOCALES, LayoutDirection, SYSTEM_PALETTES, SystemPalettes, report_gestures,
+    LAYOUT_DIRECTION, LOCALES, LayoutDirection, SCROLL_PHYSICS, SYSTEM_PALETTES, ScrollPhysics,
+    SystemPalettes, report_gestures,
 };
 use lavashell_core::preferences::{MOTION, MotionPreference, TEXT_SCALING, TextScaling};
 use lavashell_core::units::{Dp, Sp};
@@ -23,6 +25,7 @@ pub struct HostConfiguration {
     pub text_scaling: Option<TextScaling>,
     pub layout_direction: Option<LayoutDirection>,
     pub gestures: Option<GestureThresholds>,
+    pub scroll_physics: Option<ScrollPhysics>,
     pub system_palettes: Arc<SystemPalettes>,
     pub themed_families: ThemedFamilies,
 }
@@ -33,6 +36,7 @@ pub struct ConfigurationReading {
     pub text_sizes: Vec<(Sp, Dp)>,
     pub layout_direction: LayoutDirectionReading,
     pub gestures: GestureReading,
+    pub scroll_physics: ScrollPhysicsReading,
     pub system_colors: SystemColorsReading,
     pub themed_families: ThemedFamilies,
 }
@@ -43,6 +47,12 @@ enum UnusableReading {
     TextSizes(Vec<(Sp, Dp)>),
     #[error("AOSP reported the gesture values {0:?}, which give no gesture thresholds")]
     Gestures(GestureReading),
+    #[error("AOSP reported the scroll values {reading:?}, which give no scroll physics")]
+    ScrollPhysics {
+        reading: ScrollPhysicsReading,
+        #[source]
+        unusable: UnusableScrollPhysics,
+    },
     #[error("AOSP reported the layout direction values {0:?}, which give no layout direction")]
     LayoutDirection(LayoutDirectionReading),
 }
@@ -65,6 +75,12 @@ impl From<ConfigurationReading> for HostConfiguration {
         let gestures = usable(
             (reading.gestures.thresholds()).ok_or(UnusableReading::Gestures(reading.gestures)),
         );
+        let scroll_physics = usable(reading.scroll_physics.scroll_physics().map_err(|unusable| {
+            UnusableReading::ScrollPhysics {
+                reading: reading.scroll_physics,
+                unusable,
+            }
+        }));
         let layout_direction = usable(
             (reading.layout_direction.layout_direction())
                 .ok_or(UnusableReading::LayoutDirection(reading.layout_direction)),
@@ -75,6 +91,7 @@ impl From<ConfigurationReading> for HostConfiguration {
             text_scaling,
             layout_direction,
             gestures,
+            scroll_physics,
             system_palettes: Arc::new(SystemPalettes::from(reading.system_colors)),
             themed_families: reading.themed_families,
         }
@@ -110,6 +127,7 @@ pub(crate) fn report_configuration<P: NativeApi>(
         text_scaling,
         layout_direction,
         gestures,
+        scroll_physics,
         system_palettes,
         themed_families,
     } = configuration;
@@ -123,6 +141,9 @@ pub(crate) fn report_configuration<P: NativeApi>(
     }
     for report in gestures.into_iter().flat_map(report_gestures) {
         reports.report(report);
+    }
+    if let Some(scroll_physics) = scroll_physics {
+        reports.report(LocalReport::value(&SCROLL_PHYSICS, scroll_physics));
     }
     reports.report(LocalReport::value(&SYSTEM_PALETTES, Some(system_palettes)));
     let font_roles = drawn_families.font_roles(&themed_families);

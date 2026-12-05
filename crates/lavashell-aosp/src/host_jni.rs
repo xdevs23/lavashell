@@ -10,6 +10,7 @@ use jni::{Env, JValue, JValueOwned, jni_sig, jni_str};
 use lavashell_aosp_host::AnimatorScaleReading;
 use lavashell_aosp_host::GestureReading;
 use lavashell_aosp_host::LayoutDirectionReading;
+use lavashell_aosp_host::ScrollPhysicsReading;
 use lavashell_aosp_host::SystemColorsReading;
 use lavashell_aosp_host::{ConfigurationReading, HostConfiguration};
 use lavashell_aosp_host::{DisplayReading, HostDisplay};
@@ -240,31 +241,38 @@ fn read_configuration(
     )?;
     let metrics = display_metrics_of(env, &resources)?;
     let pixels_per_dp = pixels_per_dp_of(env, &metrics)?;
+    let view_configuration = view_configuration_of(env, context)?;
     Ok(ConfigurationReading {
         night_mode_active: bool_of(env, &configuration, jni_str!("isNightModeActive"))?,
         language_tags: language_tags(env, &configuration)?,
         text_sizes: text_sizes(env, &metrics, pixels_per_dp)?,
         layout_direction: layout_direction_reading(env, &configuration)?,
-        gestures: gesture_reading(env, context, pixels_per_dp)?,
+        gestures: gesture_reading(env, &view_configuration, pixels_per_dp)?,
+        scroll_physics: scroll_physics_reading(env, &view_configuration, pixels_per_dp)?,
         system_colors: SystemColorsReading::read(|resource| color_int_of(env, context, resource))?,
         themed_families: themed_families_of(env, context),
     })
 }
 
+fn view_configuration_of<'local>(
+    env: &mut Env<'local>,
+    context: &JObject<'_>,
+) -> jni::errors::Result<JObject<'local>> {
+    env.call_static_method(
+        VIEW_CONFIGURATION,
+        jni_str!("get"),
+        jni_sig!("(Landroid/content/Context;)Landroid/view/ViewConfiguration;"),
+        &[JValue::Object(context)],
+    )?
+    .l()
+}
+
 fn gesture_reading(
     env: &mut Env<'_>,
-    context: &JObject<'_>,
+    view_configuration: &JObject<'_>,
     pixels_per_dp: jfloat,
 ) -> jni::errors::Result<GestureReading> {
-    let view_configuration = env
-        .call_static_method(
-            VIEW_CONFIGURATION,
-            jni_str!("get"),
-            jni_sig!("(Landroid/content/Context;)Landroid/view/ViewConfiguration;"),
-            &[JValue::Object(context)],
-        )?
-        .l()?;
-    let slop_pixels = int_of(env, &view_configuration, jni_str!("getScaledTouchSlop"))?;
+    let slop_pixels = int_of(env, view_configuration, jni_str!("getScaledTouchSlop"))?;
     Ok(GestureReading {
         slop: Dp::new(f64::from(slop_pixels) / f64::from(pixels_per_dp)),
         long_press_milliseconds: static_method_int_of(
@@ -277,6 +285,33 @@ fn gesture_reading(
             VIEW_CONFIGURATION,
             jni_str!("getDoubleTapTimeout"),
         )?,
+    })
+}
+
+fn scroll_physics_reading(
+    env: &mut Env<'_>,
+    view_configuration: &JObject<'_>,
+    pixels_per_dp: jfloat,
+) -> jni::errors::Result<ScrollPhysicsReading> {
+    Ok(ScrollPhysicsReading {
+        minimum_fling_pixels_per_second: int_of(
+            env,
+            view_configuration,
+            jni_str!("getScaledMinimumFlingVelocity"),
+        )?,
+        maximum_fling_pixels_per_second: int_of(
+            env,
+            view_configuration,
+            jni_str!("getScaledMaximumFlingVelocity"),
+        )?,
+        scroll_friction: (env.call_static_method(
+            VIEW_CONFIGURATION,
+            jni_str!("getScrollFriction"),
+            jni_sig!("()F"),
+            &[],
+        ))
+        .and_then(JValueOwned::f)?,
+        pixels_per_dp,
     })
 }
 
