@@ -7,6 +7,7 @@ mod kind;
 pub(super) mod material;
 mod modifiers;
 pub(super) mod opacity;
+mod outer_layers;
 mod presence;
 pub(super) mod scale;
 mod scroll;
@@ -23,17 +24,15 @@ use crate::geometry::{Point, Rect};
 use crate::scene::Transform;
 use crate::shape::Corners;
 use crate::style::{AnimatedAppearance, ContentColors};
-use crate::ui::{Identity, ModifierElement, NodeId};
+use crate::ui::NodeId;
 use crate::view::component::index_of;
 use crate::view::transition::{AnimatedVisual, TextBlend};
 pub(super) use above::Above;
-use above::OpenAbove;
 pub(super) use detached::Detached;
-use flight::OpenFlight;
-pub(super) use group::{OpenGroup, Playback, Unwind};
+pub(super) use group::{Playback, Unwind};
 use kind::KindInput;
 use modifiers::{ModifierInput, PaintedModifiers};
-use presence::TransitionSpace;
+pub(super) use outer_layers::{Presented, PresentedLook};
 use scroll::Scrolled;
 pub(super) use siblings::SiblingOrders;
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,41 +103,43 @@ impl View {
         inherited: Inherited,
         text: &mut impl TextMeasurer,
     ) {
-        let mut opened = self.open_layers(index, pos, origin, parent_transform, inherited);
+        let (outer, presented) =
+            self.open_outer_layers(index, pos, origin, parent_transform, inherited);
+        self.paint_presented(index, pos, &presented, inherited, text);
+        self.close_outer_layers(outer);
+    }
+
+    pub(super) fn paint_presented(
+        &mut self,
+        index: usize,
+        pos: Point,
+        presented: &Presented,
+        inherited: Inherited,
+        text: &mut impl TextMeasurer,
+    ) {
+        let mut opened = self.open_layers(index, pos, presented, inherited);
         self.paint_content(index, &mut opened, inherited, text);
-        self.close_layers(opened);
+        self.unwind(opened.unwind);
     }
 
     fn open_layers(
         &mut self,
         index: usize,
         pos: Point,
-        origin: Point,
-        parent_transform: Transform,
+        presented: &Presented,
         inherited: Inherited,
     ) -> Opened {
-        let flight = self.open_flight(index, parent_transform);
         let mut unwind = self.painting.unwinding();
         let interaction = self.interaction_visual(index, inherited);
-        let plan = self.plan_paint(
-            index,
-            pos,
-            origin,
-            parent_transform,
-            inherited.laid_out,
-            interaction.is_some(),
-        );
-        let OpenVisual {
-            visual,
-            presence,
-            above,
-            mut transform,
-            surfaces,
-            surface,
-            decorated_surface,
-            mut radius_scale,
-        } = self.open_visual(index, &plan, parent_transform, inherited);
-        let text_blend = visual.as_ref().and_then(AnimatedVisual::text_blend);
+        let rects = self.laid_out_rects(index, pos);
+        let offsets = self.offsets_playback(index, interaction.is_some());
+        let surfaces = presented.surfaces;
+        let surface = surfaces.rect(rects.target);
+        let decorated_surface = surfaces.rect(rects.unmoved);
+        let mut transform = presented.transform;
+        let mut radius_scale = surfaces.stretch;
+        let visual = presented.visual.as_ref();
+        let text_blend = visual.and_then(AnimatedVisual::text_blend);
         scale::apply(
             &mut self.painting.canvas,
             self.nodes[index].visual_scale.get(),
@@ -158,17 +159,14 @@ impl View {
             transform,
             radius_scale,
             surfaces,
-            visual: visual.as_ref(),
+            visual,
             clips: inherited.clips,
-            offsets: plan.offsets,
+            offsets,
         };
         let painted = self.paint_modifiers(index, pos, &input, &mut unwind);
         Opened {
             unwind,
             interaction,
-            presence,
-            above,
-            flight,
             surfaces,
             decorated_surface,
             painted,
@@ -250,65 +248,6 @@ impl View {
             .paint_state_outline(decorated_surface, interaction);
     }
 
-    fn close_layers(&mut self, opened: Opened) {
-        self.unwind(opened.unwind);
-        if let Some(open) = opened.presence {
-            self.close_group(open);
-        }
-        if let Some(open) = opened.above {
-            self.close_above(open);
-        }
-        if let Some(open) = opened.flight {
-            self.close_flight(open);
-        }
-    }
-
-    fn open_visual(
-        &mut self,
-        index: usize,
-        plan: &PaintPlan,
-        parent_transform: Transform,
-        inherited: Inherited,
-    ) -> OpenVisual {
-        let id = self.nodes[index].id;
-        let visual = self.visual(
-            index,
-            plan.space.relative(plan.target_rect),
-            plan.visual_playback,
-            inherited.composed_parent,
-        );
-        let above = self.open_above(index, inherited.source, parent_transform);
-        let (opened, presence) = match &visual {
-            Some(animated) => {
-                let (opened, group) = self.open_presence(
-                    id,
-                    animated,
-                    plan.target_rect,
-                    &plan.space,
-                    parent_transform,
-                );
-                (Some(opened), Some(group))
-            }
-            None => (None, None),
-        };
-        let transform = opened.as_ref().map_or(parent_transform, |opened| {
-            parent_transform.then(opened.local)
-        });
-        let surfaces = opened
-            .as_ref()
-            .map_or(Surfaces::STILL, |opened| opened.surfaces);
-        OpenVisual {
-            visual,
-            presence,
-            above,
-            transform,
-            surfaces,
-            surface: surfaces.rect(plan.target_rect),
-            decorated_surface: surfaces.rect(plan.unmoved),
-            radius_scale: surfaces.stretch,
-        }
-    }
-
     fn record_accessibility_geometry(
         &mut self,
         index: usize,
@@ -326,83 +265,22 @@ impl View {
         let _geometry_of_the_previous_frame = self.accessibility.geometry.insert(id, geometry);
     }
 
-    fn plan_paint(
-        &self,
-        index: usize,
-        pos: Point,
-        origin: Point,
-        parent_transform: Transform,
-        laid_out: Point,
-        interactive_look: bool,
-    ) -> PaintPlan {
-        let id = self.nodes[index].id;
+    fn offsets_playback(&self, index: usize, interactive_look: bool) -> Playback {
         let node = &self.nodes[index];
-        let offset = self.layout[index].offset;
-        let placed = pos.offset(offset.x, offset.y);
-        let animated = (node.modifier.iter()).fold(placed, |position, element| match element {
-            ModifierElement::AnimatedOffset(a) => {
-                let p = a.peek();
-                position.offset(p.x, p.y)
-            }
-            _ => position,
-        });
-        let size = self.layout[index].size;
-        let at = |position: Point| Rect::new(position.x, position.y, size.width, size.height);
-        let target_rect = at(animated);
-        let unmoved = at(placed);
-        let island =
-            (node.modifier.iter()).any(|element| matches!(element, ModifierElement::Island(_)));
         let decorated = interactive_look
-            || node.interaction.focus.is_some() && self.is_focused(id)
+            || node.interaction.focus.is_some() && self.is_focused(node.id)
             || node.focus_within.is_some();
-        let offsets = Playback::in_slot_if(node.transition.is_none() && !decorated && !island);
-        let visual_playback = Playback::in_slot_if(!island);
-        let space = match node.identity {
-            Identity::Shared { .. } => {
-                let resting = self.routing.moving.at_rest(parent_transform);
-                TransitionSpace::in_view(resting, laid_out, self.viewport_origin)
-            }
-            Identity::InParent => TransitionSpace::in_parent(origin),
-        };
-        PaintPlan {
-            target_rect,
-            unmoved,
-            offsets,
-            visual_playback,
-            space,
-        }
+        Playback::in_slot_if(node.transition.is_none() && !decorated && !self.is_island(index))
     }
 }
 
 struct Opened {
     unwind: Unwind,
     interaction: Option<AnimatedAppearance>,
-    presence: Option<OpenGroup>,
-    above: Option<OpenAbove>,
-    flight: Option<OpenFlight>,
     surfaces: Surfaces,
     decorated_surface: Rect,
     painted: PaintedModifiers,
     text_blend: Option<TextBlend>,
-}
-
-struct OpenVisual {
-    visual: Option<AnimatedVisual>,
-    presence: Option<OpenGroup>,
-    above: Option<OpenAbove>,
-    transform: Transform,
-    surfaces: Surfaces,
-    surface: Rect,
-    decorated_surface: Rect,
-    radius_scale: Transform,
-}
-
-struct PaintPlan {
-    target_rect: Rect,
-    unmoved: Rect,
-    offsets: Playback,
-    visual_playback: Playback,
-    space: TransitionSpace,
 }
 
 impl View {

@@ -2,7 +2,7 @@
 use super::crossing::Crossed;
 use super::moving::MovingGroup;
 use super::output::{GroupId, Painted, placed_at};
-use super::paint::{Above, Detached, Inherited};
+use super::paint::{Above, Detached, Inherited, Presented, PresentedLook};
 use super::{
     Hit, HitArea, HitClip, PaintedHit, TextMeasurer, TextTarget, View, accessibility, paint,
     scroll_followers,
@@ -43,7 +43,7 @@ enum OutsideRead {
 struct Painting {
     key: PaintKey,
     items: Arc<[Painted]>,
-    placed: Transform,
+    place: PaintingPlace,
     hits: Vec<PaintedHit>,
     moving: Vec<MovingGroup>,
     followers: Vec<scroll_followers::ScrollFollower>,
@@ -73,7 +73,7 @@ struct PointerKey {
 
 #[derive(PartialEq)]
 struct PaintKey {
-    offset: Option<Point>,
+    look: Option<PresentedLook>,
     placed: Option<(Affine, Point)>,
     sizes: Vec<(NodeId, Size)>,
     hidden: Vec<NodeId>,
@@ -87,13 +87,31 @@ struct PaintKey {
     flattened: bool,
 }
 
-impl Painting {
-    fn moved(&self, placed: Transform) -> Transform {
-        if self.placed == placed {
-            Transform::IDENTITY
-        } else {
-            placed.then(self.placed.inverse())
+#[derive(Clone, Copy)]
+struct PaintingPlace {
+    placed: Transform,
+    resting: Transform,
+}
+
+struct PaintingMove {
+    moved: Transform,
+    moved_at_rest: Transform,
+}
+
+impl PaintingPlace {
+    fn moved_to(&self, place: &Self) -> PaintingMove {
+        PaintingMove {
+            moved: change_between(self.placed, place.placed),
+            moved_at_rest: change_between(self.resting, place.resting),
         }
+    }
+}
+
+fn change_between(from: Transform, to: Transform) -> Transform {
+    if from == to {
+        Transform::IDENTITY
+    } else {
+        to.then(from.inverse())
     }
 }
 
@@ -232,38 +250,45 @@ impl View {
             self.paint_inner(index, position, origin, transform, inherited, text);
             return;
         };
+        let (outer, presented) =
+            self.open_outer_layers(index, position, origin, transform, inherited);
+        let presented = presented.placed_at(position);
+        let placed = presented.transform;
         let id = self.nodes[index].id;
-        let placed = transform.then(Transform::translation(position));
         let mut indices = BTreeSet::new();
         collect_descendants(&self.nodes, index, &mut indices);
-        let key = self.paint_key(index, &indices, position, origin, placed, &inherited);
+        let key = self.paint_key(index, &indices, position, &presented, &inherited);
         let editing = (key.interaction.focused)
             .is_some_and(|focused| self.editing.edits.contains_key(&focused.node));
         let subtree_dirty = indices.iter().any(|i| self.nodes[*i].component_is_dirty());
         let current =
             (self.retained.paintings.get(&id)).is_some_and(|painting| painting.key == key);
+        let place = PaintingPlace {
+            placed,
+            resting: self.routing.moving.at_rest(placed),
+        };
         if !editing && !subtree_dirty && current {
             self.stats.reused_components += 1;
-            self.restore_painting(id, placed);
-            self.place_painting(id, position, placed, inherited.clips);
+            self.restore_painting(id, &place);
+            self.place_painting(id, position, &place, inherited.clips);
+            self.close_outer_layers(outer);
             return;
         }
         let canvas = self.painting.open_items();
-        let outer = self.isolate();
+        let isolated = self.isolate();
         let inside = Inherited {
             clips: &[],
             laid_out: inherited.laid_out.offset(position.x, position.y),
             ..inherited
         };
-        let parent_origin = Point::new(origin.x - position.x, origin.y - position.y);
         component.scope.track(Phase::Paint, || {
-            self.paint_inner(index, Point::default(), parent_origin, placed, inside, text);
+            self.paint_presented(index, Point::default(), &presented, inside, text);
         });
-        let collected = self.restore(outer);
+        let collected = self.restore(isolated);
         let painting = Painting {
             key,
             items: self.painting.close_items(canvas).into(),
-            placed,
+            place,
             hits: collected.hits,
             moving: collected.moving.into_groups(),
             followers: (collected.followers.into_iter())
@@ -288,16 +313,16 @@ impl View {
         };
         let _painting_of_the_previous_frame = self.retained.paintings.insert(id, painting);
         self.stats.painted_components += 1;
-        self.place_painting(id, position, placed, inherited.clips);
+        self.place_painting(id, position, &place, inherited.clips);
+        self.close_outer_layers(outer);
     }
 
     fn paint_key(
         &self,
-        index: usize,
+        root: usize,
         indices: &BTreeSet<usize>,
         position: Point,
-        origin: Point,
-        placed: Transform,
+        presented: &Presented,
         inherited: &Inherited,
     ) -> PaintKey {
         let ids = indices
@@ -310,12 +335,12 @@ impl View {
         let shared =
             (indices.iter()).any(|i| matches!(self.nodes[*i].identity, Identity::Shared { .. }));
         PaintKey {
-            offset: (self.nodes[index].transition)
-                .map(|_| Point::new(position.x - origin.x, position.y - origin.y)),
+            look: presented.look(),
             placed: shared.then(|| {
                 let laid_out = (inherited.laid_out.offset(position.x, position.y))
                     .offset(self.viewport_origin.x, self.viewport_origin.y);
-                (self.routing.moving.at_rest(placed).affine(), laid_out)
+                let resting = self.routing.moving.at_rest(presented.transform);
+                (resting.affine(), laid_out)
             }),
             sizes: indices
                 .iter()
@@ -354,6 +379,7 @@ impl View {
                 .sibling_orders
                 .leaving_under(ids.iter().copied(), |id| self.transitions.is_leaving(id)),
             crossed: (indices.iter())
+                .filter(|i| **i != root)
                 .filter_map(|i| Some((self.nodes[*i].id, self.crossings.crossed(*i)?.clone())))
                 .collect(),
             content_colors: inherited.content_colors.clone(),
@@ -362,11 +388,11 @@ impl View {
         }
     }
 
-    fn restore_painting(&mut self, id: NodeId, placed: Transform) {
+    fn restore_painting(&mut self, id: NodeId, place: &PaintingPlace) {
         let Some(painting) = self.retained.paintings.get_mut(&id) else {
             return;
         };
-        let moved = painting.moved(placed);
+        let moved = painting.place.moved_to(place).moved;
         let input_hits = (painting.hits.iter_mut()).filter_map(|hit| match hit {
             PaintedHit::Input(hit) => Some(hit),
             PaintedHit::Tooltip { .. }
@@ -402,22 +428,27 @@ impl View {
         &mut self,
         id: NodeId,
         position: Point,
-        placed: Transform,
+        place: &PaintingPlace,
         clips: &[HitClip],
     ) {
         let Some(painting) = self.retained.paintings.get(&id) else {
             return;
         };
-        let moved = painting.moved(placed);
+        let PaintingMove {
+            moved,
+            moved_at_rest,
+        } = painting.place.moved_to(place);
         if painting.modal {
             self.routing.shut_off_hits_below_modal();
         }
         let around = self.routing.moving.current;
         self.routing.moving.place(&painting.moving, moved);
         self.followers.extend(painting.followers.iter().cloned());
-        (self.painting.above).extend(painting.above.iter().map(|above| above.moved_by(moved)));
-        (self.painting.flown)
-            .extend((painting.flown.iter()).map(|(id, flown)| (*id, flown.moved_by(moved))));
+        (self.painting.above)
+            .extend((painting.above.iter()).map(|above| above.moved_by(moved_at_rest)));
+        (self.painting.flown).extend(
+            (painting.flown.iter()).map(|(id, flown)| (*id, flown.moved_by(moved_at_rest))),
+        );
         for hit in &painting.hits {
             let area = hit.area();
             let inner = (area.clips.iter()).map(|clip| {

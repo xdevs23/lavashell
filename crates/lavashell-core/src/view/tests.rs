@@ -378,5 +378,9 @@ mod named_keys;
 #[path = "tests/typed_text.rs"]
 mod typed_text;
 
+#[path = "tests/boundary_comparison.rs"]
+mod boundary_comparison;
+#[path = "tests/placed_roots.rs"]
+mod placed_roots;
 #[path = "tests/window_menu_key.rs"]
 mod window_menu_key;

@@ -5,6 +5,12 @@ use crate::scene::tree::Stretch;
 use crate::units::Dp;
 use crate::view::transition::BoundsMotion;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::view) struct Resizing {
+    scale: Scale,
+    growth: Size,
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::view) struct Surfaces {
     pub stretch: Transform,
@@ -41,6 +47,13 @@ impl Surfaces {
             growth,
         };
         (surfaces, Some(stretch))
+    }
+
+    pub fn resizing(self) -> Resizing {
+        Resizing {
+            scale: self.stretch.scale,
+            growth: self.growth,
+        }
     }
 
     pub fn rect(self, rect: Rect) -> Rect {

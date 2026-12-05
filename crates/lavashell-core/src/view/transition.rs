@@ -223,6 +223,7 @@ impl Composite for VisualAppearance {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct AnimatedSteps {
     pub background: Option<usize>,
     pub clip: Option<usize>,
@@ -231,13 +232,13 @@ pub(super) struct AnimatedSteps {
     pub departing: MaterialSteps,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct MaterialSteps {
     pub material: Option<usize>,
     pub group: Option<GroupStep>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct GroupStep {
     pub step: usize,
     pub spacing: NonNegativeDp,
