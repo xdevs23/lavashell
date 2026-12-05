@@ -10,7 +10,7 @@ fn mask_coverage(instance: Instance, pixel: vec2<i32>) -> vec4<f32> {
 }
 
 fn shade_glyph(fragment: Fragment) -> Shaded {
-    let instance = instances[fragment.index];
+    let instance = instance_at(fragment.index);
     let coverage = covered_or_discarded(coverage_of(instance, fragment) * mask_coverage(instance, local_pixel(fragment)));
     return Shaded(coverage, shape_source(instance, local_position(fragment)));
 }

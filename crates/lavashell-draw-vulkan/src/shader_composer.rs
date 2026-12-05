@@ -67,10 +67,6 @@ const SLICES: &[Slice] = &[
         source: include_str!("shaders/clips.wgsl"),
     },
     Slice {
-        included: |features| features.contains(Shadow) || features.contains(Gradient),
-        source: include_str!("shaders/paint_records.wgsl"),
-    },
-    Slice {
         included: |features| features.contains(Shadow),
         source: include_str!("shaders/shadow.wgsl"),
     },
@@ -210,7 +206,7 @@ const DISPATCHES: &[Dispatch] = &[
         included: |features| features.contains(Clips),
         signature: "fn outline_clip(clips: vec4<u32>, index: u32, origin: vec2<f32>) -> Region",
         prologue: &[
-            "let entry = outline_words[clips.w + 1u + index];",
+            "let entry = frame_words[clips.w + 1u + index];",
             "let outside = entry.z == CLIP_OUTSIDE;",
         ],
         arms: &[Arm {

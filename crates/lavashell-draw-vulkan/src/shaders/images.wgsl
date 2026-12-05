@@ -8,12 +8,12 @@ fn image_texel(place: vec4<u32>, readable: vec4<u32>, texel: vec2<f32>) -> vec4<
 }
 
 fn image_level(header: u32, level: u32) -> vec4<u32> {
-    return paint_words[header + 2u + level];
+    return frame_words[header + 2u + level];
 }
 
 fn readable_in_level(header: u32, level: u32) -> vec4<u32> {
     if (level == 0u) {
-        return paint_words[header + 1u];
+        return frame_words[header + 1u];
     }
     return vec4<u32>(vec2<u32>(0u), image_level(header, level).zw);
 }
@@ -35,7 +35,7 @@ fn image_bilinear(header: u32, level: u32, at: vec2<f32>) -> vec4<f32> {
 }
 
 fn image_mipmapped(header: u32, at: vec2<f32>) -> vec4<f32> {
-    let codes = paint_words[header];
+    let codes = frame_words[header];
     let detail = bitcast<f32>(codes.z);
     let coarsest = codes.y - 1u;
     let finer = u32(clamp(floor(detail), 0.0, f32(coarsest)));
@@ -50,9 +50,9 @@ fn image_source(instance: Instance, center: vec2<f32>) -> vec4<f32> {
     let at = vec2<f32>(dot(instance.paint_x.xyz, point), dot(instance.paint_y.xyz, point));
     let header = instance.paint.y;
     var sampled = vec4<f32>(0.0);
-    switch paint_words[header].x {
+    switch frame_words[header].x {
         case SAMPLING_NEAREST: {
-            sampled = image_texel(image_level(header, 0u), paint_words[header + 1u], floor(at));
+            sampled = image_texel(image_level(header, 0u), frame_words[header + 1u], floor(at));
         }
         case SAMPLING_LINEAR: {
             sampled = image_bilinear(header, 0u, at);
@@ -65,13 +65,13 @@ fn image_source(instance: Instance, center: vec2<f32>) -> vec4<f32> {
 }
 
 fn shade_image(fragment: Fragment) -> Shaded {
-    let instance = instances[fragment.index];
+    let instance = instance_at(fragment.index);
     let coverage = covered_or_discarded(vec4<f32>(coverage_of(instance, fragment)));
     return Shaded(coverage, image_source(instance, local_position(fragment)));
 }
 
 fn shade_glyph_image(fragment: Fragment) -> Shaded {
-    let instance = instances[fragment.index];
+    let instance = instance_at(fragment.index);
     let coverage = covered_or_discarded(coverage_of(instance, fragment) * mask_coverage(instance, local_pixel(fragment)));
     return Shaded(coverage, image_source(instance, local_position(fragment)));
 }

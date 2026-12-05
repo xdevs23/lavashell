@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{CountedValue, VulkanDrawError};
 use crate::packing::PATH_TILE_PIXELS;
-use crate::records::{GradientStopRecord, words_of};
+use crate::records::{GradientStopRecord, InstanceRecord, words_of};
 use crate::shader_codes::{
     BrushKind, ClipOutlineKind, ExternalFiltering, GradientGeometry, LayerTint, OutputChannels,
     ShaderCode, ShapeKind, SpaceCoordinates,
@@ -125,6 +125,8 @@ fn rows<const COLUMNS: usize>(
 }
 
 pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
+    let instance_words = u32::try_from(words_of::<InstanceRecord>())
+        .map_err(VulkanDrawError::range(CountedValue::FrameDataWords))?;
     let stop_size = u32::try_from(words_of::<GradientStopRecord>())
         .map_err(VulkanDrawError::range(CountedValue::FrameDataWords))?;
     let ordered_dither = ordered_dither_offsets();
@@ -155,6 +157,10 @@ pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
         .chain(codes::<TransferFunction>())
         .chain(codes::<OutputChannels>())
         .chain([
+            WgslConstant {
+                name: "INSTANCE_WORDS".to_owned(),
+                value: ConstantValue::Code(instance_words),
+            },
             WgslConstant {
                 name: "STOP_SIZE".to_owned(),
                 value: ConstantValue::Code(stop_size),

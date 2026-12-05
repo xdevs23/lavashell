@@ -19,7 +19,7 @@ fn is_empty_rect(rect: vec4<f32>) -> bool {
 }
 
 fn outline_bounds(outline: u32, origin: vec2<f32>) -> vec4<f32> {
-    return outline_at(outline) - vec4<f32>(origin, origin);
+    return frame_floats_at(outline) - vec4<f32>(origin, origin);
 }
 
 fn mask_capacity(shape: vec4<u32>) -> u32 {

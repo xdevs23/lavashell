@@ -4,11 +4,11 @@ fn convex_clip_count(clips: vec4<u32>) -> u32 {
 }
 
 fn outline_clip_count(clips: vec4<u32>) -> u32 {
-    return select(0u, outline_words[clips.w].x, clips.z != 0u);
+    return select(0u, frame_words[clips.w].x, clips.z != 0u);
 }
 
 fn convex_clip(clips: vec4<u32>, index: u32, origin: vec2<f32>) -> Region {
-    return convex_region(outline_words[clips.x + index].x, false, origin);
+    return convex_region(frame_words[clips.x + index].x, false, origin);
 }
 
 fn region_count(regions: Regions) -> u32 {

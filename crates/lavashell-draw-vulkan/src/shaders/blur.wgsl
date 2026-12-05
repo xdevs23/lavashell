@@ -11,12 +11,12 @@ struct BlurConstants {
 };
 
 @group(0) @binding(0) var source_image: texture_2d<f32>;
-@group(0) @binding(1) var<storage, read> paint_words: array<vec4<u32>>;
+@group(0) @binding(1) var<storage, read> frame_words: array<vec4<u32>>;
 
 var<push_constant> blur: BlurConstants;
 
-fn paint_at(index: u32) -> vec4<f32> {
-    return bitcast<vec4<f32>>(paint_words[index]);
+fn frame_floats_at(index: u32) -> vec4<f32> {
+    return bitcast<vec4<f32>>(frame_words[index]);
 }
 
 fn sample_source(x: i32, y: i32) -> vec4<f32> {
@@ -54,7 +54,7 @@ fn convolve(at: vec2<i32>, step: vec2<i32>) -> vec4<f32> {
     var sum = vec4<f32>(0.0);
     for (var tap = 0; tap <= 2 * radius; tap++) {
         let tap_texel = at + step * (tap - radius);
-        sum += sample_source(tap_texel.x, tap_texel.y) * paint_at(blur.first_weight + u32(tap)).x;
+        sum += sample_source(tap_texel.x, tap_texel.y) * frame_floats_at(blur.first_weight + u32(tap)).x;
     }
     return sum;
 }

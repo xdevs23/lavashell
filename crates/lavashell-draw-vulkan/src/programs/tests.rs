@@ -642,3 +642,4 @@ fn every_loop_of_every_program_breaks_on_ordering_a_counter_its_continuing_block
 }
 
 mod composed_draws;
+mod instance_layout;

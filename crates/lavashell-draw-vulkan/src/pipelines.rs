@@ -153,7 +153,7 @@ impl SetLayouts {
         let sampled = |at| binding(at, DescriptorKind::SampledImage, fragment);
         let layout = |bindings: &[DescriptorBinding]| DescriptorSetLayout::new(device, bindings);
         Ok(Self {
-            frame: layout(&[storage(0), storage(1), storage(2), storage(3)]).map_err(&create)?,
+            frame: layout(&[storage(0), storage(1)]).map_err(&create)?,
             textures: TextureSets::try_build(|set| {
                 let bindings: Vec<_> = set.bindings().iter().copied().map(sampled).collect();
                 layout(&bindings).map_err(&create)

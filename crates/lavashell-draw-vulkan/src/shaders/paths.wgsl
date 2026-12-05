@@ -12,18 +12,18 @@ fn winding_of(segment: vec4<f32>) -> i32 {
 }
 
 fn path_region_edge(region: Region, index: u32) -> RegionEdge {
-    let segment = outline_at(region.at + 2u + index) - vec4<f32>(region.origin, region.origin);
+    let segment = frame_floats_at(region.at + 2u + index) - vec4<f32>(region.origin, region.origin);
     return RegionEdge(segment_edge(segment), segment_rows(segment), winding_of(segment));
 }
 
 fn path_tile(path: u32, origin: vec2<f32>) -> u32 {
-    let tiles = outline_words[path + 1u].xy;
-    let cell = floor((origin + vec2<f32>(0.5) - outline_at(path).xy) / PATH_TILE_PIXELS);
+    let tiles = frame_words[path + 1u].xy;
+    let cell = floor((origin + vec2<f32>(0.5) - frame_floats_at(path).xy) / PATH_TILE_PIXELS);
     let at = vec2<u32>(clamp(cell, vec2<f32>(0.0), vec2<f32>(tiles - vec2<u32>(1u))));
-    return outline_words[path + 2u + at.y * tiles.x + at.x].x;
+    return frame_words[path + 2u + at.y * tiles.x + at.x].x;
 }
 
 fn path_region(path: u32, outside: bool, rule: u32, origin: vec2<f32>) -> Region {
     let tile = path_tile(path, origin);
-    return Region(REGION_PATH, tile, outside, rule, bitcast<i32>(outline_words[tile + 1u].y), origin);
+    return Region(REGION_PATH, tile, outside, rule, bitcast<i32>(frame_words[tile + 1u].y), origin);
 }

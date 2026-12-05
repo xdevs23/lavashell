@@ -27,22 +27,35 @@ struct DrawConstants {
     layer_valid_max: vec2<i32>,
 };
 
-@group(0) @binding(0) var<storage, read> instances: array<Instance>;
-@group(0) @binding(1) var<storage, read> outline_words: array<vec4<u32>>;
-@group(0) @binding(2) var<storage, read> paint_words: array<vec4<u32>>;
-@group(0) @binding(3) var<storage, read> instance_order: array<u32>;
+@group(0) @binding(0) var<storage, read> frame_words: array<vec4<u32>>;
+@group(0) @binding(1) var<storage, read> instance_order: array<u32>;
 @group(1) @binding(0) var layer_image: texture_2d<f32>;
 @group(1) @binding(1) var destination_image: texture_2d<f32>;
 
 var<push_constant> constants: DrawConstants;
 
-fn outline_at(index: u32) -> vec4<f32> {
-    return bitcast<vec4<f32>>(outline_words[index]);
+fn frame_floats_at(index: u32) -> vec4<f32> {
+    return bitcast<vec4<f32>>(frame_words[index]);
+}
+
+fn instance_at(index: u32) -> Instance {
+    let base = index * INSTANCE_WORDS;
+    return Instance(
+        frame_floats_at(base),
+        frame_floats_at(base + 1u),
+        frame_floats_at(base + 2u),
+        frame_words[base + 3u],
+        frame_words[base + 4u],
+        frame_words[base + 5u],
+        frame_floats_at(base + 6u),
+        frame_floats_at(base + 7u),
+        frame_words[base + 8u],
+    );
 }
 
 fn placement_of(instance: Instance) -> Placement {
     let at = instance.placement.x;
-    return Placement(bitcast<vec4<i32>>(outline_words[at]), outline_words[at + 1u], outline_at(at + 2u));
+    return Placement(bitcast<vec4<i32>>(frame_words[at]), frame_words[at + 1u], frame_floats_at(at + 2u));
 }
 
 struct Fragment {
@@ -64,7 +77,7 @@ struct DualOutput {
 @vertex
 fn vs_instance(@builtin(vertex_index) corner: u32, @builtin(instance_index) drawn: u32) -> Fragment {
     let index = instance_order[drawn];
-    let instance = instances[index];
+    let instance = instance_at(index);
     let quad = instance.quad;
     let right = corner == 1u || corner == 3u || corner == 4u;
     let bottom = corner == 2u || corner == 4u || corner == 5u;
@@ -121,13 +134,13 @@ fn covered_or_discarded(coverage: vec4<f32>) -> vec4<f32> {
 }
 
 fn shade_shape(fragment: Fragment) -> Shaded {
-    let instance = instances[fragment.index];
+    let instance = instance_at(fragment.index);
     let coverage = covered_or_discarded(vec4<f32>(coverage_of(instance, fragment)));
     return Shaded(coverage, shape_source(instance, local_position(fragment)));
 }
 
 fn shade_layer(fragment: Fragment) -> Shaded {
-    let instance = instances[fragment.index];
+    let instance = instance_at(fragment.index);
     let opacity = instance.paint_x.w;
     let starts_from_below = instance.paint.w == GROUP_STARTS_FROM_BELOW;
     let shape_coverage = vec4<f32>(coverage_of(instance, fragment));

@@ -164,11 +164,11 @@ fn interpolate_hue(earlier: vec3<f32>, later: vec3<f32>, fraction: f32, path: u3
 
 fn interpolate_colors(start: u32, end: u32, fraction_in: f32, space: u32, path: u32) -> vec4<f32> {
     let fraction = clamp(fraction_in, 0.0, 1.0);
-    let earlier = paint_at(start);
-    let later = paint_at(end);
+    let earlier = frame_floats_at(start);
+    let later = frame_floats_at(end);
     if (space == SPACE_LINEAR_REC2020) {
-        let premultiplied_from = paint_at(start + 1u);
-        return premultiplied_from + (paint_at(end + 1u) - premultiplied_from) * fraction;
+        let premultiplied_from = frame_floats_at(start + 1u);
+        return premultiplied_from + (frame_floats_at(end + 1u) - premultiplied_from) * fraction;
     }
     let alpha = earlier.w + (later.w - earlier.w) * fraction;
     let premultiplied_from = vec4<f32>(earlier.xyz * earlier.w, earlier.w);
@@ -191,9 +191,9 @@ fn interpolate_colors(start: u32, end: u32, fraction_in: f32, space: u32, path: 
 }
 
 fn evaluate_gradient(record: u32, at: vec2<f32>) -> vec4<f32> {
-    let header = paint_words[record];
-    let stops = paint_words[record + 1u];
-    let raw = gradient_parameter(header.x, paint_at(record + 2u), paint_at(record + 3u), at);
+    let header = frame_words[record];
+    let stops = frame_words[record + 1u];
+    let raw = gradient_parameter(header.x, frame_floats_at(record + 2u), frame_floats_at(record + 3u), at);
     let extended = apply_extend(header.y, raw.t);
     if (!raw.drawn || !extended.drawn) {
         return vec4<f32>(0.0);
@@ -201,17 +201,17 @@ fn evaluate_gradient(record: u32, at: vec2<f32>) -> vec4<f32> {
     let t = extended.t;
     var before = 0u;
     for (var index = 1u; index < stops.y; index++) {
-        if (paint_at(stops.x + STOP_SIZE * index + 2u).x <= t) {
+        if (frame_floats_at(stops.x + STOP_SIZE * index + 2u).x <= t) {
             before = index;
         }
     }
     let start = stops.x + STOP_SIZE * before;
     if (before + 1u >= stops.y) {
-        return paint_at(start + 1u);
+        return frame_floats_at(start + 1u);
     }
     let end = start + STOP_SIZE;
-    let earlier = paint_at(start + 2u).x;
-    let fraction = (t - earlier) / (paint_at(end + 2u).x - earlier);
+    let earlier = frame_floats_at(start + 2u).x;
+    let fraction = (t - earlier) / (frame_floats_at(end + 2u).x - earlier);
     return interpolate_colors(start, end, fraction, header.z, header.w);
 }
 

@@ -213,7 +213,7 @@ impl FrameSlot {
                 let bind = VulkanDrawError::at(BackendStep::BindFrameData);
                 let mut set = (self.pools.frame.reserve(1)?.allocate())
                     .map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
-                for (binding, buffer) in (0..).zip([space, space, space, &order]) {
+                for (binding, buffer) in (0..).zip([space, &order]) {
                     set.write_storage_buffer(binding, buffer).map_err(&bind)?;
                 }
                 let set = Arc::new(set);

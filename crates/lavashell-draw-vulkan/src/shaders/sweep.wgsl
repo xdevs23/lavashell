@@ -80,11 +80,11 @@ fn edge_integral(edge: Edge, low: f32, high: f32) -> f32 {
 }
 
 fn edge_count(region: Region) -> u32 {
-    return outline_words[region.at + 1u].x;
+    return frame_words[region.at + 1u].x;
 }
 
 fn inscribed_band_count(region: Region) -> u32 {
-    return select(0u, outline_words[region.at + 1u].y, region.kind == REGION_CONVEX);
+    return select(0u, frame_words[region.at + 1u].y, region.kind == REGION_CONVEX);
 }
 
 fn inscribed_band(region: Region, index: u32) -> vec4<f32> {
@@ -92,12 +92,12 @@ fn inscribed_band(region: Region, index: u32) -> vec4<f32> {
 }
 
 fn piece_rows(outline: u32, piece: u32, origin: vec2<f32>) -> vec2<f32> {
-    return outline_at(outline + 2u + 2u * piece).xy - vec2<f32>(origin.y);
+    return frame_floats_at(outline + 2u + 2u * piece).xy - vec2<f32>(origin.y);
 }
 
 fn piece_edge(outline: u32, piece: u32, origin: vec2<f32>) -> Edge {
-    let head = outline_at(outline + 2u + 2u * piece);
-    let tail = outline_at(outline + 3u + 2u * piece);
+    let head = frame_floats_at(outline + 2u + 2u * piece);
+    let tail = frame_floats_at(outline + 3u + 2u * piece);
     return Edge(head.w - origin.x, tail.x - origin.y, tail.y, tail.z, tail.w, head.z);
 }
 
