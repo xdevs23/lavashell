@@ -282,7 +282,7 @@ fn a_smooth_scroll_toward_the_end_plays_in_the_slot_of_the_content_clamped_to_it
         let changes = frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;
         assert_eq!(motions(&changes), 1, "{spec:?}");
         assert!(!view.needs_frame(), "{spec:?}");
-        let animation = scroll.animation().required("a scroll animation")?;
+        let animation = scroll.moving_animation().required("a scroll animation")?;
         let mut passed = false;
         for ms in (10..=2_500).step_by(10) {
             show_frame(&mut scene, &mut view, WINDOW_SIZE, ms)?;

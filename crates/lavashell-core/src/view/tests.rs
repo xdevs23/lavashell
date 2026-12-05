@@ -10,7 +10,7 @@ use crate::scene::{DrawCommand, LineHeight, TEXT_STYLE, TextStyle};
 use crate::shape::{Corners, Shape};
 use crate::test_error::{Exactly, Required, TestError, TestResult, WithoutFailures};
 use crate::ui::{Arrangement, Modifier, TextFieldOptions};
-use crate::units::{Density, DpExt, NumberError, Positive, SpExt};
+use crate::units::{Density, Dp, DpExt, NumberError, Positive, SpExt};
 use fixture::{finger_at_millis, press_and_release_at};
 use test_scene::{Scene, advance_with, advance_with_timing};
 use test_tags::Tagged;
@@ -272,6 +272,8 @@ mod smallest;
 #[path = "tests/weights.rs"]
 mod weights;
 
+#[path = "tests/flings.rs"]
+mod flings;
 #[path = "tests/focus_screen.rs"]
 mod focus_screen;
 #[path = "tests/focus_visible.rs"]

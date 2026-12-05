@@ -58,7 +58,7 @@ fn scroll_slot(scroll: &ScrollState, clamp: Clamp) -> Slot<Affine> {
             offset: (*playing).clone(),
             clamp,
         })),
-        None => Slot::Value(clamp.affine(scroll.offset())),
+        None => Slot::Value(clamp.affine(scroll.unclamped_offset())),
     }
 }
 

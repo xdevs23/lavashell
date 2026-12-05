@@ -48,14 +48,14 @@ impl View {
         clamp: Clamp,
         playback: Playback,
     ) -> Scrolled {
-        if state.animation().is_some() && self.painting.plays_in_slot(playback) {
-            let offset = untracked(|| state.offset());
+        if state.moving_animation().is_some() && self.painting.plays_in_slot(playback) {
+            let offset = untracked(|| state.unclamped_offset());
             return Scrolled {
                 slot: ScrolledSlot::Follows(ScrollFollower::new(group, state.clone(), clamp)),
                 shift: clamp.translation(offset),
             };
         }
-        Scrolled::value(clamp, state.offset())
+        Scrolled::value(clamp, state.unclamped_offset())
     }
 
     pub(super) fn open_scrolled(
@@ -72,14 +72,13 @@ impl View {
 
     pub(super) fn scroll_content(&mut self, index: usize, playback: Playback) -> Option<Scrolled> {
         let node = &self.nodes[index];
-        let clamp = content_clamp(node, &self.layout[index])?;
-        if let Some(state) = node.scroll_state() {
-            let group = GroupId::Content(node.id);
-            return Some(self.scrolled(group, &state.clone(), clamp, playback));
-        }
-        let offset = self.scrolls.entry(node.id).or_default();
-        *offset = offset.clamp(clamp.min, clamp.max);
-        Some(Scrolled::value(clamp, *offset))
+        let state = self.scroll_state(index);
+        let clamp = content_clamp(node, &self.layout[index], state)?;
+        let group = GroupId::Content(node.id);
+        Some(match state {
+            Some(state) => self.scrolled(group, &state.clone(), clamp, playback),
+            None => Scrolled::value(clamp, Dp::ZERO),
+        })
     }
 
     pub(super) fn follow_scroll(

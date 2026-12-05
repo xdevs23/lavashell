@@ -6,11 +6,13 @@ mod encoding;
 mod finite;
 mod positive;
 mod refresh_rate;
+mod speed;
 
 pub use checked::{FiniteDp, Fraction, NonNegative, NonNegativeDp, NumberError};
 pub use finite::Finite;
 pub use positive::{Positive, PositiveDp};
 pub use refresh_rate::RefreshRate;
+pub use speed::DpPerSecond;
 
 #[cfg(test)]
 mod tests;
@@ -304,7 +306,7 @@ impl Em {
     }
 }
 
-const BASELINE_DPI: f64 = 160.0;
+pub(crate) const BASELINE_DPI: f64 = 160.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 #[repr(transparent)]

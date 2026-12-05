@@ -6,9 +6,8 @@ use super::parents::Parents;
 use super::{View, scroll};
 use crate::geometry::{Point, Rect, Size};
 use crate::reactive::{Phase, Scope};
-use crate::ui::{LayoutValue, Measured, ModifierElement, Node, NodeId, NodeRef, Placed};
+use crate::ui::{LayoutValue, Measured, ModifierElement, Node, NodeRef, Placed};
 use crate::units::Dp;
-use std::collections::BTreeMap;
 
 impl View {
     pub(super) fn place(&mut self) {
@@ -36,7 +35,7 @@ struct Placing<'a> {
     parents: &'a Parents,
     scopes: Vec<&'a Scope>,
     graph: &'a Graph,
-    scrolls: &'a BTreeMap<NodeId, Dp>,
+    scrolls: &'a scroll::HeldScrolls,
     layout: &'a mut [Layout],
     origins: Vec<Option<Point>>,
     resolved: Vec<bool>,
@@ -120,10 +119,12 @@ impl Placing<'_> {
         self.resolve(index);
         let (node, layout) = (&self.nodes[index], &self.layout[index]);
         let start = layout.content_start();
-        let shift = (scroll::content_clamp(node, layout)).map_or(Point::default(), |clamp| {
-            let offset = || scroll::unclamped_offset(node, self.scrolls);
-            clamp.translation(self.scopes[index].track_further(Phase::Layout, offset))
-        });
+        let shift = if node.scroll_axis().is_some() {
+            let shift = || self.scrolls.content_shift(node, layout);
+            self.scopes[index].track_further(Phase::Layout, shift)
+        } else {
+            Point::default()
+        };
         origin.offset(start.x + shift.x, start.y + shift.y)
     }
 }

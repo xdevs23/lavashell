@@ -15,6 +15,14 @@ pub(crate) fn assert_f64_eq(actual: f64, expected: f64) {
 }
 
 #[track_caller]
+pub(crate) fn assert_f64_within(actual: f64, expected: f64, rounding: f64) {
+    assert!(
+        (actual - expected).abs() <= rounding,
+        "{actual} differs from {expected} by more than {rounding}"
+    );
+}
+
+#[track_caller]
 pub(crate) fn assert_f64s_eq(actual: &[f64], expected: &[f64]) {
     assert!(
         actual.len() == expected.len()

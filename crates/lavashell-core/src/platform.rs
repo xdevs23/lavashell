@@ -11,10 +11,12 @@ use std::time::Duration;
 
 mod animation_speed;
 mod font_roles;
+mod scroll_physics;
 mod system_palettes;
 
 pub use animation_speed::AnimationSpeed;
 pub use font_roles::{FontRole, FontRoles, RoleFont};
+pub use scroll_physics::{ScrollPhysics, ScrollPhysicsError};
 pub use system_palettes::{SystemPalette, SystemPalettes};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +34,7 @@ pub struct PlatformFacts {
     pub locales: Vec<LanguageIdentifier>,
     pub layout_direction: LayoutDirection,
     pub animation_speed: AnimationSpeed,
+    pub scroll_physics: ScrollPhysics,
     pub system_palettes: Option<Arc<SystemPalettes>>,
     pub font_roles: FontRoles,
 }
@@ -61,6 +64,7 @@ impl Default for PlatformFacts {
             locales: Vec::new(),
             layout_direction: LayoutDirection::default(),
             animation_speed: AnimationSpeed::Rate(PlaybackRate::ONE),
+            scroll_physics: ScrollPhysics::AOSP_DEFAULT,
             system_palettes: None,
             font_roles: FontRoles::default(),
         }
@@ -171,6 +175,8 @@ pub static LAYOUT_DIRECTION: HostLocal<LayoutDirection> =
     HostLocal::platform(|platform| platform.layout_direction);
 pub static ANIMATION_SPEED: HostLocal<AnimationSpeed> =
     HostLocal::platform(|platform| platform.animation_speed);
+pub static SCROLL_PHYSICS: HostLocal<ScrollPhysics> =
+    HostLocal::platform(|platform| platform.scroll_physics);
 pub static SYSTEM_PALETTES: HostLocal<Option<Arc<SystemPalettes>>> =
     HostLocal::platform(|platform| platform.system_palettes.clone());
 pub static FONT_ROLES: HostLocal<FontRoles> =

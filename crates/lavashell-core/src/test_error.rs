@@ -4,10 +4,11 @@ use crate::animation::{
     AnimationError, BindError, ContourError, EasingError, KeyframesError, MotionError,
     PlaybackRateError, SpringError,
 };
+use crate::platform::ScrollPhysicsError;
 use crate::retained::UnbalancedRestore;
 use crate::scene::test_sink::TestSinkError;
 use crate::scene::tree::ApplyError;
-use crate::scroll::ScrollError;
+use crate::scroll::{ScrollError, ScrollMotionError};
 use crate::shape::PointsError;
 use crate::transfer::TransferError;
 use crate::units::NumberError;
@@ -63,6 +64,10 @@ pub(crate) enum TestError {
     SurroundingText(#[from] crate::input_method::OffBoundary),
     #[error("a scroll could not take a distance")]
     Scroll(#[from] ScrollError),
+    #[error("a scroll motion could not be made")]
+    ScrollMotion(#[from] ScrollMotionError),
+    #[error("scroll physics could not be made")]
+    ScrollPhysics(#[from] ScrollPhysicsError),
     #[cfg(feature = "serde")]
     #[error("a value could not be written or read")]
     Encoding(#[from] postcard::Error),

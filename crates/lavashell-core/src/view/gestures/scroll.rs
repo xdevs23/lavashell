@@ -2,12 +2,14 @@
 use super::{Contender, Effect, Event, Press, Recognizer, Verdict, accept_along};
 use crate::geometry::Axis;
 use crate::ui::{NodeId, PointerId};
-use crate::units::Dp;
+use crate::units::{Dp, DpPerSecond};
 use crate::view::View;
-use crate::view::component::index_of;
 use crate::view::pointers::PointerSample;
 use std::cell::RefCell;
 use std::rc::Rc;
+use velocity::VelocityTracker;
+
+mod velocity;
 
 pub(super) struct Scroll {
     node: NodeId,
@@ -16,6 +18,8 @@ pub(super) struct Scroll {
     pointer: PointerId,
     winners: Rc<RefCell<Vec<PointerId>>>,
     from: Option<Dp>,
+    caught: bool,
+    velocity: VelocityTracker,
 }
 
 pub(super) fn declared(view: &View, press: &Press) -> Option<Box<dyn Recognizer>> {
@@ -30,43 +34,30 @@ impl Scroll {
         if !press.sample.kind().drags_content() || !overflows {
             return None;
         }
+        let caught = view.scroll_moves(press.index);
         Some(Scroll {
             node: press.node,
             axis,
             slop: press.slop,
             pointer: press.pointer(),
             winners,
-            from: None,
+            from: caught.then(|| axis.coordinate(press.sample.at())),
+            caught,
+            velocity: VelocityTracker::default(),
         })
     }
-}
 
-impl Recognizer for Scroll {
-    fn node(&self) -> NodeId {
-        self.node
-    }
-
-    fn contender(&self) -> Contender {
-        Contender::Scroll
-    }
-
-    fn joined_by(&self, view: &View, press: &Press) -> Option<Box<dyn Recognizer>> {
-        if self.node != press.node {
-            return None;
-        }
-        Scroll::pressed(view, press, self.winners.clone()).map(|joined| Box::new(joined) as _)
-    }
-
-    fn offer(&mut self, press: PointerSample, event: Event) -> Verdict {
-        accept_along(self.axis, self.slop, press, event)
-    }
-
-    fn run(&mut self, press: PointerSample, event: Event) -> Vec<Effect> {
+    fn track(&mut self, event: Event) {
         let sample = match event {
-            Event::Move(sample) => sample,
-            Event::Release { .. } => return self.cancel(),
-            Event::Press(_) | Event::Peer => return Vec::new(),
+            Event::Press(sample) | Event::Move(sample) => sample,
+            Event::Release { .. } | Event::Peer => return,
         };
+        if let Some(time) = sample.time() {
+            self.velocity.add(time, self.axis.coordinate(sample.at()));
+        }
+    }
+
+    fn drag(&mut self, press: PointerSample, sample: PointerSample) -> Vec<Effect> {
         let took_over = {
             let mut winners = self.winners.borrow_mut();
             let joins = !winners.contains(&self.pointer);
@@ -87,27 +78,81 @@ impl Recognizer for Scroll {
             None => return Vec::new(),
         };
         self.from = Some(at);
-        if self.winners.borrow().last() != Some(&self.pointer) {
+        if !self.drives() {
             return Vec::new();
         }
         let (node, delta) = (self.node, from - at);
         vec![Box::new(move |view: &mut View| {
-            view.scroll_by_touch(node, delta);
+            view.drag_scroll(node, delta);
         })]
     }
 
-    fn cancel(&mut self) -> Vec<Effect> {
+    fn lift(&mut self, velocity: DpPerSecond) -> Vec<Effect> {
+        let drove = self.drives();
         self.winners
             .borrow_mut()
             .retain(|pointer| *pointer != self.pointer);
-        Vec::new()
+        let scrolled = self.from.take().is_some();
+        if !(drove && scrolled && self.winners.borrow().is_empty()) {
+            return Vec::new();
+        }
+        let node = self.node;
+        vec![Box::new(move |view: &mut View| {
+            view.release_scroll(node, velocity);
+        })]
+    }
+
+    fn drives(&self) -> bool {
+        self.winners.borrow().last() == Some(&self.pointer)
     }
 }
 
-impl View {
-    fn scroll_by_touch(&mut self, node: NodeId, delta: Dp) {
-        if let Some(index) = index_of(&self.nodes, node) {
-            self.scroll_node_by_window(index, delta);
+impl Recognizer for Scroll {
+    fn node(&self) -> NodeId {
+        self.node
+    }
+
+    fn contender(&self) -> Contender {
+        Contender::Scroll
+    }
+
+    fn joined_by(&self, view: &View, press: &Press) -> Option<Box<dyn Recognizer>> {
+        if self.node != press.node {
+            return None;
         }
+        Scroll::pressed(view, press, self.winners.clone()).map(|joined| Box::new(joined) as _)
+    }
+
+    fn offer(&mut self, press: PointerSample, event: Event) -> Verdict {
+        self.track(event);
+        match event {
+            Event::Press(_) if self.caught => Verdict::Accept,
+            Event::Press(_) | Event::Move(_) | Event::Release { .. } | Event::Peer => {
+                accept_along(self.axis, self.slop, press, event)
+            }
+        }
+    }
+
+    fn run(&mut self, press: PointerSample, event: Event) -> Vec<Effect> {
+        self.track(event);
+        match event {
+            Event::Press(_) if self.caught => {
+                self.winners.borrow_mut().push(self.pointer);
+                let node = self.node;
+                vec![Box::new(move |view: &mut View| view.arrest_scroll(node))]
+            }
+            Event::Move(sample) => self.drag(press, sample),
+            Event::Release { sample, .. } => {
+                let velocity = (sample.time()).map_or(DpPerSecond::ZERO, |lift| {
+                    self.velocity.velocity_at_lift(lift)
+                });
+                self.lift(velocity)
+            }
+            Event::Press(_) | Event::Peer => Vec::new(),
+        }
+    }
+
+    fn cancel(&mut self) -> Vec<Effect> {
+        self.lift(DpPerSecond::ZERO)
     }
 }

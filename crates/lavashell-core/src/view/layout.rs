@@ -124,8 +124,9 @@ impl View {
         let mut failed = Vec::new();
         for (index, owner) in measured {
             let (node, layout) = (&self.nodes[index], &self.layout[index]);
+            let scroll = self.scrolls.holding(node);
             let report = || {
-                let published = (node.scroll_state()).map_or(Ok(()), |state| {
+                let published = scroll.map_or(Ok(()), |state| {
                     state.publish(layout.innermost_layer(), layout.content, layout.line_step)
                 });
                 if let Some(action) = &node.measured {

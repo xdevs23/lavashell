@@ -85,8 +85,14 @@ impl Easing {
     }
 }
 
+pub(crate) struct CurveCut {
+    pub easing: Easing,
+    pub time: Positive,
+    pub slope: Finite,
+}
+
 impl CubicBezier {
-    const fn checked(x1: f64, y1: f64, x2: f64, y2: f64) -> Result<Self, EasingError> {
+    pub(crate) const fn checked(x1: f64, y1: f64, x2: f64, y2: f64) -> Result<Self, EasingError> {
         let (Ok(x1), Ok(y1), Ok(x2), Ok(y2)) = (
             Finite::try_new(x1),
             Finite::try_new(y1),
@@ -114,6 +120,37 @@ impl CubicBezier {
             && (y2_from_end != 0.0 || (x1_from_end == 0.0 && y1_from_end != 0.0));
         let halfway = x1_from_end == 0.0 && x2 == 0.0 && (y1_from_end != 0.0 || y2 != 0.0);
         start || end || halfway
+    }
+
+    pub(crate) fn until_progress(
+        self,
+        progress: Positive,
+    ) -> Result<Option<CurveCut>, EasingError> {
+        let t = parameter_at(self.y1, self.y2, Finite::from(progress));
+        let [Ok(time), Ok(reached)] = [
+            unit_cubic(t, self.x1, self.x2),
+            unit_cubic(t, self.y1, self.y2),
+        ]
+        .map(|end| Positive::try_new(end.get())) else {
+            return Ok(None);
+        };
+        let between = |from: Finite, to: Finite| from + (to - from) * t;
+        let [x1, y1] = [self.x1 * t, self.y1 * t];
+        let [x2, y2] = [
+            between(x1, between(self.x1, self.x2)),
+            between(y1, between(self.y1, self.y2)),
+        ];
+        let easing = Easing::cubic_bezier(
+            (x1 / time).get(),
+            (y1 / reached).get(),
+            (x2 / time).get(),
+            (y2 / reached).get(),
+        )?;
+        Ok(Some(CurveCut {
+            easing,
+            time,
+            slope: self.slope(t),
+        }))
     }
 
     fn slope(self, t: Finite) -> Finite {
@@ -171,8 +208,10 @@ fn parameter_at(x1: Finite, x2: Finite, x: Finite) -> Finite {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::float_asserts::assert_f64_eq;
+    use crate::float_asserts::{assert_f64_eq, assert_f64_within};
     use crate::test_error::TestResult;
+
+    const BISECTION_ROUNDING: f64 = 1e-9;
 
     #[test]
     fn controls_must_be_finite_and_their_x_within_zero_and_one() {
@@ -233,6 +272,26 @@ mod tests {
     fn the_slope_with_the_largest_controls_saturates() -> TestResult {
         let curve = Easing::cubic_bezier(0.5, f64::MAX, 0.5, f64::MAX)?;
         assert_f64_eq(curve.sample(Finite::try_new(0.5)?).1.get(), f64::MAX);
+        Ok(())
+    }
+
+    #[test]
+    fn a_curve_cut_at_a_progress_follows_the_curve_up_to_it() -> TestResult {
+        let Easing::CubicBezier(curve) = cubic_bezier!(0.175, 0.5, 0.35, 1.0) else {
+            return Err(crate::test_error::TestError::Absent("a cubic Bezier"));
+        };
+        let progress = Positive::try_new(0.4)?;
+        let cut = curve.until_progress(progress)?;
+        let cut = cut.ok_or(crate::test_error::TestError::Absent("a cut"))?;
+        let whole = Easing::CubicBezier(curve);
+        for step in 0..=10 {
+            let along = Finite::try_new(f64::from(step) / 10.0)?;
+            let part = cut.easing.sample(along).0;
+            let expected = whole.sample(along * Finite::from(cut.time)).0;
+            assert_f64_within(part.get() * 0.4, expected.get(), BISECTION_ROUNDING);
+        }
+        let slope = whole.sample(Finite::from(cut.time)).1;
+        assert_f64_within(cut.slope.get(), slope.get(), BISECTION_ROUNDING);
         Ok(())
     }
 

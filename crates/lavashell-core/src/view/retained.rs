@@ -80,7 +80,6 @@ struct PaintKey {
     selectable: Vec<NodeId>,
     interaction: InteractionKey,
     starts: Vec<(NodeId, Point)>,
-    scrolls: Vec<(NodeId, Dp)>,
     leaving: Vec<NodeId>,
     crossed: Vec<(NodeId, Crossed)>,
     content_colors: ContentColors,
@@ -350,12 +349,6 @@ impl View {
                 window_focused: self.window_focused,
                 modal_root: self.routing.modal_root,
             },
-            scrolls: self
-                .scrolls
-                .iter()
-                .filter(|(id, _)| ids.contains(id))
-                .map(|(id, y)| (*id, *y))
-                .collect(),
             leaving: self
                 .painting
                 .sibling_orders

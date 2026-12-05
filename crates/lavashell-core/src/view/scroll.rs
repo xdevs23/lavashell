@@ -3,30 +3,64 @@ use super::View;
 use super::component::index_of;
 use super::input::InputRouting;
 use crate::geometry::{Axis, Point};
+use crate::platform::SCROLL_PHYSICS;
+use crate::preferences::{MOTION, MotionPreference};
 use crate::scene::tree::Clamp;
-use crate::scroll::{ScrollState, largest_offset};
+use crate::scroll::{EDGE_GRAVITY, Kinetics, ScrollState, Stretch, largest_offset};
 use crate::ui::{Node, NodeId};
-use crate::units::Dp;
+use crate::units::{Dp, DpPerSecond};
 use crate::view::layout::Layout;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn content_clamp(node: &Node, layout: &Layout) -> Option<Clamp> {
+pub(super) fn content_clamp(
+    node: &Node,
+    layout: &Layout,
+    state: Option<&ScrollState>,
+) -> Option<Clamp> {
     let axis = node.scroll_axis()?;
     let viewport = axis.length(layout.innermost_layer());
+    let stretch = (state.filter(|state| state.passes_edges()))
+        .and(Stretch::within(viewport))
+        .map_or(Dp::ZERO, Stretch::limit);
     Some(Clamp {
-        min: Dp::ZERO,
-        max: largest_offset(viewport, axis.length(layout.content)),
+        min: -stretch,
+        max: largest_offset(viewport, axis.length(layout.content)) + stretch,
         axis,
         scale: -1.0,
     })
 }
 
-pub(super) fn unclamped_offset(node: &Node, scrolls: &BTreeMap<NodeId, Dp>) -> Dp {
-    offset(node, scrolls, ScrollState::unclamped_offset)
-}
+#[derive(Default)]
+pub(super) struct HeldScrolls(BTreeMap<NodeId, ScrollState>);
 
-fn offset(node: &Node, scrolls: &BTreeMap<NodeId, Dp>, read: fn(&ScrollState) -> Dp) -> Dp {
-    (node.scroll_state()).map_or_else(|| scrolls.get(&node.id).copied().unwrap_or_default(), read)
+impl HeldScrolls {
+    pub fn of<'a>(&'a self, node: &'a Node) -> Option<&'a ScrollState> {
+        let axis = node.scroll_axis()?;
+        (node.scroll_state()).or_else(|| self.0.get(&node.id).filter(|held| held.axis() == axis))
+    }
+
+    pub fn holding<'a>(&'a mut self, node: &'a Node) -> Option<&'a ScrollState> {
+        let axis = node.scroll_axis()?;
+        if let Some(state) = node.scroll_state() {
+            return Some(state);
+        }
+        let held = (self.0.entry(node.id)).or_insert_with(|| ScrollState::new(axis));
+        if held.axis() != axis {
+            *held = ScrollState::new(axis);
+        }
+        Some(held)
+    }
+
+    pub fn forget(&mut self, gone: &BTreeSet<NodeId>) {
+        self.0.retain(|node, _| !gone.contains(node));
+    }
+
+    pub fn content_shift(&self, node: &Node, layout: &Layout) -> Point {
+        let state = self.of(node);
+        content_clamp(node, layout, state).map_or(Point::default(), |clamp| {
+            clamp.translation(state.map_or(Dp::ZERO, ScrollState::unclamped_offset))
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -65,10 +99,8 @@ impl View {
             if (node.scroll_axis())
                 .is_some_and(|scrolled| self.routing.wheel_scrolls(axis, scrolled))
             {
-                if let Some(state) = node.scroll_state() {
+                if let Some(state) = self.scrolls.of(node) {
                     state.scroll_by(delta);
-                } else {
-                    *self.scrolls.entry(node.id).or_default() += delta;
                 }
                 self.redraw = true;
                 return;
@@ -80,15 +112,25 @@ impl View {
         }
     }
 
+    pub(super) fn scroll_state(&self, index: usize) -> Option<&ScrollState> {
+        self.scrolls.of(&self.nodes[index])
+    }
+
     pub(super) fn scroll_offset(&self, index: usize) -> Dp {
-        offset(&self.nodes[index], &self.scrolls, ScrollState::offset)
+        self.scroll_state(index)
+            .map_or(Dp::ZERO, ScrollState::offset)
     }
 
     pub(super) fn scroll_viewport(&self, index: usize) -> Option<Dp> {
         let axis = self.nodes[index].scroll_axis()?;
         let geometry = self.accessibility.geometry.get(&self.nodes[index].id)?;
-        let scale = axis.factor(geometry.scale);
-        (scale > 0.0).then(|| axis.length(geometry.content.size()) / scale)
+        Some(axis.length(geometry.content.size()) / self.content_scale(index)?)
+    }
+
+    fn content_scale(&self, index: usize) -> Option<f64> {
+        let axis = self.nodes[index].scroll_axis()?;
+        let geometry = self.accessibility.geometry.get(&self.nodes[index].id)?;
+        Some(axis.factor(geometry.scale)).filter(|scale| *scale > 0.0)
     }
 
     pub(super) fn scroll_maximum(&self, index: usize) -> Option<Dp> {
@@ -101,31 +143,60 @@ impl View {
         let Some(maximum) = self.scroll_maximum(index).filter(|_| delta.is_finite()) else {
             return;
         };
-        let node = &self.nodes[index];
-        if let Some(state) = node.scroll_state() {
-            match style {
-                ScrollStyle::Jump => {
-                    state.jump_to((state.offset() + delta).clamp(Dp::ZERO, maximum));
-                }
-                ScrollStyle::Animated => state.scroll_by(delta),
+        let Some(state) = self.scroll_state(index) else {
+            return;
+        };
+        match style {
+            ScrollStyle::Jump => {
+                state.jump_to((state.offset() + delta).clamp(Dp::ZERO, maximum));
             }
-        } else {
-            let offset = self.scrolls.entry(node.id).or_default();
-            *offset = (*offset + delta).clamp(Dp::ZERO, maximum);
+            ScrollStyle::Animated => state.scroll_by(delta),
         }
     }
 
     pub(super) fn scroll_node_by_window(&mut self, index: usize, delta: Dp) {
-        let Some(axis) = self.nodes[index].scroll_axis() else {
-            return;
-        };
-        let Some(geometry) = self.accessibility.geometry.get(&self.nodes[index].id) else {
-            return;
-        };
-        let scale = axis.factor(geometry.scale);
-        if scale > 0.0 {
+        if let Some(scale) = self.content_scale(index) {
             self.scroll_node_by(index, delta / scale, ScrollStyle::Jump);
         }
+    }
+
+    pub(super) fn scroll_moves(&self, index: usize) -> bool {
+        self.scroll_state(index).is_some_and(ScrollState::is_moving)
+    }
+
+    pub(super) fn drag_scroll(&self, node: NodeId, window_delta: Dp) {
+        let kinetics = self.kinetics();
+        if let Some((state, scale)) = self.touched_scroll(node) {
+            state.drag_by(window_delta / scale, kinetics);
+        }
+    }
+
+    pub(super) fn release_scroll(&self, node: NodeId, window_velocity: DpPerSecond) {
+        let kinetics = self.kinetics();
+        if let Some((state, scale)) = self.touched_scroll(node) {
+            state.release(&self.motion, -window_velocity / scale, kinetics);
+        }
+    }
+
+    pub(super) fn arrest_scroll(&self, node: NodeId) {
+        let kinetics = self.kinetics();
+        let index = index_of(&self.nodes, node);
+        if let Some(state) = index.and_then(|index| self.scroll_state(index)) {
+            state.arrest(kinetics);
+        }
+    }
+
+    fn touched_scroll(&self, node: NodeId) -> Option<(&ScrollState, f64)> {
+        let index = index_of(&self.nodes, node)?;
+        Some((self.scroll_state(index)?, self.content_scale(index)?))
+    }
+
+    fn kinetics(&self) -> Option<Kinetics> {
+        if self.root_values.value(&MOTION).get() == MotionPreference::Reduced {
+            return None;
+        }
+        let gravity = self.density.get().to_dp(EDGE_GRAVITY);
+        Kinetics::new(self.root_values.value(&SCROLL_PHYSICS).get(), gravity)
     }
 }
 

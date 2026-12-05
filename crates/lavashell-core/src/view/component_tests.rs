@@ -7,7 +7,7 @@ use crate::reactive::State;
 use crate::scene::{Brush, DrawCommand, TextStyle};
 use crate::test_error::{Exactly, Required, TestResult};
 use crate::ui::{Modifier, TextFieldOptions};
-use crate::units::{Density, DpExt, VhExt, VwExt};
+use crate::units::{Density, Dp, DpExt, VhExt, VwExt};
 use lavashell_enum_values::FlagSet;
 use std::{cell::Cell, rc::Rc};
 use test_scene::{Scene, advance_with};

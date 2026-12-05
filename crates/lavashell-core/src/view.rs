@@ -88,9 +88,8 @@ use crate::shape::{Corners, DrawnRoundedRect, Radius};
 use crate::ui::{
     Gestures, InputModifiers, Memory, Node, NodeId, PointerKind, TouchId, Ui, ViewTag,
 };
-use crate::units::{Density, Dp};
+use crate::units::Density;
 use crate::window::{ResizeEdge, WINDOW, WindowGrab, WindowRegion};
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -375,7 +374,7 @@ pub struct View {
     painting: paint::PaintOutput,
     crossings: crossing::Crossings,
     followers: scroll_followers::ScrollFollowers,
-    scrolls: BTreeMap<NodeId, Dp>,
+    scrolls: scroll::HeldScrolls,
     window_focused: bool,
     redraw: bool,
     viewport_origin: Point,
@@ -417,7 +416,7 @@ impl View {
             painting: paint::PaintOutput::default(),
             crossings: crossing::Crossings::default(),
             followers: scroll_followers::ScrollFollowers::default(),
-            scrolls: BTreeMap::new(),
+            scrolls: scroll::HeldScrolls::default(),
             window_focused: true,
             redraw: true,
             viewport_origin: Point::default(),
