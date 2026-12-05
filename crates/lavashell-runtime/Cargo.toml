@@ -14,7 +14,6 @@ doctest = false
 
 [dependencies]
 accesskit.workspace = true
-env_logger.workspace = true
 inventory.workspace = true
 lavashell-actor.workspace = true
 lavashell-core.workspace = true
@@ -29,6 +28,9 @@ num-traits.workspace = true
 rustix = { workspace = true, features = ["event", "time"] }
 thiserror.workspace = true
 unicode-segmentation.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+env_logger.workspace = true
 
 [dev-dependencies]
 accesskit_consumer.workspace = true

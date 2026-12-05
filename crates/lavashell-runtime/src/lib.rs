@@ -20,6 +20,7 @@ mod layers;
 mod lifecycle;
 #[cfg(test)]
 mod locals_reader;
+#[cfg_attr(target_os = "android", path = "logging/aosp.rs")]
 mod logging;
 pub mod observers;
 mod output_records;
