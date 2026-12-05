@@ -43,6 +43,7 @@ members = [
     "crates/lavashell",
     "crates/lavashell-bevy",
     "crates/lavashell-lucide",
+    "crates/lavashell-lucide-generator",
     "crates/lavashell-test-fixtures",
     "crates/lavashell-test-platform",
     "crates/lavashell-build-script",
@@ -140,6 +141,7 @@ lavashell-wayland = { path = "crates/lavashell-wayland" }
 lavashell-aosp = { path = "crates/lavashell-aosp" }
 lavashell = { path = "crates/lavashell" }
 lavashell-lucide = { path = "crates/lavashell-lucide" }
+lavashell-lucide-generator = { path = "crates/lavashell-lucide-generator" }
 lavashell-test-fixtures = { path = "crates/lavashell-test-fixtures" }
 lavashell-test-platform = { path = "crates/lavashell-test-platform" }
 lavashell-build-script = { path = "crates/lavashell-build-script" }
@@ -222,6 +224,7 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
 skrifa = "=0.50.0"
 spdx = "=0.13.6"
+svgtypes = "=0.16.1"
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 toml = "=1.1.6"
@@ -240,7 +243,6 @@ unicode-segmentation = "=1.13.3"
 unidiff = { version = "=0.4.1", default-features = false }
 url = "=2.5.8"
 wgpu = { version = "=26.0.1", default-features = false }
-usvg = { version = "=0.48.1", default-features = false }
 wayland-backend = { version = "=0.3.17", features = ["client_system"] }
 wayland-scanner = "=0.31.11"
 winnow = "=1.0.4"

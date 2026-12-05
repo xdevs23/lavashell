@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[package]
+name = "lavashell-lucide-generator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+kurbo.workspace = true
+lavashell-build-script.workspace = true
+lavashell-enum-values.workspace = true
+proc-macro2.workspace = true
+quote.workspace = true
+roxmltree.workspace = true
+svgtypes.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+syn.workspace = true
+tempfile.workspace = true
