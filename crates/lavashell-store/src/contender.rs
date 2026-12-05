@@ -8,7 +8,6 @@ use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContenderRank {
-    Fallback,
     Standard,
     Preferred,
 }
@@ -16,9 +15,8 @@ pub enum ContenderRank {
 impl ContenderRank {
     const fn precedence(self) -> u8 {
         match self {
-            Self::Fallback => 0,
-            Self::Standard => 1,
-            Self::Preferred => 2,
+            Self::Standard => 0,
+            Self::Preferred => 1,
         }
     }
 }

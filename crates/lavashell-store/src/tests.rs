@@ -73,15 +73,14 @@ fn names_in_probe_order(registered: &[(&'static str, ContenderRank)]) -> Vec<&'s
 #[test]
 fn select_probes_contenders_by_rank_then_name_whatever_the_registration_order() {
     let registered = [
-        ("reference", ContenderRank::Fallback),
-        ("second", ContenderRank::Preferred),
-        ("first", ContenderRank::Preferred),
-        ("plain", ContenderRank::Standard),
+        ("second", ContenderRank::Standard),
+        ("preferred", ContenderRank::Preferred),
+        ("first", ContenderRank::Standard),
     ];
     let mut reversed = registered;
     reversed.reverse();
 
-    let expected = ["first", "second", "plain", "reference"];
+    let expected = ["preferred", "first", "second"];
     assert_eq!(names_in_probe_order(&registered), expected);
     assert_eq!(names_in_probe_order(&reversed), expected);
 }
@@ -89,7 +88,7 @@ fn select_probes_contenders_by_rank_then_name_whatever_the_registration_order() 
 #[test]
 fn select_returns_the_first_ready_contender_in_rank_order_with_the_failures_passed_over() {
     let contenders = contenders_scripted(&[
-        ("reference", ContenderRank::Fallback, ProbeOutcome::Ready(1)),
+        ("unprobed", ContenderRank::Standard, ProbeOutcome::Ready(1)),
         (
             "lost",
             ContenderRank::Preferred,
@@ -135,7 +134,7 @@ fn select_reports_every_failure_in_rank_order_and_no_unavailable_contender() {
     let contenders = contenders_scripted(&[
         (
             "lost",
-            ContenderRank::Fallback,
+            ContenderRank::Standard,
             ProbeOutcome::Failed("device lost"),
         ),
         (
@@ -174,7 +173,7 @@ fn select_fails_for_a_name_registered_twice_before_probing() {
     let contenders = contenders_scripted(&[
         ("twice", ContenderRank::Preferred, ProbeOutcome::Ready(1)),
         ("other", ContenderRank::Standard, ProbeOutcome::Ready(2)),
-        ("twice", ContenderRank::Fallback, ProbeOutcome::Ready(3)),
+        ("twice", ContenderRank::Standard, ProbeOutcome::Ready(3)),
     ]);
     let mut probed = Vec::new();
 

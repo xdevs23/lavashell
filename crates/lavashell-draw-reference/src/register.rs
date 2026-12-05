@@ -9,7 +9,7 @@ pub fn register(store: &mut Store) {
     register_backend::<dyn CanvasBackend<HostTarget>>(
         store,
         REFERENCE_BACKEND_NAME,
-        ContenderRank::Fallback,
+        ContenderRank::Standard,
         Arc::new(
             |registered, _offered| match ProgramLayer::registered_in(registered) {
                 Ok(programs) => ProbeOutcome::Ready(Box::new(ReferenceBackend::with_programs(

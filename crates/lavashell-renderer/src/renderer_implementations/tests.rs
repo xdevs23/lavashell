@@ -53,7 +53,7 @@ fn select_renderer_passes_over_a_failing_renderer_to_the_next_ready_one() {
     add_renderer::<Window>(
         &mut registered,
         "window",
-        ContenderRank::Fallback,
+        ContenderRank::Standard,
         Arc::new(WindowRenderer),
     );
     add_renderer::<Window>(
