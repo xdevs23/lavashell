@@ -14,7 +14,7 @@ mod registrations;
 
 pub use code::write_code;
 pub use identifiers::constant_identifier;
-pub use registrations::{RegistrationError, generate_registrations};
+pub use registrations::{RegistrationError, TargetCfgError, generate_registrations};
 
 #[derive(Debug, thiserror::Error)]
 pub enum BuildScriptError {

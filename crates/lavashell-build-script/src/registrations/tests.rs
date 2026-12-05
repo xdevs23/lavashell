@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use tempfile::TempDir;
+use test_configuration::Built;
 use toml::{Table, Value};
 
 #[derive(Debug, thiserror::Error)]
@@ -76,6 +77,29 @@ fn registering_names(registrations: &Registrations) -> Vec<&str> {
         .collect()
 }
 
+fn built_for(target_os: &'static str, family: &'static str, features: &[&'static str]) -> Built {
+    Built(BTreeMap::from([
+        ("target_os", vec![target_os]),
+        (family, vec![]),
+        ("feature", features.to_vec()),
+    ]))
+}
+
+fn linux() -> Built {
+    built_for("linux", "unix", &[])
+}
+
+fn windows() -> Built {
+    built_for("windows", "windows", &[])
+}
+
+fn registered_names<'a>(registrations: &'a Registrations, built: &Built) -> Vec<&'a str> {
+    (registrations.registering_crates.iter())
+        .filter(|registering| registering.is_built(built))
+        .map(|registering| registering.name.as_str())
+        .collect()
+}
+
 #[test]
 fn a_listed_crate_that_registers_gets_a_register_call() -> Result<(), TestError> {
     let root = workspace_with(&[
@@ -97,9 +121,9 @@ fn a_listed_crate_that_registers_gets_a_register_call() -> Result<(), TestError>
     ])?;
     let registrations = find_in(&root)?;
     assert_eq!(registering_names(&registrations), ["settings"]);
-    assert!(
-        (registrations.register_all().to_string())
-            .contains("settings :: register :: register (store) ;")
+    assert_eq!(
+        registrations.register_all(&linux()).to_string(),
+        "fn register_all (store : & mut lavashell_store :: Store) { settings :: register :: register (store) ; }"
     );
     Ok(())
 }
@@ -145,7 +169,7 @@ fn the_script_watches_the_manifests_it_reads_and_the_register_file_or_source_dir
 }
 
 #[test]
-fn the_register_call_of_an_optional_crate_compiles_only_with_a_feature_that_enables_it()
+fn an_optional_crate_is_registered_only_when_a_feature_that_enables_it_is_built()
 -> Result<(), TestError> {
     let root = workspace_with(&[
         TestCrate {
@@ -182,11 +206,13 @@ fn the_register_call_of_an_optional_crate_compiles_only_with_a_feature_that_enab
             ),
         ]),
     )?;
-    let register_all = find_in(&root)?.register_all().to_string();
-    assert!(register_all.contains(
-        "# [cfg (any (feature = \"desktop\" , feature = \"handheld\"))] settings :: register"
-    ));
-    assert!(register_all.contains("# [cfg (any (feature = \"fonts\"))] fonts :: register"));
+    let registrations = find_in(&root)?;
+    let registered =
+        |features| registered_names(&registrations, &built_for("linux", "unix", features));
+    assert_eq!(registered(&["desktop"]), ["settings"]);
+    assert_eq!(registered(&["handheld", "fonts"]), ["fonts", "settings"]);
+    assert_eq!(registered(&["tablet"]), Vec::<&str>::new());
+    assert_eq!(registered(&[]), Vec::<&str>::new());
     Ok(())
 }
 
@@ -224,7 +250,7 @@ fn workspace_with_fonts_for_targets(
 }
 
 #[test]
-fn the_call_that_registers_a_crate_listed_only_for_targets_compiles_only_for_those_targets()
+fn a_crate_listed_only_for_targets_is_registered_only_when_one_of_those_targets_is_built()
 -> Result<(), TestError> {
     let root = workspace_with_fonts_for_targets([
         (
@@ -233,19 +259,21 @@ fn the_call_that_registers_a_crate_listed_only_for_targets_compiles_only_for_tho
         ),
         ("cfg(unix)", &["desktop-fonts", "phone-fonts"][..]),
     ])?;
-    let register_all = find_in(&root)?.register_all().to_string();
-    assert!(register_all.contains("# [cfg (any (unix))] desktop_fonts :: register"));
-    assert!(register_all.contains("(store) ; fonts :: register"));
+    let registrations = find_in(&root)?;
+    assert_eq!(
+        registered_names(&registrations, &linux()),
+        ["desktop-fonts", "fonts", "phone-fonts"]
+    );
+    assert_eq!(registered_names(&registrations, &windows()), ["fonts"]);
     assert!(
-        register_all
-            .contains("# [cfg (any (target_os = \"android\" , unix))] phone_fonts :: register")
+        !(registrations.register_all(&linux()).to_string()).contains("cfg"),
+        "the conditions are decided while the build script runs"
     );
     Ok(())
 }
 
 #[test]
-fn the_call_that_registers_a_crate_listed_only_for_tests_compiles_only_into_tests()
--> Result<(), TestError> {
+fn a_crate_listed_only_for_tests_is_not_registered() -> Result<(), TestError> {
     let root = workspace_with_fonts_for_targets([])?;
     let listing = |name| nested_table([(name, nested_table([("workspace", true.into())]))]);
     write_manifest(
@@ -261,14 +289,14 @@ fn the_call_that_registers_a_crate_listed_only_for_tests_compiles_only_into_test
             ),
         ]),
     )?;
-    let register_all = find_in(&root)?.register_all().to_string();
-    assert!(register_all.contains("# [cfg (test)] # [cfg (any (unix))] desktop_fonts :: register"));
-    assert!(register_all.contains("(store) ; fonts :: register"));
+    let registrations = find_in(&root)?;
+    assert_eq!(registering_names(&registrations), ["fonts"]);
+    assert_eq!(registered_names(&registrations, &linux()), ["fonts"]);
     Ok(())
 }
 
 #[test]
-fn the_call_that_registers_a_crate_listed_for_targets_and_for_tests_compiles_for_both()
+fn a_crate_listed_for_a_target_and_for_tests_is_registered_only_for_that_target()
 -> Result<(), TestError> {
     let root = workspace_with_fonts_for_targets([])?;
     let listing = |name| nested_table([(name, nested_table([("workspace", true.into())]))]);
@@ -280,7 +308,7 @@ fn the_call_that_registers_a_crate_listed_for_targets_and_for_tests_compiles_for
                 "target",
                 nested_table([
                     (
-                        "cfg(target_os = \"android\")",
+                        "cfg(target_os = \"windows\")",
                         nested_table([("dependencies", listing("desktop-fonts"))]),
                     ),
                     (
@@ -291,13 +319,12 @@ fn the_call_that_registers_a_crate_listed_for_targets_and_for_tests_compiles_for
             ),
         ]),
     )?;
-    let register_all = find_in(&root)?.register_all().to_string();
-    assert!(
-        register_all.contains(
-            "# [cfg (any (any (target_os = \"android\") , all (test , any (unix))))] desktop_fonts :: register"
-        ),
-        "{register_all}"
+    let registrations = find_in(&root)?;
+    assert_eq!(
+        registered_names(&registrations, &windows()),
+        ["desktop-fonts", "fonts"]
     );
+    assert_eq!(registered_names(&registrations, &linux()), ["fonts"]);
     Ok(())
 }
 
@@ -308,7 +335,7 @@ fn a_registering_crate_listed_for_a_target_triple_fails_without_a_cfg_expression
         workspace_with_fonts_for_targets([("x86_64-unknown-linux-gnu", &["phone-fonts"][..])])?;
     assert!(matches!(
         find_in(&root),
-        Err(RegistrationError::TargetWithoutCfg { dependency, target, .. })
+        Err(RegistrationError::TargetCfg { dependency, target, source: TargetCfgError::NotCfg, .. })
             if dependency == "phone-fonts" && target == "x86_64-unknown-linux-gnu"
     ));
     Ok(())
@@ -319,13 +346,14 @@ fn a_target_key_that_is_not_valid_rust_fails_to_parse() -> Result<(), TestError>
     let root = workspace_with_fonts_for_targets([("cfg(unix", &["phone-fonts"][..])])?;
     assert!(matches!(
         find_in(&root),
-        Err(RegistrationError::ParseTargetCfg { dependency, .. }) if dependency == "phone-fonts"
+        Err(RegistrationError::TargetCfg { dependency, source: TargetCfgError::Parse(_), .. })
+            if dependency == "phone-fonts"
     ));
     Ok(())
 }
 
 #[test]
-fn the_call_that_registers_an_optional_crate_listed_for_a_target_needs_its_feature_and_target()
+fn an_optional_crate_listed_for_a_target_is_registered_only_with_its_feature_and_target()
 -> Result<(), TestError> {
     let root = workspace_with_fonts_for_targets([])?;
     let optional = nested_table([("workspace", true.into()), ("optional", true.into())]);
@@ -345,10 +373,16 @@ fn the_call_that_registers_an_optional_crate_listed_for_a_target_needs_its_featu
             ),
         ]),
     )?;
-    let register_all = find_in(&root)?.register_all().to_string();
-    assert!(register_all.contains(
-        "# [cfg (any (feature = \"desktop\"))] # [cfg (any (unix))] desktop_fonts :: register"
-    ));
+    let registrations = find_in(&root)?;
+    let registered = |target_os, family, features| {
+        registered_names(&registrations, &built_for(target_os, family, features))
+    };
+    assert_eq!(registered("linux", "unix", &["desktop"]), ["desktop-fonts"]);
+    assert_eq!(registered("linux", "unix", &[]), Vec::<&str>::new());
+    assert_eq!(
+        registered("windows", "windows", &["desktop"]),
+        Vec::<&str>::new()
+    );
     Ok(())
 }
 

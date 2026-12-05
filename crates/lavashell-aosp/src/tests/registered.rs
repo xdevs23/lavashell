@@ -3,11 +3,12 @@ use lavashell_draw_fonts::{FaceStyle, FontSet, SystemFonts};
 use lavashell_store::Store;
 use std::collections::BTreeMap;
 
-include!(concat!(env!("OUT_DIR"), "/registrations.rs"));
-
 pub(crate) fn registered_store() -> Store {
     let mut store = Store::default();
-    register_all(&mut store);
+    lavashell_draw_fonts_fontconfig::register::register(&mut store);
+    lavashell_draw_reference::register::register(&mut store);
+    lavashell_renderer::register::register(&mut store);
+    lavashell_renderer_vulkan::register::register(&mut store);
     store
 }
 

@@ -1421,7 +1421,6 @@
           "icu_locale_core",
           "jni",
           "lavashell-actor",
-          "lavashell-build-script",
           "lavashell-core",
           "lavashell-draw",
           "lavashell-draw-fonts",
@@ -1453,6 +1452,7 @@
           "proc-macro2",
           "quote",
           "serde",
+          "syn 3.0.6",
           "tempfile",
           "thiserror 2.0.21",
           "toml"

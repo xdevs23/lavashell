@@ -771,6 +771,7 @@
           "proc-macro2",
           "quote",
           "serde",
+          "syn 3.0.6",
           "tempfile",
           "thiserror",
           "toml"
@@ -2028,7 +2029,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "2132e3b3f8809405d23a3bc4df368890c7ec881998643c7f3f93b4b53bfc127d"
+      "registry": "d22d6002ee570ba9dbdfacef40995d4b94bce3bbc6cfca178858ff6e60bee3dc"
     }
   }
 }

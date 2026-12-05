@@ -1391,7 +1391,6 @@
           "icu_locale_core",
           "jni",
           "lavashell-actor",
-          "lavashell-build-script",
           "lavashell-core",
           "lavashell-draw",
           "lavashell-draw-fonts",
@@ -1423,6 +1422,7 @@
           "proc-macro2",
           "quote",
           "serde",
+          "syn 3.0.6",
           "tempfile",
           "thiserror 2.0.21",
           "toml"
@@ -3551,7 +3551,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "8b8db48793284c51c70774729b0fe43eee8e460066e8d4eb7432cfca2773cd7e"
+      "registry": "98f773e70cde155034261cb37f2f5ad0dbbe129b72d4259776619a875e84098c"
     }
   }
 }
