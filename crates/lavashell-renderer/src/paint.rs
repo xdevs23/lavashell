@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-mod configuration;
 mod scene_image;
 mod stream;
 #[cfg(test)]
@@ -18,7 +17,7 @@ use lavashell_core::scene::tree::Presented;
 use lavashell_core::surface::{PerSurface, SurfaceId};
 use lavashell_draw::{
     Clip, ClipShape, ClipSide, ExecutionPlan, FillRule, FramePlanner, FrameSession, LeafDraft,
-    PathData, PixelExtent, PixelRect, ProgramLayer,
+    PathData, PixelExtent, ProgramLayer,
 };
 use lavashell_store::Store;
 use std::sync::Arc;
@@ -50,7 +49,6 @@ pub struct Painter {
     pub(crate) packet_cache: crate::packet_cache::PacketCache,
     pub(crate) gpu_timing: crate::gpu_timing::GpuTiming,
     pub(crate) failures: Failures,
-    pub(crate) paint_configuration: configuration::Configuration,
 }
 
 impl Painter {
@@ -70,32 +68,15 @@ impl Painter {
             packet_cache: crate::packet_cache::PacketCache::new(),
             gpu_timing: crate::gpu_timing::GpuTiming::default(),
             failures,
-            paint_configuration: configuration::Configuration::default(),
         })
     }
 
-    pub fn configure_text(&mut self, configuration: TextConfiguration) {
-        if self.text.configure(configuration) {
-            self.invalidate_paint_configuration();
-        }
-    }
-
-    #[must_use]
-    pub const fn text_configuration(&self) -> TextConfiguration {
-        self.text.configuration()
-    }
-
     pub fn retire_gpu_resources(&mut self) {
-        self.paint_configuration.clear();
         self.clear_packet_cache();
     }
 
     pub fn forget_surface(&mut self, surface: SurfaceId) {
-        let per_surface: [&mut dyn PerSurface; 2] =
-            [&mut self.gpu_timing, &mut self.paint_configuration];
-        for state in per_surface {
-            state.forget_surface(surface);
-        }
+        self.gpu_timing.forget_surface(surface);
         self.packet_cache.forget_surface(surface);
         self.text.forget_surface(surface);
     }
@@ -110,12 +91,8 @@ impl Painter {
         let dp_to_output =
             crate::bridge::transform(frame.dp_to_output).map_err(Error::OutputTransform)?;
         let clear = crate::bridge::working_color(frame.clear).map_err(Error::ClearColor)?;
-        let repainted = if self.paint_configuration.needs_reconstruction(frame.surface) {
-            Some(PixelRect::from_extent(frame.extent))
-        } else {
-            crate::damage::repainted_pixels(frame.damage, dp_to_output, frame.extent)
-                .map_err(Error::Damage)?
-        };
+        let repainted = crate::damage::repainted_pixels(frame.damage, dp_to_output, frame.extent)
+            .map_err(Error::Damage)?;
         let recorder = LeafRecorder {
             surface: frame.surface,
             failures: &self.failures,
@@ -164,7 +141,6 @@ impl Painter {
             .map_err(Error::Plan)?;
         self.packet_cache.stats.damaged_pixels +=
             crate::damage::pixel_count(plan.scissor(), frame.extent);
-        self.paint_configuration.painted(frame.surface);
         Ok(())
     }
 }

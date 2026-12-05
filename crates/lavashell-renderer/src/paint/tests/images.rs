@@ -4,7 +4,7 @@ use crate::DrawFailure;
 use crate::test_surfaces::TestSurface;
 use lavashell_draw::{
     ImageBrush, ImageHandle, ImageId, ImageSampling, ImageSource, LARGEST_FRAMEBUFFER_PX,
-    WorkingColor, WorkingImage,
+    PixelRect, WorkingColor, WorkingImage,
 };
 use lavashell_draw_image::{EncodedImage, LargestImage};
 use lavashell_draw_reference::{PngWriteError, encode_png};

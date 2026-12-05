@@ -2461,6 +2461,7 @@
           "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",
+          "lavashell-draw-reference",
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",

@@ -150,10 +150,10 @@ fn text_without_fractional_positioning_paints_alike_a_quarter_pixel_apart() -> R
     let fonts = test_font()?;
     let style = probe_style_at(Sp::new(20.0));
     let on_whole_pixels = |x: f64| -> Result<Screen, TestError> {
-        let mut screen = Screen::showing_text(&fonts, 80, 40)?;
-        (screen.painter).configure_text(TextConfiguration {
+        let whole_pixels = TextConfiguration {
             positioning: GlyphPositioning::WholePixel,
-        });
+        };
+        let mut screen = Screen::showing_text_as(&fonts, whole_pixels, 80, 40)?;
         let line = rect(x, 2.0, 70.0, 30.0);
         screen.paint_all(&tree([leaf(1, None, vec![text(line, &style)])?])?)?;
         Ok(screen)
@@ -256,33 +256,5 @@ fn a_partial_repaint_of_clipped_text_matches_a_full_repaint() -> Result<(), Test
     let mut fresh = Screen::showing_text(&fonts, 80, 40)?;
     fresh.paint_all(&scene(9.5)?)?;
     assert_eq!(repainted.pixels(), fresh.pixels());
-    Ok(())
-}
-
-#[test]
-fn a_text_policy_change_records_a_retained_text_leaf_again() -> Result<(), TestError> {
-    let fonts = test_font()?;
-    let style = probe_style_at(Sp::new(20.0));
-    let scene = tree([leaf(
-        1,
-        None,
-        vec![text(rect(2.0, 2.0, 70.0, 30.0), &style)],
-    )?])?;
-    let mut screen = Screen::showing_text(&fonts, 80, 40)?;
-    screen.paint_all(&scene)?;
-    screen.paint_all(&scene)?;
-    let stats = screen.painter.render_stats();
-    assert_eq!((stats.cache_misses, stats.cache_hits), (1, 1));
-    (screen.painter).configure_text(TextConfiguration {
-        positioning: GlyphPositioning::WholePixel,
-    });
-    screen.paint_all(&scene)?;
-    assert_eq!(screen.painter.render_stats().cache_misses, 2);
-    let mut fresh = Screen::showing_text(&fonts, 80, 40)?;
-    (fresh.painter).configure_text(TextConfiguration {
-        positioning: GlyphPositioning::WholePixel,
-    });
-    fresh.paint_all(&scene)?;
-    assert_eq!(screen.pixels(), fresh.pixels());
     Ok(())
 }

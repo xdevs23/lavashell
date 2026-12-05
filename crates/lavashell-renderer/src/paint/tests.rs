@@ -66,11 +66,21 @@ impl Screen {
         register: impl FnOnce(&mut Store) -> Result<(), TestError>,
     ) -> Result<Self, TestError> {
         let fonts = crate::test_font::no_system_fonts();
-        Self::built(width, height, dp_to_output, &fonts, register)
+        let text = TextConfiguration::QUARTER_PIXEL;
+        Self::built(width, height, dp_to_output, &fonts, text, register)
     }
 
     fn showing_text(fonts: &Fonts, width: u32, height: u32) -> Result<Self, TestError> {
-        Self::built(width, height, Affine::IDENTITY, fonts, |_| Ok(()))
+        Self::showing_text_as(fonts, TextConfiguration::QUARTER_PIXEL, width, height)
+    }
+
+    fn showing_text_as(
+        fonts: &Fonts,
+        text: TextConfiguration,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, TestError> {
+        Self::built(width, height, Affine::IDENTITY, fonts, text, |_| Ok(()))
     }
 
     fn built(
@@ -78,17 +88,14 @@ impl Screen {
         height: u32,
         dp_to_output: Affine,
         fonts: &Fonts,
+        text: TextConfiguration,
         register: impl FnOnce(&mut Store) -> Result<(), TestError>,
     ) -> Result<Self, TestError> {
         let extent = PixelExtent::new(width, height)?;
         let mut registered = Store::default();
         crate::register::register(&mut registered);
         register(&mut registered)?;
-        let painter = Painter::new(
-            &registered,
-            fonts,
-            crate::text::TextConfiguration::QUARTER_PIXEL,
-        )?;
+        let painter = Painter::new(&registered, fonts, text)?;
         let programs = ProgramLayer::registered_in(&registered)?;
         Ok(Self {
             painter,

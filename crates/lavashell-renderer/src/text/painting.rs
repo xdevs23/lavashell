@@ -41,16 +41,6 @@ impl TextPainting {
         })
     }
 
-    pub const fn configuration(&self) -> TextConfiguration {
-        self.configuration
-    }
-
-    pub fn configure(&mut self, configuration: TextConfiguration) -> bool {
-        let changed = self.configuration != configuration;
-        self.configuration = configuration;
-        changed
-    }
-
     pub fn start_frame(&self, surface: SurfaceId) {
         self.shaper.borrow_mut().start_frame(surface);
         self.faces.start_frame();
