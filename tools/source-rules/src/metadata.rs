@@ -243,14 +243,6 @@ impl ExternPreludes {
     }
 }
 
-impl FromIterator<(PathBuf, BTreeMap<String, PathBuf>)> for ExternPreludes {
-    fn from_iter<Preludes: IntoIterator<Item = (PathBuf, BTreeMap<String, PathBuf>)>>(
-        preludes: Preludes,
-    ) -> Self {
-        Self(preludes.into_iter().collect())
-    }
-}
-
 fn extern_prelude(
     manifest: &Path,
     crates: impl IntoIterator<Item = (String, PathBuf)>,

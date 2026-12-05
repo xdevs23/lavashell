@@ -3,9 +3,8 @@ use crate::checks::{parse_rust_files, rust_report};
 use crate::crate_manifests::crate_report;
 use crate::error::Error;
 use crate::findings::{Report, Rule};
-use crate::metadata::nested_workspace_directories;
-use crate::repository_files::read_repository_files;
-use std::collections::BTreeMap;
+use crate::metadata::{Workspace, Workspaces, nested_workspace_directories};
+use crate::repository_files::{RepositoryFile, read_repository_files};
 use std::path::{Path, PathBuf, StripPrefixError};
 
 mod calloop_errors;
@@ -39,26 +38,41 @@ pub(super) enum Failure {
 }
 
 fn findings(files: &[(&str, &str)]) -> Result<Vec<(String, Option<usize>, Rule)>, Failure> {
-    findings_with_libraries(files, &[])
-}
-
-fn findings_with_libraries(
-    files: &[(&str, &str)],
-    libraries: &[(&str, &str)],
-) -> Result<Vec<(String, Option<usize>, Rule)>, Failure> {
     findings_of(files, |root| {
-        let prelude: BTreeMap<String, PathBuf> = (libraries.iter())
-            .map(|(name, path)| ((*name).to_owned(), root.join(path)))
-            .collect();
-        let extern_preludes = (files.iter())
-            .map(|(path, _)| (root.join(path), prelude.clone()))
-            .collect();
-        rust_report(
-            &parse_rust_files(&read_repository_files(root)?)?,
+        rust_report_without_packages(
+            &read_repository_files(root)?,
+            root,
             &[root.join(files[0].0)],
-            &extern_preludes,
         )
     })
+}
+
+pub(super) fn rust_report_without_packages(
+    files: &[RepositoryFile],
+    root: &Path,
+    crate_roots: &[PathBuf],
+) -> Result<Report, Error> {
+    let without_packages = Workspace {
+        workspace_root: root.to_owned(),
+        packages: Vec::new(),
+    };
+    rust_report(
+        &parse_rust_files(files)?,
+        crate_roots,
+        &Workspaces::read(&without_packages, &[])?.extern_preludes()?,
+    )
+}
+
+pub(super) fn rust_report_of_every_workspace(root: &Path) -> Result<Report, Error> {
+    let files = read_repository_files(root)?;
+    let nested_directories = nested_workspace_directories(&files, root)?;
+    let root_workspace = Workspace::read(root)?;
+    let workspaces = Workspaces::read(&root_workspace, &nested_directories)?;
+    rust_report(
+        &parse_rust_files(&files)?,
+        &workspaces.crate_roots(),
+        &workspaces.extern_preludes()?,
+    )
 }
 
 pub(super) const CARGO_WORKSPACES: &str = "nix/cargo-workspaces.toml";

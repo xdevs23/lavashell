@@ -26,3 +26,10 @@ pub fn evaluate<Arguments: Serialize, Value: DeserializeOwned>(
     Ok(NixEvaluator::from_environment()?
         .evaluate(&Path::new(EXPRESSIONS).join(expression), &input)?)
 }
+
+#[derive(Serialize)]
+pub struct NoArguments {}
+
+pub fn nixpkgs() -> Result<PathBuf, FixtureError> {
+    evaluate("nixpkgs.nix", &NoArguments {})
+}

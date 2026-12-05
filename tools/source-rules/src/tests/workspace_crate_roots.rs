@@ -1,27 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Failure, findings_of};
-use crate::checks::{parse_rust_files, rust_report};
-use crate::error::Error;
-use crate::findings::{Report, Rule};
-use crate::metadata::{Workspace, Workspaces, nested_workspace_directories};
-use crate::repository_files::read_repository_files;
-use std::path::Path;
+use super::{Failure, findings_of, rust_report_of_every_workspace};
+use crate::findings::Rule;
 
 const WORKSPACE: &str = "[workspace]\nmembers = [\"member\"]\nresolver = \"3\"\n";
 
 const MEMBER: &str = "[package]\nname = \"member\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
-
-fn rust_report_of_every_workspace(root: &Path) -> Result<Report, Error> {
-    let files = read_repository_files(root)?;
-    let nested_directories = nested_workspace_directories(&files, root)?;
-    let root_workspace = Workspace::read(root)?;
-    let workspaces = Workspaces::read(&root_workspace, &nested_directories)?;
-    rust_report(
-        &parse_rust_files(&files)?,
-        &workspaces.crate_roots(),
-        &workspaces.extern_preludes()?,
-    )
-}
 
 #[test]
 fn a_crate_root_of_a_nested_workspace_follows_the_rust_rules() -> Result<(), Failure> {

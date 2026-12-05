@@ -62,10 +62,13 @@ pub fn copy_repository(destination: &Path) -> Result<(), FixtureError> {
     let root = repository_root()?;
     let contract = projection_contract()?;
     fs::create_dir(destination)?;
+    let source_files = &contract.source_files;
+    let sources =
+        (source_files.every_package.iter()).chain(source_files.by_member.values().flatten());
     for name in COPIED_FILES
         .iter()
         .copied()
-        .chain(contract.source_files.all().map(String::as_str))
+        .chain(sources.map(String::as_str))
     {
         create_parent(&destination.join(name), destination)?;
         copy_file(&root.join(name), &destination.join(name))?;

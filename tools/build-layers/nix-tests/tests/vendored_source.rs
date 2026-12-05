@@ -2,11 +2,10 @@
 #![forbid(unsafe_code)]
 
 use lavashell_command_output::json::successful_output;
-use lavashell_command_output::nix::NixEvaluator;
-use lavashell_nix_tests::evaluation::evaluate;
+use lavashell_nix_tests::evaluation::{NoArguments, evaluate, nixpkgs};
 use lavashell_nix_tests::fixture_error::FixtureError;
 use lavashell_nix_tests::toml_files::read_toml;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -17,9 +16,6 @@ const HARNESS: &str = concat!(
 );
 const HOOK: &str = "pkgs/build-support/rust/hooks/cargo-setup-hook.sh";
 const CARGO_CONFIGURATION: &str = ".cargo/config.toml";
-
-#[derive(Serialize)]
-struct NoArguments {}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,7 +38,7 @@ fn cargo_reads_the_vendored_crates_where_the_unpack_phase_left_them() -> Result<
     let hook = hooks.path().join("cargo-setup-hook.sh");
     fs::write(
         &hook,
-        fs::read_to_string(NixEvaluator::from_environment()?.nixpkgs().join(HOOK))?
+        fs::read_to_string(nixpkgs()?.join(HOOK))?
             .replace("@defaultConfig@", "/dev/null")
             .replace("@cargoConfig@", ""),
     )?;

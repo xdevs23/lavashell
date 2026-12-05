@@ -24,14 +24,6 @@ pub struct SourceFiles {
     pub by_member: BTreeMap<String, Vec<String>>,
 }
 
-impl SourceFiles {
-    pub fn all(&self) -> impl Iterator<Item = &String> {
-        self.every_package
-            .iter()
-            .chain(self.by_member.values().flatten())
-    }
-}
-
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StubLayout {

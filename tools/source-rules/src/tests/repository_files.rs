@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Failure, findings_of};
-use crate::checks::{parse_rust_files, rust_report};
+use super::{Failure, findings_of, rust_report_without_packages};
 use crate::comments::comment_report;
 use crate::documents::document_report;
 use crate::error::Error;
@@ -14,11 +13,7 @@ fn repository_findings(
     findings_of(files, |root| {
         let files = read_repository_files(root)?;
         let reports = [
-            rust_report(
-                &parse_rust_files(&files)?,
-                &[],
-                &std::iter::empty().collect(),
-            )?,
+            rust_report_without_packages(&files, root, &[])?,
             unknown_kind_report(&files),
             python_place_report(&files, &root.join(PYTHON_DIRECTORY)),
             comment_report(&files)?,

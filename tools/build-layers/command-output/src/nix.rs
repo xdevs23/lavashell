@@ -40,11 +40,6 @@ impl NixEvaluator {
         })
     }
 
-    #[must_use]
-    pub fn nixpkgs(&self) -> &Path {
-        &self.nixpkgs
-    }
-
     pub fn evaluate<Arguments: Serialize, Value: DeserializeOwned>(
         &self,
         file: &Path,

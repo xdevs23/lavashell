@@ -2,8 +2,7 @@
 #![forbid(unsafe_code)]
 
 use lavashell_command_output::json::successful_output;
-use lavashell_command_output::nix::NixEvaluator;
-use lavashell_nix_tests::evaluation::evaluate;
+use lavashell_nix_tests::evaluation::{evaluate, nixpkgs};
 use lavashell_nix_tests::fixture_error::FixtureError;
 use lavashell_nix_tests::repository::copy_repository;
 use serde::{Deserialize, Serialize};
@@ -99,7 +98,7 @@ impl HookDirectory {
     fn new() -> Result<Self, FixtureError> {
         let phases = recorded_phases()?;
         let directory = tempfile::tempdir()?;
-        let hooks = NixEvaluator::from_environment()?.nixpkgs().join(HOOKS);
+        let hooks = nixpkgs()?.join(HOOKS);
         for (source, destination) in [
             ("cargo-build-hook.sh", "build-hook.sh"),
             ("cargo-install-hook.sh", "install-hook.sh"),

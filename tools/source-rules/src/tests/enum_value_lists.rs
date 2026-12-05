@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Failure, findings, findings_with_libraries, safe};
+use super::{Failure, findings, findings_of, rust_report_of_every_workspace, safe};
 use crate::error::Error;
 use crate::findings::Rule;
 
@@ -64,11 +64,27 @@ fn a_full_list_is_reported_only_for_an_enum_of_a_repository_crate() -> Result<()
         "fn run() { let _edges = [Edge::Top, Edge::Bottom]; }\n",
         "fn other() { use other_crate::Edge; let _edges = [Edge::Top, Edge::Bottom]; }\n",
     ));
+    let files = [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"core\", \"shell\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "core/Cargo.toml",
+            "[package]\nname = \"edge-core\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("core/src/lib.rs", &core),
+        (
+            "shell/Cargo.toml",
+            concat!(
+                "[package]\nname = \"shell\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[dependencies]\nedge-core = { path = \"../core\" }\n",
+            ),
+        ),
+        ("shell/src/lib.rs", &shell),
+    ];
     assert_eq!(
-        findings_with_libraries(
-            &[("core/src/lib.rs", &core), ("shell/src/lib.rs", &shell)],
-            &[("edge_core", "core/src/lib.rs")],
-        )?,
+        findings_of(&files, rust_report_of_every_workspace)?,
         [hand_written("shell/src/lib.rs", 3, "Edge")]
     );
     Ok(())
