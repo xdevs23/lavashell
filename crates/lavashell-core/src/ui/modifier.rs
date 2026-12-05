@@ -206,8 +206,8 @@ impl Modifier {
         })
     }
 
-    pub fn border(self, color: Color, width: Dp, corners: impl Into<Corners>) -> Self {
-        let stroke = Stroke::new(color, width);
+    pub fn border(self, brush: impl Into<Brush>, width: Dp, corners: impl Into<Corners>) -> Self {
+        let stroke = Stroke::new(brush, width);
         self.checked(ModifierValue::BorderWidth, stroke, |stroke| {
             ModifierElement::Border {
                 stroke,
@@ -253,8 +253,14 @@ impl Modifier {
         })
     }
 
-    pub fn outline(self, color: Color, width: Dp, corners: impl Into<Corners>, offset: Dp) -> Self {
-        let stroke = Stroke::new(color, width);
+    pub fn outline(
+        self,
+        brush: impl Into<Brush>,
+        width: Dp,
+        corners: impl Into<Corners>,
+        offset: Dp,
+    ) -> Self {
+        let stroke = Stroke::new(brush, width);
         self.checked(ModifierValue::OutlineWidth, stroke, |stroke| {
             ModifierElement::Outline {
                 stroke: stroke.placement(BorderPlacement::Outside),

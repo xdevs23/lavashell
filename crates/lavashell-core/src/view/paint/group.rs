@@ -32,14 +32,14 @@ impl Playback {
 pub(in crate::view) struct Unwind(Vec<Closing>);
 
 enum Closing {
-    Command(DrawCommand),
+    Command(Box<DrawCommand>),
     Scope,
     Group(OpenGroup),
 }
 
 impl Unwind {
     pub fn push(&mut self, command: DrawCommand) {
-        self.0.push(Closing::Command(command));
+        self.0.push(Closing::Command(Box::new(command)));
     }
 
     pub fn scope(&mut self, canvas: &mut Canvas, scope: ScopeKind) {
@@ -54,7 +54,11 @@ impl Unwind {
 
 impl Extend<DrawCommand> for Unwind {
     fn extend<I: IntoIterator<Item = DrawCommand>>(&mut self, commands: I) {
-        self.0.extend(commands.into_iter().map(Closing::Command));
+        self.0.extend(
+            commands
+                .into_iter()
+                .map(|command| Closing::Command(Box::new(command))),
+        );
     }
 }
 
@@ -125,7 +129,7 @@ impl View {
     pub(in crate::view) fn unwind(&mut self, mut unwind: Unwind) {
         for closing in unwind.0.drain(..).rev() {
             match closing {
-                Closing::Command(command) => self.painting.canvas.push(command),
+                Closing::Command(command) => self.painting.canvas.push(*command),
                 Closing::Scope => self.painting.canvas.close(),
                 Closing::Group(open) => self.close_group(open),
             }

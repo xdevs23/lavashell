@@ -62,7 +62,7 @@ impl Composite for Material {
 
 composite_fields! {
     pub struct StrokeParts {
-        color: ColorIn,
+        brush: Interpolated<Brush>,
         width: NonNegativeDp,
     }
 }
@@ -72,24 +72,25 @@ impl Composite for Interpolated<Stroke> {
 
     fn parts(&self) -> StrokeParts {
         StrokeParts {
-            color: self.in_space(self.value.color),
+            brush: self.with_value(self.value.brush.clone()),
             width: self.value.width,
         }
     }
 
     fn with_parts(&self, parts: StrokeParts) -> Self {
         self.with_value(Stroke {
-            color: parts.color.color,
+            brush: parts.brush.value,
             width: parts.width,
-            ..self.value
+            placement: self.value.placement,
         })
     }
 }
 
 impl Fading for Interpolated<Stroke> {
     fn faded(&self) -> Self {
+        let parts = self.parts();
         self.with_parts(StrokeParts {
-            color: self.in_space(transparent(self.value.color)),
+            brush: parts.brush.faded(),
             width: NonNegativeDp::ZERO,
         })
     }
@@ -217,7 +218,7 @@ impl Composite for Interpolated<Material> {
             fill: self.with_value(material.fill.clone()),
             shading: material.shading.clone().map(|brush| self.with_value(brush)),
             backdrop: material.backdrop,
-            border: material.border.map(|stroke| self.with_value(stroke)),
+            border: (material.border.clone()).map(|stroke| self.with_value(stroke)),
             outer: shadows(false),
             inset: shadows(true),
         }

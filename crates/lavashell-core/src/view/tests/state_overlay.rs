@@ -322,7 +322,7 @@ fn the_focus_ring_of_a_card_paints_above_its_overlay() -> TestResult {
     const RING: Color = Color::WHITE;
     let style = InteractionStyle {
         focus: Some(BorderStyle {
-            color: RING,
+            brush: RING.into(),
             width: crate::constant!(NonNegativeDp::try_new(Dp::new(3.0))),
             radius: CORNERS,
         }),
@@ -346,7 +346,7 @@ fn the_focus_ring_of_a_card_paints_above_its_overlay() -> TestResult {
     });
     let ring = (commands.iter()).position(|command| {
         matches!(command, DrawCommand::Stroke { shape, stroke }
-            if shape.bounds() == card && stroke.color == RING)
+            if shape.bounds() == card && stroke.brush == Brush::Solid(RING))
     });
     let (overlay, ring) = (
         overlay.required("the overlay")?,

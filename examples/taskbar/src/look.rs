@@ -10,6 +10,7 @@ const ON_ACCENT: Color = Color::oklch(0.99, 0.004, 255.0);
 const RING: Color = Color::oklch(0.88, 0.11, 205.0);
 const DARK_TINT: Color = Color::oklch(0.26, 0.035, 262.0);
 const LIGHT_TINT: Color = Color::oklch(0.66, 0.07, 228.0);
+const HAIRLINE: NonNegativeDp = constant!(NonNegativeDp::try_new(Dp::new(1.0)));
 pub const ICON_SIZE: Dp = Dp::new(22.0);
 pub const BUTTON_PADDING: Dp = Dp::new(13.0);
 pub const BUTTON_HEIGHT: Dp = Dp::new(ICON_SIZE.get() + 2.0 * BUTTON_PADDING.get());
@@ -44,10 +45,7 @@ pub fn glass(scheme: ColorScheme) -> Material {
     let tint = scheme.select(DARK_TINT, LIGHT_TINT);
     Material::new(tint.with_alpha(0.32))
         .backdrop(constant!(Backdrop::glass(Dp::new(4.0), LENS)))
-        .border(constant!(Stroke::new(
-            Color::WHITE.with_alpha(0.22),
-            Dp::new(1.0)
-        )))
+        .border(Stroke::solid(Color::WHITE.with_alpha(0.22), HAIRLINE))
         .shadow(constant!(Shadow::new(
             Color::oklch(0.1, 0.02, 265.0).with_alpha(0.5),
             Dp::new(16.0),
@@ -107,7 +105,7 @@ fn common(state: InteractionState) -> InteractionAppearance {
 fn ring(visible: bool, radius: Dp) -> BorderStyle {
     if visible {
         BorderStyle {
-            color: RING,
+            brush: RING.into(),
             width: constant!(NonNegativeDp::try_new(Dp::new(2.0))),
             radius,
         }
@@ -137,10 +135,7 @@ fn lit(selected: bool, accent: Color, appearance: InteractionAppearance) -> Inte
     let shine = Gradient::new(kind, stops);
     let material = Material::new(accent)
         .shading(shine)
-        .border(constant!(Stroke::new(
-            Color::WHITE.with_alpha(0.28),
-            Dp::new(1.0)
-        )))
+        .border(Stroke::solid(Color::WHITE.with_alpha(0.28), HAIRLINE))
         .shadow(Shadow {
             color: accent.with_alpha(0.5),
             ..GLOW

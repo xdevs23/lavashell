@@ -23,7 +23,7 @@ fn tooltip_style() -> InteractionStyle {
         text: TextStyle::new("sans-serif", 10.sp(), Color::WHITE),
         background: Color::TRANSPARENT,
         border: BorderStyle {
-            color: Color::WHITE,
+            brush: Color::WHITE.into(),
             width: NonNegativeDp::ZERO,
             radius: 4.dp(),
         },

@@ -272,10 +272,10 @@ fn vertical([top, bottom]: [Color; 2], height: Dp) -> Brush {
     .into()
 }
 
-const EDGE: Stroke = constant!(Stroke::new(Color::TRANSPARENT, Dp::new(1.0)));
+const EDGE_WIDTH: NonNegativeDp = constant!(NonNegativeDp::try_new(Dp::new(1.0)));
 
 fn edge(color: Color) -> Stroke {
-    Stroke { color, ..EDGE }
+    Stroke::solid(color, EDGE_WIDTH)
 }
 
 fn colored(shadow: Shadow, color: Color) -> Shadow {

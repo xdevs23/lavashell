@@ -31,9 +31,9 @@ impl MaterialCommands {
                 shape: shape.clone(),
                 brush: brush.clone().translated(origin),
             });
-        let border = material.border.map(|stroke| DrawCommand::Stroke {
+        let border = (material.border.clone()).map(|stroke| DrawCommand::Stroke {
             shape: shape.clone(),
-            stroke,
+            stroke: stroke.translated(origin),
         });
         Self {
             below: shadows(false).chain(backdrop).chain(fills).collect(),

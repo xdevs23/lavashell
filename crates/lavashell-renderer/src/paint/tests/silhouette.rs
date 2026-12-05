@@ -311,7 +311,7 @@ fn strokes_and_shadows_follow_the_outline_of_the_hole() -> Result<(), TestError>
     let shape = card().minus(pill(Rect::new(30.dp(), 14.dp(), 36.dp(), 20.dp())));
     let stroke = Stroke::new(Color::WHITE, 2.dp())?.placement(BorderPlacement::Center);
     let outline = shape.clone();
-    let stroked = drawn(move |d| d.stroke(outline.clone(), stroke))?;
+    let stroked = drawn(move |d| d.stroke(outline.clone(), stroke.clone()))?;
     let shadow = Shadow::new(Color::WHITE, 0.dp(), Point::new(0.dp(), 0.dp()))?.spread(3.dp())?;
     let shadowed = drawn(move |d| d.shadow(shape.clone(), shadow))?;
     assert!(alpha(&stroked, 27, MIDDLE_ROW) < f64::EPSILON);
@@ -333,7 +333,7 @@ fn strokes_and_shadows_leave_out_a_hole_past_the_edge_of_the_card() -> Result<()
     let shape = card().minus(pill(Rect::new(-20.dp(), -10.dp(), 50.dp(), 30.dp())));
     let stroke = Stroke::new(Color::WHITE, 2.dp())?.placement(BorderPlacement::Center);
     let outline = shape.clone();
-    let stroked = drawn(move |d| d.stroke(outline.clone(), stroke))?;
+    let stroked = drawn(move |d| d.stroke(outline.clone(), stroke.clone()))?;
     let shadow = Shadow::new(Color::WHITE, 0.dp(), Point::new(0.dp(), 0.dp()))?.spread(3.dp())?;
     let shadowed = drawn(move |d| d.shadow(shape.clone(), shadow))?;
     assert!(alpha(&stroked, 20, 19) > 0.5, "the hole inside the card");

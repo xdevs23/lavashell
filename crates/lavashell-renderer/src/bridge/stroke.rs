@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::brush::paint;
 use super::silhouette::{Silhouette, outline_stroke};
-use super::{BridgeError, Recording, rounded_rect, working_color};
+use super::{BridgeError, Recording, rounded_rect};
 use lavashell_core::prelude::{BorderPlacement, Dp, Stroke};
 use lavashell_core::shape::{RoundedRect, Shape};
 use lavashell_draw::{ClipSide, LeafDraft, Paint, PositiveScalar};
@@ -9,10 +10,12 @@ use std::ops::Range;
 pub(super) fn record(
     recording: &Recording<'_>,
     shape: &Shape,
-    stroke: Stroke,
+    stroke: &Stroke,
     leaf: &mut LeafDraft,
 ) -> Result<(), BridgeError> {
-    let paint = Paint::solid(working_color(stroke.color)?);
+    let Some(paint) = paint(&stroke.brush)? else {
+        return Ok(());
+    };
     let Range { start, end } = stroke.distances();
     match shape {
         Shape::Rounded(shape) => fill_between(shape.outset(end), shape.outset(start), paint, leaf),
@@ -25,7 +28,7 @@ pub(super) fn record(
 fn along_outline(
     recording: &Recording<'_>,
     shape: &Shape,
-    stroke: Stroke,
+    stroke: &Stroke,
     paint: Paint,
     leaf: &mut LeafDraft,
 ) -> Result<(), BridgeError> {

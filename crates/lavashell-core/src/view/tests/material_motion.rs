@@ -9,6 +9,7 @@ use crate::preferences::{MOTION, MotionPreference};
 use crate::scene::{Brush, DrawCommand, Transform};
 use crate::shape::RoundedRect;
 use crate::style::{InteractionAppearance, StateStyles};
+use crate::units::NonNegativeDp;
 use crate::view::test_scene::replay;
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -51,10 +52,14 @@ fn resizing_view(wide: &State<bool>) -> View {
     let wide = wide.clone();
     View::new(crate::platform::fixture::facts(), move |ui| {
         let (width, color, corners, border) = if wide.get() {
-            let border = crate::constant!(Stroke::new(VIOLET, Dp::new(4.0)));
+            let border = Stroke::solid(
+                VIOLET,
+                crate::constant!(NonNegativeDp::try_new(Dp::new(4.0))),
+            );
             (300.dp(), VIOLET, 20.dp(), border)
         } else {
-            let border = crate::constant!(Stroke::new(BLUE, Dp::new(2.0)));
+            let border =
+                Stroke::solid(BLUE, crate::constant!(NonNegativeDp::try_new(Dp::new(2.0))));
             (100.dp(), BLUE, 10.dp(), border)
         };
         ui.spacer(

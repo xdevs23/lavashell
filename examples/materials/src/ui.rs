@@ -12,7 +12,7 @@ use lavashell_example_support::{BODY, Breakpoint, DISPLAY, ThemeSwitchColors};
 
 fn focus_border(color: Color) -> BorderStyle {
     BorderStyle {
-        color,
+        brush: color.into(),
         width: constant!(NonNegativeDp::try_new(Dp::new(2.0))),
         radius: 10.dp(),
     }

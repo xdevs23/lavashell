@@ -167,7 +167,7 @@ fn tooltips_and_canvas_text_follow_the_text_size_setting() -> TestResult {
             text: TextStyle::new("sans-serif", 10.sp(), Color::WHITE),
             background: Color::WHITE,
             border: BorderStyle {
-                color: Color::WHITE,
+                brush: Color::WHITE.into(),
                 width: constant!(NonNegativeDp::try_new(Dp::new(1.0))),
                 radius: 4.dp(),
             },

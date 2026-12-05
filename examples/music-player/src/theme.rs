@@ -9,7 +9,7 @@ pub fn title(color: Color, size: Sp) -> TextStyle {
 pub fn interaction_style(colors: &TealPalette) -> InteractionStyle {
     InteractionStyle {
         focus: Some(BorderStyle {
-            color: colors.accent,
+            brush: colors.accent.into(),
             width: constant!(NonNegativeDp::try_new(Dp::new(2.0))),
             radius: 5.dp(),
         }),

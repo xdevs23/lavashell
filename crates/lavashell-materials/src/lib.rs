@@ -6,6 +6,8 @@ use lavashell_enum_values::enum_with_values;
 
 const WARM_NEUTRAL_HUE: f64 = 80.0;
 
+const HAIRLINE: NonNegativeDp = constant!(NonNegativeDp::try_new(Dp::new(1.0)));
+
 const REFRACTIVE_GLASS_LENS: Glass = Glass {
     refraction: constant!(NonNegativeDp::try_new(Dp::new(12.0))),
     dispersion: constant!(NonNegativeDp::try_new(Dp::new(0.7))),
@@ -115,10 +117,7 @@ fn shadowed_surface(tint: Color) -> Material {
             Dp::new(18.0),
             Point::new(Dp::ZERO, Dp::new(18.0)),
         )))
-        .border(constant!(Stroke::new(
-            Color::WHITE.with_alpha(0.7),
-            Dp::new(1.0),
-        )))
+        .border(Stroke::solid(Color::WHITE.with_alpha(0.7), HAIRLINE))
 }
 
 fn diagonal_shading(size: Size, stops: &[ColorStop]) -> Gradient {
@@ -156,10 +155,10 @@ fn frosted_glass(base: Material, tint: Color, opacity: f64, size: Size) -> Mater
 
 fn paper(base: Material, opacity: f64) -> Material {
     base.fill(Color::oklch(0.97, 0.016, WARM_NEUTRAL_HUE).with_alpha(opacity))
-        .border(constant!(Stroke::new(
+        .border(Stroke::solid(
             Color::oklch(0.85, 0.025, WARM_NEUTRAL_HUE),
-            Dp::new(1.0),
-        )))
+            HAIRLINE,
+        ))
 }
 
 fn ceramic(base: Material, tint: Color, opacity: f64, size: Size) -> Material {

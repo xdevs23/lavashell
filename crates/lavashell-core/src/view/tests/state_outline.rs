@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::material_motion::linear;
 use super::*;
+use crate::brush::Brush;
 use crate::float_asserts::assert_f64_eq;
 use crate::geometry::{Axis, Color};
 use crate::scene::DrawCommand;
@@ -13,7 +14,7 @@ use crate::units::NonNegativeDp;
 fn the_outline_of_a_focused_state_is_the_only_focus_ring_of_its_node() -> TestResult {
     let ring = |width: Dp| -> Result<BorderStyle, NumberError> {
         Ok(BorderStyle {
-            color: Color::WHITE,
+            brush: Color::WHITE.into(),
             width: NonNegativeDp::try_new(width)?,
             radius: 4.dp(),
         })
@@ -46,7 +47,7 @@ fn the_outline_of_a_focused_state_is_the_only_focus_ring_of_its_node() -> TestRe
 #[test]
 fn a_focus_ring_that_appears_keeps_its_corners_while_it_fades_in() -> TestResult {
     let ring = BorderStyle {
-        color: Color::WHITE,
+        brush: Color::WHITE.into(),
         width: crate::constant!(NonNegativeDp::try_new(Dp::new(4.0))),
         radius: 12.dp(),
     };
@@ -77,14 +78,17 @@ fn a_focus_ring_that_appears_keeps_its_corners_while_it_fades_in() -> TestResult
             DrawCommand::Stroke {
                 shape: Shape::Rounded(rounded),
                 stroke,
-            } => Some((rounded.corners, *stroke)),
+            } => Some((rounded.corners, stroke.clone())),
             _ => None,
         })
         .collect();
     let [(corners, stroke)] = strokes.exactly::<1>("rounded strokes")?;
     assert_eq!(corners.top_left, 12.dp());
     assert_eq!(stroke.width.get(), 2.dp());
-    assert_f64_eq(stroke.color.alpha(), 0.5);
+    let Brush::Solid(color) = stroke.brush else {
+        return Err(TestError::Absent("a solid outline"));
+    };
+    assert_f64_eq(color.alpha(), 0.5);
     Ok(())
 }
 
@@ -92,7 +96,7 @@ fn a_focus_ring_that_appears_keeps_its_corners_while_it_fades_in() -> TestResult
 fn a_focused_node_whose_state_paints_no_outline_shows_the_focus_ring_of_its_style() -> TestResult {
     let style = InteractionStyle {
         focus: Some(BorderStyle {
-            color: Color::WHITE,
+            brush: Color::WHITE.into(),
             width: crate::constant!(NonNegativeDp::try_new(Dp::new(5.0))),
             radius: 4.dp(),
         }),
@@ -124,7 +128,7 @@ fn a_focused_node_whose_state_paints_no_outline_shows_the_focus_ring_of_its_styl
 #[test]
 fn a_hover_tint_keeps_its_corners_while_the_ring_fades_in_and_out() -> TestResult {
     let ring = BorderStyle {
-        color: Color::WHITE,
+        brush: Color::WHITE.into(),
         width: crate::constant!(NonNegativeDp::try_new(Dp::new(4.0))),
         radius: 12.dp(),
     };

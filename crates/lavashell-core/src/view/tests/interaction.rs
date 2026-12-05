@@ -37,7 +37,7 @@ fn setup(scene: &mut Scene) -> Result<ControlFixture, TestError> {
         InteractionAppearance::default()
             .tint(Color::WHITE.with_alpha(alpha), 6.dp())
             .outline(crate::style::BorderStyle {
-                color: Color::WHITE,
+                brush: Color::WHITE.into(),
                 width: if state.focus.focused {
                     FOCUSED
                 } else {
@@ -458,7 +458,7 @@ fn modal_changes_repaint_retained_appearance_in_the_first_frame_with_unchanged_f
 fn focusable_scroll_container_draws_its_requested_focus_appearance() -> TestResult {
     let styles = StateStyles::new(|state| {
         InteractionAppearance::default().outline(crate::style::BorderStyle {
-            color: Color::WHITE,
+            brush: Color::WHITE.into(),
             width: if state.focus.focused {
                 FOCUSED
             } else {

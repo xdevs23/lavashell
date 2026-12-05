@@ -297,7 +297,7 @@ impl<'r> Recording<'r> {
             DrawCommand::ShaderFill { shape, fill } => {
                 shader_fill::record(self, *shape, fill, leaf)
             }
-            DrawCommand::Stroke { shape, stroke } => stroke::record(self, shape, *stroke, leaf),
+            DrawCommand::Stroke { shape, stroke } => stroke::record(self, shape, stroke, leaf),
             DrawCommand::Shadow { shape, shadow } => shadow::record(self, shape, *shadow, leaf),
             DrawCommand::Circle {
                 center,

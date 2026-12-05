@@ -7,6 +7,7 @@ use crate::scene::DrawCommand;
 use crate::scroll::ScrollState;
 use crate::shape::{RoundedRect, UnionMember};
 use crate::style::{InteractionAppearance, StateStyles};
+use crate::units::NonNegativeDp;
 use crate::units::ScaleFactor;
 use crate::view::frame_into_at;
 use crate::view::test_scene::save_depths;
@@ -62,7 +63,10 @@ fn glass() -> Material {
     const BLUR: Backdrop = crate::constant!(Backdrop::blur(Dp::new(4.0)));
     const OFFSET: Point = Point::new(Dp::ZERO, Dp::new(1.0));
     const SHADOW: Shadow = crate::constant!(Shadow::new(Color::WHITE, Dp::new(2.0), OFFSET));
-    const BORDER: Stroke = crate::constant!(Stroke::new(Color::WHITE, Dp::new(1.0)));
+    const BORDER: Stroke = Stroke::solid(
+        Color::WHITE,
+        crate::constant!(NonNegativeDp::try_new(Dp::new(1.0))),
+    );
     Material::new(Color::WHITE)
         .backdrop(BLUR)
         .shadow(SHADOW)

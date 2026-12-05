@@ -78,7 +78,7 @@ fn a_material_moves_every_part_together_with_its_colors_in_oklch() -> TestResult
     let [middle, end] = motion(glass(BLUE, 1.0)?, glass(VIOLET, 2.0)?, [500, 1000])?;
     assert_halfway_from_blue_to_violet(solid(&middle.fill)?, HuePath::Shorter);
     let border = middle.border.required("border")?;
-    assert_halfway_from_blue_to_violet(border.color, HuePath::Shorter);
+    assert_halfway_from_blue_to_violet(solid(&border.brush)?, HuePath::Shorter);
     assert_f64_eq(border.width.get().get(), 3.0);
     let shadow = middle.shadows[0];
     assert_halfway_from_blue_to_violet(shadow.color, HuePath::Shorter);
@@ -112,11 +112,11 @@ fn a_part_that_one_side_lacks_fades_in_and_out_and_is_gone_at_rest() -> TestResu
     let bordered = Material::new(BLUE).border(Stroke::new(VIOLET, 4.dp())?);
     let [middle] = motion(plain.clone(), bordered.clone(), [500])?;
     let border = middle.border.required("border")?;
-    assert_f64_eq(border.color.alpha(), 0.5);
+    assert_f64_eq(solid(&border.brush)?.alpha(), 0.5);
     assert_f64_eq(border.width.get().get(), 2.0);
     let [middle, end] = motion(bordered, plain, [500, 1000])?;
     let border = middle.border.required("border")?;
-    assert_f64_eq(border.color.alpha(), 0.5);
+    assert_f64_eq(solid(&border.brush)?.alpha(), 0.5);
     assert_f64_eq(border.width.get().get(), 2.0);
     assert_eq!(end.border, None);
     Ok(())
@@ -129,7 +129,7 @@ fn seeking_a_finished_motion_shows_the_parts_that_it_moved_through() -> TestResu
     assert_eq!(at(&animation, &motion, 1000).border, None);
     animation.seek(Duration::from_millis(500));
     let border = animation.get().border.required("border")?;
-    assert_f64_eq(border.color.alpha(), 0.5);
+    assert_f64_eq(solid(&border.brush)?.alpha(), 0.5);
     assert_f64_eq(border.width.get().get(), 2.0);
 
     let gradient = Material::new(linear(&[VIOLET, GREEN])?);
@@ -149,10 +149,10 @@ fn a_border_fading_out_turns_back_from_where_it_is() -> TestResult {
     motion.advance(Duration::from_millis(500));
     animation.animate_to(bordered, linear_second())?;
     let border = at(&animation, &motion, 500).border.required("border")?;
-    assert_f64_eq(border.color.alpha(), 0.5);
+    assert_f64_eq(solid(&border.brush)?.alpha(), 0.5);
     assert_f64_eq(border.width.get().get(), 2.0);
     let border = at(&animation, &motion, 1000).border.required("border")?;
-    assert_f64_eq(border.color.alpha(), 0.75);
+    assert_f64_eq(solid(&border.brush)?.alpha(), 0.75);
     assert_f64_eq(border.width.get().get(), 3.0);
     Ok(())
 }
@@ -303,7 +303,7 @@ fn keyframes_of_materials_fade_a_part_that_one_frame_lacks() -> TestResult {
     animation.play(frames, Playback::default());
     motion.advance(Duration::from_millis(500));
     let border = animation.get().border.required("border")?;
-    assert_f64_eq(border.color.alpha(), 0.5);
+    assert_f64_eq(solid(&border.brush)?.alpha(), 0.5);
     assert_f64_eq(border.width.get().get(), 2.0);
     Ok(())
 }
@@ -340,5 +340,39 @@ fn keyframes_paint_each_segment_with_the_gradient_kind_of_that_segment() -> Test
         ));
     };
     assert_f64_eq(to.x.get(), 150.0);
+    Ok(())
+}
+
+fn radial(colors: [Color; 2]) -> Gradient {
+    let kind = GradientKind::Radial {
+        center: Point::new(10.dp(), 5.dp()),
+        radius: 30.dp(),
+    };
+    Gradient::new(kind, colors.map(|color| ColorStop::new(0.0, color)))
+}
+
+#[test]
+fn a_gradient_border_fades_in_through_every_stop() -> TestResult {
+    let bordered = Material::new(BLUE).border(Stroke::new(radial([VIOLET, GREEN]), 4.dp())?);
+    let [middle] = motion(Material::new(BLUE), bordered, [500])?;
+    let border = middle.border.required("border")?;
+    for stop in stops(&border.brush)? {
+        assert_f64_eq(stop.color.alpha(), 0.5);
+    }
+    assert_f64_eq(border.width.get().get(), 2.0);
+    Ok(())
+}
+
+#[test]
+fn a_solid_border_turns_into_a_gradient_border_through_each_stop() -> TestResult {
+    let solid_border = Material::new(BLUE).border(Stroke::new(BLUE, 4.dp())?);
+    let gradient_border =
+        Material::new(BLUE).border(Stroke::new(radial([VIOLET, VIOLET]), 4.dp())?);
+    let [middle, end] = motion(solid_border, gradient_border.clone(), [500, 1000])?;
+    let border = middle.border.required("border")?;
+    for stop in stops(&border.brush)? {
+        assert_halfway_from_blue_to_violet(stop.color, HuePath::Shorter);
+    }
+    assert_eq!(end.border, gradient_border.border);
     Ok(())
 }

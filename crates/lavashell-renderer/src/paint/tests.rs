@@ -24,6 +24,7 @@ mod effects;
 mod frosted_damage;
 mod glass;
 mod gpu_timing;
+mod gradient_strokes;
 mod images;
 mod outline;
 mod scene;

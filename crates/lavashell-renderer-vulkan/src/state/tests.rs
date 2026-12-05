@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 mod captured_frames;
 mod draw_failures;
 mod foreign_streams;
+mod gradient_strokes;
 mod png_export;
 mod scale;
 mod scene_image;

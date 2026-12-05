@@ -24,11 +24,12 @@ pub fn styles(colors: &Palette) -> StateStyles {
         InteractionAppearance::default()
             .tint(tint, 10.dp())
             .outline(BorderStyle {
-                color: if state.focus.visible {
+                brush: if state.focus.visible {
                     colors.accent
                 } else {
                     Color::TRANSPARENT
-                },
+                }
+                .into(),
                 width: if state.focus.visible {
                     constant!(NonNegativeDp::try_new(Dp::new(2.0)))
                 } else {

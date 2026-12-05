@@ -36,10 +36,7 @@ impl View {
             shape: Shape::rounded(rect, decoration.border.radius),
             brush: decoration.background.into(),
         });
-        self.painting.canvas.push(DrawCommand::Stroke {
-            shape: Shape::rounded(rect, decoration.border.radius),
-            stroke: decoration.border.stroke(),
-        });
+        (self.painting.canvas).push(decoration.border.stroke_around(rect));
         self.painting.canvas.push(DrawCommand::Text {
             text: label.clone(),
             rect: Rect::new(

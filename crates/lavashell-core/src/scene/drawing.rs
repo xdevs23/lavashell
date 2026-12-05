@@ -115,6 +115,7 @@ impl<'a> Drawing<'a> {
 
     pub fn stroke(&mut self, shape: impl Into<Shape>, stroke: Stroke) {
         let shape = self.shape(shape);
+        let stroke = stroke.translated(self.origin());
         self.commands.push(DrawCommand::Stroke { shape, stroke });
     }
 

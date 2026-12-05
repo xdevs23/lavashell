@@ -308,11 +308,11 @@ impl PaintOutput {
         let Some(outline) = appearance.and_then(|appearance| appearance.outline.as_ref()) else {
             return;
         };
-        let stroke = *outline.stroke.value();
+        let stroke = outline.stroke.value();
         if stroke.paints() {
             self.canvas.push(DrawCommand::Stroke {
                 shape: Shape::rounded(rect, outline.radius),
-                stroke,
+                stroke: stroke.clone().translated(Point::new(rect.x, rect.y)),
             });
         }
     }

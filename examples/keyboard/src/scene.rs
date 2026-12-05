@@ -38,7 +38,7 @@ const DISC: Dp = Dp::new(40.0);
 const DISC_ICON: Dp = Dp::new(22.0);
 const TASKBAR_GLASS: &str = "taskbar-glass";
 
-const EDGE: Stroke = constant!(Stroke::new(Color::TRANSPARENT, Dp::new(1.0)));
+const EDGE: NonNegativeDp = constant!(NonNegativeDp::try_new(Dp::new(1.0)));
 
 pub fn compose(ui: &mut Ui, demo: &Demo) {
     let scheme = demo.theme.scheme(ui);
@@ -80,10 +80,7 @@ fn window(ui: &mut Ui, demo: &Demo, palette: &Palette, size: Size, keyboard_heig
     let height =
         keyboard_height.map(move |keyboard| size.height - MARGIN - keyboard.max(BELOW_WINDOW));
     let corners = 20.dp();
-    let surface = Material::new(palette.window).border(Stroke {
-        color: palette.window_edge,
-        ..EDGE
-    });
+    let surface = Material::new(palette.window).border(Stroke::solid(palette.window_edge, EDGE));
     ui.stack(
         Modifier::new()
             .offset(MARGIN, MARGIN)
@@ -134,7 +131,7 @@ fn field(ui: &mut Ui, demo: &Demo, palette: &Palette, width: Dp) {
     ui.stack(
         Modifier::new()
             .focus_within(BorderStyle {
-                color: palette.app,
+                brush: palette.app.into(),
                 width: constant!(NonNegativeDp::try_new(Dp::new(2.0))),
                 radius: pill,
             })
@@ -232,10 +229,7 @@ fn result(ui: &mut Ui, palette: &Palette, track: &'static Track) {
 fn taskbar(ui: &mut Ui, palette: &Palette, demo: &Demo, size: Size) {
     let glass = Material::new(palette.taskbar)
         .backdrop(constant!(Backdrop::blur(Dp::new(3.0))))
-        .border(Stroke {
-            color: palette.taskbar_edge,
-            ..EDGE
-        });
+        .border(Stroke::solid(palette.taskbar_edge, EDGE));
     let width = size.width - MARGIN * 2.0;
     let travel = match NonNegativeDp::saturating(PANEL_HEIGHT.get() - (TASKBAR + MARGIN)) {
         Ok(travel) => travel,

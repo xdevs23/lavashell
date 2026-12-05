@@ -59,7 +59,7 @@ pub fn title(ink: Color, size: Sp) -> TextStyle {
 pub fn interaction(colors: &Palette) -> InteractionStyle {
     InteractionStyle {
         focus: Some(BorderStyle {
-            color: colors.blue,
+            brush: colors.blue.into(),
             width: constant!(NonNegativeDp::try_new(Dp::new(2.0))),
             radius: 8.dp(),
         }),

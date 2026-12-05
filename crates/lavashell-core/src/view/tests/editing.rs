@@ -13,7 +13,7 @@ fn composite_focus_encloses_padded_content_and_leaves_tab_order_to_controls() ->
                 Modifier::new()
                     .tag("card")
                     .focus_within(crate::style::BorderStyle {
-                        color: Color::WHITE,
+                        brush: Color::WHITE.into(),
                         width: crate::constant!(NonNegativeDp::try_new(Dp::new(2.0))),
                         radius: 16.dp(),
                     })

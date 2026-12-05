@@ -212,7 +212,7 @@ fn a_text_field_and_a_text_area_show_visible_focus_after_a_press() -> TestResult
 fn the_focus_ring_of_the_theme_paints_only_where_focus_is_visible() -> TestResult {
     let style = InteractionStyle {
         focus: Some(BorderStyle {
-            color: Color::WHITE,
+            brush: Color::WHITE.into(),
             width: crate::constant!(NonNegativeDp::try_new(Dp::new(5.0))),
             radius: 4.dp(),
         }),
@@ -245,7 +245,7 @@ fn a_focus_within_border_paints_only_where_focus_inside_is_visible() -> TestResu
         ui.layout(
             Axis::Vertical,
             Modifier::new().focus_within(BorderStyle {
-                color: Color::WHITE,
+                brush: Color::WHITE.into(),
                 width: crate::constant!(NonNegativeDp::try_new(Dp::new(3.0))),
                 radius: 4.dp(),
             }),
@@ -273,7 +273,7 @@ fn a_state_style_reading_focus_visible_changes_without_composing_again() -> Test
     let styles = StateStyles::new(|state| {
         InteractionAppearance::default().outline(if state.focus.visible {
             BorderStyle {
-                color: Color::WHITE,
+                brush: Color::WHITE.into(),
                 width: crate::constant!(NonNegativeDp::try_new(Dp::new(2.0))),
                 radius: 4.dp(),
             }
@@ -333,7 +333,7 @@ fn the_focus_ring_follows_an_animated_offset_once() -> TestResult {
     let rings = |animated: bool| -> Result<Vec<Rect>, TestError> {
         let style = InteractionStyle {
             focus: Some(BorderStyle {
-                color: Color::WHITE,
+                brush: Color::WHITE.into(),
                 width: crate::constant!(NonNegativeDp::try_new(Dp::new(2.0))),
                 radius: 4.dp(),
             }),

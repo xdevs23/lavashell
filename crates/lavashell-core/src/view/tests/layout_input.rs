@@ -2,6 +2,7 @@
 use super::*;
 use crate::geometry::{Axis, Color, Viewport};
 use crate::scene::{DrawCommand, TEXT_STYLE, TextStyle};
+use crate::units::NonNegativeDp;
 
 const WINDOW: Viewport = Viewport::new(Size::new(Dp::new(100.0), Dp::new(100.0)), Density::ONE);
 
@@ -38,7 +39,10 @@ fn outlines_draw_after_content_without_expanding_layout_or_input() -> TestResult
 fn material_border_and_inset_shadow_enclose_the_finished_subtree() -> TestResult {
     const NO_OFFSET: Point = Point::new(Dp::ZERO, Dp::ZERO);
     const SHADOW: Shadow = crate::constant!(Shadow::new(Color::WHITE, Dp::new(2.0), NO_OFFSET));
-    const BORDER: Stroke = crate::constant!(Stroke::new(Color::WHITE, Dp::new(1.0)));
+    const BORDER: Stroke = Stroke::solid(
+        Color::WHITE,
+        crate::constant!(NonNegativeDp::try_new(Dp::new(1.0))),
+    );
     let mut view = View::new(crate::platform::fixture::facts(), |ui| {
         ui.layout(
             Axis::Vertical,

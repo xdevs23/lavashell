@@ -344,7 +344,7 @@ fn a_scale_overshooting_a_small_target_never_mirrors_the_node() -> TestResult {
 fn opacity_and_corners_overshooting_their_range_paint_the_nearest_valid_values() -> TestResult {
     use crate::shape::{RoundedRect, Shape};
     let ring = |radius: Dp| BorderStyle {
-        color: BLUE,
+        brush: BLUE.into(),
         width: crate::constant!(NonNegativeDp::try_new(Dp::new(2.0))),
         radius,
     };

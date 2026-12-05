@@ -95,7 +95,7 @@ fn a_scrollbar_beside_a_list_jumped_on_every_frame_composes_and_paints_nothing()
 fn a_thumb_under_a_focus_style_follows_the_list_without_painting() -> Result<(), TestError> {
     jumped_on_every_frame_composes_and_paints_nothing(InteractionStyle {
         focus: Some(BorderStyle {
-            color: Color::rgb(0x20_20_20),
+            brush: Color::rgb(0x20_20_20).into(),
             width: constant!(NonNegativeDp::try_new(Dp::new(2.0))),
             radius: 4.dp(),
         }),

@@ -16,6 +16,15 @@ impl From<Gradient> for Brush {
 }
 
 impl Brush {
+    pub(crate) fn paints(&self) -> bool {
+        match self {
+            Self::Solid(color) => color.alpha() > 0.0,
+            Self::Gradient(gradient) => {
+                (gradient.stops.iter()).any(|stop| stop.color.alpha() > 0.0)
+            }
+        }
+    }
+
     #[must_use]
     pub fn translated(self, offset: Point) -> Self {
         match self {

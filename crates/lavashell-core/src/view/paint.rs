@@ -19,8 +19,8 @@ use super::output::{Canvas, Shown};
 use super::parents::ROOT;
 use super::{Hit, HitArea, HitClip, PaintedHit, TextMeasurer, View, accessibility};
 use crate::geometry::{Point, Rect};
-use crate::scene::{DrawCommand, Transform};
-use crate::shape::{Corners, Shape};
+use crate::scene::Transform;
+use crate::shape::Corners;
 use crate::style::{AnimatedAppearance, ContentColors};
 use crate::ui::{Identity, ModifierElement, NodeId};
 use crate::view::component::index_of;
@@ -473,19 +473,13 @@ impl View {
         let node = &self.nodes[index];
         let outlined = state.is_some_and(|appearance| appearance.outline.is_some());
         if !outlined && let Some(focus) = &node.interaction.focus {
-            self.painting.canvas.push(DrawCommand::Stroke {
-                shape: Shape::rounded(rect, focus.radius),
-                stroke: focus.stroke(),
-            });
+            self.painting.canvas.push(focus.stroke_around(rect));
         }
     }
 
     fn paint_focus_within(&mut self, index: usize, rect: Rect) {
         if let Some(border) = &self.nodes[index].focus_within {
-            self.painting.canvas.push(DrawCommand::Stroke {
-                shape: Shape::rounded(rect, border.radius),
-                stroke: border.stroke(),
-            });
+            self.painting.canvas.push(border.stroke_around(rect));
         }
     }
 }

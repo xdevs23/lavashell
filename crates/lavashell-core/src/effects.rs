@@ -87,23 +87,29 @@ pub enum BorderPlacement {
     Outside,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Stroke {
-    pub color: Color,
+    pub brush: Brush,
     pub width: NonNegativeDp,
     pub placement: BorderPlacement,
 }
 
 impl Stroke {
-    pub const fn new(color: Color, width: Dp) -> Result<Self, NumberError> {
-        match NonNegativeDp::try_new(width) {
-            Ok(width) => Ok(Self {
-                color,
-                width,
-                placement: BorderPlacement::Inside,
-            }),
-            Err(error) => Err(error),
+    pub fn new(brush: impl Into<Brush>, width: Dp) -> Result<Self, NumberError> {
+        NonNegativeDp::try_new(width).map(|width| Self {
+            brush: brush.into(),
+            width,
+            placement: BorderPlacement::Inside,
+        })
+    }
+
+    #[must_use]
+    pub const fn solid(color: Color, width: NonNegativeDp) -> Self {
+        Self {
+            brush: Brush::Solid(color),
+            width,
+            placement: BorderPlacement::Inside,
         }
     }
 
@@ -114,7 +120,15 @@ impl Stroke {
     }
 
     pub(crate) fn paints(&self) -> bool {
-        self.width.get() > Dp::ZERO && self.color.alpha() > 0.0
+        self.width.get() > Dp::ZERO && self.brush.paints()
+    }
+
+    #[must_use]
+    pub fn translated(self, offset: Point) -> Self {
+        Self {
+            brush: self.brush.translated(offset),
+            ..self
+        }
     }
 
     #[must_use]

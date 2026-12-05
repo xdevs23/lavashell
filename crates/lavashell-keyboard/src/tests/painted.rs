@@ -74,7 +74,9 @@ pub(super) fn rings(scene: &Scene) -> Vec<Rect> {
         .get(Surface::Glass)
         .accent;
     painted(scene, &|command| match command {
-        DrawCommand::Stroke { shape, stroke } if stroke.color == accent => Some(shape.bounds()),
+        DrawCommand::Stroke { shape, stroke } if stroke.brush == Brush::Solid(accent) => {
+            Some(shape.bounds())
+        }
         _ => None,
     })
 }

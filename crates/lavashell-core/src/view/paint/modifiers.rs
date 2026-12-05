@@ -171,7 +171,7 @@ impl<'a> ModifierPainter<'a> {
             }
             ModifierElement::Border { stroke, corners } => {
                 let shape = RoundedRect::new(rect, *corners).into();
-                let stroke = *stroke;
+                let stroke = stroke.clone().translated(self.painted.pos);
                 self.draw(DrawCommand::Stroke { shape, stroke });
             }
             ModifierElement::Backdrop { effect, corners } => {
@@ -197,7 +197,7 @@ impl<'a> ModifierPainter<'a> {
                 offset,
             } => self.unwind.push(DrawCommand::Stroke {
                 shape: RoundedRect::new(rect, *corners).outset(*offset).into(),
-                stroke: *stroke,
+                stroke: stroke.clone().translated(self.painted.pos),
             }),
             ModifierElement::Padding(_)
             | ModifierElement::Width(_)

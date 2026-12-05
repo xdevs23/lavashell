@@ -51,7 +51,7 @@ impl TealPalette {
             text: body_text(self.text).size(12.sp()),
             background: self.sidebar,
             border: BorderStyle {
-                color: self.line,
+                brush: self.line.into(),
                 width: constant!(NonNegativeDp::try_new(Dp::new(1.0))),
                 radius: 6.dp(),
             },

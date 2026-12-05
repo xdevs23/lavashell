@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::brush::Brush;
 use crate::effects::{BorderPlacement, Stroke};
-use crate::geometry::{Color, Insets};
+use crate::geometry::{Color, Insets, Point, Rect};
 use crate::local::Local;
-use crate::scene::TextStyle;
+use crate::scene::{DrawCommand, TextStyle};
+use crate::shape::Shape;
 use crate::units::{Dp, NonNegativeDp};
 
 mod states;
@@ -15,23 +17,30 @@ pub use states::{
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BorderStyle {
-    pub color: Color,
+    pub brush: Brush,
     pub width: NonNegativeDp,
     pub radius: Dp,
 }
 
 impl BorderStyle {
     pub const NONE: Self = Self {
-        color: Color::TRANSPARENT,
+        brush: Brush::Solid(Color::TRANSPARENT),
         width: NonNegativeDp::ZERO,
         radius: Dp::ZERO,
     };
 
-    pub(crate) const fn stroke(&self) -> Stroke {
+    pub(crate) fn stroke(&self) -> Stroke {
         Stroke {
-            color: self.color,
+            brush: self.brush.clone(),
             width: self.width,
             placement: BorderPlacement::Inside,
+        }
+    }
+
+    pub(crate) fn stroke_around(&self, rect: Rect) -> DrawCommand {
+        DrawCommand::Stroke {
+            shape: Shape::rounded(rect, self.radius),
+            stroke: self.stroke().translated(Point::new(rect.x, rect.y)),
         }
     }
 }
