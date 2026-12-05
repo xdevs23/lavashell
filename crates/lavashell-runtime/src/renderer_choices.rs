@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_draw::GlyphPositioning;
 use lavashell_platform::{CacheDirectory, RendererSetup};
 use lavashell_renderer::text::TextConfiguration;
 use lavashell_renderer::{
@@ -9,10 +8,6 @@ use lavashell_renderer::{
 
 pub(crate) type FontRegistration =
     Box<dyn FnOnce(Fonts) -> Result<Fonts, FontRegistrationError> + Send>;
-
-const GRAYSCALE_TEXT_AT_FRACTIONAL_POSITIONS: TextConfiguration = TextConfiguration {
-    positioning: GlyphPositioning::QuarterPixel,
-};
 
 pub(crate) struct RendererChoices {
     pub text: TextConfiguration,
@@ -25,7 +20,7 @@ pub(crate) struct RendererChoices {
 impl RendererChoices {
     pub fn new() -> Self {
         Self {
-            text: GRAYSCALE_TEXT_AT_FRACTIONAL_POSITIONS,
+            text: TextConfiguration::QUARTER_PIXEL,
             frame_timing: FrameTiming::Off,
             damage: DamageMode::Tracked,
             packet_caching: PacketCaching::Enabled,

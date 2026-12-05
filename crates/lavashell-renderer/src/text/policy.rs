@@ -5,3 +5,9 @@ use lavashell_draw::GlyphPositioning;
 pub struct TextConfiguration {
     pub positioning: GlyphPositioning,
 }
+
+impl TextConfiguration {
+    pub const QUARTER_PIXEL: Self = Self {
+        positioning: GlyphPositioning::QuarterPixel,
+    };
+}
