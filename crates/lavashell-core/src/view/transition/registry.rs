@@ -127,6 +127,12 @@ impl TransitionState {
         }
     }
 
+    fn rests_at(&self, target: &Visual) -> bool {
+        matches!(self.lifecycle, Lifecycle::Resting)
+            && !self.animation.is_running()
+            && self.animation.target() == *target
+    }
+
     fn paints_above(&self) -> bool {
         self.transition.instant_at_rest && matches!(self.lifecycle, Lifecycle::Arriving)
     }
@@ -170,6 +176,10 @@ impl Transitions {
 
     pub fn paints_above(&self, id: NodeId) -> bool {
         (self.states.get(&id)).is_some_and(TransitionState::paints_above)
+    }
+
+    pub fn rests_at(&self, id: NodeId, target: &Visual) -> bool {
+        (self.states.get(&id)).is_some_and(|state| state.rests_at(target))
     }
 
     pub fn settle_arrivals(&mut self) -> BTreeSet<NodeId> {

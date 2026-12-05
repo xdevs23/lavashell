@@ -2,6 +2,7 @@
 use super::View;
 use super::moving::Moving;
 use super::output::GroupId;
+use super::sweep::Sweep;
 use crate::animation::Animation;
 use crate::reactive::{Phase, Scope, untracked};
 use crate::scene::Affine;
@@ -18,6 +19,7 @@ pub(super) struct ScrollFollower {
     clamp: Clamp,
     pub component: Option<NodeId>,
     pub painted: Slot<Affine>,
+    covers: Option<Sweep>,
 }
 
 impl ScrollFollower {
@@ -29,6 +31,7 @@ impl ScrollFollower {
             clamp,
             component: None,
             painted,
+            covers: None,
         }
     }
 
@@ -45,6 +48,12 @@ impl ScrollFollower {
 
     fn unsettled(&self, slot: &Slot<Affine>) -> bool {
         !slot.moves() && *slot != self.painted
+    }
+
+    fn shows_culled_children(&self, slot: &Slot<Affine>) -> bool {
+        self.covers.is_some_and(|covers| {
+            Sweep::of(slot, self.clamp.axis).is_none_or(|sweep| !sweep.within(covers))
+        })
     }
 }
 
@@ -82,6 +91,13 @@ impl ScrollFollowers {
         self.groups.push(follower);
     }
 
+    pub fn record_culling(&mut self, group: GroupId, covers: Sweep) {
+        let painted = (self.groups.iter_mut()).rfind(|follower| follower.group == group);
+        if let Some(follower) = painted {
+            follower.covers = Some(covers);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.groups.clear();
     }
@@ -104,7 +120,7 @@ impl ScrollFollowers {
             let slot = untracked(|| follower.slot());
             let last = self.slots.get(&follower.group);
             let stable = last.is_none_or(|last| last.moves() || presented && *last == slot);
-            (follower.unsettled(&slot) && stable)
+            (follower.shows_culled_children(&slot) || follower.unsettled(&slot) && stable)
                 .then_some(follower.component)
                 .flatten()
         })

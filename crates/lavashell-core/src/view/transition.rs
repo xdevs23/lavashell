@@ -139,6 +139,20 @@ composite_fields! {
     vectors VisualVectors
 }
 
+impl Visual {
+    fn target(transition: &Transition, rect: Rect, appearance: &VisualAppearance) -> Self {
+        Self {
+            rect,
+            presence: Presence::default(),
+            appearance: if transition.appearance.is_some() {
+                appearance.clone()
+            } else {
+                VisualAppearance::still()
+            },
+        }
+    }
+}
+
 impl Composite for Visual {
     type Parts = VisualParts;
 
@@ -317,6 +331,14 @@ impl View {
         }
     }
 
+    pub(super) fn rests_at(&self, index: usize, rect: Rect) -> bool {
+        let node = &self.nodes[index];
+        node.transition.is_none_or(|transition| {
+            let target = Visual::target(&transition, rect, &VisualAppearance::of(node));
+            self.transitions.rests_at(node.id, &target)
+        })
+    }
+
     pub(super) fn visual(
         &mut self,
         index: usize,
@@ -331,15 +353,7 @@ impl View {
         let transition = node.transition?;
         let found = FoundElements::of(&node.modifier);
         let appearance = found.appearance(node);
-        let target = Visual {
-            rect,
-            presence: Presence::default(),
-            appearance: if transition.appearance.is_some() {
-                appearance.clone()
-            } else {
-                VisualAppearance::still()
-            },
-        };
+        let target = Visual::target(&transition, rect, &appearance);
         let steps = found.material_steps();
         let id = node.id;
         let parent = (self.parents.node_of(index)).map(|parent| self.nodes[parent].id);

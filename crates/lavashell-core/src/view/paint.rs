@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod above;
+mod culling;
 mod detached;
 mod flight;
 mod group;
 mod kind;
 pub(super) mod material;
 mod modifiers;
+mod offscreen;
 pub(super) mod opacity;
 mod outer_layers;
 mod presence;
@@ -29,6 +31,7 @@ use crate::ui::NodeId;
 use crate::view::component::index_of;
 use crate::view::transition::{AnimatedVisual, TextBlend};
 pub(super) use above::Above;
+pub(super) use culling::Culling;
 pub(super) use detached::Detached;
 pub(super) use group::{Playback, Unwind};
 use kind::KindInput;
@@ -56,6 +59,8 @@ pub(super) struct PaintOutput {
     pub interaction_visuals: BTreeMap<NodeId, StyledAppearance>,
     pub hover_effects: HoverEffectStates,
     pub hovered_within: BTreeSet<NodeId>,
+    pub scroll_windows: BTreeMap<NodeId, Rect>,
+    pub culled: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -72,6 +77,7 @@ pub(super) struct Inherited<'a> {
     pub source: Source,
     pub composed_parent: usize,
     pub laid_out: Point,
+    pub culling: Culling,
 }
 
 impl Default for Inherited<'_> {
@@ -83,13 +89,15 @@ impl Default for Inherited<'_> {
             source: Source::default(),
             composed_parent: ROOT,
             laid_out: Point::default(),
+            culling: Culling::Off,
         }
     }
 }
 
 impl Inherited<'_> {
-    fn for_children(self, index: usize, shift: Point) -> Self {
+    fn for_children(self, index: usize, shift: Point, culling: Culling) -> Self {
         Self {
+            culling,
             laid_out: self.laid_out.offset(shift.x, shift.y),
             composed_parent: match self.source {
                 Source::Composition => index,
@@ -124,7 +132,13 @@ impl View {
         inherited: Inherited,
         text: &mut impl TextMeasurer,
     ) {
+        let around = self.routing.moving.current;
         let mut opened = self.open_layers(index, pos, presented, inherited);
+        let still = self.routing.moving.current == around;
+        let inherited = Inherited {
+            culling: presented.culling.while_still(still),
+            ..inherited
+        };
         self.paint_content(index, &mut opened, inherited, text);
         self.unwind(opened.unwind);
     }
@@ -204,8 +218,8 @@ impl View {
         );
         self.register_hit(index, clips);
         let scroll = self.scroll_content(index, Playback::in_slot_if(groups.is_empty()));
+        let viewport = opened.surfaces.rect(rect);
         if scroll.is_some() {
-            let viewport = opened.surfaces.rect(rect);
             let unwind = &mut opened.unwind;
             self.clip_scope(viewport, Corners::default(), transform, clips, unwind);
         }
@@ -221,6 +235,7 @@ impl View {
             source: inherited.source,
             composed_parent: inherited.composed_parent,
             laid_out: inherited.laid_out.offset(at_rest.x, at_rest.y),
+            culling: inherited.culling,
         };
         let input = KindInput {
             bounds: decorated_surface,
@@ -230,12 +245,21 @@ impl View {
         };
         self.paint_kind(index, input, inside, text);
         let shift = scroll.as_ref().map_or(Point::default(), Scrolled::resting);
-        let content = scroll.map(|scroll| self.open_content(index, scroll, transform));
-        let inner = content.as_ref().map_or(transform, |(_, inner)| *inner);
         let start = Point::new(rect.x, rect.y);
-        self.paint_children(index, start, inner, inside.for_children(index, shift), text);
+        let content = scroll.map(|scroll| {
+            let culling = self.scroll_culling(index, &scroll, viewport, start, &inside, transform);
+            (self.open_content(index, scroll, transform), culling)
+        });
+        let inner = content.as_ref().map_or(transform, |((_, inner), _)| *inner);
+        if let Some((_, culling)) = content.as_ref() {
+            let inherited = inside.for_children(index, shift, culling.content.shown_from(inner));
+            self.paint_scrolled_children(index, start, inner, inherited, culling.covers, text);
+        } else {
+            let inherited = inside.for_children(index, shift, inside.culling);
+            self.paint_children(index, start, inner, inherited, text);
+        }
         self.paint_flights_around(index, inner);
-        if let Some((open, _)) = content {
+        if let Some(((open, _), _)) = content {
             self.close_group(open);
         }
         if let Some(outer) = outer {

@@ -23,7 +23,7 @@ impl Finite {
         self.0
     }
 
-    const fn saturated(not_nan: f64) -> Self {
+    pub(crate) const fn saturated(not_nan: f64) -> Self {
         Self(not_nan.clamp(-f64::MAX, f64::MAX))
     }
 
@@ -40,6 +40,11 @@ impl Finite {
     #[must_use]
     pub const fn max(self, other: Self) -> Self {
         Self(self.0.max(other.0))
+    }
+
+    #[must_use]
+    pub const fn min(self, other: Self) -> Self {
+        Self(self.0.min(other.0))
     }
 
     #[must_use]

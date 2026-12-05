@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Playback;
 use super::group::{OpenGroup, Unwind};
-use crate::geometry::{Point, Rect};
+use crate::geometry::{Axis, Point, Rect};
 use crate::reactive::untracked;
 use crate::scene::tree::{Clamp, Slot};
 use crate::scene::{Affine, Transform};
@@ -11,10 +11,12 @@ use crate::units::Dp;
 use crate::view::output::{GroupId, ScopeKind};
 use crate::view::scroll::content_clamp;
 use crate::view::scroll_followers::ScrollFollower;
+use crate::view::sweep::Sweep;
 use crate::view::{HitClip, View};
 
 pub(super) struct Scrolled {
     slot: ScrolledSlot,
+    axis: Axis,
     pub shift: Point,
 }
 
@@ -27,16 +29,28 @@ impl Scrolled {
     fn value(clamp: Clamp, offset: Dp) -> Self {
         Self {
             slot: ScrolledSlot::Painted(Slot::Value(clamp.affine(offset))),
+            axis: clamp.axis,
             shift: clamp.translation(offset),
         }
     }
 
-    pub fn resting(&self) -> Point {
-        let slot = match &self.slot {
+    fn slot(&self) -> &Slot<Affine> {
+        match &self.slot {
             ScrolledSlot::Painted(slot) => slot,
             ScrolledSlot::Follows(follower) => &follower.painted,
-        };
-        slot.end().translation
+        }
+    }
+
+    pub fn resting(&self) -> Point {
+        self.slot().end().translation
+    }
+
+    pub fn sweep(&self) -> Option<Sweep> {
+        Sweep::of(self.slot(), self.axis)
+    }
+
+    pub fn axis(&self) -> Axis {
+        self.axis
     }
 }
 
@@ -52,6 +66,7 @@ impl View {
             let offset = untracked(|| state.unclamped_offset());
             return Scrolled {
                 slot: ScrolledSlot::Follows(ScrollFollower::new(group, state.clone(), clamp)),
+                axis: clamp.axis,
                 shift: clamp.translation(offset),
             };
         }

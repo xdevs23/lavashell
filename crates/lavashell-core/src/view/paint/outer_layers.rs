@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::above::OpenAbove;
+use super::culling::Culling;
 use super::flight::OpenFlight;
 use super::group::{OpenGroup, Playback};
 use super::presence::{PresenceSlots, TransitionSpace};
@@ -23,6 +24,7 @@ pub(in crate::view) struct Presented {
     pub visual: Option<AnimatedVisual>,
     pub transform: Transform,
     pub surfaces: Surfaces,
+    pub culling: Culling,
 }
 
 #[derive(Clone, PartialEq)]
@@ -70,6 +72,7 @@ impl View {
         parent_transform: Transform,
         inherited: Inherited,
     ) -> (OuterLayers, Presented) {
+        let around = self.routing.moving.current;
         let flight = self.open_flight(index, parent_transform);
         let target = self.laid_out_rects(index, pos).target;
         let anchor = self.anchor(index, origin, parent_transform, inherited);
@@ -108,9 +111,11 @@ impl View {
             }
             None => (None, None),
         };
+        let still = self.routing.moving.current == around && above.is_none() && flight.is_none();
         let presented = Presented {
             transform: opened.map_or(parent_transform, |(local, _)| parent_transform.then(local)),
             surfaces: opened.map_or(Surfaces::STILL, |(_, surfaces)| surfaces),
+            culling: inherited.culling.while_still(still),
             visual,
         };
         let outer = OuterLayers {

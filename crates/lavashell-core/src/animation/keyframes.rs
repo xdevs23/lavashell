@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::motion_scale::MotionScale;
-use super::{Animatable, Easing, FiniteValue, Trajectory, VectorSpace};
-use crate::units::{Finite, NumberError, Positive};
+use super::reach::Reach;
+use super::{Animatable, Easing, FiniteValue, Trajectory, Vector, VectorSpace};
+use crate::units::{Dp, Finite, NumberError, Positive};
 use std::time::Duration;
 
 #[derive(Clone, PartialEq)]
@@ -42,6 +43,12 @@ impl<T: Animatable> Keyframe<T> {
         self
     }
 }
+
+const START_TANGENT_WEIGHT: Reach =
+    Reach::between(Finite::ZERO, crate::constant!(Finite::try_new(4.0 / 27.0)));
+
+const END_TANGENT_WEIGHT: Reach =
+    Reach::between(crate::constant!(Finite::try_new(-4.0 / 27.0)), Finite::ZERO);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum KeyframesError {
@@ -154,6 +161,15 @@ impl<T: Animatable> Keyframes<T> {
             let rest = self.finite_last();
             (rest.value, Trajectory::at_rest(rest.vector))
         }
+    }
+}
+
+impl Keyframes<Dp> {
+    pub(crate) fn reach(&self) -> Reach {
+        let Vector([first]) = self.first.vector;
+        (self.segments.iter()).fold(Reach::at(first), |reach, segment| {
+            reach.hull(segment.reach())
+        })
     }
 }
 
@@ -278,6 +294,21 @@ impl<T: Animatable> Segment<T> {
             end: self.end.clone(),
         };
         (self.frame.clone(), trajectory)
+    }
+}
+
+impl Segment<Dp> {
+    fn reach(&self) -> Reach {
+        let (Vector([from]), Vector([end])) = (self.from, self.end);
+        let moved = |easing: Easing| Reach::at(from).plus(easing.reach().times(end - from));
+        if !self.hermite {
+            return moved(self.easing);
+        }
+        let seconds = Finite::from(self.seconds);
+        let (Vector([leaving]), Vector([arriving])) = (self.tangent, self.end_tangent);
+        moved(Easing::Smooth)
+            .plus(START_TANGENT_WEIGHT.times(leaving * seconds))
+            .plus(END_TANGENT_WEIGHT.times(arriving * seconds))
     }
 }
 

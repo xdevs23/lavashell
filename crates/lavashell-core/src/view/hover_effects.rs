@@ -22,6 +22,14 @@ impl HoverEffectStates {
     pub fn forget(&mut self, gone: &BTreeSet<NodeId>) {
         self.nodes.retain(|id, _| !gone.contains(id));
     }
+
+    pub fn show_on(&self, id: NodeId) -> bool {
+        self.nodes.get(&id).is_some_and(|state| {
+            state.hovered.peek().is_some()
+                || (state.presences.iter())
+                    .any(|presence| presence.shown || presence.animation.is_running())
+        })
+    }
 }
 
 struct HoverEffectState {

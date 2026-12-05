@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Inherited;
+use super::culling::Culling;
 use crate::geometry::Point;
 use crate::scene::Transform;
 use crate::ui::NodeId;
@@ -96,21 +97,32 @@ impl View {
         inherited: Inherited,
         text: &mut impl TextMeasurer,
     ) {
-        if let Some(order) = self.sibling_order(index) {
-            for slot in order {
-                match slot {
-                    Slot::Live(child) => {
-                        self.paint_child(index, child, pos, transform, inherited, text);
-                    }
-                    Slot::Leaving(leaving) => {
-                        self.paint_departure(leaving, pos, transform, inherited, text);
+        let order = self.sibling_order(index).unwrap_or_else(|| {
+            (shown_children(&self.nodes, &self.layout, index))
+                .map(|(child, _)| Slot::Live(child))
+                .collect()
+        });
+        let culling = inherited.culling.in_frame(transform);
+        for slot in order {
+            match slot {
+                Slot::Live(child) => {
+                    let offset = self.layout[index].children[child];
+                    let position = pos.offset(offset.x, offset.y);
+                    let node = self.nodes[index].children[child];
+                    match self.offscreen(node, position, pos, culling) {
+                        Some(offscreen) => {
+                            self.place_offscreen(offscreen, transform, inherited.clips);
+                        }
+                        None => self.paint(node, position, pos, transform, inherited, text),
                     }
                 }
-            }
-        } else {
-            let shown: Vec<_> = shown_children(&self.nodes, &self.layout, index).collect();
-            for (child, _) in shown {
-                self.paint_child(index, child, pos, transform, inherited, text);
+                Slot::Leaving(leaving) => {
+                    let inherited = Inherited {
+                        culling: Culling::Off,
+                        ..inherited
+                    };
+                    self.paint_departure(leaving, pos, transform, inherited, text);
+                }
             }
         }
     }
@@ -127,26 +139,5 @@ impl View {
         self.painting
             .sibling_orders
             .order(nodes[index].id, children, |id| transitions.is_leaving(id))
-    }
-
-    fn paint_child(
-        &mut self,
-        index: usize,
-        child: usize,
-        pos: Point,
-        transform: Transform,
-        inherited: Inherited,
-        text: &mut impl TextMeasurer,
-    ) {
-        let offset = self.layout[index].children[child];
-        let position = Point::new(pos.x + offset.x, pos.y + offset.y);
-        self.paint(
-            self.nodes[index].children[child],
-            position,
-            pos,
-            transform,
-            inherited,
-            text,
-        );
     }
 }

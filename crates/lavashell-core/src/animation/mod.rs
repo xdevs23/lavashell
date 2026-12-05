@@ -13,6 +13,9 @@ mod parts;
 #[cfg(test)]
 mod playing_tests;
 mod program;
+mod reach;
+#[cfg(test)]
+mod reach_tests;
 #[cfg(test)]
 mod reduced_motion_tests;
 #[cfg(test)]

@@ -279,6 +279,13 @@ impl Composite for AnimatedAppearance {
 }
 
 impl AnimatedAppearance {
+    pub(crate) fn reach(&self, channel_step: f64) -> Dp {
+        let outline = (self.outline.iter()).map(|outline| outline.stroke.value().reach());
+        let material =
+            (self.material.iter()).map(|material| material.value().material.reach(channel_step));
+        outline.chain(material).fold(Dp::ZERO, Dp::max)
+    }
+
     fn new(appearance: InteractionAppearance, interpolation: ColorInterpolation) -> Self {
         let InteractionAppearance {
             tint,

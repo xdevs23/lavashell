@@ -93,6 +93,7 @@ impl View {
         if painting.modal {
             self.routing.shut_off_hits_below_modal();
         }
+        self.painting.culled |= painting.culled_outside.is_some();
         let around = self.routing.moving.current;
         self.routing.moving.adopt(placement.moving);
         self.followers.extend(painting.followers.iter().cloned());

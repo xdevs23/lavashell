@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::VectorSpace;
 use super::motion_scale::MotionScale;
+use super::reach::Reach;
+use super::{Vector, VectorSpace};
 use crate::units::{Finite, NonNegative, NumberError, Positive};
 use std::time::Duration;
 
@@ -156,6 +157,12 @@ impl Spring {
 
     fn settled<V: VectorSpace>(&self, position: &V, speed: &V, step: f64) -> bool {
         self.extent(position, speed) <= step
+    }
+
+    pub(crate) fn reach(&self, from: Vector<1>, to: Vector<1>, velocity: Vector<1>) -> Reach {
+        let Vector([target]) = to;
+        let amplitude = self.extent(&from.sub(&to), &velocity);
+        Reach::around(target, Finite::saturated(amplitude))
     }
 
     fn extent<V: VectorSpace>(&self, position: &V, speed: &V) -> f64 {

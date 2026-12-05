@@ -5,7 +5,8 @@ use super::crossing::Crossed;
 use super::moving::MovingGroup;
 use super::output::Painted;
 use super::paint::{
-    Above, Detached, Inherited, PaintingMove, Presented, PresentedLook, Reprojected, SharedPresence,
+    Above, Culling, Detached, Inherited, PaintingMove, Presented, PresentedLook, Reprojected,
+    SharedPresence,
 };
 use super::{PaintedHit, TextMeasurer, View, accessibility, paint, scroll_followers};
 use crate::geometry::{Constraints, Point, Rect, Scale, Size};
@@ -56,6 +57,7 @@ struct Painting {
     shared: Vec<SharedPresence>,
     holds_leaving_shared: bool,
     modal: bool,
+    culled_outside: Option<Culling>,
 }
 
 #[derive(PartialEq)]
@@ -135,6 +137,10 @@ impl Retained {
     pub fn clear(&mut self) {
         self.paintings.clear();
         self.layouts.clear();
+    }
+
+    pub fn forget_painting(&mut self, id: NodeId) {
+        let _painting_of_an_offscreen_component = self.paintings.remove(&id);
     }
 
     fn remove_component(&mut self, id: NodeId) {
@@ -264,8 +270,11 @@ impl View {
         let editing = (key.interaction.focused)
             .is_some_and(|focused| self.editing.edits.contains_key(&focused.node));
         let subtree_dirty = indices.iter().any(|i| self.nodes[*i].component_is_dirty());
-        let current =
-            (self.retained.paintings.get(&id)).is_some_and(|painting| painting.key == key);
+        let culling = presented.culling.in_frame(placed);
+        let current = (self.retained.paintings.get(&id)).is_some_and(|painting| {
+            painting.key == key
+                && (painting.culled_outside).is_none_or(|painted| painted.covers(culling))
+        });
         let laid_out = inherited.laid_out.offset(position.x, position.y);
         let place = PaintingPlace {
             placed,
@@ -285,6 +294,7 @@ impl View {
         }
         let canvas = self.painting.open_items();
         let isolated = self.isolate();
+        let culled_around = std::mem::take(&mut self.painting.culled);
         let inside = Inherited {
             clips: &[],
             laid_out,
@@ -294,6 +304,7 @@ impl View {
             self.paint_presented(index, Point::default(), &presented, inside, text);
         });
         let collected = self.restore(isolated);
+        let culled = std::mem::replace(&mut self.painting.culled, culled_around);
         let painting = Painting {
             key,
             items: self.painting.close_items(canvas).into(),
@@ -321,6 +332,7 @@ impl View {
             shared: collected.shared,
             holds_leaving_shared: collected.holds_leaving_shared,
             modal: indices.iter().any(|&i| self.is_modal(i)),
+            culled_outside: culled.then_some(culling),
         };
         let mut moving = self.routing.moving.inside();
         moving.place(&painting.moving, Transform::IDENTITY);

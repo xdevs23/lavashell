@@ -38,6 +38,7 @@ mod retained;
 mod scroll;
 mod scroll_followers;
 mod selection;
+mod sweep;
 mod text_measurer;
 mod transition;
 mod window_bounds;

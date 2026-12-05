@@ -14,6 +14,7 @@ use crate::style::{
     AnimatedAppearance, FocusState, HoverState, InteractionState, PointerState, StateStyles, Tint,
 };
 use crate::ui::{Activation, NodeId, NodeKind, PointerId, ViewTag};
+use crate::units::{Dp, ScaleFactor};
 use std::collections::BTreeSet;
 use std::collections::btree_map::Entry;
 
@@ -112,12 +113,7 @@ impl View {
         {
             observer.set(state);
         }
-        let interactive = node.handles_input()
-            || matches!(node.kind, NodeKind::TextInput { .. })
-            || self.text_selectable(index);
-        let inherited =
-            (node.interaction.states.clone()).filter(|_| interactive || node.selected.is_some());
-        let Some(styles) = node.state_styles.clone().or(inherited) else {
+        let Some(styles) = self.interaction_styles(index) else {
             let _visuals_of_a_node_without_styles =
                 self.painting.interaction_visuals.remove(&node.id);
             return None;
@@ -129,6 +125,33 @@ impl View {
                 None
             }
         }
+    }
+
+    fn interaction_styles(&self, index: usize) -> Option<StateStyles> {
+        let node = &self.nodes[index];
+        let interactive = node.handles_input()
+            || matches!(node.kind, NodeKind::TextInput { .. })
+            || self.text_selectable(index);
+        let inherited =
+            (node.interaction.states.clone()).filter(|_| interactive || node.selected.is_some());
+        node.state_styles.clone().or(inherited)
+    }
+
+    pub(super) fn still_interaction_reach(&self, index: usize, channel_step: f64) -> Option<Dp> {
+        let node = &self.nodes[index];
+        let state = self.interaction_state_at(index, &self.painting.hovered_within);
+        if (node.interaction_observer.as_ref()).is_some_and(|observer| observer.peek() != state) {
+            return None;
+        }
+        let Some(styles) = self.interaction_styles(index) else {
+            return Some(Dp::ZERO);
+        };
+        let look = styles.appearance(state);
+        let animated = self.painting.interaction_visuals.get(&node.id);
+        let changing = animated.is_some_and(|animated| {
+            animated.animation.is_running() || animated.animation.target() != look
+        });
+        (!changing && look.scale == ScaleFactor::ONE).then(|| look.reach(channel_step))
     }
 
     fn styled_appearance(

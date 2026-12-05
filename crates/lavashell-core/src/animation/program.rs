@@ -10,6 +10,7 @@ use std::time::Duration;
 
 #[cfg(feature = "serde")]
 mod encoding;
+mod reach;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum MotionError {
@@ -341,16 +342,7 @@ fn tweened<V: VectorSpace>(
     let (progress, slope) = tween.easing.sample(u);
     MotionScale::sampled([from, to, velocity], |[from, to, velocity]| {
         let delta = to.sub(from);
-        let (v0, v1) = if tween.preserve_velocity {
-            (
-                velocity
-                    .scale(Finite::from(seconds))
-                    .sub(&delta.scale(tween.easing.sample(Finite::ZERO).1)),
-                delta.scale(-tween.easing.sample(Finite::ONE).1),
-            )
-        } else {
-            (V::zero(), V::zero())
-        };
+        let (v0, v1) = end_velocities(&delta, velocity, tween, seconds);
         let h0 = u - 6 * u.powi(3) + 8 * u.powi(4) - 3 * u.powi(5);
         let h1 = -4 * u.powi(3) + 7 * u.powi(4) - 3 * u.powi(5);
         let d0 = 1 - 18 * u * u + 32 * u.powi(3) - 15 * u.powi(4);
@@ -366,6 +358,23 @@ fn tweened<V: VectorSpace>(
             .scale(Finite::ONE / seconds);
         (p, v)
     })
+}
+
+fn end_velocities<V: VectorSpace>(
+    delta: &V,
+    velocity: &V,
+    tween: Tween,
+    seconds: Positive,
+) -> (V, V) {
+    if !tween.preserve_velocity {
+        return (V::zero(), V::zero());
+    }
+    (
+        velocity
+            .scale(Finite::from(seconds))
+            .sub(&delta.scale(tween.easing.sample(Finite::ZERO).1)),
+        delta.scale(-tween.easing.sample(Finite::ONE).1),
+    )
 }
 
 fn keyframes<T: Animatable>(

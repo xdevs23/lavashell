@@ -125,6 +125,7 @@ impl View {
         for &id in gone {
             self.transitions.remove(id);
             self.painting.sibling_orders.remove(id);
+            let _window_of_a_removed_scroll = self.painting.scroll_windows.remove(&id);
             let _edit_of_a_removed_node = self.editing.edits.remove(&id);
             let _text_geometry_of_a_removed_node = self.editing.positions.remove(&id);
             let _visuals_of_a_removed_node = self.painting.interaction_visuals.remove(&id);

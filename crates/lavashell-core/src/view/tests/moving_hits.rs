@@ -72,7 +72,7 @@ fn a_press_during_a_smooth_scroll_finds_the_reused_row_where_it_was_shown() -> T
     advance(&mut scene, &mut view, WINDOW_SIZE, 0)?;
     let reused = view.stats().reused_components;
     scroll_by(&mut scene, &mut view, 120.dp())?;
-    assert_eq!(view.stats().reused_components, reused + 10);
+    assert_eq!(view.stats().reused_components, reused + 5);
     view.record_presentation(Duration::from_millis(500));
     press_and_release_at(&mut view, Point::new(50.dp(), 50.dp()));
     assert_eq!(counts(&activations), [0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::reach::Reach;
 use crate::units::{Finite, Positive};
 
 const CHORD_SLOPE: Finite = Finite::ONE;
@@ -81,6 +82,14 @@ impl Easing {
                 let t = parameter_at(curve.x1, curve.x2, x);
                 (unit_cubic(t, curve.y1, curve.y2), curve.slope(t))
             }
+        }
+    }
+
+    pub(crate) fn reach(self) -> Reach {
+        let unit = Reach::between(Finite::ZERO, Finite::ONE);
+        match self {
+            Self::Linear | Self::QuartOut | Self::Smooth | Self::Smoother => unit,
+            Self::CubicBezier(curve) => unit.hull(Reach::between(curve.y1, curve.y2)),
         }
     }
 }

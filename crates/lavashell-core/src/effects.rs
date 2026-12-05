@@ -264,6 +264,14 @@ pub struct Material {
 }
 
 impl Material {
+    pub(crate) fn reach(&self, channel_step: f64) -> Dp {
+        let shadows = (self.shadows.iter())
+            .filter(|shadow| !shadow.inset)
+            .map(|shadow| shadow.reach(channel_step));
+        let border = self.border.iter().map(Stroke::reach);
+        shadows.chain(border).fold(Dp::ZERO, Dp::max)
+    }
+
     pub fn new(fill: impl Into<Brush>) -> Self {
         Self {
             fill: fill.into(),

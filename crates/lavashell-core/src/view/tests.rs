@@ -195,6 +195,8 @@ mod bound_scroll;
 mod content_sizes;
 #[path = "tests/crossings.rs"]
 mod crossings;
+#[path = "tests/culling.rs"]
+mod culling;
 #[path = "tests/deferred.rs"]
 mod deferred;
 #[path = "tests/editing.rs"]
