@@ -27,3 +27,5 @@ pub use vulkan::{
 mod test_error;
 #[cfg(test)]
 mod test_foreign;
+#[cfg(test)]
+mod test_presenting;

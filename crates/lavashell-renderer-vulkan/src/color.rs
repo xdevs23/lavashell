@@ -114,18 +114,7 @@ mod tests {
     use crate::Error;
     use crate::VulkanRenderer;
     use crate::test_error::TestError;
-    use lavashell_draw::select_backend;
-    use lavashell_store::Store;
-    use lavashell_vulkan::OfferedDevice;
-    use std::sync::Arc;
-
-    fn presenting_backend(gpu: &VulkanRenderer) -> Result<Box<PresentingBackend>, TestError> {
-        let mut registered = Store::default();
-        lavashell_draw_vulkan::register::register(&mut registered);
-        let mut offered = Store::default();
-        offered.layer(|layer: &mut OfferedDevice| layer.offer(Arc::clone(gpu.device())));
-        Ok(select_backend::<PresentingBackend>(&registered, &offered)?.value)
-    }
+    use crate::test_presenting::presenting_backend;
 
     fn pair(f: vk::Format, c: vk::ColorSpaceKHR) -> vk::SurfaceFormatKHR {
         vk::SurfaceFormatKHR {
