@@ -51,19 +51,17 @@ pub use stream::{
 pub use surface_cells::CellExtentError;
 pub use surface_paint::{FramePlanError, FrameRequest, SceneFrame, SurfaceContents, SurfacePaint};
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_error;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_font;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_pixels;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_programs;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_readings;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_scenes;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_shapes;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_surfaces;
+#[cfg(test)]
+mod test_error;
+#[cfg(test)]
+mod test_font;
+#[cfg(test)]
+mod test_pixels;
+#[cfg(test)]
+mod test_programs;
+#[cfg(test)]
+mod test_scenes;
+#[cfg(test)]
+mod test_shapes;
+#[cfg(test)]
+mod test_surfaces;

@@ -89,7 +89,7 @@ fn a_store_holding_an_effect_registered_twice_builds_no_painter() {
     let painter = crate::Painter::new(
         &registered,
         &crate::test_font::no_system_fonts(),
-        crate::test_surfaces::grayscale_text(),
+        crate::text::TextConfiguration::QUARTER_PIXEL,
     );
     assert!(matches!(
         painter,
@@ -102,7 +102,7 @@ fn a_store_without_the_backdrop_effect_builds_no_painter() {
     let painter = crate::Painter::new(
         &Store::default(),
         &crate::test_font::no_system_fonts(),
-        crate::test_surfaces::grayscale_text(),
+        crate::text::TextConfiguration::QUARTER_PIXEL,
     );
     assert!(matches!(
         painter,

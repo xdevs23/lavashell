@@ -12,14 +12,6 @@ pub fn test_font() -> Result<crate::Fonts, TestError> {
     Ok(no_system_fonts().file(PROBE_FAMILY, required_variable(TEST_FONT)?)?)
 }
 
-#[cfg(all(test, target_os = "linux"))]
-#[must_use]
-pub fn system_fonts() -> crate::Fonts {
-    let mut store = lavashell_store::Store::default();
-    lavashell_draw_fonts_fontconfig::register::register(&mut store);
-    crate::create_unregistered_fonts(crate::SystemFonts::registered_in(&store))
-}
-
 #[must_use]
 pub fn no_system_fonts() -> crate::Fonts {
     crate::create_unregistered_fonts(crate::SystemFonts::default())

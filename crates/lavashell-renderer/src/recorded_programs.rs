@@ -23,14 +23,4 @@ impl RecordedProgram {
             Self::OutlineLens => programs.contains::<OutlineLens>(),
         }
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn unregistered_in(
-        registered: &lavashell_store::Store,
-    ) -> Result<Vec<Self>, lavashell_draw::ProgramRegisteredTwice> {
-        let programs = ProgramLayer::registered_in(registered)?;
-        Ok((Self::ALL.into_iter())
-            .filter(|program| !program.is_registered_in(&programs))
-            .collect())
-    }
 }

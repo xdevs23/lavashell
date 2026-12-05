@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#![forbid(unsafe_code)]
+use crate::test_error::TestError;
+use crate::test_font::no_system_fonts;
+use crate::test_pixels::{assert_near, premultiplied};
+use crate::test_programs::{DIMMED, filtered_card, register_dim_filter};
+use crate::test_scenes::{CARD, card_and_light_halves, pane};
+use crate::text::TextConfiguration;
+use crate::{Painter, StreamFrames, SurfaceFrame};
 use lavashell_core::prelude::*;
-use lavashell_core::scene::tree::SceneTree;
-use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::{NonNegative, NonNegativeDp};
 use lavashell_draw::{CanvasBackend, ExecutionPlan, OutputColorSpace, PixelExtent};
 use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
-use lavashell_renderer::test_error::TestError;
-use lavashell_renderer::test_font::no_system_fonts;
-use lavashell_renderer::test_pixels::{assert_near, premultiplied};
-use lavashell_renderer::test_programs::{DIMMED, filtered_card, register_dim_filter};
-use lavashell_renderer::test_scenes::{CARD, card_and_light_halves, pane};
-use lavashell_renderer::test_surfaces::grayscale_text;
-use lavashell_renderer::{Painter, StreamFrames, SurfaceFrame};
 use lavashell_store::Store;
+use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
 use std::time::Duration;
 
 fn painted(
@@ -21,14 +19,18 @@ fn painted(
     commands: Vec<DrawCommand>,
 ) -> Result<HostTarget, TestError> {
     let mut registered = Store::default();
-    lavashell_renderer::register::register(&mut registered);
+    crate::register::register(&mut registered);
     register(&mut registered);
-    let mut painter = Painter::new(&registered, &no_system_fonts(), grayscale_text())?;
+    let mut painter = Painter::new(
+        &registered,
+        &no_system_fonts(),
+        TextConfiguration::QUARTER_PIXEL,
+    )?;
     let extent = PixelExtent::new(40, 30)?;
-    let tree = SceneTree::with_leaf(commands)?;
+    let snapshot = tree_with_leaf(commands)?.snapshot();
     let frame = SurfaceFrame {
-        surface: SurfaceId::numbered(1),
-        tree: tree.at(Duration::ZERO),
+        surface: issued_surface_id(1)?,
+        tree: snapshot.at(Duration::ZERO),
         extent,
         dp_to_output: Affine::IDENTITY,
         damage: Some(Rect::new(Dp::ZERO, Dp::ZERO, 40.dp(), 30.dp())),

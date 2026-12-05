@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::test_error::TestError;
-use crate::text::TextConfiguration;
 use lavashell_core::prelude::*;
-use lavashell_draw::GlyphPositioning;
 use std::num::NonZeroUsize;
 
 pub const EFFECT_SURFACE: TestSurface = TestSurface::new(96, 48);
@@ -56,27 +54,6 @@ impl TestSurface {
     #[must_use]
     pub fn pixel_size(self) -> PixelSize {
         PixelSize::new(u32::from(self.width), u32::from(self.height))
-    }
-
-    #[must_use]
-    pub fn pixel_count(self) -> u64 {
-        u64::from(self.width) * u64::from(self.height)
-    }
-
-    #[must_use]
-    pub fn middle_column(self) -> i32 {
-        i32::from(self.width / 2)
-    }
-
-    #[must_use]
-    pub fn middle_row(self) -> i32 {
-        i32::from(self.height / 2)
-    }
-
-    #[must_use]
-    pub fn pixel_distance_from_center(self, (x, y): (u16, u16)) -> f64 {
-        let center = self.center();
-        (f64::from(x) + 0.5 - center.x.get()).hypot(f64::from(y) + 0.5 - center.y.get())
     }
 }
 
@@ -208,26 +185,6 @@ impl<'pixels, P> IntoIterator for &'pixels Pixels<P> {
     }
 }
 
-#[must_use]
-pub fn grayscale_text() -> TextConfiguration {
-    TextConfiguration {
-        positioning: GlyphPositioning::QuarterPixel,
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct ChannelRounding {
-    step: f64,
-}
-
-impl ChannelRounding {
-    #[must_use]
-    pub fn after(self, stores: u8, expected: f64) -> f64 {
-        f64::from(stores) * self.step * expected.abs().max(1.0)
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 

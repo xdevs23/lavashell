@@ -2,6 +2,7 @@
 use super::*;
 use crate::PacketCaching;
 use crate::failure::DrawFailure;
+use crate::failure::recorded_counts::count_recorded;
 use crate::test_error::TestError;
 use crate::test_pixels::{
     BINARY16_ROUNDING_BELOW_TWO, assert_near, premultiplied, within_binary16_rounding,
@@ -37,6 +38,7 @@ mod shaders;
 mod silhouette;
 mod source_filter;
 mod text;
+mod unregistered_programs;
 
 fn surface() -> Result<SurfaceId, IdsExhausted> {
     issued_surface_id(7)
@@ -346,7 +348,10 @@ fn a_group_whose_animated_opacity_overshoots_one_draws_unfaded() -> Result<(), T
     ])?;
     let screen = painted(&scene)?;
     assert_near(screen.pixel(5, 5), premultiplied(CARD, 1.0)?);
-    assert_eq!(screen.painter.failures.count(DrawFailure::NumberRange), 0);
+    assert_eq!(
+        count_recorded(&screen.painter.failures, DrawFailure::NumberRange),
+        0
+    );
     Ok(())
 }
 
@@ -396,7 +401,10 @@ fn a_group_whose_animated_opacity_undershoots_zero_hides_its_opaque_leaf_over_a_
     screen.paint_all(&scene(0.0)?)?;
     screen.paint(&scene(-0.02)?, Some(rect(2.0, 2.0, 10.0, 10.0)))?;
     assert_near(screen.pixel(5, 5), premultiplied(LIGHT, 1.0)?);
-    assert_eq!(screen.painter.failures.count(DrawFailure::NumberRange), 0);
+    assert_eq!(
+        count_recorded(&screen.painter.failures, DrawFailure::NumberRange),
+        0
+    );
     Ok(())
 }
 
@@ -414,8 +422,11 @@ fn a_fill_with_a_gradient_without_stops_is_left_out_as_such() -> Result<(), Test
         brush: stopless.into(),
     })?;
     let failures = &screen.painter.failures;
-    assert_eq!(failures.count(DrawFailure::GradientWithoutStops), 1);
-    assert_eq!(failures.count(DrawFailure::NumberRange), 0);
+    assert_eq!(
+        count_recorded(failures, DrawFailure::GradientWithoutStops),
+        1
+    );
+    assert_eq!(count_recorded(failures, DrawFailure::NumberRange), 0);
     Ok(())
 }
 

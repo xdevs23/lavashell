@@ -3,21 +3,6 @@ use crate::test_error::TestError;
 use lavashell_core::prelude::*;
 use lavashell_core::shape::PointsError;
 
-pub fn star(points: u16, inner: f64) -> Result<Shape, PointsError> {
-    Ok(Shape::Contour(star_polygon(points, inner)?))
-}
-
-pub fn star_polygon(points: u16, inner: f64) -> Result<Polygon, PointsError> {
-    polygon((0..points).map(|i| {
-        let angle = std::f64::consts::TAU * f64::from(i) / f64::from(points);
-        let radius = if i % 2 == 0 { 50.0 } else { inner };
-        Point::new(
-            Dp::new(100.0 + radius * 1.6 * angle.cos()),
-            Dp::new(60.0 + radius * angle.sin()),
-        )
-    }))
-}
-
 pub fn ellipse(points: u16, bounds: Rect) -> Result<Shape, PointsError> {
     let outline = polygon((0..points).map(|i| {
         let angle = std::f64::consts::TAU * f64::from(i) / f64::from(points);

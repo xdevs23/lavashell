@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::failure::DrawFailure;
+use crate::failure::recorded_counts::count_recorded;
 use crate::test_error::TestError;
 use crate::test_font::{
     probe_style, probe_style_at, static_test_faces, test_font, variable_beside_static_faces,
@@ -29,7 +30,7 @@ fn counted_by_its_misplaced_span() -> TextStyle<Dp> {
 #[test]
 fn a_surface_keeps_its_paragraphs_while_other_surfaces_lay_out_text() -> Result<(), TestError> {
     let failures = Failures::default();
-    let layouts = || failures.count(DrawFailure::MisplacedTextSpan);
+    let layouts = || count_recorded(&failures, DrawFailure::MisplacedTextSpan);
     let mut shaper = Shaper::recording_into(&test_font()?, failures.clone())?;
     let (first, others) = (
         issued_surface_id(1)?,

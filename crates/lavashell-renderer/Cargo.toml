@@ -13,7 +13,6 @@ workspace = true
 doctest = false
 
 [features]
-test-support = ["dep:lavashell-test-fixtures"]
 web-fonts = ["lavashell-draw-text/web-fonts"]
 
 [dependencies]
@@ -31,11 +30,6 @@ lavashell-store.workspace = true
 log.workspace = true
 num-traits.workspace = true
 thiserror.workspace = true
-lavashell-test-fixtures = { workspace = true, optional = true }
-
-[[test]]
-name = "without_programs"
-required-features = ["test-support"]
 
 [dev-dependencies]
 lavashell-draw-reference.workspace = true

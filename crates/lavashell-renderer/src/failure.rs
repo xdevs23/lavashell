@@ -228,17 +228,9 @@ impl Painter {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl Failures {
-    pub(crate) fn count(&self, failure: DrawFailure) -> u64 {
-        (self.0.borrow().since_start)
-            .get(&failure)
-            .copied()
-            .unwrap_or_default()
-    }
-}
-
 mod drawing;
+#[cfg(test)]
+pub(crate) mod recorded_counts;
 
 pub use drawing::DrawingFailure;
 
