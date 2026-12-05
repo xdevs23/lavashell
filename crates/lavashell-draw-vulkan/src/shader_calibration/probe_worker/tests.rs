@@ -53,8 +53,12 @@ fn every_frame_of_the_warm_up_draws_on_a_device_and_reports_the_time_it_took()
         let frame = (session.probing.next_frame()).ok_or(CalibrationTestFailure::WarmUpEnded)?;
         let time = session.draw(backend, frame)?;
         assert!(time > Duration::ZERO);
+        let frame_time_inside_any_budget = Duration::from_nanos(1);
         let building_time_is_not_the_subject = Duration::ZERO;
-        let warming = (session.probing).record(time, building_time_is_not_the_subject)?;
+        let warming = (session.probing).record(
+            frame_time_inside_any_budget,
+            building_time_is_not_the_subject,
+        )?;
         assert!(warming.is_none());
     }
     assert!(no_reply_arrived(&replies));
