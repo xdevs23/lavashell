@@ -24,9 +24,9 @@ const REPORTED_DOUBLE_PRESS: Duration = Duration::from_millis(400);
 const APART: u64 = 100;
 const LONG_AFTER: u64 = 1_000;
 
-fn configured(window: WindowState) -> PlatformEvent {
+fn configured(surface: SurfaceId, window: WindowState) -> PlatformEvent {
     PlatformEvent::Surface(
-        WINDOW,
+        surface,
         SurfaceEvent::Configured {
             width: None,
             height: None,
@@ -53,6 +53,7 @@ fn window_controls(requests: Vec<PlatformRequest>) -> Vec<WindowControlRequest> 
 }
 
 struct RunningTitleBar {
+    surface: SurfaceId,
     views: Views,
     millis: u64,
     serial: u64,
@@ -84,15 +85,21 @@ impl RunningTitleBar {
         let described = Window::new("notes", "test.app").size(size.width, size.height);
         let surfaces = vec![SurfaceSetup::Window(described, Box::new(view))];
         let mut views = views_of(surfaces, Capability::ALL)?;
+        let surface = window_surface()?;
         let entered = PlatformEvent::Device(DeviceEvent::PointerEnter {
             pointer: MOUSE,
-            surface: WINDOW,
+            surface,
             at: IN_BAR,
         });
         let reported = LocalReport::value(&DOUBLE_PRESS, REPORTED_DOUBLE_PRESS);
-        let events = [PlatformEvent::Local(reported), configured(window), entered];
+        let events = [
+            PlatformEvent::Local(reported),
+            configured(surface, window),
+            entered,
+        ];
         let _requests_of_the_opened_window = views.step(events)?;
         Ok(Self {
+            surface,
             views,
             millis: 0,
             serial: 0,
@@ -106,7 +113,7 @@ impl RunningTitleBar {
     }
 
     fn configure(&mut self, window: WindowState) -> Result<(), TestError> {
-        let _requests_of_a_configure = self.views.step([configured(window)])?;
+        let _requests_of_a_configure = self.views.step([configured(self.surface, window)])?;
         Ok(())
     }
 
@@ -166,34 +173,36 @@ impl RunningTitleBar {
 
     fn begin_move(&self) -> WindowControlRequest {
         WindowControlRequest::BeginMove {
-            surface: WINDOW,
+            surface: self.surface,
             press: self.press(),
         }
     }
-}
 
-fn set_maximized(maximized: bool) -> WindowControlRequest {
-    WindowControlRequest::SetMaximized {
-        surface: WINDOW,
-        maximized,
+    fn set_maximized(&self, maximized: bool) -> WindowControlRequest {
+        WindowControlRequest::SetMaximized {
+            surface: self.surface,
+            maximized,
+        }
     }
-}
 
-fn minimize() -> WindowControlRequest {
-    WindowControlRequest::Minimize { surface: WINDOW }
+    fn minimize(&self) -> WindowControlRequest {
+        WindowControlRequest::Minimize {
+            surface: self.surface,
+        }
+    }
 }
 
 #[test]
 fn a_double_click_on_a_drag_region_moves_the_window_and_then_toggles_maximize() -> TestResult {
     let mut bar = RunningTitleBar::start(offering(WindowCapabilities::all()))?;
     let second = bar.second_click_of_a_double_click()?;
-    assert_eq!(second, [set_maximized(true)]);
+    assert_eq!(second, [bar.set_maximized(true)]);
     bar.configure(WindowState {
         maximized: true,
         ..offering(WindowCapabilities::all())
     })?;
     let second = bar.second_click_of_a_double_click()?;
-    assert_eq!(second, [set_maximized(false)]);
+    assert_eq!(second, [bar.set_maximized(false)]);
     Ok(())
 }
 
@@ -204,7 +213,7 @@ fn without_a_reported_slop_clicks_a_few_dp_apart_pair_and_clicks_farther_apart_d
     let near = Point::new(IN_BAR.x + Dp::new(3.0), IN_BAR.y);
     assert_eq!(
         bar.second_click_of_a_double_click_at(near)?,
-        [set_maximized(true)]
+        [bar.set_maximized(true)]
     );
     let far = Point::new(IN_BAR.x + Dp::new(6.0), IN_BAR.y);
     let second = bar.second_click_of_a_double_click_at(far)?;
@@ -218,7 +227,7 @@ fn a_right_click_on_a_drag_region_opens_the_window_menu_with_the_serial_of_its_p
     let mut bar = RunningTitleBar::start(offering(WindowCapabilities::all()))?;
     let clicked = bar.click_after(LONG_AFTER, PointerButton::Secondary)?;
     let menu = WindowControlRequest::ShowMenu {
-        surface: WINDOW,
+        surface: window_surface()?,
         press: bar.press().into(),
         at: IN_BAR,
     };
@@ -251,7 +260,7 @@ fn a_middle_click_on_a_drag_region_does_nothing_until_the_host_reports_a_control
         reported,
     ))?;
     let clicked = bar.click_after(LONG_AFTER, PointerButton::Tertiary)?;
-    assert_eq!(clicked, [minimize()]);
+    assert_eq!(clicked, [bar.minimize()]);
     Ok(())
 }
 
@@ -266,11 +275,11 @@ fn the_double_press_time_and_the_controls_the_host_reports_change_clicks_on_a_ru
     bar.report(LocalReport::value(&DOUBLE_PRESS, REPORTED_DOUBLE_PRESS))?;
     let double = DragRegionPress::DoublePress.control();
     bar.report(LocalReport::value(double, Some(WindowControl::Minimize)))?;
-    assert_eq!(bar.second_click_of_a_double_click()?, [minimize()]);
+    assert_eq!(bar.second_click_of_a_double_click()?, [bar.minimize()]);
     let secondary = DragRegionPress::Secondary.control();
     bar.report(LocalReport::value(secondary, Some(WindowControl::Maximize)))?;
     let clicked = bar.click_after(LONG_AFTER, PointerButton::Secondary)?;
-    assert_eq!(clicked, [set_maximized(true)]);
+    assert_eq!(clicked, [bar.set_maximized(true)]);
     bar.report(LocalReport::value(double, None))?;
     let second = bar.second_click_of_a_double_click()?;
     assert_eq!(second, [bar.begin_move()]);

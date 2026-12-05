@@ -897,8 +897,11 @@
         "version": "0.1.0",
         "dependencies": [
           "futures-lite",
+          "icu_locale_core",
           "lavashell-core",
           "lavashell-draw",
+          "lavashell-ids",
+          "postcard",
           "tempfile",
           "thiserror",
           "zbus"
@@ -1915,7 +1918,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "c8e130b5d8ea0ac66470f4368f03b345ca179054f3a77028285c625c3e722c5b"
+      "registry": "6ed4f042f8723dc281c1073726db7a063230efa3d599038c7bac5f7fb1f36f45"
     }
   }
 }

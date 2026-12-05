@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use lavashell_draw::OutputColorSpace;
+use lavashell_ids::IdsExhausted;
+use lavashell_test_fixtures::issued_surface_id;
 use lavashell_test_platform::RenderCpuTime;
 use std::cell::Cell;
 
@@ -12,9 +14,9 @@ fn timing(sequence: u64, milliseconds: u64) -> FrameTime {
     }
 }
 
-fn presented(surface: u64, sequence: u64, milliseconds: u64) -> RecordedFrame {
+fn presented(surface: SurfaceId, sequence: u64, milliseconds: u64) -> RecordedFrame {
     RecordedFrame {
-        surface: SurfaceId::numbered(surface),
+        surface,
         time: timing(sequence, milliseconds),
         png: Vec::new(),
         color_space: OutputColorSpace::SrgbRgba8,
@@ -25,9 +27,9 @@ fn presented(surface: u64, sequence: u64, milliseconds: u64) -> RecordedFrame {
     }
 }
 
-fn marked(surface: u64, sequence: u64, milliseconds: u64) -> Marked {
+fn marked(surface: SurfaceId, sequence: u64, milliseconds: u64) -> Marked {
     Marked {
-        surface: SurfaceId::numbered(surface),
+        surface,
         time: timing(sequence, milliseconds),
     }
 }
@@ -48,62 +50,75 @@ fn milliseconds(count: u64) -> Duration {
 
 fn observe_frame<C: 'static, L: 'static>(
     steps: Steps<C, L, Error>,
+    surface: SurfaceId,
 ) -> Rc<RefCell<Playing<C, L, Error>>> {
     let playing = Rc::new(RefCell::new(steps.into_playing()));
     let actions = App::new().view_actions();
     let viewport = Viewport::new(Size::new(10.dp(), 20.dp()), Density::ONE);
-    observe(&playing, &actions, marked(1, 1, 0), viewport, &view());
+    observe(&playing, &actions, marked(surface, 1, 0), viewport, &view());
     playing
 }
 
 #[test]
-fn each_frame_shows_the_newest_mark_started_by_it_or_by_an_earlier_frame() {
-    let started = [(marked(1, 2, 12), "a"), (marked(1, 3, 20), "c")];
+fn each_frame_shows_the_newest_mark_started_by_it_or_by_an_earlier_frame()
+-> Result<(), IdsExhausted> {
+    let surface = issued_surface_id(1)?;
+    let started = [(marked(surface, 2, 12), "a"), (marked(surface, 3, 20), "c")];
     let frames = vec![
-        presented(1, 1, 5),
-        presented(1, 2, 12),
-        presented(1, 3, 20),
-        presented(1, 4, 30),
+        presented(surface, 1, 5),
+        presented(surface, 2, 12),
+        presented(surface, 3, 20),
+        presented(surface, 4, 30),
     ];
     assert_eq!(
         labels(label(frames, &started)),
         [("a", 1, 2), ("c", 1, 3), ("c", 1, 4)]
     );
+    Ok(())
 }
 
 #[test]
-fn a_mark_labels_the_frame_that_started_it_and_not_an_earlier_frame_at_the_same_time() {
-    let started = [(marked(1, 2, 20), "action")];
-    let frames = vec![presented(1, 1, 20), presented(1, 2, 20)];
+fn a_mark_labels_the_frame_that_started_it_and_not_an_earlier_frame_at_the_same_time()
+-> Result<(), IdsExhausted> {
+    let surface = issued_surface_id(1)?;
+    let started = [(marked(surface, 2, 20), "action")];
+    let frames = vec![presented(surface, 1, 20), presented(surface, 2, 20)];
     assert_eq!(labels(label(frames, &started)), [("action", 1, 2)]);
+    Ok(())
 }
 
 #[test]
-fn a_frame_of_another_surface_is_labeled_by_its_presentation_time() {
-    let started = [(marked(1, 1, 10), "a"), (marked(1, 2, 20), "b")];
+fn a_frame_of_another_surface_is_labeled_by_its_presentation_time() -> Result<(), IdsExhausted> {
+    let surface = issued_surface_id(1)?;
+    let other_surface = issued_surface_id(2)?;
+    let started = [(marked(surface, 1, 10), "a"), (marked(surface, 2, 20), "b")];
     let frames = vec![
-        presented(1, 1, 10),
-        presented(2, 1, 15),
-        presented(1, 2, 20),
+        presented(surface, 1, 10),
+        presented(other_surface, 1, 15),
+        presented(surface, 2, 20),
     ];
     assert_eq!(
         labels(label(frames, &started)),
         [("a", 1, 1), ("a", 2, 1), ("b", 1, 2)]
     );
+    Ok(())
 }
 
 #[test]
-fn a_mark_without_a_later_frame_is_shown_by_the_newest_frame_of_each_surface() {
+fn a_mark_without_a_later_frame_is_shown_by_the_newest_frame_of_each_surface()
+-> Result<(), IdsExhausted> {
+    let surface = issued_surface_id(1)?;
+    let other_surface = issued_surface_id(2)?;
     let started = [
-        (marked(1, 1, 12), "a"),
-        (marked(1, 2, 15), "b"),
-        (marked(1, 2, 15), "c"),
+        (marked(surface, 1, 12), "a"),
+        (marked(surface, 2, 15), "b"),
+        (marked(surface, 2, 15), "c"),
     ];
     let frames = vec![
-        presented(1, 1, 12),
-        presented(2, 1, 14),
-        presented(1, 2, 15),
-        presented(1, 3, 25),
+        presented(surface, 1, 12),
+        presented(other_surface, 1, 14),
+        presented(surface, 2, 15),
+        presented(surface, 3, 25),
     ];
     assert_eq!(
         labels(label(frames, &started)),
@@ -116,13 +131,16 @@ fn a_mark_without_a_later_frame_is_shown_by_the_newest_frame_of_each_surface() {
             ("c", 1, 3)
         ]
     );
+    Ok(())
 }
 
 #[test]
-fn marks_that_start_in_the_same_frame_each_show_that_frame() {
-    let started = [(marked(1, 2, 20), "b"), (marked(1, 2, 20), "c")];
-    let frames = vec![presented(1, 1, 10), presented(1, 2, 20)];
+fn marks_that_start_in_the_same_frame_each_show_that_frame() -> Result<(), IdsExhausted> {
+    let surface = issued_surface_id(1)?;
+    let started = [(marked(surface, 2, 20), "b"), (marked(surface, 2, 20), "c")];
+    let frames = vec![presented(surface, 1, 10), presented(surface, 2, 20)];
     assert_eq!(labels(label(frames, &started)), [("b", 1, 2), ("c", 1, 2)]);
+    Ok(())
 }
 
 #[test]
@@ -199,7 +217,9 @@ fn the_steps_wait_for_the_due_time_and_the_interval_of_the_next_step() {
 }
 
 #[test]
-fn a_frame_runs_each_check_and_mark_that_it_starts_until_the_steps_end() {
+fn a_frame_runs_each_check_and_mark_that_it_starts_until_the_steps_end() -> Result<(), IdsExhausted>
+{
+    let surface = issued_surface_id(1)?;
     let seen = Rc::new(Cell::new(None));
     let checked = Rc::clone(&seen);
     let mut steps = Steps::<u8, &str, Error>::new(7);
@@ -208,22 +228,24 @@ fn a_frame_runs_each_check_and_mark_that_it_starts_until_the_steps_end() {
         Ok(())
     });
     steps.mark(Start::NEXT, "shown");
-    let played = observe_frame(steps);
+    let played = observe_frame(steps, surface);
     let played = played.borrow();
     assert_eq!(seen.get(), Some((Size::new(10.dp(), 20.dp()), 7)));
     let started: Vec<_> = (played.started.iter())
         .map(|(marked, label)| (marked.surface, marked.time.sequence, *label))
         .collect();
-    assert_eq!(started, [(SurfaceId::numbered(1), 1, "shown")]);
+    assert_eq!(started, [(surface, 1, "shown")]);
     assert_eq!(played.waits_for(), Pace::Finished);
+    Ok(())
 }
 
 #[test]
-fn a_failed_check_ends_the_steps_before_the_steps_after_it() {
+fn a_failed_check_ends_the_steps_before_the_steps_after_it() -> Result<(), IdsExhausted> {
+    let surface = issued_surface_id(1)?;
     let mut steps = Steps::<(), &str, Error>::new(());
     steps.check(Start::NEXT, |_, _, ()| Err(Error::UnplayedSteps(1)));
     steps.mark(Start::NEXT, "after the failure");
-    let played = observe_frame(steps);
+    let played = observe_frame(steps, surface);
     let played = played.borrow();
     assert!(matches!(
         played.phase,
@@ -231,14 +253,17 @@ fn a_failed_check_ends_the_steps_before_the_steps_after_it() {
     ));
     assert!(played.started.is_empty());
     assert_eq!(played.waits_for(), Pace::Finished);
+    Ok(())
 }
 
 #[test]
-fn an_action_waits_for_its_frame_and_a_later_step_asks_for_a_frame_at_its_due_time() {
+fn an_action_waits_for_its_frame_and_a_later_step_asks_for_a_frame_at_its_due_time()
+-> Result<(), IdsExhausted> {
+    let surface = issued_surface_id(1)?;
     let mut steps = Steps::<(), &str, Error>::new(());
     steps.mark(Start::NEXT, "first");
     steps.mark(Start::after(milliseconds(10)), "late");
-    let waiting = observe_frame(steps);
+    let waiting = observe_frame(steps, surface);
     let waiting = waiting.borrow();
     assert!(waiting.frame_requested);
     let due = Some(milliseconds(10));
@@ -253,20 +278,23 @@ fn an_action_waits_for_its_frame_and_a_later_step_asks_for_a_frame_at_its_due_ti
     let mut steps = Steps::<(), &str, Error>::new(());
     steps.push(Start::NEXT, |_, _, ()| Ok(()));
     assert_eq!(
-        observe_frame(steps).borrow().waits_for(),
+        observe_frame(steps, surface).borrow().waits_for(),
         Pace::FrameAtSameTime
     );
+    Ok(())
 }
 
 #[test]
-fn a_press_of_keys_waits_for_the_frame_that_shows_them() {
+fn a_press_of_keys_waits_for_the_frame_that_shows_them() -> Result<(), IdsExhausted> {
+    let surface = issued_surface_id(1)?;
     let mut steps = Steps::<(), &str, Error>::new(());
     steps.press(Start::NEXT, [Key::Enter]);
     steps.mark(Start::NEXT, "after the keys");
-    let pressed = observe_frame(steps);
+    let pressed = observe_frame(steps, surface);
     let pressed = pressed.borrow();
     assert!(pressed.started.is_empty());
     assert_eq!(pressed.waits_for(), Pace::FrameAtSameTime);
+    Ok(())
 }
 
 fn play_labeled_times(

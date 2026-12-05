@@ -22,10 +22,8 @@ use lavashell_actor::{
 use lavashell_core::FlagSet;
 use lavashell_core::animation::PlaybackRate;
 use lavashell_core::frame::{FrameDemand, FrameTimer};
-use lavashell_core::local::fixture::{Reported, read_report};
 use lavashell_core::local::{HostLocal, LocalKey, LocalReport};
 use lavashell_core::output::{MonitorInfo, OutputRequest};
-use lavashell_core::platform::fixture::system_palettes;
 use lavashell_core::platform::{
     ANIMATION_SPEED, AnimationSpeed, COLOR_SCHEME, ColorScheme, DOUBLE_PRESS, FONT_ROLES,
     FontRoles, GestureThresholds, LAYOUT_DIRECTION, LOCALES, LONG_PRESS, LayoutDirection, SLOP,
@@ -35,14 +33,18 @@ use lavashell_core::preferences::{MOTION, MotionPreference, TEXT_SCALING, TextSc
 use lavashell_core::prelude::{Density, Dp, DpExt, FrameTime, PixelScale, Point, PxExt, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{PointerKind, TouchId};
-use lavashell_core::view::fixture::input_time_at_millis;
 use lavashell_core::view::{Cursor, TouchSample};
 use lavashell_core::window::{Edges, WindowCapabilities, WindowState};
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::{
     CreateRefusal, DeviceEvent, InputRequest, OutputEvent, OutputId, PlatformEvent, PlatformLinks,
     PlatformRequest, PointerDevice, Reports, Role, StreamTask, SurfaceAppearance,
     SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
     WatchEvent, WatchRequest, WindowPlacement, WindowRole,
+};
+use lavashell_test_fixtures::{
+    FrameFailure, ReportReading, Reported, input_time_at_millis, issued_surface_id, read_report,
+    system_palettes,
 };
 use std::collections::BTreeSet;
 use std::fmt;
@@ -61,9 +63,14 @@ mod watches;
 
 const MAIN_SCREEN: OutputId = OutputId(0);
 const MOUSE: PointerDevice = PointerDevice(MAIN_SCREEN.0);
-const SURFACE_2: SurfaceId = SurfaceId::numbered(2);
 
-const SURFACE: SurfaceId = SurfaceId::numbered(1);
+fn first_surface() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(1)
+}
+
+fn second_surface() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(2)
+}
 
 const REFRESH: Duration = Duration::from_millis(16);
 const HOST_ANIMATION_SPEED: AnimationSpeed = AnimationSpeed::Off;
@@ -113,14 +120,17 @@ impl KeptReports {
     }
 }
 
-fn values_of<T: Clone + PartialEq + 'static>(
+fn values_of<T: Clone + PartialEq + fmt::Debug + Send + 'static>(
     reports: &[LocalReport],
     local: &'static HostLocal<T>,
-) -> Vec<Reported<T>> {
-    (reports.iter())
+) -> Result<Vec<ReportReading<T>>, FrameFailure> {
+    let readings = (reports.iter())
         .map(|report| read_report(report, local))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(readings
+        .into_iter()
         .filter(|read| *read != Reported::OtherLocal)
-        .collect()
+        .collect())
 }
 
 fn key_of<T: Clone + PartialEq + fmt::Debug + Send + 'static>(
@@ -526,17 +536,17 @@ fn touched_on_seat(seat: i64, x: f64, y: f64) -> TouchSample {
     }
 }
 
-fn touch_down(sample: TouchSample) -> Sent {
-    Sent::Device(DeviceEvent::TouchDown {
-        surface: SURFACE,
+fn touch_down(sample: TouchSample) -> Result<Sent, IdsExhausted> {
+    Ok(Sent::Device(DeviceEvent::TouchDown {
+        surface: first_surface()?,
         sample,
-    })
+    }))
 }
 
 fn shown() -> Result<Host, TestError> {
     let mut host = displayed(display(Density::ONE))?;
     host.created(window(&DisplaySurface::new(SIDE, SIDE)))?;
-    host.execute(create(SURFACE))?;
+    host.execute(create(first_surface()?))?;
     let _attached_and_configured = host.sent()?;
     Ok(host)
 }
@@ -544,14 +554,14 @@ fn shown() -> Result<Host, TestError> {
 #[test]
 fn a_surface_requested_before_the_host_surface_is_shown_with_it() -> Result<(), TestError> {
     let mut host = displayed(display(Density::ONE))?;
-    host.execute(create(SURFACE))?;
+    host.execute(create(first_surface()?))?;
     host.frame()?;
     assert_eq!(host.sent()?, []);
     host.created(window(&DisplaySurface::new(SIDE, SIDE / 2)))?;
     host.frame()?;
-    let square = laid_out(SURFACE, PixelScale::SQUARE, SIDE, SIDE / 2);
-    let mut shown = showing(SURFACE, Density::ONE, square);
-    shown.push(Sent::DisplayReady(SURFACE));
+    let square = laid_out(first_surface()?, PixelScale::SQUARE, SIDE, SIDE / 2);
+    let mut shown = showing(first_surface()?, Density::ONE, square);
+    shown.push(Sent::DisplayReady(first_surface()?));
     assert_eq!(host.sent()?, shown);
     Ok(())
 }
@@ -561,9 +571,12 @@ fn a_surface_requested_while_the_host_surface_exists_is_shown_at_once() -> Resul
     let mut host = displayed(display(Density::ONE))?;
     host.created(window(&DisplaySurface::new(SIDE, SIDE)))?;
     assert_eq!(host.sent()?, []);
-    host.execute(create(SURFACE))?;
-    let square = laid_out(SURFACE, PixelScale::SQUARE, SIDE, SIDE);
-    assert_eq!(host.sent()?, showing(SURFACE, Density::ONE, square));
+    host.execute(create(first_surface()?))?;
+    let square = laid_out(first_surface()?, PixelScale::SQUARE, SIDE, SIDE);
+    assert_eq!(
+        host.sent()?,
+        showing(first_surface()?, Density::ONE, square)
+    );
     Ok(())
 }
 
@@ -574,7 +587,7 @@ fn a_surface_that_is_not_a_window_is_configured_without_a_window_state() -> Resu
     let lock = Role::Lock {
         output: OutputId(0),
     };
-    host.execute(create_as(SURFACE, lock))?;
+    host.execute(create_as(first_surface()?, lock))?;
     let configured = SurfaceEvent::Configured {
         width: Some(SIDE.dp()),
         height: Some(SIDE.dp()),
@@ -582,10 +595,16 @@ fn a_surface_that_is_not_a_window_is_configured_without_a_window_state() -> Resu
         window: None,
     };
     let square = [
-        Sent::Surface(SURFACE, SurfaceEvent::ScaleChanged(PixelScale::SQUARE)),
-        Sent::Surface(SURFACE, configured),
+        Sent::Surface(
+            first_surface()?,
+            SurfaceEvent::ScaleChanged(PixelScale::SQUARE),
+        ),
+        Sent::Surface(first_surface()?, configured),
     ];
-    assert_eq!(host.sent()?, showing(SURFACE, Density::ONE, square));
+    assert_eq!(
+        host.sent()?,
+        showing(first_surface()?, Density::ONE, square)
+    );
     Ok(())
 }
 
@@ -597,7 +616,7 @@ fn a_destroy_returns_at_once_while_no_surface_is_shown() -> Result<(), TestError
     assert!(idle.destroy_returned(&waiter));
 
     let mut requested = displayed(display(Density::ONE))?;
-    requested.execute(create(SURFACE))?;
+    requested.execute(create(first_surface()?))?;
     let waiter = requested.destroyed()?;
     assert_eq!(requested.sent()?, []);
     assert!(requested.destroy_returned(&waiter));
@@ -609,17 +628,17 @@ fn destroying_a_shown_surface_reports_the_lost_window_and_returns_after_the_rele
 -> Result<(), TestError> {
     let mut unreleased = shown()?;
     let waiter = unreleased.destroyed()?;
-    unreleased.execute(SurfaceRequest::DetachWindow(SURFACE))?;
+    unreleased.execute(SurfaceRequest::DetachWindow(first_surface()?))?;
     assert!(!unreleased.destroy_returned(&waiter));
 
     let mut host = shown()?;
     let waiter = host.destroyed()?;
     host.frame()?;
-    host.execute(SurfaceRequest::DetachWindow(SURFACE))?;
-    host.execute(SurfaceRequest::Release(SURFACE))?;
+    host.execute(SurfaceRequest::DetachWindow(first_surface()?))?;
+    host.execute(SurfaceRequest::Release(first_surface()?))?;
     let lost = [
-        Sent::Surface(SURFACE, SurfaceEvent::WindowLost),
-        Sent::Detach(SURFACE),
+        Sent::Surface(first_surface()?, SurfaceEvent::WindowLost),
+        Sent::Detach(first_surface()?),
     ];
     assert_eq!(host.sent()?, lost);
     assert!(host.destroy_returned(&waiter));
@@ -631,15 +650,15 @@ fn a_window_created_after_destroying_the_surface_shows_the_same_surface_again()
 -> Result<(), TestError> {
     let mut host = shown()?;
     let _returned_after_the_release = host.destroyed()?;
-    host.execute(SurfaceRequest::DetachWindow(SURFACE))?;
-    host.execute(SurfaceRequest::Release(SURFACE))?;
+    host.execute(SurfaceRequest::DetachWindow(first_surface()?))?;
+    host.execute(SurfaceRequest::Release(first_surface()?))?;
     host.created(window(&DisplaySurface::new(SIDE, SIDE)))?;
     let mut sent = vec![
-        Sent::Surface(SURFACE, SurfaceEvent::WindowLost),
-        Sent::Detach(SURFACE),
+        Sent::Surface(first_surface()?, SurfaceEvent::WindowLost),
+        Sent::Detach(first_surface()?),
     ];
-    let square = laid_out(SURFACE, PixelScale::SQUARE, SIDE, SIDE);
-    sent.extend(showing(SURFACE, Density::ONE, square));
+    let square = laid_out(first_surface()?, PixelScale::SQUARE, SIDE, SIDE);
+    sent.extend(showing(first_surface()?, Density::ONE, square));
     assert_eq!(host.sent()?, sent);
     Ok(())
 }
@@ -649,16 +668,22 @@ fn a_surface_released_while_its_window_is_lost_stays_open_for_the_next_window()
 -> Result<(), TestError> {
     let mut host = shown()?;
     let waiter = host.destroyed()?;
-    host.execute(SurfaceRequest::DetachWindow(SURFACE))?;
-    host.execute(SurfaceRequest::Release(SURFACE))?;
+    host.execute(SurfaceRequest::DetachWindow(first_surface()?))?;
+    host.execute(SurfaceRequest::Release(first_surface()?))?;
     host.created(window(&DisplaySurface::new(SIDE, SIDE)))?;
     let _lost_and_shown_again = host.sent()?;
-    host.request(PlatformRequest::FrameDemand(SURFACE, FrameDemand::Wanted))?;
-    host.execute(SurfaceRequest::Destroy(SURFACE))?;
-    assert_eq!(host.sent()?, [Sent::Detach(SURFACE)]);
-    host.execute(SurfaceRequest::Release(SURFACE))?;
-    let second = host.execute(SurfaceRequest::Release(SURFACE));
-    assert!(matches!(second, Err(AospError::UnknownSurface(SURFACE))));
+    host.request(PlatformRequest::FrameDemand(
+        first_surface()?,
+        FrameDemand::Wanted,
+    ))?;
+    host.execute(SurfaceRequest::Destroy(first_surface()?))?;
+    assert_eq!(host.sent()?, [Sent::Detach(first_surface()?)]);
+    host.execute(SurfaceRequest::Release(first_surface()?))?;
+    let second = host.execute(SurfaceRequest::Release(first_surface()?));
+    assert!(matches!(
+        second,
+        Err(AospError::UnknownSurface(unknown)) if unknown == first_surface()?
+    ));
     assert!(host.destroy_returned(&waiter));
     Ok(())
 }
@@ -667,11 +692,14 @@ fn a_surface_released_while_its_window_is_lost_stays_open_for_the_next_window()
 fn a_surface_closed_while_its_window_is_lost_ends_with_the_release() -> Result<(), TestError> {
     let mut host = shown()?;
     let waiter = host.destroyed()?;
-    host.execute(SurfaceRequest::DetachWindow(SURFACE))?;
-    host.execute(SurfaceRequest::Destroy(SURFACE))?;
-    host.execute(SurfaceRequest::Release(SURFACE))?;
-    let second = host.execute(SurfaceRequest::Release(SURFACE));
-    assert!(matches!(second, Err(AospError::UnknownSurface(SURFACE))));
+    host.execute(SurfaceRequest::DetachWindow(first_surface()?))?;
+    host.execute(SurfaceRequest::Destroy(first_surface()?))?;
+    host.execute(SurfaceRequest::Release(first_surface()?))?;
+    let second = host.execute(SurfaceRequest::Release(first_surface()?));
+    assert!(matches!(
+        second,
+        Err(AospError::UnknownSurface(unknown)) if unknown == first_surface()?
+    ));
     assert!(host.destroy_returned(&waiter));
     Ok(())
 }
@@ -679,15 +707,15 @@ fn a_surface_closed_while_its_window_is_lost_ends_with_the_release() -> Result<(
 #[test]
 fn a_destroy_while_the_surface_closes_returns_after_its_release() -> Result<(), TestError> {
     let mut unreleased = shown()?;
-    unreleased.execute(SurfaceRequest::Destroy(SURFACE))?;
+    unreleased.execute(SurfaceRequest::Destroy(first_surface()?))?;
     let waiter = unreleased.destroyed()?;
     assert!(!unreleased.destroy_returned(&waiter));
 
     let mut host = shown()?;
-    host.execute(SurfaceRequest::Destroy(SURFACE))?;
+    host.execute(SurfaceRequest::Destroy(first_surface()?))?;
     let waiter = host.destroyed()?;
-    host.execute(SurfaceRequest::Release(SURFACE))?;
-    assert_eq!(host.sent()?, [Sent::Detach(SURFACE)]);
+    host.execute(SurfaceRequest::Release(first_surface()?))?;
+    assert_eq!(host.sent()?, [Sent::Detach(first_surface()?)]);
     assert!(host.destroy_returned(&waiter));
     Ok(())
 }
@@ -695,11 +723,11 @@ fn a_destroy_while_the_surface_closes_returns_after_its_release() -> Result<(), 
 #[test]
 fn a_surface_created_again_while_the_host_surface_lives_is_shown_again() -> Result<(), TestError> {
     let mut host = shown()?;
-    host.execute(SurfaceRequest::Destroy(SURFACE))?;
-    host.execute(SurfaceRequest::Release(SURFACE))?;
-    let again = SurfaceId::numbered(2);
+    host.execute(SurfaceRequest::Destroy(first_surface()?))?;
+    host.execute(SurfaceRequest::Release(first_surface()?))?;
+    let again = issued_surface_id(2)?;
     host.execute(create(again))?;
-    let mut shown = vec![Sent::Detach(SURFACE)];
+    let mut shown = vec![Sent::Detach(first_surface()?)];
     let square = laid_out(again, PixelScale::SQUARE, SIDE, SIDE);
     shown.extend(showing(again, Density::ONE, square));
     assert_eq!(host.sent()?, shown);
@@ -715,7 +743,7 @@ fn a_motion_produces_device_events_only_on_a_shown_surface() -> Result<(), TestE
     assert_eq!(idle.sent()?, []);
 
     let mut requested = displayed(display(Density::ONE))?;
-    requested.execute(create(SURFACE))?;
+    requested.execute(create(first_surface()?))?;
     requested.motion(corner())?;
     assert_eq!(requested.sent()?, []);
 
@@ -724,10 +752,7 @@ fn a_motion_produces_device_events_only_on_a_shown_surface() -> Result<(), TestE
     let sent = host.sent()?;
     assert!(matches!(
         sent.as_slice(),
-        [Sent::Device(DeviceEvent::TouchDown {
-            surface: SURFACE,
-            ..
-        })]
+        [Sent::Device(DeviceEvent::TouchDown { surface, .. })] if *surface == first_surface()?
     ));
     Ok(())
 }
@@ -741,12 +766,12 @@ fn a_cursor_request_for_a_mouse_over_the_surface_lets_the_run_go_on() -> Result<
     host.frame()?;
     let entered = DeviceEvent::PointerEnter {
         pointer: MOUSE,
-        surface: SURFACE,
+        surface: first_surface()?,
         at: Point::new(10.dp(), 10.dp()),
     };
     assert_eq!(
         host.sent()?,
-        [Sent::Device(entered), Sent::DisplayReady(SURFACE)]
+        [Sent::Device(entered), Sent::DisplayReady(first_surface()?)]
     );
     Ok(())
 }
@@ -754,14 +779,17 @@ fn a_cursor_request_for_a_mouse_over_the_surface_lets_the_run_go_on() -> Result<
 #[test]
 fn a_second_surface_is_refused_as_the_screen_already_shows_the_first() -> Result<(), TestError> {
     let mut host = shown()?;
-    host.execute(create(SURFACE_2))?;
+    host.execute(create(second_surface()?))?;
     let refusal = CreateRefusal::OutputOccupied {
         output: MAIN_SCREEN,
-        shown: SURFACE,
+        shown: first_surface()?,
     };
-    assert_eq!(host.sent()?, [Sent::CreateRefused(SURFACE_2, refusal)]);
-    host.execute(SurfaceRequest::Destroy(SURFACE))?;
-    assert_eq!(host.sent()?, [Sent::Detach(SURFACE)]);
+    assert_eq!(
+        host.sent()?,
+        [Sent::CreateRefused(second_surface()?, refusal)]
+    );
+    host.execute(SurfaceRequest::Destroy(first_surface()?))?;
+    assert_eq!(host.sent()?, [Sent::Detach(first_surface()?)]);
     Ok(())
 }
 
@@ -769,25 +797,28 @@ fn a_second_surface_is_refused_as_the_screen_already_shows_the_first() -> Result
 fn requests_for_a_refused_surface_sent_before_its_refusal_arrived_leave_the_first_shown()
 -> Result<(), TestError> {
     let mut host = shown()?;
-    host.execute(create(SURFACE_2))?;
+    host.execute(create(second_surface()?))?;
     let _refused = host.sent()?;
-    host.request(PlatformRequest::FrameDemand(SURFACE_2, FrameDemand::Wanted))?;
-    host.execute(SurfaceRequest::DetachWindow(SURFACE_2))?;
-    host.execute(SurfaceRequest::Release(SURFACE_2))?;
-    host.execute(SurfaceRequest::Destroy(SURFACE_2))?;
+    host.request(PlatformRequest::FrameDemand(
+        second_surface()?,
+        FrameDemand::Wanted,
+    ))?;
+    host.execute(SurfaceRequest::DetachWindow(second_surface()?))?;
+    host.execute(SurfaceRequest::Release(second_surface()?))?;
+    host.execute(SurfaceRequest::Destroy(second_surface()?))?;
     host.frame()?;
-    assert_eq!(host.sent()?, [Sent::DisplayReady(SURFACE)]);
+    assert_eq!(host.sent()?, [Sent::DisplayReady(first_surface()?)]);
     Ok(())
 }
 
 #[test]
 fn a_refused_surface_is_unknown_once_its_destroy_arrived() -> Result<(), TestError> {
     let mut host = shown()?;
-    host.execute(create(SURFACE_2))?;
-    host.execute(SurfaceRequest::Destroy(SURFACE_2))?;
+    host.execute(create(second_surface()?))?;
+    host.execute(SurfaceRequest::Destroy(second_surface()?))?;
     assert!(matches!(
-        host.execute(SurfaceRequest::Release(SURFACE_2)),
-        Err(AospError::UnknownSurface(SURFACE_2))
+        host.execute(SurfaceRequest::Release(second_surface()?)),
+        Err(AospError::UnknownSurface(unknown)) if unknown == second_surface()?
     ));
     Ok(())
 }
@@ -806,18 +837,18 @@ fn a_second_host_surface_fails() -> Result<(), TestError> {
 fn a_destroy_or_a_release_of_another_surface_fails() -> Result<(), TestError> {
     let mut idle = displayed(display(Density::ONE))?;
     assert!(matches!(
-        idle.execute(SurfaceRequest::Destroy(SURFACE)),
-        Err(AospError::UnknownSurface(SURFACE))
+        idle.execute(SurfaceRequest::Destroy(first_surface()?)),
+        Err(AospError::UnknownSurface(unknown)) if unknown == first_surface()?
     ));
 
     let mut host = shown()?;
     assert!(matches!(
-        host.execute(SurfaceRequest::Destroy(SurfaceId::numbered(2))),
-        Err(AospError::UnknownSurface(SURFACE_2))
+        host.execute(SurfaceRequest::Destroy(issued_surface_id(2)?)),
+        Err(AospError::UnknownSurface(unknown)) if unknown == second_surface()?
     ));
     assert!(matches!(
-        host.execute(SurfaceRequest::Release(SurfaceId::numbered(2))),
-        Err(AospError::UnknownSurface(SURFACE_2))
+        host.execute(SurfaceRequest::Release(issued_surface_id(2)?)),
+        Err(AospError::UnknownSurface(unknown)) if unknown == second_surface()?
     ));
     assert_eq!(host.sent()?, []);
     Ok(())
@@ -829,7 +860,7 @@ fn a_run_inside_serve_reports_the_host_and_ends_with_its_requests() -> Result<()
     screen.surface_created(window(&DisplaySurface::new(SIDE, SIDE)));
     timeline.frame(2 * REFRESH);
     let (requests, received) = mailbox();
-    requests.push(PlatformRequest::Surface(create(SURFACE)))?;
+    requests.push(PlatformRequest::Surface(create(first_surface()?)))?;
     drop(requests);
     let (reports, sent, _kept) = reports();
     host.clone().serve(|link| {
@@ -842,8 +873,8 @@ fn a_run_inside_serve_reports_the_host_and_ends_with_its_requests() -> Result<()
         )
     })??;
     let mut reported = started(configured_locals());
-    let square = laid_out(SURFACE, PixelScale::SQUARE, SIDE, SIDE);
-    reported.extend(showing(SURFACE, Density::ONE, square));
+    let square = laid_out(first_surface()?, PixelScale::SQUARE, SIDE, SIDE);
+    reported.extend(showing(first_surface()?, Density::ONE, square));
     assert_eq!(sent.take_arrived()?, reported);
     assert!(matches!(
         host.serve(|_link| ()),
@@ -892,40 +923,40 @@ fn the_start_reports_each_value_of_the_configuration_and_the_animation_speed()
     let Served { sent, locals } = served(host, [])?;
     assert_eq!(sent, started(configured_locals()));
     assert_eq!(
-        values_of(&locals, &COLOR_SCHEME),
+        values_of(&locals, &COLOR_SCHEME)?,
         reported_once(ColorScheme::Light)
     );
     assert_eq!(
-        values_of(&locals, &LOCALES),
+        values_of(&locals, &LOCALES)?,
         reported_once(vec![langid!("en")])
     );
     assert_eq!(
-        values_of(&locals, &TEXT_SCALING),
+        values_of(&locals, &TEXT_SCALING)?,
         reported_once(TextScaling::default())
     );
-    let direction = values_of(&locals, &LAYOUT_DIRECTION);
+    let direction = values_of(&locals, &LAYOUT_DIRECTION)?;
     assert_eq!(direction, reported_once(LayoutDirection::RightToLeft));
     assert_eq!(
-        values_of(&locals, &SLOP),
+        values_of(&locals, &SLOP)?,
         reported_once(Some(GESTURES.slop))
     );
     assert_eq!(
-        values_of(&locals, &LONG_PRESS),
+        values_of(&locals, &LONG_PRESS)?,
         reported_once(GESTURES.long_press)
     );
     assert_eq!(
-        values_of(&locals, &DOUBLE_PRESS),
+        values_of(&locals, &DOUBLE_PRESS)?,
         reported_once(GESTURES.double_press)
     );
-    let palettes = values_of(&locals, &SYSTEM_PALETTES);
+    let palettes = values_of(&locals, &SYSTEM_PALETTES)?;
     assert_eq!(palettes, reported_once(Some(system_palettes())));
-    let font_roles = values_of(&locals, &FONT_ROLES);
+    let font_roles = values_of(&locals, &FONT_ROLES)?;
     assert_eq!(font_roles, reported_once(FontRoles::default()));
     assert_eq!(
-        values_of(&locals, &MOTION),
+        values_of(&locals, &MOTION)?,
         reported_once(MotionPreference::Reduced)
     );
-    let speed = values_of(&locals, &ANIMATION_SPEED);
+    let speed = values_of(&locals, &ANIMATION_SPEED)?;
     assert_eq!(speed, reported_once(HOST_ANIMATION_SPEED));
     Ok(())
 }
@@ -940,7 +971,7 @@ fn a_configuration_change_reaches_the_runtime_as_reports() -> Result<(), TestErr
     let Served { sent, locals } = served(host, [])?;
     assert_eq!(sent, reported);
     let schemes = [started_with, changed_to].map(Reported::Value);
-    assert_eq!(values_of(&locals, &COLOR_SCHEME), schemes);
+    assert_eq!(values_of(&locals, &COLOR_SCHEME)?, schemes);
     Ok(())
 }
 
@@ -984,19 +1015,21 @@ fn an_animation_speed_change_during_a_run_reports_the_speed_and_the_motion() -> 
     let reduced_while_off = Reported::Value(MotionPreference::Reduced);
     let full_at_a_rate = Reported::Value(MotionPreference::Full);
     let motions = [reduced_while_off, full_at_a_rate];
-    assert_eq!(values_of(&locals, &MOTION), motions);
+    assert_eq!(values_of(&locals, &MOTION)?, motions);
     let speeds = [HOST_ANIMATION_SPEED, speed].map(Reported::Value);
-    assert_eq!(values_of(&locals, &ANIMATION_SPEED), speeds);
+    assert_eq!(values_of(&locals, &ANIMATION_SPEED)?, speeds);
     let schemes = [Reported::Value(ColorScheme::Dark)];
-    assert_eq!(values_of(&locals, &COLOR_SCHEME), schemes);
+    assert_eq!(values_of(&locals, &COLOR_SCHEME)?, schemes);
     Ok(())
 }
 
 #[test]
 fn a_display_frame_requested_by_the_shown_surface_makes_it_ready() -> Result<(), TestError> {
     let mut host = shown()?;
-    host.handle(HostMessage::DisplayFrame(BTreeSet::from([SURFACE])))?;
-    assert_eq!(host.sent()?, [Sent::DisplayReady(SURFACE)]);
+    host.handle(HostMessage::DisplayFrame(BTreeSet::from(
+        [first_surface()?],
+    )))?;
+    assert_eq!(host.sent()?, [Sent::DisplayReady(first_surface()?)]);
     Ok(())
 }
 
@@ -1038,7 +1071,7 @@ fn presentation_of_the_attached_window(presentation: Presentation) -> Result<Vec
     let window = HostWindow::display_timed(window(&DisplaySurface::new(SIDE, SIDE)));
     let created = HostMessage::Screen(MAIN_SCREEN, ScreenMessage::SurfaceCreated(window));
     let _requests_open = state.handle(created, &received, &reports)?;
-    requests.push(PlatformRequest::Surface(create(SURFACE)))?;
+    requests.push(PlatformRequest::Surface(create(first_surface()?)))?;
     let _requests_open = state.handle(HostMessage::Requests, &received, &reports)?;
     Ok(presentations.take_arrived()?)
 }

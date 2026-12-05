@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{MAIN_SCREEN, SURFACE, SURFACE_2, create, create_on, display, reports, shown, window};
+use super::{
+    MAIN_SCREEN, create, create_on, display, first_surface, reports, second_surface, shown, window,
+};
 use crate::display_frame_requests::{NextFrameCallback, display_frame_requests};
 use crate::host::added_screens::AddedScreens;
 use crate::host::host_window::HostWindow;
@@ -49,7 +51,9 @@ fn a_display_frame_requested_by_a_surface_without_its_window_makes_nothing_ready
     let mut host = shown()?;
     let _retired = host.destroyed()?;
     let _window_lost = host.sent()?;
-    host.handle(HostMessage::DisplayFrame(BTreeSet::from([SURFACE])))?;
+    host.handle(HostMessage::DisplayFrame(BTreeSet::from(
+        [first_surface()?],
+    )))?;
     assert_eq!(host.sent()?, []);
     Ok(())
 }
@@ -57,7 +61,9 @@ fn a_display_frame_requested_by_a_surface_without_its_window_makes_nothing_ready
 #[test]
 fn a_display_frame_requested_by_no_shown_surface_makes_nothing_ready() -> Result<(), TestError> {
     let mut host = shown()?;
-    host.handle(HostMessage::DisplayFrame(BTreeSet::from([SURFACE_2])))?;
+    host.handle(HostMessage::DisplayFrame(BTreeSet::from([
+        second_surface()?
+    ])))?;
     host.handle(HostMessage::DisplayFrame(BTreeSet::new()))?;
     assert_eq!(host.sent()?, []);
     Ok(())
@@ -95,8 +101,8 @@ fn only_the_window_on_the_main_screen_requests_display_frames_and_only_as_it_pre
         let created = HostMessage::Screen(output, ScreenMessage::SurfaceCreated(window));
         let _requests_open = state.handle(created, &received, &reports)?;
     }
-    pushed.push(PlatformRequest::Surface(create(SURFACE)))?;
-    pushed.push(PlatformRequest::Surface(create_on(SURFACE_2, car)))?;
+    pushed.push(PlatformRequest::Surface(create(first_surface()?)))?;
+    pushed.push(PlatformRequest::Surface(create_on(second_surface()?, car)))?;
     let _requests_open = state.handle(HostMessage::Requests, &received, &reports)?;
     let mut controls: Vec<(SurfaceId, NativeWindow)> = (attachments.take_arrived()?.into_iter())
         .filter_map(|attachment| match attachment {
@@ -108,7 +114,7 @@ fn only_the_window_on_the_main_screen_requests_display_frames_and_only_as_it_pre
         (controls.iter())
             .map(|(surface, _)| *surface)
             .collect::<Vec<_>>(),
-        [SURFACE, SURFACE_2]
+        [first_surface()?, second_surface()?]
     );
     assert_eq!(
         requested
@@ -125,6 +131,6 @@ fn only_the_window_on_the_main_screen_requests_display_frames_and_only_as_it_pre
             .map_err(TestError::ReadRequestEvent)?,
         NextFrameCallback::Post
     );
-    assert_eq!(requested.take_due(), BTreeSet::from([SURFACE]));
+    assert_eq!(requested.take_due(), BTreeSet::from([first_surface()?]));
     Ok(())
 }

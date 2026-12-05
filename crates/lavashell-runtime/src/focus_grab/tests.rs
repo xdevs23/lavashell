@@ -11,11 +11,9 @@ use lavashell_core::surface::SurfaceState;
 use lavashell_core::units::{Density, DpExt};
 use lavashell_core::view::View;
 use lavashell_platform::{SurfaceEvent, SurfaceRequest};
-use lavashell_test_fixtures::NoText;
+use lavashell_test_fixtures::{NoText, issued_surface_id};
 use std::cell::Cell;
 use std::rc::Rc;
-
-const SURFACE_0: SurfaceId = SurfaceId::numbered(0);
 
 fn surface_size() -> Size {
     Size::new(500.dp(), 40.dp())
@@ -214,8 +212,10 @@ fn a_forgotten_grab_requests_its_release_only_when_it_was_started() -> TestResul
 }
 
 #[test]
-fn a_grab_does_not_open_on_a_platform_without_focus_grabs() {
+fn a_grab_does_not_open_on_a_platform_without_focus_grabs() -> TestResult {
+    let surface = issued_surface_id(0)?;
     let mut grabs = FocusGrabs::new(&BTreeSet::new());
-    let opened = grabs.open(SurfaceId::numbered(0), FocusGrab::new(|| true, || {}));
-    assert!(matches!(opened, Err(Error::Unsupported(SURFACE_0))));
+    let opened = grabs.open(surface, FocusGrab::new(|| true, || {}));
+    assert!(matches!(opened, Err(Error::Unsupported(unsupported)) if unsupported == surface));
+    Ok(())
 }

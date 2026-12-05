@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::test_error::TestResult;
 use lavashell_actor::{Receiver, mailbox};
 use lavashell_core::scene::tree::{Change, SceneNodeId};
+use lavashell_ids::IdsExhausted;
+use lavashell_test_fixtures::issued_surface_id;
 use std::thread;
 
-const SURFACE: SurfaceId = SurfaceId::numbered(0);
-
-fn remove(node: u64) -> ChoreographerInput {
-    let id = SceneNodeId(node);
-    let change = SceneItem::Change(Change::Remove { id });
-    ChoreographerInput::Change(SURFACE, Box::new(change))
+fn surface() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(0)
 }
 
-fn end(sequence: u64) -> ChoreographerInput {
-    ChoreographerInput::End(SURFACE, Some(FrameSequence(sequence)))
+fn remove(node: u64) -> Result<ChoreographerInput, IdsExhausted> {
+    let id = SceneNodeId(node);
+    let change = SceneItem::Change(Change::Remove { id });
+    Ok(ChoreographerInput::Change(surface()?, Box::new(change)))
+}
+
+fn end(sequence: u64) -> Result<ChoreographerInput, IdsExhausted> {
+    Ok(ChoreographerInput::End(
+        surface()?,
+        Some(FrameSequence(sequence)),
+    ))
 }
 
 fn handle(actor: &mut ChoreographerActor, inputs: impl IntoIterator<Item = ChoreographerInput>) {
@@ -28,8 +36,8 @@ fn summary((surface, frame): (SurfaceId, SceneFrame)) -> Summary {
     (surface, frame.items.len(), frame.end)
 }
 
-fn frame_sent(items: usize, sequence: u64) -> Summary {
-    (SURFACE, items, Some(FrameSequence(sequence)))
+fn frame_sent(items: usize, sequence: u64) -> Result<Summary, IdsExhausted> {
+    Ok((surface()?, items, Some(FrameSequence(sequence))))
 }
 
 fn sent(builder: &Receiver<BuilderInput>) -> Result<Vec<Summary>, Closed> {
@@ -43,76 +51,77 @@ fn sent(builder: &Receiver<BuilderInput>) -> Result<Vec<Summary>, Closed> {
 }
 
 #[test]
-fn the_frames_reach_the_scene_builder_only_once_it_requested_them() -> Result<(), Closed> {
+fn the_frames_reach_the_scene_builder_only_once_it_requested_them() -> TestResult {
     let (builder, builder_inbox) = mailbox();
     let (_views, inbox) = mailbox();
     let mut actor = ChoreographerActor::new(builder, inbox.intake());
-    handle(&mut actor, [end(1)]);
-    assert_eq!(sent(&builder_inbox)?, [frame_sent(0, 1)]);
-    handle(&mut actor, [end(2), end(3)]);
+    handle(&mut actor, [end(1)?]);
+    assert_eq!(sent(&builder_inbox)?, [frame_sent(0, 1)?]);
+    handle(&mut actor, [end(2)?, end(3)?]);
     handle(&mut actor, [ChoreographerInput::Ask(Vec::new())]);
-    assert_eq!(sent(&builder_inbox)?, [frame_sent(0, 3)]);
-    handle(&mut actor, [end(4)]);
+    assert_eq!(sent(&builder_inbox)?, [frame_sent(0, 3)?]);
+    handle(&mut actor, [end(4)?]);
     drop(actor);
     assert_eq!(sent(&builder_inbox), Err(Closed));
     Ok(())
 }
 
 #[test]
-fn the_end_value_of_frames_dropped_by_a_restart_reaches_the_scene_builder() -> Result<(), Closed> {
+fn the_end_value_of_frames_dropped_by_a_restart_reaches_the_scene_builder() -> TestResult {
     let (builder, builder_inbox) = mailbox();
     let (_views, inbox) = mailbox();
     let mut actor = ChoreographerActor::new(builder, inbox.intake());
-    handle(&mut actor, [end(1)]);
-    assert_eq!(sent(&builder_inbox)?, [frame_sent(0, 1)]);
-    handle(&mut actor, [remove(1), end(2), remove(2)]);
-    handle(&mut actor, [ChoreographerInput::Restart(SURFACE)]);
+    handle(&mut actor, [end(1)?]);
+    assert_eq!(sent(&builder_inbox)?, [frame_sent(0, 1)?]);
+    handle(&mut actor, [remove(1)?, end(2)?, remove(2)?]);
+    handle(&mut actor, [ChoreographerInput::Restart(surface()?)]);
     handle(&mut actor, [ChoreographerInput::Ask(Vec::new())]);
     drop(actor);
-    assert_eq!(sent(&builder_inbox)?, [frame_sent(0, 2)]);
+    assert_eq!(sent(&builder_inbox)?, [frame_sent(0, 2)?]);
     Ok(())
 }
 
 #[test]
 fn the_views_wait_while_a_surface_has_more_waiting_items_than_nodes_until_the_builder_requests()
--> Result<(), Closed> {
+-> TestResult {
     let (builder, builder_inbox) = mailbox();
     let (views, inbox) = mailbox();
     let mut actor = ChoreographerActor::new(builder, inbox.intake());
-    handle(&mut actor, [end(1)]);
+    handle(&mut actor, [end(1)?]);
     assert_eq!(sent(&builder_inbox)?.len(), 1);
-    handle(&mut actor, [ChoreographerInput::Ask(vec![(SURFACE, 1)])]);
-    handle(&mut actor, [remove(1), remove(2), end(2)]);
+    handle(&mut actor, [ChoreographerInput::Ask(vec![(surface()?, 1)])]);
+    handle(&mut actor, [remove(1)?, remove(2)?, end(2)?]);
     assert_eq!(sent(&builder_inbox)?.len(), 1);
-    handle(&mut actor, [remove(3), remove(4), end(3)]);
+    handle(&mut actor, [remove(3)?, remove(4)?, end(3)?]);
+    let surface = surface()?;
     let waiting = views.clone();
-    let view = thread::spawn(move || waiting.push(ChoreographerInput::Retire(SURFACE)));
+    let view = thread::spawn(move || waiting.push(ChoreographerInput::Retire(surface)));
     views.push(ChoreographerInput::Ask(Vec::new()))?;
     let passed = inbox.take()?;
     assert!(matches!(passed.as_slice(), [ChoreographerInput::Ask(_)]));
     handle(&mut actor, passed);
-    assert_eq!(sent(&builder_inbox)?, [frame_sent(2, 3)]);
+    assert_eq!(sent(&builder_inbox)?, [frame_sent(2, 3)?]);
     assert!(matches!(
         inbox.take()?.as_slice(),
-        [ChoreographerInput::Retire(SURFACE)]
+        [ChoreographerInput::Retire(retired)] if *retired == surface
     ));
     assert!(matches!(view.join(), Ok(Ok(()))));
     Ok(())
 }
 
 #[test]
-fn a_node_count_from_before_a_restart_leaves_the_views_free_to_send() -> Result<(), Closed> {
+fn a_node_count_from_before_a_restart_leaves_the_views_free_to_send() -> TestResult {
     let (builder, builder_inbox) = mailbox();
     let (views, inbox) = mailbox();
     let mut actor = ChoreographerActor::new(builder, inbox.intake());
-    handle(&mut actor, [end(1)]);
+    handle(&mut actor, [end(1)?]);
     assert_eq!(sent(&builder_inbox)?.len(), 1);
-    handle(&mut actor, [ChoreographerInput::Restart(SURFACE)]);
-    handle(&mut actor, [ChoreographerInput::Ask(vec![(SURFACE, 0)])]);
-    handle(&mut actor, [remove(1), remove(2), end(2)]);
+    handle(&mut actor, [ChoreographerInput::Restart(surface()?)]);
+    handle(&mut actor, [ChoreographerInput::Ask(vec![(surface()?, 0)])]);
+    handle(&mut actor, [remove(1)?, remove(2)?, end(2)?]);
     assert_eq!(sent(&builder_inbox)?.len(), 1);
-    handle(&mut actor, [remove(3), remove(4), end(3)]);
-    views.push(remove(5))?;
+    handle(&mut actor, [remove(3)?, remove(4)?, end(3)?]);
+    views.push(remove(5)?)?;
     assert!(matches!(
         inbox.take()?.as_slice(),
         [ChoreographerInput::Change(..)]

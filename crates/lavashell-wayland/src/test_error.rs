@@ -7,6 +7,7 @@ use lavashell_core::input_method::{OffBoundary, PreeditError};
 use lavashell_core::units::NumberError;
 use lavashell_core::window::ExportedIdentifierRefusal;
 use lavashell_event_loop::EventLoopFailure;
+use lavashell_ids::IdsExhausted;
 use smithay_client_toolkit::reexports::calloop::{self, InsertError};
 use std::env::VarError;
 use std::io;
@@ -40,6 +41,8 @@ pub(crate) enum TestError {
     Number(#[from] NumberError),
     #[error("a number does not fit its type")]
     Narrowing(#[from] TryFromIntError),
+    #[error("no more surface ids could be issued")]
+    SurfaceIds(#[from] IdsExhausted),
     #[error("the socket pair could not be created")]
     CreateSocketPair(#[source] io::Error),
     #[error("a request for a native surface does not fit the protocol")]

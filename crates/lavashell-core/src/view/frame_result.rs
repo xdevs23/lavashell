@@ -13,13 +13,3 @@ impl IntoIterator for Failures {
         self.0.into_iter()
     }
 }
-
-impl Failures {
-    pub fn into_result(self) -> Result<(), Vec<ComponentFailure>> {
-        if self.0.is_empty() {
-            Ok(())
-        } else {
-            Err(self.0)
-        }
-    }
-}

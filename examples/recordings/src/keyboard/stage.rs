@@ -2,11 +2,11 @@
 use crate::Error;
 use crate::testing::node;
 use lavashell::prelude::*;
-use lavashell_core::view::press_and_release_at;
 use lavashell_on_screen_keyboard::{
     model::Demo,
     scene::{FIELD, FIELD_TEXT},
 };
+use lavashell_test_fixtures::press_and_release_at;
 
 pub const QUERY: &str = "mara vale glasshouse live at the harbour sessions extended";
 

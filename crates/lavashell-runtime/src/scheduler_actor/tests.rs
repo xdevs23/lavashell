@@ -1,49 +1,54 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::scheduler::{FrameKind, Redraw, ViewState};
-use crate::test_error::TestError;
+use crate::test_error::{TestError, TestResult};
 use lavashell_actor::{SystemClock, mailbox};
 use lavashell_core::frame::FrameTime;
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::TimingEvent;
+use lavashell_test_fixtures::issued_surface_id;
 use std::sync::mpsc;
 use std::time::Duration;
 
-const WINDOW: SurfaceId = SurfaceId::numbered(1);
+fn window() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(1)
+}
 
 const ON_CHANGE: RedrawPolicy = RedrawPolicy {
     display_timed: Redraw::OnChange,
     app_timed: Redraw::OnChange,
 };
 
-fn wants(view: ViewState, deadline: Option<Duration>) -> SchedulerInput {
-    SchedulerInput::Wants {
-        surface: WINDOW,
+fn wants(view: ViewState, deadline: Option<Duration>) -> Result<SchedulerInput, IdsExhausted> {
+    Ok(SchedulerInput::Wants {
+        surface: window()?,
         view,
         deadline,
-    }
+    })
 }
 
-fn display_ready() -> SchedulerInput {
-    SchedulerInput::Timing(TimingEvent::DisplayReady(WINDOW))
+fn display_ready() -> Result<SchedulerInput, IdsExhausted> {
+    Ok(SchedulerInput::Timing(TimingEvent::DisplayReady(window()?)))
 }
 
-fn published(next_change: Option<Duration>) -> SchedulerInput {
-    SchedulerInput::Published {
-        surface: WINDOW,
+fn published(next_change: Option<Duration>) -> Result<SchedulerInput, IdsExhausted> {
+    Ok(SchedulerInput::Published {
+        surface: window()?,
         next_change,
-    }
+    })
 }
 
 #[test]
-fn pacing_inputs_merge_and_a_view_report_follows_the_inputs_sent_before_it() -> Result<(), Closed> {
+fn pacing_inputs_merge_and_a_view_report_follows_the_inputs_sent_before_it() -> TestResult {
+    let window = window()?;
     let (sender, inbox) = mailbox();
     let pushed = [
-        published(Some(Duration::from_secs(1))),
-        display_ready(),
-        published(None),
-        wants(ViewState::Unchanged, None),
-        display_ready(),
-        wants(ViewState::Changed, None),
+        published(Some(Duration::from_secs(1)))?,
+        display_ready()?,
+        published(None)?,
+        wants(ViewState::Unchanged, None)?,
+        display_ready()?,
+        wants(ViewState::Changed, None)?,
     ];
     for input in pushed {
         sender.push(SchedulerItem::Input(input))?;
@@ -52,7 +57,7 @@ fn pacing_inputs_merge_and_a_view_report_follows_the_inputs_sent_before_it() -> 
     assert!(matches!(
         taken.as_slice(),
         [
-            SchedulerItem::Input(SchedulerInput::Timing(TimingEvent::DisplayReady(WINDOW))),
+            SchedulerItem::Input(SchedulerInput::Timing(TimingEvent::DisplayReady(first_ready))),
             SchedulerItem::Input(SchedulerInput::Published {
                 next_change: None,
                 ..
@@ -61,32 +66,33 @@ fn pacing_inputs_merge_and_a_view_report_follows_the_inputs_sent_before_it() -> 
                 view: ViewState::Unchanged,
                 ..
             }),
-            SchedulerItem::Input(SchedulerInput::Timing(TimingEvent::DisplayReady(WINDOW))),
+            SchedulerItem::Input(SchedulerInput::Timing(TimingEvent::DisplayReady(second_ready))),
             SchedulerItem::Input(SchedulerInput::Wants {
                 view: ViewState::Changed,
                 ..
             }),
-        ]
+        ] if *first_ready == window && *second_ready == window
     ));
     Ok(())
 }
 
 #[test]
 fn the_observer_receives_the_started_frame_and_the_wake_time() -> Result<(), TestError> {
+    let window = window()?;
     let (seen, outputs) = mpsc::channel();
     let observer: SchedulerObserver =
         Box::new(move |output| seen.send(output).map_err(|_unsent| Closed));
     let clock = Arc::new(SystemClock::start());
     let mut thread = SchedulerThread::start(ON_CHANGE, clock, observer)?;
-    thread.send(SchedulerInput::Opened(WINDOW))?;
-    thread.send(wants(ViewState::Changed, Some(Duration::MAX)))?;
+    thread.send(SchedulerInput::Opened(window))?;
+    thread.send(wants(ViewState::Changed, Some(Duration::MAX))?)?;
     assert!(matches!(
         outputs.recv()?,
         SchedulerOutput::Frame {
-            surface: WINDOW,
+            surface,
             kind: FrameKind::Compose,
             ..
-        }
+        } if surface == window
     ));
     assert!(matches!(
         outputs.recv()?,
@@ -98,14 +104,15 @@ fn the_observer_receives_the_started_frame_and_the_wake_time() -> Result<(), Tes
 
 #[test]
 fn a_stop_follows_the_outputs_of_the_inputs_sent_before() -> Result<(), TestError> {
+    let window = window()?;
     let (seen, outputs) = mpsc::channel();
     let observer: SchedulerObserver =
         Box::new(move |output| seen.send(output).map_err(|_unsent| Closed));
     let clock = Arc::new(SystemClock::start());
     let mut thread = SchedulerThread::start(ON_CHANGE, clock, observer)?;
-    thread.send(SchedulerInput::Opened(WINDOW))?;
+    thread.send(SchedulerInput::Opened(window))?;
     let discarded = TimingEvent::Discarded {
-        surface: WINDOW,
+        surface: window,
         frame: FrameTime::default(),
     };
     thread.send(SchedulerInput::Timing(discarded))?;

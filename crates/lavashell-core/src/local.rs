@@ -3,9 +3,6 @@
 mod host_local;
 mod report;
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod fixture;
-
 pub use host_local::HostLocal;
 pub use report::LocalReport;
 
@@ -139,19 +136,6 @@ impl ViewRoots {
     pub(crate) fn set_platform(&self, platform: PlatformFacts) {
         let state = self.0.0.borrow().platform.clone();
         state.set_if_changed(platform);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn provided<T: Clone + PartialEq + 'static>(
-        &self,
-        local: &'static HostLocal<T>,
-    ) -> Option<T> {
-        self.0.root(local).provided.peek()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn watch(&self) -> fixture::RootsWatch {
-        fixture::RootsWatch::new(Rc::downgrade(&self.0.0))
     }
 }
 

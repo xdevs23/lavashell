@@ -16,14 +16,6 @@ impl SurfaceId {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl SurfaceId {
-    #[must_use]
-    pub const fn numbered(number: u64) -> Self {
-        Self(number)
-    }
-}
-
 #[derive(Default)]
 pub struct SurfaceIds(IdCounter);
 

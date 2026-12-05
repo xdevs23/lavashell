@@ -14,21 +14,21 @@ use lavashell_platform::{Drawn, FrameOutcome, SurfaceContents, SurfaceEvent};
 use lavashell_renderer::{DrawFailure, DrawFailures};
 use std::cell::RefCell;
 
-fn configured(size: Size) -> PlatformEvent {
-    PlatformEvent::Surface(
-        WINDOW,
+fn configured(size: Size) -> Result<PlatformEvent, IdsExhausted> {
+    Ok(PlatformEvent::Surface(
+        window_surface()?,
         SurfaceEvent::Configured {
             width: Some(size.width),
             height: Some(size.height),
             token: None,
             window: None,
         },
-    )
+    ))
 }
 
 pub(super) fn start_frame(views: &mut Views, kind: FrameKind, time: FrameTime) -> TestResult {
     let frame = SchedulerOutput::Frame {
-        surface: WINDOW,
+        surface: window_surface()?,
         kind,
         time,
     };
@@ -56,10 +56,11 @@ fn rendered(
     cpu_time: Result<Duration, ThreadCpuClockError>,
     drawn: Drawn,
 ) -> Result<ViewInput, TestError> {
-    let scaled_viewport = (views.actor.surfaces.records().open_scaled_viewport(WINDOW))
+    let surface = window_surface()?;
+    let scaled_viewport = (views.actor.surfaces.records().open_scaled_viewport(surface))
         .ok_or(TestError::Missing("the scaled viewport of the window"))?;
     let rendered = Rendered {
-        surface: WINDOW,
+        surface,
         time,
         scaled_viewport,
         drawn,
@@ -82,11 +83,11 @@ fn a_frame_resized_while_it_is_drawn_is_viewed_at_the_size_it_was_composed_at() 
     }));
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
     let composed = Size::new(100.dp(), 100.dp());
-    views.play([configured(composed)])?;
+    views.play([configured(composed)?])?;
     let time = FrameTime::default();
     start_frame(&mut views, FrameKind::Compose, time)?;
     start_frame(&mut views, FrameKind::Render, time)?;
-    views.play([configured(Size::new(200.dp(), 100.dp()))])?;
+    views.play([configured(Size::new(200.dp(), 100.dp()))?])?;
     let rendered = shown(&views, time, Ok(Duration::ZERO))?;
     views.actor.handle(rendered)?;
     assert_eq!(viewed.take(), [composed]);
@@ -110,7 +111,7 @@ fn a_frame_report_carries_the_failure_of_the_render_cpu_clock_beside_the_view_cp
             }));
     }));
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
-    views.play([configured(Size::new(100.dp(), 100.dp()))])?;
+    views.play([configured(Size::new(100.dp(), 100.dp()))?])?;
     let time = FrameTime::default();
     start_frame(&mut views, FrameKind::Compose, time)?;
     start_frame(&mut views, FrameKind::Render, time)?;
@@ -130,7 +131,7 @@ fn a_frame_report_counts_each_kind_of_draw_the_renderer_left_out_of_the_frame() 
         (reports.borrow_mut()).extend(report.submission.map(|submission| submission.draw_failures));
     }));
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
-    views.play([configured(Size::new(100.dp(), 100.dp()))])?;
+    views.play([configured(Size::new(100.dp(), 100.dp()))?])?;
     let time = FrameTime::default();
     start_frame(&mut views, FrameKind::Compose, time)?;
     start_frame(&mut views, FrameKind::Render, time)?;
@@ -164,7 +165,7 @@ fn the_first_tick_on_a_clock_that_counts_from_long_before_the_run_passes_no_time
         recorded.borrow_mut().push(since_last_tick);
     }));
     let mut views = Views::start_on(setup, Capability::ALL, host([]), Arc::new(clock.clone()))?;
-    views.play([configured(Size::new(100.dp(), 100.dp()))])?;
+    views.play([configured(Size::new(100.dp(), 100.dp()))?])?;
     start_frame(&mut views, FrameKind::Compose, FrameTime::default())?;
     clock.advance_to(uptime + step);
     start_frame(&mut views, FrameKind::Compose, FrameTime::default())?;
@@ -188,7 +189,7 @@ fn an_animation_started_while_a_window_is_measured_runs_from_the_time_of_the_clo
     let setup = runtime_setup(vec![SurfaceSetup::Window(window, Box::new(view))]);
     let clock = Arc::new(SteppedClock::starting_at(uptime));
     let mut views = Views::start_on(setup, Capability::ALL, host([]), clock)?;
-    views.play([configured(Size::new(100.dp(), 100.dp()))])?;
+    views.play([configured(Size::new(100.dp(), 100.dp()))?])?;
     let halfway = uptime + fade_in / 2;
     let frame = FrameTime {
         now: halfway,
@@ -213,13 +214,14 @@ fn window_showing(number: &State<u32>) -> SurfaceSetup {
 
 pub(super) fn composed(setup: RuntimeSetup) -> Result<Views, TestError> {
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
-    views.play([configured(Size::new(100.dp(), 100.dp()))])?;
+    views.play([configured(Size::new(100.dp(), 100.dp()))?])?;
     start_frame(&mut views, FrameKind::Compose, FrameTime::default())?;
     Ok(views)
 }
 
 pub(super) fn wanted_view_state(views: &Views) -> Result<ViewState, TestError> {
-    let Some(SchedulerInput::Wants { view, .. }) = views.actor.surfaces.wanted_frame(WINDOW, false)
+    let Some(SchedulerInput::Wants { view, .. }) =
+        views.actor.surfaces.wanted_frame(window_surface()?, false)
     else {
         return Err(TestError::Missing("the frame the window wants"));
     };
@@ -321,7 +323,7 @@ fn a_shown_scene_redraws_every_surface_continuously() {
 
 fn idle_demanded(views: &mut Views) -> Result<Vec<PlatformRequest>, TestError> {
     let demand = SchedulerOutput::FrameDemand {
-        surface: WINDOW,
+        surface: window_surface()?,
         demand: FrameDemand::Idle,
     };
     views.actor.handle(ViewInput::Scheduler(demand))?;
@@ -332,9 +334,10 @@ fn idle_demanded(views: &mut Views) -> Result<Vec<PlatformRequest>, TestError> {
 fn the_runtime_requests_a_frame_demand_for_a_surface_from_the_platform() -> TestResult {
     let mut views = views_of(vec![window("window")], Capability::ALL)?;
     let _opening_requests = views.requests.take_arrived()?;
+    let surface = window_surface()?;
     assert!(matches!(
         idle_demanded(&mut views)?.as_slice(),
-        [PlatformRequest::FrameDemand(WINDOW, FrameDemand::Idle)]
+        [PlatformRequest::FrameDemand(demanded, FrameDemand::Idle)] if *demanded == surface
     ));
     Ok(())
 }
@@ -342,7 +345,7 @@ fn the_runtime_requests_a_frame_demand_for_a_surface_from_the_platform() -> Test
 #[test]
 fn the_runtime_does_not_request_a_frame_demand_for_a_surface_it_closes() -> TestResult {
     let mut views = views_of(vec![window("window")], Capability::ALL)?;
-    let _opening_and_closing_requests = views.step([closed(WINDOW)])?;
+    let _opening_and_closing_requests = views.step([closed(window_surface()?)])?;
     assert!(idle_demanded(&mut views)?.is_empty());
     Ok(())
 }

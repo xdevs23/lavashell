@@ -3,7 +3,7 @@ use super::{
     CARD, LIGHT, Screen, assert_near, drawn_commands, fill, leaf, premultiplied, rect, tree,
 };
 use crate::test_error::TestError;
-use crate::test_scenes::{card_and_light_halves, insert, pane};
+use crate::test_scenes::{card_and_light_halves, pane};
 use crate::test_shapes::{ellipse, union};
 use crate::test_surfaces::EFFECT_STRIPES;
 use lavashell_core::prelude::*;
@@ -13,6 +13,7 @@ use lavashell_core::units::{NonNegative, NonNegativeDp};
 use lavashell_draw::WorkingPixel;
 use lavashell_draw_glass::register::register as register_glass;
 use lavashell_store::Store;
+use lavashell_test_fixtures::insert;
 
 pub(super) fn glass(refraction: f64) -> Result<Glass, TestError> {
     Ok(Glass {

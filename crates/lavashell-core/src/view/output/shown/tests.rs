@@ -80,6 +80,7 @@ impl Consumer {
         let mut shown = Shapes(Vec::new());
         self.sink
             .tree
+            .snapshot()
             .at(Duration::ZERO)
             .paint_order()
             .walk(&mut shown);
@@ -203,7 +204,7 @@ fn a_new_tree_is_shown_the_whole_scene_with_new_ids_and_generations() -> TestRes
     let card: Arc<[Painted]> = Arc::from([leaf(1.0)]);
     let items = [leaf(0.0), component(7, 0.0, &card)];
     let leaves = |tree: &SceneTree| {
-        (tree.at(Duration::ZERO).paint_order().leaves())
+        (tree.snapshot().at(Duration::ZERO).paint_order().leaves())
             .map(|leaf| (leaf.key.node, leaf.packet.generation()))
             .collect::<Vec<_>>()
     };

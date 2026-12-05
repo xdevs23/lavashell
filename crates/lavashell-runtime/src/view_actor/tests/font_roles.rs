@@ -41,7 +41,7 @@ fn reported_font_roles_restyle_an_open_window_in_the_frame_it_then_wants() -> Te
     let report = LocalReport::value(&FONT_ROLES, reported.clone());
     views.play([PlatformEvent::Local(report)])?;
     assert_eq!(wanted_view_state(&views)?, ViewState::Changed);
-    compose(&mut views, WINDOW)?;
+    compose(&mut views, window_surface()?)?;
     let expected = [reported.get(FontRole::Body).clone(), ledger];
     assert_eq!(fonts.borrow().last(), Some(&expected));
     Ok(())

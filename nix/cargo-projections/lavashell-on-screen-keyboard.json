@@ -1392,6 +1392,7 @@
           "lavashell-renderer-vulkan",
           "lavashell-runtime",
           "lavashell-store",
+          "lavashell-test-fixtures",
           "lavashell-wayland",
           "thiserror 2.0.21"
         ]
@@ -1424,6 +1425,7 @@
           "lavashell-renderer-vulkan",
           "lavashell-runtime",
           "lavashell-store",
+          "lavashell-test-fixtures",
           "lavashell-vulkan",
           "log",
           "ndk",
@@ -1489,6 +1491,7 @@
           "lavashell-event-loop",
           "lavashell-platform",
           "lavashell-store",
+          "lavashell-test-fixtures",
           "log",
           "thiserror 2.0.21"
         ]
@@ -1507,12 +1510,13 @@
         "name": "lavashell-desktop-settings",
         "version": "0.1.0",
         "dependencies": [
-          "futures-lite",
           "lavashell-actor",
           "lavashell-core",
           "lavashell-desktop",
           "lavashell-platform",
-          "lavashell-store"
+          "lavashell-store",
+          "lavashell-test-fixtures",
+          "thiserror 2.0.21"
         ]
       },
       {
@@ -1529,6 +1533,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-event-loop",
+          "lavashell-platform",
           "lavashell-store",
           "lavashell-test-fixtures",
           "log",
@@ -1550,6 +1555,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-event-loop",
+          "lavashell-platform",
           "lavashell-store",
           "lavashell-test-fixtures",
           "log",
@@ -1746,6 +1752,7 @@
           "lavashell-draw-image",
           "lavashell-draw-reference",
           "lavashell-example-support",
+          "lavashell-ids",
           "lavashell-materials-example",
           "lavashell-music-player",
           "lavashell-on-screen-keyboard",
@@ -1886,6 +1893,7 @@
           "lavashell-example-copy-keys",
           "lavashell-example-recordings",
           "lavashell-example-support",
+          "lavashell-test-fixtures",
           "rand",
           "thiserror 2.0.21"
         ]
@@ -1901,6 +1909,7 @@
           "lavashell-example-copy-keys",
           "lavashell-example-recordings",
           "lavashell-example-support",
+          "lavashell-test-fixtures",
           "thiserror 2.0.21"
         ]
       },
@@ -1914,9 +1923,11 @@
           "lavashell-draw",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-platform-native-window",
           "lavashell-renderer",
           "lavashell-store",
+          "lavashell-test-fixtures",
           "raw-window-handle",
           "tempfile",
           "thiserror 2.0.21"
@@ -2030,8 +2041,11 @@
         "version": "0.1.0",
         "dependencies": [
           "futures-lite",
+          "icu_locale_core",
           "lavashell-core",
           "lavashell-draw",
+          "lavashell-ids",
+          "postcard",
           "tempfile",
           "thiserror 2.0.21",
           "zbus"

@@ -4,6 +4,8 @@ use crate::Error;
 use crate::frame_recorder::record;
 use lavashell::prelude::*;
 use lavashell_draw::OutputColorSpace;
+use lavashell_ids::IdsExhausted;
+use lavashell_test_fixtures::issued_surface_id;
 use lavashell_test_platform::{FrameInterval, HostScript};
 
 const READBACK: Duration = Duration::from_micros(250);
@@ -24,9 +26,9 @@ fn growing_bar() -> Result<App, Error> {
     Ok(app)
 }
 
-fn frame(sequence: u64, without_readback: Duration) -> RecordedFrame {
-    RecordedFrame {
-        surface: SurfaceId::numbered(1),
+fn frame(sequence: u64, without_readback: Duration) -> Result<RecordedFrame, IdsExhausted> {
+    Ok(RecordedFrame {
+        surface: issued_surface_id(1)?,
         time: FrameTime {
             sequence,
             ..FrameTime::default()
@@ -37,7 +39,7 @@ fn frame(sequence: u64, without_readback: Duration) -> RecordedFrame {
             total: without_readback + READBACK,
             readback: READBACK,
         },
-    }
+    })
 }
 
 fn printed(frames: &[RecordedFrame]) -> String {
@@ -67,11 +69,12 @@ fn the_render_thread_spends_cpu_time_on_every_recorded_frame() -> Result<(), Err
 }
 
 #[test]
-fn the_summary_gives_the_median_and_the_10th_and_90th_percentile_without_readback() {
-    let frames: Vec<_> = (1..=10)
+fn the_summary_gives_the_median_and_the_10th_and_90th_percentile_without_readback()
+-> Result<(), IdsExhausted> {
+    let frames = (1..=10)
         .rev()
         .map(|sequence| frame(sequence, Duration::from_millis(sequence)))
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
     let printed = printed(&frames);
     assert_eq!(
         printed.lines().next(),
@@ -85,17 +88,19 @@ fn the_summary_gives_the_median_and_the_10th_and_90th_percentile_without_readbac
             "test: CPU time the render thread spent per recorded frame, without readback: median 5000 µs, 10th percentile 1000 µs, 90th percentile 9000 µs (GPU timing off)"
         )
     );
+    Ok(())
 }
 
 #[test]
-fn the_summary_of_one_frame_gives_its_time_for_every_percentile() {
-    let printed = printed(&[frame(1, Duration::from_millis(3))]);
+fn the_summary_of_one_frame_gives_its_time_for_every_percentile() -> Result<(), IdsExhausted> {
+    let printed = printed(&[frame(1, Duration::from_millis(3))?]);
     assert_eq!(
         printed.lines().last(),
         Some(
             "test: CPU time the render thread spent per recorded frame, without readback: median 3000 µs, 10th percentile 3000 µs, 90th percentile 3000 µs (GPU timing off)"
         )
     );
+    Ok(())
 }
 
 #[test]

@@ -13,13 +13,13 @@ use crate::surface_stream::{StreamFormat, SurfaceStream};
 use crate::{BufferSizes, BufferSizesError, Error};
 use lavashell_core::prelude::*;
 use lavashell_core::surface::SurfaceId;
-use lavashell_draw::GlyphPositioning;
 use lavashell_platform::{FrameOutcome, StreamTask};
 use lavashell_renderer::text::TextConfiguration;
 use lavashell_renderer::{
     FrameDevice, FrameRequest, Latch, Painter, Stream, StreamBackend, SystemFonts,
     create_unregistered_fonts,
 };
+use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
 use std::sync::Arc;
 
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -28,10 +28,6 @@ const BLUE: [u8; 4] = [0, 0, 255, 255];
 const TRANSPARENT: [u8; 4] = [0; 4];
 
 const MIDDLE: i32 = SIDE / 2;
-
-const GRAYSCALE_TEXT: TextConfiguration = TextConfiguration {
-    positioning: GlyphPositioning::QuarterPixel,
-};
 
 fn surface_sizes() -> Result<BufferSizes, BufferSizesError> {
     BufferSizes::new(SURFACE_SIZE, SURFACE_SIZE)
@@ -48,6 +44,7 @@ struct Display {
     painter: Painter,
     streams: AospStreams,
     simulation: Simulation,
+    surface: SurfaceId,
 }
 
 impl Display {
@@ -59,13 +56,14 @@ impl Display {
         let registered = registered_store();
         let gpu = VulkanRenderer::new(&registered)?;
         let fonts = create_unregistered_fonts(SystemFonts::registered_in(&registered));
-        let painter = Painter::new(&registered, &fonts, GRAYSCALE_TEXT)?;
+        let painter = Painter::new(&registered, &fonts, TextConfiguration::QUARTER_PIXEL)?;
         let streams = AospStreams::new(&gpu)?;
         Ok(Self {
             gpu,
             painter,
             streams,
             simulation,
+            surface: issued_surface_id(1)?,
         })
     }
 
@@ -121,6 +119,7 @@ impl Display {
     fn draw(&mut self, tree: &SceneTree) -> (Result<FrameOutcome, TestError>, Result<(), Error>) {
         let snapshot = tree.snapshot();
         let time = FrameTime::default();
+        let surface = self.surface;
         let whole = Size::new(SIDE.dp(), SIDE.dp());
         let draw_frame = |device: FrameDevice<'_, VulkanRenderer, ForeignImport>| {
             let FrameDevice {
@@ -130,7 +129,7 @@ impl Display {
                 imports,
             } = device;
             let request = FrameRequest {
-                surface: SurfaceId::numbered(1),
+                surface,
                 scaled_viewport: ScaledViewport {
                     viewport: Viewport::new(whole, Density::ONE),
                     scale: PixelScale::SQUARE,
@@ -147,7 +146,7 @@ impl Display {
     }
 
     fn render(&mut self, image: &StreamImage) -> Result<FrameOutcome, TestError> {
-        let (frame, streams) = self.draw(&SceneTree::with_leaf(whole_surface(image.clone()))?);
+        let (frame, streams) = self.draw(&tree_with_leaf(whole_surface(image.clone()))?);
         let outcome = frame?;
         streams?;
         Ok(outcome)

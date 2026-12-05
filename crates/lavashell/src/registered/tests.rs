@@ -69,7 +69,11 @@ fn decode_ripple(
 
 #[test]
 fn the_store_registers_every_program_the_renderer_records() -> Result<(), ProgramRegisteredTwice> {
-    assert_eq!(RecordedProgram::unregistered_in(&registered_store())?, []);
+    let programs = ProgramLayer::registered_in(&registered_store())?;
+    let unregistered: Vec<RecordedProgram> = (RecordedProgram::ALL.into_iter())
+        .filter(|program| !program.is_registered_in(&programs))
+        .collect();
+    assert_eq!(unregistered, []);
     Ok(())
 }
 

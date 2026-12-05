@@ -15,11 +15,11 @@ use lavashell_core::scene::DrawCommand;
 use lavashell_core::scene::tree::SceneTree;
 use lavashell_core::surface::{SurfaceChange, SurfaceState};
 use lavashell_core::units::{Density, DpExt};
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::NoControl;
 use lavashell_renderer::Painter;
+use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
 use std::sync::mpsc;
-
-const SURFACE_3: SurfaceId = SurfaceId::numbered(3);
 
 type TestInput = RendererInput<NoControl, TestBackend>;
 
@@ -67,49 +67,56 @@ fn scaled(scale: PixelScale) -> ScaledViewport {
     }
 }
 
-fn render_at(surface: u64, sequence: u64, scale: PixelScale) -> TestInput {
-    RendererInput::Render {
-        surface: SurfaceId::numbered(surface),
+fn render_at(surface: u64, sequence: u64, scale: PixelScale) -> Result<TestInput, IdsExhausted> {
+    Ok(RendererInput::Render {
+        surface: issued_surface_id(surface)?,
         time: FrameTime {
             sequence,
             ..FrameTime::default()
         },
         scaled_viewport: scaled(scale),
         built: empty_scene(),
-    }
-}
-
-fn render(surface: u64, sequence: u64) -> TestInput {
-    render_at(surface, sequence, PixelScale::SQUARE)
-}
-
-fn attach(surface: u64) -> TestInput {
-    RendererInput::Surface(attachment(SurfaceId::numbered(surface), NoControl))
-}
-
-fn outline(surface: u64) -> TestInput {
-    RendererInput::Outline {
-        surface: SurfaceId::numbered(surface),
-        outline: None,
-    }
-}
-
-fn backdrop_blur<C: SurfaceControl>(surface: u64) -> RendererInput<C, TestBackend> {
-    RendererInput::BackdropBlur {
-        surface: SurfaceId::numbered(surface),
-        window_outline: None,
-    }
-}
-
-fn control(surface: u64) -> TestInput {
-    RendererInput::Surface(SurfaceAttachment::Control {
-        surface: SurfaceId::numbered(surface),
-        message: (),
     })
 }
 
-fn detach<C: SurfaceControl>(surface: u64) -> RendererInput<C, TestBackend> {
-    RendererInput::Surface(SurfaceAttachment::Detach(SurfaceId::numbered(surface)))
+fn render(surface: u64, sequence: u64) -> Result<TestInput, IdsExhausted> {
+    render_at(surface, sequence, PixelScale::SQUARE)
+}
+
+fn attach(surface: u64) -> Result<TestInput, IdsExhausted> {
+    Ok(RendererInput::Surface(attachment(
+        issued_surface_id(surface)?,
+        NoControl,
+    )))
+}
+
+fn outline(surface: u64) -> Result<TestInput, IdsExhausted> {
+    Ok(RendererInput::Outline {
+        surface: issued_surface_id(surface)?,
+        outline: None,
+    })
+}
+
+fn backdrop_blur<C: SurfaceControl>(
+    surface: u64,
+) -> Result<RendererInput<C, TestBackend>, IdsExhausted> {
+    Ok(RendererInput::BackdropBlur {
+        surface: issued_surface_id(surface)?,
+        window_outline: None,
+    })
+}
+
+fn control(surface: u64) -> Result<TestInput, IdsExhausted> {
+    Ok(RendererInput::Surface(SurfaceAttachment::Control {
+        surface: issued_surface_id(surface)?,
+        message: (),
+    }))
+}
+
+fn detach<C: SurfaceControl>(surface: u64) -> Result<RendererInput<C, TestBackend>, IdsExhausted> {
+    Ok(RendererInput::Surface(SurfaceAttachment::Detach(
+        issued_surface_id(surface)?,
+    )))
 }
 
 fn drawn_outcome(
@@ -175,11 +182,11 @@ fn taken(inputs: impl IntoIterator<Item = TestInput>) -> Result<Vec<Taken>, Clos
 #[test]
 fn a_later_frame_or_outline_of_a_surface_replaces_one_not_handled_yet() -> TestResult {
     let inputs = [
-        render(1, 1),
-        outline(1),
-        render(2, 1),
-        render(1, 2),
-        outline(1),
+        render(1, 1)?,
+        outline(1)?,
+        render(2, 1)?,
+        render(1, 2)?,
+        outline(1)?,
     ];
     assert_eq!(
         taken(inputs)?,
@@ -191,10 +198,10 @@ fn a_later_frame_or_outline_of_a_surface_replaces_one_not_handled_yet() -> TestR
 #[test]
 fn a_later_backdrop_blur_of_a_surface_replaces_one_not_handled_yet() -> TestResult {
     let inputs = [
-        backdrop_blur(1),
-        render(1, 1),
-        backdrop_blur(2),
-        backdrop_blur(1),
+        backdrop_blur(1)?,
+        render(1, 1)?,
+        backdrop_blur(2)?,
+        backdrop_blur(1)?,
     ];
     assert_eq!(
         taken(inputs)?,
@@ -210,17 +217,17 @@ fn a_later_backdrop_blur_of_a_surface_replaces_one_not_handled_yet() -> TestResu
 #[test]
 fn a_message_a_commit_or_a_detach_keeps_the_frames_on_either_side() -> TestResult {
     let commit = RendererInput::CommitState {
-        surface: SurfaceId::numbered(1),
+        surface: issued_surface_id(1)?,
         built: empty_scene(),
     };
     let inputs = [
-        render(1, 1),
-        control(1),
-        render(1, 2),
+        render(1, 1)?,
+        control(1)?,
+        render(1, 2)?,
         commit,
-        render(1, 3),
-        detach(1),
-        render(1, 4),
+        render(1, 3)?,
+        detach(1)?,
+        render(1, 4)?,
     ];
     let expected = [
         Taken::Render(1, 1),
@@ -237,7 +244,7 @@ fn a_message_a_commit_or_a_detach_keeps_the_frames_on_either_side() -> TestResul
 
 #[test]
 fn a_stream_task_keeps_the_frames_on_either_side() -> TestResult {
-    let inputs = [render(1, 1), stream_task(|(), _| {}), render(1, 2)];
+    let inputs = [render(1, 1)?, stream_task(|(), _| {}), render(1, 2)?];
     let expected = [Taken::Render(1, 1), Taken::Streams, Taken::Render(1, 2)];
     assert_eq!(taken(inputs)?, expected);
     Ok(())
@@ -246,7 +253,7 @@ fn a_stream_task_keeps_the_frames_on_either_side() -> TestResult {
 #[test]
 fn a_later_scene_advance_replaces_one_not_handled_yet() -> TestResult {
     let advance = || RendererInput::AdvanceScene(scaled(PixelScale::SQUARE));
-    let inputs = [advance(), render(1, 1), advance()];
+    let inputs = [advance(), render(1, 1)?, advance()];
     assert_eq!(taken(inputs)?, [Taken::Render(1, 1), Taken::AdvanceScene]);
     Ok(())
 }
@@ -269,13 +276,14 @@ fn the_scene_deadline_is_reported_only_when_an_input_changes_it() {
 
 #[test]
 fn a_detached_surface_is_reported_after_the_inputs_sent_before_it() -> TestResult {
+    let surface = issued_surface_id(3)?;
     let (mut renderer, outputs) = start()?;
-    renderer.send(attach(3))?;
-    renderer.send(control(3))?;
-    renderer.send(detach(3))?;
+    renderer.send(attach(3)?)?;
+    renderer.send(control(3)?)?;
+    renderer.send(detach(3)?)?;
     assert!(matches!(
         outputs.recv()?,
-        RendererOutput::Retired(SURFACE_3)
+        RendererOutput::Retired(retired) if retired == surface
     ));
     renderer.stop()?;
     Ok(())
@@ -284,10 +292,10 @@ fn a_detached_surface_is_reported_after_the_inputs_sent_before_it() -> TestResul
 #[test]
 fn each_frame_is_drawn_at_the_scale_that_it_carries() -> TestResult {
     let (mut renderer, outputs) = start()?;
-    renderer.send(attach(1))?;
+    renderer.send(attach(1)?)?;
     let wide = PixelScale::filling(viewport(), PixelSize::new(8, 4))?;
     for (sequence, scale) in [(1, wide), (2, PixelScale::SQUARE)] {
-        renderer.send(render_at(1, sequence, scale))?;
+        renderer.send(render_at(1, sequence, scale)?)?;
         assert!(matches!(
             outputs.recv()?,
             RendererOutput::Rendered(frame)
@@ -312,17 +320,18 @@ fn a_stream_task_runs_on_the_renderer_with_its_streams() -> TestResult {
 
 #[test]
 fn a_failed_commit_ends_the_renderer_and_stop_returns_the_failure() -> TestResult {
+    let surface = issued_surface_id(2)?;
     let (mut renderer, outputs) = start()?;
     let commit = RendererInput::CommitState {
-        surface: SurfaceId::numbered(2),
+        surface,
         built: empty_scene(),
     };
     renderer.send(commit)?;
     assert!(matches!(
         renderer.stop(),
         Err(JoinError::Failed(RendererError::CommitState(
-            ControlsError::UnknownSurface(surface)
-        ))) if surface == SurfaceId::numbered(2)
+            ControlsError::UnknownSurface(unknown)
+        ))) if unknown == surface
     ));
     assert!(outputs.recv().is_err());
     Ok(())
@@ -331,11 +340,12 @@ fn a_failed_commit_ends_the_renderer_and_stop_returns_the_failure() -> TestResul
 #[test]
 fn a_message_to_the_control_of_a_surface_without_one_ends_the_renderer_with_a_failure() -> TestResult
 {
+    let surface = issued_surface_id(3)?;
     let (mut renderer, outputs) = start()?;
-    renderer.send(control(3))?;
+    renderer.send(control(3)?)?;
     assert!(matches!(
         renderer.stop(),
-        Err(JoinError::Failed(RendererError::UnknownSurface(SURFACE_3)))
+        Err(JoinError::Failed(RendererError::UnknownSurface(unknown))) if unknown == surface
     ));
     assert!(outputs.recv().is_err());
     Ok(())
@@ -345,7 +355,7 @@ fn a_message_to_the_control_of_a_surface_without_one_ends_the_renderer_with_a_fa
 fn a_stopped_renderer_handles_no_more_inputs() -> TestResult {
     let (mut renderer, outputs) = start()?;
     renderer.stop()?;
-    assert_eq!(renderer.send(detach(0)).err(), Some(RendererStopped));
+    assert_eq!(renderer.send(detach(0)?).err(), Some(RendererStopped));
     assert!(outputs.recv().is_err());
     Ok(())
 }
@@ -355,7 +365,7 @@ fn a_renderer_stops_while_a_link_from_a_platform_exists() -> TestResult {
     let (mut renderer, _outputs) = start()?;
     let link = renderer.attachments()?;
     renderer.stop()?;
-    let detach = link.push(SurfaceAttachment::Detach(SurfaceId::numbered(0)));
+    let detach = link.push(SurfaceAttachment::Detach(issued_surface_id(0)?));
     assert_eq!(detach, Err(Closed));
     Ok(())
 }
@@ -371,7 +381,7 @@ fn the_backend_presents_a_frame_at_the_time_its_surface_control_returns() -> Tes
         Box::new(observer),
     )?;
     let (presentations, requested) = mpsc::channel();
-    let surface = SurfaceId::numbered(1);
+    let surface = issued_surface_id(1)?;
     renderer.send(RendererInput::Surface(attachment(
         surface,
         PresentingAtFrameTime::new(presentations),
@@ -405,8 +415,8 @@ fn rendered_cpu_time(
 #[test]
 fn every_rendered_frame_carries_the_render_cpu_time_its_pacing_reads() -> TestResult {
     let (mut renderer, outputs) = start()?;
-    renderer.send(attach(1))?;
-    renderer.send(render(1, 1))?;
+    renderer.send(attach(1)?)?;
+    renderer.send(render(1, 1)?)?;
     assert!(rendered_cpu_time(&outputs)?.is_ok());
     renderer.stop()?;
     Ok(())
@@ -423,7 +433,7 @@ fn a_surface_control_that_measures_gets_the_render_cpu_of_its_frame() -> TestRes
         Box::new(observer),
     )?;
     let (measurements, measured) = mpsc::channel();
-    let surface = SurfaceId::numbered(1);
+    let surface = issued_surface_id(1)?;
     renderer.send(RendererInput::Surface(attachment(
         surface,
         MeasuringRenderCpu::new(measurements),
@@ -446,7 +456,7 @@ fn drawn_outcomes(
 ) -> Result<Vec<Option<FrameOutcome>>, TestError> {
     (frames.into_iter())
         .map(|(surface, sequence)| {
-            renderer.send(render(surface, sequence))?;
+            renderer.send(render(surface, sequence)?)?;
             Ok(drawn_outcome(outputs)?)
         })
         .collect()
@@ -458,7 +468,7 @@ fn a_renderer_replaces_a_device_lost_after_a_shown_frame_and_attaches_the_surfac
     let (starts, started) = mpsc::channel();
     let backend = TestBackend::losing_device(DeviceLoss::AtFrame(2), starts);
     let (mut renderer, outputs) = start_on(backend)?;
-    renderer.send(attach(1))?;
+    renderer.send(attach(1)?)?;
     let outcomes = drawn_outcomes(&renderer, &outputs, [(1, 1), (1, 2), (1, 3)])?;
     let expected = [
         FrameOutcome::Shown,
@@ -477,9 +487,9 @@ fn a_renderer_replaces_a_device_lost_while_nothing_drew_before_it_attaches_a_sur
     let (starts, started) = mpsc::channel();
     let backend = TestBackend::losing_device(DeviceLoss::AfterFrame(1), starts);
     let (mut renderer, outputs) = start_on(backend)?;
-    renderer.send(attach(1))?;
+    renderer.send(attach(1)?)?;
     let shown_before = drawn_outcomes(&renderer, &outputs, [(1, 1)])?;
-    renderer.send(attach(2))?;
+    renderer.send(attach(2)?)?;
     let shown_after = drawn_outcomes(&renderer, &outputs, [(2, 2), (1, 3)])?;
     assert_eq!(shown_before, [Some(FrameOutcome::Shown)]);
     assert_eq!(shown_after, [Some(FrameOutcome::Shown); 2]);
@@ -493,7 +503,7 @@ fn a_renderer_replaces_a_device_lost_after_a_shown_frame_when_the_scene_advances
     let (starts, started) = mpsc::channel();
     let backend = TestBackend::losing_device(DeviceLoss::AfterFrame(1), starts);
     let (mut renderer, outputs) = start_on(backend)?;
-    renderer.send(attach(1))?;
+    renderer.send(attach(1)?)?;
     let shown_before = drawn_outcomes(&renderer, &outputs, [(1, 1)])?;
     renderer.send(RendererInput::AdvanceScene(scaled(PixelScale::SQUARE)))?;
     let shown_after = drawn_outcomes(&renderer, &outputs, [(1, 2)])?;
@@ -511,8 +521,8 @@ fn a_device_lost_before_any_shown_frame_ends_the_renderer() -> TestResult {
     let (starts, _started) = mpsc::channel();
     let backend = TestBackend::losing_device(DeviceLoss::AtFrame(1), starts);
     let (mut renderer, _outputs) = start_on(backend)?;
-    renderer.send(attach(1))?;
-    renderer.send(render(1, 1))?;
+    renderer.send(attach(1)?)?;
+    renderer.send(render(1, 1)?)?;
     assert!(matches!(
         renderer.stop(),
         Err(JoinError::Failed(RendererError::Draw(
@@ -525,7 +535,7 @@ fn a_device_lost_before_any_shown_frame_ends_the_renderer() -> TestResult {
 fn built_with(state: SurfaceState, commands: Vec<DrawCommand>) -> TestResult<Arc<BuiltSurface>> {
     Ok(Arc::new(BuiltSurface {
         sequence: None,
-        scene: SceneTree::with_leaf(commands)?.snapshot(),
+        scene: tree_with_leaf(commands)?.snapshot(),
         state,
     }))
 }
@@ -564,12 +574,12 @@ fn a_surface_blurring_its_backdrops_presents_their_cells_and_commits_the_last_of
 {
     let (mut renderer, _outputs) = start_on(TestBackend::default())?;
     let (states, received) = mpsc::channel();
-    let surface = SurfaceId::numbered(1);
+    let surface = issued_surface_id(1)?;
     renderer.send(RendererInput::Surface(attachment(
         surface,
         ReceivingState::new(states),
     )))?;
-    renderer.send(backdrop_blur(1))?;
+    renderer.send(backdrop_blur(1)?)?;
     renderer.send(render_built(
         surface,
         1,
@@ -603,7 +613,7 @@ fn a_surface_without_backdrop_blur_presents_its_state_as_built_also_after_reatta
 {
     let (mut renderer, _outputs) = start_on(TestBackend::default())?;
     let (states, received) = mpsc::channel();
-    let surface = SurfaceId::numbered(1);
+    let surface = issued_surface_id(1)?;
     let whole = blurred(vec![Rect::from_size(viewport().size)]);
     renderer.send(RendererInput::Surface(attachment(
         surface,
@@ -615,8 +625,8 @@ fn a_surface_without_backdrop_blur_presents_its_state_as_built_also_after_reatta
         built_with(whole.clone(), vec![card()?])?,
     ))?;
     assert_eq!(received.recv()?, ReceivedState::Presented(whole.clone()));
-    renderer.send(backdrop_blur(1))?;
-    renderer.send(detach(1))?;
+    renderer.send(backdrop_blur(1)?)?;
+    renderer.send(detach(1)?)?;
     renderer.send(RendererInput::Surface(attachment(
         surface,
         ReceivingState::new(states),
@@ -638,12 +648,12 @@ fn a_frame_that_is_not_shown_leaves_the_committed_blur_region_at_the_last_shown_
     let backend = TestBackend::losing_device(DeviceLoss::AtFrame(2), starts);
     let (mut renderer, outputs) = start_on(backend)?;
     let (states, received) = mpsc::channel();
-    let surface = SurfaceId::numbered(1);
+    let surface = issued_surface_id(1)?;
     renderer.send(RendererInput::Surface(attachment(
         surface,
         ReceivingState::new(states),
     )))?;
-    renderer.send(backdrop_blur(1))?;
+    renderer.send(backdrop_blur(1)?)?;
     let shown = blurred(vec![Rect::new(1.dp(), 1.dp(), 2.dp(), 2.dp())]);
     renderer.send(render_built(
         surface,

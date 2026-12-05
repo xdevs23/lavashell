@@ -5,10 +5,10 @@ use lavashell_core::scene::SceneBuilder;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::ui::{NodeTag, ViewTag};
 use lavashell_core::view::frame_into;
-use lavashell_core::view::press_and_release_at;
 use lavashell_example_support::ExampleFonts;
 use lavashell_renderer::text::Shaper;
 use lavashell_renderer::{SystemFonts, create_unregistered_fonts};
+use lavashell_test_fixtures::press_and_release_at;
 use std::{cell::RefCell, rc::Rc};
 
 pub fn fonts() -> Result<Fonts, Error> {

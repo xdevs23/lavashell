@@ -33,7 +33,6 @@ lavashell-draw-image.workspace = true
 lavashell-draw-reference.workspace = true
 lavashell-draw-vulkan.workspace = true
 lavashell-platform = { workspace = true, features = ["test-support"] }
-lavashell-renderer = { workspace = true, features = ["test-support"] }
 lavashell-test-fixtures.workspace = true
 lavashell-test-vulkan-readback.workspace = true
 lavashell-vulkan = { workspace = true, features = ["test-support"] }

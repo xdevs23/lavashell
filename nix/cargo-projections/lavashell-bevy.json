@@ -2463,9 +2463,11 @@
           "lavashell-draw",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-platform-native-window",
           "lavashell-renderer",
           "lavashell-store",
+          "lavashell-test-fixtures",
           "raw-window-handle",
           "tempfile",
           "thiserror 2.0.21"
@@ -2566,8 +2568,11 @@
         "version": "0.1.0",
         "dependencies": [
           "futures-lite",
+          "icu_locale_core",
           "lavashell-core",
           "lavashell-draw",
+          "lavashell-ids",
+          "postcard",
           "tempfile",
           "thiserror 2.0.21",
           "zbus"
@@ -4638,7 +4643,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "engine": "011f2802d7d82b31889b3c042c8b7f8c807202fc5c5f17d74e418aefa20b7881"
+      "engine": "7e6ace1309f77953591f20af54a7ce24fe4592ff9bfc69d8ebb0272e41c18a97"
     }
   },
   "engineLock": {
@@ -6473,7 +6478,9 @@
         "version": "0.0.0",
         "dependencies": [
           "moxcms",
-          "syn 3.0.6"
+          "syn 3.0.6",
+          "uuid",
+          "winnow 1.0.4"
         ]
       },
       {
@@ -8011,6 +8018,18 @@
             "sse_shaper_fixed_point_paths",
             "sse_shaper_paths"
           ]
+        },
+        "uuid-1_26_1": {
+          "package": "uuid",
+          "version": "=1.26.1",
+          "default-features": false,
+          "features": [
+            "default",
+            "rng",
+            "serde",
+            "std",
+            "v4"
+          ]
         }
       },
       "build-dependencies": {
@@ -8024,10 +8043,25 @@
             "derive",
             "extra-traits",
             "fold",
+            "full",
             "parsing",
             "printing",
             "proc-macro",
-            "visit"
+            "visit",
+            "visit-mut"
+          ]
+        },
+        "winnow-1_0_4": {
+          "package": "winnow",
+          "version": "=1.0.4",
+          "default-features": false,
+          "features": [
+            "alloc",
+            "ascii",
+            "binary",
+            "default",
+            "parser",
+            "std"
           ]
         }
       }

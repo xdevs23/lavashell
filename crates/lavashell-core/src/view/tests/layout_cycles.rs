@@ -103,11 +103,11 @@ fn first_frame_error(compose: impl FnMut(&mut Ui) + 'static) -> Result<Component
     Ok(failure.ok_or(TestError::NothingFailed)?.cause)
 }
 
-fn tag(name: &NodeName) -> Option<&'static str> {
+fn tag(name: &NodeName) -> Option<crate::ui::NodeTag> {
     text_tag(name)
 }
 
-fn tags(reads: &[LayoutRead]) -> Vec<(Option<&str>, Option<&str>)> {
+fn tags(reads: &[LayoutRead]) -> Vec<(Option<crate::ui::NodeTag>, Option<crate::ui::NodeTag>)> {
     (reads.iter())
         .map(|read| (tag(&read.reader.node), tag(&read.source)))
         .collect()
@@ -129,7 +129,10 @@ fn sizes_that_read_each_other_name_the_cycle() -> TestResult {
     };
     assert_eq!(
         tags(&reads),
-        [(Some("a"), Some("b")), (Some("b"), Some("a"))]
+        [
+            (Some(tagged("a")), Some(tagged("b"))),
+            (Some(tagged("b")), Some(tagged("a")))
+        ]
     );
     Ok(())
 }
@@ -160,7 +163,10 @@ fn a_reference_is_set_on_one_node() -> TestResult {
     let ComponentError::Layout(LayoutError::DuplicateNodeRef { first, second }) = error else {
         return Err(error.into());
     };
-    assert_eq!((tag(&first), tag(&second)), (Some("a"), Some("b")));
+    assert_eq!(
+        (tag(&first), tag(&second)),
+        (Some(tagged("a")), Some(tagged("b")))
+    );
     Ok(())
 }
 
@@ -175,7 +181,10 @@ fn a_view_has_one_window_frame() -> TestResult {
     let ComponentError::Layout(LayoutError::DuplicateWindowFrame { first, second }) = error else {
         return Err(error.into());
     };
-    assert_eq!((tag(&first), tag(&second)), (Some("outer"), Some("inner")));
+    assert_eq!(
+        (tag(&first), tag(&second)),
+        (Some(tagged("outer")), Some(tagged("inner")))
+    );
     Ok(())
 }
 
@@ -189,7 +198,7 @@ fn a_reference_read_is_set_on_a_node() -> TestResult {
     let ComponentError::Layout(LayoutError::UnsetNodeRef(value)) = error else {
         return Err(error.into());
     };
-    assert_eq!(tag(&value.node), Some("card"));
+    assert_eq!(tag(&value.node), Some(tagged("card")));
     Ok(())
 }
 
@@ -213,7 +222,10 @@ fn an_offset_cannot_read_bounds_that_it_moves() -> TestResult {
     let ComponentError::Layout(LayoutError::BoundsCycle(LayoutReads(reads))) = error else {
         return Err(error.into());
     };
-    assert_eq!(tags(&reads), [(Some("card"), Some("title"))]);
+    assert_eq!(
+        tags(&reads),
+        [(Some(tagged("card")), Some(tagged("title")))]
+    );
     Ok(())
 }
 
@@ -234,7 +246,10 @@ fn a_child_without_a_weight_cannot_read_a_child_with_one() -> TestResult {
     let ComponentError::Layout(LayoutError::WeightedReadOrder(read)) = error else {
         return Err(error.into());
     };
-    assert_eq!(tags(&[read]), [(Some("label"), Some("bar"))]);
+    assert_eq!(
+        tags(&[read]),
+        [(Some(tagged("label")), Some(tagged("bar")))]
+    );
     Ok(())
 }
 
@@ -278,7 +293,10 @@ fn a_condition_cannot_read_a_sibling_that_overflow_can_hide() -> TestResult {
     let ComponentError::Layout(LayoutError::HideableChildRead(read)) = error else {
         return Err(error.into());
     };
-    assert_eq!(tags(&[read]), [(Some("note"), Some("card"))]);
+    assert_eq!(
+        tags(&[read]),
+        [(Some(tagged("note")), Some(tagged("card")))]
+    );
     Ok(())
 }
 
@@ -297,7 +315,10 @@ fn the_condition_of_a_child_with_a_weight_cannot_read_another_child_with_one() -
     let ComponentError::Layout(LayoutError::WeightedReadOrder(read)) = error else {
         return Err(error.into());
     };
-    assert_eq!(tags(&[read]), [(Some("label"), Some("bar"))]);
+    assert_eq!(
+        tags(&[read]),
+        [(Some(tagged("label")), Some(tagged("bar")))]
+    );
     Ok(())
 }
 
@@ -322,7 +343,10 @@ fn a_natural_width_read_by_a_condition_keeps_the_order_of_weights() -> TestResul
     let ComponentError::Layout(LayoutError::WeightedReadOrder(read)) = error else {
         return Err(error.into());
     };
-    assert_eq!(tags(&[read]), [(Some("label"), Some("bar"))]);
+    assert_eq!(
+        tags(&[read]),
+        [(Some(tagged("label")), Some(tagged("bar")))]
+    );
     Ok(())
 }
 
@@ -343,7 +367,10 @@ fn a_condition_that_decides_whether_an_overlay_fills_cannot_read_inside_it() -> 
     let ComponentError::Layout(LayoutError::WeightedReadOrder(read)) = error else {
         return Err(error.into());
     };
-    assert_eq!(tags(&[read]), [(Some("filling"), Some("mark"))]);
+    assert_eq!(
+        tags(&[read]),
+        [(Some(tagged("filling")), Some(tagged("mark")))]
+    );
     Ok(())
 }
 
@@ -363,7 +390,10 @@ fn a_condition_in_a_cycle_names_the_cycle() -> TestResult {
     };
     assert_eq!(
         tags(&reads),
-        [(Some("a"), Some("b")), (Some("b"), Some("a"))]
+        [
+            (Some(tagged("a")), Some(tagged("b"))),
+            (Some(tagged("b")), Some(tagged("a")))
+        ]
     );
     Ok(())
 }
@@ -388,7 +418,10 @@ fn a_node_shown_by_its_natural_width_still_takes_part_in_a_cycle() -> TestResult
     };
     assert_eq!(
         tags(&reads),
-        [(Some("inside"), Some("y")), (Some("y"), Some("x"))]
+        [
+            (Some(tagged("inside")), Some(tagged("y"))),
+            (Some(tagged("y")), Some(tagged("x")))
+        ]
     );
     Ok(())
 }
@@ -421,7 +454,10 @@ fn natural_widths_whose_probes_read_each_other_name_the_cycle() -> TestResult {
     };
     assert_eq!(
         tags(&reads),
-        [(Some("y1"), Some("x")), (Some("x1"), Some("y"))]
+        [
+            (Some(tagged("y1")), Some(tagged("x"))),
+            (Some(tagged("x1")), Some(tagged("y")))
+        ]
     );
     Ok(())
 }
@@ -449,7 +485,10 @@ fn reads_from_different_depths_that_order_one_container_both_ways_name_the_cycle
     };
     assert_eq!(
         tags(&reads),
-        [(Some("x2"), Some("y")), (Some("y"), Some("x1"))]
+        [
+            (Some(tagged("x2")), Some(tagged("y"))),
+            (Some(tagged("y")), Some(tagged("x1")))
+        ]
     );
     Ok(())
 }

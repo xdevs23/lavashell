@@ -11,11 +11,15 @@ use lavashell_core::surface::SurfaceField;
 use lavashell_core::units::{Density, Dp, DpExt};
 use lavashell_core::view::View;
 use lavashell_core::view::frame_into;
-use lavashell_test_fixtures::{NoText, WithoutFailures};
+use lavashell_ids::IdsExhausted;
+use lavashell_test_fixtures::{NoText, WithoutFailures, issued_surface_id};
 use std::time::Duration;
 
-const LAYER: SurfaceId = SurfaceId::numbered(4);
 const SIZE: Size = Size::new(Dp::new(200.0), Dp::new(120.0));
+
+fn layer() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(4)
+}
 
 #[derive(Clone)]
 struct Card {
@@ -71,7 +75,7 @@ fn framed(view: &mut View) -> TestResult<SceneSnapshot> {
 fn presented_cells(blurs: &mut BackdropBlurs, view: &mut View) -> TestResult<Option<Vec<Rect>>> {
     let scene = framed(view)?;
     let state = SurfaceState::default();
-    let frame = blurs.blur_frame(LAYER, &state, scene.at(Duration::ZERO), SIZE);
+    let frame = blurs.blur_frame(layer()?, &state, scene.at(Duration::ZERO), SIZE);
     let cells = blur_cells(&frame.state);
     blurs.mark_shown(frame);
     Ok(cells)
@@ -84,10 +88,10 @@ fn blur_cells(state: &SurfaceState) -> Option<Vec<Rect>> {
     cells.clone()
 }
 
-fn blurs_of_layer(window_outline: Option<PathData>) -> BackdropBlurs {
+fn blurs_of_layer(window_outline: Option<PathData>) -> TestResult<BackdropBlurs> {
     let mut blurs = BackdropBlurs::default();
-    blurs.blur_within(LAYER, window_outline);
-    blurs
+    blurs.blur_within(layer()?, window_outline);
+    Ok(blurs)
 }
 
 fn covers(cells: &[Rect], (x, y): (f64, f64)) -> bool {
@@ -112,7 +116,7 @@ fn cells_of(found: Option<Vec<Rect>>) -> TestResult<Vec<Rect>> {
 fn a_floating_card_on_a_transparent_layer_blurs_only_its_rounded_cells() -> TestResult {
     let card = Card::new();
     let mut view = card.compose(None)?;
-    let cells = cells_of(presented_cells(&mut blurs_of_layer(None), &mut view)?)?;
+    let cells = cells_of(presented_cells(&mut blurs_of_layer(None)?, &mut view)?)?;
     assert!(covers(&cells, (60.0, 30.0)));
     assert!(covers(&cells, (21.5, 30.0)));
     for empty in [(10.0, 30.0), (60.0, 60.0), (150.0, 30.0), (190.0, 110.0)] {
@@ -127,7 +131,7 @@ fn a_floating_card_on_a_transparent_layer_blurs_only_its_rounded_cells() -> Test
 fn moving_resizing_hiding_and_unmounting_a_card_changes_the_blur_region() -> TestResult {
     let card = Card::new();
     let mut view = card.compose(None)?;
-    let mut blurs = blurs_of_layer(None);
+    let mut blurs = blurs_of_layer(None)?;
     let first = cells_of(presented_cells(&mut blurs, &mut view)?)?;
     card.x.set(50.0);
     card.y.set(30.0);
@@ -150,7 +154,7 @@ fn a_card_scrolled_partly_out_of_its_clip_blurs_only_the_part_inside() -> TestRe
     let card = Card::new();
     card.y.set(-25.0);
     let mut view = card.compose(Some(60.dp()))?;
-    let cells = cells_of(presented_cells(&mut blurs_of_layer(None), &mut view)?)?;
+    let cells = cells_of(presented_cells(&mut blurs_of_layer(None)?, &mut view)?)?;
     let top = (cells.iter())
         .map(|cell| cell.y.get())
         .fold(f64::INFINITY, f64::min);
@@ -170,7 +174,7 @@ fn a_card_scrolled_partly_out_of_its_clip_blurs_only_the_part_inside() -> TestRe
 fn steady_frames_present_the_same_blur_region() -> TestResult {
     let card = Card::new();
     let mut view = card.compose(None)?;
-    let mut blurs = blurs_of_layer(None);
+    let mut blurs = blurs_of_layer(None)?;
     let first = presented_cells(&mut blurs, &mut view)?;
     view.invalidate();
     assert_eq!(presented_cells(&mut blurs, &mut view)?, first);
@@ -181,15 +185,16 @@ fn steady_frames_present_the_same_blur_region() -> TestResult {
 fn a_state_commit_keeps_the_last_presented_cells_until_the_surface_is_forgotten() -> TestResult {
     let card = Card::new();
     let mut view = card.compose(None)?;
-    let mut blurs = blurs_of_layer(None);
+    let mut blurs = blurs_of_layer(None)?;
+    let layer = layer()?;
     let state = SurfaceState::default();
-    assert_eq!(*blurs.committed_state(LAYER, &state), state);
+    assert_eq!(*blurs.committed_state(layer, &state), state);
     let presented = presented_cells(&mut blurs, &mut view)?;
-    assert_eq!(blur_cells(&blurs.committed_state(LAYER, &state)), presented);
-    blurs.blur_within(LAYER, None);
-    assert_eq!(blur_cells(&blurs.committed_state(LAYER, &state)), presented);
-    blurs.forget(LAYER);
-    assert_eq!(*blurs.committed_state(LAYER, &state), state);
+    assert_eq!(blur_cells(&blurs.committed_state(layer, &state)), presented);
+    blurs.blur_within(layer, None);
+    assert_eq!(blur_cells(&blurs.committed_state(layer, &state)), presented);
+    blurs.forget(layer);
+    assert_eq!(*blurs.committed_state(layer, &state), state);
     Ok(())
 }
 
@@ -200,7 +205,7 @@ fn a_surface_without_backdrop_blur_presents_its_state_unchanged() -> TestResult 
     let mut state = SurfaceState::default();
     state.apply(SurfaceChange::BlurRegion(Some(vec![Rect::from_size(SIZE)])));
     let blurs = BackdropBlurs::default();
-    let frame = blurs.blur_frame(LAYER, &state, scene.at(Duration::ZERO), SIZE);
+    let frame = blurs.blur_frame(layer()?, &state, scene.at(Duration::ZERO), SIZE);
     assert!(matches!(frame.state, Cow::Borrowed(borrowed) if *borrowed == state));
     Ok(())
 }
@@ -216,7 +221,7 @@ fn cards_reaching_past_the_window_outline_are_cut_at_it() -> TestResult {
         ));
     let within = lavashell_renderer::outline_path(&outline)?;
     let cells = cells_of(presented_cells(
-        &mut blurs_of_layer(Some(within)),
+        &mut blurs_of_layer(Some(within))?,
         &mut view,
     )?)?;
     assert!(covers(&cells, (40.0, 30.0)));

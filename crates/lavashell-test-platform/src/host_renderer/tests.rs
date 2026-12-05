@@ -3,15 +3,15 @@ use super::*;
 use lavashell_core::gradient::{Gradient, GradientKind};
 use lavashell_core::prelude::{
     Brush, Color, Density, Dp, DrawCommand, FrameTime, OutputRequest, PixelScale, Point, Rect,
-    SceneTree, Size, Viewport,
+    Size, Viewport,
 };
 use lavashell_core::scene::tree::ApplyError;
 use lavashell_draw_fonts::SystemFonts;
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::SurfaceAlpha;
-use lavashell_renderer::test_surfaces::grayscale_text;
+use lavashell_renderer::text::TextConfiguration;
 use lavashell_renderer::{FrameTiming, PacketCaching, create_unregistered_fonts};
-
-const SURFACE: SurfaceId = SurfaceId::numbered(0);
+use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
 
 #[derive(Debug, thiserror::Error)]
 #[error("the test control refuses the pixels of its first frame")]
@@ -57,6 +57,8 @@ enum TestError {
     Renderer(#[from] HostRendererError<PixelsRefused>),
     #[error(transparent)]
     Scene(#[from] ApplyError),
+    #[error("no more surface ids could be issued")]
+    SurfaceIds(#[from] IdsExhausted),
 }
 
 fn viewport() -> Viewport {
@@ -83,7 +85,7 @@ fn filled(brush: Brush) -> Result<SceneSnapshot, ApplyError> {
         shape: Rect::from_size(viewport().size).into(),
         brush,
     };
-    Ok(SceneTree::with_leaf([fill])?.snapshot())
+    Ok(tree_with_leaf([fill])?.snapshot())
 }
 
 #[test]
@@ -91,9 +93,10 @@ fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<
     let registered = crate::registered_store();
     let fonts = create_unregistered_fonts(SystemFonts::registered_in(&registered));
     let backend = HostBackend::create(registered).ok_or(TestError::NoBackend)?;
+    let surface = issued_surface_id(0)?;
     let setup = RendererSetup {
         fonts,
-        text: grayscale_text(),
+        text: TextConfiguration::QUARTER_PIXEL,
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Enabled,
@@ -101,7 +104,7 @@ fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<
     };
     let mut renderer: HostRenderer<RefusingFirstPixels> = backend.start(&setup)?;
     renderer.attach(Attach {
-        surface: SURFACE,
+        surface,
         window: (),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
@@ -117,8 +120,8 @@ fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<
     );
     let state = SurfaceState::default();
 
-    let failed = renderer.draw(SURFACE, frame(1, &state), &filled(stopless.into())?);
-    let drawn = renderer.draw(SURFACE, frame(2, &state), &filled(Color::WHITE.into())?);
+    let failed = renderer.draw(surface, frame(1, &state), &filled(stopless.into())?);
+    let drawn = renderer.draw(surface, frame(2, &state), &filled(Color::WHITE.into())?);
 
     assert!(
         matches!(failed, Err(HostRendererError::TakePixels(PixelsRefused))),

@@ -3,10 +3,10 @@ use crate::test_error::TestError;
 use calloop::{EventLoop, channel};
 use futures_lite::future::block_on;
 use lavashell_core::local::LocalReport;
-use lavashell_desktop_portal::test_portal::{
+use lavashell_desktop_settings::{DesktopSettingSource, SettingsReporter};
+use lavashell_test_fixtures::test_portal::{
     TestSettingChange, TestSettingsPortal, emit_setting_changed,
 };
-use lavashell_desktop_settings::{DesktopSettingSource, SettingsReporter};
 use std::collections::HashMap;
 use std::sync::Arc;
 use zbus::Connection;

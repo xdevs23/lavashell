@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::show_all;
+use super::test_changes::{LEAF, create_namespace, show_all, with_leaf};
 use super::test_changes::{fill, fill_content, insert, square, white_fill};
 use super::*;
 use crate::geometry::Point;
@@ -45,7 +45,7 @@ impl PaintVisitor<'_> for Recorder {
 }
 
 fn seen(tree: &SceneTree) -> Vec<Seen> {
-    seen_in(tree.at(Duration::ZERO))
+    seen_in(tree.snapshot().at(Duration::ZERO))
 }
 
 fn seen_in(scene: Presented<'_>) -> Vec<Seen> {
@@ -152,7 +152,7 @@ fn changes_that_would_break_the_structure_fail_and_leave_the_tree_as_it_was() ->
 #[test]
 fn a_parent_in_another_namespace_fails() -> TestResult {
     let mut tree = SceneTree::default();
-    let other = tree.create_namespace()?;
+    let other = create_namespace(&mut tree);
     let group = insert(7, None, 0, Node::Group(Group::default()));
     tree.apply_change(other, group)?;
     let error = tree.apply_change(SceneTree::ROOT, insert(8, Some(7), 0, fill(square())?));
@@ -164,8 +164,8 @@ fn a_parent_in_another_namespace_fails() -> TestResult {
 fn a_change_to_an_unknown_namespace_fails_and_leaves_the_tree_as_it_was() -> TestResult {
     let mut tree = nested()?;
     let mut elsewhere = SceneTree::default();
-    let _known_in_both_trees = elsewhere.create_namespace()?;
-    let unknown = elsewhere.create_namespace()?;
+    let _known_in_both_trees = create_namespace(&mut elsewhere);
+    let unknown = create_namespace(&mut elsewhere);
     let changes = [
         insert(9, None, 0, fill(square())?),
         Change::Remove { id: SceneNodeId(1) },
@@ -194,7 +194,7 @@ fn a_change_to_an_unknown_namespace_fails_and_leaves_the_tree_as_it_was() -> Tes
 #[test]
 fn a_graft_paints_its_namespace_in_place_once_and_never_inside_itself() -> TestResult {
     let mut tree = SceneTree::default();
-    let grafted = tree.create_namespace()?;
+    let grafted = create_namespace(&mut tree);
     tree.apply_change(grafted, insert(1, None, 0, fill(square())?))?;
     let graft = |id| insert(id, None, 0, Node::Leaf(Content::Graft(grafted)));
     tree.apply_change(SceneTree::ROOT, graft(9))?;
@@ -204,7 +204,7 @@ fn a_graft_paints_its_namespace_in_place_once_and_never_inside_itself() -> TestR
     let back = insert(2, None, 0, Node::Leaf(Content::Graft(SceneTree::ROOT)));
     let error = tree.apply_change(grafted, back);
     assert_eq!(error, Err(ApplyError::GraftCycle(SceneTree::ROOT)));
-    let inner = tree.create_namespace()?;
+    let inner = create_namespace(&mut tree);
     let graft_inner = insert(3, None, 0, Node::Leaf(Content::Graft(inner)));
     tree.apply_change(grafted, graft_inner)?;
     let graft_outer = || insert(1, None, 0, Node::Leaf(Content::Graft(grafted)));
@@ -238,6 +238,7 @@ fn the_world_transform_of_a_leaf_applies_the_innermost_group_first() -> TestResu
     ];
     show_all(&mut tree, changes)?;
     let world = tree
+        .snapshot()
         .at(Duration::ZERO)
         .paint_order()
         .leaves()
@@ -253,14 +254,14 @@ fn the_world_transform_of_a_leaf_applies_the_innermost_group_first() -> TestResu
 
 #[test]
 fn a_tree_with_one_leaf_shows_it_and_applies_changes_of_that_leaf() -> TestResult {
-    let mut tree = SceneTree::with_leaf([white_fill(square())])?;
-    assert_eq!(seen(&tree), [L(SceneTree::LEAF.node.0)]);
+    let mut tree = with_leaf([white_fill(square())])?;
+    assert_eq!(seen(&tree), [L(LEAF.node.0)]);
     let replaced = Change::SetContent {
-        id: SceneTree::LEAF.node,
+        id: LEAF.node,
         content: fill_content(square())?,
     };
     tree.apply_change(SceneTree::ROOT, replaced)?;
-    assert_eq!(seen(&tree), [L(SceneTree::LEAF.node.0)]);
+    assert_eq!(seen(&tree), [L(LEAF.node.0)]);
     Ok(())
 }
 
@@ -294,7 +295,7 @@ fn a_snapshot_keeps_showing_its_moment_while_the_tree_changes() -> TestResult {
     let shown = seen_in(snapshot.at(Duration::ZERO));
     assert_eq!(shown, [Gr(1), L(2), Gr(3), L(4), Exit, Exit, L(5)]);
     let half_opaque = |scene: Presented<'_>| scene.commands().contains(&DrawCommand::Opacity(0.5));
-    assert!(half_opaque(tree.at(Duration::ZERO)));
+    assert!(half_opaque(tree.snapshot().at(Duration::ZERO)));
     assert!(!half_opaque(snapshot.at(Duration::ZERO)));
     Ok(())
 }

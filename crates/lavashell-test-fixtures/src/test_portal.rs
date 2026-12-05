@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::settings::{DESTINATION, INTERFACE, PATH};
 use std::collections::HashMap;
 use zbus::zvariant::OwnedValue;
 use zbus::{Connection, connection::Builder};
+
+// https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html
+const DESTINATION: &str = "org.freedesktop.portal.Desktop";
+const PATH: &str = "/org/freedesktop/portal/desktop";
+const INTERFACE: &str = "org.freedesktop.portal.Settings";
 
 pub struct TestSettingChange {
     pub namespace: &'static str,
@@ -25,12 +29,13 @@ impl TestSettingsPortal {
         for change in std::mem::take(&mut self.changed_before_reply) {
             emit_setting_changed(connection, &change).await?;
         }
-        Ok(
-            std::mem::replace(&mut self.read_all_reply, Ok(HashMap::new()))?
-                .into_iter()
-                .filter(|(namespace, _)| namespaces.contains(namespace))
-                .collect(),
-        )
+        let reply = self
+            .read_all_reply
+            .as_mut()
+            .map_err(|error| error.clone())?;
+        Ok((namespaces.iter())
+            .filter_map(|namespace| reply.remove_entry(namespace))
+            .collect())
     }
 }
 

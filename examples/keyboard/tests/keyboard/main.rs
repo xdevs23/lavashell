@@ -4,7 +4,6 @@ mod layouts;
 mod placement;
 
 use lavashell::prelude::*;
-use lavashell_core::view::fixture::input_time_at_millis;
 use lavashell_example_recordings::Error;
 use lavashell_example_recordings::keyboard::stage::{
     QUERY, finger, key, key_bounds, key_name, panel, press_field_end, press_key, touch,
@@ -17,6 +16,7 @@ use lavashell_on_screen_keyboard::{
     model::Demo,
     scene::{self, FIELD},
 };
+use lavashell_test_fixtures::input_time_at_millis;
 use std::path::Path;
 
 fn settled() -> Start {

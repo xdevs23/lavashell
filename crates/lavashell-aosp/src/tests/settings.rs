@@ -7,10 +7,10 @@ use crate::platform::TestError;
 use crate::settings::{ConfigurationReading, HostConfiguration};
 use crate::theme_fonts::ThemedFamilies;
 use icu_locale_core::langid;
-use lavashell_core::platform::fixture::system_palettes;
 use lavashell_core::platform::{ColorScheme, GestureThresholds, LayoutDirection};
 use lavashell_core::preferences::TextScaling;
 use lavashell_core::units::{Dp, DpExt, Sp, SpExt};
+use lavashell_test_fixtures::system_palettes;
 use std::time::Duration;
 
 fn gesture_reading() -> GestureReading {

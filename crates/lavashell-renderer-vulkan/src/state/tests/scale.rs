@@ -18,7 +18,7 @@ fn a_frame_at_a_non_square_scale_fills_exactly_the_scaled_buffer() -> Result<(),
     )?;
     let captured = capturing(&mut state, &registered())?;
     state.attach(Attach {
-        surface: SURFACE,
+        surface: surface()?,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
@@ -35,23 +35,23 @@ fn a_frame_at_a_non_square_scale_fills_exactly_the_scaled_buffer() -> Result<(),
         shape: Rect::from_size(wide.viewport.size).into(),
         brush: Brush::Solid(Color::WHITE),
     };
-    let snapshot = SceneTree::with_leaf([background])?.snapshot();
+    let snapshot = tree_with_leaf([background])?.snapshot();
     let wide_frame = PresentFrame {
         scaled_viewport: wide,
         ..square
     };
 
-    let drawn = state.draw(SURFACE, wide_frame, &snapshot)?;
+    let drawn = state.draw(surface()?, wide_frame, &snapshot)?;
     let working = captured.last()?;
 
     assert_eq!(drawn.outcome, FrameOutcome::Shown);
-    assert_eq!(state.contents(SURFACE, wide)?, SurfaceContents::Current);
+    assert_eq!(state.contents(surface()?, wide)?, SurfaceContents::Current);
     let square_scale = ScaledViewport {
         scale: PixelScale::SQUARE,
         ..wide
     };
     assert_eq!(
-        state.contents(SURFACE, square_scale)?,
+        state.contents(surface()?, square_scale)?,
         SurfaceContents::Outdated
     );
     let wide_extent = PixelExtent::new(WIDE_BUFFER.width, WIDE_BUFFER.height)?;

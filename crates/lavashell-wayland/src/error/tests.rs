@@ -5,16 +5,15 @@ use crate::sctk::reexports::client::ConnectError;
 use crate::sctk::reexports::client::backend::WaylandError;
 use crate::sctk::reexports::client::backend::protocol::ProtocolError;
 use crate::sctk::reexports::client::globals::{BindError, GlobalError};
+use crate::test_error::TestError;
 use crate::{
     ConnectionError, ControlError, DragSourceError, EventLoopError, FocusGrabError, LayerError,
     RequestsError, SessionLockError, WatchError, WindowControlError, WindowError,
 };
-use lavashell_core::surface::SurfaceId;
 use lavashell_event_loop::EventLoopFailure;
 use lavashell_platform::{DragSourceId, InputPress, InputSerial, KeyPress, KeyboardDevice};
+use lavashell_test_fixtures::issued_surface_id;
 use std::io;
-
-const SURFACE: SurfaceId = SurfaceId::numbered(0);
 
 fn too_many_open_files() -> io::Error {
     io::Error::from_raw_os_error(24)
@@ -87,25 +86,27 @@ fn a_compositor_without_a_protocol_the_app_uses_asks_for_a_supporting_platform()
 }
 
 #[test]
-fn a_defect_in_the_program_asks_to_report_the_failure() {
+fn a_defect_in_the_program_asks_to_report_the_failure() -> Result<(), TestError> {
+    let surface = issued_surface_id(0)?;
     assert_each_names(
         vec![
             DragSourceError::DuplicateDrag(DragSourceId(1)).into(),
-            FocusGrabError::WithoutSurface(SURFACE).into(),
-            LayerError::PanelWithoutLayer(SURFACE).into(),
+            FocusGrabError::WithoutSurface(surface).into(),
+            LayerError::PanelWithoutLayer(surface).into(),
             RequestsError::PauseRequests(calloop::Error::InvalidToken.into()).into(),
             SessionLockError::AlreadyUsed.into(),
-            SessionLockError::LockSurfaceWithoutLock(SURFACE).into(),
+            SessionLockError::LockSurfaceWithoutLock(surface).into(),
             SessionLockError::UnlockWithoutLock.into(),
             WindowControlError::NoSeat(InputPress::Key(KeyPress {
                 keyboard: KeyboardDevice(1),
                 serial: InputSerial(1),
             }))
             .into(),
-            WindowControlError::NotAWindow(SURFACE).into(),
+            WindowControlError::NotAWindow(surface).into(),
         ],
         NextStep::ReportTheFailure,
     );
+    Ok(())
 }
 
 #[test]

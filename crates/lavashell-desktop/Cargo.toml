@@ -12,9 +12,6 @@ workspace = true
 [lib]
 doctest = false
 
-[features]
-test-support = []
-
 [dependencies]
 calloop = { workspace = true, features = ["executor"] }
 lavashell-actor.workspace = true
@@ -26,4 +23,5 @@ log.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-lavashell-core = { workspace = true, features = ["test-support"] }
+lavashell-core.workspace = true
+lavashell-test-fixtures.workspace = true

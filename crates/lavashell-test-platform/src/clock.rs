@@ -35,11 +35,11 @@ impl VirtualClock {
     }
 
     pub(crate) fn next_deadline_when_idle(&self) -> Option<Duration> {
-        let busy = lock_ignoring_poison(&self.receivers.busy);
-        let _idle = (self.receivers.idle.wait_while(busy, |busy| *busy > 0))
-            .unwrap_or_else(PoisonError::into_inner);
+        self.receivers.wait_until_idle();
+        let now = self.time.now();
         (lock_ignoring_poison(&self.deadlines).iter())
             .map(|(_, deadline)| *deadline)
+            .filter(|deadline| *deadline > now)
             .min()
     }
 }
@@ -50,16 +50,9 @@ impl Clock for VirtualClock {
     }
 
     fn waiter(&self, wake: Arc<dyn Fn() + Send + Sync>) -> Box<dyn Waiter> {
-        let id = UniqueId::new();
-        let woken = id.clone();
-        let deadlines = Arc::clone(&self.deadlines);
-        let wake_and_forget = Arc::new(move || {
-            TrackedWaiter::forget_deadline(&mut lock_ignoring_poison(&deadlines), &woken);
-            wake();
-        });
         Box::new(TrackedWaiter {
-            waiter: self.time.waiter(wake_and_forget),
-            id,
+            waiter: self.time.waiter(wake),
+            id: UniqueId::new(),
             deadlines: Arc::clone(&self.deadlines),
         })
     }
@@ -81,8 +74,8 @@ impl TrackedWaiter {
 
 impl Waiter for TrackedWaiter {
     fn wait_until(&self, deadline: Option<Duration>) -> Timeout {
-        let mut deadlines = lock_ignoring_poison(&self.deadlines);
         let timeout = self.waiter.wait_until(deadline);
+        let mut deadlines = lock_ignoring_poison(&self.deadlines);
         Self::forget_deadline(&mut deadlines, &self.id);
         if let (Some(deadline), Timeout::Unbounded) = (deadline, timeout) {
             deadlines.push((self.id.clone(), deadline));
@@ -118,6 +111,12 @@ impl Drop for ReceiverActivity {
 }
 
 impl Receivers {
+    fn wait_until_idle(&self) {
+        let busy = lock_ignoring_poison(&self.busy);
+        let _idle_receivers =
+            (self.idle.wait_while(busy, |busy| *busy > 0)).unwrap_or_else(PoisonError::into_inner);
+    }
+
     fn begin(&self) {
         *lock_ignoring_poison(&self.busy) += 1;
     }

@@ -2,12 +2,23 @@
 use super::*;
 use crate::register::register;
 use crate::{SettingsReporter, add_source};
-use futures_lite::future;
 use lavashell_actor::{Closed, mailbox};
 use lavashell_core::local::LocalReport;
-use lavashell_core::local::fixture::{Reported, read_report};
 use lavashell_core::platform::{COLOR_SCHEME, ColorScheme};
-use lavashell_desktop::build_services;
+use lavashell_desktop::{DesktopServices, ServicesStartError};
+use lavashell_test_fixtures::{FrameFailure, Reported, read_report};
+
+#[derive(Debug, thiserror::Error)]
+enum TestError {
+    #[error(transparent)]
+    Start(#[from] ServicesStartError),
+    #[error(transparent)]
+    View(#[from] Closed),
+    #[error(transparent)]
+    Frame(#[from] FrameFailure),
+    #[error("the view received an event that is not the report of a local")]
+    NotALocalReport,
+}
 
 struct ReportsDarkMode;
 
@@ -20,24 +31,21 @@ impl DesktopSettingSource for ReportsDarkMode {
 }
 
 #[test]
-fn a_source_added_after_the_settings_register_reports_to_the_view_as_a_local() -> Result<(), Closed>
-{
+fn a_source_added_after_the_settings_register_reports_to_the_view_as_a_local()
+-> Result<(), TestError> {
     let mut store = Store::default();
     register(&mut store);
     add_source(&mut store, Arc::new(ReportsDarkMode));
     let (sender, view) = mailbox::<PlatformEvent>();
     let outlet = sender.outlet(|event| event);
-    for watch in
-        (build_services(&store).into_iter()).flat_map(|service| service.into_watches(&outlet))
-    {
-        future::block_on(watch);
-    }
-    let reported: Vec<_> = (view.take_arrived()?.iter())
+    drop(sender);
+    let arrived = DesktopServices::set_up(&store).watch_while(outlet, || view.take())??;
+    let reported = (arrived.iter())
         .map(|event| match event {
-            PlatformEvent::Local(report) => Some(read_report(report, &COLOR_SCHEME)),
-            _ => None,
+            PlatformEvent::Local(report) => Ok(read_report(report, &COLOR_SCHEME)?),
+            _ => Err(TestError::NotALocalReport),
         })
-        .collect();
-    assert_eq!(reported, [Some(Reported::Value(ColorScheme::Dark))]);
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(reported, [Reported::Value(ColorScheme::Dark)]);
     Ok(())
 }

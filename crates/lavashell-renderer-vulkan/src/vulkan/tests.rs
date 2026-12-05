@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_error::TestError;
-use lavashell_renderer::test_surfaces::TestSurface;
 use lavashell_vulkan::{
     Commands, DeviceFeatureRequests, ExportableImage, ExternalRelease, ImageDescription,
     PhysicalDevice, Presentation, Recording, ReleaseLender, RequestableFeature,
@@ -9,7 +8,10 @@ use lavashell_vulkan::{
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-const SURFACE: TestSurface = TestSurface::new(8, 8);
+const SURFACE: PixelSize = PixelSize {
+    width: 8,
+    height: 8,
+};
 
 const USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()
@@ -19,7 +21,7 @@ const USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
 );
 
 pub(super) fn description(format: vk::Format) -> ImageDescription {
-    let PixelSize { width, height } = SURFACE.pixel_size();
+    let PixelSize { width, height } = SURFACE;
     ImageDescription {
         format,
         extent: vk::Extent2D { width, height },

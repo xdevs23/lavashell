@@ -13,12 +13,14 @@ use lavashell_draw::{CanvasBackend, OutputColorSpace, PathData, WorkingImage, Wo
 use lavashell_draw_reference::{
     ExternalPixels, HostTarget, ReferenceBackend, ReferencePrecision, WriteCounts,
 };
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::{CommitOutcome, FrameOutcome, NoControl, SurfaceAlpha};
-use lavashell_renderer::test_surfaces::grayscale_text;
+use lavashell_renderer::text::TextConfiguration;
 use lavashell_renderer::{
     FrameDevice, FrameRequest, PacketCaching, StreamFrames, SurfaceContents as PlannedContents,
     SurfacePaint, create_unregistered_fonts,
 };
+use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
 use lavashell_vulkan::HeadlessWindow;
 use std::convert::Infallible;
 use std::mem;
@@ -38,9 +40,9 @@ const WORKING_STEP_PER_WRITE: f64 = 1.0 / 1024.0;
 
 const CLEAR_AND_FILL_WRITES: f64 = 2.0;
 
-const SURFACE_1: SurfaceId = SurfaceId::numbered(1);
-
-pub(super) const SURFACE: SurfaceId = SurfaceId::numbered(0);
+pub(super) fn surface() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(0)
+}
 
 const WIDTH: u32 = 40;
 
@@ -149,7 +151,7 @@ impl RendererStreams for FailingStreams {
 pub(super) fn setup() -> RendererSetup {
     RendererSetup {
         fonts: create_unregistered_fonts(lavashell_renderer::SystemFonts::default()),
-        text: grayscale_text(),
+        text: TextConfiguration::QUARTER_PIXEL,
         frame_timing: lavashell_renderer::FrameTiming::Off,
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Enabled,
@@ -172,9 +174,9 @@ fn state() -> Result<RendererState<RecordingControl>, TestError> {
     )?)
 }
 
-fn attach(events: &RecordedEvents) -> Attach<RecordingControl, VulkanWindow> {
-    Attach {
-        surface: SURFACE,
+fn attach(events: &RecordedEvents) -> Result<Attach<RecordingControl, VulkanWindow>, IdsExhausted> {
+    Ok(Attach {
+        surface: surface()?,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
@@ -182,14 +184,14 @@ fn attach(events: &RecordedEvents) -> Attach<RecordingControl, VulkanWindow> {
         control: RecordingControl {
             events: events.clone(),
         },
-    }
+    })
 }
 
 pub(super) fn attach_recording<S: RendererStreams>(
     state: &mut RendererState<RecordingControl, S>,
     events: &RecordedEvents,
 ) -> Result<(), TestError> {
-    state.attach(attach(events))?;
+    state.attach(attach(events)?)?;
     Ok(())
 }
 
@@ -218,7 +220,7 @@ pub(super) fn scene() -> Result<SceneSnapshot, TestError> {
         shape: Rect::new(0.dp(), 0.dp(), side, side).into(),
         brush: Brush::Solid(Color::WHITE),
     };
-    Ok(SceneTree::with_leaf([fill])?.snapshot())
+    Ok(tree_with_leaf([fill])?.snapshot())
 }
 
 fn pixels_unlike(
@@ -257,7 +259,7 @@ impl ReferenceRequest<'_> {
     fn render(self) -> Result<ReferenceFrame, TestError> {
         let mut painter = self.setup.painter(&registered())?;
         let request = FrameRequest {
-            surface: SURFACE,
+            surface: surface()?,
             scaled_viewport: self.scaled_viewport,
             time: FrameTime::default(),
             snapshot: self.snapshot,
@@ -306,7 +308,7 @@ fn each_shown_draw_prepares_requests_and_reports_its_present_in_order() -> Resul
     for sequence in [1, 2] {
         let frame = frame(sequence, &surface_state);
         assert_eq!(
-            state.draw(SURFACE, frame, &snapshot)?.outcome,
+            state.draw(surface()?, frame, &snapshot)?.outcome,
             FrameOutcome::Shown
         );
         assert_eq!(
@@ -336,7 +338,7 @@ fn a_draw_at_an_empty_size_reports_an_empty_surface_without_presenting() -> Resu
         ..frame(1, &surface_state)
     };
     assert_eq!(
-        state.draw(SURFACE, frame, &scene()?)?.outcome,
+        state.draw(surface()?, frame, &scene()?)?.outcome,
         FrameOutcome::EmptySurface
     );
     assert_eq!(
@@ -354,15 +356,14 @@ fn a_surface_attaches_once_and_draws_no_more_once_retired() -> Result<(), TestEr
     let events = RecordedEvents::default();
     let mut state = state()?;
     attach_recording(&mut state, &events)?;
-    let twice = state.attach(attach(&events));
-    assert!(matches!(twice, Err(StateError::AttachedTwice(SURFACE))));
-    assert!(state.retire(SURFACE).is_some());
-    let drawn = state.draw(SURFACE, frame(1, &SurfaceState::default()), &scene()?);
+    let twice = state.attach(attach(&events)?);
+    assert!(matches!(twice, Err(StateError::AttachedTwice(attached)) if attached == surface()?));
+    assert!(state.retire(surface()?).is_some());
+    let drawn = state.draw(surface()?, frame(1, &SurfaceState::default()), &scene()?);
     assert!(matches!(
         drawn,
-        Err(DrawError::Frame(FrameError::State(
-            StateError::UnknownSurface(SURFACE)
-        )))
+        Err(DrawError::Frame(FrameError::State(StateError::UnknownSurface(unknown))))
+            if unknown == surface()?
     ));
     Ok(())
 }
@@ -381,7 +382,7 @@ fn streams_surround_the_present_and_fail_with_the_drawn_frame() -> Result<(), Te
     attach_recording(&mut state, &events)?;
     let surface_state = SurfaceState::default();
     let frame = frame(1, &surface_state);
-    let drawn = state.draw(SURFACE, frame, &scene()?);
+    let drawn = state.draw(surface()?, frame, &scene()?);
     assert!(matches!(
         drawn,
         Err(DrawError::StreamsOfShownFrame {
@@ -409,13 +410,14 @@ fn a_committed_state_goes_to_the_control_of_its_surface_without_a_draw() -> Resu
     attach_recording(&mut state, &events)?;
     let mut committed = SurfaceState::default();
     committed.apply(SurfaceChange::InputRegion(Some(Vec::new())));
-    let outcome = state.commit_state(SURFACE, &committed)?;
+    let outcome = state.commit_state(surface()?, &committed)?;
     assert_eq!(outcome, CommitOutcome::AwaitsFrame);
     assert_eq!(events.take(), [Event::CommitState(committed.clone())]);
-    let unknown = state.commit_state(SurfaceId::numbered(1), &committed);
+    let unattached = issued_surface_id(1)?;
+    let unknown = state.commit_state(unattached, &committed);
     assert!(matches!(
         unknown,
-        Err(CommitError::State(StateError::UnknownSurface(SURFACE_1)))
+        Err(CommitError::State(StateError::UnknownSurface(refused))) if refused == unattached
     ));
     Ok(())
 }
@@ -436,7 +438,7 @@ fn a_reattachment_carries_every_setting_the_surface_had() -> Result<(), TestErro
         alpha: SurfaceAlpha::Transparent,
         output,
         hdr_metadata: Some(metadata),
-        ..attach(&events)
+        ..attach(&events)?
     })?;
     let settings: Vec<_> = (state.into_reattachments().into_iter())
         .map(|Reattach { attach, .. }| {
@@ -450,7 +452,12 @@ fn a_reattachment_carries_every_setting_the_surface_had() -> Result<(), TestErro
             (surface, alpha, output, hdr_metadata)
         })
         .collect();
-    let attached = (SURFACE, SurfaceAlpha::Transparent, output, Some(metadata));
+    let attached = (
+        surface()?,
+        SurfaceAlpha::Transparent,
+        output,
+        Some(metadata),
+    );
     assert_eq!(settings, [attached]);
     Ok(())
 }

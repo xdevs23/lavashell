@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_error::TestError;
-use crate::test_portal::{TestSettingChange, TestSettingsPortal, emit_setting_changed};
 use futures_lite::future::block_on;
 use lavashell_test_fixtures::test_bus;
+use lavashell_test_fixtures::test_portal::{
+    TestSettingChange, TestSettingsPortal, emit_setting_changed,
+};
 use zbus::connection::Builder;
 use zbus::zvariant::{ObjectPath, Str};
 

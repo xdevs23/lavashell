@@ -54,12 +54,11 @@ lavashell-store.workspace = true
 lavashell-wayland.workspace = true
 
 [dev-dependencies]
-lavashell-renderer = { workspace = true, features = ["test-support"] }
 thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-lavashell-core = { workspace = true, features = ["test-support"] }
 lavashell-platform = { workspace = true, features = ["test-support"] }
+lavashell-test-fixtures.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 lavashell-aosp.workspace = true

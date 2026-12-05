@@ -32,7 +32,6 @@ impl SettingValue {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
 impl From<OwnedValue> for SettingValue {
     fn from(value: OwnedValue) -> Self {
         Self(value)
@@ -69,7 +68,7 @@ impl SettingChanges {
             if namespace == self.namespace {
                 return Some(Ok(SettingChange {
                     key,
-                    value: SettingValue(value),
+                    value: SettingValue::from(value),
                 }));
             }
         }
@@ -113,7 +112,7 @@ async fn watch_namespace_of_present_portal(
     let values = namespaces.remove(namespace).unwrap_or_default();
     Ok(WatchedNamespace {
         values: (values.into_iter())
-            .map(|(key, value)| (key, SettingValue(value)))
+            .map(|(key, value)| (key, SettingValue::from(value)))
             .collect(),
         changes: SettingChanges {
             namespace,

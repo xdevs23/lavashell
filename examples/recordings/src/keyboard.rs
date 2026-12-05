@@ -4,13 +4,13 @@ pub mod stage;
 use crate::{Error, Recording, RenderCpuTimes, Steps, write_capture};
 use lavashell::keyboard::{Placement, Side};
 use lavashell::prelude::*;
-use lavashell_core::view::press_and_release_at;
 use lavashell_example_support::{ThemeChoice, default_app};
 use lavashell_on_screen_keyboard::{
     CopyKey, app, copy,
     model::{Demo, docked},
     scene::{self, FIELD},
 };
+use lavashell_test_fixtures::press_and_release_at;
 use lavashell_test_platform::{HostScript, RecordedFrame};
 use stage::{QUERY, finger, press_field_end, press_key};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};

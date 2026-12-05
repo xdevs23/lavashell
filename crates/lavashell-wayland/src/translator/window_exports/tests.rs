@@ -4,12 +4,10 @@ use crate::native::NativeRole;
 use crate::test_error::TestError;
 use crate::translator::served_translator::ServedTranslator;
 use lavashell_platform::{PlatformEvent, PlatformRequest, SurfaceRequest};
+use lavashell_test_fixtures::issued_surface_id;
 
-const WINDOW: SurfaceId = SurfaceId::numbered(1);
-const UNKNOWN: SurfaceId = SurfaceId::numbered(2);
-
-fn open_exported_window(served: &mut ServedTranslator) -> Result<(), TestError> {
-    let (wl, role) = served.window_role(WINDOW)?;
+fn open_exported_window(served: &mut ServedTranslator, window: SurfaceId) -> Result<(), TestError> {
+    let (wl, role) = served.window_role(window)?;
     assert!(matches!(
         role,
         NativeRole::Window {
@@ -17,7 +15,7 @@ fn open_exported_window(served: &mut ServedTranslator) -> Result<(), TestError> 
             ..
         }
     ));
-    served.insert(WINDOW, wl, role);
+    served.insert(window, wl, role);
     Ok(())
 }
 
@@ -36,27 +34,30 @@ fn exported_windows(
 
 #[test]
 fn an_identifier_exported_for_a_live_window_reaches_the_view() -> Result<(), TestError> {
+    let window = issued_surface_id(1)?;
     let mut served = ServedTranslator::connect()?;
-    open_exported_window(&mut served)?;
+    open_exported_window(&mut served, window)?;
     let identifier = ExportedWindowIdentifier::wayland("abc123")?;
     served
         .translator
-        .window_exported(WINDOW, identifier.clone());
-    assert_eq!(exported_windows(&served)?, [(WINDOW, identifier)]);
+        .window_exported(window, identifier.clone());
+    assert_eq!(exported_windows(&served)?, [(window, identifier)]);
     Ok(())
 }
 
 #[test]
 fn an_identifier_exported_for_a_retired_or_unknown_surface_is_dropped() -> Result<(), TestError> {
+    let window = issued_surface_id(1)?;
     let mut served = ServedTranslator::connect()?;
-    open_exported_window(&mut served)?;
-    let destroy = PlatformRequest::Surface(SurfaceRequest::Destroy(WINDOW));
+    open_exported_window(&mut served, window)?;
+    let unknown = issued_surface_id(2)?;
+    let destroy = PlatformRequest::Surface(SurfaceRequest::Destroy(window));
     served.translator.execute(destroy)?;
     let identifier = ExportedWindowIdentifier::wayland("abc123")?;
     served
         .translator
-        .window_exported(WINDOW, identifier.clone());
-    served.translator.window_exported(UNKNOWN, identifier);
+        .window_exported(window, identifier.clone());
+    served.translator.window_exported(unknown, identifier);
     assert_eq!(exported_windows(&served)?, []);
     Ok(())
 }

@@ -4,10 +4,10 @@ use crate::test_host::attachment;
 use lavashell_actor::SystemClock;
 use lavashell_core::scene::tree::SceneTree;
 use lavashell_core::surface::{SurfaceChange, SurfaceState};
+use lavashell_ids::IdsExhausted;
+use lavashell_test_fixtures::issued_surface_id;
 use std::convert::Infallible;
 use std::sync::mpsc;
-
-const SURFACE: SurfaceId = SurfaceId::numbered(1);
 
 #[derive(Debug, PartialEq)]
 enum Seen {
@@ -46,6 +46,8 @@ enum TestError {
     Run(#[from] JoinError<ControlsError<Infallible>>),
     #[error("the surface controls stopped")]
     Stopped(#[from] Closed),
+    #[error("the surface ids ran out")]
+    SurfaceIds(#[from] IdsExhausted),
 }
 
 fn start() -> Result<
@@ -72,24 +74,25 @@ fn built_with(state: SurfaceState) -> Arc<BuiltSurface> {
 #[test]
 fn an_attached_control_receives_its_messages_and_states_until_its_surface_is_detached()
 -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
     let (mut controls, outputs) = start()?;
     let (seen, received) = mpsc::channel();
     let mut state = SurfaceState::default();
     state.apply(SurfaceChange::InputRegion(None));
     let attachments = controls.attachments();
-    attachments.push(attachment(SURFACE, RecordingControl(seen)))?;
+    attachments.push(attachment(surface, RecordingControl(seen)))?;
     attachments.push(SurfaceAttachment::Control {
-        surface: SURFACE,
+        surface,
         message: 7,
     })?;
-    controls.commit_state(SURFACE, built_with(state.clone()))?;
-    attachments.push(SurfaceAttachment::Detach(SURFACE))?;
+    controls.commit_state(surface, built_with(state.clone()))?;
+    attachments.push(SurfaceAttachment::Detach(surface))?;
     controls.stop()?;
     let expected = [Seen::Message(7), Seen::Committed(state), Seen::Released];
     assert_eq!(received.try_iter().collect::<Vec<_>>(), expected);
     let expected = [
-        ControlsOutput::Committed(SURFACE, CommitOutcome::AwaitsFrame),
-        ControlsOutput::Retired(SURFACE),
+        ControlsOutput::Committed(surface, CommitOutcome::AwaitsFrame),
+        ControlsOutput::Retired(surface),
     ];
     assert_eq!(outputs.try_iter().collect::<Vec<_>>(), expected);
     Ok(())
@@ -98,11 +101,12 @@ fn an_attached_control_receives_its_messages_and_states_until_its_surface_is_det
 #[test]
 fn a_state_committed_to_a_surface_without_a_control_ends_the_controls_with_a_failure()
 -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
     let (mut controls, outputs) = start()?;
-    controls.commit_state(SURFACE, built_with(SurfaceState::default()))?;
+    controls.commit_state(surface, built_with(SurfaceState::default()))?;
     assert!(matches!(
         controls.stop(),
-        Err(JoinError::Failed(ControlsError::UnknownSurface(SURFACE)))
+        Err(JoinError::Failed(ControlsError::UnknownSurface(unknown))) if unknown == surface
     ));
     assert_eq!(outputs.try_iter().count(), 0);
     Ok(())
@@ -111,16 +115,17 @@ fn a_state_committed_to_a_surface_without_a_control_ends_the_controls_with_a_fai
 #[test]
 fn a_message_to_the_control_of_a_surface_without_one_ends_the_controls_with_a_failure()
 -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
     let (mut controls, outputs) = start()?;
     controls
         .attachments::<()>()
         .push(SurfaceAttachment::Control {
-            surface: SURFACE,
+            surface,
             message: 7,
         })?;
     assert!(matches!(
         controls.stop(),
-        Err(JoinError::Failed(ControlsError::UnknownSurface(SURFACE)))
+        Err(JoinError::Failed(ControlsError::UnknownSurface(unknown))) if unknown == surface
     ));
     assert_eq!(outputs.try_iter().count(), 0);
     Ok(())

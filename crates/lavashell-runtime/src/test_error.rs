@@ -8,11 +8,12 @@ use crate::test_renderer::TestBackend;
 use crate::view_actor::ViewError;
 use lavashell_actor::{Closed, JoinError, SpawnError};
 use lavashell_core::animation::PlaybackRateError;
-use lavashell_core::frame::ThreadCpuClockError;
+use lavashell_core::frame::{FrameIntervalIsZero, ThreadCpuClockError};
 use lavashell_core::transfer::TransferError;
 use lavashell_core::units::NumberError;
 use lavashell_core::view::FrameError;
 use lavashell_core::window::ExportedIdentifierRefusal;
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::NoControl;
 use lavashell_test_fixtures::FrameFailure;
 use rustix::io::Errno;
@@ -32,6 +33,10 @@ pub(crate) enum TestError {
     Number(#[from] NumberError),
     #[error("a playback rate is not valid")]
     PlaybackRate(#[from] PlaybackRateError),
+    #[error("a frame interval is zero")]
+    FrameInterval(#[from] FrameIntervalIsZero),
+    #[error("the ids of the test ran out")]
+    Ids(#[from] IdsExhausted),
     #[error("a mailbox of the test closed")]
     Closed(#[from] Closed),
     #[error("the run failed")]

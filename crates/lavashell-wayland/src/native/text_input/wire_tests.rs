@@ -9,16 +9,16 @@ use lavashell_core::input_method::{
     TextPurpose,
 };
 use lavashell_core::units::Dp;
+use lavashell_test_fixtures::issued_surface_id;
 use sctk::reexports::client::protocol::wl_compositor::WlCompositor;
 use sctk::reexports::client::{EventQueue, delegate_noop};
 use sctk::reexports::protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3;
 use zwp_text_input_v3::{ChangeCause, ContentHint, ContentPurpose};
 
-const WINDOW: SurfaceId = SurfaceId::numbered(1);
-
 struct TextInputClient {
     text_inputs: TextInputs,
     surface: WlSurface,
+    window: SurfaceId,
     reported: Vec<(SurfaceId, TextCommand)>,
 }
 
@@ -28,7 +28,7 @@ impl TextInputHandler for TextInputClient {
     }
 
     fn surface_of(&self, wl: &WlSurface) -> Option<SurfaceId> {
-        (wl == &self.surface).then_some(WINDOW)
+        (wl == &self.surface).then_some(self.window)
     }
 
     fn report_text(&mut self, surface: SurfaceId, command: TextCommand) {
@@ -108,6 +108,7 @@ impl TextInputWire {
             client: TextInputClient {
                 text_inputs,
                 surface,
+                window: issued_surface_id(1)?,
                 reported: Vec::new(),
             },
             seat,
@@ -125,7 +126,7 @@ impl TextInputWire {
 
     fn entered(session: Option<TextSession>) -> Result<Self, TestError> {
         let mut wire = Self::with_text_input()?;
-        wire.client.text_inputs.set_session(WINDOW, session);
+        wire.set_session(session);
         assert_eq!(wire.enter()?, []);
         let _enabling_is_not_under_test = wire.requests()?;
         Ok(wire)
@@ -144,7 +145,9 @@ impl TextInputWire {
     }
 
     fn set_session(&mut self, session: Option<TextSession>) {
-        self.client.text_inputs.set_session(WINDOW, session);
+        self.client
+            .text_inputs
+            .set_session(self.client.window, session);
     }
 
     fn send(&mut self, opcode: u16, arguments: &[u32]) -> Result<(), TestError> {
@@ -336,6 +339,7 @@ fn buffered_changes_reach_the_surface_on_done_in_the_order_of_the_protocol() -> 
 {
     let text = surrounding("ab", 2, 2)?;
     let mut wire = TextInputWire::entered(Some(session(text, caret_at(10.0))))?;
+    let window = wire.client.window;
     wire.send_text(
         zwp_text_input_v3::EVT_PREEDIT_STRING_OPCODE,
         "ka",
@@ -350,14 +354,14 @@ fn buffered_changes_reach_the_surface_on_done_in_the_order_of_the_protocol() -> 
     let preedit = Preedit::new("ka".to_owned(), Some(0..2))?;
     let applied = [
         (
-            WINDOW,
+            window,
             TextCommand::DeleteSurrounding {
                 before: 1,
                 after: 0,
             },
         ),
-        (WINDOW, TextCommand::Commit("日".to_owned())),
-        (WINDOW, TextCommand::SetPreedit(Some(preedit))),
+        (window, TextCommand::Commit("日".to_owned())),
+        (window, TextCommand::SetPreedit(Some(preedit))),
     ];
     assert_eq!(wire.done(1)?, applied);
     wire.set_session(Some(session(surrounding("a日", 4, 4)?, caret_at(20.0))));
@@ -367,7 +371,7 @@ fn buffered_changes_reach_the_surface_on_done_in_the_order_of_the_protocol() -> 
         wire.commit()?,
     ];
     assert_eq!(wire.requests()?, changed);
-    assert_eq!(wire.done(2)?, [(WINDOW, TextCommand::SetPreedit(None))]);
+    assert_eq!(wire.done(2)?, [(window, TextCommand::SetPreedit(None))]);
     Ok(())
 }
 
@@ -375,6 +379,7 @@ fn buffered_changes_reach_the_surface_on_done_in_the_order_of_the_protocol() -> 
 fn a_preedit_without_text_or_with_a_hidden_or_misplaced_cursor_is_forwarded_as_the_protocol_allows()
 -> Result<(), TestError> {
     let mut wire = TextInputWire::entered(Some(session(FieldText::Unknown, caret_at(10.0))))?;
+    let window = wire.client.window;
     let preedit_string = zwp_text_input_v3::EVT_PREEDIT_STRING_OPCODE;
     let hidden = Preedit::new("ka".to_owned(), None)?;
     let cases = [
@@ -386,7 +391,7 @@ fn a_preedit_without_text_or_with_a_hidden_or_misplaced_cursor_is_forwarded_as_t
     for (text, cursor, expected) in cases {
         wire.send_text(preedit_string, text, &cursor)?;
         let reported = wire.done(1)?;
-        assert_eq!(reported, [(WINDOW, TextCommand::SetPreedit(expected))]);
+        assert_eq!(reported, [(window, TextCommand::SetPreedit(expected))]);
     }
     Ok(())
 }
@@ -395,6 +400,7 @@ fn a_preedit_without_text_or_with_a_hidden_or_misplaced_cursor_is_forwarded_as_t
 fn a_done_behind_the_commits_applies_its_changes_and_later_session_changes_are_still_sent()
 -> Result<(), TestError> {
     let mut wire = TextInputWire::entered(Some(session(surrounding("", 0, 0)?, caret_at(10.0))))?;
+    let window = wire.client.window;
     wire.set_session(Some(session(surrounding("", 0, 0)?, caret_at(20.0))));
     assert_eq!(
         wire.requests()?,
@@ -402,8 +408,8 @@ fn a_done_behind_the_commits_applies_its_changes_and_later_session_changes_are_s
     );
     wire.send_text(zwp_text_input_v3::EVT_COMMIT_STRING_OPCODE, "a", &[])?;
     let applied = [
-        (WINDOW, TextCommand::Commit("a".to_owned())),
-        (WINDOW, TextCommand::SetPreedit(None)),
+        (window, TextCommand::Commit("a".to_owned())),
+        (window, TextCommand::SetPreedit(None)),
     ];
     assert_eq!(wire.done(1)?, applied);
     assert_eq!(wire.requests()?, []);
@@ -434,8 +440,9 @@ fn leaving_the_surface_clears_its_preedit_and_buffered_changes_without_further_r
 -> Result<(), TestError> {
     let text = FieldText::Unknown;
     let mut wire = TextInputWire::entered(Some(session(text.clone(), caret_at(10.0))))?;
+    let window = wire.client.window;
     wire.send_text(zwp_text_input_v3::EVT_COMMIT_STRING_OPCODE, "a", &[])?;
-    assert_eq!(wire.leave()?, [(WINDOW, TextCommand::SetPreedit(None))]);
+    assert_eq!(wire.leave()?, [(window, TextCommand::SetPreedit(None))]);
     assert_eq!(wire.requests()?, []);
     wire.set_session(Some(session(text.clone(), caret_at(20.0))));
     assert_eq!(wire.requests()?, []);
@@ -448,7 +455,7 @@ fn leaving_the_surface_clears_its_preedit_and_buffered_changes_without_further_r
         wire.commit()?,
     ];
     assert_eq!(wire.requests()?, enabled);
-    assert_eq!(wire.done(2)?, [(WINDOW, TextCommand::SetPreedit(None))]);
+    assert_eq!(wire.done(2)?, [(window, TextCommand::SetPreedit(None))]);
     Ok(())
 }
 
@@ -456,7 +463,8 @@ fn leaving_the_surface_clears_its_preedit_and_buffered_changes_without_further_r
 fn a_destroyed_surface_stops_the_text_input_that_was_on_it_without_further_requests()
 -> Result<(), TestError> {
     let mut wire = TextInputWire::entered(Some(session(FieldText::Unknown, caret_at(10.0))))?;
-    wire.client.text_inputs.forget_surface(WINDOW);
+    let window = wire.client.window;
+    wire.client.text_inputs.forget_surface(window);
     assert_eq!(wire.requests()?, []);
     wire.set_session(Some(session(FieldText::Unknown, caret_at(20.0))));
     assert_eq!(wire.requests()?, []);
@@ -467,9 +475,10 @@ fn a_destroyed_surface_stops_the_text_input_that_was_on_it_without_further_reque
 fn a_removed_seat_destroys_its_text_input_and_clears_the_preedit_of_its_surface()
 -> Result<(), TestError> {
     let mut wire = TextInputWire::entered(Some(session(FieldText::Unknown, caret_at(10.0))))?;
+    let window = wire.client.window;
     let destroyed = wire.request(zwp_text_input_v3::REQ_DESTROY_OPCODE, &[])?;
     let removed = wire.client.text_inputs.remove_seat(&wire.seat);
-    assert_eq!(removed, Some((WINDOW, TextCommand::SetPreedit(None))));
+    assert_eq!(removed, Some((window, TextCommand::SetPreedit(None))));
     assert_eq!(wire.compositor.flush()?, [destroyed]);
     assert_eq!(wire.client.text_inputs.remove_seat(&wire.seat), None);
     Ok(())

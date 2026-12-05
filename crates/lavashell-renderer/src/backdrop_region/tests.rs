@@ -2,12 +2,12 @@
 use super::*;
 use crate::input_region::{input_cells, outline_path};
 use crate::test_error::TestError;
-use crate::test_scenes::insert;
 use lavashell_core::effects::Backdrop;
 use lavashell_core::geometry::Point;
 use lavashell_core::scene::tree::{Content, Group, Node, Packet, SceneTree};
 use lavashell_core::surface::SurfaceOutline;
 use lavashell_core::units::{DpExt, NonNegativeDp};
+use lavashell_test_fixtures::insert;
 use lavashell_test_fixtures::show_all;
 use std::time::Duration;
 
@@ -53,7 +53,7 @@ fn leaf_scene(commands: Vec<DrawCommand>) -> Result<SceneTree, TestError> {
 }
 
 fn cells_of(tree: &SceneTree) -> Result<Vec<Rect>, BackdropCellsError> {
-    backdrop_cells(tree.at(Duration::ZERO), SURFACE, None)
+    backdrop_cells(tree.snapshot().at(Duration::ZERO), SURFACE, None)
 }
 
 fn covers(cells: &[Rect], (x, y): (u32, u32)) -> usize {
@@ -251,7 +251,7 @@ fn cards_are_bounded_by_the_outline_they_lie_within() -> Result<(), TestError> {
         backdrop(rect(LEFT_CARD))?,
         backdrop(rect(RIGHT_CARD))?,
     ])?;
-    let cells = backdrop_cells(tree.at(Duration::ZERO), SURFACE, Some(&within))?;
+    let cells = backdrop_cells(tree.snapshot().at(Duration::ZERO), SURFACE, Some(&within))?;
     let shape_cells = input_cells(&within, SURFACE)?;
     assert_cells(&cells, |cell| {
         (centre_within(LEFT_CARD, cell) || centre_within(RIGHT_CARD, cell))
@@ -295,10 +295,13 @@ fn a_scene_without_backdrops_gives_no_cells_even_on_a_surface_without_cells()
         brush: lavashell_core::prelude::Color::rgb(0x0011_2233).into(),
     }])?;
     let empty = Size::new(Dp::ZERO, Dp::ZERO);
-    assert_eq!(backdrop_cells(tree.at(Duration::ZERO), empty, None)?, []);
+    assert_eq!(
+        backdrop_cells(tree.snapshot().at(Duration::ZERO), empty, None)?,
+        []
+    );
     let card = leaf_scene(vec![backdrop(rect(LEFT_CARD))?])?;
     assert!(matches!(
-        backdrop_cells(card.at(Duration::ZERO), empty, None),
+        backdrop_cells(card.snapshot().at(Duration::ZERO), empty, None),
         Err(BackdropCellsError::Extent(_))
     ));
     Ok(())

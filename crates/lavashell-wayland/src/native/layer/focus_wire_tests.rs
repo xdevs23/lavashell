@@ -5,7 +5,7 @@ use crate::native::wire_messages::WireMessage;
 use crate::test_error::TestError;
 use lavashell_core::geometry::Size;
 use lavashell_platform::{FocusGrabEvent, FocusGrabRequest};
-use layer_client::{LAYER, LayerClient, top_bar};
+use layer_client::{LayerClient, top_bar};
 use zwlr_layer_surface_v1::KeyboardInteractivity;
 
 fn layer_client() -> Result<(LayerClient, ZwlrLayerSurfaceV1), TestError> {
@@ -22,10 +22,11 @@ fn destroy_grab(grab: u32) -> WireMessage {
 #[test]
 fn an_acquired_grab_adds_the_surface_until_the_runtime_releases_it() -> Result<(), TestError> {
     let (mut client, _layer) = layer_client()?;
+    let surface_id = client.surface_id;
     let manager = client.manager.id().protocol_id();
     let surface = client.surface.id().protocol_id();
     for _ in 0..2 {
-        let started = client.execute(FocusGrabRequest::Acquire(LAYER))?;
+        let started = client.execute(FocusGrabRequest::Acquire(surface_id))?;
         let grab = started[0].arguments[0];
         assert_eq!(
             started,
@@ -43,9 +44,9 @@ fn an_acquired_grab_adds_the_surface_until_the_runtime_releases_it() -> Result<(
                 WireMessage::new(grab, hyprland_focus_grab_v1::REQ_COMMIT_OPCODE, &[]),
             ]
         );
-        let released = client.execute(FocusGrabRequest::Release(LAYER))?;
+        let released = client.execute(FocusGrabRequest::Release(surface_id))?;
         assert_eq!(released, vec![destroy_grab(grab)]);
-        assert_eq!(client.execute(FocusGrabRequest::Release(LAYER))?, []);
+        assert_eq!(client.execute(FocusGrabRequest::Release(surface_id))?, []);
     }
     Ok(())
 }
@@ -53,17 +54,19 @@ fn an_acquired_grab_adds_the_surface_until_the_runtime_releases_it() -> Result<(
 #[test]
 fn a_grab_cleared_by_the_compositor_is_destroyed_and_reported() -> Result<(), TestError> {
     let (mut client, _layer) = layer_client()?;
-    let grab = client.execute(FocusGrabRequest::Acquire(LAYER))?[0].arguments[0];
-    assert_eq!(client.clear_focus(), FocusGrabEvent::Cleared(LAYER));
+    let surface_id = client.surface_id;
+    let grab = client.execute(FocusGrabRequest::Acquire(surface_id))?[0].arguments[0];
+    assert_eq!(client.clear_focus(), FocusGrabEvent::Cleared(surface_id));
     assert_eq!(client.flush()?, vec![destroy_grab(grab)]);
-    assert_eq!(client.execute(FocusGrabRequest::Release(LAYER))?, []);
+    assert_eq!(client.execute(FocusGrabRequest::Release(surface_id))?, []);
     Ok(())
 }
 
 #[test]
 fn a_clear_of_another_grab_leaves_the_grab_of_the_layer() -> Result<(), TestError> {
     let (mut client, _layer) = layer_client()?;
-    let held = client.execute(FocusGrabRequest::Acquire(LAYER))?[0].arguments[0];
+    let surface_id = client.surface_id;
+    let held = client.execute(FocusGrabRequest::Acquire(surface_id))?[0].arguments[0];
     let manager = client.manager.id().protocol_id();
     let (other, cleared) = client.clear_other_grab();
     assert_eq!(cleared, None);
@@ -75,7 +78,7 @@ fn a_clear_of_another_grab_leaves_the_grab_of_the_layer() -> Result<(), TestErro
             &[other.id().protocol_id()]
         )]
     );
-    let released = client.execute(FocusGrabRequest::Release(LAYER))?;
+    let released = client.execute(FocusGrabRequest::Release(surface_id))?;
     assert_eq!(released, vec![destroy_grab(held)]);
     Ok(())
 }

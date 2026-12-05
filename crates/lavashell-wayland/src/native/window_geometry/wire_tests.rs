@@ -8,8 +8,9 @@ use crate::translator::Translator;
 use lavashell_core::prelude::{
     Density, Dp, DpExt, FrameTime, PixelScale, Rect, ScaledViewport, Size, Viewport,
 };
-use lavashell_core::surface::{SurfaceChange, SurfaceId, SurfaceState};
+use lavashell_core::surface::{SurfaceChange, SurfaceState};
 use lavashell_platform::{CommitOutcome, FrameOutcome, PresentFrame, SurfaceControl};
+use lavashell_test_fixtures::issued_surface_id;
 use sctk::reexports::client::protocol::{wl_compositor, wl_registry, wl_surface};
 use sctk::reexports::client::{Proxy, delegate_noop};
 use sctk::reexports::protocols::xdg::shell::client::{xdg_surface, xdg_wm_base};
@@ -61,7 +62,7 @@ impl WindowClient {
             background: None,
             role_control: RoleControl::Window(WindowGeometryControl::new(xdg_surface)),
         };
-        let control = Control::new(SurfaceId::numbered(0), objects, SurfaceState::default(), qh);
+        let control = Control::new(issued_surface_id(0)?, objects, SurfaceState::default(), qh);
         Ok(Self {
             compositor,
             control,

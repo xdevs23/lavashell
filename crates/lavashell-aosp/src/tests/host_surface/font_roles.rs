@@ -53,11 +53,7 @@ fn a_configuration_change_reports_the_font_roles_of_the_new_theme_and_serves_its
         );
         served.map(|()| drawn)
     })??;
-    let reported = values_of(&kept.take(), &FONT_ROLES);
-    let Some(Reported::Value(themed)) = reported.get(1) else {
-        return Err(TestError::Unreported("font roles of the changed theme"));
-    };
-    let title = &themed.get(FontRole::Title).family;
+    let title = format!("{TITLE_ALIAS}#1");
     let expected = (FontRoles::default())
         .with(FontRole::Body, &RoleFont::new(READING))
         .with(
@@ -65,10 +61,10 @@ fn a_configuration_change_reports_the_font_roles_of_the_new_theme_and_serves_its
             &RoleFont::new(title.clone()).weight(FontWeight::MEDIUM),
         );
     assert_eq!(
-        reported,
+        values_of(&kept.take(), &FONT_ROLES)?,
         [FontRoles::default(), expected].map(Reported::Value)
     );
-    let served: Vec<_> = (drawn.family_faces(title).into_iter().flatten())
+    let served: Vec<_> = (drawn.family_faces(&title).into_iter().flatten())
         .map(|family| family.files)
         .collect();
     assert_eq!(served, [title_faces()]);

@@ -3,54 +3,66 @@ use super::*;
 use crate::test_error::TestError;
 use calloop::{EventLoop, channel};
 use futures_lite::future::block_on;
-use lavashell_core::local::fixture::{Reported, read_report};
-use lavashell_desktop_portal::test_portal::{
+use lavashell_test_fixtures::test_portal::{
     TestSettingChange, TestSettingsPortal, emit_setting_changed,
 };
-use lavashell_test_fixtures::test_bus;
+use lavashell_test_fixtures::{FrameFailure, ReportReading, Reported, read_report, test_bus};
 use std::collections::HashMap;
 use zbus::Connection;
 use zbus::zvariant::OwnedValue;
 
-type ReadLocals = (
+type ExpectedLocals = (
     Reported<MotionPreference>,
     Reported<ContrastPreference>,
     Reported<ColorScheme>,
 );
 
-fn read(report: &LocalReport) -> ReadLocals {
-    (
-        read_report(report, &MOTION),
-        read_report(report, &CONTRAST),
-        read_report(report, &COLOR_SCHEME),
-    )
+#[derive(Debug)]
+struct ReadLocals {
+    motion: ReportReading<MotionPreference>,
+    contrast: ReportReading<ContrastPreference>,
+    color_scheme: ReportReading<ColorScheme>,
 }
 
-fn motion(read: Reported<MotionPreference>) -> ReadLocals {
+impl PartialEq<ExpectedLocals> for ReadLocals {
+    fn eq(&self, (motion, contrast, color_scheme): &ExpectedLocals) -> bool {
+        self.motion == *motion && self.contrast == *contrast && self.color_scheme == *color_scheme
+    }
+}
+
+fn read(report: &LocalReport) -> Result<ReadLocals, FrameFailure> {
+    Ok(ReadLocals {
+        motion: read_report(report, &MOTION)?,
+        contrast: read_report(report, &CONTRAST)?,
+        color_scheme: read_report(report, &COLOR_SCHEME)?,
+    })
+}
+
+fn motion(read: Reported<MotionPreference>) -> ExpectedLocals {
     (read, Reported::OtherLocal, Reported::OtherLocal)
 }
 
-fn contrast(read: Reported<ContrastPreference>) -> ReadLocals {
+fn contrast(read: Reported<ContrastPreference>) -> ExpectedLocals {
     (Reported::OtherLocal, read, Reported::OtherLocal)
 }
 
-fn color_scheme(read: Reported<ColorScheme>) -> ReadLocals {
+fn color_scheme(read: Reported<ColorScheme>) -> ExpectedLocals {
     (Reported::OtherLocal, Reported::OtherLocal, read)
 }
 
 #[test]
-fn each_portal_key_reports_its_local() {
+fn each_portal_key_reports_its_local() -> Result<(), FrameFailure> {
     let reported = |key: PortalKey, value| read(&key.report(value));
     for (value, preference) in [(1, MotionPreference::Reduced), (0, MotionPreference::Full)] {
         let expected = motion(Reported::Value(preference));
-        assert_eq!(reported(PortalKey::ReducedMotion, Some(value)), expected);
+        assert_eq!(reported(PortalKey::ReducedMotion, Some(value))?, expected);
     }
     for (value, preference) in [
         (1, ContrastPreference::More),
         (42, ContrastPreference::NoPreference),
     ] {
         let expected = contrast(Reported::Value(preference));
-        assert_eq!(reported(PortalKey::Contrast, Some(value)), expected);
+        assert_eq!(reported(PortalKey::Contrast, Some(value))?, expected);
     }
     for (value, scheme) in [
         (Some(1), Reported::Value(ColorScheme::Dark)),
@@ -59,23 +71,25 @@ fn each_portal_key_reports_its_local() {
         (Some(3), Reported::Withdrawn),
     ] {
         assert_eq!(
-            reported(PortalKey::ColorScheme, value),
+            reported(PortalKey::ColorScheme, value)?,
             color_scheme(scheme)
         );
     }
+    Ok(())
 }
 
 #[test]
-fn a_portal_key_without_a_number_withdraws_its_local() {
+fn a_portal_key_without_a_number_withdraws_its_local() -> Result<(), FrameFailure> {
     let withdrawn = (PortalKey::ALL.into_iter())
         .map(|key| read(&key.report(None)))
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, _>>()?;
     let expected = [
         motion(Reported::Withdrawn),
         contrast(Reported::Withdrawn),
         color_scheme(Reported::Withdrawn),
     ];
     assert_eq!(withdrawn, expected);
+    Ok(())
 }
 
 #[test]
@@ -171,7 +185,9 @@ fn child() -> Result<(), TestError> {
     signal(&service, "other.namespace", "contrast", 1)?;
     signal(&service, NAMESPACE, "reduced-motion", 0)?;
     dispatch_until(&mut loop_, &mut updates, 6)?;
-    let read: Vec<_> = updates.events.iter().map(read).collect();
+    let read = (updates.events.iter())
+        .map(read)
+        .collect::<Result<Vec<_>, _>>()?;
     let expected = [
         motion(Reported::Value(MotionPreference::Full)),
         contrast(Reported::Value(ContrastPreference::More)),

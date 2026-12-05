@@ -58,6 +58,8 @@ pub enum TestError {
     Spring(#[from] SpringError),
     #[error(transparent)]
     Ids(#[from] IdsExhausted),
+    #[error(transparent)]
+    PrivateText(#[from] lavashell_test_fixtures::PrivateTextEncodingError),
     #[error("a number does not fit its integer type")]
     Integer(#[from] TryFromIntError),
     #[error("a texel does not have the bytes of a float")]

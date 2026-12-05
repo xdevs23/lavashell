@@ -18,7 +18,7 @@ fn native_source(adapter: &TextTransfers, view: &mut View) -> Result<DragRequest
     );
     view.input(InputEvent::Press(Point::new(51.dp(), 5.dp())));
     let gesture = DragGesture {
-        surface: SurfaceId::numbered(0),
+        surface: issued_surface_id(0)?,
         origin: Point::new(51.dp(), 5.dp()),
         position: Point::new(150.dp(), 5.dp()),
     };
@@ -70,7 +70,7 @@ fn correlated_native_detour_moves_duplicate_range_once_and_finish_does_not_delet
     let mut adapter = TextTransfers::default();
     let mut request = native_source(&adapter, &mut view)?;
     start_drag(&mut request, &mut view)?;
-    let info = offer(3, Point::new(111.dp(), 5.dp()), DragAction::Move);
+    let info = offer(3, Point::new(111.dp(), 5.dp()), DragAction::Move)?;
     assert!(
         adapter
             .drag(&DragEvent::Enter(info.clone()), DEVICE, &view)
@@ -113,7 +113,7 @@ fn equal_foreign_text_without_native_correlation_does_not_move_active_source()
         let mut adapter = TextTransfers::default();
         let mut request = native_source(&adapter, &mut view)?;
         start_drag(&mut request, &mut view)?;
-        let info = offer(3, Point::new(111.dp(), 5.dp()), DragAction::Move);
+        let info = offer(3, Point::new(111.dp(), 5.dp()), DragAction::Move)?;
         assert!(
             adapter
                 .drag(&DragEvent::Enter(info.clone()), device, &view)
@@ -164,7 +164,7 @@ fn cancelled_correlated_source_rejects_receipt_without_deleting_or_inserting()
     let mut adapter = TextTransfers::default();
     let mut request = native_source(&adapter, &mut view)?;
     start_drag(&mut request, &mut view)?;
-    let info = offer(3, Point::new(111.dp(), 5.dp()), DragAction::Move);
+    let info = offer(3, Point::new(111.dp(), 5.dp()), DragAction::Move)?;
     assert!(
         adapter
             .drag(&DragEvent::Enter(info.clone()), DEVICE, &view)
@@ -201,7 +201,7 @@ fn correlated_native_self_range_receipt_is_a_noop_including_source_finish() -> R
     let mut adapter = TextTransfers::default();
     let mut request = native_source(&adapter, &mut view)?;
     start_drag(&mut request, &mut view)?;
-    let info = offer(3, Point::new(61.dp(), 5.dp()), DragAction::Move);
+    let info = offer(3, Point::new(61.dp(), 5.dp()), DragAction::Move)?;
     assert!(
         adapter
             .drag(&DragEvent::Enter(info.clone()), DEVICE, &view)
@@ -238,8 +238,8 @@ fn cancelled_correlated_source_also_rejects_receipt_in_another_window() -> Resul
     let mut adapter = TextTransfers::default();
     let mut request = native_source(&adapter, &mut origin)?;
     start_drag(&mut request, &mut origin)?;
-    let mut info = offer(3, Point::new(31.dp(), 5.dp()), DragAction::Move);
-    info.surface = SurfaceId::numbered(1);
+    let mut info = offer(3, Point::new(31.dp(), 5.dp()), DragAction::Move)?;
+    info.surface = issued_surface_id(1)?;
     assert!(
         adapter
             .drag(&DragEvent::Enter(info.clone()), DEVICE, &destination)

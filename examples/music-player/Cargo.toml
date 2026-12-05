@@ -22,6 +22,7 @@ thiserror.workspace = true
 [dev-dependencies]
 lavashell-core.workspace = true
 lavashell-example-recordings.workspace = true
+lavashell-test-fixtures.workspace = true
 
 [build-dependencies]
 lavashell-example-copy-keys.workspace = true

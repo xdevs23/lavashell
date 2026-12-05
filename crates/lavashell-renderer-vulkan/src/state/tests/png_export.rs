@@ -45,7 +45,7 @@ fn a_frame_drawn_on_the_gpu_exports_as_a_png_of_the_image_it_shows() -> Result<(
     )?;
     let captured = capturing(&mut state, &registered())?;
     state.attach(Attach {
-        surface: SURFACE,
+        surface: surface()?,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output,
@@ -63,9 +63,9 @@ fn a_frame_drawn_on_the_gpu_exports_as_a_png_of_the_image_it_shows() -> Result<(
         destination: whole,
         frame: whole,
     };
-    let snapshot = SceneTree::with_leaf([shown])?.snapshot();
+    let snapshot = tree_with_leaf([shown])?.snapshot();
     let surface_state = SurfaceState::default();
-    let drawn = state.draw(SURFACE, frame(1, &surface_state), &snapshot)?;
+    let drawn = state.draw(surface()?, frame(1, &surface_state), &snapshot)?;
     assert_eq!(drawn.outcome, FrameOutcome::Shown);
     let working = captured.last()?;
     let exported = decoded(&encode_png(&working, OutputColorSpace::SrgbRgba8)?)?;

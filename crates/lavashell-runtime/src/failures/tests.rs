@@ -6,7 +6,7 @@ use lavashell_core::prelude::*;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::frame_into;
 use lavashell_core::view::{ComponentFailure, Failures};
-use lavashell_test_fixtures::{FrameFailure, NoText};
+use lavashell_test_fixtures::{FrameFailure, NoText, issued_surface_id};
 use log::SetLoggerError;
 use std::rc::Rc;
 use std::{cell::RefCell, sync::OnceLock};
@@ -74,7 +74,7 @@ fn logged_failures() -> [(log::Level, String); 2] {
 #[test]
 fn each_failed_component_is_logged_as_an_error_with_its_causes() -> TestResult {
     let failures = failed_frame()?;
-    let surface = SurfaceId::numbered(7);
+    let surface = issued_surface_id(7)?;
     let mut observers = Observers::default();
     let logged = recorded(|| observers.report_failures(surface, failures))?;
     assert_eq!(logged, logged_failures());
@@ -84,7 +84,7 @@ fn each_failed_component_is_logged_as_an_error_with_its_causes() -> TestResult {
 #[test]
 fn a_failure_observer_receives_each_failed_component_that_is_also_logged() -> TestResult {
     let failures = failed_frame()?;
-    let surface = SurfaceId::numbered(7);
+    let surface = issued_surface_id(7)?;
     let expected: Vec<_> = (failures.clone().into_iter())
         .map(|failure| (surface, failure))
         .collect();

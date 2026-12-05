@@ -2,13 +2,13 @@
 use super::{Play, near, set, settled, shot};
 use lavashell::keyboard::{Placement, Side};
 use lavashell::prelude::*;
-use lavashell_core::view::fixture::input_time_at_millis;
 use lavashell_example_recordings::Error;
 use lavashell_example_recordings::keyboard::stage::{QUERY, finger, key, panel};
 use lavashell_on_screen_keyboard::{
     model::{Demo, docked},
     scene::{self, FIELD},
 };
+use lavashell_test_fixtures::input_time_at_millis;
 
 fn docked_at(panel: Rect, side: Side) -> bool {
     let screen = scene::screen();

@@ -97,7 +97,7 @@ fn a_frame_that_fails_to_import_leaves_out_only_its_stream() -> Result<(), TestE
         });
     let mut outcome = None;
     let logged = warnings(|| {
-        let (frame, streams) = renderer.draw(&SceneTree::with_leaf(&commands[..])?);
+        let (frame, streams) = renderer.draw(&tree_with_leaf(&commands[..])?);
         outcome = Some(frame?);
         streams?;
         Ok(())
@@ -129,7 +129,7 @@ fn a_frame_drawn_without_a_release_fence_returns_once_the_gpu_finished() -> Resu
     device.fails_release.set(true);
     device.busy.set(true);
     assert!(matches!(
-        renderer.draw(&SceneTree::with_leaf(whole_surface(image))?),
+        renderer.draw(&tree_with_leaf(whole_surface(image))?),
         (Ok(FrameOutcome::Shown), Err(Error::HandBack(_)))
     ));
 
@@ -165,7 +165,7 @@ fn a_detach_whose_release_fence_cannot_be_copied_fails_the_next_draw_and_returns
     let detached = renderer.streams.detach(&stream);
     assert!(detached.is_some());
     assert_eq!(producer.events(), [Event::ImportDropped(1)]);
-    let tree = SceneTree::with_leaf(whole_surface(image))?;
+    let tree = tree_with_leaf(whole_surface(image))?;
     assert!(matches!(
         renderer.draw(&tree),
         (Ok(FrameOutcome::Shown), Err(Error::CopyReleaseFence(_)))
@@ -246,7 +246,7 @@ fn a_render_on_a_lost_device_reports_every_step_that_failed() -> Result<(), Test
     let image = renderer.latched(&stream)?;
     assert_eq!(renderer.render(&image)?, FrameOutcome::Shown);
     renderer.device().lost.set(true);
-    let (frame, streams) = renderer.draw(&SceneTree::with_leaf(whole_surface(image))?);
+    let (frame, streams) = renderer.draw(&tree_with_leaf(whole_surface(image))?);
     assert!(matches!(frame, Err(TestError::LostDevice(_))));
     assert!(matches!(
         streams,

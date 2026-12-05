@@ -8,10 +8,10 @@ fn closing_a_sheet_returns_focus_to_the_node_focused_before_it_opened() -> TestR
     screen.press("terminal")?;
     screen.panels.sheet.set(true);
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("sheet button"));
+    assert_eq!(screen.focused(), Some(tagged("sheet button")));
     screen.panels.sheet.set(false);
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("terminal"));
+    assert_eq!(screen.focused(), Some(tagged("terminal")));
     assert_eq!(
         screen.view.accessibility().focus,
         Some(screen.id_of("terminal")?)
@@ -29,13 +29,13 @@ fn closing_nested_modals_returns_focus_through_each_of_them() -> TestResult {
     screen.frame()?;
     screen.panels.confirmation.set(true);
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("confirm"));
+    assert_eq!(screen.focused(), Some(tagged("confirm")));
     screen.panels.confirmation.set(false);
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("close sheet"));
+    assert_eq!(screen.focused(), Some(tagged("close sheet")));
     screen.panels.sheet.set(false);
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("terminal"));
+    assert_eq!(screen.focused(), Some(tagged("terminal")));
     Ok(())
 }
 
@@ -50,7 +50,7 @@ fn closing_both_nested_modals_at_once_returns_focus_to_the_node_before_both() ->
     screen.panels.confirmation.set(false);
     screen.panels.sheet.set(false);
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("terminal"));
+    assert_eq!(screen.focused(), Some(tagged("terminal")));
     Ok(())
 }
 
@@ -86,15 +86,15 @@ fn a_node_lost_under_a_closed_modal_returns_focus_into_the_modal_below() -> Test
         screen.frame()?;
         screen.request().focus("close sheet");
         screen.frame()?;
-        assert_eq!(screen.focused(), Some("close sheet"));
+        assert_eq!(screen.focused(), Some(tagged("close sheet")));
         screen.panels.confirmation.set(true);
         screen.frame()?;
-        assert_eq!(screen.focused(), Some("confirm"));
+        assert_eq!(screen.focused(), Some(tagged("confirm")));
         lose_close_sheet(&screen);
         screen.frame()?;
         screen.panels.confirmation.set(false);
         screen.frame()?;
-        assert_eq!(screen.focused(), Some("sheet button"));
+        assert_eq!(screen.focused(), Some(tagged("sheet button")));
     }
     Ok(())
 }

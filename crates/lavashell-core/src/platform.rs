@@ -176,5 +176,5 @@ pub static SYSTEM_PALETTES: HostLocal<Option<Arc<SystemPalettes>>> =
 pub static FONT_ROLES: HostLocal<FontRoles> =
     HostLocal::platform(|platform| platform.font_roles.clone());
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod fixture;
+#[cfg(test)]
+pub(crate) mod fixture;

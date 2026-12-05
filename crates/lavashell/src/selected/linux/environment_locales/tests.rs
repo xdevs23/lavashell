@@ -2,9 +2,9 @@
 use super::*;
 use icu_locale_core::langid;
 use lavashell_actor::{Closed, Receiver, mailbox};
-use lavashell_core::local::fixture::{Reported, read_report};
 use lavashell_platform::{NoControl, PlatformEvent};
 use lavashell_renderer_vulkan::HeadlessBackend;
+use lavashell_test_fixtures::{FrameFailure, ReportReading, Reported, read_report};
 use std::sync::mpsc::{self, SendError};
 
 fn languages_of(variables: &[(&str, &str)]) -> Vec<LanguageIdentifier> {
@@ -96,6 +96,16 @@ fn an_environment_without_a_locale_ignores_the_language_priority() {
     assert_eq!(languages_of(&[]), []);
 }
 
+#[derive(Debug, thiserror::Error)]
+enum TestError {
+    #[error(transparent)]
+    View(#[from] Closed),
+    #[error(transparent)]
+    Frame(#[from] FrameFailure),
+    #[error("the view received an event that is not the report of a local")]
+    NotALocalReport,
+}
+
 struct ReadsTheViewWhenServed {
     view: Receiver<PlatformEvent>,
     arrived_before_serve: mpsc::Sender<Vec<PlatformEvent>>,
@@ -123,7 +133,7 @@ impl Platform for ReadsTheViewWhenServed {
 
 fn locales_reported_before_serve(
     languages: Vec<LanguageIdentifier>,
-) -> Result<Vec<Option<Reported<Vec<LanguageIdentifier>>>>, Closed> {
+) -> Result<Vec<ReportReading<Vec<LanguageIdentifier>>>, TestError> {
     let (sender, view) = mailbox::<PlatformEvent>();
     let (arrived_before_serve, arrived) = mpsc::channel();
     let mut links = PlatformLinks::discarding_reports();
@@ -136,28 +146,28 @@ fn locales_reported_before_serve(
     let arrived = arrived
         .recv()
         .map_err(|_served_without_reading_the_view| Closed)?;
-    Ok((arrived.iter())
+    (arrived.iter())
         .map(|event| match event {
-            PlatformEvent::Local(report) => Some(read_report(report, &LOCALES)),
-            _ => None,
+            PlatformEvent::Local(report) => Ok(read_report(report, &LOCALES)?),
+            _ => Err(TestError::NotALocalReport),
         })
-        .collect())
+        .collect()
 }
 
 #[test]
-fn the_languages_reach_the_view_before_the_display_serves() -> Result<(), Closed> {
+fn the_languages_reach_the_view_before_the_display_serves() -> Result<(), TestError> {
     assert_eq!(
         locales_reported_before_serve(vec![langid!("de-DE"), langid!("fr")])?,
-        [Some(Reported::Value(vec![langid!("de-DE"), langid!("fr")]))]
+        [Reported::Value(vec![langid!("de-DE"), langid!("fr")])]
     );
     Ok(())
 }
 
 #[test]
-fn no_language_withdraws_the_locales_before_the_display_serves() -> Result<(), Closed> {
+fn no_language_withdraws_the_locales_before_the_display_serves() -> Result<(), TestError> {
     assert_eq!(
         locales_reported_before_serve(Vec::new())?,
-        [Some(Reported::Withdrawn)]
+        [Reported::Withdrawn]
     );
     Ok(())
 }

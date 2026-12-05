@@ -3,14 +3,18 @@ use super::captured_frames::capturing;
 use super::*;
 use lavashell_core::prelude::{
     Axis, Corners, Icon, IconPath, Modifier, PlatformFacts, Point, Polygon, SceneBuilder, Segment,
-    Shadow, View,
+    Shadow, Sp, View,
 };
 use lavashell_core::surface::SurfaceOutline;
 use lavashell_core::ui::IconOptions;
 use lavashell_core::view::frame_into;
-use lavashell_renderer::test_font::{probe_modifier, test_font};
 use lavashell_renderer::text::Shaper;
+use lavashell_renderer::{Fonts, SystemFonts};
 use lavashell_test_fixtures::WithoutFailures;
+
+const PROBE_FAMILY: &str = "probe";
+
+const PROBE_FONT: &str = "LAVASHELL_TEST_FONT";
 
 const WINDOW: Size = Size::new(Dp::new(160.0), Dp::new(120.0));
 
@@ -66,6 +70,17 @@ fn shaped_window_view() -> Result<View, TestError> {
     }))
 }
 
+fn probe_font() -> Result<Fonts, TestError> {
+    let file = std::env::var_os(PROBE_FONT).ok_or(TestError::UnsetVariable(PROBE_FONT))?;
+    Ok(create_unregistered_fonts(SystemFonts::default()).file(PROBE_FAMILY, file)?)
+}
+
+fn probe_modifier() -> Modifier {
+    Modifier::new()
+        .font_family(PROBE_FAMILY)
+        .font_size(Sp::new(13.0))
+}
+
 fn whole_window_outline() -> Result<PathData, TestError> {
     let corners = [
         at(0.0, 0.0),
@@ -81,7 +96,7 @@ fn whole_window_outline() -> Result<PathData, TestError> {
 fn a_shaped_window_with_a_scroll_area_draws_its_translucent_icon_and_inset_shadow_like_the_reference()
 -> Result<(), TestError> {
     let setup = RendererSetup {
-        fonts: test_font()?,
+        fonts: probe_font()?,
         ..setup()
     };
     let window = scaled_viewport(Viewport::new(WINDOW, Density::ONE));
@@ -92,7 +107,7 @@ fn a_shaped_window_with_a_scroll_area_draws_its_translucent_icon_and_inset_shado
     frame_into(
         &mut view,
         window.viewport,
-        &mut shaper.surface(SURFACE),
+        &mut shaper.surface(surface()?),
         &mut builder,
     )
     .without_failures()?;
@@ -104,20 +119,20 @@ fn a_shaped_window_with_a_scroll_area_draws_its_translucent_icon_and_inset_shado
     )?;
     let captured = capturing(&mut state, &registered())?;
     state.attach(Attach {
-        surface: SURFACE,
+        surface: surface()?,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
         hdr_metadata: None,
         control: NoControl,
     })?;
-    state.set_outline(SURFACE, Some(outline.clone()))?;
+    state.set_outline(surface()?, Some(outline.clone()))?;
     let surface_state = SurfaceState::default();
     let present = PresentFrame {
         scaled_viewport: window,
         ..frame(1, &surface_state)
     };
-    let drawn = state.draw(SURFACE, present, &snapshot)?;
+    let drawn = state.draw(surface()?, present, &snapshot)?;
     assert_eq!(drawn.outcome, FrameOutcome::Shown);
     assert_eq!(drawn.draw_failures.total(), 0, "{:?}", drawn.draw_failures);
     let working = captured.last()?;

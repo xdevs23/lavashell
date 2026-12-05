@@ -59,16 +59,16 @@ fn floating() -> WindowState {
     }
 }
 
-fn configured(size: Size, window: Option<WindowState>) -> PlatformEvent {
-    PlatformEvent::Surface(
-        WINDOW,
+fn configured(size: Size, window: Option<WindowState>) -> Result<PlatformEvent, IdsExhausted> {
+    Ok(PlatformEvent::Surface(
+        window_surface()?,
         SurfaceEvent::Configured {
             width: Some(size.width),
             height: Some(size.height),
             token: None,
             window,
         },
-    )
+    ))
 }
 
 fn compose_frame(
@@ -77,9 +77,10 @@ fn compose_frame(
     sequence: u64,
 ) -> Result<(Option<SurfaceChange>, Option<Size>), TestError> {
     compose_until_built(views, sequence)?;
-    let built = views.actor.actors.scene.built(WINDOW);
+    let surface = window_surface()?;
+    let built = views.actor.actors.scene.built(surface);
     let records = views.actor.surfaces.records();
-    let viewport = (records.open_viewport(WINDOW)).map(|viewport| viewport.size);
+    let viewport = (records.open_viewport(surface)).map(|viewport| viewport.size);
     assert_eq!(composed.get(), viewport);
     let geometry = built.state.get(SurfaceField::WindowGeometry).cloned();
     Ok((geometry, viewport))
@@ -87,8 +88,8 @@ fn compose_frame(
 
 fn invalidate_window(views: &mut Views) -> TestResult {
     let records = views.actor.surfaces.records_mut();
-    let view =
-        (records.open_view_mut(WINDOW)).ok_or(TestError::Missing("the view of the window"))?;
+    let view = (records.open_view_mut(window_surface()?))
+        .ok_or(TestError::Missing("the view of the window"))?;
     view.invalidate();
     Ok(())
 }
@@ -105,7 +106,7 @@ fn a_floating_window_is_sized_around_the_configured_window_and_its_geometry_leav
 -> TestResult {
     let (mut views, composed) = start_framed_by(margin_on_free_edges)?;
     let window = Size::new(200.dp(), 100.dp());
-    views.play([configured(window, Some(floating()))])?;
+    views.play([configured(window, Some(floating()))?])?;
     let inside_margin = Rect::new(MARGIN, MARGIN, window.width, window.height);
     let grown = Some(around(window, Insets::all(MARGIN)));
     assert_eq!(
@@ -145,7 +146,7 @@ fn each_window_state_sizes_the_surface_around_the_configured_window_in_the_frame
         (window, floating(), Insets::all(MARGIN)),
     ];
     for (sequence, (size, state, margins)) in (1..).zip(steps) {
-        views.play([configured(size, Some(state))])?;
+        views.play([configured(size, Some(state))?])?;
         let bounds = Rect::new(margins.left, margins.top, size.width, size.height);
         assert_eq!(
             compose_frame(&mut views, &composed, sequence)?,
@@ -163,7 +164,7 @@ fn a_frame_that_keeps_its_size_on_a_grown_surface_leaves_the_surface_at_the_conf
 -> TestResult {
     let (mut views, composed) = start_framed_by(|_| Modifier::new().size(40.dp(), 30.dp()))?;
     let window = Size::new(100.dp(), 50.dp());
-    views.play([configured(window, Some(floating()))])?;
+    views.play([configured(window, Some(floating()))?])?;
     let frame = Rect::new(Dp::ZERO, Dp::ZERO, 40.dp(), 30.dp());
     for sequence in 1..=3 {
         invalidate_window(&mut views)?;
@@ -187,7 +188,7 @@ fn a_margin_that_vanishes_on_the_grown_surface_leaves_the_surface_at_the_configu
             .padding(margin)
     })?;
     let window = Size::new(100.dp(), 50.dp());
-    views.play([configured(window, Some(floating()))])?;
+    views.play([configured(window, Some(floating()))?])?;
     let inside_margin = Rect::new(MARGIN, MARGIN, 84.dp(), 34.dp());
     for sequence in 1..=3 {
         invalidate_window(&mut views)?;
@@ -206,7 +207,7 @@ fn a_margin_that_vanishes_on_the_grown_surface_leaves_the_surface_at_the_configu
 fn a_surface_configured_without_a_window_state_has_no_window_geometry() -> TestResult {
     let (mut views, composed) = start_framed_by(margin_on_free_edges)?;
     let size = Size::new(200.dp(), 100.dp());
-    views.play([configured(size, None)])?;
+    views.play([configured(size, None)?])?;
     assert_eq!(compose_frame(&mut views, &composed, 1)?, (None, Some(size)));
     Ok(())
 }

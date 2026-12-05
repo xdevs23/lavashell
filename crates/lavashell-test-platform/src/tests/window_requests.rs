@@ -7,16 +7,20 @@ use lavashell_core::prelude::{ContextRequest, Density, DpExt, Modifier};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{InputModifiers, PointerButton};
 use lavashell_core::window::{ResizeEdge, WINDOW, WindowHandle, WindowRegion, WindowRequest};
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::{
     DeviceEvent, InputPress, InputSerial, KeyAction, KeyPress, PointerDevice, PointerPress,
     PressState, WindowControlRequest,
 };
 use lavashell_runtime::{App, SetupError, run};
-use lavashell_test_fixtures::input_time_at_millis;
+use lavashell_test_fixtures::{input_time_at_millis, issued_surface_id};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-const SURFACE: SurfaceId = SurfaceId::numbered(0);
+fn surface() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(0)
+}
+
 const KEY_SPACE: u32 = 57;
 const PRESS: PointerPress = PointerPress {
     pointer: PointerDevice(1),
@@ -42,11 +46,11 @@ fn app_requesting_on_each_key(
     Ok((app, window))
 }
 
-fn pressing(button: PointerButton, at: Point) -> HostScript {
-    HostScript::new(Density::ONE)
+fn pressing(button: PointerButton, at: Point) -> Result<HostScript, IdsExhausted> {
+    Ok(HostScript::new(Density::ONE)
         .report(DeviceEvent::PointerEnter {
             pointer: PRESS.pointer,
-            surface: SURFACE,
+            surface: surface()?,
             at,
         })
         .report(DeviceEvent::Button {
@@ -56,7 +60,7 @@ fn pressing(button: PointerButton, at: Point) -> HostScript {
             at,
             time: input_time_at_millis(0),
             serial: PRESS.serial,
-        })
+        }))
 }
 
 fn typing_one_key() -> HostScript {
@@ -79,7 +83,9 @@ fn a_maximize_comes_back_as_a_configure_and_a_minimize_is_recorded() -> TestResu
     assert_eq!(maximized, Some(true));
     assert_eq!(
         frames?.window_requests(),
-        [WindowControlRequest::Minimize { surface: SURFACE }]
+        [WindowControlRequest::Minimize {
+            surface: surface()?
+        }]
     );
     Ok(())
 }
@@ -121,7 +127,7 @@ fn a_right_click_opens_the_window_menu_with_the_serial_of_its_press() -> TestRes
         };
         ui.spacer(100.dp(), 100.dp(), Modifier::new().on_context(open_menu));
     })?;
-    let script = pressing(PointerButton::Secondary, at);
+    let script = pressing(PointerButton::Secondary, at)?;
     let (ran, frames) = script.serve(|host| {
         run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
             ScriptedSetup { host, registered }
@@ -129,7 +135,7 @@ fn a_right_click_opens_the_window_menu_with_the_serial_of_its_press() -> TestRes
     });
     ran?;
     let menu = WindowControlRequest::ShowMenu {
-        surface: SURFACE,
+        surface: surface()?,
         press: PRESS.into(),
         at,
     };
@@ -143,7 +149,7 @@ fn the_test_platform_records_the_move_started_by_a_press_in_a_drag_region() -> T
         let whole_window = Modifier::new().window_region(WindowRegion::Drag);
         ui.spacer(100.dp(), 100.dp(), whole_window);
     })?;
-    let script = pressing(PointerButton::Primary, Point::new(21.dp(), 23.dp()));
+    let script = pressing(PointerButton::Primary, Point::new(21.dp(), 23.dp()))?;
     let (ran, frames) = script.serve(|host| {
         run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
             ScriptedSetup { host, registered }
@@ -151,7 +157,7 @@ fn the_test_platform_records_the_move_started_by_a_press_in_a_drag_region() -> T
     });
     ran?;
     let begin_move = WindowControlRequest::BeginMove {
-        surface: SURFACE,
+        surface: surface()?,
         press: PRESS,
     };
     assert_eq!(frames?.window_requests(), [begin_move]);
@@ -167,7 +173,7 @@ fn the_test_platform_records_the_resize_started_by_a_press_in_the_window_frame_m
             .window_region(WindowRegion::Frame);
         ui.spacer(100.dp(), 100.dp(), frame);
     })?;
-    let script = pressing(PointerButton::Primary, Point::new(21.dp(), 23.dp()));
+    let script = pressing(PointerButton::Primary, Point::new(21.dp(), 23.dp()))?;
     let (ran, frames) = script.serve(|host| {
         run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
             ScriptedSetup { host, registered }
@@ -175,7 +181,7 @@ fn the_test_platform_records_the_resize_started_by_a_press_in_the_window_frame_m
     });
     ran?;
     let begin_resize = WindowControlRequest::BeginResize {
-        surface: SURFACE,
+        surface: surface()?,
         press: PRESS,
         edge: ResizeEdge::TopLeft,
     };
@@ -194,7 +200,7 @@ fn a_window_menu_requested_from_a_key_opens_with_the_serial_of_the_key_press() -
     });
     ran?;
     let menu = WindowControlRequest::ShowMenu {
-        surface: SURFACE,
+        surface: surface()?,
         press: InputPress::Key(KeyPress {
             keyboard: KEYBOARD,
             serial: KEY_A_SERIAL,
@@ -245,7 +251,7 @@ fn alt_and_space_open_the_window_menu_once_at_the_corner_of_the_frame_with_the_s
     });
     ran?;
     let menu = WindowControlRequest::ShowMenu {
-        surface: SURFACE,
+        surface: surface()?,
         press: InputPress::Key(KeyPress {
             keyboard: KEYBOARD,
             serial,

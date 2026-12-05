@@ -190,7 +190,13 @@ fn an_image_that_declares_another_size_than_its_header_is_left_out()
     let pattern = pattern(70, 50)?;
     let declared = Image::encoded(pattern.png, 35, 25);
     let screen = screen_showing(&declared, rect(3.0, 5.0, 64.0, 64.0), ImageFit::cover())?;
-    assert_eq!(screen.painter.recorded_failures(DrawFailure::ImageSize), 1);
+    assert_eq!(
+        screen
+            .painter
+            .take_draw_failures()
+            .count(DrawFailure::ImageSize),
+        1
+    );
     assert_opaque_inside(&screen, None);
     Ok(())
 }
@@ -229,7 +235,10 @@ fn a_detached_stream_records_that_it_is_unbound_and_draws_nothing() -> Result<()
         drawing.stream_image(&detached, rect(8.0, 8.0, 48.0, 48.0), ImageFit::cover());
     })?;
     assert_eq!(
-        screen.painter.recorded_failures(DrawFailure::StreamUnbound),
+        screen
+            .painter
+            .take_draw_failures()
+            .count(DrawFailure::StreamUnbound),
         1
     );
     assert_opaque_inside(&screen, None);
@@ -293,7 +302,8 @@ fn pixels_whose_bytes_start_like_a_png_file_draw_as_pixels() -> Result<(), TestE
     assert_eq!(
         drawn
             .painter
-            .recorded_failures(DrawFailure::ImageUndecodable),
+            .take_draw_failures()
+            .count(DrawFailure::ImageUndecodable),
         0
     );
     assert_near(drawn.pixel(2, 18), working_colour(signature[0]));
@@ -336,7 +346,10 @@ fn pixels_wider_than_the_largest_image_are_left_out_as_too_many_pixels() -> Resu
     )?;
     let screen = screen_showing(&image, rect(8.0, 8.0, 48.0, 48.0), ImageFit::Stretch)?;
     assert_eq!(
-        screen.painter.recorded_failures(DrawFailure::ImagePixels),
+        screen
+            .painter
+            .take_draw_failures()
+            .count(DrawFailure::ImagePixels),
         1
     );
     assert_opaque_inside(&screen, None);

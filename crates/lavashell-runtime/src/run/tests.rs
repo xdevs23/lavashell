@@ -30,14 +30,13 @@ use lavashell_platform::{
     FocusGrabRequest, OutputEvent, OutputId, PlatformEvent, PlatformRequest, SurfaceEvent,
     SurfaceRequest, TimingEvent,
 };
+use lavashell_test_fixtures::issued_surface_id;
 use std::cell::{Cell, RefCell};
 use std::panic::resume_unwind;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-const WINDOW: SurfaceId = SurfaceId::numbered(0);
-const PANEL: SurfaceId = SurfaceId::numbered(0);
 const OUTPUT: OutputId = OutputId(1);
 
 fn configured(surface: SurfaceId, size: Size) -> PlatformEvent {
@@ -146,9 +145,10 @@ fn a_run_hands_the_platform_the_programs_of_the_shaders_of_the_app() -> TestResu
 
 #[test]
 fn a_run_ends_once_its_last_surface_closed_and_the_platform_returned() -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let setup = runtime_setup(vec![window("window")]);
-    let run = run_scripted(host([]), Capability::ALL, setup, |wire| {
-        wire.event(closed(WINDOW))?;
+    let run = run_scripted(host([]), Capability::ALL, setup, move |wire| {
+        wire.event(closed(window_surface))?;
         wire.finish()
     });
     let requests = run.requests()?;
@@ -156,29 +156,31 @@ fn a_run_ends_once_its_last_surface_closed_and_the_platform_returned() -> TestRe
         surface_requests(&requests).as_slice(),
         [
             SurfaceRequest::Create {
-                surface: WINDOW,
+                surface: created,
                 ..
             },
-            SurfaceRequest::Destroy(WINDOW)
-        ]
+            SurfaceRequest::Destroy(destroyed)
+        ] if *created == window_surface && *destroyed == window_surface
     ));
     Ok(())
 }
 
 #[test]
 fn a_run_ends_once_the_view_shown_in_the_last_window_asked_to_close_it() -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let asked = run_window_whose_view_asks(WindowCapabilities::default(), [WindowRequest::Close])?;
     assert_eq!(asked.answers, [Ok(())]);
-    assert_closed_by_the_runtime_alone(&asked.requests);
+    assert_closed_by_the_runtime_alone(&asked.requests, window_surface);
     Ok(())
 }
 
 #[test]
 fn a_window_control_asked_for_after_a_close_does_not_reach_the_platform() -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let offered = WindowCapabilities::new([WindowControl::Minimize]);
     let asked =
         run_window_whose_view_asks(offered, [WindowRequest::Close, WindowRequest::Minimize])?;
-    assert_closed_by_the_runtime_alone(&asked.requests);
+    assert_closed_by_the_runtime_alone(&asked.requests, window_surface);
     Ok(())
 }
 
@@ -191,6 +193,7 @@ fn run_window_whose_view_asks<const N: usize>(
     offered: WindowCapabilities,
     asked: [WindowRequest; N],
 ) -> Result<AskedWindow, TestError> {
+    let window_surface = issued_surface_id(0)?;
     let answers = Rc::new(RefCell::new(Vec::new()));
     let answered = Rc::clone(&answers);
     let view = View::new(lavashell_test_fixtures::facts(), move |ui| {
@@ -203,9 +206,9 @@ fn run_window_whose_view_asks<const N: usize>(
     let window = Window::new("window", "test.app").size(100.dp(), 100.dp());
     let setup = runtime_setup(vec![SurfaceSetup::Window(window, Box::new(view))]);
     let run = run_scripted(host([]), Capability::ALL, setup, move |wire| {
-        wire.attach(WINDOW)?;
+        wire.attach(window_surface)?;
         wire.event(PlatformEvent::Surface(
-            WINDOW,
+            window_surface,
             SurfaceEvent::Configured {
                 width: None,
                 height: None,
@@ -225,35 +228,36 @@ fn run_window_whose_view_asks<const N: usize>(
     })
 }
 
-fn assert_closed_by_the_runtime_alone(requests: &[PlatformRequest]) {
+fn assert_closed_by_the_runtime_alone(requests: &[PlatformRequest], window_surface: SurfaceId) {
     assert!(!(requests.iter()).any(|request| matches!(request, PlatformRequest::WindowControl(_))));
     assert!(matches!(
         surface_requests(requests).as_slice(),
         [
             SurfaceRequest::Create {
-                surface: WINDOW,
+                surface: created,
                 ..
             },
-            SurfaceRequest::Destroy(WINDOW)
-        ]
+            SurfaceRequest::Destroy(destroyed)
+        ] if *created == window_surface && *destroyed == window_surface
     ));
 }
 
 #[test]
 fn a_run_whose_only_surface_the_platform_refused_ends_without_destroying_or_releasing_it()
 -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let setup = runtime_setup(vec![window("window")]);
-    let run = run_scripted(host([]), Capability::ALL, setup, |wire| {
-        wire.event(refused(WINDOW, OUTPUT))?;
+    let run = run_scripted(host([]), Capability::ALL, setup, move |wire| {
+        wire.event(refused(window_surface, OUTPUT))?;
         wire.finish()
     });
     let requests = run.requests()?;
     assert!(matches!(
         surface_requests(&requests).as_slice(),
         [SurfaceRequest::Create {
-            surface: WINDOW,
+            surface: created,
             ..
-        }]
+        }] if *created == window_surface
     ));
     Ok(())
 }
@@ -270,28 +274,35 @@ fn a_destroyed_surface_is_released_once_the_platform_detached_it_without_a_rende
 }
 
 fn release_after_detach(backend: Option<TestBackend>) -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let mut setup = runtime_setup(vec![window("window")]);
     setup.layers_per_output = Some(LayersPerOutput::new(|_| Vec::new()));
     end_on_marker(&mut setup);
-    let run = run_scripted_on(backend, host([]), Capability::ALL, setup, |mut wire| {
-        wire.event(closed(WINDOW))?;
-        wire.await_surface_request(&SurfaceRequest::Destroy(WINDOW))?;
-        wire.detach(WINDOW)?;
-        wire.await_surface_request(&SurfaceRequest::Release(WINDOW))?;
-        wire.end_marker()?;
-        wire.finish()
-    });
+    let run = run_scripted_on(
+        backend,
+        host([]),
+        Capability::ALL,
+        setup,
+        move |mut wire| {
+            wire.event(closed(window_surface))?;
+            wire.await_surface_request(&SurfaceRequest::Destroy(window_surface))?;
+            wire.detach(window_surface)?;
+            wire.await_surface_request(&SurfaceRequest::Release(window_surface))?;
+            wire.end_marker()?;
+            wire.finish()
+        },
+    );
     let requests = run.requests()?;
     assert!(matches!(
         surface_requests(&requests).as_slice(),
         [
             SurfaceRequest::Create {
-                surface: WINDOW,
+                surface: created,
                 ..
             },
-            SurfaceRequest::Destroy(WINDOW),
-            SurfaceRequest::Release(WINDOW)
-        ]
+            SurfaceRequest::Destroy(destroyed),
+            SurfaceRequest::Release(released)
+        ] if *created == window_surface && *destroyed == window_surface && *released == window_surface
     ));
     Ok(())
 }
@@ -302,6 +313,7 @@ fn window_lost(surface: SurfaceId) -> PlatformEvent {
 
 #[test]
 fn a_surface_whose_window_was_lost_shows_the_same_view_in_the_next_window() -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let mut setup = runtime_setup(vec![window("window")]);
     let viewed = Rc::new(RefCell::new(Vec::new()));
     let views = Rc::clone(&viewed);
@@ -314,14 +326,14 @@ fn a_surface_whose_window_was_lost_shows_the_same_view_in_the_next_window() -> T
         .run_end
         .exit_when(move || seen.borrow().contains(&next));
     let run = run_scripted(host([]), Capability::ALL, setup, move |mut wire| {
-        wire.attach(WINDOW)?;
-        wire.event(configured(WINDOW, Size::new(100.dp(), 100.dp())))?;
-        wire.event(window_lost(WINDOW))?;
-        wire.await_surface_request(&SurfaceRequest::DetachWindow(WINDOW))?;
-        wire.detach(WINDOW)?;
-        wire.await_surface_request(&SurfaceRequest::Release(WINDOW))?;
-        wire.attach(WINDOW)?;
-        wire.event(configured(WINDOW, next))?;
+        wire.attach(window_surface)?;
+        wire.event(configured(window_surface, Size::new(100.dp(), 100.dp())))?;
+        wire.event(window_lost(window_surface))?;
+        wire.await_surface_request(&SurfaceRequest::DetachWindow(window_surface))?;
+        wire.detach(window_surface)?;
+        wire.await_surface_request(&SurfaceRequest::Release(window_surface))?;
+        wire.attach(window_surface)?;
+        wire.event(configured(window_surface, next))?;
         wire.finish()
     });
     let requests = run.requests()?;
@@ -329,13 +341,13 @@ fn a_surface_whose_window_was_lost_shows_the_same_view_in_the_next_window() -> T
         surface_requests(&requests).as_slice(),
         [
             SurfaceRequest::Create {
-                surface: WINDOW,
+                surface: created,
                 ..
             },
-            SurfaceRequest::DetachWindow(WINDOW),
-            SurfaceRequest::Release(WINDOW),
+            SurfaceRequest::DetachWindow(detached),
+            SurfaceRequest::Release(released),
             ..
-        ]
+        ] if *created == window_surface && *detached == window_surface && *released == window_surface
     ));
     let releases = (surface_requests(&requests).iter())
         .filter(|request| matches!(request, SurfaceRequest::Release(_)))
@@ -347,18 +359,19 @@ fn a_surface_whose_window_was_lost_shows_the_same_view_in_the_next_window() -> T
 
 #[test]
 fn a_surface_closed_while_its_window_is_lost_is_released_once() -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let mut setup = runtime_setup(vec![window("window")]);
     setup.layers_per_output = Some(LayersPerOutput::new(|_| Vec::new()));
     end_on_marker(&mut setup);
-    let run = run_scripted(host([]), Capability::ALL, setup, |mut wire| {
-        wire.attach(WINDOW)?;
-        wire.event(window_lost(WINDOW))?;
-        wire.await_surface_request(&SurfaceRequest::DetachWindow(WINDOW))?;
-        wire.event(closed(WINDOW))?;
-        wire.await_surface_request(&SurfaceRequest::Destroy(WINDOW))?;
-        wire.detach(WINDOW)?;
-        wire.detach(WINDOW)?;
-        wire.await_surface_request(&SurfaceRequest::Release(WINDOW))?;
+    let run = run_scripted(host([]), Capability::ALL, setup, move |mut wire| {
+        wire.attach(window_surface)?;
+        wire.event(window_lost(window_surface))?;
+        wire.await_surface_request(&SurfaceRequest::DetachWindow(window_surface))?;
+        wire.event(closed(window_surface))?;
+        wire.await_surface_request(&SurfaceRequest::Destroy(window_surface))?;
+        wire.detach(window_surface)?;
+        wire.detach(window_surface)?;
+        wire.await_surface_request(&SurfaceRequest::Release(window_surface))?;
         wire.end_marker()?;
         wire.finish()
     });
@@ -367,22 +380,26 @@ fn a_surface_closed_while_its_window_is_lost_is_released_once() -> TestResult {
         surface_requests(&requests).as_slice(),
         [
             SurfaceRequest::Create {
-                surface: WINDOW,
+                surface: created,
                 ..
             },
-            SurfaceRequest::DetachWindow(WINDOW),
-            SurfaceRequest::Destroy(WINDOW),
-            SurfaceRequest::Release(WINDOW)
-        ]
+            SurfaceRequest::DetachWindow(detached),
+            SurfaceRequest::Destroy(destroyed),
+            SurfaceRequest::Release(released)
+        ] if *created == window_surface
+            && *detached == window_surface
+            && *destroyed == window_surface
+            && *released == window_surface
     ));
     Ok(())
 }
 
 #[test]
-fn an_error_of_the_platform_after_the_run_ended_is_returned() {
+fn an_error_of_the_platform_after_the_run_ended_is_returned() -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let setup = runtime_setup(vec![window("window")]);
-    let run = run_scripted(host([]), Capability::ALL, setup, |wire| {
-        wire.event(closed(WINDOW))?;
+    let run = run_scripted(host([]), Capability::ALL, setup, move |wire| {
+        wire.event(closed(window_surface))?;
         wire.finish()?;
         Err(StandInError::Failed)
     });
@@ -390,6 +407,7 @@ fn an_error_of_the_platform_after_the_run_ended_is_returned() {
         run.outcome,
         Err(RunError::Platform(StandInError::Failed))
     ));
+    Ok(())
 }
 
 #[test]
@@ -424,35 +442,40 @@ fn a_platform_that_panics_during_the_run_ends_it_with_a_panic_of_the_platform() 
 }
 
 #[test]
-fn a_platform_that_panics_after_the_run_ended_is_reported() {
+fn a_platform_that_panics_after_the_run_ended_is_reported() -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let setup = runtime_setup(vec![window("window")]);
-    let run = run_scripted(host([]), Capability::ALL, setup, |wire| {
-        wire.event(closed(WINDOW))?;
+    let run = run_scripted(host([]), Capability::ALL, setup, move |wire| {
+        wire.event(closed(window_surface))?;
         wire.finish()?;
         resume_unwind(Box::new("the platform crashed"))
     });
     assert!(matches!(run.outcome, Err(RunError::PlatformPanicked)));
+    Ok(())
 }
 
 #[test]
-fn a_renderer_that_fails_ends_the_run_with_its_failure() {
+fn a_renderer_that_fails_ends_the_run_with_its_failure() -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let setup = runtime_setup(vec![window("window")]);
-    let run = run_scripted(host([]), Capability::ALL, setup, |wire| {
-        wire.event(configured(WINDOW, Size::new(100.dp(), 100.dp())))?;
+    let run = run_scripted(host([]), Capability::ALL, setup, move |wire| {
+        wire.event(configured(window_surface, Size::new(100.dp(), 100.dp())))?;
         wire.finish()
     });
     assert!(matches!(
         run.outcome,
         Err(RunError::RunRenderer(JoinError::Failed(
             RendererError::Draw(TestRendererError::Surface(ControlsError::UnknownSurface(
-                WINDOW
+                unknown
             )))
-        )))
+        ))) if unknown == window_surface
     ));
+    Ok(())
 }
 
 #[test]
 fn the_backend_that_the_app_configures_is_the_one_the_renderer_starts() -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let mut app = App::new().facts(lavashell_test_fixtures::facts());
     app.window(Window::new("window", "test.app"), |_| {})?;
     let (start_notice, starts) = mpsc::channel();
@@ -461,8 +484,8 @@ fn the_backend_that_the_app_configures_is_the_one_the_renderer_starts() -> TestR
         backend: Some(TestBackend::default()),
         host: host([]),
         offered: Capability::ALL.into_iter().collect(),
-        script: Box::new(|wire| {
-            wire.event(closed(WINDOW))?;
+        script: Box::new(move |wire| {
+            wire.event(closed(window_surface))?;
             wire.finish()
         }),
         log,
@@ -480,6 +503,7 @@ fn the_backend_that_the_app_configures_is_the_one_the_renderer_starts() -> TestR
 #[test]
 fn without_a_renderer_frames_go_on_at_the_refresh_of_the_output_none_is_drawn_and_none_is_viewed_twice()
 -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let mut setup = runtime_setup(vec![window("window")]);
     let frames = Rc::new(Cell::new(0_u32));
     let counted = Rc::clone(&frames);
@@ -493,13 +517,16 @@ fn without_a_renderer_frames_go_on_at_the_refresh_of_the_output_none_is_drawn_an
         views.borrow_mut().push(timing.sequence);
     }));
     setup.run_end.exit_when(move || frames.get() == 3);
-    let run = run_scripted_on(None, host([OUTPUT]), Capability::ALL, setup, |wire| {
-        wire.attach(WINDOW)?;
+    let run = run_scripted_on(None, host([OUTPUT]), Capability::ALL, setup, move |wire| {
+        wire.attach(window_surface)?;
         wire.event(PlatformEvent::Output(OutputEvent::Added(OUTPUT)))?;
-        wire.event(PlatformEvent::Output(OutputEvent::Entered(OUTPUT, WINDOW)))?;
+        wire.event(PlatformEvent::Output(OutputEvent::Entered(
+            OUTPUT,
+            window_surface,
+        )))?;
         let refresh = Some(Duration::from_millis(1));
         wire.event(PlatformEvent::Output(OutputEvent::Refresh(OUTPUT, refresh)))?;
-        wire.event(configured(WINDOW, Size::new(100.dp(), 100.dp())))?;
+        wire.event(configured(window_surface, Size::new(100.dp(), 100.dp())))?;
         wire.finish()
     });
     run.outcome?;
@@ -513,6 +540,7 @@ fn without_a_renderer_frames_go_on_at_the_refresh_of_the_output_none_is_drawn_an
 #[test]
 fn without_a_renderer_the_runtime_views_a_committed_panel_at_its_size_and_acquires_the_focus_grab()
 -> TestResult {
+    let panel = issued_surface_id(0)?;
     let tall = AxisPlacement::Start(Extent::dp(48.dp())?);
     let mut launcher = (LayerSurface::new("launcher").placement(AxisPlacement::Fill, tall))
         .focus_grab(FocusGrab::new(|| true, || {}));
@@ -527,47 +555,48 @@ fn without_a_renderer_the_runtime_views_a_committed_panel_at_its_size_and_acquir
     setup.run_end.exit_when(move || shown.get().is_some());
     let size = Size::new(1366.dp(), 48.dp());
     let run = run_scripted_on(None, host([]), Capability::ALL, setup, move |wire| {
-        wire.attach(PANEL)?;
-        wire.event(configured(PANEL, size))?;
+        wire.attach(panel)?;
+        wire.event(configured(panel, size))?;
         wire.finish()
     });
     let requests = run.requests()?;
     assert_eq!(viewed.get(), Some(size));
     assert!(requests.iter().any(|request| matches!(
         request,
-        PlatformRequest::FocusGrab(FocusGrabRequest::Acquire(PANEL))
+        PlatformRequest::FocusGrab(FocusGrabRequest::Acquire(acquired)) if *acquired == panel
     )));
     Ok(())
 }
 
 #[test]
 fn frame_reports_reach_the_frame_observer_on_the_thread_of_the_views() -> TestResult {
+    let window_surface = issued_surface_id(0)?;
     let (seen, reports) = mpsc::channel();
     let mut setup = runtime_setup(vec![window("window")]);
     setup.observers.frame_report = Some(Box::new(move |report: FrameReport| {
         let _observer_gone = seen.send((thread::current().id(), report.surface, report.stage));
     }));
-    let run = run_scripted(host([]), Capability::ALL, setup, |wire| {
+    let run = run_scripted(host([]), Capability::ALL, setup, move |wire| {
         let frame = FrameTime::default();
         wire.timing(TimingEvent::Discarded {
-            surface: WINDOW,
+            surface: window_surface,
             frame,
         })?;
         wire.timing(TimingEvent::Presented {
-            surface: WINDOW,
+            surface: window_surface,
             frame,
             time: None,
             refresh: None,
             flags: PresentationFlags::default(),
         })?;
-        wire.event(closed(WINDOW))?;
+        wire.event(closed(window_surface))?;
         wire.finish()
     });
     run.outcome?;
     let views = thread::current().id();
     let expected = [
-        (views, WINDOW, FrameStage::Discarded),
-        (views, WINDOW, FrameStage::Presented),
+        (views, window_surface, FrameStage::Discarded),
+        (views, window_surface, FrameStage::Presented),
     ];
     assert_eq!(reports.iter().collect::<Vec<_>>(), expected);
     Ok(())
@@ -599,12 +628,14 @@ fn a_renderer_failure_takes_the_next_step_of_the_renderer_error_it_wraps() {
 }
 
 #[test]
-fn a_renderer_that_fails_while_running_takes_the_next_step_of_the_error_it_wraps() {
-    let unknown = ControlsError::UnknownSurface(WINDOW);
+fn a_renderer_that_fails_while_running_takes_the_next_step_of_the_error_it_wraps() -> TestResult {
+    let window_surface = issued_surface_id(0)?;
+    let unknown = ControlsError::UnknownSurface(window_surface);
     let step = unknown.next_step();
     let draw = RendererError::Draw(TestRendererError::Surface(unknown));
     let failed = RunError::<StandIn>::RunRenderer(JoinError::Failed(draw));
     assert_eq!(failed.next_step(), step);
+    Ok(())
 }
 
 #[test]

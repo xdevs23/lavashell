@@ -157,7 +157,9 @@ fn a_shader_fill_that_names_no_registered_program_is_left_out_with_its_failure()
     )?])?)?;
     assert_eq!(screen.pixel(15, 10), WorkingPixel::TRANSPARENT);
     assert_eq!(
-        (screen.painter).recorded_failures(DrawFailure::UnregisteredShaderFill),
+        (screen.painter)
+            .take_draw_failures()
+            .count(DrawFailure::UnregisteredShaderFill),
         1
     );
     Ok(())
@@ -207,7 +209,9 @@ fn a_shader_fill_whose_program_is_not_registered_is_left_out() -> Result<(), Tes
     )?])?)?;
     assert_eq!(screen.pixel(15, 10), WorkingPixel::TRANSPARENT);
     assert_eq!(
-        (screen.painter).recorded_failures(DrawFailure::UnregisteredShaderFill),
+        (screen.painter)
+            .take_draw_failures()
+            .count(DrawFailure::UnregisteredShaderFill),
         1
     );
     Ok(())

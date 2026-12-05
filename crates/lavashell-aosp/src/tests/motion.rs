@@ -4,8 +4,8 @@ use crate::input::{
 };
 use lavashell_core::ui::{PointerButton, PointerKind};
 use lavashell_core::units::Px;
-use lavashell_core::view::fixture::input_time_at_millis;
 use lavashell_platform::PressState;
+use lavashell_test_fixtures::input_time_at_millis;
 
 pub(super) fn finger(id: i32, x: f64, y: f64) -> TouchPointer {
     pointer(id, PointerKind::Finger, x, y)

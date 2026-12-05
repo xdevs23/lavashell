@@ -4,9 +4,8 @@ use crate::test_error::TestError;
 use crate::test_host::{FIELD_VIEWPORT, FieldView, Metrics, field_id, field_view};
 use lavashell_core::FlagSet;
 use lavashell_core::prelude::*;
-use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::ReceivedData;
-use lavashell_test_fixtures::{RecordedScene, WithoutFailures};
+use lavashell_test_fixtures::{RecordedScene, WithoutFailures, issued_surface_id};
 
 #[path = "native_source_tests.rs"]
 mod native_source_tests;
@@ -36,10 +35,10 @@ fn editor() -> Result<Editor, TestError> {
     })
 }
 
-fn offer(id: u64, position: Point, action: DragAction) -> DragOfferInfo {
-    DragOfferInfo {
+fn offer(id: u64, position: Point, action: DragAction) -> Result<DragOfferInfo, TestError> {
+    Ok(DragOfferInfo {
         id: TransferId(id),
-        surface: SurfaceId::numbered(0),
+        surface: issued_surface_id(0)?,
         position,
         mime_types: vec![
             "text/plain".to_string(),
@@ -47,7 +46,7 @@ fn offer(id: u64, position: Point, action: DragAction) -> DragOfferInfo {
         ],
         actions: DragActions::new([action]),
         selected_action: Some(action),
-    }
+    })
 }
 
 fn received(info: &DragOfferInfo, bytes: &[u8]) -> Result<DropEvent, TestError> {
@@ -69,7 +68,7 @@ fn received(info: &DragOfferInfo, bytes: &[u8]) -> Result<DropEvent, TestError> 
 fn a_text_drag_is_accepted_in_the_preferred_text_format() -> Result<(), TestError> {
     let Editor { view, .. } = editor()?;
     let mut adapter = TextTransfers::default();
-    let info = offer(1, Point::new(21.dp(), 5.dp()), DragAction::Copy);
+    let info = offer(1, Point::new(21.dp(), 5.dp()), DragAction::Copy)?;
     let acceptance = adapter
         .drag(&DragEvent::Enter(info), DEVICE, &view)
         .ok_or(TestError::Missing("an acceptance of the drag"))?;
@@ -82,7 +81,7 @@ fn physical_drop_freezes_destination_and_post_drop_leave_keeps_receiving_target(
 -> Result<(), TestError> {
     let Editor { mut view, text, .. } = editor()?;
     let mut adapter = TextTransfers::default();
-    let mut info = offer(1, Point::new(11.dp(), 5.dp()), DragAction::Copy);
+    let mut info = offer(1, Point::new(11.dp(), 5.dp()), DragAction::Copy)?;
     assert!(
         adapter
             .drag(&DragEvent::Enter(info.clone()), DEVICE, &view)
@@ -104,7 +103,7 @@ fn physical_drop_freezes_destination_and_post_drop_leave_keeps_receiving_target(
             .drag(
                 &DragEvent::Leave {
                     id: info.id,
-                    surface: SurfaceId::numbered(0),
+                    surface: info.surface,
                 },
                 DEVICE,
                 &view,
@@ -130,7 +129,7 @@ fn invalid_utf8_stale_destination_and_wrong_transfer_are_rejected() -> Result<()
     for invalid in [true, false] {
         let Editor { mut view, text, .. } = editor()?;
         let mut adapter = TextTransfers::default();
-        let info = offer(1, Point::new(31.dp(), 5.dp()), DragAction::Copy);
+        let info = offer(1, Point::new(31.dp(), 5.dp()), DragAction::Copy)?;
         assert!(
             adapter
                 .drag(&DragEvent::Enter(info.clone()), DEVICE, &view)
@@ -141,7 +140,7 @@ fn invalid_utf8_stale_destination_and_wrong_transfer_are_rejected() -> Result<()
                 .drag(&DragEvent::Drop(info.clone()), DEVICE, &view)
                 .is_none()
         );
-        let unrelated = offer(2, Point::new(31.dp(), 5.dp()), DragAction::Copy);
+        let unrelated = offer(2, Point::new(31.dp(), 5.dp()), DragAction::Copy)?;
         assert!(matches!(
             adapter.receive(received(&unrelated, b"wrong")?, &mut view),
             Err(DropRefusal::NotPending)
@@ -169,7 +168,7 @@ fn invalid_utf8_stale_destination_and_wrong_transfer_are_rejected() -> Result<()
 fn cancellation_and_application_acceptance_remove_text_fallback() -> Result<(), TestError> {
     let Editor { mut view, text, .. } = editor()?;
     let mut adapter = TextTransfers::default();
-    let info = offer(1, Point::new(31.dp(), 5.dp()), DragAction::Copy);
+    let info = offer(1, Point::new(31.dp(), 5.dp()), DragAction::Copy)?;
     assert!(
         adapter
             .drag(&DragEvent::Enter(info.clone()), DEVICE, &view)
@@ -197,7 +196,7 @@ fn cancellation_and_application_acceptance_remove_text_fallback() -> Result<(), 
             .drag(
                 &DragEvent::Cancelled {
                     id: info.id,
-                    surface: SurfaceId::numbered(0),
+                    surface: info.surface,
                 },
                 DEVICE,
                 &view,
@@ -216,7 +215,7 @@ fn cancellation_and_application_acceptance_remove_text_fallback() -> Result<(), 
 fn rejected_physical_drop_retains_negotiated_ownership_until_receipt() -> Result<(), TestError> {
     let Editor { mut view, text, .. } = editor()?;
     let mut adapter = TextTransfers::default();
-    let mut info = offer(1, Point::new(31.dp(), 5.dp()), DragAction::Copy);
+    let mut info = offer(1, Point::new(31.dp(), 5.dp()), DragAction::Copy)?;
     assert!(
         adapter
             .drag(&DragEvent::Enter(info.clone()), DEVICE, &view)
@@ -234,7 +233,7 @@ fn rejected_physical_drop_retains_negotiated_ownership_until_receipt() -> Result
             .drag(
                 &DragEvent::Leave {
                     id: info.id,
-                    surface: SurfaceId::numbered(0),
+                    surface: info.surface,
                 },
                 DEVICE,
                 &view,
@@ -253,6 +252,7 @@ fn rejected_physical_drop_retains_negotiated_ownership_until_receipt() -> Result
 
 #[test]
 fn selected_text_native_source_starts_only_after_leaving_local_field() -> Result<(), TestError> {
+    let surface = issued_surface_id(0)?;
     let Editor {
         mut view,
         text,
@@ -275,7 +275,7 @@ fn selected_text_native_source_starts_only_after_leaving_local_field() -> Result
         adapter
             .source(
                 &DragGesture {
-                    surface: SurfaceId::numbered(0),
+                    surface,
                     origin: Point::new(11.dp(), 5.dp()),
                     position: Point::new(31.dp(), 5.dp())
                 },
@@ -287,7 +287,7 @@ fn selected_text_native_source_starts_only_after_leaving_local_field() -> Result
         adapter
             .source(
                 &DragGesture {
-                    surface: SurfaceId::numbered(0),
+                    surface,
                     origin: Point::new(11.dp(), 5.dp()),
                     position: Point::new(150.dp(), 5.dp())
                 },

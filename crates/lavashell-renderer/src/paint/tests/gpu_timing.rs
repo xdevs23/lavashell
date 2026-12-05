@@ -29,7 +29,7 @@ fn a_frame_measured_on_the_gpu_labels_every_pass_and_its_time_comes_back_for_its
     };
     let frame = FrameId::numbered(0);
     screen.painter.record_gpu_timings(
-        SURFACE,
+        surface()?,
         &Ok(PassTimings {
             drawn: frame,
             finished: vec![FrameTimings {
@@ -42,7 +42,10 @@ fn a_frame_measured_on_the_gpu_labels_every_pass_and_its_time_comes_back_for_its
         sequence: 1,
         elapsed,
     };
-    assert_eq!(screen.painter.take_gpu_frame_time(SURFACE), Some(measured));
+    assert_eq!(
+        screen.painter.take_gpu_frame_time(surface()?),
+        Some(measured)
+    );
     Ok(())
 }
 

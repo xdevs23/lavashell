@@ -21,7 +21,7 @@ fn squares(count: State<usize>) -> View {
 }
 
 fn commands(sink: &TestSink) -> Vec<DrawCommand> {
-    (sink.tree.at(Duration::ZERO).leaf_commands())
+    (sink.tree.snapshot().at(Duration::ZERO).leaf_commands())
         .cloned()
         .collect()
 }

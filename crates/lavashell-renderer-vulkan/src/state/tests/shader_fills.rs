@@ -69,14 +69,14 @@ fn tinted_card(id: ShaderFillId, [red, green, blue]: [f64; 3]) -> Result<SceneSn
             parameters: vec![red, green, blue],
         },
     };
-    Ok(SceneTree::with_leaf([card])?.snapshot())
+    Ok(tree_with_leaf([card])?.snapshot())
 }
 
 fn attached_state(registered: &Store) -> Result<RendererState<NoControl>, TestError> {
     let mut state =
         RendererState::new(&HeadlessPresentation::with_surfaces(), registered, &setup())?;
     state.attach(Attach {
-        surface: SURFACE,
+        surface: surface()?,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
@@ -102,7 +102,7 @@ fn a_renderer_draws_a_shader_fill_of_the_app_and_redraws_it_with_new_parameters(
     let surface_state = SurfaceState::default();
     for (sequence, tint) in [(1, [0.25, 0.5, 0.75]), (2, [0.75, 0.25, 0.5])] {
         let card = tinted_card(TINTED, tint)?;
-        let drawn = state.draw(SURFACE, frame(sequence, &surface_state), &card)?;
+        let drawn = state.draw(surface()?, frame(sequence, &surface_state), &card)?;
         assert_eq!(drawn.outcome, FrameOutcome::Shown);
         assert_eq!(drawn.draw_failures.total(), 0);
         assert_tinted(&captured.last()?, tint);
@@ -116,7 +116,7 @@ fn a_renderer_counts_a_shader_fill_no_shader_registered_and_leaves_it_out() -> R
     let mut state = attached_state(&registered_with_tint(TINT))?;
     let surface_state = SurfaceState::default();
     let unregistered = tinted_card(ShaderFillId(4), [0.25, 0.5, 0.75])?;
-    let drawn = state.draw(SURFACE, frame(1, &surface_state), &unregistered)?;
+    let drawn = state.draw(surface()?, frame(1, &surface_state), &unregistered)?;
     assert_eq!(drawn.outcome, FrameOutcome::Shown);
     assert_eq!(
         drawn

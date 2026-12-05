@@ -944,9 +944,11 @@
           "lavashell-draw",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-platform-native-window",
           "lavashell-renderer",
           "lavashell-store",
+          "lavashell-test-fixtures",
           "raw-window-handle",
           "tempfile",
           "thiserror"
@@ -1021,8 +1023,11 @@
         "version": "0.1.0",
         "dependencies": [
           "futures-lite",
+          "icu_locale_core",
           "lavashell-core",
           "lavashell-draw",
+          "lavashell-ids",
+          "postcard",
           "tempfile",
           "thiserror",
           "zbus"
@@ -2029,7 +2034,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "d22d6002ee570ba9dbdfacef40995d4b94bce3bbc6cfca178858ff6e60bee3dc"
+      "registry": "d88f2f2881dd372837cd7404dd04e64289b93ce4649cc3f990877904d7581f61"
     }
   }
 }

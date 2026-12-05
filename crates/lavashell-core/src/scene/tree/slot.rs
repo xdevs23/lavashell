@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Namespaces, NodeKey, Presence, PresenceMap, SceneTree};
+use super::{Namespaces, NodeKey, Presence, PresenceMap};
 use crate::animation::{Animatable, Playing};
 use crate::geometry::{Axis, Point};
 use crate::scene::{Affine, fade_of_opacity};
@@ -249,13 +249,6 @@ impl From<GroupValues> for Group {
             opacity: Slot::Value(values.opacity),
             clip: values.clip.map(Slot::Value),
         }
-    }
-}
-
-impl SceneTree {
-    #[must_use]
-    pub fn next_change(&self, now: Duration) -> Option<Duration> {
-        self.namespaces.next_change(&self.moving, now)
     }
 }
 

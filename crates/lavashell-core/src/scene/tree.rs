@@ -37,7 +37,7 @@ pub use snapshot::SceneSnapshot;
 use crate::geometry::Rect;
 use crate::retained::{Footprint, UnbalancedRestore};
 use crate::scene::DrawCommand;
-use lavashell_ids::{IdCounter, IdsExhausted, UniqueId};
+use lavashell_ids::UniqueId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use trie::Trie;
@@ -185,18 +185,15 @@ struct Namespaces(BTreeMap<NamespaceId, Namespace>);
 pub struct SceneTree {
     id: TreeId,
     namespaces: Namespaces,
-    namespace_ids: IdCounter,
     placements: u64,
     moving: Arc<BTreeSet<NodeKey>>,
 }
 
 impl Default for SceneTree {
     fn default() -> Self {
-        let (_issued_as_the_root, namespace_ids) = IdCounter::issue_first();
         Self {
             id: TreeId(UniqueId::new()),
             namespaces: Namespaces(BTreeMap::from([(Self::ROOT, Namespace::default())])),
-            namespace_ids,
             placements: 0,
             moving: Arc::default(),
         }
@@ -206,27 +203,8 @@ impl Default for SceneTree {
 impl SceneTree {
     pub const ROOT: NamespaceId = NamespaceId(0);
 
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.namespaces.is_empty()
-    }
-
     pub(crate) fn len(&self) -> usize {
         self.namespaces.len()
-    }
-
-    pub const LEAF: NodeKey = NodeKey::new(Self::ROOT, SceneNodeId(1));
-
-    pub fn with_leaf(commands: impl Into<Arc<[DrawCommand]>>) -> Result<Self, ApplyError> {
-        let mut tree = Self::default();
-        let packet = Packet::new(commands.into())?;
-        tree.attach(
-            Self::LEAF,
-            None,
-            0,
-            StoredKind::Leaf(Content::Packet(packet)),
-        )?;
-        Ok(tree)
     }
 
     pub(crate) fn children(
@@ -243,12 +221,6 @@ impl SceneTree {
 
     pub(crate) fn packet(&self, key: NodeKey) -> Option<&Packet> {
         self.namespaces.packet(key)
-    }
-
-    pub fn create_namespace(&mut self) -> Result<NamespaceId, IdsExhausted> {
-        let id = NamespaceId(self.namespace_ids.next_id()?);
-        let _replaced_in_namespaces = self.namespaces.0.insert(id, Namespace::default());
-        Ok(id)
     }
 }
 
@@ -302,12 +274,4 @@ impl Namespaces {
             StoredKind::Leaf(Content::Graft(_)) | StoredKind::Group { .. } => None,
         }
     }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn show_all(
-    tree: &mut SceneTree,
-    changes: impl IntoIterator<Item = Change>,
-) -> Result<(), ApplyError> {
-    (changes.into_iter()).try_for_each(|change| tree.apply_change(SceneTree::ROOT, change))
 }

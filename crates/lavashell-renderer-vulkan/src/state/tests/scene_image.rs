@@ -88,7 +88,7 @@ fn drawn_over_red_scenes(
     .map_err(StartError::into_state)?;
     let captured = capturing(&mut state, &registered())?;
     state.attach(Attach {
-        surface: SURFACE,
+        surface: surface()?,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
@@ -109,7 +109,7 @@ fn drawn_over_red_scenes(
     };
     let reported: ReportedFrames = (1..=3)
         .map(|sequence| {
-            let drawn = state.draw(SURFACE, scaled_frame(sequence), snapshot)?;
+            let drawn = state.draw(surface()?, scaled_frame(sequence), snapshot)?;
             Ok((drawn.outcome, drawn.scene_generation))
         })
         .collect::<Result<_, TestError>>()?;

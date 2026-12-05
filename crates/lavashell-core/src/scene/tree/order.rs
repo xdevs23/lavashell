@@ -57,13 +57,6 @@ pub struct Presented<'a> {
     pub now: Duration,
 }
 
-impl SceneTree {
-    #[must_use]
-    pub fn at(&self, now: Duration) -> Presented<'_> {
-        self.namespaces.at(now)
-    }
-}
-
 impl Namespaces {
     pub(super) fn at(&self, now: Duration) -> Presented<'_> {
         Presented {

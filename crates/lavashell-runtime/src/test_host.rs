@@ -30,6 +30,7 @@ use lavashell_core::ui::Ui;
 use lavashell_core::units::{Density, Dp, DpExt};
 use lavashell_core::view::frame_into;
 use lavashell_core::view::{InputEvent, TextMeasurer, View};
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::{
     Attach, Capability, CommitOutcome, Connection, CreateRefusal, HostFacts, NoControl, OutputId,
     Platform, PlatformEvent, PlatformLinks, PlatformRequest, PresentFrame, RendererSetup,
@@ -39,7 +40,7 @@ use lavashell_platform::{
 use lavashell_renderer::{
     DamageMode, FrameTiming, PacketCaching, SystemFonts, create_unregistered_fonts,
 };
-use lavashell_test_fixtures::{FrameFailure, RecordedScene, WithoutFailures};
+use lavashell_test_fixtures::{FrameFailure, RecordedScene, WithoutFailures, issued_surface_id};
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
 use std::convert::{self, Infallible};
@@ -308,6 +309,8 @@ pub(crate) enum StandInError {
     MessageRefused(#[from] view_messages::Error),
     #[error("the views do not receive the platform facts of the script anymore")]
     FactsRefused(#[from] platform_facts::Error),
+    #[error("the surface ids ran out")]
+    SurfaceIds(#[from] IdsExhausted),
 }
 
 type Script = Box<dyn FnOnce(Wire) -> Result<(), StandInError> + Send>;
@@ -421,7 +424,7 @@ impl Wire {
 
     pub(crate) fn end_marker(&self) -> Result<(), StandInError> {
         self.timing(TimingEvent::Discarded {
-            surface: SurfaceId::numbered(0),
+            surface: issued_surface_id(0)?,
             frame: FrameTime::default(),
         })
     }

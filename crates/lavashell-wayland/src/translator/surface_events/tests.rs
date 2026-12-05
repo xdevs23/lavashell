@@ -8,8 +8,7 @@ use lavashell_core::panel::{
 };
 use lavashell_core::units::DpExt;
 use lavashell_platform::{PlatformEvent, PlatformRequest, SurfaceRequest};
-
-const PANEL: SurfaceId = SurfaceId::numbered(1);
+use lavashell_test_fixtures::issued_surface_id;
 
 fn pill() -> Result<PanelGeometry, TestError> {
     let layout = LayerLayout {
@@ -24,11 +23,12 @@ fn pill() -> Result<PanelGeometry, TestError> {
 
 fn sync_done(
     served: &mut ServedTranslator,
+    panel: SurfaceId,
     geometry: PanelGeometry,
 ) -> Result<Vec<(SurfaceId, SurfaceEvent)>, TestError> {
     let translator = &mut served.translator;
     let sync = || PanelSync {
-        surface: PANEL,
+        surface: panel,
         geometry,
     };
     let (connection, qh) = (translator.connection.clone(), translator.qh.clone());
@@ -53,20 +53,22 @@ fn sync_done(
 #[test]
 fn the_end_of_a_roundtrip_after_a_committed_layout_reports_the_layout_applied()
 -> Result<(), TestError> {
+    let panel = issued_surface_id(1)?;
     let mut served = ServedTranslator::connect()?;
-    served.open_window(PANEL)?;
+    served.open_window(panel)?;
     let applied = SurfaceEvent::PanelApplied(pill()?);
-    assert_eq!(sync_done(&mut served, pill()?)?, [(PANEL, applied)]);
+    assert_eq!(sync_done(&mut served, panel, pill()?)?, [(panel, applied)]);
     Ok(())
 }
 
 #[test]
 fn the_end_of_a_roundtrip_for_a_retired_surface_reports_nothing() -> Result<(), TestError> {
+    let panel = issued_surface_id(1)?;
     let mut served = ServedTranslator::connect()?;
-    served.open_window(PANEL)?;
-    let destroy = PlatformRequest::Surface(SurfaceRequest::Destroy(PANEL));
+    served.open_window(panel)?;
+    let destroy = PlatformRequest::Surface(SurfaceRequest::Destroy(panel));
     served.translator.execute(destroy)?;
     let _destroy_reports_are_not_under_test = served.view.take_arrived()?;
-    assert_eq!(sync_done(&mut served, pill()?)?, []);
+    assert_eq!(sync_done(&mut served, panel, pill()?)?, []);
     Ok(())
 }

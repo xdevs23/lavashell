@@ -49,7 +49,7 @@ fn a_cursor_that_changes_under_a_resting_pointer_is_requested_once_after_the_nex
     let cursor = State::new(Cursor::Text);
     let mut views = views_showing(&cursor)?;
     let _requests_of_the_first_frame = views.requests.take_arrived()?;
-    let entered = requested_cursors(&views.step([pointer_enters(WINDOW)])?);
+    let entered = requested_cursors(&views.step([pointer_enters(window_surface()?)])?);
     assert_eq!(entered, [Cursor::Text]);
     assert_eq!(cursors_after_frame(&mut views, 1)?, []);
     cursor.set(Cursor::Default);
@@ -66,7 +66,7 @@ fn a_frame_requests_no_cursor_for_a_pointer_that_never_entered_or_left_the_surfa
     cursor.set(Cursor::Default);
     assert_eq!(cursors_after_frame(&mut views, 1)?, []);
     let left = PlatformEvent::Device(DeviceEvent::PointerLeave { pointer: POINTER });
-    let _cursor_requested_on_entry = views.step([pointer_enters(WINDOW), left])?;
+    let _cursor_requested_on_entry = views.step([pointer_enters(window_surface()?), left])?;
     cursor.set(Cursor::Pointer);
     assert_eq!(cursors_after_frame(&mut views, 2)?, []);
     Ok(())

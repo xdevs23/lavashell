@@ -2,8 +2,8 @@
 use super::*;
 use crate::test_font::{probe_style_at, static_test_faces, test_font};
 use crate::text::{Shaper, TextConfiguration};
-use lavashell_core::protected_text::PrivateText;
 use lavashell_draw::{GlyphFaceId, GlyphPositioning, PrimitiveShape};
+use lavashell_test_fixtures::private_text;
 use std::collections::BTreeSet;
 
 const TEXT: &str = "HH";
@@ -43,9 +43,10 @@ fn inside(area: Rect) -> impl Fn((u32, u32)) -> bool {
 fn a_text_paints_its_glyphs_in_its_colour_inside_the_box_it_measures() -> Result<(), TestError> {
     let fonts = test_font()?;
     let style = probe_style_at(Sp::new(32.0));
-    let measured = Shaper::new(&fonts)?
-        .surface(super::SURFACE)
-        .measure(TEXT, &style, Dp::INFINITY);
+    let measured =
+        Shaper::new(&fonts)?
+            .surface(super::surface()?)
+            .measure(TEXT, &style, Dp::INFINITY);
     let placed = rect(4.0, 6.0, 70.0, measured.height.get());
     let mut screen = Screen::showing_text(&fonts, 80, 60)?;
     screen.paint_all(&tree([leaf(1, None, vec![text(placed, &style)])?])?)?;
@@ -126,7 +127,7 @@ fn every_face_of_a_weight_between_two_static_faces_stays_inside_the_box_its_text
         weight: FontWeight::try_new(450.0)?,
         ..probe_style_at(Sp::new(24.0))
     };
-    let measured = Shaper::new(&fonts)?.surface(super::SURFACE).measure(
+    let measured = Shaper::new(&fonts)?.surface(super::surface()?).measure(
         WRAPPABLE,
         &closer_to_the_lighter_face,
         Dp::INFINITY,
@@ -178,7 +179,7 @@ fn private_text_paints_like_ordinary_text_of_its_value() -> Result<(), TestError
         (static_test_faces()?, at_weight(550.0)?),
     ] {
         let private = DrawCommand::PrivateText {
-            text: PrivateText::of(TEXT, '*'),
+            text: private_text(TEXT, '*')?,
             rect: line,
             style: style.clone().into(),
         };

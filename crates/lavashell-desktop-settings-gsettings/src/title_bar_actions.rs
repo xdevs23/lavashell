@@ -8,7 +8,7 @@ use lavashell_error_chain::message_chain;
 use std::str::FromStr;
 use std::sync::Arc;
 
-const NAMESPACE: &str = "org.gnome.desktop.wm.preferences";
+pub(crate) const NAMESPACE: &str = "org.gnome.desktop.wm.preferences";
 
 #[derive(Debug, thiserror::Error)]
 #[error("the window manager setting {0:?} is not read")]

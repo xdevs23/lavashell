@@ -29,6 +29,6 @@ raw-window-handle.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-lavashell-core = { workspace = true, features = ["test-support"] }
-lavashell-renderer = { workspace = true, features = ["test-support"] }
+lavashell-ids.workspace = true
+lavashell-test-fixtures.workspace = true
 tempfile.workspace = true

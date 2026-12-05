@@ -274,9 +274,11 @@ fn mastering_display(metadata: HdrMetadata) -> Result<MasteringDisplay, DrawErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lavashell_renderer::test_surfaces::TestSurface;
 
-    const REQUESTED_SURFACE: TestSurface = TestSurface::new(800, 200);
+    const REQUESTED_SURFACE: PixelSize = PixelSize {
+        width: 800,
+        height: 200,
+    };
 
     fn capabilities(min_image_count: u32, max_image_count: u32) -> vk::SurfaceCapabilitiesKHR {
         vk::SurfaceCapabilitiesKHR {
@@ -337,7 +339,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            extent(&open, REQUESTED_SURFACE.pixel_size()),
+            extent(&open, REQUESTED_SURFACE),
             vk::Extent2D {
                 width: 640,
                 height: 200
@@ -351,7 +353,7 @@ mod tests {
             ..open
         };
         assert_eq!(
-            extent(&fixed, REQUESTED_SURFACE.pixel_size()),
+            extent(&fixed, REQUESTED_SURFACE),
             vk::Extent2D {
                 width: 320,
                 height: 240

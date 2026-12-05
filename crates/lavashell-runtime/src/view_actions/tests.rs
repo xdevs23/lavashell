@@ -3,6 +3,7 @@ use super::*;
 use crate::test_error::{TestError, TestResult};
 use crate::test_host::empty_view;
 use lavashell_platform::{WatchEvent, WatchRequest};
+use lavashell_test_fixtures::issued_surface_id;
 use std::cell::Cell;
 
 fn readable_source() -> Result<OwnedFd, TestError> {
@@ -29,107 +30,111 @@ fn unwatched(requests: &[WatchRequest]) -> Vec<WatchId> {
 }
 
 #[test]
-fn actions_queued_while_a_batch_runs_wait_for_the_next_batch() {
+fn actions_queued_while_a_batch_runs_wait_for_the_next_batch() -> TestResult {
+    let surface = issued_surface_id(3)?;
+    let other = issued_surface_id(4)?;
     let queue = ActionQueue::new(&Watches::default());
-    queue.open_surface(SurfaceId::numbered(3));
-    queue.open_surface(SurfaceId::numbered(4));
+    queue.open_surface(surface);
+    queue.open_surface(other);
     let actions = queue.view_actions();
     let again = actions.clone();
-    actions.dispatch(SurfaceId::numbered(3), move |_| {
-        again.dispatch(SurfaceId::numbered(4), |_| {});
+    actions.dispatch(surface, move |_| {
+        again.dispatch(other, |_| {});
     });
     let mut batch = queue.take_batch();
-    assert!(!queue.has_pending_for(SurfaceId::numbered(3)));
-    batch.run(SurfaceId::numbered(3), &mut empty_view());
-    assert!(queue.has_pending_for(SurfaceId::numbered(4)));
+    assert!(!queue.has_pending_for(surface));
+    batch.run(surface, &mut empty_view());
+    assert!(queue.has_pending_for(other));
     queue.requeue(batch);
-    assert!(!queue.has_pending_for(SurfaceId::numbered(3)));
+    assert!(!queue.has_pending_for(surface));
+    Ok(())
 }
 
 #[test]
-fn actions_that_did_not_run_go_before_actions_queued_during_the_batch() {
+fn actions_that_did_not_run_go_before_actions_queued_during_the_batch() -> TestResult {
+    let surface = issued_surface_id(3)?;
     let queue = ActionQueue::new(&Watches::default());
-    queue.open_surface(SurfaceId::numbered(3));
+    queue.open_surface(surface);
     let actions = queue.view_actions();
     let order = Rc::new(RefCell::new(Vec::new()));
     let record = |tag: char| {
         let order = order.clone();
         move |_: &mut View| order.borrow_mut().push(tag)
     };
-    actions.dispatch(SurfaceId::numbered(3), record('A'));
-    actions.dispatch(SurfaceId::numbered(3), record('B'));
+    actions.dispatch(surface, record('A'));
+    actions.dispatch(surface, record('B'));
     let batch = queue.take_batch();
-    actions.dispatch(SurfaceId::numbered(3), record('C'));
+    actions.dispatch(surface, record('C'));
     queue.requeue(batch);
-    queue
-        .take_batch()
-        .run(SurfaceId::numbered(3), &mut empty_view());
+    queue.take_batch().run(surface, &mut empty_view());
     assert_eq!(*order.borrow(), ['A', 'B', 'C']);
+    Ok(())
 }
 
 #[test]
 fn dispatch_after_close_is_dropped() -> TestResult {
+    let surface = issued_surface_id(3)?;
     let watches = Watches::default();
     let queue = ActionQueue::new(&watches);
-    queue.open_surface(SurfaceId::numbered(3));
+    queue.open_surface(surface);
     let actions = queue.view_actions();
     let held = Rc::new(());
     let captured = held.clone();
-    actions.dispatch_when_readable(readable_source()?, SurfaceId::numbered(3), move |_| {
+    actions.dispatch_when_readable(readable_source()?, surface, move |_| {
         drop(captured);
     })?;
     let ids = watched(&watches.take_requests());
     queue.close();
     assert_eq!(Rc::strong_count(&held), 1);
-    actions.dispatch(SurfaceId::numbered(3), |_| {});
-    actions.dispatch_when_readable(readable_source()?, SurfaceId::numbered(3), |_| {})?;
+    actions.dispatch(surface, |_| {});
+    actions.dispatch_when_readable(readable_source()?, surface, |_| {})?;
     watches.handle(WatchEvent::Ready(ids[0]));
-    assert!(!queue.has_pending_for(SurfaceId::numbered(3)));
+    assert!(!queue.has_pending_for(surface));
     assert_eq!(watched(&watches.take_requests()), []);
     Ok(())
 }
 
 #[test]
 fn queues_a_watched_action_once_its_descriptor_is_readable() -> TestResult {
+    let surface = issued_surface_id(3)?;
     let watches = Watches::default();
     let queue = ActionQueue::new(&watches);
-    queue.open_surface(SurfaceId::numbered(3));
+    queue.open_surface(surface);
     let ran = Rc::new(Cell::new(0));
     let counter = ran.clone();
-    queue.view_actions().dispatch_when_readable(
-        readable_source()?,
-        SurfaceId::numbered(3),
-        move |_| {
+    queue
+        .view_actions()
+        .dispatch_when_readable(readable_source()?, surface, move |_| {
             counter.set(counter.get() + 1);
-        },
-    )?;
+        })?;
     let ids = watched(&watches.take_requests());
     assert_eq!(ids.len(), 1);
-    assert!(!queue.has_pending_for(SurfaceId::numbered(3)));
+    assert!(!queue.has_pending_for(surface));
     for id in ids.iter().chain(&ids) {
         watches.handle(WatchEvent::Ready(*id));
     }
     let mut batch = queue.take_batch();
-    batch.run(SurfaceId::numbered(3), &mut empty_view());
+    batch.run(surface, &mut empty_view());
     queue.requeue(batch);
     assert_eq!(ran.get(), 1);
-    assert!(!queue.has_pending_for(SurfaceId::numbered(3)));
+    assert!(!queue.has_pending_for(surface));
     assert_eq!(unwatched(&watches.take_requests()), ids);
     Ok(())
 }
 
 #[test]
-fn actions_for_a_surface_that_never_opened_are_dropped() {
+fn actions_for_a_surface_that_never_opened_are_dropped() -> TestResult {
+    let surface = issued_surface_id(3)?;
     let queue = ActionQueue::new(&Watches::default());
-    queue
-        .view_actions()
-        .dispatch(SurfaceId::numbered(3), |_| {});
-    assert!(!queue.has_pending_for(SurfaceId::numbered(3)));
+    queue.view_actions().dispatch(surface, |_| {});
+    assert!(!queue.has_pending_for(surface));
+    Ok(())
 }
 
 #[test]
 fn forgetting_a_surface_drops_the_actions_and_watches_for_it() -> TestResult {
-    let (forgotten, open) = (SurfaceId::numbered(3), SurfaceId::numbered(4));
+    let forgotten = issued_surface_id(3)?;
+    let open = issued_surface_id(4)?;
     let watches = Watches::default();
     let queue = ActionQueue::new(&watches);
     queue.open_surface(forgotten);

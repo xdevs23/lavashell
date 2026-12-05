@@ -67,7 +67,7 @@ fn radial_gradient_strokes_on_a_rounded_card_and_a_polygon_draw_like_the_referen
     frame_into(
         &mut view,
         window.viewport,
-        &mut shaper.surface(SURFACE),
+        &mut shaper.surface(surface()?),
         &mut builder,
     )
     .without_failures()?;
@@ -79,7 +79,7 @@ fn radial_gradient_strokes_on_a_rounded_card_and_a_polygon_draw_like_the_referen
     )?;
     let captured = capturing(&mut state, &registered())?;
     state.attach(Attach {
-        surface: SURFACE,
+        surface: surface()?,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
@@ -91,7 +91,7 @@ fn radial_gradient_strokes_on_a_rounded_card_and_a_polygon_draw_like_the_referen
         scaled_viewport: window,
         ..frame(1, &surface_state)
     };
-    let drawn = state.draw(SURFACE, present, &snapshot)?;
+    let drawn = state.draw(surface()?, present, &snapshot)?;
     assert_eq!(drawn.outcome, FrameOutcome::Shown);
     assert_eq!(drawn.draw_failures.total(), 0, "{:?}", drawn.draw_failures);
     let working = captured.last()?;

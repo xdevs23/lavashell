@@ -6,14 +6,16 @@ use crate::test_error::TestError;
 use crate::test_pixels::{
     BINARY16_ROUNDING_BELOW_TWO, assert_near, premultiplied, within_binary16_rounding,
 };
-use crate::test_scenes::{CARD, LIGHT, commands, insert};
+use crate::test_scenes::{CARD, LIGHT, commands};
 use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::{Change, Content, GroupValues, Node, Packet, SceneTree};
 use lavashell_core::shape::{Corners, RoundedRect as SceneRoundedRect};
 use lavashell_core::view::frame_into;
 use lavashell_draw::{CanvasBackend, OutputColorSpace, ProgramLayer, WorkingPixel};
 use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
-use lavashell_test_fixtures::{NoText, WithoutFailures, show_all};
+use lavashell_ids::IdsExhausted;
+use lavashell_test_fixtures::insert;
+use lavashell_test_fixtures::{NoText, WithoutFailures, issued_surface_id, show_all};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -36,7 +38,9 @@ mod silhouette;
 mod source_filter;
 mod text;
 
-const SURFACE: SurfaceId = SurfaceId::numbered(7);
+fn surface() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(7)
+}
 
 struct Screen {
     painter: Painter,
@@ -78,7 +82,11 @@ impl Screen {
         let mut registered = Store::default();
         crate::register::register(&mut registered);
         register(&mut registered)?;
-        let painter = Painter::new(&registered, fonts, crate::test_surfaces::grayscale_text())?;
+        let painter = Painter::new(
+            &registered,
+            fonts,
+            crate::text::TextConfiguration::QUARTER_PIXEL,
+        )?;
         let programs = ProgramLayer::registered_in(&registered)?;
         Ok(Self {
             painter,
@@ -96,9 +104,10 @@ impl Screen {
     }
 
     fn paint(&mut self, tree: &SceneTree, damage: Option<Rect>) -> Result<(), TestError> {
+        let snapshot = tree.snapshot();
         let frame = SurfaceFrame {
-            surface: SURFACE,
-            tree: tree.at(Duration::ZERO),
+            surface: surface()?,
+            tree: snapshot.at(Duration::ZERO),
             extent: self.target.extent(),
             dp_to_output: self.dp_to_output,
             damage,

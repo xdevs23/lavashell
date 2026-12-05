@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    Host, MAIN_SCREEN, SURFACE, SURFACE_2, Sent, added_on, create, create_on, laid_out, served,
-    showing_on, shown, timeline_host, touched_on_seat, two_pixels_per_dp, window,
+    Host, MAIN_SCREEN, Sent, added_on, create, create_on, first_surface, laid_out, second_surface,
+    served, showing_on, shown, timeline_host, touched_on_seat, two_pixels_per_dp, window,
 };
 use crate::host::host_window::HostWindow;
 use crate::host::{AospError, AospHostError, HostMessage, ScreenMessage};
@@ -17,6 +17,7 @@ use lavashell_platform::{
     CreateRefusal, DeviceEvent, InputSerial, OutputEvent, OutputId, PlatformRequest, SurfaceEvent,
     SurfaceRequest,
 };
+use lavashell_test_fixtures::issued_surface_id;
 use std::collections::BTreeSet;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -56,7 +57,7 @@ fn car_showing(car: OutputId, surface: SurfaceId) -> Result<Vec<Sent>, TestError
 fn show_on_added_car(host: &mut Host) -> Result<OutputId, TestError> {
     let car = host.add_screen(car_display()?)?;
     host.on_screen(car, car_window_created())?;
-    host.execute(create_on(SURFACE_2, car))?;
+    host.execute(create_on(second_surface()?, car))?;
     Ok(car)
 }
 
@@ -94,7 +95,7 @@ fn an_added_screen_shows_a_requested_surface_with_the_display_facts_of_that_scre
     let mut host = shown()?;
     let car = show_on_added_car(&mut host)?;
     let mut sent = car_added(car);
-    sent.extend(car_showing(car, SURFACE_2)?);
+    sent.extend(car_showing(car, second_surface()?)?);
     assert_eq!(host.sent()?, sent);
     Ok(())
 }
@@ -104,7 +105,7 @@ fn a_request_for_a_screen_just_added_runs_before_the_host_handles_the_added_scre
 -> Result<(), TestError> {
     let mut host = shown()?;
     let car = (host.added.add(car_display()?)).map_err(AospHostError::NumberScreen)?;
-    host.execute(create_on(SURFACE_2, car))?;
+    host.execute(create_on(second_surface()?, car))?;
     assert_eq!(host.sent()?, car_added(car));
     host.handle(HostMessage::ScreensAdded)?;
     assert_eq!(host.sent()?, []);
@@ -115,12 +116,15 @@ fn a_request_for_a_screen_just_added_runs_before_the_host_handles_the_added_scre
 fn a_surface_requested_on_a_screen_the_host_does_not_have_is_refused_as_an_unknown_output()
 -> Result<(), TestError> {
     let mut host = shown()?;
-    host.execute(create_on(SURFACE_2, UNKNOWN))?;
+    host.execute(create_on(second_surface()?, UNKNOWN))?;
     let refusal = CreateRefusal::UnknownOutput(UNKNOWN);
-    assert_eq!(host.sent()?, [Sent::CreateRefused(SURFACE_2, refusal)]);
-    host.execute(SurfaceRequest::Destroy(SURFACE_2))?;
+    assert_eq!(
+        host.sent()?,
+        [Sent::CreateRefused(second_surface()?, refusal)]
+    );
+    host.execute(SurfaceRequest::Destroy(second_surface()?))?;
     host.frame()?;
-    assert_eq!(host.sent()?, [Sent::DisplayReady(SURFACE)]);
+    assert_eq!(host.sent()?, [Sent::DisplayReady(first_surface()?)]);
     Ok(())
 }
 
@@ -128,18 +132,21 @@ fn a_surface_requested_on_a_screen_the_host_does_not_have_is_refused_as_an_unkno
 fn a_surface_refused_on_one_screen_leaves_the_surface_of_every_other_screen_shown()
 -> Result<(), TestError> {
     let (mut host, car) = shown_on_both_screens()?;
-    let again = SurfaceId::numbered(3);
+    let again = issued_surface_id(3)?;
     host.execute(create_on(again, car))?;
     let refusal = CreateRefusal::OutputOccupied {
         output: car,
-        shown: SURFACE_2,
+        shown: second_surface()?,
     };
     assert_eq!(host.sent()?, [Sent::CreateRefused(again, refusal)]);
     host.request(PlatformRequest::FrameDemand(again, FrameDemand::Wanted))?;
     host.execute(SurfaceRequest::Destroy(again))?;
     host.on_screen(car, ScreenMessage::DisplayReady)?;
     host.frame()?;
-    let ready = [Sent::DisplayReady(SURFACE_2), Sent::DisplayReady(SURFACE)];
+    let ready = [
+        Sent::DisplayReady(second_surface()?),
+        Sent::DisplayReady(first_surface()?),
+    ];
     assert_eq!(host.sent()?, ready);
     Ok(())
 }
@@ -148,18 +155,18 @@ fn a_surface_refused_on_one_screen_leaves_the_surface_of_every_other_screen_show
 fn closing_a_surface_allows_a_new_surface_only_on_the_screen_that_showed_it()
 -> Result<(), TestError> {
     let (mut host, car) = shown_on_both_screens()?;
-    host.execute(SurfaceRequest::Destroy(SURFACE_2))?;
-    host.execute(SurfaceRequest::Release(SURFACE_2))?;
-    let again = SurfaceId::numbered(3);
+    host.execute(SurfaceRequest::Destroy(second_surface()?))?;
+    host.execute(SurfaceRequest::Release(second_surface()?))?;
+    let again = issued_surface_id(3)?;
     host.execute(create_on(again, car))?;
-    let mut sent = vec![Sent::Detach(SURFACE_2)];
+    let mut sent = vec![Sent::Detach(second_surface()?)];
     sent.extend(car_showing(car, again)?);
     assert_eq!(host.sent()?, sent);
-    let beside_main = SurfaceId::numbered(4);
+    let beside_main = issued_surface_id(4)?;
     host.execute(create(beside_main))?;
     let refusal = CreateRefusal::OutputOccupied {
         output: MAIN_SCREEN,
-        shown: SURFACE,
+        shown: first_surface()?,
     };
     assert_eq!(host.sent()?, [Sent::CreateRefused(beside_main, refusal)]);
     Ok(())
@@ -172,8 +179,8 @@ fn a_touch_goes_to_the_surface_on_the_screen_that_received_it() -> Result<(), Te
     host.motion_on(car, touch())?;
     host.motion(touch())?;
     let touched = [
-        touch_down_on(SURFACE_2, 0, 4.0, 2.0),
-        touch_down_on(SURFACE, 1, 8.0, 4.0),
+        touch_down_on(second_surface()?, 0, 4.0, 2.0),
+        touch_down_on(first_surface()?, 1, 8.0, 4.0),
     ];
     assert_eq!(host.sent()?, touched);
     Ok(())
@@ -212,8 +219,10 @@ fn button_presses_on_two_screens_are_reported_with_different_serials() -> Result
 #[test]
 fn a_display_frame_makes_ready_only_the_surface_that_requested_it() -> Result<(), TestError> {
     let (mut host, _car) = shown_on_both_screens()?;
-    host.handle(HostMessage::DisplayFrame(BTreeSet::from([SURFACE])))?;
-    assert_eq!(host.sent()?, [Sent::DisplayReady(SURFACE)]);
+    host.handle(HostMessage::DisplayFrame(BTreeSet::from(
+        [first_surface()?],
+    )))?;
+    assert_eq!(host.sent()?, [Sent::DisplayReady(first_surface()?)]);
     Ok(())
 }
 
@@ -222,7 +231,7 @@ fn a_frame_on_the_timeline_makes_only_the_surface_of_the_main_screen_ready() -> 
 {
     let (mut host, _car) = shown_on_both_screens()?;
     host.frame()?;
-    assert_eq!(host.sent()?, [Sent::DisplayReady(SURFACE)]);
+    assert_eq!(host.sent()?, [Sent::DisplayReady(first_surface()?)]);
     Ok(())
 }
 
@@ -231,7 +240,7 @@ fn a_screen_makes_its_own_surface_ready_without_the_display_of_the_main_screen()
 -> Result<(), TestError> {
     let (mut host, car) = shown_on_both_screens()?;
     host.on_screen(car, ScreenMessage::DisplayReady)?;
-    assert_eq!(host.sent()?, [Sent::DisplayReady(SURFACE_2)]);
+    assert_eq!(host.sent()?, [Sent::DisplayReady(second_surface()?)]);
     Ok(())
 }
 
@@ -246,7 +255,10 @@ fn each_added_screen_is_an_output_and_its_surface_follows_the_timer_of_its_own_w
     main.surface_created(window(&DisplaySurface::new(SIDE, SIDE)));
     let car_window = window(&DisplaySurface::new(SIDE, SIDE / 2));
     car.app_timed_surface_created(car_window, due_times, |_| {});
-    let requested = [create(SURFACE), create_on(SURFACE_2, car.output())];
+    let requested = [
+        create(first_surface()?),
+        create_on(second_surface()?, car.output()),
+    ];
     let sent = served(host, requested.map(PlatformRequest::Surface))?.sent;
     let added = (sent.iter())
         .filter(|sent| matches!(sent, Sent::Output(OutputEvent::Added(_))))
@@ -257,7 +269,7 @@ fn each_added_screen_is_an_output_and_its_surface_follows_the_timer_of_its_own_w
     let timed = (sent.iter())
         .filter(|sent| matches!(sent, Sent::TimedBy(_, FrameTimer::App(_))))
         .collect::<Vec<_>>();
-    let timed_by_the_app = Sent::TimedBy(SURFACE_2, FrameTimer::App(due_times));
+    let timed_by_the_app = Sent::TimedBy(second_surface()?, FrameTimer::App(due_times));
     assert_eq!(timed, [&timed_by_the_app]);
     Ok(())
 }
@@ -268,8 +280,8 @@ fn a_removed_screen_reports_that_its_surface_left_and_closed_and_that_the_output
     let (mut host, car) = shown_on_both_screens()?;
     host.handle(HostMessage::ScreenRemoved(car))?;
     let removal = [
-        Sent::Output(OutputEvent::Left(car, SURFACE_2)),
-        Sent::Surface(SURFACE_2, SurfaceEvent::Closed),
+        Sent::Output(OutputEvent::Left(car, second_surface()?)),
+        Sent::Surface(second_surface()?, SurfaceEvent::Closed),
         Sent::Output(OutputEvent::Removed(car)),
     ];
     assert_eq!(host.sent()?, removal);
@@ -282,19 +294,19 @@ fn the_surface_of_a_removed_screen_closes_like_any_other_and_then_the_screen_is_
     let (mut host, car) = shown_on_both_screens()?;
     host.handle(HostMessage::ScreenRemoved(car))?;
     let _removal_reported = host.sent()?;
-    let again = SurfaceId::numbered(3);
+    let again = issued_surface_id(3)?;
     host.execute(create_on(again, car))?;
     let refusal = CreateRefusal::UnknownOutput(car);
     assert_eq!(host.sent()?, [Sent::CreateRefused(again, refusal)]);
-    host.execute(SurfaceRequest::Destroy(SURFACE_2))?;
-    host.execute(SurfaceRequest::Release(SURFACE_2))?;
-    assert_eq!(host.sent()?, [Sent::Detach(SURFACE_2)]);
+    host.execute(SurfaceRequest::Destroy(second_surface()?))?;
+    host.execute(SurfaceRequest::Release(second_surface()?))?;
+    assert_eq!(host.sent()?, [Sent::Detach(second_surface()?)]);
     assert!(matches!(
         host.handle(HostMessage::ScreenRemoved(car)),
         Err(AospError::NoScreen(missing)) if missing == car
     ));
-    host.execute(SurfaceRequest::Destroy(SURFACE))?;
-    assert_eq!(host.sent()?, [Sent::Detach(SURFACE)]);
+    host.execute(SurfaceRequest::Destroy(first_surface()?))?;
+    assert_eq!(host.sent()?, [Sent::Detach(first_surface()?)]);
     Ok(())
 }
 
@@ -305,8 +317,8 @@ fn a_destroy_waiting_while_its_screen_is_removed_returns_after_the_release() -> 
     let (retired, waiter) = mpsc::sync_channel(1);
     host.on_screen(car, ScreenMessage::SurfaceDestroyed(retired))?;
     host.handle(HostMessage::ScreenRemoved(car))?;
-    host.execute(SurfaceRequest::Destroy(SURFACE_2))?;
-    host.execute(SurfaceRequest::Release(SURFACE_2))?;
+    host.execute(SurfaceRequest::Destroy(second_surface()?))?;
+    host.execute(SurfaceRequest::Release(second_surface()?))?;
     assert!(host.destroy_returned(&waiter));
     Ok(())
 }
@@ -317,21 +329,24 @@ fn a_surface_released_while_its_window_is_lost_closes_after_its_screen_is_remove
     let (mut host, car) = shown_on_both_screens()?;
     let (retired, waiter) = mpsc::sync_channel(1);
     host.on_screen(car, ScreenMessage::SurfaceDestroyed(retired))?;
-    host.execute(SurfaceRequest::DetachWindow(SURFACE_2))?;
-    host.execute(SurfaceRequest::Release(SURFACE_2))?;
+    host.execute(SurfaceRequest::DetachWindow(second_surface()?))?;
+    host.execute(SurfaceRequest::Release(second_surface()?))?;
     host.handle(HostMessage::ScreenRemoved(car))?;
     let lost_and_removed = [
-        Sent::Surface(SURFACE_2, SurfaceEvent::WindowLost),
-        Sent::Detach(SURFACE_2),
-        Sent::Surface(SURFACE_2, SurfaceEvent::Closed),
+        Sent::Surface(second_surface()?, SurfaceEvent::WindowLost),
+        Sent::Detach(second_surface()?),
+        Sent::Surface(second_surface()?, SurfaceEvent::Closed),
         Sent::Output(OutputEvent::Removed(car)),
     ];
     assert_eq!(host.sent()?, lost_and_removed);
-    host.execute(SurfaceRequest::Destroy(SURFACE_2))?;
-    host.execute(SurfaceRequest::Release(SURFACE_2))?;
-    let second = host.execute(SurfaceRequest::Release(SURFACE_2));
-    assert!(matches!(second, Err(AospError::UnknownSurface(SURFACE_2))));
-    assert_eq!(host.sent()?, [Sent::Detach(SURFACE_2)]);
+    host.execute(SurfaceRequest::Destroy(second_surface()?))?;
+    host.execute(SurfaceRequest::Release(second_surface()?))?;
+    let second = host.execute(SurfaceRequest::Release(second_surface()?));
+    assert!(matches!(
+        second,
+        Err(AospError::UnknownSurface(unknown)) if unknown == second_surface()?
+    ));
+    assert_eq!(host.sent()?, [Sent::Detach(second_surface()?)]);
     assert!(host.destroy_returned(&waiter));
     Ok(())
 }

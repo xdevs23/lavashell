@@ -66,10 +66,10 @@ impl FocusScreen {
         self.view.focus_requests()
     }
 
-    pub fn focused(&self) -> Option<&'static str> {
+    pub fn focused(&self) -> Option<crate::ui::NodeTag> {
         let focus = self.view.focus()?;
         let node = self.view.nodes.iter().find(|node| node.id == focus)?;
-        node.tag.as_ref()?.get::<&'static str>().copied()
+        node.tag.clone()
     }
 
     pub fn ids_of(&self, tag: &'static str) -> Vec<NodeId> {

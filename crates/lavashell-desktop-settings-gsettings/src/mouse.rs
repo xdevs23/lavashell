@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-const NAMESPACE: &str = "org.gnome.desktop.peripherals.mouse";
+pub(crate) const NAMESPACE: &str = "org.gnome.desktop.peripherals.mouse";
 
 #[derive(Debug, thiserror::Error)]
 #[error("the mouse setting {0:?} is not read")]

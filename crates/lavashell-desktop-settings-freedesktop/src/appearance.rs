@@ -9,7 +9,7 @@ use lavashell_error_chain::message_chain;
 use std::str::FromStr;
 use std::sync::Arc;
 
-const NAMESPACE: &str = "org.freedesktop.appearance";
+pub(crate) const NAMESPACE: &str = "org.freedesktop.appearance";
 
 #[derive(Debug, thiserror::Error)]
 #[error("the portal setting {0:?} is not read")]

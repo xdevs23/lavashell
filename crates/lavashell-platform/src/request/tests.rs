@@ -6,11 +6,19 @@ use accesskit::{NodeId, TreeId, TreeUpdate};
 use lavashell_actor::Closed;
 use lavashell_core::input_method::{FieldPresses, FieldText, SessionId, TextHints, TextSession};
 use lavashell_core::view::Cursor;
+use lavashell_ids::IdsExhausted;
+use lavashell_test_fixtures::issued_surface_id;
 
 const MOUSE: PointerDevice = PointerDevice(1);
 const PEN: PointerDevice = PointerDevice(2);
-const SURFACE: SurfaceId = SurfaceId::numbered(1);
-const OTHER: SurfaceId = SurfaceId::numbered(2);
+
+#[derive(Debug, thiserror::Error)]
+enum TestError {
+    #[error("the mailbox is closed")]
+    Closed(#[from] Closed),
+    #[error("no more surface ids could be issued")]
+    SurfaceIds(#[from] IdsExhausted),
+}
 
 fn set_cursor(pointer: PointerDevice, cursor: Cursor) -> PlatformRequest {
     PlatformRequest::Input(InputRequest::SetCursor(pointer, cursor))
@@ -105,43 +113,55 @@ fn a_cursor_after_another_request_keeps_its_place() -> Result<(), Closed> {
 }
 
 #[test]
-fn a_panel_keyboard_mode_replaces_the_waiting_mode_of_its_surface_only() -> Result<(), Closed> {
+fn a_panel_keyboard_mode_replaces_the_waiting_mode_of_its_surface_only() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
+    let other_surface = issued_surface_id(2)?;
     let requests = [
-        set_keyboard(SURFACE, KeyboardMode::OnDemand),
-        set_keyboard(OTHER, KeyboardMode::OnDemand),
-        set_keyboard(SURFACE, KeyboardMode::Off),
+        set_keyboard(surface, KeyboardMode::OnDemand),
+        set_keyboard(other_surface, KeyboardMode::OnDemand),
+        set_keyboard(surface, KeyboardMode::Off),
     ];
     let taken: Vec<_> = merged(requests)?.iter().map(panel_request).collect();
     let expected = [
-        Some(PanelRequest::SetKeyboard(OTHER, KeyboardMode::OnDemand)),
-        Some(PanelRequest::SetKeyboard(SURFACE, KeyboardMode::Off)),
+        Some(PanelRequest::SetKeyboard(
+            other_surface,
+            KeyboardMode::OnDemand,
+        )),
+        Some(PanelRequest::SetKeyboard(surface, KeyboardMode::Off)),
     ];
     assert_eq!(taken, expected);
     Ok(())
 }
 
 #[test]
-fn an_accessibility_tree_replaces_the_waiting_tree_of_its_surface_only() -> Result<(), Closed> {
+fn an_accessibility_tree_replaces_the_waiting_tree_of_its_surface_only() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
+    let other_surface = issued_surface_id(2)?;
     let requests = [
-        publish(SURFACE, 10),
-        publish(OTHER, 20),
-        publish(SURFACE, 11),
+        publish(surface, 10),
+        publish(other_surface, 20),
+        publish(surface, 11),
     ];
     let taken: Vec<_> = merged(requests)?.iter().map(published_focus).collect();
-    let expected = [Some((OTHER, NodeId(20))), Some((SURFACE, NodeId(11)))];
+    let expected = [
+        Some((other_surface, NodeId(20))),
+        Some((surface, NodeId(11))),
+    ];
     assert_eq!(taken, expected);
     Ok(())
 }
 
 #[test]
-fn a_window_focus_replaces_the_waiting_focus_of_its_surface_only() -> Result<(), Closed> {
+fn a_window_focus_replaces_the_waiting_focus_of_its_surface_only() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
+    let other_surface = issued_surface_id(2)?;
     let requests = [
-        set_window_focus(SURFACE, true),
-        set_window_focus(OTHER, true),
-        set_window_focus(SURFACE, false),
+        set_window_focus(surface, true),
+        set_window_focus(other_surface, true),
+        set_window_focus(surface, false),
     ];
     let taken: Vec<_> = merged(requests)?.iter().map(window_focus).collect();
-    assert_eq!(taken, [Some((OTHER, true)), Some((SURFACE, false))]);
+    assert_eq!(taken, [Some((other_surface, true)), Some((surface, false))]);
     Ok(())
 }
 
@@ -153,28 +173,31 @@ fn frame_demand(request: &PlatformRequest) -> Option<(SurfaceId, FrameDemand)> {
 }
 
 #[test]
-fn a_frame_demand_replaces_the_waiting_demand_for_the_same_surface_only() -> Result<(), Closed> {
+fn a_frame_demand_replaces_the_waiting_demand_for_the_same_surface_only() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
+    let other_surface = issued_surface_id(2)?;
     let requests = [
-        PlatformRequest::FrameDemand(SURFACE, FrameDemand::Wanted),
-        PlatformRequest::FrameDemand(OTHER, FrameDemand::Wanted),
-        PlatformRequest::FrameDemand(SURFACE, FrameDemand::Idle),
+        PlatformRequest::FrameDemand(surface, FrameDemand::Wanted),
+        PlatformRequest::FrameDemand(other_surface, FrameDemand::Wanted),
+        PlatformRequest::FrameDemand(surface, FrameDemand::Idle),
     ];
     let taken: Vec<_> = merged(requests)?.iter().map(frame_demand).collect();
     let expected = [
-        Some((OTHER, FrameDemand::Wanted)),
-        Some((SURFACE, FrameDemand::Idle)),
+        Some((other_surface, FrameDemand::Wanted)),
+        Some((surface, FrameDemand::Idle)),
     ];
     assert_eq!(taken, expected);
     Ok(())
 }
 
 #[test]
-fn every_other_request_builds_on_in_order() -> Result<(), Closed> {
+fn every_other_request_builds_on_in_order() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
     let requests = [
         PlatformRequest::Lock(SessionLockRequest::Lock),
         PlatformRequest::Watch(WatchRequest::Resume(WatchId(1))),
         PlatformRequest::Watch(WatchRequest::Resume(WatchId(1))),
-        PlatformRequest::Surface(SurfaceRequest::Destroy(SURFACE)),
+        PlatformRequest::Surface(SurfaceRequest::Destroy(surface)),
         PlatformRequest::Lock(SessionLockRequest::Unlock),
     ];
     let taken = merged(requests)?;
@@ -185,9 +208,9 @@ fn every_other_request_builds_on_in_order() -> Result<(), Closed> {
                 PlatformRequest::Lock(SessionLockRequest::Lock),
                 PlatformRequest::Watch(WatchRequest::Resume(WatchId(1))),
                 PlatformRequest::Watch(WatchRequest::Resume(WatchId(1))),
-                PlatformRequest::Surface(SurfaceRequest::Destroy(SURFACE)),
+                PlatformRequest::Surface(SurfaceRequest::Destroy(destroyed)),
                 PlatformRequest::Lock(SessionLockRequest::Unlock),
-            ]
+            ] if *destroyed == surface
         ),
         "{taken:?}"
     );
@@ -219,19 +242,24 @@ fn text_session_of(request: &PlatformRequest) -> Option<(SurfaceId, Option<Sessi
 }
 
 #[test]
-fn a_text_session_replaces_the_waiting_session_of_its_surface_only() -> Result<(), Closed> {
+fn a_text_session_replaces_the_waiting_session_of_its_surface_only() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
+    let other_surface = issued_surface_id(2)?;
     let requests = [
-        set_text_session(SURFACE, 1),
-        set_text_session(OTHER, 2),
+        set_text_session(surface, 1),
+        set_text_session(other_surface, 2),
         PlatformRequest::TextInput(TextInputRequest {
-            surface: SURFACE,
+            surface,
             session: None,
         }),
     ];
     let taken: Vec<_> = merged(requests)?.iter().map(text_session_of).collect();
     assert_eq!(
         taken,
-        [Some((OTHER, Some(SessionId(2)))), Some((SURFACE, None))]
+        [
+            Some((other_surface, Some(SessionId(2)))),
+            Some((surface, None))
+        ]
     );
     Ok(())
 }

@@ -2,7 +2,7 @@
 use super::*;
 use crate::test_error::TestError;
 use crate::test_font::{PROBE_FAMILY, probe_modifier, probe_style, test_font};
-use crate::test_scenes::TEST_SURFACE;
+use crate::test_scenes::test_surface;
 use crate::text::Shaper;
 use lavashell_core::view::measure_size_that_fits;
 
@@ -36,7 +36,7 @@ fn right_edge(geometry: &TextGeometry, range: Range<usize>) -> Dp {
 #[test]
 fn text_sized_beyond_the_finite_range_measures_as_empty() -> Result<(), TestError> {
     let mut shaper = probe_shaper()?;
-    let mut measurer = shaper.surface(TEST_SURFACE);
+    let mut measurer = shaper.surface(test_surface()?);
     let style = TextStyle::new(PROBE_FAMILY, Sp::new(f64::MAX), Color::WHITE).resolve_unscaled();
     assert_eq!(
         measurer.measure("Display", &style, Dp::INFINITY),
@@ -55,7 +55,7 @@ fn text_sized_beyond_the_finite_range_measures_as_empty() -> Result<(), TestErro
 #[test]
 fn each_line_of_a_text_with_a_line_height_is_one_line_height_tall() -> Result<(), TestError> {
     let mut shaper = probe_shaper()?;
-    let mut measurer = shaper.surface(TEST_SURFACE);
+    let mut measurer = shaper.surface(test_surface()?);
     let subtitle = TextStyle::new(PROBE_FAMILY, 16.sp(), Color::WHITE).line_height(24.sp())?;
     let bold_first_word = TextStyle {
         spans: vec![TextSpan {
@@ -119,7 +119,7 @@ fn each_line_of_a_text_with_a_line_height_is_one_line_height_tall() -> Result<()
 #[test]
 fn wrapping_text_is_at_least_as_wide_as_its_longest_word() -> Result<(), TestError> {
     let mut shaper = probe_shaper()?;
-    let mut measurer = shaper.surface(TEST_SURFACE);
+    let mut measurer = shaper.surface(test_surface()?);
     for max_lines in [Some(2), None] {
         let style = TextStyle {
             max_lines,
@@ -135,7 +135,7 @@ fn wrapping_text_is_at_least_as_wide_as_its_longest_word() -> Result<(), TestErr
 #[test]
 fn one_line_text_is_as_wide_as_its_ellipsis_or_itself_if_narrower() -> Result<(), TestError> {
     let mut shaper = probe_shaper()?;
-    let mut measurer = shaper.surface(TEST_SURFACE);
+    let mut measurer = shaper.surface(test_surface()?);
     let mut width = |text: &str| measurer.measure(text, &one_line(), Dp::INFINITY).width;
     let (ellipsis, word, dot) = (width("…"), width("Display"), width("."));
     assert!(Dp::ZERO < dot && dot < ellipsis && ellipsis < word);
@@ -151,7 +151,7 @@ fn one_line_text_is_as_wide_as_its_ellipsis_or_itself_if_narrower() -> Result<()
 #[test]
 fn a_probe_at_zero_width_measures_text_at_its_smallest_width() -> Result<(), TestError> {
     let mut shaper = probe_shaper()?;
-    let mut measurer = shaper.surface(TEST_SURFACE);
+    let mut measurer = shaper.surface(test_surface()?);
     let zero = Proposal {
         width: Some(0.dp()),
         height: None,
@@ -181,7 +181,7 @@ fn a_probe_at_zero_width_measures_text_at_its_smallest_width() -> Result<(), Tes
 fn latin_text_in_a_right_to_left_layout_ends_with_its_punctuation_and_aligns_right()
 -> Result<(), TestError> {
     let mut shaper = probe_shaper()?;
-    let mut measurer = shaper.surface(TEST_SURFACE);
+    let mut measurer = shaper.surface(test_surface()?);
     let style = TextStyle {
         layout_direction: LayoutDirection::RightToLeft,
         ..probe_style()
@@ -200,7 +200,7 @@ fn latin_text_in_a_right_to_left_layout_ends_with_its_punctuation_and_aligns_rig
 fn a_start_aligned_text_in_a_right_to_left_layout_moves_left_when_aligned_to_its_end()
 -> Result<(), TestError> {
     let mut shaper = probe_shaper()?;
-    let mut measurer = shaper.surface(TEST_SURFACE);
+    let mut measurer = shaper.surface(test_surface()?);
     let start = TextStyle {
         layout_direction: LayoutDirection::RightToLeft,
         ..probe_style()
@@ -224,7 +224,7 @@ fn a_start_aligned_text_in_a_right_to_left_layout_moves_left_when_aligned_to_its
 #[test]
 fn word_starts_point_at_each_word_and_skip_whitespace() -> Result<(), TestError> {
     let mut shaper = probe_shaper()?;
-    let mut measurer = shaper.surface(TEST_SURFACE);
+    let mut measurer = shaper.surface(test_surface()?);
     let style = TextStyle {
         max_lines: None,
         ..probe_style()

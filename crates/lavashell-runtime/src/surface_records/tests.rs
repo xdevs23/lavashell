@@ -13,7 +13,7 @@ use lavashell_core::prelude::{Modifier, PixelSize};
 use lavashell_core::units::DpExt;
 use lavashell_core::view::frame_into;
 use lavashell_core::window::{WINDOW, WindowCapabilities, WindowHandle, WindowRequestRefusal};
-use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
+use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures, issued_surface_id};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -60,7 +60,7 @@ fn ids_count_up_and_a_closed_id_is_not_reused() -> TestResult {
     let second = open(&mut records)?;
     assert_eq!(
         (first, second),
-        (SurfaceId::numbered(0), SurfaceId::numbered(1))
+        (issued_surface_id(0)?, issued_surface_id(1)?)
     );
     assert!(!records.is_open(first));
     assert!(records.is_open(second));
@@ -280,12 +280,11 @@ fn a_late_event_for_a_retired_surface_changes_nothing() -> TestResult {
 }
 
 #[test]
-fn an_unknown_surface_has_no_record() {
+fn an_unknown_surface_has_no_record() -> TestResult {
     let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
-    assert_eq!(
-        records.handle(SurfaceId::numbered(3), &SurfaceEvent::Closed),
-        None
-    );
-    assert!(records.view_mut(SurfaceId::numbered(3)).is_none());
+    let unknown = issued_surface_id(3)?;
+    assert_eq!(records.handle(unknown, &SurfaceEvent::Closed), None);
+    assert!(records.view_mut(unknown).is_none());
     assert!(!records.any_open());
+    Ok(())
 }

@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 use lavashell::prelude::*;
 use lavashell_core::scene::DrawCommand;
-use lavashell_core::view::press_and_release_at;
 use lavashell_example_recordings::testing::{Shaping, control, node, press_and_release};
 use lavashell_example_recordings::{Start, Steps, at_rest, capture_path, write_first_frames};
 use lavashell_example_support::{Theme, ThemeChoice, default_app};
@@ -10,6 +9,7 @@ use lavashell_music_player::{
     app,
     music::{self, AlbumId, CopyKey, PLAYER_HEIGHT, Tag, TrackId, copy},
 };
+use lavashell_test_fixtures::press_and_release_at;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::{cell::Cell, rc::Rc};

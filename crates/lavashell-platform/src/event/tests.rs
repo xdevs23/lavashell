@@ -6,21 +6,21 @@ use lavashell_actor::{Closed, mailbox};
 use lavashell_core::geometry::{Point, Size};
 use lavashell_core::input_method::TextCommand;
 use lavashell_core::local::HostLocal;
-use lavashell_core::local::fixture::{Reported, read_report};
 use lavashell_core::panel::{
     AxisPlacement, ContentSize, ExclusiveZone, Extent, LayerLayout, LayerMargins, PanelGeometry,
 };
 use lavashell_core::surface::ConfigureToken;
 use lavashell_core::ui::{PointerButton, PointerKind, TouchId};
 use lavashell_core::units::{Density, Dp, DpExt, NumberError};
-use lavashell_core::view::fixture::{finger_at_millis, input_time_at_millis};
 use lavashell_core::view::{InputTime, TouchSample};
 use lavashell_core::window::{ExportedIdentifierRefusal, ExportedWindowIdentifier};
+use lavashell_ids::IdsExhausted;
+use lavashell_test_fixtures::{
+    FrameFailure, Reported, finger_at_millis, input_time_at_millis, issued_surface_id, read_report,
+};
 
 const MOUSE: PointerDevice = PointerDevice(1);
 const TOUCHPAD: PointerDevice = PointerDevice(2);
-const SURFACE: SurfaceId = SurfaceId::numbered(1);
-const OTHER: SurfaceId = SurfaceId::numbered(2);
 
 static THRESHOLD: HostLocal<u32> = HostLocal::new(|| 0);
 static OTHER_THRESHOLD: HostLocal<u32> = HostLocal::new(|| 0);
@@ -34,6 +34,10 @@ enum TestError {
     Number(#[from] NumberError),
     #[error("an exported window identifier is not valid")]
     ExportedIdentifier(#[from] ExportedIdentifierRefusal),
+    #[error("no more surface ids could be issued")]
+    SurfaceIds(#[from] IdsExhausted),
+    #[error("a frame to read a report failed")]
+    Frame(#[from] FrameFailure),
 }
 
 fn motion(x: f64) -> PlatformEvent {
@@ -190,55 +194,53 @@ fn reports_taken(
 
 #[test]
 fn a_local_reported_again_replaces_the_waiting_report_behind_the_reports_sent_before_it()
--> Result<(), Closed> {
+-> Result<(), TestError> {
     let taken = reports_taken([
         LocalReport::value(&THRESHOLD, 6),
         LocalReport::value(&LABEL, "off"),
         LocalReport::value(&THRESHOLD, 8),
     ])?;
-    let read: Vec<_> = (taken.iter())
-        .map(|report| (read_report(report, &THRESHOLD), read_report(report, &LABEL)))
-        .collect();
     let expected = [
         (Reported::OtherLocal, Reported::Value("off")),
         (Reported::Value(8), Reported::OtherLocal),
     ];
-    assert_eq!(read, expected);
+    assert_eq!(taken.len(), expected.len());
+    for (report, (threshold, label)) in taken.iter().zip(expected) {
+        assert_eq!(read_report(report, &THRESHOLD)?, threshold);
+        assert_eq!(read_report(report, &LABEL)?, label);
+    }
     Ok(())
 }
 
 #[test]
-fn a_withdrawal_replaces_the_waiting_report_of_its_local() -> Result<(), Closed> {
+fn a_withdrawal_replaces_the_waiting_report_of_its_local() -> Result<(), TestError> {
     let taken = reports_taken([
         LocalReport::value(&THRESHOLD, 6),
         LocalReport::withdrawn(&THRESHOLD),
     ])?;
-    let read: Vec<_> = (taken.iter())
-        .map(|report| read_report(report, &THRESHOLD))
-        .collect();
-    assert_eq!(read, [Reported::Withdrawn]);
+    let expected = [Reported::Withdrawn];
+    assert_eq!(taken.len(), expected.len());
+    for (report, threshold) in taken.iter().zip(expected) {
+        assert_eq!(read_report(report, &THRESHOLD)?, threshold);
+    }
     Ok(())
 }
 
 #[test]
-fn reports_of_two_locals_of_one_type_stay_apart() -> Result<(), Closed> {
+fn reports_of_two_locals_of_one_type_stay_apart() -> Result<(), TestError> {
     let taken = reports_taken([
         LocalReport::value(&THRESHOLD, 6),
         LocalReport::value(&OTHER_THRESHOLD, 7),
     ])?;
-    let read: Vec<_> = (taken.iter())
-        .map(|report| {
-            (
-                read_report(report, &THRESHOLD),
-                read_report(report, &OTHER_THRESHOLD),
-            )
-        })
-        .collect();
     let expected = [
         (Reported::Value(6), Reported::OtherLocal),
         (Reported::OtherLocal, Reported::Value(7)),
     ];
-    assert_eq!(read, expected);
+    assert_eq!(taken.len(), expected.len());
+    for (report, (threshold, other_threshold)) in taken.iter().zip(expected) {
+        assert_eq!(read_report(report, &THRESHOLD)?, threshold);
+        assert_eq!(read_report(report, &OTHER_THRESHOLD)?, other_threshold);
+    }
     Ok(())
 }
 
@@ -366,30 +368,40 @@ fn drag_motions_merge_per_drag_until_another_drag_event() -> Result<(), Closed> 
 
 #[test]
 fn a_density_replaces_the_waiting_density_of_its_surface_only() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
+    let other_surface = issued_surface_id(2)?;
     let double = Density::from_ratio(2.0, 1.0)?;
     let triple = Density::from_ratio(3.0, 1.0)?;
     let events = [
-        density_changed(SURFACE, Density::ONE),
-        density_changed(OTHER, double),
-        density_changed(SURFACE, triple),
+        density_changed(surface, Density::ONE),
+        density_changed(other_surface, double),
+        density_changed(surface, triple),
     ];
     let taken: Vec<_> = merged(events)?.iter().map(density_of).collect();
-    assert_eq!(taken, [Some((OTHER, double)), Some((SURFACE, triple))]);
+    assert_eq!(
+        taken,
+        [Some((other_surface, double)), Some((surface, triple))]
+    );
     Ok(())
 }
 
 #[test]
-fn a_configure_replaces_the_waiting_configure_of_its_surface_only() -> Result<(), Closed> {
+fn a_configure_replaces_the_waiting_configure_of_its_surface_only() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
+    let other_surface = issued_surface_id(2)?;
     let stale = ConfigureToken::default();
     let other = ConfigureToken::default();
     let newest = ConfigureToken::default();
     let events = [
-        configured(SURFACE, stale),
-        configured(OTHER, other.clone()),
-        configured(SURFACE, newest.clone()),
+        configured(surface, stale),
+        configured(other_surface, other.clone()),
+        configured(surface, newest.clone()),
     ];
     let taken: Vec<_> = merged(events)?.iter().map(configure_token).collect();
-    assert_eq!(taken, [Some((OTHER, other)), Some((SURFACE, newest))]);
+    assert_eq!(
+        taken,
+        [Some((other_surface, other)), Some((surface, newest))]
+    );
     Ok(())
 }
 
@@ -413,41 +425,45 @@ fn exported_handle(event: &PlatformEvent) -> Option<(SurfaceId, &str)> {
 #[test]
 fn an_export_replaces_the_waiting_export_of_its_surface_and_leaves_its_configure()
 -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
+    let other_surface = issued_surface_id(2)?;
     let token = ConfigureToken::default();
     let events = [
-        exported(SURFACE, "first")?,
-        configured(SURFACE, token.clone()),
-        exported(OTHER, "other")?,
-        exported(SURFACE, "second")?,
-        configured(SURFACE, token.clone()),
+        exported(surface, "first")?,
+        configured(surface, token.clone()),
+        exported(other_surface, "other")?,
+        exported(surface, "second")?,
+        configured(surface, token.clone()),
     ];
     let arrived = merged(events)?;
     let exports: Vec<_> = arrived.iter().map(exported_handle).collect();
     let configures: Vec<_> = arrived.iter().map(configure_token).collect();
-    let other = Some((OTHER, "wayland:other"));
-    let second = Some((SURFACE, "wayland:second"));
+    let other = Some((other_surface, "wayland:other"));
+    let second = Some((surface, "wayland:second"));
     assert_eq!(exports, [other, second, None]);
-    assert_eq!(configures, [None, None, Some((SURFACE, token))]);
+    assert_eq!(configures, [None, None, Some((surface, token))]);
     Ok(())
 }
 
 #[test]
-fn a_configure_after_a_close_keeps_its_place() -> Result<(), Closed> {
+fn a_configure_after_a_close_keeps_its_place() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
     let before = ConfigureToken::default();
     let after = ConfigureToken::default();
     let events = [
-        configured(SURFACE, before.clone()),
-        closed(SURFACE),
-        configured(SURFACE, after.clone()),
+        configured(surface, before.clone()),
+        closed(surface),
+        configured(surface, after.clone()),
     ];
     let taken: Vec<_> = merged(events)?.iter().map(configure_token).collect();
-    let expected = [Some((SURFACE, before)), None, Some((SURFACE, after))];
+    let expected = [Some((surface, before)), None, Some((surface, after))];
     assert_eq!(taken, expected);
     Ok(())
 }
 
 #[test]
 fn a_configure_after_an_applied_panel_layout_keeps_its_place_behind_it() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
     let before = ConfigureToken::default();
     let after = ConfigureToken::default();
     let layout = LayerLayout {
@@ -459,12 +475,12 @@ fn a_configure_after_an_applied_panel_layout_keeps_its_place_behind_it() -> Resu
     let content = ContentSize::try_from(Size::new(0.dp(), 36.dp()))?;
     let applied = SurfaceEvent::PanelApplied(PanelGeometry::of(layout, content));
     let events = [
-        configured(SURFACE, before.clone()),
-        PlatformEvent::Surface(SURFACE, applied),
-        configured(SURFACE, after.clone()),
+        configured(surface, before.clone()),
+        PlatformEvent::Surface(surface, applied),
+        configured(surface, after.clone()),
     ];
     let taken: Vec<_> = merged(events)?.iter().map(configure_token).collect();
-    let expected = [Some((SURFACE, before)), None, Some((SURFACE, after))];
+    let expected = [Some((surface, before)), None, Some((surface, after))];
     assert_eq!(taken, expected);
     Ok(())
 }
@@ -483,12 +499,14 @@ fn text_command_of(event: &PlatformEvent) -> Option<(SurfaceId, TextCommand)> {
 }
 
 #[test]
-fn every_text_command_of_a_surface_is_kept_in_order() -> Result<(), Closed> {
+fn every_text_command_of_a_surface_is_kept_in_order() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
+    let other_surface = issued_surface_id(2)?;
     let commands = [
-        (SURFACE, TextCommand::SetPreedit(None)),
-        (SURFACE, TextCommand::Commit("a".to_owned())),
-        (OTHER, TextCommand::Commit("b".to_owned())),
-        (SURFACE, TextCommand::Commit("c".to_owned())),
+        (surface, TextCommand::SetPreedit(None)),
+        (surface, TextCommand::Commit("a".to_owned())),
+        (other_surface, TextCommand::Commit("b".to_owned())),
+        (surface, TextCommand::Commit("c".to_owned())),
     ];
     let events = commands
         .clone()

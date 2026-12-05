@@ -19,7 +19,7 @@ pub fn register_in_layers(store: &mut Store, register: impl FnOnce(&mut Store)) 
 }
 
 #[must_use]
-pub fn build_services(registered: &Store) -> Vec<Box<dyn DesktopService>> {
+pub(crate) fn build_services(registered: &Store) -> Vec<Box<dyn DesktopService>> {
     (registered.get::<DesktopLayer>().into_iter())
         .flat_map(|desktop| {
             desktop

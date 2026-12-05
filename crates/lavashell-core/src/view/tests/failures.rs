@@ -11,7 +11,7 @@ use std::time::Duration;
 fn next_failures(
     view: &mut View,
     scene: &mut Scene,
-) -> Result<Vec<(Option<&'static str>, ComponentError)>, TestError> {
+) -> Result<Vec<(Option<crate::ui::NodeTag>, ComponentError)>, TestError> {
     let failures = match advance(scene, view, WINDOW_SIZE, 0) {
         Ok(()) => Vec::new(),
         Err(TestError::Failed(failures)) => failures,
@@ -22,8 +22,11 @@ fn next_failures(
         .collect())
 }
 
-fn failed(tag: &'static str, cause: ComponentError) -> (Option<&'static str>, ComponentError) {
-    (Some(tag), cause)
+fn failed(
+    tag: &'static str,
+    cause: ComponentError,
+) -> (Option<crate::ui::NodeTag>, ComponentError) {
+    (Some(tagged(tag)), cause)
 }
 
 fn weather(broken: State<bool>) -> impl FnMut(&mut Ui) + 'static {
@@ -139,7 +142,7 @@ fn a_cycle_across_two_components_fails_the_nearest_component_around_both() -> Te
     let failures = next_failures(&mut view, &mut scene)?;
     assert!(matches!(
         failures.as_slice(),
-        [(Some(tag), ComponentError::Layout(LayoutError::SizeCycle(_)))] if *tag == "forecast"
+        [(Some(tag), ComponentError::Layout(LayoutError::SizeCycle(_)))] if tag.is(&"forecast")
     ));
     assert_eq!(view.bounds_of(&"hourly"), None);
     assert!(view.bounds_of(&"title").is_some());
@@ -176,7 +179,7 @@ fn a_component_emptied_by_a_cycle_inside_it_composes_again_once_the_cycle_is_gon
     let failures = next_failures(&mut view, &mut scene)?;
     assert!(matches!(
         failures.as_slice(),
-        [(Some(tag), ComponentError::Layout(LayoutError::SizeCycle(_)))] if *tag == "forecast"
+        [(Some(tag), ComponentError::Layout(LayoutError::SizeCycle(_)))] if tag.is(&"forecast")
     ));
     assert!(!view.needs_frame());
     cycled.set(false);
@@ -213,7 +216,7 @@ fn a_component_that_reads_a_reference_into_a_failed_component_comes_back_with_it
         [
             (Some(now), ComponentError::Composition(CompositionError::DuplicateItemKey)),
             (Some(hourly), ComponentError::Layout(LayoutError::UnsetNodeRef(_))),
-        ] if *now == "now" && *hourly == "hourly"
+        ] if now.is(&"now") && hourly.is(&"hourly")
     ));
     assert_eq!(view.bounds_of(&"hour"), None);
     broken.set(false);
@@ -239,7 +242,7 @@ fn a_component_failed_by_a_layout_error_takes_no_shortcut() -> TestResult {
     let failures = next_failures(&mut view, &mut scene)?;
     assert!(matches!(
         failures.as_slice(),
-        [(Some(tag), ComponentError::Layout(LayoutError::Weight { .. }))] if *tag == "panel"
+        [(Some(tag), ComponentError::Layout(LayoutError::Weight { .. }))] if tag.is(&"panel")
     ));
     view.input(InputEvent::Shortcut(key));
     assert_eq!(pressed.get(), 0);
@@ -297,7 +300,7 @@ fn a_scroll_state_that_cannot_scroll_fails_the_component_around_its_node() -> Te
     let failures = next_failures(&mut view, &mut scene)?;
     assert!(matches!(
         failures.as_slice(),
-        [(Some(tag), ComponentError::Scroll(ScrollError::Jump(_)))] if *tag == "list"
+        [(Some(tag), ComponentError::Scroll(ScrollError::Jump(_)))] if tag.is(&"list")
     ));
     assert_eq!(view.bounds_of(&"row"), None);
     assert!(view.bounds_of(&"title").is_some());

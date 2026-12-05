@@ -1371,6 +1371,7 @@
           "lavashell-renderer-vulkan",
           "lavashell-runtime",
           "lavashell-store",
+          "lavashell-test-fixtures",
           "lavashell-wayland",
           "thiserror 2.0.21"
         ]
@@ -1403,6 +1404,7 @@
           "lavashell-renderer-vulkan",
           "lavashell-runtime",
           "lavashell-store",
+          "lavashell-test-fixtures",
           "lavashell-vulkan",
           "log",
           "ndk",
@@ -1477,6 +1479,7 @@
           "lavashell-event-loop",
           "lavashell-platform",
           "lavashell-store",
+          "lavashell-test-fixtures",
           "log",
           "thiserror 2.0.21"
         ]
@@ -1495,12 +1498,13 @@
         "name": "lavashell-desktop-settings",
         "version": "0.1.0",
         "dependencies": [
-          "futures-lite",
           "lavashell-actor",
           "lavashell-core",
           "lavashell-desktop",
           "lavashell-platform",
-          "lavashell-store"
+          "lavashell-store",
+          "lavashell-test-fixtures",
+          "thiserror 2.0.21"
         ]
       },
       {
@@ -1517,6 +1521,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-event-loop",
+          "lavashell-platform",
           "lavashell-store",
           "lavashell-test-fixtures",
           "log",
@@ -1538,6 +1543,7 @@
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-event-loop",
+          "lavashell-platform",
           "lavashell-store",
           "lavashell-test-fixtures",
           "log",
@@ -1838,9 +1844,11 @@
           "lavashell-draw",
           "lavashell-enum-values",
           "lavashell-error-chain",
+          "lavashell-ids",
           "lavashell-platform-native-window",
           "lavashell-renderer",
           "lavashell-store",
+          "lavashell-test-fixtures",
           "raw-window-handle",
           "tempfile",
           "thiserror 2.0.21"
@@ -1941,8 +1949,11 @@
         "version": "0.1.0",
         "dependencies": [
           "futures-lite",
+          "icu_locale_core",
           "lavashell-core",
           "lavashell-draw",
+          "lavashell-ids",
+          "postcard",
           "tempfile",
           "thiserror 2.0.21",
           "zbus"
@@ -3551,7 +3562,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "98f773e70cde155034261cb37f2f5ad0dbbe129b72d4259776619a875e84098c"
+      "registry": "d04f0d86d7a2d6eb0fb4f9d2752c5e9d2f23727765b8c9300d43cb437a9830e5"
     }
   }
 }

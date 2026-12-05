@@ -6,7 +6,7 @@ use super::*;
 fn a_callback_focuses_a_shown_node_as_soon_as_its_input_is_handled() -> TestResult {
     let mut screen = FocusScreen::shown()?;
     screen.press("focus terminal")?;
-    assert_eq!(screen.focused(), Some("terminal"));
+    assert_eq!(screen.focused(), Some(tagged("terminal")));
     Ok(())
 }
 
@@ -16,7 +16,7 @@ fn a_request_between_frames_focuses_its_node_in_the_next_frame() -> TestResult {
     screen.request().focus("open sheet");
     assert!(screen.view.needs_visual_frame());
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("open sheet"));
+    assert_eq!(screen.focused(), Some(tagged("open sheet")));
     assert_eq!(
         screen.view.accessibility().focus,
         Some(screen.id_of("open sheet")?)
@@ -28,10 +28,10 @@ fn a_request_between_frames_focuses_its_node_in_the_next_frame() -> TestResult {
 fn a_callback_that_reveals_a_field_focuses_it_once_it_is_composed() -> TestResult {
     let mut screen = FocusScreen::shown()?;
     screen.press("open search")?;
-    assert_eq!(screen.focused(), Some("open search"));
+    assert_eq!(screen.focused(), Some(tagged("open search")));
     assert_eq!(screen.view.text_session(), None);
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("search field"));
+    assert_eq!(screen.focused(), Some(tagged("search field")));
     assert!(screen.view.text_session().is_some());
     assert_eq!(
         screen.view.accessibility().focus,
@@ -48,7 +48,7 @@ fn a_callback_that_closes_a_sheet_focuses_its_target_over_the_returned_focus() -
     screen.panels.focused_on_close.set(Some("terminal"));
     screen.press("close sheet")?;
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("terminal"));
+    assert_eq!(screen.focused(), Some(tagged("terminal")));
     Ok(())
 }
 
@@ -58,7 +58,7 @@ fn clearing_focus_while_a_sheet_closes_wins_over_the_returned_focus() -> TestRes
     screen.press("terminal")?;
     screen.panels.sheet.set(true);
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("sheet button"));
+    assert_eq!(screen.focused(), Some(tagged("sheet button")));
     screen.panels.sheet.set(false);
     screen.request().clear_focus();
     screen.frame()?;
@@ -74,7 +74,7 @@ fn moving_focus_out_of_a_field_ends_its_text_session() -> TestResult {
     screen.frame()?;
     screen.request().focus("terminal");
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("terminal"));
+    assert_eq!(screen.focused(), Some(tagged("terminal")));
     assert_eq!(screen.view.text_session(), None);
     Ok(())
 }
@@ -99,7 +99,7 @@ fn a_request_for_a_node_that_cannot_take_focus_keeps_the_focus() -> TestResult {
         screen.press("terminal")?;
         screen.request().focus(target);
         screen.frame()?;
-        assert_eq!(screen.focused(), Some("terminal"), "{target}");
+        assert_eq!(screen.focused(), Some(tagged("terminal")), "{target}");
         assert!(!screen.view.focus_requests().is_pending(), "{target}");
     }
     Ok(())
@@ -121,9 +121,9 @@ fn a_request_made_while_composing_focuses_its_node_and_settles() -> TestResult {
     let mut screen = FocusScreen::shown()?;
     screen.panels.focused_while_composing.set(Some("terminal"));
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("terminal"));
+    assert_eq!(screen.focused(), Some(tagged("terminal")));
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("terminal"));
+    assert_eq!(screen.focused(), Some(tagged("terminal")));
     assert!(!screen.view.needs_visual_frame());
     Ok(())
 }
@@ -133,10 +133,10 @@ fn a_request_for_a_node_behind_an_open_sheet_keeps_the_focus_in_the_sheet() -> T
     let mut screen = FocusScreen::shown()?;
     screen.panels.sheet.set(true);
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("sheet button"));
+    assert_eq!(screen.focused(), Some(tagged("sheet button")));
     screen.request().focus("terminal");
     screen.frame()?;
-    assert_eq!(screen.focused(), Some("sheet button"));
+    assert_eq!(screen.focused(), Some(tagged("sheet button")));
     Ok(())
 }
 

@@ -130,6 +130,11 @@ where
 
 impl WithoutFailures for Failures {
     fn without_failures(self) -> Result<(), TestError> {
-        self.into_result().map_err(TestError::Failed)
+        let failures: Vec<_> = self.into_iter().collect();
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(TestError::Failed(failures))
+        }
     }
 }

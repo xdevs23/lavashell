@@ -60,15 +60,15 @@ fn a_layer_shown_hidden_and_shown_again_is_created_destroyed_and_created_under_a
 -> TestResult {
     let shown = State::new(true);
     let mut views = views_showing(&shown)?;
-    assert_eq!(panel_outputs(&views.step([])?), [(SURFACE_0, None)]);
+    assert_eq!(panel_outputs(&views.step([])?), [(surface_0()?, None)]);
     shown.set(false);
     assert_eq!(
         surface_requests(&views.step([])?),
-        [SurfaceRequest::Destroy(SURFACE_0)]
+        [SurfaceRequest::Destroy(surface_0()?)]
     );
     assert!(!views.actor.surfaces.records().any_open());
     shown.set(true);
-    assert_eq!(panel_outputs(&views.step([])?), [(SURFACE_1, None)]);
+    assert_eq!(panel_outputs(&views.step([])?), [(surface_1()?, None)]);
     Ok(())
 }
 
@@ -81,18 +81,18 @@ fn a_late_retirement_of_a_hidden_layer_releases_only_its_surface_and_the_reopene
     shown.set(false);
     let _destroyed = views.step([])?;
     shown.set(true);
-    assert_eq!(panel_outputs(&views.step([])?), [(SURFACE_1, None)]);
+    assert_eq!(panel_outputs(&views.step([])?), [(surface_1()?, None)]);
     let retired = views.deliver(vec![ViewInput::Renderer(RendererOutput::Retired(
-        SURFACE_0,
+        surface_0()?,
     ))])?;
     assert_eq!(
         surface_requests(&retired),
-        [SurfaceRequest::Release(SURFACE_0)]
+        [SurfaceRequest::Release(surface_0()?)]
     );
     shown.set(false);
     assert_eq!(
         surface_requests(&views.step([])?),
-        [SurfaceRequest::Destroy(SURFACE_1)]
+        [SurfaceRequest::Destroy(surface_1()?)]
     );
     Ok(())
 }
@@ -103,24 +103,25 @@ fn a_layer_listed_before_a_window_is_created_before_it() -> TestResult {
     let setup = vec![popover(&shown, |_| {}), window("after")];
     let mut views = views_of(setup, Capability::ALL)?;
     let requests = views.step([])?;
+    let (first_surface, second_surface) = (surface_0()?, surface_1()?);
     assert!(matches!(
         created(&requests).as_slice(),
         [
             (
-                SURFACE_0,
+                first_id,
                 SurfaceSpec {
                     role: Role::Panel(_),
                     ..
                 }
             ),
             (
-                SURFACE_1,
+                second_id,
                 SurfaceSpec {
                     role: Role::Window(_),
                     ..
                 }
             ),
-        ]
+        ] if *first_id == first_surface && *second_id == second_surface
     ));
     Ok(())
 }
@@ -132,7 +133,7 @@ fn a_layer_hidden_at_start_is_not_created_and_keeps_the_run_going() -> TestResul
     assert_eq!(surface_requests(&views.step([])?), []);
     assert!(!views.actor.finished());
     shown.set(true);
-    assert_eq!(panel_outputs(&views.step([])?), [(SURFACE_0, None)]);
+    assert_eq!(panel_outputs(&views.step([])?), [(surface_0()?, None)]);
     shown.set(false);
     let _destroy_of_the_hidden_layer = views.step([])?;
     assert!(!views.actor.finished());
@@ -146,15 +147,15 @@ fn a_layer_closed_by_the_compositor_while_shown_opens_again_only_after_it_was_hi
     let mut views = views_showing(&shown)?;
     let _created = views.step([])?;
     assert_eq!(
-        surface_requests(&views.step([closed(SURFACE_0)])?),
-        [SurfaceRequest::Destroy(SURFACE_0)]
+        surface_requests(&views.step([closed(surface_0()?)])?),
+        [SurfaceRequest::Destroy(surface_0()?)]
     );
     assert_eq!(surface_requests(&views.step([])?), []);
     assert!(!views.actor.finished());
     shown.set(false);
     assert_eq!(surface_requests(&views.step([])?), []);
     shown.set(true);
-    assert_eq!(panel_outputs(&views.step([])?), [(SURFACE_1, None)]);
+    assert_eq!(panel_outputs(&views.step([])?), [(surface_1()?, None)]);
     Ok(())
 }
 
@@ -163,7 +164,7 @@ fn a_layer_shown_always_stays_closed_once_the_compositor_closed_it() -> TestResu
     let layer = Layer::new(LayerSurface::new("bar"), |_| {});
     let mut views = views_of(vec![SurfaceSetup::Panel(layer)], Capability::ALL)?;
     let _created = views.step([])?;
-    let _destroyed = views.step([closed(SURFACE_0)])?;
+    let _destroyed = views.step([closed(surface_0()?)])?;
     assert_eq!(surface_requests(&views.step([])?), []);
     assert!(views.actor.finished());
     Ok(())
@@ -174,14 +175,14 @@ fn a_layer_per_output_opens_only_on_the_monitor_its_condition_names() -> TestRes
     let chosen = State::new("right".to_owned());
     let mut views = Views::start(sidebar_on(&chosen), Capability::ALL, host([]))?;
     let announced = views.step([updated(FIRST, "left"), updated(SECOND, "right")])?;
-    assert_eq!(panel_outputs(&announced), [(SURFACE_0, Some(SECOND))]);
+    assert_eq!(panel_outputs(&announced), [(surface_0()?, Some(SECOND))]);
     chosen.set("left".to_owned());
     let moved = views.step([])?;
     assert_eq!(
         surface_requests(&moved).first(),
-        Some(&SurfaceRequest::Destroy(SURFACE_0))
+        Some(&SurfaceRequest::Destroy(surface_0()?))
     );
-    assert_eq!(panel_outputs(&moved), [(SURFACE_1, Some(FIRST))]);
+    assert_eq!(panel_outputs(&moved), [(surface_1()?, Some(FIRST))]);
     Ok(())
 }
 
@@ -190,12 +191,12 @@ fn a_layer_per_output_refused_for_an_unknown_output_waits_for_the_next_geometry(
     let chosen = State::new("left".to_owned());
     let mut views = Views::start(sidebar_on(&chosen), Capability::ALL, host([]))?;
     let _created = views.step([updated(FIRST, "left")])?;
-    let refusal = views.step([refused(SURFACE_0, FIRST)])?;
+    let refusal = views.step([refused(surface_0()?, FIRST)])?;
     assert_eq!(surface_requests(&refusal), []);
     assert_eq!(surface_requests(&views.step([])?), []);
     assert!(!views.actor.finished());
     let updated_again = views.step([updated(FIRST, "left")])?;
-    assert_eq!(panel_outputs(&updated_again), [(SURFACE_1, Some(FIRST))]);
+    assert_eq!(panel_outputs(&updated_again), [(surface_1()?, Some(FIRST))]);
     Ok(())
 }
 
@@ -206,7 +207,7 @@ fn a_removed_output_destroys_its_shown_layer_and_never_opens_it_again() -> TestR
     let _created = views.step([updated(FIRST, "left")])?;
     assert_eq!(
         surface_requests(&views.step([removed(FIRST)])?),
-        [SurfaceRequest::Destroy(SURFACE_0)]
+        [SurfaceRequest::Destroy(surface_0()?)]
     );
     chosen.set("right".to_owned());
     let _nothing_to_hide = views.step([])?;
@@ -232,9 +233,13 @@ fn a_layer_shown_later_reads_the_overrides_and_the_locals_the_host_reported_befo
     let reported = LocalReport::value(&LAYOUT_DIRECTION, LayoutDirection::RightToLeft);
     views.play([PlatformEvent::Local(reported)])?;
     shown.set(true);
-    assert_eq!(panel_outputs(&views.step([])?), [(SURFACE_0, None)]);
-    let view = (views.actor.surfaces.records_mut().open_view_mut(SURFACE_0))
-        .ok_or(TestError::Missing("the shown layer"))?;
+    assert_eq!(panel_outputs(&views.step([])?), [(surface_0()?, None)]);
+    let view = (views
+        .actor
+        .surfaces
+        .records_mut()
+        .open_view_mut(surface_0()?))
+    .ok_or(TestError::Missing("the shown layer"))?;
     let viewport = Viewport::new(Size::new(100.dp(), 100.dp()), Density::ONE);
     (frame_into(view, viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     let expected = (ContrastPreference::More, LayoutDirection::RightToLeft);
@@ -270,10 +275,10 @@ fn a_layer_shown_by_a_click_in_a_window_is_created_in_the_turn_of_the_click() ->
     let _created_window = views.step([])?;
     let at = Point::new(10.dp(), 10.dp());
     let clicked = views.step([
-        pointer_enters(SURFACE_0),
+        pointer_enters(surface_0()?),
         primary_button(PressState::Pressed, at),
         primary_button(PressState::Released, at),
     ])?;
-    assert_eq!(panel_outputs(&clicked), [(SURFACE_1, None)]);
+    assert_eq!(panel_outputs(&clicked), [(surface_1()?, None)]);
     Ok(())
 }

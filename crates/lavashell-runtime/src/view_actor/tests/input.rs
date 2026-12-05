@@ -122,19 +122,19 @@ fn field_window(
     Ok(SurfaceSetup::Window(window, Box::new(view)))
 }
 
-fn host_key(code: u32, action: KeyAction) -> HostKey {
-    HostKey {
-        surface: WINDOW,
+fn host_key(code: u32, action: KeyAction) -> Result<HostKey, IdsExhausted> {
+    Ok(HostKey {
+        surface: window_surface()?,
         code,
         action,
-    }
+    })
 }
 
-fn window_focus_change(focused: bool) -> KeyboardFocus {
-    KeyboardFocus {
-        surface: WINDOW,
+fn window_focus_change(focused: bool) -> Result<KeyboardFocus, IdsExhausted> {
+    Ok(KeyboardFocus {
+        surface: window_surface()?,
         focused,
-    }
+    })
 }
 
 fn sets_cursor(request: &PlatformRequest) -> bool {
@@ -151,38 +151,35 @@ fn reads_the_clipboard(request: &PlatformRequest) -> bool {
     )
 }
 
-fn begins_move(request: &PlatformRequest) -> bool {
+fn begins_move(request: &PlatformRequest, window: SurfaceId) -> bool {
     matches!(
         request,
         PlatformRequest::WindowControl(WindowControlRequest::BeginMove {
-            surface: WINDOW,
+            surface,
             press: PointerPress {
                 pointer: POINTER,
                 ..
             },
-        })
+        }) if *surface == window
     )
 }
 
-fn begins_resize(request: &PlatformRequest, edge: ResizeEdge) -> bool {
+fn begins_resize(request: &PlatformRequest, window: SurfaceId, edge: ResizeEdge) -> bool {
     matches!(
         request,
         PlatformRequest::WindowControl(WindowControlRequest::BeginResize {
-            surface: WINDOW,
+            surface,
             press: PointerPress {
                 pointer: POINTER,
                 ..
             },
             edge: requested,
-        }) if *requested == edge
+        }) if *surface == window && *requested == edge
     )
 }
 
-fn sets_window_focus(requests: &[PlatformRequest], focused: bool) -> bool {
-    let window_focus = AccessibilityRequest::SetWindowFocus {
-        surface: WINDOW,
-        focused,
-    };
+fn sets_window_focus(requests: &[PlatformRequest], surface: SurfaceId, focused: bool) -> bool {
+    let window_focus = AccessibilityRequest::SetWindowFocus { surface, focused };
     (requests.iter()).any(|request| {
         matches!(request, PlatformRequest::Accessibility(request) if *request == window_focus)
     })
@@ -191,7 +188,7 @@ fn sets_window_focus(requests: &[PlatformRequest], focused: bool) -> bool {
 #[test]
 fn a_pointer_that_enters_a_surface_gets_the_cursor_of_its_view() -> TestResult {
     let mut views = views_of(vec![window("window")], Capability::ALL)?;
-    let requests = views.step([pointer_enters(WINDOW)])?;
+    let requests = views.step([pointer_enters(window_surface()?)])?;
     assert!(requests.iter().any(sets_cursor));
     Ok(())
 }
@@ -199,7 +196,7 @@ fn a_pointer_that_enters_a_surface_gets_the_cursor_of_its_view() -> TestResult {
 #[test]
 fn a_pointer_over_a_surface_that_is_not_open_gets_no_cursor() -> TestResult {
     let mut views = views_of(vec![window("window")], Capability::ALL)?;
-    let requests = views.step([pointer_enters(SurfaceId::numbered(5))])?;
+    let requests = views.step([pointer_enters(issued_surface_id(5)?)])?;
     assert!(!requests.iter().any(sets_cursor));
     Ok(())
 }
@@ -212,12 +209,13 @@ fn the_focus_observer_sees_each_surface_that_gains_or_loses_the_keyboard_focus()
     let observer = move |change: KeyboardFocus| recorded.borrow_mut().push(change);
     setup.observers.keyboard_focus = Some(Box::new(observer));
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
-    let gained = views.step([focus(Some(WINDOW))])?;
+    let window = window_surface()?;
+    let gained = views.step([focus(Some(window))])?;
     let lost = views.step([focus(None)])?;
-    let expected = [window_focus_change(true), window_focus_change(false)];
+    let expected = [window_focus_change(true)?, window_focus_change(false)?];
     assert_eq!(*changes.borrow(), expected);
-    assert!(sets_window_focus(&gained, true));
-    assert!(sets_window_focus(&lost, false));
+    assert!(sets_window_focus(&gained, window, true));
+    assert!(sets_window_focus(&lost, window, false));
     Ok(())
 }
 
@@ -241,17 +239,17 @@ fn a_consumed_key_reaches_the_key_observer_but_not_the_view() -> TestResult {
     setup.input_filter = Some(Box::new(filter));
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
     views.play([
-        focus(Some(WINDOW)),
+        focus(Some(window_surface()?)),
         key(TYPED, "a", KeyAction::Pressed(KEY_SERIAL)),
         key(TYPED, "a", KeyAction::Repeated),
         key(TYPED, "a", KeyAction::Released),
         key(CONSUMED, "b", KeyAction::Pressed(KEY_SERIAL)),
     ])?;
     let seen = [
-        host_key(TYPED, KeyAction::Pressed(KEY_SERIAL)),
-        host_key(TYPED, KeyAction::Repeated),
-        host_key(TYPED, KeyAction::Released),
-        host_key(CONSUMED, KeyAction::Pressed(KEY_SERIAL)),
+        host_key(TYPED, KeyAction::Pressed(KEY_SERIAL))?,
+        host_key(TYPED, KeyAction::Repeated)?,
+        host_key(TYPED, KeyAction::Released)?,
+        host_key(CONSUMED, KeyAction::Pressed(KEY_SERIAL))?,
     ];
     assert_eq!(*keys.borrow(), seen);
     assert_eq!(*typed.borrow(), ["a", "a"]);
@@ -279,7 +277,12 @@ fn a_paste_into_the_edited_field_reads_the_clipboard_instead_of_reaching_the_vie
     let received = Rc::new(RefCell::new(Vec::new()));
     let field = field_window(Modifier::new(), &received)?;
     let mut views = views_of(vec![field], Capability::ALL)?;
-    let paste = [offer_text(), focus(Some(WINDOW)), hold_control(), press_v()];
+    let paste = [
+        offer_text(),
+        focus(Some(window_surface()?)),
+        hold_control(),
+        press_v(),
+    ];
     let requests = views.step(paste)?;
     assert!(requests.iter().any(reads_the_clipboard));
     assert!(received.borrow().is_empty());
@@ -293,7 +296,12 @@ fn a_paste_without_an_edited_field_reaches_the_view() -> TestResult {
         Modifier::new().semantics_with(|semantics| semantics.state.form.read_only = true);
     let field = field_window(read_only, &received)?;
     let mut views = views_of(vec![field], Capability::ALL)?;
-    let paste = [offer_text(), focus(Some(WINDOW)), hold_control(), press_v()];
+    let paste = [
+        offer_text(),
+        focus(Some(window_surface()?)),
+        hold_control(),
+        press_v(),
+    ];
     let requests = views.step(paste)?;
     assert!(!requests.iter().any(reads_the_clipboard));
     assert_eq!(*received.borrow(), [PASTE]);
@@ -337,8 +345,8 @@ fn requests_of_a_press_dragged_across(
         }),
     };
     let drag = [
-        PlatformEvent::Surface(WINDOW, configured),
-        pointer_enters(WINDOW),
+        PlatformEvent::Surface(window_surface()?, configured),
+        pointer_enters(window_surface()?),
         press_primary(origin),
         pointer_moves(moved),
     ];
@@ -351,7 +359,8 @@ fn a_press_that_begins_a_window_move_starts_no_drag_gesture() -> TestResult {
     let drag_region = Modifier::new().window_region(WindowRegion::Drag);
     let (requests, gestured) =
         requests_of_a_press_dragged_across(drag_region, WindowControl::Move)?;
-    assert!(requests.iter().any(begins_move));
+    let surface = window_surface()?;
+    assert!(requests.iter().any(|request| begins_move(request, surface)));
     assert!(!gestured);
     Ok(())
 }
@@ -362,7 +371,8 @@ fn a_press_that_begins_a_window_resize_starts_no_drag_gesture() -> TestResult {
         .padding(20.dp())
         .window_region(WindowRegion::Frame);
     let (requests, gestured) = requests_of_a_press_dragged_across(frame, WindowControl::Resize)?;
-    assert!((requests.iter()).any(|request| begins_resize(request, ResizeEdge::TopLeft)));
+    let surface = window_surface()?;
+    assert!((requests.iter()).any(|request| begins_resize(request, surface, ResizeEdge::TopLeft)));
     assert!(!gestured);
     Ok(())
 }
@@ -403,7 +413,7 @@ fn an_input_sent_after_a_change_of_the_slop_is_handled_with_the_changed_slop() -
     let beyond_the_changed_slop = Point::new(40.dp(), 10.dp());
     let reported = report_gestures(gestures).map(PlatformEvent::Local);
     views.play(reported.into_iter().chain([
-        pointer_enters(WINDOW),
+        pointer_enters(window_surface()?),
         press_primary(Point::new(10.dp(), 10.dp())),
         pointer_moves(beyond_the_supplied_slop_only),
         pointer_moves(beyond_the_changed_slop),

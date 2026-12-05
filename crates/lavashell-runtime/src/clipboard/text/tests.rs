@@ -12,6 +12,7 @@ use lavashell_core::prelude::{
     State, TextSelection,
 };
 use lavashell_platform::{ClipboardEvent, FormatId, SelectionRefusal};
+use lavashell_test_fixtures::issued_surface_id;
 use std::io::Write;
 
 struct Editor {
@@ -166,18 +167,19 @@ fn a_paste_needs_an_editable_focused_field() -> TestResult {
 }
 
 #[test]
-fn paste_without_an_edited_field_is_not_a_clipboard_shortcut() {
+fn paste_without_an_edited_field_is_not_a_clipboard_shortcut() -> TestResult {
     let watches = Watches::default();
     let actions = ActionQueue::new(&watches);
     let transfers = ClipboardTransfers::new(&watches);
     let text = TextClipboard::new(transfers.clipboard(), actions.view_actions());
     let mut view = View::new(lavashell_test_fixtures::facts(), |_| {});
     assert_eq!(
-        text.apply_shortcut(SurfaceId::numbered(0), &control('v'), &mut view),
+        text.apply_shortcut(issued_surface_id(0)?, &control('v'), &mut view),
         ShortcutOutcome::Declined
     );
     transfers.submit(&SurfaceRecords::new(&PreferenceOverrides::default()));
     assert!(transfers.take_requests().is_empty());
+    Ok(())
 }
 
 #[test]

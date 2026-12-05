@@ -8,9 +8,11 @@ use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::units::NumberError;
 use lavashell_draw::DrawError;
 use lavashell_draw_reference::PixelBufferError;
+use lavashell_ids::IdsExhausted;
 use lavashell_renderer::{FramePlanError, Latch};
 use lavashell_renderer_vulkan::Error as RendererError;
 use lavashell_store::SelectionError;
+use lavashell_test_fixtures::FrameFailure;
 use log::SetLoggerError;
 use std::convert::Infallible;
 use std::num::TryFromIntError;
@@ -33,6 +35,10 @@ pub(crate) enum TestError {
     DrawFrame(#[source] DrawError),
     #[error("the process has used up its image ids")]
     ImageIds,
+    #[error("no more surface ids could be issued")]
+    SurfaceIds(#[from] IdsExhausted),
+    #[error("a frame to read a report of the host failed")]
+    ReadReport(#[from] FrameFailure),
     #[error("a pixel of the simulated surface could not be read")]
     ReadPixel(#[source] PixelBufferError),
     #[error("the painter of a test failed")]
@@ -61,8 +67,6 @@ pub(crate) enum TestError {
     NegativeLength(#[from] TryFromIntError),
     #[error("the sizes of a test are not valid buffer sizes")]
     BufferSizes(#[from] BufferSizesError),
-    #[error("the host reported no {0}")]
-    Unreported(&'static str),
     #[error("the native window belongs to a display or to a deleted reader")]
     NotAReaderWindow,
     #[error("the producer is not writing the buffer {0}")]

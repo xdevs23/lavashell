@@ -3,10 +3,10 @@ use super::{
     CARD, LIGHT, Screen, assert_near, fill, insert_leaf, leaf, painted, premultiplied, rect, tree,
 };
 use crate::test_error::TestError;
-use crate::test_scenes::insert;
 use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::{GroupValues, Node};
 use lavashell_core::shape::{Corners, RoundedRect};
+use lavashell_test_fixtures::insert;
 
 fn cards() -> Vec<DrawCommand> {
     vec![

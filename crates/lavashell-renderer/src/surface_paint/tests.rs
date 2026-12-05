@@ -2,9 +2,11 @@
 use super::*;
 use crate::test_error::TestError;
 use crate::test_font::no_system_fonts;
-use crate::test_surfaces::{EFFECT_SURFACE, WIDE_SURFACE, grayscale_text};
+use crate::test_surfaces::{EFFECT_SURFACE, WIDE_SURFACE};
+use crate::text::TextConfiguration;
 use lavashell_core::prelude::{Brush, Density, DpExt, DrawCommand, SceneTree};
 use lavashell_store::Store;
+use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -21,7 +23,7 @@ fn scene() -> Result<SceneSnapshot, TestError> {
         shape: Rect::new(0.dp(), 0.dp(), 10.dp(), 10.dp()).into(),
         brush: Brush::Solid(Color::WHITE),
     };
-    Ok(SceneTree::with_leaf([fill])?.snapshot())
+    Ok(tree_with_leaf([fill])?.snapshot())
 }
 
 fn inputs(lineage: TreeId) -> PixelInputs {
@@ -160,7 +162,7 @@ fn a_new_outline_repaints_every_pixel_of_an_unchanged_frame() -> Result<(), Test
     let snapshot = scene()?;
     let streams = StreamFrames::default();
     let request = FrameRequest {
-        surface: SurfaceId::numbered(0),
+        surface: issued_surface_id(0)?,
         scaled_viewport: ScaledViewport {
             viewport: viewport(),
             scale: PixelScale::SQUARE,
@@ -172,7 +174,11 @@ fn a_new_outline_repaints_every_pixel_of_an_unchanged_frame() -> Result<(), Test
     };
     let mut registered = Store::default();
     crate::register::register(&mut registered);
-    let mut painter = Painter::new(&registered, &no_system_fonts(), grayscale_text())?;
+    let mut painter = Painter::new(
+        &registered,
+        &no_system_fonts(),
+        TextConfiguration::QUARTER_PIXEL,
+    )?;
     let mut paint = SurfacePaint::new(DamageMode::Tracked, None);
     let mut plan_scissor = |paint: &mut SurfacePaint| {
         (painter.plan_frame(paint, request, || {

@@ -17,13 +17,12 @@ use lavashell_core::panel::{
     AxisPlacement, ContentSize, ExclusiveZone, Extent, LayerLayout, LayerMargins,
 };
 use lavashell_platform::{CommitOutcome, FocusGrabEvent, FocusGrabRequest, SurfaceControl};
+use lavashell_test_fixtures::issued_surface_id;
 use sctk::reexports::client::globals::GlobalList;
 use sctk::reexports::client::protocol::wl_compositor;
 use sctk::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use sctk::reexports::protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use std::sync::Arc;
-
-pub(super) const LAYER: SurfaceId = SurfaceId::numbered(0);
 
 pub(super) fn top_bar(content: Size) -> Result<PanelGeometry, TestError> {
     let layout = LayerLayout {
@@ -39,6 +38,7 @@ pub(in crate::native) struct LayerClient {
     pub(super) compositor: FakeCompositor,
     qh: QueueHandle<Translator>,
     pub(super) surface: wl_surface::WlSurface,
+    pub(super) surface_id: SurfaceId,
     shell: ZwlrLayerShellV1,
     pub(super) manager: HyprlandFocusGrabManagerV1,
     wl_compositor: wl_compositor::WlCompositor,
@@ -70,6 +70,7 @@ impl LayerClient {
             compositor,
             qh,
             surface,
+            surface_id: issued_surface_id(0)?,
             shell,
             grabs: Grabs::new(manager.clone()),
             manager,
@@ -103,7 +104,7 @@ impl LayerClient {
             keyboard,
         };
         let target = LayerTarget {
-            surface: LAYER,
+            surface: self.surface_id,
             wl: &self.surface,
             output: None,
         };
@@ -117,7 +118,12 @@ impl LayerClient {
             background: None,
             role_control: RoleControl::Layer(LayerControl::new(proxy.clone(), layout)),
         };
-        let control = Control::new(LAYER, objects, role_state(geometry), self.qh.clone());
+        let control = Control::new(
+            self.surface_id,
+            objects,
+            role_state(geometry),
+            self.qh.clone(),
+        );
         self.control = Some(control);
         send_initial_state(&proxy, layout, keyboard);
         Ok(proxy)
@@ -168,12 +174,12 @@ impl LayerClient {
     }
 
     pub(super) fn clear_focus(&mut self) -> FocusGrabEvent {
-        self.grabs.release_and_report_cleared(LAYER)
+        self.grabs.release_and_report_cleared(self.surface_id)
     }
 
     pub(super) fn clear_other_grab(&mut self) -> (HyprlandFocusGrabV1, Option<FocusGrabEvent>) {
-        let other = self.manager.create_grab(&self.qh, LAYER);
-        let cleared = self.grabs.release_if_cleared_by(LAYER, &other);
+        let other = self.manager.create_grab(&self.qh, self.surface_id);
+        let cleared = self.grabs.release_if_cleared_by(self.surface_id, &other);
         (other, cleared)
     }
 

@@ -3,14 +3,15 @@ use super::*;
 use crate::test_error::TestError;
 use crate::test_watch::{WatchedSource, serve, serve_namespace, signal, text};
 use futures_lite::future::block_on;
-use lavashell_core::local::fixture::{Reported, read_report};
-use lavashell_test_fixtures::test_bus;
+use lavashell_test_fixtures::{FrameFailure, ReportReading, Reported, read_report, test_bus};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use zbus::zvariant::OwnedValue;
 
-fn reported_double_press(value: Option<OwnedValue>) -> Reported<Duration> {
+fn reported_double_press(
+    value: Option<OwnedValue>,
+) -> Result<ReportReading<Duration>, FrameFailure> {
     let value = value.map(SettingValue::from);
     read_report(&MouseKey::DoubleClick.report(value.as_ref()), &DOUBLE_PRESS)
 }
@@ -20,17 +21,20 @@ fn milliseconds(count: u64) -> Reported<Duration> {
 }
 
 #[test]
-fn a_positive_double_click_time_reports_the_double_press_time_in_milliseconds() {
+fn a_positive_double_click_time_reports_the_double_press_time_in_milliseconds()
+-> Result<(), FrameFailure> {
     for (setting, expected) in [(1, 1), (400, 400), (i32::MAX, 2_147_483_647)] {
         assert_eq!(
-            reported_double_press(Some(OwnedValue::from(setting))),
+            reported_double_press(Some(OwnedValue::from(setting)))?,
             milliseconds(expected)
         );
     }
+    Ok(())
 }
 
 #[test]
-fn a_double_click_time_that_is_not_positive_withdraws_the_double_press_time() {
+fn a_double_click_time_that_is_not_positive_withdraws_the_double_press_time()
+-> Result<(), FrameFailure> {
     for milliseconds in [0, -100, i32::MIN] {
         let value = SettingValue::from(OwnedValue::from(milliseconds));
         assert_eq!(
@@ -38,14 +42,16 @@ fn a_double_click_time_that_is_not_positive_withdraws_the_double_press_time() {
             Err(UnusableDoubleClickTime::NotPositive(milliseconds))
         );
         assert_eq!(
-            reported_double_press(Some(OwnedValue::from(milliseconds))),
+            reported_double_press(Some(OwnedValue::from(milliseconds)))?,
             Reported::Withdrawn
         );
     }
+    Ok(())
 }
 
 #[test]
-fn a_double_click_time_that_is_not_a_32_bit_integer_withdraws_the_double_press_time() {
+fn a_double_click_time_that_is_not_a_32_bit_integer_withdraws_the_double_press_time()
+-> Result<(), FrameFailure> {
     for value in [
         OwnedValue::from(400u32),
         OwnedValue::from(400i64),
@@ -58,24 +64,26 @@ fn a_double_click_time_that_is_not_a_32_bit_integer_withdraws_the_double_press_t
             Err(UnusableDoubleClickTime::NotAnInteger)
         );
         assert_eq!(
-            read_report(&MouseKey::DoubleClick.report(Some(&setting)), &DOUBLE_PRESS),
+            read_report(&MouseKey::DoubleClick.report(Some(&setting)), &DOUBLE_PRESS)?,
             Reported::Withdrawn
         );
     }
+    Ok(())
 }
 
 #[test]
-fn a_missing_double_click_time_withdraws_the_double_press_time() {
-    assert_eq!(reported_double_press(None), Reported::Withdrawn);
+fn a_missing_double_click_time_withdraws_the_double_press_time() -> Result<(), FrameFailure> {
+    assert_eq!(reported_double_press(None)?, Reported::Withdrawn);
+    Ok(())
 }
 
 fn double_presses_until(
     watched: &mut WatchedSource,
     count: usize,
-) -> Result<Vec<Reported<Duration>>, TestError> {
+) -> Result<Vec<ReportReading<Duration>>, TestError> {
     Ok((watched.reports_until(count)?.iter())
         .map(|report| read_report(report, &DOUBLE_PRESS))
-        .collect())
+        .collect::<Result<_, _>>()?)
 }
 
 fn watch_mouse_source() -> Result<WatchedSource, TestError> {

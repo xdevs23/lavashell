@@ -2,9 +2,9 @@
 use super::*;
 use crate::{plug_in, register_in_layers};
 use lavashell_actor::{Closed, mailbox};
-use lavashell_core::local::fixture::{Reported, read_report};
 use lavashell_core::local::{HostLocal, LocalReport};
 use lavashell_store::Store;
+use lavashell_test_fixtures::{FrameFailure, Reported, read_report};
 use std::{future, panic};
 
 #[derive(Debug, thiserror::Error)]
@@ -13,6 +13,10 @@ enum TestError {
     Start(#[from] ServicesStartError),
     #[error(transparent)]
     View(#[from] Closed),
+    #[error(transparent)]
+    Frame(#[from] FrameFailure),
+    #[error("the view received an event that is not the report of a local")]
+    NotALocalReport,
 }
 
 struct EndsAtOnce;
@@ -77,13 +81,13 @@ fn a_service_registered_through_the_layers_reports_to_the_view_after_another_ser
     let outlet = sender.outlet(|event| event);
     drop(sender);
     let arrived = DesktopServices::set_up(&registered).watch_while(outlet, || view.take())??;
-    let reported: Vec<_> = (arrived.iter())
+    let reported = (arrived.iter())
         .map(|event| match event {
-            PlatformEvent::Local(report) => Some(read_report(report, &GREETING)),
-            _ => None,
+            PlatformEvent::Local(report) => Ok(read_report(report, &GREETING)?),
+            _ => Err(TestError::NotALocalReport),
         })
-        .collect();
-    assert_eq!(reported, [Some(Reported::Value("hi"))]);
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(reported, [Reported::Value("hi")]);
     Ok(())
 }
 

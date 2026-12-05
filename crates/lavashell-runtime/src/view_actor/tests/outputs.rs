@@ -7,9 +7,6 @@ use crate::session_lock::{self, LockConfiguration, SessionLock};
 use lavashell_core::output::MonitorInfo;
 use lavashell_platform::{OutputEvent, OutputId, SessionLockEvent};
 
-const SURFACE_0: SurfaceId = SurfaceId::numbered(0);
-const SURFACE_1: SurfaceId = SurfaceId::numbered(1);
-
 const FIRST: OutputId = OutputId(1);
 const SECOND: OutputId = OutputId(2);
 const THIRD: OutputId = OutputId(3);
@@ -68,10 +65,7 @@ fn an_output_gets_its_panels_once_the_host_reported_its_geometry() -> TestResult
     let added = views.step([output(OutputEvent::Added(FIRST))])?;
     assert_eq!(panel_outputs(&added), []);
     let updated = views.step([output(OutputEvent::Updated(FIRST, monitor(1920)))])?;
-    assert_eq!(
-        panel_outputs(&updated),
-        [(SurfaceId::numbered(0), Some(FIRST))]
-    );
+    assert_eq!(panel_outputs(&updated), [(surface_0()?, Some(FIRST))]);
     let resized = views.step([output(OutputEvent::Updated(FIRST, monitor(2560)))])?;
     assert_eq!(panel_outputs(&resized), []);
     Ok(())
@@ -81,14 +75,12 @@ fn an_output_gets_its_panels_once_the_host_reported_its_geometry() -> TestResult
 fn the_panels_of_an_output_close_when_the_host_removes_the_output() -> TestResult {
     let mut views = Views::start(bars_on_every_output(), Capability::ALL, host([]))?;
     let opened = views.step([output(OutputEvent::Updated(FIRST, monitor(1920)))])?;
-    assert_eq!(
-        panel_outputs(&opened),
-        [(SurfaceId::numbered(0), Some(FIRST))]
-    );
+    assert_eq!(panel_outputs(&opened), [(surface_0()?, Some(FIRST))]);
     let removed = views.step([output(OutputEvent::Removed(FIRST))])?;
+    let surface = surface_0()?;
     assert!(matches!(
         surface_requests(&removed).as_slice(),
-        [SurfaceRequest::Destroy(SURFACE_0)]
+        [SurfaceRequest::Destroy(destroyed)] if *destroyed == surface
     ));
     Ok(())
 }
@@ -97,11 +89,11 @@ fn the_panels_of_an_output_close_when_the_host_removes_the_output() -> TestResul
 fn an_output_whose_panels_were_refused_gets_them_again_with_its_next_geometry() -> TestResult {
     let mut views = Views::start(bars_on_every_output(), Capability::ALL, host([]))?;
     let opened = views.step([output(OutputEvent::Updated(FIRST, monitor(1920)))])?;
-    assert_eq!(panel_outputs(&opened), [(SURFACE_0, Some(FIRST))]);
+    assert_eq!(panel_outputs(&opened), [(surface_0()?, Some(FIRST))]);
     let _requests_after_the_refusal_are_not_checked_here =
-        views.step([refused(SURFACE_0, FIRST)])?;
+        views.step([refused(surface_0()?, FIRST)])?;
     let updated = views.step([output(OutputEvent::Updated(FIRST, monitor(1920)))])?;
-    assert_eq!(panel_outputs(&updated), [(SURFACE_1, Some(FIRST))]);
+    assert_eq!(panel_outputs(&updated), [(surface_1()?, Some(FIRST))]);
     Ok(())
 }
 
@@ -110,10 +102,10 @@ fn an_output_whose_panels_the_compositor_closed_gets_them_again_with_its_next_ge
 -> TestResult {
     let mut views = Views::start(bars_on_every_output(), Capability::ALL, host([]))?;
     let opened = views.step([output(OutputEvent::Updated(FIRST, monitor(1920)))])?;
-    assert_eq!(panel_outputs(&opened), [(SURFACE_0, Some(FIRST))]);
-    let _destroy_of_the_closed_panel_is_not_checked_here = views.step([closed(SURFACE_0)])?;
+    assert_eq!(panel_outputs(&opened), [(surface_0()?, Some(FIRST))]);
+    let _destroy_of_the_closed_panel_is_not_checked_here = views.step([closed(surface_0()?)])?;
     let updated = views.step([output(OutputEvent::Updated(FIRST, monitor(1920)))])?;
-    assert_eq!(panel_outputs(&updated), [(SURFACE_1, Some(FIRST))]);
+    assert_eq!(panel_outputs(&updated), [(surface_1()?, Some(FIRST))]);
     Ok(())
 }
 
@@ -140,10 +132,7 @@ fn a_session_lock_is_requested_before_its_surfaces_one_per_output() -> TestResul
     ));
     assert_eq!(
         lock_outputs(&requests),
-        [
-            (SurfaceId::numbered(0), FIRST),
-            (SurfaceId::numbered(1), SECOND)
-        ]
+        [(surface_0()?, FIRST), (surface_1()?, SECOND)]
     );
     assert!(!views.actor.finished());
     Ok(())
@@ -153,11 +142,11 @@ fn a_session_lock_is_requested_before_its_surfaces_one_per_output() -> TestResul
 fn an_output_that_appears_while_the_session_is_locked_gets_a_lock_surface() -> TestResult {
     let mut views = Views::start(locking(&SessionLock::new()), Capability::ALL, host([FIRST]))?;
     let started = views.step([])?;
-    assert_eq!(lock_outputs(&started), [(SurfaceId::numbered(0), FIRST)]);
+    assert_eq!(lock_outputs(&started), [(surface_0()?, FIRST)]);
     let known = views.step([output(OutputEvent::Added(FIRST))])?;
     assert_eq!(lock_outputs(&known), []);
     let added = views.step([output(OutputEvent::Added(THIRD))])?;
-    assert_eq!(lock_outputs(&added), [(SurfaceId::numbered(1), THIRD)]);
+    assert_eq!(lock_outputs(&added), [(surface_1()?, THIRD)]);
     Ok(())
 }
 
@@ -171,9 +160,10 @@ fn the_lock_surface_of_an_output_closes_when_the_host_removes_the_output() -> Te
     let started = views.step([])?;
     assert_eq!(lock_outputs(&started).len(), 2);
     let removed = views.step([output(OutputEvent::Removed(SECOND))])?;
+    let surface = surface_1()?;
     assert!(matches!(
         surface_requests(&removed).as_slice(),
-        [SurfaceRequest::Destroy(SURFACE_1)]
+        [SurfaceRequest::Destroy(destroyed)] if *destroyed == surface
     ));
     Ok(())
 }
@@ -188,12 +178,12 @@ fn an_output_whose_lock_surface_was_refused_gets_a_new_one_once_the_host_adds_it
     let started = views.step([])?;
     assert_eq!(
         lock_outputs(&started),
-        [(SURFACE_0, FIRST), (SURFACE_1, SECOND)]
+        [(surface_0()?, FIRST), (surface_1()?, SECOND)]
     );
     let _requests_after_the_refusal_are_not_checked_here =
-        views.step([refused(SURFACE_1, SECOND)])?;
+        views.step([refused(surface_1()?, SECOND)])?;
     let added = views.step([output(OutputEvent::Added(SECOND))])?;
-    assert_eq!(lock_outputs(&added), [(SurfaceId::numbered(2), SECOND)]);
+    assert_eq!(lock_outputs(&added), [(issued_surface_id(2)?, SECOND)]);
     Ok(())
 }
 
@@ -209,12 +199,13 @@ fn an_unlock_destroys_the_lock_surfaces_and_its_confirmation_ends_the_run() -> T
         unlocking.first(),
         Some(PlatformRequest::Lock(SessionLockRequest::Unlock))
     ));
+    let (first_surface, second_surface) = (surface_0()?, surface_1()?);
     assert!(matches!(
         surface_requests(&unlocking).as_slice(),
         [
-            SurfaceRequest::Destroy(SURFACE_0),
-            SurfaceRequest::Destroy(SURFACE_1)
-        ]
+            SurfaceRequest::Destroy(first),
+            SurfaceRequest::Destroy(second)
+        ] if *first == first_surface && *second == second_surface
     ));
     assert!(!views.actor.finished());
     let confirmed = views.step([lock(SessionLockEvent::UnlockConfirmed)])?;

@@ -16,6 +16,7 @@ use lavashell_core::panel::{
 };
 use lavashell_core::units::Dp;
 use lavashell_platform::{KeyboardMode, PanelRole, WindowPlacement, WindowRole};
+use lavashell_test_fixtures::issued_surface_id;
 use sctk::compositor::CompositorState;
 use sctk::reexports::client::globals::GlobalList;
 use sctk::reexports::client::protocol::wl_compositor::WlCompositor;
@@ -29,8 +30,6 @@ use sctk::reexports::protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1
 use sctk::shell::xdg::XdgSurface;
 use std::sync::Arc;
 
-const WINDOW: SurfaceId = SurfaceId::numbered(1);
-const OTHER_WINDOW: SurfaceId = SurfaceId::numbered(2);
 const EXPORT_TOPLEVEL: u16 = zxdg_exporter_v2::REQ_EXPORT_TOPLEVEL_OPCODE;
 const UNEXPORT: u16 = zxdg_exported_v2::REQ_DESTROY_OPCODE;
 const HANDLE: u16 = zxdg_exported_v2::EVT_HANDLE_OPCODE;
@@ -81,6 +80,8 @@ struct ExportingCompositor {
     globals: GlobalList,
     queue: EventQueue<Translator>,
     surface: WlSurface,
+    window: SurfaceId,
+    other_window: SurfaceId,
 }
 
 impl ExportingCompositor {
@@ -96,6 +97,8 @@ impl ExportingCompositor {
             globals,
             queue,
             surface,
+            window: issued_surface_id(1)?,
+            other_window: issued_surface_id(2)?,
         })
     }
 
@@ -128,7 +131,7 @@ impl ExportingCompositor {
         let qh = self.queue.handle();
         let placed = PlacedWindow::Windowed;
         let (role, _control) =
-            (protocols.window_role(&self.surface, WINDOW, &window, &placed, &qh))
+            (protocols.window_role(&self.surface, self.window, &window, &placed, &qh))
                 .map_err(Error::from)?;
         Ok((role, self.compositor.flush()?))
     }
@@ -149,7 +152,7 @@ impl ExportingCompositor {
             keyboard: KeyboardMode::Off,
         };
         let target = LayerTarget {
-            surface: WINDOW,
+            surface: self.window,
             wl: &self.surface,
             output: None,
         };
@@ -269,11 +272,11 @@ fn a_handle_sent_for_the_export_names_the_window_by_its_portal_identifier() -> R
 {
     let mut compositor = ExportingCompositor::with_exporter()?;
     let (mut queue, exporter) = compositor.handle_queue()?;
-    let (_export, export_id) = compositor.export(&exporter, &queue, WINDOW)?;
+    let (_export, export_id) = compositor.export(&exporter, &queue, compositor.window)?;
     compositor.send_handle(export_id, "abc123")?;
     assert_eq!(
         dispatch(&mut queue)?,
-        [(WINDOW, "wayland:abc123".to_owned())]
+        [(compositor.window, "wayland:abc123".to_owned())]
     );
     Ok(())
 }
@@ -282,13 +285,13 @@ fn a_handle_sent_for_the_export_names_the_window_by_its_portal_identifier() -> R
 fn an_empty_handle_names_no_window() -> Result<(), TestError> {
     let mut compositor = ExportingCompositor::with_exporter()?;
     let (mut queue, exporter) = compositor.handle_queue()?;
-    let (_empty, empty_id) = compositor.export(&exporter, &queue, WINDOW)?;
-    let (_named, named_id) = compositor.export(&exporter, &queue, OTHER_WINDOW)?;
+    let (_empty, empty_id) = compositor.export(&exporter, &queue, compositor.window)?;
+    let (_named, named_id) = compositor.export(&exporter, &queue, compositor.other_window)?;
     compositor.send_handle(empty_id, "")?;
     compositor.send_handle(named_id, "abc123")?;
     assert_eq!(
         dispatch(&mut queue)?,
-        [(OTHER_WINDOW, "wayland:abc123".to_owned())]
+        [(compositor.other_window, "wayland:abc123".to_owned())]
     );
     Ok(())
 }
@@ -298,13 +301,13 @@ fn a_dropped_export_is_revoked_and_a_handle_arriving_after_it_names_no_window()
 -> Result<(), TestError> {
     let mut compositor = ExportingCompositor::with_exporter()?;
     let (mut queue, exporter) = compositor.handle_queue()?;
-    let (dropped, revoked_id) = compositor.export(&exporter, &queue, WINDOW)?;
-    let (_kept, export_id) = compositor.export(&exporter, &queue, OTHER_WINDOW)?;
+    let (dropped, revoked_id) = compositor.export(&exporter, &queue, compositor.window)?;
+    let (_kept, export_id) = compositor.export(&exporter, &queue, compositor.other_window)?;
     drop(dropped);
     assert_eq!(compositor.compositor.flush()?, [unexport(revoked_id)]);
     compositor.send_handle(revoked_id, "abc123")?;
     compositor.send_handle(export_id, "c0ffee")?;
-    let named = [(OTHER_WINDOW, "wayland:c0ffee".to_owned())];
+    let named = [(compositor.other_window, "wayland:c0ffee".to_owned())];
     assert_eq!(dispatch(&mut queue)?, named);
     Ok(())
 }
@@ -316,13 +319,13 @@ fn a_retired_window_revokes_its_export_before_its_release() -> Result<(), TestEr
     let (role, _sent) = compositor.window_role(&protocols)?;
     let exported = exported_object(&role)?;
     let mut surfaces = NativeSurfaces::default();
-    surfaces.insert(WINDOW, compositor.native_surface(role));
-    surfaces.retire(WINDOW);
+    surfaces.insert(compositor.window, compositor.native_surface(role));
+    surfaces.retire(compositor.window);
     assert_eq!(
         compositor.compositor.flush_object(exported)?,
         [unexport(exported)]
     );
-    drop(surfaces.release(WINDOW));
+    drop(surfaces.release(compositor.window));
     assert_eq!(compositor.compositor.flush_object(exported)?, []);
     Ok(())
 }
@@ -343,7 +346,7 @@ fn a_window_dropped_while_live_revokes_its_export_before_destroying_its_toplevel
         WireMessage::new(object(&compositor.surface), DESTROY_SURFACE, &[]),
     ];
     let mut surfaces = NativeSurfaces::default();
-    surfaces.insert(WINDOW, compositor.native_surface(role));
+    surfaces.insert(compositor.window, compositor.native_surface(role));
     surfaces.clear();
     let sent = compositor.compositor.flush()?;
     let order = destroyed.map(|message| sent.iter().position(|sent| *sent == message));

@@ -4,7 +4,7 @@ use crate::test_error::{TestError, TestResult};
 use lavashell_core::geometry::{Size, Viewport};
 use lavashell_core::units::{Density, DpExt};
 use lavashell_core::view::frame_into;
-use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
+use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures, issued_surface_id};
 
 const LOCK_VIEW: &str = "the lock view of the output";
 
@@ -28,8 +28,8 @@ fn open(lock: &mut ActiveLock, output: OutputId, surface: SurfaceId) -> TestResu
 
 fn locked_on_both(handle: &SessionLock) -> TestResult<ActiveLock> {
     let mut lock = ActiveLock::start(configuration(handle), &[FIRST, SECOND])?;
-    open(&mut lock, FIRST, SurfaceId::numbered(1))?;
-    open(&mut lock, SECOND, SurfaceId::numbered(2))?;
+    open(&mut lock, FIRST, issued_surface_id(1)?)?;
+    open(&mut lock, SECOND, issued_surface_id(2)?)?;
     Ok(lock)
 }
 
@@ -66,10 +66,10 @@ fn each_output_gets_one_lock_surface_until_it_is_removed() -> TestResult {
     let handle = SessionLock::new();
     let mut lock = locked_on_both(&handle)?;
     assert!(lock.view_for(FIRST, &facts()).is_none());
-    assert_eq!(lock.remove_output(FIRST), Some(SurfaceId::numbered(1)));
+    assert_eq!(lock.remove_output(FIRST), Some(issued_surface_id(1)?));
     assert_eq!(lock.remove_output(FIRST), None);
-    open(&mut lock, FIRST, SurfaceId::numbered(3))?;
-    assert_eq!(lock.remove_output(FIRST), Some(SurfaceId::numbered(3)));
+    open(&mut lock, FIRST, issued_surface_id(3)?)?;
+    assert_eq!(lock.remove_output(FIRST), Some(issued_surface_id(3)?));
     Ok(())
 }
 
@@ -80,7 +80,7 @@ fn an_output_is_offered_a_view_until_its_lock_surface_opened() -> TestResult {
     assert!(lock.view_for(FIRST, &facts()).is_some());
     assert!(lock.view_for(FIRST, &facts()).is_some());
     assert_eq!(lock.remove_output(FIRST), None);
-    lock.opened(FIRST, SurfaceId::numbered(1));
+    lock.opened(FIRST, issued_surface_id(1)?);
     assert!(lock.view_for(FIRST, &facts()).is_none());
     Ok(())
 }
@@ -151,7 +151,7 @@ fn every_lock_surface_shows_a_view_of_the_same_compose_function() -> TestResult 
     for (output, id) in [(FIRST, 1), (SECOND, 2)] {
         let view = (lock.view_for(output, &facts())).ok_or(TestError::Missing(LOCK_VIEW))?;
         views.push(view);
-        lock.opened(output, SurfaceId::numbered(id));
+        lock.opened(output, issued_surface_id(id)?);
     }
     let viewport = Viewport::new(Size::new(100.dp(), 50.dp()), Density::ONE);
     for view in &mut views {

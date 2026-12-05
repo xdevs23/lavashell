@@ -520,15 +520,5 @@ pub struct DrawContext {
     pub text_scaling: TextScaling,
 }
 
-impl DrawContext {
-    #[must_use]
-    pub fn new(viewport: Viewport) -> Self {
-        Self {
-            viewport,
-            text_scaling: TextScaling::default(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests;

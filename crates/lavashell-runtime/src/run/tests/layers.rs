@@ -34,6 +34,7 @@ fn created_panels(requests: &[PlatformRequest]) -> Vec<SurfaceId> {
 
 #[test]
 fn a_hidden_layer_is_destroyed_detached_and_released_and_its_view_is_dropped() -> TestResult {
+    let panel = issued_surface_id(0)?;
     let shown = State::new(true);
     let dropped = Rc::new(Cell::new(0_u32));
     let counted = Rc::clone(&dropped);
@@ -50,11 +51,11 @@ fn a_hidden_layer_is_destroyed_detached_and_released_and_its_view_is_dropped() -
     });
     end_on_marker(&mut setup);
     let run = run_scripted(host([]), Capability::ALL, setup, move |mut wire| {
-        wire.attach(PANEL)?;
+        wire.attach(panel)?;
         sender.send(false)?;
-        wire.await_surface_request(&SurfaceRequest::Destroy(PANEL))?;
-        wire.detach(PANEL)?;
-        wire.await_surface_request(&SurfaceRequest::Release(PANEL))?;
+        wire.await_surface_request(&SurfaceRequest::Destroy(panel))?;
+        wire.detach(panel)?;
+        wire.await_surface_request(&SurfaceRequest::Release(panel))?;
         sender.send(false)?;
         wire.end_marker()?;
         wire.finish()
@@ -63,10 +64,10 @@ fn a_hidden_layer_is_destroyed_detached_and_released_and_its_view_is_dropped() -
     assert!(matches!(
         surface_requests(&requests).as_slice(),
         [
-            SurfaceRequest::Create { surface: PANEL, .. },
-            SurfaceRequest::Destroy(PANEL),
-            SurfaceRequest::Release(PANEL)
-        ]
+            SurfaceRequest::Create { surface: created, .. },
+            SurfaceRequest::Destroy(destroyed),
+            SurfaceRequest::Release(released)
+        ] if *created == panel && *destroyed == panel && *released == panel
     ));
     assert_eq!(*dropped_at_each_message.borrow(), [0, 1]);
     Ok(())
@@ -78,7 +79,8 @@ fn a_layer_shown_and_hidden_again_and_again_leaves_no_surface_in_the_renderer() 
     let mut setup = runtime_setup(vec![popover(&shown, |_| {})]);
     let sender = shown_by_messages(&shown, &mut setup);
     end_on_marker(&mut setup);
-    let surfaces: Vec<_> = (0..).map(SurfaceId::numbered).take(CYCLES + 1).collect();
+    let surfaces = (0..).map(issued_surface_id).take(CYCLES + 1);
+    let surfaces = surfaces.collect::<Result<Vec<_>, _>>()?;
     let (cycled, last) = (surfaces[..CYCLES].to_vec(), surfaces[CYCLES]);
     let (entries, entries_after_retire) = mpsc::channel();
     let backend = TestBackend::counting_surface_entries(entries);
@@ -111,17 +113,18 @@ fn a_layer_shown_and_hidden_again_and_again_leaves_no_surface_in_the_renderer() 
 
 #[test]
 fn a_message_from_another_thread_shows_a_hidden_layer() -> TestResult {
+    let panel = issued_surface_id(0)?;
     let shown = State::new(false);
     let mut setup = runtime_setup(vec![popover(&shown, |_| {})]);
     let sender = shown_by_messages(&shown, &mut setup);
     end_on_marker(&mut setup);
     let run = run_scripted(host([]), Capability::ALL, setup, move |mut wire| {
         sender.send(true)?;
-        wire.await_create(PANEL)?;
+        wire.await_create(panel)?;
         wire.end_marker()?;
         wire.finish()
     });
     let requests = run.requests()?;
-    assert_eq!(created_panels(&requests), [PANEL]);
+    assert_eq!(created_panels(&requests), [panel]);
     Ok(())
 }

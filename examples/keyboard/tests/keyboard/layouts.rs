@@ -3,13 +3,13 @@ use super::{Play, platform, query, settled, shot, showing, touch_key};
 use icu_locale_core::langid;
 use lavashell::keyboard::{Layout, ShippedLayouts};
 use lavashell::prelude::*;
-use lavashell_core::view::fixture::input_time_at_millis;
-use lavashell_core::view::press_and_release_at;
 use lavashell_example_recordings::Error;
 use lavashell_example_recordings::Start;
 use lavashell_example_recordings::keyboard::stage::{QUERY, finger, press_key, touch};
 use lavashell_example_recordings::testing::node;
 use lavashell_on_screen_keyboard::{CopyKey, copy, model::Demo};
+use lavashell_test_fixtures::input_time_at_millis;
+use lavashell_test_fixtures::press_and_release_at;
 
 fn press_globe(view: &mut View, _: Viewport, _: &Demo) -> Result<(), Error> {
     press_key(view, copy(CopyKey::Globe))

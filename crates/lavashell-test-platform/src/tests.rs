@@ -4,6 +4,7 @@ use lavashell_core::keyboard::KeyStroke;
 use lavashell_core::prelude::{Color, Density, DpExt, Easing, Modifier, Size, Tween, Ui, constant};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::View;
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::{
     Capability, DeviceEvent, InputSerial, KeyAction, KeyboardDevice, NoBackend, PlatformRequest,
     WatchRequest,
@@ -58,6 +59,8 @@ enum TestError {
     Scalar(#[from] lavashell_draw::ScalarError),
     #[error("the script recorded no frame")]
     NoFrame,
+    #[error("no more surface ids could be issued")]
+    SurfaceIds(#[from] IdsExhausted),
 }
 
 type TestResult = Result<(), TestError>;

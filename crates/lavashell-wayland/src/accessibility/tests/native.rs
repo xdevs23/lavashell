@@ -7,12 +7,10 @@ use atspi_common::{State, StateSet};
 use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 use lavashell_actor::{Closed, Receiver};
-use lavashell_test_fixtures::test_bus;
+use lavashell_test_fixtures::{issued_surface_id, test_bus};
 use serde::{Deserialize, Serialize};
 use zbus::zvariant::{OwnedObjectPath, Type};
 use zbus::{Connection, MessageStream, Proxy, connection::Builder};
-
-const SURFACE_0: SurfaceId = SurfaceId::numbered(0);
 
 #[derive(Deserialize, Serialize, Type)]
 #[zvariant(crate = "zbus::zvariant")]
@@ -211,21 +209,16 @@ async fn child() -> Result<(), TestError> {
     let (_status, _registry, embeds) = serve_fixture(&address).await?;
     let client = Builder::address(address.as_str())?.build().await?;
     let mut signals = signals(&client).await?;
+    let surface = issued_surface_id(0)?;
     let (sender, view) = mailbox::<PlatformEvent>();
-    let mut bridge = Bridge::new(
-        SurfaceId::numbered(0),
-        ViewLink::new(sender.outlet(|event| event)),
-    );
+    let mut bridge = Bridge::new(surface, ViewLink::new(sender.outlet(|event| event)));
     drop(sender);
     let mut reported = Reported::new(view);
     let activation = wait_event(&mut reported, |event| {
         matches!(event, AccessibilityEvent::Activate(_))
     })
     .await?;
-    assert!(matches!(
-        activation,
-        AccessibilityEvent::Activate(SURFACE_0)
-    ));
+    assert_eq!(activation, AccessibilityEvent::Activate(surface));
     let initial = tree(&[Run::line("a💡é", &[0])])?;
     bridge.publish(initial.clone());
     bridge.window_focus(true);
@@ -239,7 +232,7 @@ async fn child() -> Result<(), TestError> {
     let window = windows.remove(0);
     let nodes = children(&client, &window).await?;
     assert_eq!(nodes.len(), 2);
-    check_button(&client, &nodes[0], &mut bridge, &mut reported).await?;
+    check_button(&client, &nodes[0], &mut bridge, &mut reported, surface).await?;
     let text = &nodes[1];
     let text_proxy = proxy(&client, text, "org.a11y.atspi.Text").await?;
     assert_eq!(
@@ -251,13 +244,14 @@ async fn child() -> Result<(), TestError> {
     assert_eq!(text_proxy.get_property::<i32>("CharacterCount").await?, 3);
     let selection: bool = text_proxy.call("SetSelection", &(0i32, 1i32, 3i32)).await?;
     assert!(selection);
-    let AccessibilityEvent::Action(SURFACE_0, action) = wait_event(&mut reported, |event| {
-        matches!(event, AccessibilityEvent::Action(SURFACE_0, _))
+    let AccessibilityEvent::Action(acted_on, action) = wait_event(&mut reported, |event| {
+        matches!(event, AccessibilityEvent::Action(..))
     })
     .await?
     else {
         return Err(AccessibilityTestError::UnexpectedEvent.into());
     };
+    assert_eq!(acted_on, surface);
     let run = |character_index| TextPosition {
         node: NodeId(FIRST_RUN),
         character_index,
@@ -276,7 +270,7 @@ async fn child() -> Result<(), TestError> {
         }
     );
     text_navigation(&text_proxy, &mut signals, &mut bridge).await?;
-    lifecycle(&client, &mut reported, &mut bridge, initial).await?;
+    lifecycle(&client, &mut reported, &mut bridge, initial, surface).await?;
     let app = embeds.recv().await?;
     let _shown_window_is_not_checked = wait_for(
         &mut signals,
@@ -295,6 +289,7 @@ async fn check_button(
     button: &AtspiAddress,
     bridge: &mut Bridge,
     reported: &mut Reported,
+    surface: SurfaceId,
 ) -> Result<(), TestError> {
     let accessible = proxy(client, button, "org.a11y.atspi.Accessible").await?;
     assert_eq!(accessible.get_property::<String>("Name").await?, "Start");
@@ -309,13 +304,14 @@ async fn check_button(
         .call("DoAction", &(0i32,))
         .await?;
     assert!(accepted);
-    let AccessibilityEvent::Action(SURFACE_0, action) = wait_event(reported, |event| {
-        matches!(event, AccessibilityEvent::Action(SURFACE_0, _))
+    let AccessibilityEvent::Action(acted_on, action) = wait_event(reported, |event| {
+        matches!(event, AccessibilityEvent::Action(..))
     })
     .await?
     else {
         return Err(AccessibilityTestError::UnexpectedEvent.into());
     };
+    assert_eq!(acted_on, surface);
     assert!(
         !reported
             .events
@@ -381,6 +377,7 @@ async fn lifecycle(
     reported: &mut Reported,
     bridge: &mut Bridge,
     initial: TreeUpdate,
+    surface: SurfaceId,
 ) -> Result<(), TestError> {
     let status = Proxy::new(client, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status").await?;
     status.set_property("IsEnabled", false).await?;
@@ -388,19 +385,13 @@ async fn lifecycle(
         matches!(event, AccessibilityEvent::Deactivate(_))
     })
     .await?;
-    assert!(matches!(
-        deactivation,
-        AccessibilityEvent::Deactivate(SURFACE_0)
-    ));
+    assert_eq!(deactivation, AccessibilityEvent::Deactivate(surface));
     status.set_property("IsEnabled", true).await?;
     let activation = wait_event(reported, |event| {
         matches!(event, AccessibilityEvent::Activate(_))
     })
     .await?;
-    assert!(matches!(
-        activation,
-        AccessibilityEvent::Activate(SURFACE_0)
-    ));
+    assert_eq!(activation, AccessibilityEvent::Activate(surface));
     bridge.publish(initial);
     Ok(())
 }

@@ -23,12 +23,11 @@ log.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-lavashell-core = { workspace = true, features = ["test-support"] }
 calloop = { workspace = true, features = ["executor"] }
 futures-lite.workspace = true
 lavashell-actor.workspace = true
-lavashell-desktop = { workspace = true, features = ["test-support"] }
-lavashell-desktop-portal = { workspace = true, features = ["test-support"] }
+lavashell-desktop.workspace = true
 lavashell-event-loop.workspace = true
+lavashell-platform.workspace = true
 lavashell-test-fixtures.workspace = true
 zbus = { workspace = true, features = ["async-io"] }

@@ -24,20 +24,28 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::{Density, DpExt};
 use lavashell_core::view::View;
 use lavashell_core::view::frame_into;
+use lavashell_ids::IdsExhausted;
 use lavashell_platform::{
     OutputId, Readiness, Role, SurfaceAppearance, SurfaceRequest, SurfaceSpec, WatchEvent, WatchId,
     WatchRequest, WindowPlacement, WindowRole,
 };
-use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures};
+use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures, issued_surface_id};
 use rustix::event::{EventfdFlags, eventfd};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::thread;
 
-const SURFACE_0: SurfaceId = SurfaceId::numbered(0);
-const SURFACE_1: SurfaceId = SurfaceId::numbered(1);
+fn surface_0() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(0)
+}
 
-const WINDOW: SurfaceId = SurfaceId::numbered(0);
+fn surface_1() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(1)
+}
+
+fn window_surface() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(0)
+}
 
 struct Views {
     actor: ViewActor<StandIn>,
@@ -136,8 +144,9 @@ fn compose_until_built(views: &mut Views, sequence: u64) -> Result<(), TestError
         sequence,
         ..FrameTime::default()
     };
+    let surface = window_surface()?;
     let frame = SchedulerOutput::Frame {
-        surface: WINDOW,
+        surface,
         kind: FrameKind::Compose,
         time,
     };
@@ -150,9 +159,9 @@ fn compose_until_built(views: &mut Views, sequence: u64) -> Result<(), TestError
         for item in items {
             match item {
                 ViewInput::Builder(BuilderReport::Built {
-                    surface: WINDOW,
+                    surface: built_surface,
                     sequence: Some(built),
-                }) if built.0 == sequence => return Ok(()),
+                }) if built_surface == surface && built.0 == sequence => return Ok(()),
                 ViewInput::Builder(
                     BuilderReport::Built {
                         sequence: Some(_), ..
@@ -185,7 +194,7 @@ fn a_window_is_requested_as_its_description_says() -> TestResult {
     )]);
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
     let expected = SurfaceRequest::Create {
-        surface: WINDOW,
+        surface: window_surface()?,
         spec: Box::new(SurfaceSpec {
             size: Size::new(320.dp(), 240.dp()),
             appearance: SurfaceAppearance {
@@ -211,12 +220,16 @@ fn a_window_is_requested_as_its_description_says() -> TestResult {
 fn the_surfaces_of_the_setup_are_requested_in_order_under_consecutive_ids() -> TestResult {
     let mut views = views_of(vec![window("first"), window("second")], Capability::ALL)?;
     let requests = views.step([])?;
+    let (first_surface, second_surface) = (surface_0()?, surface_1()?);
     assert!(matches!(
         created(&requests).as_slice(),
         [
-            (SURFACE_0, SurfaceSpec { role: Role::Window(first), .. }),
-            (SURFACE_1, SurfaceSpec { role: Role::Window(second), .. }),
-        ] if first.title == "first" && second.title == "second"
+            (first_id, SurfaceSpec { role: Role::Window(first), .. }),
+            (second_id, SurfaceSpec { role: Role::Window(second), .. }),
+        ] if *first_id == first_surface
+            && *second_id == second_surface
+            && first.title == "first"
+            && second.title == "second"
     ));
     Ok(())
 }
@@ -225,16 +238,17 @@ fn the_surfaces_of_the_setup_are_requested_in_order_under_consecutive_ids() -> T
 fn a_surface_closed_by_the_host_is_destroyed_once_and_ends_the_run() -> TestResult {
     let mut views = views_of(vec![window("window")], Capability::ALL)?;
     assert!(!views.actor.finished());
-    let requests = views.step([closed(WINDOW), closed(WINDOW)])?;
+    let surface = window_surface()?;
+    let requests = views.step([closed(surface), closed(surface)])?;
     assert!(matches!(
         surface_requests(&requests).as_slice(),
         [
             SurfaceRequest::Create {
-                surface: WINDOW,
+                surface: created,
                 ..
             },
-            SurfaceRequest::Destroy(WINDOW)
-        ]
+            SurfaceRequest::Destroy(destroyed)
+        ] if *created == surface && *destroyed == surface
     ));
     assert!(views.actor.finished());
     Ok(())
@@ -243,13 +257,14 @@ fn a_surface_closed_by_the_host_is_destroyed_once_and_ends_the_run() -> TestResu
 #[test]
 fn a_close_of_a_surface_that_is_unknown_changes_nothing() -> TestResult {
     let mut views = views_of(vec![window("window")], Capability::ALL)?;
-    let requests = views.step([closed(SurfaceId::numbered(7))])?;
+    let requests = views.step([closed(issued_surface_id(7)?)])?;
+    let surface = window_surface()?;
     assert!(matches!(
         surface_requests(&requests).as_slice(),
         [SurfaceRequest::Create {
-            surface: WINDOW,
+            surface: created,
             ..
-        }]
+        }] if *created == surface
     ));
     assert!(!views.actor.finished());
     Ok(())
@@ -284,7 +299,8 @@ fn the_reports_of_one_batch_reach_an_open_view_together() -> TestResult {
         LocalReport::value(&ANIMATION_SPEED, AnimationSpeed::Off),
     ];
     views.play(reports.map(PlatformEvent::Local))?;
-    let view = (views.actor.surfaces.records_mut().open_view_mut(WINDOW))
+    let surface = window_surface()?;
+    let view = (views.actor.surfaces.records_mut().open_view_mut(surface))
         .ok_or(TestError::Missing("the open window"))?;
     (frame_into(view, viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
     assert_eq!(
@@ -302,7 +318,7 @@ fn the_view_of_a_layer_is_built_with_the_facts_of_the_setup() -> TestResult {
     ))]);
     setup.platform = PlatformFacts::default();
     let views = Views::start(setup, Capability::ALL, host([]))?;
-    let view = (views.actor.surfaces.records().open_view(SURFACE_0))
+    let view = (views.actor.surfaces.records().open_view(surface_0()?))
         .ok_or(TestError::Missing("the open layer"))?;
     assert_eq!(view.platform(), PlatformFacts::default());
     Ok(())
@@ -326,11 +342,14 @@ fn a_window_sized_by_its_content_is_measured_with_the_overrides() -> TestResult 
 #[test]
 fn a_refused_surface_leaves_no_record_and_the_other_surfaces_stay_open() -> TestResult {
     let mut views = views_of(vec![window("first"), window("second")], Capability::ALL)?;
-    let _creates_of_both_windows = views.step([refused(SURFACE_0, OutputId(1))])?;
+    let _creates_of_both_windows = views.step([refused(surface_0()?, OutputId(1))])?;
     let records = views.actor.surfaces.records();
-    assert_eq!(records.lifecycle(SURFACE_0), None);
-    assert!(records.is_open(SURFACE_1));
-    assert_eq!(views.actor.surfaces.ids().collect::<Vec<_>>(), [SURFACE_1]);
+    assert_eq!(records.lifecycle(surface_0()?), None);
+    assert!(records.is_open(surface_1()?));
+    assert_eq!(
+        views.actor.surfaces.ids().collect::<Vec<_>>(),
+        [surface_1()?]
+    );
     assert!(!views.actor.finished());
     Ok(())
 }
@@ -338,11 +357,11 @@ fn a_refused_surface_leaves_no_record_and_the_other_surfaces_stay_open() -> Test
 #[test]
 fn a_surface_destroyed_before_its_refusal_arrived_leaves_no_record() -> TestResult {
     let mut views = views_of(vec![window("first"), window("second")], Capability::ALL)?;
-    let destroyed = views.step([closed(SURFACE_0)])?;
-    assert!(surface_requests(&destroyed).contains(&SurfaceRequest::Destroy(SURFACE_0)));
-    let _nothing_is_sent_for_the_refusal = views.step([refused(SURFACE_0, OutputId(1))])?;
-    assert_eq!(views.actor.surfaces.records().lifecycle(SURFACE_0), None);
-    assert!(views.actor.surfaces.records().is_open(SURFACE_1));
+    let destroyed = views.step([closed(surface_0()?)])?;
+    assert!(surface_requests(&destroyed).contains(&SurfaceRequest::Destroy(surface_0()?)));
+    let _nothing_is_sent_for_the_refusal = views.step([refused(surface_0()?, OutputId(1))])?;
+    assert_eq!(views.actor.surfaces.records().lifecycle(surface_0()?), None);
+    assert!(views.actor.surfaces.records().is_open(surface_1()?));
     Ok(())
 }
 
@@ -390,7 +409,8 @@ fn a_newer_wake_time_replaces_an_earlier_one_and_other_inputs_keep_their_order()
     inbox.push(wake_at(Duration::from_millis(1)))?;
     inbox.push(ViewInput::Renderer(RendererOutput::SceneWake(None)))?;
     inbox.push(wake_at(Duration::from_millis(2)))?;
-    inbox.push(ViewInput::Scheduler(SchedulerOutput::CommitState(WINDOW)))?;
+    let surface = window_surface()?;
+    inbox.push(ViewInput::Scheduler(SchedulerOutput::CommitState(surface)))?;
     inbox.push(wake_at(Duration::from_millis(3)))?;
     let two = Some(Duration::from_millis(2));
     let three = Some(Duration::from_millis(3));
@@ -400,9 +420,9 @@ fn a_newer_wake_time_replaces_an_earlier_one_and_other_inputs_keep_their_order()
         [
             ViewInput::Renderer(RendererOutput::SceneWake(None)),
             ViewInput::Scheduler(SchedulerOutput::WakeAt(second)),
-            ViewInput::Scheduler(SchedulerOutput::CommitState(WINDOW)),
+            ViewInput::Scheduler(SchedulerOutput::CommitState(committed)),
             ViewInput::Scheduler(SchedulerOutput::WakeAt(third)),
-        ] if *second == two && *third == three
+        ] if *second == two && *committed == surface && *third == three
     ));
     Ok(())
 }
@@ -458,7 +478,7 @@ fn a_watch_of_the_app_is_requested_from_the_platform_and_a_ready_report_runs_it(
     let watch = watches.watch(descriptor, Readiness::Readable, on_ready)?;
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
     let ready = PlatformEvent::Watch(WatchEvent::Ready(watch));
-    let requests = views.run([ready, closed(WINDOW)])?;
+    let requests = views.run([ready, closed(window_surface()?)])?;
     assert!(ran.get());
     assert!(requests.iter().any(|request| matches!(
         request,
@@ -479,7 +499,7 @@ fn a_message_sent_from_another_thread_runs_the_handler_on_the_thread_the_views_r
     let mut views = Views::start(setup, Capability::ALL, host([]))?;
     let sent = thread::scope(|scope| scope.spawn(move || sender.send(7)).join());
     assert!(matches!(sent, Ok(Ok(()))));
-    let _requests_the_window_sends_are_not_checked_here = views.run([closed(WINDOW)])?;
+    let _requests_the_window_sends_are_not_checked_here = views.run([closed(window_surface()?)])?;
     assert_eq!(handled.get(), Some((7, thread::current().id())));
     Ok(())
 }

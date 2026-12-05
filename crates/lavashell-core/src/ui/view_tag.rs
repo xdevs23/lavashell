@@ -35,11 +35,6 @@ impl NodeTag {
     pub fn is<T: ViewTag>(&self, tag: &T) -> bool {
         self.0.equals(tag)
     }
-
-    #[must_use]
-    pub fn get<T: ViewTag>(&self) -> Option<&T> {
-        self.0.as_any().downcast_ref()
-    }
 }
 
 impl PartialEq for NodeTag {

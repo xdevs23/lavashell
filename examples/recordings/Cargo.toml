@@ -26,6 +26,7 @@ lavashell-on-screen-keyboard.workspace = true
 lavashell-renderer.workspace = true
 lavashell-runtime.workspace = true
 lavashell-taskbar.workspace = true
+lavashell-test-fixtures.workspace = true
 lavashell-test-platform.workspace = true
 thiserror.workspace = true
 
@@ -33,5 +34,6 @@ thiserror.workspace = true
 lavashell-draw.workspace = true
 lavashell-draw-image.workspace = true
 lavashell-draw-reference.workspace = true
+lavashell-ids.workspace = true
 lavashell-test-fixtures.workspace = true
 png.workspace = true

@@ -23,13 +23,6 @@ fn two_tags_are_equal_when_their_values_are() {
 }
 
 #[test]
-fn a_tag_returns_its_value_only_as_its_own_type() {
-    let pause = NodeTag::new(Control::Pause);
-    assert_eq!(pause.get::<Control>(), Some(&Control::Pause));
-    assert_eq!(pause.get::<&str>(), None);
-}
-
-#[test]
 fn a_tag_shows_the_value_it_was_made_from() {
     assert_eq!(format!("{:?}", NodeTag::new(Control::Pause)), "Pause");
 }

@@ -2,16 +2,17 @@
 use crate::HeadlessPresentation;
 use crate::state::RendererState;
 use crate::state::tests::{
-    RecordedEvents, RecordingControl, SURFACE, attach_recording, frame, registered, scene, setup,
+    RecordedEvents, RecordingControl, attach_recording, frame, registered, scene, setup, surface,
 };
 use crate::test_error::TestError;
 use lavashell_core::prelude::{
-    DpExt, DrawCommand, Image, PixelFormat, PixelSize, Rect, SceneSnapshot, SceneTree,
+    DpExt, DrawCommand, Image, PixelFormat, PixelSize, Rect, SceneSnapshot,
 };
 use lavashell_core::surface::SurfaceState;
 use lavashell_platform::{
     CacheDirectory, CacheFile, CacheFileError, CacheFileName, RendererSetup, SurfaceRenderer,
 };
+use lavashell_test_fixtures::tree_with_leaf;
 use std::os::unix::fs::MetadataExt;
 
 fn started(setup: &RendererSetup) -> Result<RendererState<RecordingControl>, TestError> {
@@ -25,7 +26,7 @@ fn draw_frame_of(
     state: &mut RendererState<RecordingControl>,
     snapshot: &SceneSnapshot,
 ) -> Result<(), TestError> {
-    let _drawn = state.draw(SURFACE, frame(1, &SurfaceState::default()), snapshot)?;
+    let _drawn = state.draw(surface()?, frame(1, &SurfaceState::default()), snapshot)?;
     Ok(())
 }
 
@@ -45,7 +46,7 @@ fn image_scene() -> Result<SceneSnapshot, TestError> {
         destination: whole,
         frame: whole,
     };
-    Ok(SceneTree::with_leaf([shown])?.snapshot())
+    Ok(tree_with_leaf([shown])?.snapshot())
 }
 
 fn written_cache(file: &CacheFile) -> Result<(Vec<u8>, u64), TestError> {

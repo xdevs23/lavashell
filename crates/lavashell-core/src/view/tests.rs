@@ -11,7 +11,7 @@ use crate::shape::{Corners, Shape};
 use crate::test_error::{Exactly, Required, TestError, TestResult, WithoutFailures};
 use crate::ui::{Arrangement, Modifier, TextFieldOptions};
 use crate::units::{Density, DpExt, NumberError, Positive, SpExt};
-use fixture::finger_at_millis;
+use fixture::{finger_at_millis, press_and_release_at};
 use test_scene::{Scene, advance_with, advance_with_timing};
 use test_tags::Tagged;
 use test_text::repeated;
@@ -116,11 +116,12 @@ const fn slide_offset(x: f64, y: f64) -> Result<crate::geometry::FinitePoint, Nu
     crate::geometry::FinitePoint::try_new(Point::new(Dp::new(x), Dp::new(y)))
 }
 
-fn text_tag(name: &NodeName) -> Option<&'static str> {
-    name.tag
-        .as_ref()
-        .and_then(crate::ui::NodeTag::get::<&'static str>)
-        .copied()
+fn text_tag(name: &NodeName) -> Option<crate::ui::NodeTag> {
+    name.tag.clone()
+}
+
+fn tagged(tag: &'static str) -> crate::ui::NodeTag {
+    crate::ui::NodeTag::new(tag)
 }
 
 fn sized() -> Modifier {

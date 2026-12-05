@@ -10,11 +10,14 @@ use lavashell_core::surface::ConfigureToken;
 use lavashell_core::units::{Density, DpExt};
 use lavashell_core::view::View;
 use lavashell_core::view::frame_into;
-use lavashell_test_fixtures::NoText;
+use lavashell_ids::IdsExhausted;
+use lavashell_test_fixtures::{NoText, issued_surface_id};
 use std::sync::mpsc;
 use std::time::Duration;
 
-const SURFACE: SurfaceId = SurfaceId::numbered(0);
+fn surface() -> Result<SurfaceId, IdsExhausted> {
+    issued_surface_id(0)
+}
 
 fn start() -> Result<(ScenePipeline, mpsc::Receiver<BuilderReport>), Error> {
     let (reports, received) = mpsc::channel();
@@ -38,18 +41,18 @@ fn frame(view: &mut View, pipeline: &mut ScenePipeline, end: Option<FrameSequenc
         view,
         viewport,
         &mut NoText,
-        &mut pipeline.sink(SURFACE, end),
+        &mut pipeline.sink(surface()?, end),
     )?;
     assert_eq!(failures.into_iter().count(), 0);
     Ok(())
 }
 
-fn send_bad_frame(pipeline: &mut ScenePipeline) -> Result<(), Closed> {
-    let mut sink = pipeline.sink(SURFACE, None);
+fn send_bad_frame(pipeline: &mut ScenePipeline) -> TestResult {
+    let mut sink = pipeline.sink(surface()?, None);
     sink.change(Change::Remove {
         id: SceneNodeId(u64::MAX),
     })?;
-    sink.end_frame()
+    Ok(sink.end_frame()?)
 }
 
 fn leaves(snapshot: &SceneSnapshot) -> usize {
@@ -67,6 +70,7 @@ fn new_configure() -> SurfaceChange {
 
 #[test]
 fn a_frame_shows_in_the_scene_of_its_surface_once_the_builder_reports_it_built() -> TestResult {
+    let surface = surface()?;
     let (mut pipeline, reports) = start()?;
     let mut view = square(&State::new(Color::WHITE));
     frame(&mut view, &mut pipeline, Some(FrameSequence(7)))?;
@@ -74,11 +78,11 @@ fn a_frame_shows_in_the_scene_of_its_surface_once_the_builder_reports_it_built()
     assert!(matches!(
         report,
         BuilderReport::Built {
-            surface: SURFACE,
+            surface: built,
             sequence: Some(FrameSequence(7)),
-        }
+        } if built == surface
     ));
-    let built = pipeline.built(SURFACE);
+    let built = pipeline.built(surface);
     assert_eq!(built.sequence, Some(FrameSequence(7)));
     assert_ne!(leaves(&built.scene), 0);
     pipeline.stop()?;
@@ -88,28 +92,29 @@ fn a_frame_shows_in_the_scene_of_its_surface_once_the_builder_reports_it_built()
 #[test]
 fn a_stale_scene_skips_each_frame_until_the_view_sends_the_whole_scene_to_the_restarted_sink()
 -> TestResult {
+    let surface = surface()?;
     let (mut pipeline, reports) = start()?;
     let mut view = square(&State::new(Color::WHITE));
     frame(&mut view, &mut pipeline, None)?;
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
-    let shown = pipeline.built(SURFACE);
+    let shown = pipeline.built(surface);
     send_bad_frame(&mut pipeline)?;
     let error = match reports.recv()? {
         BuilderReport::Restart {
-            surface: SURFACE,
+            surface: restarted,
             error,
-        } => error,
+        } if restarted == surface => error,
         other => return Err(TestError::UnexpectedReport(other)),
     };
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
-    pipeline.sink(SURFACE, None).end_frame()?;
+    pipeline.sink(surface, None).end_frame()?;
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
-    assert!(Arc::ptr_eq(&pipeline.built(SURFACE), &shown));
-    pipeline.restart_view(SURFACE, &mut view, &error);
+    assert!(Arc::ptr_eq(&pipeline.built(surface), &shown));
+    pipeline.restart_view(surface, &mut view, &error);
     assert!(view.needs_frame());
     frame(&mut view, &mut pipeline, None)?;
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
-    let resent = pipeline.built(SURFACE);
+    let resent = pipeline.built(surface);
     assert_ne!(resent.scene.lineage(), shown.scene.lineage());
     assert_eq!(leaves(&resent.scene), leaves(&shown.scene));
     pipeline.stop()?;
@@ -119,6 +124,7 @@ fn a_stale_scene_skips_each_frame_until_the_view_sends_the_whole_scene_to_the_re
 #[test]
 fn every_stop_returns_the_failure_of_a_scene_builder_stopped_by_a_first_frame_that_does_not_fit()
 -> TestResult {
+    let surface = surface()?;
     let (mut pipeline, _reports) = start()?;
     send_bad_frame(&mut pipeline)?;
     let stopped = pipeline.stop().err();
@@ -133,36 +139,38 @@ fn every_stop_returns_the_failure_of_a_scene_builder_stopped_by_a_first_frame_th
             .is_some_and(|(first, again)| Arc::ptr_eq(&first, &again))
     );
     let change = Change::Remove { id: SceneNodeId(1) };
-    assert_eq!(pipeline.sink(SURFACE, None).change(change), Err(Closed));
+    assert_eq!(pipeline.sink(surface, None).change(change), Err(Closed));
     Ok(())
 }
 
 #[test]
 fn a_retired_surface_has_an_empty_scene() -> TestResult {
+    let surface = surface()?;
     let (mut pipeline, reports) = start()?;
     frame(&mut square(&State::new(Color::WHITE)), &mut pipeline, None)?;
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
-    pipeline.retire(SURFACE)?;
+    pipeline.retire(surface)?;
     pipeline.stop()?;
-    assert!(pipeline.built(SURFACE).scene.is_empty());
+    assert!(pipeline.built(surface).scene.is_empty());
     Ok(())
 }
 
 #[test]
 fn a_frame_of_surface_state_changes_the_state_and_keeps_the_scene() -> TestResult {
+    let surface = surface()?;
     let (mut pipeline, reports) = start()?;
     frame(&mut square(&State::new(Color::WHITE)), &mut pipeline, None)?;
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
-    let shown = pipeline.built(SURFACE);
+    let shown = pipeline.built(surface);
     let configure = new_configure();
-    let mut sink = pipeline.sink(SURFACE, None);
+    let mut sink = pipeline.sink(surface, None);
     sink.set_state(configure.clone())?;
     assert_eq!(sink.end_state_frame()?, FrameStatus::Ended);
     assert!(matches!(
         reports.recv()?,
-        BuilderReport::StateChanged { surface: SURFACE }
+        BuilderReport::StateChanged { surface: changed } if changed == surface
     ));
-    let built = pipeline.built(SURFACE);
+    let built = pipeline.built(surface);
     assert!(built.state.contains(&configure));
     assert_eq!(built.scene.lineage(), shown.scene.lineage());
     assert_eq!(leaves(&built.scene), leaves(&shown.scene));
@@ -173,19 +181,20 @@ fn a_frame_of_surface_state_changes_the_state_and_keeps_the_scene() -> TestResul
 #[test]
 fn a_sink_with_a_sequence_ends_a_frame_without_state_unless_the_frame_waits_for_the_whole_scene()
 -> TestResult {
+    let surface = surface()?;
     let (mut pipeline, reports) = start()?;
-    let mut sink = pipeline.sink(SURFACE, Some(FrameSequence(3)));
+    let mut sink = pipeline.sink(surface, Some(FrameSequence(3)));
     assert_eq!(sink.end_state_frame()?, FrameStatus::Ended);
     assert!(matches!(
         reports.recv()?,
         BuilderReport::Built {
-            surface: SURFACE,
+            surface: built,
             sequence: Some(FrameSequence(3)),
-        }
+        } if built == surface
     ));
-    let mut sink = pipeline.sink(SURFACE, None);
+    let mut sink = pipeline.sink(surface, None);
     assert_eq!(sink.end_state_frame()?, FrameStatus::Open);
-    let mut restarted = pipeline.sink(SURFACE, Some(FrameSequence(4)));
+    let mut restarted = pipeline.sink(surface, Some(FrameSequence(4)));
     restarted.restart()?;
     assert_eq!(restarted.end_state_frame()?, FrameStatus::Open);
     pipeline.stop()?;
@@ -194,18 +203,19 @@ fn a_sink_with_a_sequence_ends_a_frame_without_state_unless_the_frame_waits_for_
 
 #[test]
 fn after_a_restart_the_state_waits_for_the_whole_scene() -> TestResult {
+    let surface = surface()?;
     let (mut pipeline, reports) = start()?;
     frame(&mut square(&State::new(Color::WHITE)), &mut pipeline, None)?;
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
-    let shown = leaves(&pipeline.built(SURFACE).scene);
+    let shown = leaves(&pipeline.built(surface).scene);
     let configure = new_configure();
-    let mut sink = pipeline.sink(SURFACE, None);
+    let mut sink = pipeline.sink(surface, None);
     sink.restart()?;
     sink.set_state(configure.clone())?;
     assert_eq!(sink.end_state_frame()?, FrameStatus::Open);
     frame(&mut square(&State::new(Color::WHITE)), &mut pipeline, None)?;
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
-    let built = pipeline.built(SURFACE);
+    let built = pipeline.built(surface);
     assert!(built.state.contains(&configure));
     assert_eq!(leaves(&built.scene), shown);
     pipeline.stop()?;
@@ -214,26 +224,28 @@ fn after_a_restart_the_state_waits_for_the_whole_scene() -> TestResult {
 
 #[test]
 fn a_restart_sends_the_surface_state_again_with_the_whole_scene() -> TestResult {
+    let surface = surface()?;
     let (mut pipeline, reports) = start()?;
     let configure = new_configure();
-    let mut sink = pipeline.sink(SURFACE, None);
+    let mut sink = pipeline.sink(surface, None);
     sink.set_state(configure.clone())?;
     assert_eq!(sink.end_state_frame()?, FrameStatus::Ended);
     sink.restart()?;
     frame(&mut square(&State::new(Color::WHITE)), &mut pipeline, None)?;
     until_built(&reports)?;
-    assert!(pipeline.built(SURFACE).state.contains(&configure));
+    assert!(pipeline.built(surface).state.contains(&configure));
     pipeline.stop()?;
     Ok(())
 }
 
 #[test]
 fn a_change_of_the_surface_state_applies_when_the_scene_in_its_frame_does_not_fit() -> TestResult {
+    let surface = surface()?;
     let (mut pipeline, reports) = start()?;
     frame(&mut square(&State::new(Color::WHITE)), &mut pipeline, None)?;
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
     let configure = new_configure();
-    let mut sink = pipeline.sink(SURFACE, None);
+    let mut sink = pipeline.sink(surface, None);
     sink.set_state(configure.clone())?;
     sink.change(Change::Remove {
         id: SceneNodeId(u64::MAX),
@@ -241,7 +253,7 @@ fn a_change_of_the_surface_state_applies_when_the_scene_in_its_frame_does_not_fi
     sink.end_frame()?;
     assert!(matches!(reports.recv()?, BuilderReport::Restart { .. }));
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
-    assert!(pipeline.built(SURFACE).state.contains(&configure));
+    assert!(pipeline.built(surface).state.contains(&configure));
     pipeline.stop()?;
     Ok(())
 }

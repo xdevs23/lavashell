@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::test_error::TestResult;
+use lavashell_test_fixtures::issued_surface_id;
 use std::io;
 
 #[derive(Debug, thiserror::Error)]
@@ -11,7 +13,7 @@ enum CallerError {
 }
 
 #[test]
-fn a_transfer_started_after_the_watches_closed_is_cancelled() -> io::Result<()> {
+fn a_transfer_started_after_the_watches_closed_is_cancelled() -> TestResult {
     let watches = Watches::default();
     watches.close();
     let pipes = PipeTransfers::new(&watches);
@@ -21,7 +23,7 @@ fn a_transfer_started_after_the_watches_closed_is_cancelled() -> io::Result<()> 
         Box::new(move |result| *reported.borrow_mut() = Some(result));
     let (reader, _writer) = io::pipe()?;
     let format = FormatId("text/plain".to_owned());
-    let transfer = Transfer::receive(reader.into(), SurfaceId::numbered(1), format, done);
+    let transfer = Transfer::receive(reader.into(), issued_surface_id(1)?, format, done);
     assert!(pipes.start(transfer).is_none());
     assert!(matches!(
         *outcome.borrow(),

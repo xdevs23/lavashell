@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::{NativeDisplay, SurfaceAttachment, SurfaceControl};
-use lavashell_core::surface::SurfaceId;
+use lavashell_ids::IdsExhausted;
 use lavashell_renderer::{RendererFailure, RendererImplementation, add_renderer, select_renderer};
 use lavashell_store::{ContenderRank, ProbeOutcome, Selected, SelectionError};
+use lavashell_test_fixtures::issued_surface_id;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
 use std::convert::Infallible;
 
@@ -38,8 +39,12 @@ impl HasDisplayHandle for DisplayWithoutHandle {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("the stand-in display stops serving")]
-struct ServingStopped;
+enum ServingStopped {
+    #[error("the stand-in display stops serving")]
+    Stopped,
+    #[error("the stand-in display has no surface to detach")]
+    NoSurface(#[from] IdsExhausted),
+}
 
 impl NamesNextStep for ServingStopped {
     fn next_step(&self) -> NextStep {
@@ -55,8 +60,6 @@ impl SurfaceControl for NumberControl {
 
     fn receive(&mut self, _: u32) {}
 }
-
-const DETACHED_SURFACE: SurfaceId = SurfaceId::numbered(1);
 
 struct RendererAskingDisplay;
 
@@ -106,8 +109,8 @@ impl Platform for ReportingDisplay {
     ) -> Result<(), ServingStopped> {
         links
             .reports
-            .attach(SurfaceAttachment::Detach(DETACHED_SURFACE));
-        Err(ServingStopped)
+            .attach(SurfaceAttachment::Detach(issued_surface_id(1)?));
+        Err(ServingStopped::Stopped)
     }
 }
 
@@ -202,9 +205,17 @@ fn the_error_names_the_failure_of_every_registered_display_in_order() {
     );
 }
 
+#[derive(Debug, thiserror::Error)]
+enum TestError {
+    #[error("the registered display failed")]
+    RegisteredDisplay(#[from] RegisteredDisplayError),
+    #[error("no more surface ids could be issued")]
+    SurfaceIds(#[from] IdsExhausted),
+}
+
 #[test]
 fn the_registered_display_returns_the_capabilities_reports_and_error_of_the_display()
--> Result<(), RegisteredDisplayError> {
+-> Result<(), TestError> {
     let mut registered = store_with_renderer();
     add_display::<ReportingDisplay>(&mut registered);
     let Connection { platform, .. } = RegisteredDisplay::connect(registered)?;
@@ -221,7 +232,7 @@ fn the_registered_display_returns_the_capabilities_reports_and_error_of_the_disp
     );
     assert!(matches!(
         attachments.recv(),
-        Ok(SurfaceAttachment::Detach(DETACHED_SURFACE))
+        Ok(SurfaceAttachment::Detach(detached)) if detached == issued_surface_id(1)?
     ));
     Ok(())
 }

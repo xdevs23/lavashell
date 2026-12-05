@@ -46,12 +46,12 @@ impl Editor {
     ) -> Result<TextInputRequest, TestError> {
         let [published] = <[_; 1]>::try_from(self.sessions(events)?)
             .map_err(|_other_count_of_sessions| TestError::Missing(what))?;
-        assert_eq!(published.surface, WINDOW);
+        assert_eq!(published.surface, window_surface()?);
         Ok(published)
     }
 
     fn opened_session(&mut self) -> Result<TextSession, TestError> {
-        let press = press_at(Point::new(11.dp(), 5.dp()));
+        let press = press_at(Point::new(11.dp(), 5.dp()))?;
         let opened = self.only_session(press, "the session opened by a press")?;
         opened
             .session
@@ -59,18 +59,18 @@ impl Editor {
     }
 }
 
-fn press_at(at: Point) -> [PlatformEvent; 3] {
-    [
-        pointer_enters(WINDOW),
+fn press_at(at: Point) -> Result<[PlatformEvent; 3], IdsExhausted> {
+    Ok([
+        pointer_enters(window_surface()?),
         primary_button(PressState::Pressed, at),
         primary_button(PressState::Released, at),
-    ]
+    ])
 }
 
-fn key_press(key: Option<Key>, text: Option<&str>) -> [PlatformEvent; 2] {
+fn key_press(key: Option<Key>, text: Option<&str>) -> Result<[PlatformEvent; 2], IdsExhausted> {
     let focus = DeviceEvent::KeyboardFocus {
         keyboard: KEYBOARD,
-        surface: Some(WINDOW),
+        surface: Some(window_surface()?),
     };
     let press = DeviceEvent::Key {
         keyboard: KEYBOARD,
@@ -81,7 +81,7 @@ fn key_press(key: Option<Key>, text: Option<&str>) -> [PlatformEvent; 2] {
         },
         action: KeyAction::Pressed(InputSerial(1)),
     };
-    [PlatformEvent::Device(focus), PlatformEvent::Device(press)]
+    Ok([PlatformEvent::Device(focus), PlatformEvent::Device(press)])
 }
 
 fn surrounding(session: Option<&TextSession>) -> Option<&SurroundingText> {
@@ -91,8 +91,8 @@ fn surrounding(session: Option<&TextSession>) -> Option<&SurroundingText> {
     }
 }
 
-fn text_command(command: TextCommand) -> PlatformEvent {
-    PlatformEvent::Surface(WINDOW, SurfaceEvent::Text(command))
+fn text_command(surface: SurfaceId, command: TextCommand) -> PlatformEvent {
+    PlatformEvent::Surface(surface, SurfaceEvent::Text(command))
 }
 
 #[test]
@@ -102,18 +102,18 @@ fn a_focused_field_publishes_its_session_once_and_again_on_each_change() -> Test
     let opened = editor.opened_session()?;
     let cursor = surrounding(Some(&opened)).map(SurroundingText::cursor);
     assert_eq!(editor.sessions([])?, []);
-    let typed = editor.only_session(key_press(None, Some("x")), "the session after typing")?;
+    let typed = editor.only_session(key_press(None, Some("x"))?, "the session after typing")?;
     let after_typing = surrounding(typed.session.as_ref()).map(SurroundingText::cursor);
     assert_eq!(after_typing, cursor.map(|cursor| cursor + 1));
-    let left = key_press(Some(Key::Left), None);
+    let left = key_press(Some(Key::Left), None)?;
     let moved = editor.only_session(left, "the session after moving the caret")?;
     assert_eq!(
         surrounding(moved.session.as_ref()).map(SurroundingText::cursor),
         cursor
     );
-    let blurred = editor.sessions(press_at(Point::new(200.dp(), 90.dp())))?;
+    let blurred = editor.sessions(press_at(Point::new(200.dp(), 90.dp()))?)?;
     let closed = TextInputRequest {
-        surface: WINDOW,
+        surface: window_surface()?,
         session: None,
     };
     assert_eq!(blurred, [closed]);
@@ -123,14 +123,14 @@ fn a_focused_field_publishes_its_session_once_and_again_on_each_change() -> Test
 #[test]
 fn a_platform_without_input_methods_gets_no_session() -> TestResult {
     let mut editor = Editor::offering([Capability::Accessibility])?;
-    assert_eq!(editor.sessions(press_at(Point::new(11.dp(), 5.dp())))?, []);
+    assert_eq!(editor.sessions(press_at(Point::new(11.dp(), 5.dp()))?)?, []);
     assert!(
         editor
             .views
             .actor
             .surfaces
             .records()
-            .open_view(WINDOW)
+            .open_view(window_surface()?)
             .is_some_and(|view| view.text_session().is_some())
     );
     Ok(())
@@ -153,11 +153,17 @@ fn text_commands_of_the_platform_edit_the_focused_field_and_ask_for_a_frame() ->
         TextCommand::Commit("Z".to_owned()),
         TextCommand::SetPreedit(Some(Preedit::new("w".to_owned(), None)?)),
     ];
-    let events = commands.map(|command| ViewInput::Platform(text_command(command)));
+    let surface = window_surface()?;
+    let events = commands.map(|command| ViewInput::Platform(text_command(surface, command)));
     editor.views.actor.handle_batch(events.into())?;
     assert_eq!(editor.value.get(), format!("Z{after_cursor}"));
-    let view = (editor.views.actor.surfaces.records().open_view(WINDOW))
-        .ok_or(TestError::Missing("the open window"))?;
+    let view = (editor
+        .views
+        .actor
+        .surfaces
+        .records()
+        .open_view(window_surface()?))
+    .ok_or(TestError::Missing("the open window"))?;
     assert!(view.needs_visual_frame());
     let published = editor.sessions([])?;
     let republished = published

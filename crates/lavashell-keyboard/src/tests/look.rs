@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::look::Heights;
-use lavashell_core::local::LocalReport;
+use lavashell_core::local::{Local, LocalReport};
 use lavashell_core::platform::COLOR_SCHEME;
+use std::rc::Rc;
+
+static ROOT_PROBE: Local<Option<Rc<()>>> = Local::new(|| None);
 
 fn styled(style: KeyboardStyle) -> Result<Host, TestError> {
     let mut host = Host::styled(style)?;
@@ -80,10 +83,13 @@ fn a_view_that_read_the_style_of_the_keyboard_frees_its_roots_once_dropped() -> 
 {
     let mut host = Host::on(settings(), lavashell_test_fixtures::facts())?;
     host.start(TextHints::default(), "")?;
-    let roots = host.view.watch_roots();
-    assert!(!roots.freed());
+    let probe = Rc::new(());
+    host.view.provide(&ROOT_PROBE, Some(Rc::clone(&probe)));
+    let provided = Rc::downgrade(&probe);
+    drop(probe);
+    assert!(provided.upgrade().is_some());
     drop(host);
-    assert!(roots.freed());
+    assert!(provided.upgrade().is_none());
     Ok(())
 }
 

@@ -15,7 +15,12 @@ pub trait WithoutFailures {
 
 impl WithoutFailures for Result<Failures, FrameError> {
     fn without_failures(self) -> Result<(), FrameFailure> {
-        self?.into_result().map_err(FrameFailure::Components)
+        let failures: Vec<_> = self?.into_iter().collect();
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(FrameFailure::Components(failures))
+        }
     }
 }
 

@@ -6,13 +6,11 @@ use crate::test_error::TestError;
 use lavashell_actor::mailbox;
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::SurfaceRequest;
+use lavashell_test_fixtures::issued_surface_id;
 use sctk::reexports::calloop::EventLoop;
 use sctk::reexports::calloop::ping::{PingSource, make_ping};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
-
-const FIRST: SurfaceId = SurfaceId::numbered(1);
-const SECOND: SurfaceId = SurfaceId::numbered(2);
 
 fn release(surface: SurfaceId) -> PlatformRequest {
     PlatformRequest::Surface(SurfaceRequest::Release(surface))
@@ -48,15 +46,17 @@ fn counting_loop(
 
 #[test]
 fn the_requests_run_in_order_and_serving_ends_once_every_sender_is_gone() -> Result<(), TestError> {
+    let first = issued_surface_id(1)?;
+    let second = issued_surface_id(2)?;
     let (sender, receiver) = mailbox();
     let (wake, _arrivals) = make_ping()
         .map_err(RequestsError::CreateRequestWake)
         .map_err(Error::from)?;
-    sender.push(release(FIRST))?;
-    sender.push(release(SECOND))?;
+    sender.push(release(first))?;
+    sender.push(release(second))?;
     drop(sender);
     let (released, end) = take(&receiver, &wake, None);
-    assert_eq!(released, [FIRST, SECOND]);
+    assert_eq!(released, [first, second]);
     assert!(end.is_none());
     let (released, end) = take(&receiver, &wake, None);
     assert_eq!(released, []);
@@ -66,13 +66,15 @@ fn the_requests_run_in_order_and_serving_ends_once_every_sender_is_gone() -> Res
 
 #[test]
 fn a_failed_request_ends_serving_before_the_requests_after_it() -> Result<(), TestError> {
+    let first = issued_surface_id(1)?;
+    let second = issued_surface_id(2)?;
     let (sender, receiver) = mailbox();
     let (wake, _arrivals) = make_ping()
         .map_err(RequestsError::CreateRequestWake)
         .map_err(Error::from)?;
-    sender.push(release(FIRST))?;
-    sender.push(release(SECOND))?;
-    let (released, end) = take(&receiver, &wake, Some(FIRST));
+    sender.push(release(first))?;
+    sender.push(release(second))?;
+    let (released, end) = take(&receiver, &wake, Some(first));
     assert_eq!(released, []);
     assert!(matches!(
         end,
@@ -83,12 +85,13 @@ fn a_failed_request_ends_serving_before_the_requests_after_it() -> Result<(), Te
 
 #[test]
 fn a_take_that_found_requests_wakes_the_next_take() -> Result<(), TestError> {
+    let first = issued_surface_id(1)?;
     let (wake, arrivals) = make_ping()
         .map_err(RequestsError::CreateRequestWake)
         .map_err(Error::from)?;
     let (mut event_loop, _source) = counting_loop(arrivals)?;
     let (sender, receiver) = mailbox();
-    sender.push(release(FIRST))?;
+    sender.push(release(first))?;
     let mut wakes = 0;
     let _taken_events_are_not_checked = take(&receiver, &wake, None);
     event_loop.dispatch(Duration::ZERO, &mut wakes)?;

@@ -16,8 +16,6 @@ use lavashell_platform::{
     CommitOutcome, Drawn, FrameOutcome, NoControl, SurfaceContents, SurfaceEvent,
 };
 
-const PANEL: SurfaceId = SurfaceId::numbered(0);
-
 fn pill() -> Size {
     Size::new(174.dp(), 48.dp())
 }
@@ -67,6 +65,7 @@ enum FrameFate {
 }
 
 struct StatusPanel {
+    surface: SurfaceId,
     views: Views,
     layout: State<LayerLayout>,
     content: State<Size>,
@@ -85,8 +84,10 @@ impl StatusPanel {
         });
         let views = views_of(vec![SurfaceSetup::Panel(layer)], Capability::ALL)?;
         let renderer = (views.actor.actors.renderer()).ok_or(TestError::Missing("the renderer"))?;
-        renderer.send(RendererInput::Surface(attachment(PANEL, NoControl)))?;
+        let surface = surface_0()?;
+        renderer.send(RendererInput::Surface(attachment(surface, NoControl)))?;
         Ok(Self {
+            surface,
             views,
             layout,
             content,
@@ -120,14 +121,15 @@ impl StatusPanel {
             token: Some(token),
             window: None,
         };
-        self.views.play([PlatformEvent::Surface(PANEL, configured)])
+        self.views
+            .play([PlatformEvent::Surface(self.surface, configured)])
     }
 
     fn commit_state(&mut self, outcome: CommitOutcome) -> TestResult {
-        let commit = SchedulerOutput::CommitState(PANEL);
+        let commit = SchedulerOutput::CommitState(self.surface);
         self.views.actor.handle(ViewInput::Scheduler(commit))?;
         self.views.actor.turn()?;
-        let committed = RendererOutput::Committed(PANEL, outcome);
+        let committed = RendererOutput::Committed(self.surface, outcome);
         self.views.actor.handle(ViewInput::Renderer(committed))?;
         self.views.actor.turn()?;
         Ok(())
@@ -147,7 +149,8 @@ impl StatusPanel {
             if items.iter().any(|item| {
                 matches!(
                     item,
-                    ViewInput::Builder(BuilderReport::StateChanged { surface: PANEL })
+                    ViewInput::Builder(BuilderReport::StateChanged { surface })
+                        if *surface == self.surface
                 )
             }) {
                 return Ok(());
@@ -157,7 +160,7 @@ impl StatusPanel {
 
     fn frames_wait(&self) -> bool {
         matches!(
-            self.views.actor.surfaces.wanted_frame(PANEL, false),
+            self.views.actor.surfaces.wanted_frame(self.surface, false),
             Some(SchedulerInput::Wants {
                 view: ViewState::AwaitsCompositorLayout,
                 ..
@@ -167,7 +170,7 @@ impl StatusPanel {
 
     fn wants_frame(&self) -> bool {
         matches!(
-            self.views.actor.surfaces.wanted_frame(PANEL, false),
+            self.views.actor.surfaces.wanted_frame(self.surface, false),
             Some(SchedulerInput::Wants {
                 view: ViewState::Changed,
                 ..
@@ -176,13 +179,14 @@ impl StatusPanel {
     }
 
     fn acknowledges(&self, token: ConfigureToken) -> bool {
-        let built = self.views.actor.actors.scene.built(PANEL);
+        let built = self.views.actor.actors.scene.built(self.surface);
         built.state.contains(&SurfaceChange::Configure(token))
     }
 
     fn compositor_applies(&mut self, layout: LayerLayout, content: Size) -> TestResult {
         let applied = SurfaceEvent::PanelApplied(geometry(layout, content)?);
-        self.views.play([PlatformEvent::Surface(PANEL, applied)])
+        self.views
+            .play([PlatformEvent::Surface(self.surface, applied)])
     }
 
     fn show(&mut self, layout: LayerLayout, content: Size) {
@@ -207,10 +211,10 @@ impl StatusPanel {
             return Ok(FrameFate::Abandoned);
         }
         let scaled_viewport = (self.views.actor.surfaces.records())
-            .open_scaled_viewport(PANEL)
+            .open_scaled_viewport(self.surface)
             .ok_or(TestError::Missing("the scaled viewport of the panel"))?;
         let rendered = Rendered {
-            surface: PANEL,
+            surface: self.surface,
             time,
             scaled_viewport,
             drawn: Drawn::unmeasured(FrameOutcome::Shown),
@@ -226,9 +230,9 @@ impl StatusPanel {
     fn fate(&mut self, time: FrameTime) -> Result<FrameFate, TestError> {
         let renderer =
             (self.views.actor.actors.renderer()).ok_or(TestError::Missing("the renderer"))?;
-        let built = self.views.actor.actors.scene.built(PANEL);
+        let built = self.views.actor.actors.scene.built(self.surface);
         renderer.send(RendererInput::CommitState {
-            surface: PANEL,
+            surface: self.surface,
             built,
         })?;
         let mut fate = FrameFate::Abandoned;
@@ -248,7 +252,11 @@ impl StatusPanel {
                     {
                         fate = FrameFate::Drawn;
                     }
-                    ViewInput::Renderer(RendererOutput::Committed(PANEL, _)) => return Ok(fate),
+                    ViewInput::Renderer(RendererOutput::Committed(surface, _))
+                        if surface == self.surface =>
+                    {
+                        return Ok(fate);
+                    }
                     _ => {}
                 }
             }
@@ -256,17 +264,25 @@ impl StatusPanel {
     }
 
     fn size(&self) -> Result<Size, TestError> {
-        (self.views.actor.surfaces.records().open_viewport(PANEL))
-            .map(|viewport| viewport.size)
-            .ok_or(TestError::Missing("the viewport of the panel"))
+        (self
+            .views
+            .actor
+            .surfaces
+            .records()
+            .open_viewport(self.surface))
+        .map(|viewport| viewport.size)
+        .ok_or(TestError::Missing("the viewport of the panel"))
     }
 
     fn geometry(&self) -> Option<SurfaceChange> {
-        self.views.actor.surfaces.panel_geometry_change(PANEL)
+        self.views
+            .actor
+            .surfaces
+            .panel_geometry_change(self.surface)
     }
 
     fn view(&self) -> Result<&View, TestError> {
-        (self.views.actor.surfaces.records().open_view(PANEL))
+        (self.views.actor.surfaces.records().open_view(self.surface))
             .ok_or(TestError::Missing("the view of the panel"))
     }
 

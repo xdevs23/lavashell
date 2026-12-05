@@ -8,6 +8,7 @@ use crate::test_font::{
 use lavashell_core::prelude::{
     FeatureTag, FontFeature, FontFeatures, FontWeight, Sp, TextMeasurer, TextSpan,
 };
+use lavashell_test_fixtures::issued_surface_id;
 
 const LABEL: &str = "Brightness";
 const PROPORTIONAL_FIGURES: FeatureTag = lavashell_core::constant!(FeatureTag::try_new(*b"pnum"));
@@ -30,7 +31,10 @@ fn a_surface_keeps_its_paragraphs_while_other_surfaces_lay_out_text() -> Result<
     let failures = Failures::default();
     let layouts = || failures.count(DrawFailure::MisplacedTextSpan);
     let mut shaper = Shaper::recording_into(&test_font()?, failures.clone())?;
-    let (first, others) = (SurfaceId::numbered(1), [2, 3].map(SurfaceId::numbered));
+    let (first, others) = (
+        issued_surface_id(1)?,
+        [issued_surface_id(2)?, issued_surface_id(3)?],
+    );
     let label = counted_by_its_misplaced_span();
     let _measured = shaper.surface(first).measure(LABEL, &label, Dp::INFINITY);
     assert_eq!(layouts(), 1);
@@ -66,7 +70,7 @@ fn a_text_beyond_what_shaping_addresses_and_used_up_face_ids_count_apart_from_nu
 fn figures_measured_with_proportional_spacing_turned_on_are_laid_out_again_and_narrower()
 -> Result<(), TestError> {
     let mut shaper = Shaper::new(&test_font()?)?;
-    let mut surface = shaper.surface(SurfaceId::numbered(1));
+    let mut surface = shaper.surface(issued_surface_id(1)?);
     let tabular = probe_style();
     let proportional = TextStyle {
         features: [FontFeature::on(PROPORTIONAL_FIGURES)].into(),
@@ -86,7 +90,7 @@ fn figures_measured_with_proportional_spacing_turned_on_are_laid_out_again_and_n
 fn a_span_shapes_with_its_own_features_and_otherwise_with_those_of_its_paragraph()
 -> Result<(), TestError> {
     let mut shaper = Shaper::new(&test_font()?)?;
-    let mut surface = shaper.surface(SurfaceId::numbered(1));
+    let mut surface = shaper.surface(issued_surface_id(1)?);
     let proportional_features: FontFeatures = [FontFeature::on(PROPORTIONAL_FIGURES)].into();
     let span = |features| TextSpan {
         range: 0..2,
@@ -120,7 +124,7 @@ fn a_span_shapes_with_its_own_features_and_otherwise_with_those_of_its_paragraph
 fn a_span_with_no_features_shapes_its_text_without_the_features_of_its_paragraph()
 -> Result<(), TestError> {
     let mut shaper = Shaper::new(&test_font()?)?;
-    let mut surface = shaper.surface(SurfaceId::numbered(1));
+    let mut surface = shaper.surface(issued_surface_id(1)?);
     let tabular = probe_style();
     let proportional = TextStyle {
         features: [FontFeature::on(PROPORTIONAL_FIGURES)].into(),
@@ -154,7 +158,7 @@ fn a_weight_the_variable_face_of_a_family_covers_measures_at_that_weight_beside_
     };
     let width = |fonts: &crate::Fonts, style: &TextStyle<Dp>| -> Result<Dp, TestError> {
         let mut shaper = Shaper::new(fonts)?;
-        Ok((shaper.surface(SurfaceId::numbered(1)))
+        Ok((shaper.surface(issued_surface_id(1)?))
             .measure(LABEL, style, Dp::INFINITY)
             .width)
     };
@@ -171,7 +175,7 @@ fn a_weight_the_variable_face_of_a_family_covers_measures_at_that_weight_beside_
 fn a_weight_crossfade_crossfades_spans_without_a_weight_and_keeps_the_weight_of_a_span_in_both_faces()
 -> Result<(), TestError> {
     let mut shaper = Shaper::new(&static_test_faces()?)?;
-    let mut surface = shaper.surface(SurfaceId::numbered(1));
+    let mut surface = shaper.surface(issued_surface_id(1)?);
     let own_weight = 0..3;
     let without_weight = 3..6;
     let at = |weight: f64, spans: Vec<TextSpan>| -> Result<TextStyle<Dp>, TestError> {

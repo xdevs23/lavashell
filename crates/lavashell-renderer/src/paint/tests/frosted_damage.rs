@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Screen, drawn_commands, fill};
 use crate::test_error::TestError;
-use crate::test_scenes::insert;
 use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::{
     Change, Content, GroupValues, Node, Packet, SceneNodeId, SceneTree, Slot, SlotChange,
 };
 use lavashell_draw::PixelRect;
+use lavashell_test_fixtures::insert;
 use lavashell_test_fixtures::show_all;
 use std::sync::Arc;
 use std::time::Duration;
@@ -82,7 +82,7 @@ fn repaint_each(steps: Vec<Vec<Change>>) -> Result<Vec<Repainted>, TestError> {
     let mut repainted = Vec::new();
     for (at, changes) in steps.into_iter().enumerate() {
         show_all(&mut tree, changes)?;
-        let damage = tracker.damage(tree.at(Duration::ZERO), viewport);
+        let damage = tracker.damage(tree.snapshot().at(Duration::ZERO), viewport);
         let counted_before = shown.painter.render_stats().damaged_pixels;
         shown.paint(&tree, damage)?;
         let mut fresh = screen()?;

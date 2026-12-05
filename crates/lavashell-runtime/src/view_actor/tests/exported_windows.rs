@@ -22,7 +22,8 @@ fn window_reading_identifier(identifiers: &Identifiers) -> SurfaceSetup {
 }
 
 fn compose(views: &mut Views) -> TestResult {
-    let view = (views.actor.surfaces.records_mut().open_view_mut(WINDOW))
+    let surface = window_surface()?;
+    let view = (views.actor.surfaces.records_mut().open_view_mut(surface))
         .ok_or(TestError::Missing("the open view"))?;
     let viewport = Viewport::new(Size::new(100.dp(), 100.dp()), Density::ONE);
     (frame_into(view, viewport, &mut NoText, &mut RecordedScene::default())).without_failures()?;
@@ -39,13 +40,13 @@ fn an_exported_window_marks_its_view_changed_and_the_view_reads_the_identifier()
         token: None,
         window: Some(WindowState::default()),
     };
-    views.play([PlatformEvent::Surface(WINDOW, configure)])?;
+    views.play([PlatformEvent::Surface(window_surface()?, configure)])?;
     compose(&mut views)?;
     assert_eq!(identifiers.borrow().last(), Some(&None));
     assert_eq!(wanted_view_state(&views)?, ViewState::Unchanged);
     let identifier = ExportedWindowIdentifier::wayland("e8f1")?;
     let exported = SurfaceEvent::WindowExported(identifier.clone());
-    views.play([PlatformEvent::Surface(WINDOW, exported)])?;
+    views.play([PlatformEvent::Surface(window_surface()?, exported)])?;
     assert_eq!(wanted_view_state(&views)?, ViewState::Changed);
     compose(&mut views)?;
     assert_eq!(identifiers.borrow().last(), Some(&Some(identifier)));

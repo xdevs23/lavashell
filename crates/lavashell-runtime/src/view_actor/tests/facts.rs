@@ -72,7 +72,7 @@ fn sent_facts_reach_every_open_view_and_change_the_composed_window() -> TestResu
     sender.send(replaced())?;
     views.actor.handle(ViewInput::Facts)?;
     assert_eq!(wanted_view_state(&views)?, ViewState::Changed);
-    for surface in [WINDOW, SURFACE_1] {
+    for surface in [window_surface()?, surface_1()?] {
         compose(&mut views, surface)?;
     }
     let expected = Some(ink_of(&replaced()));
@@ -102,7 +102,7 @@ fn sent_facts_leave_the_overrides_and_the_locals_the_host_reported_in_effect() -
     };
     sender.send(sent.clone())?;
     views.feed(vec![ViewInput::Facts])?;
-    compose(&mut views, WINDOW)?;
+    compose(&mut views, window_surface()?)?;
     let kept = (ContrastPreference::More, LayoutDirection::RightToLeft);
     assert_eq!(read.borrow().last(), Some(&(kept, sent.foreground)));
     Ok(())
@@ -119,7 +119,7 @@ fn a_layer_shown_after_the_facts_were_sent_is_measured_and_composed_with_them() 
     views.feed(vec![ViewInput::Facts])?;
     shown.set(true);
     assert_eq!(created(&views.step([])?).len(), 1);
-    compose(&mut views, SURFACE_0)?;
+    compose(&mut views, surface_0()?)?;
     assert!(only_read(&inks, ink_of(&replaced())));
     Ok(())
 }

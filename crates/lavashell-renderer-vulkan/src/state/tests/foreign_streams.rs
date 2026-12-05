@@ -8,8 +8,8 @@ use lavashell_core::prelude::{PixelSize, Point, StreamId, StreamImage};
 use lavashell_core::scene::tree::{Change, Content, Node, Packet, SceneNodeId};
 use lavashell_draw::{ImageHandle, PixelExtent, PixelRange, WorkingColor};
 use lavashell_enum_values::enum_with_values;
-use lavashell_renderer::test_scenes::insert;
 use lavashell_renderer::{BoundImport, Sampling};
+use lavashell_test_fixtures::insert;
 use lavashell_vulkan::{
     Commands, Image, ImageDescription, ImageState, OpaqueFdForeignMemory, QueueFamily,
 };
@@ -88,7 +88,7 @@ fn stream_state() -> Result<StreamState, TestError> {
             })
         })?;
     state.attach(Attach {
-        surface: SURFACE,
+        surface: surface()?,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
@@ -214,7 +214,11 @@ struct DrawnStreams {
 
 fn drawn(state: &mut StreamState, sequence: u64, tree: &SceneTree) -> Result<Drawn, TestError> {
     let surface_state = SurfaceState::default();
-    Ok(state.draw(SURFACE, frame(sequence, &surface_state), &tree.snapshot())?)
+    Ok(state.draw(
+        surface()?,
+        frame(sequence, &surface_state),
+        &tree.snapshot(),
+    )?)
 }
 
 fn drawn_and_captured(

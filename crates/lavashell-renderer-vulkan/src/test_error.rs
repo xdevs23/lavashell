@@ -4,6 +4,7 @@ use crate::{CommitError, DrawError, Error, StartError, StateError};
 use lavashell_core::prelude::NumberError;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
+use lavashell_ids::IdsExhausted;
 use lavashell_renderer::DrawFailure;
 use std::convert::Infallible;
 use std::num::TryFromIntError;
@@ -17,7 +18,7 @@ pub(crate) enum TestError {
     #[error(transparent)]
     SelectBackend(#[from] lavashell_store::SelectionError<lavashell_draw::DrawError>),
     #[error(transparent)]
-    RendererTest(#[from] lavashell_renderer::test_error::TestError),
+    FontRegistration(#[from] lavashell_renderer::FontRegistrationError),
     #[error(transparent)]
     State(#[from] StateError),
     #[error(transparent)]
@@ -70,6 +71,10 @@ pub(crate) enum TestError {
     Outline(#[from] lavashell_renderer::OutlineError),
     #[error(transparent)]
     Frame(#[from] lavashell_test_fixtures::FrameFailure),
+    #[error("no more surface ids could be issued")]
+    SurfaceIds(#[from] IdsExhausted),
+    #[error("{0} is not set")]
+    UnsetVariable(&'static str),
     #[error("the importer rejected a test buffer: {0}")]
     Rejected(lavashell_renderer::StreamRejection),
 }

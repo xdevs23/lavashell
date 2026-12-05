@@ -42,7 +42,6 @@ thiserror.workspace = true
 async-channel.workspace = true
 atspi-common.workspace = true
 futures-lite.workspace = true
-lavashell-core = { workspace = true, features = ["test-support"] }
 lavashell-test-fixtures.workspace = true
 serde.workspace = true
 zbus = { workspace = true, features = ["async-io"] }

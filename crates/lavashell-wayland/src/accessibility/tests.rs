@@ -6,9 +6,7 @@ use crate::test_error::TestError;
 use accesskit::{Action, Node, NodeId, Role, TextDirection, TreeId, TreeInfo};
 use lavashell_actor::mailbox;
 use lavashell_platform::{AccessibilityEvent, PlatformEvent};
-
-const SURFACE_3: SurfaceId = SurfaceId::numbered(3);
-const SURFACE_7: SurfaceId = SurfaceId::numbered(7);
+use lavashell_test_fixtures::issued_surface_id;
 
 const WINDOW: NodeId = NodeId(1);
 const BUTTON: NodeId = NodeId(2);
@@ -86,6 +84,7 @@ fn accessibility_events(events: Vec<PlatformEvent>) -> Vec<AccessibilityEvent> {
 fn worker_events_reach_the_view_in_order_and_activation_always_returns_full_tree()
 -> Result<(), TestError> {
     use accesskit::{ActionHandler, ActivationHandler};
+    let surface = issued_surface_id(7)?;
     let (sender, view) = mailbox::<PlatformEvent>();
     let outlet = ViewLink::new(sender.outlet(|event| event));
     drop(sender);
@@ -93,18 +92,15 @@ fn worker_events_reach_the_view_in_order_and_activation_always_returns_full_tree
     let snapshot = Arc::new(Latest::new());
     snapshot.publish(full.clone());
     let worker = std::thread::spawn(move || {
-        let mut activation =
-            handlers::Activation::new(SurfaceId::numbered(7), outlet.clone(), snapshot);
+        let mut activation = handlers::Activation::new(surface, outlet.clone(), snapshot);
         assert_eq!(activation.request_initial_tree(), Some(full.clone()));
         assert_eq!(activation.request_initial_tree(), Some(full));
-        handlers::Actions::new(SurfaceId::numbered(7), outlet).do_action(
-            accesskit::ActionRequest {
-                action: Action::Click,
-                target_tree: TreeId::ROOT,
-                target_node: BUTTON,
-                data: None,
-            },
-        );
+        handlers::Actions::new(surface, outlet).do_action(accesskit::ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: BUTTON,
+            data: None,
+        });
     });
     let mut events = Vec::new();
     while let Ok(arrived) = view.take() {
@@ -116,28 +112,29 @@ fn worker_events_reach_the_view_in_order_and_activation_always_returns_full_tree
     assert!(matches!(
         events[..],
         [
-            AccessibilityEvent::Activate(SURFACE_7),
-            AccessibilityEvent::Activate(SURFACE_7),
-            AccessibilityEvent::Action(SURFACE_7, _),
+            AccessibilityEvent::Activate(_),
+            AccessibilityEvent::Activate(_),
+            AccessibilityEvent::Action(..),
         ]
     ));
+    assert!(events.iter().all(|event| event.surface() == surface));
     Ok(())
 }
 
 #[test]
 fn a_deactivation_drops_the_stored_tree_before_it_reaches_the_view() -> Result<(), TestError> {
     use accesskit::DeactivationHandler;
+    let surface = issued_surface_id(3)?;
     let (sender, view) = mailbox::<PlatformEvent>();
     let snapshot = Arc::new(Latest::new());
     snapshot.publish(tree(&[Run::line("text", &[0])])?);
     let view_link = ViewLink::new(sender.outlet(|event| event));
-    let mut deactivation =
-        handlers::Deactivation::new(SurfaceId::numbered(3), view_link, snapshot.clone());
+    let mut deactivation = handlers::Deactivation::new(surface, view_link, snapshot.clone());
     deactivation.deactivate_accessibility();
     assert!(snapshot.read().is_none());
-    assert!(matches!(
-        accessibility_events(view.take_arrived()?)[..],
-        [AccessibilityEvent::Deactivate(SURFACE_3)]
-    ));
+    assert_eq!(
+        accessibility_events(view.take_arrived()?),
+        [AccessibilityEvent::Deactivate(surface)]
+    );
     Ok(())
 }

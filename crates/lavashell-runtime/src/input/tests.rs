@@ -14,7 +14,9 @@ use lavashell_core::view::frame_into;
 use lavashell_core::view::{Cursor, View};
 use lavashell_core::window::{WindowCapabilities, WindowControl, WindowRegion, WindowState};
 use lavashell_platform::{KeyAction, SurfaceEvent, WindowControlRequest};
-use lavashell_test_fixtures::{NoText, RecordedScene, WithoutFailures, input_time_at_millis};
+use lavashell_test_fixtures::{
+    NoText, RecordedScene, WithoutFailures, input_time_at_millis, issued_surface_id,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -22,8 +24,6 @@ const MOUSE: PointerDevice = PointerDevice(1);
 const TABLET: PointerDevice = PointerDevice(2);
 const KEYBOARD: KeyboardDevice = KeyboardDevice(3);
 const SECOND_KEYBOARD: KeyboardDevice = KeyboardDevice(4);
-const WINDOW: SurfaceId = SurfaceId::numbered(0);
-const PANEL: SurfaceId = SurfaceId::numbered(1);
 const SERIAL: InputSerial = InputSerial(7);
 
 fn route_all(
@@ -118,13 +118,15 @@ fn focus(surface: Option<SurfaceId>) -> DeviceEvent {
 }
 
 #[test]
-fn pointer_input_reaches_the_surface_under_the_pointer_at_the_position_of_each_event() {
+fn pointer_input_reaches_the_surface_under_the_pointer_at_the_position_of_each_event() -> TestResult
+{
+    let window = issued_surface_id(0)?;
     let mut router = InputRouter::new(None);
     let delta = at(0, 5);
     let received = route_all(
         &mut router,
         [
-            enter(MOUSE, WINDOW, at(4, 2)),
+            enter(MOUSE, window, at(4, 2)),
             DeviceEvent::PointerMotion {
                 pointer: MOUSE,
                 at: at(6, 3),
@@ -162,26 +164,29 @@ fn pointer_input_reaches_the_surface_under_the_pointer_at_the_position_of_each_e
         delta,
     };
     let expected = [
-        by(MOUSE, WINDOW, InputEvent::Move(at(4, 2))),
-        by(MOUSE, WINDOW, InputEvent::Move(at(6, 3))),
-        primary_press(MOUSE, WINDOW, at(7, 3)),
-        by(MOUSE, WINDOW, InputEvent::Release(at(8, 3))),
-        routed_press(MOUSE, PointerButton::Secondary, WINDOW, at(9, 3)),
-        by(MOUSE, WINDOW, scroll),
-        by(MOUSE, WINDOW, InputEvent::Leave),
+        by(MOUSE, window, InputEvent::Move(at(4, 2))),
+        by(MOUSE, window, InputEvent::Move(at(6, 3))),
+        primary_press(MOUSE, window, at(7, 3)),
+        by(MOUSE, window, InputEvent::Release(at(8, 3))),
+        routed_press(MOUSE, PointerButton::Secondary, window, at(9, 3)),
+        by(MOUSE, window, scroll),
+        by(MOUSE, window, InputEvent::Leave),
     ];
     assert_eq!(received, expected);
+    Ok(())
 }
 
 #[test]
-fn a_pointer_that_takes_over_a_surface_cancels_the_interaction_of_the_pointer_before() {
+fn a_pointer_that_takes_over_a_surface_cancels_the_interaction_of_the_pointer_before() -> TestResult
+{
+    let window = issued_surface_id(0)?;
     let mut router = InputRouter::new(None);
     let received = route_all(
         &mut router,
         [
-            enter(MOUSE, WINDOW, at(1, 1)),
+            enter(MOUSE, window, at(1, 1)),
             button(MOUSE, PointerButton::Primary, PressState::Pressed, at(1, 1)),
-            enter(TABLET, WINDOW, at(2, 2)),
+            enter(TABLET, window, at(2, 2)),
             button(
                 MOUSE,
                 PointerButton::Primary,
@@ -192,56 +197,61 @@ fn a_pointer_that_takes_over_a_surface_cancels_the_interaction_of_the_pointer_be
         ],
     );
     let expected = [
-        by(MOUSE, WINDOW, InputEvent::Move(at(1, 1))),
-        primary_press(MOUSE, WINDOW, at(1, 1)),
+        by(MOUSE, window, InputEvent::Move(at(1, 1))),
+        primary_press(MOUSE, window, at(1, 1)),
         RoutedInput::Cancel {
-            surface: WINDOW,
+            surface: window,
             pointer: MOUSE,
         },
-        by(TABLET, WINDOW, InputEvent::Move(at(2, 2))),
+        by(TABLET, window, InputEvent::Move(at(2, 2))),
     ];
     assert_eq!(received, expected);
-    assert_eq!(router.interacting_pointer(WINDOW), Some(TABLET));
+    assert_eq!(router.interacting_pointer(window), Some(TABLET));
+    Ok(())
 }
 
 #[test]
-fn a_press_of_another_button_takes_the_surface_over_and_its_release_is_not_routed() {
+fn a_press_of_another_button_takes_the_surface_over_and_its_release_is_not_routed() -> TestResult {
+    let window = issued_surface_id(0)?;
     let mut router = InputRouter::new(None);
     let received = route_all(
         &mut router,
         [
-            enter(MOUSE, WINDOW, at(1, 1)),
-            enter(TABLET, WINDOW, at(2, 2)),
+            enter(MOUSE, window, at(1, 1)),
+            enter(TABLET, window, at(2, 2)),
             button(MOUSE, PointerButton::Other, PressState::Pressed, at(1, 1)),
             button(MOUSE, PointerButton::Other, PressState::Released, at(1, 1)),
         ],
     );
     let expected = [
-        by(MOUSE, WINDOW, InputEvent::Move(at(1, 1))),
+        by(MOUSE, window, InputEvent::Move(at(1, 1))),
         RoutedInput::Cancel {
-            surface: WINDOW,
+            surface: window,
             pointer: MOUSE,
         },
-        by(TABLET, WINDOW, InputEvent::Move(at(2, 2))),
+        by(TABLET, window, InputEvent::Move(at(2, 2))),
         RoutedInput::Cancel {
-            surface: WINDOW,
+            surface: window,
             pointer: TABLET,
         },
-        routed_press(MOUSE, PointerButton::Other, WINDOW, at(1, 1)),
+        routed_press(MOUSE, PointerButton::Other, window, at(1, 1)),
     ];
     assert_eq!(received, expected);
-    assert_eq!(router.interacting_pointer(WINDOW), Some(MOUSE));
+    assert_eq!(router.interacting_pointer(window), Some(MOUSE));
+    Ok(())
 }
 
 #[test]
-fn a_removed_pointer_cancels_its_interaction_with_every_surface() {
+fn a_removed_pointer_cancels_its_interaction_with_every_surface() -> TestResult {
+    let window = issued_surface_id(0)?;
+    let panel = issued_surface_id(1)?;
     let mut router = InputRouter::new(None);
     let received = route_all(
         &mut router,
         [
-            enter(MOUSE, WINDOW, at(1, 1)),
+            enter(MOUSE, window, at(1, 1)),
             DeviceEvent::PointerLeave { pointer: MOUSE },
-            enter(MOUSE, PANEL, at(1, 1)),
+            enter(MOUSE, panel, at(1, 1)),
         ],
     );
     assert_eq!(received.len(), 3);
@@ -250,17 +260,20 @@ fn a_removed_pointer_cancels_its_interaction_with_every_surface() {
         surface,
         pointer: MOUSE,
     };
-    assert_eq!(removed, [cancel(WINDOW), cancel(PANEL)]);
-    assert_eq!(router.interacting_pointer(WINDOW), None);
+    assert_eq!(removed, [cancel(window), cancel(panel)]);
+    assert_eq!(router.interacting_pointer(window), None);
     let motion = DeviceEvent::PointerMotion {
         pointer: MOUSE,
         at: at(2, 2),
     };
     assert_eq!(router.route(motion), []);
+    Ok(())
 }
 
 #[test]
-fn a_surface_remembers_the_last_press_of_any_button_until_its_pointer_goes() {
+fn a_surface_remembers_the_last_press_of_any_button_until_its_pointer_goes() -> TestResult {
+    let window = issued_surface_id(0)?;
+    let panel = issued_surface_id(1)?;
     let mut router = InputRouter::new(None);
     let secondary = DeviceEvent::Button {
         pointer: TABLET,
@@ -273,7 +286,7 @@ fn a_surface_remembers_the_last_press_of_any_button_until_its_pointer_goes() {
     let _routed_input_is_not_needed = route_all(
         &mut router,
         [
-            enter(MOUSE, WINDOW, at(1, 1)),
+            enter(MOUSE, window, at(1, 1)),
             button(MOUSE, PointerButton::Primary, PressState::Pressed, at(1, 1)),
             button(
                 MOUSE,
@@ -281,7 +294,7 @@ fn a_surface_remembers_the_last_press_of_any_button_until_its_pointer_goes() {
                 PressState::Released,
                 at(1, 1),
             ),
-            enter(TABLET, WINDOW, at(2, 2)),
+            enter(TABLET, window, at(2, 2)),
             secondary,
             button(
                 TABLET,
@@ -295,14 +308,16 @@ fn a_surface_remembers_the_last_press_of_any_button_until_its_pointer_goes() {
         pointer: TABLET,
         serial: InputSerial(8),
     };
-    assert_eq!(router.last_press(WINDOW), Some(tablet_press.into()));
-    assert_eq!(router.last_press(PANEL), None);
+    assert_eq!(router.last_press(window), Some(tablet_press.into()));
+    assert_eq!(router.last_press(panel), None);
     let _cancels_are_not_needed = router.route(DeviceEvent::PointerRemoved(TABLET));
-    assert_eq!(router.last_press(WINDOW), None);
+    assert_eq!(router.last_press(window), None);
+    Ok(())
 }
 
 #[test]
-fn a_surface_remembers_only_a_press_over_it_and_forgets_it_with_the_surface() {
+fn a_surface_remembers_only_a_press_over_it_and_forgets_it_with_the_surface() -> TestResult {
+    let window = issued_surface_id(0)?;
     let mut router = InputRouter::new(None);
     let press = || {
         button(
@@ -315,25 +330,28 @@ fn a_surface_remembers_only_a_press_over_it_and_forgets_it_with_the_surface() {
     let _routed_input_is_not_needed = route_all(
         &mut router,
         [
-            enter(MOUSE, WINDOW, at(1, 1)),
+            enter(MOUSE, window, at(1, 1)),
             DeviceEvent::PointerLeave { pointer: MOUSE },
             press(),
         ],
     );
-    assert_eq!(router.last_press(WINDOW), None);
+    assert_eq!(router.last_press(window), None);
     let _routed_input_is_not_needed =
-        route_all(&mut router, [enter(MOUSE, WINDOW, at(1, 1)), press()]);
+        route_all(&mut router, [enter(MOUSE, window, at(1, 1)), press()]);
     let mouse_press = PointerPress {
         pointer: MOUSE,
         serial: SERIAL,
     };
-    assert_eq!(router.last_press(WINDOW), Some(mouse_press.into()));
-    router.forget_surface(WINDOW);
-    assert_eq!(router.last_press(WINDOW), None);
+    assert_eq!(router.last_press(window), Some(mouse_press.into()));
+    router.forget_surface(window);
+    assert_eq!(router.last_press(window), None);
+    Ok(())
 }
 
 #[test]
-fn a_key_press_on_the_focused_surface_is_its_last_press_until_its_keyboard_is_removed() {
+fn a_key_press_on_the_focused_surface_is_its_last_press_until_its_keyboard_is_removed() -> TestResult
+{
+    let window = issued_surface_id(0)?;
     let mut router = InputRouter::new(None);
     let space = |action| key(Key::Space, action);
     let key_serial = InputSerial(9);
@@ -341,14 +359,14 @@ fn a_key_press_on_the_focused_surface_is_its_last_press_until_its_keyboard_is_re
         &mut router,
         [
             space(KeyAction::Pressed(InputSerial(8))),
-            enter(MOUSE, WINDOW, at(1, 1)),
+            enter(MOUSE, window, at(1, 1)),
             button(
                 MOUSE,
                 PointerButton::Secondary,
                 PressState::Pressed,
                 at(1, 1),
             ),
-            focus(Some(WINDOW)),
+            focus(Some(window)),
             space(KeyAction::Pressed(key_serial)),
             space(KeyAction::Repeated),
             space(KeyAction::Released),
@@ -358,22 +376,24 @@ fn a_key_press_on_the_focused_surface_is_its_last_press_until_its_keyboard_is_re
         keyboard: KEYBOARD,
         serial: key_serial,
     });
-    assert_eq!(router.last_press(WINDOW), Some(key_press));
+    assert_eq!(router.last_press(window), Some(key_press));
     let _cancels_are_not_needed = router.route(DeviceEvent::PointerRemoved(MOUSE));
-    assert_eq!(router.last_press(WINDOW), Some(key_press));
+    assert_eq!(router.last_press(window), Some(key_press));
     let _focus_loss_is_not_needed = router.route(DeviceEvent::KeyboardRemoved(KEYBOARD));
-    assert_eq!(router.last_press(WINDOW), None);
+    assert_eq!(router.last_press(window), None);
+    Ok(())
 }
 
 #[test]
-fn a_pointer_press_after_a_key_press_becomes_the_last_press() {
+fn a_pointer_press_after_a_key_press_becomes_the_last_press() -> TestResult {
+    let window = issued_surface_id(0)?;
     let mut router = InputRouter::new(None);
     let _routed_input_is_not_needed = route_all(
         &mut router,
         [
-            focus(Some(WINDOW)),
+            focus(Some(window)),
             key(Key::Space, KeyAction::Pressed(InputSerial(8))),
-            enter(MOUSE, WINDOW, at(1, 1)),
+            enter(MOUSE, window, at(1, 1)),
             button(
                 MOUSE,
                 PointerButton::Secondary,
@@ -386,29 +406,34 @@ fn a_pointer_press_after_a_key_press_becomes_the_last_press() {
         pointer: MOUSE,
         serial: SERIAL,
     };
-    assert_eq!(router.last_press(WINDOW), Some(mouse_press.into()));
+    assert_eq!(router.last_press(window), Some(mouse_press.into()));
     let _routed_input_is_not_needed = router.route(DeviceEvent::KeyboardRemoved(KEYBOARD));
-    assert_eq!(router.last_press(WINDOW), Some(mouse_press.into()));
+    assert_eq!(router.last_press(window), Some(mouse_press.into()));
+    Ok(())
 }
 
 #[test]
-fn forgetting_a_surface_drops_the_pointers_on_it_so_a_later_pointer_enters_without_a_cancel() {
+fn forgetting_a_surface_drops_the_pointers_on_it_so_a_later_pointer_enters_without_a_cancel()
+-> TestResult {
+    let window = issued_surface_id(0)?;
     let mut router = InputRouter::new(None);
-    let entered = router.route(enter(MOUSE, WINDOW, at(1, 1)));
-    assert_eq!(entered, [by(MOUSE, WINDOW, InputEvent::Move(at(1, 1)))]);
-    router.forget_surface(WINDOW);
+    let entered = router.route(enter(MOUSE, window, at(1, 1)));
+    assert_eq!(entered, [by(MOUSE, window, InputEvent::Move(at(1, 1)))]);
+    router.forget_surface(window);
     let motion = DeviceEvent::PointerMotion {
         pointer: MOUSE,
         at: at(2, 2),
     };
     assert_eq!(router.route(motion), []);
-    assert_eq!(router.interacting_pointer(WINDOW), None);
-    let entered = router.route(enter(TABLET, WINDOW, at(3, 3)));
-    assert_eq!(entered, [by(TABLET, WINDOW, InputEvent::Move(at(3, 3)))]);
+    assert_eq!(router.interacting_pointer(window), None);
+    let entered = router.route(enter(TABLET, window, at(3, 3)));
+    assert_eq!(entered, [by(TABLET, window, InputEvent::Move(at(3, 3)))]);
+    Ok(())
 }
 
 #[test]
-fn keys_reach_the_focused_surface_with_the_modifiers_held_on_their_keyboard() {
+fn keys_reach_the_focused_surface_with_the_modifiers_held_on_their_keyboard() -> TestResult {
+    let window = issued_surface_id(0)?;
     let mut router = InputRouter::new(None);
     let control = InputModifiers {
         control: true,
@@ -418,7 +443,7 @@ fn keys_reach_the_focused_surface_with_the_modifiers_held_on_their_keyboard() {
         &mut router,
         [
             key(Key::Tab, KeyAction::Pressed(SERIAL)),
-            focus(Some(WINDOW)),
+            focus(Some(window)),
             DeviceEvent::Modifiers {
                 keyboard: KEYBOARD,
                 modifiers: control,
@@ -431,45 +456,50 @@ fn keys_reach_the_focused_surface_with_the_modifiers_held_on_their_keyboard() {
     );
     let shortcut = Shortcut::control(Key::Character('a'));
     let expected = [
-        input_without_pointer(WINDOW, InputEvent::WindowFocus(true)),
-        input_without_pointer(WINDOW, InputEvent::Modifiers(control)),
-        input_without_pointer(WINDOW, InputEvent::Shortcut(shortcut)),
-        input_without_pointer(WINDOW, InputEvent::KeyRelease(Key::Enter)),
-        input_without_pointer(WINDOW, InputEvent::WindowFocus(false)),
+        input_without_pointer(window, InputEvent::WindowFocus(true)),
+        input_without_pointer(window, InputEvent::Modifiers(control)),
+        input_without_pointer(window, InputEvent::Shortcut(shortcut)),
+        input_without_pointer(window, InputEvent::KeyRelease(Key::Enter)),
+        input_without_pointer(window, InputEvent::WindowFocus(false)),
     ];
     assert_eq!(received, expected);
     assert_eq!(router.keyboard_focus(KEYBOARD), None);
     assert_eq!(router.route(DeviceEvent::KeyboardRemoved(KEYBOARD)), []);
+    Ok(())
 }
 
 #[test]
-fn a_surface_has_window_focus_while_any_keyboard_focuses_it() {
+fn a_surface_has_window_focus_while_any_keyboard_focuses_it() -> TestResult {
+    let window = issued_surface_id(0)?;
+    let panel = issued_surface_id(1)?;
     let mut router = InputRouter::new(None);
     let window_focus =
         |surface, focused| input_without_pointer(surface, InputEvent::WindowFocus(focused));
     assert_eq!(
-        router.route(focus(Some(WINDOW))),
-        [window_focus(WINDOW, true)]
+        router.route(focus(Some(window))),
+        [window_focus(window, true)]
     );
     let second_on_window = DeviceEvent::KeyboardFocus {
         keyboard: SECOND_KEYBOARD,
-        surface: Some(WINDOW),
+        surface: Some(window),
     };
     assert_eq!(router.route(second_on_window), []);
     assert_eq!(
-        router.route(focus(Some(PANEL))),
-        [window_focus(PANEL, true)]
+        router.route(focus(Some(panel))),
+        [window_focus(panel, true)]
     );
-    assert!(router.is_keyboard_focused(WINDOW));
+    assert!(router.is_keyboard_focused(window));
     assert_eq!(
         router.route(DeviceEvent::KeyboardRemoved(SECOND_KEYBOARD)),
-        [window_focus(WINDOW, false)]
+        [window_focus(window, false)]
     );
-    assert!(!router.is_keyboard_focused(WINDOW));
+    assert!(!router.is_keyboard_focused(window));
+    Ok(())
 }
 
 #[test]
-fn the_filter_receives_each_pressed_key_and_passes_on_what_it_returns() {
+fn the_filter_receives_each_pressed_key_and_passes_on_what_it_returns() -> TestResult {
+    let window = issued_surface_id(0)?;
     let filtered = Rc::new(Cell::new(0));
     let counted = filtered.clone();
     let filter: InputFilter = Box::new(move |_, input| {
@@ -485,7 +515,7 @@ fn the_filter_receives_each_pressed_key_and_passes_on_what_it_returns() {
     let received = route_all(
         &mut router,
         [
-            focus(Some(WINDOW)),
+            focus(Some(window)),
             key(Key::Escape, KeyAction::Pressed(SERIAL)),
             key(Key::Tab, KeyAction::Pressed(SERIAL)),
             key(Key::Space, KeyAction::Released),
@@ -496,12 +526,13 @@ fn the_filter_receives_each_pressed_key_and_passes_on_what_it_returns() {
         shift: false,
     };
     let expected = [
-        input_without_pointer(WINDOW, InputEvent::WindowFocus(true)),
-        input_without_pointer(WINDOW, tab),
-        input_without_pointer(WINDOW, InputEvent::KeyRelease(Key::Space)),
+        input_without_pointer(window, InputEvent::WindowFocus(true)),
+        input_without_pointer(window, tab),
+        input_without_pointer(window, InputEvent::KeyRelease(Key::Space)),
     ];
     assert_eq!(received, expected);
     assert_eq!(filtered.get(), 2);
+    Ok(())
 }
 
 #[test]

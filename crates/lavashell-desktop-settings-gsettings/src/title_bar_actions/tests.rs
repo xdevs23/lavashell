@@ -3,14 +3,25 @@ use super::*;
 use crate::test_error::TestError;
 use crate::test_watch::{WatchedSource, serve, serve_namespace, signal, text};
 use futures_lite::future::block_on;
-use lavashell_core::local::fixture::{Reported, read_report};
-use lavashell_test_fixtures::test_bus;
+use lavashell_test_fixtures::{FrameFailure, ReportReading, Reported, read_report, test_bus};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use zbus::zvariant::{ObjectPath, OwnedValue};
 
 type PressControl = (DragRegionPress, Reported<Option<WindowControl>>);
+
+#[derive(Debug)]
+struct PressReading {
+    press: DragRegionPress,
+    reading: ReportReading<Option<WindowControl>>,
+}
+
+impl PartialEq<PressControl> for PressReading {
+    fn eq(&self, (press, reported): &PressControl) -> bool {
+        self.press == *press && self.reading == *reported
+    }
+}
 
 const DOUBLE_CLICK: &str = "action-double-click-titlebar";
 const RIGHT_CLICK: &str = "action-right-click-titlebar";
@@ -19,16 +30,19 @@ const MIDDLE_CLICK: &str = "action-middle-click-titlebar";
 fn reported_control(
     click: TitleBarClick,
     value: Option<OwnedValue>,
-) -> Reported<Option<WindowControl>> {
+) -> Result<ReportReading<Option<WindowControl>>, FrameFailure> {
     let value = value.map(SettingValue::from);
     read_report(&click.report(value.as_ref()), click.press().control())
 }
 
-fn press_control(report: &LocalReport) -> Result<PressControl, TestError> {
-    (DragRegionPress::ALL.into_iter())
-        .map(|press| (press, read_report(report, press.control())))
-        .find(|(_, reported)| *reported != Reported::OtherLocal)
-        .ok_or(TestError::OtherLocal)
+fn press_control(report: &LocalReport) -> Result<PressReading, TestError> {
+    for press in DragRegionPress::ALL {
+        let reading = read_report(report, press.control())?;
+        if reading != Reported::OtherLocal {
+            return Ok(PressReading { press, reading });
+        }
+    }
+    Err(TestError::OtherLocal)
 }
 
 fn control(press: DragRegionPress, control: Option<WindowControl>) -> PressControl {
@@ -40,7 +54,7 @@ fn withdrawn(press: DragRegionPress) -> PressControl {
 }
 
 #[test]
-fn each_title_bar_click_reports_the_control_of_its_own_press() {
+fn each_title_bar_click_reports_the_control_of_its_own_press() -> Result<(), FrameFailure> {
     for (click, press) in [
         (TitleBarClick::Double, DragRegionPress::DoublePress),
         (TitleBarClick::Right, DragRegionPress::Secondary),
@@ -53,13 +67,14 @@ fn each_title_bar_click_reports_the_control_of_its_own_press() {
             } else {
                 Reported::OtherLocal
             };
-            assert_eq!(read_report(&report, other.control()), expected);
+            assert_eq!(read_report(&report, other.control())?, expected);
         }
     }
+    Ok(())
 }
 
 #[test]
-fn an_action_with_a_window_control_reports_that_control() {
+fn an_action_with_a_window_control_reports_that_control() -> Result<(), FrameFailure> {
     for click in TitleBarClick::ALL {
         for (action, expected) in [
             ("toggle-maximize", WindowControl::Maximize),
@@ -67,15 +82,16 @@ fn an_action_with_a_window_control_reports_that_control() {
             ("menu", WindowControl::WindowMenu),
         ] {
             assert_eq!(
-                reported_control(click, Some(text(action))),
+                reported_control(click, Some(text(action)))?,
                 Reported::Value(Some(expected))
             );
         }
     }
+    Ok(())
 }
 
 #[test]
-fn an_action_without_a_window_control_reports_no_control() {
+fn an_action_without_a_window_control_reports_no_control() -> Result<(), FrameFailure> {
     for click in TitleBarClick::ALL {
         for action in [
             "none",
@@ -85,15 +101,16 @@ fn an_action_without_a_window_control_reports_no_control() {
             "toggle-maximize-vertically",
         ] {
             assert_eq!(
-                reported_control(click, Some(text(action))),
+                reported_control(click, Some(text(action)))?,
                 Reported::Value(None)
             );
         }
     }
+    Ok(())
 }
 
 #[test]
-fn an_unknown_action_withdraws_the_control_of_its_press() {
+fn an_unknown_action_withdraws_the_control_of_its_press() -> Result<(), FrameFailure> {
     for click in TitleBarClick::ALL {
         for action in ["", "maximize", "Toggle-Maximize", " menu", "menu "] {
             let value = SettingValue::from(text(action));
@@ -105,15 +122,16 @@ fn an_unknown_action_withdraws_the_control_of_its_press() {
                 ))
             );
             assert_eq!(
-                read_report(&click.report(Some(&value)), click.press().control()),
+                read_report(&click.report(Some(&value)), click.press().control())?,
                 Reported::Withdrawn
             );
         }
     }
+    Ok(())
 }
 
 #[test]
-fn an_action_that_is_not_text_withdraws_the_control_of_its_press() {
+fn an_action_that_is_not_text_withdraws_the_control_of_its_press() -> Result<(), FrameFailure> {
     for click in TitleBarClick::ALL {
         for value in [
             OwnedValue::from(1u32),
@@ -127,18 +145,20 @@ fn an_action_that_is_not_text_withdraws_the_control_of_its_press() {
                 Err(UnusableTitleBarAction::NotText(click))
             );
             assert_eq!(
-                read_report(&click.report(Some(&setting)), click.press().control()),
+                read_report(&click.report(Some(&setting)), click.press().control())?,
                 Reported::Withdrawn
             );
         }
     }
+    Ok(())
 }
 
 #[test]
-fn a_missing_action_withdraws_the_control_of_its_press() {
+fn a_missing_action_withdraws_the_control_of_its_press() -> Result<(), FrameFailure> {
     for click in TitleBarClick::ALL {
-        assert_eq!(reported_control(click, None), Reported::Withdrawn);
+        assert_eq!(reported_control(click, None)?, Reported::Withdrawn);
     }
+    Ok(())
 }
 
 fn watch_title_bar_source() -> Result<WatchedSource, TestError> {
@@ -148,7 +168,7 @@ fn watch_title_bar_source() -> Result<WatchedSource, TestError> {
 fn press_controls_until(
     watched: &mut WatchedSource,
     count: usize,
-) -> Result<Vec<PressControl>, TestError> {
+) -> Result<Vec<PressReading>, TestError> {
     (watched.reports_until(count)?.iter())
         .map(press_control)
         .collect()

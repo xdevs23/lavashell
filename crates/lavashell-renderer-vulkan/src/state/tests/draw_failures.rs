@@ -86,7 +86,7 @@ fn a_drawn_frame_counts_each_kind_of_draw_the_renderer_left_out_of_it() -> Resul
         &setup(),
     )?;
     state.attach(Attach {
-        surface: SURFACE,
+        surface: surface()?,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
@@ -95,9 +95,9 @@ fn a_drawn_frame_counts_each_kind_of_draw_the_renderer_left_out_of_it() -> Resul
     })?;
     let surface_state = SurfaceState::default();
     let first = frame(1, &surface_state);
-    let snapshot = SceneTree::with_leaf([stopless_fill(viewport())])?.snapshot();
+    let snapshot = tree_with_leaf([stopless_fill(viewport())])?.snapshot();
 
-    let drawn = state.draw(SURFACE, first, &snapshot)?;
+    let drawn = state.draw(surface()?, first, &snapshot)?;
 
     assert_eq!(drawn.outcome, FrameOutcome::Shown);
     assert_eq!(
@@ -117,7 +117,7 @@ fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<
             Ok(UnimportedStream { frames })
         })?;
     state.attach(Attach {
-        surface: SURFACE,
+        surface: surface()?,
         window: Arc::new(HeadlessWindow),
         alpha: SurfaceAlpha::Opaque,
         output: OutputRequest::default(),
@@ -125,16 +125,16 @@ fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<
         control: NoControl,
     })?;
     let surface_state = SurfaceState::default();
-    let failing = SceneTree::with_leaf([stopless_fill(viewport()), unimported])?.snapshot();
+    let failing = tree_with_leaf([stopless_fill(viewport()), unimported])?.snapshot();
     let white = Brush::Solid(Color::WHITE);
     let drawable = DrawCommand::Fill {
         shape: Rect::from_size(viewport().size).into(),
         brush: white,
     };
-    let drawable = SceneTree::with_leaf([drawable])?.snapshot();
+    let drawable = tree_with_leaf([drawable])?.snapshot();
 
-    let failed = state.draw(SURFACE, frame(1, &surface_state), &failing);
-    let drawn = state.draw(SURFACE, frame(2, &surface_state), &drawable);
+    let failed = state.draw(surface()?, frame(1, &surface_state), &failing);
+    let drawn = state.draw(surface()?, frame(2, &surface_state), &drawable);
 
     assert!(
         matches!(

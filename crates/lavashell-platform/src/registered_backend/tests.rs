@@ -5,13 +5,23 @@ use lavashell_core::output::OutputRequest;
 use lavashell_core::prelude::{FrameTime, PixelScale, Viewport};
 use lavashell_enum_values::enum_with_values;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_renderer::test_surfaces::grayscale_text;
+use lavashell_ids::IdsExhausted;
+use lavashell_renderer::text::TextConfiguration;
 use lavashell_renderer::{DamageMode, FrameTiming, PacketCaching, create_unregistered_fonts};
+use lavashell_test_fixtures::issued_surface_id;
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
 use std::collections::BTreeMap;
 use std::convert::Infallible;
+
+#[derive(Debug, thiserror::Error)]
+enum TestError {
+    #[error("the renderer failed")]
+    Renderer(#[from] RendererFailure),
+    #[error("no more surface ids could be issued")]
+    SurfaceIds(#[from] IdsExhausted),
+}
 
 struct UnreachableWindow;
 
@@ -215,7 +225,7 @@ impl<C: SurfaceControl> RendererBackend<C> for ControlsOnlyBackend {
 fn started() -> Result<RegisteredRenderer, RendererFailure> {
     let setup = RendererSetup {
         fonts: create_unregistered_fonts(lavashell_renderer::SystemFonts::default()),
-        text: grayscale_text(),
+        text: TextConfiguration::QUARTER_PIXEL,
         frame_timing: FrameTiming::Off,
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Enabled,
@@ -251,8 +261,8 @@ fn attach_erased(
 }
 
 #[test]
-fn a_lost_renderer_hands_back_each_surface_with_its_control() -> Result<(), RendererFailure> {
-    let surface = SurfaceId::numbered(1);
+fn a_lost_renderer_hands_back_each_surface_with_its_control() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
     let (received, delivered) = mpsc::channel();
     let mut renderer = started()?;
     renderer.attach(attach_erased(surface, received, 3))?;
@@ -270,8 +280,8 @@ fn a_lost_renderer_hands_back_each_surface_with_its_control() -> Result<(), Rend
 }
 
 #[test]
-fn a_failed_control_returns_its_next_step_through_the_renderer() -> Result<(), RendererFailure> {
-    let surface = SurfaceId::numbered(1);
+fn a_failed_control_returns_its_next_step_through_the_renderer() -> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
     let (received, _delivered) = mpsc::channel();
     let mut renderer = started()?;
     renderer.attach(attach_erased(surface, received, 3))?;
@@ -292,9 +302,9 @@ fn a_failed_control_returns_its_next_step_through_the_renderer() -> Result<(), R
 }
 
 #[test]
-fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control()
--> Result<(), RendererFailure> {
-    let surface = SurfaceId::numbered(1);
+fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control() -> Result<(), TestError>
+{
+    let surface = issued_surface_id(1)?;
     let (received, delivered) = mpsc::channel();
     let (links, attachments) = PlatformLinks::forwarding_attachments();
     let reports = erase_controls_in::<ForwardingControl>(links.reports);
@@ -328,8 +338,9 @@ fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control()
 }
 
 #[test]
-fn a_message_of_a_display_for_a_surface_without_a_control_reaches_the_renderer() {
-    let surface = SurfaceId::numbered(1);
+fn a_message_of_a_display_for_a_surface_without_a_control_reaches_the_renderer()
+-> Result<(), TestError> {
+    let surface = issued_surface_id(1)?;
     let (links, attachments) = PlatformLinks::forwarding_attachments();
     let reports = erase_controls_in::<ForwardingControl>(links.reports);
 
@@ -343,6 +354,7 @@ fn a_message_of_a_display_for_a_surface_without_a_control_reaches_the_renderer()
         attachments.iter().collect::<Vec<_>>().as_slice(),
         [SurfaceAttachment::Control { surface: reached, .. }] if *reached == surface
     ));
+    Ok(())
 }
 
 #[test]

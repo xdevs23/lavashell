@@ -10,6 +10,7 @@ use lavashell_core::units::SpExt;
 #[test]
 fn facts_sent_from_another_thread_reach_the_window_during_the_run_and_fail_once_it_ended()
 -> TestResult {
+    let surface = issued_surface_id(0)?;
     let sent = PlatformFacts {
         text_size: 20.sp(),
         foreground: Color::rgb(0x00ab_cdef),
@@ -30,9 +31,9 @@ fn facts_sent_from_another_thread_reach_the_window_during_the_run_and_fail_once_
     let sender = app.facts_sender();
     let (from_the_platform, replacement) = (sender.clone(), sent.clone());
     let run = run_scripted(host([]), Capability::ALL, app.into_setup(), move |wire| {
-        wire.attach(WINDOW)?;
+        wire.attach(surface)?;
         from_the_platform.send(replacement)?;
-        wire.event(configured(WINDOW, Size::new(100.dp(), 100.dp())))?;
+        wire.event(configured(surface, Size::new(100.dp(), 100.dp())))?;
         wire.finish()
     });
     run.outcome?;

@@ -14,7 +14,6 @@ doctest = false
 
 [features]
 serde = ["dep:serde"]
-test-support = []
 
 [dependencies]
 icu_locale_core.workspace = true
