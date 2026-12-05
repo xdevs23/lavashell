@@ -71,15 +71,7 @@ impl Screen {
     }
 
     fn showing_text(fonts: &Fonts, width: u32, height: u32) -> Result<Self, TestError> {
-        Self::showing_text_as(fonts, TextConfiguration::QUARTER_PIXEL, width, height)
-    }
-
-    fn showing_text_as(
-        fonts: &Fonts,
-        text: TextConfiguration,
-        width: u32,
-        height: u32,
-    ) -> Result<Self, TestError> {
+        let text = TextConfiguration::QUARTER_PIXEL;
         Self::built(width, height, Affine::IDENTITY, fonts, text, |_| Ok(()))
     }
 

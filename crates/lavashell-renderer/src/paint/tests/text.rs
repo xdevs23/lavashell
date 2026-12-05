@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_font::{probe_style_at, static_test_faces, test_font};
-use crate::text::{Shaper, TextConfiguration};
-use lavashell_draw::{GlyphFaceId, GlyphPositioning, PrimitiveShape};
+use crate::text::Shaper;
+use lavashell_draw::{GlyphFaceId, PrimitiveShape};
 use lavashell_test_fixtures::private_text;
 use std::collections::BTreeSet;
 
@@ -141,27 +141,6 @@ fn every_face_of_a_weight_between_two_static_faces_stays_inside_the_box_its_text
     )?])?)?;
     assert!(painted_pixels(&screen).count() > 0);
     assert!(painted_pixels(&screen).all(inside(placed)));
-    Ok(())
-}
-
-#[test]
-fn text_without_fractional_positioning_paints_alike_a_quarter_pixel_apart() -> Result<(), TestError>
-{
-    let fonts = test_font()?;
-    let style = probe_style_at(Sp::new(20.0));
-    let on_whole_pixels = |x: f64| -> Result<Screen, TestError> {
-        let whole_pixels = TextConfiguration {
-            positioning: GlyphPositioning::WholePixel,
-        };
-        let mut screen = Screen::showing_text_as(&fonts, whole_pixels, 80, 40)?;
-        let line = rect(x, 2.0, 70.0, 30.0);
-        screen.paint_all(&tree([leaf(1, None, vec![text(line, &style)])?])?)?;
-        Ok(screen)
-    };
-    assert_eq!(
-        on_whole_pixels(4.0)?.pixels(),
-        on_whole_pixels(4.25)?.pixels()
-    );
     Ok(())
 }
 

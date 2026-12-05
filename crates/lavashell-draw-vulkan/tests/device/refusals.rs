@@ -378,26 +378,13 @@ impl VariantInputs {
         let mut variants = self.painted(command, move |leaf, paint| {
             leaf.stroke_path(Arc::clone(&stroked), round, paint);
         });
-        let following = |join: &StrokeJoin| match join {
-            StrokeJoin::Miter { .. } => Some(StrokeJoin::Round),
-            StrokeJoin::Round => Some(StrokeJoin::Bevel),
-            StrokeJoin::Bevel => None,
-        };
-        let miter = StrokeJoin::Miter {
-            limit: PositiveScalar::new(4.0)?,
-        };
-        for join in successors(Some(miter), following) {
-            variants.extend(StrokeCap::ALL.into_iter().map(|cap| {
-                let (path, paint) = (Arc::clone(&self.path), solid.clone());
-                let stroke = Stroke { width, join, cap };
-                variant(
-                    format!("{command:?} with {join:?} and {cap:?}"),
-                    move |leaf| {
-                        leaf.stroke_path(Arc::clone(&path), stroke, paint.clone());
-                    },
-                )
-            }));
-        }
+        variants.extend(StrokeCap::ALL.into_iter().map(|cap| {
+            let (path, paint) = (Arc::clone(&self.path), solid.clone());
+            let stroke = Stroke { cap, ..round };
+            variant(format!("{command:?} with {cap:?} caps"), move |leaf| {
+                leaf.stroke_path(Arc::clone(&path), stroke, paint.clone());
+            })
+        }));
         Ok(variants)
     }
 

@@ -70,11 +70,10 @@ fn run_of(
     kind: GlyphMaskKind,
     origin: [f64; 2],
 ) -> Result<Arc<GlyphRun>, GlyphTestFailure> {
-    run_positioned(GlyphPositioning::QuarterPixel, bar, kind, &[origin])
+    run_at_origins(bar, kind, &[origin])
 }
 
-fn run_positioned(
-    positioning: GlyphPositioning,
+fn run_at_origins(
     bar: Bar,
     kind: GlyphMaskKind,
     origins: &[[f64; 2]],
@@ -98,7 +97,7 @@ fn run_positioned(
             })
         })
         .collect::<Result<Vec<_>, DrawError>>()?;
-    let run = GlyphRun::new(glyphs, positioning, kind, Arc::new(bar))?;
+    let run = GlyphRun::new(glyphs, GlyphPositioning::QuarterPixel, kind, Arc::new(bar))?;
     Ok(Arc::new(run.ok_or(GlyphTestFailure::Missing("glyph"))?))
 }
 
@@ -259,31 +258,11 @@ fn a_rotated_or_skewed_run_covers_each_glyph_exactly_as_its_outline_path()
 }
 
 #[test]
-fn a_run_on_whole_pixels_draws_glyphs_a_quarter_pixel_apart_alike() -> Result<(), GlyphTestFailure>
-{
-    let drawn_at = |positioning, x| {
-        let run = run_positioned(
-            positioning,
-            Bar::WIDE,
-            GlyphMaskKind::Grayscale,
-            &[[x, 5.0]],
-        )?;
-        glyphs_drawn(AffineTransform::IDENTITY, run)
-    };
-    let whole = GlyphPositioning::WholePixel;
-    assert_eq!(drawn_at(whole, 2.0)?, drawn_at(whole, 2.25)?);
-    let quarter = GlyphPositioning::QuarterPixel;
-    assert_ne!(drawn_at(quarter, 2.0)?, drawn_at(quarter, 2.25)?);
-    Ok(())
-}
-
-#[test]
 fn a_run_reaching_far_beyond_the_largest_framebuffer_draws_the_glyphs_inside_the_target()
 -> Result<(), GlyphTestFailure> {
     let far = -4.0 * f64::from(lavashell_draw::LARGEST_FRAMEBUFFER_PX);
     let near_alone = run_of(Bar::WIDE, GlyphMaskKind::Grayscale, [3.0, 5.0])?;
-    let with_far = run_positioned(
-        GlyphPositioning::QuarterPixel,
+    let with_far = run_at_origins(
         Bar::WIDE,
         GlyphMaskKind::Grayscale,
         &[[far, 5.0], [3.0, 5.0]],

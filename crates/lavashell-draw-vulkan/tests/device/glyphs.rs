@@ -46,7 +46,6 @@ impl GlyphMasks for SlantedLetter {
 
 pub(super) struct Line {
     kind: GlyphMaskKind,
-    positioning: GlyphPositioning,
     glyphs: Range<u32>,
     pen: [f64; 2],
 }
@@ -57,12 +56,7 @@ impl Line {
         glyphs: Range<u32>,
         pen: [f64; 2],
     ) -> Self {
-        Self {
-            kind,
-            positioning: GlyphPositioning::QuarterPixel,
-            glyphs,
-            pen,
-        }
+        Self { kind, glyphs, pen }
     }
 
     pub(super) fn run(&self) -> Result<Arc<GlyphRun>, VulkanTestFailure> {
@@ -89,7 +83,7 @@ impl Line {
             .collect::<Result<Vec<_>, DrawError>>()?;
         let run = GlyphRun::new(
             positioned,
-            self.positioning,
+            GlyphPositioning::QuarterPixel,
             self.kind,
             Arc::new(SlantedLetter),
         )?;
@@ -139,12 +133,8 @@ fn draw_lines(
 }
 
 #[test]
-fn vulkan_matches_reference_on_grayscale_and_aliased_runs_at_quarter_and_whole_pixels()
+fn vulkan_matches_reference_on_grayscale_and_aliased_runs_at_quarter_pixels()
 -> Result<(), VulkanTestFailure> {
-    let whole_pixel = Line {
-        positioning: GlyphPositioning::WholePixel,
-        ..Line::quarter_pixel(GlyphMaskKind::Grayscale, 0..6, [3.6, 46.4])
-    };
     let lines = vec![
         (
             Line::quarter_pixel(GlyphMaskKind::Grayscale, 0..6, [2.3, 14.6]).run()?,
@@ -154,7 +144,10 @@ fn vulkan_matches_reference_on_grayscale_and_aliased_runs_at_quarter_and_whole_p
             Line::quarter_pixel(GlyphMaskKind::Aliased, 0..6, [2.8, 30.2]).run()?,
             ink(),
         ),
-        (whole_pixel.run()?, gradient_ink()?),
+        (
+            Line::quarter_pixel(GlyphMaskKind::Grayscale, 0..6, [3.6, 46.4]).run()?,
+            gradient_ink()?,
+        ),
     ];
     let skewed = Line::quarter_pixel(GlyphMaskKind::Grayscale, 0..4, [4.0, 60.0]).run()?;
     let skew = AffineTransform::new([1.0, 0.0, -0.3, 1.0, 14.0, 0.0])?;
@@ -311,7 +304,7 @@ fn odd_sized_mask_run(pen: [f64; 2]) -> Result<Arc<GlyphRun>, VulkanTestFailure>
         .collect::<Result<Vec<_>, DrawError>>()?;
     let run = GlyphRun::new(
         positioned,
-        GlyphPositioning::WholePixel,
+        GlyphPositioning::QuarterPixel,
         GlyphMaskKind::Grayscale,
         Arc::new(OddSizedMasks),
     )?;
@@ -384,7 +377,7 @@ fn overlapping_striped_run(
         .collect::<Result<Vec<_>, DrawError>>()?;
     let run = GlyphRun::new(
         positioned,
-        GlyphPositioning::WholePixel,
+        GlyphPositioning::QuarterPixel,
         GlyphMaskKind::Grayscale,
         Arc::new(StripedMasks),
     )?;

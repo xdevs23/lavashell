@@ -29,8 +29,6 @@ pub struct PassTimings {
 
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum UntimedPasses {
-    #[error("the {backend} backend draws on the CPU, where its passes take no GPU time")]
-    DrawnOnTheCpu { backend: &'static str },
     #[error("the device of the {backend} backend cannot time the passes it draws")]
     DeviceWithoutTimestamps {
         backend: &'static str,

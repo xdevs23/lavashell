@@ -335,18 +335,11 @@ fn vulkan_matches_reference_on_paths_that_span_many_tiles() -> Result<(), Vulkan
 fn vulkan_matches_reference_on_strokes_and_under_path_and_inverse_clips()
 -> Result<(), VulkanTestFailure> {
     let stars = Arc::new(PathData::from_contours(vec![star((30.4, 31.2), 24.7)?]));
-    let joins = [
-        StrokeJoin::Miter {
-            limit: PositiveScalar::new(4.0)?,
-        },
-        StrokeJoin::Round,
-        StrokeJoin::Bevel,
-    ];
-    let strokes = (joins.into_iter().zip(StrokeCap::ALL).zip([2.5, 4.0, 6.5]))
-        .map(|((join, cap), width)| {
+    let strokes = (StrokeCap::ALL.into_iter().zip([2.5, 4.0, 6.5]))
+        .map(|(cap, width)| {
             Ok(Stroke {
                 width: PositiveScalar::new(width)?,
-                join,
+                join: StrokeJoin::Round,
                 cap,
             })
         })

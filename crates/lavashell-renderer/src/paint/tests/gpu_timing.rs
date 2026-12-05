@@ -2,7 +2,7 @@
 use super::*;
 use crate::FrameTiming;
 use lavashell_core::frame::GpuFrameTime;
-use lavashell_draw::{FrameId, FrameTimings, PassTiming, PassTimings, UntimedPasses};
+use lavashell_draw::{FrameId, FrameTimings, PassTiming, PassTimings};
 
 #[test]
 fn a_frame_measured_on_the_gpu_labels_every_pass_and_its_time_comes_back_for_its_surface()
@@ -67,8 +67,7 @@ fn a_frame_measured_on_a_backend_that_cannot_time_passes_carries_no_label() -> R
 {
     let mut screen = Screen::unscaled()?;
     screen.painter.time_gpu_frames(FrameTiming::Measured);
-    let untimed = UntimedPasses::DrawnOnTheCpu { backend: "cpu" };
-    screen.painter.time_passes_on(Err(untimed));
+    screen.painter.time_passes_on(screen.backend.pass_timing());
     let card = fill(rect(2.0, 2.0, 10.0, 10.0), CARD);
     screen.paint_all(&tree([leaf(1, None, vec![card])?])?)?;
     assert!(

@@ -49,14 +49,12 @@ enum_with_values! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GlyphPositioning {
     QuarterPixel,
-    WholePixel,
 }
 
 impl GlyphPositioning {
     pub fn split(self, position: f64) -> Result<(i32, SubpixelOrigin), DrawError> {
         match self {
             Self::QuarterPixel => SubpixelOrigin::nearest_quarter(position),
-            Self::WholePixel => Ok((pixel_at_or_below(position + 0.5)?, SubpixelOrigin::Zero)),
         }
     }
 }

@@ -53,7 +53,7 @@ fn run_of(face: GlyphFaceId, glyphs: &[u32]) -> Result<Option<GlyphRun>, DrawErr
         .collect::<Result<Vec<_>, DrawError>>()?;
     GlyphRun::new(
         positioned,
-        GlyphPositioning::WholePixel,
+        GlyphPositioning::QuarterPixel,
         GlyphMaskKind::Grayscale,
         Arc::new(SquareMasks),
     )

@@ -88,7 +88,7 @@ fn glyphs(face: GlyphFaceId, left: f64, top: f64) -> Result<Arc<GlyphRun>, Devic
         .collect::<Result<Vec<_>, DrawError>>()?;
     let run = GlyphRun::new(
         positioned,
-        GlyphPositioning::WholePixel,
+        GlyphPositioning::QuarterPixel,
         GlyphMaskKind::Grayscale,
         Arc::new(GradedMasks),
     )?;

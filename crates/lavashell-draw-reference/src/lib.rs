@@ -12,6 +12,7 @@ mod last_pixel;
 mod painter;
 mod pixel_buffer;
 mod png_writing;
+mod untimed_passes;
 mod write_counts;
 
 #[cfg(test)]
@@ -28,6 +29,7 @@ use lavashell_draw::{
 };
 use lavashell_ids::SurfaceKey;
 use painter::{Backdrop, GroupComposite, OpenGroup, Painter, copy_area};
+use untimed_passes::drawn_on_the_cpu;
 
 pub use external_pixels::ExternalPixels;
 pub use half_float::{f16_channels, from_f16_bits, to_f16_bits};
@@ -394,11 +396,5 @@ fn completed(
             }),
         },
         timings: Err(drawn_on_the_cpu()),
-    }
-}
-
-const fn drawn_on_the_cpu() -> UntimedPasses {
-    UntimedPasses::DrawnOnTheCpu {
-        backend: REFERENCE_BACKEND_NAME,
     }
 }

@@ -37,7 +37,7 @@ fn write_counts_add_one_write_per_glyph_of_a_run_over_the_pixels_each_glyph_reac
         .collect::<Result<Vec<_>, ReferenceTestFailure>>()?;
     let run = GlyphRun::new(
         glyphs,
-        GlyphPositioning::WholePixel,
+        GlyphPositioning::QuarterPixel,
         GlyphMaskKind::Grayscale,
         Arc::new(InkOnly),
     )?

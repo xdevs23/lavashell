@@ -942,7 +942,6 @@
           "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",
-          "lavashell-draw-reference",
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",
@@ -2048,7 +2047,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "e20aa82c8ca5ada6ca05b3703553621b81ca42cef90a63c74d3aa99af41cd6a6"
+      "registry": "beb4695f00d4a57d8d6021ea10bd9732713d13e40924e6a184bcf2a718c40997"
     }
   }
 }

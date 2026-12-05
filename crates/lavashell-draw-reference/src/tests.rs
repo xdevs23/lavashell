@@ -515,8 +515,9 @@ fn a_frame_asking_for_pass_times_draws_its_pixels_and_returns_the_cpu_as_why_it_
     let ((timed, timed_output), (_untimed_frame, untimed_output)) = (draw(true)?, draw(false)?);
     assert!(matches!(
         timed.timings,
-        Err(UntimedPasses::DrawnOnTheCpu {
-            backend: REFERENCE_BACKEND_NAME
+        Err(UntimedPasses::DeviceWithoutTimestamps {
+            backend: REFERENCE_BACKEND_NAME,
+            ..
         })
     ));
     assert_eq!(timed_output, untimed_output);

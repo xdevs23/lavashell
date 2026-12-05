@@ -6,11 +6,9 @@ use crate::scalar::PositiveScalar;
 use lavashell_enum_values::enum_with_values;
 use std::f64::consts::SQRT_2;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StrokeJoin {
-    Miter { limit: PositiveScalar },
     Round,
-    Bevel,
 }
 
 enum_with_values! {
@@ -32,42 +30,25 @@ pub struct Stroke {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum StrokeJoinKey {
-    Miter { limit: u64 },
-    Round,
-    Bevel,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct StrokeKey {
     width: u64,
-    join: StrokeJoinKey,
+    join: StrokeJoin,
     cap: StrokeCap,
 }
 
 impl Stroke {
     pub(crate) fn reach(self) -> f64 {
-        let join = match self.join {
-            StrokeJoin::Miter { limit } => limit.get().max(1.0),
-            StrokeJoin::Round | StrokeJoin::Bevel => 1.0,
-        };
         let cap = match self.cap {
             StrokeCap::Square => SQRT_2,
             StrokeCap::Butt | StrokeCap::Round => 1.0,
         };
-        0.5 * self.width.get() * join.max(cap)
+        0.5 * self.width.get() * cap
     }
 
     pub(crate) fn key(self) -> StrokeKey {
         StrokeKey {
             width: self.width.get().to_bits(),
-            join: match self.join {
-                StrokeJoin::Miter { limit } => StrokeJoinKey::Miter {
-                    limit: limit.get().to_bits(),
-                },
-                StrokeJoin::Round => StrokeJoinKey::Round,
-                StrokeJoin::Bevel => StrokeJoinKey::Bevel,
-            },
+            join: self.join,
             cap: self.cap,
         }
     }
@@ -92,14 +73,7 @@ impl Stroke {
             StrokeCap::Square => kurbo::Cap::Square,
         });
         match self.join {
-            StrokeJoin::Miter { limit } => stroke
-                .with_join(kurbo::Join::Miter)
-                .with_miter_limit(limit.get()),
             StrokeJoin::Round => stroke.with_join(kurbo::Join::Round),
-            StrokeJoin::Bevel => stroke.with_join(kurbo::Join::Bevel),
         }
     }
 }
-
-#[cfg(test)]
-mod tests;
