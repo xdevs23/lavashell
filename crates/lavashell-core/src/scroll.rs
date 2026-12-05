@@ -267,8 +267,8 @@ impl ScrollState {
     fn move_to_show(&self, start: Dp, end: Dp) -> Result<(), ScrollError> {
         let start = FiniteDp::try_new(start).map_err(ScrollError::Reveal)?;
         let end = FiniteDp::try_new(end).map_err(ScrollError::Reveal)?;
-        let offset = self.offset();
-        let length = self.axis.length(self.viewport());
+        let offset = self.peek_offset();
+        let length = self.axis.length(self.viewport.peek());
         if start.get() < offset {
             self.move_to(start.get())
         } else if end.get() > offset + length {
@@ -447,6 +447,18 @@ mod tests {
             assert_eq!(scroll.publish(viewport, content, Dp::ZERO), Err(error));
         }
         assert_eq!(scroll.publish(viewport, content, Dp::ZERO), Ok(()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_reveal_made_while_composing_leaves_the_composition_clean() -> TestResult {
+        let scroll = ScrollState::new(Axis::Vertical);
+        let viewport = Size::new(100.dp(), 100.dp());
+        scroll.publish(viewport, Size::new(100.dp(), 1000.dp()), Dp::ZERO)?;
+        let composing = Scope::default();
+        composing.track(Phase::Composition, || scroll.reveal(500.dp(), 540.dp()));
+        assert_eq!(scroll.offset(), 440.dp());
+        assert!(!composing.is_dirty());
         Ok(())
     }
 
