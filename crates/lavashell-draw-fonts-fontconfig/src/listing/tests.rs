@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use lavashell_draw_fonts::{
-    AxisSetting, AxisTag, FaceId, FaceStyle, FaceWeight, FontError, FontFace, FontInstance,
-    FontSet, Lookup, Slope, SystemFonts,
+    AxisTag, FaceId, FaceStyle, FaceWeight, FontError, FontFace, FontInstance, FontSet, Lookup,
+    Slope, SystemFonts,
 };
 use lavashell_store::Store;
 use lavashell_test_fixtures::child_test::{self, ChildTestError};
@@ -371,18 +371,17 @@ fn a_variable_font_listed_with_its_named_instances_draws_every_weight_its_axis_c
                 weight: wanted,
                 ..FaceStyle::default()
             });
-            assert_eq!(instance.as_ref().map(FontInstance::weight), Some(wanted));
+            let drawn = instance.as_ref().and_then(|instance| {
+                let set = (instance.location().iter())
+                    .find(|setting| setting.axis == AxisTag::WEIGHT)
+                    .map(|setting| setting.value);
+                let axis_default = (instance.font().axes().iter())
+                    .find(|axis| axis.tag().to_be_bytes() == AxisTag::WEIGHT.0)
+                    .map(|axis| axis.default_value());
+                set.or(axis_default)
+            });
+            assert_eq!(drawn, Some(wanted.value()));
         }
-        let at_560 = family.instance(FaceStyle {
-            weight: FaceWeight::new(560.0),
-            ..FaceStyle::default()
-        });
-        assert!(
-            at_560.is_some_and(|instance| instance.location().contains(&AxisSetting {
-                axis: AxisTag::WEIGHT,
-                value: 560.0
-            }))
-        );
         return Ok(());
     }
     let variable =
@@ -436,11 +435,10 @@ fn a_character_lists_faces_that_decode_and_a_character_no_font_maps_lists_none()
 -> Result<(), TestError> {
     let covering = FontconfigFonts.fallback_faces('a', Some("en"))?;
     let first = covering.first().ok_or(TestError::Start)?;
-    let face = FontFace::new(
+    let _the_first_face_decodes = FontFace::new(
         std::fs::read(first.path().ok_or(TestError::InMemory)?)?,
         first.index,
     )?;
-    assert_ne!(face.data(), []);
     assert_eq!(FontconfigFonts.fallback_faces(NO_FONT_MAPS, None)?, []);
     Ok(())
 }

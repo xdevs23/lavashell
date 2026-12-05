@@ -121,11 +121,6 @@ impl Span {
         let (min, max) = self.bounds();
         matches!(self, Self::Axis { .. }).then(|| wanted.clamp(min, max))
     }
-
-    pub fn value_at(self, wanted: f32) -> f32 {
-        let (min, max) = self.bounds();
-        wanted.clamp(min, max)
-    }
 }
 
 impl Slopes {

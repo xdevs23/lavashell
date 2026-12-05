@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::axis::{AxisSetting, AxisTag};
 use crate::error::FontError;
-use crate::matching::{FaceStyle, FaceTraits, FaceWeight, Slope, Slopes, Span};
+use crate::matching::{FaceStyle, FaceTraits, Slope, Slopes, Span};
 use crate::web_font::decompress_to_sfnt;
 use skrifa::Tag;
 use skrifa::font::attribute::{Attributes, Style};
@@ -50,8 +50,6 @@ impl FaceId {
 
 #[derive(Clone)]
 pub struct FontFace {
-    data: Blob,
-    index: u32,
     font: Font,
     traits: FaceTraits,
     settings: Vec<AxisSetting>,
@@ -62,8 +60,6 @@ pub struct FontInstance {
     face: FontFace,
     id: FaceId,
     location: Vec<AxisSetting>,
-    weight: FaceWeight,
-    slope: Slope,
 }
 
 impl FaceFile {
@@ -174,7 +170,7 @@ impl FontFace {
     ) -> Result<Self, FontError> {
         let data =
             decompress_to_sfnt(data).map_err(|format| FontError::DecompressWebFont { format })?;
-        let font = Font::new(data.clone(), index).ok_or(FontError::DecodeFace { index })?;
+        let font = Font::new(data, index).ok_or(FontError::DecodeFace { index })?;
         let named = (named_instance.and_then(|instance| font.named_instances().get(instance)))
             .map(|instance| instance.variations().map(setting_of).collect::<Vec<_>>());
         let mut settings: Vec<AxisSetting> = (named.into_iter().flatten())
@@ -184,22 +180,10 @@ impl FontFace {
         settings.sort_unstable();
         let traits = traits_of(&font, &settings, file_slope);
         Ok(Self {
-            data,
-            index,
             font,
             traits,
             settings,
         })
-    }
-
-    #[must_use]
-    pub fn data(&self) -> &[u8] {
-        &self.data
-    }
-
-    #[must_use]
-    pub fn index(&self) -> u32 {
-        self.index
     }
 
     pub(crate) fn traits(&self) -> &FaceTraits {
@@ -243,8 +227,6 @@ impl FontFace {
             location: (self.settings.iter().copied().chain(free))
                 .filter(|setting| !self.is_axis_default(*setting))
                 .collect(),
-            weight: FaceWeight::new(traits.weight.value_at(style.weight.value())),
-            slope,
         }
     }
 }
@@ -253,11 +235,6 @@ impl FontInstance {
     #[must_use]
     pub fn id(&self) -> FaceId {
         self.id
-    }
-
-    #[must_use]
-    pub fn face(&self) -> &FontFace {
-        &self.face
     }
 
     #[must_use]
@@ -270,16 +247,6 @@ impl FontInstance {
         (self.face.font.instance_builder())
             .variations(self.location.iter().copied().map(variation_of))
             .build()
-    }
-
-    #[must_use]
-    pub fn weight(&self) -> FaceWeight {
-        self.weight
-    }
-
-    #[must_use]
-    pub fn slope(&self) -> Slope {
-        self.slope
     }
 
     #[must_use]

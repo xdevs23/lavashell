@@ -102,9 +102,20 @@ fn weighing(weight: FaceWeight) -> FaceStyle {
     }
 }
 
+fn drawn_weight(instance: &FontInstance) -> FaceWeight {
+    let variations = (instance.location().iter()).map(|setting| {
+        skrifa::font::Variation::new(skrifa::Tag::new(&setting.axis.0), setting.value)
+    });
+    FaceWeight::new(
+        skrifa::font::attribute::Attributes::from_variations(&instance.font(), variations)
+            .weight
+            .value(),
+    )
+}
+
 fn instance_weight(fonts: &FontSet, family: &str, weight: FaceWeight) -> Option<FaceWeight> {
     let found = fonts.family(family).found?;
-    found.instance(weighing(weight)).map(|face| face.weight())
+    found.instance(weighing(weight)).as_ref().map(drawn_weight)
 }
 
 fn web_font(file: &str) -> Result<Vec<u8>, TestError> {
@@ -160,7 +171,7 @@ fn a_family_instances_a_variable_face_at_the_requested_weight() -> Result<(), Te
     let family = fonts.family("probe").found;
     let instance = family.and_then(|family| family.instance(weighing(FaceWeight::new(550.0))));
     assert_eq!(
-        instance.as_ref().map(FontInstance::weight),
+        instance.as_ref().map(drawn_weight),
         Some(FaceWeight::new(550.0))
     );
     let location = instance.as_ref().map(FontInstance::location);
@@ -193,10 +204,12 @@ fn the_font_of_an_instance_draws_at_the_location_of_the_instance() -> Result<(),
 #[test]
 fn an_instance_at_the_default_weight_of_a_variable_face_leaves_the_weight_axis_unset()
 -> Result<(), TestError> {
-    let faces = read_faces(VARIABLE_FONT)?;
-    let font = (faces.first().map(FontFace::data))
-        .and_then(|data| skrifa::FontRef::new(data).ok())
-        .ok_or(TestError::NotAnSfnt)?;
+    let data = std::fs::read(
+        font_paths(VARIABLE_FONT)?
+            .first()
+            .ok_or(TestError::NotAnSfnt)?,
+    )?;
+    let font = skrifa::FontRef::new(&data).map_err(|_not_an_sfnt| TestError::NotAnSfnt)?;
     let default_weight = (skrifa::MetadataProvider::axes(&font)
         .get_by_tag(skrifa::Tag::new(&AxisTag::WEIGHT.0)))
     .map(|axis| axis.default_value())
@@ -206,7 +219,7 @@ fn an_instance_at_the_default_weight_of_a_variable_face_leaves_the_weight_axis_u
     let instance =
         family.and_then(|family| family.instance(weighing(FaceWeight::new(default_weight))));
     assert_eq!(
-        instance.as_ref().map(FontInstance::weight),
+        instance.as_ref().map(drawn_weight),
         Some(FaceWeight::new(default_weight))
     );
     assert!(
@@ -250,10 +263,7 @@ fn a_face_keeps_the_axis_settings_its_file_lists() -> Result<(), TestError> {
     let fonts = FontSet::new(BTreeMap::new(), system_fonts(source));
     let family = fonts.family("probe").found;
     let instance = family.and_then(|family| family.instance(FaceStyle::default()));
-    assert_eq!(
-        instance.as_ref().map(FontInstance::weight),
-        Some(FaceWeight::BOLD)
-    );
+    assert_eq!(instance.as_ref().map(drawn_weight), Some(FaceWeight::BOLD));
     let weights: Vec<_> = (instance.iter().flat_map(FontInstance::location))
         .filter(|setting| setting.axis == AxisTag::WEIGHT)
         .collect();
@@ -286,13 +296,10 @@ fn a_face_its_file_lists_as_italic_answers_italic_requests_and_not_upright_ones(
                     ..FaceStyle::default()
                 })
             })
-            .map(|instance| (instance.id(), instance.slope()))
+            .map(|instance| instance.id())
     };
-    let italic = answer_for(Slope::Italic);
-    let upright = answer_for(Slope::Upright);
-    assert_eq!(italic.map(|(_, slope)| slope), Some(Slope::Italic));
-    assert_eq!(upright.map(|(_, slope)| slope), Some(Slope::Upright));
-    assert_ne!(italic.map(|(id, _)| id), upright.map(|(id, _)| id));
+    assert_eq!(answer_for(Slope::Italic), Some(FaceId::system(0)));
+    assert_eq!(answer_for(Slope::Upright), Some(FaceId::system(1)));
     Ok(())
 }
 
@@ -344,7 +351,7 @@ fn a_variable_face_listed_beside_its_named_weights_shows_every_weight_its_axis_c
         assert_eq!(
             instance
                 .as_ref()
-                .map(|instance| (instance.id(), instance.weight())),
+                .map(|instance| (instance.id(), drawn_weight(instance))),
             Some((FaceId::system(0), wanted))
         );
     }
@@ -410,7 +417,7 @@ fn fallback_draws_the_named_families_in_order_then_the_default_family() -> Resul
     let registered = BTreeMap::from([("probe".to_owned(), read_faces(STATIC_FONTS)?)]);
     let fonts = FontSet::new(registered, system_fonts(source));
     let fallback = fonts.fallback(&["missing", "probe"], weighing(FaceWeight::new(600.0)));
-    let weights: Vec<_> = fallback.found.iter().map(FontInstance::weight).collect();
+    let weights: Vec<_> = fallback.found.iter().map(drawn_weight).collect();
     assert_eq!(weights, [FaceWeight::BOLD]);
     assert!(matches!(
         fonts.fallback_chain(&["missing", "probe"]).found.as_slice(),
@@ -597,7 +604,7 @@ fn a_character_no_listed_family_maps_comes_from_the_faces_a_source_lists_for_it(
     let style = weighing(FaceWeight::BOLD);
     let covering = fonts.face_for('a', &["missing"], style);
     assert_eq!(
-        covering.found.map(|face| face.weight()),
+        covering.found.as_ref().map(drawn_weight),
         Some(FaceWeight::BOLD)
     );
     assert!(fonts.face_for('a', &["missing"], style).found.is_some());
