@@ -3,8 +3,8 @@
 #![no_main]
 
 use lavashell_hosting_protocol::FrameReader;
-use lavashell_hosting_protocol::test_support::{PausingStream, read_frame_after_pauses};
 use lavashell_hosting_protocol_stream_cuts::CutStream;
+use lavashell_test_frame_streams::{PausingStream, read_frame_after_pauses};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|stream: CutStream<Vec<u8>>| {

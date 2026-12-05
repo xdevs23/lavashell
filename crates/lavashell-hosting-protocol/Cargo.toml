@@ -15,12 +15,11 @@ workspace = true
 [lib]
 doctest = false
 
-[features]
-test-support = ["dep:arbitrary"]
-
 [dependencies]
-arbitrary = { workspace = true, optional = true }
 lavashell-enum-values.workspace = true
 postcard.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+lavashell-test-frame-streams.workspace = true

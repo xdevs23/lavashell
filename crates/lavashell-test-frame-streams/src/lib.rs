@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#![forbid(unsafe_code)]
 
-use crate::{FieldsDecodeError, Frame, FrameReadError, FrameReader, FrameWriteError, FrameWriter};
+use lavashell_hosting_protocol::{
+    FieldsDecodeError, Frame, FrameReadError, FrameReader, FrameWriteError, FrameWriter,
+};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Read, Write};
 use std::slice;
 
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "test-support", derive(arbitrary::Arbitrary))]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub enum MessagePart<Payload> {
     Head(Payload),
     Element(Payload),
@@ -60,7 +63,7 @@ pub fn read_frame_after_pauses<R: BufRead>(
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(feature = "test-support", derive(arbitrary::Arbitrary))]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub enum Interruption {
     Pause,
     Signal,
@@ -76,7 +79,7 @@ impl Interruption {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(feature = "test-support", derive(arbitrary::Arbitrary))]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct Piece {
     pub arrives_after: Interruption,
     pub length: u16,
@@ -124,3 +127,6 @@ impl BufRead for PausingStream<'_> {
         self.arrived = &self.arrived[amount..];
     }
 }
+
+#[cfg(test)]
+mod tests;

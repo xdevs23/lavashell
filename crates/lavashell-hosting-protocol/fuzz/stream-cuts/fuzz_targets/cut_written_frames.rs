@@ -3,10 +3,10 @@
 #![no_main]
 
 use lavashell_hosting_protocol::FrameReader;
-use lavashell_hosting_protocol::test_support::{
+use lavashell_hosting_protocol_stream_cuts::CutStream;
+use lavashell_test_frame_streams::{
     MessagePart, PausingStream, read_frame_after_pauses, write_stream,
 };
-use lavashell_hosting_protocol_stream_cuts::CutStream;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|stream: CutStream<Vec<MessagePart<String>>>| {

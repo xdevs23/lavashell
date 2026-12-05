@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use arbitrary::Arbitrary;
-use lavashell_hosting_protocol::test_support::Piece;
+use lavashell_test_frame_streams::Piece;
 
 #[derive(Arbitrary, Debug)]
 pub struct CutStream<Sent> {

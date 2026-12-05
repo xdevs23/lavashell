@@ -12,7 +12,5 @@ pub use frame::Frame;
 pub use reader::{FrameReadError, FrameReader};
 pub use writer::{FrameWriteError, FrameWriter};
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_support;
 #[cfg(test)]
 mod tests;

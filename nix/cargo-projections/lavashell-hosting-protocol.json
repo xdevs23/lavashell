@@ -51,11 +51,20 @@
         "name": "lavashell-hosting-protocol",
         "version": "0.1.0",
         "dependencies": [
-          "arbitrary",
           "lavashell-enum-values",
+          "lavashell-test-frame-streams",
           "postcard",
           "serde",
           "thiserror"
+        ]
+      },
+      {
+        "name": "lavashell-test-frame-streams",
+        "version": "0.1.0",
+        "dependencies": [
+          "arbitrary",
+          "lavashell-hosting-protocol",
+          "serde"
         ]
       },
       {
@@ -159,7 +168,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "6d77f268cac400bbf78d35eff6fd3629779205d8a52e47970c86a6ed6f6a2000"
+      "registry": "9f865dd0df8f42ec1440c2de2768e81865afa85c7ed414c71dd861f8dd56d2f1"
     }
   }
 }

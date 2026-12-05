@@ -96,7 +96,6 @@ version = "0.1.0"
 name = "lavashell-hosting-protocol"
 version = "0.1.0"
 dependencies = [
- "arbitrary",
  "lavashell-enum-values",
  "postcard",
  "serde",
@@ -109,7 +108,17 @@ version = "0.1.0"
 dependencies = [
  "arbitrary",
  "lavashell-hosting-protocol",
+ "lavashell-test-frame-streams",
  "libfuzzer-sys",
+]
+
+[[package]]
+name = "lavashell-test-frame-streams"
+version = "0.1.0"
+dependencies = [
+ "arbitrary",
+ "lavashell-hosting-protocol",
+ "serde",
 ]
 
 [[package]]
