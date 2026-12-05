@@ -101,8 +101,8 @@ pub mod prelude {
     };
     pub use lavashell_core::platform::{
         AnimationSpeed, COLOR_SCHEME, ColorScheme, FONT_ROLES, FontRole, FontRoles, KeyRepeat,
-        KeyboardPreferences, LayoutDirection, PlatformFacts, RoleFont, SystemPalette,
-        SystemPalettes,
+        KeyboardPreferences, LayoutDirection, PlatformFacts, RoleFont, SCROLL_PHYSICS,
+        ScrollPhysics, ScrollPhysicsError, SystemPalette, SystemPalettes,
     };
     pub use lavashell_core::preferences::{
         CONTRAST, ContrastPreference, MOTION, MotionPreference, PreferenceOverrides,
@@ -116,7 +116,8 @@ pub mod prelude {
         TextSpan, TextStyle, UnprintableFeatureTag,
     };
     pub use lavashell_core::scroll::{
-        ScrollError, ScrollLengths, ScrollLengthsHandle, ScrollState, ScrollView, Scrolling,
+        ScrollError, ScrollLengths, ScrollLengthsHandle, ScrollMotionError, ScrollState,
+        ScrollView, Scrolling,
     };
     pub use lavashell_core::shape::{
         Corners, Hollow, PointsError, Polygon, Radius, RoundedRect, Shape, Union, UnionMember,
@@ -138,9 +139,9 @@ pub mod prelude {
         TransformInput, Ui, ViewId, ViewTag,
     };
     pub use lavashell_core::units::{
-        Density, Dp, DpExt, Em, EmExt, Finite, FiniteDp, Fraction, NonNegative, NonNegativeDp,
-        NumberError, Pct, PctExt, Positive, PositiveDp, Px, PxExt, ScaleFactor, Sp, SpExt, Vh,
-        VhExt, Vw, VwExt,
+        Density, Dp, DpExt, DpPerSecond, Em, EmExt, Finite, FiniteDp, Fraction, NonNegative,
+        NonNegativeDp, NumberError, Pct, PctExt, Positive, PositiveDp, Px, PxExt, ScaleFactor, Sp,
+        SpExt, Vh, VhExt, Vw, VwExt,
     };
     pub use lavashell_core::view::{
         BoundsMotion, ComponentError, ComponentFailure, CompositionError, Cursor, Exit, InputEvent,

@@ -88,7 +88,7 @@ pub mod prelude {
     pub use crate::output::{HdrMetadata, OutputInfo, OutputProfile, OutputRequest, Precision};
     pub use crate::platform::{
         ColorScheme, FONT_ROLES, FontRole, FontRoles, KeyboardPreferences, LayoutDirection,
-        PlatformFacts, RoleFont,
+        PlatformFacts, RoleFont, SCROLL_PHYSICS, ScrollPhysics, ScrollPhysicsError,
     };
     pub use crate::preferences::{
         CONTRAST, ContrastPreference, MOTION, MotionPreference, PreferenceOverrides,
@@ -103,7 +103,8 @@ pub mod prelude {
         tree::{DamageTracker, Presented, SceneSnapshot, SceneTree},
     };
     pub use crate::scroll::{
-        ScrollError, ScrollLengths, ScrollLengthsHandle, ScrollState, ScrollView, Scrolling,
+        ScrollError, ScrollLengths, ScrollLengthsHandle, ScrollMotionError, ScrollState,
+        ScrollView, Scrolling,
     };
     pub use crate::shape::{Corners, Polygon, Radius, RoundedRect, Shape, UnionMember};
     pub use crate::spring;
@@ -122,9 +123,9 @@ pub mod prelude {
         TextFieldOptions, TouchId, TransformInput, Ui,
     };
     pub use crate::units::{
-        Density, Dp, DpExt, Em, EmExt, Finite, FiniteDp, Fraction, NonNegative, NonNegativeDp,
-        NumberError, Pct, PctExt, Positive, PositiveDp, Px, PxExt, ScaleFactor, Sp, SpExt, Vh,
-        VhExt, Vw, VwExt,
+        Density, Dp, DpExt, DpPerSecond, Em, EmExt, Finite, FiniteDp, Fraction, NonNegative,
+        NonNegativeDp, NumberError, Pct, PctExt, Positive, PositiveDp, Px, PxExt, ScaleFactor, Sp,
+        SpExt, Vh, VhExt, Vw, VwExt,
     };
     pub use crate::view::{
         BoundsMotion, Cursor, InputEvent, InputTime, Presence, PresenceParts, Proposal,
