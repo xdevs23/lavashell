@@ -4,7 +4,7 @@ use crate::bridge::backdrop::{lens_is_registered, record_blurred, record_glass};
 use crate::bridge::{BridgeError, Recording};
 use lavashell_core::prelude::{Backdrop, DrawCommand, Glass};
 use lavashell_draw::{LeafDraft, ProgramLayer};
-use lavashell_effect_quality::{EffectId, OfferedVariant, VariantId, VariantQuality};
+use lavashell_effect_quality::{EffectId, OfferedVariant, VariantQuality};
 use lavashell_store::Store;
 use std::iter;
 
@@ -19,55 +19,26 @@ pub(crate) fn register(registered: &mut Store) {
     );
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Mode {
-    Glass { halvings: u8 },
+    Glass { halvings: u8, glass: Glass },
     Blur { halvings: u8 },
     Tint,
 }
 
-#[derive(Clone, Copy)]
-struct ModeCode {
-    kind: u8,
-    halvings: u8,
-}
-
 impl Mode {
-    const fn code(self) -> ModeCode {
-        match self {
-            Self::Tint => ModeCode {
-                kind: 0,
-                halvings: 0,
-            },
-            Self::Blur { halvings } => ModeCode { kind: 1, halvings },
-            Self::Glass { halvings } => ModeCode { kind: 2, halvings },
-        }
-    }
-
-    pub(super) fn variant(self) -> VariantId {
-        let ModeCode { kind, halvings } = self.code();
-        VariantId(u64::from(u16::from_be_bytes([kind, halvings])))
-    }
-
-    pub(super) fn of(variant: VariantId) -> Option<Self> {
-        let [.., halvings] = variant.0.to_be_bytes();
-        [
-            Self::Tint,
-            Self::Blur { halvings },
-            Self::Glass { halvings },
-        ]
-        .into_iter()
-        .find(|mode| mode.variant() == variant)
-    }
-
     fn quality(self) -> VariantQuality {
-        let ModeCode { kind, halvings } = self.code();
+        let (kind, halvings) = match self {
+            Self::Tint => (0, 0),
+            Self::Blur { halvings } => (1, halvings),
+            Self::Glass { halvings, .. } => (2, halvings),
+        };
         VariantQuality(u32::from(u16::from_be_bytes([kind, u8::MAX - halvings])))
     }
 
-    fn offered(self) -> OfferedVariant {
+    fn offered(self) -> OfferedVariant<Self> {
         OfferedVariant {
-            variant: self.variant(),
+            variant: self,
             quality: self.quality(),
         }
     }
@@ -85,20 +56,29 @@ fn halved_glass(glass: Glass, halvings: u8) -> Glass {
     }
 }
 
-fn draws_glass(command: &DrawCommand, programs: &ProgramLayer) -> bool {
-    matches!(command, DrawCommand::Backdrop { shape, effect: Backdrop { glass: Some(_), .. } }
-        if lens_is_registered(shape, programs))
+fn drawn_glass(command: &DrawCommand, programs: &ProgramLayer) -> Option<Glass> {
+    match command {
+        DrawCommand::Backdrop {
+            shape,
+            effect: Backdrop {
+                glass: Some(glass), ..
+            },
+        } if lens_is_registered(shape, programs) => Some(*glass),
+        _ => None,
+    }
 }
 
-struct BackdropEffect;
+pub(super) struct BackdropEffect;
 
 impl Effect for BackdropEffect {
+    type Variant = Mode;
+
     fn variants(
         &self,
         command: &DrawCommand,
         target: DrawTarget,
         programs: &ProgramLayer,
-    ) -> Vec<OfferedVariant> {
+    ) -> Vec<OfferedVariant<Mode>> {
         let DrawCommand::Backdrop { effect, .. } = command else {
             return Vec::new();
         };
@@ -107,9 +87,11 @@ impl Effect for BackdropEffect {
             pixels.is_finite() && pixels >= 1.0
         };
         let levels = iter::once(0).chain((1..=u8::MAX).take_while(spans_a_pixel));
-        let glass = (draws_glass(command, programs)).then(|| levels.clone());
-        (glass.into_iter().flatten())
-            .map(|halvings| Mode::Glass { halvings })
+        let glass_levels = levels.clone();
+        let glass = (drawn_glass(command, programs).into_iter()).flat_map(move |glass| {
+            (glass_levels.clone()).map(move |halvings| Mode::Glass { halvings, glass })
+        });
+        glass
             .chain(levels.map(|halvings| Mode::Blur { halvings }))
             .chain([Mode::Tint])
             .map(Mode::offered)
@@ -119,29 +101,25 @@ impl Effect for BackdropEffect {
     fn record(
         &self,
         command: &DrawCommand,
-        variant: VariantId,
+        variant: Mode,
         recording: &Recording<'_>,
         leaf: &mut LeafDraft,
     ) -> Result<(), BridgeError> {
         let DrawCommand::Backdrop { shape, effect } = command else {
             return Ok(());
         };
-        match (Mode::of(variant), effect.glass) {
-            (Some(Mode::Glass { halvings }), Some(glass)) => record_glass(
+        match variant {
+            Mode::Glass { halvings, glass } => record_glass(
                 recording,
                 shape,
                 halved_glass(glass, halvings),
                 halved_sigma(effect, halvings),
                 leaf,
             ),
-            (Some(Mode::Blur { halvings }), _) => {
+            Mode::Blur { halvings } => {
                 record_blurred(recording, shape, halved_sigma(effect, halvings), leaf)
             }
-            (Some(Mode::Tint), _) => Ok(()),
-            (Some(Mode::Glass { .. }), None) | (None, _) => Err(BridgeError::UnofferedVariant {
-                effect: ID,
-                variant,
-            }),
+            Mode::Tint => Ok(()),
         }
     }
 }

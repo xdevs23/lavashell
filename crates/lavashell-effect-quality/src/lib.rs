@@ -3,4 +3,4 @@
 
 mod variants;
 
-pub use variants::{EffectId, OfferedVariant, VariantId, VariantQuality};
+pub use variants::{EffectId, OfferedVariant, VariantQuality};

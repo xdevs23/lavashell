@@ -7,7 +7,7 @@ mod tests;
 use crate::bridge::{BridgeError, Recording};
 use lavashell_core::scene::DrawCommand;
 use lavashell_draw::{LeafDraft, ProgramLayer};
-use lavashell_effect_quality::{EffectId, OfferedVariant, VariantId};
+use lavashell_effect_quality::{EffectId, OfferedVariant};
 use lavashell_store::Store;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,20 +21,47 @@ pub(crate) struct DrawTarget {
 }
 
 pub(crate) trait Effect: Send + Sync {
+    type Variant;
+
     fn variants(
         &self,
         command: &DrawCommand,
         target: DrawTarget,
         programs: &ProgramLayer,
-    ) -> Vec<OfferedVariant>;
+    ) -> Vec<OfferedVariant<Self::Variant>>;
 
     fn record(
         &self,
         command: &DrawCommand,
-        variant: VariantId,
+        variant: Self::Variant,
         recording: &Recording<'_>,
         leaf: &mut LeafDraft,
     ) -> Result<(), BridgeError>;
+}
+
+trait RecordsPreferredVariant: Send + Sync {
+    fn record_preferred(
+        &self,
+        command: &DrawCommand,
+        programs: &ProgramLayer,
+        recording: &Recording<'_>,
+        leaf: &mut LeafDraft,
+    ) -> Result<(), BridgeError>;
+}
+
+impl<E: Effect> RecordsPreferredVariant for E {
+    fn record_preferred(
+        &self,
+        command: &DrawCommand,
+        programs: &ProgramLayer,
+        recording: &Recording<'_>,
+        leaf: &mut LeafDraft,
+    ) -> Result<(), BridgeError> {
+        let offered = self.variants(command, recording.target(), programs);
+        OfferedVariant::most_preferred(offered).map_or(Ok(()), |variant| {
+            self.record(command, variant, recording, leaf)
+        })
+    }
 }
 
 type Matcher = fn(&DrawCommand) -> bool;
@@ -42,7 +69,7 @@ type Matcher = fn(&DrawCommand) -> bool;
 #[derive(Clone)]
 struct Definition {
     accepts: Matcher,
-    effect: Arc<dyn Effect>,
+    effect: Arc<dyn RecordsPreferredVariant>,
 }
 
 #[derive(Clone, Default)]
@@ -110,11 +137,6 @@ impl EffectRegistry {
         leaf: &mut LeafDraft,
     ) -> Option<Result<(), BridgeError>> {
         let definition = self.definition_of(command)?;
-        let offered = (definition.effect).variants(command, recording.target(), &self.programs);
-        Some(
-            OfferedVariant::most_preferred(&offered).map_or(Ok(()), |offered| {
-                (definition.effect).record(command, offered.variant, recording, leaf)
-            }),
-        )
+        Some((definition.effect).record_preferred(command, &self.programs, recording, leaf))
     }
 }

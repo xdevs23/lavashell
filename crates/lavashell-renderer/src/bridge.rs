@@ -41,7 +41,6 @@ use lavashell_core::shape::Shape;
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::{DrawError, LeafDraft, PathData, PositiveScalar, UnionField};
 use lavashell_draw_text::TextError;
-use lavashell_effect_quality::{EffectId, VariantId};
 pub(crate) use opacity::record as record_opacity;
 use std::cell::Cell;
 use std::slice::Iter;
@@ -56,11 +55,6 @@ pub(crate) enum BridgeError {
     CornerRadii(#[source] NumberError),
     #[error("a gradient has no color stops")]
     GradientWithoutStops,
-    #[error("the effect {effect:?} does not offer the variant {variant:?} for the draw")]
-    UnofferedVariant {
-        effect: EffectId,
-        variant: VariantId,
-    },
     #[error("no program is registered for the source filter {0:?}")]
     UnregisteredSourceFilter(SourceFilterId),
     #[error("no program is registered for the shader fill {0:?}")]
@@ -81,7 +75,6 @@ impl BridgeError {
             Self::GradientWithoutStops => DrawFailure::GradientWithoutStops,
             Self::UnregisteredSourceFilter(_) => DrawFailure::UnregisteredSourceFilter,
             Self::UnregisteredShaderFill(_) => DrawFailure::UnregisteredShaderFill,
-            Self::UnofferedVariant { .. } => DrawFailure::UnofferedEffectVariant,
             Self::Text(error) => text_failure(error),
             Self::Image(error) => error.failure(),
             Self::StreamFrame(MissingStreamFrame::Unbound) => DrawFailure::StreamUnbound,
