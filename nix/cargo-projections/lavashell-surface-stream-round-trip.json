@@ -75,15 +75,6 @@
         "checksum": "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
       },
       {
-        "name": "approx",
-        "version": "0.5.1",
-        "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "cab112f0a86d568ea0e627cc1d6be74a1e9cd55214684db5561995f6dad897c6",
-        "dependencies": [
-          "num-traits"
-        ]
-      },
-      {
         "name": "arrayvec",
         "version": "0.7.8",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -332,12 +323,6 @@
         "version": "3.20.3",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
-      },
-      {
-        "name": "by_address",
-        "version": "1.2.1",
-        "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "64fa3c856b712db6612c019f14756e64e4bcea13337a6b33b696333a9eaa2d06"
       },
       {
         "name": "bytemuck",
@@ -1356,7 +1341,6 @@
           "lavashell-ids",
           "lavashell-thread-cpu-clock",
           "num-traits",
-          "palette",
           "postcard",
           "serde",
           "serde_json",
@@ -2131,35 +2115,6 @@
           "futures-core",
           "pin-project-lite"
         ]
-      },
-      {
-        "name": "palette",
-        "version": "0.7.7",
-        "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "ddeed8580d347d2abf3dcf06a5f0b3dc020258338526b277847cd4248a70fc64",
-        "dependencies": [
-          "approx",
-          "palette_derive",
-          "palette_math"
-        ]
-      },
-      {
-        "name": "palette_derive",
-        "version": "0.7.7",
-        "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "88537020289b719d81be994ccf1bbf4990f477e2f69ee52fe3e45f43a02e56be",
-        "dependencies": [
-          "by_address",
-          "proc-macro2",
-          "quote",
-          "syn 2.0.119"
-        ]
-      },
-      {
-        "name": "palette_math",
-        "version": "0.7.7",
-        "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "6e6eb142958d64335fb0e345c5b9ead2ecd6fc438c307e9d7d3c4fd428dbaf12"
       },
       {
         "name": "parking",

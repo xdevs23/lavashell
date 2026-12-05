@@ -209,7 +209,6 @@ smithay-client-toolkit = "=0.21.1"
 syn = { version = "=3.0.6", features = ["full", "visit"] }
 num-traits = "=0.2.19"
 png = "=0.18.1"
-palette = { version = "=0.7.7", default-features = false, features = ["std"] }
 postcard = { version = "=1.2.0", default-features = false, features = ["use-std"] }
 proc-macro2 = "=1.0.107"
 pulldown-cmark = { version = "=0.13.6", default-features = false }

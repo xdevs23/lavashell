@@ -24,7 +24,6 @@ lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
 lavashell-thread-cpu-clock.workspace = true
 num-traits.workspace = true
-palette.workspace = true
 serde = { workspace = true, optional = true }
 thiserror.workspace = true
 zeroize.workspace = true

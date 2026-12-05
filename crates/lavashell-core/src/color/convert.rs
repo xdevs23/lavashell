@@ -1,83 +1,60 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::{CHANNEL_MAX, Gamut, GamutPrimaries};
 
-use super::{Chromaticity, Gamut, GamutPrimaries};
-use palette::convert::{FromColorUnclamped, IntoColorUnclamped};
-use palette::encoding::{DisplayP3, FromLinear, IntoLinear, Rec2020, RecOetf, Srgb};
-use palette::rgb::{LinDisplayP3, LinRec2020, LinSrgb, Primaries, RgbSpace};
-use palette::white_point::{Any, D65, WhitePoint};
-use palette::{Oklab, Xyz, Yxy};
+mod oklab;
+mod space;
+mod transfer;
+
+type Matrix = [[f64; 3]; 3];
+
+const SMALLEST_F64_STEPPING_BY_ONE: f64 = 4_503_599_627_370_496.0;
 
 pub(super) fn decode(channel: f64, gamut: Gamut) -> f64 {
-    let magnitude = channel.abs();
-    let linear = match gamut {
-        Gamut::Rec2020 => <RecOetf as IntoLinear<f64, f64>>::into_linear(magnitude),
-        Gamut::Srgb | Gamut::DisplayP3 => <Srgb as IntoLinear<f64, f64>>::into_linear(magnitude),
-    };
-    linear.copysign(channel)
+    let transfer = gamut.space().transfer;
+    transfer.to_linear(channel.abs()).copysign(channel)
 }
 
 pub(super) fn encode(channel: f64, gamut: Gamut) -> f64 {
-    let magnitude = channel.abs();
-    let encoded = match gamut {
-        Gamut::Rec2020 => <RecOetf as FromLinear<f64, f64>>::from_linear(magnitude),
-        Gamut::Srgb | Gamut::DisplayP3 => <Srgb as FromLinear<f64, f64>>::from_linear(magnitude),
-    };
-    encoded.copysign(channel)
+    let transfer = gamut.space().transfer;
+    transfer.to_encoded(channel.abs()).copysign(channel)
 }
 
 pub(super) fn convert(channels: [f64; 3], from: Gamut, to: Gamut) -> [f64; 3] {
     if from == to {
         return channels;
     }
-    let [red, green, blue] = channels;
-    let xyz: Xyz<D65, f64> = match from {
-        Gamut::Srgb => LinSrgb::new(red, green, blue).into_color_unclamped(),
-        Gamut::DisplayP3 => LinDisplayP3::new(red, green, blue).into_color_unclamped(),
-        Gamut::Rec2020 => LinRec2020::new(red, green, blue).into_color_unclamped(),
-    };
-    let (red, green, blue) = match to {
-        Gamut::Srgb => LinSrgb::from_color_unclamped(xyz).into_components(),
-        Gamut::DisplayP3 => LinDisplayP3::from_color_unclamped(xyz).into_components(),
-        Gamut::Rec2020 => LinRec2020::from_color_unclamped(xyz).into_components(),
-    };
-    [red, green, blue]
+    let xyz = multiply(&from.space().rgb_to_xyz, channels);
+    multiply(&to.space().xyz_to_rgb, xyz)
 }
 
 pub(super) fn rgb_to_lab(channels: [f64; 3]) -> [f64; 3] {
-    let [red, green, blue] = channels;
-    let Oklab { l, a, b } = Oklab::from_color_unclamped(LinSrgb::new(red, green, blue));
-    [l, a, b]
+    oklab::from_linear_srgb(channels)
 }
 
 pub(super) fn lab_to_rgb(lab: [f64; 3]) -> [f64; 3] {
-    let [l, a, b] = lab;
-    let (red, green, blue) =
-        LinSrgb::<f64>::from_color_unclamped(Oklab::new(l, a, b)).into_components();
-    [red, green, blue]
+    oklab::to_linear_srgb(lab)
 }
 
 pub(super) fn primaries(gamut: Gamut) -> GamutPrimaries {
-    match gamut {
-        Gamut::Srgb => primaries_of::<Srgb>(),
-        Gamut::DisplayP3 => primaries_of::<DisplayP3>(),
-        Gamut::Rec2020 => primaries_of::<Rec2020>(),
-    }
+    gamut.space().gamut_primaries()
 }
 
-fn primaries_of<S>() -> GamutPrimaries
-where
-    S: RgbSpace,
-    S::Primaries: Primaries<f64>,
-    S::WhitePoint: WhitePoint<f64>,
-{
-    let chromaticity = |color: Yxy<Any, f64>| Chromaticity {
-        x: color.x,
-        y: color.y,
-    };
-    GamutPrimaries {
-        red: chromaticity(S::Primaries::red()),
-        green: chromaticity(S::Primaries::green()),
-        blue: chromaticity(S::Primaries::blue()),
-        white: chromaticity(Yxy::from_color_unclamped(S::WhitePoint::get_xyz())),
-    }
+pub(super) fn pack_argb8(encoded: [f64; 3], alpha: f64) -> u32 {
+    let [red, green, blue] = encoded.map(channel_byte);
+    u32::from_be_bytes([channel_byte(alpha), red, green, blue])
 }
+
+fn channel_byte(unit: f64) -> u8 {
+    let aligned = (unit * CHANNEL_MAX).min(CHANNEL_MAX) + SMALLEST_F64_STEPPING_BY_ONE;
+    let [low, ..] = (aligned.to_bits())
+        .saturating_sub(SMALLEST_F64_STEPPING_BY_ONE.to_bits())
+        .to_le_bytes();
+    low
+}
+
+fn multiply(matrix: &Matrix, [x, y, z]: [f64; 3]) -> [f64; 3] {
+    matrix.map(|[first, second, third]| first * x + second * y + third * z)
+}
+
+#[cfg(test)]
+mod tests;

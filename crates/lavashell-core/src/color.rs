@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::output::finest_step;
-use convert::{convert, decode, encode, lab_to_rgb, rgb_to_lab};
+use convert::{convert, decode, encode, lab_to_rgb, pack_argb8, rgb_to_lab};
 use lavashell_enum_values::enum_with_values;
-use palette::Srgba;
-use palette::rgb::channels::Argb;
 use std::hash::{Hash, Hasher};
 
 mod convert;
@@ -222,10 +220,10 @@ impl Color {
 
     #[must_use]
     pub fn to_argb8(self) -> u32 {
-        let [red, green, blue] = self.mapped(Gamut::Srgb).to_encoded(Gamut::Srgb);
-        Srgba::new(red, green, blue, self.alpha())
-            .into_format::<u8, u8>()
-            .into_u32::<Argb>()
+        pack_argb8(
+            self.mapped(Gamut::Srgb).to_encoded(Gamut::Srgb),
+            self.alpha(),
+        )
     }
 
     pub fn hash_components<H: Hasher>(&self, state: &mut H) {
