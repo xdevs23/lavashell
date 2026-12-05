@@ -40,11 +40,6 @@ pub fn build_app(
     Ok(app)
 }
 
-pub fn build_window_app(example: &ExampleArguments, size: Option<Size>) -> Result<App, Error> {
-    let model = State::new(music::Model::default());
-    app(example.app()?, &model, &Theme::new(example.theme())?, size)
-}
-
 pub fn app(
     mut app: App,
     model: &State<music::Model>,

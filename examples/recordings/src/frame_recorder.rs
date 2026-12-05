@@ -12,7 +12,7 @@ pub(crate) fn record(
     app: App,
     script: HostScript,
 ) -> Result<(RecordedFrames, RenderCpuTimes), Error> {
-    let (app, log) = FrameLog::start(app);
+    let (app, log) = FrameLog::observed(app, None);
     let gpu_timing = log.frame_timing();
     let frames = serve(script, |host| {
         reject_component_failures(app, |app| {

@@ -49,37 +49,37 @@ pub fn size_window(window: Window, size: Option<Size>) -> Window {
 }
 
 pub fn default_app() -> Result<App, Error> {
-    let files = font_files()?;
-    Ok(App::new().fonts(move |fonts| register_fonts(fonts, files)))
-}
-
-pub fn with_example_fonts(fonts: Fonts) -> Result<Fonts, Error> {
-    register_fonts(fonts, font_files()?).map_err(Error::Fonts)
+    let fonts = ExampleFonts::locate()?;
+    Ok(App::new().fonts(move |registered| fonts.register(registered)))
 }
 
 pub const FONT_DIRECTORY: &str = "LAVASHELL_EXAMPLE_NODE_MODULES";
 
-fn font_files() -> Result<Vec<(&'static str, PathBuf)>, Error> {
-    let dependencies = std::env::var_os(FONT_DIRECTORY)
-        .map(PathBuf::from)
-        .ok_or(Error::FontDirectory)?;
-    Ok([
-        (BODY, "dm-sans"),
-        (DISPLAY, "manrope"),
-        (MONO, "jetbrains-mono"),
-    ]
-    .map(|(alias, family)| {
-        let file = format!("@fontsource-variable/{family}/files/{family}-latin-wght-normal.woff2");
-        (alias, dependencies.join(file))
-    })
-    .to_vec())
-}
+pub struct ExampleFonts(Vec<(&'static str, PathBuf)>);
 
-fn register_fonts(
-    fonts: Fonts,
-    files: Vec<(&'static str, PathBuf)>,
-) -> Result<Fonts, FontRegistrationError> {
-    (files.into_iter()).try_fold(fonts, |fonts, (alias, file)| fonts.file(alias, file))
+impl ExampleFonts {
+    pub fn locate() -> Result<Self, Error> {
+        let dependencies = std::env::var_os(FONT_DIRECTORY)
+            .map(PathBuf::from)
+            .ok_or(Error::FontDirectory)?;
+        Ok(Self(
+            [
+                (BODY, "dm-sans"),
+                (DISPLAY, "manrope"),
+                (MONO, "jetbrains-mono"),
+            ]
+            .map(|(alias, family)| {
+                let file =
+                    format!("@fontsource-variable/{family}/files/{family}-latin-wght-normal.woff2");
+                (alias, dependencies.join(file))
+            })
+            .to_vec(),
+        ))
+    }
+
+    pub fn register(self, fonts: Fonts) -> Result<Fonts, FontRegistrationError> {
+        (self.0.into_iter()).try_fold(fonts, |fonts, (alias, file)| fonts.file(alias, file))
+    }
 }
 
 #[cfg(test)]

@@ -37,9 +37,10 @@ fn every_switch_button_is_at_least_as_large_as_the_touch_target() -> Result<(), 
         &mut example_shaper()?.opening(),
         &mut scene,
     )?;
-    failures
-        .into_result()
-        .map_err(TestError::ComponentsFailed)?;
+    let failures: Vec<_> = failures.into_iter().collect();
+    if !failures.is_empty() {
+        return Err(TestError::ComponentsFailed(failures));
+    }
     let minimum = 44.dp();
     for choice in ThemeChoice::ALL {
         let button = (view.bounds_of(&choice)).ok_or(TestError::MissingControl(choice))?;

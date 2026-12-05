@@ -25,6 +25,8 @@ pub enum Error {
 }
 
 impl ExampleError for Error {
+    type Step = ExampleStep;
+
     fn next_step(&self) -> ExampleStep {
         match self {
             Self::Example(error) => error.next_step(),

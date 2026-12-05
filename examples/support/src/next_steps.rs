@@ -6,7 +6,6 @@ use std::fmt;
 pub enum ExampleStep {
     EnterDevelopmentShell,
     CorrectOptions,
-    ChooseWritableCapture,
     ChooseWritableFrameLog,
     SetHome,
     MakeCacheWritable,
@@ -14,10 +13,14 @@ pub enum ExampleStep {
 }
 
 pub trait ExampleError: std::error::Error {
-    fn next_step(&self) -> ExampleStep;
+    type Step: fmt::Display;
+
+    fn next_step(&self) -> Self::Step;
 }
 
 impl<E: std::error::Error + NamesNextStep> ExampleError for E {
+    type Step = ExampleStep;
+
     fn next_step(&self) -> ExampleStep {
         NamesNextStep::next_step(self).into()
     }
@@ -39,10 +42,6 @@ impl fmt::Display for ExampleStep {
             Self::CorrectOptions => {
                 formatter.write_str("Correct the options of the example, then run it again.")
             }
-            Self::ChooseWritableCapture => formatter.write_str(
-                "Choose a capture path in a writable directory with free space, then run the \
-                 example again.",
-            ),
             Self::ChooseWritableFrameLog => formatter.write_str(
                 "Set LAVASHELL_FRAME_LOG to a file in a writable directory with free space, then \
                  run the example again.",
@@ -60,9 +59,11 @@ impl fmt::Display for ExampleStep {
 }
 
 impl ExampleError for Error {
+    type Step = ExampleStep;
+
     fn next_step(&self) -> ExampleStep {
         match self {
-            Self::FontDirectory | Self::Fonts(_) => ExampleStep::EnterDevelopmentShell,
+            Self::FontDirectory => ExampleStep::EnterDevelopmentShell,
             Self::App(error) => ExampleError::next_step(error),
             Self::Number(_) | Self::TextScale | Self::Seconds(_) | Self::Length(_) => {
                 ExampleStep::CorrectOptions

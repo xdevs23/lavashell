@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell::prelude::{FontRegistrationError, NumberError};
+use lavashell::prelude::NumberError;
 use std::{num::ParseFloatError, time::TryFromFloatSecsError};
 
 #[derive(Debug, thiserror::Error)]
@@ -9,8 +9,6 @@ pub enum Error {
         crate::FONT_DIRECTORY
     )]
     FontDirectory,
-    #[error("cannot load the example fonts")]
-    Fonts(#[source] FontRegistrationError),
     #[error("the app is not set up to run")]
     Setup(#[from] lavashell::SetupError),
     #[error("the app failed")]

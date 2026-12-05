@@ -245,9 +245,7 @@ pub(super) fn output(ui: &mut Ui, demo: &Demo) {
                     colors.accent,
                 );
             });
-            if demo.follows_output() {
-                negotiated_output(ui, demo);
-            }
+            negotiated_output(ui, demo);
         },
     );
     if demo.output.get().is_some_and(|i| i.fallback) {

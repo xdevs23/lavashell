@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use clap::Parser;
 use lavashell_example_support::ExampleArguments;
-use lavashell_materials_example::{Error, OutputArguments, build_app, model::Run};
+use lavashell_materials_example::{Error, OutputArguments, build_app};
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -21,9 +21,6 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), Error> {
     let arguments = Arguments::parse();
-    let run = Run::Live {
-        autoplay: arguments.autoplay,
-    };
-    let app = build_app(&arguments.example, arguments.output, run)?;
+    let app = build_app(&arguments.example, arguments.output, arguments.autoplay)?;
     Ok(lavashell_example_support::run(app)?)
 }

@@ -14,7 +14,7 @@ pub mod taskbar;
 pub mod testing;
 
 pub use capture::{capture_path, write_capture, write_first_frames, write_screenshot};
-pub use error::Error;
+pub use error::{Error, RecordingStep};
 pub use lavashell_test_platform::{FrameInterval, RecordedFrame};
 pub use recording::Recording;
 pub use recording_platform::RecordingPlatform;

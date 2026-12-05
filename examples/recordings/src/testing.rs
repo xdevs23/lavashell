@@ -6,14 +6,17 @@ use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::ui::{NodeTag, ViewTag};
 use lavashell_core::view::frame_into;
 use lavashell_core::view::press_and_release_at;
-use lavashell_example_support::with_example_fonts;
+use lavashell_example_support::ExampleFonts;
 use lavashell_renderer::text::Shaper;
 use lavashell_renderer::{SystemFonts, create_unregistered_fonts};
 use std::{cell::RefCell, rc::Rc};
 
 pub fn fonts() -> Result<Fonts, Error> {
     let system_fonts = SystemFonts::registered_in(&lavashell_test_platform::registered_store());
-    Ok(with_example_fonts(create_unregistered_fonts(system_fonts))?)
+    let fonts = create_unregistered_fonts(system_fonts);
+    ExampleFonts::locate()?
+        .register(fonts)
+        .map_err(Error::Fonts)
 }
 
 pub fn reject_failures(failures: impl IntoIterator<Item = ComponentFailure>) -> Result<(), Error> {

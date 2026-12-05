@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::RecordingPlatform;
 use lavashell::errors::NextStep;
-use lavashell::prelude::{ComponentFailure, Role};
+use lavashell::prelude::{ComponentFailure, FontRegistrationError, Role};
 use lavashell_core::ui::NodeTag;
 use lavashell_core::view::FrameError;
 use lavashell_example_support::{ExampleError, ExampleStep};
 use lavashell_renderer::Error as RendererError;
 use lavashell_runtime::RunError;
+use std::fmt;
 use std::path::PathBuf;
 use std::time::TryFromFloatSecsError;
 
@@ -22,6 +23,8 @@ pub enum Error {
     Materials(#[from] lavashell_materials_example::Error),
     #[error(transparent)]
     MusicPlayer(#[from] lavashell_music_player::Error),
+    #[error("cannot load the example fonts")]
+    Fonts(#[source] FontRegistrationError),
     #[error("cannot create the shaper that measures the text of a view")]
     Shaper(#[source] RendererError),
     #[error("cannot show the frame of the view")]
@@ -68,21 +71,53 @@ pub enum Error {
     NothingShown { app_id: String },
 }
 
-impl ExampleError for Error {
-    fn next_step(&self) -> ExampleStep {
+pub enum RecordingStep {
+    Example(ExampleStep),
+    ChooseWritableCapture,
+}
+
+impl From<ExampleStep> for RecordingStep {
+    fn from(step: ExampleStep) -> Self {
+        Self::Example(step)
+    }
+}
+
+impl From<NextStep> for RecordingStep {
+    fn from(step: NextStep) -> Self {
+        Self::Example(step.into())
+    }
+}
+
+impl fmt::Display for RecordingStep {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Example(error) => error.next_step(),
-            Self::Keyboard(error) => error.next_step(),
-            Self::Taskbar(error) => error.next_step(),
-            Self::Materials(error) => error.next_step(),
-            Self::MusicPlayer(error) => error.next_step(),
-            Self::Record(error) => error.next_step(),
-            Self::Shaper(error) => error.next_step(),
+            Self::Example(step) => step.fmt(formatter),
+            Self::ChooseWritableCapture => formatter.write_str(
+                "Choose a capture path in a writable directory with free space, then run the \
+                 example again.",
+            ),
+        }
+    }
+}
+
+impl ExampleError for Error {
+    type Step = RecordingStep;
+
+    fn next_step(&self) -> RecordingStep {
+        match self {
+            Self::Example(error) => error.next_step().into(),
+            Self::Keyboard(error) => error.next_step().into(),
+            Self::Taskbar(error) => error.next_step().into(),
+            Self::Materials(error) => error.next_step().into(),
+            Self::MusicPlayer(error) => error.next_step().into(),
+            Self::Record(error) => error.next_step().into(),
+            Self::Shaper(error) => error.next_step().into(),
+            Self::Fonts(_) => ExampleStep::EnterDevelopmentShell.into(),
             Self::FrameRateNotPositive { .. } | Self::FrameRateAboveOnePerNanosecond { .. } => {
-                ExampleStep::CorrectOptions
+                ExampleStep::CorrectOptions.into()
             }
             Self::CreateDirectory { .. } | Self::WriteCapture { .. } => {
-                ExampleStep::ChooseWritableCapture
+                RecordingStep::ChooseWritableCapture
             }
             Self::Frame(_)
             | Self::ComponentsFailed(_)

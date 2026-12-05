@@ -31,6 +31,8 @@ impl Error for Stopped {
 }
 
 impl ExampleError for Stopped {
+    type Step = ExampleStep;
+
     fn next_step(&self) -> ExampleStep {
         NextStep::FreeSystemResources.into()
     }

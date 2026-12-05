@@ -35,11 +35,7 @@ pub struct FrameLog {
 
 impl FrameLog {
     #[must_use]
-    pub fn start(app: App) -> (App, Self) {
-        Self::observed(app, None)
-    }
-
-    fn observed(app: App, mut observer: Option<Box<dyn FnMut(FrameReport)>>) -> (App, Self) {
+    pub fn observed(app: App, mut observer: Option<Box<dyn FnMut(FrameReport)>>) -> (App, Self) {
         let frame_log = Self {
             path: std::env::var_os("LAVASHELL_FRAME_LOG"),
             rows: Rc::default(),

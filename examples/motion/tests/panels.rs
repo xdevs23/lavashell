@@ -6,7 +6,7 @@ use lavashell_example_recordings::testing::{Shaping, control, drag, node, press_
 use lavashell_example_recordings::{RecordedFrame, Start, Steps, capture_path, write_first_frames};
 use lavashell_example_support::{ThemeChoice, default_app};
 use lavashell_motion::{CopyKey, Error as MotionError, Tag, app, copy, model::Demo, ui::WINDOW};
-use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
+use std::{cell::Cell, cell::RefCell, path::Path, rc::Rc, time::Duration};
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
@@ -18,6 +18,8 @@ enum Error {
     Recording(#[from] lavashell_example_recordings::Error),
     #[error(transparent)]
     Number(#[from] NumberError),
+    #[error("the scene draws more than one closed path without a stroke")]
+    SeveralClosedFills,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -47,7 +49,7 @@ fn panels_retarget_pause_seek_and_settle_with_reduced_motion() -> Result<(), Err
     retarget(&mut steps, &demo);
     pause_seek_and_play(&mut steps);
     timeline_semantics(&mut steps);
-    morph_and_spring(&mut steps);
+    morph_and_spring(&mut steps, &Shaping::new()?);
     reduced_motion(&mut steps);
 
     let frames = play(steps, &demo)?;
@@ -210,26 +212,50 @@ fn timeline_semantics(play: &mut Play) {
     });
 }
 
-fn morph_and_spring(play: &mut Play) {
-    let shape = Rc::new(Cell::new(None));
+fn drawn_morph(
+    shaping: &Shaping,
+    view: &mut View,
+    viewport: Viewport,
+) -> Result<Option<DrawCommand>, Error> {
+    let tree = shaping.scene(view, viewport)?;
+    let now = view.motion().now();
+    let mut closed_fills = (tree.at(now).leaf_commands()).filter(|command| {
+        matches!(
+            command,
+            DrawCommand::Path {
+                closed: true,
+                stroke: None,
+                ..
+            }
+        )
+    });
+    match (closed_fills.next(), closed_fills.next()) {
+        (morph, None) => Ok(morph.cloned()),
+        (_, Some(_)) => Err(Error::SeveralClosedFills),
+    }
+}
+
+fn morph_and_spring(play: &mut Play, shaping: &Shaping) {
+    let shape = Rc::new(RefCell::new(None));
     let clicked = Rc::clone(&shape);
-    play.push(Start::NEXT, move |view, _, demo| {
-        let before = demo.shape();
+    let (before_the_click, while_morphing) = (shaping.clone(), shaping.clone());
+    play.push(Start::NEXT, move |view, viewport, _| {
+        let before = drawn_morph(&before_the_click, view, viewport)?;
         assert!(before.is_some());
         press_and_release(view, Tag::Control(CopyKey::Morph))?;
-        assert_eq!(demo.shape(), before);
-        clicked.set(before);
+        assert_eq!(drawn_morph(&before_the_click, view, viewport)?, before);
+        assert_eq!(clicked.replace(before), None);
         Ok(())
     });
     let position = Rc::new(Cell::new(0.0));
     let dragged = Rc::clone(&position);
     play.push(
         Start::after(Duration::from_millis(180)),
-        move |view, _, demo| {
-            assert_ne!(demo.shape(), shape.take());
-            let moving = demo.shape();
+        move |view, viewport, demo| {
+            let moving = drawn_morph(&while_morphing, view, viewport)?;
+            assert_ne!(moving, shape.take());
             press_and_release(view, Tag::Control(CopyKey::Morph))?;
-            assert_eq!(demo.shape(), moving);
+            assert_eq!(drawn_morph(&while_morphing, view, viewport)?, moving);
 
             let slider = control(view, Tag::SpringTarget)?;
             let at = Point::new(slider.x + slider.width * 0.75, slider.center().y);

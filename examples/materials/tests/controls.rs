@@ -5,10 +5,7 @@ use lavashell_core::scene::DrawCommand;
 use lavashell_example_recordings::testing::{Shaping, control, drag, press_and_release};
 use lavashell_example_recordings::{Start, Steps, capture_path, write_first_frames};
 use lavashell_example_support::{ThemeChoice, default_app};
-use lavashell_materials_example::{
-    CopyKey, Tag, app,
-    model::{Demo, Run},
-};
+use lavashell_materials_example::{CopyKey, Tag, app, model::Demo, observe_output};
 use std::path::{Path, PathBuf};
 use std::{cell::Cell, rc::Rc};
 
@@ -34,14 +31,15 @@ fn shot(
 }
 
 fn record(play: Play, demo: &Demo, size: Option<Size>) -> Result<(), Error> {
-    let frames = play.play(app(default_app()?, demo, size, false)?, Density::ONE)?;
+    let observed = observe_output(default_app()?, demo);
+    let frames = play.play(app(observed, demo, size, false)?, Density::ONE)?;
     Ok(write_first_frames(frames)?)
 }
 
 #[test]
 fn controls_change_the_material_and_render_offscreen() -> Result<(), Error> {
     let measured = Rc::new(Cell::new(Size::default()));
-    let demo = Demo::new(Run::Live { autoplay: false }, ThemeChoice::System)?;
+    let demo = Demo::new(false, ThemeChoice::System)?;
     let mut play = Play::new(demo.clone());
     keyboard_reaches_motion(&mut play, &measured, Shaping::new()?);
     let window = Rc::clone(&measured);
@@ -229,7 +227,7 @@ fn page_fill(
 
 #[test]
 fn the_theme_switch_repaints_the_window() -> Result<(), Error> {
-    let demo = Demo::new(Run::Live { autoplay: false }, ThemeChoice::System)?;
+    let demo = Demo::new(false, ThemeChoice::System)?;
     let mut play = Play::new(demo.clone());
     let shaping = Shaping::new()?;
     play.push(Start::at_rest(), move |view, viewport, _| {

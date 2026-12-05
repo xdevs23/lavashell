@@ -136,11 +136,6 @@ impl Demo {
     }
 
     #[must_use]
-    pub fn shape(&self) -> Option<Shape> {
-        self.sampled().map(|shape| shape.get())
-    }
-
-    #[must_use]
     pub fn morph_finished(&self) -> bool {
         self.sampled().is_none_or(|shape| shape.is_finished())
     }

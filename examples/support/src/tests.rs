@@ -13,7 +13,7 @@ fn system_fonts() -> SystemFonts {
 }
 
 pub(crate) fn example_shaper() -> Result<Shaper, TestError> {
-    let fonts = with_example_fonts(create_unregistered_fonts(system_fonts()))?;
+    let fonts = ExampleFonts::locate()?.register(create_unregistered_fonts(system_fonts()))?;
     Ok(Shaper::new(&fonts)?)
 }
 

@@ -11,8 +11,8 @@ pub use error::Error;
 pub use tag::Tag;
 
 use lavashell::prelude::*;
-use lavashell_example_support::{ExampleArguments, size_window};
-use model::{Demo, Run};
+use lavashell_example_support::{ExampleArguments, ThemeChoice, size_window};
+use model::Demo;
 use profile::Profile;
 
 include!(concat!(env!("OUT_DIR"), "/copy.rs"));
@@ -27,23 +27,34 @@ pub struct OutputArguments {
     profile: Profile,
 }
 
+impl OutputArguments {
+    pub fn demo(self, autoplay: bool, theme: ThemeChoice) -> Result<Demo, Error> {
+        let demo = Demo::new(autoplay, theme)?;
+        demo.request.set(self.profile.request());
+        Ok(demo)
+    }
+
+    pub fn window(self, app: App, demo: &Demo) -> Result<App, Error> {
+        crate::app(app, demo, None, self.fullscreen)
+    }
+}
+
 pub fn build_app(
     example: &ExampleArguments,
     output: OutputArguments,
-    run: Run,
+    autoplay: bool,
 ) -> Result<App, Error> {
-    let demo = Demo::new(run, example.theme())?;
-    demo.request.set(output.profile.request());
-    app(example.app()?, &demo, None, output.fullscreen)
+    let demo = output.demo(autoplay, example.theme())?;
+    output.window(observe_output(example.app()?, &demo), &demo)
 }
 
-pub fn app(app: App, demo: &Demo, size: Option<Size>, fullscreen: bool) -> Result<App, Error> {
-    let mut app = if demo.follows_output() {
-        let state = demo.clone();
-        app.output_observer(move |_, info| state.output.set(Some(info)))
-    } else {
-        app
-    };
+#[must_use]
+pub fn observe_output(app: App, demo: &Demo) -> App {
+    let state = demo.clone();
+    app.output_observer(move |_, info| state.output.set(Some(info)))
+}
+
+pub fn app(mut app: App, demo: &Demo, size: Option<Size>, fullscreen: bool) -> Result<App, Error> {
     let window = Window::new(copy(CopyKey::Title), APP_ID)
         .fullscreen(fullscreen)
         .output(demo.request.get());
