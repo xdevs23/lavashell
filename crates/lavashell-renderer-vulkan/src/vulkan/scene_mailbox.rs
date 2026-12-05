@@ -42,11 +42,6 @@ impl<T, C> SceneMailbox<T, C> {
         self.pending.len() < self.capacity
     }
 
-    #[must_use]
-    pub fn pending(&self) -> usize {
-        self.pending.len()
-    }
-
     pub fn publish(&mut self, scene: CompletedScene<T>, completion: C) -> Result<(), Error> {
         if !self.can_publish() {
             return Err(Error::SceneMailboxFull);
@@ -128,7 +123,7 @@ mod tests {
         assert!(mailbox.can_publish());
         assert!(mailbox.publish(scene(1), true).is_err());
         mailbox.poll(|_| Ok::<_, Error>(CompletionStatus::Complete))?;
-        assert_eq!(mailbox.pending(), 0);
+        assert_eq!(mailbox.pending.len(), 0);
         assert_eq!(mailbox.latest().map(|scene| scene.generation), Some(2));
         Ok(())
     }
@@ -156,7 +151,7 @@ mod tests {
         assert!(mailbox.publish(scene(1), true).is_ok());
         assert!(mailbox.publish(scene(2), true).is_ok());
         assert_eq!(mailbox.poll(|_| Err("lost")), Err("lost"));
-        assert_eq!(mailbox.pending(), 2);
+        assert_eq!(mailbox.pending.len(), 2);
         assert!(mailbox.latest().is_none());
     }
 
@@ -186,7 +181,7 @@ mod tests {
         assert!(mailbox.publish(scene(2), false).is_ok());
         mailbox.set_capacity(1);
         assert!(!mailbox.can_publish());
-        assert_eq!(mailbox.pending(), 2);
+        assert_eq!(mailbox.pending.len(), 2);
         mailbox.poll(|_| Ok::<_, Error>(CompletionStatus::Complete))?;
         assert!(mailbox.can_publish());
         assert_eq!(mailbox.latest().map(|scene| scene.generation), Some(2));

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::device_target::HeldTarget;
-use super::frame_slots::PRESENTED_OUTPUT;
+use super::device_target::{HeldTarget, PRESENTED_OUTPUT};
 use super::{TestDevice, VulkanTestFailure, rounded, with_test_device};
 use lavashell_draw::{
     CanvasBackend, ExecutionPlan, FrameId, FramePlanner, FrameSession, FrameTimings, Group,
     LeafDraft, Paint, PixelExtent, TimingLabel, UnitInterval, WorkingColor,
 };
-use std::collections::BTreeMap;
 
 fn plan_of(
     extent: PixelExtent,
@@ -69,49 +67,6 @@ fn a_finished_frame_returns_the_gpu_time_of_each_label_its_passes_carry()
                 elapsed[1],
                 elapsed[0],
             );
-            Ok(())
-        },
-    )
-}
-
-#[test]
-fn the_gpu_times_of_a_frame_left_in_flight_arrive_under_that_frame_never_as_the_next_in_its_slot()
--> Result<(), VulkanTestFailure> {
-    let extent = PixelExtent::new(64, 64)?;
-    let card = rounded([4.0, 4.0, 40.0, 40.0], 4.0)?;
-    with_test_device(
-        |TestDevice {
-             device,
-             backend,
-             reader,
-             ..
-         }| {
-            let frames = (0..=backend.frames_in_flight())
-                .map(|frame| {
-                    let label = TimingLabel::numbered(u64::try_from(frame)?);
-                    let plan = plan_of(extent, |leaf| {
-                        leaf.timed(label, |timed| timed.fill_rounded_rect(card, paint()));
-                    })?;
-                    Ok((label, plan))
-                })
-                .collect::<Result<Vec<_>, VulkanTestFailure>>()?;
-            let mut held = HeldTarget::new(device, reader, extent, PRESENTED_OUTPUT, [0.0; 4])?;
-            let mut label_of_frame = BTreeMap::new();
-            let mut arrived = Vec::new();
-            for (label, plan) in &frames {
-                let timings = (held.draw(|target| backend.execute_plan(target, plan))??).timings?;
-                let _first_frame_with_this_id = label_of_frame.insert(timings.drawn, *label);
-                for finished in &timings.finished {
-                    assert_ne!(finished.frame, timings.drawn);
-                    arrived.push(labels_of(finished));
-                }
-            }
-            held.retire(backend);
-            let drawn_under_their_frames: Vec<_> = (arrived.iter())
-                .map(|(frame, _)| (*frame, Vec::from_iter(label_of_frame.get(frame).copied())))
-                .collect();
-            assert_ne!(arrived, Vec::new());
-            assert_eq!(arrived, drawn_under_their_frames);
             Ok(())
         },
     )

@@ -20,6 +20,8 @@ use lavashell_draw::{
 use lavashell_vulkan::ExternalSampling;
 use std::sync::Arc;
 
+mod in_flight_frames;
+
 #[test]
 fn every_frame_draws_in_the_least_recently_used_slot_even_when_the_device_finished_every_earlier_frame()
 -> Result<(), DeviceTestFailure> {

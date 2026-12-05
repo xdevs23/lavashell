@@ -10,7 +10,6 @@ mod damage;
 mod device_target;
 mod discarded;
 mod external_images;
-mod frame_slots;
 mod glyphs;
 mod hidden_groups;
 mod images;

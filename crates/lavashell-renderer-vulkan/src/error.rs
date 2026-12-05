@@ -4,9 +4,6 @@ use lavashell_error_chain::InOrder;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_renderer::MultipleFailures;
 use lavashell_store::SelectionError;
-use std::ffi::CStr;
-use std::num::TryFromIntError;
-use std::str::Utf8Error;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -22,10 +19,6 @@ pub enum Error {
     NoDevice,
     #[error("cannot create the Vulkan device")]
     Device(#[source] lavashell_vulkan::Error),
-    #[error("cannot find a device-local memory heap on the Vulkan device")]
-    NoDeviceLocalHeap,
-    #[error("the Vulkan extension name {0:?} is not UTF-8")]
-    ExtensionName(&'static CStr, #[source] Utf8Error),
     #[error("cannot submit a signal that GPU work has completed")]
     SubmitCompletion(#[source] lavashell_vulkan::Error),
     #[error("cannot read whether GPU work has completed")]
@@ -80,8 +73,6 @@ pub enum Error {
     NoCompositeAlpha,
     #[error("cannot create the swapchain")]
     CreateSwapchain(#[source] lavashell_vulkan::Error),
-    #[error("cannot create a semaphore of the swapchain")]
-    CreateSemaphore(#[source] lavashell_vulkan::Error),
     #[error("cannot wait for an earlier frame of the swapchain")]
     WaitFrame(#[source] lavashell_vulkan::Error),
     #[error("the HDR mastering metadata is invalid")]
@@ -94,10 +85,6 @@ pub enum Error {
     ForeignTarget,
     #[error("cannot acquire a swapchain image")]
     Acquire(#[source] lavashell_vulkan::Error),
-    #[error(
-        "the index of the acquired swapchain image lies beyond the address space of this platform"
-    )]
-    SwapchainImageIndex(#[source] TryFromIntError),
     #[error("cannot draw a frame into a swapchain image")]
     DrawFrame(#[source] lavashell_draw::DrawError),
     #[error("cannot hand a drawn swapchain image on to its presentation")]
@@ -151,7 +138,6 @@ impl NamesNextStep for Error {
             | Self::QuerySurfaceCapabilities(error)
             | Self::QuerySurfaceFormats(error)
             | Self::CreateSwapchain(error)
-            | Self::CreateSemaphore(error)
             | Self::WaitFrame(error)
             | Self::SetHdrMetadata(error)
             | Self::Acquire(error)
@@ -161,18 +147,15 @@ impl NamesNextStep for Error {
             Self::SelectEmbeddedBackend(error) => error.next_step(),
             Self::HdrMetadataRange(failure) => failure.next_step(),
             Self::NoDevice
-            | Self::NoDeviceLocalHeap
             | Self::HostApiVersion(_)
             | Self::SurfacePresentation
             | Self::NoSurfaceFormat
             | Self::NoCompositeAlpha => NextStep::UpdateGraphicsDriver,
-            Self::ExtensionName(..)
-            | Self::SceneFormat(_)
+            Self::SceneFormat(_)
             | Self::SceneMailboxFull
             | Self::StaleScene { .. }
             | Self::InvalidHdrMetadata
             | Self::ForeignTarget
-            | Self::SwapchainImageIndex(_)
             | Self::PresentationTimeRange(_)
             | Self::ExplicitTimestampRequired => NextStep::ReportTheFailure,
             Self::Several(failures) => failures.next_step(),

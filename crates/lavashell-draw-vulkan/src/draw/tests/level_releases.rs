@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::VulkanDrawBackend;
+use crate::frame_slots::FRAMES_IN_FLIGHT;
 use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
 use ash::vk;
 use lavashell_draw::{
@@ -54,7 +55,7 @@ fn draw_on_every_slot(
     target: &mut RenderTarget,
     plan: &ExecutionPlan,
 ) -> Result<(), DeviceTestFailure> {
-    for _slot in 0..backend.frames_in_flight() {
+    for _slot in 0..FRAMES_IN_FLIGHT {
         let _frame_in_flight = backend.execute_plan(target, plan)?;
     }
     Ok(())

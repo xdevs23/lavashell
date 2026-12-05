@@ -18,6 +18,11 @@ pub(super) struct TargetOutput {
     pub(super) color_space: vk::ColorSpaceKHR,
 }
 
+pub(super) const PRESENTED_OUTPUT: TargetOutput = TargetOutput {
+    format: ColorFormat::B8G8R8A8Unorm,
+    color_space: vk::ColorSpaceKHR::SRGB_NONLINEAR,
+};
+
 pub(super) const WORKING_OUTPUT: TargetOutput = TargetOutput {
     format: ColorFormat::R16G16B16A16Sfloat,
     color_space: vk::ColorSpaceKHR::BT2020_LINEAR_EXT,

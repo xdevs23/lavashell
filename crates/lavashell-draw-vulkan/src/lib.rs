@@ -47,7 +47,6 @@ pub use programs::ShaderProgram;
 pub use shader_groups::ShaderGroup;
 
 use draw::DrawResources;
-use frame_slots::FRAMES_IN_FLIGHT;
 use lavashell_draw::ProgramLayer;
 use lavashell_ids::SurfaceKey;
 use lavashell_vulkan::PipelineCache;
@@ -105,11 +104,6 @@ impl VulkanDrawBackend {
 
     pub(crate) const fn pipelines_mut(&mut self) -> &mut Pipelines {
         &mut self.resources.pipelines
-    }
-
-    #[must_use]
-    pub const fn frames_in_flight(&self) -> usize {
-        FRAMES_IN_FLIGHT
     }
 
     fn retire_surface(&mut self, surface: &SurfaceKey) {

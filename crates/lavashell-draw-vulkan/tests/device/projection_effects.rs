@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::device_target::HeldTarget;
-use super::frame_slots::PRESENTED_OUTPUT;
+use super::device_target::PRESENTED_OUTPUT;
 use super::{TestDevice, VulkanTestFailure, rounded, with_test_device};
 use lavashell_draw::{
     BackdropBlur, BlendMode, BlurEdgeMode, CanvasBackend, DestinationBlur, DrawError,
