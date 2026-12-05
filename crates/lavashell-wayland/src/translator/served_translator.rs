@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::requests::Requests;
 use super::{PlacedWindow, Translator, Wayland, WaylandReports};
+use crate::native::test_surfaces::surface_without_accessibility;
 use crate::native::wire_messages::{FakeCompositor, advertised};
-use crate::native::{NativeRole, OwnedWlSurface, Surface, SurfaceExtensions};
+use crate::native::{NativeRole, OwnedWlSurface, SurfaceExtensions};
 use crate::test_error::TestError;
 use crate::{Error, RequestsError, sctk};
 use lavashell_actor::{Outlet, Receiver, SystemClock, mailbox};
@@ -83,7 +84,7 @@ impl ServedTranslator {
             SurfaceExtensions::create(&translator.protocols, &wl, &translator.qh, id, false);
         let backend = translator.connection.backend();
         let window = Arc::new(OwnedWlSurface::new(wl, backend));
-        let surface = Surface::without_accessibility(window, extensions, role);
+        let surface = surface_without_accessibility(window, extensions, role);
         translator.surfaces.insert(id, surface);
     }
 

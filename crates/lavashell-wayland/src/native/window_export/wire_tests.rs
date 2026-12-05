@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::native::layer::LayerTarget;
+use crate::native::test_surfaces::surface_without_accessibility;
 use crate::native::wire_messages::test_error::WireTestError;
 use crate::native::wire_messages::{FakeCompositor, WireMessage, advertised, string_argument};
 use crate::native::{
@@ -163,7 +164,7 @@ impl ExportingCompositor {
 
     fn native_surface(&self, role: NativeRole) -> Surface {
         let backend = self.compositor.connection.backend();
-        Surface::without_accessibility(
+        surface_without_accessibility(
             Arc::new(OwnedWlSurface::new(self.surface.clone(), backend)),
             SurfaceExtensions {
                 viewport: None,

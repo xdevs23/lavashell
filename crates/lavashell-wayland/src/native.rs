@@ -55,6 +55,8 @@ mod seats;
 pub(crate) mod session_lock;
 pub(crate) mod startup;
 mod surfaces;
+#[cfg(test)]
+pub(crate) mod test_surfaces;
 mod text_input;
 pub(crate) mod watch;
 mod window_export;
@@ -118,22 +120,6 @@ impl Surface {
 
     pub(crate) fn follows_fractional_scale(&self) -> bool {
         self.extensions.fractional.is_some()
-    }
-}
-
-#[cfg(test)]
-impl Surface {
-    pub(crate) fn without_accessibility(
-        window: Arc<OwnedWlSurface>,
-        extensions: SurfaceExtensions,
-        role: NativeRole,
-    ) -> Self {
-        Self {
-            accessibility: None,
-            extensions,
-            role,
-            window,
-        }
     }
 }
 
