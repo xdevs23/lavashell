@@ -2,8 +2,8 @@
 use super::{TestResult, app};
 use crate::{Error, HostScript, ScriptedSetup, TestPlatform};
 use lavashell_core::prelude::Density;
-use lavashell_platform::NoBackend;
 use lavashell_runtime::{RunError, run};
+use lavashell_test_platform_stand_ins::NoBackend;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;

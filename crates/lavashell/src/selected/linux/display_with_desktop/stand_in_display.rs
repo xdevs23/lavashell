@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{Capability, Connection, NoControl, Platform, PlatformLinks};
+use lavashell_platform::{Capability, Connection, Platform, PlatformLinks};
 use lavashell_renderer_vulkan::HeadlessBackend;
 use lavashell_store::Store;
+use lavashell_test_platform_stand_ins::{NoControl, connection_without_outputs};
 use std::collections::BTreeSet;
 
 #[derive(Debug, thiserror::Error)]
@@ -26,7 +27,7 @@ impl Platform for StandInDisplay {
     type Control = NoControl;
 
     fn connect(_: Store) -> Result<Connection<Self>, DisplayFailed> {
-        Ok(Connection::without_outputs(Self { served: Ok(()) }))
+        Ok(connection_without_outputs(Self { served: Ok(()) }))
     }
 
     fn capabilities(&self) -> BTreeSet<Capability> {

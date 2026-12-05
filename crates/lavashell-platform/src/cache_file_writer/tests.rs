@@ -19,6 +19,8 @@ enum TestError {
     Stopped(#[from] CacheFileWriterStopped),
     #[error(transparent)]
     Stop(#[from] JoinError<Infallible>),
+    #[error("the writer stopped before it reported a failed write")]
+    NoFailureReported(#[from] mpsc::RecvError),
 }
 
 fn writer_reporting_failures(
@@ -62,14 +64,21 @@ fn a_writer_leaves_the_file_alone_when_it_already_holds_the_bytes() -> Result<()
         .file(CacheFileName::PipelineCache);
     file.replace(&[1, 2])?;
     let first_file = std::fs::metadata(file.path())?.ino();
-    let (writer, _failures) = writer_reporting_failures(&file, Some(vec![1, 2]))?;
-    writer.replace(vec![1, 2])?;
-    writer.wait_until_written()?;
+    let (mut unchanged_writer, unchanged_failures) =
+        writer_reporting_failures(&file, Some(vec![1, 2]))?;
+    unchanged_writer.replace(vec![1, 2])?;
+    unchanged_writer.stop()?;
     assert_eq!(std::fs::metadata(file.path())?.ino(), first_file);
-    writer.replace(vec![3])?;
-    writer.wait_until_written()?;
+    let (mut changing_writer, changing_failures) =
+        writer_reporting_failures(&file, Some(vec![1, 2]))?;
+    changing_writer.replace(vec![3])?;
+    changing_writer.stop()?;
     assert_ne!(std::fs::metadata(file.path())?.ino(), first_file);
     assert_eq!(file.read()?, Some(vec![3]));
+    assert_eq!(
+        unchanged_failures.iter().count() + changing_failures.iter().count(),
+        0
+    );
     Ok(())
 }
 
@@ -80,15 +89,12 @@ fn a_writer_reports_a_failed_write_and_writes_the_bytes_again_when_it_stops()
     let (file, blocker) = blocked_cache_file(&directory)?;
     let (mut writer, failures) = writer_reporting_failures(&file, None)?;
     writer.replace(vec![4, 5])?;
-    writer.wait_until_written()?;
+    let first_failure = failures.recv()?;
     std::fs::remove_file(&blocker)?;
     writer.stop()?;
     assert_eq!(file.read()?, Some(vec![4, 5]));
-    let reported: Vec<_> = failures.iter().collect();
-    assert!(matches!(
-        reported.as_slice(),
-        [CacheFileError::Write { .. }]
-    ));
+    assert!(matches!(first_failure, CacheFileError::Write { .. }));
+    assert_eq!(failures.iter().count(), 0);
     Ok(())
 }
 
@@ -112,11 +118,12 @@ fn a_last_write_given_at_stop_supersedes_an_earlier_failed_write() -> Result<(),
     let (file, blocker) = blocked_cache_file(&directory)?;
     let (mut writer, failures) = writer_reporting_failures(&file, None)?;
     writer.replace(vec![4, 5])?;
-    writer.wait_until_written()?;
+    let first_failure = failures.recv()?;
     std::fs::remove_file(&blocker)?;
     writer.replace_and_stop(vec![6, 7])?;
     assert_eq!(file.read()?, Some(vec![6, 7]));
-    assert_eq!(failures.iter().count(), 1);
+    assert!(matches!(first_failure, CacheFileError::Write { .. }));
+    assert_eq!(failures.iter().count(), 0);
     Ok(())
 }
 

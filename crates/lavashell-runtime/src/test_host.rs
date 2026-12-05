@@ -32,15 +32,15 @@ use lavashell_core::view::frame_into;
 use lavashell_core::view::{InputEvent, TextMeasurer, View};
 use lavashell_ids::IdsExhausted;
 use lavashell_platform::{
-    Attach, Capability, CommitOutcome, Connection, CreateRefusal, HostFacts, NoControl, OutputId,
-    Platform, PlatformEvent, PlatformLinks, PlatformRequest, PresentFrame, RendererSetup,
-    SurfaceAlpha, SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec,
-    TimingEvent,
+    Attach, Capability, CommitOutcome, Connection, CreateRefusal, HostFacts, OutputId, Platform,
+    PlatformEvent, PlatformLinks, PlatformRequest, PresentFrame, RendererSetup, SurfaceAlpha,
+    SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
 };
 use lavashell_renderer::{
     DamageMode, FrameTiming, PacketCaching, SystemFonts, create_unregistered_fonts,
 };
 use lavashell_test_fixtures::{FrameFailure, RecordedScene, WithoutFailures, issued_surface_id};
+use lavashell_test_platform_stand_ins::NoControl;
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
 use std::convert::{self, Infallible};

@@ -2510,6 +2510,7 @@
         "version": "0.1.0",
         "dependencies": [
           "ash",
+          "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",
           "lavashell-draw-image",
@@ -2523,6 +2524,7 @@
           "lavashell-renderer",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-platform-stand-ins",
           "lavashell-test-vulkan-readback",
           "lavashell-vulkan",
           "log",
@@ -2550,6 +2552,7 @@
           "lavashell-renderer",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-platform-stand-ins",
           "log",
           "num-traits",
           "rustix",
@@ -2577,6 +2580,17 @@
           "tempfile",
           "thiserror 2.0.21",
           "zbus"
+        ]
+      },
+      {
+        "name": "lavashell-test-platform-stand-ins",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-actor",
+          "lavashell-core",
+          "lavashell-draw",
+          "lavashell-platform",
+          "lavashell-store"
         ]
       },
       {

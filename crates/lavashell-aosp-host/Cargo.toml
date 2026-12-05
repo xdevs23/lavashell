@@ -31,9 +31,9 @@ thiserror.workspace = true
 [dev-dependencies]
 ash.workspace = true
 lavashell-draw-reference.workspace = true
-lavashell-platform = { workspace = true, features = ["test-support"] }
 lavashell-runtime.workspace = true
 lavashell-test-fixtures.workspace = true
 lavashell-test-platform.workspace = true
+lavashell-test-platform-stand-ins.workspace = true
 lavashell-vulkan.workspace = true
 rustix = { workspace = true, features = ["event", "pipe", "time"] }

@@ -64,7 +64,11 @@ pub(crate) enum TestError {
     #[error(transparent)]
     CacheFile(#[from] lavashell_platform::CacheFileError),
     #[error(transparent)]
-    CacheFileWriter(#[from] lavashell_platform::CacheFileWriterStopped),
+    StartCacheFileWriter(#[from] lavashell_actor::SpawnError<Infallible>),
+    #[error(transparent)]
+    StopCacheFileWriter(#[from] lavashell_actor::JoinError<Infallible>),
+    #[error("the cache file writer stopped before it reported a failed write")]
+    NoFailedWriteReported(#[from] std::sync::mpsc::RecvError),
     #[error(transparent)]
     Points(#[from] lavashell_core::shape::PointsError),
     #[error(transparent)]

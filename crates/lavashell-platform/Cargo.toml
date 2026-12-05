@@ -12,9 +12,6 @@ workspace = true
 [lib]
 doctest = false
 
-[features]
-test-support = []
-
 [dependencies]
 accesskit.workspace = true
 lavashell-actor.workspace = true

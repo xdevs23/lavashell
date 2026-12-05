@@ -2882,6 +2882,7 @@ dependencies = [
  "lavashell-runtime",
  "lavashell-store",
  "lavashell-test-fixtures",
+ "lavashell-test-platform-stand-ins",
  "lavashell-wayland",
  "thiserror 2.0.21",
 ]
@@ -2938,6 +2939,7 @@ dependencies = [
  "lavashell-store",
  "lavashell-test-fixtures",
  "lavashell-test-platform",
+ "lavashell-test-platform-stand-ins",
  "lavashell-vulkan",
  "log",
  "rustix",
@@ -3623,6 +3625,7 @@ name = "lavashell-renderer-vulkan"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "lavashell-actor",
  "lavashell-core",
  "lavashell-draw",
  "lavashell-draw-image",
@@ -3636,6 +3639,7 @@ dependencies = [
  "lavashell-renderer",
  "lavashell-store",
  "lavashell-test-fixtures",
+ "lavashell-test-platform-stand-ins",
  "lavashell-test-vulkan-readback",
  "lavashell-vulkan",
  "log",
@@ -3674,6 +3678,7 @@ dependencies = [
  "lavashell-renderer",
  "lavashell-store",
  "lavashell-test-fixtures",
+ "lavashell-test-platform-stand-ins",
  "log",
  "num-traits",
  "rustix",
@@ -3805,7 +3810,19 @@ dependencies = [
  "lavashell-runtime",
  "lavashell-store",
  "lavashell-test-fixtures",
+ "lavashell-test-platform-stand-ins",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lavashell-test-platform-stand-ins"
+version = "0.1.0"
+dependencies = [
+ "lavashell-actor",
+ "lavashell-core",
+ "lavashell-draw",
+ "lavashell-platform",
+ "lavashell-store",
 ]
 
 [[package]]

@@ -4,8 +4,6 @@ use lavashell_actor::{
     Actor, Closed, Flow, Handle, JoinError, Merge, MergeEffect, Sender, SpawnError, mailbox, spawn,
 };
 use std::convert::Infallible;
-#[cfg(any(test, feature = "test-support"))]
-use std::sync::mpsc::{self, SyncSender};
 
 type FailedWriteReport = Box<dyn FnMut(CacheFileError) + Send>;
 
@@ -26,11 +24,7 @@ pub struct CacheFileWriter {
 
 enum CacheFileWrite {
     Replace(Vec<u8>),
-    #[cfg(any(test, feature = "test-support"))]
-    ReportWhenWritten(SyncSender<()>),
-    Stop {
-        last: Option<Vec<u8>>,
-    },
+    Stop { last: Option<Vec<u8>> },
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -42,8 +36,6 @@ impl Merge for CacheFileWrite {
     fn effect(&self) -> MergeEffect<LatestCacheFileBody> {
         match self {
             Self::Replace(_) => MergeEffect::Overwrites(LatestCacheFileBody),
-            #[cfg(any(test, feature = "test-support"))]
-            Self::ReportWhenWritten(_) => MergeEffect::Appends,
             Self::Stop { .. } => MergeEffect::Appends,
         }
     }
@@ -82,10 +74,6 @@ impl Actor for CacheFilePersister {
     fn handle(&mut self, write: CacheFileWrite) -> Result<Flow, Infallible> {
         match write {
             CacheFileWrite::Replace(bytes) => self.persist(bytes),
-            #[cfg(any(test, feature = "test-support"))]
-            CacheFileWrite::ReportWhenWritten(written) => {
-                let _waiter_gone_needs_no_report = written.send(());
-            }
             CacheFileWrite::Stop { last } => {
                 if let Some(bytes) = last.or_else(|| self.unwritten.take()) {
                     self.persist(bytes);
@@ -121,16 +109,6 @@ impl CacheFileWriter {
 
     pub fn replace(&self, bytes: Vec<u8>) -> Result<(), CacheFileWriterStopped> {
         Ok(self.writes.push(CacheFileWrite::Replace(bytes))?)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn wait_until_written(&self) -> Result<(), CacheFileWriterStopped> {
-        let (written, report) = mpsc::sync_channel(1);
-        self.writes
-            .push(CacheFileWrite::ReportWhenWritten(written))?;
-        report
-            .recv()
-            .map_err(|mpsc::RecvError| CacheFileWriterStopped)
     }
 
     pub fn stop(&mut self) -> Result<(), JoinError<Infallible>> {

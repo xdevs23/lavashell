@@ -12,9 +12,8 @@ use lavashell_core::reactive::State;
 use lavashell_core::surface::{ConfigureToken, SurfaceChange};
 use lavashell_core::units::{Dp, FiniteDp};
 use lavashell_enum_values::enum_with_values;
-use lavashell_platform::{
-    CommitOutcome, Drawn, FrameOutcome, NoControl, SurfaceContents, SurfaceEvent,
-};
+use lavashell_platform::{CommitOutcome, Drawn, FrameOutcome, SurfaceContents, SurfaceEvent};
+use lavashell_test_platform_stand_ins::NoControl;
 
 fn pill() -> Size {
     Size::new(174.dp(), 48.dp())

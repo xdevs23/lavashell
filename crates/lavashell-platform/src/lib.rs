@@ -23,6 +23,8 @@ mod streams;
 mod surface;
 mod surface_renderer;
 #[cfg(test)]
+mod test_links;
+#[cfg(test)]
 mod test_merge;
 mod text_input;
 mod timing;
@@ -30,8 +32,6 @@ mod watch;
 mod window_control;
 
 pub use accessibility::{AccessibilityEvent, AccessibilityRequest, tree_difference};
-#[cfg(any(test, feature = "test-support"))]
-pub use backend::NoBackend;
 pub use backend::{Backend, HeadlessRendererBackend, RendererBackend, RendererSetup};
 pub use cache_file::{CacheDirectory, CacheFile, CacheFileDefect, CacheFileError, CacheFileName};
 pub use cache_file_writer::{CacheFileWriter, CacheFileWriterStopped};
@@ -40,8 +40,6 @@ pub use clipboard::{
     ClipboardEvent, ClipboardRequest, FormatId, ReceiveId, ReceiveRefusal, SelectionId,
     SelectionRefusal,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use control::NoControl;
 pub use control::{CommitOutcome, FrameOutcome, PresentFrame, SurfaceControl};
 pub use drag::{
     DragDevice, DragReceiveRefusal, DragRefusal, DragSourceEvent, DragSourceId, DragSourceRequest,

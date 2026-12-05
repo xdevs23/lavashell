@@ -14,13 +14,14 @@ use lavashell_draw_reference::{
     ExternalPixels, HostTarget, ReferenceBackend, ReferencePrecision, WriteCounts,
 };
 use lavashell_ids::IdsExhausted;
-use lavashell_platform::{CommitOutcome, FrameOutcome, NoControl, SurfaceAlpha};
+use lavashell_platform::{CommitOutcome, FrameOutcome, SurfaceAlpha};
 use lavashell_renderer::text::TextConfiguration;
 use lavashell_renderer::{
     FrameDevice, FrameRequest, PacketCaching, StreamFrames, SurfaceContents as PlannedContents,
     SurfacePaint, create_unregistered_fonts,
 };
 use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
+use lavashell_test_platform_stand_ins::NoControl;
 use lavashell_vulkan::HeadlessWindow;
 use std::convert::Infallible;
 use std::mem;

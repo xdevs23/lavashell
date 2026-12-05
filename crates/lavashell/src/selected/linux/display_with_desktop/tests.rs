@@ -4,6 +4,7 @@ use super::*;
 use lavashell_actor::Outlet;
 use lavashell_desktop::{DesktopService, ServiceWatch, plug_in};
 use lavashell_platform::PlatformEvent;
+use lavashell_test_platform_stand_ins::links_discarding_reports;
 use std::{future, panic};
 
 #[test]
@@ -15,7 +16,7 @@ fn serve_returns_the_error_that_the_display_returns() {
         services: DesktopServices::set_up(&Store::default()),
     };
     assert!(matches!(
-        failing.serve(PlatformLinks::discarding_reports()),
+        failing.serve(links_discarding_reports()),
         Err(DisplayWithDesktopError::Display(DisplayFailed))
     ));
 }
@@ -38,7 +39,7 @@ fn a_store_without_the_desktop_layer_connects_and_serves_the_display()
 -> Result<(), DisplayWithDesktopError<DisplayFailed>> {
     let Connection { platform, .. } =
         DisplayWithDesktop::<StandInDisplay>::connect(Store::default())?;
-    platform.serve(PlatformLinks::discarding_reports())
+    platform.serve(links_discarding_reports())
 }
 
 struct WatchesForever;
@@ -63,7 +64,7 @@ fn connect_and_serve_with(
     let mut registered = Store::default();
     plug_in(&mut registered, construct);
     let Connection { platform, .. } = DisplayWithDesktop::<StandInDisplay>::connect(registered)?;
-    platform.serve(PlatformLinks::discarding_reports())
+    platform.serve(links_discarding_reports())
 }
 
 #[test]

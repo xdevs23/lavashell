@@ -1005,6 +1005,7 @@
           "lavashell-renderer",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-platform-stand-ins",
           "log",
           "num-traits",
           "rustix",
@@ -1054,7 +1055,19 @@
           "lavashell-runtime",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-platform-stand-ins",
           "thiserror"
+        ]
+      },
+      {
+        "name": "lavashell-test-platform-stand-ins",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-actor",
+          "lavashell-core",
+          "lavashell-draw",
+          "lavashell-platform",
+          "lavashell-store"
         ]
       },
       {
@@ -2035,7 +2048,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "14dcc32e6e4c9a611a538e5859b7ac004ab4600d502576efcec33aa35b85316f"
+      "registry": "e20aa82c8ca5ada6ca05b3703553621b81ca42cef90a63c74d3aa99af41cd6a6"
     }
   }
 }

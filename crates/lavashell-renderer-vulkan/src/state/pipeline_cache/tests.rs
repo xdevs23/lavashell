@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::warn_of_failed_write;
 use crate::HeadlessPresentation;
 use crate::state::RendererState;
 use crate::state::tests::{
@@ -10,10 +11,12 @@ use lavashell_core::prelude::{
 };
 use lavashell_core::surface::SurfaceState;
 use lavashell_platform::{
-    CacheDirectory, CacheFile, CacheFileError, CacheFileName, RendererSetup, SurfaceRenderer,
+    CacheDirectory, CacheFile, CacheFileError, CacheFileName, CacheFileWriter, RendererSetup,
+    SurfaceRenderer,
 };
 use lavashell_test_fixtures::tree_with_leaf;
 use std::os::unix::fs::MetadataExt;
+use std::sync::mpsc::{self, Receiver};
 
 fn started(setup: &RendererSetup) -> Result<RendererState<RecordingControl>, TestError> {
     let mut state =
@@ -56,10 +59,37 @@ fn written_cache(file: &CacheFile) -> Result<(Vec<u8>, u64), TestError> {
     Ok((bytes, std::fs::metadata(file.path())?.ino()))
 }
 
-fn wait_until_written(state: &RendererState<RecordingControl>) -> Result<(), TestError> {
-    let persisted =
-        (state.pipeline_cache.as_ref()).ok_or(TestError::Missing("a persisted pipeline cache"))?;
-    Ok(persisted.writer.wait_until_written()?)
+fn persisted_cache(
+    state: &mut RendererState<RecordingControl>,
+) -> Result<&mut super::PersistedPipelineCache, TestError> {
+    (state.pipeline_cache.as_mut()).ok_or(TestError::Missing("a persisted pipeline cache"))
+}
+
+fn finish_handed_writes(
+    state: &mut RendererState<RecordingControl>,
+    file: &CacheFile,
+) -> Result<(), TestError> {
+    let persisted = persisted_cache(state)?;
+    persisted.writer.stop()?;
+    persisted.writer = CacheFileWriter::start(file.clone(), file.read()?, warn_of_failed_write)?;
+    Ok(())
+}
+
+fn report_failed_writes(
+    state: &mut RendererState<RecordingControl>,
+    file: &CacheFile,
+) -> Result<Receiver<CacheFileError>, TestError> {
+    let (failed, failures) = mpsc::channel();
+    persisted_cache(state)?.writer = CacheFileWriter::start(file.clone(), None, move |failure| {
+        let _test_gone_needs_no_failure = failed.send(failure);
+    })?;
+    Ok(failures)
+}
+
+fn pipelines_handed_to_writer(
+    state: &mut RendererState<RecordingControl>,
+) -> Result<u64, TestError> {
+    Ok(persisted_cache(state)?.pipelines_handed_to_writer)
 }
 
 fn setup_with(cache: &CacheDirectory) -> RendererSetup {
@@ -82,11 +112,11 @@ fn a_frame_that_builds_pipelines_writes_the_cache_file_while_the_renderer_runs()
     let mut state = started(&setup_with(&cache))?;
     let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
     draw_one_frame(&mut state)?;
-    wait_until_written(&state)?;
+    finish_handed_writes(&mut state, &file)?;
     let (written, file_written) = written_cache(&file)?;
     assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
     draw_one_frame(&mut state)?;
-    wait_until_written(&state)?;
+    finish_handed_writes(&mut state, &file)?;
     let (unchanged, file_after_the_same_frame) = written_cache(&file)?;
     assert_eq!(file_after_the_same_frame, file_written);
     assert_eq!(unchanged, written);
@@ -167,20 +197,27 @@ fn after_a_failed_cache_write_only_a_frame_that_builds_a_pipeline_writes_the_cac
     let (cache, blocker) = blocked_cache_directory(&directory)?;
     let file = pipeline_cache_of(&cache);
     let mut state = started(&setup_with(&cache))?;
+    let failures = report_failed_writes(&mut state, &file)?;
     let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
     draw_one_frame(&mut state)?;
     draw_one_frame(&mut state)?;
-    wait_until_written(&state)?;
+    assert!(matches!(failures.recv()?, CacheFileError::Write { .. }));
     assert!(file.read().is_err());
     std::fs::remove_file(&blocker)?;
+    let handed_before_the_same_frame = pipelines_handed_to_writer(&mut state)?;
     draw_one_frame(&mut state)?;
-    wait_until_written(&state)?;
+    assert_eq!(
+        pipelines_handed_to_writer(&mut state)?,
+        handed_before_the_same_frame
+    );
     assert_eq!(file.read()?, None);
     draw_frame_of(&mut state, &image_scene()?)?;
-    wait_until_written(&state)?;
+    assert!(pipelines_handed_to_writer(&mut state)? > handed_before_the_same_frame);
+    finish_handed_writes(&mut state, &file)?;
     let (written, _file) = written_cache(&file)?;
     assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
     drop(state);
+    assert_eq!(failures.iter().count(), 0);
     Ok(())
 }
 
@@ -190,12 +227,14 @@ fn a_renderer_that_failed_to_write_the_cache_writes_it_when_it_stops() -> Result
     let (cache, blocker) = blocked_cache_directory(&directory)?;
     let file = pipeline_cache_of(&cache);
     let mut state = started(&setup_with(&cache))?;
+    let failures = report_failed_writes(&mut state, &file)?;
     let cache_uuid = state.gpu.device().physical_device().pipeline_cache_uuid();
     draw_one_frame(&mut state)?;
-    wait_until_written(&state)?;
+    assert!(matches!(failures.recv()?, CacheFileError::Write { .. }));
     assert!(file.read().is_err());
     std::fs::remove_file(&blocker)?;
     drop(state);
+    assert_eq!(failures.iter().count(), 0);
     let (written, _file) = written_cache(&file)?;
     assert_eq!(written.get(16..32), Some(cache_uuid.as_slice()));
     Ok(())

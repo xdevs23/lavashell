@@ -3,9 +3,9 @@ use super::{APP_ID, SIXTY_HERTZ, TestError, TestResult, app_with_window_size};
 use crate::{HostScript, RecordedFrames, ScriptedSetup, TestPlatform};
 use lavashell_core::prelude::{Density, Dp, DpExt, Modifier, Rect, Size, Ui, constant};
 use lavashell_core::units::PositiveDp;
-use lavashell_platform::NoBackend;
 use lavashell_runtime::window::Window;
 use lavashell_runtime::{App, run};
+use lavashell_test_platform_stand_ins::NoBackend;
 use std::cell::RefCell;
 use std::rc::Rc;
 

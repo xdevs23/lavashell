@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Backend, HeadlessRendererBackend, RendererBackend, RendererSetup};
-use crate::{
-    Attach, CommitOutcome, Drawn, PresentFrame, Reattach, StreamTask, SurfaceContents,
-    SurfaceControl, SurfaceRenderer,
-};
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::PathData;
+use lavashell_platform::{
+    Attach, Backend, CommitOutcome, Drawn, HeadlessRendererBackend, PresentFrame, Reattach,
+    RendererBackend, RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+};
 use lavashell_store::Store;
 use std::convert::Infallible;
 use std::marker::PhantomData;

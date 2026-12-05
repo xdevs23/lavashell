@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::test_links::{connection_without_outputs, links_forwarding_attachments};
 use crate::{NativeDisplay, SurfaceAttachment, SurfaceControl};
 use lavashell_ids::IdsExhausted;
 use lavashell_renderer::{RendererFailure, RendererImplementation, add_renderer, select_renderer};
@@ -74,7 +75,7 @@ impl Platform for RendererAskingDisplay {
         let Selected { value: backend, .. } = select_renderer(&display, &registered)?;
         Ok(Connection {
             backend: Some(backend),
-            ..Connection::without_outputs(Self)
+            ..connection_without_outputs(Self)
         })
     }
 
@@ -96,7 +97,7 @@ impl Platform for ReportingDisplay {
     type Control = NumberControl;
 
     fn connect(_: Self::Setup) -> Result<Connection<Self>, ServingStopped> {
-        Ok(Connection::without_outputs(Self))
+        Ok(connection_without_outputs(Self))
     }
 
     fn capabilities(&self) -> BTreeSet<Capability> {
@@ -219,7 +220,7 @@ fn the_registered_display_returns_the_capabilities_reports_and_error_of_the_disp
     let mut registered = store_with_renderer();
     add_display::<ReportingDisplay>(&mut registered);
     let Connection { platform, .. } = RegisteredDisplay::connect(registered)?;
-    let (links, attachments) = PlatformLinks::forwarding_attachments();
+    let (links, attachments) = links_forwarding_attachments();
 
     let capabilities = Platform::capabilities(&platform);
     let served = platform.serve(links).err();

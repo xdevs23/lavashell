@@ -2,9 +2,10 @@
 use super::*;
 use icu_locale_core::langid;
 use lavashell_actor::{Closed, Receiver, mailbox};
-use lavashell_platform::{NoControl, PlatformEvent};
+use lavashell_platform::PlatformEvent;
 use lavashell_renderer_vulkan::HeadlessBackend;
 use lavashell_test_fixtures::{FrameFailure, ReportReading, Reported, read_report};
+use lavashell_test_platform_stand_ins::{NoControl, links_discarding_reports};
 use std::sync::mpsc::{self, SendError};
 
 fn languages_of(variables: &[(&str, &str)]) -> Vec<LanguageIdentifier> {
@@ -136,7 +137,7 @@ fn locales_reported_before_serve(
 ) -> Result<Vec<ReportReading<Vec<LanguageIdentifier>>>, TestError> {
     let (sender, view) = mailbox::<PlatformEvent>();
     let (arrived_before_serve, arrived) = mpsc::channel();
-    let mut links = PlatformLinks::discarding_reports();
+    let mut links = links_discarding_reports();
     links.reports.view = sender.outlet(|event| event);
     let display = ReadsTheViewWhenServed {
         view,

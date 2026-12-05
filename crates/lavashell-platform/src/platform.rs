@@ -8,9 +8,6 @@ use lavashell_core::surface::SurfaceId;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-#[cfg(any(test, feature = "test-support"))]
-mod stand_in;
-
 pub trait Platform: Sized + Send + 'static {
     type Setup;
     type Error: std::error::Error + Send + 'static;

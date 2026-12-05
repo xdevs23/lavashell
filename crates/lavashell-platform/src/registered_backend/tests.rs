@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::{PlatformLinks, SurfaceAlpha, SurfaceAttachment};
+use crate::test_links::links_forwarding_attachments;
+use crate::{SurfaceAlpha, SurfaceAttachment};
 use lavashell_core::output::OutputRequest;
 use lavashell_core::prelude::{FrameTime, PixelScale, Viewport};
 use lavashell_enum_values::enum_with_values;
@@ -306,7 +307,7 @@ fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control() -> R
 {
     let surface = issued_surface_id(1)?;
     let (received, delivered) = mpsc::channel();
-    let (links, attachments) = PlatformLinks::forwarding_attachments();
+    let (links, attachments) = links_forwarding_attachments();
     let reports = erase_controls_in::<ForwardingControl>(links.reports);
     let mut renderer = started()?;
 
@@ -341,7 +342,7 @@ fn the_registered_renderer_delivers_a_message_of_a_display_to_its_control() -> R
 fn a_message_of_a_display_for_a_surface_without_a_control_reaches_the_renderer()
 -> Result<(), TestError> {
     let surface = issued_surface_id(1)?;
-    let (links, attachments) = PlatformLinks::forwarding_attachments();
+    let (links, attachments) = links_forwarding_attachments();
     let reports = erase_controls_in::<ForwardingControl>(links.reports);
 
     reports.attach(SurfaceAttachment::Control {

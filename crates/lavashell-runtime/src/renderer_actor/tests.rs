@@ -16,9 +16,9 @@ use lavashell_core::scene::tree::SceneTree;
 use lavashell_core::surface::{SurfaceChange, SurfaceState};
 use lavashell_core::units::{Density, DpExt};
 use lavashell_ids::IdsExhausted;
-use lavashell_platform::NoControl;
 use lavashell_renderer::Painter;
 use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
+use lavashell_test_platform_stand_ins::NoControl;
 use std::sync::mpsc;
 
 type TestInput = RendererInput<NoControl, TestBackend>;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::SurfaceControl;
+use lavashell_platform::SurfaceControl;
 use std::convert::Infallible;
 
 pub struct NoControl;

@@ -49,6 +49,7 @@ members = [
     "crates/lavashell-test-fixtures",
     "crates/lavashell-test-frame-streams",
     "crates/lavashell-test-platform",
+    "crates/lavashell-test-platform-stand-ins",
     "crates/lavashell-build-script",
     "examples/support",
     "examples/recordings",
@@ -150,6 +151,7 @@ lavashell-lucide-generator = { path = "crates/lavashell-lucide-generator" }
 lavashell-test-fixtures = { path = "crates/lavashell-test-fixtures" }
 lavashell-test-frame-streams = { path = "crates/lavashell-test-frame-streams" }
 lavashell-test-platform = { path = "crates/lavashell-test-platform" }
+lavashell-test-platform-stand-ins = { path = "crates/lavashell-test-platform-stand-ins" }
 lavashell-build-script = { path = "crates/lavashell-build-script" }
 lavashell-example-support = { path = "examples/support" }
 lavashell-example-recordings = { path = "examples/recordings" }

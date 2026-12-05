@@ -1372,6 +1372,7 @@
           "lavashell-runtime",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-platform-stand-ins",
           "lavashell-wayland",
           "thiserror 2.0.21"
         ]
@@ -1428,6 +1429,7 @@
           "lavashell-store",
           "lavashell-test-fixtures",
           "lavashell-test-platform",
+          "lavashell-test-platform-stand-ins",
           "lavashell-vulkan",
           "log",
           "rustix",
@@ -1910,6 +1912,7 @@
         "version": "0.1.0",
         "dependencies": [
           "ash",
+          "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",
           "lavashell-draw-image",
@@ -1923,6 +1926,7 @@
           "lavashell-renderer",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-platform-stand-ins",
           "lavashell-test-vulkan-readback",
           "lavashell-vulkan",
           "log",
@@ -1950,6 +1954,7 @@
           "lavashell-renderer",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-platform-stand-ins",
           "log",
           "num-traits",
           "rustix",
@@ -1999,7 +2004,19 @@
           "lavashell-runtime",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-platform-stand-ins",
           "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-test-platform-stand-ins",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-actor",
+          "lavashell-core",
+          "lavashell-draw",
+          "lavashell-platform",
+          "lavashell-store"
         ]
       },
       {
@@ -3605,7 +3622,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "28a5323711b481f6bc4329ced54614d952a7ae685580f1921d0679a1a3c44b97"
+      "registry": "0bce6df2fcd22745f868d68ecdd60d3dd2b6c456824fd3f87bcf2b26b49ace67"
     }
   }
 }
