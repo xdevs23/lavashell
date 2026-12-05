@@ -61,6 +61,7 @@ fn start_backend(
                 &programs,
                 store,
                 calibration.stored(),
+                calibration.probes(),
             )
         }
         None => VulkanDrawBackend::new(&cache, &programs),

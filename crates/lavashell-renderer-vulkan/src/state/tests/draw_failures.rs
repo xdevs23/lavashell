@@ -112,10 +112,14 @@ fn a_drawn_frame_counts_each_kind_of_draw_the_renderer_left_out_of_it() -> Resul
 fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<(), TestError> {
     let (frames, unimported) = unimported_stream_image()?;
     let presentation = HeadlessPresentation::with_surfaces();
-    let mut state: RendererState<NoControl, UnimportedStream> =
-        RendererState::with_streams(&presentation, &registered(), &setup(), None, |_| {
-            Ok(UnimportedStream { frames })
-        })?;
+    let mut state: RendererState<NoControl, UnimportedStream> = RendererState::with_streams(
+        &presentation,
+        &registered(),
+        &setup(),
+        RendererStart::Initial,
+        None,
+        |_| Ok(UnimportedStream { frames }),
+    )?;
     state.attach(Attach {
         surface: surface()?,
         window: Arc::new(HeadlessWindow),

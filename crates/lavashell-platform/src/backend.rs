@@ -15,7 +15,17 @@ pub trait RendererBackend<C: SurfaceControl>: Backend {
     type Renderer: SurfaceRenderer<C, Self::Surface, Self::Streams>;
     type StartError: std::error::Error + Send + 'static;
 
-    fn start(&self, setup: &RendererSetup) -> Result<Self::Renderer, Self::StartError>;
+    fn start(
+        &self,
+        setup: &RendererSetup,
+        start: RendererStart,
+    ) -> Result<Self::Renderer, Self::StartError>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RendererStart {
+    Initial,
+    ReplacingALostDevice,
 }
 
 pub trait HeadlessRendererBackend: Backend + Sized {

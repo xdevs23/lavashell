@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::vulkan::{HeadlessPresentation, PresentationBackend};
 use crate::{NoStreams, RendererState, RendererStreams, SceneSetup, StartError};
-use lavashell_platform::{Backend, RendererBackend, RendererSetup, SurfaceControl};
+use lavashell_platform::{Backend, RendererBackend, RendererSetup, RendererStart, SurfaceControl};
 use lavashell_renderer::StreamBackend;
 use lavashell_store::Store;
 use lavashell_vulkan::Window;
@@ -79,11 +79,16 @@ impl<C: SurfaceControl, P: PresentationBackend + Send + 'static, S: RendererStre
     type Renderer = RendererState<C, S>;
     type StartError = StartError<S::Error>;
 
-    fn start(&self, setup: &RendererSetup) -> Result<RendererState<C, S>, StartError<S::Error>> {
+    fn start(
+        &self,
+        setup: &RendererSetup,
+        start: RendererStart,
+    ) -> Result<RendererState<C, S>, StartError<S::Error>> {
         RendererState::with_streams(
             &self.presentation,
             &self.registered,
             setup,
+            start,
             self.scene.as_ref(),
             &self.streams,
         )

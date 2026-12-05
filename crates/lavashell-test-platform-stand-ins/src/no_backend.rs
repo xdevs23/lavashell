@@ -5,7 +5,8 @@ use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::PathData;
 use lavashell_platform::{
     Attach, Backend, CommitOutcome, Drawn, HeadlessRendererBackend, PresentFrame, Reattach,
-    RendererBackend, RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    RendererBackend, RendererSetup, RendererStart, StreamTask, SurfaceContents, SurfaceControl,
+    SurfaceRenderer,
 };
 use lavashell_store::Store;
 use std::convert::Infallible;
@@ -40,7 +41,7 @@ impl<C: SurfaceControl, Surface: Send + 'static, Streams: 'static> RendererBacke
     type Renderer = Self;
     type StartError = Infallible;
 
-    fn start(&self, _: &RendererSetup) -> Result<Self, Infallible> {
+    fn start(&self, _: &RendererSetup, _: RendererStart) -> Result<Self, Infallible> {
         match self.never {}
     }
 }

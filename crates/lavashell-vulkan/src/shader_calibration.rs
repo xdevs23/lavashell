@@ -6,6 +6,14 @@ use std::sync::Arc;
 pub struct OfferedShaderCalibration {
     stored: Option<Vec<u8>>,
     measured: MeasuredShaderCalibration,
+    probes: ShaderProbes,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShaderProbes {
+    #[default]
+    Allowed,
+    Forbidden,
 }
 
 #[derive(Clone, Default)]
@@ -16,6 +24,15 @@ pub struct MeasuredShaderCalibration {
 impl OfferedShaderCalibration {
     pub fn offer(&mut self, stored: Vec<u8>) {
         self.stored = Some(stored);
+    }
+
+    pub const fn set_probes(&mut self, probes: ShaderProbes) {
+        self.probes = probes;
+    }
+
+    #[must_use]
+    pub const fn probes(&self) -> ShaderProbes {
+        self.probes
     }
 
     #[must_use]

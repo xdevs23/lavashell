@@ -8,7 +8,7 @@ use lavashell_draw::PathData;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
     Attach, Backend, CommitOutcome, Drawn, FrameOutcome, PresentFrame, Reattach, RendererBackend,
-    RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    RendererSetup, RendererStart, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::Painter;
 use lavashell_store::Store;
@@ -25,14 +25,14 @@ pub(crate) enum DeviceLoss {
 
 #[derive(Default)]
 pub(crate) struct TestBackend {
-    start_notice: Option<mpsc::Sender<()>>,
+    start_notice: Option<mpsc::Sender<RendererStart>>,
     device_losses: Vec<DeviceLoss>,
     started_devices: Cell<usize>,
     entries_after_retire: Option<mpsc::Sender<usize>>,
 }
 
 impl TestBackend {
-    pub(crate) fn noticing_start(start_notice: mpsc::Sender<()>) -> Self {
+    pub(crate) fn noticing_start(start_notice: mpsc::Sender<RendererStart>) -> Self {
         Self {
             start_notice: Some(start_notice),
             ..Self::default()
@@ -41,7 +41,7 @@ impl TestBackend {
 
     pub(crate) fn losing_devices(
         losses: impl IntoIterator<Item = DeviceLoss>,
-        start_notice: mpsc::Sender<()>,
+        start_notice: mpsc::Sender<RendererStart>,
     ) -> Self {
         Self {
             start_notice: Some(start_notice),
@@ -71,12 +71,16 @@ impl<C: SurfaceControl> RendererBackend<C> for TestBackend {
     type Renderer = TestRenderer<C>;
     type StartError = lavashell_renderer::Error;
 
-    fn start(&self, setup: &RendererSetup) -> Result<TestRenderer<C>, lavashell_renderer::Error> {
+    fn start(
+        &self,
+        setup: &RendererSetup,
+        start: RendererStart,
+    ) -> Result<TestRenderer<C>, lavashell_renderer::Error> {
         let mut registered = Store::default();
         lavashell_renderer::register::register(&mut registered);
         let painter = setup.painter(&registered)?;
         if let Some(notice) = &self.start_notice {
-            let _test_gone = notice.send(());
+            let _test_gone = notice.send(start);
         }
         let device = self.started_devices.get();
         self.started_devices.set(device + 1);

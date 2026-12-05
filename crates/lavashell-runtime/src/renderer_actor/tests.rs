@@ -19,6 +19,7 @@ use lavashell_ids::IdsExhausted;
 use lavashell_renderer::Painter;
 use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
 use lavashell_test_platform_stand_ins::NoControl;
+use std::iter;
 use std::sync::mpsc;
 
 type TestInput = RendererInput<NoControl, TestBackend>;
@@ -462,6 +463,15 @@ fn drawn_outcomes(
         .collect()
 }
 
+fn starts_replacing(lost_devices: usize) -> Vec<RendererStart> {
+    iter::once(RendererStart::Initial)
+        .chain(iter::repeat_n(
+            RendererStart::ReplacingALostDevice,
+            lost_devices,
+        ))
+        .collect()
+}
+
 #[test]
 fn a_renderer_replaces_a_device_lost_after_a_finished_frame_and_attaches_the_surfaces_again()
 -> TestResult {
@@ -476,7 +486,7 @@ fn a_renderer_replaces_a_device_lost_after_a_finished_frame_and_attaches_the_sur
         FrameOutcome::Shown,
     ];
     assert_eq!(outcomes, expected.map(Some));
-    assert_eq!(started.try_iter().count(), 2);
+    assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(1));
     renderer.stop()?;
     Ok(())
 }
@@ -493,7 +503,7 @@ fn a_renderer_replaces_a_device_lost_while_nothing_drew_before_it_attaches_a_sur
     let shown_after = drawn_outcomes(&renderer, &outputs, [(2, 2), (1, 3)])?;
     assert_eq!(shown_before, [Some(FrameOutcome::Shown)]);
     assert_eq!(shown_after, [Some(FrameOutcome::Shown); 2]);
-    assert_eq!(started.try_iter().count(), 2);
+    assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(1));
     renderer.stop()?;
     Ok(())
 }
@@ -512,7 +522,7 @@ fn a_renderer_replaces_a_device_lost_after_a_finished_frame_when_the_scene_advan
         [shown_before, shown_after],
         [[Some(FrameOutcome::Shown)]; 2]
     );
-    assert_eq!(started.try_iter().count(), 2);
+    assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(1));
     renderer.stop()?;
     Ok(())
 }
@@ -551,7 +561,7 @@ fn a_replacing_device_lost_before_it_finished_a_frame_is_not_replaced_again() ->
             TestRendererError::DeviceLost
         )))
     ));
-    assert_eq!(started.try_iter().count(), 2);
+    assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(1));
     Ok(())
 }
 
@@ -576,7 +586,7 @@ fn a_replacing_device_lost_before_it_showed_more_frames_than_the_device_it_repla
                 TestRendererError::DeviceLost
             )))
         ));
-        assert_eq!(started.try_iter().count(), 2);
+        assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(1));
     }
     Ok(())
 }
@@ -600,7 +610,7 @@ fn a_replacing_device_that_showed_more_frames_than_the_device_it_replaced_is_rep
     ];
     assert_eq!(outcomes, expected.map(Some));
     renderer.stop()?;
-    assert_eq!(started.try_iter().count(), 3);
+    assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(2));
     Ok(())
 }
 

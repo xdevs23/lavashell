@@ -19,8 +19,8 @@ use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::PathData;
 use lavashell_platform::{
     Attach, Backend, Capability, CommitOutcome, Connection, Drawn, FrameOutcome, HostFacts,
-    Platform, PlatformLinks, PresentFrame, Reattach, RendererBackend, RendererSetup, Reports,
-    StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Platform, PlatformLinks, PresentFrame, Reattach, RendererBackend, RendererSetup, RendererStart,
+    Reports, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer_vulkan::VulkanWindow;
 use lavashell_runtime::view_messages::{self, MessageSender};
@@ -57,7 +57,7 @@ impl RendererBackend<NativeWindow> for DrawingBackend {
     type Renderer = DrawingRenderer;
     type StartError = Infallible;
 
-    fn start(&self, _: &RendererSetup) -> Result<DrawingRenderer, Infallible> {
+    fn start(&self, _: &RendererSetup, _: RendererStart) -> Result<DrawingRenderer, Infallible> {
         Ok(DrawingRenderer {
             drawn_into: self.0.clone(),
             attached: BTreeMap::new(),

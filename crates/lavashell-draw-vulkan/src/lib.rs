@@ -49,7 +49,7 @@ pub use shader_groups::ShaderGroup;
 use draw::DrawResources;
 use lavashell_draw::ProgramLayer;
 use lavashell_ids::SurfaceKey;
-use lavashell_vulkan::PipelineCache;
+use lavashell_vulkan::{PipelineCache, ShaderProbes};
 use pipelines::Pipelines;
 use render_target::RenderSurface;
 use shader_groups::Partition;
@@ -78,8 +78,9 @@ impl VulkanDrawBackend {
         programs: &ProgramLayer,
         store: CalibrationStore,
         stored: Option<&[u8]>,
+        probes: ShaderProbes,
     ) -> Result<Self, VulkanDrawError> {
-        let routing = ShaderRouting::calibrating(store, stored);
+        let routing = ShaderRouting::calibrating(store, stored, probes);
         Ok(Self::routed(Pipelines::new(cache, programs)?, routing))
     }
 

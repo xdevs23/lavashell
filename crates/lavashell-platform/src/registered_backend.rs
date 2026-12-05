@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
     Attach, Backend, CommitOutcome, Drawn, FrameOutcome, PresentFrame, Reattach, RendererBackend,
-    RendererSetup, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    RendererSetup, RendererStart, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use erased_renderer::ErasedRenderer;
 use lavashell_core::frame::{FrameTime, ThreadCpuClockError};
@@ -55,8 +55,10 @@ where
     }
 }
 
-type StartRenderer =
-    Box<dyn Fn(&RendererSetup) -> Result<Box<dyn NativeWindowRenderer>, RendererFailure> + Send>;
+type StartRenderer = Box<
+    dyn Fn(&RendererSetup, RendererStart) -> Result<Box<dyn NativeWindowRenderer>, RendererFailure>
+        + Send,
+>;
 
 pub struct RegisteredBackend {
     shows_scene: bool,
@@ -80,8 +82,8 @@ impl RegisteredBackend {
     {
         Self {
             shows_scene: backend.shows_scene(),
-            start: Box::new(move |setup| {
-                let renderer = backend.start(setup).map_err(RendererFailure::of)?;
+            start: Box::new(move |setup, start| {
+                let renderer = backend.start(setup, start).map_err(RendererFailure::of)?;
                 Ok(Box::new(ErasedRenderer::<B, W>::new(
                     renderer,
                     window.clone(),
@@ -104,9 +106,13 @@ impl RendererBackend<AnyControl> for RegisteredBackend {
     type Renderer = RegisteredRenderer;
     type StartError = RendererFailure;
 
-    fn start(&self, setup: &RendererSetup) -> Result<RegisteredRenderer, RendererFailure> {
+    fn start(
+        &self,
+        setup: &RendererSetup,
+        start: RendererStart,
+    ) -> Result<RegisteredRenderer, RendererFailure> {
         Ok(RegisteredRenderer {
-            renderer: (self.start)(setup)?,
+            renderer: (self.start)(setup, start)?,
         })
     }
 }

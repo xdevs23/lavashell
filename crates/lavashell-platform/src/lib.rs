@@ -32,7 +32,9 @@ mod watch;
 mod window_control;
 
 pub use accessibility::{AccessibilityEvent, AccessibilityRequest, tree_difference};
-pub use backend::{Backend, HeadlessRendererBackend, RendererBackend, RendererSetup};
+pub use backend::{
+    Backend, HeadlessRendererBackend, RendererBackend, RendererSetup, RendererStart,
+};
 pub use cache_file::{CacheDirectory, CacheFile, CacheFileDefect, CacheFileError, CacheFileName};
 pub use cache_file_writer::{CacheFileWriter, CacheFileWriterStopped};
 pub use capability::Capability;

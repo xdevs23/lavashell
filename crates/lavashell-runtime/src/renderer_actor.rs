@@ -16,7 +16,8 @@ use lavashell_draw::PathData;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
     Backend, CommitOutcome, Drawn, FrameOutcome, Platform, PresentFrame, Reattach, RendererBackend,
-    RendererSetup, StreamTask, SurfaceAttachment, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    RendererSetup, RendererStart, StreamTask, SurfaceAttachment, SurfaceContents, SurfaceControl,
+    SurfaceRenderer,
 };
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -211,7 +212,8 @@ where
         let (inbox, receiver) = mailbox_on(clock.as_ref());
         let (started, started_backend) = mpsc::sync_channel(1);
         let actor = spawn("renderer", receiver, move || {
-            let state = backend.start(&setup).map_err(RendererError::Start)?;
+            let state =
+                (backend.start(&setup, RendererStart::Initial)).map_err(RendererError::Start)?;
             let _spawner_may_have_left = started.send(());
             Ok(RendererActor {
                 backend,
@@ -450,7 +452,8 @@ where
     fn replace_device(&mut self) -> Result<(), RendererError<C, B>> {
         log::warn!("the GPU device was lost after it finished a frame, and a new one replaces it");
         self.replacements.record_replacement();
-        let started = (self.backend.start(&self.setup)).map_err(RendererError::Start)?;
+        let start = RendererStart::ReplacingALostDevice;
+        let started = (self.backend.start(&self.setup, start)).map_err(RendererError::Start)?;
         let mut lost = mem::replace(&mut self.state, started);
         self.state.adopt_streams(lost.take_streams());
         (lost.into_reattachments().into_iter()).try_for_each(|Reattach { attach, outline }| {

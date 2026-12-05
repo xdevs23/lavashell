@@ -9,7 +9,7 @@ use crate::shader_groups::Partition;
 use crate::workload::WorkloadTracker;
 use lavashell_actor::{Handle, Receiver, Sender, mailbox, spawn};
 use lavashell_error_chain::message_chain;
-use lavashell_vulkan::{CopiedPipelineCache, MeasuredShaderCalibration};
+use lavashell_vulkan::{CopiedPipelineCache, MeasuredShaderCalibration, ShaderProbes};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -33,13 +33,19 @@ struct Calibration {
 }
 
 enum CalibrationState {
-    BeforeTheFirstFrame,
+    BeforeAFinishedFrame,
     Probing(ProbeLink),
     Calibrated {
         link: Option<ProbeLink>,
         costs: CostTable,
         awaits_prebuilt: bool,
     },
+}
+
+#[derive(Clone, Copy)]
+struct FrameProgress {
+    evaluates: bool,
+    finished_a_frame: bool,
 }
 
 struct ProbeLink {
@@ -60,8 +66,8 @@ impl CalibrationStore {
             Ok(restored) => Some(restored),
             Err(defect) => {
                 log::info!(
-                    "the draw backend calibrates its shader groups again, since the stored \
-                     calibration does not apply: {defect}"
+                    "the draw backend does not route by the stored shader calibration, since it \
+                     does not apply: {defect}"
                 );
                 None
             }
@@ -87,20 +93,31 @@ impl ShaderRouting {
         }
     }
 
-    pub(crate) fn calibrating(store: CalibrationStore, stored: Option<&[u8]>) -> Self {
-        let (partition, state) = match store.restore(stored) {
-            Some(StoredCalibration { costs, members }) => (
-                costs.partition(members),
+    pub(crate) fn calibrating(
+        store: CalibrationStore,
+        stored: Option<&[u8]>,
+        probes: ShaderProbes,
+    ) -> Self {
+        let restored = store.restore(stored);
+        let partition = Arc::new(
+            (restored.as_ref())
+                .map_or_else(Partition::full, |StoredCalibration { costs, members }| {
+                    costs.partition(*members)
+                }),
+        );
+        let state = match (restored, probes) {
+            (_, ShaderProbes::Forbidden) => return Self::fixed(partition),
+            (Some(StoredCalibration { costs, .. }), ShaderProbes::Allowed) => {
                 CalibrationState::Calibrated {
                     link: None,
                     costs,
                     awaits_prebuilt: false,
-                },
-            ),
-            None => (Partition::full(), CalibrationState::BeforeTheFirstFrame),
+                }
+            }
+            (None, ShaderProbes::Allowed) => CalibrationState::BeforeAFinishedFrame,
         };
         Self {
-            partition: Arc::new(partition),
+            partition,
             calibration: Some(Calibration {
                 store,
                 state,
@@ -126,9 +143,10 @@ impl ShaderRouting {
             .and_then(|calibration| calibration.take_replies(pipelines, &mut self.partition));
     }
 
-    pub(crate) fn frame_submitted(&mut self, pipelines: &Pipelines) {
-        self.calibration = (self.calibration.take())
-            .and_then(|calibration| calibration.request(pipelines, &self.partition));
+    pub(crate) fn frame_submitted(&mut self, pipelines: &Pipelines, finished_a_frame: bool) {
+        self.calibration = (self.calibration.take()).and_then(|calibration| {
+            calibration.request(pipelines, &self.partition, finished_a_frame)
+        });
     }
 }
 
@@ -145,10 +163,19 @@ impl Calibration {
         Some(Self { state, ..self })
     }
 
-    fn request(mut self, pipelines: &Pipelines, partition: &Partition) -> Option<Self> {
+    fn request(
+        mut self,
+        pipelines: &Pipelines,
+        partition: &Partition,
+        finished_a_frame: bool,
+    ) -> Option<Self> {
         self.frames_since_evaluation += 1;
         let evaluates = self.frames_since_evaluation >= FRAMES_BETWEEN_EVALUATIONS;
-        let state = (self.state).request(pipelines, partition, &self.workload, evaluates)?;
+        let progress = FrameProgress {
+            evaluates,
+            finished_a_frame,
+        };
+        let state = (self.state).request(pipelines, partition, &self.workload, progress)?;
         if evaluates {
             self.frames_since_evaluation = 0;
             self.workload.restart();
@@ -164,7 +191,7 @@ impl CalibrationState {
         partition: &mut Arc<Partition>,
     ) -> Option<(Self, bool)> {
         let (mut link, mut costs, mut awaits_prebuilt) = match self {
-            Self::BeforeTheFirstFrame | Self::Calibrated { link: None, .. } => {
+            Self::BeforeAFinishedFrame | Self::Calibrated { link: None, .. } => {
                 return Some((self, false));
             }
             Self::Probing(link) => (link, None, false),
@@ -209,10 +236,10 @@ impl CalibrationState {
         pipelines: &Pipelines,
         partition: &Partition,
         workload: &WorkloadTracker,
-        evaluates: bool,
+        progress: FrameProgress,
     ) -> Option<Self> {
         match self {
-            Self::BeforeTheFirstFrame => {
+            Self::BeforeAFinishedFrame if progress.finished_a_frame => {
                 ProbeLink::start(pipelines)?.send(ProbeRequest::Tick, Self::Probing)
             }
             Self::Probing(link) => link.send(ProbeRequest::Tick, Self::Probing),
@@ -220,7 +247,7 @@ impl CalibrationState {
                 link,
                 costs,
                 awaits_prebuilt: false,
-            } if evaluates => {
+            } if progress.evaluates => {
                 let Some(cheaper) = costs.cheaper_partition(partition, workload) else {
                     return Some(Self::Calibrated {
                         link,
@@ -246,7 +273,7 @@ impl CalibrationState {
                     awaits_prebuilt: true,
                 })
             }
-            Self::Calibrated { .. } => Some(self),
+            Self::BeforeAFinishedFrame | Self::Calibrated { .. } => Some(self),
         }
     }
 }

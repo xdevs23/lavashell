@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_error_chain::message_chain;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{CacheFile, CacheFileError, CacheFileWriter};
-use lavashell_vulkan::{MeasuredShaderCalibration, OfferedShaderCalibration};
+use lavashell_platform::{CacheFile, CacheFileError, CacheFileWriter, RendererStart};
+use lavashell_vulkan::{MeasuredShaderCalibration, OfferedShaderCalibration, ShaderProbes};
 
 pub(super) struct StoredShaderCalibration {
     file: CacheFile,
@@ -53,6 +53,13 @@ impl StoredShaderCalibration {
                 None
             }
         }
+    }
+}
+
+pub(super) const fn shader_probes(start: RendererStart) -> ShaderProbes {
+    match start {
+        RendererStart::Initial => ShaderProbes::Allowed,
+        RendererStart::ReplacingALostDevice => ShaderProbes::Forbidden,
     }
 }
 

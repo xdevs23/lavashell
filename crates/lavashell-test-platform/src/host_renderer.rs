@@ -9,8 +9,8 @@ use lavashell_draw::{
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
     Attach, Backend, CommitOutcome, Drawn, FrameOutcome, HeadlessRendererBackend, PresentFrame,
-    Reattach, RendererBackend, RendererSetup, StreamTask, SurfaceContents, SurfaceControl,
-    SurfaceRenderer,
+    Reattach, RendererBackend, RendererSetup, RendererStart, StreamTask, SurfaceContents,
+    SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::{
     DamageMode, FramePlanError, FrameRequest, Painter, StreamFrames, SurfacePaint,
@@ -78,7 +78,11 @@ impl<C: HostFrameControl> RendererBackend<C> for HostBackend {
     type Renderer = HostRenderer<C>;
     type StartError = HostStartError;
 
-    fn start(&self, setup: &RendererSetup) -> Result<HostRenderer<C>, HostStartError> {
+    fn start(
+        &self,
+        setup: &RendererSetup,
+        _: RendererStart,
+    ) -> Result<HostRenderer<C>, HostStartError> {
         let mut painter = (setup.painter(&self.registered)).map_err(HostStartError::Painter)?;
         let selected =
             select_backend::<dyn CanvasBackend<HostTarget>>(&self.registered, &Store::default())

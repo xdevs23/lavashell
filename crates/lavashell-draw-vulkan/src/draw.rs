@@ -182,7 +182,6 @@ impl DrawResources {
         let frame = self.record(plan, surface, &mut root, inputs)?;
         let submitting = Instant::now();
         let submitted = root.submit(frame.recorded)?;
-        self.routing.frame_submitted(&self.pipelines);
         surface.images.glyphs_mut().commit_frame();
         self.images.publish(&images);
         surface.images.held_mut().commit_frame(&images, progress);
@@ -191,6 +190,7 @@ impl DrawResources {
         (surface.slots).finish(submitted, slot, completion)?;
         let submitted_until_finished =
             (completion == FrameCompletion::Awaited).then(|| submitting.elapsed());
+        (self.routing).frame_submitted(&self.pipelines, surface.slots.finished_a_frame());
         let generated_passes =
             (generated.as_ref()).map_or_else(RecordedPasses::default, GeneratedLevels::recorded);
         if let Some(generated) = generated {

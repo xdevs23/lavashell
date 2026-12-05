@@ -318,6 +318,11 @@ impl FrameSlots {
         FramesInFlight::new(self.taken, first_unfinished)
     }
 
+    pub(crate) fn finished_a_frame(&self) -> bool {
+        let first_unfinished = (self.in_flight.front()).map_or(self.taken, |(_, slot)| slot.frame);
+        first_unfinished > 0
+    }
+
     pub(crate) fn finish(
         &mut self,
         submitted: Submitted,

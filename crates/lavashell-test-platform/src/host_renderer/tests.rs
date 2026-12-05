@@ -102,7 +102,8 @@ fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<
         packet_caching: PacketCaching::Enabled,
         cache_directory: None,
     };
-    let mut renderer: HostRenderer<RefusingFirstPixels> = backend.start(&setup)?;
+    let mut renderer: HostRenderer<RefusingFirstPixels> =
+        backend.start(&setup, RendererStart::Initial)?;
     renderer.attach(Attach {
         surface,
         window: (),

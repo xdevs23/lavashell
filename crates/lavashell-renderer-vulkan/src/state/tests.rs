@@ -376,10 +376,14 @@ fn streams_surround_the_present_and_fail_with_the_drawn_frame() -> Result<(), Te
         events: events.clone(),
     };
     let presentation = HeadlessPresentation::with_surfaces();
-    let mut state =
-        RendererState::with_streams(&presentation, &registered(), &setup(), None, |_| {
-            Ok(streams)
-        })?;
+    let mut state = RendererState::with_streams(
+        &presentation,
+        &registered(),
+        &setup(),
+        RendererStart::Initial,
+        None,
+        |_| Ok(streams),
+    )?;
     attach_recording(&mut state, &events)?;
     let surface_state = SurfaceState::default();
     let frame = frame(1, &surface_state);

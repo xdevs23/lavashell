@@ -78,14 +78,20 @@ type StreamState = RendererState<NoControl, BoundStreams>;
 
 fn stream_state() -> Result<StreamState, TestError> {
     let presentation = ForeignPresentation(HeadlessPresentation::with_surfaces());
-    let mut state =
-        RendererState::with_streams(&presentation, &registered(), &setup(), None, |gpu| {
+    let mut state = RendererState::with_streams(
+        &presentation,
+        &registered(),
+        &setup(),
+        RendererStart::Initial,
+        None,
+        |gpu| {
             Ok(BoundStreams {
                 importer: gpu.foreign_importer::<ProducedForeignMemory>()?,
                 frames: StreamFrames::default(),
                 imports: Vec::new(),
             })
-        })?;
+        },
+    )?;
     state.attach(Attach {
         surface: surface()?,
         window: Arc::new(HeadlessWindow),

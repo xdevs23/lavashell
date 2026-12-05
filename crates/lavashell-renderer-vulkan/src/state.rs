@@ -18,8 +18,8 @@ use lavashell_core::prelude::{OutputInfo, OutputRequest, ScaledViewport, SceneSn
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::{PathData, select_backend};
 use lavashell_platform::{
-    Attach, CacheFileName, CommitOutcome, Drawn, PresentFrame, Reattach, RendererSetup, StreamTask,
-    SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Attach, CacheFileName, CommitOutcome, Drawn, PresentFrame, Reattach, RendererSetup,
+    RendererStart, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::{DamageMode, Painter, StreamBackend};
 use lavashell_store::Store;
@@ -27,7 +27,7 @@ use lavashell_vulkan::{OfferedDevice, OfferedShaderCalibration};
 use pipeline_cache::{PersistedPipelineCache, StoredPipelineCache};
 use present::FrameInputs;
 use scene_source::SceneImages;
-use shader_calibration::{PersistedShaderCalibration, StoredShaderCalibration};
+use shader_calibration::{PersistedShaderCalibration, StoredShaderCalibration, shader_probes};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::mem;
@@ -55,9 +55,14 @@ impl<C: SurfaceControl> RendererState<C> {
         registered: &Store,
         setup: &RendererSetup,
     ) -> Result<Self, StateError> {
-        Self::with_streams(backend, registered, setup, None, |_| {
-            Ok(NoStreams::default())
-        })
+        Self::with_streams(
+            backend,
+            registered,
+            setup,
+            RendererStart::Initial,
+            None,
+            |_| Ok(NoStreams::default()),
+        )
         .map_err(StartError::into_state)
     }
 }
@@ -69,6 +74,7 @@ impl<C: SurfaceControl, S: StreamBackend<Gpu = VulkanRenderer, Import = ForeignI
         backend: &impl PresentationBackend,
         registered: &Store,
         setup: &RendererSetup,
+        start: RendererStart,
         scene: Option<&SceneSetup>,
         streams: impl FnOnce(&VulkanRenderer) -> Result<S, S::Error>,
     ) -> Result<Self, StartError<S::Error>> {
@@ -86,6 +92,7 @@ impl<C: SurfaceControl, S: StreamBackend<Gpu = VulkanRenderer, Import = ForeignI
             if let Some(calibration) = &calibration {
                 calibration.offer(layer);
             }
+            layer.set_probes(shader_probes(start));
         });
         let stored = cache_directory.map(|directory| {
             StoredPipelineCache::read(directory.file(CacheFileName::PipelineCache))

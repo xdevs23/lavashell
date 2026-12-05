@@ -216,7 +216,11 @@ impl<C: SurfaceControl> RendererBackend<C> for ControlsOnlyBackend {
     type Renderer = ControlsOnlyRenderer<C>;
     type StartError = BufferLost;
 
-    fn start(&self, _: &RendererSetup) -> Result<ControlsOnlyRenderer<C>, BufferLost> {
+    fn start(
+        &self,
+        _: &RendererSetup,
+        _: RendererStart,
+    ) -> Result<ControlsOnlyRenderer<C>, BufferLost> {
         Ok(ControlsOnlyRenderer {
             attached: BTreeMap::new(),
         })
@@ -232,7 +236,8 @@ fn started() -> Result<RegisteredRenderer, RendererFailure> {
         packet_caching: PacketCaching::Enabled,
         cache_directory: None,
     };
-    RegisteredBackend::new(ControlsOnlyBackend, |window| window).start(&setup)
+    RegisteredBackend::new(ControlsOnlyBackend, |window| window)
+        .start(&setup, RendererStart::Initial)
 }
 
 fn attach(

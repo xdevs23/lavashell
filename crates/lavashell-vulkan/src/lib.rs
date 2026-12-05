@@ -96,7 +96,7 @@ pub use shader::{
     CombineSamplerError, ImageSamplerPair, PairRole, ResourceSlot, ShaderError, ShaderModule,
     ShaderStage, ShaderStages, ValidatedShaderWords,
 };
-pub use shader_calibration::{MeasuredShaderCalibration, OfferedShaderCalibration};
+pub use shader_calibration::{MeasuredShaderCalibration, OfferedShaderCalibration, ShaderProbes};
 pub use signaled_semaphore::SignaledSemaphore;
 pub use submission::{Submission, SyncFdSignal};
 pub use surface::{Presentation, Surface, Window};

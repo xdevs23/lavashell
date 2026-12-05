@@ -82,6 +82,7 @@ fn drawn_over_red_scenes(
         &HeadlessPresentation::with_surfaces(),
         &registered(),
         &setup(),
+        RendererStart::Initial,
         Some(&scenes),
         |_| Ok(NoStreams::default()),
     )
