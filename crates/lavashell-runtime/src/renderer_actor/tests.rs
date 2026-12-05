@@ -555,6 +555,55 @@ fn a_replacing_device_lost_before_it_finished_a_frame_is_not_replaced_again() ->
     Ok(())
 }
 
+#[test]
+fn a_replacing_device_lost_before_it_showed_more_frames_than_the_device_it_replaced_ends_the_renderer()
+-> TestResult {
+    for loss in [DeviceLoss::AfterFinishing(1), DeviceLoss::WhileDrawing(2)] {
+        let (starts, started) = mpsc::channel();
+        let (mut renderer, outputs) = start_on(TestBackend::losing_devices([loss; 3], starts))?;
+        renderer.send(attach(1)?)?;
+        let outcomes = drawn_outcomes(&renderer, &outputs, [(1, 1), (1, 2), (1, 3)])?;
+        renderer.send(render(1, 4)?)?;
+        let expected = [
+            FrameOutcome::Shown,
+            FrameOutcome::Stale,
+            FrameOutcome::Shown,
+        ];
+        assert_eq!(outcomes, expected.map(Some));
+        assert!(matches!(
+            renderer.stop(),
+            Err(JoinError::Failed(RendererError::Draw(
+                TestRendererError::DeviceLost
+            )))
+        ));
+        assert_eq!(started.try_iter().count(), 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_replacing_device_that_showed_more_frames_than_the_device_it_replaced_is_replaced_when_lost()
+-> TestResult {
+    let (starts, started) = mpsc::channel();
+    let losses = [DeviceLoss::AfterFinishing(1), DeviceLoss::AfterFinishing(2)];
+    let (mut renderer, outputs) = start_on(TestBackend::losing_devices(losses, starts))?;
+    renderer.send(attach(1)?)?;
+    let frames = (1..=6).map(|sequence| (1, sequence));
+    let outcomes = drawn_outcomes(&renderer, &outputs, frames)?;
+    let expected = [
+        FrameOutcome::Shown,
+        FrameOutcome::Stale,
+        FrameOutcome::Shown,
+        FrameOutcome::Shown,
+        FrameOutcome::Stale,
+        FrameOutcome::Shown,
+    ];
+    assert_eq!(outcomes, expected.map(Some));
+    renderer.stop()?;
+    assert_eq!(started.try_iter().count(), 3);
+    Ok(())
+}
+
 fn built_with(state: SurfaceState, commands: Vec<DrawCommand>) -> TestResult<Arc<BuiltSurface>> {
     Ok(Arc::new(BuiltSurface {
         sequence: None,

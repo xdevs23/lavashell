@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod device_replacements;
+
 use crate::backdrop_blurs::BackdropBlurs;
 use crate::failures::log_failure_to_stop;
 use crate::surface_slots::BuiltSurface;
+use device_replacements::{DeviceNotReplaceable, DeviceReplacements};
 use lavashell_actor::{
     Actor, Clock, Closed, Flow, Handle, JoinError, Merge, MergeEffect, Outlet, Sender, SpawnError,
     mailbox_on, spawn,
@@ -214,6 +217,7 @@ where
                 backend,
                 setup,
                 state,
+                replacements: DeviceReplacements::default(),
                 backdrop_blurs: BackdropBlurs::default(),
                 clock,
                 observer,
@@ -274,6 +278,7 @@ struct RendererActor<C: SurfaceControl, B: RendererBackend<C>> {
     backend: B,
     setup: RendererSetup,
     state: StartedRenderer<C, B>,
+    replacements: DeviceReplacements,
     backdrop_blurs: BackdropBlurs,
     clock: Arc<dyn Clock>,
     observer: RendererObserver,
@@ -343,7 +348,7 @@ where
     ) -> Result<Option<RendererOutput>, RendererError<C, B>> {
         match attachment {
             SurfaceAttachment::Attach(attach) => {
-                if self.state.device_lost_after_a_finished_frame() {
+                if self.lost_device_is_replaceable() {
                     self.replace_device()?;
                 }
                 (self.state.attach(*attach)).map_err(RendererError::Attach)?;
@@ -389,6 +394,7 @@ where
             .unwrap_or(Drawn::unmeasured(FrameOutcome::Stale));
         if drawn.outcome == FrameOutcome::Shown {
             self.backdrop_blurs.mark_shown(blur);
+            self.replacements.count_shown_frame();
         }
         let cpu_time = cpu_start.and_then(ThreadCpuStamp::elapsed);
         if let Some(control) = self.state.control_mut(surface) {
@@ -414,7 +420,7 @@ where
     ) -> Result<Option<T>, RendererError<C, B>> {
         match result {
             Ok(value) => Ok(Some(value)),
-            Err(_failed_on_the_lost_device) if self.state.device_lost_after_a_finished_frame() => {
+            Err(_failed_on_the_lost_device) if self.lost_device_is_replaceable() => {
                 self.replace_device()?;
                 Ok(None)
             }
@@ -422,8 +428,28 @@ where
         }
     }
 
+    fn lost_device_is_replaceable(&mut self) -> bool {
+        if !self.state.device_lost_after_a_finished_frame() {
+            return false;
+        }
+        (self.replacements.may_replace())
+            .inspect_err(|refusal| {
+                let DeviceNotReplaceable {
+                    shown_on_the_lost_device,
+                    shown_frames_it_had_to_exceed,
+                } = refusal;
+                log::warn!(
+                    "the GPU device that replaced a lost one was lost after \
+                     {shown_on_the_lost_device} shown frames, before it showed more than \
+                     {shown_frames_it_had_to_exceed}, so the renderer does not replace it again"
+                );
+            })
+            .is_ok()
+    }
+
     fn replace_device(&mut self) -> Result<(), RendererError<C, B>> {
         log::warn!("the GPU device was lost after it finished a frame, and a new one replaces it");
+        self.replacements.record_replacement();
         let started = (self.backend.start(&self.setup)).map_err(RendererError::Start)?;
         let mut lost = mem::replace(&mut self.state, started);
         self.state.adopt_streams(lost.take_streams());
