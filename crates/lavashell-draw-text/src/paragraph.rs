@@ -10,9 +10,7 @@ use crate::shaping::{self, ShapedGlyph, ShapingInput};
 use crate::style::{Direction, ParagraphStyle};
 use glyphs::LayerGlyphs;
 pub use glyphs::{GlyphLayer, ParagraphGlyphs};
-use lavashell_draw::{
-    DrawError, FiniteScalar, NonNegativeScalar, PositiveScalar, UnitInterval, VectorPoint,
-};
+use lavashell_draw::{DrawError, FiniteScalar, NonNegativeScalar, PositiveScalar, UnitInterval};
 use lavashell_draw_fonts::{FontSet, FontSourceError, Lookup};
 use std::ops::Range;
 use unicode_bidi::{BidiInfo, Level};
@@ -22,10 +20,8 @@ mod glyphs;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     range: Range<usize>,
-    clusters: Range<usize>,
     top: NonNegativeScalar,
     height: NonNegativeScalar,
-    baseline: FiniteScalar,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -208,26 +204,6 @@ impl Paragraph {
     }
 
     #[must_use]
-    pub fn caret_at(&self, offset: usize) -> Option<Caret> {
-        (self.carets.iter().rev())
-            .find(|caret| caret.offset <= offset)
-            .copied()
-    }
-
-    #[must_use]
-    pub fn offset_at(&self, point: VectorPoint) -> Option<usize> {
-        let (x, y) = (point.x(), point.y());
-        let line = (self.lines.iter())
-            .position(|line| y < line.bottom())
-            .unwrap_or(self.lines.len().saturating_sub(1));
-        let distance = |caret: &&Caret| (caret.x.get() - x).abs();
-        (self.carets.iter())
-            .filter(|caret| caret.line == line)
-            .min_by(|one, other| distance(one).total_cmp(&distance(other)))
-            .map(|caret| caret.offset)
-    }
-
-    #[must_use]
     pub fn word_at(&self, offset: usize) -> Range<usize> {
         let after = self.words.partition_point(|&boundary| boundary <= offset);
         let start = after
@@ -274,7 +250,6 @@ impl Geometry {
         let end = graphemes
             .last()
             .map_or(start, |grapheme| grapheme.range.end);
-        let first_cluster = self.clusters.len();
         for (grapheme, placed) in graphemes.iter().zip(&placed.boxes) {
             self.carets.push(Caret {
                 offset: grapheme.range.start,
@@ -309,10 +284,8 @@ impl Geometry {
         let baseline = top + leading / 2.0 + ascent;
         let line = Line {
             range: start..end,
-            clusters: first_cluster..self.clusters.len(),
             top: self.height,
             height: NonNegativeScalar::new(height).map_err(beyond_finite_range)?,
-            baseline: laid_out(baseline)?,
         };
         self.height = NonNegativeScalar::new(line.bottom()).map_err(beyond_finite_range)?;
         self.lines.push(line);
@@ -482,11 +455,6 @@ impl Line {
     }
 
     #[must_use]
-    pub fn clusters(&self) -> Range<usize> {
-        self.clusters.clone()
-    }
-
-    #[must_use]
     pub fn top(&self) -> NonNegativeScalar {
         self.top
     }
@@ -494,11 +462,6 @@ impl Line {
     #[must_use]
     pub fn height(&self) -> NonNegativeScalar {
         self.height
-    }
-
-    #[must_use]
-    pub fn baseline(&self) -> FiniteScalar {
-        self.baseline
     }
 
     fn bottom(&self) -> f64 {

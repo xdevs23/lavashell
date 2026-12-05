@@ -2,8 +2,8 @@
 use super::*;
 use crate::pinned_font_tests::{pinned, pinned_fonts};
 use crate::tests::{
-    PROBE, TestError, attributes, one_line_with_ellipsis, paragraph_style, probe_fonts,
-    same_but_for_rounding_of_sums,
+    PROBE, TestError, attributes, baseline_from_line_metrics, one_line_with_ellipsis,
+    paragraph_style, probe_fonts, same_but_for_rounding_of_sums,
 };
 use crate::{Direction, GlyphFaces, GlyphLayer, Paragraph, ParagraphStyle};
 use lavashell_draw::{GlyphMaskKind, GlyphPositioning, PositiveScalar};
@@ -74,6 +74,27 @@ fn cluster_widths(paragraph: &Paragraph) -> Vec<f64> {
         .collect()
 }
 
+fn single_layer(paragraph: &Paragraph) -> Result<&GlyphLayer, TestError> {
+    match paragraph.layers() {
+        TextLayers::Single(layer) => Ok(layer),
+        TextLayers::Crossfade { .. } => Err(TestError::Missing("single layer")),
+    }
+}
+
+fn drawn_baseline(layer: &GlyphLayer) -> Result<f64, TestError> {
+    let run = (layer.glyphs(
+        &Arc::new(GlyphFaces::default()),
+        PositiveScalar::new(1.0)?,
+        GlyphMaskKind::Grayscale,
+        GlyphPositioning::QuarterPixel,
+    )?)
+    .run
+    .ok_or(TestError::Missing("glyph run"))?;
+    (run.glyphs().first())
+        .map(|glyph| glyph.origin.y())
+        .ok_or(TestError::Missing("glyph"))
+}
+
 fn both_layers(paragraph: &Paragraph) -> Result<[&GlyphLayer; 2], TestError> {
     match paragraph.layers() {
         TextLayers::Crossfade { from, to, .. } => Ok([from, to]),
@@ -125,20 +146,30 @@ fn a_crossfade_between_faces_of_different_line_metrics_gives_its_line_the_crossf
 -> Result<(), TestError> {
     let fonts = probe_fonts()?;
     let unbounded = paragraph_style(None)?;
-    let line_of = |paragraph: &Paragraph| -> Result<[f64; 2], TestError> {
+    let line_of = |paragraph: &Paragraph, layer: &GlyphLayer| -> Result<[f64; 2], TestError> {
         let [line] = paragraph.lines() else {
             return Err(TestError::Missing("single line"));
         };
-        Ok([line.height().get(), line.baseline().get()])
+        Ok([line.height().get(), drawn_baseline(layer)?])
+    };
+    let alone_line = |attributes| -> Result<[f64; 2], TestError> {
+        let paragraph = alone(&fonts, TEXT, attributes, &unbounded)?;
+        line_of(&paragraph, single_layer(&paragraph)?)
     };
     let [smaller, larger] = smaller_and_larger()?;
-    let from = line_of(&alone(&fonts, TEXT, smaller, &unbounded)?)?;
-    let to = line_of(&alone(&fonts, TEXT, larger, &unbounded)?)?;
-    assert!(from[0] < to[0] && from[1] < to[1]);
+    let expected_baselines = [
+        baseline_from_line_metrics(&fonts, &smaller)?,
+        baseline_from_line_metrics(&fonts, &larger)?,
+    ];
+    let (from, to) = (alone_line(smaller)?, alone_line(larger)?);
+    assert!(from[0] < to[0]);
+    for (drawn, expected) in [from[1], to[1]].into_iter().zip(expected_baselines) {
+        assert!((drawn - expected).abs() <= 0.5, "{drawn} {expected}");
+    }
     for progress in [0.0, 0.001, 0.5, 0.999, 1.0] {
         let progress = UnitInterval::new(progress)?;
         let both = crossfaded_between(&fonts, TEXT, smaller_and_larger()?, progress, &unbounded)?;
-        let line = line_of(&both)?;
+        let line = line_of(&both, both_layers(&both)?[0])?;
         for ((both, from), to) in line.into_iter().zip(from).zip(to) {
             assert!(
                 same_but_for_rounding_of_sums(both, crossfade(from, to, progress)),
@@ -234,6 +265,11 @@ fn both_faces_of_a_crossfade_draw_on_the_lines_and_at_the_clusters_of_the_crossf
     let [line] = both.lines() else {
         return Err(TestError::Missing("single line"));
     };
+    let baseline = crossfade(
+        baseline_from_line_metrics(&fonts, &at_weight(400.0)?)?,
+        baseline_from_line_metrics(&fonts, &at_weight(800.0)?)?,
+        UnitInterval::new(0.5)?,
+    ) + line.top().get();
     let lefts = (both.clusters().iter()).map(|cluster| cluster.left().get());
     for layer in both_layers(&both)? {
         let run = (layer.glyphs(
@@ -247,7 +283,7 @@ fn both_faces_of_a_crossfade_draw_on_the_lines_and_at_the_clusters_of_the_crossf
         assert_eq!(run.glyphs().len(), lefts.clone().count());
         for (glyph, left) in run.glyphs().iter().zip(lefts.clone()) {
             assert!((glyph.origin.x() - left).abs() <= QUARTER_PIXEL_ROUNDING);
-            assert!((glyph.origin.y() - line.baseline().get()).abs() <= 0.5);
+            assert!((glyph.origin.y() - baseline).abs() <= 0.5);
         }
     }
     Ok(())

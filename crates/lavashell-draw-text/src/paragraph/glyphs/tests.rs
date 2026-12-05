@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::tests::{
-    PROBE, TestError, attributes, family_of_font_named_by, one_line_with_ellipsis, paragraph_style,
-    plain, probe_fonts,
+    PROBE, TestError, attributes, baseline_from_line_metrics, family_of_font_named_by,
+    one_line_with_ellipsis, paragraph_style, plain, probe_fonts,
 };
 use crate::{AttributedText, FeatureSetting, FeatureTag, Paragraph, TextAttributes, TextLayers};
 use lavashell_draw_fonts::{FaceStyle, FontSet};
@@ -50,16 +50,9 @@ fn glyph_of(fonts: &FontSet, character: char) -> Result<u32, TestError> {
 fn each_glyph_starts_at_its_cluster_on_the_baseline_within_a_quarter_pixel() -> Result<(), TestError>
 {
     let fonts = probe_fonts()?;
-    let paragraph = plain(
-        &fonts,
-        "Hi",
-        attributes(PROBE, 20.0)?,
-        &paragraph_style(None)?,
-    )?;
-    let baseline = (paragraph.lines().first())
-        .ok_or(TestError::Missing("line"))?
-        .baseline()
-        .get();
+    let probe = attributes(PROBE, 20.0)?;
+    let baseline = baseline_from_line_metrics(&fonts, &probe)?;
+    let paragraph = plain(&fonts, "Hi", probe, &paragraph_style(None)?)?;
     for scale in [1.0, 2.0] {
         let run = grayscale_run(&paragraph, scale)?.ok_or(TestError::Missing("glyph run"))?;
         let clusters = (paragraph.clusters().iter()).map(|cluster| cluster.left().get() * scale);

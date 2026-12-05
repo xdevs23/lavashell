@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use lavashell_draw::{
-    DrawError, FiniteScalar, NonNegativeScalar, PositiveScalar, ScalarError, VectorPoint,
-};
+use lavashell_draw::{DrawError, FiniteScalar, NonNegativeScalar, PositiveScalar, ScalarError};
 use lavashell_draw_fonts::{FaceStyle, FaceWeight, FontFace, FontSet, Slope, SystemFonts};
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -64,6 +62,21 @@ pub(crate) fn attributes(family: &str, size: f64) -> Result<TextAttributes, Test
         letter_spacing: FiniteScalar::ZERO,
         features: Vec::new(),
     })
+}
+
+pub(crate) fn baseline_from_line_metrics(
+    fonts: &FontSet,
+    attributes: &TextAttributes,
+) -> Result<f64, TestError> {
+    let families: Vec<&str> = attributes.families.iter().map(String::as_str).collect();
+    let instance = (fonts.fallback(&families, attributes.style).found)
+        .into_iter()
+        .next()
+        .ok_or(TestError::Missing("face of the attributes"))?;
+    let font = instance.font();
+    let line = (font.metrics().h_line()).ok_or(TestError::Missing("horizontal line metrics"))?;
+    let units_to_size = attributes.size.get() / f64::from(font.units_per_em());
+    Ok((line.line_gap.to_f64() / 2.0 + line.ascender.to_f64()) * units_to_size)
 }
 
 pub(crate) fn paragraph_style(width: Option<f64>) -> Result<ParagraphStyle, TestError> {
@@ -428,9 +441,10 @@ fn centered_lines_share_the_width_left_over_on_both_sides() -> Result<(), TestEr
     };
     assert_eq!(ranges(&centered), ranges(&start));
     assert_eq!(centered.height(), start.height());
-    for line in centered.lines() {
+    for (index, line) in centered.lines().iter().enumerate() {
         let content = text[line.range()].trim_end();
-        let clusters: Vec<_> = (centered.clusters()[line.clusters()].iter())
+        let clusters: Vec<_> = (centered.clusters().iter())
+            .filter(|cluster| cluster.line() == index)
             .filter(|cluster| cluster.range().end <= line.range().start + content.len())
             .cloned()
             .collect();
@@ -439,40 +453,6 @@ fn centered_lines_share_the_width_left_over_on_both_sides() -> Result<(), TestEr
             width
         ));
     }
-    Ok(())
-}
-
-#[test]
-fn a_point_finds_the_nearest_caret_of_the_line_under_it() -> Result<(), TestError> {
-    let fonts = probe_fonts()?;
-    let text = "one\ntwo";
-    let paragraph = plain(
-        &fonts,
-        text,
-        attributes(PROBE, 16.0)?,
-        &paragraph_style(None)?,
-    )?;
-    let second = paragraph
-        .lines()
-        .get(1)
-        .ok_or(TestError::Missing("second line"))?;
-    let w = paragraph
-        .clusters()
-        .get(5)
-        .ok_or(TestError::Missing("cluster of w"))?;
-    let y = second.top().get() + second.height().get() / 2.0;
-    let offset_at =
-        |x: f64, y: f64| Ok::<_, DrawError>(paragraph.offset_at(VectorPoint::new(x, y)?));
-    assert_eq!(
-        offset_at(w.left().get() + w.width().get() * 0.4, y)?,
-        Some(5)
-    );
-    assert_eq!(
-        offset_at(w.left().get() + w.width().get() * 0.6, y)?,
-        Some(6)
-    );
-    assert_eq!(offset_at(-50.0, -50.0)?, Some(0));
-    assert_eq!(offset_at(1000.0, 1000.0)?, Some(text.len()));
     Ok(())
 }
 
