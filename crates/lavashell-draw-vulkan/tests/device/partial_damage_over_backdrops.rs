@@ -433,7 +433,7 @@ fn assert_reference_repaints_like_fresh(
     precision: ReferencePrecision,
 ) -> Result<(), VulkanTestFailure> {
     let frames = frames()?;
-    let programs = programs::registered_programs()?;
+    let programs = programs::reference_programs()?;
     let mut repainting = ReferenceBackend::with_programs(precision, programs.clone());
     let repainted = draw_repainted_frames(&mut repainting, &frames)?;
     let mut fresh = ReferenceBackend::with_programs(precision, programs);

@@ -12,8 +12,10 @@ use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::{Change, Content, GroupValues, Node, Packet, SceneTree};
 use lavashell_core::shape::{Corners, RoundedRect as SceneRoundedRect};
 use lavashell_core::view::frame_into;
-use lavashell_draw::{CanvasBackend, OutputColorSpace, ProgramLayer, WorkingPixel};
-use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
+use lavashell_draw::{CanvasBackend, OutputColorSpace, WorkingPixel};
+use lavashell_draw_reference::{
+    HostTarget, ReferenceBackend, ReferencePrecision, ReferencePrograms,
+};
 use lavashell_ids::IdsExhausted;
 use lavashell_test_fixtures::insert;
 use lavashell_test_fixtures::{NoText, WithoutFailures, issued_surface_id, show_all};
@@ -88,7 +90,7 @@ impl Screen {
         crate::register::register(&mut registered);
         register(&mut registered)?;
         let painter = Painter::new(&registered, fonts, text)?;
-        let programs = ProgramLayer::registered_in(&registered)?;
+        let programs = ReferencePrograms::registered_in(&registered)?;
         Ok(Self {
             painter,
             backend: ReferenceBackend::with_programs(ReferencePrecision::ExactF64, programs),
@@ -174,6 +176,11 @@ fn painted(tree: &SceneTree) -> Result<Screen, TestError> {
     let mut screen = Screen::unscaled()?;
     screen.paint_all(tree)?;
     Ok(screen)
+}
+
+fn register_glass(registered: &mut Store) {
+    lavashell_draw_glass::register::register(registered);
+    lavashell_draw_glass_reference::register::register(registered);
 }
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {

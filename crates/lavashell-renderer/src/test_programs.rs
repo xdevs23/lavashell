@@ -3,8 +3,9 @@ use crate::source_filters::register_source_filter;
 use lavashell_core::prelude::*;
 use lavashell_core::units::NonNegativeDp;
 use lavashell_draw::{
-    Program, ProgramBodies, ProgramError, ProgramId, ReadsLayer, WorkingPixel, register_program,
+    Program, ProgramError, ProgramId, ReadsLayer, WorkingPixel, register_program,
 };
+use lavashell_draw_reference::register_reference_program;
 use lavashell_store::Store;
 
 pub const DIMMED: SourceFilterId = SourceFilterId(5);
@@ -34,18 +35,13 @@ pub fn register_dim_filter(registered: &mut Store) {
 
 pub fn register_dim(registered: &mut Store) {
     register_dim_filter(registered);
-    register_program(
-        registered,
-        ProgramBodies::<Dim> {
-            wgsl: "",
-            reference: |amounts, _, site| {
-                let input = site.input().channels();
-                Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| {
-                    input[channel] * f64::from(amounts[channel])
-                }))?)
-            },
-        },
-    );
+    register_program::<Dim>(registered, "");
+    register_reference_program::<Dim>(registered, |amounts, _, site| {
+        let input = site.input().channels();
+        Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| {
+            input[channel] * f64::from(amounts[channel])
+        }))?)
+    });
 }
 
 #[must_use]

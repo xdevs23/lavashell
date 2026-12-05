@@ -22,6 +22,7 @@ lavashell-draw.workspace = true
 lavashell-draw-fonts.workspace = true
 lavashell-draw-fonts-fontconfig.workspace = true
 lavashell-draw-glass.workspace = true
+lavashell-draw-glass-reference.workspace = true
 lavashell-draw-reference.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true

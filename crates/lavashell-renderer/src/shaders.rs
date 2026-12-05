@@ -2,9 +2,7 @@
 use crate::shader_fills::register_shader_fill;
 use crate::source_filters::register_source_filter;
 use lavashell_core::prelude::{ShaderFillId, Size, SourceFilterId};
-use lavashell_draw::{
-    Program, ProgramBodies, ProgramError, ReadsCoverage, ReadsLayer, register_program,
-};
+use lavashell_draw::{Program, ProgramError, ReadsCoverage, ReadsLayer, register_program};
 use lavashell_store::Store;
 use std::sync::Arc;
 
@@ -19,11 +17,11 @@ impl Shaders {
     pub fn add_fill<P: Program<Reads = ReadsCoverage>>(
         &mut self,
         id: ShaderFillId,
-        bodies: ProgramBodies<P>,
+        wgsl: &'static str,
         decode: fn(&[f64], Size) -> Result<P::Parameters, ProgramError>,
     ) {
         self.registrations.push(Arc::new(move |registered| {
-            register_program(registered, bodies);
+            register_program::<P>(registered, wgsl);
             register_shader_fill::<P>(registered, id, decode);
         }));
     }
@@ -31,11 +29,11 @@ impl Shaders {
     pub fn add_source_filter<P: Program<Reads = ReadsLayer>>(
         &mut self,
         id: SourceFilterId,
-        bodies: ProgramBodies<P>,
+        wgsl: &'static str,
         decode: fn(&[f64]) -> Result<P::Parameters, ProgramError>,
     ) {
         self.registrations.push(Arc::new(move |registered| {
-            register_program(registered, bodies);
+            register_program::<P>(registered, wgsl);
             register_source_filter::<P>(registered, id, decode);
         }));
     }

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::shader_groups::tests::every_group;
-use lavashell_draw::{
-    ProgramBodies, ProgramLayer, ReadsCoverage, ReadsLayer, WorkingPixel, register_program,
-};
+use lavashell_draw::{ProgramLayer, ReadsCoverage, ReadsLayer, register_program};
 use lavashell_store::Store;
 use lavashell_vulkan::{ShaderError, SpirvValError, validate_with_spirv_val};
 use naga::{
@@ -315,20 +313,8 @@ fn parse_registered_programs(
 
 fn constant_programs() -> Result<Vec<Program>, SpirvValFailure> {
     parse_registered_programs(|registered| {
-        register_program(
-            registered,
-            ProgramBodies::<ConstantCoverage> {
-                wgsl: CONSTANT_PROGRAM_BODY,
-                reference: |_parameters, _no_elements, _site| Ok(WorkingPixel::new([0.0; 4])?),
-            },
-        );
-        register_program(
-            registered,
-            ProgramBodies::<ConstantLayer> {
-                wgsl: CONSTANT_PROGRAM_BODY,
-                reference: |_parameters, _no_elements, _site| Ok(WorkingPixel::new([0.0; 4])?),
-            },
-        );
+        register_program::<ConstantCoverage>(registered, CONSTANT_PROGRAM_BODY);
+        register_program::<ConstantLayer>(registered, CONSTANT_PROGRAM_BODY);
     })
 }
 

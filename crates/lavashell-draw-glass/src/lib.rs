@@ -4,16 +4,13 @@
 pub mod register;
 
 mod encoding;
-mod lens;
 mod optics;
 mod outline;
 mod rounded;
 mod union;
 
-#[cfg(test)]
-mod tests;
-
-pub use optics::Optics;
-pub use outline::OutlineLens;
-pub use rounded::RoundedLens;
-pub use union::{BoxUnion, UnionLens};
+pub use encoding::EncodedBox;
+pub use optics::{EncodedOptics, Optics};
+pub use outline::{EncodedSegment, OutlineLens, OutlineLensParameters};
+pub use rounded::{RoundedLens, RoundedLensParameters};
+pub use union::{BoxUnion, UnionLens, UnionLensParameters};

@@ -329,7 +329,7 @@ fn reference_frame(
     space: OutputColorSpace,
 ) -> Result<DrawnFrame, VulkanTestFailure> {
     let mut target = HostTarget::new(scene.extent(), space);
-    let programs = programs::registered_programs()?;
+    let programs = programs::reference_programs()?;
     let completed = ReferenceBackend::with_programs(precision, programs)
         .evaluate_direct_oracle(&mut target, scene)?;
     Ok(DrawnFrame {

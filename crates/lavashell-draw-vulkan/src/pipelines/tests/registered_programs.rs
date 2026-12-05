@@ -2,9 +2,7 @@
 use super::*;
 use crate::error::VulkanDrawError;
 use crate::programs::ProgramBrushing;
-use lavashell_draw::{
-    Program, ProgramBodies, ProgramId, ReadsCoverage, ReadsLayer, WorkingPixel, register_program,
-};
+use lavashell_draw::{Program, ProgramId, ReadsCoverage, ReadsLayer, register_program};
 use lavashell_enum_values::FlagSet;
 use lavashell_store::Store;
 use lavashell_vulkan::{DescriptorKind, PipelineError, ShaderStage};
@@ -50,19 +48,6 @@ fn run_program(local: vec2<f32>) -> vec4<f32> {
 }
 ";
 
-fn register_coverage<P: Program<Parameters = [f32; 4], Element = (), Reads = ReadsCoverage>>(
-    store: &mut Store,
-    wgsl: &'static str,
-) {
-    register_program(
-        store,
-        ProgramBodies::<P> {
-            wgsl,
-            reference: |_parameters, _no_elements, _site| Ok(WorkingPixel::new([0.0; 4])?),
-        },
-    );
-}
-
 fn pipelines_for(
     register: impl FnOnce(&mut Store),
 ) -> Result<Result<Pipelines, VulkanDrawError>, DeviceTestFailure> {
@@ -78,14 +63,8 @@ fn pipelines_for(
 fn new_pipelines_check_every_registered_program_without_building_a_pipeline_or_a_module()
 -> Result<(), DeviceTestFailure> {
     let pipelines = pipelines_for(|store| {
-        register_coverage::<Tint>(store, TINT);
-        register_program(
-            store,
-            ProgramBodies::<Wash> {
-                wgsl: WASH,
-                reference: |_parameters, _no_elements, _site| Ok(WorkingPixel::new([0.0; 4])?),
-            },
-        );
+        register_program::<Tint>(store, TINT);
+        register_program::<Wash>(store, WASH);
     })??;
     assert!(pipelines.built.is_empty());
     assert!(pipelines.modules.is_empty());
@@ -96,8 +75,8 @@ fn new_pipelines_check_every_registered_program_without_building_a_pipeline_or_a
 fn a_registered_program_that_does_not_parse_fails_the_new_pipelines_with_its_parse_error()
 -> Result<(), DeviceTestFailure> {
     let failed = pipelines_for(|store| {
-        register_coverage::<Tint>(store, TINT);
-        register_coverage::<Misspelled>(store, MISSPELLED);
+        register_program::<Tint>(store, TINT);
+        register_program::<Misspelled>(store, MISSPELLED);
     })?
     .err();
     assert!(
@@ -116,7 +95,7 @@ fn a_registered_program_that_does_not_parse_fails_the_new_pipelines_with_its_par
 #[test]
 fn a_coverage_program_that_reads_the_layer_image_fails_the_new_pipelines_on_the_binding_it_lacks()
 -> Result<(), DeviceTestFailure> {
-    let failed = pipelines_for(|store| register_coverage::<LayerPeek>(store, LAYER_PEEK))?.err();
+    let failed = pipelines_for(|store| register_program::<LayerPeek>(store, LAYER_PEEK))?.err();
     assert!(
         matches!(
             failed,
@@ -139,7 +118,7 @@ fn a_coverage_program_that_reads_the_layer_image_fails_the_new_pipelines_on_the_
 #[test]
 fn a_registered_program_builds_its_pipeline_from_the_words_checked_when_the_pipelines_started()
 -> Result<(), DeviceTestFailure> {
-    let mut pipelines = pipelines_for(|store| register_coverage::<Tint>(store, TINT))??;
+    let mut pipelines = pipelines_for(|store| register_program::<Tint>(store, TINT))??;
     let key = PipelineKey::Program(ProgramId::of::<Tint>(), ProgramBrushing::Covered);
     pipelines.prepare([key])?;
     assert!(pipelines.pipeline(key).is_ok());

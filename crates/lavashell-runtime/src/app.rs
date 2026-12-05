@@ -26,7 +26,7 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{DragEvent, DropAcceptance};
 use lavashell_core::ui::Ui;
 use lavashell_core::view::{ComponentFailure, InputEvent, View};
-use lavashell_draw::{Program, ProgramBodies, ProgramError, ReadsCoverage, ReadsLayer};
+use lavashell_draw::{Program, ProgramError, ReadsCoverage, ReadsLayer};
 use lavashell_renderer::{
     DamageMode, FontRegistrationError, Fonts, FrameTiming, PacketCaching, Shaders,
 };
@@ -209,10 +209,10 @@ impl App {
     pub fn shader_fill<P: Program<Reads = ReadsCoverage>>(
         mut self,
         id: ShaderFillId,
-        bodies: ProgramBodies<P>,
+        wgsl: &'static str,
         decode: fn(&[f64], Size) -> Result<P::Parameters, ProgramError>,
     ) -> Self {
-        self.shaders.add_fill(id, bodies, decode);
+        self.shaders.add_fill::<P>(id, wgsl, decode);
         self
     }
 
@@ -220,10 +220,10 @@ impl App {
     pub fn source_filter<P: Program<Reads = ReadsLayer>>(
         mut self,
         id: SourceFilterId,
-        bodies: ProgramBodies<P>,
+        wgsl: &'static str,
         decode: fn(&[f64]) -> Result<P::Parameters, ProgramError>,
     ) -> Self {
-        self.shaders.add_source_filter(id, bodies, decode);
+        self.shaders.add_source_filter::<P>(id, wgsl, decode);
         self
     }
 

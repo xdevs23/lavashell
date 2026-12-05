@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::ExternalPixels;
 use crate::ReferencePrecision;
+use crate::ReferencePrograms;
 use crate::blur::blur_region;
 use crate::caches::FrameCaches;
 use crate::coverage::{coverage_of_clip, coverage_of_primitive, coverage_of_region};
 use lavashell_draw::{
     BlendMode, BlurPyramidPlan, Brush, ClipStack, DrawError, EnclosingGroup, ErasedProgramCall,
     GroupLayer, Paint, PixelExtent, PixelRange, PixelRect, Placement, PrimitiveOp, PrimitivePaint,
-    PrimitiveShape, ProgramLayer, RoundedRectShape, ShapeArena, UnitInterval, WorkingColor,
-    WorkingImage, WorkingPixel,
+    PrimitiveShape, RoundedRectShape, ShapeArena, UnitInterval, WorkingColor, WorkingImage,
+    WorkingPixel,
 };
 use std::borrow::Cow;
 
@@ -19,7 +20,7 @@ mod program;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Painter<'p> {
     pub(crate) precision: ReferencePrecision,
-    pub(crate) programs: &'p ProgramLayer,
+    pub(crate) programs: &'p ReferencePrograms,
     pub(crate) external: &'p ExternalPixels,
     pub(crate) caches: &'p FrameCaches,
 }

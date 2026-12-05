@@ -90,12 +90,10 @@ pub use planner::{
 };
 pub use primitive::{LoweringScope, PathCache, PrimitiveOp, PrimitivePaint, PrimitiveShape};
 pub use program::{
-    BoundProgram, CoverageBody, CoverageSite, DestinationBlur, DeviceProgramRead,
-    ErasedProgramCall, InputReadingBody, LayerProgramCall, PlacedProgramCall, Program,
-    ProgramBodies, ProgramCall, ProgramError, ProgramId, ProgramInput, ProgramLayer,
-    ProgramPlacement, ProgramRead, ProgramReads, ProgramRegisteredTwice, ProgramSite,
-    ReadsCoverage, ReadsDestination, ReadsLayer, ReadsRegion, ReferenceBody, RegionProgramCall,
-    RegisteredProgram, draw_error_from_program, program_error_from_draw, register_program,
+    DestinationBlur, DeviceProgramRead, ErasedProgramCall, LayerProgramCall, PlacedProgramCall,
+    Program, ProgramCall, ProgramError, ProgramId, ProgramInput, ProgramLayer, ProgramRead,
+    ProgramReads, ProgramRegisteredTwice, ReadsCoverage, ReadsDestination, ReadsLayer, ReadsRegion,
+    RegionProgramCall, RegisteredProgram, draw_error_from_program, register_program,
 };
 pub use scalar::{
     FiniteScalar, NonNegativeScalar, PositiveScalar, ScalarError, UnitInterval, narrow_f64_to_f32,

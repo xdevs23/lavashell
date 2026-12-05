@@ -3,12 +3,12 @@ use super::{DualSourceBlending, VulkanTestFailure, on_test_device, parity_on, re
 use lavashell_draw::{
     AffineTransform, BlurEdgeMode, ContourField, DestinationBlur, DrawError, FillRule,
     FrameSession, Group, LayerProgramCall, LeafDraft, NonNegativeScalar, Paint, PathCommand,
-    PathContour, PathData, PixelExtent, PixelRect, PositiveScalar, Program, ProgramBodies,
-    ProgramCall, ProgramLayer, ProgramRegisteredTwice, ReadsCoverage, ReadsDestination, ReadsLayer,
-    RoundedBox, RoundedRect, UnitInterval, VectorPoint, WorkingColor, WorkingPixel,
-    register_program,
+    PathContour, PathData, PixelExtent, PixelRect, PositiveScalar, Program, ProgramCall,
+    ProgramLayer, ProgramRegisteredTwice, ReadsCoverage, ReadsDestination, ReadsLayer, RoundedBox,
+    RoundedRect, UnitInterval, VectorPoint, WorkingColor, WorkingPixel, register_program,
 };
 use lavashell_draw_glass::{BoxUnion, Optics, OutlineLens, RoundedLens, UnionLens};
+use lavashell_draw_reference::{ReferencePrograms, register_reference_program};
 use lavashell_enum_values::enum_with_values;
 use lavashell_store::Store;
 use std::sync::Arc;
@@ -56,14 +56,14 @@ impl Program for Dim {
     type Reads = ReadsLayer;
 }
 
-pub(super) fn registered_programs() -> Result<ProgramLayer, ProgramRegisteredTwice> {
+fn program_registrations() -> Store {
     let mut registered = Store::default();
     lavashell_draw_glass::register::register(&mut registered);
+    lavashell_draw_glass_reference::register::register(&mut registered);
     super::coverage_programs::register(&mut registered);
-    register_program(
+    register_program::<Displace>(
         &mut registered,
-        ProgramBodies::<Displace> {
-            wgsl: "
+        "
 fn run_program(local: vec2<f32>) -> vec4<f32> {
     var added = vec4<f32>(0.0);
     for (var at = 0u; at < program_element_floats(); at += 4u) {
@@ -73,66 +73,71 @@ fn run_program(local: vec2<f32>) -> vec4<f32> {
     return program_input_at(local + shift) + added;
 }
 ",
-            reference: |&[dx, dy], additions, site| {
-                let local = site.local()?;
-                let shifted = VectorPoint::new(local.x() + f64::from(dx), local.y() + f64::from(dy))?;
-                let seen = site.input_at(shifted)?;
-                Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| {
-                    let added: f64 = (additions.iter())
-                        .map(|addition| f64::from(addition[channel]))
-                        .sum();
-                    seen.channels()[channel] + added
-                }))?)
-            },
-        },
     );
-    register_program(
+    register_reference_program::<Displace>(&mut registered, |&[dx, dy], additions, site| {
+        let local = site.local()?;
+        let shifted = VectorPoint::new(local.x() + f64::from(dx), local.y() + f64::from(dy))?;
+        let seen = site.input_at(shifted)?;
+        Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| {
+            let added: f64 = (additions.iter())
+                .map(|addition| f64::from(addition[channel]))
+                .sum();
+            seen.channels()[channel] + added
+        }))?)
+    });
+    register_program::<Invert>(
         &mut registered,
-        ProgramBodies::<Invert> {
-            wgsl: "
+        "
 fn run_program(local: vec2<f32>) -> vec4<f32> {
     let below = program_input();
     return vec4<f32>(vec3<f32>(below.a) - below.rgb, below.a);
 }
 ",
-            reference: |(), _no_elements, site| {
-                let [red, green, blue, alpha] = site.input().channels();
-                Ok(WorkingPixel::new([
-                    alpha - red,
-                    alpha - green,
-                    alpha - blue,
-                    alpha,
-                ])?)
-            },
-        },
     );
-    register_program(
+    register_reference_program::<Invert>(&mut registered, |(), _no_elements, site| {
+        let [red, green, blue, alpha] = site.input().channels();
+        Ok(WorkingPixel::new([
+            alpha - red,
+            alpha - green,
+            alpha - blue,
+            alpha,
+        ])?)
+    });
+    register_program::<Tint>(
         &mut registered,
-        ProgramBodies::<Tint> {
-            wgsl: "
+        "
 fn run_program(local: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(program_parameter(0u), program_parameter(1u), program_parameter(2u), program_parameter(3u));
 }
 ",
-            reference: |tint, _no_elements, _site| Ok(WorkingPixel::new(tint.map(f64::from))?),
-        },
     );
-    register_program(
+    register_reference_program::<Tint>(&mut registered, |tint, _no_elements, _site| {
+        Ok(WorkingPixel::new(tint.map(f64::from))?)
+    });
+    register_program::<Dim>(
         &mut registered,
-        ProgramBodies::<Dim> {
-            wgsl: "
+        "
 fn run_program(local: vec2<f32>) -> vec4<f32> {
     let amounts = vec4<f32>(program_parameter(0u), program_parameter(1u), program_parameter(2u), program_parameter(3u));
     return program_input() * amounts;
 }
 ",
-            reference: |amounts, _no_elements, site| {
-                let input = site.input().channels();
-                Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| input[channel] * f64::from(amounts[channel])))?)
-            },
-        },
     );
-    ProgramLayer::registered_in(&registered)
+    register_reference_program::<Dim>(&mut registered, |amounts, _no_elements, site| {
+        let input = site.input().channels();
+        Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| {
+            input[channel] * f64::from(amounts[channel])
+        }))?)
+    });
+    registered
+}
+
+pub(super) fn registered_programs() -> Result<ProgramLayer, ProgramRegisteredTwice> {
+    ProgramLayer::registered_in(&program_registrations())
+}
+
+pub(super) fn reference_programs() -> Result<ReferencePrograms, ProgramRegisteredTwice> {
+    ReferencePrograms::registered_in(&program_registrations())
 }
 
 pub(super) struct ProgramsByInput {

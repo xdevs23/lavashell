@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    BINARY16_ROUNDING_BELOW_TWO, Screen, assert_near, drawn_commands, leaf, premultiplied, tree,
+    BINARY16_ROUNDING_BELOW_TWO, Screen, assert_near, drawn_commands, leaf, premultiplied,
+    register_glass, tree,
 };
 use crate::test_error::TestError;
 use crate::test_surfaces::{EFFECT_STRIPES, EFFECT_SURFACE};
@@ -8,7 +9,6 @@ use lavashell_core::prelude::*;
 use lavashell_core::scene::tree::{GroupValues, Node, SceneTree};
 use lavashell_core::units::{NonNegative, NonNegativeDp};
 use lavashell_draw::WorkingPixel;
-use lavashell_draw_glass::register::register as register_glass;
 use lavashell_test_fixtures::insert;
 
 const RED: Color = Color::rgb(0x00ff_0000);

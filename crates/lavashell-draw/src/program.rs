@@ -12,15 +12,9 @@ use std::sync::Arc;
 mod error;
 mod registry;
 
-use registry::InputReference;
+pub use error::{ProgramError, draw_error_from_program};
 
-pub use error::{ProgramError, draw_error_from_program, program_error_from_draw};
-
-pub use registry::{
-    BoundProgram, CoverageBody, CoverageSite, InputReadingBody, ProgramBodies, ProgramLayer,
-    ProgramPlacement, ProgramRegisteredTwice, ProgramSite, ReferenceBody, RegisteredProgram,
-    register_program,
-};
+pub use registry::{ProgramLayer, ProgramRegisteredTwice, RegisteredProgram, register_program};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DestinationBlur {
@@ -105,50 +99,23 @@ pub enum ProgramRead {
 }
 
 mod sealed {
-    use super::{
-        BoundProgram, Program, ProgramInput, ProgramPlacement, ProgramReads, ReferenceBody,
-    };
+    use super::ProgramInput;
 
     pub trait Reads {
         const INPUT: ProgramInput;
-
-        fn bound<P: Program<Reads = Self>>(
-            reference: ReferenceBody<P>,
-            parameters: P::Parameters,
-            elements: Vec<P::Element>,
-            placement: ProgramPlacement,
-        ) -> BoundProgram
-        where
-            Self: ProgramReads;
     }
 }
 
-pub trait ProgramReads: sealed::Reads + Copy + Send + Sync + 'static {
-    type Site<'input>;
-}
+pub trait ProgramReads: sealed::Reads + Copy + Send + Sync + 'static {}
 
 pub trait ReadsRegion: ProgramReads {
     fn read(self) -> ProgramRead;
 }
 
-impl ProgramReads for ReadsCoverage {
-    type Site<'input> = CoverageSite;
-}
+impl ProgramReads for ReadsCoverage {}
 
 impl sealed::Reads for ReadsCoverage {
     const INPUT: ProgramInput = ProgramInput::Absent;
-
-    fn bound<P: Program<Reads = Self>>(
-        reference: ReferenceBody<P>,
-        parameters: P::Parameters,
-        elements: Vec<P::Element>,
-        placement: ProgramPlacement,
-    ) -> BoundProgram {
-        BoundProgram::Coverage(Box::new(move |(x, y)| {
-            reference(&parameters, &elements, &CoverageSite { x, y, placement })
-                .map_err(draw_error_from_program)
-        }))
-    }
 }
 
 impl ReadsRegion for ReadsCoverage {
@@ -157,21 +124,10 @@ impl ReadsRegion for ReadsCoverage {
     }
 }
 
-impl ProgramReads for ReadsDestination {
-    type Site<'input> = ProgramSite<'input>;
-}
+impl ProgramReads for ReadsDestination {}
 
 impl sealed::Reads for ReadsDestination {
     const INPUT: ProgramInput = ProgramInput::Image;
-
-    fn bound<P: Program<Reads = Self>>(
-        reference: ReferenceBody<P>,
-        parameters: P::Parameters,
-        elements: Vec<P::Element>,
-        placement: ProgramPlacement,
-    ) -> BoundProgram {
-        bound_to_input::<P>(reference, parameters, elements, placement)
-    }
 }
 
 impl ReadsRegion for ReadsDestination {
@@ -180,38 +136,10 @@ impl ReadsRegion for ReadsDestination {
     }
 }
 
-impl ProgramReads for ReadsLayer {
-    type Site<'input> = ProgramSite<'input>;
-}
+impl ProgramReads for ReadsLayer {}
 
 impl sealed::Reads for ReadsLayer {
     const INPUT: ProgramInput = ProgramInput::Image;
-
-    fn bound<P: Program<Reads = Self>>(
-        reference: ReferenceBody<P>,
-        parameters: P::Parameters,
-        elements: Vec<P::Element>,
-        placement: ProgramPlacement,
-    ) -> BoundProgram {
-        bound_to_input::<P>(reference, parameters, elements, placement)
-    }
-}
-
-fn bound_to_input<P: Program>(
-    reference: InputReference<P>,
-    parameters: P::Parameters,
-    elements: Vec<P::Element>,
-    placement: ProgramPlacement,
-) -> BoundProgram {
-    BoundProgram::ReadingInput(Box::new(move |(x, y), input| {
-        let site = ProgramSite {
-            x,
-            y,
-            placement,
-            input,
-        };
-        reference(&parameters, &elements, &site).map_err(draw_error_from_program)
-    }))
 }
 
 pub trait Program: Send + Sync + 'static {

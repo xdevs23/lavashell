@@ -19,7 +19,3 @@ doctest = false
 bytemuck.workspace = true
 lavashell-draw.workspace = true
 lavashell-store.workspace = true
-libm.workspace = true
-
-[dev-dependencies]
-thiserror.workspace = true

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Screen, assert_near, premultiplied, within_binary16_rounding};
+use super::{Screen, assert_near, premultiplied, register_glass, within_binary16_rounding};
 use crate::test_error::TestError;
 use crate::test_surfaces::{EFFECT_STRIPES, EFFECT_SURFACE};
 use lavashell_core::prelude::*;
 use lavashell_core::units::{NonNegative, NonNegativeDp};
 use lavashell_draw::WorkingPixel;
-use lavashell_draw_glass::register::register as register_glass;
 
 const MIDDLE_ROW: u32 = 24;
 const MIDDLE_COLUMN: u32 = 48;

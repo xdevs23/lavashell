@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    CARD, LIGHT, Screen, assert_near, drawn_commands, fill, leaf, premultiplied, rect, tree,
+    CARD, LIGHT, Screen, assert_near, drawn_commands, fill, leaf, premultiplied, rect,
+    register_glass, tree,
 };
 use crate::test_error::TestError;
 use crate::test_scenes::{card_and_light_halves, pane};
@@ -11,7 +12,6 @@ use lavashell_core::scene::tree::{GroupValues, Node};
 use lavashell_core::shape::{Corners, RoundedRect as SceneRoundedRect};
 use lavashell_core::units::{NonNegative, NonNegativeDp};
 use lavashell_draw::WorkingPixel;
-use lavashell_draw_glass::register::register as register_glass;
 use lavashell_store::Store;
 use lavashell_test_fixtures::insert;
 

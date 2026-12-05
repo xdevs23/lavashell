@@ -26,11 +26,6 @@ impl From<ScalarError> for ProgramError {
 }
 
 #[must_use]
-pub fn program_error_from_draw(error: DrawError) -> ProgramError {
-    ProgramError(error)
-}
-
-#[must_use]
 pub fn draw_error_from_program(ProgramError(error): ProgramError) -> DrawError {
     error
 }

@@ -29,6 +29,7 @@ thiserror.workspace = true
 [dev-dependencies]
 lavashell-draw-fonts.workspace = true
 lavashell-draw-glass.workspace = true
+lavashell-draw-glass-reference.workspace = true
 lavashell-draw-image.workspace = true
 lavashell-draw-reference.workspace = true
 lavashell-draw-text.workspace = true

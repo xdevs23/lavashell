@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::register::register;
-use crate::{BoxUnion, Optics, RoundedLens, UnionLens};
 use lavashell_draw::{
-    AffineTransform, BoundProgram, CornerRadii, DrawError, NonNegativeScalar, PixelExtent,
-    PixelRect, ProgramLayer, ProgramPlacement, ProgramRead, ProgramRegisteredTwice,
-    ReadsDestination, RegionProgramCall, RoundedBox, RoundedRect, WorkingImage, WorkingPixel,
+    AffineTransform, CornerRadii, DrawError, NonNegativeScalar, PixelExtent, PixelRect,
+    ProgramRead, ProgramRegisteredTwice, ReadsDestination, RegionProgramCall, RoundedBox,
+    RoundedRect, WorkingImage, WorkingPixel,
+};
+use lavashell_draw_glass::{BoxUnion, Optics, RoundedLens, UnionLens};
+use lavashell_draw_reference_programs::{
+    BoundProgram, ProgramPlacement, ReferenceBindingFailure, ReferencePrograms,
 };
 use lavashell_store::Store;
 
@@ -14,6 +17,8 @@ enum GlassTestFailure {
     Draw(#[from] DrawError),
     #[error(transparent)]
     Programs(#[from] ProgramRegisteredTwice),
+    #[error(transparent)]
+    Binding(#[from] ReferenceBindingFailure),
 }
 
 const SIDE: u32 = 64;
@@ -64,10 +69,10 @@ fn through_glass(
 ) -> Result<[f64; 4], GlassTestFailure> {
     let mut registered = Store::default();
     register(&mut registered);
-    let programs = ProgramLayer::registered_in(&registered)?;
+    let programs = ReferencePrograms::registered_in(&registered)?;
     let call = call.into();
     let placement = ProgramPlacement::new(AffineTransform::IDENTITY)?;
-    let seen = match (programs.program(call.call())?).bind_reference(call.call(), placement)? {
+    let seen = match programs.bind(call.call(), placement)? {
         BoundProgram::Coverage(glass) => glass((x, y))?,
         BoundProgram::ReadingInput(glass) => glass((x, y), image)?,
     };

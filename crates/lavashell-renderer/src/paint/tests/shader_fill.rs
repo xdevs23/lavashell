@@ -6,9 +6,10 @@ use crate::test_error::TestError;
 use lavashell_core::prelude::*;
 use lavashell_core::shape::{Corners, RoundedRect};
 use lavashell_draw::{
-    Program, ProgramBodies, ProgramError, ProgramId, ReadsCoverage, WorkingPixel,
-    narrow_f64_to_f32, register_program,
+    Program, ProgramError, ProgramId, ReadsCoverage, WorkingPixel, narrow_f64_to_f32,
+    register_program,
 };
+use lavashell_draw_reference::register_reference_program;
 use lavashell_store::Store;
 
 struct Ramp;
@@ -43,20 +44,15 @@ fn ramp_at(x: f64, y: f64, [width, height, alpha]: [f32; 3]) -> [f64; 4] {
 
 fn register_ramp(registered: &mut Store) {
     register_shader_fill::<Ramp>(registered, RAMP, decode_ramp);
-    register_program(
-        registered,
-        ProgramBodies::<Ramp> {
-            wgsl: "",
-            reference: |&parameters, _no_elements, site| {
-                let local = site.local()?;
-                Ok(WorkingPixel::new(ramp_at(
-                    local.x(),
-                    local.y(),
-                    parameters,
-                ))?)
-            },
-        },
-    );
+    register_program::<Ramp>(registered, "");
+    register_reference_program::<Ramp>(registered, |&parameters, _no_elements, site| {
+        let local = site.local()?;
+        Ok(WorkingPixel::new(ramp_at(
+            local.x(),
+            local.y(),
+            parameters,
+        ))?)
+    });
 }
 
 fn ramp(alpha: f64) -> ShaderFill {

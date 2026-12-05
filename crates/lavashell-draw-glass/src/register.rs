@@ -1,42 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::outline::{OutlineLens, refract_through_outline};
-use crate::rounded::{RoundedLens, refract_through_rounded_box};
-use crate::union::{UnionLens, refract_through_box_union};
-use lavashell_draw::{ProgramBodies, register_program};
+use crate::outline::OutlineLens;
+use crate::rounded::RoundedLens;
+use crate::union::UnionLens;
+use lavashell_draw::register_program;
 use lavashell_store::Store;
 
 pub fn register(store: &mut Store) {
-    register_program(
+    register_program::<RoundedLens>(
         store,
-        ProgramBodies::<RoundedLens> {
-            wgsl: concat!(
-                include_str!("field.wgsl"),
-                include_str!("optics.wgsl"),
-                include_str!("rounded.wgsl"),
-            ),
-            reference: refract_through_rounded_box,
-        },
+        concat!(
+            include_str!("field.wgsl"),
+            include_str!("optics.wgsl"),
+            include_str!("rounded.wgsl"),
+        ),
     );
-    register_program(
+    register_program::<UnionLens>(
         store,
-        ProgramBodies::<UnionLens> {
-            wgsl: concat!(
-                include_str!("field.wgsl"),
-                include_str!("optics.wgsl"),
-                include_str!("union.wgsl"),
-            ),
-            reference: refract_through_box_union,
-        },
+        concat!(
+            include_str!("field.wgsl"),
+            include_str!("optics.wgsl"),
+            include_str!("union.wgsl"),
+        ),
     );
-    register_program(
+    register_program::<OutlineLens>(
         store,
-        ProgramBodies::<OutlineLens> {
-            wgsl: concat!(
-                include_str!("field.wgsl"),
-                include_str!("optics.wgsl"),
-                include_str!("outline.wgsl"),
-            ),
-            reference: refract_through_outline,
-        },
+        concat!(
+            include_str!("field.wgsl"),
+            include_str!("optics.wgsl"),
+            include_str!("outline.wgsl"),
+        ),
     );
 }

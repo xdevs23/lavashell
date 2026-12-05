@@ -137,9 +137,7 @@ impl DrawFailure {
             DrawError::UnregisteredProgram { .. } => {
                 Self::Drawing(DrawingFailure::UnregisteredProgram)
             }
-            DrawError::ProgramParameters { .. } | DrawError::ProgramElements { .. } => {
-                Self::Drawing(DrawingFailure::ProgramCallSize)
-            }
+            DrawError::ProgramParameters { .. } => Self::Drawing(DrawingFailure::ProgramCallSize),
             DrawError::UnboundExternalImage(_) => {
                 Self::Drawing(DrawingFailure::UnboundExternalImage)
             }

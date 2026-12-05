@@ -151,12 +151,24 @@
         "dependencies": [
           "half",
           "lavashell-draw",
+          "lavashell-draw-reference-programs",
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-store",
           "libm",
           "moxcms",
           "png",
+          "thiserror"
+        ]
+      },
+      {
+        "name": "lavashell-draw-reference-programs",
+        "version": "0.1.0",
+        "dependencies": [
+          "bytemuck",
+          "lavashell-draw",
+          "lavashell-error-chain",
+          "lavashell-store",
           "thiserror"
         ]
       },
@@ -414,7 +426,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "d8e89247e70871ac0103e71d63b4252ba86e5f7b30b9ed1ad12f00c9b223cb7b"
+      "registry": "940d2b1a77b95d30b7d84d5babde1fc00d30c8d22a6fc7020553a3be4b66c9d0"
     }
   }
 }

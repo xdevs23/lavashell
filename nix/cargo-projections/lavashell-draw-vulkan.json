@@ -784,6 +784,16 @@
         "dependencies": [
           "bytemuck",
           "lavashell-draw",
+          "lavashell-store"
+        ]
+      },
+      {
+        "name": "lavashell-draw-glass-reference",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-draw",
+          "lavashell-draw-glass",
+          "lavashell-draw-reference-programs",
           "lavashell-store",
           "libm",
           "thiserror"
@@ -808,12 +818,24 @@
         "dependencies": [
           "half",
           "lavashell-draw",
+          "lavashell-draw-reference-programs",
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-store",
           "libm",
           "moxcms",
           "png",
+          "thiserror"
+        ]
+      },
+      {
+        "name": "lavashell-draw-reference-programs",
+        "version": "0.1.0",
+        "dependencies": [
+          "bytemuck",
+          "lavashell-draw",
+          "lavashell-error-chain",
+          "lavashell-store",
           "thiserror"
         ]
       },
@@ -845,6 +867,7 @@
           "lavashell-draw",
           "lavashell-draw-fonts",
           "lavashell-draw-glass",
+          "lavashell-draw-glass-reference",
           "lavashell-draw-image",
           "lavashell-draw-reference",
           "lavashell-draw-text",
@@ -1918,7 +1941,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "6ed4f042f8723dc281c1073726db7a063230efa3d599038c7bac5f7fb1f36f45"
+      "registry": "40ce8a9e5c78aa6b4dbaf61b38c09cd1dc31d5553e307104e4e2f85fd5950e7a"
     }
   }
 }

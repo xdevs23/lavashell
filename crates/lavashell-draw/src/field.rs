@@ -215,18 +215,6 @@ impl QuadrantOffset {
 
 impl ExactField {
     #[must_use]
-    pub fn of_union(
-        first: Self,
-        rest: impl IntoIterator<Item = Self>,
-        blend: f64,
-        extent: Self,
-    ) -> Self {
-        (rest.into_iter())
-            .fold(first, |union, member| union.smooth_union(member, blend))
-            .farther(extent)
-    }
-
-    #[must_use]
     pub fn union_weights(self, other: Self, blend: f64) -> [f64; 2] {
         let far_share = smooth_share(self.distance, other.distance, blend) * 0.5;
         if self.distance < other.distance {
@@ -258,13 +246,6 @@ impl ExactField {
             gradient: self.gradient.map(|axis| -axis),
             distance: -self.distance,
         }
-    }
-
-    #[must_use]
-    pub fn smooth_intersection(self, other: Self, blend: f64) -> Self {
-        (self.negated())
-            .smooth_union(other.negated(), blend)
-            .negated()
     }
 }
 

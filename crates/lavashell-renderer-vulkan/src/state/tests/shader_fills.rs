@@ -4,7 +4,7 @@ use super::*;
 use lavashell_core::effects::{ShaderFill, ShaderFillId};
 use lavashell_core::shape::{Corners, RoundedRect};
 use lavashell_draw::{
-    DrawError, Program, ProgramBodies, ProgramError, ProgramId, ReadsCoverage, narrow_f64_to_f32,
+    DrawError, Program, ProgramError, ProgramId, ReadsCoverage, narrow_f64_to_f32,
 };
 use lavashell_renderer::{DrawFailure, Shaders};
 use lavashell_store::{ProbeFailure, SelectionError};
@@ -43,16 +43,7 @@ fn decode_tint(parameters: &[f64], _size_is_not_read: Size) -> Result<[f32; 4], 
 
 fn registered_with_tint(wgsl: &'static str) -> Store {
     let mut shaders = Shaders::default();
-    shaders.add_fill(
-        TINTED,
-        ProgramBodies::<Tint> {
-            wgsl,
-            reference: |&[red, green, blue, alpha], _no_elements, _site| {
-                Ok(WorkingPixel::new([red, green, blue, alpha].map(f64::from))?)
-            },
-        },
-        decode_tint,
-    );
+    shaders.add_fill::<Tint>(TINTED, wgsl, decode_tint);
     let mut registered = registered();
     shaders.register_into(&mut registered);
     registered

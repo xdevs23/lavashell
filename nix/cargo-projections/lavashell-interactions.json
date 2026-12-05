@@ -1391,6 +1391,7 @@
           "lavashell-draw-fonts-aosp",
           "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-glass",
+          "lavashell-draw-reference",
           "lavashell-draw-vulkan",
           "lavashell-error-chain",
           "lavashell-ids",
@@ -1666,6 +1667,16 @@
         "dependencies": [
           "bytemuck",
           "lavashell-draw",
+          "lavashell-store"
+        ]
+      },
+      {
+        "name": "lavashell-draw-glass-reference",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-draw",
+          "lavashell-draw-glass",
+          "lavashell-draw-reference-programs",
           "lavashell-store",
           "libm",
           "thiserror 2.0.21"
@@ -1690,12 +1701,24 @@
         "dependencies": [
           "half",
           "lavashell-draw",
+          "lavashell-draw-reference-programs",
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-store",
           "libm",
           "moxcms",
           "png",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-draw-reference-programs",
+        "version": "0.1.0",
+        "dependencies": [
+          "bytemuck",
+          "lavashell-draw",
+          "lavashell-error-chain",
+          "lavashell-store",
           "thiserror 2.0.21"
         ]
       },
@@ -1727,6 +1750,7 @@
           "lavashell-draw",
           "lavashell-draw-fonts",
           "lavashell-draw-glass",
+          "lavashell-draw-glass-reference",
           "lavashell-draw-image",
           "lavashell-draw-reference",
           "lavashell-draw-text",
@@ -1937,6 +1961,7 @@
           "lavashell-draw-fonts",
           "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-glass",
+          "lavashell-draw-glass-reference",
           "lavashell-draw-image",
           "lavashell-draw-reference",
           "lavashell-draw-text",
@@ -2040,6 +2065,7 @@
           "lavashell-draw-fonts",
           "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-glass",
+          "lavashell-draw-glass-reference",
           "lavashell-draw-image",
           "lavashell-draw-reference",
           "lavashell-error-chain",

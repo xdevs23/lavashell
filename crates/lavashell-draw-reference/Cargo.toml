@@ -18,6 +18,7 @@ doctest = false
 [dependencies]
 half.workspace = true
 lavashell-draw.workspace = true
+lavashell-draw-reference-programs.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
 lavashell-store.workspace = true

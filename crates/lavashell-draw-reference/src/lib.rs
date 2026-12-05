@@ -26,8 +26,8 @@ use lavashell_draw::{
     BlurEdgeMode, BlurPyramidPlan, CanvasBackend, CompletedFrame, DrawError, EnclosingGroup,
     ExecutionPlan, FrameCpuTime, FrameMetrics, FramePlanner, FrameSceneRef, GroupLayer,
     LayerProgramCall, LoweringScope, OpenedGroup, PassKind, PathCache, PixelExtent, PixelRect,
-    PrimitiveOp, ProgramLayer, RoundedRectShape, SceneCommands, SceneItem, SceneScope, ShapeArena,
-    TargetStart, ThreadCpuClockError, ThreadCpuStamp, UntimedPasses, WorkingImage,
+    PrimitiveOp, RoundedRectShape, SceneCommands, SceneItem, SceneScope, ShapeArena, TargetStart,
+    ThreadCpuClockError, ThreadCpuStamp, UntimedPasses, WorkingImage,
 };
 use lavashell_ids::SurfaceKey;
 use painter::{Backdrop, GroupComposite, OpenGroup, Painter, copy_area};
@@ -37,6 +37,10 @@ pub use external_pixels::ExternalPixels;
 pub use half_float::{f16_channels, from_f16_bits, to_f16_bits};
 pub use host_output_encoder::{HostOutputEncoder, encode_transfer, nearest_output_code};
 pub use host_target::HostTarget;
+pub use lavashell_draw_reference_programs::{
+    BoundProgram, CoverageSite, ProgramPlacement, ProgramSite, ReferenceBindingFailure,
+    ReferenceBody, ReferencePrograms, ReferenceReads, register_reference_program,
+};
 pub use pixel_buffer::{PixelBuffer, PixelBufferError, PixelStorage, Rgb10A2Pixel};
 pub use png_writing::{PngWriteError, encode_png};
 pub use write_counts::WriteCounts;
@@ -63,7 +67,7 @@ impl ReferencePrecision {
 #[derive(Debug)]
 pub struct ReferenceBackend {
     precision: ReferencePrecision,
-    programs: ProgramLayer,
+    programs: ReferencePrograms,
     targets: Vec<WorkingImage>,
     caches: FrameCaches,
 }
@@ -76,11 +80,11 @@ struct FrameCounts {
 impl ReferenceBackend {
     #[must_use]
     pub fn new(precision: ReferencePrecision) -> Self {
-        Self::with_programs(precision, ProgramLayer::default())
+        Self::with_programs(precision, ReferencePrograms::default())
     }
 
     #[must_use]
-    pub fn with_programs(precision: ReferencePrecision, programs: ProgramLayer) -> Self {
+    pub fn with_programs(precision: ReferencePrecision, programs: ReferencePrograms) -> Self {
         Self {
             precision,
             programs,

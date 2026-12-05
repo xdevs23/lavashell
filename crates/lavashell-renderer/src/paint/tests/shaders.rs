@@ -5,9 +5,11 @@ use crate::test_error::TestError;
 use lavashell_core::prelude::*;
 use lavashell_core::shape::{Corners, RoundedRect};
 use lavashell_draw::{
-    Program, ProgramBodies, ProgramError, ProgramId, ProgramRegisteredTwice, ReadsCoverage,
-    ReadsLayer, WorkingPixel, narrow_f64_to_f32,
+    Program, ProgramError, ProgramId, ProgramRegisteredTwice, ReadsCoverage, ReadsLayer,
+    WorkingPixel, narrow_f64_to_f32,
 };
+use lavashell_draw_reference::register_reference_program;
+use lavashell_store::Store;
 
 struct Tint;
 
@@ -64,41 +66,27 @@ fn decode_fade(parameters: &[f64]) -> Result<[f32; 1], ProgramError> {
 }
 
 fn add_tint(shaders: &mut Shaders) {
-    shaders.add_fill(
-        TINTED,
-        ProgramBodies::<Tint> {
-            wgsl: "",
-            reference: |tint, _no_elements, _site| Ok(WorkingPixel::new(tint.map(f64::from))?),
-        },
-        decode_tint,
-    );
+    shaders.add_fill::<Tint>(TINTED, "", decode_tint);
 }
 
 fn add_glow(shaders: &mut Shaders, id: ShaderFillId) {
-    shaders.add_fill(
-        id,
-        ProgramBodies::<Glow> {
-            wgsl: "",
-            reference: |glow, _no_elements, _site| Ok(WorkingPixel::new(glow.map(f64::from))?),
-        },
-        decode_tint,
-    );
+    shaders.add_fill::<Glow>(id, "", decode_tint);
 }
 
 fn add_fade(shaders: &mut Shaders) {
-    shaders.add_source_filter(
-        FADED,
-        ProgramBodies::<Fade> {
-            wgsl: "",
-            reference: |&[amount], _no_elements, site| {
-                let input = site.input().channels();
-                Ok(WorkingPixel::new(
-                    input.map(|channel| channel * f64::from(amount)),
-                )?)
-            },
-        },
-        decode_fade,
-    );
+    shaders.add_source_filter::<Fade>(FADED, "", decode_fade);
+}
+
+fn register_tint_and_fade_references(registered: &mut Store) {
+    register_reference_program::<Tint>(registered, |tint, _no_elements, _site| {
+        Ok(WorkingPixel::new(tint.map(f64::from))?)
+    });
+    register_reference_program::<Fade>(registered, |&[amount], _no_elements, site| {
+        let input = site.input().channels();
+        Ok(WorkingPixel::new(
+            input.map(|channel| channel * f64::from(amount)),
+        )?)
+    });
 }
 
 fn tinted_and_faded_cards() -> Vec<DrawCommand> {
@@ -137,6 +125,7 @@ fn shaders_register_the_programs_and_the_decoders_of_their_fills_and_source_filt
     add_fade(&mut shaders);
     let mut screen = Screen::registered(40, 30, Affine::IDENTITY, |registered| {
         shaders.register_into(registered);
+        register_tint_and_fade_references(registered);
         Ok(())
     })?;
     screen.paint_all(&tree([leaf(1, None, tinted_and_faded_cards())?])?)?;
@@ -171,12 +160,9 @@ fn a_shader_fill_added_twice_builds_no_painter() {
 fn two_shader_fills_of_one_program_with_other_wgsl_build_no_painter() {
     let mut shaders = Shaders::default();
     add_tint(&mut shaders);
-    shaders.add_fill(
+    shaders.add_fill::<Tint>(
         ShaderFillId(13),
-        ProgramBodies::<Tint> {
-            wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }",
-            reference: |_tint, _no_elements, _site| Ok(WorkingPixel::new([1.0; 4])?),
-        },
+        "fn run_program(local: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }",
         decode_tint,
     );
     let built = Screen::registered(40, 30, Affine::IDENTITY, |registered| {

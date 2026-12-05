@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::device_target::PairedTarget;
-use super::programs::registered_programs;
+use super::programs::reference_programs;
 use super::{
     DualSourceBlending, PARITY_SPACE, TestDevice, VulkanTestFailure, draw_planned, on_test_device,
     parity_on, record, rounded, with_test_device, working_excess,
 };
 use lavashell_draw::{
     AffineTransform, CanvasBackend, DrawError, ExecutionPlan, FrameDraft, FramePlanner,
-    FrameSession, Group, LeafDraft, Paint, PixelExtent, Program, ProgramBodies, ProgramCall,
-    ReadsCoverage, RoundedRect, UnitInterval, WorkingColor, WorkingImage, WorkingPixel,
-    register_program,
+    FrameSession, Group, LeafDraft, Paint, PixelExtent, Program, ProgramCall, ReadsCoverage,
+    RoundedRect, UnitInterval, WorkingColor, WorkingImage, WorkingPixel, register_program,
 };
-use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision, WriteCounts};
+use lavashell_draw_reference::{
+    HostTarget, ReferenceBackend, ReferencePrecision, WriteCounts, register_reference_program,
+};
 use lavashell_store::Store;
 
 struct Ripples;
@@ -32,20 +33,18 @@ fn run_program(local: vec2<f32>) -> vec4<f32> {
 ";
 
 pub(super) fn register(registered: &mut Store) {
-    register_program(
+    register_program::<Ripples>(registered, RIPPLES);
+    register_reference_program::<Ripples>(
         registered,
-        ProgramBodies::<Ripples> {
-            wgsl: RIPPLES,
-            reference: |&[phase, frequency, alpha], _no_elements, site| {
-                let local = site.local()?;
-                let (phase, frequency) = (f64::from(phase), f64::from(frequency));
-                let turn = local.x() * frequency + local.y() * frequency * 0.5 + phase;
-                let wave = 0.5 + 0.5 * turn.sin();
-                let alpha = f64::from(alpha);
-                Ok(WorkingPixel::new(
-                    [0.2 + 0.6 * wave, 0.3, 0.9 - 0.6 * wave, 1.0].map(|channel| channel * alpha),
-                )?)
-            },
+        |&[phase, frequency, alpha], _no_elements, site| {
+            let local = site.local()?;
+            let (phase, frequency) = (f64::from(phase), f64::from(frequency));
+            let turn = local.x() * frequency + local.y() * frequency * 0.5 + phase;
+            let wave = 0.5 + 0.5 * turn.sin();
+            let alpha = f64::from(alpha);
+            Ok(WorkingPixel::new(
+                [0.2 + 0.6 * wave, 0.3, 0.9 - 0.6 * wave, 1.0].map(|channel| channel * alpha),
+            )?)
         },
     );
 }
@@ -197,7 +196,7 @@ fn animated_on_reference(
     extent: PixelExtent,
 ) -> Result<Vec<WorkingImage>, VulkanTestFailure> {
     let mut reference =
-        ReferenceBackend::with_programs(ReferencePrecision::WorkingRgba16F, registered_programs()?);
+        ReferenceBackend::with_programs(ReferencePrecision::WorkingRgba16F, reference_programs()?);
     let mut target = HostTarget::new(extent, PARITY_SPACE);
     (plans.iter())
         .map(|plan| {

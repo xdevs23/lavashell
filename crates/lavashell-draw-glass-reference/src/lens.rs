@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::exact_field::smooth_intersection;
 use lavashell_draw::{ContourField, ExactField, RoundedBox};
 
 #[cfg(test)]
@@ -144,7 +145,7 @@ impl LensField {
 
     fn limited_by(self, bounds: Self) -> Self {
         Self {
-            field: (self.field).smooth_intersection(bounds.field, BOX_INTERSECTION_BLEND_RADIUS),
+            field: smooth_intersection(self.field, bounds.field, BOX_INTERSECTION_BLEND_RADIUS),
             ..self
         }
     }

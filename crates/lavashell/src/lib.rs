@@ -42,9 +42,8 @@ pub mod frame_report {
 pub mod shaders {
     pub use lavashell_core::effects::{ShaderFill, ShaderFillId, SourceFilter, SourceFilterId};
     pub use lavashell_draw::{
-        CoverageSite, Pod, Program, ProgramBodies, ProgramError, ProgramId, ProgramReads,
-        ProgramSite, ReadsCoverage, ReadsLayer, ReferenceBody, ScalarError, VectorPoint,
-        WorkingPixel, Zeroable, narrow_f64_to_f32,
+        Pod, Program, ProgramError, ProgramId, ProgramReads, ReadsCoverage, ReadsLayer,
+        ScalarError, Zeroable, narrow_f64_to_f32,
     };
 }
 

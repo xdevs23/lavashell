@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{OpenGroup, Painter};
+use crate::REFERENCE_BACKEND_NAME;
 use crate::blur::blur_region;
 use crate::coverage::coverage_of_primitive;
 use lavashell_draw::{
-    AffineTransform, BlurPyramidPlan, BoundProgram, DestinationBlur, DeviceProgramRead, DrawError,
+    AffineTransform, BlurPyramidPlan, DestinationBlur, DeviceProgramRead, DrawError,
     ErasedProgramCall, NonNegativeScalar, PixelRange, PixelRect, PlacedProgramCall, PrimitiveOp,
-    ProgramPlacement, ShapeArena, UnitInterval, WorkingImage,
+    ShapeArena, UnitInterval, WorkingImage,
 };
+use lavashell_draw_reference_programs::{BoundProgram, ProgramPlacement, ReferenceBindingFailure};
+use lavashell_error_chain::erased_failure::ErasedFailure;
 
 impl Painter<'_> {
     pub(super) fn run_program(
@@ -22,8 +25,7 @@ impl Painter<'_> {
             return Ok(());
         };
         let placement = ProgramPlacement::new(op.paint_from_device()?)?;
-        let program =
-            (self.programs.program(call.call())?).bind_reference(call.call(), placement)?;
+        let program = (self.programs.bind(call.call(), placement)).map_err(draw_error_of)?;
         let coverage = coverage_of_primitive(op, shapes);
         let mut covered = Vec::new();
         for y in region.rows.clone() {
@@ -70,10 +72,7 @@ impl Painter<'_> {
         range: &PixelRange,
     ) -> Result<WorkingImage, DrawError> {
         let placement = ProgramPlacement::new(AffineTransform::IDENTITY)?;
-        let program = self
-            .programs
-            .program(call)?
-            .bind_reference(call, placement)?;
+        let program = (self.programs.bind(call, placement)).map_err(draw_error_of)?;
         let mut filtered = layer.clone();
         for (x, y) in range.pixels() {
             let output = match &program {
@@ -83,6 +82,19 @@ impl Painter<'_> {
             *filtered.pixel_mut(x, y) = self.store(output)?;
         }
         Ok(filtered)
+    }
+}
+
+fn draw_error_of(failure: ReferenceBindingFailure) -> DrawError {
+    match failure {
+        ReferenceBindingFailure::Unregistered { program } => {
+            DrawError::UnregisteredProgram { program }
+        }
+        undecodable @ (ReferenceBindingFailure::Parameters { .. }
+        | ReferenceBindingFailure::PartialElement { .. }) => DrawError::BackendFailed {
+            backend: REFERENCE_BACKEND_NAME,
+            failure: ErasedFailure::of(undecodable),
+        },
     }
 }
 

@@ -70,7 +70,7 @@ pub(super) fn reference_of(
     frames: &[&ExecutionPlan],
     extent: PixelExtent,
 ) -> Result<WorkingImage, VulkanTestFailure> {
-    let programs = super::programs::registered_programs()?;
+    let programs = super::programs::reference_programs()?;
     let mut reference =
         ReferenceBackend::with_programs(ReferencePrecision::WorkingRgba16F, programs);
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);

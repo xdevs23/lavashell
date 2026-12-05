@@ -87,14 +87,6 @@ pub enum DrawError {
         found: usize,
     },
     #[error(
-        "a call of the program {program} holds {found} element bytes, not a whole number of {element_size} byte elements"
-    )]
-    ProgramElements {
-        program: ProgramId,
-        element_size: usize,
-        found: usize,
-    },
-    #[error(
         "frame {first_unfinished} cannot be unfinished while frame {drawing} is drawn before it"
     )]
     UnfinishedFrameAfterTheDrawnOne { drawing: u64, first_unfinished: u64 },
@@ -128,7 +120,6 @@ impl NamesNextStep for DrawError {
             | Self::UnregisteredProgram { .. }
             | Self::UnboundExternalImage(_)
             | Self::ProgramParameters { .. }
-            | Self::ProgramElements { .. }
             | Self::UnfinishedFrameAfterTheDrawnOne { .. } => NextStep::ReportTheFailure,
             Self::NotNonNegative(_)
             | Self::NotPositive(_)

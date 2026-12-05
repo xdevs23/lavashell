@@ -21,9 +21,7 @@ use lavashell_core::units::DpExt;
 use lavashell_core::window::{
     WindowCapabilities, WindowControl, WindowRequest, WindowRequestRefusal, WindowState,
 };
-use lavashell_draw::{
-    Program, ProgramBodies, ProgramLayer, ReadsCoverage, ReadsLayer, WorkingPixel,
-};
+use lavashell_draw::{Program, ProgramLayer, ReadsCoverage, ReadsLayer};
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_ids::IdsExhausted;
 use lavashell_platform::{
@@ -106,25 +104,14 @@ impl Program for Veil {
 fn a_run_hands_the_platform_the_programs_of_the_shaders_of_the_app() -> TestResult {
     let mut app = App::new()
         .facts(lavashell_test_fixtures::facts())
-        .shader_fill(
+        .shader_fill::<Shimmer>(
             ShaderFillId(1),
-            ProgramBodies::<Shimmer> {
-                wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return vec4<f32>(program_parameter(1u)); }",
-                reference: |&[_phase, alpha, _width, _height], _no_elements, _site| {
-                    Ok(WorkingPixel::new([f64::from(alpha); 4])?)
-                },
-            },
+            "fn run_program(local: vec2<f32>) -> vec4<f32> { return vec4<f32>(program_parameter(1u)); }",
             |_parameters_are_not_decoded, _size| Ok([0.0; 4]),
         )
-        .source_filter(
+        .source_filter::<Veil>(
             SourceFilterId(2),
-            ProgramBodies::<Veil> {
-                wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return program_input() * program_parameter(0u); }",
-                reference: |&[amount], _no_elements, site| {
-                    let input = site.input().channels();
-                    Ok(WorkingPixel::new(input.map(|channel| channel * f64::from(amount)))?)
-                },
-            },
+            "fn run_program(local: vec2<f32>) -> vec4<f32> { return program_input() * program_parameter(0u); }",
             |_parameters_are_not_decoded| Ok([0.0]),
         );
     app.window(Window::new("window", "test.app"), |_| {})?;

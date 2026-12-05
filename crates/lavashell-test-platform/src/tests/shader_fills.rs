@@ -5,11 +5,11 @@ use lavashell_core::effects::{ShaderFill, ShaderFillId};
 use lavashell_core::prelude::{Density, Dp, DpExt, Modifier, Rect, Size};
 use lavashell_core::shape::{Corners, RoundedRect};
 use lavashell_draw::{
-    OutputColorSpace, PixelExtent, Program, ProgramBodies, ProgramError, ProgramId, ReadsCoverage,
-    WorkingImage, WorkingPixel, narrow_f64_to_f32,
+    OutputColorSpace, PixelExtent, Program, ProgramError, ProgramId, ReadsCoverage, WorkingImage,
+    WorkingPixel, narrow_f64_to_f32,
 };
 use lavashell_draw_image::{EncodedImage, LargestImage};
-use lavashell_draw_reference::encode_png;
+use lavashell_draw_reference::{encode_png, register_reference_program};
 use lavashell_renderer::DrawFailures;
 use lavashell_runtime::run;
 use std::cell::RefCell;
@@ -81,22 +81,24 @@ fn an_app_run_on_the_test_platform_draws_its_shader_fill_through_the_program_it_
             );
         });
     })?
-    .shader_fill(
+    .shader_fill::<Wash>(
         WASH,
-        ProgramBodies::<Wash> {
-            wgsl: "fn run_program(local: vec2<f32>) -> vec4<f32> { return vec4<f32>(program_parameter(0u), program_parameter(1u), program_parameter(2u), program_parameter(3u)); }",
-            reference: |&color, _no_elements, _site| Ok(WorkingPixel::new(color.map(f64::from))?),
-        },
+        "fn run_program(local: vec2<f32>) -> vec4<f32> { return vec4<f32>(program_parameter(0u), program_parameter(1u), program_parameter(2u), program_parameter(3u)); }",
         decode_wash,
     )
     .frame_observer(move |report| {
         (observed.borrow_mut()).extend(report.submission.map(|shown| shown.draw_failures));
     });
     let script = HostScript::new(Density::ONE).record_until_rest(SIXTY_HERTZ);
+    let mut registered = crate::registered_store();
+    register_reference_program::<Wash>(&mut registered, |&color, _no_elements, _site| {
+        Ok(WorkingPixel::new(color.map(f64::from))?)
+    });
 
     let (ran, frames) = script.serve(|host| {
-        run::<TestPlatform<HostBackend>>(app, crate::registered_store(), |registered| {
-            ScriptedSetup { host, registered }
+        run::<TestPlatform<HostBackend>>(app, registered, |registered| ScriptedSetup {
+            host,
+            registered,
         })
     });
     ran?;

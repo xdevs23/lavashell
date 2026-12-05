@@ -2,7 +2,6 @@
 use crate::DrawError;
 use crate::color::{self, WorkingPixel};
 use crate::geometry::{PixelExtent, PixelRange};
-use crate::scalar::{ScalarError, whole_number_at_or_below};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkingImage {
@@ -79,28 +78,6 @@ impl WorkingImage {
     pub fn write_f16_texels(&self, texels: &mut [[u16; 4]]) -> Result<(), DrawError> {
         color::write_f16_texels(&self.pixels, texels)
     }
-
-    pub(crate) fn sample_linear(&self, x: f64, y: f64) -> Result<WorkingPixel, ScalarError> {
-        let (columns, rows) = (
-            linear_taps(x, self.extent.width())?,
-            linear_taps(y, self.extent.height())?,
-        );
-        let row = |y: u32| {
-            let [(left, left_weight), (right, right_weight)] = columns;
-            self.pixel(left, y) * left_weight + self.pixel(right, y) * right_weight
-        };
-        let [(top, top_weight), (bottom, bottom_weight)] = rows;
-        Ok(row(top) * top_weight + row(bottom) * bottom_weight)
-    }
-}
-
-fn linear_taps(position: f64, size: u32) -> Result<[(u32, f64); 2], ScalarError> {
-    let last = size - 1;
-    let centred = (position - 0.5).clamp(0.0, f64::from(last));
-    let low = whole_number_at_or_below(centred, last).ok_or(ScalarError::NotFinite(position))?;
-    let high = low.saturating_add(1).min(last);
-    let fraction = centred - f64::from(low);
-    Ok([(low, 1.0 - fraction), (high, fraction)])
 }
 
 #[cfg(test)]

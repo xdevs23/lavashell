@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{ContourField, ExactField, FieldMember, RoundedBox, UnionField};
+use super::{ContourField, FieldMember, RoundedBox, UnionField};
 use crate::DrawError;
 use crate::geometry::{CornerRadii, CornerRadius, RoundedRect};
 use crate::geometry::{PixelRect, VectorPoint};
@@ -322,12 +322,11 @@ fn a_union_skipping_members_too_far_to_blend_equals_the_fold_over_every_member()
 -> Result<(), DrawError> {
     for union in fields_compared()? {
         for point in points_across(&union) {
-            let every_member = ExactField::of_union(
-                union.first.exact(point),
-                union.rest.iter().map(|member| member.exact(point)),
-                union.blend,
-                RoundedBox::sharp(union.extent).exact(point),
-            );
+            let every_member = (union.rest.iter())
+                .fold(union.first.exact(point), |folded, member| {
+                    folded.smooth_union(member.exact(point), union.blend)
+                })
+                .farther(RoundedBox::sharp(union.extent).exact(point));
             assert_eq!(union.exact(point), every_member, "{point:?}");
         }
     }

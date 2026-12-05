@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{HostTarget, ReferenceBackend, ReferencePrecision};
+use crate::{
+    HostTarget, ReferenceBackend, ReferencePrecision, ReferencePrograms, register_reference_program,
+};
 use lavashell_draw::{
     BackdropBlur, BlurEdgeMode, CanvasBackend, DestinationBlur, DrawError, FrameDraft,
     FramePlanner, FrameSession, Group, ImageBrush, ImageHandle, ImageSampling, ImageSource,
     NonNegativeScalar, OutputColorSpace, Paint, PixelExtent, PixelRect, PositiveScalar, Program,
-    ProgramBodies, ProgramCall, ProgramId, ProgramLayer, ProgramRegisteredTwice, ReadsCoverage,
-    ReadsDestination, ReadsLayer, RoundedRect, ScalarError, UnitInterval, WorkingColor,
-    WorkingImage, WorkingPixel, register_program,
+    ProgramCall, ProgramId, ProgramRegisteredTwice, ReadsCoverage, ReadsDestination, ReadsLayer,
+    RoundedRect, ScalarError, UnitInterval, WorkingColor, WorkingImage, WorkingPixel,
 };
 use lavashell_store::Store;
 
@@ -75,54 +76,36 @@ enum ProgramTestFailure {
 
 const TINT: [f32; 4] = [0.125, 0.25, 0.375, 0.5];
 
-fn programs(register: impl FnOnce(&mut Store)) -> Result<ProgramLayer, ProgramRegisteredTwice> {
+fn programs(
+    register: impl FnOnce(&mut Store),
+) -> Result<ReferencePrograms, ProgramRegisteredTwice> {
     let mut registered = Store::default();
     register(&mut registered);
-    ProgramLayer::registered_in(&registered)
+    ReferencePrograms::registered_in(&registered)
 }
 
-fn registered_programs() -> Result<ProgramLayer, ProgramRegisteredTwice> {
+fn registered_programs() -> Result<ReferencePrograms, ProgramRegisteredTwice> {
     programs(|registered| {
-        register_program(
-            registered,
-            ProgramBodies::<Tint> {
-                wgsl: "",
-                reference: |base, additions, _| {
-                    Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| {
-                        let added: f64 = (additions.iter())
-                            .map(|addition| f64::from(addition[channel]))
-                            .sum();
-                        f64::from(base[channel]) + added
-                    }))?)
-                },
-            },
-        );
-        register_program(
-            registered,
-            ProgramBodies::<Gain> {
-                wgsl: "",
-                reference: |gains, _, site| Ok(WorkingPixel::new(gain(gains, site.input()))?),
-            },
-        );
-        register_program(
-            registered,
-            ProgramBodies::<LayerGain> {
-                wgsl: "",
-                reference: |gains, _, site| Ok(WorkingPixel::new(gain(gains, site.input()))?),
-            },
-        );
-        register_program(
-            registered,
-            ProgramBodies::<Blurred> {
-                wgsl: "",
-                reference: |(), _, site| Ok(site.input()),
-            },
-        );
+        register_reference_program::<Tint>(registered, |base, additions, _| {
+            Ok(WorkingPixel::new([0, 1, 2, 3].map(|channel| {
+                let added: f64 = (additions.iter())
+                    .map(|addition| f64::from(addition[channel]))
+                    .sum();
+                f64::from(base[channel]) + added
+            }))?)
+        });
+        register_reference_program::<Gain>(registered, |gains, _, site| {
+            Ok(WorkingPixel::new(gain(gains, site.input()))?)
+        });
+        register_reference_program::<LayerGain>(registered, |gains, _, site| {
+            Ok(WorkingPixel::new(gain(gains, site.input()))?)
+        });
+        register_reference_program::<Blurred>(registered, |(), _, site| Ok(site.input()));
     })
 }
 
 fn executed(
-    programs: ProgramLayer,
+    programs: ReferencePrograms,
     record: impl FnOnce(&mut FrameDraft<'_>),
 ) -> Result<WorkingImage, ProgramTestFailure> {
     let extent = PixelExtent::new(16, 16)?;
@@ -227,7 +210,7 @@ fn a_group_program_filters_the_layer_before_it_composites() -> Result<(), Progra
 #[test]
 fn a_program_that_is_not_registered_fails_the_frame() -> Result<(), ProgramTestFailure> {
     let region = RoundedRect::sharp(PixelRect::from_edges(2.0, 2.0, 6.0, 6.0)?);
-    let drawn = executed(ProgramLayer::default(), |draft| {
+    let drawn = executed(ReferencePrograms::default(), |draft| {
         draft.draw(|leaf| leaf.run_program(region, tint_call(&[])));
     });
     assert!(matches!(
@@ -329,7 +312,7 @@ fn a_decoded_image_draws_its_texels_into_its_destination() -> Result<(), Program
         source: PixelRect::from_edges(0.0, 0.0, 2.0, 1.0)?,
         destination: PixelRect::from_edges(4.0, 4.0, 8.0, 6.0)?,
     };
-    let image = executed(ProgramLayer::default(), |draft| {
+    let image = executed(ReferencePrograms::default(), |draft| {
         draft.draw(|leaf| leaf.draw_image(brush));
     })?;
     assert_eq!(channels(image.pixel(5, 5)), texels[0]);

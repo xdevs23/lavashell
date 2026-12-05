@@ -83,9 +83,8 @@ fn drawn_by_hand(brush: ImageBrush) -> Result<HostTarget, TestError> {
     let mut draft = session.begin(extent);
     draft.draw(|leaf| leaf.draw_image(brush));
     let mut target = HostTarget::new(extent, OutputColorSpace::WorkingRgba16F);
-    let _completed_frame_is_not_needed =
-        ReferenceBackend::with_programs(ReferencePrecision::ExactF64, ProgramLayer::default())
-            .evaluate_direct_oracle(&mut target, draft.finish_borrowed())?;
+    let _completed_frame_is_not_needed = ReferenceBackend::new(ReferencePrecision::ExactF64)
+        .evaluate_direct_oracle(&mut target, draft.finish_borrowed())?;
     Ok(target)
 }
 

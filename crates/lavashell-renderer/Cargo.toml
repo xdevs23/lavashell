@@ -32,6 +32,7 @@ num-traits.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+lavashell-draw-glass-reference.workspace = true
 lavashell-draw-reference.workspace = true
 lavashell-materials.workspace = true
 lavashell-test-fixtures.workspace = true
