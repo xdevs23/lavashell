@@ -4,8 +4,8 @@ use ash::vk;
 use lavashell_draw::{
     CanvasBackend, CompletedFrame, ExecutionPlan, OutputColorSpace, PixelExtent, WorkingImage,
 };
-use lavashell_draw_reference::{PixelBuffer, PixelStorage, Rgb10A2Pixel, from_f16_bits};
 use lavashell_draw_vulkan::VulkanDrawBackend;
+use lavashell_test_draw_reference::{PixelBuffer, PixelStorage, Rgb10A2Pixel, from_f16_bits};
 use lavashell_test_vulkan_readback::{
     ImageContents, ReadableImageRequest, ReadableTarget, Reader, TargetRest,
 };

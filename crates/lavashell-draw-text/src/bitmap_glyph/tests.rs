@@ -7,7 +7,7 @@ use lavashell_draw::{
     WorkingColor, WorkingPixel,
 };
 use lavashell_draw_image::ImageFileError;
-use lavashell_draw_reference::{PngWriteError, encode_png};
+use lavashell_test_draw_reference::{PngWriteError, encode_png};
 use lavashell_test_fixtures::bitmap_glyph_fonts::{
     BITMAP_GLYPH, CBDT_BEARINGS, ORIGIN_OFFSET, STRIKE_PPEM, UNITS_PER_EM, cbdt_font_file,
     four_by_two_bitmap, sbix_font_file,

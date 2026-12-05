@@ -9,9 +9,9 @@ use lavashell_draw::{
     WorkingPixel, narrow_f64_to_f32,
 };
 use lavashell_draw_image::{EncodedImage, LargestImage};
-use lavashell_draw_reference::{encode_png, register_reference_program};
 use lavashell_renderer::DrawFailures;
 use lavashell_runtime::run;
+use lavashell_test_draw_reference::{encode_png, register_reference_program};
 use std::cell::RefCell;
 use std::rc::Rc;
 

@@ -27,6 +27,6 @@ skrifa.workspace = true
 unicode-bidi.workspace = true
 
 [dev-dependencies]
-lavashell-draw-reference.workspace = true
+lavashell-test-draw-reference.workspace = true
 lavashell-test-fixtures.workspace = true
 thiserror.workspace = true

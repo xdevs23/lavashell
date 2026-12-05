@@ -8,8 +8,10 @@ use lavashell_draw::{
     ErasedProgramCall, NonNegativeScalar, PixelRange, PixelRect, PlacedProgramCall, PrimitiveOp,
     ShapeArena, UnitInterval, WorkingImage,
 };
-use lavashell_draw_reference_programs::{BoundProgram, ProgramPlacement, ReferenceBindingFailure};
 use lavashell_error_chain::erased_failure::ErasedFailure;
+use lavashell_test_draw_reference_programs::{
+    BoundProgram, ProgramPlacement, ReferenceBindingFailure,
+};
 
 impl Painter<'_> {
     pub(super) fn run_program(

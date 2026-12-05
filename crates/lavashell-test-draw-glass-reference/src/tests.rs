@@ -6,10 +6,10 @@ use lavashell_draw::{
     RoundedRect, WorkingImage, WorkingPixel,
 };
 use lavashell_draw_glass::{BoxUnion, Optics, RoundedLens, UnionLens};
-use lavashell_draw_reference_programs::{
+use lavashell_store::Store;
+use lavashell_test_draw_reference_programs::{
     BoundProgram, ProgramPlacement, ReferenceBindingFailure, ReferencePrograms,
 };
-use lavashell_store::Store;
 
 #[derive(Debug, thiserror::Error)]
 enum GlassTestFailure {

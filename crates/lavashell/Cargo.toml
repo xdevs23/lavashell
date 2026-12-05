@@ -54,7 +54,7 @@ lavashell-store.workspace = true
 lavashell-wayland.workspace = true
 
 [dev-dependencies]
-lavashell-draw-reference.workspace = true
+lavashell-test-draw-reference.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

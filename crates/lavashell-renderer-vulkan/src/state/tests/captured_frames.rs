@@ -6,8 +6,8 @@ use lavashell_draw::{
     CompletedFrame, DrawError as CanvasError, ExecutionPlan, OutputColorSpace, PixelExtent,
     SurfaceBackend, UntimedPasses, select_backend,
 };
-use lavashell_draw_reference::from_f16_bits;
 use lavashell_ids::SurfaceKey;
+use lavashell_test_draw_reference::from_f16_bits;
 use lavashell_test_vulkan_readback::{
     ImageContents, ReadableImageRequest, ReadableTarget, Reader, TargetRest,
 };

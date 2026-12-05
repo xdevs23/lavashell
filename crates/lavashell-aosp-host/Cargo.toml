@@ -30,8 +30,8 @@ thiserror.workspace = true
 
 [dev-dependencies]
 ash.workspace = true
-lavashell-draw-reference.workspace = true
 lavashell-runtime.workspace = true
+lavashell-test-draw-reference.workspace = true
 lavashell-test-fixtures.workspace = true
 lavashell-test-platform.workspace = true
 lavashell-test-platform-stand-ins.workspace = true

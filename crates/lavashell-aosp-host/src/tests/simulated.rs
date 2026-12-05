@@ -24,13 +24,13 @@ use lavashell_draw::{
     CanvasBackend, ExternalAlpha, ExternalColor, ImageHandle, OutputColorSpace, PixelExtent,
     select_backend,
 };
-use lavashell_draw_reference::{ExternalPixels, HostTarget};
 use lavashell_platform::{FrameOutcome, SurfaceContents};
 use lavashell_renderer::{
     BoundImport, CompletionStatus, DamageMode, FrameRequest, Painter, Sampling, SurfacePaint,
 };
 use lavashell_renderer_vulkan::{Error as RendererError, HeadlessPresentation, VulkanWindow};
 use lavashell_store::Store;
+use lavashell_test_draw_reference::{ExternalPixels, HostTarget};
 use lavashell_vulkan::{Instance, Window};
 pub(crate) use reader::{Buffer, Event as StreamEvent, Producer, Writing};
 use reader::{ImageReader, Queue};

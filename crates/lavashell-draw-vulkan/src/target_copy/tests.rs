@@ -10,7 +10,7 @@ use crate::test_device::DeviceTestFailure;
 use crate::texture_sets::TextureSets;
 use ash::vk;
 use lavashell_draw::{PixelExtent, PixelRange, ProgramLayer, WorkingPixel};
-use lavashell_draw_reference::to_f16_bits;
+use lavashell_test_draw_reference::to_f16_bits;
 use lavashell_test_vulkan::{
     DebugMessenger, open_test_device, open_test_device_reporting_render_area_tiles,
 };

@@ -8,9 +8,9 @@ use lavashell_draw::{
     RoundedRect, UnitInterval, VectorPoint, WorkingColor, WorkingPixel, register_program,
 };
 use lavashell_draw_glass::{BoxUnion, Optics, OutlineLens, RoundedLens, UnionLens};
-use lavashell_draw_reference::{ReferencePrograms, register_reference_program};
 use lavashell_enum_values::enum_with_values;
 use lavashell_store::Store;
+use lavashell_test_draw_reference::{ReferencePrograms, register_reference_program};
 use std::sync::Arc;
 
 enum_with_values! {
@@ -59,7 +59,7 @@ impl Program for Dim {
 fn program_registrations() -> Store {
     let mut registered = Store::default();
     lavashell_draw_glass::register::register(&mut registered);
-    lavashell_draw_glass_reference::register::register(&mut registered);
+    lavashell_test_draw_glass_reference::register::register(&mut registered);
     super::coverage_programs::register(&mut registered);
     register_program::<Displace>(
         &mut registered,

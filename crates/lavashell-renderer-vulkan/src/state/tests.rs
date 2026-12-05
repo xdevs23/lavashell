@@ -10,15 +10,15 @@ use lavashell_core::prelude::{
 };
 use lavashell_core::surface::SurfaceChange;
 use lavashell_draw::{CanvasBackend, OutputColorSpace, PathData, WorkingImage, WorkingPixel};
-use lavashell_draw_reference::{
-    ExternalPixels, HostTarget, ReferenceBackend, ReferencePrecision, WriteCounts,
-};
 use lavashell_ids::IdsExhausted;
 use lavashell_platform::{CommitOutcome, FrameOutcome, SurfaceAlpha};
 use lavashell_renderer::text::TextConfiguration;
 use lavashell_renderer::{
     FrameDevice, FrameRequest, PacketCaching, StreamFrames, SurfaceContents as PlannedContents,
     SurfacePaint, create_unregistered_fonts,
+};
+use lavashell_test_draw_reference::{
+    ExternalPixels, HostTarget, ReferenceBackend, ReferencePrecision, WriteCounts,
 };
 use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
 use lavashell_test_platform_stand_ins::NoControl;

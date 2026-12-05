@@ -3,9 +3,9 @@ use crate::{FrameInterval, RecordedFrame, RecordingPlatform};
 use lavashell_core::prelude::{Color, Density, DpExt, Modifier, Ui, constant};
 use lavashell_draw::{OutputColorSpace, WorkingImage};
 use lavashell_draw_image::{EncodedImage, ImageFileError, LargestImage};
-use lavashell_draw_reference::HostOutputEncoder;
 use lavashell_runtime::window::Window;
 use lavashell_runtime::{App, RunError, SetupError, run};
+use lavashell_test_draw_reference::HostOutputEncoder;
 use lavashell_test_platform::{Error, HostScript, PacedLinks, ScriptedSetup, registered_store};
 
 const BLUE: Color = Color::rgb(0x0030_6090);

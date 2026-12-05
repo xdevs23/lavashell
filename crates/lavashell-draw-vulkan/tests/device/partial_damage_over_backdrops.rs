@@ -12,7 +12,7 @@ use lavashell_draw::{
     ProgramCall, RoundedBox, RoundedRect, UnitInterval, WorkingColor,
 };
 use lavashell_draw_glass::{Optics, RoundedLens};
-use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
+use lavashell_test_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 
 #[derive(Clone, Copy, Debug)]
 struct Shown {

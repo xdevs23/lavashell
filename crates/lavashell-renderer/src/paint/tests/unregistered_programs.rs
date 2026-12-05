@@ -9,8 +9,8 @@ use crate::{Painter, StreamFrames, SurfaceFrame};
 use lavashell_core::prelude::*;
 use lavashell_core::units::{NonNegative, NonNegativeDp};
 use lavashell_draw::{CanvasBackend, ExecutionPlan, OutputColorSpace, PixelExtent};
-use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_store::Store;
+use lavashell_test_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
 use std::time::Duration;
 

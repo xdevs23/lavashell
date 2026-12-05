@@ -13,7 +13,7 @@ use lavashell_draw::{
     PathContour, PathData, PixelExtent, PositiveScalar, RoundedShadow, ShadowInterior, Stroke,
     StrokeCap, StrokeJoin, SweepDirection, UnitInterval, VectorPoint, WorkingColor,
 };
-use lavashell_draw_reference::{
+use lavashell_test_draw_reference::{
     HostTarget, PixelBuffer, PixelStorage, ReferenceBackend, ReferencePrecision, f16_channels,
 };
 use std::sync::Arc;

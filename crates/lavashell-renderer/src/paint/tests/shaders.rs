@@ -8,8 +8,8 @@ use lavashell_draw::{
     Program, ProgramError, ProgramId, ProgramRegisteredTwice, ReadsCoverage, ReadsLayer,
     WorkingPixel, narrow_f64_to_f32,
 };
-use lavashell_draw_reference::register_reference_program;
 use lavashell_store::Store;
+use lavashell_test_draw_reference::register_reference_program;
 
 struct Tint;
 

@@ -2,7 +2,7 @@
 use crate::lens::LensField;
 use lavashell_draw::{DrawError, VectorPoint, WorkingPixel};
 use lavashell_draw_glass::EncodedOptics;
-use lavashell_draw_reference_programs::ProgramSite;
+use lavashell_test_draw_reference_programs::ProgramSite;
 
 const LIGHT_DIRECTION: [f64; 2] = [-0.6, -0.8];
 const RIM_FALLOFF: f64 = 3.0;

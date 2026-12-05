@@ -5,7 +5,7 @@ use crate::lens::LensField;
 use crate::optics::refracted;
 use lavashell_draw::{DrawError, PixelRect, RoundedBox, WorkingPixel};
 use lavashell_draw_glass::{EncodedBox, UnionLensParameters};
-use lavashell_draw_reference_programs::ProgramSite;
+use lavashell_test_draw_reference_programs::ProgramSite;
 
 pub(crate) fn refract_through_box_union(
     parameters: &UnionLensParameters,

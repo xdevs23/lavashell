@@ -3,7 +3,7 @@ use super::*;
 use crate::test_surfaces::TestSurface;
 use lavashell_core::prelude::PixelImageError;
 use lavashell_draw::{OutputColorSpace, WorkingColor};
-use lavashell_draw_reference::{PngWriteError, encode_png};
+use lavashell_test_draw_reference::{PngWriteError, encode_png};
 
 #[derive(Debug, thiserror::Error)]
 enum TestError {

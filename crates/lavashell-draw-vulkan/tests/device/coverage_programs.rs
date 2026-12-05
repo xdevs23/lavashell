@@ -10,10 +10,10 @@ use lavashell_draw::{
     FrameSession, Group, LeafDraft, Paint, PixelExtent, Program, ProgramCall, ReadsCoverage,
     RoundedRect, UnitInterval, WorkingColor, WorkingImage, WorkingPixel, register_program,
 };
-use lavashell_draw_reference::{
+use lavashell_store::Store;
+use lavashell_test_draw_reference::{
     HostTarget, ReferenceBackend, ReferencePrecision, WriteCounts, register_reference_program,
 };
-use lavashell_store::Store;
 
 struct Ripples;
 

@@ -37,7 +37,7 @@ pub use external_pixels::ExternalPixels;
 pub use half_float::{f16_channels, from_f16_bits, to_f16_bits};
 pub use host_output_encoder::{HostOutputEncoder, encode_transfer, nearest_output_code};
 pub use host_target::HostTarget;
-pub use lavashell_draw_reference_programs::{
+pub use lavashell_test_draw_reference_programs::{
     BoundProgram, CoverageSite, ProgramPlacement, ProgramSite, ReferenceBindingFailure,
     ReferenceBody, ReferencePrograms, ReferenceReads, register_reference_program,
 };

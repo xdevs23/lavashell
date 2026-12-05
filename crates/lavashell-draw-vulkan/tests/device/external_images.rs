@@ -8,7 +8,7 @@ use lavashell_draw::{
     OutputColorSpace, PixelExtent, PixelRange, PixelRect, SampledTransfer, TransferFunction,
     WorkingImage, WorkingPixel,
 };
-use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
+use lavashell_test_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_test_vulkan::{ExternalEncoding, upload_external_image};
 use lavashell_vulkan::{BoundExternalImage, Device};
 use std::ops::RangeInclusive;

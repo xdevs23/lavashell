@@ -11,8 +11,8 @@ use lavashell_draw::{
     BackdropBlur, BlurEdgeMode, CanvasBackend, ExecutionPlan, FramePlanner, FrameSession,
     OutputColorSpace, Paint, PixelExtent, PixelRect, PositiveScalar, WorkingColor, WorkingImage,
 };
-use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_draw_vulkan::VulkanDrawBackend;
+use lavashell_test_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 use lavashell_test_vulkan_readback::{
     ImageContents, ReadableImageRequest, ReadableTarget, TargetRest,
 };

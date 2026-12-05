@@ -29,10 +29,10 @@ thiserror.workspace = true
 [dev-dependencies]
 lavashell-draw-fonts.workspace = true
 lavashell-draw-glass.workspace = true
-lavashell-draw-glass-reference.workspace = true
 lavashell-draw-image.workspace = true
-lavashell-draw-reference.workspace = true
 lavashell-draw-text.workspace = true
+lavashell-test-draw-glass-reference.workspace = true
+lavashell-test-draw-reference.workspace = true
 lavashell-test-fixtures.workspace = true
 lavashell-test-vulkan.workspace = true
 lavashell-test-vulkan-readback.workspace = true

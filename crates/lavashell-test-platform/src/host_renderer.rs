@@ -6,7 +6,6 @@ use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::{
     CanvasBackend, DrawError, OutputColorSpace, PathData, PixelExtent, WorkingImage, select_backend,
 };
-use lavashell_draw_reference::HostTarget;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
     Attach, Backend, CommitOutcome, Drawn, FrameOutcome, HeadlessRendererBackend, PresentFrame,
@@ -17,6 +16,7 @@ use lavashell_renderer::{
     DamageMode, FramePlanError, FrameRequest, Painter, StreamFrames, SurfacePaint,
 };
 use lavashell_store::{SelectionError, Store};
+use lavashell_test_draw_reference::HostTarget;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::convert::Infallible;

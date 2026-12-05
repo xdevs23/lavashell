@@ -22,14 +22,14 @@ lavashell-draw.workspace = true
 lavashell-draw-fonts.workspace = true
 lavashell-draw-fonts-fontconfig.workspace = true
 lavashell-draw-glass.workspace = true
-lavashell-draw-glass-reference.workspace = true
-lavashell-draw-reference.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
 lavashell-platform.workspace = true
 lavashell-renderer = { workspace = true, features = ["web-fonts"] }
 lavashell-runtime.workspace = true
 lavashell-store.workspace = true
+lavashell-test-draw-glass-reference.workspace = true
+lavashell-test-draw-reference.workspace = true
 thiserror.workspace = true
 
 [build-dependencies]

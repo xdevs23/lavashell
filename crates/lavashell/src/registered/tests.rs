@@ -8,11 +8,11 @@ use lavashell_draw::{
     AffineTransform, DrawError, ErasedProgramCall, ProgramCall, ProgramLayer,
     ProgramRegisteredTwice, WorkingPixel,
 };
-use lavashell_draw_reference::{
+use lavashell_renderer::{RecordedProgram, Shaders};
+use lavashell_test_draw_reference::{
     BoundProgram, ProgramPlacement, ReferenceBindingFailure, ReferenceBody, ReferencePrograms,
     register_reference_program,
 };
-use lavashell_renderer::{RecordedProgram, Shaders};
 
 #[derive(Debug, thiserror::Error)]
 enum ShaderTestFailure {

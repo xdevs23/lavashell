@@ -16,7 +16,7 @@
     "bevy": "crates/lavashell-bevy",
     "test-platform": "crates/lavashell-test-platform",
     "hosting-protocol": "crates/lavashell-hosting-protocol",
-    "draw": "crates/lavashell-draw-reference",
+    "draw": "crates/lavashell-test-draw-reference",
     "draw-vulkan": "crates/lavashell-draw-vulkan",
     "emulator-pane": "tools/surface-stream-round-trip",
     "recordings": "examples/recordings"

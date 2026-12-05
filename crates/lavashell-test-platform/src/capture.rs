@@ -5,8 +5,8 @@ use lavashell_actor::{Merge, MergeEffect, Sender};
 use lavashell_core::frame::{FrameTime, ThreadCpuClockError, ThreadCpuStamp};
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::{OutputColorSpace, WorkingImage};
-use lavashell_draw_reference::encode_png;
 use lavashell_platform::{FrameOutcome, PresentFrame, SurfaceControl};
+use lavashell_test_draw_reference::encode_png;
 use std::sync::Arc;
 use std::time::Duration;
 

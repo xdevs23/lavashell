@@ -14,7 +14,7 @@ use lavashell_draw::{
     WorkingColor,
 };
 use lavashell_draw_glass::{Optics, RoundedLens};
-use lavashell_draw_reference::WriteCounts;
+use lavashell_test_draw_reference::WriteCounts;
 use std::sync::Arc;
 
 const MINUTES: [u32; 3] = [22, 23, 24];

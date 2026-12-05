@@ -33,13 +33,13 @@ use lavashell_draw::{
     FrameSession, OutputColorSpace, PixelExtent, PixelRect, ProgramRegisteredTwice, RoundedRect,
     ScalarError, SurfaceBackend, WorkingColor, WorkingImage, select_backend,
 };
-use lavashell_draw_reference::{
-    HostTarget, PixelBuffer, ReferenceBackend, ReferencePrecision, WriteCounts,
-};
 use lavashell_draw_vulkan::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
 use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::enum_with_values;
 use lavashell_store::{SelectionError, Store};
+use lavashell_test_draw_reference::{
+    HostTarget, PixelBuffer, ReferenceBackend, ReferencePrecision, WriteCounts,
+};
 use lavashell_test_vulkan::{
     DebugMessenger, TestDeviceError, open_test_device, open_test_device_reporting_render_area_tiles,
 };
@@ -79,7 +79,7 @@ enum VulkanTestFailure {
     #[error(transparent)]
     Readback(#[from] lavashell_test_vulkan_readback::ReadbackError),
     #[error(transparent)]
-    Pixels(#[from] lavashell_draw_reference::PixelBufferError),
+    Pixels(#[from] lavashell_test_draw_reference::PixelBufferError),
     #[error("the test reads no pixels from a target of the format {0:?}")]
     NoOutputFormat(lavashell_vulkan::ColorFormat),
     #[error("the pixels read from the working target are not half floats")]
@@ -109,7 +109,7 @@ enum VulkanTestFailure {
     #[error(transparent)]
     Image(#[from] lavashell_draw_image::ImageFileError),
     #[error(transparent)]
-    WritePng(#[from] lavashell_draw_reference::PngWriteError),
+    WritePng(#[from] lavashell_test_draw_reference::PngWriteError),
 }
 
 enum_with_values! {
@@ -246,7 +246,7 @@ fn offered(device: Arc<Device>) -> Store {
 
 fn registered() -> Store {
     let mut store = Store::default();
-    lavashell_draw_reference::register::register(&mut store);
+    lavashell_test_draw_reference::register::register(&mut store);
     lavashell_draw_vulkan::register::register(&mut store);
     store
 }
@@ -460,7 +460,7 @@ fn store_selects_reference_for_a_host_target_while_a_device_is_offered()
             select_backend::<dyn CanvasBackend<HostTarget>>(&registered(), &offered(device))?;
         assert_eq!(
             selected.name,
-            lavashell_draw_reference::REFERENCE_BACKEND_NAME
+            lavashell_test_draw_reference::REFERENCE_BACKEND_NAME
         );
         Ok(())
     })
@@ -473,7 +473,7 @@ fn store_selects_reference_when_the_machine_does_not_offer_a_device()
         select_backend::<dyn CanvasBackend<HostTarget>>(&registered(), &Store::default())?;
     assert_eq!(
         selected.name,
-        lavashell_draw_reference::REFERENCE_BACKEND_NAME
+        lavashell_test_draw_reference::REFERENCE_BACKEND_NAME
     );
     Ok(())
 }

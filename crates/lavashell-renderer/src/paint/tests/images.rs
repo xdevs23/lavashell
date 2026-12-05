@@ -7,7 +7,7 @@ use lavashell_draw::{
     PixelRect, WorkingColor, WorkingImage,
 };
 use lavashell_draw_image::{EncodedImage, LargestImage};
-use lavashell_draw_reference::{PngWriteError, encode_png};
+use lavashell_test_draw_reference::{PngWriteError, encode_png};
 
 const SIDE: u32 = 72;
 const BLUE: [u8; 3] = [48, 96, 144];

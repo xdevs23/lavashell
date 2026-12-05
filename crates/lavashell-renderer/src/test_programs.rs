@@ -5,8 +5,8 @@ use lavashell_core::units::NonNegativeDp;
 use lavashell_draw::{
     Program, ProgramError, ProgramId, ReadsLayer, WorkingPixel, register_program,
 };
-use lavashell_draw_reference::register_reference_program;
 use lavashell_store::Store;
+use lavashell_test_draw_reference::register_reference_program;
 
 pub const DIMMED: SourceFilterId = SourceFilterId(5);
 

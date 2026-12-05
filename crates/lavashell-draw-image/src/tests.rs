@@ -4,7 +4,7 @@ use lavashell_draw::{
     ColorPrimaries, DrawError, LinearRec2020, OutputColorSpace, PixelExtent, ScalarError,
     TransferFunction, UnitInterval, WorkingColor, WorkingImage, WorkingPixel,
 };
-use lavashell_draw_reference::{HostOutputEncoder, PngWriteError, encode_png};
+use lavashell_test_draw_reference::{HostOutputEncoder, PngWriteError, encode_png};
 use png::{BitDepth, ColorType};
 
 const SOLID_JPEG: &[u8] = include_bytes!("tests/solid.jpg");

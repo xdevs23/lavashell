@@ -4,7 +4,7 @@ use crate::lens::LensField;
 use crate::optics::refracted;
 use lavashell_draw::{DrawError, WorkingPixel};
 use lavashell_draw_glass::RoundedLensParameters;
-use lavashell_draw_reference_programs::ProgramSite;
+use lavashell_test_draw_reference_programs::ProgramSite;
 
 pub(crate) fn refract_through_rounded_box(
     parameters: &RoundedLensParameters,

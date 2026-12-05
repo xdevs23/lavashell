@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 [package]
-name = "lavashell-draw-reference"
+name = "lavashell-test-draw-reference-programs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,15 +16,8 @@ workspace = true
 doctest = false
 
 [dependencies]
-half.workspace = true
+bytemuck.workspace = true
 lavashell-draw.workspace = true
-lavashell-draw-reference-programs.workspace = true
 lavashell-error-chain.workspace = true
-lavashell-ids.workspace = true
 lavashell-store.workspace = true
-libm.workspace = true
-png.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
-moxcms.workspace = true

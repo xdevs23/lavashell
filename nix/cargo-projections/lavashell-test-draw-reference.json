@@ -146,33 +146,6 @@
         ]
       },
       {
-        "name": "lavashell-draw-reference",
-        "version": "0.1.0",
-        "dependencies": [
-          "half",
-          "lavashell-draw",
-          "lavashell-draw-reference-programs",
-          "lavashell-error-chain",
-          "lavashell-ids",
-          "lavashell-store",
-          "libm",
-          "moxcms",
-          "png",
-          "thiserror"
-        ]
-      },
-      {
-        "name": "lavashell-draw-reference-programs",
-        "version": "0.1.0",
-        "dependencies": [
-          "bytemuck",
-          "lavashell-draw",
-          "lavashell-error-chain",
-          "lavashell-store",
-          "thiserror"
-        ]
-      },
-      {
         "name": "lavashell-enum-values",
         "version": "0.1.0"
       },
@@ -195,6 +168,33 @@
         "version": "0.1.0",
         "dependencies": [
           "lavashell-error-chain"
+        ]
+      },
+      {
+        "name": "lavashell-test-draw-reference",
+        "version": "0.1.0",
+        "dependencies": [
+          "half",
+          "lavashell-draw",
+          "lavashell-error-chain",
+          "lavashell-ids",
+          "lavashell-store",
+          "lavashell-test-draw-reference-programs",
+          "libm",
+          "moxcms",
+          "png",
+          "thiserror"
+        ]
+      },
+      {
+        "name": "lavashell-test-draw-reference-programs",
+        "version": "0.1.0",
+        "dependencies": [
+          "bytemuck",
+          "lavashell-draw",
+          "lavashell-error-chain",
+          "lavashell-store",
+          "thiserror"
         ]
       },
       {
@@ -426,7 +426,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "940d2b1a77b95d30b7d84d5babde1fc00d30c8d22a6fc7020553a3be4b66c9d0"
+      "registry": "e625a7f3bee7e02dbabc98ac1e189339f779380e56d5ae3664a192944353c5e2"
     }
   }
 }

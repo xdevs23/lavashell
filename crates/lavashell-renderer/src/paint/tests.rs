@@ -13,10 +13,10 @@ use lavashell_core::scene::tree::{Change, Content, GroupValues, Node, Packet, Sc
 use lavashell_core::shape::{Corners, RoundedRect as SceneRoundedRect};
 use lavashell_core::view::frame_into;
 use lavashell_draw::{CanvasBackend, OutputColorSpace, WorkingPixel};
-use lavashell_draw_reference::{
+use lavashell_ids::IdsExhausted;
+use lavashell_test_draw_reference::{
     HostTarget, ReferenceBackend, ReferencePrecision, ReferencePrograms,
 };
-use lavashell_ids::IdsExhausted;
 use lavashell_test_fixtures::insert;
 use lavashell_test_fixtures::{NoText, WithoutFailures, issued_surface_id, show_all};
 use std::rc::Rc;
@@ -180,7 +180,7 @@ fn painted(tree: &SceneTree) -> Result<Screen, TestError> {
 
 fn register_glass(registered: &mut Store) {
     lavashell_draw_glass::register::register(registered);
-    lavashell_draw_glass_reference::register::register(registered);
+    lavashell_test_draw_glass_reference::register::register(registered);
 }
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {

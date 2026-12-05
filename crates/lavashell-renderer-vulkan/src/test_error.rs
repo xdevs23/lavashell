@@ -52,7 +52,7 @@ pub(crate) enum TestError {
     #[error(transparent)]
     ForeignProducer(#[from] lavashell_test_vulkan::ForeignProducerError),
     #[error(transparent)]
-    WritePng(#[from] lavashell_draw_reference::PngWriteError),
+    WritePng(#[from] lavashell_test_draw_reference::PngWriteError),
     #[error(transparent)]
     Number(#[from] NumberError),
     #[error("a number does not fit in the integer type")]

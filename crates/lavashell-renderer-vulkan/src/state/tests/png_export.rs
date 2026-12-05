@@ -4,7 +4,7 @@ use super::*;
 use lavashell_core::prelude::Image;
 use lavashell_draw::{OutputColorSpace, PixelExtent, WorkingColor, WorkingImage, WorkingPixel};
 use lavashell_draw_image::{EncodedImage, LargestImage};
-use lavashell_draw_reference::{HostOutputEncoder, encode_png};
+use lavashell_test_draw_reference::{HostOutputEncoder, encode_png};
 
 const IMAGE_SIDE: u32 = 8;
 const IMAGE_COLOR: [u8; 3] = [48, 96, 144];

@@ -8,7 +8,7 @@ use lavashell_draw::{
     PathData, PixelExtent, VectorPoint, WorkingImage,
 };
 use lavashell_draw_fonts::FaceStyle;
-use lavashell_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
+use lavashell_test_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
 use skrifa::GlyphId;
 use skrifa::font::Font;
 use skrifa::font::glyph::color::{Brush, Color, ColorStop, CompositeMode, Extend, PaintSink};

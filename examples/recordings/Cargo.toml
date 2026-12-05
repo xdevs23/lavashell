@@ -33,7 +33,7 @@ thiserror.workspace = true
 [dev-dependencies]
 lavashell-draw.workspace = true
 lavashell-draw-image.workspace = true
-lavashell-draw-reference.workspace = true
 lavashell-ids.workspace = true
+lavashell-test-draw-reference.workspace = true
 lavashell-test-fixtures.workspace = true
 png.workspace = true

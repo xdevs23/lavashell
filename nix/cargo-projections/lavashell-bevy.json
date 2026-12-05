@@ -2348,55 +2348,16 @@
         ]
       },
       {
-        "name": "lavashell-draw-glass-reference",
-        "version": "0.1.0",
-        "dependencies": [
-          "lavashell-draw",
-          "lavashell-draw-glass",
-          "lavashell-draw-reference-programs",
-          "lavashell-store",
-          "libm",
-          "thiserror 2.0.21"
-        ]
-      },
-      {
         "name": "lavashell-draw-image",
         "version": "0.1.0",
         "dependencies": [
           "kamadak-exif",
           "lavashell-draw",
-          "lavashell-draw-reference",
+          "lavashell-test-draw-reference",
           "moxcms",
           "png",
           "thiserror 2.0.21",
           "zune-jpeg"
-        ]
-      },
-      {
-        "name": "lavashell-draw-reference",
-        "version": "0.1.0",
-        "dependencies": [
-          "half",
-          "lavashell-draw",
-          "lavashell-draw-reference-programs",
-          "lavashell-error-chain",
-          "lavashell-ids",
-          "lavashell-store",
-          "libm",
-          "moxcms",
-          "png",
-          "thiserror 2.0.21"
-        ]
-      },
-      {
-        "name": "lavashell-draw-reference-programs",
-        "version": "0.1.0",
-        "dependencies": [
-          "bytemuck",
-          "lavashell-draw",
-          "lavashell-error-chain",
-          "lavashell-store",
-          "thiserror 2.0.21"
         ]
       },
       {
@@ -2409,8 +2370,8 @@
           "lavashell-draw",
           "lavashell-draw-fonts",
           "lavashell-draw-image",
-          "lavashell-draw-reference",
           "lavashell-error-chain",
+          "lavashell-test-draw-reference",
           "lavashell-test-fixtures",
           "skrifa",
           "thiserror 2.0.21",
@@ -2427,14 +2388,14 @@
           "lavashell-draw",
           "lavashell-draw-fonts",
           "lavashell-draw-glass",
-          "lavashell-draw-glass-reference",
           "lavashell-draw-image",
-          "lavashell-draw-reference",
           "lavashell-draw-text",
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-store",
+          "lavashell-test-draw-glass-reference",
+          "lavashell-test-draw-reference",
           "lavashell-test-fixtures",
           "lavashell-test-vulkan",
           "lavashell-test-vulkan-readback",
@@ -2513,9 +2474,7 @@
           "lavashell-draw-fonts",
           "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-glass",
-          "lavashell-draw-glass-reference",
           "lavashell-draw-image",
-          "lavashell-draw-reference",
           "lavashell-draw-text",
           "lavashell-effect-quality",
           "lavashell-enum-values",
@@ -2523,6 +2482,8 @@
           "lavashell-ids",
           "lavashell-materials",
           "lavashell-store",
+          "lavashell-test-draw-glass-reference",
+          "lavashell-test-draw-reference",
           "lavashell-test-fixtures",
           "log",
           "num-traits",
@@ -2538,7 +2499,6 @@
           "lavashell-core",
           "lavashell-draw",
           "lavashell-draw-image",
-          "lavashell-draw-reference",
           "lavashell-draw-vulkan",
           "lavashell-effect-quality",
           "lavashell-enum-values",
@@ -2547,6 +2507,7 @@
           "lavashell-platform",
           "lavashell-renderer",
           "lavashell-store",
+          "lavashell-test-draw-reference",
           "lavashell-test-fixtures",
           "lavashell-test-platform-stand-ins",
           "lavashell-test-vulkan",
@@ -2598,6 +2559,45 @@
         "dependencies": [
           "ash",
           "log",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-test-draw-glass-reference",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-draw",
+          "lavashell-draw-glass",
+          "lavashell-store",
+          "lavashell-test-draw-reference-programs",
+          "libm",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-test-draw-reference",
+        "version": "0.1.0",
+        "dependencies": [
+          "half",
+          "lavashell-draw",
+          "lavashell-error-chain",
+          "lavashell-ids",
+          "lavashell-store",
+          "lavashell-test-draw-reference-programs",
+          "libm",
+          "moxcms",
+          "png",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-test-draw-reference-programs",
+        "version": "0.1.0",
+        "dependencies": [
+          "bytemuck",
+          "lavashell-draw",
+          "lavashell-error-chain",
+          "lavashell-store",
           "thiserror 2.0.21"
         ]
       },

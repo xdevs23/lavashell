@@ -14,9 +14,9 @@ use lavashell_draw::{
     PositiveScalar, ProgramLayer, RoundedRect, RoundedShadow, RunGlyph, ShadowInterior,
     UnitInterval, VectorPoint, WorkingColor, WorkingImage, WorkingPixel,
 };
-use lavashell_draw_reference::from_f16_bits;
 use lavashell_enum_values::FlagSet;
 use lavashell_error_chain::erased_failure::ErasedFailure;
+use lavashell_test_draw_reference::from_f16_bits;
 use lavashell_test_vulkan_readback::{ImageContents, ReadableImageRequest, Reader, TargetRest};
 use lavashell_vulkan::{PipelineCache, RenderTarget};
 use std::num::NonZeroU64;

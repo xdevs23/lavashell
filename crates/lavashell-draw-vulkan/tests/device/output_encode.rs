@@ -8,7 +8,7 @@ use lavashell_draw::{
     CanvasBackend, ExecutionPlan, FramePlanner, FrameSceneRef, FrameSession, LinearRec2020,
     OutputColorSpace, Paint, PixelExtent, PixelRect, UnitInterval, WorkingColor,
 };
-use lavashell_draw_reference::{
+use lavashell_test_draw_reference::{
     HostOutputEncoder, PixelBuffer, PixelStorage, ReferencePrecision, f16_channels,
 };
 use lavashell_vulkan::ColorFormat;

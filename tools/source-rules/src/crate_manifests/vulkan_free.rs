@@ -33,7 +33,7 @@ const VULKAN_FREE_CRATES: [(&str, VulkanFreeTargets); 16] = [
     ("lavashell-draw", VulkanFreeTargets::LibraryAndTests),
     ("lavashell-draw-glass", VulkanFreeTargets::LibraryAndTests),
     (
-        "lavashell-draw-reference",
+        "lavashell-test-draw-reference",
         VulkanFreeTargets::LibraryAndTests,
     ),
     ("lavashell-draw-text", VulkanFreeTargets::LibraryAndTests),
