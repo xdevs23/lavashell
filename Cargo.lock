@@ -2899,13 +2899,35 @@ name = "lavashell-aosp"
 version = "0.1.0"
 dependencies = [
  "ash",
- "icu_locale_core",
  "jni",
+ "lavashell-aosp-host",
+ "lavashell-core",
+ "lavashell-draw",
+ "lavashell-draw-fonts",
+ "lavashell-error-chain",
+ "lavashell-platform",
+ "lavashell-renderer",
+ "lavashell-renderer-vulkan",
+ "lavashell-store",
+ "lavashell-vulkan",
+ "log",
+ "ndk",
+ "ndk-sys",
+ "num-traits",
+ "rustix",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lavashell-aosp-host"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "icu_locale_core",
  "lavashell-actor",
  "lavashell-core",
  "lavashell-draw",
  "lavashell-draw-fonts",
- "lavashell-draw-fonts-fontconfig",
  "lavashell-draw-reference",
  "lavashell-error-chain",
  "lavashell-ids",
@@ -2915,11 +2937,9 @@ dependencies = [
  "lavashell-runtime",
  "lavashell-store",
  "lavashell-test-fixtures",
+ "lavashell-test-platform",
  "lavashell-vulkan",
  "log",
- "ndk",
- "ndk-sys",
- "num-traits",
  "rustix",
  "thiserror 2.0.21",
 ]

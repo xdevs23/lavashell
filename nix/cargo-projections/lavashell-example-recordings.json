@@ -1410,13 +1410,35 @@
         "version": "0.1.0",
         "dependencies": [
           "ash",
-          "icu_locale_core",
           "jni",
+          "lavashell-aosp-host",
+          "lavashell-core",
+          "lavashell-draw",
+          "lavashell-draw-fonts",
+          "lavashell-error-chain",
+          "lavashell-platform",
+          "lavashell-renderer",
+          "lavashell-renderer-vulkan",
+          "lavashell-store",
+          "lavashell-vulkan",
+          "log",
+          "ndk",
+          "ndk-sys",
+          "num-traits",
+          "rustix",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-aosp-host",
+        "version": "0.1.0",
+        "dependencies": [
+          "ash",
+          "icu_locale_core",
           "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",
           "lavashell-draw-fonts",
-          "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-reference",
           "lavashell-error-chain",
           "lavashell-ids",
@@ -1426,11 +1448,9 @@
           "lavashell-runtime",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-platform",
           "lavashell-vulkan",
           "log",
-          "ndk",
-          "ndk-sys",
-          "num-traits",
           "rustix",
           "thiserror 2.0.21"
         ]
@@ -3702,7 +3722,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "engine": "eff1b18f15e57346ece061bf7816399fb2c78661498e87885a1108a6e61ba7ae"
+      "engine": "e9b7cab594a39470debcaf60352e899fb0c674d58a7be9b81c07092a0c95ff7e"
     }
   },
   "engineLock": {
@@ -3945,7 +3965,6 @@
           "lavashell-music-player",
           "lavashell-on-screen-keyboard",
           "lavashell-taskbar",
-          "lavashell-test-platform",
           "png",
           "thiserror"
         ]
@@ -3985,13 +4004,6 @@
         "dependencies": [
           "clap",
           "lavashell-example-recordings",
-          "thiserror"
-        ]
-      },
-      {
-        "name": "lavashell-test-platform",
-        "version": "0.0.0",
-        "dependencies": [
           "thiserror"
         ]
       },

@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[package]
+name = "lavashell-aosp-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+icu_locale_core.workspace = true
+lavashell-actor.workspace = true
+lavashell-core.workspace = true
+lavashell-draw.workspace = true
+lavashell-draw-fonts.workspace = true
+lavashell-error-chain.workspace = true
+lavashell-ids.workspace = true
+lavashell-platform.workspace = true
+lavashell-renderer.workspace = true
+lavashell-renderer-vulkan.workspace = true
+lavashell-store.workspace = true
+log.workspace = true
+rustix = { workspace = true, features = ["event", "time"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+ash.workspace = true
+lavashell-draw-reference.workspace = true
+lavashell-platform = { workspace = true, features = ["test-support"] }
+lavashell-runtime.workspace = true
+lavashell-test-fixtures.workspace = true
+lavashell-test-platform.workspace = true
+lavashell-vulkan.workspace = true
+rustix = { workspace = true, features = ["event", "pipe", "time"] }

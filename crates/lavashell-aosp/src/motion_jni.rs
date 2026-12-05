@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::JavaObjectError;
-use crate::input::{
-    HistoricalPositions, Motion, MotionEvent, MouseAction, MousePosition, PixelPosition,
-    TouchAction, TouchPointer, TouchPositions,
-};
 use crate::java_object_error::ensure_no_exception;
 use jni::objects::JObject;
 use jni::{Env, JValueOwned, jni_sig, jni_str};
+use lavashell_aosp_host::{
+    HistoricalPositions, MotionEvent, MouseAction, MousePosition, PixelPosition, TouchAction,
+    TouchPointer, TouchPositions, mouse_motion,
+};
 use lavashell_core::ui::{PointerButton, PointerKind};
 use lavashell_core::units::Px;
 use lavashell_core::view::InputTime;
@@ -44,7 +44,7 @@ pub fn motion_event_of(
     let motion = match kind_of_tool(changed.tool_type()) {
         PointerKind::Mouse => {
             let action = mouse_action(env, event, native, changed)?;
-            action.map(|action| MotionEvent(Motion::Mouse(action)))
+            action.map(mouse_motion)
         }
         PointerKind::Finger | PointerKind::Pen => {
             let seat = i64::from(native.device_id());

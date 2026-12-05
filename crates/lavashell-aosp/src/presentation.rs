@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::hardware_buffer::HardwareBufferMemory;
-use crate::native_window::NativeWindow;
-use crate::streams::AospStreams;
 use ash::khr::android_surface;
 use ash::vk;
 use lavashell_renderer_vulkan::vulkan::FOREIGN_IMPORT_EXTENSIONS;
-use lavashell_renderer_vulkan::{PresentationBackend, VulkanBackend, VulkanWindow};
+use lavashell_renderer_vulkan::{PresentationBackend, VulkanWindow};
 use lavashell_vulkan::{
     DeviceFeatureRequests, ExtensionSet, ForeignMemory, Instance, PhysicalDevice,
     RequestableFeature, Window,
 };
+use ndk::native_window::NativeWindow;
 use std::ffi::CStr;
 use std::sync::Arc;
-
-pub(crate) type AospBackend = VulkanBackend<AospPresentation, AospStreams>;
 
 pub struct AospPresentation;
 
@@ -50,10 +47,10 @@ impl PresentationBackend for AospPresentation {
     }
 }
 
-struct AospWindow(ndk::native_window::NativeWindow);
+struct AospWindow(NativeWindow);
 
 pub(crate) fn vulkan_window(window: &NativeWindow) -> VulkanWindow {
-    Arc::new(AospWindow(window.window.clone()))
+    Arc::new(AospWindow(window.clone()))
 }
 
 // SAFETY: A `Surface` destroys the handle that `create_surface` returns and cannot check it, so the trait is unsafe.

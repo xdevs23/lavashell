@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::host_jni::{bool_of, int_of, object_of, static_int_of};
-use crate::theme_fonts::{
-    AppearanceFont, DrawnStyle, ProbeStyle, TextAppearance, ThemeFontProbe, ThemedFamilies,
-    face_file, read_themed_families,
-};
 use jni::objects::{
     JByteArray, JByteBuffer, JCharArray, JIntArray, JObject, JObjectArray, JString,
 };
@@ -12,6 +8,10 @@ use jni::signature::MethodSignature;
 use jni::strings::JNIStr;
 use jni::sys::jint;
 use jni::{Env, JValue, JValueOwned, jni_sig, jni_str};
+use lavashell_aosp_host::{
+    AppearanceFont, DrawnStyle, ProbeStyle, TextAppearance, ThemeFontProbe, ThemedFamilies,
+    face_file, read_themed_families,
+};
 use lavashell_core::scene::FontWeight;
 use lavashell_draw_fonts::{AxisSetting, AxisTag, FaceBytes, FaceData, FaceFile, Slope};
 use lavashell_error_chain::message_chain;

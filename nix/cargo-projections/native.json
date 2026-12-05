@@ -1389,13 +1389,35 @@
         "version": "0.1.0",
         "dependencies": [
           "ash",
-          "icu_locale_core",
           "jni",
+          "lavashell-aosp-host",
+          "lavashell-core",
+          "lavashell-draw",
+          "lavashell-draw-fonts",
+          "lavashell-error-chain",
+          "lavashell-platform",
+          "lavashell-renderer",
+          "lavashell-renderer-vulkan",
+          "lavashell-store",
+          "lavashell-vulkan",
+          "log",
+          "ndk",
+          "ndk-sys",
+          "num-traits",
+          "rustix",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-aosp-host",
+        "version": "0.1.0",
+        "dependencies": [
+          "ash",
+          "icu_locale_core",
           "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",
           "lavashell-draw-fonts",
-          "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-reference",
           "lavashell-error-chain",
           "lavashell-ids",
@@ -1405,11 +1427,9 @@
           "lavashell-runtime",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "lavashell-test-platform",
           "lavashell-vulkan",
           "log",
-          "ndk",
-          "ndk-sys",
-          "num-traits",
           "rustix",
           "thiserror 2.0.21"
         ]
@@ -1956,6 +1976,29 @@
           "tempfile",
           "thiserror 2.0.21",
           "zbus"
+        ]
+      },
+      {
+        "name": "lavashell-test-platform",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-actor",
+          "lavashell-build-script",
+          "lavashell-core",
+          "lavashell-draw",
+          "lavashell-draw-fonts",
+          "lavashell-draw-fonts-fontconfig",
+          "lavashell-draw-glass",
+          "lavashell-draw-image",
+          "lavashell-draw-reference",
+          "lavashell-error-chain",
+          "lavashell-ids",
+          "lavashell-platform",
+          "lavashell-renderer",
+          "lavashell-runtime",
+          "lavashell-store",
+          "lavashell-test-fixtures",
+          "thiserror 2.0.21"
         ]
       },
       {
@@ -3561,7 +3604,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "c80b77788c213f87370c7b8d5b9687a40ad0fdb3596b21e66c4813a946528aef"
+      "registry": "891b71e866e486bd995eae92293ff0bc4b46b007ed537fc822e141b7fd0eed86"
     }
   }
 }

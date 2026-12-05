@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::JavaObjectError;
-use crate::animator_scale::AnimatorScaleReading;
-use crate::gestures::GestureReading;
 use crate::java_object_error::ensure_no_exception;
-use crate::layout_direction::LayoutDirectionReading;
-use crate::output::{DisplayReading, HostDisplay};
-use crate::settings::{ConfigurationReading, HostConfiguration};
-use crate::system_colors::SystemColorsReading;
 use crate::theme_fonts_jni::themed_families_of;
 use jni::objects::{JObject, JString};
 use jni::signature::MethodSignature;
 use jni::strings::JNIStr;
 use jni::sys::{jboolean, jfloat, jint};
 use jni::{Env, JValue, JValueOwned, jni_sig, jni_str};
+use lavashell_aosp_host::AnimatorScaleReading;
+use lavashell_aosp_host::GestureReading;
+use lavashell_aosp_host::LayoutDirectionReading;
+use lavashell_aosp_host::SystemColorsReading;
+use lavashell_aosp_host::{ConfigurationReading, HostConfiguration};
+use lavashell_aosp_host::{DisplayReading, HostDisplay};
 use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::units::{Dp, Px, RefreshRate, Sp};
 use std::path::PathBuf;
@@ -35,6 +35,7 @@ pub fn display_of(
 ) -> Result<HostDisplay, JavaObjectError> {
     ensure_no_exception(env)?;
     HostDisplay::try_from(read_display(env, context).map_err(JavaObjectError::ReadDisplay)?)
+        .map_err(JavaObjectError::ConvertDensity)
 }
 
 pub fn configuration_of(

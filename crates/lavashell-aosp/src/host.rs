@@ -1,319 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
-pub(crate) mod added_screens;
-mod display_frame_delivery;
-mod error;
-mod frame_times;
-pub(crate) mod host_window;
-pub(crate) mod monotonic_clock;
-mod screen;
-pub(crate) mod screens;
-pub(crate) mod served_screen;
-mod surface_in_window;
-mod watches;
-pub(crate) mod window_timing;
-
-pub(crate) use display_frame_delivery::DisplayFrameDelivery;
-pub use error::{AospError, AospHostError};
-pub use screen::HostScreen;
-pub(crate) use screen::ScreenMessage;
-pub use watches::WatchError;
-
-use crate::display_frame_requests::DisplayFrameRequests;
-#[cfg(target_os = "android")]
-use crate::display_frames::DisplayFrames;
-use crate::drawn_families::DrawnFamilies;
-use crate::input::{InputSerials, MotionEvent, TouchSeats};
-use crate::native_window::{NativeWindow, Presentation};
-use crate::output::HostDisplay;
-use crate::platform::AospBackend;
-use crate::presentation_timing::PresentationTiming;
-use crate::settings::{
-    HostConfiguration, report_animation_speed, report_configuration, report_start,
+use crate::ndk_api::Ndk;
+use lavashell_aosp_host::{
+    AospHostError, HostConfiguration, HostDisplay, PresentationTiming, RunEnded,
 };
-use crate::streams::AospStreams;
-use added_screens::AddedScreens;
-use frame_times::FrameTimes;
-use lavashell_actor::{Clock, Closed, SteppedClock, lock_ignoring_poison, lock_unpoisoned};
 use lavashell_core::platform::AnimationSpeed;
-use lavashell_core::surface::SurfaceId;
-use lavashell_draw_fonts::FontSource;
-use lavashell_platform::{
-    InputRequest, OutputId, PlatformLinks, PlatformRequest, Reports, StreamTask,
-};
 use lavashell_renderer::Painter;
-use screens::Screens;
-use std::collections::BTreeSet;
-use std::ops::ControlFlow;
-use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
-use watches::HostWatches;
-use window_timing::WindowTiming;
 
-pub(crate) type AospReports = Reports<NativeWindow, AospBackend>;
-pub(crate) type AospLinks = PlatformLinks<NativeWindow, AospBackend>;
-
-pub(crate) enum HostMessage {
-    ScreensAdded,
-    ScreenRemoved(OutputId),
-    Screen(OutputId, ScreenMessage),
-    Motion(OutputId, MotionEvent),
-    TimelineFrame { clock: SteppedClock, at: Duration },
-    DisplayFrame(BTreeSet<SurfaceId>),
-    Failed(AospError),
-    ConfigurationChanged(HostConfiguration),
-    AnimationSpeedChanged(AnimationSpeed),
-    Requests,
-    Streams(StreamTask<AospStreams>),
-    WatchesEnded,
-}
-
-struct HostStart {
-    messages: mpsc::Receiver<HostMessage>,
-    configuration: HostConfiguration,
-    animation_speed: AnimationSpeed,
-}
-
-pub struct HostLink {
-    start: HostStart,
-    channel: Arc<Channel>,
-}
-
-struct AwaitingRunEnd {
-    messages: mpsc::Receiver<HostMessage>,
-    destroying: Vec<mpsc::SyncSender<()>>,
-}
-
-impl HostLink {
-    pub(crate) fn main_screen(&self) -> OutputId {
-        self.channel.added.main()
-    }
-
-    pub(crate) fn start_clock(&self) -> Result<Arc<dyn Clock>, AospError> {
-        self.channel.frames.start_clock()
-    }
-
-    #[cfg(target_os = "android")]
-    pub(crate) fn start_display_frames(&self) -> Result<Option<DisplayFrames>, AospError> {
-        let failures = self.channel.sender.clone();
-        (self.channel.frames).start(self.display_frame_delivery(), failures)
-    }
-
-    pub(crate) fn display_frame_delivery(&self) -> DisplayFrameDelivery {
-        DisplayFrameDelivery(self.channel.sender.clone())
-    }
-
-    #[must_use]
-    pub(crate) fn drawn_font_families(&self) -> Arc<dyn FontSource> {
-        let drawn: Arc<DrawnFamilies> = Arc::clone(&self.channel.drawn_families);
-        drawn
-    }
-
-    pub(crate) fn serve(
-        self,
-        links: AospLinks,
-        display_frames: Option<DisplayFrameRequests>,
-    ) -> Result<(), AospError> {
-        let Self { start, channel } = self;
-        let HostStart {
-            messages,
-            configuration,
-            animation_speed,
-        } = start;
-        let PlatformLinks { reports, requests } = links;
-        let poller_ended = channel.sender.clone();
-        let presentation = channel.frames.presentation();
-        let timing = WindowTiming {
-            presentation,
-            display_frames,
-        };
-        let drawn_families = Arc::clone(&channel.drawn_families);
-        let mut state = HostState::new(timing, channel.added.clone(), drawn_families, move || {
-            let _ended_run_reads_nothing = poller_ended.send(HostMessage::WatchesEnded);
-        });
-        state.screens.admit_added(&reports);
-        report_start(
-            configuration,
-            animation_speed,
-            &channel.drawn_families,
-            &reports,
-        );
-        let wake = channel.sender.clone();
-        requests.on_arrival(move || {
-            let _ended_platform_reads_nothing = wake.send(HostMessage::Requests);
-        });
-        let served = execute_messages(&messages, &requests, &reports, &mut state);
-        let awaiting = AwaitingRunEnd {
-            messages,
-            destroying: state.screens.into_destroying(),
-        };
-        let kept =
-            lock_unpoisoned(&channel.awaiting_run_end).map(|mut slot| *slot = Some(awaiting));
-        served.and(kept.map_err(AospError::from))
-    }
-}
-
-fn execute_messages(
-    messages: &mpsc::Receiver<HostMessage>,
-    requests: &lavashell_actor::Receiver<PlatformRequest>,
-    reports: &AospReports,
-    state: &mut HostState,
-) -> Result<(), AospError> {
-    for message in messages {
-        if state.handle(message, requests, reports)?.is_break() {
-            break;
-        }
-    }
-    Ok(())
-}
-
-pub(crate) struct HostState {
-    pub(crate) screens: Screens,
-    watches: HostWatches,
-    touch_seats: TouchSeats,
-    input_serials: InputSerials,
-    drawn_families: Arc<DrawnFamilies>,
-}
-
-impl HostState {
-    pub(crate) fn new(
-        timing: WindowTiming,
-        added: AddedScreens,
-        drawn_families: Arc<DrawnFamilies>,
-        watches_ended: impl Fn() + Send + Sync + 'static,
-    ) -> Self {
-        Self {
-            screens: Screens::new(timing, added),
-            watches: HostWatches::new(watches_ended),
-            touch_seats: TouchSeats::default(),
-            input_serials: InputSerials::default(),
-            drawn_families,
-        }
-    }
-
-    pub(crate) fn handle(
-        &mut self,
-        message: HostMessage,
-        requests: &lavashell_actor::Receiver<PlatformRequest>,
-        reports: &AospReports,
-    ) -> Result<ControlFlow<()>, AospError> {
-        match message {
-            HostMessage::Requests => return self.execute_arrived(requests, reports),
-            HostMessage::ScreensAdded => self.screens.admit_added(reports),
-            HostMessage::ScreenRemoved(output) => {
-                self.touch_seats.forget(output);
-                self.screens.remove(output, reports)?;
-            }
-            HostMessage::Screen(output, message) => {
-                self.screens.on_output(output)?.handle(message, reports)?;
-            }
-            HostMessage::Motion(output, event) => {
-                let event = self.touch_seats.assign(output, event)?;
-                let serial = (self.input_serials.issue()).map_err(AospError::NumberInputSerial)?;
-                self.screens
-                    .on_output(output)?
-                    .report_motion(event, serial, reports);
-            }
-            HostMessage::TimelineFrame { clock, at } => {
-                clock.advance_to(at);
-                self.screens.frame_main(reports);
-            }
-            HostMessage::DisplayFrame(requested) => {
-                self.screens.frame_requested(&requested, reports);
-            }
-            HostMessage::Failed(error) => return Err(error),
-            HostMessage::ConfigurationChanged(configuration) => {
-                report_configuration(configuration, &self.drawn_families, reports);
-            }
-            HostMessage::AnimationSpeedChanged(animation_speed) => {
-                report_animation_speed(animation_speed, reports);
-            }
-            HostMessage::Streams(task) => reports.run_on_streams(task),
-            HostMessage::WatchesEnded => self.watches.join_ended_poller()?,
-        }
-        Ok(ControlFlow::Continue(()))
-    }
-
-    fn execute_arrived(
-        &mut self,
-        requests: &lavashell_actor::Receiver<PlatformRequest>,
-        reports: &AospReports,
-    ) -> Result<ControlFlow<()>, AospError> {
-        loop {
-            match requests.take_arrived() {
-                Ok(arrived) if arrived.is_empty() => return Ok(ControlFlow::Continue(())),
-                Ok(arrived) => {
-                    self.screens.admit_added(reports);
-                    for request in arrived {
-                        self.execute(request, reports)?;
-                    }
-                }
-                Err(Closed) => return Ok(ControlFlow::Break(())),
-            }
-        }
-    }
-
-    fn execute(
-        &mut self,
-        request: PlatformRequest,
-        reports: &AospReports,
-    ) -> Result<(), AospError> {
-        match request {
-            PlatformRequest::Surface(request) => self.screens.execute(request, reports),
-            PlatformRequest::Watch(request) => Ok(self.watches.execute(request, reports)?),
-            PlatformRequest::Input(InputRequest::SetCursor(..)) => Ok(()),
-            PlatformRequest::FrameDemand(surface, demand) => {
-                self.screens.report_frame_demand(surface, demand)
-            }
-            unsupported => Err(AospError::Unsupported(Box::new(unsupported))),
-        }
-    }
-}
-
-struct Served(Arc<Channel>);
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let awaiting = lock_ignoring_poison(&self.0.awaiting_run_end).take();
-        if let Some(AwaitingRunEnd {
-            messages,
-            destroying,
-        }) = awaiting
-        {
-            drop(messages);
-            for retired in destroying {
-                let _retiring_caller_may_have_left = retired.send(());
-            }
-        }
-    }
-}
-
-struct Channel {
-    sender: mpsc::Sender<HostMessage>,
-    frames: FrameTimes,
-    added: AddedScreens,
-    unserved: Mutex<Option<HostStart>>,
-    awaiting_run_end: Mutex<Option<AwaitingRunEnd>>,
-    drawn_families: Arc<DrawnFamilies>,
-}
+pub type AospStreams = lavashell_aosp_host::AospStreams<Ndk>;
+pub type Error = lavashell_aosp_host::Error<Ndk>;
+pub type FrameTimeline = lavashell_aosp_host::FrameTimeline<Ndk>;
+pub type HostScreen = lavashell_aosp_host::HostScreen<Ndk>;
+pub type NativeWindow = lavashell_aosp_host::NativeWindow<Ndk>;
+pub type SurfaceStream = lavashell_aosp_host::SurfaceStream<Ndk>;
 
 #[derive(Clone)]
-pub struct AospHost(Arc<Channel>);
+pub struct AospHost(lavashell_aosp_host::AospHost<Ndk>);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("the run that was started inside `AospHost::serve` has ended")]
-pub struct RunEnded;
-
-pub struct FrameTimeline {
-    clock: SteppedClock,
-    sender: mpsc::Sender<HostMessage>,
-}
-
-impl FrameTimeline {
-    pub fn frame(&self, at: Duration) {
-        let clock = self.clock.clone();
-        let _ended_run_reads_nothing = self.sender.send(HostMessage::TimelineFrame { clock, at });
-    }
-}
+pub struct HostLink(pub(crate) lavashell_aosp_host::HostLink<Ndk>);
 
 impl AospHost {
     #[must_use]
@@ -322,15 +26,9 @@ impl AospHost {
         configuration: HostConfiguration,
         animation_speed: AnimationSpeed,
     ) -> (Self, HostScreen) {
-        let (sender, messages) = mpsc::channel();
-        Self::on_channel(
-            sender,
-            messages,
-            display,
-            configuration,
-            animation_speed,
-            FrameTimes::Display,
-        )
+        let (host, screen) =
+            lavashell_aosp_host::AospHost::new(display, configuration, animation_speed);
+        (Self(host), screen)
     }
 
     pub fn with_frame_timeline(
@@ -339,89 +37,33 @@ impl AospHost {
         animation_speed: AnimationSpeed,
         start: Duration,
     ) -> Result<(Self, HostScreen, FrameTimeline), AospHostError> {
-        if start.is_zero() {
-            return Err(AospHostError::TimelineStartsAtZero);
-        }
-        let (sender, messages) = mpsc::channel();
-        let clock = SteppedClock::starting_at(start);
-        let timeline = FrameTimeline {
-            clock: clock.clone(),
-            sender: sender.clone(),
-        };
-        let frames = FrameTimes::Timeline(clock);
-        let (host, screen) = Self::on_channel(
-            sender,
-            messages,
+        let (host, screen, timeline) = lavashell_aosp_host::AospHost::with_frame_timeline(
             display,
             configuration,
             animation_speed,
-            frames,
-        );
-        Ok((host, screen, timeline))
-    }
-
-    fn on_channel(
-        sender: mpsc::Sender<HostMessage>,
-        messages: mpsc::Receiver<HostMessage>,
-        display: HostDisplay,
-        configuration: HostConfiguration,
-        animation_speed: AnimationSpeed,
-        frames: FrameTimes,
-    ) -> (Self, HostScreen) {
-        let added = AddedScreens::new(display);
-        let main = added.main();
-        let host = Self(Arc::new(Channel {
-            sender,
-            frames,
-            added,
-            unserved: Mutex::new(Some(HostStart {
-                messages,
-                configuration,
-                animation_speed,
-            })),
-            awaiting_run_end: Mutex::new(None),
-            drawn_families: Arc::default(),
-        }));
-        let screen = HostScreen::new(main, host.clone());
-        (host, screen)
+            start,
+        )?;
+        Ok((Self(host), screen, timeline))
     }
 
     pub fn serve<T>(self, run: impl FnOnce(HostLink) -> T) -> Result<T, AospHostError> {
-        let start =
-            (lock_unpoisoned(&self.0.unserved)?.take()).ok_or(AospHostError::HostAlreadyServed)?;
-        let _awaiting_messages_end_on_drop = Served(Arc::clone(&self.0));
-        Ok(run(HostLink {
-            start,
-            channel: self.0,
-        }))
+        self.0.serve(|link| run(HostLink(link)))
     }
 
     pub fn add_screen(&self, display: HostDisplay) -> Result<HostScreen, AospHostError> {
-        let output = (self.0.added.add(display)).map_err(AospHostError::NumberScreen)?;
-        self.send(HostMessage::ScreensAdded);
-        Ok(HostScreen::new(output, self.clone()))
+        self.0.add_screen(display)
     }
 
     pub fn configuration_changed(&self, configuration: HostConfiguration) {
-        self.send(HostMessage::ConfigurationChanged(configuration));
+        self.0.configuration_changed(configuration);
     }
 
     pub fn animation_speed_changed(&self, animation_speed: AnimationSpeed) {
-        self.send(HostMessage::AnimationSpeedChanged(animation_speed));
+        self.0.animation_speed_changed(animation_speed);
     }
 
     pub fn presentation_timing(&self) -> Result<PresentationTiming, RunEnded> {
-        let presentation = self.0.frames.presentation();
-        run_on_streams(self, move |streams, _painter| match presentation {
-            Presentation::AtFrameTime if streams.supports_presentation_time() => {
-                PresentationTiming::AtFrameTimes
-            }
-            Presentation::AtFrameTime | Presentation::AtOnce => PresentationTiming::AsSoonAsReady,
-        })
-    }
-
-    fn send(&self, message: HostMessage) {
-        let _ended_run_reads_nothing = self.0.sender.send(message);
+        self.0.presentation_timing()
     }
 }
 
@@ -429,10 +71,5 @@ pub fn run_on_streams<T: Send + 'static>(
     host: &AospHost,
     task: impl FnOnce(&mut AospStreams, &Painter) -> T + Send + 'static,
 ) -> Result<T, RunEnded> {
-    let (reply, result) = mpsc::sync_channel(1);
-    let task: StreamTask<AospStreams> = Box::new(move |streams, painter| {
-        let _caller_left = reply.send(task(streams, painter));
-    });
-    host.send(HostMessage::Streams(task));
-    result.recv().map_err(|mpsc::RecvError| RunEnded)
+    lavashell_aosp_host::run_on_streams(&host.0, task)
 }

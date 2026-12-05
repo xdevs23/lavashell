@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::display_frame_requests::{
-    DisplayFrameRequests, NextFrameCallback, RequestedDisplayFrames, display_frame_requests,
+use lavashell_aosp_host::{
+    DisplayFrameRequests, DisplayFramesError, NextFrameCallback, RequestedDisplayFrames,
+    display_frame_requests,
 };
 use lavashell_core::surface::SurfaceId;
 use ndk::looper::{FdEvent, LooperError, Poll, ThreadLooper};
 use rustix::event::{EventfdFlags, eventfd};
-use rustix::io::Errno;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::c_void;
@@ -14,22 +14,6 @@ use std::panic::{self, AssertUnwindSafe};
 use std::ptr::{self, NonNull};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
-
-#[derive(Debug, thiserror::Error)]
-pub enum DisplayFramesError {
-    #[error("cannot create the event that stops the thread that requests display frames")]
-    CreateStopEvent(#[source] Errno),
-    #[error("cannot create the event that wakes the thread that requests display frames")]
-    CreateRequestEvent(#[source] Errno),
-    #[error("cannot start the thread that requests display frames")]
-    StartThread(#[source] std::io::Error),
-    #[error("the thread that requests display frames has no Choreographer")]
-    NoChoreographer,
-    #[error("the looper of the thread that requests display frames failed")]
-    Poll(#[source] LooperError),
-    #[error("the thread that requests display frames cannot read the event that wakes it")]
-    ReadRequestEvent(#[source] Errno),
-}
 
 pub(crate) struct DisplayFrames {
     stop: Arc<OwnedFd>,
@@ -116,16 +100,19 @@ fn request_frames(
         FdEvent::INPUT,
         ptr::null_mut(),
     ))
-    .map_err(DisplayFramesError::Poll)?;
+    .map_err(|LooperError| DisplayFramesError::Poll)?;
     (foreign.add_fd(
         requests.requested.borrow().wake(),
         FRAME_REQUESTED,
         FdEvent::INPUT,
         ptr::null_mut(),
     ))
-    .map_err(DisplayFramesError::Poll)?;
+    .map_err(|LooperError| DisplayFramesError::Poll)?;
     loop {
-        match looper.poll_once().map_err(DisplayFramesError::Poll)? {
+        match looper
+            .poll_once()
+            .map_err(|LooperError| DisplayFramesError::Poll)?
+        {
             Poll::Event {
                 ident: STOP_REQUESTED,
                 ..
