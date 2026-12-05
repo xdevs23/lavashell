@@ -128,6 +128,7 @@ impl StatusPanel {
         let commit = SchedulerOutput::CommitState(self.surface);
         self.views.actor.handle(ViewInput::Scheduler(commit))?;
         self.views.actor.turn()?;
+        self.take_until_committed(drop)?;
         let committed = RendererOutput::Committed(self.surface, outcome);
         self.views.actor.handle(ViewInput::Renderer(committed))?;
         self.views.actor.turn()?;
@@ -235,6 +236,19 @@ impl StatusPanel {
             built,
         })?;
         let mut fate = FrameFate::Abandoned;
+        self.take_until_committed(|item| {
+            if matches!(
+                item,
+                ViewInput::Renderer(RendererOutput::Rendered(frame))
+                    if frame.time.sequence == time.sequence
+            ) {
+                fate = FrameFate::Drawn;
+            }
+        })?;
+        Ok(fate)
+    }
+
+    fn take_until_committed(&mut self, mut arrived: impl FnMut(ViewInput)) -> TestResult {
         loop {
             let Arrival::Items(items) = self
                 .views
@@ -245,19 +259,14 @@ impl StatusPanel {
                 return Err(TestError::Missing("the reply of the renderer"));
             };
             for item in items {
-                match item {
-                    ViewInput::Renderer(RendererOutput::Rendered(frame))
-                        if frame.time.sequence == time.sequence =>
-                    {
-                        fate = FrameFate::Drawn;
-                    }
+                if matches!(
+                    item,
                     ViewInput::Renderer(RendererOutput::Committed(surface, _))
-                        if surface == self.surface =>
-                    {
-                        return Ok(fate);
-                    }
-                    _ => {}
+                        if surface == self.surface
+                ) {
+                    return Ok(());
                 }
+                arrived(item);
             }
         }
     }
