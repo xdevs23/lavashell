@@ -1894,6 +1894,7 @@
           "clap",
           "lavashell",
           "lavashell-core",
+          "lavashell-enum-values",
           "lavashell-example-copy-keys",
           "lavashell-example-recordings",
           "lavashell-example-support",

@@ -3,12 +3,13 @@ use crate::{
     Error,
     copy::{CopyKey, copy},
     model::Demo,
-    palette::PALETTE,
+    palette::{PALETTE, Palette},
     samples::{SAMPLES_DIRECTORY, SampleFiles},
     tag::Tag,
     ui,
 };
 use lavashell::prelude::*;
+use lavashell_enum_values::enum_with_values;
 use lavashell_example_support::{report, report_failure, whole_number_at_or_above};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::cell::RefCell;
@@ -244,41 +245,62 @@ fn watch_exit(
     report_failure("shaped child", watched);
 }
 
+enum_with_values! {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+    enum ChildPage {
+        Title,
+        Close,
+        Text,
+        Transfers,
+    }
+
+    const ALL;
+}
+
 pub fn child_compose(ui: &mut Ui, demo: &Demo, clipboard: &Clipboard, actions: &ViewActions) {
     ui::themed(ui, demo, |ui| {
         let colors = ui.local(&PALETTE);
-        ui.scroll_column(
+        let page = ui.state("child-page", LazyList::new).get();
+        ui.lazy_list(
+            &page,
+            LazyLayout::measured().gap(constant!(NonNegativeDp::try_new(Dp::new(16.0)))),
+            LazyItems::sections(&ChildPage::ALL),
             Modifier::new()
                 .focusable(false)
-                .gap(16.dp())
                 .fill_max_width()
                 .fill_max_height()
                 .background(colors.background)
                 .padding(36.dp()),
-            |ui| {
-                let header = Modifier::new()
-                    .align_items(Align::Center)
-                    .window_region(WindowRegion::Drag);
-                ui.row(header, |ui| {
-                    ui.text(
-                        copy(CopyKey::Title),
-                        Modifier::new()
-                            .font_family(lavashell_example_support::DISPLAY)
-                            .font_size(27.sp())
-                            .font_weight(constant!(FontWeight::try_new(650.0)))
-                            .color(colors.ink)
-                            .semantics_with(|s| s.role = Some(Role::Heading)),
-                    );
-                    ui.space(Modifier::new());
-                    ui::theme_switch(ui, demo);
-                });
-                let quit = demo.quit.clone();
-                ui::button(ui, CopyKey::ShapeClose, Modifier::new(), move || {
-                    quit.set(true);
-                });
-                crate::text::compose(ui, demo, clipboard, actions);
-                crate::transfers::compose(ui, demo, clipboard);
+            |ui, section| match section.key {
+                ChildPage::Title => child_title(ui, demo, colors),
+                ChildPage::Close => {
+                    let quit = demo.quit.clone();
+                    ui::button(ui, CopyKey::ShapeClose, Modifier::new(), move || {
+                        quit.set(true);
+                    });
+                }
+                ChildPage::Text => crate::text::compose(ui, demo, clipboard, actions),
+                ChildPage::Transfers => crate::transfers::compose(ui, demo, clipboard),
             },
         );
+    });
+}
+
+fn child_title(ui: &mut Ui, demo: &Demo, colors: Palette) {
+    let header = Modifier::new()
+        .align_items(Align::Center)
+        .window_region(WindowRegion::Drag);
+    ui.row(header, |ui| {
+        ui.text(
+            copy(CopyKey::Title),
+            Modifier::new()
+                .font_family(lavashell_example_support::DISPLAY)
+                .font_size(27.sp())
+                .font_weight(constant!(FontWeight::try_new(650.0)))
+                .color(colors.ink)
+                .semantics_with(|s| s.role = Some(Role::Heading)),
+        );
+        ui.space(Modifier::new());
+        ui::theme_switch(ui, demo);
     });
 }

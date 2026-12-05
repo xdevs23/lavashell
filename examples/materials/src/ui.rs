@@ -8,6 +8,7 @@ use crate::{
 };
 use controls::{blending, controls, output, palette};
 use lavashell::{materials::SurfaceTreatment, prelude::*};
+use lavashell_enum_values::enum_with_values;
 use lavashell_example_support::{BODY, Breakpoint, DISPLAY, ThemeSwitchColors};
 
 fn focus_border(color: Color) -> BorderStyle {
@@ -63,31 +64,51 @@ pub fn compose(ui: &mut Ui, demo: &Demo) {
     });
 }
 
+enum_with_values! {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+    enum Page {
+        Header,
+        Treatments,
+        Stage,
+        Colors,
+        Output,
+    }
+
+    const ALL;
+}
+
 fn compose_contents(ui: &mut Ui, demo: &Demo) {
     let colors = ui.local(&PALETTE);
     demo.motion(ui);
     let spacing = Breakpoint::new(ui, "spacing");
     let layout = spacing.layout(|full, given| full.preferred.height <= given.height);
-    ui.scroll_column(
+    let page = ui.state("page", LazyList::new).get();
+    let gap = layout.choose(
+        constant!(NonNegativeDp::try_new(Dp::new(16.0))),
+        constant!(NonNegativeDp::try_new(Dp::new(22.0))),
+    );
+    ui.lazy_list(
+        &page,
+        LazyLayout::measured().gap(gap),
+        LazyItems::sections(&Page::ALL),
         Modifier::new()
-            .gap(layout.choose(16.dp(), 22.dp()))
             .fill_max_width()
             .fill_max_height()
             .background(colors.background)
             .padding(32.dp())
             .then(layout.container(&spacing)),
-        |ui| {
-            header(ui, demo);
-            treatments(ui, demo);
-            ui.row(Modifier::new().gap(32.dp()), |ui| {
+        |ui, section| match section.key {
+            Page::Header => header(ui, demo),
+            Page::Treatments => treatments(ui, demo),
+            Page::Stage => ui.row(Modifier::new().gap(32.dp()), |ui| {
                 ui.column(Modifier::new().weight(1.0), |ui| stage(ui, demo));
                 controls(ui, demo, layout);
-            });
-            ui.row(Modifier::new().gap(32.dp()), |ui| {
+            }),
+            Page::Colors => ui.row(Modifier::new().gap(32.dp()), |ui| {
                 palette(ui, demo);
                 blending(ui, demo);
-            });
-            output(ui, demo);
+            }),
+            Page::Output => output(ui, demo),
         },
     );
 }

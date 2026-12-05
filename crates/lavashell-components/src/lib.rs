@@ -44,8 +44,6 @@ pub trait UiExt {
 
     fn stack(&mut self, modifier: Modifier, children: impl FnOnce(&mut Ui));
 
-    fn scroll_column(&mut self, modifier: Modifier, children: impl FnOnce(&mut Ui));
-
     fn lazy_list<K: Clone + Eq + Hash + 'static>(
         &mut self,
         list: &LazyList<K>,
@@ -133,14 +131,6 @@ impl UiExt for Ui {
 
     fn stack(&mut self, modifier: Modifier, children: impl FnOnce(&mut Ui)) {
         self.layout(Arrangement::Overlay, modifier, children);
-    }
-
-    fn scroll_column(&mut self, modifier: Modifier, children: impl FnOnce(&mut Ui)) {
-        let list = Modifier::new().semantics(Semantics {
-            role: Some(Role::ScrollView),
-            ..Semantics::default()
-        });
-        self.scroll(Axis::Vertical, list.then(modifier), children);
     }
 
     fn lazy_list<K: Clone + Eq + Hash + 'static>(

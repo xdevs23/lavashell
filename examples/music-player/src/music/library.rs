@@ -8,7 +8,7 @@ use super::{
     player::player,
     screen::Screen,
     tag::Tag,
-    tracks::track_list,
+    tracks::{empty_hint, track_heading, track_row},
 };
 use crate::theme::{interaction_style, title};
 use lavashell::prelude::*;
@@ -40,46 +40,92 @@ fn music_content(ui: &mut Ui, model: &State<Model>, theme: &Theme, icons: Icons)
                 sidebar(ui, model, screen);
                 ui.column(Modifier::new().weight(1.0).fill_max_height(), |ui| {
                     header(ui, model, theme, screen);
-                    ui.scroll(
-                        Axis::Vertical,
+                    let collection = ui.state("collection", LazyList::new).get();
+                    let m = model.get();
+                    let parts = collection_parts(&m, hero_layout);
+                    ui.lazy_list(
+                        &collection,
+                        LazyLayout::measured()
+                            .gap(constant!(NonNegativeDp::try_new(Dp::new(10.0)))),
+                        LazyItems::sections(&parts),
                         Modifier::new()
-                            .gap(10.dp())
                             .tag(Tag::CollectionScroll)
                             .weight(1.0)
                             .fill_max_width()
                             .padding_xy(layout.choose(24.dp(), 32.dp()), 24.dp())
                             .then(heights.given_size()),
-                        |ui| {
-                            let m = model.get();
-                            let section_title = match m.section {
-                                Section::Collection => copy(CopyKey::CollectionTitle),
-                                Section::Favorites => copy(CopyKey::NavFavorites),
-                                Section::Recent => copy(CopyKey::NavRecent),
-                                Section::Playlist(playlist) => playlist.name,
-                            };
-                            ui.text(
-                                section_title,
-                                Modifier::new()
-                                    .text_style(title(colors.text, 32.sp()))
-                                    .semantics_with(|s| s.role = Some(Role::Heading)),
-                            );
-                            if m.section == Section::Collection && m.query.is_empty() {
-                                if hero_layout == Layout::Regular {
-                                    ui.spacer(0.dp(), 8.dp(), Modifier::new());
+                        |ui, part| match part.key {
+                            CollectionPart::Title => collection_title(ui, &m),
+                            CollectionPart::Hero => {
+                                let around = Insets {
+                                    top: 18.dp(),
+                                    bottom: 16.dp(),
+                                    ..Insets::default()
+                                };
+                                ui.column(Modifier::new().insets(around), |ui| {
                                     hero(ui, model, screen, &heights);
-                                    ui.spacer(0.dp(), 6.dp(), Modifier::new());
-                                }
-                                heading(ui, copy(CopyKey::Albums), 19.sp());
-                                albums(ui, model);
-                                ui.spacer(0.dp(), 6.dp(), Modifier::new());
+                                });
                             }
-                            track_list(ui, model, screen);
+                            CollectionPart::Albums => {
+                                let below = Insets {
+                                    bottom: 16.dp(),
+                                    ..Insets::default()
+                                };
+                                ui.column(Modifier::new().gap(10.dp()).insets(below), |ui| {
+                                    heading(ui, copy(CopyKey::Albums), 19.sp());
+                                    albums(ui, model);
+                                });
+                            }
+                            CollectionPart::Tracks => track_heading(ui, layout),
+                            CollectionPart::EmptyHint => empty_hint(ui, &m),
+                            CollectionPart::Track(id) => track_row(ui, model, &m, screen, id),
                         },
                     );
                 });
             });
             player(ui, model, screen);
         },
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum CollectionPart {
+    Title,
+    Hero,
+    Albums,
+    Tracks,
+    EmptyHint,
+    Track(TrackId),
+}
+
+fn collection_parts(m: &Model, hero: Layout) -> Vec<CollectionPart> {
+    let featured = m.section == Section::Collection && m.query.is_empty();
+    let ids = m.visible();
+    let shelves = [
+        Some(CollectionPart::Title),
+        (featured && hero == Layout::Regular).then_some(CollectionPart::Hero),
+        featured.then_some(CollectionPart::Albums),
+        Some(CollectionPart::Tracks),
+        ids.is_empty().then_some(CollectionPart::EmptyHint),
+    ];
+    (shelves.into_iter().flatten())
+        .chain(ids.into_iter().map(CollectionPart::Track))
+        .collect()
+}
+
+fn collection_title(ui: &mut Ui, m: &Model) {
+    let colors = ui.local(&TEAL_PALETTE);
+    let section_title = match m.section {
+        Section::Collection => copy(CopyKey::CollectionTitle),
+        Section::Favorites => copy(CopyKey::NavFavorites),
+        Section::Recent => copy(CopyKey::NavRecent),
+        Section::Playlist(playlist) => playlist.name,
+    };
+    ui.text(
+        section_title,
+        Modifier::new()
+            .text_style(title(colors.text, 32.sp()))
+            .semantics_with(|s| s.role = Some(Role::Heading)),
     );
 }
 
