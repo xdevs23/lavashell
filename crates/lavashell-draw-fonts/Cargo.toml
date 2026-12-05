@@ -12,11 +12,15 @@ workspace = true
 [lib]
 doctest = false
 
+[features]
+default = ["web-fonts"]
+web-fonts = ["dep:wuff"]
+
 [dependencies]
 lavashell-enum-values.workspace = true
 lavashell-store.workspace = true
 skrifa.workspace = true
-wuff.workspace = true
+wuff = { workspace = true, optional = true }
 
 [dev-dependencies]
 thiserror.workspace = true

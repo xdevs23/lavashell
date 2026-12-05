@@ -26,7 +26,7 @@ lavashell-core.workspace = true
 lavashell-draw.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
-lavashell-renderer.workspace = true
+lavashell-renderer = { workspace = true, features = ["web-fonts"] }
 lavashell-renderer-vulkan.workspace = true
 lavashell-runtime.workspace = true
 lavashell-store.workspace = true

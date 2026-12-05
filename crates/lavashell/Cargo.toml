@@ -49,6 +49,7 @@ lavashell-desktop-settings-freedesktop = { workspace = true, optional = true }
 lavashell-desktop-settings-gsettings = { workspace = true, optional = true }
 lavashell-draw-fonts.workspace = true
 lavashell-draw-fonts-fontconfig.workspace = true
+lavashell-renderer = { workspace = true, features = ["web-fonts"] }
 lavashell-store.workspace = true
 lavashell-wayland.workspace = true
 

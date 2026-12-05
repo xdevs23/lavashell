@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::face::FaceFile;
-use crate::web_font::WebFontFormat;
+use crate::web_font::{WebFontFormat, write_decompression_failure};
 use std::path::PathBuf;
 use std::{error, fmt, io};
 
@@ -55,9 +55,7 @@ impl fmt::Display for FontError {
             Self::DecodeFace { index } => {
                 write!(f, "the bytes do not contain a font face at index {index}")
             }
-            Self::DecompressWebFont { format } => {
-                write!(f, "the {format} data does not decompress to a font")
-            }
+            Self::DecompressWebFont { format } => write_decompression_failure(*format, f),
             Self::ReadFaceFile { file, .. } => write!(f, "the {file} cannot be read"),
             Self::DecodeFaceFile { file, .. } => {
                 write!(f, "the {file} does not contain a font face")

@@ -19,6 +19,7 @@ lavashell-draw-fonts-fontconfig-substitution.workspace = true
 lavashell-store.workspace = true
 
 [dev-dependencies]
+lavashell-draw-fonts = { workspace = true, features = ["web-fonts"] }
 lavashell-test-fixtures.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true

@@ -116,7 +116,7 @@ lavashell-test-vulkan-readback = { path = "crates/lavashell-test-vulkan-readback
 lavashell-draw = { path = "crates/lavashell-draw" }
 lavashell-draw-reference = { path = "crates/lavashell-draw-reference" }
 lavashell-draw-vulkan = { path = "crates/lavashell-draw-vulkan" }
-lavashell-draw-fonts = { path = "crates/lavashell-draw-fonts" }
+lavashell-draw-fonts = { path = "crates/lavashell-draw-fonts", default-features = false }
 lavashell-draw-fonts-aosp = { path = "crates/lavashell-draw-fonts-aosp" }
 lavashell-draw-fonts-fontconfig = { path = "crates/lavashell-draw-fonts-fontconfig" }
 lavashell-draw-fonts-fontconfig-substitution = { path = "crates/lavashell-draw-fonts-fontconfig-substitution" }

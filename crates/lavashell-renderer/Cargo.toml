@@ -14,6 +14,7 @@ doctest = false
 
 [features]
 test-support = ["dep:lavashell-test-fixtures"]
+web-fonts = ["lavashell-draw-text/web-fonts"]
 
 [dependencies]
 lavashell-effect-quality.workspace = true
