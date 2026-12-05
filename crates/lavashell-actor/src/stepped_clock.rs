@@ -58,15 +58,6 @@ impl SteppedClock {
             (deadline.wake)();
         }
     }
-
-    #[must_use]
-    pub fn next_deadline(&self) -> Option<Duration> {
-        let steps = lock_ignoring_poison(&self.0);
-        (steps.waiters_by_creation.iter())
-            .filter_map(|registered| registered.deadline.as_ref())
-            .map(|deadline| deadline.time)
-            .min()
-    }
 }
 
 impl Clock for SteppedClock {

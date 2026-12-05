@@ -29,11 +29,3 @@ pub fn wait_unpoisoned<'a, T>(
 pub fn lock_ignoring_poison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
-
-pub fn wait_ignoring_poison<'a, T>(
-    signal: &Condvar,
-    guard: MutexGuard<'a, T>,
-    condition: impl FnMut(&mut T) -> bool,
-) -> MutexGuard<'a, T> {
-    (signal.wait_while(guard, condition)).unwrap_or_else(PoisonError::into_inner)
-}

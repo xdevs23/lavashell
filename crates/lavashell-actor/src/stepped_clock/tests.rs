@@ -13,10 +13,6 @@ fn counted_waiter(clock: &SteppedClock) -> (Box<dyn Waiter>, Arc<AtomicUsize>) {
     (waiter, wakes)
 }
 
-fn uncounted_waiter(clock: &SteppedClock) -> Box<dyn Waiter> {
-    clock.waiter(Arc::new(|| ()))
-}
-
 #[test]
 fn the_clock_moves_only_forward() {
     let clock = SteppedClock::default();
@@ -26,15 +22,12 @@ fn the_clock_moves_only_forward() {
 }
 
 #[test]
-fn the_clock_returns_the_earliest_deadline_among_the_waiters_on_it() {
+fn a_waiter_without_a_deadline_never_wakes() {
     let clock = SteppedClock::default();
-    let later = uncounted_waiter(&clock);
-    let earlier = uncounted_waiter(&clock);
-    let unbounded = uncounted_waiter(&clock);
-    assert_eq!(later.wait_until(Some(2 * SECOND)), Timeout::Unbounded);
-    assert_eq!(earlier.wait_until(Some(SECOND)), Timeout::Unbounded);
+    let (unbounded, wakes) = counted_waiter(&clock);
     assert_eq!(unbounded.wait_until(None), Timeout::Unbounded);
-    assert_eq!(clock.next_deadline(), Some(SECOND));
+    clock.advance_to(Duration::MAX);
+    assert_eq!(wakes.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -47,19 +40,23 @@ fn an_advance_wakes_only_the_waiters_whose_deadline_passed() {
     clock.advance_to(SECOND);
     assert_eq!(due_wakes.load(Ordering::SeqCst), 1);
     assert_eq!(ahead_wakes.load(Ordering::SeqCst), 0);
-    assert_eq!(clock.next_deadline(), Some(2 * SECOND));
     assert_eq!(due.wait_until(Some(SECOND)), Timeout::Passed);
+    clock.advance_to(2 * SECOND);
+    assert_eq!(due_wakes.load(Ordering::SeqCst), 1);
+    assert_eq!(ahead_wakes.load(Ordering::SeqCst), 1);
 }
 
 #[test]
 fn a_dropped_waiter_leaves_the_clock() {
     let clock = SteppedClock::default();
-    let earlier = uncounted_waiter(&clock);
-    let later = uncounted_waiter(&clock);
+    let (earlier, earlier_wakes) = counted_waiter(&clock);
+    let (later, later_wakes) = counted_waiter(&clock);
     assert_eq!(earlier.wait_until(Some(SECOND)), Timeout::Unbounded);
     assert_eq!(later.wait_until(Some(2 * SECOND)), Timeout::Unbounded);
     drop(earlier);
-    assert_eq!(clock.next_deadline(), Some(2 * SECOND));
+    clock.advance_to(2 * SECOND);
+    assert_eq!(earlier_wakes.load(Ordering::SeqCst), 0);
+    assert_eq!(later_wakes.load(Ordering::SeqCst), 1);
 }
 
 #[test]

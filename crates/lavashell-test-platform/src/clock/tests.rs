@@ -71,3 +71,48 @@ fn a_dropped_receiver_stops_counting_also_with_items_waiting() -> Result<(), Clo
     assert_eq!(clock.next_deadline_when_idle(), None);
     Ok(())
 }
+
+#[test]
+fn the_clock_returns_the_earliest_deadline_among_its_waiters() {
+    let clock = VirtualClock::default();
+    let later = uncounted_waiter(&clock);
+    let earlier = uncounted_waiter(&clock);
+    let unbounded = uncounted_waiter(&clock);
+    assert_eq!(later.wait_until(Some(2 * SECOND)), Timeout::Unbounded);
+    assert_eq!(earlier.wait_until(Some(SECOND)), Timeout::Unbounded);
+    assert_eq!(unbounded.wait_until(None), Timeout::Unbounded);
+    assert_eq!(clock.next_deadline_when_idle(), Some(SECOND));
+}
+
+#[test]
+fn a_deadline_the_clock_advanced_past_leaves_the_clock() {
+    let clock = VirtualClock::default();
+    let due = uncounted_waiter(&clock);
+    let ahead = uncounted_waiter(&clock);
+    assert_eq!(due.wait_until(Some(SECOND)), Timeout::Unbounded);
+    assert_eq!(ahead.wait_until(Some(2 * SECOND)), Timeout::Unbounded);
+    clock.advance_to(SECOND);
+    assert_eq!(clock.next_deadline_when_idle(), Some(2 * SECOND));
+    clock.advance_to(2 * SECOND);
+    assert_eq!(clock.next_deadline_when_idle(), None);
+}
+
+#[test]
+fn a_dropped_waiter_leaves_the_clock() {
+    let clock = VirtualClock::default();
+    let earlier = uncounted_waiter(&clock);
+    let later = uncounted_waiter(&clock);
+    assert_eq!(earlier.wait_until(Some(SECOND)), Timeout::Unbounded);
+    assert_eq!(later.wait_until(Some(2 * SECOND)), Timeout::Unbounded);
+    drop(earlier);
+    assert_eq!(clock.next_deadline_when_idle(), Some(2 * SECOND));
+}
+
+#[test]
+fn a_deadline_already_passed_is_not_waited_for() {
+    let clock = VirtualClock::default();
+    clock.advance_to(2 * SECOND);
+    let waiter = uncounted_waiter(&clock);
+    assert_eq!(waiter.wait_until(Some(SECOND)), Timeout::Passed);
+    assert_eq!(clock.next_deadline_when_idle(), None);
+}
