@@ -2,9 +2,9 @@
 @group(1) @binding(3) var brush_image: texture_2d<f32>;
 
 fn image_texel(place: vec4<u32>, readable: vec4<u32>, texel: vec2<f32>) -> vec4<f32> {
-    let low = vec2<f32>(readable.xy);
-    let high = vec2<f32>(readable.zw - vec2<u32>(1u));
-    return textureLoad(brush_image, vec2<i32>(place.xy + vec2<u32>(clamp(texel, low, high))), 0);
+    let low = vec2<i32>(readable.xy);
+    let high = vec2<i32>(readable.zw) - vec2<i32>(1);
+    return textureLoad(brush_image, vec2<i32>(place.xy) + clamp(vec2<i32>(texel), low, high), 0);
 }
 
 fn image_level(header: u32, level: u32) -> vec4<u32> {
