@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::instance_space::ReservedSpace;
+use crate::records::Words;
 use crate::sampled_state::SAMPLED;
 use bytemuck::Pod;
 use lavashell_vulkan::{
@@ -55,10 +56,26 @@ impl StagedBytes {
         self.len
     }
 
-    pub(crate) fn append(&mut self, bytes: &[u8]) {
-        let start = self.len;
-        self.occupy(start..start + bytes.len())
-            .copy_from_slice(bytes);
+    pub(crate) fn append_words(
+        &mut self,
+        words: impl IntoIterator<Item = Words>,
+    ) -> Result<Range<usize>, VulkanDrawError> {
+        let mut words = words.into_iter().peekable();
+        if words.peek().is_none() {
+            return Ok(self.len..self.len);
+        }
+        let start = (self.len.checked_next_multiple_of(size_of::<Words>())).ok_or(
+            VulkanDrawError::TooLarge {
+                value: CountedValue::BufferBytes,
+            },
+        )?;
+        self.extend_to(start);
+        for word in words {
+            let at = self.len;
+            self.occupy(at..at + size_of::<Words>())
+                .copy_from_slice(bytemuck::bytes_of(&word));
+        }
+        Ok(start..self.len)
     }
 
     pub(crate) fn stage_texels(
@@ -109,10 +126,14 @@ impl StagedBytes {
     }
 
     fn occupy(&mut self, bytes: Range<usize>) -> &mut [u8] {
-        self.storage.resize(bytes.end.div_ceil(size_of::<u64>()), 0);
-        self.len = bytes.end;
+        self.extend_to(bytes.end);
         let storage: &mut [u8] = bytemuck::cast_slice_mut(&mut self.storage);
         &mut storage[bytes]
+    }
+
+    fn extend_to(&mut self, len: usize) {
+        self.storage.resize(len.div_ceil(size_of::<u64>()), 0);
+        self.len = len;
     }
 }
 

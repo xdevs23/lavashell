@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::StagedBytes;
 use crate::error::VulkanDrawError;
+use crate::records::Words;
 use ash::vk;
 use lavashell_vulkan::{BufferOffsetAlignment, ColorFormat};
 
@@ -24,7 +25,9 @@ fn staged_mask_offsets(
     (0_u8..)
         .zip(ODD_GRAYSCALE_MASKS)
         .map(|(index, sides)| {
-            staged.append(&[0xEE].repeat(words_between));
+            let between =
+                staged.append_words(std::iter::repeat_n([0xEEEE_EEEE; 4], words_between))?;
+            assert_eq!(between.len(), words_between * size_of::<Words>());
             let texels = mask(index, sides);
             Ok((staged.stage_texels(ColorFormat::R8Unorm, &texels)?, texels))
         })
@@ -46,11 +49,25 @@ fn odd_sized_grayscale_masks_staged_back_to_back_start_at_multiples_of_the_copy_
         for words_between in [0, 1, 3] {
             let mut staged = StagedBytes::new(alignment);
             let masks = staged_mask_offsets(&mut staged, words_between)?;
+            if words_between == 0 {
+                let packed = (masks.iter())
+                    .scan(0_u64, |end, (_offset, texels)| {
+                        let start = end.next_multiple_of(expected);
+                        Some(u64::try_from(texels.len()).map(|len| {
+                            *end = start + len;
+                            start
+                        }))
+                    })
+                    .collect::<Result<Vec<u64>, _>>()
+                    .map_err(VulkanDrawError::range(crate::CountedValue::BufferBytes))?;
+                let offsets: Vec<u64> = masks.iter().map(|(offset, _texels)| *offset).collect();
+                assert_eq!(offsets, packed, "{alignment:?}");
+            }
             for (offset, texels) in &masks {
                 assert_eq!(
                     offset % expected,
                     0,
-                    "{alignment:?} with {words_between} bytes between masks: {offset}"
+                    "{alignment:?} with {words_between} words between masks: {offset}"
                 );
                 let start = usize::try_from(*offset)
                     .map_err(VulkanDrawError::range(crate::CountedValue::BufferBytes))?;
@@ -76,7 +93,7 @@ fn reserved_half_float_texels_start_aligned_after_odd_bytes_and_land_where_the_c
         for bytes_before in [0, 1, 5, 13] {
             let mut staged = StagedBytes::new(alignment);
             let before = [0xEE].repeat(bytes_before);
-            staged.append(&before);
+            assert_eq!(staged.stage_texels(ColorFormat::R8Unorm, &before)?, 0);
             let texel = [0x3C00, 0x3800, 0x3400, 0x3C00];
             let (offset, texels) = staged.reserve_texels::<[u16; 4]>(format, 3)?;
             assert_eq!(texels.len(), 3);

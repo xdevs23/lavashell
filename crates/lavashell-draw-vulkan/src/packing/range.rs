@@ -91,18 +91,17 @@ pub(super) fn stage_words(
     words: impl IntoIterator<Item = Words>,
 ) -> Result<(), VulkanDrawError> {
     let out_of_range = VulkanDrawError::range(CountedValue::BufferBytes);
-    let start = staged.len();
-    for word in words {
-        staged.append(bytemuck::bytes_of(&word));
-    }
-    let Some(size) = NonZeroU64::new(u64::try_from(staged.len() - start).map_err(&out_of_range)?)
-    else {
+    let bytes = staged.append_words(words)?;
+    let Some(size) = NonZeroU64::new(u64::try_from(bytes.len()).map_err(&out_of_range)?) else {
         return Ok(());
     };
     writes.push(BufferRangeCopy {
-        source_offset: u64::try_from(start).map_err(&out_of_range)?,
+        source_offset: u64::try_from(bytes.start).map_err(&out_of_range)?,
         destination_offset: u64::try_from(at * size_of::<Words>()).map_err(out_of_range)?,
         size,
     });
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

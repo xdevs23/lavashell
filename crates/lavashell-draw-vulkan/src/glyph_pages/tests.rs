@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::VulkanDrawBackend;
+use crate::records::Words;
 use crate::test_device::{
     DeviceTestFailure, copy_offset_alignment, create_render_target, open_test_device,
 };
@@ -66,9 +67,13 @@ fn mask_bytes(keys: &[GlyphMaskKey]) -> Result<usize, DeviceTestFailure> {
     Ok(mask_texels(keys)?.into_iter().sum())
 }
 
-fn staged_mask_bytes(keys: &[GlyphMaskKey], alignment: usize) -> Result<usize, DeviceTestFailure> {
-    Ok((mask_texels(keys)?.into_iter())
-        .fold(0, |end, texels| end.next_multiple_of(alignment) + texels))
+fn staged_bytes_before_frame_words(
+    keys: &[GlyphMaskKey],
+    alignment: usize,
+) -> Result<usize, DeviceTestFailure> {
+    let masks_end: usize = (mask_texels(keys)?.into_iter())
+        .fold(0, |end, texels| end.next_multiple_of(alignment) + texels);
+    Ok(masks_end.next_multiple_of(size_of::<Words>()))
 }
 
 struct Surface {
@@ -158,7 +163,10 @@ fn a_mask_uploads_once_and_its_page_goes_once_every_frame_that_read_it_finished(
     let first = surface.draw(&shown)?;
     let again = surface.draw(&shown)?;
     let alignment = copy_offset_alignment(&device, ColorFormat::R8Unorm)?;
-    assert_eq!(first - again, staged_mask_bytes(&shown, alignment)?);
+    assert_eq!(
+        first - again,
+        staged_bytes_before_frame_words(&shown, alignment)?
+    );
     assert!(surface.held_pages() > 0);
     device.wait_idle()?;
     let _nothing_to_upload: usize = surface.draw(&[])?;
