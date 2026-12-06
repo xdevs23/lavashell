@@ -11,6 +11,7 @@ mod list_progress;
 mod message_reader;
 mod message_writer;
 mod messages;
+mod outbox;
 mod reader;
 mod version;
 mod wire_format;
@@ -32,6 +33,7 @@ pub use messages::{
     SurfaceLayout, SurfaceOutcome, SurfaceRefusal, SurfaceRequest, SurfaceSize, TextInput,
     UpdateBase,
 };
+pub use outbox::GuestOutgoing;
 pub use reader::{FrameReadError, FrameReader};
 pub use version::{
     AgreedVersion, PROTOCOL_VERSION, ProtocolVersion, ReversedVersions, SupportedVersions,

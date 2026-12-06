@@ -3341,6 +3341,7 @@ dependencies = [
 name = "lavashell-hosting-protocol"
 version = "0.1.0"
 dependencies = [
+ "lavashell-actor",
  "lavashell-core",
  "lavashell-enum-values",
  "lavashell-test-frame-streams",

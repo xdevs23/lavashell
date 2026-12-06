@@ -186,6 +186,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-actor"
+version = "0.1.0"
+dependencies = [
+ "lavashell-ids",
+ "thiserror",
+]
+
+[[package]]
 name = "lavashell-core"
 version = "0.1.0"
 dependencies = [
@@ -216,6 +224,7 @@ dependencies = [
 name = "lavashell-hosting-protocol"
 version = "0.1.0"
 dependencies = [
+ "lavashell-actor",
  "lavashell-core",
  "lavashell-enum-values",
  "postcard",
