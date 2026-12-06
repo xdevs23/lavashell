@@ -258,15 +258,14 @@ fn an_open_path_that_returns_to_its_start_is_closed_and_keeps_its_last_curve()
 
 #[test]
 fn a_relative_path_that_returns_to_its_start_up_to_rounding_is_closed() -> Result<(), TestError> {
-    let petal = only_outline(
-        r#"<path d="M4.5 17c2.8-.5 4.4 0 5.5.8s1.8 2.2 2.3 3.7c-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2" />"#,
-    )?;
-    let end = cubic_ends(&petal)?.last().copied();
-    assert!(end.is_some_and(|end| end != petal.start && end.distance(petal.start) < 1e-12));
-    assert!(petal.closed);
-    let open = only_outline(
-        r#"<path d="M4.5 17c2.8-.5 4.4 0 5.5.8s1.8 2.2 2.3 3.7c-2 .4-3.5.4-4.8-.3" />"#,
-    )?;
+    let closed_loop =
+        only_outline(r#"<path d="M3 5c1 .1 2 .2 .1 1.1s1 .4 .2 .2c-.1-.5-.2-.6-.3-1.3" />"#)?;
+    let end = cubic_ends(&closed_loop)?.last().copied();
+    assert!(
+        end.is_some_and(|end| end != closed_loop.start && end.distance(closed_loop.start) < 1e-12)
+    );
+    assert!(closed_loop.closed);
+    let open = only_outline(r#"<path d="M3 5c1 .1 2 .2 .1 1.1s1 .4 .2 .2" />"#)?;
     assert!(!open.closed);
     Ok(())
 }
