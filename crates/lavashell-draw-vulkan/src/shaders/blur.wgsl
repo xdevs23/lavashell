@@ -41,7 +41,7 @@ fn destination(position: vec4<f32>) -> vec2<i32> {
 
 fn downsample(base: vec2<i32>, step: vec2<i32>) -> vec4<f32> {
     var sum = vec4<f32>(0.0);
-    for (var tap = 0u; tap < 4u; tap++) {
+    for (var tap = 0u; tap < DOWNSAMPLE_TAP_COUNT; tap++) {
         let weighted = DOWNSAMPLE_TAPS[tap];
         let at = base + step * i32(weighted.x);
         sum += sample_source(at.x, at.y) * weighted.y;

@@ -12,11 +12,13 @@ struct LevelConstants {
 var<push_constant> level: LevelConstants;
 
 fn level_texel(position: vec4<f32>) -> vec2<u32> {
-    return vec2<u32>(floor(position.xy)) - level.destination_offset;
+    let pixel = max(vec2<u32>(floor(position.xy)), level.destination_offset);
+    return min(pixel - level.destination_offset, level.destination_size - vec2<u32>(1u));
 }
 
 fn source_texel(at: vec2<u32>) -> vec4<f32> {
-    return textureLoad(source_level, vec2<i32>(level.source_offset + at), 0);
+    let inside = min(at, level.source_size - vec2<u32>(1u));
+    return textureLoad(source_level, vec2<i32>(level.source_offset + inside), 0);
 }
 
 fn covered_share(start: u32, end: u32, source: u32, halved: u32, side: u32) -> f32 {

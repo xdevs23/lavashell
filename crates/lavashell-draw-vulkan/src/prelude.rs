@@ -142,6 +142,8 @@ pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
         .map_err(VulkanDrawError::range(CountedValue::RecordEntries))?;
     let downsample_taps =
         BlurPyramidPlan::downsample_taps().map(|(offset, weight)| [f64::from(offset), weight]);
+    let downsample_tap_count = u32::try_from(downsample_taps.len())
+        .map_err(VulkanDrawError::range(CountedValue::RecordEntries))?;
     let constants = (codes::<ShapeKind>())
         .chain(codes::<BrushKind>())
         .chain(codes::<GradientGeometry>())
@@ -200,6 +202,10 @@ pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
                 "UPSAMPLE_NEAR_WEIGHT",
                 BlurPyramidPlan::upsample_near_weight(),
             )?,
+            WgslConstant {
+                name: "DOWNSAMPLE_TAP_COUNT".to_owned(),
+                value: ConstantValue::Code(downsample_tap_count),
+            },
             rows("DOWNSAMPLE_TAPS", &downsample_taps)?,
             rows(
                 "REC2020_FROM_SRGB",
