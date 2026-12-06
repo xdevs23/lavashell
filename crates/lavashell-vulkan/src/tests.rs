@@ -48,6 +48,8 @@ enum TestError {
     SpirvVal(#[from] SpirvValError),
     #[error(transparent)]
     Descriptor(#[from] DescriptorError),
+    #[error("the set count of a test pool is zero or beyond 32 bits")]
+    PoolCapacity(#[source] TryFromIntError),
     #[error("the push constant size of a test is zero")]
     PushConstantSize(#[source] TryFromIntError),
     #[error("the test shader is not WGSL")]

@@ -57,7 +57,7 @@ pub enum DescriptorError {
     Conversion(u32),
     #[error("binding {0} declares a combined image sampler without its immutable sampler")]
     CombinedWithoutSampler(u32),
-    #[error("a pool of {sets} sets holds more descriptors of one binding than 32 bits count")]
+    #[error("a pool of {sets} sets holds more descriptors of one type than 32 bits count")]
     PoolSize { sets: NonZeroU32 },
 }
 
@@ -183,28 +183,21 @@ impl DescriptorSetLayout {
         }) {
             return Err(DescriptorError::DuplicateBinding(twice.binding));
         }
-        let samplers = combined.map(|combined| [combined.sampler.handle()]);
-        let vulkan_bindings = (bindings.iter())
-            .map(|binding| {
-                vk::DescriptorSetLayoutBinding::default()
-                    .binding(binding.binding)
-                    .descriptor_type(binding.kind.descriptor_type())
+        let immutable = combined.map(|combined| (combined.binding, [combined.sampler.handle()]));
+        let vulkan_bindings = (declared.iter())
+            .map(|(&binding, &(kind, stages))| {
+                let described = vk::DescriptorSetLayoutBinding::default()
+                    .binding(binding)
+                    .descriptor_type(kind.descriptor_type())
                     .descriptor_count(1)
-                    .stage_flags(binding.stages.flags())
+                    .stage_flags(stages.flags());
+                match &immutable {
+                    Some((sampled, samplers)) if *sampled == binding => {
+                        described.immutable_samplers(samplers)
+                    }
+                    Some(_) | None => described,
+                }
             })
-            .chain(
-                combined_binding
-                    .iter()
-                    .zip(&samplers)
-                    .map(|(binding, samplers)| {
-                        vk::DescriptorSetLayoutBinding::default()
-                            .binding(binding.binding)
-                            .descriptor_type(binding.kind.descriptor_type())
-                            .descriptor_count(1)
-                            .stage_flags(binding.stages.flags())
-                            .immutable_samplers(samplers)
-                    }),
-            )
             .collect::<Vec<_>>();
         let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&vulkan_bindings);
         // SAFETY: ash 0.38 offers vkCreateDescriptorSetLayout only as an unsafe function. The device exists as long as
@@ -248,6 +241,28 @@ impl DescriptorSetLayout {
     pub(crate) fn bindings(&self) -> impl Iterator<Item = (DescriptorKind, ShaderStages)> + '_ {
         self.bindings.values().copied()
     }
+
+    fn pool_sizes(&self, sets: NonZeroU32) -> Result<Vec<vk::DescriptorPoolSize>, DescriptorError> {
+        let descriptors = |kind: DescriptorKind| {
+            (self.bindings())
+                .filter(|&(declared, _)| declared == kind)
+                .try_fold(0_u32, |count, _| {
+                    count.checked_add(kind.descriptors_per_binding())
+                })
+                .and_then(|per_set| per_set.checked_mul(sets.get()))
+                .ok_or(DescriptorError::PoolSize { sets })
+        };
+        (DescriptorKind::ALL.into_iter())
+            .filter_map(|kind| match descriptors(kind) {
+                Ok(0) => None,
+                counted => Some(counted.map(|count| {
+                    vk::DescriptorPoolSize::default()
+                        .ty(kind.descriptor_type())
+                        .descriptor_count(count)
+                })),
+            })
+            .collect()
+    }
 }
 
 impl Drop for DescriptorSetLayout {
@@ -265,15 +280,7 @@ impl DescriptorPool {
         layout: &Arc<DescriptorSetLayout>,
         sets: NonZeroU32,
     ) -> Result<Arc<Self>, DescriptorError> {
-        let sizes = (layout.bindings.values())
-            .map(|(kind, _)| {
-                let count = (sets.get().checked_mul(kind.descriptors_per_binding()))
-                    .ok_or(DescriptorError::PoolSize { sets })?;
-                Ok(vk::DescriptorPoolSize::default()
-                    .ty(kind.descriptor_type())
-                    .descriptor_count(count))
-            })
-            .collect::<Result<Vec<_>, DescriptorError>>()?;
+        let sizes = layout.pool_sizes(sets)?;
         let info = vk::DescriptorPoolCreateInfo::default()
             .flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET)
             .max_sets(sets.get())

@@ -578,7 +578,7 @@ fn a_draw_fails_before_the_render_pass_binds_the_sets_of_the_pipeline() -> Resul
     Ok(())
 }
 
-fn column(x: i32) -> vk::Rect2D {
+pub(super) fn column(x: i32) -> vk::Rect2D {
     vk::Rect2D {
         offset: vk::Offset2D { x, y: 0 },
         extent: vk::Extent2D {

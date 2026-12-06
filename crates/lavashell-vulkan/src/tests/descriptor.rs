@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::buffer::host_buffer;
-use super::copy::{GREEN, RED, read_back, unorm};
-use super::render_pass::{BLUE, bytes_of, fixture};
+use super::copy::{GREEN, RED, clear_value, image, read_back, unorm};
+use super::render_pass::{BLUE, bytes_of, column, fixture};
 use super::*;
 use std::num::NonZeroU32;
 
@@ -71,5 +71,125 @@ fn a_storage_write_binds_the_whole_buffer_so_its_runtime_array_ends_at_the_last_
     })?;
     let expected = [BLUE.repeat(8), GREEN.repeat(8)].concat();
     assert_eq!(read_back(recording, &fixture.image)?, expected);
+    Ok(())
+}
+
+fn color_buffer(device: &Arc<Device>, colors: &[[u8; 4]]) -> Result<Arc<Buffer>, TestError> {
+    let bytes: Vec<u8> = (colors.iter())
+        .flat_map(|&color| bytes_of(unorm(color)))
+        .collect();
+    let size = u64::try_from(bytes.len()).map_err(TestError::ContentsLength)?;
+    let uses = BufferUses::new([BufferUse::Storage]);
+    let stored = host_buffer(device, size, uses, BufferMemoryKind::HostUpload)?;
+    stored.write(0, &bytes)?;
+    Ok(stored)
+}
+
+fn pool_capacity(sets: usize) -> Result<NonZeroU32, TestError> {
+    (u32::try_from(sets).and_then(NonZeroU32::try_from)).map_err(TestError::PoolCapacity)
+}
+
+#[test]
+fn a_set_layout_declared_out_of_binding_order_samples_the_image_written_to_its_binding()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let layout = fixture.set_layout(&[
+        (2, DescriptorKind::Sampler),
+        (0, DescriptorKind::StorageBuffer),
+        (1, DescriptorKind::SampledImage),
+    ])?;
+    let pipeline = fixture.pipeline(&fixture.pass, vec![layout.clone()], Vec::new(), "sampled")?;
+    let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
+    let picture = image(&fixture.device, vk::Format::R8G8B8A8_UNORM, usage)?;
+    let mut set = DescriptorPool::new(&layout, NonZeroU32::MIN)?.allocate()?;
+    set.write_sampler(2, &Sampler::linear_clamp(&fixture.device)?)?;
+    set.write_storage_buffer(0, &color_buffer(&fixture.device, &[RED])?)?;
+    set.write_sampled_image(1, &ImageView::new(&picture)?, SampledLayout::ShaderReadOnly)?;
+    let set = Arc::new(set);
+    let mut recording = Commands::new(&fixture.device)?.record()?;
+    recording.discard(&fixture.image, vk::ImageLayout::GENERAL)?;
+    recording.discard(&picture, vk::ImageLayout::GENERAL)?;
+    recording.clear(&picture, clear_value(BLUE))?;
+    let readable = ImageState::new(
+        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        QueueFamily::Device,
+    );
+    recording.transition(&picture, readable)?;
+    recording.record_cleared_render_pass(&fixture.framebuffer, unorm(GREEN), |drawing| {
+        drawing.bind_pipeline(&pipeline)?;
+        drawing.bind_descriptor_sets(&[&set])?;
+        drawing.draw(6, 1, 0)
+    })?;
+    let expected = [BLUE.repeat(8), GREEN.repeat(8)].concat();
+    assert_eq!(read_back(recording, &fixture.image)?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_pool_allocates_every_set_it_holds_when_several_bindings_share_a_descriptor_type()
+-> Result<(), TestError> {
+    let fixture = fixture()?;
+    let layout = fixture.set_layout(&[
+        (3, DescriptorKind::StorageBuffer),
+        (0, DescriptorKind::StorageBuffer),
+    ])?;
+    let pipeline = fixture.pipeline(
+        &fixture.pass,
+        vec![layout.clone()],
+        Vec::new(),
+        "last_color",
+    )?;
+    let columns = [RED, BLUE, RED, BLUE];
+    let pool = DescriptorPool::new(&layout, pool_capacity(columns.len())?)?;
+    let sets = (columns.iter())
+        .map(|&color| {
+            let mut set = pool.allocate()?;
+            set.write_storage_buffer(0, &color_buffer(&fixture.device, &[GREEN])?)?;
+            set.write_storage_buffer(3, &color_buffer(&fixture.device, &[GREEN, color])?)?;
+            Ok(Arc::new(set))
+        })
+        .collect::<Result<Vec<_>, TestError>>()?;
+    let mut recording = Commands::new(&fixture.device)?.record()?;
+    recording.discard(&fixture.image, vk::ImageLayout::GENERAL)?;
+    recording.record_cleared_render_pass(&fixture.framebuffer, unorm(GREEN), |drawing| {
+        drawing.bind_pipeline(&pipeline)?;
+        for (x, set) in (0..).zip(&sets) {
+            drawing.set_scissor(column(x))?;
+            drawing.bind_descriptor_sets(&[set])?;
+            drawing.draw(6, 1, 0)?;
+        }
+        Ok(())
+    })?;
+    let expected = [columns.concat().repeat(2), GREEN.repeat(8)].concat();
+    assert_eq!(read_back(recording, &fixture.image)?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_pool_allocates_every_set_it_holds_of_a_layout_sampling_four_images() -> Result<(), TestError> {
+    let fixture = fixture()?;
+    let bindings = [3, 1, 0, 2];
+    let sampled: Vec<_> = (bindings.iter())
+        .map(|&binding| (binding, DescriptorKind::SampledImage))
+        .collect();
+    let layout = fixture.set_layout(&sampled)?;
+    let picture = image(
+        &fixture.device,
+        vk::Format::R8G8B8A8_UNORM,
+        vk::ImageUsageFlags::SAMPLED,
+    )?;
+    let view = ImageView::new(&picture)?;
+    let capacity = 5;
+    let pool = DescriptorPool::new(&layout, pool_capacity(capacity)?)?;
+    let sets = std::iter::repeat_with(|| {
+        let mut set = pool.allocate()?;
+        for binding in bindings {
+            set.write_sampled_image(binding, &view, SampledLayout::ShaderReadOnly)?;
+        }
+        Ok(set)
+    })
+    .take(capacity)
+    .collect::<Result<Vec<_>, TestError>>()?;
+    assert!(sets.iter().all(|set| set.unwritten_binding().is_none()));
     Ok(())
 }
