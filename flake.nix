@@ -25,7 +25,6 @@
       pkgs = nixpkgs.legacyPackages.${system};
       inherit (pkgs) lib;
       types = import ./nix/types.nix;
-      runtime = import ./nix/runtime.nix { inherit pkgs; };
       rustToolchain = import ./nix/rust-toolchain.nix { inherit pkgs rust-overlay; };
       inherit (rustToolchain { targets = [ ]; }) rust rustPlatform;
       toolchain = import ./nix/aosp-toolchain.nix {
@@ -53,39 +52,6 @@
         inherit pkgs rustPlatform;
         inherit (examples) buildLayers;
       };
-      nativeTestTools = with pkgs; [
-        sway
-        dbus
-      ];
-      shell =
-        { packages, environment }:
-        pkgs.mkShell (
-          assets.environment
-          // assets.testEnvironment
-          // assets.waylandEnvironment
-          // environment
-          // {
-            packages = [
-              rust
-            ]
-            ++ (with pkgs; [
-              cargo-fuzz
-              pkg-config
-              fontconfig
-              wayland
-              libxkbcommon
-              vulkan-loader
-              nixfmt
-              nix-prefetch-git
-              jq
-              spirv-tools
-            ])
-            ++ packages;
-            LD_LIBRARY_PATH = lib.makeLibraryPath runtime.libraries;
-            LAVASHELL_NIXPKGS = pkgs.path;
-            FONTCONFIG_FILE = "${pkgs.fontconfig.out}/etc/fonts/fonts.conf";
-          }
-        );
       aosp = import ./nix/aosp.nix {
         inherit
           toolchain
@@ -172,20 +138,8 @@
           refresh-cargo-projections = projectionRefresh;
           rustfmt = import ./nix/rustfmt-check.nix { inherit pkgs root rust; };
         };
-      devShells.${system} = {
+      devShells.${system} = import ./nix/dev-shells.nix { inherit pkgs assets rust; } // {
         aosp = aosp.shell;
-        default = shell {
-          packages = [ ];
-          environment = { };
-        };
-        native = shell {
-          packages = nativeTestTools;
-          environment = { };
-        };
-        validation = shell {
-          packages = nativeTestTools;
-          environment.VK_LAYER_PATH = assets.vulkanLayerPath;
-        };
       };
       formatter.${system} = pkgs.nixfmt-tree;
     };
