@@ -52,7 +52,7 @@ pub(crate) enum DeviceTestFailure {
 }
 
 pub(crate) fn open_test_device() -> Result<Arc<Device>, DeviceTestFailure> {
-    open_test_device_with(Features::default())
+    open_test_device_with(Features::new([DeviceFeature::RobustBufferAccess]))
 }
 
 pub(crate) fn open_test_device_with(features: Features) -> Result<Arc<Device>, DeviceTestFailure> {
@@ -135,7 +135,10 @@ fn check_presenting_target<T>(
         &DeviceRequest {
             queue_family,
             extensions: &Swapchain::device_extensions(),
-            features: Features::new([DeviceFeature::SwapchainMaintenance]),
+            features: Features::new([
+                DeviceFeature::SwapchainMaintenance,
+                DeviceFeature::RobustBufferAccess,
+            ]),
         },
     )?;
     let capabilities = surface.capabilities(&device)?;

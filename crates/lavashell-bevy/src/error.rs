@@ -13,6 +13,8 @@ use std::sync::Arc;
 pub enum Error {
     #[error("the render device of Bevy is not a Vulkan device")]
     NotVulkanDevice,
+    #[error("the render adapter of Bevy is not a Vulkan adapter")]
+    NotVulkanAdapter,
     #[error("the render queue of Bevy is not a Vulkan queue")]
     NotVulkanQueue,
     #[error("the texture is not a Vulkan image")]

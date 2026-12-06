@@ -143,7 +143,7 @@ impl ValidatedShaderWords {
             words,
             stage,
             entry_point: name,
-            needs: needed_features(module, index),
+            needs: needed_features(module, index, &interface),
             interface,
         })
     }
@@ -186,7 +186,8 @@ impl ShaderModule {
         // `Arc` and offers Vulkan 1.1, which accepts SPIR-V 1.3. naga wrote the words as SPIR-V 1.3 from a module that
         // passed every validation of naga. `combine_image_sampler` changes them only where the one image of its pair
         // is sampled with the one sampler of its pair, which it replaces by a load of the image as a combined image
-        // sampler, and refuses words that use either otherwise. The device enabled each feature that the module needs.
+        // sampler, and refuses words that use either otherwise. The device enabled each feature that the module needs,
+        // which includes robust buffer access for every module that reads a storage buffer.
         let handle = unsafe { device.ash().create_shader_module(&info, None) }
             .map_err(ShaderError::CreateModule)?;
         Ok(Self {
@@ -318,7 +319,7 @@ fn refuse_unsigned_image_load_coordinates(
     }
 }
 
-fn needed_features(module: &Module, index: usize) -> Features {
+fn needed_features(module: &Module, index: usize, interface: &ShaderInterface) -> Features {
     let dual_source = outputs(module, index).any(|binding| {
         matches!(
             binding,
@@ -328,7 +329,13 @@ fn needed_features(module: &Module, index: usize) -> Features {
             }
         )
     });
-    Features::new(dual_source.then_some(DeviceFeature::DualSourceBlending))
+    let reads_storage_buffers =
+        (interface.bindings.iter()).any(|binding| binding.kind == DescriptorKind::StorageBuffer);
+    Features::new(
+        (dual_source.then_some(DeviceFeature::DualSourceBlending))
+            .into_iter()
+            .chain(reads_storage_buffers.then_some(DeviceFeature::RobustBufferAccess)),
+    )
 }
 
 fn outputs(module: &Module, index: usize) -> impl Iterator<Item = &Binding> {

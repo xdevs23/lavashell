@@ -66,7 +66,7 @@ fn candidate<'i>(
     }
     let extensions = physical.extensions().map_err(Error::PhysicalDevice)?;
     if backend.surface_extension().is_some() {
-        let features = physical.features().map_err(Error::PhysicalDevice)?;
+        let features = physical.features();
         let swapchain = extensions.require(&Swapchain::device_extensions());
         if swapchain.is_err() || !features.contains(DeviceFeature::SwapchainMaintenance) {
             return Ok(None);

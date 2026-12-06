@@ -6,6 +6,7 @@ use lavashell_enum_values::FlagSet;
 pub enum RequestableFeature {
     DualSourceBlending,
     SamplerYcbcrConversion,
+    RobustBufferAccess,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,6 +19,7 @@ impl RequestableFeature {
         match self {
             Self::DualSourceBlending => DeviceFeature::DualSourceBlending,
             Self::SamplerYcbcrConversion => DeviceFeature::SamplerYcbcrConversion,
+            Self::RobustBufferAccess => DeviceFeature::RobustBufferAccess,
         }
     }
 }

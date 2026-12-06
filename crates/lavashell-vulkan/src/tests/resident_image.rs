@@ -122,7 +122,7 @@ const FOREIGN_HANDOVER: [&std::ffi::CStr; 2] = [
 #[test]
 fn an_image_handed_to_the_foreign_queue_family_is_taken_over_by_the_commands_that_next_read_it_and_handed_back()
 -> Result<(), TestError> {
-    let device = device_with(&FOREIGN_HANDOVER)?;
+    let device = device_with(&FOREIGN_HANDOVER, Features::default())?;
     let image = resident(&device)?;
     let resting = ImageState::new(RESTING, QueueFamily::Device);
     let foreign = ImageState::new(vk::ImageLayout::GENERAL, QueueFamily::Foreign);
@@ -158,7 +158,7 @@ fn an_image_handed_to_the_foreign_queue_family_is_taken_over_by_the_commands_tha
 #[test]
 fn a_recording_that_assumed_where_a_resident_image_was_is_refused_after_a_submission_moved_it()
 -> Result<(), TestError> {
-    let device = device_with(&FOREIGN_HANDOVER)?;
+    let device = device_with(&FOREIGN_HANDOVER, Features::default())?;
     let image = resident(&device)?;
     let mut handing_back = Commands::new(&device)?.record()?;
     handing_back.hand_back_to_foreign(&image)?;

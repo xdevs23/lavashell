@@ -5,16 +5,18 @@ use crate::shader_routing::CalibrationStore;
 use crate::{BACKEND_NAME, VulkanDrawBackend, VulkanDrawError};
 use ash::vk;
 use lavashell_draw::{DrawError, ProgramLayer, SurfaceBackend, register_backend};
+use lavashell_enum_values::FlagSet;
 use lavashell_store::{ContenderRank, ProbeOutcome, Store};
 use lavashell_vulkan::{
-    Device, DeviceFeatureRequests, OfferedDevice, OfferedPipelineCache, OfferedShaderCalibration,
-    PipelineCache, RenderTarget, RequestableFeature,
+    Device, DeviceFeature, DeviceFeatureRequests, OfferedDevice, OfferedPipelineCache,
+    OfferedShaderCalibration, PipelineCache, RenderTarget, RequestableFeature,
 };
 use std::sync::Arc;
 
 pub fn register(store: &mut Store) {
     store.layer::<DeviceFeatureRequests>(|requests| {
         requests.request(RequestableFeature::DualSourceBlending);
+        requests.request(RequestableFeature::RobustBufferAccess);
     });
     register_backend::<PresentingBackend>(
         store,
@@ -45,6 +47,12 @@ fn start_backend(
     offered: &Store,
     device: &Arc<Device>,
 ) -> Result<VulkanDrawBackend, VulkanDrawError> {
+    let robust = DeviceFeature::RobustBufferAccess;
+    if !device.features().contains(robust) {
+        return Err(VulkanDrawError::at(BackendStep::CreatePipelines)(
+            lavashell_vulkan::Error::FeatureNotEnabled(robust),
+        ));
+    }
     let programs =
         ProgramLayer::registered_in(registered).map_err(VulkanDrawError::ReadPrograms)?;
     let cache = match offered.get::<OfferedPipelineCache>() {

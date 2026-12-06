@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
 use crate::test_error::TestError;
-use crate::test_presenting::presenting_backend;
+use crate::test_presenting::{drawing_renderer, presenting_backend};
 use crate::vulkan::wsi::{DrawnFrame, SurfaceTarget};
 use crate::vulkan::{HeadlessPresentation, PresentingBackend, VulkanRenderer};
 use lavashell_core::prelude::PixelSize;
 use lavashell_draw::{DrawError, ExecutionPlan, PixelExtent};
 use lavashell_platform::{FrameOutcome, SurfaceAlpha};
-use lavashell_store::Store;
 use lavashell_test_vulkan::HeadlessWindow;
 use std::sync::Arc;
 
@@ -38,7 +37,7 @@ fn frames_in_flight(target: &SurfaceTarget) -> usize {
 #[test]
 fn a_device_finishes_its_first_drawn_frame_before_the_draw_returns_and_pipelines_later_frames()
 -> Result<(), TestError> {
-    let mut gpu = VulkanRenderer::new(&HeadlessPresentation::with_surfaces(), &Store::default())?;
+    let mut gpu = drawing_renderer(&HeadlessPresentation::with_surfaces())?;
     let mut target = gpu.surface_target(Arc::new(HeadlessWindow), SurfaceAlpha::Opaque)?;
     let mut backend = presenting_backend(&gpu)?;
     assert!(!gpu.finished_a_frame);
@@ -56,7 +55,7 @@ fn a_device_finishes_its_first_drawn_frame_before_the_draw_returns_and_pipelines
 #[test]
 fn a_device_whose_first_frame_failed_before_it_was_submitted_has_not_finished_a_frame()
 -> Result<(), TestError> {
-    let mut gpu = VulkanRenderer::new(&HeadlessPresentation::with_surfaces(), &Store::default())?;
+    let mut gpu = drawing_renderer(&HeadlessPresentation::with_surfaces())?;
     let mut target = gpu.surface_target(Arc::new(HeadlessWindow), SurfaceAlpha::Opaque)?;
     let mut backend = presenting_backend(&gpu)?;
     let failed = gpu.draw_in(&mut target, backend.as_mut(), SURFACE, None, |_, _| {

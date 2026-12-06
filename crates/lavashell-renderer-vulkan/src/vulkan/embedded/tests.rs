@@ -2,6 +2,7 @@
 use super::*;
 use crate::VulkanRenderer;
 use crate::test_error::TestError;
+use crate::vulkan::HeadlessPresentation;
 use crate::vulkan::tests::description;
 use lavashell_draw::{
     BackdropBlur, BlurEdgeMode, FramePlanner, FrameSession, LeafDraft, Paint, PixelExtent,
@@ -16,10 +17,19 @@ const RED: [u8; 4] = [255, 0, 0, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
 const GPU_CODE_STEPS_FROM_THE_REFERENCE: u8 = 1;
 
-fn embedded(device: &Arc<Device>) -> Result<EmbeddedVulkanRenderer, TestError> {
+fn registered() -> Store {
     let mut registered = Store::default();
     lavashell_draw_vulkan::register::register(&mut registered);
-    Ok(EmbeddedVulkanRenderer::new(device, &registered)?)
+    registered
+}
+
+fn renderer() -> Result<VulkanRenderer, TestError> {
+    let presentation = HeadlessPresentation::without_surfaces();
+    Ok(VulkanRenderer::new(&presentation, &registered())?)
+}
+
+fn embedded(device: &Arc<Device>) -> Result<EmbeddedVulkanRenderer, TestError> {
+    Ok(EmbeddedVulkanRenderer::new(device, &registered())?)
 }
 
 const HOST_FORMAT: ColorFormat = ColorFormat::R8G8B8A8Unorm;
@@ -165,7 +175,7 @@ fn pixels_unlike(
 #[test]
 fn a_frame_drawn_into_a_host_image_through_the_registered_backend_covers_the_image_in_its_color()
 -> Result<(), TestError> {
-    let gpu = VulkanRenderer::headless()?;
+    let gpu = renderer()?;
     let device = gpu.device();
     let mut drawing = HostDrawing::new(device)?;
     let readable = drawing.host_image(device, ImageContents::Discarded)?;
@@ -180,7 +190,7 @@ fn a_frame_drawn_into_a_host_image_through_the_registered_backend_covers_the_ima
 #[test]
 fn an_overlay_over_a_filled_host_image_keeps_the_host_pixels_where_nothing_draws()
 -> Result<(), TestError> {
-    let gpu = VulkanRenderer::headless()?;
+    let gpu = renderer()?;
     let device = gpu.device();
     let mut drawing = HostDrawing::new(device)?;
     let readable = drawing.host_image(device, filled_with(|_| GREEN)?)?;
@@ -196,7 +206,7 @@ fn an_overlay_over_a_filled_host_image_keeps_the_host_pixels_where_nothing_draws
 
 #[test]
 fn an_opaque_clear_over_a_filled_host_image_covers_the_host_pixels() -> Result<(), TestError> {
-    let gpu = VulkanRenderer::headless()?;
+    let gpu = renderer()?;
     let device = gpu.device();
     let mut drawing = HostDrawing::new(device)?;
     let readable = drawing.host_image(device, filled_with(|_| GREEN)?)?;
@@ -210,7 +220,7 @@ fn an_opaque_clear_over_a_filled_host_image_covers_the_host_pixels() -> Result<(
 #[test]
 fn a_backdrop_blur_over_a_filled_host_image_mixes_the_host_pixels_across_their_edge()
 -> Result<(), TestError> {
-    let gpu = VulkanRenderer::headless()?;
+    let gpu = renderer()?;
     let device = gpu.device();
     let mut drawing = HostDrawing::new(device)?;
     let middle = host_extent().width / 2;

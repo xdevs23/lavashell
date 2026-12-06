@@ -54,7 +54,10 @@ fn pipelines_for(
     let mut store = Store::default();
     register(&mut store);
     let programs = ProgramLayer::registered_in(&store)?;
-    let device = open_test_device_with(Features::new([DeviceFeature::DualSourceBlending]))?;
+    let device = open_test_device_with(Features::new([
+        DeviceFeature::DualSourceBlending,
+        DeviceFeature::RobustBufferAccess,
+    ]))?;
     let cache = PipelineCache::new(&device, None)?;
     Ok(Pipelines::new(&cache, &programs))
 }

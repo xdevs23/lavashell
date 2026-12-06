@@ -41,6 +41,11 @@ fn last_color() -> @location(0) vec4<f32> {
 }
 
 @fragment
+fn color_at_pushed_index() -> @location(0) vec4<f32> {
+    return colors[u32(constants.mask.x)];
+}
+
+@fragment
 fn sampled() -> @location(0) vec4<f32> {
     return textureSample(picture, linear, vec2(0.5, 0.5));
 }

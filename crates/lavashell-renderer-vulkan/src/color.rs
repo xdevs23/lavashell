@@ -112,9 +112,9 @@ pub(crate) fn select(
 mod tests {
     use super::*;
     use crate::Error;
-    use crate::VulkanRenderer;
+    use crate::HeadlessPresentation;
     use crate::test_error::TestError;
-    use crate::test_presenting::presenting_backend;
+    use crate::test_presenting::{drawing_renderer, presenting_backend};
 
     fn pair(f: vk::Format, c: vk::ColorSpaceKHR) -> vk::SurfaceFormatKHR {
         vk::SurfaceFormatKHR {
@@ -135,7 +135,7 @@ mod tests {
                 vk::ColorSpaceKHR::HDR10_ST2084_EXT,
             ),
         ];
-        let gpu = VulkanRenderer::headless()?;
+        let gpu = drawing_renderer(&HeadlessPresentation::without_surfaces())?;
         let backend = presenting_backend(&gpu)?;
         let hdr = select(
             &formats,
@@ -171,7 +171,7 @@ mod tests {
                     vk::ColorSpaceKHR::SRGB_NONLINEAR,
                 ),
             ],
-            &*presenting_backend(&VulkanRenderer::headless()?)?,
+            &*presenting_backend(&drawing_renderer(&HeadlessPresentation::without_surfaces())?)?,
             OutputRequest::new(OutputProfile::Srgb, Precision::Twelve),
         )
         .ok_or(Error::NoSurfaceFormat)?;
@@ -196,7 +196,7 @@ mod tests {
         ];
         let selected = select(
             &formats,
-            &*presenting_backend(&VulkanRenderer::headless()?)?,
+            &*presenting_backend(&drawing_renderer(&HeadlessPresentation::without_surfaces())?)?,
             OutputRequest::new(OutputProfile::Hdr10, Precision::Eight),
         )
         .ok_or(Error::NoSurfaceFormat)?;
@@ -220,7 +220,7 @@ mod tests {
         ];
         let selected = select(
             &formats,
-            &*presenting_backend(&VulkanRenderer::headless()?)?,
+            &*presenting_backend(&drawing_renderer(&HeadlessPresentation::without_surfaces())?)?,
             OutputRequest::new(OutputProfile::Hdr10, Precision::Eight),
         )
         .ok_or(Error::NoSurfaceFormat)?;

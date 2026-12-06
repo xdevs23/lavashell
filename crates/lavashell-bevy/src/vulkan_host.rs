@@ -7,8 +7,11 @@ use bevy::prelude::{App, Resource, World};
 use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
 use bevy::render::render_resource::Texture;
 use bevy::render::renderer::raw_vulkan_init::RawVulkanInitSettings;
-use bevy::render::renderer::{RenderDevice, RenderQueue};
-use lavashell_vulkan::{Device, ExportableImage, Features, HostDevice, HostInstance};
+use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderQueue};
+use lavashell_enum_values::FlagSet;
+use lavashell_vulkan::{
+    Device, DeviceFeature, ExportableImage, Features, HostDevice, HostInstance,
+};
 use std::sync::Arc;
 use wgpu::hal::api::Vulkan;
 
@@ -45,20 +48,25 @@ unsafe fn shared_device(world: &mut World) -> Result<Arc<Device>, Error> {
     if let Some(SharedDevice(device)) = world.get_resource::<SharedDevice>() {
         return Ok(device.clone());
     }
-    let host = host_device(world.resource::<RenderDevice>())?;
+    let host = host_device(
+        &world.resource::<RenderAdapter>().0,
+        world.resource::<RenderDevice>(),
+    )?;
     // SAFETY: lavashell-vulkan cannot check handles that it did not create. It wraps the device of a host engine only
     // through the unsafe `Device::borrow`, which has no safe form. The handles come from the wgpu device of Bevy. The
     // clone of that wgpu device in `host.keep_alive` prevents wgpu from destroying them. They are the instance,
-    // device, queue and enabled extensions of that wgpu device, and `host.features` claims no optional feature. The
-    // contract of this function serializes the submissions made by Bevy with the submissions made through the
-    // borrowed device.
+    // device, queue and enabled extensions of that wgpu device. `host.features` claims robust buffer access only
+    // when the core features that wgpu-hal builds that device from enable it, and the safety contract of every device
+    // creation callback says that it must not remove features. The contract of this function serializes the
+    // submissions made by Bevy with the submissions made through the borrowed device.
     let device = unsafe { Device::borrow(host) };
     world.insert_resource(SharedDevice(device.clone()));
     Ok(device)
 }
 
-fn host_device(render: &RenderDevice) -> Result<HostDevice, Error> {
+fn host_device(adapter: &wgpu::Adapter, render: &RenderDevice) -> Result<HostDevice, Error> {
     let owner = render.wgpu_device().clone();
+    let features = enabled_features(adapter, &owner)?;
     // SAFETY: wgpu returns the Vulkan device of a wgpu device only through `as_hal`, which is unsafe. Bevy has no other
     // accessor for it. The condition of `as_hal` is that nothing destroys the
     // objects returned through the guard. This function never destroys the handles copied from the guard, and the
@@ -77,11 +85,30 @@ fn host_device(render: &RenderDevice) -> Result<HostDevice, Error> {
         queue: device.raw_queue(),
         queue_family: device.queue_family_index(),
         extensions: device.enabled_device_extensions().to_vec(),
-        features: Features::default(),
+        features,
         keep_alive: Arc::new(owner.clone()),
     };
     drop(device);
     Ok(host)
+}
+
+fn enabled_features(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Result<Features, Error> {
+    // SAFETY: wgpu returns the Vulkan adapter of a wgpu adapter only through `as_hal`, which is unsafe. Bevy has no
+    // other accessor for it. This function only reads through the guard, destroys nothing through it and drops it
+    // when it returns.
+    let adapter = unsafe { adapter.as_hal::<Vulkan>() }.ok_or(Error::NotVulkanAdapter)?;
+    let requested = device.features();
+    let extensions = adapter.required_device_extensions(requested);
+    let mut enabled = adapter.physical_device_features(&extensions, requested);
+    let info = enabled.add_to_device_create(vk::DeviceCreateInfo::default());
+    // SAFETY: wgpu-hal 26 hands out the core features that it enables on a device only as the raw
+    // `p_enabled_features` pointer that `add_to_device_create` sets. The pointer is null or points at the core features
+    // inside `enabled`, which `info` borrows and which lives until this function returns.
+    let core = unsafe { info.p_enabled_features.as_ref() };
+    let robust = core.is_some_and(|core| core.robust_buffer_access == vk::TRUE);
+    Ok(Features::new(
+        robust.then_some(DeviceFeature::RobustBufferAccess),
+    ))
 }
 
 pub(crate) fn signal_on_queue(queue: &RenderQueue, semaphore: vk::Semaphore) -> Result<(), Error> {
@@ -193,5 +220,26 @@ pub fn request_external_memory_fd(app: &mut App) {
                 arguments.extensions.push(name);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_error::TestError;
+    use bevy::tasks::block_on;
+
+    #[test]
+    fn a_borrowed_wgpu_device_claims_the_robust_buffer_access_that_wgpu_enabled_on_it()
+    -> Result<(), TestError> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..wgpu::InstanceDescriptor::default()
+        });
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+        let opened = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        let claimed = enabled_features(&adapter, &opened.0)?;
+        assert_eq!(claimed, Features::new([DeviceFeature::RobustBufferAccess]));
+        Ok(())
     }
 }

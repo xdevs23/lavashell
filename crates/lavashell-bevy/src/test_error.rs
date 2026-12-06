@@ -34,4 +34,8 @@ pub(crate) enum TestError {
     NoPhysicalDevice,
     #[error("the physical device has no graphics queue family")]
     NoGraphicsQueue,
+    #[error("wgpu offers no Vulkan adapter")]
+    RequestAdapter(#[from] wgpu::RequestAdapterError),
+    #[error("the wgpu adapter cannot open a device")]
+    RequestDevice(#[from] wgpu::RequestDeviceError),
 }

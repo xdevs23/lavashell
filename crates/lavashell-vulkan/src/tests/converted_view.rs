@@ -6,7 +6,7 @@ const YCBCR: vk::Format = vk::Format::G8_B8R8_2PLANE_420_UNORM;
 
 fn converting_device() -> Result<ValidatedDevice, TestError> {
     validated_device(|physical, queue_family| {
-        let offered = physical.features()?;
+        let offered = physical.features();
         let mut requests = DeviceFeatureRequests::default();
         requests.request(RequestableFeature::SamplerYcbcrConversion);
         Device::create(

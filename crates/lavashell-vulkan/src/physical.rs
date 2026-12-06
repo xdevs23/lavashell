@@ -16,6 +16,7 @@ flag_set!(
         SamplerYcbcrConversion,
         SwapchainMaintenance,
         DualSourceBlending,
+        RobustBufferAccess,
     }
     pub(crate) const ALL;
 );
@@ -26,8 +27,15 @@ impl DeviceFeature {
             Self::SamplerYcbcrConversion => Error::MissingYcbcrConversion,
             Self::SwapchainMaintenance => Error::MissingSwapchainMaintenance,
             Self::DualSourceBlending => Error::MissingDualSrcBlend,
+            Self::RobustBufferAccess => Error::MissingRobustBufferAccess,
         }
     }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ExtendedFeatures {
+    sampler_ycbcr_conversion: vk::Bool32,
+    swapchain_maintenance: vk::Bool32,
 }
 
 #[derive(Clone)]
@@ -130,8 +138,33 @@ impl<'i> PhysicalDevice<'i> {
         Ok(())
     }
 
-    pub fn features(&self) -> Result<Features, Error> {
-        self.require_version(vk::API_VERSION_1_1)?;
+    #[must_use]
+    pub fn features(&self) -> Features {
+        let core = self.core_features();
+        let extended = self.extended_features();
+        let offered = |feature: &DeviceFeature| match feature {
+            DeviceFeature::SamplerYcbcrConversion => extended.sampler_ycbcr_conversion,
+            DeviceFeature::SwapchainMaintenance => extended.swapchain_maintenance,
+            DeviceFeature::DualSourceBlending => core.dual_src_blend,
+            DeviceFeature::RobustBufferAccess => core.robust_buffer_access,
+        } == vk::TRUE;
+        Features::new(DeviceFeature::ALL.into_iter().filter(offered))
+    }
+
+    fn core_features(&self) -> vk::PhysicalDeviceFeatures {
+        // SAFETY: ash 0.38 offers vkGetPhysicalDeviceFeatures only as an unsafe function. The handle belongs to the
+        // borrowed, live instance, and Vulkan 1.0 defines the call.
+        unsafe {
+            self.instance
+                .ash()
+                .get_physical_device_features(self.handle)
+        }
+    }
+
+    fn extended_features(&self) -> ExtendedFeatures {
+        if self.version() < vk::API_VERSION_1_1 {
+            return ExtendedFeatures::default();
+        }
         let mut ycbcr = vk::PhysicalDeviceSamplerYcbcrConversionFeatures::default();
         let mut maintenance = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default();
         let mut features = vk::PhysicalDeviceFeatures2::default()
@@ -146,15 +179,10 @@ impl<'i> PhysicalDevice<'i> {
                 .ash()
                 .get_physical_device_features2(self.handle, &mut features);
         }
-        let core = features.features;
-        let offered = |feature: &DeviceFeature| match feature {
-            DeviceFeature::SamplerYcbcrConversion => ycbcr.sampler_ycbcr_conversion,
-            DeviceFeature::SwapchainMaintenance => maintenance.swapchain_maintenance1,
-            DeviceFeature::DualSourceBlending => core.dual_src_blend,
-        } == vk::TRUE;
-        Ok(Features::new(
-            DeviceFeature::ALL.into_iter().filter(offered),
-        ))
+        ExtendedFeatures {
+            sampler_ycbcr_conversion: ycbcr.sampler_ycbcr_conversion,
+            swapchain_maintenance: maintenance.swapchain_maintenance1,
+        }
     }
 
     pub fn extensions(&self) -> Result<Extensions, Error> {

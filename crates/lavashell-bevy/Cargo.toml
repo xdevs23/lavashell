@@ -24,6 +24,7 @@ ash.workspace = true
 lavashell-actor.workspace = true
 lavashell-core.workspace = true
 lavashell-draw.workspace = true
+lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
 lavashell-renderer = { workspace = true, features = ["web-fonts"] }

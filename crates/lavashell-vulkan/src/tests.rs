@@ -19,6 +19,7 @@ mod pipeline;
 mod render_pass;
 mod render_target;
 mod resident_image;
+mod robust_buffer_access;
 mod swapchain;
 
 const EXTERNAL: [&std::ffi::CStr; 2] = [
@@ -156,7 +157,14 @@ fn validated_instance(
 fn validated_device(
     create: impl FnOnce(PhysicalDevice<'_>, u32) -> Result<Arc<Device>, Error>,
 ) -> Result<ValidatedDevice, TestError> {
-    let (instance, errors) = validated_instance(vk::API_VERSION_1_2, &[])?;
+    validated_device_through(vk::API_VERSION_1_2, create)
+}
+
+fn validated_device_through(
+    api_version: u32,
+    create: impl FnOnce(PhysicalDevice<'_>, u32) -> Result<Arc<Device>, Error>,
+) -> Result<ValidatedDevice, TestError> {
+    let (instance, errors) = validated_instance(api_version, &[])?;
     let (physical, queue_family) = sole_graphics_device(&instance)?;
     Ok(ValidatedDevice {
         device: create(physical, queue_family)?,
@@ -165,17 +173,23 @@ fn validated_device(
 }
 
 fn device() -> Result<ValidatedDevice, TestError> {
-    device_with(&EXTERNAL)
+    device_with(
+        &EXTERNAL,
+        Features::new([DeviceFeature::RobustBufferAccess]),
+    )
 }
 
-fn device_with(extensions: &[&'static CStr]) -> Result<ValidatedDevice, TestError> {
+fn device_with(
+    extensions: &[&'static CStr],
+    features: Features,
+) -> Result<ValidatedDevice, TestError> {
     validated_device(|physical, queue_family| {
         Device::create(
             physical,
             &DeviceRequest {
                 queue_family,
                 extensions,
-                features: Features::default(),
+                features,
             },
         )
     })
@@ -219,7 +233,7 @@ fn a_physical_device_names_the_driver_that_runs_it() -> Result<(), TestError> {
 
 #[test]
 fn a_device_without_a_requested_extension_is_refused() {
-    let created = device_with(&[c"VK_LAVASHELL_absent"]);
+    let created = device_with(&[c"VK_LAVASHELL_absent"], Features::default());
     assert!(matches!(
         created,
         Err(TestError::Vulkan(Error::MissingExtension(name))) if name == c"VK_LAVASHELL_absent"
@@ -231,11 +245,12 @@ fn a_device_enables_the_requested_features_that_the_physical_device_supports()
 -> Result<(), TestError> {
     let device = validated_device(|physical, queue_family| {
         let without_ycbcr = physical
-            .features()?
+            .features()
             .without(DeviceFeature::SamplerYcbcrConversion);
         let mut requests = DeviceFeatureRequests::default();
         requests.request(RequestableFeature::DualSourceBlending);
         requests.request(RequestableFeature::SamplerYcbcrConversion);
+        requests.request(RequestableFeature::RobustBufferAccess);
         Device::create(
             physical,
             &DeviceRequest {
@@ -245,9 +260,12 @@ fn a_device_enables_the_requested_features_that_the_physical_device_supports()
             },
         )
     })?;
-    let offered = device.physical_device().features()?;
-    let dual_source = Features::new([DeviceFeature::DualSourceBlending]);
-    assert_eq!(device.features(), dual_source.intersection(offered));
+    let offered = device.physical_device().features();
+    let enabled = Features::new([
+        DeviceFeature::DualSourceBlending,
+        DeviceFeature::RobustBufferAccess,
+    ]);
+    assert_eq!(device.features(), enabled.intersection(offered));
     Ok(())
 }
 

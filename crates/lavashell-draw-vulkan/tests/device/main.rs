@@ -47,6 +47,8 @@ use lavashell_test_vulkan::{
 use lavashell_vulkan::{
     Device, DeviceFeature, Features, OfferedDevice, PipelineCache, RenderTarget,
 };
+use std::error::Error;
+use std::iter::successors;
 use std::sync::{Arc, Mutex, PoisonError};
 
 const CODE_STEP_BOUND: u8 = 1;
@@ -157,11 +159,10 @@ impl TestDevice {
             DualSourceBlending::Requested => Some(DeviceFeature::DualSourceBlending),
             DualSourceBlending::Left => None,
         };
-        let features = Features::new(
-            dual_source_feature
-                .into_iter()
-                .chain([DeviceFeature::SamplerYcbcrConversion]),
-        );
+        let features = Features::new(dual_source_feature.into_iter().chain([
+            DeviceFeature::SamplerYcbcrConversion,
+            DeviceFeature::RobustBufferAccess,
+        ]));
         let (device, messenger) = match render_areas {
             RenderAreas::Reported => open_device(features)?,
             RenderAreas::ForcedTo32By16Tiles => {
@@ -456,7 +457,8 @@ fn max_scaled_working_error(drawn: &WorkingImage, reference: &WorkingImage) -> f
 fn store_selects_reference_for_a_host_target_while_a_device_is_offered()
 -> Result<(), VulkanTestFailure> {
     without_shared_test_device(|| {
-        let (device, _device_messages) = open_device(Features::default())?;
+        let (device, _device_messages) =
+            open_device(Features::new([DeviceFeature::RobustBufferAccess]))?;
         let selected =
             select_backend::<dyn CanvasBackend<HostTarget>>(&registered(), &offered(device))?;
         assert_eq!(
@@ -483,7 +485,8 @@ fn store_selects_reference_when_the_machine_does_not_offer_a_device()
 fn store_selects_vulkan_for_a_render_target_only_when_a_device_is_offered()
 -> Result<(), VulkanTestFailure> {
     without_shared_test_device(|| {
-        let (device, _device_messages) = open_device(Features::default())?;
+        let (device, _device_messages) =
+            open_device(Features::new([DeviceFeature::RobustBufferAccess]))?;
         let selected = select_backend::<dyn SurfaceBackend<RenderTarget, vk::SurfaceFormatKHR>>(
             &registered(),
             &offered(device),
@@ -500,4 +503,33 @@ fn store_selects_vulkan_for_a_render_target_only_when_a_device_is_offered()
         Err(SelectionError::NoneAvailable { failures }) if failures.is_empty()
     ));
     Ok(())
+}
+
+fn feature_not_enabled(failure: &DrawError) -> Option<DeviceFeature> {
+    successors(Some(failure as &dyn Error), |&cause| cause.source()).find_map(|cause| {
+        match cause.downcast_ref::<lavashell_vulkan::Error>() {
+            Some(lavashell_vulkan::Error::FeatureNotEnabled(feature)) => Some(*feature),
+            _ => None,
+        }
+    })
+}
+
+#[test]
+fn store_refuses_vulkan_for_a_render_target_on_a_device_without_robust_buffer_access()
+-> Result<(), VulkanTestFailure> {
+    without_shared_test_device(|| {
+        let (device, _device_messages) = open_device(Features::default())?;
+        let selected = select_backend::<dyn SurfaceBackend<RenderTarget, vk::SurfaceFormatKHR>>(
+            &registered(),
+            &offered(device),
+        );
+        assert!(matches!(
+            selected,
+            Err(SelectionError::NoneAvailable { failures }) if failures
+                .iter()
+                .map(|failure| (failure.name, feature_not_enabled(&failure.error)))
+                .eq([(BACKEND_NAME, Some(DeviceFeature::RobustBufferAccess))])
+        ));
+        Ok(())
+    })
 }

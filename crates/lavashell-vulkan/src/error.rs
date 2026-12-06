@@ -39,6 +39,8 @@ pub enum Error {
     MissingSwapchainMaintenance,
     #[error("the device does not support dual-source blending")]
     MissingDualSrcBlend,
+    #[error("the device does not support robust buffer access")]
+    MissingRobustBufferAccess,
     #[error("the device has no queue family {0}")]
     QueueFamily(u32),
     #[error("cannot create the logical device")]
@@ -277,6 +279,7 @@ impl NamesNextStep for Error {
             | Self::MissingYcbcrConversion
             | Self::MissingSwapchainMaintenance
             | Self::MissingDualSrcBlend
+            | Self::MissingRobustBufferAccess
             | Self::NoCommandBuffer
             | Self::DeviceCannotShare
             | Self::NoMemoryType

@@ -117,7 +117,10 @@ fn assert_every_routed_draw_builds_only_the_pipelines_of_the_device_strategy(
 
 #[test]
 fn new_pipelines_build_no_pipeline_and_parse_no_shader() -> Result<(), DeviceTestFailure> {
-    let pipelines = new_pipelines(Features::new([DeviceFeature::DualSourceBlending]))?;
+    let pipelines = new_pipelines(Features::new([
+        DeviceFeature::DualSourceBlending,
+        DeviceFeature::RobustBufferAccess,
+    ]))?;
     assert!(pipelines.built.is_empty());
     assert!(pipelines.modules.is_empty());
     Ok(())
@@ -126,7 +129,10 @@ fn new_pipelines_build_no_pipeline_and_parse_no_shader() -> Result<(), DeviceTes
 #[test]
 fn a_device_with_dual_source_blending_gets_only_the_pipelines_of_its_routes()
 -> Result<(), DeviceTestFailure> {
-    let mut pipelines = new_pipelines(Features::new([DeviceFeature::DualSourceBlending]))?;
+    let mut pipelines = new_pipelines(Features::new([
+        DeviceFeature::DualSourceBlending,
+        DeviceFeature::RobustBufferAccess,
+    ]))?;
     assert_eq!(
         pipelines.shapes().dual_source,
         DualSourceBlending::Supported
@@ -137,7 +143,7 @@ fn a_device_with_dual_source_blending_gets_only_the_pipelines_of_its_routes()
 #[test]
 fn a_device_without_dual_source_blending_gets_no_dual_source_pipeline()
 -> Result<(), DeviceTestFailure> {
-    let mut pipelines = new_pipelines(Features::default())?;
+    let mut pipelines = new_pipelines(Features::new([DeviceFeature::RobustBufferAccess]))?;
     assert_eq!(
         pipelines.shapes().dual_source,
         DualSourceBlending::Unsupported
@@ -198,7 +204,7 @@ fn a_frame_of_one_solid_rect_parses_only_the_program_it_draws_with() -> Result<(
 #[test]
 fn a_draw_group_built_before_the_full_group_parses_only_its_own_program()
 -> Result<(), DeviceTestFailure> {
-    let mut pipelines = new_pipelines(Features::default())?;
+    let mut pipelines = new_pipelines(Features::new([DeviceFeature::RobustBufferAccess]))?;
     let source_over = BlendRoute::SingleSource(BlendMode::SrcOver);
     let rects = MenuGroup::Rects.group();
     pipelines.prepare([PipelineKey::Draw(Brushing::Shape, source_over, rects)])?;

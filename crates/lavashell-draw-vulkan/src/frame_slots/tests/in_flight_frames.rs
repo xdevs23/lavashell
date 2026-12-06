@@ -62,6 +62,7 @@ fn on_validated_device<Tested>(
     let (device, messenger) = open_test_device(Features::new([
         DeviceFeature::DualSourceBlending,
         DeviceFeature::SamplerYcbcrConversion,
+        DeviceFeature::RobustBufferAccess,
     ]))?;
     let backend = VulkanDrawBackend::new(
         &PipelineCache::new(&device, None)?,

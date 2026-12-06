@@ -106,10 +106,14 @@ fn the_presenter_creates_its_device_with_the_registered_features_that_the_device
     let mut registered = Store::default();
     registered.layer(|requests: &mut DeviceFeatureRequests| {
         requests.request(RequestableFeature::DualSourceBlending);
+        requests.request(RequestableFeature::RobustBufferAccess);
     });
     let device = create_device(&instance, &WindowlessPresentation, &registered)?;
-    let offered = (device.physical_device().features()).map_err(Error::PhysicalDevice)?;
-    let dual_source = Features::new([DeviceFeature::DualSourceBlending]);
-    assert_eq!(device.features(), dual_source.intersection(offered));
+    let offered = device.physical_device().features();
+    let enabled = Features::new([
+        DeviceFeature::DualSourceBlending,
+        DeviceFeature::RobustBufferAccess,
+    ]);
+    assert_eq!(device.features(), enabled.intersection(offered));
     Ok(())
 }

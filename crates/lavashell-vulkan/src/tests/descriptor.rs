@@ -74,7 +74,10 @@ fn a_storage_write_binds_the_whole_buffer_so_its_runtime_array_ends_at_the_last_
     Ok(())
 }
 
-fn color_buffer(device: &Arc<Device>, colors: &[[u8; 4]]) -> Result<Arc<Buffer>, TestError> {
+pub(super) fn color_buffer(
+    device: &Arc<Device>,
+    colors: &[[u8; 4]],
+) -> Result<Arc<Buffer>, TestError> {
     let bytes: Vec<u8> = (colors.iter())
         .flat_map(|&color| bytes_of(unorm(color)))
         .collect();

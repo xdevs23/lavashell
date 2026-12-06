@@ -173,7 +173,7 @@ fn create_device(
         .chain(presentation::device_extensions(backend))
         .filter(|name| picked.extensions.contains(name))
         .collect::<Vec<_>>();
-    let offered = (picked.physical.features()).map_err(Error::PhysicalDevice)?;
+    let offered = picked.physical.features();
     let maintenance = backend
         .surface_extension()
         .map(|_| DeviceFeature::SwapchainMaintenance);

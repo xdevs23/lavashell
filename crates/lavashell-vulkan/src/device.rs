@@ -60,7 +60,7 @@ impl Device {
             return Err(Error::QueueFamily(request.queue_family));
         }
         physical.extensions()?.require(request.extensions)?;
-        require_features(&physical, request.features)?;
+        require_features(physical.features(), request.features)?;
         let names = request
             .extensions
             .iter()
@@ -74,8 +74,9 @@ impl Device {
             .sampler_ycbcr_conversion(true);
         let mut maintenance = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default()
             .swapchain_maintenance1(true);
-        let dual_source = request.features.contains(DeviceFeature::DualSourceBlending);
-        let core = vk::PhysicalDeviceFeatures::default().dual_src_blend(dual_source);
+        let core = vk::PhysicalDeviceFeatures::default()
+            .dual_src_blend(request.features.contains(DeviceFeature::DualSourceBlending))
+            .robust_buffer_access(request.features.contains(DeviceFeature::RobustBufferAccess));
         let mut info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
             .enabled_extension_names(&names)
@@ -218,11 +219,7 @@ impl Device {
     }
 }
 
-fn require_features(physical: &PhysicalDevice<'_>, wanted: Features) -> Result<(), Error> {
-    if wanted.is_empty() {
-        return Ok(());
-    }
-    let offered = physical.features()?;
+fn require_features(offered: Features, wanted: Features) -> Result<(), Error> {
     match wanted.iter().find(|feature| !offered.contains(*feature)) {
         Some(missing) => Err(missing.missing()),
         None => Ok(()),
