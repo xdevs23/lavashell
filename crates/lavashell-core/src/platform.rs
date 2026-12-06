@@ -112,6 +112,7 @@ pub fn report_gestures(gestures: GestureThresholds) -> [LocalReport; 3] {
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub enum ColorScheme {
         Light,
         Dark,

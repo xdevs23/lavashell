@@ -7,6 +7,7 @@ type Rgba8 = [u8; 4];
 
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub enum PixelFormat {
         StraightSrgbRgba8,
         PremultipliedSrgbRgba8,
