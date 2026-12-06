@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+use lavashell_nix_tests::cargo_flags::{compiles_tests_only, packages_selected_by};
 use lavashell_nix_tests::evaluation::evaluate;
 use lavashell_nix_tests::fixture_error::FixtureError;
 use lavashell_nix_tests::repository::copy_repository;
@@ -9,9 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 const EXPRESSION: &str = "layer-test-packages.nix";
-const PACKAGE_FLAG: &str = "--package";
 const WORKSPACE_FLAG: &str = "--workspace";
-const COMPILE_ONLY_FLAG: &str = "--no-run";
 
 #[derive(Serialize)]
 struct TreeArguments {
@@ -27,16 +26,6 @@ struct CheckPhase {
     cargo_clippy_flags: Vec<String>,
 }
 
-fn packages_selected_by(flags: &[String]) -> Vec<&str> {
-    flags
-        .windows(2)
-        .filter_map(|pair| match pair {
-            [flag, package] if flag == PACKAGE_FLAG => Some(package.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
 impl CheckPhase {
     fn compiled_test_packages(&self) -> Vec<&str> {
         if !self.do_check {
@@ -46,11 +35,7 @@ impl CheckPhase {
     }
 
     fn tested_packages(&self) -> Vec<&str> {
-        if self
-            .cargo_test_flags
-            .iter()
-            .any(|flag| flag == COMPILE_ONLY_FLAG)
-        {
+        if compiles_tests_only(&self.cargo_test_flags) {
             return Vec::new();
         }
         self.compiled_test_packages()
