@@ -2,17 +2,10 @@
 
 use crate::local::{HostLocal, LocalReport};
 use crate::units::{Dp, Positive, Sp};
+use scaling::Scaling;
 use std::sync::Arc;
 
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-enum Scaling {
-    Linear(f64),
-    Table(
-        #[cfg_attr(feature = "serde", serde(with = "crate::encoding::shared_slice"))]
-        Arc<[(Sp, Dp)]>,
-    ),
-}
+pub(crate) mod scaling;
 
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(

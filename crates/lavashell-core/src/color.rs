@@ -3,12 +3,14 @@
 use crate::output::finest_step;
 use convert::{convert, decode, encode, lab_to_rgb, pack_argb8, rgb_to_lab};
 use lavashell_enum_values::enum_with_values;
+use model::Model;
 use std::hash::{Hash, Hasher};
 
 mod convert;
 #[cfg(all(test, feature = "serde"))]
 mod encoding_tests;
 mod interpolation;
+pub(crate) mod model;
 #[cfg(test)]
 pub(crate) mod samples;
 
@@ -50,15 +52,6 @@ pub struct GamutPrimaries {
     pub green: Chromaticity,
     pub blue: Chromaticity,
     pub white: Chromaticity,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-enum Model {
-    Oklch,
-    Oklab,
-    Encoded(Gamut),
-    Linear(Gamut),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
