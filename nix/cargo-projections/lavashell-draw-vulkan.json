@@ -883,6 +883,7 @@
         "dependencies": [
           "ash",
           "log",
+          "rspirv",
           "thiserror"
         ]
       },
@@ -1965,7 +1966,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "9e5954ba72708069e5ca879c0c28d59bcd2f28c381891ee0522ad678eeeda84a"
+      "registry": "2d2d9eb01b9efbc0afaf89c16164c1f22a559692a3c8fba09d2805b6cf33f4f9"
     }
   }
 }

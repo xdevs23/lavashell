@@ -187,7 +187,9 @@ impl ShaderModule {
         // passed every validation of naga. `combine_image_sampler` changes them only where the one image of its pair
         // is sampled with the one sampler of its pair, which it replaces by a load of the image as a combined image
         // sampler, and refuses words that use either otherwise. The device enabled each feature that the module needs,
-        // which includes robust buffer access for every module that reads a storage buffer.
+        // which includes robust buffer access for every module that reads a storage buffer, so the storage buffer reads
+        // that naga wrote without bounds checks cannot reach memory outside the bound range. Robust buffer access does
+        // not cover images, so naga clamps every image load into the image it reads.
         let handle = unsafe { device.ash().create_shader_module(&info, None) }
             .map_err(ShaderError::CreateModule)?;
         Ok(Self {
@@ -386,14 +388,13 @@ fn descriptor_kind(space: AddressSpace, inner: &TypeInner) -> Option<DescriptorK
 }
 
 fn spirv_options() -> spv::Options<'static> {
-    let restrict = BoundsCheckPolicy::Restrict;
     spv::Options {
         lang_version: (1, 3),
         bounds_check_policies: BoundsCheckPolicies {
-            index: restrict,
-            buffer: restrict,
-            image_load: restrict,
-            binding_array: restrict,
+            index: BoundsCheckPolicy::Restrict,
+            buffer: BoundsCheckPolicy::Unchecked,
+            image_load: BoundsCheckPolicy::Restrict,
+            binding_array: BoundsCheckPolicy::Restrict,
         },
         flags: spv::WriterFlags::empty(),
         ..spv::Options::default()

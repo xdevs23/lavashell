@@ -2078,6 +2078,7 @@
         "dependencies": [
           "ash",
           "log",
+          "rspirv",
           "thiserror 2.0.21"
         ]
       },

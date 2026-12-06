@@ -16,6 +16,7 @@ mod foreign_memory;
 mod host_readback;
 mod image_support;
 mod pipeline;
+mod read_bounds;
 mod render_pass;
 mod render_target;
 mod resident_image;
@@ -55,6 +56,10 @@ enum TestError {
     PushConstantSize(#[source] TryFromIntError),
     #[error("the test shader is not WGSL")]
     ParseShader(#[source] naga::front::wgsl::ParseError),
+    #[error("the words of a test shader do not parse as SPIR-V")]
+    ReadSpirv(#[source] rspirv::binary::ParseState),
+    #[error(transparent)]
+    SizeQueries(#[from] lavashell_test_ash::UnreadableSpirv),
     #[error("the operation succeeded where the test expects a refusal")]
     Accepted,
     #[error("the lender took back {0} releases where the test expects one")]

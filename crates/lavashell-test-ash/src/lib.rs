@@ -3,9 +3,11 @@
 mod debug_messenger;
 mod headless_surface;
 mod sole_graphics_device;
+mod spirv_size_queries;
 mod spirv_val;
 
 pub use debug_messenger::DebugMessenger;
 pub use headless_surface::create_headless_surface;
 pub use sole_graphics_device::{SoleDeviceError, sole_graphics_device};
+pub use spirv_size_queries::{SizeQuery, UnreadableSpirv, size_queries_in};
 pub use spirv_val::{SpirvValError, validate_spirv_words};

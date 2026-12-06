@@ -18,4 +18,5 @@ doctest = false
 [dependencies]
 ash = { workspace = true, features = ["debug"] }
 log.workspace = true
+rspirv.workspace = true
 thiserror.workspace = true

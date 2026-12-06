@@ -3,7 +3,7 @@ use super::*;
 use crate::shader_groups::tests::every_group;
 use lavashell_draw::{ProgramLayer, ReadsCoverage, ReadsLayer, register_program};
 use lavashell_store::Store;
-use lavashell_test_vulkan::{SpirvValError, validate_with_spirv_val};
+use lavashell_test_vulkan::{SpirvValError, UnreadableSpirv, validate_with_spirv_val};
 use lavashell_vulkan::ShaderError;
 use naga::{
     BinaryOperator, Block, Expression, Function, Handle, Literal, LocalVariable, Module, Statement,
@@ -303,7 +303,7 @@ fn data_bounded_loops_with_several_call_paths(
 
 fn parse_registered_programs(
     register: impl FnOnce(&mut Store),
-) -> Result<Vec<Program>, SpirvValFailure> {
+) -> Result<Vec<Program>, EntryPointWordsFailure> {
     let mut registered = Store::default();
     register(&mut registered);
     let programs = ProgramLayer::registered_in(&registered)?;
@@ -312,7 +312,7 @@ fn parse_registered_programs(
         .collect::<Result<_, _>>()?)
 }
 
-fn constant_programs() -> Result<Vec<Program>, SpirvValFailure> {
+fn constant_programs() -> Result<Vec<Program>, EntryPointWordsFailure> {
     parse_registered_programs(|registered| {
         register_program::<ConstantCoverage>(registered, CONSTANT_PROGRAM_BODY);
         register_program::<ConstantLayer>(registered, CONSTANT_PROGRAM_BODY);
@@ -321,7 +321,7 @@ fn constant_programs() -> Result<Vec<Program>, SpirvValFailure> {
 
 #[test]
 fn every_function_with_a_data_bounded_loop_has_one_call_path_from_each_draw_fragment_entry()
--> Result<(), SpirvValFailure> {
+-> Result<(), EntryPointWordsFailure> {
     let programs = composed_draws()?.into_iter().chain(constant_programs()?);
     for program in programs {
         assert_eq!(
@@ -333,7 +333,7 @@ fn every_function_with_a_data_bounded_loop_has_one_call_path_from_each_draw_frag
 }
 
 #[derive(Debug, thiserror::Error)]
-enum SpirvValFailure {
+enum EntryPointWordsFailure {
     #[error(transparent)]
     Program(#[from] VulkanDrawError),
     #[error(transparent)]
@@ -354,16 +354,22 @@ enum SpirvValFailure {
         #[source]
         source: SpirvValError,
     },
+    #[error("the size queries of the entry point {entry} cannot be read")]
+    SizeQueries {
+        entry: String,
+        #[source]
+        source: UnreadableSpirv,
+    },
 }
 
 fn composed_draws() -> Result<Vec<Program>, VulkanDrawError> {
     every_group().map(Program::parse_draw).collect()
 }
 
-fn every_program() -> Result<Vec<Program>, SpirvValFailure> {
+fn every_program() -> Result<Vec<Program>, EntryPointWordsFailure> {
     let glass = parse_registered_programs(lavashell_draw_glass::register::register)?;
     if glass.is_empty() {
-        return Err(SpirvValFailure::NoGlassPrograms);
+        return Err(EntryPointWordsFailure::NoGlassPrograms);
     }
     let built_in = [
         Program::parse_external(),
@@ -383,25 +389,34 @@ fn every_program() -> Result<Vec<Program>, SpirvValFailure> {
         .collect())
 }
 
-fn validate_every_entry_point(program: &Program) -> Result<(), SpirvValFailure> {
-    for entry in &program.module.entry_points {
+fn entry_point_words(
+    program: &Program,
+) -> impl Iterator<Item = Result<(&str, ValidatedShaderWords), EntryPointWordsFailure>> {
+    program.module.entry_points.iter().map(|entry| {
         let stage = match entry.stage {
             naga::ShaderStage::Vertex => ShaderStage::Vertex,
             naga::ShaderStage::Fragment => ShaderStage::Fragment,
             _ => {
-                return Err(SpirvValFailure::Stage {
+                return Err(EntryPointWordsFailure::Stage {
                     entry: entry.name.clone(),
                 });
             }
         };
         let words = ValidatedShaderWords::compile(&program.module, stage, &entry.name).map_err(
-            |source| SpirvValFailure::Compile {
+            |source| EntryPointWordsFailure::Compile {
                 entry: entry.name.clone(),
                 source,
             },
         )?;
-        validate_with_spirv_val(&words).map_err(|source| SpirvValFailure::SpirvVal {
-            entry: entry.name.clone(),
+        Ok((entry.name.as_str(), words))
+    })
+}
+
+fn validate_every_entry_point(program: &Program) -> Result<(), EntryPointWordsFailure> {
+    for compiled in entry_point_words(program) {
+        let (entry, words) = compiled?;
+        validate_with_spirv_val(&words).map_err(|source| EntryPointWordsFailure::SpirvVal {
+            entry: entry.to_owned(),
             source,
         })?;
     }
@@ -410,7 +425,7 @@ fn validate_every_entry_point(program: &Program) -> Result<(), SpirvValFailure> 
 
 #[test]
 fn every_entry_point_of_every_program_compiles_into_words_spirv_val_accepts()
--> Result<(), SpirvValFailure> {
+-> Result<(), EntryPointWordsFailure> {
     every_program()?
         .iter()
         .try_for_each(validate_every_entry_point)
@@ -418,7 +433,7 @@ fn every_entry_point_of_every_program_compiles_into_words_spirv_val_accepts()
 
 #[test]
 fn every_external_fragment_entry_with_its_sampler_combined_passes_spirv_val()
--> Result<(), SpirvValFailure> {
+-> Result<(), EntryPointWordsFailure> {
     use crate::external_layouts::EXTERNAL_PAIR;
     let routes: HashSet<_> = (BlendMode::ALL.iter())
         .flat_map(|&mode| {
@@ -437,7 +452,7 @@ fn every_external_fragment_entry_with_its_sampler_combined_passes_spirv_val()
     let external = Program::parse_external()?;
     for entry in entries {
         validate_with_spirv_val(&external.combined_words(entry, EXTERNAL_PAIR)?).map_err(
-            |source| SpirvValFailure::SpirvVal {
+            |source| EntryPointWordsFailure::SpirvVal {
                 entry: entry.to_owned(),
                 source,
             },
@@ -631,7 +646,7 @@ fn functions_with_a_loop_without_a_counted_exit(module: &Module) -> Vec<Option<&
 
 #[test]
 fn every_loop_of_every_program_breaks_on_ordering_a_counter_its_continuing_block_steps()
--> Result<(), SpirvValFailure> {
+-> Result<(), EntryPointWordsFailure> {
     for program in every_program()? {
         assert_eq!(
             functions_with_a_loop_without_a_counted_exit(&program.module),
@@ -643,3 +658,4 @@ fn every_loop_of_every_program_breaks_on_ordering_a_counter_its_continuing_block
 
 mod composed_draws;
 mod instance_layout;
+mod size_queries;

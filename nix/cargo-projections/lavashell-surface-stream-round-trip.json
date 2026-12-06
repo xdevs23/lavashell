@@ -1825,6 +1825,7 @@
         "dependencies": [
           "ash",
           "log",
+          "rspirv",
           "thiserror 2.0.21"
         ]
       },
@@ -3507,7 +3508,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "1a77155f5a0c3e5d9836e872be20cad994a78d8d0df3b92ee136ef58aa63d13d"
+      "registry": "51b15bf133e51f31eb670e046880f3940af33a3ba6094b28d914e1dce71c084a"
     }
   }
 }
