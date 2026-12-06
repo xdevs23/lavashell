@@ -83,7 +83,7 @@ fn an_edit_of_the_recordings_source_changes_only_its_library_layer_and_package()
 }
 
 #[test]
-fn an_edit_of_the_test_platform_source_changes_only_the_packages_built_on_it()
+fn an_edit_of_the_test_platform_source_changes_only_what_is_built_on_it()
 -> Result<(), LayerTestError> {
     let fixture = Fixture::new()?;
     append_newline(
@@ -92,9 +92,9 @@ fn an_edit_of_the_test_platform_source_changes_only_the_packages_built_on_it()
             .join("crates/lavashell-test-platform/src/lib.rs"),
     )?;
     let current = fixture.all_layers()?;
-    let packages = base()?.split_packages_by_dependency_on("lavashell-test-platform")?;
-    assert_unchanged(&current, &base()?.all_except(&packages.depending))?;
-    assert_changed(&current, &packages.depending)
+    let builds = base()?.split_builds_by_dependency_on("lavashell-test-platform")?;
+    assert_unchanged(&current, &base()?.all_except(&builds.depending))?;
+    assert_changed(&current, &builds.depending)
 }
 
 #[test]
@@ -103,12 +103,12 @@ fn an_edit_of_the_framework_source_leaves_the_registry_the_engine_and_the_unifie
     let fixture = Fixture::new()?;
     append_newline(&fixture.root().join("crates/lavashell-core/src/lib.rs"))?;
     let current = fixture.all_layers()?;
-    let packages = base()?.split_packages_by_dependency_on("lavashell-core")?;
+    let builds = base()?.split_builds_by_dependency_on("lavashell-core")?;
     assert_unchanged(&current, &[Derivation::Layer(LayerDerivation::Registry)])?;
     assert_unchanged(&current, &base()?.engines())?;
     assert_unchanged(&current, &base()?.unified_layers())?;
-    assert_unchanged(&current, &packages.independent)?;
-    assert_changed(&current, &packages.depending)?;
+    assert_unchanged(&current, &builds.independent)?;
+    assert_changed(&current, &builds.depending)?;
     assert_changed(
         &current,
         &[
@@ -130,7 +130,7 @@ fn an_edit_of_the_error_chain_leaves_the_registry_and_the_engine_and_changes_the
             .join("crates/lavashell-error-chain/src/lib.rs"),
     )?;
     let current = fixture.all_layers()?;
-    let packages = base()?.split_packages_by_dependency_on("lavashell-error-chain")?;
+    let builds = base()?.split_builds_by_dependency_on("lavashell-error-chain")?;
     assert_unchanged(
         &current,
         &[
@@ -138,8 +138,8 @@ fn an_edit_of_the_error_chain_leaves_the_registry_and_the_engine_and_changes_the
             Derivation::Layer(LayerDerivation::Engine),
         ],
     )?;
-    assert_unchanged(&current, &packages.independent)?;
-    assert_changed(&current, &packages.depending)
+    assert_unchanged(&current, &builds.independent)?;
+    assert_changed(&current, &builds.depending)
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn a_registry_update_of_gui_crates_leaves_the_engine_and_the_native_packages_wit
     let fixture = Fixture::new()?;
     fixture.bump_workspace_dependency("zbus")?;
     let built_of_native = base()?.packages_built_of_native_crates()?;
-    let native_without_gui_crates = (base()?.split_packages_by_dependency_on("zbus")?)
+    let native_without_gui_crates = (base()?.split_builds_by_dependency_on("zbus")?)
         .independent
         .into_iter()
         .filter(|package| built_of_native.contains(package));

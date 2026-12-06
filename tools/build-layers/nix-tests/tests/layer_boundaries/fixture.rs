@@ -39,6 +39,13 @@ impl LayerDerivation {
             Self::Registry | Self::Framework | Self::Native => false,
         }
     }
+
+    fn is_on_shared_framework(self) -> bool {
+        match self {
+            Self::Framework | Self::ReferenceFramework | Self::Reference | Self::Native => true,
+            Self::Registry | Self::Engine | Self::Unified => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -73,6 +80,7 @@ impl CrateWithEngine {
 
 struct DerivationsOfPackage<'route> {
     package: &'route Derivation,
+    on_shared_framework: bool,
     derivations: Vec<&'route Derivation>,
 }
 
@@ -96,6 +104,7 @@ impl PackagesByRoute {
             .iter()
             .map(|package| DerivationsOfPackage {
                 package,
+                on_shared_framework: false,
                 derivations: vec![package],
             });
         let with_engine =
@@ -103,6 +112,7 @@ impl PackagesByRoute {
                 .iter()
                 .map(|with_engine| DerivationsOfPackage {
                     package: &with_engine.package,
+                    on_shared_framework: true,
                     derivations: with_engine.built_on_framework().to_vec(),
                 });
         registry_only.chain(with_engine)
@@ -155,7 +165,7 @@ struct Tree {
 }
 
 #[derive(Default)]
-pub struct PackagesByDependency {
+pub struct BuildsByDependency {
     pub depending: Vec<Derivation>,
     pub independent: Vec<Derivation>,
 }
@@ -211,22 +221,33 @@ impl Base {
             })
     }
 
-    pub fn split_packages_by_dependency_on(
+    pub fn split_builds_by_dependency_on(
         &self,
         crate_name: &str,
-    ) -> Result<PackagesByDependency, LayerTestError> {
-        let mut by_dependency = PackagesByDependency::default();
+    ) -> Result<BuildsByDependency, LayerTestError> {
+        let mut by_dependency = BuildsByDependency::default();
+        let in_shared_framework = self.native_crates.contains(crate_name);
         for DerivationsOfPackage {
             package,
+            on_shared_framework,
             derivations,
         } in self.packages.derivations_of_packages()
         {
-            let side = if self.crates_of(package)?.contains(crate_name) {
+            let side = if (in_shared_framework && on_shared_framework)
+                || self.crates_of(package)?.contains(crate_name)
+            {
                 &mut by_dependency.depending
             } else {
                 &mut by_dependency.independent
             };
             side.extend(derivations.into_iter().cloned());
+        }
+        if in_shared_framework {
+            by_dependency.depending.extend(
+                (LayerDerivation::ALL.into_iter())
+                    .filter(|layer| layer.is_on_shared_framework())
+                    .map(Derivation::Layer),
+            );
         }
         if by_dependency.depending.is_empty() {
             return Err(LayerTestError::NoPackageBuildsCrate {
@@ -241,6 +262,7 @@ impl Base {
         for DerivationsOfPackage {
             package,
             derivations,
+            ..
         } in self.packages.derivations_of_packages()
         {
             if self.crates_of(package)?.is_subset(&self.native_crates) {
