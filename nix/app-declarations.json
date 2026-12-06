@@ -1,4 +1,4 @@
 {
-  "hosts": ["aosp", "checkout", "wayland"],
+  "hosts": ["aosp", "checkout", "gpu", "wayland"],
   "launchKinds": ["helper", "window"]
 }

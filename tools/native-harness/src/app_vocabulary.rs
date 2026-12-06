@@ -8,6 +8,7 @@ enum_with_values! {
     pub enum Host {
         Aosp,
         Checkout,
+        Gpu,
         Wayland,
     }
 

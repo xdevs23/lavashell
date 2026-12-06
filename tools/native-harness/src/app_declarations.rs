@@ -48,6 +48,6 @@ pub fn read_wayland_app(
             launch,
         })),
         (Host::Wayland, None) => Err(HarnessError::MissingLaunch { app: name }),
-        (Host::Aosp | Host::Checkout, _) => Ok(None),
+        (Host::Aosp | Host::Checkout | Host::Gpu, _) => Ok(None),
     }
 }
