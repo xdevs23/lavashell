@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
-use lavashell_hosting_protocol::{
-    FieldsDecodeError, Frame, FrameReadError, FrameReader, FrameWriteError, FrameWriter,
-};
-use serde::{Deserialize, Serialize};
-use std::io::{self, BufRead, Read, Write};
+use lavashell_hosting_protocol::{Frame, FrameReadError, FrameReader};
+use serde::Serialize;
+use std::io::{self, BufRead, Read};
 use std::slice;
+
+mod messages;
+
+pub use messages::{
+    Encoded, GuestSend, GuestStreamError, Received, ReceivedGuestRead, ReceivedList,
+    agree_in_memory, encode, receive_guest_reads, receive_host_messages, whole_list,
+    write_guest_stream,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
@@ -16,35 +22,41 @@ pub enum MessagePart<Payload> {
     End,
 }
 
+const HEAD_KIND: u8 = 0;
+const ELEMENT_KIND: u8 = 1;
+const END_KIND: u8 = 2;
+
 impl<Payload: Serialize> MessagePart<Payload> {
-    fn write_to(&self, writer: &mut FrameWriter<impl Write>) -> Result<(), FrameWriteError> {
+    fn write_to(&self, stream: &mut Vec<u8>) -> Result<(), postcard::Error> {
         match self {
-            Self::Head(payload) => writer.write_head(payload),
-            Self::Element(payload) => writer.write_element(payload),
-            Self::End => writer.write_end(),
+            Self::Head(payload) => write_payload_frame(stream, HEAD_KIND, payload),
+            Self::Element(payload) => write_payload_frame(stream, ELEMENT_KIND, payload),
+            Self::End => {
+                stream.push(END_KIND);
+                Ok(())
+            }
         }
     }
 }
 
-impl<'frame, Payload: Deserialize<'frame>> TryFrom<Frame<'frame>> for MessagePart<Payload> {
-    type Error = FieldsDecodeError;
-
-    fn try_from(frame: Frame<'frame>) -> Result<Self, Self::Error> {
-        Ok(match frame {
-            Frame::Head(fields) => Self::Head(fields.decode()?),
-            Frame::Element(fields) => Self::Element(fields.decode()?),
-            Frame::End => Self::End,
-        })
-    }
+fn write_payload_frame(
+    stream: &mut Vec<u8>,
+    kind: u8,
+    payload: &impl Serialize,
+) -> Result<(), postcard::Error> {
+    let payload = postcard::to_allocvec(payload)?;
+    stream.push(kind);
+    stream.extend(postcard::to_allocvec(&payload.len())?);
+    stream.extend(payload);
+    Ok(())
 }
 
 pub fn write_stream<Payload: Serialize>(
     parts: &[MessagePart<Payload>],
-) -> Result<Vec<u8>, FrameWriteError> {
+) -> Result<Vec<u8>, postcard::Error> {
     let mut stream = Vec::new();
-    let mut writer = FrameWriter::new(&mut stream);
     for part in parts {
-        part.write_to(&mut writer)?;
+        part.write_to(&mut stream)?;
     }
     Ok(stream)
 }

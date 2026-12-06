@@ -33,8 +33,10 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 
 [workspace.dependencies]
+lavashell-core = { path = "../../lavashell-core" }
 lavashell-hosting-protocol = { path = ".." }
 lavashell-hosting-protocol-stream-cuts = { path = "stream-cuts" }
 lavashell-test-frame-streams = { path = "../../lavashell-test-frame-streams", features = ["arbitrary"] }
 arbitrary = { version = "=1.5.0", features = ["derive"] }
 libfuzzer-sys = "=0.4.13"
+thiserror = "=2.0.21"

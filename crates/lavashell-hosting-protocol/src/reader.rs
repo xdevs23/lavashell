@@ -92,6 +92,13 @@ pub enum FrameReadError {
     },
 }
 
+impl FrameReadError {
+    #[must_use]
+    pub fn waits_for_input(&self) -> bool {
+        matches!(self, Self::Read(error) if error.kind() == io::ErrorKind::WouldBlock)
+    }
+}
+
 impl PartialEq for FrameReadError {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {

@@ -19,14 +19,30 @@ workspace = true
 doctest = false
 
 [dependencies]
+lavashell-core.workspace = true
 lavashell-hosting-protocol.workspace = true
 lavashell-test-frame-streams.workspace = true
 arbitrary.workspace = true
 libfuzzer-sys.workspace = true
+thiserror.workspace = true
 
 [[bin]]
 name = "cut_any_bytes"
 path = "fuzz_targets/cut_any_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cut_any_messages"
+path = "fuzz_targets/cut_any_messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cut_written_messages"
+path = "fuzz_targets/cut_written_messages.rs"
 test = false
 doc = false
 bench = false

@@ -3341,6 +3341,7 @@ dependencies = [
 name = "lavashell-hosting-protocol"
 version = "0.1.0"
 dependencies = [
+ "lavashell-core",
  "lavashell-enum-values",
  "lavashell-test-frame-streams",
  "postcard",
@@ -3825,7 +3826,9 @@ version = "0.1.0"
 dependencies = [
  "arbitrary",
  "lavashell-hosting-protocol",
+ "postcard",
  "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

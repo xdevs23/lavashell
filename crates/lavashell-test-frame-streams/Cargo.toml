@@ -21,4 +21,6 @@ arbitrary = ["dep:arbitrary"]
 [dependencies]
 arbitrary = { workspace = true, optional = true }
 lavashell-hosting-protocol.workspace = true
+postcard.workspace = true
 serde.workspace = true
+thiserror.workspace = true
