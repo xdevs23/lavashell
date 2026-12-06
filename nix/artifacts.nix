@@ -111,6 +111,7 @@ let
             stubLayer
             stubLayerReuseChecks
             ;
+          gpuTestCrates = crateRequirements.testedOnGpu testPackages;
         };
       }
     );

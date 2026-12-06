@@ -21,6 +21,10 @@ in
     "framework"
     "frameworkWithEngine"
   ];
+  testHosts = enumOf [
+    "sandbox"
+    "gpu"
+  ];
   checkedBuilds = {
     stubLayer = "stub-layer";
     consumer = "consumer";

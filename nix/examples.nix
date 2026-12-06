@@ -147,6 +147,7 @@ let
             testPackages
             ;
           source = sourceAndCargoDeps.src;
+          gpuTestCrates = crateRequirements.testedOnGpu testPackages;
           registryArtifacts = registry;
           engineArtifacts = engine;
           unifiedArtifacts = unified;
@@ -168,12 +169,29 @@ let
     passthru.packages = lib.attrValues packages;
     meta = rustPackageDefaults.meta;
   };
+  gpu-tests = import ./gpu-tests.nix {
+    inherit pkgs rustPackageDefaults crateRequirements;
+    builds = lib.unique (
+      lib.concatMap (package: [ package ] ++ artifactLayers.stack [ package.frameworkArtifacts ]) (
+        lib.attrValues packagesByName
+      )
+    );
+  };
 in
 {
   reference = packagedCrates.bevy;
   inherit buildLayers packagedCrates;
   packages = packages // {
     inherit examples;
+  };
+  gpuTests = {
+    package = gpu-tests;
+    app = {
+      type = "app";
+      program = lib.getExe gpu-tests;
+      meta.description = gpu-tests.meta.description;
+      meta.lavashellHost = types.hosts.gpu;
+    };
   };
   apps = lib.mapAttrs (name: value: {
     type = "app";
@@ -200,7 +218,12 @@ in
     in
     packagedCrates
     // {
-      inherit registry framework examples;
+      inherit
+        registry
+        framework
+        examples
+        gpu-tests
+        ;
       nix-tests = layerTools.nixTests;
       desktop-removal = crateCargoCheck {
         pname = "lavashell-desktop-removal";

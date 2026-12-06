@@ -124,6 +124,7 @@
         // aosp.packages
         // {
           default = examples.packages.counter;
+          gpu-tests = examples.gpuTests.package;
           lucide-static = assets.lucide;
           reachability = reachability.tool;
         };
@@ -132,6 +133,7 @@
         // aosp.apps
         // {
           default = examples.apps.counter;
+          gpu-tests = examples.gpuTests.app;
           yanked-crates = {
             type = "app";
             program = lib.getExe dependencies.yankedCrates;
