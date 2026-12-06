@@ -7,6 +7,11 @@ const AOSP_MAXIMUM_FLING_SPEED: DpPerSecond = DpPerSecond::new(8000.0);
 const AOSP_SCROLL_FRICTION: f64 = 0.015;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "ScrollPhysicsFields")
+)]
 pub struct ScrollPhysics {
     minimum_fling_speed: Positive,
     maximum_fling_speed: Positive,
@@ -23,6 +28,28 @@ pub enum ScrollPhysicsError {
     FlingSpeedsReversed,
     #[error("the scroll friction must be finite and greater than zero")]
     Friction(#[source] NumberError),
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(rename = "ScrollPhysics")]
+struct ScrollPhysicsFields {
+    minimum_fling_speed: f64,
+    maximum_fling_speed: f64,
+    friction: f64,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ScrollPhysicsFields> for ScrollPhysics {
+    type Error = ScrollPhysicsError;
+
+    fn try_from(fields: ScrollPhysicsFields) -> Result<Self, ScrollPhysicsError> {
+        Self::new(
+            DpPerSecond::new(fields.minimum_fling_speed),
+            DpPerSecond::new(fields.maximum_fling_speed),
+            fields.friction,
+        )
+    }
 }
 
 impl ScrollPhysics {
@@ -139,5 +166,15 @@ mod tests {
             new(1.0, 10.0, -0.01),
             Err(ScrollPhysicsError::Friction(NumberError::Negative))
         );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn physics_read_back_and_reversed_fling_speeds_are_not_read() -> TestResult {
+        let bytes = postcard::to_allocvec(&physics()?)?;
+        assert_eq!(postcard::from_bytes::<ScrollPhysics>(&bytes)?, physics()?);
+        let reversed = postcard::to_allocvec(&(8000.0_f64, 50.0_f64, 0.015_f64))?;
+        assert!(postcard::from_bytes::<ScrollPhysics>(&reversed).is_err());
+        Ok(())
     }
 }

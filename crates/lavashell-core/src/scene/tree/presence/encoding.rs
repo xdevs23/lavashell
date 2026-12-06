@@ -46,7 +46,7 @@ struct StretchParts {
 pub(super) enum PresenceMapError {
     #[error("the outer transform of a presence must be a finite and invertible scale and move")]
     Outer,
-    #[error("the points, the scale and the surface of a presence must be finite")]
+    #[error("the points and the scale of a presence must be finite")]
     NotFinite,
 }
 
@@ -93,15 +93,6 @@ impl TryFrom<PresenceMapParts> for PresenceMap {
     fn try_from(parts: PresenceMapParts) -> Result<Self, PresenceMapError> {
         let outer = Transform::checked(parts.outer).ok_or(PresenceMapError::Outer)?;
         let stretch = parts.stretch.map(StretchParts::checked).transpose()?;
-        let Rect {
-            x,
-            y,
-            width,
-            height,
-        } = parts.surface;
-        if !finite([x, y, width, height].map(Dp::get)) {
-            return Err(PresenceMapError::NotFinite);
-        }
         Ok(Self::new(outer, stretch, parts.surface))
     }
 }
@@ -138,19 +129,14 @@ mod tests {
     }
 
     #[test]
-    fn a_presence_map_that_rotates_or_is_not_finite_is_not_read() -> TestResult {
-        let surface = Rect::new(0.dp(), 0.dp(), 40.dp(), 20.dp());
-        let parts = |outer: Affine, surface: Rect| PresenceMapParts {
+    fn a_presence_map_whose_outer_transform_rotates_or_cannot_be_inverted_is_not_read() -> TestResult
+    {
+        let parts = |outer: Affine| PresenceMapParts {
             outer,
             stretch: None,
-            surface,
+            surface: Rect::new(0.dp(), 0.dp(), 40.dp(), 20.dp()),
         };
-        let not_finite = Rect::new(Dp::new(f64::NAN), 0.dp(), 1.dp(), 1.dp());
-        for parts in [
-            parts(Affine::rotate(1.0), surface),
-            parts(Affine::scale(0.0, 1.0), surface),
-            parts(Affine::IDENTITY, not_finite),
-        ] {
+        for parts in [parts(Affine::rotate(1.0)), parts(Affine::scale(0.0, 1.0))] {
             let bytes = postcard::to_allocvec(&parts)?;
             assert!(postcard::from_bytes::<PresenceMap>(&bytes).is_err());
         }

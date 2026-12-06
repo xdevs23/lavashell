@@ -190,7 +190,11 @@ impl Default for Viewport {
 pub static VIEWPORT: Local<Viewport> = Local::new(Viewport::default);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Deserialize),
+    serde(try_from = "checked::RectFields")
+)]
 pub struct Rect {
     pub x: Dp,
     pub y: Dp,
@@ -413,6 +417,7 @@ macro_rules! length {
 length!(Dp, Vw, Vh, Pct);
 
 mod axis;
+mod checked;
 mod constraints;
 mod pixel_scale;
 mod scaled_viewport;
@@ -424,6 +429,7 @@ use crate::units::{
     Density, Dp, FiniteDp, NonNegativeDp, NumberError, Pct, PositiveDp, Px, Vh, Vw,
 };
 pub use axis::Axis;
+pub use checked::{FiniteRect, NonNegativeInsets, NonNegativeSize};
 pub use constraints::{Constraints, Span};
 pub use pixel_scale::PixelScale;
 pub use scaled_viewport::ScaledViewport;
