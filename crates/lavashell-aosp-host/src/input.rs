@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::host::AospReports;
 use crate::native_api::NativeApi;
+use crate::scroll_factors::ScrollFactors;
 use lavashell_core::geometry::{Point, Rect, ScaledViewport};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{PointerButton, PointerKind, TouchId};
-use lavashell_core::units::Px;
+use lavashell_core::units::{Finite, Positive, Px};
 use lavashell_core::view::{InputTime, TouchSample};
 use lavashell_platform::{
     DeviceEvent, InputSerial, MovingTouch, OutputId, PointerDevice, PressState, TouchFrame,
@@ -94,6 +95,11 @@ pub enum MouseAction {
         state: PressState,
         time: InputTime,
     },
+    Scroll {
+        position: MousePosition,
+        right: Finite,
+        up: Finite,
+    },
     Exit,
     Cancel,
 }
@@ -115,6 +121,17 @@ impl ShownSurface {
     fn point(self, x: Px, y: Px) -> Point {
         let ScaledViewport { viewport, scale } = self.scaled_viewport;
         scale.point(viewport, x, y)
+    }
+
+    fn wheel_delta(self, factors: ScrollFactors, right: Finite, up: Finite) -> Option<Point> {
+        let pixels =
+            |ticks: Finite, factor: Positive| Px::new((ticks * Finite::from(factor)).get());
+        let delta = self.point(
+            pixels(right, factors.horizontal_pixels),
+            pixels(-up, factors.vertical_pixels),
+        );
+        let moves = delta != Point::default();
+        (moves && delta.x.is_finite() && delta.y.is_finite()).then_some(delta)
     }
 
     fn contains_mouse_at(self, position: MousePosition) -> bool {
@@ -141,9 +158,10 @@ impl MotionTranslator {
         event: MotionEvent,
         serial: InputSerial,
         shown: Option<ShownSurface>,
+        scroll_factors: Option<ScrollFactors>,
         reports: &AospReports<P>,
     ) {
-        for device_event in self.translate(event, serial, shown) {
+        for device_event in self.translate(event, serial, shown, scroll_factors) {
             reports.report(device_event);
         }
     }
@@ -153,13 +171,14 @@ impl MotionTranslator {
         MotionEvent(motion): MotionEvent,
         serial: InputSerial,
         shown: Option<ShownSurface>,
+        scroll_factors: Option<ScrollFactors>,
     ) -> Vec<DeviceEvent> {
         let Some(shown) = shown else {
             return Vec::new();
         };
         match motion {
             Motion::Touch { seat, action } => touch_events(seat, action, shown),
-            Motion::Mouse(action) => self.mouse_events(action, serial, shown),
+            Motion::Mouse(action) => self.mouse_events(action, serial, shown, scroll_factors),
         }
     }
 
@@ -168,6 +187,7 @@ impl MotionTranslator {
         action: MouseAction,
         serial: InputSerial,
         shown: ShownSurface,
+        scroll_factors: Option<ScrollFactors>,
     ) -> Vec<DeviceEvent> {
         match action {
             MouseAction::Move(position) if shown.contains_mouse_at(position) => {
@@ -201,9 +221,28 @@ impl MotionTranslator {
                 };
                 entered.into_iter().chain([press]).chain(left).collect()
             }
-            MouseAction::Move(_) | MouseAction::Exit | MouseAction::Cancel => {
-                self.leave().into_iter().collect()
+            MouseAction::Scroll {
+                position,
+                right,
+                up,
+            } if shown.contains_mouse_at(position) => {
+                let delta =
+                    scroll_factors.and_then(|factors| shown.wheel_delta(factors, right, up));
+                let Some(delta) = delta else {
+                    return Vec::new();
+                };
+                let at = shown.point(position.x, position.y);
+                let scroll = DeviceEvent::Axis {
+                    pointer: self.mouse,
+                    at,
+                    delta,
+                };
+                self.enter(at, shown).into_iter().chain([scroll]).collect()
             }
+            MouseAction::Move(_)
+            | MouseAction::Scroll { .. }
+            | MouseAction::Exit
+            | MouseAction::Cancel => self.leave().into_iter().collect(),
         }
     }
 

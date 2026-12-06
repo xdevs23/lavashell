@@ -17,6 +17,7 @@ mod native_api;
 mod native_window;
 mod output;
 mod presentation_timing;
+mod scroll_factors;
 mod scroll_physics;
 mod settings;
 mod streams;
@@ -49,6 +50,7 @@ pub use native_api::{
 pub use native_window::NativeWindow;
 pub use output::{DisplayReading, HostDisplay};
 pub use presentation_timing::PresentationTiming;
+pub use scroll_factors::{ScrollFactorReading, ScrollFactors, UnusableScrollFactors};
 pub use scroll_physics::ScrollPhysicsReading;
 pub use settings::{ConfigurationReading, HostConfiguration};
 pub use streams::AospStreams;

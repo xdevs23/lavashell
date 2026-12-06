@@ -25,9 +25,8 @@ use crate::native_api::NativeApi;
 use crate::native_window::{NativeWindow, Presentation};
 use crate::output::HostDisplay;
 use crate::presentation_timing::PresentationTiming;
-use crate::settings::{
-    HostConfiguration, report_animation_speed, report_configuration, report_start,
-};
+use crate::scroll_factors::ScrollFactors;
+use crate::settings::{HostConfiguration, apply_configuration, report_animation_speed};
 use crate::streams::AospStreams;
 use added_screens::AddedScreens;
 use frame_times::FrameTimes;
@@ -137,12 +136,8 @@ impl<P: NativeApi> HostLink<P> {
             let _ended_run_reads_nothing = poller_ended.send(HostMessage::WatchesEnded);
         });
         state.screens.admit_added(&reports);
-        report_start(
-            configuration,
-            animation_speed,
-            &channel.drawn_families,
-            &reports,
-        );
+        state.configure(configuration, &reports);
+        report_animation_speed(animation_speed, &reports);
         let wake = channel.sender.clone();
         requests.on_arrival(move || {
             let _ended_platform_reads_nothing = wake.send(HostMessage::Requests);
@@ -177,6 +172,7 @@ pub(crate) struct HostState<P: NativeApi> {
     watches: HostWatches,
     touch_seats: TouchSeats,
     input_serials: InputSerials,
+    scroll_factors: Option<ScrollFactors>,
     drawn_families: Arc<DrawnFamilies>,
 }
 
@@ -192,6 +188,7 @@ impl<P: NativeApi> HostState<P> {
             watches: HostWatches::new(watches_ended),
             touch_seats: TouchSeats::default(),
             input_serials: InputSerials::default(),
+            scroll_factors: None,
             drawn_families,
         }
     }
@@ -215,9 +212,12 @@ impl<P: NativeApi> HostState<P> {
             HostMessage::Motion(output, event) => {
                 let event = self.touch_seats.assign(output, event)?;
                 let serial = (self.input_serials.issue()).map_err(AospError::NumberInputSerial)?;
-                self.screens
-                    .on_output(output)?
-                    .report_motion(event, serial, reports);
+                self.screens.on_output(output)?.report_motion(
+                    event,
+                    serial,
+                    self.scroll_factors,
+                    reports,
+                );
             }
             HostMessage::TimelineFrame { clock, at } => {
                 clock.advance_to(at);
@@ -228,7 +228,7 @@ impl<P: NativeApi> HostState<P> {
             }
             HostMessage::Failed(error) => return Err(error),
             HostMessage::ConfigurationChanged(configuration) => {
-                report_configuration(configuration, &self.drawn_families, reports);
+                self.configure(configuration, reports);
             }
             HostMessage::AnimationSpeedChanged(animation_speed) => {
                 report_animation_speed(animation_speed, reports);
@@ -237,6 +237,11 @@ impl<P: NativeApi> HostState<P> {
             HostMessage::WatchesEnded => self.watches.join_ended_poller()?,
         }
         Ok(ControlFlow::Continue(()))
+    }
+
+    fn configure(&mut self, configuration: HostConfiguration, reports: &AospReports<P>) {
+        let reported = apply_configuration(configuration, &self.drawn_families, reports);
+        self.scroll_factors = ScrollFactors::updated(self.scroll_factors, reported);
     }
 
     fn execute_arrived(

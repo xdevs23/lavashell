@@ -10,6 +10,7 @@ use crate::layout_size::LayoutSize;
 use crate::native_api::NativeApi;
 use crate::native_window::NativeWindow;
 use crate::output::HostDisplay;
+use crate::scroll_factors::ScrollFactors;
 use lavashell_core::FlagSet;
 use lavashell_core::frame::FrameDemand;
 use lavashell_core::output::MonitorInfo;
@@ -291,9 +292,11 @@ impl<P: NativeApi> ServedScreen<P> {
         &mut self,
         event: MotionEvent,
         serial: InputSerial,
+        scroll_factors: Option<ScrollFactors>,
         reports: &AospReports<P>,
     ) {
-        (self.translator).report(event, serial, self.input_target(), reports);
+        let shown = self.input_target();
+        (self.translator).report(event, serial, shown, scroll_factors, reports);
     }
 
     pub(crate) fn input_target(&self) -> Option<ShownSurface> {

@@ -10,6 +10,7 @@ use jni::{Env, JValue, JValueOwned, jni_sig, jni_str};
 use lavashell_aosp_host::AnimatorScaleReading;
 use lavashell_aosp_host::GestureReading;
 use lavashell_aosp_host::LayoutDirectionReading;
+use lavashell_aosp_host::ScrollFactorReading;
 use lavashell_aosp_host::ScrollPhysicsReading;
 use lavashell_aosp_host::SystemColorsReading;
 use lavashell_aosp_host::{ConfigurationReading, HostConfiguration};
@@ -249,6 +250,7 @@ fn read_configuration(
         layout_direction: layout_direction_reading(env, &configuration)?,
         gestures: gesture_reading(env, &view_configuration, pixels_per_dp)?,
         scroll_physics: scroll_physics_reading(env, &view_configuration, pixels_per_dp)?,
+        scroll_factors: scroll_factor_reading(env, &view_configuration)?,
         system_colors: SystemColorsReading::read(|resource| color_int_of(env, context, resource))?,
         themed_families: themed_families_of(env, context),
     })
@@ -312,6 +314,24 @@ fn scroll_physics_reading(
         ))
         .and_then(JValueOwned::f)?,
         pixels_per_dp,
+    })
+}
+
+fn scroll_factor_reading(
+    env: &mut Env<'_>,
+    view_configuration: &JObject<'_>,
+) -> jni::errors::Result<ScrollFactorReading> {
+    Ok(ScrollFactorReading {
+        horizontal_pixels: float_of(
+            env,
+            view_configuration,
+            jni_str!("getScaledHorizontalScrollFactor"),
+        )?,
+        vertical_pixels: float_of(
+            env,
+            view_configuration,
+            jni_str!("getScaledVerticalScrollFactor"),
+        )?,
     })
 }
 

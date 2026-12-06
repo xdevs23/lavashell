@@ -17,6 +17,7 @@ use lavashell_platform::{
 };
 use lavashell_test_fixtures::{input_time_at_millis, issued_surface_id};
 
+mod scroll_wheel;
 mod touch_seats;
 
 const OUTPUT: OutputId = OutputId(2);
@@ -46,7 +47,9 @@ fn translate(
     let shown = shown(density)?;
     let mut translator = MotionTranslator::new(OUTPUT);
     Ok((recorded.into_iter().zip(1..))
-        .flat_map(|(event, serial)| translator.translate(event, InputSerial(serial), Some(shown)))
+        .flat_map(|(event, serial)| {
+            translator.translate(event, InputSerial(serial), Some(shown), None)
+        })
         .collect())
 }
 
@@ -440,7 +443,7 @@ fn a_mouse_cancel_leaves_the_surface_and_keeps_the_mouse() -> Result<(), TestErr
 fn the_first_mouse_event_after_the_surface_is_shown_enters_it() -> Result<(), TestError> {
     let mut translator = MotionTranslator::new(OUTPUT);
     let moved = mouse(MouseAction::Move(hovering(10.0, 10.0)));
-    assert_eq!(translator.translate(moved, InputSerial(1), None), []);
+    assert_eq!(translator.translate(moved, InputSerial(1), None, None), []);
     let pressed = mouse(press(20, holding(10.0, 10.0), PointerButton::Primary));
     let expected = [
         enter(10.0, 10.0)?,
@@ -453,7 +456,7 @@ fn the_first_mouse_event_after_the_surface_is_shown_enters_it() -> Result<(), Te
         ),
     ];
     assert_eq!(
-        translator.translate(pressed, InputSerial(2), Some(shown(Density::ONE)?)),
+        translator.translate(pressed, InputSerial(2), Some(shown(Density::ONE)?), None),
         expected
     );
     Ok(())
@@ -465,7 +468,7 @@ fn the_mouse_of_each_screen_is_a_device_of_its_own_and_enters_the_surface_on_its
     let moved = || mouse(MouseAction::Move(hovering(10.0, 10.0)));
     let surface_shown = shown(Density::ONE)?;
     let entering = |output| {
-        MotionTranslator::new(output).translate(moved(), InputSerial(1), Some(surface_shown))
+        MotionTranslator::new(output).translate(moved(), InputSerial(1), Some(surface_shown), None)
     };
     let [first, second] = [OutputId(1), OutputId(2)].map(entering);
     assert!(matches!(

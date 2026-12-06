@@ -12,6 +12,7 @@ use crate::input::{MotionEvent, MouseAction};
 use crate::layout_size::LayoutSize;
 use crate::native_window::Presentation;
 use crate::output::HostDisplay;
+use crate::scroll_factors::ScrollFactors;
 use crate::settings::HostConfiguration;
 use crate::theme_fonts::ThemedFamilies;
 use icu_locale_core::langid;
@@ -32,7 +33,7 @@ use lavashell_core::preferences::{MOTION, MotionPreference, TEXT_SCALING, TextSc
 use lavashell_core::prelude::{Density, Dp, DpExt, FrameTime, PixelScale, Point, PxExt, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{PointerKind, TouchId};
-use lavashell_core::units::DpPerSecond;
+use lavashell_core::units::{DpPerSecond, Positive};
 use lavashell_core::view::{Cursor, TouchSample};
 use lavashell_core::window::{Edges, WindowCapabilities, WindowState};
 use lavashell_ids::IdsExhausted;
@@ -59,6 +60,7 @@ mod host_display;
 mod layout_size;
 mod presentation_timing;
 mod screens;
+mod scroll_wheel;
 mod watches;
 
 const MAIN_SCREEN: OutputId = OutputId(0);
@@ -85,6 +87,11 @@ const HOST_SCROLL_PHYSICS: ScrollPhysics = lavashell_core::constant!(ScrollPhysi
     DpPerSecond::new(6000.0),
     0.02
 ));
+
+const HOST_SCROLL_FACTORS: ScrollFactors = ScrollFactors {
+    horizontal_pixels: lavashell_core::constant!(Positive::try_new(48.0)),
+    vertical_pixels: lavashell_core::constant!(Positive::try_new(64.0)),
+};
 
 #[derive(Debug, PartialEq)]
 enum Sent {
@@ -406,6 +413,7 @@ fn timeline_host(start: Duration) -> Result<(AospHost, HostScreen, FrameTimeline
 fn configuration(color_scheme: ColorScheme) -> HostConfiguration {
     HostConfiguration {
         scroll_physics: Some(HOST_SCROLL_PHYSICS),
+        scroll_factors: Ok(HOST_SCROLL_FACTORS),
         color_scheme,
         locales: vec![langid!("en")],
         text_scaling: Some(TextScaling::default()),

@@ -4,6 +4,7 @@ use crate::gestures::GestureReading;
 use crate::host::AospReports;
 use crate::layout_direction::LayoutDirectionReading;
 use crate::native_api::NativeApi;
+use crate::scroll_factors::{ScrollFactorReading, ScrollFactors, UnusableScrollFactors};
 use crate::scroll_physics::{ScrollPhysicsReading, UnusableScrollPhysics};
 use crate::system_colors::SystemColorsReading;
 use crate::theme_fonts::ThemedFamilies;
@@ -26,6 +27,7 @@ pub struct HostConfiguration {
     pub layout_direction: Option<LayoutDirection>,
     pub gestures: Option<GestureThresholds>,
     pub scroll_physics: Option<ScrollPhysics>,
+    pub scroll_factors: Result<ScrollFactors, UnusableScrollFactors>,
     pub system_palettes: Arc<SystemPalettes>,
     pub themed_families: ThemedFamilies,
 }
@@ -37,6 +39,7 @@ pub struct ConfigurationReading {
     pub layout_direction: LayoutDirectionReading,
     pub gestures: GestureReading,
     pub scroll_physics: ScrollPhysicsReading,
+    pub scroll_factors: ScrollFactorReading,
     pub system_colors: SystemColorsReading,
     pub themed_families: ThemedFamilies,
 }
@@ -92,6 +95,7 @@ impl From<ConfigurationReading> for HostConfiguration {
             layout_direction,
             gestures,
             scroll_physics,
+            scroll_factors: reading.scroll_factors.scroll_factors(),
             system_palettes: Arc::new(SystemPalettes::from(reading.system_colors)),
             themed_families: reading.themed_families,
         }
@@ -106,21 +110,11 @@ fn usable<T>(converted: Result<T, UnusableReading>) -> Option<T> {
         .ok()
 }
 
-pub(crate) fn report_start<P: NativeApi>(
-    configuration: HostConfiguration,
-    animation_speed: AnimationSpeed,
-    drawn_families: &DrawnFamilies,
-    reports: &AospReports<P>,
-) {
-    report_configuration(configuration, drawn_families, reports);
-    report_animation_speed(animation_speed, reports);
-}
-
-pub(crate) fn report_configuration<P: NativeApi>(
+pub(crate) fn apply_configuration<P: NativeApi>(
     configuration: HostConfiguration,
     drawn_families: &DrawnFamilies,
     reports: &AospReports<P>,
-) {
+) -> Result<ScrollFactors, UnusableScrollFactors> {
     let HostConfiguration {
         color_scheme,
         locales,
@@ -128,6 +122,7 @@ pub(crate) fn report_configuration<P: NativeApi>(
         layout_direction,
         gestures,
         scroll_physics,
+        scroll_factors,
         system_palettes,
         themed_families,
     } = configuration;
@@ -148,6 +143,7 @@ pub(crate) fn report_configuration<P: NativeApi>(
     reports.report(LocalReport::value(&SYSTEM_PALETTES, Some(system_palettes)));
     let font_roles = drawn_families.font_roles(&themed_families);
     reports.report(LocalReport::value(&FONT_ROLES, font_roles));
+    scroll_factors
 }
 
 pub(crate) fn report_animation_speed<P: NativeApi>(

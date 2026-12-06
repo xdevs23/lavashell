@@ -8,10 +8,10 @@ use lavashell_aosp_host::{
     TouchPointer, TouchPositions, mouse_motion,
 };
 use lavashell_core::ui::{PointerButton, PointerKind};
-use lavashell_core::units::Px;
+use lavashell_core::units::{Finite, NumberError, Px};
 use lavashell_core::view::InputTime;
 use lavashell_platform::PressState;
-use ndk::event::{MotionAction as ActionCode, Pointer, SourceClass, ToolType};
+use ndk::event::{Axis, MotionAction as ActionCode, Pointer, SourceClass, ToolType};
 use std::ptr::NonNull;
 use std::time::Duration;
 
@@ -23,6 +23,12 @@ pub enum MalformedMotion {
     ActionButton(i32),
     #[error("the event time {0} ns is before the start of the clock of the event")]
     EventTime(i64),
+    #[error("the {axis:?} axis of a scroll action has no finite value")]
+    ScrollAxis {
+        axis: Axis,
+        #[source]
+        unusable: NumberError,
+    },
 }
 
 pub fn motion_event_of(
@@ -41,12 +47,13 @@ pub fn motion_event_of(
         count: pointers.len(),
     };
     let changed = pointers.get(index).ok_or(malformed)?;
-    let motion = match kind_of_tool(changed.tool_type()) {
-        PointerKind::Mouse => {
+    let motion = match (native.action(), kind_of_tool(changed.tool_type())) {
+        (ActionCode::Scroll, _) => Some(mouse_motion(scroll_action(native, changed)?)),
+        (_, PointerKind::Mouse) => {
             let action = mouse_action(env, event, native, changed)?;
             action.map(mouse_motion)
         }
-        PointerKind::Finger | PointerKind::Pen => {
+        (_, PointerKind::Finger | PointerKind::Pen) => {
             let seat = i64::from(native.device_id());
             let action = touch_action(env, native, &pointers, changed)?;
             action.map(|action| MotionEvent::touch(seat, action))
@@ -188,11 +195,7 @@ fn mouse_action(
     native: &ndk::event::MotionEvent,
     changed: &Pointer<'_>,
 ) -> Result<Option<MouseAction>, JavaObjectError> {
-    let position = MousePosition {
-        x: to_px(changed.x()),
-        y: to_px(changed.y()),
-        held: native.button_state().0 != 0,
-    };
+    let position = mouse_position(native, changed);
     Ok(match native.action() {
         ActionCode::HoverEnter | ActionCode::HoverMove | ActionCode::Move => {
             Some(MouseAction::Move(position))
@@ -214,6 +217,30 @@ fn mouse_action(
         ActionCode::Cancel => Some(MouseAction::Cancel),
         _ => None,
     })
+}
+
+fn scroll_action(
+    native: &ndk::event::MotionEvent,
+    changed: &Pointer<'_>,
+) -> Result<MouseAction, MalformedMotion> {
+    Ok(MouseAction::Scroll {
+        position: mouse_position(native, changed),
+        right: scroll_axis(changed, Axis::Hscroll)?,
+        up: scroll_axis(changed, Axis::Vscroll)?,
+    })
+}
+
+fn mouse_position(native: &ndk::event::MotionEvent, pointer: &Pointer<'_>) -> MousePosition {
+    MousePosition {
+        x: to_px(pointer.x()),
+        y: to_px(pointer.y()),
+        held: native.button_state().0 != 0,
+    }
+}
+
+fn scroll_axis(pointer: &Pointer<'_>, axis: Axis) -> Result<Finite, MalformedMotion> {
+    Finite::try_new(f64::from(pointer.axis_value(axis)))
+        .map_err(|unusable| MalformedMotion::ScrollAxis { axis, unusable })
 }
 
 fn action_button(env: &mut Env<'_>, event: &JObject<'_>) -> Result<PointerButton, JavaObjectError> {
