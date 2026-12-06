@@ -37,7 +37,7 @@ fn packet(commands: Vec<DrawCommand>) -> Result<Node, TestError> {
 
 fn scene_of(nodes: Vec<(u64, Option<u64>, Node)>) -> Result<SceneTree, TestError> {
     let mut tree = SceneTree::default();
-    let mut placed = std::collections::BTreeMap::<Option<u64>, usize>::new();
+    let mut placed = std::collections::BTreeMap::<Option<u64>, u32>::new();
     let changes = nodes.into_iter().map(|(id, parent, node)| {
         let index = placed.entry(parent).or_default();
         let change = insert(id, parent, *index, node);

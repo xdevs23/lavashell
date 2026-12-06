@@ -12,7 +12,7 @@ pub fn show_all(
     (changes.into_iter()).try_for_each(|change| tree.apply_change(SceneTree::ROOT, change))
 }
 
-pub fn insert(id: u64, parent: Option<u64>, index: usize, node: Node) -> Change {
+pub fn insert(id: u64, parent: Option<u64>, index: u32, node: Node) -> Change {
     Change::Insert {
         id: SceneNodeId(id),
         parent: parent.map(SceneNodeId),

@@ -7,6 +7,7 @@ use crate::ui::{ModifierValue, Node, NodeId, NodeTag, Part, Used};
 use crate::units::NumberError;
 use lavashell_ids::IdsExhausted;
 use std::fmt;
+use std::num::TryFromIntError;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FrameError<E = ApplyError> {
@@ -20,6 +21,8 @@ pub enum FrameError<E = ApplyError> {
     Packet(#[source] UnbalancedRestore),
     #[error("every id of a scene node is used")]
     NumberSceneNode(#[source] IdsExhausted),
+    #[error("a group holds more children than a scene change can address")]
+    ChildIndex(#[source] TryFromIntError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

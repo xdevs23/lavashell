@@ -6,6 +6,7 @@ use lavashell_ids::IdsExhausted;
 use lavashell_renderer::FramePlanError;
 use lavashell_renderer_vulkan::Error as RendererError;
 use std::convert::Infallible;
+use std::num::TryFromIntError;
 use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
@@ -84,6 +85,8 @@ pub enum ShowFrameError {
     Packet(#[source] UnbalancedRestore),
     #[error("every id of a scene node of the overlay is used")]
     NumberSceneNode(#[source] IdsExhausted),
+    #[error("a group of the overlay holds more children than a scene change can address")]
+    ChildIndex(#[source] TryFromIntError),
     #[error("the choreographer or the scene builder of the overlay failed")]
     Scene(#[source] Arc<lavashell_runtime::scene_pipeline::Error>),
     #[error("the choreographer and the scene builder of the overlay stopped")]

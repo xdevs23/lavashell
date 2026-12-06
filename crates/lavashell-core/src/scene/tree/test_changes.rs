@@ -47,7 +47,7 @@ pub(in crate::scene) fn fill(rect: Rect) -> Result<Node, UnbalancedRestore> {
     Ok(Node::Leaf(fill_content(rect)?))
 }
 
-pub(in crate::scene) fn insert(id: u64, parent: Option<u64>, index: usize, node: Node) -> Change {
+pub(in crate::scene) fn insert(id: u64, parent: Option<u64>, index: u32, node: Node) -> Change {
     Change::Insert {
         id: SceneNodeId(id),
         parent: parent.map(SceneNodeId),

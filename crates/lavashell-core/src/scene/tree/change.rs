@@ -14,7 +14,7 @@ pub enum Change {
     Insert {
         id: SceneNodeId,
         parent: Option<SceneNodeId>,
-        index: usize,
+        index: u32,
         node: Node,
     },
     Remove {
@@ -23,7 +23,7 @@ pub enum Change {
     Move {
         id: SceneNodeId,
         parent: Option<SceneNodeId>,
-        index: usize,
+        index: u32,
     },
     SetContent {
         id: SceneNodeId,
@@ -56,7 +56,7 @@ pub enum ApplyError {
     #[error("node {0} is not a leaf")]
     NotALeaf(SceneNodeId),
     #[error("index {index} lies past the {children} children of the parent")]
-    IndexPastEnd { index: usize, children: usize },
+    IndexPastEnd { index: u32, children: usize },
     #[error("node {0} would move inside itself")]
     Cycle(SceneNodeId),
     #[error("namespace {0} would paint inside itself")]
@@ -92,7 +92,7 @@ impl SceneTree {
         namespace: NamespaceId,
         id: SceneNodeId,
         parent: Option<SceneNodeId>,
-        index: usize,
+        index: u32,
         node: Node,
     ) -> Result<(), ApplyError> {
         let key = NodeKey::new(namespace, id);
@@ -100,7 +100,7 @@ impl SceneTree {
         if target.node(id).is_some() {
             return Err(ApplyError::DuplicateNode(id));
         }
-        check_index(index, target.children(parent)?.len())?;
+        let index = check_index(index, target.children(parent)?.len())?;
         if let Node::Leaf(Content::Graft(grafted)) = &node {
             self.check_graft(key, *grafted)?;
             self.namespace_mut(*grafted)?.grafted_at = Some(key);
@@ -164,7 +164,7 @@ impl SceneTree {
         namespace: NamespaceId,
         id: SceneNodeId,
         parent: Option<SceneNodeId>,
-        index: usize,
+        index: u32,
     ) -> Result<(), ApplyError> {
         let source = self.namespace(namespace)?;
         let old = source.entry(id)?.parent;
@@ -176,7 +176,7 @@ impl SceneTree {
             above = source.entry(ancestor)?.parent;
         }
         let children = source.children(parent)?.len() - usize::from(old == parent);
-        check_index(index, children)?;
+        let index = check_index(index, children)?;
         let placed = self.place();
         let target = self.namespace_mut(namespace)?;
         target.children_mut(old)?.retain(|child| *child != id);
@@ -289,11 +289,10 @@ impl SceneTree {
     }
 }
 
-fn check_index(index: usize, children: usize) -> Result<(), ApplyError> {
-    if index > children {
-        return Err(ApplyError::IndexPastEnd { index, children });
-    }
-    Ok(())
+fn check_index(index: u32, children: usize) -> Result<usize, ApplyError> {
+    (usize::try_from(index).ok())
+        .filter(|position| *position <= children)
+        .ok_or(ApplyError::IndexPastEnd { index, children })
 }
 
 impl Namespace {

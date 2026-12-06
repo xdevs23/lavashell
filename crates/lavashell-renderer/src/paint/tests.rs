@@ -338,7 +338,7 @@ fn a_partial_repaint_matches_a_full_repaint_of_the_changed_scene() -> Result<(),
 
 fn insert_leaf(id: u64, commands: Vec<DrawCommand>) -> Result<Change, TestError> {
     let packet = Packet::new(Arc::from(commands))?;
-    let index = usize::try_from(id - 1)?;
+    let index = u32::try_from(id - 1)?;
     Ok(insert(id, None, index, Node::Leaf(Content::Packet(packet))))
 }
 

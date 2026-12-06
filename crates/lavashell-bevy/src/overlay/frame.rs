@@ -78,6 +78,7 @@ impl OverlayFrame {
             Err(FrameError::NumberSceneNode(error)) => {
                 return Err(ShowFrameError::NumberSceneNode(error));
             }
+            Err(FrameError::ChildIndex(error)) => return Err(ShowFrameError::ChildIndex(error)),
             Err(FrameError::Sink(Closed)) => {
                 return Err(match self.scene.stop() {
                     Err(failure) => ShowFrameError::Scene(failure),

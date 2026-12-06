@@ -244,7 +244,7 @@ impl Shown {
         let insert = Change::Insert {
             id,
             parent,
-            index,
+            index: u32::try_from(index).map_err(FrameError::ChildIndex)?,
             node,
         };
         self.change(insert, sink)
@@ -261,6 +261,7 @@ impl Shown {
         if children.get(index) == Some(&id) {
             return Ok(());
         }
+        let index = u32::try_from(index).map_err(FrameError::ChildIndex)?;
         self.change(Change::Move { id, parent, index }, sink)
     }
 
