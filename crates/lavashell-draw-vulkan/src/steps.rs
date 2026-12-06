@@ -116,6 +116,24 @@ pub(crate) enum Step {
     },
 }
 
+impl Shading {
+    pub(crate) const fn samples_a_layer(self) -> bool {
+        matches!(
+            self,
+            Self::Built(Brushing::Layer, _)
+                | Self::Program(_, ProgramBrushing::Shape | ProgramBrushing::GlyphMask)
+        )
+    }
+
+    pub(crate) const fn samples_textures(self, route: BlendRoute) -> bool {
+        match self {
+            Self::Built(Brushing::Shape, _) => route.reads_destination(),
+            Self::Built(..) | Self::External(..) => true,
+            Self::Program(..) => self.samples_a_layer(),
+        }
+    }
+}
+
 impl DrawRun {
     fn reads_the_destination(&self) -> bool {
         self.reads.is_some() || self.route.reads_destination()

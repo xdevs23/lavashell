@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
-use crate::pipelines::{LAYER_BINDING, LEVEL_FORMAT, PipelineKey, Pipelines};
+use crate::pipelines::{LEVEL_FORMAT, PipelineKey, Pipelines, SINGLE_IMAGE_BINDING};
 use crate::recorder::{covering, rect_of};
 use crate::records::LevelConstants;
 use crate::sampled_state::SAMPLED;
 use crate::staged_uploads::StagedCopy;
 use crate::surface_state::created;
-use crate::texture_sets::TextureSet;
 use crate::uploaded_images::LevelPlace;
 use ash::vk;
 use lavashell_draw::{DrawError, PixelRange, WorkingImage};
@@ -171,13 +170,17 @@ impl LevelGeneration {
         let count = NonZeroU32::new(count).ok_or(VulkanDrawError::TooLarge {
             value: CountedValue::DescriptorSets,
         })?;
-        let layout = &pipelines.shapes().sets.textures[TextureSet::Layer];
+        let layout = &pipelines.shapes().sets.single_image;
         let pool = DescriptorPool::new(layout, count).map_err(|failure| bind(failure.into()))?;
         views
             .map(|view| {
                 let mut set = (pool.allocate()).map_err(|failure| bind(failure.into()))?;
-                (set.write_sampled_image(LAYER_BINDING, view, SampledLayout::ShaderReadOnly))
-                    .map_err(&bind)?;
+                (set.write_sampled_image(
+                    SINGLE_IMAGE_BINDING,
+                    view,
+                    SampledLayout::ShaderReadOnly,
+                ))
+                .map_err(&bind)?;
                 Ok(Arc::new(set))
             })
             .collect()

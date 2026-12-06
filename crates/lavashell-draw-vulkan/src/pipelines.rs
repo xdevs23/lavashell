@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::blend_route::{BlendRoute, DualSourceBlending};
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
-use crate::external_layouts::{
-    EXTERNAL_PAIR, ExternalBuild, ExternalLayouts, ExternalRoute, ExternalSet,
-};
+use crate::external_layouts::{EXTERNAL_PAIR, ExternalBuild, ExternalLayouts, ExternalRoute};
 use crate::output_encode::OutputTexels;
 use crate::program_modules::{PipelineShape, ProgramModules, ProgramWords, ValidatedProgram};
 use crate::programs::{
@@ -15,7 +13,7 @@ use crate::records::{
 };
 use crate::shader_groups::ShaderGroup;
 use crate::steps::Shading;
-use crate::texture_sets::{TextureSet, TextureSets};
+use crate::texture_slots::TextureSlot;
 use lavashell_draw::{DrawError, ProgramId, ProgramLayer, RegisteredProgram};
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
@@ -33,10 +31,7 @@ pub(crate) const WORKING_FORMAT: ColorFormat = ColorFormat::R16G16B16A16Sfloat;
 pub(crate) const BLUR_FORMAT: ColorFormat = ColorFormat::R32G32B32A32Sfloat;
 pub(crate) const LEVEL_FORMAT: ColorFormat = ColorFormat::R32G32B32A32Sfloat;
 
-pub(crate) const LAYER_BINDING: u32 = 0;
-pub(crate) const DESTINATION_BINDING: u32 = 1;
-pub(crate) const MASK_BINDING: u32 = 2;
-pub(crate) const IMAGE_BINDING: u32 = 3;
+pub(crate) const SINGLE_IMAGE_BINDING: u32 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PipelineKey {
@@ -53,7 +48,8 @@ pub(crate) enum PipelineKey {
 
 pub(crate) struct SetLayouts {
     pub(crate) frame: Arc<DescriptorSetLayout>,
-    pub(crate) textures: TextureSets<Arc<DescriptorSetLayout>>,
+    pub(crate) textures: Arc<DescriptorSetLayout>,
+    pub(crate) single_image: Arc<DescriptorSetLayout>,
     pub(crate) blur: Arc<DescriptorSetLayout>,
 }
 
@@ -64,7 +60,7 @@ pub(crate) struct RenderPasses {
 
 struct DrawLayouts {
     untextured: Arc<PipelineLayout>,
-    textured: TextureSets<Arc<PipelineLayout>>,
+    textured: Arc<PipelineLayout>,
 }
 
 struct PipelineLayouts {
@@ -154,10 +150,8 @@ impl SetLayouts {
         let layout = |bindings: &[DescriptorBinding]| DescriptorSetLayout::new(device, bindings);
         Ok(Self {
             frame: layout(&[storage(0), storage(1)]).map_err(&create)?,
-            textures: TextureSets::try_build(|set| {
-                let bindings: Vec<_> = set.bindings().iter().copied().map(sampled).collect();
-                layout(&bindings).map_err(&create)
-            })?,
+            textures: layout(&TextureSlot::layout_bindings()).map_err(&create)?,
+            single_image: layout(&[sampled(SINGLE_IMAGE_BINDING)]).map_err(&create)?,
             blur: layout(&[
                 sampled(0),
                 binding(1, DescriptorKind::StorageBuffer, fragment),
@@ -212,14 +206,15 @@ impl DrawLayouts {
         };
         Ok(Self {
             untextured: layout(None)?,
-            textured: TextureSets::try_build(|set| layout(Some(&sets.textures[set])))?,
+            textured: layout(Some(&sets.textures))?,
         })
     }
 
     fn of(&self, shading: Shading, route: BlendRoute) -> &Arc<PipelineLayout> {
-        match TextureSet::of(shading, route) {
-            Some(set) => &self.textured[set],
-            None => &self.untextured,
+        if shading.samples_textures(route) {
+            &self.textured
+        } else {
+            &self.untextured
         }
     }
 
@@ -242,15 +237,15 @@ impl PipelineLayouts {
         sets: &SetLayouts,
         draw_constants: &[PushConstantRange],
     ) -> Result<Self, VulkanDrawError> {
-        let layer = &sets.textures[TextureSet::Layer];
+        let single_image = &sets.single_image;
         Ok(Self {
             draws: DrawLayouts::new(device, sets, draw_constants)?,
             blur: fragment_layout::<BlurConstants>(device, &sets.blur)?,
-            encode: fragment_layout::<EncodeConstants>(device, layer)?,
-            decode: fragment_layout::<DecodeConstants>(device, layer)?,
-            copy: PipelineLayout::new(device, vec![Arc::clone(layer)], Vec::new())
+            encode: fragment_layout::<EncodeConstants>(device, single_image)?,
+            decode: fragment_layout::<DecodeConstants>(device, single_image)?,
+            copy: PipelineLayout::new(device, vec![Arc::clone(single_image)], Vec::new())
                 .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?,
-            levels: fragment_layout::<LevelConstants>(device, layer)?,
+            levels: fragment_layout::<LevelConstants>(device, single_image)?,
         })
     }
 }
@@ -461,17 +456,14 @@ impl Pipelines {
                 layouts.draws.of_program(program, brushing, *dual_source),
                 brushing.route(*dual_source).blend(),
             ),
-            PipelineKey::External(route) => {
+            PipelineKey::External((_brushing, sampling, route)) => {
                 let build = ExternalBuild {
                     device: self.cache.device(),
                     frame: &sets.frame,
                     constants: draw_constants,
                 };
-                let (_brushing, _sampling, blend_route) = route;
-                let layout = self
-                    .external
-                    .pipeline_layout(&build, ExternalSet::of(route))?;
-                (&working.loading, layout, blend_route.blend())
+                let layout = self.external.pipeline_layout(&build, sampling)?;
+                (&working.loading, layout, route.blend())
             }
             PipelineKey::Blur(_) => (blur_pass, &layouts.blur, None),
             PipelineKey::Encode(texels) => {

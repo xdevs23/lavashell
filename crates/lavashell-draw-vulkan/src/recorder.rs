@@ -417,7 +417,7 @@ impl<'frame> Recorder<'frame> {
             .then(|| images.copy().map(TargetImage::view))
             .transpose()?;
         let views = TextureViews {
-            layer: layer.map(|layer| &layer.view),
+            layer: (layer.filter(|_| run.shading.samples_a_layer())).map(|layer| &layer.view),
             mask,
             image,
             destination,
@@ -581,8 +581,7 @@ impl<'frame> Recorder<'frame> {
     ) -> Result<BlurSource, VulkanDrawError> {
         Self::recorded(self.recording.transition(source.view.image(), SAMPLED))?;
         let bind = VulkanDrawError::at(BackendStep::BindFrameData);
-        let mut set = (self.bindings.blur.allocate())
-            .map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
+        let mut set = self.bindings.blur.allocate()?;
         set.write_sampled_image(0, &source.view, SampledLayout::ShaderReadOnly)
             .map_err(&bind)?;
         set.write_storage_buffer(1, &self.bindings.words)

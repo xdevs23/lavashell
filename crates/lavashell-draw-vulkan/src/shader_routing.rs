@@ -8,6 +8,7 @@ use crate::shader_calibration::{
 use crate::shader_groups::Partition;
 use crate::workload::WorkloadTracker;
 use lavashell_actor::{Handle, Receiver, Sender, mailbox, spawn};
+use lavashell_draw::DrawError;
 use lavashell_error_chain::message_chain;
 use lavashell_vulkan::{CopiedPipelineCache, MeasuredShaderCalibration, ShaderProbes};
 use std::sync::Arc;
@@ -297,7 +298,7 @@ impl ProbeLink {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let started = spawn("lavashell-shader-probes", inbox, move || {
-            let backend = VulkanDrawBackend::probing(shared);
+            let backend = VulkanDrawBackend::probing(shared).map_err(DrawError::from)?;
             ProbeWorker::start(backend, replies_to, worker_cancelled)
         });
         match started {

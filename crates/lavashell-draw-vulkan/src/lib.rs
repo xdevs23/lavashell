@@ -3,6 +3,7 @@
 
 pub mod register;
 
+mod blank_texture;
 mod blend_route;
 mod draw;
 mod error;
@@ -38,7 +39,7 @@ mod surface_state;
 mod target_copy;
 #[cfg(test)]
 mod test_device;
-mod texture_sets;
+mod texture_slots;
 mod uploaded_images;
 mod workload;
 
@@ -70,7 +71,7 @@ impl VulkanDrawBackend {
         programs: &ProgramLayer,
     ) -> Result<Self, VulkanDrawError> {
         let routing = ShaderRouting::fixed(Arc::new(Partition::full()));
-        Ok(Self::routed(Pipelines::new(cache, programs)?, routing))
+        Self::routed(Pipelines::new(cache, programs)?, routing)
     }
 
     pub(crate) fn calibrating_shader_groups(
@@ -81,18 +82,18 @@ impl VulkanDrawBackend {
         probes: ShaderProbes,
     ) -> Result<Self, VulkanDrawError> {
         let routing = ShaderRouting::calibrating(store, stored, probes);
-        Ok(Self::routed(Pipelines::new(cache, programs)?, routing))
+        Self::routed(Pipelines::new(cache, programs)?, routing)
     }
 
-    pub(crate) fn probing(pipelines: Pipelines) -> Self {
+    pub(crate) fn probing(pipelines: Pipelines) -> Result<Self, VulkanDrawError> {
         Self::routed(pipelines, ShaderRouting::fixed(Arc::new(Partition::full())))
     }
 
-    fn routed(pipelines: Pipelines, routing: ShaderRouting) -> Self {
-        Self {
-            resources: DrawResources::new(pipelines, routing),
+    fn routed(pipelines: Pipelines, routing: ShaderRouting) -> Result<Self, VulkanDrawError> {
+        Ok(Self {
+            resources: DrawResources::new(pipelines, routing)?,
             renders: HashMap::new(),
-        }
+        })
     }
 
     pub(crate) fn route_by(&mut self, partition: Arc<Partition>) {

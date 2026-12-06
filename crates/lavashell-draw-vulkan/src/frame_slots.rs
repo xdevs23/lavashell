@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
-use crate::external_layouts::ExternalSet;
-use crate::frame_texture_sets::{FrameTextureSets, ReservedSets, TextureLayout};
+use crate::frame_texture_sets::{FrameTextureSets, ReservedTextureSets, TextureLayout};
 use crate::packing::{FrameData, TimedSpan};
 use crate::pipelines::{Pipelines, SetLayouts};
-use crate::resources::{BufferGrowth, GrowingBuffer, SetPool};
+use crate::resources::{BufferGrowth, GrowingBuffer, ReservedSets, SetPool};
 use crate::steps::{BlurJob, Step};
-use crate::texture_sets::{TextureSet, TextureSets};
 use lavashell_draw::{DrawError, FrameId, FrameTimings, FramesInFlight, PassTiming, TimingLabel};
 use lavashell_vulkan::{
-    Buffer, Commands, DescriptorPool, DescriptorSet, Device, GpuTimer, SpanTime, Status, Submitted,
-    TimestampClock,
+    Buffer, Commands, DescriptorSet, Device, ExternalSampling, GpuTimer, ImageView, SpanTime,
+    Status, Submitted, TimestampClock,
 };
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -21,13 +19,14 @@ pub(crate) struct FrameBindings {
     pub(crate) frame_set: Arc<DescriptorSet>,
     pub(crate) words: Arc<Buffer>,
     pub(crate) textures: FrameTextureSets,
-    pub(crate) blur: Arc<DescriptorPool>,
+    pub(crate) blur: ReservedSets,
 }
 
 #[derive(Default)]
 struct SetCounts {
-    textures: TextureSets<usize>,
-    external: HashMap<ExternalSet, usize>,
+    textures: usize,
+    single_image: usize,
+    external: HashMap<ExternalSampling, usize>,
     blur: usize,
 }
 
@@ -44,8 +43,9 @@ struct FrameBuffers {
 
 struct SetPools {
     frame: SetPool,
-    textures: TextureSets<SetPool>,
-    external: HashMap<ExternalSet, SetPool>,
+    textures: SetPool,
+    single_image: SetPool,
+    external: HashMap<ExternalSampling, SetPool>,
     blur: SetPool,
 }
 
@@ -88,12 +88,14 @@ impl SetCounts {
                 let Some(layout) = TextureLayout::of(run) else {
                     continue;
                 };
-                if layout.samples_a_layer() || over_no_layer.insert((layout, run.mask, &run.image))
+                let reads_destination = run.route.reads_destination();
+                if run.shading.samples_a_layer()
+                    || over_no_layer.insert((layout, run.mask, &run.image, reads_destination))
                 {
                     counts.add(layout);
                 }
             }
-            counts.textures[TextureSet::Layer] += step.copy_passes();
+            counts.single_image += step.copy_passes();
             counts.blur += step.blurs().into_iter().map(BlurJob::passes).sum::<usize>();
         }
         counts
@@ -101,8 +103,8 @@ impl SetCounts {
 
     fn add(&mut self, layout: TextureLayout) {
         match layout {
-            TextureLayout::Textures(set) => self.textures[set] += 1,
-            TextureLayout::External(set) => *self.external.entry(set).or_default() += 1,
+            TextureLayout::Textures => self.textures += 1,
+            TextureLayout::External(sampling) => *self.external.entry(sampling).or_default() += 1,
         }
     }
 }
@@ -122,7 +124,8 @@ impl FrameSlot {
             },
             pools: SetPools {
                 frame: pool(&sets.frame),
-                textures: TextureSets::build(|set| pool(&sets.textures[set])),
+                textures: pool(&sets.textures),
+                single_image: pool(&sets.single_image),
                 external: HashMap::new(),
                 blur: pool(&sets.blur),
             },
@@ -200,6 +203,7 @@ impl FrameSlot {
         pipelines: &Pipelines,
         frame: &FrameData,
         space: &Arc<Buffer>,
+        blank: &Arc<ImageView>,
     ) -> Result<FrameBindings, VulkanDrawError> {
         let buffers = &mut self.buffers;
         let (order, growth) =
@@ -211,8 +215,7 @@ impl FrameSlot {
             Some(_) | None => {
                 buffers.frame_set = None;
                 let bind = VulkanDrawError::at(BackendStep::BindFrameData);
-                let mut set = (self.pools.frame.reserve(1)?.allocate())
-                    .map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
+                let mut set = self.pools.frame.reserve(1)?.allocate()?;
                 for (binding, buffer) in (0..).zip([space, &order]) {
                     set.write_storage_buffer(binding, buffer).map_err(&bind)?;
                 }
@@ -226,27 +229,25 @@ impl FrameSlot {
         };
         let counts = SetCounts::of(&frame.steps);
         let external = (counts.external.into_iter())
-            .map(|(set, sets)| {
-                let pool = match self.pools.external.entry(set) {
+            .map(|(sampling, sets)| {
+                let pool = match self.pools.external.entry(sampling) {
                     Entry::Occupied(known) => known.into_mut(),
                     Entry::Vacant(missing) => missing.insert(SetPool::new(Arc::clone(
-                        pipelines.external().set_layout(set)?,
+                        pipelines.external().set_layout(sampling)?,
                     ))),
                 };
-                Ok((set, ReservedSets::new(pool.reserve(sets)?, sets)))
+                Ok((sampling, pool.reserve(sets)?))
             })
             .collect::<Result<_, VulkanDrawError>>()?;
-        let textures = TextureSets::try_build(|set| {
-            let sets = counts.textures[set];
-            Ok::<_, VulkanDrawError>(ReservedSets::new(
-                self.pools.textures[set].reserve(sets)?,
-                sets,
-            ))
-        })?;
+        let reserved = ReservedTextureSets {
+            textures: self.pools.textures.reserve(counts.textures)?,
+            single_image: self.pools.single_image.reserve(counts.single_image)?,
+            external,
+        };
         Ok(FrameBindings {
             frame_set,
             words: Arc::clone(space),
-            textures: FrameTextureSets::new(textures, external),
+            textures: FrameTextureSets::new(Arc::clone(blank), reserved),
             blur: self.pools.blur.reserve(counts.blur)?,
         })
     }

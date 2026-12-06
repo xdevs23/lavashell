@@ -3,9 +3,9 @@ use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     Buffer, BufferDescription, BufferMemoryKind, BufferUse, BufferUses, DescriptorPool,
-    DescriptorSetLayout, Device,
+    DescriptorSet, DescriptorSetLayout, Device,
 };
-use std::num::{NonZeroU32, NonZeroU64};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +97,11 @@ fn holds_without_waste(size: u64, held: u64, needed: u64) -> bool {
 
 pub(crate) struct SetPool {
     layout: Arc<DescriptorSetLayout>,
-    pool: Option<(Arc<DescriptorPool>, usize)>,
+    pool: Option<(Arc<DescriptorPool>, NonZeroUsize)>,
+}
+
+pub(crate) struct ReservedSets {
+    unallocated: Option<(Arc<DescriptorPool>, NonZeroUsize)>,
 }
 
 impl SetPool {
@@ -105,25 +109,38 @@ impl SetPool {
         Self { layout, pool: None }
     }
 
-    pub(crate) fn reserve(&mut self, sets: usize) -> Result<Arc<DescriptorPool>, VulkanDrawError> {
-        if let Some((pool, capacity)) = &self.pool
-            && *capacity >= sets
-        {
-            return Ok(Arc::clone(pool));
-        }
-        let out_of_range = VulkanDrawError::range(CountedValue::DescriptorSets);
-        let capacity =
-            sets.max(1)
-                .checked_next_power_of_two()
-                .ok_or(VulkanDrawError::TooLarge {
-                    value: CountedValue::DescriptorSets,
-                })?;
-        let count = NonZeroU32::try_from(u32::try_from(capacity).map_err(&out_of_range)?)
-            .map_err(out_of_range)?;
-        let pool = DescriptorPool::new(&self.layout, count)
-            .map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
-        self.pool = Some((Arc::clone(&pool), capacity));
-        Ok(pool)
+    pub(crate) fn reserve(&mut self, sets: usize) -> Result<ReservedSets, VulkanDrawError> {
+        let Some(sets) = NonZeroUsize::new(sets) else {
+            return Ok(ReservedSets { unallocated: None });
+        };
+        let pool = match &self.pool {
+            Some((pool, capacity)) if *capacity >= sets => Arc::clone(pool),
+            Some(_) | None => {
+                let capacity =
+                    (sets.checked_next_power_of_two()).ok_or(VulkanDrawError::TooLarge {
+                        value: CountedValue::DescriptorSets,
+                    })?;
+                let count = (u32::try_from(capacity.get()).and_then(NonZeroU32::try_from))
+                    .map_err(VulkanDrawError::range(CountedValue::DescriptorSets))?;
+                let pool = DescriptorPool::new(&self.layout, count)
+                    .map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
+                self.pool = Some((Arc::clone(&pool), capacity));
+                pool
+            }
+        };
+        Ok(ReservedSets {
+            unallocated: Some((pool, sets)),
+        })
+    }
+}
+
+impl ReservedSets {
+    pub(crate) fn allocate(&mut self) -> Result<DescriptorSet, VulkanDrawError> {
+        let (pool, left) =
+            (self.unallocated.as_ref()).ok_or(VulkanDrawError::UnreservedDescriptorSet)?;
+        let set = (pool.allocate()).map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
+        self.unallocated = NonZeroUsize::new(left.get() - 1).map(|left| (Arc::clone(pool), left));
+        Ok(set)
     }
 }
 

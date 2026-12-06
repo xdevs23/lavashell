@@ -53,7 +53,7 @@ pub(crate) struct SurfaceState {
 
 const VIEWS_THAT_ALTERNATE: usize = 2;
 
-const TRANSPARENT: vk::ClearColorValue = vk::ClearColorValue { float32: [0.0; 4] };
+pub(crate) const TRANSPARENT: vk::ClearColorValue = vk::ClearColorValue { float32: [0.0; 4] };
 
 const TARGET_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()

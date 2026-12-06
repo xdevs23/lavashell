@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::CopyPass;
+use crate::blank_texture::BlankTexture;
 use crate::error::VulkanDrawError;
-use crate::frame_texture_sets::{FrameTextureSets, ReservedSets};
+use crate::frame_texture_sets::{FrameTextureSets, ReservedTextureSets};
 use crate::pipelines::{PipelineKey, Pipelines, WORKING_FORMAT};
 use crate::recorder::rect_of;
-use crate::resources::GrowingBuffer;
+use crate::resources::{GrowingBuffer, SetPool};
 use crate::surface_state::{ResidentTarget, TargetImage};
 use crate::test_device::DeviceTestFailure;
-use crate::texture_sets::TextureSets;
 use ash::vk;
 use lavashell_draw::{PixelExtent, PixelRange, ProgramLayer, WorkingPixel};
 use lavashell_test_draw_reference::to_f16_bits;
@@ -18,8 +18,7 @@ use lavashell_test_vulkan_readback::{
     ImageContents, ReadableHeldImage, ReadableImageRequest, Reader,
 };
 use lavashell_vulkan::{
-    Commands, CopyExtent, CopyRegion, DescriptorPool, Device, Features, HeldImage, PipelineCache,
-    Recording,
+    Commands, CopyExtent, CopyRegion, Device, Features, HeldImage, PipelineCache, Recording,
 };
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -101,12 +100,14 @@ fn copy_pipelines(device: &Arc<Device>) -> Result<Pipelines, DeviceTestFailure> 
 }
 
 fn one_copy_source_set(pipelines: &Pipelines) -> Result<FrameTextureSets, DeviceTestFailure> {
-    let textures = TextureSets::try_build(|set| {
-        let pool = DescriptorPool::new(&pipelines.shapes().sets.textures[set], NonZeroU32::MIN)
-            .map_err(lavashell_vulkan::Error::from)?;
-        Ok::<_, DeviceTestFailure>(ReservedSets::new(pool, 1))
-    })?;
-    Ok(FrameTextureSets::new(textures, HashMap::new()))
+    let sets = &pipelines.shapes().sets;
+    let reserved = ReservedTextureSets {
+        textures: SetPool::new(Arc::clone(&sets.textures)).reserve(0)?,
+        single_image: SetPool::new(Arc::clone(&sets.single_image)).reserve(1)?,
+        external: HashMap::new(),
+    };
+    let blank = BlankTexture::new(pipelines.device())?;
+    Ok(FrameTextureSets::new(Arc::clone(blank.view()), reserved))
 }
 
 const READABLE_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(

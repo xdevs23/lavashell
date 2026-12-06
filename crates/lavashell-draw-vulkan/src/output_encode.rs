@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::pipelines::{LAYER_BINDING, PipelineKey, Pipelines, render_pass};
+use crate::pipelines::{PipelineKey, Pipelines, SINGLE_IMAGE_BINDING, render_pass};
 use crate::recorder::written_area;
 use crate::records::{DecodeConstants, EncodeConstants, floats};
 use crate::sampled_state::SAMPLED;
 use crate::shader_codes::{OutputChannels, ShaderCode};
 use crate::steps::PassClear;
 use crate::surface_state::{ResidentTarget, TargetImage, created};
-use crate::texture_sets::TextureSet;
 use ash::vk;
 use lavashell_draw::{
     ColorPrimaries, DrawError, GamutMatrix, OutputColorSpace, OutputEncoding, PixelRange,
@@ -260,11 +259,15 @@ impl SurfaceOutput {
         pipelines: &Pipelines,
         root: &ResidentTarget,
     ) -> Result<Self, VulkanDrawError> {
-        let layout = &pipelines.shapes().sets.textures[TextureSet::Layer];
+        let layout = &pipelines.shapes().sets.single_image;
         let mut working =
             created(DescriptorPool::new(layout, NonZeroU32::MIN).and_then(|pool| pool.allocate()))?;
         let view = root.target().view();
-        created(working.write_sampled_image(LAYER_BINDING, view, SampledLayout::ShaderReadOnly))?;
+        created(working.write_sampled_image(
+            SINGLE_IMAGE_BINDING,
+            view,
+            SampledLayout::ShaderReadOnly,
+        ))?;
         Ok(Self {
             working: Arc::new(working),
             passes: EncodePasses::default(),
@@ -364,10 +367,10 @@ fn sampled_target(
     pipelines: &Pipelines,
     target: &RenderTarget,
 ) -> Result<Arc<DescriptorSet>, VulkanDrawError> {
-    let layout = &pipelines.shapes().sets.textures[TextureSet::Layer];
+    let layout = &pipelines.shapes().sets.single_image;
     let mut set =
         created(DescriptorPool::new(layout, NonZeroU32::MIN).and_then(|pool| pool.allocate()))?;
-    created(set.write_render_target(LAYER_BINDING, target, SampledLayout::ShaderReadOnly))?;
+    created(set.write_render_target(SINGLE_IMAGE_BINDING, target, SampledLayout::ShaderReadOnly))?;
     Ok(Arc::new(set))
 }
 

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{FRAMES_IN_FLIGHT, FrameSlots, SetCounts};
-use crate::blend_route::BlendRoute;
-use crate::external_layouts::ExternalSet;
 use crate::glyph_pages::AtlasPage;
 use crate::pipelines::SetLayouts;
 use crate::programs::{Brushing, ExternalBrushing};
@@ -12,7 +10,6 @@ use crate::steps::fixtures::{
 };
 use crate::steps::{DrawRun, GeometryRun, ImageTexture, Shading};
 use crate::test_device::{DeviceTestFailure, open_test_device};
-use crate::texture_sets::TextureSet;
 use crate::uploaded_images::{ImageKey, ImageLevels};
 use lavashell_draw::{
     AtlasFormat, ExternalImageId, ImageHandle, PixelExtent, WorkingImage, WorkingPixel,
@@ -49,7 +46,7 @@ fn every_frame_draws_in_the_least_recently_used_slot_even_when_the_device_finish
 }
 
 #[test]
-fn a_frame_reserves_a_layer_set_for_every_copy_pass_beside_the_sets_of_its_runs() {
+fn a_frame_reserves_a_single_image_set_for_every_copy_pass_beside_the_texture_sets_of_its_runs() {
     let steps = [
         copy_of(),
         backdrop(fades([reading(), blended()]), blended()),
@@ -58,8 +55,9 @@ fn a_frame_reserves_a_layer_set_for_every_copy_pass_beside_the_sets_of_its_runs(
     let counts = SetCounts::of(&steps);
     let copies = 1 + (2 + 1) + (1 + 1);
     let blended_runs = 1 + 1 + 1;
-    assert_eq!(counts.textures[TextureSet::Layer], copies + blended_runs);
-    assert_eq!(counts.textures[TextureSet::LayerAndDestination], 2);
+    let reading_runs = 1 + 1;
+    assert_eq!(counts.single_image, copies);
+    assert_eq!(counts.textures, blended_runs + reading_runs);
 }
 
 fn page(index: usize) -> AtlasPage {
@@ -98,7 +96,7 @@ fn glyph_runs_reserve_one_set_for_each_atlas_page_they_sample_across_steps() {
         geometry(drawn([0, 1, 2, 0, 1, 2, 2, 0].map(glyphs_on))),
         geometry(drawn([1, 0, 3].map(glyphs_on))),
     ];
-    assert_eq!(SetCounts::of(&steps).textures[TextureSet::Mask], 4);
+    assert_eq!(SetCounts::of(&steps).textures, 4);
 }
 
 #[test]
@@ -125,9 +123,9 @@ fn image_runs_reserve_one_set_for_each_image_and_page_they_sample_together()
         glyph_image(0, &first),
         glyph_image(0, &second),
     ]))];
-    let counts = SetCounts::of(&steps);
-    assert_eq!(counts.textures[TextureSet::Image], 2);
-    assert_eq!(counts.textures[TextureSet::MaskAndImage], 3);
+    let images = 2;
+    let pages_with_images = 3;
+    assert_eq!(SetCounts::of(&steps).textures, images + pages_with_images);
     Ok(())
 }
 
@@ -147,31 +145,27 @@ fn external_runs_reserve_one_set_for_each_external_image_they_sample() {
         geometry(drawn([external(&first), external(&second)])),
         geometry(drawn([external(&first)])),
     ];
-    let route = BlendRoute::SingleSource(lavashell_draw::BlendMode::SrcOver);
-    let set = ExternalSet::of((ExternalBrushing::Image, sampled, route));
-    assert_eq!(SetCounts::of(&steps).external.get(&set), Some(&2));
+    assert_eq!(SetCounts::of(&steps).external.get(&sampled), Some(&2));
 }
 
 #[test]
-fn runs_reading_their_destination_share_sets_per_page_and_reserve_a_layer_set_per_copy() {
+fn runs_reading_their_destination_share_sets_per_page_and_reserve_a_single_image_set_per_copy() {
     let steps = [geometry(drawn(
         [0, 0, 1, 0].map(|index| reading_its_destination(glyphs_on(index))),
     ))];
     let counts = SetCounts::of(&steps);
-    assert_eq!(counts.textures[TextureSet::MaskAndDestination], 2);
-    assert_eq!(counts.textures[TextureSet::Layer], 4);
+    assert_eq!(counts.textures, 2);
+    assert_eq!(counts.single_image, 4);
 }
 
 #[test]
-fn one_atlas_page_sampled_through_two_layouts_reserves_a_set_in_each() {
+fn one_atlas_page_sampled_with_and_without_the_destination_reserves_a_set_for_each() {
     let steps = [geometry(drawn([
         glyphs_on(0),
         reading_its_destination(glyphs_on(0)),
         glyphs_on(0),
     ]))];
-    let counts = SetCounts::of(&steps);
-    assert_eq!(counts.textures[TextureSet::Mask], 1);
-    assert_eq!(counts.textures[TextureSet::MaskAndDestination], 1);
+    assert_eq!(SetCounts::of(&steps).textures, 2);
 }
 
 #[test]
@@ -181,10 +175,9 @@ fn every_run_over_a_layer_reserves_a_set_of_its_own_even_beside_identical_runs()
         runs: vec![blended(), blended()],
     };
     let steps = [geometry([program])];
+    let counts = SetCounts::of(&steps);
     let over_a_layer = 1 + 1 + 2;
     let copied_view_below = 1;
-    assert_eq!(
-        SetCounts::of(&steps).textures[TextureSet::Layer],
-        over_a_layer + copied_view_below
-    );
+    assert_eq!(counts.textures, over_a_layer);
+    assert_eq!(counts.single_image, copied_view_below);
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::BACKEND_NAME;
+use crate::blank_texture::BlankTexture;
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::frame_root::FrameRoot;
 use crate::frame_slots::{FrameBindings, FrameCompletion, FrameSlots};
@@ -40,6 +41,7 @@ pub(crate) struct DrawResources {
     frame_ids: IdCounter,
     images: UploadedImages,
     releases: GenerationReleases,
+    blank: BlankTexture,
 }
 
 pub(crate) struct SurfaceFrame<'surface> {
@@ -72,14 +74,18 @@ struct RecordedFrame {
 }
 
 impl DrawResources {
-    pub(crate) fn new(pipelines: Pipelines, routing: ShaderRouting) -> Self {
+    pub(crate) fn new(
+        pipelines: Pipelines,
+        routing: ShaderRouting,
+    ) -> Result<Self, VulkanDrawError> {
         let device = Arc::clone(pipelines.device());
         let pass_clock =
             (device.timestamp_clock()).map_err(|cause| UntimedPasses::DeviceWithoutTimestamps {
                 backend: BACKEND_NAME,
                 cause: Arc::new(ErasedFailure::of(cause)),
             });
-        Self {
+        Ok(Self {
+            blank: BlankTexture::new(&device)?,
             frame: FrameData::new(device.buffer_offset_alignment()),
             pipelines,
             routing,
@@ -88,7 +94,7 @@ impl DrawResources {
             frame_ids: IdCounter::default(),
             images: UploadedImages::default(),
             releases: GenerationReleases::default(),
-        }
+        })
     }
 
     pub(crate) fn pass_timing(&self) -> Result<(), UntimedPasses> {
@@ -149,7 +155,13 @@ impl DrawResources {
         let space = surface
             .space
             .reserve(&self.device, self.frame.space_bytes())?;
-        let bindings = slot.bind(&self.device, &self.pipelines, &self.frame, &space.buffer)?;
+        let bindings = slot.bind(
+            &self.device,
+            &self.pipelines,
+            &self.frame,
+            &space.buffer,
+            self.blank.view(),
+        )?;
         let mut copies =
             (surface.images.glyphs_mut()).prepare(&self.device, &self.frame.mask_uploads)?;
         copies.extend(image_copies);
@@ -243,6 +255,7 @@ impl DrawResources {
                 .and_then(|()| recording.transition(bound.image().image(), SAMPLED))
                 .map_err(&record)?;
         }
+        self.blank.track(&mut recording)?;
         staged.record(&mut recording)?;
         if let Some(timer) = &timer {
             (recording.reset_timer(timer)).map_err(VulkanDrawError::at(BackendStep::TimePasses))?;

@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::external_layouts::{EXTERNAL_BINDING, ExternalSet};
-use crate::pipelines::{DESTINATION_BINDING, IMAGE_BINDING, LAYER_BINDING, MASK_BINDING};
+use crate::external_layouts::EXTERNAL_BINDING;
+use crate::pipelines::SINGLE_IMAGE_BINDING;
+use crate::resources::ReservedSets;
 use crate::steps::{DrawRun, Shading};
-use crate::texture_sets::{TextureSet, TextureSets};
-use lavashell_vulkan::{DescriptorPool, DescriptorSet, ImageView, SampledLayout};
+use crate::texture_slots::TextureSlot;
+use lavashell_vulkan::{DescriptorSet, ExternalSampling, ImageView, SampledLayout};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum TextureLayout {
-    Textures(TextureSet),
-    External(ExternalSet),
+    Textures,
+    External(ExternalSampling),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,34 +30,31 @@ pub(crate) struct TextureViews<View> {
     pub(crate) destination: Option<View>,
 }
 
-pub(crate) struct ReservedSets {
-    pool: Arc<DescriptorPool>,
-    unwritten: usize,
+pub(crate) struct ReservedTextureSets {
+    pub(crate) textures: ReservedSets,
+    pub(crate) single_image: ReservedSets,
+    pub(crate) external: HashMap<ExternalSampling, ReservedSets>,
 }
 
-type WrittenViews = (TextureLayout, TextureViews<usize>);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum WrittenSet {
+    Draw(TextureLayout, TextureViews<usize>),
+    SingleImage(usize),
+}
 
 pub(crate) struct FrameTextureSets {
-    textures: TextureSets<ReservedSets>,
-    external: HashMap<ExternalSet, ReservedSets>,
-    written: HashMap<WrittenViews, Arc<DescriptorSet>>,
+    blank: Arc<ImageView>,
+    reserved: ReservedTextureSets,
+    written: HashMap<WrittenSet, Arc<DescriptorSet>>,
 }
 
 impl TextureLayout {
-    pub(crate) const fn of(run: &DrawRun) -> Option<Self> {
-        match (run.shading, TextureSet::of(run.shading, run.route)) {
-            (Shading::External(brushing, sampling), _) => Some(Self::External(ExternalSet::of((
-                brushing, sampling, run.route,
-            )))),
-            (_, Some(textures)) => Some(Self::Textures(textures)),
-            (_, None) => None,
-        }
-    }
-
-    pub(crate) fn samples_a_layer(self) -> bool {
-        match self {
-            Self::Textures(textures) => textures.bindings().contains(&LAYER_BINDING),
-            Self::External(_) => false,
+    pub(crate) fn of(run: &DrawRun) -> Option<Self> {
+        match run.shading {
+            Shading::External(_, sampling) => Some(Self::External(sampling)),
+            shading => shading
+                .samples_textures(run.route)
+                .then_some(Self::Textures),
         }
     }
 }
@@ -71,15 +69,6 @@ impl<View> SampledImage<View> {
 }
 
 impl<View> TextureViews<View> {
-    pub(crate) const fn of_layer(layer: View) -> Self {
-        Self {
-            layer: Some(layer),
-            mask: None,
-            image: None,
-            destination: None,
-        }
-    }
-
     fn map<Mapped>(&self, mut mapped: impl FnMut(&View) -> Mapped) -> TextureViews<Mapped> {
         TextureViews {
             layer: self.layer.as_ref().map(&mut mapped),
@@ -88,57 +77,30 @@ impl<View> TextureViews<View> {
             destination: self.destination.as_ref().map(&mut mapped),
         }
     }
-}
 
-impl ReservedSets {
-    pub(crate) const fn new(pool: Arc<DescriptorPool>, sets: usize) -> Self {
-        Self {
-            pool,
-            unwritten: sets,
+    const fn in_slot(&self, slot: TextureSlot) -> Option<&View> {
+        match (slot, &self.image) {
+            (TextureSlot::Layer, _) => self.layer.as_ref(),
+            (TextureSlot::Destination, _) => self.destination.as_ref(),
+            (TextureSlot::Mask, _) => self.mask.as_ref(),
+            (TextureSlot::Image, Some(SampledImage::Uploaded(view))) => Some(view),
+            (TextureSlot::Image, Some(SampledImage::External(_)) | None) => None,
         }
     }
 
-    fn write(
-        &mut self,
-        views: &TextureViews<&Arc<ImageView>>,
-    ) -> Result<DescriptorSet, VulkanDrawError> {
-        self.unwritten =
-            (self.unwritten.checked_sub(1)).ok_or(VulkanDrawError::UnreservedTextureSet)?;
-        let bind = VulkanDrawError::at(BackendStep::BindFrameData);
-        let mut set = (self.pool.allocate()).map_err(|failure| bind(failure.into()))?;
-        let uploaded = match views.image {
-            Some(SampledImage::Uploaded(view)) => Some(view),
-            Some(SampledImage::External(_)) | None => None,
-        };
-        let sampled = [
-            (LAYER_BINDING, views.layer),
-            (MASK_BINDING, views.mask),
-            (IMAGE_BINDING, uploaded),
-            (DESTINATION_BINDING, views.destination),
-        ];
-        for (binding, view) in sampled
-            .into_iter()
-            .filter_map(|(binding, view)| Some((binding, view?)))
-        {
-            (set.write_sampled_image(binding, view, SampledLayout::ShaderReadOnly))
-                .map_err(&bind)?;
+    const fn external(&self) -> Option<&View> {
+        match &self.image {
+            Some(SampledImage::External(view)) => Some(view),
+            Some(SampledImage::Uploaded(_)) | None => None,
         }
-        if let Some(SampledImage::External(view)) = views.image {
-            (set.write_combined_image(EXTERNAL_BINDING, view, SampledLayout::ShaderReadOnly))
-                .map_err(bind)?;
-        }
-        Ok(set)
     }
 }
 
 impl FrameTextureSets {
-    pub(crate) fn new(
-        textures: TextureSets<ReservedSets>,
-        external: HashMap<ExternalSet, ReservedSets>,
-    ) -> Self {
+    pub(crate) fn new(blank: Arc<ImageView>, reserved: ReservedTextureSets) -> Self {
         Self {
-            textures,
-            external,
+            blank,
+            reserved,
             written: HashMap::new(),
         }
     }
@@ -148,22 +110,45 @@ impl FrameTextureSets {
         layout: TextureLayout,
         views: &TextureViews<&Arc<ImageView>>,
     ) -> Result<Arc<DescriptorSet>, VulkanDrawError> {
-        let missing = match self
-            .written
-            .entry((layout, views.map(|view| Arc::as_ptr(view).addr())))
-        {
+        let written = WrittenSet::Draw(layout, views.map(|view| Arc::as_ptr(view).addr()));
+        let missing = match self.written.entry(written) {
             Entry::Occupied(written) => return Ok(Arc::clone(written.get())),
             Entry::Vacant(missing) => missing,
         };
         let reserved = match layout {
-            TextureLayout::Textures(textures) => &mut self.textures[textures],
-            TextureLayout::External(external) => (self.external.get_mut(&external)).ok_or(
-                VulkanDrawError::ExternalSamplingNotPrepared {
-                    sampling: external.sampling,
-                },
-            )?,
+            TextureLayout::Textures => &mut self.reserved.textures,
+            TextureLayout::External(sampling) => (self.reserved.external.get_mut(&sampling))
+                .ok_or(VulkanDrawError::ExternalSamplingNotPrepared { sampling })?,
         };
-        Ok(Arc::clone(missing.insert(Arc::new(reserved.write(views)?))))
+        let bind = VulkanDrawError::at(BackendStep::BindFrameData);
+        let mut set = reserved.allocate()?;
+        for slot in TextureSlot::ALL {
+            let view = views.in_slot(slot).copied().unwrap_or(&self.blank);
+            (set.write_sampled_image(slot.binding(), view, SampledLayout::ShaderReadOnly))
+                .map_err(&bind)?;
+        }
+        if let Some(view) = views.external() {
+            (set.write_combined_image(EXTERNAL_BINDING, view, SampledLayout::ShaderReadOnly))
+                .map_err(bind)?;
+        }
+        Ok(Arc::clone(missing.insert(Arc::new(set))))
+    }
+
+    pub(crate) fn single_image(
+        &mut self,
+        view: &Arc<ImageView>,
+    ) -> Result<Arc<DescriptorSet>, VulkanDrawError> {
+        let missing = match self
+            .written
+            .entry(WrittenSet::SingleImage(Arc::as_ptr(view).addr()))
+        {
+            Entry::Occupied(written) => return Ok(Arc::clone(written.get())),
+            Entry::Vacant(missing) => missing,
+        };
+        let mut set = self.reserved.single_image.allocate()?;
+        (set.write_sampled_image(SINGLE_IMAGE_BINDING, view, SampledLayout::ShaderReadOnly))
+            .map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
+        Ok(Arc::clone(missing.insert(Arc::new(set))))
     }
 }
 

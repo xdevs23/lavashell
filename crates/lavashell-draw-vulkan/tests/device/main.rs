@@ -22,6 +22,7 @@ mod refusals;
 mod render_target;
 mod retained_leaves;
 mod shadows;
+mod shared_texture_sets;
 mod taskbar_glass;
 mod timings;
 mod unaligned_effects;

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::fixtures::{backdrop, blended, composite, copy_of, fades, range, reading, sight};
-use super::{GeometryRun, PassClear, PassStart, Step};
+use super::{GeometryRun, PassClear, PassStart, Shading, Step};
+use crate::blend_route::BlendRoute;
+use crate::programs::{Brushing, ExternalBrushing, ProgramBrushing};
+use crate::shader_groups::ShaderGroup;
+use lavashell_draw::{BlendMode, Program, ProgramId, ReadsCoverage};
+use lavashell_vulkan::ExternalSampling;
 
 fn geometry(start: Option<PassStart>, runs: Vec<GeometryRun>) -> Step {
     Step::Geometry {
@@ -63,5 +68,50 @@ fn a_filtered_composite_copies_the_layer_and_once_for_each_run_that_reads_the_de
     assert_eq!(
         composite(Some(reading()), reading()).copy_passes(),
         1 + 1 + 1
+    );
+}
+
+struct Sheen;
+
+impl Program for Sheen {
+    type Parameters = [f32; 4];
+    type Element = ();
+    type Reads = ReadsCoverage;
+}
+
+#[test]
+fn only_a_shape_reading_no_destination_and_a_covering_program_sample_no_texture() {
+    let blended = BlendRoute::SingleSource(BlendMode::SrcOver);
+    let reading = BlendRoute::DestinationRead;
+    let built = |brushing| Shading::Built(brushing, ShaderGroup::full());
+    let program = |brushing| Shading::Program(ProgramId::of::<Sheen>(), brushing);
+    let external = Shading::External(ExternalBrushing::Image, ExternalSampling::Rgba);
+    assert!(!built(Brushing::Shape).samples_textures(blended));
+    assert!(built(Brushing::Shape).samples_textures(reading));
+    assert!(!program(ProgramBrushing::Covered).samples_textures(reading));
+    for shading in [
+        built(Brushing::Layer),
+        built(Brushing::Glyph),
+        built(Brushing::Image),
+        built(Brushing::GlyphImage),
+        program(ProgramBrushing::Shape),
+        program(ProgramBrushing::GlyphMask),
+        external,
+    ] {
+        assert!(shading.samples_textures(blended), "{shading:?}");
+    }
+}
+
+#[test]
+fn layers_are_sampled_by_built_layer_draws_and_by_programs_over_an_image() {
+    let built = |brushing| Shading::Built(brushing, ShaderGroup::full());
+    let program = |brushing| Shading::Program(ProgramId::of::<Sheen>(), brushing);
+    assert!(built(Brushing::Layer).samples_a_layer());
+    assert!(program(ProgramBrushing::Shape).samples_a_layer());
+    assert!(program(ProgramBrushing::GlyphMask).samples_a_layer());
+    assert!(!program(ProgramBrushing::Covered).samples_a_layer());
+    assert!(!built(Brushing::Glyph).samples_a_layer());
+    assert!(
+        !Shading::External(ExternalBrushing::GlyphImage, ExternalSampling::Rgba).samples_a_layer()
     );
 }

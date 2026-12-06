@@ -31,7 +31,7 @@ fn started_worker(
     let device = open_test_device()?;
     let cache = PipelineCache::new(&device, None)?;
     let renderer = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
-    let probing = VulkanDrawBackend::probing(renderer.resources.pipelines.sharing_shapes(&cache));
+    let probing = VulkanDrawBackend::probing(renderer.resources.pipelines.sharing_shapes(&cache))?;
     let (replies_to, replies) = mailbox();
     let cancelled = Arc::new(AtomicBool::new(cancelled));
     Ok((ProbeWorker::start(probing, replies_to, cancelled)?, replies))

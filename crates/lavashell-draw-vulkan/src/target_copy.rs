@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::frame_texture_sets::{FrameTextureSets, TextureLayout, TextureViews};
+use crate::frame_texture_sets::FrameTextureSets;
 use crate::sampled_state::SAMPLED;
 use crate::surface_state::TargetImage;
-use crate::texture_sets::TextureSet;
 use ash::vk;
 use lavashell_vulkan::{GraphicsPipeline, Recording};
 use std::sync::Arc;
@@ -40,8 +39,7 @@ impl CopyPass<'_> {
         }
         let recorded = VulkanDrawError::at(BackendStep::RecordFrame);
         (recording.transition(source.image(), SAMPLED)).map_err(&recorded)?;
-        let layout = TextureLayout::Textures(TextureSet::Layer);
-        let set = (self.sets).set(layout, &TextureViews::of_layer(source.view()))?;
+        let set = self.sets.single_image(source.view())?;
         let loading = destination.loading();
         let aligned = loading.aligned_area(area).map_err(&recorded)?;
         (recording.record_render_pass_over(loading, aligned, |pass| {
