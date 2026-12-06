@@ -99,14 +99,14 @@ const SLICES: &[Slice] = &[
 const DISPATCHES: &[Dispatch] = &[
     Dispatch {
         included: always,
-        signature: "fn shape_source(instance: Instance, center: vec2<f32>) -> vec4<f32>",
+        signature: "fn shape_source(index: u32, center: vec2<f32>) -> vec4<f32>",
         prologue: &[],
         arms: &[Arm {
             needs: &[Gradient],
-            guard: "instance.paint.x == BRUSH_GRADIENT",
-            body: "return gradient_source(instance, center);",
+            guard: "instance_paint(index).x == BRUSH_GRADIENT",
+            body: "return gradient_source(index, center);",
         }],
-        fallback: "return instance.color * instance.paint_x.w;",
+        fallback: "return instance_color(index) * paint_opacity(index);",
     },
     Dispatch {
         included: always,

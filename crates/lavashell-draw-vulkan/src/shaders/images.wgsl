@@ -45,10 +45,9 @@ fn image_mipmapped(header: u32, at: vec2<f32>) -> vec4<f32> {
     return fine + (coarse - fine) * between;
 }
 
-fn image_source(instance: Instance, center: vec2<f32>) -> vec4<f32> {
-    let point = vec3<f32>(center, 1.0);
-    let at = vec2<f32>(dot(instance.paint_x.xyz, point), dot(instance.paint_y.xyz, point));
-    let header = instance.paint.y;
+fn image_source(index: u32, center: vec2<f32>) -> vec4<f32> {
+    let at = paint_position(index, center);
+    let header = instance_paint(index).y;
     var sampled = vec4<f32>(0.0);
     switch frame_words[header].x {
         case SAMPLING_NEAREST: {
@@ -61,19 +60,17 @@ fn image_source(instance: Instance, center: vec2<f32>) -> vec4<f32> {
             sampled = image_mipmapped(header, at);
         }
     }
-    return sampled * instance.paint_x.w;
+    return sampled * paint_opacity(index);
 }
 
 fn shade_image(fragment: Fragment) -> Shaded {
-    let instance = instance_at(fragment.index);
-    let coverage = covered_or_discarded(vec4<f32>(coverage_of(instance, fragment)));
-    return Shaded(coverage, image_source(instance, local_position(fragment)));
+    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment.index, fragment)));
+    return Shaded(coverage, image_source(fragment.index, local_position(fragment)));
 }
 
 fn shade_glyph_image(fragment: Fragment) -> Shaded {
-    let instance = instance_at(fragment.index);
-    let coverage = covered_or_discarded(coverage_of(instance, fragment) * mask_coverage(instance, local_pixel(fragment)));
-    return Shaded(coverage, image_source(instance, local_position(fragment)));
+    let coverage = masked_coverage(fragment);
+    return Shaded(coverage, image_source(fragment.index, local_position(fragment)));
 }
 
 @fragment

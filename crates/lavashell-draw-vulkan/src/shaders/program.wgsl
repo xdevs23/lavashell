@@ -25,9 +25,7 @@ fn program_element_floats() -> u32 {
 }
 
 fn program_position(fragment: Fragment) -> vec2<f32> {
-    let instance = instance_at(fragment.index);
-    let point = vec3<f32>(local_position(fragment), 1.0);
-    let call = instance.paint.y;
+    let call = instance_paint(fragment.index).y;
     program_call = ProgramCall(frame_floats_at(call), frame_floats_at(call + 1u), frame_words[call + 2u]);
-    return vec2<f32>(dot(instance.paint_x.xyz, point), dot(instance.paint_y.xyz, point));
+    return paint_position(fragment.index, local_position(fragment));
 }

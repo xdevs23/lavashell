@@ -1,18 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 enable dual_source_blending;
 
-struct Instance {
-    quad: vec4<f32>,
-    clip_bounds: vec4<f32>,
-    color: vec4<f32>,
-    shape: vec4<u32>,
-    clips: vec4<u32>,
-    paint: vec4<u32>,
-    paint_x: vec4<f32>,
-    paint_y: vec4<f32>,
-    placement: vec4<u32>,
-};
-
 struct Placement {
     offset: vec4<i32>,
     clips: vec4<u32>,
@@ -38,23 +26,61 @@ fn frame_floats_at(index: u32) -> vec4<f32> {
     return bitcast<vec4<f32>>(frame_words[index]);
 }
 
-fn instance_at(index: u32) -> Instance {
-    let base = index * INSTANCE_WORDS;
-    return Instance(
-        frame_floats_at(base),
-        frame_floats_at(base + 1u),
-        frame_floats_at(base + 2u),
-        frame_words[base + 3u],
-        frame_words[base + 4u],
-        frame_words[base + 5u],
-        frame_floats_at(base + 6u),
-        frame_floats_at(base + 7u),
-        frame_words[base + 8u],
-    );
+fn instance_words(index: u32, field: u32) -> vec4<u32> {
+    return frame_words[index * INSTANCE_WORDS + field];
 }
 
-fn placement_of(instance: Instance) -> Placement {
-    let at = instance.placement.x;
+fn instance_floats(index: u32, field: u32) -> vec4<f32> {
+    return frame_floats_at(index * INSTANCE_WORDS + field);
+}
+
+fn instance_quad(index: u32) -> vec4<f32> {
+    return instance_floats(index, INSTANCE_QUAD);
+}
+
+fn instance_clip_bounds(index: u32) -> vec4<f32> {
+    return instance_floats(index, INSTANCE_CLIP_BOUNDS);
+}
+
+fn instance_color(index: u32) -> vec4<f32> {
+    return instance_floats(index, INSTANCE_COLOR);
+}
+
+fn instance_shape(index: u32) -> vec4<u32> {
+    return instance_words(index, INSTANCE_SHAPE);
+}
+
+fn instance_clips(index: u32) -> vec4<u32> {
+    return instance_words(index, INSTANCE_CLIPS);
+}
+
+fn instance_paint(index: u32) -> vec4<u32> {
+    return instance_words(index, INSTANCE_PAINT);
+}
+
+fn instance_paint_x(index: u32) -> vec4<f32> {
+    return instance_floats(index, INSTANCE_PAINT_X);
+}
+
+fn instance_paint_y(index: u32) -> vec4<f32> {
+    return instance_floats(index, INSTANCE_PAINT_Y);
+}
+
+fn instance_placement(index: u32) -> vec4<u32> {
+    return instance_words(index, INSTANCE_PLACEMENT);
+}
+
+fn paint_position(index: u32, center: vec2<f32>) -> vec2<f32> {
+    let point = vec3<f32>(center, 1.0);
+    return vec2<f32>(dot(instance_paint_x(index).xyz, point), dot(instance_paint_y(index).xyz, point));
+}
+
+fn paint_opacity(index: u32) -> f32 {
+    return instance_paint_x(index).w;
+}
+
+fn placement_of(index: u32) -> Placement {
+    let at = instance_placement(index).x;
     return Placement(bitcast<vec4<i32>>(frame_words[at]), frame_words[at + 1u], frame_floats_at(at + 2u));
 }
 
@@ -77,11 +103,10 @@ struct DualOutput {
 @vertex
 fn vs_instance(@builtin(vertex_index) corner: u32, @builtin(instance_index) drawn: u32) -> Fragment {
     let index = instance_order[drawn];
-    let instance = instance_at(index);
-    let quad = instance.quad;
+    let quad = instance_quad(index);
     let right = corner == 1u || corner == 3u || corner == 4u;
     let bottom = corner == 2u || corner == 4u || corner == 5u;
-    let placement = placement_of(instance);
+    let placement = placement_of(index);
     let offset = vec2<f32>(placement.offset.xy);
     var at = vec2<f32>(select(quad.x, quad.z, right), select(quad.y, quad.w, bottom)) + offset;
     if (placement.clips.z != 0u) {
@@ -106,8 +131,8 @@ fn local_pixel(fragment: Fragment) -> vec2<i32> {
     return vec2<i32>(floor(local_position(fragment)));
 }
 
-fn coverage_of(instance: Instance, fragment: Fragment) -> f32 {
-    return clamp(pixel_coverage(instance, floor(fragment.position.xy), fragment.offset), 0.0, 1.0);
+fn coverage_of(index: u32, fragment: Fragment) -> f32 {
+    return clamp(pixel_coverage(index, floor(fragment.position.xy), fragment.offset), 0.0, 1.0);
 }
 
 fn layer_texel(pixel: vec2<i32>) -> vec4<f32> {
@@ -118,10 +143,10 @@ fn layer_texel(pixel: vec2<i32>) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
 
-fn layer_source(instance: Instance, pixel: vec2<i32>) -> vec4<f32> {
+fn layer_source(index: u32, pixel: vec2<i32>) -> vec4<f32> {
     let layer = layer_texel(pixel);
-    if (instance.paint.z == LAYER_TINTED) {
-        return blend_full(BLEND_SRC_OVER, instance.color, layer);
+    if (instance_paint(index).z == LAYER_TINTED) {
+        return blend_full(BLEND_SRC_OVER, instance_color(index), layer);
     }
     return layer;
 }
@@ -134,18 +159,16 @@ fn covered_or_discarded(coverage: vec4<f32>) -> vec4<f32> {
 }
 
 fn shade_shape(fragment: Fragment) -> Shaded {
-    let instance = instance_at(fragment.index);
-    let coverage = covered_or_discarded(vec4<f32>(coverage_of(instance, fragment)));
-    return Shaded(coverage, shape_source(instance, local_position(fragment)));
+    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment.index, fragment)));
+    return Shaded(coverage, shape_source(fragment.index, local_position(fragment)));
 }
 
 fn shade_layer(fragment: Fragment) -> Shaded {
-    let instance = instance_at(fragment.index);
-    let opacity = instance.paint_x.w;
-    let starts_from_below = instance.paint.w == GROUP_STARTS_FROM_BELOW;
-    let shape_coverage = vec4<f32>(coverage_of(instance, fragment));
+    let shape_coverage = vec4<f32>(coverage_of(fragment.index, fragment));
+    let opacity = paint_opacity(fragment.index);
+    let starts_from_below = instance_paint(fragment.index).w == GROUP_STARTS_FROM_BELOW;
     let coverage = covered_or_discarded(select(shape_coverage, shape_coverage * opacity, starts_from_below));
-    let layer = layer_source(instance, pixel_of(fragment));
+    let layer = layer_source(fragment.index, pixel_of(fragment));
     return Shaded(coverage, select(layer * opacity, layer, starts_from_below));
 }
 
@@ -227,17 +250,19 @@ fn shape_domain(shape: vec4<u32>, origin: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(0.0, 0.0, 1.0, 1.0);
 }
 
-fn pixel_coverage(instance: Instance, device_origin: vec2<f32>, offset: vec2<f32>) -> f32 {
+fn pixel_coverage(index: u32, device_origin: vec2<f32>, offset: vec2<f32>) -> f32 {
     let origin = device_origin - offset;
-    let placement = placement_of(instance);
+    let shape = instance_shape(index);
+    let clips = instance_clips(index);
+    let placement = placement_of(index);
     let clipped = intersect_rects(
-        clipped_domain(instance.clips, instance.clip_bounds, origin),
+        clipped_domain(clips, instance_clip_bounds(index), origin),
         clipped_domain(placement.clips, placement.clip_bounds, device_origin),
     );
-    let domain = intersect_rects(clipped, shape_domain(instance.shape, origin));
+    let domain = intersect_rects(clipped, shape_domain(shape, origin));
     if (is_empty_rect(domain)) {
         return 0.0;
     }
-    let regions = Regions(instance.shape, instance.clips, placement.clips, origin, device_origin, mask_capacity(instance.shape));
-    return shaded_area(instance.shape, origin, covered_area(regions, domain));
+    let regions = Regions(shape, clips, placement.clips, origin, device_origin, mask_capacity(shape));
+    return shaded_area(shape, origin, covered_area(regions, domain));
 }

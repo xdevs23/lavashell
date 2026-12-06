@@ -29,7 +29,7 @@ fn shade_program_with(fragment: Fragment, coverage: vec4<f32>) -> Shaded {
 }
 
 fn shade_program(fragment: Fragment) -> Shaded {
-    let coverage = vec4<f32>(coverage_of(instance_at(fragment.index), fragment));
+    let coverage = vec4<f32>(coverage_of(fragment.index, fragment));
     return shade_program_with(fragment, covered_or_discarded(coverage));
 }
 
@@ -52,9 +52,7 @@ fn fs_program_read(fragment: Fragment) -> @location(0) vec4<f32> {
 }
 
 fn shade_masked_program(fragment: Fragment) -> Shaded {
-    let instance = instance_at(fragment.index);
-    let coverage = coverage_of(instance, fragment) * mask_coverage(instance, local_pixel(fragment));
-    return shade_program_with(fragment, covered_or_discarded(coverage));
+    return shade_program_with(fragment, masked_coverage(fragment));
 }
 
 @fragment

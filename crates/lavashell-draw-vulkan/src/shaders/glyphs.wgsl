@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 @group(1) @binding(2) var mask_image: texture_2d<f32>;
 
-fn mask_coverage(instance: Instance, pixel: vec2<i32>) -> vec4<f32> {
-    let texel = textureLoad(mask_image, pixel + bitcast<vec2<i32>>(instance.shape.yz), 0);
-    if (instance.shape.w == MASK_R8) {
+fn mask_coverage(index: u32, pixel: vec2<i32>) -> vec4<f32> {
+    let shape = instance_shape(index);
+    let texel = textureLoad(mask_image, pixel + bitcast<vec2<i32>>(shape.yz), 0);
+    if (shape.w == MASK_R8) {
         return vec4<f32>(texel.r);
     }
     return texel;
 }
 
+fn masked_coverage(fragment: Fragment) -> vec4<f32> {
+    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment.index, fragment)));
+    return covered_or_discarded(coverage * mask_coverage(fragment.index, local_pixel(fragment)));
+}
+
 fn shade_glyph(fragment: Fragment) -> Shaded {
-    let instance = instance_at(fragment.index);
-    let coverage = covered_or_discarded(coverage_of(instance, fragment) * mask_coverage(instance, local_pixel(fragment)));
-    return Shaded(coverage, shape_source(instance, local_position(fragment)));
+    let coverage = masked_coverage(fragment);
+    return Shaded(coverage, shape_source(fragment.index, local_position(fragment)));
 }
 
 @fragment

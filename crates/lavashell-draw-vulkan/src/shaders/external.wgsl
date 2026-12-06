@@ -29,10 +29,9 @@ fn external_between_decoded_texels(position: vec2<f32>, crop: vec4<f32>, extent:
     return mix(top, bottom, fraction.y);
 }
 
-fn external_source(instance: Instance, center: vec2<f32>) -> vec4<f32> {
-    let point = vec3<f32>(center, 1.0);
-    let at = vec2<f32>(dot(instance.paint_x.xyz, point), dot(instance.paint_y.xyz, point));
-    let header = instance.paint.y;
+fn external_source(index: u32, center: vec2<f32>) -> vec4<f32> {
+    let at = paint_position(index, center);
+    let header = instance_paint(index).y;
     let codes = frame_words[header];
     let crop = vec4<f32>(frame_words[header + 1u]);
     let image = frame_words[header + 2u];
@@ -41,24 +40,22 @@ fn external_source(instance: Instance, center: vec2<f32>) -> vec4<f32> {
     let position = clamp(at, crop.xy + inset, crop.zw - inset);
     if (codes.x == SAMPLING_NEAREST) {
         let centre = clamp(floor(at), crop.xy, crop.zw - vec2<f32>(1.0)) + vec2<f32>(0.5);
-        return external_texel(centre, extent, codes) * instance.paint_x.w;
+        return external_texel(centre, extent, codes) * paint_opacity(index);
     }
     if (image.z == EXTERNAL_FILTERING_BETWEEN_DECODED_TEXELS) {
-        return external_between_decoded_texels(position, crop, extent, codes) * instance.paint_x.w;
+        return external_between_decoded_texels(position, crop, extent, codes) * paint_opacity(index);
     }
-    return external_texel(position, extent, codes) * instance.paint_x.w;
+    return external_texel(position, extent, codes) * paint_opacity(index);
 }
 
 fn shade_external_image(fragment: Fragment) -> Shaded {
-    let instance = instance_at(fragment.index);
-    let coverage = covered_or_discarded(vec4<f32>(coverage_of(instance, fragment)));
-    return Shaded(coverage, external_source(instance, local_position(fragment)));
+    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment.index, fragment)));
+    return Shaded(coverage, external_source(fragment.index, local_position(fragment)));
 }
 
 fn shade_external_glyph_image(fragment: Fragment) -> Shaded {
-    let instance = instance_at(fragment.index);
-    let coverage = covered_or_discarded(coverage_of(instance, fragment) * mask_coverage(instance, local_pixel(fragment)));
-    return Shaded(coverage, external_source(instance, local_position(fragment)));
+    let coverage = masked_coverage(fragment);
+    return Shaded(coverage, external_source(fragment.index, local_position(fragment)));
 }
 
 @fragment

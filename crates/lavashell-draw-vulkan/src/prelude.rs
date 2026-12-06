@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{CountedValue, VulkanDrawError};
 use crate::packing::PATH_TILE_PIXELS;
-use crate::records::{GradientStopRecord, InstanceRecord, words_of};
+use crate::records::{GradientStopRecord, InstanceRecord, Words, word_index, words_of};
 use crate::shader_codes::{
     BrushKind, ClipOutlineKind, ExternalFiltering, GradientGeometry, LayerTint, OutputChannels,
     ShaderCode, ShapeKind, SpaceCoordinates,
@@ -15,6 +15,7 @@ use lavashell_draw::{
     ordered_dither_offsets,
 };
 use std::fmt;
+use std::mem::offset_of;
 
 enum ConstantValue {
     Code(u32),
@@ -124,6 +125,13 @@ fn rows<const COLUMNS: usize>(
     })
 }
 
+fn instance_field(name: &'static str, offset: usize) -> Result<WgslConstant, VulkanDrawError> {
+    Ok(WgslConstant {
+        name: name.to_owned(),
+        value: ConstantValue::Code(word_index(offset / size_of::<Words>())?),
+    })
+}
+
 pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
     let instance_words = u32::try_from(words_of::<InstanceRecord>())
         .map_err(VulkanDrawError::range(CountedValue::FrameDataWords))?;
@@ -161,6 +169,18 @@ pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
                 name: "INSTANCE_WORDS".to_owned(),
                 value: ConstantValue::Code(instance_words),
             },
+            instance_field("INSTANCE_QUAD", offset_of!(InstanceRecord, quad))?,
+            instance_field(
+                "INSTANCE_CLIP_BOUNDS",
+                offset_of!(InstanceRecord, clip_bounds),
+            )?,
+            instance_field("INSTANCE_COLOR", offset_of!(InstanceRecord, color))?,
+            instance_field("INSTANCE_SHAPE", offset_of!(InstanceRecord, shape))?,
+            instance_field("INSTANCE_CLIPS", offset_of!(InstanceRecord, clips))?,
+            instance_field("INSTANCE_PAINT", offset_of!(InstanceRecord, paint))?,
+            instance_field("INSTANCE_PAINT_X", offset_of!(InstanceRecord, paint_x))?,
+            instance_field("INSTANCE_PAINT_Y", offset_of!(InstanceRecord, paint_y))?,
+            instance_field("INSTANCE_PLACEMENT", offset_of!(InstanceRecord, placement))?,
             WgslConstant {
                 name: "STOP_SIZE".to_owned(),
                 value: ConstantValue::Code(stop_size),

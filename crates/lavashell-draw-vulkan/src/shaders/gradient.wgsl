@@ -215,8 +215,6 @@ fn evaluate_gradient(record: u32, at: vec2<f32>) -> vec4<f32> {
     return interpolate_colors(start, end, fraction, header.z, header.w);
 }
 
-fn gradient_source(instance: Instance, center: vec2<f32>) -> vec4<f32> {
-    let point = vec3<f32>(center, 1.0);
-    let at = vec2<f32>(dot(instance.paint_x.xyz, point), dot(instance.paint_y.xyz, point));
-    return evaluate_gradient(instance.paint.y, at) * instance.paint_x.w;
+fn gradient_source(index: u32, center: vec2<f32>) -> vec4<f32> {
+    return evaluate_gradient(instance_paint(index).y, paint_position(index, center)) * paint_opacity(index);
 }
