@@ -19,7 +19,10 @@ fn one_row(letters: f64, letter: Dp) -> Dp {
     STRIP_PADDING * 2.0 + letter * letters + ENTRY_GAP * (letters - 1.0)
 }
 
-fn host_at(placement: Placement, layouts: Vec<&'static Layout>) -> Result<Host, TestError> {
+pub(super) fn host_at(
+    placement: Placement,
+    layouts: Vec<&'static Layout>,
+) -> Result<Host, TestError> {
     let (settings, facts) = offering(layouts);
     let mut host = Host::on(settings, facts)?;
     host.placement.set(placement);
@@ -27,13 +30,13 @@ fn host_at(placement: Placement, layouts: Vec<&'static Layout>) -> Result<Host, 
     Ok(host)
 }
 
-fn long_press(host: &mut Host, name: &str) -> Result<(), TestError> {
+pub(super) fn long_press(host: &mut Host, name: &str) -> Result<(), TestError> {
     let at = key(&host.view, name)?;
     host.view.input(InputEvent::TouchDown(finger(1, at)));
     host.at(host.time + LONG_PRESS)
 }
 
-fn bounds(host: &Host, role: &Role, name: &str) -> Result<Rect, TestError> {
+pub(super) fn bounds(host: &Host, role: &Role, name: &str) -> Result<Rect, TestError> {
     Ok(node(&host.view, role, name)?.bounds)
 }
 

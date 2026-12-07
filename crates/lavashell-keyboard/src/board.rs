@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::layouts::{Key, Layout, Page, Percent, Shift, Slot};
-use lavashell_core::prelude::{Dp, Insets, Key as KeyCode, Point, Rect};
+use lavashell_core::prelude::{Dp, Insets, Key as KeyCode, LayoutDirection, Point, Rect};
 use std::iter::repeat_n;
 
 pub(crate) const GAP: Dp = Dp::new(8.0);
+
+pub(crate) const ROW_DIRECTION: LayoutDirection = LayoutDirection::LeftToRight;
 
 pub(crate) const FUSE_DISTANCE: Dp = Dp::new(GAP.get() / 2.0);
 

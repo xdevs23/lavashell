@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Scene, centered, on_press, space};
+use super::{Scene, centered, in_reading_direction, on_press, space};
 use crate::board::{FUSE_DISTANCE, at_both_ends};
 use crate::keyboard::Keyboard;
 use crate::layouts::{Layout, Output};
@@ -103,16 +103,19 @@ pub(super) fn popup(ui: &mut Ui, scene: &Scene) {
     ui.key("popup", modifier, |ui| {
         if matches!(placed.entries, Entries::Layouts(_)) {
             let style = scene.text(&LIST_HEADING, scene.look.muted);
-            ui.layout(
-                Axis::Horizontal,
-                Modifier::new()
-                    .align_items(Align::Center)
-                    .offset(LIST_PADDING + HEADING_INDENT, LIST_PADDING)
-                    .height(HEADING_HEIGHT),
-                |ui| {
-                    ui.text(&text.layouts, Modifier::new().text_style(style));
-                },
-            );
+            let indent = LIST_PADDING + HEADING_INDENT;
+            in_reading_direction(ui, scene, |ui| {
+                ui.layout(
+                    Axis::Horizontal,
+                    Modifier::new()
+                        .align_items(Align::Center)
+                        .offset(indent, LIST_PADDING)
+                        .size(frame.width - at_both_ends(indent), HEADING_HEIGHT),
+                    |ui| {
+                        ui.text(&text.layouts, Modifier::new().text_style(style));
+                    },
+                );
+            });
         }
         for index in 0..placed.entries.len() {
             entry(ui, scene, &placed, popup.chosen, index);
@@ -207,29 +210,31 @@ fn layout_entry(
         .gap(NAME_GAP)
         .then(on_press(scene.keyboard, Keyboard::type_held))
         .on_activate(move |_| picker.pick(index));
-    ui.layout(
-        Axis::Horizontal,
-        row.then(entry_content(modifier, semantics)),
-        |ui| {
-            ui.text(
-                layout.name,
-                Modifier::new().text_style(scene.text(&LAYOUT_NAME, look.ink)),
-            );
-            ui.text(
-                layout.arrangement,
-                Modifier::new().text_style(scene.text(&ARRANGEMENT, look.muted)),
-            );
-            space(ui);
-            if current {
-                ui.icon(
-                    scene.snapshot.settings.icons.active_layout,
-                    IconOptions {
-                        size: Some(CHECK_ICON),
-                        ..IconOptions::default()
-                    },
-                    Modifier::new().color(look.accent),
+    in_reading_direction(ui, scene, |ui| {
+        ui.layout(
+            Axis::Horizontal,
+            row.then(entry_content(modifier, semantics)),
+            |ui| {
+                ui.text(
+                    layout.name,
+                    Modifier::new().text_style(scene.text(&LAYOUT_NAME, look.ink)),
                 );
-            }
-        },
-    );
+                ui.text(
+                    layout.arrangement,
+                    Modifier::new().text_style(scene.text(&ARRANGEMENT, look.muted)),
+                );
+                space(ui);
+                if current {
+                    ui.icon(
+                        scene.snapshot.settings.icons.active_layout,
+                        IconOptions {
+                            size: Some(CHECK_ICON),
+                            ..IconOptions::default()
+                        },
+                        Modifier::new().color(look.accent),
+                    );
+                }
+            },
+        );
+    });
 }

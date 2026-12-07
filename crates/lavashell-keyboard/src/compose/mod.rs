@@ -3,13 +3,16 @@ mod area;
 mod key;
 mod overlay;
 
-use crate::board::{FUSE_DISTANCE, FUSED_ROWS, GAP, Grid, KeyAt, PADDING, row_numbers};
+use crate::board::{
+    FUSE_DISTANCE, FUSED_ROWS, GAP, Grid, KeyAt, PADDING, ROW_DIRECTION, row_numbers,
+};
 use crate::keyboard::{Keyboard, Snapshot};
 use crate::look::{self, Font, Heights, Look, Surface};
 use crate::popup::Popup;
 use crate::stage::{self, Opening, Stage};
 use crate::style::KEYBOARD_STYLE;
 use area::Area;
+use lavashell_core::platform::LAYOUT_DIRECTION;
 use lavashell_core::prelude::*;
 use lavashell_core::ui::{Bounds, TransformHandler};
 use std::hash::Hash;
@@ -86,9 +89,10 @@ fn keyboard_node<K: Hash + 'static>(
     let _root_state_is_created_for_later_frames =
         ui.state_of(ui.next_id(), "root", || keyboard.root());
     let (keyboard, recording) = (keyboard.clone(), keyboard.clone());
+    let reading_direction = ui.local(&LAYOUT_DIRECTION);
     let scoped = move |ui: &mut Ui| {
         ui.scoped("keyboard", Modifier::new(), move |ui| {
-            compose(ui, &keyboard, &entrance, area);
+            compose(ui, &keyboard, &entrance, area, reading_direction);
         });
     };
     let root = Modifier::new()
@@ -97,15 +101,17 @@ fn keyboard_node<K: Hash + 'static>(
         .measurement_limit(size)
         .then(modifier)
         .on_measure(move |size| recording.record_height(size.height));
-    ui.layout(Arrangement::Overlay, root, |ui| match lift {
-        Some(lift) => {
-            ui.layout(
-                Arrangement::Overlay,
-                Modifier::new().offset(Dp::ZERO, lift),
-                scoped,
-            );
-        }
-        None => scoped(ui),
+    ui.provide(&LAYOUT_DIRECTION, ROW_DIRECTION, |ui| {
+        ui.layout(Arrangement::Overlay, root, |ui| match lift {
+            Some(lift) => {
+                ui.layout(
+                    Arrangement::Overlay,
+                    Modifier::new().offset(Dp::ZERO, lift),
+                    scoped,
+                );
+            }
+            None => scoped(ui),
+        });
     });
 }
 
@@ -115,12 +121,17 @@ struct Scene<'a> {
     look: &'a Look,
     grid: Grid,
     family: String,
+    reading_direction: LayoutDirection,
 }
 
 impl Scene<'_> {
     fn text(&self, font: &Font, color: Color) -> TextStyle {
         TextStyle::new(self.family.clone(), font.size, color).weight(font.weight)
     }
+}
+
+fn in_reading_direction(ui: &mut Ui, scene: &Scene, content: impl FnOnce(&mut Ui)) {
+    ui.provide(&LAYOUT_DIRECTION, scene.reading_direction, content);
 }
 
 fn space(ui: &mut Ui) {
@@ -160,7 +171,13 @@ impl<K: Hash> Entrance<K> {
     }
 }
 
-fn compose<K: Hash>(ui: &mut Ui, keyboard: &Keyboard, entrance: &Entrance<K>, area: Area) {
+fn compose<K: Hash>(
+    ui: &mut Ui,
+    keyboard: &Keyboard,
+    entrance: &Entrance<K>,
+    area: Area,
+    reading_direction: LayoutDirection,
+) {
     keyboard.follow_platform(ui);
     let snapshot = keyboard.snapshot();
     let stage = keyboard.stages().get();
@@ -201,6 +218,7 @@ fn compose<K: Hash>(ui: &mut Ui, keyboard: &Keyboard, entrance: &Entrance<K>, ar
             look,
             grid: Grid::new(panel, area.screen, key_height),
             family,
+            reading_direction,
         });
         let open = scene.as_ref().filter(|_| stage == Stage::Open);
         let panel_surface = if sinking {

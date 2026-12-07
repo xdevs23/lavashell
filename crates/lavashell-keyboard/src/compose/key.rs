@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Scene, centered, space};
+use super::{Scene, centered, in_reading_direction, space};
 use crate::board::{CHARACTER, GAP, KeyAt, at_both_ends};
 use crate::keyboard::Snapshot;
 use crate::layouts::{Key, Page};
@@ -163,21 +163,23 @@ fn action_face(ui: &mut Ui, scene: &Scene, room: Dp) {
     };
     let wide = NodeRef::new();
     let fits = wide.natural_width().map(move |natural| natural <= room);
-    ui.layout(
-        Axis::Horizontal,
-        Modifier::new()
-            .node_ref(&wide)
-            .shown_when(fits.clone())
-            .gap(ACTION_GAP)
-            .align_items(Align::Center),
-        |ui| {
-            icon(ui, Modifier::new());
-            ui.text(
-                face.word,
-                Modifier::new().text_style(scene.text(&ACTION_KEY, look.ink)),
-            );
-        },
-    );
+    in_reading_direction(ui, scene, |ui| {
+        ui.layout(
+            Axis::Horizontal,
+            Modifier::new()
+                .node_ref(&wide)
+                .shown_when(fits.clone())
+                .gap(ACTION_GAP)
+                .align_items(Align::Center),
+            |ui| {
+                icon(ui, Modifier::new());
+                ui.text(
+                    face.word,
+                    Modifier::new().text_style(scene.text(&ACTION_KEY, look.ink)),
+                );
+            },
+        );
+    });
     icon(ui, Modifier::new().shown_when(fits.map(|fits| !fits)));
 }
 

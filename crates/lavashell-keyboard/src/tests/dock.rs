@@ -33,7 +33,7 @@ fn panel(host: &Host) -> Result<Rect, TestError> {
     Ok(node(&host.view, &Role::Group, "Keyboard")?.bounds)
 }
 
-static MARK: Icon = Icon {
+pub(super) static MARK: Icon = Icon {
     grid: Size::new(Dp::new(24.0), Dp::new(24.0)),
     paths: &[IconPath {
         start: Point::new(Dp::ZERO, Dp::ZERO),
@@ -46,7 +46,7 @@ static MARK: Icon = Icon {
     }],
 };
 
-fn icon_starts(scene: &Scene) -> Vec<Point> {
+pub(super) fn icon_starts(scene: &Scene) -> Vec<Point> {
     let starts = painted(scene, &|command| match command {
         DrawCommand::Path { start, .. } => Some(Rect::new(start.x, start.y, Dp::ZERO, Dp::ZERO)),
         _ => None,
@@ -56,7 +56,7 @@ fn icon_starts(scene: &Scene) -> Vec<Point> {
         .collect()
 }
 
-fn word_bounds(scene: &Scene, word: &str) -> Vec<Rect> {
+pub(super) fn word_bounds(scene: &Scene, word: &str) -> Vec<Rect> {
     painted(scene, &|command| match command {
         DrawCommand::Text { text, rect, .. } if text == word => Some(*rect),
         _ => None,

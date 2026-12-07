@@ -41,6 +41,7 @@ enum TestError {
 }
 
 mod accessibility;
+mod directions;
 mod dock;
 mod host;
 mod host_view;
