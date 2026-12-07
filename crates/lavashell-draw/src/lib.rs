@@ -56,7 +56,10 @@ pub use coverage::{
 };
 pub use error::DrawError;
 pub use external_color::{ExternalAlpha, ExternalColor, SampledTransfer};
-pub use field::{ContourField, ExactField, FieldMember, RoundedBox, UnionField, union_blend_width};
+pub use field::{
+    ContourField, ExactField, FieldMember, RoundedBox, SMOOTH_MIN_QUADRATIC_FACTOR, UnionField,
+    union_blend_width,
+};
 pub use frame_cache::FrameCache;
 pub use frames_in_flight::FramesInFlight;
 pub use geometry::{

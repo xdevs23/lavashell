@@ -10,9 +10,9 @@ use lavashell_draw::{
     ACHROMATIC_CHROMA, AtlasFormat, BlendMode, BlurEdgeMode, BlurPyramidPlan, ClipSide,
     ColorPrimaries, ExternalAlpha, FillRule, GradientExtend, GroupLayer, HuePath, ImageSampling,
     LINEAR_SRGB_FROM_OKLAB_LMS, OKLAB_LMS_ROOTS_FROM_OKLAB, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
-    PQ_PEAK_IN_WORKING_UNITS, REC2020_LUMA, SCRGB_WORKING_SCALE, SampledTransfer, ShadowInterior,
-    SweepDirection, TransferFunction, UNPREMULTIPLIED_ALPHA_FLOOR, narrow_f64_to_f32,
-    ordered_dither_offsets,
+    PQ_PEAK_IN_WORKING_UNITS, REC2020_LUMA, SCRGB_WORKING_SCALE, SMOOTH_MIN_QUADRATIC_FACTOR,
+    SampledTransfer, ShadowInterior, SweepDirection, TransferFunction, UNPREMULTIPLIED_ALPHA_FLOOR,
+    narrow_f64_to_f32, ordered_dither_offsets,
 };
 use std::fmt;
 use std::mem::offset_of;
@@ -196,6 +196,7 @@ pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
                 value: ConstantValue::Vector(narrowed("REC2020_LUMA", &REC2020_LUMA)?),
             },
             float("PATH_TILE_PIXELS", PATH_TILE_PIXELS)?,
+            float("SMOOTH_MIN_QUADRATIC_FACTOR", SMOOTH_MIN_QUADRATIC_FACTOR)?,
             float("ACHROMATIC_CHROMA", ACHROMATIC_CHROMA)?,
             float("UNPREMULTIPLIED_ALPHA_FLOOR", UNPREMULTIPLIED_ALPHA_FLOOR)?,
             float(

@@ -13,7 +13,7 @@ mod tests;
 pub use contour::ContourField;
 
 // https://iquilezles.org/articles/smin/
-const SMOOTH_MIN_QUADRATIC_FACTOR: f64 = 0.25;
+pub const SMOOTH_MIN_QUADRATIC_FACTOR: f64 = 0.25;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExactField {

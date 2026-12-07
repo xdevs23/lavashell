@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 fn element_box(element: u32) -> FieldBox {
-    var values: array<f32, 8>;
-    for (var index = 0u; index < BOX_FLOATS; index++) {
-        values[index] = program_element(element * BOX_FLOATS + index);
-    }
-    return field_box_at(values);
+    let first = element * BOX_FLOATS;
+    return FieldBox(
+        vec2<f32>(program_element(first), program_element(first + 1u)),
+        vec2<f32>(program_element(first + 2u), program_element(first + 3u)),
+        vec4<f32>(
+            program_element(first + 4u),
+            program_element(first + 5u),
+            program_element(first + 6u),
+            program_element(first + 7u),
+        ),
+    );
 }
 
 fn run_program(local: vec2<f32>) -> vec4<f32> {

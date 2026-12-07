@@ -2,20 +2,7 @@
 const LENS_LENGTH_PER_RADIUS: f32 = 0.6;
 const SHORTEST_LENS_LENGTH: f32 = 10.0;
 const BOX_INTERSECTION_BLEND_RADIUS: f32 = 6.0;
-// https://iquilezles.org/articles/smin/
-const SMOOTH_MIN_QUADRATIC_FACTOR: f32 = 0.25;
 const BOX_FLOATS: u32 = 8u;
-
-struct FieldBox {
-    origin: vec2<f32>,
-    size: vec2<f32>,
-    radii: vec4<f32>,
-};
-
-struct ExactField {
-    gradient: vec2<f32>,
-    distance: f32,
-};
 
 struct LensField {
     gradient: vec2<f32>,
@@ -23,36 +10,21 @@ struct LensField {
     length: f32,
 };
 
-fn field_box_at(values: array<f32, 8>) -> FieldBox {
-    return FieldBox(
-        vec2<f32>(values[0], values[1]),
-        vec2<f32>(values[2], values[3]),
-        vec4<f32>(values[4], values[5], values[6], values[7]),
-    );
-}
-
 fn parameter_box(first: u32) -> FieldBox {
-    var values: array<f32, 8>;
-    for (var index = 0u; index < BOX_FLOATS; index++) {
-        values[index] = program_parameter(first + index);
-    }
-    return field_box_at(values);
+    return FieldBox(
+        vec2<f32>(program_parameter(first), program_parameter(first + 1u)),
+        vec2<f32>(program_parameter(first + 2u), program_parameter(first + 3u)),
+        vec4<f32>(
+            program_parameter(first + 4u),
+            program_parameter(first + 5u),
+            program_parameter(first + 6u),
+            program_parameter(first + 7u),
+        ),
+    );
 }
 
 fn lens_length(radius: f32) -> f32 {
     return max(radius * LENS_LENGTH_PER_RADIUS, SHORTEST_LENS_LENGTH);
-}
-
-fn smooth_share(a: f32, b: f32, blend: f32) -> f32 {
-    if blend > 0.0 {
-        return max(blend - abs(a - b), 0.0) / blend;
-    }
-    return 0.0;
-}
-
-fn smooth_min(a: f32, b: f32, blend: f32) -> f32 {
-    let share = smooth_share(a, b, blend);
-    return min(a, b) - share * share * blend * SMOOTH_MIN_QUADRATIC_FACTOR;
 }
 
 fn blended_radius(local: vec2<f32>, radii: vec4<f32>) -> f32 {
@@ -85,41 +57,6 @@ fn box_lens(shape: FieldBox, point: vec2<f32>) -> LensField {
     }
     let gradient = outside_gradient + inside_weight * vec2<f32>(edge_weight, 1.0 - edge_weight);
     return LensField(gradient * local_gradient, outside_length + inside - radius, smoothing);
-}
-
-fn box_exact(shape: FieldBox, point: vec2<f32>) -> ExactField {
-    let half = shape.size * 0.5;
-    let local = point - shape.origin - half;
-    let side = select(vec2<f32>(-1.0), vec2<f32>(1.0), local > vec2<f32>(0.0));
-    var radius = shape.radii.x;
-    if local.x > 0.0 {
-        radius = select(shape.radii.y, shape.radii.z, local.y > 0.0);
-    } else {
-        radius = select(shape.radii.x, shape.radii.w, local.y > 0.0);
-    }
-    let q = abs(local) - half + radius;
-    let outside = max(q, vec2<f32>(0.0));
-    let outside_length = length(outside);
-    var gradient = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), q.x > q.y);
-    if outside_length > 0.0 {
-        gradient = outside / outside_length;
-    }
-    return ExactField(gradient * side, min(max(q.x, q.y), 0.0) + outside_length - radius);
-}
-
-fn exact_smooth_union(a: ExactField, b: ExactField, blend: f32) -> ExactField {
-    let a_nearer = a.distance < b.distance;
-    let near = select(b.gradient, a.gradient, a_nearer);
-    let far = select(a.gradient, b.gradient, a_nearer);
-    let share = smooth_share(a.distance, b.distance, blend) * 0.5;
-    return ExactField(mix(near, far, share), smooth_min(a.distance, b.distance, blend));
-}
-
-fn exact_farther(a: ExactField, b: ExactField) -> ExactField {
-    if a.distance > b.distance {
-        return a;
-    }
-    return b;
 }
 
 fn exact_smooth_intersection(a: ExactField, b: ExactField, blend: f32) -> ExactField {
