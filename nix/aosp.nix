@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 {
+  pkgs,
   toolchain,
   root,
   buildLayers,
@@ -9,7 +10,6 @@
 }:
 let
   inherit (toolchain)
-    pkgs
     rust
     rustPlatform
     sdk

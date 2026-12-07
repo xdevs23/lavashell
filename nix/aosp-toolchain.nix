@@ -1,18 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 {
-  nixpkgs,
+  pkgs,
   rustToolchain,
-  system,
   root,
 }:
 let
-  pkgs = import nixpkgs {
-    inherit system;
-    config = {
-      android_sdk.accept_license = true;
-      allowUnfree = true;
-    };
-  };
   inherit (pkgs) lib;
   apiLevelFeatures = lib.filter (lib.hasPrefix "api-level-") (
     (builtins.fromTOML (builtins.readFile (root + "/Cargo.toml"))).workspace.dependencies.ndk.features
@@ -66,7 +58,6 @@ let
 in
 {
   inherit
-    pkgs
     platform
     targetSdk
     nativeApi

@@ -22,16 +22,15 @@
     let
       system = "x86_64-linux";
       root = ./.;
-      pkgs = nixpkgs.legacyPackages.${system};
+      pkgs = import ./nix/package-set.nix { inherit nixpkgs system; };
       inherit (pkgs) lib;
       types = import ./nix/types.nix;
       rustToolchain = import ./nix/rust-toolchain.nix { inherit pkgs rust-overlay; };
       inherit (rustToolchain { targets = [ ]; }) rust rustPlatform;
       toolchain = import ./nix/aosp-toolchain.nix {
         inherit
-          nixpkgs
+          pkgs
           rustToolchain
-          system
           root
           ;
       };
@@ -54,6 +53,7 @@
       };
       aosp = import ./nix/aosp.nix {
         inherit
+          pkgs
           toolchain
           root
           sources
