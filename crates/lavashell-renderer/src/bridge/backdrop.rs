@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::geometry::field_box;
+use super::shape_area::ShapeArea;
 use super::silhouette::Silhouette;
 use super::{BridgeError, Recording, pixel_rect, rounded_rect};
 use crate::RecordedProgram;
@@ -29,10 +30,9 @@ pub(crate) fn record_blurred(
     };
     if let Shape::Rounded(region) = shape {
         leaf.backdrop_blur(blurred(rounded_rect(*region)?));
-    } else {
-        let silhouette = Silhouette::of(shape, recording)?;
-        let region = RoundedRect::sharp(silhouette.bounds()?);
-        leaf.clipped(silhouette.clip(ClipSide::Inside), |inside| {
+    } else if let Some(area) = ShapeArea::of(shape, recording)? {
+        let region = RoundedRect::sharp(area.bounds()?);
+        leaf.clipped(area.clip(ClipSide::Inside), |inside| {
             inside.backdrop_blur(blurred(region));
         });
     }
@@ -122,26 +122,28 @@ pub(crate) fn record_glass(
                 extent: pixel_rect(union.bounds())?,
             };
             let call = UnionLens::call(optics, lens, blur)?;
-            run_inside(&Silhouette::of(shape, recording)?, call, leaf)?;
+            if let Some(area) = ShapeArea::of(shape, recording)? {
+                run_inside(&area, call, leaf)?;
+            }
         }
         LensShape::Outline => {
             let silhouette = Silhouette::of(shape, recording)?;
             let bounds = shape.bounds();
             let lens_radius = NonNegativeScalar::new(bounds.width.min(bounds.height).get() / 2.0)?;
             let call = OutlineLens::call(optics, &silhouette.contour_field()?, lens_radius, blur)?;
-            run_inside(&silhouette, call, leaf)?;
+            run_inside(&ShapeArea::Outline(silhouette), call, leaf)?;
         }
     }
     Ok(())
 }
 
 fn run_inside<P: Program<Reads: ReadsRegion>>(
-    silhouette: &Silhouette,
+    area: &ShapeArea,
     call: ProgramCall<P>,
     leaf: &mut LeafDraft,
 ) -> Result<(), BridgeError> {
-    let region = RoundedRect::sharp(silhouette.bounds()?);
-    leaf.clipped(silhouette.clip(ClipSide::Inside), |inside| {
+    let region = RoundedRect::sharp(area.bounds()?);
+    leaf.clipped(area.clip(ClipSide::Inside), |inside| {
         inside.run_program(region, call);
     });
     Ok(())
