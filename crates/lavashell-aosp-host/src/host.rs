@@ -8,6 +8,7 @@ pub(crate) mod monotonic_clock;
 mod screen;
 pub(crate) mod screens;
 pub(crate) mod served_screen;
+mod shown_pointer_icon;
 mod surface_in_window;
 mod watches;
 pub(crate) mod window_timing;
@@ -271,7 +272,10 @@ impl<P: NativeApi> HostState<P> {
         match request {
             PlatformRequest::Surface(request) => self.screens.execute(request, reports),
             PlatformRequest::Watch(request) => Ok(self.watches.execute(request, reports)?),
-            PlatformRequest::Input(InputRequest::SetCursor(..)) => Ok(()),
+            PlatformRequest::Input(InputRequest::SetCursor(mouse, cursor)) => {
+                self.screens.show_cursor(mouse, cursor);
+                Ok(())
+            }
             PlatformRequest::FrameDemand(surface, demand) => {
                 self.screens.report_frame_demand(surface, demand)
             }

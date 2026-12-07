@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::host_window::HostWindow;
+use super::shown_pointer_icon::PointerIconListener;
 use super::{AospHost, HostMessage};
 use crate::input::MotionEvent;
 use crate::layout_size::LayoutSize;
 use crate::native_api::NativeApi;
 use crate::native_window::NativeWindow;
 use crate::output::HostDisplay;
+use crate::pointer_icon::SystemPointerIcon;
 use lavashell_core::frame::{FrameDemand, FrameDueTimes};
 use lavashell_platform::OutputId;
 use std::sync::mpsc;
@@ -17,6 +19,7 @@ pub(crate) enum ScreenMessage<P: NativeApi> {
     DisplayReady,
     DisplayChanged(HostDisplay),
     LayoutSize(Option<LayoutSize>),
+    PointerIconListener(PointerIconListener),
 }
 
 pub struct HostScreen<P: NativeApi> {
@@ -75,6 +78,14 @@ impl<P: NativeApi> HostScreen<P> {
 
     pub fn set_layout_size(&self, size: Option<LayoutSize>) {
         self.send(ScreenMessage::LayoutSize(size));
+    }
+
+    pub fn listen_to_pointer_icon(
+        &self,
+        on_pointer_icon: impl Fn(SystemPointerIcon) + Send + 'static,
+    ) {
+        let listener = Box::new(on_pointer_icon);
+        self.send(ScreenMessage::PointerIconListener(listener));
     }
 
     pub fn motion(&self, event: MotionEvent) {

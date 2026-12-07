@@ -3,10 +3,15 @@ use super::added_screens::AddedScreens;
 use super::served_screen::{ReleasedSurface, ServedScreen};
 use super::window_timing::WindowTiming;
 use super::{AospError, AospReports};
+use crate::input::screen_of_mouse;
 use crate::native_api::NativeApi;
+use crate::pointer_icon::SystemPointerIcon;
 use lavashell_core::frame::FrameDemand;
 use lavashell_core::surface::SurfaceId;
-use lavashell_platform::{CreateRefusal, OutputId, PlatformEvent, SurfaceRequest, SurfaceSpec};
+use lavashell_core::view::Cursor;
+use lavashell_platform::{
+    CreateRefusal, OutputId, PlatformEvent, PointerDevice, SurfaceRequest, SurfaceSpec,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc;
 
@@ -104,6 +109,12 @@ impl<P: NativeApi> Screens<P> {
             screen.report_frame_demand(demand);
         }
         Ok(())
+    }
+
+    pub(super) fn show_cursor(&mut self, mouse: PointerDevice, cursor: Cursor) {
+        if let Some(screen) = self.find_present(screen_of_mouse(mouse)) {
+            screen.show_pointer_icon(SystemPointerIcon::from(cursor));
+        }
     }
 
     pub(super) fn frame_main(&self, reports: &AospReports<P>) {

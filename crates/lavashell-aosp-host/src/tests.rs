@@ -5,6 +5,7 @@ mod display_frame_schedule;
 mod host_surface;
 mod input;
 mod motion;
+mod pointer_icon;
 mod registered;
 mod settings;
 mod simulated;

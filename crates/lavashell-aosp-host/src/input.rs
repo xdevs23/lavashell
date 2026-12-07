@@ -22,6 +22,10 @@ pub(crate) fn mouse_on(output: OutputId) -> PointerDevice {
     PointerDevice(output.0)
 }
 
+pub(crate) fn screen_of_mouse(mouse: PointerDevice) -> OutputId {
+    OutputId(mouse.0)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MotionEvent(pub(crate) Motion);
 

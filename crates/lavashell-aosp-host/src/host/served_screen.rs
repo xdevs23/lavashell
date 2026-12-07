@@ -2,6 +2,7 @@
 use super::host_window::HostWindow;
 use super::screen::ScreenMessage;
 use super::screens::Created;
+use super::shown_pointer_icon::ShownPointerIcon;
 use super::surface_in_window::SurfaceInWindow;
 use super::window_timing::ScreenTiming;
 use super::{AospError, AospReports};
@@ -10,6 +11,7 @@ use crate::layout_size::LayoutSize;
 use crate::native_api::NativeApi;
 use crate::native_window::NativeWindow;
 use crate::output::HostDisplay;
+use crate::pointer_icon::SystemPointerIcon;
 use crate::scroll_factors::ScrollFactors;
 use lavashell_core::FlagSet;
 use lavashell_core::frame::FrameDemand;
@@ -104,6 +106,7 @@ pub(crate) struct ServedScreen<P: NativeApi> {
     timing: ScreenTiming,
     layout_size: Option<LayoutSize>,
     translator: MotionTranslator,
+    pointer_icon: ShownPointerIcon,
     destroying: Vec<mpsc::SyncSender<()>>,
 }
 
@@ -124,6 +127,7 @@ impl<P: NativeApi> ServedScreen<P> {
             timing,
             layout_size: None,
             translator: MotionTranslator::new(output),
+            pointer_icon: ShownPointerIcon::default(),
             destroying: Vec::new(),
         };
         screen.report_display(reports);
@@ -148,6 +152,10 @@ impl<P: NativeApi> ServedScreen<P> {
             }
             ScreenMessage::DisplayChanged(display) => self.change_display(display, reports),
             ScreenMessage::LayoutSize(size) => self.change_layout_size(size, reports),
+            ScreenMessage::PointerIconListener(listener) => {
+                self.pointer_icon.listen(listener);
+                Ok(())
+            }
         }
     }
 
@@ -297,6 +305,10 @@ impl<P: NativeApi> ServedScreen<P> {
     ) {
         let shown = self.input_target();
         (self.translator).report(event, serial, shown, scroll_factors, reports);
+    }
+
+    pub(super) fn show_pointer_icon(&mut self, icon: SystemPointerIcon) {
+        self.pointer_icon.show(icon);
     }
 
     pub(crate) fn input_target(&self) -> Option<ShownSurface> {

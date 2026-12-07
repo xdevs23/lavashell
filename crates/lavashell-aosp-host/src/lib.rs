@@ -16,6 +16,7 @@ mod layout_size;
 mod native_api;
 mod native_window;
 mod output;
+mod pointer_icon;
 mod presentation_timing;
 mod scroll_factors;
 mod scroll_physics;
@@ -49,6 +50,7 @@ pub use native_api::{
 };
 pub use native_window::NativeWindow;
 pub use output::{DisplayReading, HostDisplay};
+pub use pointer_icon::SystemPointerIcon;
 pub use presentation_timing::PresentationTiming;
 pub use scroll_factors::{ScrollFactorReading, ScrollFactors, UnusableScrollFactors};
 pub use scroll_physics::ScrollPhysicsReading;

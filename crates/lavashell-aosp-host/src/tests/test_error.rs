@@ -72,6 +72,8 @@ pub(crate) enum TestError {
     NegativeLength(#[from] TryFromIntError),
     #[error("the sizes of a test are not valid buffer sizes")]
     BufferSizes(#[from] BufferSizesError),
+    #[error("the screen reported no pointer entering its surface")]
+    NoPointerEntered,
     #[error("the native window belongs to a display or to a deleted reader")]
     NotAReaderWindow,
     #[error("the producer is not writing the buffer {0}")]
