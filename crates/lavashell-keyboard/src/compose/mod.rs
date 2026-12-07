@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod area;
 mod key;
+mod label;
 mod overlay;
 
 use crate::board::{

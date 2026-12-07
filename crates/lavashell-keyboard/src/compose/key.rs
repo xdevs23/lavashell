@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::label::fitted_label;
 use super::{Scene, centered, in_reading_direction, space};
 use crate::board::{CHARACTER, GAP, KeyAt, at_both_ends};
 use crate::keyboard::Snapshot;
 use crate::layouts::{Key, Page};
 use crate::look::{
     self, ACTION_GAP, ACTION_ICON, ACTION_KEY, FACE_MARGIN, HINT, HINT_INSET, KEY_CORNERS,
-    KEY_ICON, LETTER, PAGE_KEY, RING, SPACE_BAR,
+    KEY_ICON, KEY_LABEL_SIZES, PAGE_KEY, RING, SPACE_BAR,
 };
 use crate::shift::Shift;
 use lavashell_core::prelude::*;
@@ -98,8 +99,7 @@ fn face(ui: &mut Ui, scene: &Scene, key: Key, room: Dp) {
     let (text, icons) = (&snapshot.settings.text, &snapshot.settings.icons);
     match key {
         Key::Typed(typed) => {
-            let style = scene.text(&LETTER, look.ink);
-            ui.text(typed.output.label, Modifier::new().text_style(style));
+            fitted_label(ui, scene, typed.output.label, &KEY_LABEL_SIZES, room);
             if let Some(hint) = typed.hint {
                 hint_face(ui, scene, hint, room);
             }

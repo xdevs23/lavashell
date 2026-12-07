@@ -33,8 +33,13 @@ pub(crate) struct Font {
     pub weight: FontWeight,
 }
 
-pub(crate) const LETTER: Font = Font {
+const LETTER: Font = Font {
     size: Sp::new(29.0),
+    weight: FontWeight::MEDIUM,
+};
+
+const KEY_LABEL: Font = Font {
+    size: Sp::new(15.0),
     weight: FontWeight::MEDIUM,
 };
 
@@ -60,9 +65,31 @@ pub(crate) const ACTION_KEY: Font = Font {
     weight: constant!(FontWeight::try_new(650.0)),
 };
 
-pub(crate) const PREVIEW: Font = Font {
+const PREVIEW_WEIGHT: FontWeight = constant!(FontWeight::try_new(550.0));
+
+const PREVIEW: Font = Font {
     size: Sp::new(46.0),
-    weight: constant!(FontWeight::try_new(550.0)),
+    weight: PREVIEW_WEIGHT,
+};
+
+const PREVIEW_LABEL: Font = Font {
+    size: Sp::new(24.0),
+    weight: PREVIEW_WEIGHT,
+};
+
+pub(crate) struct LabelSizes {
+    pub tried: &'static [Font],
+    pub fallback: Font,
+}
+
+pub(crate) const KEY_LABEL_SIZES: LabelSizes = LabelSizes {
+    tried: &[LETTER],
+    fallback: KEY_LABEL,
+};
+
+pub(crate) const PREVIEW_LABEL_SIZES: LabelSizes = LabelSizes {
+    tried: &[PREVIEW, LETTER],
+    fallback: PREVIEW_LABEL,
 };
 
 pub(crate) const LIST_HEADING: Font = Font {

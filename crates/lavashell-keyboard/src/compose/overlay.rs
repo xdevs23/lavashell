@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::label::fitted_label;
 use super::{Scene, centered, in_reading_direction, on_press, space};
 use crate::board::{FUSE_DISTANCE, at_both_ends};
 use crate::keyboard::Keyboard;
 use crate::layouts::{Layout, Output};
 use crate::look::{
     self, ARRANGEMENT, BUBBLE_CORNERS, BUBBLE_HEIGHT, BUBBLE_OVERHANG, CHECK_ICON, ENTRY_CORNERS,
-    ENTRY_PADDING, HEADING_INDENT, KEY_CORNERS, LAYOUT_NAME, LETTER, LIST_CORNERS, LIST_HEADING,
-    NAME_GAP, POPUP_CORNERS, PREVIEW,
+    ENTRY_PADDING, FACE_MARGIN, HEADING_INDENT, KEY_CORNERS, KEY_LABEL_SIZES, LAYOUT_NAME,
+    LIST_CORNERS, LIST_HEADING, NAME_GAP, POPUP_CORNERS, PREVIEW_LABEL_SIZES,
 };
 use crate::popup::{Entries, HEADING_HEIGHT, LIST_PADDING, Placed};
 use crate::press::Preview;
@@ -37,7 +38,6 @@ fn compose(ui: &mut Ui, scene: &Scene, preview: &Preview) {
             .scale(scale)
             .scale_origin(ScaleOrigin::BOTTOM)
     });
-    let style = scene.text(&PREVIEW, scene.look.ink);
     ui.key(
         ("preview", preview.serial),
         Modifier::new()
@@ -67,8 +67,12 @@ fn compose(ui: &mut Ui, scene: &Scene, preview: &Preview) {
                     .offset(key.x - x, BUBBLE_HEIGHT)
                     .island(KEY_CORNERS),
             );
-            centered(ui, Modifier::new().size(size.width, BUBBLE_HEIGHT), |ui| {
-                ui.text(preview.label, Modifier::new().text_style(style));
+            let face = Modifier::new()
+                .size(size.width, BUBBLE_HEIGHT)
+                .padding_xy(FACE_MARGIN, Dp::ZERO);
+            let room = size.width - at_both_ends(FACE_MARGIN);
+            centered(ui, face, |ui| {
+                fitted_label(ui, scene, preview.label, &PREVIEW_LABEL_SIZES, room);
             });
         },
     );
@@ -135,7 +139,8 @@ fn entry(ui: &mut Ui, scene: &Scene, placed: &Placed, chosen: Option<usize>, ind
         Entries::MoreKeys(keys) => {
             if let Some(output) = keys.get(index) {
                 let fill = chosen_fill.unwrap_or(scene.look.entry);
-                more_key_entry(ui, scene, position, fill, output, index);
+                let room = rect.width - at_both_ends(ENTRY_PADDING);
+                more_key_entry(ui, scene, position, fill, output, index, room);
             }
         }
         Entries::Layouts(layouts) => {
@@ -161,9 +166,9 @@ fn more_key_entry(
     fill: Color,
     output: Output,
     index: usize,
+    room: Dp,
 ) {
     let picker = scene.keyboard.clone();
-    let style = scene.text(&LETTER, scene.look.ink);
     let semantics = Semantics {
         role: Some(Role::MenuItem),
         name: Some(output.label.to_owned()),
@@ -176,7 +181,7 @@ fn more_key_entry(
             Ok(())
         });
     centered(ui, entry_content(modifier, semantics), |ui| {
-        ui.text(output.label, Modifier::new().text_style(style));
+        fitted_label(ui, scene, output.label, &KEY_LABEL_SIZES, room);
     });
 }
 
