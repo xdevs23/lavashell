@@ -24,6 +24,7 @@ pub enum AdbReply {
 #[derive(Clone, Copy)]
 pub struct FakeAdb {
     pub unlock_wait: AdbReply,
+    pub transition_animations: AdbReply,
     pub install: AdbReply,
     pub instrumentation: AdbReply,
     pub device_log: AdbReply,
@@ -37,6 +38,7 @@ impl FakeAdb {
     pub fn passing() -> Self {
         Self {
             unlock_wait: AdbReply::Prints(""),
+            transition_animations: AdbReply::Prints(""),
             install: AdbReply::Prints("Success\n"),
             instrumentation: AdbReply::Prints(PASSING_RESULT),
             device_log: AdbReply::Prints(DEVICE_LOG),
@@ -57,6 +59,10 @@ pub fn create_emulator_sdk(adb: FakeAdb) -> Result<TempDir, FakeSdkError> {
     run_checked(Command::new("mkfifo").arg(&emulator_end))?;
     let replies = [
         ("shell logcat", adb.unlock_wait),
+        (
+            "shell settings put global transition_animation_scale 0",
+            adb.transition_animations,
+        ),
         ("install", adb.install),
         ("shell am instrument", adb.instrumentation),
         ("logcat -d", adb.device_log),

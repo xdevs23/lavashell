@@ -99,6 +99,7 @@ fn probe_device(
     work: &Path,
 ) -> Result<Vec<RoundTripResult>, RoundTripError> {
     device.wait_until_unlocked()?;
+    device.turn_off_transition_animations()?;
     device.install(package)?;
     let printed_path = work.join("instrumentation-output");
     let printed_file = File::create(&printed_path)

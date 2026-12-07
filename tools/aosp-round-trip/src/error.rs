@@ -65,6 +65,7 @@ impl fmt::Display for CommandStep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceStep {
     WaitForBoot,
+    TurnOffTransitionAnimations,
     InstallPackage,
     RunInstrumentation,
     ReadDeviceLog,
@@ -74,6 +75,9 @@ impl fmt::Display for DeviceStep {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::WaitForBoot => "the tool cannot wait until the device has booted",
+            Self::TurnOffTransitionAnimations => {
+                "the tool cannot turn off the transition animations of the device"
+            }
             Self::InstallPackage => "the tool cannot install the package on the device",
             Self::RunInstrumentation => "the tool cannot run the round trips on the device",
             Self::ReadDeviceLog => "the tool cannot read the log of the device",

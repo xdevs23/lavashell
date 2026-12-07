@@ -116,6 +116,23 @@ fn a_failed_unlock_wait_on_an_online_device_saves_the_device_log() -> Result<(),
 }
 
 #[test]
+fn a_refused_transition_animation_setting_saves_the_device_log_and_keeps_its_failure()
+-> Result<(), TestError> {
+    let probe = probe_with(FakeAdb {
+        transition_animations: AdbReply::Fails,
+        ..FakeAdb::passing()
+    })?;
+    assert!(
+        probe
+            .conclusion
+            .result
+            .as_ref()
+            .is_err_and(failed_command_of(DeviceStep::TurnOffTransitionAnimations))
+    );
+    assert_saved_beside_output(&probe)
+}
+
+#[test]
 fn a_mismatching_round_trip_publishes_the_results_and_saves_the_device_log() -> Result<(), TestError>
 {
     let mismatch = r#"{"step":"Resize","matches":false,"evidence":{}}"#;

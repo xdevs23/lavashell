@@ -11,6 +11,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 const USER_UNLOCKED_EVENT: &str = "uc_finish_user_unlocking";
+const TRANSITION_ANIMATION_SCALE: &str = "transition_animation_scale";
 
 #[derive(Clone, Copy)]
 enum DeviceEvent {
@@ -106,6 +107,20 @@ impl OnlineDevice<'_> {
                 "1",
                 "-s",
                 USER_UNLOCKED_EVENT,
+            ],
+        )
+    }
+
+    pub fn turn_off_transition_animations(&self) -> Result<(), RoundTripError> {
+        self.0.run_adb(
+            DeviceStep::TurnOffTransitionAnimations,
+            [
+                "shell",
+                "settings",
+                "put",
+                "global",
+                TRANSITION_ANIMATION_SCALE,
+                "0",
             ],
         )
     }
