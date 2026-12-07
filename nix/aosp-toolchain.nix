@@ -17,7 +17,8 @@ let
   pageSize = 16384;
   pageSizeKiB = pageSize / 1024;
   zipAlignment = 4;
-  platform = builtins.head (pkgs.androidenv.composeAndroidPackages { }).platformVersions;
+  latestPackages = pkgs.androidenv.composeAndroidPackages { };
+  platform = builtins.head latestPackages.platformVersions;
   targetSdk = lib.versions.major platform;
   imageApis = lib.concatLists (
     lib.mapAttrsToList (
@@ -26,10 +27,10 @@ let
         api = builtins.match "v([0-9]+)" key;
       in
       lib.optional (api != null && types.default.x86_64 or null != null) (lib.toInt (builtins.head api))
-    ) (pkgs.androidenv.composeAndroidPackages { }).all.system-images
+    ) latestPackages.all.system-images
   );
   emulatorApi = toString (lib.last (lib.sort lib.lessThan imageApis));
-  buildToolsVersion = "36.0.0";
+  buildToolsVersion = (builtins.head latestPackages.build-tools).version;
   ndkVersion = "28.2.13676358";
   inherit (rustToolchain { targets = builtins.attrNames (import ./aosp-targets.nix); })
     rust

@@ -151,7 +151,7 @@ let
       mkdir -p aosp-classes aosp-dex
       kotlinc -Werror -no-jdk -no-reflect -classpath ${aospJar} \
         -d aosp-classes tools/surface-stream-round-trip/src/*.kt
-      ${buildTools}/d8 --lib ${aospJar} \
+      ${buildTools}/d8 --map-diagnostics warning error --map-diagnostics info error --lib ${aospJar} \
         --min-api ${toString nativeApi} --output aosp-dex \
         aosp-classes/${lib.replaceStrings [ "." ] [ "/" ] instrumentation.package}/*.class ${kotlinStdlib}
       runHook postBuild
