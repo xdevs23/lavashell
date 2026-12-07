@@ -10,6 +10,7 @@ pub enum FileOperation {
     CheckExistence,
     CreateDirectory,
     CreateTemporary,
+    Read,
     Write,
     Lock,
     SetPermissions,
@@ -25,6 +26,7 @@ impl FileOperation {
             Self::CheckExistence => format!("the tool cannot check whether {path} exists"),
             Self::CreateDirectory => format!("the tool cannot create the directory {path}"),
             Self::CreateTemporary => format!("the tool cannot create a temporary file in {path}"),
+            Self::Read => format!("the tool cannot read {path}"),
             Self::Write => format!("the tool cannot write {path}"),
             Self::Lock => format!("the tool cannot lock {path}"),
             Self::SetPermissions => format!("the tool cannot make {path} private"),
@@ -44,10 +46,6 @@ pub enum CommandStep {
     VerifySignature,
     StartAdbServer,
     StartEmulator,
-    WaitForBoot,
-    InstallPackage,
-    RunInstrumentation,
-    ReadDeviceLog,
 }
 
 impl fmt::Display for CommandStep {
@@ -60,12 +58,42 @@ impl fmt::Display for CommandStep {
             Self::VerifySignature => "the tool cannot verify the signature of the package",
             Self::StartAdbServer => "the tool cannot start the adb server",
             Self::StartEmulator => "the tool cannot start the emulator",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceStep {
+    WaitForBoot,
+    InstallPackage,
+    RunInstrumentation,
+    ReadDeviceLog,
+}
+
+impl fmt::Display for DeviceStep {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
             Self::WaitForBoot => "the tool cannot wait until the device has booted",
             Self::InstallPackage => "the tool cannot install the package on the device",
             Self::RunInstrumentation => "the tool cannot run the round trips on the device",
             Self::ReadDeviceLog => "the tool cannot read the log of the device",
         })
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DeviceCommandError {
+    #[error(transparent)]
+    Process(#[from] ProcessError),
+    #[error("the emulator ended")]
+    EmulatorExited,
+    #[error("the adb server ended")]
+    AdbServerExited,
+    #[error("the command {command} {exit}")]
+    CommandFailed {
+        command: CommandLine,
+        exit: ProcessExit,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -117,14 +145,11 @@ pub enum RoundTripError {
     Listen(#[source] io::Error),
     #[error("the tool cannot give the log of the run to a started process")]
     ShareLog(#[source] io::Error),
-    #[error("the emulator ended before the device finished booting")]
-    EmulatorExited,
-    #[error("the adb server ended before the device finished booting")]
-    AdbServerExited,
-    #[error("the command {command} {exit} while the device was booting")]
-    BootWaitFailed {
-        command: CommandLine,
-        exit: ProcessExit,
+    #[error("{step}")]
+    Device {
+        step: DeviceStep,
+        #[source]
+        source: DeviceCommandError,
     },
     #[error("the instrumentation printed output that is not UTF-8")]
     InstrumentationEncoding(#[source] std::string::FromUtf8Error),
@@ -161,21 +186,34 @@ impl RoundTripError {
     }
 
     #[must_use]
+    pub fn left_device_unreachable(&self) -> bool {
+        matches!(
+            self,
+            Self::Device {
+                source: DeviceCommandError::EmulatorExited | DeviceCommandError::AdbServerExited,
+                ..
+            }
+        )
+    }
+
+    #[must_use]
     pub fn next_step(&self) -> NextStep<'_> {
         match self {
             Self::SigningKeyBroken { directory, .. } => NextStep::ReplaceSigningKey { directory },
             Self::HomeUnknown => NextStep::SetStateHome,
             Self::ResultMalformed { .. } | Self::EncodeResults(_) => NextStep::ReportDefect,
-            Self::Command { source, .. } => NextStep::after_process_error(source),
+            Self::Command { source, .. }
+            | Self::Device {
+                source: DeviceCommandError::Process(source),
+                ..
+            } => NextStep::after_process_error(source),
             Self::File { .. }
             | Self::ReadRandomBytes(_)
             | Self::RandomBytesShort { .. }
             | Self::SystemImageNotUnique { .. }
             | Self::Listen(_)
             | Self::ShareLog(_)
-            | Self::EmulatorExited
-            | Self::AdbServerExited
-            | Self::BootWaitFailed { .. }
+            | Self::Device { .. }
             | Self::InstrumentationEncoding(_)
             | Self::InstrumentationCrashed { .. }
             | Self::RoundTripsMissing

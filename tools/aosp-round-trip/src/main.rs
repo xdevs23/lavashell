@@ -4,6 +4,8 @@
 mod adb;
 mod command_step;
 mod device;
+mod device_log;
+mod emulated_device;
 mod emulation;
 mod emulator;
 mod error;
@@ -14,7 +16,7 @@ mod signed_package;
 mod signing_key;
 
 use clap::Parser;
-use emulation::{RoundTripSettings, run_round_trips};
+use emulation::{ProbeSettings, RoundTripSettings, run_round_trips};
 use error::NextStep;
 use lavashell_error_chain::message_chain;
 use lavashell_process_scope::{RunOutcome, run_ending_groups_on_termination};
@@ -62,12 +64,14 @@ impl From<Arguments> for RoundTripSettings {
                 page_size: arguments.page_size,
                 file_alignment: arguments.alignment,
             },
-            emulator_sdk: arguments.emulator_sdk,
-            abi: arguments.abi,
-            gpu_mode: arguments.gpu,
-            runner: arguments.runner,
-            output: arguments.output,
             work_parent: arguments.work.unwrap_or_else(std::env::temp_dir),
+            probe: ProbeSettings {
+                emulator_sdk: arguments.emulator_sdk,
+                abi: arguments.abi,
+                gpu_mode: arguments.gpu,
+                runner: arguments.runner,
+                output: arguments.output,
+            },
         }
     }
 }
