@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::needs::PieceNeeds;
-use super::path_tiles::{PathTile, PathTiles, bin_segments_into_tiles};
 use super::{Packing, entry_count};
 use crate::records::{
     CountedRecordHeader, OutlinePieceRecord, PlacementRecord, Words, floats, rect_edges,
@@ -8,11 +7,9 @@ use crate::records::{
 use crate::shader_codes::{ClipOutlineKind, ShaderCode, ShapeKind};
 use crate::shader_groups::ShaderFeature;
 use lavashell_draw::{
-    ClipOutline, ClipSide, ClipStack, ConvexOutline, DrawError, FlatSegment, OutlineEdge,
-    OutlinePiece, PathShape, PixelRect, Placement, RoundedRectShape, ShapeId,
+    ClipOutline, ClipSide, ClipStack, ConvexOutline, DrawError, OutlineEdge, OutlinePiece,
+    PathShape, PixelRect, Placement, RoundedRectShape, ShapeId,
 };
-use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 
 const THE_WHOLE_PLANE: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
 
@@ -270,58 +267,8 @@ impl Packing<'_> {
     }
 
     pub(super) fn path(&mut self, path: &PathShape) -> Result<u32, DrawError> {
-        let bounds = floats(rect_edges(path.bounds()))?;
-        let PathTiles {
-            columns,
-            rows,
-            tiles,
-        } = bin_segments_into_tiles(path.segments(), path.bounds())?;
-        let mut winding_tile_at = BTreeMap::new();
-        let mut records = Vec::with_capacity(tiles.len());
-        for tile in &tiles {
-            records.push(match tile {
-                PathTile::Edges { winding, segments } => {
-                    self.push_path_tile(bounds, *winding, segments)?
-                }
-                PathTile::Winding(winding) => match winding_tile_at.entry(*winding) {
-                    Entry::Occupied(shared) => *shared.get(),
-                    Entry::Vacant(first) => {
-                        *first.insert(self.push_path_tile(bounds, *winding, &[])?)
-                    }
-                },
-            });
-        }
-        let header = CountedRecordHeader {
-            bounds,
-            count: [entry_count(columns)?, entry_count(rows)?, 0, 0],
-        };
-        let at = self.range().words.push(&header)?;
-        let _tiles_after_the_header: u32 =
-            (self.range().words).extend(records.into_iter().map(|tile| [tile, 0, 0, 0]))?;
-        Ok(at)
-    }
-
-    fn push_path_tile(
-        &mut self,
-        bounds: [f32; 4],
-        winding_left_of_segments: i32,
-        segments: &[FlatSegment],
-    ) -> Result<u32, DrawError> {
-        let header = CountedRecordHeader {
-            bounds,
-            count: [
-                entry_count(segments.len())?,
-                winding_left_of_segments.cast_unsigned(),
-                0,
-                0,
-            ],
-        };
-        let at = self.range().words.push(&header)?;
-        for segment in segments {
-            let ([x0, y0], [x1, y1]) = (segment.start(), segment.end());
-            let _after_the_header: u32 = self.range().words.push(&floats([x0, y0, x1, y1])?)?;
-        }
-        Ok(at)
+        let tiles = self.path_tiles.tiles_of(path)?;
+        tiles.push_records(&mut self.range().words)
     }
 }
 

@@ -45,7 +45,7 @@ fn count_winding_in_tile_at(tile: &PathTile, point: [f64; 2]) -> i32 {
     }
 }
 
-fn find_tile_of_center(tiles: &PathTiles, bounds: PixelRect, [x, y]: [f64; 2]) -> &PathTile {
+fn find_tile_of_center(tiles: &PathTiles, [x, y]: [f64; 2]) -> &PathTile {
     let side = f64::from(PATH_TILE_PIXELS);
     let count_tiles_starting_before = |low: f64, center: f64, count: usize| {
         std::iter::successors(Some(low + side), |start| Some(start + side))
@@ -53,8 +53,8 @@ fn find_tile_of_center(tiles: &PathTiles, bounds: PixelRect, [x, y]: [f64; 2]) -
             .filter(|&start| start <= center)
             .count()
     };
-    let column = count_tiles_starting_before(bounds.min_x(), x + 0.5, tiles.columns);
-    let row = count_tiles_starting_before(bounds.min_y(), y + 0.5, tiles.rows);
+    let column = count_tiles_starting_before(tiles.bounds.min_x(), x + 0.5, tiles.columns);
+    let row = count_tiles_starting_before(tiles.bounds.min_y(), y + 0.5, tiles.rows);
     &tiles.tiles[row * tiles.columns + column]
 }
 
@@ -72,7 +72,7 @@ fn every_point_of_a_pixel_has_the_winding_of_the_whole_path_in_the_tile_of_its_c
     let (segments, bounds) = build_star()?;
     let tiles = bin_segments_into_tiles(&segments, bounds)?;
     for corner in list_pixel_corners() {
-        let tile = find_tile_of_center(&tiles, bounds, corner);
+        let tile = find_tile_of_center(&tiles, corner);
         for [dx, dy] in [[0.03125, 0.0625], [0.5, 0.5], [0.96875, 0.90625]] {
             let point = [corner[0] + dx, corner[1] + dy];
             assert_eq!(
@@ -90,7 +90,7 @@ fn every_segment_that_reaches_a_pixel_is_in_the_tile_of_its_center() -> Result<(
     let (segments, bounds) = build_star()?;
     let tiles = bin_segments_into_tiles(&segments, bounds)?;
     for corner in list_pixel_corners() {
-        let tile = find_tile_of_center(&tiles, bounds, corner);
+        let tile = find_tile_of_center(&tiles, corner);
         let overlaps_pixel = |low_of_pixel: f64, (low, high): (f64, f64)| {
             low <= low_of_pixel + 1.0 && high >= low_of_pixel
         };
@@ -110,11 +110,11 @@ fn a_tile_no_segment_reaches_has_the_winding_of_the_path_around_it() -> Result<(
     let (segments, bounds) = build_star()?;
     let tiles = bin_segments_into_tiles(&segments, bounds)?;
     assert_eq!(
-        find_tile_of_center(&tiles, bounds, [48.0, 60.0]),
+        find_tile_of_center(&tiles, [48.0, 60.0]),
         &PathTile::Winding(-1)
     );
     assert_eq!(
-        find_tile_of_center(&tiles, bounds, [-4.0, -4.0]),
+        find_tile_of_center(&tiles, [-4.0, -4.0]),
         &PathTile::Winding(0)
     );
     Ok(())
@@ -131,11 +131,11 @@ fn a_tile_inside_two_contours_has_the_sum_of_their_windings() -> Result<(), Draw
         let segments = [square(0.25, 139.75)?, inner].concat();
         let tiles = bin_segments_into_tiles(&segments, bounds)?;
         assert_eq!(
-            find_tile_of_center(&tiles, bounds, [70.0, 70.0]),
+            find_tile_of_center(&tiles, [70.0, 70.0]),
             &PathTile::Winding(winding)
         );
         assert_eq!(
-            find_tile_of_center(&tiles, bounds, [22.0, 70.0]),
+            find_tile_of_center(&tiles, [22.0, 70.0]),
             &PathTile::Winding(-1)
         );
     }
@@ -148,7 +148,7 @@ fn a_tile_beside_a_winding_step_inside_its_rows_keeps_the_step_as_vertical_segme
     let segments = vec![FlatSegment::new([2.0, 1.0], [2.0, 24.5])?];
     let bounds = PixelRect::from_edges(1.0, 1.0, 64.0, 48.0)?;
     let tiles = bin_segments_into_tiles(&segments, bounds)?;
-    let tile = find_tile_of_center(&tiles, bounds, [40.0, 20.0]);
+    let tile = find_tile_of_center(&tiles, [40.0, 20.0]);
     let kept = match tile {
         PathTile::Edges { segments, .. } => segments.as_slice(),
         PathTile::Winding(_) => &[],
@@ -182,7 +182,7 @@ fn a_tile_beside_edges_whose_steps_cancel_where_they_join_has_their_winding()
     let bounds = PixelRect::from_edges(1.0, 1.0, 64.0, 48.0)?;
     let tiles = bin_segments_into_tiles(&joined, bounds)?;
     assert_eq!(
-        find_tile_of_center(&tiles, bounds, [40.0, 24.0]),
+        find_tile_of_center(&tiles, [40.0, 24.0]),
         &PathTile::Winding(count_winding_at(&joined, [40.5, 24.5]))
     );
     Ok(())
@@ -197,7 +197,7 @@ fn a_tile_with_edges_beside_a_constant_winding_holds_the_winding_and_only_its_ow
     let bounds = PixelRect::from_edges(1.0, 1.0, 64.0, 48.0)?;
     let tiles = bin_segments_into_tiles(&segments, bounds)?;
     assert_eq!(
-        find_tile_of_center(&tiles, bounds, [40.0, 24.0]),
+        find_tile_of_center(&tiles, [40.0, 24.0]),
         &PathTile::Edges {
             winding: count_winding_at(&joined, [40.5, 24.5]),
             segments: vec![own],

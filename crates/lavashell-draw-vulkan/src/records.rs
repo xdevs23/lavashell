@@ -200,11 +200,15 @@ impl WordSpace {
     }
 
     pub(crate) fn push<Record: Pod>(&mut self, record: &Record) -> Result<u32, VulkanDrawError> {
-        self.extend(
-            bytemuck::cast_slice(std::slice::from_ref(record))
-                .iter()
-                .copied(),
-        )
+        self.extend(words_of_record(record))
+    }
+
+    pub(crate) fn extend_record_body(&mut self, words: impl IntoIterator<Item = Words>) {
+        self.words.extend(words);
+    }
+
+    pub(crate) fn push_record_body<Record: Pod>(&mut self, record: &Record) {
+        self.extend_record_body(words_of_record(record));
     }
 
     pub(crate) fn push_bytes(&mut self, bytes: &[u8]) -> Result<u32, VulkanDrawError> {
@@ -214,6 +218,12 @@ impl WordSpace {
             bytemuck::cast::<_, Words>(padded)
         }))
     }
+}
+
+fn words_of_record<Record: Pod>(record: &Record) -> impl Iterator<Item = Words> + '_ {
+    bytemuck::cast_slice(std::slice::from_ref(record))
+        .iter()
+        .copied()
 }
 
 pub(crate) fn floats(values: [f64; 4]) -> Result<[f32; 4], DrawError> {

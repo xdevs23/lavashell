@@ -73,6 +73,7 @@ impl VulkanDrawBackend {
             images: &mut state.images,
             slots: &mut state.slots,
             space: &mut state.space,
+            path_tiles: &mut state.path_tiles,
         };
         let external = target.take_external_bindings();
         let root = FrameRoot {

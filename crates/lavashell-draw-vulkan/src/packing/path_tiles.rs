@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::entry_count;
+use crate::records::{CountedRecordHeader, WordSpace, floats, rect_edges};
 use lavashell_draw::{DrawError, FlatSegment, PixelRect};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::ops::{Bound, Range};
 
 pub(crate) const PATH_TILE_PIXELS: u32 = 16;
@@ -18,6 +21,7 @@ pub(super) enum PathTile {
 
 #[derive(Debug, PartialEq)]
 pub(super) struct PathTiles {
+    pub(super) bounds: PixelRect,
     pub(super) columns: usize,
     pub(super) rows: usize,
     pub(super) tiles: Vec<PathTile>,
@@ -55,10 +59,62 @@ pub(super) fn bin_segments_into_tiles(
         tiles.extend(bin_band_into_tiles(band, rows_of_band, &columns)?);
     }
     Ok(PathTiles {
+        bounds,
         columns: columns.len(),
         rows: rows.len(),
         tiles,
     })
+}
+
+impl PathTiles {
+    pub(super) fn push_records(&self, words: &mut WordSpace) -> Result<u32, DrawError> {
+        let bounds = floats(rect_edges(self.bounds))?;
+        let mut winding_tile_at = BTreeMap::new();
+        let mut records = Vec::with_capacity(self.tiles.len());
+        for tile in &self.tiles {
+            records.push(match tile {
+                PathTile::Edges { winding, segments } => {
+                    push_tile_record(words, bounds, *winding, segments)?
+                }
+                PathTile::Winding(winding) => match winding_tile_at.entry(*winding) {
+                    Entry::Occupied(shared) => *shared.get(),
+                    Entry::Vacant(first) => {
+                        *first.insert(push_tile_record(words, bounds, *winding, &[])?)
+                    }
+                },
+            });
+        }
+        let header = CountedRecordHeader {
+            bounds,
+            count: [entry_count(self.columns)?, entry_count(self.rows)?, 0, 0],
+        };
+        let at = words.push(&header)?;
+        words.extend_record_body(records.into_iter().map(|tile| [tile, 0, 0, 0]));
+        Ok(at)
+    }
+}
+
+fn push_tile_record(
+    words: &mut WordSpace,
+    bounds: [f32; 4],
+    winding_left_of_segments: i32,
+    segments: &[FlatSegment],
+) -> Result<u32, DrawError> {
+    let header = CountedRecordHeader {
+        bounds,
+        count: [
+            entry_count(segments.len())?,
+            winding_left_of_segments.cast_unsigned(),
+            0,
+            0,
+        ],
+    };
+    let at = words.push(&header)?;
+    for segment in segments {
+        let ([x0, y0], [x1, y1]) = (segment.start(), segment.end());
+        words.push_record_body(&floats([x0, y0, x1, y1])?);
+    }
+    Ok(at)
 }
 
 fn gather_tile_spans(low: f64, high: f64) -> Vec<Gathered> {

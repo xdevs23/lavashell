@@ -4,6 +4,7 @@ use crate::frame_slots::FrameSlots;
 use crate::glyph_pages::SurfaceGlyphs;
 use crate::held_images::HeldImages;
 use crate::instance_space::InstanceSpace;
+use crate::packing::PathTileCache;
 use crate::pipelines::{BLUR_FORMAT, Pipelines, RenderPasses, WORKING_FORMAT};
 use crate::sampled_state::SAMPLED;
 use crate::steps::Step;
@@ -49,6 +50,7 @@ pub(crate) struct SurfaceState {
     pub(crate) images: SurfaceImages,
     pub(crate) slots: FrameSlots,
     pub(crate) space: InstanceSpace,
+    pub(crate) path_tiles: PathTileCache,
 }
 
 const VIEWS_THAT_ALTERNATE: usize = 2;
@@ -171,6 +173,7 @@ impl SurfaceState {
             images: SurfaceImages::new(device, extent)?,
             slots: FrameSlots::default(),
             space: InstanceSpace::new(),
+            path_tiles: PathTileCache::default(),
         })
     }
 }

@@ -8,7 +8,7 @@ use crate::generation_releases::GenerationReleases;
 use crate::glyph_pages::AtlasPage;
 use crate::instance_space::InstanceSpace;
 use crate::level_generation::{GeneratedLevels, RecordedPasses};
-use crate::packing::{FrameData, FrameShading, TimedSpan};
+use crate::packing::{FrameData, FrameShading, PathTileCache, SurfacePacking, TimedSpan};
 use crate::pipelines::{PipelineKey, Pipelines};
 use crate::recorder::{Recorder, ValidPixels};
 use crate::sampled_state::SAMPLED;
@@ -20,7 +20,8 @@ use crate::uploaded_images::{FrameImages, UploadedImages};
 use ash::vk;
 use lavashell_draw::{
     CompletedFrame, DrawError, ExecutionPlan, ExternalImageId, FrameCpuTime, FrameId, FrameMetrics,
-    PassTimings, SubmissionTimes, ThreadCpuClockError, ThreadCpuStamp, UntimedPasses,
+    FramesInFlight, PassTimings, SubmissionTimes, ThreadCpuClockError, ThreadCpuStamp,
+    UntimedPasses,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_ids::IdCounter;
@@ -49,6 +50,7 @@ pub(crate) struct SurfaceFrame<'surface> {
     pub(crate) images: &'surface mut SurfaceImages,
     pub(crate) slots: &'surface mut FrameSlots,
     pub(crate) space: &'surface mut InstanceSpace,
+    pub(crate) path_tiles: &'surface mut PathTileCache,
 }
 
 pub(crate) type FrameExternals = HashMap<ExternalImageId, BoundExternalImage>;
@@ -71,6 +73,22 @@ struct RecordedFrame {
     recorded: Recorded,
     passes: usize,
     draws: usize,
+}
+
+impl SurfaceFrame<'_> {
+    fn start_packing(
+        &mut self,
+        device: &Device,
+        progress: FramesInFlight,
+    ) -> Result<SurfacePacking<'_>, VulkanDrawError> {
+        let atlas = (self.images.glyphs_mut()).start_frame(device, progress)?;
+        self.space.start_frame();
+        Ok(SurfacePacking {
+            atlas,
+            space: self.space,
+            path_tiles: self.path_tiles,
+        })
+    }
 }
 
 impl DrawResources {
@@ -126,14 +144,13 @@ impl DrawResources {
         self.releases.join_finished()?;
         surface.slots.reclaim_finished()?;
         let progress = surface.slots.progress()?;
-        let atlas = (surface.images.glyphs_mut()).start_frame(&self.device, progress)?;
-        surface.space.start_frame();
+        let packed_surface = surface.start_packing(&self.device, progress)?;
         let inputs = root.inputs();
         let shading = FrameShading {
             pipelines: &self.pipelines,
             routing: self.routing.pieces(),
         };
-        (self.frame).pack(plan, shading, atlas, inputs, surface.space, progress)?;
+        (self.frame).pack(plan, shading, inputs, packed_surface, progress)?;
         let externals = bound_externals(inputs.external, &self.frame.external_uses)?;
         let (images, image_copies) = self.images.prepare(
             &self.device,

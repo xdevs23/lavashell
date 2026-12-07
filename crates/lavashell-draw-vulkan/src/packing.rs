@@ -10,6 +10,7 @@ mod leaf_inputs;
 mod leaves;
 mod needs;
 mod outlines;
+mod path_tile_cache;
 mod path_tiles;
 mod program;
 mod range;
@@ -36,6 +37,7 @@ use lavashell_vulkan::{BufferOffsetAlignment, BufferRangeCopy};
 use leaf_inputs::LeafInput;
 pub(crate) use leaves::PackedLeaf;
 use leaves::PlacedLeaf;
+pub(crate) use path_tile_cache::PathTileCache;
 use range::{RangePack, stage_words};
 use runs::PassPieces;
 pub(crate) use runs::PieceRouting;
@@ -80,10 +82,17 @@ pub(crate) struct FrameShading<'frame> {
     pub(crate) routing: PieceRouting<'frame>,
 }
 
+pub(crate) struct SurfacePacking<'surface> {
+    pub(crate) atlas: &'surface mut GlyphAtlas,
+    pub(crate) space: &'surface mut InstanceSpace,
+    pub(crate) path_tiles: &'surface mut PathTileCache,
+}
+
 struct Packing<'frame> {
     data: &'frame mut FrameData,
     target: RangeId,
     atlas: &'frame mut GlyphAtlas,
+    path_tiles: &'frame mut PathTileCache,
     shapes: &'frame ShapeArena,
     extent: PixelExtent,
     pipelines: &'frame Pipelines,
@@ -116,9 +125,21 @@ impl FrameData {
         &mut self,
         plan: &ExecutionPlan,
         shading: FrameShading<'_>,
-        atlas: &mut GlyphAtlas,
         root: RootInputs<'_>,
-        space: &mut InstanceSpace,
+        mut surface: SurfacePacking<'_>,
+        progress: FramesInFlight,
+    ) -> Result<(), DrawError> {
+        let packed = self.pack_frame(plan, shading, root, &mut surface, progress);
+        surface.path_tiles.forget_unused();
+        packed
+    }
+
+    fn pack_frame(
+        &mut self,
+        plan: &ExecutionPlan,
+        shading: FrameShading<'_>,
+        root: RootInputs<'_>,
+        surface: &mut SurfacePacking<'_>,
         progress: FramesInFlight,
     ) -> Result<(), DrawError> {
         self.leaves.clear();
@@ -134,7 +155,8 @@ impl FrameData {
         let mut packing = Packing {
             data: self,
             target: RangeId::Frame,
-            atlas,
+            atlas: &mut *surface.atlas,
+            path_tiles: &mut *surface.path_tiles,
             shapes: plan.shapes(),
             extent: plan.extent(),
             pipelines: shading.pipelines,
@@ -142,8 +164,8 @@ impl FrameData {
             root,
             inputs: Vec::new(),
         };
-        packing.place_leaves(plan, space)?;
-        packing.data.range.restart(space.end());
+        packing.place_leaves(plan, surface.space)?;
+        packing.data.range.restart(surface.space.end());
         for pass in plan.passes() {
             let first = packing.data.steps.len();
             match pass {
@@ -157,7 +179,7 @@ impl FrameData {
         let leaves = std::mem::take(&mut packing.data.leaves);
         let headers = packing.leaf_headers(&leaves)?;
         packing.data.resolve_instance_order(&leaves)?;
-        packing.stage_leaves(leaves, headers, space, progress)?;
+        packing.stage_leaves(leaves, headers, surface.space, progress)?;
         stage_words(
             &mut self.staged_bytes,
             &mut self.space_writes,

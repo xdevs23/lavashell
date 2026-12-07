@@ -249,6 +249,11 @@ impl PathShape {
     }
 
     #[must_use]
+    pub const fn shared_segments(&self) -> &Arc<[FlatSegment]> {
+        &self.segments
+    }
+
+    #[must_use]
     pub const fn rule(&self) -> FillRule {
         self.rule
     }
