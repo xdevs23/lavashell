@@ -12,7 +12,7 @@ use crate::program::PlacedProgramCall;
 use crate::scalar::UnitInterval;
 use crate::scene::PrimitiveCommand;
 use crate::shadow::ShadowParameters;
-use crate::shape::{ClipStack, PathShape, RoundedRectShape, ShapeArena, ShapeId};
+use crate::shape::{ClipStack, FieldShape, PathShape, RoundedRectShape, ShapeArena, ShapeId};
 use crate::stroke::{Stroke, StrokeKey};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,6 +24,7 @@ pub enum PrimitiveShape {
         outer: ShapeId,
         inner: ShapeId,
     },
+    Field(FieldShape),
     Path(PathShape),
     Shadow {
         caster: ShapeId,
@@ -216,16 +217,17 @@ impl PrimitiveOp {
                 outer,
                 inner,
                 paint,
-            } => {
-                let outer = RoundedRectShape::new(*outer, transform)?;
-                let inner = RoundedRectShape::new(*inner, transform)?;
-                Some(LoweredShape {
-                    shape: PrimitiveShape::Band {
-                        outer: shapes.push(outer),
-                        inner: shapes.push(inner),
-                    },
+            } => Some(LoweredShape::of_band(
+                [*outer, *inner],
+                paint,
+                transform,
+                shapes,
+            )?),
+            PrimitiveCommand::FillField { field, area, paint } => {
+                FieldShape::lowered(field, *area, transform, shapes)?.map(|field| LoweredShape {
+                    bounds: field.bounds(),
+                    shape: PrimitiveShape::Field(field),
                     paint: PrimitivePaint::Brushed(paint.clone()),
-                    bounds: outer.bounds(),
                 })
             }
             PrimitiveCommand::FillPath { path, rule, paint } => {
@@ -423,6 +425,24 @@ impl LoweredShape {
             shape: PrimitiveShape::RoundedRect(shapes.push(shape)),
             paint,
             bounds: shape.bounds(),
+        })
+    }
+
+    fn of_band(
+        [outer, inner]: [RoundedRect; 2],
+        paint: &Paint,
+        transform: AffineTransform,
+        shapes: &mut ShapeArena,
+    ) -> Result<Self, DrawError> {
+        let outer = RoundedRectShape::new(outer, transform)?;
+        let inner = RoundedRectShape::new(inner, transform)?;
+        Ok(Self {
+            shape: PrimitiveShape::Band {
+                outer: shapes.push(outer),
+                inner: shapes.push(inner),
+            },
+            paint: PrimitivePaint::Brushed(paint.clone()),
+            bounds: outer.bounds(),
         })
     }
 

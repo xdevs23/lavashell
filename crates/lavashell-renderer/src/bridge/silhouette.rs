@@ -65,8 +65,7 @@ fn hollow_field(hollow: Hollow) -> Result<Option<UnionField>, BridgeError> {
         field_member(&UnionMember::Hollow(hollow))?,
         Vec::new(),
         NonNegativeScalar::ZERO,
-        pixel_rect(hollow.outer().rect)?,
-    )))
+    )?))
 }
 
 fn union_field(union: &Union) -> Result<Option<UnionField>, BridgeError> {
@@ -77,8 +76,7 @@ fn union_field(union: &Union) -> Result<Option<UnionField>, BridgeError> {
         field_member(first)?,
         rest.iter().map(field_member).collect::<Result<_, _>>()?,
         NonNegativeScalar::new(union.spacing().get())?,
-        pixel_rect(union.bounds())?,
-    )))
+    )?))
 }
 
 fn rounded_contour(shape: RoundedRect) -> Result<PathContour, BridgeError> {

@@ -3,14 +3,20 @@ use crate::clip::ClipSide;
 use crate::geometry::PixelRect;
 use crate::path::{FillRule, FlatSegment};
 use crate::placement::Placement;
+use crate::scalar::whole_number_at_or_below;
 use crate::shadow::{DeviceRowDensity, ShadowParameters};
-use crate::shape::{ClipOutline, ClipStack, PathShape, RoundedRectShape, ShapeArena};
+use crate::shape::{
+    ClipOutline, ClipStack, FieldResolution, FieldShape, PathShape, RoundedRectShape, ShapeArena,
+};
 use std::iter;
 use std::ops::Range;
 
 mod edge;
+mod field;
 mod outline;
 mod polynomial;
+
+use field::FieldRegion;
 
 pub use edge::{BranchSide, EdgeLine, EllipseBranch, OutlineEdge};
 pub use outline::{ConvexOutline, OutlinePiece};
@@ -18,6 +24,10 @@ pub use outline::{ConvexOutline, OutlinePiece};
 #[derive(Clone, Debug)]
 enum RegionOutline {
     Convex(ConvexOutline),
+    Rings {
+        outlines: Vec<ConvexOutline>,
+        bounds: PixelRect,
+    },
     Path(PathShape),
 }
 
@@ -39,6 +49,17 @@ impl CoverageRegion {
         Self::of_outline(RegionOutline::Path(path.clone()), side)
     }
 
+    fn rings(rings: &[&RoundedRectShape], side: ClipSide) -> Option<Self> {
+        let outlines: Vec<_> = rings.iter().map(|ring| ConvexOutline::of(ring)).collect();
+        let bounds = (outlines.iter())
+            .map(ConvexOutline::bounds)
+            .reduce(PixelRect::union)?;
+        Some(Self::of_outline(
+            RegionOutline::Rings { outlines, bounds },
+            side,
+        ))
+    }
+
     const fn of_outline(outline: RegionOutline, side: ClipSide) -> Self {
         Self {
             outline,
@@ -47,21 +68,33 @@ impl CoverageRegion {
         }
     }
 
+    fn moved_to_local(self, to_local: [f64; 2]) -> Self {
+        Self { to_local, ..self }
+    }
+
     fn bounds(&self) -> PixelRect {
         let bounds = match &self.outline {
             RegionOutline::Convex(outline) => outline.bounds(),
+            RegionOutline::Rings { bounds, .. } => *bounds,
             RegionOutline::Path(path) => path.bounds(),
         };
         bounds.translated(self.to_local)
     }
 
+    fn inside_bounds(&self) -> Option<PixelRect> {
+        (self.side == ClipSide::Inside).then(|| self.bounds())
+    }
+
     const fn is_convex(&self) -> bool {
-        matches!(self.outline, RegionOutline::Convex(_))
+        matches!(
+            self.outline,
+            RegionOutline::Convex(_) | RegionOutline::Rings { .. }
+        )
     }
 
     fn holds_at(&self, winding: i32) -> bool {
         let rule = match &self.outline {
-            RegionOutline::Convex(_) => FillRule::EvenOdd,
+            RegionOutline::Convex(_) | RegionOutline::Rings { .. } => FillRule::EvenOdd,
             RegionOutline::Path(path) => path.rule(),
         };
         rule.is_inside(winding) == (self.side == ClipSide::Inside)
@@ -81,13 +114,9 @@ impl CoverageRegion {
                 });
             }
         };
-        match &self.outline {
-            RegionOutline::Convex(outline) => {
-                for piece in outline.pieces() {
-                    let (low, high) = piece.rows();
-                    push(low, high, piece.edge(), 1);
-                }
-            }
+        let convex = match &self.outline {
+            RegionOutline::Convex(outline) => std::slice::from_ref(outline),
+            RegionOutline::Rings { outlines, .. } => outlines.as_slice(),
             RegionOutline::Path(path) => {
                 for &segment in path.segments() {
                     let (low, high) = segment.y_range();
@@ -100,7 +129,12 @@ impl CoverageRegion {
                         );
                     }
                 }
+                return;
             }
+        };
+        for piece in convex.iter().flat_map(ConvexOutline::pieces) {
+            let (low, high) = piece.rows();
+            push(low, high, piece.edge(), 1);
         }
     }
 }
@@ -119,6 +153,7 @@ pub struct PixelCoverage {
     local_from_device: [f64; 2],
     bounds: Vec<PixelRect>,
     regions: Vec<CoverageRegion>,
+    fields: Vec<FieldRegion>,
     density: Option<ShadowParameters>,
 }
 
@@ -129,6 +164,7 @@ impl PixelCoverage {
             vec![region],
             None,
             None,
+            None,
             Placement::ROOT,
             &ShapeArena::default(),
         )
@@ -137,6 +173,7 @@ impl PixelCoverage {
     #[must_use]
     pub fn new(
         mut regions: Vec<CoverageRegion>,
+        field: Option<&FieldShape>,
         density: Option<ShadowParameters>,
         clip: Option<ClipStack>,
         placement: Placement,
@@ -146,6 +183,9 @@ impl PixelCoverage {
         let stacks = [(clip, [0.0, 0.0]), (placement.clip(), local_from_device)]
             .into_iter()
             .filter_map(|(stack, local_from_stack)| Some((stack?, local_from_stack)));
+        let mut fields: Vec<FieldRegion> = (field.into_iter())
+            .map(|field| FieldRegion::new(field, ClipSide::Inside, [0.0, 0.0], shapes))
+            .collect();
         let mut bounds = Vec::new();
         for (stack, to_local) in stacks {
             bounds.extend(
@@ -153,30 +193,27 @@ impl PixelCoverage {
                     .bounds()
                     .map(|stack_bounds| stack_bounds.translated(to_local)),
             );
-            let convex = (shapes.clip_shapes(stack).iter()).map(|shape| CoverageRegion {
-                to_local,
-                ..CoverageRegion::convex(shape, ClipSide::Inside)
+            let convex = (shapes.clip_shapes(stack).iter()).map(|shape| {
+                CoverageRegion::convex(shape, ClipSide::Inside).moved_to_local(to_local)
             });
-            let outlines = (shapes.outline_clips(stack).iter()).map(|clip| CoverageRegion {
-                to_local,
-                ..match clip.outline() {
+            regions.extend(convex);
+            for clip in shapes.outline_clips(stack) {
+                let region = match clip.outline() {
                     ClipOutline::RoundedRect(shape) => {
                         CoverageRegion::convex(shapes.shape(*shape), clip.side())
                     }
                     ClipOutline::Path(path) => CoverageRegion::path(path, clip.side()),
-                }
-            });
-            regions.extend(convex.chain(outlines));
+                };
+                regions.push(region.moved_to_local(to_local));
+            }
         }
-        bounds.extend(
-            (regions.iter())
-                .filter(|region| region.side == ClipSide::Inside)
-                .map(CoverageRegion::bounds),
-        );
+        bounds.extend(regions.iter().filter_map(CoverageRegion::inside_bounds));
+        fields.shrink_to_fit();
         Self {
             local_from_device,
             bounds,
             regions,
+            fields,
             density,
         }
     }
@@ -192,12 +229,12 @@ impl PixelCoverage {
             coverage: self,
             y,
             density: (self.density.as_ref()).map(|density| density.device_row(pixel_row)),
-            strips: Vec::new(),
-            edges: Vec::new(),
-            edge_free: Vec::new(),
+            sweeps: Vec::new(),
+            columns: 0..0,
+            column_sweeps: Vec::new(),
         };
         if bottom > top {
-            row.divide_into_strips((top, bottom));
+            row.divide_into_sweeps((top, bottom), pixel_row.min_y());
         }
         row
     }
@@ -226,18 +263,140 @@ struct EdgeFreeSpan {
     height_inside: f64,
 }
 
-pub struct CoverageRow<'coverage> {
-    coverage: &'coverage PixelCoverage,
-    y: u32,
-    density: Option<DeviceRowDensity<'coverage>>,
+const SWEEP_WITH_EVERY_FIELD_CLEAR: usize = 0;
+
+#[derive(Debug, Default)]
+struct RowSweep {
     strips: Vec<Strip>,
     edges: Vec<StripEdge>,
     edge_free: Vec<EdgeFreeSpan>,
 }
 
+struct KeyedSweep {
+    keys: Vec<FieldResolution>,
+    bounds: Vec<PixelRect>,
+    sweep: Option<RowSweep>,
+}
+
+pub struct CoverageRow<'coverage> {
+    coverage: &'coverage PixelCoverage,
+    y: u32,
+    density: Option<DeviceRowDensity<'coverage>>,
+    sweeps: Vec<KeyedSweep>,
+    columns: Range<u32>,
+    column_sweeps: Vec<usize>,
+}
+
 impl CoverageRow<'_> {
-    fn divide_into_strips(&mut self, band: (f64, f64)) {
-        let regions = &self.coverage.regions;
+    fn divide_into_sweeps(&mut self, band: (f64, f64), row_top: f64) {
+        let coverage = self.coverage;
+        let keyed = |keys: Vec<FieldResolution>| {
+            let Some((regions, bounds)) = coverage.regions_under(&keys) else {
+                return KeyedSweep {
+                    keys,
+                    bounds: Vec::new(),
+                    sweep: None,
+                };
+            };
+            let (top, bottom) = (bounds.iter()).fold(band, |(top, bottom), bounds| {
+                (top.max(bounds.min_y()), bottom.min(bounds.max_y()))
+            });
+            KeyedSweep {
+                keys,
+                sweep: (bottom > top).then(|| RowSweep::new(&regions, (top, bottom))),
+                bounds,
+            }
+        };
+        self.sweeps = vec![keyed(vec![FieldResolution::Clear; coverage.fields.len()])];
+        self.columns = coverage.field_columns();
+        for x in self.columns.clone() {
+            let local = [f64::from(x) + coverage.local_from_device[0], row_top];
+            let keys: Vec<_> = (coverage.fields.iter())
+                .map(|field| field.resolution_at(local))
+                .collect();
+            let known = self.sweeps.iter().position(|sweep| sweep.keys == keys);
+            let at = known.unwrap_or_else(|| {
+                self.sweeps.push(keyed(keys));
+                self.sweeps.len() - 1
+            });
+            self.column_sweeps.push(at);
+        }
+    }
+
+    #[must_use]
+    pub fn at(&self, x: u32) -> f64 {
+        let coverage = self.coverage;
+        let pixel = PixelRect::pixel(x, self.y).translated(coverage.local_from_device);
+        let at = (x.checked_sub(self.columns.start))
+            .and_then(|column| usize::try_from(column).ok())
+            .and_then(|column| self.column_sweeps.get(column).copied())
+            .unwrap_or(SWEEP_WITH_EVERY_FIELD_CLEAR);
+        let Some(KeyedSweep {
+            keys,
+            bounds,
+            sweep: Some(sweep),
+        }) = self.sweeps.get(at)
+        else {
+            return 0.0;
+        };
+        let (left, right) = (coverage.bounds.iter().chain(bounds))
+            .fold((pixel.min_x(), pixel.max_x()), |(left, right), bounds| {
+                (left.max(bounds.min_x()), right.min(bounds.max_x()))
+            });
+        if right <= left {
+            return 0.0;
+        }
+        let area = sweep.area_within(left, right);
+        if area == 0.0 {
+            return 0.0;
+        }
+        let corner = [pixel.min_x(), pixel.min_y()];
+        let shared = (coverage.fields.iter().zip(keys))
+            .filter(|(_, key)| **key == FieldResolution::Blended)
+            .fold(area, |area, (field, _)| area * field.share_at(corner));
+        (self.density.as_ref()).map_or(shared, |density| density.over_pixel(pixel) * shared)
+    }
+}
+
+impl PixelCoverage {
+    fn regions_under(
+        &self,
+        keys: &[FieldResolution],
+    ) -> Option<(Vec<&CoverageRegion>, Vec<PixelRect>)> {
+        let mut regions: Vec<&CoverageRegion> = self.regions.iter().collect();
+        let mut bounds = Vec::new();
+        for (field, key) in self.fields.iter().zip(keys) {
+            match key {
+                FieldResolution::Clear if field.side() == ClipSide::Inside => return None,
+                FieldResolution::Member(member) => {
+                    let region = field.member_region(*member)?;
+                    bounds.extend(region.inside_bounds());
+                    regions.push(region);
+                }
+                FieldResolution::Blended => bounds.extend(field.bounds()),
+                FieldResolution::Clear => {}
+            }
+        }
+        Some((regions, bounds))
+    }
+
+    fn field_columns(&self) -> Range<u32> {
+        let device_from_local = self.local_from_device.map(|at| -at);
+        let reached = (self.fields.iter())
+            .map(|field| field.reached().translated(device_from_local))
+            .reduce(PixelRect::union);
+        reached.map_or(0..0, |reached| {
+            let covered = reached.covered_pixels();
+            let column =
+                |at: f64| whole_number_at_or_below(at.max(0.0), u32::MAX).unwrap_or(u32::MAX);
+            column(covered.min_x())..column(covered.max_x())
+        })
+    }
+}
+
+impl RowSweep {
+    fn new(regions: &[&CoverageRegion], band: (f64, f64)) -> Self {
+        let mut sweep = Self::default();
         let mut edges = Vec::new();
         for (index, region) in regions.iter().enumerate() {
             region.push_edges(index, band, &mut edges);
@@ -276,14 +435,14 @@ impl CoverageRow<'_> {
             );
             crossed.sort_by(|a, b| a.0.total_cmp(&b.0));
             windings.fill(0);
-            let first = self.edges.len();
+            let first = sweep.edges.len();
             let mut rightmost = f64::NEG_INFINITY;
             for &(_, crossing) in &crossed {
                 windings[crossing.region] += crossing.winding;
                 let (low, high) = crossing.edge.x_range(top, bottom);
                 reaches.push((low, high));
                 rightmost = rightmost.max(high);
-                self.edges.push(StripEdge {
+                sweep.edges.push(StripEdge {
                     edge: crossing.edge,
                     leftmost_after: low,
                     rightmost_before: rightmost,
@@ -292,18 +451,19 @@ impl CoverageRow<'_> {
                 });
             }
             let mut leftmost = f64::INFINITY;
-            for edge in self.edges[first..].iter_mut().rev() {
+            for edge in sweep.edges[first..].iter_mut().rev() {
                 leftmost = leftmost.min(edge.leftmost_after);
                 edge.leftmost_after = leftmost;
             }
-            self.strips.push(Strip {
+            sweep.strips.push(Strip {
                 top,
                 bottom,
-                edges: first..self.edges.len(),
+                edges: first..sweep.edges.len(),
                 holds_at_start,
             });
         }
-        self.find_edge_free_spans(reaches);
+        sweep.find_edge_free_spans(reaches);
+        sweep
     }
 
     fn find_edge_free_spans(&mut self, mut reaches: Vec<(f64, f64)>) {
@@ -330,30 +490,18 @@ impl CoverageRow<'_> {
         }
     }
 
-    #[must_use]
-    pub fn at(&self, x: u32) -> f64 {
-        let pixel = PixelRect::pixel(x, self.y).translated(self.coverage.local_from_device);
-        let (left, right) = (self.coverage.bounds.iter())
-            .fold((pixel.min_x(), pixel.max_x()), |(left, right), bounds| {
-                (left.max(bounds.min_x()), right.min(bounds.max_x()))
-            });
-        if right <= left {
-            return 0.0;
-        }
+    fn area_within(&self, left: f64, right: f64) -> f64 {
         let edge_free = (self.edge_free)
             .partition_point(|span| span.left <= left)
             .checked_sub(1)
             .map(|span| self.edge_free[span])
             .filter(|span| right <= span.right);
-        let area = match edge_free {
+        match edge_free {
             Some(span) => (right - left) * span.height_inside,
             None => (self.strips.iter())
                 .map(|strip| strip.area_within(&self.edges[strip.edges.clone()], (left, right)))
                 .sum(),
-        };
-        (self.density.as_ref())
-            .filter(|_| area != 0.0)
-            .map_or(area, |density| density.over_pixel(pixel) * area)
+        }
     }
 }
 

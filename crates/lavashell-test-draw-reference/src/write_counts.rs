@@ -22,6 +22,7 @@ fn rects_written_by(op: &PrimitiveOp) -> Result<Vec<PixelRect>, DrawError> {
             .collect(),
         PrimitiveShape::RoundedRect(_)
         | PrimitiveShape::Band { .. }
+        | PrimitiveShape::Field(_)
         | PrimitiveShape::Path(_)
         | PrimitiveShape::Shadow { .. } => Ok(vec![visible]),
     }

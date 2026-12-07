@@ -104,6 +104,31 @@ pub(crate) struct ShadowRecord {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct FieldHeaderRecord {
+    pub(crate) counts: [u32; 4],
+    pub(crate) grid_blend: [f32; 4],
+    pub(crate) area: [u32; 4],
+    pub(crate) levels: [f32; 4],
+    pub(crate) x_row: [f32; 4],
+    pub(crate) y_row: [f32; 4],
+    pub(crate) extent: [f32; 4],
+    pub(crate) bounds: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct FieldMemberRecord {
+    pub(crate) reach: [f32; 4],
+    pub(crate) kind: [u32; 4],
+    pub(crate) area: [u32; 4],
+    pub(crate) shape: [f32; 4],
+    pub(crate) radii: [f32; 4],
+    pub(crate) hole: [f32; 4],
+    pub(crate) hole_radii: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct GradientHeader {
     pub(crate) codes: [u32; 4],
     pub(crate) stops: [u32; 4],

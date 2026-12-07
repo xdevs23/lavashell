@@ -46,13 +46,12 @@ fn count_winding_in_tile_at(tile: &PathTile, point: [f64; 2]) -> i32 {
 }
 
 fn find_tile_of_center(tiles: &PathTiles, bounds: PixelRect, [x, y]: [f64; 2]) -> &PathTile {
+    let side = f64::from(PATH_TILE_PIXELS);
     let count_tiles_starting_before = |low: f64, center: f64, count: usize| {
-        std::iter::successors(Some(low + PATH_TILE_PIXELS), |start| {
-            Some(start + PATH_TILE_PIXELS)
-        })
-        .take(count - 1)
-        .filter(|&start| start <= center)
-        .count()
+        std::iter::successors(Some(low + side), |start| Some(start + side))
+            .take(count - 1)
+            .filter(|&start| start <= center)
+            .count()
     };
     let column = count_tiles_starting_before(bounds.min_x(), x + 0.5, tiles.columns);
     let row = count_tiles_starting_before(bounds.min_y(), y + 0.5, tiles.rows);
@@ -212,7 +211,8 @@ fn a_tile_holds_only_path_segments_and_vertical_segments_on_its_left_edge() -> R
 {
     let (segments, bounds) = build_star()?;
     let tiles = bin_segments_into_tiles(&segments, bounds)?;
-    let lefts = std::iter::successors(Some(bounds.min_x()), |start| Some(start + PATH_TILE_PIXELS))
+    let side = f64::from(PATH_TILE_PIXELS);
+    let lefts = std::iter::successors(Some(bounds.min_x()), |start| Some(start + side))
         .map(|start| start - PIXELS_GATHERED_BEYOND_A_TILE);
     for (tile, left) in tiles.tiles.iter().zip(lefts.take(tiles.columns).cycle()) {
         let PathTile::Edges { segments: kept, .. } = tile else {

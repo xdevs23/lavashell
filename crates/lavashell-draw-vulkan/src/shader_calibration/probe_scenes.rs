@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::shader_groups::MenuGroup;
 use lavashell_draw::{
-    CornerRadii, DrawError, ExecutionPlan, FillRule, FramePlanner, FrameSession, GradientExtend,
-    GradientKind, GradientSpec, GradientStop, GradientStops, InterpolationSpace,
-    LARGEST_FRAMEBUFFER_PX, LeafDraft, Paint, PathCommand, PathContour, PathData, PixelExtent,
-    PixelRect, PositiveScalar, RoundedRect, RoundedShadow, ShadowInterior, TimingLabel,
-    UnitInterval, VectorPoint, WorkingColor,
+    CornerRadii, DrawError, ExecutionPlan, FieldArea, FieldMember, FillRule, FramePlanner,
+    FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops,
+    InterpolationSpace, LARGEST_FRAMEBUFFER_PX, LeafDraft, NonNegativeScalar, Paint, PathCommand,
+    PathContour, PathData, PixelExtent, PixelRect, PositiveScalar, RoundedBox, RoundedRect,
+    RoundedShadow, ShadowInterior, TimingLabel, UnionField, UnitInterval, VectorPoint,
+    WorkingColor,
 };
 use std::num::TryFromIntError;
 use std::sync::Arc;
@@ -195,6 +196,22 @@ fn gradient(side: f64) -> Result<Paint, DrawError> {
     )?)))
 }
 
+fn fused_pair(rect: PixelRect, radius: f64) -> Result<Arc<UnionField>, DrawError> {
+    let width = rect.width() * 0.6;
+    let corners = CornerRadii::uniform(radius)?;
+    let half = |min_x: f64| {
+        let side = PixelRect::from_origin_size(min_x, rect.min_y(), width, rect.height())?;
+        Ok::<_, DrawError>(FieldMember::Rounded(RoundedBox::of(&RoundedRect::new(
+            side, corners,
+        ))?))
+    };
+    Ok(Arc::new(UnionField::new(
+        half(rect.min_x())?,
+        vec![half(rect.max_x() - width)?],
+        NonNegativeScalar::new(radius)?,
+    )?))
+}
+
 impl ClassPiece {
     fn of(class: MenuGroup, side: f64) -> Result<Self, DrawError> {
         Ok(Self {
@@ -238,6 +255,9 @@ impl ClassPiece {
                 interior: ShadowInterior::Drawn,
             }),
             MenuGroup::Gradients => leaf.fill_rounded_rect(rounded, self.gradient.clone()),
+            MenuGroup::Fields => {
+                leaf.fill_field(fused_pair(rect, radius)?, FieldArea::INSIDE, translucent());
+            }
             MenuGroup::Clipped => {
                 let inset = radius / 2.0;
                 let clip = RoundedRect::new(

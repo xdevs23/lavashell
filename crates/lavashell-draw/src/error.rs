@@ -27,6 +27,8 @@ pub enum DrawError {
     },
     #[error("a field corner is elliptical, {x} by {y}, where a field takes circular corners only")]
     EllipticalFieldCorner { x: f64, y: f64 },
+    #[error("a field band from level {inner} to level {outer} holds no level")]
+    EmptyFieldBand { inner: f64, outer: f64 },
     #[error("pixel extent must have non-zero width and height, got {width}x{height}")]
     EmptyExtent { width: u32, height: u32 },
     #[error(
@@ -126,6 +128,7 @@ impl NamesNextStep for DrawError {
             | Self::OutsideUnitInterval(_)
             | Self::InvertedRect { .. }
             | Self::EllipticalFieldCorner { .. }
+            | Self::EmptyFieldBand { .. }
             | Self::EmptyExtent { .. }
             | Self::ExtentTooLarge { .. }
             | Self::SingularTransform(_)

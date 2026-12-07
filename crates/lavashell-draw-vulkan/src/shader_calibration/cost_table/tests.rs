@@ -89,7 +89,9 @@ fn a_device_drawing_smaller_groups_much_faster_splits_them_off()
         |group, _class| match group {
             MenuGroup::Rects => Duration::from_micros(100),
             MenuGroup::Curves => Duration::from_micros(250),
-            MenuGroup::Shadows | MenuGroup::Gradients => Duration::from_micros(400),
+            MenuGroup::Shadows | MenuGroup::Gradients | MenuGroup::Fields => {
+                Duration::from_micros(400)
+            }
             MenuGroup::Clipped => Duration::from_micros(600),
             MenuGroup::Full => Duration::from_millis(1),
         },
@@ -123,6 +125,7 @@ fn a_partition_saving_less_than_five_percent_of_the_modelled_cost_is_not_taken()
                 MenuGroup::Curves
                 | MenuGroup::Shadows
                 | MenuGroup::Gradients
+                | MenuGroup::Fields
                 | MenuGroup::Clipped
                 | MenuGroup::Full => Duration::from_micros(1000),
             },
@@ -165,6 +168,7 @@ fn pixels_only_the_full_group_serves_count_towards_the_cost_a_partition_has_to_s
             MenuGroup::Curves
             | MenuGroup::Shadows
             | MenuGroup::Gradients
+            | MenuGroup::Fields
             | MenuGroup::Clipped
             | MenuGroup::Full => Duration::from_micros(1000),
         },

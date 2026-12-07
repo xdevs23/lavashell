@@ -5,13 +5,14 @@ use super::programs::{ProgramInput, ProgramsByInput, dimmed_layer};
 use super::{TestDevice, VulkanTestFailure, record, rect, rounded, with_test_device};
 use lavashell_draw::{
     AffineTransform, BackdropBlur, BlendMode, BlurEdgeMode, Brush, CanvasBackend, Clip, ClipShape,
-    ClipSide, CommandKind, DrawError, ExternalAlpha, ExternalColor, FillRule, FiniteScalar,
-    FramePlanner, FrameSession, GlyphFaceId, GlyphMaskKey, GlyphMaskKind, GlyphMasks,
-    GlyphPositioning, GlyphRun, GradientExtend, GradientKind, GradientSpec, GradientStop,
-    GradientStops, Group, GroupLayer, ImageBrush, ImageFilter, ImageHandle, ImageSampling,
-    ImageSource, InterpolationSpace, LeafDraft, NonNegativeScalar, Paint, PathCommand, PathContour,
-    PathData, PixelExtent, PixelRange, PositionedGlyph, PositiveScalar, RoundedRect, RoundedShadow,
-    RunGlyph, ShadowInterior, Stroke, StrokeCap, StrokeJoin, SweepDirection, TimingLabel,
+    ClipSide, CommandKind, ContourField, DrawError, ExternalAlpha, ExternalColor, FieldArea,
+    FieldBand, FieldMember, FillRule, FiniteScalar, FramePlanner, FrameSession, GlyphFaceId,
+    GlyphMaskKey, GlyphMaskKind, GlyphMasks, GlyphPositioning, GlyphRun, GradientExtend,
+    GradientKind, GradientSpec, GradientStop, GradientStops, Group, GroupLayer, ImageBrush,
+    ImageFilter, ImageHandle, ImageSampling, ImageSource, InterpolationSpace, LeafDraft,
+    NonNegativeScalar, Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRange,
+    PositionedGlyph, PositiveScalar, RoundedBox, RoundedRect, RoundedShadow, RunGlyph,
+    ShadowInterior, Stroke, StrokeCap, StrokeJoin, SweepDirection, TimingLabel, UnionField,
     UnitInterval, VectorPoint, WorkingColor, WorkingImage, WorkingPixel,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
@@ -57,6 +58,18 @@ fn variant(name: impl Into<String>, drawing: impl Fn(&mut LeafDraft) + 'static) 
         name: name.into(),
         drawing: Box::new(drawing),
     }
+}
+
+fn fused_with_a_triangle() -> Result<UnionField, DrawError> {
+    let triangle = [point(26.0, 28.0)?, point(42.0, 40.0)?, point(20.0, 42.0)?];
+    UnionField::new(
+        FieldMember::Rounded(RoundedBox::of(&rounded([6.0, 8.0, 24.0, 36.0], 6.0)?)?),
+        vec![
+            FieldMember::Rounded(RoundedBox::of(&rounded([22.0, 12.0, 40.0, 30.0], 4.0)?)?),
+            FieldMember::Contour(ContourField::new(&triangle)),
+        ],
+        NonNegativeScalar::new(4.0)?,
+    )
 }
 
 fn point(x: f64, y: f64) -> Result<VectorPoint, DrawError> {
@@ -146,6 +159,7 @@ struct VariantInputs {
     card: RoundedRect,
     hole: RoundedRect,
     path: Arc<PathData>,
+    field: Arc<UnionField>,
     programs: Arc<ProgramsByInput>,
     gradients: Vec<Arc<GradientSpec>>,
     external: Vec<ExternalImage>,
@@ -197,6 +211,7 @@ impl VariantInputs {
             card: rounded([6.0, 8.0, 40.0, 36.0], 6.0)?,
             hole: rounded([14.0, 16.0, 30.0, 28.0], 3.0)?,
             path: Arc::new(bulging_square(8.0, 10.0, 26.0)?),
+            field: Arc::new(fused_with_a_triangle()?),
             programs: Arc::new(ProgramsByInput::new()?),
             gradients,
             external,
@@ -280,6 +295,7 @@ impl VariantInputs {
             CommandKind::FillBand => self.painted(command, move |leaf, paint| {
                 leaf.fill_band(card, hole, paint);
             }),
+            CommandKind::FillField => self.fields(command, &solid)?,
             CommandKind::FillPath => self.fills(command, &solid),
             CommandKind::StrokePath => self.strokes(command, &solid)?,
             CommandKind::RoundedShadow => (ShadowInterior::ALL.into_iter())
@@ -366,6 +382,25 @@ impl VariantInputs {
             })
         }));
         variants
+    }
+
+    fn fields(&self, command: CommandKind, solid: &Paint) -> Result<Vec<Variant>, DrawError> {
+        let filled = Arc::clone(&self.field);
+        let mut variants = self.painted(command, move |leaf, paint| {
+            leaf.fill_field(Arc::clone(&filled), FieldArea::INSIDE, paint);
+        });
+        let band = FieldBand::new(FiniteScalar::new(-2.0)?, FiniteScalar::new(1.0)?)?;
+        let areas = [
+            ("grown", FieldArea::Below(FiniteScalar::new(2.0)?)),
+            ("band", FieldArea::Between(band)),
+        ];
+        variants.extend(areas.map(|(name, area)| {
+            let (field, paint) = (Arc::clone(&self.field), solid.clone());
+            variant(format!("{command:?} {name}"), move |leaf| {
+                leaf.fill_field(Arc::clone(&field), area, paint.clone());
+            })
+        }));
+        Ok(variants)
     }
 
     fn strokes(&self, command: CommandKind, solid: &Paint) -> Result<Vec<Variant>, DrawError> {

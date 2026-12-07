@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use ShaderFeature::{Clips, Crossings, Edges, Gradient, Paths, Shadow};
+use ShaderFeature::{Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
 use lavashell_enum_values::FlagSet;
 
 pub(crate) fn every_group() -> impl Iterator<Item = ShaderGroup> {
@@ -13,7 +13,10 @@ fn holds_every_implied_feature(features: ShaderFeatures) -> bool {
     let implies = |held: ShaderFeature, implied: ShaderFeature| {
         !features.contains(held) || features.contains(implied)
     };
-    implies(Paths, Crossings) && implies(Crossings, Edges) && implies(Clips, Edges)
+    implies(Paths, Crossings)
+        && implies(Crossings, Edges)
+        && implies(Clips, Edges)
+        && implies(Fields, Edges)
 }
 
 #[test]
@@ -26,9 +29,9 @@ fn every_group_is_a_feature_set_holding_what_its_features_imply_and_each_such_se
 }
 
 #[test]
-fn four_free_combinations_of_shadow_and_gradient_times_seven_closed_edge_sets_give_twenty_eight_groups()
+fn four_free_combinations_of_shadow_and_gradient_times_thirteen_closed_edge_sets_give_fifty_two_groups()
  {
-    assert_eq!(every_group().count(), 4 * 7);
+    assert_eq!(every_group().count(), 4 * 13);
 }
 
 #[test]
@@ -44,6 +47,10 @@ fn closing_a_feature_set_adds_exactly_the_features_it_implies() {
     assert_eq!(
         ShaderFeatures::new([Shadow]).closed(),
         ShaderFeatures::new([Shadow])
+    );
+    assert_eq!(
+        ShaderFeatures::new([Fields]).closed(),
+        ShaderFeatures::new([Fields, Edges])
     );
 }
 

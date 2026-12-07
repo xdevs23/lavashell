@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod field_tiles;
+mod fields;
 mod geometry;
 mod glyphs;
 mod gradient;
@@ -14,6 +16,7 @@ mod range;
 mod runs;
 mod shadow;
 
+pub(crate) use field_tiles::{BLENDED_MEMBER_COUNT, FIELD_TILE_LEVELS, FIELD_TILE_PIXELS};
 pub(crate) use path_tiles::PATH_TILE_PIXELS;
 
 use crate::error::{CountedValue, VulkanDrawError};

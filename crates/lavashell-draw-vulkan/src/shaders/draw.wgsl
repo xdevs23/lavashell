@@ -263,6 +263,10 @@ fn pixel_coverage(index: u32, device_origin: vec2<f32>, offset: vec2<f32>) -> f3
     if (is_empty_rect(domain)) {
         return 0.0;
     }
+    let fields = fields_over_pixel(shape, origin, domain);
+    if (fields.density <= 0.0 || is_empty_rect(fields.domain)) {
+        return 0.0;
+    }
     let regions = Regions(shape, clips, placement.clips, origin, device_origin, mask_capacity(shape));
-    return shaded_area(shape, origin, covered_area(regions, domain));
+    return shaded_area(shape, origin, covered_area(regions, fields.domain)) * fields.density;
 }

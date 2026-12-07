@@ -11,7 +11,7 @@ use std::time::Duration;
 const FNV_64_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_64_PRIME: u64 = 0x0000_0100_0000_01b3;
 
-const CALIBRATION_FORMAT_VERSION: u32 = 1;
+const CALIBRATION_FORMAT_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CalibrationKey {

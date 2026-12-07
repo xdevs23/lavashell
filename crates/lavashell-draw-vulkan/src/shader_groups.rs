@@ -11,6 +11,7 @@ flag_set!(
         Clips,
         Shadow,
         Gradient,
+        Fields,
     }
     pub(crate) const ALL;
 );
@@ -21,6 +22,7 @@ flag_set!(
         Curves,
         Shadows,
         Gradients,
+        Fields,
         Clipped,
         Full,
     }
@@ -40,7 +42,7 @@ impl ShaderFeature {
     const fn implied(self) -> Option<Self> {
         match self {
             Self::Paths => Some(Self::Crossings),
-            Self::Crossings | Self::Clips => Some(Self::Edges),
+            Self::Crossings | Self::Clips | Self::Fields => Some(Self::Edges),
             Self::Edges | Self::Shadow | Self::Gradient => None,
         }
     }
@@ -81,12 +83,13 @@ impl fmt::Debug for ShaderGroup {
 
 impl MenuGroup {
     pub(crate) fn group(self) -> ShaderGroup {
-        use ShaderFeature::{Clips, Crossings, Edges, Gradient, Shadow};
+        use ShaderFeature::{Clips, Crossings, Edges, Fields, Gradient, Shadow};
         ShaderGroup(match self {
             Self::Rects => ShaderFeatures::default(),
             Self::Curves => ShaderFeatures::new([Edges]),
             Self::Shadows => ShaderFeatures::new([Edges, Shadow]),
             Self::Gradients => ShaderFeatures::new([Edges, Gradient]),
+            Self::Fields => ShaderFeatures::new([Edges, Fields]),
             Self::Clipped => ShaderFeatures::new([Edges, Clips, Crossings]),
             Self::Full => ShaderFeatures::all(),
         })
@@ -98,8 +101,9 @@ impl MenuGroup {
             Self::Curves => 1,
             Self::Shadows => 2,
             Self::Gradients => 3,
-            Self::Clipped => 4,
-            Self::Full => 5,
+            Self::Fields => 4,
+            Self::Clipped => 5,
+            Self::Full => 6,
         }
     }
 
@@ -111,6 +115,7 @@ impl MenuGroup {
             Self::Gradients => 4,
             Self::Clipped => 5,
             Self::Full => 6,
+            Self::Fields => 7,
         }
     }
 

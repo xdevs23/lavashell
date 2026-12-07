@@ -10,6 +10,11 @@ struct Regions {
     mask_capacity: u32,
 };
 
+struct FieldsOverPixel {
+    domain: vec4<f32>,
+    density: f32,
+};
+
 fn intersect_rects(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(max(a.xy, b.xy), min(a.zw, b.zw));
 }

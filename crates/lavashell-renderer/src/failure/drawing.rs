@@ -10,6 +10,7 @@ pub enum DrawingFailure {
     NumberOutsideItsBounds,
     InvertedRect,
     EllipticalFieldCorner,
+    EmptyFieldBand,
     UnusableExtent,
     SingularTransform,
     DegenerateGradient,
@@ -29,6 +30,7 @@ impl NamesNextStep for DrawingFailure {
             Self::NumberOutsideItsBounds
             | Self::InvertedRect
             | Self::EllipticalFieldCorner
+            | Self::EmptyFieldBand
             | Self::UnusableExtent
             | Self::SingularTransform
             | Self::DegenerateGradient
@@ -58,6 +60,10 @@ impl fmt::Display for DrawingFailure {
             Self::EllipticalFieldCorner => {
                 "a shape that an effect reads as a field has elliptical corners, where a field \
                  takes circular corners only, so the renderer leaves out the draw"
+            }
+            Self::EmptyFieldBand => {
+                "a band of a shape field ends at a level no farther out than the level it starts \
+                 at, so the renderer leaves out the draw"
             }
             Self::UnusableExtent => {
                 "an area that a draw needs is empty or larger than the largest framebuffer, so \
@@ -122,6 +128,7 @@ impl DrawFailure {
             DrawError::EllipticalFieldCorner { .. } => {
                 Self::Drawing(DrawingFailure::EllipticalFieldCorner)
             }
+            DrawError::EmptyFieldBand { .. } => Self::Drawing(DrawingFailure::EmptyFieldBand),
             DrawError::EmptyExtent { .. } | DrawError::ExtentTooLarge { .. } => {
                 Self::Drawing(DrawingFailure::UnusableExtent)
             }

@@ -24,6 +24,49 @@ enum_with_values! {
         Shadow,
         InsideClips,
         Glyph,
+        Field,
+    }
+
+    const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum FieldMemberKind {
+        Rounded,
+        Hollow,
+        Contour,
+    }
+
+    const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum FieldAreaKind {
+        Below,
+        Between,
+    }
+
+    const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum MemberAreaKind {
+        Blended,
+        Outline,
+        Polygon,
+    }
+
+    const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum FieldNodeKind {
+        Leaf,
+        Split,
     }
 
     const ALL;
@@ -119,6 +162,57 @@ impl ShaderCode for ShapeKind {
             Self::InsideClips => 4,
             Self::Glyph => 5,
             Self::Rect => 6,
+            Self::Field => 7,
+        }
+    }
+}
+
+impl ShaderCode for FieldMemberKind {
+    const PREFIX: &'static str = "FIELD_MEMBER";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Rounded => 0,
+            Self::Hollow => 1,
+            Self::Contour => 2,
+        }
+    }
+}
+
+impl ShaderCode for FieldAreaKind {
+    const PREFIX: &'static str = "FIELD_AREA";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Below => 0,
+            Self::Between => 1,
+        }
+    }
+}
+
+impl ShaderCode for MemberAreaKind {
+    const PREFIX: &'static str = "MEMBER_AREA";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Blended => 0,
+            Self::Outline => 1,
+            Self::Polygon => 2,
+        }
+    }
+}
+
+impl ShaderCode for FieldNodeKind {
+    const PREFIX: &'static str = "FIELD_NODE";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::Leaf => 0,
+            Self::Split => 1,
         }
     }
 }

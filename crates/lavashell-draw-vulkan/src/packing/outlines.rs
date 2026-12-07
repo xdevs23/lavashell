@@ -8,8 +8,8 @@ use crate::records::{
 use crate::shader_codes::{ClipOutlineKind, ShaderCode, ShapeKind};
 use crate::shader_groups::ShaderFeature;
 use lavashell_draw::{
-    ClipOutline, ClipStack, ConvexOutline, DrawError, FlatSegment, OutlineEdge, PathShape,
-    Placement, RoundedRectShape, ShapeId,
+    ClipOutline, ClipStack, ConvexOutline, DrawError, FlatSegment, OutlineEdge, OutlinePiece,
+    PathShape, PixelRect, Placement, RoundedRectShape, ShapeId,
 };
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -64,6 +64,28 @@ impl PackedOutline {
     }
 }
 
+fn piece_record(piece: &OutlinePiece) -> Result<OutlinePieceRecord, DrawError> {
+    let (low, high) = piece.rows();
+    let (side, x, tail) = match piece.edge() {
+        OutlineEdge::Line(line) => {
+            let (x, y) = line.point();
+            (0.0, x, [y, line.dx_dy(), 0.0, 0.0])
+        }
+        OutlineEdge::Ellipse(branch) => {
+            let (center_x, center_y) = branch.center();
+            (
+                branch.side().sign(),
+                center_x,
+                [center_y, branch.slope(), branch.width(), branch.reach()],
+            )
+        }
+    };
+    Ok(OutlinePieceRecord {
+        rows_side_x: floats([low, high, side, x])?,
+        tail: floats(tail)?,
+    })
+}
+
 impl OutlineRecords {
     fn of(shape: &RoundedRectShape) -> Result<Self, DrawError> {
         let outline = ConvexOutline::of(shape);
@@ -71,27 +93,7 @@ impl OutlineRecords {
             .map(|band| floats(rect_edges(band)))
             .collect::<Result<Vec<_>, DrawError>>()?;
         let pieces = (outline.pieces().iter())
-            .map(|piece| {
-                let (low, high) = piece.rows();
-                let (side, x, tail) = match piece.edge() {
-                    OutlineEdge::Line(line) => {
-                        let (x, y) = line.point();
-                        (0.0, x, [y, line.dx_dy(), 0.0, 0.0])
-                    }
-                    OutlineEdge::Ellipse(branch) => {
-                        let (center_x, center_y) = branch.center();
-                        (
-                            branch.side().sign(),
-                            center_x,
-                            [center_y, branch.slope(), branch.width(), branch.reach()],
-                        )
-                    }
-                };
-                Ok(OutlinePieceRecord {
-                    rows_side_x: floats([low, high, side, x])?,
-                    tail: floats(tail)?,
-                })
-            })
+            .map(piece_record)
             .collect::<Result<Vec<_>, DrawError>>()?;
         let header = CountedRecordHeader {
             bounds: floats(rect_edges(outline.bounds()))?,
@@ -132,6 +134,32 @@ impl Packing<'_> {
         };
         let _first_outline_of_shape = self.range().outline_at.insert(id, packed);
         Ok(packed)
+    }
+
+    pub(super) fn rings(&mut self, ids: &[ShapeId]) -> Result<u32, DrawError> {
+        if let [ring] = ids {
+            return Ok(self.outline(*ring)?.at);
+        }
+        let outlines: Vec<ConvexOutline> = (ids.iter())
+            .map(|id| ConvexOutline::of(&self.shape(*id)))
+            .collect();
+        let bounds = (outlines.iter())
+            .map(ConvexOutline::bounds)
+            .reduce(PixelRect::union)
+            .map_or(Ok([0.0; 4]), |bounds| floats(rect_edges(bounds)))?;
+        let pieces = (outlines.iter())
+            .flat_map(|outline| outline.pieces().iter())
+            .map(piece_record)
+            .collect::<Result<Vec<_>, DrawError>>()?;
+        let header = CountedRecordHeader {
+            bounds,
+            count: [entry_count(pieces.len())?, 0, 0, 0],
+        };
+        let at = self.range().words.push(&header)?;
+        for piece in &pieces {
+            let _after_the_header: u32 = self.range().words.push(piece)?;
+        }
+        Ok(at)
     }
 
     pub(super) fn clip(&mut self, clip: Option<ClipStack>) -> Result<PackedClip, DrawError> {

@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::CoverageRegion;
+use crate::clip::ClipSide;
+use crate::field::{ExactField, FieldArea};
+use crate::geometry::PixelRect;
+use crate::shape::{ExactMemberArea, FieldResolution, FieldShape, ShapeArena};
+
+#[derive(Clone, Debug)]
+pub(super) struct FieldRegion {
+    shape: FieldShape,
+    side: ClipSide,
+    to_local: [f64; 2],
+    member_regions: Vec<Option<CoverageRegion>>,
+}
+
+impl FieldRegion {
+    pub(super) fn new(
+        shape: &FieldShape,
+        side: ClipSide,
+        to_local: [f64; 2],
+        shapes: &ShapeArena,
+    ) -> Self {
+        let member_regions = (shape.members().iter())
+            .map(|member| {
+                let region = match member.exact()? {
+                    ExactMemberArea::Rings(rings) => {
+                        let rings: Vec<_> = rings.iter().map(|ring| shapes.shape(*ring)).collect();
+                        CoverageRegion::rings(&rings, side)?
+                    }
+                    ExactMemberArea::Polygon(polygon) => CoverageRegion::path(polygon, side),
+                };
+                Some(region.moved_to_local(to_local))
+            })
+            .collect();
+        Self {
+            shape: shape.clone(),
+            side,
+            to_local,
+            member_regions,
+        }
+    }
+
+    pub(super) const fn side(&self) -> ClipSide {
+        self.side
+    }
+
+    pub(super) fn bounds(&self) -> Option<PixelRect> {
+        (self.side == ClipSide::Inside).then(|| self.shape.bounds().translated(self.to_local))
+    }
+
+    pub(super) fn reached(&self) -> PixelRect {
+        self.shape.reached().translated(self.to_local)
+    }
+
+    fn own_pixel(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        [x - self.to_local[0], y - self.to_local[1]]
+    }
+
+    pub(super) fn resolution_at(&self, pixel: [f64; 2]) -> FieldResolution {
+        self.shape.resolution_at(self.own_pixel(pixel))
+    }
+
+    pub(super) fn member_region(&self, member: usize) -> Option<&CoverageRegion> {
+        self.member_regions.get(member)?.as_ref()
+    }
+
+    pub(super) fn share_at(&self, pixel: [f64; 2]) -> f64 {
+        let inside = inside_share(&self.shape, self.own_pixel(pixel));
+        match self.side {
+            ClipSide::Inside => inside,
+            ClipSide::Outside => 1.0 - inside,
+        }
+    }
+}
+
+#[must_use]
+fn inside_share(shape: &FieldShape, pixel: [f64; 2]) -> f64 {
+    let transform = shape.local_from_device();
+    let (x, y) = transform.apply(pixel[0] + 0.5, pixel[1] + 0.5);
+    let reaching = |member: usize| {
+        (shape.members().get(member)).is_some_and(|member| member.reach().reaches_pixel(pixel))
+    };
+    let Some(field) = shape.field().exact_among([x, y], reaching) else {
+        return 0.0;
+    };
+    let [m0, m1, m2, m3, ..] = transform.matrix();
+    let [along_x, along_y] = field.gradient;
+    let gradient = [along_x * m0 + along_y * m1, along_x * m2 + along_y * m3];
+    match shape.area() {
+        FieldArea::Below(level) => tangent_share_below(level.get(), field, gradient),
+        FieldArea::Between(band) => {
+            tangent_share_below(band.outer().get(), field, gradient)
+                - tangent_share_below(band.inner().get(), field, gradient)
+        }
+    }
+}
+
+#[must_use]
+fn tangent_share_below(level: f64, field: ExactField, gradient: [f64; 2]) -> f64 {
+    let length = libm::hypot(gradient[0], gradient[1]);
+    if length <= 0.0 {
+        return if level > field.distance { 1.0 } else { 0.0 };
+    }
+    let reach = (level - field.distance) / length;
+    let [across, along] = gradient.map(|axis| axis.abs() / length);
+    let (steep, shallow) = (across.max(along), across.min(along));
+    let half_width = f64::midpoint(steep, shallow);
+    if reach >= half_width {
+        1.0
+    } else if reach <= -half_width {
+        0.0
+    } else if reach.abs() <= (steep - shallow) / 2.0 {
+        0.5 + reach / steep
+    } else {
+        let left = half_width - reach.abs();
+        let corner = left / shallow * left / (2.0 * steep);
+        if reach > 0.0 { 1.0 - corner } else { corner }
+    }
+}
+
+#[cfg(test)]
+mod tests;

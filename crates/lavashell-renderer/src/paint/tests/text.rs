@@ -181,6 +181,7 @@ fn glyphs_drawn(plan: &ExecutionPlan) -> Vec<(GlyphFaceId, u32)> {
             PrimitiveShape::Glyphs(glyphs) => Some(glyphs),
             PrimitiveShape::RoundedRect(_)
             | PrimitiveShape::Band { .. }
+            | PrimitiveShape::Field(_)
             | PrimitiveShape::Path(_)
             | PrimitiveShape::Shadow { .. } => None,
         })

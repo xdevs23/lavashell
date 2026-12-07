@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
-use crate::geometry::{PixelRect, RoundedRect};
+use crate::geometry::{CornerRadii, CornerRadius, PixelRect, RoundedRect};
 use crate::path::PathData;
-use crate::scalar::{NonNegativeScalar, PositiveScalar};
+use crate::scalar::{NonNegativeScalar, PositiveScalar, narrow_f64_to_f32};
+use std::iter;
 
+mod area;
 mod contour;
 mod trace;
 
 #[cfg(test)]
 mod tests;
 
+pub use area::{FieldArea, FieldBand};
 pub use contour::ContourField;
 
 // https://iquilezles.org/articles/smin/
@@ -75,6 +78,16 @@ fn farther(distance: f64, other: f64) -> f64 {
     if distance > other { distance } else { other }
 }
 
+pub(crate) fn narrowed<const VALUES: usize>(
+    values: [f64; VALUES],
+) -> Result<[f64; VALUES], DrawError> {
+    let mut narrowed = values;
+    for value in &mut narrowed {
+        *value = f64::from(narrow_f64_to_f32(*value)?);
+    }
+    Ok(narrowed)
+}
+
 fn smooth_min(a: f64, b: f64, blend: f64) -> f64 {
     let share = smooth_share(a, b, blend);
     a.min(b) - share * share * blend * SMOOTH_MIN_QUADRATIC_FACTOR
@@ -104,6 +117,39 @@ impl RoundedBox {
         Ok(Self {
             radii,
             ..Self::sharp(shape.rect)
+        })
+    }
+
+    #[must_use]
+    pub fn grown(self, distance: f64) -> Option<Self> {
+        let size = self.size.map(|length| length + 2.0 * distance);
+        (size.iter().all(|length| *length > 0.0)).then(|| Self {
+            origin: self.origin.map(|at| at - distance),
+            size,
+            radii: self.radii.map(|radius| (radius + distance).max(0.0)),
+        })
+    }
+
+    pub fn rounded_rect(self) -> Result<RoundedRect, DrawError> {
+        let ([x, y], [width, height]) = (self.origin, self.size);
+        let [top_left, top_right, bottom_right, bottom_left] =
+            self.radii.map(CornerRadius::circular);
+        Ok(RoundedRect::new(
+            PixelRect::from_origin_size(x, y, width, height)?,
+            CornerRadii::new(top_left?, top_right?, bottom_right?, bottom_left?),
+        ))
+    }
+
+    fn bounds(self) -> Result<PixelRect, DrawError> {
+        let ([x, y], [width, height]) = (self.origin, self.size);
+        PixelRect::from_origin_size(x, y, width, height)
+    }
+
+    fn narrowed(self) -> Result<Self, DrawError> {
+        Ok(Self {
+            origin: narrowed(self.origin)?,
+            size: narrowed(self.size)?,
+            radii: narrowed(self.radii)?,
         })
     }
 
@@ -233,7 +279,7 @@ impl ExactField {
         }
     }
 
-    fn farther(self, other: Self) -> Self {
+    pub(crate) fn farther(self, other: Self) -> Self {
         if self.distance > other.distance {
             self
         } else {
@@ -269,6 +315,27 @@ impl FieldMember {
         }
     }
 
+    pub(crate) fn bounds(&self) -> Result<PixelRect, DrawError> {
+        match self {
+            Self::Rounded(shape) | Self::Hollow { outer: shape, .. } => shape.bounds(),
+            Self::Contour(contour) => {
+                let [[min_x, min_y], [max_x, max_y]] = contour.bounds();
+                PixelRect::from_edges(min_x, min_y, max_x, max_y)
+            }
+        }
+    }
+
+    fn narrowed(&self) -> Result<Self, DrawError> {
+        Ok(match self {
+            Self::Rounded(shape) => Self::Rounded(shape.narrowed()?),
+            Self::Contour(contour) => Self::Contour(contour.narrowed()?),
+            Self::Hollow { outer, hole } => Self::Hollow {
+                outer: outer.narrowed()?,
+                hole: hole.narrowed()?,
+            },
+        })
+    }
+
     fn distance_at_least(&self, point: [f64; 2]) -> f64 {
         match self {
             Self::Rounded(shape) | Self::Hollow { outer: shape, .. } => {
@@ -283,19 +350,61 @@ impl FieldMember {
 }
 
 impl UnionField {
-    #[must_use]
-    pub const fn new(
+    pub fn new(
         first: FieldMember,
         rest: Vec<FieldMember>,
         spacing: NonNegativeScalar,
-        extent: PixelRect,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, DrawError> {
+        Self::blended(first, rest, union_blend_width(spacing))
+    }
+
+    fn blended(first: FieldMember, rest: Vec<FieldMember>, blend: f64) -> Result<Self, DrawError> {
+        let extent = (rest.iter()).try_fold(first.bounds()?, |extent, member| {
+            Ok::<_, DrawError>(extent.union(member.bounds()?))
+        })?;
+        Ok(Self {
             first,
             rest,
-            blend: union_blend_width(spacing),
+            blend,
             extent,
-        }
+        })
+    }
+
+    pub fn members(&self) -> impl Iterator<Item = &FieldMember> {
+        iter::once(&self.first).chain(&self.rest)
+    }
+
+    #[must_use]
+    pub const fn blend(&self) -> f64 {
+        self.blend
+    }
+
+    #[must_use]
+    pub const fn extent(&self) -> PixelRect {
+        self.extent
+    }
+
+    pub fn narrowed(&self) -> Result<Self, DrawError> {
+        Self::blended(
+            self.first.narrowed()?,
+            (self.rest.iter())
+                .map(FieldMember::narrowed)
+                .collect::<Result<_, _>>()?,
+            f64::from(narrow_f64_to_f32(self.blend)?),
+        )
+    }
+
+    #[must_use]
+    pub fn exact_among(
+        &self,
+        point: [f64; 2],
+        mut chosen: impl FnMut(usize) -> bool,
+    ) -> Option<ExactField> {
+        let union = (self.members().enumerate())
+            .filter(|&(index, _)| chosen(index))
+            .map(|(_, member)| member.exact(point))
+            .reduce(|union, member| union.smooth_union(member, self.blend))?;
+        Some(union.farther(RoundedBox::sharp(self.extent).exact(point)))
     }
 
     fn leaves_unblended(&self, member: &FieldMember, point: [f64; 2], union: f64) -> bool {

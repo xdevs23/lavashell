@@ -7,6 +7,11 @@ use crate::geometry::{
 use crate::path::{FillRule, FlatSegment};
 use std::sync::Arc;
 
+mod field;
+
+pub(crate) use field::FieldResolution;
+pub use field::{ExactMemberArea, FieldShape, LoweredMember, ReachBox};
+
 const CORNER_DIRECTIONS: [((f64, f64), (f64, f64)); 4] = [
     ((-1.0, 0.0), (0.0, -1.0)),
     ((0.0, -1.0), (1.0, 0.0)),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::ExactField;
+use super::{ExactField, narrowed};
 use crate::DrawError;
 use crate::geometry::{AffineTransform, VectorPoint};
 use crate::path::{FlatSegment, PathData, flatten_path};
@@ -84,6 +84,13 @@ impl ContourField {
             outward_segments,
             bounds,
         }
+    }
+
+    pub(super) fn narrowed(&self) -> Result<Self, DrawError> {
+        let segments = (self.outward_segments.iter())
+            .map(|segment| FlatSegment::new(narrowed(segment.start())?, narrowed(segment.end())?))
+            .collect::<Result<_, DrawError>>()?;
+        Ok(Self::of_outward_segments(segments))
     }
 
     #[must_use]

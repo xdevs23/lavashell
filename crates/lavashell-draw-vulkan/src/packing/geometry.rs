@@ -141,6 +141,10 @@ impl Packing<'_> {
                 ],
                 PieceNeeds::regions(ShaderFeature::Edges, 2),
             ),
+            PrimitiveShape::Field(field) => {
+                let packed = self.field(field, drawn)?;
+                ([ShapeKind::Field.code(), packed.at, 0, 0], packed.needs)
+            }
             PrimitiveShape::Path(path) => (
                 [
                     ShapeKind::Path.code(),
@@ -291,6 +295,7 @@ fn instance_quads(
     let hole = match op.shape() {
         PrimitiveShape::Band { inner, .. } => covered_hole(&shape(*inner)),
         PrimitiveShape::RoundedRect(_)
+        | PrimitiveShape::Field(_)
         | PrimitiveShape::Path(_)
         | PrimitiveShape::Shadow { .. }
         | PrimitiveShape::Glyphs(_) => None,

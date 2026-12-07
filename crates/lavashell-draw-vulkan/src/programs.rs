@@ -258,7 +258,6 @@ impl Program {
             &[
                 &draw_source(ShaderGroup::full()),
                 include_str!("shaders/program.wgsl"),
-                include_str!("shaders/fields.wgsl"),
                 reading,
                 body,
             ],

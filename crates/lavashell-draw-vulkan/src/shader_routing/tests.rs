@@ -266,7 +266,7 @@ fn smaller_groups_much_faster() -> Result<CostTable, DeviceTestFailure> {
         let micros = match group {
             MenuGroup::Rects => 100,
             MenuGroup::Curves => 250,
-            MenuGroup::Shadows | MenuGroup::Gradients => 400,
+            MenuGroup::Shadows | MenuGroup::Gradients | MenuGroup::Fields => 400,
             MenuGroup::Clipped => 600,
             MenuGroup::Full => 1000,
         };

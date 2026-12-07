@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ops::{Bound, Range};
 
-pub(crate) const PATH_TILE_PIXELS: f64 = 16.0;
+pub(crate) const PATH_TILE_PIXELS: u32 = 16;
 const PIXELS_GATHERED_BEYOND_A_TILE: f64 = 1.0;
 
 #[derive(Debug, PartialEq)]
@@ -62,14 +62,13 @@ pub(super) fn bin_segments_into_tiles(
 }
 
 fn gather_tile_spans(low: f64, high: f64) -> Vec<Gathered> {
-    let later = std::iter::successors(Some(low + PATH_TILE_PIXELS), |start| {
-        Some(start + PATH_TILE_PIXELS)
-    });
+    let side = f64::from(PATH_TILE_PIXELS);
+    let later = std::iter::successors(Some(low + side), |start| Some(start + side));
     std::iter::once(low)
         .chain(later.take_while(|&start| start < high))
         .map(|start| Gathered {
             low: start - PIXELS_GATHERED_BEYOND_A_TILE,
-            high: start + PATH_TILE_PIXELS + PIXELS_GATHERED_BEYOND_A_TILE,
+            high: start + side + PIXELS_GATHERED_BEYOND_A_TILE,
         })
         .collect()
 }

@@ -3,7 +3,7 @@ use crate::shader_groups::{ShaderFeature, ShaderFeatures, ShaderGroup};
 use lavashell_enum_values::FlagSet;
 use std::fmt;
 
-use ShaderFeature::{Clips, Crossings, Edges, Gradient, Paths, Shadow};
+use ShaderFeature::{Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
 
 struct Slice {
     included: fn(ShaderFeatures) -> bool,
@@ -71,6 +71,14 @@ const SLICES: &[Slice] = &[
         source: include_str!("shaders/shadow.wgsl"),
     },
     Slice {
+        included: |features| features.contains(Fields),
+        source: include_str!("shaders/fields.wgsl"),
+    },
+    Slice {
+        included: |features| features.contains(Fields),
+        source: include_str!("shaders/field_coverage.wgsl"),
+    },
+    Slice {
         included: |features| features.contains(Gradient),
         source: include_str!("shaders/rows.wgsl"),
     },
@@ -120,6 +128,25 @@ const DISPATCHES: &[Dispatch] = &[
         fallback: "return area;",
     },
     Dispatch {
+        included: |features| !features.contains(Fields),
+        signature: "fn fields_over_pixel(shape: vec4<u32>, origin: vec2<f32>, domain: vec4<f32>) \
+                    -> FieldsOverPixel",
+        prologue: &[],
+        arms: &[],
+        fallback: "return FieldsOverPixel(domain, 1.0);",
+    },
+    Dispatch {
+        included: |features| features.contains(Fields),
+        signature: "fn member_region(area: vec4<u32>, outside: bool, origin: vec2<f32>) -> Region",
+        prologue: &[],
+        arms: &[Arm {
+            needs: &[Paths],
+            guard: "area.x == MEMBER_AREA_POLYGON",
+            body: "return path_region(area.y, outside, area.z, origin);",
+        }],
+        fallback: "return convex_region(area.y, outside, origin);",
+    },
+    Dispatch {
         included: |features| !features.contains(Edges),
         signature: "fn covered_area(regions: Regions, domain: vec4<f32>) -> f32",
         prologue: &[],
@@ -151,6 +178,11 @@ const DISPATCHES: &[Dispatch] = &[
                 guard: "shape.x == SHAPE_SHADOW",
                 body: "return select(0u, 1u, shape.w == SHADOW_CUT);",
             },
+            Arm {
+                needs: &[Fields],
+                guard: "shape.x == SHAPE_FIELD",
+                body: "return 1u;",
+            },
         ],
         fallback: "return 0u;",
     },
@@ -173,6 +205,11 @@ const DISPATCHES: &[Dispatch] = &[
                 needs: &[Shadow],
                 guard: "shape.x == SHAPE_SHADOW",
                 body: "return convex_region(shape.y, true, origin);",
+            },
+            Arm {
+                needs: &[Fields],
+                guard: "shape.x == SHAPE_FIELD",
+                body: "return field_region(shape.y, false, origin);",
             },
         ],
         fallback: "return convex_region(shape.y, false, origin);",

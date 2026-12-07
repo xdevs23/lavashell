@@ -4,6 +4,7 @@ use crate::blend::BlendMode;
 use crate::blur::{BlurEdgeMode, BlurPyramidPlan};
 use crate::clip::Clip;
 use crate::color::{WorkingColor, WorkingPixel};
+use crate::field::{FieldArea, UnionField};
 use crate::geometry::{AffineTransform, PixelExtent, PixelRect, RoundedRect};
 use crate::glyph::GlyphRun;
 use crate::image_brush::ImageBrush;
@@ -25,6 +26,7 @@ enum_with_values! {
     pub enum CommandKind {
         FillRoundedRect,
         FillBand,
+        FillField,
         FillPath,
         StrokePath,
         RoundedShadow,
@@ -56,6 +58,11 @@ pub enum PrimitiveCommand {
         inner: RoundedRect,
         paint: Paint,
     },
+    FillField {
+        field: Arc<UnionField>,
+        area: FieldArea,
+        paint: Paint,
+    },
     FillPath {
         path: Arc<PathData>,
         rule: FillRule,
@@ -84,6 +91,7 @@ impl PrimitiveCommand {
         match self {
             Self::FillRoundedRect { .. } => CommandKind::FillRoundedRect,
             Self::FillBand { .. } => CommandKind::FillBand,
+            Self::FillField { .. } => CommandKind::FillField,
             Self::FillPath { .. } => CommandKind::FillPath,
             Self::StrokePath { .. } => CommandKind::StrokePath,
             Self::RoundedShadow(_) => CommandKind::RoundedShadow,
@@ -97,6 +105,11 @@ impl PrimitiveCommand {
         match self {
             Self::FillRoundedRect { shape, .. } => transform.transform_rect_bounds(shape.rect),
             Self::FillBand { outer, .. } => transform.transform_rect_bounds(outer.rect),
+            Self::FillField { field, area, .. } => transform.transform_rect_bounds(
+                field
+                    .extent()
+                    .grown(NonNegativeScalar::new(area.outermost_level().max(0.0))?)?,
+            ),
             Self::FillPath { path, .. } => path.bounds_under(transform),
             Self::StrokePath { path, stroke, .. } => transform.transform_rect_bounds(
                 path.bounds_under(AffineTransform::IDENTITY)?
@@ -536,6 +549,10 @@ impl LeafDraft {
             inner,
             paint,
         });
+    }
+
+    pub fn fill_field(&mut self, field: Arc<UnionField>, area: FieldArea, paint: Paint) {
+        self.push_primitive(PrimitiveCommand::FillField { field, area, paint });
     }
 
     pub fn fill_path(&mut self, path: Arc<PathData>, rule: FillRule, paint: Paint) {

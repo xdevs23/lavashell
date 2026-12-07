@@ -32,19 +32,11 @@ pub(super) fn union_of(
     rest: &[RoundedBox],
     spacing: f64,
 ) -> Result<UnionField, DrawError> {
-    let bounds = |shape: &RoundedBox| {
-        let ([x, y], [width, height]) = (shape.origin(), shape.size());
-        PixelRect::from_origin_size(x, y, width, height)
-    };
-    let extent = (rest.iter()).try_fold(bounds(&first)?, |extent, member| {
-        Ok::<_, DrawError>(extent.union(bounds(member)?))
-    })?;
-    Ok(UnionField::new(
+    UnionField::new(
         FieldMember::Rounded(first),
         rest.iter().copied().map(FieldMember::Rounded).collect(),
         NonNegativeScalar::new(spacing)?,
-        extent,
-    ))
+    )
 }
 
 pub(super) fn traced(union: &UnionField, pixel: f64) -> Result<PathData, DrawError> {
@@ -121,7 +113,7 @@ pub(super) fn scattered_union(seed: u32) -> Result<UnionField, DrawError> {
 }
 
 pub(super) fn mixed_union() -> Result<UnionField, DrawError> {
-    Ok(UnionField::new(
+    UnionField::new(
         FieldMember::Rounded(rounded(0.0, 0.0, 30.0, 20.0, 8.0)?),
         vec![
             FieldMember::Contour(contour(&[[34.0, 2.0], [60.0, 10.0], [36.0, 24.0]])?),
@@ -131,8 +123,7 @@ pub(super) fn mixed_union() -> Result<UnionField, DrawError> {
             },
         ],
         NonNegativeScalar::new(6.0)?,
-        PixelRect::from_origin_size(0.0, 0.0, 60.0, 52.0)?,
-    ))
+    )
 }
 
 pub(super) fn keys(columns: u32, rows: u32, spacing: f64) -> Result<UnionField, DrawError> {
@@ -362,5 +353,26 @@ fn a_box_encloses_a_box_whose_corner_circles_lie_strictly_inside_it() -> Result<
     assert!(frame.encloses(rounded(1.0, 1.0, 38.0, 28.0, 9.0)?));
     assert!(!frame.encloses(rounded(1.0, 1.0, 38.0, 28.0, 2.0)?));
     assert!(!frame.encloses(rounded(30.0, 20.0, 30.0, 20.0, 4.0)?));
+    Ok(())
+}
+
+#[test]
+fn the_extent_of_a_union_is_the_tight_bounds_of_its_members_before_and_after_narrowing()
+-> Result<(), DrawError> {
+    for union in fields_compared()? {
+        for field in [union.narrowed()?, union] {
+            let extent = field.extent();
+            let member_bounds = (field.members())
+                .map(FieldMember::bounds)
+                .collect::<Result<Vec<_>, _>>()?;
+            for bounds in &member_bounds {
+                assert_eq!(extent.union(*bounds), extent, "{bounds:?}");
+            }
+            assert_eq!(
+                member_bounds.into_iter().reduce(PixelRect::union),
+                Some(extent)
+            );
+        }
+    }
     Ok(())
 }

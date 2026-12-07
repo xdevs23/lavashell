@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{CountedValue, VulkanDrawError};
-use crate::packing::PATH_TILE_PIXELS;
-use crate::records::{GradientStopRecord, InstanceRecord, Words, word_index, words_of};
+use crate::packing::{
+    BLENDED_MEMBER_COUNT, FIELD_TILE_LEVELS, FIELD_TILE_PIXELS, PATH_TILE_PIXELS,
+};
+use crate::records::{
+    FieldHeaderRecord, FieldMemberRecord, GradientStopRecord, InstanceRecord, Words, word_index,
+    words_of,
+};
 use crate::shader_codes::{
-    BrushKind, ClipOutlineKind, ExternalFiltering, GradientGeometry, LayerTint, OutputChannels,
-    ShaderCode, ShapeKind, SpaceCoordinates,
+    BrushKind, ClipOutlineKind, ExternalFiltering, FieldAreaKind, FieldMemberKind, FieldNodeKind,
+    GradientGeometry, LayerTint, MemberAreaKind, OutputChannels, ShaderCode, ShapeKind,
+    SpaceCoordinates,
 };
 use lavashell_draw::{
     ACHROMATIC_CHROMA, AtlasFormat, BlendMode, BlurEdgeMode, BlurPyramidPlan, ClipSide,
@@ -125,11 +131,35 @@ fn rows<const COLUMNS: usize>(
     })
 }
 
+fn code(name: &'static str, value: u32) -> WgslConstant {
+    WgslConstant {
+        name: name.to_owned(),
+        value: ConstantValue::Code(value),
+    }
+}
+
+fn word_count(name: &'static str, count: usize) -> Result<WgslConstant, VulkanDrawError> {
+    Ok(code(
+        name,
+        u32::try_from(count).map_err(VulkanDrawError::range(CountedValue::FrameDataWords))?,
+    ))
+}
+
 fn instance_field(name: &'static str, offset: usize) -> Result<WgslConstant, VulkanDrawError> {
     Ok(WgslConstant {
         name: name.to_owned(),
         value: ConstantValue::Code(word_index(offset / size_of::<Words>())?),
     })
+}
+
+fn field_constants() -> Result<[WgslConstant; 5], VulkanDrawError> {
+    Ok([
+        word_count("FIELD_HEADER_WORDS", words_of::<FieldHeaderRecord>())?,
+        word_count("FIELD_MEMBER_WORDS", words_of::<FieldMemberRecord>())?,
+        code("FIELD_TILE_LEVELS", FIELD_TILE_LEVELS),
+        float("FIELD_TILE_PIXELS", f64::from(FIELD_TILE_PIXELS))?,
+        word_count("FIELD_BLENDED_MEMBER_COUNT", BLENDED_MEMBER_COUNT)?,
+    ])
 }
 
 pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
@@ -166,6 +196,11 @@ pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
         .chain(codes::<ExternalFiltering>())
         .chain(codes::<TransferFunction>())
         .chain(codes::<OutputChannels>())
+        .chain(codes::<FieldMemberKind>())
+        .chain(codes::<FieldAreaKind>())
+        .chain(codes::<MemberAreaKind>())
+        .chain(codes::<FieldNodeKind>())
+        .chain(field_constants()?)
         .chain([
             WgslConstant {
                 name: "INSTANCE_WORDS".to_owned(),
@@ -195,7 +230,7 @@ pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
                 name: "REC2020_LUMA".to_owned(),
                 value: ConstantValue::Vector(narrowed("REC2020_LUMA", &REC2020_LUMA)?),
             },
-            float("PATH_TILE_PIXELS", PATH_TILE_PIXELS)?,
+            float("PATH_TILE_PIXELS", f64::from(PATH_TILE_PIXELS))?,
             float("SMOOTH_MIN_QUADRATIC_FACTOR", SMOOTH_MIN_QUADRATIC_FACTOR)?,
             float("ACHROMATIC_CHROMA", ACHROMATIC_CHROMA)?,
             float("UNPREMULTIPLIED_ALPHA_FLOOR", UNPREMULTIPLIED_ALPHA_FLOOR)?,

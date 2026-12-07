@@ -7,6 +7,7 @@ use lavashell_draw::{
 
 pub(crate) fn coverage_of_primitive(op: &PrimitiveOp, shapes: &ShapeArena) -> PixelCoverage {
     let convex = |id, side| CoverageRegion::convex(shapes.shape(id), side);
+    let mut field = None;
     let (regions, density) = match op.shape() {
         PrimitiveShape::RoundedRect(shape) => (vec![convex(*shape, ClipSide::Inside)], None),
         PrimitiveShape::Band { outer, inner } => (
@@ -16,6 +17,10 @@ pub(crate) fn coverage_of_primitive(op: &PrimitiveOp, shapes: &ShapeArena) -> Pi
             ],
             None,
         ),
+        PrimitiveShape::Field(shape) => {
+            field = Some(shape);
+            (Vec::new(), None)
+        }
         PrimitiveShape::Path(path) => (vec![CoverageRegion::path(path, ClipSide::Inside)], None),
         PrimitiveShape::Shadow { caster, params } => {
             let cut = match params.interior() {
@@ -26,7 +31,7 @@ pub(crate) fn coverage_of_primitive(op: &PrimitiveOp, shapes: &ShapeArena) -> Pi
         }
         PrimitiveShape::Glyphs(_) => (Vec::new(), None),
     };
-    PixelCoverage::new(regions, density, op.clip(), op.placement(), shapes)
+    PixelCoverage::new(regions, field, density, op.clip(), op.placement(), shapes)
 }
 
 pub(crate) fn coverage_of_region(
@@ -36,7 +41,7 @@ pub(crate) fn coverage_of_region(
     shapes: &ShapeArena,
 ) -> PixelCoverage {
     let region = CoverageRegion::convex(shape, ClipSide::Inside);
-    PixelCoverage::new(vec![region], None, clip, placement, shapes)
+    PixelCoverage::new(vec![region], None, None, clip, placement, shapes)
 }
 
 pub(crate) fn coverage_of_clip(
@@ -44,7 +49,7 @@ pub(crate) fn coverage_of_clip(
     placement: Placement,
     shapes: &ShapeArena,
 ) -> PixelCoverage {
-    PixelCoverage::new(Vec::new(), None, clip, placement, shapes)
+    PixelCoverage::new(Vec::new(), None, None, clip, placement, shapes)
 }
 
 pub(crate) fn coverage_of_glyph_outline(
@@ -57,7 +62,7 @@ pub(crate) fn coverage_of_glyph_outline(
         PathShape::of_glyph_outline(outline, transform)?.map(|shape| {
             let region = CoverageRegion::path(&shape, ClipSide::Inside);
             let coverage =
-                PixelCoverage::new(vec![region], None, op.clip(), op.placement(), shapes);
+                PixelCoverage::new(vec![region], None, None, op.clip(), op.placement(), shapes);
             (coverage, op.placement().device_rect(shape.bounds()))
         }),
     )

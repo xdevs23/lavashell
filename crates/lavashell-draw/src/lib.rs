@@ -57,8 +57,8 @@ pub use coverage::{
 pub use error::DrawError;
 pub use external_color::{ExternalAlpha, ExternalColor, SampledTransfer};
 pub use field::{
-    ContourField, ExactField, FieldMember, RoundedBox, SMOOTH_MIN_QUADRATIC_FACTOR, UnionField,
-    union_blend_width,
+    ContourField, ExactField, FieldArea, FieldBand, FieldMember, RoundedBox,
+    SMOOTH_MIN_QUADRATIC_FACTOR, UnionField, union_blend_width,
 };
 pub use frame_cache::FrameCache;
 pub use frames_in_flight::FramesInFlight;
@@ -109,8 +109,8 @@ pub use scene::{
 };
 pub use shadow::{RoundedShadow, SHADOW_REACH_SIGMAS, ShadowInterior, ShadowParameters};
 pub use shape::{
-    ClipOutline, ClipStack, DeviceCorner, OutlineClip, PathShape, RoundedRectShape, ShapeArena,
-    ShapeId,
+    ClipOutline, ClipStack, DeviceCorner, ExactMemberArea, FieldShape, LoweredMember, OutlineClip,
+    PathShape, ReachBox, RoundedRectShape, ShapeArena, ShapeId,
 };
 pub use stroke::{Stroke, StrokeCap, StrokeJoin};
 pub use timing::{FrameId, FrameTimings, PassTiming, PassTimings, TimingLabel, UntimedPasses};
