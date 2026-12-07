@@ -46,6 +46,10 @@ impl<R: BufRead> FrameReader<R> {
         }
     }
 
+    pub(crate) fn input_mut(&mut self) -> &mut R {
+        &mut self.input
+    }
+
     fn progress(&self) -> Result<Progress, FrameReadError> {
         let Some((header, header_size)) = Header::decode(&self.frame)? else {
             return Ok(Progress::InHeader);

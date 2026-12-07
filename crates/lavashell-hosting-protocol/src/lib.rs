@@ -15,12 +15,13 @@ mod messages;
 mod non_empty_list;
 mod outbox;
 mod reader;
+mod socket;
 mod version;
 mod wire_format;
 mod writer;
 
 pub use attachments::AttachmentOutOfOrder;
-pub use direction::{GuestToHost, HostToGuest};
+pub use direction::{GuestToHost, HostToGuest, StreamDirection};
 pub use fields::{Fields, FieldsDecodeError};
 pub use frame::Frame;
 pub use hello::{GuestHello, HandshakeError, HelloReader};
@@ -44,6 +45,10 @@ pub use messages::{
 pub use non_empty_list::{ListLengthOutsideBounds, NonEmptyList};
 pub use outbox::GuestOutgoing;
 pub use reader::{FrameReadError, FrameReader};
+pub use socket::{
+    AncillaryUnreadable, AttachedInput, AttachedOutput, AttachedRead, AttachmentsUnmatched,
+    SendProgress, SocketReadError, SocketReader, SocketSendError, SocketWriteError, SocketWriter,
+};
 pub use version::{
     AgreedVersion, PROTOCOL_VERSION, ProtocolVersion, ReversedVersions, SupportedVersions,
     UnsupportedVersion,

@@ -23,6 +23,13 @@ pub enum HostMessage {
 }
 
 impl HostMessage {
+    pub(crate) const MOST_ATTACHMENTS: usize =
+        if SurfaceAnswer::MOST_ATTACHMENTS > Released::MOST_ATTACHMENTS {
+            SurfaceAnswer::MOST_ATTACHMENTS
+        } else {
+            Released::MOST_ATTACHMENTS
+        };
+
     pub fn attachments(&self) -> impl Iterator<Item = AttachmentIndex> + '_ {
         let (answer, released) = match self {
             Self::Surface(answer) => (Some(answer), None),

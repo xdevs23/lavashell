@@ -84,9 +84,17 @@ pub struct Present {
     pub timing: PresentTiming,
 }
 
+impl Present {
+    pub(crate) const MOST_ATTACHMENTS: usize = 1;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Released {
     pub surface: SurfaceId,
     pub buffer: u8,
     pub after: Option<AttachmentIndex>,
+}
+
+impl Released {
+    pub(crate) const MOST_ATTACHMENTS: usize = 1;
 }

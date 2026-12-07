@@ -35,6 +35,8 @@ pub enum HandedSurface {
 }
 
 impl HandedSurface {
+    pub(crate) const MOST_ATTACHMENTS: usize = MOST_HANDED_BUFFERS;
+
     pub(crate) fn attachments(&self) -> impl Iterator<Item = AttachmentIndex> + '_ {
         let buffers = match self {
             Self::Buffers { buffers, .. } => buffers.as_slice(),
@@ -68,6 +70,8 @@ pub struct SurfaceAnswer {
 }
 
 impl SurfaceAnswer {
+    pub(crate) const MOST_ATTACHMENTS: usize = HandedSurface::MOST_ATTACHMENTS;
+
     pub(crate) fn attachments(&self) -> impl Iterator<Item = AttachmentIndex> + '_ {
         let handed = match &self.outcome {
             SurfaceOutcome::Handed(handed) => Some(handed),

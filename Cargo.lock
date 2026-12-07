@@ -3347,6 +3347,7 @@ dependencies = [
  "lavashell-enum-values",
  "lavashell-test-frame-streams",
  "postcard",
+ "rustix",
  "serde",
  "thiserror 2.0.21",
 ]

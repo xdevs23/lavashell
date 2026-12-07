@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+#[path = "../attached_messages/mod.rs"]
+mod attached_messages;
 mod attachment_order;
 #[path = "../fixtures/mod.rs"]
 mod fixtures;
 
+use attached_messages::{handed_buffers, released};
 use fixtures::{facts_in, pointer_move, present_now, pull, request_surface, viewport_of_width};
 use lavashell_core::accessibility::{
     AccessibleNode, AccessibleState, ActionKinds, LiveRegion, Relations, Role,
@@ -22,20 +25,18 @@ use lavashell_core::ui::NodeId;
 use lavashell_core::units::{Dp, NumberError};
 use lavashell_core::view::Cursor;
 use lavashell_hosting_protocol::{
-    AccessibilityChange, AccessibilityHead, AccessibilityRevision, AgreedVersion, AttachmentIndex,
-    BaseNotFinished, FormatModifier, FrameReader, FrameWriteError, FrameWriter, GuestList,
-    GuestMessage, GuestRead, GuestToHost, HandedBuffer, HandedSurface, HandshakeError, HostMessage,
-    HostToGuest, ListFlow, ListLengthOutsideBounds, ListRead, ListRevision, MessageReadError,
-    MessageReader, MessageWriteError, MessageWriter, NonEmptyList, PlaneLayout, Released,
-    SceneElement, SceneHead, SceneRevision, SurfaceAnswer, SurfaceId, SurfaceOutcome,
-    SurfacePlacement, SurfaceRefusal, TextInput, UpdateBase,
+    AccessibilityChange, AccessibilityHead, AccessibilityRevision, AgreedVersion, BaseNotFinished,
+    FrameReader, FrameWriteError, FrameWriter, GuestList, GuestMessage, GuestRead, GuestToHost,
+    HandshakeError, HostMessage, HostToGuest, ListFlow, ListLengthOutsideBounds, ListRead,
+    ListRevision, MessageReadError, MessageReader, MessageWriteError, MessageWriter, SceneElement,
+    SceneHead, SceneRevision, SurfaceAnswer, SurfaceId, SurfaceOutcome, SurfacePlacement,
+    SurfaceRefusal, TextInput, UpdateBase,
 };
 use lavashell_test_frame_streams::{
     GuestSend, GuestStreamError, Interruption, MessagePart, PausingStream, Piece,
     ReceivedGuestRead, ReceivedList, agree_in_memory, encode, receive_guest_reads,
     receive_host_messages, whole_list, write_guest_stream, write_stream,
 };
-use std::num::NonZeroU32;
 use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
@@ -208,39 +209,6 @@ fn one_byte_after_each_pause(sent: &[u8]) -> Vec<Piece> {
         };
         sent.len()
     ]
-}
-
-fn handed_buffers(
-    surface: u64,
-    memory: impl IntoIterator<Item = u64>,
-) -> Result<HostMessage, ListLengthOutsideBounds> {
-    let plane = PlaneLayout {
-        offset: 0,
-        row_stride: NonZeroU32::MIN.saturating_add(2047),
-    };
-    let buffers = (memory.into_iter())
-        .map(|memory| {
-            Ok(HandedBuffer {
-                memory: AttachmentIndex(memory),
-                planes: NonEmptyList::try_new(vec![plane])?,
-            })
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(HostMessage::Surface(SurfaceAnswer {
-        surface: SurfaceId(surface),
-        outcome: SurfaceOutcome::Handed(HandedSurface::Buffers {
-            modifier: FormatModifier(0),
-            buffers: NonEmptyList::try_new(buffers)?,
-        }),
-    }))
-}
-
-fn released(surface: u64, after: Option<u64>) -> HostMessage {
-    HostMessage::Released(Released {
-        surface: SurfaceId(surface),
-        buffer: 0,
-        after: after.map(AttachmentIndex),
-    })
 }
 
 fn host_messages() -> Result<Vec<HostMessage>, TestError> {

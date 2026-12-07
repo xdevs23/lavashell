@@ -215,6 +215,7 @@
           "lavashell-enum-values",
           "lavashell-test-frame-streams",
           "postcard",
+          "rustix",
           "serde",
           "thiserror"
         ]
@@ -613,7 +614,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "engine": "f495b206da90d62119b49ce4ba15640f00278b598933b3b9a1aba2d23da8eeb9"
+      "engine": "5d4db832d14d6bd2b2d68021a6fae96d7b84f1375184d113cb8e3f5cd97401e8"
     }
   },
   "engineLock": {
@@ -627,6 +628,12 @@
         "dependencies": [
           "derive_arbitrary"
         ]
+      },
+      {
+        "name": "bitflags",
+        "version": "2.13.2",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
       },
       {
         "name": "cobs",
@@ -661,9 +668,20 @@
         "checksum": "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
       },
       {
+        "name": "errno",
+        "version": "0.3.14",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb",
+        "dependencies": [
+          "libc",
+          "windows-sys"
+        ]
+      },
+      {
         "name": "lavashell-build-run-activations",
         "version": "0.0.0",
         "dependencies": [
+          "rustix",
           "syn"
         ]
       },
@@ -673,6 +691,7 @@
         "dependencies": [
           "lavashell-test-frame-streams",
           "postcard",
+          "rustix",
           "serde",
           "thiserror"
         ]
@@ -692,8 +711,21 @@
         "name": "lavashell-test-run-activations",
         "version": "0.0.0",
         "dependencies": [
+          "rustix",
           "syn"
         ]
+      },
+      {
+        "name": "libc",
+        "version": "0.2.189",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
+      },
+      {
+        "name": "linux-raw-sys",
+        "version": "0.12.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
       },
       {
         "name": "postcard",
@@ -723,6 +755,19 @@
         "checksum": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
         "dependencies": [
           "proc-macro2"
+        ]
+      },
+      {
+        "name": "rustix",
+        "version": "1.1.6",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa",
+        "dependencies": [
+          "bitflags",
+          "errno",
+          "libc",
+          "linux-raw-sys",
+          "windows-sys"
         ]
       },
       {
@@ -791,11 +836,40 @@
         "version": "1.0.26",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
+      },
+      {
+        "name": "windows-link",
+        "version": "0.2.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+      },
+      {
+        "name": "windows-sys",
+        "version": "0.61.2",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc",
+        "dependencies": [
+          "windows-link"
+        ]
       }
     ]
   },
   "features": {
     "build": {
+      "dependencies": {
+        "rustix-1_1_6": {
+          "package": "rustix",
+          "version": "=1.1.6",
+          "default-features": false,
+          "features": [
+            "alloc",
+            "default",
+            "net",
+            "std",
+            "time"
+          ]
+        }
+      },
       "build-dependencies": {
         "syn-3_0_6": {
           "package": "syn",
@@ -816,6 +890,22 @@
       }
     },
     "test": {
+      "dependencies": {
+        "rustix-1_1_6": {
+          "package": "rustix",
+          "version": "=1.1.6",
+          "default-features": false,
+          "features": [
+            "alloc",
+            "default",
+            "event",
+            "fs",
+            "net",
+            "std",
+            "time"
+          ]
+        }
+      },
       "build-dependencies": {
         "syn-3_0_6": {
           "package": "syn",

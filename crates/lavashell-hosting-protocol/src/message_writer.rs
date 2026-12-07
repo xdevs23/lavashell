@@ -34,6 +34,10 @@ impl<W: Write, Direction> MessageWriter<W, Direction> {
         self.version.version()
     }
 
+    pub(crate) fn frames_mut(&mut self) -> &mut FrameWriter<W> {
+        &mut self.frames
+    }
+
     fn write_head_advancing(
         &mut self,
         advanced: AttachmentSequence,

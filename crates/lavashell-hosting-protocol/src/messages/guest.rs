@@ -27,6 +27,8 @@ pub enum GuestMessage {
 }
 
 impl GuestMessage {
+    pub(crate) const MOST_ATTACHMENTS: usize = Present::MOST_ATTACHMENTS;
+
     pub fn attachments(&self) -> impl Iterator<Item = AttachmentIndex> {
         let ready = match self {
             Self::Present(present) => present.ready,
@@ -66,4 +68,16 @@ pub enum GuestRead {
     Message(GuestMessage),
     Scene(ListRead<SceneHead>),
     Accessibility(ListRead<AccessibilityHead>),
+}
+
+impl GuestRead {
+    pub(crate) const MOST_ATTACHMENTS: usize = GuestMessage::MOST_ATTACHMENTS;
+
+    pub fn attachments(&self) -> impl Iterator<Item = AttachmentIndex> {
+        let message = match self {
+            Self::Message(message) => Some(message),
+            Self::Scene(_) | Self::Accessibility(_) => None,
+        };
+        message.into_iter().flat_map(GuestMessage::attachments)
+    }
 }

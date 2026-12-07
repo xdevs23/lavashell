@@ -34,6 +34,10 @@ impl<W: Write> FrameWriter<W> {
         }
     }
 
+    pub(crate) fn output_mut(&mut self) -> &mut W {
+        &mut self.output
+    }
+
     pub(crate) fn write_end(&mut self) -> Result<(), FrameWriteError> {
         self.payload.clear();
         self.write_payload(FrameKind::End)

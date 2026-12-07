@@ -48,6 +48,10 @@ impl<R: BufRead, Direction> MessageReader<R, Direction> {
         self.version.version()
     }
 
+    pub(crate) fn frames_mut(&mut self) -> &mut FrameReader<R> {
+        &mut self.frames
+    }
+
     fn latch<T>(&mut self, read: Result<T, MessageReadError>) -> Result<T, MessageReadError> {
         if let Err(error) = &read
             && !error.waits_for_input()
