@@ -7,24 +7,14 @@
 }:
 let
   inherit (pkgs) lib;
-  workspaceCrates = import ./workspace-crates.nix { inherit lib root; };
-  lock = import ./cargo-lock.nix { inherit lib root; };
-  toml = import ./cargo-toml.nix { inherit lib; };
-  targets = import ./cargo-targets.nix { inherit lib; };
-  packageDirectories = import ./package-directories.nix { inherit lib root; };
-  packageTests = import ./package-tests.nix { inherit lib workspaceCrates packageDirectories; };
-  projection = import ./projection.nix {
-    inherit
-      lib
-      root
-      projections
-      toml
-      workspaceCrates
-      packageTests
-      lock
-      targets
-      ;
-  };
+  inherit (import ./workspace-projection.nix { inherit lib root projections; })
+    workspaceCrates
+    toml
+    targets
+    packageDirectories
+    packageTests
+    projection
+    ;
   inherit (projection) metadataFor nativeMetadata;
   source = import ./source-tree.nix {
     inherit

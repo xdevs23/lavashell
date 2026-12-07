@@ -6,13 +6,22 @@
 }:
 let
   checkout = /. + root;
+  inherit
+    (import ./workspace-projection.nix {
+      lib = import (nixpkgs + "/lib");
+      root = checkout;
+      projections = /. + projections;
+    })
+    workspaceCrates
+    packageTests
+    projection
+    ;
 in
 {
-  sources = import ./source.nix {
-    pkgs = import nixpkgs { };
-    root = checkout;
-    projections = /. + projections;
-    commits = import ./vendored-commits.nix;
+  sources = {
+    inherit (projection) layerRouteOf seedPlan;
+    inherit (workspaceCrates) packageName nativeNames;
+    inherit packageTests;
   };
   directory = relative: checkout + "/${relative}";
 }
