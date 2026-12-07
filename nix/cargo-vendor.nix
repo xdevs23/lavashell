@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
-{ pkgs, commits }:
+{
+  pkgs,
+  rustPlatform,
+  commits,
+}:
 let
   inherit (pkgs) lib;
   hashes = lib.listToAttrs (map (commit: lib.nameValuePair commit.cargoSource commit.hash) commits);
-  importCargoLock = pkgs.rustPlatform.importCargoLock.override {
+  importCargoLock = rustPlatform.importCargoLock.override {
     fetchgit = arguments: pkgs.fetchgit (arguments // { fetchSubmodules = false; });
   };
 in

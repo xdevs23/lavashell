@@ -5,13 +5,11 @@ let
   pkgs = import input.nixpkgs { };
   root = /. + input.root;
   inherit
-    ((import (/. + input.nix + "/examples-tree.nix") (
-      import (/. + input.nix + "/sources-and-assets.nix") { inherit pkgs root; }
-      // {
-        inherit pkgs root;
-        inherit (pkgs) rustPlatform;
-      }
-    )).examples
+    ((import ./checkout-outputs.nix {
+      nix = /. + input.nix;
+      inherit pkgs root;
+      inherit (pkgs) rustPlatform;
+    }).examples
     )
     reference
     ;

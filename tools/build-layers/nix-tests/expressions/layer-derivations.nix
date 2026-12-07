@@ -18,13 +18,11 @@ let
       original;
   root = /. + input.root;
   tree =
-    (import (/. + input.nix + "/examples-tree.nix") (
-      import (/. + input.nix + "/sources-and-assets.nix") { inherit pkgs root; }
-      // {
-        inherit pkgs root;
-        inherit (original) rustPlatform;
-      }
-    )).examples;
+    (import ./checkout-outputs.nix {
+      nix = /. + input.nix;
+      inherit pkgs root;
+      inherit (original) rustPlatform;
+    }).examples;
   inherit (tree) reference;
   types = import (/. + input.nix + "/types.nix");
   packagedCrates = original.lib.filterAttrs (

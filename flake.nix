@@ -34,7 +34,7 @@
           root
           ;
       };
-      inherit (import ./nix/sources-and-assets.nix { inherit pkgs root; }) sources assets;
+      inherit (import ./nix/sources-and-assets.nix { inherit pkgs rustPlatform root; }) sources assets;
       inherit
         (import ./nix/examples-tree.nix {
           inherit

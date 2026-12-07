@@ -13,12 +13,12 @@ let
   };
   pkgs = packageSets.${input.packageSet};
   inherit (pkgs) lib;
-  sourcesAndAssets = import (/. + input.nix + "/sources-and-assets.nix") { inherit pkgs root; };
   inherit (pkgs) rustPlatform;
-  examples =
-    (import (/. + input.nix + "/examples-tree.nix") (
-      sourcesAndAssets // { inherit pkgs root rustPlatform; }
-    )).examples;
+  checkout = import ./checkout-outputs.nix {
+    nix = /. + input.nix;
+    inherit pkgs rustPlatform root;
+  };
+  inherit (checkout) examples;
   toolchain = import (/. + input.nix + "/aosp-toolchain.nix") {
     inherit pkgs root;
     rustToolchain = _: {
@@ -28,7 +28,7 @@ let
   };
   aosp = import (/. + input.nix + "/aosp.nix") {
     inherit pkgs toolchain root;
-    inherit (sourcesAndAssets) sources assets;
+    inherit (checkout) sources assets;
     inherit (examples) buildLayers;
     aospRoundTrip = examples.packagedCrates.aosp-round-trip;
   };

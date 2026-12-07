@@ -5,16 +5,13 @@ let
   pkgs = import input.nixpkgs { };
   inherit (pkgs) lib;
   root = /. + input.root;
-  sourcesAndAssets = import (/. + input.nix + "/sources-and-assets.nix") { inherit pkgs root; };
-  inherit (sourcesAndAssets) assets;
-  tree =
-    (import (/. + input.nix + "/examples-tree.nix") (
-      sourcesAndAssets
-      // {
-        inherit pkgs root;
-        inherit (pkgs) rustPlatform;
-      }
-    )).examples;
+  checkout = import ./checkout-outputs.nix {
+    nix = /. + input.nix;
+    inherit pkgs root;
+    inherit (pkgs) rustPlatform;
+  };
+  inherit (checkout) assets;
+  tree = checkout.examples;
   devShells = import (/. + input.nix + "/dev-shells.nix") {
     inherit pkgs assets;
     rust = pkgs.rustc;

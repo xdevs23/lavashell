@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 {
   pkgs,
+  rustPlatform,
   root,
   projections,
   commits,
@@ -28,7 +29,7 @@ let
   };
   inherit (workspaceCrates) nativeDirectory;
   types = import ./types.nix;
-  vendor = import ./cargo-vendor.nix { inherit pkgs commits; };
+  vendor = import ./cargo-vendor.nix { inherit pkgs rustPlatform commits; };
   withCargoDeps = projected: projected // { cargoDeps = vendor projected.lockFile; };
   inherit (workspaceCrates) memoizePerMember;
   project = memoizePerMember (directory: withCargoDeps (projection.project directory));
