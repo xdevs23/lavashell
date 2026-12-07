@@ -241,6 +241,8 @@ mod field_lines;
 mod first_composition;
 #[path = "tests/icons.rs"]
 mod icons;
+#[path = "tests/images.rs"]
+mod images;
 #[path = "tests/invalid_values.rs"]
 mod invalid_values;
 #[path = "tests/material_group.rs"]

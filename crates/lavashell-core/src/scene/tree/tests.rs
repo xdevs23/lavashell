@@ -310,9 +310,12 @@ fn snapshots_share_the_nodes_that_the_tree_did_not_change_between_them() -> Test
     };
     tree.apply_change(SceneTree::ROOT, replaced)?;
     let after = tree.snapshot();
-    let packets = |snapshot: &SceneSnapshot| -> Vec<*const Packet> {
+    let packets = |snapshot: &SceneSnapshot| -> Vec<Option<*const Packet>> {
         (snapshot.at(Duration::ZERO).paint_order().leaves())
-            .map(|leaf| std::ptr::from_ref(leaf.packet))
+            .map(|leaf| match leaf.content {
+                LeafContent::Packet(packet) => Some(std::ptr::from_ref(packet)),
+                LeafContent::Image(_) | LeafContent::Stream(_) => None,
+            })
             .collect()
     };
     let shared: Vec<bool> = (packets(&before).into_iter())

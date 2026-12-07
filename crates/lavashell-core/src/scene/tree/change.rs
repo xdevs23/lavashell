@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    Content, Namespace, NamespaceId, Node, NodeKey, SceneNodeId, SceneTree, Slot, StoredKind,
-    StoredNode,
+    Content, Namespace, NamespaceId, Node, NodeKey, SceneNodeId, SceneTree, SharedScope, Slot,
+    StoredKind, StoredNode,
 };
 use crate::retained::UnbalancedRestore;
 use crate::scene::Affine;
@@ -41,6 +41,7 @@ pub enum SlotChange {
     Transform(Slot<Affine>),
     Opacity(Slot<f64>),
     Clip(Option<Slot<RoundedRect>>),
+    Scope(Option<SharedScope>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -200,7 +201,7 @@ impl SceneTree {
         };
         let shown = match old {
             Content::Graft(shown) => Some(*shown),
-            Content::Packet(_) => None,
+            Content::Packet(_) | Content::Image(_) | Content::Stream(_) => None,
         };
         if let Content::Graft(target) = content {
             self.check_graft(key, target)?;
@@ -232,6 +233,7 @@ impl SceneTree {
             SlotChange::Transform(transform) => group.transform = transform,
             SlotChange::Opacity(opacity) => group.opacity = opacity,
             SlotChange::Clip(clip) => group.clip = clip,
+            SlotChange::Scope(scope) => group.scope = scope,
         }
         let key = NodeKey::new(namespace, id);
         if group.moves() {

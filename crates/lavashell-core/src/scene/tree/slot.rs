@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Namespaces, NodeKey, Presence, PresenceMap};
+use super::{Namespaces, NodeKey, Presence, PresenceMap, SharedScope};
 use crate::animation::{Animatable, Playing};
 use crate::geometry::{Axis, Point};
 use crate::scene::{Affine, fade_of_opacity};
@@ -173,6 +173,7 @@ pub struct Group {
     pub transform: Slot<Affine>,
     pub opacity: Slot<f64>,
     pub clip: Option<Slot<RoundedRect>>,
+    pub scope: Option<SharedScope>,
 }
 
 impl Default for Group {
@@ -188,14 +189,7 @@ impl Group {
             transform: self.transform.at(now),
             opacity: self.opacity.at(now),
             clip: self.clip.as_ref().map(|clip| clip.at(now)),
-        }
-    }
-
-    pub(crate) fn end(&self) -> GroupValues {
-        GroupValues {
-            transform: self.transform.end(),
-            opacity: self.opacity.end(),
-            clip: self.clip.as_ref().map(Slot::end),
+            scope: self.scope.clone(),
         }
     }
 
@@ -218,16 +212,17 @@ impl Group {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GroupValues {
     pub transform: Affine,
     pub opacity: f64,
     pub clip: Option<RoundedRect>,
+    pub scope: Option<SharedScope>,
 }
 
 impl GroupValues {
     #[must_use]
-    pub fn fade(self) -> Option<f64> {
+    pub fn fade(&self) -> Option<f64> {
         fade_of_opacity(self.opacity)
     }
 }
@@ -238,6 +233,7 @@ impl Default for GroupValues {
             transform: Affine::IDENTITY,
             opacity: 1.0,
             clip: None,
+            scope: None,
         }
     }
 }
@@ -248,6 +244,7 @@ impl From<GroupValues> for Group {
             transform: Slot::Value(values.transform),
             opacity: Slot::Value(values.opacity),
             clip: values.clip.map(Slot::Value),
+            scope: values.scope,
         }
     }
 }

@@ -3,9 +3,11 @@ use super::*;
 use crate::test_foreign::IMPORTED_COLOR;
 use lavashell_core::gradient::{Gradient, GradientKind};
 use lavashell_core::prelude::Point;
-use lavashell_core::prelude::{PixelSize, StreamId, StreamImage};
+use lavashell_core::prelude::{ImageFit, PixelSize, StreamId, StreamImage};
+use lavashell_core::scene::tree::{Content, Packet, StreamLeaf};
 use lavashell_draw::PixelExtent;
 use lavashell_renderer::DrawFailure;
+use lavashell_test_fixtures::tree_of_leaves;
 
 struct UnimportedStream {
     frames: StreamFrames,
@@ -46,7 +48,7 @@ const UNIMPORTED_FRAME: PixelSize = PixelSize {
     height: 4,
 };
 
-fn unimported_stream_image() -> Result<(StreamFrames, DrawCommand), TestError> {
+fn unimported_stream_image() -> Result<(StreamFrames, Content), TestError> {
     let image = StreamImage {
         stream: StreamId::default(),
         generation: 1,
@@ -56,12 +58,8 @@ fn unimported_stream_image() -> Result<(StreamFrames, DrawCommand), TestError> {
     let mut frames = StreamFrames::default();
     let _bound_without_an_import = frames.bind(&image, crop, IMPORTED_COLOR);
     let area = Rect::new(Dp::new(2.0), Dp::new(2.0), Dp::new(4.0), Dp::new(4.0));
-    let drawn = DrawCommand::StreamImage {
-        image,
-        destination: area,
-        frame: Rect::from_size(area.size()),
-    };
-    Ok((frames, drawn))
+    let drawn = StreamLeaf::fitted(image, area, ImageFit::Stretch, area.size());
+    Ok((frames, Content::Stream(drawn)))
 }
 
 fn stopless_fill(viewport: Viewport) -> DrawCommand {
@@ -129,7 +127,8 @@ fn a_failed_frame_leaves_the_draws_left_out_of_it_to_no_later_frame() -> Result<
         control: NoControl,
     })?;
     let surface_state = SurfaceState::default();
-    let failing = tree_with_leaf([stopless_fill(viewport()), unimported])?.snapshot();
+    let stopless = Content::Packet(Packet::new(Arc::from([stopless_fill(viewport())]))?);
+    let failing = tree_of_leaves([stopless, unimported])?.snapshot();
     let white = Brush::Solid(Color::WHITE);
     let drawable = DrawCommand::Fill {
         shape: Rect::from_size(viewport().size).into(),

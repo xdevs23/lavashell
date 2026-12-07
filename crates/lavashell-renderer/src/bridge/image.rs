@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::framing::{VisiblePart, visible_part};
 use super::{BridgeError, Recording};
-use lavashell_core::prelude::{Image, Rect};
+use lavashell_core::scene::tree::ImageLeaf;
 use lavashell_draw::{ImageBrush, ImageSampling, ImageSource, LeafDraft};
 
 pub(super) fn record(
     recording: &Recording<'_>,
-    image: &Image,
-    destination: Rect,
-    frame: Rect,
+    image: &ImageLeaf,
     leaf: &mut LeafDraft,
 ) -> Result<(), BridgeError> {
-    let Some(visible) = visible_part(destination, frame, image.dimensions())? else {
+    let decoded = image.image();
+    let Some(visible) = visible_part(image.destination(), image.frame(), decoded.dimensions())?
+    else {
         return Ok(());
     };
     leaf.draw_image(ImageBrush {
         image: ImageSource::Decoded {
-            image: recording.images().handle_of(image)?,
+            image: recording.images().handle_of(decoded)?,
             sampling: sampling_for(&visible, recording.local_pixel_size()),
         },
         source: visible.source,

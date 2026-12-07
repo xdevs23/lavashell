@@ -20,6 +20,7 @@ pub enum ChangeField {
     Transform,
     Opacity,
     Clip,
+    Scope,
 }
 
 impl Change {
@@ -32,7 +33,9 @@ impl Change {
                     field: ChangeField::Content,
                 };
                 match content {
-                    Content::Packet(_) => ChangeEffect::Overwrites(key),
+                    Content::Packet(_) | Content::Image(_) | Content::Stream(_) => {
+                        ChangeEffect::Overwrites(key)
+                    }
                     Content::Graft(_) => ChangeEffect::Fences(key),
                 }
             }
@@ -51,6 +54,7 @@ impl SlotChange {
             Self::Transform(_) => ChangeField::Transform,
             Self::Opacity(_) => ChangeField::Opacity,
             Self::Clip(_) => ChangeField::Clip,
+            Self::Scope(_) => ChangeField::Scope,
         }
     }
 }

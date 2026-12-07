@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{DrawCommand, Extent, Rect};
-use crate::effects::{BlendMode, blur_reach};
+use crate::effects::{BlendMode, effect_layer_spread};
 use crate::output::finest_step;
 use crate::scene::{Affine, Brush, SaveStackChange, path_points};
 use crate::shape::{Corners, Shape};
@@ -35,11 +35,8 @@ impl Scope {
         match command {
             DrawCommand::Transform(affine) => self.transform = self.transform.then(*affine),
             DrawCommand::EffectLayer { blur, filter, .. } => {
-                let spread = blur.get() * blur_reach(finest_step())
-                    + filter
-                        .as_ref()
-                        .map_or(Dp::ZERO, |filter| filter.outset.get());
-                self.reach += spread * self.transform.stretch();
+                self.reach +=
+                    effect_layer_spread(*blur, filter.as_ref()) * self.transform.stretch();
             }
             _ => {}
         }
@@ -164,9 +161,6 @@ fn painted(command: &DrawCommand, transform: Affine, reach: Dp) -> Option<Painte
         DrawCommand::Text { rect, .. } | DrawCommand::PrivateText { rect, .. } => {
             Painted::output(*rect)
         }
-        DrawCommand::Image { destination, .. } | DrawCommand::StreamImage { destination, .. } => {
-            Painted::output(*destination)
-        }
         DrawCommand::Circle { center, radius, .. } => Painted::output(Rect::new(
             center.x - *radius,
             center.y - *radius,
@@ -206,10 +200,9 @@ fn opaque_rectangle(command: &DrawCommand) -> Option<Rect> {
 mod tests {
     use super::*;
     use crate::effects::{
-        Backdrop, BorderPlacement, Glass, ShaderFill, ShaderFillId, Shadow, Stroke,
+        Backdrop, BorderPlacement, Glass, ShaderFill, ShaderFillId, Shadow, Stroke, blur_reach,
     };
-    use crate::geometry::{Color, PixelSize, Point};
-    use crate::image::{StreamId, StreamImage};
+    use crate::geometry::{Color, Point};
     use crate::protected_text::ProtectedText;
     use crate::scene::TextStyle;
     use crate::shape::{RoundedRect, Shape};
@@ -234,24 +227,6 @@ mod tests {
         assert!(!revealed.cacheable);
         let plain = Footprint::analyze(&[text(bounds)])?;
         assert!(plain.cacheable);
-        Ok(())
-    }
-
-    #[test]
-    fn packets_with_a_stream_image_paint_its_destination_and_are_never_cached() -> TestResult {
-        let destination = Rect::new(10.dp(), 5.dp(), 60.dp(), 30.dp());
-        let stream = DrawCommand::StreamImage {
-            image: StreamImage {
-                stream: StreamId::default(),
-                generation: 1,
-                size: PixelSize::new(120, 60),
-            },
-            destination,
-            frame: Rect::from_size(destination.size()),
-        };
-        let footprint = Footprint::analyze(&[stream])?;
-        assert!(!footprint.cacheable);
-        assert!(covers(footprint.output, destination));
         Ok(())
     }
 

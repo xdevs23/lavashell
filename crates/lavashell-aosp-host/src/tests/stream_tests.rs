@@ -12,6 +12,7 @@ use super::warnings;
 use crate::surface_stream::StreamFormat;
 use crate::{BufferSizes, BufferSizesError};
 use lavashell_core::prelude::*;
+use lavashell_core::scene::tree::{Content, StreamLeaf};
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{FrameOutcome, StreamTask};
 use lavashell_renderer::text::TextConfiguration;
@@ -19,7 +20,7 @@ use lavashell_renderer::{
     FrameDevice, FrameRequest, Latch, Painter, Stream, StreamBackend, SystemFonts,
     create_unregistered_fonts,
 };
-use lavashell_test_fixtures::{issued_surface_id, tree_with_leaf};
+use lavashell_test_fixtures::{issued_surface_id, tree_of_leaves};
 use lavashell_test_platform::registered_store;
 use std::sync::Arc;
 
@@ -147,7 +148,7 @@ impl Display {
     }
 
     fn render(&mut self, image: &StreamImage) -> Result<FrameOutcome, TestError> {
-        let (frame, streams) = self.draw(&tree_with_leaf(whole_surface(image.clone()))?);
+        let (frame, streams) = self.draw(&tree_of_leaves(whole_surface(image.clone()))?);
         let outcome = frame?;
         streams?;
         Ok(outcome)
@@ -179,13 +180,14 @@ fn producer(stream: &SurfaceStream) -> Result<Producer, TestError> {
     Producer::of(stream.native_window())
 }
 
-fn whole_surface(image: StreamImage) -> [DrawCommand; 1] {
+fn whole_surface(image: StreamImage) -> [Content; 1] {
     let whole = Rect::new(0.dp(), 0.dp(), SIDE.dp(), SIDE.dp());
-    [DrawCommand::StreamImage {
+    [Content::Stream(StreamLeaf::fitted(
         image,
-        destination: whole,
-        frame: whole,
-    }]
+        whole,
+        ImageFit::Stretch,
+        whole.size(),
+    ))]
 }
 
 #[test]

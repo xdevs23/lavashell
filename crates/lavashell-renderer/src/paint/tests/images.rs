@@ -2,12 +2,13 @@
 use super::*;
 use crate::DrawFailure;
 use crate::test_surfaces::TestSurface;
+use lavashell_core::scene::tree::{ImageLeaf, StreamLeaf};
 use lavashell_draw::{
-    ImageBrush, ImageHandle, ImageId, ImageSampling, ImageSource, LARGEST_FRAMEBUFFER_PX,
-    PixelRect, WorkingColor, WorkingImage,
+    ColorPrimaries, ExternalAlpha, ExternalColor, ImageBrush, ImageHandle, ImageId, ImageSampling,
+    ImageSource, LARGEST_FRAMEBUFFER_PX, PixelRect, SampledTransfer, WorkingColor, WorkingImage,
 };
 use lavashell_draw_image::{EncodedImage, LargestImage};
-use lavashell_test_draw_reference::{PngWriteError, encode_png};
+use lavashell_test_draw_reference::{ExternalPixels, PngWriteError, SampledImage, encode_png};
 
 const SIDE: u32 = 72;
 const BLUE: [u8; 3] = [48, 96, 144];
@@ -63,10 +64,19 @@ fn decoded_pattern(png: Arc<[u8]>, width: u32, height: u32) -> Result<EncodedPat
     })
 }
 
+fn side() -> Size {
+    Size::new(Dp::new(f64::from(SIDE)), Dp::new(f64::from(SIDE)))
+}
+
+fn image_leaf(id: u64, image: &Image, destination: Rect, fit: ImageFit) -> Change {
+    let leaf = ImageLeaf::fitted(image.clone(), destination, fit, side());
+    insert(id, None, 0, Node::Leaf(Content::Image(leaf)))
+}
+
 fn screen_showing(image: &Image, destination: Rect, fit: ImageFit) -> Result<Screen, TestError> {
-    let image = image.clone();
-    Screen::new(SIDE, SIDE, Affine::IDENTITY)?
-        .drawn(move |drawing| drawing.image(&image, destination, fit))
+    let mut screen = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
+    screen.paint_all(&tree([image_leaf(1, image, destination, fit)])?)?;
+    Ok(screen)
 }
 
 fn decoded_source(
@@ -205,20 +215,22 @@ fn an_image_cropped_between_pixels_on_a_cached_card_is_the_image_drawn_directly(
 -> Result<(), EncodedFixtureError> {
     let pattern = pattern(70, 50)?;
     let fit = ImageFit::Cover(ImagePlacement::at(Anchor::Top).offset(0.vw(), 10.vh()));
-    let size = Size::new(Dp::new(f64::from(SIDE)), Dp::new(f64::from(SIDE)));
-    let image = pattern.image.clone();
-    let card = drawn_commands(size, move |drawing| {
-        drawing.fill(Rect::from_size(size), Color::rgb(0x0018_2030));
-        drawing.image(&image, rect(8.0, 8.0, 48.0, 48.0), fit);
-    })?;
-    let scene = tree([leaf(1, None, card)?])?;
+    let card = fill(Rect::from_size(side()), Color::rgb(0x0018_2030));
+    let scene = tree([
+        image_leaf(2, &pattern.image, rect(8.0, 8.0, 48.0, 48.0), fit),
+        leaf(1, None, vec![card])?,
+    ])?;
     let mut direct = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
     direct.paint_all(&scene)?;
     let mut cached = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
-    for _ in 0..3 {
+    let frames: u64 = 3;
+    for _ in 0..frames {
         cached.paint_all(&scene)?;
     }
-    assert!(cached.painter.render_stats().cache_hits > 0);
+    let stats = cached.painter.render_stats();
+    let image_and_card: u64 = 2;
+    assert_eq!(stats.cache_misses, image_and_card);
+    assert_eq!(stats.cache_hits, image_and_card * (frames - 1));
     assert_eq!(cached.pixels(), direct.pixels());
     Ok(())
 }
@@ -230,9 +242,15 @@ fn a_detached_stream_records_that_it_is_unbound_and_draws_nothing() -> Result<()
         generation: 1,
         size: TestSurface::new(8, 8).pixel_size(),
     };
-    let screen = Screen::new(SIDE, SIDE, Affine::IDENTITY)?.drawn(move |drawing| {
-        drawing.stream_image(&detached, rect(8.0, 8.0, 48.0, 48.0), ImageFit::cover());
-    })?;
+    let destination = rect(8.0, 8.0, 48.0, 48.0);
+    let stream = StreamLeaf::fitted(detached, destination, ImageFit::cover(), side());
+    let mut screen = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
+    screen.paint_all(&tree([insert(
+        1,
+        None,
+        0,
+        Node::Leaf(Content::Stream(stream)),
+    )])?)?;
     assert_eq!(
         screen
             .painter
@@ -241,6 +259,51 @@ fn a_detached_stream_records_that_it_is_unbound_and_draws_nothing() -> Result<()
         1
     );
     assert_opaque_inside(&screen, None);
+    Ok(())
+}
+
+#[test]
+fn a_bound_stream_paints_its_destination_and_is_never_cached() -> Result<(), TestError> {
+    let frame = TestSurface::new(8, 8);
+    let image = StreamImage {
+        stream: StreamId::default(),
+        generation: 1,
+        size: frame.pixel_size(),
+    };
+    let extent = PixelExtent::new(frame.pixel_size().width, frame.pixel_size().height)?;
+    let [red, green, blue] = BLUE;
+    let colour = WorkingColor::from_srgb_u8(red, green, blue, 255).to_premultiplied();
+    let texel = [
+        f64::from(red) / 255.0,
+        f64::from(green) / 255.0,
+        f64::from(blue) / 255.0,
+        1.0,
+    ];
+    let sampled = SampledImage::filled(extent, texel);
+    let mut screen = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
+    let premultiplied_srgb = ExternalColor {
+        primaries: ColorPrimaries::Srgb,
+        alpha: ExternalAlpha::Premultiplied,
+        transfer: SampledTransfer::Srgb,
+    };
+    let bound = screen
+        .streams
+        .bind(&image, extent.pixel_range(), premultiplied_srgb);
+    *screen.target.external_mut() = ExternalPixels::from_iter([(bound, Arc::new(sampled))]);
+    let destination = rect(8.0, 8.0, 48.0, 48.0);
+    let stream = StreamLeaf::fitted(image, destination, ImageFit::Stretch, side());
+    let scene = tree([insert(1, None, 0, Node::Leaf(Content::Stream(stream)))])?;
+    let frames: u64 = 3;
+    for _ in 0..frames {
+        screen.paint_all(&scene)?;
+    }
+    assert_eq!(screen.painter.take_draw_failures().total(), 0);
+    assert_opaque_inside(&screen, Some(destination));
+    assert_near(screen.pixel(32, 32), colour);
+    let stats = screen.painter.render_stats();
+    assert_eq!(stats.cache_hits, 0);
+    assert_eq!(stats.cache_misses, 0);
+    assert_eq!(stats.uncached_leaves, frames);
     Ok(())
 }
 
@@ -362,12 +425,12 @@ fn a_pixel_image_keeps_its_decoded_pixels_across_frames_that_draw_it() -> Result
         TestSurface::new(2, 2).pixel_size(),
         PixelFormat::StraightSrgbRgba8,
     )?;
-    let size = Size::new(Dp::new(f64::from(SIDE)), Dp::new(f64::from(SIDE)));
-    let drawn_image = image.clone();
-    let commands = drawn_commands(size, move |drawing| {
-        drawing.image(&drawn_image, rect(8.0, 8.0, 48.0, 48.0), ImageFit::Stretch);
-    })?;
-    let scene = tree([leaf(1, None, commands)?])?;
+    let scene = tree([image_leaf(
+        1,
+        &image,
+        rect(8.0, 8.0, 48.0, 48.0),
+        ImageFit::Stretch,
+    )])?;
     let mut screen = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
     let mut decoded_in_each_frame = Vec::<ImageId>::new();
     for _ in 0..3 {

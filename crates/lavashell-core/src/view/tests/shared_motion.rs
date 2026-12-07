@@ -9,7 +9,6 @@ use crate::scene::{DrawCommand, Transform};
 use crate::shape::{Shape, UnionMember};
 use crate::units::ScaleFactor;
 use crate::view::test_scene::replay;
-use lavashell_enum_values::enum_with_values;
 use std::time::Duration;
 
 pub(super) const MOMENTS: [u64; 5] = [0, 250, 500, 750, 1000];
@@ -170,21 +169,21 @@ fn a_press_in_a_scaling_shared_node_of_a_reused_component_places_the_caret_like_
     Ok(())
 }
 
-enum_with_values! {
-    #[derive(Clone, Copy, Debug)]
-    enum Leaving {
-        Island,
-        InsideABlur,
-    }
+const EXIT_MS: u64 = 1000;
 
-    const ALL;
+const WHILE_EXITING: [u64; 4] = [0, 250, 500, 750];
+
+#[derive(Clone, Copy, Debug)]
+enum Leaving {
+    Island,
+    InsideABlur,
 }
 
 fn leaving_card(ui: &mut Ui, leaving: Leaving, shown: &State<bool>) {
     if !shown.get() {
         return;
     }
-    let transition = Transition::new(linear(1000)).exit(Presence::fade());
+    let transition = Transition::new(linear(EXIT_MS)).exit(Presence::fade());
     let card = Modifier::new()
         .background(Color::WHITE)
         .transition(transition);
@@ -210,10 +209,21 @@ fn leaving_node(ui: &mut Ui, leaving: Leaving, shown: &State<bool>) {
     }
 }
 
-fn frames_requested_while_leaving(
-    leaving: Leaving,
-    boundary: Boundary,
-) -> Result<Vec<bool>, TestError> {
+struct LeavingFrames {
+    requested: Vec<bool>,
+    opacities: Vec<f64>,
+}
+
+fn painted_opacity(scene: &Scene) -> f64 {
+    (scene.commands().iter())
+        .filter_map(|command| match command {
+            DrawCommand::Opacity(opacity) => Some(*opacity),
+            _ => None,
+        })
+        .product()
+}
+
+fn shown_while_leaving(leaving: Leaving, boundary: Boundary) -> Result<LeavingFrames, TestError> {
     let visible = State::new(true);
     let kept = visible.clone();
     let mut view = View::new(crate::platform::fixture::facts(), move |ui| {
@@ -223,30 +233,56 @@ fn frames_requested_while_leaving(
     let mut scene = Scene::default();
     at(&mut scene, &mut view, 0)?;
     visible.set(false);
-    let mut requested = Vec::new();
-    for ms in [0, 250, 500, 750] {
+    let mut frames = LeavingFrames {
+        requested: Vec::new(),
+        opacities: Vec::new(),
+    };
+    for ms in WHILE_EXITING {
         at(&mut scene, &mut view, ms)?;
         let fills = painted_fills(&scene.commands())?;
         assert_eq!(fills.len(), 1, "{leaving:?} in {boundary:?} at {ms} ms");
-        requested.push(view.needs_visual_frame());
+        frames.requested.push(view.needs_visual_frame());
+        frames.opacities.push(painted_opacity(&scene));
     }
-    at(&mut scene, &mut view, 1000)?;
-    at(&mut scene, &mut view, 1000)?;
-    requested.push(view.needs_visual_frame());
-    Ok(requested)
+    at(&mut scene, &mut view, EXIT_MS)?;
+    at(&mut scene, &mut view, EXIT_MS)?;
+    frames.requested.push(view.needs_visual_frame());
+    Ok(frames)
+}
+
+fn linear_fade_while_exiting() -> [f64; 4] {
+    let exit = Duration::from_millis(EXIT_MS);
+    WHILE_EXITING.map(|ms| 1.0 - Duration::from_millis(ms).div_duration_f64(exit))
 }
 
 #[test]
 fn a_leaving_shared_node_painted_every_frame_requests_frames_until_its_exit_ends() -> TestResult {
-    for leaving in Leaving::ALL {
-        for boundary in Boundary::ALL {
-            let requested = frames_requested_while_leaving(leaving, boundary)?;
-            assert_eq!(
-                requested,
-                [true, true, true, true, false],
-                "{leaving:?} in {boundary:?}"
-            );
-        }
+    for boundary in Boundary::ALL {
+        let frames = shown_while_leaving(Leaving::Island, boundary)?;
+        assert_eq!(
+            frames.requested,
+            [true, true, true, true, false],
+            "{boundary:?}"
+        );
+        assert_eq!(
+            frames.opacities,
+            linear_fade_while_exiting(),
+            "{boundary:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_leaving_shared_node_inside_a_blur_plays_its_exit_in_its_slot() -> TestResult {
+    for boundary in Boundary::ALL {
+        let frames = shown_while_leaving(Leaving::InsideABlur, boundary)?;
+        assert_eq!(frames.requested, [false; 5], "{boundary:?}");
+        assert_eq!(
+            frames.opacities,
+            linear_fade_while_exiting(),
+            "{boundary:?}"
+        );
     }
     Ok(())
 }

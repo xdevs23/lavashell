@@ -3,9 +3,9 @@ use super::test_changes::{create_namespace, fill, square, white_fill};
 use super::*;
 use crate::animation::{MotionSpec, Playing, Program, Timing, Vector};
 use crate::geometry::{Axis, PixelSize};
-use crate::image::{Image, StreamId, StreamImage};
-use crate::test_error::TestResult;
-use crate::units::{Dp, DpExt};
+use crate::image::{Image, ImageFit, StreamId, StreamImage};
+use crate::test_error::{TestError, TestResult};
+use crate::units::{Dp, DpExt, NonNegativeDp};
 use std::time::Duration;
 
 fn read<T: serde::de::DeserializeOwned>(
@@ -47,6 +47,14 @@ fn changes_read_back_one_at_a_time_as_the_same_changes() -> TestResult {
         transform: Slot::Motion(Box::new(scroll)),
         opacity: Slot::Value(0.5),
         clip: None,
+        scope: Some(
+            GroupScope::Effect {
+                bounds: square(),
+                blur: NonNegativeDp::try_new(2.dp())?,
+                filter: None,
+            }
+            .into(),
+        ),
     };
     let leaf = fill(square());
     let changes = [
@@ -70,6 +78,10 @@ fn changes_read_back_one_at_a_time_as_the_same_changes() -> TestResult {
             id: SceneNodeId(1),
             slot: SlotChange::Opacity(group.opacity.clone()),
         },
+        Change::SetSlot {
+            id: SceneNodeId(1),
+            slot: SlotChange::Scope(group.scope.clone()),
+        },
     ];
     let mut tree = SceneTree::default();
     for change in &changes {
@@ -77,9 +89,12 @@ fn changes_read_back_one_at_a_time_as_the_same_changes() -> TestResult {
     }
     let key = |node| NodeKey::new(SceneTree::ROOT, SceneNodeId(node));
     assert!(tree.group(key(1)) == Some(&group));
+    let Some(Content::Packet(packet)) = tree.content(key(2)) else {
+        return Err(TestError::Absent("the packet of the leaf"));
+    };
     assert_eq!(
-        tree.packet(key(2)).map(Packet::commands),
-        Some(&Arc::<[DrawCommand]>::from([white_fill(square())]))
+        packet.commands(),
+        &Arc::<[DrawCommand]>::from([white_fill(square())])
     );
     Ok(())
 }
@@ -115,25 +130,33 @@ fn a_graft_is_not_written() {
 }
 
 #[test]
-fn a_scene_with_an_image_or_a_stream_frame_is_not_written() -> TestResult {
+fn an_image_or_a_stream_leaf_is_not_written() {
     let bounds = Rect::new(0.dp(), 0.dp(), 4.dp(), 4.dp());
-    let image = DrawCommand::Image {
-        image: Image::encoded([0_u8; 4], 1, 1),
-        destination: bounds,
-        frame: bounds,
+    let viewport = bounds.size();
+    let image = Image::encoded([0_u8; 4], 1, 1);
+    let frame = StreamImage {
+        stream: StreamId::default(),
+        generation: 1,
+        size: PixelSize::new(4, 4),
     };
-    let frame = DrawCommand::StreamImage {
-        image: StreamImage {
-            stream: StreamId::default(),
-            generation: 1,
-            size: PixelSize::new(4, 4),
-        },
-        destination: bounds,
-        frame: bounds,
-    };
-    for command in [image, frame] {
-        let packet = Packet::new(Arc::from([white_fill(square()), command]))?;
-        assert!(postcard::to_allocvec(&packet).is_err());
+    for content in [
+        Content::Image(ImageLeaf::fitted(
+            image,
+            bounds,
+            ImageFit::Stretch,
+            viewport,
+        )),
+        Content::Stream(StreamLeaf::fitted(
+            frame,
+            bounds,
+            ImageFit::Stretch,
+            viewport,
+        )),
+    ] {
+        let change = Change::SetContent {
+            id: SceneNodeId(1),
+            content,
+        };
+        assert!(postcard::to_allocvec(&change).is_err());
     }
-    Ok(())
 }

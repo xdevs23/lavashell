@@ -28,8 +28,8 @@ pub(crate) use node::Memory;
 pub use node::{
     AccessibilityHandler, Action, ActivateAction, Activation, Align, Arrangement, ContentSizes,
     ContentSizesAction, ContextAction, ContextRequest, FieldContent, Flow, IconOptions, IconSize,
-    Identity, InputModifiers, KeyAction, Lines, MeasureAction, Node, NodeId, NodeKind, Overflow,
-    ScrollAction, SemanticsProvider, SharedKey, TextChange, TextFieldOptions, Tooltip,
+    Identity, InputModifiers, KeyAction, Lines, MeasureAction, Node, NodeId, NodeImage, NodeKind,
+    Overflow, ScrollAction, SemanticsProvider, SharedKey, TextChange, TextFieldOptions, Tooltip,
     TypedTextAction, ViewId, Weight,
 };
 pub use pointer::{
@@ -43,6 +43,7 @@ pub use view_tag::{NodeTag, ViewTag};
 use crate::animation::{Animation, Motion};
 use crate::focus_request::FocusRequests;
 use crate::geometry::{Size, VIEWPORT, Viewport};
+use crate::image::{Image, ImageFit, StreamImage};
 use crate::input_method::TextSender;
 use crate::keyboard::Shortcut;
 use crate::local::{Local, LocalReader};
@@ -318,9 +319,26 @@ impl Ui {
             size,
             draw: Rc::new(draw),
             draw_context: DrawContext {
-                viewport: self.viewport(),
                 text_scaling: self.local(&TEXT_SCALING),
             },
+        };
+        self.leaf(kind, modifier);
+    }
+
+    pub fn image(&mut self, image: Image, size: Size, fit: ImageFit, modifier: Modifier) {
+        self.picture(NodeImage::Decoded(image), size, fit, modifier);
+    }
+
+    pub fn stream(&mut self, image: StreamImage, size: Size, fit: ImageFit, modifier: Modifier) {
+        self.picture(NodeImage::Stream(image), size, fit, modifier);
+    }
+
+    fn picture(&mut self, image: NodeImage, size: Size, fit: ImageFit, modifier: Modifier) {
+        let kind = NodeKind::Image {
+            image,
+            size,
+            fit,
+            viewport: self.viewport().size,
         };
         self.leaf(kind, modifier);
     }

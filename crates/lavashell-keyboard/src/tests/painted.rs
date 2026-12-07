@@ -44,7 +44,7 @@ pub(super) fn previews(scene: &Scene) -> Vec<Rect> {
 pub(super) fn leaves(scene: &Scene) -> Vec<(Affine, Vec<DrawCommand>)> {
     let snapshot = scene.builder.snapshot();
     (snapshot.at(scene.now).paint_order().leaves())
-        .map(|leaf| (leaf.world, leaf.packet.commands().to_vec()))
+        .map(|leaf| (leaf.world, leaf.content.commands().to_vec()))
         .collect()
 }
 

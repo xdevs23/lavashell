@@ -52,6 +52,18 @@ pub(crate) mod shared_str {
     }
 }
 
+pub(crate) mod shared_value {
+    pub(crate) use super::shared_slice::serialize;
+    use serde::{Deserialize, Deserializer};
+    use std::sync::Arc;
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<T>, D::Error> {
+        T::deserialize(deserializer).map(Arc::new)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,12 +76,15 @@ mod tests {
         numbers: Arc<[u32]>,
         #[serde(with = "shared_str")]
         text: Arc<str>,
+        #[serde(with = "shared_value")]
+        number: Arc<u32>,
     }
 
     fn shared() -> Shared {
         Shared {
             numbers: Arc::from([1, 2, 3]),
             text: Arc::from("text"),
+            number: Arc::new(7),
         }
     }
 
@@ -81,8 +96,8 @@ mod tests {
     }
 
     #[test]
-    fn shared_values_are_written_as_a_plain_sequence_and_text() -> TestResult {
-        let plain = postcard::to_allocvec(&(vec![1_u32, 2, 3], "text"))?;
+    fn shared_values_are_written_as_their_plain_values() -> TestResult {
+        let plain = postcard::to_allocvec(&(vec![1_u32, 2, 3], "text", 7_u32))?;
         assert_eq!(postcard::to_allocvec(&shared())?, plain);
         Ok(())
     }

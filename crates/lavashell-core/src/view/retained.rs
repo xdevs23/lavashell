@@ -88,7 +88,6 @@ struct PaintKey {
     crossed: Vec<(NodeId, Crossed)>,
     content_colors: ContentColors,
     source: paint::Source,
-    flattened: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -401,7 +400,6 @@ impl View {
                 .collect(),
             content_colors: inherited.content_colors.clone(),
             source: inherited.source,
-            flattened: self.painting.canvas.flattened(),
         }
     }
 }

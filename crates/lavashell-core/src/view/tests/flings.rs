@@ -119,7 +119,7 @@ impl Touching {
     }
 
     fn content_shift(&self) -> Result<Dp, TestError> {
-        let [_root, content, ..] = self.scene.groups()[..] else {
+        let [_root, content, ..] = &self.scene.groups()[..] else {
             return Err(TestError::Absent("the root and the content as groups"));
         };
         Ok(content.transform.translation.y)

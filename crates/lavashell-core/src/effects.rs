@@ -25,6 +25,10 @@ pub fn blur_reach(channel_step: f64) -> f64 {
     (-2.0 * (channel_step.max(finest_step()) / 2.0).ln()).sqrt()
 }
 
+pub(crate) fn effect_layer_spread(blur: NonNegativeDp, filter: Option<&SourceFilter>) -> Dp {
+    blur.get() * blur_reach(finest_step()) + filter.map_or(Dp::ZERO, |filter| filter.outset.get())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EffectId(pub u64);

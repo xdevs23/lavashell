@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Inherited;
 use crate::geometry::{Point, Rect};
+use crate::scene::tree::{ImageLeaf, StreamLeaf};
 use crate::scene::{DrawCommand, Drawing, TextStyle, Transform};
 use crate::text_edit::FieldGeometry;
-use crate::ui::{NodeId, NodeKind};
+use crate::ui::{NodeId, NodeImage, NodeKind};
 use crate::units::Dp;
 use crate::view::field::{FieldFocus, TextMove};
+use crate::view::output::{Painted, PaintedLeaf};
 use crate::view::transition::TextBlend;
 use crate::view::{Hit, HitClip, PaintedHit, TextMeasurer, TextTarget, View};
 
@@ -69,6 +71,25 @@ impl View {
                     rect,
                     draw_context,
                 ));
+            }
+            NodeKind::Image {
+                image,
+                fit,
+                viewport,
+                ..
+            } => {
+                let leaf = match image {
+                    NodeImage::Decoded(image) => {
+                        PaintedLeaf::Image(ImageLeaf::fitted(image.clone(), rect, *fit, *viewport))
+                    }
+                    NodeImage::Stream(image) => PaintedLeaf::Stream(StreamLeaf::fitted(
+                        image.clone(),
+                        rect,
+                        *fit,
+                        *viewport,
+                    )),
+                };
+                self.painting.canvas.nest(Painted::Leaf(leaf));
             }
             NodeKind::TextInput { .. } => {
                 self.paint_text_input(index, bounds, rect, transform, inside.clips, text);

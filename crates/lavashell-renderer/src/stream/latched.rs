@@ -6,7 +6,8 @@ use super::{
 };
 use crate::error::FailureList;
 use crate::{Painter, Sampling, StreamFrames};
-use lavashell_core::prelude::{DrawCommand, Presented, StreamId, StreamImage};
+use lavashell_core::prelude::{Presented, StreamId, StreamImage};
+use lavashell_core::scene::tree::LeafContent;
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map, hash_map};
 use std::rc::Rc;
 
@@ -135,9 +136,9 @@ impl<I: ImportHandBack> LatchedFrames<I> {
         {
             return Ok(());
         }
-        let drawn = (tree.leaf_commands()).filter_map(|command| match command {
-            DrawCommand::StreamImage { image, .. } => Some(&image.stream),
-            _ => None,
+        let drawn = (tree.paint_order().leaves()).filter_map(|leaf| match leaf.content {
+            LeafContent::Stream(stream) => Some(&stream.image().stream),
+            LeafContent::Packet(_) | LeafContent::Image(_) => None,
         });
         let mut failures = FailureList::default();
         for stream in drawn {

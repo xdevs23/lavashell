@@ -4,7 +4,6 @@ use super::{
 };
 use crate::effects::{Backdrop, BlendMode, Material, ShaderFill, Shadow, Stroke};
 use crate::geometry::{Color, Point, Rect, Size};
-use crate::image::{Image, ImageFit, StreamImage};
 use crate::shape::{Corners, RoundedRect, Shape};
 use crate::units::{Dp, NonNegativeDp};
 
@@ -60,26 +59,6 @@ impl<'a> Drawing<'a> {
         self.commands.push(DrawCommand::Clip {
             rect: self.absolute(rect),
             corners: corners.into(),
-        });
-    }
-
-    pub fn image(&mut self, image: &Image, destination: Rect, fit: ImageFit) {
-        let destination = self.absolute(destination);
-        self.commands.push(DrawCommand::image(
-            image,
-            destination,
-            fit,
-            self.context.viewport.size,
-        ));
-    }
-
-    pub fn stream_image(&mut self, image: &StreamImage, destination: Rect, fit: ImageFit) {
-        let destination = self.absolute(destination);
-        let viewport = self.context.viewport.size;
-        self.commands.push(DrawCommand::StreamImage {
-            image: image.clone(),
-            destination,
-            frame: fit.resolve(image.size, destination.size(), viewport),
         });
     }
 

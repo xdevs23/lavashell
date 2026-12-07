@@ -79,7 +79,6 @@ impl NodeSetting {
                 effect: effect.clone(),
                 corners: *corners,
                 context: DrawContext {
-                    viewport: ui.viewport(),
                     text_scaling: ui.local(&TEXT_SCALING),
                 },
             }),

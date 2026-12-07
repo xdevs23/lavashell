@@ -156,7 +156,10 @@ impl View {
             || suppress_passive && !interactive
             || matches!(
                 node.kind,
-                NodeKind::Spacer(_) | NodeKind::Icon { .. } | NodeKind::Canvas { .. }
+                NodeKind::Spacer(_)
+                    | NodeKind::Icon { .. }
+                    | NodeKind::Canvas { .. }
+                    | NodeKind::Image { .. }
             ) && semantics == &Semantics::default()
                 && !node.exports_state()
                 && actions.is_empty()
@@ -243,7 +246,9 @@ impl View {
                     Lines::One => Role::TextInput,
                     Lines::Several => Role::TextArea,
                 },
-                NodeKind::Canvas { .. } | NodeKind::Icon { .. } => Role::Image,
+                NodeKind::Canvas { .. } | NodeKind::Icon { .. } | NodeKind::Image { .. } => {
+                    Role::Image
+                }
                 _ => Role::Group,
             }
         }

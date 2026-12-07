@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{GroupId, GroupSlots, Painted};
+use super::{GroupId, GroupSlots, Painted, PaintedLeaf};
+use crate::retained::UnbalancedRestore;
 use crate::scene::tree::{
     ApplyError, Change, Content, Group, Node, NodeKey, Packet, SceneNodeId, SceneTree, Slot,
     SlotChange,
@@ -156,26 +157,23 @@ impl Shown {
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
         match item {
-            Painted::Leaf { commands } => {
+            Painted::Leaf(painted) => {
                 let identity = NodeIdentity::Leaf {
                     enclosing,
                     index: counters.leaves,
                 };
                 counters.leaves += 1;
                 let id = self.id(identity).map_err(FrameError::NumberSceneNode)?;
-                let Some(shown) = self.tree.packet(mirrored_key(id)) else {
-                    let packet = Packet::new(commands.clone()).map_err(FrameError::Packet)?;
-                    let node = Node::Leaf(Content::Packet(packet));
-                    return self.insert(id, parent, index, node, sink);
-                };
-                let same =
-                    Arc::ptr_eq(shown.commands(), commands) || shown.commands()[..] == commands[..];
-                if !same {
-                    let packet = Packet::new(commands.clone()).map_err(FrameError::Packet)?;
-                    let content = Content::Packet(packet);
-                    self.change(Change::SetContent { id, content }, sink)?;
+                let shown = self.tree.content(mirrored_key(id));
+                let is_shown = shown.is_some();
+                match replacement(painted, shown).map_err(FrameError::Packet)? {
+                    None => self.position(id, parent, index, sink),
+                    Some(content) if is_shown => {
+                        self.change(Change::SetContent { id, content }, sink)?;
+                        self.position(id, parent, index, sink)
+                    }
+                    Some(content) => self.insert(id, parent, index, Node::Leaf(content), sink),
                 }
-                self.position(id, parent, index, sink)
             }
             Painted::Scope { values, items } => {
                 let identity = NodeIdentity::Scope {
@@ -184,7 +182,7 @@ impl Shown {
                 };
                 counters.scopes += 1;
                 let id = self.id(identity).map_err(FrameError::NumberSceneNode)?;
-                self.group(id, parent, index, &(*values).into(), sink)?;
+                self.group(id, parent, index, &values.clone().into(), sink)?;
                 self.place_children(Some(id), enclosing, items, counters, sink)
             }
             Painted::Group {
@@ -226,6 +224,9 @@ impl Shown {
         }
         if shown.clip != group.clip {
             slots.push(SlotChange::Clip(group.clip.clone()));
+        }
+        if shown.scope != group.scope {
+            slots.push(SlotChange::Scope(group.scope.clone()));
         }
         for slot in slots {
             self.change(Change::SetSlot { id, slot }, sink)?;
@@ -288,6 +289,29 @@ impl Shown {
         }
         Ok(())
     }
+}
+
+fn replacement(
+    painted: &PaintedLeaf,
+    shown: Option<&Content>,
+) -> Result<Option<Content>, UnbalancedRestore> {
+    let unchanged = match (painted, shown) {
+        (PaintedLeaf::Commands(commands), Some(Content::Packet(shown))) => {
+            Arc::ptr_eq(shown.commands(), commands) || shown.commands()[..] == commands[..]
+        }
+        (PaintedLeaf::Image(image), Some(Content::Image(shown))) => shown.shows_same(image),
+        (PaintedLeaf::Stream(stream), Some(Content::Stream(shown))) => shown.shows_same(stream),
+        _ => false,
+    };
+    if unchanged {
+        return Ok(None);
+    }
+    let content = match painted {
+        PaintedLeaf::Commands(commands) => Content::Packet(Packet::new(commands.clone())?),
+        PaintedLeaf::Image(image) => Content::Image(image.clone()),
+        PaintedLeaf::Stream(stream) => Content::Stream(stream.clone()),
+    };
+    Ok(Some(content))
 }
 
 fn mirrored_key(id: SceneNodeId) -> NodeKey {

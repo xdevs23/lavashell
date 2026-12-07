@@ -77,7 +77,7 @@ impl View {
         let target = self.laid_out_rects(index, pos).target;
         let anchor = self.anchor(index, origin, parent_transform, inherited);
         let space = anchor.space(self.viewport_origin);
-        let in_slot = !self.is_island(index) && !self.painting.canvas.flattened();
+        let in_slot = !self.is_island(index);
         let inputs = VisualInputs {
             target,
             playback: Playback::in_slot_if(in_slot),

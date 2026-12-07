@@ -7,14 +7,15 @@ use crate::state::tests::{
 };
 use crate::test_error::TestError;
 use lavashell_core::prelude::{
-    DpExt, DrawCommand, Image, PixelFormat, PixelSize, Rect, SceneSnapshot,
+    DpExt, Image, ImageFit, PixelFormat, PixelSize, Rect, SceneSnapshot,
 };
+use lavashell_core::scene::tree::{Content, ImageLeaf};
 use lavashell_core::surface::SurfaceState;
 use lavashell_platform::{
     CacheDirectory, CacheFile, CacheFileError, CacheFileName, CacheFileWriter, RendererSetup,
     SurfaceRenderer,
 };
-use lavashell_test_fixtures::tree_with_leaf;
+use lavashell_test_fixtures::tree_of_leaves;
 use std::os::unix::fs::MetadataExt;
 use std::sync::mpsc::{self, Receiver};
 
@@ -44,12 +45,8 @@ fn image_scene() -> Result<SceneSnapshot, TestError> {
         PixelFormat::StraightSrgbRgba8,
     )?;
     let whole = Rect::new(0.dp(), 0.dp(), 10.dp(), 10.dp());
-    let shown = DrawCommand::Image {
-        image,
-        destination: whole,
-        frame: whole,
-    };
-    Ok(tree_with_leaf([shown])?.snapshot())
+    let shown = ImageLeaf::fitted(image, whole, ImageFit::Stretch, whole.size());
+    Ok(tree_of_leaves([Content::Image(shown)])?.snapshot())
 }
 
 fn written_cache(file: &CacheFile) -> Result<(Vec<u8>, u64), TestError> {

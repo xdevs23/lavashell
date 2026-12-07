@@ -38,7 +38,8 @@ pub(crate) use geometry::{
     TransformMapping, clip_rect, elliptical_rect_contour, pixel_rect, polygon_contour,
     rounded_rect, rounded_rect_contour, transform, transform_mapping,
 };
-use lavashell_core::prelude::{DrawCommand, NumberError, ShaderFillId, SourceFilterId};
+use lavashell_core::prelude::{BlendMode, DrawCommand, NumberError, ShaderFillId, SourceFilterId};
+use lavashell_core::scene::tree::{GroupScope, LeafContent};
 use lavashell_core::shape::Shape;
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::{DrawError, LeafDraft, PathData, PositiveScalar, UnionField};
@@ -171,8 +172,37 @@ impl<'r> Recording<'r> {
         }
     }
 
-    pub fn record(&self, commands: &[DrawCommand], leaf: &mut LeafDraft) {
-        self.record_scope(&mut commands.iter(), leaf);
+    pub fn record_content(&self, content: LeafContent<'_>, leaf: &mut LeafDraft) {
+        let recorded = match content {
+            LeafContent::Packet(packet) => {
+                self.record_scope(&mut packet.commands().iter(), leaf);
+                Ok(())
+            }
+            LeafContent::Image(image) => image::record(self, image, leaf),
+            LeafContent::Stream(stream) => stream_image::record(self.streams, stream, leaf),
+        };
+        if let Err(failure) = recorded {
+            self.leave_out(&failure);
+        }
+    }
+
+    pub fn record_group_scope(
+        &self,
+        scope: &GroupScope,
+        leaf: &mut LeafDraft,
+        inside: impl FnOnce(&mut LeafDraft),
+    ) -> Result<(), BridgeError> {
+        match scope {
+            GroupScope::Clip { rect, corners } => clip::record(*rect, *corners, leaf, inside),
+            GroupScope::Effect {
+                bounds,
+                blur,
+                filter,
+            } => {
+                let blend = BlendMode::SourceOver;
+                effect_layer::record(self, *bounds, blend, *blur, filter.as_ref(), leaf, inside)
+            }
+        }
     }
 
     fn record_scope(&self, commands: &mut Iter<'_, DrawCommand>, leaf: &mut LeafDraft) {
@@ -233,8 +263,6 @@ impl<'r> Recording<'r> {
             | DrawCommand::Stroke { .. }
             | DrawCommand::Fill { .. }
             | DrawCommand::ShaderFill { .. }
-            | DrawCommand::Image { .. }
-            | DrawCommand::StreamImage { .. }
             | DrawCommand::Circle { .. }
             | DrawCommand::Path { .. }
             | DrawCommand::Text { .. }
@@ -282,16 +310,6 @@ impl<'r> Recording<'r> {
                 brush,
                 stroke,
             } => path::record(*start, segments, *closed, brush, *stroke, leaf),
-            DrawCommand::Image {
-                image,
-                destination,
-                frame,
-            } => image::record(self, image, *destination, *frame, leaf),
-            DrawCommand::StreamImage {
-                image,
-                destination,
-                frame,
-            } => stream_image::record(self.streams, image, *destination, *frame, leaf),
             DrawCommand::Text { text, rect, style } => text::record(self, text, *rect, style, leaf),
             DrawCommand::PrivateText { text, rect, style } => {
                 private_text::record(self, text, *rect, style, leaf)

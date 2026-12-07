@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::super::placed_at;
 use super::*;
-use crate::geometry::{Color, Point, Rect};
+use crate::geometry::{Color, Point, Rect, Size};
+use crate::image::{Image, ImageFit};
 use crate::scene::DrawCommand;
 use crate::scene::test_sink::{Received, TestSink, TestSinkError};
-use crate::scene::tree::{ApplyError, GroupValues, NamespaceId, PaintVisitor, PlacedLeaf};
+use crate::scene::tree::{
+    ApplyError, GroupValues, ImageLeaf, LeafContent, NamespaceId, PaintVisitor, PlacedLeaf,
+};
 use crate::test_error::TestResult;
 use crate::ui::NodeId;
 use crate::units::{Dp, DpExt};
@@ -18,9 +21,14 @@ fn fill(x: f64) -> DrawCommand {
 }
 
 fn leaf(x: f64) -> Painted {
-    Painted::Leaf {
-        commands: Arc::from([fill(x)]),
-    }
+    Painted::Leaf(PaintedLeaf::Commands(Arc::from([fill(x)])))
+}
+
+fn picture(image: &Image, x: f64) -> Painted {
+    let destination = Rect::new(Dp::new(x), Dp::ZERO, 8.dp(), 8.dp());
+    let viewport = Size::new(100.dp(), 100.dp());
+    let leaf = ImageLeaf::fitted(image.clone(), destination, ImageFit::Stretch, viewport);
+    Painted::Leaf(PaintedLeaf::Image(leaf))
 }
 
 fn component(id: u64, x: f64, items: &Arc<[Painted]>) -> Painted {
@@ -46,17 +54,26 @@ enum Shape {
     Group(GroupValues),
     Graft(NamespaceId),
     Leaf(Vec<DrawCommand>),
+    Picture(Rect),
     Exit,
 }
 
 fn expected(items: &[Painted], shapes: &mut Vec<Shape>) {
     for item in items {
         let (values, inner): (_, &[Painted]) = match item {
-            Painted::Leaf { commands, .. } => {
+            Painted::Leaf(PaintedLeaf::Commands(commands)) => {
                 shapes.push(Shape::Leaf(commands.to_vec()));
                 continue;
             }
-            Painted::Scope { values, items } => (*values, items),
+            Painted::Leaf(PaintedLeaf::Image(image)) => {
+                shapes.push(Shape::Picture(image.destination()));
+                continue;
+            }
+            Painted::Leaf(PaintedLeaf::Stream(stream)) => {
+                shapes.push(Shape::Picture(stream.destination()));
+                continue;
+            }
+            Painted::Scope { values, items } => (values.clone(), items),
             Painted::Group { group, items, .. } => (group.at(Duration::ZERO), items),
         };
         shapes.push(Shape::Group(values));
@@ -106,7 +123,11 @@ impl PaintVisitor<'_> for Shapes {
     }
 
     fn leaf(&mut self, leaf: PlacedLeaf<'_>) {
-        self.0.push(Shape::Leaf(leaf.packet.commands().to_vec()));
+        self.0.push(match leaf.content {
+            LeafContent::Packet(packet) => Shape::Leaf(packet.commands().to_vec()),
+            LeafContent::Image(image) => Shape::Picture(image.destination()),
+            LeafContent::Stream(stream) => Shape::Picture(stream.destination()),
+        });
     }
 
     fn exit(&mut self, (): ()) {
@@ -206,7 +227,7 @@ fn a_new_tree_is_shown_the_whole_scene_with_new_ids_and_generations() -> TestRes
     let items = [leaf(0.0), component(7, 0.0, &card)];
     let leaves = |tree: &SceneTree| {
         (tree.snapshot().at(Duration::ZERO).paint_order().leaves())
-            .map(|leaf| (leaf.key.node, leaf.packet.generation()))
+            .map(|leaf| (leaf.key.node, leaf.content.generation()))
             .collect::<Vec<_>>()
     };
     let mut consumer = Consumer::default();
@@ -279,6 +300,31 @@ fn items_painted_again_with_the_same_commands_change_nothing() -> TestResult {
     assert_eq!(
         consumer.show(&[leaf(0.0), component(7, 0.0, &repainted)])?,
         []
+    );
+    Ok(())
+}
+
+#[test]
+fn an_image_shows_as_its_own_leaf_and_changes_only_when_its_picture_changes() -> TestResult {
+    let image = Image::encoded(Vec::new(), 8, 8);
+    let mut consumer = Consumer::default();
+    let first = consumer.show(&[leaf(0.0), picture(&image, 10.0), leaf(1.0)])?;
+    assert_eq!(
+        first,
+        [Received::Insert, Received::Insert, Received::Insert]
+    );
+    assert_eq!(
+        consumer.show(&[leaf(0.0), picture(&image, 10.0), leaf(1.0)])?,
+        []
+    );
+    assert_eq!(
+        consumer.show(&[leaf(0.0), picture(&image, 20.0), leaf(1.0)])?,
+        [Received::SetContent]
+    );
+    let other = Image::encoded(Vec::new(), 8, 8);
+    assert_eq!(
+        consumer.show(&[leaf(0.0), picture(&other, 20.0), leaf(1.0)])?,
+        [Received::SetContent]
     );
     Ok(())
 }

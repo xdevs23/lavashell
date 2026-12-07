@@ -138,17 +138,11 @@ pub fn compose(ui: &mut Ui, demo: &Demo, clipboard: &Clipboard) {
         ui.row(
             Modifier::new().gap(16.dp()).align_items(Align::Center),
             |ui| {
-                let image = demo.samples.image.clone();
-                ui.canvas(
+                ui.image(
+                    demo.samples.image.clone(),
                     Size::new(160.dp(), 90.dp()),
+                    ImageFit::Stretch,
                     Modifier::new().clip(10.dp()),
-                    move |d| {
-                        d.image(
-                            &image,
-                            Rect::new(0.dp(), 0.dp(), 160.dp(), 90.dp()),
-                            ImageFit::Stretch,
-                        );
-                    },
                 );
                 ui.column(Modifier::new().gap(7.dp()), |ui| {
                     ui::data(ui, "image/png", 12.sp(), colors.ink);
@@ -255,13 +249,7 @@ fn target(ui: &mut Ui, demo: &Demo) {
                 {
                     let scale = (240.dp() / natural.width).min(100.dp() / natural.height);
                     let size = Size::new(natural.width * scale, natural.height * scale);
-                    ui.canvas(size, Modifier::new().clip(8.dp()), move |d| {
-                        d.image(
-                            &image,
-                            Rect::new(0.dp(), 0.dp(), d.size().width, d.size().height),
-                            ImageFit::Stretch,
-                        );
-                    });
+                    ui.image(image, size, ImageFit::Stretch, Modifier::new().clip(8.dp()));
                 }
             }
         },

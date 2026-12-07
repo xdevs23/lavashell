@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{GroupId, Painted};
-use crate::effects::{BlendMode, SourceFilter};
+use super::{GroupId, Painted, PaintedLeaf};
+use crate::effects::SourceFilter;
 use crate::geometry::Rect;
-use crate::scene::tree::{Group, GroupValues};
+use crate::scene::tree::{Group, GroupScope, GroupValues};
 use crate::scene::{Affine, DrawCommand};
 use crate::shape::{Corners, Radius, RoundedRect};
 use crate::units::NonNegativeDp;
@@ -11,7 +11,6 @@ use crate::units::NonNegativeDp;
 pub(in crate::view) struct Canvas {
     top: Level,
     open: Vec<OpenLevel>,
-    inside_flattened: bool,
 }
 
 #[derive(Default)]
@@ -26,47 +25,52 @@ struct OpenLevel {
 }
 
 enum LevelKind {
-    Scope(ScopeKind),
+    Scope(Scope),
     Group { id: GroupId, group: Group },
 }
 
-pub(in crate::view) enum ScopeKind {
-    Group(GroupValues),
-    Commands(Vec<DrawCommand>),
-}
+pub(in crate::view) struct Scope(GroupValues);
 
-impl ScopeKind {
+impl Scope {
     pub fn transform(transform: Affine) -> Self {
-        Self::Group(GroupValues {
+        Self(GroupValues {
             transform,
             ..GroupValues::default()
         })
     }
 
     pub fn opacity(opacity: f64) -> Self {
-        Self::Group(GroupValues {
+        Self(GroupValues {
             opacity,
             ..GroupValues::default()
         })
     }
 
     pub fn clip(rect: Rect, corners: Corners<Radius>) -> Self {
-        match corners.circular() {
-            Some(corners) => Self::Group(GroupValues {
+        Self(match corners.circular() {
+            Some(corners) => GroupValues {
                 clip: Some(RoundedRect::new(rect, corners)),
                 ..GroupValues::default()
-            }),
-            None => Self::Commands(vec![DrawCommand::Save, DrawCommand::Clip { rect, corners }]),
-        }
+            },
+            None => GroupValues {
+                scope: Some(GroupScope::Clip { rect, corners }.into()),
+                ..GroupValues::default()
+            },
+        })
     }
 
     pub fn effect(bounds: Rect, blur: NonNegativeDp, filter: Option<SourceFilter>) -> Self {
-        Self::Commands(vec![DrawCommand::EffectLayer {
-            bounds,
-            blend: BlendMode::SourceOver,
-            blur,
-            filter,
-        }])
+        Self(GroupValues {
+            scope: Some(
+                GroupScope::Effect {
+                    bounds,
+                    blur,
+                    filter,
+                }
+                .into(),
+            ),
+            ..GroupValues::default()
+        })
     }
 }
 
@@ -79,7 +83,8 @@ impl Level {
     fn flush(&mut self) {
         if !self.leaf.is_empty() {
             let commands = std::mem::take(&mut self.leaf).into();
-            self.items.push(Painted::Leaf { commands });
+            self.items
+                .push(Painted::Leaf(PaintedLeaf::Commands(commands)));
         }
     }
 
@@ -88,28 +93,18 @@ impl Level {
         self.items
     }
 
-    fn flatten_into(mut self, out: &mut Vec<DrawCommand>) {
-        for item in &self.items {
-            item.flatten_into(out);
-        }
-        out.append(&mut self.leaf);
-    }
-
-    fn close(&mut self, kind: LevelKind, inner: Level) {
+    fn close(&mut self, kind: LevelKind, inner: Self) {
         match kind {
-            LevelKind::Scope(ScopeKind::Group(values)) if !inner.items.is_empty() => {
+            LevelKind::Scope(Scope(values)) if inner.items.is_empty() => {
+                let restores = values.open(&mut self.leaf);
+                self.leaf.extend(inner.leaf);
+                restores.close(&mut self.leaf);
+            }
+            LevelKind::Scope(Scope(values)) => {
                 self.nest(Painted::Scope {
                     values,
                     items: inner.finish(),
                 });
-            }
-            LevelKind::Scope(ScopeKind::Group(values)) => {
-                super::flatten_group(values, &mut self.leaf, |out| inner.flatten_into(out));
-            }
-            LevelKind::Scope(ScopeKind::Commands(opening)) => {
-                self.leaf.extend(opening);
-                inner.flatten_into(&mut self.leaf);
-                self.leaf.push(DrawCommand::Restore);
             }
             LevelKind::Group { id, group } => {
                 let items = inner.finish().into();
@@ -120,13 +115,6 @@ impl Level {
 }
 
 impl Canvas {
-    pub fn nested(&self) -> Self {
-        Self {
-            inside_flattened: self.flattened(),
-            ..Self::default()
-        }
-    }
-
     fn current(&mut self) -> &mut Level {
         match self.open.last_mut() {
             Some(open) => &mut open.level,
@@ -149,19 +137,15 @@ impl Canvas {
     pub fn append(&mut self, items: Vec<Painted>) {
         for item in items {
             match item {
-                Painted::Leaf { commands } => self.commands().extend(commands.iter().cloned()),
+                Painted::Leaf(PaintedLeaf::Commands(commands)) => {
+                    self.commands().extend(commands.iter().cloned());
+                }
                 item => self.nest(item),
             }
         }
     }
 
-    pub fn flattened(&self) -> bool {
-        self.inside_flattened
-            || (self.open.iter())
-                .any(|open| matches!(&open.kind, LevelKind::Scope(ScopeKind::Commands(_))))
-    }
-
-    pub fn open_scope(&mut self, scope: ScopeKind) {
+    pub fn open_scope(&mut self, scope: Scope) {
         self.open(LevelKind::Scope(scope));
     }
 

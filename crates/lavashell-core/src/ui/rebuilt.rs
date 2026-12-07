@@ -125,6 +125,17 @@ impl BuiltLike for NodeKind {
                     style: earlier_style,
                     size: earlier_size,
                 } if icon == earlier_icon && color == earlier_color && style == earlier_style && size == earlier_size),
+            Self::Image {
+                image,
+                size,
+                fit,
+                viewport,
+            } => matches!(earlier, Self::Image {
+                    image: earlier_image,
+                    size: earlier_size,
+                    fit: earlier_fit,
+                    viewport: earlier_viewport,
+                } if image == earlier_image && size == earlier_size && fit == earlier_fit && viewport == earlier_viewport),
             Self::TextInput {
                 content,
                 placeholder,

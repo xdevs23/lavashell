@@ -6,6 +6,7 @@ use super::{
 use crate::accessibility::{AccessibilityAction, ActionError};
 use crate::animation::AnimationError;
 use crate::geometry::{Axis, Color, Point, Size};
+use crate::image::{Image, ImageFit, StreamImage};
 use crate::input_method::TextHints;
 use crate::keyboard::Shortcut;
 use crate::platform::LayoutDirection;
@@ -215,12 +216,24 @@ pub enum NodeKind {
         style: IconStyle,
         size: IconSize,
     },
+    Image {
+        image: NodeImage,
+        size: Size,
+        fit: ImageFit,
+        viewport: Size,
+    },
     TextInput {
         content: FieldContent,
         placeholder: String,
         style: TextStyle<Dp>,
         hints: TextHints,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum NodeImage {
+    Decoded(Image),
+    Stream(StreamImage),
 }
 
 #[derive(Clone)]

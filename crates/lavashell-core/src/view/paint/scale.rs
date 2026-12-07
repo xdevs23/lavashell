@@ -2,7 +2,7 @@
 use super::Unwind;
 use crate::geometry::Rect;
 use crate::scene::Transform;
-use crate::view::output::{Canvas, ScopeKind};
+use crate::view::output::{Canvas, Scope};
 
 pub(super) fn apply(
     canvas: &mut Canvas,
@@ -30,5 +30,5 @@ pub(in crate::view) fn paint(canvas: &mut Canvas, scale: f64, bounds: Rect, unwi
 }
 
 fn open(canvas: &mut Canvas, scale: Transform, unwind: &mut Unwind) {
-    unwind.scope(canvas, ScopeKind::transform(scale.affine()));
+    unwind.scope(canvas, Scope::transform(scale.affine()));
 }

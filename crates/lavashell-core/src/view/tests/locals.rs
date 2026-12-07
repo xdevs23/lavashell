@@ -334,22 +334,19 @@ fn a_wrapper_sets_the_text_size_and_the_viewport_for_its_part_of_the_view() -> T
     let root = Viewport::new(WINDOW.size, Density::from_scale(2.0).required("a density")?);
     let window = Viewport::new(Size::new(100.dp(), 50.dp()), root.density);
     let read = Rc::new(RefCell::new(Vec::new()));
-    let drawn = Rc::new(RefCell::new(Vec::new()));
-    let (record, draw) = (read.clone(), drawn.clone());
+    let provided = Rc::new(RefCell::new(Vec::new()));
+    let (record, record_provided) = (read.clone(), provided.clone());
     let doubled = TextScaling::linear(2.0).required("a text scaling")?;
     let mut scene = Scene::default();
     let mut view = View::new(crate::platform::fixture::facts(), move |ui| {
         record.borrow_mut().push(ui.viewport());
-        let draw = draw.clone();
         ui.layout(Axis::Vertical, Modifier::new(), |ui| {
             ui.provide(&TEXT_SCALING, doubled.clone(), |ui| {
                 ui.text("large", Modifier::new().tag("large"));
             });
             ui.text("plain", Modifier::new().tag("plain"));
             ui.provide(&VIEWPORT, window, |ui| {
-                ui.canvas(Size::new(10.dp(), 10.dp()), Modifier::new(), move |d| {
-                    draw.borrow_mut().push(d.context.viewport);
-                });
+                record_provided.borrow_mut().push(ui.viewport());
             });
         });
     });
@@ -357,6 +354,6 @@ fn a_wrapper_sets_the_text_size_and_the_viewport_for_its_part_of_the_view() -> T
     let (large, plain) = (view.tagged_bounds(&"large")?, view.tagged_bounds(&"plain")?);
     assert_eq!(large.height, plain.height * 2.0);
     assert_eq!(*read.borrow(), [root]);
-    assert_eq!(*drawn.borrow(), [window]);
+    assert_eq!(*provided.borrow(), [window]);
     Ok(())
 }

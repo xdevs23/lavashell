@@ -11,7 +11,7 @@ use crate::source_filters::SourceFilters;
 use crate::text::TextPainting;
 use lavashell_core::scene::Affine;
 use lavashell_core::scene::tree::{
-    GroupValues, NamespaceId, NodeKey, Packet, PaintVisitor, PlacedLeaf, Presented,
+    GroupScope, GroupValues, LeafContent, NamespaceId, NodeKey, PaintVisitor, PlacedLeaf, Presented,
 };
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::{LeafDraft, RetainedLeaf};
@@ -20,11 +20,12 @@ use std::collections::HashSet;
 pub(crate) enum Planned<'a> {
     Group {
         values: GroupValues,
+        placement: LeafPlacement,
         steps: Vec<Planned<'a>>,
     },
     Retained(RetainedLeaf),
     Recorded {
-        packet: &'a Packet,
+        content: LeafContent<'a>,
         placement: LeafPlacement,
     },
 }
@@ -45,14 +46,18 @@ impl LeafRecorder<'_> {
     pub fn record_steps(self, steps: &[Planned<'_>], leaf: &mut LeafDraft) {
         for step in steps {
             match step {
-                Planned::Group { values, steps } => {
-                    if let Err(failure) = self.record_group(*values, steps, leaf) {
+                Planned::Group {
+                    values,
+                    placement,
+                    steps,
+                } => {
+                    if let Err(failure) = self.record_group(values, *placement, steps, leaf) {
                         self.failures.record_caused(failure.failure(), &failure);
                     }
                 }
                 Planned::Retained(retained) => leaf.place_retained(retained),
-                Planned::Recorded { packet, placement } => {
-                    Recording::new(self, *placement).record(packet.commands(), leaf);
+                Planned::Recorded { content, placement } => {
+                    Recording::new(self, *placement).record_content(*content, leaf);
                 }
             }
         }
@@ -60,7 +65,8 @@ impl LeafRecorder<'_> {
 
     fn record_group(
         self,
-        values: GroupValues,
+        values: &GroupValues,
+        placement: LeafPlacement,
         steps: &[Planned<'_>],
         leaf: &mut LeafDraft,
     ) -> Result<(), BridgeError> {
@@ -69,27 +75,56 @@ impl LeafRecorder<'_> {
             TransformMapping::Collapsed => return Ok(()),
         };
         let clip = values.clip.map(bridge::rounded_rect).transpose()?;
-        let mut faded = Ok(());
+        let mut recorded = Ok(());
         leaf.transformed(transform, |moved| {
-            let mut inside = |shown: &mut LeafDraft| match values.fade() {
-                Some(opacity) => {
-                    faded = bridge::record_opacity(opacity, shown, |group| {
-                        self.record_steps(steps, group);
-                    });
-                }
-                None => self.record_steps(steps, shown),
+            let mut inside = |shown: &mut LeafDraft| {
+                recorded = self.record_faded(values, placement, steps, shown);
             };
             match clip {
                 Some(clip) => moved.clipped(clip, inside),
                 None => inside(moved),
             }
         });
-        faded
+        recorded
+    }
+
+    fn record_faded(
+        self,
+        values: &GroupValues,
+        placement: LeafPlacement,
+        steps: &[Planned<'_>],
+        leaf: &mut LeafDraft,
+    ) -> Result<(), BridgeError> {
+        let scope = values.scope.as_deref();
+        let Some(opacity) = values.fade() else {
+            return self.record_scoped(scope, placement, steps, leaf);
+        };
+        let mut scoped = Ok(());
+        bridge::record_opacity(opacity, leaf, |group| {
+            scoped = self.record_scoped(scope, placement, steps, group);
+        })?;
+        scoped
+    }
+
+    fn record_scoped(
+        self,
+        scope: Option<&GroupScope>,
+        placement: LeafPlacement,
+        steps: &[Planned<'_>],
+        leaf: &mut LeafDraft,
+    ) -> Result<(), BridgeError> {
+        let Some(scope) = scope else {
+            self.record_steps(steps, leaf);
+            return Ok(());
+        };
+        Recording::new(self, placement).record_group_scope(scope, leaf, |inner| {
+            self.record_steps(steps, inner);
+        })
     }
 }
 
 struct GroupFrame<'a> {
-    values: Option<GroupValues>,
+    values: Option<(GroupValues, LeafPlacement)>,
     steps: Vec<Planned<'a>>,
 }
 
@@ -129,7 +164,7 @@ pub(crate) fn plan<'a>(
 }
 
 impl<'a> Walk<'_, 'a> {
-    fn open(&mut self, values: Option<GroupValues>) -> GroupFrame<'a> {
+    fn open(&mut self, values: Option<(GroupValues, LeafPlacement)>) -> GroupFrame<'a> {
         let inner = GroupFrame {
             values,
             steps: Vec::new(),
@@ -143,13 +178,12 @@ impl<'a> Walk<'_, 'a> {
         placement: LeafPlacement,
     ) -> Option<RetainedLeaf> {
         let surface = self.recorder.surface;
-        let generation = leaf.packet.generation();
+        let generation = leaf.content.generation();
         if let Some(cached) = self.cache.leaf(surface, leaf.key, &generation, placement) {
             return Some(cached);
         }
         let recording = Recording::new(self.recorder, placement);
-        let recorded =
-            RetainedLeaf::record(|draft| recording.record(leaf.packet.commands(), draft));
+        let recorded = RetainedLeaf::record(|draft| recording.record_content(leaf.content, draft));
         let retained = match recorded {
             Ok(retained) => retained,
             Err(failure) => {
@@ -176,8 +210,11 @@ impl<'a> Walk<'_, 'a> {
 impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
     type Saved = GroupFrame<'a>;
 
-    fn group(&mut self, _: NodeKey, values: GroupValues, _: Affine) -> GroupFrame<'a> {
-        self.open(Some(values))
+    fn group(&mut self, _: NodeKey, values: GroupValues, world: Affine) -> GroupFrame<'a> {
+        let placement = LeafPlacement {
+            pixels_per_dp: self.dp_to_output.then(world).stretch(),
+        };
+        self.open(Some((values, placement)))
     }
 
     fn graft(&mut self, _: NodeKey, _: NamespaceId) -> GroupFrame<'a> {
@@ -195,10 +232,10 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
         let placement = LeafPlacement {
             pixels_per_dp: world.stretch(),
         };
-        if !leaf.packet.footprint().cacheable {
+        if !cacheable(leaf.content) {
             self.cache.stats.uncached_leaves += 1;
             self.frame.steps.push(Planned::Recorded {
-                packet: leaf.packet,
+                content: leaf.content,
                 placement,
             });
             return;
@@ -211,11 +248,20 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
     fn exit(&mut self, outer: GroupFrame<'a>) {
         let inner = std::mem::replace(&mut self.frame, outer);
         match inner.values {
-            Some(values) => self.frame.steps.push(Planned::Group {
+            Some((values, placement)) => self.frame.steps.push(Planned::Group {
                 values,
+                placement,
                 steps: inner.steps,
             }),
             None => self.frame.steps.extend(inner.steps),
         }
+    }
+}
+
+fn cacheable(content: LeafContent<'_>) -> bool {
+    match content {
+        LeafContent::Packet(packet) => packet.footprint().cacheable,
+        LeafContent::Image(_) => true,
+        LeafContent::Stream(_) => false,
     }
 }

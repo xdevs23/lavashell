@@ -4,8 +4,8 @@ use super::*;
 use crate::test_foreign::{ForeignPresentation, IMPORTED_COLOR};
 use crate::vulkan::ForeignImporter;
 use ash::vk;
-use lavashell_core::prelude::{PixelSize, Point, StreamId, StreamImage};
-use lavashell_core::scene::tree::{Change, Content, Node, Packet, SceneNodeId};
+use lavashell_core::prelude::{ImageFit, PixelSize, Point, StreamId, StreamImage};
+use lavashell_core::scene::tree::{Change, Content, Node, Packet, SceneNodeId, StreamLeaf};
 use lavashell_draw::{PixelExtent, PixelRange};
 use lavashell_enum_values::enum_with_values;
 use lavashell_renderer::{BoundImport, Sampling};
@@ -166,12 +166,14 @@ fn leaf(commands: impl Into<Arc<[DrawCommand]>>) -> Result<Node, TestError> {
     Ok(Node::Leaf(Content::Packet(Packet::new(commands.into())?)))
 }
 
-fn stream_leaf(image: StreamImage) -> Result<Node, TestError> {
-    leaf([DrawCommand::StreamImage {
+fn stream_content(image: StreamImage) -> Content {
+    let stretched = ImageFit::Stretch;
+    Content::Stream(StreamLeaf::fitted(
         image,
-        destination: STREAM_AREA,
-        frame: Rect::from_size(STREAM_AREA.size()),
-    }])
+        STREAM_AREA,
+        stretched,
+        STREAM_AREA.size(),
+    ))
 }
 
 fn scene_with_stream(image: StreamImage) -> Result<SceneTree, TestError> {
@@ -182,7 +184,7 @@ fn scene_with_stream(image: StreamImage) -> Result<SceneTree, TestError> {
     let mut tree = SceneTree::default();
     let changes = [
         insert(1, None, 0, leaf([background])?),
-        insert(STREAM_LEAF, None, 1, stream_leaf(image)?),
+        insert(STREAM_LEAF, None, 1, Node::Leaf(stream_content(image))),
     ];
     for change in changes {
         tree.apply_change(SceneTree::ROOT, change)?;
@@ -368,14 +370,7 @@ fn a_rebound_stream_frame_repaints_its_area_and_leaves_the_rest() -> Result<(), 
     bind(&mut state, &second, blue)?;
     let rebound = Change::SetContent {
         id: SceneNodeId(STREAM_LEAF),
-        content: Content::Packet(Packet::new(
-            [DrawCommand::StreamImage {
-                image: second.clone(),
-                destination: STREAM_AREA,
-                frame: Rect::from_size(STREAM_AREA.size()),
-            }]
-            .into(),
-        )?),
+        content: stream_content(second.clone()),
     };
     tree.apply_change(SceneTree::ROOT, rebound)?;
     let DrawnStreams {

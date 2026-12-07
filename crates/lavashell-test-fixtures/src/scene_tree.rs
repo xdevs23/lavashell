@@ -22,8 +22,14 @@ pub fn insert(id: u64, parent: Option<u64>, index: u32, node: Node) -> Change {
 }
 
 pub fn tree_with_leaf(commands: impl Into<Arc<[DrawCommand]>>) -> Result<SceneTree, ApplyError> {
+    tree_of_leaves([Content::Packet(Packet::new(commands.into())?)])
+}
+
+pub fn tree_of_leaves(leaves: impl IntoIterator<Item = Content>) -> Result<SceneTree, ApplyError> {
     let mut tree = SceneTree::default();
-    let leaf = Node::Leaf(Content::Packet(Packet::new(commands.into())?));
-    show_all(&mut tree, [insert(1, None, 0, leaf)])?;
+    let inserted = (0_u32..)
+        .zip(leaves)
+        .map(|(index, content)| insert(u64::from(index) + 1, None, index, Node::Leaf(content)));
+    show_all(&mut tree, inserted)?;
     Ok(tree)
 }

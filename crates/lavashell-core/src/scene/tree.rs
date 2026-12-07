@@ -11,7 +11,11 @@ mod effect_tests;
 #[cfg(all(test, feature = "serde"))]
 mod encoding_tests;
 mod order;
+mod picture;
+#[cfg(test)]
+mod picture_tests;
 mod presence;
+mod scope;
 mod slot;
 #[cfg(test)]
 mod slot_tests;
@@ -27,10 +31,12 @@ mod trie_tests;
 pub use change::{ApplyError, Change, SlotChange};
 pub use damage::DamageTracker;
 pub use effect::{ChangeEffect, ChangeField, ChangeKey};
-pub use order::{PaintOrder, PaintVisitor, PlacedLeaf, Presented};
+pub use order::{LeafContent, PaintOrder, PaintVisitor, PlacedLeaf, Presented};
+pub use picture::{FittedImage, ImageLeaf, StreamLeaf};
 pub(crate) use presence::PresenceVectors;
 pub(crate) use presence::Stretch;
 pub use presence::{Presence, PresenceMap, PresenceParts, ScaleOrigin};
+pub use scope::{GroupScope, SharedScope};
 pub use slot::{Clamp, Group, GroupValues, Slot, SlotMotion, SlotValue, TransformMotion};
 pub use snapshot::SceneSnapshot;
 
@@ -65,7 +71,13 @@ impl std::fmt::Display for SceneNodeId {
 pub struct TreeId(UniqueId);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct PacketGeneration(UniqueId);
+pub struct ContentGeneration(UniqueId);
+
+impl ContentGeneration {
+    fn new() -> Self {
+        Self(UniqueId::new())
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeKey {
@@ -88,7 +100,7 @@ impl NodeKey {
 )]
 pub struct Packet {
     #[cfg_attr(feature = "serde", serde(skip))]
-    generation: PacketGeneration,
+    generation: ContentGeneration,
     #[cfg_attr(
         feature = "serde",
         serde(serialize_with = "crate::encoding::shared_slice::serialize")
@@ -118,14 +130,14 @@ impl TryFrom<PacketCommands> for Packet {
 impl Packet {
     pub fn new(commands: Arc<[DrawCommand]>) -> Result<Self, UnbalancedRestore> {
         Ok(Self {
-            generation: PacketGeneration(UniqueId::new()),
+            generation: ContentGeneration::new(),
             footprint: Arc::new(Footprint::analyze(&commands)?),
             commands,
         })
     }
 
     #[must_use]
-    pub fn generation(&self) -> PacketGeneration {
+    pub fn generation(&self) -> ContentGeneration {
         self.generation.clone()
     }
 
@@ -144,6 +156,10 @@ impl Packet {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Content {
     Packet(Packet),
+    Image(#[cfg_attr(feature = "serde", serde(with = "crate::encoding::process_local"))] ImageLeaf),
+    Stream(
+        #[cfg_attr(feature = "serde", serde(with = "crate::encoding::process_local"))] StreamLeaf,
+    ),
     Graft(
         #[cfg_attr(feature = "serde", serde(with = "crate::encoding::process_local"))] NamespaceId,
     ),
@@ -219,8 +235,8 @@ impl SceneTree {
         self.namespaces.group(key)
     }
 
-    pub(crate) fn packet(&self, key: NodeKey) -> Option<&Packet> {
-        self.namespaces.packet(key)
+    pub(crate) fn content(&self, key: NodeKey) -> Option<&Content> {
+        self.namespaces.content(key)
     }
 }
 
@@ -268,10 +284,10 @@ impl Namespaces {
         }
     }
 
-    fn packet(&self, key: NodeKey) -> Option<&Packet> {
+    fn content(&self, key: NodeKey) -> Option<&Content> {
         match &self.node(key)?.kind {
-            StoredKind::Leaf(Content::Packet(packet)) => Some(packet),
-            StoredKind::Leaf(Content::Graft(_)) | StoredKind::Group { .. } => None,
+            StoredKind::Leaf(content) => Some(content),
+            StoredKind::Group { .. } => None,
         }
     }
 }

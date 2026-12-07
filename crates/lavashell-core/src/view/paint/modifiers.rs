@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::group::Unwind;
+use super::scroll::Scrolled;
 use super::{Playback, Surfaces, material, opacity};
 use crate::animation::{Animation, Playing, Vector};
 use crate::effects::{Material, ShaderFill, ShapedMaterial};
@@ -10,7 +11,7 @@ use crate::scroll::ScrollState;
 use crate::shape::{Corners, Radius, RoundedRect};
 use crate::ui::{ModifierElement, NodeId};
 use crate::units::{Dp, Fraction};
-use crate::view::output::{GroupId, ScopeKind};
+use crate::view::output::{GroupId, Scope};
 use crate::view::transition::{AnimatedVisual, GroupStep};
 use crate::view::{HitClip, View};
 
@@ -144,7 +145,7 @@ impl<'a> ModifierPainter<'a> {
                 });
             }
             ModifierElement::Effect { blur, filter } => {
-                let effect = ScopeKind::effect(laid_out.union(rect), *blur, filter.clone());
+                let effect = Scope::effect(laid_out.union(rect), *blur, filter.clone());
                 self.unwind.scope(&mut self.view.painting.canvas, effect);
             }
             ModifierElement::Clip(corners) => self.clip(*corners, rect, step),
@@ -221,8 +222,7 @@ impl<'a> ModifierPainter<'a> {
     }
 
     fn animated_opacity(&mut self, animation: &Animation<f64>, step: usize) {
-        let opacity =
-            (self.view).animated_slot(animation, Playback::InSlot, |alpha| *alpha, Playing::clone);
+        let opacity = Playback::InSlot.slot(animation, |alpha| *alpha, Playing::clone);
         self.open_group(step, Slot::Value(Affine::IDENTITY), opacity);
     }
 
@@ -238,9 +238,8 @@ impl<'a> ModifierPainter<'a> {
 
     fn animated_offset(&mut self, animation: &Animation<Point>, step: usize) {
         let translation = |vector: &Vector<2>| Affine::translating(*vector);
-        let slot = self.view.animated_slot(
+        let slot = self.input.offsets.slot(
             animation,
-            self.input.offsets,
             |offset| Affine::translate(*offset),
             |playing| {
                 let end = Affine::translate(*playing.end());
@@ -259,7 +258,7 @@ impl<'a> ModifierPainter<'a> {
             node: self.id,
             step,
         };
-        let follow = (self.view).follow_scroll(group, scroll, travel, self.input.offsets);
+        let follow = Scrolled::following(group, scroll, travel, self.input.offsets);
         let (end, shift) = (follow.resting(), follow.shift);
         self.painted.offset_at_rest = self.painted.offset_at_rest.offset(end.x, end.y);
         let open = (self.view).open_scrolled(group, follow, self.painted.transform);

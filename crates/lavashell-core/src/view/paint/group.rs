@@ -4,7 +4,7 @@ use crate::scene::tree::{Group, Slot, SlotValue};
 use crate::scene::{Affine, DrawCommand, Transform};
 use crate::view::View;
 use crate::view::moving::GroupMotion;
-use crate::view::output::{Canvas, GroupId, GroupSlots, Painted, ScopeKind};
+use crate::view::output::{Canvas, GroupId, GroupSlots, Painted, Scope};
 use crate::view::paint::PaintOutput;
 use crate::view::scroll_followers::ScrollFollower;
 use std::rc::Rc;
@@ -42,7 +42,7 @@ impl Unwind {
         self.0.push(Closing::Command(Box::new(command)));
     }
 
-    pub fn scope(&mut self, canvas: &mut Canvas, scope: ScopeKind) {
+    pub fn scope(&mut self, canvas: &mut Canvas, scope: Scope) {
         canvas.open_scope(scope);
         self.0.push(Closing::Scope);
     }
@@ -62,31 +62,27 @@ impl Extend<DrawCommand> for Unwind {
     }
 }
 
-impl View {
-    pub(in crate::view) fn slot_motion<T: Animatable>(
-        &self,
-        animation: &Animation<T>,
-        playback: Playback,
-    ) -> Option<Rc<Playing<T>>> {
-        self.painting
-            .plays_in_slot(playback)
+impl Playback {
+    pub fn playing<T: Animatable>(self, animation: &Animation<T>) -> Option<Rc<Playing<T>>> {
+        (self == Self::InSlot)
             .then(|| animation.playing())
             .flatten()
     }
 
-    pub(in crate::view) fn animated_slot<T: Animatable, U: SlotValue>(
-        &self,
+    pub fn slot<T: Animatable, U: SlotValue>(
+        self,
         animation: &Animation<T>,
-        playback: Playback,
         value: impl Fn(&T) -> U,
         motion: impl FnOnce(&Playing<T>) -> U::Motion,
     ) -> Slot<U> {
-        match self.slot_motion(animation, playback) {
+        match self.playing(animation) {
             Some(playing) => Slot::Motion(Box::new(motion(&playing))),
             None => Slot::Value(value(&animation.get())),
         }
     }
+}
 
+impl View {
     pub(in crate::view) fn open_group(
         &mut self,
         id: GroupId,
@@ -99,6 +95,7 @@ impl View {
             transform,
             opacity,
             clip: None,
+            scope: None,
         };
         self.painting.canvas.open_group(id, group);
         OpenGroup(opened)
@@ -116,6 +113,7 @@ impl View {
             transform: slots.transform,
             opacity: slots.opacity,
             clip: None,
+            scope: None,
         };
         self.painting.canvas.open_group(id, group);
         OpenGroup(opened)
@@ -132,6 +130,7 @@ impl View {
             transform: follower.painted.clone(),
             opacity: Slot::Value(1.0),
             clip: None,
+            scope: None,
         };
         self.painting.canvas.open_group(follower.group, group);
         self.followers.push(follower);
@@ -156,12 +155,8 @@ impl View {
 }
 
 impl PaintOutput {
-    pub(in crate::view) fn plays_in_slot(&self, playback: Playback) -> bool {
-        playback == Playback::InSlot && !self.canvas.flattened()
-    }
     pub(in crate::view) fn open_items(&mut self) -> Canvas {
-        let nested = self.canvas.nested();
-        std::mem::replace(&mut self.canvas, nested)
+        std::mem::take(&mut self.canvas)
     }
     pub(in crate::view) fn close_items(&mut self, outer: Canvas) -> Vec<Painted> {
         std::mem::replace(&mut self.canvas, outer).finish()

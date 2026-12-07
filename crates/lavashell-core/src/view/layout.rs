@@ -315,7 +315,9 @@ impl<'a, T: TextMeasurer> Measuring<'a, T> {
                 style,
                 ..
             } => self.measure_field(index, content, placeholder, style, c.width),
-            NodeKind::Spacer(s) | NodeKind::Canvas { size: s, .. } => *s,
+            NodeKind::Spacer(s)
+            | NodeKind::Canvas { size: s, .. }
+            | NodeKind::Image { size: s, .. } => *s,
             NodeKind::Icon { size, .. } => {
                 let length = match size {
                     IconSize::Line(style) => self.text.line_height(style),

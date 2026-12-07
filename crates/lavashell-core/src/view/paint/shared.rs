@@ -33,21 +33,6 @@ pub(super) struct VisualInputs {
     pub composed_parent: usize,
 }
 
-#[derive(Clone)]
-enum PaintedSlots {
-    Grouped,
-    Flattened(GroupSlots),
-}
-
-impl PaintedSlots {
-    fn shows(&self, slots: &GroupSlots) -> bool {
-        match self {
-            Self::Grouped => true,
-            Self::Flattened(painted) => painted == slots,
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 enum ParentOutline {
     Untraced,
@@ -69,7 +54,6 @@ pub(in crate::view) struct SharedPresence {
     composed_parent: NodeId,
     target: Rect,
     playback: Playback,
-    painted: PaintedSlots,
     outline: ParentOutline,
     look: PresentedLook,
     anchor: ViewAnchor,
@@ -174,17 +158,11 @@ impl View {
         presence: PresenceSlots,
     ) -> OpenGroup {
         let id = self.nodes[index].id;
-        let painted = if self.painting.canvas.flattened() {
-            PaintedSlots::Flattened(presence.slots.clone())
-        } else {
-            PaintedSlots::Grouped
-        };
         self.painting.shared.push(SharedPresence {
             node: id,
             composed_parent: self.nodes[inputs.composed_parent].id,
             target: inputs.target,
             playback: inputs.playback,
-            painted,
             outline: self.parent_outline(index),
             look: PresentedLook::of(animated, presence.surfaces),
             anchor,
@@ -313,10 +291,7 @@ impl View {
         let Some((look, presence)) = presented else {
             return false;
         };
-        if look != record.look
-            || !record.painted.shows(&presence.slots)
-            || !record.outline.holds(record.local, presence.local)
-        {
+        if look != record.look || !record.outline.holds(record.local, presence.local) {
             return false;
         }
         let id = GroupId::Presence(record.node);
@@ -328,9 +303,7 @@ impl View {
             inside: interior.then(record.interior().inverse()),
             at_rest: resting_interior.then(record.resting_interior().inverse()),
         });
-        if let PaintedSlots::Grouped = record.painted {
-            (reprojected.presented).push((id, presence.slots));
-        }
+        (reprojected.presented).push((id, presence.slots));
         reprojected.shared.push(SharedPresence {
             anchor,
             local: presence.local,

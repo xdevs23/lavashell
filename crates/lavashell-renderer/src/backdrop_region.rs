@@ -4,9 +4,10 @@ use crate::bridge::{
     transform_mapping,
 };
 use crate::surface_cells::{CellExtentError, cell_extent, cell_rect};
+use lavashell_core::effects::SourceFilter;
 use lavashell_core::geometry::{Rect, Size};
 use lavashell_core::scene::tree::{
-    GroupValues, NamespaceId, NodeKey, PaintVisitor, PlacedLeaf, Presented,
+    GroupScope, GroupValues, LeafContent, NamespaceId, NodeKey, PaintVisitor, PlacedLeaf, Presented,
 };
 use lavashell_core::scene::{Affine, DrawCommand};
 use lavashell_core::shape::{Corners, Hollow, Radius, RoundedRect, Shape, UnionMember};
@@ -136,16 +137,11 @@ impl BackdropSearch {
                 }
                 DrawCommand::EffectLayer { bounds, filter, .. } => {
                     saved.push((self.enter_scope(true), transform));
-                    let reach = filter
-                        .as_ref()
-                        .map_or(Dp::ZERO, |filter| filter.outset.get());
-                    self.push_clip(&trace_rectangle(bounds.outset(reach))?, transform)?;
+                    self.push_clip(&trace_effect_bounds(*bounds, filter.as_ref())?, transform)?;
                 }
                 DrawCommand::Transform(affine) => transform = transform.then(*affine),
                 DrawCommand::Clip { rect, corners } => {
-                    let fitted =
-                        (corners.drawn_in(*rect)).map_err(BackdropCellsError::CornerRadii)?;
-                    self.push_clip(&trace_elliptical_rect(*rect, fitted)?, transform)?;
+                    self.push_clip(&trace_clip(*rect, *corners)?, transform)?;
                 }
                 DrawCommand::Backdrop { shape, effect } if self.scope.shown && effect.paints() => {
                     self.add_backdrop(shape, transform)?;
@@ -191,6 +187,9 @@ impl<'a> PaintVisitor<'a> for BackdropSearch {
         if let Some(clip) = values.clip {
             self.unless_failed(|search| search.push_clip(&trace_rounded_rect(clip)?, world));
         }
+        if let Some(scope) = &values.scope {
+            self.unless_failed(|search| search.push_clip(&trace_scope(scope)?, world));
+        }
         outer
     }
 
@@ -199,10 +198,11 @@ impl<'a> PaintVisitor<'a> for BackdropSearch {
     }
 
     fn leaf(&mut self, leaf: PlacedLeaf<'a>) {
-        if self.scope.shown && leaf.packet.footprint().paints_backdrops {
-            self.unless_failed(|search| {
-                search.search_leaf_commands(leaf.packet.commands(), leaf.world)
-            });
+        let LeafContent::Packet(packet) = leaf.content else {
+            return;
+        };
+        if self.scope.shown && packet.footprint().paints_backdrops {
+            self.unless_failed(|search| search.search_leaf_commands(packet.commands(), leaf.world));
         }
     }
 
@@ -246,6 +246,26 @@ fn outline_hollow(hollow: Hollow) -> Result<BackdropOutline, BackdropCellsError>
         filled: trace_rounded_rect(hollow.outer())?,
         hole: Some(trace_rounded_rect(hollow.hole())?),
     })
+}
+
+fn trace_scope(scope: &GroupScope) -> Result<PathData, BackdropCellsError> {
+    match scope {
+        GroupScope::Clip { rect, corners } => trace_clip(*rect, *corners),
+        GroupScope::Effect { bounds, filter, .. } => trace_effect_bounds(*bounds, filter.as_ref()),
+    }
+}
+
+fn trace_clip(rect: Rect, corners: Corners<Radius>) -> Result<PathData, BackdropCellsError> {
+    let fitted = (corners.drawn_in(rect)).map_err(BackdropCellsError::CornerRadii)?;
+    trace_elliptical_rect(rect, fitted)
+}
+
+fn trace_effect_bounds(
+    bounds: Rect,
+    filter: Option<&SourceFilter>,
+) -> Result<PathData, BackdropCellsError> {
+    let reach = filter.map_or(Dp::ZERO, |filter| filter.outset.get());
+    trace_rectangle(bounds.outset(reach))
 }
 
 fn trace_rounded_rect(rounded: RoundedRect) -> Result<PathData, BackdropCellsError> {

@@ -10,13 +10,13 @@ use lavashell_core::accessibility::{
     AccessibleNode, AccessibleState, ActionKinds, LiveRegion, Relations, Role,
 };
 use lavashell_core::geometry::{Color, FinitePoint, PixelSize, Point, Rect};
-use lavashell_core::image::{Image, PixelFormat, PixelImageError};
+use lavashell_core::image::{Image, ImageFit, PixelFormat, PixelImageError};
 use lavashell_core::input_method::{SessionId, TextCommand};
 use lavashell_core::platform::ColorScheme;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::DrawCommand;
 use lavashell_core::scene::tree::{
-    Change, Content, Group, Node, Packet, SceneNodeId, SceneTree, Slot, SlotChange,
+    Change, Content, Group, ImageLeaf, Node, Packet, SceneNodeId, SceneTree, Slot, SlotChange,
 };
 use lavashell_core::ui::NodeId;
 use lavashell_core::units::{Dp, NumberError};
@@ -683,15 +683,12 @@ fn scene_that_draws_pixels() -> Result<SceneElement, TestError> {
         PixelSize::new(2, 2),
         PixelFormat::PremultipliedSrgbRgba8,
     )?;
+    let shown = ImageLeaf::fitted(image, rect(), ImageFit::Stretch, rect().size());
     Ok(SceneElement::Change(Change::Insert {
         id: SceneNodeId(1),
         parent: None,
         index: 0,
-        node: leaf([DrawCommand::Image {
-            image,
-            destination: rect(),
-            frame: rect(),
-        }])?,
+        node: Node::Leaf(Content::Image(shown)),
     }))
 }
 

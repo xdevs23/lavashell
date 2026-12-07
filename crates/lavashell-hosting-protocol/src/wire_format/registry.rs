@@ -102,6 +102,8 @@ wire_enums! {
     "Content" for lavashell_core::scene::tree::Content {
         0 => Packet,
         1 => Graft,
+        2 => Image,
+        3 => Stream,
     }
     "Cursor" for lavashell_core::view::Cursor {
         0 => Default,
@@ -126,8 +128,6 @@ wire_enums! {
         9 => Stroke,
         10 => Fill,
         11 => ShaderFill,
-        12 => Image,
-        13 => StreamImage,
         14 => Circle,
         15 => Path,
         16 => Text,
@@ -163,6 +163,10 @@ wire_enums! {
         1 => Radial,
         2 => Sweep,
         3 => Conical,
+    }
+    "GroupScope" for lavashell_core::scene::tree::GroupScope {
+        0 => Clip,
+        1 => Effect,
     }
     "GuestHead" for crate::messages::GuestHead {
         0 => Message,
@@ -399,6 +403,7 @@ wire_enums! {
         0 => Transform,
         1 => Opacity,
         2 => Clip,
+        3 => Scope,
     }
     "SurfaceAccess" for crate::SurfaceAccess {
         0 => Cpu,

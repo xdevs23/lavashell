@@ -2,7 +2,7 @@
 use crate::Painter;
 use crate::bridge::LeafPlacement;
 use lavashell_core::frame::RenderStats;
-use lavashell_core::scene::tree::{NodeKey, PacketGeneration};
+use lavashell_core::scene::tree::{ContentGeneration, NodeKey};
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::RetainedLeaf;
 use std::collections::{HashMap, HashSet};
@@ -29,7 +29,7 @@ impl RecordedScale {
 }
 
 struct CachedLeaf {
-    generation: PacketGeneration,
+    generation: ContentGeneration,
     recorded_scale: RecordedScale,
     leaf: RetainedLeaf,
 }
@@ -53,7 +53,7 @@ impl PacketCache {
         &mut self,
         surface: SurfaceId,
         key: NodeKey,
-        generation: &PacketGeneration,
+        generation: &ContentGeneration,
         placement: LeafPlacement,
     ) -> Option<RetainedLeaf> {
         let cached = (self.leaves.get(&surface))
@@ -74,7 +74,7 @@ impl PacketCache {
         &mut self,
         surface: SurfaceId,
         key: NodeKey,
-        generation: PacketGeneration,
+        generation: ContentGeneration,
         recorded_scale: RecordedScale,
         leaf: RetainedLeaf,
     ) {

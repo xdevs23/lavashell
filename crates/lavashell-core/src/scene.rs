@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::effects::{Backdrop, BlendMode, ShaderFill, Shadow, SourceFilter, Stroke};
-use crate::geometry::{Color, PixelScale, PixelSize, Point, Rect, ScaledViewport, Size, Viewport};
-use crate::image::{Image, ImageFit, StreamImage};
+use crate::geometry::{Color, PixelScale, Point, Rect, ScaledViewport};
 use crate::local::Local;
 use crate::platform::{FONT_ROLES, FontRole, FontRoles, LayoutDirection, RoleFont};
 use crate::preferences::TextScaling;
@@ -412,18 +411,6 @@ pub enum DrawCommand {
         shape: RoundedRect,
         fill: ShaderFill,
     },
-    Image {
-        #[cfg_attr(feature = "serde", serde(with = "crate::encoding::process_local"))]
-        image: Image,
-        destination: Rect,
-        frame: Rect,
-    },
-    StreamImage {
-        #[cfg_attr(feature = "serde", serde(with = "crate::encoding::process_local"))]
-        image: StreamImage,
-        destination: Rect,
-        frame: Rect,
-    },
     Circle {
         center: Point,
         radius: Dp,
@@ -474,8 +461,6 @@ impl DrawCommand {
             | Self::Stroke { .. }
             | Self::Fill { .. }
             | Self::ShaderFill { .. }
-            | Self::Image { .. }
-            | Self::StreamImage { .. }
             | Self::Circle { .. }
             | Self::Path { .. }
             | Self::Text { .. }
@@ -485,7 +470,7 @@ impl DrawCommand {
 
     #[must_use]
     pub fn is_transient(&self) -> bool {
-        matches!(self, Self::PrivateText { .. } | Self::StreamImage { .. })
+        matches!(self, Self::PrivateText { .. })
     }
 
     #[must_use]
@@ -501,22 +486,10 @@ impl DrawCommand {
                 | Self::EffectLayer { .. }
         )
     }
-
-    #[must_use]
-    pub fn image(image: &Image, destination: Rect, fit: ImageFit, viewport: Size) -> Self {
-        let (width, height) = image.dimensions();
-        let pixels = PixelSize::new(width, height);
-        Self::Image {
-            image: image.clone(),
-            destination,
-            frame: fit.resolve(pixels, destination.size(), viewport),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawContext {
-    pub viewport: Viewport,
     pub text_scaling: TextScaling,
 }
 

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::captured_frames::capturing;
 use super::*;
-use lavashell_core::prelude::Image;
+use lavashell_core::prelude::{Image, ImageFit};
+use lavashell_core::scene::tree::{Content, ImageLeaf};
 use lavashell_draw::{OutputColorSpace, PixelExtent, WorkingColor, WorkingImage, WorkingPixel};
 use lavashell_draw_image::{EncodedImage, LargestImage};
 use lavashell_test_draw_reference::{HostOutputEncoder, encode_png};
+use lavashell_test_fixtures::tree_of_leaves;
 
 const IMAGE_SIDE: u32 = 8;
 const IMAGE_COLOR: [u8; 3] = [48, 96, 144];
@@ -58,12 +60,9 @@ fn a_frame_drawn_on_the_gpu_exports_as_a_png_of_the_image_it_shows() -> Result<(
         Dp::new(f64::from(WIDTH)),
         Dp::new(f64::from(HEIGHT)),
     );
-    let shown = DrawCommand::Image {
-        image: Image::encoded(png_of_one_color()?, IMAGE_SIDE, IMAGE_SIDE),
-        destination: whole,
-        frame: whole,
-    };
-    let snapshot = tree_with_leaf([shown])?.snapshot();
+    let image = Image::encoded(png_of_one_color()?, IMAGE_SIDE, IMAGE_SIDE);
+    let shown = ImageLeaf::fitted(image, whole, ImageFit::Stretch, whole.size());
+    let snapshot = tree_of_leaves([Content::Image(shown)])?.snapshot();
     let surface_state = SurfaceState::default();
     let drawn = state.draw(surface()?, frame(1, &surface_state), &snapshot)?;
     assert_eq!(drawn.outcome, FrameOutcome::Shown);

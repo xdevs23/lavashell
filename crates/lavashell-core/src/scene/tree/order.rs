@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    BTreeMap, Content, DrawCommand, GroupValues, Namespace, NamespaceId, Namespaces, NodeKey,
-    Packet, SceneNodeId, SceneTree, StoredKind, StoredNode,
+    BTreeMap, Content, ContentGeneration, DrawCommand, GroupValues, ImageLeaf, Namespace,
+    NamespaceId, Namespaces, NodeKey, Packet, SceneNodeId, SceneTree, StoredKind, StoredNode,
+    StreamLeaf,
 };
 use crate::scene::Affine;
 use std::time::Duration;
@@ -34,8 +35,34 @@ enum Step<'a> {
 
 pub struct PlacedLeaf<'a> {
     pub key: NodeKey,
-    pub packet: &'a Packet,
+    pub content: LeafContent<'a>,
     pub world: Affine,
+}
+
+#[derive(Clone, Copy)]
+pub enum LeafContent<'a> {
+    Packet(&'a Packet),
+    Image(&'a ImageLeaf),
+    Stream(&'a StreamLeaf),
+}
+
+impl<'a> LeafContent<'a> {
+    #[must_use]
+    pub fn generation(self) -> ContentGeneration {
+        match self {
+            Self::Packet(packet) => packet.generation(),
+            Self::Image(image) => image.generation(),
+            Self::Stream(stream) => stream.generation(),
+        }
+    }
+
+    #[must_use]
+    pub fn commands(self) -> &'a [DrawCommand] {
+        match self {
+            Self::Packet(packet) => packet.commands(),
+            Self::Image(_) | Self::Stream(_) => &[],
+        }
+    }
 }
 
 pub struct PaintOrder<'a> {
@@ -73,7 +100,7 @@ impl<'a> Presented<'a> {
     }
 
     pub fn leaf_commands(self) -> impl Iterator<Item = &'a DrawCommand> {
-        (self.paint_order().leaves()).flat_map(|leaf| leaf.packet.commands().iter())
+        (self.paint_order().leaves()).flat_map(|leaf| leaf.content.commands())
     }
 }
 
@@ -143,6 +170,13 @@ impl<'a> PaintOrder<'a> {
     fn step(&mut self, key: NodeKey, node: &'a StoredNode) -> Option<Step<'a>> {
         let level = self.levels.last()?;
         let (nodes, world) = (level.nodes, level.world);
+        let placed = |content| {
+            Step::Leaf(PlacedLeaf {
+                key,
+                content,
+                world,
+            })
+        };
         match &node.kind {
             StoredKind::Group { group, children } => {
                 let values = group.at(self.now);
@@ -155,9 +189,9 @@ impl<'a> PaintOrder<'a> {
                 });
                 Some(Step::Group { key, values, world })
             }
-            StoredKind::Leaf(Content::Packet(packet)) => {
-                Some(Step::Leaf(PlacedLeaf { key, packet, world }))
-            }
+            StoredKind::Leaf(Content::Packet(packet)) => Some(placed(LeafContent::Packet(packet))),
+            StoredKind::Leaf(Content::Image(image)) => Some(placed(LeafContent::Image(image))),
+            StoredKind::Leaf(Content::Stream(stream)) => Some(placed(LeafContent::Stream(stream))),
             StoredKind::Leaf(Content::Graft(grafted)) => {
                 let entered = self.level(*grafted, world)?;
                 self.levels.push(entered);

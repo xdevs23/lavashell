@@ -2,20 +2,19 @@
 use super::BridgeError;
 use super::framing::visible_part;
 use crate::paint::StreamFrames;
-use lavashell_core::prelude::{Rect, StreamImage};
+use lavashell_core::scene::tree::StreamLeaf;
 use lavashell_draw::{
     DrawError, ImageBrush, ImageFilter, ImageSource, LeafDraft, PixelRange, PixelRect,
 };
 
 pub(super) fn record(
     streams: &StreamFrames,
-    image: &StreamImage,
-    destination: Rect,
-    frame: Rect,
+    stream: &StreamLeaf,
     leaf: &mut LeafDraft,
 ) -> Result<(), BridgeError> {
+    let image = stream.image();
     let size = (image.size.width, image.size.height);
-    let Some(visible) = visible_part(destination, frame, size)? else {
+    let Some(visible) = visible_part(stream.destination(), stream.frame(), size)? else {
         return Ok(());
     };
     let bound = streams.image_of(image)?;

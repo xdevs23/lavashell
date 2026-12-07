@@ -4,8 +4,9 @@ use super::{
 };
 use crate::test_error::TestError;
 use lavashell_core::prelude::*;
-use lavashell_core::scene::tree::{GroupValues, Node};
-use lavashell_core::shape::{Corners, RoundedRect};
+use lavashell_core::scene::tree::{GroupScope, GroupValues, Node, SceneTree};
+use lavashell_core::shape::{Corners, Radius, RoundedRect};
+use lavashell_draw::WorkingPixel;
 use lavashell_test_fixtures::insert;
 
 fn cards() -> Vec<DrawCommand> {
@@ -20,6 +21,7 @@ fn grouped(transform: Affine, opacity: f64, clip: Option<RoundedRect>) -> Node {
         transform,
         opacity,
         clip,
+        scope: None,
     };
     Node::Group(values.into())
 }
@@ -59,6 +61,86 @@ fn nested_groups_compose_their_transforms_clips_and_opacities() -> Result<(), Te
         painted(&nested)?.pixels(),
         painted(&tree([leaf(1, None, flat)?])?)?.pixels()
     );
+    Ok(())
+}
+
+fn scoped(transform: Affine, opacity: f64, scope: GroupScope) -> Node {
+    let values = GroupValues {
+        transform,
+        opacity,
+        scope: Some(scope.into()),
+        ..GroupValues::default()
+    };
+    Node::Group(values.into())
+}
+
+#[test]
+fn a_scoped_group_paints_like_its_scope_opened_around_the_commands_of_its_leaves()
+-> Result<(), TestError> {
+    let moved = Affine::scale(1.5, 1.25).translated(Point::new(Dp::new(3.0), Dp::new(2.0)));
+    let scopes = [
+        GroupScope::Effect {
+            bounds: rect(0.0, 0.0, 14.0, 10.0),
+            blur: NonNegativeDp::try_new(Dp::new(1.5))?,
+            filter: None,
+        },
+        GroupScope::Clip {
+            rect: rect(1.0, 1.0, 12.0, 9.0),
+            corners: Corners::all(Radius::new(Dp::new(5.0), Dp::new(2.0))),
+        },
+    ];
+    for scope in scopes {
+        let grouped = tree([
+            insert(1, None, 0, scoped(moved, 0.75, scope.clone())),
+            leaf(2, Some(1), cards())?,
+        ])?;
+        let (opened, restores) = match &scope {
+            GroupScope::Effect {
+                bounds,
+                blur,
+                filter,
+            } => {
+                let effect = DrawCommand::EffectLayer {
+                    bounds: *bounds,
+                    blend: BlendMode::SourceOver,
+                    blur: *blur,
+                    filter: filter.clone(),
+                };
+                (effect, 3)
+            }
+            GroupScope::Clip { rect, corners } => {
+                let clip = DrawCommand::Clip {
+                    rect: *rect,
+                    corners: *corners,
+                };
+                (clip, 2)
+            }
+        };
+        let flat = [
+            vec![
+                DrawCommand::Save,
+                DrawCommand::Transform(moved),
+                DrawCommand::Opacity(0.75),
+            ],
+            vec![opened],
+            cards(),
+            vec![DrawCommand::Restore; restores],
+        ]
+        .concat();
+        for dp_to_output in [Affine::IDENTITY, Affine::scale(2.0, 2.0)] {
+            let shown = |scene: &SceneTree| -> Result<Vec<WorkingPixel>, TestError> {
+                let mut screen = Screen::new(40, 30, dp_to_output)?;
+                screen.paint_all(scene)?;
+                assert_eq!(screen.painter.take_draw_failures().total(), 0);
+                Ok(screen.pixels().to_vec())
+            };
+            assert_eq!(
+                shown(&grouped)?,
+                shown(&tree([leaf(1, None, flat.clone())?])?)?,
+                "{scope:?} at {dp_to_output:?}"
+            );
+        }
+    }
     Ok(())
 }
 

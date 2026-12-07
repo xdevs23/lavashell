@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{GroupValues, NamespaceId, NodeKey, PaintVisitor, PlacedLeaf, Presented};
+use super::{GroupScope, GroupValues, NamespaceId, NodeKey, PaintVisitor, PlacedLeaf, Presented};
+use crate::effects::BlendMode;
 use crate::scene::{Affine, DrawCommand};
 
 pub(crate) struct Restores(usize);
@@ -13,15 +14,16 @@ impl Restores {
 }
 
 impl GroupValues {
-    pub(crate) fn open(self, out: &mut Vec<DrawCommand>) -> Restores {
+    pub(crate) fn open(&self, out: &mut Vec<DrawCommand>) -> Restores {
         let Self {
             transform,
             opacity: _read_through_its_fade,
             clip,
+            scope,
         } = self;
         out.push(DrawCommand::Save);
-        if transform != Affine::IDENTITY {
-            out.push(DrawCommand::Transform(transform));
+        if *transform != Affine::IDENTITY {
+            out.push(DrawCommand::Transform(*transform));
         }
         if let Some(clip) = clip {
             out.push(DrawCommand::Clip {
@@ -29,11 +31,41 @@ impl GroupValues {
                 corners: clip.corners.into(),
             });
         }
-        if let Some(opacity) = self.fade() {
+        let faded = self.fade().map_or(Restores::NONE, |opacity| {
             out.push(DrawCommand::Opacity(opacity));
-            return Restores(2);
+            Restores(1)
+        });
+        let scoped = scope
+            .as_ref()
+            .map_or(Restores::NONE, |scope| scope.open(out));
+        Restores(1 + faded.0 + scoped.0)
+    }
+}
+
+impl GroupScope {
+    fn open(&self, out: &mut Vec<DrawCommand>) -> Restores {
+        match self {
+            Self::Clip { rect, corners } => {
+                out.push(DrawCommand::Clip {
+                    rect: *rect,
+                    corners: *corners,
+                });
+                Restores::NONE
+            }
+            Self::Effect {
+                bounds,
+                blur,
+                filter,
+            } => {
+                out.push(DrawCommand::EffectLayer {
+                    bounds: *bounds,
+                    blend: BlendMode::SourceOver,
+                    blur: *blur,
+                    filter: filter.clone(),
+                });
+                Restores(1)
+            }
         }
-        Restores(1)
     }
 }
 
@@ -60,7 +92,7 @@ impl PaintVisitor<'_> for Flattened {
     }
 
     fn leaf(&mut self, leaf: PlacedLeaf<'_>) {
-        self.0.extend(leaf.packet.commands().iter().cloned());
+        self.0.extend(leaf.content.commands().iter().cloned());
     }
 
     fn exit(&mut self, restores: Restores) {

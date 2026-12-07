@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::float_asserts::assert_f64_eq;
-use crate::geometry::PixelSize;
-use crate::image::{ImagePlacement, StreamId};
+use crate::geometry::Size;
 use crate::test_error::{Required, TestError, TestResult};
-use crate::units::{Density, DpExt, EmExt, SpExt, VhExt};
+use crate::units::{DpExt, EmExt, SpExt};
 
 fn screen(text_scaling: TextScaling) -> DrawContext {
-    DrawContext {
-        viewport: Viewport::new(Size::new(200.dp(), 100.dp()), Density::ONE),
-        text_scaling,
-    }
+    DrawContext { text_scaling }
 }
 
 fn map(affine: Affine, point: Point) -> Point {
@@ -60,66 +56,6 @@ fn a_transformed_drawing_paints_at_its_origin_through_the_affine() {
             brush: Color::WHITE.into(),
         }
     );
-}
-
-#[test]
-fn an_image_is_recorded_at_the_drawing_origin_with_its_frame_in_the_viewport() {
-    let image = Image::encoded(Vec::new(), 640, 480);
-    let mut commands = Vec::new();
-    Drawing::new(
-        &mut commands,
-        Rect::new(10.dp(), 20.dp(), 50.dp(), 50.dp()),
-        &screen(TextScaling::default()),
-    )
-    .image(
-        &image,
-        Rect::new(0.dp(), 0.dp(), 32.dp(), 24.dp()),
-        ImageFit::Cover(ImagePlacement::default().offset(0.dp(), 10.vh())),
-    );
-    assert_eq!(
-        commands,
-        [DrawCommand::Image {
-            image,
-            destination: Rect::new(10.dp(), 20.dp(), 32.dp(), 24.dp()),
-            frame: Rect::new(0.dp(), 10.dp(), 32.dp(), 24.dp()),
-        }]
-    );
-}
-
-#[test]
-fn a_stream_image_is_recorded_at_the_drawing_origin_with_its_frame_fitted_to_the_frame_size() {
-    let image = StreamImage {
-        stream: StreamId::default(),
-        generation: 7,
-        size: PixelSize::new(256, 128),
-    };
-    let destination = Rect::new(10.dp(), 20.dp(), 64.dp(), 64.dp());
-    for (fit, frame) in [
-        (
-            ImageFit::contain(),
-            Rect::new(0.dp(), 16.dp(), 64.dp(), 32.dp()),
-        ),
-        (
-            ImageFit::cover(),
-            Rect::new((-32).dp(), 0.dp(), 128.dp(), 64.dp()),
-        ),
-    ] {
-        let mut commands = Vec::new();
-        Drawing::new(
-            &mut commands,
-            Rect::new(10.dp(), 20.dp(), 100.dp(), 100.dp()),
-            &screen(TextScaling::default()),
-        )
-        .stream_image(&image, Rect::new(0.dp(), 0.dp(), 64.dp(), 64.dp()), fit);
-        assert_eq!(
-            commands,
-            [DrawCommand::StreamImage {
-                image: image.clone(),
-                destination,
-                frame
-            }]
-        );
-    }
 }
 
 #[test]

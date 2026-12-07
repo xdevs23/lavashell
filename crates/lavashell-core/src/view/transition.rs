@@ -366,7 +366,7 @@ impl View {
                 return None;
             }
         };
-        let motion = self.slot_motion(&animation, playback).and_then(|playing| {
+        let motion = playback.playing(&animation).and_then(|playing| {
             let changing = Changing::of(playing.program())?;
             (!changing.reshapes).then_some((playing, changing))
         });

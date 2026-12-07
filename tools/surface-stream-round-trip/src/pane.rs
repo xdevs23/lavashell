@@ -40,13 +40,9 @@ pub fn pane_app(
 }
 
 fn compose(ui: &mut Ui, shown: &State<Pane>, size: Size) {
-    let whole = Rect::from_size(size);
-    let draw = move |image: StreamImage| {
-        move |drawing: &mut Drawing<'_>| drawing.stream_image(&image, whole, ImageFit::Stretch)
-    };
     match shown.get() {
         Pane::Empty => {}
-        Pane::Whole(image) => ui.canvas(size, Modifier::new(), draw(image)),
+        Pane::Whole(image) => ui.stream(image, size, ImageFit::Stretch, Modifier::new()),
         Pane::Grouped {
             image,
             opacity,
@@ -58,7 +54,7 @@ fn compose(ui: &mut Ui, shown: &State<Pane>, size: Size) {
             ui.layout(Arrangement::Overlay, black, |ui| {
                 let shift = ui.viewport().density.to_dp(shift);
                 let moved = Modifier::new().opacity(opacity).offset(shift, Dp::ZERO);
-                ui.canvas(size, moved, draw(image));
+                ui.stream(image, size, ImageFit::Stretch, moved);
             });
         }
     }

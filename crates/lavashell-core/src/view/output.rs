@@ -4,19 +4,17 @@ mod canvas;
 mod canvas_tests;
 mod shown;
 
-pub(super) use canvas::{Canvas, ScopeKind};
+pub(super) use canvas::{Canvas, Scope};
 pub(super) use shown::Shown;
 
 use crate::geometry::Point;
-use crate::scene::tree::{Group, GroupValues, Slot};
+use crate::scene::tree::{Group, GroupValues, ImageLeaf, Slot, StreamLeaf};
 use crate::scene::{Affine, DrawCommand};
 use crate::ui::NodeId;
 use std::sync::Arc;
 
 pub(super) enum Painted {
-    Leaf {
-        commands: Arc<[DrawCommand]>,
-    },
+    Leaf(PaintedLeaf),
     Scope {
         values: GroupValues,
         items: Vec<Painted>,
@@ -26,6 +24,12 @@ pub(super) enum Painted {
         group: Group,
         items: Arc<[Painted]>,
     },
+}
+
+pub(super) enum PaintedLeaf {
+    Commands(Arc<[DrawCommand]>),
+    Image(ImageLeaf),
+    Stream(StreamLeaf),
 }
 
 #[derive(Clone, PartialEq)]
@@ -44,38 +48,10 @@ pub(super) enum GroupId {
     Flight(NodeId),
 }
 
-impl Painted {
-    fn flatten_into(&self, out: &mut Vec<DrawCommand>) {
-        match self {
-            Self::Leaf { commands } => out.extend(commands.iter().cloned()),
-            Self::Scope { values, items } => flatten_group(*values, out, |out| flatten(items, out)),
-            Self::Group { group, items, .. } => {
-                flatten_group(group.end(), out, |out| flatten(items, out));
-            }
-        }
-    }
-}
-
 pub(super) fn placed_at(position: Point) -> Group {
     GroupValues {
         transform: Affine::translate(position),
         ..GroupValues::default()
     }
     .into()
-}
-
-pub(super) fn flatten_group(
-    values: GroupValues,
-    out: &mut Vec<DrawCommand>,
-    paint: impl FnOnce(&mut Vec<DrawCommand>),
-) {
-    let restores = values.open(out);
-    paint(out);
-    restores.close(out);
-}
-
-fn flatten(items: &[Painted], out: &mut Vec<DrawCommand>) {
-    for item in items {
-        item.flatten_into(out);
-    }
 }

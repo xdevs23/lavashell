@@ -5,7 +5,7 @@ mod shared;
 
 pub(crate) use sequence::optional_sequence;
 pub use sequence::sequence;
-pub(crate) use shared::{shared_slice, shared_str};
+pub(crate) use shared::{shared_slice, shared_str, shared_value};
 
 pub use crate::color::model::Model as ColorModel;
 pub use crate::preferences::scaling::Scaling as TextScalingForm;

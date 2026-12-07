@@ -4,6 +4,7 @@ use crate::animation::Animation;
 use crate::geometry::{Axis, Color, Viewport};
 use crate::image::{Anchor, ImageFit, ImagePlacement};
 use crate::reactive::State;
+use crate::scene::tree::LeafContent;
 use crate::scene::{Brush, DrawCommand, TextStyle};
 use crate::test_error::{Exactly, Required, TestResult};
 use crate::ui::{Modifier, TextFieldOptions};
@@ -325,16 +326,19 @@ fn a_retained_image_moves_with_the_window_height_by_an_offset_in_vh() -> TestRes
         let image = image.clone();
         ui.scoped("wallpaper", Modifier::new(), move |ui| {
             let image = image.clone();
-            ui.canvas(Size::new(64.dp(), 32.dp()), Modifier::new(), move |d| {
-                let fit = ImageFit::Cover(ImagePlacement::at(Anchor::Top).offset(0.vw(), 10.vh()));
-                d.image(&image, Rect::new(0.dp(), 0.dp(), 64.dp(), 32.dp()), fit);
-            });
+            let fit = ImageFit::Cover(ImagePlacement::at(Anchor::Top).offset(0.vw(), 10.vh()));
+            ui.image(
+                image.clone(),
+                Size::new(64.dp(), 32.dp()),
+                fit,
+                Modifier::new(),
+            );
         });
     });
     let tops = |scene: &Scene| {
-        (scene.commands().into_iter())
-            .filter_map(|command| match command {
-                DrawCommand::Image { frame, .. } => Some(frame.y),
+        (scene.snapshot().at(Duration::ZERO).paint_order().leaves())
+            .filter_map(|leaf| match leaf.content {
+                LeafContent::Image(image) => Some(image.frame().y),
                 _ => None,
             })
             .collect::<Vec<_>>()

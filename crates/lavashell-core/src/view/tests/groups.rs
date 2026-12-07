@@ -4,7 +4,7 @@ use super::*;
 use crate::geometry::{Axis, Color, Viewport};
 use crate::retained::Extent;
 use crate::scene::DrawCommand;
-use crate::scene::tree::{Change, DamageTracker};
+use crate::scene::tree::{Change, DamageTracker, LeafContent};
 use crate::scroll::ScrollState;
 use crate::view::test_scene::save_depths;
 use std::cell::Cell;
@@ -203,7 +203,10 @@ fn a_leaf_at_the_top_level_covers_what_it_paints_only() -> TestResult {
     let mut scene = Scene::default();
     advance(&mut scene, &mut view, WINDOW_SIZE, 0)?;
     let outputs = (scene.snapshot().at(Duration::ZERO).paint_order().leaves())
-        .map(|leaf| leaf.packet.footprint().output)
+        .map(|leaf| match leaf.content {
+            LeafContent::Packet(packet) => packet.footprint().output,
+            LeafContent::Image(_) | LeafContent::Stream(_) => None,
+        })
         .collect::<Vec<_>>();
     let painted = Rect::new(6.dp(), 6.dp(), 8.dp(), 8.dp());
     assert_eq!(outputs, [Some(Extent::Within(painted))]);

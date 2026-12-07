@@ -3,11 +3,14 @@ use super::test_changes::{create_namespace, show_all};
 use super::test_changes::{fill, fill_content, insert, white_fill};
 use super::*;
 use crate::animation::{Animatable, MotionSpec, Playing, Program, Timing, Tween, Vector};
-use crate::effects::Backdrop;
+use crate::effects::{Backdrop, SourceFilter, SourceFilterId};
 use crate::geometry::{Point, Size, Viewport};
+use crate::image::{Image, ImageFit};
+use crate::retained::Extent;
 use crate::scene::Affine;
-use crate::test_error::TestResult;
-use crate::units::{Density, Dp, DpExt};
+use crate::shape::{Corners, Radius};
+use crate::test_error::{Required, TestError, TestResult};
+use crate::units::{Density, Dp, DpExt, NonNegativeDp, NumberError};
 use std::time::Duration;
 
 const VIEWPORT: Viewport = Viewport::new(Size::new(Dp::new(200.0), Dp::new(100.0)), Density::ONE);
@@ -263,6 +266,185 @@ fn a_change_drawn_over_a_backdrop_across_the_viewport_damages_only_its_own_pixel
     assert_eq!(
         tree.damage(Duration::ZERO),
         Some(Rect::new(0.dp(), 69.dp(), 25.dp(), 31.dp()))
+    );
+    Ok(())
+}
+
+fn image_leaf(destination: Rect) -> Content {
+    let image = Image::encoded(Vec::new(), 8, 8);
+    Content::Image(ImageLeaf::fitted(
+        image,
+        destination,
+        ImageFit::cover(),
+        VIEWPORT.size,
+    ))
+}
+
+#[test]
+fn a_replaced_image_leaf_damages_its_old_and_new_destinations() -> TestResult {
+    let first = Rect::new(10.dp(), 10.dp(), 20.dp(), 20.dp());
+    let mut tree = presented([insert(1, None, 0, Node::Leaf(image_leaf(first)))])?;
+    let second = Rect::new(60.dp(), 10.dp(), 20.dp(), 20.dp());
+    tree.apply([Change::SetContent {
+        id: SceneNodeId(1),
+        content: image_leaf(second),
+    }])?;
+    let both = Rect::new(9.dp(), 9.dp(), 72.dp(), 22.dp());
+    assert_eq!(tree.damage(Duration::ZERO), Some(both));
+    assert_eq!(tree.damage(Duration::ZERO), None);
+    Ok(())
+}
+
+#[test]
+fn a_scope_spreads_the_damage_of_a_blurred_leaf_and_clips_that_of_a_clipped_one() -> TestResult {
+    let blur = NonNegativeDp::try_new(2.dp())?;
+    let scoped = |scope: GroupScope| {
+        Node::Group(Group {
+            scope: Some(scope.into()),
+            ..Group::default()
+        })
+    };
+    let bounds = Rect::new(0.dp(), 0.dp(), 200.dp(), 100.dp());
+    let effect = GroupScope::Effect {
+        bounds,
+        blur,
+        filter: None,
+    };
+    let rect = Rect::new(40.dp(), 40.dp(), 20.dp(), 20.dp());
+    let mut tree = presented([
+        insert(1, None, 0, scoped(effect.clone())),
+        insert(2, Some(1), 0, Node::Leaf(image_leaf(rect))),
+    ])?;
+    tree.apply([Change::SetContent {
+        id: SceneNodeId(2),
+        content: image_leaf(rect),
+    }])?;
+    let spread = effect.spread();
+    assert!(spread > Dp::ZERO);
+    let reached = rect.outset(1.dp()).outset(spread);
+    let damage = tree
+        .damage(Duration::ZERO)
+        .required("damage of the blurred leaf")?;
+    assert!(Extent::from(reached).inside(damage));
+    let clipped = GroupScope::Clip {
+        rect: Rect::new(0.dp(), 0.dp(), 50.dp(), 100.dp()),
+        corners: Corners::all(Radius::new(4.dp(), 8.dp())),
+    };
+    tree.apply([Change::SetSlot {
+        id: SceneNodeId(1),
+        slot: SlotChange::Scope(Some(clipped.into())),
+    }])?;
+    assert_eq!(tree.damage(Duration::ZERO), Some(damage));
+    tree.apply([Change::SetContent {
+        id: SceneNodeId(2),
+        content: image_leaf(rect),
+    }])?;
+    assert_eq!(
+        tree.damage(Duration::ZERO),
+        Some(Rect::new(39.dp(), 39.dp(), 11.dp(), 22.dp()))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leaf_outside_a_clip_damages_where_its_blur_reaches_into_the_clip() -> TestResult {
+    let clip = Rect::new(0.dp(), 0.dp(), 50.dp(), 100.dp());
+    let effect = GroupScope::Effect {
+        bounds: Rect::new(0.dp(), 0.dp(), 200.dp(), 100.dp()),
+        blur: NonNegativeDp::try_new(2.dp())?,
+        filter: None,
+    };
+    let spread = effect.spread();
+    let scoped = |scope: GroupScope| {
+        Node::Group(Group {
+            scope: Some(scope.into()),
+            ..Group::default()
+        })
+    };
+    let rect = Rect::new(50.dp() + spread / 2.0, 40.dp(), 10.dp(), 10.dp());
+    let mut tree = presented([
+        insert(
+            1,
+            None,
+            0,
+            scoped(GroupScope::Clip {
+                rect: clip,
+                corners: Corners::all(Radius::new(4.dp(), 8.dp())),
+            }),
+        ),
+        insert(2, Some(1), 0, scoped(effect)),
+        insert(3, Some(2), 0, Node::Leaf(image_leaf(rect))),
+    ])?;
+    tree.apply([Change::SetContent {
+        id: SceneNodeId(3),
+        content: image_leaf(rect),
+    }])?;
+    let damage = tree
+        .damage(Duration::ZERO)
+        .required("damage of the blur reaching into the clip")?;
+    let reached = (rect.outset(1.dp()).outset(spread))
+        .intersection(clip)
+        .required("blur reaching into the clip")?;
+    assert!(Extent::from(reached).inside(damage));
+    assert!(Extent::from(damage).inside(clip));
+    Ok(())
+}
+
+fn filtered(parameter: f64) -> Result<GroupScope, NumberError> {
+    Ok(GroupScope::Effect {
+        bounds: Rect::new(20.dp(), 20.dp(), 100.dp(), 50.dp()),
+        blur: NonNegativeDp::ZERO,
+        filter: Some(SourceFilter {
+            id: SourceFilterId(1),
+            parameters: vec![parameter],
+            outset: NonNegativeDp::try_new(4.dp())?,
+        }),
+    })
+}
+
+fn filtered_group(parameter: f64) -> Result<Node, NumberError> {
+    Ok(Node::Group(Group {
+        scope: Some(filtered(parameter)?.into()),
+        ..Group::default()
+    }))
+}
+
+fn filtered_over_a_smaller_leaf() -> Result<Shown, TestError> {
+    let leaf = Rect::new(40.dp(), 40.dp(), 10.dp(), 10.dp());
+    Ok(presented([
+        insert(1, None, 0, filtered_group(0.25)?),
+        insert(2, Some(1), 0, fill(leaf)?),
+    ])?)
+}
+
+const FILTERED_AREA_WITH_OUTSET_AND_PIXEL: Rect =
+    Rect::new(Dp::new(15.0), Dp::new(15.0), Dp::new(110.0), Dp::new(60.0));
+
+#[test]
+fn a_changed_source_filter_damages_its_whole_effect_area_beyond_the_child_leaves() -> TestResult {
+    let mut tree = filtered_over_a_smaller_leaf()?;
+    tree.apply([Change::SetSlot {
+        id: SceneNodeId(1),
+        slot: SlotChange::Scope(Some(filtered(0.75)?.into())),
+    }])?;
+    assert_eq!(
+        tree.damage(Duration::ZERO),
+        Some(FILTERED_AREA_WITH_OUTSET_AND_PIXEL)
+    );
+    assert_eq!(tree.damage(Duration::ZERO), None);
+    Ok(())
+}
+
+#[test]
+fn a_removed_source_filter_damages_the_effect_area_it_painted() -> TestResult {
+    let mut tree = filtered_over_a_smaller_leaf()?;
+    tree.apply([Change::SetSlot {
+        id: SceneNodeId(1),
+        slot: SlotChange::Scope(None),
+    }])?;
+    assert_eq!(
+        tree.damage(Duration::ZERO),
+        Some(FILTERED_AREA_WITH_OUTSET_AND_PIXEL)
     );
     Ok(())
 }

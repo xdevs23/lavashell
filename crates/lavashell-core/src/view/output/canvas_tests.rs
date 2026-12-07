@@ -2,6 +2,8 @@
 use super::*;
 use crate::effects::BlendMode;
 use crate::geometry::{Color, Rect};
+use crate::image::{Image, ImageFit};
+use crate::scene::tree::GroupScope;
 use crate::shape::{Corners, Radius, RoundedRect};
 use crate::test_error::{TestError, TestResult};
 use crate::units::{Dp, DpExt, NonNegativeDp};
@@ -9,6 +11,7 @@ use crate::units::{Dp, DpExt, NonNegativeDp};
 #[derive(Debug, PartialEq)]
 enum Item {
     Leaf(Vec<DrawCommand>),
+    Picture(Rect),
     Scope(GroupValues, Vec<Item>),
     Group(GroupId),
 }
@@ -16,17 +19,21 @@ enum Item {
 fn items(painted: &[Painted]) -> Vec<Item> {
     (painted.iter())
         .map(|painted| match painted {
-            Painted::Leaf { commands } => Item::Leaf(commands.to_vec()),
+            Painted::Leaf(PaintedLeaf::Commands(commands)) => Item::Leaf(commands.to_vec()),
+            Painted::Leaf(PaintedLeaf::Image(image)) => Item::Picture(image.destination()),
+            Painted::Leaf(PaintedLeaf::Stream(stream)) => Item::Picture(stream.destination()),
             Painted::Scope {
                 values,
                 items: inner,
-            } => Item::Scope(*values, items(inner)),
+            } => Item::Scope(values.clone(), items(inner)),
             Painted::Group { id, .. } => Item::Group(*id),
         })
         .collect()
 }
 
 const BOUNDS: Rect = Rect::new(Dp::ZERO, Dp::ZERO, Dp::new(100.0), Dp::new(80.0));
+
+const BLUR: NonNegativeDp = crate::constant!(NonNegativeDp::try_new(Dp::new(2.0)));
 
 fn fill(x: f64) -> DrawCommand {
     DrawCommand::Fill {
@@ -35,18 +42,21 @@ fn fill(x: f64) -> DrawCommand {
     }
 }
 
-fn clip(corners: Corners<Radius>) -> ScopeKind {
-    ScopeKind::clip(BOUNDS, corners)
+fn clip(corners: Corners<Radius>) -> Scope {
+    Scope::clip(BOUNDS, corners)
+}
+
+fn picture() -> Painted {
+    let image = Image::encoded(Vec::new(), 8, 8);
+    let leaf = ImageLeaf::fitted(image, BOUNDS, ImageFit::Stretch, BOUNDS.size());
+    Painted::Leaf(PaintedLeaf::Image(leaf))
 }
 
 fn component(commands: Vec<DrawCommand>) -> Painted {
     Painted::Group {
         id: GroupId::Component(NodeId(7)),
         group: placed_at(Point::new(10.dp(), 20.dp())),
-        items: [Painted::Leaf {
-            commands: commands.into(),
-        }]
-        .into(),
+        items: [Painted::Leaf(PaintedLeaf::Commands(commands.into()))].into(),
     }
 }
 
@@ -100,7 +110,6 @@ fn a_clip_open_around_a_nested_component_becomes_a_group() {
     canvas.push(fill(1.0));
     canvas.nest(component(vec![fill(5.0)]));
     canvas.push(fill(2.0));
-    assert!(!canvas.flattened());
     canvas.close();
     canvas.push(fill(3.0));
     let clipped = GroupValues {
@@ -128,8 +137,8 @@ fn a_clip_open_around_a_nested_component_becomes_a_group() {
 fn scopes_open_around_a_nested_component_nest_in_the_order_they_opened() {
     let moved = Affine::translate(Point::new(3.dp(), 4.dp()));
     let mut canvas = Canvas::default();
-    canvas.open_scope(ScopeKind::transform(moved));
-    canvas.open_scope(ScopeKind::opacity(0.5));
+    canvas.open_scope(Scope::transform(moved));
+    canvas.open_scope(Scope::opacity(0.5));
     canvas.nest(component(vec![fill(5.0)]));
     canvas.close();
     canvas.close();
@@ -151,30 +160,23 @@ fn scopes_open_around_a_nested_component_nest_in_the_order_they_opened() {
 }
 
 #[test]
-fn a_component_nested_in_an_effect_layer_paints_as_commands_of_the_leaf() {
-    const BLUR: NonNegativeDp = crate::constant!(NonNegativeDp::try_new(Dp::new(2.0)));
+fn an_effect_layer_without_nested_items_paints_as_commands_of_the_leaf() {
     let mut canvas = Canvas::default();
-    canvas.open_scope(ScopeKind::effect(BOUNDS, BLUR, None));
-    assert!(canvas.flattened());
+    canvas.open_scope(Scope::effect(BOUNDS, BLUR, None));
     canvas.push(fill(0.0));
-    canvas.nest(component(vec![fill(5.0)]));
     canvas.close();
-    assert!(!canvas.flattened());
     let effect = DrawCommand::EffectLayer {
         bounds: BOUNDS,
         blend: BlendMode::SourceOver,
         blur: BLUR,
         filter: None,
     };
-    let placed = DrawCommand::Transform(Affine::translate(Point::new(10.dp(), 20.dp())));
     assert_eq!(
         items(&canvas.finish()),
         [Item::Leaf(vec![
+            DrawCommand::Save,
             effect,
             fill(0.0),
-            DrawCommand::Save,
-            placed,
-            fill(5.0),
             DrawCommand::Restore,
             DrawCommand::Restore,
         ])]
@@ -182,27 +184,68 @@ fn a_component_nested_in_an_effect_layer_paints_as_commands_of_the_leaf() {
 }
 
 #[test]
-fn a_clip_with_elliptical_corners_paints_the_nested_component_as_commands() {
-    let elliptical = Corners::all(Radius::new(4.dp(), 8.dp()));
+fn an_effect_layer_around_a_nested_component_becomes_a_scoped_group() {
     let mut canvas = Canvas::default();
-    canvas.open_scope(clip(elliptical));
-    assert!(canvas.flattened());
-    canvas.nest(component(Vec::new()));
+    canvas.open_scope(Scope::effect(BOUNDS, BLUR, None));
+    canvas.push(fill(0.0));
+    canvas.nest(component(vec![fill(5.0)]));
     canvas.close();
-    let clipped = DrawCommand::Clip {
-        rect: BOUNDS,
-        corners: elliptical,
+    let scoped = GroupValues {
+        scope: Some(
+            GroupScope::Effect {
+                bounds: BOUNDS,
+                blur: BLUR,
+                filter: None,
+            }
+            .into(),
+        ),
+        ..GroupValues::default()
     };
     assert_eq!(
         items(&canvas.finish()),
-        [Item::Leaf(vec![
-            DrawCommand::Save,
-            clipped,
-            DrawCommand::Save,
-            DrawCommand::Transform(Affine::translate(Point::new(10.dp(), 20.dp()))),
-            DrawCommand::Restore,
-            DrawCommand::Restore,
-        ])]
+        [Item::Scope(
+            scoped,
+            vec![Item::Leaf(vec![fill(0.0)]), COMPONENT]
+        )]
+    );
+}
+
+#[test]
+fn a_clip_with_elliptical_corners_around_an_image_becomes_a_scoped_group() {
+    let elliptical = Corners::all(Radius::new(4.dp(), 8.dp()));
+    let mut canvas = Canvas::default();
+    canvas.open_scope(clip(elliptical));
+    canvas.nest(picture());
+    canvas.close();
+    let scoped = GroupValues {
+        scope: Some(
+            GroupScope::Clip {
+                rect: BOUNDS,
+                corners: elliptical,
+            }
+            .into(),
+        ),
+        ..GroupValues::default()
+    };
+    assert_eq!(
+        items(&canvas.finish()),
+        [Item::Scope(scoped, vec![Item::Picture(BOUNDS)])]
+    );
+}
+
+#[test]
+fn an_image_paints_between_the_leaves_before_and_after_it() {
+    let mut canvas = Canvas::default();
+    canvas.push(fill(0.0));
+    canvas.nest(picture());
+    canvas.push(fill(1.0));
+    assert_eq!(
+        items(&canvas.finish()),
+        [
+            Item::Leaf(vec![fill(0.0)]),
+            Item::Picture(BOUNDS),
+            Item::Leaf(vec![fill(1.0)]),
+        ]
     );
 }
 

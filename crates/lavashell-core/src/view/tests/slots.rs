@@ -287,7 +287,7 @@ fn a_smooth_scroll_toward_the_end_plays_in_the_slot_of_the_content_clamped_to_it
         for ms in (10..=2_500).step_by(10) {
             show_frame(&mut scene, &mut view, WINDOW_SIZE, ms)?;
             passed |= animation.get() > scroll.maximum();
-            let [_root, content, ..] = scene.groups()[..] else {
+            let [_root, content, ..] = &scene.groups()[..] else {
                 return Err(TestError::Absent("the root and the content as groups"));
             };
             assert_eq!(

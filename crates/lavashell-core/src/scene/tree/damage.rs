@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    GroupValues, NamespaceId, Namespaces, NodeKey, PacketGeneration, PaintVisitor, PlacedLeaf,
-    Presented, Rect,
+    ContentGeneration, GroupScope, GroupValues, LeafContent, NamespaceId, Namespaces, NodeKey,
+    PaintVisitor, PlacedLeaf, Presented, Rect,
 };
 use crate::geometry::Viewport;
 use crate::retained::Extent;
@@ -24,10 +24,13 @@ struct Record {
 
 #[derive(PartialEq)]
 enum PaintedNode {
-    Group(GroupValues),
+    Group {
+        values: GroupValues,
+        output: Option<Rect>,
+    },
     Graft(NamespaceId),
     Leaf {
-        generation: PacketGeneration,
+        generation: ContentGeneration,
         output: Option<Rect>,
     },
 }
@@ -35,7 +38,9 @@ enum PaintedNode {
 #[derive(Clone, Copy)]
 struct Enclosing {
     changed: bool,
+    contributing: Option<Rect>,
     visible: Option<Rect>,
+    reach: Dp,
 }
 
 struct Pass<'a> {
@@ -63,7 +68,9 @@ impl DamageTracker {
             pixel: viewport.pixel(),
             scope: Enclosing {
                 changed: false,
+                contributing: Some(area),
                 visible: Some(area),
+                reach: Dp::ZERO,
             },
             damage: (self.viewport != Some(viewport)).then_some(area),
         };
@@ -90,6 +97,21 @@ impl Pass<'_> {
                 .is_none_or(|old| old.placed != self.scene.placed(key) || old.painted != *painted)
     }
 
+    fn filtered_output(
+        &self,
+        clipped: Enclosing,
+        scope: &GroupScope,
+        world: Affine,
+    ) -> Option<Rect> {
+        let bounds = scope.filtered_bounds()?;
+        let spread = scope.spread() * world.stretch();
+        clipped.show(
+            Extent::from(bounds)
+                .mapped(world)
+                .outset(spread + self.pixel),
+        )
+    }
+
     fn visit(&mut self, key: NodeKey, painted: PaintedNode, changed: bool) {
         let record = Record {
             placed: self.scene.placed(key),
@@ -110,32 +132,42 @@ impl<'p> PaintVisitor<'p> for Pass<'_> {
     type Saved = Enclosing;
 
     fn group(&mut self, key: NodeKey, values: GroupValues, world: Affine) -> Enclosing {
-        let visible = match values.clip {
-            Some(clip) => (self.scope.visible)
-                .and_then(|visible| Extent::from(clip.rect).mapped(world).within(visible)),
-            None => self.scope.visible,
-        };
-        let painted = PaintedNode::Group(values);
+        let clipped = (values.clip).map_or(self.scope, |clip| {
+            self.scope.within(clip.rect, Dp::ZERO, world)
+        });
+        let scope = values.scope.as_deref();
+        let output = scope.and_then(|scope| self.filtered_output(clipped, scope, world));
+        let enclosed = scope.map_or(clipped, |scope| {
+            clipped.within(scope.visible_area(), scope.spread(), world)
+        });
+        let painted = PaintedNode::Group { values, output };
         let changed = self.changed(key, &painted);
         self.visit(key, painted, changed);
-        std::mem::replace(&mut self.scope, Enclosing { changed, visible })
+        let inside = Enclosing {
+            changed,
+            ..enclosed
+        };
+        std::mem::replace(&mut self.scope, inside)
     }
 
     fn graft(&mut self, key: NodeKey, namespace: NamespaceId) -> Enclosing {
         let painted = PaintedNode::Graft(namespace);
         let changed = self.changed(key, &painted);
         self.visit(key, painted, changed);
-        let visible = self.scope.visible;
-        std::mem::replace(&mut self.scope, Enclosing { changed, visible })
+        let inside = Enclosing {
+            changed,
+            ..self.scope
+        };
+        std::mem::replace(&mut self.scope, inside)
     }
 
     fn leaf(&mut self, leaf: PlacedLeaf<'p>) {
-        let output = (leaf.packet.footprint().output).and_then(|extent| {
-            (self.scope.visible)
-                .and_then(|visible| extent.mapped(leaf.world).outset(self.pixel).within(visible))
+        let output = painted_extent(leaf.content).and_then(|extent| {
+            self.scope
+                .show(extent.mapped(leaf.world).outset(self.pixel))
         });
         let painted = PaintedNode::Leaf {
-            generation: leaf.packet.generation(),
+            generation: leaf.content.generation(),
             output,
         };
         let changed = self.changed(leaf.key, &painted);
@@ -147,12 +179,40 @@ impl<'p> PaintVisitor<'p> for Pass<'_> {
     }
 }
 
+impl Enclosing {
+    fn within(self, area: Rect, spread: Dp, world: Affine) -> Self {
+        let area = Extent::from(area).mapped(world);
+        let spread = spread * world.stretch();
+        let reach = self.reach + spread;
+        Self {
+            contributing: (self.contributing)
+                .and_then(|contributing| area.within(contributing.outset(spread))),
+            visible: (self.visible).and_then(|visible| area.outset(reach).within(visible)),
+            reach,
+            ..self
+        }
+    }
+
+    fn show(self, painted: Extent) -> Option<Rect> {
+        let contributed = painted.within(self.contributing?)?;
+        contributed.outset(self.reach).intersection(self.visible?)
+    }
+}
+
 impl Record {
     fn output(&self) -> Option<Rect> {
         match self.painted {
-            PaintedNode::Leaf { output, .. } => output,
-            PaintedNode::Group(_) | PaintedNode::Graft(_) => None,
+            PaintedNode::Group { output, .. } | PaintedNode::Leaf { output, .. } => output,
+            PaintedNode::Graft(_) => None,
         }
+    }
+}
+
+fn painted_extent(content: LeafContent<'_>) -> Option<Extent> {
+    match content {
+        LeafContent::Packet(packet) => packet.footprint().output,
+        LeafContent::Image(image) => Some(image.destination().into()),
+        LeafContent::Stream(stream) => Some(stream.destination().into()),
     }
 }
 

@@ -23,6 +23,6 @@ pub use platform::{
 };
 pub use private_text::{PrivateTextEncodingError, private_text};
 pub use scene::RecordedScene;
-pub use scene_tree::{insert, show_all, tree_with_leaf};
+pub use scene_tree::{insert, show_all, tree_of_leaves, tree_with_leaf};
 pub use surface::issued_surface_id;
 pub use text::NoText;
