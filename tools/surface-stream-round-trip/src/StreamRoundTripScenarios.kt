@@ -97,7 +97,7 @@ internal class StreamRoundTripScenarios(
         val (width, height) = displaySize
         openRoundTrip(BufferSizes(displaySize, longestSquare), StreamFormat.Rgba8888).use { roundTrip ->
             ColorDisplay.show(activity, main, roundTrip.surface(), Color.RED).use { colorDisplay ->
-                listOf(NOTHING_SHOWN, Color.RED, Color.GREEN, Color.BLUE).zipWithNext().forEach { (before, color) ->
+                listOf(UNPAINTED_DISPLAY, Color.RED, Color.GREEN, Color.BLUE).zipWithNext().forEach { (before, color) ->
                     colorDisplay.paint(color)
                     report.add(Step.Color, latchColorChange(roundTrip, before, color))
                 }
@@ -127,7 +127,7 @@ internal class StreamRoundTripScenarios(
     private fun checkGroupedStream() {
         openRoundTrip(BufferSizes(displaySize, displaySize), StreamFormat.Rgba8888).use { roundTrip ->
             ColorDisplay.show(activity, main, roundTrip.surface(), Color.RED).use {
-                val latched = latchColorChange(roundTrip, NOTHING_SHOWN, Color.RED)
+                val latched = latchColorChange(roundTrip, before = UNPAINTED_DISPLAY, expected = Color.RED)
                 val (outside, inside) = roundTrip.renderGrouped(FADED_OPACITY)
                 val faded = Color.valueOf(encodeSrgb(FADED_OPACITY), 0f, 0f).toArgb()
                 val matches = outside == Color.BLACK && inside.isNearColor(faded, computeTolerance(roundings = 2))
@@ -142,10 +142,10 @@ internal class StreamRoundTripScenarios(
     private fun checkDetachedStream() {
         openRoundTrip(BufferSizes(displaySize, displaySize), StreamFormat.Rgba8888).use { roundTrip ->
             val latched = ColorDisplay.show(activity, main, roundTrip.surface(), Color.RED).use {
-                latchColorChange(roundTrip, NOTHING_SHOWN, Color.RED)
+                latchColorChange(roundTrip, before = UNPAINTED_DISPLAY, expected = Color.RED)
             }
             val detached = roundTrip.detachAndRender()
-            val matches = latched.verdict == Verdict.Matched && detached.shown == NOTHING_SHOWN &&
+            val matches = latched.verdict == Verdict.Matched && detached.shown == EMPTY_PANE &&
                 !detached.foundBySecondDetach
             report.add(
                 Step.DetachedStream,
@@ -157,7 +157,8 @@ internal class StreamRoundTripScenarios(
     private fun checkPrivateStream() {
         openRoundTrip(BufferSizes(displaySize, longestSquare), StreamFormat.Private).use { roundTrip ->
             ColorDisplay.show(activity, main, roundTrip.surface(), Color.RED).use {
-                report.add(Step.PrivateStream, latchColorChange(roundTrip, NOTHING_SHOWN, Color.RED))
+                val latched = latchColorChange(roundTrip, before = UNPAINTED_DISPLAY, expected = Color.RED)
+                report.add(Step.PrivateStream, latched)
             }
         }
     }
@@ -272,7 +273,7 @@ internal class StreamRoundTripScenarios(
                     val event = motion.obtain(metrics.widthPixels / 2f, metrics.heightPixels / 2f)
                     roundTrip.reportMotion(event).also { event.recycle() }
                 }
-                val latched = latchColorChange(roundTrip, NOTHING_SHOWN, Color.RED)
+                val latched = latchColorChange(roundTrip, before = UNPAINTED_DISPLAY, expected = Color.RED)
                 val matches = latched.verdict == Verdict.Matched && received.all { it }
                 report.add(
                     Step.Motion,
@@ -348,7 +349,9 @@ internal class StreamRoundTripScenarios(
     private companion object {
         const val BUFFER_QUEUE_SLOTS = 64
 
-        const val NOTHING_SHOWN = Color.BLACK
+        const val UNPAINTED_DISPLAY = Color.BLACK
+
+        const val EMPTY_PANE = Color.TRANSPARENT
 
         const val FADED_OPACITY = 0.5f
 
