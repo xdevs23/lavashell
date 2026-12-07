@@ -38,7 +38,7 @@ impl SurfaceControl for RefusingFirstPixels {
 }
 
 impl HostFrameControl for RefusingFirstPixels {
-    fn painted(&mut self, _: &PresentFrame, _: &WorkingImage) -> Result<(), PixelsRefused> {
+    fn painted(&mut self, _: &PresentFrame, _: &HostTarget) -> Result<(), PixelsRefused> {
         if self.refused {
             return Ok(());
         }

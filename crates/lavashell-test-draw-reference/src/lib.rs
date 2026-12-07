@@ -42,7 +42,7 @@ pub use lavashell_test_draw_reference_programs::{
     ReferenceBody, ReferencePrograms, ReferenceReads, register_reference_program,
 };
 pub use pixel_buffer::{PixelBuffer, PixelBufferError, PixelStorage, Rgb10A2Pixel};
-pub use png_writing::{PngWriteError, encode_png};
+pub use png_writing::{PngPixels, PngWriteError, encode_png};
 pub use write_counts::WriteCounts;
 
 pub const REFERENCE_BACKEND_NAME: &str = "reference-cpu";

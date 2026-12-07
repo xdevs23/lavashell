@@ -27,6 +27,8 @@ enum TestError {
     Uncoded(f64),
     #[error(transparent)]
     Index(#[from] std::num::TryFromIntError),
+    #[error(transparent)]
+    Pixels(#[from] crate::pixel_buffer::PixelBufferError),
 }
 
 #[test]
@@ -262,3 +264,5 @@ fn a_pixel_without_a_finite_encoding_fails_the_png_with_a_nan() -> Result<(), Te
     }
     Ok(())
 }
+
+mod host_targets;

@@ -4,9 +4,9 @@ use crate::{Error, RecordedFrame, RenderCpuTime};
 use lavashell_actor::{Merge, MergeEffect, Sender};
 use lavashell_core::frame::{FrameTime, ThreadCpuClockError, ThreadCpuStamp};
 use lavashell_core::surface::SurfaceId;
-use lavashell_draw::{OutputColorSpace, WorkingImage};
+use lavashell_draw::OutputColorSpace;
 use lavashell_platform::{FrameOutcome, PresentFrame, SurfaceControl};
-use lavashell_test_draw_reference::encode_png;
+use lavashell_test_draw_reference::{HostTarget, PngPixels};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ pub struct FrameCapture {
 
 struct PaintedFrame {
     time: FrameTime,
-    pixels: Option<Arc<WorkingImage>>,
+    pixels: Option<Arc<PngPixels>>,
     readback_cpu: Duration,
 }
 
@@ -35,7 +35,7 @@ pub(crate) struct ShownFrame {
     pub(crate) surface: SurfaceId,
     pub(crate) color_space: OutputColorSpace,
     pub(crate) time: FrameTime,
-    pub(crate) pixels: Option<Arc<WorkingImage>>,
+    pub(crate) pixels: Option<Arc<PngPixels>>,
     pub(crate) render_cpu: Result<Duration, ThreadCpuClockError>,
     pub(crate) readback_cpu: Duration,
 }
@@ -64,8 +64,7 @@ impl ShownFrame {
             return Ok(None);
         };
         let surface = self.surface;
-        let png = encode_png(pixels, self.color_space)
-            .map_err(|source| Error::EncodeFrame { surface, source })?;
+        let png = (pixels.encode()).map_err(|source| Error::EncodeFrame { surface, source })?;
         Ok(Some(RecordedFrame {
             surface,
             time: self.time,
@@ -107,12 +106,15 @@ impl SurfaceControl for FrameCapture {
 }
 
 impl HostFrameControl for FrameCapture {
-    fn painted(&mut self, frame: &PresentFrame, working: &WorkingImage) -> Result<(), Error> {
+    fn painted(&mut self, frame: &PresentFrame, target: &HostTarget) -> Result<(), Error> {
         let surface = self.surface;
         let readback = ThreadCpuStamp::now();
         let pixels = match self.mode {
             CaptureMode::WithoutPixels => None,
-            CaptureMode::WithPixels => Some(Arc::new(working.clone())),
+            CaptureMode::WithPixels => Some(Arc::new(
+                (PngPixels::of_target(target, self.color_space))
+                    .map_err(|source| Error::EncodeFrame { surface, source })?,
+            )),
         };
         let readback_cpu = (readback.and_then(ThreadCpuStamp::elapsed))
             .map_err(|source| Error::ReadReadbackCpuClock { surface, source })?;

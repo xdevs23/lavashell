@@ -52,6 +52,10 @@ impl HostTarget {
         self.working.extent()
     }
 
+    pub(crate) const fn encoder(&self) -> HostOutputEncoder {
+        self.encoder
+    }
+
     #[must_use]
     pub const fn working(&self) -> &WorkingImage {
         &self.working

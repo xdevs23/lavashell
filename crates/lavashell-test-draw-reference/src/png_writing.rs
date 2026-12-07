@@ -2,7 +2,9 @@
 use crate::host_output_encoder::{
     DitheredSrgbCodes, HostOutputEncoder, eight_bit_code, nearest_output_code, straight_alpha,
 };
+use crate::host_target::HostTarget;
 use crate::last_pixel::LastPixel;
+use crate::pixel_buffer::PixelStorage;
 use lavashell_draw::{OutputColorSpace, PixelExtent, WorkingImage, WorkingPixel};
 use png::{BitDepth, ColorType, Compression, SrgbRenderingIntent};
 use std::io::Write;
@@ -15,7 +17,7 @@ pub enum PngWriteError {
     WritePng(#[source] png::EncodingError),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum PngSampleDepth {
     Eight,
     Sixteen,
@@ -35,7 +37,7 @@ impl PngSampleDepth {
         encoder: HostOutputEncoder,
     ) -> Result<Vec<u8>, PngWriteError> {
         match self {
-            Self::Eight => eight_bit_samples(image, encoder),
+            Self::Eight => eight_bit_samples(image, encoder, |_, _| None),
             Self::Sixteen => sixteen_bit_samples(image, encoder),
         }
     }
@@ -44,23 +46,41 @@ impl PngSampleDepth {
 fn eight_bit_samples(
     image: &WorkingImage,
     encoder: HostOutputEncoder,
+    stored_codes: impl Fn(usize, WorkingPixel) -> Option<[u8; 4]>,
 ) -> Result<Vec<u8>, PngWriteError> {
     let codes = DitheredSrgbCodes::get().map_err(|value| PngWriteError::OutputCode { value })?;
     let mut samples = Vec::with_capacity(image.pixels().len() * size_of::<[u8; 4]>());
     let mut last = LastPixel::new();
-    for y in 0..image.extent().height() {
-        for (x, &pixel) in (0..).zip(image.row(y)) {
-            let (output, alpha) = last.try_derived(pixel, |pixel| {
-                Ok::<_, PngWriteError>((encoder.straight_output(pixel), eight_bit_alpha(pixel)?))
-            })?;
-            for channel in output {
-                let code = codes.code(channel, x, y);
-                samples.push(code.ok_or(PngWriteError::OutputCode { value: channel })?);
-            }
-            samples.push(alpha);
+    let extent = image.extent();
+    for y in 0..extent.height() {
+        let pixels = (0..).zip(image.row(y)).zip(extent.row_offsets(y));
+        for ((x, &pixel), index) in pixels {
+            let table_codes = || {
+                let straight = last.try_derived(pixel, |pixel| {
+                    Ok::<_, PngWriteError>((
+                        encoder.straight_output(pixel),
+                        eight_bit_alpha(pixel)?,
+                    ))
+                })?;
+                eight_bit_pixel_codes(codes, straight, x, y)
+            };
+            let pixel_codes = stored_codes(index, pixel).map_or_else(table_codes, Ok)?;
+            samples.extend_from_slice(&pixel_codes);
         }
     }
     Ok(samples)
+}
+
+fn eight_bit_pixel_codes(
+    codes: &DitheredSrgbCodes,
+    ([red, green, blue], alpha): ([f64; 3], u8),
+    x: u32,
+    y: u32,
+) -> Result<[u8; 4], PngWriteError> {
+    let code = |channel: f64| {
+        (codes.code(channel, x, y)).ok_or(PngWriteError::OutputCode { value: channel })
+    };
+    Ok([code(red)?, code(green)?, code(blue)?, alpha])
 }
 
 fn eight_bit_alpha(pixel: WorkingPixel) -> Result<u8, PngWriteError> {
@@ -127,6 +147,7 @@ impl CodedTransfer {
 const IDENTITY_MATRIX: u8 = 0;
 const FULL_RANGE: u8 = 1;
 
+#[derive(Clone, Copy, Debug)]
 enum PngColorChunk {
     Srgb,
     CodePoints {
@@ -136,7 +157,7 @@ enum PngColorChunk {
 }
 
 impl PngColorChunk {
-    fn describe<W: Write>(&self, encoder: &mut png::Encoder<'_, W>) {
+    fn describe<W: Write>(self, encoder: &mut png::Encoder<'_, W>) {
         if let Self::Srgb = self {
             encoder.set_source_srgb(SrgbRenderingIntent::Perceptual);
         }
@@ -162,6 +183,7 @@ impl PngColorChunk {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
 struct PngEncoding {
     encoded_as: OutputColorSpace,
     depth: PngSampleDepth,
@@ -196,9 +218,7 @@ impl PngEncoding {
             },
         }
     }
-}
 
-impl PngEncoding {
     fn write(self, extent: PixelExtent, samples: &[u8]) -> Result<Vec<u8>, PngWriteError> {
         let mut file = Vec::new();
         let mut encoder = png::Encoder::new(&mut file, extent.width(), extent.height());
@@ -214,12 +234,56 @@ impl PngEncoding {
     }
 }
 
+#[derive(Debug)]
+pub struct PngPixels {
+    extent: PixelExtent,
+    png: PngEncoding,
+    samples: Vec<u8>,
+}
+
+impl PngPixels {
+    pub fn of_image(image: &WorkingImage, space: OutputColorSpace) -> Result<Self, PngWriteError> {
+        let png = PngEncoding::of(space);
+        let samples = png
+            .depth
+            .samples(image, HostOutputEncoder::new(png.encoded_as))?;
+        Ok(Self {
+            extent: image.extent(),
+            png,
+            samples,
+        })
+    }
+
+    pub fn of_target(target: &HostTarget, space: OutputColorSpace) -> Result<Self, PngWriteError> {
+        let png = PngEncoding::of(space);
+        let encoder = HostOutputEncoder::new(png.encoded_as);
+        let working = target.working();
+        match (png.depth, target.output().storage()) {
+            (PngSampleDepth::Eight, PixelStorage::Rgba8(stored)) if target.encoder() == encoder => {
+                let samples = eight_bit_samples(working, encoder, |index, pixel| {
+                    if encoder.writes_straight_codes(pixel) {
+                        stored.get(index).copied()
+                    } else {
+                        None
+                    }
+                })?;
+                Ok(Self {
+                    extent: working.extent(),
+                    png,
+                    samples,
+                })
+            }
+            _ => Self::of_image(working, space),
+        }
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, PngWriteError> {
+        self.png.write(self.extent, &self.samples)
+    }
+}
+
 pub fn encode_png(image: &WorkingImage, space: OutputColorSpace) -> Result<Vec<u8>, PngWriteError> {
-    let png = PngEncoding::of(space);
-    let samples = png
-        .depth
-        .samples(image, HostOutputEncoder::new(png.encoded_as))?;
-    png.write(image.extent(), &samples)
+    PngPixels::of_image(image, space)?.encode()
 }
 
 #[cfg(test)]

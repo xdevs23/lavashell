@@ -52,6 +52,10 @@ impl HostOutputEncoder {
         (self.encoding.working_to_output()).mul_vec(unpremultiplied(working))
     }
 
+    pub(crate) fn writes_straight_codes(self, working: WorkingPixel) -> bool {
+        write_transfer(self.space()) == TransferFunction::Linear && working.alpha() >= 1.0
+    }
+
     #[must_use]
     pub fn encode_straight_pixel_dithered(self, working: WorkingPixel, x: u32, y: u32) -> [f64; 4] {
         self.dithered(self.encode_straight_pixel(working), x, y)

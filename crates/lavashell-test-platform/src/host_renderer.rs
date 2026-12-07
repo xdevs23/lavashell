@@ -4,7 +4,7 @@ use lavashell_core::prelude::OutputProfile;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::{
-    CanvasBackend, DrawError, OutputColorSpace, PathData, PixelExtent, WorkingImage, select_backend,
+    CanvasBackend, DrawError, OutputColorSpace, PathData, PixelExtent, select_backend,
 };
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
@@ -33,7 +33,7 @@ pub(crate) const fn host_color_space(profile: OutputProfile) -> OutputColorSpace
 }
 
 pub trait HostFrameControl: SurfaceControl {
-    fn painted(&mut self, frame: &PresentFrame, working: &WorkingImage) -> Result<(), Self::Error>;
+    fn painted(&mut self, frame: &PresentFrame, target: &HostTarget) -> Result<(), Self::Error>;
 }
 
 pub struct HostBackend {
@@ -196,7 +196,7 @@ impl<C: HostFrameControl> HostSurface<C> {
             .map_err(HostRendererError::Draw)
             .inspect_err(|_| self.paint.invalidate())?;
         painter.record_gpu_timings(self.attach.surface, &completed.timings);
-        (control.painted(&frame, target.working())).map_err(HostRendererError::TakePixels)?;
+        (control.painted(&frame, target)).map_err(HostRendererError::TakePixels)?;
         control.after_present(FrameOutcome::Shown);
         Ok(())
     }

@@ -145,3 +145,50 @@ fn an_image_that_applies_the_srgb_curve_on_write_holds_the_curve_of_each_premult
     }
     Ok(())
 }
+
+#[test]
+fn an_opaque_pixel_is_written_as_its_straight_codes_unless_the_curve_is_applied_on_write()
+-> Result<(), EncodingTestFailure> {
+    let opaque = WorkingPixel::new([0.2, 0.4, 0.6, 1.0])?;
+    let brighter_than_opaque = WorkingPixel::new([0.2, 0.4, 0.6, 1.5])?;
+    let translucent = WorkingPixel::new([0.2, 0.4, 0.6, 0.999])?;
+    for (space, writes_opaque_straight) in [
+        (OutputColorSpace::SrgbRgba8, true),
+        (OutputColorSpace::DisplayP3Rgba8, true),
+        (OutputColorSpace::SrgbRgba8EncodedOnWrite, false),
+    ] {
+        let encoder = HostOutputEncoder::new(space);
+        for pixel in [opaque, brighter_than_opaque] {
+            assert_eq!(
+                encoder.writes_straight_codes(pixel),
+                writes_opaque_straight,
+                "{space:?}"
+            );
+        }
+        assert!(!encoder.writes_straight_codes(translucent), "{space:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pixel_written_as_straight_codes_encodes_to_its_straight_dithered_values()
+-> Result<(), EncodingTestFailure> {
+    let levels = [-0.25, 0.0, 0.001, 0.2, 0.5, 0.75, 1.0, 1.25];
+    for space in [
+        OutputColorSpace::SrgbRgba8,
+        OutputColorSpace::DisplayP3Rgba8,
+    ] {
+        let encoder = HostOutputEncoder::new(space);
+        for (&level, &alpha) in levels.iter().zip([1.0, 1.5].iter().cycle()) {
+            let pixel = WorkingPixel::new([level, 1.0 - level, level * 0.5, alpha])?;
+            assert!(encoder.writes_straight_codes(pixel), "{space:?} {pixel:?}");
+            for (x, y) in (0..4).flat_map(|y| (0..4).map(move |x| (x, y))) {
+                let written = encoder.encode_pixel(pixel, x, y).map(f64::to_bits);
+                let straight =
+                    (encoder.encode_straight_pixel_dithered(pixel, x, y)).map(f64::to_bits);
+                assert_eq!(written, straight, "{space:?} {pixel:?} at ({x}, {y})");
+            }
+        }
+    }
+    Ok(())
+}
