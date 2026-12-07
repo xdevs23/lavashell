@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod layouts;
 mod placement;
+mod right_to_left;
 
 use lavashell::prelude::*;
 use lavashell_example_recordings::Error;
@@ -112,6 +113,16 @@ fn the_keyboard_switches_layouts_and_offers_further_letters() -> Result<(), Erro
         focused(play);
         layouts::layouts(play);
         layouts::further_letters(play);
+    })
+}
+
+#[test]
+fn the_keyboard_keeps_right_to_left_layouts_in_their_physical_order() -> Result<(), Error> {
+    capture("right-to-left", |play| {
+        focused(play);
+        right_to_left::layouts(play);
+        right_to_left::typing_and_popups(play);
+        right_to_left::word_labels(play);
     })
 }
 

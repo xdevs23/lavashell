@@ -15,7 +15,9 @@ fn press_globe(view: &mut View, _: Viewport, _: &Demo) -> Result<(), Error> {
     press_key(view, copy(CopyKey::Globe))
 }
 
-fn shows(layout: &'static Layout) -> impl FnOnce(&View, Viewport, &Demo) -> Result<(), Error> {
+pub(super) fn shows(
+    layout: &'static Layout,
+) -> impl FnOnce(&View, Viewport, &Demo) -> Result<(), Error> {
     move |view, _, demo| {
         assert_eq!(demo.layout.get().id, layout.id);
         let space = node(view, &Role::Button, copy(CopyKey::Space))?;
