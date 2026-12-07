@@ -4,7 +4,6 @@ const QUARTER_PI: f32 = 0.7853981633974483;
 const TAN_THREE_EIGHTHS_PI: f32 = 2.414213562373095;
 const TAN_EIGHTH_PI: f32 = 0.4142135623730950;
 
-// https://www.netlib.org/cephes/
 fn precise_atan(value: f32) -> f32 {
     let magnitude = abs(value);
     var offset = 0.0;
@@ -17,7 +16,8 @@ fn precise_atan(value: f32) -> f32 {
         x = (magnitude - 1.0) / (magnitude + 1.0);
     }
     let z = x * x;
-    let reduced = (((8.05374449538e-2 * z - 1.38776856032e-1) * z + 1.99777106478e-1) * z - 3.33329491539e-1) * z * x + x;
+    let series = -1.0 / 3.0 + z * (1.0 / 5.0 + z * (-1.0 / 7.0 + z * (1.0 / 9.0 + z * (-1.0 / 11.0 + z * (1.0 / 13.0 + z * (-1.0 / 15.0 + z * (1.0 / 17.0)))))));
+    let reduced = x + x * z * series;
     return sign(value) * (offset + reduced);
 }
 

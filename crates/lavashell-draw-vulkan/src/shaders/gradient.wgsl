@@ -129,13 +129,15 @@ fn hue_turn(path: u32, earlier: f32, later: f32) -> f32 {
     return difference;
 }
 
-// https://www.netlib.org/cephes/
 fn precise_sin_cos_degrees(degrees: f32) -> vec2<f32> {
     let quadrant = round(degrees / 90.0);
     let r = radians(degrees - 90.0 * quadrant);
     let z = r * r;
-    let s = r + r * z * ((-1.9515295891e-4 * z + 8.3321608736e-3) * z - 1.6666654611e-1);
-    let c = 1.0 - 0.5 * z + z * z * ((2.443315711809948e-5 * z - 1.388731625493765e-3) * z + 4.166664568298827e-2);
+    let s = r + r * z * (-1.0 / 6.0 + z * (1.0 / 120.0 + z * (-1.0 / 5040.0 + z * (1.0 / 362880.0))));
+    let half_z = 0.5 * z;
+    let exact_offset = select(0.0, 0.25, half_z >= 0.125);
+    let cos_tail = 1.0 / 24.0 + z * (-1.0 / 720.0 + z * (1.0 / 40320.0 + z * (-1.0 / 3628800.0)));
+    let c = (1.0 - exact_offset) - ((half_z - exact_offset) - z * z * cos_tail);
     let turn = i32(quadrant) & 3;
     switch turn {
         case 0: { return vec2<f32>(s, c); }
