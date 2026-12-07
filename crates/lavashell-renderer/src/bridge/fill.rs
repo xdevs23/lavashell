@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::brush::paint;
+use super::field::union_field;
 use super::silhouette::Silhouette;
 use super::{BridgeError, Recording, rounded_rect};
 use lavashell_core::prelude::Brush;
 use lavashell_core::shape::Shape;
-use lavashell_draw::LeafDraft;
+use lavashell_draw::{FieldArea, LeafDraft};
 
 pub(super) fn record(
     recording: &Recording<'_>,
@@ -22,7 +23,12 @@ pub(super) fn record(
             rounded_rect(shape.hole())?,
             paint,
         ),
-        Shape::Contour(_) | Shape::Union(_) => Silhouette::of(shape, recording)?.fill(paint, leaf),
+        Shape::Union(union) => {
+            if let Some(field) = union_field(union)? {
+                leaf.fill_field(field, FieldArea::INSIDE, paint);
+            }
+        }
+        Shape::Contour(_) => Silhouette::of(shape, recording)?.fill(paint, leaf),
     }
     Ok(())
 }

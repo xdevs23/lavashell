@@ -6,6 +6,7 @@ mod circle;
 mod clip;
 mod color;
 mod effect_layer;
+mod field;
 mod fill;
 mod framing;
 mod geometry;
@@ -156,7 +157,7 @@ impl<'r> Recording<'r> {
     fn traced_outline(
         &self,
         shape: &Shape,
-        field: impl FnOnce() -> Result<Option<UnionField>, BridgeError>,
+        field: impl FnOnce() -> Result<Option<Arc<UnionField>>, BridgeError>,
     ) -> Result<Arc<PathData>, BridgeError> {
         let pixel = PositiveScalar::new(self.local_pixel_size())?;
         self.traced_outlines.outline_of(shape, pixel, field)

@@ -21,7 +21,7 @@ impl TracedOutlines {
         &self,
         shape: &Shape,
         pixel: PositiveScalar,
-        field: impl FnOnce() -> Result<Option<UnionField>, BridgeError>,
+        field: impl FnOnce() -> Result<Option<Arc<UnionField>>, BridgeError>,
     ) -> Result<Arc<PathData>, BridgeError> {
         let traced = (self.traced.borrow().iter())
             .find(|traced| traced.pixel == pixel && traced.shape == *shape)

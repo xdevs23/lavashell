@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::brush::paint;
+use super::field::{between, hollow_field, union_field};
 use super::silhouette::{Silhouette, outline_stroke};
 use super::{BridgeError, Recording, rounded_rect};
 use lavashell_core::prelude::{BorderPlacement, Dp, Stroke};
 use lavashell_core::shape::{RoundedRect, Shape};
-use lavashell_draw::{ClipSide, LeafDraft, Paint, PositiveScalar};
+use lavashell_draw::{ClipSide, LeafDraft, Paint, PositiveScalar, UnionField};
 use std::ops::Range;
+use std::sync::Arc;
 
 pub(super) fn record(
     recording: &Recording<'_>,
@@ -19,10 +21,24 @@ pub(super) fn record(
     let Range { start, end } = stroke.distances();
     match shape {
         Shape::Rounded(shape) => fill_between(shape.outset(end), shape.outset(start), paint, leaf),
-        Shape::Hollow(_) | Shape::Contour(_) | Shape::Union(_) => {
-            along_outline(recording, shape, stroke, paint, leaf)
-        }
+        Shape::Hollow(hollow) => along_field(Some(hollow_field(*hollow)?), start..end, paint, leaf),
+        Shape::Union(union) => along_field(union_field(union)?, start..end, paint, leaf),
+        Shape::Contour(_) => along_outline(recording, shape, stroke, paint, leaf),
     }
+}
+
+fn along_field(
+    field: Option<Arc<UnionField>>,
+    Range { start, end }: Range<Dp>,
+    paint: Paint,
+    leaf: &mut LeafDraft,
+) -> Result<(), BridgeError> {
+    if let Some(field) = field
+        && start < end
+    {
+        leaf.fill_field(field, between(start.get(), end.get())?, paint);
+    }
+    Ok(())
 }
 
 fn along_outline(

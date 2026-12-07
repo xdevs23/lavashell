@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::field::{hollow_field, union_field};
 use super::geometry::{field_box, polygon_contour, rounded_rect_contour};
 use super::{BridgeError, Recording, pixel_rect};
 use lavashell_core::prelude::Rect;
-use lavashell_core::shape::{Hollow, RoundedRect, Shape, Union, UnionMember};
+use lavashell_core::shape::{Hollow, RoundedRect, Shape};
 use lavashell_draw::{
-    BlendMode, Clip, ClipShape, ClipSide, ContourField, DrawError, FieldMember, FillRule, Group,
-    LeafDraft, NonNegativeScalar, Paint, PathContour, PathData, PixelRect, PositiveScalar, Stroke,
-    StrokeCap, StrokeJoin, UnionField, UnitInterval, VectorPoint,
+    BlendMode, Clip, ClipShape, ClipSide, ContourField, DrawError, FillRule, Group, LeafDraft,
+    Paint, PathContour, PathData, PixelRect, PositiveScalar, Stroke, StrokeCap, StrokeJoin,
+    UnitInterval,
 };
 use std::sync::Arc;
 
@@ -44,41 +45,6 @@ pub(super) const fn outline_stroke(width: PositiveScalar) -> Stroke {
     }
 }
 
-fn field_member(member: &UnionMember) -> Result<FieldMember, BridgeError> {
-    Ok(match member {
-        UnionMember::Rounded(shape) => FieldMember::Rounded(field_box(*shape)?),
-        UnionMember::Contour(polygon) => FieldMember::Contour(ContourField::new(
-            &(polygon.points().iter())
-                .map(|point| VectorPoint::new(point.x.get(), point.y.get()))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(DrawError::from)?,
-        )),
-        UnionMember::Hollow(shape) => FieldMember::Hollow {
-            outer: field_box(shape.outer())?,
-            hole: field_box(shape.hole())?,
-        },
-    })
-}
-
-fn hollow_field(hollow: Hollow) -> Result<Option<UnionField>, BridgeError> {
-    Ok(Some(UnionField::new(
-        field_member(&UnionMember::Hollow(hollow))?,
-        Vec::new(),
-        NonNegativeScalar::ZERO,
-    )?))
-}
-
-fn union_field(union: &Union) -> Result<Option<UnionField>, BridgeError> {
-    let Some((first, rest)) = union.members().split_first() else {
-        return Ok(None);
-    };
-    Ok(Some(UnionField::new(
-        field_member(first)?,
-        rest.iter().map(field_member).collect::<Result<_, _>>()?,
-        NonNegativeScalar::new(union.spacing().get())?,
-    )?))
-}
-
 fn rounded_contour(shape: RoundedRect) -> Result<PathContour, BridgeError> {
     let corners = (shape.fitted_corners()).map_err(BridgeError::CornerRadii)?;
     Ok(rounded_rect_contour(shape.rect, corners)?)
@@ -106,7 +72,7 @@ impl Silhouette {
             )?])),
             Shape::Hollow(hollow) => match enclosed_hole_outline(*hollow)? {
                 Some(path) => Arc::new(path),
-                None => recording.traced_outline(shape, || hollow_field(*hollow))?,
+                None => recording.traced_outline(shape, || Ok(Some(hollow_field(*hollow)?)))?,
             },
             Shape::Union(union) => recording.traced_outline(shape, || union_field(union))?,
         };
