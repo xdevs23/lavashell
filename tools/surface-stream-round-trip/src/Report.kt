@@ -15,6 +15,7 @@ internal enum class Step(val id: String) {
     DetachedStream("detached-stream"),
     PrivateStream("private-stream"),
     UnlatchedGpuFrames("unlatched-gpu-frames"),
+    RecycledGpuBuffers("recycled-gpu-buffers"),
     YuvStream("yuv-stream"),
     Motion("motion"),
     HostSettingsReading("host-settings-reading"),

@@ -40,7 +40,8 @@ internal class StreamRoundTripScenarios(
         checkGroupedStream()
         checkDetachedStream()
         checkPrivateStream()
-        checkSolidColorRenderer()
+        checkUnlatchedGpuFrames()
+        checkRecycledGpuBuffers()
         checkYuvStream()
         checkMotion()
         checkHostSettings()
@@ -161,33 +162,84 @@ internal class StreamRoundTripScenarios(
         }
     }
 
-    private fun checkSolidColorRenderer() {
-        val posted = BUFFER_QUEUE_SLOTS + 1
+    private fun checkUnlatchedGpuFrames() {
         openRoundTrip(BufferSizes(displaySize, displaySize), StreamFormat.Rgba8888).use { roundTrip ->
             val (single, singleWakes, batch) = SolidColorRenderer(roundTrip.surface(), displaySize).use { renderer ->
-                renderer.draw(Color.CYAN)
-                roundTrip.awaitWake()
-                roundTrip.latch()
-                val firstColor = roundTrip.render()
-                val wakesAfterFirst = roundTrip.state().wakes
-                repeat(posted) { renderer.draw(Color.MAGENTA) }
-                roundTrip.awaitWake()
-                roundTrip.latch()
-                Triple(firstColor, wakesAfterFirst, roundTrip.render())
+                val single = showQueuedFrames(roundTrip, renderer, listOf(Color.CYAN))
+                val wakesAfterSingle = roundTrip.state().wakes
+                Triple(single, wakesAfterSingle, showQueuedFrames(roundTrip, renderer, UNLATCHED_BATCH))
             }
             val state = roundTrip.state()
             roundTrip.close()
             val batchWakes = state.wakes - singleWakes + roundTrip.unreceivedWakes()
-            val matches = singleWakes == 1L && batchWakes == 1L && single == Color.CYAN && batch == Color.MAGENTA
+            val matches = single.shows(Color.CYAN) && singleWakes == 1L &&
+                batch.shows(UNLATCHED_BATCH.last()) && batchWakes == UNLATCHED_BATCH.size.toLong()
             report.add(
                 Step.UnlatchedGpuFrames,
                 StepResult(
                     verdictOf(matches),
-                    UnlatchedGpuFramesEvidence(state, posted, single, batch, singleWakes, batchWakes),
+                    UnlatchedGpuFramesEvidence(
+                        state = state,
+                        batched = UNLATCHED_BATCH.size,
+                        single = single,
+                        batch = batch,
+                        singleWakes = singleWakes,
+                        batchWakes = batchWakes,
+                    ),
                 ),
             )
         }
     }
+
+    private fun checkRecycledGpuBuffers() {
+        openRoundTrip(BufferSizes(displaySize, displaySize), StreamFormat.Rgba8888).use { roundTrip ->
+            val unshown = SolidColorRenderer(roundTrip.surface(), displaySize).use { renderer ->
+                FRAMES_OUTNUMBERING_QUEUE_SLOTS.asSequence()
+                    .withIndex()
+                    .map { (index, color) ->
+                        UnshownGpuFrame(
+                            index = index,
+                            expected = color,
+                            outcome = showQueuedFrames(roundTrip, renderer, listOf(color)),
+                        )
+                    }
+                    .firstOrNull { frame -> !frame.outcome.shows(frame.expected) }
+            }
+            val state = roundTrip.state()
+            roundTrip.close()
+            val wakes = state.wakes + roundTrip.unreceivedWakes()
+            val matches = unshown == null && wakes == FRAMES_OUTNUMBERING_QUEUE_SLOTS.size.toLong()
+            report.add(
+                Step.RecycledGpuBuffers,
+                StepResult(
+                    verdictOf(matches),
+                    RecycledGpuBuffersEvidence(
+                        state = state,
+                        posted = FRAMES_OUTNUMBERING_QUEUE_SLOTS.size,
+                        wakes = wakes,
+                        unshown = unshown,
+                    ),
+                ),
+            )
+        }
+    }
+
+    private fun showQueuedFrames(
+        roundTrip: StreamRoundTrip,
+        renderer: SolidColorRenderer,
+        colors: List<Int>,
+    ): GpuFrameOutcome {
+        colors.asSequence().map(renderer::queueFrame).firstOrNull { !it.queued }?.let { unqueued ->
+            return GpuFrameOutcome.Unqueued(unqueued)
+        }
+        roundTrip.awaitWake()
+        roundTrip.latch()
+        return GpuFrameOutcome.Shown(roundTrip.render())
+    }
+
+    private fun GpuFrameOutcome.shows(expected: Int) =
+        this is GpuFrameOutcome.Shown &&
+            color.isNearColor(expected, tolerance = computeTolerance(HALF_FLOAT_STORE_AND_DITHERED_ENCODE))
 
     private fun checkYuvStream() {
         openRoundTrip(BufferSizes(displaySize, longestSquare), StreamFormat.Private).use { roundTrip ->
@@ -300,6 +352,8 @@ internal class StreamRoundTripScenarios(
 
         const val FADED_OPACITY = 0.5f
 
+        const val HALF_FLOAT_STORE_AND_DITHERED_ENCODE = 2
+
         const val IMAGES_HELD_AT_ONCE = 1
 
         const val LUMA_PLANE = 0
@@ -307,6 +361,12 @@ internal class StreamRoundTripScenarios(
         const val NO_SUBSAMPLING = 1
 
         const val CHROMA_SUBSAMPLING = 2
+
+        val UNLATCHED_BATCH = listOf(Color.YELLOW, Color.MAGENTA)
+
+        val FRAMES_OUTNUMBERING_QUEUE_SLOTS = List(BUFFER_QUEUE_SLOTS + 1) { frame ->
+            if (frame % 2 == 0) Color.YELLOW else Color.MAGENTA
+        }
 
         val SAMPLED_SYSTEM_COLORS = listOf(
             R.color.system_accent1_500,

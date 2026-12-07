@@ -92,21 +92,50 @@ internal data class UnlatchedFramesEvidence(val state: StreamState, val drawsWhi
     override fun toJson() = JSONObject(state.toFields() + mapOf("drawsWhileUnlatched" to drawsWhileUnlatched))
 }
 
+internal sealed class GpuFrameOutcome {
+    abstract fun toJson(): JSONObject
+
+    data class Shown(val color: Int) : GpuFrameOutcome() {
+        override fun toJson() = JSONObject(mapOf("shown" to color.toHexColor()))
+    }
+
+    data class Unqueued(val sync: FrameSync) : GpuFrameOutcome() {
+        override fun toJson() = JSONObject(mapOf("unqueuedSyncFlags" to sync.flags))
+    }
+}
+
 internal data class UnlatchedGpuFramesEvidence(
     val state: StreamState,
-    val posted: Int,
-    val single: Int,
-    val batch: Int,
+    val batched: Int,
+    val single: GpuFrameOutcome,
+    val batch: GpuFrameOutcome,
     val singleWakes: Long,
     val batchWakes: Long,
 ) : Evidence {
     override fun toJson() = JSONObject(
         state.toFields() + mapOf(
-            "posted" to posted,
-            "single" to single.toHexColor(),
-            "batch" to batch.toHexColor(),
+            "batched" to batched,
+            "single" to single.toJson(),
+            "batch" to batch.toJson(),
             "singleWakes" to singleWakes,
             "batchWakes" to batchWakes,
         ),
+    )
+}
+
+internal data class UnshownGpuFrame(val index: Int, val expected: Int, val outcome: GpuFrameOutcome) {
+    fun toJson() = JSONObject(
+        mapOf("index" to index, "expected" to expected.toHexColor(), "outcome" to outcome.toJson()),
+    )
+}
+
+internal data class RecycledGpuBuffersEvidence(
+    val state: StreamState,
+    val posted: Int,
+    val wakes: Long,
+    val unshown: UnshownGpuFrame?,
+) : Evidence {
+    override fun toJson() = JSONObject(
+        state.toFields() + mapOf("posted" to posted, "wakes" to wakes, "unshown" to unshown?.toJson()),
     )
 }
