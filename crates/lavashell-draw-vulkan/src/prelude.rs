@@ -14,7 +14,8 @@ use crate::shader_codes::{
 };
 use lavashell_draw::{
     ACHROMATIC_CHROMA, AtlasFormat, BlendMode, BlurEdgeMode, BlurPyramidPlan, ClipSide,
-    ColorPrimaries, ExternalAlpha, FillRule, GradientExtend, GroupLayer, HuePath, ImageSampling,
+    ColorPrimaries, ExternalAlpha, FillRule, GradientExtend, GroupLayer, HLG_A, HLG_B, HLG_C,
+    HLG_PEAK_IN_WORKING_UNITS, HLG_SYSTEM_GAMMA, HuePath, ImageSampling,
     LINEAR_SRGB_FROM_OKLAB_LMS, OKLAB_LMS_ROOTS_FROM_OKLAB, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
     PQ_PEAK_IN_WORKING_UNITS, REC2020_LUMA, SCRGB_WORKING_SCALE, SMOOTH_MIN_QUADRATIC_FACTOR,
     SampledTransfer, ShadowInterior, SweepDirection, TransferFunction, UNPREMULTIPLIED_ALPHA_FLOOR,
@@ -162,6 +163,23 @@ fn field_constants() -> Result<[WgslConstant; 5], VulkanDrawError> {
     ])
 }
 
+fn transfer_constants() -> Result<[WgslConstant; 12], VulkanDrawError> {
+    Ok([
+        float("PQ_PEAK_IN_WORKING_UNITS", PQ_PEAK_IN_WORKING_UNITS)?,
+        float("PQ_M1", PQ_M1)?,
+        float("PQ_M2", PQ_M2)?,
+        float("PQ_C1", PQ_C1)?,
+        float("PQ_C2", PQ_C2)?,
+        float("PQ_C3", PQ_C3)?,
+        float("SCRGB_WORKING_SCALE", SCRGB_WORKING_SCALE)?,
+        float("HLG_PEAK_IN_WORKING_UNITS", HLG_PEAK_IN_WORKING_UNITS)?,
+        float("HLG_SYSTEM_GAMMA", HLG_SYSTEM_GAMMA)?,
+        float("HLG_A", HLG_A)?,
+        float("HLG_B", HLG_B)?,
+        float("HLG_C", HLG_C)?,
+    ])
+}
+
 pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
     let instance_words = u32::try_from(words_of::<InstanceRecord>())
         .map_err(VulkanDrawError::range(CountedValue::FrameDataWords))?;
@@ -201,6 +219,7 @@ pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
         .chain(codes::<MemberAreaKind>())
         .chain(codes::<FieldNodeKind>())
         .chain(field_constants()?)
+        .chain(transfer_constants()?)
         .chain([
             WgslConstant {
                 name: "INSTANCE_WORDS".to_owned(),
@@ -251,13 +270,6 @@ pub(crate) fn wgsl_prelude() -> Result<String, VulkanDrawError> {
             )?,
             rows("OKLAB_LMS_ROOTS_FROM_OKLAB", &OKLAB_LMS_ROOTS_FROM_OKLAB)?,
             rows("ORDERED_DITHER", &ordered_dither)?,
-            float("PQ_PEAK_IN_WORKING_UNITS", PQ_PEAK_IN_WORKING_UNITS)?,
-            float("PQ_M1", PQ_M1)?,
-            float("PQ_M2", PQ_M2)?,
-            float("PQ_C1", PQ_C1)?,
-            float("PQ_C2", PQ_C2)?,
-            float("PQ_C3", PQ_C3)?,
-            float("SCRGB_WORKING_SCALE", SCRGB_WORKING_SCALE)?,
             rows("LINEAR_SRGB_FROM_OKLAB_LMS", &LINEAR_SRGB_FROM_OKLAB_LMS)?,
         ]);
     Ok(constants.map(|constant| constant.to_string()).collect())

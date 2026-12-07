@@ -25,7 +25,9 @@ pub fn upload_external_image(
         .description()
         .importable(ForeignSampling::ReportedFormat)?;
     let sampling = match encoding {
-        ExternalEncoding::Rgba8 => ExternalSampling::Rgba,
+        ExternalEncoding::Rgba8 | ExternalEncoding::Rgba16 | ExternalEncoding::Rgba16Float => {
+            ExternalSampling::Rgba
+        }
         ExternalEncoding::Ycbcr420TwoPlanes => {
             ExternalSampling::Converted(format.conversion(ForeignSampling::ReportedFormat))
         }

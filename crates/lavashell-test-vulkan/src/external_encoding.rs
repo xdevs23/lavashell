@@ -6,6 +6,8 @@ enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum ExternalEncoding {
         Rgba8,
+        Rgba16,
+        Rgba16Float,
         Ycbcr420TwoPlanes,
     }
 
@@ -36,13 +38,15 @@ impl ExternalEncoding {
     pub const fn format(self) -> vk::Format {
         match self {
             Self::Rgba8 => vk::Format::R8G8B8A8_UNORM,
+            Self::Rgba16 => vk::Format::R16G16B16A16_UNORM,
+            Self::Rgba16Float => vk::Format::R16G16B16A16_SFLOAT,
             Self::Ycbcr420TwoPlanes => vk::Format::G8_B8R8_2PLANE_420_UNORM,
         }
     }
 
     pub(crate) const fn conversion(self) -> Conversion {
         match self {
-            Self::Rgba8 => Conversion {
+            Self::Rgba8 | Self::Rgba16 | Self::Rgba16Float => Conversion {
                 model: vk::SamplerYcbcrModelConversion::RGB_IDENTITY,
                 range: vk::SamplerYcbcrRange::ITU_FULL,
             },
@@ -59,6 +63,11 @@ impl ExternalEncoding {
                 aspect: vk::ImageAspectFlags::COLOR,
                 extent,
                 texel_bytes: 4,
+            }]),
+            Self::Rgba16 | Self::Rgba16Float => Some(vec![Plane {
+                aspect: vk::ImageAspectFlags::COLOR,
+                extent,
+                texel_bytes: 8,
             }]),
             Self::Ycbcr420TwoPlanes
                 if !(extent.width.is_multiple_of(2) && extent.height.is_multiple_of(2)) =>

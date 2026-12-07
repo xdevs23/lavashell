@@ -266,6 +266,8 @@ impl ShaderCode for SampledTransfer {
         match self {
             Self::Srgb => 0,
             Self::Linear => 1,
+            Self::Pq => 2,
+            Self::Hlg => 3,
         }
     }
 }
@@ -290,6 +292,7 @@ impl ShaderCode for ExternalAlpha {
         match self {
             Self::Premultiplied => 0,
             Self::Undefined => 1,
+            Self::Straight => 2,
         }
     }
 }

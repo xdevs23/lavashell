@@ -5,8 +5,8 @@ use crate::shader_codes::{BrushKind, ExternalFiltering, ShaderCode};
 use crate::steps::ImageTexture;
 use crate::uploaded_images::{ImageKey, ImageLevels, ImageUse};
 use lavashell_draw::{
-    AffineTransform, DrawError, ExternalColor, ExternalImageId, ImageBrush, ImageHandle,
-    ImageSource, PixelRange, mip_level_of_detail, narrow_f64_to_f32,
+    AffineTransform, ColorPrimaries, DrawError, ExternalColor, ExternalImageId, GamutMatrix,
+    ImageBrush, ImageHandle, ImageSource, PixelRange, mip_level_of_detail, narrow_f64_to_f32,
 };
 use lavashell_vulkan::{BoundExternalImage, ExternalBindings, ExternalSampling};
 
@@ -35,6 +35,19 @@ fn range_words(range: &PixelRange) -> [u32; 4] {
         range.columns.end,
         range.rows.end,
     ]
+}
+
+fn row_words(matrix: GamutMatrix) -> Result<[[u32; 4]; 3], DrawError> {
+    let [red, green, blue] = matrix.rows();
+    let words = |[from_red, from_green, from_blue]: [f64; 3]| -> Result<[u32; 4], DrawError> {
+        Ok([
+            narrow_f64_to_f32(from_red)?.to_bits(),
+            narrow_f64_to_f32(from_green)?.to_bits(),
+            narrow_f64_to_f32(from_blue)?.to_bits(),
+            0,
+        ])
+    };
+    Ok([words(red)?, words(green)?, words(blue)?])
 }
 
 impl Packing<'_> {
@@ -125,10 +138,14 @@ impl Packing<'_> {
             color.alpha.code(),
             crop_inset(sampling).to_bits(),
         ];
+        let [red, green, blue] = row_words(color.primaries.to_primaries(ColorPrimaries::Rec2020))?;
         let at = (self.range().words).extend([
             codes,
             range_words(crop),
             [extent.width, extent.height, filtering(sampling).code(), 0],
+            red,
+            green,
+            blue,
         ])?;
         self.data.external_uses.push(image.clone());
         self.read_bound(image);

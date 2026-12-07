@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use lavashell_draw::{ExternalAlpha, SampledTransfer};
+use lavashell_draw::{ColorPrimaries, ExternalAlpha, SampledTransfer};
 
 const fn srgb_encoded(alpha: ExternalAlpha) -> ExternalColor {
     ExternalColor {
-        alpha,
+        primaries: ColorPrimaries::Srgb,
         transfer: SampledTransfer::Srgb,
+        alpha,
     }
 }
 

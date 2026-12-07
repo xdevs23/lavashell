@@ -5,11 +5,10 @@ use super::image::{HardwareBuffer, HardwareBufferFormat};
 use super::reader::{Event, Log, signalled_fence};
 use ash::vk;
 use lavashell_core::prelude::PixelSize;
-use lavashell_draw::{
-    ExternalAlpha, ExternalColor, PixelExtent, SampledTransfer, WorkingColor, WorkingImage,
-};
+use lavashell_draw::{ColorPrimaries, ExternalAlpha, ExternalColor, PixelExtent, SampledTransfer};
 use lavashell_renderer::{CompletionStatus, Sampling, StreamRejection, UnsampledFormat};
 use lavashell_renderer_vulkan::Error as RendererError;
+use lavashell_test_draw_reference::SampledImage;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -49,7 +48,7 @@ impl HardwareBufferMemory {
 
 pub struct ForeignImport {
     id: u64,
-    pixels: Arc<WorkingImage>,
+    texels: Arc<SampledImage>,
     alpha: ExternalAlpha,
     log: Log,
 }
@@ -57,14 +56,15 @@ pub struct ForeignImport {
 impl ForeignImport {
     pub const fn color(&self) -> ExternalColor {
         ExternalColor {
-            alpha: self.alpha,
+            primaries: ColorPrimaries::Srgb,
             transfer: SampledTransfer::Srgb,
+            alpha: self.alpha,
         }
     }
 
-    pub(super) fn acquire(&self) -> Arc<WorkingImage> {
+    pub(super) fn acquire(&self) -> Arc<SampledImage> {
         self.log.borrow_mut().push(Event::Acquired(self.id));
-        Arc::clone(&self.pixels)
+        Arc::clone(&self.texels)
     }
 }
 
@@ -136,15 +136,13 @@ impl ForeignImporter {
             PixelExtent::new(memory.size.width, memory.size.height).map_err(|_empty_buffer| {
                 RendererError::ImportForeign(lavashell_vulkan::Error::ImageExtent)
             })?;
-        let [r, g, b, a] = memory.every_texel_rgba;
-        let texel = WorkingColor::from_srgb_u8(r, g, b, a).to_premultiplied();
-        let mut pixels = WorkingImage::transparent(extent);
-        pixels.fill(&extent.pixel_range(), texel);
+        let texel = (memory.every_texel_rgba).map(|code| f64::from(code) / f64::from(u8::MAX));
+        let texels = SampledImage::filled(extent, texel);
         let log = memory.log.clone();
         log.borrow_mut().push(Event::Imported(memory.id));
         Ok(ForeignImport {
             id: memory.id,
-            pixels: Arc::new(pixels),
+            texels: Arc::new(texels),
             alpha: memory.alpha,
             log,
         })

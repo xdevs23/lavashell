@@ -36,8 +36,6 @@ pub(crate) enum TestError {
     PlanFrame(#[source] FramePlanError<Infallible>),
     #[error("a frame of the simulated surface could not be drawn")]
     DrawFrame(#[source] DrawError),
-    #[error("the process has used up its image ids")]
-    ImageIds,
     #[error("no more surface ids could be issued")]
     SurfaceIds(#[from] IdsExhausted),
     #[error("a frame to read a report of the host failed")]

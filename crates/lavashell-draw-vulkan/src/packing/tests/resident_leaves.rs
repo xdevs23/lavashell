@@ -5,10 +5,10 @@ use crate::frame_slots::FRAMES_IN_FLIGHT;
 use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
 use ash::vk;
 use lavashell_draw::{
-    AffineTransform, CanvasBackend, CornerRadii, DrawError, ExecutionPlan, ExternalAlpha,
-    ExternalColor, ExternalImageId, FramePlanner, FrameSession, ImageBrush, ImageFilter,
-    ImageSource, Paint, PixelExtent, PixelRect, ProgramLayer, RetainedLeaf, RoundedRect,
-    SampledTransfer, WorkingColor,
+    AffineTransform, CanvasBackend, ColorPrimaries, CornerRadii, DrawError, ExecutionPlan,
+    ExternalAlpha, ExternalColor, ExternalImageId, FramePlanner, FrameSession, ImageBrush,
+    ImageFilter, ImageSource, Paint, PixelExtent, PixelRect, ProgramLayer, RetainedLeaf,
+    RoundedRect, SampledTransfer, WorkingColor,
 };
 use lavashell_test_vulkan::{ExternalEncoding, upload_external_image};
 use lavashell_vulkan::PipelineCache;
@@ -112,8 +112,9 @@ fn a_frame_that_fails_before_its_submission_leaves_the_resident_leaves_as_the_la
             image: unbound.clone(),
             crop: crop.pixel_range(),
             color: ExternalColor {
-                alpha: ExternalAlpha::Premultiplied,
+                primaries: ColorPrimaries::Srgb,
                 transfer: SampledTransfer::Srgb,
+                alpha: ExternalAlpha::Premultiplied,
             },
             filter: ImageFilter::Linear,
         },
@@ -174,8 +175,9 @@ fn a_resident_leaf_is_packed_again_when_the_external_image_it_draws_is_bound_at_
                 image: image.clone(),
                 crop: crop.pixel_range(),
                 color: ExternalColor {
-                    alpha: ExternalAlpha::Premultiplied,
+                    primaries: ColorPrimaries::Srgb,
                     transfer: SampledTransfer::Srgb,
+                    alpha: ExternalAlpha::Premultiplied,
                 },
                 filter: ImageFilter::Linear,
             },

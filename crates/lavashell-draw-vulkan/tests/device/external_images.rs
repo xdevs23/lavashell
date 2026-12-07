@@ -4,17 +4,19 @@ use super::{VulkanTestFailure, WORKING_STEP_PER_WRITE, record};
 use ash::vk;
 use lavashell_draw::{
     CanvasBackend, ColorPrimaries, DrawError, ExecutionPlan, ExternalAlpha, ExternalColor,
-    ExternalImageId, FramePlanner, FrameSession, ImageBrush, ImageFilter, ImageHandle, ImageSource,
+    ExternalImageId, FramePlanner, FrameSession, ImageBrush, ImageFilter, ImageSource,
     OutputColorSpace, PixelExtent, PixelRange, PixelRect, SampledTransfer, TransferFunction,
     WorkingImage, WorkingPixel,
 };
-use lavashell_test_draw_reference::{HostTarget, ReferenceBackend, ReferencePrecision};
+use lavashell_test_draw_reference::{
+    HostTarget, ReferenceBackend, ReferencePrecision, SampledImage, f16_channels, to_f16_bits,
+};
 use lavashell_test_vulkan::{ExternalEncoding, upload_external_image};
 use lavashell_vulkan::{BoundExternalImage, Device};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-const CLEAR_AND_IMAGE_WRITES: u32 = 2;
+pub(super) const CLEAR_AND_IMAGE_WRITES: u32 = 2;
 const QUADRANT_SIDE: u32 = 8;
 
 pub(super) struct EncodedImage {
@@ -23,12 +25,19 @@ pub(super) struct EncodedImage {
     planes: Vec<Vec<u8>>,
 }
 
-struct RgbaImage {
-    extent: PixelExtent,
-    texels: Vec<[u8; 4]>,
+#[derive(Clone)]
+enum RgbaTexels {
+    Bytes(Vec<[u8; 4]>),
+    Shorts(Vec<[u16; 4]>),
+    HalfFloats(Vec<[u16; 4]>),
 }
 
-struct ExternalDraw {
+pub(super) struct RgbaImage {
+    pub(super) extent: PixelExtent,
+    texels: RgbaTexels,
+}
+
+pub(super) struct ExternalDraw {
     color: ExternalColor,
     crop: PixelRange,
     source: PixelRect,
@@ -40,6 +49,8 @@ impl EncodedImage {
     pub(super) fn sample_of(encoding: ExternalEncoding) -> Result<Self, VulkanTestFailure> {
         match encoding {
             ExternalEncoding::Rgba8 => Ok(premultiplied_rgba()?.encoded()),
+            ExternalEncoding::Rgba16 => Ok(premultiplied_rgba()?.widened().encoded()),
+            ExternalEncoding::Rgba16Float => Ok(premultiplied_rgba()?.in_half_floats()?.encoded()),
             ExternalEncoding::Ycbcr420TwoPlanes => Self::ycbcr_quadrants(),
         }
     }
@@ -77,30 +88,89 @@ impl EncodedImage {
 }
 
 impl RgbaImage {
-    fn new(extent: PixelExtent, texels: &[[u8; 4]]) -> Self {
+    pub(super) fn of_bytes(extent: PixelExtent, texels: &[[u8; 4]]) -> Self {
         Self {
             extent,
-            texels: texels.to_vec(),
+            texels: RgbaTexels::Bytes(texels.to_vec()),
         }
     }
 
-    fn encoded(&self) -> EncodedImage {
+    pub(super) fn of_shorts(extent: PixelExtent, texels: &[[u16; 4]]) -> Self {
+        Self {
+            extent,
+            texels: RgbaTexels::Shorts(texels.to_vec()),
+        }
+    }
+
+    pub(super) fn of_half_floats(
+        extent: PixelExtent,
+        texels: &[[f64; 4]],
+    ) -> Result<Self, VulkanTestFailure> {
+        let halves = (texels.iter())
+            .map(|&texel| Ok(to_f16_bits(WorkingPixel::new(texel)?)?))
+            .collect::<Result<_, VulkanTestFailure>>()?;
+        Ok(Self {
+            extent,
+            texels: RgbaTexels::HalfFloats(halves),
+        })
+    }
+
+    fn in_half_floats(&self) -> Result<Self, VulkanTestFailure> {
+        Self::of_half_floats(self.extent, &self.channels())
+    }
+
+    fn widened(&self) -> Self {
+        match &self.texels {
+            RgbaTexels::Bytes(texels) => {
+                let widen = u16::MAX / u16::from(u8::MAX);
+                let shorts: Vec<_> = (texels.iter())
+                    .map(|texel| texel.map(|code| u16::from(code) * widen))
+                    .collect();
+                Self::of_shorts(self.extent, &shorts)
+            }
+            RgbaTexels::Shorts(_) | RgbaTexels::HalfFloats(_) => Self {
+                extent: self.extent,
+                texels: self.texels.clone(),
+            },
+        }
+    }
+
+    pub(super) fn encoded(&self) -> EncodedImage {
+        let (encoding, bytes) = match &self.texels {
+            RgbaTexels::Bytes(texels) => (ExternalEncoding::Rgba8, texels.concat()),
+            RgbaTexels::Shorts(texels) => (ExternalEncoding::Rgba16, native_bytes(texels)),
+            RgbaTexels::HalfFloats(texels) => (ExternalEncoding::Rgba16Float, native_bytes(texels)),
+        };
         EncodedImage {
-            encoding: ExternalEncoding::Rgba8,
+            encoding,
             extent: self.extent,
-            planes: vec![self.texels.concat()],
+            planes: vec![bytes],
         }
     }
 
-    fn decoded(&self, color: ExternalColor) -> Result<ImageHandle, VulkanTestFailure> {
-        let pixels = (self.texels.iter())
-            .map(|texel| {
-                working_from_sampled(texel.map(|channel| f64::from(channel) / 255.0), color)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let image = WorkingImage::from_pixels(self.extent, pixels)?;
-        ImageHandle::new(Arc::new(image)).ok_or(VulkanTestFailure::ImageIdsUsedUp)
+    pub(super) fn sampled(&self) -> Result<Arc<SampledImage>, VulkanTestFailure> {
+        Ok(Arc::new(SampledImage::new(self.extent, self.channels())?))
     }
+
+    fn channels(&self) -> Vec<[f64; 4]> {
+        match &self.texels {
+            RgbaTexels::Bytes(texels) => (texels.iter())
+                .map(|texel| texel.map(|code| f64::from(code) / f64::from(u8::MAX)))
+                .collect(),
+            RgbaTexels::Shorts(texels) => (texels.iter())
+                .map(|texel| texel.map(|code| f64::from(code) / f64::from(u16::MAX)))
+                .collect(),
+            RgbaTexels::HalfFloats(texels) => {
+                texels.iter().map(|&bits| f16_channels(bits)).collect()
+            }
+        }
+    }
+}
+
+fn native_bytes(texels: &[[u16; 4]]) -> Vec<u8> {
+    (texels.iter().flatten())
+        .flat_map(|channel| channel.to_ne_bytes())
+        .collect()
 }
 
 fn premultiplied_rgba() -> Result<RgbaImage, VulkanTestFailure> {
@@ -112,7 +182,7 @@ fn premultiplied_rgba() -> Result<RgbaImage, VulkanTestFailure> {
             })
         })
         .collect();
-    Ok(RgbaImage::new(PixelExtent::new(4, 4)?, &texels))
+    Ok(RgbaImage::of_bytes(PixelExtent::new(4, 4)?, &texels))
 }
 
 fn quadrant_colour(column: u32, row: u32) -> [u8; 3] {
@@ -147,25 +217,6 @@ fn bt709_narrow_to_rgb(luma: u8, [blue_difference, red_difference]: [u8; 2]) -> 
     let blue = luma + 2.0 * (1.0 - BLUE_WEIGHT) * blue_difference;
     let green = (luma - RED_WEIGHT * red - BLUE_WEIGHT * blue) / (1.0 - RED_WEIGHT - BLUE_WEIGHT);
     [red, green, blue]
-}
-
-fn working_from_sampled(
-    [red, green, blue, sampled_alpha]: [f64; 4],
-    color: ExternalColor,
-) -> Result<WorkingPixel, VulkanTestFailure> {
-    let (encoded, alpha) = match color.alpha {
-        ExternalAlpha::Premultiplied => (
-            [red, green, blue].map(|channel| channel / sampled_alpha),
-            sampled_alpha,
-        ),
-        ExternalAlpha::Undefined => ([red, green, blue], 1.0),
-    };
-    let linear = encoded.map(|channel| match color.transfer {
-        SampledTransfer::Srgb => TransferFunction::Srgb.decode(channel),
-        SampledTransfer::Linear => channel,
-    });
-    let [r, g, b] = (ColorPrimaries::Srgb.to_primaries(ColorPrimaries::Rec2020)).mul_vec(linear);
-    Ok(WorkingPixel::new([r * alpha, g * alpha, b * alpha, alpha])?)
 }
 
 fn working_bounds_of_decodings(lumas: &[u8], differences: &[[u8; 2]]) -> [(f64, f64); 3] {
@@ -248,7 +299,7 @@ fn external_plan(
     Ok(FramePlanner::default().plan(scene)?)
 }
 
-fn drawn_on_vulkan(
+pub(super) fn drawn_on_vulkan(
     encoded: &EncodedImage,
     draw: &ExternalDraw,
 ) -> Result<WorkingImage, VulkanTestFailure> {
@@ -265,14 +316,14 @@ fn drawn_on_vulkan(
     })
 }
 
-fn drawn_on_reference(
-    decoded: ImageHandle,
+pub(super) fn drawn_on_reference(
+    sampled: Arc<SampledImage>,
     draw: &ExternalDraw,
 ) -> Result<WorkingImage, VulkanTestFailure> {
     let image = ExternalImageId::unique();
     let plan = external_plan(&image, draw)?;
     let mut host = HostTarget::new(draw.target, OutputColorSpace::WorkingRgba16F);
-    host.external_mut().bind(image, decoded);
+    *host.external_mut() = [(image, sampled)].into_iter().collect();
     let mut reference = ReferenceBackend::new(ReferencePrecision::WorkingRgba16F);
     let _reference_frame = reference.execute_plan(&mut host, &plan)?;
     Ok(host.working().clone())
@@ -283,25 +334,26 @@ fn assert_rgba_like_reference(
     draw: &ExternalDraw,
 ) -> Result<(), VulkanTestFailure> {
     let drawn = drawn_on_vulkan(&rgba.encoded(), draw)?;
-    let reference = drawn_on_reference(rgba.decoded(draw.color)?, draw)?;
+    let reference = drawn_on_reference(rgba.sampled()?, draw)?;
     assert_like_reference(&drawn, &reference, CLEAR_AND_IMAGE_WRITES);
     Ok(())
 }
 
 pub(super) const fn srgb_encoded(alpha: ExternalAlpha) -> ExternalColor {
     ExternalColor {
-        alpha,
+        primaries: ColorPrimaries::Srgb,
         transfer: SampledTransfer::Srgb,
+        alpha,
     }
 }
 
-fn whole_image_at_twice_its_size(
+pub(super) fn whole_image_at_twice_its_size(
     extent: PixelExtent,
     filter: ImageFilter,
-    alpha: ExternalAlpha,
+    color: ExternalColor,
 ) -> Result<ExternalDraw, VulkanTestFailure> {
     Ok(ExternalDraw {
-        color: srgb_encoded(alpha),
+        color,
         crop: extent.pixel_range(),
         source: PixelRect::from_extent(extent),
         filter,
@@ -315,7 +367,7 @@ fn vulkan_matches_reference_on_an_external_rgba_image_of_each_alpha_kind_with_ea
     let rgba = premultiplied_rgba()?;
     for filter in ImageFilter::ALL {
         for alpha in ExternalAlpha::ALL {
-            let draw = whole_image_at_twice_its_size(rgba.extent, filter, alpha)?;
+            let draw = whole_image_at_twice_its_size(rgba.extent, filter, srgb_encoded(alpha))?;
             assert_rgba_like_reference(&rgba, &draw)?;
         }
     }
@@ -325,14 +377,14 @@ fn vulkan_matches_reference_on_an_external_rgba_image_of_each_alpha_kind_with_ea
 #[test]
 fn vulkan_filters_an_external_rgba_image_between_its_decoded_texels_as_the_reference_does()
 -> Result<(), VulkanTestFailure> {
-    let black_and_white = RgbaImage::new(
+    let black_and_white = RgbaImage::of_bytes(
         PixelExtent::new(2, 1)?,
         &[[0, 0, 0, 255], [255, 255, 255, 255]],
     );
     let draw = whole_image_at_twice_its_size(
         black_and_white.extent,
         ImageFilter::Linear,
-        ExternalAlpha::Undefined,
+        srgb_encoded(ExternalAlpha::Undefined),
     )?;
     assert_rgba_like_reference(&black_and_white, &draw)
 }
@@ -342,7 +394,11 @@ fn vulkan_draws_each_pixel_of_an_external_ycbcr_image_within_the_decodings_its_c
 -> Result<(), VulkanTestFailure> {
     let encoded = EncodedImage::ycbcr_quadrants()?;
     for filter in ImageFilter::ALL {
-        let draw = whole_image_at_twice_its_size(encoded.extent, filter, ExternalAlpha::Undefined)?;
+        let draw = whole_image_at_twice_its_size(
+            encoded.extent,
+            filter,
+            srgb_encoded(ExternalAlpha::Undefined),
+        )?;
         let drawn = drawn_on_vulkan(&encoded, &draw)?;
         let outside: Vec<_> = (draw.target.pixels())
             .filter(|&pixel| !lies_within_the_decodings_its_reconstruction_reaches(&drawn, pixel))
@@ -358,7 +414,7 @@ fn vulkan_draws_each_pixel_of_an_external_ycbcr_image_within_the_decodings_its_c
 #[test]
 fn vulkan_samples_a_cropped_frame_only_inside_its_crop() -> Result<(), VulkanTestFailure> {
     let inside = [200, 40, 40, 255];
-    let rgba = RgbaImage::new(
+    let rgba = RgbaImage::of_bytes(
         PixelExtent::new(4, 1)?,
         &[[0, 0, 0, 255], inside, inside, [255, 255, 255, 255]],
     );
@@ -374,7 +430,7 @@ fn vulkan_samples_a_cropped_frame_only_inside_its_crop() -> Result<(), VulkanTes
             target: PixelExtent::new(4, 1)?,
         };
         let drawn = drawn_on_vulkan(&rgba.encoded(), &draw)?;
-        let reference = drawn_on_reference(rgba.decoded(draw.color)?, &draw)?;
+        let reference = drawn_on_reference(rgba.sampled()?, &draw)?;
         assert_like_reference(&drawn, &reference, CLEAR_AND_IMAGE_WRITES);
         let filled = drawn.pixel(0, 0);
         assert!(
@@ -392,7 +448,7 @@ fn an_external_image_bound_for_one_frame_of_a_kept_render_target_is_unbound_in_t
     let draw = whole_image_at_twice_its_size(
         rgba.extent,
         ImageFilter::Nearest,
-        ExternalAlpha::Premultiplied,
+        srgb_encoded(ExternalAlpha::Premultiplied),
     )?;
     let image = ExternalImageId::unique();
     let plan = external_plan(&image, &draw)?;

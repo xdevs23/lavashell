@@ -116,9 +116,12 @@ pub(crate) fn straight_alpha(working: WorkingPixel) -> f64 {
 }
 
 fn unpremultiplied(working: WorkingPixel) -> [f64; 3] {
-    let alpha = straight_alpha(working);
+    straightened(working.color_channels(), straight_alpha(working))
+}
+
+pub(crate) fn straightened(premultiplied: [f64; 3], alpha: f64) -> [f64; 3] {
     if alpha > UNPREMULTIPLIED_ALPHA_FLOOR {
-        working.color_channels().map(|channel| channel / alpha)
+        premultiplied.map(|channel| channel / alpha)
     } else {
         [0.0; 3]
     }

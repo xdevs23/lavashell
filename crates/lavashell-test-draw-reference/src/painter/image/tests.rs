@@ -2,8 +2,8 @@
 use super::*;
 use crate::caches::FrameCaches;
 use lavashell_draw::{
-    ExternalAlpha, ExternalColor, ExternalImageId, ImageFilter, ImageHandle, ImageSampling,
-    ImageSource, PixelExtent, SampledTransfer, ScalarError,
+    ColorPrimaries, ExternalAlpha, ExternalColor, ExternalImageId, ImageFilter, ImageHandle,
+    ImageSampling, ImageSource, PixelExtent, SampledTransfer, ScalarError,
 };
 use std::sync::Arc;
 
@@ -142,8 +142,9 @@ fn a_crop_draws_the_pixels_of_that_part_of_the_buffer_alone() -> Result<(), Samp
                 image: ExternalImageId::unique(),
                 crop: crop.clone(),
                 color: ExternalColor {
-                    alpha: ExternalAlpha::Premultiplied,
+                    primaries: ColorPrimaries::Rec2020,
                     transfer: SampledTransfer::Linear,
+                    alpha: ExternalAlpha::Premultiplied,
                 },
                 filter,
             },

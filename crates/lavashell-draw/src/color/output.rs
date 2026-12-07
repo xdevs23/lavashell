@@ -19,6 +19,14 @@ pub const PQ_C1: f64 = 3424.0 / 4096.0;
 pub const PQ_C2: f64 = (2413.0 / 4096.0) * 32.0;
 pub const PQ_C3: f64 = (2392.0 / 4096.0) * 32.0;
 
+// https://www.itu.int/rec/R-REC-BT.2100
+const HLG_NOMINAL_PEAK_NITS: f64 = 1000.0;
+pub const HLG_PEAK_IN_WORKING_UNITS: f64 = HLG_NOMINAL_PEAK_NITS / HDR_REFERENCE_WHITE_NITS;
+pub const HLG_SYSTEM_GAMMA: f64 = 1.2;
+pub const HLG_A: f64 = 0.178_832_77;
+pub const HLG_B: f64 = 1.0 - 4.0 * HLG_A;
+pub const HLG_C: f64 = 0.559_910_73;
+
 const BAYER_4X4: [[f64; 4]; 4] = [
     [0.0, 8.0, 2.0, 10.0],
     [12.0, 4.0, 14.0, 6.0],

@@ -10,21 +10,6 @@ struct DecodeConstants {
 
 var<push_constant> decode: DecodeConstants;
 
-// https://www.w3.org/TR/css-color-4/#color-conversion-code
-fn srgb_to_linear(encoded: f32) -> f32 {
-    if (encoded <= 0.04045) {
-        return encoded / 12.92;
-    }
-    return pow((encoded + 0.055) / 1.055, 2.4);
-}
-
-// https://www.itu.int/rec/R-REC-BT.2100
-fn pq_to_linear(encoded: f32) -> f32 {
-    let powered = pow(clamp(encoded, 0.0, 1.0), 1.0 / PQ_M2);
-    let luminance = pow(max(powered - PQ_C1, 0.0) / (PQ_C2 - PQ_C3 * powered), 1.0 / PQ_M1);
-    return luminance * PQ_PEAK_IN_WORKING_UNITS;
-}
-
 fn untransferred(encoded: f32) -> f32 {
     switch decode.transfer {
         case TRANSFER_SRGB: {

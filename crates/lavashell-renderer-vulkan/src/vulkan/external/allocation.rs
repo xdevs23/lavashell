@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::Error;
 use ash::vk;
-use lavashell_draw::{ExternalAlpha, ExternalColor, SampledTransfer};
+use lavashell_draw::{ColorPrimaries, ExternalAlpha, ExternalColor, SampledTransfer};
 use lavashell_vulkan::{
     BoundExternalImage, Commands, Device, ExternalRelease, ExternalSampler, ExternalSampling,
     HeldImage, ImageView, ImportedImage, LentRelease, Recorded, Recording, Submitted,
@@ -12,8 +12,9 @@ use std::sync::Arc;
 const SCENE_FORMAT: vk::Format = vk::Format::R8G8B8A8_SRGB;
 
 pub(crate) const SCENE_COLOR: ExternalColor = ExternalColor {
-    alpha: ExternalAlpha::Undefined,
+    primaries: ColorPrimaries::Srgb,
     transfer: SampledTransfer::Linear,
+    alpha: ExternalAlpha::Undefined,
 };
 
 pub(super) struct Allocation {

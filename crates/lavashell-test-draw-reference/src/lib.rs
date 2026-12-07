@@ -14,6 +14,7 @@ mod last_pixel;
 mod painter;
 mod pixel_buffer;
 mod png_writing;
+mod sampled_image;
 mod untimed_passes;
 mod write_counts;
 
@@ -43,6 +44,7 @@ pub use lavashell_test_draw_reference_programs::{
 };
 pub use pixel_buffer::{PixelBuffer, PixelBufferError, PixelStorage, Rgb10A2Pixel};
 pub use png_writing::{PngPixels, PngWriteError, encode_png};
+pub use sampled_image::SampledImage;
 pub use write_counts::WriteCounts;
 
 pub const REFERENCE_BACKEND_NAME: &str = "reference-cpu";

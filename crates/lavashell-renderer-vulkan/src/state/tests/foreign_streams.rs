@@ -6,9 +6,10 @@ use crate::vulkan::ForeignImporter;
 use ash::vk;
 use lavashell_core::prelude::{PixelSize, Point, StreamId, StreamImage};
 use lavashell_core::scene::tree::{Change, Content, Node, Packet, SceneNodeId};
-use lavashell_draw::{ImageHandle, PixelExtent, PixelRange, WorkingColor};
+use lavashell_draw::{PixelExtent, PixelRange};
 use lavashell_enum_values::enum_with_values;
 use lavashell_renderer::{BoundImport, Sampling};
+use lavashell_test_draw_reference::SampledImage;
 use lavashell_test_fixtures::insert;
 use lavashell_test_vulkan::{ExternalEncoding, ForeignProducer, ProducedForeignMemory};
 use lavashell_vulkan::Image;
@@ -231,19 +232,13 @@ fn drawn_and_captured(
 fn reference_frame(
     tree: &SceneTree,
     image: &StreamImage,
-    [r, g, b, a]: [u8; 4],
+    color: [u8; 4],
 ) -> Result<ReferenceFrame, TestError> {
     let mut streams = StreamFrames::default();
-    let crop = stream_crop()?;
-    let bound = streams.bind(image, crop.clone(), IMPORTED_COLOR);
-    let mut pixels = WorkingImage::transparent(stream_extent()?);
-    pixels.fill(
-        &crop,
-        WorkingColor::from_srgb_u8(r, g, b, a).to_premultiplied(),
-    );
-    let mut external = ExternalPixels::default();
-    let handle = ImageHandle::new(Arc::new(pixels)).ok_or(TestError::Missing("an image id"))?;
-    external.bind(bound, handle);
+    let bound = streams.bind(image, stream_crop()?, IMPORTED_COLOR);
+    let texel = color.map(|code| f64::from(code) / f64::from(u8::MAX));
+    let sampled = Arc::new(SampledImage::filled(stream_extent()?, texel));
+    let external = [(bound, sampled)].into_iter().collect();
     ReferenceRequest {
         setup: &setup(),
         scaled_viewport: scaled_viewport(viewport()),

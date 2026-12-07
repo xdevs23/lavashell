@@ -1,15 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::REFERENCE_BACKEND_NAME;
+use crate::sampled_image::SampledImage;
 use lavashell_draw::{DrawError, ImageHandle, ImageSource, PixelExtent};
-use lavashell_error_chain::erased_failure::ErasedFailure;
+use lavashell_error_chain::erased_failure::{ErasedCause, ErasedFailure};
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_ids::ExternalImageId;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
 pub struct ExternalPixels {
-    bound: HashMap<ExternalImageId, ImageHandle>,
+    bound: HashMap<ExternalImageId, Arc<SampledImage>>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("the reference backend ran out of ids for the decoded pixels of an external image")]
+struct DecodedImageIdsUsedUp;
+
+impl NamesNextStep for DecodedImageIdsUsedUp {
+    fn next_step(&self) -> NextStep {
+        NextStep::ReportTheFailure
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -30,38 +42,47 @@ impl NamesNextStep for CropOutsideExternalImage {
     }
 }
 
+impl FromIterator<(ExternalImageId, Arc<SampledImage>)> for ExternalPixels {
+    fn from_iter<Bindings>(bindings: Bindings) -> Self
+    where
+        Bindings: IntoIterator<Item = (ExternalImageId, Arc<SampledImage>)>,
+    {
+        Self {
+            bound: bindings.into_iter().collect(),
+        }
+    }
+}
+
 impl ExternalPixels {
-    pub fn bind(&mut self, image: ExternalImageId, pixels: ImageHandle) {
-        let _earlier_pixels = self.bound.insert(image, pixels);
-    }
-
-    pub fn unbind(&mut self, image: &ExternalImageId) {
-        let _unbound_pixels = self.bound.remove(image);
-    }
-
-    pub fn handle_of<'a>(&'a self, source: &'a ImageSource) -> Result<&'a ImageHandle, DrawError> {
+    pub fn handle_of(&self, source: &ImageSource) -> Result<ImageHandle, DrawError> {
         match source {
-            ImageSource::Decoded { image: handle, .. } => Ok(handle),
-            ImageSource::External { image, crop, .. } => {
-                let handle = (self.bound.get(image))
+            ImageSource::Decoded { image: handle, .. } => Ok(handle.clone()),
+            ImageSource::External {
+                image, crop, color, ..
+            } => {
+                let sampled = (self.bound.get(image))
                     .ok_or(DrawError::UnboundExternalImage(image.clone()))?;
-                let extent = handle.pixels().extent();
+                let extent = sampled.extent();
                 let within = |range: &Range<u32>, side: u32| !range.is_empty() && range.end <= side;
-                if within(&crop.columns, extent.width()) && within(&crop.rows, extent.height()) {
-                    Ok(handle)
-                } else {
-                    Err(DrawError::BackendFailed {
-                        backend: REFERENCE_BACKEND_NAME,
-                        failure: ErasedFailure::of(CropOutsideExternalImage {
-                            image: image.clone(),
-                            columns: crop.columns.clone(),
-                            rows: crop.rows.clone(),
-                            extent,
-                        }),
-                    })
+                if !(within(&crop.columns, extent.width()) && within(&crop.rows, extent.height())) {
+                    return Err(reference_failure(CropOutsideExternalImage {
+                        image: image.clone(),
+                        columns: crop.columns.clone(),
+                        rows: crop.rows.clone(),
+                        extent,
+                    }));
                 }
+                ImageHandle::new(Arc::new(sampled.decoded(*color)?))
+                    .ok_or_else(|| reference_failure(DecodedImageIdsUsedUp))
             }
         }
+    }
+}
+
+fn reference_failure(failure: impl ErasedCause) -> DrawError {
+    DrawError::BackendFailed {
+        backend: REFERENCE_BACKEND_NAME,
+        failure: ErasedFailure::of(failure),
     }
 }
 

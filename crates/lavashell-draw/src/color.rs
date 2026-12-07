@@ -15,9 +15,9 @@ pub(crate) use half_float::write_f16_texels;
 pub(crate) use interpolation::interpolate_colors;
 pub use interpolation::{ACHROMATIC_CHROMA, HuePath, InterpolationSpace};
 pub use output::{
-    HDR_REFERENCE_WHITE_NITS, OutputColorSpace, OutputEncoding, OutputFormat, PQ_C1, PQ_C2, PQ_C3,
-    PQ_M1, PQ_M2, PQ_PEAK_IN_WORKING_UNITS, SCRGB_WORKING_SCALE, TransferFunction,
-    ordered_dither_offsets,
+    HDR_REFERENCE_WHITE_NITS, HLG_A, HLG_B, HLG_C, HLG_PEAK_IN_WORKING_UNITS, HLG_SYSTEM_GAMMA,
+    OutputColorSpace, OutputEncoding, OutputFormat, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
+    PQ_PEAK_IN_WORKING_UNITS, SCRGB_WORKING_SCALE, TransferFunction, ordered_dither_offsets,
 };
 pub use primaries::{ColorPrimaries, GamutMatrix};
 

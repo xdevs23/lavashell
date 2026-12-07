@@ -9,6 +9,7 @@ mod coverage_programs;
 mod damage;
 mod device_target;
 mod discarded;
+mod external_colors;
 mod external_images;
 mod fields;
 mod glyphs;

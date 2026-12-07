@@ -21,8 +21,7 @@ use importer::{Completion, ForeignImporter, HardwareBufferMemory, ReleaseError, 
 use lavashell_actor::lock_ignoring_poison;
 use lavashell_core::prelude::PixelSize;
 use lavashell_draw::{
-    CanvasBackend, ExternalAlpha, ExternalColor, ImageHandle, OutputColorSpace, PixelExtent,
-    select_backend,
+    CanvasBackend, ExternalAlpha, ExternalColor, OutputColorSpace, PixelExtent, select_backend,
 };
 use lavashell_platform::{FrameOutcome, SurfaceContents};
 use lavashell_renderer::{
@@ -30,7 +29,7 @@ use lavashell_renderer::{
 };
 use lavashell_renderer_vulkan::{Error as RendererError, HeadlessPresentation, VulkanWindow};
 use lavashell_store::Store;
-use lavashell_test_draw_reference::{ExternalPixels, HostTarget};
+use lavashell_test_draw_reference::HostTarget;
 use lavashell_vulkan::{Instance, Window};
 pub(crate) use reader::{Buffer, Event as StreamEvent, Producer, Writing};
 use reader::{ImageReader, Queue};
@@ -204,12 +203,9 @@ impl VulkanRenderer {
         if self.gpu.pending.replace(false) {
             return Ok(FrameOutcome::Pending);
         }
-        let external = self.frame.external_mut();
-        *external = ExternalPixels::default();
-        for bound in imports {
-            let pixels = ImageHandle::new(bound.import.acquire()).ok_or(TestError::ImageIds)?;
-            external.bind(bound.image.clone(), pixels);
-        }
+        *self.frame.external_mut() = (imports.iter())
+            .map(|bound| (bound.image.clone(), bound.import.acquire()))
+            .collect();
         let kept_pixels = || Ok::<_, Infallible>(SurfaceContents::Current);
         let plan = (painter.plan_frame(&mut self.paint, request, kept_pixels))
             .map_err(TestError::PlanFrame)?;

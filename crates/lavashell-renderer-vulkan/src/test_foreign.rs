@@ -3,14 +3,15 @@ use crate::vulkan::{
     FOREIGN_IMPORT_EXTENSIONS, ForeignBuffer, HeadlessPresentation, PresentationBackend,
 };
 use ash::vk;
-use lavashell_draw::{ExternalAlpha, ExternalColor, SampledTransfer};
+use lavashell_draw::{ColorPrimaries, ExternalAlpha, ExternalColor, SampledTransfer};
 use lavashell_test_vulkan::ProducedForeignMemory;
 use lavashell_vulkan::{ForeignMemory, PhysicalDevice, Presentation};
 use std::ffi::CStr;
 
 pub(crate) const IMPORTED_COLOR: ExternalColor = ExternalColor {
-    alpha: ExternalAlpha::Premultiplied,
+    primaries: ColorPrimaries::Srgb,
     transfer: SampledTransfer::Srgb,
+    alpha: ExternalAlpha::Premultiplied,
 };
 
 pub(crate) struct ForeignPresentation(pub HeadlessPresentation);

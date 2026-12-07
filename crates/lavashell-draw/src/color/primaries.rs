@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use lavashell_enum_values::enum_with_values;
+
 // https://www.itu.int/rec/R-REC-BT.709
 const D65_WHITE: (f64, f64) = (0.3127, 0.3290);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ColorPrimaries {
-    Srgb,
-    DisplayP3,
-    Rec2020,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum ColorPrimaries {
+        Srgb,
+        DisplayP3,
+        Rec2020,
+    }
+
+    pub const ALL;
 }
 
 impl ColorPrimaries {

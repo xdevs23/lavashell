@@ -8,7 +8,7 @@ use crate::Error;
 use ash::ext::queue_family_foreign;
 use ash::khr::external_semaphore_fd;
 use ash::vk;
-use lavashell_draw::{ExternalAlpha, ExternalColor, SampledTransfer};
+use lavashell_draw::{ColorPrimaries, ExternalAlpha, ExternalColor, SampledTransfer};
 use lavashell_enum_values::FlagSet;
 use lavashell_error_chain::message_chain;
 use lavashell_renderer::{Sampling, StreamRejection};
@@ -51,8 +51,9 @@ impl ForeignImport {
     #[must_use]
     pub const fn color(&self) -> ExternalColor {
         ExternalColor {
-            alpha: self.alpha,
+            primaries: ColorPrimaries::Srgb,
             transfer: SampledTransfer::Srgb,
+            alpha: self.alpha,
         }
     }
 

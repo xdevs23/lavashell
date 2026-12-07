@@ -84,6 +84,10 @@ const SLICES: &[Slice] = &[
     },
     Slice {
         included: |features| features.contains(Gradient),
+        source: include_str!("shaders/srgb_transfer.wgsl"),
+    },
+    Slice {
+        included: |features| features.contains(Gradient),
         source: include_str!("shaders/gradient.wgsl"),
     },
     Slice {
