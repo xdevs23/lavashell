@@ -1802,7 +1802,6 @@
           "csv",
           "icu_casemap",
           "icu_experimental",
-          "icu_locale",
           "icu_locale_core",
           "icu_normalizer",
           "icu_provider",
@@ -3684,7 +3683,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "84a5df87063ca590b25831c434ef5fd12e88d73d87c51de767ce7819e3fd2b59"
+      "registry": "2a1736b6d7c2a2821e654093127c0b12e25579befc315f783fbb59a5804daadf"
     }
   }
 }

@@ -38,6 +38,8 @@ enum TestError {
     BeforeStart,
     #[error("the layout offers fewer than {count} more keys on {text}")]
     FewMoreKeys { text: &'static str, count: usize },
+    #[error("no key of {0} opens with a more key whose label differs from its text")]
+    NoRelabelledMoreKey(&'static str),
 }
 
 mod accessibility;
@@ -49,6 +51,7 @@ mod layouts;
 mod look;
 mod painted;
 mod popups;
+mod right_to_left_layouts;
 mod settings;
 mod shift;
 mod stages;

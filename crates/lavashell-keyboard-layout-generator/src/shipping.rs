@@ -8,7 +8,7 @@ use lavashell_keyboard_layout::{Key, Layout, Letters, Percent, Rows, Slot, canon
 use thiserror::Error;
 
 use crate::casing::titlecased;
-use crate::languages::{LanguageError, native_name, writes_right_to_left};
+use crate::languages::{LanguageError, native_name};
 use crate::latinime::{LatinIme, ReadError, Subtype, SubtypeKeyboard};
 
 const NO_LANGUAGE: Language = language!("zz");
@@ -46,10 +46,10 @@ impl fmt::Display for LayoutId {
 pub fn shipped_layouts(latinime: &LatinIme<'_>) -> Result<Vec<Layout>, ShippingError> {
     let mut layouts: Vec<Layout> = Vec::new();
     for subtype in latinime.subtypes() {
-        let locale = canonical_locale(subtype.locale.clone());
-        if subtype.locale.language == NO_LANGUAGE || writes_right_to_left(&locale) {
+        if subtype.locale.language == NO_LANGUAGE {
             continue;
         }
+        let locale = canonical_locale(subtype.locale.clone());
         let keyboard = latinime.keyboard(subtype)?;
         let id = LayoutId {
             language: locale.language,

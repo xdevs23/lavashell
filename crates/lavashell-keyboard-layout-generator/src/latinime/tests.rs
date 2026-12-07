@@ -8,6 +8,8 @@ use super::vocabulary::{Attribute, Tag};
 use super::*;
 use crate::fixtures::{Checkout, METHOD, TEST_KEYBOARD, TEST_SET, TestError};
 
+mod right_to_left;
+
 const TURKISH_TEST_SUBTYPE: &str = r#"<input-method xmlns:ime="urn:ime">
     <subtype ime:imeSubtypeLocale="tr" ime:imeSubtypeExtraValue="KeyboardLayoutSet=test" />
 </input-method>"#;

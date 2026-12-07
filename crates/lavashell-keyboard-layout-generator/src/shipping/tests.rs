@@ -41,9 +41,10 @@ const GERMAN: &str = r#"<input-method xmlns:ime="urn:ime">
     <subtype ime:imeSubtypeLocale="de" ime:imeSubtypeExtraValue="KeyboardLayoutSet=test" />
 </input-method>"#;
 
-const NO_LANGUAGE_ARABIC_AND_GERMAN: &str = r#"<input-method xmlns:ime="urn:ime">
+const NO_LANGUAGE_ARABIC_HEBREW_AND_GERMAN: &str = r#"<input-method xmlns:ime="urn:ime">
     <subtype ime:imeSubtypeLocale="zz" ime:imeSubtypeExtraValue="KeyboardLayoutSet=test" />
     <subtype ime:imeSubtypeLocale="ar" ime:imeSubtypeExtraValue="KeyboardLayoutSet=test" />
+    <subtype ime:imeSubtypeLocale="iw" ime:imeSubtypeExtraValue="KeyboardLayoutSet=test" />
     <subtype ime:imeSubtypeLocale="de" ime:imeSubtypeExtraValue="KeyboardLayoutSet=test" />
 </input-method>"#;
 
@@ -89,9 +90,15 @@ fn ids(layouts: &[Layout]) -> Vec<&'static str> {
 }
 
 #[test]
-fn subtypes_without_a_language_or_written_right_to_left_ship_no_layout() -> Result<(), TestError> {
-    let layouts = shipped(KEYBOARD, NO_LANGUAGE_ARABIC_AND_GERMAN)?;
-    assert_eq!(ids(&layouts), ["de-test"]);
+fn subtypes_without_a_language_ship_no_layout_and_right_to_left_subtypes_ship_theirs()
+-> Result<(), TestError> {
+    let layouts = shipped(KEYBOARD, NO_LANGUAGE_ARABIC_HEBREW_AND_GERMAN)?;
+    assert_eq!(ids(&layouts), ["ar-test", "he-test", "de-test"]);
+    let names: Vec<&str> = layouts.iter().map(|layout| layout.name).collect();
+    let native = ([language!("ar"), language!("he"), language!("de")].into_iter())
+        .map(native_name)
+        .collect::<Result<Vec<String>, _>>()?;
+    assert_eq!(names, native);
     Ok(())
 }
 

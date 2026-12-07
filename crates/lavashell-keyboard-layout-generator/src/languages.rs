@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use icu_experimental::displaynames::multi::LanguageDisplayNames;
 use icu_experimental::displaynames::{DisplayNamesOptions, DisplayNamesPreferences};
-use icu_locale::LocaleDirectionality;
 use icu_locale_core::LanguageIdentifier;
 use icu_locale_core::subtags::Language;
 use thiserror::Error;
@@ -14,10 +13,6 @@ pub enum LanguageError {
     Data(Language, #[source] icu_provider::DataError),
     #[error("the language {0} does not have a name in its own language")]
     NoNativeName(Language),
-}
-
-pub fn writes_right_to_left(locale: &LanguageIdentifier) -> bool {
-    LocaleDirectionality::new_common().is_right_to_left(locale)
 }
 
 pub fn native_name(language: Language) -> Result<String, LanguageError> {
