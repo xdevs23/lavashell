@@ -114,10 +114,9 @@ internal class StreamRoundTripScenarios(
                 colorDisplay.paint(Color.GREEN)
                 report.add(Step.EarlierSurfaceAfterResize, latchColorChange(roundTrip, Color.RED, Color.GREEN))
                 colorDisplay.moveTo(next)
-                colorDisplay.paint(Color.BLUE)
-                val moved = latchColorChange(roundTrip, Color.GREEN, Color.BLUE)
-                val movedToNewSize = verdictOf(hasDrawnSize(roundTrip, height, width))
-                report.add(Step.NewSurfaceAfterResize, moved.copy(verdict = movedToNewSize))
+                val rotated = PixelSize(width = height, height = width)
+                val moved = latchFirstFrameAtSize(roundTrip, colorDisplay, Color.GREEN, rotated)
+                report.add(Step.NewSurfaceAfterResize, moved)
                 val unlatched = recordUnlatchedFrames(roundTrip, colorDisplay)
                 report.add(Step.UnlatchedVirtualDisplay, StepResult(Verdict.Recorded, unlatched))
             }
@@ -317,6 +316,24 @@ internal class StreamRoundTripScenarios(
         return compareColor(roundTrip, observed, expected)
     }
 
+    private fun latchFirstFrameAtSize(
+        roundTrip: StreamRoundTrip,
+        colorDisplay: ColorDisplay,
+        shown: Int,
+        size: PixelSize,
+    ): StepResult<ColorEvidence> {
+        val reachesSize = { latched: StepResult<ColorEvidence> -> latched.evidence.state.drawnSize == size }
+        val moved = generateSequence(shown, ::alternateBlueAndGreen)
+            .zipWithNext()
+            .take(MAX_PAINTS_AFTER_MOVE)
+            .map { (before, color) ->
+                colorDisplay.paint(color)
+                latchColorChange(roundTrip, before = before, expected = color)
+            }
+            .firstOrLast(reachesSize)
+        return if (reachesSize(moved)) moved else moved.copy(verdict = Verdict.Mismatched)
+    }
+
     private fun compareColor(
         roundTrip: StreamRoundTrip,
         observed: Int,
@@ -348,6 +365,8 @@ internal class StreamRoundTripScenarios(
 
     private companion object {
         const val BUFFER_QUEUE_SLOTS = 64
+
+        const val MAX_PAINTS_AFTER_MOVE = BUFFER_QUEUE_SLOTS
 
         const val UNPAINTED_DISPLAY = Color.BLACK
 
@@ -385,6 +404,17 @@ private val COLOR_COMPONENTS = listOf<(Int) -> Int>(Color::alpha, Color::red, Co
 
 private fun Int.isNearColor(expected: Int, tolerance: Int) =
     COLOR_COMPONENTS.all { component -> abs(component(this) - component(expected)) <= tolerance }
+
+private fun alternateBlueAndGreen(previous: Int) = if (previous == Color.BLUE) Color.GREEN else Color.BLUE
+
+private fun <T> Sequence<T>.firstOrLast(predicate: (T) -> Boolean): T {
+    val elements = iterator()
+    var element = elements.next()
+    while (!predicate(element) && elements.hasNext()) {
+        element = elements.next()
+    }
+    return element
+}
 
 private fun computeTolerance(roundings: Int) = (roundings + 1) / 2
 
