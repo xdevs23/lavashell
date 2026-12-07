@@ -96,14 +96,18 @@ impl OutputFormat {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum OutputColorSpace {
-    SrgbRgba8,
-    SrgbRgba8EncodedOnWrite,
-    DisplayP3Rgba8,
-    Rec2020PqRgb10A2,
-    ScRgbRgba16F,
-    WorkingRgba16F,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum OutputColorSpace {
+        SrgbRgba8,
+        SrgbRgba8EncodedOnWrite,
+        DisplayP3Rgba8,
+        Rec2020PqRgb10A2,
+        ScRgbRgba16F,
+        WorkingRgba16F,
+    }
+
+    pub const ALL;
 }
 
 impl OutputColorSpace {

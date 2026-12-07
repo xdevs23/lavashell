@@ -2,6 +2,7 @@
 use crate::half_float::to_f16_bits;
 use crate::last_pixel::LastPixel;
 use crate::pixel_buffer::{PixelBuffer, PixelStorage, Rgb10A2Pixel};
+pub(crate) use dithered_codes::DitheredSrgbCodes;
 use lavashell_draw::{
     DrawError, OutputColorSpace, OutputEncoding, OutputFormat, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
     PQ_PEAK_IN_WORKING_UNITS, PixelExtent, PixelRange, SCRGB_WORKING_SCALE, TransferFunction,
@@ -42,10 +43,13 @@ impl HostOutputEncoder {
     #[must_use]
     pub fn encode_straight_pixel(self, working: WorkingPixel) -> [f64; 4] {
         let transfer = self.space().encoder_transfer();
-        let [red, green, blue] = (self.encoding.working_to_output())
-            .mul_vec(unpremultiplied(working))
-            .map(|channel| encode_transfer(transfer, channel));
-        [red, green, blue, working.alpha().clamp(0.0, 1.0)]
+        let [red, green, blue] =
+            (self.straight_output(working)).map(|channel| encode_transfer(transfer, channel));
+        [red, green, blue, straight_alpha(working)]
+    }
+
+    pub(crate) fn straight_output(self, working: WorkingPixel) -> [f64; 3] {
+        (self.encoding.working_to_output()).mul_vec(unpremultiplied(working))
     }
 
     #[must_use]
@@ -57,7 +61,7 @@ impl HostOutputEncoder {
         let [red, green, blue] = match self.space().encoder_code_steps() {
             Some([steps, ..]) => {
                 let offset = ordered_dither_offset(x, y) / f64::from(steps);
-                [red, green, blue].map(|channel| (channel + offset).clamp(0.0, 1.0))
+                [red, green, blue].map(|channel| dithered_channel(channel, offset))
             }
             None => [red, green, blue],
         };
@@ -103,8 +107,12 @@ impl HostOutputEncoder {
     }
 }
 
+pub(crate) fn straight_alpha(working: WorkingPixel) -> f64 {
+    working.alpha().clamp(0.0, 1.0)
+}
+
 fn unpremultiplied(working: WorkingPixel) -> [f64; 3] {
-    let alpha = working.alpha().clamp(0.0, 1.0);
+    let alpha = straight_alpha(working);
     if alpha > UNPREMULTIPLIED_ALPHA_FLOOR {
         working.color_channels().map(|channel| channel / alpha)
     } else {
@@ -169,6 +177,14 @@ pub fn nearest_output_code(encoded: f64, steps: u16) -> Option<u16> {
     .and_then(|whole| u16::try_from(whole).ok())
 }
 
+pub(crate) fn eight_bit_code(encoded: f64) -> Option<u8> {
+    nearest_output_code(encoded, u16::from(u8::MAX)).and_then(|code| u8::try_from(code).ok())
+}
+
+fn dithered_channel(channel: f64, offset: f64) -> f64 {
+    (channel + offset).clamp(0.0, 1.0)
+}
+
 fn ordered_dither_offset(x: u32, y: u32) -> f64 {
     ordered_dither_offsets()[dither_cell(y)][dither_cell(x)]
 }
@@ -181,6 +197,9 @@ const fn dither_cell(coordinate: u32) -> usize {
         _ => 3,
     }
 }
+
+mod code_thresholds;
+mod dithered_codes;
 
 #[cfg(test)]
 mod tests;

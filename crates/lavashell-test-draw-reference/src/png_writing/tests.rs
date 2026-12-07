@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{CodedPrimaries, CodedTransfer, IDENTITY_MATRIX, PngWriteError, encode_png};
+use super::{
+    CodedPrimaries, CodedTransfer, IDENTITY_MATRIX, PngEncoding, PngSampleDepth, PngWriteError,
+    encode_png,
+};
+use crate::host_output_encoder::{HostOutputEncoder, nearest_output_code};
 use lavashell_draw::{
-    DrawError, OutputColorSpace, PixelExtent, ScalarError, WorkingColor, WorkingImage, WorkingPixel,
+    DrawError, OutputColorSpace, PixelExtent, ScalarError, TransferFunction, WorkingColor,
+    WorkingImage, WorkingPixel,
 };
 use moxcms::{CicpColorPrimaries, CmsError, MatrixCoefficients, TransferCharacteristics};
 use png::{BitDepth, SrgbRenderingIntent};
@@ -18,6 +23,10 @@ enum TestError {
     Read(#[from] png::DecodingError),
     #[error("the PNG decoder gives no {0}")]
     Missing(&'static str),
+    #[error("the encoded value {0} has no sample code")]
+    Uncoded(f64),
+    #[error(transparent)]
+    Index(#[from] std::num::TryFromIntError),
 }
 
 #[test]
@@ -151,6 +160,105 @@ fn an_hdr_png_holds_the_pq_code_of_each_sample_without_dither() -> Result<(), Te
     ] {
         let written = written_png(&encode_png(&image, space)?)?;
         assert_eq!(written.samples, pixel.repeat(16), "{space:?}");
+    }
+    Ok(())
+}
+
+const CODE_OFFSETS: [f64; 7] = [-0.5, -0.25, -1e-4, 0.0, 1e-4, 0.25, 0.499_999];
+const OUT_OF_RANGE_CHANNELS: [f64; 6] = [-0.5, -0.0, 2.0, 5e-324, 1e300, -1e300];
+const ALPHAS: [f64; 8] = [1.0, 0.0, 0.5, 1e-8, 0.999, 1.5, -0.25, 0.003_9];
+
+fn linear_near_code(code: u32, offset: f64) -> f64 {
+    let encoded = ((f64::from(code) + offset) / 255.0).clamp(0.0, 1.0);
+    TransferFunction::Srgb.decode(encoded)
+}
+
+fn straight_channel(column: u32, row: u32, stride: u32) -> Result<f64, TestError> {
+    let code = (column * stride + row) % 256;
+    let choices = CODE_OFFSETS.len() + OUT_OF_RANGE_CHANNELS.len();
+    let pick = usize::try_from(column * 3 + row * stride)? % choices;
+    Ok(match CODE_OFFSETS.get(pick) {
+        Some(&offset) => linear_near_code(code, offset),
+        None => OUT_OF_RANGE_CHANNELS[pick - CODE_OFFSETS.len()],
+    })
+}
+
+fn pixels_around_every_code() -> Result<WorkingImage, TestError> {
+    let extent = PixelExtent::new(256, 24)?;
+    let mut pixels = Vec::new();
+    for (row, &alpha) in (0..extent.height()).zip(ALPHAS.iter().cycle()) {
+        for column in 0..extent.width() {
+            let coverage = alpha.clamp(0.0, 1.0);
+            let [red, green, blue] = [
+                straight_channel(column, row, 1)?,
+                straight_channel(column, row, 7)?,
+                straight_channel(column, row, 13)?,
+            ];
+            let pixel =
+                WorkingPixel::new([red * coverage, green * coverage, blue * coverage, alpha])?;
+            let repeats = usize::try_from(column % 3)? + 1;
+            pixels.extend(std::iter::repeat_n(pixel, repeats));
+        }
+    }
+    pixels.truncate(extent.pixel_count());
+    Ok(WorkingImage::from_pixels(extent, pixels)?)
+}
+
+fn samples_of_each_pixel_encoded_alone(
+    image: &WorkingImage,
+    space: OutputColorSpace,
+) -> Result<Vec<u8>, TestError> {
+    let png = PngEncoding::of(space);
+    let pixel_encoder = HostOutputEncoder::new(png.encoded_as);
+    let mut samples = Vec::new();
+    for y in 0..image.extent().height() {
+        for (x, &pixel) in (0..).zip(image.row(y)) {
+            let (encoded, steps) = match png.depth {
+                PngSampleDepth::Eight => (
+                    pixel_encoder.encode_straight_pixel_dithered(pixel, x, y),
+                    u16::from(u8::MAX),
+                ),
+                PngSampleDepth::Sixteen => (pixel_encoder.encode_straight_pixel(pixel), u16::MAX),
+            };
+            for value in encoded {
+                let code = nearest_output_code(value, steps).ok_or(TestError::Uncoded(value))?;
+                match png.depth {
+                    PngSampleDepth::Eight => {
+                        samples.push(u8::try_from(code)?);
+                    }
+                    PngSampleDepth::Sixteen => samples.extend_from_slice(&code.to_be_bytes()),
+                }
+            }
+        }
+    }
+    Ok(samples)
+}
+
+#[test]
+fn every_png_sample_is_the_code_of_its_pixel_encoded_alone() -> Result<(), TestError> {
+    let image = pixels_around_every_code()?;
+    for space in OutputColorSpace::ALL {
+        let written = written_png(&encode_png(&image, space)?)?;
+        assert!(
+            written.samples == samples_of_each_pixel_encoded_alone(&image, space)?,
+            "{space:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pixel_without_a_finite_encoding_fails_the_png_with_a_nan() -> Result<(), TestError> {
+    let extent = PixelExtent::new(2, 1)?;
+    let gray = WorkingPixel::new([0.5, 0.5, 0.5, 1.0])?;
+    let mut image = WorkingImage::from_pixels(extent, vec![gray; 2])?;
+    *image.pixel_mut(1, 0) = gray * f64::INFINITY * 0.0;
+    for space in OutputColorSpace::ALL {
+        let written = encode_png(&image, space);
+        assert!(
+            matches!(written, Err(PngWriteError::OutputCode { value }) if value.is_nan()),
+            "{space:?} gave {written:?}"
+        );
     }
     Ok(())
 }
