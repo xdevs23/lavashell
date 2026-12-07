@@ -8,10 +8,10 @@ use std::path::PathBuf;
 pub use lavashell_aosp::{
     AospHost, AospHostError, DrawnFamily, FrameTimeline, HistoricalPositions, HostConfiguration,
     HostDisplay, HostLink, HostScreen, JavaObjectError, LayoutSize, MalformedMotion, MotionEvent,
-    NativeWindow, PixelPosition, PresentationTiming, RunEnded, ThemedFamilies, ThemedFamily,
-    ThemedFont, TouchAction, TouchPointer, TouchPositions, UnusableDurationScale,
+    NativeWindow, PixelPosition, PresentationTiming, RunEnded, SystemPointerIcon, ThemedFamilies,
+    ThemedFamily, ThemedFont, TouchAction, TouchPointer, TouchPositions, UnusableDurationScale,
     animation_speed_of, cache_directory_of, configuration_of, display_of, motion_event_of,
-    window_of_surface,
+    pointer_icon_of, window_of_surface,
 };
 pub use lavashell_core::frame::{FrameDemand, FrameDueTimes, FrameIntervalIsZero};
 pub use lavashell_core::platform::{AnimationSpeed, GestureThresholds};

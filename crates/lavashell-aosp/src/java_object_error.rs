@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::motion_jni::MalformedMotion;
-use lavashell_aosp_host::UnusableDurationScale;
+use lavashell_aosp_host::{SystemPointerIcon, UnusableDurationScale};
 use lavashell_core::units::NumberError;
 
 #[derive(Debug, thiserror::Error)]
@@ -41,6 +41,16 @@ pub enum JavaObjectError {
     ReadAnimatorScale(#[source] jni::errors::Error),
     #[error("cannot read the cache directory of the Context")]
     ReadCacheDirectory(#[source] jni::errors::Error),
+    #[error("the Context to read a pointer icon with is null")]
+    NullContext,
+    #[error("cannot check whether the object to read a pointer icon with is a Context")]
+    ContextClass(#[source] jni::errors::Error),
+    #[error("the object to read a pointer icon with is not a Context")]
+    NotAContext,
+    #[error("cannot read the system pointer icon")]
+    ReadPointerIcon(#[source] jni::errors::Error),
+    #[error("AOSP returned no system pointer icon for {0:?}")]
+    NoSystemPointerIcon(SystemPointerIcon),
     #[error(transparent)]
     ConvertAnimatorDurationScale(UnusableDurationScale),
 }

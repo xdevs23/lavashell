@@ -10,6 +10,7 @@ mod host_jni;
 mod java_object_error;
 mod motion_jni;
 mod ndk_api;
+mod pointer_icon_jni;
 mod presentation;
 mod surface_jni;
 mod theme_fonts_jni;
@@ -25,9 +26,10 @@ pub use java_object_error::JavaObjectError;
 pub use lavashell_aosp_host::{
     AospError, AospHostError, BufferSizes, BufferSizesError, DisplayFramesError, DrawnFamily,
     HistoricalPositions, HostConfiguration, HostDisplay, LayoutSize, MotionEvent, PixelPosition,
-    PresentationTiming, RunEnded, StreamFormat, ThemedFamilies, ThemedFamily, ThemedFont,
-    TouchAction, TouchPointer, TouchPositions, UnusableDurationScale, WatchError,
+    PresentationTiming, RunEnded, StreamFormat, SystemPointerIcon, ThemedFamilies, ThemedFamily,
+    ThemedFont, TouchAction, TouchPointer, TouchPositions, UnusableDurationScale, WatchError,
 };
 pub use motion_jni::{MalformedMotion, motion_event_of};
+pub use pointer_icon_jni::pointer_icon_of;
 pub use presentation::AospPresentation;
 pub use surface_jni::{surface_of_window, window_of_surface};
