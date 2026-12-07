@@ -3,10 +3,12 @@ use super::host_window::HostWindow;
 use super::screen::ScreenMessage;
 use super::screens::Created;
 use super::shown_pointer_icon::ShownPointerIcon;
+use super::surface_followers::{ShownChange, SurfaceFollower, SurfaceFollowers};
 use super::surface_in_window::SurfaceInWindow;
 use super::window_timing::ScreenTiming;
 use super::{AospError, AospReports};
-use crate::input::{MotionEvent, MotionTranslator, ShownSurface};
+use crate::input::{InputSerials, MotionEvent, MotionTranslator, ShownSurface};
+use crate::key_input::KeyInput;
 use crate::layout_size::LayoutSize;
 use crate::native_api::NativeApi;
 use crate::native_window::NativeWindow;
@@ -107,6 +109,7 @@ pub(crate) struct ServedScreen<P: NativeApi> {
     layout_size: Option<LayoutSize>,
     translator: MotionTranslator,
     pointer_icon: ShownPointerIcon,
+    followers: SurfaceFollowers,
     destroying: Vec<mpsc::SyncSender<()>>,
 }
 
@@ -128,6 +131,7 @@ impl<P: NativeApi> ServedScreen<P> {
             layout_size: None,
             translator: MotionTranslator::new(output),
             pointer_icon: ShownPointerIcon::default(),
+            followers: SurfaceFollowers::new(output),
             destroying: Vec::new(),
         };
         screen.report_display(reports);
@@ -154,6 +158,11 @@ impl<P: NativeApi> ServedScreen<P> {
             ScreenMessage::LayoutSize(size) => self.change_layout_size(size, reports),
             ScreenMessage::PointerIconListener(listener) => {
                 self.pointer_icon.listen(listener);
+                Ok(())
+            }
+            ScreenMessage::InputFocus(focused) => {
+                let shown = self.surface.shown().map(SurfaceInWindow::id);
+                (self.followers.keyboard).change_input_focus(focused, shown, reports);
                 Ok(())
             }
         }
@@ -184,7 +193,11 @@ impl<P: NativeApi> ServedScreen<P> {
     }
 
     pub(crate) fn destroy(&mut self, reports: &AospReports<P>) {
+        let hidden = self.surface.shown().is_some();
         self.surface.close();
+        if hidden {
+            self.followers.follow(ShownChange::Hidden, reports);
+        }
         self.detach_window(reports);
     }
 
@@ -264,6 +277,7 @@ impl<P: NativeApi> ServedScreen<P> {
             } => {
                 *shown = None;
                 reports.report((*surface, SurfaceEvent::WindowLost));
+                self.followers.follow(ShownChange::Hidden, reports);
                 self.destroying.push(retired);
             }
             RuntimeSurface::Closing(_) => self.destroying.push(retired),
@@ -307,6 +321,17 @@ impl<P: NativeApi> ServedScreen<P> {
         (self.translator).report(event, serial, shown, scroll_factors, reports);
     }
 
+    pub(crate) fn report_key(
+        &mut self,
+        input: KeyInput,
+        serials: &mut InputSerials,
+        reports: &AospReports<P>,
+    ) -> Result<(), AospError> {
+        (self.followers.keyboard)
+            .report_key(input, serials, reports)
+            .map_err(AospError::NumberInputSerial)
+    }
+
     pub(super) fn show_pointer_icon(&mut self, icon: SystemPointerIcon) {
         self.pointer_icon.show(icon);
     }
@@ -328,6 +353,7 @@ impl<P: NativeApi> ServedScreen<P> {
     }
 
     pub(crate) fn remove(&mut self, reports: &AospReports<P>) {
+        self.followers.follow(ShownChange::Dropped, reports);
         if let RuntimeSurface::Open { surface, shown, .. } = &mut self.surface {
             if shown.take().is_some() {
                 reports.report(OutputEvent::Left(self.output, *surface));
@@ -391,6 +417,7 @@ impl<P: NativeApi> ServedScreen<P> {
             timer: host_window.timer(),
         });
         *shown = Some(in_window);
+        self.followers.follow(ShownChange::Shown(*surface), reports);
         Ok(())
     }
 }

@@ -57,6 +57,7 @@ mod first_frames;
 mod font_roles;
 mod frame_timing;
 mod host_display;
+mod keyboard;
 mod layout_size;
 mod presentation_timing;
 mod screens;

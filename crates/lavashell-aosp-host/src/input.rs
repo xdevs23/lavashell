@@ -8,8 +8,8 @@ use lavashell_core::ui::{PointerButton, PointerKind, TouchId};
 use lavashell_core::units::{Finite, Positive, Px};
 use lavashell_core::view::{InputTime, TouchSample};
 use lavashell_platform::{
-    DeviceEvent, InputSerial, MovingTouch, OutputId, PointerDevice, PressState, TouchFrame,
-    TouchMotion,
+    DeviceEvent, InputSerial, KeyboardDevice, MovingTouch, OutputId, PointerDevice, PressState,
+    TouchFrame, TouchMotion,
 };
 
 mod serials;
@@ -20,6 +20,10 @@ pub(crate) use touch_seats::TouchSeats;
 
 pub(crate) fn mouse_on(output: OutputId) -> PointerDevice {
     PointerDevice(output.0)
+}
+
+pub(crate) fn keyboard_on(output: OutputId) -> KeyboardDevice {
+    KeyboardDevice(output.0)
 }
 
 pub(crate) fn screen_of_mouse(mouse: PointerDevice) -> OutputId {

@@ -8,6 +8,7 @@ mod hardware_buffer;
 mod host;
 mod host_jni;
 mod java_object_error;
+mod key_event_jni;
 mod motion_jni;
 mod ndk_api;
 mod pointer_icon_jni;
@@ -23,11 +24,13 @@ pub use host::{
 };
 pub use host_jni::{animation_speed_of, cache_directory_of, configuration_of, display_of};
 pub use java_object_error::JavaObjectError;
+pub use key_event_jni::{KeyEventError, key_input_of};
 pub use lavashell_aosp_host::{
     AospError, AospHostError, BufferSizes, BufferSizesError, DisplayFramesError, DrawnFamily,
-    HistoricalPositions, HostConfiguration, HostDisplay, LayoutSize, MotionEvent, PixelPosition,
-    PresentationTiming, RunEnded, StreamFormat, SystemPointerIcon, ThemedFamilies, ThemedFamily,
-    ThemedFont, TouchAction, TouchPointer, TouchPositions, UnusableDurationScale, WatchError,
+    HistoricalPositions, HostConfiguration, HostDisplay, KeyInput, KeyPhase, LayoutSize,
+    MotionEvent, PixelPosition, PresentationTiming, RunEnded, StreamFormat, SystemPointerIcon,
+    ThemedFamilies, ThemedFamily, ThemedFont, TouchAction, TouchPointer, TouchPositions,
+    UnusableDurationScale, WatchError,
 };
 pub use motion_jni::{MalformedMotion, motion_event_of};
 pub use pointer_icon_jni::pointer_icon_of;

@@ -6,9 +6,11 @@ mod frame_times;
 pub(crate) mod host_window;
 pub(crate) mod monotonic_clock;
 mod screen;
+mod screen_keyboard;
 pub(crate) mod screens;
 pub(crate) mod served_screen;
 mod shown_pointer_icon;
+mod surface_followers;
 mod surface_in_window;
 mod watches;
 pub(crate) mod window_timing;
@@ -22,6 +24,7 @@ pub use watches::WatchError;
 use crate::display_frame_requests::DisplayFrameRequests;
 use crate::drawn_families::DrawnFamilies;
 use crate::input::{InputSerials, MotionEvent, TouchSeats};
+use crate::key_input::KeyInput;
 use crate::native_api::NativeApi;
 use crate::native_window::{NativeWindow, Presentation};
 use crate::output::HostDisplay;
@@ -66,6 +69,7 @@ pub(crate) enum HostMessage<P: NativeApi> {
     ScreenRemoved(OutputId),
     Screen(OutputId, ScreenMessage<P>),
     Motion(OutputId, MotionEvent),
+    Key(OutputId, KeyInput),
     TimelineFrame { clock: SteppedClock, at: Duration },
     DisplayFrame(BTreeSet<SurfaceId>),
     Failed(AospError),
@@ -219,6 +223,10 @@ impl<P: NativeApi> HostState<P> {
                     self.scroll_factors,
                     reports,
                 );
+            }
+            HostMessage::Key(output, input) => {
+                let screen = self.screens.on_output(output)?;
+                screen.report_key(input, &mut self.input_serials, reports)?;
             }
             HostMessage::TimelineFrame { clock, at } => {
                 clock.advance_to(at);

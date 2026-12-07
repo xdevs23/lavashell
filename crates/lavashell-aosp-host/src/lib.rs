@@ -11,6 +11,7 @@ mod fenced_image;
 mod gestures;
 mod host;
 mod input;
+mod key_input;
 mod layout_direction;
 mod layout_size;
 mod native_api;
@@ -42,6 +43,7 @@ pub use input::{
     HistoricalPositions, MotionEvent, MouseAction, MousePosition, PixelPosition, TouchAction,
     TouchPointer, TouchPositions, mouse_motion,
 };
+pub use key_input::{KeyInput, KeyPhase};
 pub use layout_direction::LayoutDirectionReading;
 pub use layout_size::LayoutSize;
 pub use native_api::{

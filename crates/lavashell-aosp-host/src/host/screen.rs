@@ -3,6 +3,7 @@ use super::host_window::HostWindow;
 use super::shown_pointer_icon::PointerIconListener;
 use super::{AospHost, HostMessage};
 use crate::input::MotionEvent;
+use crate::key_input::KeyInput;
 use crate::layout_size::LayoutSize;
 use crate::native_api::NativeApi;
 use crate::native_window::NativeWindow;
@@ -20,6 +21,7 @@ pub(crate) enum ScreenMessage<P: NativeApi> {
     DisplayChanged(HostDisplay),
     LayoutSize(Option<LayoutSize>),
     PointerIconListener(PointerIconListener),
+    InputFocus(bool),
 }
 
 pub struct HostScreen<P: NativeApi> {
@@ -90,6 +92,14 @@ impl<P: NativeApi> HostScreen<P> {
 
     pub fn motion(&self, event: MotionEvent) {
         self.host.send(HostMessage::Motion(self.output, event));
+    }
+
+    pub fn key(&self, input: KeyInput) {
+        self.host.send(HostMessage::Key(self.output, input));
+    }
+
+    pub fn input_focus_changed(&self, focused: bool) {
+        self.send(ScreenMessage::InputFocus(focused));
     }
 
     fn send(&self, message: ScreenMessage<P>) {
