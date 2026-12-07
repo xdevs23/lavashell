@@ -14,11 +14,28 @@ pub(crate) enum BufferGrowth {
     Replaced,
 }
 
+#[derive(Clone, Copy)]
+enum Shrinking {
+    BelowAQuarterUsed,
+    Never,
+}
+
 #[derive(Clone)]
 pub(crate) struct GrowingBuffer {
     uses: BufferUses,
     memory: BufferMemoryKind,
+    shrinking: Shrinking,
     buffer: Option<Arc<Buffer>>,
+}
+
+impl Shrinking {
+    const fn keeps(self, size: u64, needed: u64, held: u64) -> bool {
+        size >= needed
+            && match self {
+                Self::BelowAQuarterUsed => size / 4 <= held,
+                Self::Never => true,
+            }
+    }
 }
 
 impl GrowingBuffer {
@@ -38,7 +55,15 @@ impl GrowingBuffer {
         Self {
             uses: BufferUses::new(uses),
             memory,
+            shrinking: Shrinking::BelowAQuarterUsed,
             buffer: None,
+        }
+    }
+
+    pub(crate) fn never_shrinking(self) -> Self {
+        Self {
+            shrinking: Shrinking::Never,
+            ..self
         }
     }
 
@@ -61,7 +86,7 @@ impl GrowingBuffer {
         let needed = u64::try_from(needed).map_err(&out_of_range)?;
         let held = u64::try_from(bytes).map_err(&out_of_range)?;
         match &self.buffer {
-            Some(buffer) if holds_without_waste(buffer.size().get(), held, needed) => {
+            Some(buffer) if self.shrinking.keeps(buffer.size().get(), needed, held) => {
                 Ok((Arc::clone(buffer), BufferGrowth::Kept))
             }
             Some(_) | None => {
@@ -89,10 +114,6 @@ impl GrowingBuffer {
             .map_err(VulkanDrawError::at(BackendStep::UploadFrameData))?;
         Ok((buffer, growth))
     }
-}
-
-fn holds_without_waste(size: u64, held: u64, needed: u64) -> bool {
-    size >= needed && size / 4 <= held
 }
 
 pub(crate) struct SetPool {

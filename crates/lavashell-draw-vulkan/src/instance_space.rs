@@ -65,7 +65,7 @@ impl ResidentLeaf {
 impl InstanceSpace {
     pub(crate) fn new() -> Self {
         let empty = HeldSpace {
-            buffer: GrowingBuffer::storage_written_by_copies(),
+            buffer: GrowingBuffer::storage_written_by_copies().never_shrinking(),
             leaves: HashMap::new(),
             free: Vec::new(),
             end: 0,
