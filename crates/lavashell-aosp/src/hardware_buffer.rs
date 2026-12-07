@@ -3,9 +3,8 @@
 use ash::android::external_memory_android_hardware_buffer as hardware_buffer;
 use ash::vk;
 use lavashell_core::prelude::PixelSize;
-use lavashell_draw::ExternalAlpha;
 use lavashell_renderer_vulkan::Error as RendererError;
-use lavashell_renderer_vulkan::{ForeignBuffer, ForeignImporter, VulkanRenderer};
+use lavashell_renderer_vulkan::{ForeignImporter, VulkanRenderer};
 use lavashell_vulkan::{
     Device, ExtensionSet, ForeignFormat, ForeignMemory, ForeignMemoryDescription,
 };
@@ -34,7 +33,6 @@ pub struct HardwareBufferMemory {
     buffer: HardwareBufferRef,
     reader: Arc<Device>,
     description: ForeignMemoryDescription,
-    alpha: ExternalAlpha,
 }
 
 impl HardwareBufferMemory {
@@ -46,7 +44,6 @@ impl HardwareBufferMemory {
         importer: &ForeignImporter,
         buffer: &HardwareBuffer,
         size: PixelSize,
-        alpha: ExternalAlpha,
     ) -> Result<Option<Self>, PropertiesError> {
         match read_properties(importer.device(), buffer) {
             Ok(properties) => Ok(Some(Self {
@@ -61,7 +58,6 @@ impl HardwareBufferMemory {
                     },
                     format: properties.format,
                 },
-                alpha,
             })),
             Err(PropertiesError::Unimportable) => Ok(None),
             Err(error) => Err(error),
@@ -144,11 +140,5 @@ unsafe impl ForeignMemory for HardwareBufferMemory {
         let mut import = vk::ImportAndroidHardwareBufferInfoANDROID::default()
             .buffer(self.buffer.as_ptr().cast());
         allocate(&info.push_next(&mut import))
-    }
-}
-
-impl ForeignBuffer for HardwareBufferMemory {
-    fn alpha(&self) -> ExternalAlpha {
-        self.alpha
     }
 }

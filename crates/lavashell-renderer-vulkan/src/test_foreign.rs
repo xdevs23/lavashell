@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::vulkan::{
-    FOREIGN_IMPORT_EXTENSIONS, ForeignBuffer, HeadlessPresentation, PresentationBackend,
-};
+use crate::vulkan::{FOREIGN_IMPORT_EXTENSIONS, HeadlessPresentation, PresentationBackend};
 use ash::vk;
 use lavashell_draw::{ColorPrimaries, ExternalAlpha, ExternalColor, SampledTransfer};
 use lavashell_test_vulkan::ProducedForeignMemory;
@@ -41,11 +39,5 @@ impl PresentationBackend for ForeignPresentation {
 
     fn transform(&self) -> Option<vk::SurfaceTransformFlagsKHR> {
         self.0.transform()
-    }
-}
-
-impl ForeignBuffer for ProducedForeignMemory {
-    fn alpha(&self) -> ExternalAlpha {
-        IMPORTED_COLOR.alpha
     }
 }

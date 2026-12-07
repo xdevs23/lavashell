@@ -152,9 +152,8 @@ impl ForeignImports for Ndk {
         importer: &ForeignImporter,
         buffer: &HardwareBufferRef,
         size: PixelSize,
-        alpha: ExternalAlpha,
     ) -> Result<Option<HardwareBufferMemory>, PropertiesError> {
-        HardwareBufferMemory::read(importer, buffer, size, alpha)
+        HardwareBufferMemory::read(importer, buffer, size)
     }
 
     fn sampling(
@@ -171,8 +170,8 @@ impl ForeignImports for Ndk {
         importer.import(sampled)
     }
 
-    fn color(import: &ForeignImport) -> ExternalColor {
-        import.color()
+    fn sampled_color(import: &ForeignImport, produced: ExternalColor) -> ExternalColor {
+        import.sampled_color(produced)
     }
 
     fn release(

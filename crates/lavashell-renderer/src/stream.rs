@@ -36,6 +36,8 @@ pub trait ProducedFrame {
 
     fn crop(&self) -> PixelRange;
 
+    fn color(&self) -> ExternalColor;
+
     fn size(&self) -> PixelSize {
         let length = |range: Range<u32>| range.end.saturating_sub(range.start);
         let crop = self.crop();
@@ -100,7 +102,7 @@ pub trait FrameImporter: FrameSampler {
 
     fn import(&self, sampled: &Self::Sampled) -> Result<Self::Import, Self::Error>;
 
-    fn color(&self, import: &Self::Import) -> ExternalColor;
+    fn sampled_color(&self, import: &Self::Import, produced: ExternalColor) -> ExternalColor;
 }
 
 pub trait ImportHandBack: FrameImporter {

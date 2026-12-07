@@ -3730,7 +3730,6 @@ dependencies = [
  "lavashell-actor",
  "lavashell-aosp",
  "lavashell-core",
- "lavashell-draw",
  "lavashell-enum-values",
  "lavashell-error-chain",
  "lavashell-renderer",

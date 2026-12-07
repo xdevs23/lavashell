@@ -5,7 +5,7 @@ use super::image::{HardwareBuffer, HardwareBufferFormat};
 use super::reader::{Event, Log, signalled_fence};
 use ash::vk;
 use lavashell_core::prelude::PixelSize;
-use lavashell_draw::{ColorPrimaries, ExternalAlpha, ExternalColor, PixelExtent, SampledTransfer};
+use lavashell_draw::PixelExtent;
 use lavashell_renderer::{CompletionStatus, Sampling, StreamRejection, UnsampledFormat};
 use lavashell_renderer_vulkan::Error as RendererError;
 use lavashell_test_draw_reference::SampledImage;
@@ -21,7 +21,6 @@ pub struct HardwareBufferMemory {
     id: u64,
     format: HardwareBufferFormat,
     fails_import: bool,
-    alpha: ExternalAlpha,
     log: Log,
 }
 
@@ -30,7 +29,6 @@ impl HardwareBufferMemory {
         importer: &ForeignImporter,
         buffer: &HardwareBuffer,
         size: PixelSize,
-        alpha: ExternalAlpha,
     ) -> Result<Option<Self>, RendererError> {
         (importer.gpu.reachable()).map_err(RendererError::ImportForeign)?;
         let (buffer, log) = buffer.contents();
@@ -40,7 +38,6 @@ impl HardwareBufferMemory {
             id: buffer.id,
             format: buffer.format,
             fails_import: buffer.fails_import,
-            alpha,
             log: log.clone(),
         }))
     }
@@ -49,19 +46,10 @@ impl HardwareBufferMemory {
 pub struct ForeignImport {
     id: u64,
     texels: Arc<SampledImage>,
-    alpha: ExternalAlpha,
     log: Log,
 }
 
 impl ForeignImport {
-    pub const fn color(&self) -> ExternalColor {
-        ExternalColor {
-            primaries: ColorPrimaries::Srgb,
-            transfer: SampledTransfer::Srgb,
-            alpha: self.alpha,
-        }
-    }
-
     pub(super) fn acquire(&self) -> Arc<SampledImage> {
         self.log.borrow_mut().push(Event::Acquired(self.id));
         Arc::clone(&self.texels)
@@ -143,7 +131,6 @@ impl ForeignImporter {
         Ok(ForeignImport {
             id: memory.id,
             texels: Arc::new(texels),
-            alpha: memory.alpha,
             log,
         })
     }

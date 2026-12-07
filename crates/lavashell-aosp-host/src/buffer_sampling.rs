@@ -20,8 +20,7 @@ pub(crate) fn read_sampling<P: ForeignImports>(
     if let Some(rejection) = rejection(&description) {
         return Ok(Sampling::Rejected(rejection));
     }
-    let BufferDescription { size, alpha, .. } = description;
-    let memory = P::read_memory(importer, buffer, size, alpha)?;
+    let memory = P::read_memory(importer, buffer, description.size)?;
     Ok(memory.map_or(
         Sampling::Rejected(StreamRejection::UnusableBuffer),
         |memory| P::sampling(importer, memory),

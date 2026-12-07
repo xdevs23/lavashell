@@ -98,7 +98,6 @@ pub trait ForeignImports: ImageQueues {
         importer: &Self::Importer,
         buffer: &Self::Buffer,
         size: PixelSize,
-        alpha: ExternalAlpha,
     ) -> Result<Option<Self::Memory>, Self::PropertiesError>;
 
     fn sampling(importer: &Self::Importer, memory: Self::Memory) -> Sampling<Self::Sampled>;
@@ -108,7 +107,7 @@ pub trait ForeignImports: ImageQueues {
         sampled: &Self::Sampled,
     ) -> Result<Self::Import, RendererError>;
 
-    fn color(import: &Self::Import) -> ExternalColor;
+    fn sampled_color(import: &Self::Import, produced: ExternalColor) -> ExternalColor;
 
     fn release(
         importer: &mut Self::Importer,

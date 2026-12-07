@@ -8,7 +8,7 @@ use crate::Error;
 use ash::ext::queue_family_foreign;
 use ash::khr::external_semaphore_fd;
 use ash::vk;
-use lavashell_draw::{ColorPrimaries, ExternalAlpha, ExternalColor, SampledTransfer};
+use lavashell_draw::{ExternalAlpha, ExternalColor};
 use lavashell_enum_values::FlagSet;
 use lavashell_error_chain::message_chain;
 use lavashell_renderer::{Sampling, StreamRejection};
@@ -28,19 +28,21 @@ const SAMPLED_LAYOUT: vk::ImageLayout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMA
 pub const FOREIGN_IMPORT_EXTENSIONS: [&CStr; 2] =
     [external_semaphore_fd::NAME, queue_family_foreign::NAME];
 
-pub trait ForeignBuffer: ForeignMemory {
-    fn alpha(&self) -> ExternalAlpha;
+#[derive(Clone, Copy)]
+enum SampledAlpha {
+    Channel,
+    One,
 }
 
 pub struct SampledMemory<M> {
     memory: M,
-    alpha: ExternalAlpha,
+    alpha: SampledAlpha,
     format: ImportFormat,
     importable: ImportableForeign,
 }
 
 pub struct ForeignImport {
-    alpha: ExternalAlpha,
+    alpha: SampledAlpha,
     resident: Arc<ResidentImage>,
     view: Arc<ImageView>,
     sampler: Arc<ExternalSampler>,
@@ -49,11 +51,13 @@ pub struct ForeignImport {
 
 impl ForeignImport {
     #[must_use]
-    pub const fn color(&self) -> ExternalColor {
-        ExternalColor {
-            primaries: ColorPrimaries::Srgb,
-            transfer: SampledTransfer::Srgb,
-            alpha: self.alpha,
+    pub const fn sampled_color(&self, produced: ExternalColor) -> ExternalColor {
+        match self.alpha {
+            SampledAlpha::Channel => produced,
+            SampledAlpha::One => ExternalColor {
+                alpha: ExternalAlpha::Undefined,
+                ..produced
+            },
         }
     }
 
@@ -141,7 +145,7 @@ impl ForeignImporter {
     }
 
     #[must_use]
-    pub fn sampling<M: ForeignBuffer>(&self, memory: M) -> Sampling<SampledMemory<M>> {
+    pub fn sampling<M: ForeignMemory>(&self, memory: M) -> Sampling<SampledMemory<M>> {
         let foreign = &memory.description().format;
         let converts = (self.device.features()).contains(DeviceFeature::SamplerYcbcrConversion);
         let format = match ImportFormat::of(foreign, converts) {
@@ -152,9 +156,9 @@ impl ForeignImporter {
             return Sampling::Rejected(StreamRejection::UnusableBuffer);
         };
         let alpha = if foreign.components.a == vk::ComponentSwizzle::ONE {
-            ExternalAlpha::Undefined
+            SampledAlpha::One
         } else {
-            memory.alpha()
+            SampledAlpha::Channel
         };
         Sampling::Sampled(SampledMemory {
             memory,

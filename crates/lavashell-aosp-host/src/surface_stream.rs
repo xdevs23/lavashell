@@ -2,10 +2,10 @@
 use crate::BufferSizes;
 use crate::error::Error;
 use crate::fenced_image::{AcquiredImage, WriteProgress, acquire_next};
-use crate::native_api::{CropRect, ForeignImports};
+use crate::native_api::{BufferDescription, CropRect, ForeignImports};
 use lavashell_actor::Latest;
 use lavashell_core::prelude::PixelSize;
-use lavashell_draw::PixelRange;
+use lavashell_draw::{ColorPrimaries, ExternalColor, PixelRange, SampledTransfer};
 use lavashell_renderer::{
     BufferQueue, FrameSource, LatchAccess, ProducedFrame, StreamRejection, Taken,
 };
@@ -18,6 +18,9 @@ pub enum StreamFormat {
     Private,
     Rgba8888,
 }
+
+const READER_PRIMARIES: ColorPrimaries = ColorPrimaries::Srgb;
+const READER_TRANSFER: SampledTransfer = SampledTransfer::Srgb;
 
 const IMAGES_ACQUIRED_AT_ONCE: i32 = SHOWN + WAITING_FOR_PRODUCER + ACQUIRED_DURING_ONE_LATCH;
 const SHOWN: i32 = 1;
@@ -230,7 +233,7 @@ impl<P: ForeignImports> Reader<P> {
             return Ok(Taken::Nothing);
         };
         let buffer = acquired.hardware_buffer().map_err(Error::FrameBuffer)?;
-        let size = P::describe_buffer(&buffer).size;
+        let BufferDescription { size, alpha, .. } = P::describe_buffer(&buffer);
         let bounds = match size.signed() {
             Some(bounds) if size.width <= self.max.width && size.height <= self.max.height => {
                 bounds
@@ -249,6 +252,11 @@ impl<P: ForeignImports> Reader<P> {
             id: BufferId(P::buffer_id(&buffer).map_err(Error::BufferId)?),
             buffer,
             crop,
+            color: ExternalColor {
+                primaries: READER_PRIMARIES,
+                transfer: READER_TRANSFER,
+                alpha,
+            },
             reader: ReaderToken(Rc::downgrade(&self.alive_marker)),
             image: acquired,
         }))
@@ -271,6 +279,7 @@ pub struct QueuedFrame<P: ForeignImports> {
     image: AcquiredImage<P>,
     pub(crate) buffer: P::Buffer,
     pub(crate) crop: PixelRange,
+    color: ExternalColor,
     id: BufferId,
     reader: ReaderToken,
 }
@@ -289,6 +298,10 @@ impl<P: ForeignImports> ProducedFrame for QueuedFrame<P> {
 
     fn crop(&self) -> PixelRange {
         self.crop.clone()
+    }
+
+    fn color(&self) -> ExternalColor {
+        self.color
     }
 
     fn release(self, after: Option<OwnedFd>) {

@@ -18,9 +18,8 @@ pub use state::{
 };
 pub use stream::{NoStreams, RendererStreams};
 pub use vulkan::{
-    Completion, EmbeddedVulkanRenderer, ExternalImage, ForeignBuffer, ForeignImport,
-    ForeignImporter, HeadlessPresentation, PresentationBackend, SampledMemory, SurfaceTarget,
-    VulkanRenderer,
+    Completion, EmbeddedVulkanRenderer, ExternalImage, ForeignImport, ForeignImporter,
+    HeadlessPresentation, PresentationBackend, SampledMemory, SurfaceTarget, VulkanRenderer,
 };
 
 #[cfg(test)]

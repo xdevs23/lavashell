@@ -154,7 +154,7 @@ fn bind(
     import: ForeignImport,
 ) -> Result<(), TestError> {
     let streams = &mut state.streams;
-    let id = streams.frames.bind(image, stream_crop()?, import.color());
+    let id = (streams.frames).bind(image, stream_crop()?, import.sampled_color(IMPORTED_COLOR));
     streams.imports = vec![BoundImport {
         image: id,
         import: Rc::new(import),

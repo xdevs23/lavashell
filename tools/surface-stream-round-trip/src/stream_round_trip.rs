@@ -8,7 +8,6 @@ use lavashell_aosp::{
 };
 use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::prelude::*;
-use lavashell_draw::ExternalAlpha;
 use lavashell_renderer::{DrawFailure, DrawFailures, Latch, Painter, Stream};
 use lavashell_renderer_vulkan::ForeignImporter;
 use lavashell_vulkan::{ForeignFormat, ForeignMemory};
@@ -280,7 +279,7 @@ fn read_format(
 ) -> Result<ForeignFormat, NativeMethodError> {
     let description = buffer.describe();
     let size = PixelSize::new(description.width, description.height);
-    let memory = HardwareBufferMemory::read(importer, buffer, size, ExternalAlpha::Premultiplied)
+    let memory = HardwareBufferMemory::read(importer, buffer, size)
         .map_err(NativeMethodError::BufferFormat)?
         .ok_or(NativeMethodError::UnimportableBuffer)?;
     Ok(memory.description().format)

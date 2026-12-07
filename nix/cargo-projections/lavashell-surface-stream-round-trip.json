@@ -1803,7 +1803,6 @@
           "lavashell-actor",
           "lavashell-aosp",
           "lavashell-core",
-          "lavashell-draw",
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-renderer",
@@ -3508,7 +3507,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "dd720aecd2b29da17c462b9a207f8ead5ed815ad3046cd5c2a66e0fb2ef97e0c"
+      "registry": "ef40b2d5fdbe3cf35d96f4fd426458d85c0e6695f3658281515e57715d8d6e61"
     }
   }
 }

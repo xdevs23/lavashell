@@ -173,7 +173,7 @@ impl<I: ImportHandBack> LatchedFrames<I> {
                 slot.insert(cached).import.clone()
             }
         };
-        let color = importer.color(&import);
+        let color = importer.sampled_color(&import, frame.color());
         let image = self.frames.bind(&latched.image, frame.crop(), color);
         latched.import = Some(BoundImport { image, import });
         Ok(())

@@ -54,8 +54,8 @@ impl<P: ForeignImports> FrameImporter for HardwareBufferImporter<P> {
         P::import(&self.0, sampled).map_err(Error::ImportBuffer)
     }
 
-    fn color(&self, import: &P::Import) -> ExternalColor {
-        P::color(import)
+    fn sampled_color(&self, import: &P::Import, produced: ExternalColor) -> ExternalColor {
+        P::sampled_color(import, produced)
     }
 }
 

@@ -20,9 +20,7 @@ pub(crate) use importer::ForeignImport;
 use importer::{Completion, ForeignImporter, HardwareBufferMemory, ReleaseError, SampledMemory};
 use lavashell_actor::lock_ignoring_poison;
 use lavashell_core::prelude::PixelSize;
-use lavashell_draw::{
-    CanvasBackend, ExternalAlpha, ExternalColor, OutputColorSpace, PixelExtent, select_backend,
-};
+use lavashell_draw::{CanvasBackend, ExternalColor, OutputColorSpace, PixelExtent, select_backend};
 use lavashell_platform::{FrameOutcome, SurfaceContents};
 use lavashell_renderer::{
     BoundImport, CompletionStatus, DamageMode, FrameRequest, Painter, Sampling, SurfacePaint,
@@ -303,9 +301,8 @@ impl ForeignImports for Simulated {
         importer: &ForeignImporter,
         buffer: &HardwareBuffer,
         size: PixelSize,
-        alpha: ExternalAlpha,
     ) -> Result<Option<HardwareBufferMemory>, RendererError> {
-        HardwareBufferMemory::read(importer, buffer, size, alpha)
+        HardwareBufferMemory::read(importer, buffer, size)
     }
 
     fn sampling(
@@ -322,8 +319,8 @@ impl ForeignImports for Simulated {
         importer.import(sampled)
     }
 
-    fn color(import: &ForeignImport) -> ExternalColor {
-        import.color()
+    fn sampled_color(_: &ForeignImport, produced: ExternalColor) -> ExternalColor {
+        produced
     }
 
     fn release(

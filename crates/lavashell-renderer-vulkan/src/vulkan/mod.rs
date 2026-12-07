@@ -15,9 +15,7 @@ pub use completion::Completion;
 pub use embedded::EmbeddedVulkanRenderer;
 pub(crate) use external::SCENE_COLOR;
 pub use external::{CompletedRelease, ExternalImage, PendingRelease, ReleaseProgress, SceneImage};
-pub use foreign::{
-    FOREIGN_IMPORT_EXTENSIONS, ForeignBuffer, ForeignImport, ForeignImporter, SampledMemory,
-};
+pub use foreign::{FOREIGN_IMPORT_EXTENSIONS, ForeignImport, ForeignImporter, SampledMemory};
 pub use presentation::{HeadlessPresentation, PresentationBackend};
 pub use scene::{PendingScene, SceneCompletion, SceneSource};
 pub use scene_mailbox::{CompletedScene, SceneMailbox};
