@@ -68,7 +68,7 @@ fn compose(ui: &mut Ui, scene: &Scene, preview: &Preview) {
                     .island(KEY_CORNERS),
             );
             centered(ui, Modifier::new().size(size.width, BUBBLE_HEIGHT), |ui| {
-                ui.text(&preview.label, Modifier::new().text_style(style));
+                ui.text(preview.label, Modifier::new().text_style(style));
             });
         },
     );

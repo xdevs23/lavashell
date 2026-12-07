@@ -47,6 +47,7 @@ mod directions;
 mod dock;
 mod host;
 mod host_view;
+mod labels;
 mod layouts;
 mod look;
 mod painted;

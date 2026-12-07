@@ -31,7 +31,7 @@ struct Press {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Preview {
     pub serial: PressSerial,
-    pub label: String,
+    pub label: &'static str,
     pub key: Key,
     pub at: KeyAt,
 }
@@ -137,7 +137,7 @@ impl Keyboard {
         let before: Vec<Key> = (self.presses().held.borrow().iter())
             .map(|press| press.key)
             .collect();
-        if let Some(label) = snapshot.character_after(&before, at) {
+        if let Some(label) = snapshot.label_after(&before, at) {
             let preview = Preview {
                 serial,
                 label,

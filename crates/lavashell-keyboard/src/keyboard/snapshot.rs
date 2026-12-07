@@ -39,12 +39,14 @@ impl Snapshot {
         Board::new(self.layout, page, self.shift, &self.layouts).key(at)
     }
 
-    pub fn character_after(&self, before: &[Key], at: KeyAt) -> Option<String> {
+    pub fn label_after(&self, before: &[Key], at: KeyAt) -> Option<&'static str> {
         let typing = (before.iter()).fold(self.typing(), |typing, &held| {
             typing.after_release(held, held.typed_text())
         });
-        let key = Board::new(self.layout, self.page, typing.shift, &self.layouts).key(at)?;
-        key.typed_text().map(str::to_owned)
+        match Board::new(self.layout, self.page, typing.shift, &self.layouts).key(at)? {
+            Key::Typed(typed) => Some(typed.output.label),
+            _ => None,
+        }
     }
 
     pub fn popup_held_by(&self, serial: PressSerial) -> Option<&Popup> {
