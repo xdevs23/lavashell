@@ -1798,6 +1798,7 @@
           "icu_normalizer",
           "icu_provider",
           "lavashell-build-script",
+          "lavashell-enum-values",
           "lavashell-keyboard-layout",
           "proc-macro2",
           "quote",
@@ -3674,7 +3675,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "a69d5e80078a89363504da5efb0a4b4e6306fc2c70d0568c9d324c407a138962"
+      "registry": "d2fa29424adfd33830c681f37bbd2be59c92123e168387b92b031310dbfdb5a0"
     }
   }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::latinime::vocabulary::KeyCasing;
 
 fn percent(ten_thousandths: i32) -> Percent {
     Percent::from_ten_thousandths(ten_thousandths)
@@ -18,7 +19,7 @@ fn spans(slots: &[Slot]) -> Vec<(bool, Percent)> {
 #[test]
 fn a_gap_before_a_key_becomes_a_spacer_and_a_negative_position_counts_from_the_right()
 -> Result<(), RowError> {
-    let mut row = Row::new(Some(share(10)))?;
+    let mut row = Row::new(Some(share(10)), KeyCasing::FollowsShift)?;
     row.push(Some(Key::Delete), None, None)?;
     row.push(Some(Key::Delete), Some(Percent::from_percent(20)), None)?;
     row.push(
@@ -41,7 +42,7 @@ fn a_gap_before_a_key_becomes_a_spacer_and_a_negative_position_counts_from_the_r
 
 #[test]
 fn a_key_placed_on_the_keys_before_it_fails() -> Result<(), RowError> {
-    let mut row = Row::new(Some(share(30)))?;
+    let mut row = Row::new(Some(share(30)), KeyCasing::FollowsShift)?;
     row.push(Some(Key::Delete), None, None)?;
     assert!(matches!(
         row.push(Some(Key::Delete), Some(Percent::from_percent(20)), None),
@@ -52,10 +53,10 @@ fn a_key_placed_on_the_keys_before_it_fails() -> Result<(), RowError> {
 
 #[test]
 fn an_include_gives_its_width_to_the_keys_inside_it_until_it_ends() -> Result<(), RowError> {
-    let mut row = Row::new(Some(share(10)))?;
-    row.enter_include(None, Some(share(20)))?;
+    let mut row = Row::new(Some(share(10)), KeyCasing::FollowsShift)?;
+    let entered = row.enter_include(None, Some(share(20)), KeyCasing::FollowsShift)?;
     row.push(Some(Key::Delete), None, None)?;
-    row.leave_include();
+    row.leave_include(entered);
     row.push(Some(Key::Delete), None, None)?;
     assert_eq!(
         spans(&row.finish()?),
@@ -70,7 +71,7 @@ fn an_include_gives_its_width_to_the_keys_inside_it_until_it_ends() -> Result<()
 #[test]
 fn a_row_past_the_right_edge_by_the_rounding_of_its_widths_ends_at_the_edge() -> Result<(), RowError>
 {
-    let mut row = Row::new(Some(Width::Share(percent(90_910))))?;
+    let mut row = Row::new(Some(Width::Share(percent(90_910))), KeyCasing::FollowsShift)?;
     for _ in 0..11 {
         row.push(Some(Key::Delete), None, None)?;
     }
@@ -83,7 +84,7 @@ fn a_row_past_the_right_edge_by_the_rounding_of_its_widths_ends_at_the_edge() ->
 
 #[test]
 fn a_row_past_the_right_edge_by_more_than_rounding_fails() -> Result<(), RowError> {
-    let mut row = Row::new(Some(share(30)))?;
+    let mut row = Row::new(Some(share(30)), KeyCasing::FollowsShift)?;
     for _ in 0..4 {
         row.push(Some(Key::Delete), None, None)?;
     }

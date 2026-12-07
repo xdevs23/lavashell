@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use super::Problem;
 use super::spec::{Width, listed_names, parse_position, parse_width};
-use super::vocabulary::{Attribute, PRESERVE_CASE};
+use super::vocabulary::{Attribute, KeyCasing, LabelFlag, Tag};
 use super::xml::missing;
 
 #[derive(Debug, Error)]
@@ -26,7 +26,7 @@ pub struct KeyAttributes {
     pub additional_more_keys: Option<String>,
     pub width: Option<Width>,
     pub x: Option<Percent>,
-    pub preserve_case: bool,
+    pub casing: KeyCasing,
 }
 
 impl KeyAttributes {
@@ -39,7 +39,7 @@ impl KeyAttributes {
                 .or_else(|| fallback.additional_more_keys.clone()),
             width: self.width.or(fallback.width),
             x: self.x.or(fallback.x),
-            preserve_case: self.preserve_case || fallback.preserve_case,
+            casing: self.casing.combined_with(fallback.casing),
         }
     }
 }
@@ -53,28 +53,40 @@ pub struct Attributes {
     parent_style: Option<String>,
 }
 
-pub fn attributes(node: Node<'_, '_>) -> Result<Attributes, Problem> {
+pub fn attributes(node: Node<'_, '_>, element: Tag) -> Result<Attributes, Problem> {
     node.attributes()
         .try_fold(Attributes::default(), |mut read, attribute| {
             let text = attribute.value();
             let value = || Some(text.to_owned());
-            match Attribute::from_name(attribute.name()) {
-                Some(Attribute::KeyboardLayout) => read.layout = value(),
-                Some(Attribute::KeyXPos) => read.key.x = Some(parse_position(text)?),
-                Some(Attribute::KeyWidth) => read.key.width = Some(parse_width(text)?),
-                Some(Attribute::KeyStyle) => read.style = value(),
-                Some(Attribute::KeySpec) => read.key.spec = value(),
-                Some(Attribute::KeyHintLabel) => read.key.hint = value(),
-                Some(Attribute::KeyLabelFlags) => {
-                    read.key.preserve_case = listed_names(text)?.contains(&PRESERVE_CASE);
-                }
-                Some(Attribute::MoreKeys) => read.key.more_keys = value(),
-                Some(Attribute::AdditionalMoreKeys) => read.key.additional_more_keys = value(),
-                Some(Attribute::StyleName) => read.style_name = value(),
-                Some(Attribute::ParentStyle) => read.parent_style = value(),
-                None => {}
+            match Attribute::of(element, attribute.name())? {
+                Attribute::KeyboardLayout => read.layout = value(),
+                Attribute::KeyXPos => read.key.x = Some(parse_position(text)?),
+                Attribute::KeyWidth => read.key.width = Some(parse_width(text)?),
+                Attribute::KeyStyle => read.style = value(),
+                Attribute::KeySpec => read.key.spec = value(),
+                Attribute::KeyHintLabel => read.key.hint = value(),
+                Attribute::KeyLabelFlags => read.key.casing = casing_of(text)?,
+                Attribute::MoreKeys => read.key.more_keys = value(),
+                Attribute::AdditionalMoreKeys => read.key.additional_more_keys = value(),
+                Attribute::StyleName => read.style_name = value(),
+                Attribute::ParentStyle => read.parent_style = value(),
+                Attribute::AltCode
+                | Attribute::BackgroundType
+                | Attribute::KeyActionFlags
+                | Attribute::KeyHintLabelVerticalAdjustment
+                | Attribute::KeyIconDisabled
+                | Attribute::VisualInsetsLeft
+                | Attribute::VisualInsetsRight => {}
             }
             Ok(read)
+        })
+}
+
+fn casing_of(flags: &str) -> Result<KeyCasing, Problem> {
+    listed_names(flags)?
+        .into_iter()
+        .try_fold(KeyCasing::FollowsShift, |casing, name| {
+            Ok(casing.combined_with(name.parse::<LabelFlag>()?.casing()?))
         })
 }
 
@@ -88,7 +100,9 @@ pub struct Styles(BTreeMap<String, Style>);
 
 impl Styles {
     pub fn define(&mut self, read: Attributes) -> Result<(), Problem> {
-        let name = read.style_name.ok_or(missing("key-style", "styleName"))?;
+        let name = read
+            .style_name
+            .ok_or(missing(Tag::KeyStyle.name(), Attribute::StyleName.name()))?;
         let style = Style {
             parent: read.parent_style,
             key: read.key,

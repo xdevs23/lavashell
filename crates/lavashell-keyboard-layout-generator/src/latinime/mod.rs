@@ -28,7 +28,7 @@ pub use subtypes::Subtype;
 use subtypes::{SubtypeError, read_subtypes};
 use texts::{TextError, TextTables, Texts};
 use values::{Values, ValuesError};
-use vocabulary::{LayoutSetElement, UnknownName};
+use vocabulary::{LayoutSetElement, UnknownName, UnsupportedLabelFlag};
 use xml::{MissingAttribute, attribute, elements, read_xml, required};
 
 #[derive(Debug, Error)]
@@ -59,6 +59,8 @@ pub enum Problem {
     Text(#[from] TextError),
     #[error(transparent)]
     Name(#[from] UnknownName),
+    #[error(transparent)]
+    LabelFlag(#[from] UnsupportedLabelFlag),
     #[error(transparent)]
     Condition(#[from] ConditionError),
     #[error(transparent)]

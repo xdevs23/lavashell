@@ -4,6 +4,7 @@ use std::iter::successors;
 
 use lavashell_keyboard_layout::{Key, Output, Rows, Typed};
 
+use super::vocabulary::{Attribute, Tag};
 use super::*;
 use crate::fixtures::{Checkout, METHOD, TEST_KEYBOARD, TEST_SET, TestError};
 
@@ -44,6 +45,21 @@ const KEYBOARD_WITH_STYLE_CYCLE: &str = r#"<Keyboard xmlns:latin="urn:latin">
     <key-style latin:styleName="second" latin:parentStyle="first" />
     <Row latin:keyWidth="10%p"><Key latin:keySpec="a" latin:keyStyle="first" /></Row>
 </Keyboard>"#;
+
+const KEYBOARD_WITH_CASE_KEPT_BY_ROW_AND_INCLUDE: &str = r#"<Keyboard xmlns:latin="urn:latin">
+    <Row latin:keyWidth="10%p" latin:keyLabelFlags="fontNormal|preserveCase">
+        <Key latin:keySpec="i" />
+    </Row>
+    <Row latin:keyWidth="10%p" latin:keyLabelFlags="fontNormal">
+        <include latin:keyboardLayout="@xml/keys_test" latin:keyLabelFlags="preserveCase" />
+        <Key latin:keySpec="i" latin:keyLabelFlags="autoXScale|hasPopupHint"
+            latin:backgroundType="functional" latin:keyActionFlags="noKeyPreview" />
+    </Row>
+</Keyboard>"#;
+
+const INCLUDED_KEYS: &str = "java/res/xml/keys_test.xml";
+
+const ONE_LETTER: &str = r#"<merge xmlns:latin="urn:latin"><Key latin:keySpec="i" /></merge>"#;
 
 const LAYOUT_SET_WITHOUT_SHIFTED_ELEMENTS: &str = r#"<KeyboardLayoutSet xmlns:latin="urn:latin">
     <Element latin:elementName="alphabet" latin:elementKeyboard="@xml/kbd_test" />
@@ -90,7 +106,10 @@ fn texts(outputs: &[Output]) -> Vec<&'static str> {
 }
 
 fn reading_failure(keyboard: &str) -> Result<ReadError, TestError> {
-    let checkout = checkout_with(keyboard)?;
+    failure_of(&checkout_with(keyboard)?)
+}
+
+fn failure_of(checkout: &Checkout) -> Result<ReadError, TestError> {
     let latinime = checkout.latinime()?;
     let subtype = latinime
         .subtypes()
@@ -215,5 +234,162 @@ fn a_key_style_inheriting_from_itself_fails() -> Result<(), TestError> {
         innermost_problem(&failure),
         Some(Problem::Style(StyleError::Cycle(_)))
     ));
+    Ok(())
+}
+
+fn key_with(attributes: &str) -> String {
+    format!(
+        r#"<Keyboard xmlns:latin="urn:latin">
+            <Row latin:keyWidth="10%p"><Key latin:keySpec="i" {attributes} /></Row>
+        </Keyboard>"#
+    )
+}
+
+#[test]
+fn a_row_or_an_include_preserving_case_keeps_the_case_of_every_key_inside_it()
+-> Result<(), TestError> {
+    let checkout = checkout_with(KEYBOARD_WITH_CASE_KEPT_BY_ROW_AND_INCLUDE)?;
+    checkout.write(INCLUDED_KEYS, ONE_LETTER)?;
+    let keyboard = checkout.first_keyboard()?;
+    assert_eq!(labels(keyboard.letters.off), ["i", "i", "i"]);
+    assert_eq!(labels(keyboard.letters.manual), ["i", "i", "İ"]);
+    Ok(())
+}
+
+#[test]
+fn a_label_flag_changing_the_hint_or_the_more_keys_of_a_key_fails_naming_the_flag()
+-> Result<(), TestError> {
+    for (flags, flag, unsupported) in [
+        (
+            "disableKeyHintLabel",
+            "disableKeyHintLabel",
+            UnsupportedLabelFlag::DisableKeyHintLabel,
+        ),
+        (
+            "preserveCase|disableAdditionalMoreKeys",
+            "disableAdditionalMoreKeys",
+            UnsupportedLabelFlag::DisableAdditionalMoreKeys,
+        ),
+    ] {
+        let failure = reading_failure(&key_with(&format!(r#"latin:keyLabelFlags="{flags}""#)))?;
+        let Some(Problem::LabelFlag(found)) = innermost_problem(&failure) else {
+            return Err(TestError::Missing("an unsupported label flag"));
+        };
+        assert_eq!(*found, unsupported, "{flags}");
+        let message = found.to_string();
+        assert!(message.contains(&format!(" {flag} ")), "{message}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_label_flag_changing_the_keys_of_an_include_fails() -> Result<(), TestError> {
+    let checkout = checkout_with(
+        r#"<Keyboard xmlns:latin="urn:latin"><Row latin:keyWidth="10%p">
+            <include latin:keyboardLayout="@xml/keys_test" latin:keyLabelFlags="disableKeyHintLabel" />
+        </Row></Keyboard>"#,
+    )?;
+    checkout.write(INCLUDED_KEYS, ONE_LETTER)?;
+    let failure = failure_of(&checkout)?;
+    assert!(matches!(
+        innermost_problem(&failure),
+        Some(Problem::LabelFlag(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn an_unknown_attribute_or_label_flag_fails() -> Result<(), TestError> {
+    let failure = reading_failure(&key_with(r#"latin:keyFlavor="sour""#))?;
+    assert!(matches!(
+        innermost_problem(&failure),
+        Some(Problem::Name(UnknownName::Attribute(name))) if name == "keyFlavor"
+    ));
+    let failure = reading_failure(&key_with(r#"latin:keyLabelFlags="fontNormal|sparkle""#))?;
+    assert!(matches!(
+        innermost_problem(&failure),
+        Some(Problem::Name(UnknownName::LabelFlag(name))) if name == "sparkle"
+    ));
+    Ok(())
+}
+
+#[test]
+fn an_attribute_on_an_element_that_does_not_take_it_fails_naming_both() -> Result<(), TestError> {
+    for (keyboard, element, attribute) in [
+        (
+            r#"<Row latin:keyWidth="10%p" latin:keySpec="i"><Key latin:keySpec="i" /></Row>"#,
+            Tag::Row,
+            Attribute::KeySpec,
+        ),
+        (
+            r#"<Row latin:keyWidth="10%p">
+                <Key latin:keySpec="i" latin:keyboardLayout="@xml/keys_test" />
+            </Row>"#,
+            Tag::Key,
+            Attribute::KeyboardLayout,
+        ),
+        (
+            r#"<Row latin:keyWidth="10%p"><Spacer latin:moreKeys="a" /></Row>"#,
+            Tag::Spacer,
+            Attribute::MoreKeys,
+        ),
+        (
+            r#"<key-style latin:styleName="wide" latin:keyWidth="20%p" />"#,
+            Tag::KeyStyle,
+            Attribute::KeyWidth,
+        ),
+        (
+            r#"<Row latin:keyWidth="10%p">
+                <include latin:keyboardLayout="@xml/keys_test" latin:keyStyle="wide" />
+            </Row>"#,
+            Tag::Include,
+            Attribute::KeyStyle,
+        ),
+    ] {
+        let failure = reading_failure(&format!(
+            r#"<Keyboard xmlns:latin="urn:latin">{keyboard}</Keyboard>"#
+        ))?;
+        let Some(Problem::Name(found)) = innermost_problem(&failure) else {
+            return Err(TestError::Missing("an unknown name"));
+        };
+        assert!(
+            matches!(
+                found,
+                UnknownName::AttributeOf { element: found_element, attribute: found_attribute }
+                    if *found_element == element && *found_attribute == attribute
+            ),
+            "{keyboard}: {found:?}"
+        );
+        assert_eq!(
+            found.to_string(),
+            format!(
+                "{} is not an attribute of <{}>",
+                attribute.name(),
+                element.name()
+            )
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_attributes_latinime_gives_each_element_are_read() -> Result<(), TestError> {
+    let checkout = checkout_with(
+        r#"<Keyboard xmlns:latin="urn:latin">
+            <key-style latin:styleName="action" latin:keySpec="i" latin:altCode="0x20"
+                latin:backgroundType="action" latin:keyActionFlags="noKeyPreview"
+                latin:keyIconDisabled="!icon/shortcut_key_disabled" />
+            <Row latin:keyWidth="10%p" latin:backgroundType="functional">
+                <include latin:keyboardLayout="@xml/keys_test" latin:keyXPos="10%p"
+                    latin:keyWidth="20%p" latin:backgroundType="functional" />
+                <Spacer latin:keyXPos="40%p" latin:keyWidth="10%p" />
+                <Key latin:keyStyle="action" latin:visualInsetsLeft="1%p"
+                    latin:visualInsetsRight="1%p" latin:keyHintLabelVerticalAdjustment="-0.1" />
+            </Row>
+        </Keyboard>"#,
+    )?;
+    checkout.write(INCLUDED_KEYS, ONE_LETTER)?;
+    let keyboard = checkout.first_keyboard()?;
+    assert_eq!(labels(keyboard.letters.off), ["i", "i"]);
     Ok(())
 }

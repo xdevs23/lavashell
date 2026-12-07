@@ -1843,6 +1843,7 @@
           "icu_normalizer",
           "icu_provider",
           "lavashell-build-script",
+          "lavashell-enum-values",
           "lavashell-keyboard-layout",
           "proc-macro2",
           "quote",

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::str::FromStr;
 
+use lavashell_enum_values::enum_with_values;
 use lavashell_keyboard_layout::{Key, Page};
 use thiserror::Error;
 
@@ -10,6 +11,12 @@ pub enum UnknownName {
     Element(String),
     #[error("the keyboard cannot evaluate the condition {0}")]
     Condition(String),
+    #[error("{0} is not an attribute of a keyboard element")]
+    Attribute(String),
+    #[error("{} is not an attribute of <{}>", .attribute.name(), .element.name())]
+    AttributeOf { element: Tag, attribute: Attribute },
+    #[error("{0} is not a label flag of a key")]
+    LabelFlag(String),
     #[error("the key code {0} does not match a key of the keyboard")]
     Code(String),
 }
@@ -61,75 +68,253 @@ impl LayoutSetElement {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tag {
-    Keyboard,
-    Merge,
-    Include,
-    Row,
-    Key,
-    Spacer,
-    Switch,
-    Case,
-    Default,
-    KeyStyle,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Tag {
+        Keyboard,
+        Merge,
+        Include,
+        Row,
+        Key,
+        Spacer,
+        Switch,
+        Case,
+        Default,
+        KeyStyle,
+    }
+
+    const ALL;
+}
+
+impl Tag {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Keyboard => "Keyboard",
+            Self::Merge => "merge",
+            Self::Include => "include",
+            Self::Row => "Row",
+            Self::Key => "Key",
+            Self::Spacer => "Spacer",
+            Self::Switch => "switch",
+            Self::Case => "case",
+            Self::Default => "default",
+            Self::KeyStyle => "key-style",
+        }
+    }
+
+    pub fn allows(self, attribute: Attribute) -> bool {
+        use Attribute::{
+            AdditionalMoreKeys, AltCode, BackgroundType, KeyActionFlags, KeyHintLabel,
+            KeyHintLabelVerticalAdjustment, KeyIconDisabled, KeyLabelFlags, KeySpec, KeyStyle,
+            KeyWidth, KeyXPos, KeyboardLayout, MoreKeys, ParentStyle, StyleName, VisualInsetsLeft,
+            VisualInsetsRight,
+        };
+        match self {
+            Self::Key => matches!(
+                attribute,
+                KeyXPos
+                    | KeyWidth
+                    | KeyStyle
+                    | KeySpec
+                    | KeyHintLabel
+                    | KeyLabelFlags
+                    | MoreKeys
+                    | AdditionalMoreKeys
+                    | AltCode
+                    | BackgroundType
+                    | KeyActionFlags
+                    | KeyHintLabelVerticalAdjustment
+                    | KeyIconDisabled
+                    | VisualInsetsLeft
+                    | VisualInsetsRight
+            ),
+            Self::KeyStyle => matches!(
+                attribute,
+                StyleName
+                    | ParentStyle
+                    | KeySpec
+                    | KeyHintLabel
+                    | KeyLabelFlags
+                    | MoreKeys
+                    | AdditionalMoreKeys
+                    | AltCode
+                    | BackgroundType
+                    | KeyActionFlags
+                    | KeyIconDisabled
+            ),
+            Self::Row => matches!(attribute, KeyWidth | KeyLabelFlags | BackgroundType),
+            Self::Include => matches!(
+                attribute,
+                KeyboardLayout | KeyXPos | KeyWidth | KeyLabelFlags | BackgroundType
+            ),
+            Self::Spacer => matches!(attribute, KeyXPos | KeyWidth),
+            Self::Keyboard | Self::Merge | Self::Switch | Self::Case | Self::Default => false,
+        }
+    }
 }
 
 impl FromStr for Tag {
     type Err = UnknownName;
 
     fn from_str(name: &str) -> Result<Self, UnknownName> {
-        Ok(match name {
-            "Keyboard" => Self::Keyboard,
-            "merge" => Self::Merge,
-            "include" => Self::Include,
-            "Row" => Self::Row,
-            "Key" => Self::Key,
-            "Spacer" => Self::Spacer,
-            "switch" => Self::Switch,
-            "case" => Self::Case,
-            "default" => Self::Default,
-            "key-style" => Self::KeyStyle,
-            other => return Err(UnknownName::Element(other.to_owned())),
-        })
+        (Self::ALL.into_iter())
+            .find(|tag| tag.name() == name)
+            .ok_or_else(|| UnknownName::Element(name.to_owned()))
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Attribute {
-    KeyboardLayout,
-    KeyXPos,
-    KeyWidth,
-    KeyStyle,
-    KeySpec,
-    KeyHintLabel,
-    KeyLabelFlags,
-    MoreKeys,
-    AdditionalMoreKeys,
-    StyleName,
-    ParentStyle,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Attribute {
+        KeyboardLayout,
+        KeyXPos,
+        KeyWidth,
+        KeyStyle,
+        KeySpec,
+        KeyHintLabel,
+        KeyLabelFlags,
+        MoreKeys,
+        AdditionalMoreKeys,
+        StyleName,
+        ParentStyle,
+        AltCode,
+        BackgroundType,
+        KeyActionFlags,
+        KeyHintLabelVerticalAdjustment,
+        KeyIconDisabled,
+        VisualInsetsLeft,
+        VisualInsetsRight,
+    }
+
+    const ALL;
 }
 
 impl Attribute {
-    pub fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "keyboardLayout" => Self::KeyboardLayout,
-            "keyXPos" => Self::KeyXPos,
-            "keyWidth" => Self::KeyWidth,
-            "keyStyle" => Self::KeyStyle,
-            "keySpec" => Self::KeySpec,
-            "keyHintLabel" => Self::KeyHintLabel,
-            "keyLabelFlags" => Self::KeyLabelFlags,
-            "moreKeys" => Self::MoreKeys,
-            "additionalMoreKeys" => Self::AdditionalMoreKeys,
-            "styleName" => Self::StyleName,
-            "parentStyle" => Self::ParentStyle,
-            _ => return None,
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::KeyboardLayout => "keyboardLayout",
+            Self::KeyXPos => "keyXPos",
+            Self::KeyWidth => "keyWidth",
+            Self::KeyStyle => "keyStyle",
+            Self::KeySpec => "keySpec",
+            Self::KeyHintLabel => "keyHintLabel",
+            Self::KeyLabelFlags => "keyLabelFlags",
+            Self::MoreKeys => "moreKeys",
+            Self::AdditionalMoreKeys => "additionalMoreKeys",
+            Self::StyleName => "styleName",
+            Self::ParentStyle => "parentStyle",
+            Self::AltCode => "altCode",
+            Self::BackgroundType => "backgroundType",
+            Self::KeyActionFlags => "keyActionFlags",
+            Self::KeyHintLabelVerticalAdjustment => "keyHintLabelVerticalAdjustment",
+            Self::KeyIconDisabled => "keyIconDisabled",
+            Self::VisualInsetsLeft => "visualInsetsLeft",
+            Self::VisualInsetsRight => "visualInsetsRight",
+        }
+    }
+
+    pub fn of(element: Tag, name: &str) -> Result<Self, UnknownName> {
+        let attribute = name.parse::<Self>()?;
+        if element.allows(attribute) {
+            Ok(attribute)
+        } else {
+            Err(UnknownName::AttributeOf { element, attribute })
+        }
+    }
+}
+
+impl FromStr for Attribute {
+    type Err = UnknownName;
+
+    fn from_str(name: &str) -> Result<Self, UnknownName> {
+        (Self::ALL.into_iter())
+            .find(|attribute| attribute.name() == name)
+            .ok_or_else(|| UnknownName::Attribute(name.to_owned()))
+    }
+}
+
+const DISABLE_KEY_HINT_LABEL: &str = "disableKeyHintLabel";
+
+const DISABLE_ADDITIONAL_MORE_KEYS: &str = "disableAdditionalMoreKeys";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum UnsupportedLabelFlag {
+    #[error(
+        "the label flag {DISABLE_KEY_HINT_LABEL} removes the hint of a key, which the generator does not support"
+    )]
+    DisableKeyHintLabel,
+    #[error(
+        "the label flag {DISABLE_ADDITIONAL_MORE_KEYS} removes the additional more keys of a key, which the generator does not support"
+    )]
+    DisableAdditionalMoreKeys,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelFlag {
+    PreserveCase,
+    Unsupported(UnsupportedLabelFlag),
+    DecidedByKeyboard,
+}
+
+impl FromStr for LabelFlag {
+    type Err = UnknownName;
+
+    fn from_str(name: &str) -> Result<Self, UnknownName> {
+        Ok(match name {
+            "preserveCase" => Self::PreserveCase,
+            DISABLE_KEY_HINT_LABEL => Self::Unsupported(UnsupportedLabelFlag::DisableKeyHintLabel),
+            DISABLE_ADDITIONAL_MORE_KEYS => {
+                Self::Unsupported(UnsupportedLabelFlag::DisableAdditionalMoreKeys)
+            }
+            "alignHintLabelToBottom"
+            | "alignIconToBottom"
+            | "alignLabelOffCenter"
+            | "fontNormal"
+            | "fontMonoSpace"
+            | "fontDefault"
+            | "followKeyLargeLetterRatio"
+            | "followKeyLetterRatio"
+            | "followKeyLabelRatio"
+            | "followKeyHintLabelRatio"
+            | "hasPopupHint"
+            | "hasShiftedLetterHint"
+            | "hasHintLabel"
+            | "autoXScale"
+            | "autoScale"
+            | "shiftedLetterActivated"
+            | "fromCustomActionLabel"
+            | "followFunctionalTextColor"
+            | "keepBackgroundAspectRatio" => Self::DecidedByKeyboard,
+            other => return Err(UnknownName::LabelFlag(other.to_owned())),
         })
     }
 }
 
-pub const PRESERVE_CASE: &str = "preserveCase";
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeyCasing {
+    #[default]
+    FollowsShift,
+    Preserved,
+}
+
+impl KeyCasing {
+    pub fn combined_with(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::FollowsShift, Self::FollowsShift) => Self::FollowsShift,
+            (Self::Preserved, _) | (_, Self::Preserved) => Self::Preserved,
+        }
+    }
+}
+
+impl LabelFlag {
+    pub fn casing(self) -> Result<KeyCasing, UnsupportedLabelFlag> {
+        match self {
+            Self::PreserveCase => Ok(KeyCasing::Preserved),
+            Self::DecidedByKeyboard => Ok(KeyCasing::FollowsShift),
+            Self::Unsupported(unsupported) => Err(unsupported),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Condition {

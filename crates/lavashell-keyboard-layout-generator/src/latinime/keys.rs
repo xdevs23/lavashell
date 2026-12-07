@@ -11,7 +11,7 @@ use super::spec::{
 };
 use super::styles::KeyAttributes;
 use super::texts::Texts;
-use super::vocabulary::Code;
+use super::vocabulary::{Code, KeyCasing};
 use crate::abbreviations::Abbreviations;
 use crate::casing::titlecased;
 
@@ -42,7 +42,9 @@ impl KeyReader<'_> {
     pub fn key(&self, read: &KeyAttributes) -> Result<Key, Problem> {
         let spec = read.spec.as_deref().ok_or(KeyError::NoSpec)?;
         let spec = parse_key_spec(&self.texts.resolve(spec)?)?;
-        let upcase = self.upcase_for.filter(|_| !read.preserve_case);
+        let upcase = self
+            .upcase_for
+            .filter(|_| read.casing == KeyCasing::FollowsShift);
         let written = |text: String| {
             let cased = match upcase {
                 Some(locale) => titlecased(&text, locale),

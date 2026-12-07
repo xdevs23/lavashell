@@ -5,6 +5,7 @@ use lavashell_keyboard_layout::{Key, Percent, Slot};
 use thiserror::Error;
 
 use super::spec::Width;
+use super::vocabulary::KeyCasing;
 
 const WRITTEN_WIDTH_ROUNDING: Percent = Percent::from_ten_thousandths(5);
 
@@ -20,24 +21,46 @@ pub enum RowError {
     TooWide { end: Percent },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KeyDefaults {
+    width: Width,
+    casing: KeyCasing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IncludeDepth(usize);
+
 pub struct Row {
     end: Percent,
-    widths: Vec<Width>,
+    defaults: KeyDefaults,
+    includes: Vec<KeyDefaults>,
     slots: Vec<Slot>,
 }
 
 impl Row {
-    pub fn new(width: Option<Width>) -> Result<Self, RowError> {
+    pub fn new(width: Option<Width>, casing: KeyCasing) -> Result<Self, RowError> {
         Ok(Self {
             end: Percent::ZERO,
-            widths: vec![width.ok_or(RowError::NoWidth)?],
+            defaults: KeyDefaults {
+                width: width.ok_or(RowError::NoWidth)?,
+                casing,
+            },
+            includes: Vec::new(),
             slots: Vec::new(),
         })
     }
 
-    fn place(&mut self, x: Option<Percent>) -> Result<Percent, RowError> {
+    fn key_defaults(&self) -> KeyDefaults {
+        self.includes.last().copied().unwrap_or(self.defaults)
+    }
+
+    pub fn casing(&self) -> KeyCasing {
+        self.key_defaults().casing
+    }
+
+    fn place(&mut self, x: Option<Percent>) -> Result<(), RowError> {
         let Some(x) = x else {
-            return Ok(self.end);
+            return Ok(());
         };
         let x = if x.is_negative() {
             (Percent::WHOLE + x).max(self.end)
@@ -53,11 +76,11 @@ impl Row {
             }),
         }
         self.end = x;
-        Ok(x)
+        Ok(())
     }
 
-    fn width_for(&self, own: Option<Width>) -> Result<Width, RowError> {
-        own.or(self.widths.last().copied()).ok_or(RowError::NoWidth)
+    fn width_for(&self, own: Option<Width>) -> Width {
+        own.unwrap_or(self.key_defaults().width)
     }
 
     pub fn push(
@@ -66,8 +89,9 @@ impl Row {
         x: Option<Percent>,
         width: Option<Width>,
     ) -> Result<(), RowError> {
-        let x = self.place(x)?;
-        let span = match self.width_for(width)? {
+        self.place(x)?;
+        let x = self.end;
+        let span = match self.width_for(width) {
             Width::Share(width) => width,
             Width::FillRight => Percent::WHOLE - x,
         };
@@ -83,15 +107,20 @@ impl Row {
         &mut self,
         x: Option<Percent>,
         width: Option<Width>,
-    ) -> Result<(), RowError> {
-        let _start = self.place(x)?;
-        let width = self.width_for(width)?;
-        self.widths.push(width);
-        Ok(())
+        casing: KeyCasing,
+    ) -> Result<IncludeDepth, RowError> {
+        self.place(x)?;
+        let entered = IncludeDepth(self.includes.len());
+        let defaults = KeyDefaults {
+            width: self.width_for(width),
+            casing: casing.combined_with(self.casing()),
+        };
+        self.includes.push(defaults);
+        Ok(entered)
     }
 
-    pub fn leave_include(&mut self) {
-        let _included_width = self.widths.pop();
+    pub fn leave_include(&mut self, entered: IncludeDepth) {
+        self.includes.truncate(entered.0);
     }
 
     pub fn finish(mut self) -> Result<Vec<Slot>, RowError> {
