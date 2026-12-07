@@ -129,11 +129,24 @@ const DISPATCHES: &[Dispatch] = &[
     },
     Dispatch {
         included: |features| !features.contains(Fields),
-        signature: "fn fields_over_pixel(shape: vec4<u32>, origin: vec2<f32>, domain: vec4<f32>) \
-                    -> FieldsOverPixel",
+        signature: "fn fields_over_pixel(regions: Regions, domain: vec4<f32>) -> FieldsOverPixel",
         prologue: &[],
         arms: &[],
         fallback: "return FieldsOverPixel(domain, 1.0);",
+    },
+    Dispatch {
+        included: |features| features.contains(Fields) && !features.contains(Clips),
+        signature: "fn outline_clip_count(clips: vec4<u32>) -> u32",
+        prologue: &[],
+        arms: &[],
+        fallback: "return 0u;",
+    },
+    Dispatch {
+        included: |features| features.contains(Fields) && !features.contains(Clips),
+        signature: "fn outline_clip_entry(clips: vec4<u32>, index: u32) -> vec4<u32>",
+        prologue: &[],
+        arms: &[],
+        fallback: "return vec4<u32>(0u);",
     },
     Dispatch {
         included: |features| features.contains(Fields),
@@ -243,14 +256,21 @@ const DISPATCHES: &[Dispatch] = &[
         included: |features| features.contains(Clips),
         signature: "fn outline_clip(clips: vec4<u32>, index: u32, origin: vec2<f32>) -> Region",
         prologue: &[
-            "let entry = frame_words[clips.w + 1u + index];",
+            "let entry = outline_clip_entry(clips, index);",
             "let outside = entry.z == CLIP_OUTSIDE;",
         ],
-        arms: &[Arm {
-            needs: &[Paths],
-            guard: "entry.x == CLIP_OUTLINE_PATH",
-            body: "return path_region(entry.y, outside, entry.w, origin);",
-        }],
+        arms: &[
+            Arm {
+                needs: &[Paths],
+                guard: "entry.x == CLIP_OUTLINE_PATH",
+                body: "return path_region(entry.y, outside, entry.w, origin);",
+            },
+            Arm {
+                needs: &[Fields],
+                guard: "entry.x == CLIP_OUTLINE_FIELD",
+                body: "return field_region(entry.y, outside, origin);",
+            },
+        ],
         fallback: "return convex_region(entry.y, outside, origin);",
     },
     Dispatch {

@@ -77,6 +77,7 @@ enum_with_values! {
     pub(crate) enum ClipOutlineKind {
         RoundedRect,
         Path,
+        Field,
     }
 
     const ALL;
@@ -407,6 +408,7 @@ impl ShaderCode for ClipOutlineKind {
         match self {
             Self::RoundedRect => 0,
             Self::Path => 1,
+            Self::Field => 2,
         }
     }
 }

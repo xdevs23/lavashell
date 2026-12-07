@@ -198,17 +198,21 @@ impl PixelCoverage {
             });
             regions.extend(convex);
             for clip in shapes.outline_clips(stack) {
-                let region = match clip.outline() {
-                    ClipOutline::RoundedRect(shape) => {
-                        CoverageRegion::convex(shapes.shape(*shape), clip.side())
+                let side = clip.side();
+                match clip.outline() {
+                    ClipOutline::RoundedRect(shape) => regions.push(
+                        CoverageRegion::convex(shapes.shape(*shape), side).moved_to_local(to_local),
+                    ),
+                    ClipOutline::Path(path) => {
+                        regions.push(CoverageRegion::path(path, side).moved_to_local(to_local));
                     }
-                    ClipOutline::Path(path) => CoverageRegion::path(path, clip.side()),
-                };
-                regions.push(region.moved_to_local(to_local));
+                    ClipOutline::Field(field) => {
+                        fields.push(FieldRegion::new(field, side, to_local, shapes));
+                    }
+                }
             }
         }
         bounds.extend(regions.iter().filter_map(CoverageRegion::inside_bounds));
-        fields.shrink_to_fit();
         Self {
             local_from_device,
             bounds,

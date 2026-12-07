@@ -5,9 +5,9 @@ use super::{
     with_test_device,
 };
 use lavashell_draw::{
-    AffineTransform, ContourField, DrawError, FieldArea, FieldBand, FieldMember, FiniteScalar,
-    FrameSession, LeafDraft, NonNegativeScalar, Paint, PixelExtent, RoundedBox, UnionField,
-    VectorPoint, WorkingImage,
+    AffineTransform, Clip, ClipShape, ClipSide, ContourField, DrawError, FieldArea, FieldBand,
+    FieldMember, FiniteScalar, FrameSession, Group, LeafDraft, NonNegativeScalar, Paint,
+    PixelExtent, RoundedBox, UnionField, UnitInterval, VectorPoint, WorkingImage,
 };
 use std::sync::Arc;
 
@@ -196,5 +196,78 @@ fn vulkan_fills_a_lone_member_exactly_like_its_rounded_rect() -> Result<(), Vulk
         });
     })?;
     assert_eq!(by_field, by_rect);
+    Ok(())
+}
+
+fn field_clip(field: &Arc<UnionField>, side: ClipSide) -> Clip {
+    Clip {
+        shape: ClipShape::Field(Arc::clone(field)),
+        side,
+    }
+}
+
+#[test]
+fn vulkan_matches_reference_inside_and_outside_union_clips() -> Result<(), VulkanTestFailure> {
+    let field = fused_cards()?;
+    let card = rounded([2.5, 3.25, 58.75, 50.5], 5.0)?;
+    let turn = AffineTransform::translation(6.0, -3.0)?.concat(AffineTransform::rotation(0.25)?)?;
+    let half = Group::with_opacity(UnitInterval::new(0.5)?);
+    for side in ClipSide::ALL {
+        parity_of(
+            &format!("{side:?} union clip"),
+            PixelExtent::new(64, 56)?,
+            |leaf| {
+                leaf.clipped(field_clip(&field, side), |clipped| {
+                    clipped.fill_rounded_rect(card, solid(240, 190, 90, 230));
+                });
+            },
+        )?;
+        parity_of(
+            &format!("turned {side:?} union clip"),
+            PixelExtent::new(64, 56)?,
+            |leaf| {
+                leaf.transformed(turn, |turned| {
+                    turned.clipped(field_clip(&field, side), |clipped| {
+                        clipped.fill_rounded_rect(card, solid(90, 180, 240, 255));
+                        clipped.grouped(half.clone(), |group| {
+                            group.fill_rounded_rect(card, solid(240, 90, 60, 255));
+                        });
+                    });
+                });
+            },
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn vulkan_matches_reference_inside_nested_union_clips() -> Result<(), VulkanTestFailure> {
+    let cards = fused_cards()?;
+    let pills = union_of(
+        member([0.0, 14.0, 34.0, 26.0], 6.0)?,
+        vec![member([36.5, 18.0, 64.0, 30.0], 6.0)?],
+        5.0,
+    )?;
+    let card = rounded([1.5, 2.25, 62.5, 54.75], 3.0)?;
+    let band = between(-1.5, 1.5)?;
+    for (outer, inner) in [
+        (ClipSide::Inside, ClipSide::Inside),
+        (ClipSide::Inside, ClipSide::Outside),
+        (ClipSide::Outside, ClipSide::Inside),
+    ] {
+        let fill = Arc::clone(&pills);
+        parity_of(
+            &format!("{outer:?} {inner:?} nested"),
+            PixelExtent::new(64, 56)?,
+            |leaf| {
+                leaf.clipped(field_clip(&cards, outer), |clipped| {
+                    clipped.clipped(field_clip(&pills, inner), |nested| {
+                        nested.fill_rounded_rect(card, solid(240, 120, 90, 255));
+                    });
+                    clipped.fill_field(fill, band, solid(90, 220, 140, 200));
+                });
+            },
+        )?;
+    }
     Ok(())
 }

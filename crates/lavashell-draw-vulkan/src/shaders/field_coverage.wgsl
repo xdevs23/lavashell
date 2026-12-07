@@ -184,16 +184,43 @@ fn field_share(field: u32, leaf: vec4<u32>, origin: vec2<f32>) -> f32 {
     return below_outer;
 }
 
-fn fields_over_pixel(shape: vec4<u32>, origin: vec2<f32>, domain: vec4<f32>) -> FieldsOverPixel {
+struct CoveringField {
+    present: bool,
+    at: u32,
+    outside: bool,
+    origin: vec2<f32>,
+};
+
+fn covering_field(regions: Regions, inner_clips: u32, index: u32) -> CoveringField {
+    if (index == 0u) {
+        return CoveringField(regions.shape.x == SHAPE_FIELD, regions.shape.y, false, regions.origin);
+    }
+    let around = index > inner_clips;
+    let clips = select(regions.clips, regions.placement_clips, around);
+    let entry = outline_clip_entry(clips, index - 1u - select(0u, inner_clips, around));
+    let origin = select(regions.origin, regions.device_origin, around);
+    return CoveringField(entry.x == CLIP_OUTLINE_FIELD, entry.y, entry.z == CLIP_OUTSIDE, origin);
+}
+
+fn fields_over_pixel(regions: Regions, domain: vec4<f32>) -> FieldsOverPixel {
     var over = FieldsOverPixel(domain, 1.0);
-    if (shape.x == SHAPE_FIELD) {
-        let pixel = field_pixel(shape.y, origin);
-        if (pixel.kind == FIELD_PIXEL_CLEAR) {
-            over.density = 0.0;
-        }
-        if (pixel.kind == FIELD_PIXEL_BLENDED) {
-            over.density = field_share(shape.y, pixel.leaf, origin);
-            over.domain = intersect_rects(domain, frame_floats_at(shape.y + 7u) - vec4<f32>(origin, origin));
+    let inner_clips = outline_clip_count(regions.clips);
+    let count = 1u + inner_clips + outline_clip_count(regions.placement_clips);
+    for (var index = 0u; index < count && over.density > 0.0; index++) {
+        let field = covering_field(regions, inner_clips, index);
+        if (field.present) {
+            let pixel = field_pixel(field.at, field.origin);
+            if (pixel.kind == FIELD_PIXEL_CLEAR && !field.outside) {
+                over.density = 0.0;
+            }
+            if (pixel.kind == FIELD_PIXEL_BLENDED) {
+                let share = field_share(field.at, pixel.leaf, field.origin);
+                over.density *= select(share, 1.0 - share, field.outside);
+                if (!field.outside) {
+                    let bounds = frame_floats_at(field.at + 7u) - vec4<f32>(field.origin, field.origin);
+                    over.domain = intersect_rects(over.domain, bounds);
+                }
+            }
         }
     }
     return over;

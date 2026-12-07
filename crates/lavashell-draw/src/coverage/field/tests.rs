@@ -160,16 +160,20 @@ fn a_lone_member_fills_exactly_like_its_rounded_rect() -> Result<(), FieldCovera
     Ok(())
 }
 
-#[test]
-fn inside_and_outside_shares_of_a_blend_make_a_whole_pixel() -> Result<(), FieldCoverageTestFailure>
-{
+fn fused_pair() -> Result<UnionField, DrawError> {
     let left = RoundedBox::of(&rounded_rect([0.0, 0.0, 14.0, 14.0], 4.0)?)?;
     let right = RoundedBox::of(&rounded_rect([16.0, 3.0, 30.0, 17.0], 4.0)?)?;
-    let field = UnionField::new(
+    UnionField::new(
         FieldMember::Rounded(left),
         vec![FieldMember::Rounded(right)],
         NonNegativeScalar::new(3.0)?,
-    )?;
+    )
+}
+
+#[test]
+fn inside_and_outside_shares_of_a_blend_make_a_whole_pixel() -> Result<(), FieldCoverageTestFailure>
+{
+    let field = fused_pair()?;
     let mut shapes = ShapeArena::default();
     let transform = AffineTransform::rotation(0.2)?;
     let shape = lowered(&field, FieldArea::INSIDE, transform, &mut shapes)?;
@@ -185,5 +189,58 @@ fn inside_and_outside_shares_of_a_blend_make_a_whole_pixel() -> Result<(), Field
         }
     }
     assert!(partial > 0);
+    Ok(())
+}
+
+#[test]
+fn a_rect_clipped_inside_and_outside_a_field_adds_up_to_the_unclipped_rect()
+-> Result<(), FieldCoverageTestFailure> {
+    let field = fused_pair()?;
+    let transform =
+        AffineTransform::translation(4.0, 6.0)?.concat(AffineTransform::rotation(0.2)?)?;
+    let card = RoundedRectShape::new(rounded_rect([2.5, 1.25, 30.75, 22.5], 3.0)?, transform)?;
+    let coverage = |side: Option<ClipSide>| -> Result<_, FieldCoverageTestFailure> {
+        let mut shapes = ShapeArena::default();
+        let clip = match side {
+            Some(side) => {
+                let shape = lowered(&field, FieldArea::INSIDE, transform, &mut shapes)?;
+                Some(
+                    shapes
+                        .clip_by_field(None, shape, side)
+                        .ok_or(FieldCoverageTestFailure::NothingReached)?,
+                )
+            }
+            None => None,
+        };
+        let coverage = PixelCoverage::new(
+            vec![CoverageRegion::convex(&card, ClipSide::Inside)],
+            None,
+            None,
+            clip,
+            Placement::ROOT,
+            &shapes,
+        );
+        Ok((0..40)
+            .flat_map(|y| {
+                let row = coverage.row(y);
+                (0..44).map(move |x| row.at(x))
+            })
+            .collect::<Vec<_>>())
+    };
+    let (inside, outside, whole) = (
+        coverage(Some(ClipSide::Inside))?,
+        coverage(Some(ClipSide::Outside))?,
+        coverage(None)?,
+    );
+    let cut = (inside.iter().zip(&outside))
+        .filter(|(inside, outside)| **inside > 0.0 && **outside > 0.0)
+        .count();
+    assert!(cut > 0);
+    for ((inside, outside), whole) in inside.iter().zip(&outside).zip(&whole) {
+        assert!(
+            (inside + outside - whole).abs() < 1e-12,
+            "{inside} + {outside} != {whole}"
+        );
+    }
     Ok(())
 }

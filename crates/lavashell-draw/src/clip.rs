@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
+use crate::field::{FieldArea, UnionField};
 use crate::geometry::{AffineTransform, PixelRect, RoundedRect};
 use crate::path::{FillRule, PathData};
 use crate::primitive::{LoweringScope, PathCache};
 use crate::scene::DrawnArea;
-use crate::shape::{PathShape, RoundedRectShape, ShapeArena};
+use crate::shape::{FieldShape, PathShape, RoundedRectShape, ShapeArena};
 use lavashell_enum_values::enum_with_values;
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ pub enum ClipShape {
     Rect(PixelRect),
     RoundedRect(RoundedRect),
     Path { path: Arc<PathData>, rule: FillRule },
+    Field(Arc<UnionField>),
 }
 
 enum_with_values! {
@@ -65,6 +67,9 @@ impl Clip {
             (ClipSide::Inside, ClipShape::Path { path, .. }) => {
                 path.bounds_under(transform).map(DrawnArea::Within)
             }
+            (ClipSide::Inside, ClipShape::Field(field)) => transform
+                .transform_rect_bounds(field.extent())
+                .map(DrawnArea::Within),
         }
     }
 }
@@ -92,6 +97,12 @@ impl LoweringScope {
             ClipShape::Path { path, rule } => {
                 match PathShape::of_segments(paths.segments(path, transform)?, *rule)? {
                     Some(path) => shapes.clip_by_path(self.clip, path, side),
+                    None => return Ok(self.clipped_by_nothing(side)),
+                }
+            }
+            ClipShape::Field(field) => {
+                match FieldShape::lowered(field, FieldArea::INSIDE, transform, shapes)? {
+                    Some(field) => shapes.clip_by_field(self.clip, field, side),
                     None => return Ok(self.clipped_by_nothing(side)),
                 }
             }

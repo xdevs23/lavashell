@@ -8,8 +8,8 @@ use crate::records::{
 use crate::shader_codes::{ClipOutlineKind, ShaderCode, ShapeKind};
 use crate::shader_groups::ShaderFeature;
 use lavashell_draw::{
-    ClipOutline, ClipStack, ConvexOutline, DrawError, FlatSegment, OutlineEdge, OutlinePiece,
-    PathShape, PixelRect, Placement, RoundedRectShape, ShapeId,
+    ClipOutline, ClipSide, ClipStack, ConvexOutline, DrawError, FlatSegment, OutlineEdge,
+    OutlinePiece, PathShape, PixelRect, Placement, RoundedRectShape, ShapeId,
 };
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -251,6 +251,15 @@ impl Packing<'_> {
                             side,
                             path.rule().code(),
                         ]
+                    }
+                    ClipOutline::Field(field) => {
+                        let queried = match clip.side() {
+                            ClipSide::Inside => field.bounds(),
+                            ClipSide::Outside => field.reached(),
+                        };
+                        let packed = self.field(field, queried)?;
+                        needs = needs.and(packed.needs);
+                        [ClipOutlineKind::Field.code(), packed.at, side, 0]
                     }
                 })
             })

@@ -431,7 +431,8 @@ impl VariantInputs {
                 path: Arc::clone(&self.path),
                 rule: FillRule::EvenOdd,
             }),
-            ClipShape::Path { .. } => None,
+            ClipShape::Path { .. } => Some(ClipShape::Field(Arc::clone(&self.field))),
+            ClipShape::Field(_) => None,
         };
         let first = ClipShape::Rect(rect(10.0, 12.0, 30.0, 26.0)?);
         let card = self.card;

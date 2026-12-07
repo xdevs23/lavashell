@@ -266,6 +266,7 @@ pub struct ShapeId(usize);
 pub enum ClipOutline {
     RoundedRect(ShapeId),
     Path(PathShape),
+    Field(FieldShape),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -397,6 +398,20 @@ impl ShapeArena {
             ClipSide::Outside => None,
         };
         let outline = ClipOutline::Path(path);
+        self.nest(outer, bounds, None, Some(OutlineClip { outline, side }))
+    }
+
+    pub(crate) fn clip_by_field(
+        &mut self,
+        outer: Option<ClipStack>,
+        field: FieldShape,
+        side: ClipSide,
+    ) -> Option<ClipStack> {
+        let bounds = match side {
+            ClipSide::Inside => Some(field.bounds().covered_pixels()),
+            ClipSide::Outside => None,
+        };
+        let outline = ClipOutline::Field(field);
         self.nest(outer, bounds, None, Some(OutlineClip { outline, side }))
     }
 
