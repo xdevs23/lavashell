@@ -10,7 +10,7 @@ use crate::input_method::{
 };
 use crate::keyboard::Key;
 use crate::scene::Transform;
-use crate::ui::{FieldContent, Lines, NodeId, NodeKind};
+use crate::ui::{FieldContent, InputKind, Lines, NodeId, NodeKind};
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -212,7 +212,7 @@ impl View {
         let node = &self.nodes[index];
         (node.typed_text_action.is_some()
             && !matches!(node.kind, NodeKind::TextInput { .. })
-            && !self.input_disabled(index)
+            && self.reaches(index, InputKind::Text)
             && self.routing.hits.iter().any(|hit| hit.id == id))
         .then_some(index)
     }
@@ -221,8 +221,9 @@ impl View {
         let id = self.routing.selection_target()?;
         let index = index_of(&self.nodes, id)?;
         (matches!(self.nodes[index].kind, NodeKind::TextInput { .. })
-            && !self.accessibility_semantics(index).state.form.read_only)
-            .then_some(index)
+            && !self.accessibility_semantics(index).state.form.read_only
+            && self.reaches(index, InputKind::Text))
+        .then_some(index)
     }
 
     pub(super) fn focused_hints(&self) -> Option<TextHints> {

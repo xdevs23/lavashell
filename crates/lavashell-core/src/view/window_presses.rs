@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::component::index_of;
 use super::gestures::euclidean_distance;
-use super::{InputTime, View};
+use super::{InputEvent, InputTime, View};
 use crate::geometry::Point;
 use crate::platform::{DOUBLE_PRESS, SLOP};
-use crate::ui::PointerButton;
+use crate::ui::{InputKind, PointerButton};
 use crate::units::Dp;
 use crate::window::{DragRegionAction, DragRegionPress, WINDOW, WindowRegion, WindowRegionPress};
 use std::time::Duration;
@@ -83,6 +84,13 @@ pub fn press_window_region(
     let action = counted
         .and_then(|press| view.root_values.value(press.control()).get())
         .and_then(|control| control.pressed_on_drag_region(window, at));
+    let grab = (button == PointerButton::Primary)
+        .then(|| view.routing.window_grab_at(at, window))
+        .flatten();
+    if (action.is_some() || grab.is_some()) && view.intercepts_window_region_press(at, button) {
+        view.routing.drag_region_presses.forget();
+        return Some(WindowRegionPress::Intercepted);
+    }
     let pressed = match action {
         Some(DragRegionAction::Grab(grab)) => Some(WindowRegionPress::Grab(grab)),
         Some(DragRegionAction::Request(request)) => {
@@ -90,12 +98,7 @@ pub fn press_window_region(
         }
         None => None,
     };
-    pressed.or_else(|| {
-        (button == PointerButton::Primary)
-            .then(|| view.routing.window_grab_at(at, window))
-            .flatten()
-            .map(WindowRegionPress::Grab)
-    })
+    pressed.or_else(|| grab.map(WindowRegionPress::Grab))
 }
 
 impl View {
@@ -104,6 +107,15 @@ impl View {
         if unpaired.is_some_and(|first| !self.double_press_reach().reaches(first.at, at)) {
             self.routing.drag_region_presses.forget();
         }
+    }
+
+    fn intercepts_window_region_press(&mut self, at: Point, button: PointerButton) -> bool {
+        let region = (self.routing.window_regions_at(at).next()).map(|(region, _)| region.id);
+        let Some(index) = region.and_then(|id| index_of(&self.nodes, id)) else {
+            return false;
+        };
+        InputEvent::pressed_by(button, at)
+            .is_some_and(|input| self.intercepts_on_the_way_to(index, &input, InputKind::Pointer))
     }
 
     fn drag_region_is_topmost_at(&self, at: Point) -> bool {

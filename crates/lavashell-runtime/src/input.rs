@@ -64,8 +64,8 @@ impl RoutedInput {
                     let request = begin_window_grab(surface, press, grab);
                     Some(PlatformRequest::WindowControl(request))
                 }
-                Some(WindowRegionPress::Requested) => None,
-                None => (pressed_input(button, at)).and_then(|input| {
+                Some(WindowRegionPress::Requested | WindowRegionPress::Intercepted) => None,
+                None => (InputEvent::pressed_by(button, at)).and_then(|input| {
                     deliver_input(records, cursors, surface, input, Some(press.pointer))
                 }),
             },
@@ -74,14 +74,6 @@ impl RoutedInput {
                 None
             }
         }
-    }
-}
-
-fn pressed_input(button: PointerButton, at: Point) -> Option<InputEvent> {
-    match button {
-        PointerButton::Primary => Some(InputEvent::Press(at)),
-        PointerButton::Secondary => Some(InputEvent::Context(at)),
-        PointerButton::Tertiary | PointerButton::Other => None,
     }
 }
 

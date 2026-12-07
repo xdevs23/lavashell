@@ -31,6 +31,7 @@ mod parents;
 mod place;
 mod platform;
 mod pointers;
+mod propagation;
 mod protected;
 mod reconcile;
 mod requested_focus;
@@ -261,6 +262,17 @@ impl PaintedHit {
         }
     }
 
+    const fn found_by_position_alone(&self) -> bool {
+        match self {
+            Self::Tooltip { .. }
+            | Self::HoverTarget { .. }
+            | Self::HoverFollower { .. }
+            | Self::CursorArea { .. }
+            | Self::WindowRegion { .. } => true,
+            Self::Input(_) => false,
+        }
+    }
+
     const fn shut_off_by_modal(&self) -> bool {
         match self {
             Self::Input(_)
@@ -295,6 +307,7 @@ struct CursorHit {
 }
 
 struct WindowRegionHit {
+    id: NodeId,
     area: HitArea,
     content: Rect,
     region: WindowRegion,

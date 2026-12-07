@@ -100,21 +100,7 @@ impl View {
         }
     }
 
-    pub(super) fn input_disabled(&self, mut index: usize) -> bool {
-        let mut in_modal = self.routing.modal_root.is_none();
-        loop {
-            in_modal |= Some(self.nodes[index].id) == self.routing.modal_root;
-            if self.blocks_input(index) {
-                return true;
-            }
-            let Some(parent) = self.parents.node_of(index) else {
-                return !in_modal;
-            };
-            index = parent;
-        }
-    }
-
-    fn blocks_input(&self, index: usize) -> bool {
+    pub(super) fn blocks_input(&self, index: usize) -> bool {
         !self.nodes[index].enabled
             || self.layout[index].visibility == Visibility::Hidden
             || self.accessibility_semantics(index).state.disabled
@@ -171,6 +157,7 @@ impl View {
     pub(super) fn filter_input_hits(&mut self) {
         let enabled = self.enabled_nodes();
         let within_modal = self.within_modal(enabled.clone());
+        let beneath_pointer_stops = self.nodes_beneath_pointer_stops();
         self.routing.hits.clear();
         self.routing.tooltips.clear();
         self.routing.hover_targets.clear();
@@ -185,6 +172,7 @@ impl View {
                 &enabled
             };
             reachable.contains(&hit.id())
+                && !(hit.found_by_position_alone() && beneath_pointer_stops.contains(&hit.id()))
                 && area.clips.iter().all(|clip| {
                     let clip_rect = clip.shape.rect();
                     area.rect.intersection(clip_rect).is_some()
@@ -220,12 +208,13 @@ impl View {
                     });
                 }
                 PaintedHit::WindowRegion {
+                    id,
                     area,
                     content,
                     region,
-                    ..
                 } => {
                     self.routing.window_regions.push(WindowRegionHit {
+                        id: *id,
                         area: area.clone(),
                         content: *content,
                         region: *region,
@@ -240,7 +229,7 @@ impl View {
         let Some(axis) = self.nodes[index].scroll_axis() else {
             return false;
         };
-        if self.input_disabled(index) || shortcut.control || shortcut.alt {
+        if shortcut.control || shortcut.alt {
             return false;
         }
         let line = self.layout[index].line_step;

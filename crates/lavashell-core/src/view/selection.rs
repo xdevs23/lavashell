@@ -60,7 +60,7 @@ impl View {
 
     #[must_use]
     pub fn text_drop_target(&self, at: Point) -> Option<TextDropTarget> {
-        let hit = self.routing.hit_at(at)?;
+        let hit = self.pointer_hit_at(at)?;
         let index = hit.input?.index;
         if !self.writable_text_target(index) {
             return None;

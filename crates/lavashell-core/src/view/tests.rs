@@ -288,6 +288,8 @@ mod hover_effects;
 mod hover_followers;
 #[path = "tests/hover_within.rs"]
 mod hover_within;
+#[path = "tests/input_propagation.rs"]
+mod input_propagation;
 #[path = "tests/interaction.rs"]
 mod interaction;
 #[path = "tests/modal_focus.rs"]

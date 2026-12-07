@@ -205,22 +205,40 @@ impl View {
     pub(super) fn sanitize_interactions(&mut self) {
         let enabled = self.input_enabled_nodes();
         let focus_disabled = (self.routing.focus.node()).is_some_and(|id| !enabled.contains(&id));
-        let invalid: BTreeSet<_> = (self.routing.pointers.values())
-            .flat_map(|pointer| pointer.nodes().chain(pointer.hovered()))
-            .filter(|id| !enabled.contains(id))
+        let unreached: Vec<(PointerId, BTreeSet<NodeId>)> = (self.routing.pointers.iter())
+            .map(|(&pointer, state)| {
+                let kind = pointer.input_kind();
+                let unreached = (state.nodes().chain(state.over()))
+                    .filter(|&id| {
+                        !index_of(&self.nodes, id).is_some_and(|index| self.reaches(index, kind))
+                    })
+                    .chain(state.hover_target().filter(|id| !enabled.contains(id)))
+                    .collect();
+                (pointer, unreached)
+            })
             .collect();
         if focus_disabled {
             self.routing.focus.set_pressed_key(None);
         }
-        if (self.routing.pointers.values())
-            .any(|pointer| pointer.nodes().any(|id| invalid.contains(&id)))
-        {
-            self.end_captures(|id| invalid.contains(&id));
+        let mut captures_ended = false;
+        for (pointer, unreached) in &unreached {
+            let captured = (self.routing.pointers.get(pointer))
+                .is_some_and(|state| state.nodes().any(|id| unreached.contains(&id)));
+            if captured {
+                self.end_captures_of(*pointer, |id| unreached.contains(&id));
+                captures_ended = true;
+            }
+        }
+        if captures_ended {
             self.cancel_text_drag();
         }
-        for hover in (self.routing.pointers.values_mut()).filter_map(|state| state.hover.as_mut()) {
-            hover.over = hover.over.filter(|id| !invalid.contains(id));
-            hover.target = hover.target.filter(|id| !invalid.contains(id));
+        for (pointer, unreached) in &unreached {
+            let hover =
+                (self.routing.pointers.get_mut(pointer)).and_then(|state| state.hover.as_mut());
+            if let Some(hover) = hover {
+                hover.over = hover.over.filter(|id| !unreached.contains(id));
+                hover.target = hover.target.filter(|id| !unreached.contains(id));
+            }
         }
     }
 

@@ -42,6 +42,7 @@ impl Node {
             user_select,
             scroll_action: _scroll_action_is_a_handler,
             enabled,
+            input_propagation: _input_propagation_is_read_while_routing,
             selected,
             transition,
             identity,

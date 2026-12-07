@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    Component, Gestures, HoverAction, ModifierElement, NodeHoverEffect, NodeRef, NodeTag, Scroller,
-    ViewTag,
+    Component, Gestures, HoverAction, InputPropagation, ModifierElement, NodeHoverEffect, NodeRef,
+    NodeTag, Scroller, ViewTag,
 };
 use crate::accessibility::{AccessibilityAction, ActionError};
 use crate::animation::AnimationError;
@@ -307,6 +307,7 @@ pub struct Node {
     pub user_select: Option<bool>,
     pub scroll_action: Option<ScrollAction>,
     pub enabled: bool,
+    pub(crate) input_propagation: InputPropagation,
     pub selected: Option<bool>,
     pub transition: Option<Transition>,
     pub identity: Identity,
@@ -372,6 +373,7 @@ impl Node {
             user_select: None,
             scroll_action: None,
             enabled: true,
+            input_propagation: InputPropagation::default(),
             selected: None,
             transition: None,
             identity: Identity::InParent,

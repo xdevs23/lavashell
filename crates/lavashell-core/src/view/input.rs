@@ -6,17 +6,29 @@ use super::moving::Moving;
 use super::navigation::FocusDirection;
 use super::pointers::Pointer;
 use super::pointers::PointerSample;
+use super::propagation::{Bubble, Delivery};
 use super::window_menu_key::WindowMenuKey;
 use super::window_presses::DragRegionPresses;
 use super::{CursorHit, Hit, InputEvent, PaintedHit, PassiveHit, View, WindowRegionHit};
+use crate::geometry::Point;
 use crate::input_method::TextAction;
 use crate::keyboard::{Key, Shortcut};
 use crate::ui::{
-    Action, ComposedShortcut, ContextRequest, InputModifiers, Lines, NodeId, NodeKind, PointerId,
+    Action, ComposedShortcut, ContextRequest, Gestures, InputKind, InputModifiers, Lines, NodeId,
+    NodeKind, PointerButton, PointerId,
 };
 use std::collections::BTreeMap;
 
 impl InputEvent {
+    #[must_use]
+    pub fn pressed_by(button: PointerButton, at: Point) -> Option<Self> {
+        match button {
+            PointerButton::Primary => Some(Self::Press(at)),
+            PointerButton::Secondary => Some(Self::Context(at)),
+            PointerButton::Tertiary | PointerButton::Other => None,
+        }
+    }
+
     fn focus_source(&self) -> Option<FocusSource> {
         match self {
             Self::Key { .. } | Self::Shortcut(_) | Self::Text(_) => Some(FocusSource::Key),
@@ -51,6 +63,27 @@ impl InputEvent {
                     .then(|| Shortcut::key(Key::Character(character)))
             }
             _ => None,
+        }
+    }
+
+    fn keyboard_kind(&self) -> Option<KeyboardKind> {
+        match self {
+            Self::Key { .. } | Self::Shortcut(_) => Some(KeyboardKind::Key),
+            Self::Text(_) => Some(KeyboardKind::Text),
+            Self::Leave
+            | Self::CancelPointer
+            | Self::WindowFocus(_)
+            | Self::KeyRelease(_)
+            | Self::Modifiers(_)
+            | Self::Context(_)
+            | Self::Move(_)
+            | Self::Press(_)
+            | Self::Release(_)
+            | Self::TouchDown(_)
+            | Self::TouchMove(_)
+            | Self::TouchUp(_)
+            | Self::TouchCancel(_)
+            | Self::Scroll { .. } => None,
         }
     }
 
@@ -97,6 +130,48 @@ impl InputRouting {
     }
 }
 
+#[derive(Clone, Copy)]
+enum KeyboardKind {
+    Key,
+    Text,
+}
+
+impl KeyboardKind {
+    const fn input_kind(self) -> InputKind {
+        match self {
+            Self::Key => InputKind::Key,
+            Self::Text => InputKind::Text,
+        }
+    }
+}
+
+struct KeyboardReach {
+    kind: KeyboardKind,
+    key: Option<Bubble>,
+    text: Option<Bubble>,
+}
+
+impl KeyboardReach {
+    fn of(&self, kind: KeyboardKind) -> Option<&Bubble> {
+        match kind {
+            KeyboardKind::Key => self.key.as_ref(),
+            KeyboardKind::Text => self.text.as_ref(),
+        }
+    }
+
+    fn delivered(&self) -> Option<&Bubble> {
+        self.of(self.kind)
+    }
+
+    fn targets(&self, kind: KeyboardKind, index: usize) -> bool {
+        self.of(kind).is_some_and(|bubble| bubble.target() == index)
+    }
+
+    fn contains(&self, kind: KeyboardKind, index: usize) -> bool {
+        self.of(kind).is_some_and(|bubble| bubble.contains(index))
+    }
+}
+
 enum KeyOnNode {
     Taken,
     LeftToActivation,
@@ -129,17 +204,47 @@ impl View {
             return;
         }
         self.refresh_stale_accessibility();
-        let focused = self.focused_text();
-        if let Some(focused) = focused
-            && (self.protected_input(&mut input) || self.edit_input(&input, focused))
-        {
-            return;
+        match input.keyboard_kind() {
+            Some(kind) => {
+                let delivered = match self.deliver_to_focus(&input, kind.input_kind()) {
+                    Delivery::Intercepted => return,
+                    Delivery::Unreached => None,
+                    Delivery::Bubbling(bubble) => Some(bubble),
+                };
+                let reach = self.keyboard_reach(kind, delivered);
+                if self.reached_key_input(&mut input, &reach, action) {
+                    return;
+                }
+                self.navigation_key(&input, &reach);
+            }
+            None => self.pointer_input(&input),
         }
-        if self.key_input(&input, focused, action) {
-            return;
-        }
-        self.pointer_and_focus_input(&input);
         self.sanitize_interactions();
+    }
+
+    fn keyboard_reach(&self, kind: KeyboardKind, delivered: Option<Bubble>) -> KeyboardReach {
+        let (key, text) = match kind {
+            KeyboardKind::Key => (delivered, self.focus_bubble(InputKind::Text)),
+            KeyboardKind::Text => (self.focus_bubble(InputKind::Key), delivered),
+        };
+        KeyboardReach { kind, key, text }
+    }
+
+    fn reached_key_input(
+        &mut self,
+        input: &mut InputEvent,
+        reach: &KeyboardReach,
+        action: Option<TextAction>,
+    ) -> bool {
+        let focused =
+            (self.focused_text()).filter(|focused| reach.targets(reach.kind, focused.index));
+        if let Some(focused) = focused
+            && (input.typed_text().is_none() || reach.targets(KeyboardKind::Text, focused.index))
+            && (self.protected_input(input) || self.edit_input(input, focused))
+        {
+            return true;
+        }
+        self.key_input(input, reach, focused, action)
     }
 
     pub(super) fn focused_text(&self) -> Option<FocusedText> {
@@ -221,12 +326,15 @@ impl View {
     fn key_input(
         &mut self,
         input: &InputEvent,
+        reach: &KeyboardReach,
         focused: Option<FocusedText>,
         action: Option<TextAction>,
     ) -> bool {
         let shortcut = input.shortcut();
         let text = input.typed_text().filter(|text| !text.is_empty());
-        if (text.is_some() || shortcut.is_some()) && self.focused_keyboard_input(text, shortcut) {
+        if (text.is_some() || shortcut.is_some())
+            && self.bubble_keyboard_input(reach, text, shortcut)
+        {
             self.redraw = true;
             return true;
         }
@@ -265,41 +373,8 @@ impl View {
         shortcut.is_some_and(|shortcut| self.request_window_menu_from_key(shortcut))
     }
 
-    fn pointer_and_focus_input(&mut self, input: &InputEvent) {
+    fn navigation_key(&mut self, input: &InputEvent, reach: &KeyboardReach) {
         match *input {
-            InputEvent::Modifiers(modifiers) => self.routing.modifiers = modifiers,
-            InputEvent::Context(p) => {
-                let hit = self.routing.hit_at(p).cloned();
-                if let Some(hit) = hit {
-                    if hit.focusable {
-                        self.routing.focus.move_to(Some(hit.id));
-                    }
-                    if let Some(action) = hit.gestures.context() {
-                        action.borrow_mut()(ContextRequest {
-                            position: p,
-                            modifiers: self.routing.modifiers,
-                        });
-                    }
-                }
-                self.redraw = true;
-            }
-            InputEvent::Leave => {
-                self.cancel_text_drag();
-                if let Some(primary) = self.routing.pointers.get_mut(&PointerId::Primary) {
-                    primary.hover = None;
-                }
-                self.redraw = true;
-            }
-            InputEvent::Move(p) => {
-                self.move_from_drag_region_press(p);
-                self.move_pointer(PointerSample::Primary(p));
-            }
-            InputEvent::TouchMove(sample) => self.move_pointer(PointerSample::Touch(sample)),
-            InputEvent::Press(p) => self.press(PointerSample::Primary(p)),
-            InputEvent::TouchDown(sample) => self.press(PointerSample::Touch(sample)),
-            InputEvent::Release(p) => self.release(PointerSample::Primary(p)),
-            InputEvent::TouchUp(sample) => self.release(PointerSample::Touch(sample)),
-            InputEvent::Scroll { at, delta } => self.wheel(at, delta),
             InputEvent::Key {
                 key: Key::Tab,
                 shift,
@@ -315,8 +390,12 @@ impl View {
                 key: key @ (Key::Enter | Key::Space),
                 ..
             } => {
-                if self.begin_keyboard_activation(key)
-                    && let Some(focus) = self.routing.focus.node()
+                let focus = self.routing.focus.node();
+                let focus_reached = (reach.of(KeyboardKind::Key))
+                    .is_some_and(|bubble| Some(self.nodes[bubble.target()].id) == focus);
+                if focus_reached
+                    && self.begin_keyboard_activation(key)
+                    && let Some(focus) = focus
                 {
                     self.activate_node(focus, None);
                 }
@@ -325,31 +404,76 @@ impl View {
         }
     }
 
-    fn focused_keyboard_input(&mut self, text: Option<&str>, shortcut: Option<Shortcut>) -> bool {
-        let Some(mut index) = self
-            .nodes
-            .iter()
-            .position(|n| Some(n.id) == self.routing.focus.node())
-        else {
+    fn pointer_input(&mut self, input: &InputEvent) {
+        match *input {
+            InputEvent::Modifiers(modifiers) => self.routing.modifiers = modifiers,
+            InputEvent::Context(p) => {
+                if let Delivery::Bubbling(bubble) = self.deliver_at(p, input, InputKind::Pointer) {
+                    self.request_context(self.nodes[bubble.target()].id, p);
+                }
+                self.redraw = true;
+            }
+            InputEvent::Leave => {
+                self.cancel_text_drag();
+                if let Some(primary) = self.routing.pointers.get_mut(&PointerId::Primary) {
+                    primary.hover = None;
+                }
+                self.redraw = true;
+            }
+            InputEvent::Move(p) => {
+                self.move_from_drag_region_press(p);
+                self.move_pointer(PointerSample::Primary(p));
+            }
+            InputEvent::TouchMove(sample) => self.move_pointer(PointerSample::Touch(sample)),
+            InputEvent::Press(p) => self.press(PointerSample::Primary(p), input),
+            InputEvent::TouchDown(sample) => self.press(PointerSample::Touch(sample), input),
+            InputEvent::Release(p) => self.release(PointerSample::Primary(p)),
+            InputEvent::TouchUp(sample) => self.release(PointerSample::Touch(sample)),
+            InputEvent::Scroll { at, delta } => self.wheel(at, delta, input),
+            InputEvent::CancelPointer
+            | InputEvent::TouchCancel(_)
+            | InputEvent::WindowFocus(_)
+            | InputEvent::KeyRelease(_)
+            | InputEvent::Text(_)
+            | InputEvent::Key { .. }
+            | InputEvent::Shortcut(_) => {}
+        }
+    }
+
+    fn request_context(&mut self, target: NodeId, position: Point) {
+        if self.routing.takes_focus(target) {
+            self.routing.focus.move_to(Some(target));
+        }
+        if let Some((action, _)) = self.handler(target, Gestures::context) {
+            action.borrow_mut()(ContextRequest {
+                position,
+                modifiers: self.routing.modifiers,
+            });
+        }
+    }
+
+    fn bubble_keyboard_input(
+        &mut self,
+        reach: &KeyboardReach,
+        text: Option<&str>,
+        shortcut: Option<Shortcut>,
+    ) -> bool {
+        let Some(delivered) = reach.delivered() else {
             return false;
         };
-        loop {
-            if self.input_disabled(index) {
-                return false;
-            }
+        for index in delivered.nodes() {
+            let text = text.filter(|_| reach.contains(KeyboardKind::Text, index));
             if text.is_some_and(|text| self.take_typed_text(index, text)) {
                 return true;
             }
+            let shortcut = shortcut.filter(|_| reach.contains(KeyboardKind::Key, index));
             match shortcut.map(|shortcut| self.press_key_on(index, shortcut)) {
                 Some(KeyOnNode::Taken) => return true,
                 Some(KeyOnNode::LeftToActivation) => return false,
                 Some(KeyOnNode::Passed) | None => {}
             }
-            let Some(parent) = self.parents.node_of(index) else {
-                return false;
-            };
-            index = parent;
         }
+        false
     }
 
     fn take_typed_text(&self, index: usize, text: &str) -> bool {

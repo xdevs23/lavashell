@@ -134,9 +134,9 @@ pub mod prelude {
     pub use lavashell_core::ui::{
         Activation, Align, AnimatedColor, Arrangement, Bounds, ContentSizes, ContextRequest,
         Deferred, DragInput, DragPhase, HoverInput, HoverPhase, IconOptions, IconStyle,
-        InputModifiers, Modifier, ModifierValue, NodeId, NodeRef, Overflow, PointerId,
-        PointerInput, PointerKind, PointerPhase, Reach, Sizes, TextFieldOptions, TouchId,
-        TransformInput, Ui, ViewId, ViewTag,
+        InputFilter, InputKind, InputKinds, InputModifiers, InputPropagation, Modifier,
+        ModifierValue, NodeId, NodeRef, Overflow, PointerId, PointerInput, PointerKind,
+        PointerPhase, Reach, Sizes, TextFieldOptions, TouchId, TransformInput, Ui, ViewId, ViewTag,
     };
     pub use lavashell_core::units::{
         Density, Dp, DpExt, DpPerSecond, Em, EmExt, Finite, FiniteDp, Fraction, NonNegative,

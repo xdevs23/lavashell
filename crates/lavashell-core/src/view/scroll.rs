@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::View;
 use super::component::index_of;
 use super::input::InputRouting;
+use super::propagation::{Bubble, Delivery};
+use super::{InputEvent, View};
 use crate::geometry::{Axis, Point};
 use crate::platform::SCROLL_PHYSICS;
 use crate::preferences::{MOTION, MotionPreference};
 use crate::scene::tree::Clamp;
 use crate::scroll::{EDGE_GRAVITY, Kinetics, ScrollState, Stretch, largest_offset};
-use crate::ui::{Node, NodeId};
+use crate::ui::{InputKind, Node, NodeId};
 use crate::units::{Dp, DpPerSecond};
 use crate::view::layout::Layout;
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,27 +71,24 @@ pub(super) enum ScrollStyle {
 }
 
 impl View {
-    pub(super) fn wheel(&mut self, at: Point, delta: Point) {
-        for axis in Axis::ALL {
-            self.wheel_along(at, axis, axis.coordinate(delta));
+    pub(super) fn wheel(&mut self, at: Point, delta: Point, input: &InputEvent) {
+        let turned: Vec<_> = (Axis::ALL.into_iter())
+            .map(|axis| (axis, axis.coordinate(delta)))
+            .filter(|(_, delta)| delta.is_finite() && *delta != Dp::ZERO)
+            .collect();
+        if turned.is_empty() {
+            return;
+        }
+        if let Delivery::Bubbling(bubble) = self.deliver_at(at, input, InputKind::Scroll) {
+            for (axis, delta) in turned {
+                self.wheel_along(&bubble, axis, delta);
+            }
         }
     }
 
-    fn wheel_along(&mut self, at: Point, axis: Axis, delta: Dp) {
-        if !delta.is_finite() || delta == Dp::ZERO {
-            return;
-        }
-        let Some(hit) = self.routing.hit_at(at) else {
-            return;
-        };
-        let Some(mut index) = index_of(&self.nodes, hit.id) else {
-            return;
-        };
-        loop {
+    fn wheel_along(&mut self, bubble: &Bubble, axis: Axis, delta: Dp) {
+        for index in bubble.nodes() {
             let node = &self.nodes[index];
-            if self.input_disabled(index) {
-                return;
-            }
             if let Some(action) = node.wheel_handler(axis).cloned() {
                 action.borrow_mut()(delta);
                 self.redraw = true;
@@ -105,10 +103,6 @@ impl View {
                 self.redraw = true;
                 return;
             }
-            let Some(parent) = self.parents.node_of(index) else {
-                return;
-            };
-            index = parent;
         }
     }
 

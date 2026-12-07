@@ -86,7 +86,7 @@ impl View {
 
     #[must_use]
     pub fn text_selection_source_at(&self, at: Point) -> Option<TextSelectionSource> {
-        let hit = self.routing.hit_at(at).filter(|hit| hit.input.is_some())?;
+        let hit = self.pointer_hit_at(at).filter(|hit| hit.input.is_some())?;
         let source = self.text_selection_source(hit.id)?;
         let positions = self.editing.positions.get(&hit.id)?;
         let point = self.routing.local_point(hit, positions, at)?;

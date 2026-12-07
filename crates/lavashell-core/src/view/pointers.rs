@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::gestures::{Arena, Event};
 use super::input::InputRouting;
-use super::{Cursor, Hit, InputTime, PassiveHit, TouchSample, View, WindowRegionHit, gestures};
+use super::propagation::Delivery;
+use super::{
+    Cursor, Hit, InputEvent, InputTime, PassiveHit, TouchSample, View, WindowRegionHit, gestures,
+};
 use crate::geometry::Point;
-use crate::ui::{NodeId, PointerId, PointerKind};
+use crate::ui::{InputKind, NodeId, PointerId, PointerKind};
 use crate::window::{WindowGrab, WindowState};
 
 #[derive(Default)]
@@ -68,6 +71,10 @@ impl PointerSample {
         }
     }
 
+    pub(super) fn input_kind(self) -> InputKind {
+        self.pointer().input_kind()
+    }
+
     pub(super) fn time(self) -> Option<InputTime> {
         match self {
             Self::Primary(_) => None,
@@ -76,14 +83,27 @@ impl PointerSample {
     }
 }
 
+impl PointerId {
+    pub(super) const fn input_kind(self) -> InputKind {
+        match self {
+            Self::Primary => InputKind::Pointer,
+            Self::Touch(_) => InputKind::Touch,
+        }
+    }
+}
+
 impl View {
     pub(super) fn end_captures(&mut self, ended: impl Fn(NodeId) -> bool) {
         let pointers: Vec<_> = self.routing.pointers.keys().copied().collect();
         for pointer in pointers {
-            if let Some(arena) = self.routing.arena(pointer) {
-                let outcome = arena.end(&ended);
-                self.apply_outcome(outcome);
-            }
+            self.end_captures_of(pointer, &ended);
+        }
+    }
+
+    pub(super) fn end_captures_of(&mut self, pointer: PointerId, ended: impl Fn(NodeId) -> bool) {
+        if let Some(arena) = self.routing.arena(pointer) {
+            let outcome = arena.end(ended);
+            self.apply_outcome(outcome);
         }
     }
 
@@ -133,22 +153,24 @@ impl View {
         self.step_arena(pointer, Event::Peer);
     }
 
-    pub(super) fn press(&mut self, sample: PointerSample) {
+    pub(super) fn press(&mut self, sample: PointerSample, input: &InputEvent) {
         let pointer = sample.pointer();
         self.cancel_press(pointer);
-        let hover = self.routing.hover_at(sample.at());
-        let hit = hover.over;
         let state = Pointer {
-            hover: Some(hover),
+            hover: Some(self.hover_at(sample)),
             arena: None,
         };
         let _state_of_the_previous_press = self.routing.pointers.insert(pointer, state);
         self.redraw = true;
-        let Some(hit) = hit else {
-            self.routing.focus.clear();
-            return;
+        let bubble = match self.deliver_at(sample.at(), input, sample.input_kind()) {
+            Delivery::Bubbling(bubble) => bubble,
+            Delivery::Intercepted => return,
+            Delivery::Unreached => {
+                self.routing.focus.clear();
+                return;
+            }
         };
-        let recognizers = self.press_recognizers(sample, hit);
+        let recognizers = self.press_recognizers(sample, self.nodes[bubble.target()].id);
         let (arena, outcome) = Arena::open(sample, recognizers);
         if let Some(state) = self.routing.pointers.get_mut(&pointer) {
             state.arena = Some(arena);
@@ -161,7 +183,7 @@ impl View {
         if !pointer.hovers() && !self.routing.pointers.contains_key(&pointer) {
             return;
         }
-        let hover = self.routing.hover_at(sample.at());
+        let hover = self.hover_at(sample);
         let shown_tooltip = self.routing.shown_tooltip();
         let state = self.routing.pointers.entry(pointer).or_default();
         self.redraw |= (state.over(), state.hover_target()) != (hover.over, hover.target);
@@ -174,9 +196,18 @@ impl View {
         self.window_grab_at(self.routing.primary()?.hover?.at)
     }
 
+    fn hover_at(&self, sample: PointerSample) -> Hover {
+        let at = sample.at();
+        Hover {
+            at,
+            over: self.input_target_at(at, sample.input_kind()),
+            target: self.routing.hover_target_at(at),
+        }
+    }
+
     pub(super) fn release(&mut self, sample: PointerSample) {
         let pointer = sample.pointer();
-        let over = self.routing.hit_at(sample.at()).map(|hit| hit.id);
+        let over = self.input_target_at(sample.at(), sample.input_kind());
         self.step_arena(pointer, Event::Release { sample, over });
         if !pointer.hovers() {
             let _state_of_a_released_pointer = self.routing.pointers.remove(&pointer);
@@ -203,13 +234,8 @@ impl InputRouting {
         (self.pointers.values())
             .any(|pointer| pointer.capture() == Some(id) && pointer.over() == Some(id))
     }
-    fn hover_at(&self, at: Point) -> Hover {
-        Hover {
-            at,
-            over: self.hit_at(at).map(|hit| hit.id),
-            target: (self.uncovered_at(&self.hover_targets, at, |target| target))
-                .map(|target| target.id),
-        }
+    fn hover_target_at(&self, at: Point) -> Option<NodeId> {
+        (self.uncovered_at(&self.hover_targets, at, |target| target)).map(|target| target.id)
     }
     pub(super) fn hit_at(&self, at: Point) -> Option<&Hit> {
         self.hits

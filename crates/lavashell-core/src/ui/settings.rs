@@ -2,10 +2,10 @@
 use super::{
     AccessibilityHandler, ActivateAction, Activation, Align, ContentSizes, ContentSizesAction,
     ContextAction, ContextRequest, DragHandler, DragInput, Draggable, Flow, Gesture, HoverAction,
-    HoverInput, KeyAction, MeasureAction, Modifier, ModifierElement, ModifierValue, Node,
-    NodeHoverEffect, NodeKind, NodeRef, NodeTag, PointerAction, PointerInput, ScrollAction,
-    SemanticsProvider, Tooltip, TransformHandler, TransformInput, TypedTextAction, Ui, ViewTag,
-    Weight,
+    HoverInput, InputPropagation, KeyAction, MeasureAction, Modifier, ModifierElement,
+    ModifierValue, Node, NodeHoverEffect, NodeKind, NodeRef, NodeTag, PointerAction, PointerInput,
+    ScrollAction, SemanticsProvider, Tooltip, TransformHandler, TransformInput, TypedTextAction,
+    Ui, ViewTag, Weight,
 };
 use crate::accessibility::{ActionKind, Semantics};
 use crate::effects::HoverEffect;
@@ -38,6 +38,7 @@ pub(super) enum NodeSetting {
     TypedText(TypedTextAction),
     Modal,
     Enabled(bool),
+    InputPropagation(InputPropagation),
     Selected(bool),
     TrackInteraction(State<InteractionState>),
     StateStyles(StateStyles),
@@ -86,6 +87,7 @@ impl NodeSetting {
             Self::TypedText(action) => node.typed_text_action = Some(action.clone()),
             Self::Modal => node.modal = true,
             Self::Enabled(enabled) => node.enabled = *enabled,
+            Self::InputPropagation(propagation) => node.input_propagation = propagation.clone(),
             Self::Selected(selected) => node.selected = Some(*selected),
             Self::TrackInteraction(state) => node.interaction_observer = Some(state.clone()),
             Self::StateStyles(styles) => node.state_styles = Some(styles.clone()),
@@ -201,6 +203,10 @@ impl Modifier {
 
     pub fn enabled(self, enabled: bool) -> Self {
         self.set(NodeSetting::Enabled(enabled))
+    }
+
+    pub fn input_propagation(self, propagation: InputPropagation) -> Self {
+        self.set(NodeSetting::InputPropagation(propagation))
     }
 
     pub fn selected(self, selected: bool) -> Self {

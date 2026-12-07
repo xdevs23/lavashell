@@ -171,6 +171,7 @@ impl WindowGrab {
 pub enum WindowRegionPress {
     Grab(WindowGrab),
     Requested,
+    Intercepted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
