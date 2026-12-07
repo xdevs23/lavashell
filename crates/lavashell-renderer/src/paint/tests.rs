@@ -39,6 +39,7 @@ mod shader_fill;
 mod shaders;
 mod silhouette;
 mod source_filter;
+mod surface_paths;
 mod text;
 mod unregistered_programs;
 

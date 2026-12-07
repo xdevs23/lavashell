@@ -449,8 +449,7 @@ impl ExecutionPlan {
 
 #[derive(Debug, Default)]
 pub struct FramePlanner {
-    lowered_children: Vec<PrimitiveOp>,
-    child_pixels: Vec<PixelRect>,
+    scratch: PlanningScratch,
     paths: PathCache,
 }
 
@@ -466,18 +465,36 @@ impl FramePlanner {
         scene: FrameSceneRef<'_>,
         out: &mut ExecutionPlan,
     ) -> Result<(), DrawError> {
+        self.scratch.plan_into(scene, &mut self.paths, out)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct PlanningScratch {
+    lowered_children: Vec<PrimitiveOp>,
+    child_pixels: Vec<PixelRect>,
+}
+
+impl PlanningScratch {
+    pub fn plan_into(
+        &mut self,
+        scene: FrameSceneRef<'_>,
+        paths: &mut PathCache,
+        out: &mut ExecutionPlan,
+    ) -> Result<(), DrawError> {
         out.clear(scene.extent());
-        let planned = self.fill(scene, out);
+        let planned = self.fill(scene, paths, out);
         if planned.is_err() {
             out.clear(scene.extent());
         }
-        self.paths.forget_unused();
+        paths.forget_unused();
         planned
     }
 
     fn fill(
         &mut self,
         scene: FrameSceneRef<'_>,
+        paths: &mut PathCache,
         plan: &mut ExecutionPlan,
     ) -> Result<(), DrawError> {
         let Some(requested) = scene.scissor() else {
@@ -491,7 +508,7 @@ impl FramePlanner {
             plan,
             lowered_children: &mut self.lowered_children,
             child_pixels: &mut self.child_pixels,
-            paths: &mut self.paths,
+            paths,
         };
         let mut root = OpenPass {
             target: WorkingTargetId::ROOT,

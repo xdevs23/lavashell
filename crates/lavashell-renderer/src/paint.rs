@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod scene_image;
 mod stream;
+mod surface_planning;
 #[cfg(test)]
 mod tests;
 
@@ -16,13 +17,14 @@ use lavashell_core::scene::Affine;
 use lavashell_core::scene::tree::Presented;
 use lavashell_core::surface::{PerSurface, SurfaceId};
 use lavashell_draw::{
-    Clip, ClipShape, ClipSide, ExecutionPlan, FillRule, FramePlanner, FrameSession, LeafDraft,
-    PathData, PixelExtent, ProgramLayer,
+    Clip, ClipShape, ClipSide, ExecutionPlan, FillRule, FrameSession, LeafDraft, PathData,
+    PixelExtent, ProgramLayer,
 };
 use lavashell_store::Store;
 use std::sync::Arc;
 pub(crate) use stream::MissingStreamFrame;
 pub use stream::{StreamFrames, StreamRejection, UnsampledFormat};
+use surface_planning::SurfacePlanning;
 
 #[derive(Clone, Copy)]
 pub struct SurfaceFrame<'a> {
@@ -40,7 +42,7 @@ pub struct SurfaceFrame<'a> {
 
 pub struct Painter {
     session: FrameSession,
-    planner: FramePlanner,
+    planning: SurfacePlanning,
     pub(crate) effect_registry: crate::effect_registry::EffectRegistry,
     source_filters: SourceFilters,
     shader_fills: ShaderFills,
@@ -57,7 +59,7 @@ impl Painter {
         let programs = ProgramLayer::registered_in(registered).map_err(Error::ReadPrograms)?;
         Ok(Self {
             session: FrameSession::default(),
-            planner: FramePlanner::default(),
+            planning: SurfacePlanning::default(),
             source_filters: SourceFilters::registered_in(registered, &programs)?,
             shader_fills: ShaderFills::registered_in(registered, &programs)?,
             effect_registry: crate::effect_registry::EffectRegistry::registered_in(
@@ -79,6 +81,7 @@ impl Painter {
         self.gpu_timing.forget_surface(surface);
         self.packet_cache.forget_surface(surface);
         self.text.forget_surface(surface);
+        self.planning.forget_surface(surface);
     }
 
     pub fn paint_surface(
@@ -136,8 +139,8 @@ impl Painter {
         }
         draft.draw(outlined);
         scene.map_err(Error::SceneImage)?;
-        (self.planner)
-            .plan_into(draft.finish_borrowed(), plan)
+        (self.planning)
+            .plan_into(frame.surface, draft.finish_borrowed(), plan)
             .map_err(Error::Plan)?;
         self.packet_cache.stats.damaged_pixels +=
             crate::damage::pixel_count(plan.scissor(), frame.extent);
