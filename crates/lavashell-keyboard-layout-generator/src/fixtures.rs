@@ -8,7 +8,7 @@ use thiserror::Error;
 
 use crate::abbreviations::{Abbreviations, AbbreviationsError};
 use crate::languages::LanguageError;
-use crate::latinime::{LatinIme, Problem, ReadError, Subtype, SubtypeKeyboard};
+use crate::latinime::{LatinIme, Problem, ReadError, SubtypeKeyboard};
 use crate::shipping::ShippingError;
 
 pub const VALUES: &str = "java/res/values/donottranslate.xml";
@@ -94,11 +94,9 @@ impl Checkout {
         Ok(LatinIme::read(self.root(), &self.abbreviations)?)
     }
 
-    pub fn first_keyboard(&self) -> Result<(Subtype, SubtypeKeyboard), TestError> {
+    pub fn first_keyboard(&self) -> Result<SubtypeKeyboard, TestError> {
         let latinime = self.latinime()?;
-        let subtype =
-            (latinime.subtypes().first().cloned()).ok_or(TestError::Missing("a subtype"))?;
-        let keyboard = latinime.keyboard(&subtype)?;
-        Ok((subtype, keyboard))
+        let subtype = (latinime.subtypes().first()).ok_or(TestError::Missing("a subtype"))?;
+        Ok(latinime.keyboard(subtype)?)
     }
 }

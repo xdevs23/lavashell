@@ -59,8 +59,7 @@ fn checkout_with(keyboard: &str) -> Result<Checkout, TestError> {
 }
 
 fn keyboard() -> Result<SubtypeKeyboard, TestError> {
-    let (_subtype, keyboard) = checkout_with(KEYBOARD)?.first_keyboard()?;
-    Ok(keyboard)
+    checkout_with(KEYBOARD)?.first_keyboard()
 }
 
 fn typed_keys(rows: Rows) -> Vec<Typed> {
@@ -140,7 +139,7 @@ fn a_layout_set_without_shifted_elements_reads_the_shifted_letters_from_the_alph
 -> Result<(), TestError> {
     let checkout = checkout_with(KEYBOARD)?;
     checkout.write(TEST_SET, LAYOUT_SET_WITHOUT_SHIFTED_ELEMENTS)?;
-    let (_subtype, keyboard) = checkout.first_keyboard()?;
+    let keyboard = checkout.first_keyboard()?;
     assert_eq!(labels(keyboard.letters.off), ["i", "i", "ZWNJ"]);
     for shifted in [
         keyboard.letters.automatic,
@@ -170,8 +169,7 @@ fn the_variants_of_a_key_leave_out_its_additional_more_keys() -> Result<(), Test
 
 #[test]
 fn a_key_types_its_letters_and_more_keys_in_composed_normal_form() -> Result<(), TestError> {
-    let (_subtype, keyboard) =
-        checkout_with(KEYBOARD_WITH_UNNORMALIZED_LETTER)?.first_keyboard()?;
+    let keyboard = checkout_with(KEYBOARD_WITH_UNNORMALIZED_LETTER)?.first_keyboard()?;
     let letter = first_typed_key(keyboard.letters.off)?;
     let normalized = "\u{92f}\u{93c}";
     assert_eq!(
