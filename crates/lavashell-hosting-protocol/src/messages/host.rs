@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::SurfaceAnswer;
+use crate::{AttachmentIndex, ForwardedInput, FrameDue, Presented, Released, SurfaceAnswer};
 use lavashell_core::geometry::{NonNegativeInsets, NonNegativeSize};
 use lavashell_core::input_method::{SessionId, TextCommand};
 use lavashell_core::platform::{ColorScheme, LayoutDirection, ScrollPhysics};
 use lavashell_core::preferences::{MotionPreference, TextScaling};
 use lavashell_core::units::Density;
-use lavashell_core::view::InputEvent;
 use lavashell_enum_values::enum_with_values;
 use serde::{Deserialize, Serialize};
 
@@ -14,10 +13,32 @@ use serde::{Deserialize, Serialize};
 pub enum HostMessage {
     Viewport(GuestViewport),
     Facts(HostFacts),
-    Input(InputEvent),
+    Input(ForwardedInput),
     Text(TextInput),
-    PictureSurface(SurfaceAnswer),
+    Surface(SurfaceAnswer),
+    Released(Released),
+    FrameDue(FrameDue),
+    Presented(Presented),
     Pull(ListPull),
+}
+
+impl HostMessage {
+    pub fn attachments(&self) -> impl Iterator<Item = AttachmentIndex> + '_ {
+        let (answer, released) = match self {
+            Self::Surface(answer) => (Some(answer), None),
+            Self::Released(released) => (None, released.after),
+            Self::Viewport(_)
+            | Self::Facts(_)
+            | Self::Input(_)
+            | Self::Text(_)
+            | Self::FrameDue(_)
+            | Self::Presented(_)
+            | Self::Pull(_) => (None, None),
+        };
+        (answer.into_iter())
+            .flat_map(SurfaceAnswer::attachments)
+            .chain(released)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

@@ -4,8 +4,8 @@
 use lavashell_core::view::Cursor;
 use lavashell_hosting_protocol::{
     FieldsDecodeError, FrameReader, FrameWriteError, FrameWriter, GuestHello, GuestMessage,
-    GuestRead, GuestToHost, HandshakeError, HelloReader, MessageReader, MessageWriter,
-    SupportedVersions, UnsupportedVersion,
+    GuestRead, GuestToHost, HandshakeError, HelloReader, MessageReader, MessageWriteError,
+    MessageWriter, SupportedVersions, UnsupportedVersion,
 };
 use lavashell_test_frame_streams::{Interruption, MessagePart, PausingStream, Piece, write_stream};
 
@@ -15,6 +15,8 @@ enum TestError {
     Handshake(#[from] HandshakeError),
     #[error(transparent)]
     Write(#[from] FrameWriteError),
+    #[error(transparent)]
+    Message(#[from] MessageWriteError),
     #[error(transparent)]
     Encode(#[from] postcard::Error),
     #[error(transparent)]

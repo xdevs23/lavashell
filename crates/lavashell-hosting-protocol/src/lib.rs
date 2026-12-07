@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+mod attachments;
 mod direction;
 mod fields;
 mod frame;
@@ -11,12 +12,14 @@ mod list_progress;
 mod message_reader;
 mod message_writer;
 mod messages;
+mod non_empty_list;
 mod outbox;
 mod reader;
 mod version;
 mod wire_format;
 mod writer;
 
+pub use attachments::AttachmentOutOfOrder;
 pub use direction::{GuestToHost, HostToGuest};
 pub use fields::{Fields, FieldsDecodeError};
 pub use frame::Frame;
@@ -24,15 +27,21 @@ pub use hello::{GuestHello, HandshakeError, HelloReader};
 pub use list_flow::ListFlow;
 pub use list_progress::BaseNotFinished;
 pub use message_reader::{MessageReadError, MessageReader};
-pub use message_writer::MessageWriter;
+pub use message_writer::{MessageWriteError, MessageWriter};
 pub use messages::{
-    AccessibilityChange, AccessibilityHead, AccessibilityRevision, AllocatedSurface,
-    AttachmentIndex, DrawnPicture, FocusRequest, FormatModifier, GuestList, GuestMessage,
-    GuestRead, GuestViewport, HostFacts, HostMessage, ListPull, ListRead, ListRevision, PictureId,
-    PicturePlacement, SceneElement, SceneHead, SceneRevision, StreamedList, SurfaceAnswer,
-    SurfaceLayout, SurfaceOutcome, SurfaceRefusal, SurfaceRequest, SurfaceSize, TextInput,
-    UpdateBase,
+    AccessibilityChange, AccessibilityHead, AccessibilityRevision, AttachmentIndex, ColorEncoding,
+    FixedRate, FocusRequest, FormatListedTwice, FormatModifier, ForwardedInput, FrameDue,
+    FrameSequence, GuestDevice, GuestList, GuestMessage, GuestRead, GuestViewport, HandedBuffer,
+    HandedSurface, HostFacts, HostMessage, InputOutcome, InputSequence, InputVerdict, ListPull,
+    ListRead, ListRevision, MonotonicInstant, NonZeroDuration, PlaneLayout, Present, PresentTiming,
+    Presented, Primaries, RecolorSurface, RefreshConfig, RefreshSetting, RefreshTarget, Released,
+    RgbFormat, SceneElement, SceneHead, SceneRevision, StreamedList, SupportedFormat,
+    SupportedFormats, SurfaceAccess, SurfaceAlpha, SurfaceAnswer, SurfaceColor, SurfaceFormat,
+    SurfaceId, SurfaceOutcome, SurfacePixels, SurfacePlacement, SurfaceRefusal, SurfaceRequest,
+    SurfaceSize, TextInput, Transfer, UpdateBase, YcbcrEncoding, YcbcrFormat, YcbcrModel,
+    YcbcrRange,
 };
+pub use non_empty_list::{ListLengthOutsideBounds, NonEmptyList};
 pub use outbox::GuestOutgoing;
 pub use reader::{FrameReadError, FrameReader};
 pub use version::{

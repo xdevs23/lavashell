@@ -4,7 +4,8 @@ use lavashell_hosting_protocol::{
     AccessibilityChange, AccessibilityHead, AccessibilityRevision, AgreedVersion, BaseNotFinished,
     FrameReader, FrameWriteError, FrameWriter, GuestHello, GuestMessage, GuestRead, GuestToHost,
     HandshakeError, HelloReader, HostMessage, HostToGuest, ListFlow, ListRead, MessageReadError,
-    MessageReader, MessageWriter, SceneElement, SceneHead, SceneRevision, StreamedList,
+    MessageReader, MessageWriteError, MessageWriter, SceneElement, SceneHead, SceneRevision,
+    StreamedList,
 };
 use serde::Serialize;
 use std::io::{self, BufRead};
@@ -130,6 +131,8 @@ pub enum GuestSend {
 pub enum GuestStreamError {
     #[error(transparent)]
     Write(#[from] FrameWriteError),
+    #[error(transparent)]
+    Message(#[from] MessageWriteError),
     #[error(transparent)]
     SceneBase(#[from] BaseNotFinished<SceneRevision>),
     #[error(transparent)]

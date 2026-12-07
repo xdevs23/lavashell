@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+mod frame_timing;
+mod surfaces;
+
 use lavashell_core::accessibility::{
     AccessibleNode, AccessibleState, ActionKinds, LiveRegion, Relations, Role,
 };
 use lavashell_core::geometry::{
-    FiniteRect, Insets, NonNegativeInsets, NonNegativeSize, Point, Rect, Size,
+    FinitePoint, Insets, NonNegativeInsets, NonNegativeSize, Point, Rect, Size,
 };
-use lavashell_core::image::PixelFormat;
 use lavashell_core::input_method::{SessionId, TextCommand};
 use lavashell_core::keyboard::Key;
 use lavashell_core::platform::{ColorScheme, LayoutDirection, ScrollPhysics};
@@ -19,18 +21,18 @@ use lavashell_core::units::{Density, Dp, NumberError};
 use lavashell_core::view::{Cursor, InputEvent};
 use lavashell_core::window::ResizeEdge;
 use lavashell_hosting_protocol::{
-    AccessibilityChange, AccessibilityHead, AccessibilityRevision, AgreedVersion, AllocatedSurface,
-    AttachmentIndex, BaseNotFinished, DrawnPicture, FocusRequest, FormatModifier, FrameReader,
-    FrameWriteError, FrameWriter, GuestHello, GuestList, GuestMessage, GuestToHost, GuestViewport,
-    HandshakeError, HelloReader, HostFacts, HostMessage, HostToGuest, ListFlow, ListPull,
-    MessageWriter, PictureId, PicturePlacement, SceneElement, SceneHead, SceneRevision,
-    SurfaceAnswer, SurfaceLayout, SurfaceOutcome, SurfaceRefusal, SurfaceRequest, SurfaceSize,
-    TextInput, UpdateBase,
+    AccessibilityChange, AccessibilityHead, AccessibilityRevision, AgreedVersion, BaseNotFinished,
+    FocusRequest, FormatListedTwice, ForwardedInput, FrameReader, FrameWriteError, FrameWriter,
+    GuestHello, GuestList, GuestMessage, GuestToHost, GuestViewport, HandshakeError, HelloReader,
+    HostFacts, HostMessage, HostToGuest, InputOutcome, InputSequence, InputVerdict, ListFlow,
+    ListLengthOutsideBounds, ListPull, MessageWriteError, MessageWriter, NonZeroDuration,
+    SceneElement, SceneHead, SceneRevision, SurfaceId, SurfacePlacement, TextInput, UpdateBase,
 };
 use lavashell_test_frame_streams::{MessagePart, agree_in_memory, write_stream};
 use std::iter;
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 enum TestError {
@@ -38,6 +40,12 @@ enum TestError {
     Handshake(#[from] HandshakeError),
     #[error(transparent)]
     Write(#[from] FrameWriteError),
+    #[error(transparent)]
+    Message(#[from] MessageWriteError),
+    #[error(transparent)]
+    Formats(#[from] FormatListedTwice),
+    #[error(transparent)]
+    ListLength(#[from] ListLengthOutsideBounds),
     #[error(transparent)]
     Number(#[from] NumberError),
     #[error(transparent)]
@@ -48,6 +56,8 @@ enum TestError {
     AccessibilityBase(#[from] BaseNotFinished<AccessibilityRevision>),
     #[error(transparent)]
     Packet(#[from] UnbalancedRestore),
+    #[error("a duration of zero has no non-zero form")]
+    ZeroDuration,
 }
 
 const HEAD: u8 = 0;
@@ -62,14 +72,14 @@ fn non_zero(number: u32) -> NonZeroU32 {
     NonZeroU32::MIN.saturating_add(number - 1)
 }
 
-fn guest_bytes(agreed: AgreedVersion, message: GuestMessage) -> Result<Vec<u8>, FrameWriteError> {
+fn guest_bytes(agreed: AgreedVersion, message: GuestMessage) -> Result<Vec<u8>, MessageWriteError> {
     let mut stream = Vec::new();
     MessageWriter::<_, GuestToHost>::new(FrameWriter::new(&mut stream), agreed)
         .write_message(message)?;
     Ok(stream)
 }
 
-fn host_bytes(agreed: AgreedVersion, message: &HostMessage) -> Result<Vec<u8>, FrameWriteError> {
+fn host_bytes(agreed: AgreedVersion, message: &HostMessage) -> Result<Vec<u8>, MessageWriteError> {
     let mut stream = Vec::new();
     MessageWriter::<_, HostToGuest>::new(FrameWriter::new(&mut stream), agreed)
         .write_message(message)?;
@@ -83,6 +93,12 @@ fn numbers(numbers: &[f64]) -> Vec<u8> {
 fn payload(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
 }
+
+fn sixty_hertz() -> Result<NonZeroDuration, TestError> {
+    NonZeroDuration::new(Duration::from_nanos(16_666_667)).ok_or(TestError::ZeroDuration)
+}
+
+const SIXTY_HERTZ_BYTES: [u8; 5] = [0, 0xab, 0xa0, 0xf9, 0x07];
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     Rect::new(Dp::new(x), Dp::new(y), Dp::new(width), Dp::new(height))
@@ -110,42 +126,37 @@ fn the_hellos_of_the_first_version_keep_their_bytes() -> Result<(), TestError> {
 }
 
 #[test]
-fn guest_messages_of_the_first_version_keep_their_bytes() -> Result<(), TestError> {
+fn guest_state_and_input_messages_of_the_first_version_keep_their_bytes() -> Result<(), TestError> {
     let agreed = agree_in_memory()?;
-    let request = GuestMessage::RequestPictureSurface(SurfaceRequest {
-        picture: PictureId(7),
-        size: SurfaceSize {
-            width: non_zero(512),
-            height: non_zero(384),
-        },
-        format: PixelFormat::PremultipliedSrgbRgba8,
-    });
-    let drawn = |fence| {
-        GuestMessage::PictureDrawn(DrawnPicture {
-            picture: PictureId(7),
-            fence,
+    let verdict = |sequence, outcome| {
+        GuestMessage::InputVerdict(InputVerdict {
+            sequence: InputSequence(sequence),
+            outcome,
         })
     };
     let preferred = NonNegativeSize::try_new(Size::new(Dp::new(2.0), Dp::new(0.5)))?;
-    let preferred_bytes: Vec<u8> = [0, 6]
+    let preferred_bytes: Vec<u8> = [0, 10]
         .into_iter()
         .chain(2.0_f64.to_le_bytes())
         .chain(0.5_f64.to_le_bytes())
         .collect();
     let cases = [
-        (request, 8, vec![0, 0, 7, 0x80, 0x04, 0x80, 0x03, 1]),
-        (drawn(Some(AttachmentIndex(3))), 5, vec![0, 1, 7, 1, 3]),
-        (drawn(None), 4, vec![0, 1, 7, 0]),
-        (GuestMessage::ReleasePicture(PictureId(7)), 3, vec![0, 2, 7]),
-        (GuestMessage::Cursor(Cursor::Text), 3, vec![0, 3, 2]),
+        (
+            verdict(300, InputOutcome::Handled),
+            5,
+            vec![0, 6, 0xac, 0x02, 0],
+        ),
+        (verdict(1, InputOutcome::Unhandled), 4, vec![0, 6, 1, 1]),
+        (GuestMessage::DestroySurface(SurfaceId(7)), 3, vec![0, 5, 7]),
+        (GuestMessage::Cursor(Cursor::Text), 3, vec![0, 7, 2]),
         (
             GuestMessage::Cursor(Cursor::Resize(ResizeEdge::BottomLeft)),
             4,
-            vec![0, 3, 3, 5],
+            vec![0, 7, 3, 5],
         ),
-        (GuestMessage::TextSession(None), 3, vec![0, 4, 0]),
-        (GuestMessage::Focus(FocusRequest::Take), 3, vec![0, 5, 0]),
-        (GuestMessage::Focus(FocusRequest::Release), 3, vec![0, 5, 1]),
+        (GuestMessage::TextSession(None), 3, vec![0, 8, 0]),
+        (GuestMessage::Focus(FocusRequest::Take), 3, vec![0, 9, 0]),
+        (GuestMessage::Focus(FocusRequest::Release), 3, vec![0, 9, 1]),
         (GuestMessage::PreferredSize(preferred), 18, preferred_bytes),
     ];
     for (message, length, payload) in cases {
@@ -264,7 +275,7 @@ fn updates_of_the_first_version_keep_the_bytes_of_their_base() -> Result<(), Tes
 }
 
 #[test]
-fn host_messages_of_the_first_version_keep_their_bytes() -> Result<(), TestError> {
+fn host_state_messages_of_the_first_version_keep_their_bytes() -> Result<(), TestError> {
     let agreed = agree_in_memory()?;
     let viewport = HostMessage::Viewport(GuestViewport {
         size: NonNegativeSize::try_new(Size::new(Dp::new(360.0), Dp::new(240.0)))?,
@@ -295,21 +306,6 @@ fn host_messages_of_the_first_version_keep_their_bytes() -> Result<(), TestError
         &[1],
         &numbers(&[50.0, 8000.0, 0.015]),
     ]);
-    let allocated = HostMessage::PictureSurface(SurfaceAnswer {
-        picture: PictureId(7),
-        outcome: SurfaceOutcome::Allocated(AllocatedSurface {
-            handle: AttachmentIndex(2),
-            layout: SurfaceLayout {
-                offset: 0,
-                row_stride: non_zero(2048),
-                modifier: FormatModifier(0),
-            },
-        }),
-    });
-    let refused = HostMessage::PictureSurface(SurfaceAnswer {
-        picture: PictureId(8),
-        outcome: SurfaceOutcome::Refused(SurfaceRefusal::OutOfDeviceMemory),
-    });
     let pull = HostMessage::Pull(ListPull {
         list: GuestList::Accessibility,
         count: 300,
@@ -317,9 +313,7 @@ fn host_messages_of_the_first_version_keep_their_bytes() -> Result<(), TestError
     let cases = [
         (viewport, 57, viewport_bytes),
         (facts, 37, facts_bytes),
-        (allocated, 8, vec![4, 7, 0, 2, 0, 0x80, 0x10, 0]),
-        (refused, 4, vec![4, 8, 1, 1]),
-        (pull, 4, vec![5, 1, 0xac, 0x02]),
+        (pull, 4, vec![8, 1, 0xac, 0x02]),
     ];
     for (message, length, payload) in cases {
         assert_eq!(
@@ -333,7 +327,12 @@ fn host_messages_of_the_first_version_keep_their_bytes() -> Result<(), TestError
 #[test]
 fn input_and_text_of_the_first_version_keep_their_bytes() -> Result<(), TestError> {
     let agreed = agree_in_memory()?;
-    let pointer = HostMessage::Input;
+    let pointer = |event| {
+        HostMessage::Input(ForwardedInput {
+            sequence: InputSequence(9),
+            event,
+        })
+    };
     let point = |x, y| Point::new(Dp::new(x), Dp::new(y));
     let typed = |command| {
         HostMessage::Text(TextInput {
@@ -342,33 +341,33 @@ fn input_and_text_of_the_first_version_keep_their_bytes() -> Result<(), TestErro
         })
     };
     let cases = [
-        (pointer(InputEvent::Leave), 2, vec![2, 0]),
-        (pointer(InputEvent::WindowFocus(true)), 3, vec![2, 2, 1]),
+        (pointer(InputEvent::Leave), 3, vec![2, 9, 0]),
+        (pointer(InputEvent::WindowFocus(true)), 4, vec![2, 9, 2, 1]),
         (
             pointer(InputEvent::Move(point(1.5, -2.0))),
-            18,
-            payload(&[&[2, 6], &numbers(&[1.5, -2.0])]),
+            19,
+            payload(&[&[2, 9, 6], &numbers(&[1.5, -2.0])]),
         ),
         (
             pointer(InputEvent::Scroll {
                 at: point(0.0, 4.0),
                 delta: point(0.0, -3.0),
             }),
-            34,
-            payload(&[&[2, 13], &numbers(&[0.0, 4.0, 0.0, -3.0])]),
+            35,
+            payload(&[&[2, 9, 13], &numbers(&[0.0, 4.0, 0.0, -3.0])]),
         ),
         (
             pointer(InputEvent::Key {
                 key: Key::Character('é'),
                 shift: true,
             }),
-            7,
-            vec![2, 15, 28, 2, 0xc3, 0xa9, 1],
+            8,
+            vec![2, 9, 15, 28, 2, 0xc3, 0xa9, 1],
         ),
         (
             pointer(InputEvent::KeyRelease(Key::Enter)),
-            3,
-            vec![2, 3, 1],
+            4,
+            vec![2, 9, 3, 1],
         ),
         (
             typed(TextCommand::Commit("ok".to_owned())),
@@ -432,17 +431,13 @@ fn scene_elements_of_the_first_version_keep_their_bytes() -> Result<(), TestErro
             payload(&[&[0, 4, 1, 1, 0], &numbers(&[0.5])]),
         ),
         (
-            SceneElement::ShowPicture(PicturePlacement {
+            SceneElement::ShowSurface(SurfacePlacement {
                 leaf: SceneNodeId(3),
-                picture: PictureId(7),
-                destination: FiniteRect::try_new(rect(4.0, 8.0, 120.0, 90.0))?,
-                frame: FiniteRect::try_new(rect(0.0, 0.0, 1.0, 1.0))?,
+                surface: SurfaceId(7),
+                origin: FinitePoint::try_new(Point::new(Dp::new(-4.0), Dp::new(8.5)))?,
             }),
-            67,
-            payload(&[
-                &[1, 3, 7],
-                &numbers(&[4.0, 8.0, 120.0, 90.0, 0.0, 0.0, 1.0, 1.0]),
-            ]),
+            19,
+            payload(&[&[1, 3, 7], &numbers(&[-4.0, 8.5])]),
         ),
     ];
     let mut flow = ListFlow::scene();

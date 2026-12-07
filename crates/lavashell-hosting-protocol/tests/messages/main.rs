@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+mod attachment_order;
+#[path = "../fixtures/mod.rs"]
 mod fixtures;
 
-use fixtures::{facts_in, pointer_move_to, pull, viewport_of_width};
+use fixtures::{facts_in, pointer_move, present_now, pull, request_surface, viewport_of_width};
 use lavashell_core::accessibility::{
     AccessibleNode, AccessibleState, ActionKinds, LiveRegion, Relations, Role,
 };
-use lavashell_core::geometry::{Color, FiniteRect, PixelSize, Rect};
+use lavashell_core::geometry::{Color, FinitePoint, PixelSize, Point, Rect};
 use lavashell_core::image::{Image, PixelFormat, PixelImageError};
 use lavashell_core::input_method::{SessionId, TextCommand};
 use lavashell_core::platform::ColorScheme;
@@ -20,13 +22,13 @@ use lavashell_core::ui::NodeId;
 use lavashell_core::units::{Dp, NumberError};
 use lavashell_core::view::Cursor;
 use lavashell_hosting_protocol::{
-    AccessibilityChange, AccessibilityHead, AccessibilityRevision, AgreedVersion, AllocatedSurface,
-    AttachmentIndex, BaseNotFinished, DrawnPicture, FormatModifier, FrameReader, FrameWriteError,
-    FrameWriter, GuestList, GuestMessage, GuestRead, GuestToHost, HandshakeError, HostMessage,
-    HostToGuest, ListFlow, ListRead, ListRevision, MessageReadError, MessageReader, MessageWriter,
-    PictureId, PicturePlacement, SceneElement, SceneHead, SceneRevision, SurfaceAnswer,
-    SurfaceLayout, SurfaceOutcome, SurfaceRefusal, SurfaceRequest, SurfaceSize, TextInput,
-    UpdateBase,
+    AccessibilityChange, AccessibilityHead, AccessibilityRevision, AgreedVersion, AttachmentIndex,
+    BaseNotFinished, FormatModifier, FrameReader, FrameWriteError, FrameWriter, GuestList,
+    GuestMessage, GuestRead, GuestToHost, HandedBuffer, HandedSurface, HandshakeError, HostMessage,
+    HostToGuest, ListFlow, ListLengthOutsideBounds, ListRead, ListRevision, MessageReadError,
+    MessageReader, MessageWriteError, MessageWriter, NonEmptyList, PlaneLayout, Released,
+    SceneElement, SceneHead, SceneRevision, SurfaceAnswer, SurfaceId, SurfaceOutcome,
+    SurfacePlacement, SurfaceRefusal, TextInput, UpdateBase,
 };
 use lavashell_test_frame_streams::{
     GuestSend, GuestStreamError, Interruption, MessagePart, PausingStream, Piece,
@@ -42,6 +44,10 @@ enum TestError {
     Handshake(#[from] HandshakeError),
     #[error(transparent)]
     Write(#[from] FrameWriteError),
+    #[error(transparent)]
+    Message(#[from] MessageWriteError),
+    #[error(transparent)]
+    ListLength(#[from] ListLengthOutsideBounds),
     #[error(transparent)]
     Encode(#[from] postcard::Error),
     #[error(transparent)]
@@ -95,7 +101,7 @@ fn leaf(commands: impl Into<Arc<[DrawCommand]>>) -> Result<Node, UnbalancedResto
     Ok(Node::Leaf(Content::Packet(Packet::new(commands.into())?)))
 }
 
-fn scene_of_a_card_with_a_picture() -> Result<Vec<SceneElement>, TestError> {
+fn scene_of_a_card_with_a_surface() -> Result<Vec<SceneElement>, TestError> {
     let fill = DrawCommand::Fill {
         shape: rect().into(),
         brush: Color::WHITE.into(),
@@ -119,11 +125,10 @@ fn scene_of_a_card_with_a_picture() -> Result<Vec<SceneElement>, TestError> {
             index: 1,
             node: leaf([])?,
         }),
-        SceneElement::ShowPicture(PicturePlacement {
+        SceneElement::ShowSurface(SurfacePlacement {
             leaf: SceneNodeId(3),
-            picture: PictureId(7),
-            destination: FiniteRect::try_new(rect())?,
-            frame: FiniteRect::try_new(rect())?,
+            surface: SurfaceId(7),
+            origin: FinitePoint::try_new(Point::new(Dp::new(-4.0), Dp::new(8.0)))?,
         }),
         SceneElement::Change(Change::SetSlot {
             id: SceneNodeId(1),
@@ -167,49 +172,31 @@ fn accessibility_changes() -> Vec<AccessibilityChange> {
     ]
 }
 
-fn request_picture() -> GuestMessage {
-    GuestMessage::RequestPictureSurface(SurfaceRequest {
-        picture: PictureId(7),
-        size: SurfaceSize {
-            width: NonZeroU32::MIN.saturating_add(511),
-            height: NonZeroU32::MIN.saturating_add(383),
-        },
-        format: PixelFormat::PremultipliedSrgbRgba8,
-    })
-}
-
-fn picture_drawn() -> GuestMessage {
-    GuestMessage::PictureDrawn(DrawnPicture {
-        picture: PictureId(7),
-        fence: Some(AttachmentIndex(0)),
-    })
-}
-
 fn guest_sends() -> Result<Vec<GuestSend>, TestError> {
     Ok(vec![
         GuestSend::Message(GuestMessage::Cursor(Cursor::Pointer)),
-        GuestSend::Scene(scene_head(), scene_of_a_card_with_a_picture()?),
-        GuestSend::Message(request_picture()),
+        GuestSend::Scene(scene_head(), scene_of_a_card_with_a_surface()?),
+        GuestSend::Message(request_surface(7)),
         GuestSend::Accessibility(accessibility_head(), accessibility_changes()),
-        GuestSend::Message(picture_drawn()),
+        GuestSend::Message(present_now(7, Some(0))),
     ])
 }
 
 fn expected_guest_reads() -> Result<Vec<ReceivedGuestRead>, TestError> {
-    let scene = whole_list(scene_head(), &scene_of_a_card_with_a_picture()?);
+    let scene = whole_list(scene_head(), &scene_of_a_card_with_a_surface()?);
     let accessibility = whole_list(accessibility_head(), &accessibility_changes());
     Ok([ReceivedGuestRead::Message(encode(&GuestMessage::Cursor(
         Cursor::Pointer,
     )))]
     .into_iter()
     .chain(scene.into_iter().map(ReceivedGuestRead::Scene))
-    .chain([ReceivedGuestRead::Message(encode(&request_picture()))])
+    .chain([ReceivedGuestRead::Message(encode(&request_surface(7)))])
     .chain(
         accessibility
             .into_iter()
             .map(ReceivedGuestRead::Accessibility),
     )
-    .chain([ReceivedGuestRead::Message(encode(&picture_drawn()))])
+    .chain([ReceivedGuestRead::Message(encode(&present_now(7, Some(0))))])
     .collect())
 }
 
@@ -223,30 +210,55 @@ fn one_byte_after_each_pause(sent: &[u8]) -> Vec<Piece> {
     ]
 }
 
+fn handed_buffers(
+    surface: u64,
+    memory: impl IntoIterator<Item = u64>,
+) -> Result<HostMessage, ListLengthOutsideBounds> {
+    let plane = PlaneLayout {
+        offset: 0,
+        row_stride: NonZeroU32::MIN.saturating_add(2047),
+    };
+    let buffers = (memory.into_iter())
+        .map(|memory| {
+            Ok(HandedBuffer {
+                memory: AttachmentIndex(memory),
+                planes: NonEmptyList::try_new(vec![plane])?,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(HostMessage::Surface(SurfaceAnswer {
+        surface: SurfaceId(surface),
+        outcome: SurfaceOutcome::Handed(HandedSurface::Buffers {
+            modifier: FormatModifier(0),
+            buffers: NonEmptyList::try_new(buffers)?,
+        }),
+    }))
+}
+
+fn released(surface: u64, after: Option<u64>) -> HostMessage {
+    HostMessage::Released(Released {
+        surface: SurfaceId(surface),
+        buffer: 0,
+        after: after.map(AttachmentIndex),
+    })
+}
+
 fn host_messages() -> Result<Vec<HostMessage>, TestError> {
     Ok(vec![
         viewport_of_width(360.0)?,
         facts_in(ColorScheme::Dark),
-        pointer_move_to(20.0),
+        pointer_move(1, 20.0),
         HostMessage::Text(TextInput {
             session: SessionId(4),
             command: TextCommand::Commit("ok".to_owned()),
         }),
-        HostMessage::PictureSurface(SurfaceAnswer {
-            picture: PictureId(7),
-            outcome: SurfaceOutcome::Allocated(AllocatedSurface {
-                handle: AttachmentIndex(0),
-                layout: SurfaceLayout {
-                    offset: 0,
-                    row_stride: NonZeroU32::MIN.saturating_add(2047),
-                    modifier: FormatModifier(0),
-                },
-            }),
+        handed_buffers(7, [0, 1])?,
+        HostMessage::Surface(SurfaceAnswer {
+            surface: SurfaceId(8),
+            outcome: SurfaceOutcome::Refused(SurfaceRefusal::UnsupportedFormat),
         }),
-        HostMessage::PictureSurface(SurfaceAnswer {
-            picture: PictureId(8),
-            outcome: SurfaceOutcome::Refused(SurfaceRefusal::LargerThanBox),
-        }),
+        released(7, Some(2)),
+        released(7, None),
         pull(GuestList::Scene, 12),
     ])
 }
@@ -291,7 +303,7 @@ fn host_messages_read_back_whole_and_one_byte_after_each_pause() -> Result<(), T
 fn a_pause_inside_a_list_keeps_the_position_and_the_next_read_hands_out_the_next_element()
 -> Result<(), TestError> {
     let agreed = agree_in_memory()?;
-    let scene = scene_of_a_card_with_a_picture()?;
+    let scene = scene_of_a_card_with_a_surface()?;
     let sent = write_guest_stream(agreed, vec![GuestSend::Scene(scene_head(), scene.clone())])?;
     let head_and_first = write_guest_stream(
         agreed,
@@ -401,7 +413,7 @@ fn unfinished_accessibility_then_message(agreed: AgreedVersion) -> Result<Vec<u8
     )?;
     let message = write_guest_stream(
         agreed,
-        vec![GuestSend::Message(GuestMessage::ReleasePicture(PictureId(
+        vec![GuestSend::Message(GuestMessage::DestroySurface(SurfaceId(
             1,
         )))],
     )?;
@@ -718,7 +730,7 @@ fn a_scene_whose_first_element_fails_to_encode_puts_no_byte_on_the_stream_and_th
 fn an_element_that_fails_to_encode_inside_a_batch_ends_the_batch_and_the_revision_never_finishes()
 -> Result<(), TestError> {
     let agreed = agree_in_memory()?;
-    let sendable = scene_of_a_card_with_a_picture()?;
+    let sendable = scene_of_a_card_with_a_surface()?;
     let mut stream = Vec::new();
     let mut writer = MessageWriter::new(FrameWriter::new(&mut stream), agreed);
     let mut flow = ListFlow::scene();

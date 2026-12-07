@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::surface_seeds::{
+    ColorSeed, DurationSeed, FormatSeed, NextAttachment, PixelsSeed, RefreshSeed, primaries,
+    refresh_target, transfer,
+};
 use arbitrary::Arbitrary;
 use lavashell_core::accessibility::{
     AccessibleNode, AccessibleState, ActionKinds, LiveRegion, Relations, Role,
 };
-use lavashell_core::geometry::{FiniteRect, NonNegativeSize, Rect, Size};
-use lavashell_core::image::PixelFormat;
+use lavashell_core::geometry::{FinitePoint, FiniteRect, NonNegativeSize, Point, Rect, Size};
 use lavashell_core::input_method::{FieldPresses, FieldText, SessionId, TextHints, TextSession};
 use lavashell_core::scene::tree::{
     Change, Content, Group, Node, Packet, SceneNodeId, Slot, SlotChange,
@@ -15,10 +18,12 @@ use lavashell_core::units::Dp;
 use lavashell_core::view::Cursor;
 use lavashell_core::window::ResizeEdge;
 use lavashell_hosting_protocol::{
-    AccessibilityChange, AttachmentIndex, DrawnPicture, FocusRequest, GuestMessage, PictureId,
-    PicturePlacement, SceneElement, SurfaceRequest, SurfaceSize, UpdateBase,
+    AccessibilityChange, FocusRequest, FormatModifier, FrameSequence, GuestDevice, GuestMessage,
+    InputOutcome, InputSequence, InputVerdict, Present, PresentTiming, RecolorSurface,
+    RefreshSetting, SceneElement, SupportedFormat, SupportedFormats, SurfaceAccess, SurfaceId,
+    SurfacePlacement, SurfaceRequest, SurfaceSize, UpdateBase,
 };
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU32};
 use std::sync::Arc;
 
 #[derive(Arbitrary, Debug)]
@@ -38,17 +43,40 @@ pub enum GuestStep {
 
 #[derive(Arbitrary, Debug)]
 pub enum GuestMessageSeed {
-    RequestPictureSurface {
-        picture: u64,
+    Device {
+        render_node: Option<u64>,
+        formats: Vec<(FormatSeed, Vec<u64>)>,
+    },
+    RequestSurface {
+        surface: u64,
         width: u32,
         height: u32,
-        format: u8,
+        pixels: PixelsSeed,
+        primaries: u8,
+        transfer: u8,
+        access: u8,
+        buffers: u8,
+        refresh: RefreshSeed,
     },
-    PictureDrawn {
-        picture: u64,
-        fence: Option<u64>,
+    SetRefresh {
+        surface: Option<u64>,
+        refresh: RefreshSeed,
     },
-    ReleasePicture(u64),
+    Present {
+        surface: u64,
+        buffer: u8,
+        ready: bool,
+        timing: PresentTimingSeed,
+    },
+    RecolorSurface {
+        surface: u64,
+        color: ColorSeed,
+    },
+    DestroySurface(u64),
+    InputVerdict {
+        sequence: u64,
+        outcome: u8,
+    },
     Cursor(u8),
     TextSession(Option<TextSessionSeed>),
     Focus(u8),
@@ -56,6 +84,13 @@ pub enum GuestMessageSeed {
         width: f64,
         height: f64,
     },
+}
+
+#[derive(Arbitrary, Debug)]
+pub enum PresentTimingSeed {
+    Due(u64),
+    At(DurationSeed),
+    Now,
 }
 
 #[derive(Arbitrary, Debug)]
@@ -89,11 +124,10 @@ pub enum SceneElementSeed {
         id: u64,
         opacity: f64,
     },
-    ShowPicture {
+    ShowSurface {
         leaf: u64,
-        picture: u64,
-        destination: [f64; 4],
-        frame: [f64; 4],
+        surface: u64,
+        origin: [f64; 2],
     },
 }
 
@@ -151,28 +185,85 @@ impl TextSessionSeed {
     }
 }
 
-impl GuestMessageSeed {
-    #[must_use]
-    pub fn message(&self) -> Option<GuestMessage> {
+impl PresentTimingSeed {
+    fn timing(&self) -> Option<PresentTiming> {
         Some(match self {
-            Self::RequestPictureSurface {
-                picture,
+            Self::Due(sequence) => PresentTiming::Due(FrameSequence(*sequence)),
+            Self::At(instant) => PresentTiming::At(instant.instant()?),
+            Self::Now => PresentTiming::Now,
+        })
+    }
+}
+
+impl GuestMessageSeed {
+    pub(crate) fn message(&self, next: NextAttachment) -> Option<GuestMessage> {
+        Some(match self {
+            Self::Device {
+                render_node,
+                formats,
+            } => GuestMessage::Device(GuestDevice {
+                render_node: *render_node,
+                formats: SupportedFormats::try_new(
+                    (formats.iter())
+                        .map(|(format, modifiers)| {
+                            Some(SupportedFormat {
+                                format: format.format()?,
+                                modifiers: modifiers.iter().copied().map(FormatModifier).collect(),
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>()?,
+                )
+                .ok()?,
+            }),
+            Self::RequestSurface {
+                surface,
                 width,
                 height,
-                format,
-            } => GuestMessage::RequestPictureSurface(SurfaceRequest {
-                picture: PictureId(*picture),
+                pixels,
+                primaries: primaries_seed,
+                transfer: transfer_seed,
+                access,
+                buffers,
+                refresh,
+            } => GuestMessage::RequestSurface(SurfaceRequest {
+                surface: SurfaceId(*surface),
                 size: SurfaceSize {
                     width: NonZeroU32::new(*width)?,
                     height: NonZeroU32::new(*height)?,
                 },
-                format: *PixelFormat::ALL.get(usize::from(*format))?,
+                pixels: pixels.pixels()?,
+                primaries: primaries(*primaries_seed)?,
+                transfer: transfer(*transfer_seed)?,
+                access: *SurfaceAccess::ALL.get(usize::from(*access))?,
+                buffers: NonZeroU8::new(*buffers)?,
+                refresh: refresh.refresh()?,
             }),
-            Self::PictureDrawn { picture, fence } => GuestMessage::PictureDrawn(DrawnPicture {
-                picture: PictureId(*picture),
-                fence: fence.map(AttachmentIndex),
+            Self::SetRefresh { surface, refresh } => GuestMessage::SetRefresh(RefreshSetting {
+                target: refresh_target(*surface),
+                refresh: refresh.refresh()?,
             }),
-            Self::ReleasePicture(picture) => GuestMessage::ReleasePicture(PictureId(*picture)),
+            Self::Present {
+                surface,
+                buffer,
+                ready,
+                timing,
+            } => GuestMessage::Present(Present {
+                surface: SurfaceId(*surface),
+                buffer: *buffer,
+                ready: ready.then_some(next.0),
+                timing: timing.timing()?,
+            }),
+            Self::RecolorSurface { surface, color } => {
+                GuestMessage::RecolorSurface(RecolorSurface {
+                    surface: SurfaceId(*surface),
+                    color: color.color()?,
+                })
+            }
+            Self::DestroySurface(surface) => GuestMessage::DestroySurface(SurfaceId(*surface)),
+            Self::InputVerdict { sequence, outcome } => GuestMessage::InputVerdict(InputVerdict {
+                sequence: InputSequence(*sequence),
+                outcome: *InputOutcome::ALL.get(usize::from(*outcome))?,
+            }),
             Self::Cursor(shape) => GuestMessage::Cursor(cursor(*shape)?),
             Self::TextSession(session) => GuestMessage::TextSession(match session {
                 Some(session) => Some(session.session()?),
@@ -216,16 +307,14 @@ impl SceneElementSeed {
                 id: SceneNodeId(*id),
                 slot: SlotChange::Opacity(Slot::Value(opacity.is_finite().then_some(*opacity)?)),
             }),
-            Self::ShowPicture {
+            Self::ShowSurface {
                 leaf,
-                picture,
-                destination,
-                frame,
-            } => SceneElement::ShowPicture(PicturePlacement {
+                surface,
+                origin: [x, y],
+            } => SceneElement::ShowSurface(SurfacePlacement {
                 leaf: SceneNodeId(*leaf),
-                picture: PictureId(*picture),
-                destination: finite_rect(*destination)?,
-                frame: finite_rect(*frame)?,
+                surface: SurfaceId(*surface),
+                origin: FinitePoint::try_new(Point::new(Dp::new(*x), Dp::new(*y))).ok()?,
             }),
         })
     }

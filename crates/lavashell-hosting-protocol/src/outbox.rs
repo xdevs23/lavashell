@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{GuestList, GuestMessage, HostMessage, ListRevision};
+use crate::{GuestList, GuestMessage, HostMessage, ListRevision, RefreshTarget};
 use lavashell_actor::{Merge, MergeEffect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HostMessageKey {
     Viewport,
     Facts,
+    FrameDue(RefreshTarget),
+    Presented(RefreshTarget),
     Pull(GuestList),
 }
 
@@ -17,8 +19,14 @@ impl Merge for HostMessage {
         match self {
             Self::Viewport(_) => MergeEffect::Overwrites(HostMessageKey::Viewport),
             Self::Facts(_) => MergeEffect::Overwrites(HostMessageKey::Facts),
+            Self::FrameDue(due) => MergeEffect::Overwrites(HostMessageKey::FrameDue(due.target)),
+            Self::Presented(presented) => {
+                MergeEffect::Overwrites(HostMessageKey::Presented(presented.target))
+            }
             Self::Pull(pull) => MergeEffect::Overwrites(HostMessageKey::Pull(pull.list)),
-            Self::Input(_) | Self::Text(_) | Self::PictureSurface(_) => MergeEffect::Appends,
+            Self::Input(_) | Self::Text(_) | Self::Surface(_) | Self::Released(_) => {
+                MergeEffect::Appends
+            }
         }
     }
 }
@@ -40,6 +48,8 @@ impl ListRevision {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GuestOutgoingKey {
+    Device,
+    Refresh(RefreshTarget),
     Cursor,
     TextSession,
     Focus,
@@ -62,12 +72,18 @@ impl Merge for GuestOutgoing {
 
 fn message_effect(message: &GuestMessage) -> MergeEffect<GuestOutgoingKey> {
     match message {
+        GuestMessage::Device(_) => MergeEffect::Overwrites(GuestOutgoingKey::Device),
+        GuestMessage::SetRefresh(setting) => {
+            MergeEffect::Overwrites(GuestOutgoingKey::Refresh(setting.target))
+        }
         GuestMessage::Cursor(_) => MergeEffect::Overwrites(GuestOutgoingKey::Cursor),
         GuestMessage::TextSession(_) => MergeEffect::Overwrites(GuestOutgoingKey::TextSession),
         GuestMessage::Focus(_) => MergeEffect::Overwrites(GuestOutgoingKey::Focus),
         GuestMessage::PreferredSize(_) => MergeEffect::Overwrites(GuestOutgoingKey::PreferredSize),
-        GuestMessage::RequestPictureSurface(_)
-        | GuestMessage::PictureDrawn(_)
-        | GuestMessage::ReleasePicture(_) => MergeEffect::Appends,
+        GuestMessage::RequestSurface(_)
+        | GuestMessage::Present(_)
+        | GuestMessage::RecolorSurface(_)
+        | GuestMessage::DestroySurface(_)
+        | GuestMessage::InputVerdict(_) => MergeEffect::Appends,
     }
 }

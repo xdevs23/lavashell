@@ -3,18 +3,18 @@
 
 mod fixtures;
 
-use fixtures::{facts_in, pointer_move_to, pull, viewport_of_width};
+use fixtures::{facts_in, pointer_move, present_now, pull, request_surface, viewport_of_width};
 use lavashell_actor::{Closed, Merge, mailbox};
-use lavashell_core::image::PixelFormat;
 use lavashell_core::platform::ColorScheme;
 use lavashell_core::units::NumberError;
 use lavashell_core::view::Cursor;
 use lavashell_hosting_protocol::{
-    AccessibilityRevision, DrawnPicture, GuestList, GuestMessage, GuestOutgoing, HostMessage,
-    ListRevision, PictureId, SceneRevision, SurfaceAnswer, SurfaceOutcome, SurfaceRefusal,
-    SurfaceRequest, SurfaceSize,
+    AccessibilityRevision, FixedRate, FrameDue, FrameSequence, GuestList, GuestMessage,
+    GuestOutgoing, HostMessage, InputOutcome, InputSequence, InputVerdict, ListRevision,
+    MonotonicInstant, NonZeroDuration, Presented, RefreshConfig, RefreshSetting, RefreshTarget,
+    Released, SceneRevision, SurfaceAnswer, SurfaceId, SurfaceOutcome, SurfaceRefusal,
 };
-use std::num::NonZeroU32;
+use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 enum TestError {
@@ -46,24 +46,45 @@ fn cursor(cursor: Cursor) -> GuestOutgoing {
     GuestOutgoing::Message(GuestMessage::Cursor(cursor))
 }
 
-fn request_picture(picture: u64) -> GuestOutgoing {
-    let side = NonZeroU32::MIN.saturating_add(63);
-    GuestOutgoing::Message(GuestMessage::RequestPictureSurface(SurfaceRequest {
-        picture: PictureId(picture),
-        size: SurfaceSize {
-            width: side,
-            height: side,
-        },
-        format: PixelFormat::PremultipliedSrgbRgba8,
-    }))
+fn guest(message: GuestMessage) -> GuestOutgoing {
+    GuestOutgoing::Message(message)
 }
 
-fn picture_drawn(picture: u64) -> GuestOutgoing {
-    GuestOutgoing::Message(GuestMessage::PictureDrawn(DrawnPicture {
-        picture: PictureId(picture),
-        fence: None,
-    }))
+fn set_refresh(target: RefreshTarget, refresh: RefreshConfig) -> GuestOutgoing {
+    guest(GuestMessage::SetRefresh(RefreshSetting { target, refresh }))
 }
+
+fn at_millis(milliseconds: u64) -> MonotonicInstant {
+    MonotonicInstant(Duration::from_millis(milliseconds))
+}
+
+fn frame_due(target: RefreshTarget, sequence: u64) -> HostMessage {
+    HostMessage::FrameDue(FrameDue {
+        target,
+        presentation: at_millis(sequence * 16),
+        refresh: NonZeroDuration::new(Duration::from_millis(16)),
+        sequence: FrameSequence(sequence),
+    })
+}
+
+fn presented(target: RefreshTarget, sequence: u64) -> HostMessage {
+    HostMessage::Presented(Presented {
+        target,
+        sequence: Some(FrameSequence(sequence)),
+        at: at_millis(sequence * 16),
+        refresh: None,
+    })
+}
+
+fn released(surface: u64) -> HostMessage {
+    HostMessage::Released(Released {
+        surface: SurfaceId(surface),
+        buffer: 0,
+        after: None,
+    })
+}
+
+const VIDEO: RefreshTarget = RefreshTarget::Surface(SurfaceId(7));
 
 #[test]
 fn host_state_updates_fold_into_the_latest_one_between_ordered_events() -> Result<(), TestError> {
@@ -72,8 +93,8 @@ fn host_state_updates_fold_into_the_latest_one_between_ordered_events() -> Resul
         viewport_of_width(200.0)?,
         facts_in(ColorScheme::Light),
         facts_in(ColorScheme::Dark),
-        pointer_move_to(1.0),
-        pointer_move_to(2.0),
+        pointer_move(1, 1.0),
+        pointer_move(2, 2.0),
         viewport_of_width(300.0)?,
     ])?;
     assert_eq!(
@@ -81,8 +102,8 @@ fn host_state_updates_fold_into_the_latest_one_between_ordered_events() -> Resul
         [
             viewport_of_width(200.0)?,
             facts_in(ColorScheme::Dark),
-            pointer_move_to(1.0),
-            pointer_move_to(2.0),
+            pointer_move(1, 1.0),
+            pointer_move(2, 2.0),
             viewport_of_width(300.0)?,
         ]
     );
@@ -96,7 +117,7 @@ fn a_pending_pull_of_a_list_is_replaced_by_the_later_pull_of_that_list_and_keeps
         pull(GuestList::Scene, 3),
         pull(GuestList::Accessibility, 40),
         pull(GuestList::Scene, 9),
-        pointer_move_to(1.0),
+        pointer_move(1, 1.0),
         pull(GuestList::Scene, 6),
     ])?;
     assert_eq!(
@@ -104,7 +125,7 @@ fn a_pending_pull_of_a_list_is_replaced_by_the_later_pull_of_that_list_and_keeps
         [
             pull(GuestList::Accessibility, 40),
             pull(GuestList::Scene, 9),
-            pointer_move_to(1.0),
+            pointer_move(1, 1.0),
             pull(GuestList::Scene, 6),
         ]
     );
@@ -118,26 +139,55 @@ fn host_state_updates_pass_a_closed_intake_while_ordered_events_wait_for_it()
         viewport_of_width(100.0)?,
         facts_in(ColorScheme::Dark),
         pull(GuestList::Scene, 1),
-        pointer_move_to(1.0),
-        HostMessage::PictureSurface(SurfaceAnswer {
-            picture: PictureId(7),
+        frame_due(VIDEO, 1),
+        presented(RefreshTarget::Scene, 1),
+        pointer_move(1, 1.0),
+        HostMessage::Surface(SurfaceAnswer {
+            surface: SurfaceId(7),
             outcome: SurfaceOutcome::Refused(SurfaceRefusal::OutOfDeviceMemory),
         }),
+        released(7),
     ]
     .map(|message| message.passes_closed_intake());
-    assert_eq!(passes, [true, true, true, false, false]);
+    assert_eq!(passes, [true, true, true, true, true, false, false, false]);
     Ok(())
 }
 
 #[test]
-fn guest_list_revisions_and_state_fold_into_the_latest_while_picture_messages_stay_ordered()
+fn frame_timing_replaces_the_pending_timing_of_its_target_between_ordered_events()
+-> Result<(), Closed> {
+    let taken = take_after_pushing([
+        frame_due(RefreshTarget::Scene, 1),
+        frame_due(VIDEO, 1),
+        presented(VIDEO, 1),
+        frame_due(RefreshTarget::Scene, 2),
+        presented(VIDEO, 2),
+        released(7),
+        frame_due(VIDEO, 2),
+        frame_due(VIDEO, 3),
+    ])?;
+    assert_eq!(
+        taken,
+        [
+            frame_due(VIDEO, 1),
+            frame_due(RefreshTarget::Scene, 2),
+            presented(VIDEO, 2),
+            released(7),
+            frame_due(VIDEO, 3),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn guest_list_revisions_and_state_fold_into_the_latest_while_surface_messages_stay_ordered()
 -> Result<(), Closed> {
     let taken = take_after_pushing([
         scene(1),
         cursor(Cursor::Text),
         scene(2),
-        request_picture(7),
-        picture_drawn(7),
+        guest(request_surface(7)),
+        guest(present_now(7, None)),
         scene(3),
         accessibility(1),
         accessibility(2),
@@ -149,8 +199,8 @@ fn guest_list_revisions_and_state_fold_into_the_latest_while_picture_messages_st
         [
             cursor(Cursor::Text),
             scene(2),
-            request_picture(7),
-            picture_drawn(7),
+            guest(request_surface(7)),
+            guest(present_now(7, None)),
             scene(3),
             accessibility(2),
             cursor(Cursor::Pointer),
@@ -160,14 +210,44 @@ fn guest_list_revisions_and_state_fold_into_the_latest_while_picture_messages_st
 }
 
 #[test]
-fn guest_list_revisions_pass_a_closed_intake_while_picture_messages_wait_for_it() {
+fn a_refresh_setting_replaces_the_pending_setting_of_its_target_between_ordered_events()
+-> Result<(), Closed> {
+    let every_frame = RefreshConfig::Fixed(FixedRate::Display);
+    let taken = take_after_pushing([
+        set_refresh(RefreshTarget::Scene, RefreshConfig::Variable),
+        set_refresh(VIDEO, RefreshConfig::Variable),
+        set_refresh(RefreshTarget::Scene, every_frame),
+        guest(present_now(7, Some(0))),
+        set_refresh(VIDEO, every_frame),
+    ])?;
+    assert_eq!(
+        taken,
+        [
+            set_refresh(VIDEO, RefreshConfig::Variable),
+            set_refresh(RefreshTarget::Scene, every_frame),
+            guest(present_now(7, Some(0))),
+            set_refresh(VIDEO, every_frame),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn guest_list_revisions_and_state_pass_a_closed_intake_while_surface_and_input_messages_wait_for_it()
+ {
     let passes = [
         scene(1),
         accessibility(1),
         cursor(Cursor::Text),
-        request_picture(7),
-        GuestOutgoing::Message(GuestMessage::ReleasePicture(PictureId(7))),
+        set_refresh(VIDEO, RefreshConfig::Variable),
+        guest(request_surface(7)),
+        guest(present_now(7, None)),
+        guest(GuestMessage::DestroySurface(SurfaceId(7))),
+        guest(GuestMessage::InputVerdict(InputVerdict {
+            sequence: InputSequence(1),
+            outcome: InputOutcome::Unhandled,
+        })),
     ]
     .map(|outgoing| outgoing.passes_closed_intake());
-    assert_eq!(passes, [true, true, true, false, false]);
+    assert_eq!(passes, [true, true, true, true, false, false, false, false]);
 }

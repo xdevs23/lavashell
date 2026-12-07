@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+mod surfaces;
+
 use lavashell_core::accessibility::{
     AccessibleNode, AccessibleState, AccessibleText, AccessibleTextRun, ActionKinds, LiveRegion,
     Relations, Role,
 };
-use lavashell_core::geometry::{Color, Insets, PixelSize, Point, Rect, Size};
+use lavashell_core::geometry::{Color, Insets, Point, Rect, Size};
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::{Change, Content, Packet, SceneNodeId, Slot, SlotChange};
 use lavashell_core::scene::{Affine, DrawCommand};
@@ -15,10 +17,10 @@ use lavashell_core::units::{Density, Dp};
 use lavashell_core::view::InputEvent;
 use lavashell_hosting_protocol::{
     AccessibilityChange, AccessibilityHead, AccessibilityRevision, BaseNotFinished,
-    FieldsDecodeError, FrameReader, FrameWriteError, FrameWriter, GuestToHost, HandshakeError,
-    HostMessage, HostToGuest, ListFlow, MessageReadError, MessageReader, MessageWriter,
-    NumberDomain, PictureId, RefusedNumber, SceneElement, SceneHead, SceneRevision, UpdateBase,
-    WireRefusal,
+    FieldsDecodeError, ForwardedInput, FrameReader, FrameWriteError, FrameWriter, GuestToHost,
+    HandshakeError, HostMessage, HostToGuest, InputSequence, ListFlow, MessageReadError,
+    MessageReader, MessageWriter, NumberDomain, RefusedNumber, SceneElement, SceneHead,
+    SceneRevision, UpdateBase, WireRefusal,
 };
 use lavashell_test_frame_streams::{
     MessagePart, ReceivedGuestRead, ReceivedList, agree_in_memory, encode, receive_guest_reads,
@@ -47,11 +49,21 @@ const MESSAGE: u8 = 0;
 const SCENE_LIST: u8 = 1;
 const ACCESSIBILITY_LIST: u8 = 2;
 const OPENS: u8 = 0;
-const REQUEST_PICTURE_SURFACE: u8 = 0;
-const PREFERRED_SIZE: u8 = 6;
-const SHOW_PICTURE: u8 = 1;
+const REQUEST_SURFACE: u8 = 1;
+const SET_REFRESH: u8 = 2;
+const PREFERRED_SIZE: u8 = 10;
+const SHOW_SURFACE: u8 = 1;
 const VIEWPORT: u8 = 0;
-const PREMULTIPLIED_SRGB_RGBA8: u8 = 1;
+const SURFACE_ANSWER: u8 = 4;
+const FRAME_DUE: u8 = 6;
+const GPU: u8 = 1;
+const VARIABLE: u8 = 0;
+const FIXED: u8 = 1;
+const INTERVAL: u8 = 1;
+const SCENE_TARGET: u8 = 0;
+const HANDED: u8 = 0;
+const BUFFERS: u8 = 0;
+const NANOSECONDS_PER_SECOND: u32 = 1_000_000_000;
 
 const NOT_FINITE: [f64; 3] = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
 
@@ -261,33 +273,6 @@ fn a_preferred_size_that_is_negative_or_not_finite_fails_to_decode() -> Result<(
 }
 
 #[test]
-fn a_picture_placed_at_a_rect_that_is_not_finite_of_negative_size_or_past_the_largest_number_fails_to_decode()
--> Result<(), TestError> {
-    let unit = [0.0, 0.0, 1.0, 1.0];
-    for number in NOT_FINITE {
-        for rect in [[number, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, number]] {
-            for (destination, frame) in [(rect, unit), (unit, rect)] {
-                let element = (
-                    SHOW_PICTURE,
-                    SceneNodeId(3),
-                    PictureId(7),
-                    destination,
-                    frame,
-                );
-                let stream = scene_frames(&element)?;
-                assert_eq!(guest_failure(&stream)?, Some(refused(not_finite(number))));
-            }
-        }
-    }
-    for rect in MALFORMED_RECTS {
-        let element = (SHOW_PICTURE, SceneNodeId(3), PictureId(7), rect, unit);
-        let stream = scene_frames(&element)?;
-        assert_fails_to_decode(guest_failure(&stream)?.as_ref(), &format!("{rect:?}"));
-    }
-    Ok(())
-}
-
-#[test]
 fn a_viewport_whose_size_or_insets_are_negative_or_not_finite_fails_to_decode()
 -> Result<(), TestError> {
     let size = Size::new(Dp::new(360.0), Dp::new(240.0));
@@ -336,7 +321,10 @@ fn an_input_event_at_or_moving_by_a_number_that_is_not_finite_fails_to_decode()
             },
         ];
         for event in events {
-            let message = HostMessage::Input(event);
+            let message = HostMessage::Input(ForwardedInput {
+                sequence: InputSequence(1),
+                event,
+            });
             let stream = head(&message)?;
             assert_eq!(
                 host_failure(&stream)?,
@@ -345,7 +333,10 @@ fn an_input_event_at_or_moving_by_a_number_that_is_not_finite_fails_to_decode()
             );
         }
     }
-    let finite = head(&HostMessage::Input(InputEvent::Move(point(-3.0, 4.0))))?;
+    let finite = head(&HostMessage::Input(ForwardedInput {
+        sequence: InputSequence(1),
+        event: InputEvent::Move(point(-3.0, 4.0)),
+    }))?;
     assert_eq!(host_failure(&finite)?, None);
     Ok(())
 }
@@ -553,32 +544,5 @@ fn a_clip_with_infinite_corner_radii_draws_a_pill_while_a_radius_that_is_not_a_n
         assert_eq!(scene_element_failure(&clip)?, Some(refused(refusal)));
         assert_eq!(scene_element_refusal(clip)?, Some(refusal));
     }
-    Ok(())
-}
-
-#[test]
-fn a_surface_request_without_pixels_fails_to_decode() -> Result<(), TestError> {
-    for size in [
-        PixelSize::new(0, 0),
-        PixelSize::new(0, 64),
-        PixelSize::new(64, 0),
-    ] {
-        let stream = head(&(
-            MESSAGE,
-            REQUEST_PICTURE_SURFACE,
-            PictureId(7),
-            size,
-            PREMULTIPLIED_SRGB_RGBA8,
-        ))?;
-        assert_fails_to_decode(guest_failure(&stream)?.as_ref(), &format!("{size:?}"));
-    }
-    let drawable = head(&(
-        MESSAGE,
-        REQUEST_PICTURE_SURFACE,
-        PictureId(7),
-        PixelSize::new(1, 1),
-        PREMULTIPLIED_SRGB_RGBA8,
-    ))?;
-    assert_eq!(guest_failure(&drawable)?, None);
     Ok(())
 }

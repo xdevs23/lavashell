@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::messages::list::ListHead;
-use crate::{AccessibilityHead, DrawnPicture, ListRead, PictureId, SceneHead, SurfaceRequest};
+use crate::{
+    AccessibilityHead, AttachmentIndex, GuestDevice, InputVerdict, ListRead, Present,
+    RecolorSurface, RefreshSetting, SceneHead, SurfaceId, SurfaceRequest,
+};
 use lavashell_core::geometry::NonNegativeSize;
 use lavashell_core::input_method::TextSession;
 use lavashell_core::view::Cursor;
@@ -10,13 +13,36 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum GuestMessage {
-    RequestPictureSurface(SurfaceRequest),
-    PictureDrawn(DrawnPicture),
-    ReleasePicture(PictureId),
+    Device(GuestDevice),
+    RequestSurface(SurfaceRequest),
+    SetRefresh(RefreshSetting),
+    Present(Present),
+    RecolorSurface(RecolorSurface),
+    DestroySurface(SurfaceId),
+    InputVerdict(InputVerdict),
     Cursor(Cursor),
     TextSession(Option<TextSession>),
     Focus(FocusRequest),
     PreferredSize(NonNegativeSize),
+}
+
+impl GuestMessage {
+    pub fn attachments(&self) -> impl Iterator<Item = AttachmentIndex> {
+        let ready = match self {
+            Self::Present(present) => present.ready,
+            Self::Device(_)
+            | Self::RequestSurface(_)
+            | Self::SetRefresh(_)
+            | Self::RecolorSurface(_)
+            | Self::DestroySurface(_)
+            | Self::InputVerdict(_)
+            | Self::Cursor(_)
+            | Self::TextSession(_)
+            | Self::Focus(_)
+            | Self::PreferredSize(_) => None,
+        };
+        ready.into_iter()
+    }
 }
 
 enum_with_values! {

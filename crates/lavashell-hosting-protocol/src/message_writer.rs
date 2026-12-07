@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::attachments::AttachmentSequence;
 use crate::messages::GuestHead;
 use crate::messages::list::ListHead;
 use crate::writer::EncodedElement;
 use crate::{
-    AgreedVersion, FrameWriteError, FrameWriter, GuestMessage, GuestToHost, HostMessage,
-    HostToGuest, ProtocolVersion, StreamedList,
+    AgreedVersion, AttachmentOutOfOrder, FrameWriteError, FrameWriter, GuestMessage, GuestToHost,
+    HostMessage, HostToGuest, ProtocolVersion, StreamedList,
 };
+use serde::Serialize;
 use std::io::Write;
 use std::marker::PhantomData;
 
 pub struct MessageWriter<W, Direction> {
     frames: FrameWriter<W>,
     version: AgreedVersion,
+    attachments: AttachmentSequence,
     direction: PhantomData<Direction>,
 }
 
@@ -21,6 +24,7 @@ impl<W: Write, Direction> MessageWriter<W, Direction> {
         Self {
             frames,
             version,
+            attachments: AttachmentSequence::new(),
             direction: PhantomData,
         }
     }
@@ -29,12 +33,22 @@ impl<W: Write, Direction> MessageWriter<W, Direction> {
     pub fn version(&self) -> ProtocolVersion {
         self.version.version()
     }
+
+    fn write_head_advancing(
+        &mut self,
+        advanced: AttachmentSequence,
+        head: &impl Serialize,
+    ) -> Result<(), MessageWriteError> {
+        self.version.write_head(&mut self.frames, head)?;
+        self.attachments = advanced;
+        Ok(())
+    }
 }
 
 impl<W: Write> MessageWriter<W, GuestToHost> {
-    pub fn write_message(&mut self, message: GuestMessage) -> Result<(), FrameWriteError> {
-        self.version
-            .write_head(&mut self.frames, &GuestHead::Message(message))
+    pub fn write_message(&mut self, message: GuestMessage) -> Result<(), MessageWriteError> {
+        let advanced = self.attachments.after(message.attachments())?;
+        self.write_head_advancing(advanced, &GuestHead::Message(message))
     }
 
     pub(crate) fn write_list_head<Head: StreamedList>(
@@ -63,7 +77,16 @@ impl<W: Write> MessageWriter<W, GuestToHost> {
 }
 
 impl<W: Write> MessageWriter<W, HostToGuest> {
-    pub fn write_message(&mut self, message: &HostMessage) -> Result<(), FrameWriteError> {
-        self.version.write_head(&mut self.frames, message)
+    pub fn write_message(&mut self, message: &HostMessage) -> Result<(), MessageWriteError> {
+        let advanced = self.attachments.after(message.attachments())?;
+        self.write_head_advancing(advanced, message)
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MessageWriteError {
+    #[error("cannot write the frame of a message")]
+    Frame(#[from] FrameWriteError),
+    #[error("an attachment of a message breaks the order of attachments")]
+    AttachmentOutOfOrder(#[from] AttachmentOutOfOrder),
 }

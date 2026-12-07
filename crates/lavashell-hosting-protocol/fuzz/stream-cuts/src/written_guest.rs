@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::guest_script::update_base;
+use crate::surface_seeds::NextAttachment;
 use crate::{AccessibilityChangeSeed, GuestStep, SceneElementSeed, ScriptError};
 use lavashell_core::ui::NodeId;
 use lavashell_hosting_protocol::{
@@ -163,10 +164,14 @@ pub fn write_guest(
     let mut messages = Vec::new();
     let mut scene = WrittenList::default();
     let mut accessibility = WrittenList::default();
+    let mut next_attachment = NextAttachment::FIRST;
     for step in steps {
         match step {
             GuestStep::Message(seed) => {
-                if let Some(message) = seed.message() {
+                if let Some(message) = seed.message(next_attachment)
+                    && let Some(after) = next_attachment.after(message.attachments())
+                {
+                    next_attachment = after;
                     messages.push(encode(&message));
                     writer.write_message(message)?;
                 }

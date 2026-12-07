@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{GuestList, PictureId, StreamedList, UpdateBase};
-use lavashell_core::geometry::FiniteRect;
+use crate::{GuestList, StreamedList, SurfaceId, UpdateBase};
+use lavashell_core::geometry::FinitePoint;
 use lavashell_core::scene::tree::{Change, SceneNodeId};
 use serde::{Deserialize, Serialize};
 
@@ -30,15 +30,14 @@ impl StreamedList for SceneHead {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PicturePlacement {
+pub struct SurfacePlacement {
     pub leaf: SceneNodeId,
-    pub picture: PictureId,
-    pub destination: FiniteRect,
-    pub frame: FiniteRect,
+    pub surface: SurfaceId,
+    pub origin: FinitePoint,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub enum SceneElement {
     Change(Change),
-    ShowPicture(PicturePlacement),
+    ShowSurface(SurfacePlacement),
 }

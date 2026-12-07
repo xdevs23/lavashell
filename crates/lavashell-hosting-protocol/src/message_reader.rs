@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::attachments::AttachmentSequence;
 use crate::list_progress::ListProgress;
 use crate::messages::GuestHead;
 use crate::messages::list::ListHead;
 use crate::{
-    AccessibilityRevision, AgreedVersion, BaseNotFinished, FieldsDecodeError, Frame,
-    FrameReadError, FrameReader, GuestList, GuestRead, GuestToHost, HostMessage, HostToGuest,
-    ListRead, ListRevision, ProtocolVersion, SceneRevision, StreamedList,
+    AccessibilityRevision, AgreedVersion, AttachmentOutOfOrder, BaseNotFinished, FieldsDecodeError,
+    Frame, FrameReadError, FrameReader, GuestList, GuestRead, GuestToHost, HostMessage,
+    HostToGuest, ListRead, ListRevision, ProtocolVersion, SceneRevision, StreamedList,
 };
 use serde::de::DeserializeOwned;
 use std::io::BufRead;
@@ -18,6 +19,7 @@ pub struct MessageReader<R, Direction> {
     position: Position,
     scene: ListProgress<SceneRevision>,
     accessibility: ListProgress<AccessibilityRevision>,
+    attachments: AttachmentSequence,
     direction: PhantomData<Direction>,
 }
 
@@ -36,6 +38,7 @@ impl<R: BufRead, Direction> MessageReader<R, Direction> {
             position: Position::BetweenMessages,
             scene: ListProgress::NoRevision,
             accessibility: ListProgress::NoRevision,
+            attachments: AttachmentSequence::new(),
             direction: PhantomData,
         }
     }
@@ -85,7 +88,10 @@ impl<R: BufRead> MessageReader<R, GuestToHost> {
     fn read_guest_head(&mut self) -> Result<Option<GuestRead>, MessageReadError> {
         Ok(match self.read_head_frame()? {
             None => None,
-            Some(GuestHead::Message(message)) => Some(GuestRead::Message(message)),
+            Some(GuestHead::Message(message)) => {
+                self.attachments = self.attachments.after(message.attachments())?;
+                Some(GuestRead::Message(message))
+            }
             Some(GuestHead::Scene(head)) => Some(GuestRead::Scene(follow_list_head(
                 &mut self.scene,
                 &mut self.position,
@@ -153,8 +159,16 @@ impl<R: BufRead> MessageReader<R, HostToGuest> {
         if let Position::Failed = self.position {
             return Err(MessageReadError::AfterFailure);
         }
-        let read = self.read_head_frame();
+        let read = self.read_host_message();
         self.latch(read)
+    }
+
+    fn read_host_message(&mut self) -> Result<Option<HostMessage>, MessageReadError> {
+        let message: Option<HostMessage> = self.read_head_frame()?;
+        if let Some(message) = &message {
+            self.attachments = self.attachments.after(message.attachments())?;
+        }
+        Ok(message)
     }
 }
 
@@ -176,6 +190,8 @@ pub enum MessageReadError {
     RevisionNotOpen { list: GuestList },
     #[error("a revision opens as an update of a revision that did not finish last")]
     BaseNotFinished(#[source] BaseNotFinished<ListRevision>),
+    #[error("an attachment of a message breaks the order of attachments")]
+    AttachmentOutOfOrder(#[from] AttachmentOutOfOrder),
     #[error("the stream failed before, so nothing more is read from it")]
     AfterFailure,
 }
@@ -192,6 +208,7 @@ impl MessageReadError {
             | Self::EndedInsideList
             | Self::RevisionNotOpen { .. }
             | Self::BaseNotFinished(_)
+            | Self::AttachmentOutOfOrder(_)
             | Self::AfterFailure => false,
         }
     }

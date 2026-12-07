@@ -3,17 +3,27 @@
 mod accessibility;
 mod guest;
 mod host;
+mod input;
 pub(crate) mod list;
-mod picture;
+mod refresh;
 mod scene;
+mod surface;
 
 pub use accessibility::{AccessibilityChange, AccessibilityHead, AccessibilityRevision};
 pub(crate) use guest::GuestHead;
 pub use guest::{FocusRequest, GuestMessage, GuestRead};
 pub use host::{GuestList, GuestViewport, HostFacts, HostMessage, ListPull, TextInput};
+pub use input::{ForwardedInput, InputOutcome, InputSequence, InputVerdict};
 pub use list::{ListRead, ListRevision, StreamedList, UpdateBase};
-pub use picture::{
-    AllocatedSurface, AttachmentIndex, DrawnPicture, FormatModifier, PictureId, SurfaceAnswer,
-    SurfaceLayout, SurfaceOutcome, SurfaceRefusal, SurfaceRequest, SurfaceSize,
+pub use refresh::{
+    FixedRate, FrameDue, FrameSequence, MonotonicInstant, NonZeroDuration, Presented,
+    RefreshConfig, RefreshSetting, RefreshTarget,
 };
-pub use scene::{PicturePlacement, SceneElement, SceneHead, SceneRevision};
+pub use scene::{SceneElement, SceneHead, SceneRevision, SurfacePlacement};
+pub use surface::{
+    AttachmentIndex, ColorEncoding, FormatListedTwice, FormatModifier, GuestDevice, HandedBuffer,
+    HandedSurface, PlaneLayout, Present, PresentTiming, Primaries, RecolorSurface, Released,
+    RgbFormat, SupportedFormat, SupportedFormats, SurfaceAccess, SurfaceAlpha, SurfaceAnswer,
+    SurfaceColor, SurfaceFormat, SurfaceId, SurfaceOutcome, SurfacePixels, SurfaceRefusal,
+    SurfaceRequest, SurfaceSize, Transfer, YcbcrEncoding, YcbcrFormat, YcbcrModel, YcbcrRange,
+};

@@ -5,8 +5,8 @@ use lavashell_core::scene::tree::{Change, SceneNodeId, Slot, SlotChange};
 use lavashell_core::view::Cursor;
 use lavashell_hosting_protocol::{
     AgreedVersion, BaseNotFinished, FrameReader, FrameWriteError, FrameWriter, GuestMessage,
-    GuestToHost, HandshakeError, ListFlow, MessageReader, MessageWriter, SceneElement, SceneHead,
-    SceneRevision, UpdateBase,
+    GuestToHost, HandshakeError, ListFlow, MessageReader, MessageWriteError, MessageWriter,
+    SceneElement, SceneHead, SceneRevision, UpdateBase,
 };
 use lavashell_test_frame_streams::{
     ReceivedGuestRead, ReceivedList, agree_in_memory, encode, receive_guest_reads,
@@ -20,6 +20,8 @@ enum TestError {
     Handshake(#[from] HandshakeError),
     #[error(transparent)]
     Write(#[from] FrameWriteError),
+    #[error(transparent)]
+    Message(#[from] MessageWriteError),
     #[error(transparent)]
     Base(#[from] BaseNotFinished<SceneRevision>),
 }
@@ -92,7 +94,7 @@ impl Guest {
         write: impl for<'stream> FnOnce(
             &mut SceneFlow,
             &mut StreamWriter<'stream>,
-        ) -> Result<(), FrameWriteError>,
+        ) -> Result<(), MessageWriteError>,
     ) -> Result<Vec<ReceivedGuestRead>, TestError> {
         let mut writer = MessageWriter::new(FrameWriter::new(&mut self.stream), self.agreed);
         write(&mut self.flow, &mut writer)?;
@@ -194,7 +196,7 @@ fn messages_cross_the_wire_between_the_batches_of_a_list() -> Result<(), TestErr
         flow.write_to(writer)?;
         writer.write_message(GuestMessage::Cursor(Cursor::Text))?;
         flow.pull(4);
-        flow.write_to(writer)
+        Ok(flow.write_to(writer)?)
     })?;
     let expected: Vec<_> = batch(ReceivedList::Opened(head(1)), 0..2)
         .into_iter()

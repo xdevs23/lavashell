@@ -85,6 +85,10 @@ wire_enums! {
         1 => True,
         2 => Mixed,
     }
+    "ColorEncoding" for crate::ColorEncoding {
+        0 => Rgb,
+        1 => Ycbcr,
+    }
     "ColorInterpolation" for lavashell_core::color::ColorInterpolation {
         0 => Oklab,
         1 => Oklch,
@@ -141,6 +145,10 @@ wire_enums! {
         1 => Unknown,
         2 => Surrounding,
     }
+    "FixedRate" for crate::FixedRate {
+        0 => Display,
+        1 => Interval,
+    }
     "FocusRequest" for crate::FocusRequest {
         0 => Take,
         1 => Release,
@@ -166,13 +174,21 @@ wire_enums! {
         1 => Accessibility,
     }
     "GuestMessage" for crate::GuestMessage {
-        0 => RequestPictureSurface,
-        1 => PictureDrawn,
-        2 => ReleasePicture,
-        3 => Cursor,
-        4 => TextSession,
-        5 => Focus,
-        6 => PreferredSize,
+        0 => Device,
+        1 => RequestSurface,
+        2 => SetRefresh,
+        3 => Present,
+        4 => RecolorSurface,
+        5 => DestroySurface,
+        6 => InputVerdict,
+        7 => Cursor,
+        8 => TextSession,
+        9 => Focus,
+        10 => PreferredSize,
+    }
+    "HandedSurface" for crate::HandedSurface {
+        0 => Buffers,
+        1 => Queue,
     }
     "HostHello" for crate::hello::HostHello {
         0 => Accepted,
@@ -183,8 +199,11 @@ wire_enums! {
         1 => Facts,
         2 => Input,
         3 => Text,
-        4 => PictureSurface,
-        5 => Pull,
+        4 => Surface,
+        5 => Released,
+        6 => FrameDue,
+        7 => Presented,
+        8 => Pull,
     }
     "HuePath" for lavashell_core::color::HuePath {
         0 => Shorter,
@@ -210,6 +229,10 @@ wire_enums! {
         14 => Text,
         15 => Key,
         16 => Shortcut,
+    }
+    "InputOutcome" for crate::InputOutcome {
+        0 => Handled,
+        1 => Unhandled,
     }
     "Key" for lavashell_core::keyboard::Key {
         0 => Tab,
@@ -275,18 +298,32 @@ wire_enums! {
         0 => Group,
         1 => Leaf,
     }
-    "PixelFormat" for lavashell_core::image::PixelFormat {
-        0 => StraightSrgbRgba8,
-        1 => PremultipliedSrgbRgba8,
-    }
     "PointerKind" for lavashell_core::ui::PointerKind {
         0 => Mouse,
         1 => Finger,
         2 => Pen,
     }
+    "PresentTiming" for crate::PresentTiming {
+        0 => Due,
+        1 => At,
+        2 => Now,
+    }
+    "Primaries" for crate::Primaries {
+        0 => Srgb,
+        1 => DisplayP3,
+        2 => Rec2020,
+    }
     "Program" for lavashell_core::animation::Program<f64> {
         0 => Target,
         1 => Frames,
+    }
+    "RefreshConfig" for crate::RefreshConfig {
+        0 => Variable,
+        1 => Fixed,
+    }
+    "RefreshTarget" for crate::RefreshTarget {
+        0 => Scene,
+        1 => Surface,
     }
     "Repeat" for lavashell_core::animation::Repeat {
         0 => Once,
@@ -302,6 +339,11 @@ wire_enums! {
         5 => BottomLeft,
         6 => Left,
         7 => TopLeft,
+    }
+    "RgbFormat" for crate::RgbFormat {
+        0 => Rgba8,
+        1 => Rgb10A2,
+        2 => RgbaF16,
     }
     "Role" for lavashell_core::accessibility::Role {
         0 => Window,
@@ -336,7 +378,7 @@ wire_enums! {
     }
     "SceneElement" for crate::SceneElement {
         0 => Change,
-        1 => ShowPicture,
+        1 => ShowSurface,
     }
     "Segment" for lavashell_core::scene::Segment {
         0 => Line,
@@ -358,13 +400,31 @@ wire_enums! {
         1 => Opacity,
         2 => Clip,
     }
+    "SurfaceAccess" for crate::SurfaceAccess {
+        0 => Cpu,
+        1 => Gpu,
+    }
+    "SurfaceAlpha" for crate::SurfaceAlpha {
+        0 => Opaque,
+        1 => Premultiplied,
+        2 => Straight,
+    }
+    "SurfaceFormat" for crate::SurfaceFormat {
+        0 => Rgb,
+        1 => Ycbcr,
+    }
     "SurfaceOutcome" for crate::SurfaceOutcome {
-        0 => Allocated,
+        0 => Handed,
         1 => Refused,
     }
+    "SurfacePixels" for crate::SurfacePixels {
+        0 => Rgb,
+        1 => Ycbcr,
+    }
     "SurfaceRefusal" for crate::SurfaceRefusal {
-        0 => LargerThanBox,
-        1 => OutOfDeviceMemory,
+        0 => UnsupportedFormat,
+        1 => LargerThanDevice,
+        2 => OutOfDeviceMemory,
     }
     "TextAction" for lavashell_core::input_method::TextAction {
         0 => Search,
@@ -399,6 +459,12 @@ wire_enums! {
         2 => Mirror,
         3 => Decal,
     }
+    "Transfer" for crate::Transfer {
+        0 => Srgb,
+        1 => Linear,
+        2 => Pq,
+        3 => Hlg,
+    }
     "TransformMotion" for lavashell_core::scene::tree::TransformMotion {
         0 => Affine,
         1 => Clamp,
@@ -412,5 +478,18 @@ wire_enums! {
     "UpdateBase" for crate::UpdateBase<crate::SceneRevision> {
         0 => Empty,
         1 => Previous,
+    }
+    "YcbcrFormat" for crate::YcbcrFormat {
+        0 => Nv12,
+        1 => P010,
+    }
+    "YcbcrModel" for crate::YcbcrModel {
+        0 => Bt601,
+        1 => Bt709,
+        2 => Bt2020,
+    }
+    "YcbcrRange" for crate::YcbcrRange {
+        0 => Full,
+        1 => Narrow,
     }
 }

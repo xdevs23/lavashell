@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::surface_seeds::{DurationSeed, NextAttachment, refresh_target};
 use arbitrary::Arbitrary;
 use lavashell_core::geometry::{
     FinitePoint, Insets, NonNegativeInsets, NonNegativeSize, Point, Size,
@@ -11,8 +12,9 @@ use lavashell_core::preferences::{MotionPreference, TextScaling};
 use lavashell_core::units::{Density, Dp, DpPerSecond};
 use lavashell_core::view::InputEvent;
 use lavashell_hosting_protocol::{
-    AllocatedSurface, AttachmentIndex, FormatModifier, GuestList, GuestViewport, HostFacts,
-    HostMessage, ListPull, PictureId, SurfaceAnswer, SurfaceLayout, SurfaceOutcome, SurfaceRefusal,
+    FormatModifier, ForwardedInput, FrameDue, FrameSequence, GuestList, GuestViewport,
+    HandedBuffer, HandedSurface, HostFacts, HostMessage, InputSequence, ListPull, NonEmptyList,
+    PlaneLayout, Presented, Released, SurfaceAnswer, SurfaceId, SurfaceOutcome, SurfaceRefusal,
     TextInput,
 };
 use std::num::NonZeroU32;
@@ -32,7 +34,10 @@ pub enum HostMessageSeed {
         fling_speeds: [f64; 2],
         friction: f64,
     },
-    Input(InputEventSeed),
+    Input {
+        sequence: u64,
+        event: InputEventSeed,
+    },
     Text {
         session: u64,
         command: TextCommandSeed,
@@ -41,17 +46,46 @@ pub enum HostMessageSeed {
         list: u8,
         count: u32,
     },
-    SurfaceAllocated {
-        picture: u64,
-        handle: u64,
-        offset: u64,
-        row_stride: u32,
-        modifier: u64,
+    SurfaceHanded {
+        surface: u64,
+        handed: HandedSurfaceSeed,
     },
     SurfaceRefused {
-        picture: u64,
+        surface: u64,
         refusal: u8,
     },
+    Released {
+        surface: u64,
+        buffer: u8,
+        after: bool,
+    },
+    FrameDue {
+        surface: Option<u64>,
+        presentation: DurationSeed,
+        refresh: Option<DurationSeed>,
+        sequence: u64,
+    },
+    Presented {
+        surface: Option<u64>,
+        sequence: Option<u64>,
+        at: DurationSeed,
+        refresh: Option<DurationSeed>,
+    },
+}
+
+#[derive(Arbitrary, Debug)]
+pub enum HandedSurfaceSeed {
+    Buffers {
+        modifier: u64,
+        buffers: Vec<Vec<PlaneSeed>>,
+    },
+    Queue,
+}
+
+#[derive(Arbitrary, Clone, Copy, Debug)]
+pub struct PlaneSeed {
+    offset: u64,
+    row_stride: u32,
 }
 
 #[derive(Arbitrary, Debug)]
@@ -115,9 +149,44 @@ impl TextCommandSeed {
     }
 }
 
+impl PlaneSeed {
+    fn plane(self) -> Option<PlaneLayout> {
+        Some(PlaneLayout {
+            offset: self.offset,
+            row_stride: NonZeroU32::new(self.row_stride)?,
+        })
+    }
+}
+
+impl HandedSurfaceSeed {
+    fn handed(&self, next: NextAttachment) -> Option<HandedSurface> {
+        Some(match self {
+            Self::Buffers { modifier, buffers } => HandedSurface::Buffers {
+                modifier: FormatModifier(*modifier),
+                buffers: NonEmptyList::try_new(
+                    (buffers.iter().enumerate())
+                        .map(|(index, planes)| {
+                            Some(HandedBuffer {
+                                memory: next.plus(index)?,
+                                planes: NonEmptyList::try_new(
+                                    (planes.iter().copied())
+                                        .map(PlaneSeed::plane)
+                                        .collect::<Option<Vec<_>>>()?,
+                                )
+                                .ok()?,
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>()?,
+                )
+                .ok()?,
+            },
+            Self::Queue => HandedSurface::Queue,
+        })
+    }
+}
+
 impl HostMessageSeed {
-    #[must_use]
-    pub fn message(&self) -> Option<HostMessage> {
+    pub(crate) fn message(&self, next: NextAttachment) -> Option<HostMessage> {
         Some(match self {
             Self::Viewport {
                 size: [width, height],
@@ -158,7 +227,10 @@ impl HostMessageSeed {
                 )
                 .ok()?,
             }),
-            Self::Input(event) => HostMessage::Input(event.event()?),
+            Self::Input { sequence, event } => HostMessage::Input(ForwardedInput {
+                sequence: InputSequence(*sequence),
+                event: event.event()?,
+            }),
             Self::Text { session, command } => HostMessage::Text(TextInput {
                 session: SessionId(*session),
                 command: command.command()?,
@@ -167,31 +239,51 @@ impl HostMessageSeed {
                 list: *GuestList::ALL.get(usize::from(*list))?,
                 count: *count,
             }),
-            Self::SurfaceAllocated {
-                picture,
-                handle,
-                offset,
-                row_stride,
-                modifier,
-            } => HostMessage::PictureSurface(SurfaceAnswer {
-                picture: PictureId(*picture),
-                outcome: SurfaceOutcome::Allocated(AllocatedSurface {
-                    handle: AttachmentIndex(*handle),
-                    layout: SurfaceLayout {
-                        offset: *offset,
-                        row_stride: NonZeroU32::new(*row_stride)?,
-                        modifier: FormatModifier(*modifier),
-                    },
-                }),
+            Self::SurfaceHanded { surface, handed } => HostMessage::Surface(SurfaceAnswer {
+                surface: SurfaceId(*surface),
+                outcome: SurfaceOutcome::Handed(handed.handed(next)?),
             }),
-            Self::SurfaceRefused { picture, refusal } => {
-                HostMessage::PictureSurface(SurfaceAnswer {
-                    picture: PictureId(*picture),
-                    outcome: SurfaceOutcome::Refused(
-                        *SurfaceRefusal::ALL.get(usize::from(*refusal))?,
-                    ),
-                })
-            }
+            Self::SurfaceRefused { surface, refusal } => HostMessage::Surface(SurfaceAnswer {
+                surface: SurfaceId(*surface),
+                outcome: SurfaceOutcome::Refused(*SurfaceRefusal::ALL.get(usize::from(*refusal))?),
+            }),
+            Self::Released {
+                surface,
+                buffer,
+                after,
+            } => HostMessage::Released(Released {
+                surface: SurfaceId(*surface),
+                buffer: *buffer,
+                after: after.then_some(next.0),
+            }),
+            Self::FrameDue {
+                surface,
+                presentation,
+                refresh,
+                sequence,
+            } => HostMessage::FrameDue(FrameDue {
+                target: refresh_target(*surface),
+                presentation: presentation.instant()?,
+                refresh: match refresh {
+                    Some(refresh) => Some(refresh.non_zero()?),
+                    None => None,
+                },
+                sequence: FrameSequence(*sequence),
+            }),
+            Self::Presented {
+                surface,
+                sequence,
+                at,
+                refresh,
+            } => HostMessage::Presented(Presented {
+                target: refresh_target(*surface),
+                sequence: sequence.map(FrameSequence),
+                at: at.instant()?,
+                refresh: match refresh {
+                    Some(refresh) => Some(refresh.non_zero()?),
+                    None => None,
+                },
+            }),
         })
     }
 }

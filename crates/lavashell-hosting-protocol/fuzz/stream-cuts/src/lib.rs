@@ -3,20 +3,28 @@
 
 mod guest_script;
 mod host_script;
+mod surface_seeds;
 mod written_guest;
 
 use arbitrary::Arbitrary;
 use lavashell_hosting_protocol::{
     AgreedVersion, FrameWriteError, FrameWriter, GuestList, HandshakeError, HostToGuest,
-    MessageWriter,
+    MessageWriteError, MessageWriter,
 };
 use lavashell_test_frame_streams::{Encoded, Piece, encode};
 use std::num::TryFromIntError;
+use surface_seeds::NextAttachment;
 
 pub use guest_script::{
-    AccessibilityChangeSeed, GuestMessageSeed, GuestStep, SceneElementSeed, TextSessionSeed,
+    AccessibilityChangeSeed, GuestMessageSeed, GuestStep, PresentTimingSeed, SceneElementSeed,
+    TextSessionSeed,
 };
-pub use host_script::{HostMessageSeed, InputEventSeed, TextCommandSeed};
+pub use host_script::{
+    HandedSurfaceSeed, HostMessageSeed, InputEventSeed, PlaneSeed, TextCommandSeed,
+};
+pub use surface_seeds::{
+    ColorSeed, DurationSeed, EncodingSeed, FormatSeed, PixelsSeed, RefreshSeed, YcbcrSeed,
+};
 pub use written_guest::{Replaced, WrittenGuest, write_guest};
 
 #[derive(Arbitrary, Debug)]
@@ -37,6 +45,8 @@ pub enum ScriptError {
     Handshake(#[from] HandshakeError),
     #[error(transparent)]
     Write(#[from] FrameWriteError),
+    #[error(transparent)]
+    Message(#[from] MessageWriteError),
     #[error(transparent)]
     RevisionCount(#[from] TryFromIntError),
     #[error(
@@ -61,9 +71,15 @@ pub fn write_host(
     let mut stream = Vec::new();
     let mut writer = MessageWriter::<_, HostToGuest>::new(FrameWriter::new(&mut stream), agreed);
     let mut messages = Vec::new();
-    for message in seeds.iter().filter_map(HostMessageSeed::message) {
-        messages.push(encode(&message));
-        writer.write_message(&message)?;
+    let mut next_attachment = NextAttachment::FIRST;
+    for seed in seeds {
+        if let Some(message) = seed.message(next_attachment)
+            && let Some(after) = next_attachment.after(message.attachments())
+        {
+            next_attachment = after;
+            messages.push(encode(&message));
+            writer.write_message(&message)?;
+        }
     }
     drop(writer);
     Ok(WrittenHost { stream, messages })
