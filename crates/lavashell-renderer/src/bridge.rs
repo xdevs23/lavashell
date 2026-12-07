@@ -17,6 +17,7 @@ mod path;
 mod private_text;
 mod shader_fill;
 mod shadow;
+mod shape_area;
 mod silhouette;
 mod stream_image;
 mod stroke;

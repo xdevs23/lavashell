@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::silhouette::{Silhouette, Spread};
+use super::shape_area::ShapeArea;
 use super::{BridgeError, Recording, rounded_rect, working_color};
 use lavashell_core::prelude::{Dp, Shadow};
 use lavashell_core::shape::{RoundedRect as SceneRoundedRect, Shape};
@@ -18,18 +18,20 @@ pub(super) fn record(
         Shape::Rounded(shape) if shadow.inset => inset(*shape, shadow, leaf),
         Shape::Rounded(shape) => outer(*shape, shadow, leaf),
         Shape::Hollow(_) | Shape::Contour(_) | Shape::Union(_) => {
-            blurred_silhouette(recording, shape, shadow, leaf)
+            match ShapeArea::of(shape, recording)? {
+                Some(area) => blurred(recording, &area, shadow, leaf),
+                None => Ok(()),
+            }
         }
     }
 }
 
-fn blurred_silhouette(
+fn blurred(
     recording: &Recording<'_>,
-    shape: &Shape,
+    area: &ShapeArea,
     shadow: Shadow,
     leaf: &mut LeafDraft,
 ) -> Result<(), BridgeError> {
-    let silhouette = Silhouette::of(shape, recording)?;
     let offset = shadow.offset.get();
     let moved = AffineTransform::translation(offset.x.get(), offset.y.get())?;
     let sigma = shadow.blur.get().get();
@@ -42,26 +44,26 @@ fn blurred_silhouette(
     let paint = Paint::solid(working_color(shadow.color)?);
     let spread = shadow.spread.get().get();
     if shadow.inset {
-        let hole = Spread::by(-spread)?;
-        let area = RoundedRect::sharp(silhouette.bounds()?);
+        let hole = area.spread_by(-spread)?;
+        let bounds = RoundedRect::sharp(area.bounds()?);
         let cut = Group {
             blend: BlendMode::DstOut,
             ..blurred
         };
         let opaque = Paint::solid(WorkingColor::new(LinearRec2020::BLACK, UnitInterval::ONE));
-        leaf.clipped(silhouette.clip(ClipSide::Inside), |inside| {
+        leaf.clipped(area.clip(ClipSide::Inside), |inside| {
             inside.grouped(Group::with_opacity(UnitInterval::ONE), |shadowed| {
-                shadowed.fill_rounded_rect(area, paint);
+                shadowed.fill_rounded_rect(bounds, paint);
                 shadowed.grouped(cut, |cut| {
-                    cut.transformed(moved, |cast| silhouette.fill_spread(&hole, opaque, cast));
+                    cut.transformed(moved, |cast| hole.fill(opaque, cast));
                 });
             });
         });
     } else {
-        let caster = Spread::by(spread)?;
-        leaf.clipped(silhouette.clip(ClipSide::Outside), |outside| {
+        let caster = area.spread_by(spread)?;
+        leaf.clipped(area.clip(ClipSide::Outside), |outside| {
             outside.grouped(blurred, |shadow| {
-                shadow.transformed(moved, |cast| silhouette.fill_spread(&caster, paint, cast));
+                shadow.transformed(moved, |cast| caster.fill(paint, cast));
             });
         });
     }

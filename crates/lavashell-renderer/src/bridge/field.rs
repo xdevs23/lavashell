@@ -3,8 +3,8 @@ use super::BridgeError;
 use super::geometry::field_box;
 use lavashell_core::shape::{Hollow, Union, UnionMember};
 use lavashell_draw::{
-    ContourField, DrawError, FieldArea, FieldBand, FieldMember, FiniteScalar, NonNegativeScalar,
-    UnionField, VectorPoint,
+    Clip, ClipShape, ClipSide, ContourField, DrawError, FieldArea, FieldBand, FieldMember,
+    FiniteScalar, NonNegativeScalar, UnionField, VectorPoint,
 };
 use std::sync::Arc;
 
@@ -41,6 +41,17 @@ pub(super) fn union_field(union: &Union) -> Result<Option<Arc<UnionField>>, Brid
         rest.iter().map(field_member).collect::<Result<_, _>>()?,
         NonNegativeScalar::new(union.spacing().get())?,
     )?)))
+}
+
+pub(super) fn field_clip(field: &Arc<UnionField>, side: ClipSide) -> Clip {
+    Clip {
+        shape: ClipShape::Field(Arc::clone(field)),
+        side,
+    }
+}
+
+pub(super) fn below(level: f64) -> Result<FieldArea, BridgeError> {
+    Ok(FieldArea::Below(FiniteScalar::new(level)?))
 }
 
 pub(super) fn between(inner: f64, outer: f64) -> Result<FieldArea, BridgeError> {
