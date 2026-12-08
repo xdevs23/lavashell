@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::AospReports;
+use super::arrivals::{
+    Arrivals, Arrived, EndNotice, Senders, WorkerEnded, polled_mailbox, wait_for_ready,
+};
 use crate::native_api::NativeApi;
-use lavashell_actor::{Closed, Receiver, Sender, mailbox};
+use lavashell_actor::{Closed, Sender};
 use lavashell_platform::{Readiness, WatchEvent, WatchId, WatchRequest};
-use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
-use rustix::io::retry_on_intr;
+use rustix::event::{PollFd, PollFlags};
 use std::collections::BTreeMap;
 use std::iter::once;
 use std::ops::ControlFlow;
@@ -16,11 +18,9 @@ mod error;
 
 pub use error::WatchError;
 
-type PollerEnded = Arc<dyn Fn() + Send + Sync>;
-
 pub(crate) struct HostWatches {
     poller: Option<PollerThread>,
-    poller_ended: PollerEnded,
+    poller_ended: WorkerEnded,
 }
 
 impl HostWatches {
@@ -68,16 +68,11 @@ struct PollerThread {
 impl PollerThread {
     fn start<P: NativeApi>(
         reports: AospReports<P>,
-        ended: PollerEnded,
+        ended: WorkerEnded,
     ) -> Result<Self, WatchError> {
-        let flags = EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK;
-        let arrival = Arc::new(eventfd(0, flags).map_err(WatchError::CreateArrivalEvent)?);
-        let (requests, arrived) = mailbox();
-        let signalled = Arc::clone(&arrival);
-        arrived.on_arrival(move || announce_arrival(&signalled));
+        let (requests, arrivals) = polled_mailbox().map_err(WatchError::CreateArrivalEvent)?;
         let poller = Poller {
-            arrival,
-            arrived,
+            arrivals,
             reports,
             watches: BTreeMap::new(),
         };
@@ -96,18 +91,6 @@ impl PollerThread {
         thread
             .join()
             .map_err(|_panic_payload| WatchError::PollerPanicked)?
-    }
-}
-
-fn announce_arrival(arrival: &OwnedFd) {
-    let _full_counter_already_wakes_the_poller = rustix::io::write(arrival, &1_u64.to_ne_bytes());
-}
-
-struct EndNotice(PollerEnded);
-
-impl Drop for EndNotice {
-    fn drop(&mut self) {
-        (self.0)();
     }
 }
 
@@ -141,8 +124,7 @@ enum PollSource {
 }
 
 struct Poller<P: NativeApi> {
-    arrival: Arc<OwnedFd>,
-    arrived: Receiver<WatchRequest>,
+    arrivals: Arrivals<WatchRequest>,
     reports: AospReports<P>,
     watches: BTreeMap<WatchId, WatchedDescriptor>,
 }
@@ -167,32 +149,20 @@ impl<P: NativeApi> Poller<P> {
         let waiting = (self.watches.iter()).filter_map(|(&id, watched)| {
             (watched.waiting_poll_fd()).map(|descriptor| (PollSource::Watch(id), descriptor))
         });
-        let arrival = (
-            PollSource::Arrival,
-            PollFd::new(&*self.arrival, PollFlags::IN),
-        );
-        let (sources, mut descriptors): (Vec<_>, Vec<_>) = waiting.chain(once(arrival)).unzip();
-        let _ready_read_from_each_descriptor =
-            retry_on_intr(|| poll(&mut descriptors, None)).map_err(WatchError::Poll)?;
-        Ok((sources.into_iter().zip(&descriptors))
-            .filter(|(_, descriptor)| !descriptor.revents().is_empty())
-            .map(|(source, _)| source)
-            .collect())
+        let arrival = (PollSource::Arrival, self.arrivals.poll_fd());
+        wait_for_ready(waiting.chain(once(arrival))).map_err(WatchError::Poll)
     }
 
     fn execute_arrived(&mut self) -> Result<ControlFlow<()>, WatchError> {
-        let mut counter = 0_u64.to_ne_bytes();
-        let _read_resets_the_counter =
-            rustix::io::read(&*self.arrival, &mut counter).map_err(WatchError::ReadArrivalEvent)?;
-        loop {
-            match self.arrived.take_arrived() {
-                Ok(requests) if requests.is_empty() => return Ok(ControlFlow::Continue(())),
-                Ok(requests) => requests
-                    .into_iter()
-                    .for_each(|request| self.execute(request)),
-                Err(Closed) => return Ok(ControlFlow::Break(())),
-            }
+        let Arrived { items, senders } =
+            (self.arrivals.take()).map_err(WatchError::ReadArrivalEvent)?;
+        for request in items {
+            self.execute(request);
         }
+        Ok(match senders {
+            Senders::Remain => ControlFlow::Continue(()),
+            Senders::Gone => ControlFlow::Break(()),
+        })
     }
 
     fn execute(&mut self, request: WatchRequest) {
