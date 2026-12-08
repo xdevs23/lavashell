@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::JavaObjectError;
 use crate::host_jni::static_int_of;
-use crate::java_object_error::ensure_no_exception;
+use crate::java_object_error::ensure_context;
 use jni::objects::JObject;
 use jni::strings::JNIStr;
 use jni::{Env, JValue, jni_sig, jni_str};
 use lavashell_aosp_host::SystemPointerIcon;
 
-const CONTEXT: &JNIStr = jni_str!("android/content/Context");
 const POINTER_ICON: &JNIStr = jni_str!("android/view/PointerIcon");
 
 pub fn pointer_icon_of<'local>(
@@ -15,16 +14,7 @@ pub fn pointer_icon_of<'local>(
     context: &JObject<'_>,
     icon: SystemPointerIcon,
 ) -> Result<JObject<'local>, JavaObjectError> {
-    ensure_no_exception(env)?;
-    if context.as_raw().is_null() {
-        return Err(JavaObjectError::NullContext);
-    }
-    if !env
-        .is_instance_of(context, CONTEXT)
-        .map_err(JavaObjectError::ContextClass)?
-    {
-        return Err(JavaObjectError::NotAContext);
-    }
+    ensure_context(env, context)?;
     let pointer_icon =
         system_pointer_icon(env, context, icon).map_err(JavaObjectError::ReadPointerIcon)?;
     if pointer_icon.as_raw().is_null() {

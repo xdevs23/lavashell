@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::motion_jni::MalformedMotion;
+use jni::jni_str;
+use jni::objects::JObject;
+use jni::strings::JNIStr;
 use lavashell_aosp_host::{SystemPointerIcon, UnusableDurationScale};
 use lavashell_core::units::NumberError;
+
+const CONTEXT: &JNIStr = jni_str!("android/content/Context");
 
 #[derive(Debug, thiserror::Error)]
 pub enum JavaObjectError {
@@ -41,11 +46,11 @@ pub enum JavaObjectError {
     ReadAnimatorScale(#[source] jni::errors::Error),
     #[error("cannot read the cache directory of the Context")]
     ReadCacheDirectory(#[source] jni::errors::Error),
-    #[error("the Context to read a pointer icon with is null")]
+    #[error("the Context is null")]
     NullContext,
-    #[error("cannot check whether the object to read a pointer icon with is a Context")]
+    #[error("cannot check whether the object is a Context")]
     ContextClass(#[source] jni::errors::Error),
-    #[error("the object to read a pointer icon with is not a Context")]
+    #[error("the object is not a Context")]
     NotAContext,
     #[error("cannot read the system pointer icon")]
     ReadPointerIcon(#[source] jni::errors::Error),
@@ -60,5 +65,23 @@ pub(crate) fn ensure_no_exception(env: &jni::Env<'_>) -> Result<(), JavaObjectEr
         Err(JavaObjectError::PendingException)
     } else {
         Ok(())
+    }
+}
+
+pub(crate) fn ensure_context(
+    env: &mut jni::Env<'_>,
+    context: &JObject<'_>,
+) -> Result<(), JavaObjectError> {
+    ensure_no_exception(env)?;
+    if context.as_raw().is_null() {
+        return Err(JavaObjectError::NullContext);
+    }
+    if env
+        .is_instance_of(context, CONTEXT)
+        .map_err(JavaObjectError::ContextClass)?
+    {
+        Ok(())
+    } else {
+        Err(JavaObjectError::NotAContext)
     }
 }
