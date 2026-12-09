@@ -3,7 +3,7 @@
 use crate::AttachmentIndex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct AttachmentSequence {
+pub struct AttachmentSequence {
     next: Option<AttachmentIndex>,
 }
 
@@ -12,6 +12,12 @@ impl AttachmentSequence {
         Self {
             next: Some(AttachmentIndex(0)),
         }
+    }
+
+    pub fn next_index(&mut self) -> Result<AttachmentIndex, AttachmentsExhausted> {
+        let current = self.next.ok_or(AttachmentsExhausted)?;
+        self.next = current.0.checked_add(1).map(AttachmentIndex);
+        Ok(current)
     }
 
     pub(crate) fn after(
@@ -31,6 +37,10 @@ impl AttachmentSequence {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("every attachment index is used")]
+pub struct AttachmentsExhausted;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AttachmentOutOfOrder {

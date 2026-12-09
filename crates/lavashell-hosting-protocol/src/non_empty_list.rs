@@ -24,6 +24,26 @@ impl<T, const MOST: usize> NonEmptyList<T, MOST> {
     pub fn as_slice(&self) -> &[T] {
         &self.items
     }
+
+    #[must_use]
+    pub fn map<U>(self, f: impl FnMut(T) -> U) -> NonEmptyList<U, MOST> {
+        NonEmptyList {
+            items: self.items.into_iter().map(f).collect(),
+        }
+    }
+
+    pub fn try_map<U, E>(
+        self,
+        f: impl FnMut(T) -> Result<U, E>,
+    ) -> Result<NonEmptyList<U, MOST>, E> {
+        Ok(NonEmptyList {
+            items: self
+                .items
+                .into_iter()
+                .map(f)
+                .collect::<Result<Vec<_>, _>>()?,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

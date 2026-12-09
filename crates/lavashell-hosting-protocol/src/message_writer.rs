@@ -38,6 +38,10 @@ impl<W: Write, Direction> MessageWriter<W, Direction> {
         &mut self.frames
     }
 
+    pub(crate) fn attachments(&self) -> AttachmentSequence {
+        self.attachments
+    }
+
     fn write_head_advancing(
         &mut self,
         advanced: AttachmentSequence,

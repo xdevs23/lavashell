@@ -226,6 +226,11 @@ fn host_messages() -> Result<Vec<HostMessage>, TestError> {
             surface: SurfaceId(8),
             outcome: SurfaceOutcome::Refused(SurfaceRefusal::UnsupportedFormat),
         }),
+        HostMessage::Surface(SurfaceAnswer {
+            surface: SurfaceId(9),
+            outcome: SurfaceOutcome::Refused(SurfaceRefusal::Unavailable),
+        }),
+        HostMessage::SurfaceLost(SurfaceId(7)),
         released(7, Some(2)),
         released(7, None),
         pull(GuestList::Scene, 12),

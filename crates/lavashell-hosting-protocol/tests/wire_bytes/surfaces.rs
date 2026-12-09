@@ -166,8 +166,10 @@ fn host_surface_answers_and_releases_of_the_first_version_keep_their_bytes() -> 
             4,
             vec![4, 8, 1, 2],
         ),
+        (refused(SurfaceRefusal::Unavailable), 4, vec![4, 8, 1, 3]),
         (released(Some(AttachmentIndex(0))), 5, vec![5, 7, 1, 1, 0]),
         (released(None), 4, vec![5, 7, 1, 0]),
+        (HostMessage::SurfaceLost(SurfaceId(7)), 2, vec![10, 7]),
     ];
     for (message, length, payload) in cases {
         assert_eq!(

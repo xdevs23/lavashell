@@ -2,7 +2,7 @@
 
 use crate::{
     AccessibilityControl, AttachmentIndex, ForwardedInput, FrameDue, Presented, Released,
-    SurfaceAnswer,
+    SurfaceAnswer, SurfaceId,
 };
 use lavashell_core::geometry::{NonNegativeInsets, NonNegativeSize};
 use lavashell_core::input_method::{SessionId, TextCommand};
@@ -24,6 +24,7 @@ pub enum HostMessage {
     Presented(Presented),
     Pull(ListPull),
     Accessibility(AccessibilityControl),
+    SurfaceLost(SurfaceId),
 }
 
 impl HostMessage {
@@ -45,7 +46,8 @@ impl HostMessage {
             | Self::FrameDue(_)
             | Self::Presented(_)
             | Self::Pull(_)
-            | Self::Accessibility(_) => (None, None),
+            | Self::Accessibility(_)
+            | Self::SurfaceLost(_) => (None, None),
         };
         (answer.into_iter())
             .flat_map(SurfaceAnswer::attachments)

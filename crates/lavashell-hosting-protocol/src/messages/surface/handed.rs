@@ -15,9 +15,9 @@ pub struct PlaneLayout {
 }
 
 // https://github.com/torvalds/linux/blob/v7.2/include/uapi/drm/drm_mode.h
-const MOST_BUFFER_PLANES: usize = 4;
+pub const MOST_BUFFER_PLANES: usize = 4;
 
-const MOST_HANDED_BUFFERS: usize = NonZeroU8::MAX.get() as usize;
+pub const MOST_HANDED_BUFFERS: usize = NonZeroU8::MAX.get() as usize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandedBuffer {
@@ -52,6 +52,7 @@ enum_with_values! {
         UnsupportedFormat,
         LargerThanDevice,
         OutOfDeviceMemory,
+        Unavailable,
     }
 
     pub const ALL;

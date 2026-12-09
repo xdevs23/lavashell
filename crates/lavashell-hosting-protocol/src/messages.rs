@@ -24,8 +24,9 @@ pub use refresh::{
 pub use scene::{SceneElement, SceneHead, SceneRevision, SurfacePlacement};
 pub use surface::{
     AttachmentIndex, ColorEncoding, FormatListedTwice, FormatModifier, GuestDevice, HandedBuffer,
-    HandedSurface, PlaneLayout, Present, PresentTiming, Primaries, RecolorSurface, Released,
-    RgbFormat, SupportedFormat, SupportedFormats, SurfaceAccess, SurfaceAlpha, SurfaceAnswer,
-    SurfaceColor, SurfaceFormat, SurfaceId, SurfaceOutcome, SurfacePixels, SurfaceRefusal,
-    SurfaceRequest, SurfaceSize, Transfer, YcbcrEncoding, YcbcrFormat, YcbcrModel, YcbcrRange,
+    HandedSurface, MOST_BUFFER_PLANES, MOST_HANDED_BUFFERS, PlaneLayout, Present, PresentTiming,
+    Primaries, RecolorSurface, Released, RgbFormat, SupportedFormat, SupportedFormats,
+    SurfaceAccess, SurfaceAlpha, SurfaceAnswer, SurfaceColor, SurfaceFormat, SurfaceId,
+    SurfaceOutcome, SurfacePixels, SurfaceRefusal, SurfaceRequest, SurfaceSize, Transfer,
+    YcbcrEncoding, YcbcrFormat, YcbcrModel, YcbcrRange,
 };

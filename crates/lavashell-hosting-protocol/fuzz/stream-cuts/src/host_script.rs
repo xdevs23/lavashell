@@ -61,6 +61,9 @@ pub enum HostMessageSeed {
         surface: u64,
         refusal: u8,
     },
+    SurfaceLost {
+        surface: u64,
+    },
     Released {
         surface: u64,
         buffer: u8,
@@ -271,6 +274,7 @@ impl HostMessageSeed {
                 surface: SurfaceId(*surface),
                 outcome: SurfaceOutcome::Refused(*SurfaceRefusal::ALL.get(usize::from(*refusal))?),
             }),
+            Self::SurfaceLost { surface } => HostMessage::SurfaceLost(SurfaceId(*surface)),
             Self::Released {
                 surface,
                 buffer,

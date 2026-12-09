@@ -2,8 +2,9 @@
 
 use super::{AttachedOutput, SendProgress, SocketSendError};
 use crate::{
-    AgreedVersion, FrameWriteError, FrameWriter, GuestMessage, GuestToHost, HostMessage,
-    HostToGuest, ListFlow, MessageWriteError, MessageWriter, ProtocolVersion, StreamedList,
+    AgreedVersion, AttachmentSequence, AttachmentsExhausted, FrameWriteError, FrameWriter,
+    GuestMessage, GuestToHost, HostMessage, HostToGuest, ListFlow, MessageWriteError,
+    MessageWriter, ProtocolVersion, StreamedList,
 };
 use std::io;
 use std::os::fd::BorrowedFd;
@@ -95,12 +96,24 @@ impl SocketWriter<HostToGuest> {
             messages.write_message(message)
         })
     }
+
+    pub fn write_with_attachments(
+        &mut self,
+        attachments: &[BorrowedFd<'_>],
+        build: impl FnOnce(&mut AttachmentSequence) -> Result<HostMessage, AttachmentsExhausted>,
+    ) -> Result<SendProgress, SocketWriteError> {
+        let mut sequence = self.messages.attachments();
+        let message = build(&mut sequence)?;
+        self.write_message(&message, attachments)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum SocketWriteError {
     #[error("a message names {named} attachments, while {supplied} were supplied")]
     AttachmentCount { named: usize, supplied: usize },
+    #[error("every outgoing attachment index is used")]
+    AttachmentsExhausted(#[from] AttachmentsExhausted),
     #[error("cannot duplicate an attachment to queue it")]
     Duplicate(#[source] io::Error),
     #[error("cannot write a message")]

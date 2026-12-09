@@ -20,7 +20,7 @@ mod version;
 mod wire_format;
 mod writer;
 
-pub use attachments::AttachmentOutOfOrder;
+pub use attachments::{AttachmentOutOfOrder, AttachmentSequence, AttachmentsExhausted};
 pub use direction::{GuestToHost, HostToGuest, StreamDirection};
 pub use fields::{Fields, FieldsDecodeError};
 pub use frame::Frame;
@@ -34,16 +34,16 @@ pub use messages::{
     AttachmentIndex, ColorEncoding, FixedRate, FocusRequest, FormatListedTwice, FormatModifier,
     ForwardedInput, FrameDue, FrameSequence, GuestDevice, GuestList, GuestMessage, GuestRead,
     GuestViewport, HandedBuffer, HandedSurface, HostFacts, HostMessage, InputSequence,
-    InputVerdict, ListPull, ListRead, ListRevision, MonotonicInstant, NonZeroDuration, PlaneLayout,
-    Present, PresentTiming, Presented, Primaries, RecolorSurface, RefreshConfig, RefreshSetting,
-    RefreshTarget, Released, RgbFormat, SceneElement, SceneHead, SceneRevision, StreamedList,
-    SupportedFormat, SupportedFormats, SurfaceAccess, SurfaceAlpha, SurfaceAnswer, SurfaceColor,
-    SurfaceFormat, SurfaceId, SurfaceOutcome, SurfacePixels, SurfacePlacement, SurfaceRefusal,
-    SurfaceRequest, SurfaceSize, TextInput, Transfer, UpdateBase, YcbcrEncoding, YcbcrFormat,
-    YcbcrModel, YcbcrRange,
+    InputVerdict, ListPull, ListRead, ListRevision, MOST_BUFFER_PLANES, MOST_HANDED_BUFFERS,
+    MonotonicInstant, NonZeroDuration, PlaneLayout, Present, PresentTiming, Presented, Primaries,
+    RecolorSurface, RefreshConfig, RefreshSetting, RefreshTarget, Released, RgbFormat,
+    SceneElement, SceneHead, SceneRevision, StreamedList, SupportedFormat, SupportedFormats,
+    SurfaceAccess, SurfaceAlpha, SurfaceAnswer, SurfaceColor, SurfaceFormat, SurfaceId,
+    SurfaceOutcome, SurfacePixels, SurfacePlacement, SurfaceRefusal, SurfaceRequest, SurfaceSize,
+    TextInput, Transfer, UpdateBase, YcbcrEncoding, YcbcrFormat, YcbcrModel, YcbcrRange,
 };
 pub use non_empty_list::{ListLengthOutsideBounds, NonEmptyList};
-pub use outbox::GuestOutgoing;
+pub use outbox::{GuestOutgoing, HostMessageKey};
 pub use reader::{FrameReadError, FrameReader};
 pub use socket::{
     AncillaryUnreadable, AttachedInput, AttachedOutput, AttachedRead, AttachmentsUnmatched,

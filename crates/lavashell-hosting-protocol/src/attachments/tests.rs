@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{AttachmentOutOfOrder, AttachmentSequence};
+use super::{AttachmentOutOfOrder, AttachmentSequence, AttachmentsExhausted};
 use crate::AttachmentIndex;
 
 #[test]
@@ -46,4 +46,16 @@ fn no_attachment_is_admitted_after_the_last_index() {
             found: AttachmentIndex(0)
         })
     );
+}
+
+#[test]
+fn next_index_yields_the_last_index_and_exhausts_afterward() {
+    let mut at_last = AttachmentSequence {
+        next: Some(AttachmentIndex(u64::MAX)),
+    };
+    let mut trial = at_last;
+    assert_eq!(trial.next_index(), Ok(AttachmentIndex(u64::MAX)));
+    assert_eq!(trial.next_index(), Err(AttachmentsExhausted));
+    assert_eq!(at_last.next_index(), Ok(AttachmentIndex(u64::MAX)));
+    assert_eq!(at_last.next_index(), Err(AttachmentsExhausted));
 }

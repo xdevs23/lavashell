@@ -18,8 +18,8 @@ pub use color::{
 pub use device::{FormatListedTwice, GuestDevice, SupportedFormat, SupportedFormats};
 pub use format::{RgbFormat, SurfaceFormat, SurfacePixels, YcbcrFormat};
 pub use handed::{
-    FormatModifier, HandedBuffer, HandedSurface, PlaneLayout, SurfaceAnswer, SurfaceOutcome,
-    SurfaceRefusal,
+    FormatModifier, HandedBuffer, HandedSurface, MOST_BUFFER_PLANES, MOST_HANDED_BUFFERS,
+    PlaneLayout, SurfaceAnswer, SurfaceOutcome, SurfaceRefusal,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

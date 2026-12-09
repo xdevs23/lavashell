@@ -230,6 +230,7 @@ wire_enums! {
         7 => Presented,
         8 => Pull,
         9 => Accessibility,
+        10 => SurfaceLost,
     }
     "HuePath" for lavashell_core::color::HuePath {
         0 => Shorter,
@@ -452,6 +453,7 @@ wire_enums! {
         0 => UnsupportedFormat,
         1 => LargerThanDevice,
         2 => OutOfDeviceMemory,
+        3 => Unavailable,
     }
     "TextAction" for lavashell_core::input_method::TextAction {
         0 => Search,

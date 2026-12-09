@@ -28,7 +28,8 @@ impl Merge for HostMessage {
             | Self::Text(_)
             | Self::Surface(_)
             | Self::Released(_)
-            | Self::Accessibility(_) => MergeEffect::Appends,
+            | Self::Accessibility(_)
+            | Self::SurfaceLost(_) => MergeEffect::Appends,
         }
     }
 }
