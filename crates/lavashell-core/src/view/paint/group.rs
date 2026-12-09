@@ -146,7 +146,8 @@ impl View {
         outer: Transform,
     ) -> OpenGroup {
         let now = self.motion.now();
-        let opened = (self.routing.moving).follow(follower.group, outer, &follower.painted, now);
+        let opened =
+            (self.routing.moving).follow_scroll(follower.group, outer, &follower.painted, now);
         let group = Group {
             transform: follower.painted.clone(),
             opacity: Slot::Value(1.0),

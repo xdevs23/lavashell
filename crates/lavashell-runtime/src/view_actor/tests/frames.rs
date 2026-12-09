@@ -1,17 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::input::{pointer_enters, primary_button};
 use super::*;
 use crate::frame_report::FrameReport;
-use crate::renderer_actor::Rendered;
+use crate::renderer_actor::{Rendered, RendererInput};
 use crate::scheduler::{FrameKind, ViewState};
 use crate::test_error::negative_cpu_time;
+use crate::test_host::attachment;
 use lavashell_actor::SteppedClock;
+use lavashell_core::accessibility::Role as AccessibleRole;
 use lavashell_core::animation::Tween;
 use lavashell_core::frame::{FrameDemand, FrameTime, ThreadCpuClockError};
-use lavashell_core::geometry::Viewport;
+use lavashell_core::geometry::{Axis, Color, Insets, Point, Viewport};
 use lavashell_core::reactive::State;
-use lavashell_core::view::View;
-use lavashell_platform::{Drawn, FrameOutcome, SurfaceContents, SurfaceEvent};
+use lavashell_core::scene::TextStyle;
+use lavashell_core::scroll::ScrollState;
+use lavashell_core::style::{BorderStyle, INTERACTION_STYLE, InteractionStyle, TooltipStyle};
+use lavashell_core::ui::{Modifier, TextFieldOptions};
+use lavashell_core::units::{Dp, NonNegativeDp, SpExt};
+use lavashell_core::view::{Cursor, InputEvent, View};
+use lavashell_platform::{
+    AccessibilityEvent, AccessibilityRequest, DeviceEvent, Drawn, FrameOutcome, InputRequest,
+    PointerDevice, PressState, SurfaceContents, SurfaceEvent, TimingEvent,
+};
 use lavashell_renderer::{DrawFailure, DrawFailures};
+use lavashell_test_platform_stand_ins::NoControl;
 use std::cell::RefCell;
 
 pub(super) fn configured(size: Size) -> Result<PlatformEvent, IdsExhausted> {
@@ -342,6 +354,353 @@ fn the_runtime_requests_a_frame_demand_for_a_surface_from_the_platform() -> Test
         idle_demanded(&mut views)?.as_slice(),
         [PlatformRequest::FrameDemand(demanded, FrameDemand::Idle)] if *demanded == surface
     ));
+    Ok(())
+}
+
+fn drive_scheduled_frame(views: &mut Views) -> Result<Vec<FrameKind>, TestError> {
+    let surface = window_surface()?;
+    let mut kinds = Vec::new();
+    loop {
+        let Arrival::Received(Received::Items(items)) =
+            views.inputs.take_until(None).map_err(ViewError::from)?
+        else {
+            return Err(TestError::Missing("a scheduled frame for the window"));
+        };
+        let mut rendered = false;
+        for item in items {
+            match &item {
+                ViewInput::Scheduler(SchedulerOutput::Frame {
+                    surface: scheduled,
+                    kind,
+                    ..
+                }) if *scheduled == surface => {
+                    kinds.push(*kind);
+                }
+                ViewInput::Renderer(RendererOutput::Rendered(done)) if done.surface == surface => {
+                    rendered = true;
+                }
+                _ => {}
+            }
+            views.actor.handle(item)?;
+        }
+        views.actor.turn()?;
+        if rendered {
+            return Ok(kinds);
+        }
+    }
+}
+
+fn slot_tooltip_style() -> InteractionStyle {
+    let tooltip = TooltipStyle {
+        text: TextStyle::new("sans-serif", 10.sp(), Color::WHITE),
+        background: Color::TRANSPARENT,
+        border: BorderStyle {
+            brush: Color::WHITE.into(),
+            width: NonNegativeDp::ZERO,
+            radius: 4.dp(),
+        },
+        padding: Insets::all(4.dp()),
+        gap: 6.dp(),
+    };
+    InteractionStyle {
+        tooltip: Some(tooltip),
+        ..InteractionStyle::default()
+    }
+}
+
+#[test]
+fn the_scheduler_drives_slot_frames_for_scroll_input_without_composing() -> TestResult {
+    let scroll = ScrollState::new(Axis::Vertical);
+    let list = scroll.clone();
+    let view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        ui.scroll(
+            list.clone(),
+            Modifier::new().size(100.dp(), 100.dp()),
+            |ui| {
+                ui.spacer(100.dp(), 200.dp(), Modifier::new());
+            },
+        );
+    });
+    let setup = runtime_setup(vec![SurfaceSetup::Window(
+        Window::new("window", "test.app").size(100.dp(), 100.dp()),
+        Box::new(view),
+    )]);
+    let clock = SteppedClock::starting_at(Duration::ZERO);
+    let mut views = Views::start_on(setup, Capability::ALL, host([]), Arc::new(clock.clone()))?;
+    let surface = window_surface()?;
+    let renderer = views
+        .actor
+        .actors
+        .renderer()
+        .ok_or(TestError::Missing("the test renderer"))?;
+    renderer.send(RendererInput::Surface(attachment(surface, NoControl)))?;
+    views.play([configured(Size::new(100.dp(), 100.dp()))?])?;
+    let initial_kinds = drive_scheduled_frame(&mut views)?;
+    assert_eq!(initial_kinds, [FrameKind::Compose, FrameKind::Render]);
+    assert_eq!(wanted_view_state(&views)?, ViewState::Unchanged);
+
+    let before = views
+        .actor
+        .surfaces
+        .records()
+        .open_view(surface)
+        .ok_or(TestError::Missing("the window view"))?
+        .stats();
+    clock.advance_to(Duration::from_millis(16));
+    views
+        .actor
+        .schedule(SchedulerInput::Timing(TimingEvent::DisplayReady(surface)));
+    views
+        .actor
+        .surfaces
+        .records_mut()
+        .open_view_mut(surface)
+        .ok_or(TestError::Missing("the window view"))?
+        .input(InputEvent::Scroll {
+            at: Point::new(50.dp(), 50.dp()),
+            delta: Point::new(0.dp(), 30.dp()),
+        });
+    assert_eq!(wanted_view_state(&views)?, ViewState::Slots);
+    views.actor.turn()?;
+    let slot_kinds = drive_scheduled_frame(&mut views)?;
+    assert_eq!(slot_kinds, [FrameKind::Slots, FrameKind::Render]);
+    assert_eq!(wanted_view_state(&views)?, ViewState::Unchanged);
+    let after = views
+        .actor
+        .surfaces
+        .records()
+        .open_view(surface)
+        .ok_or(TestError::Missing("the window view"))?
+        .stats();
+    assert_eq!(after.root_compositions, before.root_compositions);
+    assert_eq!(after.layouts, before.layouts);
+    assert_eq!(after.paints, before.paints);
+    assert_eq!(after.accessibility_builds, before.accessibility_builds);
+    assert_eq!(scroll.offset(), 30.dp());
+    Ok(())
+}
+
+fn frame_at(sequence: u64, ms: u64) -> FrameTime {
+    let at = Duration::from_millis(ms);
+    FrameTime {
+        sequence,
+        now: at,
+        presentation: at,
+        ..FrameTime::default()
+    }
+}
+
+fn window_view(views: &Views) -> Result<&View, TestError> {
+    views
+        .actor
+        .surfaces
+        .records()
+        .open_view(window_surface()?)
+        .ok_or(TestError::Missing("the window view"))
+}
+
+fn send_window_input(views: &mut Views, event: InputEvent) -> TestResult {
+    views
+        .actor
+        .surfaces
+        .records_mut()
+        .open_view_mut(window_surface()?)
+        .ok_or(TestError::Missing("the window view"))?
+        .input(event);
+    Ok(())
+}
+
+fn interactive_scroll_window(scroll: &ScrollState) -> SurfaceSetup {
+    let list = scroll.clone();
+    let view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        ui.scroll(
+            list.clone(),
+            Modifier::new().size(100.dp(), 100.dp()),
+            |ui| {
+                ui.spacer(
+                    100.dp(),
+                    40.dp(),
+                    Modifier::new()
+                        .cursor(Cursor::Pointer)
+                        .semantics_with(|semantics| {
+                            semantics.role = Some(AccessibleRole::ListItem);
+                            semantics.name = Some("first".to_owned());
+                        }),
+                );
+                ui.spacer(100.dp(), 40.dp(), Modifier::new().cursor(Cursor::Text));
+                ui.text_input(
+                    "abc",
+                    TextFieldOptions::default(),
+                    Modifier::new().size(100.dp(), 40.dp()),
+                    |_| {},
+                );
+                ui.spacer(100.dp(), 120.dp(), Modifier::new());
+            },
+        );
+    });
+    SurfaceSetup::Window(
+        Window::new("window", "test.app").size(100.dp(), 100.dp()),
+        Box::new(view),
+    )
+}
+
+#[test]
+fn a_slot_frame_updates_cursor_text_session_and_active_accessibility() -> TestResult {
+    let scroll = ScrollState::new(Axis::Vertical);
+    let mut views = composed(runtime_setup(vec![interactive_scroll_window(&scroll)]))?;
+    let surface = window_surface()?;
+    let _initial = views.step([
+        PlatformEvent::Accessibility(AccessibilityEvent::Activate(surface)),
+        pointer_enters(surface),
+        primary_button(PressState::Pressed, Point::new(50.dp(), 85.dp())),
+        primary_button(PressState::Released, Point::new(50.dp(), 85.dp())),
+        PlatformEvent::Device(DeviceEvent::PointerMotion {
+            pointer: PointerDevice(1),
+            at: Point::new(50.dp(), 20.dp()),
+        }),
+    ])?;
+    start_frame(&mut views, FrameKind::Compose, frame_at(2, 10))?;
+    let _after_compose = views.requests.take_arrived()?;
+
+    let before_stats = window_view(&views)?.stats();
+    let before_caret = window_view(&views)?
+        .text_session()
+        .and_then(|session| session.caret_rect)
+        .ok_or(TestError::Missing("the initial caret rect"))?;
+
+    send_window_input(
+        &mut views,
+        InputEvent::Scroll {
+            at: Point::new(50.dp(), 20.dp()),
+            delta: Point::new(Dp::ZERO, 40.dp()),
+        },
+    )?;
+    start_frame(&mut views, FrameKind::Slots, frame_at(3, 26))?;
+    let requests = views.requests.take_arrived()?;
+
+    assert!(requests.iter().any(|request| matches!(
+        request,
+        PlatformRequest::Input(InputRequest::SetCursor(PointerDevice(1), Cursor::Text))
+    )));
+    let published_caret = requests
+        .iter()
+        .find_map(|request| match request {
+            PlatformRequest::TextInput(text) => text.session.as_ref()?.caret_rect,
+            _ => None,
+        })
+        .ok_or(TestError::Missing("the updated caret rect"))?;
+    assert_eq!(published_caret.y, before_caret.y - 40.dp());
+    let first_bounds = requests
+        .iter()
+        .find_map(|request| match request {
+            PlatformRequest::Accessibility(AccessibilityRequest::Publish { tree, .. }) => tree
+                .nodes
+                .iter()
+                .find_map(|(_, node)| (node.label() == Some("first")).then_some(node.bounds())),
+            _ => None,
+        })
+        .flatten()
+        .ok_or(TestError::Missing("the published bounds of first"))?;
+    assert!((first_bounds.y0 - (-40.0)).abs() < 1e-6);
+
+    let after_stats = window_view(&views)?.stats();
+    assert_eq!(
+        after_stats.root_compositions,
+        before_stats.root_compositions
+    );
+    assert_eq!(after_stats.layouts, before_stats.layouts);
+    assert_eq!(after_stats.paints, before_stats.paints);
+    Ok(())
+}
+
+#[test]
+fn a_slot_frame_falls_back_to_compose_and_marks_stale_as_changed() -> TestResult {
+    let scroll = ScrollState::new(Axis::Vertical);
+    let list = scroll.clone();
+    let view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        let list = list.clone();
+        ui.provide(&INTERACTION_STYLE, slot_tooltip_style(), move |ui| {
+            ui.scroll(
+                list.clone(),
+                Modifier::new().size(100.dp(), 100.dp()),
+                |ui| {
+                    ui.spacer(100.dp(), 40.dp(), Modifier::new().tooltip("Tip"));
+                    ui.spacer(100.dp(), 160.dp(), Modifier::new());
+                },
+            );
+        });
+    });
+    let setup = runtime_setup(vec![SurfaceSetup::Window(
+        Window::new("window", "test.app").size(100.dp(), 100.dp()),
+        Box::new(view),
+    )]);
+    let mut views = composed(setup)?;
+    send_window_input(&mut views, InputEvent::Move(Point::new(50.dp(), 20.dp())))?;
+    start_frame(&mut views, FrameKind::Compose, frame_at(2, 10))?;
+    let paints_before = window_view(&views)?.stats().paints;
+    send_window_input(
+        &mut views,
+        InputEvent::Scroll {
+            at: Point::new(50.dp(), 20.dp()),
+            delta: Point::new(Dp::ZERO, 10.dp()),
+        },
+    )?;
+    start_frame(&mut views, FrameKind::Slots, frame_at(3, 20))?;
+    assert_eq!(window_view(&views)?.stats().paints, paints_before + 1);
+
+    send_window_input(&mut views, InputEvent::Leave)?;
+    start_frame(&mut views, FrameKind::Compose, frame_at(4, 30))?;
+    send_window_input(
+        &mut views,
+        InputEvent::Scroll {
+            at: Point::new(50.dp(), 50.dp()),
+            delta: Point::new(Dp::ZERO, 20.dp()),
+        },
+    )?;
+    let stale_time = frame_at(5, 40);
+    start_frame(&mut views, FrameKind::Slots, stale_time)?;
+    start_frame(&mut views, FrameKind::Render, stale_time)?;
+    let report = rendered(
+        &views,
+        stale_time,
+        Ok(Duration::ZERO),
+        Drawn::unmeasured(FrameOutcome::Stale),
+    )?;
+    views.actor.handle(report)?;
+    assert_eq!(wanted_view_state(&views)?, ViewState::Changed);
+    Ok(())
+}
+
+#[test]
+fn queued_surface_actions_run_on_a_slots_frame_without_delay() -> TestResult {
+    let scroll = ScrollState::new(Axis::Vertical);
+    let list = scroll.clone();
+    let view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        ui.scroll(
+            list.clone(),
+            Modifier::new().size(100.dp(), 100.dp()),
+            |ui| {
+                ui.spacer(100.dp(), 200.dp(), Modifier::new());
+            },
+        );
+    });
+    let setup = runtime_setup(vec![SurfaceSetup::Window(
+        Window::new("window", "test.app").size(100.dp(), 100.dp()),
+        Box::new(view),
+    )]);
+    let mut views = composed(setup)?;
+    let surface = window_surface()?;
+    let ran = Rc::new(Cell::new(false));
+    let flag = Rc::clone(&ran);
+    views
+        .actor
+        .action_queue
+        .view_actions()
+        .dispatch(surface, move |_| {
+            flag.set(true);
+        });
+    start_frame(&mut views, FrameKind::Slots, frame_at(2, 16))?;
+    assert!(ran.get());
     Ok(())
 }
 

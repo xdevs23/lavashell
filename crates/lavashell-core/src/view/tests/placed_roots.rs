@@ -159,11 +159,11 @@ fn a_component_root_stays_still_and_reused_while_its_parent_scrolls() -> TestRes
     let before = run.view.stats();
     run.scroll.jump_to(60.dp());
     show_frame(&mut run.scene, &mut run.view, WINDOW_SIZE, 0)?;
+    assert_eq!(run.view.stats().paints, before.paints);
     assert_eq!(
         run.view.stats().painted_components,
         before.painted_components
     );
-    assert!(run.view.stats().reused_components > before.reused_components);
     let scrolled = card_shown(&run.scene)?;
     assert_eq!(scrolled.y, start.y - 40.dp());
     assert_eq!(card_shown(run.scene.at(500))?, scrolled);

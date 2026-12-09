@@ -91,6 +91,7 @@ impl View {
         }
         edit.move_to(secret.offset_of(range.start + count), false);
         self.redraw = true;
+        self.relayout = true;
         true
     }
 }

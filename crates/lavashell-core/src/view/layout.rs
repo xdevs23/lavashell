@@ -8,6 +8,7 @@ mod weights;
 use super::failure::Failed;
 use super::frame_error::{ComponentError, NodeName};
 use super::graph::Graph;
+use super::output::GroupId;
 use super::{TextMeasurer, View};
 use crate::geometry::{Constraints, Point, Rect, Size, Span};
 use crate::protected_text::ProtectedInput;
@@ -30,6 +31,7 @@ pub(super) struct Layout {
     pub offset: Point,
     pub children: Vec<Point>,
     pub rect: Rect,
+    pub painted_group: Option<GroupId>,
     pub line_step: Dp,
     pub visibility: Visibility,
     pub natural_width: Option<Dp>,

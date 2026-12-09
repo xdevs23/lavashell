@@ -3,6 +3,7 @@ use super::component::index_of;
 use super::graft::Reply;
 use super::input::InputRouting;
 use super::propagation::{Bubble, Delivery};
+use super::scroll_followers::active_clamp;
 use super::{InputEvent, View};
 use crate::geometry::{Axis, Point};
 use crate::platform::SCROLL_PHYSICS;
@@ -14,21 +15,28 @@ use crate::units::{Dp, DpPerSecond};
 use crate::view::layout::Layout;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) fn base_content_clamp(node: &Node, layout: &Layout) -> Option<(Clamp, Dp)> {
+    let axis = node.scroll_axis()?;
+    let viewport = axis.length(layout.innermost_layer());
+    let stretch = Stretch::within(viewport).map_or(Dp::ZERO, Stretch::limit);
+    let clamp = Clamp {
+        min: Dp::ZERO,
+        max: largest_offset(viewport, axis.length(layout.content)),
+        axis,
+        scale: -1.0,
+    };
+    Some((clamp, stretch))
+}
+
 pub(super) fn content_clamp(
     node: &Node,
     layout: &Layout,
     state: Option<&ScrollState>,
 ) -> Option<Clamp> {
-    let axis = node.scroll_axis()?;
-    let viewport = axis.length(layout.innermost_layer());
-    let stretch = (state.filter(|state| state.passes_edges()))
-        .and(Stretch::within(viewport))
-        .map_or(Dp::ZERO, Stretch::limit);
-    Some(Clamp {
-        min: -stretch,
-        max: largest_offset(viewport, axis.length(layout.content)) + stretch,
-        axis,
-        scale: -1.0,
+    let (clamp, stretch) = base_content_clamp(node, layout)?;
+    Some(match state {
+        Some(state) => active_clamp(state, clamp, stretch),
+        None => clamp,
     })
 }
 
@@ -126,7 +134,6 @@ impl View {
                 if let Some(state) = self.scrolls.of(node) {
                     state.scroll_by(delta);
                 }
-                self.redraw = true;
                 return true;
             }
         }

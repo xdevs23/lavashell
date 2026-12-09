@@ -13,6 +13,7 @@ pub(super) struct MovingGroup {
     outer: Transform,
     transform: Slot<Affine>,
     painted: Transform,
+    follower: bool,
 }
 
 fn compose(outer: Affine, inner: Affine) -> Affine {
@@ -44,7 +45,11 @@ impl MovingGroup {
 pub(super) struct Moving {
     groups: Vec<MovingGroup>,
     pub current: Option<GroupId>,
+    pub current_follower: Option<GroupId>,
+    in_follower: bool,
+    in_non_follower: bool,
     shown: BTreeMap<GroupId, Affine>,
+    follower_shown: BTreeMap<GroupId, Affine>,
     around: Affine,
 }
 
@@ -53,7 +58,11 @@ impl Default for Moving {
         Self {
             groups: Vec::new(),
             current: None,
+            current_follower: None,
+            in_follower: false,
+            in_non_follower: false,
             shown: BTreeMap::new(),
+            follower_shown: BTreeMap::new(),
             around: Affine::IDENTITY,
         }
     }
@@ -62,7 +71,10 @@ impl Default for Moving {
 #[derive(Clone, Copy)]
 pub(super) enum GroupMotion {
     Still,
-    Moving { around: Option<GroupId> },
+    Moving {
+        around: Option<GroupId>,
+        around_follower: Option<GroupId>,
+    },
 }
 
 impl Moving {
@@ -96,9 +108,11 @@ impl Moving {
             outer,
             transform: transform.clone(),
             painted: Transform::IDENTITY,
+            follower: false,
         });
         GroupMotion::Moving {
             around: self.current.replace(id),
+            around_follower: self.current_follower,
         }
     }
 
@@ -109,6 +123,27 @@ impl Moving {
         transform: &Slot<Affine>,
         now: Duration,
     ) -> GroupMotion {
+        self.push_group(id, outer, transform, now, false)
+    }
+
+    pub fn follow_scroll(
+        &mut self,
+        id: GroupId,
+        outer: Transform,
+        transform: &Slot<Affine>,
+        now: Duration,
+    ) -> GroupMotion {
+        self.push_group(id, outer, transform, now, true)
+    }
+
+    fn push_group(
+        &mut self,
+        id: GroupId,
+        outer: Transform,
+        transform: &Slot<Affine>,
+        now: Duration,
+        follower: bool,
+    ) -> GroupMotion {
         let Some(painted) = Transform::try_of(transform.at(now)) else {
             return GroupMotion::Still;
         };
@@ -118,15 +153,28 @@ impl Moving {
             outer,
             transform: transform.clone(),
             painted,
+            follower,
         });
+        let around = self.current.replace(id);
+        let around_follower = if follower {
+            self.current_follower.replace(id)
+        } else {
+            self.current_follower
+        };
         GroupMotion::Moving {
-            around: self.current.replace(id),
+            around,
+            around_follower,
         }
     }
 
     pub fn close(&mut self, opened: GroupMotion) {
-        if let GroupMotion::Moving { around } = opened {
+        if let GroupMotion::Moving {
+            around,
+            around_follower,
+        } = opened
+        {
             self.current = around;
+            self.current_follower = around_follower;
         }
     }
 
@@ -137,10 +185,34 @@ impl Moving {
     pub fn inside(&self) -> Self {
         Self {
             around: compose(self.around, self.rest_of(self.current)),
+            in_follower: self.in_follower(),
+            in_non_follower: self.in_non_follower || self.has_non_follower_in(self.current),
             ..Self::default()
         }
     }
 
+    pub fn in_follower(&self) -> bool {
+        self.in_follower || self.current_follower.is_some()
+    }
+
+    pub fn defers_clips(&self, group: Option<GroupId>, text_geometry: bool) -> bool {
+        self.in_non_follower
+            || self.has_non_follower_in(group)
+            || text_geometry && (self.in_follower || group.is_some())
+    }
+
+    fn has_non_follower_in(&self, mut group: Option<GroupId>) -> bool {
+        while let Some(id) = group {
+            let Some(entry) = self.groups.iter().rev().find(|entry| entry.id == id) else {
+                return false;
+            };
+            if !entry.follower {
+                return true;
+            }
+            group = entry.parent;
+        }
+        false
+    }
     pub fn at_rest(&self, transform: Transform) -> Transform {
         self.at_rest_in(None, transform)
     }
@@ -198,11 +270,21 @@ impl Moving {
 
     pub fn present(&mut self, now: Duration) {
         self.shown.clear();
+        self.follower_shown.clear();
         for group in &self.groups {
             let parent = (group.parent).map_or(Affine::IDENTITY, |parent| self.shown[&parent]);
+            let shown = group.shown_at(now);
+            let _none_after_the_clear = self.shown.insert(group.id, compose(parent, shown));
+            let parent_follower =
+                (group.parent).map_or(Affine::IDENTITY, |parent| self.follower_shown[&parent]);
+            let own_follower = if group.follower {
+                shown
+            } else {
+                Affine::IDENTITY
+            };
             let _none_after_the_clear = self
-                .shown
-                .insert(group.id, compose(parent, group.shown_at(now)));
+                .follower_shown
+                .insert(group.id, compose(parent_follower, own_follower));
         }
     }
 
@@ -226,6 +308,28 @@ impl Moving {
         shown.map_rect(rect)
     }
 
+    pub fn shown_follower(&self, group: Option<GroupId>, rect: Rect) -> Rect {
+        let Some(shown) = group.and_then(|group| self.follower_shown.get(&group).copied()) else {
+            return rect;
+        };
+        if shown == Affine::IDENTITY {
+            return rect;
+        }
+        shown.map_rect(rect)
+    }
+
+    pub fn is_within(&self, mut group: Option<GroupId>, ancestor: GroupId) -> bool {
+        while let Some(id) = group {
+            if id == ancestor {
+                return true;
+            }
+            group = (self.groups.iter().rev())
+                .find(|entry| entry.id == id)
+                .and_then(|entry| entry.parent);
+        }
+        false
+    }
+
     pub fn rested(&self, group: Option<GroupId>, rect: Rect) -> Rect {
         let transform = compose(self.around, self.rest_of(group));
         if transform == Affine::IDENTITY {
@@ -235,7 +339,7 @@ impl Moving {
     }
 
     fn map(&self, group: Option<GroupId>) -> Option<Affine> {
-        group.map(|group| self.shown[&group])
+        group.and_then(|group| self.shown.get(&group).copied())
     }
 }
 

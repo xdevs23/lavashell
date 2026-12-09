@@ -30,7 +30,7 @@ pub(super) struct AccessibilityExport {
 }
 
 #[derive(Clone, Copy)]
-struct GroupedClip {
+pub(super) struct GroupedClip {
     rect: Rect,
     group: Option<GroupId>,
 }
@@ -39,7 +39,7 @@ struct GroupedClip {
 pub(super) struct SemanticGeometry {
     pub bounds: Rect,
     visible_in_group: Option<Rect>,
-    outer_clips: Option<Box<[GroupedClip]>>,
+    pub outer_clips: Option<Box<[GroupedClip]>>,
     pub content: Rect,
     pub scale: Scale,
     pub group: Option<GroupId>,
@@ -52,21 +52,26 @@ impl SemanticGeometry {
         scale: Scale,
         clips: &[HitClip],
         group: Option<GroupId>,
+        defer_clips: bool,
     ) -> Self {
         let visible_in_group = clips
             .iter()
-            .filter(|clip| clip.group == group)
+            .filter(|clip| !defer_clips || clip.group == group)
             .try_fold(bounds, |visible, clip| {
                 visible.intersection(clip.shape.rect())
             });
-        let outer_clips = visible_in_group.and_then(|_| {
-            collect_outer_clips(clips.iter().filter(|clip| clip.group != group).map(|clip| {
-                GroupedClip {
-                    rect: clip.shape.rect(),
-                    group: clip.group,
-                }
-            }))
-        });
+        let outer_clips = if defer_clips {
+            visible_in_group.and_then(|_| {
+                collect_outer_clips(clips.iter().filter(|clip| clip.group != group).map(|clip| {
+                    GroupedClip {
+                        rect: clip.shape.rect(),
+                        group: clip.group,
+                    }
+                }))
+            })
+        } else {
+            None
+        };
         Self {
             bounds,
             visible_in_group,
@@ -77,7 +82,13 @@ impl SemanticGeometry {
         }
     }
 
-    pub fn placed(&self, by: Transform, outer_clips: &[HitClip], around: Option<GroupId>) -> Self {
+    pub fn placed(
+        &self,
+        by: Transform,
+        outer_clips: &[HitClip],
+        around: Option<GroupId>,
+        defer_clips: bool,
+    ) -> Self {
         let group = self.group.or(around);
         let visible_in_group =
             self.visible_in_group
@@ -85,29 +96,33 @@ impl SemanticGeometry {
                 .and_then(|visible| {
                     outer_clips
                         .iter()
-                        .filter(|clip| clip.group == group)
+                        .filter(|clip| !defer_clips || clip.group == group)
                         .try_fold(visible, |visible, clip| {
                             visible.intersection(clip.shape.rect())
                         })
                 });
-        let clips = visible_in_group.and_then(|_| {
-            let outer = outer_clips
-                .iter()
-                .filter(|clip| clip.group != group)
-                .map(|clip| GroupedClip {
-                    rect: clip.shape.rect(),
-                    group: clip.group,
-                });
-            let inner = self
-                .outer_clips
-                .iter()
-                .flat_map(|clips| clips.iter())
-                .map(|clip| GroupedClip {
-                    rect: by.rect(clip.rect),
-                    group: clip.group.or(around),
-                });
-            collect_outer_clips(outer.chain(inner))
-        });
+        let clips = if defer_clips {
+            visible_in_group.and_then(|_| {
+                let outer = outer_clips
+                    .iter()
+                    .filter(|clip| clip.group != group)
+                    .map(|clip| GroupedClip {
+                        rect: clip.shape.rect(),
+                        group: clip.group,
+                    });
+                let inner = self
+                    .outer_clips
+                    .iter()
+                    .flat_map(|clips| clips.iter())
+                    .map(|clip| GroupedClip {
+                        rect: by.rect(clip.rect),
+                        group: clip.group.or(around),
+                    });
+                collect_outer_clips(outer.chain(inner))
+            })
+        } else {
+            None
+        };
         Self {
             bounds: by.rect(self.bounds),
             visible_in_group,
@@ -188,6 +203,15 @@ impl View {
         }
     }
 
+    pub(super) fn sync_accessibility_focus(&mut self) {
+        let focus =
+            (self.routing.focus.node()).filter(|id| self.accessibility.tree.nodes.contains_key(id));
+        if self.accessibility.tree.focus != focus {
+            self.accessibility.tree.revision += 1;
+            self.accessibility.tree.focus = focus;
+        }
+    }
+
     pub(super) fn refresh_stale_accessibility(&mut self) {
         if self.needs_accessibility_update() {
             self.refresh_accessibility();
@@ -223,6 +247,7 @@ impl View {
         if self.nodes.is_empty() {
             return;
         }
+        self.stats.accessibility_builds += 1;
         let mut nodes = BTreeMap::new();
         let root = self.nodes[0].id;
         let mut top_level = Vec::new();

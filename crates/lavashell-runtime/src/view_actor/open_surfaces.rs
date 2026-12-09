@@ -202,11 +202,13 @@ impl OpenSurfaces {
             ViewState::Unconfigured
         } else if self.panels.frames(id) == PanelFrames::Held {
             ViewState::AwaitsCompositorLayout
-        } else if surface.needs_visual_frame(self.records.needs_visual_frame(id, now))
+        } else if surface.needs_visual_frame(self.records.needs_compose(id))
             || actions_queued
             || self.panels.owes_acknowledgement(id)
         {
             ViewState::Changed
+        } else if self.records.needs_slot_update(id, now) {
+            ViewState::Slots
         } else {
             ViewState::Unchanged
         };

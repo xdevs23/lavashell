@@ -205,9 +205,23 @@ impl SurfaceRecords {
 
     #[must_use]
     pub fn needs_visual_frame(&self, surface: SurfaceId, now: std::time::Duration) -> bool {
-        self.open_view(surface)
-            .is_some_and(View::needs_visual_frame)
+        self.needs_compose(surface) || self.needs_slot_update(surface, now)
+    }
+
+    #[must_use]
+    pub fn needs_compose(&self, surface: SurfaceId) -> bool {
+        self.open_view(surface).is_some_and(View::needs_compose)
+    }
+
+    #[must_use]
+    pub fn needs_slot_update(&self, surface: SurfaceId, now: std::time::Duration) -> bool {
+        self.open_view(surface).is_some_and(View::needs_slot_update)
             || self.hosted.needs_frame_in(surface, now)
+    }
+
+    #[must_use]
+    pub fn hosted_needs_frame(&self, surface: SurfaceId, now: std::time::Duration) -> bool {
+        self.hosted.needs_frame_in(surface, now)
     }
 
     #[must_use]

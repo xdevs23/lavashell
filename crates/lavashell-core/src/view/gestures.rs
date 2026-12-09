@@ -16,7 +16,7 @@ use crate::geometry::{Axis, Point, Rect};
 use crate::ui::{Gestures, NodeId, PointerId};
 use crate::units::Dp;
 use crate::view::component::index_of;
-pub(super) use arena::{Arena, Outcome};
+pub(super) use arena::{Arena, Outcome, Won};
 use lavashell_enum_values::enum_with_values;
 
 pub(super) type Effect = Box<dyn FnOnce(&mut View)>;
@@ -201,28 +201,40 @@ impl View {
     }
 
     pub(super) fn apply_outcome(&mut self, outcome: Outcome) {
-        if let Some(node) = outcome.won {
-            self.focus_winner(node);
-        }
-        if !outcome.effects.is_empty() {
-            self.redraw = true;
+        if let Some(won) = outcome.won {
+            self.focus_winner(won);
         }
         for effect in outcome.effects {
             effect(self);
         }
     }
 
-    fn focus_winner(&mut self, node: NodeId) {
-        self.editing.sessions.press(node);
+    fn focus_winner(&mut self, won: Won) {
+        self.editing.sessions.press(won.node);
         if self
             .routing
             .hits
             .iter()
-            .any(|hit| hit.id == node && hit.focusable)
+            .any(|hit| hit.id == won.node && hit.focusable)
         {
-            self.move_focus_with_source(node, FocusSource::Pointer);
+            let before_visible = self
+                .routing
+                .focus
+                .node()
+                .and_then(|id| index_of(&self.nodes, id))
+                .is_some_and(|index| self.focus_affects_paint(index));
+            let changed = self
+                .routing
+                .focus
+                .move_with_source(won.node, FocusSource::Pointer);
+            if changed {
+                let after_visible = index_of(&self.nodes, won.node)
+                    .is_some_and(|index| self.focus_affects_paint(index));
+                self.redraw |=
+                    won.contender != Contender::Scroll || before_visible || after_visible;
+                self.sync_accessibility_focus();
+            }
         }
-        self.redraw = true;
     }
 
     pub(super) fn handler<T: Clone>(

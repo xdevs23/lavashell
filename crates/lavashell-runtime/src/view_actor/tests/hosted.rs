@@ -548,7 +548,7 @@ fn process_guest_deadlines_and_presentations_reach_the_guest() -> TestResult {
     else {
         return Err(TestError::Missing("the frame wanted at the deadline"));
     };
-    assert_eq!(at_view, ViewState::Changed);
+    assert_eq!(at_view, ViewState::Slots);
     assert_eq!(at_deadline, Some(deadline));
     let measured_refresh = Duration::from_nanos(8_333_333);
     views
@@ -575,6 +575,92 @@ fn process_guest_deadlines_and_presentations_reach_the_guest() -> TestResult {
     assert_eq!(
         *guest_impl.0.presented.borrow(),
         vec![(Duration::from_millis(67), Some(measured_refresh))]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_scrolling_hosted_guest_updates_through_slots_without_composing_the_host() -> TestResult {
+    use super::frames::start_frame;
+    use crate::scheduler::FrameKind;
+    use lavashell_core::scroll::ScrollState;
+
+    let hosted = crate::test_host::closed_hosted_views();
+    let scroll = ScrollState::new(Axis::Vertical);
+    let list = scroll.clone();
+    let guest = hosted.create(move |ui| {
+        ui.scroll(
+            list.clone(),
+            Modifier::new().size(GRAFT_SIZE.width, GRAFT_SIZE.height),
+            |ui| {
+                ui.spacer(
+                    GRAFT_SIZE.width,
+                    40.dp(),
+                    Modifier::new().background(GUEST_COLOR),
+                );
+                ui.spacer(GRAFT_SIZE.width, 200.dp(), Modifier::new());
+            },
+        );
+    })?;
+    let host = Host::grafting(Some(guest));
+    let mut views = start_hosting(hosted, vec![host.window("host")])?;
+    let surface = window_surface()?;
+    let before = views
+        .actor
+        .surfaces
+        .records()
+        .open_view(surface)
+        .ok_or(TestError::Missing("the host view"))?
+        .stats();
+    let before_fills = grafted_fills(&views, surface, GUEST_COLOR);
+    scroll.jump_to(25.dp());
+    assert_eq!(wanted_state(&views, surface), Some(ViewState::Slots));
+    start_frame(
+        &mut views,
+        FrameKind::Slots,
+        FrameTime {
+            sequence: 2,
+            now: Duration::from_millis(16),
+            presentation: Duration::from_millis(16),
+            ..FrameTime::default()
+        },
+    )?;
+    loop {
+        let Arrival::Received(Received::Items(items)) =
+            views.inputs.take_until(None).map_err(ViewError::from)?
+        else {
+            return Err(TestError::Missing("the built slot frame of the window"));
+        };
+        if items.into_iter().any(|item| {
+            matches!(
+                item,
+                ViewInput::Builder(BuilderReport::Built {
+                    surface: built_surface,
+                    sequence: Some(built),
+                }) if built_surface == surface && built.0 == 2
+            )
+        }) {
+            break;
+        }
+    }
+    let after = views
+        .actor
+        .surfaces
+        .records()
+        .open_view(surface)
+        .ok_or(TestError::Missing("the host view"))?
+        .stats();
+    assert_eq!(after.root_compositions, before.root_compositions);
+    assert_eq!(after.layouts, before.layouts);
+    assert_eq!(after.paints, before.paints);
+    assert_eq!(scroll.offset(), 25.dp());
+    let after_fills = grafted_fills(&views, surface, GUEST_COLOR);
+    assert_eq!(
+        after_fills,
+        before_fills
+            .into_iter()
+            .map(|rect| rect.translated(Point::new(Dp::ZERO, -25.dp())))
+            .collect::<Vec<_>>()
     );
     Ok(())
 }

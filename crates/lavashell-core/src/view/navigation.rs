@@ -190,11 +190,16 @@ impl View {
                 && !(hit.found_by_position_alone() && beneath_pointer_stops.contains(&hit.id()))
                 && area.clips.iter().all(|clip| {
                     let clip_rect = clip.shape.rect();
-                    area.rect.intersection(clip_rect).is_some()
-                        || clip.group != area.group
-                            && (self.routing.moving.rested(area.group, area.rect))
+                    if clip.group == area.group {
+                        area.rect.intersection(clip_rect).is_some()
+                    } else {
+                        (self.routing.moving.shown(area.group, area.rect))
+                            .intersection(self.routing.moving.shown(clip.group, clip_rect))
+                            .is_some()
+                            || (self.routing.moving.rested(area.group, area.rect))
                                 .intersection(self.routing.moving.rested(clip.group, clip_rect))
                                 .is_some()
+                    }
                 })
         });
         for hit in shown {

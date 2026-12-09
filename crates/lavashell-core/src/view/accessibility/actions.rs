@@ -179,6 +179,7 @@ impl View {
             let value = value.clone();
             let change = change.clone();
             change.borrow_mut()(value);
+            self.relayout = true;
         }
         Ok(())
     }
@@ -189,7 +190,7 @@ impl View {
     }
 
     pub(in crate::view) fn accessibility_reveal(&mut self, index: usize) {
-        let mut target = self.layout[index].rect;
+        let mut target = self.shown_bounds(index);
         let mut current = index;
         while let Some((parent, axis)) = self.scroll_ancestor(current) {
             let viewport = self

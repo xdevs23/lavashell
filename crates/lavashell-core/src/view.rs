@@ -53,7 +53,7 @@ pub use crate::scene::tree::{Presence, PresenceParts, ScaleOrigin};
 pub use crate::text_edit::{TextCaret, TextCluster, TextGeometry};
 pub(crate) use crossing::Crossing;
 use failure::{FrameFailures, LayoutRetry};
-pub use frame::{frame_into, frame_into_at};
+pub use frame::{SlotUpdate, frame_into, frame_into_at, update_slots_into_at};
 pub use frame_error::{
     ComponentError, ComponentFailure, CompositionError, FrameError, LayoutError, LayoutRead,
     LayoutReads, NodeName, NodeValue,
@@ -395,6 +395,9 @@ pub struct ViewStats {
     pub reused_components: u64,
     pub measured_components: u64,
     pub reused_layouts: u64,
+    pub layouts: u64,
+    pub paints: u64,
+    pub accessibility_builds: u64,
 }
 
 pub struct View {
@@ -415,6 +418,7 @@ pub struct View {
     scrolls: scroll::HeldScrolls,
     window_focused: bool,
     redraw: bool,
+    relayout: bool,
     viewport_origin: Point,
     size: Size,
     memory: Memory,
@@ -458,6 +462,7 @@ impl View {
             scrolls: scroll::HeldScrolls::default(),
             window_focused: true,
             redraw: true,
+            relayout: true,
             viewport_origin: Point::default(),
             size: Size::ZERO,
             memory: Memory::default(),
@@ -480,8 +485,23 @@ impl View {
 
     #[must_use]
     pub fn needs_visual_frame(&self) -> bool {
-        self.redraw
-            || self.followers.needs_frame()
+        self.needs_compose() || self.needs_slot_update()
+    }
+
+    #[must_use]
+    pub fn needs_compose(&self) -> bool {
+        self.needs_full_frame() || self.followers.needs_repaint()
+    }
+
+    #[must_use]
+    pub fn needs_slot_update(&self) -> bool {
+        !self.needs_compose() && self.followers.needs_frame()
+    }
+
+    pub(super) fn needs_full_frame(&self) -> bool {
+        self.nodes.is_empty()
+            || self.redraw
+            || self.relayout
             || self.motion_scope.is_dirty()
             || self.scope.is_dirty()
             || self.nodes.iter().any(Node::component_is_dirty)
@@ -491,6 +511,18 @@ impl View {
             || self.motion.rest_due()
             || !self.editing.sender.is_empty()
             || self.focus_requests.is_pending()
+            || self.transitions.exits_ended()
+            || self.moving_scroll_holds_shared()
+    }
+
+    fn moving_scroll_holds_shared(&self) -> bool {
+        !self.painting.shared.is_empty()
+            && self.followers.changed_groups().any(|group| {
+                self.painting
+                    .shared
+                    .iter()
+                    .any(|shared| self.routing.moving.is_within(shared.anchor_group(), group))
+            })
     }
 
     #[must_use]
@@ -505,6 +537,7 @@ impl View {
 
     pub fn invalidate(&mut self) {
         self.redraw = true;
+        self.relayout = true;
     }
 
     pub fn set_viewport_origin(&mut self, origin: Point) {
@@ -524,18 +557,21 @@ impl View {
         self.stats
     }
 
+    pub(super) fn shown_bounds(&self, index: usize) -> Rect {
+        let id = self.nodes[index].id;
+        self.accessibility.geometry.get(&id).map_or_else(
+            || {
+                self.routing
+                    .moving
+                    .shown_follower(self.layout[index].painted_group, self.layout[index].rect)
+            },
+            |geometry| geometry.shown_bounds(&self.routing.moving),
+        )
+    }
+
     #[must_use]
     pub fn bounds_of<T: ViewTag>(&self, tag: &T) -> Option<Rect> {
-        let index = self.index_tagged(tag)?;
-        let id = self.nodes[index].id;
-        Some(
-            self.accessibility
-                .geometry
-                .get(&id)
-                .map_or(self.layout[index].rect, |geometry| {
-                    geometry.shown_bounds(&self.routing.moving)
-                }),
-        )
+        self.index_tagged(tag).map(|i| self.shown_bounds(i))
     }
 
     fn index_tagged<T: ViewTag>(&self, tag: &T) -> Option<usize> {

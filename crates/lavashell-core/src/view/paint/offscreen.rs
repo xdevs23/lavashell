@@ -4,7 +4,7 @@ use super::scale;
 use crate::effects::blur_reach;
 use crate::geometry::{Point, Rect};
 use crate::output::finest_step;
-use crate::reactive::Phase;
+use crate::reactive::{Phase, untracked};
 use crate::scene::Transform;
 use crate::scroll::ScrollState;
 use crate::ui::{FieldContent, Identity, ModifierElement, NodeKind};
@@ -58,12 +58,19 @@ impl View {
         {
             let bounds = transform.rect(rect);
             self.layout[index].rect = bounds;
+            self.layout[index].painted_group = self.routing.moving.current_follower;
+            let group = self.routing.moving.current;
+            let defer_clips = self
+                .routing
+                .moving
+                .defers_clips(group, self.accessibility.text_geometry);
             let geometry = accessibility::SemanticGeometry::new(
                 bounds,
                 transform.rect(content),
                 transform.scale,
                 clips,
-                self.routing.moving.current,
+                group,
+                defer_clips,
             );
             let node = &self.nodes[index];
             let _geometry_of_the_previous_frame =
@@ -158,7 +165,9 @@ impl View {
         let moving = (self.scroll_state(index))
             .and_then(ScrollState::moving_animation)
             .is_some_and(|animation| animation.is_running());
-        (!moving).then(|| (self.scrolls).content_shift(&self.nodes[index], &self.layout[index]))
+        (!moving).then(|| {
+            untracked(|| (self.scrolls).content_shift(&self.nodes[index], &self.layout[index]))
+        })
     }
 
     fn overflow(&self, index: usize) -> Option<Dp> {

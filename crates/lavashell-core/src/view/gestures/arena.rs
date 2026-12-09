@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Effect, Event, Recognizer, Verdict};
+use super::{Contender, Effect, Event, Recognizer, Verdict};
 use crate::ui::NodeId;
 use crate::view::pointers::PointerSample;
 
@@ -10,9 +10,15 @@ pub(in crate::view) struct Arena {
     winner: Option<NodeId>,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::view) struct Won {
+    pub node: NodeId,
+    pub contender: Contender,
+}
+
 #[derive(Default)]
 pub(in crate::view) struct Outcome {
-    pub won: Option<NodeId>,
+    pub won: Option<Won>,
     pub effects: Vec<Effect>,
 }
 
@@ -36,6 +42,11 @@ impl Arena {
 
     pub fn capture(&self) -> Option<NodeId> {
         Some(self.members.first()?.node())
+    }
+
+    pub fn winner_contender(&self) -> Option<Contender> {
+        self.winner
+            .and_then(|_| self.members.first().map(|member| member.contender()))
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
@@ -118,6 +129,7 @@ impl Arena {
 
     fn decide(&mut self, index: usize, winner: Winner, outcome: &mut Outcome) {
         let node = self.members[index].node();
+        let contender = self.members[index].contender();
         for (position, mut member) in std::mem::take(&mut self.members).into_iter().enumerate() {
             let wins = match winner {
                 Winner::Recognizer => position == index,
@@ -132,7 +144,7 @@ impl Arena {
             }
         }
         self.winner = Some(node);
-        outcome.won = Some(node);
+        outcome.won = Some(Won { node, contender });
     }
 
     fn challenge(&mut self, event: Event, outcome: &mut Outcome) {
@@ -151,10 +163,11 @@ impl Arena {
         }
         if let Some(taker) = taker {
             let node = taker.node();
+            let contender = taker.contender();
             left.append(&mut self.members);
             self.members.push(taker);
             self.winner = Some(node);
-            outcome.won = Some(node);
+            outcome.won = Some(Won { node, contender });
         }
         remove(&mut left, |_| true, outcome);
     }

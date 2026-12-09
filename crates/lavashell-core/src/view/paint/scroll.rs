@@ -9,8 +9,8 @@ use crate::scroll::ScrollState;
 use crate::shape::{Corners, Radius};
 use crate::units::Dp;
 use crate::view::output::{GroupId, Scope};
-use crate::view::scroll::content_clamp;
-use crate::view::scroll_followers::ScrollFollower;
+use crate::view::scroll::base_content_clamp;
+use crate::view::scroll_followers::{ScrollFollower, active_clamp};
 use crate::view::sweep::Sweep;
 use crate::view::{HitClip, View};
 
@@ -26,16 +26,33 @@ enum ScrolledSlot {
 }
 
 impl Scrolled {
-    fn of(group: GroupId, state: &ScrollState, clamp: Clamp, playback: Playback) -> Self {
-        if state.moving_animation().is_some() && playback == Playback::InSlot {
-            let offset = untracked(|| state.unclamped_offset());
+    fn of(
+        group: GroupId,
+        state: &ScrollState,
+        clamp: Clamp,
+        stretch: Dp,
+        playback: Playback,
+    ) -> Self {
+        if playback == Playback::InSlot {
+            let (offset, active) = untracked(|| {
+                (
+                    state.unclamped_offset(),
+                    active_clamp(state, clamp, stretch),
+                )
+            });
             return Self {
-                slot: ScrolledSlot::Follows(ScrollFollower::new(group, state.clone(), clamp)),
+                slot: ScrolledSlot::Follows(ScrollFollower::new(
+                    group,
+                    state.clone(),
+                    clamp,
+                    stretch,
+                )),
                 axis: clamp.axis,
-                shift: clamp.translation(offset),
+                shift: active.translation(offset),
             };
         }
-        Self::value(clamp, state.unclamped_offset())
+        let active = active_clamp(state, clamp, stretch);
+        Self::value(active, state.unclamped_offset())
     }
 
     pub fn following(group: GroupId, scroll: &ScrollState, travel: Dp, playback: Playback) -> Self {
@@ -46,7 +63,7 @@ impl Scrolled {
             axis: scroll.axis(),
             scale: if max > Dp::ZERO { travel / max } else { 0.0 },
         };
-        Self::of(group, scroll, clamp, playback)
+        Self::of(group, scroll, clamp, Dp::ZERO, playback)
     }
 
     fn value(clamp: Clamp, offset: Dp) -> Self {
@@ -92,11 +109,11 @@ impl View {
 
     pub(super) fn scroll_content(&mut self, index: usize, playback: Playback) -> Option<Scrolled> {
         let node = &self.nodes[index];
-        let state = self.scroll_state(index);
-        let clamp = content_clamp(node, &self.layout[index], state)?;
+        let (clamp, stretch) = base_content_clamp(node, &self.layout[index])?;
         let group = GroupId::Content(node.id);
+        let state = self.scroll_state(index).cloned();
         Some(match state {
-            Some(state) => Scrolled::of(group, &state.clone(), clamp, playback),
+            Some(state) => Scrolled::of(group, &state, clamp, stretch, playback),
             None => Scrolled::value(clamp, Dp::ZERO),
         })
     }

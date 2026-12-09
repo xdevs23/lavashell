@@ -220,10 +220,11 @@ fn a_press_on_a_padded_field_in_a_reused_row_finds_the_text_where_it_is_shown() 
     });
     let window = Viewport::new(WINDOW_SIZE, Density::ONE);
     advance_with(&mut scene, &mut view, window, &mut Shaped)?;
-    let reused = view.stats().reused_components;
+    let before = view.stats();
     scroll.jump_to(40.dp());
     advance_with(&mut scene, &mut view, window, &mut Shaped)?;
-    assert!(view.stats().reused_components > reused);
+    assert_eq!(view.stats().paints, before.paints);
+    assert_eq!(view.stats().painted_components, before.painted_components);
     let id = field_id(&view)?;
     press_and_release_at(&mut view, Point::new(114.dp(), 26.dp()));
     assert_eq!(view.focus(), Some(id));

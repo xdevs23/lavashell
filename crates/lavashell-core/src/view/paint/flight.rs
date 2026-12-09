@@ -54,7 +54,9 @@ impl View {
                 self.painting.canvas.nest(placed);
             }
             self.layout[from].rect = rect;
+            self.layout[from].painted_group = self.routing.moving.current_follower;
             self.layout[to].rect = rect;
+            self.layout[to].painted_group = self.routing.moving.current_follower;
         }
     }
 }

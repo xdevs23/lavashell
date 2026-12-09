@@ -445,6 +445,18 @@ fn a_moving_scene_renders_without_composing_the_view() -> TestResult {
 }
 
 #[test]
+fn a_slot_only_view_update_schedules_slots_and_renders_once_built() -> TestResult {
+    let mut script = Script::opened(Redraw::OnChange)?;
+    let first = script.drawn_at(0, wants(ViewState::Changed, None)?)?;
+    assert!(script.at(2, shown(first, ms(2))?).is_empty());
+    assert!(script.at(16, display_ready()?).is_empty());
+    let slots = script.frame_at(16, wants(ViewState::Slots, None)?, FrameKind::Slots)?;
+    let drawn = script.render_at(17, built(slots.sequence)?)?;
+    assert_eq!(drawn.sequence, slots.sequence);
+    Ok(())
+}
+
+#[test]
 fn the_outputs_set_the_refresh_of_a_frame() -> TestResult {
     let mut script = Script::opened(Redraw::OnChange)?;
     assert!(script.at(0, output_refresh(Some(ms(16)))?).is_empty());

@@ -12,6 +12,11 @@ use crate::scroll::ScrollState;
 use crate::units::{Radians, ScaleFactor};
 use std::time::Duration;
 
+#[path = "slots/scroll.rs"]
+mod scroll;
+#[path = "slots/scroll_interactions.rs"]
+mod scroll_interactions;
+
 fn linear(ms: u64) -> Tween {
     Tween::new(Duration::from_millis(ms))
         .easing(Easing::Linear)

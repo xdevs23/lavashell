@@ -219,6 +219,12 @@ impl ScrollState {
             .map_err(ScrollError::Jump)?
             .get()
             .max(Dp::ZERO);
+        let (viewport, content) = (self.viewport.peek(), self.content.peek());
+        let offset = if viewport != Size::ZERO || content != Size::ZERO {
+            offset.min(self.largest(viewport, content))
+        } else {
+            offset
+        };
         if self.gesture.peek_with(Option::is_some) {
             self.gesture.set(None);
         }
@@ -243,10 +249,11 @@ impl ScrollState {
         match self.smooth.peek() {
             Some(animation) => {
                 self.overscroll.set_if_changed(Dp::ZERO);
-                let target = (animation.target() + delta).clamp(Dp::ZERO, self.maximum());
+                let maximum = self.largest(self.viewport.peek(), self.content.peek());
+                let target = (animation.target() + delta).clamp(Dp::ZERO, maximum);
                 (animation.animate_to(target, self.spec.get())).map_err(ScrollError::Smooth)
             }
-            None => self.move_to(self.offset() + delta),
+            None => self.move_to(self.peek_offset() + delta),
         }
     }
 
@@ -285,18 +292,12 @@ impl ScrollState {
         line: Dp,
     ) -> Result<(), ScrollError> {
         match self.measurer {
-            Measurer::Layout => self.measure(viewport, content, line, State::get),
+            Measurer::Layout => self.measure(viewport, content, line),
             Measurer::App => Err(ScrollError::MeasuredByApp),
         }
     }
 
-    fn measure(
-        &self,
-        viewport: Size,
-        content: Size,
-        line: Dp,
-        read_offset: fn(&State<Dp>) -> Dp,
-    ) -> Result<(), ScrollError> {
+    fn measure(&self, viewport: Size, content: Size, line: Dp) -> Result<(), ScrollError> {
         let earlier = self.largest(self.viewport.peek(), self.content.peek());
         self.viewport.set_if_changed(viewport);
         self.content.set_if_changed(content);
@@ -310,7 +311,7 @@ impl ScrollState {
             }
         } else {
             let target = (self.moving_animation())
-                .map_or_else(|| read_offset(&self.offset), |animation| animation.target());
+                .map_or_else(|| self.offset.peek(), |animation| animation.target());
             if target > maximum {
                 self.jump_to(maximum);
             }

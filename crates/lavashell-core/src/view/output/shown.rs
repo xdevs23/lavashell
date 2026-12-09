@@ -108,6 +108,16 @@ impl Shown {
             .inspect_err(|_| self.forget_scene())
     }
 
+    pub fn update_slots<S: ChangeSink>(
+        &mut self,
+        followed: &BTreeMap<GroupId, Slot<Affine>>,
+        sink: &mut S,
+    ) -> Result<(), FrameError<S::Error>> {
+        (self.send_followed(followed, sink))
+            .and_then(|()| sink.end_frame().map_err(FrameError::Sink))
+            .inspect_err(|_| self.forget_scene())
+    }
+
     fn send_changes<S: ChangeSink>(
         &mut self,
         items: &[Painted],
@@ -122,14 +132,7 @@ impl Shown {
         }
         self.remove_ungrafted_stand_ins()
             .map_err(FrameError::Mirror)?;
-        for (group, transform) in followed {
-            self.set_slots(*group, sink, |shown| {
-                (shown.transform != *transform)
-                    .then(|| SlotChange::Transform(transform.clone()))
-                    .into_iter()
-                    .collect()
-            })?;
-        }
+        self.send_followed(followed, sink)?;
         for (group, slots) in presented {
             self.set_slots(*group, sink, |shown| {
                 let transform = (shown.transform != slots.transform)
@@ -137,6 +140,22 @@ impl Shown {
                 let opacity = (shown.opacity != slots.opacity)
                     .then(|| SlotChange::Opacity(slots.opacity.clone()));
                 transform.into_iter().chain(opacity).collect()
+            })?;
+        }
+        Ok(())
+    }
+
+    fn send_followed<S: ChangeSink>(
+        &mut self,
+        followed: &BTreeMap<GroupId, Slot<Affine>>,
+        sink: &mut S,
+    ) -> Result<(), FrameError<S::Error>> {
+        for (group, transform) in followed {
+            self.set_slots(*group, sink, |shown| {
+                (shown.transform != *transform)
+                    .then(|| SlotChange::Transform(transform.clone()))
+                    .into_iter()
+                    .collect()
             })?;
         }
         Ok(())

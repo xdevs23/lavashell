@@ -21,7 +21,7 @@ impl View {
         let (left, right) = (decoration.gap, self.size.width - decoration.gap);
         let wrap = (right - left - decoration.padding.horizontal()).max(Dp::ZERO);
         let size = text.measure(label, &style, wrap);
-        let control = self.layout[index].rect;
+        let control = self.shown_bounds(index);
         let width = size.width + decoration.padding.horizontal();
         let height = size.height + decoration.padding.vertical();
         let centered_under_control = control.x + (control.width - width) / 2.0;

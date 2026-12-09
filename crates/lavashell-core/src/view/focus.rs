@@ -52,14 +52,15 @@ impl KeyboardFocus {
     }
 
     pub fn move_with_source(&mut self, node: NodeId, source: FocusSource) -> bool {
+        let moved = self.node() != Some(node);
         self.move_to(Some(node));
-        self.record_source(source)
+        moved | self.record_source(source)
     }
 
     pub fn record_source(&mut self, source: FocusSource) -> bool {
         let changed = self.source != Some(source);
         self.source = Some(source);
-        changed
+        changed && self.focused.is_some()
     }
 
     pub fn set_pressed_key(&mut self, key: Option<Key>) {

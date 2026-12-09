@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::component::Refresh;
+use super::component::{Refresh, index_of};
 use super::frame_error::{FrameError, NodeName};
 use super::frame_result::Failures;
 use super::paint::PaintOutput;
@@ -17,6 +17,12 @@ use crate::view::layout::{Layout, Visibility};
 use crate::view::moving::Moving;
 use lavashell_enum_values::FlagSet;
 use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotUpdate {
+    Updated,
+    NeedsCompose,
+}
 
 pub fn frame_into<S: ChangeSink>(
     view: &mut View,
@@ -42,6 +48,15 @@ pub fn frame_into_at<S: ChangeSink>(
     })
 }
 
+pub fn update_slots_into_at<S: ChangeSink>(
+    view: &mut View,
+    viewport: Viewport,
+    timing: FrameTime,
+    sink: &mut S,
+) -> Result<SlotUpdate, FrameError<S::Error>> {
+    view.update_slots_at(viewport, timing, sink)
+}
+
 impl View {
     fn stream<S: ChangeSink>(
         &mut self,
@@ -50,12 +65,86 @@ impl View {
     ) -> Result<Failures, FrameError<S::Error>> {
         if !self.painting.shown.is_shown_to(sink.id()) {
             self.painting.restart_sink(sink)?;
+            self.redraw = true;
         }
         frame(self, sink).or_else(|error| {
             self.invalidate();
             self.painting.restart_sink(sink)?;
             Err(error)
         })
+    }
+
+    fn update_slots_at<S: ChangeSink>(
+        &mut self,
+        viewport: Viewport,
+        timing: FrameTime,
+        sink: &mut S,
+    ) -> Result<SlotUpdate, FrameError<S::Error>> {
+        if !self.painting.shown.is_shown_to(sink.id()) {
+            return Ok(SlotUpdate::NeedsCompose);
+        }
+        self.sync_motion(viewport);
+        self.provide(&VIEWPORT, viewport);
+        self.motion.advance(timing.presentation);
+        self.finish_input();
+        let presentation = self.followers.peek_presentation(timing.presentation);
+        if self.needs_full_frame() || self.followers.has_settling(presentation) {
+            return Ok(SlotUpdate::NeedsCompose);
+        }
+        match self.refresh_slots(sink) {
+            Ok(SlotUpdate::Updated) => {
+                self.followers.record_presentation(timing.presentation);
+                Ok(SlotUpdate::Updated)
+            }
+            Ok(SlotUpdate::NeedsCompose) => Ok(SlotUpdate::NeedsCompose),
+            Err(error) => {
+                self.invalidate();
+                self.painting.restart_sink(sink)?;
+                Err(error)
+            }
+        }
+    }
+
+    fn refresh_slots<S: ChangeSink>(
+        &mut self,
+        sink: &mut S,
+    ) -> Result<SlotUpdate, FrameError<S::Error>> {
+        let incoming_focus = self.routing.focus.node();
+        let tooltip_before = self.routing.shown_tooltip();
+        self.followers.refresh(&mut self.routing.moving);
+        self.routing.moving.present(self.motion.now());
+        self.filter_input_hits();
+        self.follow_modal_focus(incoming_focus);
+        self.normalize_focus();
+        self.sanitize_interactions();
+        self.withdraw_challengers();
+        let tooltip_after = self.routing.shown_tooltip();
+        if tooltip_before.is_some() || tooltip_after.is_some() {
+            self.redraw = true;
+            return Ok(SlotUpdate::NeedsCompose);
+        }
+        self.follow_hover();
+        self.follow_grafts();
+        self.refresh_text_session();
+        let focus = self.routing.focus.node();
+        if focus != incoming_focus {
+            let affects = |node: Option<NodeId>| {
+                node.and_then(|id| index_of(&self.nodes, id))
+                    .is_some_and(|index| self.focus_affects_paint(index))
+            };
+            self.redraw |= affects(incoming_focus) || affects(focus);
+            self.sync_accessibility_focus();
+        }
+        if self.redraw {
+            return Ok(SlotUpdate::NeedsCompose);
+        }
+        if self.accessibility.text_geometry {
+            self.build_accessibility_tree();
+        }
+        self.painting
+            .shown
+            .update_slots(self.followers.slots(), sink)?;
+        Ok(SlotUpdate::Updated)
     }
 
     fn timed_frame<S: ChangeSink>(
@@ -92,10 +181,18 @@ impl View {
         let rested = self.transitions.settle_arrivals();
         self.retained.forget_paintings_around(&rested);
         self.settle_followers(presentation);
+        if rested.is_empty()
+            && !self.needs_full_frame()
+            && self.followers.needs_frame()
+            && self.refresh_slots(sink)? == SlotUpdate::Updated
+        {
+            return Ok(self.failures.take());
+        }
         let incoming_focus = self.routing.focus.node();
         self.failures.start_frame();
         let painted_focus = loop {
             self.compose_and_lay_out(text);
+            self.stats.paints += 1;
             self.routing.modal_root = self.topmost_modal().map(|index| self.nodes[index].id);
             self.sanitize_interactions();
             let painted_focus = self.routing.focus.node();
@@ -186,15 +283,17 @@ impl View {
         if recompose
             || scoped_changed
             || scoped_layout
-            || self.redraw
+            || self.relayout
             || self.scope.dirty().contains(Phase::Layout)
         {
             self.lay_out_tree(text);
+            self.relayout = false;
         }
     }
 
     fn lay_out_tree(&mut self, text: &mut impl TextMeasurer) {
         loop {
+            self.stats.layouts += 1;
             let scope = self.scope.clone();
             let viewport_size = self.viewport_size.clone();
             let failed = scope.track(Phase::Layout, || {

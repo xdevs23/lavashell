@@ -52,8 +52,9 @@ fn a_scroll_step_changes_one_slot() -> TestResult {
     let changes = frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;
     assert_eq!(changes.len(), 1);
     assert!(matches!(changes[0], Change::SetSlot { .. }));
+    assert_eq!(view.stats().paints, before.paints);
     assert_eq!(view.stats().painted_components, before.painted_components);
-    assert_eq!(view.stats().reused_components, before.reused_components + 6);
+    assert_eq!(view.stats().reused_components, before.reused_components);
     press_and_release_at(&mut view, Point::new(10.dp(), 55.dp()));
     assert_eq!(activated.get(), Some(2));
     Ok(())

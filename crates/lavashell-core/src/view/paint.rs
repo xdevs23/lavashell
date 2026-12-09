@@ -172,6 +172,7 @@ impl View {
             &mut unwind,
         );
         self.layout[index].rect = transform.rect(surface);
+        self.layout[index].painted_group = self.routing.moving.current_follower;
         self.painting
             .open_state(surface, interaction.as_ref(), &mut unwind);
         let state_material = Self::state_material(surface, interaction.as_ref(), surfaces.stretch);
@@ -289,12 +290,18 @@ impl View {
         clips: &[HitClip],
     ) {
         let id = self.nodes[index].id;
+        let group = self.routing.moving.current;
+        let defer_clips = self
+            .routing
+            .moving
+            .defers_clips(group, self.accessibility.text_geometry);
         let geometry = accessibility::SemanticGeometry::new(
             self.layout[index].rect,
             transform.rect(rect),
             transform.scale,
             clips,
-            self.routing.moving.current,
+            group,
+            defer_clips,
         );
         let _geometry_of_the_previous_frame = self.accessibility.geometry.insert(id, geometry);
     }

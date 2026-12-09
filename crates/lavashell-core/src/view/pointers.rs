@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::gestures::{Arena, Event};
+use super::component::index_of;
+use super::gestures::{Arena, Contender, Event};
 use super::input::InputRouting;
 use super::propagation::Delivery;
 use super::shown_cursor::CursorHit;
@@ -36,6 +37,12 @@ impl Pointer {
 
     pub fn capture(&self) -> Option<NodeId> {
         self.arena.as_ref()?.capture()
+    }
+
+    pub fn is_scrolling(&self) -> bool {
+        self.arena
+            .as_ref()
+            .is_some_and(|arena| arena.winner_contender() == Some(Contender::Scroll))
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
@@ -128,9 +135,10 @@ impl View {
     }
 
     pub(super) fn cancel_pointer(&mut self, pointer: PointerId) {
+        let before = self.pointer_affects_paint(pointer);
         self.cancel_press(pointer);
         let _state_of_a_cancelled_pointer = self.routing.pointers.remove(&pointer);
-        self.redraw = true;
+        self.redraw |= pointer.hovers() || before;
     }
 
     fn cancel_press(&mut self, pointer: PointerId) {
@@ -154,27 +162,42 @@ impl View {
 
     pub(super) fn press(&mut self, sample: PointerSample, input: &InputEvent) {
         let pointer = sample.pointer();
+        let before = self.pointer_affects_paint(pointer);
+        let focus_before = self.routing.focus.node();
         self.cancel_press(pointer);
+        let hover = self.hover_at(sample);
         let state = Pointer {
-            hover: Some(self.hover_at(sample)),
+            hover: Some(hover),
             arena: None,
         };
         let _state_of_the_previous_press = self.routing.pointers.insert(pointer, state);
-        self.redraw = true;
+        if pointer.hovers() {
+            self.redraw = true;
+        }
         let bubble = match self.deliver_at(sample.at(), input, sample.input_kind()) {
             Delivery::Bubbling(bubble) => bubble,
-            Delivery::Intercepted => return,
+            Delivery::Intercepted => {
+                self.redraw |= before || self.pointer_affects_paint(pointer);
+                return;
+            }
             Delivery::Unreached => {
                 self.routing.focus.clear();
+                self.redraw |= before
+                    || self.routing.focus.node() != focus_before
+                    || self.pointer_affects_paint(pointer);
                 return;
             }
         };
         let recognizers = self.press_recognizers(sample, self.nodes[bubble.target()].id);
         let (arena, outcome) = Arena::open(sample, recognizers);
         if let Some(state) = self.routing.pointers.get_mut(&pointer) {
+            if !pointer.hovers() && arena.winner_contender() == Some(Contender::Scroll) {
+                state.hover = None;
+            }
             state.arena = Some(arena);
         }
         self.apply_outcome(outcome);
+        self.redraw |= before || self.pointer_affects_paint(pointer);
     }
 
     pub(super) fn move_pointer(&mut self, sample: PointerSample) {
@@ -182,13 +205,39 @@ impl View {
         if !pointer.hovers() && !self.routing.pointers.contains_key(&pointer) {
             return;
         }
+        if !pointer.hovers() && self.routing.is_scrolling(pointer) {
+            self.step_arena(pointer, Event::Move(sample));
+            return;
+        }
+        let before = self.pointer_affects_paint(pointer);
         let hover = self.hover_at(sample);
         let shown_tooltip = self.routing.shown_tooltip();
         let state = self.routing.pointers.entry(pointer).or_default();
-        self.redraw |= (state.over(), state.hover_target()) != (hover.over, hover.target);
+        let hover_changed = (state.over(), state.hover_target()) != (hover.over, hover.target);
         state.hover = Some(hover);
-        self.redraw |= self.routing.shown_tooltip() != shown_tooltip;
+        if pointer.hovers() {
+            self.redraw |= hover_changed || self.routing.shown_tooltip() != shown_tooltip;
+        }
+        let capture_before = self
+            .routing
+            .pointers
+            .get(&pointer)
+            .and_then(Pointer::capture);
         self.step_arena(pointer, Event::Move(sample));
+        if !pointer.hovers() {
+            if let Some(state) = self.routing.pointers.get_mut(&pointer)
+                && state.is_scrolling()
+            {
+                state.hover = None;
+            }
+            let capture_after = self
+                .routing
+                .pointers
+                .get(&pointer)
+                .and_then(Pointer::capture);
+            let changed = hover_changed || capture_before != capture_after;
+            self.redraw |= changed && (before || self.pointer_affects_paint(pointer));
+        }
     }
 
     pub(super) fn hovered_window_grab(&self) -> Option<WindowGrab> {
@@ -206,14 +255,45 @@ impl View {
 
     pub(super) fn release(&mut self, sample: PointerSample) {
         let pointer = sample.pointer();
-        let over = self.input_target_at(sample.at(), sample.input_kind());
+        let before = self.pointer_affects_paint(pointer);
+        let over = if !pointer.hovers() && self.routing.is_scrolling(pointer) {
+            None
+        } else {
+            self.input_target_at(sample.at(), sample.input_kind())
+        };
         self.step_arena(pointer, Event::Release { sample, over });
-        if !pointer.hovers() {
+        if pointer.hovers() {
+            if let Some(state) = self.routing.pointers.get_mut(&pointer) {
+                state.arena = None;
+            }
+            self.redraw = true;
+        } else {
             let _state_of_a_released_pointer = self.routing.pointers.remove(&pointer);
-        } else if let Some(state) = self.routing.pointers.get_mut(&pointer) {
-            state.arena = None;
+            self.redraw |= before;
         }
-        self.redraw = true;
+    }
+
+    fn pointer_affects_paint(&self, pointer: PointerId) -> bool {
+        let Some(state) = self.routing.pointers.get(&pointer) else {
+            return false;
+        };
+        self.hover_affects_paint(state.over())
+            || self.hover_affects_paint(state.hover_target())
+            || self.capture_affects_paint(state.capture())
+    }
+
+    fn hover_affects_paint(&self, id: Option<NodeId>) -> bool {
+        let Some(index) = id.and_then(|id| index_of(&self.nodes, id)) else {
+            return false;
+        };
+        (self.parents.ancestry(index)).any(|ancestor| self.observes_interaction(ancestor))
+    }
+
+    fn capture_affects_paint(&self, id: Option<NodeId>) -> bool {
+        let Some(index) = id.and_then(|id| index_of(&self.nodes, id)) else {
+            return false;
+        };
+        self.observes_interaction(index)
     }
 }
 
@@ -225,6 +305,11 @@ impl InputRouting {
         self.pointers
             .values()
             .any(|pointer| pointer.capture() == Some(id))
+    }
+    pub(super) fn is_scrolling(&self, pointer: PointerId) -> bool {
+        self.pointers
+            .get(&pointer)
+            .is_some_and(Pointer::is_scrolling)
     }
     pub(super) fn is_hovered(&self, id: NodeId) -> bool {
         (self.pointers.values()).any(|pointer| pointer.hovered().any(|hovered| hovered == id))

@@ -3,7 +3,7 @@ mod placement;
 
 use super::crossing::Crossed;
 use super::moving::MovingGroup;
-use super::output::Painted;
+use super::output::{GroupId, Painted};
 use super::paint::{
     Above, Culling, Detached, Inherited, PaintingMove, Presented, PresentedLook, Reprojected,
     SharedPresence,
@@ -51,7 +51,7 @@ struct Painting {
     followers: Vec<scroll_followers::ScrollFollower>,
     above: Vec<Above>,
     flown: BTreeMap<NodeId, Detached>,
-    geometry: Vec<(NodeId, Rect)>,
+    geometry: Vec<(NodeId, Rect, Option<GroupId>)>,
     fields: Vec<(NodeId, Scale)>,
     accessibility_geometry: Vec<(NodeId, accessibility::SemanticGeometry)>,
     shared: Vec<SharedPresence>,
@@ -130,7 +130,7 @@ impl Retained {
 
     pub fn forget_paintings_around(&mut self, ids: &BTreeSet<NodeId>) {
         self.paintings.retain(|key, painting| {
-            !ids.contains(key) && !painting.geometry.iter().any(|(id, _)| ids.contains(id))
+            !ids.contains(key) && !painting.geometry.iter().any(|(id, _, _)| ids.contains(id))
         });
     }
 
@@ -317,7 +317,13 @@ impl View {
             above: collected.above,
             flown: collected.flown,
             geometry: (indices.iter())
-                .map(|i| (self.nodes[*i].id, self.layout[*i].rect))
+                .map(|i| {
+                    (
+                        self.nodes[*i].id,
+                        self.layout[*i].rect,
+                        self.layout[*i].painted_group,
+                    )
+                })
                 .collect(),
             fields: (indices.iter())
                 .filter_map(|i| {
@@ -334,6 +340,10 @@ impl View {
             modal: indices.iter().any(|&i| self.is_modal(i)),
             culled_outside: culled.then_some(culling),
         };
+        let around = self.routing.moving.current_follower;
+        for &i in &indices {
+            self.layout[i].painted_group = self.layout[i].painted_group.or(around);
+        }
         let mut moving = self.routing.moving.inside();
         moving.place(&painting.moving, Transform::IDENTITY);
         let unmoved = Reprojected::unmoved(moving, painting.shared.clone());

@@ -62,6 +62,10 @@ pub(in crate::view) struct SharedPresence {
 }
 
 impl SharedPresence {
+    pub fn anchor_group(&self) -> Option<GroupId> {
+        self.anchor.group
+    }
+
     pub fn inside(self, around: Option<GroupId>) -> Self {
         Self {
             anchor: ViewAnchor {

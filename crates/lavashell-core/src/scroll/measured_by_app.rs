@@ -2,7 +2,6 @@
 use super::{Measurer, ScrollError, ScrollState};
 use crate::{
     geometry::{Axis, Size},
-    reactive::State,
     units::NonNegativeDp,
 };
 
@@ -32,7 +31,6 @@ impl ScrollLengthsHandle {
             along_axis(lengths.viewport),
             along_axis(lengths.content),
             lengths.line.get(),
-            State::peek,
         )
     }
 }

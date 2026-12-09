@@ -29,15 +29,16 @@ impl View {
         if shaped.scale.x <= 0.0 || shaped.scale.y <= 0.0 {
             return Vec::new();
         }
+        let content = geometry.content;
         let above_centered_text = if self.text_selectable(index) {
             Dp::ZERO
         } else {
-            let free = geometry.content.height / shaped.scale.y - shaped.geometry.size.height;
+            let free = content.height / shaped.scale.y - shaped.geometry.size.height;
             free.max(Dp::ZERO) / 2.0
         };
         let origin = Point::new(
-            geometry.content.x - shaped.scroll.x * shaped.scale.x,
-            geometry.content.y + (above_centered_text - shaped.scroll.y) * shaped.scale.y,
+            content.x - shaped.scroll.x * shaped.scale.x,
+            content.y + (above_centered_text - shaped.scroll.y) * shaped.scale.y,
         );
         let placement = Placement {
             origin,

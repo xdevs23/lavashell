@@ -58,6 +58,7 @@ impl Recognizer for Select {
         let cancel = move |view: &mut View| {
             if let Some(edit) = view.editing.edits.get_mut(&node) {
                 edit.cancel_drag();
+                view.redraw = true;
             }
         };
         std::mem::take(&mut self.pressed)

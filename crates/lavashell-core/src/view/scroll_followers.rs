@@ -9,6 +9,7 @@ use crate::scene::Affine;
 use crate::scene::tree::{Clamp, Slot, TransformMotion};
 use crate::scroll::ScrollState;
 use crate::ui::NodeId;
+use crate::units::Dp;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -17,18 +18,20 @@ pub(super) struct ScrollFollower {
     pub group: GroupId,
     scroll: ScrollState,
     clamp: Clamp,
+    stretch: Dp,
     pub component: Option<NodeId>,
     pub painted: Slot<Affine>,
     covers: Option<Sweep>,
 }
 
 impl ScrollFollower {
-    pub fn new(group: GroupId, scroll: ScrollState, clamp: Clamp) -> Self {
-        let painted = untracked(|| scroll_slot(&scroll, clamp));
+    pub fn new(group: GroupId, scroll: ScrollState, clamp: Clamp, stretch: Dp) -> Self {
+        let painted = untracked(|| scroll_slot(&scroll, clamp, stretch));
         Self {
             group,
             scroll,
             clamp,
+            stretch,
             component: None,
             painted,
             covers: None,
@@ -43,11 +46,11 @@ impl ScrollFollower {
     }
 
     fn slot(&self) -> Slot<Affine> {
-        scroll_slot(&self.scroll, self.clamp)
+        scroll_slot(&self.scroll, self.clamp, self.stretch)
     }
 
     fn unsettled(&self, slot: &Slot<Affine>) -> bool {
-        !slot.moves() && *slot != self.painted
+        self.covers.is_some() && !slot.moves() && *slot != self.painted
     }
 
     fn shows_culled_children(&self, slot: &Slot<Affine>) -> bool {
@@ -57,7 +60,20 @@ impl ScrollFollower {
     }
 }
 
-fn scroll_slot(scroll: &ScrollState, clamp: Clamp) -> Slot<Affine> {
+pub(super) fn active_clamp(scroll: &ScrollState, clamp: Clamp, stretch: Dp) -> Clamp {
+    if stretch > Dp::ZERO && scroll.passes_edges() {
+        Clamp {
+            min: clamp.min - stretch,
+            max: clamp.max + stretch,
+            ..clamp
+        }
+    } else {
+        clamp
+    }
+}
+
+fn scroll_slot(scroll: &ScrollState, clamp: Clamp, stretch: Dp) -> Slot<Affine> {
+    let clamp = active_clamp(scroll, clamp, stretch);
     match scroll
         .tracked_animation()
         .as_ref()
@@ -75,6 +91,12 @@ fn scroll_slot(scroll: &ScrollState, clamp: Clamp) -> Slot<Affine> {
 pub(super) enum Presentation {
     New,
     Repeated,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Settling {
+    Root,
+    Component(NodeId),
 }
 
 #[derive(Default)]
@@ -106,6 +128,18 @@ impl ScrollFollowers {
         std::mem::swap(&mut self.groups, groups);
     }
 
+    pub fn peek_presentation(&self, presentation: Duration) -> Presentation {
+        if self.presentation == Some(presentation) {
+            Presentation::Repeated
+        } else {
+            Presentation::New
+        }
+    }
+
+    pub fn record_presentation(&mut self, presentation: Duration) {
+        self.presentation = Some(presentation);
+    }
+
     pub fn advance_presentation(&mut self, presentation: Duration) -> Presentation {
         if self.presentation.replace(presentation) == Some(presentation) {
             Presentation::Repeated
@@ -114,15 +148,40 @@ impl ScrollFollowers {
         }
     }
 
-    pub fn settling(&self, presentation: Presentation) -> impl Iterator<Item = NodeId> + '_ {
+    pub fn settling(&self, presentation: Presentation) -> impl Iterator<Item = Settling> + '_ {
         let presented = presentation == Presentation::New;
         self.groups.iter().filter_map(move |follower| {
             let slot = untracked(|| follower.slot());
             let last = self.slots.get(&follower.group);
             let stable = last.is_none_or(|last| last.moves() || presented && *last == slot);
             (follower.shows_culled_children(&slot) || follower.unsettled(&slot) && stable)
-                .then_some(follower.component)
-                .flatten()
+                .then_some(match follower.component {
+                    Some(id) => Settling::Component(id),
+                    None => Settling::Root,
+                })
+        })
+    }
+
+    pub fn has_settling(&self, presentation: Presentation) -> bool {
+        self.settling(presentation).next().is_some()
+    }
+
+    pub fn shows_culled_children(&self) -> bool {
+        self.groups.iter().any(|follower| {
+            let slot = untracked(|| follower.slot());
+            follower.shows_culled_children(&slot)
+        })
+    }
+
+    pub fn needs_repaint(&self) -> bool {
+        self.shows_culled_children() || self.unsettled && !self.scope.is_dirty()
+    }
+
+    pub fn changed_groups(&self) -> impl Iterator<Item = GroupId> + '_ {
+        self.groups.iter().filter_map(|follower| {
+            let slot = untracked(|| follower.slot());
+            let last = self.slots.get(&follower.group);
+            (last != Some(&slot)).then_some(follower.group)
         })
     }
 
@@ -159,13 +218,19 @@ impl Extend<ScrollFollower> for ScrollFollowers {
 }
 
 impl View {
-    pub(super) fn settle_followers(&self, presentation: Presentation) {
-        for id in self.followers.settling(presentation) {
-            let component = (self.nodes.iter())
-                .find(|node| node.id == id)
-                .and_then(|node| node.component.as_ref());
-            if let Some(component) = component {
-                component.scope.invalidate(Phase::Paint);
+    pub(super) fn settle_followers(&mut self, presentation: Presentation) {
+        let settling: Vec<_> = self.followers.settling(presentation).collect();
+        for target in settling {
+            match target {
+                Settling::Root => self.redraw = true,
+                Settling::Component(id) => {
+                    let component = (self.nodes.iter())
+                        .find(|node| node.id == id)
+                        .and_then(|node| node.component.as_ref());
+                    if let Some(component) = component {
+                        component.scope.invalidate(Phase::Paint);
+                    }
+                }
             }
         }
     }

@@ -96,6 +96,7 @@ impl View {
             emptied = self.record(failed_exits);
         }
         self.redraw |= lost_nodes;
+        self.relayout |= lost_nodes;
         lost_nodes
     }
 

@@ -207,6 +207,7 @@ impl View {
             current.clone_from(&value);
             let change = change.clone();
             change.borrow_mut()(value);
+            self.relayout = true;
         }
         self.redraw = true;
     }
@@ -255,12 +256,14 @@ impl View {
         let Some((hit, index)) = input_hit(&self.routing.hits, id) else {
             if let Some(edit) = self.editing.edits.get_mut(&id) {
                 edit.cancel_drag();
+                self.redraw = true;
             }
             return;
         };
         if !self.current_text_target(index) {
             if let Some(edit) = self.editing.edits.get_mut(&hit.id) {
                 edit.cancel_drag();
+                self.redraw = true;
             }
             return;
         }

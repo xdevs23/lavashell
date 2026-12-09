@@ -13,6 +13,7 @@ mod pacing;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameKind {
     Compose,
+    Slots,
     Render,
 }
 
@@ -24,6 +25,7 @@ pub enum ViewState {
     Unconfigured,
     AwaitsCompositorLayout,
     Unchanged,
+    Slots,
     Changed,
 }
 

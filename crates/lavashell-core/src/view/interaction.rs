@@ -127,6 +127,19 @@ impl View {
         }
     }
 
+    pub(super) fn observes_interaction(&self, index: usize) -> bool {
+        self.nodes[index].interaction_observer.is_some() || self.interaction_styles(index).is_some()
+    }
+
+    pub(super) fn focus_affects_paint(&self, index: usize) -> bool {
+        self.observes_interaction(index)
+            || matches!(self.nodes[index].kind, NodeKind::TextInput { .. })
+            || self.focus_shows_on(index)
+                && (self.nodes[index].interaction.focus.is_some()
+                    || (self.parents.ancestry(index))
+                        .any(|ancestor| self.nodes[ancestor].focus_within.is_some()))
+    }
+
     fn interaction_styles(&self, index: usize) -> Option<StateStyles> {
         let node = &self.nodes[index];
         let interactive = node.handles_input()

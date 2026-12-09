@@ -154,7 +154,7 @@ fn a_press_scales_and_fades_the_node_without_composing_or_measuring_it() -> Test
     assert_eq!(after.root_compositions, before.root_compositions);
     assert_eq!(after.component_compositions, before.component_compositions);
     assert_eq!(after.measured_components, before.measured_components);
-    assert!(after.reused_layouts > before.reused_layouts);
+    assert_eq!(after.layouts, before.layouts);
     Ok(())
 }
 

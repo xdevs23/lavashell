@@ -27,14 +27,20 @@ impl View {
         let Some(painting) = self.retained.paintings.get(&id) else {
             return;
         };
+        let around = self.routing.moving.current_follower;
         let geometry: Vec<_> = (painting.geometry.iter())
-            .filter_map(|(node, rect)| {
+            .filter_map(|(node, rect, group)| {
                 let index = index_of(&self.nodes, *node)?;
-                Some((index, placement.inside(self, *node).rect(*rect)))
+                Some((
+                    index,
+                    placement.inside(self, *node).rect(*rect),
+                    group.or(around),
+                ))
             })
             .collect();
-        for (index, rect) in geometry {
+        for (index, rect, group) in geometry {
             self.layout[index].rect = rect;
+            self.layout[index].painted_group = group;
         }
         let moved = placement.moved.scale;
         for (node, scale) in &painting.fields {
@@ -89,14 +95,21 @@ impl View {
             .map(|(node, flown)| (*node, flown.moved_by(placement.around(self, *node))))
             .collect();
         let around = self.routing.moving.current;
-        let accessibility: Vec<_> = (painting.accessibility_geometry.iter())
-            .map(|(node, geometry)| (*node, geometry.placed(moved, clips, around)))
-            .collect();
         if painting.modal {
             self.routing.shut_off_hits_below_modal();
         }
         self.painting.culled |= painting.culled_outside.is_some();
         self.routing.moving.adopt(placement.moving);
+        let text_geometry = self.accessibility.text_geometry;
+        let accessibility: Vec<_> = (painting.accessibility_geometry.iter())
+            .map(|(node, geometry)| {
+                let defer_clips = self
+                    .routing
+                    .moving
+                    .defers_clips(geometry.group.or(around), text_geometry);
+                (*node, geometry.placed(moved, clips, around, defer_clips))
+            })
+            .collect();
         self.followers.extend(painting.followers.iter().cloned());
         self.painting.above.extend(above);
         self.painting.flown.extend(flown);

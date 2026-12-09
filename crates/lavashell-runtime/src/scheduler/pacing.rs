@@ -293,9 +293,10 @@ impl Pacing {
             (ViewState::Unconfigured | ViewState::AwaitsCompositorLayout, _)
             | (ViewState::Unchanged, Trigger::ViewChange) => None,
             (ViewState::Changed, _)
-            | (ViewState::Unchanged, Trigger::Redraw(Redraw::Continuous)) => {
+            | (ViewState::Unchanged | ViewState::Slots, Trigger::Redraw(Redraw::Continuous)) => {
                 Some(FrameKind::Compose)
             }
+            (ViewState::Slots, _) => Some(FrameKind::Slots),
             (ViewState::Unchanged, Trigger::Redraw(Redraw::OnChange)) => {
                 (self.undrawn || self.moving(now)).then_some(FrameKind::Render)
             }
@@ -312,7 +313,7 @@ impl Pacing {
         self.wanted = None;
         let frame = self.clock.sample(now);
         match kind {
-            FrameKind::Compose => {
+            FrameKind::Compose | FrameKind::Slots => {
                 self.stage = Stage::Composing { frame };
                 (kind, frame)
             }

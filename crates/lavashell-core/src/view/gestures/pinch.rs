@@ -253,6 +253,7 @@ impl View {
                 scale,
                 phase,
             });
+            self.redraw = true;
         }
     }
 }

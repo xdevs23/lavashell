@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::ViewActor;
 use super::open_surfaces::OpenSurfaces;
-use lavashell_core::view::frame_into_at;
+use lavashell_core::view::{SlotUpdate, frame_into_at, update_slots_into_at};
 
 use crate::frame_report::{FrameReport, Submission};
 use crate::panels::{PanelContent, PanelFit, PanelFrames, PanelRequests};
@@ -185,6 +185,9 @@ impl<P: RenderedPlatform> ViewActor<P> {
                     }
                     self.compose_surface(id, timing, &mut actions)?;
                 }
+                FrameKind::Slots => {
+                    self.update_surface_slots(id, timing, &mut actions, &mut composed)?;
+                }
                 FrameKind::Render => self.render_surface(id, timing)?,
             }
         }
@@ -226,6 +229,84 @@ impl<P: RenderedPlatform> ViewActor<P> {
         }
     }
 
+    fn update_surface_slots(
+        &mut self,
+        id: SurfaceId,
+        timing: FrameTime,
+        actions: &mut ActionBatch,
+        composed: &mut bool,
+    ) -> Result<(), ViewError> {
+        let cpu = self.observers.start_reported_cpu_time();
+        let fallback = |actor: &mut Self,
+                        actions: &mut ActionBatch,
+                        composed: &mut bool|
+         -> Result<(), ViewError> {
+            if !*composed {
+                actor.notify_frame(timing);
+                *composed = true;
+            }
+            actor.compose_surface_with_cpu(id, timing, actions, cpu)
+        };
+        if actions.has_pending_for(id) {
+            return fallback(self, actions, composed);
+        }
+        let updated = {
+            let mut sink = self.actors.scene.sink(id, None);
+            let (view, viewport) = self.surfaces.open_view(id)?;
+            if !sink.any_frame_ended() || view.needs_compose() {
+                SlotUpdate::NeedsCompose
+            } else if view.needs_slot_update() {
+                match update_slots_into_at(view, viewport, timing, &mut sink) {
+                    Ok(update) => update,
+                    Err(FrameError::Sink(Closed)) => {
+                        return Err(ViewError::Stopped(Stopped::Scene));
+                    }
+                    Err(error) => {
+                        warn_whole_scene_next(&error);
+                        SlotUpdate::NeedsCompose
+                    }
+                }
+            } else {
+                SlotUpdate::Updated
+            }
+        };
+        if updated == SlotUpdate::NeedsCompose {
+            return fallback(self, actions, composed);
+        }
+        if self
+            .surfaces
+            .records()
+            .hosted_needs_frame(id, self.clock.now())
+        {
+            self.shaper.start_frame(id);
+            self.compose_guests(id, timing)?;
+        }
+        let sequence = Some(FrameSequence(timing.sequence));
+        let status = self
+            .actors
+            .scene
+            .sink(id, sequence)
+            .end_state_frame()
+            .map_err(|Closed| ViewError::Stopped(Stopped::Scene))?;
+        self.show_changed_cursors(id)?;
+        let panel_frames = self.surfaces.panel_frames(id);
+        let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
+        surface.frame = FrameProgress::Composed(FrameStart {
+            view_cpu: cpu.map(|stamp| stamp.and_then(ThreadCpuStamp::elapsed)),
+            timing,
+            scaled_viewport,
+            panel_frames,
+        });
+        self.publish_accessibility(id)?;
+        if status == FrameStatus::Open {
+            self.schedule(SchedulerInput::Built {
+                surface: id,
+                sequence,
+            });
+        }
+        Ok(())
+    }
+
     fn compose_surface(
         &mut self,
         id: SurfaceId,
@@ -233,6 +314,16 @@ impl<P: RenderedPlatform> ViewActor<P> {
         actions: &mut ActionBatch,
     ) -> Result<(), ViewError> {
         let cpu = self.observers.start_reported_cpu_time();
+        self.compose_surface_with_cpu(id, timing, actions, cpu)
+    }
+
+    fn compose_surface_with_cpu(
+        &mut self,
+        id: SurfaceId,
+        timing: FrameTime,
+        actions: &mut ActionBatch,
+        cpu: Option<Result<ThreadCpuStamp, ThreadCpuClockError>>,
+    ) -> Result<(), ViewError> {
         let (change, window) = self.compose_fitted_view(id, timing, actions)?;
         self.update_panel_after_compose(id, change, timing, actions)?;
         self.compose_guests(id, timing)?;

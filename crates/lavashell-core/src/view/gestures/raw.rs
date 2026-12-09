@@ -81,6 +81,7 @@ impl View {
                 pointer,
                 time,
             });
+            self.redraw = true;
         }
     }
 }
