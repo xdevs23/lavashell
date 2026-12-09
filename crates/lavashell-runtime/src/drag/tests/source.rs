@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use std::io::Read;
 
 #[test]
 fn a_gesture_starts_the_drag_returned_by_the_app_once_the_platform_reports_it() -> TestResult {
@@ -72,6 +73,33 @@ fn a_send_in_a_format_that_the_drag_did_not_offer_fails_the_drag() -> TestResult
         *result.borrow(),
         Some(Err(Error::UnadvertisedFormat))
     ));
+    Ok(())
+}
+
+#[test]
+fn a_send_that_arrives_before_the_start_report_moves_the_bytes_of_the_drag() -> TestResult {
+    let mut run = Run::new()?;
+    let result = Rc::new(RefCell::new(None));
+    let drag = run.start(png_drag(&result)?)?;
+    let (mut reader, writer) = io::pipe()?;
+    run.source(DragSourceEvent::Send {
+        drag,
+        format: FormatId(PNG.into()),
+        pipe: Ok(writer.into()),
+        local: None,
+    });
+    move_bytes(&run.watches);
+    run.drags.submit(&mut run.records);
+    let mut sent = Vec::new();
+    assert_eq!(reader.read_to_end(&mut sent)?, 3);
+    assert_eq!(sent, [1, 2, 3]);
+    run.source(DragSourceEvent::Started(drag, Ok(DEVICE)));
+    run.source(DragSourceEvent::ActionSelected(
+        drag,
+        Some(DragAction::Copy),
+    ));
+    run.source(DragSourceEvent::Finished(drag));
+    assert!(matches!(*result.borrow(), Some(Ok(DragAction::Copy))));
     Ok(())
 }
 
