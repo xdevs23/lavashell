@@ -15,9 +15,9 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_draw::PathData;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
-    Backend, CommitOutcome, Drawn, FrameOutcome, Platform, PresentFrame, Reattach, RendererBackend,
-    RendererSetup, RendererStart, StreamTask, SurfaceAttachment, SurfaceContents, SurfaceControl,
-    SurfaceRenderer,
+    Backend, CommitOutcome, Drawn, ExportedSurfaceService, FrameOutcome, Platform, PresentFrame,
+    Reattach, RendererBackend, RendererSetup, RendererStart, StreamTask, SurfaceAttachment,
+    SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,6 +26,7 @@ use std::{fmt, mem};
 pub enum RendererInput<C: SurfaceControl, B: RendererBackend<C>> {
     Surface(SurfaceAttachment<C, B::Surface>),
     Streams(StreamTask<B::Streams>),
+    ServiceExportedSurfaces,
     Outline {
         surface: SurfaceId,
         outline: Option<PathData>,
@@ -54,6 +55,7 @@ pub enum RendererKey {
     BackdropBlur(SurfaceId),
     Render(SurfaceId),
     AdvanceScene,
+    ServiceExportedSurfaces,
 }
 
 impl<C: SurfaceControl, B: RendererBackend<C>> Merge for RendererInput<C, B> {
@@ -69,6 +71,9 @@ impl<C: SurfaceControl, B: RendererBackend<C>> Merge for RendererInput<C, B> {
             }
             Self::Render { surface, .. } => MergeEffect::Overwrites(RendererKey::Render(*surface)),
             Self::AdvanceScene(_) => MergeEffect::Overwrites(RendererKey::AdvanceScene),
+            Self::ServiceExportedSurfaces => {
+                MergeEffect::Overwrites(RendererKey::ServiceExportedSurfaces)
+            }
             Self::Surface(_) | Self::Streams(_) | Self::CommitState { .. } | Self::Stop => {
                 MergeEffect::Appends
             }
@@ -202,8 +207,9 @@ where
         clock: Arc<dyn Clock>,
         observer: RendererObserver,
     ) -> Result<Self, SpawnError<RendererError<C, B>>> {
+        let queue = setup.exported_surfaces.clone();
         let (inbox, receiver) = mailbox_on(clock.as_ref());
-        let actor = home.spawn("renderer", receiver, move || {
+        let actor = match home.spawn("renderer", receiver, move || {
             let state =
                 (backend.start(&setup, RendererStart::Initial)).map_err(RendererError::Start)?;
             Ok(RendererActor {
@@ -215,7 +221,18 @@ where
                 clock,
                 observer,
             })
-        })?;
+        }) {
+            Ok(actor) => actor,
+            Err(error) => {
+                if let Some(queue) = queue {
+                    queue.close();
+                }
+                return Err(error);
+            }
+        };
+        if let Some(queue) = queue {
+            queue.bind_wake(inbox.outlet(|()| RendererInput::ServiceExportedSurfaces));
+        }
         Ok(Self {
             inbox: Some(inbox),
             actor,
@@ -295,6 +312,14 @@ struct RendererActor<C: SurfaceControl, B: RendererBackend<C>> {
     observer: RendererObserver,
 }
 
+impl<C: SurfaceControl, B: RendererBackend<C>> Drop for RendererActor<C, B> {
+    fn drop(&mut self) {
+        if let Some(queue) = &self.setup.exported_surfaces {
+            queue.close();
+        }
+    }
+}
+
 impl<C, B> Actor for RendererActor<C, B>
 where
     C: SurfaceControl,
@@ -309,6 +334,14 @@ where
             RendererInput::Surface(attachment) => self.attachment(attachment)?,
             RendererInput::Streams(task) => {
                 self.state.run_on_streams(task);
+                None
+            }
+            RendererInput::ServiceExportedSurfaces => {
+                if self.state.service_exported_surfaces() == ExportedSurfaceService::Unsupported
+                    && let Some(queue) = &self.setup.exported_surfaces
+                {
+                    queue.close();
+                }
                 None
             }
             RendererInput::Outline { surface, outline } => {

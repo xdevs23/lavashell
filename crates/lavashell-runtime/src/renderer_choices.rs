@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_platform::{CacheDirectory, RendererSetup};
+use lavashell_platform::{CacheDirectory, ExportedSurfaceQueue, RendererSetup};
 use lavashell_renderer::text::TextConfiguration;
 use lavashell_renderer::{
     DamageMode, FontRegistrationError, Fonts, FrameTiming, PacketCaching, SystemFonts,
@@ -32,6 +32,7 @@ impl RendererChoices {
         self,
         system_fonts: SystemFonts,
         cache_directory: Option<CacheDirectory>,
+        exported_surfaces: Option<ExportedSurfaceQueue>,
     ) -> Result<RendererSetup, FontRegistrationError> {
         Ok(RendererSetup {
             fonts: (self.register_fonts)(create_unregistered_fonts(system_fonts))?,
@@ -40,6 +41,7 @@ impl RendererChoices {
             damage: self.damage,
             packet_caching: self.packet_caching,
             cache_directory,
+            exported_surfaces,
         })
     }
 }

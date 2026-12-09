@@ -933,6 +933,7 @@
           "lavashell-renderer",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "log",
           "raw-window-handle",
           "tempfile",
           "thiserror"
@@ -2074,7 +2075,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "e6e4aff8fe7ea4523ac0a340a43f8c2632f4b2d3a414ab52bfc212e4bb34d3d6"
+      "registry": "a78798c0b701d68d7c7dda61801ca24ea49c7126cf5901ea4bf4823b918f225e"
     }
   }
 }

@@ -2,10 +2,12 @@
 use super::{MirrorFrameError, MirroredScene};
 use crate::host::GuestDetached;
 use crate::host::arrival::ArrivedScene;
+use crate::host::surfaces::HostedSurfaces;
 use lavashell_actor::Closed;
 use lavashell_core::scene::tree::{Change, Group, Node, SceneNodeId};
 use lavashell_core::scene::{ChangeSink, SinkId};
 use lavashell_hosting_protocol::{SceneElement, SceneRevision, UpdateBase};
+use lavashell_platform::ExportedSurfaces;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Shown {
@@ -81,9 +83,15 @@ fn scene(
 #[test]
 fn a_mirrored_scene_rebuilds_in_a_new_sink_and_streams_only_later_changes_to_it()
 -> Result<(), TestError> {
+    let (exporter, queue) = ExportedSurfaces::channel();
+    drop(queue);
+    let surfaces = HostedSurfaces::new(exporter);
     let mut mirrored = MirroredScene::default();
     assert_eq!(
-        mirrored.apply(scene(1, UpdateBase::Empty, vec![group(1), group(2)]))?,
+        mirrored.apply(
+            scene(1, UpdateBase::Empty, vec![group(1), group(2)]),
+            &surfaces,
+        )?,
         SceneRevision(1)
     );
     let mut first = RecordedSink::default();
@@ -93,7 +101,7 @@ fn a_mirrored_scene_rebuilds_in_a_new_sink_and_streams_only_later_changes_to_it(
     assert!(!mirrored.needs_frame());
     let removal = SceneElement::Change(Change::Remove { id: SceneNodeId(1) });
     let update = scene(2, UpdateBase::Previous(SceneRevision(1)), vec![removal]);
-    assert_eq!(mirrored.apply(update)?, SceneRevision(2));
+    assert_eq!(mirrored.apply(update, &surfaces)?, SceneRevision(2));
     assert!(mirrored.needs_frame());
     mirrored.frame_into(&mut second).map_err(TestError::Frame)?;
 

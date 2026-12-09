@@ -236,9 +236,11 @@ impl<P: RenderedPlatform> ViewActor<P> {
             facts,
             drags,
             hosted,
+            exported_surfaces,
         } = setup;
-        let renderer_setup = (renderer_choices.into_setup(system_fonts, cache_directory))
-            .map_err(RunError::RegisterFonts)?;
+        let renderer_setup =
+            (renderer_choices.into_setup(system_fonts, cache_directory, exported_surfaces))
+                .map_err(RunError::RegisterFonts)?;
         let fonts = renderer_setup.fonts.clone();
         let actor_setup = ActorSetup {
             backend,

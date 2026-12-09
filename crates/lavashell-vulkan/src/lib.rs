@@ -9,6 +9,7 @@ mod descriptor;
 mod device;
 mod device_identity;
 mod discardable_image;
+mod dma_buf;
 mod error;
 mod export;
 mod extensions;
@@ -64,6 +65,10 @@ pub use descriptor::{
 pub use device::{Device, DeviceRequest, HostDevice, MemoryInUse};
 pub use device_identity::DeviceIdentity;
 pub use discardable_image::DiscardableImage;
+pub use dma_buf::{
+    DMA_BUF_EXTENSIONS, DRM_FORMAT_MOD_LINEAR, DmaBufAccess, DmaBufBuffer, DmaBufError,
+    DmaBufLayout, DmaBufPlan, DmaBufPlane,
+};
 pub use error::Error;
 pub use export::{ExportableImage, OpaqueFdExport};
 pub use extensions::{ExtensionSet, Extensions};
@@ -80,7 +85,9 @@ pub use instance::{HostInstance, Instance, InstanceRequest};
 pub use lent_release::{LentRelease, PendingReturn, ReleaseLender};
 pub use offered_device::OfferedDevice;
 pub use ownership::KeepAlive;
-pub use physical::{DeviceFeature, Features, HeapBudget, MemoryBudgetSupport, PhysicalDevice};
+pub use physical::{
+    DeviceFeature, DrmRenderNode, Features, HeapBudget, MemoryBudgetSupport, PhysicalDevice,
+};
 pub use pipeline::{
     Blend, BlendEquation, BlendFactor, BlendOp, GraphicsPipeline, GraphicsPipelineSpec,
     PipelineError, PipelineLayout, PushConstantRange,

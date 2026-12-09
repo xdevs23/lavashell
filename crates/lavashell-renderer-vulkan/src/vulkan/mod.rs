@@ -33,8 +33,8 @@ use lavashell_enum_values::FlagSet;
 use lavashell_platform::SurfaceAlpha;
 use lavashell_store::Store;
 use lavashell_vulkan::{
-    Device, DeviceFeature, DeviceFeatureRequests, DeviceRequest, ExtensionSet, Features, Instance,
-    InstanceRequest, RenderTarget, Window,
+    DMA_BUF_EXTENSIONS, Device, DeviceFeature, DeviceFeatureRequests, DeviceRequest, ExtensionSet,
+    Features, Instance, InstanceRequest, RenderTarget, Window,
 };
 use std::sync::{Arc, Once};
 use std::time::Duration;
@@ -167,10 +167,16 @@ fn create_device(
     registered: &Store,
 ) -> Result<Arc<Device>, Error> {
     let picked = driver::pick_device(instance, backend)?;
-    let extensions = std::iter::once(ash::khr::external_memory_fd::NAME)
+    let mut extensions = Vec::new();
+    for name in DMA_BUF_EXTENSIONS
+        .into_iter()
+        .chain(FOREIGN_IMPORT_EXTENSIONS)
         .chain(presentation::device_extensions(backend))
-        .filter(|name| picked.extensions.contains(name))
-        .collect::<Vec<_>>();
+    {
+        if picked.extensions.contains(name) && !extensions.contains(&name) {
+            extensions.push(name);
+        }
+    }
     let offered = picked.physical.features();
     let maintenance = backend
         .surface_extension()

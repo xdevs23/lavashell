@@ -17,13 +17,17 @@ use lavashell_core::view::{
     View, ViewKey,
 };
 use lavashell_ids::IdsExhausted;
+use lavashell_platform::{ExportedSurfaceQueue, ExportedSurfaces};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 #[derive(Clone)]
-pub struct HostedViews(Rc<RefCell<Registry>>);
+pub struct HostedViews {
+    registry: Rc<RefCell<Registry>>,
+    exported_surfaces: ExportedSurfaces,
+}
 
 #[derive(Clone)]
 pub struct HostedView(Rc<Hosted>);
@@ -85,19 +89,34 @@ impl SourcedSession {
 }
 
 impl HostedViews {
-    pub(crate) fn new() -> Self {
-        Self(Rc::default())
+    pub(crate) fn new() -> (Self, ExportedSurfaceQueue) {
+        let (exported_surfaces, queue) = ExportedSurfaces::channel();
+        (
+            Self {
+                registry: Rc::new(RefCell::new(Registry::default())),
+                exported_surfaces,
+            },
+            queue,
+        )
+    }
+
+    #[must_use]
+    pub fn exported_surfaces(&self) -> ExportedSurfaces {
+        self.exported_surfaces.clone()
     }
 
     pub fn create(
         &self,
         compose: impl FnMut(&mut Ui) + 'static,
     ) -> Result<HostedView, IdsExhausted> {
-        let platform = self.0.borrow().platform.clone();
+        let platform = self.registry.borrow().platform.clone();
         let hosted = self.register(Guest::View(Box::new(RefCell::new(View::new(
             platform, compose,
         )))))?;
-        self.0.borrow_mut().fresh.push(Rc::downgrade(&hosted));
+        self.registry
+            .borrow_mut()
+            .fresh
+            .push(Rc::downgrade(&hosted));
         Ok(HostedView(hosted))
     }
 
@@ -105,7 +124,7 @@ impl HostedViews {
         &self,
         guest: impl ProcessGuest + 'static,
     ) -> Result<HostedView, IdsExhausted> {
-        let wake = self.0.borrow().wake.clone();
+        let wake = self.registry.borrow().wake.clone();
         if let Some(wake) = wake {
             guest.wake_on_arrival(wake);
         }
@@ -113,7 +132,7 @@ impl HostedViews {
     }
 
     fn register(&self, guest: Guest) -> Result<Rc<Hosted>, IdsExhausted> {
-        let mut registry = self.0.borrow_mut();
+        let mut registry = self.registry.borrow_mut();
         let namespace = registry.ids.next_id()?;
         let hosted = Rc::new(Hosted {
             namespace,
@@ -122,14 +141,14 @@ impl HostedViews {
             owner: RefCell::new(None),
             host: Cell::new(None),
             ownership: State::new(()),
-            registry: Rc::downgrade(&self.0),
+            registry: Rc::downgrade(&self.registry),
         });
         registry.live.extend([(namespace, Rc::downgrade(&hosted))]);
         Ok(hosted)
     }
 
     pub(crate) fn wake_on_arrival(&self, wake: &Outlet<()>) {
-        self.0.borrow_mut().wake = Some(wake.clone());
+        self.registry.borrow_mut().wake = Some(wake.clone());
         for hosted in self.live() {
             if let Guest::Process(guest) = &hosted.guest {
                 guest.wake_on_arrival(wake.clone());
@@ -138,7 +157,7 @@ impl HostedViews {
     }
 
     pub(crate) fn provide_platform(&self, platform: &PlatformFacts) {
-        self.0.borrow_mut().platform = platform.clone();
+        self.registry.borrow_mut().platform = platform.clone();
         for hosted in self.live() {
             if let Some(view) = hosted.view() {
                 view.borrow().provide_platform(platform.clone());
@@ -147,18 +166,18 @@ impl HostedViews {
     }
 
     pub(crate) fn live(&self) -> Vec<Rc<Hosted>> {
-        (self.0.borrow().live.values())
+        (self.registry.borrow().live.values())
             .filter_map(Weak::upgrade)
             .collect()
     }
 
     pub(crate) fn take_fresh(&self) -> Vec<Rc<Hosted>> {
-        let fresh = std::mem::take(&mut self.0.borrow_mut().fresh);
+        let fresh = std::mem::take(&mut self.registry.borrow_mut().fresh);
         fresh.iter().filter_map(Weak::upgrade).collect()
     }
 
     fn get(&self, namespace: NamespaceId) -> Option<Rc<Hosted>> {
-        self.0.borrow().live.get(&namespace)?.upgrade()
+        self.registry.borrow().live.get(&namespace)?.upgrade()
     }
 
     pub(crate) fn guest_of(&self, host: &View, namespace: NamespaceId) -> Option<Rc<Hosted>> {
@@ -237,7 +256,7 @@ impl HostedViews {
 
     fn surface_of(&self, hosted: &Hosted) -> Option<SurfaceId> {
         let mut host = hosted.host.get()?;
-        let mut hosts_left = self.0.borrow().live.len();
+        let mut hosts_left = self.registry.borrow().live.len();
         loop {
             match host {
                 Host::Surface(surface) => return Some(surface),

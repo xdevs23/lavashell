@@ -21,4 +21,6 @@ lavashell-actor.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-test-ash.workspace = true
 lavashell-vulkan.workspace = true
+log.workspace = true
+rustix = { workspace = true, features = ["fs", "mm"] }
 thiserror.workspace = true

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{ApplyError, Namespace, NamespaceId, SceneTree, TreeId};
+use super::{ApplyError, Namespace, NamespaceId, NodeKey, SceneNodeId, SceneTree, TreeId};
 use lavashell_ids::{IdCounter, IdsExhausted, UniqueId};
 use std::sync::Arc;
 
@@ -41,6 +41,11 @@ impl SceneTree {
         self.clear_namespace(id)?;
         self.namespaces.0.retain(|kept, _| *kept != id);
         Ok(())
+    }
+
+    #[must_use]
+    pub fn contains(&self, namespace: NamespaceId, id: SceneNodeId) -> bool {
+        self.namespaces.node(NodeKey::new(namespace, id)).is_some()
     }
 
     pub(crate) fn is_grafted(&self, id: NamespaceId) -> bool {

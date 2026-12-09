@@ -18,8 +18,8 @@ use lavashell_core::prelude::{OutputInfo, OutputRequest, ScaledViewport, SceneSn
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::{PathData, select_backend};
 use lavashell_platform::{
-    Attach, CacheFileName, CommitOutcome, Drawn, PresentFrame, Reattach, RendererSetup,
-    RendererStart, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Attach, CacheFileName, CommitOutcome, Drawn, ExportedSurfaceService, PresentFrame, Reattach,
+    RendererSetup, RendererStart, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_renderer::{DamageMode, Painter, StreamBackend};
 use lavashell_store::Store;
@@ -232,6 +232,10 @@ impl<C: SurfaceControl, S: RendererStreams> SurfaceRenderer<C, VulkanWindow, S>
 
     fn run_on_streams(&mut self, task: StreamTask<S>) {
         task(&mut self.streams, &self.painter);
+    }
+
+    fn service_exported_surfaces(&mut self) -> ExportedSurfaceService {
+        self.streams.service_exported_surfaces()
     }
 
     fn scene_deadline(&self) -> Option<Duration> {

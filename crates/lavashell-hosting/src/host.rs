@@ -8,6 +8,7 @@ mod detached;
 mod link;
 mod mirror;
 mod refresh;
+mod surfaces;
 mod tickets;
 mod viewport;
 
@@ -18,7 +19,7 @@ use crate::host_facts::facts_at_graft;
 use broken_box::compose_broken_box;
 use lavashell_core::geometry::Size;
 use lavashell_core::ui::{Modifier, Ui};
-use lavashell_hosting_protocol::{AccessibilityRevision, SceneRevision};
+use lavashell_hosting_protocol::{AccessibilityRevision, SceneRevision, SurfaceId};
 use lavashell_runtime::{HostedView, HostedViews};
 use link::{Attachment, GuestLink};
 use std::os::unix::net::UnixStream;
@@ -32,6 +33,7 @@ pub struct HostedProcess {
 pub enum HostedProcessReport<'a> {
     SceneArrived(SceneRevision),
     AccessibilityArrived(AccessibilityRevision),
+    SurfaceUpdated(SurfaceId),
     Detached(&'a GuestDetached),
 }
 
@@ -41,7 +43,7 @@ impl HostedProcess {
         socket: UnixStream,
         observer: impl FnMut(HostedProcessReport<'_>) + 'static,
     ) -> Result<Self, ConnectError> {
-        let link = GuestLink::connect(socket, Box::new(observer))?;
+        let link = GuestLink::connect(socket, views.exported_surfaces(), Box::new(observer))?;
         let hosted = (views.create_for_process(link.clone())).map_err(ConnectError::Namespace)?;
         Ok(Self { hosted, link })
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod debug_messenger;
+mod dma_buf;
 mod external_encoding;
 mod foreign_producer;
 mod headless_window;
@@ -12,6 +13,7 @@ mod test_device;
 mod uploaded_external_image;
 
 pub use debug_messenger::{DebugMessenger, DebugMessengerError};
+pub use dma_buf::{DmaBufGpuWriter, DmaBufWriteError, write_linear_dma_buf};
 pub use external_encoding::ExternalEncoding;
 pub use foreign_producer::{ForeignProducer, ForeignProducerError, ProducerStep};
 pub use headless_window::HeadlessWindow;

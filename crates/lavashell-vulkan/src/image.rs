@@ -168,10 +168,13 @@ impl Image {
     ) -> Result<(Self, vk::DeviceMemory, Allocation), Error> {
         device.require(backing.required_extensions())?;
         let sharing = backing.sharing();
-        let mut info = image_info(extent, usage);
+        let tiling = backing.tiling();
+        let mut info = image_info(extent, usage).tiling(tiling);
         match format {
             ImageFormat::Known(format) => {
-                check_support(device, format, extent, usage, sharing)?;
+                if tiling == vk::ImageTiling::OPTIMAL {
+                    check_support(device, format, extent, usage, sharing)?;
+                }
                 info = info.format(format);
             }
             ImageFormat::External(_) => info = info.format(vk::Format::UNDEFINED),
@@ -183,9 +186,11 @@ impl Image {
         }
         let handle = backing.image_chain(info, |info| {
             // SAFETY: ash 0.38 offers vkCreateImage only as an unsafe function. The device is live through its `Arc`.
-            // For a known format, `check_support` found the format, usage, extent and handle type of `info` supported.
-            // An external format is chained by imported memory, and the contract of `ImageMemory` requires one that the
-            // driver reported for that memory. The chain of `info` exists through the call.
+            // For a known format with `OPTIMAL` tiling, `check_support` found the format, usage, extent and handle
+            // type of `info` supported. For any other tiling, the contract of `ImageMemory` requires that the
+            // implementer verified support and chained the required tiling create-info. An external format is chained
+            // by imported memory, and the contract of `ImageMemory` requires one that the driver reported for that
+            // memory. The chain of `info` exists through the call.
             unsafe { device.ash().create_image(info, None) }.map_err(Error::CreateImage)
         })?;
         let image = ImageHandle {

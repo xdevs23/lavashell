@@ -10,7 +10,7 @@ struct TwoWindows {
 
 impl TwoWindows {
     fn composed() -> Result<Self, TestError> {
-        let hosted = HostedViews::new();
+        let hosted = crate::test_host::closed_hosted_views();
         let guest_typed = State::new(String::new());
         let guest = hosted.create(guest_field(&guest_typed))?;
         let first = Host::grafting(Some(guest.clone()));

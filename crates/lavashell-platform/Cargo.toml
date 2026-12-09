@@ -23,6 +23,7 @@ lavashell-ids.workspace = true
 lavashell-platform-native-window.workspace = true
 lavashell-renderer.workspace = true
 lavashell-store.workspace = true
+log.workspace = true
 raw-window-handle.workspace = true
 thiserror.workspace = true
 

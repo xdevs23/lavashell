@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::OutgoingHostMessage;
 use super::session::Session;
 use crate::host::GuestDetached;
 use lavashell_error_chain::message_chain;
 use lavashell_hosting_protocol::{
-    AttachedInput, AttachedOutput, FrameReader, FrameWriter, GuestToHost, HelloReader, HostMessage,
+    AttachedInput, AttachedOutput, FrameReader, FrameWriter, GuestToHost, HelloReader,
     SocketReader, SocketWriteError, SocketWriter,
 };
 
 pub(super) struct Handshake {
     hello: HelloReader<AttachedInput<GuestToHost>>,
     output: AttachedOutput,
-    queued: Vec<HostMessage>,
+    queued: Vec<OutgoingHostMessage>,
 }
 
 pub(super) enum HandshakeProgress {
@@ -27,7 +28,7 @@ impl Handshake {
         }
     }
 
-    pub(super) fn queue(&mut self, message: HostMessage) {
+    pub(super) fn queue(&mut self, message: OutgoingHostMessage) {
         self.queued.push(message);
     }
 
@@ -58,7 +59,7 @@ impl Handshake {
             .map_err(GuestDetached::Write)?;
         let reader = SocketReader::new(self.hello.into_frames(), agreed);
         let writer = SocketWriter::new(FrameWriter::new(self.output), agreed);
-        Session::begin(reader, writer, sending, &self.queued)
+        Session::begin(reader, writer, sending, self.queued)
             .map(Box::new)
             .map(HandshakeProgress::Done)
     }

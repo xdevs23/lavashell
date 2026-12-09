@@ -1912,6 +1912,7 @@
           "lavashell-renderer",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "log",
           "raw-window-handle",
           "tempfile",
           "thiserror 2.0.21"
@@ -2162,6 +2163,8 @@
           "lavashell-enum-values",
           "lavashell-test-ash",
           "lavashell-vulkan",
+          "log",
+          "rustix",
           "thiserror 2.0.21"
         ]
       },
@@ -2200,6 +2203,7 @@
           "naga",
           "raw-window-handle",
           "rspirv",
+          "rustix",
           "thiserror 2.0.21"
         ]
       },
@@ -3855,7 +3859,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "a5437e1c919e6a8feb72091c5e067b03500a6002439f0b9552e000ad6c18f659"
+      "registry": "c3e98eed6d6e1c7b0658e38bf75601949f757ad3305c27ae78cbebad7e74e72a"
     }
   }
 }

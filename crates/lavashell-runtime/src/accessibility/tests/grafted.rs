@@ -589,7 +589,7 @@ fn open_configured_host(
 #[test]
 fn in_process_guests_splice_focus_and_deactivate_nested_guests_on_release()
 -> crate::test_error::TestResult {
-    let hosted = HostedViews::new();
+    let hosted = crate::test_host::closed_hosted_views();
     let inner_active = Rc::new(Cell::new(false));
     let nested = hosted.create_for_process(RecordingProcessGuest {
         active: Rc::clone(&inner_active),

@@ -25,7 +25,7 @@ use lavashell_core::platform::PlatformFacts;
 use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::view::View;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{Capability, EventLoopPlatform, RenderedPlatform};
+use lavashell_platform::{Capability, EventLoopPlatform, ExportedSurfaceQueue, RenderedPlatform};
 use lavashell_renderer::SystemFonts;
 use lavashell_store::Store;
 use std::collections::BTreeSet;
@@ -59,6 +59,7 @@ pub(crate) struct RuntimeSetup {
     pub facts: FactsInbox,
     pub drags: Drags,
     pub hosted: HostedViews,
+    pub exported_surfaces: Option<ExportedSurfaceQueue>,
 }
 
 impl RuntimeSetup {

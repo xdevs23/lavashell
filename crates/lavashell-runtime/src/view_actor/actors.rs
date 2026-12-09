@@ -77,7 +77,8 @@ impl<P: RenderedPlatform> Actors<P> {
         };
         let attached = if let Some(backend) = backend {
             let outputs = observer(inbox, ViewInput::Renderer, Stopped::Renderer);
-            match Renderer::start(home, backend, renderer_setup, clock.clone(), outputs) {
+            let started = Renderer::start(home, backend, renderer_setup, clock.clone(), outputs);
+            match started {
                 Ok(renderer) => AttachedSurfaces::Rendered(renderer),
                 Err(error) => {
                     let started = StartedActors::default().with(scheduler).with(scene);
@@ -88,6 +89,9 @@ impl<P: RenderedPlatform> Actors<P> {
                 }
             }
         } else {
+            if let Some(queue) = &renderer_setup.exported_surfaces {
+                queue.close();
+            }
             let outputs = observer(inbox, ViewInput::Controls, Stopped::Controls);
             match SurfaceControls::start(home, clock.as_ref(), outputs) {
                 Ok(controls) => AttachedSurfaces::Unrendered(controls),

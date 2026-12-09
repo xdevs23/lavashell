@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::hosted_views::HostedViews;
 use crate::panels::test_error::PanelsTestError;
 use crate::panels::{KeyboardPolicy, PanelContent, PanelOptions};
 use crate::test_error::TestResult;
+use crate::test_host::closed_hosted_views;
 use crate::view_actor::ViewError;
 use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::prelude::Modifier;
@@ -41,7 +41,8 @@ impl Host {
             ..PanelOptions::default()
         };
         let panel = Panel::new(options, &mut view, &mut NoText)?;
-        let mut surfaces = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+        let mut surfaces =
+            SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
         let surface = surfaces
             .open(view, surface_size(), Density::ONE, None)
             .map_err(ViewError::from)?;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::surface_sizing::SurfaceSizing;
 use super::*;
-use crate::hosted_views::HostedViews;
+use crate::test_host::closed_hosted_views;
 use lavashell_core::FlagSet;
 use lavashell_core::geometry::{Axis, Rect};
 use lavashell_core::units::Px;
@@ -79,7 +79,7 @@ fn frame_and_fit(records: &mut SurfaceRecords, surface: SurfaceId) -> TestResult
 
 #[test]
 fn a_window_keeps_its_size_and_its_surface_grows_by_the_margin_around_its_frame() -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let window = Size::new(100.dp(), 50.dp());
     let surface = open_window(&mut records, framed_view(), window)?;
     assert_eq!(frame_and_fit(&mut records, surface)?, WindowFit::Resized);
@@ -102,7 +102,7 @@ fn a_window_keeps_its_size_and_its_surface_grows_by_the_margin_around_its_frame(
 #[test]
 fn a_configured_length_is_the_window_length_and_the_surface_keeps_the_margin_around_it()
 -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let surface = open_window(&mut records, framed_view(), Size::new(100.dp(), 50.dp()))?;
     assert_eq!(frame_and_fit(&mut records, surface)?, WindowFit::Resized);
     let configured = configure_window(Some(300.dp()), None);
@@ -121,7 +121,7 @@ fn a_configured_length_is_the_window_length_and_the_surface_keeps_the_margin_aro
 
 #[test]
 fn a_view_that_shows_no_window_has_no_window_fit_and_keeps_its_configured_size() -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let surface = records.open(
         framed_view(),
         Size::new(100.dp(), 50.dp()),
@@ -141,7 +141,7 @@ fn a_view_that_shows_no_window_has_no_window_fit_and_keeps_its_configured_size()
 #[test]
 fn a_frame_that_keeps_its_size_on_a_grown_surface_leaves_the_surface_at_the_configured_size()
 -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let window = Size::new(100.dp(), 50.dp());
     let surface = open_window(&mut records, fixed_frame_view(), window)?;
     assert_eq!(frame_and_fit(&mut records, surface)?, WindowFit::Resized);
@@ -165,7 +165,7 @@ fn a_frame_that_keeps_its_size_on_a_grown_surface_leaves_the_surface_at_the_conf
 #[test]
 fn a_margin_that_vanishes_on_the_grown_surface_leaves_the_surface_at_the_configured_size()
 -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let narrow_only = |width: Dp| if width < 110.dp() { MARGIN } else { Dp::ZERO };
     let window = Size::new(100.dp(), 50.dp());
     let surface = open_window(&mut records, view_framed_by(narrow_only), window)?;
@@ -189,7 +189,7 @@ fn a_margin_that_vanishes_on_the_grown_surface_leaves_the_surface_at_the_configu
 
 #[test]
 fn a_margin_dropped_below_a_width_settles_at_each_configured_window_length() -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let wide_only = |width: Dp| if width < 110.dp() { Dp::ZERO } else { MARGIN };
     let surface = open_window(
         &mut records,
@@ -234,7 +234,7 @@ fn a_margin_dropped_below_a_width_settles_at_each_configured_window_length() -> 
 
 #[test]
 fn a_margin_refused_for_one_configure_is_tried_again_after_the_next() -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let window = Size::new(100.dp(), 50.dp());
     let surface = open_window(&mut records, fixed_frame_view(), window)?;
     assert_eq!(frame_and_fit(&mut records, surface)?, WindowFit::Resized);
@@ -266,7 +266,8 @@ fn a_window_without_a_free_edge_keeps_its_surface_at_the_configured_size() -> Te
         },
     ];
     for state in held {
-        let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+        let mut records =
+            SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
         let surface = open_window(&mut records, framed_view(), Size::new(100.dp(), 50.dp()))?;
         assert_eq!(frame_and_fit(&mut records, surface)?, WindowFit::Resized);
         let output = Size::new(300.dp(), 200.dp());
@@ -285,7 +286,7 @@ fn a_window_without_a_free_edge_keeps_its_surface_at_the_configured_size() -> Te
 
 #[test]
 fn a_window_tiled_on_some_edges_still_grows_by_its_margin() -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let surface = records.open(
         framed_view(),
         Size::new(100.dp(), 50.dp()),

@@ -11,6 +11,7 @@ mod control;
 mod drag;
 mod event;
 mod event_loop_platform;
+mod exported_surface;
 mod focus_grab;
 mod input;
 mod native_window;
@@ -56,6 +57,14 @@ pub use drag::{
 };
 pub use event::PlatformEvent;
 pub use event_loop_platform::{EventLoopPlatform, ServedOnEventLoop};
+#[cfg(unix)]
+pub use exported_surface::ExportedDmaBuf;
+pub use exported_surface::{
+    BufferIndex, ExportedAccess, ExportedBacking, ExportedFence, ExportedFormat, ExportedPlane,
+    ExportedSurface, ExportedSurfaceCommand, ExportedSurfaceEvent, ExportedSurfaceQueue,
+    ExportedSurfaceQueueClosed, ExportedSurfaceRefusal, ExportedSurfaceService,
+    ExportedSurfaceSpec, ExportedSurfaces, FormatModifier, RenderNodeId, SurfaceGeneration,
+};
 pub use focus_grab::{FocusGrabEvent, FocusGrabRequest};
 pub use input::{
     DeviceEvent, InputPress, InputRequest, InputSerial, InputSerials, KeyAction, KeyPress,

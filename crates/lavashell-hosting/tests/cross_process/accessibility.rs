@@ -65,7 +65,9 @@ fn is_blue(pixels: &WorkingImage, x: u32, y: u32) -> bool {
 
 fn wake_observer(wakes: AppWakeSender) -> impl FnMut(HostedProcessReport<'_>) + 'static {
     move |report| match report {
-        HostedProcessReport::SceneArrived(_) | HostedProcessReport::AccessibilityArrived(_) => {
+        HostedProcessReport::SceneArrived(_)
+        | HostedProcessReport::AccessibilityArrived(_)
+        | HostedProcessReport::SurfaceUpdated(_) => {
             wakes.wake();
         }
         HostedProcessReport::Detached(_) => wakes.end(),
@@ -463,7 +465,9 @@ fn verify_malformed_guest_detaches(expected: MalformedAccessibility) -> TestResu
     let mut app = App::new().facts(lavashell_test_fixtures::facts());
     let process =
         HostedProcess::connect(&app.hosted_views(), socket, move |report| match report {
-            HostedProcessReport::SceneArrived(_) | HostedProcessReport::AccessibilityArrived(_) => {
+            HostedProcessReport::SceneArrived(_)
+            | HostedProcessReport::AccessibilityArrived(_)
+            | HostedProcessReport::SurfaceUpdated(_) => {
                 waking.wake();
             }
             HostedProcessReport::Detached(reason) => {

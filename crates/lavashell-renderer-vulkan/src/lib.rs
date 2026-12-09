@@ -3,6 +3,7 @@
 
 mod backend;
 mod color;
+mod dma_buf_streams;
 mod error;
 mod native_display;
 pub mod register;
@@ -12,6 +13,7 @@ pub mod vulkan;
 mod wayland_presentation;
 
 pub use backend::{HeadlessBackend, VulkanBackend, VulkanWindow};
+pub use dma_buf_streams::{DmaBufStreamError, DmaBufStreams};
 pub use error::Error;
 pub use state::{
     CommitError, DrawError, FrameError, RendererState, SceneSetup, StartError, StateError,

@@ -5,8 +5,8 @@ use lavashell_core::input_method::TextSession;
 use lavashell_core::ui::NodeId;
 use lavashell_core::view::Cursor;
 use lavashell_hosting_protocol::{
-    AccessibilityChange, AccessibilityRevision, InputVerdict, RefreshConfig, SceneElement,
-    SceneRevision, UpdateBase,
+    AccessibilityChange, AccessibilityRevision, GuestDevice, InputVerdict, Present, RecolorSurface,
+    RefreshSetting, SceneElement, SceneRevision, SurfaceId, SurfaceRequest, UpdateBase,
 };
 
 pub(super) enum Arrival {
@@ -15,7 +15,12 @@ pub(super) enum Arrival {
     Verdict(InputVerdict),
     Cursor(Cursor),
     TextSession(Option<TextSession>),
-    Refresh(RefreshConfig),
+    Refresh(RefreshSetting),
+    Device(GuestDevice),
+    RequestSurface(SurfaceRequest),
+    Present(Present),
+    RecolorSurface(RecolorSurface),
+    DestroySurface(SurfaceId),
     Detached(GuestDetached),
 }
 

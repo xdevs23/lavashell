@@ -1835,13 +1835,32 @@
         "name": "lavashell-hosted-view",
         "version": "0.1.0",
         "dependencies": [
+          "ash",
           "clap",
           "lavashell",
+          "lavashell-actor",
+          "lavashell-core",
+          "lavashell-draw",
+          "lavashell-draw-image",
+          "lavashell-draw-vulkan",
+          "lavashell-error-chain",
           "lavashell-example-copy-keys",
           "lavashell-example-support",
           "lavashell-hosting",
+          "lavashell-hosting-protocol",
+          "lavashell-ids",
           "lavashell-lucide",
+          "lavashell-platform",
           "lavashell-renderer",
+          "lavashell-renderer-vulkan",
+          "lavashell-runtime",
+          "lavashell-store",
+          "lavashell-test-draw-reference",
+          "lavashell-test-fixtures",
+          "lavashell-test-platform",
+          "lavashell-test-vulkan",
+          "lavashell-test-vulkan-readback",
+          "lavashell-vulkan",
           "rustix",
           "thiserror 2.0.21"
         ]
@@ -1983,6 +2002,7 @@
           "lavashell-renderer",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "log",
           "raw-window-handle",
           "tempfile",
           "thiserror 2.0.21"
@@ -2244,6 +2264,8 @@
           "lavashell-enum-values",
           "lavashell-test-ash",
           "lavashell-vulkan",
+          "log",
+          "rustix",
           "thiserror 2.0.21"
         ]
       },
@@ -2282,6 +2304,7 @@
           "naga",
           "raw-window-handle",
           "rspirv",
+          "rustix",
           "thiserror 2.0.21"
         ]
       },
@@ -3937,7 +3960,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "engine": "dfa4e82e2e720a22d91300efd40bc22fe26b63991f66e04a7df84e9cb6840f50"
+      "engine": "a5f9ef323826386b898f078883c3b36f052226821b5d6b73d30528fa34bd34b8"
     }
   },
   "engineLock": {
@@ -4010,6 +4033,12 @@
         "dependencies": [
           "derive_arbitrary"
         ]
+      },
+      {
+        "name": "ash",
+        "version": "0.38.0+1.3.281",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "0bb44936d800fea8f016d7f2311c6a4f97aebd5dc86f09906139ec848cf3a46f"
       },
       {
         "name": "bitflags",
@@ -4169,6 +4198,7 @@
         "version": "0.0.0",
         "dependencies": [
           "accesskit",
+          "ash",
           "rustix",
           "serde_core",
           "syn",
@@ -4179,8 +4209,10 @@
         "name": "lavashell-hosted-view",
         "version": "0.0.0",
         "dependencies": [
+          "ash",
           "clap",
           "lavashell-hosting",
+          "lavashell-hosting-protocol",
           "rustix",
           "thiserror"
         ]
@@ -4222,6 +4254,7 @@
         "name": "lavashell-test-run-activations",
         "version": "0.0.0",
         "dependencies": [
+          "ash",
           "rustix",
           "serde_core",
           "syn",
@@ -4480,6 +4513,16 @@
           "default-features": false,
           "features": []
         },
+        "ash-0_38_0_1_3_281": {
+          "package": "ash",
+          "version": "=0.38.0+1.3.281",
+          "default-features": false,
+          "features": [
+            "debug",
+            "linked",
+            "std"
+          ]
+        },
         "rustix-1_1_6": {
           "package": "rustix",
           "version": "=1.1.6",
@@ -4542,6 +4585,16 @@
     },
     "test": {
       "dependencies": {
+        "ash-0_38_0_1_3_281": {
+          "package": "ash",
+          "version": "=0.38.0+1.3.281",
+          "default-features": false,
+          "features": [
+            "debug",
+            "linked",
+            "std"
+          ]
+        },
         "rustix-1_1_6": {
           "package": "rustix",
           "version": "=1.1.6",
@@ -4551,6 +4604,7 @@
             "default",
             "event",
             "fs",
+            "mm",
             "net",
             "pipe",
             "process",

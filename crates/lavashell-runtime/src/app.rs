@@ -168,6 +168,7 @@ impl App {
     pub fn new() -> Self {
         let watches = Watches::default();
         let renderer = RendererChoices::new();
+        let (hosted, exported_surfaces) = HostedViews::new();
         let setup = RuntimeSetup {
             platform: PlatformFacts::default(),
             surfaces: Vec::new(),
@@ -183,7 +184,8 @@ impl App {
             messages: ViewMessages::default(),
             facts: FactsInbox::default(),
             drags: Drags::new(&watches),
-            hosted: HostedViews::new(),
+            hosted,
+            exported_surfaces: Some(exported_surfaces),
             watches,
         };
         Self {

@@ -1000,6 +1000,8 @@
           "lavashell-enum-values",
           "lavashell-test-ash",
           "lavashell-vulkan",
+          "log",
+          "rustix",
           "thiserror"
         ]
       },
@@ -1038,6 +1040,7 @@
           "naga",
           "raw-window-handle",
           "rspirv",
+          "rustix",
           "thiserror"
         ]
       },
@@ -2016,7 +2019,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "c9d8683f47ccab1bd2eb5bf28278f225ac75f570b3b481458cb2954f80b64a5d"
+      "registry": "a477bf65196e4caa880c46cdc23f7f88dcccace1ad02ed53632d176cd1519fe8"
     }
   }
 }

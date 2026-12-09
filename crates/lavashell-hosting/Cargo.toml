@@ -15,10 +15,12 @@ doctest = false
 [dependencies]
 lavashell-actor.workspace = true
 lavashell-core.workspace = true
+lavashell-draw.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-hosting-protocol.workspace = true
 lavashell-ids.workspace = true
 lavashell-lucide.workspace = true
+lavashell-platform.workspace = true
 lavashell-runtime.workspace = true
 log.workspace = true
 rustix = { workspace = true, features = ["event"] }
@@ -26,9 +28,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 accesskit.workspace = true
-lavashell-draw.workspace = true
 lavashell-draw-image.workspace = true
-lavashell-platform.workspace = true
 lavashell-test-fixtures.workspace = true
 lavashell-test-platform.workspace = true
 rustix = { workspace = true, features = ["event", "net", "process"] }

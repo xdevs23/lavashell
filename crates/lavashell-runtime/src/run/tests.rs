@@ -638,5 +638,70 @@ fn a_scene_pipeline_without_a_thread_asks_to_free_system_resources() {
     assert_eq!(failed.next_step(), NextStep::FreeSystemResources);
 }
 
+#[test]
+fn an_unrendered_run_closes_the_exported_surface_queue_for_current_and_later_requests() -> TestResult
+{
+    let window_surface = issued_surface_id(0)?;
+    let setup = runtime_setup(vec![window("window")]);
+    let exporter = setup.hosted.exported_surfaces();
+    let spec = lavashell_platform::ExportedSurfaceSpec {
+        width: std::num::NonZeroU32::MIN,
+        height: std::num::NonZeroU32::MIN,
+        format: lavashell_platform::ExportedFormat::Rgba8,
+        access: lavashell_platform::ExportedAccess::Cpu,
+        buffers: std::num::NonZeroU8::MIN,
+        allowed_modifiers: None,
+        guest_render_node: None,
+    };
+    let (reply_tx, reply_rx) = mpsc::channel();
+    let (events_tx, events_rx) = mpsc::channel();
+    assert_eq!(
+        exporter.send(lavashell_platform::ExportedSurfaceCommand::Create {
+            spec: spec.clone(),
+            events: lavashell_actor::Outlet::new(move |event| match events_tx.send(event) {
+                Ok(()) => Ok(()),
+                Err(mpsc::SendError(_)) => Err(lavashell_actor::Closed),
+            }),
+            reply: lavashell_actor::Outlet::new(move |outcome| match reply_tx.send(outcome) {
+                Ok(()) => Ok(()),
+                Err(mpsc::SendError(_)) => Err(lavashell_actor::Closed),
+            }),
+        }),
+        Ok(())
+    );
+    let run = run_scripted_on(None, host([]), Capability::ALL, setup, move |wire| {
+        wire.event(closed(window_surface))?;
+        wire.finish()
+    });
+    let requests = run.requests()?;
+    assert!(!requests.is_empty());
+    let first = reply_rx.recv()?;
+    assert!(matches!(
+        first,
+        Err(lavashell_platform::ExportedSurfaceRefusal::Unavailable)
+    ));
+    drop(events_rx);
+    let (later_reply_tx, later_reply_rx) = mpsc::channel();
+    let (later_events_tx, later_events_rx) = mpsc::channel();
+    assert_eq!(
+        exporter.send(lavashell_platform::ExportedSurfaceCommand::Create {
+            spec,
+            events: lavashell_actor::Outlet::new(move |event| match later_events_tx.send(event) {
+                Ok(()) => Ok(()),
+                Err(mpsc::SendError(_)) => Err(lavashell_actor::Closed),
+            }),
+            reply: lavashell_actor::Outlet::new(move |outcome| {
+                match later_reply_tx.send(outcome) {
+                    Ok(()) => Ok(()),
+                    Err(mpsc::SendError(_)) => Err(lavashell_actor::Closed),
+                }
+            }),
+        }),
+        Err(lavashell_platform::ExportedSurfaceQueueClosed)
+    );
+    drop((later_reply_rx, later_events_rx));
+    Ok(())
+}
+
 mod facts;
 mod layers;

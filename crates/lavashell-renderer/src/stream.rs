@@ -38,6 +38,10 @@ pub trait ProducedFrame {
 
     fn color(&self) -> ExternalColor;
 
+    fn generation(&self) -> Option<u64> {
+        None
+    }
+
     fn size(&self) -> PixelSize {
         let length = |range: Range<u32>| range.end.saturating_sub(range.start);
         let crop = self.crop();
@@ -162,8 +166,13 @@ impl<I> BoundImport<I> {
 impl<S: FrameSource> Stream<S> {
     #[must_use]
     pub fn new(source: S) -> Self {
+        Self::with_id(StreamId::default(), source)
+    }
+
+    #[must_use]
+    pub fn with_id(id: StreamId, source: S) -> Self {
         Self {
-            id: StreamId::default(),
+            id,
             source,
             latest: None,
         }
@@ -189,7 +198,9 @@ impl<S: FrameSource> Stream<S> {
     }
 
     fn next_image(&mut self, frame: &S::Frame) -> StreamImage {
-        let generation = self.latest.as_ref().map_or(1, |image| image.generation + 1);
+        let generation = frame
+            .generation()
+            .unwrap_or_else(|| self.latest.as_ref().map_or(1, |image| image.generation + 1));
         let image = StreamImage {
             stream: self.id.clone(),
             generation,

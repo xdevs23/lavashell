@@ -18,7 +18,7 @@ impl RendererImplementation<NativeDisplay> for NativeDisplayRenderer {
     ) -> ProbeOutcome<RegisteredBackend, RendererFailure> {
         match WaylandPresentation::new(display.clone()) {
             Ok(presentation) => ProbeOutcome::Ready(RegisteredBackend::new(
-                VulkanBackend::without_streams(presentation, Arc::clone(registered)),
+                VulkanBackend::with_exported_surfaces(presentation, Arc::clone(registered)),
                 |window| -> VulkanWindow { Arc::new(WaylandWindow::new(window)) },
             )),
             Err(

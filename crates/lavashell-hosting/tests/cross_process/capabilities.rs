@@ -58,7 +58,9 @@ fn is_red(pixels: &WorkingImage, x: u32, y: u32) -> bool {
 
 fn wake_observer(wakes: AppWakeSender) -> impl FnMut(HostedProcessReport<'_>) + 'static {
     move |report| match report {
-        HostedProcessReport::SceneArrived(_) | HostedProcessReport::AccessibilityArrived(_) => {
+        HostedProcessReport::SceneArrived(_)
+        | HostedProcessReport::AccessibilityArrived(_)
+        | HostedProcessReport::SurfaceUpdated(_) => {
             wakes.wake();
         }
         HostedProcessReport::Detached(_) => wakes.end(),
@@ -359,7 +361,7 @@ fn a_hosted_view_rebuilds_its_scene_when_moved_to_another_window() -> TestResult
 }
 
 #[test]
-fn the_host_refuses_a_surface_request_as_unsupported_format() -> TestResult {
+fn the_host_refuses_surface_requests_as_unavailable_without_dma_buf_support() -> TestResult {
     if running_as_child() {
         let socket = socket_from_stdin()?;
         let mut output = AttachedOutput::new(socket.try_clone()?);
@@ -370,45 +372,47 @@ fn the_host_refuses_a_surface_request_as_unsupported_format() -> TestResult {
         let agreed = hello.read_host_answer(GuestHello::CURRENT)?;
         let mut reader = SocketReader::<HostToGuest>::new(hello.into_frames(), agreed);
         let mut writer = SocketWriter::<GuestToHost>::new(FrameWriter::new(output), agreed);
-        let requested = SurfaceRequest {
-            surface: SurfaceId(7),
-            size: SurfaceSize {
-                width: NonZeroU32::MIN,
-                height: NonZeroU32::MIN,
-            },
-            pixels: SurfacePixels::Rgb {
-                format: RgbFormat::Rgba8,
-                alpha: SurfaceAlpha::Opaque,
-            },
-            primaries: Primaries::Srgb,
-            transfer: Transfer::Srgb,
-            access: SurfaceAccess::Cpu,
-            buffers: NonZeroU8::MIN,
-            refresh: RefreshConfig::Variable,
-        };
-        assert_eq!(
-            writer.write_message(GuestMessage::RequestSurface(requested), &[])?,
-            SendProgress::AllSent
-        );
-        let answer = loop {
-            let Some(attached) = reader.read()? else {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "host closed before answering RequestSurface",
-                )
-                .into());
+        for surface_id in [SurfaceId(7), SurfaceId(8)] {
+            let requested = SurfaceRequest {
+                surface: surface_id,
+                size: SurfaceSize {
+                    width: NonZeroU32::MIN,
+                    height: NonZeroU32::MIN,
+                },
+                pixels: SurfacePixels::Rgb {
+                    format: RgbFormat::Rgba8,
+                    alpha: SurfaceAlpha::Opaque,
+                },
+                primaries: Primaries::Srgb,
+                transfer: Transfer::Srgb,
+                access: SurfaceAccess::Cpu,
+                buffers: NonZeroU8::MIN,
+                refresh: RefreshConfig::Variable,
             };
-            if let HostMessage::Surface(answer) = attached.read {
-                break answer;
-            }
-        };
-        assert_eq!(
-            answer,
-            SurfaceAnswer {
-                surface: SurfaceId(7),
-                outcome: SurfaceOutcome::Refused(SurfaceRefusal::UnsupportedFormat),
-            }
-        );
+            assert_eq!(
+                writer.write_message(GuestMessage::RequestSurface(requested), &[])?,
+                SendProgress::AllSent
+            );
+            let answer = loop {
+                let Some(attached) = reader.read()? else {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "host closed before answering RequestSurface",
+                    )
+                    .into());
+                };
+                if let HostMessage::Surface(answer) = attached.read {
+                    break answer;
+                }
+            };
+            assert_eq!(
+                answer,
+                SurfaceAnswer {
+                    surface: surface_id,
+                    outcome: SurfaceOutcome::Refused(SurfaceRefusal::Unavailable),
+                }
+            );
+        }
         return Ok(());
     }
     let (guest, socket) = spawn_guest()?;

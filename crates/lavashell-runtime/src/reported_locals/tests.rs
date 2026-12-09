@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::hosted_views::HostedViews;
 use crate::locals_reader::LocalsReader;
 use crate::surface_records::SurfaceRecords;
 use crate::surface_records::test_error::SurfaceRecordsTestError;
 use crate::test_error::TestResult;
+use crate::test_host::closed_hosted_views;
 use crate::view_actor::ViewError;
 use lavashell_core::geometry::Size;
 use lavashell_core::local::{Local, LocalReport};
@@ -70,7 +70,7 @@ fn a_new_view_reads_the_overrides_in_place_of_the_reports_of_the_host() -> TestR
         reduced_transparency: Some(true),
         contrast: Some(ContrastPreference::More),
     };
-    let mut records = SurfaceRecords::new(&overrides, HostedViews::new());
+    let mut records = SurfaceRecords::new(&overrides, closed_hosted_views());
     report(
         &mut records,
         [
@@ -97,7 +97,7 @@ fn a_new_view_reads_the_overrides_in_place_of_the_reports_of_the_host() -> TestR
 
 #[test]
 fn an_override_wins_over_a_report_of_its_local_in_every_open_view() -> TestResult {
-    let mut records = SurfaceRecords::new(&overriding_motion(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&overriding_motion(), closed_hosted_views());
     let views = [
         open(&mut records, motion_and_contrast)?,
         open(&mut records, motion_and_contrast)?,
@@ -122,7 +122,7 @@ fn a_withdrawal_by_the_host_leaves_an_override_in_place() -> TestResult {
         motion: Some(MotionPreference::Reduced),
         ..PreferenceOverrides::default()
     };
-    let mut records = SurfaceRecords::new(&overrides, HostedViews::new());
+    let mut records = SurfaceRecords::new(&overrides, closed_hosted_views());
     let opened = open(&mut records, |ui| ui.local(&MOTION))?;
     report(&mut records, [LocalReport::withdrawn(&MOTION)]);
     assert_eq!(read(&mut records, &opened)?, MotionPreference::Reduced);
@@ -132,7 +132,7 @@ fn a_withdrawal_by_the_host_leaves_an_override_in_place() -> TestResult {
 #[test]
 fn a_later_report_of_a_local_replaces_the_earlier_one_and_a_withdrawal_counts_as_one() -> TestResult
 {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let opened = open(&mut records, |ui| ui.local(&COLOR_SCHEME))?;
     report(
         &mut records,
@@ -160,7 +160,7 @@ fn a_later_report_of_a_local_replaces_the_earlier_one_and_a_withdrawal_counts_as
 
 #[test]
 fn a_view_opened_after_a_report_reads_the_reported_value() -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let gestures = GestureThresholds {
         slop: 6.dp(),
         long_press: Duration::from_millis(400),
@@ -213,7 +213,7 @@ fn followed() -> (u32, u32) {
 #[test]
 fn a_derived_value_reruns_once_per_batch_that_reports_its_local_unless_it_is_overridden()
 -> TestResult {
-    let mut records = SurfaceRecords::new(&overriding_motion(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&overriding_motion(), closed_hosted_views());
     let opened = open(&mut records, |ui| {
         (ui.local(&FOLLOWS_MOTION), ui.local(&FOLLOWS_CONTRAST))
     })?;
@@ -245,7 +245,7 @@ fn a_derived_value_reruns_once_per_batch_that_reports_its_local_unless_it_is_ove
 
 #[test]
 fn a_reported_motion_leaves_the_contrast_as_it_was() -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let opened = open(&mut records, motion_and_contrast)?;
     report(
         &mut records,
@@ -262,7 +262,7 @@ fn a_reported_motion_leaves_the_contrast_as_it_was() -> TestResult {
 
 #[test]
 fn reports_reach_the_open_views_once_provided() -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let opened = open(&mut records, |ui| ui.local(&LAYOUT_DIRECTION))?;
     records.report_local(LocalReport::value(
         &LAYOUT_DIRECTION,
@@ -276,7 +276,7 @@ fn reports_reach_the_open_views_once_provided() -> TestResult {
 
 #[test]
 fn a_closed_surface_gets_no_reports() -> TestResult {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let opened = open(&mut records, |ui| ui.local(&KEY_REPEAT))?;
     assert!(
         records

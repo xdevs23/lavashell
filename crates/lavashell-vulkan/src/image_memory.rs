@@ -36,10 +36,17 @@ impl Sharing {
 /// # Safety
 /// For [`Sharing::Import`], the structure chained by `memory_chain` imports one live allocation of that handle type.
 /// `allocation` returns the size of that allocation and a memory type that the driver reports for it. For an image in
-/// an external format, `image_chain` chains the external format that the driver reports for the allocation. Every
-/// chained structure lives through the call that receives the chain.
+/// an external format, `image_chain` chains the external format that the driver reports for the allocation. When
+/// `tiling` returns a tiling other than `vk::ImageTiling::OPTIMAL`, the implementer has verified format, extent,
+/// usage, tiling and handle-type support on the physical device, and `image_chain` chains every tiling structure the
+/// specification requires (for `vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT`, a modifier list or explicit modifier
+/// layout). Every chained structure lives through the call that receives the chain.
 pub(crate) unsafe trait ImageMemory {
     fn sharing(&self) -> Sharing;
+
+    fn tiling(&self) -> vk::ImageTiling {
+        vk::ImageTiling::OPTIMAL
+    }
 
     fn required_extensions(&self) -> &'static [&'static CStr];
 

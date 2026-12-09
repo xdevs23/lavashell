@@ -157,6 +157,7 @@ pub(super) fn setup() -> RendererSetup {
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Enabled,
         cache_directory: None,
+        exported_surfaces: None,
     }
 }
 

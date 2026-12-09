@@ -12,6 +12,7 @@ mod buffer;
 mod converted_view;
 mod copy;
 mod descriptor;
+mod dma_buf;
 mod foreign_memory;
 mod host_readback;
 mod image_support;
@@ -32,6 +33,8 @@ const EXTERNAL: [&std::ffi::CStr; 2] = [
 enum TestError {
     #[error(transparent)]
     Vulkan(#[from] Error),
+    #[error(transparent)]
+    DmaBuf(#[from] DmaBufError),
     #[error(transparent)]
     SoleDevice(#[from] SoleDeviceError),
     #[error("the Vulkan driver cannot create a debug messenger")]

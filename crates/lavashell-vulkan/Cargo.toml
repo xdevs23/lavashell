@@ -23,6 +23,7 @@ log.workspace = true
 naga = { workspace = true, features = ["spv-out"] }
 rspirv.workspace = true
 raw-window-handle.workspace = true
+rustix = { workspace = true, features = ["fs"] }
 thiserror.workspace = true
 
 [dev-dependencies]

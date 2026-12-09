@@ -2014,6 +2014,7 @@
           "lavashell-renderer",
           "lavashell-store",
           "lavashell-test-fixtures",
+          "log",
           "raw-window-handle",
           "tempfile",
           "thiserror 2.0.21"
@@ -2277,6 +2278,8 @@
           "lavashell-enum-values",
           "lavashell-test-ash",
           "lavashell-vulkan",
+          "log",
+          "rustix",
           "thiserror 2.0.21"
         ]
       },
@@ -2315,6 +2318,7 @@
           "naga",
           "raw-window-handle",
           "rspirv",
+          "rustix",
           "thiserror 2.0.21"
         ]
       },

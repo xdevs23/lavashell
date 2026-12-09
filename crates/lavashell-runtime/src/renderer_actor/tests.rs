@@ -146,6 +146,7 @@ enum Taken {
     Detach(u64),
     Attach,
     Streams,
+    ServiceExportedSurfaces,
     Stop,
 }
 
@@ -167,6 +168,7 @@ impl Taken {
             }
             RendererInput::Surface(SurfaceAttachment::Attach(_)) => Self::Attach,
             RendererInput::Streams(_) => Self::Streams,
+            RendererInput::ServiceExportedSurfaces => Self::ServiceExportedSurfaces,
             RendererInput::Stop => Self::Stop,
         }
     }
@@ -807,5 +809,78 @@ fn a_frame_that_is_not_shown_leaves_the_committed_blur_region_at_the_last_shown_
         renderer.stop_and_wait(),
         JoinAttempt::Ended(Ok(()))
     ));
+    Ok(())
+}
+
+#[test]
+fn a_renderer_without_exported_surface_support_closes_the_queue_for_current_and_later_requests()
+-> TestResult {
+    let (exporter, queue) = lavashell_platform::ExportedSurfaces::channel();
+    let (reply_tx, reply_rx) = mpsc::channel();
+    let (events_tx, events_rx) = mpsc::channel();
+    let spec = lavashell_platform::ExportedSurfaceSpec {
+        width: std::num::NonZeroU32::MIN,
+        height: std::num::NonZeroU32::MIN,
+        format: lavashell_platform::ExportedFormat::Rgba8,
+        access: lavashell_platform::ExportedAccess::Cpu,
+        buffers: std::num::NonZeroU8::MIN,
+        allowed_modifiers: None,
+        guest_render_node: None,
+    };
+    let sent = exporter.send(lavashell_platform::ExportedSurfaceCommand::Create {
+        spec: spec.clone(),
+        events: Outlet::new(move |event| match events_tx.send(event) {
+            Ok(()) => Ok(()),
+            Err(mpsc::SendError(_)) => Err(Closed),
+        }),
+        reply: Outlet::new(move |outcome| match reply_tx.send(outcome) {
+            Ok(()) => Ok(()),
+            Err(mpsc::SendError(_)) => Err(Closed),
+        }),
+    });
+    assert_eq!(sent, Ok(()));
+    let (outputs, received) = mpsc::channel();
+    let observer = move |output: RendererOutput| match outputs.send(output) {
+        Ok(()) => Ok(()),
+        Err(mpsc::SendError(_)) => Err(Closed),
+    };
+    let setup = RendererSetup {
+        exported_surfaces: Some(queue),
+        ..renderer_setup()
+    };
+    let mut renderer: Renderer<NoControl, TestBackend> = Renderer::start(
+        &ActorHome::Threads,
+        TestBackend::default(),
+        setup,
+        Arc::new(SystemClock::start()),
+        Box::new(observer),
+    )?;
+    let first = reply_rx.recv()?;
+    assert!(matches!(
+        first,
+        Err(lavashell_platform::ExportedSurfaceRefusal::Unavailable)
+    ));
+    drop(events_rx);
+    let (later_reply_tx, later_reply_rx) = mpsc::channel();
+    let (later_events_tx, later_events_rx) = mpsc::channel();
+    let second = exporter.send(lavashell_platform::ExportedSurfaceCommand::Create {
+        spec,
+        events: Outlet::new(move |event| match later_events_tx.send(event) {
+            Ok(()) => Ok(()),
+            Err(mpsc::SendError(_)) => Err(Closed),
+        }),
+        reply: Outlet::new(move |outcome| match later_reply_tx.send(outcome) {
+            Ok(()) => Ok(()),
+            Err(mpsc::SendError(_)) => Err(Closed),
+        }),
+    });
+    assert_eq!(second, Err(lavashell_platform::ExportedSurfaceQueueClosed));
+    drop(later_reply_rx);
+    drop(later_events_rx);
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
+    drop(received);
     Ok(())
 }

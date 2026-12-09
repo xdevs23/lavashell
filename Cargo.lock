@@ -3397,13 +3397,32 @@ dependencies = [
 name = "lavashell-hosted-view"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "clap",
  "lavashell",
+ "lavashell-actor",
+ "lavashell-core",
+ "lavashell-draw",
+ "lavashell-draw-image",
+ "lavashell-draw-vulkan",
+ "lavashell-error-chain",
  "lavashell-example-copy-keys",
  "lavashell-example-support",
  "lavashell-hosting",
+ "lavashell-hosting-protocol",
+ "lavashell-ids",
  "lavashell-lucide",
+ "lavashell-platform",
  "lavashell-renderer",
+ "lavashell-renderer-vulkan",
+ "lavashell-runtime",
+ "lavashell-store",
+ "lavashell-test-draw-reference",
+ "lavashell-test-fixtures",
+ "lavashell-test-platform",
+ "lavashell-test-vulkan",
+ "lavashell-test-vulkan-readback",
+ "lavashell-vulkan",
  "rustix",
  "thiserror 2.0.21",
 ]
@@ -3658,6 +3677,7 @@ dependencies = [
  "lavashell-renderer",
  "lavashell-store",
  "lavashell-test-fixtures",
+ "log",
  "raw-window-handle",
  "tempfile",
  "thiserror 2.0.21",
@@ -4012,6 +4032,8 @@ dependencies = [
  "lavashell-enum-values",
  "lavashell-test-ash",
  "lavashell-vulkan",
+ "log",
+ "rustix",
  "thiserror 2.0.21",
 ]
 
@@ -4064,6 +4086,7 @@ dependencies = [
  "naga",
  "raw-window-handle",
  "rspirv",
+ "rustix",
  "thiserror 2.0.21",
 ]
 

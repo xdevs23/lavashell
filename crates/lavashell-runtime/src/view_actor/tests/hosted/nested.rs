@@ -14,7 +14,7 @@ struct Nested {
 
 impl Nested {
     fn composed() -> Result<Self, TestError> {
-        let hosted = HostedViews::new();
+        let hosted = crate::test_host::closed_hosted_views();
         let inner_typed = State::new(String::new());
         let typing = inner_typed.clone();
         let inner = hosted.create(move |ui| {

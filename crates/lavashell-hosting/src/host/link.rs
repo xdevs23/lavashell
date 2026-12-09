@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::accessibility_mirror::MirroredAccessibility;
 use super::arrival::Arrival;
-use super::connection::Connection;
 use super::connection::list_intake::ListIntake;
+use super::connection::{Connection, OutgoingHostMessage};
 use super::mirror::{MirrorFrameError, MirroredScene};
-use super::refresh::ScenePacing;
+use super::refresh::RefreshPacing;
+use super::surfaces::{HostedSurfaces, SurfaceArrival, SurfaceEventOutcome};
 use super::tickets::InputTickets;
 use super::viewport::guest_viewport;
 use super::{ConnectError, GuestDetached, HostedProcessReport};
@@ -21,8 +22,9 @@ use lavashell_core::view::{BubbleTicket, Cursor, GraftDelivery};
 use lavashell_error_chain::message_chain;
 use lavashell_hosting_protocol::{
     AccessibilityControl, AccessibilityHead, AccessibilityRevision, ForwardedInput, GuestViewport,
-    HostFacts, HostMessage, SceneRevision, TextInput,
+    HostFacts, HostMessage, RefreshSetting, RefreshTarget, SceneRevision, SurfaceId, TextInput,
 };
+use lavashell_platform::ExportedSurfaces;
 use lavashell_runtime::ProcessGuest;
 use std::cell::RefCell;
 use std::mem;
@@ -52,6 +54,7 @@ struct LinkState {
     arrivals: Receiver<Arrival>,
     tickets: InputTickets,
     scene: MirroredScene,
+    surfaces: HostedSurfaces,
     accessibility: MirroredAccessibility,
     sent_accessibility_active: bool,
     unhandled: Vec<BubbleTicket>,
@@ -61,15 +64,18 @@ struct LinkState {
     text_session_shown: bool,
     sent_viewport: Option<GuestViewport>,
     sent_facts: Option<HostFacts>,
-    pacing: ScenePacing,
+    pacing: RefreshPacing,
+    last_presentation: Duration,
 }
 
 impl GuestLink {
     pub(super) fn connect(
         socket: UnixStream,
+        exported_surfaces: ExportedSurfaces,
         observer: ReportObserver,
     ) -> Result<Self, ConnectError> {
         let (arriving, arrivals) = mailbox();
+        let surfaces = HostedSurfaces::new(exported_surfaces);
         let connection = Connection::start(socket, arriving)?;
         Ok(Self(Rc::new(Linked {
             state: RefCell::new(LinkState {
@@ -77,6 +83,7 @@ impl GuestLink {
                 arrivals,
                 tickets: InputTickets::default(),
                 scene: MirroredScene::default(),
+                surfaces,
                 accessibility: MirroredAccessibility::default(),
                 sent_accessibility_active: false,
                 unhandled: Vec::new(),
@@ -86,7 +93,8 @@ impl GuestLink {
                 text_session_shown: true,
                 sent_viewport: None,
                 sent_facts: None,
-                pacing: ScenePacing::default(),
+                pacing: RefreshPacing::for_scene(),
+                last_presentation: Duration::ZERO,
             }),
             attachment: State::new(Attachment::Attached),
             observer: RefCell::new(observer),
@@ -114,13 +122,14 @@ impl GuestLink {
                 tickets, unhandled, ..
             } = &mut *state;
             unhandled.extend(tickets.take_unsettled());
+            state.surfaces.clear();
             state.scene = MirroredScene::default();
             state.accessibility.clear();
             state.sent_accessibility_active = false;
             state.cursor = Cursor::default();
             state.text_session = None;
             state.text_session_shown = false;
-            state.pacing = ScenePacing::default();
+            state.pacing = RefreshPacing::for_scene();
             state.connection.take()
         };
         let Some(connection) = connection else {
@@ -135,10 +144,14 @@ impl GuestLink {
 
 impl LinkState {
     fn send(&self, message: HostMessage) {
+        self.send_outgoing(OutgoingHostMessage::Plain(message));
+    }
+
+    fn send_outgoing(&self, message: OutgoingHostMessage) {
         let Some(connection) = &self.connection else {
             return;
         };
-        if connection.send(message).is_err() {
+        if connection.send_outgoing(message).is_err() {
             log::debug!("dropped a message to the guest because the thread serving it ended");
         }
     }
@@ -184,7 +197,11 @@ impl LinkState {
 
     fn take(&mut self, arrival: Arrival) -> Result<Option<ArrivedReport>, GuestDetached> {
         match arrival {
-            Arrival::Scene(scene) => self.scene.apply(scene).map(ArrivedReport::Scene).map(Some),
+            Arrival::Scene(scene) => self
+                .scene
+                .apply(scene, &self.surfaces)
+                .map(ArrivedReport::Scene)
+                .map(Some),
             Arrival::Accessibility(accessibility) => self
                 .accessibility
                 .apply(accessibility, self.sent_accessibility_active)
@@ -204,11 +221,83 @@ impl LinkState {
                 self.text_session_shown = false;
                 Ok(None)
             }
-            Arrival::Refresh(refresh) => {
+            Arrival::Refresh(RefreshSetting {
+                target: RefreshTarget::Scene,
+                refresh,
+            }) => {
                 self.pacing.set_refresh(refresh);
                 Ok(None)
             }
+            Arrival::Refresh(RefreshSetting {
+                target: RefreshTarget::Surface(surface),
+                refresh,
+            }) => {
+                self.surfaces.set_refresh(surface, refresh)?;
+                Ok(None)
+            }
+            Arrival::Device(device) => {
+                self.surfaces.set_device(device);
+                Ok(None)
+            }
+            Arrival::RequestSurface(request) => {
+                if let Some(reply) = self.surfaces.request(request)? {
+                    self.send_outgoing(reply);
+                }
+                Ok(None)
+            }
+            Arrival::Present(present) => {
+                let surface = present.surface;
+                let outcome = self.surfaces.present(present, self.last_presentation)?;
+                if let Some(released) = outcome.released {
+                    self.send_outgoing(released);
+                }
+                if let Some(image) = outcome.shown {
+                    self.scene.update_surface(surface, &image);
+                    return Ok(Some(ArrivedReport::Surface(surface)));
+                }
+                Ok(None)
+            }
+            Arrival::RecolorSurface(recolor) => {
+                let surface = recolor.surface;
+                if let Some(image) = self.surfaces.recolor(recolor)? {
+                    self.scene.update_surface(surface, &image);
+                    return Ok(Some(ArrivedReport::Surface(surface)));
+                }
+                Ok(None)
+            }
+            Arrival::DestroySurface(surface) => {
+                self.surfaces.destroy(surface)?;
+                self.scene.clear_surface(surface);
+                Ok(Some(ArrivedReport::Surface(surface)))
+            }
             Arrival::Detached(cause) => Err(cause),
+        }
+    }
+
+    fn take_surface(&mut self, arrival: SurfaceArrival) -> Option<ArrivedReport> {
+        match arrival {
+            SurfaceArrival::Created {
+                surface,
+                create_id,
+                created,
+            } => {
+                if let Some(reply) = self.surfaces.finish_create(surface, create_id, created) {
+                    self.send_outgoing(reply);
+                }
+                None
+            }
+            SurfaceArrival::Event(event) => match self.surfaces.handle_event(event) {
+                SurfaceEventOutcome::None => None,
+                SurfaceEventOutcome::Send(outgoing) => {
+                    self.send_outgoing(outgoing);
+                    None
+                }
+                SurfaceEventOutcome::Lost { surface, outgoing } => {
+                    self.scene.clear_surface(surface);
+                    self.send_outgoing(outgoing);
+                    Some(ArrivedReport::Surface(surface))
+                }
+            },
         }
     }
 }
@@ -216,17 +305,21 @@ impl LinkState {
 enum ArrivedReport {
     Scene(SceneRevision),
     Accessibility(AccessibilityRevision),
+    Surface(SurfaceId),
 }
 
 impl ProcessGuest for GuestLink {
     fn wake_on_arrival(&self, wake: Outlet<()>) {
-        self.0.state.borrow().arrivals.on_arrival(move || {
+        let surface_wake = wake.clone();
+        let state = self.0.state.borrow();
+        state.arrivals.on_arrival(move || {
             if wake.push(()).is_err() {
                 log::debug!(
                     "cannot wake the host for a message from the guest because the host ended"
                 );
             }
         });
+        state.surfaces.wake_on_arrival(surface_wake);
     }
 
     fn deliver(&self, delivery: GraftDelivery) {
@@ -235,6 +328,22 @@ impl ProcessGuest for GuestLink {
     }
 
     fn receive(&self) -> Vec<BubbleTicket> {
+        let surface_arrivals = if let Ok(arrivals) = self.0.state.borrow().surfaces.take_arrived() {
+            arrivals
+        } else {
+            log::debug!("exported surface mailbox closed while receiving guest updates");
+            Vec::new()
+        };
+        for arrival in surface_arrivals {
+            if self.0.state.borrow().connection.is_none() {
+                break;
+            }
+            if let Some(ArrivedReport::Surface(surface)) =
+                self.0.state.borrow_mut().take_surface(arrival)
+            {
+                (self.0.observer.borrow_mut())(HostedProcessReport::SurfaceUpdated(surface));
+            }
+        }
         let arrived = self.0.state.borrow().arrivals.take_arrived();
         let arrivals = match arrived {
             Ok(arrivals) => arrivals,
@@ -254,6 +363,9 @@ impl ProcessGuest for GuestLink {
                         revision,
                     ));
                 }
+                Ok(Some(ArrivedReport::Surface(surface))) => {
+                    (self.0.observer.borrow_mut())(HostedProcessReport::SurfaceUpdated(surface));
+                }
                 Ok(None) => {}
                 Err(cause) => self.detach(&cause),
             }
@@ -267,10 +379,15 @@ impl ProcessGuest for GuestLink {
             || !state.cursor_shown
             || !state.text_session_shown
             || state.pacing.needs_frame(now)
+            || state.surfaces.needs_frame(now)
     }
 
     fn next_deadline(&self) -> Option<Duration> {
-        self.0.state.borrow().pacing.next_deadline()
+        let state = self.0.state.borrow();
+        match (state.pacing.next_deadline(), state.surfaces.next_deadline()) {
+            (Some(scene), Some(surface)) => Some(scene.min(surface)),
+            (scene, surface) => scene.or(surface),
+        }
     }
 
     fn frame_into(
@@ -282,7 +399,7 @@ impl ProcessGuest for GuestLink {
         let (framed, due_error) = {
             let mut state = self.0.state.borrow_mut();
             state.send_changed_viewport(viewport);
-            let due_error = match state.pacing.due_for_frame(timing) {
+            let mut due_error = match state.pacing.due_for_frame(timing) {
                 Ok(Some(due)) => {
                     state.send(HostMessage::FrameDue(due));
                     None
@@ -290,9 +407,39 @@ impl ProcessGuest for GuestLink {
                 Ok(None) => None,
                 Err(exhausted) => Some(GuestDetached::FrameSequencesExhausted(exhausted)),
             };
+            if due_error.is_none() {
+                match state.surfaces.due_for_frame(timing) {
+                    Ok(dues) => {
+                        for due in dues {
+                            state.send(HostMessage::FrameDue(due));
+                        }
+                    }
+                    Err(exhausted) => {
+                        due_error = Some(GuestDetached::FrameSequencesExhausted(exhausted));
+                    }
+                }
+            }
+            state.last_presentation = timing.presentation;
             state.cursor_shown = true;
             state.text_session_shown = true;
-            (state.scene.frame_into(sink), due_error)
+            let LinkState {
+                scene, surfaces, ..
+            } = &mut *state;
+            match surfaces.flush_due_presents(timing.presentation) {
+                Ok(updates) => {
+                    for (surface, image) in updates {
+                        scene.update_surface(surface, &image);
+                    }
+                }
+                Err(error) => {
+                    if due_error.is_none() {
+                        due_error = Some(error);
+                    }
+                }
+            }
+            scene.set_density(viewport.density, surfaces);
+            surfaces.mark_framed(|surface| scene.shows_surface(surface));
+            (scene.frame_into(sink), due_error)
         };
         if let Some(error) = due_error {
             self.detach(&error);
@@ -308,9 +455,12 @@ impl ProcessGuest for GuestLink {
     }
 
     fn presented(&self, at: Duration, refresh: Option<Duration>) {
-        let state = self.0.state.borrow();
-        let presented = ScenePacing::presented(at, refresh);
+        let mut state = self.0.state.borrow_mut();
+        let presented = RefreshPacing::presented(RefreshTarget::Scene, None, at, refresh);
         state.send(HostMessage::Presented(presented));
+        for message in state.surfaces.presented_messages(at, refresh) {
+            state.send(message);
+        }
     }
 
     fn cursor(&self) -> Cursor {

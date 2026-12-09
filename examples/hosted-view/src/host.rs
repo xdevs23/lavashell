@@ -59,9 +59,9 @@ pub fn run(arguments: &ExampleArguments, refresh: Option<RefreshConfig>) -> Resu
     let reporting = status.clone();
     let observer = move |report: HostedProcessReport<'_>| {
         let reported = match report {
-            HostedProcessReport::SceneArrived(_) | HostedProcessReport::AccessibilityArrived(_) => {
-                GuestStatus::Live
-            }
+            HostedProcessReport::SceneArrived(_)
+            | HostedProcessReport::AccessibilityArrived(_)
+            | HostedProcessReport::SurfaceUpdated(_) => GuestStatus::Live,
             HostedProcessReport::Detached(_) => GuestStatus::Lost,
         };
         if reporting.get() != reported {

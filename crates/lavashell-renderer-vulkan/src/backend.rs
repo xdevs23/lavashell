@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::vulkan::{HeadlessPresentation, PresentationBackend};
-use crate::{NoStreams, RendererState, RendererStreams, SceneSetup, StartError};
+use crate::{DmaBufStreams, NoStreams, RendererState, RendererStreams, SceneSetup, StartError};
 use lavashell_platform::{Backend, RendererBackend, RendererSetup, RendererStart, SurfaceControl};
 use lavashell_renderer::StreamBackend;
 use lavashell_store::Store;
 use lavashell_vulkan::Window;
 use std::sync::Arc;
 
-type StreamSetup<S> =
-    Box<dyn Fn(&<S as StreamBackend>::Gpu) -> Result<S, <S as StreamBackend>::Error> + Send>;
+type StreamSetup<S> = Box<
+    dyn Fn(&<S as StreamBackend>::Gpu, &RendererSetup) -> Result<S, <S as StreamBackend>::Error>
+        + Send,
+>;
 
 pub type VulkanWindow = Arc<dyn Window>;
 
@@ -24,6 +26,14 @@ impl<P, S: StreamBackend> VulkanBackend<P, S> {
         presentation: P,
         registered: Arc<Store>,
         streams: impl Fn(&S::Gpu) -> Result<S, S::Error> + Send + 'static,
+    ) -> Self {
+        Self::with_stream_setup(presentation, registered, move |gpu, _| streams(gpu))
+    }
+
+    fn with_stream_setup(
+        presentation: P,
+        registered: Arc<Store>,
+        streams: impl Fn(&S::Gpu, &RendererSetup) -> Result<S, S::Error> + Send + 'static,
     ) -> Self {
         Self {
             presentation,
@@ -45,6 +55,14 @@ impl<P, S: StreamBackend> VulkanBackend<P, S> {
 impl<P> VulkanBackend<P> {
     pub fn without_streams(presentation: P, registered: Arc<Store>) -> Self {
         Self::new(presentation, registered, |_| Ok(NoStreams::default()))
+    }
+}
+
+impl<P> VulkanBackend<P, DmaBufStreams> {
+    pub fn with_exported_surfaces(presentation: P, registered: Arc<Store>) -> Self {
+        Self::with_stream_setup(presentation, registered, |gpu, setup| {
+            Ok(DmaBufStreams::new(gpu, setup.exported_surfaces.clone()))
+        })
     }
 }
 
@@ -90,7 +108,7 @@ impl<C: SurfaceControl, P: PresentationBackend + Send + 'static, S: RendererStre
             setup,
             start,
             self.scene.as_ref(),
-            &self.streams,
+            |gpu| (self.streams)(gpu, setup),
         )
     }
 }

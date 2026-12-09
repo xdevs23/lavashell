@@ -15,13 +15,18 @@ fn frame_at(sequence: u64, ms: u64, refresh_ms: Option<u64>) -> FrameTime {
 
 #[test]
 fn variable_refresh_never_sends_frame_due_or_deadlines() -> Result<(), IdsExhausted> {
-    let mut pacing = ScenePacing::default();
+    let mut pacing = RefreshPacing::for_scene();
     assert!(!pacing.needs_frame(Duration::ZERO));
     assert_eq!(pacing.next_deadline(), None);
     assert_eq!(pacing.due_for_frame(frame_at(1, 16, Some(16)))?, None);
     assert_eq!(pacing.next_deadline(), None);
     assert_eq!(
-        ScenePacing::presented(Duration::from_millis(16), Some(Duration::from_millis(16))),
+        RefreshPacing::presented(
+            RefreshTarget::Scene,
+            None,
+            Duration::from_millis(16),
+            Some(Duration::from_millis(16)),
+        ),
         Presented {
             target: RefreshTarget::Scene,
             sequence: None,
@@ -34,7 +39,7 @@ fn variable_refresh_never_sends_frame_due_or_deadlines() -> Result<(), IdsExhaus
 
 #[test]
 fn fixed_display_targets_next_refresh_and_stops_when_variable() -> Result<(), IdsExhausted> {
-    let mut pacing = ScenePacing::default();
+    let mut pacing = RefreshPacing::for_scene();
     pacing.set_refresh(RefreshConfig::Fixed(FixedRate::Display));
     assert!(pacing.needs_frame(Duration::ZERO));
 
@@ -76,7 +81,7 @@ fn fixed_interval_nudges_only_when_due_and_targets_next_refresh() -> Result<(), 
             Some(duration) => Ok(duration),
             None => Err(()),
         });
-    let mut pacing = ScenePacing::default();
+    let mut pacing = RefreshPacing::for_scene();
     pacing.set_refresh(RefreshConfig::Fixed(FixedRate::Interval(INTERVAL)));
     assert!(pacing.needs_frame(Duration::ZERO));
 

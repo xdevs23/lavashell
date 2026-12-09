@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::hosted_views::HostedViews;
 use crate::surface_records::test_error::SurfaceRecordsTestError;
 use crate::test_error::TestResult;
+use crate::test_host::closed_hosted_views;
 use crate::view_actor::ViewError;
 use lavashell_core::FlagSet;
 use lavashell_core::geometry::{Point, Size};
@@ -539,7 +539,7 @@ fn the_filter_receives_each_pressed_key_and_passes_on_what_it_returns() -> TestR
 #[test]
 fn a_delivered_input_reaches_an_open_view_and_its_pointer_takes_the_cursor_of_the_view()
 -> Result<(), crate::surface_records::Error> {
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let view = View::new(lavashell_test_fixtures::facts(), |_| {});
     let surface = records.open(view, Size::new(10.dp(), 10.dp()), Density::ONE, None)?;
     let moved = by(MOUSE, surface, InputEvent::Move(at(1, 1)));
@@ -583,7 +583,7 @@ fn a_press_outside_any_window_region_reaches_the_view_as_a_press_a_context_reque
         });
         ui.spacer(10.dp(), 10.dp(), context.on_activate(|_| {}));
     });
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let surface = (records.open(view, Size::new(10.dp(), 10.dp()), Density::ONE, None))
         .map_err(ViewError::from)?;
     let viewport = (records.open_viewport(surface)).ok_or(SurfaceRecordsTestError::NotOpen)?;
@@ -643,7 +643,7 @@ fn a_primary_press_in_a_drag_region_starts_a_move_once_the_window_offers_the_mov
             )))
         )
     };
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
     let surface = records
         .open(view, size, Density::ONE, None)
         .map_err(ViewError::from)?;

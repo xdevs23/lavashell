@@ -44,6 +44,19 @@ pub struct MemoryBudgetSupport {
     device: vk::PhysicalDevice,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DrmRenderNode {
+    pub major: u32,
+    pub minor: u32,
+}
+
+impl DrmRenderNode {
+    #[must_use]
+    pub fn linux_device_id(self) -> u64 {
+        rustix::fs::makedev(self.major, self.minor)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct HeapBudget {
     pub heap: vk::MemoryHeap,
@@ -123,6 +136,28 @@ impl<'i> PhysicalDevice<'i> {
         let mut driver = vk::PhysicalDeviceDriverProperties::default();
         self.read_properties(&mut vk::PhysicalDeviceProperties2::default().push_next(&mut driver))?;
         Ok(driver.driver_id)
+    }
+
+    pub fn drm_render_node(&self) -> Result<Option<DrmRenderNode>, Error> {
+        if self.version() < vk::API_VERSION_1_1
+            || !self
+                .extensions()?
+                .contains(ash::ext::physical_device_drm::NAME)
+        {
+            return Ok(None);
+        }
+        let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
+        self.read_properties(&mut vk::PhysicalDeviceProperties2::default().push_next(&mut drm))?;
+        if drm.has_render != vk::TRUE {
+            return Ok(None);
+        }
+        let (Ok(major), Ok(minor)) = (
+            u32::try_from(drm.render_major),
+            u32::try_from(drm.render_minor),
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(DrmRenderNode { major, minor }))
     }
 
     fn read_properties(&self, properties: &mut vk::PhysicalDeviceProperties2) -> Result<(), Error> {

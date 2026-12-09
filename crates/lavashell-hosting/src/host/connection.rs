@@ -7,19 +7,72 @@ mod tests;
 
 use super::arrival::Arrival;
 use super::{ConnectError, GuestDetached};
-use crate::socket_poll::{SocketReadiness, poll_through_interrupts, socket_interest};
+use crate::socket_poll::{
+    FenceReadiness, SocketReadiness, fence_readiness, poll_through_interrupts, socket_interest,
+};
 use crate::wake::Wake;
 use handshake::{Handshake, HandshakeProgress};
-use lavashell_actor::{Closed, Receiver, Sender, mailbox};
-use lavashell_hosting_protocol::SendProgress;
-use lavashell_hosting_protocol::{AttachedInput, AttachedOutput, HostMessage};
+use lavashell_actor::{Closed, Merge, MergeEffect, Receiver, Sender, mailbox};
+use lavashell_hosting_protocol::{
+    AttachedInput, AttachedOutput, FormatModifier, HostMessage, HostMessageKey, MOST_BUFFER_PLANES,
+    MOST_HANDED_BUFFERS, NonEmptyList, PlaneLayout, SendProgress, SurfaceId,
+};
+use lavashell_platform::BufferIndex;
 use rustix::event::{PollFd, PollFlags};
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
+pub(super) struct HandedBufferFd {
+    pub(super) planes: NonEmptyList<PlaneLayout, MOST_BUFFER_PLANES>,
+    pub(super) fd: OwnedFd,
+}
+
+pub(super) enum OutgoingHostMessage {
+    Plain(HostMessage),
+    HandedBuffers {
+        surface: SurfaceId,
+        modifier: FormatModifier,
+        buffers: NonEmptyList<HandedBufferFd, MOST_HANDED_BUFFERS>,
+    },
+    Released {
+        surface: SurfaceId,
+        buffer: BufferIndex,
+        after: Option<OwnedFd>,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum OutgoingHostKey {
+    Plain(HostMessageKey),
+}
+
+impl Merge for OutgoingHostMessage {
+    type Key = OutgoingHostKey;
+
+    fn effect(&self) -> MergeEffect<OutgoingHostKey> {
+        match self {
+            Self::Plain(message) => match message.effect() {
+                MergeEffect::Appends => MergeEffect::Appends,
+                MergeEffect::Overwrites(key) => {
+                    MergeEffect::Overwrites(OutgoingHostKey::Plain(key))
+                }
+                MergeEffect::OverwritesAndFences { key, fenced } => {
+                    MergeEffect::OverwritesAndFences {
+                        key: OutgoingHostKey::Plain(key),
+                        fenced: OutgoingHostKey::Plain(fenced),
+                    }
+                }
+                MergeEffect::Fences(key) => MergeEffect::Fences(OutgoingHostKey::Plain(key)),
+            },
+            Self::HandedBuffers { .. } | Self::Released { .. } => MergeEffect::Appends,
+        }
+    }
+}
+
 pub(super) struct Connection {
-    outgoing: Option<Sender<HostMessage>>,
+    outgoing: Option<Sender<OutgoingHostMessage>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -53,7 +106,7 @@ impl Connection {
         })
     }
 
-    pub(super) fn send(&self, message: HostMessage) -> Result<(), Closed> {
+    pub(super) fn send_outgoing(&self, message: OutgoingHostMessage) -> Result<(), Closed> {
         (self.outgoing.as_ref()).ok_or(Closed)?.push(message)
     }
 }
@@ -72,7 +125,7 @@ impl Drop for Connection {
 struct Served {
     socket: UnixStream,
     wake: Arc<Wake>,
-    queued: Receiver<HostMessage>,
+    queued: Receiver<OutgoingHostMessage>,
     arrivals: Sender<Arrival>,
 }
 
@@ -85,6 +138,7 @@ enum Flow {
 struct Readiness {
     socket: SocketReadiness,
     woken: bool,
+    ready_fences: Vec<SurfaceId>,
 }
 
 impl Served {
@@ -101,7 +155,7 @@ impl Served {
 
     fn serve_until_failure(&self, mut handshake: Handshake) -> Result<(), GuestDetached> {
         let mut session = loop {
-            let ready = self.wait(SendProgress::AllSent)?;
+            let ready = self.wait(SendProgress::AllSent, &[])?;
             let queued = |message| {
                 handshake.queue(message);
                 Ok(())
@@ -120,9 +174,14 @@ impl Served {
             return Ok(());
         }
         loop {
-            let ready = self.wait(session.sending())?;
-            if ready.woken && self.take_queued(|message| session.write(&message))? == Flow::Stopped
+            let fences = session.pending_fences();
+            let ready = self.wait(session.sending(), &fences)?;
+            if session.finish_ready_fences(&ready.ready_fences, |arrival| self.arrive(arrival))
+                == Flow::Stopped
             {
+                return Ok(());
+            }
+            if ready.woken && self.take_queued(|message| session.write(message))? == Flow::Stopped {
                 return Ok(());
             }
             if ready.socket.writable() {
@@ -136,26 +195,40 @@ impl Served {
         }
     }
 
-    fn wait(&self, sending: SendProgress) -> Result<Readiness, GuestDetached> {
-        let mut watched = [
-            PollFd::new(&self.socket, socket_interest(sending)),
-            PollFd::new(&*self.wake, PollFlags::IN),
-        ];
+    fn wait(
+        &self,
+        sending: SendProgress,
+        fences: &[(SurfaceId, &OwnedFd)],
+    ) -> Result<Readiness, GuestDetached> {
+        let mut watched = Vec::with_capacity(2 + fences.len());
+        watched.push(PollFd::new(&self.socket, socket_interest(sending)));
+        watched.push(PollFd::new(&*self.wake, PollFlags::IN));
+        for &(_, fence) in fences {
+            watched.push(PollFd::new(fence, PollFlags::IN));
+        }
         poll_through_interrupts(&mut watched, None).map_err(GuestDetached::Wait)?;
-        let [socket, wake] = &watched;
-        let woken = wake.revents().contains(PollFlags::IN);
+        let socket = SocketReadiness::of(&watched[0]);
+        let woken = watched[1].revents().contains(PollFlags::IN);
         if woken {
             self.wake.clear().map_err(GuestDetached::Wait)?;
         }
+        let ready_fences = fences
+            .iter()
+            .zip(watched.iter().skip(2))
+            .filter_map(|(&(surface, _), polled)| {
+                (fence_readiness(polled.revents()) == FenceReadiness::Ready).then_some(surface)
+            })
+            .collect();
         Ok(Readiness {
-            socket: SocketReadiness::of(socket),
+            socket,
             woken,
+            ready_fences,
         })
     }
 
     fn take_queued(
         &self,
-        mut write: impl FnMut(HostMessage) -> Result<(), GuestDetached>,
+        mut write: impl FnMut(OutgoingHostMessage) -> Result<(), GuestDetached>,
     ) -> Result<Flow, GuestDetached> {
         loop {
             let Ok(queued) = self.queued.take_arrived() else {

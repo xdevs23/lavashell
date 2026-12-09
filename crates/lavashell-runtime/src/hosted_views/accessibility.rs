@@ -172,7 +172,7 @@ impl HostedViews {
     ) -> bool {
         let mut chain = vec![target];
         let mut current = target;
-        let mut remaining = self.0.borrow().live.len();
+        let mut remaining = self.registry.borrow().live.len();
         while let Some(hosted) = self.get(current) {
             match hosted.host.get() {
                 Some(Host::Surface(_)) | None => break,

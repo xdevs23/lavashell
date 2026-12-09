@@ -363,6 +363,7 @@ impl<M: TextMeasurer> GuestSession<M> {
             }
             HostMessage::Surface(_)
             | HostMessage::Released(_)
+            | HostMessage::SurfaceLost(_)
             | HostMessage::FrameDue(_)
             | HostMessage::Presented(_) => {
                 log::debug!("the hosted view ignores {message:?}");

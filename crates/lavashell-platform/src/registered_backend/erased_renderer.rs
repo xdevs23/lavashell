@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    Attach, CommitOutcome, Drawn, PresentFrame, Reattach, RendererBackend, StreamTask,
-    SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Attach, CommitOutcome, Drawn, ExportedSurfaceService, PresentFrame, Reattach, RendererBackend,
+    StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
@@ -99,6 +99,10 @@ where
         self.renderer.run_on_streams(Box::new(|_, painter| {
             task(&mut (), painter);
         }));
+    }
+
+    fn service_exported_surfaces(&mut self) -> ExportedSurfaceService {
+        self.renderer.service_exported_surfaces()
     }
 
     fn scene_deadline(&self) -> Option<Duration> {

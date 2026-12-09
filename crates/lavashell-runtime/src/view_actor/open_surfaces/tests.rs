@@ -16,7 +16,7 @@ fn committing_panel() -> Result<(OpenSurfaces, SurfaceId), TestError> {
     let mut surfaces = OpenSurfaces::new(
         &PreferenceOverrides::default(),
         &BTreeSet::new(),
-        HostedViews::new(),
+        crate::test_host::closed_hosted_views(),
     );
     let opening = Opening {
         shape: None,

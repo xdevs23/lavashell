@@ -41,6 +41,18 @@ pub enum GuestDetached {
     Rebuild(#[source] RebuildError),
     #[error("the guest uses surface {0:?}, which the host never handed out")]
     UnknownSurface(SurfaceId),
+    #[error("the guest requested surface {0:?}, which already exists")]
+    DuplicateSurface(SurfaceId),
+    #[error("the guest presented buffer {buffer} of surface {surface:?}, which is out of range")]
+    InvalidBuffer { surface: SurfaceId, buffer: u8 },
+    #[error(
+        "the guest presented buffer {buffer} of surface {surface:?} while the host still holds it"
+    )]
+    BufferInUse { surface: SurfaceId, buffer: u8 },
+    #[error("the guest recolored surface {0:?} with a color encoding incompatible with its format")]
+    IncompatibleColor(SurfaceId),
+    #[error("every surface generation number is used")]
+    SurfaceGenerationsExhausted(#[source] IdsExhausted),
     #[error("the guest sent a scene frame outside an open revision")]
     UnexpectedSceneFrame,
     #[error("the guest sent an accessibility frame outside an open revision")]

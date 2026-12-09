@@ -137,7 +137,9 @@ fn observe_guest(
     detaches: Detaches,
 ) -> impl FnMut(HostedProcessReport<'_>) + 'static {
     move |report| match report {
-        HostedProcessReport::SceneArrived(_) | HostedProcessReport::AccessibilityArrived(_) => {
+        HostedProcessReport::SceneArrived(_)
+        | HostedProcessReport::AccessibilityArrived(_)
+        | HostedProcessReport::SurfaceUpdated(_) => {
             wakes.wake();
         }
         HostedProcessReport::Detached(cause) => {

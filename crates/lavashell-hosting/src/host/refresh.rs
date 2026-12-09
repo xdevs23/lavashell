@@ -2,12 +2,13 @@
 use lavashell_core::frame::{FrameGrid, FrameTime};
 use lavashell_hosting_protocol::{
     FixedRate, FrameDue, FrameSequence, MonotonicInstant, NonZeroDuration, Presented,
-    RefreshConfig, RefreshTarget,
+    RefreshConfig, RefreshTarget, SurfaceId,
 };
 use lavashell_ids::{IdCounter, IdsExhausted};
 use std::time::Duration;
 
-pub(super) struct ScenePacing {
+pub(super) struct RefreshPacing {
+    target: RefreshTarget,
     config: RefreshConfig,
     grid: Option<FrameGrid>,
     next_due: Option<Duration>,
@@ -15,19 +16,26 @@ pub(super) struct ScenePacing {
     sequences: IdCounter,
 }
 
-impl Default for ScenePacing {
-    fn default() -> Self {
+impl RefreshPacing {
+    pub(super) fn for_scene() -> Self {
+        Self::new(RefreshTarget::Scene, RefreshConfig::Variable)
+    }
+
+    pub(super) fn for_surface(surface: SurfaceId, config: RefreshConfig) -> Self {
+        Self::new(RefreshTarget::Surface(surface), config)
+    }
+
+    fn new(target: RefreshTarget, config: RefreshConfig) -> Self {
         Self {
-            config: RefreshConfig::Variable,
+            target,
+            config,
             grid: None,
             next_due: None,
-            pending_nudge: false,
+            pending_nudge: matches!(config, RefreshConfig::Fixed(FixedRate::Interval(_))),
             sequences: IdCounter::default(),
         }
     }
-}
 
-impl ScenePacing {
     pub(super) fn set_refresh(&mut self, config: RefreshConfig) {
         if self.config == config {
             return;
@@ -75,7 +83,7 @@ impl ScenePacing {
                 self.next_due = None;
                 self.pending_nudge = false;
                 Ok(Some(FrameDue {
-                    target: RefreshTarget::Scene,
+                    target: self.target,
                     presentation: MonotonicInstant(target_presentation),
                     refresh: timing.refresh.and_then(NonZeroDuration::new),
                     sequence,
@@ -101,7 +109,7 @@ impl ScenePacing {
                 };
                 self.next_due = Some(grid.after(timing.presentation));
                 Ok(Some(FrameDue {
-                    target: RefreshTarget::Scene,
+                    target: self.target,
                     presentation: MonotonicInstant(target_presentation),
                     refresh: Some(interval),
                     sequence,
@@ -110,10 +118,15 @@ impl ScenePacing {
         }
     }
 
-    pub(super) fn presented(at: Duration, refresh: Option<Duration>) -> Presented {
+    pub(super) fn presented(
+        target: RefreshTarget,
+        sequence: Option<FrameSequence>,
+        at: Duration,
+        refresh: Option<Duration>,
+    ) -> Presented {
         Presented {
-            target: RefreshTarget::Scene,
-            sequence: None,
+            target,
+            sequence,
             at: MonotonicInstant(at),
             refresh: refresh.and_then(NonZeroDuration::new),
         }

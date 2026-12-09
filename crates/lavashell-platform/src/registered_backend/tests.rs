@@ -235,6 +235,7 @@ fn started() -> Result<RegisteredRenderer, RendererFailure> {
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Enabled,
         cache_directory: None,
+        exported_surfaces: None,
     };
     RegisteredBackend::new(ControlsOnlyBackend, |window| window)
         .start(&setup, RendererStart::Initial)
@@ -528,6 +529,7 @@ fn a_registered_surface_backend_preserves_custom_surfaces_across_reattachment()
         damage: DamageMode::Tracked,
         packet_caching: PacketCaching::Enabled,
         cache_directory: None,
+        exported_surfaces: None,
     };
     let backend = RegisteredSurfaceBackend::<DirectControl, CanvasSurface>::new(
         DirectBackend,

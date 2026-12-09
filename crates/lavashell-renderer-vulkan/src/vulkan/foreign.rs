@@ -13,8 +13,9 @@ use lavashell_enum_values::FlagSet;
 use lavashell_error_chain::message_chain;
 use lavashell_renderer::{Sampling, StreamRejection};
 use lavashell_vulkan::{
-    BoundExternalImage, Commands, Device, DeviceFeature, ExtensionSet, ExternalSampler,
-    ExternalSampling, ForeignMemory, Image, ImageView, ImportableForeign, Recorded, ResidentImage,
+    BoundExternalImage, Commands, DMA_BUF_EXTENSIONS, Device, DeviceFeature, ExtensionSet,
+    ExternalSampler, ExternalSampling, ForeignMemory, Image, ImageView, ImportableForeign,
+    Recorded, ResidentImage,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -128,17 +129,46 @@ impl VulkanRenderer {
         (device.require(&FOREIGN_IMPORT_EXTENSIONS))
             .and_then(|()| device.require(M::EXTENSIONS))
             .map_err(Error::ForeignExtensions)?;
-        Ok(ForeignImporter {
-            device: device.clone(),
-            samplers: RefCell::default(),
-            in_flight: Vec::new(),
-            idle_commands: Vec::new(),
-            retired: ReleaseQueue::default(),
-        })
+        Ok(ForeignImporter::new(device.clone()))
+    }
+
+    pub fn dma_buf_importer(&self) -> Result<ForeignImporter, Error> {
+        let device = &self.device;
+        (device.require(&FOREIGN_IMPORT_EXTENSIONS))
+            .and_then(|()| device.require(&DMA_BUF_EXTENSIONS))
+            .map_err(Error::ForeignExtensions)?;
+        Ok(ForeignImporter::new(device.clone()))
     }
 }
 
 impl ForeignImporter {
+    fn new(device: Arc<Device>) -> Self {
+        Self {
+            device,
+            samplers: RefCell::default(),
+            in_flight: Vec::new(),
+            idle_commands: Vec::new(),
+            retired: ReleaseQueue::default(),
+        }
+    }
+
+    pub fn adopt_resident(
+        &self,
+        resident: ResidentImage,
+        sampling: ExternalSampling,
+    ) -> Result<ForeignImport, Error> {
+        let external_sampler = self.sampler(sampling)?;
+        let view = external_sampler
+            .view(resident.image())
+            .map_err(|error| Error::SampleForeign(error.into()))?;
+        Ok(ForeignImport {
+            alpha: SampledAlpha::Channel,
+            resident: Arc::new(resident),
+            view,
+            sampler: external_sampler,
+            retired: self.retired.create_handle(),
+        })
+    }
     #[must_use]
     pub fn device(&self) -> &Arc<Device> {
         &self.device

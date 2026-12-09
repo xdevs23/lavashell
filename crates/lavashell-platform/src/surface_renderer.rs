@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Attach, CommitOutcome, FrameOutcome, PresentFrame, StreamTask, SurfaceControl};
+use crate::{
+    Attach, CommitOutcome, ExportedSurfaceService, FrameOutcome, PresentFrame, StreamTask,
+    SurfaceControl,
+};
 use lavashell_core::frame::{GpuFrameTime, RenderStats};
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::output::OutputInfo;
@@ -36,6 +39,10 @@ pub trait SurfaceRenderer<C: SurfaceControl, Surface, Streams> {
     ) -> Result<(), Self::Error>;
 
     fn run_on_streams(&mut self, task: StreamTask<Streams>);
+
+    fn service_exported_surfaces(&mut self) -> ExportedSurfaceService {
+        ExportedSurfaceService::Unsupported
+    }
 
     fn scene_deadline(&self) -> Option<Duration>;
 

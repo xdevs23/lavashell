@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    Attach, Backend, CommitOutcome, Drawn, FrameOutcome, PresentFrame, Reattach, RendererBackend,
-    RendererSetup, RendererStart, StreamTask, SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Attach, Backend, CommitOutcome, Drawn, ExportedSurfaceService, FrameOutcome, PresentFrame,
+    Reattach, RendererBackend, RendererSetup, RendererStart, StreamTask, SurfaceContents,
+    SurfaceControl, SurfaceRenderer,
 };
 use erased_renderer::ErasedRenderer;
 use lavashell_core::frame::{FrameTime, ThreadCpuClockError};
@@ -160,6 +161,10 @@ impl<C: SurfaceControl, S> SurfaceRenderer<C, S, ()> for RegisteredSurfaceRender
 
     fn run_on_streams(&mut self, task: StreamTask<()>) {
         self.renderer.run_on_streams(task);
+    }
+
+    fn service_exported_surfaces(&mut self) -> ExportedSurfaceService {
+        self.renderer.service_exported_surfaces()
     }
 
     fn scene_deadline(&self) -> Option<Duration> {

@@ -2,9 +2,9 @@
 use super::*;
 use crate::clipboard::ClipboardTransfers;
 use crate::clipboard::tests::{move_bytes, receive_request, set_request};
-use crate::hosted_views::HostedViews;
 use crate::surface_records::SurfaceRecords;
 use crate::test_error::{TestError, TestResult};
+use crate::test_host::closed_hosted_views;
 use crate::test_host::{FIELD_VIEWPORT, FieldView, field_id, field_view, focus_field};
 use crate::view_actions::ActionQueue;
 use crate::watches::Watches;
@@ -46,7 +46,8 @@ impl Editor {
             });
             assert_eq!(outcome, Ok(ActionOutcome::Performed));
         }
-        let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
+        let mut records =
+            SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
         let surface = records.open(view, FIELD_VIEWPORT.size, FIELD_VIEWPORT.density, None)?;
         let watches = Watches::default();
         let actions = ActionQueue::new(&watches);
@@ -180,7 +181,7 @@ fn paste_without_an_edited_field_is_not_a_clipboard_shortcut() -> TestResult {
     );
     transfers.submit(&SurfaceRecords::new(
         &PreferenceOverrides::default(),
-        HostedViews::new(),
+        closed_hosted_views(),
     ));
     assert!(transfers.take_requests().is_empty());
     Ok(())

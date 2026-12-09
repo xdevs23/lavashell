@@ -119,7 +119,7 @@ struct Hosting {
 
 impl Hosting {
     fn composed() -> Result<Self, TestError> {
-        let hosted = HostedViews::new();
+        let hosted = crate::test_host::closed_hosted_views();
         let guest_typed = State::new(String::new());
         let guest = hosted.create(guest_field(&guest_typed))?;
         let host = Host::grafting(Some(guest));
@@ -350,7 +350,7 @@ fn a_window_restarted_after_its_hosted_view_drops_builds_without_another_restart
 
 #[test]
 fn a_hosted_view_created_while_its_host_composes_shows_in_the_first_frame() -> TestResult {
-    let hosted = HostedViews::new();
+    let hosted = crate::test_host::closed_hosted_views();
     let (creating, created) = (hosted.clone(), Rc::new(RefCell::new(None)));
     let kept = Rc::clone(&created);
     let typed = State::new(String::new());
@@ -375,7 +375,7 @@ fn a_hosted_view_created_while_its_host_composes_shows_in_the_first_frame() -> T
 
 #[test]
 fn the_animation_deadline_of_a_hosted_view_schedules_frames_of_its_window() -> TestResult {
-    let hosted = HostedViews::new();
+    let hosted = crate::test_host::closed_hosted_views();
     let fade = Duration::from_millis(200);
     let guest = hosted.create(move |ui| {
         let fading = Modifier::new()
@@ -519,7 +519,7 @@ fn process_guest_deadlines_and_presentations_reach_the_guest() -> TestResult {
         deadline: Some(deadline),
         presented: RefCell::new(Vec::new()),
     }));
-    let hosted = HostedViews::new();
+    let hosted = crate::test_host::closed_hosted_views();
     let guest = hosted.create_for_process(guest_impl.clone())?;
     let host = Host::grafting(Some(guest));
     let mut views = start_hosting(hosted, vec![host.window("host")])?;
