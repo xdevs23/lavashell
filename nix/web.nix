@@ -33,6 +33,7 @@ let
     "lavashell-lucide"
     "lavashell-keyboard"
     "lavashell-runtime"
+    "lavashell-web-host"
   ];
   webCrates = [
     "lavashell-webgpu"

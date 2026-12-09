@@ -4036,6 +4036,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-web-host"
+version = "0.1.0"
+dependencies = [
+ "accesskit 0.25.1",
+ "accesskit_consumer",
+ "lavashell-core",
+ "lavashell-enum-values",
+ "lavashell-ids",
+ "lavashell-platform",
+ "lavashell-test-fixtures",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lavashell-webgpu"
 version = "0.1.0"
 dependencies = [

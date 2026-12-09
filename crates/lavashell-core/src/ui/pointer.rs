@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::geometry::{Axis, Point, Size};
 use crate::view::InputTime;
+use lavashell_enum_values::enum_with_values;
 use std::cell::RefCell;
 use std::hash::Hash;
 use std::rc::Rc;
@@ -25,12 +26,16 @@ pub enum PointerKind {
     Pen,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PointerButton {
-    Primary,
-    Secondary,
-    Tertiary,
-    Other,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum PointerButton {
+        Primary,
+        Secondary,
+        Tertiary,
+        Other,
+    }
+
+    pub const ALL;
 }
 
 impl PointerKind {

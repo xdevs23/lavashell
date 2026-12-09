@@ -51,6 +51,7 @@ members = [
     "crates/lavashell-wayland",
     "crates/lavashell-aosp",
     "crates/lavashell-aosp-host",
+    "crates/lavashell-web-host",
     "crates/lavashell",
     "crates/lavashell-bevy",
     "crates/lavashell-lucide",
@@ -163,6 +164,7 @@ lavashell-runtime = { path = "crates/lavashell-runtime" }
 lavashell-wayland = { path = "crates/lavashell-wayland" }
 lavashell-aosp = { path = "crates/lavashell-aosp" }
 lavashell-aosp-host = { path = "crates/lavashell-aosp-host" }
+lavashell-web-host = { path = "crates/lavashell-web-host" }
 lavashell = { path = "crates/lavashell" }
 lavashell-lucide = { path = "crates/lavashell-lucide" }
 lavashell-lucide-generator = { path = "crates/lavashell-lucide-generator" }
