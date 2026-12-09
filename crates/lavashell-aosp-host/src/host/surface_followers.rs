@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 use super::AospReports;
+use super::accessible_tree::ScreenAccessibility;
 use super::edited_field::EditedField;
 use super::screen_keyboard::ScreenKeyboard;
 use crate::native_api::NativeApi;
@@ -21,6 +22,7 @@ pub(super) trait SurfaceFollower {
 pub(super) struct SurfaceFollowers {
     pub(super) keyboard: ScreenKeyboard,
     pub(super) field: EditedField,
+    pub(super) accessibility: ScreenAccessibility,
 }
 
 impl SurfaceFollowers {
@@ -28,6 +30,7 @@ impl SurfaceFollowers {
         Self {
             keyboard: ScreenKeyboard::new(output),
             field: EditedField::default(),
+            accessibility: ScreenAccessibility::default(),
         }
     }
 }
@@ -36,5 +39,6 @@ impl SurfaceFollower for SurfaceFollowers {
     fn follow<P: NativeApi>(&mut self, change: ShownChange, reports: &AospReports<P>) {
         self.keyboard.follow(change, reports);
         self.field.follow(change, reports);
+        self.accessibility.follow(change, reports);
     }
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+pub(crate) mod accessible_tree;
 pub(crate) mod added_screens;
 pub(crate) mod arrivals;
 mod clip_transfers;
@@ -340,6 +341,7 @@ impl<P: NativeApi> HostState<P> {
             PlatformRequest::DragTarget(request) => {
                 Ok(self.drags.execute_target(request, reports)?)
             }
+            PlatformRequest::Accessibility(request) => self.screens.change_accessibility(request),
             unsupported => Err(AospError::Unsupported(Box::new(unsupported))),
         }
     }

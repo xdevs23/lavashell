@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::accessible_tree::AccessibilityMessage;
 use super::edited_field::FieldMessage;
 use super::host_window::HostWindow;
 use super::shown_pointer_icon::PointerIconListener;
@@ -24,6 +25,7 @@ pub(crate) enum ScreenMessage<P: NativeApi> {
     PointerIconListener(PointerIconListener),
     InputFocus(bool),
     Field(FieldMessage),
+    Accessibility(AccessibilityMessage),
 }
 
 pub struct HostScreen<P: NativeApi> {

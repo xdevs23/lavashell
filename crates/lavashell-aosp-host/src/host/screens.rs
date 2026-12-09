@@ -10,8 +10,8 @@ use lavashell_core::frame::FrameDemand;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::Cursor;
 use lavashell_platform::{
-    CreateRefusal, OutputId, PlatformEvent, PointerDevice, SurfaceRequest, SurfaceSpec,
-    TextInputRequest,
+    AccessibilityRequest, CreateRefusal, OutputId, PlatformEvent, PointerDevice, SurfaceRequest,
+    SurfaceSpec, TextInputRequest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc;
@@ -132,6 +132,20 @@ impl<P: NativeApi> Screens<P> {
             Addressed::Open(screen) => Some(screen),
             Addressed::Refused => None,
         })
+    }
+
+    pub(super) fn change_accessibility(
+        &mut self,
+        request: AccessibilityRequest,
+    ) -> Result<(), AospError> {
+        let surface = match &request {
+            AccessibilityRequest::Publish { surface, .. }
+            | AccessibilityRequest::SetWindowFocus { surface, .. } => *surface,
+        };
+        match self.find_addressed(surface)? {
+            Addressed::Open(screen) => screen.change_accessibility(request),
+            Addressed::Refused => Ok(()),
+        }
     }
 
     pub(super) fn show_cursor(&mut self, mouse: PointerDevice, cursor: Cursor) {

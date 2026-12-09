@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod accessibility;
 mod animator_scale;
 mod buffer_importer;
 mod buffer_sampling;
@@ -32,6 +33,11 @@ mod text_input;
 mod theme_fonts;
 mod window_rect;
 
+pub use accessibility::{
+    AccessibilityEventSink, AccessibleAction, AccessibleActionKind, AccessibleActionOutcome,
+    AccessibleChange, AccessibleNode, AccessibleState, AccessibleView, FocusKind, LiveRegion,
+    NodeClass, RangeValue,
+};
 pub use animator_scale::{AnimatorScaleReading, UnusableDurationScale};
 pub use buffer_sizes::{BufferSizes, BufferSizesError};
 pub use clip::{ClipOffer, ClipReader, ClipText, StreamCopy};

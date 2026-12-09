@@ -38,10 +38,10 @@ use lavashell_core::view::{Cursor, TouchSample};
 use lavashell_core::window::{Edges, WindowCapabilities, WindowState};
 use lavashell_ids::IdsExhausted;
 use lavashell_platform::{
-    CreateRefusal, DeviceEvent, InputRequest, OutputEvent, OutputId, PlatformEvent, PlatformLinks,
-    PlatformRequest, PointerDevice, Reports, Role, StreamTask, SurfaceAppearance,
-    SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest, SurfaceSpec, TimingEvent,
-    WatchEvent, WatchRequest, WindowPlacement, WindowRole,
+    AccessibilityEvent, CreateRefusal, DeviceEvent, InputRequest, OutputEvent, OutputId,
+    PlatformEvent, PlatformLinks, PlatformRequest, PointerDevice, Reports, Role, StreamTask,
+    SurfaceAppearance, SurfaceAttachment, SurfaceControl, SurfaceEvent, SurfaceRequest,
+    SurfaceSpec, TimingEvent, WatchEvent, WatchRequest, WindowPlacement, WindowRole,
 };
 use lavashell_test_fixtures::{
     FrameFailure, ReportReading, Reported, input_time_at_millis, issued_surface_id, read_report,
@@ -52,6 +52,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+mod accessibility;
 mod display_frames;
 pub(super) mod drags;
 mod first_frames;
@@ -104,6 +105,7 @@ enum Sent {
     Local(LocalKey),
     Device(DeviceEvent),
     Watch(WatchEvent),
+    Accessibility(AccessibilityEvent),
     WatchesEnded,
     DisplayReady(SurfaceId),
     TimedBy(SurfaceId, FrameTimer),
@@ -175,6 +177,7 @@ fn reports_sent_to(sender: &Sender<Sent>, kept: &KeptReports) -> AospReports {
             PlatformEvent::Local(report) => kept.keep(report),
             PlatformEvent::Device(event) => Sent::Device(event),
             PlatformEvent::Watch(event) => Sent::Watch(event),
+            PlatformEvent::Accessibility(event) => Sent::Accessibility(event),
             _ => Sent::Unexpected,
         }),
         scheduler: sender.outlet(|event: TimingEvent| match event {

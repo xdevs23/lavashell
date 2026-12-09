@@ -39,6 +39,10 @@ pub enum AospError {
     NumberTouchSeat(#[source] IdsExhausted),
     #[error("the host numbered a touch seat beyond the range of touch ids")]
     TouchSeatBeyondTouchIds(#[source] TryFromIntError),
+    #[error("the host cannot number another accessible view")]
+    NumberAccessibleView(#[source] IdsExhausted),
+    #[error("the host numbered an accessible view beyond the range of virtual view ids")]
+    AccessibleViewBeyondViewIds(#[source] TryFromIntError),
     #[error(
         "the app created a second window on the screen {0:?} before it destroyed the first window there"
     )]

@@ -2925,6 +2925,8 @@ dependencies = [
 name = "lavashell-aosp-host"
 version = "0.1.0"
 dependencies = [
+ "accesskit 0.25.1",
+ "accesskit_consumer",
  "ash",
  "icu_locale_core",
  "inventory",

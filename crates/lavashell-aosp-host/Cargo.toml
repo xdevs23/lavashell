@@ -13,6 +13,8 @@ workspace = true
 doctest = false
 
 [dependencies]
+accesskit.workspace = true
+accesskit_consumer.workspace = true
 icu_locale_core.workspace = true
 inventory.workspace = true
 lavashell-actor.workspace = true

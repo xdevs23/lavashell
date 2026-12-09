@@ -1415,6 +1415,8 @@
         "name": "lavashell-aosp-host",
         "version": "0.1.0",
         "dependencies": [
+          "accesskit",
+          "accesskit_consumer",
           "ash",
           "icu_locale_core",
           "inventory",
@@ -3726,7 +3728,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "6c90a4c3d6aba106e728d27020275fbf31d1733d7753444f4345b5000c472a9a"
+      "registry": "7444ac8ea16a8e0dd46f801f19b065c6fe7808952a9f7ed1a8c19352cad40fa8"
     }
   }
 }

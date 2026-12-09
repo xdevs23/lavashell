@@ -2,6 +2,7 @@
 use super::host_surface::drags::DragReport;
 use super::simulated::Error;
 use crate::BufferSizesError;
+use crate::accessibility::AccessibleView;
 use crate::host::pipes::{DrainError, PipeError};
 use crate::host::{AospError, AospHostError, RunEnded};
 use crate::native_window::WindowSizeStatus;
@@ -14,7 +15,7 @@ use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::units::NumberError;
 use lavashell_draw::DrawError;
 use lavashell_ids::IdsExhausted;
-use lavashell_platform::{ClipboardEvent, DragReceiveRefusal};
+use lavashell_platform::{AccessibilityEvent, ClipboardEvent, DragReceiveRefusal};
 use lavashell_renderer::{FramePlanError, Latch};
 use lavashell_renderer_vulkan::Error as RendererError;
 use lavashell_store::SelectionError;
@@ -142,4 +143,10 @@ pub(crate) enum TestError {
     DescriptorNumber(#[source] TryFromIntError),
     #[error("cannot change the limit of open file descriptors of a test")]
     LimitDescriptors(#[source] rustix::io::Errno),
+    #[error("the host does not describe the accessible view {0:?} of a test")]
+    NoAccessibleNode(AccessibleView),
+    #[error("the host view of a test lists the accessible children {0:?}")]
+    AccessibleChildren(Vec<AccessibleView>),
+    #[error("the host reported the unexpected accessibility event {0:?}")]
+    UnexpectedAccessibilityEvent(AccessibilityEvent),
 }

@@ -23,8 +23,8 @@ use lavashell_core::prelude::{PixelSize, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::window::{Edges, WindowState};
 use lavashell_platform::{
-    CreateRefusal, InputSerial, OutputEvent, OutputId, PlatformEvent, PointerDevice, Role,
-    SurfaceAttachment, SurfaceEvent, SurfaceSpec, TimingEvent,
+    AccessibilityRequest, CreateRefusal, InputSerial, OutputEvent, OutputId, PlatformEvent,
+    PointerDevice, Role, SurfaceAttachment, SurfaceEvent, SurfaceSpec, TimingEvent,
 };
 use std::collections::BTreeSet;
 use std::sync::mpsc;
@@ -144,6 +144,16 @@ impl<P: NativeApi> ServedScreen<P> {
         message: ScreenMessage<P>,
         reports: &AospReports<P>,
     ) -> Result<(), AospError> {
+        let handled = self.handle_message(message, reports);
+        self.activate_accessibility(reports);
+        handled
+    }
+
+    fn handle_message(
+        &mut self,
+        message: ScreenMessage<P>,
+        reports: &AospReports<P>,
+    ) -> Result<(), AospError> {
         match message {
             ScreenMessage::SurfaceCreated(window) => self.created(window, reports),
             ScreenMessage::SurfaceChanged => self.changed(reports),
@@ -171,6 +181,9 @@ impl<P: NativeApi> ServedScreen<P> {
                 self.followers.field.handle(message, shown, reports);
                 Ok(())
             }
+            ScreenMessage::Accessibility(message) => {
+                self.followers.accessibility.handle(message, reports)
+            }
         }
     }
 
@@ -195,6 +208,7 @@ impl<P: NativeApi> ServedScreen<P> {
             demand: None,
         };
         self.show(reports)?;
+        self.activate_accessibility(reports);
         Ok(Created::On(self.output))
     }
 
@@ -346,6 +360,18 @@ impl<P: NativeApi> ServedScreen<P> {
     ) {
         let shown = self.input_target();
         (self.followers.field).change_session(surface, session, shown, reports);
+    }
+
+    pub(super) fn change_accessibility(
+        &mut self,
+        request: AccessibilityRequest,
+    ) -> Result<(), AospError> {
+        self.followers.accessibility.execute(request)
+    }
+
+    fn activate_accessibility(&mut self, reports: &AospReports<P>) {
+        let configured = self.input_target();
+        (self.followers.accessibility).activate_configured(configured, reports);
     }
 
     pub(super) fn show_pointer_icon(&mut self, icon: SystemPointerIcon) {
