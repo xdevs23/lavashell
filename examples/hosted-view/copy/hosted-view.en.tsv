@@ -1,0 +1,5 @@
+title	Lavashell / Hosted view
+guest_heading	Remote counter
+starting	Starting guest process {process}
+showing	Connected to guest process {process}
+lost	Disconnected from guest process {process}

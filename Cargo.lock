@@ -3389,6 +3389,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-hosted-view"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "lavashell",
+ "lavashell-example-copy-keys",
+ "lavashell-example-support",
+ "lavashell-hosting",
+ "lavashell-lucide",
+ "lavashell-renderer",
+ "rustix",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lavashell-hosting"
 version = "0.1.0"
 dependencies = [

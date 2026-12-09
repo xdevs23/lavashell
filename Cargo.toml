@@ -74,6 +74,7 @@ members = [
     "examples/interactions",
     "examples/keyboard",
     "examples/title-bar",
+    "examples/hosted-view",
     "tools/wayland-input",
     "tools/aosp-round-trip",
     "tools/surface-stream-round-trip",
@@ -189,6 +190,7 @@ lavashell-materials-example = { path = "examples/materials" }
 lavashell-interactions = { path = "examples/interactions" }
 lavashell-on-screen-keyboard = { path = "examples/keyboard" }
 lavashell-title-bar = { path = "examples/title-bar" }
+lavashell-hosted-view = { path = "examples/hosted-view" }
 lavashell-wayland-input = { path = "tools/wayland-input" }
 lavashell-aosp-round-trip = { path = "tools/aosp-round-trip" }
 lavashell-surface-stream-round-trip = { path = "tools/surface-stream-round-trip" }
