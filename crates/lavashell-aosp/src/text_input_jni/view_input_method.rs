@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{TextInputBindingError, offset_of, offsets_of};
-use crate::host_jni::{object_of, static_int_of};
+use crate::host_jni::{location_on_screen, object_of, static_int_of};
 use crate::java_object_error::CONTEXT;
 use crate::ui_thread::{UiThread, UiThreadError};
 use jni::objects::JObject;
@@ -24,7 +24,6 @@ const MATRIX: &JNIStr = jni_str!("android/graphics/Matrix");
 
 const NO_COMPOSITION: jint = -1;
 const NO_FLAGS: jint = 0;
-const SCREEN_AXES: usize = 2;
 
 pub struct ViewInputMethod {
     ui_thread: UiThread,
@@ -409,17 +408,7 @@ fn screen_matrix_of<'local>(
     env: &mut Env<'local>,
     view: &JObject<'_>,
 ) -> Result<JObject<'local>, CallFailure> {
-    let location = env.new_int_array(SCREEN_AXES)?;
-    (env.call_method(
-        view,
-        jni_str!("getLocationOnScreen"),
-        jni_sig!("([I)V"),
-        &[JValue::Object(&location)],
-    ))
-    .and_then(JValueOwned::v)?;
-    let mut on_screen = [0; SCREEN_AXES];
-    location.get_region(env, 0, &mut on_screen)?;
-    let [x, y] = on_screen;
+    let [x, y] = location_on_screen(env, view)?;
     let matrix = env.new_object(MATRIX, jni_sig!("()V"), &[])?;
     (env.call_method(
         &matrix,

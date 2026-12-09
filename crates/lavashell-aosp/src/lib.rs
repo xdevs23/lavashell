@@ -2,6 +2,7 @@
 
 #![cfg(target_os = "android")]
 
+mod accessibility_jni;
 mod aosp;
 mod clip_jni;
 mod clip_stream_jni;
@@ -22,6 +23,10 @@ mod text_input_jni;
 mod theme_fonts_jni;
 mod ui_thread;
 
+pub use accessibility_jni::{
+    AccessibilityBindingError, ViewAccessibilityEvents, ViewAccessibilityEventsError,
+    accessible_action_of, accessible_view_of, focus_kind_of, new_accessibility_node_info,
+};
 pub use aosp::{Aosp, AospSetup, register_drawn_fonts};
 pub use clipboard_jni::SystemClipboard;
 pub use drag_jni::{DragEventError, ViewDrags, ViewDragsError, drag_input_of};
@@ -33,6 +38,11 @@ pub use host::{
 pub use host_jni::{animation_speed_of, cache_directory_of, configuration_of, display_of};
 pub use java_object_error::JavaObjectError;
 pub use key_event_jni::{KeyEventError, key_input_of};
+pub use lavashell_aosp_host::{
+    AccessibilityEventSink, AccessibleAction, AccessibleActionKind, AccessibleActionOutcome,
+    AccessibleChange, AccessibleNode, AccessibleState, AccessibleView, FocusKind, LiveRegion,
+    NodeClass, RangeValue,
+};
 pub use lavashell_aosp_host::{
     AnchoredSelection, ComposingText, CursorAnchor, CursorUpdates, EditedText, EditorAction,
     EditorSettings, ImeEdit, InitialText, InputClass, InputConnectionId, InputFlag, InputFlags,

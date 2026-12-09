@@ -20,8 +20,9 @@ use lavashell_core::units::{Dp, Px, RefreshRate, Sp};
 use std::path::PathBuf;
 
 const REFERENCES_PER_LOCALE: usize = 2;
+const SCREEN_AXES: usize = 2;
 const TYPED_VALUE: &JNIStr = jni_str!("android/util/TypedValue");
-const VIEW: &JNIStr = jni_str!("android/view/View");
+pub(crate) const VIEW: &JNIStr = jni_str!("android/view/View");
 const VIEW_CONFIGURATION: &JNIStr = jni_str!("android/view/ViewConfiguration");
 const GLOBAL_SETTINGS: &JNIStr = jni_str!("android/provider/Settings$Global");
 const VALUE_ANIMATOR: &JNIStr = jni_str!("android/animation/ValueAnimator");
@@ -203,6 +204,23 @@ pub(crate) fn object_of<'local>(
     signature: MethodSignature<'_, '_>,
 ) -> jni::errors::Result<JObject<'local>> {
     env.call_method(object, method, signature, &[])?.l()
+}
+
+pub(crate) fn location_on_screen(
+    env: &mut Env<'_>,
+    view: &JObject<'_>,
+) -> jni::errors::Result<[jint; SCREEN_AXES]> {
+    let location = env.new_int_array(SCREEN_AXES)?;
+    (env.call_method(
+        view,
+        jni_str!("getLocationOnScreen"),
+        jni_sig!("([I)V"),
+        &[JValue::Object(&location)],
+    ))
+    .and_then(JValueOwned::v)?;
+    let mut on_screen = [0; SCREEN_AXES];
+    location.get_region(env, 0, &mut on_screen)?;
+    Ok(on_screen)
 }
 
 pub(crate) fn int_of(

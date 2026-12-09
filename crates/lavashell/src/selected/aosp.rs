@@ -6,6 +6,13 @@ use lavashell_runtime::App;
 use std::path::PathBuf;
 
 pub use lavashell_aosp::{
+    AccessibilityBindingError, AccessibilityEventSink, AccessibleAction, AccessibleActionKind,
+    AccessibleActionOutcome, AccessibleChange, AccessibleNode, AccessibleState, AccessibleView,
+    FocusKind, LiveRegion, NodeClass, RangeValue, ViewAccessibilityEvents,
+    ViewAccessibilityEventsError, accessible_action_of, accessible_view_of, focus_kind_of,
+    new_accessibility_node_info,
+};
+pub use lavashell_aosp::{
     AnchoredSelection, ComposingText, CursorAnchor, CursorUpdates, EditedText, EditorAction,
     EditorSettings, ImeEdit, InitialText, InputClass, InputConnectionId, InputFlag, InputFlags,
     InputMethodControl, NumberFlag, NumberFlags, NumberVariation, TextInputBindingError, TextSlice,
