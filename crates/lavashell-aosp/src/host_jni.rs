@@ -213,7 +213,7 @@ pub(crate) fn int_of(
     (env.call_method(object, method, jni_sig!("()I"), &[])).and_then(JValueOwned::i)
 }
 
-fn float_of(
+pub(crate) fn float_of(
     env: &mut Env<'_>,
     object: &JObject<'_>,
     method: &JNIStr,

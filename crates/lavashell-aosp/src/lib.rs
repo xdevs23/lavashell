@@ -7,6 +7,7 @@ mod clip_jni;
 mod clip_stream_jni;
 mod clipboard_jni;
 mod display_frames;
+mod drag_jni;
 mod hardware_buffer;
 mod host;
 mod host_jni;
@@ -23,6 +24,7 @@ mod ui_thread;
 
 pub use aosp::{Aosp, AospSetup, register_drawn_fonts};
 pub use clipboard_jni::SystemClipboard;
+pub use drag_jni::{DragEventError, ViewDrags, ViewDragsError, drag_input_of};
 pub use hardware_buffer::{HardwareBufferMemory, PropertiesError};
 pub use host::{
     AospHost, AospStreams, Error, FrameTimeline, HostLink, HostScreen, NativeWindow, SurfaceStream,
@@ -46,6 +48,9 @@ pub use lavashell_aosp_host::{
 };
 pub use lavashell_aosp_host::{
     ClipOffer, ClipReader, ClipSet, ClipText, ClipboardAccess, PipeError, StreamCopy,
+};
+pub use lavashell_aosp_host::{
+    DragControl, DragHandling, DragInput, DragStartId, DragStartOutcome,
 };
 pub use motion_jni::{MalformedMotion, motion_event_of};
 pub use pointer_icon_jni::pointer_icon_of;
