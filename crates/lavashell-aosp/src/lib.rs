@@ -17,6 +17,7 @@ mod ndk_api;
 mod pointer_icon_jni;
 mod presentation;
 mod surface_jni;
+mod text_input_jni;
 mod theme_fonts_jni;
 mod ui_thread;
 
@@ -31,6 +32,12 @@ pub use host_jni::{animation_speed_of, cache_directory_of, configuration_of, dis
 pub use java_object_error::JavaObjectError;
 pub use key_event_jni::{KeyEventError, key_input_of};
 pub use lavashell_aosp_host::{
+    AnchoredSelection, ComposingText, CursorAnchor, CursorUpdates, EditedText, EditorAction,
+    EditorSettings, ImeEdit, InitialText, InputClass, InputConnectionId, InputFlag, InputFlags,
+    InputMethodControl, NumberFlag, NumberFlags, NumberVariation, TextSlice, TextVariation,
+    WindowRect,
+};
+pub use lavashell_aosp_host::{
     AospError, AospHostError, BufferSizes, BufferSizesError, DisplayFramesError, DrawnFamily,
     HistoricalPositions, HostConfiguration, HostDisplay, KeyInput, KeyPhase, LayoutSize,
     MotionEvent, PixelPosition, PresentationTiming, RunEnded, StreamFormat, SystemPointerIcon,
@@ -44,4 +51,11 @@ pub use motion_jni::{MalformedMotion, motion_event_of};
 pub use pointer_icon_jni::pointer_icon_of;
 pub use presentation::AospPresentation;
 pub use surface_jni::{surface_of_window, window_of_surface};
+pub use text_input_jni::{
+    TextInputBindingError, ViewInputMethod, ViewInputMethodError, begin_batch_edit, caps_mode_of,
+    commit_text_of, cursor_updates_of, delete_surrounding_in_code_points_of, delete_surrounding_of,
+    editor_action_of, end_batch_edit, extracted_text_object_of, fill_editor_info,
+    finish_composing_text, set_composing_region_of, set_composing_text_of, set_selection_of,
+    surrounding_text_object_of,
+};
 pub use ui_thread::{UiThread, UiThreadError};

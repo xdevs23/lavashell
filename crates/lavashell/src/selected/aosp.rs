@@ -6,6 +6,16 @@ use lavashell_runtime::App;
 use std::path::PathBuf;
 
 pub use lavashell_aosp::{
+    AnchoredSelection, ComposingText, CursorAnchor, CursorUpdates, EditedText, EditorAction,
+    EditorSettings, ImeEdit, InitialText, InputClass, InputConnectionId, InputFlag, InputFlags,
+    InputMethodControl, NumberFlag, NumberFlags, NumberVariation, TextInputBindingError, TextSlice,
+    TextVariation, ViewInputMethod, ViewInputMethodError, WindowRect, begin_batch_edit,
+    caps_mode_of, commit_text_of, cursor_updates_of, delete_surrounding_in_code_points_of,
+    delete_surrounding_of, editor_action_of, end_batch_edit, extracted_text_object_of,
+    fill_editor_info, finish_composing_text, set_composing_region_of, set_composing_text_of,
+    set_selection_of, surrounding_text_object_of,
+};
+pub use lavashell_aosp::{
     AospHost, AospHostError, DrawnFamily, FrameTimeline, HistoricalPositions, HostConfiguration,
     HostDisplay, HostLink, HostScreen, JavaObjectError, LayoutSize, MalformedMotion, MotionEvent,
     NativeWindow, PixelPosition, PresentationTiming, RunEnded, SystemPointerIcon, ThemedFamilies,
