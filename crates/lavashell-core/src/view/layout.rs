@@ -291,11 +291,13 @@ impl<'a, T: TextMeasurer> Measuring<'a, T> {
             | ModifierElement::MaterialGroup { .. }
             | ModifierElement::Island(_)
             | ModifierElement::Opacity(_)
+            | ModifierElement::Rotation(_)
             | ModifierElement::Offset(_)
             | ModifierElement::Position(_)
             | ModifierElement::ShownWhen(_)
             | ModifierElement::AnimatedOffset(_)
             | ModifierElement::AnimatedOpacity(_)
+            | ModifierElement::AnimatedRotation(_)
             | ModifierElement::AnimatedBackground(_)
             | ModifierElement::FollowScroll { .. }
             | ModifierElement::Invalid { .. } => self.measure(index, step + 1, c),

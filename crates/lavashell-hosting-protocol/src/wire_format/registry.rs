@@ -504,6 +504,7 @@ wire_enums! {
         0 => Affine,
         1 => Clamp,
         2 => Presence,
+        3 => Rotate,
     }
     "UnionMember" for lavashell_core::shape::UnionMember {
         0 => Rounded,

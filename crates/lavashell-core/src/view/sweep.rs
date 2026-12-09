@@ -31,7 +31,9 @@ impl Sweep {
                         high: first.max(last),
                     })
                 }
-                TransformMotion::Affine(_) | TransformMotion::Presence { .. } => None,
+                TransformMotion::Affine(_)
+                | TransformMotion::Presence { .. }
+                | TransformMotion::Rotate { .. } => None,
             },
         }
     }

@@ -6,6 +6,8 @@ mod tests;
 mod text;
 
 use super::component::index_of;
+use super::moving::Moving;
+use super::output::GroupId;
 use super::paint::graft::grafted_namespace;
 use super::{GraftNode, HitClip, View};
 use crate::accessibility::{AccessibilityTree, Semantics};
@@ -27,41 +29,123 @@ pub(super) struct AccessibilityExport {
     pub metadata: BTreeMap<NodeId, Semantics>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
+struct GroupedClip {
+    rect: Rect,
+    group: Option<GroupId>,
+}
+
+#[derive(Clone, Default)]
 pub(super) struct SemanticGeometry {
     pub bounds: Rect,
-    pub visible: Option<Rect>,
+    visible_in_group: Option<Rect>,
+    outer_clips: Option<Box<[GroupedClip]>>,
     pub content: Rect,
     pub scale: Scale,
+    pub group: Option<GroupId>,
 }
 
 impl SemanticGeometry {
-    pub fn new(bounds: Rect, content: Rect, scale: Scale, clips: &[HitClip]) -> Self {
+    pub fn new(
+        bounds: Rect,
+        content: Rect,
+        scale: Scale,
+        clips: &[HitClip],
+        group: Option<GroupId>,
+    ) -> Self {
+        let visible_in_group = clips
+            .iter()
+            .filter(|clip| clip.group == group)
+            .try_fold(bounds, |visible, clip| {
+                visible.intersection(clip.shape.rect())
+            });
+        let outer_clips = visible_in_group.and_then(|_| {
+            collect_outer_clips(clips.iter().filter(|clip| clip.group != group).map(|clip| {
+                GroupedClip {
+                    rect: clip.shape.rect(),
+                    group: clip.group,
+                }
+            }))
+        });
         Self {
             bounds,
-            visible: clipped(Some(bounds), clips),
+            visible_in_group,
+            outer_clips,
             content,
             scale,
+            group,
         }
     }
 
-    pub fn placed(self, by: Transform, clips: &[HitClip]) -> Self {
+    pub fn placed(&self, by: Transform, outer_clips: &[HitClip], around: Option<GroupId>) -> Self {
+        let group = self.group.or(around);
+        let visible_in_group =
+            self.visible_in_group
+                .map(|rect| by.rect(rect))
+                .and_then(|visible| {
+                    outer_clips
+                        .iter()
+                        .filter(|clip| clip.group == group)
+                        .try_fold(visible, |visible, clip| {
+                            visible.intersection(clip.shape.rect())
+                        })
+                });
+        let clips = visible_in_group.and_then(|_| {
+            let outer = outer_clips
+                .iter()
+                .filter(|clip| clip.group != group)
+                .map(|clip| GroupedClip {
+                    rect: clip.shape.rect(),
+                    group: clip.group,
+                });
+            let inner = self
+                .outer_clips
+                .iter()
+                .flat_map(|clips| clips.iter())
+                .map(|clip| GroupedClip {
+                    rect: by.rect(clip.rect),
+                    group: clip.group.or(around),
+                });
+            collect_outer_clips(outer.chain(inner))
+        });
         Self {
             bounds: by.rect(self.bounds),
-            visible: clipped(self.visible.map(|visible| by.rect(visible)), clips),
+            visible_in_group,
+            outer_clips: clips,
             content: by.rect(self.content),
             scale: Scale {
                 x: self.scale.x * by.scale.x,
                 y: self.scale.y * by.scale.y,
             },
+            group,
         }
+    }
+
+    pub fn shown_bounds(&self, moving: &Moving) -> Rect {
+        moving.shown(self.group, self.bounds)
+    }
+
+    pub fn shown_content(&self, moving: &Moving) -> Rect {
+        moving.shown(self.group, self.content)
+    }
+
+    pub fn visible_bounds(&self, moving: &Moving) -> Option<Rect> {
+        let shown = moving.shown(self.group, self.visible_in_group?);
+        let Some(clips) = &self.outer_clips else {
+            return Some(shown);
+        };
+        clips.iter().try_fold(shown, |visible, clip| {
+            visible.intersection(moving.shown(clip.group, clip.rect))
+        })
     }
 }
 
-fn clipped(visible: Option<Rect>, clips: &[HitClip]) -> Option<Rect> {
-    (clips.iter()).fold(visible, |visible, clip| {
-        visible?.intersection(clip.shape.rect())
-    })
+fn collect_outer_clips(mut clips: impl Iterator<Item = GroupedClip>) -> Option<Box<[GroupedClip]>> {
+    let first = clips.next()?;
+    let mut collected = Vec::with_capacity(clips.size_hint().0 + 1);
+    collected.push(first);
+    collected.extend(clips);
+    Some(collected.into_boxed_slice())
 }
 
 impl View {

@@ -2,10 +2,11 @@
 use super::test_changes::{fill, square, white_fill};
 use super::*;
 use crate::animation::{MotionSpec, Playing, Program, Timing, Vector};
-use crate::geometry::{Axis, PixelSize};
+use crate::geometry::{Axis, PixelSize, Point};
 use crate::image::{Image, ImageFit, StreamId, StreamImage};
+use crate::scene::Affine;
 use crate::test_error::{TestError, TestResult};
-use crate::units::{Dp, DpExt, NonNegativeDp};
+use crate::units::{Dp, DpExt, NonNegativeDp, Radians};
 use std::time::Duration;
 
 fn read<T: serde::de::DeserializeOwned>(
@@ -95,6 +96,31 @@ fn changes_read_back_one_at_a_time_as_the_same_changes() -> TestResult {
     assert_eq!(
         packet.commands(),
         &Arc::<[DrawCommand]>::from([white_fill(square())])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_rotate_motion_reads_back_with_the_same_angle_and_pivot() -> TestResult {
+    let program = Program::target(
+        Vector::try_new([0.0])?,
+        Vector::try_new([std::f64::consts::TAU])?,
+        Vector::try_new([0.0])?,
+        MotionSpec::Instant,
+        0.01,
+    )?;
+    let timing = Timing::from_start(Duration::from_millis(100));
+    let pivot = Point::new(16.dp(), 24.dp());
+    let rotate = TransformMotion::Rotate {
+        angle: Playing::new(Radians::TAU, program, timing)?,
+        pivot,
+    };
+    let slot = Slot::Motion(Box::new(rotate));
+    let decoded: Slot<Affine> = read(&slot)?;
+    assert!(decoded == slot);
+    assert_eq!(
+        decoded.at(Duration::from_millis(100)),
+        Affine::rotate_about(pivot, Radians::TAU)
     );
     Ok(())
 }

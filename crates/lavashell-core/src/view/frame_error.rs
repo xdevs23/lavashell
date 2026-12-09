@@ -121,6 +121,7 @@ fn invalid_modifier(node: &NodeName, value: ModifierValue) -> String {
         ModifierValue::Opacity => {
             format!("the opacity of {node} is not a finite number from zero to one")
         }
+        ModifierValue::Rotation => format!("the rotation of {node} is not a finite number"),
     }
 }
 

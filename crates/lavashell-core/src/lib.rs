@@ -124,9 +124,9 @@ pub mod prelude {
         TransformInput, Ui,
     };
     pub use crate::units::{
-        Density, Dp, DpExt, DpPerSecond, Em, EmExt, Finite, FiniteDp, Fraction, NonNegative,
-        NonNegativeDp, NumberError, Pct, PctExt, Positive, PositiveDp, Px, PxExt, ScaleFactor, Sp,
-        SpExt, Vh, VhExt, Vw, VwExt,
+        Density, Dp, DpExt, DpPerSecond, Em, EmExt, Finite, FiniteDp, FiniteRadians, Fraction,
+        NonNegative, NonNegativeDp, NumberError, Pct, PctExt, Positive, PositiveDp, Px, PxExt,
+        Radians, RadiansExt, ScaleFactor, Sp, SpExt, Vh, VhExt, Vw, VwExt,
     };
     pub use crate::view::{
         BoundsMotion, Cursor, InputEvent, InputTime, Presence, PresenceParts, Proposal,

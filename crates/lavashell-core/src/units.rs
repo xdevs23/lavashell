@@ -5,12 +5,14 @@ mod checked;
 mod encoding;
 mod finite;
 mod positive;
+mod radians;
 mod refresh_rate;
 mod speed;
 
-pub use checked::{FiniteDp, Fraction, NonNegative, NonNegativeDp, NumberError};
+pub use checked::{FiniteDp, FiniteRadians, Fraction, NonNegative, NonNegativeDp, NumberError};
 pub use finite::Finite;
 pub use positive::{Positive, PositiveDp};
+pub use radians::{Radians, RadiansExt};
 pub use refresh_rate::RefreshRate;
 pub use speed::DpPerSecond;
 

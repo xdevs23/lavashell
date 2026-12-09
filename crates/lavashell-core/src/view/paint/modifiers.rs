@@ -10,7 +10,7 @@ use crate::scene::{Affine, Brush, DrawCommand, Transform};
 use crate::scroll::ScrollState;
 use crate::shape::{Corners, Radius, RoundedRect};
 use crate::ui::{ModifierElement, NodeId};
-use crate::units::{Dp, Fraction};
+use crate::units::{Dp, FiniteRadians, Fraction, Radians};
 use crate::view::output::{GroupId, Scope};
 use crate::view::transition::{AnimatedVisual, GroupStep};
 use crate::view::{HitClip, View};
@@ -119,13 +119,21 @@ impl<'a> ModifierPainter<'a> {
         let rect = self.input.surfaces.rect(laid_out);
         match &self.view.nodes[self.index].modifier[step] {
             ModifierElement::AnimatedOffset(animation) => {
-                self.animated_offset(&animation.clone(), step);
+                let animation = animation.clone();
+                self.animated_offset(&animation, step);
             }
             ModifierElement::FollowScroll { scroll, travel } => {
-                self.follow_scroll(&scroll.clone(), *travel, step);
+                let (scroll, travel) = (scroll.clone(), *travel);
+                self.follow_scroll(&scroll, travel, step);
             }
             ModifierElement::AnimatedOpacity(animation) => {
-                self.animated_opacity(&animation.clone(), step);
+                let animation = animation.clone();
+                self.animated_opacity(&animation, step);
+            }
+            ModifierElement::Rotation(angle) => self.rotation(*angle, rect, step),
+            ModifierElement::AnimatedRotation(animation) => {
+                let animation = animation.clone();
+                self.animated_rotation(&animation, rect, step);
             }
             ModifierElement::Material(material) => {
                 let material = (self.animated(|v| v.steps.present.material, step))
@@ -181,16 +189,7 @@ impl<'a> ModifierPainter<'a> {
                 self.draw(DrawCommand::Backdrop { shape, effect });
             }
             ModifierElement::Shadow { shadow, corners } => {
-                let shape = RoundedRect::new(rect, *corners).into();
-                let command = DrawCommand::Shadow {
-                    shape,
-                    shadow: *shadow,
-                };
-                if shadow.inset {
-                    self.unwind.push(command);
-                } else {
-                    self.draw(command);
-                }
+                self.shadow(*shadow, *corners, rect);
             }
             ModifierElement::Outline {
                 stroke,
@@ -216,6 +215,16 @@ impl<'a> ModifierPainter<'a> {
         }
     }
 
+    fn shadow(&mut self, shadow: crate::effects::Shadow, corners: Corners, rect: Rect) {
+        let shape = RoundedRect::new(rect, corners).into();
+        let command = DrawCommand::Shadow { shape, shadow };
+        if shadow.inset {
+            self.unwind.push(command);
+        } else {
+            self.draw(command);
+        }
+    }
+
     fn shader_fill(&mut self, fill: ShaderFill, corners: Corners, rect: Rect) {
         let shape = RoundedRect::new(rect, corners);
         self.draw(DrawCommand::ShaderFill { shape, fill });
@@ -226,6 +235,24 @@ impl<'a> ModifierPainter<'a> {
         self.open_group(step, Slot::Value(Affine::IDENTITY), opacity);
     }
 
+    fn rotation(&mut self, angle: FiniteRadians, rect: Rect, step: usize) {
+        let transform = Slot::Value(rotation_transform(rect.center(), angle.get()));
+        self.open_unapplied_group(step, transform, Slot::Value(1.0));
+    }
+
+    fn animated_rotation(&mut self, animation: &Animation<Radians>, rect: Rect, step: usize) {
+        let pivot = rect.center();
+        let slot = Playback::InSlot.slot(
+            animation,
+            |angle| rotation_transform(pivot, *angle),
+            |playing| TransformMotion::Rotate {
+                angle: playing.clone(),
+                pivot,
+            },
+        );
+        self.open_unapplied_group(step, slot, Slot::Value(1.0));
+    }
+
     fn open_group(&mut self, step: usize, transform: Slot<Affine>, opacity: Slot<f64>) {
         let group = GroupId::Animated {
             node: self.id,
@@ -233,6 +260,18 @@ impl<'a> ModifierPainter<'a> {
         };
         let outer = self.painted.transform;
         let open = self.view.open_group(group, transform, opacity, outer);
+        self.unwind.close(open);
+    }
+
+    fn open_unapplied_group(&mut self, step: usize, transform: Slot<Affine>, opacity: Slot<f64>) {
+        let group = GroupId::Animated {
+            node: self.id,
+            step,
+        };
+        let outer = self.painted.transform;
+        let open = self
+            .view
+            .open_unapplied_group(group, transform, opacity, outer);
         self.unwind.close(open);
     }
 
@@ -305,6 +344,14 @@ impl<'a> ModifierPainter<'a> {
         let alpha = (self.animated(|v| v.steps.opacity, step))
             .map_or(alpha, |v| v.visual.appearance.opacity);
         opacity::paint(&mut self.view.painting.canvas, alpha, self.unwind);
+    }
+}
+
+fn rotation_transform(pivot: Point, angle: Radians) -> Affine {
+    if angle.is_full_turn() {
+        Affine::IDENTITY
+    } else {
+        Affine::rotate_about(pivot, angle)
     }
 }
 

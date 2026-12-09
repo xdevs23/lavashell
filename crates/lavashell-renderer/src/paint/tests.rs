@@ -35,6 +35,7 @@ mod grafts;
 mod hover_outline_shine;
 mod images;
 mod outline;
+mod rotation_cache;
 mod scene;
 mod shader_fill;
 mod shaders;
@@ -117,9 +118,18 @@ impl Screen {
         snapshot: &SceneSnapshot,
         damage: Option<Rect>,
     ) -> Result<(), TestError> {
+        self.paint_snapshot_at(snapshot, Duration::ZERO, damage)
+    }
+
+    fn paint_snapshot_at(
+        &mut self,
+        snapshot: &SceneSnapshot,
+        at: Duration,
+        damage: Option<Rect>,
+    ) -> Result<(), TestError> {
         let frame = SurfaceFrame {
             surface: surface()?,
-            tree: snapshot.at(Duration::ZERO),
+            tree: snapshot.at(at),
             extent: self.target.extent(),
             dp_to_output: self.dp_to_output,
             damage,

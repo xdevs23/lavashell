@@ -327,3 +327,128 @@ fn snapshots_share_the_nodes_that_the_tree_did_not_change_between_them() -> Test
     assert_eq!(shared, [true, false, true]);
     Ok(())
 }
+
+#[test]
+fn packet_splits_only_balanced_outer_rigid_transforms() -> TestResult {
+    use crate::geometry::Point;
+    use crate::units::RadiansExt;
+    let body = white_fill(square());
+    let rotate = Affine::rotate_about(Point::new(5.dp(), 5.dp()), 45.deg());
+    let wrapped = Packet::new(Arc::from([
+        DrawCommand::Save,
+        DrawCommand::Transform(rotate),
+        body.clone(),
+        DrawCommand::Restore,
+    ]))?;
+    let outer = wrapped
+        .outer_rigid_transform()
+        .required("rigid outer rotation")?;
+    assert_eq!(outer.transform(), rotate);
+    assert_eq!(outer.commands(), std::slice::from_ref(&body));
+
+    let shift = Affine::translate(Point::new(3.dp(), 4.dp()));
+    let nested = Packet::new(Arc::from([
+        DrawCommand::Save,
+        DrawCommand::Transform(shift),
+        DrawCommand::Save,
+        DrawCommand::Transform(rotate),
+        body.clone(),
+        DrawCommand::Restore,
+        DrawCommand::Restore,
+    ]))?;
+    let outer = nested
+        .outer_rigid_transform()
+        .required("nested rigid transforms")?;
+    assert_eq!(outer.transform(), shift.then(rotate));
+    assert_eq!(outer.commands(), std::slice::from_ref(&body));
+
+    for non_rigid in [
+        Affine::scale(2.0, 2.0),
+        Affine::scale(-1.0, 1.0),
+        Affine::scale(0.0, 0.0),
+        Affine {
+            xy: 0.25,
+            ..Affine::IDENTITY
+        },
+        Affine {
+            xx: f64::NAN,
+            ..Affine::IDENTITY
+        },
+    ] {
+        let packet = Packet::new(Arc::from([
+            DrawCommand::Save,
+            DrawCommand::Transform(non_rigid),
+            body.clone(),
+            DrawCommand::Restore,
+        ]))?;
+        assert_eq!(packet.outer_rigid_transform(), None);
+    }
+
+    let siblings = Packet::new(Arc::from([
+        DrawCommand::Save,
+        DrawCommand::Transform(rotate),
+        body.clone(),
+        DrawCommand::Restore,
+        DrawCommand::Save,
+        DrawCommand::Transform(shift),
+        body,
+        DrawCommand::Restore,
+    ]))?;
+    assert_eq!(siblings.outer_rigid_transform(), None);
+    Ok(())
+}
+
+#[test]
+fn deeply_nested_and_partial_outer_rigid_transforms_split_to_exact_depth() -> TestResult {
+    use crate::units::RadiansExt;
+    let body = white_fill(square());
+    let shift = Affine::translate(Point::new(3.dp(), 4.dp()));
+    let rotate = Affine::rotate_about(Point::new(5.dp(), 5.dp()), 45.deg());
+    let wrapped_siblings = Packet::new(Arc::from([
+        DrawCommand::Save,
+        DrawCommand::Transform(shift),
+        DrawCommand::Save,
+        DrawCommand::Transform(rotate),
+        body.clone(),
+        DrawCommand::Restore,
+        DrawCommand::Save,
+        DrawCommand::Transform(shift),
+        body.clone(),
+        DrawCommand::Restore,
+        DrawCommand::Restore,
+    ]))?;
+    let outer = wrapped_siblings
+        .outer_rigid_transform()
+        .required("outer transform wrapping sibling scopes")?;
+    assert_eq!(outer.transform(), shift);
+    assert_eq!(outer.commands().len(), 8);
+
+    let unclosed = Packet::new(Arc::from([
+        DrawCommand::Save,
+        DrawCommand::Transform(shift),
+        DrawCommand::Save,
+        body.clone(),
+        DrawCommand::Restore,
+    ]))?;
+    assert_eq!(unclosed.outer_rigid_transform(), None);
+
+    let depth = 500_usize;
+    let step = Affine::translate(Point::new(1.dp(), 2.dp()));
+    let mut deep = Vec::with_capacity(depth * 3 + 1);
+    for _ in 0..depth {
+        deep.push(DrawCommand::Save);
+        deep.push(DrawCommand::Transform(step));
+    }
+    deep.push(body.clone());
+    deep.resize(depth * 3 + 1, DrawCommand::Restore);
+    let deep_packet = Packet::new(Arc::from(deep))?;
+    let outer = deep_packet
+        .outer_rigid_transform()
+        .required("deeply nested rigid transforms")?;
+    assert_eq!(
+        outer.transform(),
+        Affine::translate(Point::new(500.dp(), 1000.dp()))
+    );
+    assert_eq!(outer.commands(), std::slice::from_ref(&body));
+    Ok(())
+}

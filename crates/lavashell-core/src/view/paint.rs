@@ -294,6 +294,7 @@ impl View {
             transform.rect(rect),
             transform.scale,
             clips,
+            self.routing.moving.current,
         );
         let _geometry_of_the_previous_frame = self.accessibility.geometry.insert(id, geometry);
     }

@@ -4,7 +4,7 @@ use crate::animation::{Animatable, Playing};
 use crate::geometry::{Axis, Point};
 use crate::scene::{Affine, fade_of_opacity};
 use crate::shape::RoundedRect;
-use crate::units::Dp;
+use crate::units::{Dp, Radians};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -113,6 +113,10 @@ pub enum TransformMotion {
         presence: Playing<(Point, Presence)>,
         map: PresenceMap,
     },
+    Rotate {
+        angle: Playing<Radians>,
+        pivot: Point,
+    },
 }
 
 impl SlotMotion<Affine> for TransformMotion {
@@ -124,6 +128,7 @@ impl SlotMotion<Affine> for TransformMotion {
                 let (position, presence) = presence.at(now);
                 map.transform(position, &presence).affine()
             }
+            Self::Rotate { angle, pivot } => Affine::rotate_about(*pivot, angle.at(now)),
         }
     }
 
@@ -135,6 +140,7 @@ impl SlotMotion<Affine> for TransformMotion {
                 let (position, presence) = presence.end();
                 map.transform(*position, presence).affine()
             }
+            Self::Rotate { angle, pivot } => Affine::rotate_about(*pivot, *angle.end()),
         }
     }
 
@@ -143,6 +149,7 @@ impl SlotMotion<Affine> for TransformMotion {
             Self::Affine(playing) => playing.next_change(now),
             Self::Clamp { offset, .. } => offset.next_change(now),
             Self::Presence { presence, .. } => presence.next_change(now),
+            Self::Rotate { angle, .. } => angle.next_change(now),
         }
     }
 }

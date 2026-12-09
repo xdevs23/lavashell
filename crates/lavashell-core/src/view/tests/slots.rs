@@ -6,10 +6,10 @@ use crate::animation::{
 };
 use crate::float_asserts::assert_f64s_eq;
 use crate::geometry::{Axis, Color};
-use crate::scene::DrawCommand;
 use crate::scene::tree::{Change, Node, PresenceVectors, Slot, SlotChange, SlotValue};
+use crate::scene::{Affine, DrawCommand};
 use crate::scroll::ScrollState;
-use crate::units::ScaleFactor;
+use crate::units::{Radians, ScaleFactor};
 use std::time::Duration;
 
 fn linear(ms: u64) -> Tween {
@@ -350,5 +350,88 @@ fn a_scaling_presence_plays_in_one_slot_with_the_transforms_that_painting_gives(
         assert_eq!(shown, first_transform(&reference), "{ms} ms");
     }
     assert_eq!(view.stats().painted_components, painted);
+    Ok(())
+}
+
+#[test]
+fn a_looping_rotation_plays_in_the_scene_about_the_node_center_without_view_frames() -> TestResult {
+    let spin = Animation::new(Radians::ZERO)?;
+    let spinning = spin.clone();
+    let mut scene = Scene::default();
+    let mut view = View::new(crate::platform::fixture::facts(), move |ui| {
+        ui.spacer(
+            24.dp(),
+            24.dp(),
+            Modifier::new()
+                .offset(10.dp(), 20.dp())
+                .animated_rotation(spinning.clone())
+                .background(Color::WHITE),
+        );
+    });
+    advance(&mut scene, &mut view, WINDOW_SIZE, 0)?;
+    let frames = Keyframes::new([
+        Keyframe::new(Duration::ZERO, Radians::ZERO).easing(Easing::Linear),
+        Keyframe::new(Duration::from_millis(1000), Radians::TAU),
+    ])?;
+    let forever = Playback {
+        repeat: Repeat::Forever,
+        ..Playback::default()
+    };
+    spin.play(frames, forever);
+    assert!(view.needs_frame());
+    let changes = frame(&mut scene, &mut view, WINDOW_SIZE, 0)?;
+    assert_eq!(motions(&changes), 1);
+    assert!(!view.needs_frame());
+    assert_eq!(view.next_deadline(), None);
+    let stats_before = view.stats();
+    for ms in [250, 500, 750, 1250] {
+        assert!(frame(&mut scene, &mut view, WINDOW_SIZE, ms)?.is_empty());
+    }
+    assert_eq!(
+        view.stats().root_compositions,
+        stats_before.root_compositions
+    );
+    assert_eq!(
+        view.stats().painted_components,
+        stats_before.painted_components
+    );
+    let pivot = Point::new(22.dp(), 32.dp());
+    let group_transform = |scene: &Scene| {
+        scene
+            .groups()
+            .iter()
+            .find(|group| group.transform != Affine::IDENTITY)
+            .map(|group| group.transform)
+    };
+    let quarter = group_transform(scene.at(250)).required("rotated group at 250 ms")?;
+    assert_eq!(quarter, Affine::rotate_about(pivot, Radians::FRAC_PI_2));
+    assert_eq!(quarter.map_point(pivot), pivot);
+    let half = group_transform(scene.at(500)).required("rotated group at 500 ms")?;
+    assert_eq!(half, Affine::rotate_about(pivot, Radians::PI));
+    Ok(())
+}
+
+#[test]
+fn a_static_rotation_rotates_about_the_node_center_in_a_scene_group() -> TestResult {
+    let mut scene = Scene::default();
+    let mut view = View::new(crate::platform::fixture::facts(), |ui| {
+        ui.spacer(
+            20.dp(),
+            10.dp(),
+            Modifier::new()
+                .offset(30.dp(), 40.dp())
+                .rotation(Radians::FRAC_PI_2)
+                .background(Color::WHITE),
+        );
+    });
+    advance(&mut scene, &mut view, WINDOW_SIZE, 0)?;
+    let pivot = Point::new(40.dp(), 45.dp());
+    let expected = Affine::rotate_about(pivot, Radians::FRAC_PI_2);
+    assert!(
+        scene
+            .groups()
+            .iter()
+            .any(|group| group.transform == expected)
+    );
     Ok(())
 }

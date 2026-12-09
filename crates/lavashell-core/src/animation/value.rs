@@ -396,6 +396,22 @@ impl Animatable for Dp {
     }
 }
 
+impl Animatable for crate::units::Radians {
+    type Vector = Vector<1>;
+
+    fn vector(&self) -> Result<Self::Vector, NumberError> {
+        self.get().vector()
+    }
+
+    fn visible_step(_pixel: Dp) -> f64 {
+        finest_step()
+    }
+
+    fn at(&self, Vector([v]): Self::Vector) -> Self {
+        Self::new(v.get())
+    }
+}
+
 impl<T: Animatable, const N: usize> Animatable for [T; N] {
     type Vector = [T::Vector; N];
 

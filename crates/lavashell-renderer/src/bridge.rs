@@ -172,10 +172,14 @@ impl<'r> Recording<'r> {
         }
     }
 
+    pub fn record_commands(&self, commands: &[DrawCommand], leaf: &mut LeafDraft) {
+        self.record_scope(&mut commands.iter(), leaf);
+    }
+
     pub fn record_content(&self, content: LeafContent<'_>, leaf: &mut LeafDraft) {
         let recorded = match content {
             LeafContent::Packet(packet) => {
-                self.record_scope(&mut packet.commands().iter(), leaf);
+                self.record_commands(packet.commands(), leaf);
                 Ok(())
             }
             LeafContent::Image(image) => image::record(self, image, leaf),

@@ -88,14 +88,14 @@ impl View {
         let flown: Vec<_> = (painting.flown.iter())
             .map(|(node, flown)| (*node, flown.moved_by(placement.around(self, *node))))
             .collect();
+        let around = self.routing.moving.current;
         let accessibility: Vec<_> = (painting.accessibility_geometry.iter())
-            .map(|(node, geometry)| (*node, geometry.placed(placement.inside(self, *node), clips)))
+            .map(|(node, geometry)| (*node, geometry.placed(moved, clips, around)))
             .collect();
         if painting.modal {
             self.routing.shut_off_hits_below_modal();
         }
         self.painting.culled |= painting.culled_outside.is_some();
-        let around = self.routing.moving.current;
         self.routing.moving.adopt(placement.moving);
         self.followers.extend(painting.followers.iter().cloned());
         self.painting.above.extend(above);

@@ -44,7 +44,15 @@ impl View {
             scale: shaped.scale,
             device_pixel: self.device_pixel(),
         };
-        shaped_runs(current, &shaped.geometry, placement)
+        let mut runs = shaped_runs(current, &shaped.geometry, placement);
+        if geometry.group.is_some() {
+            for run in &mut runs {
+                for rect in &mut run.character_bounds {
+                    *rect = self.routing.moving.shown(geometry.group, *rect);
+                }
+            }
+        }
+        runs
     }
 }
 

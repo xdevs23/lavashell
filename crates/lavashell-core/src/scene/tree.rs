@@ -50,9 +50,10 @@ pub use snapshot::SceneSnapshot;
 
 use crate::geometry::Rect;
 use crate::retained::{Footprint, UnbalancedRestore};
-use crate::scene::DrawCommand;
+use crate::scene::{Affine, DrawCommand, SaveStackChange};
 use lavashell_ids::UniqueId;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 use trie::Trie;
 
@@ -100,6 +101,65 @@ impl NodeKey {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct OuterRigidScope {
+    transform: Affine,
+    inner: Range<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct InnerCommands {
+    commands: Arc<[DrawCommand]>,
+    inner: Range<usize>,
+}
+
+impl InnerCommands {
+    #[must_use]
+    pub fn commands(&self) -> &[DrawCommand] {
+        &self.commands[self.inner.clone()]
+    }
+}
+
+impl PartialEq for InnerCommands {
+    fn eq(&self, other: &Self) -> bool {
+        self.commands() == other.commands()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct OuterRigidTransform<'a> {
+    transform: Affine,
+    commands: &'a Arc<[DrawCommand]>,
+    start: usize,
+    end: usize,
+}
+
+impl<'a> OuterRigidTransform<'a> {
+    #[must_use]
+    pub fn transform(self) -> Affine {
+        self.transform
+    }
+
+    #[must_use]
+    pub fn commands(self) -> &'a [DrawCommand] {
+        &self.commands[self.start..self.end]
+    }
+
+    #[must_use]
+    pub fn owned_commands(self) -> InnerCommands {
+        InnerCommands {
+            commands: Arc::clone(self.commands),
+            inner: self.start..self.end,
+        }
+    }
+}
+
+impl PartialEq for OuterRigidTransform<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.transform == other.transform && self.commands() == other.commands()
+    }
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(
     feature = "serde",
@@ -116,6 +176,8 @@ pub struct Packet {
     commands: Arc<[DrawCommand]>,
     #[cfg_attr(feature = "serde", serde(skip))]
     footprint: Arc<Footprint>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    outer_rigid_transform: Option<OuterRigidScope>,
 }
 
 #[cfg(feature = "serde")]
@@ -137,9 +199,12 @@ impl TryFrom<PacketCommands> for Packet {
 
 impl Packet {
     pub fn new(commands: Arc<[DrawCommand]>) -> Result<Self, UnbalancedRestore> {
+        let footprint = Arc::new(Footprint::analyze(&commands)?);
+        let outer_rigid_transform = split_outer_rigid_transform(&commands);
         Ok(Self {
             generation: ContentGeneration::new(),
-            footprint: Arc::new(Footprint::analyze(&commands)?),
+            footprint,
+            outer_rigid_transform,
             commands,
         })
     }
@@ -158,6 +223,81 @@ impl Packet {
     pub fn footprint(&self) -> &Footprint {
         &self.footprint
     }
+
+    #[must_use]
+    pub fn outer_rigid_transform(&self) -> Option<OuterRigidTransform<'_>> {
+        let scope = self.outer_rigid_transform.as_ref()?;
+        Some(OuterRigidTransform {
+            transform: scope.transform,
+            commands: &self.commands,
+            start: scope.inner.start,
+            end: scope.inner.end,
+        })
+    }
+}
+
+fn split_outer_rigid_transform(commands: &[DrawCommand]) -> Option<OuterRigidScope> {
+    let len = commands.len();
+    let mut max_depth = 0_usize;
+    let mut outer = Affine::IDENTITY;
+    while max_depth < len / 3 {
+        let (DrawCommand::Save, DrawCommand::Transform(step), DrawCommand::Restore) = (
+            &commands[2 * max_depth],
+            &commands[2 * max_depth + 1],
+            &commands[len - 1 - max_depth],
+        ) else {
+            break;
+        };
+        if !step.is_rigid() {
+            break;
+        }
+        let next = outer.then(*step);
+        if !next.is_rigid() {
+            break;
+        }
+        outer = next;
+        max_depth += 1;
+    }
+    if max_depth == 0 {
+        return None;
+    }
+    let mut depth = max_depth;
+    let mut min_depth = max_depth;
+    for command in &commands[2 * max_depth..len - max_depth] {
+        match command.save_stack_change() {
+            SaveStackChange::Push => depth += 1,
+            SaveStackChange::Pop => {
+                depth = depth.checked_sub(1)?;
+                min_depth = min_depth.min(depth);
+                if min_depth == 0 {
+                    return None;
+                }
+            }
+            SaveStackChange::Unchanged => {}
+        }
+    }
+    if depth != max_depth {
+        return None;
+    }
+    let transform = if min_depth == max_depth {
+        outer
+    } else {
+        compose_outer_transforms(commands, min_depth)
+    };
+    Some(OuterRigidScope {
+        transform,
+        inner: (2 * min_depth)..(len - min_depth),
+    })
+}
+
+fn compose_outer_transforms(commands: &[DrawCommand], depth: usize) -> Affine {
+    let mut composed = Affine::IDENTITY;
+    for level in 0..depth {
+        if let DrawCommand::Transform(step) = commands[2 * level + 1] {
+            composed = composed.then(step);
+        }
+    }
+    composed
 }
 
 #[derive(Clone, Debug)]

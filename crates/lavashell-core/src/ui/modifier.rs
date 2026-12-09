@@ -10,7 +10,7 @@ use crate::geometry::{Axis, Color, Insets, Point, Size};
 use crate::scene::Brush;
 use crate::scroll::ScrollState;
 use crate::shape::Corners;
-use crate::units::{Dp, FiniteDp, Fraction, NonNegativeDp, NumberError};
+use crate::units::{Dp, FiniteDp, FiniteRadians, Fraction, NonNegativeDp, NumberError, Radians};
 use crate::view::CompositionError;
 use std::rc::Rc;
 
@@ -69,11 +69,13 @@ pub enum ModifierElement {
     },
     Island(Corners),
     Opacity(Fraction),
+    Rotation(FiniteRadians),
     Offset(Deferred<Point, Bounds>),
     Position(Deferred<Point, Bounds>),
     ShownWhen(Deferred<bool>),
     AnimatedOffset(Animation<Point>),
     AnimatedOpacity(Animation<f64>),
+    AnimatedRotation(Animation<Radians>),
     AnimatedBackground(Rc<dyn AnimatedColor>),
     FollowScroll {
         scroll: ScrollState,
@@ -96,6 +98,7 @@ pub enum ModifierValue {
     OutlineWidth,
     MaterialGroupSpacing,
     Opacity,
+    Rotation,
 }
 
 #[derive(Clone, Default)]
@@ -292,6 +295,11 @@ impl Modifier {
         self.checked(ModifierValue::Opacity, opacity, ModifierElement::Opacity)
     }
 
+    pub fn rotation(self, angle: Radians) -> Self {
+        let angle = FiniteRadians::try_new(angle);
+        self.checked(ModifierValue::Rotation, angle, ModifierElement::Rotation)
+    }
+
     pub fn offset(
         self,
         x: impl Into<Deferred<Dp, Bounds>>,
@@ -315,6 +323,10 @@ impl Modifier {
 
     pub fn animated_opacity(self, value: Animation<f64>) -> Self {
         self.push(ModifierElement::AnimatedOpacity(value))
+    }
+
+    pub fn animated_rotation(self, value: Animation<Radians>) -> Self {
+        self.push(ModifierElement::AnimatedRotation(value))
     }
 
     pub fn follow_scroll(self, scroll: ScrollState, travel: Dp) -> Self {
@@ -399,6 +411,7 @@ impl ModifierElement {
         match self {
             Self::AnimatedOffset(animation) => motion.bind(animation)?,
             Self::AnimatedOpacity(animation) => motion.bind(animation)?,
+            Self::AnimatedRotation(animation) => motion.bind(animation)?,
             Self::AnimatedBackground(color) => color.bind(motion)?,
             _ => {}
         }

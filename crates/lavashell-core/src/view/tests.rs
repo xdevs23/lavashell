@@ -394,6 +394,8 @@ mod moved_leaving_shared;
 mod placed_roots;
 #[path = "tests/placed_shared.rs"]
 mod placed_shared;
+#[path = "tests/rotation.rs"]
+mod rotation;
 #[path = "tests/shared_frames.rs"]
 mod shared_frames;
 #[path = "tests/shared_motion.rs"]

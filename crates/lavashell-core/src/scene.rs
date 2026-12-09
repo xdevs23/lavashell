@@ -5,7 +5,7 @@ use crate::local::Local;
 use crate::platform::{FONT_ROLES, FontRole, FontRoles, LayoutDirection, RoleFont};
 use crate::preferences::TextScaling;
 use crate::shape::{Corners, Radius, RoundedRect, Shape};
-use crate::units::{Density, Dp, Em, NonNegativeDp, NumberError, Sp};
+use crate::units::{Density, Dp, Em, NonNegativeDp, NumberError, Radians, Sp};
 
 mod font_feature;
 mod font_weight;
@@ -319,6 +319,13 @@ impl Affine {
     }
 
     #[must_use]
+    pub fn rotate_about(pivot: Point, angle: Radians) -> Self {
+        Self::translate(pivot)
+            .then(Self::rotate(angle.get()))
+            .then(Self::translate(Point::new(-pivot.x, -pivot.y)))
+    }
+
+    #[must_use]
     pub fn translated(self, offset: Point) -> Self {
         Self {
             translation: self.translation.offset(offset.x, offset.y),
@@ -346,14 +353,88 @@ impl Affine {
     }
 
     #[must_use]
-    pub fn stretch(self) -> f64 {
-        let Self { xx, xy, yx, yy, .. } = self;
-        let squares = xx * xx + xy * xy + yx * yx + yy * yy;
+    pub fn map_rect(self, rect: Rect) -> Rect {
+        if let Some(transform) = Transform::try_of(self)
+            && transform.scale.x >= 0.0
+            && transform.scale.y >= 0.0
+        {
+            return transform.rect(rect);
+        }
+        let corners = [
+            self.map_point(Point::new(rect.x, rect.y)),
+            self.map_point(Point::new(rect.x + rect.width, rect.y)),
+            self.map_point(Point::new(rect.x, rect.y + rect.height)),
+            self.map_point(Point::new(rect.x + rect.width, rect.y + rect.height)),
+        ];
+        let min_x = corners.iter().fold(Dp::INFINITY, |min, p| min.min(p.x));
+        let min_y = corners.iter().fold(Dp::INFINITY, |min, p| min.min(p.y));
+        let max_x = corners.iter().fold(-Dp::INFINITY, |max, p| max.max(p.x));
+        let max_y = corners.iter().fold(-Dp::INFINITY, |max, p| max.max(p.y));
+        Rect::new(min_x, min_y, max_x - min_x, max_y - min_y)
+    }
+
+    #[must_use]
+    pub fn inverse(self) -> Option<Self> {
+        let Self {
+            xx,
+            xy,
+            yx,
+            yy,
+            translation,
+        } = self;
         let determinant = xx * yy - xy * yx;
-        let spread = (squares * squares - 4.0 * determinant * determinant).max(0.0);
-        f64::midpoint(squares, spread.sqrt()).sqrt()
+        if determinant == 0.0 || !determinant.is_finite() {
+            return None;
+        }
+        let inverse = Self {
+            xx: yy / determinant,
+            xy: -xy / determinant,
+            yx: -yx / determinant,
+            yy: xx / determinant,
+            translation: Point::new(
+                -(translation.x * yy - translation.y * xy) / determinant,
+                -(-translation.x * yx + translation.y * xx) / determinant,
+            ),
+        };
+        let finite = inverse.xx.is_finite()
+            && inverse.xy.is_finite()
+            && inverse.yx.is_finite()
+            && inverse.yy.is_finite()
+            && inverse.translation.x.is_finite()
+            && inverse.translation.y.is_finite();
+        finite.then_some(inverse)
+    }
+
+    #[must_use]
+    pub fn is_rigid(self) -> bool {
+        let finite = self.xx.is_finite()
+            && self.xy.is_finite()
+            && self.yx.is_finite()
+            && self.yy.is_finite()
+            && self.translation.x.is_finite()
+            && self.translation.y.is_finite();
+        if !finite {
+            return false;
+        }
+        let (same, flipped) = self.linear_parts();
+        flipped <= RIGID_TOLERANCE && (same - 1.0).abs() <= RIGID_TOLERANCE
+    }
+
+    #[must_use]
+    pub fn stretch(self) -> f64 {
+        let (same, flipped) = self.linear_parts();
+        same + flipped
+    }
+
+    fn linear_parts(self) -> (f64, f64) {
+        let Self { xx, xy, yx, yy, .. } = self;
+        let same = f64::midpoint(xx, yy).hypot(f64::midpoint(yx, -xy));
+        let flipped = f64::midpoint(xx, -yy).hypot(f64::midpoint(yx, xy));
+        (same, flipped)
     }
 }
+
+const RIGID_TOLERANCE: f64 = 4.0 * f64::EPSILON;
 
 impl PixelScale {
     #[must_use]

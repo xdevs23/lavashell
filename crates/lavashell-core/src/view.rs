@@ -526,7 +526,16 @@ impl View {
 
     #[must_use]
     pub fn bounds_of<T: ViewTag>(&self, tag: &T) -> Option<Rect> {
-        self.index_tagged(tag).map(|i| self.layout[i].rect)
+        let index = self.index_tagged(tag)?;
+        let id = self.nodes[index].id;
+        Some(
+            self.accessibility
+                .geometry
+                .get(&id)
+                .map_or(self.layout[index].rect, |geometry| {
+                    geometry.shown_bounds(&self.routing.moving)
+                }),
+        )
     }
 
     fn index_tagged<T: ViewTag>(&self, tag: &T) -> Option<usize> {

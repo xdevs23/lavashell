@@ -3,7 +3,7 @@ use super::*;
 use crate::float_asserts::assert_f64_eq;
 use crate::geometry::Size;
 use crate::test_error::{Required, TestError, TestResult};
-use crate::units::{DpExt, EmExt, SpExt};
+use crate::units::{DpExt, EmExt, Radians, RadiansExt, SpExt};
 
 fn screen(text_scaling: TextScaling) -> DrawContext {
     DrawContext { text_scaling }
@@ -32,6 +32,80 @@ fn affines_translate_scale_and_turn_clockwise_on_screen() {
     );
     assert!(turned.x.abs() <= Dp::new(f64::EPSILON / 2.0), "{turned:?}");
     assert_f64_eq(turned.y.get(), 1.0);
+    let pivot = Point::new(12.dp(), 8.dp());
+    let about = Affine::rotate_about(pivot, Radians::FRAC_PI_2);
+    assert_eq!(about.map_point(pivot), pivot);
+    let corner = about.map_point(Point::new(16.dp(), 8.dp()));
+    assert!((corner.x - 12.dp()).abs() <= Dp::new(1e-12), "{corner:?}");
+    assert!((corner.y - 12.dp()).abs() <= Dp::new(1e-12), "{corner:?}");
+}
+
+#[test]
+fn stretch_stays_within_two_ulps_across_rotations_at_fractional_scale() {
+    for scale in [1.0, 1.25, 1.75, 2.625, 3.0] {
+        let output = Affine::scale(scale, scale);
+        for degree in 0..360 {
+            let angle = Radians::from_degrees(f64::from(degree));
+            let combined = output.then(Affine::rotate_about(Point::new(12.dp(), 12.dp()), angle));
+            let error = (combined.stretch() - scale).abs();
+            assert!(
+                error <= scale * (2.0 * f64::EPSILON),
+                "scale {scale} at {degree} deg had stretch error {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rigid_check_accepts_rotations_and_translations_and_rejects_scale_shear_and_reflection() {
+    assert!(Affine::IDENTITY.is_rigid());
+    assert!(Affine::translate(Point::new(10.dp(), -5.dp())).is_rigid());
+    for degree in [0, 30, 45, 90, 180, 270, 360] {
+        let rot = Affine::rotate_about(Point::new(12.dp(), 8.dp()), degree.deg());
+        assert!(rot.is_rigid(), "{degree} deg should be rigid");
+        assert!(
+            rot.then(Affine::rotate_about(Point::new(3.dp(), 7.dp()), 17.deg()))
+                .is_rigid(),
+            "composed rotations at {degree} deg should be rigid"
+        );
+    }
+    assert!(!Affine::scale(2.0, 2.0).is_rigid());
+    assert!(!Affine::scale(1.0 + 1e-6, 1.0 + 1e-6).is_rigid());
+    assert!(!Affine::scale(-1.0, 1.0).is_rigid());
+    assert!(!Affine::scale(0.0, 0.0).is_rigid());
+    assert!(
+        !Affine {
+            xy: 0.1,
+            ..Affine::IDENTITY
+        }
+        .is_rigid()
+    );
+    assert!(
+        !Affine {
+            xx: f64::NAN,
+            ..Affine::IDENTITY
+        }
+        .is_rigid()
+    );
+}
+
+#[test]
+fn affine_inverse_and_map_rect_round_trip_a_rotation() -> TestResult {
+    let pivot = Point::new(50.dp(), 10.dp());
+    let rotated = Affine::rotate_about(pivot, 90.deg());
+    let inverse = rotated.inverse().required("rotation is invertible")?;
+    let point = Point::new(90.dp(), 15.dp());
+    let mapped = rotated.map_point(point);
+    let back = inverse.map_point(mapped);
+    assert!((back.x - point.x).abs() <= Dp::new(1e-12));
+    assert!((back.y - point.y).abs() <= Dp::new(1e-12));
+    let bounds = rotated.map_rect(Rect::new(0.dp(), 0.dp(), 100.dp(), 20.dp()));
+    assert!((bounds.x - 40.dp()).abs() <= Dp::new(1e-12));
+    assert!((bounds.y - (-40).dp()).abs() <= Dp::new(1e-12));
+    assert!((bounds.width - 20.dp()).abs() <= Dp::new(1e-12));
+    assert!((bounds.height - 100.dp()).abs() <= Dp::new(1e-12));
+    assert_eq!(Affine::scale(0.0, 1.0).inverse(), None);
+    Ok(())
 }
 
 #[test]

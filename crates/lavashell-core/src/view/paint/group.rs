@@ -91,6 +91,27 @@ impl View {
         outer: Transform,
     ) -> OpenGroup {
         let opened = (self.routing.moving).open(id, outer, &transform, self.motion.now());
+        self.push_group(id, transform, opacity, opened)
+    }
+
+    pub(in crate::view) fn open_unapplied_group(
+        &mut self,
+        id: GroupId,
+        transform: Slot<Affine>,
+        opacity: Slot<f64>,
+        outer: Transform,
+    ) -> OpenGroup {
+        let opened = (self.routing.moving).open_unapplied(id, outer, &transform);
+        self.push_group(id, transform, opacity, opened)
+    }
+
+    fn push_group(
+        &mut self,
+        id: GroupId,
+        transform: Slot<Affine>,
+        opacity: Slot<f64>,
+        opened: GroupMotion,
+    ) -> OpenGroup {
         let group = Group {
             transform,
             opacity,

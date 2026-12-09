@@ -170,6 +170,28 @@ fn a_font_size_on_a_node_without_text_fails_its_composition() -> TestResult {
 }
 
 #[test]
+fn a_rotation_that_is_not_finite_fails_its_composition() -> TestResult {
+    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut view = View::new(crate::platform::fixture::facts(), move |ui| {
+            ui.spacer(
+                10.dp(),
+                10.dp(),
+                Modifier::new().rotation(crate::units::Radians::new(invalid)),
+            );
+        });
+        assert!(matches!(
+            next_failures(&mut view)?.as_slice(),
+            [ComponentError::Layout(LayoutError::Modifier {
+                value: ModifierValue::Rotation,
+                cause: NumberError::NotFinite,
+                ..
+            })]
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_weight_outside_the_flow_fails_its_composition() -> TestResult {
     let mut view = View::new(crate::platform::fixture::facts(), |ui| {
         let weight = Modifier::new().out_of_flow().weight(1.0);

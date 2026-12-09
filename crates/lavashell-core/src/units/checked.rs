@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Dp, Finite, Positive};
+use super::{Dp, Finite, Positive, Radians};
 use std::num::TryFromIntError;
 use std::ops::Mul;
 
@@ -95,6 +95,8 @@ checked!(NonNegativeDp(Dp), Dp::get, Dp::new, checked_non_negative);
 checked!(Fraction(f64), plain, plain, checked_fraction);
 
 checked!(FiniteDp(Dp), Dp::get, Dp::new);
+
+checked!(FiniteRadians(Radians), Radians::get, Radians::new);
 
 saturating!(NonNegative(f64, plain), NonNegativeDp(Dp, Dp::get));
 

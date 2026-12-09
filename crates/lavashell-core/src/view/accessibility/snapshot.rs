@@ -69,12 +69,13 @@ impl View {
     ) -> AccessibleNode {
         let node = &self.nodes[index];
         let semantics = self.accessibility_semantics(index);
-        let geometry = self
-            .accessibility
-            .geometry
-            .get(&node.id)
-            .copied()
-            .unwrap_or_default();
+        let geometry = self.accessibility.geometry.get(&node.id);
+        let bounds = geometry.map_or_else(Rect::default, |geometry| {
+            geometry.shown_bounds(&self.routing.moving)
+        });
+        let visible_bounds = geometry
+            .and_then(|geometry| geometry.visible_bounds(&self.routing.moving))
+            .and_then(|visible| visible.intersection(Rect::from_size(self.size)));
         let mut state = AccessibleState {
             semantics: SemanticsState {
                 disabled,
@@ -119,9 +120,8 @@ impl View {
                 .clone()
                 .or_else(|| node.tooltip.as_ref().map(|tooltip| tooltip.label.clone())),
             value,
-            bounds: geometry.bounds,
-            visible_bounds: (geometry.visible)
-                .and_then(|visible| visible.intersection(Rect::from_size(self.size))),
+            bounds,
+            visible_bounds,
             children,
             state,
             actions,

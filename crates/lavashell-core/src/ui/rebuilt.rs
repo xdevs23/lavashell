@@ -235,6 +235,9 @@ impl BuiltLike for ModifierElement {
             Self::Opacity(opacity) => {
                 matches!(earlier, Self::Opacity(earlier) if opacity == earlier)
             }
+            Self::Rotation(angle) => {
+                matches!(earlier, Self::Rotation(earlier) if angle == earlier)
+            }
             Self::Offset(offset) => {
                 matches!(earlier, Self::Offset(earlier) if offset.is_built_like(earlier))
             }
@@ -250,6 +253,9 @@ impl BuiltLike for ModifierElement {
             Self::AnimatedOpacity(opacity) => {
                 matches!(earlier, Self::AnimatedOpacity(earlier) if opacity.is_built_like(earlier))
             }
+            Self::AnimatedRotation(angle) => {
+                matches!(earlier, Self::AnimatedRotation(earlier) if angle.is_built_like(earlier))
+            }
             Self::AnimatedBackground(color) => {
                 matches!(earlier, Self::AnimatedBackground(earlier) if color.is_built_like(earlier))
             }
@@ -260,5 +266,32 @@ impl BuiltLike for ModifierElement {
                 Self::Invalid { value: earlier_value, cause: earlier_cause }
                     if value == earlier_value && cause == earlier_cause),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animation::Animation;
+    use crate::test_error::TestResult;
+    use crate::units::{FiniteRadians, Radians, RadiansExt};
+
+    #[test]
+    fn rotation_modifiers_compare_by_angle_or_animation_identity() -> TestResult {
+        let quarter = ModifierElement::Rotation(FiniteRadians::try_new(90.deg())?);
+        let same_quarter = ModifierElement::Rotation(FiniteRadians::try_new(90.deg())?);
+        let half = ModifierElement::Rotation(FiniteRadians::try_new(180.deg())?);
+        assert!(quarter.is_built_like(&same_quarter));
+        assert!(!quarter.is_built_like(&half));
+
+        let first = Animation::new(Radians::ZERO)?;
+        let second = Animation::new(Radians::ZERO)?;
+        let animated_first = ModifierElement::AnimatedRotation(first.clone());
+        let animated_same = ModifierElement::AnimatedRotation(first);
+        let animated_second = ModifierElement::AnimatedRotation(second);
+        assert!(animated_first.is_built_like(&animated_same));
+        assert!(!animated_first.is_built_like(&animated_second));
+        assert!(!quarter.is_built_like(&animated_first));
+        Ok(())
     }
 }

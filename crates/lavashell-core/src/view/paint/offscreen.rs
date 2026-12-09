@@ -63,6 +63,7 @@ impl View {
                 transform.rect(content),
                 transform.scale,
                 clips,
+                self.routing.moving.current,
             );
             let node = &self.nodes[index];
             let _geometry_of_the_previous_frame =
@@ -122,11 +123,22 @@ impl View {
         matches!(node.identity, Identity::Shared { .. })
             || node.modal
             || scale::about(laid_out, node.visual_scale.get()).is_some()
+            || self.is_rotated(index)
             || self.crossings.crossed(index).is_some()
             || self.routing.focus.node() == Some(node.id)
             || !self.rests_at(index, laid_out)
             || self.painting.hover_effects.show_on(node.id)
             || self.shaped_text_is_stale(index)
+    }
+
+    fn is_rotated(&self, index: usize) -> bool {
+        (self.nodes[index].modifier.iter()).any(|element| match element {
+            ModifierElement::Rotation(angle) => !angle.get().is_full_turn(),
+            ModifierElement::AnimatedRotation(angle) => {
+                angle.is_running() || !angle.peek().is_full_turn()
+            }
+            _ => false,
+        })
     }
 
     fn resting_offset(&self, index: usize) -> Option<Point> {

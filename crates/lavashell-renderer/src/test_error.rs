@@ -4,7 +4,7 @@ use crate::{
     BackdropCellsError, DrawFailure, Error, FontRegistrationError, FramePlanError, InputCellsError,
     OutlineError,
 };
-use lavashell_core::animation::{AnimationError, SpringError};
+use lavashell_core::animation::{AnimationError, KeyframesError, MotionError, SpringError};
 use lavashell_core::prelude::{NumberError, PixelImageError};
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
@@ -54,6 +54,10 @@ pub enum TestError {
     PixelImage(#[from] PixelImageError),
     #[error(transparent)]
     Animation(#[from] AnimationError),
+    #[error(transparent)]
+    Keyframes(#[from] KeyframesError),
+    #[error(transparent)]
+    Motion(#[from] MotionError),
     #[error(transparent)]
     Spring(#[from] SpringError),
     #[error(transparent)]

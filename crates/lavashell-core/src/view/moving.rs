@@ -15,35 +15,48 @@ pub(super) struct MovingGroup {
     painted: Transform,
 }
 
-impl MovingGroup {
-    fn at(&self, affine: Affine) -> Transform {
-        Transform::try_of(affine).unwrap_or(self.painted)
-    }
-
-    fn moved(&self, at: Transform) -> Transform {
-        if at == self.painted {
-            return Transform::IDENTITY;
-        }
-        (self.outer.then(at))
-            .then(self.painted.inverse())
-            .then(self.outer.inverse())
-    }
-
-    fn at_rest(&self) -> Transform {
-        self.moved(self.at(self.transform.end()))
-    }
-
-    fn shown_at(&self, now: Duration) -> Transform {
-        self.moved(self.at(self.transform.at(now)))
+fn compose(outer: Affine, inner: Affine) -> Affine {
+    match (Transform::try_of(outer), Transform::try_of(inner)) {
+        (Some(outer), Some(inner)) => outer.then(inner).affine(),
+        _ => outer.then(inner),
     }
 }
 
-#[derive(Default)]
+impl MovingGroup {
+    fn delta(&self, at: Affine) -> Affine {
+        if at == self.painted.affine() {
+            return Affine::IDENTITY;
+        }
+        let moved = compose(self.outer.affine(), at);
+        let undone = compose(moved, self.painted.inverse().affine());
+        compose(undone, self.outer.inverse().affine())
+    }
+
+    fn rest_affine(&self) -> Affine {
+        self.delta(self.transform.end())
+    }
+
+    fn shown_at(&self, now: Duration) -> Affine {
+        self.delta(self.transform.at(now))
+    }
+}
+
 pub(super) struct Moving {
     groups: Vec<MovingGroup>,
     pub current: Option<GroupId>,
-    shown: BTreeMap<GroupId, Transform>,
-    around: Transform,
+    shown: BTreeMap<GroupId, Affine>,
+    around: Affine,
+}
+
+impl Default for Moving {
+    fn default() -> Self {
+        Self {
+            groups: Vec::new(),
+            current: None,
+            shown: BTreeMap::new(),
+            around: Affine::IDENTITY,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -64,6 +77,29 @@ impl Moving {
             return GroupMotion::Still;
         }
         self.follow(id, outer, transform, now)
+    }
+
+    pub fn open_unapplied(
+        &mut self,
+        id: GroupId,
+        outer: Transform,
+        transform: &Slot<Affine>,
+    ) -> GroupMotion {
+        if !transform.moves()
+            && matches!(transform, Slot::Value(affine) if *affine == Affine::IDENTITY)
+        {
+            return GroupMotion::Still;
+        }
+        self.groups.push(MovingGroup {
+            id,
+            parent: self.current,
+            outer,
+            transform: transform.clone(),
+            painted: Transform::IDENTITY,
+        });
+        GroupMotion::Moving {
+            around: self.current.replace(id),
+        }
     }
 
     pub fn follow(
@@ -100,31 +136,28 @@ impl Moving {
 
     pub fn inside(&self) -> Self {
         Self {
-            around: self.resting(),
+            around: compose(self.around, self.rest_of(self.current)),
             ..Self::default()
         }
     }
 
-    pub fn resting(&self) -> Transform {
-        self.around.then(self.rest_of(self.current))
-    }
-
     pub fn at_rest(&self, transform: Transform) -> Transform {
-        self.resting().then(transform)
+        self.at_rest_in(None, transform)
     }
 
     pub fn at_rest_in(&self, group: Option<GroupId>, transform: Transform) -> Transform {
-        (self.around)
-            .then(self.rest_of(group.or(self.current)))
+        let rest = compose(self.around, self.rest_of(group.or(self.current)));
+        Transform::try_of(rest)
+            .unwrap_or(Transform::IDENTITY)
             .then(transform)
     }
 
-    fn rest_of(&self, group: Option<GroupId>) -> Transform {
-        let mut rest = Transform::IDENTITY;
+    fn rest_of(&self, group: Option<GroupId>) -> Affine {
+        let mut rest = Affine::IDENTITY;
         let mut wanted = group;
         for group in self.groups.iter().rev() {
             if wanted == Some(group.id) {
-                rest = group.at_rest().then(rest);
+                rest = compose(group.rest_affine(), rest);
                 wanted = group.parent;
             }
         }
@@ -166,27 +199,42 @@ impl Moving {
     pub fn present(&mut self, now: Duration) {
         self.shown.clear();
         for group in &self.groups {
-            let parent = (group.parent).map_or(Transform::IDENTITY, |parent| self.shown[&parent]);
+            let parent = (group.parent).map_or(Affine::IDENTITY, |parent| self.shown[&parent]);
             let _none_after_the_clear = self
                 .shown
-                .insert(group.id, parent.then(group.shown_at(now)));
+                .insert(group.id, compose(parent, group.shown_at(now)));
         }
     }
 
     pub fn painted(&self, group: Option<GroupId>, at: Point) -> Point {
-        self.map(group)
-            .map_or(at, |shown| shown.inverse().point(at))
+        let Some(shown) = self.map(group) else {
+            return at;
+        };
+        if shown == Affine::IDENTITY {
+            return at;
+        }
+        shown.inverse().map_or(at, |inverse| inverse.map_point(at))
     }
 
     pub fn shown(&self, group: Option<GroupId>, rect: Rect) -> Rect {
-        self.map(group).map_or(rect, |shown| shown.rect(rect))
+        let Some(shown) = self.map(group) else {
+            return rect;
+        };
+        if shown == Affine::IDENTITY {
+            return rect;
+        }
+        shown.map_rect(rect)
     }
 
     pub fn rested(&self, group: Option<GroupId>, rect: Rect) -> Rect {
-        self.rest_of(group).rect(rect)
+        let transform = compose(self.around, self.rest_of(group));
+        if transform == Affine::IDENTITY {
+            return rect;
+        }
+        transform.map_rect(rect)
     }
 
-    fn map(&self, group: Option<GroupId>) -> Option<Transform> {
+    fn map(&self, group: Option<GroupId>) -> Option<Affine> {
         group.map(|group| self.shown[&group])
     }
 }
@@ -197,12 +245,12 @@ mod tests {
     use crate::animation::{Animatable, MotionSpec, Playing, Program, Timing, Tween, Vector};
     use crate::geometry::Viewport;
     use crate::scene::tree::TransformMotion;
-    use crate::test_error::TestResult;
+    use crate::test_error::{Required, TestResult};
     use crate::ui::NodeId;
     use crate::units::Dp;
 
     #[test]
-    fn input_maps_to_where_a_group_was_painted_while_its_slot_rotates() -> TestResult {
+    fn input_maps_through_the_inverse_while_a_group_slot_rotates() -> TestResult {
         let turn = Affine::rotate(std::f64::consts::FRAC_PI_2);
         let program = Program::Target {
             from: Affine::IDENTITY.vector()?,
@@ -218,9 +266,27 @@ mod tests {
         let mut moving = Moving::default();
         let opened = moving.follow(group, Transform::IDENTITY, &slot, Duration::ZERO);
         moving.close(opened);
-        moving.present(Duration::from_millis(50));
+        let at_half = Duration::from_millis(50);
+        moving.present(at_half);
+        let at = Point::new(Dp::new(10.0), Dp::new(20.0));
+        let expected = slot
+            .at(at_half)
+            .inverse()
+            .required("half-turn affine is invertible")?
+            .map_point(at);
+        assert_eq!(moving.painted(Some(group), at), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn input_falls_back_to_painted_point_when_a_group_transform_is_singular() {
+        let slot = Slot::Value(Affine::scale(0.0, 0.0));
+        let group = GroupId::Content(NodeId(1));
+        let mut moving = Moving::default();
+        let opened = moving.open_unapplied(group, Transform::IDENTITY, &slot);
+        moving.close(opened);
+        moving.present(Duration::ZERO);
         let at = Point::new(Dp::new(10.0), Dp::new(20.0));
         assert_eq!(moving.painted(Some(group), at), at);
-        Ok(())
     }
 }

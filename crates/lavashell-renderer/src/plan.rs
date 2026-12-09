@@ -4,7 +4,7 @@ use crate::bridge::{self, BridgeError, LeafPlacement, Recording, TransformMappin
 use crate::decoded_images::DecodedImages;
 use crate::effect_registry::EffectRegistry;
 use crate::failure::{DrawFailure, Failures};
-use crate::packet_cache::{PacketCache, RecordedScale};
+use crate::packet_cache::{CacheKey, PacketCache, RecordedScale};
 use crate::paint::StreamFrames;
 use crate::shader_fills::ShaderFills;
 use crate::source_filters::SourceFilters;
@@ -14,7 +14,7 @@ use lavashell_core::scene::tree::{
     GroupScope, GroupValues, LeafContent, NamespaceId, NodeKey, PaintVisitor, PlacedLeaf, Presented,
 };
 use lavashell_core::surface::SurfaceId;
-use lavashell_draw::{LeafDraft, RetainedLeaf};
+use lavashell_draw::{AffineTransform, LeafDraft, RetainedLeaf};
 use std::collections::HashSet;
 
 pub(crate) enum Planned<'a> {
@@ -24,6 +24,10 @@ pub(crate) enum Planned<'a> {
         steps: Vec<Planned<'a>>,
     },
     Retained(RetainedLeaf),
+    TransformedRetained {
+        transform: AffineTransform,
+        leaf: RetainedLeaf,
+    },
     Recorded {
         content: LeafContent<'a>,
         placement: LeafPlacement,
@@ -56,6 +60,10 @@ impl LeafRecorder<'_> {
                     }
                 }
                 Planned::Retained(retained) => leaf.place_retained(retained),
+                Planned::TransformedRetained {
+                    transform,
+                    leaf: retained,
+                } => leaf.transformed(*transform, |inner| inner.place_retained(retained)),
                 Planned::Recorded { content, placement } => {
                     Recording::new(self, *placement).record_content(*content, leaf);
                 }
@@ -172,18 +180,19 @@ impl<'a> Walk<'_, 'a> {
         std::mem::replace(&mut self.frame, inner)
     }
 
-    fn retained(
+    fn retain(
         &mut self,
-        leaf: &PlacedLeaf<'a>,
+        key: NodeKey,
+        cache_key: CacheKey<'_>,
         placement: LeafPlacement,
+        record: impl FnOnce(&Recording<'_>, &mut LeafDraft),
     ) -> Option<RetainedLeaf> {
         let surface = self.recorder.surface;
-        let generation = leaf.content.generation();
-        if let Some(cached) = self.cache.leaf(surface, leaf.key, &generation, placement) {
+        if let Some(cached) = self.cache.leaf(surface, key, &cache_key, placement) {
             return Some(cached);
         }
         let recording = Recording::new(self.recorder, placement);
-        let recorded = RetainedLeaf::record(|draft| recording.record_content(leaf.content, draft));
+        let recorded = RetainedLeaf::record(|draft| record(&recording, draft));
         let retained = match recorded {
             Ok(retained) => retained,
             Err(failure) => {
@@ -196,13 +205,7 @@ impl<'a> Walk<'_, 'a> {
         } else {
             RecordedScale::Any
         };
-        (self.cache).keep(
-            surface,
-            leaf.key,
-            generation,
-            recorded_scale,
-            retained.clone(),
-        );
+        (self.cache).keep(surface, key, cache_key, recorded_scale, retained.clone());
         Some(retained)
     }
 }
@@ -240,7 +243,39 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
             });
             return;
         }
-        if let Some(retained) = self.retained(&leaf, placement) {
+        if !self.cache.is_enabled() {
+            self.cache.stats.cache_misses += 1;
+            self.frame.steps.push(Planned::Recorded {
+                content: leaf.content,
+                placement,
+            });
+            return;
+        }
+        if let LeafContent::Packet(packet) = leaf.content
+            && let Some(outer) = packet.outer_rigid_transform()
+            && let Ok(TransformMapping::Shown(transform)) =
+                bridge::transform_mapping(outer.transform())
+        {
+            let cache_key = CacheKey::InnerCommands {
+                generation: packet.generation(),
+                outer,
+            };
+            if let Some(retained) =
+                self.retain(leaf.key, cache_key, placement, |recording, draft| {
+                    recording.record_commands(outer.commands(), draft);
+                })
+            {
+                self.frame.steps.push(Planned::TransformedRetained {
+                    transform,
+                    leaf: retained,
+                });
+            }
+            return;
+        }
+        let cache_key = CacheKey::WholeLeaf(leaf.content.generation());
+        if let Some(retained) = self.retain(leaf.key, cache_key, placement, |recording, draft| {
+            recording.record_content(leaf.content, draft);
+        }) {
             self.frame.steps.push(Planned::Retained(retained));
         }
     }

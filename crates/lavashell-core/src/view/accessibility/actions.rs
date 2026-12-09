@@ -3,7 +3,7 @@ use crate::accessibility::{
     AccessibilityAction, AccessibleNode, AccessibleValue, ActionError, ActionOutcome,
     ActionRequest, CollectionInfo, IgnoredBecause,
 };
-use crate::geometry::Axis;
+use crate::geometry::{Axis, Rect};
 use crate::text_edit::TextEdit;
 use crate::ui::{FieldContent, NodeKind};
 use crate::units::Dp;
@@ -192,13 +192,13 @@ impl View {
         let mut target = self.layout[index].rect;
         let mut current = index;
         while let Some((parent, axis)) = self.scroll_ancestor(current) {
-            let geometry = self
+            let viewport = self
                 .accessibility
                 .geometry
                 .get(&self.nodes[parent].id)
-                .copied()
-                .unwrap_or_default();
-            let viewport = geometry.content;
+                .map_or_else(Rect::default, |geometry| {
+                    geometry.shown_content(&self.routing.moving)
+                });
             let delta = if axis.start(target) < axis.start(viewport) {
                 axis.start(target) - axis.start(viewport)
             } else if axis.end(target) > axis.end(viewport) {
