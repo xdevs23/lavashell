@@ -3,7 +3,7 @@ use super::*;
 use crate::test_items::{Item, Sum, set, step};
 use crate::{MergeEffect, lock_ignoring_poison};
 use std::panic::resume_unwind;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
 type TestResult = Result<(), Closed>;
@@ -412,4 +412,31 @@ fn an_outlet_into_a_closed_intake_delivers_the_item_once_the_intake_opens() -> T
     intake.open();
     assert_eq!(receiver.take_arrived()?, [step(1.0)]);
     Ok(())
+}
+
+struct RecordedActivity {
+    busy: Arc<AtomicBool>,
+}
+
+impl Activity for RecordedActivity {
+    fn work(&mut self) {
+        self.busy.store(true, Ordering::SeqCst);
+    }
+
+    fn rest(&mut self) {
+        self.busy.store(false, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn dropping_the_last_sender_wakes_a_resting_receiver_into_working() {
+    let busy = Arc::new(AtomicBool::new(true));
+    let activity = Box::new(RecordedActivity {
+        busy: Arc::clone(&busy),
+    });
+    let (sender, receiver) = mailbox_followed_by::<Item>(Some(activity));
+    receiver.rest_if_empty();
+    assert!(!busy.load(Ordering::SeqCst));
+    drop(sender);
+    assert!(busy.load(Ordering::SeqCst));
 }

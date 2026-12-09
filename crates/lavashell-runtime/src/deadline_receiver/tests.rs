@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::test_error::TestResult;
-use lavashell_actor::{MergeEffect, SystemClock, mailbox};
+use lavashell_actor::{Activity, MergeEffect, SteppedClock, SystemClock, mailbox, mailbox_on};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 #[derive(Debug, PartialEq)]
@@ -125,5 +126,56 @@ fn an_item_that_arrives_before_a_deadline_ahead_ends_the_wait() -> TestResult {
         Arrival::Received(Received::Items(vec![Number(1)]))
     );
     assert!(matches!(pusher.join(), Ok(Ok(()))));
+    Ok(())
+}
+
+struct RecordingClock {
+    inner: SteppedClock,
+    rested: Arc<AtomicBool>,
+}
+
+struct RecordingActivity {
+    rested: Arc<AtomicBool>,
+}
+
+impl Activity for RecordingActivity {
+    fn work(&mut self) {}
+
+    fn rest(&mut self) {
+        self.rested.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Clock for RecordingClock {
+    fn now(&self) -> Duration {
+        self.inner.now()
+    }
+
+    fn waiter(&self, wake: Arc<dyn Fn() + Send + Sync>) -> Box<dyn Waiter> {
+        self.inner.waiter(wake)
+    }
+
+    fn activity(&self) -> Option<Box<dyn Activity>> {
+        Some(Box::new(RecordingActivity {
+            rested: Arc::clone(&self.rested),
+        }))
+    }
+}
+
+#[test]
+fn waiting_for_a_wake_during_shutdown_does_not_mark_the_receiver_idle() -> TestResult {
+    let rested = Arc::new(AtomicBool::new(false));
+    let clock = RecordingClock {
+        inner: SteppedClock::default(),
+        rested: Arc::clone(&rested),
+    };
+    let (sender, items) = mailbox_on::<Number>(&clock);
+    let receiver = DeadlineReceiver::new(items, &clock)?;
+    let waker = receiver.waker();
+    let waker_thread = thread::spawn(move || waker.wake());
+    assert_eq!(receiver.take_after_wake()?, Received::Items(Vec::new()));
+    assert!(waker_thread.join().is_ok());
+    assert!(!rested.load(Ordering::SeqCst));
+    drop(sender);
     Ok(())
 }

@@ -75,9 +75,11 @@ where
                 Timeout::After(left) => Some(left),
                 Timeout::Unbounded => None,
             };
-            if let Some(received) = self.rest_and_wait(left)? {
+            self.items.rest_if_empty();
+            if let Some(received) = self.take_received() {
                 return Ok(Arrival::Received(received));
             }
+            self.wait_for_signal(left)?;
         }
     }
 
@@ -86,9 +88,7 @@ where
         if let Some(received) = self.take_received() {
             return Ok(received);
         }
-        if let Some(received) = self.rest_and_wait(None)? {
-            return Ok(received);
-        }
+        self.wait_for_signal(None)?;
         self.check_signal()?;
         Ok(self.received())
     }
@@ -104,11 +104,7 @@ where
         }
     }
 
-    fn rest_and_wait(&self, left: Option<Duration>) -> Result<Option<Received<T>>, Error> {
-        self.items.rest_if_empty();
-        if let Some(received) = self.take_received() {
-            return Ok(Some(received));
-        }
+    fn wait_for_signal(&self, left: Option<Duration>) -> Result<(), Error> {
         self.arm(left)?;
         let mut waits = [
             PollFd::new(&self.arrived.descriptor, PollFlags::IN),
@@ -119,7 +115,7 @@ where
             Ok(_) | Err(Errno::INTR) => {}
             Err(error) => return Err(Error::WaitForInput(error)),
         }
-        Ok(None)
+        Ok(())
     }
 
     fn received(&self) -> Received<T> {

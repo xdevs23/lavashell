@@ -182,7 +182,7 @@ impl<T: Merge> Drop for Sender<T> {
             return;
         };
         state.senders -= 1;
-        let wake = state.senders_gone().then(|| state.wake.clone()).flatten();
+        let wake = state.senders_gone().then(|| state.work()).flatten();
         drop(state);
         self.shared.arrived.notify_one();
         if let Some(wake) = wake {

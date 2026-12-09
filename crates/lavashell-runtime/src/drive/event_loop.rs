@@ -99,13 +99,11 @@ fn end_after_started_actors<P: RenderedPlatform>(
         ended,
     });
     let actors_loop: &dyn EventLoop = event_loop.as_ref();
-    let woken = Rc::clone(inputs);
     let wake = actors_loop.add_turns(Box::new(move || {
         let Some(stop) = &mut stopping else {
             return Flow::Stop;
         };
         if !stop.started.take_ends() {
-            woken.rest_if_empty();
             return Flow::Continue;
         }
         if let Some(StoppingStart { error, ended, .. }) = stopping.take() {
@@ -192,7 +190,6 @@ impl<P: RenderedPlatform> ViewTurns<P> {
                     if !nothing_arrived {
                         return TimedFlow::Wait(Timeout::Passed);
                     }
-                    self.inputs.rest_if_empty();
                     return TimedFlow::Wait(Timeout::Unbounded);
                 }
                 ViewStage::Ended => return TimedFlow::Stop,
