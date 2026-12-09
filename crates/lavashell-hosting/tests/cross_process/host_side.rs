@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::captured_log::capture_warnings;
 use crate::guest_side::QUIT;
 use crate::shown::{GRAFT_SIZE, HOST_SIZE, HostBackground, PADDING, STRIP_HEIGHT, quit_color};
 use crate::{TestError, TestResult};
@@ -263,6 +264,7 @@ impl HostLook {
 }
 
 pub fn play(app: App, script: HostScript) -> Result<RecordedFrames, TestError> {
+    capture_warnings()?;
     let (ran, frames) = script.serve(|host| {
         run::<TestPlatform<HostBackend>>(app, registered_store(), |registered| ScriptedSetup {
             host,

@@ -1,38 +1,44 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_actor::lock_ignoring_poison;
-use log::{LevelFilter, Log, Metadata, Record};
-use std::sync::{Mutex, Once};
-use std::thread::{self, ThreadId};
+use crate::TestError;
+use log::{LevelFilter, Log, Metadata, Record, SetLoggerError};
+use std::cell::RefCell;
+use std::sync::OnceLock;
 
-struct CapturedWarnings(Mutex<Vec<(ThreadId, String)>>);
+thread_local! {
+    static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
 
-static WARNINGS: CapturedWarnings = CapturedWarnings(Mutex::new(Vec::new()));
-static INSTALLED: Once = Once::new();
+struct Recorder;
 
-impl Log for CapturedWarnings {
+impl Log for Recorder {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         metadata.level() <= LevelFilter::Warn
     }
 
     fn log(&self, record: &Record<'_>) {
         if self.enabled(record.metadata()) {
-            lock_ignoring_poison(&self.0).push((thread::current().id(), record.args().to_string()));
+            WARNINGS.with_borrow_mut(|warnings| warnings.push(record.args().to_string()));
         }
     }
 
     fn flush(&self) {}
 }
 
-pub fn capture_warnings() {
-    INSTALLED.call_once(|| {
-        assert!(log::set_logger(&WARNINGS).is_ok());
-        log::set_max_level(LevelFilter::Warn);
-    });
+pub fn capture_warnings() -> Result<(), TestError> {
+    static INSTALLED: OnceLock<Result<(), SetLoggerError>> = OnceLock::new();
+    INSTALLED
+        .get_or_init(|| {
+            log::set_logger(&Recorder)?;
+            log::set_max_level(LevelFilter::Warn);
+            Ok(())
+        })
+        .as_ref()
+        .copied()
+        .map_err(TestError::Logger)?;
+    WARNINGS.with_borrow_mut(Vec::clear);
+    Ok(())
 }
 
 pub fn warned_on_this_thread(warning: &str) -> bool {
-    let this_thread = thread::current().id();
-    lock_ignoring_poison(&WARNINGS.0)
-        .iter()
-        .any(|(thread, logged)| *thread == this_thread && logged == warning)
+    WARNINGS.with_borrow(|warnings| warnings.iter().any(|logged| logged == warning))
 }

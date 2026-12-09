@@ -67,6 +67,8 @@ enum TestError {
     UnexpectedFrameDue,
     #[error("the recorded frame has no pixel at {x}, {y}")]
     OutsideFrame { x: u32, y: u32 },
+    #[error("the test process has a logger that is not the recorder of the test")]
+    Logger(#[source] &'static log::SetLoggerError),
 }
 
 type TestResult = Result<(), TestError>;

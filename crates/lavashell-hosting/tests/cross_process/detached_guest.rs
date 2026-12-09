@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::captured_log::{capture_warnings, warned_on_this_thread};
+use crate::captured_log::warned_on_this_thread;
 use crate::guest_side::{
     destroy_unknown_surface, send_garbage_after_hello, send_garbage_instead_of_hello, serve_guest,
     settle_input_twice, settle_unsent_input,
@@ -37,7 +37,6 @@ fn warned_detach_cause(detaches: &Detaches) -> Option<DetachCause> {
 }
 
 fn assert_broken_box_after_invalid_stream(expected: DetachCause) -> TestResult {
-    capture_warnings();
     let (guest, socket) = spawn_guest()?;
     let (host, detaches) = host_app(socket, GraftRouting::Passes)?;
     let states = broken_box_then_wheel(host, new_script())?;
@@ -60,7 +59,6 @@ fn the_host_shows_a_broken_box_and_still_handles_input_after_the_guest_process_i
     if running_as_child() {
         return serve_guest();
     }
-    capture_warnings();
     let (guest, socket) = spawn_guest()?;
     let (host, detaches) = host_app(socket, GraftRouting::Passes)?;
     let script = new_script()
@@ -123,7 +121,6 @@ fn the_host_shows_a_broken_box_when_the_guest_process_settles_one_input_twice() 
     if running_as_child() {
         return settle_input_twice();
     }
-    capture_warnings();
     let (guest, socket) = spawn_guest()?;
     let (host, detaches) = host_app(socket, GraftRouting::Passes)?;
     let script = new_script().click(IN_ACTIVATED_BOX, 1)?;
@@ -159,7 +156,6 @@ fn input_the_guest_process_never_answered_reaches_the_host_once_the_guest_is_kil
     if running_as_child() {
         return serve_guest();
     }
-    capture_warnings();
     let (guest, socket) = spawn_guest()?;
     let stopped = Pid::from_child(guest.process());
     let (host, detaches) = host_app(socket, GraftRouting::Passes)?;
