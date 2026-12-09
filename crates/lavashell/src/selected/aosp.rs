@@ -13,6 +13,9 @@ pub use lavashell_aosp::{
     animation_speed_of, cache_directory_of, configuration_of, display_of, motion_event_of,
     pointer_icon_of, window_of_surface,
 };
+pub use lavashell_aosp::{
+    ClipOffer, ClipReader, ClipSet, ClipText, ClipboardAccess, StreamCopy, SystemClipboard,
+};
 pub use lavashell_aosp::{KeyEventError, KeyInput, KeyPhase, key_input_of};
 pub use lavashell_core::frame::{FrameDemand, FrameDueTimes, FrameIntervalIsZero};
 pub use lavashell_core::platform::{AnimationSpeed, GestureThresholds};

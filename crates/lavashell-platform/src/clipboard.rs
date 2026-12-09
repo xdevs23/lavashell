@@ -20,14 +20,21 @@ pub enum SelectionRefusal {
     NoInput,
     #[error("the input device of the selection disappeared")]
     InputDeviceGone,
+    #[error("the host system takes none of the formats of the selection")]
+    NoHostFormat,
+    #[error("the host system refused the selection")]
+    HostRefused,
+    #[error("the selection could not be carried to the host system")]
+    TransferToHostFailed,
 }
 
 impl NamesNextStep for SelectionRefusal {
     fn next_step(&self) -> NextStep {
         match self {
-            Self::Unavailable => NextStep::UseSupportingPlatform,
+            Self::Unavailable | Self::NoHostFormat => NextStep::UseSupportingPlatform,
             Self::NoInput => NextStep::ReportTheFailure,
-            Self::InputDeviceGone => NextStep::RepeatTheTransfer,
+            Self::InputDeviceGone | Self::HostRefused => NextStep::RepeatTheTransfer,
+            Self::TransferToHostFailed => NextStep::FreeSystemResources,
         }
     }
 }

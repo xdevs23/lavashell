@@ -211,8 +211,12 @@ impl Host {
             presentation: Presentation::AtFrameTime,
             display_frames: None,
         };
-        let mut state = HostState::new(timing, added.clone(), Arc::default(), move || {
-            let _ended_test_reads_nothing = sender.push(Sent::WatchesEnded);
+        let mut state = HostState::new(timing, added.clone(), Arc::default(), move |message| {
+            if matches!(message, HostMessage::WatchesEnded)
+                && sender.push(Sent::WatchesEnded).is_err()
+            {
+                log::debug!("the ended test did not read the end of the watches");
+            }
         });
         state.screens.admit_added(&reports);
         Self {
@@ -1097,7 +1101,7 @@ fn presentation_of_the_attached_window(presentation: Presentation) -> Result<Vec
         presentation,
         display_frames: None,
     };
-    let mut state = HostState::new(timing, added, Arc::default(), || {});
+    let mut state = HostState::new(timing, added, Arc::default(), drop);
     state.screens.admit_added(&reports);
     let window = HostWindow::display_timed(window(&DisplaySurface::new(SIDE, SIDE)));
     let created = HostMessage::Screen(MAIN_SCREEN, ScreenMessage::SurfaceCreated(window));

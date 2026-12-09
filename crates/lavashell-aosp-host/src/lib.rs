@@ -4,6 +4,8 @@ mod animator_scale;
 mod buffer_importer;
 mod buffer_sampling;
 mod buffer_sizes;
+mod clip;
+mod clipboard;
 mod display_frame_requests;
 mod drawn_families;
 mod error;
@@ -29,6 +31,8 @@ mod theme_fonts;
 
 pub use animator_scale::{AnimatorScaleReading, UnusableDurationScale};
 pub use buffer_sizes::{BufferSizes, BufferSizesError};
+pub use clip::{ClipOffer, ClipReader, ClipText, StreamCopy};
+pub use clipboard::{ClipSet, ClipboardAccess};
 pub use display_frame_requests::{
     DisplayFrameRequests, DisplayFramesError, NextFrameCallback, RequestedDisplayFrames,
     display_frame_requests,
@@ -37,7 +41,8 @@ pub use error::Error;
 pub use gestures::GestureReading;
 pub use host::{
     AospBackend, AospError, AospHost, AospHostError, AospLinks, DisplayFrameDelivery,
-    FrameTimeline, HostLink, HostScreen, RunEnded, WatchError, aosp_backend, run_on_streams,
+    FrameTimeline, HostLink, HostScreen, PipeError, RunEnded, WatchError, aosp_backend,
+    run_on_streams,
 };
 pub use input::{
     HistoricalPositions, MotionEvent, MouseAction, MousePosition, PixelPosition, TouchAction,

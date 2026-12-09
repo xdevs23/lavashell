@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 pub(crate) mod added_screens;
 mod arrivals;
+mod clipboard;
 mod display_frame_delivery;
 mod error;
 mod frame_times;
 pub(crate) mod host_window;
 pub(crate) mod monotonic_clock;
+pub(crate) mod pipes;
 mod screen;
 mod screen_keyboard;
 pub(crate) mod screens;
+mod served_capabilities;
 pub(crate) mod served_screen;
 mod shown_pointer_icon;
 mod surface_followers;
@@ -18,6 +21,7 @@ pub(crate) mod window_timing;
 
 pub use display_frame_delivery::DisplayFrameDelivery;
 pub use error::{AospError, AospHostError};
+pub use pipes::PipeError;
 pub use screen::HostScreen;
 pub(crate) use screen::ScreenMessage;
 pub use watches::WatchError;
@@ -34,18 +38,20 @@ use crate::scroll_factors::ScrollFactors;
 use crate::settings::{HostConfiguration, apply_configuration, report_animation_speed};
 use crate::streams::AospStreams;
 use added_screens::AddedScreens;
+use clipboard::{ClipboardMessage, HostClipboard};
 use frame_times::FrameTimes;
 use lavashell_actor::{Clock, Closed, SteppedClock, lock_ignoring_poison, lock_unpoisoned};
 use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw_fonts::FontSource;
 use lavashell_platform::{
-    InputRequest, OutputId, PlatformLinks, PlatformRequest, Reports, StreamTask,
+    Capability, InputRequest, OutputId, PlatformLinks, PlatformRequest, Reports, StreamTask,
 };
 use lavashell_renderer::Painter;
 use lavashell_renderer_vulkan::VulkanBackend;
 use lavashell_store::Store;
 use screens::Screens;
+use served_capabilities::served_capabilities;
 use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, mpsc};
@@ -79,6 +85,7 @@ pub(crate) enum HostMessage<P: NativeApi> {
     Requests,
     Streams(StreamTask<AospStreams<P>>),
     WatchesEnded,
+    Clipboard(ClipboardMessage),
 }
 
 struct HostStart<P: NativeApi> {
@@ -98,6 +105,11 @@ struct AwaitingRunEnd<P: NativeApi> {
 }
 
 impl<P: NativeApi> HostLink<P> {
+    #[must_use]
+    pub fn capabilities() -> BTreeSet<Capability> {
+        served_capabilities()
+    }
+
     #[must_use]
     pub fn main_screen(&self) -> OutputId {
         self.channel.added.main()
@@ -131,16 +143,23 @@ impl<P: NativeApi> HostLink<P> {
             animation_speed,
         } = start;
         let PlatformLinks { reports, requests } = links;
-        let poller_ended = channel.sender.clone();
+        let posted = channel.sender.clone();
         let presentation = channel.frames.presentation();
         let timing = WindowTiming {
             presentation,
             display_frames,
         };
         let drawn_families = Arc::clone(&channel.drawn_families);
-        let mut state = HostState::new(timing, channel.added.clone(), drawn_families, move || {
-            let _ended_run_reads_nothing = poller_ended.send(HostMessage::WatchesEnded);
-        });
+        let mut state = HostState::new(
+            timing,
+            channel.added.clone(),
+            drawn_families,
+            move |message| {
+                if posted.send(message).is_err() {
+                    log::debug!("the ended run did not read a message from its worker threads");
+                }
+            },
+        );
         state.screens.admit_added(&reports);
         state.configure(configuration, &reports);
         report_animation_speed(animation_speed, &reports);
@@ -176,6 +195,7 @@ fn execute_messages<P: NativeApi>(
 pub(crate) struct HostState<P: NativeApi> {
     pub(crate) screens: Screens<P>,
     watches: HostWatches,
+    clipboard: HostClipboard,
     touch_seats: TouchSeats,
     input_serials: InputSerials,
     scroll_factors: Option<ScrollFactors>,
@@ -187,11 +207,16 @@ impl<P: NativeApi> HostState<P> {
         timing: WindowTiming,
         added: AddedScreens,
         drawn_families: Arc<DrawnFamilies>,
-        watches_ended: impl Fn() + Send + Sync + 'static,
+        post: impl Fn(HostMessage<P>) + Send + Sync + 'static,
     ) -> Self {
+        let post = Arc::new(post);
+        let clipboard_post = Arc::clone(&post);
         Self {
             screens: Screens::new(timing, added),
-            watches: HostWatches::new(watches_ended),
+            watches: HostWatches::new(move || post(HostMessage::WatchesEnded)),
+            clipboard: HostClipboard::new(move |message| {
+                clipboard_post(HostMessage::Clipboard(message));
+            }),
             touch_seats: TouchSeats::default(),
             input_serials: InputSerials::default(),
             scroll_factors: None,
@@ -245,6 +270,7 @@ impl<P: NativeApi> HostState<P> {
             }
             HostMessage::Streams(task) => reports.run_on_streams(task),
             HostMessage::WatchesEnded => self.watches.join_ended_poller()?,
+            HostMessage::Clipboard(message) => self.clipboard.handle(message, reports)?,
         }
         Ok(ControlFlow::Continue(()))
     }
@@ -288,6 +314,7 @@ impl<P: NativeApi> HostState<P> {
             PlatformRequest::FrameDemand(surface, demand) => {
                 self.screens.report_frame_demand(surface, demand)
             }
+            PlatformRequest::Clipboard(request) => Ok(self.clipboard.execute(request, reports)?),
             unsupported => Err(AospError::Unsupported(Box::new(unsupported))),
         }
     }

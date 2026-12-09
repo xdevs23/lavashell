@@ -6,7 +6,7 @@ use jni::strings::JNIStr;
 use lavashell_aosp_host::{SystemPointerIcon, UnusableDurationScale};
 use lavashell_core::units::NumberError;
 
-const CONTEXT: &JNIStr = jni_str!("android/content/Context");
+pub(crate) const CONTEXT: &JNIStr = jni_str!("android/content/Context");
 
 #[derive(Debug, thiserror::Error)]
 pub enum JavaObjectError {
@@ -58,6 +58,10 @@ pub enum JavaObjectError {
     NoSystemPointerIcon(SystemPointerIcon),
     #[error(transparent)]
     ConvertAnimatorDurationScale(UnusableDurationScale),
+    #[error("cannot read the clipboard service of the Context")]
+    ReadClipboardService(#[source] jni::errors::Error),
+    #[error("the Context offers no clipboard service")]
+    NoClipboardService,
 }
 
 pub(crate) fn ensure_no_exception(env: &jni::Env<'_>) -> Result<(), JavaObjectError> {

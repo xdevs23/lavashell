@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::WatchError;
+use super::{PipeError, WatchError};
 use crate::display_frame_requests::DisplayFramesError;
 use crate::native_window::WindowSizeStatus;
 use lavashell_actor::LockPoisoned;
@@ -55,4 +55,6 @@ pub enum AospError {
     Unsupported(Box<PlatformRequest>),
     #[error("cannot serve the watch requests")]
     Watch(#[from] WatchError),
+    #[error("cannot move the bytes of clipboard transfers")]
+    Pipes(#[from] PipeError),
 }

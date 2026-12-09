@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::ndk_api::Ndk;
 use lavashell_aosp_host::{
-    AospHostError, HostConfiguration, HostDisplay, PresentationTiming, RunEnded,
+    AospHostError, ClipboardAccess, HostConfiguration, HostDisplay, PresentationTiming, RunEnded,
 };
 use lavashell_core::platform::AnimationSpeed;
 use lavashell_renderer::Painter;
@@ -64,6 +64,14 @@ impl AospHost {
 
     pub fn presentation_timing(&self) -> Result<PresentationTiming, RunEnded> {
         self.0.presentation_timing()
+    }
+
+    pub fn attach_clipboard(&self, access: impl ClipboardAccess + 'static) {
+        self.0.attach_clipboard(access);
+    }
+
+    pub fn clipboard_changed(&self) {
+        self.0.clipboard_changed();
     }
 }
 

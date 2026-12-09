@@ -3,6 +3,9 @@
 #![cfg(target_os = "android")]
 
 mod aosp;
+mod clip_jni;
+mod clip_stream_jni;
+mod clipboard_jni;
 mod display_frames;
 mod hardware_buffer;
 mod host;
@@ -17,6 +20,7 @@ mod surface_jni;
 mod theme_fonts_jni;
 
 pub use aosp::{Aosp, AospSetup, register_drawn_fonts};
+pub use clipboard_jni::SystemClipboard;
 pub use hardware_buffer::{HardwareBufferMemory, PropertiesError};
 pub use host::{
     AospHost, AospStreams, Error, FrameTimeline, HostLink, HostScreen, NativeWindow, SurfaceStream,
@@ -31,6 +35,9 @@ pub use lavashell_aosp_host::{
     MotionEvent, PixelPosition, PresentationTiming, RunEnded, StreamFormat, SystemPointerIcon,
     ThemedFamilies, ThemedFamily, ThemedFont, TouchAction, TouchPointer, TouchPositions,
     UnusableDurationScale, WatchError,
+};
+pub use lavashell_aosp_host::{
+    ClipOffer, ClipReader, ClipSet, ClipText, ClipboardAccess, PipeError, StreamCopy,
 };
 pub use motion_jni::{MalformedMotion, motion_event_of};
 pub use pointer_icon_jni::pointer_icon_of;

@@ -14,6 +14,7 @@ doctest = false
 
 [dependencies]
 icu_locale_core.workspace = true
+inventory.workspace = true
 lavashell-actor.workspace = true
 lavashell-core.workspace = true
 lavashell-draw.workspace = true
@@ -25,7 +26,7 @@ lavashell-renderer.workspace = true
 lavashell-renderer-vulkan.workspace = true
 lavashell-store.workspace = true
 log.workspace = true
-rustix = { workspace = true, features = ["event", "time"] }
+rustix = { workspace = true, features = ["event", "pipe", "time"] }
 thiserror.workspace = true
 
 [dev-dependencies]
@@ -36,4 +37,3 @@ lavashell-test-fixtures.workspace = true
 lavashell-test-platform.workspace = true
 lavashell-test-platform-stand-ins.workspace = true
 lavashell-vulkan.workspace = true
-rustix = { workspace = true, features = ["event", "pipe", "time"] }

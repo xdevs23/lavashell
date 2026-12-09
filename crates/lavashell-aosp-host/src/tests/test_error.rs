@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::simulated::Error;
 use crate::BufferSizesError;
+use crate::host::pipes::{DrainError, PipeError};
 use crate::host::{AospError, AospHostError};
 use crate::native_window::WindowSizeStatus;
 use lavashell_actor::Closed;
@@ -11,6 +12,7 @@ use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::units::NumberError;
 use lavashell_draw::DrawError;
 use lavashell_ids::IdsExhausted;
+use lavashell_platform::ClipboardEvent;
 use lavashell_renderer::{FramePlanError, Latch};
 use lavashell_renderer_vulkan::Error as RendererError;
 use lavashell_store::SelectionError;
@@ -19,6 +21,7 @@ use lavashell_test_fixtures::FrameFailure;
 use log::SetLoggerError;
 use std::convert::Infallible;
 use std::num::TryFromIntError;
+use std::sync::mpsc::RecvError;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum TestError {
@@ -90,4 +93,22 @@ pub(crate) enum TestError {
     ReadRequestEvent(#[source] rustix::io::Errno),
     #[error("cannot poll the event that wakes the reader of display frame requests")]
     PollRequestEvent(#[source] rustix::io::Errno),
+    #[error("cannot open a pipe for a pipe transfer of a test")]
+    OpenPipe(#[source] rustix::io::Errno),
+    #[error("cannot read the capacity of a pipe of a test")]
+    PipeCapacity(#[source] rustix::io::Errno),
+    #[error("cannot move the bytes of a pipe of a test")]
+    MovePipeBytes(#[source] std::io::Error),
+    #[error("the pipe transfers of a test failed")]
+    PipeTransfers(#[from] PipeError),
+    #[error("a drained pipe of a test reported a failure")]
+    Drain(#[from] DrainError),
+    #[error("the pipe transfers of a test ended without reporting a drained pipe")]
+    NoDrainedPipe(#[from] RecvError),
+    #[error("cannot read the flags of a pipe of a test")]
+    ReadPipeFlags(#[source] rustix::io::Errno),
+    #[error("cannot make a pipe of a test blocking")]
+    SetPipeBlocking(#[source] rustix::io::Errno),
+    #[error("the host reported unexpected clipboard events: {0:?}")]
+    Unexpected(Vec<ClipboardEvent>),
 }

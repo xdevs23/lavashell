@@ -65,7 +65,7 @@ impl Platform for Aosp {
     }
 
     fn capabilities(&self) -> BTreeSet<Capability> {
-        BTreeSet::new()
+        lavashell_aosp_host::HostLink::<Ndk>::capabilities()
     }
 
     fn serve(self, links: AospLinks<Ndk>) -> Result<(), AospError> {

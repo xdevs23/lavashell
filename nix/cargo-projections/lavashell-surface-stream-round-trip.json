@@ -1308,6 +1308,7 @@
         "dependencies": [
           "ash",
           "icu_locale_core",
+          "inventory",
           "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",
@@ -3507,7 +3508,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "f874f996517861559c7f0be58a4ad8e16067002fd406e904c74a1eb96989483a"
+      "registry": "b43b173b29ac73c6810a17f6fc31e33ac2ee7056aebdb3e0ec673512b1d826bd"
     }
   }
 }

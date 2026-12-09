@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod animator_scale;
+pub(crate) mod clipboard;
 mod display_frame_requests;
 mod display_frame_schedule;
 mod host_surface;
 mod input;
 mod motion;
+mod pipes;
 mod pointer_icon;
 mod registered;
 mod settings;
@@ -16,7 +18,7 @@ mod theme_fonts;
 
 use log::SetLoggerError;
 use std::{cell::RefCell, sync::OnceLock};
-use test_error::TestError;
+pub(crate) use test_error::TestError;
 
 thread_local! {
     static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };

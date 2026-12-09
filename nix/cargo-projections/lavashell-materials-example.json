@@ -1437,6 +1437,7 @@
         "dependencies": [
           "ash",
           "icu_locale_core",
+          "inventory",
           "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",
