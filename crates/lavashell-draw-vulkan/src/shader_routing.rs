@@ -5,10 +5,10 @@ use crate::pipelines::{PipelineKey, Pipelines};
 use crate::shader_calibration::{
     CalibrationKey, CostTable, ProbeReply, ProbeRequest, ProbeWorker, StoredCalibration,
 };
-use crate::shader_groups::Partition;
 use crate::workload::WorkloadTracker;
 use lavashell_actor::{Handle, Receiver, Sender, mailbox, spawn};
 use lavashell_draw::DrawError;
+use lavashell_draw_shaders::Partition;
 use lavashell_error_chain::message_chain;
 use lavashell_vulkan::{CopiedPipelineCache, MeasuredShaderCalibration, ShaderProbes};
 use std::sync::Arc;

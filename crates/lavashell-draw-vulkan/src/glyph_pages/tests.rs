@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::VulkanDrawBackend;
-use crate::records::Words;
 use crate::test_device::{
     DeviceTestFailure, copy_offset_alignment, create_render_target, open_test_device,
 };
@@ -11,6 +10,7 @@ use lavashell_draw::{
     PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer, RunGlyph, SubpixelOrigin,
     VectorPoint, WorkingColor,
 };
+use lavashell_draw_shaders::records::Words;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_vulkan::{ColorFormat, PipelineCache, RenderTarget};
 use std::ops::Range;

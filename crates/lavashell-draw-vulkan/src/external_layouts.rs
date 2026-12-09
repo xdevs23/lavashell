@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::blend_route::BlendRoute;
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::programs::ExternalBrushing;
 use crate::texture_slots::TextureSlot;
+use lavashell_draw_shaders::{BlendRoute, ExternalBrushing};
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     DescriptorSetLayout, Device, ExternalSampler, ExternalSampling, ImageSamplerPair,

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::shader_groups::MenuGroup;
 use lavashell_draw::{
     CornerRadii, DrawError, ExecutionPlan, FieldArea, FieldMember, FillRule, FramePlanner,
     FrameSession, GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops,
@@ -8,6 +7,7 @@ use lavashell_draw::{
     RoundedShadow, ShadowInterior, TimingLabel, UnionField, UnitInterval, VectorPoint,
     WorkingColor,
 };
+use lavashell_draw_shaders::MenuGroup;
 use std::num::TryFromIntError;
 use std::sync::Arc;
 use std::time::Duration;

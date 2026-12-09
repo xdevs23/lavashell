@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::cost_table::CostTable;
-use crate::shader_composer::draw_source;
-use crate::shader_groups::{MenuGroup, MenuGroups};
 use ash::vk;
+use lavashell_draw_shaders::{MenuGroup, MenuGroups, draw_source};
 use lavashell_enum_values::FlagSet;
 use std::num::{NonZeroU64, TryFromIntError};
 use std::time::Duration;

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::blend_route::BlendRoute;
-use crate::programs::Brushing;
-use crate::shader_groups::ShaderFeatures;
 use lavashell_draw::PixelRange;
+use lavashell_draw_shaders::{BlendRoute, Brushing, ShaderFeatures};
 use lavashell_enum_values::{FlagSet, SubsetTable};
 use std::collections::HashSet;
 

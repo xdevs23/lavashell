@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::blend_route::BlendRoute;
 use crate::glyph_pages::AtlasPage;
-use crate::programs::{BlurStep, Brushing, ExternalBrushing, ProgramBrushing};
-use crate::shader_groups::ShaderGroup;
 use crate::uploaded_images::ImageKey;
 use lavashell_draw::{BlendMode, BlurEdgeMode, ExternalImageId, PixelRange, ProgramId};
+use lavashell_draw_shaders::{
+    BlendRoute, BlurStep, Brushing, ExternalBrushing, ProgramBrushing, ShaderGroup,
+};
 use lavashell_vulkan::ExternalSampling;
 use std::ops::Range;
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::stage_words;
 use crate::error::{CountedValue, VulkanDrawError};
-use crate::records::Words;
 use crate::staged_uploads::StagedBytes;
+use lavashell_draw_shaders::records::Words;
 use lavashell_vulkan::{BufferOffsetAlignment, ColorFormat};
 
 const ODD_GLYPH_MASK_BYTES_AND_WORD_SOURCE: [(usize, u64); 4] =

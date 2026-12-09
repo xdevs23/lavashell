@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::VulkanDrawError;
-use crate::blend_route::BlendRoute;
-use crate::programs::Brushing;
-use crate::shader_groups::ShaderGroup;
 use crate::test_device::{DeviceTestFailure, open_test_device};
 use lavashell_actor::{Receiver, mailbox};
 use lavashell_draw::{BlendMode, ProgramLayer};
+use lavashell_draw_shaders::{BlendRoute, Brushing, ShaderGroup};
 use lavashell_vulkan::PipelineCache;
 
 #[derive(Debug, thiserror::Error)]

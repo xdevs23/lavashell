@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::needs::PieceNeeds;
 use super::{Packing, local_edges, premultiplied, range_edges};
-use crate::blend_route::{BlendRoute, Coverage};
 use crate::error::{CountedValue, VulkanDrawError};
-use crate::programs::Brushing;
-use crate::records::{InstanceRecord, floats};
-use crate::shader_codes::{BrushKind, LayerTint, ShaderCode, ShapeKind};
 use crate::steps::{BlurJob, DrawRun, FadeBelow, Shading, Step};
+use crate::word_space::floats;
 use crate::workload::DrawnShading;
 use lavashell_draw::{
     BackdropBlurPass, BlendMode, BlurPyramidPlan, CompositePass, DrawError, GroupLayer,
     OpenedGroup, PixelRange, Placement, UnitInterval,
 };
+use lavashell_draw_shaders::records::InstanceRecord;
+use lavashell_draw_shaders::shader_codes::{BrushKind, LayerTint, ShaderCode, ShapeKind};
+use lavashell_draw_shaders::{BlendRoute, Brushing, Coverage};
 
 impl Packing<'_> {
     pub(super) fn backdrop(&mut self, backdrop: &BackdropBlurPass) -> Result<(), DrawError> {

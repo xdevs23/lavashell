@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::BACKEND_NAME;
-use crate::programs::ShaderProgram;
 use ash::vk;
 use lavashell_draw::{
     AtlasFormat, DrawError, ExternalImageId, GlyphAtlasFull, ImageId, ProgramRegisteredTwice,
     TimingLabel,
 };
+use lavashell_draw_shaders::{DrawShaderError, ShaderProgram};
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_ids::IdsExhausted;
@@ -49,12 +49,8 @@ pub enum VulkanDrawError {
     },
     #[error("cannot read the programs registered for drawing")]
     ReadPrograms(#[source] ProgramRegisteredTwice),
-    #[error("the {program:?} program does not parse as WGSL")]
-    ParseProgram {
-        program: ShaderProgram,
-        #[source]
-        source: Box<naga::front::wgsl::ParseError>,
-    },
+    #[error(transparent)]
+    Shaders(#[from] DrawShaderError),
     #[error(
         "Vulkan could not create a shader module for the {entry_point} entry point of the {program:?} program"
     )]
@@ -141,12 +137,6 @@ pub enum VulkanDrawError {
     SpawnLevelRelease(#[source] std::io::Error),
     #[error("every id of a drawn frame is used")]
     NumberFrame(#[source] IdsExhausted),
-    #[error("the shader constant {name} is outside the range of a 32-bit float")]
-    ShaderConstant {
-        name: &'static str,
-        #[source]
-        source: DrawError,
-    },
 }
 
 impl VulkanDrawError {
@@ -179,7 +169,7 @@ impl NamesNextStep for VulkanDrawError {
             Self::Vulkan { source, .. } | Self::CompileProgram { source, .. } => source.next_step(),
             Self::GlyphAtlasFull(full) => full.next_step(),
             Self::ReadPrograms(failure) => failure.next_step(),
-            Self::ParseProgram { .. }
+            Self::Shaders(_)
             | Self::UncheckedEntryPoint { .. }
             | Self::ProgramInterface { .. }
             | Self::OutOfRange { .. }
@@ -198,8 +188,7 @@ impl NamesNextStep for VulkanDrawError {
             | Self::UnstampedPass { .. }
             | Self::StagedTexelLayout { .. }
             | Self::SpawnLevelRelease(_)
-            | Self::NumberFrame(_)
-            | Self::ShaderConstant { .. } => NextStep::ReportTheFailure,
+            | Self::NumberFrame(_) => NextStep::ReportTheFailure,
         }
     }
 }

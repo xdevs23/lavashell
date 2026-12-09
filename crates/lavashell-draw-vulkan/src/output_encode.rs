@@ -2,15 +2,16 @@
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::pipelines::{PipelineKey, Pipelines, SINGLE_IMAGE_BINDING, render_pass};
 use crate::recorder::written_area;
-use crate::records::{DecodeConstants, EncodeConstants, floats};
 use crate::sampled_state::SAMPLED;
-use crate::shader_codes::{OutputChannels, ShaderCode};
 use crate::steps::PassClear;
 use crate::surface_state::{ResidentTarget, TargetImage, created};
+use crate::word_space::floats;
 use ash::vk;
 use lavashell_draw::{
     ColorPrimaries, DrawError, GamutMatrix, OutputColorSpace, OutputEncoding, PixelRange,
 };
+use lavashell_draw_shaders::records::{DecodeConstants, EncodeConstants};
+use lavashell_draw_shaders::shader_codes::{OutputChannels, ShaderCode};
 use lavashell_enum_values::enum_with_values;
 use lavashell_vulkan::{
     AttachmentLoad, ColorFormat, DescriptorPool, DescriptorSet, Device, ImageFormat, Recording,

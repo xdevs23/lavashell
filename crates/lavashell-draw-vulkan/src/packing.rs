@@ -17,22 +17,20 @@ mod range;
 mod runs;
 mod shadow;
 
-pub(crate) use field_tiles::{BLENDED_MEMBER_COUNT, FIELD_TILE_LEVELS, FIELD_TILE_PIXELS};
-pub(crate) use path_tiles::PATH_TILE_PIXELS;
-
 use crate::error::{CountedValue, VulkanDrawError};
 use crate::frame_root::RootInputs;
 use crate::glyph_pages::MaskUpload;
 use crate::instance_space::InstanceSpace;
 use crate::pipelines::Pipelines;
-use crate::records::{InstanceRecord, floats};
 use crate::staged_uploads::StagedBytes;
 use crate::steps::{PassClear, PassStart, Step};
 use crate::uploaded_images::ImageUse;
+use crate::word_space::floats;
 use lavashell_draw::{
     DrawError, ExecutionPlan, ExternalImageId, FramesInFlight, GlyphAtlas, PassKind, PixelExtent,
     PixelRange, Placement, ShapeArena, TimingLabel, WorkingColor,
 };
+use lavashell_draw_shaders::records::InstanceRecord;
 use lavashell_vulkan::{BufferOffsetAlignment, BufferRangeCopy};
 use leaf_inputs::LeafInput;
 pub(crate) use leaves::PackedLeaf;

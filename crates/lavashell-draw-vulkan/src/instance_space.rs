@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::VulkanDrawError;
 use crate::packing::PackedLeaf;
-use crate::records::PlacementRecord;
 use crate::resources::{BufferGrowth, GrowingBuffer};
 use lavashell_draw::LeafId;
+use lavashell_draw_shaders::records::PlacementRecord;
 use lavashell_vulkan::{Buffer, Device};
 use std::collections::HashMap;
 use std::ops::Range;

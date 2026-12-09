@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{PipelineKey, Pipelines};
 use crate::VulkanDrawBackend;
-use crate::blend_route::{BlendRoute, Coverage, DualSourceBlending};
 use crate::output_encode::OutputTexels;
-use crate::programs::{BlurStep, Brushing, ShaderProgram};
-use crate::shader_groups::{MenuGroup, ShaderGroup};
 use crate::test_device::{
     DeviceTestFailure, create_render_target, open_test_device, open_test_device_with,
 };
@@ -12,6 +9,9 @@ use ash::vk;
 use lavashell_draw::{
     BlendMode, CanvasBackend, CornerRadii, FramePlanner, FrameSession, Paint, PixelExtent,
     PixelRect, ProgramLayer, RoundedRect, WorkingColor,
+};
+use lavashell_draw_shaders::{
+    BlendRoute, BlurStep, Brushing, Coverage, DualSource, MenuGroup, ShaderGroup, ShaderProgram,
 };
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{DeviceFeature, Features, PipelineCache};
@@ -107,7 +107,7 @@ fn assert_every_routed_draw_builds_only_the_pipelines_of_the_device_strategy(
     pipelines: &mut Pipelines,
 ) -> Result<(), DeviceTestFailure> {
     pipelines.prepare(every_draw_the_device_routes(pipelines))?;
-    let designed = designed_draws(pipelines.shapes().dual_source == DualSourceBlending::Supported);
+    let designed = designed_draws(pipelines.shapes().dual_source == DualSource::Supported);
     assert_eq!(built(pipelines), designed);
     let blurs: Vec<_> = BlurStep::ALL.into_iter().map(PipelineKey::Blur).collect();
     pipelines.prepare(blurs.iter().copied())?;
@@ -133,10 +133,7 @@ fn a_device_with_dual_source_blending_gets_only_the_pipelines_of_its_routes()
         DeviceFeature::DualSourceBlending,
         DeviceFeature::RobustBufferAccess,
     ]))?;
-    assert_eq!(
-        pipelines.shapes().dual_source,
-        DualSourceBlending::Supported
-    );
+    assert_eq!(pipelines.shapes().dual_source, DualSource::Supported);
     assert_every_routed_draw_builds_only_the_pipelines_of_the_device_strategy(&mut pipelines)
 }
 
@@ -144,10 +141,7 @@ fn a_device_with_dual_source_blending_gets_only_the_pipelines_of_its_routes()
 fn a_device_without_dual_source_blending_gets_no_dual_source_pipeline()
 -> Result<(), DeviceTestFailure> {
     let mut pipelines = new_pipelines(Features::new([DeviceFeature::RobustBufferAccess]))?;
-    assert_eq!(
-        pipelines.shapes().dual_source,
-        DualSourceBlending::Unsupported
-    );
+    assert_eq!(pipelines.shapes().dual_source, DualSource::Unsupported);
     assert_every_routed_draw_builds_only_the_pipelines_of_the_device_strategy(&mut pipelines)?;
     let dual_source_routes = (pipelines.built.keys())
         .filter(|key| matches!(key, PipelineKey::Draw(_, BlendRoute::DualSource(_), _)))

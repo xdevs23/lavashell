@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::StagedBytes;
 use crate::error::VulkanDrawError;
-use crate::records::Words;
 use ash::vk;
+use lavashell_draw_shaders::records::Words;
 use lavashell_vulkan::{BufferOffsetAlignment, ColorFormat};
 
 const ODD_GRAYSCALE_MASKS: [(usize, usize); 3] = [(1, 1), (3, 5), (7, 11)];

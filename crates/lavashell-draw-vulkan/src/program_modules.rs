@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::programs::{Program, ShaderProgram};
+use crate::spirv_programs::{combining_fragment_module, stage_module};
+use lavashell_draw_shaders::{Program, ShaderProgram};
 use lavashell_vulkan::{
     Blend, Device, GraphicsPipeline, GraphicsPipelineSpec, ImageSamplerPair, PipelineCache,
     PipelineLayout, RenderPass, ShaderModule, ShaderStage, ValidatedShaderWords,
@@ -75,7 +76,7 @@ impl ProgramWords {
     fn vertex_module(&self, device: &Arc<Device>) -> Result<ShaderModule, VulkanDrawError> {
         match self {
             Self::Separate(program) | Self::Combining(program, _) => {
-                program.stage(device, ShaderStage::Vertex, program.vertex_entry())
+                stage_module(device, program, ShaderStage::Vertex, program.vertex_entry())
             }
             Self::Validated(validated) => validated.vertex_module(device),
         }
@@ -87,9 +88,11 @@ impl ProgramWords {
         entry_point: &'static str,
     ) -> Result<ShaderModule, VulkanDrawError> {
         match self {
-            Self::Separate(program) => program.stage(device, ShaderStage::Fragment, entry_point),
+            Self::Separate(program) => {
+                stage_module(device, program, ShaderStage::Fragment, entry_point)
+            }
             Self::Combining(program, pair) => {
-                program.fragment_combining(device, entry_point, *pair)
+                combining_fragment_module(device, program, entry_point, *pair)
             }
             Self::Validated(validated) => validated.fragment_module(device, entry_point),
         }

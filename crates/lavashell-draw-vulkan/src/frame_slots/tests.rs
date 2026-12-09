@@ -2,8 +2,6 @@
 use super::{FRAMES_IN_FLIGHT, FrameSlots, SetCounts};
 use crate::glyph_pages::AtlasPage;
 use crate::pipelines::SetLayouts;
-use crate::programs::{Brushing, ExternalBrushing};
-use crate::shader_groups::ShaderGroup;
 use crate::steps::fixtures::{
     backdrop, blended, composite, copy_of, fades, geometry, reading, reading_its_destination,
     sampling, sight,
@@ -14,6 +12,7 @@ use crate::uploaded_images::{ImageKey, ImageLevels};
 use lavashell_draw::{
     AtlasFormat, ExternalImageId, ImageHandle, PixelExtent, WorkingImage, WorkingPixel,
 };
+use lavashell_draw_shaders::{Brushing, ExternalBrushing, ShaderGroup};
 use lavashell_vulkan::ExternalSampling;
 use std::sync::Arc;
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::shader_groups::{MenuGroup, MenuGroups, Partition, ShaderFeatures};
 use crate::workload::WorkloadTracker;
+use lavashell_draw_shaders::{MenuGroup, MenuGroups, Partition, ShaderFeatures};
 use lavashell_enum_values::FlagSet;
 use std::collections::HashMap;
 use std::num::NonZeroU64;

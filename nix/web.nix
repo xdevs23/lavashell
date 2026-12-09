@@ -19,6 +19,7 @@ let
     "lavashell-store"
     "lavashell-core"
     "lavashell-draw"
+    "lavashell-draw-shaders"
     "lavashell-draw-fonts"
     "lavashell-draw-text"
     "lavashell-draw-image"

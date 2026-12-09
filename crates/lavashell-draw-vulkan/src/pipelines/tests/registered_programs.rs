@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::error::VulkanDrawError;
-use crate::programs::ProgramBrushing;
 use lavashell_draw::{Program, ProgramId, ReadsCoverage, ReadsLayer, register_program};
+use lavashell_draw_shaders::{DrawShaderError, ProgramBrushing};
 use lavashell_enum_values::FlagSet;
 use lavashell_store::Store;
 use lavashell_vulkan::{DescriptorKind, PipelineError, ShaderStage};
@@ -85,10 +85,10 @@ fn a_registered_program_that_does_not_parse_fails_the_new_pipelines_with_its_par
     assert!(
         matches!(
             failed,
-            Some(VulkanDrawError::ParseProgram {
+            Some(VulkanDrawError::Shaders(DrawShaderError::ParseProgram {
                 program: ShaderProgram::Registered(program),
                 ..
-            }) if program == ProgramId::of::<Misspelled>()
+            })) if program == ProgramId::of::<Misspelled>()
         ),
         "{failed:?}"
     );

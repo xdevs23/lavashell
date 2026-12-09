@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::blend_route::{BlendRoute, DualSourceBlending};
+use crate::blend_state::{dual_source_of, pipeline_blend};
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::external_layouts::{EXTERNAL_PAIR, ExternalBuild, ExternalLayouts, ExternalRoute};
 use crate::output_encode::OutputTexels;
 use crate::program_modules::{PipelineShape, ProgramModules, ProgramWords, ValidatedProgram};
-use crate::programs::{
-    BlurStep, Brushing, COPY_ENTRY, DECODE_ENTRY, ENCODE_ENTRY, HALVE_LEVEL_ENTRY,
-    PLACE_LEVEL_ENTRY, Program, ProgramBrushing, ShaderProgram,
-};
-use crate::records::{
-    BlurConstants, DecodeConstants, DrawConstants, EncodeConstants, LevelConstants,
-};
-use crate::shader_groups::ShaderGroup;
+use crate::spirv_programs::words;
 use crate::steps::Shading;
 use crate::texture_slots::TextureSlot;
 use lavashell_draw::{DrawError, ProgramId, ProgramLayer, RegisteredProgram};
+use lavashell_draw_shaders::records::{
+    BlurConstants, DecodeConstants, DrawConstants, EncodeConstants, LevelConstants,
+};
+use lavashell_draw_shaders::{
+    BlendRoute, BlurStep, Brushing, COPY_ENTRY, DECODE_ENTRY, DualSource, ENCODE_ENTRY,
+    HALVE_LEVEL_ENTRY, PLACE_LEVEL_ENTRY, Program, ProgramBrushing, ShaderGroup, ShaderProgram,
+    ShaderTarget,
+};
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     AttachmentLayout, AttachmentLoad, ColorAttachment, ColorFormat, DescriptorBinding,
@@ -77,7 +78,7 @@ pub(crate) struct PipelineShapes {
     pub(crate) working: RenderPasses,
     pub(crate) blur_pass: Arc<RenderPass>,
     pub(crate) level_pass: Arc<RenderPass>,
-    pub(crate) dual_source: DualSourceBlending,
+    pub(crate) dual_source: DualSource,
     draw_constants: Vec<PushConstantRange>,
     layouts: PipelineLayouts,
 }
@@ -114,7 +115,7 @@ impl PipelineKey {
         }
     }
 
-    fn fragment_entry(self, dual_source: DualSourceBlending) -> &'static str {
+    fn fragment_entry(self, dual_source: DualSource) -> &'static str {
         match self {
             Self::Draw(brushing, route, _) => brushing.fragment_entry(route),
             Self::Program(_, brushing) => brushing.fragment_entry(brushing.route(dual_source)),
@@ -222,7 +223,7 @@ impl DrawLayouts {
         &self,
         program: ProgramId,
         brushing: ProgramBrushing,
-        dual_source: DualSourceBlending,
+        dual_source: DualSource,
     ) -> &Arc<PipelineLayout> {
         self.of(
             Shading::Program(program, brushing),
@@ -254,15 +255,19 @@ fn words_of(
     program: ShaderProgram,
     registered: &HashMap<ProgramId, Arc<ValidatedProgram>>,
 ) -> Result<ProgramWords, DrawError> {
+    let target = ShaderTarget::VULKAN;
+    let parsed = |program: Result<Program, _>| program.map_err(VulkanDrawError::Shaders);
     Ok(match program {
-        ShaderProgram::Draw(group) => ProgramWords::Separate(Program::parse_draw(group)?),
-        ShaderProgram::Blur => ProgramWords::Separate(Program::parse_blur()?),
-        ShaderProgram::Encode => ProgramWords::Separate(Program::parse_encode()?),
-        ShaderProgram::Decode => ProgramWords::Separate(Program::parse_decode()?),
-        ShaderProgram::Copy => ProgramWords::Separate(Program::parse_copy()?),
-        ShaderProgram::Levels => ProgramWords::Separate(Program::parse_levels()?),
+        ShaderProgram::Draw(group) => {
+            ProgramWords::Separate(parsed(Program::parse_draw(group, target))?)
+        }
+        ShaderProgram::Blur => ProgramWords::Separate(parsed(Program::parse_blur(target))?),
+        ShaderProgram::Encode => ProgramWords::Separate(parsed(Program::parse_encode(target))?),
+        ShaderProgram::Decode => ProgramWords::Separate(parsed(Program::parse_decode(target))?),
+        ShaderProgram::Copy => ProgramWords::Separate(parsed(Program::parse_copy(target))?),
+        ShaderProgram::Levels => ProgramWords::Separate(parsed(Program::parse_levels(target))?),
         ShaderProgram::External => {
-            ProgramWords::Combining(Program::parse_external()?, EXTERNAL_PAIR)
+            ProgramWords::Combining(parsed(Program::parse_external(target))?, EXTERNAL_PAIR)
         }
         ShaderProgram::Registered(id) => ProgramWords::Validated(Arc::clone(
             (registered.get(&id)).ok_or(DrawError::UnregisteredProgram { program: id })?,
@@ -283,17 +288,22 @@ fn compiled(
 
 fn validate_registered(
     layouts: &DrawLayouts,
-    dual_source: DualSourceBlending,
+    dual_source: DualSource,
     id: ProgramId,
     registered: &RegisteredProgram,
 ) -> Result<ValidatedProgram, VulkanDrawError> {
-    let program = Program::parse_registered(id, registered.wgsl(), registered.input())?;
+    let program = Program::parse_registered(
+        id,
+        registered.wgsl(),
+        registered.input(),
+        ShaderTarget::VULKAN,
+    )?;
     let vertex_entry = program.vertex_entry();
-    let vertex = program.words(ShaderStage::Vertex, vertex_entry)?;
+    let vertex = words(&program, ShaderStage::Vertex, vertex_entry)?;
     let fragments = (ProgramBrushing::of_input(registered.input()).iter())
         .map(|&brushing| {
             let entry_point = PipelineKey::Program(id, brushing).fragment_entry(dual_source);
-            let fragment = program.words(ShaderStage::Fragment, entry_point)?;
+            let fragment = words(&program, ShaderStage::Fragment, entry_point)?;
             (layouts.of_program(id, brushing, dual_source))
                 .require_shaders(&vertex, &fragment)
                 .map_err(|source| VulkanDrawError::ProgramInterface {
@@ -327,7 +337,7 @@ impl PipelineShapes {
             },
             blur_pass: render_pass(device, BLUR_FORMAT, AttachmentLoad::DontCare)?,
             level_pass: render_pass(device, LEVEL_FORMAT, AttachmentLoad::DontCare)?,
-            dual_source: DualSourceBlending::of(device),
+            dual_source: dual_source_of(device),
             layouts: PipelineLayouts::new(device, &sets, &draw_constants)?,
             sets,
             draw_constants,
@@ -449,12 +459,12 @@ impl Pipelines {
             PipelineKey::Draw(brushing, route, group) => (
                 &working.loading,
                 layouts.draws.of(Shading::Built(brushing, group), route),
-                route.blend(),
+                pipeline_blend(route),
             ),
             PipelineKey::Program(program, brushing) => (
                 &working.loading,
                 layouts.draws.of_program(program, brushing, *dual_source),
-                brushing.route(*dual_source).blend(),
+                pipeline_blend(brushing.route(*dual_source)),
             ),
             PipelineKey::External((_brushing, sampling, route)) => {
                 let build = ExternalBuild {
@@ -463,7 +473,7 @@ impl Pipelines {
                     constants: draw_constants,
                 };
                 let layout = self.external.pipeline_layout(&build, sampling)?;
-                (&working.loading, layout, route.blend())
+                (&working.loading, layout, pipeline_blend(route))
             }
             PipelineKey::Blur(_) => (blur_pass, &layouts.blur, None),
             PipelineKey::Encode(texels) => {

@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use ShaderFeature::{Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
+use lavashell_enum_values::FlagSet;
+
+fn holds_every_implied_feature(features: ShaderFeatures) -> bool {
+    let implies = |held: ShaderFeature, implied: ShaderFeature| {
+        !features.contains(held) || features.contains(implied)
+    };
+    implies(Paths, Crossings)
+        && implies(Crossings, Edges)
+        && implies(Clips, Edges)
+        && implies(Fields, Edges)
+}
+
+#[test]
+fn every_group_is_a_feature_set_holding_what_its_features_imply_and_each_such_set_is_a_group() {
+    let groups: Vec<ShaderFeatures> = ShaderGroup::every().map(ShaderGroup::features).collect();
+    let closed: Vec<ShaderFeatures> = ShaderFeatures::subsets()
+        .filter(|&features| holds_every_implied_feature(features))
+        .collect();
+    assert_eq!(groups, closed);
+}
+
+#[test]
+fn four_free_combinations_of_shadow_and_gradient_times_thirteen_closed_edge_sets_give_fifty_two_groups()
+ {
+    assert_eq!(ShaderGroup::every().count(), 4 * 13);
+}
+
+#[test]
+fn closing_a_feature_set_adds_exactly_the_features_it_implies() {
+    assert_eq!(
+        ShaderFeatures::new([Paths]).closed(),
+        ShaderFeatures::new([Paths, Crossings, Edges])
+    );
+    assert_eq!(
+        ShaderFeatures::new([Clips, Gradient]).closed(),
+        ShaderFeatures::new([Clips, Edges, Gradient])
+    );
+    assert_eq!(
+        ShaderFeatures::new([Shadow]).closed(),
+        ShaderFeatures::new([Shadow])
+    );
+    assert_eq!(
+        ShaderFeatures::new([Fields]).closed(),
+        ShaderFeatures::new([Fields, Edges])
+    );
+}
+
+#[test]
+fn the_class_of_needs_is_the_menu_group_inside_every_other_menu_group_serving_them() {
+    for needs in ShaderGroup::every().map(ShaderGroup::features) {
+        let class = MenuGroup::class_of(needs).group();
+        assert!(class.serves(needs), "{needs:?}");
+        for menu in MenuGroup::ALL
+            .into_iter()
+            .filter(|menu| menu.group().serves(needs))
+        {
+            assert!(
+                class.features().is_subset_of(menu.group().features()),
+                "{needs:?} {menu:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_partition_holds_the_full_group_and_routes_needs_only_to_a_member_serving_them() {
+    let flat = |_menu: MenuGroup, _needs: ShaderFeatures| Some(1);
+    for members in MenuGroups::partitions() {
+        let partition = Partition::of(members, flat);
+        assert!(partition.members().contains(MenuGroup::Full));
+        for needs in ShaderFeatures::subsets() {
+            let menu = partition.menu_of(needs);
+            assert!(members.contains(menu), "{members:?} {needs:?}");
+            assert!(menu.group().serves(needs.closed()), "{members:?} {needs:?}");
+        }
+    }
+}
+
+#[test]
+fn needs_go_to_the_cheapest_serving_member_and_to_the_smaller_one_when_costs_are_equal() {
+    let members = MenuGroups::new([MenuGroup::Curves, MenuGroup::Clipped]);
+    let curves_costly = |menu: MenuGroup, _needs: ShaderFeatures| {
+        Some(if menu == MenuGroup::Curves { 9 } else { 4 })
+    };
+    let edges = ShaderFeatures::new([Edges]);
+    assert_eq!(
+        Partition::of(members, curves_costly).menu_of(edges),
+        MenuGroup::Clipped
+    );
+    let flat = |_menu: MenuGroup, _needs: ShaderFeatures| Some(4);
+    assert_eq!(
+        Partition::of(members, flat).menu_of(edges),
+        MenuGroup::Curves
+    );
+    let unmeasured = |_menu: MenuGroup, _needs: ShaderFeatures| None;
+    assert_eq!(
+        Partition::of(members, unmeasured).menu_of(edges),
+        MenuGroup::Full
+    );
+}

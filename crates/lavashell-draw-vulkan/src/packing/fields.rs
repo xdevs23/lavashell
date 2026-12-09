@@ -2,14 +2,15 @@
 use super::field_tiles::{FieldNode, FieldTiles, bin_members_into_tiles};
 use super::needs::PieceNeeds;
 use super::{Packing, entry_count};
-use crate::records::{FieldHeaderRecord, FieldMemberRecord, Words, floats, rect_edges};
-use crate::shader_codes::{
-    FieldAreaKind, FieldMemberKind, FieldNodeKind, MemberAreaKind, ShaderCode,
-};
-use crate::shader_groups::ShaderFeature;
+use crate::word_space::{floats, rect_edges};
 use lavashell_draw::{
     DrawError, ExactMemberArea, FieldArea, FieldMember, FieldShape, LoweredMember, PixelRect,
     RoundedBox,
+};
+use lavashell_draw_shaders::ShaderFeature;
+use lavashell_draw_shaders::records::{FieldHeaderRecord, FieldMemberRecord, Words};
+use lavashell_draw_shaders::shader_codes::{
+    FieldAreaKind, FieldMemberKind, FieldNodeKind, MemberAreaKind, ShaderCode,
 };
 
 const MEMBERS_IN_A_LIST_WORD: usize = 4;

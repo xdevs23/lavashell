@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Packing;
-use crate::records::{ShadowRecord, floats, rect_edges};
+use crate::word_space::{floats, rect_edges};
 use lavashell_draw::{DrawError, ShadowParameters, ShapeId};
+use lavashell_draw_shaders::records::ShadowRecord;
 
 impl Packing<'_> {
     pub(super) fn shadow(

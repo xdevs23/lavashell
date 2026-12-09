@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::instance_space::ReservedSpace;
-use crate::records::Words;
 use crate::sampled_state::SAMPLED;
 use bytemuck::Pod;
+use lavashell_draw_shaders::records::Words;
 use lavashell_vulkan::{
     Buffer, BufferOffsetAlignment, BufferRangeCopy, ColorFormat, CopyRegion, Image, Recording,
 };

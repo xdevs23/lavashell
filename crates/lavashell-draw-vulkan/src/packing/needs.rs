@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::shader_groups::{ShaderFeature, ShaderFeatures};
+use lavashell_draw_shaders::{ShaderFeature, ShaderFeatures};
 use lavashell_enum_values::FlagSet;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

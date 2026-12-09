@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+@group(1) @binding(3) var brush_image: texture_2d<f32>;
+
+fn image_texel(place: vec4<u32>, readable: vec4<u32>, texel: vec2<f32>) -> vec4<f32> {
+    let low = vec2<i32>(readable.xy);
+    let high = vec2<i32>(readable.zw) - vec2<i32>(1);
+    return textureLoad(brush_image, vec2<i32>(place.xy) + clamp(vec2<i32>(texel), low, high), 0);
+}
+
+fn image_level(header: u32, level: u32) -> vec4<u32> {
+    return frame_word(header + 2u + level);
+}
+
+fn readable_in_level(header: u32, level: u32) -> vec4<u32> {
+    if (level == 0u) {
+        return frame_word(header + 1u);
+    }
+    return vec4<u32>(vec2<u32>(0u), image_level(header, level).zw);
+}
+
+fn image_bilinear(header: u32, level: u32, at: vec2<f32>) -> vec4<f32> {
+    let base = image_level(header, 0u);
+    let place = image_level(header, level);
+    let readable = readable_in_level(header, level);
+    let position = at * vec2<f32>(place.zw) / vec2<f32>(base.zw) - vec2<f32>(0.5);
+    let below = floor(position);
+    let across = position - below;
+    let upper_left = image_texel(place, readable, below);
+    let upper_right = image_texel(place, readable, below + vec2<f32>(1.0, 0.0));
+    let lower_left = image_texel(place, readable, below + vec2<f32>(0.0, 1.0));
+    let lower_right = image_texel(place, readable, below + vec2<f32>(1.0));
+    let upper = upper_left + (upper_right - upper_left) * across.x;
+    let lower = lower_left + (lower_right - lower_left) * across.x;
+    return upper + (lower - upper) * across.y;
+}
+
+fn image_mipmapped(header: u32, at: vec2<f32>) -> vec4<f32> {
+    let codes = frame_word(header);
+    let detail = bitcast<f32>(codes.z);
+    let coarsest = codes.y - 1u;
+    let finer = u32(clamp(floor(detail), 0.0, f32(coarsest)));
+    let between = clamp(detail - f32(finer), 0.0, 1.0);
+    let fine = image_bilinear(header, finer, at);
+    let coarse = image_bilinear(header, min(finer + 1u, coarsest), at);
+    return fine + (coarse - fine) * between;
+}
+
+fn image_source(index: u32, center: vec2<f32>) -> vec4<f32> {
+    let at = paint_position(index, center);
+    let header = instance_paint(index).y;
+    var sampled = vec4<f32>(0.0);
+    switch frame_word(header).x {
+        case SAMPLING_NEAREST: {
+            sampled = image_texel(image_level(header, 0u), frame_word(header + 1u), floor(at));
+        }
+        case SAMPLING_LINEAR: {
+            sampled = image_bilinear(header, 0u, at);
+        }
+        default: {
+            sampled = image_mipmapped(header, at);
+        }
+    }
+    return sampled * paint_opacity(index);
+}
+
+fn shade_image(fragment: Fragment) -> Shaded {
+    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment.index, fragment)));
+    return Shaded(coverage, image_source(fragment.index, local_position(fragment)));
+}
+
+fn shade_glyph_image(fragment: Fragment) -> Shaded {
+    let coverage = masked_coverage(fragment);
+    return Shaded(coverage, image_source(fragment.index, local_position(fragment)));
+}
+
+@fragment
+fn fs_image_single(fragment: Fragment) -> @location(0) vec4<f32> {
+    let shaded = shade_image(fragment);
+    return shaded.source * shaded.coverage;
+}
+
+@fragment
+fn fs_image_dual(fragment: Fragment) -> DualOutput {
+    let shaded = shade_image(fragment);
+    return dual_output(shaded);
+}
+
+@fragment
+fn fs_image_read(fragment: Fragment) -> @location(0) vec4<f32> {
+    let shaded = shade_image(fragment);
+    return read_output(shaded, pixel_of(fragment));
+}
+
+@fragment
+fn fs_glyph_image_single(fragment: Fragment) -> @location(0) vec4<f32> {
+    let shaded = shade_glyph_image(fragment);
+    return shaded.source * shaded.coverage;
+}
+
+@fragment
+fn fs_glyph_image_dual(fragment: Fragment) -> DualOutput {
+    let shaded = shade_glyph_image(fragment);
+    return dual_output(shaded);
+}
+
+@fragment
+fn fs_glyph_image_read(fragment: Fragment) -> @location(0) vec4<f32> {
+    let shaded = shade_glyph_image(fragment);
+    return read_output(shaded, pixel_of(fragment));
+}

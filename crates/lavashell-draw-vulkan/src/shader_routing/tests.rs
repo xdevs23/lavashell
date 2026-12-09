@@ -2,7 +2,6 @@
 use super::*;
 use crate::frame_slots::FrameCompletion;
 use crate::pipelines::WORKING_FORMAT;
-use crate::shader_groups::{MenuGroup, MenuGroups};
 use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
 use ash::vk;
 use lavashell_draw::{
@@ -14,6 +13,7 @@ use lavashell_draw::{
     PositiveScalar, ProgramLayer, RoundedRect, RoundedShadow, RunGlyph, ShadowInterior,
     UnitInterval, VectorPoint, WorkingColor, WorkingImage, WorkingPixel,
 };
+use lavashell_draw_shaders::{MenuGroup, MenuGroups};
 use lavashell_enum_values::FlagSet;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_test_draw_reference::from_f16_bits;

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::records::{CountedRecordHeader, WordSpace, Words, floats, rect_edges, words_of};
 use crate::test_device::DeviceTestFailure;
+use crate::word_space::{WordSpace, floats, rect_edges};
 use lavashell_draw::{
     AffineTransform, FillRule, LoweringScope, Paint, PathCache, PathCommand, PathContour, PathData,
     PrimitiveCommand, PrimitiveOp, PrimitiveShape, ShapeArena, VectorPoint, WorkingColor,
 };
+use lavashell_draw_shaders::records::{CountedRecordHeader, Words, words_of};
 
 #[derive(Debug, thiserror::Error)]
 enum PathTileTestFailure {

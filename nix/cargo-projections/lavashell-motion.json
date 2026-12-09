@@ -1677,6 +1677,18 @@
         ]
       },
       {
+        "name": "lavashell-draw-shaders",
+        "version": "0.1.0",
+        "dependencies": [
+          "bytemuck",
+          "lavashell-draw",
+          "lavashell-enum-values",
+          "lavashell-test-draw-programs",
+          "naga",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
         "name": "lavashell-draw-text",
         "version": "0.1.0",
         "dependencies": [
@@ -1705,12 +1717,14 @@
           "lavashell-draw-fonts",
           "lavashell-draw-glass",
           "lavashell-draw-image",
+          "lavashell-draw-shaders",
           "lavashell-draw-text",
           "lavashell-enum-values",
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-store",
           "lavashell-test-draw-glass-reference",
+          "lavashell-test-draw-programs",
           "lavashell-test-draw-reference",
           "lavashell-test-fixtures",
           "lavashell-test-vulkan",
@@ -2092,6 +2106,17 @@
           "lavashell-store",
           "lavashell-test-draw-reference-programs",
           "libm",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-test-draw-programs",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-draw",
+          "lavashell-draw-glass",
+          "lavashell-draw-shaders",
+          "lavashell-store",
           "thiserror 2.0.21"
         ]
       },

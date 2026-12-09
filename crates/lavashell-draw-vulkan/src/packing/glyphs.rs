@@ -2,17 +2,17 @@
 use super::Packing;
 use super::geometry::{InstanceTemplate, OpPiece};
 use super::needs::PieceNeeds;
-use crate::blend_route::Coverage;
 use crate::error::{CountedValue, VulkanDrawError};
 use crate::glyph_pages::{AtlasPage, MaskUpload, color_format};
-use crate::records::{InstanceRecord, floats, rect_edges};
-use crate::shader_codes::{ShaderCode, ShapeKind};
-use crate::shader_groups::ShaderFeature;
 use crate::steps::ImageTexture;
+use crate::word_space::{floats, rect_edges};
 use lavashell_draw::{
     AffineTransform, AtlasFormat, AtlasPlacement, AtlasSlot, DrawError, FillRule, GlyphDrawing,
     GlyphMask, GlyphMaskKey, GlyphMaskPixels, GlyphMasks, GlyphsShape, PathShape, PixelRect,
 };
+use lavashell_draw_shaders::records::InstanceRecord;
+use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
+use lavashell_draw_shaders::{Coverage, ShaderFeature};
 
 struct GlyphDraw<'draw> {
     masks: &'draw dyn GlyphMasks,

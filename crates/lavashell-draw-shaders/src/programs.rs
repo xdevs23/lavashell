@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::blend_route::{BlendRoute, Coverage, DualSource};
+use crate::entry_point_module::EntryPointModule;
+use crate::error::DrawShaderError;
+use crate::frame_tables::{FrameTable, FrameTableSlot};
+use crate::prelude::wgsl_prelude;
+use crate::shader_composer::draw_source;
+use crate::shader_groups::ShaderGroup;
+use crate::target::ShaderTarget;
+use lavashell_draw::{BlendMode, ProgramId, ProgramInput};
+use lavashell_enum_values::enum_with_values;
+use naga::Module;
+use naga::front::wgsl;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShaderProgram {
+    Draw(ShaderGroup),
+    External,
+    Blur,
+    Encode,
+    Decode,
+    Copy,
+    Levels,
+    Registered(ProgramId),
+}
+
+pub const ENCODE_ENTRY: &str = "fs_encode";
+pub const DECODE_ENTRY: &str = "fs_decode";
+pub const COPY_ENTRY: &str = "fs_copy";
+pub const HALVE_LEVEL_ENTRY: &str = "fs_halve_level";
+pub const PLACE_LEVEL_ENTRY: &str = "fs_place_level";
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum Brushing {
+        Shape,
+        Layer,
+        Glyph,
+        Image,
+        GlyphImage,
+    }
+
+    pub const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum ExternalBrushing {
+        Image,
+        GlyphImage,
+    }
+
+    pub const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum ProgramBrushing {
+        Shape,
+        GlyphMask,
+        Covered,
+    }
+
+    pub const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum BlurStep {
+        DownsampleRows,
+        DownsampleColumns,
+        ConvolveRows,
+        ConvolveColumns,
+        Upsample,
+    }
+
+    pub const ALL;
+}
+
+impl Brushing {
+    #[must_use]
+    pub const fn sampling(mask: bool, image: bool) -> Self {
+        match (mask, image) {
+            (false, false) => Self::Shape,
+            (true, false) => Self::Glyph,
+            (false, true) => Self::Image,
+            (true, true) => Self::GlyphImage,
+        }
+    }
+
+    #[must_use]
+    pub const fn fragment_entry(self, route: BlendRoute) -> &'static str {
+        match (self, route) {
+            (Self::Shape, BlendRoute::SingleSource(_)) => "fs_shape_single",
+            (Self::Shape, BlendRoute::DualSource(_)) => "fs_shape_dual",
+            (Self::Shape, BlendRoute::DestinationRead) => "fs_shape_read",
+            (Self::Layer, BlendRoute::SingleSource(_)) => "fs_layer_single",
+            (Self::Layer, BlendRoute::DualSource(_)) => "fs_layer_dual",
+            (Self::Layer, BlendRoute::DestinationRead) => "fs_layer_read",
+            (Self::Glyph, BlendRoute::SingleSource(_)) => "fs_glyph_single",
+            (Self::Glyph, BlendRoute::DualSource(_)) => "fs_glyph_dual",
+            (Self::Glyph, BlendRoute::DestinationRead) => "fs_glyph_read",
+            (Self::Image, BlendRoute::SingleSource(_)) => "fs_image_single",
+            (Self::Image, BlendRoute::DualSource(_)) => "fs_image_dual",
+            (Self::Image, BlendRoute::DestinationRead) => "fs_image_read",
+            (Self::GlyphImage, BlendRoute::SingleSource(_)) => "fs_glyph_image_single",
+            (Self::GlyphImage, BlendRoute::DualSource(_)) => "fs_glyph_image_dual",
+            (Self::GlyphImage, BlendRoute::DestinationRead) => "fs_glyph_image_read",
+        }
+    }
+}
+
+impl ExternalBrushing {
+    #[must_use]
+    pub const fn fragment_entry(self, route: BlendRoute) -> &'static str {
+        match (self, route) {
+            (Self::Image, BlendRoute::SingleSource(_)) => "fs_external_image_single",
+            (Self::Image, BlendRoute::DualSource(_)) => "fs_external_image_dual",
+            (Self::Image, BlendRoute::DestinationRead) => "fs_external_image_read",
+            (Self::GlyphImage, BlendRoute::SingleSource(_)) => "fs_external_glyph_image_single",
+            (Self::GlyphImage, BlendRoute::DualSource(_)) => "fs_external_glyph_image_dual",
+            (Self::GlyphImage, BlendRoute::DestinationRead) => "fs_external_glyph_image_read",
+        }
+    }
+}
+
+impl ProgramBrushing {
+    #[must_use]
+    pub const fn of_input(input: ProgramInput) -> &'static [Self] {
+        match input {
+            ProgramInput::Absent => &[Self::Covered],
+            ProgramInput::Image => &[Self::Shape, Self::GlyphMask],
+        }
+    }
+
+    #[must_use]
+    pub const fn blend(self) -> BlendMode {
+        match self {
+            Self::Shape | Self::GlyphMask => BlendMode::Src,
+            Self::Covered => BlendMode::SrcOver,
+        }
+    }
+
+    const fn coverage(self) -> Coverage {
+        match self {
+            Self::Shape | Self::Covered => Coverage::Shared,
+            Self::GlyphMask => Coverage::PerChannel,
+        }
+    }
+
+    #[must_use]
+    pub fn route(self, dual_source: DualSource) -> BlendRoute {
+        dual_source.route(self.blend(), self.coverage())
+    }
+
+    #[must_use]
+    pub const fn fragment_entry(self, route: BlendRoute) -> &'static str {
+        match (self, route) {
+            (Self::Shape, BlendRoute::SingleSource(_)) => "fs_program_single",
+            (Self::Shape, BlendRoute::DualSource(_)) => "fs_program_dual",
+            (Self::Shape, BlendRoute::DestinationRead) => "fs_program_read",
+            (Self::GlyphMask, BlendRoute::SingleSource(_)) => "fs_masked_program_single",
+            (Self::GlyphMask, BlendRoute::DualSource(_)) => "fs_masked_program_dual",
+            (Self::GlyphMask, BlendRoute::DestinationRead) => "fs_masked_program_read",
+            (Self::Covered, _) => "fs_covered_program",
+        }
+    }
+}
+
+impl BlurStep {
+    #[must_use]
+    pub const fn fragment_entry(self) -> &'static str {
+        match self {
+            Self::DownsampleRows => "fs_downsample_rows",
+            Self::DownsampleColumns => "fs_downsample_columns",
+            Self::ConvolveRows => "fs_convolve_rows",
+            Self::ConvolveColumns => "fs_convolve_columns",
+            Self::Upsample => "fs_upsample",
+        }
+    }
+}
+
+const DRAWN_FRAME_TABLES: [FrameTableSlot; 2] = [
+    FrameTableSlot {
+        table: FrameTable::Words,
+        group: 0,
+        binding: 0,
+    },
+    FrameTableSlot {
+        table: FrameTable::InstanceOrder,
+        group: 0,
+        binding: 1,
+    },
+];
+
+const BLUR_FRAME_TABLES: [FrameTableSlot; 1] = [FrameTableSlot {
+    table: FrameTable::Words,
+    group: 0,
+    binding: 1,
+}];
+
+impl ShaderProgram {
+    const fn frame_tables(self) -> &'static [FrameTableSlot] {
+        match self {
+            Self::Draw(_) | Self::External | Self::Registered(_) => &DRAWN_FRAME_TABLES,
+            Self::Blur => &BLUR_FRAME_TABLES,
+            Self::Encode | Self::Decode | Self::Copy | Self::Levels => &[],
+        }
+    }
+}
+
+pub struct Program {
+    id: ShaderProgram,
+    target: ShaderTarget,
+    module: Module,
+}
+
+impl Program {
+    pub fn parse_draw(group: ShaderGroup, target: ShaderTarget) -> Result<Self, DrawShaderError> {
+        Self::parse(ShaderProgram::Draw(group), target, &[&draw_source(group)])
+    }
+
+    pub fn parse_external(target: ShaderTarget) -> Result<Self, DrawShaderError> {
+        Self::parse(
+            ShaderProgram::External,
+            target,
+            &[
+                &draw_source(ShaderGroup::full()),
+                include_str!("shaders/pq_transfer.wgsl"),
+                include_str!("shaders/hlg_transfer.wgsl"),
+                include_str!("shaders/external.wgsl"),
+            ],
+        )
+    }
+
+    pub fn parse_blur(target: ShaderTarget) -> Result<Self, DrawShaderError> {
+        Self::parse(
+            ShaderProgram::Blur,
+            target,
+            &[
+                include_str!("shaders/cover.wgsl"),
+                include_str!("shaders/blur.wgsl"),
+            ],
+        )
+    }
+
+    pub fn parse_encode(target: ShaderTarget) -> Result<Self, DrawShaderError> {
+        Self::parse(
+            ShaderProgram::Encode,
+            target,
+            &[
+                include_str!("shaders/cover.wgsl"),
+                include_str!("shaders/color.wgsl"),
+                include_str!("shaders/rows.wgsl"),
+                include_str!("shaders/encode.wgsl"),
+            ],
+        )
+    }
+
+    pub fn parse_decode(target: ShaderTarget) -> Result<Self, DrawShaderError> {
+        Self::parse(
+            ShaderProgram::Decode,
+            target,
+            &[
+                include_str!("shaders/cover.wgsl"),
+                include_str!("shaders/color.wgsl"),
+                include_str!("shaders/rows.wgsl"),
+                include_str!("shaders/srgb_transfer.wgsl"),
+                include_str!("shaders/pq_transfer.wgsl"),
+                include_str!("shaders/decode.wgsl"),
+            ],
+        )
+    }
+
+    pub fn parse_copy(target: ShaderTarget) -> Result<Self, DrawShaderError> {
+        Self::parse(
+            ShaderProgram::Copy,
+            target,
+            &[
+                include_str!("shaders/cover.wgsl"),
+                include_str!("shaders/copy.wgsl"),
+            ],
+        )
+    }
+
+    pub fn parse_levels(target: ShaderTarget) -> Result<Self, DrawShaderError> {
+        Self::parse(
+            ShaderProgram::Levels,
+            target,
+            &[
+                include_str!("shaders/cover.wgsl"),
+                include_str!("shaders/levels.wgsl"),
+            ],
+        )
+    }
+
+    pub fn parse_registered(
+        program: ProgramId,
+        body: &str,
+        input: ProgramInput,
+        target: ShaderTarget,
+    ) -> Result<Self, DrawShaderError> {
+        let reading = match input {
+            ProgramInput::Absent => include_str!("shaders/program_coverage.wgsl"),
+            ProgramInput::Image => include_str!("shaders/program_image.wgsl"),
+        };
+        Self::parse(
+            ShaderProgram::Registered(program),
+            target,
+            &[
+                &draw_source(ShaderGroup::full()),
+                include_str!("shaders/program.wgsl"),
+                reading,
+                body,
+            ],
+        )
+    }
+
+    fn parse(
+        program: ShaderProgram,
+        target: ShaderTarget,
+        sources: &[&str],
+    ) -> Result<Self, DrawShaderError> {
+        let source = format!(
+            "{}\n{}\n{}",
+            sources.join("\n"),
+            target.frame_storage.declarations(program.frame_tables()),
+            wgsl_prelude(target)?
+        );
+        let mut module =
+            wgsl::parse_str(&source).map_err(|source| DrawShaderError::ParseProgram {
+                program,
+                source: Box::new(source),
+            })?;
+        target.adapt_module(&mut module);
+        Ok(Self {
+            id: program,
+            target,
+            module,
+        })
+    }
+
+    #[must_use]
+    pub const fn id(&self) -> ShaderProgram {
+        self.id
+    }
+
+    #[must_use]
+    pub const fn module(&self) -> &Module {
+        &self.module
+    }
+
+    #[must_use]
+    pub const fn vertex_entry(&self) -> &'static str {
+        match self.id {
+            ShaderProgram::Draw(_) | ShaderProgram::External | ShaderProgram::Registered(_) => {
+                "vs_instance"
+            }
+            ShaderProgram::Blur
+            | ShaderProgram::Encode
+            | ShaderProgram::Decode
+            | ShaderProgram::Copy
+            | ShaderProgram::Levels => "vs_cover",
+        }
+    }
+
+    pub fn entry_point(&self, entry_point: &str) -> Result<EntryPointModule, DrawShaderError> {
+        EntryPointModule::compile(self.id, self.target, &self.module, entry_point)
+    }
+}
+
+#[cfg(test)]
+mod tests;

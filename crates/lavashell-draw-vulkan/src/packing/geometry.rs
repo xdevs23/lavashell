@@ -2,17 +2,17 @@
 use super::needs::PieceNeeds;
 use super::runs::{PieceSource, RunPiece};
 use super::{Packing, RangeId, order_pieces, premultiplied};
-use crate::blend_route::Coverage;
 use crate::glyph_pages::AtlasPage;
-use crate::records::{InstanceRecord, Words, floats, rect_edges};
-use crate::shader_codes::{BrushKind, ShaderCode, ShapeKind};
-use crate::shader_groups::ShaderFeature;
 use crate::steps::{ImageTexture, PassClear, PassStart, Step};
+use crate::word_space::{floats, rect_edges};
 use lavashell_draw::{
     AffineTransform, Brush, DeviceProgramRead, DrawError, ExecutionPlan, GeometryPass, Paint,
     PixelRect, PrimitiveOp, PrimitivePaint, PrimitiveShape, RoundedRectShape, ShadowInterior,
     ShapeId, TargetStart, UnitInterval,
 };
+use lavashell_draw_shaders::records::{InstanceRecord, Words};
+use lavashell_draw_shaders::shader_codes::{BrushKind, ShaderCode, ShapeKind};
+use lavashell_draw_shaders::{Coverage, ShaderFeature};
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::ops::Range;
 

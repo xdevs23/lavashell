@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Packing, entry_count, premultiplied};
 use crate::error::{CountedValue, VulkanDrawError};
-use crate::records::{GradientHeader, GradientStopRecord, floats, word_index, words_of};
-use crate::shader_codes::{GradientGeometry, ShaderCode, SpaceCoordinates};
+use crate::word_space::{floats, word_index};
 use lavashell_draw::{DrawError, GradientKind, GradientSpec, HuePath, InterpolationSpace};
+use lavashell_draw_shaders::records::{GradientHeader, GradientStopRecord, words_of};
+use lavashell_draw_shaders::shader_codes::{GradientGeometry, ShaderCode, SpaceCoordinates};
 
 const fn coordinates_and_hue(space: InterpolationSpace) -> (SpaceCoordinates, HuePath) {
     match space {

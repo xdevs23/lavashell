@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::RangeId;
-use crate::blend_route::{BlendRoute, Coverage, DualSourceBlending};
 use crate::error::VulkanDrawError;
 use crate::glyph_pages::AtlasPage;
-use crate::programs::{Brushing, ExternalBrushing, ProgramBrushing};
-use crate::shader_groups::{Partition, ShaderFeatures, ShaderGroup};
 use crate::steps::{DrawRun, GeometryRun, ImageTexture, Shading};
 use crate::workload::{DrawnShading, WorkloadTracker};
 use drawn_pixels::{DrawnPixels, common_pixels, finest_cell_side};
 use lavashell_draw::{BlendMode, PixelExtent, PixelRange, PixelRect, ProgramId};
+use lavashell_draw_shaders::{
+    BlendRoute, Brushing, Coverage, DualSource, ExternalBrushing, Partition, ProgramBrushing,
+    ShaderFeatures, ShaderGroup,
+};
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::ops::Range;
@@ -92,7 +93,7 @@ struct RunPlanner<'pass> {
     earlier: Option<(BlendRoute, PieceSource, ShaderFeatures)>,
     drawn_in_the_pass: &'pass [PixelRect],
     finest_cell_side: Option<NonZeroU32>,
-    dual_source: DualSourceBlending,
+    dual_source: DualSource,
     runs: &'pass mut Vec<PlannedRun>,
     latest: &'pass mut HashMap<RunKey, usize>,
     drawn: &'pass mut DrawnPixels,
@@ -153,7 +154,7 @@ impl PassPieces {
         &mut self,
         extent: PixelExtent,
         scissor: &PixelRange,
-        dual_source: DualSourceBlending,
+        dual_source: DualSource,
         routing: &mut PieceRouting<'_>,
         mut order: impl FnMut(Vec<(RangeId, Range<u32>)>) -> Result<Range<u32>, VulkanDrawError>,
     ) -> Result<Vec<GeometryRun>, VulkanDrawError> {

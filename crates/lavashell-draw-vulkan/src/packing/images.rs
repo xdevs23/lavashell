@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::geometry::PackedPaint;
 use super::{Packing, entry_count};
-use crate::shader_codes::{BrushKind, ExternalFiltering, ShaderCode};
 use crate::steps::ImageTexture;
 use crate::uploaded_images::{ImageKey, ImageLevels, ImageUse};
 use lavashell_draw::{
     AffineTransform, ColorPrimaries, DrawError, ExternalColor, ExternalImageId, GamutMatrix,
     ImageBrush, ImageHandle, ImageSource, PixelRange, mip_level_of_detail, narrow_f64_to_f32,
 };
+use lavashell_draw_shaders::shader_codes::{BrushKind, ExternalFiltering, ShaderCode};
 use lavashell_vulkan::{BoundExternalImage, ExternalBindings, ExternalSampling};
 
 // https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#formats-requiring-sampler-ycbcr-conversion

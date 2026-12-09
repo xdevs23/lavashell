@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::outlines::{ClipLists, PackedOutline};
 use crate::error::{CountedValue, VulkanDrawError};
-use crate::records::{
-    BLOCK_WORDS, InstanceRecord, PlacementRecord, WordSpace, Words, word_index, words_of,
-};
 use crate::staged_uploads::StagedBytes;
+use crate::word_space::{WordSpace, word_index};
 use lavashell_draw::{ClipStack, Placement, ShapeId};
+use lavashell_draw_shaders::records::{
+    BLOCK_WORDS, InstanceRecord, PlacementRecord, Words, words_of,
+};
 use lavashell_vulkan::BufferRangeCopy;
 use std::collections::HashMap;
 use std::num::NonZeroU64;

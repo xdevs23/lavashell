@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::entry_count;
-use crate::records::{CountedRecordHeader, WordSpace, floats, rect_edges};
+use crate::word_space::{WordSpace, floats, rect_edges};
 use lavashell_draw::{DrawError, FlatSegment, PixelRect};
+use lavashell_draw_shaders::records::CountedRecordHeader;
+use lavashell_draw_shaders::tiles::PATH_TILE_PIXELS;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::ops::{Bound, Range};
 
-pub(crate) const PATH_TILE_PIXELS: u32 = 16;
 const PIXELS_GATHERED_BEYOND_A_TILE: f64 = 1.0;
 
 #[derive(Debug, PartialEq)]

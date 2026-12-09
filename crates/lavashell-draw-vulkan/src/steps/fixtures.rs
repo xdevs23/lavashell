@@ -3,11 +3,9 @@ use super::{
     BlurJob, DrawRun, FadeBelow, GeometryRun, ImageTexture, PassStart, ProgramSight, Shading,
     SightBlur, Step,
 };
-use crate::blend_route::BlendRoute;
 use crate::glyph_pages::AtlasPage;
-use crate::programs::Brushing;
-use crate::shader_groups::ShaderGroup;
 use lavashell_draw::{BlendMode, BlurEdgeMode, PixelRange};
+use lavashell_draw_shaders::{BlendRoute, Brushing, ShaderGroup};
 
 pub(crate) fn range() -> PixelRange {
     PixelRange {

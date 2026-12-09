@@ -17,13 +17,13 @@ ash.workspace = true
 bytemuck.workspace = true
 lavashell-actor.workspace = true
 lavashell-draw.workspace = true
+lavashell-draw-shaders.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
 lavashell-ids.workspace = true
 lavashell-store.workspace = true
 lavashell-vulkan.workspace = true
 log.workspace = true
-naga = { workspace = true, features = ["wgsl-in"] }
 thiserror.workspace = true
 
 [dev-dependencies]
@@ -32,7 +32,9 @@ lavashell-draw-glass.workspace = true
 lavashell-draw-image.workspace = true
 lavashell-draw-text.workspace = true
 lavashell-test-draw-glass-reference.workspace = true
+lavashell-test-draw-programs.workspace = true
 lavashell-test-draw-reference.workspace = true
 lavashell-test-fixtures.workspace = true
 lavashell-test-vulkan.workspace = true
 lavashell-test-vulkan-readback.workspace = true
+naga.workspace = true

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[package]
+name = "lavashell-test-draw-programs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.lavashell]
+role = "test"
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+lavashell-draw.workspace = true
+lavashell-draw-glass.workspace = true
+lavashell-draw-shaders.workspace = true
+lavashell-store.workspace = true
+thiserror.workspace = true

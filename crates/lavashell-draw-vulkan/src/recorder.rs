@@ -4,10 +4,7 @@ use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::frame_slots::FrameBindings;
 use crate::frame_texture_sets::{SampledImage, TextureLayout, TextureViews};
 use crate::pipelines::{PipelineKey, Pipelines};
-use crate::programs::BlurStep;
-use crate::records::{BlurConstants, DrawConstants};
 use crate::sampled_state::SAMPLED;
-use crate::shader_codes::ShaderCode;
 use crate::steps::{
     BlurJob, DrawRun, FadeBelow, GeometryRun, ImageTexture, PassClear, PassStart, ProgramSight,
     Step,
@@ -17,6 +14,9 @@ use crate::target_copy::CopyPass;
 use crate::uploaded_images::FrameImages;
 use ash::vk;
 use lavashell_draw::{PixelRange, WorkingTargetId};
+use lavashell_draw_shaders::BlurStep;
+use lavashell_draw_shaders::records::{BlurConstants, DrawConstants};
+use lavashell_draw_shaders::shader_codes::ShaderCode;
 use lavashell_vulkan::{
     DescriptorSet, GraphicsPipeline, ImageView, Recording, SampledLayout, ShaderStage,
 };
@@ -448,6 +448,7 @@ impl<'frame> Recorder<'frame> {
                 layer_offset: offset,
                 layer_valid_min: [min_x, min_y],
                 layer_valid_max: [max_x, max_y],
+                alignment_padding: [0; 2],
             },
             instances: run.instances.clone(),
             writes: run.scissor.clone(),

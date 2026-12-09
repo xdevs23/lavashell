@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::needs::PieceNeeds;
 use super::{Packing, entry_count};
-use crate::records::{
-    CountedRecordHeader, OutlinePieceRecord, PlacementRecord, Words, floats, rect_edges,
-};
-use crate::shader_codes::{ClipOutlineKind, ShaderCode, ShapeKind};
-use crate::shader_groups::ShaderFeature;
+use crate::word_space::{floats, rect_edges};
 use lavashell_draw::{
     ClipOutline, ClipSide, ClipStack, ConvexOutline, DrawError, OutlineEdge, OutlinePiece,
     PathShape, PixelRect, Placement, RoundedRectShape, ShapeId,
 };
+use lavashell_draw_shaders::ShaderFeature;
+use lavashell_draw_shaders::records::{
+    CountedRecordHeader, OutlinePieceRecord, PlacementRecord, Words,
+};
+use lavashell_draw_shaders::shader_codes::{ClipOutlineKind, ShaderCode, ShapeKind};
 
 const THE_WHOLE_PLANE: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
 

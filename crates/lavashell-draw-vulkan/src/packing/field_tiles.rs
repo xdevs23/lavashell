@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::path_tiles::PATH_TILE_PIXELS;
 use lavashell_draw::{PixelRect, ReachBox};
+use lavashell_draw_shaders::tiles::{BLENDED_MEMBER_COUNT, FIELD_TILE_PIXELS};
 
-pub(crate) const FIELD_TILE_PIXELS: u32 = PATH_TILE_PIXELS;
-pub(crate) const FIELD_TILE_LEVELS: u32 = FIELD_TILE_PIXELS.trailing_zeros();
-pub(crate) const BLENDED_MEMBER_COUNT: usize = 2;
 const QUADRANTS: usize = 4;
-
-const _: () = assert!(FIELD_TILE_PIXELS.is_power_of_two());
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FieldNode {

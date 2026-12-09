@@ -3,15 +3,16 @@ use super::geometry::OpPiece;
 use super::{Packing, range_edges};
 use crate::error::{CountedValue, VulkanDrawError};
 use crate::glyph_pages::AtlasPage;
-use crate::programs::ProgramBrushing;
-use crate::records::{InstanceRecord, ProgramCallRecord, floats};
-use crate::shader_codes::{BrushKind, ShaderCode, ShapeKind};
 use crate::steps::{DrawRun, GeometryRun, ProgramSight, Shading, SightBlur};
+use crate::word_space::floats;
 use lavashell_draw::{
     AffineTransform, BlurPyramidPlan, DestinationBlur, DrawError, ErasedProgramCall, GeometryPass,
     GroupLayer, NonNegativeScalar, PixelRange, PlacedProgramCall, Placement, PrimitiveOp,
     UnitInterval,
 };
+use lavashell_draw_shaders::ProgramBrushing;
+use lavashell_draw_shaders::records::{InstanceRecord, ProgramCallRecord};
+use lavashell_draw_shaders::shader_codes::{BrushKind, ShaderCode, ShapeKind};
 use std::ops::Range;
 
 impl Packing<'_> {

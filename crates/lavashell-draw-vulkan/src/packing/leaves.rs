@@ -4,8 +4,8 @@ use super::leaf_inputs::LeafInput;
 use super::range::{RangePack, stage_words};
 use super::{FrameData, Packing, RangeId};
 use crate::instance_space::{InstanceSpace, LeafKey, ResidentLeaf};
-use crate::records::{BLOCK_WORDS, PlacementRecord, Words, words_of};
 use lavashell_draw::{DrawError, ExecutionPlan, FramesInFlight, LeafId, PlannedLeaf, PrimitiveOp};
+use lavashell_draw_shaders::records::{BLOCK_WORDS, PlacementRecord, Words, words_of};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

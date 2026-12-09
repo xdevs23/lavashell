@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    BLENDED_MEMBER_COUNT, FIELD_TILE_LEVELS, FIELD_TILE_PIXELS, FieldNode, FieldTiles,
-    bin_members_into_tiles,
+    BLENDED_MEMBER_COUNT, FIELD_TILE_PIXELS, FieldNode, FieldTiles, bin_members_into_tiles,
 };
 use lavashell_draw::{
     AffineTransform, DrawError, FieldArea, FieldMember, FramePlanner, FrameSession, LoweredMember,
     NonNegativeScalar, Paint, PassKind, PixelExtent, PixelRect, PrimitiveShape, ReachBox,
     RoundedBox, RoundedRect, UnionField, WorkingColor,
 };
+use lavashell_draw_shaders::tiles::FIELD_TILE_LEVELS;
 use std::sync::Arc;
 
 fn sharp_member([min_x, min_y, max_x, max_y]: [f64; 4]) -> Result<FieldMember, DrawError> {

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::blend_route::BlendRoute;
-use crate::programs::Brushing;
-use crate::shader_groups::ShaderFeature::{Crossings, Edges, Paths, Shadow};
 use crate::workload::DrawnShading;
 use lavashell_draw::{BlendMode, PixelRange};
+use lavashell_draw_shaders::ShaderFeature::{Crossings, Edges, Paths, Shadow};
+use lavashell_draw_shaders::{BlendRoute, Brushing};
 use lavashell_enum_values::FlagSet;
 
 const PROBE_PIXELS: u64 = 1_000_000;

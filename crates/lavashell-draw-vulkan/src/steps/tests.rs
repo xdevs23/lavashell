@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::fixtures::{backdrop, blended, composite, copy_of, fades, range, reading, sight};
 use super::{GeometryRun, PassClear, PassStart, Shading, Step};
-use crate::blend_route::BlendRoute;
-use crate::programs::{Brushing, ExternalBrushing, ProgramBrushing};
-use crate::shader_groups::ShaderGroup;
 use lavashell_draw::{BlendMode, Program, ProgramId, ReadsCoverage};
+use lavashell_draw_shaders::{
+    BlendRoute, Brushing, ExternalBrushing, ProgramBrushing, ShaderGroup,
+};
 use lavashell_vulkan::ExternalSampling;
 
 fn geometry(start: Option<PassStart>, runs: Vec<GeometryRun>) -> Step {

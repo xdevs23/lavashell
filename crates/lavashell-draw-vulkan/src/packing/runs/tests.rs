@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use crate::error::CountedValue;
-use crate::shader_groups::ShaderFeature;
 use crate::steps::fixtures::sight;
 use lavashell_draw::{AtlasFormat, DrawError, PixelRect};
+use lavashell_draw_shaders::ShaderFeature;
 use lavashell_enum_values::FlagSet;
 use std::collections::HashMap;
 use std::num::TryFromIntError;
@@ -143,7 +143,7 @@ fn planned_by(
 ) -> Result<PlannedPass, RunTestFailure> {
     let mut order = Vec::new();
     let scissor = extent.pixel_range();
-    let dual_source = DualSourceBlending::Supported;
+    let dual_source = DualSource::Supported;
     let runs = pieces.plan_runs(extent, &scissor, dual_source, routing, |pieces| {
         let count = |order: &Vec<u32>| {
             u32::try_from(order.len()).map_err(VulkanDrawError::range(CountedValue::InstanceCount))

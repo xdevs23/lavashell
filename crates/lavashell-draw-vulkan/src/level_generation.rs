@@ -2,13 +2,13 @@
 use crate::error::{BackendStep, CountedValue, VulkanDrawError};
 use crate::pipelines::{LEVEL_FORMAT, PipelineKey, Pipelines, SINGLE_IMAGE_BINDING};
 use crate::recorder::{covering, rect_of};
-use crate::records::LevelConstants;
 use crate::sampled_state::SAMPLED;
 use crate::staged_uploads::StagedCopy;
 use crate::surface_state::created;
 use crate::uploaded_images::LevelPlace;
 use ash::vk;
 use lavashell_draw::{DrawError, PixelRange, WorkingImage};
+use lavashell_draw_shaders::records::LevelConstants;
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     Buffer, BufferDescription, BufferMemoryKind, BufferUse, BufferUses, Commands, DescriptorPool,

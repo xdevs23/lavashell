@@ -19,6 +19,8 @@ members = [
     "crates/lavashell-draw",
     "crates/lavashell-test-draw-reference",
     "crates/lavashell-test-draw-reference-programs",
+    "crates/lavashell-test-draw-programs",
+    "crates/lavashell-draw-shaders",
     "crates/lavashell-draw-vulkan",
     "crates/lavashell-draw-fonts",
     "crates/lavashell-draw-fonts-aosp",
@@ -126,6 +128,8 @@ lavashell-test-vulkan-readback = { path = "crates/lavashell-test-vulkan-readback
 lavashell-draw = { path = "crates/lavashell-draw" }
 lavashell-test-draw-reference = { path = "crates/lavashell-test-draw-reference" }
 lavashell-test-draw-reference-programs = { path = "crates/lavashell-test-draw-reference-programs" }
+lavashell-test-draw-programs = { path = "crates/lavashell-test-draw-programs" }
+lavashell-draw-shaders = { path = "crates/lavashell-draw-shaders" }
 lavashell-draw-vulkan = { path = "crates/lavashell-draw-vulkan" }
 lavashell-draw-fonts = { path = "crates/lavashell-draw-fonts", default-features = false }
 lavashell-draw-fonts-aosp = { path = "crates/lavashell-draw-fonts-aosp" }
