@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::transfer_pipe::{Progress, ReadBuffer, WriteBuffer};
 use crate::watches::{self, AfterReady, Watches};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{Cancellation, ReceivedData};
-use lavashell_platform::{FormatId, Readiness, WatchId};
+use lavashell_platform::{
+    FormatId, PipeProgress, PipeReadBuffer, PipeWriteBuffer, Readiness, WatchId,
+};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -23,12 +24,12 @@ pub(crate) enum Transfer<E> {
         pipe: File,
         surface: SurfaceId,
         format: FormatId,
-        received: ReadBuffer,
+        received: PipeReadBuffer,
         done: ReadCompletion<E>,
     },
     Send {
         pipe: File,
-        sent: WriteBuffer,
+        sent: PipeWriteBuffer,
         done: WriteCompletion<E>,
     },
 }
@@ -44,7 +45,7 @@ impl<E> Transfer<E> {
             pipe: File::from(pipe),
             surface,
             format,
-            received: ReadBuffer::default(),
+            received: PipeReadBuffer::default(),
             done,
         }
     }
@@ -52,7 +53,7 @@ impl<E> Transfer<E> {
     pub fn send(pipe: OwnedFd, bytes: Arc<[u8]>, done: WriteCompletion<E>) -> Self {
         Self::Send {
             pipe: File::from(pipe),
-            sent: WriteBuffer::new(bytes),
+            sent: PipeWriteBuffer::new(bytes),
             done,
         }
     }
@@ -74,10 +75,10 @@ impl<E> Transfer<E> {
         }
     }
 
-    fn move_available(&mut self) -> Result<Progress, Error> {
+    fn move_available(&mut self) -> Result<PipeProgress, Error> {
         match self {
-            Self::Receive { pipe, received, .. } => received.read_from(pipe),
-            Self::Send { pipe, sent, .. } => sent.write_to(pipe),
+            Self::Receive { pipe, received, .. } => Ok(received.read_from(pipe)?),
+            Self::Send { pipe, sent, .. } => sent.write_to(pipe).map_err(Error::WritePipe),
         }
     }
 
@@ -191,8 +192,8 @@ fn advance<E: From<Error>>(pipes: &Weak<RefCell<Pipes<E>>>, watch: WatchId) -> A
         return AfterReady::End;
     };
     let result = match transfer.move_available() {
-        Ok(Progress::Pending) => return AfterReady::Keep,
-        Ok(Progress::Complete) => Ok(()),
+        Ok(PipeProgress::Pending) => return AfterReady::Keep,
+        Ok(PipeProgress::Complete) => Ok(()),
         Err(error) => Err(E::from(error)),
     };
     let ended = current.transfers.remove(&watch);

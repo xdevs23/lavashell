@@ -50,7 +50,6 @@ mod test_host;
 #[cfg(test)]
 mod test_renderer;
 mod text_sessions;
-mod transfer_pipe;
 pub mod view_actions;
 mod view_actor;
 mod view_definition;

@@ -14,6 +14,7 @@ mod input;
 mod native_window;
 mod output;
 mod panel;
+mod pipe_buffer;
 mod platform;
 mod registered_backend;
 mod registered_display;
@@ -57,6 +58,7 @@ pub use lavashell_renderer::SurfaceContents;
 pub use native_window::NativeDisplay;
 pub use output::{OutputEvent, OutputId};
 pub use panel::{KeyboardMode, PanelRequest};
+pub use pipe_buffer::{PipeProgress, PipeReadBuffer, PipeReadError, PipeWriteBuffer};
 pub use platform::{
     Connection, HostFacts, Platform, PlatformLinks, RenderedPlatform, Reports, SurfaceAttachment,
 };

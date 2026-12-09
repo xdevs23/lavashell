@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::watches;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_platform::PipeReadError;
 use std::collections::TryReserveError;
 use std::io;
 
@@ -24,6 +25,15 @@ impl NamesNextStep for Error {
             Self::Watch(error) => error.next_step(),
             Self::WatchPipe(_) | Self::ReserveTransfer(_) => NextStep::FreeSystemResources,
             Self::ReadPipe(_) | Self::WritePipe(_) => NextStep::RepeatTheTransfer,
+        }
+    }
+}
+
+impl From<PipeReadError> for Error {
+    fn from(error: PipeReadError) -> Self {
+        match error {
+            PipeReadError::Reserve(source) => Self::ReserveTransfer(source),
+            PipeReadError::Read(source) => Self::ReadPipe(source),
         }
     }
 }
