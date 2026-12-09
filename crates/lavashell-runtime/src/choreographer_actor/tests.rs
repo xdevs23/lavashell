@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::scene_item::SceneChange;
 use crate::test_error::TestResult;
 use lavashell_actor::{Receiver, mailbox};
 use lavashell_core::scene::tree::{Change, SceneNodeId};
@@ -13,7 +14,7 @@ fn surface() -> Result<SurfaceId, IdsExhausted> {
 
 fn remove(node: u64) -> Result<ChoreographerInput, IdsExhausted> {
     let id = SceneNodeId(node);
-    let change = SceneItem::Change(Change::Remove { id });
+    let change = SceneItem::Scene(SceneChange::Root(Change::Remove { id }));
     Ok(ChoreographerInput::Change(surface()?, Box::new(change)))
 }
 

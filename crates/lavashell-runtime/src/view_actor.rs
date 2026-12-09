@@ -5,6 +5,7 @@ mod error;
 mod events;
 mod facts;
 mod frames;
+mod hosted;
 mod input;
 mod layers;
 mod open_surfaces;
@@ -206,6 +207,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
             messages,
             facts,
             drags,
+            hosted,
         } = setup;
         let renderer_setup = (renderer_choices.into_setup(system_fonts, cache_directory))
             .map_err(RunError::RegisterFonts)?;
@@ -221,7 +223,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let shaper = Shaper::new(&fonts).map_err(RunError::CreateShaper)?;
         let mut actor = Self {
             platform,
-            surfaces: OpenSurfaces::new(&preference_overrides, offered),
+            surfaces: OpenSurfaces::new(&preference_overrides, offered, hosted),
             layers: Layers::new(layers_per_output),
             outputs: Outputs::new(host),
             actors,
@@ -363,6 +365,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
     fn handle_batch(&mut self, inputs: Vec<ViewInput>) -> Result<(), ViewError> {
         for input in inputs {
             self.handle(input)?;
+            self.surfaces.records_mut().deliver_to_guests();
             self.surfaces.records_mut().provide_reported_locals();
         }
         Ok(())

@@ -2,6 +2,7 @@
 use crate::clipboard::{Clipboard, ClipboardTransfers};
 use crate::drag::{DragGesture, DragRequest, Drags, DropEvent};
 use crate::frame_report::FrameReport;
+use crate::hosted_views::HostedViews;
 use crate::layer_surface::LayerSurface;
 use crate::layers::{Layer, LayersPerOutput};
 use crate::observers::{HostKey, KeyboardFocus, Observers};
@@ -182,6 +183,7 @@ impl App {
             messages: ViewMessages::default(),
             facts: FactsInbox::default(),
             drags: Drags::new(&watches),
+            hosted: HostedViews::new(),
             watches,
         };
         Self {
@@ -229,6 +231,11 @@ impl App {
 
     pub(crate) fn register_shaders(&self, registered: &mut Store) {
         self.shaders.register_into(registered);
+    }
+
+    #[must_use]
+    pub fn hosted_views(&self) -> HostedViews {
+        self.setup.hosted.clone()
     }
 
     #[must_use]

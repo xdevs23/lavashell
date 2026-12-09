@@ -2,16 +2,16 @@
 use crate::builder_actor::BuilderActor;
 use crate::choreographer_actor::{ChoreographerActor, ChoreographerInput};
 use crate::failures::log_failure_to_stop;
-use crate::scene_item::SceneItem;
+use crate::scene_item::{SceneChange, SceneItem};
 use crate::scheduler::FrameSequence;
 use crate::surface_slots::{BuiltSurface, SurfaceSlots};
 use lavashell_actor::{Clock, Closed, Handle, Sender, mailbox_on, spawn};
-use lavashell_core::scene::tree::{ApplyError, Change};
+use lavashell_core::scene::tree::{ApplyError, Change, NamespaceId};
 use lavashell_core::scene::{ChangeSink, SinkId};
 use lavashell_core::surface::{SurfaceChange, SurfaceId, SurfaceState};
 use lavashell_core::view::View;
 use lavashell_error_chain::message_chain;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::sync::Arc;
 
@@ -55,12 +55,21 @@ pub struct SceneSink<'a> {
     choreographer: &'a Sender<ChoreographerInput>,
 }
 
+pub(crate) struct GraftedSink<'a> {
+    surface: SurfaceId,
+    namespace: NamespaceId,
+    id: SinkId,
+    state: &'a mut SinkState,
+    choreographer: &'a Sender<ChoreographerInput>,
+}
+
 #[derive(Default)]
 struct SinkState {
     id: SinkId,
     any_frame_ended: bool,
     surface: SurfaceState,
     open: OpenFrame,
+    grafted: BTreeMap<NamespaceId, SinkId>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -114,6 +123,43 @@ impl ScenePipeline {
             state: self.sinks.entry(surface).or_default(),
             choreographer: &self.choreographer,
         }
+    }
+
+    pub(crate) fn remove_ungrafted_namespaces(
+        &mut self,
+        surface: SurfaceId,
+        grafted: &BTreeSet<NamespaceId>,
+    ) -> Result<(), Closed> {
+        let Some(state) = self.sinks.get_mut(&surface) else {
+            return Ok(());
+        };
+        let ungrafted: Vec<NamespaceId> = (state.grafted.keys().copied())
+            .filter(|namespace| !grafted.contains(namespace))
+            .collect();
+        state
+            .grafted
+            .retain(|namespace, _| grafted.contains(namespace));
+        for namespace in ungrafted {
+            let removed = SceneItem::Scene(SceneChange::RemoveNamespace(namespace));
+            push_item(&self.choreographer, surface, removed)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn grafted_sink(
+        &mut self,
+        surface: SurfaceId,
+        namespace: NamespaceId,
+    ) -> Option<GraftedSink<'_>> {
+        let state = self.sinks.get_mut(&surface)?;
+        let id = state.grafted.get(&namespace)?.clone();
+        Some(GraftedSink {
+            surface,
+            namespace,
+            id,
+            state,
+            choreographer: &self.choreographer,
+        })
     }
 
     pub fn restart_view(&mut self, surface: SurfaceId, view: &mut View, error: &ApplyError) {
@@ -191,8 +237,34 @@ impl SceneSink<'_> {
     }
 
     fn push(&self, item: SceneItem) -> Result<(), Closed> {
-        (self.choreographer).push(ChoreographerInput::Change(self.surface, Box::new(item)))
+        push_item(self.choreographer, self.surface, item)
     }
+}
+
+impl SinkState {
+    fn create_grafted(
+        &mut self,
+        change: &Change,
+        surface: SurfaceId,
+        choreographer: &Sender<ChoreographerInput>,
+    ) -> Result<(), Closed> {
+        let Some(namespace) =
+            (change.grafted_namespace()).filter(|namespace| !self.grafted.contains_key(namespace))
+        else {
+            return Ok(());
+        };
+        self.grafted.extend([(namespace, SinkId::default())]);
+        let created = SceneItem::Scene(SceneChange::CreateNamespace(namespace));
+        push_item(choreographer, surface, created)
+    }
+}
+
+fn push_item(
+    choreographer: &Sender<ChoreographerInput>,
+    surface: SurfaceId,
+    item: SceneItem,
+) -> Result<(), Closed> {
+    choreographer.push(ChoreographerInput::Change(surface, Box::new(item)))
 }
 
 impl ChangeSink for SceneSink<'_> {
@@ -203,7 +275,8 @@ impl ChangeSink for SceneSink<'_> {
     }
 
     fn change(&mut self, change: Change) -> Result<(), Closed> {
-        self.push(SceneItem::Change(change))
+        (self.state).create_grafted(&change, self.surface, self.choreographer)?;
+        self.push(SceneItem::Scene(SceneChange::Root(change)))
     }
 
     fn end_frame(&mut self) -> Result<(), Closed> {
@@ -215,11 +288,39 @@ impl ChangeSink for SceneSink<'_> {
 
     fn restart(&mut self) -> Result<(), Closed> {
         (self.choreographer).push(ChoreographerInput::Restart(self.surface))?;
+        self.state.grafted.clear();
         for change in self.state.surface.changes() {
             self.push(SceneItem::Surface(change))?;
         }
         self.state.open = OpenFrame::AwaitingScene;
         Ok(())
+    }
+}
+
+impl GraftedSink<'_> {
+    fn push(&self, change: SceneChange) -> Result<(), Closed> {
+        push_item(self.choreographer, self.surface, SceneItem::Scene(change))
+    }
+}
+
+impl ChangeSink for GraftedSink<'_> {
+    type Error = Closed;
+
+    fn id(&self) -> SinkId {
+        self.id.clone()
+    }
+
+    fn change(&mut self, change: Change) -> Result<(), Closed> {
+        (self.state).create_grafted(&change, self.surface, self.choreographer)?;
+        self.push(SceneChange::Grafted(self.namespace, change))
+    }
+
+    fn end_frame(&mut self) -> Result<(), Closed> {
+        (self.choreographer).push(ChoreographerInput::End(self.surface, None))
+    }
+
+    fn restart(&mut self) -> Result<(), Closed> {
+        self.push(SceneChange::ClearNamespace(self.namespace))
     }
 }
 

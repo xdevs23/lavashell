@@ -100,8 +100,8 @@ impl ViewSurface {
         self.shape.forget_key();
     }
 
-    pub(super) fn needs_visual_frame(&self, view: &View) -> bool {
-        view.needs_visual_frame() || self.shape.needs_frame()
+    pub(super) fn needs_visual_frame(&self, view_needs_frame: bool) -> bool {
+        view_needs_frame || self.shape.needs_frame()
     }
 
     pub(super) fn contents(&self, scaled_viewport: ScaledViewport) -> SurfaceContents {
@@ -188,6 +188,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
             }
         }
         self.action_queue.requeue(actions);
+        self.surfaces.records().release_ungrafted_guests();
         for &id in &order {
             let queued = self.action_queue.has_pending_for(id);
             self.want_frame(id, queued);
@@ -229,8 +230,9 @@ impl<P: RenderedPlatform> ViewActor<P> {
     ) -> Result<(), ViewError> {
         let cpu = self.observers.start_reported_cpu_time();
         let (change, window) = self.compose_fitted_view(id, timing, actions)?;
-        self.show_changed_cursors(id)?;
         self.update_panel_after_compose(id, change, timing, actions)?;
+        self.compose_guests(id, timing)?;
+        self.show_changed_cursors(id)?;
         let shape_changes = self.update_shape(id)?;
         let window_geometry = window.map(SurfaceChange::WindowGeometry);
         let configure = self.surfaces.take_answered_configure(id);
@@ -497,7 +499,15 @@ pub(super) fn send_frame(
     frame: impl FnOnce(&mut View, &mut SceneSink<'_>) -> Result<Failures, FrameError<Closed>>,
 ) -> Result<(), ViewError> {
     let shows_scene = sink.any_frame_ended();
-    match frame(view, &mut sink) {
+    finish_frame(frame(view, &mut sink), shows_scene, failed)
+}
+
+pub(super) fn finish_frame(
+    framed: Result<Failures, FrameError<Closed>>,
+    shows_scene: bool,
+    failed: impl FnOnce(Failures),
+) -> Result<(), ViewError> {
+    match framed {
         Ok(failures) => {
             failed(failures);
             Ok(())

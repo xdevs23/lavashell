@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::hosted_views::HostedViews;
 use crate::panels::test_error::PanelsTestError;
 use crate::panels::{KeyboardPolicy, PanelContent, PanelOptions};
 use crate::test_error::TestResult;
@@ -40,7 +41,7 @@ impl Host {
             ..PanelOptions::default()
         };
         let panel = Panel::new(options, &mut view, &mut NoText)?;
-        let mut surfaces = SurfaceRecords::new(&PreferenceOverrides::default());
+        let mut surfaces = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
         let surface = surfaces
             .open(view, surface_size(), Density::ONE, None)
             .map_err(ViewError::from)?;

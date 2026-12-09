@@ -5,6 +5,7 @@ use crate::clipboard::ClipboardTransfers;
 use crate::controls_actor::PlatformControlsError;
 use crate::deadline_receiver::DeadlineReceiver;
 use crate::drag::Drags;
+use crate::hosted_views::HostedViews;
 use crate::input::InputFilter;
 use crate::layer_surface::LayerSurface;
 use crate::layers::{Layer, LayersPerOutput};
@@ -54,6 +55,7 @@ pub(crate) struct RuntimeSetup {
     pub messages: ViewMessages,
     pub facts: FactsInbox,
     pub drags: Drags,
+    pub hosted: HostedViews,
 }
 
 impl RuntimeSetup {
@@ -70,6 +72,7 @@ impl RuntimeSetup {
                 view.provide_platform(platform.clone());
             }
         }
+        self.hosted.provide_platform(&platform);
         self.platform = platform;
     }
 

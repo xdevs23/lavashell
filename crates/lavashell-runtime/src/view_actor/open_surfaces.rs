@@ -2,6 +2,7 @@
 use super::frames::{ComposedFrame, FrameStart, StateCommit, ViewSurface};
 use crate::background_blur::BackgroundBlur;
 use crate::focus_grab::{self, FocusGrabs};
+use crate::hosted_views::HostedViews;
 use crate::panels::{
     ContentState, Panel, PanelFit, PanelFrames, PanelRecords, PanelRequests, PanelUpdate,
     Transaction,
@@ -40,9 +41,13 @@ pub(super) struct OpenSurfaces {
 }
 
 impl OpenSurfaces {
-    pub(super) fn new(overrides: &PreferenceOverrides, offered: &BTreeSet<Capability>) -> Self {
+    pub(super) fn new(
+        overrides: &PreferenceOverrides,
+        offered: &BTreeSet<Capability>,
+        hosted: HostedViews,
+    ) -> Self {
         Self {
-            records: SurfaceRecords::new(overrides),
+            records: SurfaceRecords::new(overrides, hosted),
             panels: PanelRecords::default(),
             view_surfaces: BTreeMap::new(),
             focus_grabs: FocusGrabs::new(offered),
@@ -188,12 +193,14 @@ impl OpenSurfaces {
         actions_queued: bool,
     ) -> Option<SchedulerInput> {
         let surface = self.view_surfaces.get(&id)?;
-        let view = self.records.open_view(id)?;
+        if !self.records.is_open(id) {
+            return None;
+        }
         let state = if !self.records.is_configured(id) {
             ViewState::Unconfigured
         } else if self.panels.frames(id) == PanelFrames::Held {
             ViewState::AwaitsCompositorLayout
-        } else if surface.needs_visual_frame(view)
+        } else if surface.needs_visual_frame(self.records.needs_visual_frame(id))
             || actions_queued
             || self.panels.owes_acknowledgement(id)
         {
@@ -204,7 +211,7 @@ impl OpenSurfaces {
         Some(SchedulerInput::Wants {
             surface: id,
             view: state,
-            deadline: view.next_deadline(),
+            deadline: self.records.next_deadline(id),
         })
     }
 
@@ -318,15 +325,16 @@ impl OpenSurfaces {
         if !self.records.is_configured(id) {
             return ContentState::Unconfigured;
         }
+        let view_needs_frame = self.records.needs_visual_frame(id);
         let surface = self.view_surfaces.get(&id);
-        let shown = (surface.zip(self.records.open_view(id)))
-            .zip(self.records.open_scaled_viewport(id))
-            .is_some_and(|((surface, view), scaled_viewport)| {
+        let shown = (surface.zip(self.records.open_scaled_viewport(id))).is_some_and(
+            |(surface, scaled_viewport)| {
                 let size = scaled_viewport.viewport.size;
-                !surface.needs_visual_frame(view)
+                !surface.needs_visual_frame(view_needs_frame)
                     && surface.contents(scaled_viewport) == SurfaceContents::Current
                     && self.panels.resized(id, size).is_none()
-            });
+            },
+        );
         if shown {
             ContentState::Current
         } else {

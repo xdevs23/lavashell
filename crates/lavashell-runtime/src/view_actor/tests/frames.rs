@@ -14,7 +14,7 @@ use lavashell_platform::{Drawn, FrameOutcome, SurfaceContents, SurfaceEvent};
 use lavashell_renderer::{DrawFailure, DrawFailures};
 use std::cell::RefCell;
 
-fn configured(size: Size) -> Result<PlatformEvent, IdsExhausted> {
+pub(super) fn configured(size: Size) -> Result<PlatformEvent, IdsExhausted> {
     Ok(PlatformEvent::Surface(
         window_surface()?,
         SurfaceEvent::Configured {

@@ -14,6 +14,4 @@ pub(crate) fn log_failure_to_stop(stopped: Result<(), impl Error>) {
 }
 
 #[cfg(test)]
-pub(crate) mod test_error;
-#[cfg(test)]
 mod tests;

@@ -99,7 +99,7 @@ pub(super) fn primary_button(state: PressState, at: Point) -> PlatformEvent {
     })
 }
 
-fn pointer_moves(at: Point) -> PlatformEvent {
+pub(super) fn pointer_moves(at: Point) -> PlatformEvent {
     PlatformEvent::Device(DeviceEvent::PointerMotion {
         pointer: POINTER,
         at,

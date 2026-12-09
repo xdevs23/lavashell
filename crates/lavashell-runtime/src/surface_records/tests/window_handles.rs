@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::hosted_views::HostedViews;
 use lavashell_core::FlagSet;
 use lavashell_core::window::ExportedWindowIdentifier;
 
@@ -27,7 +28,7 @@ struct ComposedWindow {
 
 impl ComposedWindow {
     fn open() -> TestResult<Self> {
-        let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
+        let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
         let window = Rc::new(RefCell::new(None));
         let composed = Rc::clone(&window);
         let view = View::new(lavashell_test_fixtures::facts(), move |ui| {

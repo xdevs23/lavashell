@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::ViewActor;
+use super::frames::finish_frame;
+use crate::hosted_views::Host;
+use crate::view_actor::{Stopped, ViewError};
+use lavashell_actor::Closed;
+use lavashell_core::frame::FrameTime;
+use lavashell_core::surface::SurfaceId;
+use lavashell_core::view::frame_into_at;
+use lavashell_platform::RenderedPlatform;
+
+fn stopped(Closed: Closed) -> ViewError {
+    ViewError::Stopped(Stopped::Scene)
+}
+
+impl<P: RenderedPlatform> ViewActor<P> {
+    pub(super) fn compose_guests(
+        &mut self,
+        id: SurfaceId,
+        timing: FrameTime,
+    ) -> Result<(), ViewError> {
+        let records = self.surfaces.records_mut();
+        records.deliver_to_guests();
+        records.provide_fresh_guest_locals();
+        let hosted = records.hosted().clone();
+        let Some(view) = records.open_view(id) else {
+            return Ok(());
+        };
+        let mut hosts = vec![(Host::Surface(id), hosted.guests_in(view))];
+        while let Some((host, guests)) = hosts.pop() {
+            for (guest, viewport) in guests {
+                guest.set_host(host);
+                let Some(mut sink) = self.actors.scene.grafted_sink(id, guest.namespace()) else {
+                    continue;
+                };
+                let mut view = guest.view().borrow_mut();
+                let framed = frame_into_at(
+                    &mut view,
+                    viewport,
+                    &mut self.shaper.surface(id),
+                    timing,
+                    &mut sink,
+                );
+                let observers = &mut self.observers;
+                finish_frame(framed, true, |failures| {
+                    observers.report_failures(id, failures);
+                })?;
+                hosts.push((Host::Hosted(guest.namespace()), hosted.guests_in(&view)));
+            }
+        }
+        self.remove_ungrafted_namespaces(id)
+    }
+
+    fn remove_ungrafted_namespaces(&mut self, id: SurfaceId) -> Result<(), ViewError> {
+        let Some(grafted) = self.surfaces.records().grafted_within(id) else {
+            return Ok(());
+        };
+        (self.actors.scene)
+            .remove_ungrafted_namespaces(id, &grafted)
+            .map_err(stopped)
+    }
+}

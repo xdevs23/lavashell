@@ -1,50 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::test_error::FailuresTestError;
 use crate::observers::Observers;
 use crate::test_error::TestResult;
+use crate::test_log::recorded;
 use lavashell_core::prelude::*;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::frame_into;
 use lavashell_core::view::{ComponentFailure, Failures};
 use lavashell_test_fixtures::{FrameFailure, NoText, issued_surface_id};
-use log::SetLoggerError;
+use std::cell::RefCell;
 use std::rc::Rc;
-use std::{cell::RefCell, sync::OnceLock};
-
-thread_local! {
-    static RECORDS: RefCell<Vec<(log::Level, String)>> = const { RefCell::new(Vec::new()) };
-}
-
-struct Recorder;
-
-impl log::Log for Recorder {
-    fn enabled(&self, _: &log::Metadata) -> bool {
-        true
-    }
-
-    fn log(&self, record: &log::Record) {
-        RECORDS
-            .with_borrow_mut(|records| records.push((record.level(), record.args().to_string())));
-    }
-
-    fn flush(&self) {}
-}
-
-fn recorded(run: impl FnOnce()) -> TestResult<Vec<(log::Level, String)>> {
-    static INSTALLED: OnceLock<Result<(), SetLoggerError>> = OnceLock::new();
-    INSTALLED
-        .get_or_init(|| {
-            let installed = log::set_logger(&Recorder);
-            log::set_max_level(log::LevelFilter::Trace);
-            installed
-        })
-        .as_ref()
-        .copied()
-        .map_err(FailuresTestError::Logger)?;
-    RECORDS.with_borrow_mut(Vec::clear);
-    run();
-    Ok(RECORDS.take())
-}
 
 fn failed_frame() -> TestResult<Failures> {
     let mut view = View::new(lavashell_test_fixtures::facts(), |ui| {
@@ -76,7 +40,7 @@ fn each_failed_component_is_logged_as_an_error_with_its_causes() -> TestResult {
     let failures = failed_frame()?;
     let surface = issued_surface_id(7)?;
     let mut observers = Observers::default();
-    let logged = recorded(|| observers.report_failures(surface, failures))?;
+    let ((), logged) = recorded(|| observers.report_failures(surface, failures))?;
     assert_eq!(logged, logged_failures());
     Ok(())
 }
@@ -98,7 +62,7 @@ fn a_failure_observer_receives_each_failed_component_that_is_also_logged() -> Te
         )),
         ..Observers::default()
     };
-    let logged = recorded(|| observers.report_failures(surface, failures))?;
+    let ((), logged) = recorded(|| observers.report_failures(surface, failures))?;
     assert_eq!(logged, logged_failures());
     assert_eq!(received.take(), expected);
     Ok(())

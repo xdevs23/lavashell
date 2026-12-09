@@ -14,6 +14,7 @@ pub mod drag;
 mod failures;
 mod focus_grab;
 pub mod frame_report;
+mod hosted_views;
 mod input;
 pub mod layer_surface;
 mod layers;
@@ -48,6 +49,8 @@ mod test_error;
 #[cfg(test)]
 mod test_host;
 #[cfg(test)]
+mod test_log;
+#[cfg(test)]
 mod test_renderer;
 mod text_sessions;
 pub mod view_actions;
@@ -61,6 +64,7 @@ mod window_requests;
 
 pub use app::{App, SetupError};
 pub use controls_actor::ControlsError;
+pub use hosted_views::{HostedView, HostedViews};
 pub use lavashell_platform::{Capability, OutputId, WindowPlacement};
 pub use layers::Layer;
 pub use panels::{KeyboardPolicy, PanelOptions};

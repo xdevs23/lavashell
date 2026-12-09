@@ -3,6 +3,7 @@
 use crate::clipboard::ClipboardTransfers;
 use crate::drag::Drags;
 use crate::frame_report::FrameReport;
+use crate::hosted_views::HostedViews;
 use crate::layer_surface::LayerSurface;
 use crate::layers::Layer;
 use crate::observers::Observers;
@@ -164,6 +165,7 @@ pub(crate) fn runtime_setup(surfaces: Vec<SurfaceSetup>) -> RuntimeSetup {
         messages: ViewMessages::default(),
         facts: FactsInbox::default(),
         drags: Drags::new(&watches),
+        hosted: HostedViews::new(),
         watches,
     }
 }
@@ -270,7 +272,7 @@ pub(crate) struct OpenSurface {
 
 pub(crate) fn open_empty_surface() -> Result<OpenSurface, TestError> {
     let watches = Watches::default();
-    let mut records = SurfaceRecords::new(&PreferenceOverrides::default());
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), HostedViews::new());
     let size = Size::new(100.dp(), 50.dp());
     let surface = records.open(empty_view(), size, Density::ONE, None)?;
     Ok(OpenSurface {

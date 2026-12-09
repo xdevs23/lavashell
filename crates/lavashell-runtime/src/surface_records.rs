@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod accessibility;
 mod error;
+mod guests;
 mod surface_sizing;
 mod surface_window;
 
@@ -9,10 +10,10 @@ pub use error::Error;
 pub(crate) use surface_sizing::WindowFit;
 
 use crate::accessibility::SurfaceAccessibility;
+use crate::hosted_views::HostedViews;
 use crate::lifecycle::Lifecycle;
 use crate::reported_locals::ReportedLocals;
 use lavashell_core::geometry::{PixelScale, Point, ScaledViewport, Size, Viewport};
-use lavashell_core::input_method::TextSession;
 use lavashell_core::local::LocalReport;
 use lavashell_core::platform::PlatformFacts;
 use lavashell_core::preferences::PreferenceOverrides;
@@ -20,8 +21,7 @@ use lavashell_core::surface::{SurfaceId, SurfaceIds};
 use lavashell_core::ui::PointerButton;
 use lavashell_core::units::{Density, Dp};
 use lavashell_core::view::{
-    Cursor, InputTime, Proposal, ShownCursor, TextMeasurer, View, measure_size_that_fits,
-    press_window_region,
+    InputTime, Proposal, TextMeasurer, View, measure_size_that_fits, press_window_region,
 };
 use lavashell_core::window::{
     ExportedWindowIdentifier, WindowRegionPress, WindowRequest, WindowState,
@@ -98,16 +98,22 @@ pub struct SurfaceRecords {
     records: BTreeMap<SurfaceId, Record>,
     surface_ids: SurfaceIds,
     locals: ReportedLocals,
+    hosted: HostedViews,
 }
 
 impl SurfaceRecords {
     #[must_use]
-    pub fn new(overrides: &PreferenceOverrides) -> Self {
+    pub fn new(overrides: &PreferenceOverrides, hosted: HostedViews) -> Self {
         Self {
             records: BTreeMap::new(),
             surface_ids: SurfaceIds::default(),
             locals: ReportedLocals::new(overrides),
+            hosted,
         }
+    }
+
+    pub(crate) fn hosted(&self) -> &HostedViews {
+        &self.hosted
     }
 
     pub fn open(
@@ -132,6 +138,7 @@ impl SurfaceRecords {
     }
 
     pub fn handle(&mut self, surface: SurfaceId, event: &SurfaceEvent) -> Option<SurfaceRequest> {
+        let hosted = self.hosted.clone();
         let record = self.open_record_mut(surface)?;
         match event {
             SurfaceEvent::Configured {
@@ -150,7 +157,7 @@ impl SurfaceRecords {
             SurfaceEvent::WindowExported(identifier) => record.export_window(identifier.clone()),
             SurfaceEvent::DensityChanged(density) => record.change_density(*density),
             SurfaceEvent::ScaleChanged(scale) => record.change_scale(*scale),
-            SurfaceEvent::Text(command) => record.view.apply_text(command.clone()),
+            SurfaceEvent::Text(command) => hosted.apply_text(&mut record.view, command.clone()),
         }
         None
     }
@@ -166,6 +173,7 @@ impl SurfaceRecords {
         for (_, record) in self.open_records() {
             record.view.provide_platform(platform.clone());
         }
+        self.hosted.provide_platform(platform);
     }
 
     pub fn provide_locals(&self, view: &View) {
@@ -176,9 +184,34 @@ impl SurfaceRecords {
         self.locals.change(report);
     }
 
+    pub(crate) fn provide_fresh_guest_locals(&self) {
+        for fresh in self.hosted.take_fresh() {
+            self.locals.provide_all(&fresh.view().borrow());
+        }
+    }
+
     pub fn provide_reported_locals(&mut self) {
+        self.provide_fresh_guest_locals();
+        let guests = self.hosted.live();
+        let guest_views: Vec<_> = guests.iter().map(|guest| guest.view().borrow()).collect();
         let open = (self.records.values()).filter(|record| record.lifecycle.is_open());
-        self.locals.provide_changed(open.map(|record| &record.view));
+        let views = (open.map(|record| &record.view)).chain(guest_views.iter().map(|view| &**view));
+        self.locals.provide_changed(views);
+    }
+
+    #[must_use]
+    pub fn needs_visual_frame(&self, surface: SurfaceId) -> bool {
+        self.open_view(surface)
+            .is_some_and(View::needs_visual_frame)
+            || self.hosted.needs_frame_in(surface)
+    }
+
+    #[must_use]
+    pub fn next_deadline(&self, surface: SurfaceId) -> Option<std::time::Duration> {
+        let view = self.open_view(surface).and_then(View::next_deadline);
+        view.into_iter()
+            .chain(self.hosted.next_deadline_in(surface))
+            .min()
     }
 
     pub fn retire(&mut self, surface: SurfaceId) {
@@ -192,13 +225,6 @@ impl SurfaceRecords {
     #[must_use]
     pub fn open_view(&self, surface: SurfaceId) -> Option<&View> {
         self.open_record(surface).map(|record| &record.view)
-    }
-
-    pub(crate) fn cursor(&self, surface: SurfaceId) -> Option<Cursor> {
-        match self.open_view(surface)?.cursor() {
-            ShownCursor::Own(cursor) => Some(cursor),
-            ShownCursor::Grafted(_) => Some(Cursor::default()),
-        }
     }
 
     pub fn open_view_mut(&mut self, surface: SurfaceId) -> Option<&mut View> {
@@ -255,12 +281,6 @@ impl SurfaceRecords {
                 (record.window.take_requests().into_iter()).map(move |request| (surface, request))
             })
             .collect()
-    }
-
-    pub(crate) fn text_sessions(
-        &self,
-    ) -> impl Iterator<Item = (SurfaceId, Option<TextSession>)> + '_ {
-        (self.open_records()).map(|(surface, record)| (surface, record.view.text_session()))
     }
 
     #[must_use]

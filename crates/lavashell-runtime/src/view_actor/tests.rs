@@ -140,11 +140,18 @@ fn views_of(
 }
 
 fn compose_until_built(views: &mut Views, sequence: u64) -> Result<(), TestError> {
+    compose_until_built_on(views, window_surface()?, sequence)
+}
+
+fn compose_until_built_on(
+    views: &mut Views,
+    surface: SurfaceId,
+    sequence: u64,
+) -> Result<(), TestError> {
     let time = FrameTime {
         sequence,
         ..FrameTime::default()
     };
-    let surface = window_surface()?;
     let frame = SchedulerOutput::Frame {
         surface,
         kind: FrameKind::Compose,
@@ -510,6 +517,7 @@ mod exported_windows;
 mod facts;
 mod font_roles;
 mod frames;
+mod hosted;
 mod input;
 mod layers;
 mod outputs;

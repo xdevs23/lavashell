@@ -118,7 +118,7 @@ impl Scene {
         let mut scene_changed = frame.restart;
         let mut state_changed = false;
         let mut built = if frame.restart {
-            self.builder.restart()
+            (self.builder.restart()).and_then(|()| self.builder.remove_namespaces())
         } else {
             Ok(())
         };
@@ -128,10 +128,10 @@ impl Scene {
                     state_changed = true;
                     self.state.apply(change);
                 }
-                SceneItem::Change(change) => {
+                SceneItem::Scene(change) => {
                     scene_changed = true;
                     if builds && built.is_ok() {
-                        built = self.builder.change(change);
+                        built = change.apply(&mut self.builder);
                     }
                 }
             }

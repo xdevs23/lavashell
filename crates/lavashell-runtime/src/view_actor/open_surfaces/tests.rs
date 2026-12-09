@@ -13,7 +13,11 @@ fn committing_panel() -> Result<(OpenSurfaces, SurfaceId), TestError> {
         ..PanelOptions::default()
     };
     let panel = Panel::new(options, &mut view, &mut NoText)?;
-    let mut surfaces = OpenSurfaces::new(&PreferenceOverrides::default(), &BTreeSet::new());
+    let mut surfaces = OpenSurfaces::new(
+        &PreferenceOverrides::default(),
+        &BTreeSet::new(),
+        HostedViews::new(),
+    );
     let opening = Opening {
         shape: None,
         background_blur: None,

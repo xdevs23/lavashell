@@ -52,7 +52,7 @@ pub(crate) enum TestError {
     #[error(transparent)]
     AccessibilityTest(#[from] crate::accessibility::test_error::AccessibilityTestError),
     #[error(transparent)]
-    FailuresTest(#[from] crate::failures::test_error::FailuresTestError),
+    TestLog(#[from] crate::test_log::TestLogError),
     #[error(transparent)]
     PanelsTest(#[from] crate::panels::test_error::PanelsTestError),
     #[error(transparent)]

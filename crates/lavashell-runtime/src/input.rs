@@ -85,6 +85,7 @@ fn deliver_input(
     pointer: Option<PointerDevice>,
 ) -> Option<PlatformRequest> {
     records.open_view_mut(surface)?.input(input);
+    records.deliver_to_guests();
     let cursor = records.cursor(surface)?;
     pointer
         .map(|pointer| cursors.show(pointer, cursor))
