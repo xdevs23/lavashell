@@ -15,6 +15,7 @@ pub struct FrameReport {
     pub stage: FrameStage,
     pub observed: Duration,
     pub presentation_time: Option<Duration>,
+    pub presented_refresh: Option<Duration>,
     pub metrics: Option<FrameMetrics>,
     pub flags: Option<PresentationFlags>,
     pub submission: Option<Submission>,

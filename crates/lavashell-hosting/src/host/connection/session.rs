@@ -5,8 +5,8 @@ use crate::host::GuestDetached;
 use crate::host::arrival::Arrival;
 use lavashell_hosting_protocol::{
     GuestMessage, GuestRead, GuestToHost, HostMessage, HostToGuest, ListRead, Present,
-    RecolorSurface, SendProgress, SocketReader, SocketWriter, SurfaceAnswer, SurfaceOutcome,
-    SurfaceRefusal,
+    RecolorSurface, RefreshSetting, RefreshTarget, SendProgress, SocketReader, SocketWriter,
+    SurfaceAnswer, SurfaceOutcome, SurfaceRefusal,
 };
 
 pub(super) struct Session {
@@ -103,13 +103,18 @@ impl Session {
                 }))?;
                 Ok(None)
             }
-            GuestMessage::Present(Present { surface, .. })
+            GuestMessage::SetRefresh(RefreshSetting {
+                target: RefreshTarget::Scene,
+                refresh,
+            }) => Ok(Some(Arrival::Refresh(refresh))),
+            GuestMessage::SetRefresh(RefreshSetting {
+                target: RefreshTarget::Surface(surface),
+                ..
+            })
+            | GuestMessage::Present(Present { surface, .. })
             | GuestMessage::RecolorSurface(RecolorSurface { surface, .. })
             | GuestMessage::DestroySurface(surface) => Err(GuestDetached::UnknownSurface(surface)),
-            GuestMessage::Device(_)
-            | GuestMessage::SetRefresh(_)
-            | GuestMessage::Focus(_)
-            | GuestMessage::PreferredSize(_) => {
+            GuestMessage::Device(_) | GuestMessage::Focus(_) | GuestMessage::PreferredSize(_) => {
                 log::debug!("the host ignores {message:?} sent by the guest");
                 Ok(None)
             }

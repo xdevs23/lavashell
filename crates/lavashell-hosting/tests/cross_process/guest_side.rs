@@ -47,7 +47,7 @@ pub fn compose_guest() -> impl FnMut(&mut Ui) + 'static {
     }
 }
 
-fn socket_from_stdin() -> io::Result<UnixStream> {
+pub(crate) fn socket_from_stdin() -> io::Result<UnixStream> {
     Ok(UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?))
 }
 

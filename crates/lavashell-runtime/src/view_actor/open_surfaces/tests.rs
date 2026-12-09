@@ -56,9 +56,11 @@ fn a_state_commit_that_awaits_a_frame_leaves_the_panel_requests_pending_and_asks
     assert!(panel.is_some_and(|panel| !panel.keyboard_granted()));
     let view = (surfaces.records.open_view(id)).ok_or(TestError::Missing("the panel view"))?;
     assert!(view.needs_visual_frame());
-    let transactions: Vec<_> = (surfaces.panel_updates().into_iter())
-        .map(|(surface, update)| (surface, update.transaction))
-        .collect();
+    let transactions: Vec<_> = (surfaces
+        .panel_updates(std::time::Duration::ZERO)
+        .into_iter())
+    .map(|(surface, update)| (surface, update.transaction))
+    .collect();
     assert_eq!(transactions, vec![(id, Transaction::NeedsFrame)]);
     Ok(())
 }

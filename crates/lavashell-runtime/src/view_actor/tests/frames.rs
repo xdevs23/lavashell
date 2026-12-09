@@ -221,7 +221,10 @@ pub(super) fn composed(setup: RuntimeSetup) -> Result<Views, TestError> {
 
 pub(super) fn wanted_view_state(views: &Views) -> Result<ViewState, TestError> {
     let Some(SchedulerInput::Wants { view, .. }) =
-        views.actor.surfaces.wanted_frame(window_surface()?, false)
+        views
+            .actor
+            .surfaces
+            .wanted_frame(window_surface()?, false, views.actor.clock.now())
     else {
         return Err(TestError::Missing("the frame the window wants"));
     };

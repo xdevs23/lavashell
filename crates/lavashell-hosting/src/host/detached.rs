@@ -30,6 +30,8 @@ pub enum GuestDetached {
     UnsentInput(InputSequence),
     #[error("every input sequence number is used")]
     InputSequencesExhausted(#[source] IdsExhausted),
+    #[error("every frame sequence number is used")]
+    FrameSequencesExhausted(#[source] IdsExhausted),
     #[error("the thread that serves the guest panicked")]
     Panicked,
     #[error("the thread that serves the guest ended without reporting why")]

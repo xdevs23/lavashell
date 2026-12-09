@@ -6,6 +6,7 @@ use crate::renderer_actor::RendererOutput;
 use crate::scene_pipeline::BuilderReport;
 use crate::scheduler::{SchedulerInput, SchedulerOutput};
 use crate::view_actor::ViewError;
+use lavashell_core::frame::FrameStage;
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{CommitOutcome, PlatformRequest, RenderedPlatform, SurfaceRequest};
 
@@ -56,6 +57,15 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 self.pacing.commit_state(surface, built);
             }
             SchedulerOutput::Report(report) => {
+                if report.stage == FrameStage::Presented {
+                    let presented_at = report.presentation_time.unwrap_or(report.observed);
+                    let refresh = report.presented_refresh.or(report.timing.refresh);
+                    self.surfaces.records().hosted().presented_in(
+                        report.surface,
+                        presented_at,
+                        refresh,
+                    );
+                }
                 if let Some(observer) = &mut self.observers.frame_report {
                     observer(*report);
                 }

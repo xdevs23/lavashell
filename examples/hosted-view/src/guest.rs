@@ -5,14 +5,14 @@ use lavashell::prelude::*;
 use lavashell_example_support::{
     ExampleFonts, TEAL_PALETTE, TealPalette, Theme, ThemeChoice, icon,
 };
-use lavashell_hosting::serve_hosted_view;
+use lavashell_hosting::{RefreshConfig, serve_hosted_view, serve_hosted_view_paced};
 use lavashell_renderer::create_unregistered_fonts;
 use lavashell_renderer::text::Shaper;
 use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 
-pub fn serve() -> Result<(), Error> {
+pub fn serve(refresh: Option<RefreshConfig>) -> Result<(), Error> {
     let stdin = io::stdin().as_fd().try_clone_to_owned();
     let socket = UnixStream::from(stdin.map_err(Error::TakeSocket)?);
     let system = create_unregistered_fonts(lavashell::system_fonts());
@@ -25,7 +25,11 @@ pub fn serve() -> Result<(), Error> {
     let view = View::new(PlatformFacts::default(), move |ui| {
         counter(ui, &theme, plus);
     });
-    serve_hosted_view(socket, view, shaper.opening()).map_err(Error::Serve)
+    match refresh {
+        Some(config) => serve_hosted_view_paced(socket, view, shaper.opening(), State::new(config)),
+        None => serve_hosted_view(socket, view, shaper.opening()),
+    }
+    .map_err(Error::Serve)
 }
 
 fn counter(ui: &mut Ui, theme: &Theme, plus: &'static Icon) {

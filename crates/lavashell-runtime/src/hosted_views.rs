@@ -203,12 +203,12 @@ impl HostedViews {
         }
     }
 
-    pub(crate) fn needs_frame_in(&self, surface: SurfaceId) -> bool {
+    pub(crate) fn needs_frame_in(&self, surface: SurfaceId, now: Duration) -> bool {
         (self.live().iter()).any(|hosted| {
             self.surface_of(hosted) == Some(surface)
                 && match &hosted.guest {
                     Guest::View(view) => view.borrow().needs_visual_frame(),
-                    Guest::Process(guest) => guest.needs_frame(),
+                    Guest::Process(guest) => guest.needs_frame(now),
                 }
         })
     }
@@ -216,8 +216,21 @@ impl HostedViews {
     pub(crate) fn next_deadline_in(&self, surface: SurfaceId) -> Option<Duration> {
         (self.live().iter())
             .filter(|hosted| self.surface_of(hosted) == Some(surface))
-            .filter_map(|hosted| hosted.view()?.borrow().next_deadline())
+            .filter_map(|hosted| match &hosted.guest {
+                Guest::View(view) => view.borrow().next_deadline(),
+                Guest::Process(guest) => guest.next_deadline(),
+            })
             .min()
+    }
+
+    pub(crate) fn presented_in(&self, surface: SurfaceId, at: Duration, refresh: Option<Duration>) {
+        for hosted in self.live() {
+            if self.surface_of(&hosted) == Some(surface)
+                && let Guest::Process(guest) = &hosted.guest
+            {
+                guest.presented(at, refresh);
+            }
+        }
     }
 
     fn surface_of(&self, hosted: &Hosted) -> Option<SurfaceId> {

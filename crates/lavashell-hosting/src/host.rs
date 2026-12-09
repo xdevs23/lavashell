@@ -6,6 +6,7 @@ mod connection;
 mod detached;
 mod link;
 mod mirror;
+mod refresh;
 mod tickets;
 mod viewport;
 

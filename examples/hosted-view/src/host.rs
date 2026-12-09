@@ -5,7 +5,7 @@ use lavashell::prelude::*;
 use lavashell_example_support::{
     ExampleArguments, TEAL_PALETTE, TealPalette, Theme, ThemeSwitchColors,
 };
-use lavashell_hosting::{HostedProcess, HostedProcessReport};
+use lavashell_hosting::{FixedRate, HostedProcess, HostedProcessReport, RefreshConfig};
 use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
@@ -34,12 +34,23 @@ impl GuestStatus {
     }
 }
 
-pub fn run(arguments: &ExampleArguments) -> Result<(), Error> {
+pub fn run(arguments: &ExampleArguments, refresh: Option<RefreshConfig>) -> Result<(), Error> {
     let theme = Theme::new(arguments.theme())?;
     let (host_end, guest_end) = UnixStream::pair().map_err(Error::CreateSocket)?;
     let executable = std::env::current_exe().map_err(Error::FindExecutable)?;
-    let mut guest = Command::new(executable)
-        .arg("--guest")
+    let mut command = Command::new(executable);
+    let _command = command.arg("--guest");
+    if let Some(config) = refresh {
+        let value = match config {
+            RefreshConfig::Variable => "variable".to_owned(),
+            RefreshConfig::Fixed(FixedRate::Display) => "display".to_owned(),
+            RefreshConfig::Fixed(FixedRate::Interval(interval)) => {
+                interval.get().as_millis().to_string()
+            }
+        };
+        let _command = command.args(["--refresh", &value]);
+    }
+    let mut guest = command
         .stdin(Stdio::from(OwnedFd::from(guest_end)))
         .spawn()
         .map_err(Error::SpawnGuest)?;

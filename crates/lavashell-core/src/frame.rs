@@ -10,6 +10,7 @@ mod metrics;
 mod report;
 
 pub use app_timing::{FrameDemand, FrameDueTimes, FrameIntervalIsZero};
+pub use grid::FrameGrid;
 pub use lavashell_thread_cpu_clock::{ThreadCpuClockError, ThreadCpuStamp};
 pub use metrics::{FrameMetrics, PresentationTracker, PresentedFrame};
 pub use report::{FrameStage, GpuFrameTime, PresentationFlag, PresentationFlags, RenderStats};

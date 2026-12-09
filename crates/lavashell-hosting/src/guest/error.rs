@@ -19,6 +19,8 @@ pub enum GuestError {
     Handshake(#[source] HandshakeError),
     #[error("cannot make the socket to the host non-blocking")]
     NonBlocking(#[source] io::Error),
+    #[error("the monotonic clock reported a negative time")]
+    MonotonicClock(#[source] TryFromIntError),
     #[error("cannot wait for the socket to the host")]
     Wait(#[source] io::Error),
     #[error("the view reports a next deadline too far ahead to wait for")]

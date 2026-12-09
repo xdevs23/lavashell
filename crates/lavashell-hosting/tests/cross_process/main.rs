@@ -7,6 +7,7 @@ mod detached_guest;
 mod guest_side;
 mod host_side;
 mod input_routing;
+mod refresh_pacing;
 mod scene_streaming;
 mod shown;
 mod stopped_guest;
@@ -42,11 +43,18 @@ enum TestError {
     #[error(transparent)]
     WriteMessage(#[from] lavashell_hosting_protocol::SocketWriteError),
     #[error(transparent)]
+    SceneBase(
+        #[from]
+        lavashell_hosting_protocol::BaseNotFinished<lavashell_hosting_protocol::SceneRevision>,
+    ),
+    #[error(transparent)]
     Image(#[from] lavashell_draw_image::ImageFileError),
     #[error(transparent)]
     Surfaces(#[from] lavashell_ids::IdsExhausted),
     #[error("the script did not record a frame of the host window")]
     NoFrame,
+    #[error("the host sent a FrameDue nudge while the guest was in Variable refresh")]
+    UnexpectedFrameDue,
     #[error("the recorded frame has no pixel at {x}, {y}")]
     OutsideFrame { x: u32, y: u32 },
 }

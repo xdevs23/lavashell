@@ -15,7 +15,7 @@ pub(super) const OPENING_LENGTH: Dp = Dp::new(1.0);
 impl<P: RenderedPlatform> ViewActor<P> {
     pub(super) fn update_panels(&mut self) -> Result<(), ViewError> {
         let mut changed_states = Vec::new();
-        for (id, update) in self.surfaces.panel_updates() {
+        for (id, update) in self.surfaces.panel_updates(self.clock.now()) {
             if let Some(keyboard) = update.keyboard {
                 let request = PanelRequest::SetKeyboard(id, keyboard);
                 self.request(PlatformRequest::Panel(request))?;

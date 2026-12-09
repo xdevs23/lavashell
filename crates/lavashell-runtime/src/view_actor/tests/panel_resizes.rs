@@ -160,7 +160,11 @@ impl StatusPanel {
 
     fn frames_wait(&self) -> bool {
         matches!(
-            self.views.actor.surfaces.wanted_frame(self.surface, false),
+            self.views.actor.surfaces.wanted_frame(
+                self.surface,
+                false,
+                self.views.actor.clock.now()
+            ),
             Some(SchedulerInput::Wants {
                 view: ViewState::AwaitsCompositorLayout,
                 ..
@@ -170,7 +174,11 @@ impl StatusPanel {
 
     fn wants_frame(&self) -> bool {
         matches!(
-            self.views.actor.surfaces.wanted_frame(self.surface, false),
+            self.views.actor.surfaces.wanted_frame(
+                self.surface,
+                false,
+                self.views.actor.clock.now()
+            ),
             Some(SchedulerInput::Wants {
                 view: ViewState::Changed,
                 ..

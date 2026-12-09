@@ -192,7 +192,11 @@ fn grafted_leaves(views: &Views, surface: SurfaceId) -> usize {
 }
 
 fn wanted_state(views: &Views, surface: SurfaceId) -> Option<ViewState> {
-    match views.actor.surfaces.wanted_frame(surface, false)? {
+    match views
+        .actor
+        .surfaces
+        .wanted_frame(surface, false, views.actor.clock.now())?
+    {
         SchedulerInput::Wants { view, .. } => Some(view),
         _ => None,
     }
@@ -388,7 +392,10 @@ fn the_animation_deadline_of_a_hosted_view_schedules_frames_of_its_window() -> T
         .ok_or(TestError::Missing("the view of the window"))?;
     assert_eq!(host_view.next_deadline(), None);
     let Some(SchedulerInput::Wants { deadline, .. }) =
-        views.actor.surfaces.wanted_frame(surface, false)
+        views
+            .actor
+            .surfaces
+            .wanted_frame(surface, false, views.actor.clock.now())
     else {
         return Err(TestError::Missing("the frame the window wants"));
     };
@@ -429,6 +436,126 @@ fn the_cursor_over_a_hosted_view_is_the_cursor_its_view_shows() -> TestResult {
     assert_eq!(
         cursors,
         [Cursor::Default, Cursor::Text, Cursor::Default].map(Some)
+    );
+    Ok(())
+}
+
+struct PacedGuest {
+    deadline: Option<Duration>,
+    presented: std::cell::RefCell<Vec<(Duration, Option<Duration>)>>,
+}
+
+#[derive(Clone)]
+struct SharedPacedGuest(Rc<PacedGuest>);
+
+impl crate::ProcessGuest for SharedPacedGuest {
+    fn wake_on_arrival(&self, _wake: lavashell_actor::Outlet<()>) {}
+
+    fn deliver(&self, _delivery: lavashell_core::view::GraftDelivery) {}
+
+    fn receive(&self) -> Vec<lavashell_core::view::BubbleTicket> {
+        Vec::new()
+    }
+
+    fn needs_frame(&self, now: Duration) -> bool {
+        self.0.deadline.is_some_and(|due| due <= now)
+    }
+
+    fn next_deadline(&self) -> Option<Duration> {
+        self.0.deadline
+    }
+
+    fn frame_into(
+        &self,
+        _viewport: lavashell_core::geometry::Viewport,
+        _timing: FrameTime,
+        _sink: &mut dyn lavashell_core::scene::ChangeSink<Error = lavashell_actor::Closed>,
+    ) -> Result<(), lavashell_actor::Closed> {
+        Ok(())
+    }
+
+    fn presented(&self, at: Duration, refresh: Option<Duration>) {
+        self.0.presented.borrow_mut().push((at, refresh));
+    }
+
+    fn cursor(&self) -> Cursor {
+        Cursor::default()
+    }
+
+    fn text_session(&self) -> Option<lavashell_core::input_method::TextSession> {
+        None
+    }
+
+    fn apply_text(&self, _command: lavashell_core::input_method::TextCommand) {}
+}
+
+#[test]
+fn process_guest_deadlines_and_presentations_reach_the_guest() -> TestResult {
+    use crate::frame_report::FrameReport;
+    use lavashell_core::frame::FrameStage;
+    use std::cell::RefCell;
+
+    let deadline = Duration::from_millis(50);
+    let guest_impl = SharedPacedGuest(Rc::new(PacedGuest {
+        deadline: Some(deadline),
+        presented: RefCell::new(Vec::new()),
+    }));
+    let hosted = HostedViews::new();
+    let guest = hosted.create_for_process(guest_impl.clone())?;
+    let host = Host::grafting(Some(guest));
+    let mut views = start_hosting(hosted, vec![host.window("host")])?;
+    let surface = window_surface()?;
+    let Some(SchedulerInput::Wants {
+        view: before_view,
+        deadline: before_deadline,
+        ..
+    }) = views
+        .actor
+        .surfaces
+        .wanted_frame(surface, false, Duration::from_millis(49))
+    else {
+        return Err(TestError::Missing("the frame wanted before the deadline"));
+    };
+    assert_eq!(before_view, ViewState::Unchanged);
+    assert_eq!(before_deadline, Some(deadline));
+    let Some(SchedulerInput::Wants {
+        view: at_view,
+        deadline: at_deadline,
+        ..
+    }) = views
+        .actor
+        .surfaces
+        .wanted_frame(surface, false, Duration::from_millis(50))
+    else {
+        return Err(TestError::Missing("the frame wanted at the deadline"));
+    };
+    assert_eq!(at_view, ViewState::Changed);
+    assert_eq!(at_deadline, Some(deadline));
+    let measured_refresh = Duration::from_nanos(8_333_333);
+    views
+        .actor
+        .scheduler_output(crate::scheduler::SchedulerOutput::Report(Box::new(
+            FrameReport {
+                surface,
+                timing: FrameTime {
+                    now: Duration::from_millis(50),
+                    presentation: Duration::from_millis(66),
+                    delta: Duration::from_millis(16),
+                    refresh: Some(Duration::from_millis(16)),
+                    sequence: 7,
+                },
+                stage: FrameStage::Presented,
+                observed: Duration::from_millis(67),
+                presentation_time: Some(Duration::from_millis(67)),
+                presented_refresh: Some(measured_refresh),
+                metrics: None,
+                flags: None,
+                submission: None,
+            },
+        )))?;
+    assert_eq!(
+        *guest_impl.0.presented.borrow(),
+        vec![(Duration::from_millis(67), Some(measured_refresh))]
     );
     Ok(())
 }

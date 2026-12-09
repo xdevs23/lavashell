@@ -24,6 +24,7 @@ use lavashell_platform::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
+use std::time::Duration;
 
 pub(super) struct Opening {
     pub(super) shape: Option<WindowShape>,
@@ -191,6 +192,7 @@ impl OpenSurfaces {
         &self,
         id: SurfaceId,
         actions_queued: bool,
+        now: Duration,
     ) -> Option<SchedulerInput> {
         let surface = self.view_surfaces.get(&id)?;
         if !self.records.is_open(id) {
@@ -200,7 +202,7 @@ impl OpenSurfaces {
             ViewState::Unconfigured
         } else if self.panels.frames(id) == PanelFrames::Held {
             ViewState::AwaitsCompositorLayout
-        } else if surface.needs_visual_frame(self.records.needs_visual_frame(id))
+        } else if surface.needs_visual_frame(self.records.needs_visual_frame(id, now))
             || actions_queued
             || self.panels.owes_acknowledgement(id)
         {
@@ -297,18 +299,18 @@ impl OpenSurfaces {
         }
     }
 
-    pub(super) fn panel_updates(&mut self) -> Vec<(SurfaceId, PanelUpdate)> {
+    pub(super) fn panel_updates(&mut self, now: Duration) -> Vec<(SurfaceId, PanelUpdate)> {
         let panels: Vec<_> = (self.view_surfaces.keys().copied())
             .filter(|&id| self.panels.get(id).is_some() && self.records.is_open(id))
             .collect();
         (panels.into_iter())
-            .map(|id| (id, self.update_panel_transaction(id)))
+            .map(|id| (id, self.update_panel_transaction(id, now)))
             .collect()
     }
 
-    fn update_panel_transaction(&mut self, id: SurfaceId) -> PanelUpdate {
+    fn update_panel_transaction(&mut self, id: SurfaceId, now: Duration) -> PanelUpdate {
         let keyboard = self.panels.update(id);
-        let content = self.panel_content(id);
+        let content = self.panel_content(id, now);
         let transaction = self.panels.transaction(id, content);
         if transaction == Transaction::NeedsFrame
             && let Some(view) = self.records.open_view_mut(id)
@@ -321,11 +323,11 @@ impl OpenSurfaces {
         }
     }
 
-    fn panel_content(&self, id: SurfaceId) -> ContentState {
+    fn panel_content(&self, id: SurfaceId, now: Duration) -> ContentState {
         if !self.records.is_configured(id) {
             return ContentState::Unconfigured;
         }
-        let view_needs_frame = self.records.needs_visual_frame(id);
+        let view_needs_frame = self.records.needs_visual_frame(id, now);
         let surface = self.view_surfaces.get(&id);
         let shown = (surface.zip(self.records.open_scaled_viewport(id))).is_some_and(
             |(surface, scaled_viewport)| {

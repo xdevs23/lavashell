@@ -204,10 +204,10 @@ impl SurfaceRecords {
     }
 
     #[must_use]
-    pub fn needs_visual_frame(&self, surface: SurfaceId) -> bool {
+    pub fn needs_visual_frame(&self, surface: SurfaceId, now: std::time::Duration) -> bool {
         self.open_view(surface)
             .is_some_and(View::needs_visual_frame)
-            || self.hosted.needs_frame_in(surface)
+            || self.hosted.needs_frame_in(surface, now)
     }
 
     #[must_use]

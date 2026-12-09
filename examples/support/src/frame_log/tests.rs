@@ -21,6 +21,7 @@ fn submitted(
         stage: FrameStage::Submitted,
         observed: Duration::ZERO,
         presentation_time: None,
+        presented_refresh: None,
         metrics: None,
         flags: None,
         submission: Some(Submission {

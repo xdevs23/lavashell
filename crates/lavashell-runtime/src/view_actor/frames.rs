@@ -197,7 +197,10 @@ impl<P: RenderedPlatform> ViewActor<P> {
     }
 
     fn want_frame(&self, id: SurfaceId, actions_queued: bool) {
-        if let Some(wants) = self.surfaces.wanted_frame(id, actions_queued) {
+        if let Some(wants) = self
+            .surfaces
+            .wanted_frame(id, actions_queued, self.clock.now())
+        {
             self.schedule(wants);
         }
     }
@@ -476,6 +479,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 stage: FrameStage::Submitted,
                 observed: self.clock.now(),
                 presentation_time: None,
+                presented_refresh: None,
                 metrics: None,
                 flags: None,
                 submission: Some(Submission {

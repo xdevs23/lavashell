@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::GuestError;
 use super::scene_revisions::SceneRevisions;
+use crate::RefreshConfig;
 use crate::host_facts::provide_host_facts;
 use crate::socket_poll::{SocketReadiness, poll_through_interrupts, socket_interest};
+use lavashell_actor::{Clock, MonotonicClock};
 use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::input_method::TextSession;
+use lavashell_core::reactive::State;
 use lavashell_core::view::{Cursor, ShownCursor, TextMeasurer, View, frame_into_at};
 use lavashell_error_chain::message_chain;
+use lavashell_hosting_protocol as protocol;
 use lavashell_hosting_protocol::{
-    AttachedInput, AttachedOutput, ForwardedInput, FrameReader, FrameWriter, GuestHello, GuestList,
-    GuestMessage, GuestToHost, HelloReader, HostMessage, HostToGuest, InputVerdict, ListPull,
-    SendProgress, SocketReader, SocketWriter, TextInput,
+    AttachedInput, AttachedOutput, ForwardedInput, FrameDue, FrameReader, FrameWriter, GuestHello,
+    GuestList, GuestMessage, GuestToHost, HelloReader, HostMessage, HostToGuest, InputVerdict,
+    ListPull, NonZeroDuration, Presented, RefreshSetting, RefreshTarget, SendProgress,
+    SocketReader, SocketWriter, TextInput,
 };
 use lavashell_ids::IdCounter;
 use rustix::event::{PollFd, Timespec};
 use std::os::unix::net::UnixStream;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(super) struct GuestSession<M> {
     socket: UnixStream,
@@ -30,7 +35,11 @@ pub(super) struct GuestSession<M> {
     scene: SceneRevisions,
     sent_cursor: Cursor,
     sent_text_session: Option<TextSession>,
-    clock: Instant,
+    refresh: State<RefreshConfig>,
+    sent_refresh: RefreshConfig,
+    pending_due: Option<FrameDue>,
+    presented_refresh: Option<Duration>,
+    clock: MonotonicClock,
     frames: IdCounter,
     last_frame: Option<Duration>,
 }
@@ -42,7 +51,13 @@ enum Flow {
 }
 
 impl<M: TextMeasurer> GuestSession<M> {
-    pub(super) fn connect(socket: UnixStream, view: View, measurer: M) -> Result<Self, GuestError> {
+    pub(super) fn connect(
+        socket: UnixStream,
+        view: View,
+        measurer: M,
+        refresh: State<RefreshConfig>,
+    ) -> Result<Self, GuestError> {
+        let clock = MonotonicClock::start().map_err(GuestError::MonotonicClock)?;
         let mut output = AttachedOutput::new(socket.try_clone().map_err(GuestError::Duplicate)?);
         (GuestHello::CURRENT)
             .write_to(&mut FrameWriter::new(&mut output))
@@ -55,7 +70,7 @@ impl<M: TextMeasurer> GuestSession<M> {
         socket
             .set_nonblocking(true)
             .map_err(GuestError::NonBlocking)?;
-        Ok(Self {
+        let mut session = Self {
             socket,
             reader: SocketReader::new(hello.into_frames(), agreed),
             writer: SocketWriter::new(FrameWriter::new(output), agreed),
@@ -67,10 +82,16 @@ impl<M: TextMeasurer> GuestSession<M> {
             scene: SceneRevisions::new(),
             sent_cursor: Cursor::default(),
             sent_text_session: None,
-            clock: Instant::now(),
+            refresh,
+            sent_refresh: RefreshConfig::Variable,
+            pending_due: None,
+            presented_refresh: None,
+            clock,
             frames: IdCounter::default(),
             last_frame: None,
-        })
+        };
+        session.send_changed_refresh()?;
+        Ok(session)
     }
 
     pub(super) fn serve(mut self) -> Result<(), GuestError> {
@@ -82,18 +103,47 @@ impl<M: TextMeasurer> GuestSession<M> {
 
     fn serve_until_closed(&mut self) -> Result<(), GuestError> {
         loop {
-            let now = self.clock.elapsed();
-            if let Some(viewport) = self.ready_for_frame()
-                && self.needs_frame(now)
-            {
-                self.frame(viewport, now)?;
-                self.send_changed_cursor()?;
-                self.send_changed_text_session()?;
+            self.send_changed_refresh()?;
+            let now = self.clock.now();
+            if let Some(viewport) = self.ready_for_frame() {
+                match self.sent_refresh {
+                    RefreshConfig::Variable => {
+                        if self.variable_frame_due(now) {
+                            let sequence =
+                                self.frames.next_id().map_err(GuestError::FrameSequences)?;
+                            let timing =
+                                self.frame_time(now, now, self.presented_refresh, sequence);
+                            self.frame(viewport, timing)?;
+                            self.send_changed_cursor()?;
+                            self.send_changed_text_session()?;
+                            self.send_changed_refresh()?;
+                        }
+                    }
+                    RefreshConfig::Fixed(_) => {
+                        if let Some(due) = self.pending_due.take()
+                            && self.needs_frame(due.presentation.0)
+                        {
+                            let sequence =
+                                self.frames.next_id().map_err(GuestError::FrameSequences)?;
+                            let refresh = due
+                                .refresh
+                                .map(NonZeroDuration::get)
+                                .or(self.presented_refresh);
+                            let sample_now = now.min(due.presentation.0);
+                            let timing =
+                                self.frame_time(sample_now, due.presentation.0, refresh, sequence);
+                            self.frame(viewport, timing)?;
+                            self.send_changed_cursor()?;
+                            self.send_changed_text_session()?;
+                            self.send_changed_refresh()?;
+                        }
+                    }
+                }
             }
             self.sending = (self.scene)
                 .write_to(&mut self.writer)
                 .map_err(GuestError::Write)?;
-            let ready = self.wait(now)?;
+            let ready = self.wait()?;
             if ready.readable() && self.read()? == Flow::HostClosed {
                 return Ok(());
             }
@@ -103,26 +153,50 @@ impl<M: TextMeasurer> GuestSession<M> {
         }
     }
 
-    fn needs_frame(&self, now: Duration) -> bool {
+    fn frame_time(
+        &self,
+        now: Duration,
+        presentation: Duration,
+        refresh: Option<Duration>,
+        sequence: u64,
+    ) -> FrameTime {
+        FrameTime {
+            now,
+            presentation,
+            delta: self
+                .last_frame
+                .map_or(Duration::ZERO, |last| presentation.saturating_sub(last)),
+            refresh,
+            sequence,
+        }
+    }
+
+    fn needs_frame(&self, at: Duration) -> bool {
         self.unframed_viewport
             || self.view.needs_visual_frame()
             || self
                 .view
                 .next_deadline()
-                .is_some_and(|deadline| deadline <= now)
+                .is_some_and(|deadline| deadline <= at)
     }
 
-    fn frame(&mut self, viewport: Viewport, now: Duration) -> Result<(), GuestError> {
-        let sequence = self.frames.next_id().map_err(GuestError::FrameSequences)?;
-        let timing = FrameTime {
-            now,
-            presentation: now,
-            delta: self
-                .last_frame
-                .map_or(Duration::ZERO, |last| now.saturating_sub(last)),
-            refresh: None,
-            sequence,
-        };
+    fn variable_frame_due(&self, now: Duration) -> bool {
+        if self.unframed_viewport {
+            return true;
+        }
+        if !self.needs_frame(now) {
+            return false;
+        }
+        self.next_variable_pace().is_none_or(|due| now >= due)
+    }
+
+    fn next_variable_pace(&self) -> Option<Duration> {
+        let last = self.last_frame?;
+        let refresh = self.presented_refresh?;
+        Some(last.saturating_add(refresh))
+    }
+
+    fn frame(&mut self, viewport: Viewport, timing: FrameTime) -> Result<(), GuestError> {
         let Self {
             view,
             measurer,
@@ -139,16 +213,30 @@ impl<M: TextMeasurer> GuestSession<M> {
             );
         }
         self.unframed_viewport = false;
-        self.last_frame = Some(now);
+        self.last_frame = Some(timing.presentation);
         Ok(())
     }
 
-    fn wait(&self, now: Duration) -> Result<SocketReadiness, GuestError> {
-        let timeout = (self.view.next_deadline())
-            .filter(|_| self.ready_for_frame().is_some())
-            .map(|deadline| Timespec::try_from(deadline.saturating_sub(now)))
-            .transpose()
-            .map_err(GuestError::Deadline)?;
+    fn wait(&self) -> Result<SocketReadiness, GuestError> {
+        let timeout =
+            if self.sent_refresh == RefreshConfig::Variable && self.ready_for_frame().is_some() {
+                let now = self.clock.now();
+                if self.variable_frame_due(now) {
+                    Some(Timespec::default())
+                } else {
+                    let target = if self.needs_frame(now) {
+                        self.next_variable_pace()
+                    } else {
+                        self.view.next_deadline()
+                    };
+                    target
+                        .map(|deadline| Timespec::try_from(deadline.saturating_sub(now)))
+                        .transpose()
+                        .map_err(GuestError::Deadline)?
+                }
+            } else {
+                None
+            };
         let mut watched = [PollFd::new(&self.socket, socket_interest(self.sending))];
         poll_through_interrupts(&mut watched, timeout.as_ref()).map_err(GuestError::Wait)?;
         let [socket] = &watched;
@@ -173,6 +261,7 @@ impl<M: TextMeasurer> GuestSession<M> {
         }
         self.send_changed_cursor()?;
         self.send_changed_text_session()?;
+        self.send_changed_refresh()?;
         Ok(Flow::Serving)
     }
 
@@ -199,6 +288,20 @@ impl<M: TextMeasurer> GuestSession<M> {
                 list: GuestList::Scene,
                 count,
             }) => self.scene.pull(count),
+            HostMessage::FrameDue(due) if due.target == RefreshTarget::Scene => {
+                if matches!(self.sent_refresh, RefreshConfig::Fixed(_)) {
+                    self.pending_due = Some(due);
+                }
+            }
+            HostMessage::Presented(Presented {
+                target: RefreshTarget::Scene,
+                sequence: _reported_by_host,
+                at,
+                refresh,
+            }) => {
+                self.view.record_presentation(at.0);
+                self.presented_refresh = refresh.map(NonZeroDuration::get);
+            }
             HostMessage::Pull(ListPull {
                 list: GuestList::Accessibility,
                 ..
@@ -232,6 +335,19 @@ impl<M: TextMeasurer> GuestSession<M> {
         }
         self.sent_text_session.clone_from(&session);
         self.write(GuestMessage::TextSession(session))
+    }
+
+    fn send_changed_refresh(&mut self) -> Result<(), GuestError> {
+        let current = self.refresh.get();
+        if current == self.sent_refresh {
+            return Ok(());
+        }
+        self.sent_refresh = current;
+        self.pending_due = None;
+        self.write(GuestMessage::SetRefresh(RefreshSetting {
+            target: RefreshTarget::Scene,
+            refresh: protocol::RefreshConfig::from(current),
+        }))
     }
 
     fn write(&mut self, message: GuestMessage) -> Result<(), GuestError> {

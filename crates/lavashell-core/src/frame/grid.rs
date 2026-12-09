@@ -3,13 +3,14 @@ use crate::numbers::duration_from_nanos;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FrameGrid {
+pub struct FrameGrid {
     first: Duration,
     interval: Duration,
 }
 
 impl FrameGrid {
-    pub(crate) fn new(first: Duration, interval: Duration) -> Option<Self> {
+    #[must_use]
+    pub fn new(first: Duration, interval: Duration) -> Option<Self> {
         (!interval.is_zero()).then_some(Self { first, interval })
     }
 
@@ -37,7 +38,8 @@ impl FrameGrid {
             .unwrap_or_else(|| self.after(time))
     }
 
-    pub(crate) fn after(self, time: Duration) -> Duration {
+    #[must_use]
+    pub fn after(self, time: Duration) -> Duration {
         (self.intervals_until(time)).map_or(self.first, |intervals| self.point(intervals + 1))
     }
 

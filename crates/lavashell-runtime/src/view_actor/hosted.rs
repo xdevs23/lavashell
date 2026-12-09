@@ -36,7 +36,9 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 let view = match guest.guest() {
                     Guest::View(view) => view,
                     Guest::Process(process) => {
-                        process.frame_into(viewport, &mut sink).map_err(stopped)?;
+                        process
+                            .frame_into(viewport, timing, &mut sink)
+                            .map_err(stopped)?;
                         continue;
                     }
                 };

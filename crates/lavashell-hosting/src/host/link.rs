@@ -2,10 +2,12 @@
 use super::arrival::Arrival;
 use super::connection::Connection;
 use super::mirror::{MirrorFrameError, MirroredScene};
+use super::refresh::ScenePacing;
 use super::tickets::InputTickets;
 use super::viewport::guest_viewport;
 use super::{ConnectError, GuestDetached, HostedProcessReport};
 use lavashell_actor::{Closed, Outlet, Receiver, mailbox};
+use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::input_method::{TextCommand, TextSession};
 use lavashell_core::reactive::State;
@@ -20,6 +22,7 @@ use std::cell::RefCell;
 use std::mem;
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
+use std::time::Duration;
 
 pub(super) type ReportObserver = Box<dyn FnMut(HostedProcessReport<'_>)>;
 
@@ -50,6 +53,7 @@ struct LinkState {
     text_session_shown: bool,
     sent_viewport: Option<GuestViewport>,
     sent_facts: Option<HostFacts>,
+    pacing: ScenePacing,
 }
 
 impl GuestLink {
@@ -72,6 +76,7 @@ impl GuestLink {
                 text_session_shown: true,
                 sent_viewport: None,
                 sent_facts: None,
+                pacing: ScenePacing::default(),
             }),
             attachment: State::new(Attachment::Attached),
             observer: RefCell::new(observer),
@@ -103,6 +108,7 @@ impl GuestLink {
             state.cursor = Cursor::default();
             state.text_session = None;
             state.text_session_shown = false;
+            state.pacing = ScenePacing::default();
             state.connection.take()
         };
         let Some(connection) = connection else {
@@ -181,6 +187,10 @@ impl LinkState {
                 self.text_session_shown = false;
                 Ok(None)
             }
+            Arrival::Refresh(refresh) => {
+                self.pacing.set_refresh(refresh);
+                Ok(None)
+            }
             Arrival::Detached(cause) => Err(cause),
         }
     }
@@ -224,23 +234,42 @@ impl ProcessGuest for GuestLink {
         mem::take(&mut self.0.state.borrow_mut().unhandled)
     }
 
-    fn needs_frame(&self) -> bool {
+    fn needs_frame(&self, now: Duration) -> bool {
         let state = self.0.state.borrow();
-        state.scene.needs_frame() || !state.cursor_shown || !state.text_session_shown
+        state.scene.needs_frame()
+            || !state.cursor_shown
+            || !state.text_session_shown
+            || state.pacing.needs_frame(now)
+    }
+
+    fn next_deadline(&self) -> Option<Duration> {
+        self.0.state.borrow().pacing.next_deadline()
     }
 
     fn frame_into(
         &self,
         viewport: Viewport,
+        timing: FrameTime,
         sink: &mut dyn ChangeSink<Error = Closed>,
     ) -> Result<(), Closed> {
-        let framed = {
+        let (framed, due_error) = {
             let mut state = self.0.state.borrow_mut();
             state.send_changed_viewport(viewport);
+            let due_error = match state.pacing.due_for_frame(timing) {
+                Ok(Some(due)) => {
+                    state.send(HostMessage::FrameDue(due));
+                    None
+                }
+                Ok(None) => None,
+                Err(exhausted) => Some(GuestDetached::FrameSequencesExhausted(exhausted)),
+            };
             state.cursor_shown = true;
             state.text_session_shown = true;
-            state.scene.frame_into(sink)
+            (state.scene.frame_into(sink), due_error)
         };
+        if let Some(error) = due_error {
+            self.detach(&error);
+        }
         match framed {
             Ok(()) => Ok(()),
             Err(MirrorFrameError::Sink(closed)) => Err(closed),
@@ -249,6 +278,12 @@ impl ProcessGuest for GuestLink {
                 Ok(())
             }
         }
+    }
+
+    fn presented(&self, at: Duration, refresh: Option<Duration>) {
+        let state = self.0.state.borrow();
+        let presented = ScenePacing::presented(at, refresh);
+        state.send(HostMessage::Presented(presented));
     }
 
     fn cursor(&self) -> Cursor {
