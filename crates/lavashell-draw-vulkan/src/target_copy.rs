@@ -4,6 +4,7 @@ use crate::frame_texture_sets::FrameTextureSets;
 use crate::sampled_state::SAMPLED;
 use crate::surface_state::TargetImage;
 use ash::vk;
+use lavashell_draw_shaders::COVER_TRIANGLE_VERTICES;
 use lavashell_vulkan::{GraphicsPipeline, Recording};
 use std::sync::Arc;
 
@@ -46,7 +47,7 @@ impl CopyPass<'_> {
             pass.set_scissor(area)?;
             pass.bind_pipeline(self.pipeline)?;
             pass.bind_descriptor_sets(&[&set])?;
-            pass.draw(3, 1, 0)
+            pass.draw(COVER_TRIANGLE_VERTICES, 1, 0)
         }))
         .map_err(recorded)
     }

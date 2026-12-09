@@ -65,14 +65,6 @@ pub enum VulkanDrawError {
     },
     #[error("the frame blurs, but its surface does not have blur scratch images")]
     BlurWithoutScratch,
-    #[error(
-        "the frame reads what lies below a layer, but its surface does not have an image to compose it in"
-    )]
-    ReadWithoutView,
-    #[error(
-        "the frame reads its destination, but its surface does not have an image to copy it into"
-    )]
-    ReadWithoutCopy,
     #[error("the copied area {area:?} does not fit in the source image of {source_extent:?}")]
     CopyOutsideSource {
         area: vk::Rect2D,
@@ -146,8 +138,6 @@ impl NamesNextStep for VulkanDrawError {
             | Self::UncheckedEntryPoint { .. }
             | Self::ProgramInterface { .. }
             | Self::BlurWithoutScratch
-            | Self::ReadWithoutView
-            | Self::ReadWithoutCopy
             | Self::CopyOutsideSource { .. }
             | Self::RenderTargetFormat { .. }
             | Self::ExternalImageNotHeld { .. }

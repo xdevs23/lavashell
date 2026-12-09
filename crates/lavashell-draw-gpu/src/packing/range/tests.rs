@@ -17,7 +17,10 @@ fn staged_glyph_mask(mask_bytes: usize) -> Result<(StagedBytes, Vec<u8>), GpuDra
         texel_bytes: 1,
         offset_alignment: NonZeroUsize::MIN,
     };
-    assert_eq!(staged.stage_texels(byte_texels, &mask)?, 0);
+    let width =
+        u32::try_from(mask_bytes).map_err(GpuDrawError::range(CountedValue::BufferBytes))?;
+    let staged_mask = staged.stage_texels(byte_texels, [width, 1], &mask)?;
+    assert_eq!(staged_mask.offset, 0);
     Ok((staged, mask))
 }
 

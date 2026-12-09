@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::bindings::ShaderResource;
 use crate::records::Words;
 use std::fmt;
 
@@ -19,8 +20,7 @@ pub(crate) enum FrameTable {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FrameTableSlot {
     pub(crate) table: FrameTable,
-    pub(crate) group: u32,
-    pub(crate) binding: u32,
+    pub(crate) resource: ShaderResource,
 }
 
 struct FrameTableDeclaration {
@@ -89,11 +89,8 @@ impl FrameStorage {
 
 impl fmt::Display for FrameTableDeclaration {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let FrameTableSlot {
-            table,
-            group,
-            binding,
-        } = self.slot;
+        let FrameTableSlot { table, resource } = self.slot;
+        let naga::ResourceBinding { group, binding } = resource.binding();
         let variable = table.variable();
         write!(formatter, "@group({group}) @binding({binding}) ")?;
         match self.storage {

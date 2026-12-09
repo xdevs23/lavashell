@@ -37,7 +37,7 @@ enum TargetFailure {
 }
 
 fn webgpu_targets() -> [ShaderTarget; 2] {
-    DualSource::ALL.map(|dual_source| ShaderTarget::webgpu(CONSTANTS_SLOT, dual_source))
+    DualSource::ALL.map(ShaderTarget::webgpu)
 }
 
 fn webgl2_targets() -> [ShaderTarget; 2] {

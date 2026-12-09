@@ -20,7 +20,6 @@ struct PageImage {
 
 pub(crate) struct SurfaceGlyphs {
     host: DeviceAtlasHost,
-    atlas: GlyphAtlas,
     pages: GlyphPages<PageImage>,
 }
 
@@ -76,9 +75,8 @@ impl SurfaceGlyphs {
     pub(crate) fn new(device: &Device) -> Result<Self, VulkanDrawError> {
         let host = DeviceAtlasHost::of(device)?;
         Ok(Self {
-            atlas: GlyphAtlas::new(&host),
+            pages: GlyphPages::new(&host),
             host,
-            pages: GlyphPages::default(),
         })
     }
 
@@ -88,14 +86,11 @@ impl SurfaceGlyphs {
         progress: FramesInFlight,
     ) -> Result<&mut GlyphAtlas, VulkanDrawError> {
         self.host.start_frame(device, progress)?;
-        self.atlas.start_frame(&self.host);
-        self.pages.keep_pages_of(&self.atlas);
-        Ok(&mut self.atlas)
+        Ok(self.pages.start_frame(&self.host))
     }
 
     pub(crate) fn commit_frame(&mut self) {
-        self.atlas.commit_frame();
-        self.pages.keep_pages_of(&self.atlas);
+        self.pages.commit_frame();
     }
 
     pub(crate) fn prepare(
@@ -103,14 +98,13 @@ impl SurfaceGlyphs {
         device: &Arc<Device>,
         uploads: &[MaskUpload],
     ) -> Result<Vec<StagedCopy>, VulkanDrawError> {
+        (self.pages).hold_pages(uploads, |format, side| PageImage::new(device, format, side))?;
         let mut copies = Vec::new();
         for upload in uploads {
-            let slot = &upload.slot;
-            let page =
-                (self.pages).page_of(slot, |format, side| PageImage::new(device, format, side))?;
-            copies.extend(slot_region(slot).map(|region| StagedCopy {
+            let page = self.pages.page(AtlasPage::of(&upload.slot))?;
+            copies.extend(slot_region(&upload.slot).map(|region| StagedCopy {
                 image: Arc::clone(page.image.image()),
-                offset: upload.offset,
+                offset: upload.texels.offset,
                 region,
             }));
         }

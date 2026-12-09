@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-@group(1) @binding(4) var external_image: texture_2d<f32>;
-@group(1) @binding(5) var external_sampler: sampler;
 
 struct ExternalDecoding {
     transfer: u32,

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::bindings::ShaderResource;
 use crate::blend_route::DualSource;
 use crate::frame_tables::FrameStorage;
 use naga::compact::{KeepUnused, compact};
@@ -93,7 +94,8 @@ impl ShaderTarget {
     };
 
     #[must_use]
-    pub const fn webgpu(constants: ResourceBinding, dual_source: DualSource) -> Self {
+    pub const fn webgpu(dual_source: DualSource) -> Self {
+        let constants = ShaderResource::UniformConstants.binding();
         Self {
             frame_storage: FrameStorage::StorageBuffer,
             constants: ConstantsBinding::Uniform {

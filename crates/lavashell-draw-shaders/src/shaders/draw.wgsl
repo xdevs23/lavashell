@@ -16,9 +16,6 @@ struct DrawConstants {
     alignment_padding: vec2<u32>,
 };
 
-@group(1) @binding(0) var layer_image: texture_2d<f32>;
-@group(1) @binding(1) var destination_image: texture_2d<f32>;
-
 var<push_constant> constants: DrawConstants;
 
 fn frame_floats_at(index: u32) -> vec4<f32> {

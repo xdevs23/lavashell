@@ -4,7 +4,7 @@ use crate::external_layouts::EXTERNAL_BINDING;
 use crate::pipelines::SINGLE_IMAGE_BINDING;
 use crate::resources::ReservedSets;
 use crate::steps::{DrawRun, Shading};
-use crate::texture_slots::TextureSlot;
+use lavashell_draw_shaders::TextureSlot;
 use lavashell_vulkan::{DescriptorSet, ExternalSampling, ImageView, SampledLayout};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;

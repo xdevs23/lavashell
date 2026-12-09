@@ -5,10 +5,10 @@ use crate::test_device::{
 };
 use ash::vk;
 use lavashell_draw::{
-    AtlasFormat, CanvasBackend, DrawError, FramePlanner, FrameSession, GlyphFaceId, GlyphMaskKey,
-    GlyphMaskKind, GlyphMasks, GlyphPositioning, GlyphRun, Paint, PathCommand, PathContour,
-    PathData, PixelExtent, PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer, RunGlyph,
-    SubpixelOrigin, VectorPoint, WorkingColor,
+    AtlasFormat, CanvasBackend, DrawError, FramePlanner, FrameSession, GlyphAtlas, GlyphFaceId,
+    GlyphMaskKey, GlyphMaskKind, GlyphMasks, GlyphPositioning, GlyphRun, Paint, PathCommand,
+    PathContour, PathData, PixelExtent, PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer,
+    RunGlyph, SubpixelOrigin, VectorPoint, WorkingColor,
 };
 use lavashell_draw_gpu::AtlasPage;
 use lavashell_draw_shaders::records::Words;
@@ -125,30 +125,35 @@ impl Surface {
         Ok(completed.metrics.uploaded_bytes)
     }
 
-    fn held_page_sides(&self) -> Vec<u32> {
-        let glyphs = (self.backend.renders.get(self.target.key()))
-            .map(|surface| surface.state.images.glyphs());
+    fn held_page_sides(&mut self) -> Vec<u32> {
+        let glyphs = (self.backend.renders.get_mut(self.target.key()))
+            .map(|surface| surface.state.images.glyphs_mut());
         (glyphs.into_iter())
             .flat_map(|glyphs| {
-                AtlasFormat::ALL.into_iter().flat_map(move |format| {
-                    (0..)
-                        .filter_map(move |index| {
-                            let side = glyphs.atlas.page_side(format, index)?;
-                            Some((AtlasPage { format, index }, side))
-                        })
-                        .take(glyphs.atlas.page_count(format))
-                        .filter(|(page, _)| glyphs.pages.page(*page).is_ok())
-                        .map(|(_, side)| side)
-                })
+                let atlas: &GlyphAtlas = glyphs.pages.start_frame(&glyphs.host);
+                let atlas_pages: Vec<_> = (AtlasFormat::ALL.into_iter())
+                    .flat_map(|format| {
+                        (0..)
+                            .filter_map(move |index| {
+                                let side = atlas.page_side(format, index)?;
+                                Some((AtlasPage { format, index }, side))
+                            })
+                            .take(atlas.page_count(format))
+                    })
+                    .collect();
+                (atlas_pages.into_iter())
+                    .filter(|(page, _)| glyphs.pages.page(*page).is_ok())
+                    .map(|(_, side)| side)
+                    .collect::<Vec<_>>()
             })
             .collect()
     }
 
-    fn held_pages(&self) -> usize {
+    fn held_pages(&mut self) -> usize {
         self.held_page_sides().len()
     }
 
-    fn held_page_area(&self) -> Result<usize, DrawError> {
+    fn held_page_area(&mut self) -> Result<usize, DrawError> {
         (self.held_page_sides().into_iter())
             .map(|side| Ok(PixelExtent::new(side, side)?.pixel_count()))
             .sum()

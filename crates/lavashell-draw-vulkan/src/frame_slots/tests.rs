@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{FRAMES_IN_FLIGHT, FrameSlots, SetCounts};
 use crate::pipelines::SetLayouts;
-use crate::steps::{DrawRun, GeometryRun, ImageTexture, Shading};
+use crate::steps::{DrawRun, ImageTexture, Shading};
 use crate::test_device::{DeviceTestFailure, open_test_device};
 use lavashell_draw::{
     AtlasFormat, ExternalImageId, ImageHandle, PixelExtent, WorkingImage, WorkingPixel,
 };
-use lavashell_draw_gpu::{AtlasPage, ImageKey, ImageLevels};
+use lavashell_draw_gpu::{AtlasPage, GeometryRun, ImageKey, ImageLevels};
 use lavashell_draw_shaders::{Brushing, ExternalBrushing, ShaderGroup};
 use lavashell_test_draw_gpu::steps::{
     backdrop, blended, composite, copy_of, fades, geometry, reading, reading_its_destination,
@@ -84,7 +84,7 @@ fn glyphs_on(index: usize) -> DrawRun {
     )
 }
 
-fn drawn(runs: impl IntoIterator<Item = DrawRun>) -> Vec<GeometryRun> {
+fn drawn(runs: impl IntoIterator<Item = DrawRun>) -> Vec<GeometryRun<ExternalSampling>> {
     runs.into_iter().map(GeometryRun::Draw).collect()
 }
 

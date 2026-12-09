@@ -177,8 +177,9 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             GlyphMaskPixels::Rgba8(levels) => bytemuck::cast_slice(levels),
         };
         let staging = self.data.mask_staging.of(slot.format);
-        let offset = self.data.staged_bytes.stage_texels(staging, texels)?;
-        self.data.mask_uploads.push(MaskUpload { slot, offset });
+        let size = [slot.width, slot.height];
+        let texels = self.data.staged_bytes.stage_texels(staging, size, texels)?;
+        self.data.mask_uploads.push(MaskUpload { slot, texels });
         Ok(())
     }
 }

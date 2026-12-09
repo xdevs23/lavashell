@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::error::{CountedValue, GpuDrawError};
+use crate::steps::BlurJob;
+use lavashell_draw::{BlendMode, PixelExtent, PixelRange};
+use lavashell_draw_shaders::records::{BlurConstants, DrawConstants};
+use lavashell_draw_shaders::shader_codes::ShaderCode;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SampledWindow {
+    pub offset: [i32; 2],
+    pub valid: [i32; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlurSourceWindow {
+    pub window: SampledWindow,
+    pub size: [u32; 2],
+}
+
+pub fn signed_coordinate(value: u32) -> Result<i32, GpuDrawError> {
+    i32::try_from(value).map_err(GpuDrawError::range(CountedValue::PixelCoordinate))
+}
+
+pub(crate) fn valid_bounds(valid: Option<&PixelRange>) -> Result<[i32; 4], GpuDrawError> {
+    valid.map_or(Ok([0; 4]), |range| {
+        Ok([
+            signed_coordinate(range.columns.start)?,
+            signed_coordinate(range.rows.start)?,
+            signed_coordinate(range.columns.end)?,
+            signed_coordinate(range.rows.end)?,
+        ])
+    })
+}
+
+fn viewport_length(value: u32) -> Result<f32, GpuDrawError> {
+    let narrowed =
+        u16::try_from(value).map_err(GpuDrawError::range(CountedValue::PixelCoordinate))?;
+    Ok(f32::from(narrowed))
+}
+
+pub fn draw_constants(
+    extent: PixelExtent,
+    mode: BlendMode,
+    layer: Option<SampledWindow>,
+) -> Result<DrawConstants, GpuDrawError> {
+    let SampledWindow {
+        offset,
+        valid: [min_x, min_y, max_x, max_y],
+    } = layer.unwrap_or_default();
+    Ok(DrawConstants {
+        viewport: [
+            viewport_length(extent.width())?,
+            viewport_length(extent.height())?,
+        ],
+        blend: mode.code(),
+        layer_offset_alignment: 0,
+        layer_offset: offset,
+        layer_valid_min: [min_x, min_y],
+        layer_valid_max: [max_x, max_y],
+        alignment_padding: [0; 2],
+    })
+}
+
+impl BlurJob {
+    pub fn constants(&self, source: BlurSourceWindow) -> Result<BlurConstants, GpuDrawError> {
+        let [min_x, min_y, max_x, max_y] = source.window.valid;
+        Ok(BlurConstants {
+            source_offset: source.window.offset,
+            source_size: [
+                signed_coordinate(source.size[0])?,
+                signed_coordinate(source.size[1])?,
+            ],
+            valid_min: [min_x, min_y],
+            valid_max: [max_x, max_y],
+            edge: self.edge.code(),
+            first_weight: self.kernel_at,
+            radius: self.radius,
+            size_alignment: 0,
+        })
+    }
+
+    pub fn first_source(&self, valid: [i32; 4]) -> Result<BlurSourceWindow, GpuDrawError> {
+        Ok(BlurSourceWindow {
+            window: SampledWindow {
+                offset: [
+                    signed_coordinate(self.read.columns.start)?,
+                    signed_coordinate(self.read.rows.start)?,
+                ],
+                valid,
+            },
+            size: self.read_size(),
+        })
+    }
+}
+
+impl BlurSourceWindow {
+    pub fn written(size: [u32; 2]) -> Result<Self, GpuDrawError> {
+        Ok(Self {
+            window: SampledWindow {
+                offset: [0, 0],
+                valid: [
+                    0,
+                    0,
+                    signed_coordinate(size[0])?,
+                    signed_coordinate(size[1])?,
+                ],
+            },
+            size,
+        })
+    }
+}

@@ -12,4 +12,5 @@ fn a_covered_program_draws_single_source_over_with_and_without_dual_source_blend
 }
 
 mod constant_layouts;
+mod image_bindings;
 mod instance_layout;

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-@group(1) @binding(2) var mask_image: texture_2d<f32>;
 
 fn mask_coverage(index: u32, pixel: vec2<i32>) -> vec4<f32> {
     let shape = instance_shape(index);

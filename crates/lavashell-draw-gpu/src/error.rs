@@ -36,10 +36,25 @@ pub enum GpuDrawError {
     #[error("a draw samples the image {image:?}, which the frame does not hold")]
     ImageNotHeld { image: ImageId },
     #[error(
+        "the frame reads what lies below a layer, but its surface does not have an image to compose it in"
+    )]
+    ReadWithoutView,
+    #[error(
+        "the frame reads its destination, but its surface does not have an image to copy it into"
+    )]
+    ReadWithoutCopy,
+    #[error("a buffer of {requested} bytes exceeds the {limit} bytes the device binds at once")]
+    BufferBeyondLimit { requested: u64, limit: u64 },
+    #[error(
         "the staged bytes cannot hold texels of {texel_bytes} bytes as the texel type of {written_bytes} bytes the caller writes"
     )]
     StagedTexelLayout {
         texel_bytes: usize,
+        written_bytes: usize,
+    },
+    #[error("{written_bytes} bytes of texels do not fill the staged region of {size:?} texels")]
+    StagedTexelCount {
+        size: [u32; 2],
         written_bytes: usize,
     },
 }
@@ -72,11 +87,15 @@ impl NamesNextStep for GpuDrawError {
         match self {
             Self::Draw(failure) => failure.next_step(),
             Self::GlyphAtlasFull(full) => full.next_step(),
+            Self::BufferBeyondLimit { .. } => NextStep::ChangeTheScene,
             Self::OutOfRange { .. }
             | Self::TooLarge { .. }
             | Self::AtlasPageNotHeld { .. }
             | Self::ImageNotHeld { .. }
-            | Self::StagedTexelLayout { .. } => NextStep::ReportTheFailure,
+            | Self::ReadWithoutView
+            | Self::ReadWithoutCopy
+            | Self::StagedTexelLayout { .. }
+            | Self::StagedTexelCount { .. } => NextStep::ReportTheFailure,
         }
     }
 }

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::texture_slots::TextureSlot;
-use lavashell_draw_shaders::{BlendRoute, ExternalBrushing};
+use crate::pipelines::placed_set_layouts;
+use crate::texture_slots::texture_layout_bindings;
+use lavashell_draw_shaders::{
+    BlendRoute, ExternalBrushing, FRAME_GROUP, ShaderResource, TEXTURE_GROUP,
+};
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     DescriptorSetLayout, Device, ExternalSampler, ExternalSampling, ImageSamplerPair,
@@ -11,18 +14,18 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
-pub(crate) const EXTERNAL_BINDING: u32 = 4;
-const EXTERNAL_SAMPLER_BINDING: u32 = 5;
-const EXTERNAL_SET: u32 = 1;
+const fn resource_slot(resource: ShaderResource) -> ResourceSlot {
+    let place = resource.binding();
+    ResourceSlot {
+        set: place.group,
+        binding: place.binding,
+    }
+}
+
+pub(crate) const EXTERNAL_BINDING: u32 = ShaderResource::ExternalImage.binding().binding;
 pub(crate) const EXTERNAL_PAIR: ImageSamplerPair = ImageSamplerPair {
-    image: ResourceSlot {
-        set: EXTERNAL_SET,
-        binding: EXTERNAL_BINDING,
-    },
-    sampler: ResourceSlot {
-        set: EXTERNAL_SET,
-        binding: EXTERNAL_SAMPLER_BINDING,
-    },
+    image: resource_slot(ShaderResource::ExternalImage),
+    sampler: resource_slot(ShaderResource::ExternalSampler),
 };
 
 pub(crate) type ExternalRoute = (ExternalBrushing, ExternalSampling, BlendRoute);
@@ -48,12 +51,12 @@ impl SampledThrough {
         let create = VulkanDrawError::at(BackendStep::CreatePipelines);
         let fragment = ShaderStages::new([ShaderStage::Fragment]);
         let sampler = ExternalSampler::new(build.device, sampling).map_err(&create)?;
-        let sampled_images = TextureSlot::layout_bindings();
+        let sampled_images = texture_layout_bindings();
         let set_layout = (sampler.set_layout(&sampled_images, EXTERNAL_BINDING, fragment))
             .map_err(|error| create(error.into()))?;
         let layout = PipelineLayout::new(
             build.device,
-            vec![Arc::clone(build.frame), Arc::clone(&set_layout)],
+            placed_set_layouts(&[(FRAME_GROUP, build.frame), (TEXTURE_GROUP, &set_layout)]),
             build.constants.to_vec(),
         )
         .map_err(&create)?;

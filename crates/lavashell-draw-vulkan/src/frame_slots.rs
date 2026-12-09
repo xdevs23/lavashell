@@ -2,10 +2,11 @@
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::frame_texture_sets::{FrameTextureSets, ReservedTextureSets, TextureLayout};
 use crate::pipelines::{Pipelines, SetLayouts};
-use crate::resources::{BufferGrowth, GrowingBuffer, ReservedSets, SetPool};
+use crate::resources::{GrowingBuffer, ReservedSets, SetPool};
 use crate::steps::{FrameData, Step};
 use lavashell_draw::{DrawError, FrameId, FrameTimings, FramesInFlight, PassTiming, TimingLabel};
-use lavashell_draw_gpu::{BlurJob, CountedValue, TimedSpan};
+use lavashell_draw_gpu::{BufferGrowth, CountedValue, TimedSpan};
+use lavashell_draw_shaders::ShaderResource;
 use lavashell_vulkan::{
     Buffer, Commands, DescriptorSet, Device, ExternalSampling, GpuTimer, ImageView, SpanTime,
     Status, Submitted, TimestampClock,
@@ -96,7 +97,9 @@ impl SetCounts {
                 }
             }
             counts.single_image += step.copy_passes();
-            counts.blur += step.blurs().into_iter().map(BlurJob::passes).sum::<usize>();
+            counts.blur += (step.blurs().into_iter())
+                .map(|job| job.pass_sequence().len())
+                .sum::<usize>();
         }
         counts
     }
@@ -216,8 +219,13 @@ impl FrameSlot {
                 buffers.frame_set = None;
                 let bind = VulkanDrawError::at(BackendStep::BindFrameData);
                 let mut set = self.pools.frame.reserve(1)?.allocate()?;
-                for (binding, buffer) in (0..).zip([space, &order]) {
-                    set.write_storage_buffer(binding, buffer).map_err(&bind)?;
+                let tables = [
+                    (ShaderResource::FrameWords, space),
+                    (ShaderResource::InstanceOrder, &order),
+                ];
+                for (resource, buffer) in tables {
+                    (set.write_storage_buffer(resource.binding().binding, buffer))
+                        .map_err(&bind)?;
                 }
                 let set = Arc::new(set);
                 buffers.frame_set = Some(BoundFrameSet {

@@ -10,8 +10,6 @@ struct BlurConstants {
     radius: u32,
 };
 
-@group(0) @binding(0) var source_image: texture_2d<f32>;
-
 var<push_constant> blur: BlurConstants;
 
 fn frame_floats_at(index: u32) -> vec4<f32> {

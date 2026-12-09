@@ -72,9 +72,11 @@ impl UploadedImage {
         let generation = LevelGeneration::new(device, pipelines, &view, &places, base)?;
         if generation.is_none() {
             let staging = texel_staging(device.buffer_offset_alignment(), WORKING_FORMAT)?;
-            let (offset, texels) = (staged.reserve_texels(staging, base.pixels().len()))
-                .map_err(VulkanDrawError::from)?;
+            let size = [base.extent().width(), base.extent().height()];
+            let (staged_texels, texels) =
+                (staged.reserve_texels(staging, size)).map_err(VulkanDrawError::from)?;
             base.write_f16_texels(texels)?;
+            let offset = staged_texels.offset;
             copies.extend(
                 (places.first().copied())
                     .and_then(level_copy_region)

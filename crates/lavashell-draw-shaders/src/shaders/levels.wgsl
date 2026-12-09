@@ -7,8 +7,6 @@ struct LevelConstants {
     destination_size: vec2<u32>,
 };
 
-@group(0) @binding(0) var source_level: texture_2d<f32>;
-
 var<push_constant> level: LevelConstants;
 
 fn level_texel(position: vec4<f32>) -> vec2<u32> {

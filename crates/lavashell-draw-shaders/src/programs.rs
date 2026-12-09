@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::bindings::{ShaderResource, TextureSlot};
 use crate::blend_route::{BlendRoute, Coverage, DualSource};
 use crate::entry_point_module::EntryPointModule;
 use crate::error::DrawShaderError;
 use crate::frame_tables::{FrameTable, FrameTableSlot};
+use crate::image_declarations::{ImageDeclaration, image_declarations};
 use crate::prelude::wgsl_prelude;
 use crate::shader_composer::draw_source;
 use crate::shader_groups::ShaderGroup;
@@ -26,6 +28,7 @@ pub enum ShaderProgram {
 
 pub const ENCODE_ENTRY: &str = "fs_encode";
 pub const DECODE_ENTRY: &str = "fs_decode";
+pub const FILL_ENTRY: &str = "fs_fill";
 pub const COPY_ENTRY: &str = "fs_copy";
 pub const HALVE_LEVEL_ENTRY: &str = "fs_halve_level";
 pub const PLACE_LEVEL_ENTRY: &str = "fs_place_level";
@@ -183,21 +186,49 @@ impl BlurStep {
 const DRAWN_FRAME_TABLES: [FrameTableSlot; 2] = [
     FrameTableSlot {
         table: FrameTable::Words,
-        group: 0,
-        binding: 0,
+        resource: ShaderResource::FrameWords,
     },
     FrameTableSlot {
         table: FrameTable::InstanceOrder,
-        group: 0,
-        binding: 1,
+        resource: ShaderResource::InstanceOrder,
     },
 ];
 
 const BLUR_FRAME_TABLES: [FrameTableSlot; 1] = [FrameTableSlot {
     table: FrameTable::Words,
-    group: 0,
-    binding: 1,
+    resource: ShaderResource::SourceWords,
 }];
+
+const EXTERNAL_IMAGES: [ImageDeclaration; 6] = [
+    ImageDeclaration::texture("layer_image", ShaderResource::Texture(TextureSlot::Layer)),
+    ImageDeclaration::texture(
+        "destination_image",
+        ShaderResource::Texture(TextureSlot::Destination),
+    ),
+    ImageDeclaration::texture("mask_image", ShaderResource::Texture(TextureSlot::Mask)),
+    ImageDeclaration::texture("brush_image", ShaderResource::Texture(TextureSlot::Image)),
+    ImageDeclaration::texture("external_image", ShaderResource::ExternalImage),
+    ImageDeclaration::sampler("external_sampler", ShaderResource::ExternalSampler),
+];
+
+const DRAWN_IMAGES: &[ImageDeclaration] = EXTERNAL_IMAGES.split_at(TextureSlot::ALL.len()).0;
+
+const SOURCE_IMAGE: [ImageDeclaration; 1] = [ImageDeclaration::texture(
+    "source_image",
+    ShaderResource::SourceImage,
+)];
+const WORKING_IMAGE: [ImageDeclaration; 1] = [ImageDeclaration::texture(
+    "working_image",
+    ShaderResource::SourceImage,
+)];
+const OUTPUT_IMAGE: [ImageDeclaration; 1] = [ImageDeclaration::texture(
+    "output_image",
+    ShaderResource::SourceImage,
+)];
+const SOURCE_LEVEL: [ImageDeclaration; 1] = [ImageDeclaration::texture(
+    "source_level",
+    ShaderResource::SourceImage,
+)];
 
 impl ShaderProgram {
     const fn frame_tables(self) -> &'static [FrameTableSlot] {
@@ -205,6 +236,17 @@ impl ShaderProgram {
             Self::Draw(_) | Self::External | Self::Registered(_) => &DRAWN_FRAME_TABLES,
             Self::Blur => &BLUR_FRAME_TABLES,
             Self::Encode | Self::Decode | Self::Copy | Self::Levels => &[],
+        }
+    }
+
+    const fn images(self) -> &'static [ImageDeclaration] {
+        match self {
+            Self::Draw(_) | Self::Registered(_) => DRAWN_IMAGES,
+            Self::External => &EXTERNAL_IMAGES,
+            Self::Blur | Self::Copy => &SOURCE_IMAGE,
+            Self::Encode => &WORKING_IMAGE,
+            Self::Decode => &OUTPUT_IMAGE,
+            Self::Levels => &SOURCE_LEVEL,
         }
     }
 }
@@ -322,9 +364,10 @@ impl Program {
         sources: &[&str],
     ) -> Result<Self, DrawShaderError> {
         let source = format!(
-            "{}\n{}\n{}",
+            "{}\n{}\n{}\n{}",
             sources.join("\n"),
             target.frame_storage.declarations(program.frame_tables()),
+            image_declarations(program.images()),
             wgsl_prelude(target)?
         );
         let mut module =

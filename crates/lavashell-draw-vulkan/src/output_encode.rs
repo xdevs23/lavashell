@@ -5,12 +5,10 @@ use crate::recorder::written_area;
 use crate::sampled_state::SAMPLED;
 use crate::surface_state::{ResidentTarget, TargetImage, created};
 use ash::vk;
-use lavashell_draw::{
-    ColorPrimaries, DrawError, GamutMatrix, OutputColorSpace, OutputEncoding, PixelRange,
-};
-use lavashell_draw_gpu::{PassClear, narrow_to_f32};
+use lavashell_draw::{DrawError, OutputColorSpace, PixelRange};
+use lavashell_draw_gpu::{PassClear, decode_constants, encode_constants};
+use lavashell_draw_shaders::COVER_TRIANGLE_VERTICES;
 use lavashell_draw_shaders::records::{DecodeConstants, EncodeConstants};
-use lavashell_draw_shaders::shader_codes::{OutputChannels, ShaderCode};
 use lavashell_enum_values::enum_with_values;
 use lavashell_vulkan::{
     AttachmentLoad, ColorFormat, DescriptorPool, DescriptorSet, Device, ImageFormat, Recording,
@@ -193,35 +191,12 @@ impl OutputImage {
     }
 
     fn constants(&self) -> Result<EncodeConstants, DrawError> {
-        let (channels, code_steps) = match self.space.encoder_code_steps() {
-            Some([color, .., alpha]) => {
-                (OutputChannels::Codes, [f32::from(color), f32::from(alpha)])
-            }
-            None => (OutputChannels::Floats, [0.0; 2]),
-        };
-        Ok(EncodeConstants {
-            working_to_output: matrix_rows(OutputEncoding::new(self.space).working_to_output())?,
-            code_steps,
-            transfer: self.space.encoder_transfer().code(),
-            channels: channels.code(),
-        })
+        encode_constants(self.space)
     }
 
     fn decode_constants(&self, clear: &PassClear) -> Result<DecodeConstants, DrawError> {
-        let output_to_working = self.space.primaries().to_primaries(ColorPrimaries::Rec2020);
-        Ok(DecodeConstants {
-            clear: clear.color,
-            output_to_working: matrix_rows(output_to_working)?,
-            transfer: self.space.encoder_transfer().code(),
-            alignment_padding: [0; 3],
-        })
+        decode_constants(self.space, clear.color)
     }
-}
-
-fn matrix_rows(matrix: GamutMatrix) -> Result<[[f32; 4]; 3], DrawError> {
-    let [red, green, blue] = matrix.rows();
-    let row = |[a, b, c]: [f64; 3]| narrow_to_f32([a, b, c, 0.0]);
-    Ok([row(red)?, row(green)?, row(blue)?])
 }
 
 pub(crate) struct SurfaceOutput {
@@ -299,7 +274,7 @@ impl SurfaceOutput {
             pass.bind_pipeline(pipeline)?;
             pass.bind_descriptor_sets(&[&working])?;
             pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
-            pass.draw(3, 1, 0)
+            pass.draw(COVER_TRIANGLE_VERTICES, 1, 0)
         }))
         .map_err(record)?;
         Ok(())
@@ -333,7 +308,7 @@ impl SurfaceOutput {
             pass.bind_pipeline(pipeline)?;
             pass.bind_descriptor_sets(&[&pixels])?;
             pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
-            pass.draw(3, 1, 0)
+            pass.draw(COVER_TRIANGLE_VERTICES, 1, 0)
         }))
         .map_err(record)?;
         Ok(())

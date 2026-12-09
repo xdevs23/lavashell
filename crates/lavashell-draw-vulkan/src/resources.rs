@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
-use lavashell_draw_gpu::CountedValue;
+use lavashell_draw_gpu::{BufferGrowth, CapacityLimit, CountedValue, HeldBuffer, ReservedSpace};
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     Buffer, BufferDescription, BufferMemoryKind, BufferUse, BufferUses, DescriptorPool,
@@ -9,34 +9,11 @@ use lavashell_vulkan::{
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BufferGrowth {
-    Kept,
-    Replaced,
-}
-
-#[derive(Clone, Copy)]
-enum Shrinking {
-    BelowAQuarterUsed,
-    Never,
-}
-
 #[derive(Clone)]
 pub(crate) struct GrowingBuffer {
     uses: BufferUses,
     memory: BufferMemoryKind,
-    shrinking: Shrinking,
-    buffer: Option<Arc<Buffer>>,
-}
-
-impl Shrinking {
-    const fn keeps(self, size: u64, needed: u64, held: u64) -> bool {
-        size >= needed
-            && match self {
-                Self::BelowAQuarterUsed => size / 4 <= held,
-                Self::Never => true,
-            }
-    }
+    held: HeldBuffer<Buffer>,
 }
 
 impl GrowingBuffer {
@@ -56,20 +33,34 @@ impl GrowingBuffer {
         Self {
             uses: BufferUses::new(uses),
             memory,
-            shrinking: Shrinking::BelowAQuarterUsed,
-            buffer: None,
+            held: HeldBuffer::new(0),
         }
     }
 
     pub(crate) fn never_shrinking(self) -> Self {
         Self {
-            shrinking: Shrinking::Never,
+            held: self.held.never_shrinking(),
             ..self
         }
     }
 
-    pub(crate) const fn current(&self) -> Option<&Arc<Buffer>> {
-        self.buffer.as_ref()
+    fn limit(&self, device: &Device) -> Option<CapacityLimit> {
+        let limits = device.physical_device().properties().limits;
+        let storage_range = (self.uses.contains(BufferUse::Storage))
+            .then(|| u64::from(limits.max_storage_buffer_range));
+        CapacityLimit::tightest(storage_range, NonZeroU64::MIN)
+    }
+
+    fn create<'device>(
+        &self,
+        device: &'device Arc<Device>,
+    ) -> impl FnOnce(NonZeroU64) -> Result<Arc<Buffer>, VulkanDrawError> + use<'device> {
+        let (uses, memory) = (self.uses, self.memory);
+        move |size| {
+            let description = BufferDescription { size, uses, memory };
+            Buffer::new(device, description)
+                .map_err(VulkanDrawError::at(BackendStep::UploadFrameData))
+        }
     }
 
     pub(crate) fn with_room(
@@ -77,29 +68,20 @@ impl GrowingBuffer {
         device: &Arc<Device>,
         bytes: usize,
     ) -> Result<(Arc<Buffer>, BufferGrowth), VulkanDrawError> {
-        let out_of_range = VulkanDrawError::range(CountedValue::BufferBytes);
-        let needed = bytes
-            .max(1)
-            .checked_next_power_of_two()
-            .ok_or(VulkanDrawError::too_large(CountedValue::BufferBytes))?;
-        let needed = u64::try_from(needed).map_err(&out_of_range)?;
-        let held = u64::try_from(bytes).map_err(&out_of_range)?;
-        match &self.buffer {
-            Some(buffer) if self.shrinking.keeps(buffer.size().get(), needed, held) => {
-                Ok((Arc::clone(buffer), BufferGrowth::Kept))
-            }
-            Some(_) | None => {
-                let description = BufferDescription {
-                    size: NonZeroU64::try_from(needed).map_err(out_of_range)?,
-                    uses: self.uses,
-                    memory: self.memory,
-                };
-                let buffer = Buffer::new(device, description)
-                    .map_err(VulkanDrawError::at(BackendStep::UploadFrameData))?;
-                self.buffer = Some(Arc::clone(&buffer));
-                Ok((buffer, BufferGrowth::Replaced))
-            }
-        }
+        let limit = self.limit(device);
+        let create = self.create(device);
+        let room = self.held.with_room(bytes, limit, create)?;
+        Ok((room.buffer, room.growth))
+    }
+
+    pub(crate) fn reserve(
+        &mut self,
+        device: &Arc<Device>,
+        bytes: usize,
+    ) -> Result<ReservedSpace<Buffer>, VulkanDrawError> {
+        let limit = self.limit(device);
+        let create = self.create(device);
+        self.held.reserve(bytes, limit, create)
     }
 
     pub(crate) fn upload(

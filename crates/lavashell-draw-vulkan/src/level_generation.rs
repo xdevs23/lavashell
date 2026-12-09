@@ -9,6 +9,7 @@ use crate::uploaded_images::level_copy_region;
 use ash::vk;
 use lavashell_draw::{DrawError, PixelRange, WorkingImage};
 use lavashell_draw_gpu::{CountedValue, LevelPlace, covering};
+use lavashell_draw_shaders::COVER_TRIANGLE_VERTICES;
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     Buffer, BufferDescription, BufferMemoryKind, BufferUse, BufferUses, Commands, DescriptorPool,
@@ -187,7 +188,7 @@ impl LevelGeneration {
                 pass.bind_pipeline(halve)?;
                 pass.bind_descriptor_sets(&[set])?;
                 pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;
-                pass.draw(3, 1, 0)
+                pass.draw(COVER_TRIANGLE_VERTICES, 1, 0)
             }))
             .map_err(&record)?;
             source = (level.image(), level.in_own_image());
@@ -210,7 +211,7 @@ impl LevelGeneration {
                 pass.set_scissor(*scissor)?;
                 pass.bind_descriptor_sets(&[set])?;
                 pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(constants))?;
-                pass.draw(3, 1, 0)?;
+                pass.draw(COVER_TRIANGLE_VERTICES, 1, 0)?;
             }
             Ok(())
         }))

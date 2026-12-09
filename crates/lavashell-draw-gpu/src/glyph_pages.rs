@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::GpuDrawError;
-use lavashell_draw::{AtlasFormat, AtlasSlot, GlyphAtlas};
+use crate::staged_bytes::StagedTexels;
+use lavashell_draw::{AtlasFormat, AtlasSlot, GlyphAtlas, GlyphAtlasHost};
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AtlasPage {
@@ -13,7 +13,7 @@ pub struct AtlasPage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MaskUpload {
     pub slot: AtlasSlot,
-    pub offset: u64,
+    pub texels: StagedTexels,
 }
 
 struct HeldPage<Page> {
@@ -22,6 +22,7 @@ struct HeldPage<Page> {
 }
 
 pub struct GlyphPages<Page> {
+    atlas: GlyphAtlas,
     pages: HashMap<AtlasPage, HeldPage<Page>>,
 }
 
@@ -35,33 +36,49 @@ impl AtlasPage {
     }
 }
 
-impl<Page> Default for GlyphPages<Page> {
-    fn default() -> Self {
+impl<Page> GlyphPages<Page> {
+    #[must_use]
+    pub fn new(host: &dyn GlyphAtlasHost) -> Self {
         Self {
+            atlas: GlyphAtlas::new(host),
             pages: HashMap::new(),
         }
     }
-}
 
-impl<Page> GlyphPages<Page> {
-    pub fn keep_pages_of(&mut self, atlas: &GlyphAtlas) {
+    pub fn start_frame(&mut self, host: &dyn GlyphAtlasHost) -> &mut GlyphAtlas {
+        self.atlas.start_frame(host);
+        self.keep_pages_of_the_atlas();
+        &mut self.atlas
+    }
+
+    pub fn commit_frame(&mut self) {
+        self.atlas.commit_frame();
+        self.keep_pages_of_the_atlas();
+    }
+
+    fn keep_pages_of_the_atlas(&mut self) {
+        let atlas = &self.atlas;
         self.pages
             .retain(|page, held| atlas.page_side(page.format, page.index) == Some(held.side));
     }
 
-    pub fn page_of<Failure>(
+    pub fn hold_pages<Failure>(
         &mut self,
-        slot: &AtlasSlot,
-        create: impl FnOnce(AtlasFormat, u32) -> Result<Page, Failure>,
-    ) -> Result<&Page, Failure> {
-        let held = match self.pages.entry(AtlasPage::of(slot)) {
-            Entry::Occupied(known) => known.into_mut(),
-            Entry::Vacant(missing) => missing.insert(HeldPage {
-                side: slot.page_side,
-                page: create(slot.format, slot.page_side)?,
-            }),
-        };
-        Ok(&held.page)
+        uploads: &[MaskUpload],
+        mut create: impl FnMut(AtlasFormat, u32) -> Result<Page, Failure>,
+    ) -> Result<(), Failure> {
+        for upload in uploads {
+            let slot = &upload.slot;
+            let page = AtlasPage::of(slot);
+            if !self.pages.contains_key(&page) {
+                let held = HeldPage {
+                    side: slot.page_side,
+                    page: create(slot.format, slot.page_side)?,
+                };
+                self.pages.extend([(page, held)]);
+            }
+        }
+        Ok(())
     }
 
     pub fn page(&self, page: AtlasPage) -> Result<&Page, GpuDrawError> {

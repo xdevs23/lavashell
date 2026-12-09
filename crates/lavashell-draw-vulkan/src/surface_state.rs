@@ -8,7 +8,7 @@ use crate::sampled_state::SAMPLED;
 use crate::steps::Step;
 use crate::uploaded_images::UploadedImage;
 use ash::vk;
-use lavashell_draw_gpu::{HeldImages, PathTileCache};
+use lavashell_draw_gpu::{HeldImages, PathTileCache, WorkingTargetSource, WorkingTargets};
 use lavashell_vulkan::{
     ColorFormat, Device, Framebuffer, Image, ImageDescription, ImageView, Recording, RenderPass,
     ResidentImage,
@@ -25,17 +25,9 @@ pub(crate) struct ScratchTarget {
     framebuffer: Arc<Framebuffer>,
 }
 
-pub(crate) struct ScratchPair {
-    extent: vk::Extent2D,
-    targets: [ScratchTarget; 2],
-}
-
 pub(crate) struct SurfaceImages {
     extent: vk::Extent2D,
-    offscreen: Vec<ResidentTarget>,
-    fade_views: Vec<ResidentTarget>,
-    copy: Option<ResidentTarget>,
-    scratch: Option<ScratchPair>,
+    working: WorkingTargets<ResidentTarget, ScratchTarget>,
     glyphs: SurfaceGlyphs,
     held: HeldImages<UploadedImage>,
 }
@@ -45,6 +37,12 @@ pub(crate) struct ResidentTarget {
     target: TargetImage,
 }
 
+struct SurfaceTargetSource<'surface> {
+    device: &'surface Arc<Device>,
+    pipelines: &'surface Pipelines,
+    extent: vk::Extent2D,
+}
+
 pub(crate) struct SurfaceState {
     pub(crate) root: ResidentTarget,
     pub(crate) images: SurfaceImages,
@@ -52,8 +50,6 @@ pub(crate) struct SurfaceState {
     pub(crate) space: DeviceInstanceSpace,
     pub(crate) path_tiles: PathTileCache,
 }
-
-const VIEWS_THAT_ALTERNATE: usize = 2;
 
 pub(crate) const TRANSPARENT: vk::ClearColorValue = vk::ClearColorValue { float32: [0.0; 4] };
 
@@ -201,26 +197,30 @@ impl ScratchTarget {
     }
 }
 
-impl ScratchPair {
-    pub(crate) const fn targets(&self) -> &[ScratchTarget; 2] {
-        &self.targets
-    }
-}
+impl WorkingTargetSource for SurfaceTargetSource<'_> {
+    type Target = ResidentTarget;
+    type Scratch = ScratchTarget;
+    type Error = VulkanDrawError;
 
-fn grown_scratch_side(needed: u32, surface: u32) -> u32 {
-    needed
-        .checked_next_power_of_two()
-        .map_or(surface, |side| side.min(surface))
+    fn create_working(&self) -> Result<ResidentTarget, VulkanDrawError> {
+        ResidentTarget::new(self.device, &self.pipelines.shapes().working, self.extent)
+    }
+
+    fn create_destination_copy(&self) -> Result<ResidentTarget, VulkanDrawError> {
+        ResidentTarget::sampled(self.device, &self.pipelines.shapes().working, self.extent)
+    }
+
+    fn create_scratch(&self, [width, height]: [u32; 2]) -> Result<ScratchTarget, VulkanDrawError> {
+        let extent = vk::Extent2D { width, height };
+        ScratchTarget::new(self.device, &self.pipelines.shapes().blur_pass, extent)
+    }
 }
 
 impl SurfaceImages {
     pub(crate) fn new(device: &Arc<Device>, extent: vk::Extent2D) -> Result<Self, VulkanDrawError> {
         Ok(Self {
             extent,
-            offscreen: Vec::new(),
-            fade_views: Vec::new(),
-            copy: None,
-            scratch: None,
+            working: WorkingTargets::new([extent.width, extent.height]),
             glyphs: SurfaceGlyphs::new(device)?,
             held: HeldImages::default(),
         })
@@ -233,72 +233,21 @@ impl SurfaceImages {
         offscreen_targets: usize,
         steps: &[Step],
     ) -> Result<(), VulkanDrawError> {
-        let working = || ResidentTarget::new(device, &pipelines.shapes().working, self.extent);
-        let views = (steps.iter().map(Step::views_through_fades))
-            .max()
-            .unwrap_or(0)
-            .min(VIEWS_THAT_ALTERNATE);
-        for (pool, needed) in [
-            (&mut self.offscreen, offscreen_targets),
-            (&mut self.fade_views, views),
-        ] {
-            pool.truncate(needed);
-            while pool.len() < needed {
-                pool.push(working()?);
-            }
-        }
-        let reads_the_destination = steps.iter().any(Step::reads_the_destination);
-        self.copy = match (reads_the_destination, self.copy.take()) {
-            (true, Some(held)) => Some(held),
-            (true, None) => Some(ResidentTarget::sampled(
-                device,
-                &pipelines.shapes().working,
-                self.extent,
-            )?),
-            (false, _) => None,
+        let source = SurfaceTargetSource {
+            device,
+            pipelines,
+            extent: self.extent,
         };
-        let blurs: Vec<_> = steps.iter().flat_map(Step::blurs).collect();
-        let reads = blurs.iter().map(|blur| &blur.read);
-        let held = self.scratch.as_ref().map(|scratch| scratch.extent);
-        let side = |range: &std::ops::Range<u32>| range.end.saturating_sub(range.start);
-        let Some(needed) = reads
-            .map(|read| [side(&read.columns), side(&read.rows)])
-            .reduce(|[most_width, most_height], [width, height]| {
-                [most_width.max(width), most_height.max(height)]
-            })
-        else {
-            return Ok(());
-        };
-        let held_sides = held.map_or([0, 0], |held| [held.width, held.height]);
-        if needed
-            .iter()
-            .zip(held_sides)
-            .all(|(needed, held)| *needed <= held)
-        {
-            return Ok(());
-        }
-        let extent = vk::Extent2D {
-            width: grown_scratch_side(needed[0].max(held_sides[0]), self.extent.width),
-            height: grown_scratch_side(needed[1].max(held_sides[1]), self.extent.height),
-        };
-        let target = || ScratchTarget::new(device, &pipelines.shapes().blur_pass, extent);
-        self.scratch = Some(ScratchPair {
-            extent,
-            targets: [target()?, target()?],
-        });
-        Ok(())
+        self.working.prepare(&source, offscreen_targets, steps)
     }
 
     pub(crate) fn track(&self, recording: &mut Recording) -> Result<(), VulkanDrawError> {
-        let targets = (self
-            .offscreen
-            .iter()
-            .chain(&self.fade_views)
-            .chain(&self.copy))
-        .map(ResidentTarget::resident);
-        let scratch = (self.scratch.iter())
-            .flat_map(|scratch| &scratch.targets)
-            .map(|target| &target.resident);
+        let working = &self.working;
+        let targets = (working.offscreen().iter())
+            .chain(working.fade_views())
+            .chain(working.copy())
+            .map(ResidentTarget::resident);
+        let scratch = (working.scratch().into_iter().flatten()).map(|target| &target.resident);
         for resident in targets.chain(scratch) {
             (recording.track_resident(resident))
                 .map_err(VulkanDrawError::at(BackendStep::RecordFrame))?;
@@ -307,21 +256,19 @@ impl SurfaceImages {
     }
 
     pub(crate) fn offscreen(&self) -> impl Iterator<Item = &TargetImage> {
-        self.offscreen.iter().map(ResidentTarget::target)
+        self.working.offscreen().iter().map(ResidentTarget::target)
     }
 
     pub(crate) fn fade_views(&self) -> impl Clone + Iterator<Item = &TargetImage> {
-        self.fade_views.iter().map(ResidentTarget::target)
+        self.working.fade_views().iter().map(ResidentTarget::target)
     }
 
-    pub(crate) fn copy(&self) -> Result<&TargetImage, VulkanDrawError> {
-        (self.copy.as_ref())
-            .map(ResidentTarget::target)
-            .ok_or(VulkanDrawError::ReadWithoutCopy)
+    pub(crate) fn copy(&self) -> Option<&TargetImage> {
+        self.working.copy().map(ResidentTarget::target)
     }
 
-    pub(crate) const fn scratch(&self) -> Option<&ScratchPair> {
-        self.scratch.as_ref()
+    pub(crate) fn scratch(&self) -> Option<&[ScratchTarget; 2]> {
+        self.working.scratch()
     }
 
     pub(crate) const fn glyphs(&self) -> &SurfaceGlyphs {

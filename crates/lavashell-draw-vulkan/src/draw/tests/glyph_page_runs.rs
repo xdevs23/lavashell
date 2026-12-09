@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::VulkanDrawBackend;
-use crate::steps::{GeometryRun, Step};
+use crate::steps::Step;
 use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
 use ash::vk;
 use lavashell_draw::{
@@ -9,6 +9,7 @@ use lavashell_draw::{
     PixelExtent, PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer, RunGlyph, VectorPoint,
     WorkingColor,
 };
+use lavashell_draw_gpu::GeometryRun;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_vulkan::PipelineCache;
 use std::collections::BTreeSet;

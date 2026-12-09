@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-@group(1) @binding(3) var brush_image: texture_2d<f32>;
 
 fn image_texel(place: vec4<u32>, readable: vec4<u32>, texel: vec2<f32>) -> vec4<f32> {
     let low = vec2<i32>(readable.xy);

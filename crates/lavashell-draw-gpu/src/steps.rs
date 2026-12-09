@@ -5,6 +5,7 @@ use lavashell_draw::{BlendMode, BlurEdgeMode, ExternalImageId, PixelRange, Progr
 use lavashell_draw_shaders::{
     BlendRoute, BlurStep, Brushing, ExternalBrushing, ProgramBrushing, ShaderGroup,
 };
+use std::iter::successors;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -42,6 +43,12 @@ pub struct BlurJob {
     pub edge: BlurEdgeMode,
     pub radius: u32,
     pub kernel_at: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlurPass {
+    pub step: BlurStep,
+    pub size: [u32; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -249,16 +256,47 @@ impl<Sampling> Step<Sampling> {
 
 impl BlurJob {
     #[must_use]
-    pub const fn passes(&self) -> usize {
-        3 * self.levels + 2
+    pub const fn read_size(&self) -> [u32; 2] {
+        [
+            self.read
+                .columns
+                .end
+                .saturating_sub(self.read.columns.start),
+            self.read.rows.end.saturating_sub(self.read.rows.start),
+        ]
     }
 
     #[must_use]
-    pub const fn steps(&self) -> &'static [BlurStep] {
-        if self.levels == 0 {
-            &[BlurStep::ConvolveRows, BlurStep::ConvolveColumns]
-        } else {
-            &BlurStep::ALL
-        }
+    pub fn pass_sequence(&self) -> Vec<BlurPass> {
+        let halved = |[width, height]: [u32; 2]| [width.div_ceil(2), height.div_ceil(2)];
+        let finer: Vec<_> = successors(Some(self.read_size()), |&size| Some(halved(size)))
+            .take(self.levels)
+            .collect();
+        let coarsest = finer.last().copied().map_or(self.read_size(), halved);
+        let downsamples = finer.iter().flat_map(|&[width, height]| {
+            [
+                BlurPass {
+                    step: BlurStep::DownsampleRows,
+                    size: [width.div_ceil(2), height],
+                },
+                BlurPass {
+                    step: BlurStep::DownsampleColumns,
+                    size: [width.div_ceil(2), height.div_ceil(2)],
+                },
+            ]
+        });
+        let convolutions =
+            [BlurStep::ConvolveRows, BlurStep::ConvolveColumns].map(|step| BlurPass {
+                step,
+                size: coarsest,
+            });
+        let upsamples = finer.iter().rev().map(|&size| BlurPass {
+            step: BlurStep::Upsample,
+            size,
+        });
+        downsamples.chain(convolutions).chain(upsamples).collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

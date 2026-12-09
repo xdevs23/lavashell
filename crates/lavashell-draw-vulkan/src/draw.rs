@@ -17,14 +17,13 @@ use crate::staged_uploads::{SpaceWrites, StagedUploads};
 use crate::steps::{FrameData, Step};
 use crate::surface_state::{ResidentTarget, SurfaceImages};
 use crate::uploaded_images::{FrameImages, UploadedImages};
-use ash::vk;
 use lavashell_draw::{
-    CompletedFrame, DrawError, ExecutionPlan, ExternalImageId, FrameCpuTime, FrameId, FrameMetrics,
-    FramesInFlight, PassTimings, SubmissionTimes, ThreadCpuClockError, ThreadCpuStamp,
-    UntimedPasses,
+    CompletedFrame, DrawError, ExecutionPlan, ExternalImageId, FrameId, FrameMetrics,
+    FramesInFlight, PassTimings, ThreadCpuStamp, UntimedPasses,
 };
 use lavashell_draw_gpu::{
-    AtlasPage, BlurJob, FrameShading, PathTileCache, SurfacePacking, TimedSpan, ValidPixels,
+    AtlasPage, BlurJob, FrameShading, PathTileCache, StepWalker, SurfacePacking, TimedSpan,
+    WorkingImages, frame_cpu_time,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_ids::IdCounter;
@@ -287,40 +286,42 @@ impl DrawResources {
         if let Some((target, clear)) = decoded {
             root.decode(&mut recording, &self.pipelines, targets[target], clear)?;
         }
-        let mut recorder = Recorder {
+        let recorder = Recorder {
             recording: &mut recording,
             pipelines: &self.pipelines,
             bindings,
-            valid: ValidPixels::none(targets.len()),
-            targets,
             images: &*surface.images,
             uploaded: images,
             externals,
-            extent: vk::Extent2D {
-                width: extent.width(),
-                height: extent.height(),
-            },
+            extent,
             passes: 0,
             draws: 0,
         };
+        let working = WorkingImages {
+            targets,
+            fade_views: surface.images.fade_views().collect(),
+            destination_copy: surface.images.copy(),
+        };
+        let mut walker = StepWalker::new(recorder, working, extent);
         let spans = &self.frame.timed_spans;
         for (index, step) in self.frame.steps.iter().enumerate() {
             stamp_spans(
-                recorder.recording,
+                walker.recorder().recording,
                 timer.as_ref(),
                 spans,
                 index,
                 SpanEdge::Start,
             )?;
-            recorder.record(step)?;
+            walker.record(step)?;
             stamp_spans(
-                recorder.recording,
+                walker.recorder().recording,
                 timer.as_ref(),
                 spans,
                 index + 1,
                 SpanEdge::End,
             )?;
         }
+        let recorder = walker.recorder();
         let (mut passes, mut draws) = (recorder.passes, recorder.draws);
         if decoded.is_some() {
             passes += 1;
@@ -359,8 +360,8 @@ fn frame_pipelines(steps: &[Step]) -> impl Iterator<Item = PipelineKey> + '_ {
     steps.iter().flat_map(|step| {
         let runs = (step.runs().into_iter()).map(|run| PipelineKey::of_run(run.shading, run.route));
         let blurs = (step.blurs().into_iter())
-            .flat_map(BlurJob::steps)
-            .map(|&blur| PipelineKey::Blur(blur));
+            .flat_map(BlurJob::pass_sequence)
+            .map(|pass| PipelineKey::Blur(pass.step));
         let copies = (step.copy_passes() > 0).then_some(PipelineKey::Copy);
         runs.chain(blurs).chain(copies)
     })
@@ -387,19 +388,6 @@ fn stamp_spans(
         }
     }
     Ok(())
-}
-
-fn frame_cpu_time(
-    [start, prepared, submitted, finished]: [Result<ThreadCpuStamp, ThreadCpuClockError>; 4],
-) -> Result<FrameCpuTime, ThreadCpuClockError> {
-    let (start, prepared, submitted) = (start?, prepared?, submitted?);
-    Ok(FrameCpuTime {
-        total: start.until(finished?),
-        submission: Some(SubmissionTimes {
-            prepare: start.until(prepared),
-            record_and_submit: prepared.until(submitted),
-        }),
-    })
 }
 
 #[cfg(test)]

@@ -6,8 +6,6 @@ struct DecodeConstants {
     transfer: u32,
 };
 
-@group(0) @binding(0) var output_image: texture_2d<f32>;
-
 var<push_constant> decode: DecodeConstants;
 
 fn untransferred(encoded: f32) -> f32 {
@@ -35,4 +33,9 @@ fn fs_decode(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let linear = vec3<f32>(untransferred(encoded.r), untransferred(encoded.g), untransferred(encoded.b));
     let host = vec4<f32>(rows_times(decode.output_to_working, linear) * alpha, alpha);
     return decode.clear + host * (1.0 - decode.clear.a);
+}
+
+@fragment
+fn fs_fill() -> @location(0) vec4<f32> {
+    return decode.clear;
 }

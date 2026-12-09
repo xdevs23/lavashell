@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{AtlasPage, GlyphPages};
+use super::{AtlasPage, GlyphPages, MaskUpload};
 use crate::error::GpuDrawError;
+use crate::staged_bytes::StagedTexels;
 use lavashell_draw::{
     AtlasFormat, AtlasPlacement, AtlasSlot, DrawError, FramesInFlight, GlyphAtlas, GlyphAtlasFull,
     GlyphAtlasHost, GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind, GlyphMaskPixels,
@@ -66,39 +67,57 @@ fn place_gray_mask(atlas: &mut GlyphAtlas) -> Result<AtlasSlot, PageTestFailure>
     }
 }
 
+fn upload_of(slot: AtlasSlot) -> MaskUpload {
+    MaskUpload {
+        slot,
+        texels: StagedTexels {
+            size: [slot.width, slot.height],
+            texel_bytes: 1,
+            offset: 0,
+        },
+    }
+}
+
 fn hold_page(
     pages: &mut GlyphPages<(AtlasFormat, u32)>,
-    slot: &AtlasSlot,
+    slot: AtlasSlot,
 ) -> Result<(AtlasFormat, u32), PageTestFailure> {
-    let created = pages.page_of(slot, |format, side| {
+    pages.hold_pages(&[upload_of(slot)], |format, side| {
         Ok::<_, PageTestFailure>((format, side))
     })?;
-    Ok(*created)
+    Ok(*pages.page(AtlasPage::of(&slot))?)
 }
 
 #[test]
 fn a_page_is_created_once_for_every_mask_placed_on_it() -> Result<(), PageTestFailure> {
-    let mut atlas = GlyphAtlas::new(&FramesOfAtlas {
+    let host = FramesOfAtlas {
         frames: FramesInFlight::default(),
-    });
-    let mut pages = GlyphPages::default();
-    let first = place_gray_mask(&mut atlas)?;
-    let second = place_gray_mask(&mut atlas)?;
+    };
+    let mut pages = GlyphPages::new(&host);
+    let atlas = pages.start_frame(&host);
+    let first = place_gray_mask(atlas)?;
+    let second = place_gray_mask(atlas)?;
     assert_eq!(AtlasPage::of(&first), AtlasPage::of(&second));
     assert_eq!(
-        hold_page(&mut pages, &first)?,
+        hold_page(&mut pages, first)?,
         (AtlasFormat::R8, first.page_side)
     );
-    let held_again = pages.page_of(&second, |_, _| {
+    pages.hold_pages(&[upload_of(second)], |_, _| {
         Err(PageTestFailure::CreatedAgain(AtlasPage::of(&second)))
     })?;
-    assert_eq!(*held_again, (AtlasFormat::R8, first.page_side));
+    assert_eq!(
+        *pages.page(AtlasPage::of(&second))?,
+        (AtlasFormat::R8, first.page_side)
+    );
     Ok(())
 }
 
 #[test]
 fn a_page_never_created_is_not_held() {
-    let pages = GlyphPages::<(AtlasFormat, u32)>::default();
+    let host = FramesOfAtlas {
+        frames: FramesInFlight::default(),
+    };
+    let pages = GlyphPages::<(AtlasFormat, u32)>::new(&host);
     let missing = AtlasPage {
         format: AtlasFormat::Rgba8,
         index: 2,
@@ -118,21 +137,21 @@ fn pages_are_kept_while_the_atlas_keeps_them_and_released_once_it_drops_them()
     let mut host = FramesOfAtlas {
         frames: FramesInFlight::new(0, 0)?,
     };
-    let mut atlas = GlyphAtlas::new(&host);
-    let mut pages = GlyphPages::default();
-    atlas.start_frame(&host);
-    let slot = place_gray_mask(&mut atlas)?;
-    let held = hold_page(&mut pages, &slot)?;
-    atlas.commit_frame();
-    pages.keep_pages_of(&atlas);
+    let mut pages = GlyphPages::new(&host);
+    let slot = place_gray_mask(pages.start_frame(&host))?;
+    let held = hold_page(&mut pages, slot)?;
+    pages.commit_frame();
     assert_eq!(*pages.page(AtlasPage::of(&slot))?, held);
+    let mut atlas_pages_at_start = Vec::new();
+    let mut held_at_start = Vec::new();
     for drawing in 1..4 {
         host.frames = FramesInFlight::new(drawing, drawing)?;
-        atlas.start_frame(&host);
-        atlas.commit_frame();
-        pages.keep_pages_of(&atlas);
+        atlas_pages_at_start.push(pages.start_frame(&host).page_count(AtlasFormat::R8));
+        held_at_start.push(pages.page(AtlasPage::of(&slot)).is_ok());
+        pages.commit_frame();
     }
-    assert_eq!(atlas.page_count(AtlasFormat::R8), 0);
+    assert_eq!(atlas_pages_at_start, [1, 0, 0]);
+    assert_eq!(held_at_start, [true, false, false]);
     assert!(pages.page(AtlasPage::of(&slot)).is_err());
     Ok(())
 }

@@ -6,7 +6,7 @@ use crate::output_encode::OutputTexels;
 use crate::program_modules::{PipelineShape, ProgramModules, ProgramWords, ValidatedProgram};
 use crate::spirv_programs::words;
 use crate::steps::Shading;
-use crate::texture_slots::TextureSlot;
+use crate::texture_slots::texture_layout_bindings;
 use lavashell_draw::{DrawError, ProgramId, ProgramLayer, RegisteredProgram};
 use lavashell_draw_gpu::{CountedValue, ProgramSupport};
 use lavashell_draw_shaders::records::{
@@ -14,8 +14,8 @@ use lavashell_draw_shaders::records::{
 };
 use lavashell_draw_shaders::{
     BlendRoute, BlurStep, Brushing, COPY_ENTRY, DECODE_ENTRY, DualSource, ENCODE_ENTRY,
-    HALVE_LEVEL_ENTRY, PLACE_LEVEL_ENTRY, Program, ProgramBrushing, ShaderGroup, ShaderProgram,
-    ShaderTarget,
+    FRAME_GROUP, HALVE_LEVEL_ENTRY, PLACE_LEVEL_ENTRY, Program, ProgramBrushing, ShaderGroup,
+    ShaderProgram, ShaderResource, ShaderTarget, TEXTURE_GROUP,
 };
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
@@ -33,7 +33,7 @@ pub(crate) const WORKING_FORMAT: ColorFormat = ColorFormat::R16G16B16A16Sfloat;
 pub(crate) const BLUR_FORMAT: ColorFormat = ColorFormat::R32G32B32A32Sfloat;
 pub(crate) const LEVEL_FORMAT: ColorFormat = ColorFormat::R32G32B32A32Sfloat;
 
-pub(crate) const SINGLE_IMAGE_BINDING: u32 = 0;
+pub(crate) const SINGLE_IMAGE_BINDING: u32 = ShaderResource::SourceImage.binding().binding;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PipelineKey {
@@ -151,12 +151,20 @@ impl SetLayouts {
         let sampled = |at| binding(at, DescriptorKind::SampledImage, fragment);
         let layout = |bindings: &[DescriptorBinding]| DescriptorSetLayout::new(device, bindings);
         Ok(Self {
-            frame: layout(&[storage(0), storage(1)]).map_err(&create)?,
-            textures: layout(&TextureSlot::layout_bindings()).map_err(&create)?,
+            frame: layout(&[
+                storage(ShaderResource::FrameWords.binding().binding),
+                storage(ShaderResource::InstanceOrder.binding().binding),
+            ])
+            .map_err(&create)?,
+            textures: layout(&texture_layout_bindings()).map_err(&create)?,
             single_image: layout(&[sampled(SINGLE_IMAGE_BINDING)]).map_err(&create)?,
             blur: layout(&[
-                sampled(0),
-                binding(1, DescriptorKind::StorageBuffer, fragment),
+                sampled(SINGLE_IMAGE_BINDING),
+                binding(
+                    ShaderResource::SourceWords.binding().binding,
+                    DescriptorKind::StorageBuffer,
+                    fragment,
+                ),
             ])
             .map_err(&create)?,
         })
@@ -192,23 +200,38 @@ fn fragment_layout<Constants>(
     .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))
 }
 
+pub(crate) fn placed_set_layouts(
+    placed: &[(u32, &Arc<DescriptorSetLayout>)],
+) -> Vec<Arc<DescriptorSetLayout>> {
+    let mut ordered: Vec<_> = placed.to_vec();
+    ordered.sort_by_key(|(group, _)| *group);
+    ordered
+        .into_iter()
+        .map(|(_, layout)| Arc::clone(layout))
+        .collect()
+}
+
 impl DrawLayouts {
     fn new(
         device: &Arc<Device>,
         sets: &SetLayouts,
         constants: &[PushConstantRange],
     ) -> Result<Self, VulkanDrawError> {
-        let layout = |textures: Option<&Arc<DescriptorSetLayout>>| {
-            let set_layouts = std::iter::once(&sets.frame)
-                .chain(textures)
-                .map(Arc::clone)
-                .collect();
-            PipelineLayout::new(device, set_layouts, constants.to_vec())
-                .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))
-        };
+        let untextured = PipelineLayout::new(
+            device,
+            placed_set_layouts(&[(FRAME_GROUP, &sets.frame)]),
+            constants.to_vec(),
+        )
+        .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?;
+        let textured = PipelineLayout::new(
+            device,
+            placed_set_layouts(&[(FRAME_GROUP, &sets.frame), (TEXTURE_GROUP, &sets.textures)]),
+            constants.to_vec(),
+        )
+        .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?;
         Ok(Self {
-            untextured: layout(None)?,
-            textured: layout(Some(&sets.textures))?,
+            untextured,
+            textured,
         })
     }
 

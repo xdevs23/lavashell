@@ -15,7 +15,7 @@ pub(crate) fn overlap(a: &PixelRange, b: &PixelRange) -> PixelRange {
 }
 
 #[must_use]
-pub fn covers_no_pixels(range: &PixelRange) -> bool {
+pub(crate) fn covers_no_pixels(range: &PixelRange) -> bool {
     range.columns.is_empty() || range.rows.is_empty()
 }
 

@@ -25,6 +25,13 @@ pub struct SpaceWrite {
     pub size: NonZeroU64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StagedTexels {
+    pub size: [u32; 2],
+    pub texel_bytes: usize,
+    pub offset: u64,
+}
+
 pub struct StagedBytes {
     storage: Vec<u64>,
     len: usize,
@@ -44,6 +51,30 @@ impl MaskStaging {
             AtlasFormat::R8 => self.r8,
             AtlasFormat::Rgba8 => self.rgba8,
         }
+    }
+}
+
+pub fn staged_byte_range(offset: u64, length: u64) -> Result<Range<usize>, GpuDrawError> {
+    let out_of_range = GpuDrawError::range(CountedValue::BufferBytes);
+    let start = usize::try_from(offset).map_err(&out_of_range)?;
+    let length = usize::try_from(length).map_err(out_of_range)?;
+    let end = (start.checked_add(length)).ok_or(GpuDrawError::TooLarge {
+        value: CountedValue::BufferBytes,
+    })?;
+    Ok(start..end)
+}
+
+impl StagedTexels {
+    pub fn bytes(&self) -> Result<Range<usize>, GpuDrawError> {
+        let [width, height] = self.size.map(u64::from);
+        let texel_bytes = u64::try_from(self.texel_bytes)
+            .map_err(GpuDrawError::range(CountedValue::BufferBytes))?;
+        let length = (width.checked_mul(height))
+            .and_then(|texels| texels.checked_mul(texel_bytes))
+            .ok_or(GpuDrawError::TooLarge {
+                value: CountedValue::BufferBytes,
+            })?;
+        staged_byte_range(self.offset, length)
     }
 }
 
@@ -95,18 +126,25 @@ impl StagedBytes {
     pub(crate) fn stage_texels(
         &mut self,
         staging: TexelStaging,
+        size: [u32; 2],
         texels: &[u8],
-    ) -> Result<u64, GpuDrawError> {
-        let (offset, slot) = self.reserve(staging, texels.len())?;
-        slot.copy_from_slice(texels);
-        Ok(offset)
+    ) -> Result<StagedTexels, GpuDrawError> {
+        let (staged, bytes) = self.place(staging, size)?;
+        if bytes.len() != texels.len() {
+            return Err(GpuDrawError::StagedTexelCount {
+                size,
+                written_bytes: texels.len(),
+            });
+        }
+        self.occupy(bytes).copy_from_slice(texels);
+        Ok(staged)
     }
 
     pub fn reserve_texels<Texel: Pod>(
         &mut self,
         staging: TexelStaging,
-        count: usize,
-    ) -> Result<(u64, &mut [Texel]), GpuDrawError> {
+        size: [u32; 2],
+    ) -> Result<(StagedTexels, &mut [Texel]), GpuDrawError> {
         let texel_bytes = staging.texel_bytes;
         let mismatch = GpuDrawError::StagedTexelLayout {
             texel_bytes,
@@ -115,30 +153,29 @@ impl StagedBytes {
         if size_of::<Texel>() != texel_bytes {
             return Err(mismatch);
         }
-        let bytes = (count.checked_mul(texel_bytes)).ok_or(GpuDrawError::TooLarge {
-            value: CountedValue::BufferBytes,
-        })?;
-        let (offset, slot) = self.reserve(staging, bytes)?;
-        let texels = bytemuck::try_cast_slice_mut(slot).or(Err(mismatch))?;
-        Ok((offset, texels))
+        let (staged, bytes) = self.place(staging, size)?;
+        let texels = bytemuck::try_cast_slice_mut(self.occupy(bytes)).or(Err(mismatch))?;
+        Ok((staged, texels))
     }
 
-    fn reserve(
-        &mut self,
+    fn place(
+        &self,
         staging: TexelStaging,
-        bytes: usize,
-    ) -> Result<(u64, &mut [u8]), GpuDrawError> {
-        let too_large = || GpuDrawError::TooLarge {
-            value: CountedValue::BufferBytes,
-        };
+        size: [u32; 2],
+    ) -> Result<(StagedTexels, Range<usize>), GpuDrawError> {
         let start = (self
             .len
             .checked_next_multiple_of(staging.offset_alignment.get()))
-        .ok_or_else(too_large)?;
-        let end = start.checked_add(bytes).ok_or_else(too_large)?;
-        let offset =
-            u64::try_from(start).map_err(GpuDrawError::range(CountedValue::BufferBytes))?;
-        Ok((offset, self.occupy(start..end)))
+        .ok_or(GpuDrawError::TooLarge {
+            value: CountedValue::BufferBytes,
+        })?;
+        let staged = StagedTexels {
+            size,
+            texel_bytes: staging.texel_bytes,
+            offset: u64::try_from(start).map_err(GpuDrawError::range(CountedValue::BufferBytes))?,
+        };
+        let bytes = staged.bytes()?;
+        Ok((staged, bytes))
     }
 
     fn occupy(&mut self, bytes: Range<usize>) -> &mut [u8] {
