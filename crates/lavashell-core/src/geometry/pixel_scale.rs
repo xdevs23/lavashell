@@ -80,6 +80,15 @@ impl PixelScale {
             viewport.density,
         )
     }
+
+    #[must_use]
+    pub fn to_output_point(self, viewport: Viewport, point: Point) -> (Px, Px) {
+        let density = viewport.density;
+        (
+            self.x.to_output(density.to_px(point.x)),
+            self.y.to_output(density.to_px(point.y)),
+        )
+    }
 }
 
 impl PartialEq for PixelScale {
