@@ -14,6 +14,8 @@ const NO_EDITOR: &str = ":";
 const ABSENT_OBJECT: &str = "0000000000000000000000000000000000000000";
 const OBJECT_MISSING_HERE: &str = "1111111111111111111111111111111111111111";
 const WITH_LISTED_WORD: &str = "use lavashell_brandname::Thing;";
+const MACRO_SPELLING: &str = concat!(r#"jni_sig!\(\s*"[^"]*"\s*\)"#, "\n");
+const LISTED_LITERAL: &str = r#""(Llavashell/brandname/Thing;)V""#;
 const LISTED_WORD_IN_LINE: &str = "the line contains a word from the local word list";
 const LISTED_WORD_IN_NAME: &str = "the file name contains a word from the local word list";
 const NOT_ONE_TITLE: &str =
@@ -283,6 +285,74 @@ fn staged_content_with_a_listed_word_is_refused_and_an_exempted_spelling_passes(
     repository.stage("named.rs", &format!("fn a() {{}}\n  {WITH_LISTED_WORD}\n"))?;
     let finding = format!("named.rs:2: {LISTED_WORD_IN_LINE}: {WITH_LISTED_WORD}");
     assert_eq!(repository.pre_commit()?, refused(&[finding]));
+    Ok(())
+}
+
+#[test]
+fn an_exempted_spelling_spans_lines() -> Result<(), Failure> {
+    let repository = TestRepository::create()?;
+    write(&repository.root().join(EXEMPTED_SPELLINGS), MACRO_SPELLING)?;
+    repository.stage(
+        "wrapped.rs",
+        &format!("fn a() {{\n    call(jni_sig!(\n        {LISTED_LITERAL}\n    ));\n}}\n"),
+    )?;
+    assert_eq!(repository.pre_commit()?, passed());
+    Ok(())
+}
+
+#[test]
+fn a_wrapped_literal_without_the_exempted_macro_is_refused() -> Result<(), Failure> {
+    let repository = TestRepository::create()?;
+    write(&repository.root().join(EXEMPTED_SPELLINGS), MACRO_SPELLING)?;
+    repository.stage("bare.rs", &format!("call(\n    {LISTED_LITERAL}\n);\n"))?;
+    let finding = format!("bare.rs:2: {LISTED_WORD_IN_LINE}: {LISTED_LITERAL}");
+    assert_eq!(repository.pre_commit()?, refused(&[finding]));
+    Ok(())
+}
+
+#[test]
+fn a_listed_word_after_a_multi_line_exempted_spelling_keeps_its_line_number() -> Result<(), Failure>
+{
+    let repository = TestRepository::create()?;
+    write(&repository.root().join(EXEMPTED_SPELLINGS), MACRO_SPELLING)?;
+    repository.stage(
+        "after.rs",
+        &[
+            "call(jni_sig!(",
+            &format!("    {LISTED_LITERAL}"),
+            "));",
+            &format!("call(jni_sig!({LISTED_LITERAL}));"),
+            "",
+            LISTED_LITERAL,
+            "",
+        ]
+        .join("\n"),
+    )?;
+    let finding = format!("after.rs:6: {LISTED_WORD_IN_LINE}: {LISTED_LITERAL}");
+    assert_eq!(repository.pre_commit()?, refused(&[finding]));
+    Ok(())
+}
+
+#[test]
+fn an_anchored_exempted_spelling_matches_only_whole_lines() -> Result<(), Failure> {
+    let repository = TestRepository::create()?;
+    write(
+        &repository.root().join(EXEMPTED_SPELLINGS),
+        "^const NAME: &str = \"brandname\";$\n",
+    )?;
+    let exempted = "const NAME: &str = \"brandname\";";
+    let extended = format!("{exempted} const B: u8 = 0;");
+    repository.stage(
+        "anchored.rs",
+        &format!("fn a() {{}}\n{exempted}\n  {exempted}\n{extended}\n{exempted}"),
+    )?;
+    assert_eq!(
+        repository.pre_commit()?,
+        refused(&[
+            format!("anchored.rs:3: {LISTED_WORD_IN_LINE}: {exempted}"),
+            format!("anchored.rs:4: {LISTED_WORD_IN_LINE}: {extended}"),
+        ])
+    );
     Ok(())
 }
 
