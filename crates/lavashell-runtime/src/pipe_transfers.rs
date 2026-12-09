@@ -3,12 +3,13 @@ use crate::watches::{self, AfterReady, Watches};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{Cancellation, ReceivedData};
 use lavashell_platform::{
-    FormatId, PipeProgress, PipeReadBuffer, PipeWriteBuffer, Readiness, WatchId,
+    FormatId, PipeProgress, PipeReadBuffer, PipeWriteBuffer, Readiness, TransferReadEnd,
+    TransferWriteEnd, WatchId,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::os::fd::OwnedFd;
+use std::io;
+use std::os::fd::{AsFd, OwnedFd};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -21,14 +22,14 @@ pub(crate) type WriteCompletion<E> = Box<dyn FnOnce(Result<(), E>)>;
 
 pub(crate) enum Transfer<E> {
     Receive {
-        pipe: File,
+        pipe: TransferReadEnd,
         surface: SurfaceId,
         format: FormatId,
         received: PipeReadBuffer,
         done: ReadCompletion<E>,
     },
     Send {
-        pipe: File,
+        pipe: TransferWriteEnd,
         sent: PipeWriteBuffer,
         done: WriteCompletion<E>,
     },
@@ -36,13 +37,13 @@ pub(crate) enum Transfer<E> {
 
 impl<E> Transfer<E> {
     pub fn receive(
-        pipe: OwnedFd,
+        pipe: TransferReadEnd,
         surface: SurfaceId,
         format: FormatId,
         done: ReadCompletion<E>,
     ) -> Self {
         Self::Receive {
-            pipe: File::from(pipe),
+            pipe,
             surface,
             format,
             received: PipeReadBuffer::default(),
@@ -50,9 +51,9 @@ impl<E> Transfer<E> {
         }
     }
 
-    pub fn send(pipe: OwnedFd, bytes: Arc<[u8]>, done: WriteCompletion<E>) -> Self {
+    pub fn send(pipe: TransferWriteEnd, bytes: Arc<[u8]>, done: WriteCompletion<E>) -> Self {
         Self::Send {
-            pipe: File::from(pipe),
+            pipe,
             sent: PipeWriteBuffer::new(bytes),
             done,
         }
@@ -62,9 +63,10 @@ impl<E> Transfer<E> {
         matches!(self, Self::Receive { surface: target, .. } if *target == surface)
     }
 
-    fn pipe(&self) -> &File {
+    fn clone_pipe(&self) -> io::Result<OwnedFd> {
         match self {
-            Self::Receive { pipe, .. } | Self::Send { pipe, .. } => pipe,
+            Self::Receive { pipe, .. } => pipe.as_fd().try_clone_to_owned(),
+            Self::Send { pipe, .. } => pipe.as_fd().try_clone_to_owned(),
         }
     }
 
@@ -122,11 +124,11 @@ impl<E: From<Error> + From<Cancellation> + 'static> PipeTransfers<E> {
     pub fn start(&self, transfer: Transfer<E>) -> Option<WatchId> {
         let watches = self.0.borrow().watches.clone();
         let weak_pipes = Rc::downgrade(&self.0);
-        let started = (transfer.pipe().try_clone())
+        let started = (transfer.clone_pipe())
             .map_err(|source| E::from(Error::WatchPipe(source)))
             .and_then(|pipe| {
                 let on_ready = move |watch| advance(&weak_pipes, watch);
-                (watches.watch(pipe.into(), transfer.readiness(), on_ready)).map_err(watch_failure)
+                (watches.watch(pipe, transfer.readiness(), on_ready)).map_err(watch_failure)
             });
         match started {
             Ok(watch) => {

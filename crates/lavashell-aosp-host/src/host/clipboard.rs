@@ -10,10 +10,9 @@ use lavashell_core::transfer::TextFormat;
 use lavashell_error_chain::message_chain;
 use lavashell_platform::{
     Capability, ClipboardEvent, ClipboardRequest, FormatId, ReceiveRefusal, SelectionId,
-    SelectionRefusal,
+    SelectionRefusal, TransferReadEnd, TransferWriteEnd,
 };
 use std::io;
-use std::os::fd::OwnedFd;
 use std::string::FromUtf8Error;
 use std::sync::Arc;
 
@@ -180,7 +179,11 @@ impl AttachedClipboard {
                     report_selection_set(superseded, Ok(()), reports);
                 }
                 pipes.drain(selection, host)?;
-                reports.report(ClipboardEvent::SourceSend(selection, format, Ok(app)));
+                reports.report(ClipboardEvent::SourceSend(
+                    selection,
+                    format,
+                    Ok(TransferWriteEnd::from(app)),
+                ));
             }
             Err(error) => {
                 let error = io::Error::from(error);
@@ -244,7 +247,7 @@ fn report_selection_set<P: NativeApi>(
 fn start_text_receive(
     access: &dyn ClipboardAccess,
     pipes: &mut HostPipes<SelectionId>,
-) -> Result<Result<OwnedFd, ReceiveRefusal>, PipeError> {
+) -> Result<Result<TransferReadEnd, ReceiveRefusal>, PipeError> {
     let text = match access.read_text() {
         ClipText::Text(text) => text,
         ClipText::Empty | ClipText::Unreadable => return Ok(Err(ReceiveRefusal::Empty)),
@@ -252,7 +255,7 @@ fn start_text_receive(
     match AppPipe::read_by_app() {
         Ok(AppPipe { app, host }) => {
             pipes.feed(host, Arc::from(text.into_bytes()))?;
-            Ok(Ok(app))
+            Ok(Ok(TransferReadEnd::from(app)))
         }
         Err(error) => Ok(Err(ReceiveRefusal::Pipe(error.into()))),
     }
@@ -261,11 +264,11 @@ fn start_text_receive(
 fn start_stream_receive(
     access: &dyn ClipboardAccess,
     mime_type: &str,
-) -> Result<OwnedFd, ReceiveRefusal> {
+) -> Result<TransferReadEnd, ReceiveRefusal> {
     let AppPipe { app, host } =
         AppPipe::read_by_app().map_err(|error| ReceiveRefusal::Pipe(error.into()))?;
     match access.copy_stream(mime_type, host) {
-        StreamCopy::Started => Ok(app),
+        StreamCopy::Started => Ok(TransferReadEnd::from(app)),
         StreamCopy::NoStream => Err(ReceiveRefusal::NoFormat),
     }
 }

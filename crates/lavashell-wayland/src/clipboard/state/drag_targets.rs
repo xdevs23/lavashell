@@ -7,13 +7,12 @@ use lavashell_core::geometry::Point;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::transfer::{DragOfferInfo, DropAcceptance, TransferId};
 use lavashell_ids::IdsExhausted;
-use lavashell_platform::{DragReceiveRefusal, DragTargetEvent, FormatId};
+use lavashell_platform::{DragReceiveRefusal, DragTargetEvent, FormatId, TransferReadEnd};
 use sctk::data_device_manager::data_offer::DragOffer;
 use sctk::reexports::client::Proxy;
 use sctk::reexports::client::protocol::{
     wl_data_device::WlDataDevice, wl_data_device_manager::DndAction, wl_data_offer, wl_seat::WlSeat,
 };
-use std::os::fd::OwnedFd;
 
 impl ClipboardState {
     pub(crate) fn enter_drag(
@@ -107,7 +106,7 @@ impl ClipboardState {
         &mut self,
         id: TransferId,
         format: FormatId,
-    ) -> Result<OwnedFd, DragReceiveRefusal> {
+    ) -> Result<TransferReadEnd, DragReceiveRefusal> {
         let offer = self
             .offers
             .get_mut(&id)
@@ -116,7 +115,7 @@ impl ClipboardState {
             .native
             .receive(format.0)
             .map_err(DragReceiveRefusal::Pipe)?;
-        let pipe = into_nonblocking(pipe).map_err(DragReceiveRefusal::Pipe)?;
+        let pipe: TransferReadEnd = into_nonblocking(pipe).map_err(DragReceiveRefusal::Pipe)?;
         offer.pipe = PipeIdentity::read(&pipe);
         Ok(pipe)
     }

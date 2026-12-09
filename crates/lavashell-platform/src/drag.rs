@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{FormatId, PointerDevice};
+use crate::{FormatId, PointerDevice, TransferReadEnd, TransferWriteEnd};
 use lavashell_actor::{Merge, MergeEffect};
 use lavashell_core::geometry::Point;
 use lavashell_core::surface::SurfaceId;
@@ -8,7 +8,6 @@ use lavashell_core::transfer::{
 };
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::io;
-use std::os::fd::OwnedFd;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DragDevice(pub u64);
@@ -68,7 +67,7 @@ pub enum DragTargetEvent {
     ActionSelected(TransferId, Option<DragAction>),
     Leave(TransferId),
     Drop(TransferId),
-    ReceiveStarted(TransferId, Result<OwnedFd, DragReceiveRefusal>),
+    ReceiveStarted(TransferId, Result<TransferReadEnd, DragReceiveRefusal>),
     Cancelled(TransferId),
 }
 
@@ -109,7 +108,7 @@ pub enum DragSourceEvent {
     Send {
         drag: DragSourceId,
         format: FormatId,
-        pipe: io::Result<OwnedFd>,
+        pipe: io::Result<TransferWriteEnd>,
         local: Option<TransferId>,
     },
     ActionSelected(DragSourceId, Option<DragAction>),

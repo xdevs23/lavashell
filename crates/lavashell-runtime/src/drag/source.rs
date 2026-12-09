@@ -10,11 +10,10 @@ use lavashell_core::ui::PointerButton;
 use lavashell_ids::IdCounter;
 use lavashell_platform::{
     DeviceEvent, DragSourceEvent, DragSourceId, DragSourceRequest, FormatId, PointerDevice,
-    PressState, WatchId,
+    PressState, TransferWriteEnd, WatchId,
 };
 use std::collections::BTreeMap;
 use std::io;
-use std::os::fd::OwnedFd;
 
 struct Gesture {
     surface: SurfaceId,
@@ -322,7 +321,7 @@ impl DragSources {
         &mut self,
         id: DragSourceId,
         format: &FormatId,
-        pipe: io::Result<OwnedFd>,
+        pipe: io::Result<TransferWriteEnd>,
         local: Option<TransferId>,
         shared: &Shared,
         records: &mut SurfaceRecords,

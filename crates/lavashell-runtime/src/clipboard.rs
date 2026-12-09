@@ -12,12 +12,11 @@ use lavashell_core::transfer::{Cancellation, ReceivedData, TransferData};
 use lavashell_ids::IdCounter;
 use lavashell_platform::{
     Capability, ClipboardEvent, ClipboardRequest, FormatId, ReceiveId, ReceiveRefusal, SelectionId,
-    SelectionRefusal,
+    SelectionRefusal, TransferReadEnd, TransferWriteEnd,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
-use std::os::fd::OwnedFd;
 use std::rc::Rc;
 
 pub use error::Error;
@@ -301,7 +300,7 @@ impl ClipboardTransfers {
         }
     }
 
-    fn receive_started(&self, id: ReceiveId, result: Result<OwnedFd, ReceiveRefusal>) {
+    fn receive_started(&self, id: ReceiveId, result: Result<TransferReadEnd, ReceiveRefusal>) {
         let read = self.0.borrow_mut().reads.remove(&id);
         let Some(PendingRead {
             surface,
@@ -321,7 +320,7 @@ impl ClipboardTransfers {
         }
     }
 
-    fn send(&self, id: SelectionId, format: &FormatId, pipe: io::Result<OwnedFd>) {
+    fn send(&self, id: SelectionId, format: &FormatId, pipe: io::Result<TransferWriteEnd>) {
         let pipe = match pipe {
             Ok(pipe) => pipe,
             Err(source) => {

@@ -4,11 +4,12 @@ use crate::clipboard::pipes::into_nonblocking;
 use crate::protocol_serial::ProtocolSerial;
 use crate::sctk;
 use crate::translator::Translator;
-use lavashell_platform::{ClipboardEvent, FormatId, ReceiveRefusal, SelectionId, SelectionRefusal};
+use lavashell_platform::{
+    ClipboardEvent, FormatId, ReceiveRefusal, SelectionId, SelectionRefusal, TransferReadEnd,
+};
 use sctk::data_device_manager::data_offer::{SelectionOffer, receive};
 use sctk::reexports::client::QueueHandle;
 use sctk::reexports::client::protocol::{wl_data_source::WlDataSource, wl_seat::WlSeat};
-use std::os::fd::OwnedFd;
 
 impl ClipboardState {
     pub(crate) fn note_serial(
@@ -54,7 +55,10 @@ impl ClipboardState {
         Ok(())
     }
 
-    pub(crate) fn receive_selection(&self, format: FormatId) -> Result<OwnedFd, ReceiveRefusal> {
+    pub(crate) fn receive_selection(
+        &self,
+        format: FormatId,
+    ) -> Result<TransferReadEnd, ReceiveRefusal> {
         let offer = self.selection_offer().ok_or(ReceiveRefusal::Empty)?;
         if !offer.with_mime_types(|types| types.contains(&format.0)) {
             return Err(ReceiveRefusal::NoFormat);

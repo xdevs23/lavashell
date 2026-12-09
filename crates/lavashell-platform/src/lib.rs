@@ -3,6 +3,7 @@
 mod accessibility;
 mod backend;
 mod cache_file;
+#[cfg(unix)]
 mod cache_file_writer;
 mod capability;
 mod clipboard;
@@ -29,6 +30,9 @@ mod test_links;
 mod test_merge;
 mod text_input;
 mod timing;
+#[cfg_attr(unix, path = "transfer_end/descriptor.rs")]
+#[cfg_attr(not(unix), path = "transfer_end/memory.rs")]
+mod transfer_end;
 mod watch;
 mod window_control;
 
@@ -37,6 +41,7 @@ pub use backend::{
     Backend, HeadlessRendererBackend, RendererBackend, RendererSetup, RendererStart,
 };
 pub use cache_file::{CacheDirectory, CacheFile, CacheFileDefect, CacheFileError, CacheFileName};
+#[cfg(unix)]
 pub use cache_file_writer::{CacheFileWriter, CacheFileWriterStopped};
 pub use capability::Capability;
 pub use clipboard::{
@@ -76,5 +81,8 @@ pub use surface::{
 pub use surface_renderer::{Drawn, Reattach, SurfaceRenderer};
 pub use text_input::TextInputRequest;
 pub use timing::TimingEvent;
-pub use watch::{Readiness, WatchEvent, WatchId, WatchRequest};
+#[cfg(not(unix))]
+pub use transfer_end::open_transfer_pipe;
+pub use transfer_end::{TransferReadEnd, TransferWriteEnd};
+pub use watch::{Readiness, WatchEvent, WatchId, WatchRequest, WatchSource};
 pub use window_control::WindowControlRequest;

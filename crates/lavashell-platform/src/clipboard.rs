@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::{TransferReadEnd, TransferWriteEnd};
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::io;
-use std::os::fd::OwnedFd;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormatId(pub String);
@@ -59,7 +59,7 @@ pub enum ClipboardRequest {
 pub enum ClipboardEvent {
     SelectionOffered(Vec<FormatId>),
     SelectionSet(SelectionId, Result<(), SelectionRefusal>),
-    ReceiveStarted(ReceiveId, Result<OwnedFd, ReceiveRefusal>),
-    SourceSend(SelectionId, FormatId, io::Result<OwnedFd>),
+    ReceiveStarted(ReceiveId, Result<TransferReadEnd, ReceiveRefusal>),
+    SourceSend(SelectionId, FormatId, io::Result<TransferWriteEnd>),
     SourceCancelled(SelectionId),
 }

@@ -278,7 +278,7 @@ pub(crate) fn sent_pipe(
         ClipboardEvent::SourceSend(sent, format_sent, Ok(pipe))
             if sent == selection && format_sent == format(TextFormat::Utf8.mime_type()) =>
         {
-            Ok(pipe)
+            Ok(OwnedFd::from(pipe))
         }
         other => Err(TestError::Unexpected(vec![other])),
     }
@@ -304,7 +304,7 @@ fn write_after_the_reader_left(writer: &mut File, bytes: &[u8]) -> Result<(), io
 
 fn started(event: ClipboardEvent) -> Result<OwnedFd, TestError> {
     match event {
-        ClipboardEvent::ReceiveStarted(RECEIVE, Ok(pipe)) => Ok(pipe),
+        ClipboardEvent::ReceiveStarted(RECEIVE, Ok(pipe)) => Ok(OwnedFd::from(pipe)),
         other => Err(TestError::Unexpected(vec![other])),
     }
 }

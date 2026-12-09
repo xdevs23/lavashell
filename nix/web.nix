@@ -24,6 +24,7 @@ let
     "lavashell-draw-image"
     "lavashell-draw-glass"
     "lavashell-renderer"
+    "lavashell-platform"
     "lavashell-materials"
     "lavashell-components"
     "lavashell-lucide"

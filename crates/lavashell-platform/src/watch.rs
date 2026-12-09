@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_actor::{Merge, MergeEffect};
-use std::os::fd::OwnedFd;
+
+#[cfg_attr(unix, path = "watch/descriptor.rs")]
+#[cfg_attr(not(unix), path = "watch/unwatchable.rs")]
+mod source;
+
+pub use source::WatchSource;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WatchId(pub u64);
@@ -13,7 +18,7 @@ pub enum Readiness {
 
 #[derive(Debug)]
 pub enum WatchRequest {
-    Watch(WatchId, OwnedFd, Readiness),
+    Watch(WatchId, WatchSource, Readiness),
     Resume(WatchId),
     Unwatch(WatchId),
 }

@@ -8,9 +8,9 @@ use std::os::fd::OwnedFd;
 
 pub(super) use identity::PipeIdentity;
 
-pub(crate) fn into_nonblocking(pipe: impl Into<OwnedFd>) -> io::Result<OwnedFd> {
+pub(crate) fn into_nonblocking<End: From<OwnedFd>>(pipe: impl Into<OwnedFd>) -> io::Result<End> {
     let pipe = pipe.into();
     let flags = rustix::fs::fcntl_getfl(&pipe)?;
     rustix::fs::fcntl_setfl(&pipe, flags | rustix::fs::OFlags::NONBLOCK)?;
-    Ok(pipe)
+    Ok(End::from(pipe))
 }

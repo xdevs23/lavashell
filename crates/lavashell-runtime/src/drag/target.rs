@@ -6,10 +6,10 @@ use lavashell_core::transfer::{
     Cancellation, DragEvent, DragOfferInfo, DropAcceptance, ReceivedData, TransferId,
 };
 use lavashell_platform::{
-    DragDevice, DragReceiveRefusal, DragTargetEvent, DragTargetRequest, FormatId, WatchId,
+    DragDevice, DragReceiveRefusal, DragTargetEvent, DragTargetRequest, FormatId, TransferReadEnd,
+    WatchId,
 };
 use std::collections::BTreeMap;
-use std::os::fd::OwnedFd;
 
 struct Offer {
     device: DragDevice,
@@ -175,7 +175,7 @@ impl DragTargets {
     fn receive_started(
         &mut self,
         id: TransferId,
-        pipe: Result<OwnedFd, DragReceiveRefusal>,
+        pipe: Result<TransferReadEnd, DragReceiveRefusal>,
         shared: &mut Shared,
         records: &mut SurfaceRecords,
     ) {

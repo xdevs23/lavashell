@@ -14,12 +14,11 @@ use lavashell_core::transfer::{DragEvent, DropAcceptance, ReceivedData, Transfer
 use lavashell_core::view::View;
 use lavashell_platform::{
     Capability, DeviceEvent, DragSourceEvent, DragSourceId, DragSourceRequest, DragTargetEvent,
-    DragTargetRequest, FormatId, PointerDevice, WatchId,
+    DragTargetRequest, FormatId, PointerDevice, TransferReadEnd, TransferWriteEnd, WatchId,
 };
 use source::DragSources;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::os::fd::OwnedFd;
 use std::rc::Rc;
 use std::sync::Arc;
 use target::DragTargets;
@@ -52,7 +51,7 @@ impl Shared {
     fn receive(
         &self,
         id: TransferId,
-        pipe: OwnedFd,
+        pipe: TransferReadEnd,
         surface: SurfaceId,
         format: FormatId,
     ) -> Option<WatchId> {
@@ -62,7 +61,7 @@ impl Shared {
             .start(Transfer::receive(pipe, surface, format, done))
     }
 
-    fn send(&self, id: DragSourceId, pipe: OwnedFd, bytes: Arc<[u8]>) -> Option<WatchId> {
+    fn send(&self, id: DragSourceId, pipe: TransferWriteEnd, bytes: Arc<[u8]>) -> Option<WatchId> {
         let ended = Rc::clone(&self.ended);
         let done = Box::new(move |result| ended.borrow_mut().push(Ended::Sent(id, result)));
         self.pipes.start(Transfer::send(pipe, bytes, done))
