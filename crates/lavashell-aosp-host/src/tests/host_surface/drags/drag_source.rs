@@ -605,7 +605,7 @@ fn a_removed_screen_cancels_its_running_drag_and_refuses_later_drags_as_closed()
 fn a_drag_whose_pipe_cannot_be_made_fails_its_send_and_is_refused_as_not_carried()
 -> Result<(), TestError> {
     if !child_test::running_as_child() {
-        return Ok(child_test::run_in_child(|_| {})?);
+        return Ok(child_test::run_in_child(|command| command)?);
     }
     let remaining = serve_controlled_drags(HostWindow::Created, |dragging| {
         dragging.press_mouse()?;

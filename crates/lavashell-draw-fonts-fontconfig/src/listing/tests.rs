@@ -409,9 +409,9 @@ fn run_with_fonts(file: &str, fonts: Vec<PathBuf>) -> Result<(), TestError> {
         .join("src/listing/tests")
         .join(file);
     child_test::run_in_child(|command| {
-        let _configured_command = command
+        command
             .current_dir(fonts.path())
-            .env("FONTCONFIG_FILE", configuration);
+            .env("FONTCONFIG_FILE", configuration)
     })?;
     Ok(())
 }

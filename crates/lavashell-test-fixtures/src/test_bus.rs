@@ -21,11 +21,11 @@ pub fn run<E: From<TestBusError>>(
     }
     let bus = PrivateBus::start(&[])?;
     child_test::run_in_child(|command| {
-        let _configured_command = command.envs(
+        command.envs(
             address_variables
                 .iter()
                 .map(|variable| (variable, bus.address())),
-        );
+        )
     })
     .map_err(TestBusError::from)?;
     Ok(())
