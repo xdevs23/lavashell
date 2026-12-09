@@ -2,6 +2,7 @@
 use super::*;
 use crate::test_error::TestResult;
 use lavashell_core::input_method::{FieldPresses, FieldText, TextHints};
+use lavashell_core::view::ViewKey;
 use lavashell_test_fixtures::issued_surface_id;
 
 fn session(id: u64, presses: u64) -> TextSession {
@@ -17,7 +18,7 @@ fn session(id: u64, presses: u64) -> TextSession {
 
 fn from(source: &ViewKey, id: u64, presses: u64) -> SourcedSession {
     SourcedSession {
-        source: source.clone(),
+        source: SessionSource::View(source.clone()),
         session: session(id, presses),
     }
 }

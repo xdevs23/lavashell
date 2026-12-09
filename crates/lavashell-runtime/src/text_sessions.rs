@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::hosted_views::SourcedSession;
+use crate::hosted_views::{SessionSource, SourcedSession};
 use lavashell_core::input_method::{SessionId, TextSession};
 use lavashell_core::surface::SurfaceId;
-use lavashell_core::view::ViewKey;
 use lavashell_platform::TextInputRequest;
 use std::collections::BTreeMap;
 
@@ -13,7 +12,7 @@ pub(crate) struct PublishedTextSessions {
 }
 
 struct Published {
-    source: ViewKey,
+    source: SessionSource,
     source_id: SessionId,
     session: TextSession,
 }

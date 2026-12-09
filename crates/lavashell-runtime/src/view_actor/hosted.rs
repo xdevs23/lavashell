@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::ViewActor;
 use super::frames::finish_frame;
-use crate::hosted_views::Host;
+use crate::hosted_views::{Guest, Host};
 use crate::view_actor::{Stopped, ViewError};
 use lavashell_actor::Closed;
 use lavashell_core::frame::FrameTime;
@@ -33,7 +33,14 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 let Some(mut sink) = self.actors.scene.grafted_sink(id, guest.namespace()) else {
                     continue;
                 };
-                let mut view = guest.view().borrow_mut();
+                let view = match guest.guest() {
+                    Guest::View(view) => view,
+                    Guest::Process(process) => {
+                        process.frame_into(viewport, &mut sink).map_err(stopped)?;
+                        continue;
+                    }
+                };
+                let mut view = view.borrow_mut();
                 let framed = frame_into_at(
                     &mut view,
                     viewport,

@@ -66,6 +66,7 @@ pub(crate) enum ViewInput {
     Builder(BuilderReport),
     Messages,
     Facts,
+    GuestArrival,
     Stopped(Stopped),
 }
 
@@ -76,6 +77,7 @@ pub(crate) enum ViewKey {
     SchedulerWake,
     Messages,
     Facts,
+    GuestArrival,
 }
 
 impl Merge for ViewInput {
@@ -92,6 +94,7 @@ impl Merge for ViewInput {
             }
             Self::Messages => MergeEffect::Overwrites(ViewKey::Messages),
             Self::Facts => MergeEffect::Overwrites(ViewKey::Facts),
+            Self::GuestArrival => MergeEffect::Overwrites(ViewKey::GuestArrival),
             Self::Scheduler(_)
             | Self::Renderer(_)
             | Self::Controls(_)
@@ -245,6 +248,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let actors = Actors::start(home, actor_setup, &clock, inbox)?;
         messages.wake_on_arrival(&inbox.outlet(|()| ViewInput::Messages));
         facts.wake_on_arrival(inbox.outlet(|()| ViewInput::Facts));
+        hosted.wake_on_arrival(&inbox.outlet(|()| ViewInput::GuestArrival));
         let shaper = match Shaper::new(&fonts) {
             Ok(shaper) => shaper,
             Err(error) => {
@@ -378,6 +382,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 self.provide_sent_platform();
                 Ok(())
             }
+            ViewInput::GuestArrival => Ok(()),
             ViewInput::Stopped(stopped) => Err(stopped.into()),
         }
     }

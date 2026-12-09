@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod process_guest;
+
+pub use process_guest::ProcessGuest;
+
+use lavashell_actor::Outlet;
 use lavashell_core::geometry::{Size, Viewport};
 use lavashell_core::input_method::{TextCommand, TextSession};
 use lavashell_core::platform::PlatformFacts;
@@ -28,16 +33,22 @@ struct Registry {
     platform: PlatformFacts,
     live: BTreeMap<NamespaceId, Weak<Hosted>>,
     fresh: Vec<Weak<Hosted>>,
+    wake: Option<Outlet<()>>,
 }
 
 pub(crate) struct Hosted {
     namespace: NamespaceId,
     inbox: Rc<GraftInbox>,
-    view: RefCell<View>,
+    guest: Guest,
     owner: RefCell<Option<ViewKey>>,
     host: Cell<Option<Host>>,
     ownership: State<()>,
     registry: Weak<RefCell<Registry>>,
+}
+
+pub(crate) enum Guest {
+    View(Box<RefCell<View>>),
+    Process(Box<dyn ProcessGuest>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,9 +63,24 @@ pub(crate) enum TicketEnd {
     Foreign,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SessionSource {
+    View(ViewKey),
+    Process(NamespaceId),
+}
+
 pub(crate) struct SourcedSession {
-    pub source: ViewKey,
+    pub source: SessionSource,
     pub session: TextSession,
+}
+
+impl SourcedSession {
+    fn of_view(view: &View) -> Option<Self> {
+        Some(Self {
+            source: SessionSource::View(view.key().clone()),
+            session: view.text_session()?,
+        })
+    }
 }
 
 impl HostedViews {
@@ -66,26 +92,56 @@ impl HostedViews {
         &self,
         compose: impl FnMut(&mut Ui) + 'static,
     ) -> Result<HostedView, IdsExhausted> {
+        let platform = self.0.borrow().platform.clone();
+        let hosted = self.register(Guest::View(Box::new(RefCell::new(View::new(
+            platform, compose,
+        )))))?;
+        self.0.borrow_mut().fresh.push(Rc::downgrade(&hosted));
+        Ok(HostedView(hosted))
+    }
+
+    pub fn create_for_process(
+        &self,
+        guest: impl ProcessGuest + 'static,
+    ) -> Result<HostedView, IdsExhausted> {
+        let wake = self.0.borrow().wake.clone();
+        if let Some(wake) = wake {
+            guest.wake_on_arrival(wake);
+        }
+        Ok(HostedView(self.register(Guest::Process(Box::new(guest)))?))
+    }
+
+    fn register(&self, guest: Guest) -> Result<Rc<Hosted>, IdsExhausted> {
         let mut registry = self.0.borrow_mut();
         let namespace = registry.ids.next_id()?;
         let hosted = Rc::new(Hosted {
             namespace,
             inbox: Rc::default(),
-            view: RefCell::new(View::new(registry.platform.clone(), compose)),
+            guest,
             owner: RefCell::new(None),
             host: Cell::new(None),
             ownership: State::new(()),
             registry: Rc::downgrade(&self.0),
         });
         registry.live.extend([(namespace, Rc::downgrade(&hosted))]);
-        registry.fresh.push(Rc::downgrade(&hosted));
-        Ok(HostedView(hosted))
+        Ok(hosted)
+    }
+
+    pub(crate) fn wake_on_arrival(&self, wake: &Outlet<()>) {
+        self.0.borrow_mut().wake = Some(wake.clone());
+        for hosted in self.live() {
+            if let Guest::Process(guest) = &hosted.guest {
+                guest.wake_on_arrival(wake.clone());
+            }
+        }
     }
 
     pub(crate) fn provide_platform(&self, platform: &PlatformFacts) {
         self.0.borrow_mut().platform = platform.clone();
         for hosted in self.live() {
-            hosted.view.borrow().provide_platform(platform.clone());
+            if let Some(view) = hosted.view() {
+                view.borrow().provide_platform(platform.clone());
+            }
         }
     }
 
@@ -121,7 +177,10 @@ impl HostedViews {
             .filter_map(|namespace| self.guest_of(view, *namespace))
             .collect();
         while let Some(host) = hosts.pop() {
-            let host_view = host.view.borrow();
+            let Some(host_view) = host.view() else {
+                continue;
+            };
+            let host_view = host_view.borrow();
             for namespace in host_view.grafts() {
                 if grafted.contains(&namespace) {
                     continue;
@@ -146,14 +205,18 @@ impl HostedViews {
 
     pub(crate) fn needs_frame_in(&self, surface: SurfaceId) -> bool {
         (self.live().iter()).any(|hosted| {
-            self.surface_of(hosted) == Some(surface) && hosted.view.borrow().needs_visual_frame()
+            self.surface_of(hosted) == Some(surface)
+                && match &hosted.guest {
+                    Guest::View(view) => view.borrow().needs_visual_frame(),
+                    Guest::Process(guest) => guest.needs_frame(),
+                }
         })
     }
 
     pub(crate) fn next_deadline_in(&self, surface: SurfaceId) -> Option<Duration> {
         (self.live().iter())
             .filter(|hosted| self.surface_of(hosted) == Some(surface))
-            .filter_map(|hosted| hosted.view.borrow().next_deadline())
+            .filter_map(|hosted| hosted.view()?.borrow().next_deadline())
             .min()
     }
 
@@ -174,11 +237,11 @@ impl HostedViews {
     fn focused_guest(&self, view: &View) -> Option<Rc<Hosted>> {
         let mut focused = self.guest_of(view, view.focused_graft()?)?;
         loop {
-            let inner = {
-                let focused_view = focused.view.borrow();
+            let inner = focused.view().and_then(|focused_view| {
+                let focused_view = focused_view.borrow();
                 (focused_view.focused_graft())
                     .and_then(|namespace| self.guest_of(&focused_view, namespace))
-            };
+            });
             match inner {
                 Some(inner) => focused = inner,
                 None => return Some(focused),
@@ -187,35 +250,52 @@ impl HostedViews {
     }
 
     pub(crate) fn text_session(&self, view: &View) -> Option<SourcedSession> {
-        let sourced = |view: &View| {
-            Some(SourcedSession {
-                source: view.key().clone(),
-                session: view.text_session()?,
-            })
+        let Some(guest) = self.focused_guest(view) else {
+            return SourcedSession::of_view(view);
         };
-        match self.focused_guest(view) {
-            Some(guest) => sourced(&guest.view.borrow()),
-            None => sourced(view),
+        match &guest.guest {
+            Guest::View(view) => SourcedSession::of_view(&view.borrow()),
+            Guest::Process(process) => Some(SourcedSession {
+                source: SessionSource::Process(guest.namespace),
+                session: process.text_session()?,
+            }),
         }
     }
 
     pub(crate) fn apply_text(&self, view: &mut View, command: TextCommand) {
-        match self.focused_guest(view) {
-            Some(guest) => guest.view.borrow_mut().apply_text(command),
-            None => view.apply_text(command),
+        let Some(guest) = self.focused_guest(view) else {
+            view.apply_text(command);
+            return;
+        };
+        match &guest.guest {
+            Guest::View(view) => view.borrow_mut().apply_text(command),
+            Guest::Process(process) => process.apply_text(command),
         }
     }
 
     pub(crate) fn cursor(&self, view: &View) -> Cursor {
         match view.cursor() {
             ShownCursor::Own(cursor) => cursor,
-            ShownCursor::Grafted(namespace) => (self.guest_of(view, namespace))
-                .map_or_else(Cursor::default, |guest| self.cursor(&guest.view.borrow())),
+            ShownCursor::Grafted(namespace) => {
+                (self.guest_of(view, namespace)).map_or_else(Cursor::default, |guest| match &guest
+                    .guest
+                {
+                    Guest::View(view) => self.cursor(&view.borrow()),
+                    Guest::Process(process) => process.cursor(),
+                })
+            }
         }
     }
 
     pub(crate) fn deliver(&self, mut redeem: impl FnMut(SurfaceId, BubbleTicket) -> TicketEnd) {
         loop {
+            for hosted in self.live() {
+                if let Guest::Process(guest) = &hosted.guest {
+                    for ticket in guest.receive() {
+                        self.bubble(&hosted, ticket, &mut redeem);
+                    }
+                }
+            }
             let pending: Vec<Rc<Hosted>> = (self.live().into_iter())
                 .filter(|hosted| !hosted.inbox.is_empty())
                 .collect();
@@ -224,9 +304,14 @@ impl HostedViews {
             }
             for hosted in pending {
                 for delivery in hosted.inbox.take() {
-                    let ticket = hosted.view.borrow_mut().receive(delivery);
-                    if let Some(ticket) = ticket {
-                        self.bubble(&hosted, ticket, &mut redeem);
+                    match &hosted.guest {
+                        Guest::View(view) => {
+                            let ticket = view.borrow_mut().receive(delivery);
+                            if let Some(ticket) = ticket {
+                                self.bubble(&hosted, ticket, &mut redeem);
+                            }
+                        }
+                        Guest::Process(guest) => guest.deliver(delivery),
                     }
                 }
             }
@@ -242,14 +327,17 @@ impl HostedViews {
         let end = match hosted.host.get() {
             Some(Host::Surface(surface)) => redeem(surface, ticket),
             Some(Host::Hosted(namespace)) => match self.get(namespace) {
-                Some(host) => {
-                    let redeemed = host.view.borrow_mut().bubble_unhandled(ticket);
-                    match redeemed.map(InputOutcome::bubbling) {
-                        Ok(Some(further)) => return self.bubble(&host, further, redeem),
-                        Ok(None) => TicketEnd::Settled,
-                        Err(ForeignBubbleTicket) => TicketEnd::Foreign,
+                Some(host) => match host.view() {
+                    Some(host_view) => {
+                        let redeemed = host_view.borrow_mut().bubble_unhandled(ticket);
+                        match redeemed.map(InputOutcome::bubbling) {
+                            Ok(Some(further)) => return self.bubble(&host, further, redeem),
+                            Ok(None) => TicketEnd::Settled,
+                            Err(ForeignBubbleTicket) => TicketEnd::Foreign,
+                        }
                     }
-                }
+                    None => TicketEnd::HostGone,
+                },
                 None => TicketEnd::HostGone,
             },
             None => TicketEnd::HostGone,
@@ -286,8 +374,15 @@ impl Hosted {
         self.namespace
     }
 
-    pub(crate) fn view(&self) -> &RefCell<View> {
-        &self.view
+    pub(crate) fn view(&self) -> Option<&RefCell<View>> {
+        match &self.guest {
+            Guest::View(view) => Some(view),
+            Guest::Process(_) => None,
+        }
+    }
+
+    pub(crate) fn guest(&self) -> &Guest {
+        &self.guest
     }
 
     pub(crate) fn set_host(&self, host: Host) {

@@ -40,7 +40,7 @@ impl SurfaceRecords {
         if guests.is_empty() {
             return;
         }
-        let guest_views = guests.iter().map(|guest| guest.view().borrow());
+        let guest_views = (guests.iter()).filter_map(|guest| Some(guest.view()?.borrow()));
         let mut grafting: HashMap<ViewKey, BTreeSet<NamespaceId>> = (self.open_records())
             .map(|(_, record)| (record.view.key().clone(), record.view.grafts().collect()))
             .collect();

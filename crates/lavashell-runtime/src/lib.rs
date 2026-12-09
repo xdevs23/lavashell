@@ -73,7 +73,7 @@ mod window_requests;
 
 pub use app::{App, SetupError};
 pub use controls_actor::ControlsError;
-pub use hosted_views::{HostedView, HostedViews};
+pub use hosted_views::{HostedView, HostedViews, ProcessGuest};
 pub use lavashell_platform::{Capability, OutputId, WindowPlacement};
 pub use layers::Layer;
 pub use panels::{KeyboardPolicy, PanelOptions};

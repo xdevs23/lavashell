@@ -186,14 +186,18 @@ impl SurfaceRecords {
 
     pub(crate) fn provide_fresh_guest_locals(&self) {
         for fresh in self.hosted.take_fresh() {
-            self.locals.provide_all(&fresh.view().borrow());
+            if let Some(view) = fresh.view() {
+                self.locals.provide_all(&view.borrow());
+            }
         }
     }
 
     pub fn provide_reported_locals(&mut self) {
         self.provide_fresh_guest_locals();
         let guests = self.hosted.live();
-        let guest_views: Vec<_> = guests.iter().map(|guest| guest.view().borrow()).collect();
+        let guest_views: Vec<_> = (guests.iter())
+            .filter_map(|guest| Some(guest.view()?.borrow()))
+            .collect();
         let open = (self.records.values()).filter(|record| record.lifecycle.is_open());
         let views = (open.map(|record| &record.view)).chain(guest_views.iter().map(|view| &**view));
         self.locals.provide_changed(views);
