@@ -11,6 +11,7 @@ let
   artifactRecord = import ./cargo-artifact-record.nix { inherit pkgs; };
   portableCrates = [
     "lavashell-ids"
+    "lavashell-actor"
     "lavashell-enum-values"
     "lavashell-error-chain"
     "lavashell-effect-quality"

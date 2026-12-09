@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::{Closed, MergeEffect, mailbox};
+use crate::{Closed, Flow, MergeEffect, mailbox};
 use std::panic::resume_unwind;
 
 #[derive(Debug, thiserror::Error)]
@@ -22,6 +22,7 @@ struct Failed;
 enum Input {
     Value(u8),
     Fail,
+    Panic,
     Stop,
 }
 
@@ -48,6 +49,7 @@ impl Actor for Echo {
                 Ok(Flow::Continue)
             }
             Input::Fail => Err(Failed),
+            Input::Panic => resume_unwind(Box::new("the actor panics while it handles")),
             Input::Stop => Ok(Flow::Stop),
         }
     }
@@ -99,5 +101,18 @@ fn join_returns_the_failure_of_the_actor() -> TestResult {
     let actor = spawn("echo", inbox, move || Ok(Echo { seen }))?;
     sender.push(Input::Fail)?;
     assert!(matches!(actor.join(), Err(JoinError::Failed(Failed))));
+    Ok(())
+}
+
+#[test]
+fn join_returns_the_panic_of_an_actor_that_panics_while_it_handles() -> TestResult {
+    let (sender, inbox) = mailbox();
+    let (seen, values) = mpsc::channel();
+    let actor = spawn("echo", inbox, move || Ok(Echo { seen }))?;
+    sender.push(Input::Panic)?;
+    sender.push(Input::Value(1))?;
+    assert!(matches!(actor.join(), Err(JoinError::Panicked)));
+    assert_eq!(values.iter().collect::<Vec<_>>(), []);
+    assert_eq!(sender.push(Input::Value(2)), Err(Closed));
     Ok(())
 }

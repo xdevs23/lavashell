@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Actor, Flow, Merge, Receiver};
+use crate::thread_loop::ThreadLoop;
+use crate::{Actor, Merge, Receiver, spawn_on};
+use std::cell::Cell;
 use std::io;
+use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
@@ -10,14 +13,14 @@ pub fn spawn<A, F>(
     start: F,
 ) -> Result<Handle<A>, SpawnError<A::Error>>
 where
-    A: Actor,
+    A: Actor + 'static,
     <A::Input as Merge>::Key: Send,
     F: FnOnce() -> Result<A, A::Error> + Send + 'static,
 {
     let (started, start_outcome) = mpsc::sync_channel(1);
     let thread = (thread::Builder::new().name(name.to_owned()))
         .spawn(move || {
-            let mut actor = match start() {
+            let actor = match start() {
                 Ok(actor) => actor,
                 Err(error) => {
                     let _spawn_waits_for_the_outcome = started.send(Err(error));
@@ -25,7 +28,7 @@ where
                 }
             };
             let _spawn_waits_for_the_outcome = started.send(Ok(()));
-            run(&mut actor, &inbox)
+            run_on_this_thread(inbox, actor)
         })
         .map_err(SpawnError::Thread)?;
     match start_outcome.recv() {
@@ -35,15 +38,17 @@ where
     }
 }
 
-fn run<A: Actor>(actor: &mut A, inbox: &Receiver<A::Input>) -> Result<(), A::Error> {
-    while let Ok(inputs) = inbox.take() {
-        for input in inputs {
-            if actor.handle(input)? == Flow::Stop {
-                return Ok(());
-            }
-        }
-    }
-    Ok(())
+fn run_on_this_thread<A: Actor + 'static>(
+    inbox: Receiver<A::Input>,
+    actor: A,
+) -> Result<(), A::Error> {
+    let thread_loop = ThreadLoop::default();
+    let end = Rc::new(Cell::new(None));
+    let reported = Rc::clone(&end);
+    spawn_on(&thread_loop, inbox, actor, move |ended| {
+        reported.set(Some(ended));
+    });
+    thread_loop.run_until(&end)
 }
 
 pub struct Handle<A: Actor> {

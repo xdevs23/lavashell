@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::lock::{LockPoisoned, lock_unpoisoned, wait_unpoisoned};
+#[cfg(unix)]
+mod blocking;
+
+use crate::lock::{LockPoisoned, lock_unpoisoned};
 use crate::pending::{Fence, Pending};
 use crate::{Activity, Merge};
+use lavashell_ids::UniqueId;
 use std::mem;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
@@ -16,6 +20,8 @@ pub(crate) fn mailbox_followed_by<T: Merge>(
     let shared = Arc::new(Shared {
         state: Mutex::new(State {
             waiting: Pending::new(Fence::EveryKey),
+            held: Pending::new(Fence::EveryKey),
+            holding: Vec::new(),
             senders: 1,
             receiving: true,
             closed_intake: false,
@@ -27,12 +33,14 @@ pub(crate) fn mailbox_followed_by<T: Merge>(
     });
     let sender = Sender {
         shared: Arc::clone(&shared),
+        id: UniqueId::new(),
     };
     (sender, Receiver { shared })
 }
 
 pub struct Sender<T: Merge> {
     shared: Arc<Shared<T>>,
+    id: UniqueId,
 }
 
 pub struct Receiver<T: Merge> {
@@ -45,6 +53,12 @@ pub struct Waker<T: Merge> {
 
 pub struct Intake<T: Merge> {
     shared: Arc<Shared<T>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offered {
+    Arrived,
+    Held,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -65,6 +79,8 @@ struct Shared<T: Merge> {
 
 struct State<T: Merge> {
     waiting: Pending<T>,
+    held: Pending<T>,
+    holding: Vec<UniqueId>,
     senders: usize,
     receiving: bool,
     closed_intake: bool,
@@ -73,8 +89,26 @@ struct State<T: Merge> {
 }
 
 impl<T: Merge> State<T> {
-    fn awaits_items(&self) -> bool {
-        self.waiting.is_empty() && self.senders > 0
+    fn senders_gone(&self) -> bool {
+        self.senders == 0 && self.held.is_empty()
+    }
+
+    fn holds(&self, sender: &UniqueId) -> bool {
+        self.holding.contains(sender)
+    }
+
+    fn hold(&mut self, sender: &UniqueId, item: T) {
+        self.held.push(item);
+        if !self.holds(sender) {
+            self.holding.push(sender.clone());
+        }
+    }
+
+    fn release_held(&mut self) {
+        self.holding.clear();
+        for item in self.held.take() {
+            self.waiting.push(item);
+        }
     }
 
     fn rest_if_empty(&mut self) {
@@ -94,25 +128,19 @@ impl<T: Merge> State<T> {
 }
 
 impl<T: Merge> Sender<T> {
-    pub fn push(&self, item: T) -> Result<(), Closed> {
-        let waits = !item.passes_closed_intake();
-        let mut state = wait_unpoisoned(&self.shared.opened, self.shared.lock()?, |state| {
-            state.receiving && state.closed_intake && waits
-        })?;
+    pub fn offer(&self, item: T) -> Result<Offered, Closed> {
+        let mut state = self.shared.lock()?;
         if !state.receiving {
             return Err(Closed);
         }
+        if state.holds(&self.id) || (state.closed_intake && !item.passes_closed_intake()) {
+            state.hold(&self.id, item);
+            return Ok(Offered::Held);
+        }
         let was_empty = state.waiting.is_empty();
         state.waiting.push(item);
-        let wake = state.work().filter(|_| was_empty);
-        drop(state);
-        if was_empty {
-            self.shared.arrived.notify_one();
-        }
-        if let Some(wake) = wake {
-            wake();
-        }
-        Ok(())
+        self.shared.announce_arrival(state, was_empty);
+        Ok(Offered::Arrived)
     }
 }
 
@@ -122,6 +150,7 @@ impl<T: Merge> Clone for Sender<T> {
             self.shared.update(|state| state.senders += 1);
         Self {
             shared: Arc::clone(&self.shared),
+            id: UniqueId::new(),
         }
     }
 }
@@ -132,7 +161,7 @@ impl<T: Merge> Drop for Sender<T> {
             return;
         };
         state.senders -= 1;
-        let wake = (state.senders == 0).then(|| state.wake.clone()).flatten();
+        let wake = state.senders_gone().then(|| state.wake.clone()).flatten();
         drop(state);
         self.shared.arrived.notify_one();
         if let Some(wake) = wake {
@@ -142,14 +171,6 @@ impl<T: Merge> Drop for Sender<T> {
 }
 
 impl<T: Merge> Receiver<T> {
-    pub fn take(&self) -> Result<Vec<T>, Closed> {
-        let mut state = self.shared.lock()?;
-        state.rest_if_empty();
-        let awaits_items = |state: &mut State<T>| state.awaits_items();
-        let state = wait_unpoisoned(&self.shared.arrived, state, awaits_items)?;
-        take_waiting(state)
-    }
-
     pub fn take_arrived(&self) -> Result<Vec<T>, Closed> {
         take_waiting(self.shared.lock()?)
     }
@@ -185,8 +206,9 @@ impl<T: Merge> Drop for Receiver<T> {
     fn drop(&mut self) {
         let abandoned = self.shared.update(|state| {
             state.receiving = false;
-            state.activity = None;
-            state.waiting.take()
+            state.holding.clear();
+            let items = (state.waiting.take(), state.held.take());
+            (items, state.activity.take(), state.wake.take())
         });
         self.shared.opened.notify_all();
         drop(abandoned);
@@ -216,15 +238,18 @@ impl<T: Merge> Intake<T> {
         let Ok(mut state) = self.shared.lock() else {
             return;
         };
-        if mem::replace(&mut state.closed_intake, false) {
-            drop(state);
-            self.shared.opened.notify_all();
+        if !mem::replace(&mut state.closed_intake, false) || state.held.is_empty() {
+            return;
         }
+        let was_empty = state.waiting.is_empty();
+        state.release_held();
+        self.shared.announce_arrival(state, was_empty);
+        self.shared.opened.notify_all();
     }
 }
 
 fn take_waiting<T: Merge>(mut state: MutexGuard<'_, State<T>>) -> Result<Vec<T>, Closed> {
-    if state.waiting.is_empty() && state.senders == 0 {
+    if state.waiting.is_empty() && state.senders_gone() {
         return Err(Closed);
     }
     Ok(state.waiting.take())
@@ -238,6 +263,17 @@ impl<T: Merge> Shared<T> {
     fn update<R>(&self, change: impl FnOnce(&mut State<T>) -> R) -> Result<R, Closed> {
         let mut state = self.lock()?;
         Ok(change(&mut state))
+    }
+
+    fn announce_arrival(&self, mut state: MutexGuard<'_, State<T>>, was_empty: bool) {
+        let wake = state.work().filter(|_| was_empty);
+        drop(state);
+        if was_empty {
+            self.arrived.notify_one();
+        }
+        if let Some(wake) = wake {
+            wake();
+        }
     }
 }
 

@@ -2,7 +2,9 @@
 #![forbid(unsafe_code)]
 
 mod actor;
+mod actor_turns;
 mod clock;
+mod event_loop;
 mod frame_batcher;
 mod latest;
 mod lock;
@@ -10,18 +12,34 @@ mod mailbox;
 mod merge;
 mod outlet;
 mod pending;
+#[cfg(unix)]
 mod spawn;
 mod stepped_clock;
+#[cfg(unix)]
+mod system_clock;
 #[cfg(test)]
 mod test_items;
+#[cfg(test)]
+mod test_loop;
+#[cfg(unix)]
+mod thread_loop;
+#[cfg(unix)]
+mod turn_table;
 
 pub use actor::{Actor, Flow};
-pub use clock::{Activity, Clock, SystemClock, Timeout, Waiter, mailbox_on};
+pub use actor_turns::spawn_on;
+pub use clock::{Activity, Clock, Timeout, Waiter, mailbox_on};
+pub use event_loop::EventLoop;
 pub use frame_batcher::{Frame, FrameBatcher};
 pub use latest::{Latest, Publication};
-pub use lock::{LockPoisoned, lock_ignoring_poison, lock_unpoisoned, wait_unpoisoned};
-pub use mailbox::{Closed, Intake, Receiver, Sender, Waker, mailbox};
+pub use lock::{LockPoisoned, lock_ignoring_poison, lock_unpoisoned};
+#[cfg(unix)]
+pub use lock::{wait_ignoring_poison, wait_unpoisoned};
+pub use mailbox::{Closed, Intake, Offered, Receiver, Sender, Waker, mailbox};
 pub use merge::{Merge, MergeEffect};
 pub use outlet::Outlet;
+#[cfg(unix)]
 pub use spawn::{Handle, JoinError, SpawnError, spawn};
 pub use stepped_clock::SteppedClock;
+#[cfg(unix)]
+pub use system_clock::SystemClock;
