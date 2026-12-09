@@ -3,27 +3,27 @@
 use lavashell_actor::{Closed, Merge, Receiver, Sender, mailbox};
 use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
 use rustix::io::{Errno, retry_on_intr};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::Arc;
 
 pub(crate) type WorkerEnded = Arc<dyn Fn() + Send + Sync>;
 
-pub(crate) struct Arrivals<T: Merge> {
+pub struct Arrivals<T: Merge> {
     event: Arc<OwnedFd>,
     arrived: Receiver<T>,
 }
 
-pub(crate) struct Arrived<T> {
-    pub(crate) items: Vec<T>,
-    pub(crate) senders: Senders,
+pub struct Arrived<T> {
+    pub items: Vec<T>,
+    pub senders: Senders,
 }
 
-pub(crate) enum Senders {
+pub enum Senders {
     Remain,
     Gone,
 }
 
-pub(crate) fn polled_mailbox<T: Merge>() -> Result<(Sender<T>, Arrivals<T>), Errno> {
+pub fn polled_mailbox<T: Merge>() -> Result<(Sender<T>, Arrivals<T>), Errno> {
     let event = Arc::new(eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?);
     let (sender, arrived) = mailbox();
     let signalled = Arc::clone(&event);
@@ -55,7 +55,7 @@ impl<T: Merge> Arrivals<T> {
         PollFd::new(&*self.event, PollFlags::IN)
     }
 
-    pub(crate) fn take(&self) -> Result<Arrived<T>, Errno> {
+    pub fn take(&self) -> Result<Arrived<T>, Errno> {
         let mut counter = 0_u64.to_ne_bytes();
         match rustix::io::read(&*self.event, &mut counter) {
             Ok(_) | Err(Errno::AGAIN) => {}
@@ -73,6 +73,12 @@ impl<T: Merge> Arrivals<T> {
             };
             return Ok(Arrived { items, senders });
         }
+    }
+}
+
+impl<T: Merge> AsFd for Arrivals<T> {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.event.as_fd()
     }
 }
 

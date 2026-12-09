@@ -39,6 +39,7 @@ pub use display_frame_requests::{
 };
 pub use error::Error;
 pub use gestures::GestureReading;
+pub use host::arrivals::{Arrivals, Arrived, Senders, polled_mailbox};
 pub use host::{
     AospBackend, AospError, AospHost, AospHostError, AospLinks, DisplayFrameDelivery,
     FrameTimeline, HostLink, HostScreen, PipeError, RunEnded, WatchError, aosp_backend,
