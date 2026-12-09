@@ -12,10 +12,8 @@ use lavashell_platform::{
     TouchFrame, TouchMotion,
 };
 
-mod serials;
 mod touch_seats;
 
-pub(crate) use serials::InputSerials;
 pub(crate) use touch_seats::TouchSeats;
 
 pub(crate) fn mouse_on(output: OutputId) -> PointerDevice {

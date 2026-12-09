@@ -2,13 +2,13 @@
 #![forbid(unsafe_code)]
 use super::AospReports;
 use super::surface_followers::{ShownChange, SurfaceFollower};
-use crate::input::{InputSerials, keyboard_on};
+use crate::input::keyboard_on;
 use crate::key_input::KeyInput;
 use crate::native_api::NativeApi;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::InputModifiers;
 use lavashell_ids::IdsExhausted;
-use lavashell_platform::{DeviceEvent, KeyboardDevice, OutputId};
+use lavashell_platform::{DeviceEvent, InputSerials, KeyboardDevice, OutputId};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReportedFocus {

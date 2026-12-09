@@ -6,6 +6,10 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::ui::{InputModifiers, PointerButton, PointerKind, TouchId};
 use lavashell_core::view::{Cursor, InputTime, TouchSample};
 
+mod serials;
+
+pub use serials::InputSerials;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PointerDevice(pub u64);
 

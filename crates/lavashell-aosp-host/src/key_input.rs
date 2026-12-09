@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
-use crate::input::InputSerials;
 use lavashell_core::keyboard::KeyStroke;
 use lavashell_core::ui::InputModifiers;
 use lavashell_ids::IdsExhausted;
-use lavashell_platform::KeyAction;
+use lavashell_platform::{InputSerials, KeyAction};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyInput {

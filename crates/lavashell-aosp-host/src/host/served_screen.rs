@@ -7,7 +7,7 @@ use super::surface_followers::{ShownChange, SurfaceFollower, SurfaceFollowers};
 use super::surface_in_window::SurfaceInWindow;
 use super::window_timing::ScreenTiming;
 use super::{AospError, AospReports};
-use crate::input::{InputSerials, MotionEvent, MotionTranslator, ShownSurface};
+use crate::input::{MotionEvent, MotionTranslator, ShownSurface};
 use crate::key_input::KeyInput;
 use crate::layout_size::LayoutSize;
 use crate::native_api::NativeApi;
@@ -23,8 +23,8 @@ use lavashell_core::prelude::{PixelSize, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::window::{Edges, WindowState};
 use lavashell_platform::{
-    AccessibilityRequest, CreateRefusal, InputSerial, OutputEvent, OutputId, PlatformEvent,
-    PointerDevice, Role, SurfaceAttachment, SurfaceEvent, SurfaceSpec, TimingEvent,
+    AccessibilityRequest, CreateRefusal, InputSerial, InputSerials, OutputEvent, OutputId,
+    PlatformEvent, PointerDevice, Role, SurfaceAttachment, SurfaceEvent, SurfaceSpec, TimingEvent,
 };
 use std::collections::BTreeSet;
 use std::sync::mpsc;

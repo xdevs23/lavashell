@@ -19,6 +19,7 @@ lavashell-core.workspace = true
 lavashell-draw.workspace = true
 lavashell-enum-values.workspace = true
 lavashell-error-chain.workspace = true
+lavashell-ids.workspace = true
 lavashell-platform-native-window.workspace = true
 lavashell-renderer.workspace = true
 lavashell-store.workspace = true
@@ -26,6 +27,5 @@ raw-window-handle.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-lavashell-ids.workspace = true
 lavashell-test-fixtures.workspace = true
 tempfile.workspace = true

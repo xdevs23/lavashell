@@ -33,7 +33,7 @@ pub use watches::WatchError;
 
 use crate::display_frame_requests::DisplayFrameRequests;
 use crate::drawn_families::DrawnFamilies;
-use crate::input::{InputSerials, MotionEvent, TouchSeats};
+use crate::input::{MotionEvent, TouchSeats};
 use crate::key_input::KeyInput;
 use crate::native_api::NativeApi;
 use crate::native_window::{NativeWindow, Presentation};
@@ -50,7 +50,8 @@ use lavashell_core::platform::AnimationSpeed;
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw_fonts::FontSource;
 use lavashell_platform::{
-    Capability, InputRequest, OutputId, PlatformLinks, PlatformRequest, Reports, StreamTask,
+    Capability, InputRequest, InputSerials, OutputId, PlatformLinks, PlatformRequest, Reports,
+    StreamTask,
 };
 use lavashell_renderer::Painter;
 use lavashell_renderer_vulkan::VulkanBackend;
