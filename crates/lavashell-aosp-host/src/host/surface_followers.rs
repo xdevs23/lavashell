@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 use super::AospReports;
+use super::edited_field::EditedField;
 use super::screen_keyboard::ScreenKeyboard;
 use crate::native_api::NativeApi;
 use lavashell_core::surface::SurfaceId;
@@ -19,12 +20,14 @@ pub(super) trait SurfaceFollower {
 
 pub(super) struct SurfaceFollowers {
     pub(super) keyboard: ScreenKeyboard,
+    pub(super) field: EditedField,
 }
 
 impl SurfaceFollowers {
     pub(super) fn new(output: OutputId) -> Self {
         Self {
             keyboard: ScreenKeyboard::new(output),
+            field: EditedField::default(),
         }
     }
 }
@@ -32,5 +35,6 @@ impl SurfaceFollowers {
 impl SurfaceFollower for SurfaceFollowers {
     fn follow<P: NativeApi>(&mut self, change: ShownChange, reports: &AospReports<P>) {
         self.keyboard.follow(change, reports);
+        self.field.follow(change, reports);
     }
 }

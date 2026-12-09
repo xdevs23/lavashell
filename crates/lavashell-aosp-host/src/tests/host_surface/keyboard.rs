@@ -2,12 +2,12 @@
 use super::{
     Host, HostMessage, KeptReports, MAIN_SCREEN, SIDE, ScreenMessage, Sent, TestError,
     configuration, create, display, displayed, first_surface, host_with, reports_sent_to,
-    second_surface, shown, window,
+    second_surface, shown, take_until, window,
 };
 use crate::host::AospError;
 use crate::key_input::{KeyInput, KeyPhase};
 use crate::tests::simulated::DisplaySurface;
-use lavashell_actor::{Receiver, mailbox};
+use lavashell_actor::mailbox;
 use lavashell_core::keyboard::{Key, KeyStroke};
 use lavashell_core::platform::ColorScheme;
 use lavashell_core::prelude::Density;
@@ -350,14 +350,6 @@ fn a_removed_screen_removes_its_keyboard_only_once_the_keyboard_was_reported()
     ];
     assert_eq!(host.sent()?, removal);
     Ok(())
-}
-
-fn take_until(sent: &Receiver<Sent>, last: &Sent) -> Result<Vec<Sent>, TestError> {
-    let mut taken = Vec::new();
-    while !taken.contains(last) {
-        taken.extend(sent.take()?);
-    }
-    Ok(taken)
 }
 
 fn is_keyboard_event(sent: &Sent) -> bool {

@@ -27,7 +27,9 @@ mod settings;
 mod streams;
 mod surface_stream;
 mod system_colors;
+mod text_input;
 mod theme_fonts;
+mod window_rect;
 
 pub use animator_scale::{AnimatorScaleReading, UnusableDurationScale};
 pub use buffer_sizes::{BufferSizes, BufferSizesError};
@@ -66,10 +68,16 @@ pub use settings::{ConfigurationReading, HostConfiguration};
 pub use streams::AospStreams;
 pub use surface_stream::{StreamFormat, SurfaceStream};
 pub use system_colors::SystemColorsReading;
+pub use text_input::{
+    AnchoredSelection, ComposingText, CursorAnchor, CursorUpdates, EditedText, EditorAction,
+    EditorSettings, ImeEdit, InitialText, InputClass, InputConnectionId, InputFlag, InputFlags,
+    InputMethodControl, NumberFlag, NumberFlags, NumberVariation, TextSlice, TextVariation,
+};
 pub use theme_fonts::{
     AppearanceFont, DrawnFamily, DrawnStyle, ProbeStyle, TextAppearance, ThemeFontProbe,
     ThemedFamilies, ThemedFamily, ThemedFont, face_file, read_themed_families,
 };
+pub use window_rect::WindowRect;
 
 #[cfg(test)]
 mod tests;

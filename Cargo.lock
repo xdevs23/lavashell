@@ -2931,6 +2931,7 @@ dependencies = [
  "lavashell-core",
  "lavashell-draw",
  "lavashell-draw-fonts",
+ "lavashell-enum-values",
  "lavashell-error-chain",
  "lavashell-ids",
  "lavashell-platform",

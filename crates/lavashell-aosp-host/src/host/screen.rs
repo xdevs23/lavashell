@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::edited_field::FieldMessage;
 use super::host_window::HostWindow;
 use super::shown_pointer_icon::PointerIconListener;
 use super::{AospHost, HostMessage};
@@ -22,6 +23,7 @@ pub(crate) enum ScreenMessage<P: NativeApi> {
     LayoutSize(Option<LayoutSize>),
     PointerIconListener(PointerIconListener),
     InputFocus(bool),
+    Field(FieldMessage),
 }
 
 pub struct HostScreen<P: NativeApi> {
@@ -102,7 +104,7 @@ impl<P: NativeApi> HostScreen<P> {
         self.send(ScreenMessage::InputFocus(focused));
     }
 
-    fn send(&self, message: ScreenMessage<P>) {
+    pub(super) fn send(&self, message: ScreenMessage<P>) {
         self.host.send(HostMessage::Screen(self.output, message));
     }
 }

@@ -62,6 +62,7 @@ mod layout_size;
 mod presentation_timing;
 mod screens;
 mod scroll_wheel;
+mod text_input;
 mod watches;
 
 const MAIN_SCREEN: OutputId = OutputId(0);
@@ -312,6 +313,14 @@ impl Host {
         drop(self);
         waiter.recv().is_ok()
     }
+}
+
+fn take_until(sent: &Receiver<Sent>, last: &Sent) -> Result<Vec<Sent>, TestError> {
+    let mut taken = Vec::new();
+    while !taken.contains(last) {
+        taken.extend(sent.take()?);
+    }
+    Ok(taken)
 }
 
 fn create(surface: SurfaceId) -> SurfaceRequest {

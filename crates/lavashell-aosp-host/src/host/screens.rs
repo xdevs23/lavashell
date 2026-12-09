@@ -11,6 +11,7 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::Cursor;
 use lavashell_platform::{
     CreateRefusal, OutputId, PlatformEvent, PointerDevice, SurfaceRequest, SurfaceSpec,
+    TextInputRequest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc;
@@ -107,6 +108,18 @@ impl<P: NativeApi> Screens<P> {
     ) -> Result<(), AospError> {
         if let Addressed::Open(screen) = self.find_addressed(surface)? {
             screen.report_frame_demand(demand);
+        }
+        Ok(())
+    }
+
+    pub(super) fn change_text_session(
+        &mut self,
+        request: TextInputRequest,
+        reports: &AospReports<P>,
+    ) -> Result<(), AospError> {
+        let TextInputRequest { surface, session } = request;
+        if let Addressed::Open(screen) = self.find_addressed(surface)? {
+            screen.change_text_session(surface, session, reports);
         }
         Ok(())
     }

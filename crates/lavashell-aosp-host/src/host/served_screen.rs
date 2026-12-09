@@ -17,6 +17,7 @@ use crate::pointer_icon::SystemPointerIcon;
 use crate::scroll_factors::ScrollFactors;
 use lavashell_core::FlagSet;
 use lavashell_core::frame::FrameDemand;
+use lavashell_core::input_method::TextSession;
 use lavashell_core::output::MonitorInfo;
 use lavashell_core::prelude::{PixelSize, Size};
 use lavashell_core::surface::SurfaceId;
@@ -163,6 +164,11 @@ impl<P: NativeApi> ServedScreen<P> {
             ScreenMessage::InputFocus(focused) => {
                 let shown = self.surface.shown().map(SurfaceInWindow::id);
                 (self.followers.keyboard).change_input_focus(focused, shown, reports);
+                Ok(())
+            }
+            ScreenMessage::Field(message) => {
+                let shown = self.input_target();
+                self.followers.field.handle(message, shown, reports);
                 Ok(())
             }
         }
@@ -330,6 +336,16 @@ impl<P: NativeApi> ServedScreen<P> {
         (self.followers.keyboard)
             .report_key(input, serials, reports)
             .map_err(AospError::NumberInputSerial)
+    }
+
+    pub(super) fn change_text_session(
+        &mut self,
+        surface: SurfaceId,
+        session: Option<TextSession>,
+        reports: &AospReports<P>,
+    ) {
+        let shown = self.input_target();
+        (self.followers.field).change_session(surface, session, shown, reports);
     }
 
     pub(super) fn show_pointer_icon(&mut self, icon: SystemPointerIcon) {

@@ -3,6 +3,7 @@ pub(crate) mod added_screens;
 pub(crate) mod arrivals;
 mod clipboard;
 mod display_frame_delivery;
+pub(crate) mod edited_field;
 mod error;
 mod frame_times;
 pub(crate) mod host_window;
@@ -315,6 +316,9 @@ impl<P: NativeApi> HostState<P> {
                 self.screens.report_frame_demand(surface, demand)
             }
             PlatformRequest::Clipboard(request) => Ok(self.clipboard.execute(request, reports)?),
+            PlatformRequest::TextInput(request) => {
+                self.screens.change_text_session(request, reports)
+            }
             unsupported => Err(AospError::Unsupported(Box::new(unsupported))),
         }
     }

@@ -2,10 +2,11 @@
 use super::simulated::Error;
 use crate::BufferSizesError;
 use crate::host::pipes::{DrainError, PipeError};
-use crate::host::{AospError, AospHostError};
+use crate::host::{AospError, AospHostError, RunEnded};
 use crate::native_window::WindowSizeStatus;
 use lavashell_actor::Closed;
 use lavashell_core::frame::FrameIntervalIsZero;
+use lavashell_core::input_method::{OffBoundary, PreeditError};
 use lavashell_core::platform::ScrollPhysicsError;
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::ApplyError;
@@ -111,4 +112,18 @@ pub(crate) enum TestError {
     SetPipeBlocking(#[source] rustix::io::Errno),
     #[error("the host reported unexpected clipboard events: {0:?}")]
     Unexpected(Vec<ClipboardEvent>),
+    #[error("the field of a test has no text session with surrounding text")]
+    NoSurroundingText,
+    #[error("the edited text in the test does not have offsets in code units")]
+    NoEditedText,
+    #[error("the host does not describe an editor for the input method in the test")]
+    NoEditorSettings,
+    #[error("a preedit of a test is not valid")]
+    Preedit(#[from] PreeditError),
+    #[error("the surrounding text in the test has a cursor inside a character")]
+    OffBoundary(#[from] OffBoundary),
+    #[error("the test run ended before the host sent an answer")]
+    RunEnded(#[from] RunEnded),
+    #[error("the host did not send an answer to a question about the edited field")]
+    Unanswered(#[source] RecvError),
 }

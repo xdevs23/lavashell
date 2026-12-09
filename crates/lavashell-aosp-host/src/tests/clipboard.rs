@@ -22,7 +22,6 @@ use lavashell_platform::{
 };
 use lavashell_test_fixtures::system_palettes;
 use rustix::fs::OFlags;
-use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::OwnedFd;
@@ -311,10 +310,7 @@ fn started(event: ClipboardEvent) -> Result<OwnedFd, TestError> {
 
 #[test]
 fn the_host_offers_the_clipboard_capability() {
-    assert_eq!(
-        HostLink::capabilities(),
-        BTreeSet::from([Capability::Clipboard])
-    );
+    assert!(HostLink::capabilities().contains(&Capability::Clipboard));
 }
 
 #[test]
