@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::Flow;
+use super::scene_intake::{SceneIntake, SceneStep};
+use crate::host::GuestDetached;
+use crate::host::arrival::Arrival;
+use lavashell_hosting_protocol::{
+    GuestMessage, GuestRead, GuestToHost, HostMessage, HostToGuest, ListRead, Present,
+    RecolorSurface, SendProgress, SocketReader, SocketWriter, SurfaceAnswer, SurfaceOutcome,
+    SurfaceRefusal,
+};
+
+pub(super) struct Session {
+    reader: SocketReader<GuestToHost>,
+    writer: SocketWriter<HostToGuest>,
+    sending: SendProgress,
+    scene: SceneIntake,
+}
+
+impl Session {
+    pub(super) fn begin(
+        reader: SocketReader<GuestToHost>,
+        writer: SocketWriter<HostToGuest>,
+        sending: SendProgress,
+        queued: &[HostMessage],
+    ) -> Result<Self, GuestDetached> {
+        let mut session = Self {
+            reader,
+            writer,
+            sending,
+            scene: SceneIntake::default(),
+        };
+        session.write(&HostMessage::Pull(SceneIntake::pull_whole_revisions()))?;
+        queued
+            .iter()
+            .try_for_each(|message| session.write(message))?;
+        Ok(session)
+    }
+
+    pub(super) fn sending(&self) -> SendProgress {
+        self.sending
+    }
+
+    pub(super) fn write(&mut self, message: &HostMessage) -> Result<(), GuestDetached> {
+        self.sending = (self.writer)
+            .write_message(message, &[])
+            .map_err(GuestDetached::Write)?;
+        Ok(())
+    }
+
+    pub(super) fn send(&mut self) -> Result<(), GuestDetached> {
+        self.sending = self.writer.send().map_err(GuestDetached::Write)?;
+        Ok(())
+    }
+
+    pub(super) fn read(
+        &mut self,
+        mut arrive: impl FnMut(Arrival) -> Flow,
+    ) -> Result<Flow, GuestDetached> {
+        loop {
+            let attached = match self.reader.read() {
+                Ok(Some(attached)) => attached,
+                Ok(None) => return Err(GuestDetached::Ended),
+                Err(error) if error.waits_for_input() => return Ok(Flow::Serving),
+                Err(error) => return Err(GuestDetached::Read(error)),
+            };
+            drop(attached.attachments);
+            if let Some(arrival) = self.take(attached.read)?
+                && arrive(arrival) == Flow::Stopped
+            {
+                return Ok(Flow::Stopped);
+            }
+        }
+    }
+
+    fn take(&mut self, read: GuestRead) -> Result<Option<Arrival>, GuestDetached> {
+        match read {
+            GuestRead::Message(message) => self.take_message(message),
+            GuestRead::Scene(read) => Ok(match self.scene.take(read)? {
+                SceneStep::Staged => None,
+                SceneStep::Arrived(scene) => Some(Arrival::Scene(scene)),
+            }),
+            GuestRead::Accessibility(read) => {
+                if let ListRead::Opened(head) = read {
+                    log::debug!(
+                        "the host ignores accessibility revision {:?} sent by the guest",
+                        head.revision
+                    );
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    fn take_message(&mut self, message: GuestMessage) -> Result<Option<Arrival>, GuestDetached> {
+        match message {
+            GuestMessage::InputVerdict(verdict) => Ok(Some(Arrival::Verdict(verdict))),
+            GuestMessage::Cursor(cursor) => Ok(Some(Arrival::Cursor(cursor))),
+            GuestMessage::TextSession(session) => Ok(Some(Arrival::TextSession(session))),
+            GuestMessage::RequestSurface(request) => {
+                self.write(&HostMessage::Surface(SurfaceAnswer {
+                    surface: request.surface,
+                    outcome: SurfaceOutcome::Refused(SurfaceRefusal::UnsupportedFormat),
+                }))?;
+                Ok(None)
+            }
+            GuestMessage::Present(Present { surface, .. })
+            | GuestMessage::RecolorSurface(RecolorSurface { surface, .. })
+            | GuestMessage::DestroySurface(surface) => Err(GuestDetached::UnknownSurface(surface)),
+            GuestMessage::Device(_)
+            | GuestMessage::SetRefresh(_)
+            | GuestMessage::Focus(_)
+            | GuestMessage::PreferredSize(_) => {
+                log::debug!("the host ignores {message:?} sent by the guest");
+                Ok(None)
+            }
+        }
+    }
+}

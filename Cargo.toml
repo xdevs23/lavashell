@@ -43,6 +43,7 @@ members = [
     "crates/lavashell-thread-cpu-clock",
     "crates/lavashell-store",
     "crates/lavashell-hosting-protocol",
+    "crates/lavashell-hosting",
     "crates/lavashell-desktop",
     "crates/lavashell-desktop-portal",
     "crates/lavashell-desktop-settings",
@@ -157,6 +158,7 @@ lavashell-ids = { path = "crates/lavashell-ids" }
 lavashell-thread-cpu-clock = { path = "crates/lavashell-thread-cpu-clock" }
 lavashell-store = { path = "crates/lavashell-store" }
 lavashell-hosting-protocol = { path = "crates/lavashell-hosting-protocol" }
+lavashell-hosting = { path = "crates/lavashell-hosting" }
 lavashell-desktop = { path = "crates/lavashell-desktop" }
 lavashell-desktop-portal = { path = "crates/lavashell-desktop-portal" }
 lavashell-desktop-settings = { path = "crates/lavashell-desktop-settings" }
