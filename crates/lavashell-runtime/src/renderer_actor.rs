@@ -2,12 +2,12 @@
 mod device_replacements;
 
 use crate::backdrop_blurs::BackdropBlurs;
-use crate::failures::log_failure_to_stop;
+use crate::stoppable_actor::{StoppableActor, log_ended_before_stop_request};
 use crate::surface_slots::BuiltSurface;
 use device_replacements::{DeviceNotReplaceable, DeviceReplacements};
 use lavashell_actor::{
-    Actor, Clock, Closed, Flow, Handle, JoinError, Merge, MergeEffect, Outlet, Sender, SpawnError,
-    mailbox_on, spawn,
+    Actor, ActorHome, Clock, Closed, Flow, JoinAttempt, JoinError, Merge, MergeEffect, Outlet,
+    Sender, SpawnError, Spawned, mailbox_on,
 };
 use lavashell_core::frame::{FrameTime, ThreadCpuClockError, ThreadCpuStamp};
 use lavashell_core::geometry::ScaledViewport;
@@ -19,7 +19,7 @@ use lavashell_platform::{
     RendererSetup, RendererStart, StreamTask, SurfaceAttachment, SurfaceContents, SurfaceControl,
     SurfaceRenderer,
 };
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::time::Duration;
 use std::{fmt, mem};
 
@@ -186,16 +186,8 @@ where
     C: SurfaceControl,
     B: RendererBackend<C>,
 {
-    running: Option<Running<C, B>>,
-}
-
-struct Running<C, B>
-where
-    C: SurfaceControl,
-    B: RendererBackend<C>,
-{
-    inbox: Sender<RendererInput<C, B>>,
-    actor: Handle<RendererActor<C, B>>,
+    inbox: Option<Sender<RendererInput<C, B>>>,
+    actor: Spawned<RendererActor<C, B>>,
 }
 
 impl<C, B> Renderer<C, B>
@@ -204,17 +196,16 @@ where
     B: RendererBackend<C>,
 {
     pub fn start(
+        home: &ActorHome,
         backend: B,
         setup: RendererSetup,
         clock: Arc<dyn Clock>,
         observer: RendererObserver,
     ) -> Result<Self, SpawnError<RendererError<C, B>>> {
         let (inbox, receiver) = mailbox_on(clock.as_ref());
-        let (started, started_backend) = mpsc::sync_channel(1);
-        let actor = spawn("renderer", receiver, move || {
+        let actor = home.spawn("renderer", receiver, move || {
             let state =
                 (backend.start(&setup, RendererStart::Initial)).map_err(RendererError::Start)?;
-            let _spawner_may_have_left = started.send(());
             Ok(RendererActor {
                 backend,
                 setup,
@@ -225,11 +216,9 @@ where
                 observer,
             })
         })?;
-        started_backend
-            .recv()
-            .map_err(|mpsc::RecvError| SpawnError::Panicked)?;
         Ok(Self {
-            running: Some(Running { inbox, actor }),
+            inbox: Some(inbox),
+            actor,
         })
     }
 
@@ -247,22 +236,42 @@ where
         &self,
         convert: fn(U) -> RendererInput<C, B>,
     ) -> Result<Outlet<U>, RendererStopped> {
-        let running = self.running.as_ref().ok_or(RendererStopped)?;
-        Ok(running.inbox.outlet(convert))
+        let inbox = self.inbox.as_ref().ok_or(RendererStopped)?;
+        Ok(inbox.outlet(convert))
     }
 
     pub fn send(&self, input: RendererInput<C, B>) -> Result<(), RendererStopped> {
-        let running = self.running.as_ref().ok_or(RendererStopped)?;
-        running.inbox.push(input).map_err(|Closed| RendererStopped)
+        let inbox = self.inbox.as_ref().ok_or(RendererStopped)?;
+        inbox.deliver(input).map_err(|Closed| RendererStopped)
+    }
+}
+
+impl<C, B> StoppableActor for Renderer<C, B>
+where
+    C: SurfaceControl,
+    B: RendererBackend<C>,
+{
+    type Error = JoinError<RendererError<C, B>>;
+
+    fn request_stop(&mut self) {
+        if let Some(inbox) = self.inbox.take()
+            && inbox.offer(RendererInput::Stop).is_err()
+        {
+            log_ended_before_stop_request(self.actor.name());
+        }
     }
 
-    pub fn stop(&mut self) -> Result<(), JoinError<RendererError<C, B>>> {
-        let Some(Running { inbox, actor }) = self.running.take() else {
-            return Ok(());
-        };
-        let _renderer_gone = inbox.push(RendererInput::Stop);
-        drop(inbox);
-        actor.join()
+    fn try_join(&mut self) -> JoinAttempt<Result<(), Self::Error>> {
+        self.actor.try_join()
+    }
+
+    fn wake_when_joinable(&self, wake: impl Fn() + Clone + Send + 'static) {
+        self.actor.wake_when_joinable(wake);
+    }
+
+    #[cfg(unix)]
+    fn wait_until_joinable(&self) {
+        self.actor.wait_until_joinable();
     }
 }
 
@@ -272,7 +281,7 @@ where
     B: RendererBackend<C>,
 {
     fn drop(&mut self) {
-        log_failure_to_stop(self.stop());
+        self.stop_when_dropped();
     }
 }
 

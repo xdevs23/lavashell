@@ -400,3 +400,16 @@ fn an_outlet_pushes_each_converted_item_into_the_mailbox() -> TestResult {
     assert_eq!(outlet.push(3.0), Err(Closed));
     Ok(())
 }
+
+#[test]
+fn an_outlet_into_a_closed_intake_delivers_the_item_once_the_intake_opens() -> TestResult {
+    let (sender, receiver) = mailbox();
+    let intake = receiver.intake();
+    intake.close();
+    let outlet = sender.outlet(step);
+    outlet.push(1.0)?;
+    assert_eq!(receiver.take_arrived()?, []);
+    intake.open();
+    assert_eq!(receiver.take_arrived()?, [step(1.0)]);
+    Ok(())
+}

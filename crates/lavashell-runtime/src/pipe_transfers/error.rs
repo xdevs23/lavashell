@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::watches;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::PipeReadError;
+use lavashell_platform::{PipeReadError, WatchId};
 use std::collections::TryReserveError;
 use std::io;
 
@@ -17,6 +17,8 @@ pub enum Error {
     WritePipe(#[source] io::Error),
     #[error("the memory for the transfer could not be reserved")]
     ReserveTransfer(#[source] TryReserveError),
+    #[error("watch {0:?} was given to another transfer while this transfer still used it")]
+    WatchReused(WatchId),
 }
 
 impl NamesNextStep for Error {
@@ -25,6 +27,7 @@ impl NamesNextStep for Error {
             Self::Watch(error) => error.next_step(),
             Self::WatchPipe(_) | Self::ReserveTransfer(_) => NextStep::FreeSystemResources,
             Self::ReadPipe(_) | Self::WritePipe(_) => NextStep::RepeatTheTransfer,
+            Self::WatchReused(_) => NextStep::ReportTheFailure,
         }
     }
 }

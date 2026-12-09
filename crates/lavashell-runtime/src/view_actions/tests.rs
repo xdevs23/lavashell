@@ -5,6 +5,7 @@ use crate::test_host::empty_view;
 use lavashell_platform::{WatchEvent, WatchRequest};
 use lavashell_test_fixtures::issued_surface_id;
 use std::cell::Cell;
+use std::os::fd::OwnedFd;
 
 fn readable_source() -> Result<OwnedFd, TestError> {
     let (reader, _writer) = std::io::pipe()?;

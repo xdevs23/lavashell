@@ -29,6 +29,7 @@ pub(crate) struct TestBackend {
     device_losses: Vec<DeviceLoss>,
     started_devices: Cell<usize>,
     entries_after_retire: Option<mpsc::Sender<usize>>,
+    registers_effects_twice: bool,
 }
 
 impl TestBackend {
@@ -46,6 +47,13 @@ impl TestBackend {
         Self {
             start_notice: Some(start_notice),
             device_losses: losses.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn registering_effects_twice() -> Self {
+        Self {
+            registers_effects_twice: true,
             ..Self::default()
         }
     }
@@ -78,6 +86,9 @@ impl<C: SurfaceControl> RendererBackend<C> for TestBackend {
     ) -> Result<TestRenderer<C>, lavashell_renderer::Error> {
         let mut registered = Store::default();
         lavashell_renderer::register::register(&mut registered);
+        if self.registers_effects_twice {
+            lavashell_renderer::register::register(&mut registered);
+        }
         let painter = setup.painter(&registered)?;
         if let Some(notice) = &self.start_notice {
             let _test_gone = notice.send(start);

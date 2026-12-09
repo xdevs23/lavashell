@@ -27,6 +27,12 @@ pub mod errors {
     pub use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 }
 
+pub mod event_loop {
+    pub use lavashell_actor::{EventLoop, Flow, TimedEventLoop, TimedFlow, Timeout};
+    pub use lavashell_platform::{EventLoopPlatform, ServedOnEventLoop};
+    pub use lavashell_runtime::run_on_event_loop;
+}
+
 pub mod frame_report {
     pub use lavashell_core::frame::{
         FrameMetrics, FrameStage, GpuFrameTime, PresentationFlag, PresentationFlags, RenderStats,

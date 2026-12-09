@@ -9,8 +9,10 @@ mod builder_actor;
 mod choreographer_actor;
 pub mod clipboard;
 mod controls_actor;
+#[cfg(unix)]
 mod deadline_receiver;
 pub mod drag;
+mod drive;
 mod failures;
 mod focus_grab;
 pub mod frame_report;
@@ -21,7 +23,10 @@ mod layers;
 mod lifecycle;
 #[cfg(test)]
 mod locals_reader;
-#[cfg_attr(target_os = "android", path = "logging/aosp.rs")]
+#[cfg_attr(
+    any(target_os = "android", not(unix)),
+    path = "logging/installed_by_platform.rs"
+)]
 mod logging;
 pub mod observers;
 mod output_records;
@@ -42,10 +47,14 @@ pub mod session_lock;
 pub mod shape;
 mod shape_geometry;
 mod single_precision;
+mod start_failure;
+mod stoppable_actor;
 mod surface_records;
 pub mod surface_slots;
 #[cfg(test)]
 mod test_error;
+#[cfg(test)]
+mod test_event_loop;
 #[cfg(test)]
 mod test_host;
 #[cfg(test)]
@@ -69,5 +78,7 @@ pub use lavashell_platform::{Capability, OutputId, WindowPlacement};
 pub use layers::Layer;
 pub use panels::{KeyboardPolicy, PanelOptions};
 pub use renderer_actor::RendererError;
-pub use run::{RunError, run, run_with_backend};
+pub use run::{RunError, run_on_event_loop};
+#[cfg(unix)]
+pub use run::{run, run_with_backend};
 pub use view_actor::{Stopped, ViewError};

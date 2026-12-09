@@ -16,6 +16,12 @@ pub(crate) enum ChoreographerInput {
     Stop,
 }
 
+impl ChoreographerInput {
+    pub(crate) fn change(surface: SurfaceId, item: SceneItem) -> Self {
+        Self::Change(surface, Box::new(item))
+    }
+}
+
 impl Merge for ChoreographerInput {
     type Key = (SurfaceId, SceneKey);
 
@@ -76,7 +82,7 @@ impl ChoreographerActor {
             return Flow::Continue;
         }
         self.asked = false;
-        match self.builder.push(BuilderInput::Frames(frames)) {
+        match self.builder.deliver(BuilderInput::Frames(frames)) {
             Ok(()) => Flow::Continue,
             Err(Closed) => Flow::Stop,
         }
@@ -107,7 +113,7 @@ impl Actor for ChoreographerActor {
             ChoreographerInput::Restart(surface) => self.surface_frames(surface).restart(),
             ChoreographerInput::Retire(surface) => {
                 let _retired_surface_is_not_needed = self.surfaces.remove(&surface);
-                if self.builder.push(BuilderInput::Retire(surface)).is_err() {
+                if self.builder.deliver(BuilderInput::Retire(surface)).is_err() {
                     return Ok(Flow::Stop);
                 }
             }

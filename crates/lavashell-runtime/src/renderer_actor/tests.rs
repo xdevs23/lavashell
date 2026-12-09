@@ -45,7 +45,7 @@ where
     let setup = renderer_setup();
     let clock = Arc::new(SystemClock::start());
     let observer = Box::new(observer);
-    let renderer = Renderer::start(backend, setup, clock, observer)?;
+    let renderer = Renderer::start(&ActorHome::Threads, backend, setup, clock, observer)?;
     Ok((renderer, received))
 }
 
@@ -286,7 +286,10 @@ fn a_detached_surface_is_reported_after_the_inputs_sent_before_it() -> TestResul
         outputs.recv()?,
         RendererOutput::Retired(retired) if retired == surface
     ));
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }
 
@@ -303,7 +306,10 @@ fn each_frame_is_drawn_at_the_scale_that_it_carries() -> TestResult {
                 if frame.scaled_viewport.scale == scale && frame.contents == SurfaceContents::Current
         ));
     }
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }
 
@@ -315,7 +321,10 @@ fn a_stream_task_runs_on_the_renderer_with_its_streams() -> TestResult {
         let _test_waits_below = ran.send(());
     }))?;
     received.recv()?;
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }
 
@@ -329,10 +338,10 @@ fn a_failed_commit_ends_the_renderer_and_stop_returns_the_failure() -> TestResul
     };
     renderer.send(commit)?;
     assert!(matches!(
-        renderer.stop(),
-        Err(JoinError::Failed(RendererError::CommitState(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Err(JoinError::Failed(RendererError::CommitState(
             ControlsError::UnknownSurface(unknown)
-        ))) if unknown == surface
+        )))) if unknown == surface
     ));
     assert!(outputs.recv().is_err());
     Ok(())
@@ -345,8 +354,8 @@ fn a_message_to_the_control_of_a_surface_without_one_ends_the_renderer_with_a_fa
     let (mut renderer, outputs) = start()?;
     renderer.send(control(3)?)?;
     assert!(matches!(
-        renderer.stop(),
-        Err(JoinError::Failed(RendererError::UnknownSurface(unknown))) if unknown == surface
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Err(JoinError::Failed(RendererError::UnknownSurface(unknown)))) if unknown == surface
     ));
     assert!(outputs.recv().is_err());
     Ok(())
@@ -355,7 +364,10 @@ fn a_message_to_the_control_of_a_surface_without_one_ends_the_renderer_with_a_fa
 #[test]
 fn a_stopped_renderer_handles_no_more_inputs() -> TestResult {
     let (mut renderer, outputs) = start()?;
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     assert_eq!(renderer.send(detach(0)?).err(), Some(RendererStopped));
     assert!(outputs.recv().is_err());
     Ok(())
@@ -365,7 +377,10 @@ fn a_stopped_renderer_handles_no_more_inputs() -> TestResult {
 fn a_renderer_stops_while_a_link_from_a_platform_exists() -> TestResult {
     let (mut renderer, _outputs) = start()?;
     let link = renderer.attachments()?;
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     let detach = link.push(SurfaceAttachment::Detach(issued_surface_id(0)?));
     assert_eq!(detach, Err(Closed));
     Ok(())
@@ -376,6 +391,7 @@ fn the_backend_presents_a_frame_at_the_time_its_surface_control_returns() -> Tes
     let (outputs, _received) = mpsc::channel();
     let observer = move |output: RendererOutput| outputs.send(output).map_err(|_unsent| Closed);
     let mut renderer = Renderer::start(
+        &ActorHome::Threads,
         TestBackend::default(),
         renderer_setup(),
         Arc::new(SystemClock::start()),
@@ -398,7 +414,10 @@ fn the_backend_presents_a_frame_at_the_time_its_surface_control_returns() -> Tes
         built: empty_scene(),
     })?;
     assert_eq!(requested.recv()?, Some(time.presentation));
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }
 
@@ -419,7 +438,10 @@ fn every_rendered_frame_carries_the_render_cpu_time_its_pacing_reads() -> TestRe
     renderer.send(attach(1)?)?;
     renderer.send(render(1, 1)?)?;
     assert!(rendered_cpu_time(&outputs)?.is_ok());
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }
 
@@ -428,6 +450,7 @@ fn a_surface_control_that_measures_gets_the_render_cpu_of_its_frame() -> TestRes
     let (outputs, _received) = mpsc::channel();
     let observer = move |output: RendererOutput| outputs.send(output).map_err(|_unsent| Closed);
     let mut renderer = Renderer::start(
+        &ActorHome::Threads,
         TestBackend::default(),
         renderer_setup(),
         Arc::new(SystemClock::start()),
@@ -446,7 +469,10 @@ fn a_surface_control_that_measures_gets_the_render_cpu_of_its_frame() -> TestRes
         built: empty_scene(),
     })?;
     assert!(measured.recv()?.is_ok());
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }
 
@@ -487,7 +513,10 @@ fn a_renderer_replaces_a_device_lost_after_a_finished_frame_and_attaches_the_sur
     ];
     assert_eq!(outcomes, expected.map(Some));
     assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(1));
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }
 
@@ -504,7 +533,10 @@ fn a_renderer_replaces_a_device_lost_while_nothing_drew_before_it_attaches_a_sur
     assert_eq!(shown_before, [Some(FrameOutcome::Shown)]);
     assert_eq!(shown_after, [Some(FrameOutcome::Shown); 2]);
     assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(1));
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }
 
@@ -523,7 +555,10 @@ fn a_renderer_replaces_a_device_lost_after_a_finished_frame_when_the_scene_advan
         [[Some(FrameOutcome::Shown)]; 2]
     );
     assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(1));
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }
 
@@ -535,10 +570,10 @@ fn a_device_lost_before_any_finished_frame_ends_the_renderer() -> TestResult {
     renderer.send(attach(1)?)?;
     renderer.send(render(1, 1)?)?;
     assert!(matches!(
-        renderer.stop(),
-        Err(JoinError::Failed(RendererError::Draw(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Err(JoinError::Failed(RendererError::Draw(
             TestRendererError::DeviceLost
-        )))
+        ))))
     ));
     Ok(())
 }
@@ -556,10 +591,10 @@ fn a_replacing_device_lost_before_it_finished_a_frame_is_not_replaced_again() ->
         [Some(FrameOutcome::Shown), Some(FrameOutcome::Stale)]
     );
     assert!(matches!(
-        renderer.stop(),
-        Err(JoinError::Failed(RendererError::Draw(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Err(JoinError::Failed(RendererError::Draw(
             TestRendererError::DeviceLost
-        )))
+        ))))
     ));
     assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(1));
     Ok(())
@@ -581,10 +616,10 @@ fn a_replacing_device_lost_before_it_showed_more_frames_than_the_device_it_repla
         ];
         assert_eq!(outcomes, expected.map(Some));
         assert!(matches!(
-            renderer.stop(),
-            Err(JoinError::Failed(RendererError::Draw(
+            renderer.stop_and_wait(),
+            JoinAttempt::Ended(Err(JoinError::Failed(RendererError::Draw(
                 TestRendererError::DeviceLost
-            )))
+            ))))
         ));
         assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(1));
     }
@@ -609,7 +644,10 @@ fn a_replacing_device_that_showed_more_frames_than_the_device_it_replaced_is_rep
         FrameOutcome::Shown,
     ];
     assert_eq!(outcomes, expected.map(Some));
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     assert_eq!(started.try_iter().collect::<Vec<_>>(), starts_replacing(2));
     Ok(())
 }
@@ -686,7 +724,10 @@ fn a_surface_blurring_its_backdrops_presents_their_cells_and_commits_the_last_of
         received.recv()?,
         ReceivedState::Committed(blurred(Vec::new()))
     );
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }
 
@@ -719,7 +760,10 @@ fn a_surface_without_backdrop_blur_presents_its_state_as_built_also_after_reatta
         built_with(whole.clone(), vec![card()?])?,
     ))?;
     assert_eq!(received.recv()?, ReceivedState::Presented(whole));
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }
 
@@ -759,6 +803,9 @@ fn a_frame_that_is_not_shown_leaves_the_committed_blur_region_at_the_last_shown_
         built: empty_scene(),
     })?;
     assert_eq!(received.recv()?, ReceivedState::Committed(shown));
-    renderer.stop()?;
+    assert!(matches!(
+        renderer.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     Ok(())
 }

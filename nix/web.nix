@@ -32,6 +32,7 @@ let
     "lavashell-components"
     "lavashell-lucide"
     "lavashell-keyboard"
+    "lavashell-runtime"
   ];
   webCrates = [
     "lavashell-webgpu"

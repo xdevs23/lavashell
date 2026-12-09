@@ -19,10 +19,14 @@ pub enum Error {
 impl NamesNextStep for Error {
     fn next_step(&self) -> NextStep {
         match self {
+            #[cfg(unix)]
             Self::StartChoreographer(SpawnError::Thread(_))
             | Self::StartBuilder(SpawnError::Thread(_)) => NextStep::FreeSystemResources,
-            Self::StartChoreographer(SpawnError::Start(_) | SpawnError::Panicked)
-            | Self::StartBuilder(SpawnError::Start(_) | SpawnError::Panicked)
+            #[cfg(unix)]
+            Self::StartChoreographer(SpawnError::Panicked)
+            | Self::StartBuilder(SpawnError::Panicked) => NextStep::ReportTheFailure,
+            Self::StartChoreographer(SpawnError::Start(_))
+            | Self::StartBuilder(SpawnError::Start(_))
             | Self::RunChoreographer(_)
             | Self::RunBuilder(_) => NextStep::ReportTheFailure,
         }

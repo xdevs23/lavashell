@@ -3,7 +3,7 @@
 use super::extract::ExtractedOverlay;
 use crate::{Error, ShowFrameError};
 use bevy::prelude::*;
-use lavashell_actor::{Closed, Latest, SystemClock};
+use lavashell_actor::{ActorHome, Closed, Latest, SystemClock};
 use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::scene::tree::ApplyError;
@@ -46,8 +46,12 @@ impl OverlayFrame {
             surface: SurfaceIds::default()
                 .next_id()
                 .map_err(Error::NumberOverlaySurface)?,
-            scene: ScenePipeline::start(Box::new(observer), &SystemClock::start())
-                .map_err(Error::StartScene)?,
+            scene: ScenePipeline::start(
+                &ActorHome::Threads,
+                Box::new(observer),
+                &SystemClock::start(),
+            )
+            .map_err(Error::StartScene)?,
             restart,
             sent: BTreeMap::new(),
             sequence: 0,
@@ -80,7 +84,7 @@ impl OverlayFrame {
             }
             Err(FrameError::ChildIndex(error)) => return Err(ShowFrameError::ChildIndex(error)),
             Err(FrameError::Sink(Closed)) => {
-                return Err(match self.scene.stop() {
+                return Err(match self.scene.wait_for_stop() {
                     Err(failure) => ShowFrameError::Scene(failure),
                     Ok(()) => ShowFrameError::SceneStopped,
                 });

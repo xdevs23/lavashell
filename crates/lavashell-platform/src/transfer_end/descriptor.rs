@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
+use crate::WatchSource;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, PipeReader, PipeWriter, Read, Write};
@@ -20,6 +21,12 @@ macro_rules! descriptor_end {
         impl From<$end> for OwnedFd {
             fn from(end: $end) -> Self {
                 Self::from(end.0)
+            }
+        }
+
+        impl $end {
+            pub fn watch_source(&self) -> io::Result<WatchSource> {
+                self.0.as_fd().try_clone_to_owned()
             }
         }
 

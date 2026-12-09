@@ -21,7 +21,7 @@ pub struct MessageSender<M>(Sender<Message<M>>);
 
 impl<M> MessageSender<M> {
     pub fn send(&self, message: M) -> Result<(), Error> {
-        self.0.push(Message(message)).map_err(Error::SendMessage)
+        self.0.deliver(Message(message)).map_err(Error::SendMessage)
     }
 }
 

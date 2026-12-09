@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod actors;
+#[cfg(unix)]
+mod blocking;
 mod error;
 mod events;
 mod facts;
@@ -13,15 +15,16 @@ mod outputs;
 mod pacing;
 mod panels;
 mod reports;
+mod stop;
 mod surfaces;
 mod text_input;
 mod transfers;
 
 pub use error::{Stopped, ViewError};
 pub(crate) use frames::ComposedFrame;
+pub(crate) use stop::{StopInputs, Stopping, ViewEnd, ViewStop};
 
 use crate::controls_actor::ControlsOutput;
-use crate::deadline_receiver::{Arrival, DeadlineReceiver};
 use crate::input::InputRouter;
 use crate::layers::Layers;
 use crate::observers::Observers;
@@ -32,12 +35,14 @@ use crate::run_end::RunEnd;
 use crate::scene_pipeline::BuilderReport;
 use crate::scheduler::{Redraw, RedrawPolicy, SchedulerInput, SchedulerOutput};
 use crate::session_lock::LockConfiguration;
+use crate::start_failure::StartFailure;
+use crate::stoppable_actor::StartedActors;
 use crate::text_sessions::PublishedTextSessions;
 use crate::view_actions::ActionQueue;
 use crate::view_messages::ViewMessages;
 use crate::window_requests::{WindowRequestRoute, route_window_request};
-use actors::{ActorSetup, ActorStops, Actors, AttachedSurfaces};
-use lavashell_actor::{Clock, Closed, Merge, MergeEffect, Outlet, Sender};
+use actors::{ActorSetup, Actors};
+use lavashell_actor::{ActorHome, Clock, Closed, Merge, MergeEffect, Outlet, Sender};
 use lavashell_core::platform::PlatformFacts;
 use lavashell_platform::{
     Backend, CacheDirectory, Capability, HostFacts, PlatformEvent, PlatformRequest,
@@ -119,7 +124,12 @@ impl StopNotice {
 
 impl Drop for StopNotice {
     fn drop(&mut self) {
-        let _views_gone = self.inbox.push(ViewInput::Stopped(self.stopped));
+        if let Err(Closed) = self.inbox.offer(ViewInput::Stopped(self.stopped)) {
+            log::debug!(
+                "the views ended before receiving the notice that {}",
+                self.stopped
+            );
+        }
     }
 }
 
@@ -167,6 +177,17 @@ pub(crate) struct ViewActor<P: RenderedPlatform> {
     clock: Arc<dyn Clock>,
 }
 
+pub(crate) enum Next {
+    Finished,
+    WaitUntil(Option<Duration>),
+}
+
+pub(crate) struct ViewLinks<'a> {
+    pub(crate) requests: Sender<PlatformRequest>,
+    pub(crate) inbox: &'a Sender<ViewInput>,
+    pub(crate) home: &'a ActorHome,
+}
+
 pub(crate) struct Connected<P: RenderedPlatform> {
     pub(crate) backend: Option<P::Backend>,
     pub(crate) host: HostFacts,
@@ -180,9 +201,13 @@ impl<P: RenderedPlatform> ViewActor<P> {
         system_fonts: SystemFonts,
         offered: &BTreeSet<Capability>,
         connected: Connected<P>,
-        requests: Sender<PlatformRequest>,
-        inbox: &Sender<ViewInput>,
-    ) -> Result<Self, RunError<P>> {
+        links: ViewLinks<'_>,
+    ) -> Result<Self, StartFailure<P>> {
+        let ViewLinks {
+            requests,
+            inbox,
+            home,
+        } = links;
         let Connected {
             backend,
             host,
@@ -217,10 +242,16 @@ impl<P: RenderedPlatform> ViewActor<P> {
             renderer: renderer_setup,
             redraw,
         };
-        let actors = Actors::start(actor_setup, &clock, inbox)?;
+        let actors = Actors::start(home, actor_setup, &clock, inbox)?;
         messages.wake_on_arrival(&inbox.outlet(|()| ViewInput::Messages));
         facts.wake_on_arrival(inbox.outlet(|()| ViewInput::Facts));
-        let shaper = Shaper::new(&fonts).map_err(RunError::CreateShaper)?;
+        let shaper = match Shaper::new(&fonts) {
+            Ok(shaper) => shaper,
+            Err(error) => {
+                let failure = RunError::CreateShaper(error);
+                return Err(StartFailure::after_starting(failure, actors.into_started()));
+            }
+        };
         let mut actor = Self {
             platform,
             surfaces: OpenSurfaces::new(&preference_overrides, offered, hosted),
@@ -242,8 +273,14 @@ impl<P: RenderedPlatform> ViewActor<P> {
             pacing: FramePacing::default(),
             clock,
         };
-        actor.open_setup_surfaces(surfaces, session_lock)?;
-        Ok(actor)
+        match actor.open_setup_surfaces(surfaces, session_lock) {
+            Ok(()) => Ok(actor),
+            Err(error) => Err(StartFailure::after_starting(error, actor.into_started())),
+        }
+    }
+
+    pub(crate) fn into_started(self) -> StartedActors {
+        self.actors.into_started()
     }
 
     pub(crate) fn reports(
@@ -253,63 +290,15 @@ impl<P: RenderedPlatform> ViewActor<P> {
         self.actors.reports(inbox, Arc::clone(&self.clock))
     }
 
-    pub(crate) fn run(&mut self, inputs: &DeadlineReceiver<ViewInput>) -> Result<(), ViewError> {
-        loop {
-            self.turn()?;
-            if self.finished() {
-                return Ok(());
-            }
-            for request in self.transfers.watches.take_requests() {
-                self.request(PlatformRequest::Watch(request))?;
-            }
-            match inputs.take_until(self.take_deadline())? {
-                Arrival::Items(items) => self.handle_batch(items)?,
-                Arrival::DeadlinePassed => {}
-                Arrival::SendersGone => return Err(ViewError::Stopped(Stopped::Platform)),
-            }
+    pub(crate) fn step(&mut self) -> Result<Next, ViewError> {
+        self.turn()?;
+        if self.finished() {
+            return Ok(Next::Finished);
         }
-    }
-
-    pub(crate) fn stop(
-        mut self,
-        inputs: &DeadlineReceiver<ViewInput>,
-        ran: Result<(), ViewError>,
-    ) -> (Result<(), ViewError>, ActorStops<P>) {
-        let (renderer, controls, attached) = match &mut self.actors.attached {
-            AttachedSurfaces::Rendered(renderer) => (renderer.stop(), Ok(()), Stopped::Renderer),
-            AttachedSurfaces::Unrendered(controls) => (Ok(()), controls.stop(), Stopped::Controls),
-        };
-        let ran = ran.and_then(|()| self.handle_until(inputs, attached));
-        let scheduler = self.actors.scheduler.stop();
-        let ran = ran.and_then(|()| self.handle_until(inputs, Stopped::Scheduler));
-        let scene = self.actors.scene.stop();
-        self.action_queue.close();
-        self.transfers.close(self.surfaces.records_mut());
-        let stops = ActorStops {
-            renderer,
-            controls,
-            scheduler,
-            scene,
-        };
-        (ran, stops)
-    }
-
-    fn handle_until(
-        &mut self,
-        inputs: &DeadlineReceiver<ViewInput>,
-        part: Stopped,
-    ) -> Result<(), ViewError> {
-        loop {
-            let Arrival::Items(items) = inputs.take_until(None)? else {
-                return Err(ViewError::Stopped(part));
-            };
-            let (stops_of_part, items): (Vec<_>, Vec<_>) = (items.into_iter())
-                .partition(|input| matches!(input, ViewInput::Stopped(ended) if *ended == part));
-            self.handle_batch(items)?;
-            if !stops_of_part.is_empty() {
-                return Ok(());
-            }
+        for request in self.transfers.watches.take_requests() {
+            self.request(PlatformRequest::Watch(request))?;
         }
+        Ok(Next::WaitUntil(self.take_deadline()))
     }
 
     fn open_setup_surfaces(
@@ -362,7 +351,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         Ok(())
     }
 
-    fn handle_batch(&mut self, inputs: Vec<ViewInput>) -> Result<(), ViewError> {
+    pub(crate) fn handle_batch(&mut self, inputs: Vec<ViewInput>) -> Result<(), ViewError> {
         for input in inputs {
             self.handle(input)?;
             self.surfaces.records_mut().deliver_to_guests();
@@ -394,11 +383,13 @@ impl<P: RenderedPlatform> ViewActor<P> {
     }
 
     fn request(&self, request: PlatformRequest) -> Result<(), ViewError> {
-        send_request(&self.requests, request)
+        (self.requests.deliver(request)).map_err(|Closed| ViewError::Stopped(Stopped::Platform))
     }
 
     fn schedule(&self, input: SchedulerInput) {
-        let _gone_scheduler_ends_the_run = self.actors.scheduler.send(input);
+        if let Err(Closed) = self.actors.scheduler.send(input) {
+            log::debug!("the frame scheduler ended before it received an input of the views");
+        }
     }
 
     fn take_deadline(&mut self) -> Option<Duration> {
@@ -440,15 +431,6 @@ fn choose_redraw(setup: &RuntimeSetup, shows_scene: bool) -> RedrawPolicy {
         display_timed,
         app_timed: scene,
     }
-}
-
-fn send_request(
-    requests: &Sender<PlatformRequest>,
-    request: PlatformRequest,
-) -> Result<(), ViewError> {
-    requests
-        .push(request)
-        .map_err(|Closed| ViewError::Stopped(Stopped::Platform))
 }
 
 #[cfg(test)]

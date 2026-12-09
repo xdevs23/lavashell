@@ -25,11 +25,13 @@ lavashell-renderer.workspace = true
 lavashell-store.workspace = true
 log.workspace = true
 num-traits.workspace = true
-rustix = { workspace = true, features = ["event", "time"] }
 thiserror.workspace = true
 unicode-segmentation.workspace = true
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["event", "time"] }
+
+[target.'cfg(all(unix, not(target_os = "android")))'.dependencies]
 env_logger.workspace = true
 
 [dev-dependencies]

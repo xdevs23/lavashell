@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::thread_loop::ThreadLoop;
-use crate::{Actor, Merge, Receiver, spawn_on};
+use crate::{Actor, JoinError, Merge, Receiver, SpawnError, spawn_on};
 use std::cell::Cell;
-use std::io;
+use std::panic::{self, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
@@ -17,24 +17,49 @@ where
     <A::Input as Merge>::Key: Send,
     F: FnOnce() -> Result<A, A::Error> + Send + 'static,
 {
+    let (reported, end) = mpsc::sync_channel(1);
+    let thread = spawn_reporting(name, inbox, start, move |ended| {
+        send_unless_abandoned(&reported, ended);
+    })?;
+    Ok(Handle { thread, end })
+}
+
+pub(crate) fn spawn_reporting<A, F>(
+    name: &str,
+    inbox: Receiver<A::Input>,
+    start: F,
+    report: impl FnOnce(Result<(), JoinError<A::Error>>) + Send + 'static,
+) -> Result<JoinHandle<()>, SpawnError<A::Error>>
+where
+    A: Actor + 'static,
+    <A::Input as Merge>::Key: Send,
+    F: FnOnce() -> Result<A, A::Error> + Send + 'static,
+{
     let (started, start_outcome) = mpsc::sync_channel(1);
     let thread = (thread::Builder::new().name(name.to_owned()))
         .spawn(move || {
             let actor = match start() {
                 Ok(actor) => actor,
-                Err(error) => {
-                    let _spawn_waits_for_the_outcome = started.send(Err(error));
-                    return Ok(());
-                }
+                Err(error) => return send_unless_abandoned(&started, Err(error)),
             };
-            let _spawn_waits_for_the_outcome = started.send(Ok(()));
-            run_on_this_thread(inbox, actor)
+            send_unless_abandoned(&started, Ok(()));
+            let ran = panic::catch_unwind(AssertUnwindSafe(|| run_on_this_thread(inbox, actor)));
+            report(match ran {
+                Ok(stopped) => stopped.map_err(JoinError::Failed),
+                Err(_) => Err(JoinError::Panicked),
+            });
         })
         .map_err(SpawnError::Thread)?;
     match start_outcome.recv() {
-        Ok(Ok(())) => Ok(Handle { thread }),
+        Ok(Ok(())) => Ok(thread),
         Ok(Err(error)) => Err(SpawnError::Start(error)),
         Err(mpsc::RecvError) => Err(SpawnError::Panicked),
+    }
+}
+
+fn send_unless_abandoned<T>(receiving: &mpsc::SyncSender<T>, outcome: T) {
+    if let Err(mpsc::SendError(unread)) = receiving.send(outcome) {
+        drop(unread);
     }
 }
 
@@ -52,34 +77,18 @@ fn run_on_this_thread<A: Actor + 'static>(
 }
 
 pub struct Handle<A: Actor> {
-    thread: JoinHandle<Result<(), A::Error>>,
+    thread: JoinHandle<()>,
+    end: mpsc::Receiver<Result<(), JoinError<A::Error>>>,
 }
 
 impl<A: Actor> Handle<A> {
     pub fn join(self) -> Result<(), JoinError<A::Error>> {
-        match self.thread.join() {
-            Ok(stopped) => stopped.map_err(JoinError::Failed),
-            Err(_) => Err(JoinError::Panicked),
+        let ended = self.end.recv();
+        match (self.thread.join(), ended) {
+            (Ok(()), Ok(ended)) => ended,
+            (Err(_), _) | (Ok(()), Err(mpsc::RecvError)) => Err(JoinError::Panicked),
         }
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum SpawnError<E> {
-    #[error("the thread for the actor could not be created")]
-    Thread(#[source] io::Error),
-    #[error("the actor could not start")]
-    Start(#[source] E),
-    #[error("the thread for the actor panicked before the actor started")]
-    Panicked,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum JoinError<E> {
-    #[error("the actor failed")]
-    Failed(#[source] E),
-    #[error("the thread running the actor panicked")]
-    Panicked,
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::ViewActor;
 use super::open_surfaces::OpenSurfaces;
-use super::{ViewActor, send_request};
 use lavashell_core::view::frame_into_at;
 
 use crate::frame_report::{FrameReport, Submission};
@@ -335,7 +335,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         }
         if let Some(keyboard) = self.surfaces.update_panel(id) {
             let request = PanelRequest::SetKeyboard(id, keyboard);
-            send_request(&self.requests, PlatformRequest::Panel(request))?;
+            self.request(PlatformRequest::Panel(request))?;
         }
         if self.surfaces.fit_panel(id) == PanelFit::Resized {
             let _resized_view_is_changed = self.compose_view(id, timing, actions)?;

@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod actor;
+mod actor_end;
+mod actor_home;
 mod actor_turns;
 mod clock;
 mod event_loop;
@@ -14,6 +16,7 @@ mod outlet;
 mod pending;
 #[cfg(unix)]
 mod spawn;
+mod spawn_errors;
 mod stepped_clock;
 #[cfg(unix)]
 mod system_clock;
@@ -27,9 +30,11 @@ mod thread_loop;
 mod turn_table;
 
 pub use actor::{Actor, Flow};
+pub use actor_end::JoinAttempt;
+pub use actor_home::{ActorHome, DeliveringSender, Spawned};
 pub use actor_turns::spawn_on;
 pub use clock::{Activity, Clock, Timeout, Waiter, mailbox_on};
-pub use event_loop::EventLoop;
+pub use event_loop::{EventLoop, TimedEventLoop, TimedFlow};
 pub use frame_batcher::{Frame, FrameBatcher};
 pub use latest::{Latest, Publication};
 pub use lock::{LockPoisoned, lock_ignoring_poison, lock_unpoisoned};
@@ -39,7 +44,8 @@ pub use mailbox::{Closed, Intake, Offered, Receiver, Sender, Waker, mailbox};
 pub use merge::{Merge, MergeEffect};
 pub use outlet::Outlet;
 #[cfg(unix)]
-pub use spawn::{Handle, JoinError, SpawnError, spawn};
+pub use spawn::{Handle, spawn};
+pub use spawn_errors::{JoinError, SpawnError};
 pub use stepped_clock::SteppedClock;
 #[cfg(unix)]
 pub use system_clock::SystemClock;

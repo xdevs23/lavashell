@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::builder_actor::BuilderActor;
 use crate::choreographer_actor::{ChoreographerActor, ChoreographerInput};
-use crate::failures::log_failure_to_stop;
 use crate::scene_item::{SceneChange, SceneItem};
 use crate::scheduler::FrameSequence;
+use crate::stoppable_actor::{StoppableActor, log_ended_before_stop_request};
 use crate::surface_slots::{BuiltSurface, SurfaceSlots};
-use lavashell_actor::{Clock, Closed, Handle, Sender, mailbox_on, spawn};
+use lavashell_actor::{
+    Actor, ActorHome, Clock, Closed, DeliveringSender, JoinAttempt, JoinError, Spawned, mailbox_on,
+};
 use lavashell_core::scene::tree::{ApplyError, Change, NamespaceId};
 use lavashell_core::scene::{ChangeSink, SinkId};
 use lavashell_core::surface::{SurfaceChange, SurfaceId, SurfaceState};
 use lavashell_core::view::View;
 use lavashell_error_chain::message_chain;
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
 use std::sync::Arc;
 
 mod error;
@@ -37,22 +38,30 @@ pub enum BuilderReport {
 pub type BuilderObserver = Box<dyn FnMut(BuilderReport) -> Result<(), Closed> + Send>;
 
 pub struct ScenePipeline {
-    choreographer: Sender<ChoreographerInput>,
+    choreographer: DeliveringSender<ChoreographerInput>,
     sinks: BTreeMap<SurfaceId, SinkState>,
     slots: Arc<SurfaceSlots>,
     run: Run,
 }
 
 enum Run {
-    Running(Handle<ChoreographerActor>, Handle<BuilderActor>),
+    Running {
+        choreographer: PartRun<ChoreographerActor>,
+        builder: PartRun<BuilderActor>,
+    },
     Ended(Result<(), Arc<Error>>),
+}
+
+enum PartRun<A: Actor> {
+    Running(Spawned<A>),
+    Ended(Result<(), JoinError<A::Error>>),
 }
 
 pub struct SceneSink<'a> {
     surface: SurfaceId,
     end: Option<FrameSequence>,
     state: &'a mut SinkState,
-    choreographer: &'a Sender<ChoreographerInput>,
+    choreographer: &'a DeliveringSender<ChoreographerInput>,
 }
 
 pub(crate) struct GraftedSink<'a> {
@@ -60,7 +69,7 @@ pub(crate) struct GraftedSink<'a> {
     namespace: NamespaceId,
     id: SinkId,
     state: &'a mut SinkState,
-    choreographer: &'a Sender<ChoreographerInput>,
+    choreographer: &'a DeliveringSender<ChoreographerInput>,
 }
 
 #[derive(Default)]
@@ -87,32 +96,39 @@ pub enum FrameStatus {
 }
 
 impl ScenePipeline {
-    pub fn start(observer: BuilderObserver, clock: &dyn Clock) -> Result<Self, Error> {
+    pub fn start(
+        home: &ActorHome,
+        observer: BuilderObserver,
+        clock: &dyn Clock,
+    ) -> Result<Self, Error> {
         let (choreographer, choreographer_inbox) = mailbox_on(clock);
         let (builder, builder_inbox) = mailbox_on(clock);
         let intake = choreographer_inbox.intake();
-        let choreographer_actor = spawn("choreographer", choreographer_inbox, move || {
-            Ok(ChoreographerActor::new(builder, intake))
-        })
-        .map_err(Error::StartChoreographer)?;
+        let choreographer_actor = home
+            .spawn("choreographer", choreographer_inbox, move || {
+                Ok(ChoreographerActor::new(builder, intake))
+            })
+            .map_err(Error::StartChoreographer)?;
         let slots = Arc::new(SurfaceSlots::default());
         let (built, requesting) = (Arc::clone(&slots), choreographer.clone());
-        let spawned = spawn("scene builder", builder_inbox, move || {
+        let spawned = home.spawn("scene builder", builder_inbox, move || {
             Ok(BuilderActor::new(built, requesting, observer))
         });
         let builder_actor = match spawned {
             Ok(builder_actor) => builder_actor,
             Err(error) => {
                 drop(choreographer);
-                let _choreographer_end = choreographer_actor.join();
                 return Err(Error::StartBuilder(error));
             }
         };
         Ok(Self {
-            choreographer,
+            choreographer: home.delivering(choreographer),
             sinks: BTreeMap::new(),
             slots,
-            run: Run::Running(choreographer_actor, builder_actor),
+            run: Run::Running {
+                choreographer: PartRun::Running(choreographer_actor),
+                builder: PartRun::Running(builder_actor),
+            },
         })
     }
 
@@ -141,7 +157,8 @@ impl ScenePipeline {
             .retain(|namespace, _| grafted.contains(namespace));
         for namespace in ungrafted {
             let removed = SceneItem::Scene(SceneChange::RemoveNamespace(namespace));
-            push_item(&self.choreographer, surface, removed)?;
+            self.choreographer
+                .send(ChoreographerInput::change(surface, removed))?;
         }
         Ok(())
     }
@@ -180,28 +197,135 @@ impl ScenePipeline {
 
     pub fn retire(&mut self, surface: SurfaceId) -> Result<(), Closed> {
         let _retired_sink = self.sinks.remove(&surface);
-        self.choreographer.push(ChoreographerInput::Retire(surface))
+        self.choreographer.send(ChoreographerInput::Retire(surface))
+    }
+}
+
+impl ScenePipeline {
+    pub fn request_stop(&mut self) {
+        if let Run::Running {
+            choreographer: PartRun::Running(choreographer),
+            ..
+        } = &self.run
+            && self.choreographer.send(ChoreographerInput::Stop).is_err()
+        {
+            log_ended_before_stop_request(choreographer.name());
+        }
     }
 
-    pub fn stop(&mut self) -> Result<(), Arc<Error>> {
-        let ended = match mem::replace(&mut self.run, Run::Ended(Ok(()))) {
-            Run::Running(choreographer, builder) => {
-                let _choreographer_gone = self.choreographer.push(ChoreographerInput::Stop);
-                let choreographer = choreographer.join().map_err(Error::RunChoreographer);
-                let builder = builder.join().map_err(Error::RunBuilder);
-                builder.and(choreographer).map_err(Arc::new)
-            }
-            Run::Ended(ended) => ended,
+    pub fn end(&mut self) -> Option<Result<(), Arc<Error>>> {
+        let Run::Running {
+            choreographer,
+            builder,
+        } = &mut self.run
+        else {
+            return self.ended();
         };
-        self.run = Run::Ended(ended.clone());
-        ended
+        choreographer.take_end();
+        builder.take_end();
+        let (PartRun::Ended(choreographer), PartRun::Ended(builder)) = (choreographer, builder)
+        else {
+            return None;
+        };
+        let builder = builder.clone().map_err(Error::RunBuilder);
+        let choreographer = choreographer.clone().map_err(Error::RunChoreographer);
+        self.run = Run::Ended(builder.and(choreographer).map_err(Arc::new));
+        self.ended()
+    }
+
+    pub fn wake_when_ended(&self, wake: impl Fn() + Clone + Send + 'static) {
+        match &self.run {
+            Run::Running {
+                choreographer,
+                builder,
+            } => {
+                choreographer.wake_when_ended(wake.clone());
+                builder.wake_when_ended(wake);
+            }
+            Run::Ended(_) => wake(),
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn wait_for_stop(&mut self) -> Result<(), Arc<Error>> {
+        self.request_stop();
+        loop {
+            if let Some(ended) = self.end() {
+                return ended;
+            }
+            self.wait_until_ended();
+        }
+    }
+
+    #[cfg(unix)]
+    fn wait_until_ended(&self) {
+        if let Run::Running {
+            choreographer,
+            builder,
+        } = &self.run
+        {
+            choreographer.wait_until_ended();
+            builder.wait_until_ended();
+        }
+    }
+
+    fn ended(&self) -> Option<Result<(), Arc<Error>>> {
+        match &self.run {
+            Run::Running { .. } => None,
+            Run::Ended(ended) => Some(ended.clone()),
+        }
+    }
+}
+
+impl<A: Actor> PartRun<A> {
+    fn take_end(&mut self) {
+        if let Self::Running(actor) = self
+            && let JoinAttempt::Ended(ended) = actor.try_join()
+        {
+            *self = Self::Ended(ended);
+        }
+    }
+
+    fn wake_when_ended(&self, wake: impl Fn() + Send + 'static) {
+        match self {
+            Self::Running(actor) => actor.wake_when_joinable(wake),
+            Self::Ended(_) => wake(),
+        }
+    }
+
+    #[cfg(unix)]
+    fn wait_until_ended(&self) {
+        if let Self::Running(actor) = self {
+            actor.wait_until_joinable();
+        }
+    }
+}
+
+impl StoppableActor for ScenePipeline {
+    type Error = Arc<Error>;
+
+    fn request_stop(&mut self) {
+        Self::request_stop(self);
+    }
+
+    fn try_join(&mut self) -> JoinAttempt<Result<(), Arc<Error>>> {
+        self.end().map_or(JoinAttempt::Running, JoinAttempt::Ended)
+    }
+
+    fn wake_when_joinable(&self, wake: impl Fn() + Clone + Send + 'static) {
+        self.wake_when_ended(wake);
+    }
+
+    #[cfg(unix)]
+    fn wait_until_joinable(&self) {
+        self.wait_until_ended();
     }
 }
 
 impl Drop for ScenePipeline {
     fn drop(&mut self) {
-        if matches!(self.run, Run::Running(..)) {
-            log_failure_to_stop(self.stop());
+        if matches!(self.run, Run::Running { .. }) {
+            self.stop_when_dropped();
         }
     }
 }
@@ -230,14 +354,14 @@ impl SceneSink<'_> {
             (OpenFrame::WithoutState, None) | (OpenFrame::AwaitingScene, _) => FrameStatus::Open,
         };
         if status == FrameStatus::Ended {
-            (self.choreographer).push(ChoreographerInput::End(self.surface, self.end))?;
+            (self.choreographer).send(ChoreographerInput::End(self.surface, self.end))?;
             self.state.open = OpenFrame::WithoutState;
         }
         Ok(status)
     }
 
     fn push(&self, item: SceneItem) -> Result<(), Closed> {
-        push_item(self.choreographer, self.surface, item)
+        (self.choreographer).send(ChoreographerInput::change(self.surface, item))
     }
 }
 
@@ -246,7 +370,7 @@ impl SinkState {
         &mut self,
         change: &Change,
         surface: SurfaceId,
-        choreographer: &Sender<ChoreographerInput>,
+        choreographer: &DeliveringSender<ChoreographerInput>,
     ) -> Result<(), Closed> {
         let Some(namespace) =
             (change.grafted_namespace()).filter(|namespace| !self.grafted.contains_key(namespace))
@@ -255,16 +379,8 @@ impl SinkState {
         };
         self.grafted.extend([(namespace, SinkId::default())]);
         let created = SceneItem::Scene(SceneChange::CreateNamespace(namespace));
-        push_item(choreographer, surface, created)
+        choreographer.send(ChoreographerInput::change(surface, created))
     }
-}
-
-fn push_item(
-    choreographer: &Sender<ChoreographerInput>,
-    surface: SurfaceId,
-    item: SceneItem,
-) -> Result<(), Closed> {
-    choreographer.push(ChoreographerInput::Change(surface, Box::new(item)))
 }
 
 impl ChangeSink for SceneSink<'_> {
@@ -280,14 +396,14 @@ impl ChangeSink for SceneSink<'_> {
     }
 
     fn end_frame(&mut self) -> Result<(), Closed> {
-        (self.choreographer).push(ChoreographerInput::End(self.surface, self.end))?;
+        (self.choreographer).send(ChoreographerInput::End(self.surface, self.end))?;
         self.state.any_frame_ended = true;
         self.state.open = OpenFrame::WithoutState;
         Ok(())
     }
 
     fn restart(&mut self) -> Result<(), Closed> {
-        (self.choreographer).push(ChoreographerInput::Restart(self.surface))?;
+        (self.choreographer).send(ChoreographerInput::Restart(self.surface))?;
         self.state.grafted.clear();
         for change in self.state.surface.changes() {
             self.push(SceneItem::Surface(change))?;
@@ -299,7 +415,8 @@ impl ChangeSink for SceneSink<'_> {
 
 impl GraftedSink<'_> {
     fn push(&self, change: SceneChange) -> Result<(), Closed> {
-        push_item(self.choreographer, self.surface, SceneItem::Scene(change))
+        let item = SceneItem::Scene(change);
+        (self.choreographer).send(ChoreographerInput::change(self.surface, item))
     }
 }
 
@@ -316,7 +433,7 @@ impl ChangeSink for GraftedSink<'_> {
     }
 
     fn end_frame(&mut self) -> Result<(), Closed> {
-        (self.choreographer).push(ChoreographerInput::End(self.surface, None))
+        (self.choreographer).send(ChoreographerInput::End(self.surface, None))
     }
 
     fn restart(&mut self) -> Result<(), Closed> {

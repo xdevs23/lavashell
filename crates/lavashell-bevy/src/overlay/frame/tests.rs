@@ -35,7 +35,7 @@ fn a_built_scene_is_painted_with_the_number_of_its_own_frame() -> Result<(), Tes
     let mut view = square();
     overlay.sequence = 3;
     show_frame(&mut overlay, &mut view)?;
-    overlay.scene.stop()?;
+    overlay.scene.wait_for_stop()?;
     let unbuilt = SentFrame {
         sequence: 4,
         viewport: viewport(),
@@ -62,7 +62,7 @@ fn a_restart_report_gives_the_next_frame_a_new_sink_once() -> Result<(), TestErr
     assert_ne!(restarted, first);
     show_frame(&mut overlay, &mut view)?;
     assert_eq!(overlay.scene.sink(overlay.surface, None).id(), restarted);
-    overlay.scene.stop()?;
+    overlay.scene.wait_for_stop()?;
     Ok(())
 }
 
@@ -74,7 +74,7 @@ fn every_frame_after_the_scene_builder_failed_returns_its_failure() -> Result<()
         id: SceneNodeId(u64::MAX),
     })?;
     sink.end_frame()?;
-    let stopped = overlay.scene.stop().err();
+    let stopped = overlay.scene.wait_for_stop().err();
     assert!(matches!(
         stopped.as_deref(),
         Some(lavashell_runtime::scene_pipeline::Error::RunBuilder(

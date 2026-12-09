@@ -138,7 +138,7 @@ impl StatusPanel {
     fn build_state(&mut self) -> TestResult {
         self.views.play([])?;
         loop {
-            let Arrival::Items(items) = self
+            let Arrival::Received(Received::Items(items)) = self
                 .views
                 .inputs
                 .take_until(None)
@@ -250,7 +250,7 @@ impl StatusPanel {
 
     fn take_until_committed(&mut self, mut arrived: impl FnMut(ViewInput)) -> TestResult {
         loop {
-            let Arrival::Items(items) = self
+            let Arrival::Received(Received::Items(items)) = self
                 .views
                 .inputs
                 .take_until(None)

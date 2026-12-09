@@ -2,10 +2,9 @@
 use crate::watches::{self, AfterReady, Watches};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::View;
-use lavashell_platform::{Readiness, WatchId};
+use lavashell_platform::{Readiness, WatchId, WatchSource};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::os::fd::OwnedFd;
 use std::rc::Rc;
 
 struct PendingAction {
@@ -48,7 +47,7 @@ impl ViewActions {
 
     pub fn dispatch_when_readable(
         &self,
-        source: OwnedFd,
+        source: WatchSource,
         surface: SurfaceId,
         apply: impl FnOnce(&mut View) + 'static,
     ) -> Result<(), watches::Error> {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::Stopped;
 use crate::controls_actor::ControlsError;
 use crate::frame_report::FrameReport;
 use crate::panels::KeyboardPolicy;
@@ -9,6 +10,7 @@ use crate::test_host::{
     Scenario, StandIn, StandInError, closed, end_on_marker, host, refused, run_scripted,
     run_scripted_on, run_unreachable, runtime_setup, surface_requests, window,
 };
+use crate::test_log::install_recorder;
 use crate::test_renderer::{TestBackend, TestRendererError};
 use lavashell_core::FlagSet;
 use lavashell_core::effects::{ShaderFillId, SourceFilterId};
@@ -33,6 +35,7 @@ use std::cell::{Cell, RefCell};
 use std::panic::resume_unwind;
 use std::rc::Rc;
 use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 
 const OUTPUT: OutputId = OutputId(1);
@@ -462,6 +465,7 @@ fn a_renderer_that_fails_ends_the_run_with_its_failure() -> TestResult {
 
 #[test]
 fn the_backend_that_the_app_configures_is_the_one_the_renderer_starts() -> TestResult {
+    install_recorder()?;
     let window_surface = issued_surface_id(0)?;
     let mut app = App::new().facts(lavashell_test_fixtures::facts());
     app.window(Window::new("window", "test.app"), |_| {})?;

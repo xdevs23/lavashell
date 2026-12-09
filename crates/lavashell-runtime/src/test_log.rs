@@ -28,9 +28,7 @@ impl log::Log for Recorder {
     fn flush(&self) {}
 }
 
-pub(crate) fn recorded<T>(
-    run: impl FnOnce() -> T,
-) -> Result<(T, Vec<(log::Level, String)>), TestLogError> {
+pub(crate) fn install_recorder() -> Result<(), TestLogError> {
     static INSTALLED: OnceLock<Result<(), SetLoggerError>> = OnceLock::new();
     INSTALLED
         .get_or_init(|| {
@@ -40,7 +38,13 @@ pub(crate) fn recorded<T>(
         })
         .as_ref()
         .copied()
-        .map_err(TestLogError::Logger)?;
+        .map_err(TestLogError::Logger)
+}
+
+pub(crate) fn recorded<T>(
+    run: impl FnOnce() -> T,
+) -> Result<(T, Vec<(log::Level, String)>), TestLogError> {
+    install_recorder()?;
     RECORDS.with_borrow_mut(Vec::clear);
     let ran = run();
     Ok((ran, RECORDS.take()))

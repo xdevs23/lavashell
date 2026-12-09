@@ -4,7 +4,7 @@ mod blocking;
 
 use crate::lock::{LockPoisoned, lock_unpoisoned};
 use crate::pending::{Fence, Pending};
-use crate::{Activity, Merge};
+use crate::{Activity, Merge, Outlet};
 use lavashell_ids::UniqueId;
 use std::mem;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -141,6 +141,27 @@ impl<T: Merge> Sender<T> {
         state.waiting.push(item);
         self.shared.announce_arrival(state, was_empty);
         Ok(Offered::Arrived)
+    }
+
+    pub fn deliver(&self, item: T) -> Result<(), Closed> {
+        match self.offer(item)? {
+            Offered::Arrived | Offered::Held => Ok(()),
+        }
+    }
+}
+
+impl<T> Sender<T>
+where
+    T: Merge + Send + 'static,
+    T::Key: Send,
+{
+    #[must_use]
+    pub fn outlet<U: 'static>(
+        &self,
+        convert: impl Fn(U) -> T + Send + Sync + 'static,
+    ) -> Outlet<U> {
+        let sender = self.clone();
+        Outlet::new(move |item| sender.deliver(convert(item)))
     }
 }
 

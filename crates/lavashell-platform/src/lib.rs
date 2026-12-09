@@ -10,6 +10,7 @@ mod clipboard;
 mod control;
 mod drag;
 mod event;
+mod event_loop_platform;
 mod focus_grab;
 mod input;
 mod native_window;
@@ -54,6 +55,7 @@ pub use drag::{
     DragTargetEvent, DragTargetRequest,
 };
 pub use event::PlatformEvent;
+pub use event_loop_platform::{EventLoopPlatform, ServedOnEventLoop};
 pub use focus_grab::{FocusGrabEvent, FocusGrabRequest};
 pub use input::{
     DeviceEvent, InputPress, InputRequest, InputSerial, KeyAction, KeyPress, KeyboardDevice,

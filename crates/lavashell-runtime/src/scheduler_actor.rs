@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::failures::log_failure_to_stop;
 use crate::scheduler::{FrameScheduler, RedrawPolicy, SchedulerInput, SchedulerOutput};
+use crate::stoppable_actor::{StoppableActor, log_ended_before_stop_request};
 use lavashell_actor::{
-    Actor, Clock, Closed, Flow, Handle, Merge, MergeEffect, Outlet, Sender, mailbox_on, spawn,
+    Actor, ActorHome, Clock, Closed, Flow, JoinAttempt, Merge, MergeEffect, Outlet, Sender,
+    Spawned, mailbox_on,
 };
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::TimingEvent;
@@ -15,9 +16,9 @@ pub use error::Error;
 
 pub type SchedulerObserver = Box<dyn FnMut(SchedulerOutput) -> Result<(), Closed> + Send>;
 
-pub(crate) struct SchedulerThread {
+pub(crate) struct SchedulerRun {
     inputs: Sender<SchedulerItem>,
-    actor: Option<Handle<SchedulerActor>>,
+    actor: Spawned<SchedulerActor>,
 }
 
 enum SchedulerItem {
@@ -38,25 +39,24 @@ struct SchedulerActor {
     observer: SchedulerObserver,
 }
 
-impl SchedulerThread {
+impl SchedulerRun {
     pub fn start(
+        home: &ActorHome,
         redraw: RedrawPolicy,
         clock: Arc<dyn Clock>,
         observer: SchedulerObserver,
     ) -> Result<Self, Error> {
         let (inputs, inbox) = mailbox_on(clock.as_ref());
-        let actor = spawn("frame scheduler", inbox, move || {
-            Ok(SchedulerActor {
-                scheduler: FrameScheduler::new(redraw),
-                clock,
-                observer,
+        let actor = home
+            .spawn("frame scheduler", inbox, move || {
+                Ok(SchedulerActor {
+                    scheduler: FrameScheduler::new(redraw),
+                    clock,
+                    observer,
+                })
             })
-        })
-        .map_err(Error::StartScheduler)?;
-        Ok(Self {
-            inputs,
-            actor: Some(actor),
-        })
+            .map_err(Error::StartScheduler)?;
+        Ok(Self { inputs, actor })
     }
 
     pub(crate) fn timing_outlet(&self) -> Outlet<TimingEvent> {
@@ -64,21 +64,36 @@ impl SchedulerThread {
     }
 
     pub fn send(&self, input: SchedulerInput) -> Result<(), Closed> {
-        self.inputs.push(SchedulerItem::Input(input))
-    }
-
-    pub fn stop(&mut self) -> Result<(), Error> {
-        let Some(actor) = self.actor.take() else {
-            return Ok(());
-        };
-        let _scheduler_gone = self.inputs.push(SchedulerItem::Stop);
-        actor.join().map_err(Error::RunScheduler)
+        self.inputs.deliver(SchedulerItem::Input(input))
     }
 }
 
-impl Drop for SchedulerThread {
+impl StoppableActor for SchedulerRun {
+    type Error = Error;
+
+    fn request_stop(&mut self) {
+        if !self.actor.is_joined() && self.inputs.offer(SchedulerItem::Stop).is_err() {
+            log_ended_before_stop_request(self.actor.name());
+        }
+    }
+
+    fn try_join(&mut self) -> JoinAttempt<Result<(), Error>> {
+        (self.actor.try_join()).map(|ended| ended.map_err(Error::RunScheduler))
+    }
+
+    fn wake_when_joinable(&self, wake: impl Fn() + Clone + Send + 'static) {
+        self.actor.wake_when_joinable(wake);
+    }
+
+    #[cfg(unix)]
+    fn wait_until_joinable(&self) {
+        self.actor.wait_until_joinable();
+    }
+}
+
+impl Drop for SchedulerRun {
     fn drop(&mut self) {
-        log_failure_to_stop(self.stop());
+        self.stop_when_dropped();
     }
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Closed, Offered, Receiver, Sender, State, take_waiting};
+use crate::Merge;
 use crate::lock::wait_unpoisoned;
-use crate::{Merge, Outlet};
 
 impl<T: Merge> State<T> {
     fn awaits_items(&self) -> bool {
@@ -18,21 +18,6 @@ impl<T: Merge> Sender<T> {
             state.receiving && state.holds(&self.id)
         })?;
         if state.receiving { Ok(()) } else { Err(Closed) }
-    }
-}
-
-impl<T> Sender<T>
-where
-    T: Merge + Send + 'static,
-    T::Key: Send,
-{
-    #[must_use]
-    pub fn outlet<U: 'static>(
-        &self,
-        convert: impl Fn(U) -> T + Send + Sync + 'static,
-    ) -> Outlet<U> {
-        let sender = self.clone();
-        Outlet::new(move |item| sender.push(convert(item)))
     }
 }
 

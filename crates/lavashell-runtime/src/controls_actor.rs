@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::failures::log_failure_to_stop;
+use crate::stoppable_actor::{StoppableActor, log_ended_before_stop_request};
 use crate::surface_slots::BuiltSurface;
 use lavashell_actor::{
-    Actor, Clock, Closed, Flow, Handle, JoinError, Merge, MergeEffect, Outlet, Sender, SpawnError,
-    mailbox_on, spawn,
+    Actor, ActorHome, Clock, Closed, Flow, JoinAttempt, JoinError, Merge, MergeEffect, Outlet,
+    Sender, SpawnError, Spawned, mailbox_on,
 };
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -71,25 +71,23 @@ pub type PlatformControlsError<P> =
 
 pub(crate) struct SurfaceControls<C: SurfaceControl> {
     inputs: Sender<ControlsInput<C>>,
-    actor: Option<Handle<ControlsActor<C>>>,
+    actor: Spawned<ControlsActor<C>>,
 }
 
 impl<C: SurfaceControl> SurfaceControls<C> {
     pub(crate) fn start(
+        home: &ActorHome,
         clock: &dyn Clock,
         observer: ControlsObserver,
     ) -> Result<Self, SpawnError<ControlsError<C::Error>>> {
         let (inputs, inbox) = mailbox_on(clock);
-        let actor = spawn("surface controls", inbox, move || {
+        let actor = home.spawn("surface controls", inbox, move || {
             Ok(ControlsActor {
                 controls: SurfaceControlTable::default(),
                 observer,
             })
         })?;
-        Ok(Self {
-            inputs,
-            actor: Some(actor),
-        })
+        Ok(Self { inputs, actor })
     }
 
     pub(crate) fn attachments<W: 'static>(&self) -> Outlet<SurfaceAttachment<C, W>> {
@@ -110,22 +108,36 @@ impl<C: SurfaceControl> SurfaceControls<C> {
         surface: SurfaceId,
         built: Arc<BuiltSurface>,
     ) -> Result<(), Closed> {
-        self.inputs
-            .push(ControlsInput::CommitState { surface, built })
+        (self.inputs).deliver(ControlsInput::CommitState { surface, built })
+    }
+}
+
+impl<C: SurfaceControl> StoppableActor for SurfaceControls<C> {
+    type Error = JoinError<ControlsError<C::Error>>;
+
+    fn request_stop(&mut self) {
+        if !self.actor.is_joined() && self.inputs.offer(ControlsInput::Stop).is_err() {
+            log_ended_before_stop_request(self.actor.name());
+        }
     }
 
-    pub(crate) fn stop(&mut self) -> Result<(), JoinError<ControlsError<C::Error>>> {
-        let Some(actor) = self.actor.take() else {
-            return Ok(());
-        };
-        let _controls_gone = self.inputs.push(ControlsInput::Stop);
-        actor.join()
+    fn try_join(&mut self) -> JoinAttempt<Result<(), Self::Error>> {
+        self.actor.try_join()
+    }
+
+    fn wake_when_joinable(&self, wake: impl Fn() + Clone + Send + 'static) {
+        self.actor.wake_when_joinable(wake);
+    }
+
+    #[cfg(unix)]
+    fn wait_until_joinable(&self) {
+        self.actor.wait_until_joinable();
     }
 }
 
 impl<C: SurfaceControl> Drop for SurfaceControls<C> {
     fn drop(&mut self) {
-        log_failure_to_stop(self.stop());
+        self.stop_when_dropped();
     }
 }
 

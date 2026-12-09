@@ -2,6 +2,7 @@
 
 use crate::clipboard::ClipboardTransfers;
 use crate::drag::Drags;
+use crate::drive::threads::drive;
 use crate::frame_report::FrameReport;
 use crate::hosted_views::HostedViews;
 use crate::layer_surface::LayerSurface;
@@ -9,7 +10,7 @@ use crate::layers::Layer;
 use crate::observers::Observers;
 use crate::platform_facts::{self, FactsInbox};
 use crate::renderer_choices::RendererChoices;
-use crate::run::{RunError, RuntimeSetup, SurfaceSetup, drive};
+use crate::run::{RunError, RuntimeSetup, SurfaceSetup};
 use crate::run_end::RunEnd;
 use crate::surface_records::SurfaceRecords;
 use crate::test_error::TestError;

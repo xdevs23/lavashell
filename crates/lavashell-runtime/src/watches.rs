@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::transfer::Cancellation;
 use lavashell_ids::IdCounter;
-use lavashell_platform::{Readiness, WatchEvent, WatchId, WatchRequest};
+use lavashell_platform::{Readiness, WatchEvent, WatchId, WatchRequest, WatchSource};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::os::fd::OwnedFd;
 use std::rc::Rc;
 
 mod error;
@@ -32,20 +31,25 @@ pub struct Watches(Rc<RefCell<Registry>>);
 impl Watches {
     pub(crate) fn watch(
         &self,
-        descriptor: OwnedFd,
+        source: WatchSource,
         readiness: Readiness,
         on_ready: impl FnMut(WatchId) -> AfterReady + 'static,
     ) -> Result<WatchId, Error> {
+        self.check_open()?;
         let mut registry = self.0.borrow_mut();
-        if registry.closed {
-            return Err(Cancellation::AppClosed.into());
-        }
         let id = WatchId(registry.watch_ids.next_id().map_err(Error::NumberWatch)?);
         registry
             .requests
-            .push(WatchRequest::Watch(id, descriptor, readiness));
+            .push(WatchRequest::Watch(id, source, readiness));
         let _no_watch_had_the_id = registry.watches.insert(id, Box::new(on_ready));
         Ok(id)
+    }
+
+    pub(crate) fn check_open(&self) -> Result<(), Cancellation> {
+        if self.0.borrow().closed {
+            return Err(Cancellation::AppClosed);
+        }
+        Ok(())
     }
 
     pub(crate) fn unwatch(&self, id: WatchId) {

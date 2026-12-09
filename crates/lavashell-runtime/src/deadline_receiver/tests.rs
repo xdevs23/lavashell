@@ -24,9 +24,12 @@ fn items_that_waited_before_the_receiver_existed_are_returned() -> TestResult {
     let receiver = DeadlineReceiver::new(items, &SystemClock::start())?;
     assert_eq!(
         receiver.take_until(None)?,
-        Arrival::Items(vec![Number(1), Number(2)])
+        Arrival::Received(Received::Items(vec![Number(1), Number(2)]))
     );
-    assert_eq!(receiver.take_until(None)?, Arrival::SendersGone);
+    assert_eq!(
+        receiver.take_until(None)?,
+        Arrival::Received(Received::SendersGone)
+    );
     Ok(())
 }
 
@@ -35,7 +38,10 @@ fn an_item_that_arrives_during_the_wait_ends_it() -> TestResult {
     let (sender, items) = mailbox();
     let receiver = DeadlineReceiver::new(items, &SystemClock::start())?;
     let pusher = thread::spawn(move || sender.push(Number(1)));
-    assert_eq!(receiver.take_until(None)?, Arrival::Items(vec![Number(1)]));
+    assert_eq!(
+        receiver.take_until(None)?,
+        Arrival::Received(Received::Items(vec![Number(1)]))
+    );
     assert!(matches!(pusher.join(), Ok(Ok(()))));
     Ok(())
 }
@@ -45,7 +51,10 @@ fn dropping_the_last_sender_ends_the_wait() -> TestResult {
     let (sender, items) = mailbox::<Number>();
     let receiver = DeadlineReceiver::new(items, &SystemClock::start())?;
     let dropper = thread::spawn(move || drop(sender));
-    assert_eq!(receiver.take_until(None)?, Arrival::SendersGone);
+    assert_eq!(
+        receiver.take_until(None)?,
+        Arrival::Received(Received::SendersGone)
+    );
     assert!(dropper.join().is_ok());
     Ok(())
 }
@@ -69,7 +78,7 @@ fn an_item_that_waits_is_returned_although_the_deadline_passed() -> TestResult {
     sender.push(Number(1))?;
     assert_eq!(
         receiver.take_until(Some(Duration::ZERO))?,
-        Arrival::Items(vec![Number(1)])
+        Arrival::Received(Received::Items(vec![Number(1)]))
     );
     Ok(())
 }
@@ -79,7 +88,10 @@ fn a_wait_after_a_taken_item_ends_at_its_deadline() -> TestResult {
     let (sender, items) = mailbox();
     let receiver = DeadlineReceiver::new(items, &SystemClock::start())?;
     sender.push(Number(1))?;
-    assert_eq!(receiver.take_until(None)?, Arrival::Items(vec![Number(1)]));
+    assert_eq!(
+        receiver.take_until(None)?,
+        Arrival::Received(Received::Items(vec![Number(1)]))
+    );
     assert_eq!(
         receiver.take_until(Some(Duration::ZERO))?,
         Arrival::DeadlinePassed
@@ -110,7 +122,7 @@ fn an_item_that_arrives_before_a_deadline_ahead_ends_the_wait() -> TestResult {
     let deadline = Duration::from_secs(3600);
     assert_eq!(
         receiver.take_until(Some(deadline))?,
-        Arrival::Items(vec![Number(1)])
+        Arrival::Received(Received::Items(vec![Number(1)]))
     );
     assert!(matches!(pusher.join(), Ok(Ok(()))));
     Ok(())

@@ -59,7 +59,11 @@ fn start() -> Result<
 > {
     let (outputs, received) = mpsc::channel();
     let observer = move |output| outputs.send(output).map_err(|_unsent| Closed);
-    let controls = SurfaceControls::start(&SystemClock::start(), Box::new(observer))?;
+    let controls = SurfaceControls::start(
+        &ActorHome::Threads,
+        &SystemClock::start(),
+        Box::new(observer),
+    )?;
     Ok((controls, received))
 }
 
@@ -87,7 +91,10 @@ fn an_attached_control_receives_its_messages_and_states_until_its_surface_is_det
     })?;
     controls.commit_state(surface, built_with(state.clone()))?;
     attachments.push(SurfaceAttachment::Detach(surface))?;
-    controls.stop()?;
+    assert!(matches!(
+        controls.stop_and_wait(),
+        JoinAttempt::Ended(Ok(()))
+    ));
     let expected = [Seen::Message(7), Seen::Committed(state), Seen::Released];
     assert_eq!(received.try_iter().collect::<Vec<_>>(), expected);
     let expected = [
@@ -105,8 +112,8 @@ fn a_state_committed_to_a_surface_without_a_control_ends_the_controls_with_a_fai
     let (mut controls, outputs) = start()?;
     controls.commit_state(surface, built_with(SurfaceState::default()))?;
     assert!(matches!(
-        controls.stop(),
-        Err(JoinError::Failed(ControlsError::UnknownSurface(unknown))) if unknown == surface
+        controls.stop_and_wait(),
+        JoinAttempt::Ended(Err(JoinError::Failed(ControlsError::UnknownSurface(unknown)))) if unknown == surface
     ));
     assert_eq!(outputs.try_iter().count(), 0);
     Ok(())
@@ -124,8 +131,8 @@ fn a_message_to_the_control_of_a_surface_without_one_ends_the_controls_with_a_fa
             message: 7,
         })?;
     assert!(matches!(
-        controls.stop(),
-        Err(JoinError::Failed(ControlsError::UnknownSurface(unknown))) if unknown == surface
+        controls.stop_and_wait(),
+        JoinAttempt::Ended(Err(JoinError::Failed(ControlsError::UnknownSurface(unknown)))) if unknown == surface
     ));
     assert_eq!(outputs.try_iter().count(), 0);
     Ok(())

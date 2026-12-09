@@ -23,6 +23,7 @@ pub enum Stopped {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ViewError {
+    #[cfg(unix)]
     #[error(transparent)]
     DeadlineReceiver(#[from] crate::deadline_receiver::Error),
     #[error(transparent)]
@@ -53,8 +54,9 @@ impl NamesNextStep for ViewError {
     fn next_step(&self) -> NextStep {
         match self {
             Self::ScenePipeline(error) => error.next_step(),
-            Self::DeadlineReceiver(_)
-            | Self::FocusGrab(_)
+            #[cfg(unix)]
+            Self::DeadlineReceiver(_) => NextStep::ReportTheFailure,
+            Self::FocusGrab(_)
             | Self::Panels(_)
             | Self::SchedulerActor(_)
             | Self::SessionLock(_)

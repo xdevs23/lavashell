@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::deadline_receiver::Arrival;
+use crate::deadline_receiver::{Arrival, DeadlineReceiver, Received};
 use crate::layer_surface::LayerSurface;
 use crate::layers::Layer;
 use crate::scheduler::FrameKind;
+use crate::start_failure::StartFailure;
 use crate::test_error::{TestError, TestResult};
 use crate::test_host::{
     StandIn, closed, created, empty_view, host, refused, runtime_setup, surface_requests, window,
@@ -85,9 +86,13 @@ impl Views {
             SystemFonts::default(),
             &offered,
             connected,
-            sender,
-            &inbox,
-        )?;
+            ViewLinks {
+                requests: sender,
+                inbox: &inbox,
+                home: &ActorHome::Threads,
+            },
+        )
+        .map_err(StartFailure::stop_started_actors)?;
         Ok(Self {
             actor,
             inbox,
@@ -160,7 +165,9 @@ fn compose_until_built_on(
     views.actor.handle(ViewInput::Scheduler(frame))?;
     views.actor.turn()?;
     loop {
-        let Arrival::Items(items) = views.inputs.take_until(None).map_err(ViewError::from)? else {
+        let Arrival::Received(Received::Items(items)) =
+            views.inputs.take_until(None).map_err(ViewError::from)?
+        else {
             return Err(TestError::Missing("a built frame of the window"));
         };
         for item in items {

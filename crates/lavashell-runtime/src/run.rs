@@ -3,7 +3,6 @@
 use crate::app::App;
 use crate::clipboard::ClipboardTransfers;
 use crate::controls_actor::PlatformControlsError;
-use crate::deadline_receiver::DeadlineReceiver;
 use crate::drag::Drags;
 use crate::hosted_views::HostedViews;
 use crate::input::InputFilter;
@@ -16,23 +15,27 @@ use crate::renderer_choices::RendererChoices;
 use crate::run_end::RunEnd;
 use crate::session_lock::LockConfiguration;
 use crate::view_actions::ActionQueue;
-use crate::view_actor::{Connected, StopNotice, Stopped, ViewActor, ViewError};
+use crate::view_actor::ViewError;
 use crate::view_messages::ViewMessages;
 use crate::watches::Watches;
 use crate::window::Window;
-use crate::{logging, registry, scene_pipeline};
-use lavashell_actor::{JoinError, SpawnError, mailbox, mailbox_on};
+use crate::{drive, logging, registry, scene_pipeline};
+use lavashell_actor::{JoinError, SpawnError, TimedEventLoop};
 use lavashell_core::platform::PlatformFacts;
 use lavashell_core::preferences::PreferenceOverrides;
 use lavashell_core::view::View;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{Capability, PlatformLinks, RenderedPlatform};
+use lavashell_platform::{Capability, EventLoopPlatform, RenderedPlatform};
 use lavashell_renderer::SystemFonts;
 use lavashell_store::Store;
 use std::collections::BTreeSet;
+#[cfg(unix)]
+use std::convert;
 use std::fmt;
+#[cfg(unix)]
+use std::io;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::{convert, io, thread};
 
 pub(crate) enum SurfaceSetup {
     Window(Window, Box<View>),
@@ -95,8 +98,10 @@ pub enum RunError<P: RenderedPlatform> {
     Unsupported(BTreeSet<Capability>),
     #[error(transparent)]
     Platform(P::Error),
+    #[cfg(unix)]
     #[error("the thread of the platform could not be started")]
     SpawnPlatform(#[source] io::Error),
+    #[cfg(unix)]
     #[error("the thread of the platform panicked")]
     PlatformPanicked,
     #[error("the renderer could not start")]
@@ -123,7 +128,9 @@ impl<P: RenderedPlatform> fmt::Debug for RunError<P> {
             Self::NoSurfaces => ("NoSurfaces", None),
             Self::Unsupported(missing) => ("Unsupported", Some(missing)),
             Self::Platform(error) => ("Platform", Some(error)),
+            #[cfg(unix)]
             Self::SpawnPlatform(error) => ("SpawnPlatform", Some(error)),
+            #[cfg(unix)]
             Self::PlatformPanicked => ("PlatformPanicked", None),
             Self::StartRenderer(error) => ("StartRenderer", Some(error)),
             Self::RunRenderer(error) => ("RunRenderer", Some(error)),
@@ -152,6 +159,7 @@ where
         match self {
             Self::Unsupported(_) => NextStep::UseSupportingPlatform,
             Self::Platform(error) => error.next_step(),
+            #[cfg(unix)]
             Self::SpawnPlatform(_)
             | Self::StartRenderer(SpawnError::Thread(_))
             | Self::StartControls(SpawnError::Thread(_)) => NextStep::FreeSystemResources,
@@ -163,8 +171,9 @@ where
             Self::RegisterFonts(error) => error.next_step(),
             Self::SceneFailed(error) => error.next_step(),
             Self::View(error) => error.next_step(),
-            Self::NoSurfaces
-            | Self::PlatformPanicked
+            Self::NoSurfaces => NextStep::ReportTheFailure,
+            #[cfg(unix)]
+            Self::PlatformPanicked
             | Self::StartRenderer(SpawnError::Panicked)
             | Self::RunRenderer(JoinError::Panicked)
             | Self::StartControls(SpawnError::Panicked)
@@ -173,6 +182,7 @@ where
     }
 }
 
+#[cfg(unix)]
 pub fn run<P: RenderedPlatform>(
     app: App,
     registered: Store,
@@ -181,96 +191,61 @@ pub fn run<P: RenderedPlatform>(
     run_with_backend::<P>(app, registered, platform_setup, convert::identity)
 }
 
+#[cfg(unix)]
 pub fn run_with_backend<P: RenderedPlatform>(
     app: App,
-    mut registered: Store,
+    registered: Store,
     platform_setup: impl FnOnce(Store) -> P::Setup,
     configure_backend: impl FnOnce(P::Backend) -> P::Backend,
 ) -> Result<(), RunError<P>> {
-    logging::install_default_logger();
-    app.register_shaders(&mut registered);
-    let setup = app.into_setup();
-    if !setup.has_surfaces() {
-        return Err(RunError::NoSurfaces);
-    }
-    let system_fonts = SystemFonts::registered_in(&registered);
-    drive::<P>(
-        setup,
-        system_fonts,
-        platform_setup(registered),
+    let prepared = PreparedRun::of(app, registered)?;
+    drive::threads::drive::<P>(
+        prepared.setup,
+        prepared.system_fonts,
+        platform_setup(prepared.registered),
         configure_backend,
     )
 }
 
-pub(crate) fn drive<P: RenderedPlatform>(
+pub fn run_on_event_loop<P: RenderedPlatform + EventLoopPlatform>(
+    app: App,
+    registered: Store,
+    platform_setup: impl FnOnce(Store) -> P::Setup,
+    event_loop: &Rc<dyn TimedEventLoop>,
+    ended: impl FnOnce(Result<(), RunError<P>>) + 'static,
+) {
+    match PreparedRun::of(app, registered) {
+        Ok(prepared) => drive::event_loop::drive::<P>(
+            prepared.setup,
+            prepared.system_fonts,
+            platform_setup(prepared.registered),
+            event_loop,
+            Box::new(ended),
+        ),
+        Err(error) => ended(Err(error)),
+    }
+}
+
+struct PreparedRun {
     setup: RuntimeSetup,
     system_fonts: SystemFonts,
-    platform_setup: P::Setup,
-    configure_backend: impl FnOnce(P::Backend) -> P::Backend,
-) -> Result<(), RunError<P>> {
-    let connection = P::connect(platform_setup).map_err(RunError::Platform)?;
-    let clock = connection.clock;
-    let offered = connection.platform.capabilities();
-    let missing = registry::missing(&setup, &offered);
-    if !missing.is_empty() {
-        return Err(RunError::Unsupported(missing));
-    }
-    let (inbox, inputs) = mailbox_on(clock.as_ref());
-    let inputs =
-        DeadlineReceiver::new(inputs, clock.as_ref()).map_err(ViewError::DeadlineReceiver)?;
-    let (requests, platform_requests) = mailbox();
-    let connected = Connected {
-        backend: connection.backend.map(configure_backend),
-        host: connection.host,
-        clock: Arc::clone(&clock),
-        cache_directory: connection.cache_directory,
-    };
-    let mut view =
-        ViewActor::<P>::start(setup, system_fonts, &offered, connected, requests, &inbox)?;
-    let reports = view.reports(&inbox).map_err(ViewError::from)?;
-    let links = PlatformLinks {
-        reports,
-        requests: platform_requests,
-    };
-    let notice = StopNotice::new(&inbox, Stopped::Platform);
-    let platform = connection.platform;
-    let served = thread::Builder::new()
-        .name("platform".to_owned())
-        .spawn(move || {
-            let _notice_on_end = notice;
-            platform.serve(links)
+    registered: Store,
+}
+
+impl PreparedRun {
+    fn of<P: RenderedPlatform>(app: App, mut registered: Store) -> Result<Self, RunError<P>> {
+        logging::install_default_logger();
+        app.register_shaders(&mut registered);
+        let setup = app.into_setup();
+        if !setup.has_surfaces() {
+            return Err(RunError::NoSurfaces);
+        }
+        Ok(Self {
+            setup,
+            system_fonts: SystemFonts::registered_in(&registered),
+            registered,
         })
-        .map_err(RunError::SpawnPlatform)?;
-    drop(inbox);
-    let ran = view.run(&inputs);
-    let (ran, stops) = view.stop(&inputs, ran);
-    drop(inputs);
-    let renderer = stops.renderer.map_err(RunError::RunRenderer);
-    let controls = stops.controls.map_err(RunError::RunControls);
-    let scheduler = stops
-        .scheduler
-        .map_err(|error| RunError::View(ViewError::SchedulerActor(error)));
-    let scene = stops.scene.map_err(RunError::SceneFailed);
-    let platform = match served.join() {
-        Ok(served) => served.map_err(RunError::Platform),
-        Err(_panic) => Err(RunError::PlatformPanicked),
-    };
-    let Err(error) = ran else {
-        return renderer
-            .and(controls)
-            .and(scheduler)
-            .and(scene)
-            .and(platform);
-    };
-    let stopped = match error {
-        ViewError::Stopped(Stopped::Renderer) => renderer,
-        ViewError::Stopped(Stopped::Controls) => controls,
-        ViewError::Stopped(Stopped::Scene) => scene,
-        ViewError::Stopped(Stopped::Scheduler) => scheduler,
-        ViewError::Stopped(Stopped::Platform) => platform,
-        _ => Ok(()),
-    };
-    stopped.and(Err(RunError::View(error)))
+    }
 }
 
 #[cfg(test)]

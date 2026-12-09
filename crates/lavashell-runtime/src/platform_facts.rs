@@ -23,7 +23,9 @@ pub struct FactsSender(Sender<ReplacedFacts>);
 
 impl FactsSender {
     pub fn send(&self, facts: PlatformFacts) -> Result<(), Error> {
-        self.0.push(ReplacedFacts(facts)).map_err(Error::SendFacts)
+        self.0
+            .deliver(ReplacedFacts(facts))
+            .map_err(Error::SendFacts)
     }
 }
 

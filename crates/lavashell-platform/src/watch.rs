@@ -2,7 +2,7 @@
 use lavashell_actor::{Merge, MergeEffect};
 
 #[cfg_attr(unix, path = "watch/descriptor.rs")]
-#[cfg_attr(not(unix), path = "watch/unwatchable.rs")]
+#[cfg_attr(not(unix), path = "watch/memory_pipe.rs")]
 mod source;
 
 pub use source::WatchSource;

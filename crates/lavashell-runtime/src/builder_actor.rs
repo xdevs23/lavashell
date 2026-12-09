@@ -4,7 +4,7 @@ use crate::scene_item::{SceneFrame, SceneItem};
 use crate::scene_pipeline::{BuilderObserver, BuilderReport};
 use crate::scheduler::FrameSequence;
 use crate::surface_slots::{BuiltSurface, SurfaceSlots};
-use lavashell_actor::{Actor, Flow, Merge, MergeEffect, Sender};
+use lavashell_actor::{Actor, Closed, Flow, Merge, MergeEffect, Sender};
 use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::scene::{ChangeSink, SceneBuilder};
 use lavashell_core::surface::{SurfaceId, SurfaceState};
@@ -101,14 +101,20 @@ impl Actor for BuilderActor {
         if observed.is_err() {
             return Ok(Flow::Stop);
         }
-        let _choreographer_gone = self.choreographer.push(ChoreographerInput::Ask(sizes));
+        if let Err(Closed) = self.choreographer.deliver(ChoreographerInput::Ask(sizes)) {
+            log::debug!(
+                "the choreographer ended before the scene builder asked it for the next frames"
+            );
+        }
         Ok(Flow::Continue)
     }
 }
 
 impl Drop for BuilderActor {
     fn drop(&mut self) {
-        let _choreographer_gone = self.choreographer.push(ChoreographerInput::Stop);
+        if let Err(Closed) = self.choreographer.deliver(ChoreographerInput::Stop) {
+            log::debug!("the choreographer ended before the scene builder");
+        }
     }
 }
 

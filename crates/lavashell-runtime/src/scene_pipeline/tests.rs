@@ -15,6 +15,8 @@ use lavashell_test_fixtures::{NoText, issued_surface_id};
 use std::sync::mpsc;
 use std::time::Duration;
 
+mod event_loop;
+
 fn surface() -> Result<SurfaceId, IdsExhausted> {
     issued_surface_id(0)
 }
@@ -23,7 +25,11 @@ fn start() -> Result<(ScenePipeline, mpsc::Receiver<BuilderReport>), Error> {
     let (reports, received) = mpsc::channel();
     let observer = move |report: BuilderReport| reports.send(report).map_err(|_unsent| Closed);
     Ok((
-        ScenePipeline::start(Box::new(observer), &SystemClock::start())?,
+        ScenePipeline::start(
+            &ActorHome::Threads,
+            Box::new(observer),
+            &SystemClock::start(),
+        )?,
         received,
     ))
 }
@@ -85,7 +91,7 @@ fn a_frame_shows_in_the_scene_of_its_surface_once_the_builder_reports_it_built()
     let built = pipeline.built(surface);
     assert_eq!(built.sequence, Some(FrameSequence(7)));
     assert_ne!(leaves(&built.scene), 0);
-    pipeline.stop()?;
+    pipeline.wait_for_stop()?;
     Ok(())
 }
 
@@ -117,7 +123,7 @@ fn a_stale_scene_skips_each_frame_until_the_view_sends_the_whole_scene_to_the_re
     let resent = pipeline.built(surface);
     assert_ne!(resent.scene.lineage(), shown.scene.lineage());
     assert_eq!(leaves(&resent.scene), leaves(&shown.scene));
-    pipeline.stop()?;
+    pipeline.wait_for_stop()?;
     Ok(())
 }
 
@@ -127,12 +133,12 @@ fn every_stop_returns_the_failure_of_a_scene_builder_stopped_by_a_first_frame_th
     let surface = surface()?;
     let (mut pipeline, _reports) = start()?;
     send_bad_frame(&mut pipeline)?;
-    let stopped = pipeline.stop().err();
+    let stopped = pipeline.wait_for_stop().err();
     assert!(matches!(
         stopped.as_deref(),
         Some(Error::RunBuilder(JoinError::Failed(_)))
     ));
-    let stopped_again = pipeline.stop().err();
+    let stopped_again = pipeline.wait_for_stop().err();
     assert!(
         stopped
             .zip(stopped_again)
@@ -150,7 +156,7 @@ fn a_retired_surface_has_an_empty_scene() -> TestResult {
     frame(&mut square(&State::new(Color::WHITE)), &mut pipeline, None)?;
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
     pipeline.retire(surface)?;
-    pipeline.stop()?;
+    pipeline.wait_for_stop()?;
     assert!(pipeline.built(surface).scene.is_empty());
     Ok(())
 }
@@ -174,7 +180,7 @@ fn a_frame_of_surface_state_changes_the_state_and_keeps_the_scene() -> TestResul
     assert!(built.state.contains(&configure));
     assert_eq!(built.scene.lineage(), shown.scene.lineage());
     assert_eq!(leaves(&built.scene), leaves(&shown.scene));
-    pipeline.stop()?;
+    pipeline.wait_for_stop()?;
     Ok(())
 }
 
@@ -197,7 +203,7 @@ fn a_sink_with_a_sequence_ends_a_frame_without_state_unless_the_frame_waits_for_
     let mut restarted = pipeline.sink(surface, Some(FrameSequence(4)));
     restarted.restart()?;
     assert_eq!(restarted.end_state_frame()?, FrameStatus::Open);
-    pipeline.stop()?;
+    pipeline.wait_for_stop()?;
     Ok(())
 }
 
@@ -218,7 +224,7 @@ fn after_a_restart_the_state_waits_for_the_whole_scene() -> TestResult {
     let built = pipeline.built(surface);
     assert!(built.state.contains(&configure));
     assert_eq!(leaves(&built.scene), shown);
-    pipeline.stop()?;
+    pipeline.wait_for_stop()?;
     Ok(())
 }
 
@@ -234,7 +240,7 @@ fn a_restart_sends_the_surface_state_again_with_the_whole_scene() -> TestResult 
     frame(&mut square(&State::new(Color::WHITE)), &mut pipeline, None)?;
     until_built(&reports)?;
     assert!(pipeline.built(surface).state.contains(&configure));
-    pipeline.stop()?;
+    pipeline.wait_for_stop()?;
     Ok(())
 }
 
@@ -254,6 +260,6 @@ fn a_change_of_the_surface_state_applies_when_the_scene_in_its_frame_does_not_fi
     assert!(matches!(reports.recv()?, BuilderReport::Restart { .. }));
     assert!(matches!(reports.recv()?, BuilderReport::Built { .. }));
     assert!(pipeline.built(surface).state.contains(&configure));
-    pipeline.stop()?;
+    pipeline.wait_for_stop()?;
     Ok(())
 }

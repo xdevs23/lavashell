@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::stop::StopPart;
 use super::{Stopped, ViewError, ViewInput, observer};
 use crate::controls_actor::{PlatformControlsError, SurfaceControls};
 use crate::renderer_actor::{PlatformRendererError, Renderer, RendererInput, RendererStopped};
 use crate::run::RunError;
 use crate::scene_pipeline::{self, ScenePipeline};
 use crate::scheduler::RedrawPolicy;
-use crate::scheduler_actor::{self, SchedulerThread};
+use crate::scheduler_actor::{self, SchedulerRun};
+use crate::start_failure::StartFailure;
+use crate::stoppable_actor::{StartedActors, StoppableActor};
 use crate::surface_slots::BuiltSurface;
-use lavashell_actor::{Clock, Closed, JoinError, Outlet, Sender};
+use lavashell_actor::{ActorHome, Clock, Closed, JoinAttempt, JoinError, Outlet, Sender};
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{RenderedPlatform, RendererSetup, Reports};
 use std::sync::Arc;
@@ -15,7 +18,7 @@ use std::sync::Arc;
 pub(super) struct Actors<P: RenderedPlatform> {
     pub(super) scene: ScenePipeline,
     pub(super) attached: AttachedSurfaces<P>,
-    pub(super) scheduler: SchedulerThread,
+    pub(super) scheduler: SchedulerRun,
 }
 
 pub(super) enum AttachedSurfaces<P: RenderedPlatform> {
@@ -24,10 +27,21 @@ pub(super) enum AttachedSurfaces<P: RenderedPlatform> {
 }
 
 pub(crate) struct ActorStops<P: RenderedPlatform> {
-    pub(crate) renderer: Result<(), JoinError<PlatformRendererError<P>>>,
-    pub(crate) controls: Result<(), JoinError<PlatformControlsError<P>>>,
-    pub(crate) scheduler: Result<(), scheduler_actor::Error>,
-    pub(crate) scene: Result<(), Arc<scene_pipeline::Error>>,
+    pub(crate) renderer: Option<Result<(), JoinError<PlatformRendererError<P>>>>,
+    pub(crate) controls: Option<Result<(), JoinError<PlatformControlsError<P>>>>,
+    pub(crate) scheduler: Option<Result<(), scheduler_actor::Error>>,
+    pub(crate) scene: Option<Result<(), Arc<scene_pipeline::Error>>>,
+}
+
+impl<P: RenderedPlatform> ActorStops<P> {
+    pub(super) fn unjoined() -> Self {
+        Self {
+            renderer: None,
+            controls: None,
+            scheduler: None,
+            scene: None,
+        }
+    }
 }
 
 pub(super) struct ActorSetup<P: RenderedPlatform> {
@@ -38,36 +52,67 @@ pub(super) struct ActorSetup<P: RenderedPlatform> {
 
 impl<P: RenderedPlatform> Actors<P> {
     pub(super) fn start(
+        home: &ActorHome,
         setup: ActorSetup<P>,
         clock: &Arc<dyn Clock>,
         inbox: &Sender<ViewInput>,
-    ) -> Result<Self, RunError<P>> {
+    ) -> Result<Self, StartFailure<P>> {
         let ActorSetup {
             backend,
             renderer: renderer_setup,
             redraw,
         } = setup;
         let builder = observer(inbox, ViewInput::Builder, Stopped::Scene);
-        let scene = ScenePipeline::start(builder, clock.as_ref()).map_err(ViewError::from)?;
+        let scene = ScenePipeline::start(home, builder, clock.as_ref()).map_err(ViewError::from)?;
         let scheduler_outputs = observer(inbox, ViewInput::Scheduler, Stopped::Scheduler);
-        let scheduler = SchedulerThread::start(redraw, clock.clone(), scheduler_outputs)
-            .map_err(ViewError::from)?;
+        let scheduler = match SchedulerRun::start(home, redraw, clock.clone(), scheduler_outputs) {
+            Ok(scheduler) => scheduler,
+            Err(error) => {
+                let started = StartedActors::default().with(scene);
+                return Err(StartFailure::after_starting(
+                    ViewError::from(error),
+                    started,
+                ));
+            }
+        };
         let attached = if let Some(backend) = backend {
             let outputs = observer(inbox, ViewInput::Renderer, Stopped::Renderer);
-            let renderer = Renderer::start(backend, renderer_setup, clock.clone(), outputs)
-                .map_err(RunError::StartRenderer)?;
-            AttachedSurfaces::Rendered(renderer)
+            match Renderer::start(home, backend, renderer_setup, clock.clone(), outputs) {
+                Ok(renderer) => AttachedSurfaces::Rendered(renderer),
+                Err(error) => {
+                    let started = StartedActors::default().with(scheduler).with(scene);
+                    return Err(StartFailure::after_starting(
+                        RunError::StartRenderer(error),
+                        started,
+                    ));
+                }
+            }
         } else {
             let outputs = observer(inbox, ViewInput::Controls, Stopped::Controls);
-            let controls =
-                SurfaceControls::start(clock.as_ref(), outputs).map_err(RunError::StartControls)?;
-            AttachedSurfaces::Unrendered(controls)
+            match SurfaceControls::start(home, clock.as_ref(), outputs) {
+                Ok(controls) => AttachedSurfaces::Unrendered(controls),
+                Err(error) => {
+                    let started = StartedActors::default().with(scheduler).with(scene);
+                    return Err(StartFailure::after_starting(
+                        RunError::StartControls(error),
+                        started,
+                    ));
+                }
+            }
         };
         Ok(Self {
             scene,
             attached,
             scheduler,
         })
+    }
+
+    pub(super) fn into_started(self) -> StartedActors {
+        let started = match self.attached {
+            AttachedSurfaces::Rendered(renderer) => StartedActors::default().with(renderer),
+            AttachedSurfaces::Unrendered(controls) => StartedActors::default().with(controls),
+        };
+        started.with(self.scheduler).with(self.scene)
     }
 
     pub(super) fn reports(
@@ -93,6 +138,46 @@ impl<P: RenderedPlatform> Actors<P> {
         })
     }
 
+    pub(super) fn request_stop(&mut self, part: StopPart) {
+        match (part, &mut self.attached) {
+            (StopPart::Attached, AttachedSurfaces::Rendered(renderer)) => renderer.request_stop(),
+            (StopPart::Attached, AttachedSurfaces::Unrendered(controls)) => controls.request_stop(),
+            (StopPart::Scheduler, _) => self.scheduler.request_stop(),
+            (StopPart::Scene, _) => self.scene.request_stop(),
+        }
+    }
+
+    pub(super) fn notice_of(&self, part: StopPart) -> Stopped {
+        match (part, &self.attached) {
+            (StopPart::Attached, AttachedSurfaces::Rendered(_)) => Stopped::Renderer,
+            (StopPart::Attached, AttachedSurfaces::Unrendered(_)) => Stopped::Controls,
+            (StopPart::Scheduler, _) => Stopped::Scheduler,
+            (StopPart::Scene, _) => Stopped::Scene,
+        }
+    }
+
+    pub(super) fn wake_when_joinable(&self, wake: impl Fn() + Clone + Send + 'static) {
+        match &self.attached {
+            AttachedSurfaces::Rendered(renderer) => renderer.wake_when_joinable(wake.clone()),
+            AttachedSurfaces::Unrendered(controls) => controls.wake_when_joinable(wake.clone()),
+        }
+        self.scheduler.wake_when_joinable(wake.clone());
+        self.scene.wake_when_joinable(wake);
+    }
+
+    pub(super) fn try_join_into(&mut self, part: StopPart, stops: &mut ActorStops<P>) -> bool {
+        match (part, &mut self.attached) {
+            (StopPart::Attached, AttachedSurfaces::Rendered(renderer)) => {
+                record_end(renderer, &mut stops.renderer)
+            }
+            (StopPart::Attached, AttachedSurfaces::Unrendered(controls)) => {
+                record_end(controls, &mut stops.controls)
+            }
+            (StopPart::Scheduler, _) => record_end(&mut self.scheduler, &mut stops.scheduler),
+            (StopPart::Scene, _) => record_end(&mut self.scene, &mut stops.scene),
+        }
+    }
+
     pub(super) fn renderer(&self) -> Option<&Renderer<P::Control, P::Backend>> {
         match &self.attached {
             AttachedSurfaces::Rendered(renderer) => Some(renderer),
@@ -112,5 +197,16 @@ impl<P: RenderedPlatform> Actors<P> {
             AttachedSurfaces::Unrendered(controls) => (controls.commit_state(surface, built))
                 .map_err(|Closed| ViewError::Stopped(Stopped::Controls)),
         }
+    }
+}
+
+fn record_end<A: StoppableActor>(actor: &mut A, end: &mut Option<Result<(), A::Error>>) -> bool {
+    match actor.try_join() {
+        JoinAttempt::Running => false,
+        JoinAttempt::Ended(ended) => {
+            *end = Some(ended);
+            true
+        }
+        JoinAttempt::AlreadyJoined => true,
     }
 }
