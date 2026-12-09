@@ -136,6 +136,13 @@ impl BuiltLike for NodeKind {
                     fit: earlier_fit,
                     viewport: earlier_viewport,
                 } if image == earlier_image && size == earlier_size && fit == earlier_fit && viewport == earlier_viewport),
+            Self::Graft {
+                namespace, size, ..
+            } => matches!(earlier, Self::Graft {
+                    namespace: earlier_namespace,
+                    size: earlier_size,
+                    ..
+                } if namespace == earlier_namespace && size == earlier_size),
             Self::TextInput {
                 content,
                 placeholder,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::test_changes::{create_namespace, fill, square, white_fill};
+use super::test_changes::{fill, square, white_fill};
 use super::*;
 use crate::animation::{MotionSpec, Playing, Program, Timing, Vector};
 use crate::geometry::{Axis, PixelSize};
@@ -120,13 +120,13 @@ fn a_boxed_motion_is_written_as_its_variant_and_motion() -> TestResult {
 }
 
 #[test]
-fn a_graft_is_not_written() {
-    let mut tree = SceneTree::default();
+fn a_graft_is_not_written() -> TestResult {
     let graft = Change::SetContent {
         id: SceneNodeId(1),
-        content: Content::Graft(create_namespace(&mut tree)),
+        content: Content::Graft(NamespaceIds::default().next_id()?),
     };
     assert!(postcard::to_allocvec(&graft).is_err());
+    Ok(())
 }
 
 #[test]

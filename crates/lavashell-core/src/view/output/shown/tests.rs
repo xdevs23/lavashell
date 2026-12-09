@@ -6,7 +6,8 @@ use crate::image::{Image, ImageFit};
 use crate::scene::DrawCommand;
 use crate::scene::test_sink::{Received, TestSink, TestSinkError};
 use crate::scene::tree::{
-    ApplyError, GroupValues, ImageLeaf, LeafContent, NamespaceId, PaintVisitor, PlacedLeaf,
+    ApplyError, GroupValues, ImageLeaf, LeafContent, NamespaceId, NamespaceIds, PaintVisitor,
+    PlacedLeaf,
 };
 use crate::test_error::TestResult;
 use crate::ui::NodeId;
@@ -71,6 +72,10 @@ fn expected(items: &[Painted], shapes: &mut Vec<Shape>) {
             }
             Painted::Leaf(PaintedLeaf::Stream(stream)) => {
                 shapes.push(Shape::Picture(stream.destination()));
+                continue;
+            }
+            Painted::Leaf(PaintedLeaf::Graft(namespace)) => {
+                shapes.extend([Shape::Graft(*namespace), Shape::Exit]);
                 continue;
             }
             Painted::Scope { values, items } => (values.clone(), items),
@@ -217,6 +222,28 @@ fn a_leaf_moves_into_a_scope_opened_around_it() -> TestResult {
     assert_eq!(
         consumer.show(&[component(7, 0.0, &inside)])?,
         [Received::Insert, Received::Move]
+    );
+    Ok(())
+}
+
+#[test]
+fn grafts_that_swap_places_move_their_leaves_instead_of_grafting_again() -> TestResult {
+    let mut consumer = Consumer::default();
+    let tree = &mut consumer.sink.tree;
+    let mut ids = NamespaceIds::default();
+    let (first, second) = (ids.next_id()?, ids.next_id()?);
+    tree.create_namespace(first)?;
+    tree.create_namespace(second)?;
+    let graft = |namespace| Painted::Leaf(PaintedLeaf::Graft(namespace));
+    assert!(
+        consumer
+            .show(&[graft(first), faded(0.5, vec![graft(second)])])?
+            .iter()
+            .all(|kind| *kind == Received::Insert)
+    );
+    assert_eq!(
+        consumer.show(&[graft(second), faded(0.5, vec![graft(first)])])?,
+        [Received::Move; 3]
     );
     Ok(())
 }

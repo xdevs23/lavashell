@@ -10,6 +10,9 @@ mod effect;
 mod effect_tests;
 #[cfg(all(test, feature = "serde"))]
 mod encoding_tests;
+mod namespaces;
+#[cfg(test)]
+mod namespaces_tests;
 mod order;
 mod picture;
 #[cfg(test)]
@@ -31,6 +34,7 @@ mod trie_tests;
 pub use change::{ApplyError, Change, SlotChange};
 pub use damage::DamageTracker;
 pub use effect::{ChangeEffect, ChangeField, ChangeKey};
+pub use namespaces::NamespaceIds;
 pub use order::{LeafContent, PaintOrder, PaintVisitor, PlacedLeaf, Presented};
 pub use picture::{FittedImage, ImageLeaf, StreamLeaf};
 pub(crate) use presence::PresenceVectors;

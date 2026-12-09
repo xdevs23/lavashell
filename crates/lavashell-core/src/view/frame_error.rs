@@ -94,6 +94,8 @@ pub enum LayoutError {
     },
     #[error("{0} has the key of a sibling: component keys must be unique within their parent")]
     DuplicateKey(NodeName),
+    #[error("{first} and {second} graft one namespace: a namespace shows in one place")]
+    DuplicateGraft { first: NodeName, second: NodeName },
 }
 
 fn invalid_modifier(node: &NodeName, value: ModifierValue) -> String {
@@ -127,7 +129,8 @@ impl LayoutError {
         match self {
             Self::UnsetNodeRef(value) => vec![value.node.id],
             Self::DuplicateNodeRef { first, second }
-            | Self::DuplicateWindowFrame { first, second } => vec![first.id, second.id],
+            | Self::DuplicateWindowFrame { first, second }
+            | Self::DuplicateGraft { first, second } => vec![first.id, second.id],
             Self::RelativeSizeRead(read)
             | Self::WeightedReadOrder(read)
             | Self::HideableChildRead(read) => read.nodes().to_vec(),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod arena;
 mod drag;
+mod graft;
 mod pinch;
 mod raw;
 mod scroll;
@@ -80,6 +81,7 @@ enum_with_values! {
         Scroll = 4,
         Pinch = 5,
         Focus = 6,
+        Graft = 7,
     }
 
     const ALL;
@@ -92,9 +94,13 @@ impl Contender {
 
     fn contest(self) -> Contest {
         match self {
-            Self::Select | Self::Raw | Self::Activate | Self::Drag | Self::Scroll | Self::Pinch => {
-                Contest::Competing
-            }
+            Self::Select
+            | Self::Raw
+            | Self::Activate
+            | Self::Drag
+            | Self::Scroll
+            | Self::Pinch
+            | Self::Graft => Contest::Competing,
             Self::Focus => Contest::Fallback,
         }
     }
@@ -108,6 +114,7 @@ impl Contender {
             Self::Scroll => scroll::declared(view, press),
             Self::Pinch => pinch::declared(view, press),
             Self::Focus => still_press::focusing(view, press),
+            Self::Graft => graft::declared(view, press),
         }?;
         let joined = (view.routing.pressed_recognizers())
             .filter(|pressed| pressed.contender() == self)
@@ -121,6 +128,7 @@ pub(super) struct Press {
     pub index: usize,
     pub node: NodeId,
     pub innermost: bool,
+    pub over_graft: bool,
     pub slop: Dp,
 }
 
@@ -141,11 +149,13 @@ impl View {
             path.truncate(1);
         }
         let slop = self.slop();
+        let over_graft = (path.first()).is_some_and(|&index| self.graft_input(index).is_some());
         let press = |(depth, index): (usize, usize)| Press {
             sample,
             index,
             node: self.nodes[index].id,
             innermost: depth == 0,
+            over_graft,
             slop,
         };
         (path.into_iter().enumerate())
@@ -220,11 +230,29 @@ impl View {
         node: NodeId,
         pick: fn(&Gestures) -> Option<&T>,
     ) -> Option<(T, Rect)> {
-        self.routing.hits_of(node).find_map(|hit| {
-            let handler = pick(&hit.gestures)?.clone();
-            let area = &hit.area;
-            Some((handler, self.routing.moving.shown(area.group, area.rect)))
-        })
+        let (handler, hit) = self.handling_hit(node, pick)?;
+        let area = &hit.area;
+        Some((
+            handler.clone(),
+            self.routing.moving.shown(area.group, area.rect),
+        ))
+    }
+
+    pub(super) fn gesture<T: Clone>(
+        &self,
+        node: NodeId,
+        pick: fn(&Gestures) -> Option<&T>,
+    ) -> Option<T> {
+        self.handling_hit(node, pick)
+            .map(|(handler, _)| handler.clone())
+    }
+
+    fn handling_hit<T>(
+        &self,
+        node: NodeId,
+        pick: fn(&Gestures) -> Option<&T>,
+    ) -> Option<(&T, &Hit)> {
+        (self.routing.hits_of(node)).find_map(|hit| Some((pick(&hit.gestures)?, hit)))
     }
 }
 

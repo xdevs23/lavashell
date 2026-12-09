@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::tree::{ApplyError, Change, SceneSnapshot, SceneTree};
+mod grafted;
+
+pub use grafted::GraftedScene;
+
+use super::tree::{ApplyError, Change, NamespaceId, SceneSnapshot, SceneTree};
 use lavashell_ids::UniqueId;
+use std::collections::BTreeMap;
 
 pub trait ChangeSink {
     type Error: std::error::Error + 'static;
@@ -21,6 +26,7 @@ pub struct SceneBuilder {
     id: SinkId,
     tree: SceneTree,
     published: SceneSnapshot,
+    grafted: BTreeMap<NamespaceId, SinkId>,
 }
 
 impl Default for SceneBuilder {
@@ -30,6 +36,7 @@ impl Default for SceneBuilder {
             id: SinkId::default(),
             published: tree.snapshot(),
             tree,
+            grafted: BTreeMap::new(),
         }
     }
 }
@@ -49,6 +56,10 @@ impl SceneBuilder {
     pub fn size(&self) -> usize {
         self.tree.len()
     }
+
+    fn publish(&mut self) {
+        self.published = self.tree.snapshot();
+    }
 }
 
 impl ChangeSink for SceneBuilder {
@@ -63,12 +74,11 @@ impl ChangeSink for SceneBuilder {
     }
 
     fn end_frame(&mut self) -> Result<(), ApplyError> {
-        self.published = self.tree.snapshot();
+        self.publish();
         Ok(())
     }
 
     fn restart(&mut self) -> Result<(), ApplyError> {
-        self.tree = SceneTree::default();
-        Ok(())
+        self.tree.restart()
     }
 }

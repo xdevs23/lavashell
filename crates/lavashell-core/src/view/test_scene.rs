@@ -3,10 +3,11 @@
 use crate::frame::FrameTime;
 use crate::geometry::Viewport;
 use crate::scene::tree::{
-    ApplyError, Change, GroupValues, NamespaceId, NodeKey, PaintVisitor, PlacedLeaf, SceneSnapshot,
+    ApplyError, Change, GroupValues, NamespaceId, NamespaceIds, NodeKey, PaintVisitor, PlacedLeaf,
+    SceneSnapshot,
 };
 use crate::scene::{
-    Affine, ChangeSink, DrawCommand, SaveStackChange, SceneBuilder, SinkId, TextStyle,
+    Affine, ChangeSink, DrawCommand, GraftedScene, SaveStackChange, SceneBuilder, SinkId, TextStyle,
 };
 use crate::test_error::{Required, TestError, WithoutFailures};
 use crate::units::Dp;
@@ -63,6 +64,7 @@ pub(crate) fn save_depths(commands: &[DrawCommand]) -> impl Iterator<Item = i32>
 #[derive(Default)]
 pub(crate) struct Scene {
     builder: SceneBuilder,
+    namespace_ids: NamespaceIds,
     open: Vec<Change>,
     ended: Vec<Change>,
     now: Duration,
@@ -75,6 +77,20 @@ impl Scene {
 
     pub fn snapshot(&self) -> SceneSnapshot {
         self.builder.snapshot()
+    }
+
+    pub fn create_namespace(&mut self) -> Result<NamespaceId, TestError> {
+        let namespace = self.namespace_ids.next_id()?;
+        self.builder.create_namespace(namespace)?;
+        Ok(namespace)
+    }
+
+    pub fn remove_namespace(&mut self, namespace: NamespaceId) -> Result<(), ApplyError> {
+        self.builder.remove_namespace(namespace)
+    }
+
+    pub fn grafted(&mut self, namespace: NamespaceId) -> Result<GraftedScene<'_>, ApplyError> {
+        self.builder.grafted(namespace)
     }
 
     pub fn at(&mut self, ms: u64) -> &mut Self {

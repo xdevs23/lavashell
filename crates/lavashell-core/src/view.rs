@@ -11,12 +11,14 @@ mod frame;
 mod frame_error;
 mod frame_result;
 mod gestures;
+mod graft;
 mod graph;
 mod hover_effects;
 mod hover_followers;
 mod input;
 mod input_method;
 mod interaction;
+mod key;
 mod key_input;
 mod laid_out;
 mod layout;
@@ -39,6 +41,7 @@ mod retained;
 mod scroll;
 mod scroll_followers;
 mod selection;
+mod shown_cursor;
 mod sweep;
 mod text_measurer;
 mod transition;
@@ -56,10 +59,15 @@ pub use frame_error::{
     LayoutReads, NodeName, NodeValue,
 };
 pub use frame_result::Failures;
+pub use graft::{
+    BubbleTicket, ForeignBubbleTicket, GraftDelivery, GraftInbox, GraftInput, InputOutcome,
+};
+pub use key::ViewKey;
 use layout::Layout;
 pub use layout::{Proposal, measure_size_that_fits};
 use moving::Moving;
 pub use selection::{TextDropTarget, TextPasteTarget, TextSelectionSource};
+pub use shown_cursor::ShownCursor;
 pub use text_measurer::{TextMeasurer, TextWidths, min_text_width};
 use transition::Transitions;
 pub use transition::{BoundsMotion, Exit, Transition};
@@ -104,7 +112,7 @@ pub enum Cursor {
     Resize(ResizeEdge),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum InputEvent {
     Leave,
@@ -169,6 +177,17 @@ impl HitArea {
     fn contains(&self, p: Point, moving: &Moving) -> bool {
         self.painted_point_at(p, moving).is_some()
     }
+
+    fn laid_out_point(&self, p: Point, moving: &Moving, laid_out: Size) -> Point {
+        laid_out_point(moving.painted(self.group, p), self.rect, laid_out)
+    }
+}
+
+fn laid_out_point(painted: Point, shown: Rect, laid_out: Size) -> Point {
+    Point::new(
+        (painted.x - shown.x) * (laid_out.width / shown.width),
+        (painted.y - shown.y) * (laid_out.height / shown.height),
+    )
 }
 
 #[derive(Clone)]
@@ -237,6 +256,7 @@ enum PaintedHit {
         content: Rect,
         region: WindowRegion,
     },
+    Graft(graft::GraftBox),
 }
 
 impl PaintedHit {
@@ -248,6 +268,7 @@ impl PaintedHit {
             | Self::HoverFollower { id, .. }
             | Self::CursorArea { id, .. }
             | Self::WindowRegion { id, .. } => *id,
+            Self::Graft(graft) => graft.id(),
         }
     }
 
@@ -259,6 +280,7 @@ impl PaintedHit {
             | Self::HoverFollower { area, .. }
             | Self::CursorArea { area, .. }
             | Self::WindowRegion { area, .. } => area,
+            Self::Graft(graft) => graft.area(),
         }
     }
 
@@ -269,7 +291,7 @@ impl PaintedHit {
             | Self::HoverFollower { .. }
             | Self::CursorArea { .. }
             | Self::WindowRegion { .. } => true,
-            Self::Input(_) => false,
+            Self::Input(_) | Self::Graft(_) => false,
         }
     }
 
@@ -280,6 +302,7 @@ impl PaintedHit {
             | Self::HoverTarget { .. }
             | Self::HoverFollower { .. }
             | Self::CursorArea { .. } => true,
+            Self::Graft(_) => false,
             Self::WindowRegion { region, .. } => region.shut_off_by_modal(),
         }
     }
@@ -402,6 +425,7 @@ pub struct View {
     viewport_size: Derived<Size>,
     density: Derived<Density>,
     motion_scope: Scope,
+    key: ViewKey,
 }
 
 impl View {
@@ -444,6 +468,7 @@ impl View {
             viewport_size,
             density,
             motion_scope,
+            key: ViewKey::default(),
         }
     }
 
@@ -516,13 +541,5 @@ impl View {
     #[must_use]
     pub fn focus(&self) -> Option<NodeId> {
         self.routing.focus.node()
-    }
-
-    #[must_use]
-    pub fn cursor(&self) -> Cursor {
-        (self.routing.captured_cursor())
-            .or_else(|| self.hovered_window_grab().and_then(WindowGrab::cursor))
-            .or_else(|| self.routing.hovered_cursor())
-            .unwrap_or_default()
     }
 }

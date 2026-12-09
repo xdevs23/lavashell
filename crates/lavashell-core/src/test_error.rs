@@ -46,6 +46,8 @@ pub(crate) enum TestError {
     Update(#[from] ApplyError),
     #[error("an id counter has no id left")]
     Ids(#[from] IdsExhausted),
+    #[error("a bubble ticket could not be redeemed")]
+    ForeignTicket(#[from] crate::view::ForeignBubbleTicket),
     #[error("draw commands could not make a packet")]
     Packet(#[from] UnbalancedRestore),
     #[error("a transfer could not be made")]

@@ -508,16 +508,22 @@ fn a_node_stopping_the_pointer_hides_the_cursors_beneath_it() -> TestResult {
         });
     });
     let mut scene = Scene::default();
-    let mut cursors_over = |view: &mut View| -> Result<[Cursor; 2], TestError> {
+    let mut cursors_over = |view: &mut View| -> Result<[ShownCursor; 2], TestError> {
         advance(&mut scene, view, WINDOW_SIZE, 0)?;
-        let mut cursor_over = |tag: &'static str| -> Result<Cursor, TestError> {
+        let mut cursor_over = |tag: &'static str| -> Result<ShownCursor, TestError> {
             view.input(InputEvent::Move(view.tagged_center(&tag)?));
             Ok(view.cursor())
         };
         Ok([cursor_over("handled")?, cursor_over("passive")?])
     };
-    assert_eq!(cursors_over(&mut view)?, [Cursor::Text, Cursor::Text]);
+    assert_eq!(
+        cursors_over(&mut view)?,
+        [Cursor::Text, Cursor::Text].map(ShownCursor::Own)
+    );
     stopped.set(true);
-    assert_eq!(cursors_over(&mut view)?, [Cursor::Default, Cursor::Default]);
+    assert_eq!(
+        cursors_over(&mut view)?,
+        [Cursor::Default, Cursor::Default].map(ShownCursor::Own)
+    );
     Ok(())
 }

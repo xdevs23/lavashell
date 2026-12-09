@@ -11,12 +11,12 @@ fn view_after_first_frame(compose: impl FnMut(&mut Ui) + 'static) -> Result<View
     Ok(view)
 }
 
-fn cursor_at(view: &mut View, at: Point) -> Cursor {
+fn cursor_at(view: &mut View, at: Point) -> ShownCursor {
     view.input(InputEvent::Move(at));
     view.cursor()
 }
 
-fn cursor_over(view: &mut View, tag: &'static str) -> Result<Cursor, TestError> {
+fn cursor_over(view: &mut View, tag: &'static str) -> Result<ShownCursor, TestError> {
     Ok(cursor_at(view, view.tagged_center(&tag)?))
 }
 
@@ -49,7 +49,10 @@ fn a_pointer_listener_given_the_default_cursor_shows_it_and_still_receives_the_p
             .cursor(Cursor::Default);
         ui.spacer(Dp::ZERO, Dp::ZERO, scrim);
     })?;
-    assert_eq!(cursor_over(&mut view, "scrim")?, Cursor::Default);
+    assert_eq!(
+        cursor_over(&mut view, "scrim")?,
+        ShownCursor::Own(Cursor::Default)
+    );
     press_and_release(&mut view, &"scrim")?;
     assert_eq!(presses.get(), 1);
     Ok(())
@@ -69,10 +72,16 @@ fn a_pointer_listener_shows_the_cursor_given_to_it_and_the_pointer_cursor_withou
             ui.spacer(40.dp(), 40.dp(), button);
         });
     })?;
-    assert_eq!(cursor_over(&mut view, "plain")?, Cursor::Pointer);
+    assert_eq!(
+        cursor_over(&mut view, "plain")?,
+        ShownCursor::Own(Cursor::Pointer)
+    );
     let given = cursor_over(&mut view, "given")?;
-    assert_eq!(given, Cursor::Resize(ResizeEdge::Right));
-    assert_eq!(cursor_over(&mut view, "button")?, Cursor::Pointer);
+    assert_eq!(given, ShownCursor::Own(Cursor::Resize(ResizeEdge::Right)));
+    assert_eq!(
+        cursor_over(&mut view, "button")?,
+        ShownCursor::Own(Cursor::Pointer)
+    );
     Ok(())
 }
 
@@ -90,10 +99,22 @@ fn text_shows_the_text_cursor_unless_it_is_given_another_cursor() -> TestResult 
             ui.text("words", words.tag("given words").cursor(Cursor::Pointer));
         });
     })?;
-    assert_eq!(cursor_over(&mut view, "field")?, Cursor::Text);
-    assert_eq!(cursor_over(&mut view, "given field")?, Cursor::Default);
-    assert_eq!(cursor_over(&mut view, "words")?, Cursor::Text);
-    assert_eq!(cursor_over(&mut view, "given words")?, Cursor::Pointer);
+    assert_eq!(
+        cursor_over(&mut view, "field")?,
+        ShownCursor::Own(Cursor::Text)
+    );
+    assert_eq!(
+        cursor_over(&mut view, "given field")?,
+        ShownCursor::Own(Cursor::Default)
+    );
+    assert_eq!(
+        cursor_over(&mut view, "words")?,
+        ShownCursor::Own(Cursor::Text)
+    );
+    assert_eq!(
+        cursor_over(&mut view, "given words")?,
+        ShownCursor::Own(Cursor::Pointer)
+    );
     Ok(())
 }
 
@@ -112,16 +133,28 @@ fn a_node_without_input_shows_its_cursor_over_a_button_below_it_and_passes_the_p
         });
     })?;
     let badge = view.tagged_center(&"badge")?;
-    assert_eq!(cursor_at(&mut view, badge), Cursor::Default);
+    assert_eq!(
+        cursor_at(&mut view, badge),
+        ShownCursor::Own(Cursor::Default)
+    );
     view.input(InputEvent::Press(badge));
-    assert_eq!(view.cursor(), Cursor::Default);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Default));
     view.input(InputEvent::Release(badge));
     assert_eq!(activations.get(), 1);
     let beside_the_badge = near_top_left(&view, "button")?;
-    assert_eq!(cursor_at(&mut view, beside_the_badge), Cursor::Pointer);
+    assert_eq!(
+        cursor_at(&mut view, beside_the_badge),
+        ShownCursor::Own(Cursor::Pointer)
+    );
     view.input(InputEvent::Press(beside_the_badge));
-    assert_eq!(cursor_at(&mut view, badge), Cursor::Default);
-    assert_eq!(cursor_at(&mut view, OUTSIDE_THE_LAYOUT), Cursor::Pointer);
+    assert_eq!(
+        cursor_at(&mut view, badge),
+        ShownCursor::Own(Cursor::Default)
+    );
+    assert_eq!(
+        cursor_at(&mut view, OUTSIDE_THE_LAYOUT),
+        ShownCursor::Own(Cursor::Pointer)
+    );
     Ok(())
 }
 
@@ -139,17 +172,23 @@ fn a_node_without_input_inside_a_clickable_card_shows_its_cursor_and_passes_the_
         });
     })?;
     let label = view.tagged_center(&"label")?;
-    assert_eq!(cursor_at(&mut view, label), Cursor::Text);
+    assert_eq!(cursor_at(&mut view, label), ShownCursor::Own(Cursor::Text));
     view.input(InputEvent::Press(label));
-    assert_eq!(view.cursor(), Cursor::Text);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Text));
     view.input(InputEvent::Release(label));
     assert_eq!(activations.get(), 1);
     view.input(InputEvent::Press(label));
     let in_card_padding = near_top_left(&view, "card")?;
-    assert_eq!(cursor_at(&mut view, in_card_padding), Cursor::Pointer);
-    assert_eq!(cursor_at(&mut view, OUTSIDE_THE_LAYOUT), Cursor::Pointer);
+    assert_eq!(
+        cursor_at(&mut view, in_card_padding),
+        ShownCursor::Own(Cursor::Pointer)
+    );
+    assert_eq!(
+        cursor_at(&mut view, OUTSIDE_THE_LAYOUT),
+        ShownCursor::Own(Cursor::Pointer)
+    );
     view.input(InputEvent::Release(OUTSIDE_THE_LAYOUT));
-    assert_eq!(view.cursor(), Cursor::Default);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Default));
     Ok(())
 }
 
@@ -162,9 +201,15 @@ fn an_interactive_child_shows_its_own_cursor_over_the_cursor_of_its_parent() -> 
             ui.spacer(40.dp(), 40.dp(), button);
         });
     })?;
-    assert_eq!(cursor_over(&mut view, "button")?, Cursor::Pointer);
+    assert_eq!(
+        cursor_over(&mut view, "button")?,
+        ShownCursor::Own(Cursor::Pointer)
+    );
     let in_panel_padding = near_top_left(&view, "panel")?;
-    assert_eq!(cursor_at(&mut view, in_panel_padding), Cursor::Text);
+    assert_eq!(
+        cursor_at(&mut view, in_panel_padding),
+        ShownCursor::Own(Cursor::Text)
+    );
     Ok(())
 }
 
@@ -189,14 +234,14 @@ fn a_captured_node_keeps_its_cursor_while_the_pointer_drags_over_other_nodes() -
     );
     view.input(InputEvent::Move(handle));
     view.input(InputEvent::Press(handle));
-    assert_eq!(cursor_over(&mut view, "button")?, dragged);
+    assert_eq!(cursor_over(&mut view, "button")?, ShownCursor::Own(dragged));
     assert!(view.tagged_state(&"handle")?.pointer.captured);
-    assert_eq!(cursor_at(&mut view, words), dragged);
+    assert_eq!(cursor_at(&mut view, words), ShownCursor::Own(dragged));
     let outside = Point::new(words.x, 200.dp());
-    assert_eq!(cursor_at(&mut view, outside), dragged);
+    assert_eq!(cursor_at(&mut view, outside), ShownCursor::Own(dragged));
     view.input(InputEvent::Move(words));
     view.input(InputEvent::Release(words));
-    assert_eq!(view.cursor(), Cursor::Text);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Text));
     Ok(())
 }
 
@@ -218,7 +263,11 @@ fn a_disabled_node_shows_no_cursor_of_its_own() -> TestResult {
         });
     })?;
     for tag in ["listener", "area", "inner"] {
-        assert_eq!(cursor_over(&mut view, tag)?, Cursor::Default, "{tag}");
+        assert_eq!(
+            cursor_over(&mut view, tag)?,
+            ShownCursor::Own(Cursor::Default),
+            "{tag}"
+        );
     }
     Ok(())
 }
@@ -236,10 +285,16 @@ fn an_open_modal_shuts_off_the_cursor_of_a_node_outside_it() -> TestResult {
             }
         });
     })?;
-    assert_eq!(cursor_over(&mut view, "area")?, Cursor::Text);
+    assert_eq!(
+        cursor_over(&mut view, "area")?,
+        ShownCursor::Own(Cursor::Text)
+    );
     open.set(true);
     advance(&mut Scene::default(), &mut view, WINDOW_SIZE, 16)?;
-    assert_eq!(cursor_over(&mut view, "area")?, Cursor::Default);
+    assert_eq!(
+        cursor_over(&mut view, "area")?,
+        ShownCursor::Own(Cursor::Default)
+    );
     Ok(())
 }
 
@@ -257,14 +312,17 @@ fn a_component_painted_from_its_earlier_frame_keeps_its_cursor_and_a_recomposed_
     });
     let mut scene = Scene::default();
     advance(&mut scene, &mut view, WINDOW_SIZE, 0)?;
-    assert_eq!(cursor_over(&mut view, "area")?, Cursor::Text);
+    assert_eq!(
+        cursor_over(&mut view, "area")?,
+        ShownCursor::Own(Cursor::Text)
+    );
     view.invalidate();
     advance(&mut scene, &mut view, WINDOW_SIZE, 16)?;
     assert_eq!(view.stats().reused_components, 1);
-    assert_eq!(view.cursor(), Cursor::Text);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Text));
     cursor.set(Cursor::Pointer);
     advance(&mut scene, &mut view, WINDOW_SIZE, 32)?;
-    assert_eq!(view.cursor(), Cursor::Pointer);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Pointer));
     Ok(())
 }
 
@@ -281,9 +339,12 @@ fn a_node_without_input_shows_its_cursor_over_the_cursor_of_its_parent_without_i
         });
     })?;
     let inner = cursor_over(&mut view, "inner")?;
-    assert_eq!(inner, Cursor::Resize(ResizeEdge::Right));
+    assert_eq!(inner, ShownCursor::Own(Cursor::Resize(ResizeEdge::Right)));
     let in_panel_padding = near_top_left(&view, "panel")?;
-    assert_eq!(cursor_at(&mut view, in_panel_padding), Cursor::Text);
+    assert_eq!(
+        cursor_at(&mut view, in_panel_padding),
+        ShownCursor::Own(Cursor::Text)
+    );
     Ok(())
 }
 
@@ -298,14 +359,20 @@ fn a_node_without_input_inside_a_pointer_listener_shows_its_cursor_while_hovered
         });
     })?;
     let label = view.tagged_center(&"label")?;
-    assert_eq!(cursor_at(&mut view, label), Cursor::Text);
+    assert_eq!(cursor_at(&mut view, label), ShownCursor::Own(Cursor::Text));
     view.input(InputEvent::Press(label));
     assert!(view.tagged_state(&"listener")?.pointer.captured);
-    assert_eq!(view.cursor(), Cursor::Text);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Text));
     let in_listener_padding = near_top_left(&view, "listener")?;
-    assert_eq!(cursor_at(&mut view, in_listener_padding), Cursor::Pointer);
-    assert_eq!(cursor_at(&mut view, label), Cursor::Text);
-    assert_eq!(cursor_at(&mut view, OUTSIDE_THE_LAYOUT), Cursor::Pointer);
+    assert_eq!(
+        cursor_at(&mut view, in_listener_padding),
+        ShownCursor::Own(Cursor::Pointer)
+    );
+    assert_eq!(cursor_at(&mut view, label), ShownCursor::Own(Cursor::Text));
+    assert_eq!(
+        cursor_at(&mut view, OUTSIDE_THE_LAYOUT),
+        ShownCursor::Own(Cursor::Pointer)
+    );
     Ok(())
 }
 
@@ -331,10 +398,14 @@ fn a_hovered_node_without_input_that_goes_away_hands_the_cursor_to_what_lies_bel
     for (tag, below) in [("badge", Cursor::Pointer), ("note", Cursor::Default)] {
         shown.set(true);
         advance(&mut scene, &mut view, WINDOW_SIZE, 16)?;
-        assert_eq!(cursor_over(&mut view, tag)?, Cursor::Text, "{tag}");
+        assert_eq!(
+            cursor_over(&mut view, tag)?,
+            ShownCursor::Own(Cursor::Text),
+            "{tag}"
+        );
         shown.set(false);
         advance(&mut scene, &mut view, WINDOW_SIZE, 32)?;
-        assert_eq!(view.cursor(), below, "{tag}");
+        assert_eq!(view.cursor(), ShownCursor::Own(below), "{tag}");
     }
     Ok(())
 }
@@ -350,7 +421,13 @@ fn a_scroll_container_shows_its_cursor_and_a_node_without_input_inside_it_shows_
         });
     })?;
     let in_list_padding = near_top_left(&view, "list")?;
-    assert_eq!(cursor_at(&mut view, in_list_padding), Cursor::Default);
-    assert_eq!(cursor_over(&mut view, "list")?, Cursor::Text);
+    assert_eq!(
+        cursor_at(&mut view, in_list_padding),
+        ShownCursor::Own(Cursor::Default)
+    );
+    assert_eq!(
+        cursor_over(&mut view, "list")?,
+        ShownCursor::Own(Cursor::Text)
+    );
     Ok(())
 }

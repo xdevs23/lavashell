@@ -64,8 +64,33 @@ pub enum ApplyError {
     GraftCycle(NamespaceId),
     #[error("namespace {0} is grafted at another leaf")]
     AlreadyGrafted(NamespaceId),
+    #[error("the tree already has a namespace {0}")]
+    DuplicateNamespace(NamespaceId),
+    #[error("the root namespace belongs to the tree itself")]
+    RootNamespace,
     #[error("the commands of a leaf do not make a packet")]
     Packet(#[from] UnbalancedRestore),
+}
+
+impl Change {
+    #[must_use]
+    pub fn grafted_namespace(&self) -> Option<NamespaceId> {
+        match self {
+            Self::Insert {
+                node: Node::Leaf(Content::Graft(grafted)),
+                ..
+            }
+            | Self::SetContent {
+                content: Content::Graft(grafted),
+                ..
+            } => Some(*grafted),
+            Self::Insert { .. }
+            | Self::Remove { .. }
+            | Self::Move { .. }
+            | Self::SetContent { .. }
+            | Self::SetSlot { .. } => None,
+        }
+    }
 }
 
 impl SceneTree {
@@ -142,7 +167,11 @@ impl SceneTree {
         Ok(())
     }
 
-    fn remove(&mut self, namespace: NamespaceId, id: SceneNodeId) -> Result<(), ApplyError> {
+    pub(super) fn remove(
+        &mut self,
+        namespace: NamespaceId,
+        id: SceneNodeId,
+    ) -> Result<(), ApplyError> {
         let target = self.namespace_mut(namespace)?;
         let parent = target.entry(id)?.parent;
         target.children_mut(parent)?.retain(|child| *child != id);
@@ -258,8 +287,7 @@ impl SceneTree {
     }
 
     fn check_graft(&self, leaf: NodeKey, target: NamespaceId) -> Result<(), ApplyError> {
-        let grafted_at = self.namespace(target)?.grafted_at;
-        if grafted_at.is_some_and(|at| at != leaf) {
+        if (self.namespace(target)?.grafted_at).is_some_and(|at| at != leaf) {
             return Err(ApplyError::AlreadyGrafted(target));
         }
         if target == Self::ROOT {

@@ -8,7 +8,7 @@ pub(super) use canvas::{Canvas, Scope};
 pub(super) use shown::Shown;
 
 use crate::geometry::Point;
-use crate::scene::tree::{Group, GroupValues, ImageLeaf, Slot, StreamLeaf};
+use crate::scene::tree::{Group, GroupValues, ImageLeaf, NamespaceId, Slot, StreamLeaf};
 use crate::scene::{Affine, DrawCommand};
 use crate::ui::NodeId;
 use std::sync::Arc;
@@ -30,6 +30,7 @@ pub(super) enum PaintedLeaf {
     Commands(Arc<[DrawCommand]>),
     Image(ImageLeaf),
     Stream(StreamLeaf),
+    Graft(NamespaceId),
 }
 
 #[derive(Clone, PartialEq)]

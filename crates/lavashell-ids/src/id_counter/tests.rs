@@ -24,3 +24,10 @@ fn the_largest_id_is_the_last_one_handed_out() {
     assert_eq!(ids.next_id(), Err(IdsExhausted));
     assert_eq!(ids.next_id(), Err(IdsExhausted));
 }
+
+#[test]
+fn a_counter_made_after_an_id_hands_out_the_next_one_first() {
+    let mut ids = IdCounter::after(7);
+    assert_eq!(ids.next_id(), Ok(8));
+    assert_eq!(ids.next_id(), Ok(9));
+}

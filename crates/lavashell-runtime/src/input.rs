@@ -84,10 +84,10 @@ fn deliver_input(
     input: InputEvent,
     pointer: Option<PointerDevice>,
 ) -> Option<PlatformRequest> {
-    let view = records.open_view_mut(surface)?;
-    view.input(input);
+    records.open_view_mut(surface)?.input(input);
+    let cursor = records.cursor(surface)?;
     pointer
-        .map(|pointer| cursors.show(pointer, view.cursor()))
+        .map(|pointer| cursors.show(pointer, cursor))
         .map(PlatformRequest::Input)
 }
 

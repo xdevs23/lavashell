@@ -91,6 +91,9 @@ impl View {
                 };
                 self.painting.canvas.nest(Painted::Leaf(leaf));
             }
+            NodeKind::Graft { namespace, .. } => {
+                self.paint_graft(index, *namespace, rect, transform, &inside);
+            }
             NodeKind::TextInput { .. } => {
                 self.paint_text_input(index, bounds, rect, transform, inside.clips, text);
             }

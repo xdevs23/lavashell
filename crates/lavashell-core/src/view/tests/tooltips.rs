@@ -150,7 +150,7 @@ fn a_display_only_node_shows_its_tooltip_under_itself_while_the_card_behind_it_s
     hover(&mut view, &"a")?;
     assert_eq!(shown_tooltips(&mut view)?, [under(&view, "a", "A")?]);
     assert!(view.tagged_state(&"card")?.pointer.is_hovered());
-    assert_eq!(view.cursor(), Cursor::Pointer);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Pointer));
     Ok(())
 }
 
@@ -280,7 +280,7 @@ fn a_display_only_node_painted_over_an_interactive_sibling_shows_its_tooltip_and
         shown_tooltips(&mut view)?,
         [under(&view, "badge", "Badge")?]
     );
-    assert_eq!(view.cursor(), Cursor::Pointer);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Pointer));
     press_and_release(&mut view, &"badge")?;
     assert_eq!(activations.get(), 1);
     Ok(())
@@ -293,7 +293,7 @@ fn a_selectable_text_shows_its_own_tooltip() -> TestResult {
         ui.text("words", words.tooltip("Tip"));
     })?;
     hover(&mut view, &"words")?;
-    assert_eq!(view.cursor(), Cursor::Text);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Text));
     assert_eq!(shown_labels(&mut view)?, ["words", "Tip"]);
     Ok(())
 }

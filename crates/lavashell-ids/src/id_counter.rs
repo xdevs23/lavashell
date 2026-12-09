@@ -15,6 +15,11 @@ impl IdCounter {
         (0, Self { last: Some(0) })
     }
 
+    #[must_use]
+    pub const fn after(last: u64) -> Self {
+        Self { last: Some(last) }
+    }
+
     pub fn next_id(&mut self) -> Result<u64, IdsExhausted> {
         let id = (self.last)
             .map_or(Some(0), |last| last.checked_add(1))

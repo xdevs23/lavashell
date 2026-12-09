@@ -20,7 +20,8 @@ use lavashell_core::surface::{SurfaceId, SurfaceIds};
 use lavashell_core::ui::PointerButton;
 use lavashell_core::units::{Density, Dp};
 use lavashell_core::view::{
-    InputTime, Proposal, TextMeasurer, View, measure_size_that_fits, press_window_region,
+    Cursor, InputTime, Proposal, ShownCursor, TextMeasurer, View, measure_size_that_fits,
+    press_window_region,
 };
 use lavashell_core::window::{
     ExportedWindowIdentifier, WindowRegionPress, WindowRequest, WindowState,
@@ -191,6 +192,13 @@ impl SurfaceRecords {
     #[must_use]
     pub fn open_view(&self, surface: SurfaceId) -> Option<&View> {
         self.open_record(surface).map(|record| &record.view)
+    }
+
+    pub(crate) fn cursor(&self, surface: SurfaceId) -> Option<Cursor> {
+        match self.open_view(surface)?.cursor() {
+            ShownCursor::Own(cursor) => Some(cursor),
+            ShownCursor::Grafted(_) => Some(Cursor::default()),
+        }
     }
 
     pub fn open_view_mut(&mut self, surface: SurfaceId) -> Option<&mut View> {

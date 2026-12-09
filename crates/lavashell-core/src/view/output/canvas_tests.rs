@@ -3,7 +3,7 @@ use super::*;
 use crate::effects::BlendMode;
 use crate::geometry::{Color, Rect};
 use crate::image::{Image, ImageFit};
-use crate::scene::tree::GroupScope;
+use crate::scene::tree::{GroupScope, NamespaceId};
 use crate::shape::{Corners, Radius, RoundedRect};
 use crate::test_error::{TestError, TestResult};
 use crate::units::{Dp, DpExt, NonNegativeDp};
@@ -12,6 +12,7 @@ use crate::units::{Dp, DpExt, NonNegativeDp};
 enum Item {
     Leaf(Vec<DrawCommand>),
     Picture(Rect),
+    Graft(NamespaceId),
     Scope(GroupValues, Vec<Item>),
     Group(GroupId),
 }
@@ -22,6 +23,7 @@ fn items(painted: &[Painted]) -> Vec<Item> {
             Painted::Leaf(PaintedLeaf::Commands(commands)) => Item::Leaf(commands.to_vec()),
             Painted::Leaf(PaintedLeaf::Image(image)) => Item::Picture(image.destination()),
             Painted::Leaf(PaintedLeaf::Stream(stream)) => Item::Picture(stream.destination()),
+            Painted::Leaf(PaintedLeaf::Graft(namespace)) => Item::Graft(*namespace),
             Painted::Scope {
                 values,
                 items: inner,

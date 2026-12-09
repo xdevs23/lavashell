@@ -19,6 +19,7 @@ pub(super) struct Scroll {
     winners: Rc<RefCell<Vec<PointerId>>>,
     from: Option<Dp>,
     caught: bool,
+    challenges_graft: bool,
     velocity: VelocityTracker,
 }
 
@@ -43,6 +44,7 @@ impl Scroll {
             winners,
             from: caught.then(|| axis.coordinate(press.sample.at())),
             caught,
+            challenges_graft: press.over_graft,
             velocity: VelocityTracker::default(),
         })
     }
@@ -121,6 +123,10 @@ impl Recognizer for Scroll {
             return None;
         }
         Scroll::pressed(view, press, self.winners.clone()).map(|joined| Box::new(joined) as _)
+    }
+
+    fn challenge(&mut self) -> bool {
+        self.challenges_graft
     }
 
     fn offer(&mut self, press: PointerSample, event: Event) -> Verdict {

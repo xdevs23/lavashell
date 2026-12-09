@@ -31,6 +31,7 @@ mod frosted_damage;
 mod glass;
 mod gpu_timing;
 mod gradient_strokes;
+mod grafts;
 mod hover_outline_shine;
 mod images;
 mod outline;
@@ -108,7 +109,14 @@ impl Screen {
     }
 
     fn paint(&mut self, tree: &SceneTree, damage: Option<Rect>) -> Result<(), TestError> {
-        let snapshot = tree.snapshot();
+        self.paint_snapshot(&tree.snapshot(), damage)
+    }
+
+    fn paint_snapshot(
+        &mut self,
+        snapshot: &SceneSnapshot,
+        damage: Option<Rect>,
+    ) -> Result<(), TestError> {
         let frame = SurfaceFrame {
             surface: surface()?,
             tree: snapshot.at(Duration::ZERO),

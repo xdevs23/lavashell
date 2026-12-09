@@ -7,7 +7,7 @@ use super::graph::Graph;
 use super::parents::{Parents, ROOT};
 use crate::animation::AnimationError;
 use crate::reactive::{Phase, Scope};
-use crate::ui::{Node, NodeId};
+use crate::ui::{Node, NodeId, NodeKind};
 use crate::view::component::{collect_descendants, index_of};
 use crate::window::WindowRegion;
 use lavashell_enum_values::FlagSet;
@@ -253,6 +253,15 @@ fn check(nodes: &[Node], parents: &Parents) -> Result<Graph, LayoutError> {
     if let (Some(first), Some(second)) = (frames.next(), frames.next()) {
         let (first, second) = (NodeName::of(first), NodeName::of(second));
         return Err(LayoutError::DuplicateWindowFrame { first, second });
+    }
+    let mut grafted = BTreeMap::new();
+    for node in nodes {
+        if let NodeKind::Graft { namespace, .. } = node.kind
+            && let Some(first) = grafted.insert(namespace, node)
+        {
+            let (first, second) = (NodeName::of(first), NodeName::of(node));
+            return Err(LayoutError::DuplicateGraft { first, second });
+        }
     }
     Graph::new(nodes, parents)
 }

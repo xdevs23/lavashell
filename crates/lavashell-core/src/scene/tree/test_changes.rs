@@ -21,13 +21,6 @@ pub(in crate::scene) fn show_all(
     (changes.into_iter()).try_for_each(|change| tree.apply_change(SceneTree::ROOT, change))
 }
 
-pub(in crate::scene) fn create_namespace(tree: &mut SceneTree) -> NamespaceId {
-    let last = (tree.namespaces.0.keys().last()).map_or(SceneTree::ROOT.0, |id| id.0);
-    let id = NamespaceId(last + 1);
-    let _replaced_in_namespaces = tree.namespaces.0.insert(id, Namespace::default());
-    id
-}
-
 pub(in crate::scene) fn square() -> Rect {
     Rect::new(0.dp(), 0.dp(), 10.dp(), 10.dp())
 }

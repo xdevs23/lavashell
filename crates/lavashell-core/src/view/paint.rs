@@ -3,6 +3,7 @@ mod above;
 mod culling;
 mod detached;
 mod flight;
+pub(super) mod graft;
 mod group;
 mod kind;
 pub(super) mod material;
@@ -61,6 +62,7 @@ pub(super) struct PaintOutput {
     pub hovered_within: BTreeSet<NodeId>,
     pub scroll_windows: BTreeMap<NodeId, Rect>,
     pub culled: bool,
+    pub graft_showing: graft::GraftShowing,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

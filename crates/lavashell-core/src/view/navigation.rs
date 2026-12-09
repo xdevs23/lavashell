@@ -60,6 +60,21 @@ impl View {
         direction: FocusDirection,
         eligible: impl Fn(&Self, &Hit) -> bool,
     ) {
+        if let Some(next) = self.next_focus(direction, eligible) {
+            self.cycle_focus_to(next);
+        }
+    }
+
+    pub(super) fn cycle_focus_to(&mut self, next: NodeId) {
+        self.routing.focus.move_to(Some(next));
+        self.redraw = true;
+    }
+
+    pub(super) fn next_focus(
+        &self,
+        direction: FocusDirection,
+        eligible: impl Fn(&Self, &Hit) -> bool,
+    ) -> Option<NodeId> {
         let mut ids: Vec<_> = (self.routing.hits.iter())
             .filter(|hit| hit.focusable && eligible(self, hit))
             .map(|hit| hit.id)
@@ -67,7 +82,7 @@ impl View {
         ids.dedup();
         let count = ids.len();
         if count == 0 {
-            return;
+            return None;
         }
         let focused =
             (self.routing.focus.node()).and_then(|focus| ids.iter().position(|id| *id == focus));
@@ -77,8 +92,7 @@ impl View {
             (Some(index), FocusDirection::Forward) => (index + 1) % count,
             (Some(index), FocusDirection::Backward) => (index + count - 1) % count,
         };
-        self.routing.focus.move_to(Some(ids[next]));
-        self.redraw = true;
+        Some(ids[next])
     }
 
     pub(super) fn disabled_nodes(&self) -> BTreeSet<NodeId> {
@@ -164,6 +178,7 @@ impl View {
         self.routing.hover_followers.clear();
         self.routing.cursor_hits.clear();
         self.routing.window_regions.clear();
+        self.routing.graft_boxes = self.graft_boxes_after_paint();
         let shown = self.routing.painted_hits.iter().filter(|hit| {
             let area = hit.area();
             let reachable = if hit.shut_off_by_modal() {
@@ -221,6 +236,7 @@ impl View {
                         input_hits_below: self.routing.hits.len(),
                     });
                 }
+                PaintedHit::Graft(_) => {}
             }
         }
     }

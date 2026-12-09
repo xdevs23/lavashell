@@ -259,10 +259,10 @@ impl<P: RenderedPlatform> ViewActor<P> {
     }
 
     fn show_changed_cursors(&mut self, id: SurfaceId) -> Result<(), ViewError> {
-        let Some(view) = self.surfaces.records().open_view(id) else {
+        let Some(cursor) = self.surfaces.records().cursor(id) else {
             return Ok(());
         };
-        for request in self.input.changed_cursors(id, view.cursor()) {
+        for request in self.input.changed_cursors(id, cursor) {
             self.request(PlatformRequest::Input(request))?;
         }
         Ok(())

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::component::index_of;
+use super::graft::Reply;
 use super::input::InputRouting;
 use super::propagation::{Bubble, Delivery};
 use super::{InputEvent, View};
@@ -29,6 +30,13 @@ pub(super) fn content_clamp(
         axis,
         scale: -1.0,
     })
+}
+
+fn turned_axes(delta: Point) -> Vec<(Axis, Dp)> {
+    (Axis::ALL.into_iter())
+        .map(|axis| (axis, axis.coordinate(delta)))
+        .filter(|(_, delta)| delta.is_finite() && *delta != Dp::ZERO)
+        .collect()
 }
 
 #[derive(Default)]
@@ -71,28 +79,46 @@ pub(super) enum ScrollStyle {
 }
 
 impl View {
-    pub(super) fn wheel(&mut self, at: Point, delta: Point, input: &InputEvent) {
-        let turned: Vec<_> = (Axis::ALL.into_iter())
-            .map(|axis| (axis, axis.coordinate(delta)))
-            .filter(|(_, delta)| delta.is_finite() && *delta != Dp::ZERO)
-            .collect();
-        if turned.is_empty() {
-            return;
-        }
-        if let Delivery::Bubbling(bubble) = self.deliver_at(at, input, InputKind::Scroll) {
-            for (axis, delta) in turned {
-                self.wheel_along(&bubble, axis, delta);
-            }
+    pub(super) fn wheel(
+        &mut self,
+        at: Point,
+        delta: Point,
+        input: &InputEvent,
+        reply: &mut dyn Reply,
+    ) {
+        let handled = !turned_axes(delta).is_empty()
+            && match self.deliver_at(at, input, InputKind::Scroll) {
+                Delivery::Intercepted => true,
+                Delivery::Unreached => false,
+                Delivery::Bubbling(bubble) => {
+                    self.offer_wheel_to_graft(bubble.target(), at, delta, reply)
+                        || self.wheel_bubble(&bubble, delta)
+                }
+            };
+        if !handled {
+            reply.leave_unhandled();
         }
     }
 
-    fn wheel_along(&mut self, bubble: &Bubble, axis: Axis, delta: Dp) {
+    pub(super) fn resume_wheel(&mut self, graft: usize, delta: Point) -> bool {
+        (self.bubble_above(graft, InputKind::Scroll))
+            .is_some_and(|bubble| self.wheel_bubble(&bubble, delta))
+    }
+
+    fn wheel_bubble(&mut self, bubble: &Bubble, delta: Point) -> bool {
+        let turned: Vec<bool> = (turned_axes(delta).into_iter())
+            .map(|(axis, delta)| self.wheel_along(bubble, axis, delta))
+            .collect();
+        turned.contains(&true)
+    }
+
+    fn wheel_along(&mut self, bubble: &Bubble, axis: Axis, delta: Dp) -> bool {
         for index in bubble.nodes() {
             let node = &self.nodes[index];
             if let Some(action) = node.wheel_handler(axis).cloned() {
                 action.borrow_mut()(delta);
                 self.redraw = true;
-                return;
+                return true;
             }
             if (node.scroll_axis())
                 .is_some_and(|scrolled| self.routing.wheel_scrolls(axis, scrolled))
@@ -101,9 +127,10 @@ impl View {
                     state.scroll_by(delta);
                 }
                 self.redraw = true;
-                return;
+                return true;
             }
         }
+        false
     }
 
     pub(super) fn scroll_state(&self, index: usize) -> Option<&ScrollState> {

@@ -46,7 +46,7 @@ mod builder_tests;
 #[cfg(test)]
 pub(crate) mod test_sink;
 
-pub use builder::{ChangeSink, SceneBuilder, SinkId};
+pub use builder::{ChangeSink, GraftedScene, SceneBuilder, SinkId};
 
 pub mod tree;
 

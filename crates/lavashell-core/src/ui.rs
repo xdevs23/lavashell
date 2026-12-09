@@ -51,10 +51,13 @@ use crate::platform::{LAYOUT_DIRECTION, PASSWORD_MASK};
 use crate::preferences::TEXT_SCALING;
 use crate::protected_text::ProtectedInput;
 use crate::reactive::State;
+use crate::scene::tree::NamespaceId;
 use crate::scene::{DrawContext, Drawing, Icon, TEXT_STYLE, TextStyle};
 use crate::style::{INTERACTION_STYLE, InteractionStyle};
 use crate::units::{Dp, Finite};
-use crate::view::{ComponentError, ComponentFailure, CompositionError, Crossing, NodeName};
+use crate::view::{
+    ComponentError, ComponentFailure, CompositionError, Crossing, GraftInput, NodeName, ViewKey,
+};
 use std::cell::RefCell;
 use std::hash::Hash;
 use std::rc::Rc;
@@ -63,6 +66,7 @@ static ENCLOSING_VIEW: Local<ViewId> = Local::new(|| ViewId::ROOT);
 
 #[derive(Clone)]
 pub(crate) struct ViewHandles {
+    pub key: ViewKey,
     pub memory: Memory,
     pub motion: Motion,
     pub text_sender: TextSender,
@@ -72,6 +76,7 @@ pub(crate) struct ViewHandles {
 impl Default for ViewHandles {
     fn default() -> Self {
         Self {
+            key: ViewKey::default(),
             memory: Memory::default(),
             motion: Motion::default(),
             text_sender: TextSender::new(),
@@ -88,6 +93,7 @@ pub(crate) struct ComposedShortcut {
 }
 
 pub struct Ui {
+    key: ViewKey,
     pub(crate) nodes: Vec<Node>,
     parent: usize,
     pub(crate) memory: Memory,
@@ -103,6 +109,7 @@ pub struct Ui {
 impl Ui {
     pub(crate) fn composing(handles: ViewHandles, locals: LocalReader) -> Self {
         let ViewHandles {
+            key,
             memory,
             motion,
             text_sender,
@@ -115,6 +122,7 @@ impl Ui {
             locals.read(&LAYOUT_DIRECTION),
         );
         Self {
+            key,
             nodes: vec![root],
             parent: 0,
             memory,
@@ -146,11 +154,17 @@ impl Ui {
 
     pub(crate) fn handles(&self) -> ViewHandles {
         ViewHandles {
+            key: self.key.clone(),
             memory: self.memory.clone(),
             motion: self.motion.clone(),
             text_sender: self.text_sender.clone(),
             focus_requests: self.focus_requests.clone(),
         }
+    }
+
+    #[must_use]
+    pub fn view_key(&self) -> &ViewKey {
+        &self.key
     }
 
     pub fn text_sender(&self) -> TextSender {
@@ -339,6 +353,21 @@ impl Ui {
             size,
             fit,
             viewport: self.viewport().size,
+        };
+        self.leaf(kind, modifier);
+    }
+
+    pub fn graft(
+        &mut self,
+        namespace: NamespaceId,
+        size: Size,
+        input: Rc<dyn GraftInput>,
+        modifier: Modifier,
+    ) {
+        let kind = NodeKind::Graft {
+            namespace,
+            size,
+            input,
         };
         self.leaf(kind, modifier);
     }

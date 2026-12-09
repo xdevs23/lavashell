@@ -2,9 +2,8 @@
 use super::gestures::{Arena, Event};
 use super::input::InputRouting;
 use super::propagation::Delivery;
-use super::{
-    Cursor, Hit, InputEvent, InputTime, PassiveHit, TouchSample, View, WindowRegionHit, gestures,
-};
+use super::shown_cursor::CursorHit;
+use super::{Hit, InputEvent, InputTime, PassiveHit, TouchSample, View, WindowRegionHit, gestures};
 use crate::geometry::Point;
 use crate::ui::{InputKind, NodeId, PointerId, PointerKind};
 use crate::window::{WindowGrab, WindowState};
@@ -264,20 +263,21 @@ impl InputRouting {
         let at = self.primary()?.hover?.at;
         (self.uncovered_at(&self.tooltips, at, |tooltip| tooltip)).map(|tooltip| tooltip.id)
     }
-    pub(super) fn captured_cursor(&self) -> Option<Cursor> {
+    pub(super) fn captured_cursor(&self) -> Option<CursorHit<'_>> {
         let primary = self.primary()?;
         let captured = primary.capture()?;
         match primary.hover {
             Some(hover) if hover.over == Some(captured) => self.cursor_under(hover),
-            Some(_) | None => self.hit_of(captured).map(Hit::cursor),
+            Some(_) | None => self.hit_of(captured).map(CursorHit::Input),
         }
     }
-    pub(super) fn hovered_cursor(&self) -> Option<Cursor> {
+    pub(super) fn hovered_cursor(&self) -> Option<CursorHit<'_>> {
         self.cursor_under(self.primary()?.hover?)
     }
-    fn cursor_under(&self, hover: Hover) -> Option<Cursor> {
+    fn cursor_under(&self, hover: Hover) -> Option<CursorHit<'_>> {
         let passive = self.uncovered_at(&self.cursor_hits, hover.at, |hit| &hit.passive);
-        (passive.map(|hit| hit.cursor)).or_else(|| self.hit_of(hover.over?).map(Hit::cursor))
+        (passive.map(|hit| CursorHit::Passive(hit.cursor)))
+            .or_else(|| self.hit_of(hover.over?).map(CursorHit::Input))
     }
     fn hit_of(&self, id: NodeId) -> Option<&Hit> {
         self.hits.iter().rev().find(|hit| hit.id == id)

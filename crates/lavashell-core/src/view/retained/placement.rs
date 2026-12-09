@@ -58,7 +58,8 @@ impl View {
             | PaintedHit::HoverTarget { .. }
             | PaintedHit::HoverFollower { .. }
             | PaintedHit::CursorArea { .. }
-            | PaintedHit::WindowRegion { .. } => None,
+            | PaintedHit::WindowRegion { .. }
+            | PaintedHit::Graft(_) => None,
         });
         for hit in input_hits {
             let index = index_of(&self.nodes, hit.id);
@@ -143,6 +144,7 @@ impl View {
                     content: moved.rect(*content),
                     region: *region,
                 },
+                PaintedHit::Graft(graft) => PaintedHit::Graft(graft.placed_in(area)),
             });
         }
         for (node, geometry) in accessibility {

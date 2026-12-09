@@ -2,7 +2,8 @@
 use super::*;
 use crate::DrawFailure;
 use crate::test_surfaces::TestSurface;
-use lavashell_core::scene::tree::{ImageLeaf, StreamLeaf};
+use lavashell_core::scene::ChangeSink;
+use lavashell_core::scene::tree::{ImageLeaf, LeafContent, NamespaceIds, StreamLeaf};
 use lavashell_draw::{
     ColorPrimaries, ExternalAlpha, ExternalColor, ImageBrush, ImageHandle, ImageId, ImageSampling,
     ImageSource, LARGEST_FRAMEBUFFER_PX, PixelRect, SampledTransfer, WorkingColor, WorkingImage,
@@ -304,6 +305,67 @@ fn a_bound_stream_paints_its_destination_and_is_never_cached() -> Result<(), Tes
     assert_eq!(stats.cache_hits, 0);
     assert_eq!(stats.cache_misses, 0);
     assert_eq!(stats.uncached_leaves, frames);
+    Ok(())
+}
+
+#[test]
+fn a_bound_stream_inside_a_grafted_namespace_is_collected_and_paints_where_the_graft_is()
+-> Result<(), TestError> {
+    let frame = TestSurface::new(8, 8);
+    let image = StreamImage {
+        stream: StreamId::default(),
+        generation: 1,
+        size: frame.pixel_size(),
+    };
+    let extent = PixelExtent::new(frame.pixel_size().width, frame.pixel_size().height)?;
+    let [red, green, blue] = BLUE;
+    let colour = WorkingColor::from_srgb_u8(red, green, blue, 255).to_premultiplied();
+    let texel = [
+        f64::from(red) / 255.0,
+        f64::from(green) / 255.0,
+        f64::from(blue) / 255.0,
+        1.0,
+    ];
+    let mut screen = Screen::new(SIDE, SIDE, Affine::IDENTITY)?;
+    let premultiplied_srgb = ExternalColor {
+        primaries: ColorPrimaries::Srgb,
+        alpha: ExternalAlpha::Premultiplied,
+        transfer: SampledTransfer::Srgb,
+    };
+    let bound = screen
+        .streams
+        .bind(&image, extent.pixel_range(), premultiplied_srgb);
+    let sampled = SampledImage::filled(extent, texel);
+    *screen.target.external_mut() = ExternalPixels::from_iter([(bound, Arc::new(sampled))]);
+    let mut builder = SceneBuilder::default();
+    let namespace = NamespaceIds::default().next_id()?;
+    builder.create_namespace(namespace)?;
+    let placed = GroupValues {
+        transform: Affine::translate(Point::new(Dp::new(16.0), Dp::new(16.0))),
+        ..GroupValues::default()
+    };
+    builder.change(insert(1, None, 0, Node::Group(placed.into())))?;
+    builder.change(insert(2, Some(1), 0, Node::Leaf(Content::Graft(namespace))))?;
+    builder.end_frame()?;
+    let inside = rect(0.0, 0.0, 24.0, 24.0);
+    let stream = StreamLeaf::fitted(image.clone(), inside, ImageFit::Stretch, side());
+    let mut grafted = builder.grafted(namespace)?;
+    grafted.change(insert(1, None, 0, Node::Leaf(Content::Stream(stream))))?;
+    grafted.end_frame()?;
+    let snapshot = builder.snapshot();
+    let presented = snapshot.at(Duration::ZERO);
+    let collected: Vec<_> = (presented.paint_order().leaves())
+        .filter_map(|leaf| match leaf.content {
+            LeafContent::Stream(stream) => Some(stream.image().stream.clone()),
+            LeafContent::Packet(_) | LeafContent::Image(_) => None,
+        })
+        .collect();
+    assert_eq!(collected, [image.stream]);
+    screen.paint_snapshot(&snapshot, Some(Rect::from_size(side())))?;
+    assert_eq!(screen.painter.take_draw_failures().total(), 0);
+    assert_opaque_inside(&screen, Some(rect(16.0, 16.0, 24.0, 24.0)));
+    assert_near(screen.pixel(28, 28), colour);
+    assert_eq!(screen.painter.render_stats().uncached_leaves, 1);
     Ok(())
 }
 

@@ -113,7 +113,7 @@ fn the_view_routes_pointer_input_past_a_window_region() -> TestResult {
     let (over_button, beside_button) = (at(20, 20), at(60, 20));
     assert_eq!(view.window_grab_at(over_button), Some(WindowGrab::Move));
     view.input(InputEvent::Move(beside_button));
-    assert_eq!(view.cursor(), Cursor::Default);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Default));
     press_and_release_at(&mut view, beside_button);
     assert_eq!(view.focus(), None);
     press_and_release_at(&mut view, over_button);
@@ -223,7 +223,7 @@ fn an_activatable_node_tagged_as_a_drag_region_is_a_region_and_activates_on_a_pr
     let on_node = at(20, 20);
     assert_eq!(view.window_grab_at(on_node), Some(WindowGrab::Move));
     view.input(InputEvent::Move(on_node));
-    assert_eq!(view.cursor(), Cursor::Pointer);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Pointer));
     press_and_release_at(&mut view, on_node);
     assert_eq!(activations.get(), 1);
     Ok(())
@@ -341,9 +341,12 @@ fn the_resize_cursor_of_an_offered_frame_margin_wins_over_the_cursors_of_nodes_u
     });
     advance(&mut Scene::default(), &mut view, WINDOW_SIZE, 0)?;
     view.input(InputEvent::Move(at(498, 298)));
-    assert_eq!(view.cursor(), Cursor::Resize(ResizeEdge::BottomRight));
+    assert_eq!(
+        view.cursor(),
+        ShownCursor::Own(Cursor::Resize(ResizeEdge::BottomRight))
+    );
     view.input(InputEvent::Move(at(250, 150)));
-    assert_eq!(view.cursor(), Cursor::Text);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Text));
     Ok(())
 }
 
@@ -364,9 +367,15 @@ fn a_node_dragged_into_an_offered_frame_margin_keeps_its_cursor_over_the_resize_
     view.input(InputEvent::Move(corner));
     let corner_grab = WindowGrab::Resize(ResizeEdge::BottomRight);
     assert_eq!(view.window_grab_at(corner), Some(corner_grab));
-    assert_eq!(view.cursor(), Cursor::Resize(ResizeEdge::Right));
+    assert_eq!(
+        view.cursor(),
+        ShownCursor::Own(Cursor::Resize(ResizeEdge::Right))
+    );
     view.input(InputEvent::Release(corner));
-    assert_eq!(view.cursor(), Cursor::Resize(ResizeEdge::BottomRight));
+    assert_eq!(
+        view.cursor(),
+        ShownCursor::Own(Cursor::Resize(ResizeEdge::BottomRight))
+    );
     Ok(())
 }
 
@@ -379,16 +388,16 @@ fn the_pointer_over_an_offered_frame_margin_shows_the_resize_cursor_of_its_edge(
     let (in_corner, in_content) = (at(498, 298), at(250, 150));
     view.input(InputEvent::Move(in_corner));
     assert_eq!(view.window_grab_at(in_corner), None);
-    assert_eq!(view.cursor(), Cursor::Default);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Default));
     provide_window_offering(&view, WindowCapabilities::new([WindowControl::Resize]));
     let corner = ResizeEdge::BottomRight;
     let offered = Some(WindowGrab::Resize(corner));
     assert_eq!(view.window_grab_at(in_corner), offered);
-    assert_eq!(view.cursor(), Cursor::Resize(corner));
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Resize(corner)));
     view.input(InputEvent::Move(in_content));
-    assert_eq!(view.cursor(), Cursor::Default);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Default));
     view.input(InputEvent::Move(in_corner));
     view.input(InputEvent::Leave);
-    assert_eq!(view.cursor(), Cursor::Default);
+    assert_eq!(view.cursor(), ShownCursor::Own(Cursor::Default));
     Ok(())
 }

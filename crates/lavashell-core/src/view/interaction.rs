@@ -267,6 +267,7 @@ impl View {
                 true
             }
             InputEvent::KeyRelease(key) => {
+                self.release_key_at_graft(*key);
                 self.routing.window_menu_key.release(*key);
                 if self.routing.focus.pressed_key() == Some(*key) {
                     self.routing.focus.set_pressed_key(None);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::test_changes::{create_namespace, show_all};
+use super::test_changes::show_all;
 use super::test_changes::{fill, fill_content, insert, white_fill};
 use super::*;
 use crate::animation::{Animatable, MotionSpec, Playing, Program, Timing, Tween, Vector};
@@ -173,7 +173,8 @@ fn reordering_siblings_damages_only_the_moved_node() -> TestResult {
 #[test]
 fn removing_a_graft_damages_what_the_grafted_namespace_showed() -> TestResult {
     let mut tree = presented([])?;
-    let grafted = create_namespace(&mut tree.tree);
+    let grafted = NamespaceIds::default().next_id()?;
+    tree.tree.create_namespace(grafted)?;
     let rect = Rect::new(0.dp(), 0.dp(), 20.dp(), 20.dp());
     let guest = insert(1, None, 0, fill(rect)?);
     tree.tree.apply_change(grafted, guest)?;
@@ -212,7 +213,8 @@ fn a_group_or_a_graft_in_place_of_a_leaf_damages_what_the_leaf_showed() -> TestR
     ])?;
     assert_eq!(tree.damage(Duration::ZERO), Some(shown));
     let mut tree = presented([insert(1, None, 0, fill(rect)?)])?;
-    let empty = create_namespace(&mut tree.tree);
+    let empty = NamespaceIds::default().next_id()?;
+    tree.tree.create_namespace(empty)?;
     tree.apply([Change::SetContent {
         id: SceneNodeId(1),
         content: Content::Graft(empty),

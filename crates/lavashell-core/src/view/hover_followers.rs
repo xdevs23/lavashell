@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::component::index_of;
-use super::{PassiveHit, View};
+use super::pointers::Pointer;
+use super::{GraftInput, InputEvent, PassiveHit, View, laid_out_point};
 use crate::geometry::{Point, Rect, Size};
 use crate::ui::{HoverAction, HoverInput, HoverPhase, NodeId};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 pub(super) struct HoverFollowerHit {
     pub passive: PassiveHit,
@@ -23,7 +25,29 @@ impl FollowedHovers {
 
 struct FollowedHover {
     spot: HoverSpot,
-    action: Option<HoverAction>,
+    receiver: Option<HoverReceiver>,
+}
+
+enum HoverReceiver {
+    Action(HoverAction),
+    Graft {
+        input: Rc<dyn GraftInput>,
+        captured: bool,
+    },
+}
+
+enum HoverDelivery {
+    Action(HoverAction, HoverInput),
+    Graft(Rc<dyn GraftInput>, InputEvent),
+}
+
+impl HoverDelivery {
+    fn deliver(self) {
+        match self {
+            Self::Action(action, input) => action.borrow_mut()(input),
+            Self::Graft(graft, event) => graft.forward(event),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -34,12 +58,8 @@ pub(super) struct HoverSpot {
 
 impl HoverSpot {
     fn within(painted: Point, rect: Rect, laid_out: Size) -> Self {
-        let shown = Self {
-            position: Point::new(painted.x - rect.x, painted.y - rect.y),
-            size: rect.size(),
-        };
         Self {
-            position: shown.scaled_to(laid_out),
+            position: laid_out_point(painted, rect, laid_out),
             size: laid_out,
         }
     }
@@ -58,11 +78,28 @@ impl HoverSpot {
             phase,
         }
     }
+
+    fn graft_event(self, phase: HoverPhase) -> InputEvent {
+        match phase {
+            HoverPhase::Entered | HoverPhase::Moved => InputEvent::Move(self.position),
+            HoverPhase::Left => InputEvent::Leave,
+        }
+    }
 }
 
 impl FollowedHover {
-    fn delivery(&self, phase: HoverPhase) -> Option<(HoverAction, HoverInput)> {
-        (self.action.clone()).map(|action| (action, self.spot.input(phase)))
+    fn delivery(&self, phase: HoverPhase) -> Option<HoverDelivery> {
+        Some(match self.receiver.as_ref()? {
+            HoverReceiver::Action(action) => {
+                HoverDelivery::Action(Rc::clone(action), self.spot.input(phase))
+            }
+            HoverReceiver::Graft { captured: true, .. } if phase != HoverPhase::Left => {
+                return None;
+            }
+            HoverReceiver::Graft { input, .. } => {
+                HoverDelivery::Graft(Rc::clone(input), self.spot.graft_event(phase))
+            }
+        })
     }
 
     fn phase_after(&self, earlier: Option<&Self>) -> Option<HoverPhase> {
@@ -76,13 +113,19 @@ impl FollowedHover {
 
 impl View {
     pub(super) fn follow_hover(&mut self) {
-        let followed = (self.hovered_spots().into_iter())
-            .map(|(id, spot)| {
-                let action =
-                    index_of(&self.nodes, id).and_then(|i| self.nodes[i].hover_action.clone());
-                (id, FollowedHover { spot, action })
-            })
+        let mut followed: BTreeMap<_, _> = (self.hovered_spots().into_iter())
+            .map(|(id, spot)| (id, self.followed_hover(id, spot)))
             .collect();
+        let captured = self.routing.primary().and_then(Pointer::capture);
+        let held = captured
+            .filter(|id| !followed.contains_key(id))
+            .and_then(|id| {
+                let spot = self.routing.followed_hovers.spot_of(id)?;
+                let index = index_of(&self.nodes, id)?;
+                self.graft_input(index)
+                    .map(|_| (id, self.followed_hover(id, spot)))
+            });
+        followed.extend(held);
         let previous = std::mem::replace(&mut self.routing.followed_hovers.inside, followed);
         let current = &self.routing.followed_hovers.inside;
         let left = (previous.iter())
@@ -93,9 +136,23 @@ impl View {
         });
         let deliveries: Vec<_> = left.chain(changed).collect();
         self.show_hovered_effects();
-        for (action, input) in deliveries {
-            action.borrow_mut()(input);
-        }
+        deliveries.into_iter().for_each(HoverDelivery::deliver);
+    }
+
+    fn followed_hover(&self, id: NodeId, spot: HoverSpot) -> FollowedHover {
+        let receiver = index_of(&self.nodes, id).and_then(|index| self.hover_receiver(index));
+        FollowedHover { spot, receiver }
+    }
+
+    fn hover_receiver(&self, index: usize) -> Option<HoverReceiver> {
+        let Some(input) = self.graft_input(index) else {
+            return (self.nodes[index].hover_action.clone()).map(HoverReceiver::Action);
+        };
+        let captured = self.routing.primary().and_then(Pointer::capture);
+        Some(HoverReceiver::Graft {
+            input,
+            captured: captured == Some(self.nodes[index].id),
+        })
     }
 
     fn hovered_spots(&self) -> BTreeMap<NodeId, HoverSpot> {

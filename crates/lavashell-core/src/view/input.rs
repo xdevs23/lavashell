@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::focus::{FocusSource, KeyboardFocus};
+use super::graft::{ForwardedKeys, FromWindow, GraftBox, GraftFollowers, Reply};
 use super::hover_followers::{FollowedHovers, HoverFollowerHit};
 use super::modal_focus::ModalFocusReturns;
 use super::moving::Moving;
@@ -118,6 +119,9 @@ pub(super) struct InputRouting {
     pub moving: Moving,
     pub drag_region_presses: DragRegionPresses,
     pub window_menu_key: WindowMenuKey,
+    pub graft_boxes: Vec<GraftBox>,
+    pub forwarded_keys: ForwardedKeys,
+    pub graft_followers: GraftFollowers,
 }
 
 impl InputRouting {
@@ -186,12 +190,16 @@ pub(super) struct FocusedText {
 
 impl View {
     pub fn input(&mut self, input: InputEvent) {
-        self.handle(input, None);
-        self.follow_hover();
-        self.finish_input();
+        self.handle(input, None, &mut FromWindow);
+        self.finish_handling();
     }
 
-    pub(super) fn handle(&mut self, mut input: InputEvent, action: Option<TextAction>) {
+    pub(super) fn handle(
+        &mut self,
+        mut input: InputEvent,
+        action: Option<TextAction>,
+        reply: &mut dyn Reply,
+    ) {
         self.sanitize_interactions();
         if self.interaction_input(&input) {
             return;
@@ -211,15 +219,33 @@ impl View {
                     Delivery::Unreached => None,
                     Delivery::Bubbling(bubble) => Some(bubble),
                 };
-                let reach = self.keyboard_reach(kind, delivered);
-                if self.reached_key_input(&mut input, &reach, action) {
+                if let Some(bubble) = &delivered
+                    && self.offer_keyboard_to_graft(bubble.target(), &input, reply)
+                {
                     return;
                 }
-                self.navigation_key(&input, &reach);
+                let reach = self.keyboard_reach(kind, delivered);
+                if !self.reached_key_input(&mut input, &reach, action)
+                    && !self.navigation_key(&input, &reach)
+                {
+                    reply.leave_unhandled();
+                }
             }
-            None => self.pointer_input(&input),
+            None => self.pointer_input(&input, reply),
         }
         self.sanitize_interactions();
+    }
+
+    pub(super) fn resume_keyboard_input(&mut self, graft: usize, input: &InputEvent) -> bool {
+        let Some(kind) = input.keyboard_kind() else {
+            return false;
+        };
+        let reach = KeyboardReach {
+            kind,
+            key: self.bubble_above(graft, InputKind::Key),
+            text: self.bubble_above(graft, InputKind::Text),
+        };
+        self.key_input(input, &reach, None, None) || self.navigation_key(input, &reach)
     }
 
     fn keyboard_reach(&self, kind: KeyboardKind, delivered: Option<Bubble>) -> KeyboardReach {
@@ -373,7 +399,7 @@ impl View {
         shortcut.is_some_and(|shortcut| self.request_window_menu_from_key(shortcut))
     }
 
-    fn navigation_key(&mut self, input: &InputEvent, reach: &KeyboardReach) {
+    fn navigation_key(&mut self, input: &InputEvent, reach: &KeyboardReach) -> bool {
         match *input {
             InputEvent::Key {
                 key: Key::Tab,
@@ -384,7 +410,8 @@ impl View {
                 } else {
                     FocusDirection::Forward
                 };
-                self.cycle_focus(direction, |_, _| true);
+                let next = self.next_focus(direction, |_, _| true);
+                next.map(|next| self.cycle_focus_to(next)).is_some()
             }
             InputEvent::Key {
                 key: key @ (Key::Enter | Key::Space),
@@ -393,23 +420,27 @@ impl View {
                 let focus = self.routing.focus.node();
                 let focus_reached = (reach.of(KeyboardKind::Key))
                     .is_some_and(|bubble| Some(self.nodes[bubble.target()].id) == focus);
-                if focus_reached
-                    && self.begin_keyboard_activation(key)
-                    && let Some(focus) = focus
-                {
+                let activates = focus_reached && self.begin_keyboard_activation(key);
+                if activates && let Some(focus) = focus {
                     self.activate_node(focus, None);
                 }
+                activates
             }
-            _ => {}
+            _ => false,
         }
     }
 
-    fn pointer_input(&mut self, input: &InputEvent) {
+    fn pointer_input(&mut self, input: &InputEvent, reply: &mut dyn Reply) {
         match *input {
             InputEvent::Modifiers(modifiers) => self.routing.modifiers = modifiers,
             InputEvent::Context(p) => {
-                if let Delivery::Bubbling(bubble) = self.deliver_at(p, input, InputKind::Pointer) {
-                    self.request_context(self.nodes[bubble.target()].id, p);
+                let handled = match self.deliver_at(p, input, InputKind::Pointer) {
+                    Delivery::Intercepted => true,
+                    Delivery::Unreached => false,
+                    Delivery::Bubbling(bubble) => self.request_context(bubble.target(), p, reply),
+                };
+                if !handled {
+                    reply.leave_unhandled();
                 }
                 self.redraw = true;
             }
@@ -429,7 +460,7 @@ impl View {
             InputEvent::TouchDown(sample) => self.press(PointerSample::Touch(sample), input),
             InputEvent::Release(p) => self.release(PointerSample::Primary(p)),
             InputEvent::TouchUp(sample) => self.release(PointerSample::Touch(sample)),
-            InputEvent::Scroll { at, delta } => self.wheel(at, delta, input),
+            InputEvent::Scroll { at, delta } => self.wheel(at, delta, input, reply),
             InputEvent::CancelPointer
             | InputEvent::TouchCancel(_)
             | InputEvent::WindowFocus(_)
@@ -440,16 +471,32 @@ impl View {
         }
     }
 
-    fn request_context(&mut self, target: NodeId, position: Point) {
-        if self.routing.takes_focus(target) {
-            self.routing.focus.move_to(Some(target));
+    fn request_context(&mut self, target: usize, position: Point, reply: &mut dyn Reply) -> bool {
+        let id = self.nodes[target].id;
+        if self.routing.takes_focus(id) {
+            self.routing.focus.move_to(Some(id));
         }
-        if let Some((action, _)) = self.handler(target, Gestures::context) {
-            action.borrow_mut()(ContextRequest {
-                position,
-                modifiers: self.routing.modifiers,
-            });
-        }
+        self.offer_context_to_graft(target, position, reply)
+            || self.run_context_handler(id, position)
+    }
+
+    pub(super) fn resume_context(&mut self, graft: usize, position: Point) -> bool {
+        let bubble = self.bubble_above(graft, InputKind::Pointer);
+        let handling = (bubble.iter().flat_map(Bubble::nodes))
+            .map(|index| self.nodes[index].id)
+            .find(|&id| self.gesture(id, Gestures::context).is_some());
+        handling.is_some_and(|id| self.run_context_handler(id, position))
+    }
+
+    fn run_context_handler(&mut self, node: NodeId, position: Point) -> bool {
+        let Some(action) = self.gesture(node, Gestures::context) else {
+            return false;
+        };
+        action.borrow_mut()(ContextRequest {
+            position,
+            modifiers: self.routing.modifiers,
+        });
+        true
     }
 
     fn bubble_keyboard_input(

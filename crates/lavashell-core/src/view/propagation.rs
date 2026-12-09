@@ -29,6 +29,14 @@ impl Bubble {
     pub fn contains(&self, index: usize) -> bool {
         self.target == index || self.ancestors.contains(&index)
     }
+
+    fn above_target(mut self) -> Option<Self> {
+        let target = self.ancestors.pop()?;
+        Some(Self {
+            target,
+            ancestors: self.ancestors,
+        })
+    }
 }
 
 struct Descent {
@@ -93,6 +101,11 @@ impl View {
 
     pub(super) fn focus_bubble(&self, kind: InputKind) -> Option<Bubble> {
         self.bubble_of(self.descent_of(self.focused_index()?, kind))
+    }
+
+    pub(super) fn bubble_above(&self, index: usize, kind: InputKind) -> Option<Bubble> {
+        let bubble = self.bubble_of(self.descent_of(index, kind))?;
+        (bubble.target == index).then(|| bubble.above_target())?
     }
 
     pub(super) fn reaches(&self, index: usize, kind: InputKind) -> bool {

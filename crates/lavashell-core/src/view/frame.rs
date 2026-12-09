@@ -110,6 +110,7 @@ impl View {
             self.painting.holds_leaving_shared = false;
             self.painting.computed_shared.clear();
             self.painting.presented.clear();
+            self.painting.graft_showing = paint::graft::GraftShowing::of(self);
             let scope = self.scope.clone();
             scope.track(Phase::Paint, || {
                 self.crossings = self.crossings_in_flight();
@@ -138,6 +139,7 @@ impl View {
         self.sanitize_interactions();
         self.withdraw_challengers();
         self.follow_hover();
+        self.follow_grafts();
         self.refresh_text_session();
         self.paint_tooltip(text);
         self.redraw = self.routing.focus.node() != painted_focus;
@@ -223,6 +225,7 @@ impl View {
 
     pub(super) fn handles(&self) -> ViewHandles {
         ViewHandles {
+            key: self.key.clone(),
             memory: self.memory.clone(),
             motion: self.motion.clone(),
             text_sender: self.editing.sender.clone(),

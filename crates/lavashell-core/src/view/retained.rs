@@ -88,6 +88,7 @@ struct PaintKey {
     crossed: Vec<(NodeId, Crossed)>,
     content_colors: ContentColors,
     source: paint::Source,
+    shown_grafts: Vec<(NodeId, bool)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -400,6 +401,16 @@ impl View {
                 .collect(),
             content_colors: inherited.content_colors.clone(),
             source: inherited.source,
+            shown_grafts: (indices.iter())
+                .filter_map(|i| {
+                    let node = &self.nodes[*i];
+                    let namespace = paint::graft::grafted_namespace(node)?;
+                    Some((
+                        node.id,
+                        self.painting.graft_showing.shows(namespace, node.id),
+                    ))
+                })
+                .collect(),
         }
     }
 }

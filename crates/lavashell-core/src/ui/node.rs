@@ -13,10 +13,11 @@ use crate::platform::LayoutDirection;
 use crate::preferences::TextScaling;
 use crate::protected_text::ProtectedInput;
 use crate::reactive::State;
+use crate::scene::tree::NamespaceId;
 use crate::scene::{DrawContext, Drawing, Icon, IconStyle, TextStyle};
 use crate::style::{BorderStyle, InteractionStyle, StateStyles};
 use crate::units::{Dp, NumberError, Positive};
-use crate::view::{Crossing, Cursor, Transition};
+use crate::view::{Crossing, Cursor, GraftInput, Transition};
 use crate::window::WindowRegion;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -221,6 +222,11 @@ pub enum NodeKind {
         size: Size,
         fit: ImageFit,
         viewport: Size,
+    },
+    Graft {
+        namespace: NamespaceId,
+        size: Size,
+        input: Rc<dyn GraftInput>,
     },
     TextInput {
         content: FieldContent,

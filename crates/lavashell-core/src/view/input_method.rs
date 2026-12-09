@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::component::index_of;
 use super::composition::FieldPreedit;
+use super::graft::FromWindow;
 use super::navigation::FocusDirection;
 use super::{InputEvent, View};
 use crate::geometry::Rect;
@@ -73,10 +74,12 @@ impl View {
                     self.edit(|edit, value| edit.delete_surrounding(value, before, after));
                 }
             }
-            TextCommand::Commit(text) => self.handle(InputEvent::Text(text), None),
-            TextCommand::DeleteBackward => self.handle(key(Key::Backspace), None),
-            TextCommand::Key(code) => self.handle(key(code), None),
-            TextCommand::Action(action) => self.handle(key(Key::Enter), Some(action)),
+            TextCommand::Commit(text) => self.handle(InputEvent::Text(text), None, &mut FromWindow),
+            TextCommand::DeleteBackward => self.handle(key(Key::Backspace), None, &mut FromWindow),
+            TextCommand::Key(code) => self.handle(key(code), None, &mut FromWindow),
+            TextCommand::Action(action) => {
+                self.handle(key(Key::Enter), Some(action), &mut FromWindow);
+            }
         }
     }
 
