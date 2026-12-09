@@ -20,10 +20,10 @@ mod erased_renderer;
 
 pub(crate) use erased_attachments::erase_controls_in;
 
-trait NativeWindowRenderer:
+trait BoxedSurfaceRenderer<C: SurfaceControl, S>:
     SurfaceRenderer<
-        AnyControl,
-        Arc<dyn NativeWindow>,
+        C,
+        S,
         (),
         Error = RendererFailure,
         DrawError = RendererFailure,
@@ -31,16 +31,14 @@ trait NativeWindowRenderer:
         CarriedStreams = (),
     >
 {
-    fn into_boxed_reattachments(
-        self: Box<Self>,
-    ) -> Vec<Reattach<AnyControl, Arc<dyn NativeWindow>>>;
+    fn into_boxed_reattachments(self: Box<Self>) -> Vec<Reattach<C, S>>;
 }
 
-impl<R> NativeWindowRenderer for R
+impl<C: SurfaceControl, S, R> BoxedSurfaceRenderer<C, S> for R
 where
     R: SurfaceRenderer<
-            AnyControl,
-            Arc<dyn NativeWindow>,
+            C,
+            S,
             (),
             Error = RendererFailure,
             DrawError = RendererFailure,
@@ -48,29 +46,30 @@ where
             CarriedStreams = (),
         >,
 {
-    fn into_boxed_reattachments(
-        self: Box<Self>,
-    ) -> Vec<Reattach<AnyControl, Arc<dyn NativeWindow>>> {
+    fn into_boxed_reattachments(self: Box<Self>) -> Vec<Reattach<C, S>> {
         (*self).into_reattachments()
     }
 }
 
-type StartRenderer = Box<
-    dyn Fn(&RendererSetup, RendererStart) -> Result<Box<dyn NativeWindowRenderer>, RendererFailure>
+type StartRenderer<C, S> = Box<
+    dyn Fn(
+            &RendererSetup,
+            RendererStart,
+        ) -> Result<Box<dyn BoxedSurfaceRenderer<C, S>>, RendererFailure>
         + Send,
 >;
 
-pub struct RegisteredBackend {
+pub struct RegisteredSurfaceBackend<C: SurfaceControl, S> {
     shows_scene: bool,
-    start: StartRenderer,
+    start: StartRenderer<C, S>,
 }
 
-impl RegisteredBackend {
+impl<C: SurfaceControl, S: Clone + 'static> RegisteredSurfaceBackend<C, S> {
     pub fn new<B, W>(backend: B, window: W) -> Self
     where
-        B: RendererBackend<AnyControl, StartError: ErasedCause>,
+        B: RendererBackend<C, StartError: ErasedCause>,
         B::Renderer: SurfaceRenderer<
-                AnyControl,
+                C,
                 B::Surface,
                 B::Streams,
                 Error: ErasedCause,
@@ -78,13 +77,13 @@ impl RegisteredBackend {
                 CommitError: ErasedCause,
                 CarriedStreams = (),
             >,
-        W: Fn(Arc<dyn NativeWindow>) -> B::Surface + Clone + Send + 'static,
+        W: Fn(S) -> B::Surface + Clone + Send + 'static,
     {
         Self {
             shows_scene: backend.shows_scene(),
             start: Box::new(move |setup, start| {
                 let renderer = backend.start(setup, start).map_err(RendererFailure::of)?;
-                Ok(Box::new(ErasedRenderer::<B, W>::new(
+                Ok(Box::new(ErasedRenderer::<C, S, B, W>::new(
                     renderer,
                     window.clone(),
                 )))
@@ -93,8 +92,8 @@ impl RegisteredBackend {
     }
 }
 
-impl Backend for RegisteredBackend {
-    type Surface = Arc<dyn NativeWindow>;
+impl<C: SurfaceControl, S: Send + 'static> Backend for RegisteredSurfaceBackend<C, S> {
+    type Surface = S;
     type Streams = ();
 
     fn shows_scene(&self) -> bool {
@@ -102,39 +101,36 @@ impl Backend for RegisteredBackend {
     }
 }
 
-impl RendererBackend<AnyControl> for RegisteredBackend {
-    type Renderer = RegisteredRenderer;
+impl<C: SurfaceControl, S: Send + 'static> RendererBackend<C> for RegisteredSurfaceBackend<C, S> {
+    type Renderer = RegisteredSurfaceRenderer<C, S>;
     type StartError = RendererFailure;
 
     fn start(
         &self,
         setup: &RendererSetup,
         start: RendererStart,
-    ) -> Result<RegisteredRenderer, RendererFailure> {
-        Ok(RegisteredRenderer {
+    ) -> Result<RegisteredSurfaceRenderer<C, S>, RendererFailure> {
+        Ok(RegisteredSurfaceRenderer {
             renderer: (self.start)(setup, start)?,
         })
     }
 }
 
-pub struct RegisteredRenderer {
-    renderer: Box<dyn NativeWindowRenderer>,
+pub struct RegisteredSurfaceRenderer<C: SurfaceControl, S> {
+    renderer: Box<dyn BoxedSurfaceRenderer<C, S>>,
 }
 
-impl SurfaceRenderer<AnyControl, Arc<dyn NativeWindow>, ()> for RegisteredRenderer {
+impl<C: SurfaceControl, S> SurfaceRenderer<C, S, ()> for RegisteredSurfaceRenderer<C, S> {
     type Error = RendererFailure;
     type DrawError = RendererFailure;
     type CommitError = RendererFailure;
     type CarriedStreams = ();
 
-    fn attach(
-        &mut self,
-        attach: Attach<AnyControl, Arc<dyn NativeWindow>>,
-    ) -> Result<(), RendererFailure> {
+    fn attach(&mut self, attach: Attach<C, S>) -> Result<(), RendererFailure> {
         self.renderer.attach(attach)
     }
 
-    fn into_reattachments(self) -> Vec<Reattach<AnyControl, Arc<dyn NativeWindow>>> {
+    fn into_reattachments(self) -> Vec<Reattach<C, S>> {
         self.renderer.into_boxed_reattachments()
     }
 
@@ -146,11 +142,11 @@ impl SurfaceRenderer<AnyControl, Arc<dyn NativeWindow>, ()> for RegisteredRender
         self.renderer.adopt_streams(streams);
     }
 
-    fn retire(&mut self, surface: SurfaceId) -> Option<AnyControl> {
+    fn retire(&mut self, surface: SurfaceId) -> Option<C> {
         self.renderer.retire(surface)
     }
 
-    fn control_mut(&mut self, surface: SurfaceId) -> Option<&mut AnyControl> {
+    fn control_mut(&mut self, surface: SurfaceId) -> Option<&mut C> {
         self.renderer.control_mut(surface)
     }
 
@@ -207,6 +203,10 @@ impl SurfaceRenderer<AnyControl, Arc<dyn NativeWindow>, ()> for RegisteredRender
         self.renderer.device_lost_after_a_finished_frame()
     }
 }
+
+pub type RegisteredBackend = RegisteredSurfaceBackend<AnyControl, Arc<dyn NativeWindow>>;
+
+pub type RegisteredRenderer = RegisteredSurfaceRenderer<AnyControl, Arc<dyn NativeWindow>>;
 
 pub struct AnyControl(Box<dyn SurfaceControl<Error = RendererFailure, Message = QueuedMessage>>);
 

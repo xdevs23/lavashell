@@ -1,40 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    AnyControl, Attach, CommitOutcome, Drawn, PresentFrame, Reattach, RendererBackend, StreamTask,
-    SurfaceContents, SurfaceRenderer,
+    Attach, CommitOutcome, Drawn, PresentFrame, Reattach, RendererBackend, StreamTask,
+    SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use lavashell_core::geometry::ScaledViewport;
 use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::PathData;
 use lavashell_error_chain::erased_failure::ErasedCause;
-use lavashell_platform_native_window::NativeWindow;
 use lavashell_renderer::RendererFailure;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::Duration;
 
-pub(super) struct ErasedRenderer<B: RendererBackend<AnyControl>, W> {
+pub(super) struct ErasedRenderer<C: SurfaceControl, S, B: RendererBackend<C>, W> {
     renderer: B::Renderer,
     window: W,
-    native_windows: BTreeMap<SurfaceId, Arc<dyn NativeWindow>>,
+    surfaces: BTreeMap<SurfaceId, S>,
 }
 
-impl<B: RendererBackend<AnyControl>, W> ErasedRenderer<B, W> {
+impl<C: SurfaceControl, S, B: RendererBackend<C>, W> ErasedRenderer<C, S, B, W> {
     pub(super) fn new(renderer: B::Renderer, window: W) -> Self {
         Self {
             renderer,
             window,
-            native_windows: BTreeMap::new(),
+            surfaces: BTreeMap::new(),
         }
     }
 }
 
-impl<B, W> SurfaceRenderer<AnyControl, Arc<dyn NativeWindow>, ()> for ErasedRenderer<B, W>
+impl<C, S, B, W> SurfaceRenderer<C, S, ()> for ErasedRenderer<C, S, B, W>
 where
-    B: RendererBackend<AnyControl>,
+    C: SurfaceControl,
+    S: Clone,
+    B: RendererBackend<C>,
     B::Renderer: SurfaceRenderer<
-            AnyControl,
+            C,
             B::Surface,
             B::Streams,
             Error: ErasedCause,
@@ -42,30 +42,27 @@ where
             CommitError: ErasedCause,
             CarriedStreams = (),
         >,
-    W: Fn(Arc<dyn NativeWindow>) -> B::Surface,
+    W: Fn(S) -> B::Surface,
 {
     type Error = RendererFailure;
     type DrawError = RendererFailure;
     type CommitError = RendererFailure;
     type CarriedStreams = ();
 
-    fn attach(
-        &mut self,
-        attach: Attach<AnyControl, Arc<dyn NativeWindow>>,
-    ) -> Result<(), RendererFailure> {
-        let (surface, native_window) = (attach.surface, Arc::clone(&attach.window));
+    fn attach(&mut self, attach: Attach<C, S>) -> Result<(), RendererFailure> {
+        let (surface, window) = (attach.surface, attach.window.clone());
         self.renderer
             .attach(attach.map_window(&self.window))
             .map_err(RendererFailure::of)?;
-        let _replaced_window_is_not_needed = self.native_windows.insert(surface, native_window);
+        drop(self.surfaces.insert(surface, window));
         Ok(())
     }
 
-    fn into_reattachments(mut self) -> Vec<Reattach<AnyControl, Arc<dyn NativeWindow>>> {
+    fn into_reattachments(mut self) -> Vec<Reattach<C, S>> {
         (self.renderer.into_reattachments().into_iter())
             .filter_map(|Reattach { attach, outline }| {
-                let native_window = self.native_windows.remove(&attach.surface)?;
-                let attach = attach.map_window(|_backend_surface| native_window);
+                let window = self.surfaces.remove(&attach.surface)?;
+                let attach = attach.map_window(|_| window);
                 Some(Reattach { attach, outline })
             })
             .collect()
@@ -79,12 +76,12 @@ where
         self.renderer.adopt_streams(streams);
     }
 
-    fn retire(&mut self, surface: SurfaceId) -> Option<AnyControl> {
-        let _retired_window_is_not_needed = self.native_windows.remove(&surface);
+    fn retire(&mut self, surface: SurfaceId) -> Option<C> {
+        drop(self.surfaces.remove(&surface));
         self.renderer.retire(surface)
     }
 
-    fn control_mut(&mut self, surface: SurfaceId) -> Option<&mut AnyControl> {
+    fn control_mut(&mut self, surface: SurfaceId) -> Option<&mut C> {
         self.renderer.control_mut(surface)
     }
 
@@ -99,11 +96,9 @@ where
     }
 
     fn run_on_streams(&mut self, task: StreamTask<()>) {
-        self.renderer.run_on_streams(Box::new(
-            |_streams_kept_from_registered_renderers, painter| {
-                task(&mut (), painter);
-            },
-        ));
+        self.renderer.run_on_streams(Box::new(|_, painter| {
+            task(&mut (), painter);
+        }));
     }
 
     fn scene_deadline(&self) -> Option<Duration> {

@@ -38,6 +38,10 @@ pub use backend::{
     BackendFactory, BackendLayer, CanvasBackend, CompletedFrame, FrameCpuTime, FrameMetrics,
     SelectedBackend, SubmissionTimes, SurfaceBackend, register_backend, select_backend,
 };
+#[cfg(target_arch = "wasm32")]
+pub use backend::{
+    BackendPreparation, BackendPreparer, prepare_backends, register_backend_preparer,
+};
 pub use blend::BlendMode;
 pub use blur::{BlurEdgeMode, BlurPyramidPlan};
 pub use bytemuck::{Pod, Zeroable};

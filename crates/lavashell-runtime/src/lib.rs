@@ -78,7 +78,7 @@ pub use lavashell_platform::{Capability, OutputId, WindowPlacement};
 pub use layers::Layer;
 pub use panels::{KeyboardPolicy, PanelOptions};
 pub use renderer_actor::RendererError;
-pub use run::{RunError, run_on_event_loop};
+pub use run::{PreparedRun, RunError, run_on_event_loop};
 #[cfg(unix)]
 pub use run::{run, run_with_backend};
 pub use view_actor::{Stopped, ViewError};

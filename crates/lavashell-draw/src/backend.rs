@@ -1,4 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(target_arch = "wasm32")]
+mod prepare;
+
+#[cfg(target_arch = "wasm32")]
+pub use prepare::{
+    BackendPreparation, BackendPreparer, prepare_backends, register_backend_preparer,
+};
+
 use crate::DrawError;
 use crate::color::OutputColorSpace;
 use crate::planner::ExecutionPlan;

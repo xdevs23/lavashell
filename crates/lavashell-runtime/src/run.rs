@@ -214,26 +214,20 @@ pub fn run_on_event_loop<P: RenderedPlatform + EventLoopPlatform>(
     event_loop: &Rc<dyn TimedEventLoop>,
     ended: impl FnOnce(Result<(), RunError<P>>) + 'static,
 ) {
-    match PreparedRun::of(app, registered) {
-        Ok(prepared) => drive::event_loop::drive::<P>(
-            prepared.setup,
-            prepared.system_fonts,
-            platform_setup(prepared.registered),
-            event_loop,
-            Box::new(ended),
-        ),
+    match PreparedRun::of::<P>(app, registered) {
+        Ok(prepared) => prepared.run_on_event_loop(platform_setup, event_loop, ended),
         Err(error) => ended(Err(error)),
     }
 }
 
-struct PreparedRun {
+pub struct PreparedRun {
     setup: RuntimeSetup,
     system_fonts: SystemFonts,
     registered: Store,
 }
 
 impl PreparedRun {
-    fn of<P: RenderedPlatform>(app: App, mut registered: Store) -> Result<Self, RunError<P>> {
+    pub fn of<P: RenderedPlatform>(app: App, mut registered: Store) -> Result<Self, RunError<P>> {
         logging::install_default_logger();
         app.register_shaders(&mut registered);
         let setup = app.into_setup();
@@ -245,6 +239,27 @@ impl PreparedRun {
             system_fonts: SystemFonts::registered_in(&registered),
             registered,
         })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub const fn registered(&self) -> &Store {
+        &self.registered
+    }
+
+    pub fn run_on_event_loop<P: RenderedPlatform + EventLoopPlatform>(
+        self,
+        platform_setup: impl FnOnce(Store) -> P::Setup,
+        event_loop: &Rc<dyn TimedEventLoop>,
+        ended: impl FnOnce(Result<(), RunError<P>>) + 'static,
+    ) {
+        drive::event_loop::drive::<P>(
+            self.setup,
+            self.system_fonts,
+            platform_setup(self.registered),
+            event_loop,
+            Box::new(ended),
+        );
     }
 }
 
