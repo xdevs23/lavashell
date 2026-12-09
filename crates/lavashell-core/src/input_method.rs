@@ -3,6 +3,7 @@
 use crate::geometry::Rect;
 use crate::keyboard::Key;
 use crate::reactive::State;
+use lavashell_enum_values::enum_with_values;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -13,14 +14,18 @@ mod surrounding_text;
 pub use preedit::{Preedit, PreeditError};
 pub use surrounding_text::{OffBoundary, SurroundingText};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum TextAction {
-    Search,
-    Done,
-    Next,
-    Go,
-    Send,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub enum TextAction {
+        Search,
+        Done,
+        Next,
+        Go,
+        Send,
+    }
+
+    pub const ALL;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
