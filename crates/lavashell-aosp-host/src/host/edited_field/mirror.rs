@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::echoes::AppState;
-use crate::text_input::utf16::{
+use crate::text_input::{AnchoredSelection, ComposingText, EditedText, ImeEdit, InitialText};
+use lavashell_core::input_method::utf16::{
     PartialCharacter, Utf16Selection, backward, backward_code_points, byte_at, clamped_byte_at,
     forward, forward_code_points,
 };
-use crate::text_input::{AnchoredSelection, ComposingText, EditedText, ImeEdit, InitialText};
-use lavashell_core::input_method::{FieldText, Preedit, SurroundingText, TextCommand};
+use lavashell_core::input_method::{
+    ExpectedText, FieldText, Preedit, SurroundingText, TextCommand,
+};
 use std::iter;
 use std::ops::Range;
 
 #[derive(Default)]
 pub(super) struct MirroredEdit {
     pub(super) commands: Vec<TextCommand>,
-    pub(super) shown: Vec<AppState>,
+    pub(super) shown: Vec<ExpectedText>,
 }
 
 impl MirroredEdit {
-    fn command(&mut self, command: TextCommand, shown: AppState) {
+    fn command(&mut self, command: TextCommand, shown: ExpectedText) {
         self.commands.push(command);
         self.shown.push(shown);
     }
@@ -55,7 +56,7 @@ impl FieldMirror {
         mirrored
     }
 
-    pub(super) fn app_state(&self) -> Option<AppState> {
+    pub(super) fn app_state(&self) -> Option<ExpectedText> {
         match self {
             Self::Known(known) => Some(known.app_state()),
             Self::Opaque(_) => None,
@@ -181,18 +182,18 @@ impl KnownField {
         self.anchor = at;
     }
 
-    fn app_state(&self) -> AppState {
+    fn app_state(&self) -> ExpectedText {
         match &self.composing {
             Some(region) => {
                 let mut text = self.text.clone();
                 text.replace_range(region.clone(), "");
-                AppState {
+                ExpectedText {
                     text,
                     cursor: region.start,
                     anchor: region.start,
                 }
             }
-            None => AppState {
+            None => ExpectedText {
                 text: self.text.clone(),
                 cursor: self.cursor,
                 anchor: self.anchor,
@@ -219,7 +220,7 @@ impl KnownField {
         let inserted = self.insert(replaced, &text);
         let at = self.position_after(&inserted, new_cursor);
         self.collapse_at(at);
-        let committed = AppState::collapsed(self.text.clone(), inserted.end);
+        let committed = ExpectedText::collapsed(self.text.clone(), inserted.end);
         mirrored.command(TextCommand::Commit(text), committed.clone());
         mirrored.command(TextCommand::SetPreedit(None), committed);
         self.restore_selection(inserted.end, mirrored);
@@ -232,7 +233,7 @@ impl KnownField {
         let at = self.position_after(&inserted, new_cursor);
         self.collapse_at(at);
         if inserted.is_empty() {
-            let emptied = AppState::collapsed(self.text.clone(), inserted.start);
+            let emptied = ExpectedText::collapsed(self.text.clone(), inserted.start);
             if was_composing {
                 mirrored.command(TextCommand::SetPreedit(None), emptied);
             } else if !replaced.is_empty() {
@@ -275,7 +276,7 @@ impl KnownField {
 
     fn end_composing(&mut self, mirrored: &mut MirroredEdit) -> Option<usize> {
         let region = self.composing.take()?;
-        let committed = AppState::collapsed(self.text.clone(), region.end);
+        let committed = ExpectedText::collapsed(self.text.clone(), region.end);
         let composed = self.text[region.clone()].to_owned();
         mirrored.command(TextCommand::Commit(composed), committed.clone());
         mirrored.command(TextCommand::SetPreedit(None), committed);
@@ -301,7 +302,7 @@ impl KnownField {
         self.cursor -= removed;
         self.anchor -= removed;
         let after_deletion = match composing {
-            Some(_) => AppState {
+            Some(_) => ExpectedText {
                 text: self.text.clone(),
                 cursor: span.end - removed,
                 anchor: span.start - removed,
@@ -393,7 +394,7 @@ impl KnownField {
             cursor: span.end,
             anchor: span.start,
         };
-        let selected = AppState {
+        let selected = ExpectedText {
             text: self.text.clone(),
             cursor: span.end,
             anchor: span.start,

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use lavashell_core::input_method::SurroundingText;
+use super::SurroundingText;
 use std::collections::VecDeque;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct AppState {
-    pub(super) text: String,
-    pub(super) cursor: usize,
-    pub(super) anchor: usize,
+pub struct ExpectedText {
+    pub text: String,
+    pub cursor: usize,
+    pub anchor: usize,
 }
 
-impl AppState {
-    pub(super) fn collapsed(text: String, at: usize) -> Self {
+impl ExpectedText {
+    #[must_use]
+    pub fn collapsed(text: String, at: usize) -> Self {
         Self {
             text,
             cursor: at,
@@ -18,23 +19,24 @@ impl AppState {
         }
     }
 
-    pub(super) fn shows(&self, seen: &SurroundingText) -> bool {
+    #[must_use]
+    pub fn shows(&self, seen: &SurroundingText) -> bool {
         self.text == seen.text() && (self.cursor, self.anchor) == (seen.cursor(), seen.anchor())
     }
 }
 
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Recognized {
+pub enum EchoRecognition {
     Echo,
     Unexpected,
 }
 
-#[derive(Default)]
-pub(super) struct Echoes(VecDeque<AppState>);
+#[derive(Debug, Default)]
+pub struct Echoes(VecDeque<ExpectedText>);
 
 impl Echoes {
-    pub(super) fn expect(&mut self, states: impl IntoIterator<Item = AppState>) {
+    pub fn expect(&mut self, states: impl IntoIterator<Item = ExpectedText>) {
         for state in states {
             if self.0.back() != Some(&state) {
                 self.0.push_back(state);
@@ -42,17 +44,17 @@ impl Echoes {
         }
     }
 
-    pub(super) fn recognize(&mut self, seen: &SurroundingText) -> Recognized {
+    pub fn recognize(&mut self, seen: &SurroundingText) -> EchoRecognition {
         match self.0.iter().position(|state| state.shows(seen)) {
             Some(echoed) => {
                 self.0 = self.0.split_off(echoed);
-                Recognized::Echo
+                EchoRecognition::Echo
             }
-            None => Recognized::Unexpected,
+            None => EchoRecognition::Unexpected,
         }
     }
 
-    pub(super) fn forget(&mut self) {
+    pub fn forget(&mut self) {
         self.0.clear();
     }
 }

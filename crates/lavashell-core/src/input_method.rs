@@ -8,9 +8,12 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+mod echoes;
 mod preedit;
 mod surrounding_text;
+pub mod utf16;
 
+pub use echoes::{EchoRecognition, Echoes, ExpectedText};
 pub use preedit::{Preedit, PreeditError};
 pub use surrounding_text::{OffBoundary, SurroundingText};
 

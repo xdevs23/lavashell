@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
-mod echoes;
 mod held_commands;
 mod mirror;
 
@@ -11,14 +10,13 @@ use super::{AospReports, HostScreen, RunEnded};
 use crate::input::ShownSurface;
 use crate::native_api::NativeApi;
 use crate::text_input::editor_settings::EditorKind;
-use crate::text_input::utf16::Utf16Selection;
 use crate::text_input::{
     CursorAnchor, CursorUpdates, EditedText, EditorSettings, ImeEdit, InputConnectionId,
     InputMethodControl,
 };
-use echoes::{Echoes, Recognized};
 use held_commands::HeldCommands;
-use lavashell_core::input_method::{FieldText, TextCommand, TextSession};
+use lavashell_core::input_method::utf16::Utf16Selection;
+use lavashell_core::input_method::{EchoRecognition, Echoes, FieldText, TextCommand, TextSession};
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{Capability, SurfaceEvent};
 use mirror::{FieldMirror, MirroredEdit, SeenText};
@@ -86,7 +84,7 @@ impl FieldSession {
 
     fn see(&mut self, seen: &FieldText) -> SeenText {
         if let FieldText::Surrounding(surrounding) = seen
-            && self.echoes.recognize(surrounding) == Recognized::Echo
+            && self.echoes.recognize(surrounding) == EchoRecognition::Echo
         {
             return SeenText::Same;
         }

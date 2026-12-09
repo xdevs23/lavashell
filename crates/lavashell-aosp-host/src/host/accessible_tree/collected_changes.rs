@@ -3,9 +3,9 @@ use super::accessible_nodes::{exposed, exposed_parent, utf16_selection};
 use super::virtual_views::VirtualViews;
 use crate::accessibility::{AccessibleChange, AccessibleView};
 use crate::host::AospError;
-use crate::text_input::utf16::utf16_length;
 use accesskit::Live;
 use accesskit_consumer::{FullNodeId, NodeRef, TreeChangeHandler, TreeState};
+use lavashell_core::input_method::utf16::utf16_length;
 use std::collections::BTreeSet;
 
 pub(super) struct CollectedChanges<'views> {

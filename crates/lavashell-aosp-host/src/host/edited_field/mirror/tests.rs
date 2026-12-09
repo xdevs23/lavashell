@@ -78,7 +78,7 @@ impl Field {
         for command in &commands {
             self.view.apply_text(command.clone());
             let surrounding = self.surrounding()?;
-            seen.push(AppState {
+            seen.push(ExpectedText {
                 text: surrounding.text().to_owned(),
                 cursor: surrounding.cursor(),
                 anchor: surrounding.anchor(),

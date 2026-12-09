@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::utf16::{PartialCharacter, Utf16Selection, forward, walk_backward};
+use lavashell_core::input_method::utf16::{
+    PartialCharacter, Utf16Selection, forward, walk_backward,
+};
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

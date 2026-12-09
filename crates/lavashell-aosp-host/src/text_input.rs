@@ -5,7 +5,6 @@ mod edited_text;
 pub(crate) mod editor_settings;
 mod ime_edit;
 mod input_connection;
-pub(crate) mod utf16;
 
 pub use cursor_anchor::{AnchoredSelection, ComposingText, CursorAnchor};
 pub use edited_text::{EditedText, TextSlice};
