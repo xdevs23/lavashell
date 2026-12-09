@@ -143,7 +143,10 @@ impl View {
         let node = &self.nodes[index];
         let semantics = self.accessibility_semantics(index);
         let interactive = self.has_activation(index)
-            || matches!(node.kind, NodeKind::TextInput { .. })
+            || matches!(
+                node.kind,
+                NodeKind::TextInput { .. } | NodeKind::Graft { .. }
+            )
             || node.scroll_axis().is_some()
             || actions
                 .iter()

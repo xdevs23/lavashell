@@ -1,20 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use accesskit::NodeId as NativeId;
 use lavashell_core::prelude::NodeId;
+use lavashell_core::scene::tree::NamespaceId;
 use lavashell_ids::{IdCounter, IdsExhausted};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TreeOwner {
+    Host,
+    Graft(NamespaceId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Key {
-    Node(NodeId),
-    TextRun(NodeId, usize),
+    Node(TreeOwner, NodeId),
+    TextRun(TreeOwner, NodeId, usize),
 }
 
 #[derive(Default)]
 pub(super) struct Ids {
     counter: IdCounter,
     native: BTreeMap<Key, NativeId>,
-    owners: BTreeMap<NativeId, (NodeId, Option<usize>)>,
+    owners: BTreeMap<NativeId, (TreeOwner, NodeId, Option<usize>)>,
 }
 
 impl Ids {
@@ -24,16 +31,49 @@ impl Ids {
         }
         let id = NativeId(self.counter.next_id()?);
         let owner = match key {
-            Key::Node(owner) => (owner, None),
-            Key::TextRun(owner, run) => (owner, Some(run)),
+            Key::Node(tree, node) => (tree, node, None),
+            Key::TextRun(tree, node, run) => (tree, node, Some(run)),
         };
-        let _new_id_had_no_owner = self.owners.insert(id, owner);
-        let _key_had_no_id = self.native.insert(key, id);
+        self.owners.extend([(id, owner)]);
+        self.native.extend([(key, id)]);
         Ok(id)
     }
 
+    pub(super) fn scoped(&mut self, owner: TreeOwner) -> ScopedIds<'_> {
+        ScopedIds { ids: self, owner }
+    }
+
+    pub(super) fn node(&mut self, owner: TreeOwner, id: NodeId) -> Result<NativeId, IdsExhausted> {
+        self.intern(Key::Node(owner, id))
+    }
+
+    pub(super) fn run(
+        &mut self,
+        owner: TreeOwner,
+        node: NodeId,
+        run: usize,
+    ) -> Result<NativeId, IdsExhausted> {
+        self.intern(Key::TextRun(owner, node, run))
+    }
+
+    pub(super) fn owner(&self, id: NativeId) -> Option<(TreeOwner, NodeId, Option<usize>)> {
+        self.owners.get(&id).copied()
+    }
+
+    pub(super) fn retain(&mut self, live: &BTreeSet<NativeId>) {
+        self.native.retain(|_, id| live.contains(id));
+        self.owners.retain(|id, _| live.contains(id));
+    }
+}
+
+pub(super) struct ScopedIds<'a> {
+    ids: &'a mut Ids,
+    owner: TreeOwner,
+}
+
+impl ScopedIds<'_> {
     pub(super) fn node(&mut self, id: NodeId) -> Result<NativeId, IdsExhausted> {
-        self.intern(Key::Node(id))
+        self.ids.node(self.owner, id)
     }
 
     pub(super) fn nodes<'a>(
@@ -44,15 +84,6 @@ impl Ids {
     }
 
     pub(super) fn run(&mut self, owner: NodeId, run: usize) -> Result<NativeId, IdsExhausted> {
-        self.intern(Key::TextRun(owner, run))
-    }
-
-    pub(super) fn owner(&self, id: NativeId) -> Option<(NodeId, Option<usize>)> {
-        self.owners.get(&id).copied()
-    }
-
-    pub(super) fn retain(&mut self, live: &BTreeSet<NativeId>) {
-        self.native.retain(|_, id| live.contains(id));
-        self.owners.retain(|id, _| live.contains(id));
+        self.ids.run(self.owner, owner, run)
     }
 }

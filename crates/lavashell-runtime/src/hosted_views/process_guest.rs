@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_actor::{Closed, Outlet};
+use lavashell_core::accessibility::{AccessibilityTree, ActionOutcome, ActionRequest};
 use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::input_method::{TextCommand, TextSession};
@@ -32,4 +33,12 @@ pub trait ProcessGuest {
     fn text_session(&self) -> Option<TextSession>;
 
     fn apply_text(&self, command: TextCommand);
+
+    fn set_accessibility_active(&self, active: bool);
+
+    fn accessibility_revision(&self) -> Option<u64>;
+
+    fn accessibility_tree(&self) -> Option<AccessibilityTree>;
+
+    fn accessibility_action(&self, request: ActionRequest) -> ActionOutcome;
 }

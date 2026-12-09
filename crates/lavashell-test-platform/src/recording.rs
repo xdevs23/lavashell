@@ -3,7 +3,9 @@ use lavashell_core::frame::FrameTime;
 use lavashell_core::surface::SurfaceId;
 use lavashell_draw::{OutputColorSpace, WorkingImage};
 use lavashell_draw_image::{EncodedImage, ImageFileError, LargestImage};
-use lavashell_platform::{InputRequest, TextInputRequest, WindowControlRequest};
+use lavashell_platform::{
+    AccessibilityRequest, InputRequest, TextInputRequest, WindowControlRequest,
+};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -22,6 +24,7 @@ pub struct RecordedFrames {
     window_requests: Vec<WindowControlRequest>,
     input_requests: Vec<InputRequest>,
     text_input_requests: Vec<TextInputRequest>,
+    accessibility_requests: Vec<AccessibilityRequest>,
 }
 
 #[derive(Clone)]
@@ -59,6 +62,7 @@ impl RecordedFrames {
         window_requests: Vec<WindowControlRequest>,
         input_requests: Vec<InputRequest>,
         text_input_requests: Vec<TextInputRequest>,
+        accessibility_requests: Vec<AccessibilityRequest>,
     ) -> Self {
         Self {
             frames,
@@ -66,6 +70,7 @@ impl RecordedFrames {
             window_requests,
             input_requests,
             text_input_requests,
+            accessibility_requests,
         }
     }
 
@@ -95,6 +100,11 @@ impl RecordedFrames {
     #[must_use]
     pub fn text_input_requests(&self) -> &[TextInputRequest] {
         &self.text_input_requests
+    }
+
+    #[must_use]
+    pub fn accessibility_requests(&self) -> &[AccessibilityRequest] {
+        &self.accessibility_requests
     }
 
     #[must_use]

@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::accessibility_mirror::MirroredAccessibility;
 use super::arrival::Arrival;
 use super::connection::Connection;
+use super::connection::list_intake::ListIntake;
 use super::mirror::{MirrorFrameError, MirroredScene};
 use super::refresh::ScenePacing;
 use super::tickets::InputTickets;
 use super::viewport::guest_viewport;
 use super::{ConnectError, GuestDetached, HostedProcessReport};
 use lavashell_actor::{Closed, Outlet, Receiver, mailbox};
+use lavashell_core::accessibility::{
+    AccessibilityTree, ActionOutcome, ActionRequest, IgnoredBecause,
+};
 use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::input_method::{TextCommand, TextSession};
@@ -15,7 +20,8 @@ use lavashell_core::scene::ChangeSink;
 use lavashell_core::view::{BubbleTicket, Cursor, GraftDelivery};
 use lavashell_error_chain::message_chain;
 use lavashell_hosting_protocol::{
-    ForwardedInput, GuestViewport, HostFacts, HostMessage, SceneRevision, TextInput,
+    AccessibilityControl, AccessibilityHead, AccessibilityRevision, ForwardedInput, GuestViewport,
+    HostFacts, HostMessage, SceneRevision, TextInput,
 };
 use lavashell_runtime::ProcessGuest;
 use std::cell::RefCell;
@@ -46,6 +52,8 @@ struct LinkState {
     arrivals: Receiver<Arrival>,
     tickets: InputTickets,
     scene: MirroredScene,
+    accessibility: MirroredAccessibility,
+    sent_accessibility_active: bool,
     unhandled: Vec<BubbleTicket>,
     cursor: Cursor,
     cursor_shown: bool,
@@ -69,6 +77,8 @@ impl GuestLink {
                 arrivals,
                 tickets: InputTickets::default(),
                 scene: MirroredScene::default(),
+                accessibility: MirroredAccessibility::default(),
+                sent_accessibility_active: false,
                 unhandled: Vec::new(),
                 cursor: Cursor::default(),
                 cursor_shown: true,
@@ -105,6 +115,8 @@ impl GuestLink {
             } = &mut *state;
             unhandled.extend(tickets.take_unsettled());
             state.scene = MirroredScene::default();
+            state.accessibility.clear();
+            state.sent_accessibility_active = false;
             state.cursor = Cursor::default();
             state.text_session = None;
             state.text_session_shown = false;
@@ -170,9 +182,14 @@ impl LinkState {
         Ok(())
     }
 
-    fn take(&mut self, arrival: Arrival) -> Result<Option<SceneRevision>, GuestDetached> {
+    fn take(&mut self, arrival: Arrival) -> Result<Option<ArrivedReport>, GuestDetached> {
         match arrival {
-            Arrival::Scene(scene) => self.scene.apply(scene).map(Some),
+            Arrival::Scene(scene) => self.scene.apply(scene).map(ArrivedReport::Scene).map(Some),
+            Arrival::Accessibility(accessibility) => self
+                .accessibility
+                .apply(accessibility, self.sent_accessibility_active)
+                .map(ArrivedReport::Accessibility)
+                .map(Some),
             Arrival::Verdict(verdict) => {
                 self.unhandled.extend(self.tickets.settle(verdict)?);
                 Ok(None)
@@ -194,6 +211,11 @@ impl LinkState {
             Arrival::Detached(cause) => Err(cause),
         }
     }
+}
+
+enum ArrivedReport {
+    Scene(SceneRevision),
+    Accessibility(AccessibilityRevision),
 }
 
 impl ProcessGuest for GuestLink {
@@ -224,8 +246,13 @@ impl ProcessGuest for GuestLink {
             }
             let taken = self.0.state.borrow_mut().take(arrival);
             match taken {
-                Ok(Some(revision)) => {
+                Ok(Some(ArrivedReport::Scene(revision))) => {
                     (self.0.observer.borrow_mut())(HostedProcessReport::SceneArrived(revision));
+                }
+                Ok(Some(ArrivedReport::Accessibility(revision))) => {
+                    (self.0.observer.borrow_mut())(HostedProcessReport::AccessibilityArrived(
+                        revision,
+                    ));
                 }
                 Ok(None) => {}
                 Err(cause) => self.detach(&cause),
@@ -301,6 +328,58 @@ impl ProcessGuest for GuestLink {
                 session: session.id,
                 command,
             }));
+        }
+    }
+
+    fn set_accessibility_active(&self, active: bool) {
+        let mut state = self.0.state.borrow_mut();
+        if state.sent_accessibility_active == active {
+            return;
+        }
+        state.sent_accessibility_active = active;
+        if !active {
+            state.accessibility.hide();
+        }
+        let (pull, control) = if active {
+            (
+                ListIntake::<AccessibilityHead>::pull_whole_revisions(),
+                AccessibilityControl::Activate,
+            )
+        } else {
+            (
+                ListIntake::<AccessibilityHead>::stop_pulling(),
+                AccessibilityControl::Deactivate,
+            )
+        };
+        state.send(HostMessage::Pull(pull));
+        state.send(HostMessage::Accessibility(control));
+    }
+
+    fn accessibility_revision(&self) -> Option<u64> {
+        let state = self.0.state.borrow();
+        state
+            .sent_accessibility_active
+            .then(|| state.accessibility.revision())
+            .flatten()
+    }
+
+    fn accessibility_tree(&self) -> Option<AccessibilityTree> {
+        let state = self.0.state.borrow();
+        state
+            .sent_accessibility_active
+            .then(|| state.accessibility.tree())
+            .flatten()
+    }
+
+    fn accessibility_action(&self, request: ActionRequest) -> ActionOutcome {
+        let state = self.0.state.borrow();
+        if state.sent_accessibility_active && state.connection.is_some() {
+            state.send(HostMessage::Accessibility(AccessibilityControl::Action(
+                request,
+            )));
+            ActionOutcome::Performed
+        } else {
+            ActionOutcome::Ignored(IgnoredBecause::UnknownTarget)
         }
     }
 }

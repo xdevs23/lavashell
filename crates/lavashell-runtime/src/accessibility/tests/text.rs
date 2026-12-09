@@ -17,7 +17,7 @@ fn exported(
         ..Default::default()
     });
     let mut ids = ids::Ids::default();
-    let tree = Tree::new(mapping::tree(&source, &mut ids, None)?, true);
+    let tree = Tree::new(map_tree(&source, &mut ids, None)?, true);
     Ok((tree, ids))
 }
 
@@ -25,7 +25,7 @@ fn native_field<'a>(
     tree: &'a Tree,
     ids: &mut ids::Ids,
 ) -> Result<accesskit_consumer::NodeRef<'a>, AccessibilityTestError> {
-    let id = ids.node(NodeId(1 << 63))?;
+    let id = host_id(ids, NodeId(1 << 63))?;
     (tree.state())
         .node_by_tree_local_id(id, TreeId::ROOT)
         .ok_or(AccessibilityTestError::MissingNativeNode(id))
@@ -163,7 +163,7 @@ fn empty_editable_text_keeps_a_native_caret_and_empty_line() -> Result<(), Acces
         ..Default::default()
     });
     let mut ids = ids::Ids::default();
-    let native = mapping::tree(&source, &mut ids, None)?;
+    let native = map_tree(&source, &mut ids, None)?;
     let consumer = Tree::new(native, true);
     let field = native_field(&consumer, &mut ids)?;
     assert!(field.supports_text_ranges());
@@ -183,10 +183,10 @@ fn empty_editable_text_keeps_a_native_caret_and_empty_line() -> Result<(), Acces
         .data()
         .text_selection()
         .ok_or(AccessibilityTestError::MissingSelection)?;
-    let action = actions::request(
+    let action = map_action(
         request(
             Action::SetTextSelection,
-            ids.node(NodeId(1 << 63))?,
+            host_id(&mut ids, NodeId(1 << 63))?,
             Some(ActionData::SetTextSelection(selection)),
         ),
         &source,
@@ -194,7 +194,7 @@ fn empty_editable_text_keeps_a_native_caret_and_empty_line() -> Result<(), Acces
     )
     .ok_or(AccessibilityTestError::RefusedAction)?;
     assert_eq!(
-        action.action,
+        action.request.action,
         AccessibilityAction::SetTextSelection(TextSelection {
             anchor: 0,
             focus: 0
@@ -225,7 +225,7 @@ fn native_long_runs_do_not_wrap_word_indices_or_invent_lines() -> Result<(), Acc
         ..Default::default()
     });
     assert_eq!(
-        super::super::text::scalar_position(position, &owner, &ids),
+        super::super::text::scalar_position(position, TreeOwner::Host, &owner, &ids),
         Some(265)
     );
     Ok(())
@@ -281,8 +281,8 @@ fn a_run_with_a_character_beyond_the_range_of_accesskit_coordinates_has_no_chara
         runs: vec![far],
         ..Default::default()
     });
-    let native = mapping::tree(&source, &mut ids::Ids::default(), None)
-        .map_err(AccessibilityTestError::from)?;
+    let native =
+        map_tree(&source, &mut ids::Ids::default(), None).map_err(AccessibilityTestError::from)?;
     let run = &native_node(&native, NativeRole::TextRun)?.1;
     assert_eq!(run.character_positions(), None);
     assert_eq!(run.character_widths(), None);

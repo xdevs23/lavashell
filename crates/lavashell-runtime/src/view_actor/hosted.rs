@@ -23,6 +23,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         records.deliver_to_guests();
         records.provide_fresh_guest_locals();
         let hosted = records.hosted().clone();
+        let accessibility_active = records.is_accessibility_active(id);
         let Some(view) = records.open_view(id) else {
             return Ok(());
         };
@@ -30,6 +31,9 @@ impl<P: RenderedPlatform> ViewActor<P> {
         while let Some((host, guests)) = hosts.pop() {
             for (guest, viewport) in guests {
                 guest.set_host(host);
+                if accessibility_active {
+                    guest.set_accessibility_active(true);
+                }
                 let Some(mut sink) = self.actors.scene.grafted_sink(id, guest.namespace()) else {
                     continue;
                 };

@@ -42,7 +42,7 @@ fn native_password_role_has_no_credential_value_runs_or_selection_actions() -> T
         secret.set_revealed(revealed);
         (frame_into(&mut view, viewport, &mut Metrics, &mut scene)).without_failures()?;
         assert!(!scene.changes().is_empty());
-        let native = mapping::tree(view.accessibility(), &mut ids::Ids::default(), Some("test"))
+        let native = map_tree(view.accessibility(), &mut ids::Ids::default(), Some("test"))
             .map_err(AccessibilityTestError::from)?;
         let field = native_node(&native, NativeRole::PasswordInput)?;
         assert_eq!(native.focus, field.0);

@@ -25,6 +25,7 @@ rustix = { workspace = true, features = ["event"] }
 thiserror.workspace = true
 
 [dev-dependencies]
+accesskit.workspace = true
 lavashell-draw.workspace = true
 lavashell-draw-image.workspace = true
 lavashell-platform.workspace = true

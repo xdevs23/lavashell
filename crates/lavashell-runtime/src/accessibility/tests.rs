@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod grafted;
 mod protected;
 mod surface_accessibility;
 mod text;
@@ -10,6 +11,77 @@ use lavashell_core::accessibility::*;
 use lavashell_core::prelude::{Axis, DpExt, NodeId, Rect};
 use lavashell_platform::tree_difference;
 use std::collections::{BTreeMap, BTreeSet};
+
+fn host_only(host: &AccessibilityTree) -> GraftedAccessibility<'_> {
+    GraftedAccessibility {
+        host,
+        host_grafts: BTreeMap::new(),
+        host_focused_graft: None,
+        guests: BTreeMap::new(),
+    }
+}
+
+fn signature_of(composed: &GraftedAccessibility<'_>) -> PublishedSignature {
+    PublishedSignature {
+        host_revision: composed.host.revision,
+        host_grafts: composed.host_grafts.clone(),
+        host_focused_graft: composed.host_focused_graft,
+        guests: composed
+            .guests
+            .iter()
+            .map(|(&namespace, guest)| {
+                (
+                    namespace,
+                    GuestSignature {
+                        revision: guest.tree.revision,
+                        grafts: guest.grafts.clone(),
+                        focused_graft: guest.focused_graft,
+                    },
+                )
+            })
+            .collect(),
+    }
+}
+
+fn publish_composed(
+    state: &mut SurfaceAccessibility,
+    surface: SurfaceId,
+    composed: &GraftedAccessibility<'_>,
+    republish: Republish,
+) -> Result<Option<AccessibilityRequest>, IdsExhausted> {
+    let signature = signature_of(composed);
+    state.publish_with(
+        surface,
+        signature,
+        || GraftedAccessibility {
+            host: composed.host,
+            host_grafts: composed.host_grafts.clone(),
+            host_focused_graft: composed.host_focused_graft,
+            guests: composed.guests.clone(),
+        },
+        republish,
+    )
+}
+
+fn map_tree(
+    tree: &AccessibilityTree,
+    ids: &mut ids::Ids,
+    root_name: Option<&str>,
+) -> Result<TreeUpdate, IdsExhausted> {
+    mapping::tree(&host_only(tree), ids, root_name)
+}
+
+fn map_action(
+    request: accesskit::ActionRequest,
+    tree: &AccessibilityTree,
+    ids: &ids::Ids,
+) -> Option<TargetedAction> {
+    actions::request(request, &host_only(tree), ids)
+}
+
+fn host_id(ids: &mut ids::Ids, id: NodeId) -> Result<NativeId, IdsExhausted> {
+    ids.node(TreeOwner::Host, id)
+}
 
 fn node(id: u64, role: Role, name: &str) -> AccessibleNode {
     AccessibleNode {
@@ -106,15 +178,15 @@ fn native_ids_do_not_alias_full_width_core_or_virtual_nodes() -> Result<(), Acce
 {
     let tree = tree();
     let mut ids = ids::Ids::default();
-    let native = mapping::tree(&tree, &mut ids, Some("fallback"))?;
+    let native = map_tree(&tree, &mut ids, Some("fallback"))?;
     let all = native
         .nodes
         .iter()
         .map(|(id, _)| *id)
         .collect::<BTreeSet<_>>();
     assert_eq!(all.len(), 4);
-    assert_eq!(native.focus, ids.node(NodeId(1))?);
-    let again = mapping::tree(&tree, &mut ids, Some("fallback"))?;
+    assert_eq!(native.focus, host_id(&mut ids, NodeId(1))?);
+    let again = map_tree(&tree, &mut ids, Some("fallback"))?;
     assert_eq!(native, again);
     Ok(())
 }
@@ -132,8 +204,8 @@ fn scroll_view(
     assert!(tree.nodes.insert(view.id, view).is_none());
     assert!(tree.nodes.insert(item.id, item).is_none());
     let mut ids = ids::Ids::default();
-    let native = mapping::tree(&tree, &mut ids, None)?;
-    let target = ids.node(NodeId(2))?;
+    let native = map_tree(&tree, &mut ids, None)?;
+    let target = host_id(&mut ids, NodeId(2))?;
     let mapped = (native.nodes.into_iter())
         .find_map(|(id, node)| (id == target).then_some(node))
         .ok_or(AccessibilityTestError::MissingNativeNode(target))?;
@@ -148,12 +220,15 @@ fn a_node_that_scrolls_sideways_has_horizontal_scroll_actions() -> Result<(), Ac
     assert!(mapped.supports_action(Action::ScrollRight));
     assert!(!mapped.supports_action(Action::ScrollDown));
     let page = Some(ActionData::ScrollUnit(accesskit::ScrollUnit::Page));
-    let action = actions::request(request(Action::ScrollLeft, target, page), &tree, &ids);
+    let action = map_action(request(Action::ScrollLeft, target, page), &tree, &ids);
     assert_eq!(
-        action.ok_or(AccessibilityTestError::RefusedAction)?.action,
+        action
+            .ok_or(AccessibilityTestError::RefusedAction)?
+            .request
+            .action,
         AccessibilityAction::Scroll(Axis::Horizontal, -100.dp())
     );
-    let refused = actions::request(request(Action::ScrollDown, target, None), &tree, &ids);
+    let refused = map_action(request(Action::ScrollDown, target, None), &tree, &ids);
     assert!(refused.is_none());
     Ok(())
 }
@@ -164,9 +239,12 @@ fn a_node_that_scrolls_up_and_down_has_vertical_scroll_actions()
     let (tree, ids, target, mapped) = scroll_view(Axis::Vertical)?;
     assert!(mapped.supports_action(Action::ScrollDown));
     assert!(!mapped.supports_action(Action::ScrollRight));
-    let action = actions::request(request(Action::ScrollDown, target, None), &tree, &ids);
+    let action = map_action(request(Action::ScrollDown, target, None), &tree, &ids);
     assert_eq!(
-        action.ok_or(AccessibilityTestError::RefusedAction)?.action,
+        action
+            .ok_or(AccessibilityTestError::RefusedAction)?
+            .request
+            .action,
         AccessibilityAction::Scroll(Axis::Vertical, 12.dp())
     );
     Ok(())
@@ -177,19 +255,19 @@ fn removed_nodes_leave_parent_delta_and_stale_actions_are_rejected()
 -> Result<(), AccessibilityTestError> {
     let mut tree = tree();
     let mut ids = ids::Ids::default();
-    let before = mapping::tree(&tree, &mut ids, None)?;
-    let removed = ids.node(NodeId(1))?;
+    let before = map_tree(&tree, &mut ids, None)?;
+    let removed = host_id(&mut ids, NodeId(1))?;
     assert!(tree.nodes.remove(&NodeId(1)).is_some());
     assert_eq!(root_mut(&mut tree)?.children.remove(0), NodeId(1));
     tree.focus = None;
-    let after = mapping::tree(&tree, &mut ids, None)?;
+    let after = map_tree(&tree, &mut ids, None)?;
     let info = (after.tree.as_ref()).ok_or(AccessibilityTestError::MissingTreeInfo)?;
     let native_root = info.root;
     let delta = tree_difference(&after, Some(&before));
     assert_eq!(delta.nodes.len(), 1);
     assert_eq!(delta.nodes[0].0, native_root);
     assert!(!delta.nodes[0].1.children().contains(&removed));
-    assert!(actions::request(request(Action::Click, removed, None), &tree, &ids).is_none());
+    assert!(map_action(request(Action::Click, removed, None), &tree, &ids).is_none());
     assert_eq!(delta.focus, native_root);
     Ok(())
 }
@@ -199,7 +277,7 @@ fn unicode_selection_keeps_scalar_units_and_directed_endpoints()
 -> Result<(), AccessibilityTestError> {
     let tree = tree();
     let mut ids = ids::Ids::default();
-    let native = mapping::tree(&tree, &mut ids, None)?;
+    let native = map_tree(&tree, &mut ids, None)?;
     let field = native_node(&native, NativeRole::TextInput)?;
     let run = native_node(&native, NativeRole::TextRun)?;
     assert_eq!(run.1.character_lengths(), &[1, 4, 2]);
@@ -214,7 +292,7 @@ fn unicode_selection_keeps_scalar_units_and_directed_endpoints()
         ),
         (3, 1)
     );
-    let action = actions::request(
+    let action = map_action(
         request(
             Action::SetTextSelection,
             field.0,
@@ -225,7 +303,7 @@ fn unicode_selection_keeps_scalar_units_and_directed_endpoints()
     )
     .ok_or(AccessibilityTestError::RefusedAction)?;
     assert_eq!(
-        action.action,
+        action.request.action,
         AccessibilityAction::SetTextSelection(TextSelection {
             anchor: 3,
             focus: 1
@@ -255,7 +333,7 @@ fn shaped_selectable_units_convert_combining_and_zwj_text_without_splitting_edit
         ..Default::default()
     }];
     let mut ids = ids::Ids::default();
-    let native = mapping::tree(&tree, &mut ids, None)?;
+    let native = map_tree(&tree, &mut ids, None)?;
     let field = native_node(&native, NativeRole::TextInput)?;
     let run = native_node(&native, NativeRole::TextRun)?;
     assert_eq!(run.1.character_lengths(), &[1, 3, 11, 2]);
@@ -274,7 +352,7 @@ fn shaped_selectable_units_convert_combining_and_zwj_text_without_splitting_edit
         ),
         (4, 2)
     );
-    let action = actions::request(
+    let action = map_action(
         request(
             Action::SetTextSelection,
             field.0,
@@ -285,7 +363,7 @@ fn shaped_selectable_units_convert_combining_and_zwj_text_without_splitting_edit
     )
     .ok_or(AccessibilityTestError::RefusedAction)?;
     assert_eq!(
-        action.action,
+        action.request.action,
         AccessibilityAction::SetTextSelection(TextSelection {
             anchor: 7,
             focus: 3
@@ -310,7 +388,7 @@ fn right_to_left_geometry_uses_resolved_run_direction() -> Result<(), Accessibil
             .into(),
         ..Default::default()
     }];
-    let native = mapping::tree(&tree, &mut ids::Ids::default(), None)?;
+    let native = map_tree(&tree, &mut ids::Ids::default(), None)?;
     let run = native_node(&native, NativeRole::TextRun)?;
     assert_eq!(
         run.1.text_direction(),
@@ -327,12 +405,12 @@ fn right_to_left_geometry_uses_resolved_run_direction() -> Result<(), Accessibil
 fn unadvertised_disabled_and_non_finite_actions_do_nothing() -> Result<(), AccessibilityTestError> {
     let mut tree = tree();
     let mut ids = ids::Ids::default();
-    let native = mapping::tree(&tree, &mut ids, None)?;
-    let button = ids.node(NodeId(1))?;
+    let native = map_tree(&tree, &mut ids, None)?;
+    let button = host_id(&mut ids, NodeId(1))?;
     assert!(native.nodes.iter().any(|(id, _)| *id == button));
-    assert!(actions::request(request(Action::Click, button, None), &tree, &ids).is_some());
+    assert!(map_action(request(Action::Click, button, None), &tree, &ids).is_some());
     assert!(
-        actions::request(
+        map_action(
             request(
                 Action::SetValue,
                 button,
@@ -349,7 +427,7 @@ fn unadvertised_disabled_and_non_finite_actions_do_nothing() -> Result<(), Acces
             .insert(ActionKind::SetValue)
     );
     assert!(
-        actions::request(
+        map_action(
             request(
                 Action::SetValue,
                 button,
@@ -361,7 +439,7 @@ fn unadvertised_disabled_and_non_finite_actions_do_nothing() -> Result<(), Acces
         .is_none()
     );
     node_mut(&mut tree, NodeId(1))?.state.semantics.disabled = true;
-    assert!(actions::request(request(Action::Click, button, None), &tree, &ids).is_none());
+    assert!(map_action(request(Action::Click, button, None), &tree, &ids).is_none());
     Ok(())
 }
 
@@ -371,11 +449,11 @@ fn unchanged_live_regions_produce_no_nodes_in_incremental_update()
     let mut tree = tree();
     node_mut(&mut tree, NodeId(1))?.live = LiveRegion::Assertive;
     let mut ids = ids::Ids::default();
-    let before = mapping::tree(&tree, &mut ids, None)?;
-    let after = mapping::tree(&tree, &mut ids, None)?;
+    let before = map_tree(&tree, &mut ids, None)?;
+    let after = map_tree(&tree, &mut ids, None)?;
     assert_eq!(tree_difference(&after, Some(&before)).nodes, []);
     node_mut(&mut tree, NodeId(1))?.name = Some("Changed".into());
-    let after = mapping::tree(&tree, &mut ids, None)?;
+    let after = map_tree(&tree, &mut ids, None)?;
     let delta = tree_difference(&after, Some(&before));
     assert_eq!(delta.nodes.len(), 1);
     assert_eq!(delta.nodes[0].1.live(), Some(accesskit::Live::Assertive));
@@ -405,9 +483,9 @@ fn transport_maps_relations_checked_ranges_and_virtualized_positions()
         heading: false,
     });
     let mut ids = ids::Ids::default();
-    let native = mapping::tree(&tree, &mut ids, None)?;
+    let native = map_tree(&tree, &mut ids, None)?;
     let nodes: BTreeMap<_, _> = native.nodes.into_iter().collect();
-    let node = &nodes[&ids.node(NodeId(1))?];
+    let node = &nodes[&host_id(&mut ids, NodeId(1))?];
     assert_eq!(node.role(), NativeRole::CheckBox);
     assert_eq!(node.toggled(), Some(accesskit::Toggled::Mixed));
     assert_eq!(node.is_selected(), Some(false));
@@ -415,7 +493,7 @@ fn transport_maps_relations_checked_ranges_and_virtualized_positions()
     assert_eq!(node.max_numeric_value(), Some(100.0));
     assert_eq!(node.numeric_value_step(), Some(5.0));
     assert_eq!(node.position_in_set(), Some(99));
-    assert_eq!(node.labelled_by(), &[ids.node(NodeId(1 << 63))?]);
+    assert_eq!(node.labelled_by(), &[host_id(&mut ids, NodeId(1 << 63))?]);
     Ok(())
 }
 
@@ -439,10 +517,16 @@ fn heading_levels_and_grid_item_positions_use_portable_logical_indices()
         ..CollectionItem::default()
     });
     let mut ids = ids::Ids::default();
-    let native = mapping::tree(&tree, &mut ids, None)?;
+    let native = map_tree(&tree, &mut ids, None)?;
     let nodes: BTreeMap<_, _> = native.nodes.into_iter().collect();
-    assert_eq!(nodes[&ids.node(tree.root)?].size_of_set(), Some(100));
-    assert_eq!(nodes[&ids.node(NodeId(1))?].position_in_set(), Some(98));
-    assert_eq!(nodes[&ids.node(NodeId(1))?].level(), Some(2));
+    assert_eq!(
+        nodes[&host_id(&mut ids, tree.root)?].size_of_set(),
+        Some(100)
+    );
+    assert_eq!(
+        nodes[&host_id(&mut ids, NodeId(1))?].position_in_set(),
+        Some(98)
+    );
+    assert_eq!(nodes[&host_id(&mut ids, NodeId(1))?].level(), Some(2));
     Ok(())
 }

@@ -2128,6 +2128,8 @@
         "name": "lavashell-test-platform",
         "version": "0.1.0",
         "dependencies": [
+          "accesskit",
+          "accesskit_consumer",
           "lavashell-actor",
           "lavashell-build-script",
           "lavashell-core",
@@ -2576,9 +2578,9 @@
       },
       {
         "name": "pin-project-lite",
-        "version": "0.2.17",
+        "version": "0.2.19",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+        "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
       },
       {
         "name": "piper",
@@ -3862,7 +3864,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "2678a850a17047693979c0e45c9e3d2bc56c0f77965b9a6350e1b50b6c1064c5"
+      "registry": "e9df82eab8d12664e1ce9e410626e438dabc57cae4a15f95149a41678c5d0cf1"
     }
   }
 }

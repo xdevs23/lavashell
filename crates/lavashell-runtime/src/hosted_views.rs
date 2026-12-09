@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod accessibility;
 mod process_guest;
 
 pub use process_guest::ProcessGuest;
@@ -198,6 +199,7 @@ impl HostedViews {
                 !(grafting.get(owner)).is_some_and(|grafts| grafts.contains(&guest.namespace))
             });
             if ungrafted {
+                self.deactivate_accessibility_tree(&guest);
                 guest.release();
             }
         }
@@ -405,6 +407,13 @@ impl Hosted {
     fn claim(&self, key: &ViewKey) -> bool {
         let mut owner = self.owner.borrow_mut();
         owner.get_or_insert_with(|| key.clone()) == key
+    }
+
+    pub(crate) fn set_accessibility_active(&self, active: bool) {
+        match &self.guest {
+            Guest::View(view) => view.borrow_mut().set_accessibility_text_geometry(active),
+            Guest::Process(process) => process.set_accessibility_active(active),
+        }
     }
 
     fn release(&self) {

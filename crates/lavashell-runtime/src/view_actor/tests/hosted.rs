@@ -487,6 +487,25 @@ impl crate::ProcessGuest for SharedPacedGuest {
     }
 
     fn apply_text(&self, _command: lavashell_core::input_method::TextCommand) {}
+
+    fn set_accessibility_active(&self, _active: bool) {}
+
+    fn accessibility_revision(&self) -> Option<u64> {
+        None
+    }
+
+    fn accessibility_tree(&self) -> Option<lavashell_core::accessibility::AccessibilityTree> {
+        None
+    }
+
+    fn accessibility_action(
+        &self,
+        _request: lavashell_core::accessibility::ActionRequest,
+    ) -> lavashell_core::accessibility::ActionOutcome {
+        lavashell_core::accessibility::ActionOutcome::Ignored(
+            lavashell_core::accessibility::IgnoredBecause::UnknownTarget,
+        )
+    }
 }
 
 #[test]

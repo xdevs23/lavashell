@@ -6,7 +6,8 @@ mod tests;
 mod text;
 
 use super::component::index_of;
-use super::{HitClip, View};
+use super::paint::graft::grafted_namespace;
+use super::{GraftNode, HitClip, View};
 use crate::accessibility::{AccessibilityTree, Semantics};
 use crate::geometry::{Rect, Scale};
 use crate::reactive::{Phase, Scope};
@@ -19,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(super) struct AccessibilityExport {
     pub tree: AccessibilityTree,
+    pub grafts: BTreeMap<NodeId, GraftNode>,
     pub geometry: BTreeMap<NodeId, SemanticGeometry>,
     pub text_geometry: bool,
     pub scope: Scope,
@@ -165,12 +167,37 @@ impl View {
             relations.error_message.retain(|id| ids.contains(id));
             relations.member_of = relations.member_of.filter(|id| ids.contains(id));
         }
+        let grafts: BTreeMap<NodeId, GraftNode> = self
+            .nodes
+            .iter()
+            .filter(|node| ids.contains(&node.id))
+            .filter_map(|node| {
+                let namespace = grafted_namespace(node)?;
+                let (scale_x, scale_y) = self
+                    .accessibility
+                    .geometry
+                    .get(&node.id)
+                    .map_or((1.0, 1.0), |geometry| (geometry.scale.x, geometry.scale.y));
+                Some((
+                    node.id,
+                    GraftNode {
+                        namespace,
+                        scale_x,
+                        scale_y,
+                    },
+                ))
+            })
+            .collect();
         let focus = self.routing.focus.node().filter(|id| ids.contains(id));
-        if self.accessibility.tree.nodes != nodes || self.accessibility.tree.focus != focus {
+        if self.accessibility.tree.nodes != nodes
+            || self.accessibility.tree.focus != focus
+            || self.accessibility.grafts != grafts
+        {
             self.accessibility.tree.revision += 1;
             self.accessibility.tree.nodes = nodes;
             self.accessibility.tree.focus = focus;
             self.accessibility.tree.root = root;
+            self.accessibility.grafts = grafts;
         }
     }
 }

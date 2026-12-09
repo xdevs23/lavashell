@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod runs;
 
-use super::{ids::Ids, mapping};
+use super::ids::{Ids, ScopedIds, TreeOwner};
+use super::mapping::{self, Placement};
 use crate::single_precision;
 use accesskit::{
     Node, NodeId, Role, TextDirection as NativeDirection, TextPosition, TextSelection,
@@ -14,7 +15,8 @@ use runs::{NativeRun, Unit, prepare};
 pub(super) fn apply(
     source: &AccessibleNode,
     node: &mut Node,
-    ids: &mut Ids,
+    ids: &mut ScopedIds<'_>,
+    placement: Placement,
     nodes: &mut Vec<(NodeId, Node)>,
 ) -> Result<(), IdsExhausted> {
     let Some(text) = &source.text else {
@@ -53,25 +55,31 @@ pub(super) fn apply(
             _ => NativeDirection::LeftToRight,
         };
         native.set_text_direction(direction);
-        let character_bounds = unit_bounds(run);
+        let character_bounds: Vec<Rect> = unit_bounds(run)
+            .into_iter()
+            .map(|rect| placement.translate(rect))
+            .collect();
         if let Some(bounds) = bounds(&character_bounds) {
-            native.set_bounds(mapping::rect(bounds));
-            let positions: Option<Vec<_>> = character_bounds
-                .iter()
-                .map(|character| match direction {
-                    NativeDirection::RightToLeft => {
-                        bounds.x + bounds.width - character.x - character.width
-                    }
-                    _ => character.x - bounds.x,
-                })
-                .map(coordinate)
-                .collect();
-            let widths: Option<Vec<_>> = (character_bounds.iter())
-                .map(|character| coordinate(character.width))
-                .collect();
-            if let (Some(positions), Some(widths)) = (positions, widths) {
-                native.set_character_positions(positions);
-                native.set_character_widths(widths);
+            let clipped = placement.clip_rect(bounds);
+            native.set_bounds(mapping::rect(clipped));
+            if clipped.width > Dp::ZERO && clipped.height > Dp::ZERO {
+                let positions: Option<Vec<_>> = character_bounds
+                    .iter()
+                    .map(|character| match direction {
+                        NativeDirection::RightToLeft => {
+                            bounds.x + bounds.width - character.x - character.width
+                        }
+                        _ => character.x - bounds.x,
+                    })
+                    .map(coordinate)
+                    .collect();
+                let widths: Option<Vec<_>> = (character_bounds.iter())
+                    .map(|character| coordinate(character.width))
+                    .collect();
+                if let (Some(positions), Some(widths)) = (positions, widths) {
+                    native.set_character_positions(positions);
+                    native.set_character_widths(widths);
+                }
             }
         }
         nodes.push((id, native));
@@ -90,7 +98,7 @@ fn position(
     source: &AccessibleNode,
     runs: &[NativeRun],
     offset: usize,
-    ids: &mut Ids,
+    ids: &mut ScopedIds<'_>,
 ) -> Result<Option<TextPosition>, IdsExhausted> {
     let Some((index, run)) = (runs.iter().enumerate().rev())
         .find(|(_, run)| offset >= run.start)
@@ -125,16 +133,20 @@ fn bounds(rects: &[Rect]) -> Option<Rect> {
 
 pub(super) fn scalar_position(
     position: TextPosition,
+    tree_owner: TreeOwner,
     owner: &AccessibleNode,
     ids: &Ids,
 ) -> Option<usize> {
-    let (node, run) = ids.owner(position.node)?;
-    if node != owner.id {
+    let (found_tree, node, run) = ids.owner(position.node)?;
+    if found_tree != tree_owner || node != owner.id {
         return None;
     }
     let run = prepare(owner.text.as_ref()?).get(run?).cloned()?;
     let units = run.units.get(..position.character_index)?;
-    Some(run.start + units.iter().map(|unit| unit.scalars).sum::<usize>())
+    let offset = units
+        .iter()
+        .try_fold(0usize, |total, unit| total.checked_add(unit.scalars))?;
+    run.start.checked_add(offset)
 }
 
 fn unit_bounds(run: &NativeRun) -> Vec<Rect> {

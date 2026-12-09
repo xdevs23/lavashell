@@ -16,6 +16,8 @@ workspace = true
 doctest = false
 
 [dependencies]
+accesskit.workspace = true
+accesskit_consumer.workspace = true
 lavashell-actor.workspace = true
 lavashell-core.workspace = true
 lavashell-draw.workspace = true

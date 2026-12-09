@@ -163,6 +163,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         self.execute_surface_requests()?;
         self.commit_built_states()?;
         self.submit_transfers()?;
+        self.surfaces.records_mut().deliver_to_guests();
         self.accessibility_updates()?;
         let mut actions = self.action_queue.take_batch();
         let order = self.surfaces.composition_order();

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod accessibility_revisions;
 mod error;
 mod scene_revisions;
 mod session;

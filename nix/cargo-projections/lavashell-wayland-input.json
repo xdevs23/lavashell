@@ -321,9 +321,9 @@
       },
       {
         "name": "pin-project-lite",
-        "version": "0.2.17",
+        "version": "0.2.19",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+        "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
       },
       {
         "name": "pkg-config",
@@ -728,7 +728,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "e817b14c036849329d1003ad5bef10172933ff007074c19ab80bbeb31bbdf11a"
+      "registry": "a9b64379211c2c0590b2516b8bdf5b79edcb68979caf903b5aa5d5a41400064b"
     }
   }
 }

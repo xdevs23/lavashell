@@ -98,7 +98,7 @@ fn split(run: &AccessibleTextRun, fallback_words: Option<&[usize]>) -> Vec<Nativ
             .collect(),
     };
     let native = |start: usize, end: usize, units: &[Unit], word_starts: Vec<u8>| NativeRun {
-        start: run.start + start,
+        start: run.start.saturating_add(start),
         text: run.text[bytes[start]..bytes[end]].into(),
         line: run.line,
         direction: run.direction,
@@ -140,7 +140,13 @@ fn units(run: &AccessibleTextRun) -> Vec<Unit> {
 }
 
 fn selectable_units(lengths: &[usize], sizes: &[usize]) -> Option<Vec<Unit>> {
-    if lengths.is_empty() || lengths.contains(&0) || lengths.iter().sum::<usize>() != sizes.len() {
+    if lengths.is_empty()
+        || lengths.contains(&0)
+        || lengths
+            .iter()
+            .try_fold(0usize, |total, &scalars| total.checked_add(scalars))
+            != Some(sizes.len())
+    {
         return None;
     }
     let mut offset = 0;

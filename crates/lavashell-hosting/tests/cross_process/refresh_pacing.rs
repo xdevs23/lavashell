@@ -51,7 +51,9 @@ fn connect_host(socket: UnixStream) -> Result<(App, lavashell_test_platform::App
     let mut app = App::new().facts(lavashell_test_fixtures::facts());
     let process =
         HostedProcess::connect(&app.hosted_views(), socket, move |report| match report {
-            HostedProcessReport::SceneArrived(_) => waking.wake(),
+            HostedProcessReport::SceneArrived(_) | HostedProcessReport::AccessibilityArrived(_) => {
+                waking.wake();
+            }
             HostedProcessReport::Detached(_) => waking.end(),
         })?;
     let window = Window::new("pacing", APP_ID).size(HOST_SIZE.width, HOST_SIZE.height);
@@ -225,7 +227,8 @@ fn run_fixed_interval_guest() -> TestResult {
                 ..
             })
             | HostMessage::Surface(_)
-            | HostMessage::Released(_) => {}
+            | HostMessage::Released(_)
+            | HostMessage::Accessibility(_) => {}
         }
     }
     assert_eq!(dues.len(), 3);
@@ -308,7 +311,8 @@ fn variable_refresh_reports_presentation_without_sending_frame_due_nudges() -> T
                     ..
                 })
                 | HostMessage::Surface(_)
-                | HostMessage::Released(_) => {}
+                | HostMessage::Released(_)
+                | HostMessage::Accessibility(_) => {}
             }
         }
         assert!(saw_presented);

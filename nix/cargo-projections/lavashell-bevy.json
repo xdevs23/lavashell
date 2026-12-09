@@ -3122,9 +3122,9 @@
       },
       {
         "name": "pin-project-lite",
-        "version": "0.2.17",
+        "version": "0.2.19",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+        "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
       },
       {
         "name": "piper",
@@ -4758,7 +4758,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "engine": "7e6ace1309f77953591f20af54a7ce24fe4592ff9bfc69d8ebb0272e41c18a97"
+      "engine": "dd1b26cbfb82a0ea4d1522d611251dcde5db903590574903a50e70d06b5b3669"
     }
   },
   "engineLock": {
@@ -6934,9 +6934,9 @@
       },
       {
         "name": "pin-project-lite",
-        "version": "0.2.17",
+        "version": "0.2.19",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+        "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
       },
       {
         "name": "piper",

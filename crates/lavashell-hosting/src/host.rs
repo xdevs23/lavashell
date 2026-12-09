@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod accessibility_mirror;
 mod arrival;
 mod broken_box;
 mod connect_error;
@@ -11,13 +12,13 @@ mod tickets;
 mod viewport;
 
 pub use connect_error::ConnectError;
-pub use detached::GuestDetached;
+pub use detached::{GuestDetached, MalformedAccessibility};
 
 use crate::host_facts::facts_at_graft;
 use broken_box::compose_broken_box;
 use lavashell_core::geometry::Size;
 use lavashell_core::ui::{Modifier, Ui};
-use lavashell_hosting_protocol::SceneRevision;
+use lavashell_hosting_protocol::{AccessibilityRevision, SceneRevision};
 use lavashell_runtime::{HostedView, HostedViews};
 use link::{Attachment, GuestLink};
 use std::os::unix::net::UnixStream;
@@ -30,6 +31,7 @@ pub struct HostedProcess {
 #[derive(Clone, Copy, Debug)]
 pub enum HostedProcessReport<'a> {
     SceneArrived(SceneRevision),
+    AccessibilityArrived(AccessibilityRevision),
     Detached(&'a GuestDetached),
 }
 

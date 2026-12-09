@@ -54,6 +54,10 @@ pub enum Error {
         "the expected frame never appeared before the app stopped waking the script at {time:?}"
     )]
     ConditionNotShown { time: Duration },
+    #[error("no accessibility tree was published for window {app_id}")]
+    NoAccessibilityTree { app_id: String },
+    #[error("the accessibility action builder returned no action for window {app_id}")]
+    NoAccessibilityAction { app_id: String },
     #[error("an action of the script failed")]
     Perform(#[source] std::io::Error),
     #[error("cannot decode the frame shown by surface {} to check what it shows", surface.get())]
@@ -85,6 +89,8 @@ impl NamesNextStep for Error {
             | Self::ReadRenderCpuClock { .. }
             | Self::AppWakesGone(_)
             | Self::ConditionNotShown { .. }
+            | Self::NoAccessibilityTree { .. }
+            | Self::NoAccessibilityAction { .. }
             | Self::Perform(_)
             | Self::DecodeFrame { .. }
             | Self::EncodeFrame { .. } => NextStep::ReportTheFailure,

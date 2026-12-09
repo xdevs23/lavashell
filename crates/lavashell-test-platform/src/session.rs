@@ -2,18 +2,19 @@
 use crate::capture::CaptureMode;
 use crate::clock::VirtualClock;
 use crate::screen::Screen;
-use crate::script::ShownCheck;
-use crate::script::Step;
+use crate::script::{AccessibilityActionBuilder, AccessibilityCheck, ShownCheck, Step};
 use crate::windows::{WindowRecording, Windows};
 use crate::{AppWakes, Error, FrameCapture, FrameInterval, RecordedFrames, is_at_rest};
 use lavashell_actor::{Clock, mailbox};
 use lavashell_core::frame::PresentationFlags;
+use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::Density;
 use lavashell_platform::{
-    DeviceEvent, HeadlessRendererBackend, InputRequest, PlatformEvent, PlatformLinks,
-    PlatformRequest, Role, SurfaceEvent, SurfaceRequest, TextInputRequest, TimingEvent,
+    AccessibilityEvent, AccessibilityRequest, DeviceEvent, HeadlessRendererBackend, InputRequest,
+    PlatformEvent, PlatformLinks, PlatformRequest, Role, SurfaceEvent, SurfaceRequest,
+    TextInputRequest, TimingEvent,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 mod paced;
@@ -25,6 +26,8 @@ pub(crate) struct Session<B: HeadlessRendererBackend> {
     windows: Windows<B>,
     input_requests: Vec<InputRequest>,
     text_input_requests: Vec<TextInputRequest>,
+    accessibility_requests: Vec<AccessibilityRequest>,
+    accessibility_trees: BTreeMap<SurfaceId, accesskit::TreeUpdate>,
 }
 
 enum ShownMatch {
@@ -57,6 +60,8 @@ impl<B: HeadlessRendererBackend> Session<B> {
             windows: Windows::new(density, shown_by_controls),
             input_requests: Vec::new(),
             text_input_requests: Vec::new(),
+            accessibility_requests: Vec::new(),
+            accessibility_trees: BTreeMap::new(),
         }
     }
 
@@ -68,6 +73,7 @@ impl<B: HeadlessRendererBackend> Session<B> {
             requests,
             self.input_requests,
             self.text_input_requests,
+            self.accessibility_requests,
         )
     }
 
@@ -104,6 +110,22 @@ impl<B: HeadlessRendererBackend> Session<B> {
                 let surface = Some(session.windows.find(&app_id)?);
                 Ok(DeviceEvent::KeyboardFocus { keyboard, surface }.into())
             }),
+            Step::ActivateAccessibility { app_id } => self.report_settled(|session| {
+                let surface = session.windows.find(&app_id)?;
+                Ok(AccessibilityEvent::Activate(surface).into())
+            }),
+            Step::DeactivateAccessibility { app_id } => self.report_settled(|session| {
+                let surface = session.windows.find(&app_id)?;
+                Ok(AccessibilityEvent::Deactivate(surface).into())
+            }),
+            Step::WaitForAccessibility {
+                app_id,
+                wakes,
+                check,
+            } => self.wait_for_accessibility(&app_id, &wakes, &check),
+            Step::AccessibilityAction { app_id, build } => {
+                self.accessibility_action(&app_id, build)
+            }
             Step::PlayUntil(time) => self.play_until(time).map(drop),
             Step::RecordUntilRest(every) => self.record_until_rest(every),
             Step::RecordPaced(links) => self.record_paced(&links),
@@ -242,6 +264,60 @@ impl<B: HeadlessRendererBackend> Session<B> {
         }
     }
 
+    fn wait_for_accessibility(
+        &mut self,
+        app_id: &str,
+        wakes: &AppWakes,
+        check: &AccessibilityCheck,
+    ) -> Result<(), Stop> {
+        loop {
+            self.settle()?;
+            let surface = self.windows.find(app_id)?;
+            if self
+                .accessibility_trees
+                .get(&surface)
+                .is_some_and(check.as_ref())
+            {
+                return Ok(());
+            }
+            if wakes.wait()? == crate::wakes::WakeProgress::Ended {
+                self.settle()?;
+                if self
+                    .accessibility_trees
+                    .get(&surface)
+                    .is_some_and(check.as_ref())
+                {
+                    return Ok(());
+                }
+                Err(Error::ConditionNotShown {
+                    time: self.clock.now(),
+                })?;
+            }
+        }
+    }
+
+    fn accessibility_action(
+        &mut self,
+        app_id: &str,
+        build: AccessibilityActionBuilder,
+    ) -> Result<(), Stop> {
+        self.settle()?;
+        let surface = self.windows.find(app_id)?;
+        let tree =
+            self.accessibility_trees
+                .get(&surface)
+                .ok_or_else(|| Error::NoAccessibilityTree {
+                    app_id: app_id.to_owned(),
+                })?;
+        let action = build(tree).ok_or_else(|| Error::NoAccessibilityAction {
+            app_id: app_id.to_owned(),
+        })?;
+        self.links
+            .reports
+            .report(AccessibilityEvent::Action(surface, action));
+        self.settle()
+    }
+
     fn expect_run_end(&mut self) -> Result<(), Stop> {
         self.settle()?;
         Err(Error::RunNotEnded {
@@ -283,6 +359,14 @@ impl<B: HeadlessRendererBackend> Session<B> {
             PlatformRequest::Surface(SurfaceRequest::Release(_)) => {}
             PlatformRequest::Input(request) => self.input_requests.push(request),
             PlatformRequest::TextInput(request) => self.text_input_requests.push(request),
+            PlatformRequest::Accessibility(request) => {
+                if let AccessibilityRequest::Publish { surface, tree } = &request {
+                    drop(accesskit_consumer::Tree::new((**tree).clone(), true));
+                    self.accessibility_trees
+                        .extend([(*surface, (**tree).clone())]);
+                }
+                self.accessibility_requests.push(request);
+            }
             request => return Err(Error::Unsupported(Box::new(request))),
         }
         Ok(())

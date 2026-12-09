@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{ids::Ids, text};
+use super::ids::Ids;
+use super::{GraftedAccessibility, TargetedAction, text};
 use accesskit::{Action, ActionData, TreeId};
 use lavashell_core::accessibility::{
     AccessibilityAction as Portable, AccessibilityTree, AccessibleNode, AccessibleValue,
@@ -9,16 +10,17 @@ use lavashell_core::prelude::Axis;
 
 pub(super) fn request(
     request: accesskit::ActionRequest,
-    tree: &AccessibilityTree,
+    composed: &GraftedAccessibility<'_>,
     ids: &Ids,
-) -> Option<ActionRequest> {
+) -> Option<TargetedAction> {
     if request.target_tree != TreeId::ROOT {
         return None;
     }
-    let (target, run) = ids.owner(request.target_node)?;
+    let (owner, target, run) = ids.owner(request.target_node)?;
     if run.is_some() {
         return None;
     }
+    let tree = composed.tree(owner)?;
     let node = tree.nodes.get(&target)?;
     let action = match request.action {
         Action::Click => Portable::Activate,
@@ -65,8 +67,8 @@ pub(super) fn request(
         },
         Action::SetTextSelection => match request.data? {
             ActionData::SetTextSelection(selection) => Portable::SetTextSelection(TextSelection {
-                anchor: text::scalar_position(selection.anchor, node, ids)?,
-                focus: text::scalar_position(selection.focus, node, ids)?,
+                anchor: text::scalar_position(selection.anchor, owner, node, ids)?,
+                focus: text::scalar_position(selection.focus, owner, node, ids)?,
             }),
             _ => return None,
         },
@@ -75,7 +77,10 @@ pub(super) fn request(
     if node.state.semantics.disabled || !node.actions.contains(&action.kind()) {
         return None;
     }
-    Some(ActionRequest { target, action })
+    Some(TargetedAction {
+        owner,
+        request: ActionRequest { target, action },
+    })
 }
 
 #[derive(Clone, Copy)]

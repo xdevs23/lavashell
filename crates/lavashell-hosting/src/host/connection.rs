@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod handshake;
-mod scene_intake;
+pub(super) mod list_intake;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -111,7 +111,7 @@ impl Served {
             }
             if ready.socket.readable() {
                 handshake = match handshake.read()? {
-                    HandshakeProgress::Waiting(waiting) => waiting,
+                    HandshakeProgress::Waiting(waiting) => *waiting,
                     HandshakeProgress::Done(session) => break session,
                 };
             }

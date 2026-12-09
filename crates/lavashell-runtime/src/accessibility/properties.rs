@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{ids::Ids, mapping};
+use super::ids::ScopedIds;
+use super::mapping::{self, Placement};
 use accesskit::{Invalid, Live, Node, Toggled};
 use lavashell_core::accessibility::{AccessibleNode, AccessibleValue, Checked, LiveRegion, Role};
 use lavashell_ids::IdsExhausted;
@@ -7,7 +8,8 @@ use lavashell_ids::IdsExhausted;
 pub(super) fn apply(
     source: &AccessibleNode,
     node: &mut Node,
-    ids: &mut Ids,
+    ids: &mut ScopedIds<'_>,
+    placement: Placement,
 ) -> Result<(), IdsExhausted> {
     if let Some(name) = &source.name {
         node.set_label(name.clone());
@@ -27,7 +29,7 @@ pub(super) fn apply(
         _ => {}
     }
     node.set_bounds(mapping::rect(
-        source.visible_bounds.unwrap_or(source.bounds),
+        placement.bounds(source.visible_bounds.unwrap_or(source.bounds)),
     ));
     let state = &source.state.semantics;
     if state.disabled {
@@ -82,7 +84,11 @@ pub(super) fn apply(
     Ok(())
 }
 
-fn relations(source: &AccessibleNode, node: &mut Node, ids: &mut Ids) -> Result<(), IdsExhausted> {
+fn relations(
+    source: &AccessibleNode,
+    node: &mut Node,
+    ids: &mut ScopedIds<'_>,
+) -> Result<(), IdsExhausted> {
     let relations = &source.relations;
     node.set_labelled_by(ids.nodes(&relations.labelled_by)?);
     node.set_described_by(ids.nodes(&relations.described_by)?);

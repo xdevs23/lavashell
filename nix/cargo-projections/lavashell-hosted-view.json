@@ -1850,6 +1850,7 @@
         "name": "lavashell-hosting",
         "version": "0.1.0",
         "dependencies": [
+          "accesskit",
           "lavashell-actor",
           "lavashell-core",
           "lavashell-draw",
@@ -2200,6 +2201,8 @@
         "name": "lavashell-test-platform",
         "version": "0.1.0",
         "dependencies": [
+          "accesskit",
+          "accesskit_consumer",
           "lavashell-actor",
           "lavashell-build-script",
           "lavashell-core",
@@ -2648,9 +2651,9 @@
       },
       {
         "name": "pin-project-lite",
-        "version": "0.2.17",
+        "version": "0.2.19",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+        "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
       },
       {
         "name": "piper",
@@ -3934,12 +3937,21 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "engine": "5f4b621e9e18869d46ce96d657e80eb63b3e2174c38ac0cf2b0587778e884b7a"
+      "engine": "dfa4e82e2e720a22d91300efd40bc22fe26b63991f66e04a7df84e9cb6840f50"
     }
   },
   "engineLock": {
     "version": 4,
     "package": [
+      {
+        "name": "accesskit",
+        "version": "0.25.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "ad442f58ee04714aaa0ba0a2768c1ea1935b29507bb22ddece8cbbc76db02932",
+        "dependencies": [
+          "uuid"
+        ]
+      },
       {
         "name": "anstream",
         "version": "1.0.0",
@@ -4004,6 +4016,18 @@
         "version": "2.13.2",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+      },
+      {
+        "name": "bumpalo",
+        "version": "3.20.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
+      },
+      {
+        "name": "cfg-if",
+        "version": "1.0.5",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
       },
       {
         "name": "clap",
@@ -4094,6 +4118,30 @@
         ]
       },
       {
+        "name": "futures-core",
+        "version": "0.3.34",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
+      },
+      {
+        "name": "futures-task",
+        "version": "0.3.34",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
+      },
+      {
+        "name": "futures-util",
+        "version": "0.3.34",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc",
+        "dependencies": [
+          "futures-core",
+          "futures-task",
+          "pin-project-lite",
+          "slab"
+        ]
+      },
+      {
         "name": "heck",
         "version": "0.5.0",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4106,12 +4154,25 @@
         "checksum": "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
       },
       {
+        "name": "js-sys",
+        "version": "0.3.106",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "7883d941dae510fb2d978fc3fe018c71c9e2892fd38854de3e8b92c2e5ad9cc5",
+        "dependencies": [
+          "cfg-if",
+          "futures-util",
+          "wasm-bindgen"
+        ]
+      },
+      {
         "name": "lavashell-build-run-activations",
         "version": "0.0.0",
         "dependencies": [
+          "accesskit",
           "rustix",
           "serde_core",
-          "syn"
+          "syn",
+          "uuid"
         ]
       },
       {
@@ -4128,6 +4189,7 @@
         "name": "lavashell-hosting",
         "version": "0.0.0",
         "dependencies": [
+          "accesskit",
           "lavashell-hosting-protocol",
           "log",
           "rustix",
@@ -4162,7 +4224,8 @@
         "dependencies": [
           "rustix",
           "serde_core",
-          "syn"
+          "syn",
+          "uuid"
         ]
       },
       {
@@ -4184,10 +4247,22 @@
         "checksum": "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
       },
       {
+        "name": "once_cell",
+        "version": "1.21.4",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+      },
+      {
         "name": "once_cell_polyfill",
         "version": "1.70.2",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
         "checksum": "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
+      },
+      {
+        "name": "pin-project-lite",
+        "version": "0.2.19",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
       },
       {
         "name": "postcard",
@@ -4233,6 +4308,12 @@
         ]
       },
       {
+        "name": "rustversion",
+        "version": "1.0.23",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+      },
+      {
         "name": "serde",
         "version": "1.0.229",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4261,6 +4342,12 @@
           "quote",
           "syn"
         ]
+      },
+      {
+        "name": "slab",
+        "version": "0.4.12",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
       },
       {
         "name": "strsim",
@@ -4312,6 +4399,62 @@
         "checksum": "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
       },
       {
+        "name": "uuid",
+        "version": "1.26.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "2ef6dac1e96601b4fb3acccccff2139741fcb757cb9a36089bf5be91cfb285ce",
+        "dependencies": [
+          "js-sys",
+          "serde_core",
+          "wasm-bindgen"
+        ]
+      },
+      {
+        "name": "wasm-bindgen",
+        "version": "0.2.129",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "9bb54f33acc68fd454578d9820b0bde1a1a3d17aa17bb7b6595806d02886d409",
+        "dependencies": [
+          "cfg-if",
+          "once_cell",
+          "rustversion",
+          "wasm-bindgen-macro",
+          "wasm-bindgen-shared"
+        ]
+      },
+      {
+        "name": "wasm-bindgen-macro",
+        "version": "0.2.129",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "2e29d0c35b16e224a7eeb5cd2d25e3e1968fbd65604117b44d3b789d00ee8535",
+        "dependencies": [
+          "quote",
+          "wasm-bindgen-macro-support"
+        ]
+      },
+      {
+        "name": "wasm-bindgen-macro-support",
+        "version": "0.2.129",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "6f501a8bc3719dba86ef8ae4728879c08001bea749eb1333ac5b91e040e2a6b7",
+        "dependencies": [
+          "bumpalo",
+          "proc-macro2",
+          "quote",
+          "syn",
+          "wasm-bindgen-shared"
+        ]
+      },
+      {
+        "name": "wasm-bindgen-shared",
+        "version": "0.2.129",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "23f0c9c52aa7cd7d77769a4cfe2a9adb1b331f489a41d912ce14513d5ab995c6",
+        "dependencies": [
+          "unicode-ident"
+        ]
+      },
+      {
         "name": "windows-link",
         "version": "0.2.1",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4331,6 +4474,12 @@
   "features": {
     "build": {
       "dependencies": {
+        "accesskit-0_25_1": {
+          "package": "accesskit",
+          "version": "=0.25.1",
+          "default-features": false,
+          "features": []
+        },
         "rustix-1_1_6": {
           "package": "rustix",
           "version": "=1.1.6",
@@ -4356,6 +4505,16 @@
             "alloc",
             "default",
             "result",
+            "std"
+          ]
+        },
+        "uuid-1_26_1": {
+          "package": "uuid",
+          "version": "=1.26.1",
+          "default-features": false,
+          "features": [
+            "default",
+            "serde",
             "std"
           ]
         }
@@ -4408,6 +4567,16 @@
             "alloc",
             "default",
             "result",
+            "std"
+          ]
+        },
+        "uuid-1_26_1": {
+          "package": "uuid",
+          "version": "=1.26.1",
+          "default-features": false,
+          "features": [
+            "default",
+            "serde",
             "std"
           ]
         }

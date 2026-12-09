@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::view::FrameError;
 use lavashell_hosting_protocol::{
-    BaseNotFinished, FrameReadError, HandshakeError, MessageReadError, SceneRevision,
-    SocketReadError, SocketSendError, SocketWriteError,
+    AccessibilityRevision, BaseNotFinished, FrameReadError, HandshakeError, MessageReadError,
+    SceneRevision, SocketReadError, SocketSendError, SocketWriteError,
 };
 use lavashell_ids::IdsExhausted;
 use std::convert::Infallible;
@@ -37,6 +37,10 @@ pub enum GuestError {
     FrameSequences(#[source] IdsExhausted),
     #[error("a scene revision does not build on the revision the host received last")]
     SceneBase(#[source] BaseNotFinished<SceneRevision>),
+    #[error("every accessibility revision number is used")]
+    AccessibilityRevisions(#[source] IdsExhausted),
+    #[error("an accessibility revision does not build on the revision the host received last")]
+    AccessibilityBase(#[source] BaseNotFinished<AccessibilityRevision>),
 }
 
 impl GuestError {

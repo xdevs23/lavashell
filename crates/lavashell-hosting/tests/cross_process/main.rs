@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+mod accessibility;
 mod capabilities;
 mod captured_log;
 mod detached_guest;
@@ -48,11 +49,20 @@ enum TestError {
         lavashell_hosting_protocol::BaseNotFinished<lavashell_hosting_protocol::SceneRevision>,
     ),
     #[error(transparent)]
+    AccessibilityBase(
+        #[from]
+        lavashell_hosting_protocol::BaseNotFinished<
+            lavashell_hosting_protocol::AccessibilityRevision,
+        >,
+    ),
+    #[error(transparent)]
     Image(#[from] lavashell_draw_image::ImageFileError),
     #[error(transparent)]
     Surfaces(#[from] lavashell_ids::IdsExhausted),
     #[error("the script did not record a frame of the host window")]
     NoFrame,
+    #[error("the script did not record the expected accessibility tree or node")]
+    NoAccessibilityTree,
     #[error("the host sent a FrameDue nudge while the guest was in Variable refresh")]
     UnexpectedFrameDue,
     #[error("the recorded frame has no pixel at {x}, {y}")]

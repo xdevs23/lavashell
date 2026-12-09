@@ -188,7 +188,7 @@ impl View {
             .find_map(|parent| Some((parent, self.nodes[parent].scroll_axis()?)))
     }
 
-    fn accessibility_reveal(&mut self, index: usize) {
+    pub(in crate::view) fn accessibility_reveal(&mut self, index: usize) {
         let mut target = self.layout[index].rect;
         let mut current = index;
         while let Some((parent, axis)) = self.scroll_ancestor(current) {

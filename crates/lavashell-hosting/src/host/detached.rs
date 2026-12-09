@@ -1,10 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::scene::tree::{ApplyError, RebuildError};
+use lavashell_core::ui::NodeId;
 use lavashell_hosting_protocol::{
     HandshakeError, InputSequence, SocketReadError, SocketWriteError, SurfaceId,
 };
 use lavashell_ids::IdsExhausted;
 use std::io;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum MalformedAccessibility {
+    #[error("the accessibility tree root node {} is missing", .0.0)]
+    MissingRoot(NodeId),
+    #[error("accessibility node {} lists missing child {}", parent.0, child.0)]
+    DanglingChild { parent: NodeId, child: NodeId },
+    #[error("accessibility node {} lists child {} more than once or in a cycle", parent.0, child.0)]
+    DuplicateChild { parent: NodeId, child: NodeId },
+    #[error("accessibility node {} is unreachable from the root", .0.0)]
+    OrphanedNode(NodeId),
+    #[error("accessibility node {} references missing target node {}", node.0, target.0)]
+    DanglingRelation { node: NodeId, target: NodeId },
+    #[error("accessibility node {} has invalid text run lengths", node.0)]
+    InvalidTextRun { node: NodeId },
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum GuestDetached {
@@ -26,6 +43,10 @@ pub enum GuestDetached {
     UnknownSurface(SurfaceId),
     #[error("the guest sent a scene frame outside an open revision")]
     UnexpectedSceneFrame,
+    #[error("the guest sent an accessibility frame outside an open revision")]
+    UnexpectedAccessibilityFrame,
+    #[error("the guest sent a malformed accessibility tree")]
+    InvalidAccessibility(#[source] MalformedAccessibility),
     #[error("the guest sent a verdict on input {0:?}, which is not awaiting one")]
     UnsentInput(InputSequence),
     #[error("every input sequence number is used")]

@@ -15,6 +15,7 @@ use reply::ToHost;
 pub(super) use reply::{FromWindow, Reply};
 
 use super::component::index_of;
+use super::focus::FocusSource;
 use super::paint::graft::grafted_namespace;
 use super::pointers::PointerSample;
 use super::{InputEvent, TouchSample, View, ViewKey};
@@ -24,6 +25,13 @@ use crate::scene::tree::NamespaceId;
 use crate::ui::{NodeId, NodeKind, PointerPhase};
 use std::collections::BTreeMap;
 use std::rc::Rc;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GraftNode {
+    pub namespace: NamespaceId,
+    pub scale_x: f64,
+    pub scale_y: f64,
+}
 
 pub trait GraftInput {
     fn forward(&self, event: InputEvent);
@@ -134,6 +142,47 @@ impl View {
 
     pub fn grafts(&self) -> impl Iterator<Item = NamespaceId> + '_ {
         self.painting.graft_showing.namespaces()
+    }
+
+    #[must_use]
+    pub fn graft_nodes(&self) -> &BTreeMap<NodeId, GraftNode> {
+        &self.accessibility.grafts
+    }
+
+    pub fn grafted_namespaces(&self) -> impl Iterator<Item = NamespaceId> + '_ {
+        self.nodes.iter().filter_map(grafted_namespace)
+    }
+
+    pub fn focus_graft(&mut self, namespace: NamespaceId) -> bool {
+        let Some(index) = self
+            .nodes
+            .iter()
+            .position(|node| grafted_namespace(node) == Some(namespace))
+        else {
+            return false;
+        };
+        let id = self.nodes[index].id;
+        self.accessibility_reveal(index);
+        self.move_focus_with_source(id, FocusSource::Assistive);
+        self.redraw = true;
+        self.finish_input();
+        self.refresh_accessibility();
+        true
+    }
+
+    pub fn reveal_graft(&mut self, namespace: NamespaceId) -> bool {
+        let Some(index) = self
+            .nodes
+            .iter()
+            .position(|node| grafted_namespace(node) == Some(namespace))
+        else {
+            return false;
+        };
+        self.accessibility_reveal(index);
+        self.redraw = true;
+        self.finish_input();
+        self.refresh_accessibility();
+        true
     }
 
     #[must_use]

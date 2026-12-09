@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::GuestError;
+use super::accessibility_revisions::AccessibilityRevisions;
 use super::scene_revisions::SceneRevisions;
 use crate::RefreshConfig;
 use crate::host_facts::provide_host_facts;
 use crate::socket_poll::{SocketReadiness, poll_through_interrupts, socket_interest};
 use lavashell_actor::{Clock, MonotonicClock};
+use lavashell_core::accessibility::ActionOutcome;
 use lavashell_core::frame::FrameTime;
 use lavashell_core::geometry::Viewport;
 use lavashell_core::input_method::TextSession;
@@ -13,10 +15,10 @@ use lavashell_core::view::{Cursor, ShownCursor, TextMeasurer, View, frame_into_a
 use lavashell_error_chain::message_chain;
 use lavashell_hosting_protocol as protocol;
 use lavashell_hosting_protocol::{
-    AttachedInput, AttachedOutput, ForwardedInput, FrameDue, FrameReader, FrameWriter, GuestHello,
-    GuestList, GuestMessage, GuestToHost, HelloReader, HostMessage, HostToGuest, InputVerdict,
-    ListPull, NonZeroDuration, Presented, RefreshSetting, RefreshTarget, SendProgress,
-    SocketReader, SocketWriter, TextInput,
+    AccessibilityControl, AttachedInput, AttachedOutput, ForwardedInput, FrameDue, FrameReader,
+    FrameWriter, GuestHello, GuestList, GuestMessage, GuestToHost, HelloReader, HostMessage,
+    HostToGuest, InputVerdict, ListPull, NonZeroDuration, Presented, RefreshSetting, RefreshTarget,
+    SendProgress, SocketReader, SocketWriter, TextInput,
 };
 use lavashell_ids::IdCounter;
 use rustix::event::{PollFd, Timespec};
@@ -33,6 +35,7 @@ pub(super) struct GuestSession<M> {
     viewport: Option<Viewport>,
     unframed_viewport: bool,
     scene: SceneRevisions,
+    accessibility: AccessibilityRevisions,
     sent_cursor: Cursor,
     sent_text_session: Option<TextSession>,
     refresh: State<RefreshConfig>,
@@ -80,6 +83,7 @@ impl<M: TextMeasurer> GuestSession<M> {
             viewport: None,
             unframed_viewport: false,
             scene: SceneRevisions::new(),
+            accessibility: AccessibilityRevisions::new(),
             sent_cursor: Cursor::default(),
             sent_text_session: None,
             refresh,
@@ -140,9 +144,14 @@ impl<M: TextMeasurer> GuestSession<M> {
                     }
                 }
             }
-            self.sending = (self.scene)
+            let scene_sending = (self.scene)
                 .write_to(&mut self.writer)
                 .map_err(GuestError::Write)?;
+            let accessibility_sending = self.flush_accessibility()?;
+            self.sending = match (scene_sending, accessibility_sending) {
+                (SendProgress::AllSent, SendProgress::AllSent) => SendProgress::AllSent,
+                _ => SendProgress::WaitsForWritable,
+            };
             let ready = self.wait()?;
             if ready.readable() && self.read()? == Flow::HostClosed {
                 return Ok(());
@@ -243,6 +252,24 @@ impl<M: TextMeasurer> GuestSession<M> {
         Ok(SocketReadiness::of(socket))
     }
 
+    fn flush_accessibility(&mut self) -> Result<SendProgress, GuestError> {
+        if self
+            .accessibility
+            .write_to(&mut self.writer)
+            .map_err(GuestError::Write)?
+            == SendProgress::WaitsForWritable
+        {
+            return Ok(SendProgress::WaitsForWritable);
+        }
+        if self.accessibility.is_active() && self.view.needs_accessibility_update() {
+            self.view.update_accessibility();
+        }
+        self.accessibility.sync(self.view.accessibility())?;
+        (self.accessibility)
+            .write_to(&mut self.writer)
+            .map_err(GuestError::Write)
+    }
+
     fn ready_for_frame(&self) -> Option<Viewport> {
         let flushed = self.sending == SendProgress::AllSent && self.scene.ready_for_frame();
         self.viewport.filter(|_| flushed)
@@ -304,9 +331,37 @@ impl<M: TextMeasurer> GuestSession<M> {
             }
             HostMessage::Pull(ListPull {
                 list: GuestList::Accessibility,
-                ..
-            })
-            | HostMessage::Surface(_)
+                count,
+            }) => self.accessibility.pull(count),
+            HostMessage::Accessibility(AccessibilityControl::Activate) => {
+                self.view.set_accessibility_text_geometry(true);
+                self.accessibility.set_active(true);
+                if self.view.needs_accessibility_update() {
+                    self.view.update_accessibility();
+                }
+            }
+            HostMessage::Accessibility(AccessibilityControl::Deactivate) => {
+                self.view.set_accessibility_text_geometry(false);
+                self.accessibility.set_active(false);
+            }
+            HostMessage::Accessibility(AccessibilityControl::Action(request)) => {
+                match self.view.accessibility_action(request) {
+                    Ok(ActionOutcome::Performed) => {
+                        if self.accessibility.is_active() && self.view.needs_accessibility_update()
+                        {
+                            self.view.update_accessibility();
+                        }
+                    }
+                    Ok(ActionOutcome::Ignored(_)) => {}
+                    Err(error) => {
+                        log::warn!(
+                            "the hosted view could not perform an accessibility action: {}",
+                            message_chain(error)
+                        );
+                    }
+                }
+            }
+            HostMessage::Surface(_)
             | HostMessage::Released(_)
             | HostMessage::FrameDue(_)
             | HostMessage::Presented(_) => {

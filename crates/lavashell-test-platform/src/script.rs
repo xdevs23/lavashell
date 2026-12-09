@@ -9,6 +9,9 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 pub(crate) type ShownCheck = Box<dyn Fn(&WorkingImage) -> bool + Send>;
+pub(crate) type AccessibilityCheck = Box<dyn Fn(&accesskit::TreeUpdate) -> bool + Send>;
+pub(crate) type AccessibilityActionBuilder =
+    Box<dyn FnOnce(&accesskit::TreeUpdate) -> Option<accesskit::ActionRequest> + Send>;
 
 pub struct HostScript {
     pub(crate) density: Density,
@@ -20,6 +23,21 @@ pub(crate) enum Step {
     FocusKeyboard {
         keyboard: KeyboardDevice,
         app_id: String,
+    },
+    ActivateAccessibility {
+        app_id: String,
+    },
+    DeactivateAccessibility {
+        app_id: String,
+    },
+    WaitForAccessibility {
+        app_id: String,
+        wakes: AppWakes,
+        check: AccessibilityCheck,
+    },
+    AccessibilityAction {
+        app_id: String,
+        build: AccessibilityActionBuilder,
     },
     PlayUntil(Duration),
     RecordUntilRest(FrameInterval),
@@ -54,6 +72,50 @@ impl HostScript {
         self.steps.push(Step::FocusKeyboard {
             keyboard,
             app_id: app_id.into(),
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn activate_accessibility(mut self, app_id: impl Into<String>) -> Self {
+        self.steps.push(Step::ActivateAccessibility {
+            app_id: app_id.into(),
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn deactivate_accessibility(mut self, app_id: impl Into<String>) -> Self {
+        self.steps.push(Step::DeactivateAccessibility {
+            app_id: app_id.into(),
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn wait_for_accessibility(
+        mut self,
+        app_id: impl Into<String>,
+        wakes: &AppWakes,
+        check: impl Fn(&accesskit::TreeUpdate) -> bool + Send + 'static,
+    ) -> Self {
+        self.steps.push(Step::WaitForAccessibility {
+            app_id: app_id.into(),
+            wakes: wakes.clone(),
+            check: Box::new(check),
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn accessibility_action(
+        mut self,
+        app_id: impl Into<String>,
+        build: impl FnOnce(&accesskit::TreeUpdate) -> Option<accesskit::ActionRequest> + Send + 'static,
+    ) -> Self {
+        self.steps.push(Step::AccessibilityAction {
+            app_id: app_id.into(),
+            build: Box::new(build),
         });
         self
     }

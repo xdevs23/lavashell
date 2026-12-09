@@ -14,8 +14,8 @@ pub(super) struct Handshake {
 }
 
 pub(super) enum HandshakeProgress {
-    Waiting(Handshake),
-    Done(Session),
+    Waiting(Box<Handshake>),
+    Done(Box<Session>),
 }
 
 impl Handshake {
@@ -34,7 +34,9 @@ impl Handshake {
     pub(super) fn read(mut self) -> Result<HandshakeProgress, GuestDetached> {
         let offered = match self.hello.read_guest_hello() {
             Ok(offered) => offered,
-            Err(error) if error.waits_for_input() => return Ok(HandshakeProgress::Waiting(self)),
+            Err(error) if error.waits_for_input() => {
+                return Ok(HandshakeProgress::Waiting(Box::new(self)));
+            }
             Err(error) => return Err(GuestDetached::Handshake(error)),
         };
         let answered = offered.answer(&mut FrameWriter::new(&mut self.output));
@@ -56,6 +58,8 @@ impl Handshake {
             .map_err(GuestDetached::Write)?;
         let reader = SocketReader::new(self.hello.into_frames(), agreed);
         let writer = SocketWriter::new(FrameWriter::new(self.output), agreed);
-        Session::begin(reader, writer, sending, &self.queued).map(HandshakeProgress::Done)
+        Session::begin(reader, writer, sending, &self.queued)
+            .map(Box::new)
+            .map(HandshakeProgress::Done)
     }
 }

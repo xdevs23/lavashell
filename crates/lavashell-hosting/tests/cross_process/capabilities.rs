@@ -58,7 +58,9 @@ fn is_red(pixels: &WorkingImage, x: u32, y: u32) -> bool {
 
 fn wake_observer(wakes: AppWakeSender) -> impl FnMut(HostedProcessReport<'_>) + 'static {
     move |report| match report {
-        HostedProcessReport::SceneArrived(_) => wakes.wake(),
+        HostedProcessReport::SceneArrived(_) | HostedProcessReport::AccessibilityArrived(_) => {
+            wakes.wake();
+        }
         HostedProcessReport::Detached(_) => wakes.end(),
     }
 }

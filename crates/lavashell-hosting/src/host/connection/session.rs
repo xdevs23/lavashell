@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Flow;
-use super::scene_intake::{SceneIntake, SceneStep};
+use super::list_intake::{ListIntake, ListStep};
 use crate::host::GuestDetached;
-use crate::host::arrival::Arrival;
+use crate::host::arrival::{Arrival, ArrivedAccessibility, ArrivedScene};
 use lavashell_hosting_protocol::{
-    GuestMessage, GuestRead, GuestToHost, HostMessage, HostToGuest, ListRead, Present,
-    RecolorSurface, RefreshSetting, RefreshTarget, SendProgress, SocketReader, SocketWriter,
-    SurfaceAnswer, SurfaceOutcome, SurfaceRefusal,
+    AccessibilityHead, GuestMessage, GuestRead, GuestToHost, HostMessage, HostToGuest, Present,
+    RecolorSurface, RefreshSetting, RefreshTarget, SceneHead, SendProgress, SocketReader,
+    SocketWriter, SurfaceAnswer, SurfaceOutcome, SurfaceRefusal,
 };
 
 pub(super) struct Session {
     reader: SocketReader<GuestToHost>,
     writer: SocketWriter<HostToGuest>,
     sending: SendProgress,
-    scene: SceneIntake,
+    scene: ListIntake<SceneHead>,
+    accessibility: ListIntake<AccessibilityHead>,
 }
 
 impl Session {
@@ -27,9 +28,12 @@ impl Session {
             reader,
             writer,
             sending,
-            scene: SceneIntake::default(),
+            scene: ListIntake::new(|| GuestDetached::UnexpectedSceneFrame),
+            accessibility: ListIntake::new(|| GuestDetached::UnexpectedAccessibilityFrame),
         };
-        session.write(&HostMessage::Pull(SceneIntake::pull_whole_revisions()))?;
+        session.write(&HostMessage::Pull(
+            ListIntake::<SceneHead>::pull_whole_revisions(),
+        ))?;
         queued
             .iter()
             .try_for_each(|message| session.write(message))?;
@@ -76,18 +80,23 @@ impl Session {
         match read {
             GuestRead::Message(message) => self.take_message(message),
             GuestRead::Scene(read) => Ok(match self.scene.take(read)? {
-                SceneStep::Staged => None,
-                SceneStep::Arrived(scene) => Some(Arrival::Scene(scene)),
+                ListStep::Staged => None,
+                ListStep::Arrived(arrived) => Some(Arrival::Scene(ArrivedScene {
+                    revision: arrived.head.revision,
+                    base: arrived.head.base,
+                    elements: arrived.elements,
+                })),
             }),
-            GuestRead::Accessibility(read) => {
-                if let ListRead::Opened(head) = read {
-                    log::debug!(
-                        "the host ignores accessibility revision {:?} sent by the guest",
-                        head.revision
-                    );
-                }
-                Ok(None)
-            }
+            GuestRead::Accessibility(read) => Ok(match self.accessibility.take(read)? {
+                ListStep::Staged => None,
+                ListStep::Arrived(arrived) => Some(Arrival::Accessibility(ArrivedAccessibility {
+                    revision: arrived.head.revision,
+                    base: arrived.head.base,
+                    root: arrived.head.root,
+                    focus: arrived.head.focus,
+                    changes: arrived.elements,
+                })),
+            }),
         }
     }
 
