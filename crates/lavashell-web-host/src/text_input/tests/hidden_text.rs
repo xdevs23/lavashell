@@ -66,7 +66,7 @@ fn a_composition_commits_its_result_once_and_empties_the_textarea() -> TestResul
     );
     assert_eq!(
         editing.edits(TextareaEvent::CompositionUpdate {
-            data: "\u{3042}".to_owned(),
+            data: Some("\u{3042}".to_owned()),
             textarea: textarea("\u{3042}", 1, 1),
         }),
         [TextCommand::SetPreedit(Some(Preedit::new(
@@ -75,7 +75,7 @@ fn a_composition_commits_its_result_once_and_empties_the_textarea() -> TestResul
         )?))]
     );
     let ended = editing.mirror.handle(TextareaEvent::CompositionEnd {
-        data: "\u{3042}".to_owned(),
+        data: Some("\u{3042}".to_owned()),
         textarea: textarea("\u{3042}", 1, 1),
     });
     assert_eq!(
@@ -86,6 +86,34 @@ fn a_composition_commits_its_result_once_and_empties_the_textarea() -> TestResul
                 vec![
                     TextCommand::Commit("\u{3042}".to_owned()),
                     TextCommand::SetPreedit(None),
+                ]
+            )),
+            textarea: vec![shown("", 0, 0)],
+            default_action: DefaultAction::Run,
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn missing_composition_end_data_commits_unknown_field_text_and_empties_textarea() -> TestResult {
+    let mut editing = Editing::open(session(1, FieldText::Unknown))?;
+    assert_eq!(
+        editing.edits(TextareaEvent::CompositionStart(textarea("", 0, 0))),
+        []
+    );
+    let ended = editing.mirror.handle(TextareaEvent::CompositionEnd {
+        data: None,
+        textarea: textarea("\u{6f22}", 1, 1),
+    });
+    assert_eq!(
+        ended,
+        TextareaOutcome {
+            edits: Some((
+                editing.surface,
+                vec![
+                    TextCommand::SetPreedit(None),
+                    TextCommand::Commit("\u{6f22}".to_owned()),
                 ]
             )),
             textarea: vec![shown("", 0, 0)],

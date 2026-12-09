@@ -271,7 +271,7 @@ fn content_box_from_rect(element: &Element, style: &CssStyleDeclaration) -> (f64
     )
 }
 
-fn computed_style(
+pub(crate) fn computed_style(
     window: &Window,
     element: &Element,
 ) -> Result<CssStyleDeclaration, WebPlatformError> {
@@ -281,7 +281,7 @@ fn computed_style(
         .ok_or(WebPlatformError::NoComputedStyle)
 }
 
-fn css_px(style: &CssStyleDeclaration, property: &str) -> Option<f64> {
+pub(crate) fn css_px(style: &CssStyleDeclaration, property: &str) -> Option<f64> {
     let value = style.get_property_value(property).ok()?;
     let pixels = value.strip_suffix("px")?.parse::<f64>().ok()?;
     pixels.is_finite().then_some(pixels)

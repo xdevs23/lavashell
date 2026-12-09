@@ -120,6 +120,7 @@ impl Platform for WebPlatform {
 enum MirrorCommand {
     Textarea(TextareaCommand),
     Aria(AriaMutation),
+    UpdateLayout,
 }
 
 struct CanvasAttributes {
@@ -322,6 +323,13 @@ impl Serving {
         })
     }
 
+    fn owns_focus(&self) -> bool {
+        self.page
+            .document()
+            .active_element()
+            .is_some_and(|active| self.owns_target(active.as_ref()))
+    }
+
     fn finish_state(
         &mut self,
     ) -> (
@@ -381,6 +389,7 @@ fn flush_mirrors(serving: &RefCell<Serving>) {
             match &command {
                 MirrorCommand::Textarea(command) => mirror.apply_textarea(command.clone()),
                 MirrorCommand::Aria(mutation) => mirror.apply_aria(mutation.clone()),
+                MirrorCommand::UpdateLayout => mirror.update_layout(),
             }
         }
         let mut state = serving.borrow_mut();
@@ -395,16 +404,16 @@ fn flush_mirrors(serving: &RefCell<Serving>) {
     }
 }
 
-fn apply_outputs(
+fn apply_host_step(
     serving: &RefCell<Serving>,
-    produce: impl FnOnce(&mut WebHost) -> Result<Vec<HostOutput>, WebPlatformError>,
+    step: impl FnOnce(&mut Serving) -> Result<(), WebPlatformError>,
 ) {
     let result = {
         let mut state = serving.borrow_mut();
         if state.is_ended() {
             return;
         }
-        produce(&mut state.host).and_then(|outputs| state.dispatch_outputs(outputs))
+        step(&mut state)
     };
     match result {
         Ok(()) => flush_mirrors(serving),
@@ -412,27 +421,28 @@ fn apply_outputs(
     }
 }
 
+fn apply_outputs(
+    serving: &RefCell<Serving>,
+    produce: impl FnOnce(&mut WebHost) -> Result<Vec<HostOutput>, WebPlatformError>,
+) {
+    apply_host_step(serving, |state| {
+        let outputs = produce(&mut state.host)?;
+        state.dispatch_outputs(outputs)
+    });
+}
+
 fn apply_dom_handling(
     serving: &RefCell<Serving>,
     event: &web_sys::Event,
     produce: impl FnOnce(&mut WebHost) -> Result<DomEventHandling, WebPlatformError>,
 ) {
-    let result = {
-        let mut state = serving.borrow_mut();
-        if state.is_ended() {
-            return;
+    apply_host_step(serving, |state| {
+        let handling = produce(&mut state.host)?;
+        if handling.default_action == DefaultAction::Prevent {
+            event.prevent_default();
         }
-        produce(&mut state.host).and_then(|handling| {
-            if handling.default_action == DefaultAction::Prevent {
-                event.prevent_default();
-            }
-            state.dispatch_outputs(handling.outputs)
-        })
-    };
-    match result {
-        Ok(()) => flush_mirrors(serving),
-        Err(error) => finish(serving, Err(error)),
-    }
+        state.dispatch_outputs(handling.outputs)
+    });
 }
 
 fn apply_textarea_event(serving: &RefCell<Serving>, event: TextareaEvent) -> DefaultAction {
@@ -480,8 +490,11 @@ fn install_dom(
     let layout_serving = Rc::clone(serving);
     let (layout_watcher, initial_layout) =
         CanvasLayoutWatcher::watch(window, canvas, move |layout| match layout {
-            Ok(Some(layout)) => apply_outputs(&layout_serving, |host| {
-                host.change_layout(layout).map_err(WebPlatformError::from)
+            Ok(Some(layout)) => apply_host_step(&layout_serving, |state| {
+                let outputs = state.host.change_layout(layout)?;
+                state.dispatch_outputs(outputs)?;
+                state.pending_mirrors.push_back(MirrorCommand::UpdateLayout);
+                Ok(())
             }),
             Ok(None) => {}
             Err(error) => finish(&layout_serving, Err(error)),
@@ -495,6 +508,7 @@ fn install_dom(
 
     let listeners = install_input_listeners(serving, window, canvas)?;
 
+    let owns_focus_serving = Rc::clone(serving);
     let textarea_serving = Rc::clone(serving);
     let aria_serving = Rc::clone(serving);
     let a11y_serving = Rc::clone(serving);
@@ -504,6 +518,7 @@ fn install_dom(
     let blur_serving = Rc::clone(serving);
     let mirror_start = DomMirrorStart {
         page: page.clone(),
+        owns_focus: Rc::new(move || owns_focus_serving.borrow().owns_focus()),
         on_textarea: Rc::new(move |event: TextareaEvent| {
             apply_textarea_event(&textarea_serving, event)
         }),
@@ -526,7 +541,7 @@ fn install_dom(
             handle_blur_event(&blur_serving, event);
         }),
     };
-    let (mirrors, mirror_roots) = extensions.start(&mirror_start);
+    let started_mirrors = extensions.start(&mirror_start)?;
 
     Ok((
         ActiveDom {
@@ -536,8 +551,8 @@ fn install_dom(
             preferences,
             listeners,
             animation_frames,
-            mirrors,
-            mirror_roots,
+            mirrors: started_mirrors.mirrors,
+            mirror_roots: started_mirrors.roots,
         },
         initial_layout,
         initial_preferences,

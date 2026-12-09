@@ -15,7 +15,7 @@ pub use lavashell_web::{
 pub type Platform = lavashell_web::WebPlatform;
 
 pub async fn run(app: App, page: WebPage) -> Result<(), RunError> {
-    run_with_extensions(app, page, WebExtensions::default()).await
+    run_with_extensions(app, page, WebExtensions::standard()).await
 }
 
 pub async fn run_with_extensions(

@@ -2,7 +2,8 @@
 use crate::default_action::DefaultAction;
 use lavashell_core::geometry::Rect;
 use lavashell_core::input_method::{
-    EchoRecognition, Echoes, FieldText, SessionId, TextAction, TextCommand, TextSession,
+    EchoRecognition, Echoes, FieldPresses, FieldText, SessionId, TextAction, TextCommand,
+    TextSession,
 };
 use lavashell_core::keyboard::Key;
 use lavashell_core::surface::SurfaceId;
@@ -10,9 +11,14 @@ use std::iter;
 use std::str::FromStr;
 use textarea_text::ShownText;
 
+mod anchor;
 mod attributes;
 mod textarea_text;
 
+pub use anchor::{
+    AnchorCanvas, CssEdges, CssPoint, CssRect, CssSize, FixedContainingBlock, LinearTransform2d,
+    place_input_anchor,
+};
 pub use attributes::TextareaAttributes;
 pub use textarea_text::{SelectionDirection, TextareaState, UnknownSelectionDirection};
 
@@ -23,11 +29,11 @@ pub enum TextareaEvent {
     SelectionChange(TextareaState),
     CompositionStart(TextareaState),
     CompositionUpdate {
-        data: String,
+        data: Option<String>,
         textarea: TextareaState,
     },
     CompositionEnd {
-        data: String,
+        data: Option<String>,
         textarea: TextareaState,
     },
 }
@@ -98,6 +104,7 @@ pub(crate) struct TextareaMirror {
 struct MirroredSession {
     surface: SurfaceId,
     id: SessionId,
+    presses: FieldPresses,
     action: Option<TextAction>,
     attributes: TextareaAttributes,
     caret_rect: Option<Rect>,
@@ -151,7 +158,7 @@ impl TextareaMirror {
             }
             TextareaEvent::CompositionStart(textarea) => session.start_composition(textarea),
             TextareaEvent::CompositionUpdate { data, textarea } => {
-                session.update_composition(&data, textarea)
+                session.update_composition(data.as_deref(), textarea)
             }
             TextareaEvent::CompositionEnd { data, textarea } => {
                 session.end_composition(data, textarea)
@@ -181,6 +188,7 @@ impl MirroredSession {
         let opened = Self {
             surface,
             id: session.id,
+            presses: session.presses,
             action: session.hints.action,
             attributes,
             caret_rect: session.caret_rect,
@@ -193,6 +201,8 @@ impl MirroredSession {
 
     fn update(&mut self, session: &TextSession) -> Vec<TextareaCommand> {
         let mut commands = Vec::new();
+        let pressed_again = session.presses != self.presses;
+        self.presses = session.presses;
         let attributes = attributes_of(session);
         if attributes != self.attributes {
             self.attributes = attributes;
@@ -205,6 +215,9 @@ impl MirroredSession {
         }
         if self.composition.is_none() {
             commands.extend(self.follow_field(&session.text));
+        }
+        if pressed_again {
+            commands.push(TextareaCommand::Focus);
         }
         commands
     }
@@ -267,8 +280,8 @@ impl MirroredSession {
         (commands, emptied, DefaultAction::Run)
     }
 
-    fn update_composition(&self, data: &str, textarea: TextareaState) -> Handled {
-        let Some(base) = &self.composition else {
+    fn update_composition(&self, data: Option<&str>, textarea: TextareaState) -> Handled {
+        let (Some(base), Some(data)) = (&self.composition, data) else {
             return (Vec::new(), Vec::new(), DefaultAction::Run);
         };
         let preedit = base.preedit(data, &ShownText::of_textarea(textarea));
@@ -279,19 +292,25 @@ impl MirroredSession {
         )
     }
 
-    fn end_composition(&mut self, data: String, textarea: TextareaState) -> Handled {
+    fn end_composition(&mut self, data: Option<String>, textarea: TextareaState) -> Handled {
         let typed = ShownText::of_textarea(textarea);
         let Some(base) = self.composition.take() else {
             let (commands, emptied) = self.take_typed(None, typed);
             return (commands, emptied, DefaultAction::Run);
         };
-        let committed = base.committing(&data);
-        let finished = if data.is_empty() {
-            vec![TextCommand::SetPreedit(None)]
-        } else {
-            vec![TextCommand::Commit(data), TextCommand::SetPreedit(None)]
+        let (finished, committed) = match data {
+            Some(data) => {
+                let committed = base.committing(&data);
+                let finished = if data.is_empty() {
+                    vec![TextCommand::SetPreedit(None)]
+                } else {
+                    vec![TextCommand::Commit(data), TextCommand::SetPreedit(None)]
+                };
+                (finished, Some(committed))
+            }
+            None => (vec![TextCommand::SetPreedit(None)], None),
         };
-        let (corrections, emptied) = self.take_typed(Some(&committed), typed);
+        let (corrections, emptied) = self.take_typed(committed.as_ref(), typed);
         let commands = finished.into_iter().chain(corrections).collect();
         (commands, emptied, DefaultAction::Run)
     }

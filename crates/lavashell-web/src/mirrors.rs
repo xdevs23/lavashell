@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::error::WebPlatformError;
 use crate::page::WebPage;
 use lavashell_platform::Capability;
 use lavashell_web_host::{AriaAction, AriaMutation, DefaultAction, TextareaCommand, TextareaEvent};
@@ -6,8 +7,10 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use web_sys::{FocusEvent, KeyboardEvent, Node};
 
+#[derive(Clone)]
 pub struct DomMirrorStart {
     pub page: WebPage,
+    pub owns_focus: Rc<dyn Fn() -> bool>,
     pub on_textarea: Rc<dyn Fn(TextareaEvent) -> DefaultAction>,
     pub on_aria_action: Rc<dyn Fn(AriaAction)>,
     pub on_accessibility_active: Rc<dyn Fn(bool)>,
@@ -25,6 +28,8 @@ pub trait DomMirror: 'static {
     fn apply_aria(&mut self, mutation: AriaMutation) {
         drop(mutation);
     }
+
+    fn update_layout(&mut self) {}
 }
 
 pub struct StartedMirror {
@@ -32,9 +37,13 @@ pub struct StartedMirror {
     pub root: Option<Node>,
 }
 
-type MirrorFactory = Box<dyn FnOnce(DomMirrorStart) -> StartedMirror>;
+pub(crate) struct StartedMirrors {
+    pub(crate) mirrors: Vec<Box<dyn DomMirror>>,
+    pub(crate) roots: Vec<Node>,
+}
 
-#[derive(Default)]
+type MirrorFactory = Box<dyn FnOnce(DomMirrorStart) -> Result<StartedMirror, WebPlatformError>>;
+
 pub struct WebExtensions {
     capabilities: BTreeSet<Capability>,
     mirrors: Vec<MirrorFactory>,
@@ -42,10 +51,23 @@ pub struct WebExtensions {
 
 impl WebExtensions {
     #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            capabilities: BTreeSet::new(),
+            mirrors: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn standard() -> Self {
+        Self::empty().with_text_input()
+    }
+
+    #[must_use]
     pub fn with_mirror(
         mut self,
         capabilities: impl IntoIterator<Item = Capability>,
-        start: impl FnOnce(DomMirrorStart) -> StartedMirror + 'static,
+        start: impl FnOnce(DomMirrorStart) -> Result<StartedMirror, WebPlatformError> + 'static,
     ) -> Self {
         self.capabilities.extend(capabilities);
         self.mirrors.push(Box::new(start));
@@ -57,25 +79,16 @@ impl WebExtensions {
         self.capabilities.clone()
     }
 
-    pub(crate) fn start(self, start: &DomMirrorStart) -> (Vec<Box<dyn DomMirror>>, Vec<Node>) {
-        let mut mirrors = Vec::with_capacity(self.mirrors.len());
+    pub(crate) fn start(self, start: &DomMirrorStart) -> Result<StartedMirrors, WebPlatformError> {
+        let mut mirrors = Vec::new();
         let mut roots = Vec::new();
         for factory in self.mirrors {
-            let started = factory(DomMirrorStart {
-                page: start.page.clone(),
-                on_textarea: Rc::clone(&start.on_textarea),
-                on_aria_action: Rc::clone(&start.on_aria_action),
-                on_accessibility_active: Rc::clone(&start.on_accessibility_active),
-                on_key_down: Rc::clone(&start.on_key_down),
-                on_key_up: Rc::clone(&start.on_key_up),
-                on_focus: Rc::clone(&start.on_focus),
-                on_blur: Rc::clone(&start.on_blur),
-            });
+            let started = factory(start.clone())?;
             mirrors.push(started.mirror);
             if let Some(root) = started.root {
                 roots.push(root);
             }
         }
-        (mirrors, roots)
+        Ok(StartedMirrors { mirrors, roots })
     }
 }

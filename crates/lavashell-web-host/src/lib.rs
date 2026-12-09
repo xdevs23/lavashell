@@ -25,8 +25,9 @@ pub use pointer::{PointerInput, PointerPhase, PointerSample, PointerType, Unknow
 pub use preferences::{MediaQuery, MediaQueryMatches};
 pub use schedule::{DrainPlan, TurnQueue, TurnRest, timeout_milliseconds};
 pub use text_input::{
-    InputType, SelectionDirection, TextareaAttributes, TextareaCommand, TextareaEvent,
-    TextareaState, UnhandledInputType, UnknownSelectionDirection,
+    AnchorCanvas, CssEdges, CssPoint, CssRect, CssSize, FixedContainingBlock, InputType,
+    LinearTransform2d, SelectionDirection, TextareaAttributes, TextareaCommand, TextareaEvent,
+    TextareaState, UnhandledInputType, UnknownSelectionDirection, place_input_anchor,
 };
 pub use timing::DomTimestamp;
 pub use wheel::{DeltaMode, UnknownDeltaMode, WheelInput};

@@ -88,11 +88,13 @@ fn plain_attributes(concealed: bool) -> TextareaAttributes {
         input_mode: "text",
         enter_key_hint: None,
         autocapitalize: "none",
+        spellcheck: !concealed,
         multiline: false,
         concealed,
     }
 }
 
+mod anchor;
 mod composing;
 mod hidden_text;
 mod line_breaks_and_history;

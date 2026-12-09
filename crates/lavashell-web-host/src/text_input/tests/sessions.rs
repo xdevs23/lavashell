@@ -110,3 +110,19 @@ fn a_session_on_another_surface_takes_the_textarea_over() -> TestResult {
     assert_eq!(editing.mirror.surface(), Some(other));
     Ok(())
 }
+
+#[test]
+fn pressing_the_same_session_again_refocuses_the_textarea() -> TestResult {
+    let mut editing = Editing::open(session(1, surrounding("ab", 2, 2)?))?;
+    let surface = editing.surface;
+    let mut pressed = session(1, surrounding("ab", 1, 1)?);
+    pressed.presses = FieldPresses(1);
+    assert_eq!(
+        editing
+            .mirror
+            .change_session(surface, Some(pressed.clone())),
+        [shown("ab", 1, 1), TextareaCommand::Focus]
+    );
+    assert_eq!(editing.mirror.change_session(surface, Some(pressed)), []);
+    Ok(())
+}

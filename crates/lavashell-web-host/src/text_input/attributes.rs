@@ -6,6 +6,7 @@ pub struct TextareaAttributes {
     pub input_mode: &'static str,
     pub enter_key_hint: Option<&'static str>,
     pub autocapitalize: &'static str,
+    pub spellcheck: bool,
     pub multiline: bool,
     pub concealed: bool,
 }
@@ -16,9 +17,22 @@ impl TextareaAttributes {
             input_mode: input_mode(hints.purpose),
             enter_key_hint: hints.action.map(enter_key_hint),
             autocapitalize: autocapitalize(hints.capitalization),
+            spellcheck: !concealed && allows_spellcheck(hints.purpose),
             multiline,
             concealed,
         }
+    }
+
+    #[must_use]
+    pub const fn autocorrect(self) -> Option<&'static str> {
+        if self.spellcheck { None } else { Some("off") }
+    }
+}
+
+fn allows_spellcheck(purpose: TextPurpose) -> bool {
+    match purpose {
+        TextPurpose::Text => true,
+        TextPurpose::Number | TextPurpose::Phone | TextPurpose::Email | TextPurpose::Url => false,
     }
 }
 

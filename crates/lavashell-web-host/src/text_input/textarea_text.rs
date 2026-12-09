@@ -2,6 +2,7 @@
 use super::TextareaCommand;
 use lavashell_core::input_method::utf16::{clamped_byte_at, utf16_length};
 use lavashell_core::input_method::{ExpectedText, FieldText, Preedit, TextCommand};
+use lavashell_enum_values::enum_with_values;
 use std::ops::Range;
 use std::str::FromStr;
 
@@ -13,11 +14,15 @@ pub struct TextareaState {
     pub direction: SelectionDirection,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SelectionDirection {
-    Forward,
-    Backward,
-    Undetermined,
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum SelectionDirection {
+        Forward,
+        Backward,
+        Undetermined,
+    }
+
+    pub const ALL;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -25,16 +30,25 @@ pub enum SelectionDirection {
 pub struct UnknownSelectionDirection(pub String);
 
 // https://html.spec.whatwg.org/commit-snapshots/ef7f351cd9e0e3e7810efd1f096bfa99d085a7ba/#set-the-selection-direction
+impl SelectionDirection {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Forward => "forward",
+            Self::Backward => "backward",
+            Self::Undetermined => "none",
+        }
+    }
+}
+
 impl FromStr for SelectionDirection {
     type Err = UnknownSelectionDirection;
 
     fn from_str(name: &str) -> Result<Self, UnknownSelectionDirection> {
-        match name {
-            "forward" => Ok(Self::Forward),
-            "backward" => Ok(Self::Backward),
-            "none" => Ok(Self::Undetermined),
-            unknown => Err(UnknownSelectionDirection(unknown.to_owned())),
-        }
+        Self::ALL
+            .into_iter()
+            .find(|direction| direction.as_str() == name)
+            .ok_or_else(|| UnknownSelectionDirection(name.to_owned()))
     }
 }
 

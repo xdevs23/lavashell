@@ -10,7 +10,7 @@ fn a_composition_shows_a_preedit_and_commits_its_result() -> TestResult {
     );
     assert_eq!(
         editing.edits(TextareaEvent::CompositionUpdate {
-            data: "\u{304b}".to_owned(),
+            data: Some("\u{304b}".to_owned()),
             textarea: textarea("\u{304b}", 1, 1),
         }),
         [TextCommand::SetPreedit(Some(Preedit::new(
@@ -24,7 +24,7 @@ fn a_composition_shows_a_preedit_and_commits_its_result() -> TestResult {
     );
     assert_eq!(
         editing.edits(TextareaEvent::CompositionEnd {
-            data: "\u{6f22}".to_owned(),
+            data: Some("\u{6f22}".to_owned()),
             textarea: textarea("\u{6f22}", 1, 1),
         }),
         [
@@ -48,7 +48,7 @@ fn the_preedit_caret_counts_utf16_units_from_the_composition_start() -> TestResu
     );
     assert_eq!(
         editing.edits(TextareaEvent::CompositionUpdate {
-            data: "\u{1f600}x".to_owned(),
+            data: Some("\u{1f600}x".to_owned()),
             textarea: textarea("a\u{1f600}x", 3, 3),
         }),
         [TextCommand::SetPreedit(Some(Preedit::new(
@@ -58,7 +58,7 @@ fn the_preedit_caret_counts_utf16_units_from_the_composition_start() -> TestResu
     );
     assert_eq!(
         editing.edits(TextareaEvent::CompositionUpdate {
-            data: "\u{1f600}x".to_owned(),
+            data: Some("\u{1f600}x".to_owned()),
             textarea: textarea("a\u{1f600}x", 9, 9),
         }),
         [TextCommand::SetPreedit(Some(Preedit::new(
@@ -78,7 +78,7 @@ fn a_composition_over_a_selection_replaces_it() -> TestResult {
     );
     assert_eq!(
         editing.edits(TextareaEvent::CompositionEnd {
-            data: "\u{3042}".to_owned(),
+            data: Some("\u{3042}".to_owned()),
             textarea: textarea("a\u{3042}c", 2, 2),
         }),
         [
@@ -108,10 +108,37 @@ fn a_cancelled_composition_only_clears_the_preedit() -> TestResult {
     );
     assert_eq!(
         editing.edits(TextareaEvent::CompositionEnd {
-            data: String::new(),
+            data: Some(String::new()),
             textarea: textarea("ab", 2, 2),
         }),
         [TextCommand::SetPreedit(None)]
+    );
+    Ok(())
+}
+
+#[test]
+fn missing_composition_data_ignores_updates_and_recovers_committed_text_on_end() -> TestResult {
+    let mut editing = Editing::open(session(1, surrounding("a", 1, 1)?))?;
+    assert_eq!(
+        editing.edits(TextareaEvent::CompositionStart(textarea("a", 1, 1))),
+        []
+    );
+    assert_eq!(
+        editing.edits(TextareaEvent::CompositionUpdate {
+            data: None,
+            textarea: textarea("a\u{304b}", 2, 2),
+        }),
+        []
+    );
+    assert_eq!(
+        editing.edits(TextareaEvent::CompositionEnd {
+            data: None,
+            textarea: textarea("a\u{6f22}", 2, 2),
+        }),
+        [
+            TextCommand::SetPreedit(None),
+            TextCommand::Commit("\u{6f22}".to_owned()),
+        ]
     );
     Ok(())
 }
@@ -125,7 +152,7 @@ fn a_result_differing_from_the_textarea_is_corrected_after_committing() -> TestR
     );
     assert_eq!(
         editing.edits(TextareaEvent::CompositionEnd {
-            data: "\u{3042}".to_owned(),
+            data: Some("\u{3042}".to_owned()),
             textarea: textarea("\u{3042} ", 2, 2),
         }),
         [
@@ -159,14 +186,14 @@ fn an_end_without_a_start_is_read_as_typing() -> TestResult {
     let mut editing = Editing::open(session(1, surrounding("", 0, 0)?))?;
     assert_eq!(
         editing.edits(TextareaEvent::CompositionUpdate {
-            data: "q".to_owned(),
+            data: Some("q".to_owned()),
             textarea: textarea("q", 1, 1),
         }),
         []
     );
     assert_eq!(
         editing.edits(TextareaEvent::CompositionEnd {
-            data: "q".to_owned(),
+            data: Some("q".to_owned()),
             textarea: textarea("q", 1, 1),
         }),
         [TextCommand::Commit("q".to_owned())]

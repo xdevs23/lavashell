@@ -19,9 +19,10 @@ mod platform;
 mod preferences;
 mod renderer;
 mod shortcut;
+mod text_input;
 
 pub use canvas::WebCanvas;
-pub use error::WebPlatformError;
+pub use error::{TextInputTag, WebPlatformError};
 pub use event_loop::BrowserEventLoop;
 pub use js_exception::JsException;
 pub use listeners::DomEvent;
