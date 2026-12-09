@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod answer;
 mod boxes;
 mod followers;
 mod inbox;
 mod keys;
 mod reply;
 
+pub use answer::InputAnswer;
 pub(super) use boxes::GraftBox;
 pub(super) use followers::GraftFollowers;
 pub use inbox::{GraftDelivery, GraftInbox};
@@ -84,7 +86,7 @@ impl PointerSample {
 
 impl View {
     pub fn offer_input(&mut self, input: InputEvent, ticket: BubbleTicket) -> InputOutcome {
-        let mut reply = ToHost::new(ticket);
+        let mut reply = ToHost::holding(ticket);
         self.handle(input, None, &mut reply);
         self.finish_handling();
         reply.outcome()

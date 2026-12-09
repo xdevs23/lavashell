@@ -493,3 +493,36 @@ fn unhandled_input_of_an_inner_guest_bubbles_through_the_middle_view_to_the_host
     assert!(refused.is_err());
     Ok(())
 }
+
+#[test]
+fn a_guest_view_reports_whether_it_handled_input_from_another_process() -> TestResult {
+    let heard = State::new(Vec::new());
+    let mut guest = Party::new(
+        Scene::default(),
+        heard.clone(),
+        guest_view(&heard),
+        GRAFT_SIZE,
+    );
+    guest.frame()?;
+    let at = local(50.0, 50.0);
+    guest.view.input(InputEvent::Press(at));
+    guest.view.input(InputEvent::Release(at));
+    assert_eq!(guest.heard(), [Heard::Activated("guest", Some(at))]);
+    assert_eq!(guest.view.answer_input(SPACE), InputAnswer::Handled);
+    assert_eq!(guest.heard(), [Heard::Activated("guest", None)]);
+    assert_eq!(guest.view.answer_input(F11), InputAnswer::Unhandled);
+    assert_eq!(
+        guest.heard(),
+        [Heard::Key("guest", Shortcut::key(Key::F11))]
+    );
+    let wheel = |at| InputEvent::Scroll { at, delta: WHEEL };
+    assert_eq!(guest.view.answer_input(wheel(at)), InputAnswer::Handled);
+    assert_eq!(guest.heard(), [Heard::Wheel("guest", WHEEL.y)]);
+    let beside = local(150.0, 50.0);
+    assert_eq!(
+        guest.view.answer_input(wheel(beside)),
+        InputAnswer::Unhandled
+    );
+    assert_eq!(guest.heard(), []);
+    Ok(())
+}

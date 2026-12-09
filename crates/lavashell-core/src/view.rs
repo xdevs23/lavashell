@@ -60,7 +60,8 @@ pub use frame_error::{
 };
 pub use frame_result::Failures;
 pub use graft::{
-    BubbleTicket, ForeignBubbleTicket, GraftDelivery, GraftInbox, GraftInput, InputOutcome,
+    BubbleTicket, ForeignBubbleTicket, GraftDelivery, GraftInbox, GraftInput, InputAnswer,
+    InputOutcome,
 };
 pub use key::ViewKey;
 use layout::Layout;

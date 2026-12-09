@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{BubbleTicket, InputOutcome};
+use super::{BubbleTicket, InputAnswer, InputOutcome};
 
 pub(in crate::view) trait Reply {
     fn leave_unhandled(&mut self);
@@ -23,17 +23,33 @@ impl Reply for FromWindow {
 }
 
 impl ToHost {
-    pub fn new(ticket: BubbleTicket) -> Self {
+    pub fn holding(ticket: BubbleTicket) -> Self {
         Self {
             ticket: Some(ticket),
             unhandled: false,
         }
     }
 
+    pub fn answering() -> Self {
+        Self {
+            ticket: None,
+            unhandled: false,
+        }
+    }
+
+    pub fn answer(&self) -> InputAnswer {
+        if self.unhandled {
+            InputAnswer::Unhandled
+        } else {
+            InputAnswer::Handled
+        }
+    }
+
     pub fn outcome(self) -> InputOutcome {
-        match (self.ticket, self.unhandled) {
-            (Some(ticket), true) => InputOutcome::Unhandled(Some(ticket)),
-            (Some(_), false) => InputOutcome::Handled,
+        let answer = self.answer();
+        match (self.ticket, answer) {
+            (Some(ticket), InputAnswer::Unhandled) => InputOutcome::Unhandled(Some(ticket)),
+            (Some(_), InputAnswer::Handled) => InputOutcome::Handled,
             (None, _) => InputOutcome::Forwarded,
         }
     }

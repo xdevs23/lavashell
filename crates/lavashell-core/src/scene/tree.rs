@@ -18,6 +18,9 @@ mod picture;
 #[cfg(test)]
 mod picture_tests;
 mod presence;
+mod rebuild;
+#[cfg(test)]
+mod rebuild_tests;
 mod scope;
 mod slot;
 #[cfg(test)]
@@ -40,6 +43,7 @@ pub use picture::{FittedImage, ImageLeaf, StreamLeaf};
 pub(crate) use presence::PresenceVectors;
 pub(crate) use presence::Stretch;
 pub use presence::{Presence, PresenceMap, PresenceParts, ScaleOrigin};
+pub use rebuild::RebuildError;
 pub use scope::{GroupScope, SharedScope};
 pub use slot::{Clamp, Group, GroupValues, Slot, SlotMotion, SlotValue, TransformMotion};
 pub use snapshot::SceneSnapshot;

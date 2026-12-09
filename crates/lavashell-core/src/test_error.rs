@@ -7,7 +7,7 @@ use crate::animation::{
 use crate::platform::ScrollPhysicsError;
 use crate::retained::UnbalancedRestore;
 use crate::scene::test_sink::TestSinkError;
-use crate::scene::tree::ApplyError;
+use crate::scene::tree::{ApplyError, RebuildError};
 use crate::scroll::{ScrollError, ScrollMotionError};
 use crate::shape::PointsError;
 use crate::transfer::TransferError;
@@ -44,6 +44,8 @@ pub(crate) enum TestError {
     Integer(#[from] TryFromIntError),
     #[error("a scene update could not be applied")]
     Update(#[from] ApplyError),
+    #[error("cannot rebuild the scene")]
+    Rebuild(#[from] RebuildError),
     #[error("an id counter has no id left")]
     Ids(#[from] IdsExhausted),
     #[error("a bubble ticket could not be redeemed")]
