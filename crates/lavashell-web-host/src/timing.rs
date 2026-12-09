@@ -7,7 +7,8 @@ use std::time::Duration;
 pub struct DomTimestamp(pub f64);
 
 impl DomTimestamp {
-    pub(crate) fn duration(self) -> Option<Duration> {
+    #[must_use]
+    pub fn duration(self) -> Option<Duration> {
         let millisecond = Duration::from_millis(1).as_secs_f64();
         Duration::try_from_secs_f64(self.0 * millisecond).ok()
     }

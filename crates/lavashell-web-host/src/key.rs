@@ -44,6 +44,22 @@ pub enum ShortcutModifier {
     Meta,
 }
 
+// https://wicg.github.io/ua-client-hints/#sec-ch-ua-platform
+// https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-platform
+const PLATFORMS_TAKING_META_SHORTCUTS: [&str; 6] =
+    ["macOS", "iOS", "Mac", "iPhone", "iPad", "iPod"];
+
+impl ShortcutModifier {
+    #[must_use]
+    pub fn for_platform(platform: &str) -> Self {
+        if (PLATFORMS_TAKING_META_SHORTCUTS.iter()).any(|prefix| platform.starts_with(prefix)) {
+            Self::Meta
+        } else {
+            Self::Control
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Keyup {
     Reported,

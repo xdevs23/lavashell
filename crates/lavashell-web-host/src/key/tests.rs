@@ -638,3 +638,38 @@ fn a_key_belongs_to_a_composition_while_composing_or_processed_by_an_input_metho
     assert!(input("KeyA", "Process", &[]).belongs_to_composition());
     assert!(!input("KeyA", "a", &[]).belongs_to_composition());
 }
+
+#[test]
+fn meta_shortcut_platforms_take_meta_and_other_platforms_take_control() {
+    let meta = [
+        "macOS",
+        "iOS",
+        "MacIntel",
+        "Macintosh",
+        "iPhone",
+        "iPad",
+        "iPod touch",
+    ];
+    let control = [
+        "Win32",
+        "Linux x86_64",
+        "FreeBSD",
+        "OpenBSD",
+        "",
+        "macintel",
+    ];
+    for platform in meta {
+        assert_eq!(
+            ShortcutModifier::for_platform(platform),
+            ShortcutModifier::Meta,
+            "{platform}"
+        );
+    }
+    for platform in control {
+        assert_eq!(
+            ShortcutModifier::for_platform(platform),
+            ShortcutModifier::Control,
+            "{platform}"
+        );
+    }
+}

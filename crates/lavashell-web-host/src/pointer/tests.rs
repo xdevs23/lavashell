@@ -39,7 +39,7 @@ impl Pointing {
             time: DomTimestamp(5.0),
         };
         self.translator
-            .translate(&input, self.surface, &mut self.serials)
+            .translate(&input, &[], self.surface, &mut self.serials)
     }
 
     fn mouse(
@@ -223,13 +223,13 @@ fn an_unbounded_position_or_time_reports_nothing() -> TestResult {
     };
     let outcome = pointing
         .translator
-        .translate(&input, surface, &mut pointing.serials)?;
+        .translate(&input, &[], surface, &mut pointing.serials)?;
     assert_eq!(outcome, PointerOutcome::default());
     input.x = 0.0;
     input.time = DomTimestamp(-1.0);
     let outcome = pointing
         .translator
-        .translate(&input, surface, &mut pointing.serials)?;
+        .translate(&input, &[], surface, &mut pointing.serials)?;
     assert_eq!(outcome, PointerOutcome::default());
     Ok(())
 }
@@ -355,6 +355,67 @@ fn a_scroll_enters_the_surface_before_scrolling() -> TestResult {
     assert_eq!(
         pointing.translator.scroll(surface, at(), delta),
         [scrolled()]
+    );
+    Ok(())
+}
+
+#[test]
+fn coalesced_touch_samples_arrive_as_earlier_frames_before_the_latest_position() -> TestResult {
+    let mut pointing = Pointing::new()?;
+    let surface = pointing.surface;
+    drop(pointing.send(PointerType::Touch, PointerPhase::Down, 0, 5)?);
+    let move_input = PointerInput {
+        id: 5,
+        device: PointerType::Touch,
+        phase: PointerPhase::Move,
+        buttons: 0,
+        x: 30.0,
+        y: 40.0,
+        time: DomTimestamp(16.0),
+    };
+    let earlier = [
+        PointerSample {
+            x: 15.0,
+            y: 25.0,
+            time: DomTimestamp(8.0),
+        },
+        PointerSample {
+            x: f64::NAN,
+            y: 25.0,
+            time: DomTimestamp(10.0),
+        },
+        PointerSample {
+            x: 22.0,
+            y: 32.0,
+            time: DomTimestamp(12.0),
+        },
+    ];
+    let outcome =
+        pointing
+            .translator
+            .translate(&move_input, &earlier, surface, &mut pointing.serials)?;
+    assert_eq!(
+        outcome.events,
+        [DeviceEvent::TouchMotion(vec![TouchMotion {
+            touches: vec![MovingTouch {
+                id: TouchId { seat: 0, point: 5 },
+                kind: PointerKind::Finger,
+            }],
+            earlier: vec![
+                TouchFrame {
+                    time: input_time_at_millis(8),
+                    positions: vec![Point::new(Dp::new(15.0), Dp::new(25.0))],
+                },
+                TouchFrame {
+                    time: input_time_at_millis(12),
+                    positions: vec![Point::new(Dp::new(22.0), Dp::new(32.0))],
+                },
+            ],
+            latest: TouchFrame {
+                time: input_time_at_millis(16),
+                positions: vec![Point::new(Dp::new(30.0), Dp::new(40.0))],
+            },
+        }])]
     );
     Ok(())
 }

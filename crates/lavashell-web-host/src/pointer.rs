@@ -13,6 +13,13 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerSample {
+    pub x: f64,
+    pub y: f64,
+    pub time: DomTimestamp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerInput {
     pub id: i32,
     pub device: PointerType,
@@ -128,6 +135,7 @@ impl PointerTranslator {
     pub(crate) fn translate(
         &mut self,
         input: &PointerInput,
+        earlier: &[PointerSample],
         surface: SurfaceId,
         serials: &mut InputSerials,
     ) -> Result<PointerOutcome, IdsExhausted> {
@@ -137,9 +145,11 @@ impl PointerTranslator {
         let moment = Moment { at, time };
         match input.device {
             PointerType::Mouse => self.mouse_events(input, moment, surface, serials),
-            PointerType::Pen => Ok(self.touch_events(input, moment, surface, PointerKind::Pen)),
+            PointerType::Pen => {
+                Ok(self.touch_events(input, moment, earlier, surface, PointerKind::Pen))
+            }
             PointerType::Touch => {
-                Ok(self.touch_events(input, moment, surface, PointerKind::Finger))
+                Ok(self.touch_events(input, moment, earlier, surface, PointerKind::Finger))
             }
         }
     }
@@ -215,6 +225,7 @@ impl PointerTranslator {
         &mut self,
         input: &PointerInput,
         moment: Moment,
+        earlier: &[PointerSample],
         surface: SurfaceId,
         kind: PointerKind,
     ) -> PointerOutcome {
@@ -226,12 +237,20 @@ impl PointerTranslator {
                 .is_none()
                 .then_some(DeviceEvent::TouchDown { surface, sample }),
             PointerPhase::Move => self.touches.contains_key(&point).then(|| {
+                let earlier = (earlier.iter())
+                    .filter_map(|sample| {
+                        Some(TouchFrame {
+                            time: sample.time.input_time()?,
+                            positions: vec![css_point(sample.x, sample.y)?],
+                        })
+                    })
+                    .collect();
                 DeviceEvent::TouchMotion(vec![TouchMotion {
                     touches: vec![MovingTouch {
                         id: touch_id(point),
                         kind,
                     }],
-                    earlier: Vec::new(),
+                    earlier,
                     latest: TouchFrame {
                         time: moment.time,
                         positions: vec![moment.at],

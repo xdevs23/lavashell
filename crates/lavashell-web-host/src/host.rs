@@ -4,7 +4,7 @@ use crate::cursor::css_cursor;
 use crate::default_action::DefaultAction;
 use crate::display::{CanvasGeometry, CanvasLayout};
 use crate::key::{KeyPhase, KeyboardInput, ShortcutModifier};
-use crate::pointer::{PointerInput, PointerTranslator};
+use crate::pointer::{PointerInput, PointerSample, PointerTranslator};
 use crate::preferences::MediaQueryMatches;
 use crate::text_input::{TextareaEvent, TextareaMirror};
 use crate::timing::DomTimestamp;
@@ -169,11 +169,19 @@ impl WebHost {
     }
 
     pub fn pointer(&mut self, input: &PointerInput) -> Result<Vec<HostOutput>, WebHostError> {
+        self.pointer_motion(input, &[])
+    }
+
+    pub fn pointer_motion(
+        &mut self,
+        input: &PointerInput,
+        earlier: &[PointerSample],
+    ) -> Result<Vec<HostOutput>, WebHostError> {
         let Some(surface) = self.shown() else {
             return Ok(Vec::new());
         };
         let outcome = (self.pointer)
-            .translate(input, surface, &mut self.serials)
+            .translate(input, earlier, surface, &mut self.serials)
             .map_err(WebHostError::NumberInputSerial)?;
         let captured = outcome.capture.map(BrowserCommand::CapturePointer);
         Ok((outcome.events.into_iter().map(view))

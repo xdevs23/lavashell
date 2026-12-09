@@ -4093,6 +4093,7 @@ version = "0.1.0"
 dependencies = [
  "accesskit 0.25.1",
  "accesskit_consumer",
+ "lavashell-actor",
  "lavashell-core",
  "lavashell-enum-values",
  "lavashell-ids",

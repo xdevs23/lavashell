@@ -9,6 +9,7 @@ mod host;
 mod key;
 mod pointer;
 mod preferences;
+mod schedule;
 #[cfg(test)]
 mod test_error;
 mod text_input;
@@ -20,8 +21,9 @@ pub use default_action::DefaultAction;
 pub use display::{CanvasLayout, UnusableLayout};
 pub use host::{BrowserCommand, DomEventHandling, HostOutput, WebHost, WebHostError};
 pub use key::{KeyPhase, KeyboardInput, KeyboardModifier, KeyboardModifiers, ShortcutModifier};
-pub use pointer::{PointerInput, PointerPhase, PointerType, UnknownPointerType};
+pub use pointer::{PointerInput, PointerPhase, PointerSample, PointerType, UnknownPointerType};
 pub use preferences::{MediaQuery, MediaQueryMatches};
+pub use schedule::{DrainPlan, TurnQueue, TurnRest, timeout_milliseconds};
 pub use text_input::{
     InputType, SelectionDirection, TextareaAttributes, TextareaCommand, TextareaEvent,
     TextareaState, UnhandledInputType, UnknownSelectionDirection,
