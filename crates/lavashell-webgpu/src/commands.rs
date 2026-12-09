@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::buffer::COPY_ALIGNMENT;
+use crate::js_number::script_number;
 use crate::{
-    BindGroup, DynamicOffset, JsException, RenderPipeline, TexelOrigin, TexelRegion, Texture,
-    TextureSize, TextureUse, TextureView, WebGpuDevice, WebGpuError,
+    BindGroup, Buffer, BufferUse, DynamicOffset, JsException, RenderPipeline, TexelOrigin,
+    TexelRegion, Texture, TextureSize, TextureUse, TextureView, WebGpuDevice, WebGpuError,
 };
 use js_sys::JsNullable;
 use send_wrapper::SendWrapper;
 use std::marker::PhantomData;
+use std::num::NonZeroU64;
 use web_sys::{
     GpuColorDict, GpuCommandBuffer, GpuCommandEncoder, GpuLoadOp, GpuRenderPassColorAttachment,
     GpuRenderPassDescriptor, GpuRenderPassEncoder, GpuStoreOp,
@@ -32,6 +35,15 @@ pub struct TexelCopy<'a> {
     pub destination: &'a Texture,
     pub destination_origin: TexelOrigin,
     pub size: TextureSize,
+}
+
+#[derive(Clone, Copy)]
+pub struct BufferCopy<'a> {
+    pub source: &'a Buffer,
+    pub source_offset: u64,
+    pub destination: &'a Buffer,
+    pub destination_offset: u64,
+    pub size: NonZeroU64,
 }
 
 pub struct CommandRecording {
@@ -117,6 +129,52 @@ impl CommandRecording {
                 &size.extent(),
             )
             .map_err(|thrown| WebGpuError::CopyTexture(JsException::from(thrown)))
+    }
+
+    pub fn copy_buffer(&mut self, copy: BufferCopy<'_>) -> Result<(), WebGpuError> {
+        let BufferCopy {
+            source,
+            source_offset,
+            destination,
+            destination_offset,
+            size,
+        } = copy;
+        source.require(BufferUse::CopySource)?;
+        destination.require(BufferUse::CopyDestination)?;
+        if std::ptr::eq(source, destination) {
+            return Err(WebGpuError::BufferCopyWithinOneBuffer);
+        }
+        if [source_offset, destination_offset, size.get()]
+            .iter()
+            .any(|value| !value.is_multiple_of(COPY_ALIGNMENT))
+        {
+            return Err(WebGpuError::BufferCopyAlignment {
+                source_offset,
+                destination_offset,
+                size,
+            });
+        }
+        for (buffer, offset) in [(source, source_offset), (destination, destination_offset)] {
+            if !buffer.holds(offset, size.get()) {
+                return Err(WebGpuError::BufferCopyRange {
+                    offset,
+                    size,
+                    buffer_size: buffer.size(),
+                });
+            }
+        }
+        let number = |value: u64| {
+            script_number(value).map_err(|source| WebGpuError::BufferCopyNumber { value, source })
+        };
+        (self.raw)
+            .copy_buffer_to_buffer_with_f64_and_f64_and_f64(
+                source.raw(),
+                number(source_offset)?,
+                destination.raw(),
+                number(destination_offset)?,
+                number(size.get())?,
+            )
+            .map_err(|thrown| WebGpuError::CopyBuffer(JsException::from(thrown)))
     }
 
     #[must_use]

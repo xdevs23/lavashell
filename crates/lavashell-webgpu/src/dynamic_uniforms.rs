@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::buffer::WRITE_ALIGNMENT;
-use crate::{Buffer, BufferDescription, BufferUse, BufferUses, WebGpuDevice, WebGpuError};
-use lavashell_enum_values::FlagSet;
+use crate::{Buffer, BufferWrite, WebGpuDevice, WebGpuError};
 use std::num::{NonZeroU64, NonZeroUsize};
-use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DynamicOffset(u32);
@@ -16,22 +14,40 @@ impl DynamicOffset {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UniformUpload {
-    Nothing,
-    BufferKept,
-    BufferReplaced,
-}
-
-pub struct DynamicUniforms {
-    device: Arc<WebGpuDevice>,
+pub struct UniformBlockLayout {
     block_size: NonZeroU64,
     stride: NonZeroUsize,
-    staged: Vec<u8>,
-    buffer: Option<Buffer>,
 }
 
-impl DynamicUniforms {
-    pub fn new(device: &Arc<WebGpuDevice>, block_size: NonZeroU64) -> Result<Self, WebGpuError> {
+pub struct UniformBlocks {
+    layout: UniformBlockLayout,
+    staged: Vec<u8>,
+}
+
+impl UniformBlocks {
+    pub fn push(&mut self, block: &[u8]) -> Result<DynamicOffset, WebGpuError> {
+        let block_size = self.layout.block_size;
+        let length = u64::try_from(block.len()).map_err(WebGpuError::UniformBlockLength)?;
+        if length > block_size.get() {
+            return Err(WebGpuError::UniformBlockTooLong { length, block_size });
+        }
+        let start = self.staged.len();
+        let offset = u32::try_from(start).map_err(WebGpuError::DynamicOffsetRange)?;
+        let end = (start.checked_add(self.layout.stride.get()))
+            .ok_or(WebGpuError::UniformBlocksOverflow)?;
+        self.staged.extend_from_slice(block);
+        self.staged.resize(end, 0);
+        Ok(DynamicOffset(offset))
+    }
+
+    #[must_use]
+    pub fn staged_bytes(&self) -> usize {
+        self.staged.len()
+    }
+}
+
+impl UniformBlockLayout {
+    pub fn new(device: &WebGpuDevice, block_size: NonZeroU64) -> Result<Self, WebGpuError> {
         let limits = device.limits();
         if block_size.get() > limits.max_uniform_buffer_binding_size {
             return Err(WebGpuError::UniformBlockSize {
@@ -46,73 +62,35 @@ impl DynamicUniforms {
             .and_then(NonZeroU64::new)
             .ok_or(WebGpuError::UniformBlockStrideOverflow(block_size))?;
         Ok(Self {
-            device: Arc::clone(device),
             block_size,
             stride: NonZeroUsize::try_from(stride).map_err(WebGpuError::UniformBlockStride)?,
-            staged: Vec::new(),
-            buffer: None,
         })
     }
 
     #[must_use]
-    pub fn block_size(&self) -> NonZeroU64 {
+    pub fn block_size(self) -> NonZeroU64 {
         self.block_size
     }
 
-    pub fn push(&mut self, block: &[u8]) -> Result<DynamicOffset, WebGpuError> {
-        let length = u64::try_from(block.len()).map_err(WebGpuError::UniformBlockLength)?;
-        if length > self.block_size.get() {
-            return Err(WebGpuError::UniformBlockTooLong {
-                length,
-                block_size: self.block_size,
-            });
-        }
-        let start = self.staged.len();
-        let offset = u32::try_from(start).map_err(WebGpuError::DynamicOffsetRange)?;
-        let end =
-            (start.checked_add(self.stride.get())).ok_or(WebGpuError::UniformBlocksOverflow)?;
-        self.staged.extend_from_slice(block);
-        self.staged.resize(end, 0);
-        Ok(DynamicOffset(offset))
-    }
-
-    pub fn upload(&mut self) -> Result<UniformUpload, WebGpuError> {
-        let Some(length) = NonZeroUsize::new(self.staged.len()) else {
-            return Ok(UniformUpload::Nothing);
-        };
-        let needed = NonZeroU64::try_from(length).map_err(WebGpuError::UniformUploadSize)?;
-        let (buffer, upload) = match self.buffer.take() {
-            Some(buffer) if buffer.size() >= needed => (buffer, UniformUpload::BufferKept),
-            current => match self.grown_buffer(needed) {
-                Ok(grown) => (grown, UniformUpload::BufferReplaced),
-                Err(error) => {
-                    self.buffer = current;
-                    return Err(error);
-                }
-            },
-        };
-        self.buffer.insert(buffer).write(0, &self.staged)?;
-        self.staged.clear();
-        Ok(upload)
-    }
-
     #[must_use]
-    pub fn buffer(&self) -> Option<&Buffer> {
-        self.buffer.as_ref()
+    pub fn blocks(self) -> UniformBlocks {
+        UniformBlocks {
+            layout: self,
+            staged: Vec::new(),
+        }
     }
 
-    fn grown_buffer(&self, needed: NonZeroU64) -> Result<Buffer, WebGpuError> {
-        let limit = self.device.limits().max_buffer_size;
-        let size = needed
-            .checked_next_power_of_two()
-            .filter(|doubled| doubled.get() <= limit)
-            .unwrap_or(needed);
-        Buffer::new(
-            &self.device,
-            BufferDescription {
-                size,
-                uses: BufferUses::new([BufferUse::Uniform, BufferUse::CopyDestination]),
-            },
-        )
+    pub fn prepare_write<'a>(
+        self,
+        buffer: &'a Buffer,
+        blocks: &'a UniformBlocks,
+    ) -> Result<Option<BufferWrite<'a>>, WebGpuError> {
+        if blocks.layout != self {
+            return Err(WebGpuError::UniformBlocksOfOtherLayout);
+        }
+        if blocks.staged.is_empty() {
+            return Ok(None);
+        }
+        buffer.prepare_write(0, &blocks.staged).map(Some)
     }
 }

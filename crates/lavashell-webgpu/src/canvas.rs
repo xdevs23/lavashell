@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::texture::{require_texture_shape, texture_usage};
+use crate::texture::{TextureOwner, require_texture_shape, texture_usage};
 use crate::{
     JsException, Texture, TextureDescription, TextureFormat, TextureSize, TextureUses,
     WebGpuDevice, WebGpuError,
@@ -122,6 +122,7 @@ impl WebGpuCanvasSurface {
         Ok(Texture::adopt(
             raw,
             &self.device,
+            TextureOwner::CanvasContext,
             TextureDescription {
                 format: TextureFormat::from(configuration.format),
                 size,

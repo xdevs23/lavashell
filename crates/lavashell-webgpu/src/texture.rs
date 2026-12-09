@@ -117,12 +117,26 @@ pub struct TextureDescription {
     pub uses: TextureUses,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextureOwner {
+    Device,
+    CanvasContext,
+}
+
 pub struct Texture {
     raw: SendWrapper<GpuTexture>,
     device: Arc<WebGpuDevice>,
+    owner: TextureOwner,
     format: TextureFormat,
     size: TextureSize,
     uses: TextureUses,
+}
+
+pub struct TextureWrite<'a> {
+    texture: &'a Texture,
+    region: TexelRegion,
+    layout: GpuTexelCopyBufferLayout,
+    texels: &'a [u8],
 }
 
 pub struct TextureView {
@@ -144,17 +158,19 @@ impl Texture {
         );
         let raw = (device.raw().create_texture(&descriptor))
             .map_err(|thrown| WebGpuError::CreateTexture(JsException::from(thrown)))?;
-        Ok(Self::adopt(raw, device, description))
+        Ok(Self::adopt(raw, device, TextureOwner::Device, description))
     }
 
     pub(crate) fn adopt(
         raw: GpuTexture,
         device: &Arc<WebGpuDevice>,
+        owner: TextureOwner,
         description: TextureDescription,
     ) -> Self {
         Self {
             raw: SendWrapper::new(raw),
             device: Arc::clone(device),
+            owner,
             format: description.format,
             size: description.size,
             uses: description.uses,
@@ -185,7 +201,11 @@ impl Texture {
         })
     }
 
-    pub fn write(&self, region: TexelRegion, texels: &[u8]) -> Result<(), WebGpuError> {
+    pub fn prepare_write<'a>(
+        &'a self,
+        region: TexelRegion,
+        texels: &'a [u8],
+    ) -> Result<TextureWrite<'a>, WebGpuError> {
         self.require(TextureUse::CopyDestination)?;
         self.require_inside(region)?;
         let TextureSize { width, height } = region.size;
@@ -207,14 +227,12 @@ impl Texture {
         let layout = GpuTexelCopyBufferLayout::new();
         layout.set_bytes_per_row(bytes_per_row);
         layout.set_rows_per_image(height.get());
-        (self.device.queue())
-            .write_texture_with_u8_slice_and_gpu_extent_3d_dict(
-                &self.copy_at(region.origin),
-                texels,
-                &layout,
-                &region.size.extent(),
-            )
-            .map_err(|thrown| WebGpuError::WriteTexture(JsException::from(thrown)))
+        Ok(TextureWrite {
+            texture: self,
+            region,
+            layout,
+            texels,
+        })
     }
 
     pub(crate) fn require(&self, required: TextureUse) -> Result<(), WebGpuError> {
@@ -253,6 +271,34 @@ impl Texture {
         raw_origin.set_y(origin.y);
         copy.set_origin_gpu_origin_3d_dict(&raw_origin);
         copy
+    }
+}
+
+impl TextureWrite<'_> {
+    pub fn queue(self) -> Result<(), WebGpuError> {
+        let Self {
+            texture,
+            region,
+            layout,
+            texels,
+        } = self;
+        (texture.device.queue())
+            .write_texture_with_u8_slice_and_gpu_extent_3d_dict(
+                &texture.copy_at(region.origin),
+                texels,
+                &layout,
+                &region.size.extent(),
+            )
+            .map_err(|thrown| WebGpuError::WriteTexture(JsException::from(thrown)))
+    }
+}
+
+impl Drop for Texture {
+    fn drop(&mut self) {
+        match self.owner {
+            TextureOwner::Device => self.raw.destroy(),
+            TextureOwner::CanvasContext => {}
+        }
     }
 }
 

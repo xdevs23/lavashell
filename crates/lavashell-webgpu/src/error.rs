@@ -100,7 +100,10 @@ pub enum WebGpuError {
     },
     #[error("the bytes written to a buffer are more than a buffer size holds")]
     BufferWriteLength(#[source] TryFromIntError),
-    #[error("a write of {length} bytes at offset {offset} is not aligned to 4 bytes")]
+    #[error(
+        "a write of {length} bytes at offset {offset} is not aligned to {} bytes",
+        crate::buffer::WRITE_ALIGNMENT
+    )]
     BufferWriteAlignment { offset: u64, length: u64 },
     #[error(
         "a write of {length} bytes at offset {offset} reaches beyond the buffer of {size} bytes"
@@ -132,8 +135,8 @@ pub enum WebGpuError {
     UniformBlocksOverflow,
     #[error("the uniform blocks reach beyond the offsets a dynamic binding takes")]
     DynamicOffsetRange(#[source] TryFromIntError),
-    #[error("the uniform blocks take more bytes than a buffer size holds")]
-    UniformUploadSize(#[source] TryFromIntError),
+    #[error("the uniform blocks were staged for another block size or stride")]
+    UniformBlocksOfOtherLayout,
     #[error("a texture needs at least one use, but the description lists none")]
     TextureWithoutUse,
     #[error("the texture of {size:?} exceeds the {limit} texels per side the device allows")]
@@ -173,6 +176,61 @@ pub enum WebGpuError {
     },
     #[error("cannot copy between textures")]
     CopyTexture(#[source] JsException),
+    #[error("a copy between buffers reads and writes the same buffer")]
+    BufferCopyWithinOneBuffer,
+    #[error(
+        "a copy of {size} bytes from offset {source_offset} to offset {destination_offset} is not aligned to {} bytes",
+        crate::buffer::COPY_ALIGNMENT
+    )]
+    BufferCopyAlignment {
+        source_offset: u64,
+        destination_offset: u64,
+        size: NonZeroU64,
+    },
+    #[error(
+        "a copy of {size} bytes at offset {offset} reaches beyond the buffer of {buffer_size} bytes"
+    )]
+    BufferCopyRange {
+        offset: u64,
+        size: NonZeroU64,
+        buffer_size: NonZeroU64,
+    },
+    #[error(
+        "the copy offset or size {value} is beyond the integers that script numbers hold exactly"
+    )]
+    BufferCopyNumber {
+        value: u64,
+        #[source]
+        source: js_sys::TryFromIntError,
+    },
+    #[error("cannot copy between buffers")]
+    CopyBuffer(#[source] JsException),
+    #[error("a bind group binds {binding}, which its layout does not lay out")]
+    BindingOutsideLayout { binding: u32 },
+    #[error("a bind group binds {binding} more than once")]
+    BindingRepeated { binding: u32 },
+    #[error("a bind group leaves {binding} of its layout unbound")]
+    BindingMissing { binding: u32 },
+    #[error("a bind group binds a resource of another kind than its layout lays out at {binding}")]
+    BindingResourceKind { binding: u32 },
+    #[error("a buffer binding of {size} bytes exceeds the {limit} bytes the device binds at once")]
+    BufferBindingSize { size: NonZeroU64, limit: u64 },
+    #[error(
+        "a buffer binding of {size} bytes at offset {offset} is not aligned to the offset alignment {offset_alignment} or the size alignment of its kind"
+    )]
+    BufferBindingAlignment {
+        offset: u64,
+        size: NonZeroU64,
+        offset_alignment: u32,
+    },
+    #[error(
+        "a buffer binding of {size} bytes at offset {offset} reaches beyond the buffer of {buffer_size} bytes"
+    )]
+    BufferBindingRange {
+        offset: u64,
+        size: NonZeroU64,
+        buffer_size: NonZeroU64,
+    },
     #[error("the offset or size of a buffer binding is beyond the integers script numbers hold")]
     BindingRangeNumber(#[source] js_sys::TryFromIntError),
     #[error("cannot create a bind group layout")]

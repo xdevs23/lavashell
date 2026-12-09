@@ -11,6 +11,9 @@ use web_sys::{GpuBuffer, GpuBufferDescriptor, gpu_buffer_usage};
 // https://www.w3.org/TR/webgpu/#dom-gpuqueue-writebuffer
 pub(crate) const WRITE_ALIGNMENT: u64 = 4;
 
+// https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-copybuffertobuffer
+pub(crate) const COPY_ALIGNMENT: u64 = 4;
+
 flag_set!(
     pub enum BufferUse in BufferUses {
         CopySource,
@@ -47,6 +50,12 @@ pub struct Buffer {
     device: Arc<WebGpuDevice>,
     size: NonZeroU64,
     uses: BufferUses,
+}
+
+pub struct BufferWrite<'a> {
+    buffer: &'a Buffer,
+    script_offset: f64,
+    bytes: &'a [u8],
 }
 
 impl Buffer {
@@ -92,16 +101,17 @@ impl Buffer {
         self.uses
     }
 
-    pub fn write(&self, offset: u64, bytes: &[u8]) -> Result<(), WebGpuError> {
+    pub fn prepare_write<'a>(
+        &'a self,
+        offset: u64,
+        bytes: &'a [u8],
+    ) -> Result<BufferWrite<'a>, WebGpuError> {
         self.require(BufferUse::CopyDestination)?;
         let length = u64::try_from(bytes.len()).map_err(WebGpuError::BufferWriteLength)?;
         if !offset.is_multiple_of(WRITE_ALIGNMENT) || !length.is_multiple_of(WRITE_ALIGNMENT) {
             return Err(WebGpuError::BufferWriteAlignment { offset, length });
         }
-        if offset
-            .checked_add(length)
-            .is_none_or(|end| end > self.size.get())
-        {
+        if !self.holds(offset, length) {
             return Err(WebGpuError::BufferWriteRange {
                 offset,
                 length,
@@ -110,9 +120,17 @@ impl Buffer {
         }
         let script_offset = script_number(offset)
             .map_err(|source| WebGpuError::BufferWriteOffsetNumber { offset, source })?;
-        (self.device.queue())
-            .write_buffer_with_f64_and_u8_slice(&self.raw, script_offset, bytes)
-            .map_err(|thrown| WebGpuError::WriteBuffer(JsException::from(thrown)))
+        Ok(BufferWrite {
+            buffer: self,
+            script_offset,
+            bytes,
+        })
+    }
+
+    pub(crate) fn holds(&self, offset: u64, length: u64) -> bool {
+        offset
+            .checked_add(length)
+            .is_some_and(|end| end <= self.size.get())
     }
 
     pub(crate) fn require(&self, required: BufferUse) -> Result<(), WebGpuError> {
@@ -128,5 +146,24 @@ impl Buffer {
 
     pub(crate) fn raw(&self) -> &GpuBuffer {
         &self.raw
+    }
+}
+
+impl BufferWrite<'_> {
+    pub fn queue(self) -> Result<(), WebGpuError> {
+        let Self {
+            buffer,
+            script_offset,
+            bytes,
+        } = self;
+        (buffer.device.queue())
+            .write_buffer_with_f64_and_u8_slice(&buffer.raw, script_offset, bytes)
+            .map_err(|thrown| WebGpuError::WriteBuffer(JsException::from(thrown)))
+    }
+}
+
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        self.raw.destroy();
     }
 }
