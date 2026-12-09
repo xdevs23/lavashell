@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 pub(crate) mod added_screens;
 pub(crate) mod arrivals;
+mod clip_transfers;
 mod clipboard;
 mod display_frame_delivery;
 pub(crate) mod edited_field;

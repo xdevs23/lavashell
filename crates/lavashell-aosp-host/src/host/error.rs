@@ -55,6 +55,6 @@ pub enum AospError {
     Unsupported(Box<PlatformRequest>),
     #[error("cannot serve the watch requests")]
     Watch(#[from] WatchError),
-    #[error("cannot move the bytes of clipboard transfers")]
+    #[error("cannot move the bytes of pipe transfers")]
     Pipes(#[from] PipeError),
 }

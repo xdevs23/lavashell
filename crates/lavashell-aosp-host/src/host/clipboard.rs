@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
-use super::pipes::{AppPipe, DrainError, DrainedBytes, HostPipes, PipeError};
+use super::clip_transfers::{
+    ClipReadRefusal, SentTextFailure, offered_formats, preferred_text_format, read_sent_text,
+    start_clip_read,
+};
+use super::pipes::{AppPipe, DrainedBytes, HostPipes, PipeError};
 use super::served_capabilities::ServedCapability;
 use super::{AospHost, AospReports, HostMessage};
-use crate::clip::{ClipOffer, ClipText, StreamCopy};
 use crate::clipboard::{ClipSet, ClipboardAccess};
 use crate::native_api::NativeApi;
-use lavashell_core::transfer::TextFormat;
 use lavashell_error_chain::message_chain;
 use lavashell_platform::{
     Capability, ClipboardEvent, ClipboardRequest, FormatId, ReceiveRefusal, SelectionId,
-    SelectionRefusal, TransferReadEnd, TransferWriteEnd,
+    SelectionRefusal, TransferWriteEnd,
 };
 use std::io;
-use std::string::FromUtf8Error;
 use std::sync::Arc;
 
 inventory::submit! { ServedCapability(Capability::Clipboard) }
@@ -108,11 +109,8 @@ impl HostClipboard {
                 attached.start_selection(&mut self.pipes, selection, &formats, reports)
             }
             ClipboardRequest::Receive(receive, format) => {
-                let started = if is_text_format(&format.0) {
-                    start_text_receive(&*attached.access, &mut self.pipes)?
-                } else {
-                    start_stream_receive(&*attached.access, &format.0)
-                };
+                let started = start_clip_read(&*attached.access, &format, &mut self.pipes)?;
+                let started = started.map_err(receive_refusal);
                 reports.report(ClipboardEvent::ReceiveStarted(receive, started));
                 Ok(())
             }
@@ -137,21 +135,12 @@ fn report_offer<P: NativeApi>(access: &dyn ClipboardAccess, reports: &AospReport
     reports.report(ClipboardEvent::SelectionOffered(formats));
 }
 
-fn offered_formats(offer: ClipOffer) -> Vec<FormatId> {
-    let ClipOffer { text, stream_types } = offer;
-    let text_types = (text.then(TextFormat::by_preference).into_iter().flatten())
-        .map(|format| format.mime_type().to_owned());
-    let mut formats: Vec<FormatId> = Vec::new();
-    for mime_type in text_types.chain(stream_types) {
-        if !formats.iter().any(|offered| offered.0 == mime_type) {
-            formats.push(FormatId(mime_type));
-        }
+fn receive_refusal(refusal: ClipReadRefusal) -> ReceiveRefusal {
+    match refusal {
+        ClipReadRefusal::NoText => ReceiveRefusal::Empty,
+        ClipReadRefusal::NoStream => ReceiveRefusal::NoFormat,
+        ClipReadRefusal::Pipe(error) => ReceiveRefusal::Pipe(error.into()),
     }
-    formats
-}
-
-fn is_text_format(mime_type: &str) -> bool {
-    TextFormat::by_preference().any(|format| format.mime_type() == mime_type)
 }
 
 impl AttachedClipboard {
@@ -162,16 +151,10 @@ impl AttachedClipboard {
         formats: &[FormatId],
         reports: &AospReports<P>,
     ) -> Result<(), PipeError> {
-        let preferred = TextFormat::by_preference().find(|format| {
-            formats
-                .iter()
-                .any(|offered| offered.0 == format.mime_type())
-        });
-        let Some(format) = preferred else {
+        let Some(format) = preferred_text_format(formats) else {
             report_selection_set(selection, Err(SelectionRefusal::NoHostFormat), reports);
             return Ok(());
         };
-        let format = FormatId(format.mime_type().to_owned());
         match AppPipe::written_by_app() {
             Ok(AppPipe { app, host }) => {
                 if let Some(superseded) = self.draining.replace(selection) {
@@ -219,13 +202,13 @@ fn set_drained_text(
     access: &dyn ClipboardAccess,
     drained: DrainedBytes,
 ) -> Result<(), SelectionRefusal> {
-    let bytes = drained.map_err(|error| {
-        log::warn!("{}", message_chain(SelectionFailure::Drain(error)));
-        SelectionRefusal::TransferToHostFailed
-    })?;
-    let text = String::from_utf8(bytes).map_err(|error| {
-        log::warn!("{}", message_chain(SelectionFailure::NotUtf8(error)));
-        SelectionRefusal::NoHostFormat
+    let text = read_sent_text(drained).map_err(|failure| {
+        let refusal = match failure {
+            SentTextFailure::Drain(_) => SelectionRefusal::TransferToHostFailed,
+            SentTextFailure::NotUtf8(_) => SelectionRefusal::NoHostFormat,
+        };
+        log::warn!("{}", message_chain(failure));
+        refusal
     })?;
     match access.set_text(&text) {
         ClipSet::Set => Ok(()),
@@ -242,43 +225,6 @@ fn report_selection_set<P: NativeApi>(
     if outcome.is_ok() {
         reports.report(ClipboardEvent::SourceCancelled(selection));
     }
-}
-
-fn start_text_receive(
-    access: &dyn ClipboardAccess,
-    pipes: &mut HostPipes<SelectionId>,
-) -> Result<Result<TransferReadEnd, ReceiveRefusal>, PipeError> {
-    let text = match access.read_text() {
-        ClipText::Text(text) => text,
-        ClipText::Empty | ClipText::Unreadable => return Ok(Err(ReceiveRefusal::Empty)),
-    };
-    match AppPipe::read_by_app() {
-        Ok(AppPipe { app, host }) => {
-            pipes.feed(host, Arc::from(text.into_bytes()))?;
-            Ok(Ok(TransferReadEnd::from(app)))
-        }
-        Err(error) => Ok(Err(ReceiveRefusal::Pipe(error.into()))),
-    }
-}
-
-fn start_stream_receive(
-    access: &dyn ClipboardAccess,
-    mime_type: &str,
-) -> Result<TransferReadEnd, ReceiveRefusal> {
-    let AppPipe { app, host } =
-        AppPipe::read_by_app().map_err(|error| ReceiveRefusal::Pipe(error.into()))?;
-    match access.copy_stream(mime_type, host) {
-        StreamCopy::Started => Ok(TransferReadEnd::from(app)),
-        StreamCopy::NoStream => Err(ReceiveRefusal::NoFormat),
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-enum SelectionFailure {
-    #[error("cannot read the selection that the app sent for the clipboard")]
-    Drain(#[source] DrainError),
-    #[error("the app sent clipboard text that is not UTF-8")]
-    NotUtf8(#[source] FromUtf8Error),
 }
 
 #[cfg(test)]
