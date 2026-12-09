@@ -15,13 +15,13 @@ use lavashell_core::scene::tree::{
 };
 use lavashell_core::ui::NodeId;
 use lavashell_core::units::Dp;
-use lavashell_core::view::Cursor;
+use lavashell_core::view::{Cursor, InputAnswer};
 use lavashell_core::window::ResizeEdge;
 use lavashell_hosting_protocol::{
     AccessibilityChange, FocusRequest, FormatModifier, FrameSequence, GuestDevice, GuestMessage,
-    InputOutcome, InputSequence, InputVerdict, Present, PresentTiming, RecolorSurface,
-    RefreshSetting, SceneElement, SupportedFormat, SupportedFormats, SurfaceAccess, SurfaceId,
-    SurfacePlacement, SurfaceRequest, SurfaceSize, UpdateBase,
+    InputSequence, InputVerdict, Present, PresentTiming, RecolorSurface, RefreshSetting,
+    SceneElement, SupportedFormat, SupportedFormats, SurfaceAccess, SurfaceId, SurfacePlacement,
+    SurfaceRequest, SurfaceSize, UpdateBase,
 };
 use std::num::{NonZeroU8, NonZeroU32};
 use std::sync::Arc;
@@ -262,7 +262,7 @@ impl GuestMessageSeed {
             Self::DestroySurface(surface) => GuestMessage::DestroySurface(SurfaceId(*surface)),
             Self::InputVerdict { sequence, outcome } => GuestMessage::InputVerdict(InputVerdict {
                 sequence: InputSequence(*sequence),
-                outcome: *InputOutcome::ALL.get(usize::from(*outcome))?,
+                outcome: *InputAnswer::ALL.get(usize::from(*outcome))?,
             }),
             Self::Cursor(shape) => GuestMessage::Cursor(cursor(*shape)?),
             Self::TextSession(session) => GuestMessage::TextSession(match session {

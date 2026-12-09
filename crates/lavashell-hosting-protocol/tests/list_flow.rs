@@ -143,16 +143,19 @@ fn a_ready_revision_crosses_the_wire_only_as_far_as_the_host_pulled_it() -> Resu
 #[test]
 fn the_end_of_a_revision_is_sent_once_the_pull_reaches_it() -> Result<(), TestError> {
     let mut guest = Guest::new()?;
+    assert!(!guest.flow.has_unsent_revision());
     guest.flow.replace(head(1), removals(0..4).into_iter())?;
     guest.flow.pull(3);
     assert_eq!(
         guest.write_flow()?,
         batch(ReceivedList::Opened(head(1)), 0..3)
     );
+    assert!(guest.flow.has_unsent_revision());
     guest.flow.pull(10);
     let mut last = batch(ReceivedList::Continued(SceneRevision(1)), 3..4);
     last.push(scene(ReceivedList::Finished(SceneRevision(1))));
     assert_eq!(guest.write_flow()?, last);
+    assert!(!guest.flow.has_unsent_revision());
     assert_eq!(guest.write_flow()?, []);
     Ok(())
 }

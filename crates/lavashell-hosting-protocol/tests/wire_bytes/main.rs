@@ -13,18 +13,18 @@ use lavashell_core::geometry::{
 use lavashell_core::input_method::{SessionId, TextCommand};
 use lavashell_core::keyboard::Key;
 use lavashell_core::platform::{ColorScheme, LayoutDirection, ScrollPhysics};
-use lavashell_core::preferences::{MotionPreference, TextScaling};
+use lavashell_core::preferences::{ContrastPreference, MotionPreference, TextScaling};
 use lavashell_core::retained::UnbalancedRestore;
 use lavashell_core::scene::tree::{Change, Content, Node, Packet, SceneNodeId, Slot, SlotChange};
 use lavashell_core::ui::NodeId;
 use lavashell_core::units::{Density, Dp, NumberError};
-use lavashell_core::view::{Cursor, InputEvent};
+use lavashell_core::view::{Cursor, InputAnswer, InputEvent};
 use lavashell_core::window::ResizeEdge;
 use lavashell_hosting_protocol::{
     AccessibilityChange, AccessibilityHead, AccessibilityRevision, AgreedVersion, BaseNotFinished,
     FocusRequest, FormatListedTwice, ForwardedInput, FrameReader, FrameWriteError, FrameWriter,
     GuestHello, GuestList, GuestMessage, GuestToHost, GuestViewport, HandshakeError, HelloReader,
-    HostFacts, HostMessage, HostToGuest, InputOutcome, InputSequence, InputVerdict, ListFlow,
+    HostFacts, HostMessage, HostToGuest, InputSequence, InputVerdict, ListFlow,
     ListLengthOutsideBounds, ListPull, MessageWriteError, MessageWriter, NonZeroDuration,
     SceneElement, SceneHead, SceneRevision, SurfaceId, SurfacePlacement, TextInput, UpdateBase,
 };
@@ -142,11 +142,11 @@ fn guest_state_and_input_messages_of_the_first_version_keep_their_bytes() -> Res
         .collect();
     let cases = [
         (
-            verdict(300, InputOutcome::Handled),
+            verdict(300, InputAnswer::Handled),
             5,
             vec![0, 6, 0xac, 0x02, 0],
         ),
-        (verdict(1, InputOutcome::Unhandled), 4, vec![0, 6, 1, 1]),
+        (verdict(1, InputAnswer::Unhandled), 4, vec![0, 6, 1, 1]),
         (GuestMessage::DestroySurface(SurfaceId(7)), 3, vec![0, 5, 7]),
         (GuestMessage::Cursor(Cursor::Text), 3, vec![0, 7, 2]),
         (
@@ -299,12 +299,15 @@ fn host_state_messages_of_the_first_version_keep_their_bytes() -> Result<(), Tes
         text_scaling: TextScaling::default(),
         layout_direction: LayoutDirection::RightToLeft,
         scroll_physics: ScrollPhysics::AOSP_DEFAULT,
+        contrast: ContrastPreference::More,
+        reduced_transparency: true,
     });
     let facts_bytes = payload(&[
         &[1, 1, 1, 0],
         &numbers(&[1.0]),
         &[1],
         &numbers(&[50.0, 8000.0, 0.015]),
+        &[1, 1],
     ]);
     let pull = HostMessage::Pull(ListPull {
         list: GuestList::Accessibility,
@@ -312,7 +315,7 @@ fn host_state_messages_of_the_first_version_keep_their_bytes() -> Result<(), Tes
     });
     let cases = [
         (viewport, 57, viewport_bytes),
-        (facts, 37, facts_bytes),
+        (facts, 39, facts_bytes),
         (pull, 4, vec![8, 1, 0xac, 0x02]),
     ];
     for (message, length, payload) in cases {

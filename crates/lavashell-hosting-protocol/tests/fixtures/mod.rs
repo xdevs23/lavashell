@@ -2,7 +2,7 @@
 
 use lavashell_core::geometry::{Insets, NonNegativeInsets, NonNegativeSize, Point, Size};
 use lavashell_core::platform::{ColorScheme, LayoutDirection, ScrollPhysics};
-use lavashell_core::preferences::{MotionPreference, TextScaling};
+use lavashell_core::preferences::{ContrastPreference, MotionPreference, TextScaling};
 use lavashell_core::units::{Density, Dp, NumberError};
 use lavashell_core::view::InputEvent;
 use lavashell_hosting_protocol::{
@@ -31,6 +31,8 @@ pub fn facts_in(color_scheme: ColorScheme) -> HostMessage {
         text_scaling: TextScaling::default(),
         layout_direction: LayoutDirection::RightToLeft,
         scroll_physics: ScrollPhysics::AOSP_DEFAULT,
+        contrast: ContrastPreference::NoPreference,
+        reduced_transparency: false,
     })
 }
 

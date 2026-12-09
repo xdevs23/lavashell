@@ -52,6 +52,11 @@ impl<Head: StreamedList, Elements: Iterator<Item = Head::Element>> ListFlow<Head
         self.pulled = count;
     }
 
+    #[must_use]
+    pub fn has_unsent_revision(&self) -> bool {
+        self.flowing.is_some()
+    }
+
     pub fn replace(
         &mut self,
         head: Head,

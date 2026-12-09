@@ -7,12 +7,12 @@ use fixtures::{facts_in, pointer_move, present_now, pull, request_surface, viewp
 use lavashell_actor::{Closed, Merge, mailbox};
 use lavashell_core::platform::ColorScheme;
 use lavashell_core::units::NumberError;
-use lavashell_core::view::Cursor;
+use lavashell_core::view::{Cursor, InputAnswer};
 use lavashell_hosting_protocol::{
     AccessibilityRevision, FixedRate, FrameDue, FrameSequence, GuestList, GuestMessage,
-    GuestOutgoing, HostMessage, InputOutcome, InputSequence, InputVerdict, ListRevision,
-    MonotonicInstant, NonZeroDuration, Presented, RefreshConfig, RefreshSetting, RefreshTarget,
-    Released, SceneRevision, SurfaceAnswer, SurfaceId, SurfaceOutcome, SurfaceRefusal,
+    GuestOutgoing, HostMessage, InputSequence, InputVerdict, ListRevision, MonotonicInstant,
+    NonZeroDuration, Presented, RefreshConfig, RefreshSetting, RefreshTarget, Released,
+    SceneRevision, SurfaceAnswer, SurfaceId, SurfaceOutcome, SurfaceRefusal,
 };
 use std::time::Duration;
 
@@ -245,7 +245,7 @@ fn guest_list_revisions_and_state_pass_a_closed_intake_while_surface_and_input_m
         guest(GuestMessage::DestroySurface(SurfaceId(7))),
         guest(GuestMessage::InputVerdict(InputVerdict {
             sequence: InputSequence(1),
-            outcome: InputOutcome::Unhandled,
+            outcome: InputAnswer::Unhandled,
         })),
     ]
     .map(|outgoing| outgoing.passes_closed_intake());

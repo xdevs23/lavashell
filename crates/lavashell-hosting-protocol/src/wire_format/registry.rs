@@ -105,6 +105,10 @@ wire_enums! {
         2 => Image,
         3 => Stream,
     }
+    "ContrastPreference" for lavashell_core::preferences::ContrastPreference {
+        0 => NoPreference,
+        1 => More,
+    }
     "Cursor" for lavashell_core::view::Cursor {
         0 => Default,
         1 => Pointer,
@@ -215,6 +219,10 @@ wire_enums! {
         2 => Increasing,
         3 => Decreasing,
     }
+    "InputAnswer" for lavashell_core::view::InputAnswer {
+        0 => Handled,
+        1 => Unhandled,
+    }
     "InputEvent" for lavashell_core::view::InputEvent {
         0 => Leave,
         1 => CancelPointer,
@@ -233,10 +241,6 @@ wire_enums! {
         14 => Text,
         15 => Key,
         16 => Shortcut,
-    }
-    "InputOutcome" for crate::InputOutcome {
-        0 => Handled,
-        1 => Unhandled,
     }
     "Key" for lavashell_core::keyboard::Key {
         0 => Tab,
@@ -437,6 +441,11 @@ wire_enums! {
         2 => Next,
         3 => Go,
         4 => Send,
+    }
+    "TextAlignment" for lavashell_core::scene::TextAlignment {
+        0 => Start,
+        1 => Center,
+        2 => End,
     }
     "TextCommand" for lavashell_core::input_method::TextCommand {
         0 => Commit,

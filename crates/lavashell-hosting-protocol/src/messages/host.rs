@@ -4,7 +4,7 @@ use crate::{AttachmentIndex, ForwardedInput, FrameDue, Presented, Released, Surf
 use lavashell_core::geometry::{NonNegativeInsets, NonNegativeSize};
 use lavashell_core::input_method::{SessionId, TextCommand};
 use lavashell_core::platform::{ColorScheme, LayoutDirection, ScrollPhysics};
-use lavashell_core::preferences::{MotionPreference, TextScaling};
+use lavashell_core::preferences::{ContrastPreference, MotionPreference, TextScaling};
 use lavashell_core::units::Density;
 use lavashell_enum_values::enum_with_values;
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,8 @@ pub struct HostFacts {
     pub text_scaling: TextScaling,
     pub layout_direction: LayoutDirection,
     pub scroll_physics: ScrollPhysics,
+    pub contrast: ContrastPreference,
+    pub reduced_transparency: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

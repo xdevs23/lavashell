@@ -108,7 +108,6 @@ fn interpolated(points: &[(Sp, Dp)], size: Sp) -> Dp {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
 pub enum ContrastPreference {
     #[default]
     NoPreference,

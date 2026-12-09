@@ -8,7 +8,7 @@ use lavashell_core::geometry::{
 use lavashell_core::input_method::{SessionId, TextCommand};
 use lavashell_core::keyboard::Key;
 use lavashell_core::platform::{ColorScheme, LayoutDirection, ScrollPhysics};
-use lavashell_core::preferences::{MotionPreference, TextScaling};
+use lavashell_core::preferences::{ContrastPreference, MotionPreference, TextScaling};
 use lavashell_core::units::{Density, Dp, DpPerSecond};
 use lavashell_core::view::InputEvent;
 use lavashell_hosting_protocol::{
@@ -20,20 +20,25 @@ use lavashell_hosting_protocol::{
 use std::num::NonZeroU32;
 
 #[derive(Arbitrary, Debug)]
+pub struct HostFactsSeed {
+    color_scheme: u8,
+    reduced_motion: bool,
+    text_scale: f64,
+    layout_direction: u8,
+    fling_speeds: [f64; 2],
+    friction: f64,
+    more_contrast: bool,
+    reduced_transparency: bool,
+}
+
+#[derive(Arbitrary, Debug)]
 pub enum HostMessageSeed {
     Viewport {
         size: [f64; 2],
         density: f64,
         insets: [f64; 4],
     },
-    Facts {
-        color_scheme: u8,
-        reduced_motion: bool,
-        text_scale: f64,
-        layout_direction: u8,
-        fling_speeds: [f64; 2],
-        friction: f64,
-    },
+    Facts(HostFactsSeed),
     Input {
         sequence: u64,
         event: InputEventSeed,
@@ -190,6 +195,34 @@ impl HandedSurfaceSeed {
     }
 }
 
+impl HostFactsSeed {
+    fn facts(&self) -> Option<HostFacts> {
+        let [slowest, fastest] = self.fling_speeds;
+        Some(HostFacts {
+            color_scheme: *ColorScheme::ALL.get(usize::from(self.color_scheme))?,
+            motion: if self.reduced_motion {
+                MotionPreference::Reduced
+            } else {
+                MotionPreference::Full
+            },
+            text_scaling: TextScaling::linear(self.text_scale)?,
+            layout_direction: *LayoutDirection::ALL.get(usize::from(self.layout_direction))?,
+            scroll_physics: ScrollPhysics::new(
+                DpPerSecond::new(slowest),
+                DpPerSecond::new(fastest),
+                self.friction,
+            )
+            .ok()?,
+            contrast: if self.more_contrast {
+                ContrastPreference::More
+            } else {
+                ContrastPreference::NoPreference
+            },
+            reduced_transparency: self.reduced_transparency,
+        })
+    }
+}
+
 impl HostMessageSeed {
     pub(crate) fn message(&self, next: NextAttachment) -> Option<HostMessage> {
         Some(match self {
@@ -209,29 +242,7 @@ impl HostMessageSeed {
                 })
                 .ok()?,
             }),
-            Self::Facts {
-                color_scheme,
-                reduced_motion,
-                text_scale,
-                layout_direction,
-                fling_speeds: [slowest, fastest],
-                friction,
-            } => HostMessage::Facts(HostFacts {
-                color_scheme: *ColorScheme::ALL.get(usize::from(*color_scheme))?,
-                motion: if *reduced_motion {
-                    MotionPreference::Reduced
-                } else {
-                    MotionPreference::Full
-                },
-                text_scaling: TextScaling::linear(*text_scale)?,
-                layout_direction: *LayoutDirection::ALL.get(usize::from(*layout_direction))?,
-                scroll_physics: ScrollPhysics::new(
-                    DpPerSecond::new(*slowest),
-                    DpPerSecond::new(*fastest),
-                    *friction,
-                )
-                .ok()?,
-            }),
+            Self::Facts(facts) => HostMessage::Facts(facts.facts()?),
             Self::Input { sequence, event } => HostMessage::Input(ForwardedInput {
                 sequence: InputSequence(*sequence),
                 event: event.event()?,

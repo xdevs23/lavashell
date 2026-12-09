@@ -13,7 +13,7 @@ pub use accessibility::{AccessibilityChange, AccessibilityHead, AccessibilityRev
 pub(crate) use guest::GuestHead;
 pub use guest::{FocusRequest, GuestMessage, GuestRead};
 pub use host::{GuestList, GuestViewport, HostFacts, HostMessage, ListPull, TextInput};
-pub use input::{ForwardedInput, InputOutcome, InputSequence, InputVerdict};
+pub use input::{ForwardedInput, InputSequence, InputVerdict};
 pub use list::{ListRead, ListRevision, StreamedList, UpdateBase};
 pub use refresh::{
     FixedRate, FrameDue, FrameSequence, MonotonicInstant, NonZeroDuration, Presented,

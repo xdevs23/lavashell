@@ -30,9 +30,14 @@ impl de::Error for TraceStop {
 
 const ROUNDS: usize = 100_000;
 
+const NON_ZERO_BYTE: u8 = 1;
+const PRINTABLE_TAG_BYTE: u8 = b'a';
+const TRACED_BYTES: [u8; 2] = [NON_ZERO_BYTE, PRINTABLE_TAG_BYTE];
+
 #[derive(Default)]
 pub(super) struct StreamTrace {
     visits: BTreeMap<&'static str, ReachedEnum>,
+    reached: BTreeMap<&'static str, &'static [&'static str]>,
     refused: Vec<WireRefusal>,
 }
 
@@ -43,22 +48,41 @@ struct ReachedEnum {
 
 impl StreamTrace {
     pub(super) fn trace_from<T: for<'de> Deserialize<'de>>(&mut self) {
+        for byte in TRACED_BYTES {
+            self.trace_with_byte::<T>(byte);
+        }
+    }
+
+    fn trace_with_byte<T: for<'de> Deserialize<'de>>(&mut self, byte: u8) {
+        self.visits.clear();
         let mut traced_whole = false;
         let mut rounds = 0;
         while rounds < ROUNDS && !(traced_whole && self.unchosen().is_empty()) {
             traced_whole |= T::deserialize(Tracer {
                 reached: self,
                 nesting: 0,
+                byte,
             })
             .is_ok();
             rounds += 1;
         }
         let traced = std::any::type_name::<T>();
-        assert!(traced_whole, "no trace of {traced} reads back whole");
+        assert!(
+            traced_whole,
+            "tracing {traced} with byte {byte} never reads back a whole value"
+        );
         assert_eq!(
             self.unchosen(),
             Vec::<&str>::new(),
-            "tracing {traced} never chooses every variant of these enums"
+            "tracing {traced} with byte {byte} never chooses every variant of these enums"
+        );
+        let Self {
+            visits, reached, ..
+        } = self;
+        reached.extend(
+            visits
+                .iter()
+                .map(|(&name, enum_visits)| (name, enum_visits.variants)),
         );
     }
 
@@ -67,9 +91,7 @@ impl StreamTrace {
     }
 
     pub(super) fn into_variants(self) -> BTreeMap<&'static str, &'static [&'static str]> {
-        (self.visits.into_iter())
-            .map(|(name, reached)| (name, reached.variants))
-            .collect()
+        self.reached
     }
 
     fn unchosen(&self) -> Vec<&'static str> {
@@ -93,6 +115,7 @@ impl StreamTrace {
 struct Tracer<'reached> {
     reached: &'reached mut StreamTrace,
     nesting: usize,
+    byte: u8,
 }
 
 impl Tracer<'_> {
@@ -103,6 +126,7 @@ impl Tracer<'_> {
         Ok(Tracer {
             reached: self.reached,
             nesting: self.nesting + 1,
+            byte: self.byte,
         })
     }
 
@@ -144,7 +168,7 @@ impl<'de> Deserializer<'de> for Tracer<'_> {
     }
 
     fn deserialize_u8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, TraceStop> {
-        visitor.visit_u8(1)
+        visitor.visit_u8(self.byte)
     }
 
     fn deserialize_u16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, TraceStop> {
