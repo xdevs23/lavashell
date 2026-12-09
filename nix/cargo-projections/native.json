@@ -1383,6 +1383,7 @@
         "version": "0.1.0",
         "dependencies": [
           "lavashell-ids",
+          "rustix",
           "thiserror 2.0.21"
         ]
       },
@@ -3728,7 +3729,7 @@
   },
   "seedHashes": {
     "x86_64-unknown-linux-gnu": {
-      "registry": "414b5e98b68b5fb50005a38639fb1dae3c576646848ff1710c745dbcd198040b"
+      "registry": "ed48b935269e03f3bd5aca4638edd4211b5a981b7e64a7216d4ac67913c66c79"
     }
   }
 }

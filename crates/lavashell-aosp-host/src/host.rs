@@ -9,7 +9,6 @@ pub(crate) mod edited_field;
 mod error;
 mod frame_times;
 pub(crate) mod host_window;
-pub(crate) mod monotonic_clock;
 pub(crate) mod pipes;
 mod screen;
 mod screen_drags;

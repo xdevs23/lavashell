@@ -2246,6 +2246,7 @@
         "version": "0.1.0",
         "dependencies": [
           "lavashell-ids",
+          "rustix",
           "thiserror 2.0.21"
         ]
       },

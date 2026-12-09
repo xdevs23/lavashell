@@ -10,6 +10,7 @@ use crate::native::{
     WatchSources,
 };
 use crate::sctk;
+use lavashell_actor::MonotonicClock;
 use sctk::compositor::CompositorState;
 use sctk::output::OutputState;
 use sctk::reexports::calloop::{LoopHandle, RegistrationToken};
@@ -41,6 +42,7 @@ pub(crate) struct Translator {
     pub(super) loop_handle: LoopHandle<'static, Self>,
     pub(super) presentation: Option<PresentationFeedbackSource>,
     pub(super) text_inputs: TextInputs,
+    pub(super) clock: MonotonicClock,
 }
 
 impl Drop for Translator {
@@ -71,6 +73,7 @@ impl Translator {
             shm,
             presentation,
             mut text_inputs,
+            clock,
         } = wayland;
         let qh = queue.handle();
         let seats = SeatState::new(&globals, &qh);
@@ -102,6 +105,7 @@ impl Translator {
             loop_handle,
             presentation,
             text_inputs,
+            clock,
             qh,
         })
     }

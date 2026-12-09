@@ -12,6 +12,8 @@ mod latest;
 mod lock;
 mod mailbox;
 mod merge;
+#[cfg(unix)]
+mod monotonic_clock;
 mod outlet;
 mod pending;
 #[cfg(unix)]
@@ -42,6 +44,8 @@ pub use lock::{LockPoisoned, lock_ignoring_poison, lock_unpoisoned};
 pub use lock::{wait_ignoring_poison, wait_unpoisoned};
 pub use mailbox::{Closed, Intake, Offered, Receiver, Sender, Waker, mailbox};
 pub use merge::{Merge, MergeEffect};
+#[cfg(unix)]
+pub use monotonic_clock::MonotonicClock;
 pub use outlet::Outlet;
 #[cfg(unix)]
 pub use spawn::{Handle, spawn};

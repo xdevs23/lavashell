@@ -6,7 +6,7 @@ use crate::native::wire_messages::{FakeCompositor, advertised};
 use crate::native::{NativeRole, OwnedWlSurface, SurfaceExtensions};
 use crate::test_error::TestError;
 use crate::{Error, RequestsError, sctk};
-use lavashell_actor::{Outlet, Receiver, SystemClock, mailbox};
+use lavashell_actor::{Outlet, Receiver, mailbox};
 use lavashell_core::surface::SurfaceId;
 use lavashell_platform::{PlatformEvent, PlatformRequest, WindowPlacement, WindowRole};
 use sctk::reexports::calloop::EventLoop;
@@ -42,12 +42,13 @@ impl ServedTranslator {
             (event_loop.handle()).insert_source(arrivals, |(), (), _: &mut Translator| {})?;
         let (_no_requests_are_sent, requests) = mailbox::<PlatformRequest>();
         let (sender, view) = mailbox::<PlatformEvent>();
+        let clock = Arc::new(wayland.clock);
         let reports = WaylandReports {
             view: sender.outlet(|event| event),
             scheduler: Outlet::new(|_| Ok(())),
             renderer: Outlet::new(|_| Ok(())),
             streams: Outlet::new(|_| Ok(())),
-            clock: Arc::new(SystemClock::start()),
+            clock,
         };
         let requests = Requests::new(requests.intake(), source);
         let translator = Translator::new(wayland, reports, requests, event_loop.handle())?;

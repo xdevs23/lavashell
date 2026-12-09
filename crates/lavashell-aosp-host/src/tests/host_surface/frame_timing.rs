@@ -4,18 +4,17 @@ use super::{
     reports, second_surface, served, shown, timeline_host, window,
 };
 use crate::host::AospError;
-use crate::host::monotonic_clock::MonotonicClock;
 use crate::tests::TestError;
 use crate::tests::simulated::{AospHost, HostWindow, ScreenMessage};
 use crate::tests::simulated::{DisplaySurface, SIDE};
-use lavashell_actor::{Clock, Timeout, mailbox};
+use lavashell_actor::mailbox;
 use lavashell_core::frame::{FrameDemand, FrameDueTimes, FrameTimer};
 use lavashell_core::platform::ColorScheme;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::units::Density;
 use lavashell_platform::{PlatformLinks, PlatformRequest, SurfaceRequest};
-use rustix::time::{ClockId, Timespec, clock_gettime};
-use std::sync::{Arc, mpsc};
+use rustix::time::{ClockId, clock_gettime};
+use std::sync::mpsc;
 use std::time::Duration;
 
 const START: Duration = Duration::from_secs(2);
@@ -166,29 +165,4 @@ fn the_clock_of_a_display_host_reads_the_monotonic_clock_of_the_device() -> Resu
     let after = read_monotonic_clock()?;
     assert!(before <= in_run && in_run <= after);
     Ok(())
-}
-
-#[test]
-fn a_monotonic_clock_counts_on_from_the_reading_it_started_at() -> Result<(), TestError> {
-    let start = Timespec {
-        tv_sec: 5,
-        tv_nsec: 0,
-    };
-    let clock = MonotonicClock::start_at(start)?;
-    assert!(clock.now() >= Duration::from_secs(5));
-    let waiter = clock.waiter(Arc::new(|| {}));
-    assert_eq!(
-        waiter.wait_until(Some(Duration::from_secs(5))),
-        Timeout::Passed
-    );
-    Ok(())
-}
-
-#[test]
-fn a_monotonic_clock_does_not_start_at_a_negative_reading() {
-    let negative = Timespec {
-        tv_sec: -1,
-        tv_nsec: 0,
-    };
-    assert!(MonotonicClock::start_at(negative).is_err());
 }

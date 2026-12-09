@@ -35,7 +35,7 @@ use crate::native::{
 };
 use crate::sctk;
 use crate::wayland_display::WaylandDisplay;
-use lavashell_actor::SystemClock;
+use lavashell_actor::MonotonicClock;
 use lavashell_error_chain::message_chain;
 use lavashell_platform::{
     CacheDirectory, Capability, HostFacts, NativeDisplay, Platform, PlatformLinks,
@@ -69,6 +69,7 @@ pub struct Wayland {
     shm: Shm,
     presentation: Option<PresentationFeedbackSource>,
     text_inputs: TextInputs,
+    clock: MonotonicClock,
 }
 
 impl Wayland {
@@ -77,6 +78,7 @@ impl Wayland {
         globals: GlobalList,
         queue: EventQueue<Translator>,
     ) -> Result<Self, ConnectionError> {
+        let clock = MonotonicClock::start().map_err(ConnectionError::ReadMonotonicClock)?;
         let qh = queue.handle();
         Ok(Self {
             protocols: SurfaceProtocols::bind(&globals, &qh),
@@ -90,6 +92,7 @@ impl Wayland {
             shm: Shm::bind(&globals, &qh).map_err(ConnectionError::BindShm)?,
             presentation: PresentationFeedbackSource::bind(&globals, &qh),
             text_inputs: TextInputs::bind(&globals, &qh),
+            clock,
             globals,
             queue,
             connection,
@@ -124,11 +127,12 @@ impl Platform for Wayland {
                 message_chain(failure)
             );
         }
+        let clock = Arc::new(wayland.clock);
         Ok(lavashell_platform::Connection {
             platform: wayland,
             backend: Some(backend),
             host,
-            clock: Arc::new(SystemClock::start()),
+            clock,
             cache_directory: CacheDirectory::in_user_cache(),
         })
     }

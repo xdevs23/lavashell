@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::AospError;
-use super::monotonic_clock::MonotonicClock;
 use crate::native_window::Presentation;
-use lavashell_actor::{Clock, SteppedClock};
+use lavashell_actor::{Clock, MonotonicClock, SteppedClock};
 use std::sync::Arc;
 
 pub(super) enum FrameTimes {

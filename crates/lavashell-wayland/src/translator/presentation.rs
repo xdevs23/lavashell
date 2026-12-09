@@ -22,7 +22,7 @@ impl Dispatch<WpPresentation, ()> for Translator {
         if let wp_presentation::Event::ClockId { clk_id } = event
             && let Some(presentation) = &mut state.presentation
         {
-            presentation.read_clock(clk_id, state.links.clock.as_ref());
+            presentation.read_clock(clk_id);
         }
     }
 }
@@ -53,9 +53,8 @@ impl Dispatch<WpPresentationFeedback, PresentationFeedbackTarget> for Translator
                 TimingEvent::Presented {
                     surface: data.surface,
                     frame: data.timing,
-                    time: (state.presentation.as_ref()).and_then(|presentation| {
-                        presentation.observed(absolute, state.links.clock.as_ref())
-                    }),
+                    time: (state.presentation.as_ref())
+                        .and_then(|presentation| presentation.observed(absolute, &state.clock)),
                     refresh: (refresh != 0).then(|| Duration::from_nanos(u64::from(refresh))),
                     flags: presentation_flags(wp_presentation_feedback::Kind::from_bits_truncate(
                         flags.into(),

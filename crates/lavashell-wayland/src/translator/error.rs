@@ -8,6 +8,7 @@ use lavashell_store::SelectionError;
 use sctk::reexports::client::ConnectError;
 use sctk::reexports::client::backend::WaylandError;
 use sctk::reexports::client::globals::{BindError, GlobalError};
+use std::num::TryFromIntError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionError {
@@ -23,6 +24,8 @@ pub enum ConnectionError {
     BindCompositor(#[source] BindError),
     #[error("the registered renderers cannot draw on the display")]
     PrepareRenderer(#[source] SelectionError<RendererFailure>),
+    #[error("the monotonic clock reported a negative time")]
+    ReadMonotonicClock(#[source] TryFromIntError),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -42,7 +45,9 @@ impl NamesNextStep for ConnectionError {
             Self::ReadGlobals(GlobalError::Backend(error)) | Self::Flush(error) => {
                 next_step_after(error)
             }
-            Self::ReadGlobals(GlobalError::InvalidId(_)) => NextStep::ReportTheFailure,
+            Self::ReadGlobals(GlobalError::InvalidId(_)) | Self::ReadMonotonicClock(_) => {
+                NextStep::ReportTheFailure
+            }
             Self::BindShm(_) | Self::BindCompositor(_) => NextStep::UseSupportingPlatform,
             Self::PrepareRenderer(error) => error.next_step(),
         }
