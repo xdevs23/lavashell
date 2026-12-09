@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 {
   pkgs,
+  root,
   toolchain,
   sources,
   assets,
@@ -31,6 +32,11 @@ let
     "lavashell-lucide"
     "lavashell-keyboard"
   ];
+  webCrates = [
+    "lavashell-webgpu"
+  ];
+  cargoTargetVariable = lib.toUpper (lib.replaceStrings [ "-" ] [ "_" ] target);
+  targetEnvironment."CARGO_TARGET_${cargoTargetVariable}_RUSTFLAGS" = "--cfg=web_sys_unstable_apis";
   lintPackages = import ./cargo-clippy.nix {
     inherit pkgs;
     rustcTarget = target;
@@ -41,14 +47,15 @@ let
       lib.concatMap (crate: [
         "--package"
         crate
-      ]) portableCrates
+      ]) (portableCrates ++ webCrates)
     )
     // {
       pname = "lavashell-web-clippy-${target}";
       inherit (sources) version;
-      inherit (sources.sourceAndCargoDeps sources.nativeDirectory) src cargoDeps;
+      src = root;
+      inherit (sources.cargoWorkspaces.main) cargoDeps;
       inherit (artifactRecord) nativeBuildInputs;
-      env = assets.environment;
+      env = assets.environment // targetEnvironment;
       dontBuild = true;
       doCheck = false;
       dontFixup = true;
@@ -63,6 +70,7 @@ in
   checks."web-clippy-${target}" = clippy;
   shell = pkgs.mkShell (
     assets.environment
+    // targetEnvironment
     // {
       packages = [
         rust

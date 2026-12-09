@@ -33,6 +33,7 @@ members = [
     "crates/lavashell-draw-text",
     "crates/lavashell-renderer",
     "crates/lavashell-renderer-vulkan",
+    "crates/lavashell-webgpu",
     "crates/lavashell-platform",
     "crates/lavashell-platform-native-window",
     "crates/lavashell-ids",
@@ -142,6 +143,7 @@ lavashell-draw-image = { path = "crates/lavashell-draw-image" }
 lavashell-draw-text = { path = "crates/lavashell-draw-text" }
 lavashell-renderer = { path = "crates/lavashell-renderer" }
 lavashell-renderer-vulkan = { path = "crates/lavashell-renderer-vulkan" }
+lavashell-webgpu = { path = "crates/lavashell-webgpu" }
 lavashell-platform = { path = "crates/lavashell-platform" }
 lavashell-platform-native-window = { path = "crates/lavashell-platform-native-window" }
 lavashell-ids = { path = "crates/lavashell-ids" }
@@ -215,6 +217,7 @@ icu_segmenter = "=2.3.0"
 ignore = "=0.4.34"
 inventory = "=0.3.25"
 jni = "=0.22.4"
+js-sys = "=0.3.106"
 kurbo = "=0.13.1"
 naga = { version = "=26.0.0", default-features = false }
 nix = { version = "=0.31.3", default-features = false }
@@ -239,6 +242,7 @@ regex = "=1.13.1"
 roxmltree = "=0.21.1"
 rspirv = "=0.13.0"
 rustix = "=1.1.6"
+send_wrapper = "=0.6.0"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
 skrifa = "=0.50.0"
@@ -261,6 +265,9 @@ unicode-bidi = "=0.3.18"
 unicode-segmentation = "=1.13.3"
 unidiff = { version = "=0.4.1", default-features = false }
 url = "=2.5.8"
+wasm-bindgen = "=0.2.129"
+wasm-bindgen-futures = "=0.4.79"
+web-sys = { version = "=0.3.106", default-features = false }
 wgpu = { version = "=26.0.1", default-features = false }
 wayland-backend = { version = "=0.3.17", features = ["client_system"] }
 wayland-scanner = "=0.31.11"

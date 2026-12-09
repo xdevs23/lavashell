@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#![cfg(target_arch = "wasm32")]
+#![forbid(unsafe_code)]
+
+mod acquire;
+mod binding;
+mod buffer;
+mod canvas;
+mod commands;
+mod device;
+mod dynamic_uniforms;
+mod error;
+mod features;
+mod flags;
+mod js_number;
+mod limits;
+mod loss;
+mod offered_device;
+mod pipeline;
+mod sampler;
+mod shader;
+mod texture;
+mod uncaptured;
+
+pub use acquire::acquire_device;
+pub use binding::{
+    BindGroup, BindGroupEntry, BindGroupLayout, BindGroupLayoutEntry, BindingLayout,
+    BindingResource, BufferBindingKind, BufferOffset, PipelineLayout, SampledTextureKind,
+    SamplerBindingKind,
+};
+pub use buffer::{Buffer, BufferDescription, BufferUse, BufferUses};
+pub use canvas::{CanvasAlphaMode, CanvasConfiguration, CanvasFormat, WebGpuCanvasSurface};
+pub use commands::{ClearColor, ColorLoad, CommandBuffer, CommandRecording, RenderPass, TexelCopy};
+pub use device::WebGpuDevice;
+pub use dynamic_uniforms::{DynamicOffset, DynamicUniforms, UniformUpload};
+pub use error::{ExceptionName, JsException, WebGpuAcquireError, WebGpuError};
+pub use features::{DeviceFeature, DeviceFeatures};
+pub use limits::{DeviceLimit, DeviceLimits};
+pub use loss::{DeviceLossReason, DeviceLost};
+pub use offered_device::OfferedWebGpuDevice;
+pub use pipeline::{
+    Blend, BlendEquation, BlendFactor, BlendOp, ColorTarget, PrimitiveTopology, RenderPipeline,
+    RenderPipelineDescription, ShaderEntry,
+};
+pub use sampler::{AddressMode, Filter, Sampler, SamplerDescription};
+pub use shader::{ShaderModule, ShaderStage, ShaderStages};
+pub use texture::{
+    TexelOrigin, TexelRegion, Texture, TextureDescription, TextureFormat, TextureSize, TextureUse,
+    TextureUses, TextureView,
+};
+pub use uncaptured::{UncapturedError, UncapturedErrorKind};

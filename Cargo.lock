@@ -4008,6 +4008,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-webgpu"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "lavashell-actor",
+ "lavashell-enum-values",
+ "send_wrapper",
+ "thiserror 2.0.21",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

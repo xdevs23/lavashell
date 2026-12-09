@@ -66,6 +66,7 @@
       web = import ./nix/web.nix {
         inherit
           pkgs
+          root
           sources
           assets
           ;
