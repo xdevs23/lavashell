@@ -24,6 +24,7 @@ members = [
     "crates/lavashell-draw-gpu",
     "crates/lavashell-test-draw-gpu",
     "crates/lavashell-draw-vulkan",
+    "crates/lavashell-draw-webgpu",
     "crates/lavashell-draw-fonts",
     "crates/lavashell-draw-fonts-aosp",
     "crates/lavashell-draw-fonts-aosp-matching",
@@ -137,6 +138,7 @@ lavashell-draw-shaders = { path = "crates/lavashell-draw-shaders" }
 lavashell-draw-gpu = { path = "crates/lavashell-draw-gpu" }
 lavashell-test-draw-gpu = { path = "crates/lavashell-test-draw-gpu" }
 lavashell-draw-vulkan = { path = "crates/lavashell-draw-vulkan" }
+lavashell-draw-webgpu = { path = "crates/lavashell-draw-webgpu" }
 lavashell-draw-fonts = { path = "crates/lavashell-draw-fonts", default-features = false }
 lavashell-draw-fonts-aosp = { path = "crates/lavashell-draw-fonts-aosp" }
 lavashell-draw-fonts-aosp-matching = { path = "crates/lavashell-draw-fonts-aosp-matching" }

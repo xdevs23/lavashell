@@ -3292,6 +3292,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-draw-webgpu"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "lavashell-draw",
+ "lavashell-draw-gpu",
+ "lavashell-draw-shaders",
+ "lavashell-enum-values",
+ "lavashell-error-chain",
+ "lavashell-ids",
+ "lavashell-store",
+ "lavashell-webgpu",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lavashell-effect-quality"
 version = "0.1.0"
 dependencies = [
