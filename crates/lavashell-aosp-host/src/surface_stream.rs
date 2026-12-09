@@ -287,6 +287,7 @@ pub struct QueuedFrame<P: ForeignImports> {
 impl<P: ForeignImports> ProducedFrame for QueuedFrame<P> {
     type BufferKey = BufferId;
     type Queue = ReaderToken;
+    type ReleaseFence = OwnedFd;
 
     fn buffer_key(&self) -> BufferId {
         self.id

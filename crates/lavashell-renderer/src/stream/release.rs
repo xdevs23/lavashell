@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{CompletionStatus, Completions, ProducedFrame};
+use super::{CompletionStatus, Completions, FrameSampler, ProducedFrame};
 use crate::error::FailureList;
-use std::os::fd::OwnedFd;
 use std::rc::Rc;
 
 enum Work<C> {
@@ -18,8 +17,8 @@ impl<C> Clone for Work<C> {
     }
 }
 
-enum ReleaseAfter<C> {
-    Fence(Option<OwnedFd>),
+enum ReleaseAfter<C, R> {
+    Fence(Option<R>),
     Work(Work<C>),
 }
 
@@ -34,12 +33,14 @@ impl<C, F> Held<C, F> {
     }
 }
 
-pub(super) struct ReleaseTracker<C: Completions, F> {
-    after: ReleaseAfter<C::Completion>,
-    held: Vec<Held<C::Completion, F>>,
+type ReleaseFence<S> = <<S as FrameSampler>::Frame as ProducedFrame>::ReleaseFence;
+
+pub(super) struct ReleaseTracker<S: FrameSampler> {
+    after: ReleaseAfter<S::Completion, ReleaseFence<S>>,
+    held: Vec<Held<S::Completion, S::Frame>>,
 }
 
-impl<C: Completions, F> Default for ReleaseTracker<C, F> {
+impl<S: FrameSampler> Default for ReleaseTracker<S> {
     fn default() -> Self {
         Self {
             after: ReleaseAfter::Fence(None),
@@ -48,18 +49,18 @@ impl<C: Completions, F> Default for ReleaseTracker<C, F> {
     }
 }
 
-impl<C: Completions, F: ProducedFrame> ReleaseTracker<C, F> {
+impl<S: FrameSampler> ReleaseTracker<S> {
     pub fn wait_for(
         &mut self,
-        completions: &C,
-        handed_back: Result<Option<OwnedFd>, C::Error>,
-    ) -> Result<(), C::Error> {
+        sampler: &S,
+        handed_back: Result<Option<ReleaseFence<S>>, S::Error>,
+    ) -> Result<(), S::Error> {
         let mut failures = FailureList::default();
         let after = match handed_back {
             Ok(fence) => ReleaseAfter::Fence(fence),
             Err(error) => {
                 failures.push(error);
-                ReleaseAfter::Work(submitted_work(completions, &mut failures))
+                ReleaseAfter::Work(submitted_work(sampler, &mut failures))
             }
         };
         if let ReleaseAfter::Work(Work::Submitted(work)) = std::mem::replace(&mut self.after, after)
@@ -69,10 +70,10 @@ impl<C: Completions, F: ProducedFrame> ReleaseTracker<C, F> {
         failures.into_result()
     }
 
-    pub fn release(&mut self, completions: &C, frame: F) -> Result<(), C::Error> {
+    pub fn release(&mut self, sampler: &S, frame: S::Frame) -> Result<(), S::Error> {
         let copied = match &self.after {
             ReleaseAfter::Fence(fence) => (fence.as_ref())
-                .map(|fence| completions.copy_release_fence(fence))
+                .map(|fence| sampler.copy_release_fence(fence))
                 .transpose(),
             ReleaseAfter::Work(work) => {
                 let work = work.clone();
@@ -88,18 +89,18 @@ impl<C: Completions, F: ProducedFrame> ReleaseTracker<C, F> {
             Err(error) => {
                 let mut failures = FailureList::default();
                 failures.push(error);
-                let work = submitted_work(completions, &mut failures);
+                let work = submitted_work(sampler, &mut failures);
                 self.hold(Some(frame), work);
                 failures.into_result()
             }
         }
     }
 
-    pub fn return_finished(&mut self, completions: &C) -> Result<(), C::Error> {
+    pub fn return_finished(&mut self, sampler: &S) -> Result<(), S::Error> {
         let mut failures = FailureList::default();
         for held in std::mem::take(&mut self.held) {
             let status = match &held.work {
-                Work::Submitted(completion) => completions.status(completion),
+                Work::Submitted(completion) => sampler.status(completion),
                 Work::Unknown => Ok(CompletionStatus::Pending),
             };
             match status {
@@ -114,7 +115,7 @@ impl<C: Completions, F: ProducedFrame> ReleaseTracker<C, F> {
         failures.into_result()
     }
 
-    fn hold(&mut self, frame: Option<F>, work: Work<C::Completion>) {
+    fn hold(&mut self, frame: Option<S::Frame>, work: Work<S::Completion>) {
         self.held.push(Held { work, frame });
     }
 }

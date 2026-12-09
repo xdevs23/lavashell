@@ -19,11 +19,7 @@ struct Latched<I: ImportHandBack> {
 }
 
 impl<I: ImportHandBack> Latched<I> {
-    fn release(
-        self,
-        releases: &mut ReleaseTracker<I, I::Frame>,
-        importer: &I,
-    ) -> Result<(), I::Error> {
+    fn release(self, releases: &mut ReleaseTracker<I>, importer: &I) -> Result<(), I::Error> {
         if self.import.is_none() {
             self.frame.release(None);
             return Ok(());
@@ -43,7 +39,7 @@ pub struct LatchedFrames<I: ImportHandBack> {
     latched: HashMap<StreamId, Latched<I>>,
     imports: BTreeMap<<I::Frame as ProducedFrame>::BufferKey, CachedImport<I>>,
     importer: I,
-    releases: ReleaseTracker<I, I::Frame>,
+    releases: ReleaseTracker<I>,
     detach_failures: FailureList<I::Error>,
 }
 

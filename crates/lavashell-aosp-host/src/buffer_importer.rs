@@ -31,10 +31,6 @@ impl<P: ForeignImports> Completions for HardwareBufferImporter<P> {
     fn status(&self, completion: &P::Completion) -> Result<CompletionStatus, Error<P>> {
         P::completion_status(completion).map_err(Error::CompletionStatus)
     }
-
-    fn copy_release_fence(&self, fence: &OwnedFd) -> Result<OwnedFd, Error<P>> {
-        P::copy_release_fence(&self.0, fence).map_err(Error::CopyReleaseFence)
-    }
 }
 
 impl<P: ForeignImports> FrameSampler for HardwareBufferImporter<P> {
@@ -43,6 +39,10 @@ impl<P: ForeignImports> FrameSampler for HardwareBufferImporter<P> {
 
     fn sample(&self, frame: &QueuedFrame<P>) -> Result<Sampling<P::Sampled>, Error<P>> {
         buffer_sampling::read_sampling::<P>(&self.0, &frame.buffer).map_err(Error::BufferProperties)
+    }
+
+    fn copy_release_fence(&self, fence: &OwnedFd) -> Result<OwnedFd, Error<P>> {
+        P::copy_release_fence(&self.0, fence).map_err(Error::CopyReleaseFence)
     }
 }
 

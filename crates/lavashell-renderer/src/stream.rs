@@ -10,7 +10,6 @@ use crate::{Painter, StreamFrames, StreamRejection};
 use lavashell_core::prelude::{PixelSize, Presented, StreamId, StreamImage};
 use lavashell_draw::{ExternalColor, ExternalImageId, PixelRange};
 use std::ops::Range;
-use std::os::fd::OwnedFd;
 use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +28,7 @@ pub enum Taken<F> {
 pub trait ProducedFrame {
     type BufferKey: Ord + Copy;
     type Queue: BufferQueue + Clone;
+    type ReleaseFence;
 
     fn buffer_key(&self) -> Self::BufferKey;
 
@@ -44,7 +44,7 @@ pub trait ProducedFrame {
         PixelSize::new(length(crop.columns), length(crop.rows))
     }
 
-    fn release(self, after: Option<OwnedFd>);
+    fn release(self, after: Option<Self::ReleaseFence>);
 }
 
 pub trait BufferQueue {
@@ -80,8 +80,6 @@ pub trait Completions {
     fn completion(&self) -> Result<Self::Completion, Self::Error>;
 
     fn status(&self, completion: &Self::Completion) -> Result<CompletionStatus, Self::Error>;
-
-    fn copy_release_fence(&self, fence: &OwnedFd) -> Result<OwnedFd, Self::Error>;
 }
 
 pub enum Sampling<S> {
@@ -94,6 +92,11 @@ pub trait FrameSampler: Completions {
     type Sampled;
 
     fn sample(&self, frame: &Self::Frame) -> Result<Sampling<Self::Sampled>, Self::Error>;
+
+    fn copy_release_fence(
+        &self,
+        fence: &<Self::Frame as ProducedFrame>::ReleaseFence,
+    ) -> Result<<Self::Frame as ProducedFrame>::ReleaseFence, Self::Error>;
 }
 
 pub trait FrameImporter: FrameSampler {
@@ -110,7 +113,7 @@ pub trait ImportHandBack: FrameImporter {
         &mut self,
         gpu: &mut Self::Gpu,
         imports: &[Rc<Self::Import>],
-    ) -> Result<Option<OwnedFd>, Self::Error>;
+    ) -> Result<Option<<Self::Frame as ProducedFrame>::ReleaseFence>, Self::Error>;
 
     fn poll(&mut self) -> Result<(), Self::Error>;
 }
