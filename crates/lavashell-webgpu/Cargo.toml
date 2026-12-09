@@ -16,6 +16,7 @@ doctest = false
 js-sys.workspace = true
 lavashell-actor.workspace = true
 lavashell-enum-values.workspace = true
+lavashell-ids.workspace = true
 send_wrapper.workspace = true
 thiserror.workspace = true
 wasm-bindgen.workspace = true

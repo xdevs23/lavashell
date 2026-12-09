@@ -8,7 +8,7 @@ use crate::instance_buffer::reserve_space;
 use crate::output_encode::OutputImage;
 use crate::pipelines::WebGpuPipelines;
 use crate::recorder::{FrameTextures, Recorder};
-use crate::render_target::WebGpuRenderTarget;
+use crate::render_target::{WebGpuRenderTarget, root_start};
 use crate::steps::{FrameData, NoExternalImages};
 use crate::surface_state::{FrameBuffers, SurfaceState};
 use crate::textures::TargetTexture;
@@ -94,7 +94,7 @@ impl DrawResources {
         };
         let root = RootInputs {
             external: &NoExternalImages,
-            start: target.pixels().root_start(),
+            start: root_start(target.pixels()),
         };
         Ok((self.frame).pack(plan, shading, root, packing, progress)?)
     }

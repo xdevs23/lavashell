@@ -17,6 +17,7 @@ mod limits;
 mod loss;
 mod offered_device;
 mod pipeline;
+mod render_target;
 mod sampler;
 mod shader;
 mod texture;
@@ -44,6 +45,7 @@ pub use pipeline::{
     Blend, BlendEquation, BlendFactor, BlendOp, ColorTarget, PrimitiveTopology, RenderPipeline,
     RenderPipelineDescription, ShaderEntry,
 };
+pub use render_target::{TargetPixels, WebGpuRenderTarget};
 pub use sampler::{AddressMode, Filter, Sampler, SamplerDescription};
 pub use shader::{ShaderModule, ShaderStage, ShaderStages};
 pub use texture::{

@@ -17,6 +17,7 @@ mod mirrors;
 mod page;
 mod platform;
 mod preferences;
+mod renderer;
 mod shortcut;
 
 pub use canvas::WebCanvas;
@@ -27,4 +28,8 @@ pub use listeners::DomEvent;
 pub use logging::{install_console_logger, install_panic_hook};
 pub use mirrors::{DomMirror, DomMirrorStart, StartedMirror, WebExtensions};
 pub use page::WebPage;
-pub use platform::{WebControl, WebPlatform, WebSetup};
+pub use platform::{WebControl, WebControlError, WebPlatform, WebSetup};
+pub use renderer::{
+    RegisteredWebBackend, RegisteredWebRenderer, WebDisplay, WebPreparation, WebPreparer,
+    prepare_display, register_web_preparer,
+};

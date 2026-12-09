@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::animation_frames::AnimationFrames;
-use crate::canvas::WebCanvas;
 use crate::canvas_layout::{CanvasLayoutWatcher, content_padding, resize_canvas_backing_store};
 use crate::clock::BrowserClock;
 use crate::dom_input::{KeyTransition, keyboard_input, pointer_input, wheel_input};
@@ -10,14 +9,17 @@ use crate::listeners::{DomEvent, EventListener};
 use crate::mirrors::{DomMirror, DomMirrorStart, WebExtensions};
 use crate::page::WebPage;
 use crate::preferences::WatchedPreferences;
+use crate::renderer::{RegisteredWebBackend, WebDisplay};
 use crate::shortcut::shortcut_modifier;
 use lavashell_actor::{EventLoop, Flow, TimedEventLoop};
 use lavashell_error_chain::message_chain;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
-    Backend, Capability, Connection, EventLoopPlatform, OutputId, Platform, PlatformLinks, Reports,
+    Capability, Connection, EventLoopPlatform, OutputId, Platform, PlatformLinks, Reports,
     ServedOnEventLoop, SurfaceAttachment, SurfaceControl,
 };
+use lavashell_renderer::select_renderer;
+use lavashell_store::{Selected, Store};
 use lavashell_web_host::{
     AriaAction, AriaMutation, BrowserCommand, CanvasLayout, DefaultAction, DomEventHandling,
     DomTimestamp, HostOutput, MediaQueryMatches, PointerPhase, TextareaCommand, TextareaEvent,
@@ -56,35 +58,40 @@ impl SurfaceControl for WebControl {
     fn receive(&mut self, (): ()) {}
 }
 
-pub struct WebSetup<B> {
+pub struct WebSetup {
     pub page: WebPage,
-    pub backend: Option<B>,
+    pub registered: Store,
+    pub offered: Store,
     pub extensions: WebExtensions,
 }
 
-struct WebState<B> {
+struct WebState {
     page: WebPage,
     host: WebHost,
     extensions: WebExtensions,
-    backend_marker: std::marker::PhantomData<B>,
 }
 
-pub struct WebPlatform<B>(SendWrapper<WebState<B>>);
+pub struct WebPlatform(SendWrapper<WebState>);
 
-impl<B: Backend<Surface = WebCanvas>> Platform for WebPlatform<B> {
-    type Setup = WebSetup<B>;
+impl Platform for WebPlatform {
+    type Setup = WebSetup;
     type Error = WebPlatformError;
-    type Backend = B;
+    type Backend = RegisteredWebBackend;
     type Control = WebControl;
 
     fn connect(setup: Self::Setup) -> Result<Connection<Self>, Self::Error> {
         let WebSetup {
             page,
-            backend,
+            registered,
+            offered,
             extensions,
         } = setup;
         let clock = BrowserClock::of(page.window())?;
         let shortcut = shortcut_modifier(&page.window().navigator())?;
+        let registered = Arc::new(registered);
+        let display = WebDisplay::new(page.clone(), Arc::new(offered));
+        let Selected { value: backend, .. } =
+            select_renderer(&display, &registered).map_err(WebPlatformError::PrepareRenderer)?;
         let host = WebHost::new(MAIN_OUTPUT, shortcut);
         let host_facts = host.host_facts();
         Ok(Connection {
@@ -92,9 +99,8 @@ impl<B: Backend<Surface = WebCanvas>> Platform for WebPlatform<B> {
                 page,
                 host,
                 extensions,
-                backend_marker: std::marker::PhantomData,
             })),
-            backend,
+            backend: Some(backend),
             host: host_facts,
             clock: Arc::new(clock),
             cache_directory: None,
@@ -222,17 +228,17 @@ impl ActiveDom {
     }
 }
 
-struct Serving<B: Backend<Surface = WebCanvas>> {
+struct Serving {
     page: WebPage,
     host: WebHost,
-    reports: Reports<WebControl, B>,
+    reports: Reports<WebControl, RegisteredWebBackend>,
     dom: Option<ActiveDom>,
     pending_mirrors: VecDeque<MirrorCommand>,
     flushing_mirrors: bool,
     served: Option<ServedOnEventLoop<WebPlatformError>>,
 }
 
-impl<B: Backend<Surface = WebCanvas>> Serving<B> {
+impl Serving {
     fn is_ended(&self) -> bool {
         self.served.is_none()
     }
@@ -332,10 +338,7 @@ impl<B: Backend<Surface = WebCanvas>> Serving<B> {
     }
 }
 
-fn finish<B: Backend<Surface = WebCanvas>>(
-    serving: &RefCell<Serving<B>>,
-    outcome: Result<(), WebPlatformError>,
-) {
+fn finish(serving: &RefCell<Serving>, outcome: Result<(), WebPlatformError>) {
     let (dom, served) = serving.borrow_mut().finish_state();
     if let Some(dom) = dom {
         dom.detach();
@@ -345,7 +348,7 @@ fn finish<B: Backend<Surface = WebCanvas>>(
     }
 }
 
-fn flush_mirrors<B: Backend<Surface = WebCanvas>>(serving: &RefCell<Serving<B>>) {
+fn flush_mirrors(serving: &RefCell<Serving>) {
     {
         let mut state = serving.borrow_mut();
         if state.is_ended() || state.flushing_mirrors {
@@ -392,8 +395,8 @@ fn flush_mirrors<B: Backend<Surface = WebCanvas>>(serving: &RefCell<Serving<B>>)
     }
 }
 
-fn apply_outputs<B: Backend<Surface = WebCanvas>>(
-    serving: &RefCell<Serving<B>>,
+fn apply_outputs(
+    serving: &RefCell<Serving>,
     produce: impl FnOnce(&mut WebHost) -> Result<Vec<HostOutput>, WebPlatformError>,
 ) {
     let result = {
@@ -409,8 +412,8 @@ fn apply_outputs<B: Backend<Surface = WebCanvas>>(
     }
 }
 
-fn apply_dom_handling<B: Backend<Surface = WebCanvas>>(
-    serving: &RefCell<Serving<B>>,
+fn apply_dom_handling(
+    serving: &RefCell<Serving>,
     event: &web_sys::Event,
     produce: impl FnOnce(&mut WebHost) -> Result<DomEventHandling, WebPlatformError>,
 ) {
@@ -432,10 +435,7 @@ fn apply_dom_handling<B: Backend<Surface = WebCanvas>>(
     }
 }
 
-fn apply_textarea_event<B: Backend<Surface = WebCanvas>>(
-    serving: &RefCell<Serving<B>>,
-    event: TextareaEvent,
-) -> DefaultAction {
+fn apply_textarea_event(serving: &RefCell<Serving>, event: TextareaEvent) -> DefaultAction {
     let result = {
         let mut state = serving.borrow_mut();
         if state.is_ended() {
@@ -459,8 +459,8 @@ fn apply_textarea_event<B: Backend<Surface = WebCanvas>>(
     }
 }
 
-fn install_dom<B: Backend<Surface = WebCanvas>>(
-    serving: &Rc<RefCell<Serving<B>>>,
+fn install_dom(
+    serving: &Rc<RefCell<Serving>>,
     event_loop: Rc<dyn TimedEventLoop>,
     page: &WebPage,
     extensions: WebExtensions,
@@ -544,21 +544,14 @@ fn install_dom<B: Backend<Surface = WebCanvas>>(
     ))
 }
 
-fn handle_key_event<B: Backend<Surface = WebCanvas>>(
-    serving: &RefCell<Serving<B>>,
-    event: &KeyboardEvent,
-    transition: KeyTransition,
-) {
+fn handle_key_event(serving: &RefCell<Serving>, event: &KeyboardEvent, transition: KeyTransition) {
     let input = keyboard_input(event, transition);
     apply_dom_handling(serving, event.as_ref(), |host| {
         host.key(&input).map_err(WebPlatformError::from)
     });
 }
 
-fn handle_blur_event<B: Backend<Surface = WebCanvas>>(
-    serving: &RefCell<Serving<B>>,
-    event: &FocusEvent,
-) {
+fn handle_blur_event(serving: &RefCell<Serving>, event: &FocusEvent) {
     if let Some(next) = event.related_target()
         && serving.borrow().owns_target(&next)
     {
@@ -567,8 +560,8 @@ fn handle_blur_event<B: Backend<Surface = WebCanvas>>(
     apply_outputs(serving, |host| Ok(host.change_focus(false)));
 }
 
-fn install_input_listeners<B: Backend<Surface = WebCanvas>>(
-    serving: &Rc<RefCell<Serving<B>>>,
+fn install_input_listeners(
+    serving: &Rc<RefCell<Serving>>,
     window: &web_sys::Window,
     canvas: &HtmlCanvasElement,
 ) -> Result<Vec<EventListener>, WebPlatformError> {
@@ -659,7 +652,7 @@ fn canvas_is_focused(page: &WebPage) -> bool {
     active.unchecked_ref::<web_sys::Node>() == canvas_element.unchecked_ref::<web_sys::Node>()
 }
 
-impl<B: Backend<Surface = WebCanvas>> EventLoopPlatform for WebPlatform<B> {
+impl EventLoopPlatform for WebPlatform {
     fn serve_on(
         self,
         event_loop: Rc<dyn TimedEventLoop>,
@@ -670,7 +663,6 @@ impl<B: Backend<Surface = WebCanvas>> EventLoopPlatform for WebPlatform<B> {
             page,
             host,
             extensions,
-            ..
         } = self.0.take();
         let PlatformLinks { reports, requests } = links;
         let serving = Rc::new(RefCell::new(Serving {

@@ -6,16 +6,17 @@ pub use lavashell_keyboard as keyboard;
 pub use lavashell_materials as materials;
 pub use lavashell_runtime::{Capability, SetupError};
 
-#[cfg(any(target_os = "android", target_os = "linux"))]
+#[cfg(any(target_os = "android", target_os = "linux", target_arch = "wasm32"))]
 mod registered;
-#[cfg(any(target_os = "android", target_os = "linux"))]
+#[cfg(any(target_os = "android", target_os = "linux", target_arch = "wasm32"))]
 pub use registered::system_fonts;
 mod run_error;
 
 #[cfg_attr(target_os = "android", path = "selected/aosp.rs")]
 #[cfg_attr(target_os = "linux", path = "selected/linux.rs")]
+#[cfg_attr(target_arch = "wasm32", path = "selected/web.rs")]
 #[cfg_attr(
-    not(any(target_os = "android", target_os = "linux")),
+    not(any(target_os = "android", target_os = "linux", target_arch = "wasm32")),
     path = "selected/unsupported.rs"
 )]
 mod selected;

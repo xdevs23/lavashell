@@ -74,6 +74,8 @@ pub enum WebGpuDrawError {
     RenderTargetUse { required: TextureUse },
     #[error("the backend is offered a device, but no pipelines compiled for it")]
     PipelinesNotOffered,
+    #[error("cannot prepare WebGPU pipelines for the offered device")]
+    PreparePipelines(#[source] Arc<DrawError>),
     #[error("the pipelines offered to the backend were compiled for another device")]
     ForeignPipelines,
     #[error("the browser lost the GPU device the backend draws with: {0:?}")]
@@ -126,6 +128,7 @@ impl NamesNextStep for WebGpuDrawError {
         match self {
             Self::Gpu(failure) => failure.next_step(),
             Self::ReadPrograms(failure) => failure.next_step(),
+            Self::PreparePipelines(failure) => failure.next_step(),
             Self::DeviceLost(lost) => next_step_after_loss(lost),
             Self::WebGpu { .. }
             | Self::Shaders(_)

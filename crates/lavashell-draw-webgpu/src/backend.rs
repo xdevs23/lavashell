@@ -3,7 +3,7 @@ use crate::draw::{DrawResources, FrameFailure};
 use crate::error::WebGpuDrawError;
 use crate::output_encode::surface_encoding;
 use crate::pipelines::WebGpuPipelines;
-use crate::render_target::WebGpuRenderTarget;
+use crate::render_target::{WebGpuRenderTarget, target_extent};
 use crate::surface_state::SurfaceState;
 use lavashell_draw::{
     CanvasBackend, CompletedFrame, DrawError, ExecutionPlan, OutputColorSpace, SurfaceBackend,
@@ -58,7 +58,7 @@ impl CanvasBackend<WebGpuRenderTarget> for WebGpuDrawBackend {
         plan: &ExecutionPlan,
     ) -> Result<CompletedFrame, DrawError> {
         self.resources.require_device()?;
-        plan.check_target_extent(target.extent()?)?;
+        plan.check_target_extent(target_extent(target)?)?;
         let surface = surface_of(&mut self.surfaces, self.resources.device(), target)?;
         match self.resources.draw(plan, target, surface) {
             Ok(frame) => Ok(frame),

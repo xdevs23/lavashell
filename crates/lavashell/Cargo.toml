@@ -32,14 +32,16 @@ lavashell-ids.workspace = true
 lavashell-components.workspace = true
 lavashell-draw.workspace = true
 lavashell-draw-glass.workspace = true
-lavashell-draw-vulkan.workspace = true
 lavashell-keyboard.workspace = true
 lavashell-renderer.workspace = true
-lavashell-renderer-vulkan.workspace = true
 lavashell-runtime.workspace = true
 lavashell-materials.workspace = true
 lavashell-platform.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+lavashell-draw-vulkan.workspace = true
+lavashell-renderer-vulkan.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 icu_locale_core.workspace = true
@@ -52,6 +54,14 @@ lavashell-draw-fonts-fontconfig.workspace = true
 lavashell-renderer = { workspace = true, features = ["web-fonts"] }
 lavashell-store.workspace = true
 lavashell-wayland.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+async-channel.workspace = true
+lavashell-draw-webgpu.workspace = true
+lavashell-renderer = { workspace = true, features = ["web-fonts"] }
+lavashell-renderer-webgpu.workspace = true
+lavashell-store.workspace = true
+lavashell-web.workspace = true
 
 [dev-dependencies]
 lavashell-test-draw-reference.workspace = true

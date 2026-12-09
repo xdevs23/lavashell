@@ -98,6 +98,7 @@
       packages.${system} =
         examples.packages
         // aosp.packages
+        // web.packages
         // {
           default = examples.packages.counter;
           gpu-tests = examples.gpuTests.package;

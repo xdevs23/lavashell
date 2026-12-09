@@ -4,6 +4,7 @@ use crate::{
     JsException, Texture, TextureDescription, TextureFormat, TextureSize, TextureUses,
     WebGpuDevice, WebGpuError,
 };
+use lavashell_enum_values::FlagSet;
 use send_wrapper::SendWrapper;
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -60,7 +61,6 @@ impl CanvasAlphaMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CanvasConfiguration {
-    pub size: TextureSize,
     pub format: CanvasFormat,
     pub alpha: CanvasAlphaMode,
     pub uses: TextureUses,
@@ -87,21 +87,27 @@ impl WebGpuCanvasSurface {
         })
     }
 
+    #[must_use]
+    pub fn backing_size(&self) -> Option<TextureSize> {
+        NonZeroU32::new(self.canvas.width())
+            .zip(NonZeroU32::new(self.canvas.height()))
+            .map(|(width, height)| TextureSize { width, height })
+    }
+
     pub fn configure(&mut self, configuration: CanvasConfiguration) -> Result<(), WebGpuError> {
         let CanvasConfiguration {
-            size,
             format,
             alpha,
             uses,
         } = configuration;
-        require_texture_shape(size, uses, self.device.limits())?;
+        if uses.is_empty() {
+            return Err(WebGpuError::TextureWithoutUse);
+        }
         let raw = GpuCanvasConfiguration::new(self.device.raw(), TextureFormat::from(format).raw());
         raw.set_alpha_mode(alpha.raw());
         raw.set_usage(texture_usage(uses));
         (self.context.configure(&raw))
             .map_err(|thrown| WebGpuError::ConfigureCanvas(JsException::from(thrown)))?;
-        self.canvas.set_width(size.width.get());
-        self.canvas.set_height(size.height.get());
         self.configuration = Some(configuration);
         Ok(())
     }
@@ -119,6 +125,7 @@ impl WebGpuCanvasSurface {
             .zip(NonZeroU32::new(raw.height()))
             .map(|(width, height)| TextureSize { width, height })
             .ok_or(WebGpuError::EmptyCanvasTexture)?;
+        require_texture_shape(size, configuration.uses, self.device.limits())?;
         Ok(Texture::adopt(
             raw,
             &self.device,

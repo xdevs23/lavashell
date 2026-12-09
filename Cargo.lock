@@ -2856,6 +2856,7 @@ dependencies = [
 name = "lavashell"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "icu_locale_core",
  "lavashell-actor",
  "lavashell-aosp",
@@ -2872,6 +2873,7 @@ dependencies = [
  "lavashell-draw-fonts-fontconfig",
  "lavashell-draw-glass",
  "lavashell-draw-vulkan",
+ "lavashell-draw-webgpu",
  "lavashell-error-chain",
  "lavashell-ids",
  "lavashell-keyboard",
@@ -2879,12 +2881,14 @@ dependencies = [
  "lavashell-platform",
  "lavashell-renderer",
  "lavashell-renderer-vulkan",
+ "lavashell-renderer-webgpu",
  "lavashell-runtime",
  "lavashell-store",
  "lavashell-test-draw-reference",
  "lavashell-test-fixtures",
  "lavashell-test-platform-stand-ins",
  "lavashell-wayland",
+ "lavashell-web",
  "thiserror 2.0.21",
 ]
 
@@ -3730,6 +3734,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-renderer-webgpu"
+version = "0.1.0"
+dependencies = [
+ "lavashell-actor",
+ "lavashell-core",
+ "lavashell-draw",
+ "lavashell-enum-values",
+ "lavashell-error-chain",
+ "lavashell-ids",
+ "lavashell-platform",
+ "lavashell-renderer",
+ "lavashell-store",
+ "lavashell-web",
+ "lavashell-webgpu",
+ "log",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lavashell-repository-hooks"
 version = "0.1.0"
 dependencies = [
@@ -4097,11 +4120,28 @@ dependencies = [
  "lavashell-core",
  "lavashell-error-chain",
  "lavashell-platform",
+ "lavashell-renderer",
+ "lavashell-store",
  "lavashell-web-host",
  "log",
  "send_wrapper",
  "thiserror 2.0.21",
  "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "lavashell-web-counter"
+version = "0.1.0"
+dependencies = [
+ "lavashell",
+ "lavashell-build-script",
+ "lavashell-enum-values",
+ "lavashell-lucide",
+ "log",
+ "thiserror 2.0.21",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 
@@ -4127,6 +4167,7 @@ dependencies = [
  "js-sys",
  "lavashell-actor",
  "lavashell-enum-values",
+ "lavashell-ids",
  "send_wrapper",
  "thiserror 2.0.21",
  "wasm-bindgen",

@@ -1367,6 +1367,7 @@
         "name": "lavashell",
         "version": "0.1.0",
         "dependencies": [
+          "async-channel",
           "icu_locale_core",
           "lavashell-actor",
           "lavashell-aosp",
@@ -1383,6 +1384,7 @@
           "lavashell-draw-fonts-fontconfig",
           "lavashell-draw-glass",
           "lavashell-draw-vulkan",
+          "lavashell-draw-webgpu",
           "lavashell-error-chain",
           "lavashell-ids",
           "lavashell-keyboard",
@@ -1390,12 +1392,14 @@
           "lavashell-platform",
           "lavashell-renderer",
           "lavashell-renderer-vulkan",
+          "lavashell-renderer-webgpu",
           "lavashell-runtime",
           "lavashell-store",
           "lavashell-test-draw-reference",
           "lavashell-test-fixtures",
           "lavashell-test-platform-stand-ins",
           "lavashell-wayland",
+          "lavashell-web",
           "thiserror 2.0.21"
         ]
       },
@@ -1756,6 +1760,22 @@
         ]
       },
       {
+        "name": "lavashell-draw-webgpu",
+        "version": "0.1.0",
+        "dependencies": [
+          "bytemuck",
+          "lavashell-draw",
+          "lavashell-draw-gpu",
+          "lavashell-draw-shaders",
+          "lavashell-enum-values",
+          "lavashell-error-chain",
+          "lavashell-ids",
+          "lavashell-store",
+          "lavashell-webgpu",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
         "name": "lavashell-effect-quality",
         "version": "0.1.0",
         "dependencies": [
@@ -2048,6 +2068,25 @@
         ]
       },
       {
+        "name": "lavashell-renderer-webgpu",
+        "version": "0.1.0",
+        "dependencies": [
+          "lavashell-actor",
+          "lavashell-core",
+          "lavashell-draw",
+          "lavashell-enum-values",
+          "lavashell-error-chain",
+          "lavashell-ids",
+          "lavashell-platform",
+          "lavashell-renderer",
+          "lavashell-store",
+          "lavashell-web",
+          "lavashell-webgpu",
+          "log",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
         "name": "lavashell-runtime",
         "version": "0.1.0",
         "dependencies": [
@@ -2309,6 +2348,55 @@
           "wayland-backend",
           "wayland-scanner",
           "zbus"
+        ]
+      },
+      {
+        "name": "lavashell-web",
+        "version": "0.1.0",
+        "dependencies": [
+          "js-sys",
+          "lavashell-actor",
+          "lavashell-core",
+          "lavashell-error-chain",
+          "lavashell-platform",
+          "lavashell-renderer",
+          "lavashell-store",
+          "lavashell-web-host",
+          "log",
+          "send_wrapper",
+          "thiserror 2.0.21",
+          "wasm-bindgen",
+          "web-sys"
+        ]
+      },
+      {
+        "name": "lavashell-web-host",
+        "version": "0.1.0",
+        "dependencies": [
+          "accesskit",
+          "accesskit_consumer",
+          "lavashell-actor",
+          "lavashell-core",
+          "lavashell-enum-values",
+          "lavashell-ids",
+          "lavashell-platform",
+          "lavashell-test-fixtures",
+          "thiserror 2.0.21"
+        ]
+      },
+      {
+        "name": "lavashell-webgpu",
+        "version": "0.1.0",
+        "dependencies": [
+          "js-sys",
+          "lavashell-actor",
+          "lavashell-enum-values",
+          "lavashell-ids",
+          "send_wrapper",
+          "thiserror 2.0.21",
+          "wasm-bindgen",
+          "wasm-bindgen-futures",
+          "web-sys"
         ]
       },
       {
@@ -2870,6 +2958,12 @@
         "checksum": "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
       },
       {
+        "name": "send_wrapper",
+        "version": "0.6.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
+      },
+      {
         "name": "serde",
         "version": "1.0.229",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3173,6 +3267,15 @@
         ]
       },
       {
+        "name": "tokio",
+        "version": "1.53.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "ce3335fa71841cda333a58d7615b03901380ecf09d59b3296d21f8bbac0dde4e",
+        "dependencies": [
+          "pin-project-lite"
+        ]
+      },
+      {
         "name": "toml",
         "version": "1.1.6+spec-1.1.0",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3337,6 +3440,17 @@
         ]
       },
       {
+        "name": "wasm-bindgen-futures",
+        "version": "0.4.79",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "3cbab34de2d982e9b48e18d216d04c4a6f641066ff19ffb699980f591ee3610e",
+        "dependencies": [
+          "js-sys",
+          "tokio",
+          "wasm-bindgen"
+        ]
+      },
+      {
         "name": "wasm-bindgen-macro",
         "version": "0.2.129",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3487,6 +3601,16 @@
           "dlib",
           "log",
           "pkg-config"
+        ]
+      },
+      {
+        "name": "web-sys",
+        "version": "0.3.106",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "checksum": "88261b9deccee56594c11a3460c462c41f58d148598fe70ad77070126a68aba4",
+        "dependencies": [
+          "js-sys",
+          "wasm-bindgen"
         ]
       },
       {

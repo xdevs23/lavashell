@@ -2,10 +2,14 @@
 use crate::js_exception::JsException;
 use crate::listeners::DomEvent;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
+use lavashell_renderer::RendererFailure;
+use lavashell_store::SelectionError;
 use lavashell_web_host::WebHostError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WebPlatformError {
+    #[error("no graphics renderer could start for the web canvas")]
+    PrepareRenderer(#[source] SelectionError<RendererFailure>),
     #[error("the browser page has no global window")]
     NoWindow,
     #[error("the browser window has no document")]
@@ -40,6 +44,8 @@ pub enum WebPlatformError {
     CreateResizeObserver(#[source] JsException),
     #[error("the browser platform only runs on an event loop")]
     RequiresEventLoop,
+    #[error("the browser event loop stopped before the run reported an outcome")]
+    EventLoopDropped,
     #[error("the web host refused a platform request or event")]
     Host(#[from] WebHostError),
     #[error("cannot request an animation frame from the browser")]
@@ -57,6 +63,7 @@ pub enum WebPlatformError {
 impl NamesNextStep for WebPlatformError {
     fn next_step(&self) -> NextStep {
         match self {
+            Self::PrepareRenderer(error) => error.next_step(),
             Self::NoWindow
             | Self::NoDocument
             | Self::NoPerformance
@@ -70,6 +77,7 @@ impl NamesNextStep for WebPlatformError {
             | Self::Listen { .. }
             | Self::CreateResizeObserver(_)
             | Self::RequiresEventLoop
+            | Self::EventLoopDropped
             | Self::Host(_)
             | Self::RequestAnimationFrame(_)
             | Self::SetCursor(_)
