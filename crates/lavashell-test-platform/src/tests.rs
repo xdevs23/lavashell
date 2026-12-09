@@ -23,6 +23,7 @@ mod expected_run_end;
 mod paced;
 mod packet_caching;
 mod shader_fills;
+mod shown_waits;
 mod window_requests;
 mod without_backend;
 

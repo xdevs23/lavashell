@@ -55,7 +55,7 @@ impl<B: HeadlessRendererBackend> Platform for TestPlatform<B> {
     }
 
     fn capabilities(&self) -> BTreeSet<Capability> {
-        BTreeSet::new()
+        BTreeSet::from([Capability::InputMethods])
     }
 
     fn serve(self, links: PlatformLinks<FrameCapture, B>) -> Result<(), Error> {

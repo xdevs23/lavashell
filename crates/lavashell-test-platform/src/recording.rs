@@ -1,15 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_core::frame::FrameTime;
 use lavashell_core::surface::SurfaceId;
-use lavashell_draw::OutputColorSpace;
-use lavashell_platform::WindowControlRequest;
+use lavashell_draw::{OutputColorSpace, WorkingImage};
+use lavashell_draw_image::{EncodedImage, ImageFileError, LargestImage};
+use lavashell_platform::{InputRequest, TextInputRequest, WindowControlRequest};
 use std::collections::BTreeMap;
 use std::time::Duration;
+
+pub fn decode_frame_png(png: &[u8]) -> Result<WorkingImage, ImageFileError> {
+    let encoded = EncodedImage::read(png)?;
+    let size = encoded.size();
+    let largest = LargestImage {
+        side: size.width.max(size.height),
+    };
+    encoded.decode(size, largest)
+}
 
 pub struct RecordedFrames {
     frames: Vec<RecordedFrame>,
     app_ids: BTreeMap<SurfaceId, String>,
     window_requests: Vec<WindowControlRequest>,
+    input_requests: Vec<InputRequest>,
+    text_input_requests: Vec<TextInputRequest>,
 }
 
 #[derive(Clone)]
@@ -19,6 +31,12 @@ pub struct RecordedFrame {
     pub png: Vec<u8>,
     pub color_space: OutputColorSpace,
     pub render_cpu: RenderCpuTime,
+}
+
+impl RecordedFrame {
+    pub fn decode(&self) -> Result<WorkingImage, ImageFileError> {
+        decode_frame_png(&self.png)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,11 +57,15 @@ impl RecordedFrames {
         frames: Vec<RecordedFrame>,
         app_ids: BTreeMap<SurfaceId, String>,
         window_requests: Vec<WindowControlRequest>,
+        input_requests: Vec<InputRequest>,
+        text_input_requests: Vec<TextInputRequest>,
     ) -> Self {
         Self {
             frames,
             app_ids,
             window_requests,
+            input_requests,
+            text_input_requests,
         }
     }
 
@@ -63,6 +85,16 @@ impl RecordedFrames {
     #[must_use]
     pub fn window_requests(&self) -> &[WindowControlRequest] {
         &self.window_requests
+    }
+
+    #[must_use]
+    pub fn input_requests(&self) -> &[InputRequest] {
+        &self.input_requests
+    }
+
+    #[must_use]
+    pub fn text_input_requests(&self) -> &[TextInputRequest] {
+        &self.text_input_requests
     }
 
     #[must_use]

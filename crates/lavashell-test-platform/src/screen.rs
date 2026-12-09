@@ -58,6 +58,12 @@ impl Screen {
         record_unrecorded(&mut self.recorded, &mut self.recorded_sequences, shown)
     }
 
+    pub(crate) fn last_recorded_of(&self, surface: SurfaceId) -> Option<&RecordedFrame> {
+        (self.recorded.iter())
+            .rev()
+            .find(|frame| frame.surface == surface)
+    }
+
     pub(crate) fn newest_frames(&self) -> Vec<(SurfaceId, u64)> {
         (self.newest.values())
             .map(|frame| (frame.surface, frame.time.sequence))

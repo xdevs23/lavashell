@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{SIXTY_HERTZ, TestError, TestResult, app};
-use crate::{HostBackend, HostScript, ScriptedSetup, TestPlatform};
+use crate::{HostBackend, HostScript, ScriptedSetup, TestPlatform, decode_frame_png};
 use lavashell_core::effects::{ShaderFill, ShaderFillId};
 use lavashell_core::prelude::{Density, Dp, DpExt, Modifier, Rect, Size};
 use lavashell_core::shape::{Corners, RoundedRect};
@@ -8,7 +8,6 @@ use lavashell_draw::{
     OutputColorSpace, PixelExtent, Program, ProgramError, ProgramId, ReadsCoverage, WorkingImage,
     WorkingPixel, narrow_f64_to_f32,
 };
-use lavashell_draw_image::{EncodedImage, LargestImage};
 use lavashell_renderer::DrawFailures;
 use lavashell_runtime::run;
 use lavashell_test_draw_reference::{encode_png, register_reference_program};
@@ -42,15 +41,6 @@ fn decode_wash(parameters: &[f64], _size_is_not_read: Size) -> Result<[f32; 4], 
     }
 }
 
-fn decoded(png: &[u8]) -> Result<WorkingImage, TestError> {
-    let encoded = EncodedImage::read(png)?;
-    let size = encoded.size();
-    let largest = LargestImage {
-        side: size.width.max(size.height),
-    };
-    Ok(encoded.decode(size, largest)?)
-}
-
 fn shown_at(
     (x, y): (u32, u32),
     color_space: OutputColorSpace,
@@ -58,7 +48,7 @@ fn shown_at(
 ) -> Result<WorkingPixel, TestError> {
     let extent = PixelExtent::new(x + 1, y + 1)?;
     let image = WorkingImage::from_pixels(extent, vec![pixel; extent.pixel_count()])?;
-    Ok(decoded(&encode_png(&image, color_space)?)?.pixel(x, y))
+    Ok(decode_frame_png(&encode_png(&image, color_space)?)?.pixel(x, y))
 }
 
 #[test]
@@ -106,7 +96,7 @@ fn an_app_run_on_the_test_platform_draws_its_shader_fill_through_the_program_it_
 
     let first = (frames.frames().first()).ok_or(TestError::NoFrame)?;
     let washed = shown_at((5, 5), first.color_space, WorkingPixel::new(OPAQUE_BLUE)?)?;
-    assert_eq!(decoded(&first.png)?.pixel(5, 5), washed);
+    assert_eq!(first.decode()?.pixel(5, 5), washed);
     let failures = reported.take();
     assert_eq!(failures.first().map(DrawFailures::total), Some(0));
     Ok(())

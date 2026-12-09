@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::platform::ScriptedHost;
-use crate::{Error, FrameInterval, PacedLinks, RecordedFrames};
+use crate::{AppWakes, Error, FrameInterval, PacedLinks, RecordedFrames};
 use lavashell_core::units::Density;
+use lavashell_draw::WorkingImage;
 use lavashell_platform::{KeyboardDevice, PlatformEvent};
+use std::io;
 use std::sync::mpsc;
 use std::time::Duration;
+
+pub(crate) type ShownCheck = Box<dyn Fn(&WorkingImage) -> bool + Send>;
 
 pub struct HostScript {
     pub(crate) density: Density,
@@ -20,6 +24,13 @@ pub(crate) enum Step {
     PlayUntil(Duration),
     RecordUntilRest(FrameInterval),
     RecordPaced(PacedLinks),
+    RecordUntilShown {
+        app_id: String,
+        wakes: AppWakes,
+        every: FrameInterval,
+        shown: ShownCheck,
+    },
+    Perform(Box<dyn FnOnce() -> io::Result<()> + Send>),
     ExpectRunEnd,
 }
 
@@ -66,6 +77,29 @@ impl HostScript {
     }
 
     #[must_use]
+    pub fn record_until_shown(
+        mut self,
+        app_id: impl Into<String>,
+        wakes: &AppWakes,
+        every: FrameInterval,
+        shown: impl Fn(&WorkingImage) -> bool + Send + 'static,
+    ) -> Self {
+        self.steps.push(Step::RecordUntilShown {
+            app_id: app_id.into(),
+            wakes: wakes.clone(),
+            every,
+            shown: Box::new(shown),
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn perform(mut self, action: impl FnOnce() -> io::Result<()> + Send + 'static) -> Self {
+        self.steps.push(Step::Perform(Box::new(action)));
+        self
+    }
+
+    #[must_use]
     pub fn expect_run_end(mut self) -> Self {
         self.steps.push(Step::ExpectRunEnd);
         self
@@ -86,6 +120,9 @@ impl HostScript {
 
 impl Step {
     pub(crate) fn records(&self) -> bool {
-        matches!(self, Self::RecordUntilRest(_) | Self::RecordPaced(_))
+        matches!(
+            self,
+            Self::RecordUntilRest(_) | Self::RecordPaced(_) | Self::RecordUntilShown { .. }
+        )
     }
 }

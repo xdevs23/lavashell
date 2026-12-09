@@ -2,15 +2,16 @@
 use crate::capture::CaptureMode;
 use crate::clock::VirtualClock;
 use crate::screen::Screen;
+use crate::script::ShownCheck;
 use crate::script::Step;
 use crate::windows::{WindowRecording, Windows};
-use crate::{Error, FrameCapture, FrameInterval, RecordedFrames, is_at_rest};
+use crate::{AppWakes, Error, FrameCapture, FrameInterval, RecordedFrames, is_at_rest};
 use lavashell_actor::{Clock, mailbox};
 use lavashell_core::frame::PresentationFlags;
 use lavashell_core::units::Density;
 use lavashell_platform::{
-    DeviceEvent, HeadlessRendererBackend, PlatformEvent, PlatformLinks, PlatformRequest, Role,
-    SurfaceEvent, SurfaceRequest, TimingEvent,
+    DeviceEvent, HeadlessRendererBackend, InputRequest, PlatformEvent, PlatformLinks,
+    PlatformRequest, Role, SurfaceEvent, SurfaceRequest, TextInputRequest, TimingEvent,
 };
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -22,6 +23,13 @@ pub(crate) struct Session<B: HeadlessRendererBackend> {
     links: PlatformLinks<FrameCapture, B>,
     screen: Screen,
     windows: Windows<B>,
+    input_requests: Vec<InputRequest>,
+    text_input_requests: Vec<TextInputRequest>,
+}
+
+enum ShownMatch {
+    Matched,
+    Waiting,
 }
 
 enum Stop {
@@ -47,12 +55,20 @@ impl<B: HeadlessRendererBackend> Session<B> {
             links,
             screen: Screen::new(shown),
             windows: Windows::new(density, shown_by_controls),
+            input_requests: Vec::new(),
+            text_input_requests: Vec::new(),
         }
     }
 
     pub(crate) fn into_frames(self) -> RecordedFrames {
         let WindowRecording { app_ids, requests } = self.windows.into_recorded();
-        RecordedFrames::new(self.screen.into_recorded(), app_ids, requests)
+        RecordedFrames::new(
+            self.screen.into_recorded(),
+            app_ids,
+            requests,
+            self.input_requests,
+            self.text_input_requests,
+        )
     }
 
     pub(crate) fn play(&mut self, steps: Vec<Step>) -> Result<(), Error> {
@@ -91,6 +107,17 @@ impl<B: HeadlessRendererBackend> Session<B> {
             Step::PlayUntil(time) => self.play_until(time).map(drop),
             Step::RecordUntilRest(every) => self.record_until_rest(every),
             Step::RecordPaced(links) => self.record_paced(&links),
+            Step::RecordUntilShown {
+                app_id,
+                wakes,
+                every,
+                shown,
+            } => self.record_until_shown(&app_id, &wakes, every, &shown),
+            Step::Perform(action) => {
+                self.settle()?;
+                action().map_err(Error::Perform)?;
+                self.settle()
+            }
             Step::ExpectRunEnd => self.expect_run_end(),
         }
     }
@@ -165,6 +192,56 @@ impl<B: HeadlessRendererBackend> Session<B> {
         }
     }
 
+    fn record_until_shown(
+        &mut self,
+        app_id: &str,
+        wakes: &AppWakes,
+        every: FrameInterval,
+        shown: &ShownCheck,
+    ) -> Result<(), Stop> {
+        loop {
+            if matches!(
+                self.matches_shown(app_id, every, shown)?,
+                ShownMatch::Matched
+            ) {
+                return Ok(());
+            }
+            if wakes.wait()? == crate::wakes::WakeProgress::Ended {
+                if matches!(
+                    self.matches_shown(app_id, every, shown)?,
+                    ShownMatch::Matched
+                ) {
+                    return Ok(());
+                }
+                Err(Error::ConditionNotShown {
+                    time: self.clock.now(),
+                })?;
+            }
+        }
+    }
+
+    fn matches_shown(
+        &mut self,
+        app_id: &str,
+        every: FrameInterval,
+        shown: &ShownCheck,
+    ) -> Result<ShownMatch, Stop> {
+        self.record_until_rest(every)?;
+        let surface = self.windows.find(app_id)?;
+        let Some(frame) = self.screen.last_recorded_of(surface) else {
+            return Ok(ShownMatch::Waiting);
+        };
+        let pixels = frame.decode().map_err(|source| Error::DecodeFrame {
+            surface: frame.surface,
+            source,
+        })?;
+        if shown(&pixels) {
+            Ok(ShownMatch::Matched)
+        } else {
+            Ok(ShownMatch::Waiting)
+        }
+    }
+
     fn expect_run_end(&mut self) -> Result<(), Stop> {
         self.settle()?;
         Err(Error::RunNotEnded {
@@ -203,7 +280,9 @@ impl<B: HeadlessRendererBackend> Session<B> {
                 self.screen.remove(surface);
             }
             PlatformRequest::WindowControl(request) => self.windows.control(reports, request)?,
-            PlatformRequest::Surface(SurfaceRequest::Release(_)) | PlatformRequest::Input(_) => {}
+            PlatformRequest::Surface(SurfaceRequest::Release(_)) => {}
+            PlatformRequest::Input(request) => self.input_requests.push(request),
+            PlatformRequest::TextInput(request) => self.text_input_requests.push(request),
             request => return Err(Error::Unsupported(Box::new(request))),
         }
         Ok(())

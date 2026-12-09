@@ -2,6 +2,7 @@
 use lavashell_core::frame::ThreadCpuClockError;
 use lavashell_core::keyboard::Key;
 use lavashell_core::surface::SurfaceId;
+use lavashell_draw_image::ImageFileError;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_ids::IdsExhausted;
 use lavashell_platform::PlatformRequest;
@@ -45,6 +46,22 @@ pub enum Error {
         #[source]
         source: ThreadCpuClockError,
     },
+    #[error(
+        "the script cannot wait for the app to show a frame, since every sender that wakes it is dropped"
+    )]
+    AppWakesGone(#[source] mpsc::RecvError),
+    #[error(
+        "the expected frame never appeared before the app stopped waking the script at {time:?}"
+    )]
+    ConditionNotShown { time: Duration },
+    #[error("an action of the script failed")]
+    Perform(#[source] std::io::Error),
+    #[error("cannot decode the frame shown by surface {} to check what it shows", surface.get())]
+    DecodeFrame {
+        surface: SurfaceId,
+        #[source]
+        source: ImageFileError,
+    },
     #[error("cannot encode the frame shown by surface {} as a PNG", surface.get())]
     EncodeFrame {
         surface: SurfaceId,
@@ -66,6 +83,10 @@ impl NamesNextStep for Error {
             | Self::RunNotEnded { .. }
             | Self::ReadReadbackCpuClock { .. }
             | Self::ReadRenderCpuClock { .. }
+            | Self::AppWakesGone(_)
+            | Self::ConditionNotShown { .. }
+            | Self::Perform(_)
+            | Self::DecodeFrame { .. }
             | Self::EncodeFrame { .. } => NextStep::ReportTheFailure,
         }
     }

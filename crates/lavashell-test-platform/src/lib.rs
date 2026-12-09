@@ -19,6 +19,7 @@ mod script;
 mod session;
 #[cfg(test)]
 mod tests;
+mod wakes;
 mod windows;
 
 pub use capture::FrameCapture;
@@ -31,7 +32,8 @@ pub use host_renderer::{
 pub use pace::{LatestPace, Pace, PacedLinks};
 pub use platform::{ScriptedHost, ScriptedSetup, TestPlatform};
 pub use record_requests::RecordRequests;
-pub use recording::{RecordedFrame, RecordedFrames, RenderCpuTime};
+pub use recording::{RecordedFrame, RecordedFrames, RenderCpuTime, decode_frame_png};
 pub use registered::registered_store;
 pub use rest::is_at_rest;
 pub use script::HostScript;
+pub use wakes::{AppWakeSender, AppWakes, app_wakes};
