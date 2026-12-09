@@ -13,5 +13,7 @@ workspace = true
 doctest = false
 
 [dependencies]
-rustix = { workspace = true, features = ["time"] }
 thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["time"] }

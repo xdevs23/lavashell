@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
+#[cfg_attr(unix, path = "unix.rs")]
+#[cfg_attr(not(unix), path = "unavailable.rs")]
+mod clock;
+#[cfg(test)]
+mod tests;
+
 use std::marker::PhantomData;
 use std::num::TryFromIntError;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("the CPU clock of the thread reported a time outside the range of a duration")]
-pub struct ThreadCpuClockError(#[from] TryFromIntError);
+pub enum ThreadCpuClockError {
+    #[error("the CPU clock of the thread reported a time outside the range of a duration")]
+    OutOfRange(#[from] TryFromIntError),
+    #[error("the target has no CPU clock per thread")]
+    Unavailable,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThreadCpuStamp {
@@ -17,9 +27,8 @@ pub struct ThreadCpuStamp {
 
 impl ThreadCpuStamp {
     pub fn now() -> Result<Self, ThreadCpuClockError> {
-        let stamp = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
-        Ok(Self {
-            on_thread: Duration::try_from(stamp)?,
+        clock::on_thread().map(|on_thread| Self {
+            on_thread,
             stays_on_its_thread: PhantomData,
         })
     }

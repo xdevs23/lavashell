@@ -34,6 +34,7 @@
           root
           ;
       };
+      webToolchain = import ./nix/web-toolchain.nix { inherit rustToolchain; };
       inherit (import ./nix/sources-and-assets.nix { inherit pkgs rustPlatform root; }) sources assets;
       inherit
         (import ./nix/examples-tree.nix {
@@ -61,6 +62,14 @@
           ;
         inherit (examples) buildLayers;
         aospRoundTrip = examples.packagedCrates.aosp-round-trip;
+      };
+      web = import ./nix/web.nix {
+        inherit
+          pkgs
+          sources
+          assets
+          ;
+        toolchain = webToolchain;
       };
       reachability = import ./nix/reachability.nix {
         inherit
@@ -123,6 +132,7 @@
         examples.checks
         // aosp.packages
         // aosp.checks
+        // web.checks
         // {
           dependencies = dependencies.check;
           draw-image-fuzz = import ./nix/cargo-fuzz-targets.nix {
@@ -140,6 +150,7 @@
         };
       devShells.${system} = import ./nix/dev-shells.nix { inherit pkgs assets rust; } // {
         aosp = aosp.shell;
+        web = web.shell;
       };
       formatter.${system} = pkgs.nixfmt-tree;
     };
