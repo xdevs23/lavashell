@@ -57,4 +57,6 @@ pub enum AospError {
     Watch(#[from] WatchError),
     #[error("cannot move the bytes of pipe transfers")]
     Pipes(#[from] PipeError),
+    #[error("the host cannot number another drag offer")]
+    NumberDragOffer(#[source] IdsExhausted),
 }

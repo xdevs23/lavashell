@@ -53,6 +53,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 mod display_frames;
+pub(super) mod drags;
 mod first_frames;
 mod font_roles;
 mod frame_timing;

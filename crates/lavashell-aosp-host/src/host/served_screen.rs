@@ -23,8 +23,8 @@ use lavashell_core::prelude::{PixelSize, Size};
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::window::{Edges, WindowState};
 use lavashell_platform::{
-    CreateRefusal, InputSerial, OutputEvent, OutputId, PlatformEvent, Role, SurfaceAttachment,
-    SurfaceEvent, SurfaceSpec, TimingEvent,
+    CreateRefusal, InputSerial, OutputEvent, OutputId, PlatformEvent, PointerDevice, Role,
+    SurfaceAttachment, SurfaceEvent, SurfaceSpec, TimingEvent,
 };
 use std::collections::BTreeSet;
 use std::sync::mpsc;
@@ -350,6 +350,10 @@ impl<P: NativeApi> ServedScreen<P> {
 
     pub(super) fn show_pointer_icon(&mut self, icon: SystemPointerIcon) {
         self.pointer_icon.show(icon);
+    }
+
+    pub(crate) fn holds(&self, pointer: PointerDevice) -> bool {
+        self.translator.holds(pointer)
     }
 
     pub(crate) fn input_target(&self) -> Option<ShownSurface> {

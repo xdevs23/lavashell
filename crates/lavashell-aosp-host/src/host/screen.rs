@@ -104,6 +104,10 @@ impl<P: NativeApi> HostScreen<P> {
         self.send(ScreenMessage::InputFocus(focused));
     }
 
+    pub(super) fn post(&self, message: HostMessage<P>) {
+        self.host.send(message);
+    }
+
     pub(super) fn send(&self, message: ScreenMessage<P>) {
         self.host.send(HostMessage::Screen(self.output, message));
     }

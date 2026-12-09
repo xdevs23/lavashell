@@ -38,3 +38,4 @@ lavashell-test-fixtures.workspace = true
 lavashell-test-platform.workspace = true
 lavashell-test-platform-stand-ins.workspace = true
 lavashell-vulkan.workspace = true
+rustix = { workspace = true, features = ["process"] }

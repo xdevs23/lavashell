@@ -7,6 +7,7 @@ mod buffer_sizes;
 mod clip;
 mod clipboard;
 mod display_frame_requests;
+mod drag;
 mod drawn_families;
 mod error;
 mod fenced_image;
@@ -39,6 +40,7 @@ pub use display_frame_requests::{
     DisplayFrameRequests, DisplayFramesError, NextFrameCallback, RequestedDisplayFrames,
     display_frame_requests,
 };
+pub use drag::{DragControl, DragHandling, DragInput, DragStartId, DragStartOutcome};
 pub use error::Error;
 pub use gestures::GestureReading;
 pub use host::arrivals::{Arrivals, Arrived, Senders, polled_mailbox};

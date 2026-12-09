@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::host_surface::drags::DragReport;
 use super::simulated::Error;
 use crate::BufferSizesError;
 use crate::host::pipes::{DrainError, PipeError};
@@ -13,12 +14,13 @@ use lavashell_core::scene::tree::ApplyError;
 use lavashell_core::units::NumberError;
 use lavashell_draw::DrawError;
 use lavashell_ids::IdsExhausted;
-use lavashell_platform::ClipboardEvent;
+use lavashell_platform::{ClipboardEvent, DragReceiveRefusal};
 use lavashell_renderer::{FramePlanError, Latch};
 use lavashell_renderer_vulkan::Error as RendererError;
 use lavashell_store::SelectionError;
 use lavashell_test_draw_reference::PixelBufferError;
 use lavashell_test_fixtures::FrameFailure;
+use lavashell_test_fixtures::child_test::ChildTestError;
 use log::SetLoggerError;
 use std::convert::Infallible;
 use std::num::TryFromIntError;
@@ -126,4 +128,18 @@ pub(crate) enum TestError {
     RunEnded(#[from] RunEnded),
     #[error("the host did not send an answer to a question about the edited field")]
     Unanswered(#[source] RecvError),
+    #[error("the host reported unexpected drag events: {0:?}")]
+    UnexpectedDrags(Vec<DragReport>),
+    #[error("the host refused to receive a drop that the test expected to receive")]
+    RefusedDrop(#[source] DragReceiveRefusal),
+    #[error("the host ended before it called the drag control of the test")]
+    NoDragControlCall(#[source] RecvError),
+    #[error("the test that runs in a process of its own failed")]
+    ChildTest(#[from] ChildTestError),
+    #[error("cannot open the null device to find the lowest free file descriptor")]
+    OpenNullDevice(#[source] std::io::Error),
+    #[error("the lowest free file descriptor of a test is not a valid resource limit")]
+    DescriptorNumber(#[source] TryFromIntError),
+    #[error("cannot change the limit of open file descriptors of a test")]
+    LimitDescriptors(#[source] rustix::io::Errno),
 }

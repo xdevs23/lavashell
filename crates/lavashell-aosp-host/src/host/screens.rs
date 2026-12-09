@@ -124,6 +124,16 @@ impl<P: NativeApi> Screens<P> {
         Ok(())
     }
 
+    pub(super) fn screen_of(
+        &mut self,
+        surface: SurfaceId,
+    ) -> Result<Option<&ServedScreen<P>>, AospError> {
+        Ok(match self.find_addressed(surface)? {
+            Addressed::Open(screen) => Some(screen),
+            Addressed::Refused => None,
+        })
+    }
+
     pub(super) fn show_cursor(&mut self, mouse: PointerDevice, cursor: Cursor) {
         if let Some(screen) = self.find_present(screen_of_mouse(mouse)) {
             screen.show_pointer_icon(SystemPointerIcon::from(cursor));

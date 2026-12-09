@@ -112,6 +112,17 @@ pub enum MouseAction {
     Cancel,
 }
 
+impl MouseAction {
+    fn holds(&self) -> bool {
+        match self {
+            Self::Move(position)
+            | Self::Button { position, .. }
+            | Self::Scroll { position, .. } => position.held,
+            Self::Exit | Self::Cancel => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MousePosition {
     pub x: Px,
@@ -126,7 +137,7 @@ pub(crate) struct ShownSurface {
 }
 
 impl ShownSurface {
-    fn point(self, x: Px, y: Px) -> Point {
+    pub(crate) fn point(self, x: Px, y: Px) -> Point {
         let ScaledViewport { viewport, scale } = self.scaled_viewport;
         scale.point(viewport, x, y)
     }
@@ -151,6 +162,7 @@ impl ShownSurface {
 pub(crate) struct MotionTranslator {
     mouse: PointerDevice,
     entered: Option<SurfaceId>,
+    held: bool,
 }
 
 impl MotionTranslator {
@@ -158,7 +170,12 @@ impl MotionTranslator {
         Self {
             mouse: mouse_on(output),
             entered: None,
+            held: false,
         }
+    }
+
+    pub(crate) fn holds(&self, pointer: PointerDevice) -> bool {
+        pointer == self.mouse && self.held
     }
 
     pub(crate) fn report<P: NativeApi>(
@@ -181,6 +198,9 @@ impl MotionTranslator {
         shown: Option<ShownSurface>,
         scroll_factors: Option<ScrollFactors>,
     ) -> Vec<DeviceEvent> {
+        if let Motion::Mouse(action) = &motion {
+            self.held = action.holds();
+        }
         let Some(shown) = shown else {
             return Vec::new();
         };

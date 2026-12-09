@@ -11,6 +11,7 @@ pub(crate) mod host_window;
 pub(crate) mod monotonic_clock;
 pub(crate) mod pipes;
 mod screen;
+mod screen_drags;
 mod screen_keyboard;
 pub(crate) mod screens;
 mod served_capabilities;
@@ -26,6 +27,7 @@ pub use error::{AospError, AospHostError};
 pub use pipes::PipeError;
 pub use screen::HostScreen;
 pub(crate) use screen::ScreenMessage;
+pub(crate) use screen_drags::{DragMessage, DragPipesMessage};
 pub use watches::WatchError;
 
 use crate::display_frame_requests::DisplayFrameRequests;
@@ -52,6 +54,7 @@ use lavashell_platform::{
 use lavashell_renderer::Painter;
 use lavashell_renderer_vulkan::VulkanBackend;
 use lavashell_store::Store;
+use screen_drags::HostDrags;
 use screens::Screens;
 use served_capabilities::served_capabilities;
 use std::collections::BTreeSet;
@@ -88,6 +91,8 @@ pub(crate) enum HostMessage<P: NativeApi> {
     Streams(StreamTask<AospStreams<P>>),
     WatchesEnded,
     Clipboard(ClipboardMessage),
+    Drag(OutputId, DragMessage),
+    DragPipes(DragPipesMessage),
 }
 
 struct HostStart<P: NativeApi> {
@@ -198,6 +203,7 @@ pub(crate) struct HostState<P: NativeApi> {
     pub(crate) screens: Screens<P>,
     watches: HostWatches,
     clipboard: HostClipboard,
+    drags: HostDrags,
     touch_seats: TouchSeats,
     input_serials: InputSerials,
     scroll_factors: Option<ScrollFactors>,
@@ -213,12 +219,14 @@ impl<P: NativeApi> HostState<P> {
     ) -> Self {
         let post = Arc::new(post);
         let clipboard_post = Arc::clone(&post);
+        let drag_post = Arc::clone(&post);
         Self {
             screens: Screens::new(timing, added),
             watches: HostWatches::new(move || post(HostMessage::WatchesEnded)),
             clipboard: HostClipboard::new(move |message| {
                 clipboard_post(HostMessage::Clipboard(message));
             }),
+            drags: HostDrags::new(move |message| drag_post(HostMessage::DragPipes(message))),
             touch_seats: TouchSeats::default(),
             input_serials: InputSerials::default(),
             scroll_factors: None,
@@ -237,6 +245,7 @@ impl<P: NativeApi> HostState<P> {
             HostMessage::ScreensAdded => self.screens.admit_added(reports),
             HostMessage::ScreenRemoved(output) => {
                 self.touch_seats.forget(output);
+                self.drags.forget(output)?;
                 self.screens.remove(output, reports)?;
             }
             HostMessage::Screen(output, message) => {
@@ -273,6 +282,11 @@ impl<P: NativeApi> HostState<P> {
             HostMessage::Streams(task) => reports.run_on_streams(task),
             HostMessage::WatchesEnded => self.watches.join_ended_poller()?,
             HostMessage::Clipboard(message) => self.clipboard.handle(message, reports)?,
+            HostMessage::Drag(output, message) => {
+                let shown = self.screens.on_output(output)?.input_target();
+                self.drags.handle(output, message, shown, reports)?;
+            }
+            HostMessage::DragPipes(message) => self.drags.handle_pipes(message, reports)?,
         }
         Ok(ControlFlow::Continue(()))
     }
@@ -319,6 +333,12 @@ impl<P: NativeApi> HostState<P> {
             PlatformRequest::Clipboard(request) => Ok(self.clipboard.execute(request, reports)?),
             PlatformRequest::TextInput(request) => {
                 self.screens.change_text_session(request, reports)
+            }
+            PlatformRequest::DragSource(request) => {
+                (self.drags).execute_source(request, &mut self.screens, reports)
+            }
+            PlatformRequest::DragTarget(request) => {
+                Ok(self.drags.execute_target(request, reports)?)
             }
             unsupported => Err(AospError::Unsupported(Box::new(unsupported))),
         }
