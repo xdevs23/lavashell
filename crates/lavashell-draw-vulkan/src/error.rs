@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::BACKEND_NAME;
 use ash::vk;
-use lavashell_draw::{
-    AtlasFormat, DrawError, ExternalImageId, GlyphAtlasFull, ImageId, ProgramRegisteredTwice,
-    TimingLabel,
-};
+use lavashell_draw::{DrawError, ExternalImageId, ProgramRegisteredTwice, TimingLabel};
+use lavashell_draw_gpu::{CountedValue, GpuDrawError};
 use lavashell_draw_shaders::{DrawShaderError, ShaderProgram};
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_ids::IdsExhausted;
-use lavashell_vulkan::{ColorFormat, ExternalSampling, ImageFormat, PipelineError};
+use lavashell_vulkan::{ExternalSampling, ImageFormat, PipelineError};
 use std::num::TryFromIntError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,19 +24,6 @@ pub enum BackendStep {
     TimePasses,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CountedValue {
-    FrameDataWords,
-    BufferBytes,
-    DescriptorSets,
-    InstanceCount,
-    RecordEntries,
-    BlurLevels,
-    PixelCoordinate,
-    DrawnPixelCells,
-    TimedSpans,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum VulkanDrawError {
     #[error("a Vulkan call failed in the backend step {step:?}")]
@@ -51,6 +36,8 @@ pub enum VulkanDrawError {
     ReadPrograms(#[source] ProgramRegisteredTwice),
     #[error(transparent)]
     Shaders(#[from] DrawShaderError),
+    #[error(transparent)]
+    Gpu(#[from] GpuDrawError),
     #[error(
         "Vulkan could not create a shader module for the {entry_point} entry point of the {program:?} program"
     )]
@@ -76,12 +63,6 @@ pub enum VulkanDrawError {
         #[source]
         source: PipelineError,
     },
-    #[error("{value:?} is outside the integer range Vulkan uses")]
-    OutOfRange {
-        value: CountedValue,
-        #[source]
-        source: TryFromIntError,
-    },
     #[error("the frame blurs, but its surface does not have blur scratch images")]
     BlurWithoutScratch,
     #[error(
@@ -97,8 +78,6 @@ pub enum VulkanDrawError {
         area: vk::Rect2D,
         source_extent: vk::Extent2D,
     },
-    #[error("{value:?} is larger than the backend can count")]
-    TooLarge { value: CountedValue },
     #[error(
         "the render target has the format {format:?} in the color space {color_space:?}, which the backend has no output encoding for on this device"
     )]
@@ -106,12 +85,6 @@ pub enum VulkanDrawError {
         format: ImageFormat,
         color_space: vk::ColorSpaceKHR,
     },
-    #[error(transparent)]
-    GlyphAtlasFull(#[from] GlyphAtlasFull),
-    #[error("a draw samples the {format:?} atlas page {page}, which the surface does not hold")]
-    AtlasPageNotHeld { format: AtlasFormat, page: usize },
-    #[error("a draw samples the image {image:?}, which the frame does not hold")]
-    ImageNotHeld { image: ImageId },
     #[error("a draw samples the external image {image:?}, which the frame did not bind")]
     ExternalImageNotHeld { image: ExternalImageId },
     #[error(
@@ -129,10 +102,6 @@ pub enum VulkanDrawError {
     },
     #[error("the frame did not stamp both edges of its {label:?} pass")]
     UnstampedPass { label: TimingLabel },
-    #[error(
-        "the staged bytes cannot hold the {format:?} texels as the texel type the caller writes"
-    )]
-    StagedTexelLayout { format: ColorFormat },
     #[error("the thread that releases the generated levels of an image did not start")]
     SpawnLevelRelease(#[source] std::io::Error),
     #[error("every id of a drawn frame is used")]
@@ -159,7 +128,11 @@ impl VulkanDrawError {
     }
 
     pub(crate) fn range(value: CountedValue) -> impl Fn(TryFromIntError) -> Self {
-        move |source| Self::OutOfRange { value, source }
+        move |source| Self::Gpu(GpuDrawError::range(value)(source))
+    }
+
+    pub(crate) const fn too_large(value: CountedValue) -> Self {
+        Self::Gpu(GpuDrawError::TooLarge { value })
     }
 }
 
@@ -167,26 +140,21 @@ impl NamesNextStep for VulkanDrawError {
     fn next_step(&self) -> NextStep {
         match self {
             Self::Vulkan { source, .. } | Self::CompileProgram { source, .. } => source.next_step(),
-            Self::GlyphAtlasFull(full) => full.next_step(),
+            Self::Gpu(failure) => failure.next_step(),
             Self::ReadPrograms(failure) => failure.next_step(),
             Self::Shaders(_)
             | Self::UncheckedEntryPoint { .. }
             | Self::ProgramInterface { .. }
-            | Self::OutOfRange { .. }
-            | Self::TooLarge { .. }
             | Self::BlurWithoutScratch
             | Self::ReadWithoutView
             | Self::ReadWithoutCopy
             | Self::CopyOutsideSource { .. }
             | Self::RenderTargetFormat { .. }
-            | Self::AtlasPageNotHeld { .. }
-            | Self::ImageNotHeld { .. }
             | Self::ExternalImageNotHeld { .. }
             | Self::ExternalSamplingNotPrepared { .. }
             | Self::UnreservedDescriptorSet
             | Self::PipelineNotPrepared { .. }
             | Self::UnstampedPass { .. }
-            | Self::StagedTexelLayout { .. }
             | Self::SpawnLevelRelease(_)
             | Self::NumberFrame(_) => NextStep::ReportTheFailure,
         }
@@ -195,9 +163,12 @@ impl NamesNextStep for VulkanDrawError {
 
 impl From<VulkanDrawError> for DrawError {
     fn from(failure: VulkanDrawError) -> Self {
-        Self::BackendFailed {
-            backend: BACKEND_NAME,
-            failure: ErasedFailure::of(failure),
+        match failure {
+            VulkanDrawError::Gpu(failure) => failure.into_draw_error(BACKEND_NAME),
+            failure => Self::BackendFailed {
+                backend: BACKEND_NAME,
+                failure: ErasedFailure::of(failure),
+            },
         }
     }
 }

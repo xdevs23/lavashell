@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::draw::FrameExternals;
-use crate::error::{BackendStep, CountedValue, VulkanDrawError};
+use crate::error::{BackendStep, VulkanDrawError};
 use crate::frame_slots::FrameBindings;
 use crate::frame_texture_sets::{SampledImage, TextureLayout, TextureViews};
 use crate::pipelines::{PipelineKey, Pipelines};
 use crate::sampled_state::SAMPLED;
-use crate::steps::{
-    BlurJob, DrawRun, FadeBelow, GeometryRun, ImageTexture, PassClear, PassStart, ProgramSight,
-    Step,
-};
+use crate::steps::{DrawRun, FadeBelow, GeometryRun, ImageTexture, ProgramSight, Step};
 use crate::surface_state::{ScratchPair, SurfaceImages, TargetImage};
 use crate::target_copy::CopyPass;
 use crate::uploaded_images::FrameImages;
 use ash::vk;
 use lavashell_draw::{PixelRange, WorkingTargetId};
+use lavashell_draw_gpu::CountedValue;
+use lavashell_draw_gpu::{BlurJob, PassClear, PassStart, ValidPixels, covering, covers_no_pixels};
 use lavashell_draw_shaders::BlurStep;
 use lavashell_draw_shaders::records::{BlurConstants, DrawConstants};
 use lavashell_draw_shaders::shader_codes::ShaderCode;
@@ -21,10 +20,6 @@ use lavashell_vulkan::{
     DescriptorSet, GraphicsPipeline, ImageView, Recording, SampledLayout, ShaderStage,
 };
 use std::sync::Arc;
-
-mod valid_pixels;
-
-pub(crate) use valid_pixels::ValidPixels;
 
 pub(crate) struct Recorder<'frame> {
     pub(crate) recording: &'frame mut Recording,
@@ -87,33 +82,6 @@ fn viewport_length(value: u32) -> Result<f32, VulkanDrawError> {
     let narrowed =
         u16::try_from(value).map_err(VulkanDrawError::range(CountedValue::PixelCoordinate))?;
     Ok(f32::from(narrowed))
-}
-
-fn overlap(a: &PixelRange, b: &PixelRange) -> PixelRange {
-    let within = |a: &std::ops::Range<u32>, b: &std::ops::Range<u32>| {
-        let start = a.start.max(b.start);
-        start..a.end.min(b.end).max(start)
-    };
-    PixelRange {
-        columns: within(&a.columns, &b.columns),
-        rows: within(&a.rows, &b.rows),
-    }
-}
-
-fn is_empty(range: &PixelRange) -> bool {
-    range.columns.is_empty() || range.rows.is_empty()
-}
-
-pub(crate) fn covering<'a>(ranges: impl IntoIterator<Item = &'a PixelRange>) -> Option<PixelRange> {
-    let span =
-        |a: &std::ops::Range<u32>, b: &std::ops::Range<u32>| a.start.min(b.start)..a.end.max(b.end);
-    (ranges.into_iter())
-        .filter(|range| !is_empty(range))
-        .cloned()
-        .reduce(|a, b| PixelRange {
-            columns: span(&a.columns, &b.columns),
-            rows: span(&a.rows, &b.rows),
-        })
 }
 
 pub(crate) fn written_area(range: &PixelRange) -> Result<Option<vk::Rect2D>, VulkanDrawError> {
@@ -489,7 +457,7 @@ impl<'frame> Recorder<'frame> {
             Some((clear, reach)) if reach == ClearReach::RenderArea || clear.range == whole => {
                 (Some(clear.color), None)
             }
-            Some((clear, _reach)) if !is_empty(&clear.range) => {
+            Some((clear, _reach)) if !covers_no_pixels(&clear.range) => {
                 (None, Some((clear.color, rect_of(&clear.range)?)))
             }
             Some(_) | None => (None, None),

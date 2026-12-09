@@ -1,30 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
+use crate::external_sampling::SampledBindings;
 use crate::output_encode::{OutputImage, SurfaceOutput, TargetPixels};
 use crate::pipelines::{PipelineKey, Pipelines};
 use crate::sampled_state::SAMPLED;
-use crate::steps::{PassClear, RootStart};
 use crate::surface_state::{ResidentTarget, TargetImage};
 use lavashell_draw::{DrawError, ExecutionPlan, PixelRange};
-use lavashell_vulkan::{ExternalBindings, Recorded, Recording, RenderTarget, Submitted};
+use lavashell_draw_gpu::{PassClear, RootInputs, RootStart};
+use lavashell_vulkan::{ExternalSampling, Recorded, Recording, RenderTarget, Submitted};
 
 pub(crate) struct FrameRoot<'frame> {
     pub(crate) target: &'frame mut RenderTarget,
-    pub(crate) external: &'frame ExternalBindings,
+    pub(crate) external: SampledBindings<'frame>,
     pub(crate) output: OutputImage,
     pub(crate) encoded: &'frame mut SurfaceOutput,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct RootInputs<'frame> {
-    pub(crate) external: &'frame ExternalBindings,
-    pub(crate) start: RootStart,
-}
-
 impl FrameRoot<'_> {
-    pub(crate) fn inputs(&self) -> RootInputs<'_> {
+    pub(crate) fn inputs(&self) -> RootInputs<'_, ExternalSampling> {
         RootInputs {
-            external: self.external,
+            external: &self.external,
             start: if self.target.starts_from_its_pixels() {
                 RootStart::HostPixels
             } else {

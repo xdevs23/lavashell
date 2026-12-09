@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::blend_state::{dual_source_of, pipeline_blend};
-use crate::error::{BackendStep, CountedValue, VulkanDrawError};
+use crate::error::{BackendStep, VulkanDrawError};
 use crate::external_layouts::{EXTERNAL_PAIR, ExternalBuild, ExternalLayouts, ExternalRoute};
 use crate::output_encode::OutputTexels;
 use crate::program_modules::{PipelineShape, ProgramModules, ProgramWords, ValidatedProgram};
@@ -8,6 +8,7 @@ use crate::spirv_programs::words;
 use crate::steps::Shading;
 use crate::texture_slots::TextureSlot;
 use lavashell_draw::{DrawError, ProgramId, ProgramLayer, RegisteredProgram};
+use lavashell_draw_gpu::{CountedValue, ProgramSupport};
 use lavashell_draw_shaders::records::{
     BlurConstants, DecodeConstants, DrawConstants, EncodeConstants, LevelConstants,
 };
@@ -518,8 +519,10 @@ impl Pipelines {
     pub(crate) const fn external(&self) -> &ExternalLayouts {
         &self.external
     }
+}
 
-    pub(crate) fn draws_program(&self, program: ProgramId) -> bool {
+impl ProgramSupport for Pipelines {
+    fn draws_program(&self, program: ProgramId) -> bool {
         self.registered.contains_key(&program)
     }
 }

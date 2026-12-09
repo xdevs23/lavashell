@@ -5,11 +5,12 @@ use crate::test_device::{
 };
 use ash::vk;
 use lavashell_draw::{
-    CanvasBackend, DrawError, FramePlanner, FrameSession, GlyphFaceId, GlyphMaskKey, GlyphMaskKind,
-    GlyphMasks, GlyphPositioning, GlyphRun, Paint, PathCommand, PathContour, PathData, PixelExtent,
-    PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer, RunGlyph, SubpixelOrigin,
-    VectorPoint, WorkingColor,
+    AtlasFormat, CanvasBackend, DrawError, FramePlanner, FrameSession, GlyphFaceId, GlyphMaskKey,
+    GlyphMaskKind, GlyphMasks, GlyphPositioning, GlyphRun, Paint, PathCommand, PathContour,
+    PathData, PixelExtent, PixelRect, PositionedGlyph, PositiveScalar, ProgramLayer, RunGlyph,
+    SubpixelOrigin, VectorPoint, WorkingColor,
 };
+use lavashell_draw_gpu::AtlasPage;
 use lavashell_draw_shaders::records::Words;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_vulkan::{ColorFormat, PipelineCache, RenderTarget};
@@ -124,19 +125,32 @@ impl Surface {
         Ok(completed.metrics.uploaded_bytes)
     }
 
-    fn pages(&self) -> impl Iterator<Item = &super::PageImage> {
-        (self.backend.renders.get(self.target.key()))
-            .into_iter()
-            .flat_map(|surface| surface.state.images.glyphs().pages.values())
+    fn held_page_sides(&self) -> Vec<u32> {
+        let glyphs = (self.backend.renders.get(self.target.key()))
+            .map(|surface| surface.state.images.glyphs());
+        (glyphs.into_iter())
+            .flat_map(|glyphs| {
+                AtlasFormat::ALL.into_iter().flat_map(move |format| {
+                    (0..)
+                        .filter_map(move |index| {
+                            let side = glyphs.atlas.page_side(format, index)?;
+                            Some((AtlasPage { format, index }, side))
+                        })
+                        .take(glyphs.atlas.page_count(format))
+                        .filter(|(page, _)| glyphs.pages.page(*page).is_ok())
+                        .map(|(_, side)| side)
+                })
+            })
+            .collect()
     }
 
     fn held_pages(&self) -> usize {
-        self.pages().count()
+        self.held_page_sides().len()
     }
 
     fn held_page_area(&self) -> Result<usize, DrawError> {
-        (self.pages())
-            .map(|page| Ok(PixelExtent::new(page.side, page.side)?.pixel_count()))
+        (self.held_page_sides().into_iter())
+            .map(|side| Ok(PixelExtent::new(side, side)?.pixel_count()))
             .sum()
     }
 }
@@ -169,7 +183,7 @@ fn a_mask_uploads_once_and_its_page_goes_once_every_frame_that_read_it_finished(
     );
     assert!(surface.held_pages() > 0);
     device.wait_idle()?;
-    let _nothing_to_upload: usize = surface.draw(&[])?;
+    assert_eq!(surface.draw(&[])?, 0);
     assert_eq!(surface.held_pages(), 0);
     Ok(())
 }
@@ -192,10 +206,11 @@ fn the_pages_of_a_surface_grow_to_hold_a_larger_working_set_of_masks()
         )?,
     };
     let face = GlyphFaceId::next().ok_or(DeviceTestFailure::FaceIdsUsedUp)?;
-    let _first_frame: usize = surface.draw(&keys(face, 0..1, TEXT_SIZE)?)?;
+    let few = keys(face, 0..1, TEXT_SIZE)?;
+    assert!(surface.draw(&few)? >= mask_bytes(&few)?);
     let small = surface.held_page_area()?;
     let many = keys(face, 0..300, DISPLAY_SIZE)?;
-    let _grown: usize = surface.draw(&many)?;
+    assert!(surface.draw(&many)? >= mask_bytes(&many)?);
     let grown = surface.held_page_area()?;
     assert!(grown >= mask_bytes(&many)?);
     assert!(grown > small);

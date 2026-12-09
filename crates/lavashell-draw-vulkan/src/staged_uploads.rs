@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::error::{BackendStep, CountedValue, VulkanDrawError};
-use crate::instance_space::ReservedSpace;
+use crate::error::{BackendStep, VulkanDrawError};
+use crate::instance_buffer::ReservedSpace;
 use crate::sampled_state::SAMPLED;
-use bytemuck::Pod;
-use lavashell_draw_shaders::records::Words;
+use lavashell_draw_gpu::{CountedValue, SpaceWrite, TexelStaging};
 use lavashell_vulkan::{
     Buffer, BufferOffsetAlignment, BufferRangeCopy, ColorFormat, CopyRegion, Image, Recording,
 };
-use std::ops::Range;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 pub(crate) struct StagedCopy {
@@ -16,124 +15,44 @@ pub(crate) struct StagedCopy {
     pub(crate) region: CopyRegion,
 }
 
-pub(crate) struct SpaceWrites<'frame> {
-    pub(crate) space: ReservedSpace,
-    pub(crate) writes: &'frame [BufferRangeCopy],
+pub(crate) struct SpaceWrites {
+    space: ReservedSpace,
+    writes: Vec<BufferRangeCopy>,
 }
 
-pub(crate) struct StagedUploads<'frame> {
+pub(crate) struct StagedUploads {
     staging: Arc<Buffer>,
-    space: SpaceWrites<'frame>,
+    space: SpaceWrites,
     copies: Vec<StagedCopy>,
 }
 
-pub(crate) struct StagedBytes {
-    storage: Vec<u64>,
-    len: usize,
+pub(crate) fn texel_staging(
     alignment: BufferOffsetAlignment,
+    format: ColorFormat,
+) -> Result<TexelStaging, VulkanDrawError> {
+    let out_of_range = VulkanDrawError::range(CountedValue::BufferBytes);
+    let offset_alignment = (alignment.for_format(format))
+        .map_err(VulkanDrawError::at(BackendStep::UploadFrameData))?;
+    Ok(TexelStaging {
+        texel_bytes: usize::try_from(format.texel_bytes()).map_err(&out_of_range)?,
+        offset_alignment: NonZeroUsize::try_from(offset_alignment).map_err(out_of_range)?,
+    })
 }
 
-impl StagedBytes {
-    pub(crate) const fn new(alignment: BufferOffsetAlignment) -> Self {
+const fn buffer_range_copy(write: &SpaceWrite) -> BufferRangeCopy {
+    BufferRangeCopy {
+        source_offset: write.source_offset,
+        destination_offset: write.destination_offset,
+        size: write.size,
+    }
+}
+
+impl SpaceWrites {
+    pub(crate) fn new(space: ReservedSpace, writes: &[SpaceWrite]) -> Self {
         Self {
-            storage: Vec::new(),
-            len: 0,
-            alignment,
+            space,
+            writes: writes.iter().map(buffer_range_copy).collect(),
         }
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.storage.clear();
-        self.len = 0;
-    }
-
-    pub(crate) fn as_bytes(&self) -> &[u8] {
-        let bytes: &[u8] = bytemuck::cast_slice(&self.storage);
-        &bytes[..self.len]
-    }
-
-    pub(crate) const fn len(&self) -> usize {
-        self.len
-    }
-
-    pub(crate) fn append_words(
-        &mut self,
-        words: impl IntoIterator<Item = Words>,
-    ) -> Result<Range<usize>, VulkanDrawError> {
-        let mut words = words.into_iter().peekable();
-        if words.peek().is_none() {
-            return Ok(self.len..self.len);
-        }
-        let start = (self.len.checked_next_multiple_of(size_of::<Words>())).ok_or(
-            VulkanDrawError::TooLarge {
-                value: CountedValue::BufferBytes,
-            },
-        )?;
-        self.extend_to(start);
-        for word in words {
-            let at = self.len;
-            self.occupy(at..at + size_of::<Words>())
-                .copy_from_slice(bytemuck::bytes_of(&word));
-        }
-        Ok(start..self.len)
-    }
-
-    pub(crate) fn stage_texels(
-        &mut self,
-        format: ColorFormat,
-        texels: &[u8],
-    ) -> Result<u64, VulkanDrawError> {
-        let (offset, slot) = self.reserve(format, texels.len())?;
-        slot.copy_from_slice(texels);
-        Ok(offset)
-    }
-
-    pub(crate) fn reserve_texels<Texel: Pod>(
-        &mut self,
-        format: ColorFormat,
-        count: usize,
-    ) -> Result<(u64, &mut [Texel]), VulkanDrawError> {
-        let mismatch = VulkanDrawError::StagedTexelLayout { format };
-        let texel_bytes = usize::try_from(format.texel_bytes())
-            .map_err(VulkanDrawError::range(CountedValue::BufferBytes))?;
-        if size_of::<Texel>() != texel_bytes {
-            return Err(mismatch);
-        }
-        let bytes = (count.checked_mul(texel_bytes)).ok_or(VulkanDrawError::TooLarge {
-            value: CountedValue::BufferBytes,
-        })?;
-        let (offset, slot) = self.reserve(format, bytes)?;
-        let texels = bytemuck::try_cast_slice_mut(slot).map_err(|_misaligned| mismatch)?;
-        Ok((offset, texels))
-    }
-
-    fn reserve(
-        &mut self,
-        format: ColorFormat,
-        bytes: usize,
-    ) -> Result<(u64, &mut [u8]), VulkanDrawError> {
-        let out_of_range = VulkanDrawError::range(CountedValue::BufferBytes);
-        let too_large = || VulkanDrawError::TooLarge {
-            value: CountedValue::BufferBytes,
-        };
-        let alignment = (self.alignment.for_format(format))
-            .map_err(VulkanDrawError::at(BackendStep::UploadFrameData))?;
-        let alignment = usize::try_from(alignment.get()).map_err(&out_of_range)?;
-        let start = (self.len.checked_next_multiple_of(alignment)).ok_or_else(too_large)?;
-        let end = start.checked_add(bytes).ok_or_else(too_large)?;
-        let offset = u64::try_from(start).map_err(out_of_range)?;
-        Ok((offset, self.occupy(start..end)))
-    }
-
-    fn occupy(&mut self, bytes: Range<usize>) -> &mut [u8] {
-        self.extend_to(bytes.end);
-        let storage: &mut [u8] = bytemuck::cast_slice_mut(&mut self.storage);
-        &mut storage[bytes]
-    }
-
-    fn extend_to(&mut self, len: usize) {
-        self.storage.resize(len.div_ceil(size_of::<u64>()), 0);
-        self.len = len;
     }
 }
 
@@ -147,10 +66,10 @@ impl StagedCopy {
     }
 }
 
-impl<'frame> StagedUploads<'frame> {
+impl StagedUploads {
     pub(crate) const fn new(
         staging: Arc<Buffer>,
-        space: SpaceWrites<'frame>,
+        space: SpaceWrites,
         copies: Vec<StagedCopy>,
     ) -> Self {
         Self {
@@ -171,7 +90,7 @@ impl<'frame> StagedUploads<'frame> {
             };
             (recording.copy_buffer(previous, &space.buffer, &[whole])).map_err(&record)?;
         }
-        (recording.copy_buffer(&self.staging, &space.buffer, self.space.writes))
+        (recording.copy_buffer(&self.staging, &space.buffer, &self.space.writes))
             .map_err(&record)?;
         for copy in &self.copies {
             (copy.record(recording, &self.staging)).map_err(&record)?;
@@ -184,6 +103,3 @@ impl<'frame> StagedUploads<'frame> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests;

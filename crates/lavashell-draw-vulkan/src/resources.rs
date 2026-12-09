@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::error::{BackendStep, CountedValue, VulkanDrawError};
+use crate::error::{BackendStep, VulkanDrawError};
+use lavashell_draw_gpu::CountedValue;
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     Buffer, BufferDescription, BufferMemoryKind, BufferUse, BufferUses, DescriptorPool,
@@ -80,9 +81,7 @@ impl GrowingBuffer {
         let needed = bytes
             .max(1)
             .checked_next_power_of_two()
-            .ok_or(VulkanDrawError::TooLarge {
-                value: CountedValue::BufferBytes,
-            })?;
+            .ok_or(VulkanDrawError::too_large(CountedValue::BufferBytes))?;
         let needed = u64::try_from(needed).map_err(&out_of_range)?;
         let held = u64::try_from(bytes).map_err(&out_of_range)?;
         match &self.buffer {
@@ -137,10 +136,8 @@ impl SetPool {
         let pool = match &self.pool {
             Some((pool, capacity)) if *capacity >= sets => Arc::clone(pool),
             Some(_) | None => {
-                let capacity =
-                    (sets.checked_next_power_of_two()).ok_or(VulkanDrawError::TooLarge {
-                        value: CountedValue::DescriptorSets,
-                    })?;
+                let capacity = (sets.checked_next_power_of_two())
+                    .ok_or(VulkanDrawError::too_large(CountedValue::DescriptorSets))?;
                 let count = (u32::try_from(capacity.get()).and_then(NonZeroU32::try_from))
                     .map_err(VulkanDrawError::range(CountedValue::DescriptorSets))?;
                 let pool = DescriptorPool::new(&self.layout, count)

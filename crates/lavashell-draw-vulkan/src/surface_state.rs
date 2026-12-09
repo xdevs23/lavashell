@@ -2,13 +2,13 @@
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::frame_slots::FrameSlots;
 use crate::glyph_pages::SurfaceGlyphs;
-use crate::held_images::HeldImages;
-use crate::instance_space::InstanceSpace;
-use crate::packing::PathTileCache;
+use crate::instance_buffer::{DeviceInstanceSpace, device_instance_space};
 use crate::pipelines::{BLUR_FORMAT, Pipelines, RenderPasses, WORKING_FORMAT};
 use crate::sampled_state::SAMPLED;
 use crate::steps::Step;
+use crate::uploaded_images::UploadedImage;
 use ash::vk;
+use lavashell_draw_gpu::{HeldImages, PathTileCache};
 use lavashell_vulkan::{
     ColorFormat, Device, Framebuffer, Image, ImageDescription, ImageView, Recording, RenderPass,
     ResidentImage,
@@ -37,7 +37,7 @@ pub(crate) struct SurfaceImages {
     copy: Option<ResidentTarget>,
     scratch: Option<ScratchPair>,
     glyphs: SurfaceGlyphs,
-    held: HeldImages,
+    held: HeldImages<UploadedImage>,
 }
 
 pub(crate) struct ResidentTarget {
@@ -49,7 +49,7 @@ pub(crate) struct SurfaceState {
     pub(crate) root: ResidentTarget,
     pub(crate) images: SurfaceImages,
     pub(crate) slots: FrameSlots,
-    pub(crate) space: InstanceSpace,
+    pub(crate) space: DeviceInstanceSpace,
     pub(crate) path_tiles: PathTileCache,
 }
 
@@ -172,7 +172,7 @@ impl SurfaceState {
             root: ResidentTarget::new(device, &pipelines.shapes().working, extent)?,
             images: SurfaceImages::new(device, extent)?,
             slots: FrameSlots::default(),
-            space: InstanceSpace::new(),
+            space: device_instance_space(),
             path_tiles: PathTileCache::default(),
         })
     }
@@ -332,11 +332,11 @@ impl SurfaceImages {
         &mut self.glyphs
     }
 
-    pub(crate) const fn held(&self) -> &HeldImages {
+    pub(crate) const fn held(&self) -> &HeldImages<UploadedImage> {
         &self.held
     }
 
-    pub(crate) const fn held_mut(&mut self) -> &mut HeldImages {
+    pub(crate) const fn held_mut(&mut self) -> &mut HeldImages<UploadedImage> {
         &mut self.held
     }
 }

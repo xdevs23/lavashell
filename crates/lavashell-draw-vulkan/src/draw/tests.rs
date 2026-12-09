@@ -3,7 +3,6 @@ use super::frame_pipelines;
 use crate::VulkanDrawBackend;
 use crate::pipelines::PipelineKey;
 use crate::steps::Step;
-use crate::steps::fixtures::{backdrop, blended, composite, copy_of};
 use crate::test_device::{DeviceTestFailure, create_render_target, open_test_device};
 use ash::vk;
 use lavashell_draw::{
@@ -11,9 +10,11 @@ use lavashell_draw::{
     Paint, PixelExtent, PixelRect, PositiveScalar, ProgramLayer, RoundedRect, UnitInterval,
     WorkingColor, WorkingTargetId,
 };
+use lavashell_test_draw_gpu::steps::{backdrop, blended, composite, copy_of};
 use lavashell_vulkan::PipelineCache;
 use std::collections::BTreeSet;
 
+mod frame_packing;
 mod glyph_page_runs;
 mod level_releases;
 

@@ -3201,6 +3201,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-draw-gpu"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "lavashell-draw",
+ "lavashell-draw-shaders",
+ "lavashell-enum-values",
+ "lavashell-error-chain",
+ "lavashell-test-draw-gpu",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lavashell-draw-image"
 version = "0.1.0"
 dependencies = [
@@ -3253,6 +3266,7 @@ dependencies = [
  "lavashell-draw",
  "lavashell-draw-fonts",
  "lavashell-draw-glass",
+ "lavashell-draw-gpu",
  "lavashell-draw-image",
  "lavashell-draw-shaders",
  "lavashell-draw-text",
@@ -3261,6 +3275,7 @@ dependencies = [
  "lavashell-ids",
  "lavashell-store",
  "lavashell-test-draw-glass-reference",
+ "lavashell-test-draw-gpu",
  "lavashell-test-draw-programs",
  "lavashell-test-draw-reference",
  "lavashell-test-fixtures",
@@ -3794,6 +3809,15 @@ dependencies = [
  "lavashell-test-draw-reference-programs",
  "libm",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lavashell-test-draw-gpu"
+version = "0.1.0"
+dependencies = [
+ "lavashell-draw",
+ "lavashell-draw-gpu",
+ "lavashell-draw-shaders",
 ]
 
 [[package]]

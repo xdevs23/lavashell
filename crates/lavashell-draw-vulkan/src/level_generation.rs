@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::error::{BackendStep, CountedValue, VulkanDrawError};
+use crate::error::{BackendStep, VulkanDrawError};
 use crate::pipelines::{LEVEL_FORMAT, PipelineKey, Pipelines, SINGLE_IMAGE_BINDING};
-use crate::recorder::{covering, rect_of};
+use crate::recorder::rect_of;
 use crate::sampled_state::SAMPLED;
 use crate::staged_uploads::StagedCopy;
 use crate::surface_state::created;
-use crate::uploaded_images::LevelPlace;
+use crate::uploaded_images::level_copy_region;
 use ash::vk;
 use lavashell_draw::{DrawError, PixelRange, WorkingImage};
-use lavashell_draw_shaders::records::LevelConstants;
+use lavashell_draw_gpu::{CountedValue, LevelPlace, covering};
 use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     Buffer, BufferDescription, BufferMemoryKind, BufferUse, BufferUses, Commands, DescriptorPool,
@@ -66,7 +66,7 @@ impl HalvedLevel {
             device,
             &ImageDescription {
                 format: LEVEL_FORMAT.format(),
-                extent: place.extent_2d(),
+                extent: level_extent(place),
                 usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
             },
         ))?;
@@ -90,28 +90,10 @@ impl HalvedLevel {
     }
 }
 
-impl LevelPlace {
-    const fn extent_2d(self) -> vk::Extent2D {
-        vk::Extent2D {
-            width: self.extent.width(),
-            height: self.extent.height(),
-        }
-    }
-
-    const fn range(self) -> PixelRange {
-        PixelRange {
-            columns: self.left..self.left + self.extent.width(),
-            rows: self.top..self.top + self.extent.height(),
-        }
-    }
-
-    const fn constants_into(self, destination: Self) -> LevelConstants {
-        LevelConstants {
-            source_offset: [self.left, self.top],
-            source_size: [self.extent.width(), self.extent.height()],
-            destination_offset: [destination.left, destination.top],
-            destination_size: [destination.extent.width(), destination.extent.height()],
-        }
+const fn level_extent(place: LevelPlace) -> vk::Extent2D {
+    vk::Extent2D {
+        width: place.extent.width(),
+        height: place.extent.height(),
     }
 }
 
@@ -130,7 +112,7 @@ impl LevelGeneration {
         let Some(level_row) = covering(&ranges) else {
             return Ok(None);
         };
-        let Some(region) = base.copy_region() else {
+        let Some(region) = level_copy_region(base) else {
             return Ok(None);
         };
         let mut texels = vec![[0; 4]; pixels.pixels().len()];
@@ -167,9 +149,8 @@ impl LevelGeneration {
             .chain(self.levels.iter().map(|level| level.framebuffer.view()));
         let count = u32::try_from(self.levels.len() + 1)
             .map_err(VulkanDrawError::range(CountedValue::DescriptorSets))?;
-        let count = NonZeroU32::new(count).ok_or(VulkanDrawError::TooLarge {
-            value: CountedValue::DescriptorSets,
-        })?;
+        let count = NonZeroU32::new(count)
+            .ok_or(VulkanDrawError::too_large(CountedValue::DescriptorSets))?;
         let layout = &pipelines.shapes().sets.single_image;
         let pool = DescriptorPool::new(layout, count).map_err(|failure| bind(failure.into()))?;
         views
@@ -283,9 +264,7 @@ fn staging_of(device: &Arc<Device>, bytes: &[u8]) -> Result<Arc<Buffer>, VulkanD
     let upload = VulkanDrawError::at(BackendStep::UploadFrameData);
     let size = (u64::try_from(bytes.len()).ok())
         .and_then(NonZeroU64::new)
-        .ok_or(VulkanDrawError::TooLarge {
-            value: CountedValue::BufferBytes,
-        })?;
+        .ok_or(VulkanDrawError::too_large(CountedValue::BufferBytes))?;
     let description = BufferDescription {
         size,
         uses: BufferUses::new([BufferUse::TransferSource]),

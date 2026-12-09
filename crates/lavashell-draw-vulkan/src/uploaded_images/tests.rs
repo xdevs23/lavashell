@@ -1,42 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{ImageKey, ImageLevels, ImageUse, LevelPlace, UploadedImage, UploadedImages};
+use super::UploadedImage;
 use crate::VulkanDrawBackend;
-use crate::held_images::HeldImages;
-use crate::pipelines::{Pipelines, WORKING_FORMAT};
-use crate::staged_uploads::StagedBytes;
+use crate::pipelines::WORKING_FORMAT;
 use crate::test_device::{
     DeviceTestFailure, copy_offset_alignment, create_render_target, open_test_device,
 };
 use ash::vk;
 use lavashell_draw::{
-    CanvasBackend, DrawError, FramePlanner, FrameSession, FramesInFlight, ImageBrush, ImageHandle,
-    ImageSampling, ImageSource, PixelExtent, PixelRect, ProgramLayer, WorkingImage, WorkingPixel,
+    CanvasBackend, DrawError, FramePlanner, FrameSession, ImageBrush, ImageHandle, ImageSampling,
+    ImageSource, PixelExtent, PixelRect, ProgramLayer, WorkingImage, WorkingPixel,
 };
+use lavashell_draw_gpu::{ImageKey, ImageLevels, ImageUse};
 use lavashell_vulkan::{Device, PipelineCache, RenderTarget};
 use std::sync::Arc;
 
 const SIDE: u32 = 32;
 const IMAGE_WIDTH: u32 = 6;
 const IMAGE_HEIGHT: u32 = 5;
-
-fn place(left: u32, top: u32, width: u32, height: u32) -> Result<LevelPlace, DrawError> {
-    Ok(LevelPlace {
-        left,
-        top,
-        extent: PixelExtent::new(width, height)?,
-    })
-}
-
-#[test]
-fn a_mip_chain_places_each_halved_level_beside_the_last_below_the_base() -> Result<(), DrawError> {
-    let base = PixelExtent::new(5, 3)?;
-    assert_eq!(ImageLevels::Base.places(base)?, [place(0, 0, 5, 3)?]);
-    assert_eq!(
-        ImageLevels::MipChain.places(base)?,
-        [place(0, 0, 5, 3)?, place(0, 3, 2, 1)?, place(2, 3, 1, 1)?]
-    );
-    Ok(())
-}
 
 fn checkered_image() -> Result<ImageHandle, DeviceTestFailure> {
     let pixels = (0..IMAGE_WIDTH * IMAGE_HEIGHT)
@@ -135,7 +115,7 @@ fn an_image_uploads_once_over_many_frames() -> Result<(), DeviceTestFailure> {
     let drawn = Some((&image, ImageSampling::Linear));
     let first = surfaces.draw(0, drawn)?;
     let again = surfaces.draw(0, drawn)?;
-    for _frame in 0..3 {
+    for _ in 0..3 {
         assert_eq!(surfaces.draw(0, drawn)?, again);
     }
     let alignment = copy_offset_alignment(&surfaces.device, WORKING_FORMAT)?;
@@ -172,12 +152,12 @@ fn an_image_goes_once_every_frame_that_drew_it_finished_and_the_next_frame_draws
     let mut surfaces = Surfaces::new(1)?;
     let image = checkered_image()?;
     let key = linear_use(&image).key;
-    let _uploaded: usize = surfaces.draw(0, Some((&image, ImageSampling::Linear)))?;
+    assert!(surfaces.draw(0, Some((&image, ImageSampling::Linear)))? >= image_bytes(&image)?);
     let uploaded = (surfaces.held(0, key).as_ref())
         .map(Arc::downgrade)
         .ok_or(DeviceTestFailure::Missing("held image"))?;
     surfaces.device.wait_idle()?;
-    let _nothing_to_upload: usize = surfaces.draw(0, None)?;
+    assert_eq!(surfaces.draw(0, None)?, 0);
     assert!(surfaces.held(0, key).is_none());
     assert_eq!(uploaded.strong_count(), 0);
     Ok(())
@@ -218,7 +198,7 @@ fn retiring_the_surface_that_uploaded_an_image_leaves_it_with_the_surfaces_still
         id: image.id(),
         levels: ImageLevels::MipChain,
     };
-    let _uploaded: usize = surfaces.draw(0, drawn)?;
+    assert!(surfaces.draw(0, drawn)? >= image_bytes(&image)?);
     let steady = surfaces.draw(1, drawn)?;
     let uploaded = (surfaces.held(0, key).as_ref())
         .map(Arc::downgrade)
@@ -233,92 +213,7 @@ fn retiring_the_surface_that_uploaded_an_image_leaves_it_with_the_surfaces_still
     );
     drop(still_held);
     surfaces.device.wait_idle()?;
-    let _nothing_to_upload: usize = surfaces.draw(1, None)?;
+    assert_eq!(surfaces.draw(1, None)?, 0);
     assert_eq!(uploaded.strong_count(), 0);
-    Ok(())
-}
-
-struct Cache {
-    device: Arc<Device>,
-    pipelines: Pipelines,
-    images: UploadedImages,
-    held: HeldImages,
-    staged: StagedBytes,
-}
-
-impl Cache {
-    fn new() -> Result<Self, DeviceTestFailure> {
-        let device = open_test_device()?;
-        Ok(Self {
-            pipelines: Pipelines::new(
-                &PipelineCache::new(&device, None)?,
-                &ProgramLayer::default(),
-            )?,
-            images: UploadedImages::default(),
-            held: HeldImages::default(),
-            staged: StagedBytes::new(device.buffer_offset_alignment()),
-            device,
-        })
-    }
-
-    fn frame(
-        &mut self,
-        uses: &[ImageUse],
-        progress: Option<FramesInFlight>,
-    ) -> Result<usize, DeviceTestFailure> {
-        let (frame, copies) = self.images.prepare(
-            &self.device,
-            &self.pipelines,
-            &self.held,
-            uses,
-            &mut self.staged,
-        )?;
-        if let Some(progress) = progress {
-            self.images.publish(&frame);
-            self.held.commit_frame(&frame, progress);
-        }
-        Ok(copies.len())
-    }
-}
-
-#[test]
-fn a_failed_frame_drops_no_image_a_submitted_frame_left_held() -> Result<(), DeviceTestFailure> {
-    let mut cache = Cache::new()?;
-    let used = linear_use(&checkered_image()?);
-    let used = std::slice::from_ref(&used);
-    assert_eq!(cache.frame(used, Some(FramesInFlight::new(1, 1)?))?, 1);
-    let _failed_frame_copies_nothing: usize = cache.frame(&[], None)?;
-    assert!(cache.held.image(used[0].key).is_some());
-    assert_eq!(cache.frame(used, Some(FramesInFlight::new(6, 6)?))?, 0);
-    assert!(cache.held.image(used[0].key).is_some());
-    Ok(())
-}
-
-#[test]
-fn an_image_staged_by_a_frame_that_failed_is_staged_again_by_the_next_frame()
--> Result<(), DeviceTestFailure> {
-    let mut cache = Cache::new()?;
-    let used = linear_use(&checkered_image()?);
-    let used = std::slice::from_ref(&used);
-    assert_eq!(cache.frame(used, None)?, 1);
-    assert!(cache.images.shared.is_empty());
-    assert_eq!(cache.frame(used, Some(FramesInFlight::new(1, 1)?))?, 1);
-    assert_eq!(cache.images.shared.len(), 1);
-    Ok(())
-}
-
-#[test]
-fn an_image_stays_held_while_the_frame_that_drew_it_is_unfinished_and_goes_once_it_finished()
--> Result<(), DeviceTestFailure> {
-    let mut cache = Cache::new()?;
-    let used = linear_use(&checkered_image()?);
-    let key = used.key;
-    let _copies: usize = cache.frame(&[used], Some(FramesInFlight::new(1, 1)?))?;
-    let _nothing_to_copy: usize = cache.frame(&[], Some(FramesInFlight::new(2, 1)?))?;
-    assert!(cache.held.image(key).is_some());
-    let _nothing_to_copy: usize = cache.frame(&[], Some(FramesInFlight::new(3, 3)?))?;
-    assert!(cache.held.image(key).is_none());
-    let _nothing_to_copy: usize = cache.frame(&[], Some(FramesInFlight::new(4, 4)?))?;
-    assert!(cache.images.shared.is_empty());
     Ok(())
 }

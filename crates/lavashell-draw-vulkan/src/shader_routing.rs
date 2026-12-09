@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::VulkanDrawBackend;
-use crate::packing::PieceRouting;
 use crate::pipelines::{PipelineKey, Pipelines};
 use crate::shader_calibration::{
-    CalibrationKey, CostTable, ProbeReply, ProbeRequest, ProbeWorker, StoredCalibration,
+    CalibrationKey, ProbeReply, ProbeRequest, ProbeWorker, StoredCalibration,
 };
-use crate::workload::WorkloadTracker;
 use lavashell_actor::{Handle, Receiver, Sender, mailbox, spawn};
 use lavashell_draw::DrawError;
+use lavashell_draw_gpu::{CostTable, PieceRouting, WorkloadTracker};
 use lavashell_draw_shaders::Partition;
 use lavashell_error_chain::message_chain;
 use lavashell_vulkan::{CopiedPipelineCache, MeasuredShaderCalibration, ShaderProbes};

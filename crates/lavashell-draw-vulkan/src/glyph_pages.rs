@@ -2,32 +2,18 @@
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::glyph_atlas_host::DeviceAtlasHost;
 use crate::sampled_state::SAMPLED;
-use crate::staged_uploads::StagedCopy;
+use crate::staged_uploads::{StagedCopy, texel_staging};
 use ash::vk;
 use lavashell_draw::{AtlasFormat, AtlasSlot, FramesInFlight, GlyphAtlas};
+use lavashell_draw_gpu::{AtlasPage, GlyphPages, MaskStaging, MaskUpload};
 use lavashell_vulkan::{
-    ColorFormat, CopyExtent, CopyRegion, Device, ImageDescription, ImageView, Recording,
-    ResidentImage,
+    BufferOffsetAlignment, ColorFormat, CopyExtent, CopyRegion, Device, ImageDescription,
+    ImageView, Recording, ResidentImage,
 };
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct AtlasPage {
-    pub(crate) format: AtlasFormat,
-    pub(crate) index: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct MaskUpload {
-    pub(crate) slot: AtlasSlot,
-    pub(crate) offset: u64,
-}
-
 struct PageImage {
-    side: u32,
     image: ResidentImage,
     view: Arc<ImageView>,
 }
@@ -35,16 +21,7 @@ struct PageImage {
 pub(crate) struct SurfaceGlyphs {
     host: DeviceAtlasHost,
     atlas: GlyphAtlas,
-    pages: HashMap<AtlasPage, PageImage>,
-}
-
-impl AtlasPage {
-    pub(crate) const fn of(slot: &AtlasSlot) -> Self {
-        Self {
-            format: slot.format,
-            index: slot.page,
-        }
-    }
+    pages: GlyphPages<PageImage>,
 }
 
 pub(crate) const fn color_format(format: AtlasFormat) -> ColorFormat {
@@ -52,6 +29,12 @@ pub(crate) const fn color_format(format: AtlasFormat) -> ColorFormat {
         AtlasFormat::R8 => ColorFormat::R8Unorm,
         AtlasFormat::Rgba8 => ColorFormat::R8G8B8A8Unorm,
     }
+}
+
+pub(crate) fn mask_staging(
+    alignment: BufferOffsetAlignment,
+) -> Result<MaskStaging, VulkanDrawError> {
+    MaskStaging::new(|format| texel_staging(alignment, color_format(format)))
 }
 
 fn slot_region(slot: &AtlasSlot) -> Option<CopyRegion> {
@@ -83,7 +66,6 @@ impl PageImage {
         };
         let image = created(ResidentImage::new(device, &description, SAMPLED.layout))?;
         Ok(Self {
-            side,
             view: created(ImageView::new(image.image()))?,
             image,
         })
@@ -96,7 +78,7 @@ impl SurfaceGlyphs {
         Ok(Self {
             atlas: GlyphAtlas::new(&host),
             host,
-            pages: HashMap::new(),
+            pages: GlyphPages::default(),
         })
     }
 
@@ -107,19 +89,13 @@ impl SurfaceGlyphs {
     ) -> Result<&mut GlyphAtlas, VulkanDrawError> {
         self.host.start_frame(device, progress)?;
         self.atlas.start_frame(&self.host);
-        self.drop_pages_the_atlas_left();
+        self.pages.keep_pages_of(&self.atlas);
         Ok(&mut self.atlas)
     }
 
     pub(crate) fn commit_frame(&mut self) {
         self.atlas.commit_frame();
-        self.drop_pages_the_atlas_left();
-    }
-
-    fn drop_pages_the_atlas_left(&mut self) {
-        let atlas = &self.atlas;
-        self.pages
-            .retain(|page, image| atlas.page_side(page.format, page.index) == Some(image.side));
+        self.pages.keep_pages_of(&self.atlas);
     }
 
     pub(crate) fn prepare(
@@ -130,12 +106,8 @@ impl SurfaceGlyphs {
         let mut copies = Vec::new();
         for upload in uploads {
             let slot = &upload.slot;
-            let page = match self.pages.entry(AtlasPage::of(slot)) {
-                Entry::Occupied(known) => known.into_mut(),
-                Entry::Vacant(missing) => {
-                    missing.insert(PageImage::new(device, slot.format, slot.page_side)?)
-                }
-            };
+            let page =
+                (self.pages).page_of(slot, |format, side| PageImage::new(device, format, side))?;
             copies.extend(slot_region(slot).map(|region| StagedCopy {
                 image: Arc::clone(page.image.image()),
                 offset: upload.offset,
@@ -151,10 +123,7 @@ impl SurfaceGlyphs {
         used: impl IntoIterator<Item = AtlasPage>,
     ) -> Result<(), VulkanDrawError> {
         for page in used {
-            let image = (self.pages.get(&page)).ok_or(VulkanDrawError::AtlasPageNotHeld {
-                format: page.format,
-                page: page.index,
-            })?;
+            let image = self.pages.page(page)?;
             (recording.track_resident(&image.image))
                 .map_err(VulkanDrawError::at(BackendStep::RecordFrame))?;
         }
@@ -162,12 +131,7 @@ impl SurfaceGlyphs {
     }
 
     pub(crate) fn view(&self, page: AtlasPage) -> Result<&Arc<ImageView>, VulkanDrawError> {
-        (self.pages.get(&page))
-            .map(|image| &image.view)
-            .ok_or(VulkanDrawError::AtlasPageNotHeld {
-                format: page.format,
-                page: page.index,
-            })
+        Ok(&self.pages.page(page)?.view)
     }
 }
 

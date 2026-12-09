@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{FRAMES_IN_FLIGHT, FrameSlots, SetCounts};
-use crate::glyph_pages::AtlasPage;
 use crate::pipelines::SetLayouts;
-use crate::steps::fixtures::{
-    backdrop, blended, composite, copy_of, fades, geometry, reading, reading_its_destination,
-    sampling, sight,
-};
 use crate::steps::{DrawRun, GeometryRun, ImageTexture, Shading};
 use crate::test_device::{DeviceTestFailure, open_test_device};
-use crate::uploaded_images::{ImageKey, ImageLevels};
 use lavashell_draw::{
     AtlasFormat, ExternalImageId, ImageHandle, PixelExtent, WorkingImage, WorkingPixel,
 };
+use lavashell_draw_gpu::{AtlasPage, ImageKey, ImageLevels};
 use lavashell_draw_shaders::{Brushing, ExternalBrushing, ShaderGroup};
+use lavashell_test_draw_gpu::steps::{
+    backdrop, blended, composite, copy_of, fades, geometry, reading, reading_its_destination,
+    sampling, sight,
+};
 use lavashell_vulkan::ExternalSampling;
 use std::sync::Arc;
 
@@ -25,7 +24,7 @@ fn every_frame_draws_in_the_least_recently_used_slot_even_when_the_device_finish
     let sets = SetLayouts::new(&device)?;
     let mut slots = FrameSlots::default();
     let mut staged = Vec::new();
-    for _frame in 0..2 * FRAMES_IN_FLIGHT {
+    for _ in 0..2 * FRAMES_IN_FLIGHT {
         slots.reclaim_finished()?;
         let (commands, mut slot) = slots.take(&device, &sets)?;
         staged.push(slot.stage(&device, &[0; 4])?);

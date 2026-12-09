@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::VulkanDrawBackend;
 use crate::draw::{DrawnFrame, SurfaceFrame};
+use crate::external_sampling::SampledBindings;
 use crate::frame_root::FrameRoot;
 use crate::frame_slots::FrameCompletion;
 use crate::output_encode::{OutputImage, SurfaceOutput, surface_encoding};
@@ -78,7 +79,7 @@ impl VulkanDrawBackend {
         let external = target.take_external_bindings();
         let root = FrameRoot {
             target,
-            external: &external,
+            external: SampledBindings::of(&external),
             output,
             encoded,
         };

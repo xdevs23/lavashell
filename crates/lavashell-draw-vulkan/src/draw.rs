@@ -5,16 +5,16 @@ use crate::error::{BackendStep, VulkanDrawError};
 use crate::frame_root::FrameRoot;
 use crate::frame_slots::{FrameBindings, FrameCompletion, FrameSlots};
 use crate::generation_releases::GenerationReleases;
-use crate::glyph_pages::AtlasPage;
-use crate::instance_space::InstanceSpace;
+use crate::glyph_pages::mask_staging;
+use crate::instance_buffer::{DeviceInstanceSpace, reserve_space};
 use crate::level_generation::{GeneratedLevels, RecordedPasses};
-use crate::packing::{FrameData, FrameShading, PathTileCache, SurfacePacking, TimedSpan};
 use crate::pipelines::{PipelineKey, Pipelines};
-use crate::recorder::{Recorder, ValidPixels};
+use crate::recorder::Recorder;
+use crate::resources::GrowingBuffer;
 use crate::sampled_state::SAMPLED;
 use crate::shader_routing::ShaderRouting;
 use crate::staged_uploads::{SpaceWrites, StagedUploads};
-use crate::steps::{BlurJob, Step};
+use crate::steps::{FrameData, Step};
 use crate::surface_state::{ResidentTarget, SurfaceImages};
 use crate::uploaded_images::{FrameImages, UploadedImages};
 use ash::vk;
@@ -23,8 +23,12 @@ use lavashell_draw::{
     FramesInFlight, PassTimings, SubmissionTimes, ThreadCpuClockError, ThreadCpuStamp,
     UntimedPasses,
 };
+use lavashell_draw_gpu::{
+    AtlasPage, BlurJob, FrameShading, PathTileCache, SurfacePacking, TimedSpan, ValidPixels,
+};
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_ids::IdCounter;
+use lavashell_vulkan::ExternalSampling;
 use lavashell_vulkan::{
     BoundExternalImage, Commands, Device, ExternalBindings, GpuTimer, Recorded, Recording,
     SpanEdge, TimestampClock,
@@ -49,7 +53,7 @@ pub(crate) struct SurfaceFrame<'surface> {
     pub(crate) root: &'surface ResidentTarget,
     pub(crate) images: &'surface mut SurfaceImages,
     pub(crate) slots: &'surface mut FrameSlots,
-    pub(crate) space: &'surface mut InstanceSpace,
+    pub(crate) space: &'surface mut DeviceInstanceSpace,
     pub(crate) path_tiles: &'surface mut PathTileCache,
 }
 
@@ -60,7 +64,7 @@ struct RecordingInputs<'frame> {
     bindings: FrameBindings,
     externals: &'frame FrameExternals,
     timer: Option<Arc<GpuTimer>>,
-    staged: &'frame StagedUploads<'frame>,
+    staged: &'frame StagedUploads,
     images: &'frame FrameImages,
 }
 
@@ -80,7 +84,7 @@ impl SurfaceFrame<'_> {
         &mut self,
         device: &Device,
         progress: FramesInFlight,
-    ) -> Result<SurfacePacking<'_>, VulkanDrawError> {
+    ) -> Result<SurfacePacking<'_, ExternalSampling, GrowingBuffer>, VulkanDrawError> {
         let atlas = (self.images.glyphs_mut()).start_frame(device, progress)?;
         self.space.start_frame();
         Ok(SurfacePacking {
@@ -104,7 +108,7 @@ impl DrawResources {
             });
         Ok(Self {
             blank: BlankTexture::new(&device)?,
-            frame: FrameData::new(device.buffer_offset_alignment()),
+            frame: FrameData::new(mask_staging(device.buffer_offset_alignment())?),
             pipelines,
             routing,
             device,
@@ -147,11 +151,14 @@ impl DrawResources {
         let packed_surface = surface.start_packing(&self.device, progress)?;
         let inputs = root.inputs();
         let shading = FrameShading {
-            pipelines: &self.pipelines,
+            dual_source: self.pipelines.shapes().dual_source,
+            programs: &self.pipelines,
             routing: self.routing.pieces(),
         };
-        (self.frame).pack(plan, shading, inputs, packed_surface, progress)?;
-        let externals = bound_externals(inputs.external, &self.frame.external_uses)?;
+        (self.frame)
+            .pack(plan, shading, inputs, packed_surface, progress)
+            .map_err(VulkanDrawError::from)?;
+        let externals = bound_externals(root.external.bindings(), &self.frame.external_uses)?;
         let (images, image_copies) = self.images.prepare(
             &self.device,
             &self.pipelines,
@@ -169,9 +176,7 @@ impl DrawResources {
         let (commands, mut slot) = surface
             .slots
             .take(&self.device, &self.pipelines.shapes().sets)?;
-        let space = surface
-            .space
-            .reserve(&self.device, self.frame.space_bytes())?;
+        let space = reserve_space(surface.space, &self.device, self.frame.space_bytes())?;
         let bindings = slot.bind(
             &self.device,
             &self.pipelines,
@@ -182,10 +187,7 @@ impl DrawResources {
         let mut copies =
             (surface.images.glyphs_mut()).prepare(&self.device, &self.frame.mask_uploads)?;
         copies.extend(image_copies);
-        let space = SpaceWrites {
-            space,
-            writes: &self.frame.space_writes,
-        };
+        let space = SpaceWrites::new(space, &self.frame.space_writes);
         let staged = StagedUploads::new(
             slot.stage(&self.device, self.frame.staged_bytes.as_bytes())?,
             space,
@@ -213,7 +215,7 @@ impl DrawResources {
         let submitted = root.submit(frame.recorded)?;
         surface.images.glyphs_mut().commit_frame();
         self.images.publish(&images);
-        surface.images.held_mut().commit_frame(&images, progress);
+        (surface.images.held_mut()).commit_frame(images.images(), progress);
         surface.space.commit_frame();
         let submitted_at = ThreadCpuStamp::now();
         (surface.slots).finish(submitted, slot, completion)?;

@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: GPL-3.0-only
+mod field_tiles;
+mod fields;
+mod geometry;
+mod glyphs;
+mod gradient;
+mod images;
+mod layers;
+mod leaf_inputs;
+mod leaves;
+mod needs;
+mod outlines;
+mod path_tile_cache;
+mod path_tiles;
+mod program;
+mod range;
+mod runs;
+mod shadow;
+
+use crate::error::{CountedValue, GpuDrawError};
+use crate::frame_inputs::{ExternalSamplingKey, ProgramSupport, RootInputs};
+use crate::glyph_pages::MaskUpload;
+use crate::instance_space::InstanceSpace;
+use crate::staged_bytes::{MaskStaging, SpaceWrite, StagedBytes};
+use crate::steps::{PassClear, PassStart, Step};
+use crate::uploaded_images::ImageUse;
+use crate::word_space::narrow_to_f32;
+use lavashell_draw::{
+    DrawError, ExecutionPlan, ExternalImageId, FramesInFlight, GlyphAtlas, PassKind, PixelExtent,
+    PixelRange, Placement, ShapeArena, TimingLabel, WorkingColor,
+};
+use lavashell_draw_shaders::DualSource;
+use lavashell_draw_shaders::records::InstanceRecord;
+use leaf_inputs::LeafInput;
+pub(crate) use leaves::PackedLeaf;
+use leaves::PlacedLeaf;
+pub use path_tile_cache::PathTileCache;
+use range::{RangePack, stage_words};
+use runs::PassPieces;
+pub use runs::PieceRouting;
+use std::ops::Range;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimedSpan {
+    pub label: TimingLabel,
+    pub steps: Range<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RangeId {
+    Frame,
+    Leaf(usize),
+}
+
+struct OrderEntry {
+    range: RangeId,
+    instance: u32,
+}
+
+pub struct FrameData<Sampling> {
+    range: RangePack,
+    leaf_range: RangePack,
+    leaves: Vec<PlacedLeaf<Sampling>>,
+    order: Vec<OrderEntry>,
+    pass_pieces: PassPieces<Sampling>,
+    mask_staging: MaskStaging,
+    pub instance_order: Vec<u32>,
+    pub steps: Vec<Step<Sampling>>,
+    pub staged_bytes: StagedBytes,
+    pub space_writes: Vec<SpaceWrite>,
+    space_blocks: usize,
+    pub mask_uploads: Vec<MaskUpload>,
+    pub image_uses: Vec<ImageUse>,
+    pub external_uses: Vec<ExternalImageId>,
+    pub timed_spans: Vec<TimedSpan>,
+}
+
+pub struct FrameShading<'frame> {
+    pub dual_source: DualSource,
+    pub programs: &'frame dyn ProgramSupport,
+    pub routing: PieceRouting<'frame>,
+}
+
+pub struct SurfacePacking<'surface, Sampling, Buffer> {
+    pub atlas: &'surface mut GlyphAtlas,
+    pub space: &'surface mut InstanceSpace<Sampling, Buffer>,
+    pub path_tiles: &'surface mut PathTileCache,
+}
+
+struct Packing<'frame, Sampling> {
+    data: &'frame mut FrameData<Sampling>,
+    target: RangeId,
+    atlas: &'frame mut GlyphAtlas,
+    path_tiles: &'frame mut PathTileCache,
+    shapes: &'frame ShapeArena,
+    extent: PixelExtent,
+    dual_source: DualSource,
+    programs: &'frame dyn ProgramSupport,
+    routing: PieceRouting<'frame>,
+    root: RootInputs<'frame, Sampling>,
+    inputs: Vec<LeafInput<Sampling>>,
+}
+
+impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
+    #[must_use]
+    pub fn new(mask_staging: MaskStaging) -> Self {
+        Self {
+            range: RangePack::default(),
+            leaf_range: RangePack::default(),
+            leaves: Vec::new(),
+            order: Vec::new(),
+            pass_pieces: PassPieces::default(),
+            mask_staging,
+            instance_order: Vec::new(),
+            steps: Vec::new(),
+            staged_bytes: StagedBytes::new(),
+            space_writes: Vec::new(),
+            space_blocks: 0,
+            mask_uploads: Vec::new(),
+            image_uses: Vec::new(),
+            external_uses: Vec::new(),
+            timed_spans: Vec::new(),
+        }
+    }
+
+    pub fn pack<Buffer: Clone>(
+        &mut self,
+        plan: &ExecutionPlan,
+        shading: FrameShading<'_>,
+        root: RootInputs<'_, Sampling>,
+        mut surface: SurfacePacking<'_, Sampling, Buffer>,
+        progress: FramesInFlight,
+    ) -> Result<(), GpuDrawError> {
+        let packed = self.pack_frame(plan, shading, root, &mut surface, progress);
+        surface.path_tiles.forget_unused();
+        packed
+    }
+
+    fn pack_frame<Buffer: Clone>(
+        &mut self,
+        plan: &ExecutionPlan,
+        shading: FrameShading<'_>,
+        root: RootInputs<'_, Sampling>,
+        surface: &mut SurfacePacking<'_, Sampling, Buffer>,
+        progress: FramesInFlight,
+    ) -> Result<(), GpuDrawError> {
+        self.leaves.clear();
+        self.order.clear();
+        self.instance_order.clear();
+        self.steps.clear();
+        self.staged_bytes.clear();
+        self.space_writes.clear();
+        self.mask_uploads.clear();
+        self.image_uses.clear();
+        self.external_uses.clear();
+        self.timed_spans.clear();
+        let mut packing = Packing {
+            data: self,
+            target: RangeId::Frame,
+            atlas: &mut *surface.atlas,
+            path_tiles: &mut *surface.path_tiles,
+            shapes: plan.shapes(),
+            extent: plan.extent(),
+            dual_source: shading.dual_source,
+            programs: shading.programs,
+            routing: shading.routing,
+            root,
+            inputs: Vec::new(),
+        };
+        packing.place_leaves(plan, surface.space)?;
+        packing.data.range.restart(surface.space.end());
+        for pass in plan.passes() {
+            let first = packing.data.steps.len();
+            match pass {
+                PassKind::Geometry(geometry) => packing.geometry(geometry, plan)?,
+                PassKind::BackdropBlur(backdrop) => packing.backdrop(backdrop)?,
+                PassKind::CompositeTarget(composite) => packing.composite(composite)?,
+            }
+            let steps = first..packing.data.steps.len();
+            packing.data.time(pass.timing_labels(), steps);
+        }
+        let leaves = std::mem::take(&mut packing.data.leaves);
+        let headers = packing.leaf_headers(&leaves)?;
+        packing.data.resolve_instance_order(&leaves)?;
+        packing.stage_leaves(leaves, headers, surface.space, progress)?;
+        stage_words(
+            &mut self.staged_bytes,
+            &mut self.space_writes,
+            self.range.words.at(),
+            self.range.image(),
+        )?;
+        self.space_blocks = self.range.end_block();
+        Ok(())
+    }
+
+    fn resolve_instance_order(
+        &mut self,
+        leaves: &[PlacedLeaf<Sampling>],
+    ) -> Result<(), GpuDrawError> {
+        for entry in &self.order {
+            let first = self.range_of(leaves, entry.range).first_instance()?;
+            let instance = (first.checked_add(entry.instance)).ok_or(GpuDrawError::TooLarge {
+                value: CountedValue::InstanceCount,
+            })?;
+            self.instance_order.push(instance);
+        }
+        Ok(())
+    }
+
+    fn time(&mut self, labels: &[TimingLabel], steps: Range<usize>) {
+        if steps.is_empty() {
+            return;
+        }
+        for &label in labels {
+            match (self.timed_spans.iter_mut()).find(|span| span.label == label) {
+                Some(span) => span.steps.end = steps.end,
+                None => self.timed_spans.push(TimedSpan {
+                    label,
+                    steps: steps.clone(),
+                }),
+            }
+        }
+    }
+
+    fn range_of<'a>(&'a self, leaves: &'a [PlacedLeaf<Sampling>], range: RangeId) -> &'a RangePack {
+        match range {
+            RangeId::Frame => &self.range,
+            RangeId::Leaf(index) => leaves[index].range(),
+        }
+    }
+
+    #[must_use]
+    pub fn clear_over_host_pixels(&self) -> Option<(usize, &PassClear)> {
+        self.steps.iter().find_map(|step| match step {
+            Step::Geometry {
+                target,
+                start: Some(PassStart::OverHostPixels(clear)),
+                ..
+            } => Some((*target, clear)),
+            _ => None,
+        })
+    }
+
+    #[must_use]
+    pub const fn space_bytes(&self) -> usize {
+        self.space_blocks * size_of::<InstanceRecord>()
+    }
+
+    #[must_use]
+    pub fn uploaded_bytes(&self) -> usize {
+        size_of_val(self.instance_order.as_slice()) + self.staged_bytes.len()
+    }
+}
+
+fn entry_count(length: usize) -> Result<u32, GpuDrawError> {
+    u32::try_from(length).map_err(GpuDrawError::range(CountedValue::RecordEntries))
+}
+
+fn range_edges(range: &PixelRange) -> [f64; 4] {
+    [
+        f64::from(range.columns.start),
+        f64::from(range.rows.start),
+        f64::from(range.columns.end),
+        f64::from(range.rows.end),
+    ]
+}
+
+fn local_edges(range: &PixelRange, placement: Placement) -> [f64; 4] {
+    let [x, y] = placement.offset().map(f64::from);
+    let [left, top, right, bottom] = range_edges(range);
+    [left - x, top - y, right - x, bottom - y]
+}
+
+fn premultiplied(color: WorkingColor) -> Result<[f32; 4], DrawError> {
+    narrow_to_f32(color.to_premultiplied().channels())
+}
+
+fn order_pieces(
+    order: &mut Vec<OrderEntry>,
+    pieces: impl IntoIterator<Item = (RangeId, Range<u32>)>,
+) -> Result<Range<u32>, GpuDrawError> {
+    let first = instance_count(order.len())?;
+    order.extend(pieces.into_iter().flat_map(|(range, instances)| {
+        instances.map(move |instance| OrderEntry { range, instance })
+    }));
+    Ok(first..instance_count(order.len())?)
+}
+
+fn instance_count(length: usize) -> Result<u32, GpuDrawError> {
+    u32::try_from(length).map_err(GpuDrawError::range(CountedValue::InstanceCount))
+}
+
+impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
+    fn range(&mut self) -> &mut RangePack {
+        match self.target {
+            RangeId::Frame => &mut self.data.range,
+            RangeId::Leaf(_) => &mut self.data.leaf_range,
+        }
+    }
+
+    fn pack_instances(
+        &mut self,
+        records: impl IntoIterator<Item = InstanceRecord>,
+    ) -> Result<Range<u32>, GpuDrawError> {
+        let instances = &mut self.range().instances;
+        let first = instance_count(instances.len())?;
+        instances.extend(records);
+        Ok(first..instance_count(instances.len())?)
+    }
+
+    fn order(&mut self, range: RangeId, instances: Range<u32>) -> Result<Range<u32>, GpuDrawError> {
+        order_pieces(&mut self.data.order, [(range, instances)])
+    }
+
+    fn push_instances(
+        &mut self,
+        records: impl IntoIterator<Item = InstanceRecord>,
+    ) -> Result<Range<u32>, GpuDrawError> {
+        let instances = self.pack_instances(records)?;
+        self.order(self.target, instances)
+    }
+}

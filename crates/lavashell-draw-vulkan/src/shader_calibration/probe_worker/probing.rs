@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::ProbeFailure;
-use crate::shader_calibration::cost_table::CostTable;
 use crate::shader_calibration::probe_scenes::{PredictedProbeTime, ProbeScene, ProbeSize};
+use lavashell_draw_gpu::CostTable;
 use lavashell_draw_shaders::{MenuGroup, MenuGroups, Partition};
 use lavashell_enum_values::FlagSet;
 use lavashell_enum_values::enum_with_values;

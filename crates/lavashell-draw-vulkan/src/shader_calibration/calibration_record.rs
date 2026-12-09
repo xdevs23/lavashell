@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::cost_table::CostTable;
 use ash::vk;
+use lavashell_draw_gpu::CostTable;
 use lavashell_draw_shaders::{MenuGroup, MenuGroups, draw_source};
 use lavashell_enum_values::FlagSet;
 use std::num::{NonZeroU64, TryFromIntError};

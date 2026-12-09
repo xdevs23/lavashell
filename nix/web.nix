@@ -21,6 +21,7 @@ let
     "lavashell-core"
     "lavashell-draw"
     "lavashell-draw-shaders"
+    "lavashell-draw-gpu"
     "lavashell-draw-fonts"
     "lavashell-draw-text"
     "lavashell-draw-image"

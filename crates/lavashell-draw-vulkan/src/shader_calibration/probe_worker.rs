@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod probing;
 
-use super::cost_table::CostTable;
 use super::probe_scenes::{PROBE_FRAME, PROBE_SIDE, ProbeScene, ProbeSize};
 use crate::frame_slots::FrameCompletion;
 use crate::output_encode::OutputTexels;
@@ -11,6 +10,7 @@ use crate::{VulkanDrawBackend, VulkanDrawError};
 use ash::vk;
 use lavashell_actor::{Actor, Closed, Flow, Merge, MergeEffect, Sender};
 use lavashell_draw::{DrawError, ExecutionPlan};
+use lavashell_draw_gpu::CostTable;
 use lavashell_draw_shaders::Partition;
 use lavashell_vulkan::{Commands, Device, GraphicsPipeline, Image, ImageDescription, RenderTarget};
 use probing::{COMPILE_BUDGET, GPU_BUDGET, ProbeFrame, Probing};
