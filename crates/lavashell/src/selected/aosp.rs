@@ -17,6 +17,7 @@ pub use lavashell_aosp::{
     ClipOffer, ClipReader, ClipSet, ClipText, ClipboardAccess, StreamCopy, SystemClipboard,
 };
 pub use lavashell_aosp::{KeyEventError, KeyInput, KeyPhase, key_input_of};
+pub use lavashell_aosp::{UiThread, UiThreadError};
 pub use lavashell_core::frame::{FrameDemand, FrameDueTimes, FrameIntervalIsZero};
 pub use lavashell_core::platform::{AnimationSpeed, GestureThresholds};
 

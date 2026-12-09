@@ -18,6 +18,7 @@ doctest = false
 [target.'cfg(target_os = "android")'.dependencies]
 ash.workspace = true
 jni.workspace = true
+lavashell-actor.workspace = true
 lavashell-aosp-host.workspace = true
 lavashell-core.workspace = true
 lavashell-draw.workspace = true

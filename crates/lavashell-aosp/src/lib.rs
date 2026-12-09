@@ -18,6 +18,7 @@ mod pointer_icon_jni;
 mod presentation;
 mod surface_jni;
 mod theme_fonts_jni;
+mod ui_thread;
 
 pub use aosp::{Aosp, AospSetup, register_drawn_fonts};
 pub use clipboard_jni::SystemClipboard;
@@ -43,3 +44,4 @@ pub use motion_jni::{MalformedMotion, motion_event_of};
 pub use pointer_icon_jni::pointer_icon_of;
 pub use presentation::AospPresentation;
 pub use surface_jni::{surface_of_window, window_of_surface};
+pub use ui_thread::{UiThread, UiThreadError};

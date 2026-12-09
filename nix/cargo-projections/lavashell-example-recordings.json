@@ -1413,6 +1413,7 @@
         "dependencies": [
           "ash",
           "jni",
+          "lavashell-actor",
           "lavashell-aosp-host",
           "lavashell-core",
           "lavashell-draw",
