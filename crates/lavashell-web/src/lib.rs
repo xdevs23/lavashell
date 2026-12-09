@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod animation_frames;
+mod aria;
 mod canvas;
 mod canvas_layout;
 mod clock;
@@ -14,6 +15,7 @@ mod listeners;
 mod logging;
 mod media_query;
 mod mirrors;
+mod overlay;
 mod page;
 mod platform;
 mod preferences;
@@ -22,7 +24,7 @@ mod shortcut;
 mod text_input;
 
 pub use canvas::WebCanvas;
-pub use error::{TextInputTag, WebPlatformError};
+pub use error::{OverlayKind, OverlayTag, WebPlatformError};
 pub use event_loop::BrowserEventLoop;
 pub use js_exception::JsException;
 pub use listeners::DomEvent;

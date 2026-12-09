@@ -32,6 +32,7 @@ web-sys = { workspace = true, features = [
     "std",
     "console",
     "AddEventListenerOptions",
+    "CharacterData",
     "CompositionEvent",
     "CssStyleDeclaration",
     "Document",
@@ -43,6 +44,7 @@ web-sys = { workspace = true, features = [
     "FocusEvent",
     "FocusOptions",
     "HtmlCanvasElement",
+    "HtmlCollection",
     "HtmlElement",
     "HtmlInputElement",
     "HtmlTextAreaElement",
@@ -61,6 +63,7 @@ web-sys = { workspace = true, features = [
     "ResizeObserverEntry",
     "ResizeObserverOptions",
     "ResizeObserverSize",
+    "Text",
     "WheelEvent",
     "Window",
 ] }

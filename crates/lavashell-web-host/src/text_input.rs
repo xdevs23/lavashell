@@ -15,10 +15,7 @@ mod anchor;
 mod attributes;
 mod textarea_text;
 
-pub use anchor::{
-    AnchorCanvas, CssEdges, CssPoint, CssRect, CssSize, FixedContainingBlock, LinearTransform2d,
-    place_input_anchor,
-};
+pub use anchor::place_input_anchor;
 pub use attributes::TextareaAttributes;
 pub use textarea_text::{SelectionDirection, TextareaState, UnknownSelectionDirection};
 

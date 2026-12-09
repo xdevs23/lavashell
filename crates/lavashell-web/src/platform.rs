@@ -698,6 +698,10 @@ impl EventLoopPlatform for WebPlatform {
                 return;
             }
         };
+        if serving.borrow().is_ended() {
+            dom.detach();
+            return;
+        }
         serving.borrow_mut().dom = Some(dom);
 
         let initial_focus = canvas_is_focused(&page);

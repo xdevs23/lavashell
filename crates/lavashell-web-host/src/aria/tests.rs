@@ -135,5 +135,6 @@ fn created_tree() -> Vec<AriaMutation> {
 
 mod actions;
 mod focus;
+mod mirror_plan;
 mod mirroring_the_tree;
 mod relations;

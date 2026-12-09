@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::TextInputTarget;
 use super::controls::InputElement;
-use super::{TextInputTarget, is_active_element};
 use crate::error::WebPlatformError;
 use crate::listeners::{DomEvent, EventListener};
 use crate::mirrors::DomMirrorStart;
+use crate::overlay::is_active_element;
 use lavashell_error_chain::message_chain;
 use lavashell_web_host::{DefaultAction, InputType, TextareaEvent, TextareaState};
 use std::rc::Rc;

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::overlay::{
+    AnchorCanvas, CssEdges, CssPoint, CssRect, CssSize, FixedContainingBlock, LinearTransform2d,
+};
 use std::f64::consts::FRAC_PI_2;
 
 #[derive(Debug, thiserror::Error)]
@@ -68,27 +71,6 @@ fn assert_rect_close(actual: Option<CssRect>, expected: (f64, f64, f64, f64)) {
     assert!(
         (actual.height() - expected.3).abs() <= tolerance,
         "height: {actual:?} vs {expected:?}"
-    );
-}
-
-#[test]
-fn invalid_geometry_cannot_be_constructed() {
-    assert_eq!(CssPoint::new(f64::NAN, 0.0), None);
-    assert_eq!(CssPoint::new(0.0, f64::INFINITY), None);
-    assert_eq!(CssSize::new(-1.0, 10.0), None);
-    assert_eq!(CssSize::new(10.0, f64::NAN), None);
-    assert_eq!(CssRect::new(0.0, 0.0, -5.0, 100.0), None);
-    assert_eq!(CssRect::new(0.0, f64::INFINITY, 10.0, 10.0), None);
-    assert_eq!(CssEdges::new(-1.0, 0.0, 0.0, 0.0), None);
-    assert_eq!(LinearTransform2d::new(f64::NAN, 0.0, 0.0, 1.0), None);
-    assert_eq!(
-        LinearTransform2d::scale(0.0, 1.0).and_then(LinearTransform2d::inverse),
-        None
-    );
-    assert_eq!(
-        LinearTransform2d::scale(0.0, 1.0)
-            .and_then(|singular| FixedContainingBlock::new(CssPoint::ZERO, singular)),
-        None
     );
 }
 
@@ -271,46 +253,5 @@ fn transformed_ancestor_places_fixed_anchor_relative_to_its_containing_block() -
         ),
         Some(css_rect(42.0, 72.0, 2.0, 18.0)?)
     );
-    Ok(())
-}
-
-#[test]
-fn css_transform_properties_parse_into_linear_transforms() -> GeometryResult {
-    assert_eq!(
-        LinearTransform2d::parse_css_transform("none"),
-        Some(LinearTransform2d::IDENTITY)
-    );
-    assert_eq!(
-        LinearTransform2d::parse_css_transform("matrix(2, 0, 0, 0.5, 40, -10)"),
-        LinearTransform2d::scale(2.0, 0.5)
-    );
-    assert_eq!(
-        LinearTransform2d::parse_css_transform(
-            "matrix3d(2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 10, 20, 0, 1)"
-        ),
-        LinearTransform2d::scale(2.0, 3.0)
-    );
-    assert_eq!(
-        LinearTransform2d::parse_css_transform(
-            "matrix3d(1, 0, 0, 0.001, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)"
-        ),
-        None
-    );
-    assert_eq!(
-        LinearTransform2d::parse_css_scale("2"),
-        LinearTransform2d::scale(2.0, 2.0)
-    );
-    assert_eq!(
-        LinearTransform2d::parse_css_scale("200% 50%"),
-        LinearTransform2d::scale(2.0, 0.5)
-    );
-    let quarter_turn = LinearTransform2d::parse_css_rotate("90deg").ok_or(InvalidGeometry)?;
-    let expected = LinearTransform2d::rotate(FRAC_PI_2).ok_or(InvalidGeometry)?;
-    assert_eq!(quarter_turn, expected);
-    assert_eq!(
-        LinearTransform2d::parse_css_rotate("0 0 1 0.25turn"),
-        Some(expected)
-    );
-    assert_eq!(LinearTransform2d::parse_css_rotate("1 0 0 45deg"), None);
     Ok(())
 }

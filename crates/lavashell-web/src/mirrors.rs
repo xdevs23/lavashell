@@ -60,7 +60,7 @@ impl WebExtensions {
 
     #[must_use]
     pub fn standard() -> Self {
-        Self::empty().with_text_input()
+        Self::empty().with_text_input().with_accessibility()
     }
 
     #[must_use]

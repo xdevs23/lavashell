@@ -8,13 +8,35 @@ use lavashell_web_host::WebHostError;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextInputTag {
+pub enum OverlayKind {
+    TextInput,
+    Accessibility,
+}
+
+impl OverlayKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TextInput => "text input",
+            Self::Accessibility => "accessibility",
+        }
+    }
+}
+
+impl fmt::Display for OverlayKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlayTag {
     Div,
     Textarea,
     Input,
 }
 
-impl TextInputTag {
+impl OverlayTag {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -25,7 +47,7 @@ impl TextInputTag {
     }
 }
 
-impl fmt::Display for TextInputTag {
+impl fmt::Display for OverlayTag {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
     }
@@ -51,19 +73,32 @@ pub enum WebPlatformError {
     NoLineHeight,
     #[error("cannot configure the canvas for input")]
     ConfigureCanvas(#[source] JsException),
-    #[error("cannot create the hidden text input element")]
-    CreateTextInput(#[source] JsException),
-    #[error("created <{actual}> instead of <{expected}> for text input")]
-    UnexpectedTextInputElement {
-        expected: TextInputTag,
+    #[error("cannot create the hidden {overlay} element")]
+    CreateOverlayElement {
+        overlay: OverlayKind,
+        #[source]
+        cause: JsException,
+    },
+    #[error("created <{actual}> instead of <{expected}> for the {overlay} overlay")]
+    UnexpectedOverlayElement {
+        overlay: OverlayKind,
+        expected: OverlayTag,
         actual: String,
     },
-    #[error("the browser document has no body or root element to host text input")]
-    NoTextInputHost,
-    #[error("cannot configure the hidden text input element")]
-    ConfigureTextInput(#[source] JsException),
-    #[error("cannot attach the hidden text input element to the document")]
-    AttachTextInput(#[source] JsException),
+    #[error("the browser document has no body or root element to host the {0} overlay")]
+    NoOverlayHost(OverlayKind),
+    #[error("cannot configure the hidden {overlay} element")]
+    ConfigureOverlayElement {
+        overlay: OverlayKind,
+        #[source]
+        cause: JsException,
+    },
+    #[error("cannot attach the hidden {overlay} element to the document")]
+    AttachOverlayElement {
+        overlay: OverlayKind,
+        #[source]
+        cause: JsException,
+    },
     #[error("cannot match the media query {query}")]
     MatchMedia {
         query: String,
@@ -110,11 +145,11 @@ impl NamesNextStep for WebPlatformError {
             | Self::NoComputedStyle
             | Self::NoLineHeight
             | Self::ConfigureCanvas(_)
-            | Self::CreateTextInput(_)
-            | Self::UnexpectedTextInputElement { .. }
-            | Self::NoTextInputHost
-            | Self::ConfigureTextInput(_)
-            | Self::AttachTextInput(_)
+            | Self::CreateOverlayElement { .. }
+            | Self::UnexpectedOverlayElement { .. }
+            | Self::NoOverlayHost(_)
+            | Self::ConfigureOverlayElement { .. }
+            | Self::AttachOverlayElement { .. }
             | Self::MatchMedia { .. }
             | Self::NoMediaQueryList { .. }
             | Self::Listen { .. }

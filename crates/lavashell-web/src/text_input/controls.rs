@@ -1,27 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::error::{TextInputTag, WebPlatformError};
+use crate::error::{OverlayKind, OverlayTag, WebPlatformError};
 use crate::js_exception::JsException;
+use crate::overlay::{
+    OverlaySubject, apply_css_rect, apply_overlay_styles, clear_css_rect, create_overlay_container,
+    create_overlay_element, remove_attribute_logged, remove_style_logged, set_attribute_logged,
+    set_style_logged,
+};
 use lavashell_web_host::{
     CssRect, SelectionDirection, TextareaAttributes, TextareaState, UnknownSelectionDirection,
 };
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::JsValue;
 use web_sys::{
-    CssStyleDeclaration, Document, Element, EventTarget, HtmlElement, HtmlInputElement,
-    HtmlTextAreaElement, Node,
+    Document, Element, EventTarget, HtmlElement, HtmlInputElement, HtmlTextAreaElement, Node,
 };
-
-const CONTAINER_STYLES: [(&str, &str); 10] = [
-    ("position", "fixed"),
-    ("left", "0"),
-    ("top", "0"),
-    ("width", "0"),
-    ("height", "0"),
-    ("overflow", "hidden"),
-    ("margin", "0"),
-    ("padding", "0"),
-    ("border", "0"),
-    ("pointer-events", "none"),
-];
 
 const INITIAL_STYLES: [(&str, &str); 18] = [
     ("position", "fixed"),
@@ -106,13 +97,18 @@ impl InputElement {
     pub(super) fn show(&self) {
         let html_element = self.as_html_element();
         html_element.set_hidden(false);
-        remove_style_logged(&html_element.style(), "display");
+        remove_style_logged(&html_element.style(), "display", OverlaySubject::TextInput);
     }
 
     pub(super) fn hide(&self) {
         let html_element = self.as_html_element();
         html_element.set_hidden(true);
-        set_style_logged(&html_element.style(), "display", "none");
+        set_style_logged(
+            &html_element.style(),
+            "display",
+            "none",
+            OverlaySubject::TextInput,
+        );
     }
 
     pub(super) fn set_value(&self, value: &str) {
@@ -183,6 +179,7 @@ impl InputElement {
                 } else {
                     "false"
                 },
+                OverlaySubject::TextInput,
             );
             let style = textarea.style();
             set_style_logged(
@@ -193,35 +190,46 @@ impl InputElement {
                 } else {
                     "pre"
                 },
+                OverlaySubject::TextInput,
             );
         }
-        set_attribute_logged(element, "inputmode", attributes.input_mode);
+        set_attribute_logged(
+            element,
+            "inputmode",
+            attributes.input_mode,
+            OverlaySubject::TextInput,
+        );
         match attributes.enter_key_hint {
-            Some(hint) => set_attribute_logged(element, "enterkeyhint", hint),
-            None => remove_attribute_logged(element, "enterkeyhint"),
+            Some(hint) => {
+                set_attribute_logged(element, "enterkeyhint", hint, OverlaySubject::TextInput);
+            }
+            None => remove_attribute_logged(element, "enterkeyhint", OverlaySubject::TextInput),
         }
-        set_attribute_logged(element, "autocapitalize", attributes.autocapitalize);
+        set_attribute_logged(
+            element,
+            "autocapitalize",
+            attributes.autocapitalize,
+            OverlaySubject::TextInput,
+        );
         html_element.set_spellcheck(attributes.spellcheck);
         match attributes.autocorrect() {
-            Some(value) => set_attribute_logged(element, "autocorrect", value),
-            None => remove_attribute_logged(element, "autocorrect"),
+            Some(value) => {
+                set_attribute_logged(element, "autocorrect", value, OverlaySubject::TextInput);
+            }
+            None => remove_attribute_logged(element, "autocorrect", OverlaySubject::TextInput),
         }
     }
 
     pub(super) fn apply_anchor(&self, placed: CssRect) {
-        let style = self.as_html_element().style();
-        set_style_logged(&style, "left", &format!("{}px", placed.x()));
-        set_style_logged(&style, "top", &format!("{}px", placed.y()));
-        set_style_logged(&style, "width", &format!("{}px", placed.width()));
-        set_style_logged(&style, "height", &format!("{}px", placed.height()));
+        apply_css_rect(
+            &self.as_html_element().style(),
+            placed,
+            OverlaySubject::TextInput,
+        );
     }
 
     pub(super) fn reset_anchor(&self) {
-        let style = self.as_html_element().style();
-        set_style_logged(&style, "left", "0px");
-        set_style_logged(&style, "top", "0px");
-        set_style_logged(&style, "width", "1px");
-        set_style_logged(&style, "height", "1px");
+        clear_css_rect(&self.as_html_element().style(), OverlaySubject::TextInput);
     }
 }
 
@@ -233,22 +241,29 @@ pub(super) struct TextInputControls {
 
 impl TextInputControls {
     pub(super) fn create(document: &Document) -> Result<(HtmlElement, Self), WebPlatformError> {
-        let container = create_element::<HtmlElement>(document, TextInputTag::Div)?;
-        apply_styles(&container.style(), CONTAINER_STYLES)?;
+        let container = create_overlay_container(document, OverlayKind::TextInput)?;
 
-        let plain = create_element::<HtmlTextAreaElement>(document, TextInputTag::Textarea)?;
+        let plain = create_overlay_element::<HtmlTextAreaElement>(
+            document,
+            OverlayKind::TextInput,
+            OverlayTag::Textarea,
+        )?;
         plain.set_tab_index(-1);
         plain.set_autocomplete("off");
         plain.set_wrap("soft");
         plain.set_hidden(true);
-        apply_styles(&plain.style(), INITIAL_STYLES)?;
+        apply_overlay_styles(&plain.style(), OverlayKind::TextInput, INITIAL_STYLES)?;
 
-        let concealed = create_element::<HtmlInputElement>(document, TextInputTag::Input)?;
+        let concealed = create_overlay_element::<HtmlInputElement>(
+            document,
+            OverlayKind::TextInput,
+            OverlayTag::Input,
+        )?;
         concealed.set_type("password");
         concealed.set_tab_index(-1);
         concealed.set_autocomplete("off");
         concealed.set_hidden(true);
-        apply_styles(&concealed.style(), INITIAL_STYLES)?;
+        apply_overlay_styles(&concealed.style(), OverlayKind::TextInput, INITIAL_STYLES)?;
 
         append_child(&container, &plain)?;
         append_child(&container, &concealed)?;
@@ -270,72 +285,12 @@ impl TextInputControls {
     }
 }
 
-fn create_element<E: JsCast>(
-    document: &Document,
-    tag: TextInputTag,
-) -> Result<E, WebPlatformError> {
-    let element = document
-        .create_element(tag.as_str())
-        .map_err(|thrown| WebPlatformError::CreateTextInput(JsException::from(thrown)))?;
-    element
-        .dyn_into::<E>()
-        .map_err(|other| WebPlatformError::UnexpectedTextInputElement {
-            expected: tag,
-            actual: other.tag_name().to_ascii_lowercase(),
-        })
-}
-
-fn apply_styles<const N: usize>(
-    style: &CssStyleDeclaration,
-    properties: [(&str, &str); N],
-) -> Result<(), WebPlatformError> {
-    for (property, value) in properties {
-        style
-            .set_property(property, value)
-            .map_err(|thrown| WebPlatformError::ConfigureTextInput(JsException::from(thrown)))?;
-    }
-    Ok(())
-}
-
 fn append_child(parent: &Node, child: &Node) -> Result<(), WebPlatformError> {
     parent
         .append_child(child)
         .map(drop)
-        .map_err(|thrown| WebPlatformError::AttachTextInput(JsException::from(thrown)))
-}
-
-fn set_attribute_logged(element: &Element, name: &str, value: &str) {
-    if let Err(thrown) = element.set_attribute(name, value) {
-        log::debug!(
-            "cannot set {name} on text input: {}",
-            JsException::from(thrown)
-        );
-    }
-}
-
-fn remove_attribute_logged(element: &Element, name: &str) {
-    if let Err(thrown) = element.remove_attribute(name) {
-        log::debug!(
-            "cannot remove {name} from text input: {}",
-            JsException::from(thrown)
-        );
-    }
-}
-
-fn set_style_logged(style: &CssStyleDeclaration, property: &str, value: &str) {
-    if let Err(thrown) = style.set_property(property, value) {
-        log::debug!(
-            "cannot set {property} on text input: {}",
-            JsException::from(thrown)
-        );
-    }
-}
-
-fn remove_style_logged(style: &CssStyleDeclaration, property: &str) {
-    if let Err(thrown) = style.remove_property(property) {
-        log::debug!(
-            "cannot remove {property} from text input: {}",
-            JsException::from(thrown)
-        );
-    }
+        .map_err(|thrown| WebPlatformError::AttachOverlayElement {
+            overlay: OverlayKind::TextInput,
+            cause: JsException::from(thrown),
+        })
 }

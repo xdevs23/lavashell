@@ -16,6 +16,7 @@ pub enum DomEvent {
     PointerCancel,
     PointerLeave,
     MouseDown,
+    Click,
     Wheel,
     KeyDown,
     KeyUp,
@@ -58,6 +59,7 @@ impl DomEvent {
             Self::PointerCancel => "pointercancel",
             Self::PointerLeave => "pointerleave",
             Self::MouseDown => "mousedown",
+            Self::Click => "click",
             Self::Wheel => "wheel",
             Self::KeyDown => "keydown",
             Self::KeyUp => "keyup",
@@ -85,6 +87,7 @@ impl DomEvent {
             | Self::PointerUp
             | Self::PointerCancel
             | Self::PointerLeave
+            | Self::Click
             | Self::Focus
             | Self::Blur
             | Self::Change

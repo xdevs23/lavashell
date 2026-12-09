@@ -6,10 +6,15 @@ use properties::{AriaProperties, ReadNode};
 use property_sources::PropertySources;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod mirror_plan;
 mod properties;
 mod property_sources;
 mod role;
 
+pub use accesskit::NodeId as AriaNodeId;
+pub use mirror_plan::{
+    AriaChildPlacement, AriaIdScope, aria_bool, aria_number, plan_child_placement,
+};
 pub use properties::ValueRange;
 
 #[derive(Clone, Debug, PartialEq)]
