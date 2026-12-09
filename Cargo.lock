@@ -4088,6 +4088,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "lavashell-web"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "lavashell-actor",
+ "lavashell-core",
+ "lavashell-error-chain",
+ "lavashell-platform",
+ "lavashell-web-host",
+ "log",
+ "send_wrapper",
+ "thiserror 2.0.21",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "lavashell-web-host"
 version = "0.1.0"
 dependencies = [

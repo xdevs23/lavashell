@@ -38,6 +38,7 @@ let
   webCrates = [
     "lavashell-webgpu"
     "lavashell-draw-webgpu"
+    "lavashell-web"
   ];
   cargoTargetVariable = lib.toUpper (lib.replaceStrings [ "-" ] [ "_" ] target);
   targetEnvironment."CARGO_TARGET_${cargoTargetVariable}_RUSTFLAGS" = "--cfg=web_sys_unstable_apis";
