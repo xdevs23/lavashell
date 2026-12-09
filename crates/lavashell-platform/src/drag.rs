@@ -27,14 +27,32 @@ pub enum DragRefusal {
     NoPress,
     #[error("the surface of the drag closed")]
     SurfaceClosed,
+    #[error("the host system takes none of the formats of the drag")]
+    NoHostFormat,
+    #[error("the host system performs none of the actions of the drag")]
+    NoHostAction,
+    #[error("the data of the drag could not be carried to the host system")]
+    TransferToHostFailed,
+    #[error("the host system refused to start the drag")]
+    HostRefused,
+    #[error("the drag has no image to show under the pointer")]
+    EmptyDragImage,
+    #[error("the host system failed to start the drag")]
+    HostFailed,
 }
 
 impl NamesNextStep for DragRefusal {
     fn next_step(&self) -> NextStep {
         match self {
-            Self::Unavailable | Self::CompletionUnavailable => NextStep::UseSupportingPlatform,
-            Self::InputDeviceGone | Self::SurfaceClosed => NextStep::RepeatTheTransfer,
-            Self::NoPress => NextStep::ReportTheFailure,
+            Self::Unavailable
+            | Self::CompletionUnavailable
+            | Self::NoHostFormat
+            | Self::NoHostAction => NextStep::UseSupportingPlatform,
+            Self::InputDeviceGone | Self::SurfaceClosed | Self::EmptyDragImage => {
+                NextStep::RepeatTheTransfer
+            }
+            Self::NoPress | Self::HostRefused | Self::HostFailed => NextStep::ReportTheFailure,
+            Self::TransferToHostFailed => NextStep::FreeSystemResources,
         }
     }
 }
@@ -43,6 +61,8 @@ impl NamesNextStep for DragRefusal {
 pub enum DragReceiveRefusal {
     #[error("the platform does not know the dropped drag")]
     UnknownOffer,
+    #[error("the dropped data does not have the format")]
+    NoFormat,
     #[error("the pipe could not be made")]
     Pipe(#[source] io::Error),
 }
@@ -50,7 +70,7 @@ pub enum DragReceiveRefusal {
 impl NamesNextStep for DragReceiveRefusal {
     fn next_step(&self) -> NextStep {
         match self {
-            Self::UnknownOffer => NextStep::ReportTheFailure,
+            Self::UnknownOffer | Self::NoFormat => NextStep::ReportTheFailure,
             Self::Pipe(_) => NextStep::FreeSystemResources,
         }
     }
