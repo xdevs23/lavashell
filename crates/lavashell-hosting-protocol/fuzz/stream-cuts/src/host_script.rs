@@ -2,6 +2,7 @@
 
 use crate::surface_seeds::{DurationSeed, NextAttachment, refresh_target};
 use arbitrary::Arbitrary;
+use lavashell_core::accessibility::{AccessibilityAction, ActionRequest};
 use lavashell_core::geometry::{
     FinitePoint, Insets, NonNegativeInsets, NonNegativeSize, Point, Size,
 };
@@ -9,13 +10,14 @@ use lavashell_core::input_method::{SessionId, TextCommand};
 use lavashell_core::keyboard::Key;
 use lavashell_core::platform::{ColorScheme, LayoutDirection, ScrollPhysics};
 use lavashell_core::preferences::{ContrastPreference, MotionPreference, TextScaling};
+use lavashell_core::ui::NodeId;
 use lavashell_core::units::{Density, Dp, DpPerSecond};
 use lavashell_core::view::InputEvent;
 use lavashell_hosting_protocol::{
-    FormatModifier, ForwardedInput, FrameDue, FrameSequence, GuestList, GuestViewport,
-    HandedBuffer, HandedSurface, HostFacts, HostMessage, InputSequence, ListPull, NonEmptyList,
-    PlaneLayout, Presented, Released, SurfaceAnswer, SurfaceId, SurfaceOutcome, SurfaceRefusal,
-    TextInput,
+    AccessibilityControl, FormatModifier, ForwardedInput, FrameDue, FrameSequence, GuestList,
+    GuestViewport, HandedBuffer, HandedSurface, HostFacts, HostMessage, InputSequence, ListPull,
+    NonEmptyList, PlaneLayout, Presented, Released, SurfaceAnswer, SurfaceId, SurfaceOutcome,
+    SurfaceRefusal, TextInput,
 };
 use std::num::NonZeroU32;
 
@@ -75,6 +77,12 @@ pub enum HostMessageSeed {
         sequence: Option<u64>,
         at: DurationSeed,
         refresh: Option<DurationSeed>,
+    },
+    AccessibilityActivate,
+    AccessibilityDeactivate,
+    AccessibilityAction {
+        target: u64,
+        focus: bool,
     },
 }
 
@@ -300,6 +308,22 @@ impl HostMessageSeed {
                     None => None,
                 },
             }),
+            Self::AccessibilityActivate => {
+                HostMessage::Accessibility(AccessibilityControl::Activate)
+            }
+            Self::AccessibilityDeactivate => {
+                HostMessage::Accessibility(AccessibilityControl::Deactivate)
+            }
+            Self::AccessibilityAction { target, focus } => {
+                HostMessage::Accessibility(AccessibilityControl::Action(ActionRequest {
+                    target: NodeId(*target),
+                    action: if *focus {
+                        AccessibilityAction::Focus
+                    } else {
+                        AccessibilityAction::Activate
+                    },
+                }))
+            }
         })
     }
 }

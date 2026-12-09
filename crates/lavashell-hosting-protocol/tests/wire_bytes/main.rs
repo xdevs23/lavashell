@@ -5,7 +5,8 @@ mod frame_timing;
 mod surfaces;
 
 use lavashell_core::accessibility::{
-    AccessibleNode, AccessibleState, ActionKinds, LiveRegion, Relations, Role,
+    AccessibilityAction, AccessibleNode, AccessibleState, ActionKinds, ActionRequest, LiveRegion,
+    Relations, Role,
 };
 use lavashell_core::geometry::{
     FinitePoint, Insets, NonNegativeInsets, NonNegativeSize, Point, Rect, Size,
@@ -21,11 +22,11 @@ use lavashell_core::units::{Density, Dp, NumberError};
 use lavashell_core::view::{Cursor, InputAnswer, InputEvent};
 use lavashell_core::window::ResizeEdge;
 use lavashell_hosting_protocol::{
-    AccessibilityChange, AccessibilityHead, AccessibilityRevision, AgreedVersion, BaseNotFinished,
-    FocusRequest, FormatListedTwice, ForwardedInput, FrameReader, FrameWriteError, FrameWriter,
-    GuestHello, GuestList, GuestMessage, GuestToHost, GuestViewport, HandshakeError, HelloReader,
-    HostFacts, HostMessage, HostToGuest, InputSequence, InputVerdict, ListFlow,
-    ListLengthOutsideBounds, ListPull, MessageWriteError, MessageWriter, NonZeroDuration,
+    AccessibilityChange, AccessibilityControl, AccessibilityHead, AccessibilityRevision,
+    AgreedVersion, BaseNotFinished, FocusRequest, FormatListedTwice, ForwardedInput, FrameReader,
+    FrameWriteError, FrameWriter, GuestHello, GuestList, GuestMessage, GuestToHost, GuestViewport,
+    HandshakeError, HelloReader, HostFacts, HostMessage, HostToGuest, InputSequence, InputVerdict,
+    ListFlow, ListLengthOutsideBounds, ListPull, MessageWriteError, MessageWriter, NonZeroDuration,
     SceneElement, SceneHead, SceneRevision, SurfaceId, SurfacePlacement, TextInput, UpdateBase,
 };
 use lavashell_test_frame_streams::{MessagePart, agree_in_memory, write_stream};
@@ -528,5 +529,36 @@ fn a_set_accessible_node_of_the_first_version_keeps_its_bytes() -> Result<(), Te
     ]
     .concat();
     assert_eq!(stream, expected);
+    Ok(())
+}
+
+#[test]
+fn host_accessibility_control_messages_of_the_first_version_keep_their_bytes()
+-> Result<(), TestError> {
+    let agreed = agree_in_memory()?;
+    assert_eq!(
+        host_bytes(
+            agreed,
+            &HostMessage::Accessibility(AccessibilityControl::Activate)
+        )?,
+        frame(&[HEAD, 2], &[9, 0])
+    );
+    assert_eq!(
+        host_bytes(
+            agreed,
+            &HostMessage::Accessibility(AccessibilityControl::Deactivate)
+        )?,
+        frame(&[HEAD, 2], &[9, 1])
+    );
+    assert_eq!(
+        host_bytes(
+            agreed,
+            &HostMessage::Accessibility(AccessibilityControl::Action(ActionRequest {
+                target: NodeId(7),
+                action: AccessibilityAction::Activate,
+            }))
+        )?,
+        frame(&[HEAD, 4], &[9, 2, 7, 1])
+    );
     Ok(())
 }

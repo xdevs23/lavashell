@@ -10,7 +10,8 @@ mod fixtures;
 use attached_messages::{handed_buffers, released};
 use fixtures::{facts_in, pointer_move, present_now, pull, request_surface, viewport_of_width};
 use lavashell_core::accessibility::{
-    AccessibleNode, AccessibleState, ActionKinds, LiveRegion, Relations, Role,
+    AccessibilityAction, AccessibleNode, AccessibleState, AccessibleValue, ActionKinds,
+    ActionRequest, LiveRegion, Relations, Role,
 };
 use lavashell_core::geometry::{Color, FinitePoint, PixelSize, Point, Rect};
 use lavashell_core::image::{Image, ImageFit, PixelFormat, PixelImageError};
@@ -25,12 +26,12 @@ use lavashell_core::ui::NodeId;
 use lavashell_core::units::{Dp, NumberError};
 use lavashell_core::view::Cursor;
 use lavashell_hosting_protocol::{
-    AccessibilityChange, AccessibilityHead, AccessibilityRevision, AgreedVersion, BaseNotFinished,
-    FrameReader, FrameWriteError, FrameWriter, GuestList, GuestMessage, GuestRead, GuestToHost,
-    HandshakeError, HostMessage, HostToGuest, ListFlow, ListLengthOutsideBounds, ListRead,
-    ListRevision, MessageReadError, MessageReader, MessageWriteError, MessageWriter, SceneElement,
-    SceneHead, SceneRevision, SurfaceAnswer, SurfaceId, SurfaceOutcome, SurfacePlacement,
-    SurfaceRefusal, TextInput, UpdateBase,
+    AccessibilityChange, AccessibilityControl, AccessibilityHead, AccessibilityRevision,
+    AgreedVersion, BaseNotFinished, FrameReader, FrameWriteError, FrameWriter, GuestList,
+    GuestMessage, GuestRead, GuestToHost, HandshakeError, HostMessage, HostToGuest, ListFlow,
+    ListLengthOutsideBounds, ListRead, ListRevision, MessageReadError, MessageReader,
+    MessageWriteError, MessageWriter, SceneElement, SceneHead, SceneRevision, SurfaceAnswer,
+    SurfaceId, SurfaceOutcome, SurfacePlacement, SurfaceRefusal, TextInput, UpdateBase,
 };
 use lavashell_test_frame_streams::{
     GuestSend, GuestStreamError, Interruption, MessagePart, PausingStream, Piece,
@@ -723,5 +724,30 @@ fn an_element_that_fails_to_encode_inside_a_batch_ends_the_batch_and_the_revisio
     let received = receive_guest_reads(&mut guest_reader(&stream, agreed));
     assert_eq!(received.items, expected);
     assert_eq!(received.failure, None);
+    Ok(())
+}
+
+#[test]
+fn host_accessibility_controls_round_trip_across_the_wire() -> Result<(), TestError> {
+    let agreed = agree_in_memory()?;
+    let sent = [
+        HostMessage::Accessibility(AccessibilityControl::Activate),
+        HostMessage::Accessibility(AccessibilityControl::Action(ActionRequest {
+            target: NodeId(9),
+            action: AccessibilityAction::SetValue(AccessibleValue::Text("hello".into())),
+        })),
+        HostMessage::Accessibility(AccessibilityControl::Deactivate),
+    ];
+    let mut stream = Vec::new();
+    let mut writer = MessageWriter::<_, HostToGuest>::new(FrameWriter::new(&mut stream), agreed);
+    for message in &sent {
+        writer.write_message(message)?;
+    }
+    drop(writer);
+    let mut reader =
+        MessageReader::<_, HostToGuest>::new(FrameReader::new(stream.as_slice()), agreed);
+    let received = receive_host_messages(&mut reader);
+    assert_eq!(received.failure, None);
+    assert_eq!(received.items, sent);
     Ok(())
 }

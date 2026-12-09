@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{AttachmentIndex, ForwardedInput, FrameDue, Presented, Released, SurfaceAnswer};
+use crate::{
+    AccessibilityControl, AttachmentIndex, ForwardedInput, FrameDue, Presented, Released,
+    SurfaceAnswer,
+};
 use lavashell_core::geometry::{NonNegativeInsets, NonNegativeSize};
 use lavashell_core::input_method::{SessionId, TextCommand};
 use lavashell_core::platform::{ColorScheme, LayoutDirection, ScrollPhysics};
@@ -20,6 +23,7 @@ pub enum HostMessage {
     FrameDue(FrameDue),
     Presented(Presented),
     Pull(ListPull),
+    Accessibility(AccessibilityControl),
 }
 
 impl HostMessage {
@@ -40,7 +44,8 @@ impl HostMessage {
             | Self::Text(_)
             | Self::FrameDue(_)
             | Self::Presented(_)
-            | Self::Pull(_) => (None, None),
+            | Self::Pull(_)
+            | Self::Accessibility(_) => (None, None),
         };
         (answer.into_iter())
             .flat_map(SurfaceAnswer::attachments)

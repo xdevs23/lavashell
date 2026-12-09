@@ -5,14 +5,16 @@ mod fixtures;
 
 use fixtures::{facts_in, pointer_move, present_now, pull, request_surface, viewport_of_width};
 use lavashell_actor::{Closed, Merge, mailbox};
+use lavashell_core::accessibility::{AccessibilityAction, ActionRequest};
 use lavashell_core::platform::ColorScheme;
+use lavashell_core::ui::NodeId;
 use lavashell_core::units::NumberError;
 use lavashell_core::view::{Cursor, InputAnswer};
 use lavashell_hosting_protocol::{
-    AccessibilityRevision, FixedRate, FrameDue, FrameSequence, GuestList, GuestMessage,
-    GuestOutgoing, HostMessage, InputSequence, InputVerdict, ListRevision, MonotonicInstant,
-    NonZeroDuration, Presented, RefreshConfig, RefreshSetting, RefreshTarget, Released,
-    SceneRevision, SurfaceAnswer, SurfaceId, SurfaceOutcome, SurfaceRefusal,
+    AccessibilityControl, AccessibilityRevision, FixedRate, FrameDue, FrameSequence, GuestList,
+    GuestMessage, GuestOutgoing, HostMessage, InputSequence, InputVerdict, ListRevision,
+    MonotonicInstant, NonZeroDuration, Presented, RefreshConfig, RefreshSetting, RefreshTarget,
+    Released, SceneRevision, SurfaceAnswer, SurfaceId, SurfaceOutcome, SurfaceRefusal,
 };
 use std::time::Duration;
 
@@ -147,9 +149,48 @@ fn host_state_updates_pass_a_closed_intake_while_ordered_events_wait_for_it()
             outcome: SurfaceOutcome::Refused(SurfaceRefusal::OutOfDeviceMemory),
         }),
         released(7),
+        HostMessage::Accessibility(AccessibilityControl::Activate),
+        HostMessage::Accessibility(AccessibilityControl::Deactivate),
+        HostMessage::Accessibility(AccessibilityControl::Action(ActionRequest {
+            target: NodeId(3),
+            action: AccessibilityAction::Activate,
+        })),
     ]
     .map(|message| message.passes_closed_intake());
-    assert_eq!(passes, [true, true, true, true, true, false, false, false]);
+    assert_eq!(
+        passes,
+        [
+            true, true, true, true, true, false, false, false, false, false, false
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn accessibility_controls_keep_their_order_around_state_updates() -> Result<(), Closed> {
+    let focus = || {
+        HostMessage::Accessibility(AccessibilityControl::Action(ActionRequest {
+            target: NodeId(7),
+            action: AccessibilityAction::Focus,
+        }))
+    };
+    let taken = take_after_pushing([
+        pull(GuestList::Accessibility, u32::MAX),
+        HostMessage::Accessibility(AccessibilityControl::Activate),
+        focus(),
+        pull(GuestList::Accessibility, 0),
+        HostMessage::Accessibility(AccessibilityControl::Deactivate),
+    ])?;
+    assert_eq!(
+        taken,
+        [
+            pull(GuestList::Accessibility, u32::MAX),
+            HostMessage::Accessibility(AccessibilityControl::Activate),
+            focus(),
+            pull(GuestList::Accessibility, 0),
+            HostMessage::Accessibility(AccessibilityControl::Deactivate),
+        ]
+    );
     Ok(())
 }
 

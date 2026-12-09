@@ -24,9 +24,11 @@ impl Merge for HostMessage {
                 MergeEffect::Overwrites(HostMessageKey::Presented(presented.target))
             }
             Self::Pull(pull) => MergeEffect::Overwrites(HostMessageKey::Pull(pull.list)),
-            Self::Input(_) | Self::Text(_) | Self::Surface(_) | Self::Released(_) => {
-                MergeEffect::Appends
-            }
+            Self::Input(_)
+            | Self::Text(_)
+            | Self::Surface(_)
+            | Self::Released(_)
+            | Self::Accessibility(_) => MergeEffect::Appends,
         }
     }
 }

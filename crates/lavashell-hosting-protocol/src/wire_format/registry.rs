@@ -3,9 +3,26 @@
 use super::enum_tags::wire_enums;
 
 wire_enums! {
+    "AccessibilityAction" for lavashell_core::accessibility::AccessibilityAction {
+        0 => Focus,
+        1 => Activate,
+        2 => SetValue,
+        3 => Increment,
+        4 => Decrement,
+        5 => Scroll,
+        6 => ScrollIntoView,
+        7 => SetTextSelection,
+        8 => ReplaceSelectedText,
+        9 => RevealCollectionItem,
+    }
     "AccessibilityChange" for crate::AccessibilityChange {
         0 => Set,
         1 => Remove,
+    }
+    "AccessibilityControl" for crate::AccessibilityControl {
+        0 => Activate,
+        1 => Deactivate,
+        2 => Action,
     }
     "AccessibleValue" for lavashell_core::accessibility::AccessibleValue {
         0 => Text,
@@ -212,6 +229,7 @@ wire_enums! {
         6 => FrameDue,
         7 => Presented,
         8 => Pull,
+        9 => Accessibility,
     }
     "HuePath" for lavashell_core::color::HuePath {
         0 => Shorter,

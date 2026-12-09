@@ -9,7 +9,9 @@ mod refresh;
 mod scene;
 mod surface;
 
-pub use accessibility::{AccessibilityChange, AccessibilityHead, AccessibilityRevision};
+pub use accessibility::{
+    AccessibilityChange, AccessibilityControl, AccessibilityHead, AccessibilityRevision,
+};
 pub(crate) use guest::GuestHead;
 pub use guest::{FocusRequest, GuestMessage, GuestRead};
 pub use host::{GuestList, GuestViewport, HostFacts, HostMessage, ListPull, TextInput};

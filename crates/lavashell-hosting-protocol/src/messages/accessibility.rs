@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{GuestList, StreamedList, UpdateBase};
-use lavashell_core::accessibility::AccessibleNode;
+use lavashell_core::accessibility::{AccessibleNode, ActionRequest};
 use lavashell_core::ui::NodeId;
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum AccessibilityControl {
+    Activate,
+    Deactivate,
+    Action(ActionRequest),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct AccessibilityRevision(pub u64);
