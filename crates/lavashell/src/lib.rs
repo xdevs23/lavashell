@@ -8,6 +8,8 @@ pub use lavashell_runtime::{Capability, SetupError};
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod registered;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub use registered::system_fonts;
 mod run_error;
 
 #[cfg_attr(target_os = "android", path = "selected/aosp.rs")]
