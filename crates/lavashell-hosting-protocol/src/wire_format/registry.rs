@@ -445,6 +445,7 @@ wire_enums! {
         3 => SetPreedit,
         4 => Key,
         5 => Action,
+        6 => SetSelection,
     }
     "TextDirection" for lavashell_core::accessibility::TextDirection {
         0 => Auto,

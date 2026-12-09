@@ -230,3 +230,65 @@ fn deleting_surrounding_text_ends_the_composition() -> TestResult {
     assert_eq!(composing.painted_texts(), ["ab", ""]);
     Ok(())
 }
+
+fn selection(composing: &Composing) -> Option<(usize, usize)> {
+    match composing.view.text_session().map(|session| session.text) {
+        Some(FieldText::Surrounding(surrounding)) => {
+            Some((surrounding.cursor(), surrounding.anchor()))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn setting_the_selection_moves_the_cursor_and_the_anchor_of_the_field() -> TestResult {
+    let mut composing = Composing::typed("a雪bc🙂d")?;
+    composing.view.apply_text(TextCommand::SetSelection {
+        cursor: 4,
+        anchor: 1,
+    });
+    assert_eq!(selection(&composing), Some((4, 1)));
+    composing.view.input(InputEvent::Text("x".to_owned()));
+    assert_eq!(composing.value.get(), "axbc🙂d");
+    assert_eq!(selection(&composing), Some((2, 2)));
+    composing.view.apply_text(TextCommand::SetSelection {
+        cursor: 0,
+        anchor: 0,
+    });
+    composing.view.input(InputEvent::Text("y".to_owned()));
+    assert_eq!(composing.value.get(), "yaxbc🙂d");
+    Ok(())
+}
+
+#[test]
+fn a_selection_inside_a_character_or_past_the_text_moves_to_a_character_boundary() -> TestResult {
+    let mut composing = Composing::typed("a雪b🙂")?;
+    composing.view.apply_text(TextCommand::SetSelection {
+        cursor: 2,
+        anchor: 7,
+    });
+    assert_eq!(selection(&composing), Some((1, 5)));
+    composing.view.apply_text(TextCommand::SetSelection {
+        cursor: usize::MAX,
+        anchor: 3,
+    });
+    assert_eq!(selection(&composing), Some((9, 1)));
+    composing.view.input(InputEvent::Text("x".to_owned()));
+    assert_eq!(composing.value.get(), "ax");
+    Ok(())
+}
+
+#[test]
+fn setting_the_selection_ends_the_composition_and_keeps_the_value() -> TestResult {
+    let mut composing = Composing::typed("abc")?;
+    composing.preedit("x", None)?;
+    composing.view.apply_text(TextCommand::SetSelection {
+        cursor: 1,
+        anchor: 1,
+    });
+    composing.frame()?;
+    assert_eq!(composing.painted_texts(), ["abc", ""]);
+    assert_eq!(composing.value.get(), "abc");
+    assert_eq!(selection(&composing), Some((1, 1)));
+    Ok(())
+}

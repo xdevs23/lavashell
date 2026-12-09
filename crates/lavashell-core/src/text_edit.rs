@@ -208,6 +208,14 @@ impl TextEdit {
         self.line = None;
     }
 
+    pub fn select(&mut self, value: &str, cursor: usize, anchor: usize) {
+        self.cursor = boundary(value, cursor);
+        let anchor = boundary(value, anchor);
+        self.anchor = (anchor != self.cursor).then_some(anchor);
+        self.goal_x = None;
+        self.line = None;
+    }
+
     pub fn select_all(&mut self, value: &str) {
         self.anchor = Some(0);
         self.cursor = value.len();

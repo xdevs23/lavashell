@@ -93,6 +93,7 @@ pub enum TextCommand {
     DeleteBackward,
     DeleteSurrounding { before: usize, after: usize },
     SetPreedit(Option<Preedit>),
+    SetSelection { cursor: usize, anchor: usize },
     Key(Key),
     Action(TextAction),
 }

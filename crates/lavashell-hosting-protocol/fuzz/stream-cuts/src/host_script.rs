@@ -105,6 +105,7 @@ pub enum TextCommandSeed {
     Commit(String),
     DeleteBackward,
     DeleteSurrounding { before: u32, after: u32 },
+    SetSelection { cursor: u32, anchor: u32 },
     Character(char),
 }
 
@@ -143,6 +144,10 @@ impl TextCommandSeed {
             Self::DeleteSurrounding { before, after } => TextCommand::DeleteSurrounding {
                 before: usize::try_from(*before).ok()?,
                 after: usize::try_from(*after).ok()?,
+            },
+            Self::SetSelection { cursor, anchor } => TextCommand::SetSelection {
+                cursor: usize::try_from(*cursor).ok()?,
+                anchor: usize::try_from(*anchor).ok()?,
             },
             Self::Character(character) => TextCommand::Key(Key::Character(*character)),
         })

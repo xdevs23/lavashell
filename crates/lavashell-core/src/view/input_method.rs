@@ -74,6 +74,12 @@ impl View {
                     self.edit(|edit, value| edit.delete_surrounding(value, before, after));
                 }
             }
+            TextCommand::SetSelection { cursor, anchor } => {
+                if let SessionTarget::Field(_) = target {
+                    self.end_composition();
+                    self.edit(|edit, value| edit.select(value, cursor, anchor));
+                }
+            }
             TextCommand::Commit(text) => self.handle(InputEvent::Text(text), None, &mut FromWindow),
             TextCommand::DeleteBackward => self.handle(key(Key::Backspace), None, &mut FromWindow),
             TextCommand::Key(code) => self.handle(key(code), None, &mut FromWindow),

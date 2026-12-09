@@ -383,6 +383,14 @@ fn input_and_text_of_the_first_version_keep_their_bytes() -> Result<(), TestErro
             vec![3, 4, 2, 2, 1],
         ),
         (typed(TextCommand::Key(Key::Tab)), 4, vec![3, 4, 4, 0]),
+        (
+            typed(TextCommand::SetSelection {
+                cursor: 5,
+                anchor: 1,
+            }),
+            5,
+            vec![3, 4, 6, 5, 1],
+        ),
     ];
     for (message, length, payload) in cases {
         assert_eq!(
