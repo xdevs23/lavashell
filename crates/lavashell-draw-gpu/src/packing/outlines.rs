@@ -16,10 +16,11 @@ use lavashell_draw_shaders::shader_codes::{ClipOutlineKind, ShaderCode, ShapeKin
 
 const THE_WHOLE_PLANE: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PackedOutline {
     pub(super) at: u32,
     fill: OutlineFill,
+    pub(super) hole: Option<PixelRect>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,10 +29,11 @@ enum OutlineFill {
     Rounded,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct ClipLists {
     at: [u32; 2],
     needs: PieceNeeds,
+    cutout_holes: Vec<PixelRect>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -120,7 +122,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         if let Some(packed) = self.range().outline_at.get(&id) {
             return Ok(*packed);
         }
-        let records = OutlineRecords::of(&self.shape(id))?;
+        let shape = self.shape(id);
+        let records = OutlineRecords::of(&shape)?;
         let at = self.range().words.push(&records.header)?;
         for piece in &records.pieces {
             self.range().words.append_record(piece)?;
@@ -131,6 +134,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let packed = PackedOutline {
             at,
             fill: records.fill(),
+            hole: super::geometry::covered_hole(&shape),
         };
         self.range().outline_at.extend([(id, packed)]);
         Ok(packed)
@@ -166,28 +170,35 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some(clip) = clip else {
             return Ok(PackedClip::default());
         };
-        let lists = if let Some(lists) = self.range().clips_at.get(&clip) {
-            *lists
+        let (at, needs) = if let Some(lists) = self.range().clips_at.get(&clip) {
+            (lists.at, lists.needs)
         } else {
             let (rounded_at, rounded) = self.rounded_clips(clip)?;
-            let (outlines_at, outlines) = self.outline_clips(clip)?;
+            let (outlines_at, outlines, cutout_holes) = self.outline_clips(clip)?;
             let lists = ClipLists {
                 at: [rounded_at, outlines_at],
                 needs: rounded.and(outlines).clipped(),
+                cutout_holes,
             };
+            let packed = (lists.at, lists.needs);
             self.range().clips_at.extend([(clip, lists)]);
-            lists
+            packed
         };
         let bounds = match clip.bounds() {
             Some(bounds) => narrow_to_f32(rect_edges(bounds))?,
             None => THE_WHOLE_PLANE,
         };
-        let [at, outlines_at] = lists.at;
+        let [at, outlines_at] = at;
         Ok(PackedClip {
             words: [at, entry_count(clip.shape_ids().len())?, 1, outlines_at],
             bounds,
-            needs: lists.needs,
+            needs,
         })
+    }
+
+    pub(super) fn clip_cutout_holes(&self, clip: Option<ClipStack>) -> &[PixelRect] {
+        clip.and_then(|clip| self.range_ref().clips_at.get(&clip))
+            .map_or(&[], |lists| lists.cutout_holes.as_slice())
     }
 
     pub(super) fn placement(&mut self, placement: Placement) -> Result<[u32; 4], GpuDrawError> {
@@ -227,21 +238,26 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         Ok((at, needs))
     }
 
-    fn outline_clips(&mut self, clip: ClipStack) -> Result<(u32, PieceNeeds), GpuDrawError> {
+    fn outline_clips(
+        &mut self,
+        clip: ClipStack,
+    ) -> Result<(u32, PieceNeeds, Vec<PixelRect>), GpuDrawError> {
         let clips = self.clips_of(clip);
         let mut needs = PieceNeeds::default();
+        let mut cutout_holes = Vec::new();
         let entries = (clips.iter())
             .map(|clip| {
                 let side = clip.side().code();
                 Ok(match clip.outline() {
                     ClipOutline::RoundedRect(id) => {
                         needs = needs.and(PieceNeeds::regions(ShaderFeature::Edges, 1));
-                        [
-                            ClipOutlineKind::RoundedRect.code(),
-                            self.outline(*id)?.at,
-                            side,
-                            0,
-                        ]
+                        let outline = self.outline(*id)?;
+                        if clip.side() == ClipSide::Outside
+                            && let Some(hole) = outline.hole
+                        {
+                            cutout_holes.push(hole);
+                        }
+                        [ClipOutlineKind::RoundedRect.code(), outline.at, side, 0]
                     }
                     ClipOutline::Path(path) => {
                         needs = needs.and(PieceNeeds::regions(ShaderFeature::Paths, 1));
@@ -266,7 +282,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             .collect::<Result<Vec<Words>, GpuDrawError>>()?;
         let header = [entry_count(entries.len())?, 0, 0, 0];
         let at = (self.range().words).extend(std::iter::once(header).chain(entries))?;
-        Ok((at, needs))
+        Ok((at, needs, cutout_holes))
     }
 
     pub(super) fn path(&mut self, path: &PathShape) -> Result<u32, GpuDrawError> {

@@ -84,6 +84,11 @@ struct Fragment {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) index: u32,
     @location(1) @interpolate(flat) offset: vec2<f32>,
+    @location(2) @interpolate(flat) shape: vec4<u32>,
+    @location(3) @interpolate(flat) clips: vec4<u32>,
+    @location(4) @interpolate(flat) placement_clips: vec4<u32>,
+    @location(5) @interpolate(flat) clip_bounds: vec4<f32>,
+    @location(6) @interpolate(flat) placement_clip_bounds: vec4<f32>,
 };
 
 struct Shaded {
@@ -113,6 +118,11 @@ fn vs_instance(@builtin(vertex_index) corner: u32, @builtin(instance_index) draw
     out.position = vec4<f32>(clip * vec2<f32>(1.0, -CLIP_Y_OF_ROW_ZERO), 0.0, 1.0);
     out.index = index;
     out.offset = offset;
+    out.shape = instance_shape(index);
+    out.clips = instance_clips(index);
+    out.placement_clips = placement.clips;
+    out.clip_bounds = instance_clip_bounds(index);
+    out.placement_clip_bounds = placement.clip_bounds;
     return out;
 }
 
@@ -128,8 +138,8 @@ fn local_pixel(fragment: Fragment) -> vec2<i32> {
     return vec2<i32>(floor(local_position(fragment)));
 }
 
-fn coverage_of(index: u32, fragment: Fragment) -> f32 {
-    return clamp(pixel_coverage(index, floor(fragment.position.xy), fragment.offset), 0.0, 1.0);
+fn coverage_of(fragment: Fragment) -> f32 {
+    return clamp(pixel_coverage(fragment), 0.0, 1.0);
 }
 
 fn layer_texel(pixel: vec2<i32>) -> vec4<f32> {
@@ -156,12 +166,12 @@ fn covered_or_discarded(coverage: vec4<f32>) -> vec4<f32> {
 }
 
 fn shade_shape(fragment: Fragment) -> Shaded {
-    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment.index, fragment)));
+    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment)));
     return Shaded(coverage, shape_source(fragment.index, local_position(fragment)));
 }
 
 fn shade_layer(fragment: Fragment) -> Shaded {
-    let shape_coverage = vec4<f32>(coverage_of(fragment.index, fragment));
+    let shape_coverage = vec4<f32>(coverage_of(fragment));
     let opacity = paint_opacity(fragment.index);
     let starts_from_below = instance_paint(fragment.index).w == GROUP_STARTS_FROM_BELOW;
     let coverage = covered_or_discarded(select(shape_coverage, shape_coverage * opacity, starts_from_below));
@@ -247,23 +257,32 @@ fn shape_domain(shape: vec4<u32>, origin: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(0.0, 0.0, 1.0, 1.0);
 }
 
-fn pixel_coverage(index: u32, device_origin: vec2<f32>, offset: vec2<f32>) -> f32 {
-    let origin = device_origin - offset;
-    let shape = instance_shape(index);
-    let clips = instance_clips(index);
-    let placement = placement_of(index);
+fn pixel_coverage(fragment: Fragment) -> f32 {
+    let device_origin = floor(fragment.position.xy);
+    let origin = device_origin - fragment.offset;
     let clipped = intersect_rects(
-        clipped_domain(clips, instance_clip_bounds(index), origin),
-        clipped_domain(placement.clips, placement.clip_bounds, device_origin),
+        clipped_domain(fragment.clips, fragment.clip_bounds, origin),
+        clipped_domain(fragment.placement_clips, fragment.placement_clip_bounds, device_origin),
     );
-    let domain = intersect_rects(clipped, shape_domain(shape, origin));
+    let domain = intersect_rects(clipped, shape_domain(fragment.shape, origin));
     if (is_empty_rect(domain)) {
         return 0.0;
     }
-    let regions = Regions(shape, clips, placement.clips, origin, device_origin, mask_capacity(shape));
+    let regions = Regions(
+        fragment.shape,
+        fragment.clips,
+        fragment.placement_clips,
+        origin,
+        device_origin,
+        mask_capacity(fragment.shape),
+    );
     let fields = fields_over_pixel(regions, domain);
     if (fields.density <= 0.0 || is_empty_rect(fields.domain)) {
         return 0.0;
     }
-    return shaded_area(shape, origin, covered_area(regions, fields.domain)) * fields.density;
+    let area = covered_area(regions, fields.domain);
+    if (area <= 0.0) {
+        return 0.0;
+    }
+    return shaded_area(fragment.shape, origin, area) * fields.density;
 }

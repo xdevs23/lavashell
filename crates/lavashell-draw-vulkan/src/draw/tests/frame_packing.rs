@@ -28,7 +28,7 @@ const ROUNDED_RECT_INSCRIBED_BANDS: usize = 2;
 const SHADOW_OUTLINES: usize = 1;
 const CARD_OUTLINES: usize = 1;
 const BAND_OUTLINES: usize = 2;
-const SHADOW_QUADS: usize = 1;
+const SHADOW_QUADS: usize = 4;
 const CARD_QUADS: usize = 1;
 const BAND_EDGE_QUADS: usize = 4;
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 fn shade_covered_program(fragment: Fragment) -> Shaded {
-    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment.index, fragment)));
+    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment)));
     return Shaded(coverage, run_program(program_position(fragment)) * paint_opacity(fragment.index));
 }
 

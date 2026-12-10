@@ -102,9 +102,14 @@ fn pixel_averaged_cdf(shadow: ShadowAroundPixel, distance: f32) -> f32 {
     return pixel_averaged_cdf_in_closed_form(shadow, distance);
 }
 
-fn x_share(shadow: ShadowAroundPixel, low: f32, high: f32) -> f32 {
-    return pixel_averaged_cdf(shadow, high) - pixel_averaged_cdf(shadow, low);
-}
+struct CurvedBandSides {
+    left_fixed: bool,
+    right_fixed: bool,
+    left_x: f32,
+    right_x: f32,
+    left_cdf: f32,
+    right_cdf: f32,
+};
 
 fn corner_inset(radius: vec2<f32>, depth: f32) -> f32 {
     let fraction = depth / radius.y;
@@ -121,6 +126,29 @@ fn side_inset(caster: RoundedCaster, at: f32, top: vec2<f32>, bottom: vec2<f32>)
     return 0.0;
 }
 
+fn band_max_inset(edges: vec4<f32>, band: vec2<f32>, top: vec2<f32>, bottom: vec2<f32>) -> f32 {
+    var inset = 0.0;
+    if (top.y > 0.0 && band.x < edges.y + top.y) {
+        inset = max(inset, corner_inset(top, edges.y + top.y - band.x));
+    }
+    if (bottom.y > 0.0 && band.y > edges.w - bottom.y) {
+        inset = max(inset, corner_inset(bottom, band.y - (edges.w - bottom.y)));
+    }
+    return inset;
+}
+
+fn band_min_inset(edges: vec4<f32>, band: vec2<f32>, top: vec2<f32>, bottom: vec2<f32>) -> f32 {
+    let top_limit = edges.y + top.y;
+    let bottom_limit = edges.w - bottom.y;
+    if (top.y > 0.0 && band.y <= top_limit) {
+        return corner_inset(top, top_limit - band.y);
+    }
+    if (bottom.y > 0.0 && band.x >= bottom_limit && !(top.y > 0.0 && band.x < top_limit)) {
+        return corner_inset(bottom, band.x - bottom_limit);
+    }
+    return 0.0;
+}
+
 fn x_span(caster: RoundedCaster, at: f32) -> vec2<f32> {
     return vec2<f32>(
         caster.edges.x + side_inset(caster, at, caster.top_left, caster.bottom_left),
@@ -128,16 +156,35 @@ fn x_span(caster: RoundedCaster, at: f32) -> vec2<f32> {
     );
 }
 
-fn curved_node(shadow: ShadowAroundPixel, at: f32, weight: f32) -> f32 {
-    let span = x_span(shadow.caster, at);
-    if (span.y <= span.x) {
+fn curved_node(shadow: ShadowAroundPixel, sides: CurvedBandSides, at: f32, weight: f32) -> f32 {
+    var left_x = sides.left_x;
+    if (!sides.left_fixed) {
+        left_x = shadow.caster.edges.x + side_inset(shadow.caster, at, shadow.caster.top_left, shadow.caster.bottom_left);
+    }
+    var right_x = sides.right_x;
+    if (!sides.right_fixed) {
+        right_x = shadow.caster.edges.z - side_inset(shadow.caster, at, shadow.caster.top_right, shadow.caster.bottom_right);
+    }
+    if (right_x <= left_x) {
+        return 0.0;
+    }
+    var left_cdf = sides.left_cdf;
+    if (!sides.left_fixed) {
+        left_cdf = pixel_averaged_cdf(shadow, left_x);
+    }
+    var right_cdf = sides.right_cdf;
+    if (!sides.right_fixed) {
+        right_cdf = pixel_averaged_cdf(shadow, right_x);
+    }
+    let share = right_cdf - left_cdf;
+    if (share == 0.0) {
         return 0.0;
     }
     let offset = at * shadow.inverse_sigma;
-    return weight * x_share(shadow, span.x, span.y) * exp(-0.5 * offset * offset);
+    return weight * share * exp(-0.5 * offset * offset);
 }
 
-fn curved_window_integral(shadow: ShadowAroundPixel, low: f32, high: f32) -> f32 {
+fn curved_window_integral(shadow: ShadowAroundPixel, sides: CurvedBandSides, low: f32, high: f32) -> f32 {
     if (high <= low) {
         return 0.0;
     }
@@ -148,19 +195,19 @@ fn curved_window_integral(shadow: ShadowAroundPixel, low: f32, high: f32) -> f32
         let mirrored_nodes = vec2<f32>(-GAUSS_LEGENDRE_NODES[pair], GAUSS_LEGENDRE_NODES[pair]);
         var pair_sum = 0.0;
         for (var side = 0u; side < 2u; side++) {
-            pair_sum += curved_node(shadow, middle + half * mirrored_nodes[side], GAUSS_LEGENDRE_WEIGHTS[pair]);
+            pair_sum += curved_node(shadow, sides, middle + half * mirrored_nodes[side], GAUSS_LEGENDRE_WEIGHTS[pair]);
         }
         sum += pair_sum;
     }
     return sum * (half * shadow.gaussian_peak);
 }
 
-fn curved_band_density(shadow: ShadowAroundPixel, band: vec2<f32>) -> f32 {
+fn curved_band_density(shadow: ShadowAroundPixel, sides: CurvedBandSides, band: vec2<f32>) -> f32 {
     let pixel_row = clamp(0.0, band.x, band.y);
     let splits = vec3<f32>(band.x, pixel_row, band.y);
     var density = 0.0;
     for (var part = 0u; part < 2u; part++) {
-        density += curved_window_integral(shadow, splits[part], splits[part + 1u]);
+        density += curved_window_integral(shadow, sides, splits[part], splits[part + 1u]);
     }
     return density;
 }
@@ -171,10 +218,13 @@ fn shadow_density(shadow: ShadowAroundPixel) -> f32 {
     if (window.y <= window.x) {
         return 0.0;
     }
-    let full_share = x_share(shadow, caster.x, caster.z);
+    let left_edge_cdf = pixel_averaged_cdf(shadow, caster.x);
+    let right_edge_cdf = pixel_averaged_cdf(shadow, caster.z);
+    let full_share = right_edge_cdf - left_edge_cdf;
     if (full_share == 0.0) {
         return 0.0;
     }
+    let x_reach = shadow.reach + shadow.half_width;
     let both_top_corners_end = caster.y + min(shadow.caster.top_left.y, shadow.caster.top_right.y);
     let straight_top = caster.y + max(shadow.caster.top_left.y, shadow.caster.top_right.y);
     let straight_bottom = caster.w - max(shadow.caster.bottom_left.y, shadow.caster.bottom_right.y);
@@ -196,9 +246,48 @@ fn shadow_density(shadow: ShadowAroundPixel) -> f32 {
         }
         if (band == SHADOW_MIDDLE_BAND && straight_top <= straight_bottom) {
             density += full_share * gaussian_interval(shadow, clipped.x, clipped.y);
-        } else {
-            density += curved_band_density(shadow, clipped);
+            continue;
         }
+        let left_max = band_max_inset(caster, clipped, shadow.caster.top_left, shadow.caster.bottom_left);
+        let right_max = band_max_inset(caster, clipped, shadow.caster.top_right, shadow.caster.bottom_right);
+        let left_constant_zero = caster.x + left_max <= -x_reach;
+        let right_constant_one = caster.z - right_max >= x_reach;
+        if (left_constant_zero && right_constant_one) {
+            density += gaussian_interval(shadow, clipped.x, clipped.y);
+            continue;
+        }
+        if (left_max == 0.0 && right_max == 0.0) {
+            density += full_share * gaussian_interval(shadow, clipped.x, clipped.y);
+            continue;
+        }
+        var left_min = 0.0;
+        if (left_max > 0.0) {
+            left_min = band_min_inset(caster, clipped, shadow.caster.top_left, shadow.caster.bottom_left);
+        }
+        var right_min = 0.0;
+        if (right_max > 0.0) {
+            right_min = band_min_inset(caster, clipped, shadow.caster.top_right, shadow.caster.bottom_right);
+        }
+        if (caster.x + left_min >= x_reach || caster.z - right_min <= -x_reach || caster.x + left_min >= caster.z - right_min) {
+            continue;
+        }
+        let left_fixed = left_constant_zero || left_max == 0.0;
+        let right_fixed = right_constant_one || right_max == 0.0;
+        let left_cdf = select(left_edge_cdf, 0.0, left_constant_zero);
+        let right_cdf = select(right_edge_cdf, 1.0, right_constant_one);
+        if (left_fixed && right_fixed) {
+            density += (right_cdf - left_cdf) * gaussian_interval(shadow, clipped.x, clipped.y);
+            continue;
+        }
+        let sides = CurvedBandSides(
+            left_fixed,
+            right_fixed,
+            select(caster.x, -x_reach, left_constant_zero),
+            select(caster.z, x_reach, right_constant_one),
+            left_cdf,
+            right_cdf,
+        );
+        density += curved_band_density(shadow, sides, clipped);
     }
     return clamp(density, 0.0, 1.0);
 }

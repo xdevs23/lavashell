@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::needs::PieceNeeds;
+use super::outlines::PackedClip;
 use super::runs::{PieceSource, RunPiece};
 use super::{Packing, RangeId, order_pieces, premultiplied};
 use crate::error::GpuDrawError;
@@ -126,11 +127,19 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         &mut self,
         op: &PrimitiveOp,
     ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
-        let quads = instance_quads(op, |inner| self.shape(inner));
+        let Some(quad) = op.visible_local_bounds().map(PixelRect::covered_pixels) else {
+            return Ok(Vec::new());
+        };
+        let clip = self.clip(op.clip())?;
+        let shape_hole = shape_hole_id(op.shape())
+            .map(|id| self.outline(id))
+            .transpose()?
+            .and_then(|outline| outline.hole);
+        let quads = instance_quads(quad, shape_hole, self.clip_cutout_holes(op.clip()));
         let Some(drawn) = quads.iter().copied().reduce(PixelRect::union) else {
             return Ok(Vec::new());
         };
-        let template = self.instance_template(op)?;
+        let template = self.instance_template(op, clip)?;
         let (shape, shape_needs) = match op.shape() {
             PrimitiveShape::Glyphs(glyphs) => return self.glyphs(glyphs, template, drawn),
             PrimitiveShape::RoundedRect(shape) => {
@@ -226,11 +235,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     pub(super) fn instance_template(
         &mut self,
         op: &PrimitiveOp,
+        clip: PackedClip,
     ) -> Result<InstanceTemplate<Sampling>, GpuDrawError> {
         let packed = self.packed_paint(op)?;
         let [m0, m1, m2, m3, m4, m5] = packed.from_local.matrix();
         let opacity = op.group_opacity().map_or(1.0, UnitInterval::get);
-        let clip = self.clip(op.clip())?;
         let record = InstanceRecord {
             quad: [0.0; 4],
             clip_bounds: clip.bounds,
@@ -290,28 +299,39 @@ fn piece_source<Sampling>(
     }
 }
 
-fn instance_quads(
-    op: &PrimitiveOp,
-    shape: impl FnOnce(ShapeId) -> RoundedRectShape,
-) -> Vec<PixelRect> {
-    let Some(quad) = op.visible_local_bounds().map(PixelRect::covered_pixels) else {
-        return Vec::new();
-    };
-    let hole = match op.shape() {
-        PrimitiveShape::Band { inner, .. } => covered_hole(&shape(*inner)),
+fn rect_area(rect: PixelRect) -> f64 {
+    rect.width() * rect.height()
+}
+
+fn shape_hole_id(shape: &PrimitiveShape) -> Option<ShapeId> {
+    match shape {
+        PrimitiveShape::Band { inner, .. } => Some(*inner),
+        PrimitiveShape::Shadow { caster, params } if params.interior() == ShadowInterior::Cut => {
+            Some(*caster)
+        }
         PrimitiveShape::RoundedRect(_)
         | PrimitiveShape::Field(_)
         | PrimitiveShape::Path(_)
         | PrimitiveShape::Shadow { .. }
         | PrimitiveShape::Glyphs(_) => None,
-    };
-    match hole.and_then(|hole| hole.intersect(quad)) {
+    }
+}
+
+fn instance_quads(
+    quad: PixelRect,
+    shape_hole: Option<PixelRect>,
+    clip_holes: &[PixelRect],
+) -> Vec<PixelRect> {
+    let hole = (shape_hole.into_iter().chain(clip_holes.iter().copied()))
+        .filter_map(|hole| hole.intersect(quad))
+        .max_by(|a, b| rect_area(*a).total_cmp(&rect_area(*b)));
+    match hole {
         Some(hole) => edge_quads(quad, hole),
         None => vec![quad],
     }
 }
 
-fn covered_hole(inner: &RoundedRectShape) -> Option<PixelRect> {
+pub(super) fn covered_hole(inner: &RoundedRectShape) -> Option<PixelRect> {
     let [m0, m1, m2, m3, m4, m5] = inner.transform().matrix();
     if m1 != 0.0 || m2 != 0.0 {
         return None;

@@ -63,7 +63,7 @@ fn image_source(index: u32, center: vec2<f32>) -> vec4<f32> {
 }
 
 fn shade_image(fragment: Fragment) -> Shaded {
-    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment.index, fragment)));
+    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment)));
     return Shaded(coverage, image_source(fragment.index, local_position(fragment)));
 }
 

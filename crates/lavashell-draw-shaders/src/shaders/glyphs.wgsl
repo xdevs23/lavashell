@@ -10,7 +10,7 @@ fn mask_coverage(index: u32, pixel: vec2<i32>) -> vec4<f32> {
 }
 
 fn masked_coverage(fragment: Fragment) -> vec4<f32> {
-    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment.index, fragment)));
+    let coverage = covered_or_discarded(vec4<f32>(coverage_of(fragment)));
     return covered_or_discarded(coverage * mask_coverage(fragment.index, local_pixel(fragment)));
 }
 

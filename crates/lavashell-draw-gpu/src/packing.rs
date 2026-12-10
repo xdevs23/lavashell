@@ -298,6 +298,13 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         }
     }
 
+    fn range_ref(&self) -> &RangePack {
+        match self.target {
+            RangeId::Frame => &self.data.range,
+            RangeId::Leaf(_) => &self.data.leaf_range,
+        }
+    }
+
     fn pack_instances(
         &mut self,
         records: impl IntoIterator<Item = InstanceRecord>,
