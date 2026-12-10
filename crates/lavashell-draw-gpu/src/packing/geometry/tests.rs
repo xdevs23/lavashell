@@ -2,19 +2,22 @@
 use super::*;
 use crate::frame_inputs::{BoundExternalImages, ProgramSupport, RootInputs, SampledExternal};
 use crate::instance_space::InstanceSpace;
+use crate::packing::test_support::{assert_pairwise_disjoint, pack_specialized, quad_rect};
 use crate::packing::{FrameData, FrameShading, PathTileCache, PieceRouting, SurfacePacking};
 use crate::staged_bytes::{MaskStaging, TexelStaging};
 use crate::steps::RootStart;
 use lavashell_draw::{
     AtlasFormat, Clip, ClipOutline, ClipShape, ClipSide, CornerRadii, CornerRadius, DrawError,
     ExternalImageId, FramePlanner, FrameSession, FramesInFlight, GlyphAtlas, GlyphAtlasHost,
+    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, InterpolationSpace,
     LinearRec2020, LoweringScope, OutputColorSpace, PathCache, PixelExtent, PositiveScalar,
-    PrimitiveCommand, ProgramId, RetainedLeaf, RoundedRect, RoundedShadow, ShapeArena,
+    PrimitiveCommand, ProgramId, RetainedLeaf, RoundedRect, RoundedShadow, ShapeArena, VectorPoint,
     WorkingColor,
 };
-use lavashell_draw_shaders::{DualSource, Partition};
+use lavashell_draw_shaders::{DualSource, MenuGroup, Partition};
 use lavashell_test_draw_gpu::StandInSampling;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 
 const CORNER_QUADRANTS: [(f64, f64); 4] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
 
@@ -171,27 +174,37 @@ fn quads_of(op: &PrimitiveOp, shapes: &ShapeArena) -> Vec<PixelRect> {
 
 #[test]
 fn cut_shadow_emits_edge_quads_excluding_its_caster_interior() -> Result<(), GpuDrawError> {
-    let caster = RoundedRect::new(
-        PixelRect::from_edges(100.0, 100.0, 400.0, 260.0)?,
-        CornerRadii::uniform(16.0)?,
-    );
-    let lowered = lowered_shadow(caster, ShadowInterior::Cut, &[])?;
-    assert!(lowered.is_some());
-    if let Some((op, shapes)) = lowered {
-        let expected_quad = op.visible_local_bounds().map(PixelRect::covered_pixels);
-        let expected_hole =
-            covered_hole(&RoundedRectShape::new(caster, AffineTransform::IDENTITY)?)
-                .and_then(|hole| hole.intersect(expected_quad?));
-        let quads = quads_of(&op, &shapes);
-        assert_eq!(
-            expected_quad
-                .zip(expected_hole)
-                .map(|(quad, hole)| edge_quads(quad, hole)),
-            Some(quads.clone())
-        );
-        assert_eq!(quads.len(), 4);
-        assert!(expected_hole.is_some_and(|hole| quads.iter().all(|quad| !quad.overlaps(hole))));
-    }
+    let caster_rect = PixelRect::from_edges(100.0, 100.0, 400.0, 260.0)?;
+    let caster = RoundedRect::new(caster_rect, CornerRadii::uniform(16.0)?);
+    let shadow = RoundedShadow {
+        caster,
+        sigma: PositiveScalar::new(8.0)?,
+        color: WorkingColor::new(LinearRec2020::BLACK, UnitInterval::ONE),
+        interior: ShadowInterior::Cut,
+    };
+    let expected_quad = caster_rect
+        .grown(lavashell_draw::NonNegativeScalar::new(
+            8.0 * lavashell_draw::SHADOW_REACH_SIGMAS,
+        )?)?
+        .covered_pixels();
+    let expected_hole = covered_hole(&RoundedRectShape::new(caster, AffineTransform::IDENTITY)?)
+        .and_then(|hole| hole.intersect(expected_quad));
+    let packed = pack_specialized(512, |leaf| {
+        leaf.rounded_shadow(shadow);
+        Ok(())
+    })?;
+    let quads: Vec<PixelRect> = packed
+        .runs
+        .iter()
+        .flat_map(|(_group, instances)| instances.iter())
+        .map(|instance| quad_rect(instance.quad))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(quads.len(), 8);
+    assert_pairwise_disjoint(&quads);
+    assert!(expected_hole.is_some_and(|hole| quads.iter().all(|quad| !quad.overlaps(hole))));
+    let covered_area: f64 = quads.iter().copied().map(rect_area).sum();
+    let expected_area = rect_area(expected_quad) - expected_hole.map_or(0.0, rect_area);
+    assert_eq!(covered_area, expected_area);
     Ok(())
 }
 
@@ -362,5 +375,66 @@ fn packing_a_retained_leaf_with_shared_outside_clips_cuts_each_shadow_and_reuses
         assert_eq!(frame.instance_order.len(), 8);
         assert_eq!(frame.space_writes.is_empty(), frame_index == 1);
     }
+    Ok(())
+}
+
+#[test]
+fn gradient_rounded_rect_and_circle_split_interior_to_rect_gradients_and_rim_to_gradients()
+-> Result<(), GpuDrawError> {
+    let card_rect = PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?;
+    let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
+    let orb_rect = PixelRect::from_edges(260.0, 20.0, 420.0, 180.0)?;
+    let orb = RoundedRect::new(orb_rect, CornerRadii::uniform(80.0)?);
+    let stops = GradientStops::new(
+        GradientStop::new(
+            UnitInterval::ZERO,
+            WorkingColor::from_srgb_u8(240, 90, 40, 255),
+        ),
+        vec![GradientStop::new(
+            UnitInterval::ONE,
+            WorkingColor::from_srgb_u8(40, 120, 240, 255),
+        )],
+    )?;
+    let paint = Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Linear {
+            start: VectorPoint::new(0.0, 0.0)?,
+            end: VectorPoint::new(512.0, 512.0)?,
+        },
+        stops,
+        GradientExtend::Clamp,
+        InterpolationSpace::Oklab,
+    )?));
+    let packed = pack_specialized(512, |leaf| {
+        leaf.fill_rounded_rect(card, paint.clone());
+        leaf.fill_rounded_rect(orb, paint);
+        Ok(())
+    })?;
+    let groups = packed.groups();
+    assert_eq!(
+        groups,
+        [
+            MenuGroup::RectGradients.group(),
+            MenuGroup::Gradients.group()
+        ]
+    );
+    assert_eq!(packed.runs[0].1.len(), 2);
+    let mut all_rects = Vec::new();
+    let expected_bounds = [[20.0_f32, 20.0, 220.0, 140.0], [260.0, 20.0, 420.0, 180.0]];
+    for (instance, expected) in packed.runs[0].1.iter().zip(expected_bounds) {
+        assert_eq!(instance.shape[0], ShapeKind::Rect.code());
+        let bounds = packed
+            .word_at(instance.shape[1])
+            .map(bytemuck::cast::<Words, [f32; 4]>);
+        assert_eq!(bounds, Some(expected));
+        all_rects.push(quad_rect(instance.quad)?);
+    }
+    for instance in &packed.runs[1].1 {
+        assert_eq!(instance.shape[0], ShapeKind::RoundedRect.code());
+        all_rects.push(quad_rect(instance.quad)?);
+    }
+    assert_pairwise_disjoint(&all_rects);
+    let covered_area: f64 = all_rects.iter().copied().map(rect_area).sum();
+    let expected_area = rect_area(card_rect) + rect_area(orb_rect);
+    assert_eq!(covered_area, expected_area);
     Ok(())
 }

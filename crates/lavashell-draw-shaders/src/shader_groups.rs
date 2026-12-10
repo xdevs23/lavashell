@@ -19,6 +19,8 @@ flag_set!(
 flag_set!(
     pub enum MenuGroup in MenuGroups {
         Rects,
+        PureShadows,
+        RectGradients,
         Curves,
         Shadows,
         Gradients,
@@ -99,6 +101,8 @@ impl MenuGroup {
         use ShaderFeature::{Clips, Crossings, Edges, Fields, Gradient, Paths, Shadow};
         ShaderGroup(match self {
             Self::Rects => ShaderFeatures::default(),
+            Self::PureShadows => ShaderFeatures::new([Shadow]),
+            Self::RectGradients => ShaderFeatures::new([Gradient]),
             Self::Curves => ShaderFeatures::new([Edges]),
             Self::Shadows => ShaderFeatures::new([Edges, Shadow]),
             Self::Gradients => ShaderFeatures::new([Edges, Gradient]),
@@ -114,14 +118,16 @@ impl MenuGroup {
     pub const fn rank_from_the_smallest(self) -> u8 {
         match self {
             Self::Rects => 0,
-            Self::Curves => 1,
-            Self::Shadows => 2,
-            Self::Gradients => 3,
-            Self::Fields => 4,
-            Self::Clipped => 5,
-            Self::Paths => 6,
-            Self::ClippedGradients => 7,
-            Self::Full => 8,
+            Self::PureShadows => 1,
+            Self::RectGradients => 2,
+            Self::Curves => 3,
+            Self::Shadows => 4,
+            Self::Gradients => 5,
+            Self::Fields => 6,
+            Self::Clipped => 7,
+            Self::Paths => 8,
+            Self::ClippedGradients => 9,
+            Self::Full => 10,
         }
     }
 
@@ -137,6 +143,8 @@ impl MenuGroup {
             Self::Fields => 7,
             Self::Paths => 8,
             Self::ClippedGradients => 9,
+            Self::PureShadows => 10,
+            Self::RectGradients => 11,
         }
     }
 

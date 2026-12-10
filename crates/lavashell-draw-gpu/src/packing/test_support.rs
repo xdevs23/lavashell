@@ -4,12 +4,14 @@ use crate::frame_inputs::{BoundExternalImages, ProgramSupport, RootInputs, Sampl
 use crate::instance_space::InstanceSpace;
 use crate::packing::{FrameData, FrameShading, PathTileCache, PieceRouting, SurfacePacking};
 use crate::staged_bytes::{MaskStaging, TexelStaging};
-use crate::steps::RootStart;
+use crate::steps::{GeometryRun, RootStart, Shading, Step};
 use lavashell_draw::{
-    AtlasFormat, ExecutionPlan, ExternalImageId, FramesInFlight, GlyphAtlas, GlyphAtlasHost,
-    OutputHeadroom, ProgramId,
+    AtlasFormat, DrawError, ExecutionPlan, ExternalImageId, FramePlanner, FrameSession,
+    FramesInFlight, GlyphAtlas, GlyphAtlasHost, LeafDraft, OutputColorSpace, OutputHeadroom,
+    PixelExtent, PixelRect, ProgramId,
 };
-use lavashell_draw_shaders::{DualSource, Partition};
+use lavashell_draw_shaders::records::{InstanceRecord, Words};
+use lavashell_draw_shaders::{DualSource, Partition, ShaderGroup};
 use lavashell_test_draw_gpu::StandInSampling;
 use std::num::NonZeroUsize;
 
@@ -129,5 +131,116 @@ impl SurfacePacker {
             self.packed_frames += 1;
         }
         Ok(())
+    }
+}
+
+pub(super) struct PackedSpecialized {
+    pub(super) runs: Vec<(ShaderGroup, Vec<InstanceRecord>)>,
+    pub(super) backdrop_groups: Vec<ShaderGroup>,
+    pub(super) composite_groups: Vec<ShaderGroup>,
+    pub(super) clips: Vec<[u32; 4]>,
+    pub(super) bounds: Vec<[f32; 4]>,
+    words: Vec<Words>,
+    words_at: usize,
+    pub(super) instance_order_len: usize,
+}
+
+impl PackedSpecialized {
+    pub(super) fn groups(&self) -> Vec<ShaderGroup> {
+        self.runs.iter().map(|(group, _)| *group).collect()
+    }
+
+    pub(super) fn word_at(&self, index: u32) -> Option<Words> {
+        let index = usize::try_from(index).ok()?;
+        self.words.get(index.checked_sub(self.words_at)?).copied()
+    }
+}
+
+pub(super) fn pack_specialized(
+    side: u32,
+    record: impl FnOnce(&mut LeafDraft) -> Result<(), DrawError>,
+) -> Result<PackedSpecialized, GpuDrawError> {
+    let extent = PixelExtent::new(side, side)?;
+    let mut session = FrameSession::default();
+    let mut draft = session.begin(extent);
+    let mut drawn = Ok(());
+    draft.draw(|leaf| drawn = record(leaf));
+    drawn?;
+    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+    let mut packer = SurfacePacker::with_partition(side, Partition::specialized())?;
+    packer.pack_plan(
+        &plan,
+        &NoExternalImages,
+        OutputColorSpace::SrgbRgba8.headroom(),
+        true,
+    )?;
+    let first_instance = packer.frame.range.first_instance()?;
+    let mut runs = Vec::new();
+    let mut backdrop_groups = Vec::new();
+    let mut composite_groups = Vec::new();
+    for step in &packer.frame.steps {
+        match step {
+            Step::Geometry {
+                runs: step_runs, ..
+            } => {
+                for run in step_runs {
+                    let GeometryRun::Draw(draw) = run else {
+                        continue;
+                    };
+                    let Shading::Built(.., group) = draw.shading else {
+                        continue;
+                    };
+                    let instances = (draw.instances.clone())
+                        .filter_map(|order_at| {
+                            let order_index = usize::try_from(order_at).ok()?;
+                            let instance_id = *packer.frame.instance_order.get(order_index)?;
+                            let local =
+                                usize::try_from(instance_id.checked_sub(first_instance)?).ok()?;
+                            packer.frame.range.instances.get(local).copied()
+                        })
+                        .collect();
+                    runs.push((group, instances));
+                }
+            }
+            Step::Backdrop { run, .. } => {
+                if let Shading::Built(.., group) = run.shading {
+                    backdrop_groups.push(group);
+                }
+            }
+            Step::Composite { run, .. } => {
+                if let Shading::Built(.., group) = run.shading {
+                    composite_groups.push(group);
+                }
+            }
+        }
+    }
+    let clips = (packer.frame.range.instances.iter())
+        .map(|record| record.clips)
+        .collect();
+    let bounds = (packer.frame.range.instances.iter())
+        .map(|record| record.clip_bounds)
+        .collect();
+    Ok(PackedSpecialized {
+        runs,
+        backdrop_groups,
+        composite_groups,
+        clips,
+        bounds,
+        words: packer.frame.range.words.as_slice().to_vec(),
+        words_at: packer.frame.range.words.at(),
+        instance_order_len: packer.frame.instance_order.len(),
+    })
+}
+
+pub(super) fn quad_rect(quad: [f32; 4]) -> Result<PixelRect, DrawError> {
+    let [min_x, min_y, max_x, max_y] = quad.map(f64::from);
+    PixelRect::from_edges(min_x, min_y, max_x, max_y)
+}
+
+pub(super) fn assert_pairwise_disjoint(rects: &[PixelRect]) {
+    for (index, first) in rects.iter().enumerate() {
+        for second in &rects[index + 1..] {
+            assert!(!first.overlaps(*second), "{first:?} overlaps {second:?}");
+        }
     }
 }

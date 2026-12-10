@@ -17,7 +17,9 @@ use lavashell_draw_shaders::{MenuGroup, MenuGroups};
 use lavashell_enum_values::FlagSet;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_test_draw_reference::from_f16_bits;
-use lavashell_test_vulkan_readback::{ImageContents, ReadableImageRequest, Reader, TargetRest};
+use lavashell_test_vulkan_readback::{
+    ImageContents, ReadableImageRequest, ReadableTarget, Reader, TargetRest,
+};
 use lavashell_vulkan::{Device, PipelineCache, RenderTarget};
 use std::num::NonZeroU64;
 use std::time::Duration;
@@ -232,12 +234,10 @@ fn drawn(backend: &mut VulkanDrawBackend, plan: &ExecutionPlan) -> Result<(), De
     drawn
 }
 
-fn working(
-    backend: &mut VulkanDrawBackend,
-    plan: &ExecutionPlan,
-) -> Result<WorkingImage, DeviceTestFailure> {
-    let device = Arc::clone(&backend.resources.device);
-    let mut reader = Reader::new(&device)?;
+fn readable_working_target(
+    device: &Arc<Device>,
+    reader: &mut Reader,
+) -> Result<ReadableTarget, DeviceTestFailure> {
     let request = ReadableImageRequest {
         format: WORKING_FORMAT,
         extent: SIDE_EXTENT,
@@ -245,11 +245,17 @@ fn working(
         contents: ImageContents::Discarded,
     };
     let resting = TargetRest::Kept(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
-    let mut target = reader.target(&device, &request, WORKING_SPACE, resting)?;
-    let drawn = target.draw(|frame| awaited(backend, frame, plan));
-    backend.retire_surface(target.key());
-    drawn??;
-    let bytes = reader.read(&target)?;
+    Ok(reader.target(device, &request, WORKING_SPACE, resting)?)
+}
+
+fn read_working(
+    backend: &mut VulkanDrawBackend,
+    reader: &mut Reader,
+    target: &mut ReadableTarget,
+    plan: &ExecutionPlan,
+) -> Result<WorkingImage, DeviceTestFailure> {
+    target.draw(|frame| awaited(backend, frame, plan))??;
+    let bytes = reader.read(target)?;
     let (texels, _partial_texel) = bytes.as_chunks::<8>();
     let pixels = (texels.iter())
         .map(|texel| from_f16_bits(bytemuck::cast(*texel)))
@@ -260,11 +266,24 @@ fn working(
     )?)
 }
 
+fn working(
+    backend: &mut VulkanDrawBackend,
+    plan: &ExecutionPlan,
+) -> Result<WorkingImage, DeviceTestFailure> {
+    let device = Arc::clone(&backend.resources.device);
+    let mut reader = Reader::new(&device)?;
+    let mut target = readable_working_target(&device, &mut reader)?;
+    let image = read_working(backend, &mut reader, &mut target, plan);
+    backend.retire_surface(target.key());
+    image
+}
+
 fn smaller_groups_much_faster() -> Result<CostTable, DeviceTestFailure> {
     let mut costs = CostTable::new(NonZeroU64::try_from(65_536_u64)?);
     for group in MenuGroup::ALL {
         let micros = match group {
             MenuGroup::Rects => 100,
+            MenuGroup::PureShadows | MenuGroup::RectGradients => 200,
             MenuGroup::Curves => 250,
             MenuGroup::Shadows | MenuGroup::Gradients | MenuGroup::Fields => 400,
             MenuGroup::Clipped => 600,
@@ -324,14 +343,21 @@ fn every_menu_partition_draws_the_working_pixels_the_full_group_draws()
     let cache = PipelineCache::new(&device, None)?;
     let mut backend = VulkanDrawBackend::new(&cache, &ProgramLayer::default())?;
     let plan = every_class_scene()?;
+    let mut reader = Reader::new(&device)?;
+    let mut target = readable_working_target(&device, &mut reader)?;
     backend.route_by(Arc::new(Partition::full()));
-    let full = working(&mut backend, &plan)?;
-    let smallest_serving = |_menu, _needs| Some(0);
-    for members in MenuGroups::partitions() {
-        backend.route_by(Arc::new(Partition::of(members, smallest_serving)));
-        assert!(working(&mut backend, &plan)? == full, "{members:?}");
-    }
-    Ok(())
+    let full = read_working(&mut backend, &mut reader, &mut target, &plan);
+    let checked = full.and_then(|full| {
+        let smallest_serving = |_menu, _needs| Some(0);
+        for members in MenuGroups::partitions() {
+            backend.route_by(Arc::new(Partition::of(members, smallest_serving)));
+            let drawn = read_working(&mut backend, &mut reader, &mut target, &plan)?;
+            assert!(drawn == full, "{members:?}");
+        }
+        Ok(())
+    });
+    backend.retire_surface(target.key());
+    checked
 }
 
 #[test]

@@ -114,6 +114,14 @@ fn the_specialized_partition_enables_every_menu_group_and_routes_each_need_to_it
         );
     }
     assert_eq!(
+        specialized.menu_of(ShaderFeatures::new([Shadow])),
+        MenuGroup::PureShadows
+    );
+    assert_eq!(
+        specialized.menu_of(ShaderFeatures::new([Gradient])),
+        MenuGroup::RectGradients
+    );
+    assert_eq!(
         specialized.menu_of(ShaderFeatures::new([Edges, Crossings, Paths])),
         MenuGroup::Paths
     );

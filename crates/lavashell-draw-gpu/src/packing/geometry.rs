@@ -131,11 +131,25 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             return Ok(Vec::new());
         };
         let clip = self.clip_within(op.clip(), quad)?;
+        let clip_holes = self.clip_cutout_holes(op.clip()).to_vec();
+        match op.shape() {
+            PrimitiveShape::Shadow { caster, params }
+                if params.interior() == ShadowInterior::Cut =>
+            {
+                return self.cut_shadow_pieces(op, *caster, params, quad, clip, &clip_holes);
+            }
+            PrimitiveShape::RoundedRect(shape)
+                if clip_holes.is_empty() && !matches!(op.paint(), PrimitivePaint::Program(_)) =>
+            {
+                return self.rounded_rect_pieces(op, *shape, quad, clip);
+            }
+            _ => {}
+        }
         let shape_hole = shape_hole_id(op.shape())
             .map(|id| self.outline(id))
             .transpose()?
             .and_then(|outline| outline.hole);
-        let quads = instance_quads(quad, shape_hole, self.clip_cutout_holes(op.clip()));
+        let quads = instance_quads(quad, shape_hole, &clip_holes);
         let Some(drawn) = quads.iter().copied().reduce(PixelRect::union) else {
             return Ok(Vec::new());
         };
@@ -168,21 +182,15 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 ],
                 PieceNeeds::regions(ShaderFeature::Paths, 1),
             ),
-            PrimitiveShape::Shadow { caster, params } => {
-                let cut = match params.interior() {
-                    ShadowInterior::Drawn => PieceNeeds::default(),
-                    ShadowInterior::Cut => PieceNeeds::regions(ShaderFeature::Edges, 1),
-                };
-                (
-                    [
-                        ShapeKind::Shadow.code(),
-                        self.outline(*caster)?.at,
-                        self.shadow(params, *caster)?,
-                        params.interior().code(),
-                    ],
-                    PieceNeeds::feature(ShaderFeature::Shadow).and(cut),
-                )
-            }
+            PrimitiveShape::Shadow { caster, params } => (
+                [
+                    ShapeKind::Shadow.code(),
+                    0,
+                    self.shadow(params, *caster)?,
+                    ShadowInterior::Drawn.code(),
+                ],
+                PieceNeeds::feature(ShaderFeature::Shadow),
+            ),
         };
         let instances = self.shape_instances(shape, template.record, &quads)?;
         Ok(vec![OpPiece {
@@ -194,6 +202,90 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             instances,
             needs: template.needs.and(shape_needs),
         }])
+    }
+
+    fn rounded_rect_pieces(
+        &mut self,
+        op: &PrimitiveOp,
+        shape: ShapeId,
+        quad: PixelRect,
+        clip: PackedClip,
+    ) -> Result<Vec<OpPiece<Sampling>>, GpuDrawError> {
+        let outline = self.outline(shape)?;
+        let interior = (outline.is_rounded())
+            .then(|| outline.interior_pixels(quad))
+            .transpose()?
+            .flatten();
+        let interior_clip = interior
+            .map(|rect| self.clip_if_edge_free(op.clip(), rect))
+            .transpose()?
+            .flatten();
+        let (Some(interior), Some(interior_clip)) = (interior, interior_clip) else {
+            let template = self.instance_template(op, clip)?;
+            let needs = template.needs.and(outline.fill_needs());
+            return Ok(self
+                .shape_piece(
+                    outline.filled(),
+                    template.record,
+                    template.image,
+                    &[quad],
+                    needs,
+                )?
+                .into_iter()
+                .collect());
+        };
+        let template = self.instance_template(op, clip)?;
+        let paint = paint_needs(op.paint());
+        let mut pieces = Vec::with_capacity(2);
+        let interior_record = record_with_clip(template.record, interior_clip);
+        if let Some(piece) = self.shape_piece(
+            outline.rect_shape_words(),
+            interior_record,
+            template.image.clone(),
+            &[interior],
+            paint,
+        )? {
+            pieces.push(piece);
+        }
+        let rim_quads = edge_quads(quad, interior);
+        if let Some(rim_bounds) = rim_quads.iter().copied().reduce(PixelRect::union) {
+            let rim_clip = self.clip_within(op.clip(), rim_bounds)?;
+            let rim_record = record_with_clip(template.record, rim_clip);
+            let rim_needs = rim_clip.needs.and(paint).and(outline.fill_needs());
+            if let Some(piece) = self.shape_piece(
+                outline.filled(),
+                rim_record,
+                template.image,
+                &rim_quads,
+                rim_needs,
+            )? {
+                pieces.push(piece);
+            }
+        }
+        Ok(pieces)
+    }
+
+    pub(super) fn shape_piece(
+        &mut self,
+        shape: Words,
+        record: InstanceRecord,
+        image: Option<ImageTexture<Sampling>>,
+        quads: &[PixelRect],
+        needs: PieceNeeds,
+    ) -> Result<Option<OpPiece<Sampling>>, GpuDrawError> {
+        let Some(bounds) = quads.iter().copied().reduce(PixelRect::union) else {
+            return Ok(None);
+        };
+        let instances = self.shape_instances(shape, record, quads)?;
+        Ok(Some(OpPiece {
+            range: self.target,
+            bounds,
+            coverage: Coverage::Shared,
+            mask: None,
+            image,
+            instances,
+            needs,
+        }))
     }
 
     fn packed_paint(&mut self, op: &PrimitiveOp) -> Result<PackedPaint<Sampling>, GpuDrawError> {
@@ -251,15 +343,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             paint_y: narrow_to_f32([m1, m3, m5, 0.0])?,
             placement: self.placement(op.placement())?,
         };
-        let painted = match op.paint() {
-            PrimitivePaint::Brushed(Paint {
-                brush: Brush::Gradient(_),
-                ..
-            }) => PieceNeeds::feature(ShaderFeature::Gradient),
-            PrimitivePaint::Brushed(_) | PrimitivePaint::Image(_) | PrimitivePaint::Program(_) => {
-                PieceNeeds::default()
-            }
-        };
+        let painted = paint_needs(op.paint());
         Ok(InstanceTemplate {
             record,
             image: packed.image,
@@ -286,6 +370,26 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
     }
 }
 
+pub(super) fn paint_needs(paint: &PrimitivePaint) -> PieceNeeds {
+    match paint {
+        PrimitivePaint::Brushed(Paint {
+            brush: Brush::Gradient(_),
+            ..
+        }) => PieceNeeds::feature(ShaderFeature::Gradient),
+        PrimitivePaint::Brushed(_) | PrimitivePaint::Image(_) | PrimitivePaint::Program(_) => {
+            PieceNeeds::default()
+        }
+    }
+}
+
+pub(super) fn record_with_clip(record: InstanceRecord, clip: PackedClip) -> InstanceRecord {
+    InstanceRecord {
+        clips: clip.words,
+        clip_bounds: clip.bounds,
+        ..record
+    }
+}
+
 fn piece_source<Sampling>(
     paint: &PrimitivePaint,
     mask: Option<AtlasPage>,
@@ -299,16 +403,13 @@ fn piece_source<Sampling>(
     }
 }
 
-fn rect_area(rect: PixelRect) -> f64 {
+pub(super) fn rect_area(rect: PixelRect) -> f64 {
     rect.width() * rect.height()
 }
 
 fn shape_hole_id(shape: &PrimitiveShape) -> Option<ShapeId> {
     match shape {
         PrimitiveShape::Band { inner, .. } => Some(*inner),
-        PrimitiveShape::Shadow { caster, params } if params.interior() == ShadowInterior::Cut => {
-            Some(*caster)
-        }
         PrimitiveShape::RoundedRect(_)
         | PrimitiveShape::Field(_)
         | PrimitiveShape::Path(_)
@@ -317,7 +418,7 @@ fn shape_hole_id(shape: &PrimitiveShape) -> Option<ShapeId> {
     }
 }
 
-fn instance_quads(
+pub(super) fn instance_quads(
     quad: PixelRect,
     shape_hole: Option<PixelRect>,
     clip_holes: &[PixelRect],
@@ -360,7 +461,7 @@ pub(super) fn covered_hole(inner: &RoundedRectShape) -> Option<PixelRect> {
     Some(hole.ok()?.covered_pixels())
 }
 
-fn edge_quads(quad: PixelRect, hole: PixelRect) -> Vec<PixelRect> {
+pub(super) fn edge_quads(quad: PixelRect, hole: PixelRect) -> Vec<PixelRect> {
     let (left, right) = ([quad.min_x(), hole.min_x()], [hole.max_x(), quad.max_x()]);
     let (above, below) = ([quad.min_y(), hole.min_y()], [hole.max_y(), quad.max_y()]);
     let (across, beside) = ([quad.min_x(), quad.max_x()], [hole.min_y(), hole.max_y()]);

@@ -238,6 +238,13 @@ impl ClassPiece {
     fn record(&self, leaf: &mut LeafDraft, rect: PixelRect) -> Result<(), DrawError> {
         let radius = rect.width().min(rect.height()) / 8.0;
         let rounded = RoundedRect::new(rect, CornerRadii::uniform(radius)?);
+        let tilted = || -> Result<AffineTransform, DrawError> {
+            let center_x = f64::midpoint(rect.min_x(), rect.max_x());
+            let center_y = f64::midpoint(rect.min_y(), rect.max_y());
+            AffineTransform::translation(center_x, center_y)?
+                .concat(AffineTransform::rotation(0.05)?)?
+                .concat(AffineTransform::translation(-center_x, -center_y)?)
+        };
         let inset_clip = || -> Result<RoundedRect, DrawError> {
             let inset = radius / 2.0;
             Ok(RoundedRect::new(
@@ -252,14 +259,31 @@ impl ClassPiece {
         };
         match self.class {
             MenuGroup::Rects => leaf.fill_rounded_rect(RoundedRect::sharp(rect), translucent()),
-            MenuGroup::Curves => leaf.fill_rounded_rect(rounded, translucent()),
-            MenuGroup::Shadows => leaf.rounded_shadow(RoundedShadow {
+            MenuGroup::PureShadows => leaf.rounded_shadow(RoundedShadow {
                 caster: rounded,
                 sigma: PositiveScalar::new(radius / 2.0)?,
                 color: WorkingColor::from_srgb_u8(0, 0, 0, 96),
                 interior: ShadowInterior::Drawn,
             }),
-            MenuGroup::Gradients => leaf.fill_rounded_rect(rounded, self.gradient.clone()),
+            MenuGroup::RectGradients => {
+                leaf.fill_rounded_rect(RoundedRect::sharp(rect), self.gradient.clone());
+            }
+            MenuGroup::Curves => {
+                leaf.transformed(tilted()?, |inside| {
+                    inside.fill_rounded_rect(rounded, translucent());
+                });
+            }
+            MenuGroup::Shadows => leaf.rounded_shadow(RoundedShadow {
+                caster: rounded,
+                sigma: PositiveScalar::new(radius / 2.0)?,
+                color: WorkingColor::from_srgb_u8(0, 0, 0, 96),
+                interior: ShadowInterior::Cut,
+            }),
+            MenuGroup::Gradients => {
+                leaf.transformed(tilted()?, |inside| {
+                    inside.fill_rounded_rect(rounded, self.gradient.clone());
+                });
+            }
             MenuGroup::Fields => {
                 leaf.fill_field(fused_pair(rect, radius)?, FieldArea::INSIDE, translucent());
             }

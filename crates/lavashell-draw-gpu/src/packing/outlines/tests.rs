@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use crate::packing::test_support::{NoExternalImages, SurfacePacker};
-use crate::steps::{GeometryRun, Shading, Step};
+use crate::packing::test_support::{PackedSpecialized, pack_specialized};
 use lavashell_draw::{
     AffineTransform, BackdropBlur, BlurEdgeMode, Clip, ClipShape, ClipSide, CornerRadii,
-    CornerRadius, FramePlanner, FrameSession, GradientExtend, GradientKind, GradientSpec,
-    GradientStop, GradientStops, Group, InterpolationSpace, LeafDraft, OutputColorSpace, Paint,
-    PixelExtent, PixelRect, PositiveScalar, RetainedLeaf, RoundedRect, UnitInterval, VectorPoint,
-    WorkingColor,
+    CornerRadius, GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group,
+    InterpolationSpace, LeafDraft, Paint, PixelRect, PositiveScalar, RetainedLeaf, RoundedRect,
+    UnitInterval, VectorPoint, WorkingColor,
 };
-use lavashell_draw_shaders::{MenuGroup, Partition, ShaderGroup};
+use lavashell_draw_shaders::MenuGroup;
 use std::sync::Arc;
 
 fn fill_of(radii: CornerRadii, transform: AffineTransform) -> Result<OutlineFill, GpuDrawError> {
@@ -101,91 +99,10 @@ fn rounded_rect(edges: [f64; 4], radius: f64) -> Result<RoundedRect, DrawError> 
     ))
 }
 
-struct PackedScene {
-    groups: Vec<ShaderGroup>,
-    backdrop_groups: Vec<ShaderGroup>,
-    composite_groups: Vec<ShaderGroup>,
-    clips: Vec<[u32; 4]>,
-    bounds: Vec<[f32; 4]>,
-    words: Vec<Words>,
-    words_at: usize,
-    instance_order_len: usize,
-}
-
-impl PackedScene {
-    fn word_at(&self, index: u32) -> Option<Words> {
-        let index = usize::try_from(index).ok()?;
-        self.words.get(index.checked_sub(self.words_at)?).copied()
-    }
-}
-
 fn pack_scene(
     record: impl FnOnce(&mut LeafDraft) -> Result<(), DrawError>,
-) -> Result<PackedScene, GpuDrawError> {
-    let extent = PixelExtent::new(256, 256)?;
-    let mut session = FrameSession::default();
-    let mut draft = session.begin(extent);
-    let mut drawn = Ok(());
-    draft.draw(|leaf| drawn = record(leaf));
-    drawn?;
-    let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
-    let mut packer = SurfacePacker::with_partition(256, Partition::specialized())?;
-    packer.pack_plan(
-        &plan,
-        &NoExternalImages,
-        OutputColorSpace::SrgbRgba8.headroom(),
-        true,
-    )?;
-    let groups = (packer.frame.steps.iter())
-        .flat_map(|step| match step {
-            Step::Geometry { runs, .. } => runs.as_slice(),
-            _ => &[],
-        })
-        .filter_map(|run| match run {
-            GeometryRun::Draw(draw) => match draw.shading {
-                Shading::Built(_, group) => Some(group),
-                _ => None,
-            },
-            GeometryRun::Program { .. } => None,
-        })
-        .collect();
-    let backdrop_groups = (packer.frame.steps.iter())
-        .filter_map(|step| match step {
-            Step::Backdrop { run, .. } => match run.shading {
-                Shading::Built(_, group) => Some(group),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect();
-    let composite_groups = (packer.frame.steps.iter())
-        .filter_map(|step| match step {
-            Step::Composite { run, .. } => match run.shading {
-                Shading::Built(_, group) => Some(group),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect();
-    let clips = (packer.frame.range.instances.iter())
-        .map(|record| record.clips)
-        .collect();
-    let bounds = (packer.frame.range.instances.iter())
-        .map(|record| record.clip_bounds)
-        .collect();
-    let words = packer.frame.range.words.as_slice().to_vec();
-    let words_at = packer.frame.range.words.at();
-    let instance_order_len = packer.frame.instance_order.len();
-    Ok(PackedScene {
-        groups,
-        backdrop_groups,
-        composite_groups,
-        clips,
-        bounds,
-        words,
-        words_at,
-        instance_order_len,
-    })
+) -> Result<PackedSpecialized, GpuDrawError> {
+    pack_specialized(256, record)
 }
 
 #[test]
@@ -205,14 +122,15 @@ fn primitives_strictly_inside_a_rounded_clips_inscribed_band_drop_the_clip()
         Ok(())
     })?;
     assert_eq!(
-        packed.groups,
+        packed.groups(),
         [
             MenuGroup::Rects.group(),
             MenuGroup::Curves.group(),
+            MenuGroup::RectGradients.group(),
             MenuGroup::Gradients.group(),
         ]
     );
-    assert_eq!(packed.clips, [[0; 4]; 3]);
+    assert_eq!(packed.clips, [[0; 4]; 11]);
     Ok(())
 }
 
@@ -230,7 +148,7 @@ fn primitives_touching_a_rounded_clips_corner_keep_the_clip() -> Result<(), GpuD
         Ok(())
     })?;
     assert_eq!(
-        packed.groups,
+        packed.groups(),
         [
             MenuGroup::Clipped.group(),
             MenuGroup::ClippedGradients.group(),
@@ -262,7 +180,7 @@ fn nested_rounded_clips_strip_only_enclosing_clips_and_reuse_the_filtered_list()
         });
         Ok(())
     })?;
-    assert_eq!(packed.groups, [MenuGroup::Clipped.group()]);
+    assert_eq!(packed.groups(), [MenuGroup::Clipped.group()]);
     assert_eq!(packed.clips.len(), 2);
     assert_eq!(packed.clips[0][1], 1);
     assert_eq!(packed.clips[1][1], 1);
@@ -286,7 +204,7 @@ fn a_primitive_flush_with_a_fractional_rounded_clip_keeps_clip_bounds_without_cl
         });
         Ok(())
     })?;
-    assert_eq!(packed.groups, [MenuGroup::Rects.group()]);
+    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
     assert_eq!(packed.clips.len(), 1);
     assert_eq!(packed.clips[0][1], 0);
     assert_eq!(packed.clips[0][2], 1);
@@ -308,7 +226,7 @@ fn a_retained_leaf_placed_inside_a_rounded_clip_keeps_its_placement_clip()
         });
         Ok(())
     })?;
-    assert_eq!(packed.groups, [MenuGroup::Clipped.group()]);
+    assert_eq!(packed.groups(), [MenuGroup::Clipped.group()]);
     Ok(())
 }
 
@@ -372,7 +290,7 @@ fn stripping_an_enclosing_inside_clip_preserves_a_nested_outside_clip_and_its_cu
         });
         Ok(())
     })?;
-    assert_eq!(packed.groups, [MenuGroup::Clipped.group()]);
+    assert_eq!(packed.groups(), [MenuGroup::Clipped.group()]);
     assert_eq!(packed.instance_order_len, 4);
     assert_eq!(packed.clips.len(), 4);
     for words in &packed.clips {

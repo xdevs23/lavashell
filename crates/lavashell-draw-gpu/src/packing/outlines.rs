@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::geometry::rect_area;
 use super::needs::PieceNeeds;
 use super::{Packing, entry_count};
 use crate::error::GpuDrawError;
@@ -85,12 +86,44 @@ impl PackedOutline {
         [shape.code(), self.at, 0, 0]
     }
 
+    pub(super) fn rect_shape_words(self) -> Words {
+        [ShapeKind::Rect.code(), self.at, 0, 0]
+    }
+
+    pub(super) fn is_rounded(self) -> bool {
+        self.fill == OutlineFill::Rounded
+    }
+
     pub(super) fn fill_needs(self) -> PieceNeeds {
         match self.fill {
             OutlineFill::Sharp => PieceNeeds::default(),
             OutlineFill::Rounded => PieceNeeds::regions(ShaderFeature::Edges, 1),
         }
     }
+
+    pub(super) fn interior_pixels(self, within: PixelRect) -> Result<Option<PixelRect>, DrawError> {
+        let [first, second] = self.inscribed_bands;
+        let candidates = [
+            first.map(inner_pixels).transpose()?.flatten(),
+            second.map(inner_pixels).transpose()?.flatten(),
+            self.hole,
+        ];
+        Ok(candidates
+            .into_iter()
+            .flatten()
+            .filter_map(|rect| rect.intersect(within))
+            .max_by(|a, b| rect_area(*a).total_cmp(&rect_area(*b))))
+    }
+}
+
+fn inner_pixels(rect: PixelRect) -> Result<Option<PixelRect>, DrawError> {
+    let min_x = rect.min_x().ceil();
+    let min_y = rect.min_y().ceil();
+    let max_x = rect.max_x().floor();
+    let max_y = rect.max_y().floor();
+    (min_x < max_x && min_y < max_y)
+        .then(|| PixelRect::from_edges(min_x, min_y, max_x, max_y))
+        .transpose()
 }
 
 fn piece_record(piece: &OutlinePiece) -> Result<OutlinePieceRecord, GpuDrawError> {
@@ -164,7 +197,36 @@ fn clip_bounds(clip: ClipStack) -> Result<[f32; 4], DrawError> {
     }
 }
 
+fn effective_clip_quad(clip: ClipStack, quad: PixelRect) -> PixelRect {
+    clip.bounds()
+        .and_then(|bounds| quad.intersect(bounds))
+        .unwrap_or(quad)
+}
+
+fn edge_free_clip(
+    clip: ClipStack,
+    quad: PixelRect,
+    outlines_at: u32,
+    outline_needs: PieceNeeds,
+) -> Result<PackedClip, DrawError> {
+    if outline_needs == PieceNeeds::default()
+        && clip.bounds().is_none_or(|bounds| encloses(bounds, quad))
+    {
+        return Ok(PackedClip::default());
+    }
+    Ok(PackedClip {
+        words: [0, 0, 1, outlines_at],
+        bounds: clip_bounds(clip)?,
+        needs: outline_needs.clipped(),
+    })
+}
+
 impl ClipLists {
+    fn has_edge_clips(&self, effective: PixelRect) -> bool {
+        self.outline_needs != PieceNeeds::default()
+            || (self.rounded.iter()).any(|entry| !encloses_any(entry.bands, effective))
+    }
+
     fn filter_for(&self, effective: PixelRect) -> FilteredRoundedClips {
         let [all_rounded_at, outlines_at] = self.at;
         let total = self.rounded.len();
@@ -266,6 +328,28 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         })
     }
 
+    pub(super) fn clip_if_edge_free(
+        &self,
+        clip: Option<ClipStack>,
+        quad: PixelRect,
+    ) -> Result<Option<PackedClip>, GpuDrawError> {
+        let Some(clip) = clip else {
+            return Ok(Some(PackedClip::default()));
+        };
+        let Some(lists) = self.range_ref().clips_at.get(&clip) else {
+            return Ok(None);
+        };
+        if lists.has_edge_clips(effective_clip_quad(clip, quad)) {
+            return Ok(None);
+        }
+        Ok(Some(edge_free_clip(
+            clip,
+            quad,
+            lists.at[1],
+            PieceNeeds::default(),
+        )?))
+    }
+
     pub(super) fn clip_within(
         &mut self,
         clip: Option<ClipStack>,
@@ -274,11 +358,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some(clip) = clip else {
             return Ok(PackedClip::default());
         };
-        let effective = clip
-            .bounds()
-            .and_then(|bounds| quad.intersect(bounds))
-            .unwrap_or(quad);
-        let bounds_enclose_quad = clip.bounds().is_none_or(|bounds| encloses(bounds, quad));
+        let effective = effective_clip_quad(clip, quad);
         let filtered = if let Some(lists) = self.range_ref().clips_at.get(&clip) {
             lists.filter_for(effective)
         } else {
@@ -291,16 +371,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             FilteredRoundedClips::None {
                 outlines_at,
                 outline_needs,
-            } => {
-                if outline_needs == PieceNeeds::default() && bounds_enclose_quad {
-                    return Ok(PackedClip::default());
-                }
-                Ok(PackedClip {
-                    words: [0, 0, 1, outlines_at],
-                    bounds: clip_bounds(clip)?,
-                    needs: outline_needs.clipped(),
-                })
-            }
+            } => Ok(edge_free_clip(clip, quad, outlines_at, outline_needs)?),
             FilteredRoundedClips::All {
                 at: [rounded_at, outlines_at],
                 count,

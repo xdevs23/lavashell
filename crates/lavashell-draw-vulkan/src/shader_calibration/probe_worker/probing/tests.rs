@@ -79,7 +79,7 @@ fn a_warm_up_that_leaves_less_budget_than_one_round_of_staircases_takes_stops_th
         ProbePair::Drawing { .. } => Duration::from_micros(1),
         ProbePair::Switching { .. } => staircase,
     });
-    let switching_pairs = 8;
+    let switching_pairs = 10;
     let frames_per_pair_in_a_round = 4;
     let one_round = staircase * switching_pairs * frames_per_pair_in_a_round;
     assert!(
@@ -103,15 +103,15 @@ fn pipelines_that_took_longer_to_build_than_the_compile_budget_stop_the_probing(
 }
 
 #[test]
-fn a_round_holds_twenty_five_drawing_pairs_and_eight_switching_pairs_each_drawn_split_full_full_split()
- {
+fn a_round_holds_thirty_two_drawing_pairs_and_ten_switching_pairs_each_drawn_split_full_full_split()
+{
     let pairs: Vec<_> = ProbePair::every().collect();
     let drawing = (pairs.iter())
         .filter(|pair| matches!(pair, ProbePair::Drawing { .. }))
         .count();
     assert_eq!(
         (drawing, pairs.len() - drawing),
-        (1 + 2 + 3 + 3 + 3 + 3 + 4 + 5 + 1, 8)
+        (1 + 2 + 2 + 2 + 4 + 4 + 3 + 3 + 4 + 6 + 1, 10)
     );
     let sides: Vec<_> = round().take(4).map(|frame| frame.side).collect();
     assert_eq!(sides, [Side::Split, Side::Full, Side::Full, Side::Split]);
