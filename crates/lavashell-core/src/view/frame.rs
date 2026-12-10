@@ -274,14 +274,15 @@ impl View {
         if recompose {
             self.compose_root();
         }
-        let scoped_changed = !recompose && self.refresh_components() == Refresh::Recomposed;
+        let scoped_layout_changed =
+            !recompose && self.refresh_components() == Refresh::LayoutChanged;
         let scoped_layout = self.nodes.iter().any(|n| {
             n.component
                 .as_ref()
                 .is_some_and(|c| c.scope.dirty().contains(Phase::Layout))
         });
         if recompose
-            || scoped_changed
+            || scoped_layout_changed
             || scoped_layout
             || self.relayout
             || self.scope.dirty().contains(Phase::Layout)

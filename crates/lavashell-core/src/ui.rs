@@ -6,6 +6,7 @@ mod deferred;
 mod gesture;
 mod hover_effect;
 mod input_propagation;
+mod layout_equivalence;
 mod modifier;
 mod node;
 mod pointer;

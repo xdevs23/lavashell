@@ -24,7 +24,7 @@ impl Ui {
 
 #[derive(Clone)]
 pub(crate) struct Scroller {
-    scrolling: Scrolling,
+    pub(super) scrolling: Scrolling,
     pub line: TextStyle<Dp>,
 }
 

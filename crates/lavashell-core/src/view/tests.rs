@@ -212,6 +212,8 @@ mod layout_cycles;
 
 #[path = "tests/layout_input.rs"]
 mod layout_input;
+#[path = "tests/paint_only_recompose.rs"]
+mod paint_only_recompose;
 #[path = "tests/visual_scale.rs"]
 mod visual_scale;
 

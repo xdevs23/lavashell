@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Refresh {
-    Unchanged,
-    Recomposed,
+    LayoutUnchanged,
+    LayoutChanged,
 }
 
 impl View {
@@ -31,27 +31,52 @@ impl View {
                 continue;
             }
             let mut ui = component.build(node, self.handles());
+            self.stats.component_compositions += 1;
+            let empty_unchanged = ui.failures.is_empty()
+                && self.failures.layout_retries.is_empty()
+                && node.children.is_empty()
+                && ui.nodes[0].children.is_empty()
+                && node.on_exit.is_empty()
+                && ui.nodes[0].on_exit.is_empty()
+                && node.crossings.is_empty()
+                && ui.nodes[0].crossings.is_empty()
+                && component.lays_out_and_paints_from_its_nodes();
+            if empty_unchanged {
+                continue;
+            }
             failures.append(&mut ui.failures);
             let mut root = node.clone();
             root.take_contents(&mut ui.nodes[0]);
             ui.nodes[0] = root;
             let _no_other_replacement_at_the_index = replacements.insert(index, ui.nodes);
-            self.stats.component_compositions += 1;
             let _always_new_as_ids_are_unique = stale.insert(node.id);
             collect_descendants(&self.nodes, index, &mut covered);
         }
+        let had_failures = !failures.is_empty();
         self.failures.extend(failures);
         if replacements.is_empty() {
-            return Refresh::Unchanged;
+            return Refresh::LayoutUnchanged;
         }
         self.failures.drop_layout_retries(&stale);
         stale.extend(self.ids_of_changed_nodes(&covered, &replacements));
         stale.extend(self.ids_of_components_reading_values(&covered));
+        let layout_unchanged = !had_failures
+            && self.failures.layout_retries.is_empty()
+            && self.layout.len() == self.nodes.len()
+            && (replacements.iter())
+                .all(|(&index, tree)| subtree_has_same_layout(tree, 0, &self.nodes, index, true));
+        if layout_unchanged {
+            self.retained.forget_paintings_around(&stale);
+            for (index, mut tree) in replacements {
+                replace_subtree_in_place(&mut self.nodes, index, &mut tree, 0);
+            }
+            return Refresh::LayoutUnchanged;
+        }
         self.retained.remove(&stale);
         let mut nodes = Vec::with_capacity(self.nodes.len());
         append(&self.nodes, ROOT, &mut replacements, &mut nodes);
         self.replace_tree(nodes);
-        Refresh::Recomposed
+        Refresh::LayoutChanged
     }
 
     fn ids_of_changed_nodes(
@@ -116,4 +141,37 @@ pub(super) fn append(
         append(source, *child, replacements, target);
         target[result].children.push(appended);
     }
+}
+
+fn subtree_has_same_layout(
+    replacement: &[Node],
+    replacement_index: usize,
+    earlier: &[Node],
+    earlier_index: usize,
+    is_root: bool,
+) -> bool {
+    let (node, old) = (&replacement[replacement_index], &earlier[earlier_index]);
+    node.children.len() == old.children.len()
+        && node.has_same_layout(old, is_root)
+        && (node.children.iter().zip(&old.children)).all(|(&new_child, &old_child)| {
+            subtree_has_same_layout(replacement, new_child, earlier, old_child, false)
+        })
+}
+
+fn replace_subtree_in_place(
+    nodes: &mut [Node],
+    earlier_index: usize,
+    replacement: &mut [Node],
+    replacement_index: usize,
+) {
+    let new_children = std::mem::take(&mut replacement[replacement_index].children);
+    let old_children = std::mem::take(&mut nodes[earlier_index].children);
+    for (new_child, &old_child) in new_children.into_iter().zip(&old_children) {
+        replace_subtree_in_place(nodes, old_child, replacement, new_child);
+    }
+    std::mem::swap(
+        &mut nodes[earlier_index],
+        &mut replacement[replacement_index],
+    );
+    nodes[earlier_index].children = old_children;
 }
