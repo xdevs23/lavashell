@@ -71,8 +71,8 @@ impl BindGroupLayouts {
         };
         let source = entry(ShaderResource::SourceImage, fragment, UNFILTERED_TEXTURE);
         let slot_layout = |slot| match slot {
-            TextureSlot::Layer | TextureSlot::Destination => UNFILTERED_TEXTURE,
-            TextureSlot::Mask | TextureSlot::Image => FILTERED_TEXTURE,
+            TextureSlot::Destination => UNFILTERED_TEXTURE,
+            TextureSlot::Layer | TextureSlot::Mask | TextureSlot::Image => FILTERED_TEXTURE,
         };
         let textures: Vec<_> = (TextureSlot::ALL.into_iter())
             .map(|slot| entry(ShaderResource::Texture(slot), fragment, slot_layout(slot)))

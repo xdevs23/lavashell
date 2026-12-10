@@ -45,7 +45,7 @@ fn rotating_and_subpixel_scrolling_a_stroked_path_reuses_one_local_cache_entry()
         let transform = shift
             .concat(AffineTransform::rotation(angle)?)?
             .concat(scale)?;
-        let segments = cache.stroked_segments(&icon, stroke, transform)?;
+        let segments = cache.cached(&icon, Some(stroke), transform)?;
         assert!(!segments.is_empty());
         assert_eq!(cache.local.len(), 1);
         cache.forget_unused();
@@ -71,7 +71,7 @@ fn subpixel_scrolling_a_non_uniformly_scaled_path_reuses_one_local_cache_entry()
     for step in 0..8 {
         let shift = AffineTransform::translation(f64::from(step) * 0.17, f64::from(step) * 0.31)?;
         let transform = shift.concat(stretch)?;
-        let segments = cache.stroked_segments(&icon, stroke, transform)?;
+        let segments = cache.cached(&icon, Some(stroke), transform)?;
         assert!(!segments.is_empty());
         assert_eq!(cache.local.len(), 1);
         cache.forget_unused();
@@ -164,9 +164,10 @@ fn canonical_scale_preserves_on_grid_scales_and_rounds_off_grid_scales_upward()
     let rounded = canonical_scale(off_grid);
     assert!(rounded >= off_grid);
     assert!(rounded > 1.0);
-    let (_key, local_transform, to_device) = decompose_path_transform(AffineTransform::IDENTITY)?;
-    assert_eq!(local_transform, AffineTransform::IDENTITY);
-    assert_eq!(to_device, AffineTransform::IDENTITY);
+    let decomposed = decompose_path_transform(AffineTransform::IDENTITY)?;
+    assert_eq!(decomposed.local_transform, AffineTransform::IDENTITY);
+    assert_eq!(decomposed.to_device, AffineTransform::IDENTITY);
+    assert!(!decomposed.is_rotated_similarity);
     Ok(())
 }
 
@@ -178,7 +179,7 @@ fn a_static_frame_keeps_the_local_cache_entry_alive_for_subsequent_scrolling_or_
     let mut cache = PathCache::default();
     let initial = AffineTransform::translation(10.25, 20.5)?;
 
-    let first = cache.stroked_segments(&icon, stroke, initial)?;
+    let first = cache.cached(&icon, Some(stroke), initial)?;
     let initial_local = cache
         .local
         .values()
@@ -187,13 +188,13 @@ fn a_static_frame_keeps_the_local_cache_entry_alive_for_subsequent_scrolling_or_
         .ok_or(DrawError::GeometryOverflow)?;
     cache.forget_unused();
 
-    let second = cache.stroked_segments(&icon, stroke, initial)?;
+    let second = cache.cached(&icon, Some(stroke), initial)?;
     assert!(Arc::ptr_eq(&first, &second));
     cache.forget_unused();
     assert_eq!(cache.local.len(), 1);
 
     let scrolled = AffineTransform::translation(10.75, 24.25)?;
-    let third = cache.stroked_segments(&icon, stroke, scrolled)?;
+    let third = cache.cached(&icon, Some(stroke), scrolled)?;
     assert!(!third.is_empty());
     assert_eq!(cache.local.len(), 1);
     let reused_local = cache
@@ -203,5 +204,102 @@ fn a_static_frame_keeps_the_local_cache_entry_alive_for_subsequent_scrolling_or_
         .map(|cached| Arc::clone(&cached.segments))
         .ok_or(DrawError::GeometryOverflow)?;
     assert!(Arc::ptr_eq(&initial_local, &reused_local));
+    Ok(())
+}
+
+#[test]
+fn lowered_rotating_similarity_path_reuses_canonical_local_cache_and_static_materialization()
+-> Result<(), DrawError> {
+    let icon = curved_icon()?;
+    let stroke = round_stroke(2.0)?;
+    let mut cache = PathCache::default();
+    let mut shapes = ShapeArena::default();
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(240, 240, 240, 255));
+    let scale = AffineTransform::scale(2.0, 2.0)?;
+    let mut first_canonical = None;
+
+    for angle in [0.37, 1.2, 2.5] {
+        let transform = AffineTransform::translation(32.0, 28.0)?
+            .concat(AffineTransform::rotation(angle)?)?
+            .concat(scale)?;
+        let op = PrimitiveOp::lower(
+            &PrimitiveCommand::StrokePath {
+                path: Arc::clone(&icon),
+                stroke,
+                paint: paint.clone(),
+            },
+            LoweringScope {
+                transform,
+                ..LoweringScope::ROOT
+            },
+            &mut shapes,
+            &mut cache,
+        )?
+        .ok_or(DrawError::GeometryOverflow)?;
+        let PrimitiveShape::Path(path) = op.shape() else {
+            return Err(DrawError::GeometryOverflow);
+        };
+        let canonical = path.canonical_path().ok_or(DrawError::GeometryOverflow)?;
+        if let Some(previous) = &first_canonical {
+            assert!(Arc::ptr_eq(previous, canonical.shared_segments()));
+        } else {
+            first_canonical = Some(Arc::clone(canonical.shared_segments()));
+        }
+        assert_eq!(cache.local.len(), 1);
+        cache.forget_unused();
+        assert_eq!(cache.entries.len(), 1);
+    }
+
+    let static_transform = AffineTransform::translation(32.0, 28.0)?
+        .concat(AffineTransform::rotation(0.9)?)?
+        .concat(scale)?;
+    let lower_static =
+        |cache: &mut PathCache, shapes: &mut ShapeArena| -> Result<PathShape, DrawError> {
+            let op = PrimitiveOp::lower(
+                &PrimitiveCommand::StrokePath {
+                    path: Arc::clone(&icon),
+                    stroke,
+                    paint: paint.clone(),
+                },
+                LoweringScope {
+                    transform: static_transform,
+                    ..LoweringScope::ROOT
+                },
+                shapes,
+                cache,
+            )?
+            .ok_or(DrawError::GeometryOverflow)?;
+            let PrimitiveShape::Path(path) = op.shape() else {
+                return Err(DrawError::GeometryOverflow);
+            };
+            Ok(path.clone())
+        };
+    let first_static = lower_static(&mut cache, &mut shapes)?;
+    let first_materialized = Arc::clone(first_static.shared_segments());
+    cache.forget_unused();
+    let second_static = lower_static(&mut cache, &mut shapes)?;
+    assert_eq!(first_static, second_static);
+    assert!(Arc::ptr_eq(
+        &first_materialized,
+        second_static.shared_segments()
+    ));
+
+    let mut fresh_cache = PathCache::default();
+    let direct = fresh_cache.cached(&icon, Some(stroke), static_transform)?;
+    assert_eq!(first_static.segments(), direct.as_ref());
+    let exact_shape =
+        PathShape::of_segments(direct, FillRule::NonZero)?.ok_or(DrawError::GeometryOverflow)?;
+    assert_ne!(first_static, exact_shape);
+
+    cache.forget_unused();
+    cache.forget_unused();
+    assert!(cache.local.is_empty());
+    assert!(cache.entries.is_empty());
+    drop(first_canonical);
+    drop(first_materialized);
+    drop(first_static);
+    drop(second_static);
+    drop(fresh_cache);
+    assert_eq!(Arc::strong_count(&icon), 1);
     Ok(())
 }

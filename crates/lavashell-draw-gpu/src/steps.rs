@@ -344,7 +344,7 @@ impl BlurJob {
                 written: coarsest_need.clone(),
             },
         ];
-        let upsamples = (0..self.levels).rev().map(|level| BlurPass {
+        let upsamples = (1..self.levels).rev().map(|level| BlurPass {
             step: BlurStep::Upsample,
             size: sizes[level],
             written: needed[level].clone(),

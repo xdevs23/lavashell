@@ -6,8 +6,10 @@ use lavashell_draw::{
     AffineTransform, AtlasFormat, CornerRadii, DrawError, FillRule, FramePlanner, FrameSession,
     GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, InterpolationSpace,
     OutputColorSpace, Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRect,
-    RetainedLeaf, RoundedRect, UnitInterval, VectorPoint, WorkingColor,
+    PositiveScalar, RetainedLeaf, RoundedRect, Stroke, StrokeCap, StrokeJoin, UnitInterval,
+    VectorPoint, WorkingColor,
 };
+use lavashell_draw_shaders::records::InstanceRecord;
 use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{MenuGroup, Partition, ShaderGroup};
 use std::sync::Arc;
@@ -231,5 +233,57 @@ fn retained_leaf_with_cached_path_mask_reuploads_after_mask_page_eviction()
     assert_eq!(frame_groups(&packer), [MenuGroup::Rects.group()]);
     assert_eq!(packer.frame.mask_uploads.len(), 1);
     assert_eq!(packer.atlas.page_count(AtlasFormat::R16F), 1);
+    Ok(())
+}
+
+#[test]
+fn rotating_filled_and_stroked_paths_hit_cached_affine_mask_with_zero_reuploads()
+-> Result<(), GpuDrawError> {
+    let icon = icon_diamond(24.0)?;
+    let stroke = Stroke {
+        width: PositiveScalar::new(2.0)?,
+        join: StrokeJoin::Round,
+        cap: StrokeCap::Round,
+    };
+    let fill_paint = Paint::solid(WorkingColor::from_srgb_u8(220, 140, 60, 255));
+    let stroke_paint = Paint::solid(WorkingColor::from_srgb_u8(90, 210, 240, 255));
+    let mut packer = SurfacePacker::with_partition(256, Partition::specialized())?;
+    let mut session = FrameSession::default();
+    let extent = PixelExtent::new(256, 256)?;
+    let headroom = OutputColorSpace::SrgbRgba8.headroom();
+
+    for (frame_index, angle) in [0.37, 1.2, 2.5].into_iter().enumerate() {
+        let filled_at = AffineTransform::translation(64.0, 64.0)?
+            .concat(AffineTransform::rotation(angle)?)?
+            .concat(AffineTransform::translation(-12.0, -12.0)?)?;
+        let stroked_at = AffineTransform::translation(160.0, 64.0)?
+            .concat(AffineTransform::rotation(angle)?)?
+            .concat(AffineTransform::translation(-12.0, -12.0)?)?;
+        let mut draft = session.begin(extent);
+        draft.draw(|leaf| {
+            leaf.transformed(filled_at, |inside| {
+                inside.fill_path(Arc::clone(&icon), FillRule::NonZero, fill_paint.clone());
+            });
+            leaf.transformed(stroked_at, |inside| {
+                inside.stroke_path(Arc::clone(&icon), stroke, stroke_paint.clone());
+            });
+        });
+        let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
+        packer.pack_plan(&plan, &NoExternalImages, headroom, true)?;
+        assert_eq!(frame_groups(&packer), [MenuGroup::Rects.group()]);
+        let expected_uploads = if frame_index == 0 { 2 } else { 0 };
+        assert_eq!(packer.frame.mask_uploads.len(), expected_uploads);
+        let words = packer.frame.range.words.as_slice();
+        let instances = &packer.frame.range.instances;
+        assert_eq!(instances.len(), 2);
+        for InstanceRecord { shape, .. } in instances {
+            assert_eq!(shape[0], ShapeKind::Glyph.code());
+            assert_eq!(shape[3], MaskSampling::AffineBilinear.code());
+            let record_at = usize::try_from(shape[1])
+                .ok()
+                .ok_or(DrawError::GeometryOverflow)?;
+            assert!(record_at + 2 < words.len());
+        }
+    }
     Ok(())
 }

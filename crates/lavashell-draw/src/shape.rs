@@ -4,11 +4,12 @@ use crate::clip::ClipSide;
 use crate::geometry::{
     AffineTransform, EllipseRadii, NormalizedCornerRadii, PixelRect, RoundedRect,
 };
-use crate::path::{FillRule, FlatSegment};
-use std::sync::Arc;
 
+mod canonical;
 mod field;
 
+pub use canonical::PathShape;
+pub(crate) use canonical::{CanonicalPath, validated_transformed_bounds};
 pub(crate) use field::FieldResolution;
 pub use field::{ExactMemberArea, FieldShape, LoweredMember, ReachBox};
 
@@ -215,53 +216,6 @@ fn rect_with_area(
     (min_x < max_x && min_y < max_y)
         .then(|| PixelRect::from_edges(min_x, min_y, max_x, max_y))
         .transpose()
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct PathShape {
-    segments: Arc<[FlatSegment]>,
-    rule: FillRule,
-    bounds: PixelRect,
-}
-
-impl PathShape {
-    pub(crate) fn of_segments(
-        segments: Arc<[FlatSegment]>,
-        rule: FillRule,
-    ) -> Result<Option<Self>, DrawError> {
-        if segments.is_empty() {
-            return Ok(None);
-        }
-        let bounds = PixelRect::bounding(
-            (segments.iter())
-                .flat_map(|segment| [segment.start(), segment.end()].map(|[x, y]| (x, y))),
-        )?;
-        Ok(Some(Self {
-            segments,
-            rule,
-            bounds,
-        }))
-    }
-
-    #[must_use]
-    pub fn segments(&self) -> &[FlatSegment] {
-        &self.segments
-    }
-
-    #[must_use]
-    pub const fn shared_segments(&self) -> &Arc<[FlatSegment]> {
-        &self.segments
-    }
-
-    #[must_use]
-    pub const fn rule(&self) -> FillRule {
-        self.rule
-    }
-
-    #[must_use]
-    pub const fn bounds(&self) -> PixelRect {
-        self.bounds
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

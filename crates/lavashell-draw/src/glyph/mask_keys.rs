@@ -4,11 +4,11 @@ use super::{GlyphMask, GlyphMaskKey, GlyphMaskPixels};
 use crate::DrawError;
 use crate::color::nearest_f16_bits;
 use crate::coverage::PixelCoverage;
-use crate::geometry::{PixelExtent, pixel_at_or_above, pixel_at_or_below};
+use crate::geometry::{AffineTransform, PixelExtent, pixel_at_or_above, pixel_at_or_below};
 use crate::path::{FillRule, FlatSegment};
 use crate::scalar::whole_number_at_or_below;
 use crate::shadow::ShadowParameters;
-use crate::shape::PathShape;
+use crate::shape::{CanonicalPath, PathShape};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -29,13 +29,20 @@ pub struct PathMaskKey {
     rule: FillRule,
     segments: Arc<[FlatSegment]>,
     origin: [i32; 2],
+    extent: [u32; 2],
     content_hash: u64,
 }
 
 impl PathMaskKey {
-    fn new(rule: FillRule, segments: Arc<[FlatSegment]>, origin: [i32; 2]) -> Self {
+    fn new(
+        rule: FillRule,
+        segments: Arc<[FlatSegment]>,
+        origin: [i32; 2],
+        extent: [u32; 2],
+    ) -> Self {
         let mut hasher = DefaultHasher::new();
         rule.hash(&mut hasher);
+        extent.hash(&mut hasher);
         hasher.write_usize(segments.len());
         for bits in shifted_coordinate_bits(&segments, origin) {
             hasher.write_u64(bits);
@@ -44,6 +51,7 @@ impl PathMaskKey {
             rule,
             segments,
             origin,
+            extent,
             content_hash: hasher.finish(),
         }
     }
@@ -56,6 +64,7 @@ impl PathMaskKey {
 impl PartialEq for PathMaskKey {
     fn eq(&self, other: &Self) -> bool {
         self.rule == other.rule
+            && self.extent == other.extent
             && self.content_hash == other.content_hash
             && ((Arc::ptr_eq(&self.segments, &other.segments) && self.origin == other.origin)
                 || (self.segments.len() == other.segments.len()
@@ -71,15 +80,25 @@ impl Hash for PathMaskKey {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PathMaskMode {
+    Direct,
+    Affine { inverse_to_device: AffineTransform },
+}
+
 #[derive(Clone, Debug)]
 pub struct PathMaskSpec {
     key: PathMaskKey,
     extent: PixelExtent,
+    mode: PathMaskMode,
 }
 
 impl PathMaskSpec {
     #[must_use]
     pub fn of(path: &PathShape, max_side: u32) -> Option<Self> {
+        if let Some(canonical) = path.canonical_path() {
+            return Self::of_canonical(canonical, path.rule(), max_side);
+        }
         let bounds = path.bounds();
         let left = pixel_at_or_below(bounds.min_x()).ok()?;
         let top = pixel_at_or_below(bounds.min_y()).ok()?;
@@ -91,8 +110,50 @@ impl PathMaskSpec {
             return None;
         }
         let extent = PixelExtent::new(width, height).ok()?;
-        let key = PathMaskKey::new(path.rule(), Arc::clone(path.shared_segments()), [left, top]);
-        Some(Self { key, extent })
+        let key = PathMaskKey::new(
+            path.rule(),
+            Arc::clone(path.shared_segments()),
+            [left, top],
+            [width, height],
+        );
+        Some(Self {
+            key,
+            extent,
+            mode: PathMaskMode::Direct,
+        })
+    }
+
+    fn of_canonical(canonical: &CanonicalPath, rule: FillRule, max_side: u32) -> Option<Self> {
+        let bounds = canonical.bounds();
+        let left = pixel_at_or_below(bounds.min_x()).ok()?;
+        let top = pixel_at_or_below(bounds.min_y()).ok()?;
+        let right = pixel_at_or_above(bounds.max_x()).ok()?;
+        let bottom = pixel_at_or_above(bounds.max_y()).ok()?;
+        let unpadded_width = u32::try_from(i64::from(right) - i64::from(left)).ok()?;
+        let unpadded_height = u32::try_from(i64::from(bottom) - i64::from(top)).ok()?;
+        if unpadded_width == 0 || unpadded_height == 0 {
+            return None;
+        }
+        let width = unpadded_width.checked_add(2)?;
+        let height = unpadded_height.checked_add(2)?;
+        if width > max_side || height > max_side {
+            return None;
+        }
+        let padded_left = left.checked_sub(1)?;
+        let padded_top = top.checked_sub(1)?;
+        let extent = PixelExtent::new(width, height).ok()?;
+        let inverse_to_device = canonical.to_device().inverse().ok()?;
+        let key = PathMaskKey::new(
+            rule,
+            Arc::clone(canonical.shared_segments()),
+            [padded_left, padded_top],
+            [width, height],
+        );
+        Some(Self {
+            key,
+            extent,
+            mode: PathMaskMode::Affine { inverse_to_device },
+        })
     }
 
     #[must_use]
@@ -103,6 +164,11 @@ impl PathMaskSpec {
     #[must_use]
     pub const fn origin(&self) -> [i32; 2] {
         self.key.origin
+    }
+
+    #[must_use]
+    pub const fn mode(&self) -> PathMaskMode {
+        self.mode
     }
 
     pub fn rasterize(&self) -> Result<Option<GlyphMask>, DrawError> {

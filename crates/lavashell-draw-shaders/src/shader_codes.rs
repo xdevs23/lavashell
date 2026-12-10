@@ -39,6 +39,18 @@ enum_with_values! {
         SingleChannel,
         Rgba,
         Bilinear,
+        AffineBilinear,
+    }
+
+    const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum LayerUpsample {
+        None,
+        Decal,
+        Clamp,
     }
 
     const ALL;
@@ -257,6 +269,20 @@ impl ShaderCode for MaskSampling {
             Self::SingleChannel => 0,
             Self::Rgba => 1,
             Self::Bilinear => 2,
+            Self::AffineBilinear => 3,
+        }
+    }
+}
+
+impl ShaderCode for LayerUpsample {
+    const PREFIX: &'static str = "LAYER_UPSAMPLE";
+    const VALUES: &'static [Self] = &Self::ALL;
+
+    fn code(self) -> u32 {
+        match self {
+            Self::None => 0,
+            Self::Decal => 1,
+            Self::Clamp => 2,
         }
     }
 }

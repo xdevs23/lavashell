@@ -120,19 +120,26 @@ impl<Sampling: ExternalSamplingKey> PieceSource<Sampling> {
     fn shading(&self, group: ShaderGroup) -> Shading<Sampling> {
         match self {
             Self::Program(program) => Shading::Program(*program, ProgramBrushing::Covered),
-            Self::Brushed {
-                mask,
-                image: Some(ImageTexture::External { sampling, .. }),
-            } => {
-                let brushing = match mask {
-                    Some(_) => ExternalBrushing::GlyphImage,
-                    None => ExternalBrushing::Image,
-                };
-                Shading::External(brushing, *sampling)
-            }
-            Self::Brushed { mask, image } => {
-                Shading::Built(Brushing::sampling(mask.is_some(), image.is_some()), group)
-            }
+            Self::Brushed { mask, image } => match image {
+                Some(ImageTexture::External { sampling, .. }) => {
+                    let brushing = match mask {
+                        Some(_page) => ExternalBrushing::GlyphImage,
+                        None => ExternalBrushing::Image,
+                    };
+                    Shading::External(brushing, *sampling)
+                }
+                Some(ImageTexture::Atlas(_page)) => {
+                    let brushing = match mask {
+                        Some(_mask_page) => Brushing::GlyphRamp,
+                        None => Brushing::Ramp,
+                    };
+                    Shading::Built(brushing, group)
+                }
+                Some(ImageTexture::Uploaded(_image)) => {
+                    Shading::Built(Brushing::sampling(mask.is_some(), true), group)
+                }
+                None => Shading::Built(Brushing::sampling(mask.is_some(), false), group),
+            },
         }
     }
 

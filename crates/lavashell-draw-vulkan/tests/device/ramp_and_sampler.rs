@@ -1,79 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::glyphs::Line;
+use super::pack_support::{NoExternals, NoPrograms, TestAtlasHost, mask_staging};
 use super::{VulkanTestFailure, parity_with_reference, record, rect, rounded};
 use lavashell_draw::{
-    AffineTransform, AtlasFormat, DrawError, ExternalImageId, FillRule, FramePlanner,
-    FrameSceneRef, FrameSession, FramesInFlight, GlyphAtlas, GlyphAtlasHost, GlyphMaskKind,
-    GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, Group,
-    InterpolationSpace, LeafDraft, OutputColorSpace, Paint, PathCommand, PathContour, PathData,
-    PixelExtent, PositiveScalar, ProgramId, RoundedRect, RoundedShadow, ShadowInterior,
-    UnitInterval, VectorPoint, WorkingColor,
+    AffineTransform, DrawError, FillRule, FramePlanner, FrameSceneRef, FrameSession,
+    FramesInFlight, GlyphAtlas, GlyphMaskKind, GradientExtend, GradientKind, GradientSpec,
+    GradientStop, GradientStops, Group, InterpolationSpace, LeafDraft, OutputColorSpace, Paint,
+    PathCommand, PathContour, PathData, PixelExtent, PositiveScalar, RoundedRect, RoundedShadow,
+    ShadowInterior, UnitInterval, VectorPoint, WorkingColor,
 };
 use lavashell_draw_gpu::{
-    BoundExternalImages, FrameData, FrameShading, ImageTexture, InstanceSpace, MaskStaging,
-    PathTileCache, PieceRouting, ProgramSupport, RootInputs, RootStart, SampledExternal, Shading,
-    Step, SurfacePacking, TexelStaging,
+    FrameData, FrameShading, ImageTexture, InstanceSpace, PathTileCache, PieceRouting, RootInputs,
+    RootStart, Shading, Step, SurfacePacking,
 };
-use lavashell_draw_shaders::{DualSource, Partition, ShaderFeature};
+use lavashell_draw_shaders::{Brushing, DualSource, Partition, ShaderFeature};
 use lavashell_draw_vulkan::VulkanDrawError;
 use lavashell_enum_values::FlagSet;
 use lavashell_test_draw_gpu::StandInSampling;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 enum ExpectedRoute {
     Ramp,
     AnalyticalFallback,
-}
-
-struct TestAtlasHost;
-
-impl GlyphAtlasHost for TestAtlasHost {
-    fn largest_image_side(&self) -> u32 {
-        1024
-    }
-
-    fn frames_in_flight(&self) -> FramesInFlight {
-        FramesInFlight::default()
-    }
-
-    fn spare_memory_bytes(&self) -> Option<u64> {
-        None
-    }
-}
-
-struct NoPrograms;
-
-impl ProgramSupport for NoPrograms {
-    fn draws_program(&self, _program: ProgramId) -> bool {
-        false
-    }
-}
-
-struct NoExternals;
-
-impl BoundExternalImages for NoExternals {
-    type Sampling = StandInSampling;
-
-    fn sampled(&self, _image: &ExternalImageId) -> Option<SampledExternal<StandInSampling>> {
-        None
-    }
-}
-
-fn test_mask_staging() -> Result<MaskStaging, VulkanTestFailure> {
-    MaskStaging::new(|format| {
-        let texel_bytes = match format {
-            AtlasFormat::R8 => NonZeroUsize::MIN,
-            AtlasFormat::R16F => NonZeroUsize::MIN.saturating_add(1),
-            AtlasFormat::Rgba8 => NonZeroUsize::MIN.saturating_add(3),
-            AtlasFormat::Rgba16F => NonZeroUsize::MIN.saturating_add(7),
-        };
-        Ok(TexelStaging {
-            texel_bytes: texel_bytes.get(),
-            offset_alignment: texel_bytes,
-        })
-    })
 }
 
 fn assert_scene_route(
@@ -86,7 +35,7 @@ fn assert_scene_route(
     let mut atlas = GlyphAtlas::new(&TestAtlasHost);
     let mut space = InstanceSpace::new(());
     let mut path_tiles = PathTileCache::default();
-    let mut frame = FrameData::<StandInSampling>::new(test_mask_staging()?);
+    let mut frame = FrameData::<StandInSampling>::new(mask_staging()?);
     frame
         .pack(
             &plan,
@@ -123,6 +72,11 @@ fn assert_scene_route(
     let any_uses_ramp_atlas = runs
         .iter()
         .any(|run| matches!(run.image, Some(ImageTexture::Atlas(_))));
+    let all_use_ramp_brushing = runs.iter().all(|run| match run.shading {
+        Shading::Built(Brushing::Ramp, _) => run.mask.is_none(),
+        Shading::Built(Brushing::GlyphRamp, _) => run.mask.is_some(),
+        _ => false,
+    });
     match expected {
         ExpectedRoute::Ramp => {
             assert!(
@@ -132,6 +86,10 @@ fn assert_scene_route(
             assert!(
                 all_use_ramp_atlas,
                 "{label}: expected every run to sample ImageTexture::Atlas"
+            );
+            assert!(
+                all_use_ramp_brushing,
+                "{label}: expected every ramp run to use Brushing::Ramp or Brushing::GlyphRamp"
             );
         }
         ExpectedRoute::AnalyticalFallback => {

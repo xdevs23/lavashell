@@ -20,7 +20,9 @@ pub use atlas::{
     AtlasFormat, AtlasPlacement, AtlasSlot, GlyphAtlas, GlyphAtlasFull, GlyphAtlasHost,
 };
 pub use drawing::GlyphDrawing;
-pub use mask_keys::{AtlasMaskKey, PathMaskKey, PathMaskSpec, ShadowMaskKey, ShadowMaskPlan};
+pub use mask_keys::{
+    AtlasMaskKey, PathMaskKey, PathMaskMode, PathMaskSpec, ShadowMaskKey, ShadowMaskPlan,
+};
 pub use ramp_mask::{RAMP_SAMPLES, RampMaskKey, RampMaskSpec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

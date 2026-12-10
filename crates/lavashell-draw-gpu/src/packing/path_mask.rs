@@ -7,7 +7,11 @@ use super::outlines::{ClipRegion, PackedClip, PlacementClipShape, encloses};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
-use lavashell_draw::{PathMaskSpec, PathShape, PixelRect, Placement, PrimitiveOp, PrimitivePaint};
+use crate::word_space::narrow_to_f32;
+use lavashell_draw::{
+    PathMaskMode, PathMaskSpec, PathShape, PixelRect, Placement, PrimitiveOp, PrimitivePaint,
+};
+use lavashell_draw_shaders::records::AffineMaskRecord;
 use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
 
 const PATH_MASK_MAX_SIDE: u32 = 256;
@@ -82,13 +86,33 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             return Ok(Some(Vec::new()));
         }
         let template = self.instance_template(op, clip)?;
-        let [origin_x, origin_y] = spec.origin();
-        let shape = [
-            ShapeKind::Glyph.code(),
-            texel_offset(slot.left, origin_x)?,
-            texel_offset(slot.top, origin_y)?,
-            MaskSampling::SingleChannel.code(),
-        ];
+        let shape = match spec.mode() {
+            PathMaskMode::Direct => {
+                let [origin_x, origin_y] = spec.origin();
+                [
+                    ShapeKind::Glyph.code(),
+                    texel_offset(slot.left, origin_x)?,
+                    texel_offset(slot.top, origin_y)?,
+                    MaskSampling::SingleChannel.code(),
+                ]
+            }
+            PathMaskMode::Affine { inverse_to_device } => {
+                let [origin_x, origin_y] = spec.origin();
+                let [m0, m1, m2, m3, m4, m5] = inverse_to_device.matrix();
+                let record = AffineMaskRecord {
+                    tile: [slot.left, slot.top, slot.width, slot.height],
+                    map_x: narrow_to_f32([m0, m2, m4 - f64::from(origin_x) - 0.5, 0.0])?,
+                    map_y: narrow_to_f32([m1, m3, m5 - f64::from(origin_y) - 0.5, 0.0])?,
+                };
+                let at = self.range().words.push(&record)?;
+                [
+                    ShapeKind::Glyph.code(),
+                    at,
+                    0,
+                    MaskSampling::AffineBilinear.code(),
+                ]
+            }
+        };
         let piece = self.shape_piece(
             shape,
             template.record,

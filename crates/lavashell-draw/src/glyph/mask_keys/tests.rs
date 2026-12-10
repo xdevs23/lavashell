@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{PathMaskSpec, ShadowMaskPlan};
+use super::{PathMaskMode, PathMaskSpec, ShadowMaskPlan};
 use crate::color::WorkingColor;
 use crate::geometry::{AffineTransform, CornerRadii, CornerRadius, PixelRect, RoundedRect};
 use crate::path::{FillRule, FlatSegment};
 use crate::scalar::PositiveScalar;
 use crate::shadow::{RoundedShadow, ShadowInterior, ShadowParameters};
-use crate::shape::PathShape;
+use crate::shape::{CanonicalPath, PathShape, validated_transformed_bounds};
 use crate::{DrawError, GlyphMaskPixels};
 use half::f16;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 fn hash_of<T: Hash>(value: &T) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -46,6 +46,54 @@ fn path_mask_keys_match_across_integer_offsets_and_signed_zero() -> Result<(), D
     assert_eq!(positive_spec.key(), integer_spec.key());
     assert_eq!(hash_of(&positive_spec.key()), hash_of(&integer_spec.key()));
     assert_ne!(positive_spec.key(), fraction_spec.key());
+    Ok(())
+}
+
+#[test]
+fn canonical_rotated_path_masks_share_one_padded_zero_bordered_key_across_angles()
+-> Result<(), DrawError> {
+    let base = triangle_at(2.0, 3.0)?;
+    let segments = Arc::clone(base.shared_segments());
+    let bounds = base.bounds();
+    let specs: Vec<_> = [0.37, 1.2, 2.5]
+        .into_iter()
+        .map(|angle| {
+            let to_device = AffineTransform::translation(20.0 + angle, 15.0)?
+                .concat(AffineTransform::rotation(angle)?)?;
+            let transformed_bounds = validated_transformed_bounds(&segments, to_device)?
+                .ok_or(DrawError::GeometryOverflow)?;
+            let shape = PathShape::from_validated_canonical(
+                CanonicalPath::new(Arc::clone(&segments), bounds, to_device),
+                Arc::new(OnceLock::new()),
+                transformed_bounds,
+                FillRule::NonZero,
+            );
+            PathMaskSpec::of(&shape, 256).ok_or(DrawError::GeometryOverflow)
+        })
+        .collect::<Result<_, _>>()?;
+    for spec in &specs {
+        assert!(matches!(spec.mode(), PathMaskMode::Affine { .. }));
+        assert_eq!(spec.key(), specs[0].key());
+        assert_eq!(hash_of(&spec.key()), hash_of(&specs[0].key()));
+    }
+    let mask = specs[0].rasterize()?.ok_or(DrawError::GeometryOverflow)?;
+    let GlyphMaskPixels::R16F(texels) = mask.pixels() else {
+        return Err(DrawError::GeometryOverflow);
+    };
+    let width = usize::try_from(mask.extent().width())
+        .ok()
+        .ok_or(DrawError::GeometryOverflow)?;
+    let height = usize::try_from(mask.extent().height())
+        .ok()
+        .ok_or(DrawError::GeometryOverflow)?;
+    for x in 0..width {
+        assert_eq!(texels[x], 0);
+        assert_eq!(texels[(height - 1) * width + x], 0);
+    }
+    for y in 0..height {
+        assert_eq!(texels[y * width], 0);
+        assert_eq!(texels[y * width + (width - 1)], 0);
+    }
     Ok(())
 }
 

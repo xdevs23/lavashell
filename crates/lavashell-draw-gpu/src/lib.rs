@@ -38,7 +38,9 @@ pub use output_constants::{decode_constants, encode_constants};
 pub use packing::{
     FrameData, FrameShading, PathTileCache, PieceRouting, SurfacePacking, TimedSpan,
 };
-pub use pass_constants::{BlurSourceWindow, SampledWindow, draw_constants, signed_coordinate};
+pub use pass_constants::{
+    BlurSourceWindow, HalfScaleUpsample, SampledWindow, draw_constants, signed_coordinate,
+};
 pub use pixel_ranges::covering;
 pub use staged_bytes::{
     MaskStaging, SpaceWrite, StagedBytes, StagedTexels, TexelStaging, staged_byte_range,

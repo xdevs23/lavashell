@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::GpuDrawError;
-use crate::pass_constants::{BlurSourceWindow, SampledWindow, valid_bounds};
+use crate::pass_constants::{BlurSourceWindow, HalfScaleUpsample, SampledWindow, valid_bounds};
 use crate::pixel_ranges::{covering, covers_no_pixels};
 use crate::steps::{
     BlurJob, BlurPass, DrawRun, FadeBelow, GeometryRun, PassClear, PassStart, ProgramSight, Step,
@@ -140,6 +140,7 @@ fn window(valid: Option<&PixelRange>) -> Result<SampledWindow, GpuDrawError> {
     Ok(SampledWindow {
         offset: [0, 0],
         valid: valid_bounds(valid)?,
+        upsample: None,
     })
 }
 
@@ -470,6 +471,10 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
             window: SampledWindow {
                 offset: first.window.offset,
                 valid: window.window.valid,
+                upsample: (job.levels >= 1).then_some(HalfScaleUpsample {
+                    edge: job.edge,
+                    source_size: window.size,
+                }),
             },
         })
     }

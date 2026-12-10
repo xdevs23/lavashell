@@ -224,7 +224,7 @@ fn cached_path_mask_with_smooth_gradient_routes_to_rects_with_glyph_image_brushi
     assert_eq!(runs.len(), 1);
     assert_eq!(
         runs[0].shading,
-        Shading::Built(Brushing::GlyphImage, MenuGroup::Rects.group())
+        Shading::Built(Brushing::GlyphRamp, MenuGroup::Rects.group())
     );
     assert!(runs[0].mask.is_some());
     assert!(matches!(runs[0].image, Some(ImageTexture::Atlas(_))));

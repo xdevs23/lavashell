@@ -110,6 +110,10 @@ const SLICES: &[Slice] = &[
         included: always,
         source: include_str!("shaders/images.wgsl"),
     },
+    Slice {
+        included: always,
+        source: include_str!("shaders/ramp.wgsl"),
+    },
 ];
 
 const DISPATCHES: &[Dispatch] = &[

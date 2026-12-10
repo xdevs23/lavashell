@@ -104,6 +104,8 @@ fn only_a_shape_reading_no_destination_and_a_covering_program_sample_no_texture(
         built(Brushing::Glyph),
         built(Brushing::Image),
         built(Brushing::GlyphImage),
+        built(Brushing::Ramp),
+        built(Brushing::GlyphRamp),
         program(ProgramBrushing::Shape),
         program(ProgramBrushing::GlyphMask),
         external,

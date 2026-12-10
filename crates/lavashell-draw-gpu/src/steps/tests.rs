@@ -41,7 +41,15 @@ fn a_blur_without_levels_convolves_the_read_size_only() {
 }
 
 #[test]
-fn a_blur_downsamples_in_one_pass_per_level_and_upsamples_back_through_every_finer_size() {
+fn a_blur_downsamples_in_one_pass_per_level_and_upsamples_back_to_half_resolution() {
+    assert_eq!(
+        job(1).pass_sequence(),
+        [
+            full_pass(BlurStep::Downsample, [5, 4]),
+            full_pass(BlurStep::ConvolveRows, [5, 4]),
+            full_pass(BlurStep::ConvolveColumns, [5, 4]),
+        ]
+    );
     assert_eq!(
         job(2).pass_sequence(),
         [
@@ -50,7 +58,6 @@ fn a_blur_downsamples_in_one_pass_per_level_and_upsamples_back_through_every_fin
             full_pass(BlurStep::ConvolveRows, [3, 2]),
             full_pass(BlurStep::ConvolveColumns, [3, 2]),
             full_pass(BlurStep::Upsample, [5, 4]),
-            full_pass(BlurStep::Upsample, [10, 7]),
         ]
     );
 }
@@ -98,14 +105,6 @@ fn a_blur_clips_convolution_and_upsample_passes_to_written_grown_by_upsample_rea
                 written: PixelRange {
                     columns: 19..31,
                     rows: 19..31,
-                },
-            },
-            BlurPass {
-                step: BlurStep::Upsample,
-                size: [100, 100],
-                written: PixelRange {
-                    columns: 40..60,
-                    rows: 40..60,
                 },
             },
         ]

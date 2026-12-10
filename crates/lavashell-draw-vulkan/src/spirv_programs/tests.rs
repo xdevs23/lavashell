@@ -3,7 +3,8 @@ use super::*;
 use crate::external_layouts::EXTERNAL_PAIR;
 use lavashell_draw::BlendMode;
 use lavashell_draw_shaders::{
-    Coverage, DrawShaderError, DualSource, ExternalBrushing, ShaderTarget,
+    BlendRoute, Brushing, Coverage, DrawShaderError, DualSource, ExternalBrushing, MenuGroup,
+    ShaderTarget,
 };
 use lavashell_test_draw_programs::{ProgramsFailure, every_program};
 use lavashell_test_vulkan::{SpirvValError, UnreadableSpirv, validate_with_spirv_val};
@@ -107,6 +108,79 @@ fn every_external_fragment_entry_with_its_sampler_combined_passes_spirv_val()
                 source,
             },
         )?;
+    }
+    Ok(())
+}
+
+// https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html
+const SPIRV_HEADER_WORDS: usize = 5;
+const SPIRV_OP_KILL: u32 = 252;
+const SPIRV_OP_TERMINATE_INVOCATION: u32 = 4416;
+const SPIRV_OP_DEMOTE_TO_HELPER_INVOCATION: u32 = 5380;
+
+fn spirv_opcodes(words: &[u32]) -> Vec<u32> {
+    assert!(
+        words.len() > SPIRV_HEADER_WORDS,
+        "SPIR-V module shorter than header: {}",
+        words.len()
+    );
+    let mut opcodes = Vec::new();
+    let mut at = SPIRV_HEADER_WORDS;
+    while at < words.len() {
+        let header = words[at];
+        let [lo0, lo1, hi0, hi1] = header.to_le_bytes();
+        let opcode = u32::from(u16::from_le_bytes([lo0, lo1]));
+        let word_count = usize::from(u16::from_le_bytes([hi0, hi1]));
+        assert!(
+            word_count > 0 && at + word_count <= words.len(),
+            "malformed SPIR-V instruction at word {at}: word_count={word_count}, len={}",
+            words.len()
+        );
+        opcodes.push(opcode);
+        at += word_count;
+    }
+    assert_eq!(at, words.len());
+    assert_ne!(opcodes.len(), 0);
+    opcodes
+}
+
+#[test]
+fn src_over_fragment_entries_emit_no_discard_or_demote_instructions()
+-> Result<(), EntryPointWordsFailure> {
+    let route = BlendRoute::SingleSource(BlendMode::SrcOver);
+    for menu in [MenuGroup::Rects, MenuGroup::Full] {
+        let program = Program::parse_draw(menu.group(), ShaderTarget::VULKAN)?;
+        for brushing in Brushing::ALL {
+            let entry = brushing.fragment_entry(route);
+            let compiled = words(&program, ShaderStage::Fragment, entry)?;
+            let opcodes = spirv_opcodes(compiled.words());
+            assert!(
+                !opcodes.contains(&SPIRV_OP_KILL)
+                    && !opcodes.contains(&SPIRV_OP_TERMINATE_INVOCATION)
+                    && !opcodes.contains(&SPIRV_OP_DEMOTE_TO_HELPER_INVOCATION),
+                "{entry} in {menu:?} emitted a discard/demote opcode"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ramp_entries_omit_image_sampling_functions() -> Result<(), EntryPointWordsFailure> {
+    let program = Program::parse_draw(MenuGroup::Rects.group(), ShaderTarget::VULKAN)?;
+    for brushing in [Brushing::Ramp, Brushing::GlyphRamp] {
+        let entry = brushing.fragment_entry(BlendRoute::SingleSource(BlendMode::SrcOver));
+        let module = program.entry_point(entry)?;
+        let names: Vec<_> = module
+            .module()
+            .functions
+            .iter()
+            .filter_map(|(_handle, function)| function.name.as_deref())
+            .collect();
+        assert!(names.contains(&"ramp_source"), "{entry}: {names:?}");
+        assert!(!names.contains(&"image_mipmapped"), "{entry}: {names:?}");
+        assert!(!names.contains(&"image_bilinear"), "{entry}: {names:?}");
+        assert!(!names.contains(&"paint_position"), "{entry}: {names:?}");
     }
     Ok(())
 }

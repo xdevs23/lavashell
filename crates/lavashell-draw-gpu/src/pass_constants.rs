@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{CountedValue, GpuDrawError};
 use crate::steps::BlurJob;
-use lavashell_draw::{BlendMode, PixelExtent, PixelRange};
+use lavashell_draw::{BlendMode, BlurEdgeMode, PixelExtent, PixelRange};
 use lavashell_draw_shaders::records::{BlurConstants, DrawConstants};
-use lavashell_draw_shaders::shader_codes::ShaderCode;
+use lavashell_draw_shaders::shader_codes::{LayerUpsample, ShaderCode};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HalfScaleUpsample {
+    pub edge: BlurEdgeMode,
+    pub source_size: [u32; 2],
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SampledWindow {
     pub offset: [i32; 2],
     pub valid: [i32; 4],
+    pub upsample: Option<HalfScaleUpsample>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,18 +53,35 @@ pub fn draw_constants(
     let SampledWindow {
         offset,
         valid: [min_x, min_y, max_x, max_y],
+        upsample,
     } = layer.unwrap_or_default();
+    let (layer_upsample, layer_source_size) = match upsample {
+        None => (LayerUpsample::None, [0, 0]),
+        Some(HalfScaleUpsample { edge, source_size }) => {
+            let mode = match edge {
+                BlurEdgeMode::Decal => LayerUpsample::Decal,
+                BlurEdgeMode::Clamp => LayerUpsample::Clamp,
+            };
+            (
+                mode,
+                [
+                    signed_coordinate(source_size[0])?,
+                    signed_coordinate(source_size[1])?,
+                ],
+            )
+        }
+    };
     Ok(DrawConstants {
         viewport: [
             viewport_length(extent.width())?,
             viewport_length(extent.height())?,
         ],
         blend: mode.code(),
-        layer_offset_alignment: 0,
+        layer_upsample: layer_upsample.code(),
         layer_offset: offset,
         layer_valid_min: [min_x, min_y],
         layer_valid_max: [max_x, max_y],
-        alignment_padding: [0; 2],
+        layer_source_size,
     })
 }
 
@@ -87,6 +111,7 @@ impl BlurJob {
                     signed_coordinate(self.read.rows.start)?,
                 ],
                 valid,
+                upsample: None,
             },
             size: self.read_size(),
         })
@@ -99,6 +124,7 @@ impl BlurSourceWindow {
             window: SampledWindow {
                 offset: [0, 0],
                 valid: valid_bounds(Some(written))?,
+                upsample: None,
             },
             size,
         })

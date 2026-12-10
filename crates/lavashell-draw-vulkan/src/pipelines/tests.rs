@@ -62,7 +62,10 @@ fn designed_route(mode: BlendMode, per_channel: bool, dual_source: bool) -> Blen
 fn designed_draws(dual_source: bool) -> HashSet<PipelineKey> {
     (Brushing::ALL.into_iter())
         .flat_map(|brushing| {
-            let glyphs = matches!(brushing, Brushing::Glyph | Brushing::GlyphImage);
+            let glyphs = matches!(
+                brushing,
+                Brushing::Glyph | Brushing::GlyphImage | Brushing::GlyphRamp
+            );
             [false, glyphs].into_iter().flat_map(move |per_channel| {
                 (BlendMode::ALL.iter()).map(move |&mode| {
                     PipelineKey::Draw(
@@ -80,7 +83,10 @@ fn every_draw_the_device_routes(pipelines: &Pipelines) -> Vec<PipelineKey> {
     let dual_source = pipelines.shapes().dual_source;
     (Brushing::ALL.into_iter())
         .flat_map(|brushing| {
-            let glyphs = matches!(brushing, Brushing::Glyph | Brushing::GlyphImage);
+            let glyphs = matches!(
+                brushing,
+                Brushing::Glyph | Brushing::GlyphImage | Brushing::GlyphRamp
+            );
             let coverages: &[Coverage] = if glyphs {
                 &Coverage::ALL
             } else {

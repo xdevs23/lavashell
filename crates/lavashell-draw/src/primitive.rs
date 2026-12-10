@@ -12,10 +12,13 @@ use crate::program::PlacedProgramCall;
 use crate::scalar::UnitInterval;
 use crate::scene::PrimitiveCommand;
 use crate::shadow::ShadowParameters;
-use crate::shape::{ClipStack, FieldShape, PathShape, RoundedRectShape, ShapeArena, ShapeId};
+use crate::shape::{
+    CanonicalPath, ClipStack, FieldShape, PathShape, RoundedRectShape, ShapeArena, ShapeId,
+    validated_transformed_bounds,
+};
 use crate::stroke::{Stroke, StrokeKey};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PrimitiveShape {
@@ -134,16 +137,36 @@ struct LocalPathKey {
 }
 
 #[derive(Debug)]
+enum CachedSegments {
+    Exact(Arc<[FlatSegment]>),
+    Lazy {
+        canonical: CanonicalPath,
+        transformed_bounds: Option<PixelRect>,
+        materialized: Arc<OnceLock<Arc<[FlatSegment]>>>,
+    },
+}
+
+#[derive(Debug)]
 struct CachedPath {
     local_key: LocalPathKey,
-    segments: Arc<[FlatSegment]>,
+    segments: CachedSegments,
     used: bool,
 }
 
 #[derive(Debug)]
 struct CachedLocalPath {
     segments: Arc<[FlatSegment]>,
+    bounds: Option<PixelRect>,
     used: bool,
+}
+
+enum LoweredPath {
+    Exact(Arc<[FlatSegment]>),
+    Canonical {
+        canonical: CanonicalPath,
+        materialized: Arc<OnceLock<Arc<[FlatSegment]>>>,
+        bounds: PixelRect,
+    },
 }
 
 #[derive(Debug)]
@@ -161,15 +184,6 @@ impl PathCache {
         self.cached(path, None, transform)
     }
 
-    fn stroked_segments(
-        &mut self,
-        path: &Arc<PathData>,
-        stroke: Stroke,
-        transform: AffineTransform,
-    ) -> Result<Arc<[FlatSegment]>, DrawError> {
-        self.cached(path, Some(stroke), transform)
-    }
-
     fn pin_path(&mut self, addr: usize, path: &Arc<PathData>) {
         if let Some(pinned) = self.pinned.get_mut(&addr) {
             pinned.refs += 1;
@@ -182,6 +196,126 @@ impl PathCache {
                 },
             )]);
         }
+    }
+
+    fn lowered(
+        &mut self,
+        path: &Arc<PathData>,
+        stroke: Option<Stroke>,
+        transform: AffineTransform,
+    ) -> Result<Option<LoweredPath>, DrawError> {
+        let path_addr = Arc::as_ptr(path).addr();
+        let stroke_key = stroke.map(Stroke::key);
+        let key = PathKey {
+            path: path_addr,
+            transform: transform.matrix().map(f64::to_bits),
+            stroke: stroke_key,
+        };
+        if let Some(cached) = self.entries.get_mut(&key) {
+            cached.used = true;
+            if let Some(local) = self.local.get_mut(&cached.local_key) {
+                local.used = true;
+            }
+            return Ok(match &cached.segments {
+                CachedSegments::Exact(segments) => Some(LoweredPath::Exact(Arc::clone(segments))),
+                CachedSegments::Lazy {
+                    canonical,
+                    transformed_bounds,
+                    materialized,
+                } => transformed_bounds.map(|bounds| LoweredPath::Canonical {
+                    canonical: canonical.clone(),
+                    materialized: Arc::clone(materialized),
+                    bounds,
+                }),
+            });
+        }
+        let decomposed = decompose_path_transform(transform)?;
+        let local_key = LocalPathKey {
+            path: path_addr,
+            stroke: stroke_key,
+            transform: decomposed.local_key,
+        };
+        let (local_segments, local_bounds) =
+            self.local_segments(path, stroke, local_key, decomposed.local_transform)?;
+        if decomposed.is_rotated_similarity {
+            let Some(local_bounds) = local_bounds else {
+                return Ok(None);
+            };
+            let transformed_bounds =
+                validated_transformed_bounds(&local_segments, decomposed.to_device)?;
+            let canonical = CanonicalPath::new(local_segments, local_bounds, decomposed.to_device);
+            let materialized = Arc::new(OnceLock::new());
+            self.pin_path(path_addr, path);
+            self.entries.extend([(
+                key,
+                CachedPath {
+                    local_key,
+                    segments: CachedSegments::Lazy {
+                        canonical: canonical.clone(),
+                        transformed_bounds,
+                        materialized: Arc::clone(&materialized),
+                    },
+                    used: true,
+                },
+            )]);
+            return Ok(transformed_bounds.map(|bounds| LoweredPath::Canonical {
+                canonical,
+                materialized,
+                bounds,
+            }));
+        }
+        let segments: Arc<[FlatSegment]> = if decomposed.to_device == AffineTransform::IDENTITY {
+            local_segments
+        } else {
+            transform_segments(&local_segments, decomposed.to_device)?.into()
+        };
+        self.pin_path(path_addr, path);
+        self.entries.extend([(
+            key,
+            CachedPath {
+                local_key,
+                segments: CachedSegments::Exact(Arc::clone(&segments)),
+                used: true,
+            },
+        )]);
+        Ok(Some(LoweredPath::Exact(segments)))
+    }
+
+    fn local_segments(
+        &mut self,
+        path: &Arc<PathData>,
+        stroke: Option<Stroke>,
+        local_key: LocalPathKey,
+        local_transform: AffineTransform,
+    ) -> Result<(Arc<[FlatSegment]>, Option<PixelRect>), DrawError> {
+        if let Some(cached) = self.local.get_mut(&local_key) {
+            cached.used = true;
+            return Ok((Arc::clone(&cached.segments), cached.bounds));
+        }
+        let flattened: Arc<[FlatSegment]> = match stroke {
+            None => flatten_path(path, local_transform)?,
+            Some(stroke) => {
+                flatten_path(&stroke.outline_of(path, local_transform)?, local_transform)?
+            }
+        }
+        .into();
+        let bounds = if flattened.is_empty() {
+            None
+        } else {
+            Some(PixelRect::bounding((flattened.iter()).flat_map(
+                |segment| [segment.start(), segment.end()].map(|[x, y]| (x, y)),
+            ))?)
+        };
+        self.pin_path(local_key.path, path);
+        self.local.extend([(
+            local_key,
+            CachedLocalPath {
+                segments: Arc::clone(&flattened),
+                bounds,
+                used: true,
+            },
+        )]);
+        Ok((flattened, bounds))
     }
 
     fn cached(
@@ -202,47 +336,46 @@ impl PathCache {
             if let Some(local) = self.local.get_mut(&cached.local_key) {
                 local.used = true;
             }
-            return Ok(Arc::clone(&cached.segments));
+            return match &cached.segments {
+                CachedSegments::Exact(segments) => Ok(Arc::clone(segments)),
+                CachedSegments::Lazy {
+                    canonical,
+                    transformed_bounds,
+                    materialized,
+                } => {
+                    if let Some(segments) = materialized.get() {
+                        return Ok(Arc::clone(segments));
+                    }
+                    let segments: Arc<[FlatSegment]> = if transformed_bounds.is_some() {
+                        transform_segments(canonical.shared_segments(), canonical.to_device())?
+                            .into()
+                    } else {
+                        Arc::from([])
+                    };
+                    Ok(Arc::clone(materialized.get_or_init(|| segments)))
+                }
+            };
         }
-        let (local_transform_key, local_transform, to_device) =
-            decompose_path_transform(transform)?;
+        let decomposed = decompose_path_transform(transform)?;
         let local_key = LocalPathKey {
             path: path_addr,
             stroke: stroke_key,
-            transform: local_transform_key,
+            transform: decomposed.local_key,
         };
-        let local_segments = if let Some(cached) = self.local.get_mut(&local_key) {
-            cached.used = true;
-            Arc::clone(&cached.segments)
-        } else {
-            let flattened: Arc<[FlatSegment]> = match stroke {
-                None => flatten_path(path, local_transform)?,
-                Some(stroke) => {
-                    flatten_path(&stroke.outline_of(path, local_transform)?, local_transform)?
-                }
-            }
-            .into();
-            self.pin_path(path_addr, path);
-            self.local.extend([(
-                local_key,
-                CachedLocalPath {
-                    segments: Arc::clone(&flattened),
-                    used: true,
-                },
-            )]);
-            flattened
-        };
-        let segments: Arc<[FlatSegment]> = if to_device == AffineTransform::IDENTITY {
+        let local_segments = self
+            .local_segments(path, stroke, local_key, decomposed.local_transform)?
+            .0;
+        let segments: Arc<[FlatSegment]> = if decomposed.to_device == AffineTransform::IDENTITY {
             local_segments
         } else {
-            transform_segments(&local_segments, to_device)?.into()
+            transform_segments(&local_segments, decomposed.to_device)?.into()
         };
         self.pin_path(path_addr, path);
         self.entries.extend([(
             key,
             CachedPath {
                 local_key,
-                segments: Arc::clone(&segments),
+                segments: CachedSegments::Exact(Arc::clone(&segments)),
                 used: true,
             },
         )]);
@@ -277,28 +410,37 @@ impl PathCache {
     }
 }
 
+struct DecomposedPathTransform {
+    local_key: LocalTransformKey,
+    local_transform: AffineTransform,
+    to_device: AffineTransform,
+    is_rotated_similarity: bool,
+}
+
 fn decompose_path_transform(
     transform: AffineTransform,
-) -> Result<(LocalTransformKey, AffineTransform, AffineTransform), DrawError> {
+) -> Result<DecomposedPathTransform, DrawError> {
     if let Some(scale) = similarity_scale(transform) {
         let canonical = canonical_scale(scale);
         let local_transform = AffineTransform::scale(canonical, canonical)?;
         let to_device =
             transform.concat(AffineTransform::scale(1.0 / canonical, 1.0 / canonical)?)?;
-        return Ok((
-            LocalTransformKey::Uniform(canonical.to_bits()),
+        return Ok(DecomposedPathTransform {
+            local_key: LocalTransformKey::Uniform(canonical.to_bits()),
             local_transform,
             to_device,
-        ));
+            is_rotated_similarity: !transform.is_axis_aligned(),
+        });
     }
     let [m0, m1, m2, m3, m4, m5] = transform.matrix();
     let local_transform = AffineTransform::new([m0, m1, m2, m3, 0.0, 0.0])?;
     let to_device = AffineTransform::translation(m4, m5)?;
-    Ok((
-        LocalTransformKey::Linear([m0, m1, m2, m3].map(f64::to_bits)),
+    Ok(DecomposedPathTransform {
+        local_key: LocalTransformKey::Linear([m0, m1, m2, m3].map(f64::to_bits)),
         local_transform,
         to_device,
-    ))
+        is_rotated_similarity: false,
+    })
 }
 
 fn similarity_scale(transform: AffineTransform) -> Option<f64> {
@@ -407,14 +549,14 @@ impl PrimitiveOp {
                 })
             }
             PrimitiveCommand::FillPath { path, rule, paint } => {
-                LoweredShape::of_path(paths.segments(path, transform)?, *rule, paint)?
+                LoweredShape::of_path(paths.lowered(path, None, transform)?, *rule, paint)?
             }
             PrimitiveCommand::StrokePath {
                 path,
                 stroke,
                 paint,
             } => LoweredShape::of_path(
-                paths.stroked_segments(path, *stroke, transform)?,
+                paths.lowered(path, Some(*stroke), transform)?,
                 FillRule::NonZero,
                 paint,
             )?,
@@ -642,11 +784,27 @@ impl LoweredShape {
     }
 
     fn of_path(
-        segments: Arc<[FlatSegment]>,
+        lowered: Option<LoweredPath>,
         rule: FillRule,
         paint: &Paint,
     ) -> Result<Option<Self>, DrawError> {
-        Ok(PathShape::of_segments(segments, rule)?.map(|path| Self {
+        let Some(lowered) = lowered else {
+            return Ok(None);
+        };
+        let shape = match lowered {
+            LoweredPath::Exact(segments) => PathShape::of_segments(segments, rule)?,
+            LoweredPath::Canonical {
+                canonical,
+                materialized,
+                bounds,
+            } => Some(PathShape::from_validated_canonical(
+                canonical,
+                materialized,
+                bounds,
+                rule,
+            )),
+        };
+        Ok(shape.map(|path| Self {
             bounds: path.bounds(),
             shape: PrimitiveShape::Path(path),
             paint: PrimitivePaint::Brushed(paint.clone()),

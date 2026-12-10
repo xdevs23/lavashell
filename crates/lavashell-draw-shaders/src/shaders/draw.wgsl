@@ -10,10 +10,11 @@ struct Placement {
 struct DrawConstants {
     viewport: vec2<f32>,
     blend: u32,
+    layer_upsample: u32,
     layer_offset: vec2<i32>,
     layer_valid_min: vec2<i32>,
     layer_valid_max: vec2<i32>,
-    alignment_padding: vec2<u32>,
+    layer_source_size: vec2<i32>,
 };
 
 var<push_constant> constants: DrawConstants;
@@ -143,8 +144,46 @@ fn coverage_of(fragment: Fragment) -> f32 {
     return clamp(pixel_coverage(fragment), 0.0, 1.0);
 }
 
+fn layer_half_sample(at: vec2<i32>, edge: u32) -> vec4<f32> {
+    var texel = at;
+    if (edge == EDGE_DECAL) {
+        if (any(texel < vec2<i32>(0)) || any(texel >= constants.layer_source_size)) {
+            return vec4<f32>(0.0);
+        }
+    } else {
+        texel = clamp(texel, vec2<i32>(0), constants.layer_source_size - vec2<i32>(1));
+    }
+    if (any(texel < constants.layer_valid_min) || any(texel >= constants.layer_valid_max)) {
+        return vec4<f32>(0.0);
+    }
+    return textureLoad(layer_image, texel, 0);
+}
+
 fn layer_texel(pixel: vec2<i32>) -> vec4<f32> {
     let at = pixel - constants.layer_offset;
+    if (constants.layer_upsample != LAYER_UPSAMPLE_NONE) {
+        if (any(constants.layer_source_size <= vec2<i32>(0))
+            || any(constants.layer_valid_min >= constants.layer_valid_max))
+        {
+            return vec4<f32>(0.0);
+        }
+        let coord = (vec2<f32>(at) + vec2<f32>(0.5)) * 0.5;
+        let safe_min = vec2<f32>(max(vec2<i32>(0), constants.layer_valid_min)) + vec2<f32>(0.5);
+        let safe_max = vec2<f32>(min(constants.layer_source_size, constants.layer_valid_max))
+            - vec2<f32>(0.5);
+        if (all(coord >= safe_min) && all(coord <= safe_max)) {
+            let uv = coord / vec2<f32>(textureDimensions(layer_image));
+            return textureSampleLevel(layer_image, linear_sampler, uv, 0.0);
+        }
+        let edge = select(EDGE_DECAL, EDGE_CLAMP, constants.layer_upsample == LAYER_UPSAMPLE_CLAMP);
+        let first = (at - vec2<i32>(1)) >> vec2<u32>(1u);
+        let tx = select(1.0 - UPSAMPLE_NEAR_WEIGHT, UPSAMPLE_NEAR_WEIGHT, (at.x & 1) == 0);
+        let ty = select(1.0 - UPSAMPLE_NEAR_WEIGHT, UPSAMPLE_NEAR_WEIGHT, (at.y & 1) == 0);
+        return layer_half_sample(first, edge) * ((1.0 - tx) * (1.0 - ty))
+            + layer_half_sample(first + vec2<i32>(1, 0), edge) * (tx * (1.0 - ty))
+            + layer_half_sample(first + vec2<i32>(0, 1), edge) * ((1.0 - tx) * ty)
+            + layer_half_sample(first + vec2<i32>(1, 1), edge) * (tx * ty);
+    }
     if (all(at >= constants.layer_valid_min) && all(at < constants.layer_valid_max)) {
         return textureLoad(layer_image, at, 0);
     }
@@ -208,6 +247,15 @@ fn read_output(shaded: Shaded, pixel: vec2<i32>) -> vec4<f32> {
 }
 
 @fragment
+fn fs_shape_over(fragment: Fragment) -> @location(0) vec4<f32> {
+    let coverage = coverage_of(fragment);
+    if (coverage <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    return shape_source(fragment) * coverage;
+}
+
+@fragment
 fn fs_shape_single(fragment: Fragment) -> @location(0) vec4<f32> {
     let shaded = shade_shape(fragment);
     return shaded.source * shaded.coverage;
@@ -223,6 +271,19 @@ fn fs_shape_dual(fragment: Fragment) -> DualOutput {
 fn fs_shape_read(fragment: Fragment) -> @location(0) vec4<f32> {
     let shaded = shade_shape(fragment);
     return read_output(shaded, pixel_of(fragment));
+}
+
+@fragment
+fn fs_layer_over(fragment: Fragment) -> @location(0) vec4<f32> {
+    let shape_coverage = coverage_of(fragment);
+    let opacity = fragment.offset_opacity.z;
+    let starts_from_below = fragment.paint.w == GROUP_STARTS_FROM_BELOW;
+    let coverage = select(shape_coverage, shape_coverage * opacity, starts_from_below);
+    if (coverage <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let layer = layer_source(fragment, pixel_of(fragment));
+    return select(layer * opacity, layer, starts_from_below) * coverage;
 }
 
 @fragment

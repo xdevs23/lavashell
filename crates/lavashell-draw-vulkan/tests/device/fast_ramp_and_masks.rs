@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::pack_support::{NoExternals, NoPrograms, TestAtlasHost, mask_staging};
+use super::{
+    PARITY_SPACE, VulkanTestFailure, draw_planned, parity_with_reference, record, rect,
+    reference_frame, rounded, with_test_device,
+};
+use lavashell_draw::{
+    AffineTransform, BackdropBlur, BlurEdgeMode, DrawError, FillRule, FramePlanner, FrameSession,
+    FramesInFlight, GlyphAtlas, Group, Paint, PathCommand, PathContour, PathData, PixelExtent,
+    PositiveScalar, RoundedRect, Stroke, StrokeCap, StrokeJoin, UnitInterval, VectorPoint,
+    WorkingColor, WorkingImage,
+};
+use lavashell_draw_gpu::{
+    FrameData, FrameShading, InstanceSpace, PathTileCache, PieceRouting, RootInputs, RootStart,
+    Step, SurfacePacking,
+};
+use lavashell_draw_shaders::{DualSource, Partition};
+use lavashell_draw_vulkan::VulkanDrawError;
+use lavashell_test_draw_gpu::StandInSampling;
+use lavashell_test_draw_reference::ReferencePrecision;
+use std::sync::Arc;
+
+fn icon_path() -> Result<Arc<PathData>, DrawError> {
+    let p = |x: f64, y: f64| VectorPoint::new(x, y);
+    Ok(Arc::new(PathData::from_contours(vec![PathContour::new(
+        vec![
+            PathCommand::MoveTo(p(12.0, 2.0)?),
+            PathCommand::LineTo(p(22.0, 12.0)?),
+            PathCommand::LineTo(p(12.0, 22.0)?),
+            PathCommand::LineTo(p(2.0, 12.0)?),
+            PathCommand::Close,
+        ],
+    )])))
+}
+
+fn icon_stroke() -> Result<Stroke, DrawError> {
+    Ok(Stroke {
+        width: PositiveScalar::new(2.5)?,
+        join: StrokeJoin::Round,
+        cap: StrokeCap::Round,
+    })
+}
+
+fn assert_rotated_working_parity(
+    label: &str,
+    extent: PixelExtent,
+    actual: &WorkingImage,
+    expected: &WorkingImage,
+) {
+    let mut max_linear_diff = 0.0_f64;
+    let mut sum_linear_diff = 0.0_f64;
+    let mut drawn_mass = 0.0_f64;
+    let mut reference_mass = 0.0_f64;
+    let mut drawn_moment = [0.0_f64; 2];
+    let mut reference_moment = [0.0_f64; 2];
+    let background = actual.pixel(0, 0).channels();
+    for (x, y) in extent.pixels() {
+        let drawn = actual.pixel(x, y).channels();
+        let reference = expected.pixel(x, y).channels();
+        let diff = drawn
+            .into_iter()
+            .zip(reference)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f64, f64::max);
+        max_linear_diff = max_linear_diff.max(diff);
+        sum_linear_diff += diff;
+        let drawn_weight = (drawn[0] - background[0])
+            .abs()
+            .max((drawn[1] - background[1]).abs())
+            .max((drawn[2] - background[2]).abs());
+        let reference_weight = (reference[0] - background[0])
+            .abs()
+            .max((reference[1] - background[1]).abs())
+            .max((reference[2] - background[2]).abs());
+        drawn_mass += drawn_weight;
+        reference_mass += reference_weight;
+        let point = [f64::from(x), f64::from(y)];
+        drawn_moment[0] += point[0] * drawn_weight;
+        drawn_moment[1] += point[1] * drawn_weight;
+        reference_moment[0] += point[0] * reference_weight;
+        reference_moment[1] += point[1] * reference_weight;
+    }
+    let mean_linear_diff = sum_linear_diff / f64::from(extent.width() * extent.height());
+    let centroid_shift = [
+        (drawn_moment[0] / drawn_mass - reference_moment[0] / reference_mass).abs(),
+        (drawn_moment[1] / drawn_mass - reference_moment[1] / reference_mass).abs(),
+    ];
+    let mass_rel_diff = (drawn_mass - reference_mass).abs() / reference_mass;
+    assert!(
+        centroid_shift[0] < 0.05
+            && centroid_shift[1] < 0.05
+            && mass_rel_diff < 0.01
+            && mean_linear_diff < 0.003
+            && max_linear_diff < 0.25,
+        "{label}: max_linear={max_linear_diff:.4}, mean_linear={mean_linear_diff:.5}, \
+         centroid=({:.4}, {:.4}), mass_rel={mass_rel_diff:.5}",
+        centroid_shift[0],
+        centroid_shift[1],
+    );
+}
+
+#[test]
+fn rotated_and_reflected_paths_reuse_atlas_masks_and_match_reference()
+-> Result<(), VulkanTestFailure> {
+    let icon = icon_path()?;
+    let stroke = icon_stroke()?;
+    let fill_paint = Paint::solid(WorkingColor::from_srgb_u8(230, 130, 60, 255));
+    let stroke_paint = Paint::solid(WorkingColor::from_srgb_u8(80, 200, 240, 255));
+    let extent = PixelExtent::new(160, 96)?;
+    let partition = Partition::specialized();
+    let mut atlas = GlyphAtlas::new(&TestAtlasHost);
+    let mut space = InstanceSpace::new(());
+    let mut path_tiles = PathTileCache::default();
+    let mut frame = FrameData::<StandInSampling>::new(mask_staging()?);
+    let mut planner = FramePlanner::default();
+    let mut session = FrameSession::default();
+
+    let cases = [
+        ("unrotated", 0.0, [2.0, 2.0], 2),
+        ("rotated 0.37", 0.37, [2.0, 2.0], 2),
+        ("rotated 1.2", 1.2, [2.0, 2.0], 0),
+        ("rotated 2.5", 2.5, [2.0, 2.0], 0),
+        ("reflected 0.65", 0.65, [-2.0, 2.0], 0),
+    ];
+    for (index, (label, angle, [scale_x, scale_y], expected_uploads)) in
+        cases.into_iter().enumerate()
+    {
+        let filled_at = AffineTransform::translation(44.0, 48.0)?
+            .concat(AffineTransform::rotation(angle)?)?
+            .concat(AffineTransform::scale(scale_x, scale_y)?)?
+            .concat(AffineTransform::translation(-12.0, -12.0)?)?;
+        let stroked_at = AffineTransform::translation(116.0, 48.0)?
+            .concat(AffineTransform::rotation(angle)?)?
+            .concat(AffineTransform::scale(scale_x, scale_y)?)?
+            .concat(AffineTransform::translation(-12.0, -12.0)?)?;
+        let scene = record(&mut session, extent, |draft| {
+            draft.draw(|leaf| {
+                leaf.transformed(filled_at, |inside| {
+                    inside.fill_path(Arc::clone(&icon), FillRule::NonZero, fill_paint.clone());
+                });
+                leaf.transformed(stroked_at, |inside| {
+                    inside.stroke_path(Arc::clone(&icon), stroke, stroke_paint.clone());
+                });
+            });
+        });
+        let plan = planner.plan(scene)?;
+        frame
+            .pack(
+                &plan,
+                FrameShading {
+                    dual_source: DualSource::Supported,
+                    programs: &NoPrograms,
+                    routing: PieceRouting {
+                        partition: &partition,
+                        workload: None,
+                    },
+                },
+                RootInputs {
+                    external: &NoExternals,
+                    start: RootStart::Planned,
+                    output_headroom: PARITY_SPACE.headroom(),
+                },
+                SurfacePacking {
+                    atlas: &mut atlas,
+                    space: &mut space,
+                    path_tiles: &mut path_tiles,
+                },
+                FramesInFlight::default(),
+            )
+            .map_err(VulkanDrawError::from)?;
+        assert_eq!(
+            frame.mask_uploads.len(),
+            expected_uploads,
+            "{label}: unexpected atlas mask uploads"
+        );
+
+        let (executed, drawn) =
+            with_test_device(|device| draw_planned(device, scene, PARITY_SPACE))?;
+        assert_eq!(executed.metrics().primitive_count, 2);
+        if index == 0 {
+            parity_with_reference(scene)?.assert_within_bounds(label);
+        } else {
+            let reference = reference_frame(ReferencePrecision::ExactF64, scene, PARITY_SPACE)?;
+            assert_rotated_working_parity(label, extent, &drawn.working, &reference.working);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn folded_half_scale_upsample_blurs_emit_fewer_passes_and_match_reference()
+-> Result<(), VulkanTestFailure> {
+    let extent = PixelExtent::new(160, 128)?;
+    let clamp_frost = BackdropBlur {
+        region: rounded([8.0, 8.0, 72.0, 64.0], 10.0)?,
+        sigma: PositiveScalar::new(6.0)?,
+        edge_mode: BlurEdgeMode::Clamp,
+        tint: Some(WorkingColor::from_srgb_u8(255, 255, 255, 48)),
+    };
+    let decal_frost = BackdropBlur {
+        region: rounded([84.0, 8.0, 152.0, 64.0], 8.0)?,
+        sigma: PositiveScalar::new(6.0)?,
+        edge_mode: BlurEdgeMode::Decal,
+        tint: None,
+    };
+    let blurred_group = Group {
+        blur: Some(PositiveScalar::new(5.0)?),
+        ..Group::with_opacity(UnitInterval::ONE)
+    };
+    let left_panel = RoundedRect::sharp(rect(0.0, 0.0, 80.0, 128.0)?);
+    let right_panel = RoundedRect::sharp(rect(80.0, 0.0, 160.0, 128.0)?);
+    let glow_bar = rounded([24.0, 76.0, 136.0, 118.0], 8.0)?;
+    let mut session = FrameSession::default();
+    let scene = record(&mut session, extent, |draft| {
+        draft.draw(|leaf| {
+            leaf.fill_rounded_rect(
+                left_panel,
+                Paint::solid(WorkingColor::from_srgb_u8(220, 70, 50, 255)),
+            );
+            leaf.fill_rounded_rect(
+                right_panel,
+                Paint::solid(WorkingColor::from_srgb_u8(45, 130, 220, 255)),
+            );
+            leaf.backdrop_blur(clamp_frost);
+            leaf.backdrop_blur(decal_frost);
+            leaf.grouped(blurred_group, |group| {
+                group.fill_rounded_rect(
+                    glow_bar,
+                    Paint::solid(WorkingColor::from_srgb_u8(240, 210, 60, 220)),
+                );
+            });
+        });
+    });
+
+    let plan = FramePlanner::default().plan(scene)?;
+    let partition = Partition::specialized();
+    let mut atlas = GlyphAtlas::new(&TestAtlasHost);
+    let mut space = InstanceSpace::new(());
+    let mut path_tiles = PathTileCache::default();
+    let mut frame = FrameData::<StandInSampling>::new(mask_staging()?);
+    frame
+        .pack(
+            &plan,
+            FrameShading {
+                dual_source: DualSource::Supported,
+                programs: &NoPrograms,
+                routing: PieceRouting {
+                    partition: &partition,
+                    workload: None,
+                },
+            },
+            RootInputs {
+                external: &NoExternals,
+                start: RootStart::Planned,
+                output_headroom: PARITY_SPACE.headroom(),
+            },
+            SurfacePacking {
+                atlas: &mut atlas,
+                space: &mut space,
+                path_tiles: &mut path_tiles,
+            },
+            FramesInFlight::default(),
+        )
+        .map_err(VulkanDrawError::from)?;
+
+    let blurs: Vec<_> = frame.steps.iter().flat_map(Step::blurs).collect();
+    assert_eq!(blurs.len(), 3);
+    for job in blurs {
+        assert!(job.levels >= 1, "expected multi-level blur job");
+        assert_eq!(
+            job.pass_sequence().len(),
+            2 * job.levels + 1,
+            "expected folded final upsample to drop 1 pass"
+        );
+    }
+
+    parity_with_reference(scene)?.assert_within_bounds("folded half-scale backdrop and group blur");
+    Ok(())
+}

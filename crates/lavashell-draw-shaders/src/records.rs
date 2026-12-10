@@ -30,11 +30,11 @@ pub struct PlacementRecord {
 pub struct DrawConstants {
     pub viewport: [f32; 2],
     pub blend: u32,
-    pub layer_offset_alignment: u32,
+    pub layer_upsample: u32,
     pub layer_offset: [i32; 2],
     pub layer_valid_min: [i32; 2],
     pub layer_valid_max: [i32; 2],
-    pub alignment_padding: [u32; 2],
+    pub layer_source_size: [i32; 2],
 }
 
 #[repr(C)]
@@ -114,6 +114,14 @@ pub struct ShadowRecord {
 pub struct BilinearMaskRecord {
     pub tile: [u32; 4],
     pub mapping: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct AffineMaskRecord {
+    pub tile: [u32; 4],
+    pub map_x: [f32; 4],
+    pub map_y: [f32; 4],
 }
 
 #[repr(C)]

@@ -172,6 +172,10 @@ impl FlatSegment {
         Ok(Self { start, end })
     }
 
+    pub(crate) const fn from_finite(start: [f64; 2], end: [f64; 2]) -> Self {
+        Self { start, end }
+    }
+
     #[must_use]
     pub const fn between(start: VectorPoint, end: VectorPoint) -> Self {
         Self {
