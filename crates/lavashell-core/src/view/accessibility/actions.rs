@@ -8,7 +8,6 @@ use crate::text_edit::TextEdit;
 use crate::ui::{FieldContent, NodeKind};
 use crate::units::Dp;
 use crate::view::View;
-use crate::view::component::index_of;
 use crate::view::focus::FocusSource;
 use crate::view::scroll::ScrollStyle;
 
@@ -53,7 +52,10 @@ impl View {
         if !request.action.is_finite() {
             return Err(IgnoredBecause::NotFinite);
         }
-        let index = index_of(&self.nodes, request.target).ok_or(IgnoredBecause::StaleTarget)?;
+        let index = self
+            .tree_index
+            .index_of(request.target)
+            .ok_or(IgnoredBecause::StaleTarget)?;
         if let AccessibilityAction::RevealCollectionItem { row, column } = request.action {
             let collection = semantic.collection.ok_or(IgnoredBecause::NoCollection)?;
             if !reveals_in_bounds(collection, row, column) {
@@ -194,8 +196,8 @@ impl View {
         let mut current = index;
         while let Some((parent, axis)) = self.scroll_ancestor(current) {
             let viewport = self
-                .accessibility
-                .geometry
+                .painting
+                .scroll_geometry
                 .get(&self.nodes[parent].id)
                 .map_or_else(Rect::default, |geometry| {
                     geometry.shown_content(&self.routing.moving)

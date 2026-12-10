@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::component::{Refresh, index_of};
+use super::component::Refresh;
 use super::frame_error::{FrameError, NodeName};
 use super::frame_result::Failures;
 use super::paint::PaintOutput;
@@ -16,7 +16,6 @@ use crate::ui::{Action, NodeId, Ui, ViewHandles};
 use crate::view::layout::{Layout, Visibility};
 use crate::view::moving::Moving;
 use lavashell_enum_values::FlagSet;
-use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlotUpdate {
@@ -129,7 +128,7 @@ impl View {
         let focus = self.routing.focus.node();
         if focus != incoming_focus {
             let affects = |node: Option<NodeId>| {
-                node.and_then(|id| index_of(&self.nodes, id))
+                node.and_then(|id| self.tree_index.index_of(id))
                     .is_some_and(|index| self.focus_affects_paint(index))
             };
             self.redraw |= affects(incoming_focus) || affects(focus);
@@ -138,7 +137,7 @@ impl View {
         if self.redraw {
             return Ok(SlotUpdate::NeedsCompose);
         }
-        if self.accessibility.text_geometry {
+        if self.accessibility.active && self.accessibility.text_geometry {
             self.build_accessibility_tree();
         }
         self.painting
@@ -198,11 +197,12 @@ impl View {
             let painted_focus = self.routing.focus.node();
             self.routing.shortcuts = self.shown_shortcuts();
             self.painting.canvas = output::Canvas::default();
-            self.painting.hovered_within = self.hovered_within_nodes();
+            self.refresh_hovered_within();
             self.routing.painted_hits.clear();
             self.routing.moving = Moving::default();
             self.followers.clear();
             self.accessibility.geometry.clear();
+            self.painting.scroll_geometry.clear();
             self.painting.shared.clear();
             self.painting.holds_leaving_shared = false;
             self.painting.computed_shared.clear();
@@ -240,7 +240,9 @@ impl View {
         self.refresh_text_session();
         self.paint_tooltip(text);
         self.redraw = self.routing.focus.node() != painted_focus;
-        self.build_accessibility_tree();
+        if self.accessibility.active {
+            self.build_accessibility_tree();
+        }
         let items = std::mem::take(&mut self.painting.canvas).finish();
         let slots = self.followers.slots();
         let presented = &self.painting.presented;
@@ -276,8 +278,9 @@ impl View {
         }
         let scoped_layout_changed =
             !recompose && self.refresh_components() == Refresh::LayoutChanged;
-        let scoped_layout = self.nodes.iter().any(|n| {
-            n.component
+        let scoped_layout = self.tree_index.components().iter().any(|&index| {
+            self.nodes[index]
+                .component
                 .as_ref()
                 .is_some_and(|c| c.scope.dirty().contains(Phase::Layout))
         });
@@ -316,7 +319,8 @@ impl View {
         if self.root_composes() {
             return Some(ROOT);
         }
-        self.nodes.iter().position(|node| {
+        self.tree_index.components().iter().copied().find(|&index| {
+            let node = &self.nodes[index];
             (node.component.as_ref())
                 .is_some_and(|component| component.scope.dirty().contains(Phase::Composition))
                 && !self.failures.failed_in_frame(node.id)
@@ -353,15 +357,29 @@ impl View {
     }
 
     fn shown_shortcuts(&self) -> Vec<(Shortcut, Action)> {
-        let hidden: BTreeSet<NodeId> = (self.nodes.iter().zip(&self.layout))
-            .filter(|(_, layout)| layout.visibility == Visibility::Hidden)
-            .map(|(node, _)| node.id)
-            .collect();
-        let components = (self.nodes.iter()).filter_map(|node| node.component.as_ref());
-        let composed = components.flat_map(|component| component.shortcuts.borrow().clone());
+        let has_component_shortcuts = self.tree_index.components().iter().any(|&index| {
+            self.nodes[index]
+                .component
+                .as_ref()
+                .is_some_and(|component| !component.shortcuts.borrow().is_empty())
+        });
+        if self.routing.root_shortcuts.is_empty() && !has_component_shortcuts {
+            return Vec::new();
+        }
+        let is_hidden = |node: NodeId| {
+            self.tree_index
+                .index_of(node)
+                .is_some_and(|index| self.layout[index].visibility == Visibility::Hidden)
+        };
+        let composed = self
+            .tree_index
+            .components()
+            .iter()
+            .filter_map(|&index| self.nodes[index].component.as_ref())
+            .flat_map(|component| component.shortcuts.borrow().clone());
         (self.routing.root_shortcuts.iter().cloned())
             .chain(composed)
-            .filter(|shortcut| !hidden.contains(&shortcut.node))
+            .filter(|shortcut| !is_hidden(shortcut.node))
             .map(|shortcut| (shortcut.shortcut, shortcut.action))
             .collect()
     }

@@ -52,6 +52,9 @@ impl ModalFocusReturns {
 
 impl View {
     pub(super) fn follow_modal_focus(&mut self, incoming_focus: Option<NodeId>) {
+        if self.tree_index.modals().is_empty() && self.routing.modal_focus.opened.is_empty() {
+            return;
+        }
         let shown = self.shown_modals();
         let routing = &mut self.routing;
         let topmost = routing.modal_root;

@@ -37,6 +37,9 @@ impl View {
 
     pub(super) fn paint_flights_around(&mut self, around: usize, inner: Transform) {
         let flights = self.crossings.take_flights_around(around);
+        if flights.is_empty() {
+            return;
+        }
         let flown = match self.flown_rects(&flights) {
             Ok(flown) => flown,
             Err(error) => {
@@ -55,8 +58,10 @@ impl View {
             }
             self.layout[from].rect = rect;
             self.layout[from].painted_group = self.routing.moving.current_follower;
+            self.layout[from].shown_bounds = None;
             self.layout[to].rect = rect;
             self.layout[to].painted_group = self.routing.moving.current_follower;
+            self.layout[to].shown_bounds = None;
         }
     }
 }

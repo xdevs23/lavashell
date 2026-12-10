@@ -52,12 +52,14 @@ impl SurfaceRecords {
         let request = match event {
             AccessibilityEvent::Deactivate(_) => {
                 record.accessibility.deactivate();
+                record.view.set_accessibility_active(false);
                 record.view.set_accessibility_text_geometry(false);
                 hosted.set_accessibility_active_in(surface, false);
                 return AccessibilityOutcome::default();
             }
             AccessibilityEvent::Activate(_) => {
                 record.accessibility.activate();
+                record.view.set_accessibility_active(true);
                 record.view.set_accessibility_text_geometry(true);
                 hosted.set_accessibility_active_in(surface, true);
                 None
@@ -68,7 +70,10 @@ impl SurfaceRecords {
             return AccessibilityOutcome::default();
         }
         let mut failures = Vec::new();
-        if record.view.needs_visual_frame() || record.view.accessibility().nodes.is_empty() {
+        if record.view.needs_visual_frame()
+            || record.view.accessibility().nodes.is_empty()
+            || hosted.needs_accessible_frame(&record.view)
+        {
             failures.extend(record.show(&mut show));
         } else if record.view.needs_accessibility_update() {
             record.view.update_accessibility();

@@ -39,7 +39,7 @@ pub(super) struct GroupSlots {
     pub opacity: Slot<f64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum GroupId {
     Component(NodeId),
     Presence(NodeId),

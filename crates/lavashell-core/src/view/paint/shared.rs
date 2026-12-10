@@ -7,7 +7,6 @@ use crate::reactive::Phase;
 use crate::scene::Transform;
 use crate::ui::{ModifierElement, NodeId};
 use crate::view::View;
-use crate::view::component::index_of;
 use crate::view::moving::{Moving, MovingGroup};
 use crate::view::output::{GroupId, GroupSlots};
 use crate::view::transition::AnimatedVisual;
@@ -125,6 +124,21 @@ impl Reprojected {
         }
     }
 
+    pub fn simple(moving: Moving, moved: Transform, moved_at_rest: Transform) -> Self {
+        Self {
+            moving,
+            shared: Vec::new(),
+            presented: Vec::new(),
+            moved,
+            moved_at_rest,
+            frames: Vec::new(),
+        }
+    }
+
+    pub fn has_frames(&self) -> bool {
+        !self.frames.is_empty()
+    }
+
     pub fn inside(&self, view: &View, node: NodeId) -> Transform {
         self.nearest(view, node, 0)
             .map_or(self.moved, |frame| frame.inside)
@@ -144,7 +158,7 @@ impl Reprojected {
         if self.frames.is_empty() {
             return None;
         }
-        let index = index_of(&view.nodes, node)?;
+        let index = view.tree_index.index_of(node)?;
         (view.parents.ancestry(index).skip(skipped)).find_map(|ancestor| {
             let id = view.nodes[ancestor].id;
             self.frames.iter().find(|frame| frame.node == id)
@@ -262,8 +276,8 @@ impl View {
         computed: &mut Vec<ComputedVisual>,
     ) -> bool {
         let (Some(index), Some(composed_parent)) = (
-            index_of(&self.nodes, record.node),
-            index_of(&self.nodes, record.composed_parent),
+            self.tree_index.index_of(record.node),
+            self.tree_index.index_of(record.composed_parent),
         ) else {
             return false;
         };

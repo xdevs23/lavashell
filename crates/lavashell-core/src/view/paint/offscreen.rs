@@ -10,7 +10,8 @@ use crate::scene::Transform;
 use crate::scroll::ScrollState;
 use crate::ui::{FieldContent, Identity, ModifierElement, NodeKind};
 use crate::units::Dp;
-use crate::view::layout::{Layout, shown_children};
+use crate::view::layout::{Layout, ShownBounds, shown_children};
+use crate::view::scroll::ScrollGeometry;
 use crate::view::{HitClip, View, accessibility};
 use lavashell_enum_values::FlagSet;
 
@@ -101,7 +102,14 @@ impl View {
             return None;
         }
         let mut placed = Vec::new();
-        match self.reach(index, pos, origin, SubtreeClip::Unclipped, &mut placed) {
+        match self.reach(
+            index,
+            pos,
+            origin,
+            SubtreeClip::Unclipped,
+            culling,
+            &mut placed,
+        ) {
             Reach::Spans(extent) if culling.culls(extent) => Some(Offscreen(placed)),
             Reach::Spans(_) | Reach::Paints => None,
         }
@@ -113,6 +121,7 @@ impl View {
         transform: Transform,
         clips: &[HitClip],
     ) {
+        let track_accessibility = self.accessibility.active;
         for Placed {
             index,
             rect,
@@ -121,30 +130,49 @@ impl View {
         } in offscreen.0
         {
             let bounds = transform.rect(rect);
+            let group = self.routing.moving.current;
             self.layout[index].rect = bounds;
             self.layout[index].painted_group = self.routing.moving.current_follower;
-            let group = self.routing.moving.current;
-            let defer_clips = self
-                .routing
-                .moving
-                .defers_clips(group, self.accessibility.text_geometry);
-            let mut geometry = accessibility::SemanticGeometry::new(
-                bounds,
-                transform.rect(content),
-                transform.scale,
-                clips,
+            self.layout[index].shown_bounds = Some(ShownBounds {
+                rect: bounds,
                 group,
-                defer_clips,
-            );
-            match clip {
-                SubtreeClip::Unclipped => {}
-                SubtreeClip::Clipped(Some(clip)) => {
-                    geometry = geometry.clip_in_group(transform.rect(clip));
+            });
+            let transformed_content = transform.rect(content);
+            if self.nodes[index].scroll_axis().is_some() {
+                let scroll_geometry = ScrollGeometry {
+                    content: transformed_content,
+                    scale: transform.scale,
+                    group,
+                };
+                let _geometry_of_the_previous_frame = self
+                    .painting
+                    .scroll_geometry
+                    .insert(self.nodes[index].id, scroll_geometry);
+            }
+            if track_accessibility {
+                let defer_clips = self
+                    .routing
+                    .moving
+                    .defers_clips(group, self.accessibility.text_geometry);
+                let mut geometry = accessibility::SemanticGeometry::new(
+                    bounds,
+                    transformed_content,
+                    transform.scale,
+                    clips,
+                    group,
+                    defer_clips,
+                );
+                match clip {
+                    SubtreeClip::Unclipped => {}
+                    SubtreeClip::Clipped(Some(clip)) => {
+                        geometry = geometry.clip_in_group(transform.rect(clip));
+                    }
+                    SubtreeClip::Clipped(None) => geometry = geometry.clipped_out(),
                 }
-                SubtreeClip::Clipped(None) => geometry = geometry.clipped_out(),
+                let id = self.nodes[index].id;
+                self.accessibility.geometry.extend([(id, geometry)]);
             }
             let node = &self.nodes[index];
-            self.accessibility.geometry.extend([(node.id, geometry)]);
             if let Some(component) = &node.component
                 && component.scope.dirty().contains(Phase::Paint)
             {
@@ -161,6 +189,7 @@ impl View {
         pos: Point,
         origin: Point,
         ancestor_clip: SubtreeClip,
+        culling: Culling,
         placed: &mut Vec<Placed>,
     ) -> Reach {
         let (Some(moved), Some(shift)) = (self.resting_offset(index), self.resting_shift(index))
@@ -207,7 +236,7 @@ impl View {
         if ancestor_clip.is_clipped() {
             return self.reach_inside_clip(&geometry, placed);
         }
-        self.reach_unclipped(&geometry, rotated, own_clips, scroll_clip, placed)
+        self.reach_unclipped(&geometry, rotated, own_clips, scroll_clip, culling, placed)
     }
 
     fn reach_inside_clip(&self, geometry: &NodeGeometry, placed: &mut Vec<Placed>) -> Reach {
@@ -228,6 +257,7 @@ impl View {
         rotated: bool,
         own_clips: Option<NodeClips>,
         scroll_clip: Option<Rect>,
+        culling: Culling,
         placed: &mut Vec<Placed>,
     ) -> Reach {
         let index = geometry.index;
@@ -243,16 +273,20 @@ impl View {
             let before = &self.nodes[index].modifier[..clips.first_step];
             let overflow = modifier_overflow(before, interaction, step);
             let content_overflow = content_overflow(before, step);
-            placed.push(geometry.placed());
-            if !self.place_clipped_children(index, geometry.inner, geometry.node_clip, placed) {
-                return Reach::Paints;
-            }
             let base = geometry.rect.outset(overflow);
             let extent = match clips.clipped {
                 Some(clip) if clip.width > Dp::ZERO && clip.height > Dp::ZERO => base.union(clip),
                 _ => base,
-            };
-            return Reach::Spans(extent.outset(content_overflow));
+            }
+            .outset(content_overflow);
+            if !culling.culls(extent) {
+                return Reach::Paints;
+            }
+            placed.push(geometry.placed());
+            if !self.place_clipped_children(index, geometry.inner, geometry.node_clip, placed) {
+                return Reach::Paints;
+            }
+            return Reach::Spans(extent);
         }
 
         if matches!(self.nodes[index].kind, NodeKind::Canvas { .. }) {
@@ -270,27 +304,50 @@ impl View {
             let Some(extent) = self.rotated_extent(index, geometry.at, base) else {
                 return Reach::Paints;
             };
+            if !culling.culls(extent) {
+                return Reach::Paints;
+            }
             placed.push(geometry.placed());
             return Reach::Spans(extent);
         }
 
-        placed.push(geometry.placed());
         if scroll_clip.is_some() {
+            let extent = geometry.rect.outset(overflow).outset(content_overflow);
+            if !culling.culls(extent) {
+                return Reach::Paints;
+            }
+            placed.push(geometry.placed());
             return if self.place_clipped_children(index, geometry.inner, geometry.node_clip, placed)
             {
-                Reach::Spans(geometry.rect.outset(overflow).outset(content_overflow))
+                Reach::Spans(extent)
             } else {
                 Reach::Paints
             };
         }
         let layout = &self.layout[index];
         let mut extent = geometry.rect.outset(overflow);
+        if !culling.culls(extent.outset(content_overflow)) {
+            return Reach::Paints;
+        }
+        placed.push(geometry.placed());
         for (position, child) in children {
             let offset = layout.children[position];
             let child_pos = geometry.inner.offset(offset.x, offset.y);
-            match self.reach(child, child_pos, geometry.inner, geometry.node_clip, placed) {
+            match self.reach(
+                child,
+                child_pos,
+                geometry.inner,
+                geometry.node_clip,
+                culling,
+                placed,
+            ) {
                 Reach::Paints => return Reach::Paints,
-                Reach::Spans(child_extent) => extent = extent.union(child_extent),
+                Reach::Spans(child_extent) => {
+                    extent = extent.union(child_extent);
+                    if !culling.culls(extent.outset(content_overflow)) {
+                        return Reach::Paints;
+                    }
+                }
             }
         }
         Reach::Spans(extent.outset(content_overflow))
@@ -308,7 +365,7 @@ impl View {
             let offset = layout.children[position];
             let child_pos = inner.offset(offset.x, offset.y);
             if matches!(
-                self.reach(child, child_pos, inner, clip, placed),
+                self.reach(child, child_pos, inner, clip, Culling::Everything, placed),
                 Reach::Paints
             ) {
                 return false;

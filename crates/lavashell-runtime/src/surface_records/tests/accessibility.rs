@@ -302,3 +302,38 @@ fn the_window_focus_of_each_open_surface_follows_the_keyboards() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn a_surface_skips_accessibility_builds_until_activated_and_stops_after_deactivation() -> TestResult
+{
+    let mut records = SurfaceRecords::new(&PreferenceOverrides::default(), closed_hosted_views());
+    let name = start_name();
+    let surface = open_button(&mut records, &name, |_activation| Ok(()))?;
+    frame(&mut records, surface)?;
+    let view = records
+        .open_view(surface)
+        .ok_or(AccessibilityTestError::NotPublished)?;
+    assert_eq!(view.stats().accessibility_builds, 0);
+    assert!(view.accessibility().nodes.is_empty());
+
+    let tree = activate_accessibility(&mut records, surface)?;
+    assert_eq!(button(&tree)?.1.label(), Some("Start"));
+    let builds_after_activate = records
+        .open_view(surface)
+        .ok_or(AccessibilityTestError::NotPublished)?
+        .stats()
+        .accessibility_builds;
+    assert_eq!(builds_after_activate, 1);
+
+    let outcome =
+        records.handle_accessibility(AccessibilityEvent::Deactivate(surface), show(&Cell::new(0)));
+    assert!(outcome.publish.is_none() && outcome.failures.is_empty());
+    name.set("Stop".into());
+    frame(&mut records, surface)?;
+    let view = records
+        .open_view(surface)
+        .ok_or(AccessibilityTestError::NotPublished)?;
+    assert_eq!(view.stats().accessibility_builds, builds_after_activate);
+    assert!(view.accessibility().nodes.is_empty());
+    Ok(())
+}

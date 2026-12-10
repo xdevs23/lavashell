@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::component::{collect_descendants, index_of};
 use super::parents::ROOT;
 use super::{Hit, InputEvent, View};
 use crate::geometry::Point;
 use crate::ui::{InputKind, InputPropagation, NodeId};
-use std::collections::BTreeSet;
 
 pub(super) enum Delivery {
     Unreached,
@@ -83,7 +81,7 @@ impl View {
         kind: InputKind,
     ) -> Delivery {
         let hit = self.routing.hit_at(at).map(|hit| hit.id);
-        match hit.and_then(|id| index_of(&self.nodes, id)) {
+        match hit.and_then(|id| self.tree_index.index_of(id)) {
             Some(index) => self.deliver(index, input, kind),
             None => Delivery::Unreached,
         }
@@ -122,34 +120,48 @@ impl View {
     }
 
     fn input_target_of(&self, hit: NodeId, kind: InputKind) -> Option<NodeId> {
-        let index = index_of(&self.nodes, hit)?;
+        let index = self.tree_index.index_of(hit)?;
         Some(self.nodes[self.bubble_of(self.descent_of(index, kind))?.target].id)
     }
 
     pub(super) fn input_disabled(&self, index: usize) -> bool {
-        self.bubble_of(self.descent(index, |_| false)).is_none()
+        let mut inside_modal = self.routing.modal_root.is_none();
+        for ancestor in self.parents.ancestry(index) {
+            if self.blocks_input(ancestor) {
+                return true;
+            }
+            if self.routing.modal_root == Some(self.nodes[ancestor].id) {
+                inside_modal = true;
+            }
+        }
+        !inside_modal
     }
 
-    pub(super) fn nodes_beneath_pointer_stops(&self) -> BTreeSet<NodeId> {
-        let mut beneath = BTreeSet::new();
-        let stopping =
-            (self.nodes.iter()).filter(|node| node.input_propagation.stops(InputKind::Pointer));
-        for child in stopping.flat_map(|node| &node.children) {
-            collect_descendants(&self.nodes, *child, &mut beneath);
+    pub(super) fn beneath_pointer_stops_mask(&self) -> Option<Vec<bool>> {
+        if self.tree_index.pointer_stops().is_empty() {
+            return None;
         }
-        beneath
-            .into_iter()
-            .map(|index| self.nodes[index].id)
-            .collect()
+        let mut mask = vec![false; self.nodes.len()];
+        let mut stack = Vec::new();
+        for &stop in self.tree_index.pointer_stops() {
+            stack.extend(self.nodes[stop].children.iter().copied());
+        }
+        while let Some(index) = stack.pop() {
+            if !mask[index] {
+                mask[index] = true;
+                stack.extend(self.nodes[index].children.iter().copied());
+            }
+        }
+        Some(mask)
     }
 
     fn focused_index(&self) -> Option<usize> {
-        index_of(&self.nodes, self.routing.focus.node()?)
+        self.tree_index.index_of(self.routing.focus.node()?)
     }
 
     fn ancestor_of_all_input(&self) -> Option<usize> {
         let scope = match self.routing.modal_root {
-            Some(modal) => index_of(&self.nodes, modal)?,
+            Some(modal) => self.tree_index.index_of(modal)?,
             None => (!self.nodes.is_empty()).then_some(ROOT)?,
         };
         let only_child = |&index: &usize| match self.nodes[index].children.as_slice() {

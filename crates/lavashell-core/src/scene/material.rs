@@ -11,33 +11,9 @@ pub(crate) struct MaterialCommands {
 
 impl MaterialCommands {
     pub fn of(material: &Material, shape: &Shape, origin: Point) -> Self {
-        let shadows = |inset: bool| {
-            material
-                .shadows
-                .iter()
-                .filter(move |s| s.inset == inset)
-                .map(|shadow| DrawCommand::Shadow {
-                    shape: shape.clone(),
-                    shadow: *shadow,
-                })
-        };
-        let backdrop = material.backdrop.map(|effect| DrawCommand::Backdrop {
-            shape: shape.clone(),
-            effect,
-        });
-        let fills = std::iter::once(&material.fill)
-            .chain(&material.shading)
-            .map(|brush| DrawCommand::Fill {
-                shape: shape.clone(),
-                brush: brush.clone().translated(origin),
-            });
-        let border = (material.border.clone()).map(|stroke| DrawCommand::Stroke {
-            shape: shape.clone(),
-            stroke: stroke.translated(origin),
-        });
         Self {
-            below: shadows(false).chain(backdrop).chain(fills).collect(),
-            enclosing: shadows(true).chain(border).collect(),
+            below: below_commands(material, shape, origin).collect(),
+            enclosing: enclosing_commands(material, shape, origin).collect(),
         }
     }
 
@@ -65,4 +41,64 @@ impl MaterialCommands {
         commands.extend(self.below);
         unwind.extend(self.enclosing.into_iter().rev());
     }
+
+    pub fn paint_direct(
+        material: &Material,
+        shape: &Shape,
+        origin: Point,
+        commands: &mut Vec<DrawCommand>,
+        unwind: &mut impl Extend<DrawCommand>,
+    ) {
+        commands.extend(below_commands(material, shape, origin));
+        unwind.extend(enclosing_commands(material, shape, origin).rev());
+    }
+}
+
+fn below_commands<'a>(
+    material: &'a Material,
+    shape: &'a Shape,
+    origin: Point,
+) -> impl Iterator<Item = DrawCommand> + 'a {
+    let shadows = material
+        .shadows
+        .iter()
+        .filter(|s| !s.inset)
+        .map(move |shadow| DrawCommand::Shadow {
+            shape: shape.clone(),
+            shadow: *shadow,
+        });
+    let backdrop = material.backdrop.map(move |effect| DrawCommand::Backdrop {
+        shape: shape.clone(),
+        effect,
+    });
+    let fills = std::iter::once(&material.fill)
+        .chain(&material.shading)
+        .map(move |brush| DrawCommand::Fill {
+            shape: shape.clone(),
+            brush: brush.clone().translated(origin),
+        });
+    shadows.chain(backdrop).chain(fills)
+}
+
+fn enclosing_commands<'a>(
+    material: &'a Material,
+    shape: &'a Shape,
+    origin: Point,
+) -> impl DoubleEndedIterator<Item = DrawCommand> + 'a {
+    let shadows = material
+        .shadows
+        .iter()
+        .filter(|s| s.inset)
+        .map(move |shadow| DrawCommand::Shadow {
+            shape: shape.clone(),
+            shadow: *shadow,
+        });
+    let border = material
+        .border
+        .iter()
+        .map(move |stroke| DrawCommand::Stroke {
+            shape: shape.clone(),
+            stroke: stroke.clone().translated(origin),
+        });
+    shadows.chain(border)
 }

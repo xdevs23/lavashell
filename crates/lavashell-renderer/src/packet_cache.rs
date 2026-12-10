@@ -108,31 +108,26 @@ pub(crate) struct PacketCache {
     pub stats: RenderStats,
 }
 
-impl PacketCache {
-    pub fn new() -> Self {
-        Self {
-            leaves: HashMap::new(),
-            caching: PacketCaching::Enabled,
-            stats: RenderStats::default(),
-        }
-    }
+pub(crate) struct SurfacePacketCache<'a> {
+    leaves: &'a mut HashMap<NodeKey, CachedLeaf>,
+    caching: PacketCaching,
+    pub stats: &'a mut RenderStats,
+}
 
+impl SurfacePacketCache<'_> {
     pub fn is_enabled(&self) -> bool {
         self.caching == PacketCaching::Enabled
     }
 
     pub fn leaf(
         &mut self,
-        surface: SurfaceId,
         key: NodeKey,
         wanted: &CacheKey<'_>,
         placement: LeafPlacement,
     ) -> Option<RetainedLeaf> {
-        let cached = (self.leaves.get_mut(&surface))
-            .and_then(|leaves| leaves.get_mut(&key))
-            .filter(|cached| {
-                cached.content.matches(wanted) && cached.recorded_scale.fits(placement)
-            });
+        let cached = self.leaves.get_mut(&key).filter(|cached| {
+            cached.content.matches(wanted) && cached.recorded_scale.fits(placement)
+        });
         if let Some(cached) = cached {
             cached.content.update_from(wanted);
             cached.shown = true;
@@ -146,7 +141,6 @@ impl PacketCache {
 
     pub fn keep(
         &mut self,
-        surface: SurfaceId,
         key: NodeKey,
         content: CacheKey<'_>,
         recorded_scale: RecordedScale,
@@ -161,23 +155,35 @@ impl PacketCache {
             leaf,
             shown: true,
         };
-        let leaves = self.leaves.entry(surface).or_default();
-        leaves.extend([(key, cached)]);
+        let _replaced_cached_leaf = self.leaves.insert(key, cached);
     }
 
-    pub fn mark_shown(&mut self, surface: SurfaceId, key: NodeKey) {
-        if let Some(cached) = self
-            .leaves
-            .get_mut(&surface)
-            .and_then(|leaves| leaves.get_mut(&key))
-        {
+    pub fn mark_shown(&mut self, key: NodeKey) {
+        if let Some(cached) = self.leaves.get_mut(&key) {
             cached.shown = true;
         }
     }
 
-    pub fn retain_shown(&mut self, surface: SurfaceId) {
-        if let Some(leaves) = self.leaves.get_mut(&surface) {
-            leaves.retain(|_, cached| std::mem::take(&mut cached.shown));
+    pub fn retain_shown(&mut self) {
+        self.leaves
+            .retain(|_, cached| std::mem::take(&mut cached.shown));
+    }
+}
+
+impl PacketCache {
+    pub fn new() -> Self {
+        Self {
+            leaves: HashMap::new(),
+            caching: PacketCaching::Enabled,
+            stats: RenderStats::default(),
+        }
+    }
+
+    pub fn surface(&mut self, surface: SurfaceId) -> SurfacePacketCache<'_> {
+        SurfacePacketCache {
+            leaves: self.leaves.entry(surface).or_default(),
+            caching: self.caching,
+            stats: &mut self.stats,
         }
     }
 
@@ -291,8 +297,7 @@ mod tests {
         let second_outer = second
             .outer_rigid_transform()
             .ok_or(TestError::Missing("second outer rigid transform"))?;
-        cache.keep(
-            surface,
+        cache.surface(surface).keep(
             key,
             CacheKey::InnerCommands {
                 generation: first.generation(),
@@ -303,8 +308,7 @@ mod tests {
         );
         drop(first);
         assert_eq!(Arc::strong_count(&first_commands), 2);
-        let hit = cache.leaf(
-            surface,
+        let hit = cache.surface(surface).leaf(
             key,
             &CacheKey::InnerCommands {
                 generation: second.generation(),
@@ -337,8 +341,7 @@ mod tests {
         let placement = LeafPlacement { pixels_per_dp: 1.0 };
         let mut cache = PacketCache::new();
 
-        cache.keep(
-            surface,
+        cache.surface(surface).keep(
             key,
             CacheKey::InnerCommands {
                 generation: first.generation(),
@@ -349,8 +352,8 @@ mod tests {
         );
         assert!(
             cache
+                .surface(surface)
                 .leaf(
-                    surface,
                     key,
                     &CacheKey::InnerCommands {
                         generation: changed.generation(),
@@ -362,17 +365,12 @@ mod tests {
         );
         assert!(
             cache
-                .leaf(
-                    surface,
-                    key,
-                    &CacheKey::WholeLeaf(whole.generation()),
-                    placement,
-                )
+                .surface(surface)
+                .leaf(key, &CacheKey::WholeLeaf(whole.generation()), placement)
                 .is_none()
         );
 
-        cache.keep(
-            surface,
+        cache.surface(surface).keep(
             key,
             CacheKey::WholeLeaf(whole.generation()),
             RecordedScale::Any,
@@ -380,8 +378,8 @@ mod tests {
         );
         assert!(
             cache
+                .surface(surface)
                 .leaf(
-                    surface,
                     key,
                     &CacheKey::InnerCommands {
                         generation: first.generation(),

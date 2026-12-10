@@ -60,6 +60,10 @@ pub(super) struct Crossings {
 }
 
 impl Crossings {
+    pub fn is_empty(&self) -> bool {
+        self.crossed.is_empty()
+    }
+
     pub fn crossed(&self, index: usize) -> Option<&Crossed> {
         self.crossed.get(&index)
     }
@@ -89,9 +93,16 @@ impl View {
     }
 
     fn add_crossings_in_flight(&self, crossings: &mut Crossings) -> Vec<(usize, NumberError)> {
+        if self.tree_index.crossings().is_empty() {
+            return Vec::new();
+        }
         let shared = LazyCell::new(|| self.shown_shared_nodes());
-        let declared = (self.nodes.iter().enumerate())
-            .flat_map(|(index, node)| node.crossings.iter().map(move |crossing| (index, crossing)));
+        let declared = (self.tree_index.crossings().iter().copied()).flat_map(|index| {
+            self.nodes[index]
+                .crossings
+                .iter()
+                .map(move |crossing| (index, crossing))
+        });
         declared
             .filter_map(|(declared_at, crossing)| {
                 let progress = crossing.progress_in_flight()?;

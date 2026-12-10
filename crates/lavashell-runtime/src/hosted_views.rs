@@ -110,9 +110,9 @@ impl HostedViews {
         compose: impl FnMut(&mut Ui) + 'static,
     ) -> Result<HostedView, IdsExhausted> {
         let platform = self.registry.borrow().platform.clone();
-        let hosted = self.register(Guest::View(Box::new(RefCell::new(View::new(
-            platform, compose,
-        )))))?;
+        let mut view = View::new(platform, compose);
+        view.set_accessibility_active(false);
+        let hosted = self.register(Guest::View(Box::new(RefCell::new(view))))?;
         self.registry
             .borrow_mut()
             .fresh
@@ -430,7 +430,11 @@ impl Hosted {
 
     pub(crate) fn set_accessibility_active(&self, active: bool) {
         match &self.guest {
-            Guest::View(view) => view.borrow_mut().set_accessibility_text_geometry(active),
+            Guest::View(view) => {
+                let mut view = view.borrow_mut();
+                view.set_accessibility_active(active);
+                view.set_accessibility_text_geometry(active);
+            }
             Guest::Process(process) => process.set_accessibility_active(active),
         }
     }

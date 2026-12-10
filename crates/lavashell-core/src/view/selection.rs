@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::component::index_of;
 use super::field::TextEditing;
 use super::input::InputRouting;
 use super::{Hit, View};
@@ -44,7 +43,7 @@ impl View {
 
     pub fn copy_selection(&mut self) -> Option<String> {
         let id = self.routing.selection_target()?;
-        let index = index_of(&self.nodes, id)?;
+        let index = self.tree_index.index_of(id)?;
         if self.protected_index(index) {
             return None;
         }
@@ -99,7 +98,7 @@ impl View {
         range: &Range<usize>,
     ) -> Option<usize> {
         self.refresh_stale_accessibility();
-        let index = index_of(&self.nodes, id)?;
+        let index = self.tree_index.index_of(id)?;
         let current = self.writable_text_target(index)
             && self.text_value(index).as_deref() == Some(value)
             && (self.editing.positions.get(&id)).is_some_and(|p| p.shaped_range(value, range));
@@ -110,7 +109,9 @@ impl View {
         if matches!(self.nodes[index].kind, NodeKind::TextInput { .. }) {
             return true;
         }
-        if !matches!(self.nodes[index].kind, NodeKind::Text(..)) {
+        if !self.tree_index.has_user_select()
+            || !matches!(self.nodes[index].kind, NodeKind::Text(..))
+        {
             return false;
         }
         loop {

@@ -5,7 +5,6 @@ mod snapshot;
 mod tests;
 mod text;
 
-use super::component::index_of;
 use super::moving::Moving;
 use super::output::GroupId;
 use super::paint::graft::grafted_namespace;
@@ -19,14 +18,28 @@ use crate::view::component::collect_descendants;
 use snapshot::InheritedSemantics;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
 pub(super) struct AccessibilityExport {
+    pub active: bool,
     pub tree: AccessibilityTree,
     pub grafts: BTreeMap<NodeId, GraftNode>,
     pub geometry: BTreeMap<NodeId, SemanticGeometry>,
     pub text_geometry: bool,
     pub scope: Scope,
     pub metadata: BTreeMap<NodeId, Semantics>,
+}
+
+impl Default for AccessibilityExport {
+    fn default() -> Self {
+        Self {
+            active: true,
+            tree: AccessibilityTree::default(),
+            grafts: BTreeMap::new(),
+            geometry: BTreeMap::new(),
+            text_geometry: false,
+            scope: Scope::default(),
+            metadata: BTreeMap::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -156,10 +169,6 @@ impl SemanticGeometry {
         moving.shown(self.group, self.bounds)
     }
 
-    pub fn shown_content(&self, moving: &Moving) -> Rect {
-        moving.shown(self.group, self.content)
-    }
-
     pub fn visible_bounds(&self, moving: &Moving) -> Option<Rect> {
         let shown = moving.shown(self.group, self.visible_in_group?);
         let Some(clips) = &self.outer_clips else {
@@ -194,6 +203,27 @@ impl View {
         self.refresh_accessibility();
     }
 
+    pub fn set_accessibility_active(&mut self, active: bool) {
+        if self.accessibility.active == active {
+            return;
+        }
+        self.accessibility.active = active;
+        if active {
+            self.retained.clear_paintings();
+            self.redraw = true;
+        } else {
+            self.accessibility.geometry.clear();
+            self.accessibility.tree.nodes.clear();
+            self.accessibility.tree.focus = None;
+            self.accessibility.tree.revision += 1;
+            self.accessibility.grafts.clear();
+            if self.tree_index.semantics_providers().is_empty() {
+                self.accessibility.metadata.clear();
+                self.accessibility.scope.forget(Phase::Paint);
+            }
+        }
+    }
+
     pub(super) fn accessibility_semantics(&self, index: usize) -> &Semantics {
         let node = &self.nodes[index];
         self.accessibility
@@ -220,6 +250,9 @@ impl View {
     }
 
     pub(super) fn sync_accessibility_focus(&mut self) {
+        if !self.accessibility.active {
+            return;
+        }
         let focus =
             (self.routing.focus.node()).filter(|id| self.accessibility.tree.nodes.contains_key(id));
         if self.accessibility.tree.focus != focus {
@@ -237,19 +270,28 @@ impl View {
     pub(super) fn refresh_accessibility(&mut self) {
         self.sample_accessibility_metadata();
         self.filter_input_hits();
-        self.build_accessibility_tree();
+        if self.accessibility.active {
+            self.build_accessibility_tree();
+        }
     }
 
     pub(super) fn sample_accessibility_metadata(&mut self) {
         if self.nodes.is_empty() {
             return;
         }
+        if self.tree_index.semantics_providers().is_empty() {
+            self.accessibility.metadata.clear();
+            self.accessibility.scope.forget(Phase::Paint);
+            return;
+        }
         let scope = self.accessibility.scope.clone();
         self.accessibility.metadata.clear();
         let nodes = &self.nodes;
+        let providers = self.tree_index.semantics_providers();
         let metadata = &mut self.accessibility.metadata;
         scope.track(Phase::Paint, || {
-            metadata.extend(nodes.iter().filter_map(|node| {
+            metadata.extend(providers.iter().filter_map(|&index| {
+                let node = &nodes[index];
                 let provider = node.semantics_provider.as_ref()?;
                 let mut semantics = node.semantics.clone();
                 provider(&mut semantics);
@@ -259,7 +301,7 @@ impl View {
     }
 
     pub(super) fn build_accessibility_tree(&mut self) {
-        if self.nodes.is_empty() {
+        if !self.accessibility.active || self.nodes.is_empty() {
             return;
         }
         self.stats.accessibility_builds += 1;
@@ -270,7 +312,7 @@ impl View {
         debug_assert_eq!(top_level, [root]);
         if let Some(modal) = self.routing.modal_root {
             let mut keep = BTreeSet::from([root]);
-            if let Some(index) = index_of(&self.nodes, modal) {
+            if let Some(index) = self.tree_index.index_of(modal) {
                 let mut indices = BTreeSet::new();
                 collect_descendants(&self.nodes, index, &mut indices);
                 keep.extend(indices.iter().map(|i| self.nodes[*i].id));
@@ -298,9 +340,11 @@ impl View {
             }
         }
         let grafts: BTreeMap<NodeId, GraftNode> = self
-            .nodes
+            .tree_index
+            .grafts()
             .iter()
-            .filter_map(|node| {
+            .filter_map(|&index| {
+                let node = &self.nodes[index];
                 let namespace = grafted_namespace(node)?;
                 if !nodes.contains_key(&node.id) {
                     return None;

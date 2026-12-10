@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
+use crate::animation::{Animation, Easing, MotionSpec, Tween};
 use crate::geometry::{Axis, Color, Insets};
 use crate::scroll::ScrollState;
 use crate::style::{BorderStyle, INTERACTION_STYLE, InteractionStyle, TooltipStyle};
@@ -427,5 +428,50 @@ fn a_display_only_node_in_a_reused_component_shows_its_tooltip_where_the_compone
     assert!(view.stats().reused_components > before.reused_components);
     hover(&mut view, &"chip")?;
     assert_eq!(shown_tooltips(&mut view)?, [under(&view, "chip", "A")?]);
+    Ok(())
+}
+
+#[test]
+fn bounds_and_tooltip_anchoring_inside_a_moving_group_match_when_accessibility_is_inactive()
+-> TestResult {
+    let measure_moving =
+        |accessibility_active: bool| -> Result<(Rect, Vec<ShownTooltip>), TestError> {
+            let offset = Animation::new(Point::default())?;
+            let read_offset = offset.clone();
+            let mut view = View::new(crate::platform::fixture::facts(), move |ui| {
+                let read_offset = read_offset.clone();
+                ui.provide(&INTERACTION_STYLE, tooltip_style(), move |ui| {
+                    let read_offset = read_offset.clone();
+                    ui.layout(Axis::Horizontal, Modifier::new().padding(20.dp()), |ui| {
+                        ui.scoped(
+                            "moving",
+                            Modifier::new().animated_offset(read_offset),
+                            |ui| {
+                                ui.spacer(40.dp(), 20.dp(), chip("chip", "Tip"));
+                            },
+                        );
+                    });
+                });
+            });
+            view.set_accessibility_active(accessibility_active);
+            let mut scene = Scene::default();
+            advance(&mut scene, &mut view, WINDOW_SIZE, 0)?;
+            offset.animate_to(
+                Point::new(60.dp(), 0.dp()),
+                MotionSpec::Tween(Tween::new(Duration::from_millis(100)).easing(Easing::Linear)),
+            )?;
+            advance(&mut scene, &mut view, WINDOW_SIZE, 50)?;
+            let bounds = view.tagged_bounds(&"chip")?;
+            view.input(InputEvent::Move(bounds.center()));
+            advance(&mut scene, &mut view, WINDOW_SIZE, 50)?;
+            let tooltips = shown_tooltips(&mut view)?;
+            Ok((bounds, tooltips))
+        };
+    let (active_bounds, active_tooltips) = measure_moving(true)?;
+    let (inactive_bounds, inactive_tooltips) = measure_moving(false)?;
+    assert!(active_bounds.x > 40.dp());
+    assert_eq!(inactive_bounds, active_bounds);
+    assert_eq!(inactive_tooltips, active_tooltips);
+    assert_eq!(inactive_tooltips.len(), 1);
     Ok(())
 }

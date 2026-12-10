@@ -14,7 +14,6 @@ pub(super) use keys::ForwardedKeys;
 use reply::ToHost;
 pub(super) use reply::{FromWindow, Reply};
 
-use super::component::index_of;
 use super::focus::FocusSource;
 use super::paint::graft::grafted_namespace;
 use super::pointers::PointerSample;
@@ -109,11 +108,13 @@ impl View {
         }
         self.sanitize_interactions();
         let handled =
-            index_of(&self.nodes, ticket.graft).is_some_and(|graft| match &ticket.unanswered {
-                Unanswered::Keyboard(input) => self.resume_keyboard_input(graft, input),
-                Unanswered::Wheel(delta) => self.resume_wheel(graft, *delta),
-                Unanswered::Context(at) => self.resume_context(graft, *at),
-            });
+            self.tree_index
+                .index_of(ticket.graft)
+                .is_some_and(|graft| match &ticket.unanswered {
+                    Unanswered::Keyboard(input) => self.resume_keyboard_input(graft, input),
+                    Unanswered::Wheel(delta) => self.resume_wheel(graft, *delta),
+                    Unanswered::Context(at) => self.resume_context(graft, *at),
+                });
         self.sanitize_interactions();
         self.finish_handling();
         Ok(if handled {
@@ -128,7 +129,7 @@ impl View {
         let density = self.density.get();
         (self.routing.graft_boxes.iter())
             .filter_map(|graft| {
-                let index = index_of(&self.nodes, graft.id())?;
+                let index = self.tree_index.index_of(graft.id())?;
                 let namespace = grafted_namespace(&self.nodes[index])?;
                 Some((namespace, Viewport::new(graft.laid_out(), density)))
             })
@@ -150,14 +151,19 @@ impl View {
     }
 
     pub fn grafted_namespaces(&self) -> impl Iterator<Item = NamespaceId> + '_ {
-        self.nodes.iter().filter_map(grafted_namespace)
+        self.tree_index
+            .grafts()
+            .iter()
+            .filter_map(|&index| grafted_namespace(&self.nodes[index]))
     }
 
     pub fn focus_graft(&mut self, namespace: NamespaceId) -> bool {
         let Some(index) = self
-            .nodes
+            .tree_index
+            .grafts()
             .iter()
-            .position(|node| grafted_namespace(node) == Some(namespace))
+            .copied()
+            .find(|&index| grafted_namespace(&self.nodes[index]) == Some(namespace))
         else {
             return false;
         };
@@ -172,9 +178,11 @@ impl View {
 
     pub fn reveal_graft(&mut self, namespace: NamespaceId) -> bool {
         let Some(index) = self
-            .nodes
+            .tree_index
+            .grafts()
             .iter()
-            .position(|node| grafted_namespace(node) == Some(namespace))
+            .copied()
+            .find(|&index| grafted_namespace(&self.nodes[index]) == Some(namespace))
         else {
             return false;
         };
@@ -187,7 +195,7 @@ impl View {
 
     #[must_use]
     pub fn focused_graft(&self) -> Option<NamespaceId> {
-        let index = index_of(&self.nodes, self.focused_graft_node()?)?;
+        let index = self.tree_index.index_of(self.focused_graft_node()?)?;
         grafted_namespace(&self.nodes[index])
     }
 
@@ -272,7 +280,7 @@ impl View {
 
     pub(super) fn release_key_at_graft(&mut self, key: Key) {
         let pressed_on = self.routing.forwarded_keys.release(key);
-        let graft = pressed_on.and_then(|graft| index_of(&self.nodes, graft));
+        let graft = pressed_on.and_then(|graft| self.tree_index.index_of(graft));
         if let Some(input) = graft.and_then(|graft| self.graft_input(graft)) {
             input.forward(InputEvent::KeyRelease(key));
         }

@@ -2,19 +2,20 @@
 use super::{GroupId, GroupSlots, Painted, PaintedLeaf};
 use crate::retained::UnbalancedRestore;
 use crate::scene::tree::{
-    ApplyError, Change, Content, Group, NamespaceId, Node, NodeKey, Packet, SceneNodeId, SceneTree,
-    Slot, SlotChange,
+    ApplyError, Change, Content, Group, GroupValues, NamespaceId, Node, NodeKey, Packet,
+    SceneNodeId, SceneTree, SharedScope, Slot, SlotChange,
 };
 use crate::scene::{Affine, ChangeSink, SinkId};
+use crate::shape::RoundedRect;
 use crate::view::FrameError;
 use lavashell_ids::{IdCounter, IdsExhausted};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum NodeIdentity {
     Group(GroupId),
     Graft(NamespaceId),
@@ -32,11 +33,12 @@ enum NodeIdentity {
 pub(in crate::view) struct Shown {
     sink: Option<SinkId>,
     tree: SceneTree,
-    ids: BTreeMap<NodeIdentity, SceneNodeId>,
-    identities: BTreeMap<SceneNodeId, NodeIdentity>,
-    items: BTreeMap<SceneNodeId, Arc<[Painted]>>,
+    ids: HashMap<NodeIdentity, SceneNodeId>,
+    identities: HashMap<SceneNodeId, NodeIdentity>,
+    items: HashMap<SceneNodeId, Arc<[Painted]>>,
     scene_ids: IdCounter,
     stand_ins: BTreeSet<NamespaceId>,
+    filled: Vec<(Option<SceneNodeId>, usize)>,
 }
 
 #[derive(Default)]
@@ -125,11 +127,20 @@ impl Shown {
         presented: &[(GroupId, GroupSlots)],
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
-        let mut filled = Vec::new();
-        self.place_children(None, items, &mut Counters::default(), &mut filled, sink)?;
-        for (parent, placed) in filled {
-            self.remove_unplaced(parent, placed, sink)?;
+        let mut filled = std::mem::take(&mut self.filled);
+        filled.clear();
+        let result = self.place_children(None, items, &mut Counters::default(), &mut filled, sink);
+        if let Err(error) = result {
+            self.filled = filled;
+            return Err(error);
         }
+        for &(parent, placed) in &filled {
+            if let Err(error) = self.remove_unplaced(parent, placed, sink) {
+                self.filled = filled;
+                return Err(error);
+            }
+        }
+        self.filled = filled;
         self.remove_ungrafted_stand_ins()
             .map_err(FrameError::Mirror)?;
         self.send_followed(followed, sink)?;
@@ -199,6 +210,9 @@ impl Shown {
     }
 
     fn remove_ungrafted_stand_ins(&mut self) -> Result<(), ApplyError> {
+        if self.stand_ins.is_empty() {
+            return Ok(());
+        }
         let ungrafted: Vec<_> = (self.stand_ins.iter().copied())
             .filter(|stand_in| !self.tree.is_grafted(*stand_in))
             .collect();
@@ -231,7 +245,10 @@ impl Shown {
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
         let children = (self.tree.children(SceneTree::ROOT, parent)).map_err(FrameError::Mirror)?;
-        let leftovers = children.get(placed..).unwrap_or_default().to_vec();
+        if children.len() <= placed {
+            return Ok(());
+        }
+        let leftovers = children[placed..].to_vec();
         for id in leftovers {
             self.forget(id).map_err(FrameError::Mirror)?;
             self.change(Change::Remove { id }, sink)?;
@@ -267,7 +284,7 @@ impl Shown {
                 let id = self
                     .id(counters.scope_identity())
                     .map_err(FrameError::NumberSceneNode)?;
-                self.group(id, parent, index, &values.clone().into(), sink)?;
+                self.scope_group(id, parent, index, values, sink)?;
                 self.place_children(Some(id), items, counters, filled, sink)
             }
             Painted::Group {
@@ -289,6 +306,35 @@ impl Shown {
         }
     }
 
+    fn scope_group<S: ChangeSink>(
+        &mut self,
+        id: SceneNodeId,
+        parent: Option<SceneNodeId>,
+        index: usize,
+        values: &GroupValues,
+        sink: &mut S,
+    ) -> Result<(), FrameError<S::Error>> {
+        self.update_group(
+            id,
+            parent,
+            index,
+            || values.clone().into(),
+            |shown| {
+                let transform = Slot::Value(values.transform);
+                let opacity = Slot::Value(values.opacity);
+                let clip = values.clip.map(Slot::Value);
+                diff_group_slots(
+                    shown,
+                    &transform,
+                    &opacity,
+                    clip.as_ref(),
+                    values.scope.as_ref(),
+                )
+            },
+            sink,
+        )
+    }
+
     fn group<S: ChangeSink>(
         &mut self,
         id: SceneNodeId,
@@ -297,23 +343,37 @@ impl Shown {
         group: &Group,
         sink: &mut S,
     ) -> Result<(), FrameError<S::Error>> {
+        self.update_group(
+            id,
+            parent,
+            index,
+            || group.clone(),
+            |shown| {
+                diff_group_slots(
+                    shown,
+                    &group.transform,
+                    &group.opacity,
+                    group.clip.as_ref(),
+                    group.scope.as_ref(),
+                )
+            },
+            sink,
+        )
+    }
+
+    fn update_group<S: ChangeSink>(
+        &mut self,
+        id: SceneNodeId,
+        parent: Option<SceneNodeId>,
+        index: usize,
+        build: impl FnOnce() -> Group,
+        diff: impl FnOnce(&Group) -> Vec<SlotChange>,
+        sink: &mut S,
+    ) -> Result<(), FrameError<S::Error>> {
         let Some(shown) = self.tree.group(mirrored_key(id)) else {
-            return self.insert(id, parent, index, Node::Group(group.clone()), sink);
+            return self.insert(id, parent, index, Node::Group(build()), sink);
         };
-        let mut slots = Vec::new();
-        if shown.transform != group.transform {
-            slots.push(SlotChange::Transform(group.transform.clone()));
-        }
-        if shown.opacity != group.opacity {
-            slots.push(SlotChange::Opacity(group.opacity.clone()));
-        }
-        if shown.clip != group.clip {
-            slots.push(SlotChange::Clip(group.clip.clone()));
-        }
-        if shown.scope != group.scope {
-            slots.push(SlotChange::Scope(group.scope.clone()));
-        }
-        for slot in slots {
+        for slot in diff(shown) {
             self.change(Change::SetSlot { id, slot }, sink)?;
         }
         self.position(id, parent, index, sink)
@@ -399,6 +459,29 @@ fn replacement(
         PaintedLeaf::Graft(namespace) => Content::Graft(*namespace),
     };
     Ok(Some(content))
+}
+
+fn diff_group_slots(
+    shown: &Group,
+    transform: &Slot<Affine>,
+    opacity: &Slot<f64>,
+    clip: Option<&Slot<RoundedRect>>,
+    scope: Option<&SharedScope>,
+) -> Vec<SlotChange> {
+    let mut slots = Vec::new();
+    if shown.transform != *transform {
+        slots.push(SlotChange::Transform(transform.clone()));
+    }
+    if shown.opacity != *opacity {
+        slots.push(SlotChange::Opacity(opacity.clone()));
+    }
+    if shown.clip.as_ref() != clip {
+        slots.push(SlotChange::Clip(clip.cloned()));
+    }
+    if shown.scope.as_ref() != scope {
+        slots.push(SlotChange::Scope(scope.cloned()));
+    }
+    slots
 }
 
 fn mirrored_key(id: SceneNodeId) -> NodeKey {

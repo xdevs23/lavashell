@@ -23,13 +23,14 @@ use super::hover_effects::HoverEffectStates;
 use super::interaction::StyledAppearance;
 use super::output::{Canvas, GroupId, GroupSlots, Shown};
 use super::parents::ROOT;
+use super::scroll::ScrollGeometry;
 use super::{Hit, HitArea, HitClip, PaintedHit, TextMeasurer, View, accessibility};
 use crate::geometry::{Point, Rect};
 use crate::scene::Transform;
 use crate::shape::Corners;
 use crate::style::{AnimatedAppearance, ContentColors};
 use crate::ui::NodeId;
-use crate::view::component::index_of;
+use crate::view::layout::ShownBounds;
 use crate::view::transition::{AnimatedVisual, TextBlend};
 pub(super) use above::Above;
 pub(super) use culling::Culling;
@@ -37,7 +38,7 @@ pub(super) use detached::Detached;
 pub(super) use group::{Playback, Unwind};
 use kind::KindInput;
 use modifiers::{ModifierInput, PaintedModifiers};
-pub(super) use outer_layers::{Presented, PresentedLook};
+pub(super) use outer_layers::{OuterLayers, Presented, PresentedLook};
 use scroll::Scrolled;
 use shared::ComputedVisual;
 pub(super) use shared::{PaintingMove, Reprojected, SharedPresence};
@@ -61,6 +62,7 @@ pub(super) struct PaintOutput {
     pub hover_effects: HoverEffectStates,
     pub hovered_within: BTreeSet<NodeId>,
     pub scroll_windows: BTreeMap<NodeId, Rect>,
+    pub scroll_geometry: BTreeMap<NodeId, ScrollGeometry>,
     pub culled: bool,
     pub graft_showing: graft::GraftShowing,
 }
@@ -145,13 +147,13 @@ impl View {
         self.unwind(opened.unwind);
     }
 
-    fn open_layers(
+    fn open_layers<'a>(
         &mut self,
         index: usize,
         pos: Point,
         presented: &Presented,
-        inherited: Inherited,
-    ) -> Opened {
+        inherited: Inherited<'a>,
+    ) -> Opened<'a> {
         let mut unwind = self.painting.unwinding();
         let interaction = self.interaction_visual(index, inherited);
         let rects = self.laid_out_rects(index, pos);
@@ -173,6 +175,7 @@ impl View {
         );
         self.layout[index].rect = transform.rect(surface);
         self.layout[index].painted_group = self.routing.moving.current_follower;
+        self.layout[index].shown_bounds = None;
         self.painting
             .open_state(surface, interaction.as_ref(), &mut unwind);
         let state_material = Self::state_material(surface, interaction.as_ref(), surfaces.stretch);
@@ -228,7 +231,14 @@ impl View {
         }
         let outer = (!groups.is_empty()).then(|| self.painting.open_items());
         let painted = self.painted_rect(index, rect, opened.text_blend, text);
-        self.record_accessibility_geometry(index, painted, transform, clips);
+        self.layout[index].shown_bounds = Some(ShownBounds {
+            rect: self.layout[index].rect,
+            group: self.routing.moving.current,
+        });
+        self.record_scroll_geometry(index, painted, transform);
+        if self.accessibility.active {
+            self.record_accessibility_geometry(index, painted, transform, clips);
+        }
         let pushed = (interaction.and_then(|state| state.content))
             .map(|content| inherited.content_colors.pushed(content));
         let at_rest = opened.painted.offset_at_rest;
@@ -282,6 +292,21 @@ impl View {
             .paint_state_outline(decorated_surface, interaction);
     }
 
+    fn record_scroll_geometry(&mut self, index: usize, rect: Rect, transform: Transform) {
+        if self.nodes[index].scroll_axis().is_none() {
+            return;
+        }
+        let geometry = ScrollGeometry {
+            content: transform.rect(rect),
+            scale: transform.scale,
+            group: self.routing.moving.current,
+        };
+        let _geometry_of_the_previous_frame = self
+            .painting
+            .scroll_geometry
+            .insert(self.nodes[index].id, geometry);
+    }
+
     fn record_accessibility_geometry(
         &mut self,
         index: usize,
@@ -315,12 +340,12 @@ impl View {
     }
 }
 
-struct Opened {
+struct Opened<'a> {
     unwind: Unwind,
     interaction: Option<AnimatedAppearance>,
     surfaces: Surfaces,
     decorated_surface: Rect,
-    painted: PaintedModifiers,
+    painted: PaintedModifiers<'a>,
     text_blend: Option<TextBlend>,
 }
 
@@ -384,8 +409,14 @@ impl View {
     }
 
     fn shows_focus_within(&self, index: usize) -> bool {
-        let focused = (self.routing.focus.node().filter(|_| self.window_focused))
-            .and_then(|id| index_of(&self.nodes, id));
+        if self.nodes[index].focus_within.is_none() || !self.window_focused {
+            return false;
+        }
+        let focused = self
+            .routing
+            .focus
+            .node()
+            .and_then(|id| self.tree_index.index_of(id));
         focused.is_some_and(|focused| {
             self.focus_shows_on(focused) && self.parents.ancestry(focused).any(|node| node == index)
         })

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::GraftInput;
 use crate::ui::{InputKind, InputModifiers, NodeId, NodeKind};
-use crate::view::component::index_of;
 use crate::view::{InputEvent, View};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -65,7 +64,7 @@ impl View {
 
     pub(in crate::view) fn focused_graft_node(&self) -> Option<NodeId> {
         let focused = self.routing.focus.node().filter(|_| self.window_focused)?;
-        let index = index_of(&self.nodes, focused)?;
+        let index = self.tree_index.index_of(focused)?;
         let reached = self.graft_input(index).is_some() && self.reaches(index, InputKind::Key);
         reached.then_some(focused)
     }

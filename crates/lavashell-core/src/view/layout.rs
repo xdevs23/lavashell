@@ -22,6 +22,12 @@ use crate::units::{Dp, NonNegativeDp, NumberError};
 use pass::Pass;
 pub(super) use weights::{fill_decided_by, fills_through_children, weight};
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct ShownBounds {
+    pub rect: Rect,
+    pub group: Option<GroupId>,
+}
+
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct Layout {
     pub size: Size,
@@ -32,6 +38,7 @@ pub(super) struct Layout {
     pub children: Vec<Point>,
     pub rect: Rect,
     pub painted_group: Option<GroupId>,
+    pub shown_bounds: Option<ShownBounds>,
     pub line_step: Dp,
     pub visibility: Visibility,
     pub natural_width: Option<Dp>,
@@ -59,13 +66,17 @@ impl Layout {
     }
 }
 
+pub(super) fn child_is_shown(layout: &[Layout], child: usize) -> bool {
+    layout[child].visibility == Visibility::Shown
+}
+
 pub(super) fn shown_children<'a>(
     nodes: &'a [Node],
     layout: &'a [Layout],
     index: usize,
 ) -> impl Iterator<Item = (usize, usize)> + Clone + 'a {
     (nodes[index].children.iter().copied().enumerate())
-        .filter(move |&(_, child)| layout[child].visibility == Visibility::Shown)
+        .filter(move |&(_, child)| child_is_shown(layout, child))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

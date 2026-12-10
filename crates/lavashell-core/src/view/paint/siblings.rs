@@ -4,9 +4,17 @@ use super::culling::Culling;
 use crate::geometry::Point;
 use crate::scene::Transform;
 use crate::ui::NodeId;
-use crate::view::layout::shown_children;
+use crate::view::layout::{child_is_shown, shown_children};
 use crate::view::{TextMeasurer, View};
 use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy)]
+struct ChildPaint<'a> {
+    pos: Point,
+    transform: Transform,
+    inherited: Inherited<'a>,
+    culling: Culling,
+}
 
 #[derive(Clone, Copy)]
 enum Slot {
@@ -97,33 +105,59 @@ impl View {
         inherited: Inherited,
         text: &mut impl TextMeasurer,
     ) {
-        let order = self.sibling_order(index).unwrap_or_else(|| {
-            (shown_children(&self.nodes, &self.layout, index))
-                .map(|(child, _)| Slot::Live(child))
-                .collect()
-        });
         let culling = inherited.culling.in_frame(transform);
-        for slot in order {
-            match slot {
-                Slot::Live(child) => {
-                    let offset = self.layout[index].children[child];
-                    let position = pos.offset(offset.x, offset.y);
-                    let node = self.nodes[index].children[child];
-                    match self.offscreen(node, position, pos, culling) {
-                        Some(offscreen) => {
-                            self.place_offscreen(offscreen, transform, inherited.clips);
-                        }
-                        None => self.paint(node, position, pos, transform, inherited, text),
+        let child_paint = ChildPaint {
+            pos,
+            transform,
+            inherited,
+            culling,
+        };
+        if let Some(order) = self.sibling_order(index) {
+            for slot in order {
+                match slot {
+                    Slot::Live(child) => self.paint_live_child(index, child, child_paint, text),
+                    Slot::Leaving(leaving) => {
+                        let inherited = Inherited {
+                            culling: Culling::Off,
+                            ..inherited
+                        };
+                        self.paint_departure(leaving, pos, transform, inherited, text);
                     }
                 }
-                Slot::Leaving(leaving) => {
-                    let inherited = Inherited {
-                        culling: Culling::Off,
-                        ..inherited
-                    };
-                    self.paint_departure(leaving, pos, transform, inherited, text);
-                }
             }
+            return;
+        }
+        let count = self.nodes[index].children.len();
+        for child in 0..count {
+            let node = self.nodes[index].children[child];
+            if child_is_shown(&self.layout, node) {
+                self.paint_live_child(index, child, child_paint, text);
+            }
+        }
+    }
+
+    fn paint_live_child(
+        &mut self,
+        parent: usize,
+        child: usize,
+        paint: ChildPaint<'_>,
+        text: &mut impl TextMeasurer,
+    ) {
+        let offset = self.layout[parent].children[child];
+        let position = paint.pos.offset(offset.x, offset.y);
+        let node = self.nodes[parent].children[child];
+        match self.offscreen(node, position, paint.pos, paint.culling) {
+            Some(offscreen) => {
+                self.place_offscreen(offscreen, paint.transform, paint.inherited.clips);
+            }
+            None => self.paint(
+                node,
+                position,
+                paint.pos,
+                paint.transform,
+                paint.inherited,
+                text,
+            ),
         }
     }
 

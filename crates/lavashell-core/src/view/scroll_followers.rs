@@ -228,9 +228,10 @@ impl View {
             match target {
                 Settling::Root => self.redraw = true,
                 Settling::Component(id) => {
-                    let component = (self.nodes.iter())
-                        .find(|node| node.id == id)
-                        .and_then(|node| node.component.as_ref());
+                    let component = self
+                        .tree_index
+                        .index_of(id)
+                        .and_then(|index| self.nodes[index].component.as_ref());
                     if let Some(component) = component {
                         component.scope.invalidate(Phase::Paint);
                     }

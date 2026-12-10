@@ -1,19 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::component::index_of;
 use super::graft::Reply;
 use super::input::InputRouting;
+use super::moving::Moving;
+use super::output::GroupId;
 use super::propagation::{Bubble, Delivery};
 use super::scroll_followers::active_clamp;
 use super::{InputEvent, View};
-use crate::geometry::{Axis, Point};
+use crate::geometry::{Axis, Point, Rect, Scale};
 use crate::platform::SCROLL_PHYSICS;
 use crate::preferences::{MOTION, MotionPreference};
+use crate::scene::Transform;
 use crate::scene::tree::Clamp;
 use crate::scroll::{EDGE_GRAVITY, Kinetics, ScrollState, Stretch, largest_offset};
 use crate::ui::{InputKind, Node, NodeId};
 use crate::units::{Dp, DpPerSecond};
 use crate::view::layout::Layout;
 use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy)]
+pub(super) struct ScrollGeometry {
+    pub content: Rect,
+    pub scale: Scale,
+    pub group: Option<GroupId>,
+}
+
+impl ScrollGeometry {
+    pub fn placed(self, by: Transform, around: Option<GroupId>) -> Self {
+        Self {
+            content: by.rect(self.content),
+            scale: Scale {
+                x: self.scale.x * by.scale.x,
+                y: self.scale.y * by.scale.y,
+            },
+            group: self.group.or(around),
+        }
+    }
+
+    pub fn shown_content(self, moving: &Moving) -> Rect {
+        moving.shown(self.group, self.content)
+    }
+}
 
 pub(super) fn base_content_clamp(node: &Node, layout: &Layout) -> Option<(Clamp, Dp)> {
     let axis = node.scroll_axis()?;
@@ -151,13 +177,13 @@ impl View {
 
     pub(super) fn scroll_viewport(&self, index: usize) -> Option<Dp> {
         let axis = self.nodes[index].scroll_axis()?;
-        let geometry = self.accessibility.geometry.get(&self.nodes[index].id)?;
+        let geometry = self.painting.scroll_geometry.get(&self.nodes[index].id)?;
         Some(axis.length(geometry.content.size()) / self.content_scale(index)?)
     }
 
     fn content_scale(&self, index: usize) -> Option<f64> {
         let axis = self.nodes[index].scroll_axis()?;
-        let geometry = self.accessibility.geometry.get(&self.nodes[index].id)?;
+        let geometry = self.painting.scroll_geometry.get(&self.nodes[index].id)?;
         Some(axis.factor(geometry.scale)).filter(|scale| *scale > 0.0)
     }
 
@@ -208,14 +234,14 @@ impl View {
 
     pub(super) fn arrest_scroll(&self, node: NodeId) {
         let kinetics = self.kinetics();
-        let index = index_of(&self.nodes, node);
+        let index = self.tree_index.index_of(node);
         if let Some(state) = index.and_then(|index| self.scroll_state(index)) {
             state.arrest(kinetics);
         }
     }
 
     fn touched_scroll(&self, node: NodeId) -> Option<(&ScrollState, f64)> {
-        let index = index_of(&self.nodes, node)?;
+        let index = self.tree_index.index_of(node)?;
         Some((self.scroll_state(index)?, self.content_scale(index)?))
     }
 

@@ -4,7 +4,7 @@ use crate::bridge::{self, BridgeError, LeafPlacement, Recording, TransformMappin
 use crate::decoded_images::DecodedImages;
 use crate::effect_registry::EffectRegistry;
 use crate::failure::{DrawFailure, Failures};
-use crate::packet_cache::{CacheKey, PacketCache, RecordedScale};
+use crate::packet_cache::{CacheKey, PacketCache, RecordedScale, SurfacePacketCache};
 use crate::paint::StreamFrames;
 use crate::shader_fills::ShaderFills;
 use crate::source_filters::SourceFilters;
@@ -138,7 +138,7 @@ struct GroupFrame<'a> {
 struct Walk<'p, 'a> {
     recorder: LeafRecorder<'p>,
     dp_to_output: Affine,
-    cache: &'p mut PacketCache,
+    cache: SurfacePacketCache<'p>,
     frame: GroupFrame<'a>,
 }
 
@@ -151,15 +151,17 @@ pub(crate) fn plan<'a>(
     let mut walk = Walk {
         recorder,
         dp_to_output,
-        cache,
+        cache: cache.surface(recorder.surface),
         frame: GroupFrame {
             values: None,
             steps: Vec::new(),
         },
     };
     tree.paint_order().walk(&mut walk);
-    let Walk { frame, cache, .. } = walk;
-    cache.retain_shown(recorder.surface);
+    let Walk {
+        frame, mut cache, ..
+    } = walk;
+    cache.retain_shown();
     frame.steps
 }
 
@@ -179,8 +181,7 @@ impl<'a> Walk<'_, 'a> {
         placement: LeafPlacement,
         record: impl FnOnce(&Recording<'_>, &mut LeafDraft),
     ) -> Option<RetainedLeaf> {
-        let surface = self.recorder.surface;
-        if let Some(cached) = self.cache.leaf(surface, key, &cache_key, placement) {
+        if let Some(cached) = self.cache.leaf(key, &cache_key, placement) {
             return Some(cached);
         }
         let recording = Recording::new(self.recorder, placement);
@@ -189,7 +190,7 @@ impl<'a> Walk<'_, 'a> {
             Ok(retained) => retained,
             Err(failure) => {
                 (self.recorder.failures).record_caused(DrawFailure::of(&failure), &failure);
-                self.cache.mark_shown(surface, key);
+                self.cache.mark_shown(key);
                 return None;
             }
         };
@@ -198,7 +199,7 @@ impl<'a> Walk<'_, 'a> {
         } else {
             RecordedScale::Any
         };
-        (self.cache).keep(surface, key, cache_key, recorded_scale, retained.clone());
+        (self.cache).keep(key, cache_key, recorded_scale, retained.clone());
         Some(retained)
     }
 }
@@ -221,7 +222,7 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
         let world = self.dp_to_output.then(leaf.world);
         match bridge::transform_mapping(world) {
             Ok(TransformMapping::Collapsed) => {
-                self.cache.mark_shown(self.recorder.surface, leaf.key);
+                self.cache.mark_shown(leaf.key);
                 return;
             }
             Ok(TransformMapping::Shown(_)) => {}
@@ -231,7 +232,7 @@ impl<'a> PaintVisitor<'a> for Walk<'_, 'a> {
             pixels_per_dp: world.stretch(),
         };
         if !cacheable(leaf.content) {
-            self.cache.mark_shown(self.recorder.surface, leaf.key);
+            self.cache.mark_shown(leaf.key);
             self.cache.stats.uncached_leaves += 1;
             self.frame.steps.push(Planned::Recorded {
                 content: leaf.content,

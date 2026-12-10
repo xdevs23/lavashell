@@ -6,8 +6,9 @@ use crate::image::{Anchor, ImageFit, ImagePlacement};
 use crate::reactive::State;
 use crate::scene::tree::LeafContent;
 use crate::scene::{Brush, DrawCommand, TextStyle};
-use crate::test_error::{Exactly, Required, TestResult};
-use crate::ui::{Modifier, TextFieldOptions};
+use crate::scroll::ScrollState;
+use crate::test_error::{Exactly, Required, TestError, TestResult};
+use crate::ui::{InputPropagation, Modifier, TextFieldOptions};
 use crate::units::{Density, Dp, DpExt, VhExt, VwExt};
 use lavashell_enum_values::FlagSet;
 use std::{cell::Cell, rc::Rc};
@@ -379,5 +380,111 @@ fn an_offset_lays_out_again_only_the_component_nearest_to_its_node() -> TestResu
     shift.snap(10.dp())?;
     assert!(!outer.dirty().contains(Phase::Layout));
     assert!(inner.dirty().contains(Phase::Layout));
+    Ok(())
+}
+
+#[test]
+fn fast_retained_painting_invalidates_on_focus_pointer_state_and_culling() -> TestResult {
+    let accent = State::new(Color::WHITE);
+    let read_accent = accent.clone();
+    let scroll = ScrollState::new(Axis::Vertical);
+    let scrolled = scroll.clone();
+    let mut scene = Scene::default();
+    let mut view = View::new(crate::platform::fixture::facts(), move |ui| {
+        let read_accent = read_accent.clone();
+        ui.scroll(
+            scrolled.clone(),
+            Modifier::new().size(300.dp(), 100.dp()),
+            move |ui| {
+                let read_accent = read_accent.clone();
+                ui.scoped("card", Modifier::new(), move |ui| {
+                    ui.layout(Axis::Vertical, Modifier::new(), |ui| {
+                        ui.spacer(
+                            80.dp(),
+                            40.dp(),
+                            Modifier::new()
+                                .focusable(true)
+                                .background(read_accent.get())
+                                .on_activate(|_activation| {}),
+                        );
+                        for row in 0..8_u32 {
+                            let fill = Modifier::new().background(Color::TRANSPARENT);
+                            ui.key(row, Modifier::new(), |ui| ui.spacer(80.dp(), 80.dp(), fill));
+                        }
+                    });
+                });
+            },
+        );
+    });
+    advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
+
+    let mut paint_delta = |view: &mut View| -> Result<(u64, u64), TestError> {
+        let before = view.stats();
+        advance_with(&mut scene, view, WINDOW, &mut Measure)?;
+        Ok((
+            view.stats().painted_components - before.painted_components,
+            view.stats().reused_components - before.reused_components,
+        ))
+    };
+    view.redraw = true;
+    assert_eq!(paint_delta(&mut view)?, (0, 1));
+
+    view.input(InputEvent::Key {
+        key: Key::Tab,
+        shift: false,
+    });
+    if view.focus().is_none() || paint_delta(&mut view)? == (0, 1) {
+        view.input(InputEvent::Key {
+            key: Key::Tab,
+            shift: false,
+        });
+        assert_eq!(paint_delta(&mut view)?, (1, 0));
+    }
+
+    view.input(InputEvent::Move(Point::new(20.dp(), 20.dp())));
+    view.redraw = true;
+    assert_eq!(paint_delta(&mut view)?, (1, 0));
+
+    accent.set(Color::TRANSPARENT);
+    assert_eq!(paint_delta(&mut view)?, (1, 0));
+
+    scroll.jump_to(400.dp());
+    view.redraw = true;
+    assert_eq!(paint_delta(&mut view)?, (1, 0));
+    Ok(())
+}
+
+#[test]
+fn in_place_component_replacement_rebuilds_tree_index_when_indexed_flags_change() -> TestResult {
+    let enabled = State::new(false);
+    let read = enabled.clone();
+    let mut scene = Scene::default();
+    let mut view = View::new(crate::platform::fixture::facts(), move |ui| {
+        let read = read.clone();
+        ui.scoped("flags", Modifier::new(), move |ui| {
+            let mut modifier = Modifier::new().size(40.dp(), 40.dp());
+            if read.get() {
+                modifier = modifier
+                    .user_select(true)
+                    .input_propagation(InputPropagation::Stop)
+                    .semantics_dynamic(|semantics| {
+                        semantics.state.disabled = true;
+                    });
+            }
+            ui.text("hi", modifier);
+        });
+    });
+    advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
+    let layouts_before = view.stats().layouts;
+    assert_eq!(view.tree_index.pointer_stops(), []);
+    assert_eq!(view.tree_index.semantics_providers(), []);
+    assert!(!view.tree_index.has_user_select());
+
+    enabled.set(true);
+    advance_with(&mut scene, &mut view, WINDOW, &mut Measure)?;
+    assert_eq!(view.stats().layouts, layouts_before);
+    assert_eq!(view.tree_index.pointer_stops().len(), 1);
+    assert_eq!(view.tree_index.semantics_providers().len(), 1);
+    assert!(view.tree_index.has_user_select());
     Ok(())
 }

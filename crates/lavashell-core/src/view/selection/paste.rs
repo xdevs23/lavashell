@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::ui::NodeId;
 use crate::view::View;
-use crate::view::component::index_of;
 use std::ops::Range;
 
 #[derive(Clone)]
@@ -14,7 +13,7 @@ pub struct TextPasteTarget {
 impl View {
     #[must_use]
     pub fn text_paste_target(&self, id: NodeId) -> Option<TextPasteTarget> {
-        let index = index_of(&self.nodes, id)?;
+        let index = self.tree_index.index_of(id)?;
         if !self.writable_text_target(index) {
             return None;
         }

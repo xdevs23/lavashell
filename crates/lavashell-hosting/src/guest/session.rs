@@ -56,10 +56,11 @@ enum Flow {
 impl<M: TextMeasurer> GuestSession<M> {
     pub(super) fn connect(
         socket: UnixStream,
-        view: View,
+        mut view: View,
         measurer: M,
         refresh: State<RefreshConfig>,
     ) -> Result<Self, GuestError> {
+        view.set_accessibility_active(false);
         let clock = MonotonicClock::start().map_err(GuestError::MonotonicClock)?;
         let mut output = AttachedOutput::new(socket.try_clone().map_err(GuestError::Duplicate)?);
         (GuestHello::CURRENT)
@@ -261,8 +262,13 @@ impl<M: TextMeasurer> GuestSession<M> {
         {
             return Ok(SendProgress::WaitsForWritable);
         }
-        if self.accessibility.is_active() && self.view.needs_accessibility_update() {
-            self.view.update_accessibility();
+        if self.accessibility.is_active() {
+            if self.view.needs_visual_frame() || self.view.accessibility().nodes.is_empty() {
+                return Ok(SendProgress::AllSent);
+            }
+            if self.view.needs_accessibility_update() {
+                self.view.update_accessibility();
+            }
         }
         self.accessibility.sync(self.view.accessibility())?;
         (self.accessibility)
@@ -334,20 +340,21 @@ impl<M: TextMeasurer> GuestSession<M> {
                 count,
             }) => self.accessibility.pull(count),
             HostMessage::Accessibility(AccessibilityControl::Activate) => {
+                self.view.set_accessibility_active(true);
                 self.view.set_accessibility_text_geometry(true);
                 self.accessibility.set_active(true);
-                if self.view.needs_accessibility_update() {
-                    self.view.update_accessibility();
-                }
             }
             HostMessage::Accessibility(AccessibilityControl::Deactivate) => {
+                self.view.set_accessibility_active(false);
                 self.view.set_accessibility_text_geometry(false);
                 self.accessibility.set_active(false);
             }
             HostMessage::Accessibility(AccessibilityControl::Action(request)) => {
                 match self.view.accessibility_action(request) {
                     Ok(ActionOutcome::Performed) => {
-                        if self.accessibility.is_active() && self.view.needs_accessibility_update()
+                        if self.accessibility.is_active()
+                            && !self.view.needs_visual_frame()
+                            && self.view.needs_accessibility_update()
                         {
                             self.view.update_accessibility();
                         }

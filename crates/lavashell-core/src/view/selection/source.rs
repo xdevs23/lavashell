@@ -3,7 +3,6 @@ use super::TextDropTarget;
 use crate::geometry::Point;
 use crate::ui::{NodeId, NodeKind};
 use crate::view::View;
-use crate::view::component::index_of;
 use std::ops::Range;
 
 #[derive(Clone)]
@@ -57,7 +56,7 @@ impl View {
 
     #[must_use]
     pub fn text_selection_source(&self, id: NodeId) -> Option<TextSelectionSource> {
-        let index = index_of(&self.nodes, id)?;
+        let index = self.tree_index.index_of(id)?;
         if self.protected_index(index)
             || !self.current_text_target(index)
             || !self.text_selectable(index)

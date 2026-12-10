@@ -118,12 +118,13 @@ impl SurfaceRecords {
 
     pub fn open(
         &mut self,
-        view: View,
+        mut view: View,
         size: Size,
         density: Density,
         accessible_name: Option<String>,
     ) -> Result<SurfaceId, Error> {
         let id = self.surface_ids.next_id().map_err(Error::NumberSurface)?;
+        view.set_accessibility_active(false);
         let record = Record {
             view,
             sizing: SurfaceSizing::new(size),

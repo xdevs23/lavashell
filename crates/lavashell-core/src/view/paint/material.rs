@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::effects::{Material, ShapedMaterial};
 use crate::geometry::{Point, Rect};
-use crate::scene::{MaterialCommands, Transform};
+use crate::scene::{DrawCommand, MaterialCommands, Transform};
 use crate::shape::{RoundedRect, Shape};
 use crate::ui::ModifierElement;
 use crate::units::NonNegativeDp;
@@ -9,15 +9,48 @@ use crate::view::View;
 use crate::view::layout::shown_children;
 use crate::view::output::Painted;
 
+fn linear_stretch(stretch: Transform) -> Transform {
+    Transform {
+        translation: Point::default(),
+        ..stretch
+    }
+}
+
+pub(in crate::view) fn paint(
+    rect: Rect,
+    shaped: &ShapedMaterial,
+    stretch: Transform,
+    out: &mut Vec<DrawCommand>,
+    unwind: &mut impl Extend<DrawCommand>,
+) {
+    let stretch = linear_stretch(stretch);
+    if stretch == Transform::IDENTITY {
+        let shape = RoundedRect::new(rect, shaped.corners).into();
+        MaterialCommands::paint_direct(
+            &shaped.material,
+            &shape,
+            Point::new(rect.x, rect.y),
+            out,
+            unwind,
+        );
+        return;
+    }
+    commands_with_linear_stretch(rect, shaped, stretch).paint(out, unwind);
+}
+
 pub(in crate::view) fn commands(
     rect: Rect,
     shaped: &ShapedMaterial,
     stretch: Transform,
 ) -> MaterialCommands {
-    let stretch = Transform {
-        translation: Point::default(),
-        ..stretch
-    };
+    commands_with_linear_stretch(rect, shaped, linear_stretch(stretch))
+}
+
+fn commands_with_linear_stretch(
+    rect: Rect,
+    shaped: &ShapedMaterial,
+    stretch: Transform,
+) -> MaterialCommands {
     let rect = stretch.rect(rect);
     let shape = RoundedRect::new(rect, shaped.corners).into();
     let painted = MaterialCommands::of(&shaped.material, &shape, Point::new(rect.x, rect.y));

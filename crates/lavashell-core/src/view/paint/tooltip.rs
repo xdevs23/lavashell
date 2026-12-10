@@ -3,12 +3,12 @@ use crate::geometry::Rect;
 use crate::scene::DrawCommand;
 use crate::shape::Shape;
 use crate::units::Dp;
-use crate::view::component::index_of;
 use crate::view::{TextMeasurer, View};
 
 impl View {
     pub(in crate::view) fn paint_tooltip(&mut self, text: &mut impl TextMeasurer) {
-        let Some(index) = (self.routing.shown_tooltip()).and_then(|id| index_of(&self.nodes, id))
+        let Some(index) =
+            (self.routing.shown_tooltip()).and_then(|id| self.tree_index.index_of(id))
         else {
             return;
         };

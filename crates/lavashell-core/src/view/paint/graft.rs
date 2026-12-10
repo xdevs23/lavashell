@@ -15,14 +15,24 @@ pub(in crate::view) struct GraftShowing(BTreeMap<NamespaceId, NodeId>);
 
 impl GraftShowing {
     pub fn of(view: &View) -> Self {
-        let departing: BTreeSet<NodeId> = (view.transitions.departures())
-            .flat_map(|departure| departure.tree().nodes())
-            .filter(|node| grafted_namespace(node).is_some())
-            .map(|node| node.id)
-            .collect();
         let earlier = &view.painting.graft_showing.0;
+        if view.tree_index.grafts().is_empty() && earlier.is_empty() {
+            return Self::default();
+        }
+        let departing: BTreeSet<NodeId> = if earlier.is_empty() {
+            BTreeSet::new()
+        } else {
+            (view.transitions.departures())
+                .flat_map(|departure| departure.tree().nodes())
+                .filter(|node| grafted_namespace(node).is_some())
+                .map(|node| node.id)
+                .collect()
+        };
         let kept = (earlier.iter()).filter(|(_, node)| departing.contains(node));
-        let live = (view.nodes.iter()).filter_map(|node| Some((grafted_namespace(node)?, node.id)));
+        let live = (view.tree_index.grafts().iter()).filter_map(|&index| {
+            let node = &view.nodes[index];
+            Some((grafted_namespace(node)?, node.id))
+        });
         Self(
             kept.map(|(namespace, node)| (*namespace, *node))
                 .chain(live)

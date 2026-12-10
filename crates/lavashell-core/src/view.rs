@@ -45,6 +45,7 @@ mod shown_cursor;
 mod sweep;
 mod text_measurer;
 mod transition;
+mod tree_index;
 mod window_bounds;
 mod window_menu_key;
 mod window_presses;
@@ -69,6 +70,7 @@ pub use layout::{Proposal, measure_size_that_fits};
 use moving::Moving;
 pub use selection::{TextDropTarget, TextPasteTarget, TextSelectionSource};
 pub use shown_cursor::ShownCursor;
+use std::num::NonZeroU64;
 pub use text_measurer::{TextMeasurer, TextWidths, min_text_width};
 use transition::Transitions;
 pub use transition::{BoundsMotion, Exit, Transition};
@@ -405,6 +407,8 @@ pub struct View {
     scope: Scope,
     nodes: Vec<Node>,
     parents: parents::Parents,
+    tree_index: tree_index::TreeIndex,
+    tree_revisions: u64,
     graph: graph::Graph,
     layout: Vec<Layout>,
     routing: input::InputRouting,
@@ -449,6 +453,8 @@ impl View {
             scope: Scope::default(),
             nodes: Vec::new(),
             parents: parents::Parents::default(),
+            tree_index: tree_index::TreeIndex::default(),
+            tree_revisions: 0,
             graph: graph::Graph::default(),
             layout: Vec::new(),
             routing: input::InputRouting::default(),
@@ -476,6 +482,11 @@ impl View {
             motion_scope,
             key: ViewKey::default(),
         }
+    }
+
+    fn next_tree_revision(&mut self) -> Option<NonZeroU64> {
+        self.tree_revisions = self.tree_revisions.checked_add(1)?;
+        NonZeroU64::new(self.tree_revisions)
     }
 
     #[must_use]
@@ -509,7 +520,11 @@ impl View {
             || self.relayout
             || self.motion_scope.is_dirty()
             || self.scope.is_dirty()
-            || self.nodes.iter().any(Node::component_is_dirty)
+            || self
+                .tree_index
+                .components()
+                .iter()
+                .any(|&index| self.nodes[index].component_is_dirty())
             || self.failures.layout_retries.iter().any(LayoutRetry::is_due)
             || self.motion.timer_due()
             || !self.editing.sender.is_empty()
@@ -565,15 +580,14 @@ impl View {
     }
 
     pub(super) fn shown_bounds(&self, index: usize) -> Rect {
-        let id = self.nodes[index].id;
-        self.accessibility.geometry.get(&id).map_or_else(
-            || {
-                self.routing
-                    .moving
-                    .shown_follower(self.layout[index].painted_group, self.layout[index].rect)
-            },
-            |geometry| geometry.shown_bounds(&self.routing.moving),
-        )
+        let layout = &self.layout[index];
+        match layout.shown_bounds {
+            Some(bounds) => self.routing.moving.shown(bounds.group, bounds.rect),
+            None => self
+                .routing
+                .moving
+                .shown_follower(layout.painted_group, layout.rect),
+        }
     }
 
     #[must_use]

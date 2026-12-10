@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::paint::{Above, Detached, SharedPresence};
+use super::scroll::ScrollGeometry;
 use super::{PaintedHit, View, accessibility, scroll_followers};
 use crate::scene::Transform;
 use crate::ui::NodeId;
@@ -11,6 +12,7 @@ pub(super) struct Collected {
     pub hits: Vec<PaintedHit>,
     pub moving: Moving,
     pub geometry: BTreeMap<NodeId, accessibility::SemanticGeometry>,
+    pub scroll_geometry: BTreeMap<NodeId, ScrollGeometry>,
     pub followers: Vec<scroll_followers::ScrollFollower>,
     pub above: Vec<Above>,
     pub flown: BTreeMap<NodeId, Detached>,
@@ -37,6 +39,7 @@ impl View {
             hits: _hits_end_while_the_node_is_in_flight,
             moving,
             geometry: _geometry_ends_while_the_node_is_in_flight,
+            scroll_geometry: _scroll_geometry_ends_while_the_node_is_in_flight,
             followers,
             above,
             flown,
@@ -58,6 +61,10 @@ impl Collected {
         std::mem::swap(&mut self.hits, &mut view.routing.painted_hits);
         std::mem::swap(&mut self.moving, &mut view.routing.moving);
         std::mem::swap(&mut self.geometry, &mut view.accessibility.geometry);
+        std::mem::swap(
+            &mut self.scroll_geometry,
+            &mut view.painting.scroll_geometry,
+        );
         view.followers.exchange(&mut self.followers);
         std::mem::swap(&mut self.above, &mut view.painting.above);
         std::mem::swap(&mut self.flown, &mut view.painting.flown);

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::component::index_of;
 use super::pointers::Pointer;
 use super::{GraftInput, InputEvent, PassiveHit, View, laid_out_point};
 use crate::geometry::{Point, Rect, Size};
@@ -121,7 +120,7 @@ impl View {
             .filter(|id| !followed.contains_key(id))
             .and_then(|id| {
                 let spot = self.routing.followed_hovers.spot_of(id)?;
-                let index = index_of(&self.nodes, id)?;
+                let index = self.tree_index.index_of(id)?;
                 self.graft_input(index)
                     .map(|_| (id, self.followed_hover(id, spot)))
             });
@@ -140,7 +139,10 @@ impl View {
     }
 
     fn followed_hover(&self, id: NodeId, spot: HoverSpot) -> FollowedHover {
-        let receiver = index_of(&self.nodes, id).and_then(|index| self.hover_receiver(index));
+        let receiver = self
+            .tree_index
+            .index_of(id)
+            .and_then(|index| self.hover_receiver(index));
         FollowedHover { spot, receiver }
     }
 
@@ -181,7 +183,7 @@ impl View {
     }
 
     fn is_within(&self, node: NodeId, ancestor: NodeId) -> bool {
-        index_of(&self.nodes, node).is_some_and(|index| {
+        self.tree_index.index_of(node).is_some_and(|index| {
             (self.parents.ancestry(index)).any(|within| self.nodes[within].id == ancestor)
         })
     }

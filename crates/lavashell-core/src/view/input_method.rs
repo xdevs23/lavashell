@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::component::index_of;
 use super::composition::FieldPreedit;
 use super::graft::FromWindow;
 use super::navigation::FocusDirection;
@@ -217,7 +216,7 @@ impl View {
 
     fn session_text_handler(&self) -> Option<usize> {
         let id = self.routing.focus.node()?;
-        let index = index_of(&self.nodes, id)?;
+        let index = self.tree_index.index_of(id)?;
         let node = &self.nodes[index];
         (node.typed_text_action.is_some()
             && !matches!(node.kind, NodeKind::TextInput { .. })
@@ -228,7 +227,7 @@ impl View {
 
     pub(super) fn session_field(&self) -> Option<usize> {
         let id = self.routing.selection_target()?;
-        let index = index_of(&self.nodes, id)?;
+        let index = self.tree_index.index_of(id)?;
         (matches!(self.nodes[index].kind, NodeKind::TextInput { .. })
             && !self.accessibility_semantics(index).state.form.read_only
             && self.reaches(index, InputKind::Text))

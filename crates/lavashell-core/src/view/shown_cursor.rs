@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::component::index_of;
 use super::paint::graft::grafted_namespace;
 use super::{Cursor, Hit, View};
 use crate::scene::tree::NamespaceId;
@@ -42,6 +41,6 @@ impl View {
     }
 
     fn grafted_at(&self, hit: &Hit) -> Option<NamespaceId> {
-        grafted_namespace(&self.nodes[index_of(&self.nodes, hit.id)?])
+        grafted_namespace(&self.nodes[self.tree_index.index_of(hit.id)?])
     }
 }

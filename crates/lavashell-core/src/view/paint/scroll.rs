@@ -13,6 +13,7 @@ use crate::view::scroll::base_content_clamp;
 use crate::view::scroll_followers::{ScrollFollower, active_clamp};
 use crate::view::sweep::Sweep;
 use crate::view::{HitClip, View};
+use std::borrow::Cow;
 
 pub(super) struct Scrolled {
     slot: ScrolledSlot,
@@ -123,11 +124,13 @@ impl View {
         rect: Rect,
         corners: Corners<Radius>,
         transform: Transform,
-        clips: &mut Vec<HitClip>,
+        clips: &mut Cow<'_, [HitClip]>,
         unwind: &mut Unwind,
     ) {
         let clip = HitClip::new(rect, corners, transform);
-        clips.push(clip.in_group(self.routing.moving.current));
+        clips
+            .to_mut()
+            .push(clip.in_group(self.routing.moving.current));
         unwind.scope(&mut self.painting.canvas, Scope::clip(rect, corners));
     }
 

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::component::index_of;
 use super::gestures::euclidean_distance;
 use super::{InputEvent, InputTime, View};
 use crate::geometry::Point;
@@ -111,7 +110,7 @@ impl View {
 
     fn intercepts_window_region_press(&mut self, at: Point, button: PointerButton) -> bool {
         let region = (self.routing.window_regions_at(at).next()).map(|(region, _)| region.id);
-        let Some(index) = region.and_then(|id| index_of(&self.nodes, id)) else {
+        let Some(index) = region.and_then(|id| self.tree_index.index_of(id)) else {
             return false;
         };
         InputEvent::pressed_by(button, at)

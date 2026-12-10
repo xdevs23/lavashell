@@ -10,6 +10,28 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 impl HostedViews {
+    pub(crate) fn needs_accessible_frame(&self, host: &View) -> bool {
+        let mut pending: Vec<_> = self
+            .guests_in(host)
+            .into_iter()
+            .map(|(hosted, _)| hosted)
+            .collect();
+        let mut visited = BTreeSet::new();
+        while let Some(hosted) = pending.pop() {
+            if !visited.insert(hosted.namespace) {
+                continue;
+            }
+            if let Guest::View(view) = &hosted.guest {
+                let view = view.borrow();
+                if view.needs_visual_frame() || view.accessibility().nodes.is_empty() {
+                    return true;
+                }
+                pending.extend(self.guests_in(&view).into_iter().map(|(child, _)| child));
+            }
+        }
+        false
+    }
+
     pub(crate) fn set_accessibility_active_in(&self, surface: SurfaceId, active: bool) {
         for hosted in self.live() {
             if self.surface_of(&hosted) == Some(surface) {
@@ -104,7 +126,7 @@ impl HostedViews {
             match &hosted.guest {
                 Guest::View(view) => {
                     let mut view = view.borrow_mut();
-                    if view.needs_accessibility_update() {
+                    if !view.needs_visual_frame() && view.needs_accessibility_update() {
                         view.update_accessibility();
                     }
                     let grafts = self.owned_graft_nodes(&view, &mut pending);

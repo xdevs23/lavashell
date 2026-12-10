@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::ViewActor;
-use super::frames::send_frame;
+use super::frames::{finish_frame, send_frame};
+use crate::hosted_views::Guest;
 use crate::scheduler::SchedulerInput;
 use crate::surface_records::AccessibilityFailure;
 use crate::view_actor::{Stopped, ViewError};
@@ -105,13 +106,43 @@ impl<P: RenderedPlatform> ViewActor<P> {
 
     fn accessibility_event(&mut self, event: AccessibilityEvent) -> Result<(), ViewError> {
         let id = event.surface();
+        let hosted = self.surfaces.records().hosted().clone();
         let (scene, shaper) = (&mut self.actors.scene, &mut self.shaper);
         let observers = &mut self.observers;
         let show = |view: &mut View, viewport: Viewport| {
             let failed = |failures| observers.report_failures(id, failures);
             send_frame(view, scene.sink(id, None), failed, |view, sink| {
                 frame_into(view, viewport, &mut shaper.surface(id), sink)
-            })
+            })?;
+            let mut hosts = vec![hosted.guests_in(view)];
+            while let Some(guests) = hosts.pop() {
+                for (guest, guest_viewport) in guests {
+                    let Guest::View(guest_view) = guest.guest() else {
+                        continue;
+                    };
+                    let Some(mut sink) = scene.grafted_sink(id, guest.namespace()) else {
+                        continue;
+                    };
+                    let mut guest_view = guest_view.borrow_mut();
+                    guest_view.set_accessibility_active(true);
+                    guest_view.set_accessibility_text_geometry(true);
+                    if guest_view.needs_visual_frame()
+                        || guest_view.accessibility().nodes.is_empty()
+                    {
+                        let framed = frame_into(
+                            &mut guest_view,
+                            guest_viewport,
+                            &mut shaper.surface(id),
+                            &mut sink,
+                        );
+                        finish_frame(framed, true, |failures| {
+                            observers.report_failures(id, failures);
+                        })?;
+                    }
+                    hosts.push(hosted.guests_in(&guest_view));
+                }
+            }
+            Ok(())
         };
         let outcome = self
             .surfaces

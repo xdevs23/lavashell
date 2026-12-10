@@ -2,7 +2,7 @@
 use super::View;
 use super::layout::Layout;
 use crate::geometry::Rect;
-use crate::window::{WINDOW, WindowRegion};
+use crate::window::WINDOW;
 
 impl View {
     #[must_use]
@@ -14,8 +14,7 @@ impl View {
     }
 
     fn frame_content(&self) -> Option<Rect> {
-        let frame =
-            (self.nodes.iter()).position(|node| node.window_region == Some(WindowRegion::Frame))?;
+        let frame = self.tree_index.frame_region()?;
         self.layout.get(frame).map(Layout::content_box)
     }
 }

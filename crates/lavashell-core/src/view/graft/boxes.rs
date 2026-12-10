@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::geometry::{Point, Size};
 use crate::ui::NodeId;
-use crate::view::component::index_of;
 use crate::view::moving::Moving;
 use crate::view::{HitArea, PaintedHit, View};
 
@@ -60,7 +59,7 @@ impl View {
         let earlier = std::mem::take(&mut self.routing.graft_boxes);
         let held = earlier.into_iter().filter(|graft| {
             !painted.iter().any(|shown| shown.id == graft.id)
-                && index_of(&self.nodes, graft.id).is_some()
+                && self.tree_index.index_of(graft.id).is_some()
                 && self.routing.is_captured(graft.id)
         });
         let held: Vec<GraftBox> = held.collect();

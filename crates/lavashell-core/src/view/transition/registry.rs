@@ -10,7 +10,7 @@ enum Lifecycle {
     Arriving,
     Resting,
     Leaving {
-        departure: Departure,
+        departure: Box<Departure>,
         exit: Box<Exit>,
     },
 }
@@ -57,7 +57,7 @@ impl TransitionState {
         else {
             return None;
         };
-        Some(departure)
+        Some(*departure)
     }
 
     fn exit_ended(&self) -> bool {
@@ -82,7 +82,7 @@ impl TransitionState {
     fn leave(&mut self, departure: Departure, exit: Exit) -> Result<(), AnimationError> {
         departure.run_exit_actions()?;
         self.lifecycle = Lifecycle::Leaving {
-            departure,
+            departure: Box::new(departure),
             exit: Box::new(exit),
         };
         self.animate_to(self.animation.target())
@@ -172,6 +172,10 @@ impl Transitions {
         self.states
             .get(&id)
             .is_some_and(TransitionState::is_leaving)
+    }
+
+    pub fn has_departures(&self) -> bool {
+        self.states.values().any(TransitionState::is_leaving)
     }
 
     pub fn paints_above(&self, id: NodeId) -> bool {

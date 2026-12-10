@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod placement;
 
+use super::collected::Collected;
 use super::crossing::Crossed;
 use super::moving::MovingGroup;
 use super::output::{GroupId, Painted};
 use super::paint::{
-    Above, Culling, Detached, Inherited, PaintingMove, Presented, PresentedLook, Reprojected,
-    SharedPresence,
+    Above, Culling, Detached, Inherited, PaintingMove, PresentedLook, Reprojected, SharedPresence,
 };
+use super::scroll::ScrollGeometry;
 use super::{PaintedHit, TextMeasurer, View, accessibility, paint, scroll_followers};
 use crate::geometry::{Constraints, Point, Rect, Scale, Size};
 use crate::reactive::Phase;
@@ -15,11 +16,12 @@ use crate::scene::Transform;
 use crate::style::ContentColors;
 use crate::ui::{NodeId, Part};
 use crate::units::Dp;
-use crate::view::component::{collect_descendants, index_of};
+use crate::view::component::{collect_descendants, collect_descendants_vec, index_of};
 use crate::view::focus::{FocusSource, FocusedNode};
-use crate::view::layout::{Layout, Measuring, Visibility};
+use crate::view::layout::{Layout, Measuring, ShownBounds, Visibility};
 use lavashell_enum_values::FlagSet;
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -42,7 +44,20 @@ enum OutsideRead {
     NaturalWidth(NodeId, Dp),
 }
 
+#[derive(Clone, Copy)]
+struct RetainedGeometry {
+    index: usize,
+    node: NodeId,
+    rect: Rect,
+    painted_group: Option<GroupId>,
+    shown_bounds: Option<ShownBounds>,
+}
+
 struct Painting {
+    tree_revision: Option<NonZeroU64>,
+    layout_revision: u64,
+    descendant_ids: Vec<NodeId>,
+    component_descendants: Vec<usize>,
     key: PaintKey,
     items: Arc<[Painted]>,
     place: PaintingPlace,
@@ -51,13 +66,20 @@ struct Painting {
     followers: Vec<scroll_followers::ScrollFollower>,
     above: Vec<Above>,
     flown: BTreeMap<NodeId, Detached>,
-    geometry: Vec<(NodeId, Rect, Option<GroupId>)>,
+    geometry: Vec<RetainedGeometry>,
     fields: Vec<(NodeId, Scale)>,
     accessibility_geometry: Vec<(NodeId, accessibility::SemanticGeometry)>,
+    scroll_geometry: Vec<(NodeId, ScrollGeometry)>,
     shared: Vec<SharedPresence>,
     holds_leaving_shared: bool,
     modal: bool,
     culled_outside: Option<Culling>,
+}
+
+impl Painting {
+    pub(super) fn contains_descendant(&self, id: NodeId) -> bool {
+        self.descendant_ids.binary_search(&id).is_ok()
+    }
 }
 
 #[derive(PartialEq)]
@@ -69,7 +91,7 @@ struct InteractionKey {
     modal_root: Option<NodeId>,
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct PointerKey {
     capture: Option<NodeId>,
     over: Option<NodeId>,
@@ -129,14 +151,28 @@ impl Retained {
     }
 
     pub fn forget_paintings_around(&mut self, ids: &BTreeSet<NodeId>) {
+        if ids.is_empty() {
+            return;
+        }
         self.paintings.retain(|key, painting| {
-            !ids.contains(key) && !painting.geometry.iter().any(|(id, _, _)| ids.contains(id))
+            if ids.contains(key) {
+                return false;
+            }
+            if ids.len() < painting.descendant_ids.len() {
+                !ids.iter().any(|&id| painting.contains_descendant(id))
+            } else {
+                !painting.descendant_ids.iter().any(|id| ids.contains(id))
+            }
         });
     }
 
     pub fn clear(&mut self) {
         self.paintings.clear();
         self.layouts.clear();
+    }
+
+    pub fn clear_paintings(&mut self) {
+        self.paintings.clear();
     }
 
     pub fn forget_painting(&mut self, id: NodeId) {
@@ -264,17 +300,7 @@ impl View {
         let presented = presented.placed_at(position);
         let placed = presented.transform;
         let id = self.nodes[index].id;
-        let mut indices = BTreeSet::new();
-        collect_descendants(&self.nodes, index, &mut indices);
-        let key = self.paint_key(index, &indices, &presented, &inherited);
-        let editing = (key.interaction.focused)
-            .is_some_and(|focused| self.editing.edits.contains_key(&focused.node));
-        let subtree_dirty = indices.iter().any(|i| self.nodes[*i].component_is_dirty());
         let culling = presented.culling.in_frame(placed);
-        let current = (self.retained.paintings.get(&id)).is_some_and(|painting| {
-            painting.key == key
-                && (painting.culled_outside).is_none_or(|painted| painted.covers(culling))
-        });
         let laid_out = inherited.laid_out.offset(position.x, position.y);
         let place = PaintingPlace {
             placed,
@@ -282,15 +308,33 @@ impl View {
             laid_out,
             viewport: self.viewport_origin,
         };
-        let reprojected = (!editing && !subtree_dirty && current)
-            .then(|| self.reproject_painting(id, &place))
-            .flatten();
-        if let Some(reprojected) = reprojected {
-            self.stats.reused_components += 1;
-            self.restore_painting(id, &reprojected);
-            self.place_painting(id, position, inherited.clips, reprojected);
-            self.close_outer_layers(outer);
+        let fast_matches = self.can_reuse_painting_fast(id, &presented, &inherited, culling);
+        if fast_matches && let Some(reprojected) = self.reproject_painting(id, &place) {
+            self.reuse_painting(id, position, inherited.clips, reprojected, outer);
             return;
+        }
+        let mut indices = Vec::new();
+        collect_descendants_vec(&self.nodes, index, &mut indices);
+        indices.sort_unstable();
+        let mut descendant_ids: Vec<NodeId> = indices.iter().map(|&i| self.nodes[i].id).collect();
+        descendant_ids.sort_unstable();
+        let key = self.paint_key(index, &indices, &descendant_ids, &presented, &inherited);
+        if !fast_matches {
+            let editing = (key.interaction.focused)
+                .is_some_and(|focused| self.editing.edits.contains_key(&focused.node));
+            let subtree_dirty = indices.iter().any(|i| self.nodes[*i].component_is_dirty());
+            let current = (self.retained.paintings.get(&id)).is_some_and(|painting| {
+                painting.key == key
+                    && (painting.culled_outside).is_none_or(|painted| painted.covers(culling))
+            });
+            if !editing
+                && !subtree_dirty
+                && current
+                && let Some(reprojected) = self.reproject_painting(id, &place)
+            {
+                self.reuse_painting(id, position, inherited.clips, reprojected, outer);
+                return;
+            }
         }
         let canvas = self.painting.open_items();
         let isolated = self.isolate();
@@ -305,44 +349,24 @@ impl View {
         });
         let collected = self.restore(isolated);
         let culled = std::mem::replace(&mut self.painting.culled, culled_around);
-        let painting = Painting {
+        let items = self.painting.close_items(canvas).into();
+        let painting = self.build_painting(PaintedSubtree {
+            id,
+            indices: &indices,
+            descendant_ids,
             key,
-            items: self.painting.close_items(canvas).into(),
+            items,
             place,
-            hits: collected.hits,
-            moving: collected.moving.into_groups(),
-            followers: (collected.followers.into_iter())
-                .map(|follower| follower.in_component(id))
-                .collect(),
-            above: collected.above,
-            flown: collected.flown,
-            geometry: (indices.iter())
-                .map(|i| {
-                    (
-                        self.nodes[*i].id,
-                        self.layout[*i].rect,
-                        self.layout[*i].painted_group,
-                    )
-                })
-                .collect(),
-            fields: (indices.iter())
-                .filter_map(|i| {
-                    let id = self.nodes[*i].id;
-                    self.editing
-                        .positions
-                        .get(&id)
-                        .map(|field| (id, field.scale))
-                })
-                .collect(),
-            accessibility_geometry: collected.geometry.into_iter().collect(),
-            shared: collected.shared,
-            holds_leaving_shared: collected.holds_leaving_shared,
-            modal: indices.iter().any(|&i| self.is_modal(i)),
+            collected,
             culled_outside: culled.then_some(culling),
-        };
-        let around = self.routing.moving.current_follower;
+        });
+        let around_moving = self.routing.moving.current;
+        let around_follower = self.routing.moving.current_follower;
         for &i in &indices {
-            self.layout[i].painted_group = self.layout[i].painted_group.or(around);
+            self.layout[i].painted_group = self.layout[i].painted_group.or(around_follower);
+            if let Some(shown) = &mut self.layout[i].shown_bounds {
+                shown.group = shown.group.or(around_moving);
+            }
         }
         let mut moving = self.routing.moving.inside();
         moving.place(&painting.moving, Transform::IDENTITY);
@@ -353,74 +377,92 @@ impl View {
         self.close_outer_layers(outer);
     }
 
-    fn paint_key(
-        &self,
-        root: usize,
-        indices: &BTreeSet<usize>,
-        presented: &Presented,
-        inherited: &Inherited,
-    ) -> PaintKey {
-        let ids = indices
-            .iter()
-            .map(|i| self.nodes[*i].id)
-            .collect::<BTreeSet<_>>();
-        let local = |id: Option<NodeId>| id.filter(|id| ids.contains(id));
-        let focused =
-            (self.routing.focus.focused_node()).filter(|focused| ids.contains(&focused.node));
-        PaintKey {
-            look: presented.look(),
-            sizes: indices
-                .iter()
-                .map(|i| (self.nodes[*i].id, self.layout[*i].size))
-                .collect(),
-            hidden: (indices.iter())
-                .filter(|i| self.layout[**i].visibility == Visibility::Hidden)
-                .map(|i| self.nodes[*i].id)
-                .collect(),
-            selectable: (indices.iter())
-                .filter(|i| self.text_selectable(**i))
-                .map(|i| self.nodes[*i].id)
-                .collect(),
-            starts: (indices.iter())
-                .flat_map(|i| {
-                    let id = self.nodes[*i].id;
-                    (self.layout[*i].starts.iter()).map(move |start| (id, *start))
-                })
-                .collect(),
-            interaction: InteractionKey {
-                focused,
-                focus_source: focused.and(self.routing.focus.source()),
-                pointers: (self.routing.pointers.values())
-                    .map(|pointer| PointerKey {
-                        capture: local(pointer.capture()),
-                        over: local(pointer.over()),
-                        hover_target: local(pointer.hover_target()),
-                    })
-                    .filter(|pointer| *pointer != PointerKey::default())
-                    .collect(),
-                window_focused: self.window_focused,
-                modal_root: self.routing.modal_root,
-            },
-            leaving: self
-                .painting
-                .sibling_orders
-                .leaving_under(ids.iter().copied(), |id| self.transitions.is_leaving(id)),
-            crossed: (indices.iter())
-                .filter(|i| **i != root)
-                .filter_map(|i| Some((self.nodes[*i].id, self.crossings.crossed(*i)?.clone())))
-                .collect(),
-            content_colors: inherited.content_colors.clone(),
-            source: inherited.source,
-            shown_grafts: (indices.iter())
+    fn reuse_painting(
+        &mut self,
+        id: NodeId,
+        position: Point,
+        clips: &[super::HitClip],
+        reprojected: Reprojected,
+        outer: paint::OuterLayers,
+    ) {
+        self.stats.reused_components += 1;
+        self.restore_painting(id, &reprojected);
+        self.place_painting(id, position, clips, reprojected);
+        self.close_outer_layers(outer);
+    }
+
+    fn build_painting(&self, painted: PaintedSubtree<'_>) -> Painting {
+        let PaintedSubtree {
+            id,
+            indices,
+            descendant_ids,
+            key,
+            items,
+            place,
+            collected,
+            culled_outside,
+        } = painted;
+        let fields = if self.editing.positions.is_empty() {
+            Vec::new()
+        } else {
+            (indices.iter())
                 .filter_map(|i| {
-                    let node = &self.nodes[*i];
-                    let namespace = paint::graft::grafted_namespace(node)?;
-                    Some((
-                        node.id,
-                        self.painting.graft_showing.shows(namespace, node.id),
-                    ))
+                    let id = self.nodes[*i].id;
+                    self.editing
+                        .positions
+                        .get(&id)
+                        .map(|field| (id, field.scale))
                 })
+                .collect()
+        };
+        let modal =
+            !self.tree_index.modals().is_empty() && indices.iter().any(|&i| self.is_modal(i));
+        let mut geometry = Vec::with_capacity(indices.len());
+        geometry.extend(indices.iter().map(|&i| RetainedGeometry {
+            index: i,
+            node: self.nodes[i].id,
+            rect: self.layout[i].rect,
+            painted_group: self.layout[i].painted_group,
+            shown_bounds: self.layout[i].shown_bounds,
+        }));
+        Painting {
+            tree_revision: self.tree_index.revision(),
+            layout_revision: self.stats.layouts,
+            descendant_ids,
+            component_descendants: indices
+                .iter()
+                .copied()
+                .filter(|&i| self.nodes[i].component.is_some())
                 .collect(),
+            key,
+            items,
+            place,
+            hits: collected.hits,
+            moving: collected.moving.into_groups(),
+            followers: (collected.followers.into_iter())
+                .map(|follower| follower.in_component(id))
+                .collect(),
+            above: collected.above,
+            flown: collected.flown,
+            geometry,
+            fields,
+            accessibility_geometry: collected.geometry.into_iter().collect(),
+            scroll_geometry: collected.scroll_geometry.into_iter().collect(),
+            shared: collected.shared,
+            holds_leaving_shared: collected.holds_leaving_shared,
+            modal,
+            culled_outside,
         }
     }
+}
+
+struct PaintedSubtree<'a> {
+    id: NodeId,
+    indices: &'a [usize],
+    descendant_ids: Vec<NodeId>,
+    key: PaintKey,
+    items: Arc<[Painted]>,
+    place: PaintingPlace,
+    collected: Collected,
+    culled_outside: Option<Culling>,
 }

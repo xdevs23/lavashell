@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::View;
 use super::parents::ROOT;
+use super::tree_index::{NodeIndexFingerprint, TreeIndex};
 use crate::reactive::Phase;
 use crate::ui::{Node, NodeId};
 use lavashell_enum_values::FlagSet;
@@ -18,10 +19,12 @@ impl View {
         let mut covered = BTreeSet::new();
         let mut stale = BTreeSet::new();
         let mut failures = Vec::new();
-        for (index, node) in self.nodes.iter().enumerate() {
+        for component_slot in 0..self.tree_index.components().len() {
+            let index = self.tree_index.components()[component_slot];
             if covered.contains(&index) {
                 continue;
             }
+            let node = &self.nodes[index];
             let Some(component) = &node.component else {
                 continue;
             };
@@ -30,8 +33,10 @@ impl View {
             {
                 continue;
             }
+            let lays_out_and_paints_from_its_nodes = component.lays_out_and_paints_from_its_nodes();
             let mut ui = component.build(node, self.handles());
             self.stats.component_compositions += 1;
+            let node = &self.nodes[index];
             let empty_unchanged = ui.failures.is_empty()
                 && self.failures.layout_retries.is_empty()
                 && node.children.is_empty()
@@ -40,7 +45,7 @@ impl View {
                 && ui.nodes[0].on_exit.is_empty()
                 && node.crossings.is_empty()
                 && ui.nodes[0].crossings.is_empty()
-                && component.lays_out_and_paints_from_its_nodes();
+                && lays_out_and_paints_from_its_nodes;
             if empty_unchanged {
                 continue;
             }
@@ -67,8 +72,13 @@ impl View {
                 .all(|(&index, tree)| subtree_has_same_layout(tree, 0, &self.nodes, index, true));
         if layout_unchanged {
             self.retained.forget_paintings_around(&stale);
+            let mut index_changed = false;
             for (index, mut tree) in replacements {
-                replace_subtree_in_place(&mut self.nodes, index, &mut tree, 0);
+                index_changed |= replace_subtree_in_place(&mut self.nodes, index, &mut tree, 0);
+            }
+            if index_changed {
+                let revision = self.next_tree_revision();
+                self.tree_index.rebuild(&self.nodes, revision);
             }
             return Refresh::LayoutUnchanged;
         }
@@ -122,6 +132,13 @@ pub(super) fn collect_descendants(nodes: &[Node], index: usize, result: &mut BTr
     }
 }
 
+pub(super) fn collect_descendants_vec(nodes: &[Node], index: usize, result: &mut Vec<usize>) {
+    result.push(index);
+    for &child in &nodes[index].children {
+        collect_descendants_vec(nodes, child, result);
+    }
+}
+
 pub(super) fn append(
     source: &[Node],
     index: usize,
@@ -163,15 +180,18 @@ fn replace_subtree_in_place(
     earlier_index: usize,
     replacement: &mut [Node],
     replacement_index: usize,
-) {
+) -> bool {
+    let before: NodeIndexFingerprint = TreeIndex::node_fingerprint(&nodes[earlier_index]);
     let new_children = std::mem::take(&mut replacement[replacement_index].children);
     let old_children = std::mem::take(&mut nodes[earlier_index].children);
+    let mut changed = false;
     for (new_child, &old_child) in new_children.into_iter().zip(&old_children) {
-        replace_subtree_in_place(nodes, old_child, replacement, new_child);
+        changed |= replace_subtree_in_place(nodes, old_child, replacement, new_child);
     }
     std::mem::swap(
         &mut nodes[earlier_index],
         &mut replacement[replacement_index],
     );
     nodes[earlier_index].children = old_children;
+    changed || TreeIndex::node_fingerprint(&nodes[earlier_index]) != before
 }

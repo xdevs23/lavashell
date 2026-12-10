@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::component::index_of;
 use super::gestures::{Arena, Contender, Event};
 use super::input::InputRouting;
 use super::propagation::Delivery;
@@ -283,14 +282,14 @@ impl View {
     }
 
     fn hover_affects_paint(&self, id: Option<NodeId>) -> bool {
-        let Some(index) = id.and_then(|id| index_of(&self.nodes, id)) else {
+        let Some(index) = id.and_then(|id| self.tree_index.index_of(id)) else {
             return false;
         };
         (self.parents.ancestry(index)).any(|ancestor| self.observes_interaction(ancestor))
     }
 
     fn capture_affects_paint(&self, id: Option<NodeId>) -> bool {
-        let Some(index) = id.and_then(|id| index_of(&self.nodes, id)) else {
+        let Some(index) = id.and_then(|id| self.tree_index.index_of(id)) else {
             return false;
         };
         self.observes_interaction(index)

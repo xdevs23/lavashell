@@ -8,7 +8,7 @@ use crate::keyboard::{Key, Shortcut};
 use crate::scroll::page_length;
 use crate::ui::NodeId;
 use crate::units::Dp;
-use crate::view::component::{collect_descendants, index_of};
+use crate::view::component::index_of;
 use crate::view::layout::Visibility;
 use std::collections::BTreeSet;
 
@@ -24,7 +24,7 @@ impl View {
             let mut index = index_of(previous.nodes(), id)?;
             loop {
                 let id = previous.nodes()[index].id;
-                if self.nodes.iter().any(|node| node.id == id) {
+                if self.tree_index.index_of(id).is_some() {
                     return Some(id);
                 }
                 index = previous.parents().node_of(index)?;
@@ -43,7 +43,7 @@ impl View {
             return;
         }
         let normalized = self.routing.focus.node().and_then(|id| {
-            let mut index = index_of(&self.nodes, id)?;
+            let mut index = self.tree_index.index_of(id)?;
             loop {
                 let id = self.nodes[index].id;
                 if self.routing.takes_focus(id) {
@@ -95,22 +95,21 @@ impl View {
         Some(ids[next])
     }
 
-    pub(super) fn disabled_nodes(&self) -> BTreeSet<NodeId> {
-        let mut disabled = BTreeSet::new();
+    fn disabled_mask(&self) -> Vec<bool> {
+        let mut disabled = vec![false; self.nodes.len()];
         if !self.nodes.is_empty() {
-            self.collect_disabled(0, false, &mut disabled);
+            self.mark_disabled(0, false, &mut disabled);
         }
         disabled
     }
 
-    fn collect_disabled(&self, index: usize, inherited: bool, disabled: &mut BTreeSet<NodeId>) {
-        let node = &self.nodes[index];
+    fn mark_disabled(&self, index: usize, inherited: bool, disabled: &mut [bool]) {
         let inherited = inherited || self.blocks_input(index);
         if inherited {
-            let _always_new_as_each_node_is_visited_once = disabled.insert(node.id);
+            disabled[index] = true;
         }
-        for child in &node.children {
-            self.collect_disabled(*child, inherited, disabled);
+        for &child in &self.nodes[index].children {
+            self.mark_disabled(child, inherited, disabled);
         }
     }
 
@@ -125,53 +124,36 @@ impl View {
     }
 
     pub(super) fn topmost_modal(&self) -> Option<usize> {
-        (0..self.nodes.len())
+        self.tree_index
+            .modals()
+            .iter()
             .rev()
+            .copied()
             .find(|&index| self.is_modal(index))
     }
 
     pub(super) fn shown_modals(&self) -> BTreeSet<NodeId> {
-        (0..self.nodes.len())
+        self.tree_index
+            .modals()
+            .iter()
+            .copied()
             .filter(|&index| self.is_modal(index))
             .map(|index| self.nodes[index].id)
             .collect()
     }
 
-    pub(super) fn modal_nodes(&self) -> Option<BTreeSet<NodeId>> {
-        let index = self.topmost_modal()?;
-        let mut descendants = BTreeSet::new();
-        collect_descendants(&self.nodes, index, &mut descendants);
-        Some(
-            descendants
-                .iter()
-                .map(|index| self.nodes[*index].id)
-                .collect(),
-        )
-    }
-
-    pub(super) fn input_enabled_nodes(&self) -> BTreeSet<NodeId> {
-        self.within_modal(self.enabled_nodes())
-    }
-
-    fn enabled_nodes(&self) -> BTreeSet<NodeId> {
-        let disabled = self.disabled_nodes();
-        (self.nodes.iter())
-            .map(|node| node.id)
-            .filter(|id| !disabled.contains(id))
-            .collect()
-    }
-
-    fn within_modal(&self, nodes: BTreeSet<NodeId>) -> BTreeSet<NodeId> {
-        match self.modal_nodes() {
-            Some(modal) => nodes.intersection(&modal).copied().collect(),
-            None => nodes,
+    fn modal_mask(&self) -> Option<Vec<bool>> {
+        let root = self.topmost_modal()?;
+        let mut inside = vec![false; self.nodes.len()];
+        let mut stack = vec![root];
+        while let Some(index) = stack.pop() {
+            inside[index] = true;
+            stack.extend(self.nodes[index].children.iter().copied());
         }
+        Some(inside)
     }
 
     pub(super) fn filter_input_hits(&mut self) {
-        let enabled = self.enabled_nodes();
-        let within_modal = self.within_modal(enabled.clone());
-        let beneath_pointer_stops = self.nodes_beneath_pointer_stops();
         self.routing.hits.clear();
         self.routing.tooltips.clear();
         self.routing.hover_targets.clear();
@@ -179,28 +161,43 @@ impl View {
         self.routing.cursor_hits.clear();
         self.routing.window_regions.clear();
         self.routing.graft_boxes = self.graft_boxes_after_paint();
+        if self.routing.painted_hits.is_empty() {
+            return;
+        }
+        let disabled = self.disabled_mask();
+        let modal = self.modal_mask();
+        let beneath_pointer_stops = self.beneath_pointer_stops_mask();
         let shown = self.routing.painted_hits.iter().filter(|hit| {
-            let area = hit.area();
-            let reachable = if hit.shut_off_by_modal() {
-                &within_modal
-            } else {
-                &enabled
+            let Some(index) = self.tree_index.index_of(hit.id()) else {
+                return false;
             };
-            reachable.contains(&hit.id())
-                && !(hit.found_by_position_alone() && beneath_pointer_stops.contains(&hit.id()))
-                && area.clips.iter().all(|clip| {
-                    let clip_rect = clip.shape.rect();
-                    if clip.group == area.group {
-                        area.rect.intersection(clip_rect).is_some()
-                    } else {
-                        (self.routing.moving.shown(area.group, area.rect))
-                            .intersection(self.routing.moving.shown(clip.group, clip_rect))
+            if disabled[index] {
+                return false;
+            }
+            if hit.shut_off_by_modal() && modal.as_ref().is_some_and(|inside| !inside[index]) {
+                return false;
+            }
+            if hit.found_by_position_alone()
+                && beneath_pointer_stops
+                    .as_ref()
+                    .is_some_and(|beneath| beneath[index])
+            {
+                return false;
+            }
+            let area = hit.area();
+            area.clips.iter().all(|clip| {
+                let clip_rect = clip.shape.rect();
+                if clip.group == area.group {
+                    area.rect.intersection(clip_rect).is_some()
+                } else {
+                    (self.routing.moving.shown(area.group, area.rect))
+                        .intersection(self.routing.moving.shown(clip.group, clip_rect))
+                        .is_some()
+                        || (self.routing.moving.rested(area.group, area.rect))
+                            .intersection(self.routing.moving.rested(clip.group, clip_rect))
                             .is_some()
-                            || (self.routing.moving.rested(area.group, area.rect))
-                                .intersection(self.routing.moving.rested(clip.group, clip_rect))
-                                .is_some()
-                    }
-                })
+                }
+            })
         });
         for hit in shown {
             match hit {

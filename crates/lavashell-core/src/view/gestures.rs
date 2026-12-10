@@ -15,7 +15,6 @@ use super::{Hit, View};
 use crate::geometry::{Axis, Point, Rect};
 use crate::ui::{Gestures, NodeId, PointerId};
 use crate::units::Dp;
-use crate::view::component::index_of;
 pub(super) use arena::{Arena, Outcome, Won};
 use lavashell_enum_values::enum_with_values;
 
@@ -164,7 +163,7 @@ impl View {
     }
 
     fn hit_path(&self, hit: NodeId, at: Point) -> Vec<usize> {
-        let Some(mut index) = index_of(&self.nodes, hit) else {
+        let Some(mut index) = self.tree_index.index_of(hit) else {
             return Vec::new();
         };
         let mut path = vec![index];
@@ -221,14 +220,16 @@ impl View {
                 .routing
                 .focus
                 .node()
-                .and_then(|id| index_of(&self.nodes, id))
+                .and_then(|id| self.tree_index.index_of(id))
                 .is_some_and(|index| self.focus_affects_paint(index));
             let changed = self
                 .routing
                 .focus
                 .move_with_source(won.node, FocusSource::Pointer);
             if changed {
-                let after_visible = index_of(&self.nodes, won.node)
+                let after_visible = self
+                    .tree_index
+                    .index_of(won.node)
                     .is_some_and(|index| self.focus_affects_paint(index));
                 self.redraw |=
                     won.contender != Contender::Scroll || before_visible || after_visible;

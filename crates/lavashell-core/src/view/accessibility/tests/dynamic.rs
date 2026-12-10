@@ -172,3 +172,70 @@ fn dynamic_disabled_metadata_gates_real_input_and_reenables_without_composition(
     assert_eq!(view.stats().root_compositions, compositions);
     Ok(())
 }
+
+#[test]
+fn inactive_accessibility_skips_builds_until_activated_and_deactivates_cleanly() -> TestResult {
+    let progress = crate::reactive::State::new(1.0);
+    let read = progress.clone();
+    let disabled = crate::reactive::State::new(false);
+    let is_disabled = disabled.clone();
+    let activations = crate::reactive::State::new(0);
+    let activated = activations.clone();
+    let mut scene = Scene::default();
+    let mut view = View::new(crate::platform::fixture::facts(), move |ui| {
+        let read = read.clone();
+        let is_disabled = is_disabled.clone();
+        let activated = activated.clone();
+        ui.scoped("card", Modifier::new(), move |ui| {
+            let read = read.clone();
+            let is_disabled = is_disabled.clone();
+            let activated = activated.clone();
+            ui.text(
+                "Toggle me",
+                Modifier::new()
+                    .on_activate(move |_activation| activated.set(activated.get() + 1))
+                    .semantics_dynamic(move |semantics| {
+                        semantics.value = Some(AccessibleValue::Number(read.get()));
+                        semantics.state.disabled = is_disabled.get();
+                    }),
+            );
+        });
+    });
+    view.set_accessibility_active(false);
+    frame(&mut scene, &mut view)?;
+    assert_eq!(view.stats().accessibility_builds, 0);
+    assert!(view.accessibility().nodes.is_empty());
+
+    progress.set(2.0);
+    assert!(view.needs_accessibility_update());
+    view.update_accessibility();
+    assert_eq!(view.stats().accessibility_builds, 0);
+    assert!(view.accessibility().nodes.is_empty());
+    assert!(!view.needs_accessibility_update());
+
+    disabled.set(true);
+    assert!(view.needs_accessibility_update());
+    press_and_release_at(&mut view, Point::new(1.dp(), 1.dp()));
+    assert_eq!(view.stats().accessibility_builds, 0);
+    assert_eq!(activations.get(), 0);
+
+    disabled.set(false);
+    view.set_accessibility_active(true);
+    assert!(view.needs_visual_frame());
+    frame(&mut scene, &mut view)?;
+    assert_eq!(view.stats().accessibility_builds, 1);
+    let node = target(&view, "Toggle me")?;
+    assert_eq!(
+        view.accessibility().nodes[&node].value,
+        Some(AccessibleValue::Number(2.0))
+    );
+    assert!(view.accessibility().nodes[&node].bounds.width > 0.dp());
+
+    view.set_accessibility_active(false);
+    assert!(view.accessibility().nodes.is_empty());
+    view.invalidate();
+    frame(&mut scene, &mut view)?;
+    assert_eq!(view.stats().accessibility_builds, 1);
+    assert!(view.accessibility().nodes.is_empty());
+    Ok(())
+}

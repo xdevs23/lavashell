@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::component::index_of;
 use super::focus::FocusSource;
 use super::paint::PaintOutput;
 use super::pointers::Pointer;
 use super::window_menu_key::WindowMenuKey;
 use super::{InputEvent, View, paint};
-use crate::animation::{Animation, AnimationError};
+use crate::animation::{Animation, AnimationError, Motion};
 use crate::geometry::{Point, Rect};
 use crate::keyboard::Key;
 use crate::scene::{DrawCommand, MaterialCommands, Transform};
@@ -13,15 +12,60 @@ use crate::shape::{RoundedRect, Shape};
 use crate::style::{
     AnimatedAppearance, FocusState, HoverState, InteractionState, PointerState, StateStyles, Tint,
 };
-use crate::ui::{Activation, NodeId, NodeKind, PointerId, ViewTag};
+use crate::ui::{Activation, Node, NodeId, NodeKind, PointerId, ViewTag};
 use crate::units::{Dp, ScaleFactor};
-use std::collections::BTreeSet;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct StyledAppearance {
     styles: StateStyles,
     state: InteractionState,
     pub animation: Animation<AnimatedAppearance>,
+}
+
+fn node_interaction_styles(node: &Node, selectable: bool) -> Option<&StateStyles> {
+    if let Some(styles) = &node.state_styles {
+        return Some(styles);
+    }
+    let styles = node.interaction.states.as_ref()?;
+    let interactive =
+        node.handles_input() || matches!(node.kind, NodeKind::TextInput { .. }) || selectable;
+    (interactive || node.selected.is_some()).then_some(styles)
+}
+
+fn styled_appearance(
+    motion: &Motion,
+    visuals: &mut BTreeMap<NodeId, StyledAppearance>,
+    id: NodeId,
+    state: InteractionState,
+    styles: &StateStyles,
+) -> Result<AnimatedAppearance, AnimationError> {
+    if let Some(visual) = visuals.get(&id)
+        && visual.state == state
+        && visual.styles == *styles
+    {
+        return Ok(visual.animation.get());
+    }
+    let visual = match visuals.entry(id) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => {
+            let state = InteractionState {
+                selected: false,
+                ..state
+            };
+            entry.insert(StyledAppearance {
+                animation: motion.animation(styles.appearance(state))?,
+                styles: styles.clone(),
+                state,
+            })
+        }
+    };
+    if visual.state != state || visual.styles != *styles {
+        (visual.animation).animate_to(styles.appearance(state), styles.motion)?;
+        visual.state = state;
+        visual.styles = styles.clone();
+    }
+    Ok(visual.animation.get())
 }
 
 impl View {
@@ -36,12 +80,29 @@ impl View {
     }
 
     pub(super) fn hovered_within_nodes(&self) -> BTreeSet<NodeId> {
-        (self.routing.pointers.values())
-            .flat_map(Pointer::hovered)
-            .filter_map(|hovered| index_of(&self.nodes, hovered))
-            .flat_map(|hovered| self.parents.ancestry(hovered))
-            .map(|index| self.nodes[index].id)
-            .collect()
+        let mut hovered_within = BTreeSet::new();
+        self.collect_hovered_within(&mut hovered_within);
+        hovered_within
+    }
+
+    pub(super) fn refresh_hovered_within(&mut self) {
+        self.painting.hovered_within.clear();
+        if self.routing.pointers.is_empty() {
+            return;
+        }
+        let mut hovered_within = std::mem::take(&mut self.painting.hovered_within);
+        self.collect_hovered_within(&mut hovered_within);
+        self.painting.hovered_within = hovered_within;
+    }
+
+    fn collect_hovered_within(&self, target: &mut BTreeSet<NodeId>) {
+        target.extend(
+            (self.routing.pointers.values())
+                .flat_map(Pointer::hovered)
+                .filter_map(|hovered| self.tree_index.index_of(hovered))
+                .flat_map(|hovered| self.parents.ancestry(hovered))
+                .map(|index| self.nodes[index].id),
+        );
     }
 
     fn interaction_state_at(
@@ -106,19 +167,37 @@ impl View {
         index: usize,
         composed_parent: usize,
     ) -> Option<AnimatedAppearance> {
-        let node = &self.nodes[index];
+        let id = self.nodes[index].id;
+        let has_observer = self.nodes[index].interaction_observer.is_some();
+        let selectable = self.text_selectable(index);
+        let has_styles = node_interaction_styles(&self.nodes[index], selectable).is_some();
+        if !has_observer && !has_styles {
+            if !self.painting.interaction_visuals.is_empty() {
+                let _visuals_of_a_node_without_styles =
+                    self.painting.interaction_visuals.remove(&id);
+            }
+            return None;
+        }
         let state = self.interaction_state_at(index, &self.painting.hovered_within);
-        if let Some(observer) = &node.interaction_observer
+        if let Some(observer) = &self.nodes[index].interaction_observer
             && observer.peek() != state
         {
             observer.set(state);
         }
-        let Some(styles) = self.interaction_styles(index) else {
-            let _visuals_of_a_node_without_styles =
-                self.painting.interaction_visuals.remove(&node.id);
+        let Some(styles) = node_interaction_styles(&self.nodes[index], selectable) else {
+            if !self.painting.interaction_visuals.is_empty() {
+                let _visuals_of_a_node_without_styles =
+                    self.painting.interaction_visuals.remove(&id);
+            }
             return None;
         };
-        match self.styled_appearance(node.id, state, styles) {
+        match styled_appearance(
+            &self.motion,
+            &mut self.painting.interaction_visuals,
+            id,
+            state,
+            styles,
+        ) {
             Ok(appearance) => Some(appearance),
             Err(error) => {
                 self.failures.fail_paint(composed_parent, error);
@@ -140,14 +219,8 @@ impl View {
                         .any(|ancestor| self.nodes[ancestor].focus_within.is_some()))
     }
 
-    fn interaction_styles(&self, index: usize) -> Option<StateStyles> {
-        let node = &self.nodes[index];
-        let interactive = node.handles_input()
-            || matches!(node.kind, NodeKind::TextInput { .. })
-            || self.text_selectable(index);
-        let inherited =
-            (node.interaction.states.clone()).filter(|_| interactive || node.selected.is_some());
-        node.state_styles.clone().or(inherited)
+    fn interaction_styles(&self, index: usize) -> Option<&StateStyles> {
+        node_interaction_styles(&self.nodes[index], self.text_selectable(index))
     }
 
     pub(super) fn still_interaction_reach(&self, index: usize, channel_step: f64) -> Option<Dp> {
@@ -168,11 +241,15 @@ impl View {
         on_still: impl FnOnce(Option<&AnimatedAppearance>) -> R,
     ) -> Option<R> {
         let node = &self.nodes[index];
+        let styles = self.interaction_styles(index);
+        if node.interaction_observer.is_none() && styles.is_none() {
+            return Some(on_still(None));
+        }
         let state = self.interaction_state_at(index, &self.painting.hovered_within);
         if (node.interaction_observer.as_ref()).is_some_and(|observer| observer.peek() != state) {
             return None;
         }
-        let Some(styles) = self.interaction_styles(index) else {
+        let Some(styles) = styles else {
             return Some(on_still(None));
         };
         let look = styles.appearance(state);
@@ -181,34 +258,6 @@ impl View {
             animated.animation.is_running() || animated.animation.target() != look
         });
         (!changing).then(|| on_still(Some(&look)))
-    }
-
-    fn styled_appearance(
-        &mut self,
-        id: NodeId,
-        state: InteractionState,
-        styles: StateStyles,
-    ) -> Result<AnimatedAppearance, AnimationError> {
-        let visual = match self.painting.interaction_visuals.entry(id) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                let state = InteractionState {
-                    selected: false,
-                    ..state
-                };
-                entry.insert(StyledAppearance {
-                    animation: self.motion.animation(styles.appearance(state))?,
-                    styles: styles.clone(),
-                    state,
-                })
-            }
-        };
-        if visual.state != state || visual.styles != styles {
-            (visual.animation).animate_to(styles.appearance(state), styles.motion)?;
-            visual.state = state;
-            visual.styles = styles;
-        }
-        Ok(visual.animation.get())
     }
 
     pub(super) fn state_material(
@@ -232,16 +281,26 @@ impl View {
     }
 
     pub(super) fn sanitize_interactions(&mut self) {
-        let enabled = self.input_enabled_nodes();
-        let focus_disabled = (self.routing.focus.node()).is_some_and(|id| !enabled.contains(&id));
+        if self.routing.focus.node().is_none() && self.routing.pointers.is_empty() {
+            return;
+        }
+        let is_enabled = |id: NodeId| {
+            self.tree_index
+                .index_of(id)
+                .is_some_and(|index| !self.input_disabled(index))
+        };
+        let focus_disabled = (self.routing.focus.node()).is_some_and(|id| !is_enabled(id));
         let unreached: Vec<(PointerId, BTreeSet<NodeId>)> = (self.routing.pointers.iter())
             .map(|(&pointer, state)| {
                 let kind = pointer.input_kind();
                 let unreached = (state.nodes().chain(state.over()))
                     .filter(|&id| {
-                        !index_of(&self.nodes, id).is_some_and(|index| self.reaches(index, kind))
+                        !self
+                            .tree_index
+                            .index_of(id)
+                            .is_some_and(|index| self.reaches(index, kind))
                     })
-                    .chain(state.hover_target().filter(|id| !enabled.contains(id)))
+                    .chain(state.hover_target().filter(|&id| !is_enabled(id)))
                     .collect();
                 (pointer, unreached)
             })
@@ -320,7 +379,9 @@ impl View {
     }
 
     pub(super) fn activate_node(&mut self, node: NodeId, at: Option<Point>) {
-        let activate = index_of(&self.nodes, node)
+        let activate = self
+            .tree_index
+            .index_of(node)
             .and_then(|index| self.nodes[index].gestures.activate().cloned());
         if let Some(activate) = activate {
             activate.borrow_mut()(Activation {

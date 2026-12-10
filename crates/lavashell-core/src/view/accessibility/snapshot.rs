@@ -7,7 +7,6 @@ use crate::accessibility::{AccessibleText, ActionKinds};
 use crate::geometry::Rect;
 use crate::ui::{FieldContent, Lines, NodeId, NodeKind};
 use crate::view::View;
-use crate::view::component::index_of;
 use crate::view::layout::Visibility;
 use std::collections::BTreeMap;
 
@@ -270,7 +269,7 @@ impl View {
             .labelled_by
             .iter()
             .filter_map(|id| {
-                let index = index_of(&self.nodes, *id)?;
+                let index = self.tree_index.index_of(*id)?;
                 let semantics = self.accessibility_semantics(index);
                 if self.accessibility_hidden(index) {
                     return None;

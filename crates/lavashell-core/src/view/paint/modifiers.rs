@@ -14,32 +14,33 @@ use crate::units::{Dp, FiniteRadians, Fraction, Radians};
 use crate::view::output::{GroupId, Scope};
 use crate::view::transition::{AnimatedVisual, GroupStep};
 use crate::view::{HitClip, View};
+use std::borrow::Cow;
 
-pub(super) struct ModifierInput<'a> {
+pub(super) struct ModifierInput<'v, 'c> {
     pub transform: Transform,
     pub radius_scale: Transform,
     pub surfaces: Surfaces,
-    pub visual: Option<&'a AnimatedVisual>,
-    pub clips: &'a [HitClip],
+    pub visual: Option<&'v AnimatedVisual>,
+    pub clips: &'c [HitClip],
     pub offsets: Playback,
 }
 
-pub(super) struct PaintedModifiers {
+pub(super) struct PaintedModifiers<'c> {
     pub pos: Point,
     pub transform: Transform,
     pub offset_at_rest: Point,
-    pub clips: Vec<HitClip>,
+    pub clips: Cow<'c, [HitClip]>,
     pub groups: Vec<material::Group>,
 }
 
 impl View {
-    pub(super) fn paint_modifiers(
+    pub(super) fn paint_modifiers<'c>(
         &mut self,
         index: usize,
         slot: Point,
-        input: &ModifierInput,
+        input: &ModifierInput<'_, 'c>,
         unwind: &mut Unwind,
-    ) -> PaintedModifiers {
+    ) -> PaintedModifiers<'c> {
         let id = self.nodes[index].id;
         let end = self.nodes[index].modifier.len();
         let departing = Departing::of(input.visual, end);
@@ -54,7 +55,7 @@ impl View {
                 pos: slot,
                 transform: input.transform,
                 offset_at_rest: Point::default(),
-                clips: input.clips.to_vec(),
+                clips: Cow::Borrowed(input.clips),
                 groups: Vec::new(),
             },
         };
@@ -69,17 +70,17 @@ impl View {
     }
 }
 
-struct ModifierPainter<'a> {
+struct ModifierPainter<'a, 'v, 'c> {
     view: &'a mut View,
     index: usize,
     id: NodeId,
     slot: Point,
-    input: &'a ModifierInput<'a>,
+    input: &'a ModifierInput<'v, 'c>,
     unwind: &'a mut Unwind,
-    painted: PaintedModifiers,
+    painted: PaintedModifiers<'c>,
 }
 
-impl<'a> ModifierPainter<'a> {
+impl<'v> ModifierPainter<'_, 'v, '_> {
     fn move_to_layer(&mut self, step: usize) {
         let start = self.view.layout[self.index].starts[step];
         self.painted.pos = self.slot.offset(start.x, start.y);
@@ -94,7 +95,7 @@ impl<'a> ModifierPainter<'a> {
         &self,
         steps: fn(&AnimatedVisual) -> Option<usize>,
         step: usize,
-    ) -> Option<&'a AnimatedVisual> {
+    ) -> Option<&'v AnimatedVisual> {
         self.input
             .visual
             .filter(|visual| steps(visual) == Some(step))
@@ -104,11 +105,35 @@ impl<'a> ModifierPainter<'a> {
         self.view.painting.canvas.push(command);
     }
 
+    fn material(&mut self, rect: Rect, step: usize) {
+        let ModifierElement::Material(material) = &self.view.nodes[self.index].modifier[step]
+        else {
+            return;
+        };
+        let material = (self.animated(|v| v.steps.present.material, step))
+            .and_then(AnimatedVisual::material)
+            .unwrap_or(material);
+        let commands = self.view.painting.canvas.commands();
+        material::paint(
+            rect,
+            material,
+            self.input.surfaces.stretch,
+            commands,
+            self.unwind,
+        );
+    }
+
     fn departing(&mut self, departing: &Departing, step: usize) {
         if let Some(material) = departing.material(step) {
             let rect = self.input.surfaces.rect(self.laid_out_at_position(step));
-            material::commands(rect, material, self.input.surfaces.stretch)
-                .paint(self.view.painting.canvas.commands(), self.unwind);
+            let commands = self.view.painting.canvas.commands();
+            material::paint(
+                rect,
+                material,
+                self.input.surfaces.stretch,
+                commands,
+                self.unwind,
+            );
         }
         let group = departing.group(step, self.painted.pos);
         self.painted.groups.extend(group);
@@ -135,13 +160,7 @@ impl<'a> ModifierPainter<'a> {
                 let animation = animation.clone();
                 self.animated_rotation(&animation, rect, step);
             }
-            ModifierElement::Material(material) => {
-                let material = (self.animated(|v| v.steps.present.material, step))
-                    .and_then(AnimatedVisual::material)
-                    .unwrap_or(material);
-                material::commands(rect, material, self.input.surfaces.stretch)
-                    .paint(self.view.painting.canvas.commands(), self.unwind);
-            }
+            ModifierElement::Material(_) => self.material(rect, step),
             ModifierElement::MaterialGroup { material, spacing } => {
                 let material = (self.animated(|v| v.steps.present.group.map(|g| g.step), step))
                     .and_then(AnimatedVisual::group_material)

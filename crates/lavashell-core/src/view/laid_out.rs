@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::View;
 use super::parents::Parents;
+use super::tree_index::TreeIndex;
 use crate::geometry::Point;
 use crate::ui::{Node, NodeId};
 use crate::view::layout::{Layout, shown_children};
@@ -11,14 +12,18 @@ pub(super) struct LaidOutTree {
     nodes: Vec<Node>,
     layout: Vec<Layout>,
     parents: Parents,
+    index: TreeIndex,
 }
 
 impl LaidOutTree {
     pub fn replaced(view: &mut View, nodes: Vec<Node>, parents: Parents) -> Self {
+        let revision = view.next_tree_revision();
+        let index = TreeIndex::build(&nodes, revision);
         let mut tree = Self {
             layout: vec![Layout::default(); nodes.len()],
             nodes,
             parents,
+            index,
         };
         tree.exchange(view);
         tree
@@ -40,12 +45,14 @@ impl LaidOutTree {
         std::mem::swap(&mut self.nodes, &mut view.nodes);
         std::mem::swap(&mut self.layout, &mut view.layout);
         std::mem::swap(&mut self.parents, &mut view.parents);
+        std::mem::swap(&mut self.index, &mut view.tree_index);
     }
 
     pub fn subtree(&self, index: usize, skipped: impl Fn(NodeId) -> bool) -> Self {
         let mut tree = Self::default();
         tree.append(self, index, &skipped);
         tree.parents = Parents::new(&tree.nodes);
+        tree.index = TreeIndex::build(&tree.nodes, None);
         tree
     }
 
