@@ -181,6 +181,11 @@ const DISPATCHES: &[Dispatch] = &[
                 body: "return 1u;",
             },
             Arm {
+                needs: &[],
+                guard: "shape.x == SHAPE_CUTOUT",
+                body: "return 1u;",
+            },
+            Arm {
                 needs: &[Paths],
                 guard: "shape.x == SHAPE_PATH",
                 body: "return 1u;",
@@ -208,6 +213,11 @@ const DISPATCHES: &[Dispatch] = &[
         signature: "fn shape_region(shape: vec4<u32>, index: u32, origin: vec2<f32>) -> Region",
         prologue: &[],
         arms: &[
+            Arm {
+                needs: &[],
+                guard: "shape.x == SHAPE_CUTOUT",
+                body: "return convex_region(shape.z, true, origin);",
+            },
             Arm {
                 needs: &[Paths],
                 guard: "shape.x == SHAPE_PATH",

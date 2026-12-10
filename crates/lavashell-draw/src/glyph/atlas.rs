@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{GlyphMask, GlyphMaskKey, GlyphMaskPixels};
+use super::{AtlasMaskKey, GlyphMask, GlyphMaskKey, GlyphMaskPixels};
 use crate::FramesInFlight;
 use lavashell_enum_values::enum_with_values;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -15,6 +15,7 @@ enum_with_values! {
     pub enum AtlasFormat {
         R8,
         Rgba8,
+        R16F,
     }
 
     pub const ALL;
@@ -68,7 +69,7 @@ pub struct GlyphAtlas {
     last_submitted: Option<u64>,
     spare_memory_bytes: Option<u64>,
     pages: HashMap<AtlasFormat, FormatPages>,
-    slots: HashMap<GlyphMaskKey, ResidentMask>,
+    slots: HashMap<AtlasMaskKey, ResidentMask>,
     by_last_use: HashMap<AtlasFormat, BTreeMap<UseOrder, UsedCell>>,
     unsubmitted: UnsubmittedChanges,
 }
@@ -81,9 +82,9 @@ struct UseOrder {
     left: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct UsedCell {
-    key: GlyphMaskKey,
+    key: AtlasMaskKey,
     room: [u32; 2],
 }
 
@@ -154,6 +155,7 @@ impl AtlasFormat {
         match pixels {
             GlyphMaskPixels::R8(_) => Self::R8,
             GlyphMaskPixels::Rgba8(_) => Self::Rgba8,
+            GlyphMaskPixels::R16F(_) => Self::R16F,
         }
     }
 
@@ -161,6 +163,7 @@ impl AtlasFormat {
         match self {
             Self::R8 => 1,
             Self::Rgba8 => 4,
+            Self::R16F => 2,
         }
     }
 }
@@ -184,6 +187,11 @@ impl GlyphAtlas {
             by_last_use: HashMap::new(),
             unsubmitted: UnsubmittedChanges::default(),
         }
+    }
+
+    #[must_use]
+    pub const fn largest_page_side(&self) -> u32 {
+        self.largest_page_side
     }
 
     #[must_use]
@@ -237,12 +245,13 @@ impl GlyphAtlas {
         }
     }
 
-    fn new_page_side(
+    fn new_page_side_within(
         &self,
         format: AtlasFormat,
         width: u32,
         height: u32,
-    ) -> Result<u32, GlyphAtlasFull> {
+        spare_memory_bytes: Option<u64>,
+    ) -> Option<u32> {
         let working_area: u64 = (self.slots.values())
             .filter(|resident| resident.slot.format == format && self.in_the_working_set(resident))
             .map(|resident| resident.room.map(u64::from).iter().product::<u64>())
@@ -255,35 +264,44 @@ impl GlyphAtlas {
             .map_or(u32::MAX, u32::next_power_of_two)
             .max(SIDE_HOLDING_MANY_GLYPHS)
             .clamp(smallest, self.largest_page_side);
-        let Some(spare_memory_bytes) = self.spare_memory_bytes else {
-            return Ok(holding_the_working_set);
+        let Some(spare_memory_bytes) = spare_memory_bytes else {
+            return Some(holding_the_working_set);
         };
         std::iter::successors(Some(holding_the_working_set), |side| Some(side / 2))
             .take_while(|&side| side > smallest)
             .chain([smallest])
             .find(|&side| page_bytes(side, format) <= spare_memory_bytes)
-            .ok_or_else(|| self.full(format, smallest, spare_memory_bytes))
+    }
+
+    fn reserved_glyph_page_bytes(&self) -> u64 {
+        let glyph_side = SIDE_HOLDING_MANY_GLYPHS.min(self.largest_page_side);
+        page_bytes(glyph_side, AtlasFormat::R8)
+            .saturating_add(page_bytes(glyph_side, AtlasFormat::Rgba8))
     }
 
     pub fn resident(&mut self, key: &GlyphMaskKey) -> Option<AtlasSlot> {
+        self.resident_mask(&AtlasMaskKey::Glyph(*key))
+    }
+
+    pub fn resident_mask(&mut self, key: &AtlasMaskKey) -> Option<AtlasSlot> {
         let drawing = self.frames.drawing();
         let resident = *self.slots.get(key)?;
         if resident.last_used != drawing {
-            self.keep_slot_before_change(*key);
+            self.keep_slot_before_change(key.clone());
             let used = ResidentMask {
                 last_used: drawing,
                 ..resident
             };
             let by_use = self.by_last_use.entry(resident.slot.format).or_default();
-            let _earlier_use = by_use.remove(&resident.use_order());
-            let _absent_before = by_use.insert(
+            drop(by_use.remove(&resident.use_order()));
+            by_use.extend([(
                 used.use_order(),
                 UsedCell {
-                    key: *key,
+                    key: key.clone(),
                     room: used.room,
                 },
-            );
-            let _earlier_use = self.slots.insert(*key, used);
+            )]);
+            self.slots.extend([(key.clone(), used)]);
         }
         Some(resident.slot)
     }
@@ -293,7 +311,8 @@ impl GlyphAtlas {
         key: GlyphMaskKey,
         mask: &GlyphMask,
     ) -> Result<AtlasPlacement, GlyphAtlasFull> {
-        if let Some(slot) = self.resident(&key) {
+        let key = AtlasMaskKey::Glyph(key);
+        if let Some(slot) = self.resident_mask(&key) {
             return Ok(AtlasPlacement::Resident(slot));
         }
         let (width, height) = (mask.extent().width(), mask.extent().height());
@@ -302,19 +321,96 @@ impl GlyphAtlas {
         }
         let format = AtlasFormat::of(mask.pixels());
         self.keep_pages_before_change(format);
-        let on_a_page = (self.pages.get_mut(&format)).and_then(|pages| pages.cell(width, height));
-        let cell = match on_a_page.or_else(|| self.idle_cell(format, width, height)) {
-            Some(cell) => cell,
-            None => self.cell_on_a_new_page(format, width, height)?,
+        let cell = if let Some(cell) = self.existing_or_idle_cell(format, width, height) {
+            cell
+        } else {
+            let side = self
+                .new_page_side_within(format, width, height, self.spare_memory_bytes)
+                .ok_or_else(|| {
+                    self.full(
+                        format,
+                        width.max(height),
+                        self.spare_memory_bytes.unwrap_or(0),
+                    )
+                })?;
+            self.allocate_new_page(format, side, width, height)
         };
+        Ok(AtlasPlacement::Uploaded(
+            self.record_placement(key, format, cell, mask),
+        ))
+    }
+
+    pub fn try_place_optional(
+        &mut self,
+        key: AtlasMaskKey,
+        mask: &GlyphMask,
+    ) -> Option<AtlasPlacement> {
+        if let Some(slot) = self.resident_mask(&key) {
+            return Some(AtlasPlacement::Resident(slot));
+        }
+        let (width, height) = (mask.extent().width(), mask.extent().height());
+        if width > self.largest_page_side || height > self.largest_page_side {
+            return None;
+        }
+        let format = AtlasFormat::of(mask.pixels());
+        self.keep_pages_before_change(format);
+        let cell = if let Some(cell) = self.existing_or_idle_cell(format, width, height) {
+            cell
+        } else {
+            let budget = match self.spare_memory_bytes {
+                Some(spare) => Some(spare.checked_sub(self.reserved_glyph_page_bytes())?),
+                None => None,
+            };
+            let side = self.new_page_side_within(format, width, height, budget)?;
+            self.allocate_new_page(format, side, width, height)
+        };
+        Some(AtlasPlacement::Uploaded(
+            self.record_placement(key, format, cell, mask),
+        ))
+    }
+
+    fn existing_or_idle_cell(
+        &mut self,
+        format: AtlasFormat,
+        width: u32,
+        height: u32,
+    ) -> Option<Cell> {
+        (self.pages.get_mut(&format))
+            .and_then(|pages| pages.cell(width, height))
+            .or_else(|| self.idle_cell(format, width, height))
+    }
+
+    fn allocate_new_page(
+        &mut self,
+        format: AtlasFormat,
+        side: u32,
+        width: u32,
+        height: u32,
+    ) -> Cell {
+        if let Some(spare_memory_bytes) = &mut self.spare_memory_bytes {
+            *spare_memory_bytes -= page_bytes(side, format);
+        }
+        self.pages
+            .entry(format)
+            .or_default()
+            .new_page(side, width, height)
+    }
+
+    fn record_placement(
+        &mut self,
+        key: AtlasMaskKey,
+        format: AtlasFormat,
+        cell: Cell,
+        mask: &GlyphMask,
+    ) -> AtlasSlot {
         let slot = AtlasSlot {
             format,
             page: cell.page,
             page_side: cell.page_side,
             left: cell.left,
             top: cell.top,
-            width,
-            height,
+            width: mask.extent().width(),
+            height: mask.extent().height(),
             mask_left: mask.left(),
             mask_top: mask.top(),
         };
@@ -323,43 +419,27 @@ impl GlyphAtlas {
             room: cell.room,
             last_used: self.frames.drawing(),
         };
-        let _absent_from_the_uses = self.by_last_use.entry(format).or_default().insert(
+        self.by_last_use.entry(format).or_default().extend([(
             resident.use_order(),
             UsedCell {
-                key,
+                key: key.clone(),
                 room: cell.room,
             },
-        );
-        self.keep_slot_before_change(key);
-        let _absent_before = self.slots.insert(key, resident);
-        Ok(AtlasPlacement::Uploaded(slot))
-    }
-
-    fn cell_on_a_new_page(
-        &mut self,
-        format: AtlasFormat,
-        width: u32,
-        height: u32,
-    ) -> Result<Cell, GlyphAtlasFull> {
-        let side = self.new_page_side(format, width, height)?;
-        if let Some(spare_memory_bytes) = &mut self.spare_memory_bytes {
-            *spare_memory_bytes -= page_bytes(side, format);
-        }
-        Ok(self
-            .pages
-            .entry(format)
-            .or_default()
-            .new_page(side, width, height))
+        )]);
+        self.keep_slot_before_change(key.clone());
+        self.slots.extend([(key, resident)]);
+        slot
     }
 
     fn idle_cell(&mut self, format: AtlasFormat, width: u32, height: u32) -> Option<Cell> {
         let frames = self.frames;
-        let (&order, &used) = (self.by_last_use.get(&format)?.iter())
+        let (order, used_key) = (self.by_last_use.get(&format)?.iter())
             .take_while(|(order, _)| !frames.may_still_read(order.last_used))
-            .find(|(_, used)| used.room[0] >= width && used.room[1] >= height)?;
-        self.keep_slot_before_change(used.key);
-        let _reused = self.by_last_use.get_mut(&format)?.remove(&order);
-        let resident = self.slots.remove(&used.key)?;
+            .find(|(_, used)| used.room[0] >= width && used.room[1] >= height)
+            .map(|(&order, used)| (order, used.key.clone()))?;
+        self.keep_slot_before_change(used_key.clone());
+        drop(self.by_last_use.get_mut(&format)?.remove(&order));
+        let resident = self.slots.remove(&used_key)?;
         Some(Cell {
             page: resident.slot.page,
             page_side: resident.slot.page_side,

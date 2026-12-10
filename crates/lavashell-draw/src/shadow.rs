@@ -97,6 +97,14 @@ impl ShadowParameters {
         self.bounds
     }
 
+    pub(crate) const fn rect(&self) -> PixelRect {
+        self.rect
+    }
+
+    pub(crate) const fn radii(&self) -> NormalizedCornerRadii {
+        self.radii
+    }
+
     #[must_use]
     pub fn density_at(&self, x: f64, y: f64) -> f64 {
         let (local_x, local_y) = self.local_from_device.apply(x, y);
@@ -121,7 +129,7 @@ impl ShadowParameters {
         (self.row(local_y, self.pixel_half_width())).map_or(0.0, |row| row.density(local_x))
     }
 
-    fn pixel_half_width(&self) -> f64 {
+    pub(crate) fn pixel_half_width(&self) -> f64 {
         let [
             [x_per_device_x, x_per_device_y],
             _y_does_not_widen_a_pixel_row,
@@ -129,7 +137,7 @@ impl ShadowParameters {
         f64::midpoint(x_per_device_x.abs(), x_per_device_y.abs())
     }
 
-    fn row(&self, y: f64, half_width: f64) -> Option<ShadowRow<'_>> {
+    pub(crate) fn row(&self, y: f64, half_width: f64) -> Option<ShadowRow<'_>> {
         if self.blur_is_finer_than_f64_resolves(half_width) {
             return self.sharp_row(y, half_width);
         }
@@ -282,7 +290,7 @@ impl DeviceRowDensity<'_> {
 }
 
 impl ShadowRow<'_> {
-    fn density(&self, x: f64) -> f64 {
+    pub(crate) fn density(&self, x: f64) -> f64 {
         let density = match &self.profile {
             RowProfile::Blurred(windows) => self.blurred_density(windows, x),
             RowProfile::Sharp {

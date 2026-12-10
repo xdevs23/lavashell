@@ -3,7 +3,7 @@ use super::{Packing, RangeId};
 use crate::frame_inputs::{ExternalSamplingKey, SampledExternal};
 use crate::uploaded_images::ImageUse;
 use lavashell_draw::{
-    AtlasSlot, ClipStack, ExternalImageId, ExternalToneMap, GlyphMaskKey, ImageHandle, ImageSource,
+    AtlasMaskKey, AtlasSlot, ClipStack, ExternalImageId, ExternalToneMap, ImageHandle, ImageSource,
     OutlineClip, RoundedRectShape, SampledTransfer, ShapeId,
 };
 
@@ -18,7 +18,7 @@ pub(super) enum LeafInput<Sampling> {
         clips: Vec<OutlineClip>,
     },
     Mask {
-        key: GlyphMaskKey,
+        key: AtlasMaskKey,
         slot: Option<AtlasSlot>,
     },
     Image {
@@ -58,11 +58,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         clips
     }
 
-    pub(super) fn read_mask(&mut self, key: GlyphMaskKey) {
+    pub(super) fn read_mask(&mut self, key: AtlasMaskKey) {
         if !matches!(self.target, RangeId::Leaf(_)) {
             return;
         }
-        let slot = self.atlas.resident(&key);
+        let slot = self.atlas.resident_mask(&key);
         self.read(LeafInput::Mask { key, slot });
     }
 
@@ -94,7 +94,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             LeafInput::OutlineClips { clip, clips } => {
                 self.shapes.outline_clips(*clip) == clips.as_slice()
             }
-            LeafInput::Mask { key, slot } => self.atlas.resident(key) == *slot,
+            LeafInput::Mask { key, slot } => self.atlas.resident_mask(key) == *slot,
             LeafInput::Image { source, used } => {
                 decoded_handle(source).is_some_and(|handle| *handle == used.handle)
             }

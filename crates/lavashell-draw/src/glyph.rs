@@ -12,12 +12,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod atlas;
 mod drawing;
+mod mask_keys;
 mod outline_mask;
 
 pub use atlas::{
     AtlasFormat, AtlasPlacement, AtlasSlot, GlyphAtlas, GlyphAtlasFull, GlyphAtlasHost,
 };
 pub use drawing::GlyphDrawing;
+pub use mask_keys::{AtlasMaskKey, PathMaskKey, PathMaskSpec, ShadowMaskKey, ShadowMaskPlan};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphFaceId(u64);
@@ -261,6 +263,7 @@ impl GlyphsShape {
 pub enum GlyphMaskPixels {
     R8(Vec<u8>),
     Rgba8(Vec<[u8; 4]>),
+    R16F(Vec<u16>),
 }
 
 impl GlyphMaskPixels {
@@ -268,6 +271,7 @@ impl GlyphMaskPixels {
         match self {
             Self::R8(pixels) => pixels.len(),
             Self::Rgba8(pixels) => pixels.len(),
+            Self::R16F(pixels) => pixels.len(),
         }
     }
 }
@@ -334,6 +338,9 @@ impl GlyphMask {
         match &self.pixels {
             GlyphMaskPixels::R8(levels) => levels.get(index).map(|&level| [unit(level); 4]),
             GlyphMaskPixels::Rgba8(levels) => levels.get(index).map(|levels| levels.map(unit)),
+            GlyphMaskPixels::R16F(levels) => levels
+                .get(index)
+                .map(|&bits| [half::f16::from_bits(bits).to_f64(); 4]),
         }
     }
 }

@@ -8,11 +8,12 @@ use crate::glyph_pages::{AtlasPage, MaskUpload};
 use crate::steps::ImageTexture;
 use crate::word_space::{narrow_to_f32, rect_edges};
 use lavashell_draw::{
-    AffineTransform, AtlasFormat, AtlasPlacement, AtlasSlot, DrawError, FillRule, GlyphDrawing,
-    GlyphMask, GlyphMaskKey, GlyphMaskPixels, GlyphMasks, GlyphsShape, PathShape, PixelRect,
+    AffineTransform, AtlasFormat, AtlasMaskKey, AtlasPlacement, AtlasSlot, DrawError, FillRule,
+    GlyphDrawing, GlyphMask, GlyphMaskKey, GlyphMaskPixels, GlyphMasks, GlyphsShape, PathShape,
+    PixelRect,
 };
 use lavashell_draw_shaders::records::InstanceRecord;
-use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
+use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
 use lavashell_draw_shaders::{Coverage, ShaderFeature};
 
 struct PendingMaskBatch {
@@ -31,14 +32,27 @@ struct GlyphDraw<'draw, Sampling> {
     pieces: Vec<OpPiece<Sampling>>,
 }
 
+pub(super) enum OptionalMaskPlacement {
+    Placed(AtlasSlot),
+    Empty,
+    Fallback,
+}
+
 const fn coverage_of(format: AtlasFormat) -> Coverage {
     match format {
-        AtlasFormat::R8 => Coverage::Shared,
+        AtlasFormat::R8 | AtlasFormat::R16F => Coverage::Shared,
         AtlasFormat::Rgba8 => Coverage::PerChannel,
     }
 }
 
-fn texel_offset(slot_edge: u32, placed_edge: i32) -> Result<u32, GpuDrawError> {
+const fn mask_sampling_of(format: AtlasFormat) -> MaskSampling {
+    match format {
+        AtlasFormat::R8 | AtlasFormat::R16F => MaskSampling::SingleChannel,
+        AtlasFormat::Rgba8 => MaskSampling::Rgba,
+    }
+}
+
+pub(super) fn texel_offset(slot_edge: u32, placed_edge: i32) -> Result<u32, GpuDrawError> {
     let offset = i32::try_from(i64::from(slot_edge) - i64::from(placed_edge))
         .map_err(GpuDrawError::range(CountedValue::PixelCoordinate))?;
     Ok(bytemuck::cast(offset))
@@ -64,7 +78,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             match drawing? {
                 GlyphDrawing::Mask { key, origin } => {
                     self.glyph_mask(&mut draw, key, origin)?;
-                    self.read_mask(key);
+                    self.read_mask(AtlasMaskKey::Glyph(key));
                 }
                 GlyphDrawing::Outline { key, transform } => {
                     self.glyph_outline(&mut draw, key, transform)?;
@@ -122,7 +136,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 ShapeKind::Glyph.code(),
                 texel_offset(slot.left, left)?,
                 texel_offset(slot.top, top)?,
-                slot.format.code(),
+                mask_sampling_of(slot.format).code(),
             ],
             ..draw.template
         };
@@ -217,10 +231,41 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         Ok(())
     }
 
-    fn stage_mask(&mut self, slot: AtlasSlot, mask: &GlyphMask) -> Result<(), GpuDrawError> {
+    pub(super) fn place_optional_mask(
+        &mut self,
+        key: AtlasMaskKey,
+        rasterize: impl FnOnce() -> Result<Option<GlyphMask>, DrawError>,
+    ) -> Result<OptionalMaskPlacement, GpuDrawError> {
+        let slot = if let Some(slot) = self.atlas.resident_mask(&key) {
+            slot
+        } else {
+            let Some(mask) = rasterize()? else {
+                return Ok(OptionalMaskPlacement::Empty);
+            };
+            match self.atlas.try_place_optional(key.clone(), &mask) {
+                Some(AtlasPlacement::Uploaded(slot)) => {
+                    self.stage_mask(slot, &mask)?;
+                    slot
+                }
+                Some(AtlasPlacement::Resident(slot)) => slot,
+                Some(AtlasPlacement::LargerThanAPage) | None => {
+                    return Ok(OptionalMaskPlacement::Fallback);
+                }
+            }
+        };
+        self.read_mask(key);
+        Ok(OptionalMaskPlacement::Placed(slot))
+    }
+
+    pub(super) fn stage_mask(
+        &mut self,
+        slot: AtlasSlot,
+        mask: &GlyphMask,
+    ) -> Result<(), GpuDrawError> {
         let texels = match mask.pixels() {
             GlyphMaskPixels::R8(levels) => levels.as_slice(),
             GlyphMaskPixels::Rgba8(levels) => bytemuck::cast_slice(levels),
+            GlyphMaskPixels::R16F(levels) => bytemuck::cast_slice(levels),
         };
         let staging = self.data.mask_staging.of(slot.format);
         let size = [slot.width, slot.height];

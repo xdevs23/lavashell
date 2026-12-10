@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_draw::{
-    AtlasFormat, BlendMode, BlurEdgeMode, ClipSide, ExternalAlpha, FillRule, GradientExtend,
-    GroupLayer, HuePath, ImageSampling, SampledTransfer, ShadowInterior, SweepDirection,
-    TransferFunction,
+    BlendMode, BlurEdgeMode, ClipSide, ExternalAlpha, FillRule, GradientExtend, GroupLayer,
+    HuePath, ImageSampling, SampledTransfer, ShadowInterior, SweepDirection, TransferFunction,
 };
 use lavashell_enum_values::enum_with_values;
 use std::fmt::Debug;
@@ -25,6 +24,18 @@ enum_with_values! {
         InsideClips,
         Glyph,
         Field,
+        Cutout,
+    }
+
+    const ALL;
+}
+
+enum_with_values! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum MaskSampling {
+        SingleChannel,
+        Rgba,
+        Bilinear,
     }
 
     const ALL;
@@ -175,6 +186,7 @@ impl ShaderCode for ShapeKind {
             Self::Glyph => 5,
             Self::Rect => 6,
             Self::Field => 7,
+            Self::Cutout => 8,
         }
     }
 }
@@ -229,14 +241,15 @@ impl ShaderCode for FieldNodeKind {
     }
 }
 
-impl ShaderCode for AtlasFormat {
+impl ShaderCode for MaskSampling {
     const PREFIX: &'static str = "MASK";
     const VALUES: &'static [Self] = &Self::ALL;
 
     fn code(self) -> u32 {
         match self {
-            Self::R8 => 0,
-            Self::Rgba8 => 1,
+            Self::SingleChannel => 0,
+            Self::Rgba => 1,
+            Self::Bilinear => 2,
         }
     }
 }

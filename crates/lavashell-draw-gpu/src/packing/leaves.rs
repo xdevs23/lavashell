@@ -6,7 +6,9 @@ use super::{FrameData, Packing, RangeId};
 use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::instance_space::{InstanceSpace, LeafHeaderRecords, LeafKey, ResidentLeaf};
-use lavashell_draw::{ExecutionPlan, FramesInFlight, Placement, PlannedLeaf, PrimitiveOp};
+use lavashell_draw::{
+    ExecutionPlan, FramesInFlight, PixelRect, Placement, PlannedLeaf, PrimitiveOp, PrimitiveShape,
+};
 use lavashell_draw_shaders::records::{BLOCK_WORDS, PlacementRecord, Words, words_of};
 use std::ops::Range;
 use std::sync::Arc;
@@ -153,9 +155,25 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         }
         let has_body_placements = packed.range.placement_at.len() > old_header.len();
         let mut mapped = [None; HEADER_RECORDS];
-        for (old_op, new_op) in packed.ops.iter().zip(ops) {
+        for (op_index, (old_op, new_op)) in packed.ops.iter().zip(ops).enumerate() {
             if !old_op.same_without_placement(new_op) {
                 return None;
+            }
+            if matches!(old_op.shape(), PrimitiveShape::Path(_))
+                && let Some(quad) = new_op.visible_local_bounds().map(PixelRect::covered_pixels)
+            {
+                let used_mask = packed.pieces[op_index]
+                    .iter()
+                    .any(|piece| piece.mask.is_some());
+                let clip_allows_mask =
+                    self.placement_clip_allows_path_mask(new_op.placement(), quad);
+                if (used_mask && !clip_allows_mask)
+                    || (!used_mask
+                        && clip_allows_mask
+                        && !self.placement_clip_allows_path_mask(old_op.placement(), quad))
+                {
+                    return None;
+                }
             }
             if let Some(slot) = old_header.iter().position(|&p| p == old_op.placement()) {
                 match mapped[slot] {

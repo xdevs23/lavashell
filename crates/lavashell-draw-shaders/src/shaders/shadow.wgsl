@@ -181,16 +181,18 @@ fn curved_node(shadow: ShadowAroundPixel, sides: CurvedBandSides, at: f32, weigh
     return weight * share * exp(-0.5 * offset * offset);
 }
 
-fn curved_node_pair(
-    shadow: ShadowAroundPixel,
-    sides: CurvedBandSides,
-    middle: f32,
-    half: f32,
-    node: f32,
-    weight: f32,
-) -> f32 {
-    return curved_node(shadow, sides, middle - half * node, weight)
-        + curved_node(shadow, sides, middle + half * node, weight);
+const SHADOW_BANDS: u32 = 5u;
+
+fn gauss_legendre_node(index: u32) -> f32 {
+    let low = select(GAUSS_LEGENDRE_NODES.x, GAUSS_LEGENDRE_NODES.y, index == 1u);
+    let high = select(GAUSS_LEGENDRE_NODES.z, GAUSS_LEGENDRE_NODES.w, index == 3u);
+    return select(low, high, index >= 2u);
+}
+
+fn gauss_legendre_weight(index: u32) -> f32 {
+    let low = select(GAUSS_LEGENDRE_WEIGHTS.x, GAUSS_LEGENDRE_WEIGHTS.y, index == 1u);
+    let high = select(GAUSS_LEGENDRE_WEIGHTS.z, GAUSS_LEGENDRE_WEIGHTS.w, index == 3u);
+    return select(low, high, index >= 2u);
 }
 
 fn curved_window_integral(shadow: ShadowAroundPixel, sides: CurvedBandSides, low: f32, high: f32) -> f32 {
@@ -199,17 +201,25 @@ fn curved_window_integral(shadow: ShadowAroundPixel, sides: CurvedBandSides, low
     }
     let middle = 0.5 * (low + high);
     let half = 0.5 * (high - low);
-    let sum = curved_node_pair(shadow, sides, middle, half, GAUSS_LEGENDRE_NODES.x, GAUSS_LEGENDRE_WEIGHTS.x)
-        + curved_node_pair(shadow, sides, middle, half, GAUSS_LEGENDRE_NODES.y, GAUSS_LEGENDRE_WEIGHTS.y)
-        + curved_node_pair(shadow, sides, middle, half, GAUSS_LEGENDRE_NODES.z, GAUSS_LEGENDRE_WEIGHTS.z)
-        + curved_node_pair(shadow, sides, middle, half, GAUSS_LEGENDRE_NODES.w, GAUSS_LEGENDRE_WEIGHTS.w);
+    var sum = 0.0;
+    for (var index = 0u; index < 4u; index++) {
+        let offset = half * gauss_legendre_node(index);
+        let weight = gauss_legendre_weight(index);
+        sum += curved_node(shadow, sides, middle - offset, weight)
+            + curved_node(shadow, sides, middle + offset, weight);
+    }
     return sum * (half * shadow.gaussian_peak);
 }
 
 fn curved_band_density(shadow: ShadowAroundPixel, sides: CurvedBandSides, band: vec2<f32>) -> f32 {
     let pixel_row = clamp(0.0, band.x, band.y);
-    return curved_window_integral(shadow, sides, band.x, pixel_row)
-        + curved_window_integral(shadow, sides, pixel_row, band.y);
+    var density = 0.0;
+    for (var part = 0u; part < 2u; part++) {
+        let low = select(band.x, pixel_row, part == 1u);
+        let high = select(pixel_row, band.y, part == 1u);
+        density += curved_window_integral(shadow, sides, low, high);
+    }
+    return density;
 }
 
 struct ShadowBandWindow {
@@ -298,11 +308,29 @@ fn shadow_density(shadow: ShadowAroundPixel) -> f32 {
     let both_bottom_corners_start = caster.w - min(shadow.caster.bottom_left.y, shadow.caster.bottom_right.y);
     let middle_top = min(straight_top, straight_bottom);
     let middle_bottom = max(straight_top, straight_bottom);
-    let density = shadow_band_density(shadow, window, vec2<f32>(caster.y, both_top_corners_end), false)
-        + shadow_band_density(shadow, window, vec2<f32>(both_top_corners_end, middle_top), false)
-        + shadow_band_density(shadow, window, vec2<f32>(middle_top, middle_bottom), straight_top <= straight_bottom)
-        + shadow_band_density(shadow, window, vec2<f32>(middle_bottom, both_bottom_corners_start), false)
-        + shadow_band_density(shadow, window, vec2<f32>(both_bottom_corners_start, caster.w), false);
+    var density = 0.0;
+    for (var band = 0u; band < SHADOW_BANDS; band++) {
+        let band_low = select(
+            select(
+                select(caster.y, both_top_corners_end, band == 1u),
+                middle_top,
+                band == 2u,
+            ),
+            select(middle_bottom, both_bottom_corners_start, band == 4u),
+            band >= 3u,
+        );
+        let band_high = select(
+            select(
+                select(both_top_corners_end, middle_top, band == 1u),
+                middle_bottom,
+                band == 2u,
+            ),
+            select(both_bottom_corners_start, caster.w, band == 4u),
+            band >= 3u,
+        );
+        let straight_middle = band == 2u && straight_top <= straight_bottom;
+        density += shadow_band_density(shadow, window, vec2<f32>(band_low, band_high), straight_middle);
+    }
     return clamp(density, 0.0, 1.0);
 }
 

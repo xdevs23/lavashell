@@ -138,6 +138,13 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             {
                 return self.cut_shadow_pieces(op, *caster, params, quad, clip, &clip_holes);
             }
+            PrimitiveShape::Path(path) => {
+                if let Some(pieces) =
+                    self.try_cached_path_pieces(op, path, quad, clip, &clip_holes)?
+                {
+                    return Ok(pieces);
+                }
+            }
             PrimitiveShape::RoundedRect(shape)
                 if clip_holes.is_empty() && !matches!(op.paint(), PrimitivePaint::Program(_)) =>
             {
@@ -182,26 +189,24 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 ],
                 PieceNeeds::regions(ShaderFeature::Paths, 1),
             ),
-            PrimitiveShape::Shadow { caster, params } => (
-                [
-                    ShapeKind::Shadow.code(),
-                    0,
-                    self.shadow(params, *caster)?,
-                    ShadowInterior::Drawn.code(),
-                ],
-                PieceNeeds::feature(ShaderFeature::Shadow),
-            ),
+            PrimitiveShape::Shadow { caster, params } => {
+                return Ok(self
+                    .drawn_shadow_piece(op, *caster, params, template, &quads)?
+                    .into_iter()
+                    .collect());
+            }
         };
-        let instances = self.shape_instances(shape, template.record, &quads)?;
-        Ok(vec![OpPiece {
-            range: self.target,
-            bounds: drawn,
-            coverage: Coverage::Shared,
-            mask: None,
-            image: template.image,
-            instances,
-            needs: template.needs.and(shape_needs),
-        }])
+        Ok(self
+            .shape_piece(
+                shape,
+                template.record,
+                None,
+                template.image,
+                &quads,
+                template.needs.and(shape_needs),
+            )?
+            .into_iter()
+            .collect())
     }
 
     fn rounded_rect_pieces(
@@ -227,6 +232,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 .shape_piece(
                     outline.filled(),
                     template.record,
+                    None,
                     template.image,
                     &[quad],
                     needs,
@@ -241,6 +247,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         if let Some(piece) = self.shape_piece(
             outline.rect_shape_words(),
             interior_record,
+            None,
             template.image.clone(),
             &[interior],
             paint,
@@ -255,6 +262,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             if let Some(piece) = self.shape_piece(
                 outline.filled(),
                 rim_record,
+                None,
                 template.image,
                 &rim_quads,
                 rim_needs,
@@ -269,6 +277,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         &mut self,
         shape: Words,
         record: InstanceRecord,
+        mask: Option<AtlasPage>,
         image: Option<ImageTexture<Sampling>>,
         quads: &[PixelRect],
         needs: PieceNeeds,
@@ -281,7 +290,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             range: self.target,
             bounds,
             coverage: Coverage::Shared,
-            mask: None,
+            mask,
             image,
             instances,
             needs,

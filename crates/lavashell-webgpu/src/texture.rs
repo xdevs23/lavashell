@@ -57,6 +57,7 @@ pub enum TextureFormat {
     Rgba8Unorm,
     Bgra8Unorm,
     R8Unorm,
+    R16Float,
     Rgba16Float,
     Rgba32Float,
 }
@@ -67,6 +68,7 @@ impl TextureFormat {
     pub const fn bytes_per_texel(self) -> u32 {
         match self {
             Self::R8Unorm => 1,
+            Self::R16Float => 2,
             Self::Rgba8Unorm | Self::Bgra8Unorm => 4,
             Self::Rgba16Float => 8,
             Self::Rgba32Float => 16,
@@ -78,6 +80,7 @@ impl TextureFormat {
             Self::Rgba8Unorm => GpuTextureFormat::Rgba8unorm,
             Self::Bgra8Unorm => GpuTextureFormat::Bgra8unorm,
             Self::R8Unorm => GpuTextureFormat::R8unorm,
+            Self::R16Float => GpuTextureFormat::R16float,
             Self::Rgba16Float => GpuTextureFormat::Rgba16float,
             Self::Rgba32Float => GpuTextureFormat::Rgba32float,
         }

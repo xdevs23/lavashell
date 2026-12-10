@@ -1,15 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Packing;
-use super::geometry::{OpPiece, edge_quads, instance_quads, paint_needs, record_with_clip};
+use super::geometry::{
+    InstanceTemplate, OpPiece, edge_quads, instance_quads, paint_needs, record_with_clip,
+};
+use super::glyphs::OptionalMaskPlacement;
 use super::needs::PieceNeeds;
 use super::outlines::PackedClip;
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
+use crate::glyph_pages::AtlasPage;
 use crate::word_space::{narrow_to_f32, rect_edges};
-use lavashell_draw::{PixelRect, PrimitiveOp, ShadowInterior, ShadowParameters, ShapeId};
+use lavashell_draw::{
+    PixelRect, PrimitiveOp, PrimitivePaint, ShadowInterior, ShadowMaskPlan, ShadowParameters,
+    ShapeId,
+};
 use lavashell_draw_shaders::ShaderFeature;
-use lavashell_draw_shaders::records::ShadowRecord;
-use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
+use lavashell_draw_shaders::records::{BilinearMaskRecord, ShadowRecord};
+use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
+
+const SHADOW_MASK_MAX_SIDE: u32 = 512;
+
+fn bilinear_mask_shape(mask_at: u32) -> [u32; 4] {
+    [
+        ShapeKind::Glyph.code(),
+        mask_at,
+        0,
+        MaskSampling::Bilinear.code(),
+    ]
+}
 
 struct CutRim {
     outline_at: u32,
@@ -17,7 +35,71 @@ struct CutRim {
     quads: Vec<PixelRect>,
 }
 
+struct CutShadowEncoding {
+    mask: Option<AtlasPage>,
+    pure_shape: [u32; 4],
+    pure_needs: PieceNeeds,
+    cut_record: Option<u32>,
+    cut_needs: PieceNeeds,
+}
+
+impl CutShadowEncoding {
+    fn cut_shape(&self, outline_at: u32) -> [u32; 4] {
+        match self.cut_record {
+            Some(shadow) => [
+                ShapeKind::Shadow.code(),
+                outline_at,
+                shadow,
+                ShadowInterior::Cut.code(),
+            ],
+            None => [
+                ShapeKind::Cutout.code(),
+                self.pure_shape[1],
+                outline_at,
+                MaskSampling::Bilinear.code(),
+            ],
+        }
+    }
+}
+
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
+    pub(super) fn drawn_shadow_piece(
+        &mut self,
+        op: &PrimitiveOp,
+        caster: ShapeId,
+        params: &ShadowParameters,
+        template: InstanceTemplate<Sampling>,
+        quads: &[PixelRect],
+    ) -> Result<Option<OpPiece<Sampling>>, GpuDrawError> {
+        let (mask, shape, shape_needs) =
+            if let Some((page, mask_at)) = self.try_cached_shadow_mask(op, params)? {
+                (
+                    Some(page),
+                    bilinear_mask_shape(mask_at),
+                    PieceNeeds::default(),
+                )
+            } else {
+                (
+                    None,
+                    [
+                        ShapeKind::Shadow.code(),
+                        0,
+                        self.shadow(params, caster)?,
+                        ShadowInterior::Drawn.code(),
+                    ],
+                    PieceNeeds::feature(ShaderFeature::Shadow),
+                )
+            };
+        self.shape_piece(
+            shape,
+            template.record,
+            mask,
+            template.image,
+            quads,
+            template.needs.and(shape_needs),
+        )
+    }
+
     pub(super) fn cut_shadow_pieces(
         &mut self,
         op: &PrimitiveOp,
@@ -54,22 +136,16 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         }
         let template = self.instance_template(op, clip)?;
         let paint = paint_needs(op.paint());
-        let shadow = self.shadow(params, caster)?;
-        let pure_shape = [
-            ShapeKind::Shadow.code(),
-            0,
-            shadow,
-            ShadowInterior::Drawn.code(),
-        ];
-        let pure_needs = PieceNeeds::feature(ShaderFeature::Shadow);
+        let encoding = self.encode_cut_shadow(op, caster, params)?;
         let mut pieces = Vec::new();
         if clip.needs == PieceNeeds::default() {
             if let Some(piece) = self.shape_piece(
-                pure_shape,
+                encoding.pure_shape,
                 template.record,
+                encoding.mask,
                 template.image.clone(),
                 &outer_quads,
-                template.needs.and(pure_needs),
+                template.needs.and(encoding.pure_needs),
             )? {
                 pieces.push(piece);
             }
@@ -77,32 +153,98 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             for strip in outer_quads {
                 let strip_clip = self.clip_within(op.clip(), strip)?;
                 let record = record_with_clip(template.record, strip_clip);
-                let needs = strip_clip.needs.and(paint).and(pure_needs);
-                if let Some(piece) =
-                    self.shape_piece(pure_shape, record, template.image.clone(), &[strip], needs)?
-                {
+                let needs = strip_clip.needs.and(paint).and(encoding.pure_needs);
+                if let Some(piece) = self.shape_piece(
+                    encoding.pure_shape,
+                    record,
+                    encoding.mask,
+                    template.image.clone(),
+                    &[strip],
+                    needs,
+                )? {
                     pieces.push(piece);
                 }
             }
         }
         if let Some(rim) = rim {
             let rim_clip = self.clip_within(op.clip(), rim.bounds)?;
-            let cut_shape = [
-                ShapeKind::Shadow.code(),
-                rim.outline_at,
-                shadow,
-                ShadowInterior::Cut.code(),
-            ];
-            let cut_needs = pure_needs.and(PieceNeeds::regions(ShaderFeature::Edges, 1));
             let record = record_with_clip(template.record, rim_clip);
-            let needs = rim_clip.needs.and(paint).and(cut_needs);
-            if let Some(piece) =
-                self.shape_piece(cut_shape, record, template.image, &rim.quads, needs)?
-            {
+            let needs = rim_clip.needs.and(paint).and(encoding.cut_needs);
+            if let Some(piece) = self.shape_piece(
+                encoding.cut_shape(rim.outline_at),
+                record,
+                encoding.mask,
+                template.image,
+                &rim.quads,
+                needs,
+            )? {
                 pieces.push(piece);
             }
         }
         Ok(pieces)
+    }
+
+    fn encode_cut_shadow(
+        &mut self,
+        op: &PrimitiveOp,
+        caster: ShapeId,
+        params: &ShadowParameters,
+    ) -> Result<CutShadowEncoding, GpuDrawError> {
+        if let Some((page, mask_at)) = self.try_cached_shadow_mask(op, params)? {
+            return Ok(CutShadowEncoding {
+                mask: Some(page),
+                pure_shape: bilinear_mask_shape(mask_at),
+                pure_needs: PieceNeeds::default(),
+                cut_record: None,
+                cut_needs: PieceNeeds::regions(ShaderFeature::Edges, 1),
+            });
+        }
+        let shadow = self.shadow(params, caster)?;
+        let pure_needs = PieceNeeds::feature(ShaderFeature::Shadow);
+        Ok(CutShadowEncoding {
+            mask: None,
+            pure_shape: [
+                ShapeKind::Shadow.code(),
+                0,
+                shadow,
+                ShadowInterior::Drawn.code(),
+            ],
+            pure_needs,
+            cut_record: Some(shadow),
+            cut_needs: pure_needs.and(PieceNeeds::regions(ShaderFeature::Edges, 1)),
+        })
+    }
+
+    fn try_cached_shadow_mask(
+        &mut self,
+        op: &PrimitiveOp,
+        params: &ShadowParameters,
+    ) -> Result<Option<(AtlasPage, u32)>, GpuDrawError> {
+        if matches!(op.paint(), PrimitivePaint::Program(_)) {
+            return Ok(None);
+        }
+        let max_side = self.atlas.largest_page_side().min(SHADOW_MASK_MAX_SIDE);
+        let Some(plan) = ShadowMaskPlan::of(params, max_side) else {
+            return Ok(None);
+        };
+        let OptionalMaskPlacement::Placed(slot) =
+            self.place_optional_mask(plan.key(), || plan.rasterize(params).map(Some))?
+        else {
+            return Ok(None);
+        };
+        let [origin_x, origin_y] = plan.origin();
+        let [step_x, step_y] = plan.step();
+        let record = BilinearMaskRecord {
+            tile: [slot.left, slot.top, slot.width, slot.height],
+            mapping: narrow_to_f32([
+                origin_x,
+                origin_y,
+                1.0 / f64::from(step_x),
+                1.0 / f64::from(step_y),
+            ])?,
+        };
+        let at = self.range().words.push(&record)?;
+        Ok(Some((AtlasPage::of(&slot), at)))
     }
 
     pub(super) fn shadow(

@@ -16,6 +16,7 @@ pub struct TexelStaging {
 pub struct MaskStaging {
     r8: TexelStaging,
     rgba8: TexelStaging,
+    r16f: TexelStaging,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +43,7 @@ impl MaskStaging {
         Ok(Self {
             r8: staging_of(AtlasFormat::R8)?,
             rgba8: staging_of(AtlasFormat::Rgba8)?,
+            r16f: staging_of(AtlasFormat::R16F)?,
         })
     }
 
@@ -50,6 +52,7 @@ impl MaskStaging {
         match format {
             AtlasFormat::R8 => self.r8,
             AtlasFormat::Rgba8 => self.rgba8,
+            AtlasFormat::R16F => self.r16f,
         }
     }
 }

@@ -259,12 +259,15 @@ impl ClassPiece {
         };
         match self.class {
             MenuGroup::Rects => leaf.fill_rounded_rect(RoundedRect::sharp(rect), translucent()),
-            MenuGroup::PureShadows => leaf.rounded_shadow(RoundedShadow {
-                caster: rounded,
-                sigma: PositiveScalar::new(radius / 2.0)?,
-                color: WorkingColor::from_srgb_u8(0, 0, 0, 96),
-                interior: ShadowInterior::Drawn,
-            }),
+            MenuGroup::PureShadows => {
+                let shadow = RoundedShadow {
+                    caster: rounded,
+                    sigma: PositiveScalar::new(radius / 2.0)?,
+                    color: WorkingColor::from_srgb_u8(0, 0, 0, 96),
+                    interior: ShadowInterior::Drawn,
+                };
+                leaf.transformed(tilted()?, |inside| inside.rounded_shadow(shadow));
+            }
             MenuGroup::RectGradients => {
                 leaf.fill_rounded_rect(RoundedRect::sharp(rect), self.gradient.clone());
             }
@@ -273,12 +276,15 @@ impl ClassPiece {
                     inside.fill_rounded_rect(rounded, translucent());
                 });
             }
-            MenuGroup::Shadows => leaf.rounded_shadow(RoundedShadow {
-                caster: rounded,
-                sigma: PositiveScalar::new(radius / 2.0)?,
-                color: WorkingColor::from_srgb_u8(0, 0, 0, 96),
-                interior: ShadowInterior::Cut,
-            }),
+            MenuGroup::Shadows => {
+                let shadow = RoundedShadow {
+                    caster: rounded,
+                    sigma: PositiveScalar::new(radius / 2.0)?,
+                    color: WorkingColor::from_srgb_u8(0, 0, 0, 96),
+                    interior: ShadowInterior::Cut,
+                };
+                leaf.transformed(tilted()?, |inside| inside.rounded_shadow(shadow));
+            }
             MenuGroup::Gradients => {
                 leaf.transformed(tilted()?, |inside| {
                     inside.fill_rounded_rect(rounded, self.gradient.clone());
@@ -293,12 +299,12 @@ impl ClassPiece {
                 });
             }
             MenuGroup::Paths => {
-                leaf.transformed(
-                    AffineTransform::translation(rect.min_x(), rect.min_y())?,
-                    |inside| {
+                let translate = AffineTransform::translation(rect.min_x(), rect.min_y())?;
+                leaf.clipped(inset_clip()?, |clipped| {
+                    clipped.transformed(translate, |inside| {
                         inside.fill_path(Arc::clone(&self.path), FillRule::NonZero, translucent());
-                    },
-                );
+                    });
+                });
             }
             MenuGroup::ClippedGradients => {
                 leaf.clipped(inset_clip()?, |inside| {
@@ -306,16 +312,16 @@ impl ClassPiece {
                 });
             }
             MenuGroup::Full => {
-                leaf.transformed(
-                    AffineTransform::translation(rect.min_x(), rect.min_y())?,
-                    |inside| {
+                let translate = AffineTransform::translation(rect.min_x(), rect.min_y())?;
+                leaf.clipped(inset_clip()?, |clipped| {
+                    clipped.transformed(translate, |inside| {
                         inside.fill_path(
                             Arc::clone(&self.path),
                             FillRule::NonZero,
                             self.gradient.clone(),
                         );
-                    },
-                );
+                    });
+                });
             }
         }
         Ok(())

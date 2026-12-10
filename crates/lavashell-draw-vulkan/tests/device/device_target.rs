@@ -181,7 +181,10 @@ pub(super) fn pixels_of(
             let (texels, _partial_texel) = bytes.as_chunks::<8>();
             PixelStorage::Rgba16F(texels.iter().map(|texel| bytemuck::cast(*texel)).collect())
         }
-        ColorFormat::R8Unorm | ColorFormat::R16G16B16A16Unorm | ColorFormat::R32G32B32A32Sfloat => {
+        ColorFormat::R8Unorm
+        | ColorFormat::R16Sfloat
+        | ColorFormat::R16G16B16A16Unorm
+        | ColorFormat::R32G32B32A32Sfloat => {
             return Err(VulkanTestFailure::NoOutputFormat(format));
         }
     };

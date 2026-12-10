@@ -328,6 +328,7 @@ fn packing_a_retained_leaf_with_shared_outside_clips_cuts_each_shadow_and_reuses
     let staging = MaskStaging::new(|format| {
         let texel_bytes = match format {
             AtlasFormat::R8 => NonZeroUsize::MIN,
+            AtlasFormat::R16F => NonZeroUsize::MIN.saturating_add(1),
             AtlasFormat::Rgba8 => NonZeroUsize::MIN.saturating_add(3),
         };
         Ok::<_, GpuDrawError>(TexelStaging {

@@ -103,6 +103,13 @@ pub struct ShadowRecord {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct BilinearMaskRecord {
+    pub tile: [u32; 4],
+    pub mapping: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct FieldHeaderRecord {
     pub counts: [u32; 4],
     pub grid_blend: [f32; 4],

@@ -134,10 +134,6 @@ fn local_position(fragment: Fragment) -> vec2<f32> {
     return fragment.position.xy - fragment.offset;
 }
 
-fn local_pixel(fragment: Fragment) -> vec2<i32> {
-    return vec2<i32>(floor(local_position(fragment)));
-}
-
 fn coverage_of(fragment: Fragment) -> f32 {
     return clamp(pixel_coverage(fragment), 0.0, 1.0);
 }

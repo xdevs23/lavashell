@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::Packing;
+use super::geometry::{OpPiece, instance_quads};
+use super::glyphs::{OptionalMaskPlacement, texel_offset};
+use super::needs::PieceNeeds;
+use super::outlines::{PackedClip, encloses, encloses_any};
+use crate::error::GpuDrawError;
+use crate::frame_inputs::ExternalSamplingKey;
+use crate::glyph_pages::AtlasPage;
+use lavashell_draw::{PathMaskSpec, PathShape, PixelRect, Placement, PrimitiveOp, PrimitivePaint};
+use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
+
+const PATH_MASK_MAX_SIDE: u32 = 256;
+
+fn is_integer_pixel_rect(rect: PixelRect) -> bool {
+    rect.min_x().fract() == 0.0
+        && rect.min_y().fract() == 0.0
+        && rect.max_x().fract() == 0.0
+        && rect.max_y().fract() == 0.0
+}
+
+fn local_clip_allows_path_mask(clip: PackedClip) -> bool {
+    clip.needs == PieceNeeds::default()
+        && (clip.words[2] == 0 || clip.bounds.iter().all(|edge| edge.fract() == 0.0))
+}
+
+impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
+    pub(super) fn placement_clip_allows_path_mask(
+        &self,
+        placement: Placement,
+        quad: PixelRect,
+    ) -> bool {
+        let Some(clip) = placement.clip() else {
+            return true;
+        };
+        if !self.shapes.outline_clips(clip).is_empty() {
+            return false;
+        }
+        let placed = placement.device_rect(quad);
+        let bounds_ok = clip
+            .bounds()
+            .is_none_or(|bounds| is_integer_pixel_rect(bounds) || encloses(bounds, placed));
+        if !bounds_ok {
+            return false;
+        }
+        let effective = clip
+            .bounds()
+            .and_then(|bounds| placed.intersect(bounds))
+            .unwrap_or(placed);
+        clip.shape_ids().all(|id| {
+            self.shapes
+                .shape(id)
+                .inscribed_bands()
+                .is_ok_and(|bands| encloses_any(bands, effective))
+        })
+    }
+
+    pub(super) fn try_cached_path_pieces(
+        &mut self,
+        op: &PrimitiveOp,
+        path: &PathShape,
+        quad: PixelRect,
+        clip: PackedClip,
+        clip_holes: &[PixelRect],
+    ) -> Result<Option<Vec<OpPiece<Sampling>>>, GpuDrawError> {
+        if matches!(op.paint(), PrimitivePaint::Program(_))
+            || !local_clip_allows_path_mask(clip)
+            || !self.placement_clip_allows_path_mask(op.placement(), quad)
+        {
+            return Ok(None);
+        }
+        let max_side = self.atlas.largest_page_side().min(PATH_MASK_MAX_SIDE);
+        let Some(spec) = PathMaskSpec::of(path, max_side) else {
+            return Ok(None);
+        };
+        let slot = match self.place_optional_mask(spec.key(), || spec.rasterize())? {
+            OptionalMaskPlacement::Placed(slot) => slot,
+            OptionalMaskPlacement::Empty => return Ok(Some(Vec::new())),
+            OptionalMaskPlacement::Fallback => return Ok(None),
+        };
+        let quads = instance_quads(quad, None, clip_holes);
+        if quads.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let template = self.instance_template(op, clip)?;
+        let [origin_x, origin_y] = spec.origin();
+        let shape = [
+            ShapeKind::Glyph.code(),
+            texel_offset(slot.left, origin_x)?,
+            texel_offset(slot.top, origin_y)?,
+            MaskSampling::SingleChannel.code(),
+        ];
+        let piece = self.shape_piece(
+            shape,
+            template.record,
+            Some(AtlasPage::of(&slot)),
+            template.image,
+            &quads,
+            template.needs,
+        )?;
+        Ok(Some(piece.into_iter().collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests;

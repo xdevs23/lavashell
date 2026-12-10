@@ -179,14 +179,14 @@ impl OutlineRecords {
     }
 }
 
-fn encloses(outer: PixelRect, inner: PixelRect) -> bool {
+pub(super) fn encloses(outer: PixelRect, inner: PixelRect) -> bool {
     outer.min_x() <= inner.min_x()
         && outer.min_y() <= inner.min_y()
         && inner.max_x() <= outer.max_x()
         && inner.max_y() <= outer.max_y()
 }
 
-fn encloses_any(bands: [Option<PixelRect>; 2], rect: PixelRect) -> bool {
+pub(super) fn encloses_any(bands: [Option<PixelRect>; 2], rect: PixelRect) -> bool {
     bands.into_iter().flatten().any(|band| encloses(band, rect))
 }
 

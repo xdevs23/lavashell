@@ -51,7 +51,7 @@ fn first_unrepresentable(channels: &[f64]) -> Option<ScalarError> {
         })
 }
 
-fn nearest_f16_bits(value: f64) -> u16 {
+pub(crate) fn nearest_f16_bits(value: f64) -> u16 {
     let magnitude = value.abs();
     let bits = magnitude.to_bits();
     let subnormal =

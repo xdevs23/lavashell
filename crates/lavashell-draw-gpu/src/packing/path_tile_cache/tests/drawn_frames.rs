@@ -10,9 +10,9 @@ use crate::packing::{FrameData, FrameShading, PathTileCache, PieceRouting, Surfa
 use crate::staged_bytes::{MaskStaging, TexelStaging};
 use crate::steps::RootStart;
 use lavashell_draw::{
-    AtlasFormat, ExternalImageId, FillRule, FramePlanner, FrameSession, FramesInFlight, GlyphAtlas,
-    GlyphAtlasHost, OutputHeadroom, Paint, PathCache, PathData, PixelExtent, ProgramId,
-    WorkingColor,
+    AtlasFormat, Clip, ClipShape, ClipSide, ExternalImageId, FillRule, FramePlanner, FrameSession,
+    FramesInFlight, GlyphAtlas, GlyphAtlasHost, OutputHeadroom, Paint, PathCache, PathData,
+    PixelExtent, PixelRect, ProgramId, RoundedRect, WorkingColor,
 };
 use lavashell_draw_shaders::{DualSource, Partition};
 use lavashell_test_draw_gpu::StandInSampling;
@@ -76,6 +76,7 @@ fn mask_staging() -> Result<MaskStaging, GpuDrawError> {
     MaskStaging::new(|format| {
         let texel_bytes = match format {
             AtlasFormat::R8 => NonZeroUsize::MIN,
+            AtlasFormat::R16F => NonZeroUsize::MIN.saturating_add(1),
             AtlasFormat::Rgba8 => NonZeroUsize::MIN.saturating_add(3),
         };
         Ok(TexelStaging {
@@ -118,13 +119,23 @@ impl PathFrames {
         path: &Arc<PathData>,
     ) -> Result<DrawnPath, PathTileTestFailure> {
         let mut session = FrameSession::default();
-        let mut draft = session.begin(PixelExtent::new(SIDE, SIDE)?);
+        let extent = PixelExtent::new(SIDE, SIDE)?;
+        let mut draft = session.begin(extent);
+        let fill = RoundedRect::sharp(PixelRect::from_extent(extent));
+        let clip = Clip {
+            shape: ClipShape::Path {
+                path: Arc::clone(path),
+                rule: FillRule::NonZero,
+            },
+            side: ClipSide::Inside,
+        };
         draft.draw(|leaf| {
-            leaf.fill_path(
-                Arc::clone(path),
-                FillRule::NonZero,
-                Paint::solid(WorkingColor::from_srgb_u8(200, 40, 90, 255)),
-            );
+            leaf.clipped(clip, |inside| {
+                inside.fill_rounded_rect(
+                    fill,
+                    Paint::solid(WorkingColor::from_srgb_u8(200, 40, 90, 255)),
+                );
+            });
         });
         let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
         let progress = FramesInFlight::new(self.packed_frames, self.packed_frames)?;

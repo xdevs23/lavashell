@@ -10,6 +10,7 @@ mod leaf_inputs;
 mod leaves;
 mod needs;
 mod outlines;
+mod path_mask;
 mod path_tile_cache;
 mod path_tiles;
 mod program;

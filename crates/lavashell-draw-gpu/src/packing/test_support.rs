@@ -17,6 +17,7 @@ use std::num::NonZeroUsize;
 
 pub(super) struct UnlimitedAtlasHost {
     pub(super) side: u32,
+    pub(super) frames: FramesInFlight,
 }
 
 impl GlyphAtlasHost for UnlimitedAtlasHost {
@@ -25,7 +26,7 @@ impl GlyphAtlasHost for UnlimitedAtlasHost {
     }
 
     fn frames_in_flight(&self) -> FramesInFlight {
-        FramesInFlight::default()
+        self.frames
     }
 
     fn spare_memory_bytes(&self) -> Option<u64> {
@@ -55,6 +56,7 @@ pub(super) fn mask_staging() -> Result<MaskStaging, GpuDrawError> {
     MaskStaging::new(|format| {
         let texel_bytes = match format {
             AtlasFormat::R8 => NonZeroUsize::MIN,
+            AtlasFormat::R16F => NonZeroUsize::MIN.saturating_add(1),
             AtlasFormat::Rgba8 => NonZeroUsize::MIN.saturating_add(3),
         };
         Ok(TexelStaging {
@@ -80,7 +82,10 @@ impl SurfacePacker {
     }
 
     pub(super) fn with_partition(side: u32, partition: Partition) -> Result<Self, GpuDrawError> {
-        let atlas_host = UnlimitedAtlasHost { side };
+        let atlas_host = UnlimitedAtlasHost {
+            side,
+            frames: FramesInFlight::default(),
+        };
         let atlas = GlyphAtlas::new(&atlas_host);
         Ok(Self {
             frame: FrameData::new(mask_staging()?),
@@ -101,6 +106,7 @@ impl SurfacePacker {
         commit: bool,
     ) -> Result<(), GpuDrawError> {
         let progress = FramesInFlight::new(self.packed_frames, self.packed_frames)?;
+        self.atlas_host.frames = progress;
         self.atlas.start_frame(&self.atlas_host);
         self.space.start_frame();
         self.frame.pack(
@@ -143,6 +149,7 @@ pub(super) struct PackedSpecialized {
     words: Vec<Words>,
     words_at: usize,
     pub(super) instance_order_len: usize,
+    pub(super) mask_upload_formats: Vec<AtlasFormat>,
 }
 
 impl PackedSpecialized {
@@ -229,6 +236,9 @@ pub(super) fn pack_specialized(
         words: packer.frame.range.words.as_slice().to_vec(),
         words_at: packer.frame.range.words.at(),
         instance_order_len: packer.frame.instance_order.len(),
+        mask_upload_formats: (packer.frame.mask_uploads.iter())
+            .map(|upload| upload.slot.format)
+            .collect(),
     })
 }
 

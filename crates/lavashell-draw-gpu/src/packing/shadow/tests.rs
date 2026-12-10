@@ -3,11 +3,12 @@ use crate::error::GpuDrawError;
 use crate::packing::geometry::{covered_hole, rect_area};
 use crate::packing::test_support::{assert_pairwise_disjoint, pack_specialized, quad_rect};
 use lavashell_draw::{
-    AffineTransform, CornerRadii, NonNegativeScalar, PixelRect, PositiveScalar, RoundedRect,
-    RoundedRectShape, RoundedShadow, SHADOW_REACH_SIGMAS, ShadowInterior, WorkingColor,
+    AffineTransform, AtlasFormat, CornerRadii, NonNegativeScalar, PixelRect, PositiveScalar,
+    RoundedRect, RoundedRectShape, RoundedShadow, SHADOW_REACH_SIGMAS, ShadowInterior,
+    WorkingColor,
 };
 use lavashell_draw_shaders::MenuGroup;
-use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
+use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
 
 fn shadow_quad(
     caster_rect: PixelRect,
@@ -21,13 +22,13 @@ fn shadow_quad(
 }
 
 #[test]
-fn cut_shadow_routes_outer_strips_to_pure_shadows_and_rim_strips_to_shadows()
+fn sharp_cut_shadow_routes_outer_strips_to_pure_shadows_and_rim_strips_to_shadows()
 -> Result<(), GpuDrawError> {
     let caster_rect = PixelRect::from_edges(100.0, 100.0, 300.0, 220.0)?;
     let caster = RoundedRect::new(caster_rect, CornerRadii::uniform(16.0)?);
     let shadow = RoundedShadow {
         caster,
-        sigma: PositiveScalar::new(8.0)?,
+        sigma: PositiveScalar::new(2.0)?,
         color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
         interior: ShadowInterior::Cut,
     };
@@ -60,7 +61,7 @@ fn cut_shadow_routes_outer_strips_to_pure_shadows_and_rim_strips_to_shadows()
     assert_pairwise_disjoint(&all_rects);
     let full_quad = shadow_quad(
         caster_rect,
-        8.0,
+        2.0,
         PixelRect::from_edges(0.0, 0.0, 512.0, 512.0)?,
     )?;
     let total_area: f64 = all_rects.iter().copied().map(rect_area).sum();
@@ -70,7 +71,7 @@ fn cut_shadow_routes_outer_strips_to_pure_shadows_and_rim_strips_to_shadows()
 }
 
 #[test]
-fn clipped_cut_shadow_strips_enclosing_clips_on_inner_outer_strips_without_losing_coverage()
+fn clipped_sharp_cut_shadow_strips_enclosing_clips_on_inner_outer_strips_without_losing_coverage()
 -> Result<(), GpuDrawError> {
     let clip_rect = PixelRect::from_edges(40.0, 40.0, 460.0, 460.0)?;
     let clip = RoundedRect::new(clip_rect, CornerRadii::uniform(48.0)?);
@@ -78,7 +79,7 @@ fn clipped_cut_shadow_strips_enclosing_clips_on_inner_outer_strips_without_losin
     let caster = RoundedRect::new(caster_rect, CornerRadii::uniform(16.0)?);
     let shadow = RoundedShadow {
         caster,
-        sigma: PositiveScalar::new(8.0)?,
+        sigma: PositiveScalar::new(2.0)?,
         color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
         interior: ShadowInterior::Cut,
     };
@@ -97,7 +98,7 @@ fn clipped_cut_shadow_strips_enclosing_clips_on_inner_outer_strips_without_losin
         }
     }
     assert_pairwise_disjoint(&all_rects);
-    let visible_quad = shadow_quad(caster_rect, 8.0, clip_rect)?;
+    let visible_quad = shadow_quad(caster_rect, 2.0, clip_rect)?;
     let total_area: f64 = all_rects.iter().copied().map(rect_area).sum();
     let expected_area = rect_area(visible_quad) - hole.map_or(0.0, rect_area);
     assert_eq!(total_area, expected_area);
@@ -105,15 +106,15 @@ fn clipped_cut_shadow_strips_enclosing_clips_on_inner_outer_strips_without_losin
 }
 
 #[test]
-fn cut_shadow_whose_caster_lies_outside_the_clip_emits_only_pure_shadows()
+fn sharp_cut_shadow_whose_caster_lies_outside_the_clip_emits_only_pure_shadows()
 -> Result<(), GpuDrawError> {
     let caster_rect = PixelRect::from_edges(100.0, 100.0, 200.0, 200.0)?;
     let caster = RoundedRect::new(caster_rect, CornerRadii::uniform(16.0)?);
-    let clip_rect = PixelRect::from_edges(204.0, 100.0, 230.0, 200.0)?;
+    let clip_rect = PixelRect::from_edges(201.0, 100.0, 208.0, 200.0)?;
     let clip = RoundedRect::sharp(clip_rect);
     let shadow = RoundedShadow {
         caster,
-        sigma: PositiveScalar::new(8.0)?,
+        sigma: PositiveScalar::new(2.0)?,
         color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
         interior: ShadowInterior::Cut,
     };
@@ -127,5 +128,120 @@ fn cut_shadow_whose_caster_lies_outside_the_clip_emits_only_pure_shadows()
     assert_eq!(instance.shape[0], ShapeKind::Shadow.code());
     assert_eq!(instance.shape[3], ShadowInterior::Drawn.code());
     assert_eq!(quad_rect(instance.quad)?, clip_rect);
+    Ok(())
+}
+
+#[test]
+fn cached_cut_shadow_routes_outer_strips_to_rects_and_rim_strips_to_curves()
+-> Result<(), GpuDrawError> {
+    let caster_rect = PixelRect::from_edges(120.0, 120.0, 320.0, 240.0)?;
+    let caster = RoundedRect::new(caster_rect, CornerRadii::uniform(16.0)?);
+    let shadow = RoundedShadow {
+        caster,
+        sigma: PositiveScalar::new(24.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
+        interior: ShadowInterior::Cut,
+    };
+    let packed = pack_specialized(512, |leaf| {
+        leaf.rounded_shadow(shadow);
+        Ok(())
+    })?;
+    assert_eq!(
+        packed.groups(),
+        [MenuGroup::Rects.group(), MenuGroup::Curves.group()]
+    );
+    assert_eq!(packed.mask_upload_formats, [AtlasFormat::R16F]);
+    let caster_box = caster_rect.covered_pixels();
+    let hole = covered_hole(&RoundedRectShape::new(caster, AffineTransform::IDENTITY)?);
+    let mut all_rects = Vec::new();
+    for instance in &packed.runs[0].1 {
+        assert_eq!(instance.shape[0], ShapeKind::Glyph.code());
+        assert_eq!(instance.shape[3], MaskSampling::Bilinear.code());
+        let rect = quad_rect(instance.quad)?;
+        assert!(!rect.overlaps(caster_box));
+        all_rects.push(rect);
+    }
+    for instance in &packed.runs[1].1 {
+        assert_eq!(instance.shape[0], ShapeKind::Cutout.code());
+        assert_eq!(instance.shape[3], MaskSampling::Bilinear.code());
+        let rect = quad_rect(instance.quad)?;
+        assert_eq!(rect.intersect(caster_box), Some(rect));
+        assert!(hole.is_some_and(|hole| !rect.overlaps(hole)));
+        all_rects.push(rect);
+    }
+    assert_pairwise_disjoint(&all_rects);
+    let full_quad = shadow_quad(
+        caster_rect,
+        24.0,
+        PixelRect::from_edges(0.0, 0.0, 512.0, 512.0)?,
+    )?;
+    let total_area: f64 = all_rects.iter().copied().map(rect_area).sum();
+    let expected_area = rect_area(full_quad) - hole.map_or(0.0, rect_area);
+    assert_eq!(total_area, expected_area);
+    Ok(())
+}
+
+#[test]
+fn clipped_cached_cut_shadow_strips_enclosing_clips_without_losing_coverage()
+-> Result<(), GpuDrawError> {
+    let clip_rect = PixelRect::from_edges(40.0, 40.0, 460.0, 460.0)?;
+    let clip = RoundedRect::new(clip_rect, CornerRadii::uniform(48.0)?);
+    let caster_rect = PixelRect::from_edges(100.0, 100.0, 300.0, 260.0)?;
+    let caster = RoundedRect::new(caster_rect, CornerRadii::uniform(16.0)?);
+    let shadow = RoundedShadow {
+        caster,
+        sigma: PositiveScalar::new(24.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
+        interior: ShadowInterior::Cut,
+    };
+    let packed = pack_specialized(512, |leaf| {
+        leaf.clipped(clip, |inside| inside.rounded_shadow(shadow));
+        Ok(())
+    })?;
+    let groups = packed.groups();
+    assert!(groups.contains(&MenuGroup::Rects.group()));
+    assert!(groups.contains(&MenuGroup::Clipped.group()));
+    assert_eq!(packed.mask_upload_formats, [AtlasFormat::R16F]);
+    let hole = covered_hole(&RoundedRectShape::new(caster, AffineTransform::IDENTITY)?);
+    let mut all_rects = Vec::new();
+    for (_group, instances) in &packed.runs {
+        for instance in instances {
+            all_rects.push(quad_rect(instance.quad)?);
+        }
+    }
+    assert_pairwise_disjoint(&all_rects);
+    let visible_quad = shadow_quad(caster_rect, 24.0, clip_rect)?;
+    let total_area: f64 = all_rects.iter().copied().map(rect_area).sum();
+    let expected_area = rect_area(visible_quad) - hole.map_or(0.0, rect_area);
+    assert_eq!(total_area, expected_area);
+    Ok(())
+}
+
+#[test]
+fn identical_soft_shadows_at_different_positions_share_one_r16f_atlas_upload()
+-> Result<(), GpuDrawError> {
+    let first = RoundedShadow {
+        caster: RoundedRect::new(
+            PixelRect::from_edges(60.25, 60.5, 160.25, 140.5)?,
+            CornerRadii::uniform(12.0)?,
+        ),
+        sigma: PositiveScalar::new(24.0)?,
+        color: WorkingColor::from_srgb_u8(0, 0, 0, 140),
+        interior: ShadowInterior::Drawn,
+    };
+    let second = RoundedShadow {
+        caster: RoundedRect::new(
+            PixelRect::from_edges(240.75, 210.125, 340.75, 290.125)?,
+            CornerRadii::uniform(12.0)?,
+        ),
+        ..first
+    };
+    let packed = pack_specialized(512, |leaf| {
+        leaf.rounded_shadow(first);
+        leaf.rounded_shadow(second);
+        Ok(())
+    })?;
+    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
+    assert_eq!(packed.mask_upload_formats, [AtlasFormat::R16F]);
     Ok(())
 }

@@ -6,14 +6,14 @@ use crate::records::{
 };
 use crate::shader_codes::{
     BrushKind, ClipOutlineKind, ExternalFiltering, FieldAreaKind, FieldMemberKind, FieldNodeKind,
-    GradientGeometry, LayerTint, MemberAreaKind, OutputChannels, ShaderCode, ShapeKind,
-    SpaceCoordinates, ToneMapMode,
+    GradientGeometry, LayerTint, MaskSampling, MemberAreaKind, OutputChannels, ShaderCode,
+    ShapeKind, SpaceCoordinates, ToneMapMode,
 };
 use crate::target::ShaderTarget;
 use crate::tiles::{BLENDED_MEMBER_COUNT, FIELD_TILE_LEVELS, FIELD_TILE_PIXELS};
 use lavashell_draw::{
-    ACHROMATIC_CHROMA, AtlasFormat, BlendMode, BlurEdgeMode, BlurPyramidPlan, ClipSide,
-    ColorPrimaries, ExternalAlpha, FillRule, GradientExtend, GroupLayer, HLG_A, HLG_B, HLG_C,
+    ACHROMATIC_CHROMA, BlendMode, BlurEdgeMode, BlurPyramidPlan, ClipSide, ColorPrimaries,
+    ExternalAlpha, FillRule, GradientExtend, GroupLayer, HLG_A, HLG_B, HLG_C,
     HLG_PEAK_IN_WORKING_UNITS, HLG_SYSTEM_GAMMA, HuePath, ImageSampling,
     LINEAR_SRGB_FROM_OKLAB_LMS, OKLAB_LMS_ROOTS_FROM_OKLAB, PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2,
     PQ_PEAK_IN_WORKING_UNITS, REC2020_LUMA, SCRGB_WORKING_SCALE, SMOOTH_MIN_QUADRATIC_FACTOR,
@@ -191,7 +191,7 @@ pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderErr
         .chain(codes::<ShadowInterior>())
         .chain(codes::<BlurEdgeMode>())
         .chain(codes::<BlendMode>())
-        .chain(codes::<AtlasFormat>())
+        .chain(codes::<MaskSampling>())
         .chain(codes::<ImageSampling>())
         .chain(codes::<SampledTransfer>())
         .chain(codes::<ExternalAlpha>())

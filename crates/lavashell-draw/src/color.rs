@@ -13,7 +13,7 @@ mod primaries;
 mod tone_map;
 mod transfer;
 
-pub(crate) use half_float::write_f16_texels;
+pub(crate) use half_float::{nearest_f16_bits, write_f16_texels};
 pub(crate) use interpolation::interpolate_colors;
 pub use interpolation::{ACHROMATIC_CHROMA, HuePath, InterpolationSpace};
 pub use output::{
