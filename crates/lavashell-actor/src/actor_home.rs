@@ -48,31 +48,53 @@ impl ActorHome {
         <A::Input as Merge>::Key: Send,
         F: FnOnce() -> Result<A, A::Error> + Send + 'static,
     {
+        self.spawn_with(name, inbox, move || start().map(|actor| (actor, ())))
+            .map(|(spawned, ())| spawned)
+    }
+
+    pub fn spawn_with<A, T, F>(
+        &self,
+        name: &'static str,
+        inbox: Receiver<A::Input>,
+        start: F,
+    ) -> Result<(Spawned<A>, T), SpawnError<A::Error>>
+    where
+        A: Actor + 'static,
+        T: Send + 'static,
+        <A::Input as Merge>::Key: Send,
+        F: FnOnce() -> Result<(A, T), A::Error> + Send + 'static,
+    {
         let end = Arc::new(ActorEnd::new());
         let reported = Arc::clone(&end);
         match self {
             #[cfg(unix)]
             Self::Threads => {
-                let thread = spawn_reporting(name, inbox, start, move |ended| {
+                let (thread, output) = spawn_reporting(name, inbox, start, move |ended| {
                     reported.record(ended);
                 })?;
-                Ok(Spawned {
-                    name,
-                    end,
-                    thread: Some(thread),
-                })
+                Ok((
+                    Spawned {
+                        name,
+                        end,
+                        thread: Some(thread),
+                    },
+                    output,
+                ))
             }
             Self::EventLoop(event_loop) => {
-                let actor = start().map_err(SpawnError::Start)?;
+                let (actor, output) = start().map_err(SpawnError::Start)?;
                 spawn_on(event_loop.as_ref(), inbox, actor, move |ended| {
                     reported.record(ended.map_err(JoinError::Failed));
                 });
-                Ok(Spawned {
-                    name,
-                    end,
-                    #[cfg(unix)]
-                    thread: None,
-                })
+                Ok((
+                    Spawned {
+                        name,
+                        end,
+                        #[cfg(unix)]
+                        thread: None,
+                    },
+                    output,
+                ))
             }
         }
     }

@@ -15,9 +15,9 @@ use lavashell_core::surface::SurfaceId;
 use lavashell_draw::PathData;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_platform::{
-    Backend, CommitOutcome, Drawn, ExportedSurfaceService, FrameOutcome, Platform, PresentFrame,
-    Reattach, RendererBackend, RendererSetup, RendererStart, StreamTask, SurfaceAttachment,
-    SurfaceContents, SurfaceControl, SurfaceRenderer,
+    Backend, CommitOutcome, Drawn, ExportedSurfaceService, FrameOutcome, FrameWorkHints,
+    FrameWorkThread, Platform, PresentFrame, Reattach, RendererBackend, RendererSetup,
+    RendererStart, StreamTask, SurfaceAttachment, SurfaceContents, SurfaceControl, SurfaceRenderer,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -193,6 +193,7 @@ where
 {
     inbox: Option<Sender<RendererInput<C, B>>>,
     actor: Spawned<RendererActor<C, B>>,
+    thread: Option<FrameWorkThread>,
 }
 
 impl<C, B> Renderer<C, B>
@@ -205,24 +206,31 @@ where
         backend: B,
         setup: RendererSetup,
         clock: Arc<dyn Clock>,
+        frame_work_hints: Option<Arc<dyn FrameWorkHints>>,
         observer: RendererObserver,
     ) -> Result<Self, SpawnError<RendererError<C, B>>> {
         let queue = setup.exported_surfaces.clone();
         let (inbox, receiver) = mailbox_on(clock.as_ref());
-        let actor = match home.spawn("renderer", receiver, move || {
+        let (actor, thread) = match home.spawn_with("renderer", receiver, move || {
+            let thread = frame_work_hints
+                .as_ref()
+                .and_then(|hints| hints.current_thread());
             let state =
                 (backend.start(&setup, RendererStart::Initial)).map_err(RendererError::Start)?;
-            Ok(RendererActor {
-                backend,
-                setup,
-                state,
-                replacements: DeviceReplacements::default(),
-                backdrop_blurs: BackdropBlurs::default(),
-                clock,
-                observer,
-            })
+            Ok((
+                RendererActor {
+                    backend,
+                    setup,
+                    state,
+                    replacements: DeviceReplacements::default(),
+                    backdrop_blurs: BackdropBlurs::default(),
+                    clock,
+                    observer,
+                },
+                thread,
+            ))
         }) {
-            Ok(actor) => actor,
+            Ok(started) => started,
             Err(error) => {
                 if let Some(queue) = queue {
                     queue.close();
@@ -236,7 +244,13 @@ where
         Ok(Self {
             inbox: Some(inbox),
             actor,
+            thread,
         })
+    }
+
+    #[must_use]
+    pub(crate) const fn thread(&self) -> Option<FrameWorkThread> {
+        self.thread
     }
 
     pub(crate) fn attachments(

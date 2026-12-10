@@ -369,7 +369,7 @@ fn an_icon_paints_the_same_curves_wherever_its_square_lies() {
     };
     let curve = DrawCommand::Path {
         start: at(0.0, 0.0),
-        segments: CURVE.to_vec(),
+        segments: PathSegments::Static(CURVE),
         closed: false,
         brush: Color::WHITE.into(),
         stroke: Some(1.dp()),
@@ -391,6 +391,13 @@ fn an_icon_paints_the_same_curves_wherever_its_square_lies() {
                 DrawCommand::Restore,
             ]
         );
+        assert!(matches!(
+            &commands[2],
+            DrawCommand::Path {
+                segments: PathSegments::Static(segments),
+                ..
+            } if std::ptr::eq(*segments, CURVE)
+        ));
     }
 }
 

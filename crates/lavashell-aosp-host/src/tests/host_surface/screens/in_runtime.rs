@@ -50,6 +50,10 @@ impl Platform for RuntimeAosp {
         BTreeSet::new()
     }
 
+    fn frame_work_hints(&self) -> Option<std::sync::Arc<dyn lavashell_platform::FrameWorkHints>> {
+        None
+    }
+
     fn serve(self, links: PlatformLinks<NativeWindow, UnstartedBackend>) -> Result<(), AospError> {
         let PlatformLinks { reports, requests } = links;
         let Reports {

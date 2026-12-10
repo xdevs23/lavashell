@@ -2,10 +2,11 @@
 use icu_locale_core::LanguageIdentifier;
 use lavashell_core::local::LocalReport;
 use lavashell_core::platform::LOCALES;
-use lavashell_platform::{Capability, Connection, Platform, PlatformLinks};
+use lavashell_platform::{Capability, Connection, FrameWorkHints, Platform, PlatformLinks};
 use std::collections::{BTreeSet, HashSet};
 use std::env;
 use std::ffi::OsString;
+use std::sync::Arc;
 
 // https://www.gnu.org/software/gettext/manual/html_node/The-LANGUAGE-variable.html
 const MESSAGES_LOCALE_VARIABLES: [&str; 3] = ["LC_ALL", "LC_MESSAGES", "LANG"];
@@ -29,6 +30,10 @@ impl<D: Platform> Platform for WithEnvironmentLocales<D> {
 
     fn capabilities(&self) -> BTreeSet<Capability> {
         self.display.capabilities()
+    }
+
+    fn frame_work_hints(&self) -> Option<Arc<dyn FrameWorkHints>> {
+        self.display.frame_work_hints()
     }
 
     fn serve(self, links: PlatformLinks<D::Control, D::Backend>) -> Result<(), D::Error> {

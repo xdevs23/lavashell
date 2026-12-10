@@ -13,6 +13,7 @@ use lavashell_core::scene::{ChangeSink, SinkId};
 use lavashell_core::surface::{SurfaceChange, SurfaceId, SurfaceState};
 use lavashell_core::view::View;
 use lavashell_error_chain::message_chain;
+use lavashell_platform::{FrameWorkHints, FrameWorkThread};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -41,6 +42,7 @@ pub struct ScenePipeline {
     choreographer: DeliveringSender<ChoreographerInput>,
     sinks: BTreeMap<SurfaceId, SinkState>,
     slots: Arc<SurfaceSlots>,
+    threads: Vec<FrameWorkThread>,
     run: Run,
 }
 
@@ -101,35 +103,62 @@ impl ScenePipeline {
         observer: BuilderObserver,
         clock: &dyn Clock,
     ) -> Result<Self, Error> {
+        Self::start_with_hints(home, observer, clock, None)
+    }
+
+    pub(crate) fn start_with_hints(
+        home: &ActorHome,
+        observer: BuilderObserver,
+        clock: &dyn Clock,
+        frame_work_hints: Option<&Arc<dyn FrameWorkHints>>,
+    ) -> Result<Self, Error> {
         let (choreographer, choreographer_inbox) = mailbox_on(clock);
         let (builder, builder_inbox) = mailbox_on(clock);
         let intake = choreographer_inbox.intake();
-        let choreographer_actor = home
-            .spawn("choreographer", choreographer_inbox, move || {
-                Ok(ChoreographerActor::new(builder, intake))
+        let choreographer_hints = frame_work_hints.cloned();
+        let (choreographer_actor, choreographer_thread) = home
+            .spawn_with("choreographer", choreographer_inbox, move || {
+                let thread = choreographer_hints
+                    .as_ref()
+                    .and_then(|hints| hints.current_thread());
+                Ok((ChoreographerActor::new(builder, intake), thread))
             })
             .map_err(Error::StartChoreographer)?;
         let slots = Arc::new(SurfaceSlots::default());
         let (built, requesting) = (Arc::clone(&slots), choreographer.clone());
-        let spawned = home.spawn("scene builder", builder_inbox, move || {
-            Ok(BuilderActor::new(built, requesting, observer))
+        let builder_hints = frame_work_hints.cloned();
+        let spawned = home.spawn_with("scene builder", builder_inbox, move || {
+            let thread = builder_hints
+                .as_ref()
+                .and_then(|hints| hints.current_thread());
+            Ok((BuilderActor::new(built, requesting, observer), thread))
         });
-        let builder_actor = match spawned {
-            Ok(builder_actor) => builder_actor,
+        let (builder_actor, builder_thread) = match spawned {
+            Ok(started) => started,
             Err(error) => {
                 drop(choreographer);
                 return Err(Error::StartBuilder(error));
             }
         };
+        let threads = choreographer_thread
+            .into_iter()
+            .chain(builder_thread)
+            .collect();
         Ok(Self {
             choreographer: home.delivering(choreographer),
             sinks: BTreeMap::new(),
             slots,
+            threads,
             run: Run::Running {
                 choreographer: PartRun::Running(choreographer_actor),
                 builder: PartRun::Running(builder_actor),
             },
         })
+    }
+
+    #[must_use]
+    pub(crate) fn threads(&self) -> &[FrameWorkThread] {
+        &self.threads
     }
 
     pub fn sink(&mut self, surface: SurfaceId, end: Option<FrameSequence>) -> SceneSink<'_> {

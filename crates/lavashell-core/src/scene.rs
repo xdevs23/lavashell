@@ -23,8 +23,8 @@ pub use icon::{Icon, IconPath, IconStyle};
 
 mod segment;
 
-pub use segment::Segment;
 pub(crate) use segment::path_points;
+pub use segment::{PathSegments, Segment};
 
 mod drawing;
 
@@ -499,11 +499,7 @@ pub enum DrawCommand {
     },
     Path {
         start: Point,
-        #[cfg_attr(
-            feature = "serde",
-            serde(deserialize_with = "crate::encoding::sequence")
-        )]
-        segments: Vec<Segment>,
+        segments: PathSegments,
         closed: bool,
         brush: Brush,
         stroke: Option<Dp>,

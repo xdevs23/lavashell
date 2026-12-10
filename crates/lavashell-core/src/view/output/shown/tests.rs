@@ -62,7 +62,9 @@ enum Shape {
 fn expected(items: &[Painted], shapes: &mut Vec<Shape>) {
     for item in items {
         let (values, inner): (_, &[Painted]) = match item {
-            Painted::Leaf(PaintedLeaf::Commands(commands)) => {
+            Painted::Leaf(
+                PaintedLeaf::Commands(commands) | PaintedLeaf::Canvas { commands, .. },
+            ) => {
                 shapes.push(Shape::Leaf(commands.to_vec()));
                 continue;
             }

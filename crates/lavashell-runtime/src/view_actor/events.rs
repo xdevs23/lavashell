@@ -73,6 +73,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
             OutputEvent::Refresh(..) | OutputEvent::Left(..) => self.outputs.handle(event),
         }
         self.report_output_refreshes();
+        self.sync_frame_work_target();
         Ok(())
     }
 

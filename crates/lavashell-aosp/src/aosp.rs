@@ -3,9 +3,12 @@
 use crate::display_frames::DisplayFrames;
 use crate::host::{HostLink, NativeWindow};
 use crate::ndk_api::Ndk;
+use crate::performance_hints::AospFrameWorkHints;
 use crate::presentation::AospPresentation;
 use lavashell_aosp_host::{AospBackend, AospError, AospLinks, DisplayFrameDelivery, aosp_backend};
-use lavashell_platform::{CacheDirectory, Capability, Connection, HostFacts, Platform};
+use lavashell_platform::{
+    CacheDirectory, Capability, Connection, FrameWorkHints, HostFacts, Platform,
+};
 use lavashell_store::Store;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -66,6 +69,10 @@ impl Platform for Aosp {
 
     fn capabilities(&self) -> BTreeSet<Capability> {
         lavashell_aosp_host::HostLink::<Ndk>::capabilities()
+    }
+
+    fn frame_work_hints(&self) -> Option<Arc<dyn FrameWorkHints>> {
+        Some(Arc::new(AospFrameWorkHints::default()))
     }
 
     fn serve(self, links: AospLinks<Ndk>) -> Result<(), AospError> {

@@ -20,7 +20,9 @@ enum Item {
 fn items(painted: &[Painted]) -> Vec<Item> {
     (painted.iter())
         .map(|painted| match painted {
-            Painted::Leaf(PaintedLeaf::Commands(commands)) => Item::Leaf(commands.to_vec()),
+            Painted::Leaf(
+                PaintedLeaf::Commands(commands) | PaintedLeaf::Canvas { commands, .. },
+            ) => Item::Leaf(commands.to_vec()),
             Painted::Leaf(PaintedLeaf::Image(image)) => Item::Picture(image.destination()),
             Painted::Leaf(PaintedLeaf::Stream(stream)) => Item::Picture(stream.destination()),
             Painted::Leaf(PaintedLeaf::Graft(namespace)) => Item::Graft(*namespace),

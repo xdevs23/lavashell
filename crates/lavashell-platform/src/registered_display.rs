@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::registered_backend::erase_controls_in;
-use crate::{AnyControl, Capability, Connection, Platform, PlatformLinks, RegisteredBackend};
+use crate::{
+    AnyControl, Capability, Connection, FrameWorkHints, Platform, PlatformLinks, RegisteredBackend,
+};
 use lavashell_error_chain::InOrder;
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
@@ -66,6 +68,8 @@ pub struct RegisteredDisplay {
 trait ErasedDisplay: Send {
     fn capabilities(&self) -> BTreeSet<Capability>;
 
+    fn frame_work_hints(&self) -> Option<Arc<dyn FrameWorkHints>>;
+
     fn serve(
         self: Box<Self>,
         links: PlatformLinks<AnyControl, RegisteredBackend>,
@@ -75,6 +79,10 @@ trait ErasedDisplay: Send {
 impl<P: RegistrableDisplay> ErasedDisplay for P {
     fn capabilities(&self) -> BTreeSet<Capability> {
         Platform::capabilities(self)
+    }
+
+    fn frame_work_hints(&self) -> Option<Arc<dyn FrameWorkHints>> {
+        Platform::frame_work_hints(self)
     }
 
     fn serve(
@@ -111,6 +119,10 @@ impl Platform for RegisteredDisplay {
 
     fn capabilities(&self) -> BTreeSet<Capability> {
         self.display.capabilities()
+    }
+
+    fn frame_work_hints(&self) -> Option<Arc<dyn FrameWorkHints>> {
+        self.display.frame_work_hints()
     }
 
     fn serve(

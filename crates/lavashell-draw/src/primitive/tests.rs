@@ -302,3 +302,47 @@ fn lowered_rotating_similarity_path_reuses_canonical_local_cache_and_static_mate
     assert_eq!(Arc::strong_count(&icon), 1);
     Ok(())
 }
+
+#[test]
+fn lowered_translated_path_reuses_local_segments_and_computes_exact_bounds() -> Result<(), DrawError>
+{
+    let icon = curved_icon()?;
+    let stroke = round_stroke(2.0)?;
+    let mut cache = PathCache::default();
+    let mut shapes = ShapeArena::default();
+    let paint = Paint::solid(WorkingColor::from_srgb_u8(240, 240, 240, 255));
+    let scale = AffineTransform::scale(2.0, 2.0)?;
+    let mut first_segments = None;
+
+    for (tx, ty) in [(10.0, 20.0), (45.25, 81.5), (128.0, 256.0)] {
+        let transform = AffineTransform::translation(tx, ty)?.concat(scale)?;
+        let op = PrimitiveOp::lower(
+            &PrimitiveCommand::StrokePath {
+                path: Arc::clone(&icon),
+                stroke,
+                paint: paint.clone(),
+            },
+            LoweringScope {
+                transform,
+                ..LoweringScope::ROOT
+            },
+            &mut shapes,
+            &mut cache,
+        )?
+        .ok_or(DrawError::GeometryOverflow)?;
+        let PrimitiveShape::Path(path) = op.shape() else {
+            return Err(DrawError::GeometryOverflow);
+        };
+        let canonical = path.canonical_path().ok_or(DrawError::GeometryOverflow)?;
+        if let Some(previous) = &first_segments {
+            assert!(Arc::ptr_eq(previous, canonical.shared_segments()));
+        } else {
+            first_segments = Some(Arc::clone(canonical.shared_segments()));
+        }
+        let expected_bounds =
+            validated_transformed_bounds(canonical.shared_segments(), canonical.to_device())?;
+        assert_eq!(Some(path.bounds()), expected_bounds);
+        assert_eq!(cache.local.len(), 1);
+    }
+    Ok(())
+}

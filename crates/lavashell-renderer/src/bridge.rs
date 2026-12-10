@@ -24,6 +24,7 @@ mod stroke;
 mod text;
 mod traced_outlines;
 
+use crate::cached_paths::CachedPaths;
 use crate::decoded_images::{DecodedImages, ImageDecodeError};
 use crate::effect_registry::{DrawTarget, EffectRegistry};
 use crate::failure::{DrawFailure, Failures};
@@ -35,7 +36,7 @@ use crate::text::{TextPainting, failure_of as text_failure};
 pub(crate) use blend::blend_mode;
 pub(crate) use color::working_color;
 pub(crate) use geometry::{
-    TransformMapping, clip_rect, elliptical_rect_contour, pixel_rect, polygon_contour,
+    TransformMapping, clip_rect, elliptical_rect_contour, pixel_rect, point, polygon_contour,
     rounded_rect, rounded_rect_contour, transform, transform_mapping,
 };
 use lavashell_core::prelude::{BlendMode, DrawCommand, NumberError, ShaderFillId, SourceFilterId};
@@ -100,6 +101,7 @@ pub(crate) struct Recording<'r> {
     shader_fills: &'r ShaderFills,
     text: &'r TextPainting,
     images: &'r DecodedImages,
+    paths: &'r CachedPaths,
     pixels_per_dp: f64,
     stretch_inside: Cell<f64>,
     depends_on_scale: Cell<bool>,
@@ -117,6 +119,7 @@ impl<'r> Recording<'r> {
             shader_fills: recorder.shader_fills,
             text: recorder.text,
             images: recorder.images,
+            paths: recorder.paths,
             pixels_per_dp: placement.pixels_per_dp,
             stretch_inside: Cell::new(1.0),
             depends_on_scale: Cell::new(false),
@@ -313,7 +316,7 @@ impl<'r> Recording<'r> {
                 closed,
                 brush,
                 stroke,
-            } => path::record(*start, segments, *closed, brush, *stroke, leaf),
+            } => path::record(self.paths, *start, segments, *closed, brush, *stroke, leaf),
             DrawCommand::Text { text, rect, style } => text::record(self, text, *rect, style, leaf),
             DrawCommand::PrivateText { text, rect, style } => {
                 private_text::record(self, text, *rect, style, leaf)

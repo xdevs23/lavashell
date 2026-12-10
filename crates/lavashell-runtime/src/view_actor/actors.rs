@@ -12,7 +12,7 @@ use crate::stoppable_actor::{StartedActors, StoppableActor};
 use crate::surface_slots::BuiltSurface;
 use lavashell_actor::{ActorHome, Clock, Closed, JoinAttempt, JoinError, Outlet, Sender};
 use lavashell_core::surface::SurfaceId;
-use lavashell_platform::{RenderedPlatform, RendererSetup, Reports};
+use lavashell_platform::{FrameWorkHints, RenderedPlatform, RendererSetup, Reports};
 use std::sync::Arc;
 
 pub(super) struct Actors<P: RenderedPlatform> {
@@ -48,6 +48,7 @@ pub(super) struct ActorSetup<P: RenderedPlatform> {
     pub(super) backend: Option<P::Backend>,
     pub(super) renderer: RendererSetup,
     pub(super) redraw: RedrawPolicy,
+    pub(super) frame_work_hints: Option<Arc<dyn FrameWorkHints>>,
 }
 
 impl<P: RenderedPlatform> Actors<P> {
@@ -61,9 +62,16 @@ impl<P: RenderedPlatform> Actors<P> {
             backend,
             renderer: renderer_setup,
             redraw,
+            frame_work_hints,
         } = setup;
         let builder = observer(inbox, ViewInput::Builder, Stopped::Scene);
-        let scene = ScenePipeline::start(home, builder, clock.as_ref()).map_err(ViewError::from)?;
+        let scene = ScenePipeline::start_with_hints(
+            home,
+            builder,
+            clock.as_ref(),
+            frame_work_hints.as_ref(),
+        )
+        .map_err(ViewError::from)?;
         let scheduler_outputs = observer(inbox, ViewInput::Scheduler, Stopped::Scheduler);
         let scheduler = match SchedulerRun::start(home, redraw, clock.clone(), scheduler_outputs) {
             Ok(scheduler) => scheduler,
@@ -77,7 +85,14 @@ impl<P: RenderedPlatform> Actors<P> {
         };
         let attached = if let Some(backend) = backend {
             let outputs = observer(inbox, ViewInput::Renderer, Stopped::Renderer);
-            let started = Renderer::start(home, backend, renderer_setup, clock.clone(), outputs);
+            let started = Renderer::start(
+                home,
+                backend,
+                renderer_setup,
+                clock.clone(),
+                frame_work_hints,
+                outputs,
+            );
             match started {
                 Ok(renderer) => AttachedSurfaces::Rendered(renderer),
                 Err(error) => {

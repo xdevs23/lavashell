@@ -25,6 +25,7 @@ pub(crate) use frames::ComposedFrame;
 pub(crate) use stop::{StopInputs, Stopping, ViewEnd, ViewStop};
 
 use crate::controls_actor::ControlsOutput;
+use crate::frame_work_hints::FrameWorkHintTracker;
 use crate::input::InputRouter;
 use crate::layers::Layers;
 use crate::observers::Observers;
@@ -45,7 +46,7 @@ use actors::{ActorSetup, Actors};
 use lavashell_actor::{ActorHome, Clock, Closed, Merge, MergeEffect, Outlet, Sender};
 use lavashell_core::platform::PlatformFacts;
 use lavashell_platform::{
-    Backend, CacheDirectory, Capability, HostFacts, PlatformEvent, PlatformRequest,
+    Backend, CacheDirectory, Capability, FrameWorkHints, HostFacts, PlatformEvent, PlatformRequest,
     RenderedPlatform, Reports, SessionLockRequest,
 };
 use lavashell_renderer::SystemFonts;
@@ -177,6 +178,7 @@ pub(crate) struct ViewActor<P: RenderedPlatform> {
     observers: Observers,
     run_end: RunEnd,
     pacing: FramePacing,
+    frame_work_hints: Option<FrameWorkHintTracker>,
     clock: Arc<dyn Clock>,
 }
 
@@ -196,6 +198,7 @@ pub(crate) struct Connected<P: RenderedPlatform> {
     pub(crate) host: HostFacts,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) cache_directory: Option<CacheDirectory>,
+    pub(crate) frame_work_hints: Option<Arc<dyn FrameWorkHints>>,
 }
 
 impl<P: RenderedPlatform> ViewActor<P> {
@@ -216,7 +219,11 @@ impl<P: RenderedPlatform> ViewActor<P> {
             host,
             clock,
             cache_directory,
+            frame_work_hints,
         } = connected;
+        let view_thread = frame_work_hints
+            .as_ref()
+            .and_then(|hints| hints.current_thread());
         setup.provide_sent_platform();
         let redraw = choose_redraw(&setup, (backend.as_ref()).is_some_and(Backend::shows_scene));
         let RuntimeSetup {
@@ -246,8 +253,20 @@ impl<P: RenderedPlatform> ViewActor<P> {
             backend,
             renderer: renderer_setup,
             redraw,
+            frame_work_hints: frame_work_hints.clone(),
         };
         let actors = Actors::start(home, actor_setup, &clock, inbox)?;
+        let renderer_thread = actors
+            .renderer()
+            .and_then(crate::renderer_actor::Renderer::thread);
+        let frame_work_hints = frame_work_hints.map(|hints| {
+            let threads = view_thread
+                .into_iter()
+                .chain(actors.scene.threads().iter().copied())
+                .chain(renderer_thread)
+                .collect();
+            FrameWorkHintTracker::new(hints, threads)
+        });
         messages.wake_on_arrival(&inbox.outlet(|()| ViewInput::Messages));
         facts.wake_on_arrival(inbox.outlet(|()| ViewInput::Facts));
         hosted.wake_on_arrival(&inbox.outlet(|()| ViewInput::GuestArrival));
@@ -277,6 +296,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
             observers,
             run_end,
             pacing: FramePacing::default(),
+            frame_work_hints,
             clock,
         };
         match actor.open_setup_surfaces(surfaces, session_lock) {
@@ -410,6 +430,14 @@ impl<P: RenderedPlatform> ViewActor<P> {
             || self.outputs.keeps_run_going()
             || self.surfaces.records().any_open();
         (self.run_end).finished(self.clock.now(), anything_open)
+    }
+
+    pub(super) fn sync_frame_work_target(&mut self) {
+        if let Some(refresh) = self.outputs.shortest_refresh_any()
+            && let Some(hints) = &mut self.frame_work_hints
+        {
+            hints.set_target(refresh);
+        }
     }
 
     fn start_lock(&mut self, configuration: LockConfiguration) -> Result<(), ViewError> {

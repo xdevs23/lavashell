@@ -126,6 +126,10 @@ impl Platform for ReadsTheViewWhenServed {
         BTreeSet::new()
     }
 
+    fn frame_work_hints(&self) -> Option<std::sync::Arc<dyn lavashell_platform::FrameWorkHints>> {
+        None
+    }
+
     fn serve(self, _links: PlatformLinks<NoControl, HeadlessBackend>) -> Result<(), Closed> {
         let arrived = self.view.take_arrived()?;
         (self.arrived_before_serve.send(arrived)).map_err(|SendError(_unreceived)| Closed)

@@ -394,6 +394,8 @@ mod typed_text;
 
 #[path = "tests/boundary_comparison.rs"]
 mod boundary_comparison;
+#[path = "tests/canvas_leaf_isolation.rs"]
+mod canvas_leaf_isolation;
 #[path = "tests/moved_leaving_shared.rs"]
 mod moved_leaving_shared;
 #[path = "tests/placed_roots.rs"]

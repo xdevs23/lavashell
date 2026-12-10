@@ -13,6 +13,7 @@ mod event;
 mod event_loop_platform;
 mod exported_surface;
 mod focus_grab;
+mod frame_work_hints;
 mod input;
 mod native_window;
 mod output;
@@ -68,6 +69,10 @@ pub use exported_surface::{
     ExportedSurfaceSpec, ExportedSurfaces, FormatModifier, RenderNodeId, SurfaceGeneration,
 };
 pub use focus_grab::{FocusGrabEvent, FocusGrabRequest};
+pub use frame_work_hints::{
+    FrameWorkHintError, FrameWorkHintSession, FrameWorkHintSessionOpen, FrameWorkHintUnavailable,
+    FrameWorkHints, FrameWorkThread,
+};
 pub use input::{
     DeviceEvent, InputPress, InputRequest, InputSerial, InputSerials, KeyAction, KeyPress,
     KeyboardDevice, MovingTouch, PointerDevice, PointerPress, PressState, TouchFrame, TouchMotion,

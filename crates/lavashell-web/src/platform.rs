@@ -111,6 +111,10 @@ impl Platform for WebPlatform {
         self.0.extensions.capabilities()
     }
 
+    fn frame_work_hints(&self) -> Option<Arc<dyn lavashell_platform::FrameWorkHints>> {
+        None
+    }
+
     fn serve(self, links: PlatformLinks<Self::Control, Self::Backend>) -> Result<(), Self::Error> {
         drop(links);
         Err(WebPlatformError::RequiresEventLoop)

@@ -18,31 +18,37 @@ where
     F: FnOnce() -> Result<A, A::Error> + Send + 'static,
 {
     let (reported, end) = mpsc::sync_channel(1);
-    let thread = spawn_reporting(name, inbox, start, move |ended| {
-        send_unless_abandoned(&reported, ended);
-    })?;
+    let (thread, ()) = spawn_reporting(
+        name,
+        inbox,
+        move || start().map(|actor| (actor, ())),
+        move |ended| {
+            send_unless_abandoned(&reported, ended);
+        },
+    )?;
     Ok(Handle { thread, end })
 }
 
-pub(crate) fn spawn_reporting<A, F>(
+pub(crate) fn spawn_reporting<A, T, F>(
     name: &str,
     inbox: Receiver<A::Input>,
     start: F,
     report: impl FnOnce(Result<(), JoinError<A::Error>>) + Send + 'static,
-) -> Result<JoinHandle<()>, SpawnError<A::Error>>
+) -> Result<(JoinHandle<()>, T), SpawnError<A::Error>>
 where
     A: Actor + 'static,
+    T: Send + 'static,
     <A::Input as Merge>::Key: Send,
-    F: FnOnce() -> Result<A, A::Error> + Send + 'static,
+    F: FnOnce() -> Result<(A, T), A::Error> + Send + 'static,
 {
     let (started, start_outcome) = mpsc::sync_channel(1);
     let thread = (thread::Builder::new().name(name.to_owned()))
         .spawn(move || {
-            let actor = match start() {
-                Ok(actor) => actor,
+            let (actor, output) = match start() {
+                Ok(started_actor) => started_actor,
                 Err(error) => return send_unless_abandoned(&started, Err(error)),
             };
-            send_unless_abandoned(&started, Ok(()));
+            send_unless_abandoned(&started, Ok(output));
             let ran = panic::catch_unwind(AssertUnwindSafe(|| run_on_this_thread(inbox, actor)));
             report(match ran {
                 Ok(stopped) => stopped.map_err(JoinError::Failed),
@@ -51,7 +57,7 @@ where
         })
         .map_err(SpawnError::Thread)?;
     match start_outcome.recv() {
-        Ok(Ok(())) => Ok(thread),
+        Ok(Ok(output)) => Ok((thread, output)),
         Ok(Err(error)) => Err(SpawnError::Start(error)),
         Err(mpsc::RecvError) => Err(SpawnError::Panicked),
     }

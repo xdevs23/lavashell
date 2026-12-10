@@ -26,6 +26,7 @@ use std::time::Duration;
 
 #[derive(Clone, Copy)]
 pub(super) struct FrameStart {
+    started_at: Duration,
     view_cpu: Option<Result<Duration, ThreadCpuClockError>>,
     timing: FrameTime,
     scaled_viewport: ScaledViewport,
@@ -236,6 +237,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         actions: &mut ActionBatch,
         composed: &mut bool,
     ) -> Result<(), ViewError> {
+        let started_at = self.clock.now();
         let cpu = self.observers.start_reported_cpu_time();
         let fallback = |actor: &mut Self,
                         actions: &mut ActionBatch,
@@ -245,7 +247,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 actor.notify_frame(timing);
                 *composed = true;
             }
-            actor.compose_surface_with_cpu(id, timing, actions, cpu)
+            actor.compose_surface_with_cpu(id, timing, actions, started_at, cpu)
         };
         if actions.has_pending_for(id) {
             return fallback(self, actions, composed);
@@ -292,6 +294,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let panel_frames = self.surfaces.panel_frames(id);
         let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
         surface.frame = FrameProgress::Composed(FrameStart {
+            started_at,
             view_cpu: cpu.map(|stamp| stamp.and_then(ThreadCpuStamp::elapsed)),
             timing,
             scaled_viewport,
@@ -313,8 +316,9 @@ impl<P: RenderedPlatform> ViewActor<P> {
         timing: FrameTime,
         actions: &mut ActionBatch,
     ) -> Result<(), ViewError> {
+        let started_at = self.clock.now();
         let cpu = self.observers.start_reported_cpu_time();
-        self.compose_surface_with_cpu(id, timing, actions, cpu)
+        self.compose_surface_with_cpu(id, timing, actions, started_at, cpu)
     }
 
     fn compose_surface_with_cpu(
@@ -322,6 +326,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         id: SurfaceId,
         timing: FrameTime,
         actions: &mut ActionBatch,
+        started_at: Duration,
         cpu: Option<Result<ThreadCpuStamp, ThreadCpuClockError>>,
     ) -> Result<(), ViewError> {
         let (change, window) = self.compose_fitted_view(id, timing, actions)?;
@@ -340,6 +345,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let status = send_surface_state(sink, &self.surfaces, id, changes)?;
         let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
         surface.frame = FrameProgress::Composed(FrameStart {
+            started_at,
             view_cpu: cpu.map(|stamp| stamp.and_then(ThreadCpuStamp::elapsed)),
             timing,
             scaled_viewport,
@@ -479,10 +485,12 @@ impl<P: RenderedPlatform> ViewActor<P> {
         let built = self.actors.scene.built(id);
         let panel = self.surfaces.panel_requests(id, &built.state);
         let panel_frames = self.surfaces.panel_frames(id);
+        let started_at = self.clock.now();
         let (surface, scaled_viewport) = self.surfaces.open_surface(id)?;
         let start = match surface.frame {
             FrameProgress::Composed(composed) => composed,
             FrameProgress::Idle | FrameProgress::Drawing { .. } => FrameStart {
+                started_at,
                 view_cpu: Some(Ok(Duration::ZERO)),
                 timing,
                 scaled_viewport,
@@ -562,6 +570,10 @@ impl<P: RenderedPlatform> ViewActor<P> {
             FrameOutcome::Pending | FrameOutcome::EmptySurface => return,
         }
         view.record_presentation(start.timing.presentation);
+        let observed = self.clock.now();
+        if let Some(hints) = &mut self.frame_work_hints {
+            hints.report_work(observed.saturating_sub(start.started_at));
+        }
         if let Some(observer) = &mut self.observers.frame_report
             && let Some(view_cpu) = start.view_cpu
         {
@@ -569,7 +581,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 surface: id,
                 timing: start.timing,
                 stage: FrameStage::Submitted,
-                observed: self.clock.now(),
+                observed,
                 presentation_time: None,
                 presented_refresh: None,
                 metrics: None,

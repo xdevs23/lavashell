@@ -28,6 +28,10 @@ pub(super) enum Painted {
 
 pub(super) enum PaintedLeaf {
     Commands(Arc<[DrawCommand]>),
+    Canvas {
+        node: NodeId,
+        commands: Arc<[DrawCommand]>,
+    },
     Image(ImageLeaf),
     Stream(StreamLeaf),
     Graft(NamespaceId),

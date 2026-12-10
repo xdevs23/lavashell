@@ -5,6 +5,7 @@ mod surface_planning;
 #[cfg(test)]
 mod tests;
 
+use crate::cached_paths::CachedPaths;
 use crate::decoded_images::DecodedImages;
 use crate::failure::Failures;
 use crate::plan::LeafRecorder;
@@ -48,6 +49,7 @@ pub struct Painter {
     shader_fills: ShaderFills,
     text: TextPainting,
     images: DecodedImages,
+    paths: CachedPaths,
     pub(crate) packet_cache: crate::packet_cache::PacketCache,
     pub(crate) gpu_timing: crate::gpu_timing::GpuTiming,
     pub(crate) failures: Failures,
@@ -67,6 +69,7 @@ impl Painter {
             )?,
             text: TextPainting::new(fonts, failures.clone(), text)?,
             images: DecodedImages::default(),
+            paths: CachedPaths::default(),
             packet_cache: crate::packet_cache::PacketCache::new(),
             gpu_timing: crate::gpu_timing::GpuTiming::default(),
             failures,
@@ -91,6 +94,7 @@ impl Painter {
     ) -> Result<(), Error> {
         self.text.start_frame(frame.surface);
         self.images.forget_dropped();
+        self.paths.forget_dropped();
         let dp_to_output =
             crate::bridge::transform(frame.dp_to_output).map_err(Error::OutputTransform)?;
         let clear = crate::bridge::working_color(frame.clear).map_err(Error::ClearColor)?;
@@ -105,6 +109,7 @@ impl Painter {
             shader_fills: &self.shader_fills,
             text: &self.text,
             images: &self.images,
+            paths: &self.paths,
         };
         let steps = crate::plan::plan(
             recorder,

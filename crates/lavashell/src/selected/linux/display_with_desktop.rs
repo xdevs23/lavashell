@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use lavashell_desktop::{DesktopServices, ServicesStartError};
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use lavashell_platform::{Capability, Connection, Platform, PlatformLinks};
+use lavashell_platform::{Capability, Connection, FrameWorkHints, Platform, PlatformLinks};
 use lavashell_store::Store;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 pub struct DisplayWithDesktop<D> {
     display: D,
@@ -42,6 +43,10 @@ impl<D: Platform<Setup = Store>> Platform for DisplayWithDesktop<D> {
 
     fn capabilities(&self) -> BTreeSet<Capability> {
         self.display.capabilities()
+    }
+
+    fn frame_work_hints(&self) -> Option<Arc<dyn FrameWorkHints>> {
+        self.display.frame_work_hints()
     }
 
     fn serve(self, links: PlatformLinks<D::Control, D::Backend>) -> Result<(), Self::Error> {

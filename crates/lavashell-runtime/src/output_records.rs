@@ -57,6 +57,14 @@ impl OutputRecords {
             .filter_map(|record| record.refresh)
     }
 
+    #[must_use]
+    pub fn shortest_refresh_any(&self) -> Option<Duration> {
+        self.records
+            .values()
+            .filter_map(|record| record.refresh)
+            .min()
+    }
+
     fn record_mut(&mut self, output: OutputId) -> &mut Record {
         self.records.entry(output).or_default()
     }

@@ -66,11 +66,16 @@ impl View {
             NodeKind::Canvas {
                 draw, draw_context, ..
             } => {
-                draw(&mut Drawing::new(
-                    self.painting.canvas.commands(),
-                    rect,
-                    draw_context,
-                ));
+                let mut commands = Vec::new();
+                draw(&mut Drawing::new(&mut commands, rect, draw_context));
+                if !commands.is_empty() {
+                    self.painting
+                        .canvas
+                        .nest(Painted::Leaf(PaintedLeaf::Canvas {
+                            node: self.nodes[index].id,
+                            commands: commands.into(),
+                        }));
+                }
             }
             NodeKind::Image {
                 image,

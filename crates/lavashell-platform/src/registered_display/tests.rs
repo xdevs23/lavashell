@@ -83,6 +83,10 @@ impl Platform for RendererAskingDisplay {
         BTreeSet::new()
     }
 
+    fn frame_work_hints(&self) -> Option<Arc<dyn FrameWorkHints>> {
+        None
+    }
+
     fn serve(self, _: PlatformLinks<NumberControl, RegisteredBackend>) -> Result<(), Self::Error> {
         Ok(())
     }
@@ -102,6 +106,10 @@ impl Platform for ReportingDisplay {
 
     fn capabilities(&self) -> BTreeSet<Capability> {
         BTreeSet::from([Capability::Clipboard])
+    }
+
+    fn frame_work_hints(&self) -> Option<Arc<dyn FrameWorkHints>> {
+        None
     }
 
     fn serve(

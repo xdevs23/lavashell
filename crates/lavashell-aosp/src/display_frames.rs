@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::dynamic_symbols::lookup_function;
 use lavashell_aosp_host::{
     DisplayFrameRequests, DisplayFramesError, NextFrameCallback, RequestedDisplayFrames,
     display_frame_requests,
@@ -9,7 +10,7 @@ use ndk::looper::{FdEvent, LooperError, Poll, ThreadLooper};
 use rustix::event::{EventfdFlags, eventfd};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::c_void;
 use std::os::fd::{AsFd, OwnedFd};
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr::{self, NonNull};
@@ -26,11 +27,6 @@ pub(crate) struct DisplayFrames {
 const STOP_REQUESTED: i32 = 0;
 const FRAME_REQUESTED: i32 = 1;
 
-#[cfg(target_pointer_width = "64")]
-const RTLD_DEFAULT: *mut c_void = ptr::null_mut();
-#[cfg(target_pointer_width = "32")]
-const RTLD_DEFAULT: *mut c_void = ptr::without_provenance_mut(usize::MAX);
-
 type PostVsyncCallback = unsafe extern "C" fn(
     *mut ndk_sys::AChoreographer,
     ndk_sys::AChoreographer_vsyncCallback,
@@ -44,23 +40,6 @@ type GetPreferredFrameTimelineIndex =
     unsafe extern "C" fn(*const ndk_sys::AChoreographerFrameCallbackData) -> usize;
 type GetExpectedPresentationTimeNanos =
     unsafe extern "C" fn(*const ndk_sys::AChoreographerFrameCallbackData, usize) -> i64;
-
-unsafe extern "C" {
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-}
-
-/// # Safety
-/// `F` must be a non-null `unsafe extern "C" fn` type whose C ABI signature matches the symbol `name`.
-unsafe fn lookup_function<F: Copy>(name: &CStr) -> Option<F> {
-    // SAFETY: Resolving API 33+ symbols through bionic's `dlsym` avoids linking them statically into an API 31
-    // library, and the workspace has no safe dynamic loader wrapper. `RTLD_DEFAULT` is the platform default handle
-    // and `name` is NUL-terminated.
-    let address = NonNull::new(unsafe { dlsym(RTLD_DEFAULT, name.as_ptr()) })?;
-    // SAFETY: The caller guarantees `F` is a non-null C function pointer matching `name`, which on this target has
-    // the same pointer layout and alignment as `NonNull<c_void>`; reading the address as `F` avoids `as` casts and
-    // `std::mem::transmute`.
-    Some(unsafe { ptr::from_ref(&address).cast::<F>().read() })
-}
 
 #[derive(Clone, Copy)]
 struct VsyncApi {

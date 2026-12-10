@@ -151,6 +151,10 @@ impl Platform for Wayland {
             .collect()
     }
 
+    fn frame_work_hints(&self) -> Option<Arc<dyn lavashell_platform::FrameWorkHints>> {
+        None
+    }
+
     fn serve(self, links: WaylandLinks) -> Result<(), Error> {
         let PlatformLinks { reports, requests } = links;
         let mut event_loop: EventLoop<'static, Translator> =

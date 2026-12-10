@@ -106,6 +106,10 @@ impl Platform for LoopStandIn {
         self.offered.clone()
     }
 
+    fn frame_work_hints(&self) -> Option<Arc<dyn lavashell_platform::FrameWorkHints>> {
+        None
+    }
+
     fn serve(
         self,
         links: PlatformLinks<PreparingFrames, TestBackend>,

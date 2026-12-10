@@ -118,9 +118,8 @@ pub struct PathCache {
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct PathKey {
-    path: usize,
-    transform: [u64; 6],
-    stroke: Option<StrokeKey>,
+    local: LocalPathKey,
+    to_device: [u64; 6],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -148,7 +147,6 @@ enum CachedSegments {
 
 #[derive(Debug)]
 struct CachedPath {
-    local_key: LocalPathKey,
     segments: CachedSegments,
     used: bool,
 }
@@ -157,7 +155,14 @@ struct CachedPath {
 struct CachedLocalPath {
     segments: Arc<[FlatSegment]>,
     bounds: Option<PixelRect>,
+    min_segment_span: f64,
     used: bool,
+}
+
+struct LocalPath {
+    segments: Arc<[FlatSegment]>,
+    bounds: Option<PixelRect>,
+    min_segment_span: f64,
 }
 
 enum LoweredPath {
@@ -206,16 +211,29 @@ impl PathCache {
     ) -> Result<Option<LoweredPath>, DrawError> {
         let path_addr = Arc::as_ptr(path).addr();
         let stroke_key = stroke.map(Stroke::key);
-        let key = PathKey {
+        let decomposed = decompose_path_transform(transform)?;
+        let local_key = LocalPathKey {
             path: path_addr,
-            transform: transform.matrix().map(f64::to_bits),
             stroke: stroke_key,
+            transform: decomposed.local_key,
+        };
+        let LocalPath {
+            segments: local_segments,
+            bounds: local_bounds,
+            min_segment_span,
+        } = self.local_segments(path, stroke, local_key, decomposed.local_transform)?;
+        let Some(local_bounds) = local_bounds else {
+            return Ok(None);
+        };
+        if decomposed.to_device == AffineTransform::IDENTITY {
+            return Ok(Some(LoweredPath::Exact(local_segments)));
+        }
+        let key = PathKey {
+            local: local_key,
+            to_device: normalized_matrix_bits(decomposed.to_device),
         };
         if let Some(cached) = self.entries.get_mut(&key) {
             cached.used = true;
-            if let Some(local) = self.local.get_mut(&cached.local_key) {
-                local.used = true;
-            }
             return Ok(match &cached.segments {
                 CachedSegments::Exact(segments) => Some(LoweredPath::Exact(Arc::clone(segments))),
                 CachedSegments::Lazy {
@@ -229,51 +247,30 @@ impl PathCache {
                 }),
             });
         }
-        let decomposed = decompose_path_transform(transform)?;
-        let local_key = LocalPathKey {
-            path: path_addr,
-            stroke: stroke_key,
-            transform: decomposed.local_key,
-        };
-        let (local_segments, local_bounds) =
-            self.local_segments(path, stroke, local_key, decomposed.local_transform)?;
-        let Some(local_bounds) = local_bounds else {
-            return Ok(None);
-        };
-        if decomposed.to_device != AffineTransform::IDENTITY {
-            let transformed_bounds =
-                validated_transformed_bounds(&local_segments, decomposed.to_device)?;
-            let canonical = CanonicalPath::new(local_segments, local_bounds, decomposed.to_device);
-            let materialized = Arc::new(OnceLock::new());
-            self.pin_path(path_addr, path);
-            self.entries.extend([(
-                key,
-                CachedPath {
-                    local_key,
-                    segments: CachedSegments::Lazy {
-                        canonical: canonical.clone(),
-                        transformed_bounds,
-                        materialized: Arc::clone(&materialized),
-                    },
-                    used: true,
-                },
-            )]);
-            return Ok(transformed_bounds.map(|bounds| LoweredPath::Canonical {
-                canonical,
-                materialized,
-                bounds,
-            }));
-        }
+        let transformed_bounds =
+            match translated_bounds(local_bounds, min_segment_span, decomposed.to_device)? {
+                Some(bounds) => Some(bounds),
+                None => validated_transformed_bounds(&local_segments, decomposed.to_device)?,
+            };
+        let canonical = CanonicalPath::new(local_segments, local_bounds, decomposed.to_device);
+        let materialized = Arc::new(OnceLock::new());
         self.pin_path(path_addr, path);
         self.entries.extend([(
             key,
             CachedPath {
-                local_key,
-                segments: CachedSegments::Exact(Arc::clone(&local_segments)),
+                segments: CachedSegments::Lazy {
+                    canonical: canonical.clone(),
+                    transformed_bounds,
+                    materialized: Arc::clone(&materialized),
+                },
                 used: true,
             },
         )]);
-        Ok(Some(LoweredPath::Exact(local_segments)))
+        Ok(transformed_bounds.map(|bounds| LoweredPath::Canonical {
+            canonical,
+            materialized,
+            bounds,
+        }))
     }
 
     fn local_segments(
@@ -282,10 +279,14 @@ impl PathCache {
         stroke: Option<Stroke>,
         local_key: LocalPathKey,
         local_transform: AffineTransform,
-    ) -> Result<(Arc<[FlatSegment]>, Option<PixelRect>), DrawError> {
+    ) -> Result<LocalPath, DrawError> {
         if let Some(cached) = self.local.get_mut(&local_key) {
             cached.used = true;
-            return Ok((Arc::clone(&cached.segments), cached.bounds));
+            return Ok(LocalPath {
+                segments: Arc::clone(&cached.segments),
+                bounds: cached.bounds,
+                min_segment_span: cached.min_segment_span,
+            });
         }
         let flattened: Arc<[FlatSegment]> = match stroke {
             None => flatten_path(path, local_transform)?,
@@ -294,12 +295,18 @@ impl PathCache {
             }
         }
         .into();
-        let bounds = if flattened.is_empty() {
-            None
+        let (bounds, min_segment_span) = if flattened.is_empty() {
+            (None, 0.0)
         } else {
-            Some(PixelRect::bounding((flattened.iter()).flat_map(
-                |segment| [segment.start(), segment.end()].map(|[x, y]| (x, y)),
-            ))?)
+            let mut min_span = f64::INFINITY;
+            let bounds = PixelRect::bounding((flattened.iter()).flat_map(|segment| {
+                let start = segment.start();
+                let end = segment.end();
+                let span = (end[0] - start[0]).abs().max((end[1] - start[1]).abs());
+                min_span = min_span.min(span);
+                [start, end].map(|[x, y]| (x, y))
+            }))?;
+            (Some(bounds), min_span)
         };
         self.pin_path(local_key.path, path);
         self.local.extend([(
@@ -307,10 +314,15 @@ impl PathCache {
             CachedLocalPath {
                 segments: Arc::clone(&flattened),
                 bounds,
+                min_segment_span,
                 used: true,
             },
         )]);
-        Ok((flattened, bounds))
+        Ok(LocalPath {
+            segments: flattened,
+            bounds,
+            min_segment_span,
+        })
     }
 
     fn cached(
@@ -321,16 +333,24 @@ impl PathCache {
     ) -> Result<Arc<[FlatSegment]>, DrawError> {
         let path_addr = Arc::as_ptr(path).addr();
         let stroke_key = stroke.map(Stroke::key);
-        let key = PathKey {
+        let decomposed = decompose_path_transform(transform)?;
+        let local_key = LocalPathKey {
             path: path_addr,
-            transform: transform.matrix().map(f64::to_bits),
             stroke: stroke_key,
+            transform: decomposed.local_key,
+        };
+        let local_segments = self
+            .local_segments(path, stroke, local_key, decomposed.local_transform)?
+            .segments;
+        if decomposed.to_device == AffineTransform::IDENTITY {
+            return Ok(local_segments);
+        }
+        let key = PathKey {
+            local: local_key,
+            to_device: normalized_matrix_bits(decomposed.to_device),
         };
         if let Some(cached) = self.entries.get_mut(&key) {
             cached.used = true;
-            if let Some(local) = self.local.get_mut(&cached.local_key) {
-                local.used = true;
-            }
             return match &cached.segments {
                 CachedSegments::Exact(segments) => Ok(Arc::clone(segments)),
                 CachedSegments::Lazy {
@@ -351,25 +371,12 @@ impl PathCache {
                 }
             };
         }
-        let decomposed = decompose_path_transform(transform)?;
-        let local_key = LocalPathKey {
-            path: path_addr,
-            stroke: stroke_key,
-            transform: decomposed.local_key,
-        };
-        let local_segments = self
-            .local_segments(path, stroke, local_key, decomposed.local_transform)?
-            .0;
-        let segments: Arc<[FlatSegment]> = if decomposed.to_device == AffineTransform::IDENTITY {
-            local_segments
-        } else {
-            transform_segments(&local_segments, decomposed.to_device)?.into()
-        };
+        let segments: Arc<[FlatSegment]> =
+            transform_segments(&local_segments, decomposed.to_device)?.into();
         self.pin_path(path_addr, path);
         self.entries.extend([(
             key,
             CachedPath {
-                local_key,
                 segments: CachedSegments::Exact(Arc::clone(&segments)),
                 used: true,
             },
@@ -391,7 +398,7 @@ impl PathCache {
         self.entries.retain(|key, cached| {
             let kept = std::mem::take(&mut cached.used);
             if !kept {
-                unpin(key.path);
+                unpin(key.local.path);
             }
             kept
         });
@@ -409,6 +416,35 @@ struct DecomposedPathTransform {
     local_key: LocalTransformKey,
     local_transform: AffineTransform,
     to_device: AffineTransform,
+}
+
+fn normalized_matrix_bits(transform: AffineTransform) -> [u64; 6] {
+    transform.matrix().map(|entry| (entry + 0.0).to_bits())
+}
+
+fn translated_bounds(
+    local_bounds: PixelRect,
+    min_segment_span: f64,
+    to_device: AffineTransform,
+) -> Result<Option<PixelRect>, DrawError> {
+    let [m0, m1, m2, m3, tx, ty] = to_device.matrix();
+    let unit = 1.0_f64.to_bits();
+    if m0.to_bits() != unit || m1 != 0.0 || m2 != 0.0 || m3.to_bits() != unit {
+        return Ok(None);
+    }
+    let min_x = local_bounds.min_x() + tx;
+    let min_y = local_bounds.min_y() + ty;
+    let max_x = local_bounds.max_x() + tx;
+    let max_y = local_bounds.max_y() + ty;
+    let max_coord = min_x
+        .abs()
+        .max(max_x.abs())
+        .max(min_y.abs())
+        .max(max_y.abs());
+    if !max_coord.is_finite() || 2.0 * max_coord * f64::EPSILON >= min_segment_span {
+        return Ok(None);
+    }
+    PixelRect::from_edges(min_x, min_y, max_x, max_y).map(Some)
 }
 
 fn decompose_path_transform(

@@ -181,6 +181,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
     fn forget_window_state(&mut self, id: SurfaceId) {
         self.pacing.forget(id);
         self.outputs.forget_surface(id);
+        self.sync_frame_work_target();
         self.input.forget_surface(id);
     }
 

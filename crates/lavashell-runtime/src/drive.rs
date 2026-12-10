@@ -35,6 +35,7 @@ fn connect_views<P: RenderedPlatform>(
 ) -> Result<(ConnectedViews<P>, Receiver<ViewInput>), RunError<P>> {
     let connection = P::connect(platform_setup).map_err(RunError::Platform)?;
     let offered = connection.platform.capabilities();
+    let frame_work_hints = connection.platform.frame_work_hints();
     let missing = registry::missing(&setup, &offered);
     if !missing.is_empty() {
         return Err(RunError::Unsupported(missing));
@@ -48,6 +49,7 @@ fn connect_views<P: RenderedPlatform>(
             host: connection.host,
             clock: connection.clock,
             cache_directory: connection.cache_directory,
+            frame_work_hints,
         },
         offered,
         inbox,

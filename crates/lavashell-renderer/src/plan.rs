@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::bridge::{self, BridgeError, LeafPlacement, Recording, TransformMapping};
+use crate::cached_paths::CachedPaths;
 use crate::decoded_images::DecodedImages;
 use crate::effect_registry::EffectRegistry;
 use crate::failure::{DrawFailure, Failures};
@@ -43,6 +44,7 @@ pub(crate) struct LeafRecorder<'r> {
     pub shader_fills: &'r ShaderFills,
     pub text: &'r TextPainting,
     pub images: &'r DecodedImages,
+    pub paths: &'r CachedPaths,
 }
 
 impl LeafRecorder<'_> {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{DrawCommand, Segment, Transform, path_points};
+use super::{DrawCommand, PathSegments, Segment, Transform, path_points};
 use crate::geometry::{Color, Point, Rect, Scale, Size};
 use crate::units::Dp;
 
@@ -87,7 +87,7 @@ impl Icon {
             if path.stroke.is_none() || (style == IconStyle::Filled && path.closed) {
                 paths.push(DrawCommand::Path {
                     start: path.start,
-                    segments: path.segments.to_vec(),
+                    segments: PathSegments::Static(path.segments),
                     closed: true,
                     brush: brush.into(),
                     stroke: None,
@@ -96,7 +96,7 @@ impl Icon {
             if let Some(width) = path.stroke {
                 paths.push(DrawCommand::Path {
                     start: path.start,
-                    segments: path.segments.to_vec(),
+                    segments: PathSegments::Static(path.segments),
                     closed: path.closed,
                     brush: brush.into(),
                     stroke: Some(Dp::new(width)),

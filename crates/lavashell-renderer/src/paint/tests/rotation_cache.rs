@@ -30,7 +30,8 @@ fn spinner_commands() -> Result<Vec<DrawCommand>, TestError> {
                     to: Point::new(Dp::new(24.0), Dp::new(14.0)),
                 },
                 Segment::Line(Point::new(Dp::new(18.0), Dp::new(20.0))),
-            ],
+            ]
+            .into(),
             closed: false,
             brush: LIGHT.into(),
             stroke: Some(Dp::new(2.0)),
@@ -336,5 +337,67 @@ fn switching_a_node_between_split_and_whole_leaf_packets_misses_both_ways() -> R
 
     let stats = cached.painter.render_stats();
     assert_eq!((stats.cache_misses, stats.cache_hits), (3, 0));
+    Ok(())
+}
+
+#[test]
+fn painting_the_same_icon_across_positions_reuses_cached_path_data_and_mask_key()
+-> Result<(), TestError> {
+    use lavashell_core::view::frame_into;
+    use lavashell_draw::{PathMaskSpec, PrimitiveShape};
+    use lavashell_test_fixtures::{NoText, WithoutFailures};
+
+    static PLAY_ICON: Icon = Icon {
+        grid: Size::new(Dp::new(10.0), Dp::new(10.0)),
+        paths: &[IconPath {
+            start: Point::new(Dp::new(2.0), Dp::new(1.0)),
+            segments: &[
+                Segment::Line(Point::new(Dp::new(9.0), Dp::new(5.0))),
+                Segment::Line(Point::new(Dp::new(2.0), Dp::new(9.0))),
+            ],
+            closed: true,
+            stroke: Some(1.5),
+        }],
+    };
+
+    let offset = State::new(Point::new(2.dp(), 3.dp()));
+    let read = offset.clone();
+    let mut view = View::new(PlatformFacts::default(), move |ui| {
+        let at = read.get();
+        ui.icon(
+            &PLAY_ICON,
+            IconOptions {
+                size: Some(12.dp()),
+                ..IconOptions::default()
+            },
+            Modifier::new().offset(at.x, at.y).color(LIGHT),
+        );
+    });
+    let viewport = Viewport::new(Size::new(40.dp(), 30.dp()), Density::ONE);
+    let mut builder = SceneBuilder::default();
+    let mut screen = Screen::unscaled()?;
+    screen.painter.set_packet_caching(PacketCaching::Disabled);
+
+    frame_into(&mut view, viewport, &mut NoText, &mut builder).without_failures()?;
+    screen.paint_snapshot(&builder.snapshot(), Some(rect(0.0, 0.0, 40.0, 30.0)))?;
+    let first_mask = (screen.plan.ops().iter())
+        .find_map(|op| match op.shape() {
+            PrimitiveShape::Path(path) => PathMaskSpec::of(path, 256),
+            _ => None,
+        })
+        .ok_or(TestError::Missing("first icon path mask"))?;
+
+    offset.set(Point::new(18.dp(), 11.dp()));
+    frame_into(&mut view, viewport, &mut NoText, &mut builder).without_failures()?;
+    screen.paint_snapshot(&builder.snapshot(), Some(rect(0.0, 0.0, 40.0, 30.0)))?;
+    let second_mask = (screen.plan.ops().iter())
+        .find_map(|op| match op.shape() {
+            PrimitiveShape::Path(path) => PathMaskSpec::of(path, 256),
+            _ => None,
+        })
+        .ok_or(TestError::Missing("second icon path mask"))?;
+
+    assert_eq!(first_mask.key(), second_mask.key());
+    assert_ne!(first_mask.origin(), second_mask.origin());
     Ok(())
 }

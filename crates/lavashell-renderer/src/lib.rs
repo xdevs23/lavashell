@@ -3,6 +3,7 @@
 
 mod backdrop_region;
 mod bridge;
+mod cached_paths;
 mod damage;
 mod decoded_images;
 pub mod effect_registry;

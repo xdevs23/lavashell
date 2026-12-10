@@ -34,6 +34,10 @@ impl Platform for StandInDisplay {
         BTreeSet::new()
     }
 
+    fn frame_work_hints(&self) -> Option<std::sync::Arc<dyn lavashell_platform::FrameWorkHints>> {
+        None
+    }
+
     fn serve(self, _links: PlatformLinks<NoControl, HeadlessBackend>) -> Result<(), DisplayFailed> {
         self.served
     }

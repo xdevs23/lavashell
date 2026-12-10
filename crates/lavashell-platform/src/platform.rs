@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    Attach, Backend, CacheDirectory, Capability, OutputId, PlatformEvent, PlatformRequest,
-    RendererBackend, StreamTask, SurfaceControl, TimingEvent,
+    Attach, Backend, CacheDirectory, Capability, FrameWorkHints, OutputId, PlatformEvent,
+    PlatformRequest, RendererBackend, StreamTask, SurfaceControl, TimingEvent,
 };
 use lavashell_actor::{Clock, Outlet, Receiver};
 use lavashell_core::surface::SurfaceId;
@@ -17,6 +17,8 @@ pub trait Platform: Sized + Send + 'static {
     fn connect(setup: Self::Setup) -> Result<Connection<Self>, Self::Error>;
 
     fn capabilities(&self) -> BTreeSet<Capability>;
+
+    fn frame_work_hints(&self) -> Option<Arc<dyn FrameWorkHints>>;
 
     fn serve(self, links: PlatformLinks<Self::Control, Self::Backend>) -> Result<(), Self::Error>;
 }

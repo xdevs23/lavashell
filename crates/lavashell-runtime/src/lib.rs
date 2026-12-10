@@ -16,6 +16,7 @@ mod drive;
 mod failures;
 mod focus_grab;
 pub mod frame_report;
+mod frame_work_hints;
 mod hosted_views;
 mod input;
 pub mod layer_surface;

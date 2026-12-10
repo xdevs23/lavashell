@@ -6,11 +6,13 @@ use lavashell_core::platform::PlatformFacts;
 use lavashell_core::surface::SurfaceId;
 use lavashell_core::view::View;
 use lavashell_platform::{HostFacts, OutputEvent, OutputId, SessionLockEvent};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub(super) struct Outputs {
     host: HostFacts,
     records: OutputRecords,
+    presented_refreshes: BTreeMap<SurfaceId, Duration>,
     session_lock: Option<ActiveLock>,
 }
 
@@ -19,6 +21,7 @@ impl Outputs {
         Self {
             host,
             records: OutputRecords::default(),
+            presented_refreshes: BTreeMap::new(),
             session_lock: None,
         }
     }
@@ -27,8 +30,15 @@ impl Outputs {
         self.records.handle(event);
     }
 
+    pub(super) fn record_presented_refresh(&mut self, surface: SurfaceId, refresh: Duration) {
+        if !refresh.is_zero() {
+            self.presented_refreshes.extend([(surface, refresh)]);
+        }
+    }
+
     pub(super) fn forget_surface(&mut self, surface: SurfaceId) {
         self.records.forget(surface);
+        self.presented_refreshes.retain(|kept, _| *kept != surface);
     }
 
     pub(super) fn forget_lock_surface(&mut self, surface: SurfaceId) {
@@ -47,6 +57,12 @@ impl Outputs {
 
     pub(super) fn shortest_refresh(&self, surface: SurfaceId) -> Option<Duration> {
         self.records.refreshes(surface).min()
+    }
+
+    pub(super) fn shortest_refresh_any(&self) -> Option<Duration> {
+        let outputs = self.records.shortest_refresh_any();
+        let presented = self.presented_refreshes.values().copied().min();
+        outputs.into_iter().chain(presented).min()
     }
 
     pub(super) fn keeps_run_going(&self) -> bool {

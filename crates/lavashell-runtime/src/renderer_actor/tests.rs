@@ -45,7 +45,7 @@ where
     let setup = renderer_setup();
     let clock = Arc::new(SystemClock::start());
     let observer = Box::new(observer);
-    let renderer = Renderer::start(&ActorHome::Threads, backend, setup, clock, observer)?;
+    let renderer = Renderer::start(&ActorHome::Threads, backend, setup, clock, None, observer)?;
     Ok((renderer, received))
 }
 
@@ -397,6 +397,7 @@ fn the_backend_presents_a_frame_at_the_time_its_surface_control_returns() -> Tes
         TestBackend::default(),
         renderer_setup(),
         Arc::new(SystemClock::start()),
+        None,
         Box::new(observer),
     )?;
     let (presentations, requested) = mpsc::channel();
@@ -456,6 +457,7 @@ fn a_surface_control_that_measures_gets_the_render_cpu_of_its_frame() -> TestRes
         TestBackend::default(),
         renderer_setup(),
         Arc::new(SystemClock::start()),
+        None,
         Box::new(observer),
     )?;
     let (measurements, measured) = mpsc::channel();
@@ -853,6 +855,7 @@ fn a_renderer_without_exported_surface_support_closes_the_queue_for_current_and_
         TestBackend::default(),
         setup,
         Arc::new(SystemClock::start()),
+        None,
         Box::new(observer),
     )?;
     let first = reply_rx.recv()?;

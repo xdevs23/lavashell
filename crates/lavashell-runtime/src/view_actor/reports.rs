@@ -60,6 +60,11 @@ impl<P: RenderedPlatform> ViewActor<P> {
                 if report.stage == FrameStage::Presented {
                     let presented_at = report.presentation_time.unwrap_or(report.observed);
                     let refresh = report.presented_refresh.or(report.timing.refresh);
+                    if let Some(refresh) = refresh {
+                        self.outputs
+                            .record_presented_refresh(report.surface, refresh);
+                        self.sync_frame_work_target();
+                    }
                     self.surfaces.records().hosted().presented_in(
                         report.surface,
                         presented_at,

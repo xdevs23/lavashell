@@ -58,6 +58,10 @@ impl<B: HeadlessRendererBackend> Platform for TestPlatform<B> {
         BTreeSet::from([Capability::InputMethods, Capability::Accessibility])
     }
 
+    fn frame_work_hints(&self) -> Option<Arc<dyn lavashell_platform::FrameWorkHints>> {
+        None
+    }
+
     fn serve(self, links: PlatformLinks<FrameCapture, B>) -> Result<(), Error> {
         let ScriptedHost { script, recorded } = self.host;
         let mut session = Session::<B>::new(self.clock, links, script.density);

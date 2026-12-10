@@ -39,6 +39,7 @@ fn a_composed_frame_goes_with_the_first_state_commit_after_it_and_no_later_one()
     };
     let mut surface = ViewSurface::new(SurfaceShape::default(), 0);
     surface.frame = FrameProgress::Composed(FrameStart {
+        started_at: Duration::ZERO,
         view_cpu: None,
         timing,
         scaled_viewport,
