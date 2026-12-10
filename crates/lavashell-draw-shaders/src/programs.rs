@@ -197,7 +197,7 @@ const BLUR_FRAME_TABLES: [FrameTableSlot; 1] = [FrameTableSlot {
     resource: ShaderResource::SourceWords,
 }];
 
-const EXTERNAL_IMAGES: [ImageDeclaration; 6] = [
+const DRAWN_IMAGES: [ImageDeclaration; 5] = [
     ImageDeclaration::texture("layer_image", ShaderResource::Texture(TextureSlot::Layer)),
     ImageDeclaration::texture(
         "destination_image",
@@ -205,11 +205,18 @@ const EXTERNAL_IMAGES: [ImageDeclaration; 6] = [
     ),
     ImageDeclaration::texture("mask_image", ShaderResource::Texture(TextureSlot::Mask)),
     ImageDeclaration::texture("brush_image", ShaderResource::Texture(TextureSlot::Image)),
+    ImageDeclaration::sampler("linear_sampler", ShaderResource::LinearSampler),
+];
+
+const EXTERNAL_IMAGES: [ImageDeclaration; 7] = [
+    DRAWN_IMAGES[0],
+    DRAWN_IMAGES[1],
+    DRAWN_IMAGES[2],
+    DRAWN_IMAGES[3],
+    DRAWN_IMAGES[4],
     ImageDeclaration::texture("external_image", ShaderResource::ExternalImage),
     ImageDeclaration::sampler("external_sampler", ShaderResource::ExternalSampler),
 ];
-
-const DRAWN_IMAGES: &[ImageDeclaration] = EXTERNAL_IMAGES.split_at(TextureSlot::ALL.len()).0;
 
 const SOURCE_IMAGE: [ImageDeclaration; 1] = [ImageDeclaration::texture(
     "source_image",
@@ -243,7 +250,7 @@ impl ShaderProgram {
 
     const fn images(self) -> &'static [ImageDeclaration] {
         match self {
-            Self::Draw(_) | Self::Registered(_) => DRAWN_IMAGES,
+            Self::Draw(_) | Self::Registered(_) => &DRAWN_IMAGES,
             Self::External => &EXTERNAL_IMAGES,
             Self::Blur => &BLUR_IMAGES,
             Self::Copy => &SOURCE_IMAGE,

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::ramp_mask::RampMaskKey;
 use super::{GlyphMask, GlyphMaskKey, GlyphMaskPixels};
 use crate::DrawError;
 use crate::color::nearest_f16_bits;
@@ -20,6 +21,7 @@ pub enum AtlasMaskKey {
     Glyph(GlyphMaskKey),
     Path(PathMaskKey),
     Shadow(ShadowMaskKey),
+    Ramp(RampMaskKey),
 }
 
 #[derive(Clone, Debug)]
@@ -395,7 +397,7 @@ fn grid_step(device_sigma: f64) -> u32 {
     whole_number_at_or_below(steps, MAX_SHADOW_GRID_STEP).unwrap_or(MAX_SHADOW_GRID_STEP)
 }
 
-const fn canonical_bits(value: f64) -> u64 {
+pub(super) const fn canonical_bits(value: f64) -> u64 {
     (value + 0.0).to_bits()
 }
 

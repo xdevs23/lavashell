@@ -4,8 +4,8 @@ use crate::external_layouts::EXTERNAL_BINDING;
 use crate::pipelines::SINGLE_IMAGE_BINDING;
 use crate::resources::ReservedSets;
 use crate::steps::{DrawRun, Shading};
-use lavashell_draw_shaders::TextureSlot;
-use lavashell_vulkan::{DescriptorSet, ExternalSampling, ImageView, SampledLayout};
+use lavashell_draw_shaders::{ShaderResource, TextureSlot};
+use lavashell_vulkan::{DescriptorSet, ExternalSampling, ImageView, SampledLayout, Sampler};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
@@ -44,6 +44,7 @@ enum WrittenSet {
 
 pub(crate) struct FrameTextureSets {
     blank: Arc<ImageView>,
+    linear_sampler: Arc<Sampler>,
     reserved: ReservedTextureSets,
     written: HashMap<WrittenSet, Arc<DescriptorSet>>,
 }
@@ -97,9 +98,14 @@ impl<View> TextureViews<View> {
 }
 
 impl FrameTextureSets {
-    pub(crate) fn new(blank: Arc<ImageView>, reserved: ReservedTextureSets) -> Self {
+    pub(crate) fn new(
+        blank: Arc<ImageView>,
+        linear_sampler: Arc<Sampler>,
+        reserved: ReservedTextureSets,
+    ) -> Self {
         Self {
             blank,
+            linear_sampler,
             reserved,
             written: HashMap::new(),
         }
@@ -127,6 +133,10 @@ impl FrameTextureSets {
                 let view = views.in_slot(slot).copied().unwrap_or(&self.blank);
                 writes.sampled_image(slot.binding(), view, SampledLayout::ShaderReadOnly)?;
             }
+            writes.sampler(
+                ShaderResource::LinearSampler.binding().binding,
+                &self.linear_sampler,
+            )?;
             if let Some(view) = views.external() {
                 writes.combined_image(EXTERNAL_BINDING, view, SampledLayout::ShaderReadOnly)?;
             }

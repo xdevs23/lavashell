@@ -255,7 +255,11 @@ impl FrameSlot {
         Ok(FrameBindings {
             frame_set,
             words: Arc::clone(space),
-            textures: FrameTextureSets::new(Arc::clone(blank), reserved),
+            textures: FrameTextureSets::new(
+                Arc::clone(blank),
+                Arc::clone(&pipelines.shapes().linear_sampler),
+                reserved,
+            ),
             blur: self.pools.blur.reserve(counts.blur)?,
         })
     }

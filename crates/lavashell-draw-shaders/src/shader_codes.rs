@@ -126,6 +126,7 @@ enum_with_values! {
         Layer,
         Image,
         Program,
+        Ramp,
     }
 
     const ALL;
@@ -271,6 +272,7 @@ impl ShaderCode for BrushKind {
             Self::Layer => 2,
             Self::Image => 3,
             Self::Program => 4,
+            Self::Ramp => 5,
         }
     }
 }

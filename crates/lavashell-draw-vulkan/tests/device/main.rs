@@ -22,6 +22,7 @@ mod parity;
 mod partial_damage_over_backdrops;
 mod programs;
 mod projection_effects;
+mod ramp_and_sampler;
 mod refusals;
 mod render_target;
 mod retained_leaves;

@@ -249,4 +249,10 @@ impl DescriptorWrites<'_> {
             .push(self.set.prepare_combined_image(binding, view, layout)?);
         Ok(())
     }
+
+    pub fn sampler(&mut self, binding: u32, sampler: &Arc<Sampler>) -> Result<(), Error> {
+        self.pending
+            .push(self.set.prepare_sampler(binding, sampler)?);
+        Ok(())
+    }
 }

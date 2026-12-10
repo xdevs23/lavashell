@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, WebGpuDrawError};
 use crate::view_identity::ViewIdentity;
-use lavashell_draw_shaders::TextureSlot;
+use lavashell_draw_shaders::{ShaderResource, TextureSlot};
 use lavashell_webgpu::{
-    BindGroup, BindGroupEntry, BindGroupLayout, BindingResource, TextureView, WebGpuDevice,
+    BindGroup, BindGroupEntry, BindGroupLayout, BindingResource, Sampler, TextureView, WebGpuDevice,
 };
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -21,6 +21,7 @@ pub(crate) struct TextureGroups<'frame> {
     device: &'frame WebGpuDevice,
     layout: &'frame BindGroupLayout,
     blank: &'frame TextureView,
+    linear_sampler: &'frame Sampler,
     written: HashMap<[ViewIdentity<'frame>; TextureSlot::ALL.len()], Rc<BindGroup>>,
 }
 
@@ -40,11 +41,13 @@ impl<'frame> TextureGroups<'frame> {
         device: &'frame WebGpuDevice,
         layout: &'frame BindGroupLayout,
         blank: &'frame TextureView,
+        linear_sampler: &'frame Sampler,
     ) -> Self {
         Self {
             device,
             layout,
             blank,
+            linear_sampler,
             written: HashMap::new(),
         }
     }
@@ -63,6 +66,10 @@ impl<'frame> TextureGroups<'frame> {
                 binding: slot.binding(),
                 resource: BindingResource::TextureView(view),
             })
+            .chain([BindGroupEntry {
+                binding: ShaderResource::LinearSampler.binding().binding,
+                resource: BindingResource::Sampler(self.linear_sampler),
+            }])
             .collect();
         let group = BindGroup::new(self.device, self.layout, &entries)
             .map_err(WebGpuDrawError::at(BackendStep::BindFrameData))?;

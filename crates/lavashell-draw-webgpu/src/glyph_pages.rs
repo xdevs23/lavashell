@@ -47,6 +47,7 @@ const fn page_format(format: AtlasFormat) -> TextureFormat {
         AtlasFormat::R8 => TextureFormat::R8Unorm,
         AtlasFormat::Rgba8 => TextureFormat::Rgba8Unorm,
         AtlasFormat::R16F => TextureFormat::R16Float,
+        AtlasFormat::Rgba16F => TextureFormat::Rgba16Float,
     }
 }
 

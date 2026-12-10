@@ -175,15 +175,20 @@ fn path_in(rect: PixelRect) -> Result<Arc<PathData>, DrawError> {
 }
 
 fn gradient(side: f64) -> Result<Paint, DrawError> {
+    let mid = UnitInterval::new(0.5)?;
     let stops = GradientStops::new(
         GradientStop::new(
             UnitInterval::ZERO,
             WorkingColor::from_srgb_u8(250, 90, 40, 96),
         ),
-        vec![GradientStop::new(
-            UnitInterval::ONE,
-            WorkingColor::from_srgb_u8(40, 120, 240, 96),
-        )],
+        vec![
+            GradientStop::new(mid, WorkingColor::from_srgb_u8(250, 90, 40, 96)),
+            GradientStop::new(mid, WorkingColor::from_srgb_u8(40, 120, 240, 96)),
+            GradientStop::new(
+                UnitInterval::ONE,
+                WorkingColor::from_srgb_u8(40, 120, 240, 96),
+            ),
+        ],
     )?;
     Ok(Paint::gradient(Arc::new(GradientSpec::new(
         GradientKind::Linear {

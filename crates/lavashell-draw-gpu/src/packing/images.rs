@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::geometry::PackedPaint;
+use super::needs::PieceNeeds;
 use super::{Packing, entry_count};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::{BoundExternalImages, ExternalSamplingKey};
@@ -121,6 +122,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             color: [0.0; 4],
             from_local: image_from_local,
             image: Some(ImageTexture::Uploaded(key)),
+            needs: PieceNeeds::default(),
         })
     }
 
@@ -163,6 +165,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 image: image.clone(),
                 sampling: bound.sampling,
             }),
+            needs: PieceNeeds::default(),
         })
     }
 }

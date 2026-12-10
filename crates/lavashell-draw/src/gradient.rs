@@ -105,6 +105,18 @@ impl GradientStops {
             after.first().copied(),
         )
     }
+
+    pub(crate) fn color_at(&self, t: f64, interpolation: InterpolationSpace) -> WorkingPixel {
+        match self.around(t) {
+            (before, Some(next)) => interpolate_colors(
+                before.color,
+                next.color,
+                (t - before.position.get()) / (next.position.get() - before.position.get()),
+                interpolation,
+            ),
+            (only, None) => only.color.to_premultiplied(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -266,15 +278,7 @@ impl GradientSpec {
     }
 
     fn color_at(&self, t: f64) -> WorkingPixel {
-        match self.stops.around(t) {
-            (before, Some(next)) => interpolate_colors(
-                before.color,
-                next.color,
-                (t - before.position.get()) / (next.position.get() - before.position.get()),
-                self.interpolation,
-            ),
-            (only, None) => only.color.to_premultiplied(),
-        }
+        self.stops.color_at(t, self.interpolation)
     }
 }
 

@@ -44,7 +44,40 @@ fn image_mipmapped(header: u32, at: vec2<f32>) -> vec4<f32> {
     return fine + (coarse - fine) * between;
 }
 
+fn ramp_extend(extend: u32, raw_t: f32) -> f32 {
+    switch extend {
+        case EXTEND_CLAMP: {
+            return clamp(raw_t, 0.0, 1.0);
+        }
+        case EXTEND_REPEAT: {
+            return clamp(raw_t - floor(raw_t), 0.0, 1.0);
+        }
+        default: {
+            let folded = raw_t - 2.0 * floor(raw_t * 0.5);
+            return clamp(select(2.0 - folded, folded, folded <= 1.0), 0.0, 1.0);
+        }
+    }
+}
+
+fn ramp_source(fragment: Fragment) -> vec4<f32> {
+    let raw_t = select(
+        length(fragment.paint_at),
+        fragment.paint_at.x,
+        fragment.paint.y == GRADIENT_LINEAR,
+    );
+    let extend = fragment.paint.z;
+    if (extend == EXTEND_DECAL && (raw_t < 0.0 || raw_t > 1.0)) {
+        return vec4<f32>(0.0);
+    }
+    let t = select(raw_t, ramp_extend(extend, raw_t), extend != EXTEND_DECAL);
+    let uv = vec2<f32>(fragment.color.x + t * fragment.color.y, fragment.color.z);
+    return textureSampleLevel(brush_image, linear_sampler, uv, 0.0) * fragment.offset_opacity.z;
+}
+
 fn image_source(fragment: Fragment) -> vec4<f32> {
+    if (fragment.paint.x == BRUSH_RAMP) {
+        return ramp_source(fragment);
+    }
     let at = paint_position(fragment.index, local_position(fragment));
     let header = fragment.paint.y;
     var sampled = vec4<f32>(0.0);

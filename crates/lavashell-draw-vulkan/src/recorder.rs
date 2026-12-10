@@ -125,7 +125,7 @@ impl<'frame> StepRecorder for Recorder<'frame> {
         .map_err(&bind)?;
         (set.write_sampler(
             ShaderResource::SourceSampler.binding().binding,
-            &self.pipelines.shapes().blur_sampler,
+            &self.pipelines.shapes().linear_sampler,
         ))
         .map_err(bind)?;
         let set = Arc::new(set);
@@ -230,6 +230,9 @@ impl Recorder<'_> {
         let image = match &run.image {
             Some(ImageTexture::Uploaded(image)) => {
                 Some(SampledImage::Uploaded(uploaded.view(*image)?))
+            }
+            Some(ImageTexture::Atlas(page)) => {
+                Some(SampledImage::Uploaded(images.glyphs().view(*page)?))
             }
             Some(ImageTexture::External { image, .. }) => {
                 let bound = (externals.get(image)).ok_or_else(|| {

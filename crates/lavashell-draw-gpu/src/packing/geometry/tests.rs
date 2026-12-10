@@ -330,6 +330,7 @@ fn packing_a_retained_leaf_with_shared_outside_clips_cuts_each_shadow_and_reuses
             AtlasFormat::R8 => NonZeroUsize::MIN,
             AtlasFormat::R16F => NonZeroUsize::MIN.saturating_add(1),
             AtlasFormat::Rgba8 => NonZeroUsize::MIN.saturating_add(3),
+            AtlasFormat::Rgba16F => NonZeroUsize::MIN.saturating_add(7),
         };
         Ok::<_, GpuDrawError>(TexelStaging {
             texel_bytes: texel_bytes.get(),
@@ -380,7 +381,7 @@ fn packing_a_retained_leaf_with_shared_outside_clips_cuts_each_shadow_and_reuses
 }
 
 #[test]
-fn gradient_rounded_rect_and_circle_route_to_rect_gradients_and_clipped_splits_interior()
+fn smooth_gradient_rounded_rect_and_circle_route_to_rects_and_clipped_splits_interior()
 -> Result<(), GpuDrawError> {
     let card_rect = PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?;
     let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
@@ -410,12 +411,13 @@ fn gradient_rounded_rect_and_circle_route_to_rect_gradients_and_clipped_splits_i
         leaf.fill_rounded_rect(orb, paint.clone());
         Ok(())
     })?;
-    assert_eq!(packed.groups(), [MenuGroup::RectGradients.group()]);
+    assert_eq!(packed.groups(), [MenuGroup::Rects.group()]);
     assert_eq!(packed.runs[0].1.len(), 2);
     let expected_bounds = [[20.0_f32, 20.0, 220.0, 140.0], [260.0, 20.0, 420.0, 180.0]];
     let mut all_rects = Vec::new();
     for (instance, expected) in packed.runs[0].1.iter().zip(expected_bounds) {
         assert_eq!(instance.shape[0], ShapeKind::AxisRoundedRect.code());
+        assert_eq!(instance.paint[0], BrushKind::Ramp.code());
         let bounds = packed
             .word_at(instance.shape[1])
             .map(bytemuck::cast::<Words, [f32; 4]>);
@@ -439,10 +441,7 @@ fn gradient_rounded_rect_and_circle_route_to_rect_gradients_and_clipped_splits_i
     })?;
     assert_eq!(
         clipped.groups(),
-        [
-            MenuGroup::RectGradients.group(),
-            MenuGroup::ClippedGradients.group()
-        ]
+        [MenuGroup::Rects.group(), MenuGroup::Clipped.group()]
     );
     assert_eq!(clipped.runs[0].1[0].shape[0], ShapeKind::Rect.code());
     let mut clipped_rects = vec![quad_rect(clipped.runs[0].1[0].quad)?];
@@ -453,5 +452,47 @@ fn gradient_rounded_rect_and_circle_route_to_rect_gradients_and_clipped_splits_i
     assert_pairwise_disjoint(&clipped_rects);
     let clipped_area: f64 = clipped_rects.iter().copied().map(rect_area).sum();
     assert_eq!(clipped_area, rect_area(card_rect));
+    Ok(())
+}
+
+#[test]
+fn analytical_gradient_under_curved_clip_routes_to_rect_gradients_and_clipped_gradients()
+-> Result<(), GpuDrawError> {
+    let card_rect = PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?;
+    let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
+    let outer_clip = RoundedRect::new(card_rect, CornerRadii::uniform(4.0)?);
+    let mid = UnitInterval::new(0.5)?;
+    let red = WorkingColor::from_srgb_u8(250, 90, 40, 255);
+    let blue = WorkingColor::from_srgb_u8(40, 120, 240, 255);
+    let hard_stops = GradientStops::new(
+        GradientStop::new(UnitInterval::ZERO, red),
+        vec![
+            GradientStop::new(mid, red),
+            GradientStop::new(mid, blue),
+            GradientStop::new(UnitInterval::ONE, blue),
+        ],
+    )?;
+    let paint = Paint::gradient(Arc::new(GradientSpec::new(
+        GradientKind::Linear {
+            start: VectorPoint::new(0.0, 0.0)?,
+            end: VectorPoint::new(512.0, 512.0)?,
+        },
+        hard_stops,
+        GradientExtend::Clamp,
+        InterpolationSpace::Oklab,
+    )?));
+    let clipped = pack_specialized(512, |leaf| {
+        leaf.clipped(outer_clip, |inside| {
+            inside.fill_rounded_rect(card, paint);
+        });
+        Ok(())
+    })?;
+    assert_eq!(
+        clipped.groups(),
+        [
+            MenuGroup::RectGradients.group(),
+            MenuGroup::ClippedGradients.group(),
+        ]
+    );
     Ok(())
 }

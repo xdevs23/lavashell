@@ -146,6 +146,7 @@ impl<'frame, 'planner> Recorder<'frame, 'planner> {
                 pipelines.device(),
                 &pipelines.layouts().groups.textures,
                 &textures.blank.view,
+                &pipelines.layouts().linear_sampler,
             ),
             planner,
             textures,
@@ -167,6 +168,7 @@ impl<'frame, 'planner> Recorder<'frame, 'planner> {
             .transpose()?;
         let image = match &run.image {
             Some(ImageTexture::Uploaded(key)) => Some(&textures.uploaded.image(*key)?.view),
+            Some(ImageTexture::Atlas(page)) => Some(textures.glyphs.view(*page)?),
             Some(ImageTexture::External { sampling, .. }) => match *sampling {},
             None => None,
         };

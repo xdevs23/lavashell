@@ -1,25 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-fn mask_texel_r(origin: vec2<i32>, max_texel: vec2<i32>, at: vec2<i32>) -> f32 {
-    return textureLoad(mask_image, origin + clamp(at, vec2<i32>(0), max_texel), 0).r;
-}
-
 fn mask_bilinear(record: u32, position: vec2<f32>) -> f32 {
     let tile = frame_word(record);
     let mapping = frame_floats_at(record + 1u);
-    let sample = (position - mapping.xy) * mapping.zw;
-    let below = floor(sample);
-    let across = sample - below;
-    let at = vec2<i32>(below);
-    let origin = vec2<i32>(tile.xy);
-    let max_texel = vec2<i32>(tile.zw) - vec2<i32>(1);
-    let upper_left = mask_texel_r(origin, max_texel, at);
-    let upper_right = mask_texel_r(origin, max_texel, at + vec2<i32>(1, 0));
-    let lower_left = mask_texel_r(origin, max_texel, at + vec2<i32>(0, 1));
-    let lower_right = mask_texel_r(origin, max_texel, at + vec2<i32>(1, 1));
-    let upper = upper_left + (upper_right - upper_left) * across.x;
-    let lower = lower_left + (lower_right - lower_left) * across.x;
-    return upper + (lower - upper) * across.y;
+    let sample = clamp(
+        (position - mapping.xy) * mapping.zw,
+        vec2<f32>(0.0),
+        vec2<f32>(tile.zw) - vec2<f32>(1.0),
+    );
+    let uv = (vec2<f32>(tile.xy) + sample + vec2<f32>(0.5)) / vec2<f32>(textureDimensions(mask_image));
+    return textureSampleLevel(mask_image, linear_sampler, uv, 0.0).r;
 }
 
 fn mask_coverage(shape: vec4<u32>, position: vec2<f32>) -> vec4<f32> {

@@ -23,6 +23,7 @@ pub enum ShaderResource {
     InstanceOrder,
     UniformConstants,
     Texture(TextureSlot),
+    LinearSampler,
     ExternalImage,
     ExternalSampler,
     SourceImage,
@@ -49,8 +50,9 @@ impl ShaderResource {
             Self::Texture(TextureSlot::Destination) => (TEXTURE_GROUP, 1),
             Self::Texture(TextureSlot::Mask) => (TEXTURE_GROUP, 2),
             Self::Texture(TextureSlot::Image) => (TEXTURE_GROUP, 3),
-            Self::ExternalImage => (TEXTURE_GROUP, 4),
-            Self::ExternalSampler => (TEXTURE_GROUP, 5),
+            Self::LinearSampler => (TEXTURE_GROUP, 4),
+            Self::ExternalImage => (TEXTURE_GROUP, 5),
+            Self::ExternalSampler => (TEXTURE_GROUP, 6),
         };
         ResourceBinding { group, binding }
     }

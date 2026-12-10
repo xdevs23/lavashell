@@ -79,7 +79,7 @@ pub(crate) struct PipelineShapes {
     pub(crate) sets: SetLayouts,
     pub(crate) working: RenderPasses,
     pub(crate) blur_pass: Arc<RenderPass>,
-    pub(crate) blur_sampler: Arc<Sampler>,
+    pub(crate) linear_sampler: Arc<Sampler>,
     pub(crate) level_pass: Arc<RenderPass>,
     pub(crate) dual_source: DualSource,
     draw_constants: Vec<PushConstantRange>,
@@ -361,7 +361,7 @@ impl PipelineShapes {
             offset: 0,
             size: constant_bytes::<DrawConstants>()?,
         }];
-        let blur_sampler = Sampler::linear_clamp(device)
+        let linear_sampler = Sampler::linear_clamp(device)
             .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?;
         Ok(Self {
             working: RenderPasses {
@@ -370,7 +370,7 @@ impl PipelineShapes {
                 discarding: render_pass(device, WORKING_FORMAT, AttachmentLoad::DontCare)?,
             },
             blur_pass: render_pass(device, BLUR_FORMAT, AttachmentLoad::DontCare)?,
-            blur_sampler,
+            linear_sampler,
             level_pass: render_pass(device, LEVEL_FORMAT, AttachmentLoad::DontCare)?,
             dual_source: dual_source_of(device),
             layouts: PipelineLayouts::new(device, &sets, &draw_constants)?,

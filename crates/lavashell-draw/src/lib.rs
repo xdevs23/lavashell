@@ -76,7 +76,8 @@ pub use glyph::{
     AtlasFormat, AtlasMaskKey, AtlasPlacement, AtlasSlot, GlyphAtlas, GlyphAtlasFull,
     GlyphAtlasHost, GlyphDrawing, GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind,
     GlyphMaskPixels, GlyphMasks, GlyphPositioning, GlyphRun, GlyphsShape, PathMaskKey,
-    PathMaskSpec, PositionedGlyph, RunGlyph, ShadowMaskKey, ShadowMaskPlan, SubpixelOrigin,
+    PathMaskSpec, PositionedGlyph, RAMP_SAMPLES, RampMaskKey, RampMaskSpec, RunGlyph,
+    ShadowMaskKey, ShadowMaskPlan, SubpixelOrigin,
 };
 pub use gradient::{
     GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, SweepDirection,

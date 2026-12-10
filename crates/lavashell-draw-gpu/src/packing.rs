@@ -28,8 +28,8 @@ use crate::steps::{PassClear, PassStart, Step};
 use crate::uploaded_images::ImageUse;
 use crate::word_space::narrow_to_f32;
 use lavashell_draw::{
-    DrawError, ExecutionPlan, ExternalImageId, FramesInFlight, GlyphAtlas, PassKind, PixelExtent,
-    PixelRange, Placement, ShapeArena, TimingLabel, WorkingColor,
+    DrawError, ExecutionPlan, ExternalImageId, FrameCache, FramesInFlight, GlyphAtlas, PassKind,
+    PixelExtent, PixelRange, Placement, RampMaskKey, ShapeArena, TimingLabel, WorkingColor,
 };
 use lavashell_draw_shaders::DualSource;
 use lavashell_draw_shaders::records::InstanceRecord;
@@ -67,6 +67,7 @@ pub struct FrameData<Sampling> {
     order: Vec<OrderEntry>,
     pass_pieces: PassPieces<Sampling>,
     mask_staging: MaskStaging,
+    rejected_ramps: FrameCache<RampMaskKey, ()>,
     pub instance_order: Vec<u32>,
     pub steps: Vec<Step<Sampling>>,
     pub staged_bytes: StagedBytes,
@@ -114,6 +115,7 @@ impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
             order: Vec::new(),
             pass_pieces: PassPieces::default(),
             mask_staging,
+            rejected_ramps: FrameCache::default(),
             instance_order: Vec::new(),
             steps: Vec::new(),
             staged_bytes: StagedBytes::new(),
@@ -157,6 +159,7 @@ impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
         self.image_uses.clear();
         self.external_uses.clear();
         self.timed_spans.clear();
+        self.rejected_ramps.start_frame();
         let mut packing = Packing {
             data: self,
             target: RangeId::Frame,

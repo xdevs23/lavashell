@@ -27,6 +27,19 @@ impl<Key: Eq + Hash, Value> FrameCache<Key, Value> {
         mem::swap(&mut self.this_frame, &mut self.last_frame);
     }
 
+    pub fn get<Lookup: Hash + Eq + ?Sized>(&mut self, lookup: &Lookup) -> Option<&Value>
+    where
+        Key: Borrow<Lookup>,
+    {
+        self.promote_to_this_frame(lookup)
+            .then(|| &self.this_frame[lookup])
+    }
+
+    pub fn insert(&mut self, key: Key, value: Value) {
+        let _evicted = self.last_frame.remove(&key);
+        self.this_frame.extend([(key, value)]);
+    }
+
     pub fn get_or_insert_by<Lookup: Hash + Eq + ?Sized>(
         &mut self,
         lookup: &Lookup,

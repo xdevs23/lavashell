@@ -11,7 +11,7 @@ use lavashell_draw::{
 };
 use lavashell_draw_shaders::MenuGroup;
 use lavashell_draw_shaders::records::AxisRrectRecord;
-use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
+use lavashell_draw_shaders::shader_codes::{BrushKind, ShaderCode, ShapeKind};
 use std::sync::Arc;
 
 fn solid() -> Paint {
@@ -258,7 +258,7 @@ fn band_rechecks_containment_after_f32_narrowing() -> Result<(), GpuDrawError> {
 }
 
 #[test]
-fn unclipped_axis_rounded_rects_route_directly_to_rects_and_rect_gradients_without_splitting()
+fn unclipped_axis_rounded_rects_route_directly_to_rects_without_splitting()
 -> Result<(), GpuDrawError> {
     let card_rect = PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?;
     let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
@@ -275,7 +275,7 @@ fn unclipped_axis_rounded_rects_route_directly_to_rects_and_rect_gradients_witho
     })?;
     assert_eq!(
         packed.groups(),
-        [MenuGroup::Rects.group(), MenuGroup::RectGradients.group()]
+        [MenuGroup::Rects.group(), MenuGroup::Rects.group()]
     );
     assert_eq!(packed.runs[0].1.len(), 1);
     assert_eq!(
@@ -288,6 +288,7 @@ fn unclipped_axis_rounded_rects_route_directly_to_rects_and_rect_gradients_witho
         packed.runs[1].1[0].shape[0],
         ShapeKind::AxisRoundedRect.code()
     );
+    assert_eq!(packed.runs[1].1[0].paint[0], BrushKind::Ramp.code());
     assert_eq!(quad_rect(packed.runs[1].1[0].quad)?, orb_rect);
     Ok(())
 }

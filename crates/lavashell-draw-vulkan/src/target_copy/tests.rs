@@ -108,7 +108,11 @@ fn one_copy_source_set(pipelines: &Pipelines) -> Result<FrameTextureSets, Device
         external: HashMap::new(),
     };
     let blank = BlankTexture::new(pipelines.device())?;
-    Ok(FrameTextureSets::new(Arc::clone(blank.view()), reserved))
+    Ok(FrameTextureSets::new(
+        Arc::clone(blank.view()),
+        Arc::clone(&pipelines.shapes().linear_sampler),
+        reserved,
+    ))
 }
 
 const READABLE_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(

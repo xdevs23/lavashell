@@ -42,14 +42,14 @@ pub(super) enum OptionalMaskPlacement {
 const fn coverage_of(format: AtlasFormat) -> Coverage {
     match format {
         AtlasFormat::R8 | AtlasFormat::R16F => Coverage::Shared,
-        AtlasFormat::Rgba8 => Coverage::PerChannel,
+        AtlasFormat::Rgba8 | AtlasFormat::Rgba16F => Coverage::PerChannel,
     }
 }
 
 const fn mask_sampling_of(format: AtlasFormat) -> MaskSampling {
     match format {
         AtlasFormat::R8 | AtlasFormat::R16F => MaskSampling::SingleChannel,
-        AtlasFormat::Rgba8 => MaskSampling::Rgba,
+        AtlasFormat::Rgba8 | AtlasFormat::Rgba16F => MaskSampling::Rgba,
     }
 }
 
@@ -269,6 +269,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             GlyphMaskPixels::R8(levels) => levels.as_slice(),
             GlyphMaskPixels::Rgba8(levels) => bytemuck::cast_slice(levels),
             GlyphMaskPixels::R16F(levels) => bytemuck::cast_slice(levels),
+            GlyphMaskPixels::Rgba16F(levels) => bytemuck::cast_slice(levels),
         };
         let staging = self.data.mask_staging.of(slot.format);
         let size = [slot.width, slot.height];

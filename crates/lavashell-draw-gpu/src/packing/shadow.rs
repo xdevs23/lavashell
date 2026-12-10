@@ -2,8 +2,7 @@
 use super::Packing;
 use super::axis_rrect::{AxisPlacementDependence, AxisRrectGeometry, Containment};
 use super::geometry::{
-    InstanceTemplate, OpPiece, covered_hole, edge_quads, instance_quads, paint_needs,
-    record_with_clip,
+    InstanceTemplate, OpPiece, covered_hole, edge_quads, instance_quads, record_with_clip,
 };
 use super::glyphs::OptionalMaskPlacement;
 use super::needs::PieceNeeds;
@@ -244,7 +243,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             return Ok(Vec::new());
         }
         let template = self.instance_template(op, spec.clip.packed())?;
-        let paint = paint_needs(op.paint());
+        let paint = template.paint_needs;
         let encoding = self.encode_cut_shadow(op, spec.caster, spec.params)?;
         let mut pieces = Vec::new();
         if let CutShadowClip::Op { clip, stack } = spec.clip

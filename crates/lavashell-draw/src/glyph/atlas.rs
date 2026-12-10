@@ -16,6 +16,7 @@ enum_with_values! {
         R8,
         Rgba8,
         R16F,
+        Rgba16F,
     }
 
     pub const ALL;
@@ -156,6 +157,7 @@ impl AtlasFormat {
             GlyphMaskPixels::R8(_) => Self::R8,
             GlyphMaskPixels::Rgba8(_) => Self::Rgba8,
             GlyphMaskPixels::R16F(_) => Self::R16F,
+            GlyphMaskPixels::Rgba16F(_) => Self::Rgba16F,
         }
     }
 
@@ -164,6 +166,7 @@ impl AtlasFormat {
             Self::R8 => 1,
             Self::Rgba8 => 4,
             Self::R16F => 2,
+            Self::Rgba16F => 8,
         }
     }
 }

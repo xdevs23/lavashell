@@ -19,6 +19,7 @@ pub enum Shading<Sampling> {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ImageTexture<Sampling> {
     Uploaded(ImageKey),
+    Atlas(AtlasPage),
     External {
         image: ExternalImageId,
         sampling: Sampling,

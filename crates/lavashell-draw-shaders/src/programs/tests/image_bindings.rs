@@ -44,6 +44,7 @@ fn a_parsed_program_binds_its_images_where_the_resource_table_places_them()
     for (variable, resource) in [
         ("layer_image", ShaderResource::Texture(TextureSlot::Layer)),
         ("mask_image", ShaderResource::Texture(TextureSlot::Mask)),
+        ("linear_sampler", ShaderResource::LinearSampler),
         ("external_image", ShaderResource::ExternalImage),
         ("external_sampler", ShaderResource::ExternalSampler),
     ] {

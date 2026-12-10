@@ -90,7 +90,7 @@ pub(crate) struct PassCounts {
 pub(crate) struct UniformGroups<'frame> {
     device: &'frame Arc<WebGpuDevice>,
     layouts: &'frame BindGroupLayouts,
-    blur_sampler: &'frame Sampler,
+    linear_sampler: &'frame Sampler,
     constants: &'frame FrameConstants,
     words: &'frame Buffer,
     frame: Option<&'frame BindGroup>,
@@ -189,7 +189,7 @@ impl<'frame> UniformGroups<'frame> {
     pub(crate) fn new(
         device: &'frame Arc<WebGpuDevice>,
         layouts: &'frame BindGroupLayouts,
-        blur_sampler: &'frame Sampler,
+        linear_sampler: &'frame Sampler,
         constants: &'frame FrameConstants,
         words: &'frame Buffer,
         frame: Option<&'frame BindGroup>,
@@ -197,7 +197,7 @@ impl<'frame> UniformGroups<'frame> {
         Self {
             device,
             layouts,
-            blur_sampler,
+            linear_sampler,
             constants,
             words,
             frame,
@@ -222,7 +222,7 @@ impl<'frame> UniformGroups<'frame> {
             SourcedGroup::Blur => (
                 &self.layouts.blur,
                 Some(self.words),
-                Some(self.blur_sampler),
+                Some(self.linear_sampler),
             ),
             SourcedGroup::SingleSource => (&self.layouts.single_source, None, None),
         };

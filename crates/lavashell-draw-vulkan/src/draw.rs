@@ -14,7 +14,7 @@ use crate::resources::GrowingBuffer;
 use crate::sampled_state::SAMPLED;
 use crate::shader_routing::ShaderRouting;
 use crate::staged_uploads::{SpaceWrites, StagedUploads};
-use crate::steps::{FrameData, Step};
+use crate::steps::{FrameData, ImageTexture, Step};
 use crate::surface_state::{ResidentTarget, SurfaceImages};
 use crate::uploaded_images::{FrameImages, UploadedImages};
 use lavashell_draw::{
@@ -265,7 +265,13 @@ impl DrawResources {
             (self.frame.mask_uploads.iter()).map(|upload| AtlasPage::of(&upload.slot));
         let read_pages = (self.frame.steps.iter())
             .flat_map(Step::runs)
-            .filter_map(|run| run.mask);
+            .flat_map(|run| {
+                let ramp = match &run.image {
+                    Some(ImageTexture::Atlas(page)) => Some(*page),
+                    Some(ImageTexture::Uploaded(_) | ImageTexture::External { .. }) | None => None,
+                };
+                run.mask.into_iter().chain(ramp)
+            });
         (surface.images.glyphs()).track_pages(&mut recording, uploaded_pages.chain(read_pages))?;
         images.track(&mut recording)?;
         for bound in externals.values() {

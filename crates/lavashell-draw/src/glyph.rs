@@ -14,12 +14,14 @@ mod atlas;
 mod drawing;
 mod mask_keys;
 mod outline_mask;
+mod ramp_mask;
 
 pub use atlas::{
     AtlasFormat, AtlasPlacement, AtlasSlot, GlyphAtlas, GlyphAtlasFull, GlyphAtlasHost,
 };
 pub use drawing::GlyphDrawing;
 pub use mask_keys::{AtlasMaskKey, PathMaskKey, PathMaskSpec, ShadowMaskKey, ShadowMaskPlan};
+pub use ramp_mask::{RAMP_SAMPLES, RampMaskKey, RampMaskSpec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphFaceId(u64);
@@ -264,6 +266,7 @@ pub enum GlyphMaskPixels {
     R8(Vec<u8>),
     Rgba8(Vec<[u8; 4]>),
     R16F(Vec<u16>),
+    Rgba16F(Vec<[u16; 4]>),
 }
 
 impl GlyphMaskPixels {
@@ -272,6 +275,7 @@ impl GlyphMaskPixels {
             Self::R8(pixels) => pixels.len(),
             Self::Rgba8(pixels) => pixels.len(),
             Self::R16F(pixels) => pixels.len(),
+            Self::Rgba16F(pixels) => pixels.len(),
         }
     }
 }
@@ -341,6 +345,9 @@ impl GlyphMask {
             GlyphMaskPixels::R16F(levels) => levels
                 .get(index)
                 .map(|&bits| [half::f16::from_bits(bits).to_f64(); 4]),
+            GlyphMaskPixels::Rgba16F(texels) => texels
+                .get(index)
+                .map(|channels| channels.map(|bits| half::f16::from_bits(bits).to_f64())),
         }
     }
 }

@@ -58,6 +58,7 @@ pub(super) fn mask_staging() -> Result<MaskStaging, GpuDrawError> {
             AtlasFormat::R8 => NonZeroUsize::MIN,
             AtlasFormat::R16F => NonZeroUsize::MIN.saturating_add(1),
             AtlasFormat::Rgba8 => NonZeroUsize::MIN.saturating_add(3),
+            AtlasFormat::Rgba16F => NonZeroUsize::MIN.saturating_add(7),
         };
         Ok(TexelStaging {
             texel_bytes: texel_bytes.get(),

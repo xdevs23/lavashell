@@ -131,7 +131,7 @@ fn primitives_strictly_inside_a_rounded_clips_inscribed_band_drop_the_clip()
     })?;
     assert_eq!(
         packed.groups(),
-        [MenuGroup::Rects.group(), MenuGroup::RectGradients.group()]
+        [MenuGroup::Rects.group(), MenuGroup::Rects.group()]
     );
     assert_eq!(packed.clips, [[0; 4]; 3]);
     Ok(())
@@ -152,10 +152,7 @@ fn primitives_touching_a_rounded_clips_corner_keep_the_clip() -> Result<(), GpuD
     })?;
     assert_eq!(
         packed.groups(),
-        [
-            MenuGroup::Clipped.group(),
-            MenuGroup::ClippedGradients.group(),
-        ]
+        [MenuGroup::Clipped.group(), MenuGroup::Clipped.group()]
     );
     assert_eq!(packed.clips.len(), 2);
     assert!(
@@ -344,9 +341,12 @@ fn retained_leaf_children_enclosed_in_rounded_placement_clip_strip_clips_while_c
         });
         Ok(())
     })?;
-    assert!(enclosed_packed.groups().iter().all(|group| {
-        *group == MenuGroup::Rects.group() || *group == MenuGroup::RectGradients.group()
-    }));
+    assert!(
+        enclosed_packed
+            .groups()
+            .iter()
+            .all(|group| *group == MenuGroup::Rects.group())
+    );
     let enclosed_shapes: Vec<u32> = enclosed_packed
         .runs
         .iter()
@@ -373,11 +373,13 @@ fn retained_leaf_children_enclosed_in_rounded_placement_clip_strip_clips_while_c
         });
         Ok(())
     })?;
-    assert!(corner_packed.groups().contains(&MenuGroup::Clipped.group()));
-    assert!(
+    assert_eq!(
         corner_packed
             .groups()
-            .contains(&MenuGroup::ClippedGradients.group())
+            .iter()
+            .filter(|group| **group == MenuGroup::Clipped.group())
+            .count(),
+        3
     );
     assert!(corner_packed.groups().contains(&MenuGroup::Paths.group()));
     assert!(

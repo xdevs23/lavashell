@@ -48,6 +48,7 @@ impl<Sampling> OpPiece<Sampling> {
 pub(super) struct InstanceTemplate<Sampling> {
     pub(super) record: InstanceRecord,
     pub(super) image: Option<ImageTexture<Sampling>>,
+    pub(super) paint_needs: PieceNeeds,
     pub(super) needs: PieceNeeds,
 }
 
@@ -56,6 +57,7 @@ pub(super) struct PackedPaint<Sampling> {
     pub(super) color: [f32; 4],
     pub(super) from_local: AffineTransform,
     pub(super) image: Option<ImageTexture<Sampling>>,
+    pub(super) needs: PieceNeeds,
 }
 
 impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
@@ -306,7 +308,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 .collect());
         };
         let template = self.instance_template(op, clip)?;
-        let paint = paint_needs(op.paint());
+        let paint = template.paint_needs;
         let mut pieces = Vec::with_capacity(2);
         let interior_record = record_with_clip(template.record, interior_clip);
         if let Some(piece) = self.shape_piece(
@@ -377,16 +379,24 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 color: premultiplied(*color)?,
                 from_local: paint_from_local,
                 image: None,
+                needs: PieceNeeds::default(),
             },
             PrimitivePaint::Brushed(Paint {
                 brush: Brush::Gradient(spec),
                 ..
-            }) => PackedPaint {
-                paint: [BrushKind::Gradient.code(), self.gradient(spec)?, 0, 0],
-                color: [0.0; 4],
-                from_local: paint_from_local,
-                image: None,
-            },
+            }) => {
+                if let Some(ramp) = self.try_ramp_paint(spec, paint_from_local)? {
+                    ramp
+                } else {
+                    PackedPaint {
+                        paint: [BrushKind::Gradient.code(), self.gradient(spec)?, 0, 0],
+                        color: [0.0; 4],
+                        from_local: paint_from_local,
+                        image: None,
+                        needs: PieceNeeds::feature(ShaderFeature::Gradient),
+                    }
+                }
+            }
             PrimitivePaint::Image(brush) => self.image(brush, paint_from_local)?,
             PrimitivePaint::Program(call) => PackedPaint {
                 paint: [
@@ -398,6 +408,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 color: [0.0; 4],
                 from_local: paint_from_local,
                 image: None,
+                needs: PieceNeeds::default(),
             },
         })
     }
@@ -421,11 +432,11 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             paint_y: narrow_to_f32([m1, m3, m5, 0.0])?,
             placement: self.placement(op.placement())?,
         };
-        let painted = paint_needs(op.paint());
         Ok(InstanceTemplate {
             record,
             image: packed.image,
-            needs: clip.needs.and(painted),
+            paint_needs: packed.needs,
+            needs: clip.needs.and(packed.needs),
         })
     }
 
@@ -445,18 +456,6 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             })
             .collect::<Result<Vec<_>, GpuDrawError>>()?;
         self.pack_instances(records)
-    }
-}
-
-pub(super) fn paint_needs(paint: &PrimitivePaint) -> PieceNeeds {
-    match paint {
-        PrimitivePaint::Brushed(Paint {
-            brush: Brush::Gradient(_),
-            ..
-        }) => PieceNeeds::feature(ShaderFeature::Gradient),
-        PrimitivePaint::Brushed(_) | PrimitivePaint::Image(_) | PrimitivePaint::Program(_) => {
-            PieceNeeds::default()
-        }
     }
 }
 

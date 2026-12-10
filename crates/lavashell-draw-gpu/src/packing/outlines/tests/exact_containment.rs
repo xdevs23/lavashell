@@ -104,7 +104,7 @@ fn identical_and_concentric_rounded_rects_and_bands_strip_local_and_placement_cl
     })?;
     assert_eq!(
         local_packed.groups(),
-        [MenuGroup::Rects.group(), MenuGroup::RectGradients.group()]
+        [MenuGroup::Rects.group(), MenuGroup::Rects.group()]
     );
     let local_shapes: Vec<u32> = local_packed
         .runs
@@ -129,7 +129,7 @@ fn identical_and_concentric_rounded_rects_and_bands_strip_local_and_placement_cl
     })?;
     assert_eq!(
         placed_packed.groups(),
-        [MenuGroup::Rects.group(), MenuGroup::RectGradients.group()]
+        [MenuGroup::Rects.group(), MenuGroup::Rects.group()]
     );
     let placed_shapes: Vec<u32> = placed_packed
         .runs

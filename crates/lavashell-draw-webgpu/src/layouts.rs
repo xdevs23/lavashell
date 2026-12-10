@@ -25,7 +25,7 @@ struct PipelineLayouts {
 
 pub(crate) struct Layouts {
     pub(crate) groups: BindGroupLayouts,
-    pub(crate) blur_sampler: Sampler,
+    pub(crate) linear_sampler: Sampler,
     pipelines: PipelineLayouts,
 }
 
@@ -70,8 +70,17 @@ impl BindGroupLayouts {
             )
         };
         let source = entry(ShaderResource::SourceImage, fragment, UNFILTERED_TEXTURE);
+        let slot_layout = |slot| match slot {
+            TextureSlot::Layer | TextureSlot::Destination => UNFILTERED_TEXTURE,
+            TextureSlot::Mask | TextureSlot::Image => FILTERED_TEXTURE,
+        };
         let textures: Vec<_> = (TextureSlot::ALL.into_iter())
-            .map(|slot| entry(ShaderResource::Texture(slot), fragment, UNFILTERED_TEXTURE))
+            .map(|slot| entry(ShaderResource::Texture(slot), fragment, slot_layout(slot)))
+            .chain([entry(
+                ShaderResource::LinearSampler,
+                fragment,
+                FILTERING_SAMPLER,
+            )])
             .collect();
         let layout = |entries: &[BindGroupLayoutEntry]| {
             BindGroupLayout::new(device, entries)
@@ -135,7 +144,7 @@ impl Layouts {
                 )],
             )?,
         };
-        let blur_sampler = Sampler::new(
+        let linear_sampler = Sampler::new(
             device,
             SamplerDescription {
                 filter: Filter::Linear,
@@ -144,7 +153,7 @@ impl Layouts {
         );
         Ok(Self {
             groups,
-            blur_sampler,
+            linear_sampler,
             pipelines,
         })
     }

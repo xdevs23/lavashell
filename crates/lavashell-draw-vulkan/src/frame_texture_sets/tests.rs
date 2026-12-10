@@ -6,7 +6,7 @@ use crate::pipelines::{SetLayouts, WORKING_FORMAT};
 use crate::resources::SetPool;
 use crate::test_device::{DeviceTestFailure, open_test_device};
 use ash::vk;
-use lavashell_vulkan::{DescriptorSet, Device, Image, ImageDescription, ImageView};
+use lavashell_vulkan::{DescriptorSet, Device, Image, ImageDescription, ImageView, Sampler};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -33,7 +33,12 @@ fn reserving(device: &Arc<Device>, sets: usize) -> Result<FrameTextureSets, Devi
         external: HashMap::new(),
     };
     let blank = BlankTexture::new(device)?;
-    Ok(FrameTextureSets::new(Arc::clone(blank.view()), reserved))
+    let linear_sampler = Sampler::linear_clamp(device).map_err(lavashell_vulkan::Error::from)?;
+    Ok(FrameTextureSets::new(
+        Arc::clone(blank.view()),
+        linear_sampler,
+        reserved,
+    ))
 }
 
 const fn mask_of(view: &Arc<ImageView>) -> TextureViews<&Arc<ImageView>> {
