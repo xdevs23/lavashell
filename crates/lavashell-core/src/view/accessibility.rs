@@ -10,7 +10,7 @@ use super::moving::Moving;
 use super::output::GroupId;
 use super::paint::graft::grafted_namespace;
 use super::{GraftNode, HitClip, View};
-use crate::accessibility::{AccessibilityTree, Semantics};
+use crate::accessibility::{AccessibilityTree, Relations, Semantics};
 use crate::geometry::{Rect, Scale};
 use crate::reactive::{Phase, Scope};
 use crate::scene::Transform;
@@ -136,6 +136,22 @@ impl SemanticGeometry {
         }
     }
 
+    pub fn clip_in_group(mut self, clip: Rect) -> Self {
+        self.visible_in_group = self
+            .visible_in_group
+            .and_then(|visible| visible.intersection(clip));
+        if self.visible_in_group.is_none() {
+            self.outer_clips = None;
+        }
+        self
+    }
+
+    pub fn clipped_out(mut self) -> Self {
+        self.visible_in_group = None;
+        self.outer_clips = None;
+        self
+    }
+
     pub fn shown_bounds(&self, moving: &Moving) -> Rect {
         moving.shown(self.group, self.bounds)
     }
@@ -229,17 +245,16 @@ impl View {
             return;
         }
         let scope = self.accessibility.scope.clone();
-        self.accessibility.metadata = scope.track(Phase::Paint, || {
-            self.nodes
-                .iter()
-                .map(|node| {
-                    let mut semantics = node.semantics.clone();
-                    if let Some(provider) = &node.semantics_provider {
-                        provider(&mut semantics);
-                    }
-                    (node.id, semantics)
-                })
-                .collect()
+        self.accessibility.metadata.clear();
+        let nodes = &self.nodes;
+        let metadata = &mut self.accessibility.metadata;
+        scope.track(Phase::Paint, || {
+            metadata.extend(nodes.iter().filter_map(|node| {
+                let provider = node.semantics_provider.as_ref()?;
+                let mut semantics = node.semantics.clone();
+                provider(&mut semantics);
+                Some((node.id, semantics))
+            }));
         });
     }
 
@@ -266,22 +281,30 @@ impl View {
                 root.children = child.into_iter().collect();
             }
         }
-        let ids = nodes.keys().copied().collect::<BTreeSet<_>>();
-        for node in nodes.values_mut() {
-            node.children.retain(|id| ids.contains(id));
-            let relations = &mut node.relations;
-            relations.labelled_by.retain(|id| ids.contains(id));
-            relations.described_by.retain(|id| ids.contains(id));
-            relations.controls.retain(|id| ids.contains(id));
-            relations.error_message.retain(|id| ids.contains(id));
-            relations.member_of = relations.member_of.filter(|id| ids.contains(id));
+        let empty_relations = Relations::default();
+        let needs_pruning = self.routing.modal_root.is_some()
+            || nodes.values().any(|node| node.relations != empty_relations);
+        if needs_pruning {
+            let ids: Vec<NodeId> = nodes.keys().copied().collect();
+            let kept = |id: &NodeId| ids.binary_search(id).is_ok();
+            for node in nodes.values_mut() {
+                node.children.retain(kept);
+                let relations = &mut node.relations;
+                relations.labelled_by.retain(kept);
+                relations.described_by.retain(kept);
+                relations.controls.retain(kept);
+                relations.error_message.retain(kept);
+                relations.member_of = relations.member_of.filter(kept);
+            }
         }
         let grafts: BTreeMap<NodeId, GraftNode> = self
             .nodes
             .iter()
-            .filter(|node| ids.contains(&node.id))
             .filter_map(|node| {
                 let namespace = grafted_namespace(node)?;
+                if !nodes.contains_key(&node.id) {
+                    return None;
+                }
                 let (scale_x, scale_y) = self
                     .accessibility
                     .geometry
@@ -297,7 +320,11 @@ impl View {
                 ))
             })
             .collect();
-        let focus = self.routing.focus.node().filter(|id| ids.contains(id));
+        let focus = self
+            .routing
+            .focus
+            .node()
+            .filter(|id| nodes.contains_key(id));
         if self.accessibility.tree.nodes != nodes
             || self.accessibility.tree.focus != focus
             || self.accessibility.grafts != grafts

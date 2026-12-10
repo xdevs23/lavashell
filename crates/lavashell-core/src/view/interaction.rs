@@ -151,20 +151,36 @@ impl View {
     }
 
     pub(super) fn still_interaction_reach(&self, index: usize, channel_step: f64) -> Option<Dp> {
+        self.with_still_interaction(index, |look| match look {
+            Some(look) => (look.scale == ScaleFactor::ONE).then(|| look.reach(channel_step)),
+            None => Some(Dp::ZERO),
+        })
+        .flatten()
+    }
+
+    pub(super) fn interaction_is_still(&self, index: usize) -> bool {
+        self.with_still_interaction(index, |_| ()).is_some()
+    }
+
+    fn with_still_interaction<R>(
+        &self,
+        index: usize,
+        on_still: impl FnOnce(Option<&AnimatedAppearance>) -> R,
+    ) -> Option<R> {
         let node = &self.nodes[index];
         let state = self.interaction_state_at(index, &self.painting.hovered_within);
         if (node.interaction_observer.as_ref()).is_some_and(|observer| observer.peek() != state) {
             return None;
         }
         let Some(styles) = self.interaction_styles(index) else {
-            return Some(Dp::ZERO);
+            return Some(on_still(None));
         };
         let look = styles.appearance(state);
         let animated = self.painting.interaction_visuals.get(&node.id);
         let changing = animated.is_some_and(|animated| {
             animated.animation.is_running() || animated.animation.target() != look
         });
-        (!changing && look.scale == ScaleFactor::ONE).then(|| look.reach(channel_step))
+        (!changing).then(|| on_still(Some(&look)))
     }
 
     fn styled_appearance(

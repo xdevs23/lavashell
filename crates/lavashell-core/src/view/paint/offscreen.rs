@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::Surfaces;
 use super::culling::Culling;
 use super::scale;
 use crate::effects::blur_reach;
@@ -9,7 +10,7 @@ use crate::scene::Transform;
 use crate::scroll::ScrollState;
 use crate::ui::{FieldContent, Identity, ModifierElement, NodeKind};
 use crate::units::Dp;
-use crate::view::layout::shown_children;
+use crate::view::layout::{Layout, shown_children};
 use crate::view::{HitClip, View, accessibility};
 use lavashell_enum_values::FlagSet;
 
@@ -19,11 +20,73 @@ struct Placed {
     index: usize,
     rect: Rect,
     content: Rect,
+    clip: SubtreeClip,
+}
+
+#[derive(Clone, Copy)]
+enum SubtreeClip {
+    Unclipped,
+    Clipped(Option<Rect>),
+}
+
+impl SubtreeClip {
+    fn intersect(self, rect: Rect) -> Self {
+        match self {
+            Self::Unclipped => Self::Clipped(Some(rect)),
+            Self::Clipped(current) => {
+                Self::Clipped(current.and_then(|current| current.intersection(rect)))
+            }
+        }
+    }
+
+    fn intersect_clip(self, clip: Option<Rect>) -> Self {
+        match clip {
+            Some(rect) => self.intersect(rect),
+            None => Self::Clipped(None),
+        }
+    }
+
+    fn is_clipped(self) -> bool {
+        matches!(self, Self::Clipped(_))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct NodeClips {
+    first_step: usize,
+    clipped: Option<Rect>,
+}
+
+enum ClipScan {
+    Unclipped,
+    Clipped(NodeClips),
+    MissingLayout,
 }
 
 enum Reach {
     Paints,
     Spans(Rect),
+}
+
+struct NodeGeometry {
+    index: usize,
+    at: Point,
+    rect: Rect,
+    laid_out: Rect,
+    content: Rect,
+    inner: Point,
+    node_clip: SubtreeClip,
+}
+
+impl NodeGeometry {
+    fn placed(&self) -> Placed {
+        Placed {
+            index: self.index,
+            rect: self.rect,
+            content: self.content,
+            clip: self.node_clip,
+        }
+    }
 }
 
 impl View {
@@ -38,7 +101,7 @@ impl View {
             return None;
         }
         let mut placed = Vec::new();
-        match self.reach(index, pos, origin, &mut placed) {
+        match self.reach(index, pos, origin, SubtreeClip::Unclipped, &mut placed) {
             Reach::Spans(extent) if culling.culls(extent) => Some(Offscreen(placed)),
             Reach::Spans(_) | Reach::Paints => None,
         }
@@ -54,6 +117,7 @@ impl View {
             index,
             rect,
             content,
+            clip,
         } in offscreen.0
         {
             let bounds = transform.rect(rect);
@@ -64,7 +128,7 @@ impl View {
                 .routing
                 .moving
                 .defers_clips(group, self.accessibility.text_geometry);
-            let geometry = accessibility::SemanticGeometry::new(
+            let mut geometry = accessibility::SemanticGeometry::new(
                 bounds,
                 transform.rect(content),
                 transform.scale,
@@ -72,9 +136,15 @@ impl View {
                 group,
                 defer_clips,
             );
+            match clip {
+                SubtreeClip::Unclipped => {}
+                SubtreeClip::Clipped(Some(clip)) => {
+                    geometry = geometry.clip_in_group(transform.rect(clip));
+                }
+                SubtreeClip::Clipped(None) => geometry = geometry.clipped_out(),
+            }
             let node = &self.nodes[index];
-            let _geometry_of_the_previous_frame =
-                self.accessibility.geometry.insert(node.id, geometry);
+            self.accessibility.geometry.extend([(node.id, geometry)]);
             if let Some(component) = &node.component
                 && component.scope.dirty().contains(Phase::Paint)
             {
@@ -85,7 +155,14 @@ impl View {
         self.painting.culled = true;
     }
 
-    fn reach(&self, index: usize, pos: Point, origin: Point, placed: &mut Vec<Placed>) -> Reach {
+    fn reach(
+        &self,
+        index: usize,
+        pos: Point,
+        origin: Point,
+        ancestor_clip: SubtreeClip,
+        placed: &mut Vec<Placed>,
+    ) -> Reach {
         let (Some(moved), Some(shift)) = (self.resting_offset(index), self.resting_shift(index))
         else {
             return Reach::Paints;
@@ -99,38 +176,151 @@ impl View {
             layout.size.height,
         );
         let laid_out = rect.translated(Point::new(-origin.x, -origin.y));
-        let Some(overflow) = self
-            .overflow(index)
-            .filter(|_| !self.paints_anyway(index, laid_out))
-        else {
+        if self.must_paint_for_side_effects(index, laid_out) {
             return Reach::Paints;
-        };
+        }
         let start = at.offset(layout.content_start().x, layout.content_start().y);
         let content = Rect::from_size(layout.innermost_layer()).translated(start);
-        placed.push(Placed {
+        let rotated = self.is_rotated(index);
+        let own_clips = match self.unrotated_clips(index, pos) {
+            ClipScan::MissingLayout => return Reach::Paints,
+            ClipScan::Unclipped => None,
+            ClipScan::Clipped(clips) => Some(clips),
+        };
+        let scroll_clip = (!rotated && self.scroll_state(index).is_some()).then_some(content);
+        let mut node_clip = ancestor_clip;
+        if let Some(clips) = own_clips {
+            node_clip = node_clip.intersect_clip(clips.clipped);
+        }
+        if let Some(clip) = scroll_clip {
+            node_clip = node_clip.intersect(clip);
+        }
+        let geometry = NodeGeometry {
             index,
+            at,
             rect,
+            laid_out,
             content,
-        });
-        let inner = start.offset(shift.x, shift.y);
-        let mut extent = rect.outset(overflow);
-        for (position, child) in shown_children(&self.nodes, &self.layout, index) {
+            inner: start.offset(shift.x, shift.y),
+            node_clip,
+        };
+        if ancestor_clip.is_clipped() {
+            return self.reach_inside_clip(&geometry, placed);
+        }
+        self.reach_unclipped(&geometry, rotated, own_clips, scroll_clip, placed)
+    }
+
+    fn reach_inside_clip(&self, geometry: &NodeGeometry, placed: &mut Vec<Placed>) -> Reach {
+        if !self.interaction_is_still(geometry.index) {
+            return Reach::Paints;
+        }
+        placed.push(geometry.placed());
+        if self.place_clipped_children(geometry.index, geometry.inner, geometry.node_clip, placed) {
+            Reach::Spans(geometry.rect)
+        } else {
+            Reach::Paints
+        }
+    }
+
+    fn reach_unclipped(
+        &self,
+        geometry: &NodeGeometry,
+        rotated: bool,
+        own_clips: Option<NodeClips>,
+        scroll_clip: Option<Rect>,
+        placed: &mut Vec<Placed>,
+    ) -> Reach {
+        let index = geometry.index;
+        if scale::about(geometry.laid_out, self.nodes[index].visual_scale.get()).is_some() {
+            return Reach::Paints;
+        }
+        let step = finest_step();
+        let Some(interaction) = self.still_interaction_reach(index, step) else {
+            return Reach::Paints;
+        };
+
+        if let Some(clips) = own_clips {
+            let before = &self.nodes[index].modifier[..clips.first_step];
+            let overflow = modifier_overflow(before, interaction, step);
+            let content_overflow = content_overflow(before, step);
+            placed.push(geometry.placed());
+            if !self.place_clipped_children(index, geometry.inner, geometry.node_clip, placed) {
+                return Reach::Paints;
+            }
+            let base = geometry.rect.outset(overflow);
+            let extent = match clips.clipped {
+                Some(clip) if clip.width > Dp::ZERO && clip.height > Dp::ZERO => base.union(clip),
+                _ => base,
+            };
+            return Reach::Spans(extent.outset(content_overflow));
+        }
+
+        if matches!(self.nodes[index].kind, NodeKind::Canvas { .. }) {
+            return Reach::Paints;
+        }
+        let modifiers = &self.nodes[index].modifier;
+        let overflow = modifier_overflow(modifiers, interaction, step);
+        let content_overflow = content_overflow(modifiers, step);
+        let mut children = shown_children(&self.nodes, &self.layout, index).peekable();
+        if rotated {
+            if children.peek().is_some() || self.has_non_zero_animated_offset(index) {
+                return Reach::Paints;
+            }
+            let base = geometry.rect.outset(overflow + content_overflow);
+            let Some(extent) = self.rotated_extent(index, geometry.at, base) else {
+                return Reach::Paints;
+            };
+            placed.push(geometry.placed());
+            return Reach::Spans(extent);
+        }
+
+        placed.push(geometry.placed());
+        if scroll_clip.is_some() {
+            return if self.place_clipped_children(index, geometry.inner, geometry.node_clip, placed)
+            {
+                Reach::Spans(geometry.rect.outset(overflow).outset(content_overflow))
+            } else {
+                Reach::Paints
+            };
+        }
+        let layout = &self.layout[index];
+        let mut extent = geometry.rect.outset(overflow);
+        for (position, child) in children {
             let offset = layout.children[position];
-            let child_pos = inner.offset(offset.x, offset.y);
-            match self.reach(child, child_pos, inner, placed) {
+            let child_pos = geometry.inner.offset(offset.x, offset.y);
+            match self.reach(child, child_pos, geometry.inner, geometry.node_clip, placed) {
                 Reach::Paints => return Reach::Paints,
                 Reach::Spans(child_extent) => extent = extent.union(child_extent),
             }
         }
-        Reach::Spans(extent.outset(self.content_overflow(index)))
+        Reach::Spans(extent.outset(content_overflow))
     }
 
-    fn paints_anyway(&self, index: usize, laid_out: Rect) -> bool {
+    fn place_clipped_children(
+        &self,
+        index: usize,
+        inner: Point,
+        clip: SubtreeClip,
+        placed: &mut Vec<Placed>,
+    ) -> bool {
+        let layout = &self.layout[index];
+        for (position, child) in shown_children(&self.nodes, &self.layout, index) {
+            let offset = layout.children[position];
+            let child_pos = inner.offset(offset.x, offset.y);
+            if matches!(
+                self.reach(child, child_pos, inner, clip, placed),
+                Reach::Paints
+            ) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn must_paint_for_side_effects(&self, index: usize, laid_out: Rect) -> bool {
         let node = &self.nodes[index];
         matches!(node.identity, Identity::Shared { .. })
             || node.modal
-            || scale::about(laid_out, node.visual_scale.get()).is_some()
-            || self.is_rotated(index)
             || self.crossings.crossed(index).is_some()
             || self.routing.focus.node() == Some(node.id)
             || !self.rests_at(index, laid_out)
@@ -139,13 +329,57 @@ impl View {
     }
 
     fn is_rotated(&self, index: usize) -> bool {
-        (self.nodes[index].modifier.iter()).any(|element| match element {
-            ModifierElement::Rotation(angle) => !angle.get().is_full_turn(),
-            ModifierElement::AnimatedRotation(angle) => {
-                angle.is_running() || !angle.peek().is_full_turn()
-            }
-            _ => false,
+        (self.nodes[index].modifier.iter()).any(is_active_rotation)
+    }
+
+    fn has_non_zero_animated_offset(&self, index: usize) -> bool {
+        self.nodes[index].modifier.iter().any(|element| {
+            matches!(
+                element,
+                ModifierElement::AnimatedOffset(animation) if animation.peek() != Point::default()
+            )
         })
+    }
+
+    fn unrotated_clips(&self, index: usize, pos: Point) -> ClipScan {
+        let layout = &self.layout[index];
+        let mut moved = Point::default();
+        let mut found: Option<NodeClips> = None;
+        for (step, element) in self.nodes[index].modifier.iter().enumerate() {
+            match element {
+                ModifierElement::AnimatedOffset(animation) => {
+                    let offset = animation.peek();
+                    moved = moved.offset(offset.x, offset.y);
+                }
+                element if is_active_rotation(element) => break,
+                ModifierElement::Clip(_) | ModifierElement::ClipRect(..) => {
+                    let Some(rect) =
+                        clip_rect_at(element, layout, step, pos.offset(moved.x, moved.y))
+                    else {
+                        return ClipScan::MissingLayout;
+                    };
+                    found = Some(intersect_node_clip(found, step, rect));
+                }
+                _ => {}
+            }
+        }
+        found.map_or(ClipScan::Unclipped, ClipScan::Clipped)
+    }
+
+    fn rotated_extent(&self, index: usize, at: Point, base: Rect) -> Option<Rect> {
+        let layout = &self.layout[index];
+        self.nodes[index]
+            .modifier
+            .iter()
+            .enumerate()
+            .rev()
+            .try_fold(base, |extent, (step, element)| {
+                if is_active_rotation(element) {
+                    Some(rotated_bounds(extent, layer_center(layout, step, at)?))
+                } else {
+                    Some(extent)
+                }
+            })
     }
 
     fn resting_offset(&self, index: usize) -> Option<Point> {
@@ -170,41 +404,6 @@ impl View {
         })
     }
 
-    fn overflow(&self, index: usize) -> Option<Dp> {
-        let node = &self.nodes[index];
-        let step = finest_step();
-        if matches!(node.kind, NodeKind::Canvas { .. }) {
-            return None;
-        }
-        let interaction = self.still_interaction_reach(index, step)?;
-        let modifiers = node.modifier.iter().map(|element| match element {
-            ModifierElement::Shadow { shadow, .. } if !shadow.inset => shadow.reach(step),
-            ModifierElement::Outline { stroke, offset, .. } => *offset + stroke.reach(),
-            ModifierElement::Border { stroke, .. } => stroke.reach(),
-            ModifierElement::Material(shaped) => shaped.material.reach(step),
-            _ => Dp::ZERO,
-        });
-        Some(modifiers.fold(interaction, Dp::max))
-    }
-
-    fn content_overflow(&self, index: usize) -> Dp {
-        let step = finest_step();
-        (self.nodes[index].modifier.iter())
-            .map(|element| match element {
-                ModifierElement::Effect { blur, filter } => {
-                    let filtered = filter
-                        .as_ref()
-                        .map_or(Dp::ZERO, |filter| filter.outset.get());
-                    blur.get() * blur_reach(step) + filtered
-                }
-                ModifierElement::MaterialGroup { material, spacing } => {
-                    spacing.get() + material.reach(step)
-                }
-                _ => Dp::ZERO,
-            })
-            .fold(Dp::ZERO, |total, reach| total + reach)
-    }
-
     fn shaped_text_is_stale(&self, index: usize) -> bool {
         let node = &self.nodes[index];
         let value = match &node.kind {
@@ -221,4 +420,105 @@ impl View {
         };
         (self.editing.positions.get(&node.id)).is_none_or(|shaped| shaped.value != *value)
     }
+}
+
+fn clip_rect_at(
+    element: &ModifierElement,
+    layout: &Layout,
+    step: usize,
+    base: Point,
+) -> Option<Rect> {
+    let start = *layout.starts.get(step)?;
+    let size = *layout.layers.get(step)?;
+    let layer_pos = base.offset(start.x, start.y);
+    let laid_out = Rect::new(layer_pos.x, layer_pos.y, size.width, size.height);
+    match element {
+        ModifierElement::Clip(_) => Some(laid_out),
+        ModifierElement::ClipRect(bounds, _) => {
+            let placed = Rect::new(
+                layer_pos.x + bounds.x,
+                layer_pos.y + bounds.y,
+                bounds.width.max(Dp::ZERO),
+                bounds.height.max(Dp::ZERO),
+            );
+            Some(Surfaces::STILL.placed(placed, laid_out))
+        }
+        _ => None,
+    }
+}
+
+fn intersect_node_clip(existing: Option<NodeClips>, step: usize, rect: Rect) -> NodeClips {
+    match existing {
+        None => NodeClips {
+            first_step: step,
+            clipped: Some(rect),
+        },
+        Some(clips) => NodeClips {
+            clipped: clips.clipped.and_then(|current| current.intersection(rect)),
+            ..clips
+        },
+    }
+}
+
+fn modifier_overflow(modifiers: &[ModifierElement], interaction: Dp, step: f64) -> Dp {
+    modifiers
+        .iter()
+        .map(|element| match element {
+            ModifierElement::Shadow { shadow, .. } if !shadow.inset => shadow.reach(step),
+            ModifierElement::Outline { stroke, offset, .. } => *offset + stroke.reach(),
+            ModifierElement::Border { stroke, .. } => stroke.reach(),
+            ModifierElement::Material(shaped) => shaped.material.reach(step),
+            _ => Dp::ZERO,
+        })
+        .fold(interaction, Dp::max)
+}
+
+fn content_overflow(modifiers: &[ModifierElement], step: f64) -> Dp {
+    modifiers
+        .iter()
+        .map(|element| match element {
+            ModifierElement::Effect { blur, filter } => {
+                let filtered = filter
+                    .as_ref()
+                    .map_or(Dp::ZERO, |filter| filter.outset.get());
+                blur.get() * blur_reach(step) + filtered
+            }
+            ModifierElement::MaterialGroup { material, spacing } => {
+                spacing.get() + material.reach(step)
+            }
+            _ => Dp::ZERO,
+        })
+        .fold(Dp::ZERO, |total, reach| total + reach)
+}
+
+fn is_active_rotation(element: &ModifierElement) -> bool {
+    match element {
+        ModifierElement::Rotation(angle) => !angle.get().is_full_turn(),
+        ModifierElement::AnimatedRotation(angle) => {
+            angle.is_running() || !angle.peek().is_full_turn()
+        }
+        _ => false,
+    }
+}
+
+fn layer_center(layout: &Layout, step: usize, at: Point) -> Option<Point> {
+    let start = *layout.starts.get(step)?;
+    let size = *layout.layers.get(step)?;
+    Some(Rect::new(at.x + start.x, at.y + start.y, size.width, size.height).center())
+}
+
+fn rotated_bounds(extent: Rect, pivot: Point) -> Rect {
+    let dx = (pivot.x - extent.x)
+        .abs()
+        .max((extent.x + extent.width - pivot.x).abs());
+    let dy = (pivot.y - extent.y)
+        .abs()
+        .max((extent.y + extent.height - pivot.y).abs());
+    let radius = Dp::new(dx.get().hypot(dy.get()));
+    Rect::new(
+        pivot.x - radius,
+        pivot.y - radius,
+        radius * 2.0,
+        radius * 2.0,
+    )
 }

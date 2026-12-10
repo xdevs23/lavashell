@@ -193,6 +193,10 @@ mod arrivals;
 
 #[path = "tests/bound_scroll.rs"]
 mod bound_scroll;
+#[path = "tests/clipped_culling.rs"]
+mod clipped_culling;
+#[path = "tests/clipped_culling_edges.rs"]
+mod clipped_culling_edges;
 #[path = "tests/content_sizes.rs"]
 mod content_sizes;
 #[path = "tests/crossings.rs"]

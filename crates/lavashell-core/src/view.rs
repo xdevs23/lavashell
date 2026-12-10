@@ -498,7 +498,12 @@ impl View {
         !self.needs_compose() && self.followers.needs_frame()
     }
 
-    pub(super) fn needs_full_frame(&self) -> bool {
+    #[must_use]
+    pub fn needs_immediate_visual_frame(&self) -> bool {
+        self.has_unframed_changes() || self.followers.has_pending_changes()
+    }
+
+    fn has_unframed_changes(&self) -> bool {
         self.nodes.is_empty()
             || self.redraw
             || self.relayout
@@ -506,13 +511,15 @@ impl View {
             || self.scope.is_dirty()
             || self.nodes.iter().any(Node::component_is_dirty)
             || self.failures.layout_retries.iter().any(LayoutRetry::is_due)
-            || self.motion.moves_read_values()
             || self.motion.timer_due()
-            || self.motion.rest_due()
             || !self.editing.sender.is_empty()
             || self.focus_requests.is_pending()
             || self.transitions.exits_ended()
             || self.moving_scroll_holds_shared()
+    }
+
+    pub(super) fn needs_full_frame(&self) -> bool {
+        self.has_unframed_changes() || self.motion.moves_read_values() || self.motion.rest_due()
     }
 
     fn moving_scroll_holds_shared(&self) -> bool {

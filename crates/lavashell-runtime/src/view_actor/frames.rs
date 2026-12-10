@@ -405,7 +405,7 @@ impl<P: RenderedPlatform> ViewActor<P> {
             &mut frame,
         )?;
         actions.run(id, view);
-        if view.needs_visual_frame() {
+        if view.needs_immediate_visual_frame() {
             change = ViewChange::Changed;
             send_frame(
                 view,

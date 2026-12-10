@@ -206,6 +206,10 @@ impl ScrollFollowers {
         self.unsettled || self.scope.is_dirty()
     }
 
+    pub fn has_pending_changes(&self) -> bool {
+        self.scope.is_dirty() || self.shows_culled_children()
+    }
+
     pub fn slots(&self) -> &BTreeMap<GroupId, Slot<Affine>> {
         &self.slots
     }

@@ -711,3 +711,104 @@ fn the_runtime_does_not_request_a_frame_demand_for_a_surface_it_closes() -> Test
     assert!(idle_demanded(&mut views)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn a_running_animation_paints_once_per_frame_while_state_mutating_actions_reframe_immediately()
+-> TestResult {
+    let label = State::new(0_u32);
+    let shown = label.clone();
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&observed);
+    let view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        let value = shown.get();
+        let current = match ui.animate_presence(
+            "progress",
+            1.0_f64,
+            0.0,
+            Tween::new(Duration::from_millis(500)),
+        ) {
+            Ok(animation) => animation.get(),
+            Err(error) => {
+                ui.fail(error);
+                0.0
+            }
+        };
+        seen.borrow_mut().push(value);
+        ui.spacer(
+            Dp::new(10.0 + current * 40.0),
+            Dp::new(20.0),
+            Modifier::new(),
+        );
+    });
+    let setup = runtime_setup(vec![SurfaceSetup::Window(
+        Window::new("window", "test.app").size(100.dp(), 100.dp()),
+        Box::new(view),
+    )]);
+    let mut views = composed(setup)?;
+    assert_eq!(wanted_view_state(&views)?, ViewState::Changed);
+
+    let paints_before = window_view(&views)?.stats().paints;
+    start_frame(&mut views, FrameKind::Compose, frame_at(2, 16))?;
+    assert_eq!(window_view(&views)?.stats().paints, paints_before + 1);
+    assert_eq!(wanted_view_state(&views)?, ViewState::Changed);
+
+    let paints_mid = window_view(&views)?.stats().paints;
+    start_frame(&mut views, FrameKind::Compose, frame_at(3, 32))?;
+    assert_eq!(window_view(&views)?.stats().paints, paints_mid + 1);
+
+    let surface = window_surface()?;
+    let update = label.clone();
+    views
+        .actor
+        .action_queue
+        .view_actions()
+        .dispatch(surface, move |_| {
+            update.set(42);
+        });
+    let paints_before_action = window_view(&views)?.stats().paints;
+    start_frame(&mut views, FrameKind::Compose, frame_at(4, 48))?;
+    assert_eq!(
+        window_view(&views)?.stats().paints,
+        paints_before_action + 2
+    );
+    assert_eq!(observed.borrow().last().copied(), Some(42));
+    Ok(())
+}
+
+#[test]
+fn a_scrolling_action_triggers_an_immediate_reframe() -> TestResult {
+    let scroll = ScrollState::new(Axis::Vertical);
+    let list = scroll.clone();
+    let view = View::new(lavashell_test_fixtures::facts(), move |ui| {
+        ui.scroll(
+            list.clone(),
+            Modifier::new().size(100.dp(), 100.dp()),
+            |ui| {
+                ui.spacer(100.dp(), 400.dp(), Modifier::new());
+                ui.spacer(100.dp(), 200.dp(), Modifier::new());
+            },
+        );
+    });
+    let setup = runtime_setup(vec![SurfaceSetup::Window(
+        Window::new("window", "test.app").size(100.dp(), 100.dp()),
+        Box::new(view),
+    )]);
+    let mut views = composed(setup)?;
+    assert_eq!(wanted_view_state(&views)?, ViewState::Unchanged);
+
+    let surface = window_surface()?;
+    let target = scroll.clone();
+    views
+        .actor
+        .action_queue
+        .view_actions()
+        .dispatch(surface, move |_| {
+            target.jump_to(400.dp());
+        });
+    let paints_before = window_view(&views)?.stats().paints;
+    start_frame(&mut views, FrameKind::Compose, frame_at(2, 16))?;
+    assert_eq!(scroll.offset(), 400.dp());
+    assert_eq!(window_view(&views)?.stats().paints, paints_before + 2);
+    assert_eq!(wanted_view_state(&views)?, ViewState::Unchanged);
+    Ok(())
+}
