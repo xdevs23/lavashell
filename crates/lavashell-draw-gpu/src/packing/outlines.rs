@@ -20,6 +20,7 @@ use lavashell_draw_shaders::shader_codes::{ShaderCode, ShapeKind};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PackedOutline {
     pub(super) at: u32,
+    bounds: [f32; 4],
     fill: OutlineFill,
     pub(super) hole: Option<PixelRect>,
     inscribed_bands: [Option<PixelRect>; 2],
@@ -40,16 +41,15 @@ struct OutlineRecords {
 }
 
 impl PackedOutline {
-    pub(super) fn filled(self) -> Words {
-        let shape = match self.fill {
-            OutlineFill::Sharp => ShapeKind::Rect,
-            OutlineFill::Rounded => ShapeKind::RoundedRect,
-        };
-        [shape.code(), self.at, 0, 0]
+    pub(super) fn filled_within(self, quads: &[PixelRect]) -> Result<Words, DrawError> {
+        match self.fill {
+            OutlineFill::Sharp => rect_shape_words_for(self.at, self.bounds, quads),
+            OutlineFill::Rounded => Ok([ShapeKind::RoundedRect.code(), self.at, 0, 0]),
+        }
     }
 
-    pub(super) fn rect_shape_words(self) -> Words {
-        [ShapeKind::Rect.code(), self.at, 0, 0]
+    pub(super) fn rect_shape_words_within(self, quads: &[PixelRect]) -> Result<Words, DrawError> {
+        rect_shape_words_for(self.at, self.bounds, quads)
     }
 
     pub(super) fn is_rounded(self) -> bool {
@@ -141,6 +141,29 @@ impl OutlineRecords {
     }
 }
 
+pub(super) fn rect_shape_words_for(
+    at: u32,
+    bounds: [f32; 4],
+    quads: &[PixelRect],
+) -> Result<Words, DrawError> {
+    let mut full_pixel = !quads.is_empty() && bounds[0] < bounds[2] && bounds[1] < bounds[3];
+    for &quad in quads {
+        let edges = narrow_to_f32(rect_edges(quad))?;
+        let covered = edges.iter().all(|edge| edge.fract() == 0.0)
+            && edges[0] < edges[2]
+            && edges[1] < edges[3]
+            && bounds[0] <= edges[0]
+            && bounds[1] <= edges[1]
+            && edges[2] <= bounds[2]
+            && edges[3] <= bounds[3];
+        if !covered {
+            full_pixel = false;
+            break;
+        }
+    }
+    Ok([ShapeKind::Rect.code(), at, u32::from(full_pixel), 0])
+}
+
 pub(super) fn encloses(outer: PixelRect, inner: PixelRect) -> bool {
     outer.min_x() <= inner.min_x()
         && outer.min_y() <= inner.min_y()
@@ -168,6 +191,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         }
         let packed = PackedOutline {
             at,
+            bounds: records.header.bounds,
             fill: records.fill(),
             hole: super::geometry::covered_hole(&shape),
             inscribed_bands: records.inscribed_bands,

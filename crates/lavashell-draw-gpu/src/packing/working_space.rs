@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::gradient::eligible_ramp_spec;
+use crate::error::GpuDrawError;
+use crate::steps::RootStart;
+use crate::word_space::narrow_to_f32;
+use lavashell_draw::{
+    AtlasMaskKey, AtlasSlot, BackdropBlurPass, Brush, ExecutionPlan, FrameCache, GeometryPass,
+    GlyphAtlas, GlyphMask, GlyphMaskKind, GradientSpec, OutputColorSpace, OutputHeadroom, Paint,
+    PassKind, PositiveScalar, PrimitiveOp, PrimitivePaint, PrimitiveShape, RampEncoding,
+    RampMaskKey, TargetStart, WorkingColor, WorkingTargetId,
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WorkingSpace {
+    #[default]
+    LinearRec2020,
+    LinearSrgb,
+}
+
+impl WorkingSpace {
+    #[must_use]
+    pub const fn ramp_encoding(self) -> RampEncoding {
+        match self {
+            Self::LinearRec2020 => RampEncoding::LinearRec2020F16,
+            Self::LinearSrgb => RampEncoding::SrgbRgba8,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct PreparedSrgbRamps {
+    pub(super) existing: Vec<AtlasMaskKey>,
+    pub(super) missing: Vec<(RampMaskKey, GlyphMask)>,
+    pub(super) uploaded: Vec<(RampMaskKey, AtlasSlot)>,
+}
+
+impl PreparedSrgbRamps {
+    pub(super) fn clear(&mut self) {
+        self.existing.clear();
+        self.missing.clear();
+        self.uploaded.clear();
+    }
+
+    pub(super) fn take_missing(&mut self, key: &RampMaskKey) -> Option<GlyphMask> {
+        let index = (self.missing.iter()).position(|(held, _)| held == key)?;
+        Some(self.missing.swap_remove(index).1)
+    }
+
+    fn has_missing(&self, key: &RampMaskKey) -> bool {
+        self.missing.iter().any(|(held, _)| held == key)
+    }
+
+    fn note_existing(&mut self, key: AtlasMaskKey) {
+        if !self.existing.contains(&key) {
+            self.existing.push(key);
+        }
+    }
+
+    fn note_missing(&mut self, key: RampMaskKey, mask: GlyphMask) {
+        if !self.has_missing(&key) {
+            self.missing.push((key, mask));
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SrgbSupport {
+    Eligible,
+    RequiresRec2020,
+}
+
+struct SrgbEligibility<'frame> {
+    plan: &'frame ExecutionPlan,
+    atlas: &'frame GlyphAtlas,
+    rejected_ramps: &'frame mut FrameCache<RampMaskKey, ()>,
+    prepared_ramps: &'frame mut PreparedSrgbRamps,
+}
+
+pub(super) fn premultiplied_in(
+    color: WorkingColor,
+    space: WorkingSpace,
+) -> Result<[f32; 4], GpuDrawError> {
+    let channels = match space {
+        WorkingSpace::LinearRec2020 => color.to_premultiplied().channels(),
+        WorkingSpace::LinearSrgb => color
+            .to_srgb_premultiplied()
+            .ok_or(GpuDrawError::OutOfSrgbGamutColor)?,
+    };
+    Ok(narrow_to_f32(channels)?)
+}
+
+pub(super) fn prepare_srgb_working_space(
+    plan: &ExecutionPlan,
+    output_space: OutputColorSpace,
+    root_start: RootStart,
+    atlas: &GlyphAtlas,
+    rejected_srgb_ramps: &mut FrameCache<RampMaskKey, ()>,
+    prepared_ramps: &mut PreparedSrgbRamps,
+) -> Result<WorkingSpace, GpuDrawError> {
+    prepared_ramps.clear();
+    rejected_srgb_ramps.start_frame();
+    if output_space != OutputColorSpace::SrgbRgba8EncodedOnWrite
+        || output_space.headroom() != OutputHeadroom::Bounded(PositiveScalar::ONE)
+        || root_start != RootStart::Planned
+        || plan.offscreen_target_count() != 0
+    {
+        return Ok(WorkingSpace::LinearRec2020);
+    }
+
+    let mut state = SrgbEligibility {
+        plan,
+        atlas,
+        rejected_ramps: rejected_srgb_ramps,
+        prepared_ramps,
+    };
+
+    for pass in plan.passes() {
+        let support = match pass {
+            PassKind::CompositeTarget(_) => SrgbSupport::RequiresRec2020,
+            PassKind::BackdropBlur(backdrop) => check_backdrop(backdrop),
+            PassKind::Geometry(geometry) => state.check_geometry(geometry)?,
+        };
+        if support == SrgbSupport::RequiresRec2020 {
+            state.prepared_ramps.clear();
+            return Ok(WorkingSpace::LinearRec2020);
+        }
+    }
+
+    Ok(WorkingSpace::LinearSrgb)
+}
+
+fn check_backdrop(backdrop: &BackdropBlurPass) -> SrgbSupport {
+    if backdrop.target() != WorkingTargetId::ROOT || !backdrop.enclosing_groups().is_empty() {
+        return SrgbSupport::RequiresRec2020;
+    }
+    if let Some(tint) = backdrop.tint()
+        && tint.to_srgb_premultiplied().is_none()
+    {
+        return SrgbSupport::RequiresRec2020;
+    }
+    SrgbSupport::Eligible
+}
+
+impl SrgbEligibility<'_> {
+    fn check_geometry(&mut self, geometry: &GeometryPass) -> Result<SrgbSupport, GpuDrawError> {
+        if geometry.target() != WorkingTargetId::ROOT {
+            return Ok(SrgbSupport::RequiresRec2020);
+        }
+        match geometry.start() {
+            Some(TargetStart::CopyOf(_)) => return Ok(SrgbSupport::RequiresRec2020),
+            Some(TargetStart::FrameClear(color) | TargetStart::Clear(color))
+                if color.to_srgb_premultiplied().is_none() =>
+            {
+                return Ok(SrgbSupport::RequiresRec2020);
+            }
+            Some(TargetStart::FrameClear(_) | TargetStart::Clear(_)) | None => {}
+        }
+        for batch in self.plan.batches_of(geometry) {
+            if !batch.blend().is_linear_srgb_target_invariant() {
+                return Ok(SrgbSupport::RequiresRec2020);
+            }
+            for op in self.plan.ops_of(batch) {
+                if self.check_op(op)? == SrgbSupport::RequiresRec2020 {
+                    return Ok(SrgbSupport::RequiresRec2020);
+                }
+            }
+        }
+        Ok(SrgbSupport::Eligible)
+    }
+
+    fn check_op(&mut self, op: &PrimitiveOp) -> Result<SrgbSupport, GpuDrawError> {
+        if let PrimitiveShape::Glyphs(glyphs) = op.shape()
+            && matches!(
+                glyphs.run().kind(),
+                GlyphMaskKind::SubpixelRgb | GlyphMaskKind::SubpixelBgr
+            )
+        {
+            return Ok(SrgbSupport::RequiresRec2020);
+        }
+        match op.paint() {
+            PrimitivePaint::Program(_) | PrimitivePaint::Image(_) => {
+                return Ok(SrgbSupport::RequiresRec2020);
+            }
+            PrimitivePaint::Brushed(Paint {
+                brush: Brush::Solid(color),
+                ..
+            }) => {
+                if color.to_srgb_premultiplied().is_none() {
+                    return Ok(SrgbSupport::RequiresRec2020);
+                }
+            }
+            PrimitivePaint::Brushed(Paint {
+                brush: Brush::Gradient(spec),
+                ..
+            }) => {
+                return self.check_gradient(spec, op);
+            }
+        }
+        Ok(SrgbSupport::Eligible)
+    }
+
+    fn check_gradient(
+        &mut self,
+        spec: &GradientSpec,
+        op: &PrimitiveOp,
+    ) -> Result<SrgbSupport, GpuDrawError> {
+        let Some(ramp) = eligible_ramp_spec(
+            spec,
+            op.paint_from_local(),
+            RampEncoding::SrgbRgba8,
+            self.atlas.largest_page_side(),
+        ) else {
+            return Ok(SrgbSupport::RequiresRec2020);
+        };
+        if self.rejected_ramps.get(ramp.ramp_key()).is_some() {
+            return Ok(SrgbSupport::RequiresRec2020);
+        }
+        let atlas_key = ramp.key();
+        if self.atlas.contains_mask(&atlas_key) {
+            self.prepared_ramps.note_existing(atlas_key);
+        } else if !self.prepared_ramps.has_missing(ramp.ramp_key()) {
+            if let Some(mask) = ramp.rasterize()? {
+                self.prepared_ramps
+                    .note_missing(ramp.ramp_key().clone(), mask);
+            } else {
+                self.rejected_ramps.insert(ramp.ramp_key().clone(), ());
+                return Ok(SrgbSupport::RequiresRec2020);
+            }
+        }
+        Ok(SrgbSupport::Eligible)
+    }
+}
+
+#[cfg(test)]
+mod tests;

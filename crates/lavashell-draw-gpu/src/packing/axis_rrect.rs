@@ -2,7 +2,7 @@
 use super::Packing;
 use super::geometry::{OpPiece, covered_hole, instance_quads};
 use super::needs::PieceNeeds;
-use super::outlines::{ClipRegion, PackedClip, PlacementClipShape};
+use super::outlines::{ClipRegion, PackedClip, PlacementClipShape, rect_shape_words_for};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::word_space::{narrow_to_f32, rect_edges};
@@ -46,13 +46,13 @@ pub(in crate::packing) enum Containment {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct AxisRrectGeometry {
+pub(crate) struct AxisRrectGeometry {
     bounds: [f64; 4],
     corners: [[f64; 2]; 4],
 }
 
 impl AxisRrectGeometry {
-    pub(super) fn of(shape: &RoundedRectShape) -> Option<Self> {
+    pub(crate) fn of(shape: &RoundedRectShape) -> Option<Self> {
         let transform = shape.transform();
         if !transform.is_axis_aligned() {
             return None;
@@ -195,7 +195,7 @@ impl AxisRrectGeometry {
         })
     }
 
-    pub(super) fn record(&self) -> Result<Option<(AxisRrectRecord, bool)>, DrawError> {
+    pub(crate) fn record(&self) -> Result<Option<(AxisRrectRecord, bool)>, DrawError> {
         let bounds = narrow_to_f32(self.bounds)?;
         let width = bounds[2] - bounds[0];
         let height = bounds[3] - bounds[1];
@@ -342,8 +342,12 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             return Ok(AxisPackOutcome::BlockedByCurvedClips(region));
         };
         let packed = self.store_axis_rrect(shape_id, record, is_sharp)?;
-        let pieces =
-            self.pack_axis_piece(op, [kind.code(), packed.at, 0, 0], None, domain, dependence)?;
+        let shape = if kind == ShapeKind::Rect {
+            rect_shape_words_for(packed.at, record.bounds, &[domain.quad])?
+        } else {
+            [kind.code(), packed.at, 0, 0]
+        };
+        let pieces = self.pack_axis_piece(op, shape, None, domain, dependence)?;
         Ok(AxisPackOutcome::Packed(pieces))
     }
 

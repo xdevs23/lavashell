@@ -12,7 +12,7 @@ use lavashell_draw::{
 };
 use lavashell_draw_gpu::{
     FrameData, FrameShading, InstanceSpace, PathTileCache, PieceRouting, RootInputs, RootStart,
-    Step, SurfacePacking,
+    Step, SurfacePacking, WorkingSpace,
 };
 use lavashell_draw_shaders::{DualSource, Partition};
 use lavashell_draw_vulkan::VulkanDrawError;
@@ -145,7 +145,7 @@ fn rotated_and_reflected_paths_reuse_atlas_masks_and_match_reference()
         });
         let plan = planner.plan(scene)?;
         frame
-            .pack(
+            .pack_in_space(
                 &plan,
                 FrameShading {
                     dual_source: DualSource::Supported,
@@ -166,6 +166,7 @@ fn rotated_and_reflected_paths_reuse_atlas_masks_and_match_reference()
                     path_tiles: &mut path_tiles,
                 },
                 FramesInFlight::default(),
+                WorkingSpace::LinearRec2020,
             )
             .map_err(VulkanDrawError::from)?;
         assert_eq!(
@@ -239,7 +240,7 @@ fn folded_half_scale_upsample_blurs_emit_fewer_passes_and_match_reference()
     let mut path_tiles = PathTileCache::default();
     let mut frame = FrameData::<StandInSampling>::new(mask_staging()?);
     frame
-        .pack(
+        .pack_in_space(
             &plan,
             FrameShading {
                 dual_source: DualSource::Supported,
@@ -260,6 +261,7 @@ fn folded_half_scale_upsample_blurs_emit_fewer_passes_and_match_reference()
                 path_tiles: &mut path_tiles,
             },
             FramesInFlight::default(),
+            WorkingSpace::LinearRec2020,
         )
         .map_err(VulkanDrawError::from)?;
 

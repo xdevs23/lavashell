@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Recording;
 use super::transition::{self, Access};
-use crate::color_format::ColorFormat;
-use crate::{Buffer, BufferOffsetAlignment, BufferUse, Error, Image, ImageFormat, RecordableImage};
+use crate::{
+    Buffer, BufferOffsetAlignment, BufferUse, ColorFormat, Error, Image, ImageFormat,
+    RecordableImage,
+};
 use ash::vk;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use std::num::{NonZeroU32, NonZeroU64};

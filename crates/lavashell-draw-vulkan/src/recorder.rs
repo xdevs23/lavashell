@@ -3,7 +3,8 @@ use crate::draw::FrameExternals;
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::frame_slots::FrameBindings;
 use crate::frame_texture_sets::{SampledImage, TextureLayout, TextureViews};
-use crate::pipelines::{PipelineKey, Pipelines};
+use crate::output_encode::DirectTargetFramebuffers;
+use crate::pipelines::{PipelineKey, Pipelines, TargetFormat};
 use crate::sampled_state::SAMPLED;
 use crate::steps::{DrawRun, ImageTexture};
 use crate::surface_state::{ScratchTarget, SurfaceImages, TargetImage};
@@ -18,10 +19,27 @@ use lavashell_draw_gpu::{
 use lavashell_draw_shaders::records::DrawConstants;
 use lavashell_draw_shaders::{COVER_TRIANGLE_VERTICES, INSTANCE_QUAD_VERTICES, ShaderResource};
 use lavashell_vulkan::{
-    DescriptorSet, ExternalSampling, GraphicsPipeline, ImageView, Recording, SampledLayout,
-    ShaderStage,
+    DescriptorSet, ExternalSampling, GraphicsPipeline, ImageView, Recording, RenderTarget,
+    SampledLayout, ShaderStage,
 };
 use std::sync::Arc;
+
+#[derive(Clone, Copy)]
+pub(crate) struct DirectRenderTarget<'frame> {
+    pub(crate) target: &'frame RenderTarget,
+    pub(crate) framebuffers: &'frame DirectTargetFramebuffers,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DrawTarget<'frame> {
+    Image(&'frame TargetImage),
+    Direct(DirectRenderTarget<'frame>),
+}
+
+pub(crate) enum SampledView<'frame> {
+    Image(Arc<ImageView>),
+    RenderTarget(&'frame RenderTarget),
+}
 
 pub(crate) struct Recorder<'frame> {
     pub(crate) recording: &'frame mut Recording,
@@ -30,12 +48,13 @@ pub(crate) struct Recorder<'frame> {
     pub(crate) images: &'frame SurfaceImages,
     pub(crate) uploaded: &'frame FrameImages,
     pub(crate) externals: &'frame FrameExternals,
+    pub(crate) target_format: TargetFormat,
     pub(crate) extent: PixelExtent,
     pub(crate) passes: usize,
     pub(crate) draws: usize,
 }
 
-type Inputs<'layer> = DrawInputs<'layer, Arc<ImageView>>;
+type Inputs<'layer, 'frame> = DrawInputs<'layer, SampledView<'frame>>;
 
 pub(crate) struct PreparedDraw {
     pipeline: Arc<GraphicsPipeline>,
@@ -68,23 +87,33 @@ pub(crate) fn rect_of(range: &PixelRange) -> Result<vk::Rect2D, VulkanDrawError>
 
 impl<'frame> StepRecorder for Recorder<'frame> {
     type Sampling = ExternalSampling;
-    type Image = &'frame TargetImage;
-    type View = Arc<ImageView>;
+    type Image = DrawTarget<'frame>;
+    type View = SampledView<'frame>;
     type Draw = PreparedDraw;
     type Error = VulkanDrawError;
 
-    fn view_of(&self, image: &'frame TargetImage) -> Arc<ImageView> {
-        Arc::clone(image.view())
+    fn view_of(&self, image: DrawTarget<'frame>) -> SampledView<'frame> {
+        match image {
+            DrawTarget::Image(image) => SampledView::Image(Arc::clone(image.view())),
+            DrawTarget::Direct(direct) => SampledView::RenderTarget(direct.target),
+        }
     }
 
-    fn ready_to_sample(&mut self, view: &Arc<ImageView>) -> Result<(), VulkanDrawError> {
-        Self::recorded(self.recording.transition(view.image(), SAMPLED))
+    fn ready_to_sample(&mut self, view: &SampledView<'frame>) -> Result<(), VulkanDrawError> {
+        match view {
+            SampledView::Image(view) => {
+                Self::recorded(self.recording.transition(view.image(), SAMPLED))
+            }
+            SampledView::RenderTarget(target) => {
+                Self::recorded(self.recording.transition(*target, SAMPLED))
+            }
+        }
     }
 
     fn copy_range(
         &mut self,
-        source: &'frame TargetImage,
-        destination: &'frame TargetImage,
+        source: DrawTarget<'frame>,
+        destination: DrawTarget<'frame>,
         range: &PixelRange,
         outside: CopyOutside,
     ) -> Result<(), VulkanDrawError> {
@@ -92,7 +121,9 @@ impl<'frame> StepRecorder for Recorder<'frame> {
             return Ok(());
         };
         let mut copy = CopyPass {
-            pipeline: self.pipelines.pipeline(PipelineKey::Copy)?,
+            pipeline: self
+                .pipelines
+                .pipeline(PipelineKey::Copy(self.target_format))?,
             sets: &mut self.bindings.textures,
         };
         self.passes += 1;
@@ -100,15 +131,15 @@ impl<'frame> StepRecorder for Recorder<'frame> {
         copy.record(self.recording, source, destination, area, outside)
     }
 
-    fn scratch_view(&self, slot: ScratchSlot) -> Result<Arc<ImageView>, VulkanDrawError> {
+    fn scratch_view(&self, slot: ScratchSlot) -> Result<SampledView<'frame>, VulkanDrawError> {
         let target = &self.scratch()?[slot.index()];
-        Ok(Arc::clone(target.framebuffer().view()))
+        Ok(SampledView::Image(Arc::clone(target.framebuffer().view())))
     }
 
     fn blur_pass(
         &mut self,
         pass: &BlurPass,
-        source: &Arc<ImageView>,
+        source: &SampledView<'frame>,
         window: BlurSourceWindow,
         slot: ScratchSlot,
         job: &BlurJob,
@@ -116,8 +147,16 @@ impl<'frame> StepRecorder for Recorder<'frame> {
         let bind = VulkanDrawError::at(BackendStep::BindFrameData);
         let mut set = self.bindings.blur.allocate()?;
         let source_image = ShaderResource::SourceImage.binding().binding;
-        (set.write_sampled_image(source_image, source, SampledLayout::ShaderReadOnly))
-            .map_err(&bind)?;
+        match source {
+            SampledView::Image(view) => {
+                (set.write_sampled_image(source_image, view, SampledLayout::ShaderReadOnly))
+                    .map_err(&bind)?;
+            }
+            SampledView::RenderTarget(target) => {
+                (set.write_render_target(source_image, target, SampledLayout::ShaderReadOnly))
+                    .map_err(&bind)?;
+            }
+        }
         (set.write_storage_buffer(
             ShaderResource::SourceWords.binding().binding,
             &self.bindings.words,
@@ -131,7 +170,10 @@ impl<'frame> StepRecorder for Recorder<'frame> {
         let set = Arc::new(set);
         let constants = job.constants(window)?;
         let target = Arc::clone(self.scratch()?[slot.index()].framebuffer());
-        let pipeline = self.pipelines.pipeline(PipelineKey::Blur(pass.step))?;
+        let pipeline = self.pipelines.pipeline(PipelineKey::Blur(
+            pass.step,
+            self.target_format.blur_format(),
+        ))?;
         let scissor = rect_of(&pass.written)?;
         let area = Self::recorded(target.aligned_area(scissor))?;
         self.passes += 1;
@@ -151,14 +193,17 @@ impl<'frame> StepRecorder for Recorder<'frame> {
     fn prepare(
         &mut self,
         run: &DrawRun,
-        inputs: Inputs<'_>,
+        inputs: Inputs<'_, 'frame>,
     ) -> Result<PreparedDraw, VulkanDrawError> {
         let constants = draw_constants(self.extent, run.mode, inputs.window)?;
         let sets = std::iter::once(Arc::clone(&self.bindings.frame_set))
             .chain(self.texture_set(run, &inputs)?)
             .collect();
         Ok(PreparedDraw {
-            pipeline: Arc::clone(self.pipelines.run(run.shading, run.route)?),
+            pipeline: Arc::clone(
+                self.pipelines
+                    .run(run.shading, run.route, self.target_format)?,
+            ),
             sets,
             constants,
             instances: run.instances.clone(),
@@ -168,7 +213,7 @@ impl<'frame> StepRecorder for Recorder<'frame> {
 
     fn render(
         &mut self,
-        image: &'frame TargetImage,
+        image: DrawTarget<'frame>,
         RenderedPass {
             load,
             draws,
@@ -198,19 +243,33 @@ impl<'frame> StepRecorder for Recorder<'frame> {
             }
             Ok(())
         };
-        Self::recorded(if let Some(color) = cleared_area {
-            let clearing = image.clearing();
-            let area = Self::recorded(clearing.aligned_area(area))?;
-            (self.recording).record_cleared_render_pass_over(clearing, area, color, draw_all)
-        } else {
-            let loading = image.loading();
-            let area = Self::recorded(loading.aligned_area(area))?;
-            (self.recording).record_render_pass_over(loading, area, draw_all)
+        Self::recorded(match (image, cleared_area) {
+            (DrawTarget::Image(image), Some(color)) => {
+                let clearing = image.clearing();
+                let area = Self::recorded(clearing.aligned_area(area))?;
+                (self.recording).record_cleared_render_pass_over(clearing, area, color, draw_all)
+            }
+            (DrawTarget::Image(image), None) => {
+                let loading = image.loading();
+                let area = Self::recorded(loading.aligned_area(area))?;
+                (self.recording).record_render_pass_over(loading, area, draw_all)
+            }
+            (DrawTarget::Direct(direct), Some(color)) => {
+                let clearing = &direct.framebuffers.clearing;
+                let area = Self::recorded(clearing.aligned_area(area))?;
+                (self.recording)
+                    .record_cleared_render_target_pass_over(clearing, area, color, draw_all)
+            }
+            (DrawTarget::Direct(direct), None) => {
+                let loading = &direct.framebuffers.loading;
+                let area = Self::recorded(loading.aligned_area(area))?;
+                (self.recording).record_render_target_pass_over(loading, area, draw_all)
+            }
         })
     }
 }
 
-impl Recorder<'_> {
+impl<'frame> Recorder<'frame> {
     fn recorded<T>(result: Result<T, lavashell_vulkan::Error>) -> Result<T, VulkanDrawError> {
         result.map_err(VulkanDrawError::at(BackendStep::RecordFrame))
     }
@@ -218,7 +277,7 @@ impl Recorder<'_> {
     fn texture_set(
         &mut self,
         run: &DrawRun,
-        inputs: &Inputs<'_>,
+        inputs: &Inputs<'_, 'frame>,
     ) -> Result<Option<Arc<DescriptorSet>>, VulkanDrawError> {
         let Some(layout) = TextureLayout::of(run) else {
             return Ok(None);
@@ -244,18 +303,33 @@ impl Recorder<'_> {
             }
             None => None,
         };
+        let layer = inputs.layer.map(sampled_image_view).transpose()?;
+        let destination = inputs
+            .destination
+            .as_ref()
+            .map(sampled_image_view)
+            .transpose()?;
         let views = TextureViews {
-            layer: inputs.layer,
+            layer,
             mask,
             image,
-            destination: inputs.destination.as_ref(),
+            destination,
         };
         self.bindings.textures.set(layout, &views).map(Some)
     }
 
     fn scratch(&self) -> Result<&[ScratchTarget; 2], VulkanDrawError> {
         self.images
-            .scratch()
+            .scratch_for(self.target_format)
             .ok_or(VulkanDrawError::BlurWithoutScratch)
+    }
+}
+
+fn sampled_image_view<'view>(
+    view: &'view SampledView<'_>,
+) -> Result<&'view Arc<ImageView>, VulkanDrawError> {
+    match view {
+        SampledView::Image(view) => Ok(view),
+        SampledView::RenderTarget(_) => Err(VulkanDrawError::UnexpectedRenderTargetSample),
     }
 }

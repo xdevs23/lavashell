@@ -6,8 +6,8 @@ use lavashell_draw::{
     AtlasFormat, CornerRadii, DrawError, FillRule, FiniteScalar, FramePlanner, FrameSession,
     GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, InterpolationSpace,
     LeafDraft, OutputColorSpace, Paint, PathCommand, PathContour, PathData, PixelExtent, PixelRect,
-    PositiveScalar, RampMaskKey, RetainedLeaf, RoundedRect, SweepDirection, UnitInterval,
-    VectorPoint, WorkingColor,
+    PositiveScalar, RampEncoding, RampMaskKey, RetainedLeaf, RoundedRect, SweepDirection,
+    UnitInterval, VectorPoint, WorkingColor,
 };
 use lavashell_draw_shaders::shader_codes::{BrushKind, GradientGeometry, ShaderCode};
 use lavashell_draw_shaders::{Brushing, MenuGroup, Partition};
@@ -249,7 +249,11 @@ fn rejected_ramp_is_cached_across_frames_and_forgotten_when_unused() -> Result<(
             ),
         ],
     )?;
-    let Some(key) = RampMaskKey::of(&kinked_stops, InterpolationSpace::Srgb) else {
+    let Some(key) = RampMaskKey::of_encoding(
+        &kinked_stops,
+        InterpolationSpace::Srgb,
+        RampEncoding::LinearRec2020F16,
+    ) else {
         return Err(DrawError::GeometryOverflow.into());
     };
     let paint = Paint::gradient(Arc::new(GradientSpec::new(

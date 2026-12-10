@@ -11,7 +11,7 @@ use lavashell_draw::{
 };
 use lavashell_draw_gpu::{
     FrameData, FrameShading, ImageTexture, InstanceSpace, PathTileCache, PieceRouting, RootInputs,
-    RootStart, Shading, Step, SurfacePacking,
+    RootStart, Shading, Step, SurfacePacking, WorkingSpace,
 };
 use lavashell_draw_shaders::{Brushing, DualSource, Partition, ShaderFeature};
 use lavashell_draw_vulkan::VulkanDrawError;
@@ -37,7 +37,7 @@ fn assert_scene_route(
     let mut path_tiles = PathTileCache::default();
     let mut frame = FrameData::<StandInSampling>::new(mask_staging()?);
     frame
-        .pack(
+        .pack_in_space(
             &plan,
             FrameShading {
                 dual_source: DualSource::Supported,
@@ -58,6 +58,7 @@ fn assert_scene_route(
                 path_tiles: &mut path_tiles,
             },
             FramesInFlight::default(),
+            WorkingSpace::LinearRec2020,
         )
         .map_err(VulkanDrawError::from)?;
     let runs: Vec<_> = frame.steps.iter().flat_map(Step::runs).collect();

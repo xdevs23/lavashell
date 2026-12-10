@@ -9,6 +9,21 @@ pub(super) struct UnsubmittedChanges {
     pages: HashMap<AtlasFormat, Option<FormatPages>>,
 }
 
+impl UnsubmittedChanges {
+    pub(super) fn merge_later(&mut self, later: Self) {
+        for (key, slot) in later.slots {
+            if !self.slots.contains_key(&key) {
+                self.slots.extend([(key, slot)]);
+            }
+        }
+        for (format, page) in later.pages {
+            if !self.pages.contains_key(&format) {
+                self.pages.extend([(format, page)]);
+            }
+        }
+    }
+}
+
 impl GlyphAtlas {
     pub(super) fn keep_slot_before_change(&mut self, key: AtlasMaskKey) {
         if !self.unsubmitted.slots.contains_key(&key) {

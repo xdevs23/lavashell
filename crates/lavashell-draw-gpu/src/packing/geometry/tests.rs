@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod fast_paths;
+
 use super::*;
 use crate::frame_inputs::{BoundExternalImages, ProgramSupport, RootInputs, SampledExternal};
 use crate::instance_space::InstanceSpace;
@@ -329,7 +331,7 @@ fn packing_a_retained_leaf_with_shared_outside_clips_cuts_each_shadow_and_reuses
         let texel_bytes = match format {
             AtlasFormat::R8 => NonZeroUsize::MIN,
             AtlasFormat::R16F => NonZeroUsize::MIN.saturating_add(1),
-            AtlasFormat::Rgba8 => NonZeroUsize::MIN.saturating_add(3),
+            AtlasFormat::Rgba8 | AtlasFormat::Rgba8Srgb => NonZeroUsize::MIN.saturating_add(3),
             AtlasFormat::Rgba16F => NonZeroUsize::MIN.saturating_add(7),
         };
         Ok::<_, GpuDrawError>(TexelStaging {
@@ -350,7 +352,7 @@ fn packing_a_retained_leaf_with_shared_outside_clips_cuts_each_shadow_and_reuses
         let plan = FramePlanner::default().plan(draft.finish_borrowed())?;
         atlas.start_frame(&StubAtlasHost);
         space.start_frame();
-        frame.pack(
+        frame.pack_in_space(
             &plan,
             FrameShading {
                 dual_source: DualSource::Supported,
@@ -371,6 +373,7 @@ fn packing_a_retained_leaf_with_shared_outside_clips_cuts_each_shadow_and_reuses
                 path_tiles: &mut path_tiles,
             },
             FramesInFlight::new(frame_index, frame_index)?,
+            crate::WorkingSpace::LinearRec2020,
         )?;
         atlas.commit_frame();
         space.commit_frame();
@@ -452,47 +455,5 @@ fn smooth_gradient_rounded_rect_and_circle_route_to_rects_and_clipped_splits_int
     assert_pairwise_disjoint(&clipped_rects);
     let clipped_area: f64 = clipped_rects.iter().copied().map(rect_area).sum();
     assert_eq!(clipped_area, rect_area(card_rect));
-    Ok(())
-}
-
-#[test]
-fn analytical_gradient_under_curved_clip_routes_to_rect_gradients_and_clipped_gradients()
--> Result<(), GpuDrawError> {
-    let card_rect = PixelRect::from_edges(20.0, 20.0, 220.0, 140.0)?;
-    let card = RoundedRect::new(card_rect, CornerRadii::uniform(16.0)?);
-    let outer_clip = RoundedRect::new(card_rect, CornerRadii::uniform(4.0)?);
-    let mid = UnitInterval::new(0.5)?;
-    let red = WorkingColor::from_srgb_u8(250, 90, 40, 255);
-    let blue = WorkingColor::from_srgb_u8(40, 120, 240, 255);
-    let hard_stops = GradientStops::new(
-        GradientStop::new(UnitInterval::ZERO, red),
-        vec![
-            GradientStop::new(mid, red),
-            GradientStop::new(mid, blue),
-            GradientStop::new(UnitInterval::ONE, blue),
-        ],
-    )?;
-    let paint = Paint::gradient(Arc::new(GradientSpec::new(
-        GradientKind::Linear {
-            start: VectorPoint::new(0.0, 0.0)?,
-            end: VectorPoint::new(512.0, 512.0)?,
-        },
-        hard_stops,
-        GradientExtend::Clamp,
-        InterpolationSpace::Oklab,
-    )?));
-    let clipped = pack_specialized(512, |leaf| {
-        leaf.clipped(outer_clip, |inside| {
-            inside.fill_rounded_rect(card, paint);
-        });
-        Ok(())
-    })?;
-    assert_eq!(
-        clipped.groups(),
-        [
-            MenuGroup::RectGradients.group(),
-            MenuGroup::ClippedGradients.group(),
-        ]
-    );
     Ok(())
 }

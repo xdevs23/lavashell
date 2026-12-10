@@ -71,6 +71,14 @@ pub enum VulkanDrawError {
         source_extent: vk::Extent2D,
     },
     #[error(
+        "the frame decodes host pixels into offscreen slot {slot}, which the surface does not hold"
+    )]
+    MissingOffscreenTarget { slot: usize },
+    #[error(
+        "a draw tries to bind a root render target where only a sampled working image is valid"
+    )]
+    UnexpectedRenderTargetSample,
+    #[error(
         "the render target has the format {format:?} in the color space {color_space:?}, which the backend has no output encoding for on this device"
     )]
     RenderTargetFormat {
@@ -139,6 +147,8 @@ impl NamesNextStep for VulkanDrawError {
             | Self::ProgramInterface { .. }
             | Self::BlurWithoutScratch
             | Self::CopyOutsideSource { .. }
+            | Self::MissingOffscreenTarget { .. }
+            | Self::UnexpectedRenderTargetSample
             | Self::RenderTargetFormat { .. }
             | Self::ExternalImageNotHeld { .. }
             | Self::ExternalSamplingNotPrepared { .. }

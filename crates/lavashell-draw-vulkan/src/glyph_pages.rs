@@ -27,6 +27,7 @@ pub(crate) const fn color_format(format: AtlasFormat) -> ColorFormat {
     match format {
         AtlasFormat::R8 => ColorFormat::R8Unorm,
         AtlasFormat::Rgba8 => ColorFormat::R8G8B8A8Unorm,
+        AtlasFormat::Rgba8Srgb => ColorFormat::R8G8B8A8Srgb,
         AtlasFormat::R16F => ColorFormat::R16Sfloat,
         AtlasFormat::Rgba16F => ColorFormat::R16G16B16A16Sfloat,
     }

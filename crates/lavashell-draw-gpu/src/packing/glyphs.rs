@@ -5,13 +5,12 @@ use super::geometry::{InstanceTemplate, OpPiece};
 use super::needs::PieceNeeds;
 use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
-use crate::glyph_pages::{AtlasPage, MaskUpload};
+use crate::glyph_pages::AtlasPage;
 use crate::steps::ImageTexture;
 use crate::word_space::{narrow_to_f32, rect_edges};
 use lavashell_draw::{
     AffineTransform, AtlasFormat, AtlasMaskKey, AtlasPlacement, AtlasSlot, DrawError, FillRule,
-    GlyphDrawing, GlyphMask, GlyphMaskKey, GlyphMaskPixels, GlyphMasks, GlyphsShape, PathShape,
-    PixelRect,
+    GlyphDrawing, GlyphMask, GlyphMaskKey, GlyphMasks, GlyphsShape, PathShape, PixelRect,
 };
 use lavashell_draw_shaders::records::InstanceRecord;
 use lavashell_draw_shaders::shader_codes::{MaskSampling, ShaderCode, ShapeKind};
@@ -42,14 +41,14 @@ pub(super) enum OptionalMaskPlacement {
 const fn coverage_of(format: AtlasFormat) -> Coverage {
     match format {
         AtlasFormat::R8 | AtlasFormat::R16F => Coverage::Shared,
-        AtlasFormat::Rgba8 | AtlasFormat::Rgba16F => Coverage::PerChannel,
+        AtlasFormat::Rgba8 | AtlasFormat::Rgba8Srgb | AtlasFormat::Rgba16F => Coverage::PerChannel,
     }
 }
 
 const fn mask_sampling_of(format: AtlasFormat) -> MaskSampling {
     match format {
         AtlasFormat::R8 | AtlasFormat::R16F => MaskSampling::SingleChannel,
-        AtlasFormat::Rgba8 | AtlasFormat::Rgba16F => MaskSampling::Rgba,
+        AtlasFormat::Rgba8 | AtlasFormat::Rgba8Srgb | AtlasFormat::Rgba16F => MaskSampling::Rgba,
     }
 }
 
@@ -265,17 +264,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         slot: AtlasSlot,
         mask: &GlyphMask,
     ) -> Result<(), GpuDrawError> {
-        let texels = match mask.pixels() {
-            GlyphMaskPixels::R8(levels) => levels.as_slice(),
-            GlyphMaskPixels::Rgba8(levels) => bytemuck::cast_slice(levels),
-            GlyphMaskPixels::R16F(levels) => bytemuck::cast_slice(levels),
-            GlyphMaskPixels::Rgba16F(levels) => bytemuck::cast_slice(levels),
-        };
-        let staging = self.data.mask_staging.of(slot.format);
-        let size = [slot.width, slot.height];
-        let texels = self.data.staged_bytes.stage_texels(staging, size, texels)?;
-        self.data.mask_uploads.push(MaskUpload { slot, texels });
-        Ok(())
+        self.data.stage_mask(slot, mask)
     }
 }
 

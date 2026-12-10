@@ -20,7 +20,7 @@ use lavashell_draw::{
 };
 use lavashell_draw_gpu::{
     FrameShading, PieceRouting, RootInputs, StepWalker, SurfacePacking, WorkingImages,
-    frame_cpu_time,
+    WorkingSpace, frame_cpu_time,
 };
 use lavashell_error_chain::erased_failure::ErasedFailure;
 use lavashell_webgpu::{CommandBuffer, CommandRecording, WebGpuDevice};
@@ -98,7 +98,14 @@ impl DrawResources {
             start: root_start(target.pixels()),
             output_headroom: output.headroom(),
         };
-        Ok((self.frame).pack(plan, shading, root, packing, progress)?)
+        Ok((self.frame).pack_in_space(
+            plan,
+            shading,
+            root,
+            packing,
+            progress,
+            WorkingSpace::LinearRec2020,
+        )?)
     }
 
     pub(crate) fn draw(

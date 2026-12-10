@@ -36,7 +36,7 @@ pub use held_images::HeldImages;
 pub use instance_space::InstanceSpace;
 pub use output_constants::{decode_constants, encode_constants};
 pub use packing::{
-    FrameData, FrameShading, PathTileCache, PieceRouting, SurfacePacking, TimedSpan,
+    FrameData, FrameShading, PathTileCache, PieceRouting, SurfacePacking, TimedSpan, WorkingSpace,
 };
 pub use pass_constants::{
     BlurSourceWindow, HalfScaleUpsample, SampledWindow, draw_constants, signed_coordinate,

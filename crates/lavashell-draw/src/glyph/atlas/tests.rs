@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod optional_masks;
+
 use super::*;
 use crate::DrawError;
 use crate::geometry::PixelExtent;
@@ -484,37 +486,5 @@ fn a_device_with_little_spare_memory_gets_a_page_that_fits_it() -> Result<(), At
         "{}",
         slot.page_side
     );
-    Ok(())
-}
-
-#[test]
-fn optional_r16f_masks_never_starve_r8_or_rgba8_glyph_pages() -> Result<(), AtlasTestFailure> {
-    let face = face()?;
-    let side: u32 = 32;
-    let glyph_budget = u64::from(side) * u64::from(side) * (1 + 4);
-    let mut atlas = GlyphAtlas::new(&Device {
-        largest_image_side: side,
-        frames: FramesInFlight::default(),
-        spare_memory_bytes: Some(glyph_budget),
-    });
-    let optional_mask = GlyphMask::new(
-        0,
-        0,
-        PixelExtent::new(16, 16)?,
-        GlyphMaskPixels::R16F(vec![0; 16 * 16]),
-    )?;
-    let optional_key = super::AtlasMaskKey::Glyph(key(face, 99, GlyphMaskKind::Grayscale)?);
-    assert_eq!(atlas.try_place_optional(optional_key, &optional_mask), None);
-    assert_eq!(atlas.page_count(AtlasFormat::R16F), 0);
-    let r8 = atlas.place(key(face, 1, GlyphMaskKind::Grayscale)?, &gray(8, 8)?)?;
-    assert!(uploaded(r8).is_some());
-    let subpixel = GlyphMask::new(
-        0,
-        0,
-        PixelExtent::new(8, 8)?,
-        GlyphMaskPixels::Rgba8(vec![[255; 4]; 64]),
-    )?;
-    let rgba = atlas.place(key(face, 2, GlyphMaskKind::SubpixelRgb)?, &subpixel)?;
-    assert!(uploaded(rgba).is_some());
     Ok(())
 }

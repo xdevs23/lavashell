@@ -5,7 +5,9 @@ use crate::pipelines::SINGLE_IMAGE_BINDING;
 use crate::resources::ReservedSets;
 use crate::steps::{DrawRun, Shading};
 use lavashell_draw_shaders::{ShaderResource, TextureSlot};
-use lavashell_vulkan::{DescriptorSet, ExternalSampling, ImageView, SampledLayout, Sampler};
+use lavashell_vulkan::{
+    DescriptorSet, ExternalSampling, ImageView, RenderTarget, SampledLayout, Sampler,
+};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
@@ -161,6 +163,16 @@ impl FrameTextureSets {
         (set.write_sampled_image(SINGLE_IMAGE_BINDING, view, SampledLayout::ShaderReadOnly))
             .map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
         Ok(Arc::clone(missing.insert(Arc::new(set))))
+    }
+
+    pub(crate) fn single_render_target(
+        &mut self,
+        target: &RenderTarget,
+    ) -> Result<Arc<DescriptorSet>, VulkanDrawError> {
+        let mut set = self.reserved.single_image.allocate()?;
+        (set.write_render_target(SINGLE_IMAGE_BINDING, target, SampledLayout::ShaderReadOnly))
+            .map_err(VulkanDrawError::at(BackendStep::BindFrameData))?;
+        Ok(Arc::new(set))
     }
 }
 

@@ -32,6 +32,7 @@ pub const REC2020_LUMA: [f64; 3] = [0.2627, 0.6780, 0.0593];
 
 const WORKING_RANGE: f64 = f16::MAX.to_f64_const();
 pub const UNPREMULTIPLIED_ALPHA_FLOOR: f64 = 1e-7;
+const SRGB_GAMUT_TOLERANCE: f64 = 1e-4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LinearRec2020 {
@@ -79,10 +80,20 @@ impl LinearRec2020 {
         )
     }
 
-    fn to_srgb_linear(self) -> [f64; 3] {
+    pub(crate) fn to_srgb_linear(self) -> [f64; 3] {
         ColorPrimaries::Rec2020
             .to_primaries(ColorPrimaries::Srgb)
             .mul_vec(self.channels())
+    }
+
+    #[must_use]
+    pub fn to_clamped_srgb_linear(self) -> Option<[f64; 3]> {
+        let [r, g, b] = self.to_srgb_linear();
+        Some([
+            clamp_srgb_unit(r)?,
+            clamp_srgb_unit(g)?,
+            clamp_srgb_unit(b)?,
+        ])
     }
 
     #[must_use]
@@ -198,6 +209,16 @@ impl WorkingColor {
         let [r, g, b] = self.rgb.channels().map(|channel| channel * alpha);
         WorkingPixel { r, g, b, a: alpha }
     }
+
+    #[must_use]
+    pub fn to_srgb_premultiplied(self) -> Option<[f64; 4]> {
+        let alpha = self.alpha.get();
+        if alpha == 0.0 {
+            return Some([0.0; 4]);
+        }
+        let [r, g, b] = self.rgb.to_clamped_srgb_linear()?;
+        Some([r * alpha, g * alpha, b * alpha, alpha])
+    }
 }
 
 #[repr(C)]
@@ -250,6 +271,13 @@ impl WorkingPixel {
         }
     }
 
+    pub(crate) fn to_clamped_srgb_channels(self) -> Option<[f64; 4]> {
+        let alpha = clamp_srgb_unit(self.a)?;
+        let [r, g, b] =
+            LinearRec2020::from_channels(self.color_channels()).to_clamped_srgb_linear()?;
+        Some([r, g, b, alpha])
+    }
+
     pub(crate) fn premultiplied(straight: [f64; 3], alpha: f64) -> Self {
         let [r, g, b] = straight.map(|channel| channel * alpha);
         Self { r, g, b, a: alpha }
@@ -296,6 +324,11 @@ impl Mul<f64> for WorkingPixel {
     fn mul(self, factor: f64) -> Self {
         Self::from_channels(self.channels().map(|channel| channel * factor))
     }
+}
+
+fn clamp_srgb_unit(channel: f64) -> Option<f64> {
+    (channel.is_finite() && (-SRGB_GAMUT_TOLERANCE..=1.0 + SRGB_GAMUT_TOLERANCE).contains(&channel))
+        .then(|| channel.clamp(0.0, 1.0))
 }
 
 // https://www.w3.org/TR/css-color-4/#color-conversion-code

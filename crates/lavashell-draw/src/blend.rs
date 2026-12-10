@@ -47,6 +47,25 @@ enum ComponentMode {
 
 impl BlendMode {
     #[must_use]
+    pub const fn is_linear_srgb_target_invariant(self) -> bool {
+        matches!(
+            self,
+            Self::Clear
+                | Self::Src
+                | Self::Dst
+                | Self::SrcOver
+                | Self::DstOver
+                | Self::SrcIn
+                | Self::DstIn
+                | Self::SrcOut
+                | Self::DstOut
+                | Self::SrcAtop
+                | Self::DstAtop
+                | Self::Xor
+        )
+    }
+
+    #[must_use]
     pub const fn coverage_folds_into_source(self) -> bool {
         matches!(
             self,

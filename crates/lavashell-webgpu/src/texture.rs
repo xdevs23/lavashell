@@ -55,6 +55,7 @@ pub(crate) fn require_texture_shape(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TextureFormat {
     Rgba8Unorm,
+    Rgba8UnormSrgb,
     Bgra8Unorm,
     R8Unorm,
     R16Float,
@@ -69,7 +70,7 @@ impl TextureFormat {
         match self {
             Self::R8Unorm => 1,
             Self::R16Float => 2,
-            Self::Rgba8Unorm | Self::Bgra8Unorm => 4,
+            Self::Rgba8Unorm | Self::Rgba8UnormSrgb | Self::Bgra8Unorm => 4,
             Self::Rgba16Float => 8,
             Self::Rgba32Float => 16,
         }
@@ -78,6 +79,7 @@ impl TextureFormat {
     pub(crate) fn raw(self) -> GpuTextureFormat {
         match self {
             Self::Rgba8Unorm => GpuTextureFormat::Rgba8unorm,
+            Self::Rgba8UnormSrgb => GpuTextureFormat::Rgba8unormSrgb,
             Self::Bgra8Unorm => GpuTextureFormat::Bgra8unorm,
             Self::R8Unorm => GpuTextureFormat::R8unorm,
             Self::R16Float => GpuTextureFormat::R16float,

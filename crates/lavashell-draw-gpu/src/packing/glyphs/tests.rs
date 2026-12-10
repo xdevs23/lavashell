@@ -133,6 +133,7 @@ fn pack_glyph_leaf(
             start: RootStart::Planned,
             output_headroom: OutputHeadroom::Unbounded,
         },
+        working_space: crate::WorkingSpace::LinearRec2020,
         inputs: Vec::new(),
     };
     packing.data.leaves.clear();

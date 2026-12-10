@@ -254,6 +254,10 @@ impl Image {
         require_usage(self.usage, required)
     }
 
+    pub(crate) fn supports_usage(&self, required: vk::ImageUsageFlags) -> bool {
+        self.usage.contains(required)
+    }
+
     pub(crate) fn subresource_layers() -> vk::ImageSubresourceLayers {
         vk::ImageSubresourceLayers::default()
             .aspect_mask(vk::ImageAspectFlags::COLOR)

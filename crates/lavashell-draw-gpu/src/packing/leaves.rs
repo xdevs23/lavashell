@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use super::WorkingSpace;
 use super::axis_rrect::AxisPlacementDependence;
 use super::geometry::OpPiece;
 use super::leaf_inputs::LeafInput;
@@ -51,6 +52,7 @@ pub(super) struct PlacedLeaf<Sampling> {
 }
 
 pub(crate) struct PackedLeaf<Sampling> {
+    working_space: WorkingSpace,
     ops: Vec<PrimitiveOp>,
     inputs: Vec<LeafInput<Sampling>>,
     pieces: Vec<Vec<OpPiece<Sampling>>>,
@@ -131,6 +133,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             };
             let header = LeafHeader::try_from_slice(&self.data.leaf_range.header)?;
             let packed = PackedLeaf {
+                working_space: self.working_space,
                 ops: ops.to_vec(),
                 inputs: std::mem::take(&mut self.inputs),
                 pieces,
@@ -153,7 +156,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         packed: &PackedLeaf<Sampling>,
         ops: &[PrimitiveOp],
     ) -> Result<Option<LeafHeader>, GpuDrawError> {
-        if packed.ops.len() != ops.len() {
+        if packed.working_space != self.working_space || packed.ops.len() != ops.len() {
             return Ok(None);
         }
         let old_header = &packed.range.header;

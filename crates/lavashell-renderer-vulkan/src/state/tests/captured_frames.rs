@@ -4,7 +4,7 @@ use crate::vulkan::PresentingBackend;
 use ash::vk;
 use lavashell_draw::{
     CompletedFrame, DrawError as CanvasError, ExecutionPlan, OutputColorSpace, PixelExtent,
-    SurfaceBackend, UntimedPasses, select_backend,
+    SurfaceBackend, SurfaceHistory, UntimedPasses, select_backend,
 };
 use lavashell_ids::SurfaceKey;
 use lavashell_test_draw_reference::from_f16_bits;
@@ -163,5 +163,9 @@ impl CanvasBackend<RenderTarget> for CapturingBackend {
 impl SurfaceBackend<RenderTarget, vk::SurfaceFormatKHR> for CapturingBackend {
     fn surface_encoding(&self, format: vk::SurfaceFormatKHR) -> Option<OutputColorSpace> {
         self.presenting.surface_encoding(format)
+    }
+
+    fn surface_history(&self, surface: &SurfaceKey) -> SurfaceHistory {
+        self.presenting.surface_history(surface)
     }
 }

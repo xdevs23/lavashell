@@ -9,6 +9,7 @@ mod coverage_edge_cases;
 mod coverage_programs;
 mod damage;
 mod device_target;
+mod direct_srgb;
 mod discarded;
 mod external_colors;
 mod external_images;
@@ -376,9 +377,10 @@ fn parity_of_drawn(
         PARITY_SPACE,
     )?;
     let stored = reference_frame(ReferencePrecision::WorkingRgba16F, scene, PARITY_SPACE)?;
+    let writes = WriteCounts::of(plan)?;
     Ok(Parity {
         output_code_steps: code_steps_outside(&drawn.output, &exact.output, &toward_zero.output)?,
-        working: working_excess(&drawn.working, &stored.working, &WriteCounts::of(plan)?),
+        working: working_excess(&drawn.working, &stored.working, &writes),
     })
 }
 
@@ -416,7 +418,7 @@ fn code_steps_outside(
     exact: &PixelBuffer,
     toward_zero: &PixelBuffer,
 ) -> Result<u8, VulkanTestFailure> {
-    let mut steps = 0;
+    let mut steps = 0_u8;
     for (x, y) in drawn.extent().pixels() {
         let [drawn, exact, toward_zero] =
             [drawn, exact, toward_zero].map(|buffer| buffer.pixel_rgba8(x, y));

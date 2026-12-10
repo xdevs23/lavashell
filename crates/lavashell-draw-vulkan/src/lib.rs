@@ -9,6 +9,7 @@ mod draw;
 mod error;
 mod external_layouts;
 mod external_sampling;
+mod frame_path;
 mod frame_root;
 mod frame_slots;
 mod frame_texture_sets;

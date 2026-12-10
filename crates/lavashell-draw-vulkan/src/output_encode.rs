@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
-use crate::pipelines::{PipelineKey, Pipelines, SINGLE_IMAGE_BINDING, render_pass};
+use crate::pipelines::{PipelineKey, Pipelines, SINGLE_IMAGE_BINDING, TargetFormat, render_pass};
 use crate::recorder::written_area;
 use crate::sampled_state::SAMPLED;
 use crate::surface_state::{ResidentTarget, TargetImage, created};
@@ -182,6 +182,22 @@ impl OutputImage {
         self.space.headroom()
     }
 
+    pub(crate) const fn space(&self) -> OutputColorSpace {
+        self.space
+    }
+
+    pub(crate) const fn srgb_target_format(&self) -> Option<TargetFormat> {
+        match (self.texels, self.space) {
+            (OutputTexels::Rgba8Srgb, OutputColorSpace::SrgbRgba8EncodedOnWrite) => {
+                Some(TargetFormat::Rgba8Srgb)
+            }
+            (OutputTexels::Bgra8Srgb, OutputColorSpace::SrgbRgba8EncodedOnWrite) => {
+                Some(TargetFormat::Bgra8Srgb)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) const fn format(&self) -> ColorFormat {
         self.texels.format()
     }
@@ -203,10 +219,17 @@ impl OutputImage {
     }
 }
 
+pub(crate) struct DirectTargetFramebuffers {
+    pub(crate) loading: RenderTargetFramebuffer,
+    pub(crate) clearing: RenderTargetFramebuffer,
+    pub(crate) discarding: RenderTargetFramebuffer,
+}
+
 pub(crate) struct SurfaceOutput {
     working: Arc<DescriptorSet>,
     passes: EncodePasses,
     targets: Vec<EncodedTarget>,
+    direct_targets: Vec<(TargetFormat, DirectTargetFramebuffers)>,
 }
 
 #[derive(Default)]
@@ -251,7 +274,37 @@ impl SurfaceOutput {
             working: Arc::new(working),
             passes: EncodePasses::default(),
             targets: Vec::new(),
+            direct_targets: Vec::new(),
         })
+    }
+
+    pub(crate) fn direct_framebuffers(
+        &mut self,
+        pipelines: &Pipelines,
+        target: &RenderTarget,
+        format: TargetFormat,
+    ) -> Result<&DirectTargetFramebuffers, VulkanDrawError> {
+        let known = (self.direct_targets.iter()).position(|(known_format, framebuffers)| {
+            *known_format == format && framebuffers.loading.draws_into(target)
+        });
+        let index = if let Some(index) = known {
+            index
+        } else {
+            let passes = (pipelines.shapes().passes_for(format)).ok_or(
+                VulkanDrawError::RenderTargetFormat {
+                    format: target.format(),
+                    color_space: target.color_space(),
+                },
+            )?;
+            let framebuffers = DirectTargetFramebuffers {
+                loading: created(RenderTargetFramebuffer::new(&passes.loading, target))?,
+                clearing: created(RenderTargetFramebuffer::new(&passes.clearing, target))?,
+                discarding: created(RenderTargetFramebuffer::new(&passes.discarding, target))?,
+            };
+            self.direct_targets.push((format, framebuffers));
+            self.direct_targets.len() - 1
+        };
+        Ok(&self.direct_targets[index].1)
     }
 
     pub(crate) fn record(
@@ -292,10 +345,10 @@ impl SurfaceOutput {
         target: &RenderTarget,
         output: &OutputImage,
         clear: &PassClear,
-    ) -> Result<(), DrawError> {
+    ) -> Result<(usize, usize), DrawError> {
         let constants = output.decode_constants(clear)?;
         let Some(area) = written_area(&clear.range)? else {
-            return Ok(());
+            return Ok((0, 0));
         };
         let pipeline = pipelines.pipeline(PipelineKey::Decode)?;
         let encoded = self.target_of(pipelines.device(), target, output)?;
@@ -315,7 +368,7 @@ impl SurfaceOutput {
             pass.draw(COVER_TRIANGLE_VERTICES, 1, 0)
         }))
         .map_err(record)?;
-        Ok(())
+        Ok((1, 1))
     }
 
     fn target_of(

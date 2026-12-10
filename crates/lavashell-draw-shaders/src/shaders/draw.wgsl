@@ -320,6 +320,13 @@ fn shape_domain(shape: vec4<u32>, origin: vec2<f32>) -> vec4<f32> {
 }
 
 fn pixel_coverage(fragment: Fragment) -> f32 {
+    if (fragment.shape.x == SHAPE_RECT
+        && fragment.shape.z != 0u
+        && fragment.clips.z == 0u
+        && fragment.placement_clips.z == 0u)
+    {
+        return 1.0;
+    }
     let device_origin = floor(fragment.position.xy);
     let origin = device_origin - fragment.offset_opacity.xy;
     let clipped = intersect_rects(

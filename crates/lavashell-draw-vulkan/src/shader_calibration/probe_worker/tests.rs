@@ -81,6 +81,7 @@ fn a_cancelled_worker_stops_before_it_builds_a_pipeline_of_a_prebuild()
         Brushing::Shape,
         BlendRoute::SingleSource(BlendMode::SrcOver),
         ShaderGroup::full(),
+        crate::pipelines::TargetFormat::Rgba16F,
     );
     let prebuild = ProbeRequest::Prebuild {
         partition: Arc::new(Partition::full()),

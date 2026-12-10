@@ -46,6 +46,17 @@ impl WorkloadTracker {
         }
     }
 
+    pub fn merge_counts(&mut self, other: &Self) {
+        for (needs, pixels) in other.pixels() {
+            let target = &mut self.pixels[needs];
+            *target = target.saturating_add(pixels);
+        }
+        for (earlier, later, count) in other.adjacent() {
+            let target = &mut self.adjacent[earlier][later];
+            *target = target.saturating_add(count);
+        }
+    }
+
     pub fn pixels(&self) -> impl Iterator<Item = (ShaderFeatures, u64)> + '_ {
         ShaderFeatures::subsets()
             .map(|needs| (needs, self.pixels[needs]))

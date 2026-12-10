@@ -8,8 +8,8 @@ use lavashell_core::scene::tree::SceneSnapshot;
 use lavashell_core::surface::{SurfaceId, SurfaceState};
 use lavashell_draw::{
     CanvasBackend, CompletedFrame, DrawError, ExecutionPlan, OutputColorSpace, PathData,
-    PixelExtent, PixelRange, SurfaceBackend, UntimedPasses, WorkingImage, WorkingPixel,
-    register_backend, select_backend,
+    PixelExtent, PixelRange, SurfaceBackend, SurfaceHistory, UntimedPasses, WorkingImage,
+    WorkingPixel, register_backend, select_backend,
 };
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
 use lavashell_ids::SurfaceKey;
@@ -242,6 +242,10 @@ impl CanvasBackend<RenderTarget> for CapturingDrawBackend {
 impl SurfaceBackend<RenderTarget, vk::SurfaceFormatKHR> for CapturingDrawBackend {
     fn surface_encoding(&self, format: vk::SurfaceFormatKHR) -> Option<OutputColorSpace> {
         self.presenting.surface_encoding(format)
+    }
+
+    fn surface_history(&self, surface: &SurfaceKey) -> SurfaceHistory {
+        self.presenting.surface_history(surface)
     }
 }
 

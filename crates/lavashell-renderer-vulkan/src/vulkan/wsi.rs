@@ -3,7 +3,7 @@ use crate::Error;
 use ash::vk;
 use lavashell_core::color;
 use lavashell_core::prelude::{HdrMetadata, OutputInfo, OutputProfile, OutputRequest, PixelSize};
-use lavashell_draw::{DrawError, narrow_f64_to_f32};
+use lavashell_draw::{DrawError, SurfaceHistory, narrow_f64_to_f32};
 use lavashell_ids::SurfaceKey;
 use lavashell_platform::{FrameOutcome, PresentationFeedback, SurfaceAlpha, SurfaceContents};
 use lavashell_vulkan::{
@@ -126,9 +126,16 @@ impl SurfaceTarget {
         (self.chain.as_mut()).map_or(Ok(()), |chain| chain.wait_until_in_flight(0))
     }
 
-    pub fn contents(&self, size: PixelSize) -> Result<SurfaceContents, Error> {
-        let drawn_at_size =
-            !self.stale && (self.chain.as_ref()).is_some_and(|chain| chain.requested_size == size);
+    pub fn contents(
+        &self,
+        size: PixelSize,
+        backend: &PresentingBackend,
+    ) -> Result<SurfaceContents, Error> {
+        let drawn_at_size = !self.stale
+            && (self.chain.as_ref()).is_some_and(|chain| {
+                chain.requested_size == size
+                    && backend.surface_history(&chain.key) == SurfaceHistory::Preserved
+            });
         if drawn_at_size && self.extent_change()? == extent::ExtentChange::Kept {
             Ok(SurfaceContents::Current)
         } else {
@@ -176,8 +183,17 @@ impl SurfaceTarget {
         let capabilities =
             (self.surface.capabilities(&self.device)).map_err(Error::QuerySurfaceCapabilities)?;
         let formats = (self.surface.formats(&self.device)).map_err(Error::QuerySurfaceFormats)?;
-        let selected =
-            crate::color::select(&formats, backend, self.request).ok_or(Error::NoSurfaceFormat)?;
+        let selected = crate::color::select(&formats, backend, self.request, self.alpha)
+            .ok_or(Error::NoSurfaceFormat)?;
+        let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST;
+        if self.alpha == SurfaceAlpha::Opaque
+            && crate::color::is_hardware_srgb(selected.format)
+            && capabilities
+                .supported_usage_flags
+                .contains(vk::ImageUsageFlags::SAMPLED)
+        {
+            usage |= vk::ImageUsageFlags::SAMPLED;
+        }
         let request = SwapchainRequest {
             min_image_count: image_count(&capabilities),
             format: vk::SurfaceFormatKHR {
@@ -185,7 +201,7 @@ impl SurfaceTarget {
                 color_space: selected.color_space,
             },
             extent: extent(&capabilities, size),
-            usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST,
+            usage,
             transform: self.transform.unwrap_or(capabilities.current_transform),
             composite_alpha: composite_alpha(&capabilities, self.alpha)
                 .ok_or(Error::NoCompositeAlpha)?,

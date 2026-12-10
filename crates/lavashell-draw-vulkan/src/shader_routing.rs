@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::VulkanDrawBackend;
-use crate::pipelines::{PipelineKey, Pipelines};
+use crate::pipelines::{PipelineKey, Pipelines, TargetFormat};
 use crate::shader_calibration::{
     CalibrationKey, ProbeReply, ProbeRequest, ProbeWorker, StoredCalibration,
 };
@@ -10,6 +10,7 @@ use lavashell_draw_gpu::{CostTable, PieceRouting, WorkloadTracker};
 use lavashell_draw_shaders::Partition;
 use lavashell_error_chain::message_chain;
 use lavashell_vulkan::{CopiedPipelineCache, MeasuredShaderCalibration, ShaderProbes};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -28,7 +29,7 @@ pub(crate) struct CalibrationStore {
 struct Calibration {
     store: CalibrationStore,
     state: CalibrationState,
-    workload: WorkloadTracker,
+    workloads: HashMap<TargetFormat, WorkloadTracker>,
     frames_since_evaluation: u32,
 }
 
@@ -119,7 +120,7 @@ impl ShaderRouting {
             calibration: Some(Calibration {
                 store,
                 state,
-                workload: WorkloadTracker::default(),
+                workloads: HashMap::new(),
                 frames_since_evaluation: 0,
             }),
         }
@@ -129,10 +130,12 @@ impl ShaderRouting {
         self.partition = partition;
     }
 
-    pub(crate) fn pieces(&mut self) -> PieceRouting<'_> {
+    pub(crate) fn pieces(&mut self, target_format: TargetFormat) -> PieceRouting<'_> {
+        let workload = (self.calibration.as_mut())
+            .map(|calibration| calibration.workloads.entry(target_format).or_default());
         PieceRouting {
             partition: &self.partition,
-            workload: (self.calibration.as_mut()).map(|calibration| &mut calibration.workload),
+            workload,
         }
     }
 
@@ -173,10 +176,12 @@ impl Calibration {
             evaluates,
             finished_a_frame,
         };
-        let state = (self.state).request(pipelines, partition, &self.workload, progress)?;
+        let state = (self.state).request(pipelines, partition, &self.workloads, progress)?;
         if evaluates {
             self.frames_since_evaluation = 0;
-            self.workload.restart();
+            for tracker in self.workloads.values_mut() {
+                tracker.restart();
+            }
         }
         Some(Self { state, ..self })
     }
@@ -233,7 +238,7 @@ impl CalibrationState {
         self,
         pipelines: &Pipelines,
         partition: &Partition,
-        workload: &WorkloadTracker,
+        workloads: &HashMap<TargetFormat, WorkloadTracker>,
         progress: FrameProgress,
     ) -> Option<Self> {
         match self {
@@ -246,17 +251,24 @@ impl CalibrationState {
                 costs,
                 awaits_prebuilt: false,
             } if progress.evaluates => {
-                let Some(cheaper) = costs.cheaper_partition(partition, workload) else {
+                let mut combined = WorkloadTracker::default();
+                for workload in workloads.values() {
+                    combined.merge_counts(workload);
+                }
+                let Some(cheaper) = costs.cheaper_partition(partition, &combined) else {
                     return Some(Self::Calibrated {
                         link,
                         costs,
                         awaits_prebuilt: false,
                     });
                 };
-                let keys = (workload.drawn())
-                    .map(|drawn| {
-                        let group = cheaper.group_of(drawn.needs);
-                        PipelineKey::Draw(drawn.brushing, drawn.route, group)
+                let keys = (workloads.iter())
+                    .flat_map(|(&format, workload)| {
+                        let cheaper = &cheaper;
+                        workload.drawn().map(move |drawn| {
+                            let group = cheaper.group_of(drawn.needs);
+                            PipelineKey::Draw(drawn.brushing, drawn.route, group, format)
+                        })
                     })
                     .filter(|key| !pipelines.is_built(*key))
                     .collect();

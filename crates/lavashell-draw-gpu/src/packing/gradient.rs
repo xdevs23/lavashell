@@ -2,6 +2,7 @@
 use super::geometry::PackedPaint;
 use super::glyphs::OptionalMaskPlacement;
 use super::needs::PieceNeeds;
+use super::working_space::WorkingSpace;
 use super::{Packing, entry_count, premultiplied};
 use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
@@ -10,12 +11,52 @@ use crate::steps::ImageTexture;
 use crate::word_space::{narrow_to_f32, word_index};
 use lavashell_draw::{
     AffineTransform, GradientKind, GradientSpec, HuePath, InterpolationSpace, RAMP_SAMPLES,
-    RampMaskSpec, narrow_f64_to_f32,
+    RampEncoding, RampMaskSpec, narrow_f64_to_f32,
 };
 use lavashell_draw_shaders::records::{GradientHeader, GradientStopRecord, words_of};
 use lavashell_draw_shaders::shader_codes::{
     BrushKind, GradientGeometry, ShaderCode, SpaceCoordinates,
 };
+
+fn eligible_ramp_geometry(
+    spec: &GradientSpec,
+    paint_from_local: AffineTransform,
+    largest_page_side: u32,
+) -> Option<(GradientGeometry, AffineTransform)> {
+    if largest_page_side < RAMP_SAMPLES {
+        return None;
+    }
+    let (geometry, ramp_from_paint) = ramp_geometry(spec.kind())?;
+    let from_local = ramp_from_paint.concat(paint_from_local).ok()?;
+    if (from_local.matrix().into_iter()).any(|entry| narrow_f64_to_f32(entry).is_err()) {
+        return None;
+    }
+    Some((geometry, from_local))
+}
+
+pub(super) fn eligible_ramp_spec(
+    spec: &GradientSpec,
+    paint_from_local: AffineTransform,
+    encoding: RampEncoding,
+    largest_page_side: u32,
+) -> Option<RampMaskSpec<'_>> {
+    if eligible_ramp_geometry(spec, paint_from_local, largest_page_side).is_some() {
+        RampMaskSpec::of_encoding(spec.stops(), spec.interpolation(), encoding)
+    } else {
+        None
+    }
+}
+
+fn eligible_ramp(
+    spec: &GradientSpec,
+    paint_from_local: AffineTransform,
+    encoding: RampEncoding,
+    largest_page_side: u32,
+) -> Option<(GradientGeometry, AffineTransform, RampMaskSpec<'_>)> {
+    let (geometry, from_local) = eligible_ramp_geometry(spec, paint_from_local, largest_page_side)?;
+    let ramp = RampMaskSpec::of_encoding(spec.stops(), spec.interpolation(), encoding)?;
+    Some((geometry, from_local, ramp))
+}
 
 fn ramp_geometry(kind: GradientKind) -> Option<(GradientGeometry, AffineTransform)> {
     match kind {
@@ -62,31 +103,36 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         spec: &GradientSpec,
         paint_from_local: AffineTransform,
     ) -> Result<Option<PackedPaint<Sampling>>, GpuDrawError> {
-        if self.atlas.largest_page_side() < RAMP_SAMPLES {
-            return Ok(None);
-        }
-        let Some((geometry, ramp_from_paint)) = ramp_geometry(spec.kind()) else {
-            return Ok(None);
-        };
-        let Ok(from_local) = ramp_from_paint.concat(paint_from_local) else {
-            return Ok(None);
-        };
-        if (from_local.matrix().into_iter()).any(|entry| narrow_f64_to_f32(entry).is_err()) {
-            return Ok(None);
-        }
-        let Some(ramp) = RampMaskSpec::of(spec.stops(), spec.interpolation()) else {
+        let encoding = self.working_space.ramp_encoding();
+        let Some((geometry, from_local, ramp)) = eligible_ramp(
+            spec,
+            paint_from_local,
+            encoding,
+            self.atlas.largest_page_side(),
+        ) else {
             return Ok(None);
         };
         if self.data.rejected_ramps.get(ramp.ramp_key()).is_some() {
             return Ok(None);
         }
-        let slot = match self.place_optional_mask(ramp.key(), || ramp.rasterize())? {
-            OptionalMaskPlacement::Placed(slot) => slot,
-            OptionalMaskPlacement::Empty => {
-                self.data.rejected_ramps.insert(ramp.ramp_key().clone(), ());
-                return Ok(None);
+        let slot = match self.working_space {
+            WorkingSpace::LinearSrgb => {
+                let key = ramp.key();
+                let slot = (self.atlas.resident_mask(&key))
+                    .ok_or(GpuDrawError::MissingSrgbGradientRamp)?;
+                self.read_mask(key);
+                slot
             }
-            OptionalMaskPlacement::Fallback => return Ok(None),
+            WorkingSpace::LinearRec2020 => {
+                match self.place_optional_mask(ramp.key(), || ramp.rasterize())? {
+                    OptionalMaskPlacement::Placed(slot) => slot,
+                    OptionalMaskPlacement::Empty => {
+                        self.data.rejected_ramps.insert(ramp.ramp_key().clone(), ());
+                        return Ok(None);
+                    }
+                    OptionalMaskPlacement::Fallback => return Ok(None),
+                }
+            }
         };
         let page_side = f64::from(slot.page_side);
         let u_origin = (f64::from(slot.left) + 0.5) / page_side;

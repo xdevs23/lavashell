@@ -7,7 +7,7 @@ use super::axis_rrect::{
 use super::needs::PieceNeeds;
 use super::outlines::{ClipRegion, PackedClip};
 use super::runs::{PieceSource, RunPiece};
-use super::{Packing, RangeId, order_pieces, premultiplied};
+use super::{Packing, RangeId, WorkingSpace, order_pieces, premultiplied_in};
 use crate::error::GpuDrawError;
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::glyph_pages::AtlasPage;
@@ -70,9 +70,10 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let Some(written) = scissor.pixel_range(self.extent) else {
             return Ok(());
         };
+        let working_space = self.working_space;
         let cleared_to = |color| -> Result<PassClear, GpuDrawError> {
             Ok(PassClear {
-                color: premultiplied(color)?,
+                color: premultiplied_in(color, working_space)?,
                 range: written.clone(),
             })
         };
@@ -230,7 +231,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             PrimitiveShape::Glyphs(glyphs) => return self.glyphs(glyphs, template, drawn),
             PrimitiveShape::RoundedRect(shape) => {
                 let outline = self.outline(*shape)?;
-                (outline.filled(), outline.fill_needs())
+                (outline.filled_within(&quads)?, outline.fill_needs())
             }
             PrimitiveShape::Band { outer, inner } => (
                 [
@@ -297,7 +298,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             let needs = template.needs.and(outline.fill_needs());
             return Ok(self
                 .shape_piece(
-                    outline.filled(),
+                    outline.filled_within(&[quad])?,
                     template.record,
                     None,
                     template.image,
@@ -312,7 +313,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         let mut pieces = Vec::with_capacity(2);
         let interior_record = record_with_clip(template.record, interior_clip);
         if let Some(piece) = self.shape_piece(
-            outline.rect_shape_words(),
+            outline.rect_shape_words_within(&[interior])?,
             interior_record,
             None,
             template.image.clone(),
@@ -330,7 +331,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             let rim_record = record_with_clip(template.record, rim_clip);
             let rim_needs = rim_clip.needs.and(paint).and(outline.fill_needs());
             if let Some(piece) = self.shape_piece(
-                outline.filled(),
+                outline.filled_within(&rim_quads)?,
                 rim_record,
                 None,
                 template.image,
@@ -376,7 +377,7 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
                 ..
             }) => PackedPaint {
                 paint: [BrushKind::Solid.code(), 0, 0, 0],
-                color: premultiplied(*color)?,
+                color: premultiplied_in(*color, self.working_space)?,
                 from_local: paint_from_local,
                 image: None,
                 needs: PieceNeeds::default(),
@@ -387,6 +388,8 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             }) => {
                 if let Some(ramp) = self.try_ramp_paint(spec, paint_from_local)? {
                     ramp
+                } else if self.working_space == WorkingSpace::LinearSrgb {
+                    return Err(GpuDrawError::MissingSrgbGradientRamp);
                 } else {
                     PackedPaint {
                         paint: [BrushKind::Gradient.code(), self.gradient(spec)?, 0, 0],

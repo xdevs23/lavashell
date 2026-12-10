@@ -36,7 +36,8 @@ mod tests;
 
 pub use backend::{
     BackendFactory, BackendLayer, CanvasBackend, CompletedFrame, FrameCpuTime, FrameMetrics,
-    SelectedBackend, SubmissionTimes, SurfaceBackend, register_backend, select_backend,
+    SelectedBackend, SubmissionTimes, SurfaceBackend, SurfaceHistory, register_backend,
+    select_backend,
 };
 #[cfg(target_arch = "wasm32")]
 pub use backend::{
@@ -76,8 +77,8 @@ pub use glyph::{
     AtlasFormat, AtlasMaskKey, AtlasPlacement, AtlasSlot, GlyphAtlas, GlyphAtlasFull,
     GlyphAtlasHost, GlyphDrawing, GlyphFaceId, GlyphMask, GlyphMaskKey, GlyphMaskKind,
     GlyphMaskPixels, GlyphMasks, GlyphPositioning, GlyphRun, GlyphsShape, PathMaskKey,
-    PathMaskMode, PathMaskSpec, PositionedGlyph, RAMP_SAMPLES, RampMaskKey, RampMaskSpec, RunGlyph,
-    ShadowMaskKey, ShadowMaskPlan, SubpixelOrigin,
+    PathMaskMode, PathMaskSpec, PositionedGlyph, RAMP_SAMPLES, RampEncoding, RampMaskKey,
+    RampMaskSpec, RunGlyph, ShadowMaskKey, ShadowMaskPlan, SubpixelOrigin,
 };
 pub use gradient::{
     GradientExtend, GradientKind, GradientSpec, GradientStop, GradientStops, SweepDirection,

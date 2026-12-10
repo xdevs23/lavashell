@@ -3,10 +3,13 @@ use super::{AtlasMaskKey, GlyphMask, GlyphMaskKey, GlyphMaskPixels};
 use crate::FramesInFlight;
 use lavashell_enum_values::enum_with_values;
 use lavashell_error_chain::next_step::{NamesNextStep, NextStep};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use unsubmitted::UnsubmittedChanges;
 
+mod pages;
 mod unsubmitted;
+
+use pages::{Cell, FormatPages};
 
 const SIDE_HOLDING_MANY_GLYPHS: u32 = 512;
 
@@ -15,6 +18,7 @@ enum_with_values! {
     pub enum AtlasFormat {
         R8,
         Rgba8,
+        Rgba8Srgb,
         R16F,
         Rgba16F,
     }
@@ -89,49 +93,6 @@ struct UsedCell {
     room: [u32; 2],
 }
 
-#[derive(Clone, Debug, Default)]
-struct FormatPages {
-    pages: Vec<Option<Page>>,
-    shelves_by_room: BTreeSet<ShelfRoom>,
-    pages_by_room: BTreeSet<PageRoom>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct ShelfRoom {
-    height: u32,
-    free_width: u32,
-    page: usize,
-    shelf: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct PageRoom {
-    free_height: u32,
-    page: usize,
-}
-
-#[derive(Clone, Debug)]
-struct Page {
-    side: u32,
-    shelves: Vec<Shelf>,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Shelf {
-    top: u32,
-    height: u32,
-    filled: u32,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Cell {
-    page: usize,
-    page_side: u32,
-    left: u32,
-    top: u32,
-    room: [u32; 2],
-}
-
 #[derive(Clone, Copy, Debug)]
 struct ResidentMask {
     slot: AtlasSlot,
@@ -156,6 +117,7 @@ impl AtlasFormat {
         match pixels {
             GlyphMaskPixels::R8(_) => Self::R8,
             GlyphMaskPixels::Rgba8(_) => Self::Rgba8,
+            GlyphMaskPixels::Rgba8Srgb(_) => Self::Rgba8Srgb,
             GlyphMaskPixels::R16F(_) => Self::R16F,
             GlyphMaskPixels::Rgba16F(_) => Self::Rgba16F,
         }
@@ -164,7 +126,7 @@ impl AtlasFormat {
     const fn bytes_per_pixel(self) -> u64 {
         match self {
             Self::R8 => 1,
-            Self::Rgba8 => 4,
+            Self::Rgba8 | Self::Rgba8Srgb => 4,
             Self::R16F => 2,
             Self::Rgba16F => 8,
         }
@@ -282,6 +244,48 @@ impl GlyphAtlas {
             .saturating_add(page_bytes(glyph_side, AtlasFormat::Rgba8))
     }
 
+    fn optional_page_side(&self, format: AtlasFormat, width: u32, height: u32) -> Option<u32> {
+        let budget = match self.spare_memory_bytes {
+            Some(spare) => Some(spare.checked_sub(self.reserved_glyph_page_bytes())?),
+            None => None,
+        };
+        self.new_page_side_within(format, width, height, budget)
+    }
+
+    #[must_use]
+    pub fn contains_mask(&self, key: &AtlasMaskKey) -> bool {
+        self.slots.contains_key(key)
+    }
+
+    pub fn try_place_all_optional<'mask>(
+        &mut self,
+        existing: impl IntoIterator<Item = &'mask AtlasMaskKey>,
+        masks: impl IntoIterator<Item = (AtlasMaskKey, &'mask GlyphMask)>,
+    ) -> Option<Vec<(AtlasMaskKey, AtlasPlacement)>> {
+        let earlier = std::mem::take(&mut self.unsubmitted);
+        for key in existing {
+            if self.resident_mask(key).is_none() {
+                self.undo_unsubmitted_changes();
+                self.unsubmitted = earlier;
+                return None;
+            }
+        }
+        let spare_before = self.spare_memory_bytes;
+        let mut placed = Vec::new();
+        for (key, mask) in masks {
+            let Some(placement) = self.try_place_optional(key.clone(), mask) else {
+                self.undo_unsubmitted_changes();
+                self.unsubmitted = earlier;
+                self.spare_memory_bytes = spare_before;
+                return None;
+            };
+            placed.push((key, placement));
+        }
+        let own = std::mem::replace(&mut self.unsubmitted, earlier);
+        self.unsubmitted.merge_later(own);
+        Some(placed)
+    }
+
     pub fn resident(&mut self, key: &GlyphMaskKey) -> Option<AtlasSlot> {
         self.resident_mask(&AtlasMaskKey::Glyph(*key))
     }
@@ -360,11 +364,7 @@ impl GlyphAtlas {
         let cell = if let Some(cell) = self.existing_or_idle_cell(format, width, height) {
             cell
         } else {
-            let budget = match self.spare_memory_bytes {
-                Some(spare) => Some(spare.checked_sub(self.reserved_glyph_page_bytes())?),
-                None => None,
-            };
-            let side = self.new_page_side_within(format, width, height, budget)?;
+            let side = self.optional_page_side(format, width, height)?;
             self.allocate_new_page(format, side, width, height)
         };
         Some(AtlasPlacement::Uploaded(
@@ -474,133 +474,6 @@ fn page_bytes(side: u32, format: AtlasFormat) -> u64 {
     let side = u64::from(side);
     side.saturating_mul(side)
         .saturating_mul(format.bytes_per_pixel())
-}
-
-impl FormatPages {
-    fn cell(&mut self, width: u32, height: u32) -> Option<Cell> {
-        self.cell_on_a_shelf(width, height)
-            .or_else(|| self.cell_on_a_new_shelf(width, height))
-    }
-
-    fn shelf_with_room(&self, width: u32, height: u32) -> Option<ShelfRoom> {
-        let mut from = ShelfRoom {
-            height,
-            free_width: width,
-            page: 0,
-            shelf: 0,
-        };
-        loop {
-            let found = *self.shelves_by_room.range(from..).next()?;
-            if found.free_width >= width {
-                return Some(found);
-            }
-            from = ShelfRoom {
-                height: found.height,
-                ..from
-            };
-        }
-    }
-
-    fn cell_on_a_shelf(&mut self, width: u32, height: u32) -> Option<Cell> {
-        let room = self.shelf_with_room(width, height)?;
-        let page = self.pages.get_mut(room.page)?.as_mut()?;
-        let chosen = page.shelves.get_mut(room.shelf)?;
-        let left = chosen.filled;
-        chosen.filled += width;
-        let _taken = self.shelves_by_room.remove(&room);
-        let _absent_before = self.shelves_by_room.insert(ShelfRoom {
-            free_width: room.free_width - width,
-            ..room
-        });
-        Some(Cell {
-            page: room.page,
-            page_side: page.side,
-            left,
-            top: chosen.top,
-            room: [width, chosen.height],
-        })
-    }
-
-    fn cell_on_a_new_shelf(&mut self, width: u32, height: u32) -> Option<Cell> {
-        let from = PageRoom {
-            free_height: height,
-            page: 0,
-        };
-        let room = *self.pages_by_room.range(from..).next()?;
-        let page = self.pages.get_mut(room.page)?.as_mut()?;
-        let top = page.side - room.free_height;
-        let _taken = self.pages_by_room.remove(&room);
-        let _absent_before = self.pages_by_room.insert(PageRoom {
-            free_height: room.free_height - height,
-            ..room
-        });
-        let _absent_before = self.shelves_by_room.insert(ShelfRoom {
-            height,
-            free_width: page.side - width,
-            page: room.page,
-            shelf: page.shelves.len(),
-        });
-        page.shelves.push(Shelf {
-            top,
-            height,
-            filled: width,
-        });
-        Some(Cell {
-            page: room.page,
-            page_side: page.side,
-            left: 0,
-            top,
-            room: [width, height],
-        })
-    }
-
-    fn new_page(&mut self, side: u32, width: u32, height: u32) -> Cell {
-        let index = (self.pages.iter().position(Option::is_none)).unwrap_or(self.pages.len());
-        if index == self.pages.len() {
-            self.pages.push(None);
-        }
-        self.pages[index] = Some(Page {
-            side,
-            shelves: vec![Shelf {
-                top: 0,
-                height,
-                filled: width,
-            }],
-        });
-        let _absent_before = self.pages_by_room.insert(PageRoom {
-            free_height: side - height,
-            page: index,
-        });
-        let _absent_before = self.shelves_by_room.insert(ShelfRoom {
-            height,
-            free_width: side - width,
-            page: index,
-            shelf: 0,
-        });
-        Cell {
-            page: index,
-            page_side: side,
-            left: 0,
-            top: 0,
-            room: [width, height],
-        }
-    }
-
-    fn keep_only(&mut self, kept: impl Fn(usize) -> bool) {
-        for (index, page) in self.pages.iter_mut().enumerate() {
-            if !kept(index) {
-                *page = None;
-            }
-        }
-        while self.pages.last().is_some_and(Option::is_none) {
-            let _dropped_page = self.pages.pop();
-        }
-        let pages = &self.pages;
-        let on_a_kept_page = |page: usize| pages.get(page).is_some_and(Option::is_some);
-        self.shelves_by_room
-            .retain(|room| on_a_kept_page(room.page));
-        self.pages_by_room.retain(|room| on_a_kept_page(room.page));
-    }
 }
 
 #[cfg(test)]

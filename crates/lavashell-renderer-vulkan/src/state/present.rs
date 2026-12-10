@@ -62,7 +62,7 @@ impl<C: SurfaceControl> AttachedSurface<C> {
         let outcome = if physical.width == 0 || physical.height == 0 {
             Ok(FrameOutcome::EmptySurface)
         } else {
-            (painter.plan_frame(paint, request, || target.contents(physical)))
+            (painter.plan_frame(paint, request, || target.contents(physical, backend)))
                 .map_err(FrameError::Plan)
                 .and_then(|plan| {
                     let tracked_frame = control.tracks_presentation().then_some(frame.time);

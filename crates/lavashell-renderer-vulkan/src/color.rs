@@ -2,6 +2,7 @@
 use crate::vulkan::PresentingBackend;
 use ash::vk;
 use lavashell_core::prelude::*;
+use lavashell_platform::SurfaceAlpha;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Selection {
@@ -45,7 +46,9 @@ impl Candidate {
     }
 }
 
-const CANDIDATES: [Candidate; 5] = [
+const CANDIDATES: [Candidate; 7] = [
+    Candidate::unorm(vk::Format::B8G8R8A8_SRGB, Precision::Eight, 8, 8),
+    Candidate::unorm(vk::Format::R8G8B8A8_SRGB, Precision::Eight, 8, 8),
     Candidate::unorm(vk::Format::B8G8R8A8_UNORM, Precision::Eight, 8, 8),
     Candidate::unorm(vk::Format::R8G8B8A8_UNORM, Precision::Eight, 8, 8),
     Candidate::unorm(vk::Format::A2B10G10R10_UNORM_PACK32, Precision::Ten, 10, 2),
@@ -59,12 +62,25 @@ const CANDIDATES: [Candidate; 5] = [
     },
 ];
 
-fn candidates_holding(precision: Precision) -> Vec<&'static Candidate> {
-    let bits = |candidate: &&Candidate| candidate.precision.significand_bits();
+pub(crate) fn is_hardware_srgb(format: vk::Format) -> bool {
+    matches!(
+        format,
+        vk::Format::B8G8R8A8_SRGB | vk::Format::R8G8B8A8_SRGB
+    )
+}
+
+fn candidates_holding(precision: Precision, alpha: SurfaceAlpha) -> Vec<&'static Candidate> {
+    let sort_key = |candidate: &&Candidate| {
+        let srgb = is_hardware_srgb(candidate.format);
+        (candidate.precision.significand_bits(), !srgb)
+    };
     let mut holding: Vec<_> = (CANDIDATES.iter())
-        .filter(|candidate| bits(candidate) >= precision.significand_bits())
+        .filter(|candidate| {
+            candidate.precision.significand_bits() >= precision.significand_bits()
+                && (alpha == SurfaceAlpha::Opaque || !is_hardware_srgb(candidate.format))
+        })
         .collect();
-    holding.sort_by_key(bits);
+    holding.sort_by_key(sort_key);
     holding
 }
 
@@ -72,6 +88,7 @@ pub(crate) fn select(
     formats: &[vk::SurfaceFormatKHR],
     backend: &PresentingBackend,
     request: OutputRequest,
+    alpha: SurfaceAlpha,
 ) -> Option<Selection> {
     let space = color_space(request.profile);
     let offered = |candidate: &&&Candidate| {
@@ -85,7 +102,10 @@ pub(crate) fn select(
                     && offered.color_space == space
             })
     };
-    if let Some(candidate) = candidates_holding(request.precision).iter().find(offered) {
+    if let Some(candidate) = candidates_holding(request.precision, alpha)
+        .iter()
+        .find(offered)
+    {
         return Some(Selection {
             format: candidate.format,
             color_space: space,
@@ -100,7 +120,7 @@ pub(crate) fn select(
         });
     }
     if request != OutputRequest::default() {
-        let mut fallback = select(formats, backend, OutputRequest::default())?;
+        let mut fallback = select(formats, backend, OutputRequest::default(), alpha)?;
         fallback.info.requested = request;
         fallback.info.fallback = true;
         return Some(fallback);
@@ -141,6 +161,7 @@ mod tests {
             &formats,
             &*backend,
             OutputRequest::new(OutputProfile::Hdr10, Precision::Ten),
+            SurfaceAlpha::Opaque,
         )
         .ok_or(Error::NoSurfaceFormat)?;
         assert_eq!(hdr.info.color_bits, 10);
@@ -149,11 +170,20 @@ mod tests {
             &formats,
             &*backend,
             OutputRequest::new(OutputProfile::DisplayP3, Precision::Ten),
+            SurfaceAlpha::Opaque,
         )
         .ok_or(Error::NoSurfaceFormat)?;
         assert!(p3.info.fallback);
         assert_eq!(p3.info.profile, OutputProfile::Srgb);
-        assert!(select(&formats[1..], &*backend, OutputRequest::default()).is_none());
+        assert!(
+            select(
+                &formats[1..],
+                &*backend,
+                OutputRequest::default(),
+                SurfaceAlpha::Opaque
+            )
+            .is_none()
+        );
         Ok(())
     }
 
@@ -173,6 +203,7 @@ mod tests {
             ],
             &*presenting_backend(&drawing_renderer(&HeadlessPresentation::without_surfaces())?)?,
             OutputRequest::new(OutputProfile::Srgb, Precision::Twelve),
+            SurfaceAlpha::Opaque,
         )
         .ok_or(Error::NoSurfaceFormat)?;
         assert_eq!(selected.format, vk::Format::B8G8R8A8_UNORM);
@@ -198,6 +229,7 @@ mod tests {
             &formats,
             &*presenting_backend(&drawing_renderer(&HeadlessPresentation::without_surfaces())?)?,
             OutputRequest::new(OutputProfile::Hdr10, Precision::Eight),
+            SurfaceAlpha::Opaque,
         )
         .ok_or(Error::NoSurfaceFormat)?;
         assert_eq!(selected.format, vk::Format::A2B10G10R10_UNORM_PACK32);
@@ -222,10 +254,96 @@ mod tests {
             &formats,
             &*presenting_backend(&drawing_renderer(&HeadlessPresentation::without_surfaces())?)?,
             OutputRequest::new(OutputProfile::Hdr10, Precision::Eight),
+            SurfaceAlpha::Opaque,
         )
         .ok_or(Error::NoSurfaceFormat)?;
         assert_eq!(selected.color_space, vk::ColorSpaceKHR::SRGB_NONLINEAR);
         assert!(selected.info.fallback);
+        Ok(())
+    }
+
+    #[test]
+    fn an_opaque_srgb_request_prefers_hardware_srgb_and_a_transparent_one_prefers_unorm()
+    -> Result<(), TestError> {
+        let gpu = drawing_renderer(&HeadlessPresentation::without_surfaces())?;
+        let backend = presenting_backend(&gpu)?;
+        let both = [
+            pair(
+                vk::Format::B8G8R8A8_UNORM,
+                vk::ColorSpaceKHR::SRGB_NONLINEAR,
+            ),
+            pair(vk::Format::R8G8B8A8_SRGB, vk::ColorSpaceKHR::SRGB_NONLINEAR),
+            pair(vk::Format::B8G8R8A8_SRGB, vk::ColorSpaceKHR::SRGB_NONLINEAR),
+        ];
+        let bgra_srgb = select(
+            &both,
+            &*backend,
+            OutputRequest::default(),
+            SurfaceAlpha::Opaque,
+        )
+        .ok_or(Error::NoSurfaceFormat)?;
+        assert_eq!(bgra_srgb.format, vk::Format::B8G8R8A8_SRGB);
+        assert!(!bgra_srgb.info.fallback);
+
+        let rgba_srgb = select(
+            &both[..2],
+            &*backend,
+            OutputRequest::default(),
+            SurfaceAlpha::Opaque,
+        )
+        .ok_or(Error::NoSurfaceFormat)?;
+        assert_eq!(rgba_srgb.format, vk::Format::R8G8B8A8_SRGB);
+        assert!(!rgba_srgb.info.fallback);
+
+        let transparent_unorm = select(
+            &both,
+            &*backend,
+            OutputRequest::default(),
+            SurfaceAlpha::Transparent,
+        )
+        .ok_or(Error::NoSurfaceFormat)?;
+        assert_eq!(transparent_unorm.format, vk::Format::B8G8R8A8_UNORM);
+        assert!(!transparent_unorm.info.fallback);
+
+        let unorm_only = select(
+            &both[..1],
+            &*backend,
+            OutputRequest::default(),
+            SurfaceAlpha::Opaque,
+        )
+        .ok_or(Error::NoSurfaceFormat)?;
+        assert_eq!(unorm_only.format, vk::Format::B8G8R8A8_UNORM);
+        assert!(!unorm_only.info.fallback);
+
+        assert!(
+            select(
+                &both[1..2],
+                &*backend,
+                OutputRequest::default(),
+                SurfaceAlpha::Transparent,
+            )
+            .is_none()
+        );
+
+        let p3_formats = [
+            pair(
+                vk::Format::B8G8R8A8_SRGB,
+                vk::ColorSpaceKHR::DISPLAY_P3_NONLINEAR_EXT,
+            ),
+            pair(
+                vk::Format::B8G8R8A8_UNORM,
+                vk::ColorSpaceKHR::DISPLAY_P3_NONLINEAR_EXT,
+            ),
+        ];
+        let p3 = select(
+            &p3_formats,
+            &*backend,
+            OutputRequest::new(OutputProfile::DisplayP3, Precision::Eight),
+            SurfaceAlpha::Opaque,
+        )
+        .ok_or(Error::NoSurfaceFormat)?;
+        assert_eq!(p3.format, vk::Format::B8G8R8A8_UNORM);
+        assert!(!p3.info.fallback);
         Ok(())
     }
 }

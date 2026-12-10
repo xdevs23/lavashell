@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{BackendStep, VulkanDrawError};
 use crate::frame_texture_sets::FrameTextureSets;
+use crate::recorder::DrawTarget;
 use crate::sampled_state::SAMPLED;
-use crate::surface_state::TargetImage;
 use ash::vk;
 use lavashell_draw_gpu::CopyOutside;
 use lavashell_draw_shaders::COVER_TRIANGLE_VERTICES;
@@ -28,12 +28,15 @@ impl CopyPass<'_> {
     pub(crate) fn record(
         &mut self,
         recording: &mut Recording,
-        source: &TargetImage,
-        destination: &TargetImage,
+        source: DrawTarget<'_>,
+        destination: DrawTarget<'_>,
         area: vk::Rect2D,
         outside: CopyOutside,
     ) -> Result<(), VulkanDrawError> {
-        let source_extent = source.image().extent();
+        let source_extent = match source {
+            DrawTarget::Image(image) => image.image().extent(),
+            DrawTarget::Direct(direct) => direct.target.extent(),
+        };
         if !fits_in(area, source_extent) {
             return Err(VulkanDrawError::CopyOutsideSource {
                 area,
@@ -41,22 +44,44 @@ impl CopyPass<'_> {
             });
         }
         let recorded = VulkanDrawError::at(BackendStep::RecordFrame);
-        (recording.transition(source.image(), SAMPLED)).map_err(&recorded)?;
-        let set = self.sets.single_image(source.view())?;
-        let loading = destination.loading();
-        let aligned = loading.aligned_area(area).map_err(&recorded)?;
-        let target = if outside == CopyOutside::Discard || aligned == area {
-            destination.discarding()
-        } else {
-            loading
+        let set = match source {
+            DrawTarget::Image(image) => {
+                (recording.transition(image.image(), SAMPLED)).map_err(&recorded)?;
+                self.sets.single_image(image.view())?
+            }
+            DrawTarget::Direct(direct) => {
+                (recording.transition(direct.target, SAMPLED)).map_err(&recorded)?;
+                self.sets.single_render_target(direct.target)?
+            }
         };
-        (recording.record_render_pass_over(target, aligned, |pass| {
+        let draw = |pass: &mut lavashell_vulkan::RenderPassRecording<'_>| {
             pass.set_scissor(area)?;
             pass.bind_pipeline(self.pipeline)?;
             pass.bind_descriptor_sets(&[&set])?;
             pass.draw(COVER_TRIANGLE_VERTICES, 1, 0)
-        }))
-        .map_err(recorded)
+        };
+        match destination {
+            DrawTarget::Image(destination) => {
+                let loading = destination.loading();
+                let aligned = loading.aligned_area(area).map_err(&recorded)?;
+                let target = if outside == CopyOutside::Discard || aligned == area {
+                    destination.discarding()
+                } else {
+                    loading
+                };
+                (recording.record_render_pass_over(target, aligned, draw)).map_err(recorded)
+            }
+            DrawTarget::Direct(direct) => {
+                let loading = &direct.framebuffers.loading;
+                let aligned = loading.aligned_area(area).map_err(&recorded)?;
+                let target = if outside == CopyOutside::Discard || aligned == area {
+                    &direct.framebuffers.discarding
+                } else {
+                    loading
+                };
+                (recording.record_render_target_pass_over(target, aligned, draw)).map_err(recorded)
+            }
+        }
     }
 }
 

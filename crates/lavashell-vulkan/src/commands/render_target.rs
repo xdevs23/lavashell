@@ -147,6 +147,11 @@ impl RenderTarget {
     }
 
     #[must_use]
+    pub fn supports_usage(&self, required: vk::ImageUsageFlags) -> bool {
+        self.image.supports_usage(required)
+    }
+
+    #[must_use]
     pub fn starts_from_its_pixels(&self) -> bool {
         matches!(&self.sync, TargetSync::Hosted { entry, .. } if entry.layout != vk::ImageLayout::UNDEFINED)
     }
@@ -156,6 +161,7 @@ impl RenderTarget {
             TargetSync::Presenting {
                 acquired,
                 stage: PresentingStage::Drawn,
+                ..
             } => {
                 // SAFETY: The target reaches the drawn stage only in `submit_with_render_target`, which submitted the one
                 // batch that waited on the ready semaphore of `acquired`, signals its finished semaphore after every write,
@@ -335,6 +341,7 @@ impl Recorded {
             TargetSync::Presenting {
                 acquired,
                 stage: stage @ PresentingStage::Acquired,
+                ..
             } => {
                 // SAFETY: The target is borrowed mutably and moves to the drawn stage here, after which it refuses
                 // every further submission, so this is the only batch submitted with `acquired`.

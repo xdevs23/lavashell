@@ -7,7 +7,7 @@ use crate::render_target::{WebGpuRenderTarget, target_extent};
 use crate::surface_state::SurfaceState;
 use lavashell_draw::{
     CanvasBackend, CompletedFrame, DrawError, ExecutionPlan, OutputColorSpace, SurfaceBackend,
-    UntimedPasses,
+    SurfaceHistory, UntimedPasses,
 };
 use lavashell_ids::SurfaceKey;
 use lavashell_webgpu::{CanvasFormat, WebGpuDevice};
@@ -78,5 +78,13 @@ impl CanvasBackend<WebGpuRenderTarget> for WebGpuDrawBackend {
 impl SurfaceBackend<WebGpuRenderTarget, CanvasFormat> for WebGpuDrawBackend {
     fn surface_encoding(&self, format: CanvasFormat) -> Option<OutputColorSpace> {
         surface_encoding(format)
+    }
+
+    fn surface_history(&self, surface: &SurfaceKey) -> SurfaceHistory {
+        if self.surfaces.contains_key(surface) {
+            SurfaceHistory::Preserved
+        } else {
+            SurfaceHistory::Empty
+        }
     }
 }

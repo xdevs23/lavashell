@@ -57,6 +57,10 @@ pub enum GpuDrawError {
         size: [u32; 2],
         written_bytes: usize,
     },
+    #[error("the linear sRGB path received a color outside the sRGB gamut")]
+    OutOfSrgbGamutColor,
+    #[error("the linear sRGB path encountered a gradient without a rasterized ramp mask")]
+    MissingSrgbGradientRamp,
 }
 
 impl GpuDrawError {
@@ -95,7 +99,9 @@ impl NamesNextStep for GpuDrawError {
             | Self::ReadWithoutView
             | Self::ReadWithoutCopy
             | Self::StagedTexelLayout { .. }
-            | Self::StagedTexelCount { .. } => NextStep::ReportTheFailure,
+            | Self::StagedTexelCount { .. }
+            | Self::OutOfSrgbGamutColor
+            | Self::MissingSrgbGradientRamp => NextStep::ReportTheFailure,
         }
     }
 }

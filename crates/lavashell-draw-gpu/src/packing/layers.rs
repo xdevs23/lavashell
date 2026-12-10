@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::needs::PieceNeeds;
 use super::outlines::ClipRegion;
-use super::{Packing, local_edges, premultiplied, range_edges};
+use super::{Packing, local_edges, premultiplied_in, range_edges};
 use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::ExternalSamplingKey;
 use crate::steps::{BlurJob, DrawRun, FadeBelow, Shading, Step};
@@ -31,14 +31,17 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             None => PieceNeeds::default(),
         };
         let (tint, color) = match backdrop.tint() {
-            Some(tint) => (LayerTint::Tinted, premultiplied(tint)?),
+            Some(tint) => (
+                LayerTint::Tinted,
+                premultiplied_in(tint, self.working_space)?,
+            ),
             None => (LayerTint::Plain, [0.0; 4]),
         };
         let instances = self.push_instances([InstanceRecord {
             quad: narrow_to_f32(local)?,
             clip_bounds: clip.bounds,
             color,
-            shape: region.filled(),
+            shape: region.filled_within(&[local_quad])?,
             clips: clip.words,
             paint: [BrushKind::Layer.code(), 0, tint.code(), 0],
             paint_x: [0.0, 0.0, 0.0, 1.0],

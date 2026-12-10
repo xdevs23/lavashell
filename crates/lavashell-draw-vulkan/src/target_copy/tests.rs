@@ -3,7 +3,8 @@ use super::CopyPass;
 use crate::blank_texture::BlankTexture;
 use crate::error::VulkanDrawError;
 use crate::frame_texture_sets::{FrameTextureSets, ReservedTextureSets};
-use crate::pipelines::{PipelineKey, Pipelines, WORKING_FORMAT};
+use crate::pipelines::{PipelineKey, Pipelines, TargetFormat, WORKING_FORMAT};
+use crate::recorder::DrawTarget;
 use crate::recorder::rect_of;
 use crate::resources::{GrowingBuffer, SetPool};
 use crate::surface_state::{ResidentTarget, TargetImage};
@@ -96,7 +97,7 @@ fn expected(copied: &PixelRange) -> Result<Vec<[u16; 4]>, DeviceTestFailure> {
 fn copy_pipelines(device: &Arc<Device>) -> Result<Pipelines, DeviceTestFailure> {
     let mut pipelines =
         Pipelines::new(&PipelineCache::new(device, None)?, &ProgramLayer::default())?;
-    pipelines.prepare([PipelineKey::Copy])?;
+    pipelines.prepare([PipelineKey::Copy(TargetFormat::Rgba16F)])?;
     Ok(pipelines)
 }
 
@@ -134,6 +135,7 @@ fn target(
     Ok(ResidentTarget::new(
         device,
         &pipelines.shapes().working,
+        WORKING_FORMAT,
         extent,
     )?)
 }
@@ -183,13 +185,13 @@ fn copied_texels(
     }
     let mut sets = one_copy_source_set(&pipelines)?;
     let mut copy = CopyPass {
-        pipeline: pipelines.pipeline(PipelineKey::Copy)?,
+        pipeline: pipelines.pipeline(PipelineKey::Copy(TargetFormat::Rgba16F))?,
         sets: &mut sets,
     };
     copy.record(
         &mut recording,
-        &source.target,
-        &destination.target,
+        DrawTarget::Image(&source.target),
+        DrawTarget::Image(&destination.target),
         rect_of(copied)?,
         CopyOutside::Keep,
     )?;
@@ -241,7 +243,7 @@ fn a_copy_from_a_source_smaller_than_its_rectangle_fails_and_leaves_the_recordin
     let destination = target(&device, &pipelines, WIDTH, HEIGHT)?;
     let mut sets = one_copy_source_set(&pipelines)?;
     let mut copy = CopyPass {
-        pipeline: pipelines.pipeline(PipelineKey::Copy)?,
+        pipeline: pipelines.pipeline(PipelineKey::Copy(TargetFormat::Rgba16F))?,
         sets: &mut sets,
     };
     let area = rect_of(&copied())?;
@@ -250,8 +252,8 @@ fn a_copy_from_a_source_smaller_than_its_rectangle_fails_and_leaves_the_recordin
     recording.track_resident(destination.resident())?;
     let copied = copy.record(
         &mut recording,
-        source.target(),
-        destination.target(),
+        DrawTarget::Image(source.target()),
+        DrawTarget::Image(destination.target()),
         area,
         CopyOutside::Keep,
     );

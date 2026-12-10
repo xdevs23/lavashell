@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
+use crate::color::TransferFunction;
 use crate::geometry::{AffineTransform, PixelExtent, PixelRect, VectorPoint, pixel_at_or_below};
 use crate::path::{FillRule, PathData};
 use crate::scalar::{NonNegativeScalar, PositiveScalar};
@@ -23,7 +24,7 @@ pub use drawing::GlyphDrawing;
 pub use mask_keys::{
     AtlasMaskKey, PathMaskKey, PathMaskMode, PathMaskSpec, ShadowMaskKey, ShadowMaskPlan,
 };
-pub use ramp_mask::{RAMP_SAMPLES, RampMaskKey, RampMaskSpec};
+pub use ramp_mask::{RAMP_SAMPLES, RampEncoding, RampMaskKey, RampMaskSpec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphFaceId(u64);
@@ -267,6 +268,7 @@ impl GlyphsShape {
 pub enum GlyphMaskPixels {
     R8(Vec<u8>),
     Rgba8(Vec<[u8; 4]>),
+    Rgba8Srgb(Vec<[u8; 4]>),
     R16F(Vec<u16>),
     Rgba16F(Vec<[u16; 4]>),
 }
@@ -275,7 +277,7 @@ impl GlyphMaskPixels {
     const fn len(&self) -> usize {
         match self {
             Self::R8(pixels) => pixels.len(),
-            Self::Rgba8(pixels) => pixels.len(),
+            Self::Rgba8(pixels) | Self::Rgba8Srgb(pixels) => pixels.len(),
             Self::R16F(pixels) => pixels.len(),
             Self::Rgba16F(pixels) => pixels.len(),
         }
@@ -344,6 +346,17 @@ impl GlyphMask {
         match &self.pixels {
             GlyphMaskPixels::R8(levels) => levels.get(index).map(|&level| [unit(level); 4]),
             GlyphMaskPixels::Rgba8(levels) => levels.get(index).map(|levels| levels.map(unit)),
+            GlyphMaskPixels::Rgba8Srgb(texels) => {
+                let decoded = TransferFunction::Srgb.decoded_bytes();
+                texels.get(index).map(|&[r, g, b, a]| {
+                    [
+                        decoded[usize::from(r)],
+                        decoded[usize::from(g)],
+                        decoded[usize::from(b)],
+                        unit(a),
+                    ]
+                })
+            }
             GlyphMaskPixels::R16F(levels) => levels
                 .get(index)
                 .map(|&bits| [half::f16::from_bits(bits).to_f64(); 4]),

@@ -18,17 +18,19 @@ mod program;
 mod range;
 mod runs;
 mod shadow;
+mod working_space;
 
 use crate::error::{CountedValue, GpuDrawError};
 use crate::frame_inputs::{ExternalSamplingKey, ProgramSupport, RootInputs};
 use crate::glyph_pages::MaskUpload;
 use crate::instance_space::InstanceSpace;
 use crate::staged_bytes::{MaskStaging, SpaceWrite, StagedBytes};
-use crate::steps::{PassClear, PassStart, Step};
+use crate::steps::{PassClear, PassStart, RootStart, Step};
 use crate::uploaded_images::ImageUse;
 use crate::word_space::narrow_to_f32;
 use lavashell_draw::{
-    DrawError, ExecutionPlan, ExternalImageId, FrameCache, FramesInFlight, GlyphAtlas, PassKind,
+    AtlasMaskKey, AtlasPlacement, AtlasSlot, DrawError, ExecutionPlan, ExternalImageId, FrameCache,
+    FramesInFlight, GlyphAtlas, GlyphMask, GlyphMaskPixels, OutputColorSpace, PassKind,
     PixelExtent, PixelRange, Placement, RampMaskKey, ShapeArena, TimingLabel, WorkingColor,
 };
 use lavashell_draw_shaders::DualSource;
@@ -42,6 +44,8 @@ use range::{RangePack, stage_words};
 use runs::PassPieces;
 pub use runs::PieceRouting;
 use std::ops::Range;
+pub use working_space::WorkingSpace;
+use working_space::{PreparedSrgbRamps, premultiplied_in, prepare_srgb_working_space};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimedSpan {
@@ -68,6 +72,8 @@ pub struct FrameData<Sampling> {
     pass_pieces: PassPieces<Sampling>,
     mask_staging: MaskStaging,
     rejected_ramps: FrameCache<RampMaskKey, ()>,
+    rejected_srgb_ramps: FrameCache<RampMaskKey, ()>,
+    prepared_ramps: PreparedSrgbRamps,
     pub instance_order: Vec<u32>,
     pub steps: Vec<Step<Sampling>>,
     pub staged_bytes: StagedBytes,
@@ -102,6 +108,7 @@ struct Packing<'frame, Sampling> {
     programs: &'frame dyn ProgramSupport,
     routing: PieceRouting<'frame>,
     root: RootInputs<'frame, Sampling>,
+    working_space: WorkingSpace,
     inputs: Vec<LeafInput<Sampling>>,
 }
 
@@ -116,6 +123,8 @@ impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
             pass_pieces: PassPieces::default(),
             mask_staging,
             rejected_ramps: FrameCache::default(),
+            rejected_srgb_ramps: FrameCache::default(),
+            prepared_ramps: PreparedSrgbRamps::default(),
             instance_order: Vec::new(),
             steps: Vec::new(),
             staged_bytes: StagedBytes::new(),
@@ -128,15 +137,75 @@ impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
         }
     }
 
-    pub fn pack<Buffer: Clone>(
+    pub fn prepare_working_space(
+        &mut self,
+        plan: &ExecutionPlan,
+        output_space: OutputColorSpace,
+        root_start: RootStart,
+        atlas: &GlyphAtlas,
+    ) -> Result<WorkingSpace, GpuDrawError> {
+        prepare_srgb_working_space(
+            plan,
+            output_space,
+            root_start,
+            atlas,
+            &mut self.rejected_srgb_ramps,
+            &mut self.prepared_ramps,
+        )
+    }
+
+    pub fn try_place_prepared_ramps(&mut self, atlas: &mut GlyphAtlas) -> bool {
+        if self.prepared_ramps.existing.is_empty() && self.prepared_ramps.missing.is_empty() {
+            return true;
+        }
+        let masks = (self.prepared_ramps.missing.iter())
+            .map(|(key, mask)| (AtlasMaskKey::Ramp(key.clone()), mask));
+        let Some(placed) = atlas.try_place_all_optional(&self.prepared_ramps.existing, masks)
+        else {
+            self.prepared_ramps.clear();
+            return false;
+        };
+        self.prepared_ramps.uploaded = placed
+            .into_iter()
+            .filter_map(|(key, placement)| match (key, placement) {
+                (AtlasMaskKey::Ramp(key), AtlasPlacement::Uploaded(slot)) => Some((key, slot)),
+                _ => None,
+            })
+            .collect();
+        true
+    }
+
+    pub(crate) fn stage_mask(
+        &mut self,
+        slot: AtlasSlot,
+        mask: &GlyphMask,
+    ) -> Result<(), GpuDrawError> {
+        let texels = match mask.pixels() {
+            GlyphMaskPixels::R8(levels) => levels.as_slice(),
+            GlyphMaskPixels::Rgba8(levels) | GlyphMaskPixels::Rgba8Srgb(levels) => {
+                bytemuck::cast_slice(levels)
+            }
+            GlyphMaskPixels::R16F(levels) => bytemuck::cast_slice(levels),
+            GlyphMaskPixels::Rgba16F(levels) => bytemuck::cast_slice(levels),
+        };
+        let staging = self.mask_staging.of(slot.format);
+        let size = [slot.width, slot.height];
+        let texels = self.staged_bytes.stage_texels(staging, size, texels)?;
+        self.mask_uploads.push(MaskUpload { slot, texels });
+        Ok(())
+    }
+
+    pub fn pack_in_space<Buffer: Clone>(
         &mut self,
         plan: &ExecutionPlan,
         shading: FrameShading<'_>,
         root: RootInputs<'_, Sampling>,
         mut surface: SurfacePacking<'_, Sampling, Buffer>,
         progress: FramesInFlight,
+        working_space: WorkingSpace,
     ) -> Result<(), GpuDrawError> {
-        let packed = self.pack_frame(plan, shading, root, &mut surface, progress);
+        let packed = self.pack_frame(plan, shading, root, &mut surface, progress, working_space);
+        self.prepared_ramps.clear();
         surface.path_tiles.forget_unused();
         packed
     }
@@ -148,6 +217,7 @@ impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
         root: RootInputs<'_, Sampling>,
         surface: &mut SurfacePacking<'_, Sampling, Buffer>,
         progress: FramesInFlight,
+        working_space: WorkingSpace,
     ) -> Result<(), GpuDrawError> {
         self.leaves.clear();
         self.order.clear();
@@ -160,6 +230,16 @@ impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
         self.external_uses.clear();
         self.timed_spans.clear();
         self.rejected_ramps.start_frame();
+        if working_space == WorkingSpace::LinearSrgb {
+            let uploaded = std::mem::take(&mut self.prepared_ramps.uploaded);
+            for (key, slot) in uploaded {
+                let mask = self
+                    .prepared_ramps
+                    .take_missing(&key)
+                    .ok_or(GpuDrawError::MissingSrgbGradientRamp)?;
+                self.stage_mask(slot, &mask)?;
+            }
+        }
         let mut packing = Packing {
             data: self,
             target: RangeId::Frame,
@@ -171,6 +251,7 @@ impl<Sampling: ExternalSamplingKey> FrameData<Sampling> {
             programs: shading.programs,
             routing: shading.routing,
             root,
+            working_space,
             inputs: Vec::new(),
         };
         packing.place_leaves(plan, surface.space)?;
@@ -335,4 +416,4 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
 }
 
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;

@@ -300,7 +300,7 @@ impl<C: SurfaceControl, S: RendererStreams> SurfaceRenderer<C, VulkanWindow, S>
     ) -> Result<SurfaceContents, StateError> {
         let attached = attached(&self.surfaces, surface)?;
         let size = (scaled_viewport.buffer_size()).map_err(StateError::BufferSize)?;
-        (attached.target.contents(size)).map_err(StateError::ReadContents)
+        (attached.target.contents(size, &*self.backend)).map_err(StateError::ReadContents)
     }
 
     fn commit_state(

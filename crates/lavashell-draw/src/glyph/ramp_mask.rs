@@ -2,7 +2,9 @@
 use super::mask_keys::{AtlasMaskKey, canonical_bits};
 use super::{GlyphMask, GlyphMaskPixels};
 use crate::DrawError;
-use crate::color::{InterpolationSpace, WorkingPixel, write_f16_texels};
+use crate::color::{
+    InterpolationSpace, TransferFunction, WorkingPixel, linear_to_srgb, write_f16_texels,
+};
 use crate::geometry::PixelExtent;
 use crate::gradient::{GradientStop, GradientStops};
 use crate::scalar::whole_number_at_or_below;
@@ -12,8 +14,15 @@ use std::sync::Arc;
 pub const RAMP_SAMPLES: u32 = 256;
 const MAX_F16: f64 = f16::MAX.to_f64_const();
 const MAX_RAMP_CHANNEL_ERROR: f64 = f16::EPSILON.to_f64_const() * 0.75;
+const MAX_SRGB_RAMP_CODE_ERROR: f64 = 0.75 / 255.0;
 // https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#limits-subTexelPrecisionBits
 const MIN_SUBTEXEL_WEIGHT_ERROR: f64 = 1.0 / 32.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RampEncoding {
+    LinearRec2020F16,
+    SrgbRgba8,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct RampStopKey {
@@ -23,6 +32,7 @@ struct RampStopKey {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RampMaskKey {
+    encoding: RampEncoding,
     interpolation: InterpolationSpace,
     stops: Arc<[RampStopKey]>,
 }
@@ -41,6 +51,11 @@ fn fits_f16(pixel: WorkingPixel) -> bool {
         .all(|&channel| channel.is_finite() && channel.abs() <= MAX_F16)
 }
 
+fn encode_unit_byte(value: f64) -> Option<u8> {
+    let scaled = value.clamp(0.0, 1.0) * f64::from(u8::MAX) + 0.5;
+    whole_number_at_or_below(scaled, u32::from(u8::MAX)).and_then(|code| u8::try_from(code).ok())
+}
+
 fn stop_key(stop: GradientStop) -> RampStopKey {
     let [red, green, blue] = stop.color().rgb().channels();
     let alpha = stop.color().alpha().get();
@@ -54,14 +69,28 @@ fn decoded_texel(texel: [u16; 4]) -> [f64; 4] {
     texel.map(|bits| f16::from_bits(bits).to_f64())
 }
 
-fn within_ramp_tolerance(texels: &[[u16; 4]], t: f64, exact: WorkingPixel) -> bool {
+fn decoded_srgb_texel(texel: [u8; 4]) -> [f64; 4] {
+    let decoded = TransferFunction::Srgb.decoded_bytes();
+    [
+        decoded[usize::from(texel[0])],
+        decoded[usize::from(texel[1])],
+        decoded[usize::from(texel[2])],
+        f64::from(texel[3]) / f64::from(u8::MAX),
+    ]
+}
+
+fn ramp_sample_interval(t: f64) -> Option<(usize, f64)> {
     let last = RAMP_SAMPLES - 1;
     let scaled = t.clamp(0.0, 1.0) * f64::from(last);
     let low_u32 = whole_number_at_or_below(scaled, last - 1).unwrap_or(last - 1);
-    let Ok(low) = usize::try_from(low_u32) else {
+    let low = usize::try_from(low_u32).ok()?;
+    Some((low, scaled - f64::from(low_u32)))
+}
+
+fn within_ramp_tolerance(texels: &[[u16; 4]], t: f64, exact: WorkingPixel) -> bool {
+    let Some((low, frac)) = ramp_sample_interval(t) else {
         return false;
     };
-    let frac = scaled - f64::from(low_u32);
     let first = decoded_texel(texels[low]);
     let second = decoded_texel(texels[low + 1]);
     (exact.channels().into_iter().enumerate()).all(|(channel, target)| {
@@ -73,17 +102,51 @@ fn within_ramp_tolerance(texels: &[[u16; 4]], t: f64, exact: WorkingPixel) -> bo
     })
 }
 
+fn within_srgb_ramp_tolerance(texels: &[[u8; 4]], t: f64, exact: WorkingPixel) -> bool {
+    let Some(target) = exact.to_clamped_srgb_channels() else {
+        return false;
+    };
+    let Some((low, frac)) = ramp_sample_interval(t) else {
+        return false;
+    };
+    let first = decoded_srgb_texel(texels[low]);
+    let second = decoded_srgb_texel(texels[low + 1]);
+    let first_codes = texels[low].map(|byte| f64::from(byte) / f64::from(u8::MAX));
+    let second_codes = texels[low + 1].map(|byte| f64::from(byte) / f64::from(u8::MAX));
+    (target.into_iter().enumerate()).all(|(channel, target_linear)| {
+        let sampled_linear =
+            (first[channel] + (second[channel] - first[channel]) * frac).clamp(0.0, 1.0);
+        let (sampled_code, target_code) = if channel < 3 {
+            (
+                linear_to_srgb(sampled_linear),
+                linear_to_srgb(target_linear),
+            )
+        } else {
+            (sampled_linear, target_linear)
+        };
+        let code_delta = (second_codes[channel] - first_codes[channel]).abs();
+        let hardware_quantization = code_delta * MIN_SUBTEXEL_WEIGHT_ERROR;
+        (sampled_code - target_code).abs() + hardware_quantization <= MAX_SRGB_RAMP_CODE_ERROR
+    })
+}
+
 impl RampMaskKey {
     #[must_use]
-    pub fn of(stops: &GradientStops, interpolation: InterpolationSpace) -> Option<Self> {
-        if stops.iter().nth(1).is_none()
-            || !stops
+    pub fn of_encoding(
+        stops: &GradientStops,
+        interpolation: InterpolationSpace,
+        encoding: RampEncoding,
+    ) -> Option<Self> {
+        let valid_stops = match encoding {
+            RampEncoding::LinearRec2020F16 => stops
                 .iter()
-                .all(|stop| fits_f16(stop.color().to_premultiplied()))
-        {
-            return None;
-        }
-        Some(Self {
+                .all(|stop| fits_f16(stop.color().to_premultiplied())),
+            RampEncoding::SrgbRgba8 => stops
+                .iter()
+                .all(|stop| stop.color().to_srgb_premultiplied().is_some()),
+        };
+        (stops.iter().nth(1).is_some() && valid_stops).then(|| Self {
+            encoding,
             interpolation,
             stops: stops.iter().map(stop_key).collect(),
         })
@@ -92,8 +155,12 @@ impl RampMaskKey {
 
 impl<'spec> RampMaskSpec<'spec> {
     #[must_use]
-    pub fn of(stops: &'spec GradientStops, interpolation: InterpolationSpace) -> Option<Self> {
-        let key = RampMaskKey::of(stops, interpolation)?;
+    pub fn of_encoding(
+        stops: &'spec GradientStops,
+        interpolation: InterpolationSpace,
+        encoding: RampEncoding,
+    ) -> Option<Self> {
+        let key = RampMaskKey::of_encoding(stops, interpolation, encoding)?;
         Some(Self {
             key,
             stops,
@@ -112,6 +179,13 @@ impl<'spec> RampMaskSpec<'spec> {
     }
 
     pub fn rasterize(&self) -> Result<Option<GlyphMask>, DrawError> {
+        match self.key.encoding {
+            RampEncoding::LinearRec2020F16 => self.rasterize_f16(),
+            RampEncoding::SrgbRgba8 => self.rasterize_srgb_rgba8(),
+        }
+    }
+
+    fn rasterize_f16(&self) -> Result<Option<GlyphMask>, DrawError> {
         let extent = PixelExtent::new(RAMP_SAMPLES, 1)?;
         let last = f64::from(RAMP_SAMPLES - 1);
         let mut samples = Vec::with_capacity(extent.pixel_count());
@@ -141,6 +215,44 @@ impl<'spec> RampMaskSpec<'spec> {
             }
         }
         GlyphMask::new(0, 0, extent, GlyphMaskPixels::Rgba16F(texels)).map(Some)
+    }
+
+    fn rasterize_srgb_rgba8(&self) -> Result<Option<GlyphMask>, DrawError> {
+        let extent = PixelExtent::new(RAMP_SAMPLES, 1)?;
+        let last = f64::from(RAMP_SAMPLES - 1);
+        let mut texels = Vec::with_capacity(extent.pixel_count());
+        for sample in 0..RAMP_SAMPLES {
+            let pixel = self
+                .stops
+                .color_at(f64::from(sample) / last, self.interpolation);
+            let Some([r, g, b, a]) = pixel.to_clamped_srgb_channels() else {
+                return Ok(None);
+            };
+            let [Some(r), Some(g), Some(b), Some(a)] = [
+                encode_unit_byte(linear_to_srgb(r)),
+                encode_unit_byte(linear_to_srgb(g)),
+                encode_unit_byte(linear_to_srgb(b)),
+                encode_unit_byte(a),
+            ] else {
+                return Ok(None);
+            };
+            texels.push([r, g, b, a]);
+        }
+        for sample in 0..RAMP_SAMPLES - 1 {
+            let midpoint = (f64::from(sample) + 0.5) / last;
+            let exact = self.stops.color_at(midpoint, self.interpolation);
+            if !within_srgb_ramp_tolerance(&texels, midpoint, exact) {
+                return Ok(None);
+            }
+        }
+        for stop in self.stops.iter() {
+            let at = stop.position().get();
+            let exact = self.stops.color_at(at, self.interpolation);
+            if !within_srgb_ramp_tolerance(&texels, at, exact) {
+                return Ok(None);
+            }
+        }
+        GlyphMask::new(0, 0, extent, GlyphMaskPixels::Rgba8Srgb(texels)).map(Some)
     }
 }
 

@@ -57,8 +57,16 @@ pub trait CanvasBackend<Target>: Send {
     fn retire(&mut self, surface: &SurfaceKey);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceHistory {
+    Preserved,
+    Empty,
+}
+
 pub trait SurfaceBackend<Target, SurfaceFormat>: CanvasBackend<Target> {
     fn surface_encoding(&self, format: SurfaceFormat) -> Option<OutputColorSpace>;
+
+    fn surface_history(&self, surface: &SurfaceKey) -> SurfaceHistory;
 }
 
 pub type BackendFactory<Backend> =

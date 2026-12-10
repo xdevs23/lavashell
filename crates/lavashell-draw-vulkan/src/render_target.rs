@@ -5,11 +5,11 @@ use crate::external_sampling::SampledBindings;
 use crate::frame_root::FrameRoot;
 use crate::frame_slots::FrameCompletion;
 use crate::output_encode::{OutputImage, SurfaceOutput, surface_encoding};
-use crate::surface_state::SurfaceState;
+use crate::surface_state::{ResidentRootSpace, SurfaceState};
 use ash::vk;
 use lavashell_draw::{
     CanvasBackend, CompletedFrame, DrawError, ExecutionPlan, OutputColorSpace, PixelExtent,
-    SurfaceBackend, UntimedPasses,
+    SurfaceBackend, SurfaceHistory, UntimedPasses,
 };
 use lavashell_ids::SurfaceKey;
 use lavashell_vulkan::RenderTarget;
@@ -23,6 +23,15 @@ pub(crate) struct RenderSurface {
 impl SurfaceBackend<RenderTarget, vk::SurfaceFormatKHR> for VulkanDrawBackend {
     fn surface_encoding(&self, format: vk::SurfaceFormatKHR) -> Option<OutputColorSpace> {
         surface_encoding(format)
+    }
+
+    fn surface_history(&self, surface: &SurfaceKey) -> SurfaceHistory {
+        match self.renders.get(surface) {
+            Some(rendered) if rendered.state.resident != ResidentRootSpace::Empty => {
+                SurfaceHistory::Preserved
+            }
+            Some(_) | None => SurfaceHistory::Empty,
+        }
     }
 }
 
@@ -71,6 +80,7 @@ impl VulkanDrawBackend {
         } = surface;
         let mut frame = SurfaceFrame {
             root: &state.root,
+            resident: &mut state.resident,
             images: &mut state.images,
             slots: &mut state.slots,
             space: &mut state.space,

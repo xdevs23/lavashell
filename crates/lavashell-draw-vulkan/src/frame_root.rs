@@ -35,7 +35,7 @@ impl FrameRoot<'_> {
         pipelines: &Pipelines,
         into: &TargetImage,
         clear: &PassClear,
-    ) -> Result<(), DrawError> {
+    ) -> Result<(usize, usize), DrawError> {
         (self.encoded).decode(recording, pipelines, into, self.target, &self.output, clear)
     }
 
@@ -43,15 +43,20 @@ impl FrameRoot<'_> {
         recording.track_render_target(self.target)
     }
 
-    pub(crate) fn pipelines(&self, plan: &ExecutionPlan, decodes: bool) -> Vec<PipelineKey> {
-        let encodes = decodes || self.encoded_region(plan).is_some();
+    pub(crate) fn pipelines(
+        &self,
+        plan: &ExecutionPlan,
+        decodes: bool,
+        encodes_output: bool,
+    ) -> Vec<PipelineKey> {
+        let encodes = encodes_output && (decodes || self.encoded_region(plan).is_some());
         (decodes.then_some(PipelineKey::Decode))
             .into_iter()
             .chain(encodes.then(|| self.output.encoding()))
             .collect()
     }
 
-    fn encoded_region(&self, plan: &ExecutionPlan) -> Option<PixelRange> {
+    pub(crate) fn encoded_region(&self, plan: &ExecutionPlan) -> Option<PixelRange> {
         let extent = plan.extent();
         match self.output.target_pixels() {
             TargetPixels::Kept => (plan.scissor()).and_then(|damage| damage.pixel_range(extent)),

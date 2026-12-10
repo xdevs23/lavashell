@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{PipelineKey, Pipelines};
+use super::{PipelineKey, Pipelines, TargetFormat};
 use crate::VulkanDrawBackend;
 use crate::output_encode::OutputTexels;
 use crate::test_device::{
@@ -72,6 +72,7 @@ fn designed_draws(dual_source: bool) -> HashSet<PipelineKey> {
                         brushing,
                         designed_route(mode, per_channel, dual_source),
                         ShaderGroup::full(),
+                        TargetFormat::Rgba16F,
                     )
                 })
             })
@@ -98,6 +99,7 @@ fn every_draw_the_device_routes(pipelines: &Pipelines) -> Vec<PipelineKey> {
                         brushing,
                         dual_source.route(mode, coverage),
                         ShaderGroup::full(),
+                        TargetFormat::Rgba16F,
                     )
                 })
             })
@@ -115,7 +117,10 @@ fn assert_every_routed_draw_builds_only_the_pipelines_of_the_device_strategy(
     pipelines.prepare(every_draw_the_device_routes(pipelines))?;
     let designed = designed_draws(pipelines.shapes().dual_source == DualSource::Supported);
     assert_eq!(built(pipelines), designed);
-    let blurs: Vec<_> = BlurStep::ALL.into_iter().map(PipelineKey::Blur).collect();
+    let blurs: Vec<_> = BlurStep::ALL
+        .into_iter()
+        .map(|step| PipelineKey::Blur(step, TargetFormat::Rgba16F))
+        .collect();
     pipelines.prepare(blurs.iter().copied())?;
     assert_eq!(built(pipelines), &designed | &blurs.into_iter().collect());
     Ok(())
@@ -150,7 +155,7 @@ fn a_device_without_dual_source_blending_gets_no_dual_source_pipeline()
     assert_eq!(pipelines.shapes().dual_source, DualSource::Unsupported);
     assert_every_routed_draw_builds_only_the_pipelines_of_the_device_strategy(&mut pipelines)?;
     let dual_source_routes = (pipelines.built.keys())
-        .filter(|key| matches!(key, PipelineKey::Draw(_, BlendRoute::DualSource(_), _)))
+        .filter(|key| matches!(key, PipelineKey::Draw(_, BlendRoute::DualSource(_), _, _)))
         .count();
     assert_eq!(dual_source_routes, 0);
     Ok(())
@@ -186,7 +191,12 @@ fn a_frame_of_one_solid_rect_parses_only_the_program_it_draws_with() -> Result<(
     assert_eq!(
         built(pipelines),
         HashSet::from([
-            PipelineKey::Draw(Brushing::Shape, source_over, ShaderGroup::full()),
+            PipelineKey::Draw(
+                Brushing::Shape,
+                source_over,
+                ShaderGroup::full(),
+                TargetFormat::Rgba16F,
+            ),
             PipelineKey::Encode(OutputTexels::Rgba16F),
         ])
     );
@@ -207,7 +217,12 @@ fn a_draw_group_built_before_the_full_group_parses_only_its_own_program()
     let mut pipelines = new_pipelines(Features::new([DeviceFeature::RobustBufferAccess]))?;
     let source_over = BlendRoute::SingleSource(BlendMode::SrcOver);
     let rects = MenuGroup::Rects.group();
-    pipelines.prepare([PipelineKey::Draw(Brushing::Shape, source_over, rects)])?;
+    pipelines.prepare([PipelineKey::Draw(
+        Brushing::Shape,
+        source_over,
+        rects,
+        TargetFormat::Rgba16F,
+    )])?;
     let parsed: HashSet<_> = pipelines.modules.keys().copied().collect();
     assert_eq!(parsed, HashSet::from([ShaderProgram::Draw(rects)]));
     Ok(())

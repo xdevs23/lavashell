@@ -77,7 +77,7 @@ fn mask_staging() -> Result<MaskStaging, GpuDrawError> {
         let texel_bytes = match format {
             AtlasFormat::R8 => NonZeroUsize::MIN,
             AtlasFormat::R16F => NonZeroUsize::MIN.saturating_add(1),
-            AtlasFormat::Rgba8 => NonZeroUsize::MIN.saturating_add(3),
+            AtlasFormat::Rgba8 | AtlasFormat::Rgba8Srgb => NonZeroUsize::MIN.saturating_add(3),
             AtlasFormat::Rgba16F => NonZeroUsize::MIN.saturating_add(7),
         };
         Ok(TexelStaging {
@@ -142,7 +142,7 @@ impl PathFrames {
         let progress = FramesInFlight::new(self.packed_frames, self.packed_frames)?;
         surface.atlas.start_frame(&UnlimitedAtlasHost);
         surface.space.start_frame();
-        self.frame.pack(
+        self.frame.pack_in_space(
             &plan,
             FrameShading {
                 dual_source: DualSource::Supported,
@@ -163,6 +163,7 @@ impl PathFrames {
                 path_tiles: &mut surface.path_tiles,
             },
             progress,
+            crate::WorkingSpace::LinearRec2020,
         )?;
         surface.atlas.commit_frame();
         surface.space.commit_frame();

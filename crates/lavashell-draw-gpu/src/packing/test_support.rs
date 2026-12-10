@@ -15,9 +15,9 @@ use lavashell_draw_shaders::{DualSource, Partition, ShaderGroup};
 use lavashell_test_draw_gpu::StandInSampling;
 use std::num::NonZeroUsize;
 
-pub(super) struct UnlimitedAtlasHost {
-    pub(super) side: u32,
-    pub(super) frames: FramesInFlight,
+pub(crate) struct UnlimitedAtlasHost {
+    pub(crate) side: u32,
+    pub(crate) frames: FramesInFlight,
 }
 
 impl GlyphAtlasHost for UnlimitedAtlasHost {
@@ -52,12 +52,12 @@ impl BoundExternalImages for NoExternalImages {
     }
 }
 
-pub(super) fn mask_staging() -> Result<MaskStaging, GpuDrawError> {
+pub(crate) fn mask_staging() -> Result<MaskStaging, GpuDrawError> {
     MaskStaging::new(|format| {
         let texel_bytes = match format {
             AtlasFormat::R8 => NonZeroUsize::MIN,
             AtlasFormat::R16F => NonZeroUsize::MIN.saturating_add(1),
-            AtlasFormat::Rgba8 => NonZeroUsize::MIN.saturating_add(3),
+            AtlasFormat::Rgba8 | AtlasFormat::Rgba8Srgb => NonZeroUsize::MIN.saturating_add(3),
             AtlasFormat::Rgba16F => NonZeroUsize::MIN.saturating_add(7),
         };
         Ok(TexelStaging {
@@ -110,7 +110,7 @@ impl SurfacePacker {
         self.atlas_host.frames = progress;
         self.atlas.start_frame(&self.atlas_host);
         self.space.start_frame();
-        self.frame.pack(
+        self.frame.pack_in_space(
             plan,
             FrameShading {
                 dual_source: DualSource::Supported,
@@ -131,6 +131,7 @@ impl SurfacePacker {
                 path_tiles: &mut self.path_tiles,
             },
             progress,
+            crate::WorkingSpace::LinearRec2020,
         )?;
         if commit {
             self.atlas.commit_frame();
