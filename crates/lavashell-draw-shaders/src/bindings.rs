@@ -27,6 +27,7 @@ pub enum ShaderResource {
     ExternalSampler,
     SourceImage,
     SourceWords,
+    SourceSampler,
 }
 
 impl TextureSlot {
@@ -43,6 +44,7 @@ impl ShaderResource {
             Self::FrameWords | Self::SourceImage => (FRAME_GROUP, 0),
             Self::InstanceOrder | Self::SourceWords => (FRAME_GROUP, 1),
             Self::UniformConstants => (FRAME_GROUP, 2),
+            Self::SourceSampler => (FRAME_GROUP, 3),
             Self::Texture(TextureSlot::Layer) => (TEXTURE_GROUP, 0),
             Self::Texture(TextureSlot::Destination) => (TEXTURE_GROUP, 1),
             Self::Texture(TextureSlot::Mask) => (TEXTURE_GROUP, 2),

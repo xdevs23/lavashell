@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::DrawError;
 use crate::blend::BlendMode;
-use crate::blur::{BlurEdgeMode, BlurPyramidPlan};
+use crate::blur::{BlurEdgeMode, BlurPlanCache, BlurPyramidPlan};
 use crate::color::WorkingColor;
 use crate::geometry::{AffineTransform, PixelExtent, PixelRect};
 use crate::placement::Placement;
@@ -473,6 +473,7 @@ impl FramePlanner {
 pub struct PlanningScratch {
     lowered_children: Vec<PrimitiveOp>,
     child_pixels: Vec<PixelRect>,
+    blurs: BlurPlanCache,
 }
 
 impl PlanningScratch {
@@ -488,6 +489,7 @@ impl PlanningScratch {
             out.clear(scene.extent());
         }
         paths.forget_unused();
+        self.blurs.forget_unused();
         planned
     }
 
@@ -509,6 +511,7 @@ impl PlanningScratch {
             lowered_children: &mut self.lowered_children,
             child_pixels: &mut self.child_pixels,
             paths,
+            blurs: &mut self.blurs,
         };
         let mut root = OpenPass {
             target: WorkingTargetId::ROOT,
@@ -557,6 +560,7 @@ struct Planning<'run> {
     lowered_children: &'run mut Vec<PrimitiveOp>,
     child_pixels: &'run mut Vec<PixelRect>,
     paths: &'run mut PathCache,
+    blurs: &'run mut BlurPlanCache,
 }
 
 impl Planning<'_> {
@@ -679,7 +683,9 @@ impl Planning<'_> {
             self.plan.culled_count += 1;
             return Ok(());
         };
-        let plan = BlurPyramidPlan::plan(blur.sigma, blur.edge_mode, self.plan.extent)?;
+        let plan = self
+            .blurs
+            .plan(blur.sigma, blur.edge_mode, self.plan.extent)?;
         self.flush(pass);
         let region = self.plan.shapes.push(region);
         self.plan
@@ -724,7 +730,10 @@ impl Planning<'_> {
         }
         self.flush(pass);
         let blur = (group.blur)
-            .map(|sigma| BlurPyramidPlan::plan(sigma, BlurEdgeMode::Decal, self.plan.extent))
+            .map(|sigma| {
+                self.blurs
+                    .plan(sigma, BlurEdgeMode::Decal, self.plan.extent)
+            })
             .transpose()
             .map_err(DrawError::lowering(CommandKind::Group))?;
         let read_reach = blur.map_or(0.0, BlurPyramidPlan::reach);

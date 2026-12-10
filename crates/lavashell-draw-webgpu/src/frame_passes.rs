@@ -10,8 +10,8 @@ use lavashell_draw_shaders::{
 };
 use lavashell_webgpu::{
     BindGroup, BindGroupEntry, BindGroupLayout, BindingResource, Buffer, ClearColor, ColorLoad,
-    CommandRecording, DynamicOffset, RenderPass, RenderPipeline, TexelCopy, TexelRegion, Texture,
-    TextureView, WebGpuDevice,
+    CommandRecording, DynamicOffset, RenderPass, RenderPipeline, Sampler, TexelCopy, TexelRegion,
+    Texture, TextureView, WebGpuDevice,
 };
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -90,6 +90,7 @@ pub(crate) struct PassCounts {
 pub(crate) struct UniformGroups<'frame> {
     device: &'frame Arc<WebGpuDevice>,
     layouts: &'frame BindGroupLayouts,
+    blur_sampler: &'frame Sampler,
     constants: &'frame FrameConstants,
     words: &'frame Buffer,
     frame: Option<&'frame BindGroup>,
@@ -188,6 +189,7 @@ impl<'frame> UniformGroups<'frame> {
     pub(crate) fn new(
         device: &'frame Arc<WebGpuDevice>,
         layouts: &'frame BindGroupLayouts,
+        blur_sampler: &'frame Sampler,
         constants: &'frame FrameConstants,
         words: &'frame Buffer,
         frame: Option<&'frame BindGroup>,
@@ -195,6 +197,7 @@ impl<'frame> UniformGroups<'frame> {
         Self {
             device,
             layouts,
+            blur_sampler,
             constants,
             words,
             frame,
@@ -215,9 +218,13 @@ impl<'frame> UniformGroups<'frame> {
             Entry::Occupied(known) => return Ok(known.into_mut()),
             Entry::Vacant(missing) => missing,
         };
-        let (layout, words) = match group {
-            SourcedGroup::Blur => (&self.layouts.blur, Some(self.words)),
-            SourcedGroup::SingleSource => (&self.layouts.single_source, None),
+        let (layout, words, sampler) = match group {
+            SourcedGroup::Blur => (
+                &self.layouts.blur,
+                Some(self.words),
+                Some(self.blur_sampler),
+            ),
+            SourcedGroup::SingleSource => (&self.layouts.single_source, None, None),
         };
         let constants = (self.constants.binding()).ok_or(WebGpuDrawError::UnboundConstants)?;
         Ok(missing.insert(sourced_group(
@@ -225,6 +232,7 @@ impl<'frame> UniformGroups<'frame> {
             layout,
             source,
             words,
+            sampler,
             constants,
         )?))
     }
@@ -235,6 +243,7 @@ fn sourced_group(
     layout: &BindGroupLayout,
     source: &TextureView,
     words: Option<&Buffer>,
+    sampler: Option<&Sampler>,
     constants: BindingResource<'_>,
 ) -> Result<BindGroup, WebGpuDrawError> {
     let words = words.map(|buffer| BindGroupEntry {
@@ -244,6 +253,10 @@ fn sourced_group(
             offset: 0,
             size: buffer.size(),
         },
+    });
+    let sampler = sampler.map(|sampler| BindGroupEntry {
+        binding: ShaderResource::SourceSampler.binding().binding,
+        resource: BindingResource::Sampler(sampler),
     });
     let entries: Vec<_> = [
         BindGroupEntry {
@@ -257,6 +270,7 @@ fn sourced_group(
     ]
     .into_iter()
     .chain(words)
+    .chain(sampler)
     .collect();
     BindGroup::new(device, layout, &entries)
         .map_err(WebGpuDrawError::at(BackendStep::BindFrameData))

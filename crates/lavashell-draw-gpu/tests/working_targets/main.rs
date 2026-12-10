@@ -65,15 +65,17 @@ fn with_fades(count: usize) -> Vec<TestStep> {
 }
 
 fn blurring_columns_and_rows(columns: u32, rows: u32) -> TestStep {
+    let read = PixelRange {
+        columns: 0..columns,
+        rows: 0..rows,
+    };
     Step::Backdrop {
         target: 0,
         written: range(),
         fades: Vec::new(),
         blur: BlurJob {
-            read: PixelRange {
-                columns: 0..columns,
-                rows: 0..rows,
-            },
+            written: read.clone(),
+            read,
             levels: 0,
             edge: BlurEdgeMode::Clamp,
             radius: 1,
@@ -114,6 +116,8 @@ fn a_frame_holds_one_fade_view_per_fade_up_to_the_two_that_alternate() -> Result
     prepared(&mut targets, &source, 0, &[])?;
     assert_eq!(held_views(&targets), 0);
     prepared(&mut targets, &source, 0, &with_fades(0))?;
+    assert_eq!(held_views(&targets), 0);
+    prepared(&mut targets, &source, 0, &with_fades(1))?;
     assert_eq!(held_views(&targets), 1);
     prepared(&mut targets, &source, 0, &with_fades(2))?;
     assert_eq!(held_views(&targets), 2);

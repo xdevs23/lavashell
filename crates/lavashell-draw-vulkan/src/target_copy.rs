@@ -4,6 +4,7 @@ use crate::frame_texture_sets::FrameTextureSets;
 use crate::sampled_state::SAMPLED;
 use crate::surface_state::TargetImage;
 use ash::vk;
+use lavashell_draw_gpu::CopyOutside;
 use lavashell_draw_shaders::COVER_TRIANGLE_VERTICES;
 use lavashell_vulkan::{GraphicsPipeline, Recording};
 use std::sync::Arc;
@@ -30,6 +31,7 @@ impl CopyPass<'_> {
         source: &TargetImage,
         destination: &TargetImage,
         area: vk::Rect2D,
+        outside: CopyOutside,
     ) -> Result<(), VulkanDrawError> {
         let source_extent = source.image().extent();
         if !fits_in(area, source_extent) {
@@ -43,7 +45,12 @@ impl CopyPass<'_> {
         let set = self.sets.single_image(source.view())?;
         let loading = destination.loading();
         let aligned = loading.aligned_area(area).map_err(&recorded)?;
-        (recording.record_render_pass_over(loading, aligned, |pass| {
+        let target = if outside == CopyOutside::Discard || aligned == area {
+            destination.discarding()
+        } else {
+            loading
+        };
+        (recording.record_render_pass_over(target, aligned, |pass| {
             pass.set_scissor(area)?;
             pass.bind_pipeline(self.pipeline)?;
             pass.bind_descriptor_sets(&[&set])?;

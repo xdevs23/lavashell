@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::glyph_pages::AtlasPage;
+use crate::pixel_ranges::covers_no_pixels;
 use crate::uploaded_images::ImageKey;
 use lavashell_draw::{BlendMode, BlurEdgeMode, ExternalImageId, PixelRange, ProgramId};
 use lavashell_draw_shaders::{
@@ -39,16 +40,18 @@ pub struct DrawRun<Sampling> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlurJob {
     pub read: PixelRange,
+    pub written: PixelRange,
     pub levels: usize,
     pub edge: BlurEdgeMode,
     pub radius: u32,
     pub kernel_at: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlurPass {
     pub step: BlurStep,
     pub size: [u32; 2],
+    pub written: PixelRange,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -233,7 +236,7 @@ impl<Sampling> Step<Sampling> {
                 .map(GeometryRun::views_through_fades)
                 .max()
                 .unwrap_or(0),
-            Self::Backdrop { fades, .. } => views_read_through(fades),
+            Self::Backdrop { fades, .. } => fades.len(),
             Self::Composite { filter, .. } => usize::from(filter.is_some()),
         }
     }
@@ -244,13 +247,40 @@ impl<Sampling> Step<Sampling> {
                 let programs = runs.iter().map(GeometryRun::views_through_fades);
                 start.as_ref().map_or(0, PassStart::copies) + programs.sum::<usize>()
             }
-            Self::Backdrop { fades, .. } => views_read_through(fades),
+            Self::Backdrop { fades, .. } => fades.len(),
             Self::Composite { filter, .. } => usize::from(filter.is_some()),
         };
         let destination_copies = (self.runs().into_iter())
             .filter(|run| run.reads.is_some())
             .count();
         target_copies + destination_copies
+    }
+}
+
+fn upsample_source_axis(needed: &Range<u32>, coarse_size: u32) -> Range<u32> {
+    if needed.start >= needed.end || coarse_size == 0 {
+        return 0..0;
+    }
+    let start = (needed.start.saturating_sub(1) / 2).min(coarse_size);
+    let end = ((needed.end / 2).saturating_add(1)).min(coarse_size);
+    start..end.max(start)
+}
+
+fn upsample_source_range(needed: &PixelRange, coarse_size: [u32; 2]) -> PixelRange {
+    PixelRange {
+        columns: upsample_source_axis(&needed.columns, coarse_size[0]),
+        rows: upsample_source_axis(&needed.rows, coarse_size[1]),
+    }
+}
+
+fn convolve_rows_written(need: &PixelRange, height: u32, radius: u32) -> PixelRange {
+    if covers_no_pixels(need) {
+        return need.clone();
+    }
+    PixelRange {
+        columns: need.columns.clone(),
+        rows: need.rows.start.saturating_sub(radius)
+            ..need.rows.end.saturating_add(radius).min(height),
     }
 }
 
@@ -266,33 +296,57 @@ impl BlurJob {
         ]
     }
 
+    fn local_written(&self) -> PixelRange {
+        let axis = |written: &Range<u32>, read: &Range<u32>| {
+            let start = written.start.clamp(read.start, read.end) - read.start;
+            let end = written.end.clamp(read.start, read.end) - read.start;
+            start..end.max(start)
+        };
+        PixelRange {
+            columns: axis(&self.written.columns, &self.read.columns),
+            rows: axis(&self.written.rows, &self.read.rows),
+        }
+    }
+
     #[must_use]
     pub fn pass_sequence(&self) -> Vec<BlurPass> {
         let halved = |[width, height]: [u32; 2]| [width.div_ceil(2), height.div_ceil(2)];
-        let finer: Vec<_> = successors(Some(self.read_size()), |&size| Some(halved(size)))
-            .take(self.levels)
+        let sizes: Vec<[u32; 2]> = successors(Some(self.read_size()), |&size| Some(halved(size)))
+            .take(self.levels + 1)
             .collect();
-        let coarsest = finer.last().copied().map_or(self.read_size(), halved);
-        let downsamples = finer.iter().flat_map(|&[width, height]| {
-            [
-                BlurPass {
-                    step: BlurStep::DownsampleRows,
-                    size: [width.div_ceil(2), height],
-                },
-                BlurPass {
-                    step: BlurStep::DownsampleColumns,
-                    size: [width.div_ceil(2), height.div_ceil(2)],
-                },
-            ]
-        });
-        let convolutions =
-            [BlurStep::ConvolveRows, BlurStep::ConvolveColumns].map(|step| BlurPass {
-                step,
-                size: coarsest,
-            });
-        let upsamples = finer.iter().rev().map(|&size| BlurPass {
-            step: BlurStep::Upsample,
+        let mut needed = Vec::with_capacity(self.levels + 1);
+        let mut current = self.local_written();
+        needed.push(current.clone());
+        for &size in &sizes[1..] {
+            current = upsample_source_range(&current, size);
+            needed.push(current.clone());
+        }
+        let coarsest = sizes[self.levels];
+        let coarsest_need = &needed[self.levels];
+        let downsamples = sizes[1..].iter().map(|&size| BlurPass {
+            step: BlurStep::Downsample,
             size,
+            written: PixelRange {
+                columns: 0..size[0],
+                rows: 0..size[1],
+            },
+        });
+        let convolutions = [
+            BlurPass {
+                step: BlurStep::ConvolveRows,
+                size: coarsest,
+                written: convolve_rows_written(coarsest_need, coarsest[1], self.radius),
+            },
+            BlurPass {
+                step: BlurStep::ConvolveColumns,
+                size: coarsest,
+                written: coarsest_need.clone(),
+            },
+        ];
+        let upsamples = (0..self.levels).rev().map(|level| BlurPass {
+            step: BlurStep::Upsample,
+            size: sizes[level],
+            written: needed[level].clone(),
         });
         downsamples.chain(convolutions).chain(upsamples).collect()
     }

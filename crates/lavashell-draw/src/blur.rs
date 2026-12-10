@@ -3,6 +3,8 @@ use crate::DrawError;
 use crate::geometry::{PixelExtent, PixelRange, PixelRect};
 use crate::scalar::{NonNegativeScalar, PositiveScalar, whole_number_at_or_below};
 use lavashell_enum_values::enum_with_values;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 const DOWNSAMPLE_TAPS: [(i8, f64); 4] = [(-1, 0.125), (0, 0.375), (1, 0.375), (2, 0.125)];
 const DOWNSAMPLE_CENTER: f64 = 0.5;
@@ -168,35 +170,95 @@ impl BlurPyramidPlan {
     }
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct BlurPlanCache {
+    entries: HashMap<BlurPlanKey, CachedBlurPlan>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct BlurPlanKey {
+    sigma: u64,
+    edge_mode: BlurEdgeMode,
+    halvings: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CachedBlurPlan {
+    plan: BlurPyramidPlan,
+    used: bool,
+}
+
+impl BlurPlanCache {
+    pub(crate) fn plan(
+        &mut self,
+        sigma: PositiveScalar,
+        edge_mode: BlurEdgeMode,
+        extent: PixelExtent,
+    ) -> Result<BlurPyramidPlan, DrawError> {
+        let key = BlurPlanKey {
+            sigma: sigma.get().to_bits(),
+            edge_mode,
+            halvings: halvings_to_one_pixel(extent),
+        };
+        match self.entries.entry(key) {
+            Entry::Occupied(mut occupied) => {
+                let cached = occupied.get_mut();
+                cached.used = true;
+                Ok(cached.plan)
+            }
+            Entry::Vacant(vacant) => {
+                let plan = BlurPyramidPlan::plan(sigma, edge_mode, extent)?;
+                Ok(vacant.insert(CachedBlurPlan { plan, used: true }).plan)
+            }
+        }
+    }
+
+    pub(crate) fn forget_unused(&mut self) {
+        self.entries
+            .retain(|_, cached| std::mem::take(&mut cached.used));
+    }
+}
+
 fn kernel_offsets(radius: u32) -> impl Iterator<Item = f64> {
     (0..=2 * radius).map(move |tap| f64::from(tap) - f64::from(radius))
 }
 
+fn gaussian_weight(offset: f64, sigma: f64) -> f64 {
+    if sigma > 0.0 {
+        libm::exp(-(offset * offset) / (2.0 * sigma * sigma))
+    } else {
+        f64::from(u8::from(offset == 0.0))
+    }
+}
+
 fn gaussian_kernel(sigma: f64, radius: u32) -> Vec<f64> {
     let weights: Vec<f64> = kernel_offsets(radius)
-        .map(|offset| {
-            if sigma > 0.0 {
-                libm::exp(-(offset * offset) / (2.0 * sigma * sigma))
-            } else {
-                f64::from(u8::from(offset == 0.0))
-            }
-        })
+        .map(|offset| gaussian_weight(offset, sigma))
         .collect();
     let total: f64 = weights.iter().sum();
     weights.iter().map(|weight| weight / total).collect()
 }
 
-fn kernel_variance(kernel: &[f64], radius: u32) -> f64 {
-    (kernel_offsets(radius).zip(kernel))
-        .map(|(offset, weight)| weight * offset * offset)
-        .sum()
+fn gaussian_variance(sigma: f64, radius: u32) -> f64 {
+    if sigma <= 0.0 || radius == 0 {
+        return 0.0;
+    }
+    let mut total = gaussian_weight(0.0, sigma);
+    let mut moment = 0.0;
+    for tap in 1..=radius {
+        let offset = f64::from(tap);
+        let two_weights = 2.0 * gaussian_weight(offset, sigma);
+        total += two_weights;
+        moment += two_weights * offset * offset;
+    }
+    moment / total
 }
 
 fn gaussian_parameter_with_variance(variance: f64, radius: u32) -> f64 {
     if variance <= 0.0 || radius == 0 {
         return 0.0;
     }
-    let variance_at = |sigma: f64| kernel_variance(&gaussian_kernel(sigma, radius), radius);
+    let variance_at = |sigma: f64| gaussian_variance(sigma, radius);
     let mut high = libm::sqrt(variance) + 1.0;
     while variance_at(high) < variance {
         high *= 2.0;

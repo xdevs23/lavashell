@@ -174,6 +174,7 @@ impl DrawResources {
             UniformGroups::new(
                 device,
                 &pipelines.layouts().groups,
+                &pipelines.layouts().blur_sampler,
                 &self.constants,
                 &space.buffer,
                 frame_group,

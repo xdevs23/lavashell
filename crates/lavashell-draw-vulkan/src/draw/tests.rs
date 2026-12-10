@@ -10,7 +10,7 @@ use lavashell_draw::{
     Paint, PixelExtent, PixelRect, PositiveScalar, ProgramLayer, RoundedRect, UnitInterval,
     WorkingColor, WorkingTargetId,
 };
-use lavashell_test_draw_gpu::steps::{backdrop, blended, composite, copy_of};
+use lavashell_test_draw_gpu::steps::{backdrop, blended, composite, copy_of, fades};
 use lavashell_vulkan::PipelineCache;
 use std::collections::BTreeSet;
 
@@ -91,5 +91,6 @@ fn a_frame_prepares_the_copy_pipeline_only_when_one_of_its_steps_copies() {
     let prepares_copy = |steps: &[Step]| frame_pipelines(steps).any(|key| key == PipelineKey::Copy);
     assert!(!prepares_copy(&[composite(None, blended())]));
     assert!(prepares_copy(&[composite(None, blended()), copy_of()]));
-    assert!(prepares_copy(&[backdrop(Vec::new(), blended())]));
+    assert!(!prepares_copy(&[backdrop(Vec::new(), blended())]));
+    assert!(prepares_copy(&[backdrop(fades([blended()]), blended())]));
 }

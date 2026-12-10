@@ -10,6 +10,7 @@ use crate::surface_state::{ResidentTarget, TargetImage};
 use crate::test_device::DeviceTestFailure;
 use ash::vk;
 use lavashell_draw::{PixelExtent, PixelRange, ProgramLayer, WorkingPixel};
+use lavashell_draw_gpu::CopyOutside;
 use lavashell_test_draw_reference::to_f16_bits;
 use lavashell_test_vulkan::{
     DebugMessenger, open_test_device, open_test_device_reporting_render_area_tiles,
@@ -186,6 +187,7 @@ fn copied_texels(
         &source.target,
         &destination.target,
         rect_of(copied)?,
+        CopyOutside::Keep,
     )?;
     let returned = (source.held)
         .release(recording)
@@ -242,7 +244,13 @@ fn a_copy_from_a_source_smaller_than_its_rectangle_fails_and_leaves_the_recordin
     let mut recording = Commands::new(&device)?.record()?;
     recording.track_resident(source.resident())?;
     recording.track_resident(destination.resident())?;
-    let copied = copy.record(&mut recording, source.target(), destination.target(), area);
+    let copied = copy.record(
+        &mut recording,
+        source.target(),
+        destination.target(),
+        area,
+        CopyOutside::Keep,
+    );
     assert!(
         matches!(
             copied,

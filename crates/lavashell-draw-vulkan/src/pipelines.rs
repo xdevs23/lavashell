@@ -21,7 +21,7 @@ use lavashell_enum_values::FlagSet;
 use lavashell_vulkan::{
     AttachmentLayout, AttachmentLoad, ColorAttachment, ColorFormat, DescriptorBinding,
     DescriptorKind, DescriptorSetLayout, Device, GraphicsPipeline, PipelineCache, PipelineLayout,
-    PushConstantRange, RenderPass, ShaderStage, ShaderStages,
+    PushConstantRange, RenderPass, Sampler, ShaderStage, ShaderStages,
 };
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -30,7 +30,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(crate) const WORKING_FORMAT: ColorFormat = ColorFormat::R16G16B16A16Sfloat;
-pub(crate) const BLUR_FORMAT: ColorFormat = ColorFormat::R32G32B32A32Sfloat;
+pub(crate) const BLUR_FORMAT: ColorFormat = ColorFormat::R16G16B16A16Sfloat;
 pub(crate) const LEVEL_FORMAT: ColorFormat = ColorFormat::R32G32B32A32Sfloat;
 
 pub(crate) const SINGLE_IMAGE_BINDING: u32 = ShaderResource::SourceImage.binding().binding;
@@ -58,6 +58,7 @@ pub(crate) struct SetLayouts {
 pub(crate) struct RenderPasses {
     pub(crate) loading: Arc<RenderPass>,
     pub(crate) clearing: Arc<RenderPass>,
+    pub(crate) discarding: Arc<RenderPass>,
 }
 
 struct DrawLayouts {
@@ -78,6 +79,7 @@ pub(crate) struct PipelineShapes {
     pub(crate) sets: SetLayouts,
     pub(crate) working: RenderPasses,
     pub(crate) blur_pass: Arc<RenderPass>,
+    pub(crate) blur_sampler: Arc<Sampler>,
     pub(crate) level_pass: Arc<RenderPass>,
     pub(crate) dual_source: DualSource,
     draw_constants: Vec<PushConstantRange>,
@@ -163,6 +165,11 @@ impl SetLayouts {
                 binding(
                     ShaderResource::SourceWords.binding().binding,
                     DescriptorKind::StorageBuffer,
+                    fragment,
+                ),
+                binding(
+                    ShaderResource::SourceSampler.binding().binding,
+                    DescriptorKind::Sampler,
                     fragment,
                 ),
             ])
@@ -354,12 +361,16 @@ impl PipelineShapes {
             offset: 0,
             size: constant_bytes::<DrawConstants>()?,
         }];
+        let blur_sampler = Sampler::linear_clamp(device)
+            .map_err(VulkanDrawError::at(BackendStep::CreatePipelines))?;
         Ok(Self {
             working: RenderPasses {
                 loading: render_pass(device, WORKING_FORMAT, AttachmentLoad::Load)?,
                 clearing: render_pass(device, WORKING_FORMAT, AttachmentLoad::Clear)?,
+                discarding: render_pass(device, WORKING_FORMAT, AttachmentLoad::DontCare)?,
             },
             blur_pass: render_pass(device, BLUR_FORMAT, AttachmentLoad::DontCare)?,
+            blur_sampler,
             level_pass: render_pass(device, LEVEL_FORMAT, AttachmentLoad::DontCare)?,
             dual_source: dual_source_of(device),
             layouts: PipelineLayouts::new(device, &sets, &draw_constants)?,
@@ -477,6 +488,7 @@ impl Pipelines {
             dual_source,
             draw_constants,
             layouts,
+            ..
         } = &*shapes;
         let encode_pass;
         let (pass, layout, blend) = match key {

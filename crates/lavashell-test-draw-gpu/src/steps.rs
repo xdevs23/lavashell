@@ -63,6 +63,7 @@ pub fn reading<Sampling>() -> DrawRun<Sampling> {
 fn blur_job() -> BlurJob {
     BlurJob {
         read: range(),
+        written: range(),
         levels: 0,
         edge: BlurEdgeMode::Clamp,
         radius: 1,

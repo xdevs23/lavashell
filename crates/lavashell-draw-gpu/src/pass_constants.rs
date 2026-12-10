@@ -94,16 +94,11 @@ impl BlurJob {
 }
 
 impl BlurSourceWindow {
-    pub fn written(size: [u32; 2]) -> Result<Self, GpuDrawError> {
+    pub fn written_in(size: [u32; 2], written: &PixelRange) -> Result<Self, GpuDrawError> {
         Ok(Self {
             window: SampledWindow {
                 offset: [0, 0],
-                valid: [
-                    0,
-                    0,
-                    signed_coordinate(size[0])?,
-                    signed_coordinate(size[1])?,
-                ],
+                valid: valid_bounds(Some(written))?,
             },
             size,
         })

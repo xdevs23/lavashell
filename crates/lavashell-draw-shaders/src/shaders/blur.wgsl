@@ -8,12 +8,27 @@ struct BlurConstants {
     edge: u32,
     first_weight: u32,
     radius: u32,
+    size_alignment: u32,
 };
 
 var<push_constant> blur: BlurConstants;
 
+// https://www.w3.org/TR/WGSL/#pack2x16float-builtin
+const F16_MAX: f32 = 65504.0;
+
 fn frame_floats_at(index: u32) -> vec4<f32> {
     return bitcast<vec4<f32>>(frame_word(index));
+}
+
+fn round_f16(color: vec4<f32>) -> vec4<f32> {
+    let clamped = clamp(color, vec4<f32>(-F16_MAX), vec4<f32>(F16_MAX));
+    let safe = select(vec4<f32>(0.0), clamped, color == color);
+    let rounded = vec4<f32>(
+        unpack2x16float(pack2x16float(safe.xy)),
+        unpack2x16float(pack2x16float(safe.zw)),
+    );
+    let in_range = (color == color) & (abs(color) <= vec4<f32>(F16_MAX));
+    return select(color, rounded, in_range);
 }
 
 fn sample_source(x: i32, y: i32) -> vec4<f32> {
@@ -36,36 +51,63 @@ fn destination(position: vec4<f32>) -> vec2<i32> {
     return vec2<i32>(floor(position.xy));
 }
 
-fn downsample(base: vec2<i32>, step: vec2<i32>) -> vec4<f32> {
-    var sum = vec4<f32>(0.0);
-    for (var tap = 0u; tap < DOWNSAMPLE_TAP_COUNT; tap++) {
-        let weighted = DOWNSAMPLE_TAPS[tap];
-        let at = base + step * i32(weighted.x);
-        sum += sample_source(at.x, at.y) * weighted.y;
-    }
-    return sum;
+fn source_inv_size() -> vec2<f32> {
+    return vec2<f32>(1.0) / vec2<f32>(textureDimensions(source_image));
+}
+
+fn safe_bilinear_min() -> vec2<f32> {
+    return vec2<f32>(max(blur.source_offset, blur.valid_min)) + vec2<f32>(0.5);
+}
+
+fn safe_bilinear_max() -> vec2<f32> {
+    return vec2<f32>(min(blur.source_offset + blur.source_size, blur.valid_max)) - vec2<f32>(0.5);
+}
+
+fn kernel_weight(distance: u32) -> f32 {
+    let packed = frame_floats_at(blur.first_weight + (distance >> 2u));
+    return packed[distance & 3u];
 }
 
 fn convolve(at: vec2<i32>, step: vec2<i32>) -> vec4<f32> {
-    let radius = i32(blur.radius);
-    var sum = vec4<f32>(0.0);
-    for (var tap = 0; tap <= 2 * radius; tap++) {
-        let tap_texel = at + step * (tap - radius);
-        sum += sample_source(tap_texel.x, tap_texel.y) * frame_floats_at(blur.first_weight + u32(tap)).x;
+    var sum = sample_source(at.x, at.y) * kernel_weight(0u);
+    for (var distance = 1u; distance <= blur.radius; distance++) {
+        let offset = step * i32(distance);
+        let pos = at + offset;
+        let neg = at - offset;
+        sum += (sample_source(pos.x, pos.y) + sample_source(neg.x, neg.y))
+            * kernel_weight(distance);
     }
-    return sum;
+    return round_f16(sum);
 }
 
 @fragment
-fn fs_downsample_rows(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+fn fs_downsample(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let at = destination(position);
-    return downsample(vec2<i32>(2 * at.x, at.y), vec2<i32>(1, 0));
-}
-
-@fragment
-fn fs_downsample_columns(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let at = destination(position);
-    return downsample(vec2<i32>(at.x, 2 * at.y), vec2<i32>(0, 1));
+    let base = vec2<f32>(2 * at + blur.source_offset);
+    let lo_xy = base + vec2<f32>(0.25);
+    let hi_xy = base + vec2<f32>(1.75);
+    if (all(lo_xy >= safe_bilinear_min()) && all(hi_xy <= safe_bilinear_max())) {
+        let inv_size = source_inv_size();
+        let p0 = lo_xy * inv_size;
+        let p1 = hi_xy * inv_size;
+        return round_f16(0.25 * (
+            textureSampleLevel(source_image, source_sampler, vec2<f32>(p0.x, p0.y), 0.0)
+                + textureSampleLevel(source_image, source_sampler, vec2<f32>(p1.x, p0.y), 0.0)
+                + textureSampleLevel(source_image, source_sampler, vec2<f32>(p0.x, p1.y), 0.0)
+                + textureSampleLevel(source_image, source_sampler, vec2<f32>(p1.x, p1.y), 0.0)
+        ));
+    }
+    var sum = vec4<f32>(0.0);
+    for (var y_tap = 0u; y_tap < DOWNSAMPLE_TAP_COUNT; y_tap++) {
+        let wy = DOWNSAMPLE_TAPS[y_tap];
+        var row = vec4<f32>(0.0);
+        for (var x_tap = 0u; x_tap < DOWNSAMPLE_TAP_COUNT; x_tap++) {
+            let wx = DOWNSAMPLE_TAPS[x_tap];
+            row += sample_source(2 * at.x + i32(wx.x), 2 * at.y + i32(wy.x)) * wx.y;
+        }
+        sum += row * wy.y;
+    }
+    return round_f16(sum);
 }
 
 @fragment
@@ -86,11 +128,18 @@ fn upsample_weight_after(index: i32) -> f32 {
 @fragment
 fn fs_upsample(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let at = destination(position);
+    let coord = (vec2<f32>(at) + vec2<f32>(0.5)) * 0.5 + vec2<f32>(blur.source_offset);
+    if (all(coord >= safe_bilinear_min()) && all(coord <= safe_bilinear_max())) {
+        let uv = coord * source_inv_size();
+        return round_f16(textureSampleLevel(source_image, source_sampler, uv, 0.0));
+    }
     let first = (at - vec2<i32>(1)) >> vec2<u32>(1u);
     let tx = upsample_weight_after(at.x);
     let ty = upsample_weight_after(at.y);
-    return sample_source(first.x, first.y) * ((1.0 - tx) * (1.0 - ty))
-        + sample_source(first.x + 1, first.y) * (tx * (1.0 - ty))
-        + sample_source(first.x, first.y + 1) * ((1.0 - tx) * ty)
-        + sample_source(first.x + 1, first.y + 1) * (tx * ty);
+    return round_f16(
+        sample_source(first.x, first.y) * ((1.0 - tx) * (1.0 - ty))
+            + sample_source(first.x + 1, first.y) * (tx * (1.0 - ty))
+            + sample_source(first.x, first.y + 1) * ((1.0 - tx) * ty)
+            + sample_source(first.x + 1, first.y + 1) * (tx * ty),
+    );
 }

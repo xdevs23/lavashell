@@ -18,6 +18,7 @@ use std::sync::Arc;
 pub(crate) struct TargetImage {
     loading: Arc<Framebuffer>,
     clearing: Arc<Framebuffer>,
+    discarding: Arc<Framebuffer>,
 }
 
 pub(crate) struct ScratchTarget {
@@ -98,6 +99,7 @@ impl TargetImage {
         Ok(Self {
             loading: framebuffer(&passes.loading, &view)?,
             clearing: framebuffer(&passes.clearing, &view)?,
+            discarding: framebuffer(&passes.discarding, &view)?,
         })
     }
 
@@ -115,6 +117,10 @@ impl TargetImage {
 
     pub(crate) const fn clearing(&self) -> &Arc<Framebuffer> {
         &self.clearing
+    }
+
+    pub(crate) const fn discarding(&self) -> &Arc<Framebuffer> {
+        &self.discarding
     }
 }
 

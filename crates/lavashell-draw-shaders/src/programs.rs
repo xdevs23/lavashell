@@ -70,8 +70,7 @@ enum_with_values! {
 enum_with_values! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum BlurStep {
-        DownsampleRows,
-        DownsampleColumns,
+        Downsample,
         ConvolveRows,
         ConvolveColumns,
         Upsample,
@@ -174,8 +173,7 @@ impl BlurStep {
     #[must_use]
     pub const fn fragment_entry(self) -> &'static str {
         match self {
-            Self::DownsampleRows => "fs_downsample_rows",
-            Self::DownsampleColumns => "fs_downsample_columns",
+            Self::Downsample => "fs_downsample",
             Self::ConvolveRows => "fs_convolve_rows",
             Self::ConvolveColumns => "fs_convolve_columns",
             Self::Upsample => "fs_upsample",
@@ -217,6 +215,10 @@ const SOURCE_IMAGE: [ImageDeclaration; 1] = [ImageDeclaration::texture(
     "source_image",
     ShaderResource::SourceImage,
 )];
+const BLUR_IMAGES: [ImageDeclaration; 2] = [
+    ImageDeclaration::texture("source_image", ShaderResource::SourceImage),
+    ImageDeclaration::sampler("source_sampler", ShaderResource::SourceSampler),
+];
 const WORKING_IMAGE: [ImageDeclaration; 1] = [ImageDeclaration::texture(
     "working_image",
     ShaderResource::SourceImage,
@@ -243,7 +245,8 @@ impl ShaderProgram {
         match self {
             Self::Draw(_) | Self::Registered(_) => DRAWN_IMAGES,
             Self::External => &EXTERNAL_IMAGES,
-            Self::Blur | Self::Copy => &SOURCE_IMAGE,
+            Self::Blur => &BLUR_IMAGES,
+            Self::Copy => &SOURCE_IMAGE,
             Self::Encode => &WORKING_IMAGE,
             Self::Decode => &OUTPUT_IMAGE,
             Self::Levels => &SOURCE_LEVEL,

@@ -203,15 +203,14 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
         plan: BlurPyramidPlan,
         written: &PixelRange,
     ) -> Result<BlurJob, GpuDrawError> {
-        let weights = (plan.residual_kernel().into_iter())
-            .map(|weight| narrow_to_f32([weight, 0.0, 0.0, 0.0]))
-            .collect::<Result<Vec<_>, _>>()?;
+        let weights = symmetric_kernel(plan)?;
         let kernel_at = self.range().words.next()?;
-        for weight in &weights {
-            self.range().words.append_record(weight)?;
+        for word in &weights {
+            self.range().words.append_record(word)?;
         }
         Ok(BlurJob {
             read: plan.read_region(written, self.extent)?,
+            written: written.clone(),
             levels: usize::try_from(plan.downsample_levels())
                 .map_err(GpuDrawError::range(CountedValue::BlurLevels))?,
             edge: plan.edge_mode(),
@@ -219,4 +218,21 @@ impl<Sampling: ExternalSamplingKey> Packing<'_, Sampling> {
             kernel_at,
         })
     }
+}
+
+fn symmetric_kernel(plan: BlurPyramidPlan) -> Result<Vec<[f32; 4]>, GpuDrawError> {
+    let kernel = plan.residual_kernel();
+    let radius = usize::try_from(plan.residual_radius())
+        .map_err(GpuDrawError::range(CountedValue::PixelCoordinate))?;
+    kernel[radius..]
+        .chunks(4)
+        .map(|chunk| {
+            Ok(narrow_to_f32([
+                chunk[0],
+                chunk.get(1).copied().unwrap_or(0.0),
+                chunk.get(2).copied().unwrap_or(0.0),
+                chunk.get(3).copied().unwrap_or(0.0),
+            ])?)
+        })
+        .collect()
 }

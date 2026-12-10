@@ -11,8 +11,8 @@ use crate::uploaded_images::FrameImages;
 use bytemuck::Zeroable;
 use lavashell_draw::{PixelExtent, PixelRange};
 use lavashell_draw_gpu::{
-    BlurJob, BlurPass, BlurSourceWindow, DrawInputs, PassClear, PassLoad, RenderedPass,
-    ScratchSlot, StepRecorder, draw_constants,
+    BlurJob, BlurPass, BlurSourceWindow, CopyOutside, DrawInputs, PassClear, PassLoad,
+    RenderedPass, ScratchSlot, StepRecorder, draw_constants,
 };
 use lavashell_draw_shaders::records::DecodeConstants;
 use lavashell_webgpu::{BindGroup, ClearColor, ColorLoad, TextureView};
@@ -63,6 +63,7 @@ impl<'frame> StepRecorder for Recorder<'frame, '_> {
         source: &'frame TargetTexture,
         destination: &'frame TargetTexture,
         range: &PixelRange,
+        _texture_copy_preserves_outside: CopyOutside,
     ) -> Result<(), WebGpuDrawError> {
         if let Some(region) = texel_region(range) {
             (self.planner).copy(&source.texture, &destination.texture, region);
@@ -76,23 +77,20 @@ impl<'frame> StepRecorder for Recorder<'frame, '_> {
 
     fn blur_pass(
         &mut self,
-        &BlurPass { step, size }: &BlurPass,
+        pass: &BlurPass,
         source: &&'frame TextureView,
         window: BlurSourceWindow,
         slot: ScratchSlot,
         job: &BlurJob,
     ) -> Result<(), WebGpuDrawError> {
-        let written = PixelRange {
-            columns: 0..size[0],
-            rows: 0..size[1],
-        };
-        let region = texel_region(&written).ok_or(WebGpuDrawError::RegionWithoutPixels(written))?;
+        let region = texel_region(&pass.written)
+            .ok_or_else(|| WebGpuDrawError::RegionWithoutPixels(pass.written.clone()))?;
         let bindings = DrawBindings::Sourced {
             group: SourcedGroup::Blur,
             source,
         };
         let blurred = (self.planner).cover(
-            PipelineKey::Blur(step),
+            PipelineKey::Blur(pass.step),
             bindings,
             &job.constants(window)?,
             region,

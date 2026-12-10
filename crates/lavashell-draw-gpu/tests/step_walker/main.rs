@@ -3,9 +3,9 @@
 
 use lavashell_draw::{BlurEdgeMode, PixelExtent, PixelRange};
 use lavashell_draw_gpu::{
-    BlurJob, BlurPass, BlurSourceWindow, DrawInputs, DrawRun, GeometryRun, GpuDrawError, PassClear,
-    PassLoad, PassStart, RenderedPass, SampledWindow, ScratchSlot, Step, StepRecorder, StepWalker,
-    WorkingImages,
+    BlurJob, BlurPass, BlurSourceWindow, CopyOutside, DrawInputs, DrawRun, GeometryRun,
+    GpuDrawError, PassClear, PassLoad, PassStart, RenderedPass, SampledWindow, ScratchSlot, Step,
+    StepRecorder, StepWalker, WorkingImages,
 };
 use lavashell_test_draw_gpu::StandInSampling;
 use lavashell_test_draw_gpu::steps::{
@@ -48,6 +48,7 @@ enum Event {
         source: Image,
         destination: Image,
         range: PixelRange,
+        outside: CopyOutside,
     },
     BlurredInto {
         source: View,
@@ -86,11 +87,13 @@ impl StepRecorder for EventLog {
         source: Image,
         destination: Image,
         range: &PixelRange,
+        outside: CopyOutside,
     ) -> Result<(), GpuDrawError> {
         self.0.push(Event::Copied {
             source,
             destination,
             range: range.clone(),
+            outside,
         });
         Ok(())
     }
@@ -217,6 +220,7 @@ fn blurred(read: PixelRange) -> TestStep {
         written: read.clone(),
         fades: Vec::new(),
         blur: BlurJob {
+            written: read.clone(),
             read,
             levels: 0,
             edge: BlurEdgeMode::Clamp,
@@ -373,6 +377,7 @@ fn a_draw_reading_its_destination_flushes_the_batch_and_copies_the_destination_b
                 source: Image::Target(0),
                 destination: Image::Copy,
                 range: range(),
+                outside: CopyOutside::Discard,
             },
             Event::Sampled(View::Of(Image::Copy)),
             Event::Rendered {
@@ -424,6 +429,7 @@ fn a_copied_start_clears_its_range_and_copies_only_what_the_source_holds_valid()
                 source: Image::Target(0),
                 destination: Image::Target(1),
                 range: pixels(13..32, 9..41),
+                outside: CopyOutside::Keep,
             },
         ]
     );
@@ -455,6 +461,7 @@ fn a_program_without_fades_sees_a_copy_of_its_target_valid_where_the_target_was(
                 source: Image::Target(0),
                 destination: Image::Fade(0),
                 range: range(),
+                outside: CopyOutside::Discard,
             },
             Event::Sampled(View::Of(Image::Fade(0))),
             Event::Rendered {
@@ -484,6 +491,7 @@ fn fades_alternate_between_two_views_and_the_blur_reads_the_last_mix() -> Result
                 source: Image::Target(below),
                 destination: Image::Fade(view),
                 range: range(),
+                outside: CopyOutside::Discard,
             },
             Event::Sampled(View::Of(seen)),
             Event::Rendered {
@@ -518,7 +526,7 @@ fn fades_alternate_between_two_views_and_the_blur_reads_the_last_mix() -> Result
         Event::Sampled(View::Scratch(0)),
         Event::BlurredInto {
             source: View::Scratch(0),
-            window: BlurSourceWindow::written([45, 32])?,
+            window: BlurSourceWindow::written_in([45, 32], &pixels(0..45, 0..32))?,
             slot: ScratchSlot::Second,
         },
         Event::Sampled(View::Scratch(1)),
@@ -578,6 +586,7 @@ fn a_filtered_composite_filters_the_source_into_a_view_and_draws_that_view()
                 source: Image::Target(1),
                 destination: Image::Fade(0),
                 range: range(),
+                outside: CopyOutside::Discard,
             },
             Event::Sampled(View::Of(Image::Target(1))),
             Event::Rendered {
@@ -631,9 +640,37 @@ fn a_draw_blending_with_its_destination_samples_the_destination_copy() -> Result
 }
 
 #[test]
+fn an_unfaded_backdrop_samples_its_target_directly_without_a_fade_view_or_copy()
+-> Result<(), GpuDrawError> {
+    let step = backdrop(Vec::new(), numbered(7..8, blended()));
+    let events = walk(
+        working_images(1, 0),
+        &[cleared_geometry(0, cleared(RED, whole()), []), step],
+    )?;
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Copied { .. })),
+        "{events:?}"
+    );
+    assert!(events.contains(&Event::BlurredInto {
+        source: View::Of(Image::Target(0)),
+        window: BlurSourceWindow {
+            window: SampledWindow {
+                offset: [13, 9],
+                valid: READ_BOUNDS,
+            },
+            size: [45, 32],
+        },
+        slot: ScratchSlot::First,
+    }));
+    Ok(())
+}
+
+#[test]
 fn reading_below_a_layer_without_a_fade_view_fails() {
-    let step = backdrop(Vec::new(), blended());
-    let walked = walk(working_images(1, 0), &[step]);
+    let step = backdrop(fades([blended()]), blended());
+    let walked = walk(working_images(2, 0), &[step]);
     assert!(matches!(walked, Err(GpuDrawError::ReadWithoutView)));
 }
 

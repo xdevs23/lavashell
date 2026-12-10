@@ -4,8 +4,9 @@ use crate::steps::Shading;
 use lavashell_draw_shaders::{BlendRoute, FRAME_GROUP, ShaderResource, TEXTURE_GROUP, TextureSlot};
 use lavashell_enum_values::FlagSet;
 use lavashell_webgpu::{
-    BindGroupLayout, BindGroupLayoutEntry, BindingLayout, BufferBindingKind, BufferOffset,
-    PipelineLayout, SampledTextureKind, ShaderStage, ShaderStages, WebGpuDevice,
+    AddressMode, BindGroupLayout, BindGroupLayoutEntry, BindingLayout, BufferBindingKind,
+    BufferOffset, Filter, PipelineLayout, SampledTextureKind, Sampler, SamplerBindingKind,
+    SamplerDescription, ShaderStage, ShaderStages, WebGpuDevice,
 };
 
 pub(crate) struct BindGroupLayouts {
@@ -24,6 +25,7 @@ struct PipelineLayouts {
 
 pub(crate) struct Layouts {
     pub(crate) groups: BindGroupLayouts,
+    pub(crate) blur_sampler: Sampler,
     pipelines: PipelineLayouts,
 }
 
@@ -52,6 +54,10 @@ const DYNAMIC_UNIFORM: BindingLayout = BindingLayout::Buffer {
 const UNFILTERED_TEXTURE: BindingLayout =
     BindingLayout::SampledTexture(SampledTextureKind::UnfilterableFloat);
 
+const FILTERED_TEXTURE: BindingLayout = BindingLayout::SampledTexture(SampledTextureKind::Float);
+
+const FILTERING_SAMPLER: BindingLayout = BindingLayout::Sampler(SamplerBindingKind::Filtering);
+
 impl BindGroupLayouts {
     fn new(device: &WebGpuDevice) -> Result<Self, WebGpuDrawError> {
         let all_stages = ShaderStages::new(ShaderStage::ALL);
@@ -79,9 +85,10 @@ impl BindGroupLayouts {
             ])?,
             textures: layout(&textures)?,
             blur: layout(&[
-                source,
+                entry(ShaderResource::SourceImage, fragment, FILTERED_TEXTURE),
                 entry(ShaderResource::SourceWords, fragment, READ_ONLY_STORAGE),
                 constants(fragment),
+                entry(ShaderResource::SourceSampler, fragment, FILTERING_SAMPLER),
             ])?,
             single_source: layout(&[source, constants(fragment)])?,
         })
@@ -128,7 +135,18 @@ impl Layouts {
                 )],
             )?,
         };
-        Ok(Self { groups, pipelines })
+        let blur_sampler = Sampler::new(
+            device,
+            SamplerDescription {
+                filter: Filter::Linear,
+                address: AddressMode::ClampToEdge,
+            },
+        );
+        Ok(Self {
+            groups,
+            blur_sampler,
+            pipelines,
+        })
     }
 
     pub(crate) fn draw(&self, shading: Shading, route: BlendRoute) -> &PipelineLayout {

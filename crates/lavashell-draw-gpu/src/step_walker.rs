@@ -17,6 +17,12 @@ enum ClearReach {
     RenderArea,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyOutside {
+    Keep,
+    Discard,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PassLoad {
     Keep,
@@ -74,6 +80,7 @@ pub trait StepRecorder {
         source: Self::Image,
         destination: Self::Image,
         range: &PixelRange,
+        outside: CopyOutside,
     ) -> Result<(), Self::Error>;
 
     fn scratch_view(&self, slot: ScratchSlot) -> Result<Self::View, Self::Error>;
@@ -207,7 +214,14 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
                 run,
                 ..
             } => {
-                let (seen, valid) = self.view_through_fades(*target, fades, &blur.read)?;
+                let (seen, valid) = if fades.is_empty() {
+                    (
+                        self.images.targets[*target],
+                        self.valid.within(*target, &blur.read),
+                    )
+                } else {
+                    self.view_through_fades(*target, fades, &blur.read)?
+                };
                 let seen = self.recorder.view_of(seen);
                 let layer = self.blur(seen, valid_bounds(valid.as_ref())?, blur)?;
                 self.draw_over(self.images.targets[*target], run, Some(&layer))
@@ -254,6 +268,11 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
             }
             Some(PassStart::CopyOf { source, range }) => {
                 let copied_start = self.valid.start_from_copy(*source, target, range);
+                let outside = if copied_start.cleared.is_some() {
+                    CopyOutside::Keep
+                } else {
+                    CopyOutside::Discard
+                };
                 if let Some(cleared) = copied_start.cleared {
                     let transparent = PassClear {
                         color: [0.0; 4],
@@ -267,7 +286,7 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
                 }
                 if let Some(copied) = &copied_start.copied {
                     let source = self.images.targets[*source];
-                    self.recorder.copy_range(source, image, copied)?;
+                    self.recorder.copy_range(source, image, copied, outside)?;
                 }
             }
             None => {}
@@ -331,7 +350,8 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         let layer = self.images.targets[source];
         let valid = self.valid.of(source).cloned();
         if let Some(valid) = &valid {
-            self.recorder.copy_range(layer, filtered, valid)?;
+            self.recorder
+                .copy_range(layer, filtered, valid, CopyOutside::Discard)?;
         }
         let view = self.recorder.view_of(layer);
         self.recorder.ready_to_sample(&view)?;
@@ -352,14 +372,16 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         let layer = self.images.targets[target];
         if fades.is_empty() {
             let seen = self.fade_view(0)?;
-            self.recorder.copy_range(layer, seen, read)?;
+            self.recorder
+                .copy_range(layer, seen, read, CopyOutside::Discard)?;
             return Ok((seen, self.valid.within(target, read)));
         }
         let (mut seen, mut seen_window) = (layer, window(self.valid.of(target))?);
         for (nth, fade) in fades.iter().enumerate() {
             let view = self.fade_view(nth)?;
             let below = self.images.targets[fade.below];
-            self.recorder.copy_range(below, view, read)?;
+            self.recorder
+                .copy_range(below, view, read, CopyOutside::Discard)?;
             let seen_view = self.recorder.view_of(seen);
             self.recorder.ready_to_sample(&seen_view)?;
             let mixed = SampledLayer {
@@ -392,7 +414,8 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
     ) -> Result<(), Recorder::Error> {
         if let Some(reads) = &run.reads {
             let copy = self.destination_copy()?;
-            self.recorder.copy_range(image, copy, reads)?;
+            self.recorder
+                .copy_range(image, copy, reads, CopyOutside::Discard)?;
             let copied = self.recorder.view_of(copy);
             self.recorder.ready_to_sample(&copied)?;
         }
@@ -435,15 +458,11 @@ impl<Recorder: StepRecorder> StepWalker<Recorder> {
         let slots = ScratchSlot::ALL.into_iter().cycle();
         for (pass, slot) in job.pass_sequence().iter().zip(slots) {
             self.recorder.ready_to_sample(&source)?;
-            let [width, height] = pass.size;
-            if !covers_no_pixels(&PixelRange {
-                columns: 0..width,
-                rows: 0..height,
-            }) {
+            if !covers_no_pixels(&pass.written) {
                 (self.recorder).blur_pass(pass, &source, window, slot, job)?;
             }
             source = self.recorder.scratch_view(slot)?;
-            window = BlurSourceWindow::written(pass.size)?;
+            window = BlurSourceWindow::written_in(pass.size, &pass.written)?;
         }
         self.recorder.ready_to_sample(&source)?;
         Ok(SampledLayer {

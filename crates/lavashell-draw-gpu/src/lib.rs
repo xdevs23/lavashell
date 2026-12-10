@@ -44,8 +44,8 @@ pub use staged_bytes::{
     MaskStaging, SpaceWrite, StagedBytes, StagedTexels, TexelStaging, staged_byte_range,
 };
 pub use step_walker::{
-    DrawInputs, PassLoad, RenderedPass, SampledLayer, ScratchSlot, StepRecorder, StepWalker,
-    WorkingImages,
+    CopyOutside, DrawInputs, PassLoad, RenderedPass, SampledLayer, ScratchSlot, StepRecorder,
+    StepWalker, WorkingImages,
 };
 pub use steps::{
     BlurJob, BlurPass, DrawRun, FadeBelow, GeometryRun, ImageTexture, PassClear, PassStart,

@@ -12,8 +12,8 @@ use crate::uploaded_images::FrameImages;
 use ash::vk;
 use lavashell_draw::{PixelExtent, PixelRange};
 use lavashell_draw_gpu::{
-    BlurJob, BlurPass, BlurSourceWindow, DrawInputs, PassLoad, RenderedPass, ScratchSlot,
-    StepRecorder, covering, draw_constants, signed_coordinate,
+    BlurJob, BlurPass, BlurSourceWindow, CopyOutside, DrawInputs, PassLoad, RenderedPass,
+    ScratchSlot, StepRecorder, covering, draw_constants, signed_coordinate,
 };
 use lavashell_draw_shaders::records::DrawConstants;
 use lavashell_draw_shaders::{COVER_TRIANGLE_VERTICES, INSTANCE_QUAD_VERTICES, ShaderResource};
@@ -86,6 +86,7 @@ impl<'frame> StepRecorder for Recorder<'frame> {
         source: &'frame TargetImage,
         destination: &'frame TargetImage,
         range: &PixelRange,
+        outside: CopyOutside,
     ) -> Result<(), VulkanDrawError> {
         let Some(area) = written_area(range)? else {
             return Ok(());
@@ -96,7 +97,7 @@ impl<'frame> StepRecorder for Recorder<'frame> {
         };
         self.passes += 1;
         self.draws += 1;
-        copy.record(self.recording, source, destination, area)
+        copy.record(self.recording, source, destination, area, outside)
     }
 
     fn scratch_view(&self, slot: ScratchSlot) -> Result<Arc<ImageView>, VulkanDrawError> {
@@ -106,7 +107,7 @@ impl<'frame> StepRecorder for Recorder<'frame> {
 
     fn blur_pass(
         &mut self,
-        &BlurPass { step, size }: &BlurPass,
+        pass: &BlurPass,
         source: &Arc<ImageView>,
         window: BlurSourceWindow,
         slot: ScratchSlot,
@@ -121,21 +122,24 @@ impl<'frame> StepRecorder for Recorder<'frame> {
             ShaderResource::SourceWords.binding().binding,
             &self.bindings.words,
         ))
+        .map_err(&bind)?;
+        (set.write_sampler(
+            ShaderResource::SourceSampler.binding().binding,
+            &self.pipelines.shapes().blur_sampler,
+        ))
         .map_err(bind)?;
         let set = Arc::new(set);
         let constants = job.constants(window)?;
         let target = Arc::clone(self.scratch()?[slot.index()].framebuffer());
-        let pipeline = self.pipelines.pipeline(PipelineKey::Blur(step))?;
-        let written = PixelRange {
-            columns: 0..size[0],
-            rows: 0..size[1],
-        };
-        let area = Self::recorded(target.aligned_area(rect_of(&written)?))?;
+        let pipeline = self.pipelines.pipeline(PipelineKey::Blur(pass.step))?;
+        let scissor = rect_of(&pass.written)?;
+        let area = Self::recorded(target.aligned_area(scissor))?;
         self.passes += 1;
         self.draws += 1;
         Self::recorded(
             self.recording
                 .record_render_pass_over(&target, area, |pass| {
+                    pass.set_scissor(scissor)?;
                     pass.bind_pipeline(pipeline)?;
                     pass.bind_descriptor_sets(&[&set])?;
                     pass.push_constants(ShaderStage::Fragment, bytemuck::bytes_of(&constants))?;

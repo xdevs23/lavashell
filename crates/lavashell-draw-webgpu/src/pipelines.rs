@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub(crate) const WORKING_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-pub(crate) const BLUR_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
+pub(crate) const BLUR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 pub(crate) const LEVEL_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

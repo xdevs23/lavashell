@@ -65,7 +65,7 @@ fn a_program_copies_what_lies_below_each_fade_and_once_for_each_run_that_reads_t
 
 #[test]
 fn a_backdrop_copies_what_lies_below_each_fade_and_once_for_each_run_that_reads_the_destination() {
-    assert_eq!(copy_passes(&backdrop(Vec::new(), blended())), 1);
+    assert_eq!(copy_passes(&backdrop(Vec::new(), blended())), 0);
     let read_through = fades([reading(), blended(), blended()]);
     assert_eq!(copy_passes(&backdrop(read_through, reading())), 3 + 1 + 1);
 }
