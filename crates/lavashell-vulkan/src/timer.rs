@@ -136,10 +136,11 @@ impl GpuTimer {
         let first = self.query(span, SpanEdge::Start)?;
         let mut results = SpanEdge::ALL.map(|_edge| 0_u64);
         let device = self.device().ash();
-        let flags = vk::QueryResultFlags::TYPE_64;
+        let flags = vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT;
         // SAFETY: ash 0.38 offers vkGetQueryPoolResults only as an unsafe function. Both queries of the span belong to
         // the live pool, and `results` has room for one 64-bit result for each. The only caller reads a span after the
-        // submission that reset the pool and stamped both queries of the span completed, so both are written.
+        // submission that reset the pool and stamped both queries of the span completed, so both are written and become
+        // available.
         unsafe { device.get_query_pool_results(self.pool.handle, first, &mut results, flags) }
             .map_err(Error::QueryResults)?;
         let [start, end] = results.map(Ticks);
