@@ -4,13 +4,14 @@ use crate::error::GpuDrawError;
 use crate::word_space::{WordSpace, narrow_to_f32, rect_edges};
 use lavashell_draw::{FlatSegment, PixelRect};
 use lavashell_draw_shaders::records::CountedRecordHeader;
-use lavashell_draw_shaders::tiles::PATH_TILE_PIXELS;
+use lavashell_draw_shaders::tiles::TILE_PIXELS;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::ops::{Bound, Range};
 
-const PIXELS_GATHERED_BEYOND_A_TILE: f64 = 1.0;
+const GATHER_MARGIN_PIXELS: u32 = 1;
+const MIN_PATH_TILE_PIXELS: u32 = 2 * GATHER_MARGIN_PIXELS;
 
 #[derive(Debug, PartialEq)]
 pub(super) enum PathTile {
@@ -24,6 +25,7 @@ pub(super) enum PathTile {
 #[derive(Debug, PartialEq)]
 pub(super) struct PathTiles {
     pub(super) bounds: PixelRect,
+    pub(super) tile_pixels: u32,
     pub(super) columns: usize,
     pub(super) rows: usize,
     pub(super) tiles: Vec<PathTile>,
@@ -47,8 +49,9 @@ pub(super) fn bin_segments_into_tiles(
     segments: &[FlatSegment],
     bounds: PixelRect,
 ) -> Result<PathTiles, GpuDrawError> {
-    let rows = gather_tile_spans(bounds.min_y(), bounds.max_y());
-    let columns = gather_tile_spans(bounds.min_x(), bounds.max_x());
+    let tile_pixels = choose_tile_pixels(bounds, segments.len())?;
+    let rows = gather_tile_spans(bounds.min_y(), bounds.max_y(), tile_pixels);
+    let columns = gather_tile_spans(bounds.min_x(), bounds.max_x(), tile_pixels);
     let mut bands = vec![Vec::new(); rows.len()];
     for &segment in segments {
         let (low, high) = find_rows_spanned(segment);
@@ -62,6 +65,7 @@ pub(super) fn bin_segments_into_tiles(
     }
     Ok(PathTiles {
         bounds,
+        tile_pixels,
         columns: columns.len(),
         rows: rows.len(),
         tiles,
@@ -88,12 +92,35 @@ impl PathTiles {
         }
         let header = CountedRecordHeader {
             bounds,
-            count: [entry_count(self.columns)?, entry_count(self.rows)?, 0, 0],
+            count: [
+                entry_count(self.columns)?,
+                entry_count(self.rows)?,
+                self.tile_pixels,
+                0,
+            ],
         };
         let at = words.push(&header)?;
         words.extend_record_body(records.into_iter().map(|tile| [tile, 0, 0, 0]));
         Ok(at)
     }
+}
+
+fn choose_tile_pixels(bounds: PixelRect, segment_count: usize) -> Result<u32, GpuDrawError> {
+    let segments = entry_count(segment_count)?;
+    if segments == 0 {
+        return Ok(TILE_PIXELS);
+    }
+    let area_per_segment =
+        (bounds.width().max(1.0) * bounds.height().max(1.0)) / f64::from(segments);
+    let mut tile_pixels = MIN_PATH_TILE_PIXELS;
+    while tile_pixels < TILE_PIXELS {
+        let next = tile_pixels * 2;
+        if area_per_segment < f64::from(tile_pixels * next) {
+            return Ok(tile_pixels);
+        }
+        tile_pixels = next;
+    }
+    Ok(TILE_PIXELS)
 }
 
 fn push_tile_record(
@@ -119,14 +146,17 @@ fn push_tile_record(
     Ok(at)
 }
 
-fn gather_tile_spans(low: f64, high: f64) -> Vec<Gathered> {
-    let side = f64::from(PATH_TILE_PIXELS);
-    let later = std::iter::successors(Some(low + side), |start| Some(start + side));
+fn gather_tile_spans(low: f64, high: f64, tile_pixels: u32) -> Vec<Gathered> {
+    let side = f64::from(tile_pixels);
+    let margin = f64::from(GATHER_MARGIN_PIXELS);
+    let later = (1_u32..)
+        .map(|index| low + f64::from(index) * side)
+        .take_while(|&start| start < high);
     std::iter::once(low)
-        .chain(later.take_while(|&start| start < high))
+        .chain(later)
         .map(|start| Gathered {
-            low: start - PIXELS_GATHERED_BEYOND_A_TILE,
-            high: start + side + PIXELS_GATHERED_BEYOND_A_TILE,
+            low: start - margin,
+            high: start + side + margin,
         })
         .collect()
 }

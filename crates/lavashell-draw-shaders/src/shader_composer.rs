@@ -281,7 +281,7 @@ const DISPATCHES: &[Dispatch] = &[
         included: |features| features.contains(Edges) && !features.contains(Crossings),
         signature: "fn crossing_before(regions: Regions, swept: u32, count: u32, span: vec2<f32>, \
                     top: f32, before: f32, first_region: u32, index: u32, first: RegionEdge, \
-                    first_reach: vec2<f32>, skips_own_pieces: bool) -> f32",
+                    first_reach: vec2<f32>, skips_own_pieces: bool, subset: EdgeSubset) -> f32",
         prologue: &[],
         arms: &[],
         fallback: "return before;",

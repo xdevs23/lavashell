@@ -98,7 +98,10 @@ fn bin_from_scratch(path: &PathShape) -> Result<PathTiles, GpuDrawError> {
     bin_segments_into_tiles(path.segments(), path.bounds())
 }
 
-fn pack_words(tiles: &PathTiles) -> Result<Vec<Words>, PathTileTestFailure> {
+fn pack_words(
+    tiles: &PathTiles,
+    expected_tile_pixels: u32,
+) -> Result<Vec<Words>, PathTileTestFailure> {
     let mut words = WordSpace::default();
     let header_at = tiles.push_records(&mut words)?;
     let packed = words.as_slice();
@@ -113,7 +116,7 @@ fn pack_words(tiles: &PathTiles) -> Result<Vec<Words>, PathTileTestFailure> {
         [
             u32::try_from(tiles.columns)?,
             u32::try_from(tiles.rows)?,
-            0,
+            expected_tile_pixels,
             0
         ]
     );
@@ -256,11 +259,14 @@ fn packed_words_of_cached_tiles_equal_the_words_of_binning_from_scratch()
     let star = trace_polygon(&STAR)?;
     let drop = trace_curved_drop(3.25)?;
     for _ in 0..3 {
-        for (path, rule) in [(&star, FillRule::EvenOdd), (&drop, FillRule::NonZero)] {
+        for (path, rule, expected_tile_pixels) in [
+            (&star, FillRule::EvenOdd, 16_u32),
+            (&drop, FillRule::NonZero, 16_u32),
+        ] {
             let shape = lower_fill(path, rule, &mut paths)?;
             assert_eq!(
-                pack_words(&*cache.tiles_of(&shape)?)?,
-                pack_words(&bin_from_scratch(&shape)?)?
+                pack_words(&*cache.tiles_of(&shape)?, expected_tile_pixels)?,
+                pack_words(&bin_from_scratch(&shape)?, expected_tile_pixels)?
             );
         }
         cache.forget_unused();

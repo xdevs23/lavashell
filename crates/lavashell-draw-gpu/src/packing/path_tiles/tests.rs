@@ -47,10 +47,11 @@ fn count_winding_in_tile_at(tile: &PathTile, point: [f64; 2]) -> i32 {
 }
 
 fn find_tile_of_center(tiles: &PathTiles, [x, y]: [f64; 2]) -> &PathTile {
-    let side = f64::from(PATH_TILE_PIXELS);
+    let side = f64::from(tiles.tile_pixels);
     let count_tiles_starting_before = |low: f64, center: f64, count: usize| {
-        std::iter::successors(Some(low + side), |start| Some(start + side))
+        (1_u32..)
             .take(count - 1)
+            .map(|index| low + f64::from(index) * side)
             .filter(|&start| start <= center)
             .count()
     };
@@ -212,10 +213,12 @@ fn a_tile_holds_only_path_segments_and_vertical_segments_on_its_left_edge()
 -> Result<(), GpuDrawError> {
     let (segments, bounds) = build_star()?;
     let tiles = bin_segments_into_tiles(&segments, bounds)?;
-    let side = f64::from(PATH_TILE_PIXELS);
-    let lefts = std::iter::successors(Some(bounds.min_x()), |start| Some(start + side))
-        .map(|start| start - PIXELS_GATHERED_BEYOND_A_TILE);
-    for (tile, left) in tiles.tiles.iter().zip(lefts.take(tiles.columns).cycle()) {
+    let side = f64::from(tiles.tile_pixels);
+    let margin = f64::from(GATHER_MARGIN_PIXELS);
+    let lefts = (0_u32..)
+        .take(tiles.columns)
+        .map(|index| bounds.min_x() + f64::from(index) * side - margin);
+    for (tile, left) in tiles.tiles.iter().zip(lefts.cycle()) {
         let PathTile::Edges { segments: kept, .. } = tile else {
             continue;
         };
@@ -234,6 +237,101 @@ fn a_tile_holds_only_path_segments_and_vertical_segments_on_its_left_edge()
 fn a_path_without_height_has_one_row_of_tiles() -> Result<(), GpuDrawError> {
     let segments = vec![FlatSegment::new([1.0, 5.0], [40.0, 5.0])?];
     let tiles = bin_segments_into_tiles(&segments, PixelRect::from_edges(1.0, 5.0, 40.0, 5.0)?)?;
-    assert_eq!((tiles.columns, tiles.rows, tiles.tiles.len()), (3, 1, 3));
+    assert_eq!(tiles.tile_pixels, 8);
+    assert_eq!((tiles.columns, tiles.rows, tiles.tiles.len()), (5, 1, 5));
+    Ok(())
+}
+
+fn build_regular_polygon(
+    center: [f64; 2],
+    radius: f64,
+    sides: u32,
+) -> Result<Vec<FlatSegment>, DrawError> {
+    let tau = std::f64::consts::TAU;
+    let corners = (0..sides)
+        .map(|step| {
+            let angle = tau * f64::from(step) / f64::from(sides);
+            [
+                center[0] + radius * angle.cos(),
+                center[1] + radius * angle.sin(),
+            ]
+        })
+        .collect::<Vec<_>>();
+    build_polygon(&corners)
+}
+
+fn assert_winding_matches_whole_path(
+    tiles: &PathTiles,
+    segments: &[FlatSegment],
+    probes: &[[f64; 2]],
+) {
+    for &point in probes {
+        let tile = find_tile_of_center(tiles, [point[0].floor(), point[1].floor()]);
+        assert_eq!(
+            count_winding_in_tile_at(tile, point),
+            count_winding_at(segments, point),
+            "{point:?}"
+        );
+    }
+}
+
+#[test]
+fn dense_and_sparse_paths_keep_exact_winding_across_tile_sizes() -> Result<(), GpuDrawError> {
+    let dense_icon = build_regular_polygon([12.0, 12.0], 11.5, 400)?;
+    let dense_icon_tiles =
+        bin_segments_into_tiles(&dense_icon, PixelRect::from_edges(0.0, 0.0, 24.0, 24.0)?)?;
+    assert_eq!(dense_icon_tiles.tile_pixels, MIN_PATH_TILE_PIXELS);
+    assert_winding_matches_whole_path(
+        &dense_icon_tiles,
+        &dense_icon,
+        &[
+            [12.25, 12.25],
+            [0.75, 12.5],
+            [23.25, 12.5],
+            [12.5, 0.75],
+            [0.25, 0.25],
+        ],
+    );
+
+    let scaled_icon = build_regular_polygon([42.0, 42.0], 41.0, 240)?;
+    let scaled_icon_tiles =
+        bin_segments_into_tiles(&scaled_icon, PixelRect::from_edges(0.0, 0.0, 84.0, 84.0)?)?;
+    assert_eq!(scaled_icon_tiles.tile_pixels, 4);
+    assert_winding_matches_whole_path(
+        &scaled_icon_tiles,
+        &scaled_icon,
+        &[
+            [42.5, 42.5],
+            [1.5, 42.5],
+            [82.5, 42.5],
+            [2.0, 2.0],
+            [68.25, 68.75],
+        ],
+    );
+
+    let medium_dense = build_regular_polygon([128.0, 128.0], 120.0, 1000)?;
+    let medium_dense_tiles = bin_segments_into_tiles(
+        &medium_dense,
+        PixelRect::from_edges(0.0, 0.0, 256.0, 256.0)?,
+    )?;
+    assert_eq!(medium_dense_tiles.tile_pixels, 8);
+    assert_winding_matches_whole_path(
+        &medium_dense_tiles,
+        &medium_dense,
+        &[[128.5, 128.5], [10.5, 128.5], [240.5, 128.5], [4.5, 4.5]],
+    );
+
+    let sparse_large =
+        build_polygon(&[[0.0, 0.0], [1440.0, 0.0], [1440.0, 3120.0], [0.0, 3120.0]])?;
+    let sparse_large_tiles = bin_segments_into_tiles(
+        &sparse_large,
+        PixelRect::from_edges(0.0, 0.0, 1440.0, 3120.0)?,
+    )?;
+    assert_eq!(sparse_large_tiles.tile_pixels, TILE_PIXELS);
+    assert_winding_matches_whole_path(
+        &sparse_large_tiles,
+        &sparse_large,
+        &[[720.5, 1560.5], [10.5, 10.5], [1439.5, 3119.5]],
+    );
     Ok(())
 }

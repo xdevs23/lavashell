@@ -247,3 +247,140 @@ fn vulkan_matches_reference_on_a_sharp_rect_under_nested_clips_around_the_bits_o
     }
     Ok(())
 }
+
+fn starburst_contours(
+    center: (f64, f64),
+    radius: f64,
+    spokes: u32,
+) -> Result<Vec<PathContour>, DrawError> {
+    let spread = std::f64::consts::TAU / (4.0 * f64::from(spokes));
+    (0..spokes)
+        .map(|step| {
+            let base = std::f64::consts::TAU * f64::from(step) / f64::from(spokes);
+            let point = |angle: f64| {
+                (
+                    center.0 + radius * angle.cos(),
+                    center.1 + radius * angle.sin(),
+                )
+            };
+            polyline(&[center, point(base - spread), point(base + spread)], true)
+        })
+        .collect()
+}
+
+fn dense_starburst_and_partial_row_wedge() -> Result<Arc<PathData>, DrawError> {
+    let mut contours = starburst_contours((24.25, 24.5), 18.0, 36)?;
+    contours.push(polyline(
+        &[(50.25, 20.25), (50.25, 20.75), (60.0, 20.5)],
+        true,
+    )?);
+    Ok(Arc::new(PathData::from_contours(contours)))
+}
+
+fn thirty_three_edge_tile_path() -> Result<Arc<PathData>, DrawError> {
+    let center = (24.25, 24.25);
+    let radius = 4.5;
+    let corners = (0..33_u32)
+        .map(|step| {
+            let angle = std::f64::consts::TAU * f64::from(step) / 33.0;
+            let reach = if step % 2 == 0 { radius } else { radius * 0.45 };
+            (
+                center.0 + reach * angle.cos(),
+                center.1 + reach * angle.sin(),
+            )
+        })
+        .collect::<Vec<_>>();
+    Ok(Arc::new(PathData::from_contours(vec![
+        polyline(&corners, true)?,
+        polyline(&[(2.0, 2.0), (2.0, 62.0), (78.0, 62.0), (78.0, 2.0)], true)?,
+    ])))
+}
+
+fn dense_two_pixel_tile_rosette() -> Result<Arc<PathData>, DrawError> {
+    let contours = starburst_contours((12.25, 12.25), 11.25, 50)?;
+    Ok(Arc::new(PathData::from_contours(contours)))
+}
+
+#[test]
+fn vulkan_matches_reference_on_a_dense_tile_past_the_edge_mask_and_partial_row_edges()
+-> Result<(), VulkanTestFailure> {
+    let dense = dense_starburst_and_partial_row_wedge()?;
+    let boundary = thirty_three_edge_tile_path()?;
+    let rosette = dense_two_pixel_tile_rosette()?;
+    let mut session = FrameSession::default();
+    for rule in FillRule::ALL {
+        let scene = record(&mut session, PixelExtent::new(80, 64)?, |draft| {
+            draft.draw(|leaf| {
+                leaf.fill_path(Arc::clone(&dense), rule, solid(230, 120, 60, 220));
+                leaf.fill_path(Arc::clone(&boundary), rule, solid(80, 190, 230, 150));
+                leaf.fill_path(Arc::clone(&rosette), rule, solid(190, 90, 210, 180));
+            });
+        });
+        parity_with_reference(scene)?
+            .assert_within_bounds(&format!("{rule:?} dense tile, 33-edge boundary, 2px tile"));
+    }
+    Ok(())
+}
+
+#[test]
+fn vulkan_matches_reference_on_self_crossing_paths_outside_clips_and_tangent_arcs()
+-> Result<(), VulkanTestFailure> {
+    let bowtie = Arc::new(PathData::from_contours(vec![polyline(
+        &[(6.25, 6.25), (14.75, 14.75), (14.75, 6.25), (6.25, 14.75)],
+        true,
+    )?]));
+    let pentagram = Arc::new(PathData::from_contours(vec![polyline(
+        &[
+            (32.0, 4.5),
+            (38.5, 22.5),
+            (22.5, 11.5),
+            (41.5, 11.5),
+            (25.5, 22.5),
+        ],
+        true,
+    )?]));
+    let (center_x, center_y, radius) = (40.0, 40.0, 20.0);
+    let diagonal = radius * std::f64::consts::FRAC_1_SQRT_2;
+    let tangent_span = 10.0;
+    let tangent_path = Arc::new(PathData::from_contours(vec![polyline(
+        &[
+            (center_x + radius, center_y - radius - 2.0),
+            (center_x + radius, center_y + radius + 2.0),
+            (
+                center_x + diagonal + tangent_span,
+                center_y + diagonal - tangent_span,
+            ),
+            (
+                center_x + diagonal - tangent_span,
+                center_y + diagonal + tangent_span,
+            ),
+            (center_x - 16.0, center_y + 16.0),
+            (center_x + 14.0, center_y - 16.0),
+        ],
+        true,
+    )?]));
+    let disc = circle((center_x, center_y), radius)?;
+    let outside_disc = Clip {
+        shape: ClipShape::RoundedRect(disc),
+        side: ClipSide::Outside,
+    };
+    let mut session = FrameSession::default();
+    for rule in FillRule::ALL {
+        let scene = record(&mut session, PixelExtent::new(80, 80)?, |draft| {
+            draft.draw(|leaf| {
+                leaf.fill_path(Arc::clone(&bowtie), rule, solid(90, 210, 140, 220));
+                leaf.fill_path(Arc::clone(&pentagram), rule, solid(240, 180, 70, 210));
+                leaf.clipped(disc, |inside| {
+                    inside.fill_path(Arc::clone(&tangent_path), rule, solid(80, 150, 240, 200));
+                });
+                leaf.clipped(outside_disc.clone(), |outside| {
+                    outside.fill_path(Arc::clone(&tangent_path), rule, solid(230, 80, 130, 190));
+                });
+            });
+        });
+        parity_with_reference(scene)?.assert_within_bounds(&format!(
+            "{rule:?} self-crossing, outside clip, tangent arc"
+        ));
+    }
+    Ok(())
+}

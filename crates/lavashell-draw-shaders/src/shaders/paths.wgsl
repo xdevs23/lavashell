@@ -17,8 +17,9 @@ fn path_region_edge(region: Region, index: u32) -> RegionEdge {
 }
 
 fn path_tile(path: u32, origin: vec2<f32>) -> u32 {
-    let tiles = frame_word(path + 1u).xy;
-    let cell = floor((origin + vec2<f32>(0.5) - frame_floats_at(path).xy) / PATH_TILE_PIXELS);
+    let header = frame_word(path + 1u);
+    let tiles = header.xy;
+    let cell = floor((origin + vec2<f32>(0.5) - frame_floats_at(path).xy) / f32(header.z));
     let at = vec2<u32>(clamp(cell, vec2<f32>(0.0), vec2<f32>(tiles - vec2<u32>(1u))));
     return frame_word(path + 2u + at.y * tiles.x + at.x).x;
 }

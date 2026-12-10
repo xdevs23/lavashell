@@ -10,7 +10,7 @@ use crate::shader_codes::{
     SpaceCoordinates, ToneMapMode,
 };
 use crate::target::ShaderTarget;
-use crate::tiles::{BLENDED_MEMBER_COUNT, FIELD_TILE_LEVELS, FIELD_TILE_PIXELS, PATH_TILE_PIXELS};
+use crate::tiles::{BLENDED_MEMBER_COUNT, FIELD_TILE_LEVELS, FIELD_TILE_PIXELS};
 use lavashell_draw::{
     ACHROMATIC_CHROMA, AtlasFormat, BlendMode, BlurEdgeMode, BlurPyramidPlan, ClipSide,
     ColorPrimaries, ExternalAlpha, FillRule, GradientExtend, GroupLayer, HLG_A, HLG_B, HLG_C,
@@ -225,7 +225,6 @@ pub(crate) fn wgsl_prelude(target: ShaderTarget) -> Result<String, DrawShaderErr
                 name: "REC2020_LUMA".to_owned(),
                 value: ConstantValue::Vector(narrowed("REC2020_LUMA", &REC2020_LUMA)?),
             },
-            float("PATH_TILE_PIXELS", f64::from(PATH_TILE_PIXELS))?,
             float("SMOOTH_MIN_QUADRATIC_FACTOR", SMOOTH_MIN_QUADRATIC_FACTOR)?,
             float("ACHROMATIC_CHROMA", ACHROMATIC_CHROMA)?,
             float("UNPREMULTIPLIED_ALPHA_FLOOR", UNPREMULTIPLIED_ALPHA_FLOOR)?,

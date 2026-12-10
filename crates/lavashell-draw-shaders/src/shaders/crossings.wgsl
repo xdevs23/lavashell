@@ -107,9 +107,56 @@ fn derivative_of_order(p: Polynomial, order: u32) -> Polynomial {
     return derived;
 }
 
-fn roots_between(p: Polynomial, end: f32) -> Roots {
+fn quadratic_roots_between(polynomial: Polynomial, end: f32) -> Roots {
+    let constant = polynomial.powers_0_to_3.x;
+    let linear_term = polynomial.powers_0_to_3.y;
+    let quadratic_term = polynomial.powers_0_to_3.z;
+    let scale = max(abs(quadratic_term), max(abs(linear_term), abs(constant)));
     var roots = Roots(vec4<f32>(end), 0u);
-    for (var orders_left = 4u; orders_left > 0u; orders_left--) {
+    if (scale == 0.0) {
+        return roots;
+    }
+    let scaled_quadratic = quadratic_term / scale;
+    let scaled_linear = linear_term / scale;
+    let scaled_constant = constant / scale;
+    if (scaled_quadratic == 0.0) {
+        if (scaled_linear != 0.0) {
+            let root = -scaled_constant / scaled_linear;
+            if (root > 0.0 && root < end) {
+                roots = with_root(roots, root);
+            }
+        }
+        return roots;
+    }
+    let discriminant = scaled_linear * scaled_linear - 4.0 * scaled_quadratic * scaled_constant;
+    if (discriminant <= 0.0) {
+        return roots;
+    }
+    let root_discriminant = sqrt(discriminant);
+    let pivot = -0.5 * (scaled_linear + select(-root_discriminant, root_discriminant, scaled_linear >= 0.0));
+    if (pivot == 0.0) {
+        return roots;
+    }
+    let first_root = pivot / scaled_quadratic;
+    let second_root = scaled_constant / pivot;
+    let low_root = min(first_root, second_root);
+    let high_root = max(first_root, second_root);
+    if (low_root > 0.0 && low_root < end) {
+        roots = with_root(roots, low_root);
+    }
+    if (high_root > 0.0 && high_root < end && high_root != low_root) {
+        roots = with_root(roots, high_root);
+    }
+    return roots;
+}
+
+fn roots_between(p: Polynomial, end: f32) -> Roots {
+    if (p.power_4 == 0.0 && p.powers_0_to_3.w == 0.0) {
+        return quadratic_roots_between(p, end);
+    }
+    var roots = Roots(vec4<f32>(end), 0u);
+    let start_order = select(4u, 3u, p.power_4 == 0.0);
+    for (var orders_left = start_order; orders_left > 0u; orders_left--) {
         roots = roots_between_turns(derivative_of_order(p, orders_left - 1u), roots, end);
     }
     return roots;
@@ -126,7 +173,23 @@ fn curve_of(edge: Edge, origin: f32) -> Curve {
     return Curve(middle, true, radicand);
 }
 
+fn first_line_crossing(first: Edge, second: Edge, low: f32, high: f32) -> f32 {
+    let offset = (first.x + (low - first.y) * first.slope) - (second.x + (low - second.y) * second.slope);
+    let slope_gap = first.slope - second.slope;
+    if (slope_gap != 0.0) {
+        let distance = -offset / slope_gap;
+        let at = low + distance;
+        if (distance > 0.0 && bitcast<u32>(at) != bitcast<u32>(low) && at < high) {
+            return at;
+        }
+    }
+    return high;
+}
+
 fn first_crossing(a: Edge, b: Edge, low: f32, high: f32) -> f32 {
+    if (is_line(a) && is_line(b)) {
+        return first_line_crossing(a, b, low, high);
+    }
     let first = curve_of(a, low);
     let second = curve_of(b, low);
     let gap = add(first.middle, scaled(second.middle, -1.0));
@@ -135,7 +198,7 @@ fn first_crossing(a: Edge, b: Edge, low: f32, high: f32) -> f32 {
     if (first.has_radicand && second.has_radicand) {
         let squared = add(add(second.radicand, scaled(first.radicand, -1.0)), scaled(gap_squared, -1.0));
         polynomial = add(scaled(multiply(gap_squared, first.radicand), 4.0), scaled(multiply(squared, squared), -1.0));
-    } else if (first.has_radicand || second.has_radicand) {
+    } else {
         var radicand = second.radicand;
         if (first.has_radicand) {
             radicand = first.radicand;
@@ -154,15 +217,19 @@ fn can_cross(first: vec2<f32>, second: vec2<f32>) -> bool {
     return max(first.x, second.x) <= min(first.y, second.y);
 }
 
-fn crossing_before(regions: Regions, swept: u32, count: u32, span: vec2<f32>, top: f32, before: f32, first_region: u32, index: u32, first: RegionEdge, first_reach: vec2<f32>, skips_own_pieces: bool) -> f32 {
+fn crossing_before(regions: Regions, swept: u32, count: u32, span: vec2<f32>, top: f32, before: f32, first_region: u32, index: u32, first: RegionEdge, first_reach: vec2<f32>, skips_own_pieces: bool, subset: EdgeSubset) -> f32 {
     var next = before;
     for (var second_region = first_region; second_region < count; second_region++) {
         if ((second_region == first_region && skips_own_pieces) || !is_swept(regions, swept, second_region)) {
             continue;
         }
         let other = region_at(regions, second_region);
-        let start = select(0u, index + 1u, second_region == first_region);
-        for (var second_index = start; second_index < edge_count(other); second_index++) {
+        let range = edge_range(other, subset);
+        let start = select(range.x, index + 1u, second_region == first_region);
+        for (var second_index = start; second_index < range.y; second_index++) {
+            if (!edge_in_subset(subset, second_index)) {
+                continue;
+            }
             let second = region_edge(other, second_index);
             if (second.rows.x >= second.rows.y || second.rows.x > top || second.rows.y <= top) {
                 continue;

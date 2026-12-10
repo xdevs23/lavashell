@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-const REGIONS_IN_A_MASK: u32 = 32u;
+const BITS_IN_A_WORD: u32 = 32u;
 
 struct Regions {
     shape: vec4<u32>,
@@ -28,7 +28,7 @@ fn outline_bounds(outline: u32, origin: vec2<f32>) -> vec4<f32> {
 }
 
 fn mask_capacity(shape: vec4<u32>) -> u32 {
-    return select(REGIONS_IN_A_MASK, REGIONS_IN_A_MASK - 1u, shape.x == SHAPE_RECT);
+    return select(BITS_IN_A_WORD, BITS_IN_A_WORD - 1u, shape.x == SHAPE_RECT);
 }
 
 fn domain_area(domain: vec4<f32>) -> f32 {

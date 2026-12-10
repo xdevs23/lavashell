@@ -6,6 +6,24 @@ const HOLDS_EVERYWHERE: u32 = 1u;
 const HOLDS_IN_PART: u32 = 2u;
 const WINDING_INSIDE_A_CONVEX_OUTLINE: i32 = 1;
 
+struct DomainScan {
+    outcome: u32,
+    winding_left: i32,
+    edge_mask: u32,
+    partial_edges: u32,
+    first_edge: u32,
+    last_edge: u32,
+    masked: bool,
+};
+
+struct EdgeSubset {
+    enabled: bool,
+    mask: u32,
+    start: u32,
+    end: u32,
+    winding_left: i32,
+};
+
 struct Edge {
     x: f32,
     y: f32,
@@ -167,6 +185,18 @@ fn enters(reach: vec2<f32>, span: vec2<f32>) -> bool {
     return !is_left_of(reach, span) && !is_beyond(reach, span);
 }
 
+fn edge_range(region: Region, subset: EdgeSubset) -> vec2<u32> {
+    return select(vec2<u32>(0u, edge_count(region)), vec2<u32>(subset.start, subset.end), subset.enabled);
+}
+
+fn edge_in_subset(subset: EdgeSubset, index: u32) -> bool {
+    return !subset.enabled || (subset.mask & (1u << index)) != 0u;
+}
+
+fn initial_winding(region: Region, subset: EdgeSubset) -> i32 {
+    return select(region.winding_left_of_edges, subset.winding_left, subset.enabled);
+}
+
 fn column_crossings(edge: Edge, column: f32, top: f32, bottom: f32) -> vec2<f32> {
     var crossings = vec2<f32>(bottom);
     if (is_line(edge)) {
@@ -218,12 +248,19 @@ fn lies_in_inscribed_band(region: Region, domain: vec4<f32>) -> bool {
     return false;
 }
 
-fn region_over_domain(region: Region, domain: vec4<f32>) -> u32 {
+fn region_over_domain(region: Region, domain: vec4<f32>) -> DomainScan {
     if (lies_in_inscribed_band(region, domain)) {
-        return select(HOLDS_NOWHERE, HOLDS_EVERYWHERE, region_holds(region, WINDING_INSIDE_A_CONVEX_OUTLINE));
+        let outcome = select(HOLDS_NOWHERE, HOLDS_EVERYWHERE, region_holds(region, WINDING_INSIDE_A_CONVEX_OUTLINE));
+        return DomainScan(outcome, 0, 0u, 0u, 0u, 0u, false);
     }
+    let total = edge_count(region);
+    let can_mask = total <= BITS_IN_A_WORD;
     var winding = region.winding_left_of_edges;
-    for (var index = 0u; index < edge_count(region); index++) {
+    var edge_mask = 0u;
+    var partial_edges = 0u;
+    var first_edge = total;
+    var last_edge = 0u;
+    for (var index = 0u; index < total; index++) {
         let crossing = region_edge(region, index);
         if (crossing.rows.x >= crossing.rows.y || crossing.rows.y <= domain.y || crossing.rows.x >= domain.w) {
             continue;
@@ -233,21 +270,38 @@ fn region_over_domain(region: Region, domain: vec4<f32>) -> u32 {
             continue;
         }
         if (!is_left_of(reach, domain.xz) || crossing.rows.x > domain.y || crossing.rows.y < domain.w) {
-            return HOLDS_IN_PART;
+            if (!can_mask) {
+                return DomainScan(HOLDS_IN_PART, region.winding_left_of_edges, 0u, 0u, 0u, 0u, false);
+            }
+            if (partial_edges == 0u) {
+                first_edge = index;
+            }
+            last_edge = index;
+            edge_mask |= 1u << index;
+            partial_edges += 1u;
+            continue;
         }
         winding += crossing.winding;
     }
-    return select(HOLDS_NOWHERE, HOLDS_EVERYWHERE, region_holds(region, winding));
+    if (partial_edges > 0u) {
+        return DomainScan(HOLDS_IN_PART, winding, edge_mask, partial_edges, first_edge, last_edge, true);
+    }
+    let outcome = select(HOLDS_NOWHERE, HOLDS_EVERYWHERE, region_holds(region, winding));
+    return DomainScan(outcome, winding, 0u, 0u, 0u, 0u, can_mask);
 }
 
-fn next_event(regions: Regions, swept: u32, count: u32, span: vec2<f32>, top: f32, before: f32) -> f32 {
+fn next_event(regions: Regions, swept: u32, count: u32, span: vec2<f32>, top: f32, before: f32, subset: EdgeSubset) -> f32 {
     var next = before;
     for (var first_region = 0u; first_region < count; first_region++) {
         if (!is_swept(regions, swept, first_region)) {
             continue;
         }
         let region = region_at(regions, first_region);
-        for (var index = 0u; index < edge_count(region); index++) {
+        let range = edge_range(region, subset);
+        for (var index = range.x; index < range.y; index++) {
+            if (!edge_in_subset(subset, index)) {
+                continue;
+            }
             let first = region_edge(region, index);
             if (first.rows.x >= first.rows.y || first.rows.y <= top || first.rows.x >= next) {
                 continue;
@@ -264,21 +318,25 @@ fn next_event(regions: Regions, swept: u32, count: u32, span: vec2<f32>, top: f3
             if (is_left_of(first_reach, span)) {
                 continue;
             }
-            next = crossing_before(regions, swept, count, span, top, next, first_region, index, first, first_reach, region.kind == REGION_CONVEX);
+            next = crossing_before(regions, swept, count, span, top, next, first_region, index, first, first_reach, region.kind == REGION_CONVEX, subset);
         }
     }
     return next;
 }
 
-fn holds_right_of_span(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip: vec2<f32>) -> bool {
+fn holds_right_of_span(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip: vec2<f32>, subset: EdgeSubset) -> bool {
     var holds = true;
     for (var region_index = 0u; region_index < count; region_index++) {
         if (!is_swept(regions, swept, region_index)) {
             continue;
         }
         let region = region_at(regions, region_index);
-        var winding = region.winding_left_of_edges;
-        for (var index = 0u; index < edge_count(region); index++) {
+        var winding = initial_winding(region, subset);
+        let range = edge_range(region, subset);
+        for (var index = range.x; index < range.y; index++) {
+            if (!edge_in_subset(subset, index)) {
+                continue;
+            }
             let crossing = region_edge(region, index);
             if (covers_strip(crossing.rows, strip) && !is_beyond(x_range(crossing.edge, strip.x, strip.y), span)) {
                 winding += crossing.winding;
@@ -289,7 +347,7 @@ fn holds_right_of_span(regions: Regions, swept: u32, count: u32, span: vec2<f32>
     return holds;
 }
 
-fn holds_around(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip: vec2<f32>, key: EdgeKey, own_winding: i32) -> vec2<bool> {
+fn holds_around(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip: vec2<f32>, key: EdgeKey, own_winding: i32, subset: EdgeSubset) -> vec2<bool> {
     let middle = 0.5 * (strip.x + strip.y);
     var before = true;
     var after = true;
@@ -298,8 +356,12 @@ fn holds_around(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip
             continue;
         }
         let region = region_at(regions, region_index);
-        var winding = region.winding_left_of_edges;
-        for (var index = 0u; index < edge_count(region); index++) {
+        var winding = initial_winding(region, subset);
+        let range = edge_range(region, subset);
+        for (var index = range.x; index < range.y; index++) {
+            if (!edge_in_subset(subset, index)) {
+                continue;
+            }
             let crossing = region_edge(region, index);
             if (!covers_strip(crossing.rows, strip)) {
                 continue;
@@ -317,22 +379,26 @@ fn holds_around(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip
     return vec2<bool>(before, after);
 }
 
-fn strip_area(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip: vec2<f32>) -> f32 {
+fn strip_area(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip: vec2<f32>, subset: EdgeSubset) -> f32 {
     let middle = 0.5 * (strip.x + strip.y);
     let full = (span.y - span.x) * (strip.y - strip.x);
-    var area = select(0.0, full, holds_right_of_span(regions, swept, count, span, strip));
+    var area = select(0.0, full, holds_right_of_span(regions, swept, count, span, strip, subset));
     for (var region_index = 0u; region_index < count; region_index++) {
         if (!is_swept(regions, swept, region_index)) {
             continue;
         }
         let region = region_at(regions, region_index);
-        for (var index = 0u; index < edge_count(region); index++) {
+        let range = edge_range(region, subset);
+        for (var index = range.x; index < range.y; index++) {
+            if (!edge_in_subset(subset, index)) {
+                continue;
+            }
             let crossing = region_edge(region, index);
             if (!covers_strip(crossing.rows, strip) || !enters(x_range(crossing.edge, strip.x, strip.y), span)) {
                 continue;
             }
             let key = EdgeKey(edge_x(crossing.edge, middle), region_index, index);
-            let holds = holds_around(regions, swept, count, span, strip, key, crossing.winding);
+            let holds = holds_around(regions, swept, count, span, strip, key, crossing.winding, subset);
             if (holds.x != holds.y) {
                 let left_of_edge = area_left_of_within(crossing.edge, strip.x, strip.y, span);
                 area += select(-left_of_edge, left_of_edge, holds.x);
@@ -345,6 +411,22 @@ fn strip_area(regions: Regions, swept: u32, count: u32, span: vec2<f32>, strip: 
 fn saturating_product(first: u32, second: u32) -> u32 {
     let product = first * second;
     return select(product, 0xffffffffu, first != 0u && product / first != second);
+}
+
+fn single_edge_covered_area(region: Region, domain: vec4<f32>, winding_left: i32, edge_index: u32) -> f32 {
+    let sole = region_edge(region, edge_index);
+    let hold_left = region_holds(region, winding_left);
+    let hold_right = region_holds(region, winding_left + sole.winding);
+    if (hold_left == hold_right) {
+        return select(0.0, domain_area(domain), hold_left);
+    }
+    let span = domain.xz;
+    let low = max(domain.y, sole.rows.x);
+    let high = min(domain.w, sole.rows.y);
+    let span_width = span.y - span.x;
+    let outside_area = select(0.0, span_width * (low - domain.y) + span_width * (domain.w - high), hold_left);
+    let left_area = area_left_of_within(sole.edge, low, high, span);
+    return outside_area + select(span_width * (high - low) - left_area, left_area, hold_left);
 }
 
 fn covered_area(regions: Regions, pixel: vec4<f32>) -> f32 {
@@ -360,30 +442,41 @@ fn covered_area(regions: Regions, pixel: vec4<f32>) -> f32 {
         return 0.0;
     }
     var swept = 0u;
+    var swept_count = 0u;
+    var single_index = 0u;
+    var single_scan = DomainScan(HOLDS_EVERYWHERE, 0, 0u, 0u, 0u, 0u, false);
     var edges = 0u;
     for (var index = 0u; index < count; index++) {
         let region = region_at(regions, index);
-        let over = region_over_domain(region, domain);
-        if (over == HOLDS_NOWHERE) {
+        let scan = region_over_domain(region, domain);
+        if (scan.outcome == HOLDS_NOWHERE) {
             return 0.0;
         }
-        if (over == HOLDS_IN_PART || index >= regions.mask_capacity) {
+        if (scan.outcome == HOLDS_IN_PART || index >= regions.mask_capacity) {
             swept |= swept_bit(regions, index);
-            edges += edge_count(region);
+            swept_count += 1u;
+            single_index = index;
+            single_scan = scan;
+            edges += select(edge_count(region), scan.partial_edges, scan.masked);
         }
     }
     if (edges == 0u) {
         return domain_area(domain);
     }
+    let use_edge_mask = swept_count == 1u && single_scan.masked;
+    if (use_edge_mask && single_scan.partial_edges == 1u) {
+        return single_edge_covered_area(region_at(regions, single_index), domain, single_scan.winding_left, single_scan.first_edge);
+    }
+    let subset = EdgeSubset(use_edge_mask, single_scan.edge_mask, single_scan.first_edge, single_scan.last_edge + 1u, single_scan.winding_left);
     let span = domain.xz;
     let events_of_each_edge = 2u * edges;
     let strips = saturating_product(events_of_each_edge, edges + 1u);
     var area = 0.0;
     var top = domain.y;
     for (var strip = 0u; top < domain.w && strip < strips; strip++) {
-        let event = next_event(regions, swept, count, span, top, domain.w);
+        let event = next_event(regions, swept, count, span, top, domain.w, subset);
         let bottom = select(domain.w, event, event > top && strip + 1u < strips);
-        area += strip_area(regions, swept, count, span, vec2<f32>(top, bottom));
+        area += strip_area(regions, swept, count, span, vec2<f32>(top, bottom), subset);
         top = bottom;
     }
     return area;
